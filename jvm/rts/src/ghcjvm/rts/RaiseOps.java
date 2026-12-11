@@ -39,6 +39,18 @@ public final class RaiseOps {
       // touched) instead of arming a meaningless USER carrier.
       return f.fault("raise without an exception payload");
     }
+    // Wave 286-e12: identical-payload re-raise fast path (the bracket_
+    // rethrow tower re-raises the same closure through every frame). When
+    // the fiber-private cached USER wrapper already wraps this exact
+    // payload object, raise it directly, skipping the raiseUser ->
+    // wrapUserException hop (virtual call + payload() re-read) on the hot
+    // rethrow leg. Verdict-identical: raiseUser would return this same
+    // cached wrapper (Fiber.wrapUserException's identity check) and call
+    // the same raise(); a different payload falls through unchanged.
+    HsException cached = f.peekCachedUserExceptionForTest();
+    if (cached != null && cached.payload() == payload) {
+      return f.raise(cached);
+    }
     return f.raiseUser(payload);
   }
 }

@@ -317,7 +317,13 @@ public final class CatchFrame extends Code {
       return false;
     }
     f.pushW(savedMask);
-    f.pushR(handler);
+    // Wave 286-e12: direct ref-bank write instead of pushR's call plus its
+    // per-call rhw max-update; pushInfo below recomputes rhw at the larger
+    // post-push rsp, so the high-water mark is identical. pushInfo itself
+    // (special-stack registration, framesPushed) is unchanged.
+    int p = f.rsp;
+    f.rs[p] = handler;
+    f.rsp = p + 1;
     f.pushInfo(FRAME);
     return true;
   }
@@ -342,8 +348,15 @@ public final class CatchFrame extends Code {
       return false;
     }
     f.pushW(savedMask);
-    f.pushR(handlerClosure);
-    f.pushR(trampoline);
+    // Wave 286-e12: direct ref-bank writes (same shape as the fused
+    // pushCompiledWithPop below) instead of two pushR calls; pushInfo
+    // recomputes rhw at the final rsp, framesPushed/special registration
+    // unchanged.
+    int p = f.rsp;
+    Object[] rs = f.rs;
+    rs[p] = handlerClosure;
+    rs[p + 1] = trampoline;
+    f.rsp = p + 2;
     f.pushInfo(COMPILED);
     return true;
   }
@@ -521,26 +534,42 @@ public final class CatchFrame extends Code {
    * {@link #COMPILED_LAZY_WIDE} (3W6R, Wave 29AW).
    */
   public static void popFromReturnPoint(Fiber f) {
-    f.popR(); // pop-catch Info
-    // COMPILED, COMPILED_LAZY_HANDLER, or COMPILED_LAZY_WIDE (f.popR drops special)
-    Object catchInfo = f.popR();
+    // Wave 286-e12: bulk pop instead of 4-7 per-slot popR() calls (each
+    // re-read rsp, nulled one slot, and re-tested activeThunkUpdateDepth
+    // for its own causal truncate). One span null, one rsp store, and at
+    // most one truncate to the final depth: truncateCausalToRsp is
+    // monotonic, so the intermediate truncates of the per-slot shape are
+    // unobservable (the Fiber.popRefFrame argument). The catch Info is
+    // read at rsp-2 before any store; word lanes still go through popW
+    // (the word bank is private) and are discarded unread exactly as
+    // before. Geometries: COMPILED (4R,1W), LAZY2 (5R,1W), WIDE (7R,3W);
+    // any other catchInfo keeps the legacy COMPILED assumption.
+    int top = f.rsp;
+    Object catchInfo = f.rs[top - 2];
+    int refs;
+    int words;
     if (catchInfo == COMPILED_LAZY_WIDE) {
-      f.popR(); // handlerEntry
-      f.popR(); // c3
-      f.popR(); // c2
-      f.popR(); // c1
-      f.popR(); // c0
-      f.popW(); // w1
-      f.popW(); // w0
+      refs = 7;
+      words = 3;
     } else if (catchInfo == COMPILED_LAZY_HANDLER) {
-      f.popR(); // handlerEntry
-      f.popR(); // c1
-      f.popR(); // c0
+      refs = 5;
+      words = 1;
     } else {
-      f.popR(); // trampoline
-      f.popR(); // handlerClosure
+      refs = 4;
+      words = 1;
     }
-    f.popW(); // savedMask / packed word
+    int base = top - refs;
+    Object[] rs = f.rs;
+    for (int i = base; i < top; i++) {
+      rs[i] = null;
+    }
+    f.rsp = base;
+    if (f.activeThunkUpdateDepth != 0) {
+      f.truncateCausalToRsp(f.committedR + base);
+    }
+    for (int i = 0; i < words; i++) {
+      f.popW(); // savedMask / packed word(lane): capture-time storage only
+    }
   }
 
   /**
@@ -555,7 +584,13 @@ public final class CatchFrame extends Code {
    */
   public static boolean popCompiledInline(
       Fiber f, Info expectedPopCatch, int expectedDepthRefs) {
-    if (f.stackDepthRefs() != expectedDepthRefs || f.topInfo() != expectedPopCatch) {
+    // Wave 286-e12: direct committedR+rsp depth read and rs top compare
+    // instead of the virtual stackDepthRefs()/topInfo() hops (topInfo also
+    // cast and indexed rsp-1 unchecked: an empty stack at the expected
+    // depth threw instead of declining). Verdict-identical on every
+    // reachable geometry; the empty shape now declines cleanly.
+    if (f.committedR + f.rsp != expectedDepthRefs || f.rsp <= 0
+        || f.rs[f.rsp - 1] != expectedPopCatch) {
       return false;
     }
     int p = f.rsp;
@@ -574,7 +609,11 @@ public final class CatchFrame extends Code {
       f.popR(); // handler closure
     }
     f.popW(); // savedMask word
-    f.dropTopSpecialIf(COMPILED);
+    // Wave 286-e12: skip the call entirely when the side stack is empty
+    // (the ExceptionFamily shape); dropTopSpecialIf would no-op there.
+    if (f.specialTop != 0) {
+      f.dropTopSpecialIf(COMPILED);
+    }
     // Wave 29AF: queued-async probe behind the no-async-throw switchpoint
     // (same shape as MaskFrame.finishInline): verdict-identical, skips the
     // virtual isEmpty call while no throwTo was ever queued.
@@ -602,7 +641,9 @@ public final class CatchFrame extends Code {
    */
   public static boolean popCompiledLazy2Inline(
       Fiber f, Info expectedPopCatch, int expectedDepthRefs) {
-    if (f.stackDepthRefs() != expectedDepthRefs || f.topInfo() != expectedPopCatch) {
+    // Wave 286-e12: direct depth/top reads (see popCompiledInline).
+    if (f.committedR + f.rsp != expectedDepthRefs || f.rsp <= 0
+        || f.rs[f.rsp - 1] != expectedPopCatch) {
       return false;
     }
     int p = f.rsp;
@@ -623,7 +664,9 @@ public final class CatchFrame extends Code {
       f.popR(); // c0 capture (possibly null)
     }
     f.popW(); // packed word: capture-time storage only, never the handler mask.
-    f.dropTopSpecialIf(COMPILED_LAZY_HANDLER);
+    if (f.specialTop != 0) { // Wave 286-e12: empty side stack skips the call
+      f.dropTopSpecialIf(COMPILED_LAZY_HANDLER);
+    }
     if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
       f.fuel = 0L;
       return false;
@@ -647,7 +690,9 @@ public final class CatchFrame extends Code {
    */
   public static boolean popCompiledLazyWideInline(
       Fiber f, Info expectedPopCatch, int expectedDepthRefs) {
-    if (f.stackDepthRefs() != expectedDepthRefs || f.topInfo() != expectedPopCatch) {
+    // Wave 286-e12: direct depth/top reads (see popCompiledInline).
+    if (f.committedR + f.rsp != expectedDepthRefs || f.rsp <= 0
+        || f.rs[f.rsp - 1] != expectedPopCatch) {
       return false;
     }
     int p = f.rsp;
@@ -674,7 +719,9 @@ public final class CatchFrame extends Code {
     f.popW(); // w1 lane: capture-time storage only, never the handler mask.
     f.popW(); // w0 lane: capture-time storage only, never the handler mask.
     f.popW(); // packed word: capture-time storage only, never the handler mask.
-    f.dropTopSpecialIf(COMPILED_LAZY_WIDE);
+    if (f.specialTop != 0) { // Wave 286-e12: empty side stack skips the call
+      f.dropTopSpecialIf(COMPILED_LAZY_WIDE);
+    }
     if (f.pollFlags != 0 || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync())) {
       f.fuel = 0L;
       return false;

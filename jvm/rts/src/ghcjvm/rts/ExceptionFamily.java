@@ -72,7 +72,14 @@ public final class ExceptionFamily {
       return false;
     }
     int p = f.rsp;
-    if (p < refSlots || f.stackDepthRefs() != expectedDepthRefs) {
+    // Wave 286-e12: direct committedR+rsp read (the shape CatchFrame's own
+    // inline legs already use) instead of the virtual stackDepthRefs() hop,
+    // plus a word-floor guard: without it a word-stolen frame reached the
+    // popW loop below and threw ArrayIndexOutOfBoundsException AFTER the
+    // ref slots were already nulled (partial mutation on a decline path).
+    // stackDepthWords() < wordSlots now declines here with zero mutation.
+    if (p < refSlots || f.committedR + p != expectedDepthRefs
+        || f.stackDepthWords() < wordSlots) {
       return false;
     }
     Object[] rs = f.rs;
@@ -90,9 +97,18 @@ public final class ExceptionFamily {
     if (f.activeThunkUpdateDepth != 0) {
       f.truncateCausalToRsp(f.committedR + base);
     }
-    long packed = 0;
-    for (int i = 0; i < wordSlots; i++) {
+    // Wave 286-e12: the 1-word geometries (compiled, lazy2) are the hot
+    // majority; unroll them past the loop-counter/compare pair. The packed
+    // word is the FIRST word pushed (bottom of the word span), which is the
+    // last popW() result in both shapes, so the verdict is identical.
+    long packed;
+    if (wordSlots == 1) {
       packed = f.popW();
+    } else {
+      packed = 0;
+      for (int i = 0; i < wordSlots; i++) {
+        packed = f.popW();
+      }
     }
     // Folded nested mask (lazy geometries): no MaskFrame exists to
     // restore, so the pre-catch mask rides in the packed word's low
@@ -112,7 +128,11 @@ public final class ExceptionFamily {
    * (the caller then takes {@link MaskFrame#finishInline}).
    */
   public static boolean finishMaskNoExc(Fiber f, int expectedDepthRefs) {
-    if (f == null || f.rsp < 1 || f.stackDepthRefs() != expectedDepthRefs
+    // Wave 286-e12: direct depth read (see popCatchNoExc) and a word-floor
+    // guard so a word-stolen mask frame declines with zero mutation instead
+    // of throwing from popW() after popR() already dropped the frame ref.
+    if (f == null || f.rsp < 1 || f.committedR + f.rsp != expectedDepthRefs
+        || f.stackDepthWords() < 1
         || f.rs[f.rsp - 1] != MaskFrame.frame() || !verdictOk(f)) {
       return false;
     }
@@ -138,7 +158,7 @@ public final class ExceptionFamily {
       return false;
     }
     if (expectedSkipTop != null
-        && (f.rsp < 1 || f.stackDepthRefs() != -signedDepth || f.rs[f.rsp - 1] != expectedSkipTop)) {
+        && (f.rsp < 1 || f.committedR + f.rsp != -signedDepth || f.rs[f.rsp - 1] != expectedSkipTop)) {
       return false;
     }
     if (!verdictOk(f)) {
