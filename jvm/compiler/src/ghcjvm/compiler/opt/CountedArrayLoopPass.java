@@ -708,6 +708,11 @@ public final class CountedArrayLoopPass implements JstgPass {
       c.ctx.recordRewrite(NAME, "fill");
       return out;
     }
+    out = tryArrayFusion(c, l, b, loop, h);
+    if (out != null) {
+      c.ctx.recordRewrite(NAME, "array-fusion");
+      return out;
+    }
     return null;
   }
 
@@ -5696,6 +5701,429 @@ public final class CountedArrayLoopPass implements JstgPass {
       }
       return List.copyOf(out);
     }
+  }
+
+  // ------------------------------------------------- Array# element fusion
+  //
+  // Note [Counted Array# element fusion]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // Two counted shapes step a plain Int# index over an Array#-family
+  // carrier with one element operation per iteration:
+  //
+  //   fold: case indexArray# arr idx of (# e #) ->
+  //           case +# acc e of acc2 -> case +# idx 1 of idx2 ->
+  //             loop(acc2, idx2, arr, len, ...)
+  //   fill: case writeArray# marr idx val st of st1 ->
+  //           case +# idx 1 of idx2 -> loop(idx2, ..., st1)
+  //
+  // The rewrite fuses a strict left fold (fold) or a generator fill
+  // (fill) over the counted index: when both idx < len and idx+1 < len
+  // hold at the loop head, two element steps run back to back (loads and
+  // stores in the original order, the identical +# fold in the identical
+  // operand order) and control tail-calls the original loop at idx+2;
+  // every other entry (0 or 1 elements left, negative or empty ranges)
+  // runs the untouched scalar body verbatim as the epilogue. The nested
+  // dispatch is load-bearing for bounds soundness: idx < len alone would
+  // let idx+1 wrap when idx is Int# max and len <= 0, whereas the pair of
+  // tests also covers the idx = -1 wrap-to-0 case, so the second
+  // indexArray#/writeArray# only ever runs at an index the scalar loop
+  // itself would have visited next. A negative idx still reaches the
+  // fused arm only when both tests pass, and then indexArray# raises the
+  // same bounds error the scalar head would raise first.
+  //
+  // Strict FV gate (all fail closed, scalar loop kept): plain heads only
+  // (no affine prelude, no peeled unboxes); len is the captured
+  // invariant bound (parseHead forbids a threaded/shadowed bound), and
+  // arr, acc and (for fills) val/state are loop arguments threaded
+  // unchanged or exactly as the
+  // scalar tail threads them; the fold operands are precisely the
+  // loop-carried accumulator and the loaded element; every chain binder
+  // is distinct from the loop arguments and the exit-test binder, and
+  // the exit arm mentions none of them. Any extra free variable, swapped
+  // tail argument, rep mismatch, or unsupported primop refuses the site.
+
+  /** Parsed fold shape: positions plus the load-case shape to re-emit. */
+  private record AIdxMatch(int arrPos, int accPos, Ident tupleCon,
+      AltType loadAltType, boolean swapped) {}
+
+  /** Parsed fill shape: positions of arr/state/val loop arguments. */
+  private record AWriteMatch(int arrPos, int statePos, int valPos,
+      AltType writeAltType) {}
+
+  /** True when {@code key} is mentioned free-ish anywhere in {@code e}. */
+  private static boolean mentionsKey(Expr e, String key) {
+    if (e instanceof App a) {
+      if (a.fun().key().equals(key)) {
+        return true;
+      }
+      for (Arg arg : a.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof ConE c) {
+      if (c.con().key().equals(key)) {
+        return true;
+      }
+      for (Arg arg : c.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof OpE o) {
+      for (Arg arg : o.args()) {
+        if (arg instanceof VarArg v && v.id().key().equals(key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof CaseE c) {
+      if (mentionsKey(c.scrut(), key)) {
+        return true;
+      }
+      for (Alt a : c.alts()) {
+        if (mentionsKey(a.rhs(), key)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (e instanceof LetE l) {
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && mentionsKey(cl.body(), key)) {
+          return true;
+        }
+      }
+      return mentionsKey(l.body(), key);
+    }
+    if (e instanceof TickE t) {
+      return mentionsKey(t.body(), key);
+    }
+    return false;
+  }
+
+  /** Loop-argument position of {@code key} with exactly {@code reps}. */
+  private static int argPosReps(Head h, String key, List<Rep> reps) {
+    for (int i = 0; i < h.args().size(); i++) {
+      Binder a = h.args().get(i);
+      if (a.id().key().equals(key) && a.reps().equals(reps)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /** True when every non-special tail arg threads its own loop arg. */
+  private static boolean tailThreadsArgs(Head h, App tail, int skipA, int skipB) {
+    for (int p = 0; p < tail.args().size(); p++) {
+      if (p == skipA || p == skipB) {
+        continue;
+      }
+      Arg a = tail.args().get(p);
+      if (a instanceof VarArg v && v.id().key().equals(h.args().get(p).id().key())) {
+        continue;
+      }
+      if ((a instanceof LitArg
+          || (a instanceof VarArg vv && "void#".equals(vv.id().name())))
+          && isVoidBinder(h.args().get(p))) {
+        continue;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  /** Distinct from every loop argument and each other, and not the idx. */
+  private static boolean chainBindersFresh(Head h, List<String> keys) {
+    Set<String> seen = new HashSet<>();
+    for (String k : keys) {
+      if (!seen.add(k) || k.equals(h.idxKey()) || k.equals(h.loopKey())) {
+        return false;
+      }
+      for (Binder a : h.args()) {
+        if (a.id().key().equals(k)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * One {@code case +# idx 1 of sb -> REST} step case, or null when the
+   * shape differs in any binder, literal, rep, or alternative.
+   */
+  private record StepCase(String stepKey, Expr rest) {}
+
+  private static StepCase matchStepCase(Expr e, String idxKey) {
+    if (!(e instanceof CaseE sc) || sc.alts().size() != 1
+        || !sc.altType().t().equals("prim")
+        || !sc.binder().reps().equals(INT)) {
+      return null;
+    }
+    Alt alt = sc.alts().get(0);
+    if (!alt.c().equals("default") || !alt.binders().isEmpty() || alt.lit() != null) {
+      return null;
+    }
+    if (!(sc.scrut() instanceof OpE plus) || !plus.op().name().equals("+#")
+        || plus.args().size() != 2 || !plus.resultReps().equals(INT)
+        || !argKey(plus.args().get(0), idxKey)
+        || !isIntLit(plus.args().get(1), "1")) {
+      return null;
+    }
+    return new StepCase(sc.binder().id().key(), alt.rhs());
+  }
+
+  /** Parse the indexArray# strict-fold body; null on any deviation. */
+  private static AIdxMatch matchArrayFold(Head h) {
+    if (!(h.bodyArm() instanceof CaseE lc) || lc.alts().size() != 1
+        || !(lc.scrut() instanceof OpE load)
+        || !load.op().name().equals("indexArray#") || load.args().size() != 2
+        || !load.resultReps().equals(List.of(Rep.LIFTED))
+        || !(load.args().get(0) instanceof VarArg arrV)
+        || !argKey(load.args().get(1), h.idxKey())) {
+      return null;
+    }
+    int arrPos = argPosReps(h, arrV.id().key(), List.of(Rep.UNLIFTED));
+    Alt alt = lc.alts().get(0);
+    if (arrPos < 0 || !alt.c().equals("data") || alt.binders().size() != 1
+        || !alt.binders().get(0).reps().equals(INT)) {
+      return null;
+    }
+    String elemKey = alt.binders().get(0).id().key();
+    if (!(alt.rhs() instanceof CaseE fc) || fc.alts().size() != 1
+        || !fc.altType().t().equals("prim") || !fc.binder().reps().equals(INT)
+        || !(fc.scrut() instanceof OpE fold) || !fold.op().name().equals("+#")
+        || fold.args().size() != 2 || !fold.resultReps().equals(INT)) {
+      return null;
+    }
+    Alt falt = fc.alts().get(0);
+    if (!falt.c().equals("default") || !falt.binders().isEmpty()
+        || falt.lit() != null) {
+      return null;
+    }
+    int accPos;
+    boolean swapped;
+    if (argKey(fold.args().get(0), elemKey)
+        && fold.args().get(1) instanceof VarArg accV) {
+      swapped = true;
+      accPos = argPosReps(h, accV.id().key(), INT);
+    } else if (argKey(fold.args().get(1), elemKey)
+        && fold.args().get(0) instanceof VarArg accV) {
+      swapped = false;
+      accPos = argPosReps(h, accV.id().key(), INT);
+    } else {
+      return null;
+    }
+    if (accPos < 0 || accPos == h.idxPos() || accPos == arrPos) {
+      return null;
+    }
+    StepCase step = matchStepCase(falt.rhs(), h.idxKey());
+    if (step == null || !(step.rest() instanceof App tail)
+        || !tail.fun().key().equals(h.loopKey())
+        || tail.args().size() != h.args().size()
+        || !argKey(tail.args().get(h.idxPos()), step.stepKey())
+        || !argKey(tail.args().get(accPos), fc.binder().id().key())
+        || !tailThreadsArgs(h, tail, h.idxPos(), accPos)) {
+      return null;
+    }
+    if (!chainBindersFresh(h, List.of(lc.binder().id().key(), elemKey,
+        fc.binder().id().key(), step.stepKey()))
+        || mentionsKey(h.exitArm(), elemKey)
+        || mentionsKey(h.exitArm(), fc.binder().id().key())
+        || mentionsKey(h.exitArm(), step.stepKey())) {
+      return null;
+    }
+    return new AIdxMatch(arrPos, accPos, alt.con(), lc.altType(), swapped);
+  }
+
+  /** Parse the writeArray# generator-fill body; null on any deviation. */
+  private static AWriteMatch matchArrayFill(Head h) {
+    if (!(h.bodyArm() instanceof CaseE wc) || wc.alts().size() != 1
+        || !wc.altType().t().equals("prim") || !wc.binder().reps().equals(List.of(Rep.VOID))
+        || !(wc.scrut() instanceof OpE store)
+        || !store.op().name().equals("writeArray#") || store.args().size() != 4
+        || !store.resultReps().equals(List.of(Rep.VOID))
+        || !(store.args().get(0) instanceof VarArg arrV)
+        || !argKey(store.args().get(1), h.idxKey())
+        || !(store.args().get(2) instanceof VarArg valV)
+        || !(store.args().get(3) instanceof VarArg stV)) {
+      return null;
+    }
+    Alt alt = wc.alts().get(0);
+    int arrPos = argPosReps(h, arrV.id().key(), List.of(Rep.UNLIFTED));
+    int statePos = argPosReps(h, stV.id().key(), List.of(Rep.VOID));
+    int valPos = -1;
+    for (int i = 0; i < h.args().size(); i++) {
+      if (h.args().get(i).id().key().equals(valV.id().key())) {
+        valPos = i;
+      }
+    }
+    if (!alt.c().equals("default") || !alt.binders().isEmpty() || alt.lit() != null
+        || arrPos < 0 || statePos < 0 || valPos < 0
+        || valPos == h.idxPos() || valPos == arrPos || valPos == statePos
+        || statePos == h.idxPos() || arrPos == h.idxPos()) {
+      return null;
+    }
+    StepCase step = matchStepCase(alt.rhs(), h.idxKey());
+    if (step == null || !(step.rest() instanceof App tail)
+        || !tail.fun().key().equals(h.loopKey())
+        || tail.args().size() != h.args().size()
+        || !argKey(tail.args().get(h.idxPos()), step.stepKey())
+        || !argKey(tail.args().get(statePos), wc.binder().id().key())
+        || !tailThreadsArgs(h, tail, h.idxPos(), statePos)) {
+      return null;
+    }
+    if (!chainBindersFresh(h, List.of(wc.binder().id().key(), step.stepKey()))
+        || mentionsKey(h.exitArm(), wc.binder().id().key())
+        || mentionsKey(h.exitArm(), step.stepKey())) {
+      return null;
+    }
+    return new AWriteMatch(arrPos, statePos, valPos, wc.altType());
+  }
+
+  /** Rebuild the loop with {@code dispatch} as its body arm (see wrapLoop). */
+  private static Expr rebuildLoopBody(Ctx c, LetE l, Bind b, Closure loop,
+      Head h, Expr dispatch) {
+    Alt newBodyAlt = new Alt(h.bodyAlt().c(), h.bodyAlt().con(),
+        h.bodyAlt().lit(), h.bodyAlt().binders(), dispatch);
+    List<Alt> alts = new ArrayList<>();
+    for (Alt a : ((CaseE) loop.body()).alts()) {
+      alts.add(a == h.bodyAlt() ? newBodyAlt : a);
+    }
+    CaseE exit = (CaseE) loop.body();
+    CaseE rebuilt = new CaseE(exit.scrut(), exit.binder(), exit.altType(),
+        List.copyOf(alts));
+    Closure rebuiltLoop = new Closure(loop.update(), loop.ccs(), loop.free(),
+        loop.args(), rebuilt, loop.typeReps(), loop.deadEnd());
+    return new LetE(l.noEscape(), l.rec(),
+        List.of(new Bind(b.binder(), rebuiltLoop)), l.body());
+  }
+
+  /** Nested bounds dispatch: scalar epilogue unless two steps fit. */
+  private static Expr arrayDispatch(Ctx c, Head h, Binder ip1B, Expr fused) {
+    Binder ltInner = new Binder(c.mint("lt"), INT, false);
+    Binder ltOuter = new Binder(c.mint("lt"), INT, false);
+    Expr inner = new CaseE(
+        op("<#", List.of(var(ip1B.id()), h.lenArg()), INT), ltInner,
+        primAlt(Rep.INT), List.of(defaultAlt(fused), litAlt("1", h.bodyArm())));
+    Expr withIp1 = primCase(ip1B, Rep.INT,
+        op("+#", List.of(var(h.args().get(h.idxPos()).id()),
+            new LitArg(intLit("1"))), INT),
+        inner);
+    return new CaseE(
+        op("<#", List.of(var(h.args().get(h.idxPos()).id()), h.lenArg()), INT),
+        ltOuter, primAlt(Rep.INT),
+        List.of(defaultAlt(withIp1), litAlt("1", h.bodyArm())));
+  }
+
+  /**
+   * Fuse a counted indexArray# strict fold or writeArray# fill (see Note
+   * [Counted Array# element fusion]). Plain heads only; every constructed
+   * primop must be admitted by Primops.supported.
+   */
+  private static Expr tryArrayFusion(Ctx c, LetE l, Bind b, Closure loop, Head h) {
+    // parseHead contract: the bound is a captured invariant, never a
+    // threaded argument and never shadowed below the head.
+    boolean lenCaptured = false;
+    for (Ident f : loop.free()) {
+      if (f.key().equals(h.lenKey())) {
+        lenCaptured = true;
+      }
+    }
+    if (h.affine() || !h.peeledUnboxes().isEmpty() || h.lenKey() == null
+        || !lenCaptured || argPosReps(h, h.lenKey(), INT) >= 0
+        || !Primops.supported("indexArray#") || !Primops.supported("writeArray#")
+        || !Primops.supported("+#") || !Primops.supported("<#")) {
+      return null;
+    }
+    AIdxMatch fm = matchArrayFold(h);
+    if (fm != null) {
+      Binder ip1B = new Binder(c.mint("ip1"), INT, false);
+      Binder idx2B = new Binder(c.mint("idx2"), INT, false);
+      Binder elemB0 = new Binder(c.mint("e0"), INT, false);
+      Binder elemB1 = new Binder(c.mint("e1"), INT, false);
+      Binder fb0 = new Binder(c.mint("f0"), INT, false);
+      Binder fb1 = new Binder(c.mint("f1"), INT, false);
+      Binder tb0 = new Binder(c.mint("tb"), List.of(Rep.LIFTED), false);
+      Binder tb1 = new Binder(c.mint("tb"), List.of(Rep.LIFTED), false);
+      Ident origTailFun = ((App) lastTail(h)).fun();
+      List<Arg> tailArgs = new ArrayList<>(((App) lastTail(h)).args());
+      tailArgs.set(h.idxPos(), var(idx2B.id()));
+      tailArgs.set(fm.accPos(), var(fb1.id()));
+      Expr tail = primCase(idx2B, Rep.INT,
+          op("+#", List.of(var(ip1B.id()), new LitArg(intLit("1"))), INT),
+          new App(origTailFun, List.copyOf(tailArgs)));
+      Expr fold1 = primCase(fb1, Rep.INT,
+          op("+#", fm.swapped()
+              ? List.of(var(elemB1.id()), var(fb0.id()))
+              : List.of(var(fb0.id()), var(elemB1.id())), INT),
+          tail);
+      Expr load1 = new CaseE(
+          op("indexArray#", List.of(
+              var(h.args().get(fm.arrPos()).id()), var(ip1B.id())),
+              List.of(Rep.LIFTED)),
+          tb1, fm.loadAltType(),
+          List.of(new Alt("data", fm.tupleCon(), null, List.of(elemB1), fold1)));
+      Expr fold0 = primCase(fb0, Rep.INT,
+          op("+#", fm.swapped()
+              ? List.of(var(elemB0.id()),
+                  var(h.args().get(fm.accPos()).id()))
+              : List.of(var(h.args().get(fm.accPos()).id()),
+                  var(elemB0.id())), INT),
+          load1);
+      Expr load0 = new CaseE(
+          op("indexArray#", List.of(
+              var(h.args().get(fm.arrPos()).id()),
+              var(h.args().get(h.idxPos()).id())),
+              List.of(Rep.LIFTED)),
+          tb0, fm.loadAltType(),
+          List.of(new Alt("data", fm.tupleCon(), null, List.of(elemB0), fold0)));
+      return rebuildLoopBody(c, l, b, loop, h, arrayDispatch(c, h, ip1B, load0));
+    }
+    AWriteMatch wm = matchArrayFill(h);
+    if (wm != null) {
+      Binder ip1B = new Binder(c.mint("ip1"), INT, false);
+      Binder idx2B = new Binder(c.mint("idx2"), INT, false);
+      Binder w0B = new Binder(c.mint("w0"), List.of(Rep.VOID), false);
+      Binder w1B = new Binder(c.mint("w1"), List.of(Rep.VOID), false);
+      // Recover the scalar tail argument template (val threads unchanged).
+      App scalarTail = (App) lastTail(h);
+      List<Arg> tailArgs = new ArrayList<>(scalarTail.args());
+      tailArgs.set(h.idxPos(), var(idx2B.id()));
+      tailArgs.set(wm.statePos(), var(w1B.id()));
+      Expr tail = primCase(idx2B, Rep.INT,
+          op("+#", List.of(var(ip1B.id()), new LitArg(intLit("1"))), INT),
+          new App(scalarTail.fun(), List.copyOf(tailArgs)));
+      Arg valArg = var(h.args().get(wm.valPos()).id());
+      Expr store1 = primCase(w1B, Rep.VOID,
+          op("writeArray#", List.of(
+              var(h.args().get(wm.arrPos()).id()), var(ip1B.id()), valArg,
+              var(w0B.id())), List.of(Rep.VOID)),
+          tail);
+      Expr store0 = primCase(w0B, Rep.VOID,
+          op("writeArray#", List.of(
+              var(h.args().get(wm.arrPos()).id()),
+              var(h.args().get(h.idxPos()).id()), valArg,
+              var(h.args().get(wm.statePos()).id())), List.of(Rep.VOID)),
+          store1);
+      return rebuildLoopBody(c, l, b, loop, h, arrayDispatch(c, h, ip1B, store0));
+    }
+    return null;
+  }
+
+  /** The scalar tail App of a matched fold/fill body arm. */
+  private static Expr lastTail(Head h) {
+    Expr e = h.bodyArm();
+    while (e instanceof CaseE ce && ce.alts().size() == 1) {
+      e = ce.alts().get(0).rhs();
+    }
+    return e;
   }
 
 }

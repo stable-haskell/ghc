@@ -29,6 +29,7 @@ import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.TyConEntry;
 import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.compiler.Primops;
 import ghcjvm.rts.Json;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -534,6 +535,14 @@ public final class StreamFoldFusionPass implements JstgPass {
     Expr indexUnboxed = tryUnboxIndexCalls(ctx, c, body, ctors, topKeys, taken, scope, doc);
     if (indexUnboxed != body) {
       body = indexUnboxed;
+      collectStrictKeys(body, taken);
+    }
+    // W287: counted indexArray# generator feeding a strict left fold
+    // fuses to one counted strict loop (no (:) spine, no generator
+    // tail thunks). Disjoint from the shapes above.
+    Expr arrayFused = fuseCountedArrayStrictFold(ctx, c, body, ctors, topKeys, taken, doc);
+    if (arrayFused != body) {
+      body = arrayFused;
       collectStrictKeys(body, taken);
     }
     if (body != c.body()) {
@@ -14502,4 +14511,356 @@ public final class StreamFoldFusionPass implements JstgPass {
     ctx.recordRewrite(NAME, "bytestring-index-unboxed");
     return idxCase;
   }
+
+  // ------------------------------------------- counted-array strict fold
+  //
+  // Note [Counted array strict-fold fusion]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // A strict left fold over a counted indexArray# generator list has the
+  // shape (all inside one rec let, both workers capture-free):
+  //
+  //   gen i hi arr = case >=# i hi of { 1# -> [];
+  //     default -> case indexArray# arr i of (# e #) ->
+  //                  case +# i 1 of i2 -> e : gen i2 hi arr }
+  //   go acc xs = case xs of { [] -> <exit[acc]>;
+  //     (:) y ys -> case acc of a# { default ->
+  //                     case +# a# y of acc2 -> go acc2 ys } }
+  //   ... go init (gen lo hi arr) ...
+  //
+  // The rewrite replaces the call with one closed counted strict loop:
+  // the >=# i hi bound is the exact generator bound (initial, empty and
+  // negative ranges exit through the original [] exit template without
+  // touching the array, preserving the lazy generator's refusal to force
+  // its tail), each step loads indexArray# arr i, forces the accumulator
+  // with the identical case a# of the strict arm, folds with the
+  // identical operand order, and recurses at i+1. No (:) cell and no
+  // generator tail thunk is allocated; the two dead workers are pruned
+  // by the following peephole pass.
+  //
+  // Strict FV gate (all fail closed, input returned identically): both
+  // workers capture-free with exact arities/reps; [] and (:) are the
+  // document constructors of those names; the fold step is exactly
+  // +# over the strict accumulator binder and the cons head (either
+  // order) tail-calling go with the cons tail; every generator binder
+  // is distinct from both workers' arguments; the exit template is the
+  // accumulator itself or its single-default Int# unbox case; all four
+  // call arguments are plain VarArg/LitArg. Any capture, lazy (uncased)
+  // accumulator, swapped generator bound, or non-plain call argument
+  // refuses the site.
+
+  /** Parsed strict-fold worker: cons binders plus strict-step shape. */
+  private record SfGo(String accKey, String headKey, String tailKey,
+      boolean swapped, Expr exitTemplate) {}
+
+  /** Parsed counted generator worker. */
+  private record SfGen(String iKey, String hiKey, String arrKey,
+      Ident tupleCon, AltType loadAltType, boolean swappedExit) {}
+
+  private static OpE sfOp(String name, List<Arg> args, List<Rep> reps) {
+    return new OpE(new Op("primop", name, null, null, null, null, null),
+        List.copyOf(args), List.copyOf(reps), null);
+  }
+
+  private static boolean sfIsVar(Arg a, String key) {
+    return a instanceof VarArg v && v.id().key().equals(key);
+  }
+
+  /** Zero-arg App scrutinee naming {@code key} (this IR has no VarE). */
+  private static boolean sfIsAppVar(Expr e, String key) {
+    return e instanceof App a && a.args().isEmpty() && a.fun().key().equals(key);
+  }
+
+  private static boolean sfIsIntLit(Arg a, String value) {
+    return a instanceof LitArg l && "number".equals(l.lit().kind())
+        && "int".equals(l.lit().type()) && value.equals(l.lit().value());
+  }
+
+  private static boolean sfReps(Binder b, Rep rep) {
+    return b.reps().equals(List.of(rep));
+  }
+
+  /** Parse the strict fold worker; null on any deviation. */
+  private static SfGo sfParseGo(Closure go, Ident nilCon, Ident consCon) {
+    if (go.args().size() != 2 || !go.free().isEmpty()
+        || !sfReps(go.args().get(0), Rep.INT) || !sfReps(go.args().get(1), Rep.LIFTED)
+        || !(go.body() instanceof CaseE xsCase)
+        || !sfIsAppVar(xsCase.scrut(), go.args().get(1).id().key())
+        || xsCase.alts().size() != 2) {
+      return null;
+    }
+    String accKey = go.args().get(0).id().key();
+    Alt nilAlt = null;
+    Alt consAlt = null;
+    for (Alt a : xsCase.alts()) {
+      if (!a.c().equals("data") || a.con() == null) {
+        return null;
+      }
+      if (a.con().key().equals(nilCon.key()) && a.binders().isEmpty()) {
+        if (nilAlt != null) {
+          return null;
+        }
+        nilAlt = a;
+      } else if (a.con().key().equals(consCon.key()) && a.binders().size() == 2
+          && sfReps(a.binders().get(0), Rep.INT)
+          && sfReps(a.binders().get(1), Rep.LIFTED)) {
+        if (consAlt != null) {
+          return null;
+        }
+        consAlt = a;
+      } else {
+        return null;
+      }
+    }
+    if (nilAlt == null || consAlt == null) {
+      return null;
+    }
+    // Exit template: acc itself, or its single-default Int# unbox case.
+    Expr exitT = nilAlt.rhs();
+    boolean exitOk = sfIsAppVar(exitT, accKey)
+        || exitT instanceof CaseE ec && ec.alts().size() == 1
+            && sfReps(ec.binder(), Rep.INT)
+            && ec.altType().t().equals("prim")
+            && sfIsAppVar(ec.scrut(), accKey)
+            && ec.alts().get(0).c().equals("default")
+            && ec.alts().get(0).binders().isEmpty()
+            && sfIsAppVar(ec.alts().get(0).rhs(), ec.binder().id().key());
+    if (!exitOk) {
+      return null;
+    }
+    String headKey = consAlt.binders().get(0).id().key();
+    String tailKey = consAlt.binders().get(1).id().key();
+    // Strict arm: case acc of a# -> case +# a# y of acc2 -> go acc2 ys.
+    if (!(consAlt.rhs() instanceof CaseE accCase) || accCase.alts().size() != 1
+        || !accCase.altType().t().equals("prim") || !sfReps(accCase.binder(), Rep.INT)
+        || !sfIsAppVar(accCase.scrut(), accKey)
+        || !accCase.alts().get(0).c().equals("default")
+        || !accCase.alts().get(0).binders().isEmpty()) {
+      return null;
+    }
+    String strictKey = accCase.binder().id().key();
+    if (!(accCase.alts().get(0).rhs() instanceof CaseE foldCase)
+        || foldCase.alts().size() != 1 || !foldCase.altType().t().equals("prim")
+        || !sfReps(foldCase.binder(), Rep.INT)
+        || !(foldCase.scrut() instanceof OpE fold)
+        || !fold.op().name().equals("+#") || fold.args().size() != 2
+        || !fold.resultReps().equals(List.of(Rep.INT))
+        || !foldCase.alts().get(0).c().equals("default")
+        || !foldCase.alts().get(0).binders().isEmpty()) {
+      return null;
+    }
+    boolean swapped;
+    if (sfIsVar(fold.args().get(0), strictKey) && sfIsVar(fold.args().get(1), headKey)) {
+      swapped = false;
+    } else if (sfIsVar(fold.args().get(0), headKey)
+        && sfIsVar(fold.args().get(1), strictKey)) {
+      swapped = true;
+    } else {
+      return null;
+    }
+    if (!(foldCase.alts().get(0).rhs() instanceof App tail)
+        || tail.args().size() != 2
+        || !sfIsVar(tail.args().get(0), foldCase.binder().id().key())
+        || !sfIsVar(tail.args().get(1), tailKey)) {
+      return null;
+    }
+    // Chain binders distinct from the worker arguments and each other.
+    Set<String> chain = new HashSet<>(List.of(xsCase.binder().id().key(),
+        strictKey, foldCase.binder().id().key(), headKey, tailKey));
+    if (chain.size() != 5 || chain.contains(accKey)
+        || chain.contains(go.args().get(1).id().key())) {
+      return null;
+    }
+    return new SfGo(accKey, headKey, tailKey, swapped, exitT);
+  }
+
+  /** Parse the counted indexArray# generator; null on any deviation. */
+  private static SfGen sfParseGen(Closure gen, String genKey, Ident nilCon,
+      Ident consCon) {
+    if (gen.args().size() != 3 || !gen.free().isEmpty()
+        || !sfReps(gen.args().get(0), Rep.INT) || !sfReps(gen.args().get(1), Rep.INT)
+        || !sfReps(gen.args().get(2), Rep.UNLIFTED)
+        || !(gen.body() instanceof CaseE bound)
+        || !(bound.scrut() instanceof OpE test) || !test.op().name().equals(">=#")
+        || test.args().size() != 2
+        || !test.resultReps().equals(List.of(Rep.INT))
+        || !sfIsVar(test.args().get(0), gen.args().get(0).id().key())
+        || !sfIsVar(test.args().get(1), gen.args().get(1).id().key())
+        || !bound.altType().t().equals("prim") || bound.alts().size() != 2) {
+      return null;
+    }
+    String iKey = gen.args().get(0).id().key();
+    String hiKey = gen.args().get(1).id().key();
+    String arrKey = gen.args().get(2).id().key();
+    Alt nilArm = null;
+    Alt bodyArm = null;
+    for (Alt a : bound.alts()) {
+      if (a.c().equals("lit") && a.binders().isEmpty() && a.lit() != null
+          && "1".equals(a.lit().value()) && "number".equals(a.lit().kind())
+          && "int".equals(a.lit().type())) {
+        nilArm = a;
+      } else if (a.c().equals("default") && a.binders().isEmpty()) {
+        bodyArm = a;
+      } else {
+        return null;
+      }
+    }
+    if (nilArm == null || bodyArm == null
+        || !(nilArm.rhs() instanceof ConE nilE)
+        || !nilE.con().key().equals(nilCon.key()) || !nilE.args().isEmpty()) {
+      return null;
+    }
+    if (!(bodyArm.rhs() instanceof CaseE load) || load.alts().size() != 1
+        || !(load.scrut() instanceof OpE idx)
+        || !idx.op().name().equals("indexArray#") || idx.args().size() != 2
+        || !idx.resultReps().equals(List.of(Rep.LIFTED))
+        || !sfIsVar(idx.args().get(0), arrKey) || !sfIsVar(idx.args().get(1), iKey)) {
+      return null;
+    }
+    Alt lalt = load.alts().get(0);
+    if (!lalt.c().equals("data") || lalt.binders().size() != 1
+        || !sfReps(lalt.binders().get(0), Rep.INT)) {
+      return null;
+    }
+    String elemKey = lalt.binders().get(0).id().key();
+    if (!(lalt.rhs() instanceof CaseE step) || step.alts().size() != 1
+        || !step.altType().t().equals("prim") || !sfReps(step.binder(), Rep.INT)
+        || !(step.scrut() instanceof OpE plus) || !plus.op().name().equals("+#")
+        || plus.args().size() != 2 || !plus.resultReps().equals(List.of(Rep.INT))
+        || !sfIsVar(plus.args().get(0), iKey) || !sfIsIntLit(plus.args().get(1), "1")
+        || !step.alts().get(0).c().equals("default")
+        || !step.alts().get(0).binders().isEmpty()) {
+      return null;
+    }
+    // Lazy tail thunk: let t = gen i2 hi arr in e : t (threading exact).
+    if (!(step.alts().get(0).rhs() instanceof LetE thunkLet)
+        || thunkLet.binds().size() != 1
+        || !(thunkLet.binds().get(0).rhs() instanceof Closure thunkCl)
+        || !(thunkCl.body() instanceof App tailApp)
+        || !tailApp.fun().key().equals(genKey) || tailApp.args().size() != 3
+        || !sfIsVar(tailApp.args().get(0), step.binder().id().key())
+        || !sfIsVar(tailApp.args().get(1), hiKey)
+        || !sfIsVar(tailApp.args().get(2), arrKey)
+        || !(thunkLet.body() instanceof ConE consE)
+        || !consE.con().key().equals(consCon.key()) || consE.args().size() != 2
+        || !sfIsVar(consE.args().get(0), elemKey)
+        || !sfIsVar(consE.args().get(1),
+            thunkLet.binds().get(0).binder().id().key())) {
+      return null;
+    }
+    Set<String> genChain = new HashSet<>(List.of(bound.binder().id().key(),
+        load.binder().id().key(), elemKey, step.binder().id().key(),
+        thunkLet.binds().get(0).binder().id().key()));
+    if (genChain.size() != 5 || genChain.contains(iKey) || genChain.contains(hiKey)
+        || genChain.contains(arrKey)) {
+      return null;
+    }
+    return new SfGen(iKey, hiKey, arrKey, lalt.con(), load.altType(), false);
+  }
+
+  /**
+   * Fuse {@code go init (gen lo hi arr)} into one counted strict loop
+   * (see Note [Counted array strict-fold fusion]). Returns {@code body}
+   * identically when any gate refuses.
+   */
+  private Expr fuseCountedArrayStrictFold(OptCtx ctx, Closure top, Expr body,
+      Map<String, Constructor> ctors, Set<String> topKeys, Set<String> taken,
+      Doc doc) {
+    if (!Primops.supported(">=#") || !Primops.supported("+#")
+        || !Primops.supported("indexArray#")
+        || !(body instanceof LetE let) || !let.rec() || let.binds().size() != 2
+        || !(let.body() instanceof CaseE entry) || entry.alts().size() != 1
+        || !entry.alts().get(0).c().equals("default")
+        || !entry.alts().get(0).binders().isEmpty()
+        || !(entry.scrut() instanceof App genApp) || genApp.args().size() != 3
+        || !(entry.alts().get(0).rhs() instanceof App call) || call.args().size() != 2
+        || !sfIsVar(call.args().get(1), entry.binder().id().key())
+        || !(call.args().get(0) instanceof VarArg
+            || call.args().get(0) instanceof LitArg)) {
+      return body;
+    }
+    Ident nilCon = findConIdent(ctors, "[]");
+    Ident consCon = findConIdent(ctors, ":");
+    if (nilCon == null || consCon == null) {
+      return body;
+    }
+    Bind goBind = null;
+    Bind genBind = null;
+    for (Bind b : let.binds()) {
+      if (b.binder().id().key().equals(call.fun().key())) {
+        goBind = b;
+      } else if (b.binder().id().key().equals(genApp.fun().key())) {
+        genBind = b;
+      }
+    }
+    if (goBind == null || genBind == null || goBind == genBind
+        || !(goBind.rhs() instanceof Closure go)
+        || !(genBind.rhs() instanceof Closure gen)
+        || !(genApp.args().get(0) instanceof VarArg
+            || genApp.args().get(0) instanceof LitArg)
+        || !(genApp.args().get(1) instanceof VarArg
+            || genApp.args().get(1) instanceof LitArg)
+        || !(genApp.args().get(2) instanceof VarArg
+            || genApp.args().get(2) instanceof LitArg)) {
+      return body;
+    }
+    SfGo g = sfParseGo(go, nilCon, consCon);
+    SfGen s = sfParseGen(gen, genBind.binder().id().key(), nilCon, consCon);
+    if (g == null || s == null) {
+      return body;
+    }
+    Arg initArg = call.args().get(0);
+    Arg loArg = genApp.args().get(0);
+    Arg hiArg = genApp.args().get(1);
+    Arg arrArg = genApp.args().get(2);
+    // Fused closed loop: case >=# i hi -> exit[acc]; default -> strict step.
+    Ident fusedId = freshLocalId("sffused", taken);
+    Binder accF = new Binder(freshLocalId("sfacc", taken), List.of(Rep.INT), false);
+    Binder iF = new Binder(freshLocalId("sfi", taken), List.of(Rep.INT), false);
+    Binder hiF = new Binder(freshLocalId("sfhi", taken), List.of(Rep.INT), false);
+    Binder arrF = new Binder(freshLocalId("sfarr", taken), List.of(Rep.UNLIFTED), false);
+    Binder tbF = new Binder(freshLocalId("sftb", taken), List.of(Rep.LIFTED), false);
+    Binder elemF = new Binder(freshLocalId("sfe", taken), List.of(Rep.INT), false);
+    Binder strictF = new Binder(freshLocalId("sfs", taken), List.of(Rep.INT), false);
+    Binder foldF = new Binder(freshLocalId("sff", taken), List.of(Rep.INT), false);
+    Binder nextF = new Binder(freshLocalId("sfn", taken), List.of(Rep.INT), false);
+    Binder gbF = new Binder(freshLocalId("sfgb", taken), List.of(Rep.INT), false);
+    Expr exitExpr;
+    if (g.exitTemplate() instanceof App) {
+      exitExpr = new App(accF.id(), List.of());
+    } else {
+      CaseE ec = (CaseE) g.exitTemplate();
+      Binder abF = new Binder(freshLocalId("sfab", taken), List.of(Rep.INT), false);
+      exitExpr = new CaseE(new App(accF.id(), List.of()), abF, ec.altType(),
+          List.of(new Alt("default", null, null, List.of(), new App(abF.id(), List.of()))));
+    }
+    Expr tail = new App(fusedId, List.of(new VarArg(foldF.id()),
+        new VarArg(nextF.id()), new VarArg(hiF.id()), new VarArg(arrF.id())));
+    Expr inc = primDefaultCase(sfOp("+#",
+        List.of(new VarArg(iF.id()),
+            new LitArg(new Lit("number", "int", "1", null, null, null, null, null))),
+        List.of(Rep.INT)), nextF, tail);
+    List<Arg> foldArgs = g.swapped()
+        ? List.of(new VarArg(elemF.id()), new VarArg(strictF.id()))
+        : List.of(new VarArg(strictF.id()), new VarArg(elemF.id()));
+    Expr fold = primDefaultCase(sfOp("+#", foldArgs, List.of(Rep.INT)), foldF, inc);
+    Expr strict = primDefaultCase(new App(accF.id(), List.of()), strictF, fold);
+    Expr load = new CaseE(sfOp("indexArray#",
+        List.of(new VarArg(arrF.id()), new VarArg(iF.id())), List.of(Rep.LIFTED)),
+        tbF, s.loadAltType(),
+        List.of(new Alt("data", s.tupleCon(), null, List.of(elemF), strict)));
+    Expr fusedBody = new CaseE(sfOp(">=#",
+        List.of(new VarArg(iF.id()), new VarArg(hiF.id())), List.of(Rep.INT)),
+        gbF, primIntAlt(),
+        List.of(new Alt("lit", null,
+            new Lit("number", "int", "1", null, null, null, null, null),
+            List.of(), exitExpr),
+            new Alt("default", null, null, List.of(), load)));
+    Closure fusedCl = new Closure("reentrant", "current", List.of(),
+        List.of(accF, iF, hiF, arrF), fusedBody, List.of(Rep.INT), false);
+    Bind fusedBind = new Bind(new Binder(fusedId, List.of(Rep.LIFTED), false), fusedCl);
+    Expr fusedCall = new App(fusedId, List.of(initArg, loArg, hiArg, arrArg));
+    ctx.recordRewrite(NAME, "counted-array-strict-fold");
+    return new LetE(true, true, List.of(fusedBind), fusedCall);
+  }
+
 }
