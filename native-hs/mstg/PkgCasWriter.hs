@@ -16,6 +16,7 @@ module PkgCasWriter
   , withCasKeyProfile
   , casFingerprintBytes
   , casSourceKey
+  , casSourceKeyWithFpBytes
   , casKeyHex
   , CasStoreResult (..)
   , CasLoaded (..)
@@ -1421,10 +1422,18 @@ lenPrefixed bs =
 -- CAS schema, unit id, exact source bytes, and sorted dependency
 -- keys (each dependency key must itself be 32 bytes).
 casSourceKey :: CasFingerprint -> String -> B.ByteString -> [B.ByteString] -> B.ByteString
-casSourceKey fp unitId source depKeys = sha256 $
+casSourceKey fp = casSourceKeyWithFpBytes (casFingerprintBytes fp)
+
+-- | 'casSourceKey' over a pre-rendered fingerprint prefix: a
+-- multi-unit batch derives the same @casFingerprintBytes@ input for
+-- every module, so computing it once per batch (instead of six
+-- length-prefixed builder passes per key) is byte-identical and
+-- removes the repeated prefix work from DAG planning and loads.
+casSourceKeyWithFpBytes :: B.ByteString -> String -> B.ByteString -> [B.ByteString] -> B.ByteString
+casSourceKeyWithFpBytes fpBytes unitId source depKeys = sha256 $
   B.concat
     [ utf8Encode "pkg-cas-key/2"
-    , casFingerprintBytes fp
+    , fpBytes
     , pkgCasSchemaTag
     , BL.toStrict (BB.toLazyByteString (putU32le pkgCasSchemaVersion))
     , lenPrefixed (utf8Encode unitId)
@@ -1523,7 +1532,11 @@ planCasDag fp target specs
           | otherwise = Right ()
     effectiveDeps s = sort (Set.toList (Set.delete (cdsUnitId s) (Set.fromList (cdsDeps s))))
     buildPlans tfp allSpecs =
-      let byId = Map.fromList [(cdsUnitId s, s) | s <- allSpecs]
+      -- One fingerprint prefix for the whole batch (see
+      -- 'casSourceKeyWithFpBytes'): every SCC and member key below
+      -- shares it instead of re-rendering the prefix per key.
+      let fpBytes = casFingerprintBytes tfp
+          byId = Map.fromList [(cdsUnitId s, s) | s <- allSpecs]
           depsOf uid = case Map.lookup uid byId of
             Just s -> effectiveDeps s
             Nothing -> []
@@ -1573,7 +1586,7 @@ planCasDag fp target specs
                   CyclicSCC _ -> True
                   AcyclicSCC _ -> False
                 sccKey =
-                  casSourceKey tfp
+                  casSourceKeyWithFpBytes fpBytes
                     ("scc/" ++ intercalate "+" members)
                     (B.concat [cdsSource (byId Map.! u) | u <- members])
                     extKeys
@@ -1581,8 +1594,9 @@ planCasDag fp target specs
                   | isCyclic = sort (extKeys ++ [sccKey])
                   | otherwise = sort [keyOf Map.! d | d <- depsOf u]
                 mkPlan u =
-                  let k = casSourceKey tfp u (cdsSource (byId Map.! u)) (effKeys u)
-                   in CasDagPlan u k (casKeyHex k) (effKeys u) (depths Map.! i)
+                  let ks = effKeys u
+                      k = casSourceKeyWithFpBytes fpBytes u (cdsSource (byId Map.! u)) ks
+                   in CasDagPlan u k (casKeyHex k) ks (depths Map.! i)
                 plansHere = map mkPlan members
                 keyOf' = foldl (\m p -> Map.insert (cdpUnitId p) (cdpKey p) m) keyOf plansHere
              in go rest keyOf' (acc ++ plansHere)
@@ -1619,18 +1633,18 @@ planCasDagIface fp target specs = do
   mapM_ checkSpec specs
   ifacePlans <- planCasDag fp target [CasDagSpec (cidsUnitId s) (cidsIface s) (cidsDeps s) | s <- specs]
   let byUnit = Map.fromList [(cdpUnitId p, p) | p <- ifacePlans]
-      tfp = targetCasFingerprint fp target
-  mapM (planOf byUnit tfp) specs
+      fpBytes = casFingerprintBytes (targetCasFingerprint fp target)
+  mapM (planOf byUnit fpBytes) specs
   where
     checkSpec s
       | null (cidsUnitId s) = Left "cas-iface-dag: empty unit id"
       | B.null (cidsIface s) = Left ("cas-iface-dag: empty ModIface hash for " ++ cidsUnitId s)
       | otherwise = Right ()
-    planOf byUnit tfp s = case Map.lookup (cidsUnitId s) byUnit of
+    planOf byUnit fpBytes s = case Map.lookup (cidsUnitId s) byUnit of
       Nothing -> Left ("cas-iface-dag: no interface plan for " ++ cidsUnitId s)
       Just ip ->
         let deps = cdpKey ip : cdpDepKeys ip
-            k = casSourceKey tfp (cidsUnitId s) (cidsSource s) deps
+            k = casSourceKeyWithFpBytes fpBytes (cidsUnitId s) (cidsSource s) deps
          in Right (CasDagPlan (cidsUnitId s) k (casKeyHex k) deps (cdpDepth ip))
 
 -- | Plan one iface-selective batch under several target epochs at
@@ -1754,7 +1768,7 @@ storeCasModule dir fp unitId source depKeys bmstg hi unit
         createDirectoryIfMissing True dir
         let key = casSourceKey fp unitId source depKeys
             (pkgPath, bmstgPath, hiPath, metaPath) = casEntryPaths dir key
-            meta = utf8Encode (renderMetaDag fp unitId bmstg hi (casSourceKey fp unitId source depKeys) depKeys)
+            meta = utf8Encode (renderMetaDag fp unitId bmstg hi key depKeys)
         -- Exclusive entry lock for the whole four-file commit: a
         -- concurrent store of the same key serializes instead of
         -- interleaving installs, and a concurrent load (shared lock)
@@ -1846,7 +1860,7 @@ loadCasModuleInner dir fp unitId source depKeys = do
           pure (Left "cas-refuse: meta fingerprint mismatch")
       | either (const True) (const False) (checkCasMetaProfile metaText (cfTriple fp) (cfRtsAbi fp) (cfOptLevel fp)) =
           pure (Left "cas-refuse: meta key-profile mismatch")
-      | either (const True) (const False) (checkCasMetaDag metaText (casKeyHex (casSourceKey fp unitId source depKeys)) (map casKeyHex depKeys)) =
+      | either (const True) (const False) (checkCasMetaDag metaText (casKeyHex key) (map casKeyHex depKeys)) =
           pure (Left "cas-refuse: meta dag epoch mismatch")
       | otherwise = do
           bmstgRes <- readEntryFile "bmstg" bmstgPath

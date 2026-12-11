@@ -87,6 +87,8 @@ module PkgCasUnitLoader
   , wayFromCode
   , wayName
   , openUnitPack
+  , epochOfPackBytes
+  , checkEpochsAgree
   , unitSelfHash
   , unitWays
   , unitWayRange
@@ -106,6 +108,7 @@ import Data.List (sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
+import qualified Data.Set as Set
 import Data.Word (Word8, Word32, Word64)
 import PkgCasFormat
 import PkgCasHash (h2Of, posHash, sha256, symDigest, toHexLower, xxh3_64)
@@ -309,11 +312,21 @@ memSlice bytes off len = do
   checkRange "mem-slice" (fromIntegral (B.length bytes)) off len
   return (B.take (fromIntegral len) (B.drop (fromIntegral off) bytes))
 
--- | Pure in-memory open: parse and verify a resident pack image.
--- Every failure is a 'Left'; nothing is read from or written to disk.
--- See Note [PkgCas Zero-Tmp In-Memory Pipeline].
-openUnitPack :: B.ByteString -> Either PkgCasError UnitPack
-openUnitPack bytes = do
+-- | Header facts shared by the verifying open and the cheap epoch
+-- pre-check: the stamped 'UnitAbi' plus the section-count geometry.
+data MemHeader = MemHeader
+  { mhAbi :: !UnitAbi
+  , mhTotal :: !Word64
+  , mhSc :: !Word64
+  , mhTl :: !Word64
+  } deriving (Eq, Show)
+
+-- | Parse only the 128 B header: size\/magic\/version\/flags, the
+-- three epoch digests and target codes, the claimed total, and the
+-- section-count\/TOC-length bounds. No section is hashed and no
+-- index is deserialised here.
+parseMemHeader :: B.ByteString -> Either PkgCasError MemHeader
+parseMemHeader bytes = do
   let total = fromIntegral (B.length bytes) :: Word64
   if total < headerSize + authSize
     then Left (pkgCasCorrupt "mem-header" 0 total "pack smaller than header+auth")
@@ -362,10 +375,60 @@ openUnitPack bytes = do
   if tl /= sc * tocEntrySize
     then Left (pkgCasCorrupt "mem-header" 0x7C 4 "tocByteLen != sectionCount*64")
     else Right ()
-  let tocEnd = tocBase + tl
-  if tocEnd > total
+  if tocBase + tl > total
     then Left (pkgCasCorrupt "mem-header" 0xC0 tl "TOC past end of pack")
     else Right ()
+  return (MemHeader abi total sc tl)
+
+-- Note [PkgCas Header Epoch Precheck]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'openUnitPack' hashes every section and deserialises both string
+-- maps plus the slot table per pack, so a multi-unit load paid that
+-- full index cost even when the batch was doomed by epoch drift in
+-- its last pack. 'epochOfPackBytes' runs only 'parseMemHeader'
+-- (128 B of reads, no hashing, no index) and 'checkEpochsAgree'
+-- refuses a drifted batch up front with the same attributed
+-- @"epoch drift: <field>"@ diagnostic 'resolveUnitPacks' uses, so
+-- the full opens (and their index builds) never start. The
+-- pre-check is not a trust root: it verifies no digest, and every
+-- pack still goes through 'openUnitPack' before use.
+
+-- | The INV-COMP-008 epoch stamped in one pack's header, without
+-- hashing any section or deserialising any index. See
+-- Note [PkgCas Header Epoch Precheck].
+epochOfPackBytes :: B.ByteString -> Either PkgCasError UnitAbi
+epochOfPackBytes bytes = mhAbi <$> parseMemHeader bytes
+
+-- | Refuse a batch whose pack headers disagree on the INV-COMP-008
+-- epoch, before any pack is opened. Empty and singleton batches
+-- only run the header checks. See Note [PkgCas Header Epoch Precheck].
+checkEpochsAgree :: [B.ByteString] -> Either PkgCasError ()
+checkEpochsAgree [] = Right ()
+checkEpochsAgree (first : rest) = do
+  abi0 <- epochOfPackBytes first
+  mapM_ (checkOne abi0) (zip [1 :: Int ..] rest)
+  where
+    checkOne abi0 (i, bytes) = do
+      abi <- epochOfPackBytes bytes
+      case epochMismatch abi0 abi of
+        Nothing -> Right ()
+        Just field ->
+          Left
+            ( pkgCasCorrupt "mem-epoch" 0 0
+                ("epoch drift: " ++ field ++ " (pack " ++ show i ++ ")")
+            )
+
+-- | Pure in-memory open: parse and verify a resident pack image.
+-- Every failure is a 'Left'; nothing is read from or written to disk.
+-- See Note [PkgCas Zero-Tmp In-Memory Pipeline].
+openUnitPack :: B.ByteString -> Either PkgCasError UnitPack
+openUnitPack bytes = do
+  hdrInfo <- parseMemHeader bytes
+  let abi = mhAbi hdrInfo
+      total = mhTotal hdrInfo
+      sc = mhSc hdrInfo
+      tl = mhTl hdrInfo
+      tocEnd = tocBase + tl
   hdr <- memSlice bytes 0 headerSize
   tocRaw <- memSlice bytes tocBase tl
   auth <- memSlice bytes headerSize authSize
@@ -620,9 +683,12 @@ parseMemStr bytes tocs selfH = do
     then Left (pkgCasCorrupt "mem-STR" 20 arenaLen "descriptor base wraps")
     else Right ()
   arena <- memSlice body 20 arenaLen
-  descPairs <- mapM (parseDesc body arena arenaLen descBase) (memUpto strCount32)
-  let strs = Map.fromList (zip (memUpto strCount32) descPairs)
-      strIndex = Map.fromList [(bs, i) | (i, bs) <- zip (memUpto strCount32) descPairs]
+  -- One shared enumeration: the old code regenerated the index
+  -- list and re-zipped the descriptors for each of the two maps.
+  let indices = memUpto strCount32
+  descPairs <- mapM (parseDesc body arena arenaLen descBase) indices
+  let strs = Map.fromList (zip indices descPairs)
+      strIndex = Map.fromList [(bs, i) | (i, bs) <- zip indices descPairs]
       modBase = descBase + strCount64 * 24
   if modBase < descBase
     then Left (pkgCasCorrupt "mem-STR" descBase modBase "module base wraps")
@@ -883,11 +949,13 @@ resolveStackedUnitPacks layers = do
   mapM_ checkUniquePacks layers
   resolveUnitPacks (winners layers)
   where
-    winners = go []
+    -- Set-backed seen set: the old @notElem@ seen-list plus
+    -- @(++)@ accumulation was quadratic over a large stacked load.
+    winners = go Set.empty
     go _ [] = []
     go seen (layer : rest) =
-      let fresh = [p | p <- layer, upUnitId p `notElem` seen]
-       in fresh ++ go (seen ++ map upUnitId fresh) rest
+      let fresh = [p | p <- layer, Set.notMember (upUnitId p) seen]
+       in fresh ++ go (Set.union seen (Set.fromList (map upUnitId fresh))) rest
 
 -- | Drop adjacent duplicates from a sorted string list.
 dedupStrs :: [String] -> [String]
