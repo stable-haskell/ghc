@@ -6674,6 +6674,15 @@ final class PureWorkerLowering {
      * restores the previous entry on scope exit exactly like {@link #env}.
      */
     final Map<String, FwdBox> fwdBoxes = new HashMap<>();
+    /**
+     * w289-e01: self-tail staging temporaries pooled by formal index.
+     * Within one backedge every index needs a distinct slot (parallel
+     * copy), but distinct backedge sites are mutually exclusive paths,
+     * so site N reuses the slots site 1 allocated instead of extending
+     * {@code maxLocals} by the SUM over sites. Pure workers never rewind
+     * slots, so a pooled slot stays reserved for the whole method.
+     */
+    final Map<Integer, Codegen.Local> stagingPool = new HashMap<>();
     /** W16-5a: non-null while emitting a {@code $pureRec} worker body. */
     RecInfo rec;
     /** W16-5a: loop header for self-tail backedges. */
@@ -6804,6 +6813,16 @@ final class PureWorkerLowering {
     Codegen.Local tmp(Rep rep) {
       Codegen.Local t = m.allocLane(rep);
       lanes.put(t, rep);
+      return t;
+    }
+
+    /** w289-e01: pooled staging temp for formal {@code idx} (see {@link #stagingPool}). */
+    Codegen.Local stagingTmp(int idx, Rep rep) {
+      Codegen.Local t = stagingPool.get(idx);
+      if (t == null) {
+        t = tmp(rep);
+        stagingPool.put(idx, t);
+      }
       return t;
     }
 
@@ -7259,7 +7278,7 @@ final class PureWorkerLowering {
         loadLocal(rec.flag());
         m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pureRec",
             Codegen.pureRecMt(t.params(), t.resultRep()));
-        flagPropagate();
+        flagPropagate(t.resultRep());
         return;
       }
       fuelQuantum();
@@ -7275,11 +7294,33 @@ final class PureWorkerLowering {
         loadLocal(rec.flag());
         m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pure",
             Codegen.pureMt(t.params(), t.resultRep(), true));
-        flagPropagate();
+        flagPropagate(t.resultRep());
         return;
       }
       m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pure",
           Codegen.pureMt(t.params(), t.resultRep(), false));
+    }
+
+    /**
+     * w289-e01: second phase of the self-tail parallel copy, shared by
+     * the tile and scalar backedges (identical emission; only the jump
+     * target and the preceding fuel charge differ).
+     */
+    private void emitTailWriteback(
+        List<Arg> payload, List<Codegen.Local> tmps, List<Boolean> invariant)
+        throws Codegen.Failure {
+      for (int i = 0; i < tmps.size(); i++) {
+        if (invariant.get(i)) {
+          continue;
+        }
+        if (tmps.get(i) != null) {
+          loadLocal(tmps.get(i));
+        } else {
+          // P0 B3: disjoint source (see the staged-copy note in callTail).
+          loadArg(payload.get(i));
+        }
+        storeLocal(rec.formals().get(i));
+      }
     }
 
     /**
@@ -7329,7 +7370,7 @@ final class PureWorkerLowering {
           loadLocal(rec.flag());
           m.cb.invokevirtual(ctx.thisClass(), "b" + t.label() + "$pure",
               Codegen.pureMt(t.params(), t.resultRep(), true));
-          flagPropagate();
+          flagPropagate(t.resultRep());
           returnResult();
           return;
         }
@@ -7377,7 +7418,8 @@ final class PureWorkerLowering {
           // Lane-aware temp (W19-1 FP lanes): a double/float loop-back
           // actual needs a 2-slot local plus a lanes entry so the
           // write-back below emits dstore/fstore, not a word store.
-          Codegen.Local tmp = tmp(rec.formalReps().get(i));
+          // w289-e01: pooled per formal index (see stagingPool).
+          Codegen.Local tmp = stagingTmp(i, rec.formalReps().get(i));
           loadArg(payload.get(i));
           storeLocal(tmp);
           tmps.add(tmp);
@@ -7387,18 +7429,7 @@ final class PureWorkerLowering {
         // and joins the tile continuation (counter increment) instead of
         // the outer loop header.
         if (inTile) {
-          for (int i = 0; i < tmps.size(); i++) {
-            if (invariant.get(i)) {
-              continue;
-            }
-            if (tmps.get(i) != null) {
-              loadLocal(tmps.get(i));
-            } else {
-              // P0 B3: disjoint source (see the staged-copy note above).
-              loadArg(payload.get(i));
-            }
-            storeLocal(rec.formals().get(i));
-          }
+          emitTailWriteback(payload, tmps, invariant);
           m.cb.goto_(tileCont);
           return;
         }
@@ -7408,18 +7439,7 @@ final class PureWorkerLowering {
         // singly. Either way it ends any open spine.
         fuelSpineSite();
         fuelDebt = 0;
-        for (int i = 0; i < tmps.size(); i++) {
-          if (invariant.get(i)) {
-            continue;
-          }
-          if (tmps.get(i) != null) {
-            loadLocal(tmps.get(i));
-          } else {
-            // P0 B3: disjoint source (see the staged-copy note above).
-            loadArg(payload.get(i));
-          }
-          storeLocal(rec.formals().get(i));
-        }
+        emitTailWriteback(payload, tmps, invariant);
         m.cb.goto_(loopHead);
         return;
       }
@@ -7840,14 +7860,41 @@ final class PureWorkerLowering {
       depthProven = true;
     }
 
-    /** W16-5a: after a non-tail recursive call, unwind at once if it bailed out. */
-    void flagPropagate() {
+    /**
+     * W16-5a: after a non-tail recursive call, unwind at once if it bailed out.
+     *
+     * <p>w289-e01: propagate a nested bailout through the shared abort
+     * block instead of inlining {@link #returnDummy} at every non-tail
+     * site. The pending result (width from {@code resultRep}: ref/float
+     * one slot, word/double two) is popped so the jump reaches {@code
+     * abortLab} on an empty stack, exactly like every other abort edge;
+     * inside the tile copy {@code abortLab} is the tile trampoline, so
+     * the refund still runs exactly once. The flag is already set at
+     * every caller, so re-setting it in {@code emitAbort} is idempotent.
+     * A trivial dummy (single-lane word/ref result, no local-fuel
+     * restore, outside the tile copy) is only {@code <const>; <x>return},
+     * smaller than pop+goto, so it stays inline exactly as before.
+     */
+    void flagPropagate(Rep resultRep) {
       Label ok = m.cb.newLabel();
       loadLocal(rec.flag());
       m.cb.iconst_0();
       m.cb.iaload();
       m.cb.ifeq(ok);
-      returnDummy();
+      boolean trivialDummy = !useLocalFuel && !inTile && multiOut == null
+          && resultRep != null && resultRep.kind() != Rep.Kind.DOUBLE
+          && resultRep.kind() != Rep.Kind.FLOAT;
+      if (trivialDummy) {
+        returnDummy();
+      } else {
+        if (resultRep != null
+            && (resultRep.isRef() || resultRep.kind() == Rep.Kind.FLOAT)) {
+          m.cb.pop();
+        } else {
+          m.cb.pop2();
+        }
+        m.cb.goto_(abortLab);
+      }
       m.cb.labelBinding(ok);
     }
 
@@ -9870,7 +9917,7 @@ final class PureWorkerLowering {
     void postInvokeUnboxed(UnboxedTarget t, Codegen.Local freshAbort) {
       bounceCheck();
       if (t.recursive() && rec != null) {
-        flagPropagate();
+        flagPropagate(Rep.LIFTED);
       }
       if (freshAbort != null) {
         loadLocal(freshAbort);
@@ -9880,7 +9927,7 @@ final class PureWorkerLowering {
         m.cb.ifne(bounceLab);
       }
       if (t.needsAbort() && !t.recursive() && rec != null) {
-        flagPropagate();
+        flagPropagate(Rep.LIFTED);
       }
     }
 

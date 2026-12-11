@@ -11214,6 +11214,16 @@ final class JvmDirectWorkerLowering {
     /** W24: loop-invariant ref formals of the worker (elide shuffle). */
     Set<String> invariants = Set.of();
     /**
+     * w289-e01: parallel-copy staging temporaries pooled by target
+     * formal slot. Distinct backedge/jump sites in one arm segment are
+     * mutually exclusive, so they reuse one slot per target instead of
+     * extending {@code maxLocals} by the sum over sites. Arm rewinds
+     * lower {@code m.next} below pooled slots; {@link #stagingTmp}
+     * revalidates {@code slot < m.next} before every reuse, so a pooled
+     * slot the rewind has since handed to another temp is never reused.
+     */
+    final Map<Integer, Codegen.Local> stagingPool = new HashMap<>();
+    /**
      * W31: hoisted higher-order targets, keyed by function plus call
      * shape and expected result direction. Entries are resolved once
      * before {@link #loopHead} (outside the fuel-counted loop, so
@@ -11414,6 +11424,47 @@ final class JvmDirectWorkerLowering {
     /** Allocate a temp of an explicit lane (Method.alloc sizes slots). */
     Codegen.Local tmp(Rep rep) {
       return m.alloc(rep.isRef());
+    }
+
+    /**
+     * w289-e01: pooled staging temp for target slot {@code targetSlot}
+     * (see {@link #stagingPool}). Fail-closed on rewind staleness: a
+     * cached slot at or above the live watermark was rewound and may
+     * have been reallocated, so allocate fresh and re-pool it.
+     */
+    Codegen.Local stagingTmp(int targetSlot, Rep rep) {
+      Codegen.Local t = stagingPool.get(targetSlot);
+      if (t == null || t.slot() >= m.next) {
+        t = tmp(rep);
+        stagingPool.put(targetSlot, t);
+      }
+      return t;
+    }
+
+    /**
+     * w289-e01: second phase of a staged parallel copy, shared by the
+     * self-tail backedge ({@code base = freeCount}) and inline-join jumps
+     * ({@code base = 0}): staged sources load from their pooled temp,
+     * disjoint sources move directly (see {@link #needsStagingTmp}).
+     */
+    void emitParallelWriteback(
+        List<Arg> actuals,
+        List<Codegen.Local> targets,
+        List<Codegen.Local> tmps,
+        List<Boolean> skip,
+        int base)
+        throws Codegen.Failure {
+      for (int i = 0; i < tmps.size(); i++) {
+        if (skip.get(i)) {
+          continue;
+        }
+        if (tmps.get(i) != null) {
+          loadLocal(tmps.get(i));
+        } else {
+          loadArg(actuals.get(i - base));
+        }
+        storeLocal(targets.get(i));
+      }
     }
 
     /*
@@ -12992,24 +13043,15 @@ final class JvmDirectWorkerLowering {
             tmps.add(null);
             continue;
           }
-          Codegen.Local tmp = tmp(rec.formalReps().get(i));
+          Codegen.Local tmp =
+              stagingTmp(rec.formals().get(i).slot(), rec.formalReps().get(i));
           loadArg(app.args().get(i - base));
           storeLocal(tmp);
           tmps.add(tmp);
         }
         // W24x: fuelQuantum already polls once per backedge on every lane.
         fuelQuantum();
-        for (int i = 0; i < tmps.size(); i++) {
-          if (skip.get(i)) {
-            continue;
-          }
-          if (tmps.get(i) != null) {
-            loadLocal(tmps.get(i));
-          } else {
-            loadArg(app.args().get(i - base));
-          }
-          storeLocal(rec.formals().get(i));
-        }
+        emitParallelWriteback(app.args(), rec.formals(), tmps, skip, base);
         m.cb.goto_(loopHead);
         terminal();
         return;
@@ -16939,7 +16981,7 @@ final class JvmDirectWorkerLowering {
           tmps.add(null);
           continue;
         }
-        Codegen.Local tmp = tmp(r);
+        Codegen.Local tmp = stagingTmp(ij.formals().get(i).slot(), r);
         loadArg(app.args().get(i));
         storeLocal(tmp);
         tmps.add(tmp);
@@ -16947,17 +16989,7 @@ final class JvmDirectWorkerLowering {
       if (live) {
         ij.jumped = true;
         ij.allDepthProven &= depthProven;
-        for (int i = 0; i < tmps.size(); i++) {
-          if (skip.get(i)) {
-            continue;
-          }
-          if (tmps.get(i) != null) {
-            loadLocal(tmps.get(i));
-          } else {
-            loadArg(app.args().get(i));
-          }
-          storeLocal(ij.formals().get(i));
-        }
+        emitParallelWriteback(app.args(), ij.formals(), tmps, skip, 0);
         m.cb.goto_(ij.label);
         terminal();
       }
