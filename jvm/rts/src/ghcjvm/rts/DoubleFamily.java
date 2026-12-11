@@ -64,17 +64,77 @@ public final class DoubleFamily {
     return cls | (bits < 0 ? SIGN : 0);
   }
 
+  /*
+   * Note [W290 FP Scalar Lane Conversion Elimination]
+   *
+   * <p>The Haskell carrier for {@code Double#} is raw {@code long} bits and
+   * for {@code Float#} zero-extended raw {@code int} bits, so the predicate
+   * fast paths take the carrier directly: {@link #isNaNBits(long)},
+   * {@link #isSubnormalBits(long)}, {@link #isFiniteBits(long)} and the
+   * {@code *F(int)} float mirrors classify via one {@link #doubleClass} /
+   * {@link #floatClass} extraction with zero {@code longBitsToDouble} /
+   * {@code doubleToRawLongBits} (or {@code intBitsToFloat} /
+   * {@code floatToRawIntBits}) round trip. Previously only the
+   * {@code double}-value predicates existed, so every carrier caller paid
+   * that identity round trip (and the float side had no bits predicate at
+   * all). The value overloads keep their API and verdicts bit-for-bit by
+   * delegating through the single intrinsic conversion. No payload, sign,
+   * or subnormal verdict changes: classification still reads the raw bits.
+   */
+  /** Raw-bits carrier predicate: classifies {@code bits} with no conversion. */
+  public static boolean isNaNBits(long bits) {
+    return (doubleClass(bits) & 7) == NAN;
+  }
+
+  /** Raw-bits carrier predicate: classifies {@code bits} with no conversion. */
+  public static boolean isSubnormalBits(long bits) {
+    return (doubleClass(bits) & 7) == SUBNORMAL;
+  }
+
+  /** Raw-bits carrier predicate: classifies {@code bits} with no conversion. */
+  public static boolean isFiniteBits(long bits) {
+    int c = doubleClass(bits) & 7;
+    return c != INFINITE && c != NAN;
+  }
+
   public static boolean isNaNBits(double bits) {
-    return (doubleClass(Double.doubleToRawLongBits(bits)) & 7) == NAN;
+    return isNaNBits(Double.doubleToRawLongBits(bits));
   }
 
   public static boolean isSubnormalBits(double bits) {
-    return (doubleClass(Double.doubleToRawLongBits(bits)) & 7) == SUBNORMAL;
+    return isSubnormalBits(Double.doubleToRawLongBits(bits));
   }
 
   public static boolean isFiniteBits(double bits) {
-    int c = doubleClass(Double.doubleToRawLongBits(bits)) & 7;
+    return isFiniteBits(Double.doubleToRawLongBits(bits));
+  }
+
+  /** Raw {@code int} carrier predicate for {@code Float#}: no conversion. */
+  public static boolean isNaNBitsF(int bits) {
+    return (floatClass(bits) & 7) == NAN;
+  }
+
+  /** Raw {@code int} carrier predicate for {@code Float#}: no conversion. */
+  public static boolean isSubnormalBitsF(int bits) {
+    return (floatClass(bits) & 7) == SUBNORMAL;
+  }
+
+  /** Raw {@code int} carrier predicate for {@code Float#}: no conversion. */
+  public static boolean isFiniteBitsF(int bits) {
+    int c = floatClass(bits) & 7;
     return c != INFINITE && c != NAN;
+  }
+
+  public static boolean isNaNBitsF(float bits) {
+    return isNaNBitsF(Float.floatToRawIntBits(bits));
+  }
+
+  public static boolean isSubnormalBitsF(float bits) {
+    return isSubnormalBitsF(Float.floatToRawIntBits(bits));
+  }
+
+  public static boolean isFiniteBitsF(float bits) {
+    return isFiniteBitsF(Float.floatToRawIntBits(bits));
   }
 
   /** Bit-exact negation/absoluteness on raw bits (NaN payloads kept). */

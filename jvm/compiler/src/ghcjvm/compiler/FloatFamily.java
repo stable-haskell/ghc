@@ -72,10 +72,10 @@ public final class FloatFamily implements PrimopFamilySpi {
     out.put("minusFloat#", checked("minusFloat#", 2, 1, EmitterSupport.floatBinary(CodeBuilder::fsub)));
     out.put("timesFloat#", checked("timesFloat#", 2, 1, EmitterSupport.floatBinary(CodeBuilder::fmul)));
     out.put("divideFloat#", checked("divideFloat#", 2, 1, EmitterSupport.floatBinary(CodeBuilder::fdiv)));
-    out.put("fmaddFloat#", checked("fmaddFloat#", 3, 1, fusedMultiplyAdd(false)));
-    out.put("fmsubFloat#", checked("fmsubFloat#", 3, 1, fusedMultiplyAdd(true)));
-    out.put("fnmaddFloat#", checked("fnmaddFloat#", 3, 1, negativeFusedMultiplyAdd(false)));
-    out.put("fnmsubFloat#", checked("fnmsubFloat#", 3, 1, negativeFusedMultiplyAdd(true)));
+    out.put("fmaddFloat#", checked("fmaddFloat#", 3, 1, fusedMultiplyAdd(false, false)));
+    out.put("fmsubFloat#", checked("fmsubFloat#", 3, 1, fusedMultiplyAdd(true, false)));
+    out.put("fnmaddFloat#", checked("fnmaddFloat#", 3, 1, fusedMultiplyAdd(false, true)));
+    out.put("fnmsubFloat#", checked("fnmsubFloat#", 3, 1, fusedMultiplyAdd(true, true)));
     out.put("eqFloat#", checked("eqFloat#", 2, 1, EmitterSupport.floatCompare(false, CodeBuilder::ifeq)));
     out.put("neFloat#", checked("neFloat#", 2, 1, EmitterSupport.floatCompare(false, CodeBuilder::ifne)));
     out.put("ltFloat#", checked("ltFloat#", 2, 1, EmitterSupport.floatCompare(true, CodeBuilder::iflt)));
@@ -229,36 +229,36 @@ public final class FloatFamily implements PrimopFamilySpi {
     });
   }
 
-  /** Math.fma rounds once; negating z for fmsub adds no rounding step. */
-  private static Primops.Emitter fusedMultiplyAdd(boolean subtract) {
-    return (cb, a, r) -> {
-      EmitterSupport.loadFloat(cb, a[0]);
-      EmitterSupport.loadFloat(cb, a[1]);
-      EmitterSupport.loadFloat(cb, a[2]);
-      if (subtract) {
-        cb.fneg();
-      }
-      cb.invokestatic(EmitterSupport.CD_MATH, "fma", FFF_F);
-      EmitterSupport.storeFloat(cb, r[0]);
-    };
-  }
-
+  /*
+   * Note [W290 FP Scalar Lane Conversion Elimination]
+   *
+   * <p>The plain and negated fused bodies previously duplicated the whole
+   * three-operand {@code loadFloat}/{@code storeFloat} conversion sequence.
+   * One parameterized {@link #fusedMultiplyAdd} body now serves all four
+   * fused lanes, emitting each operand conversion exactly once in the
+   * former order; {@code Math.fma} rounds once and negating {@code z} for
+   * fmsub adds no rounding step. Emission is byte-identical to the two
+   * former bodies. Mirrors {@code DoubleFamily} (same Note title).
+   */
   /**
    * Match GHC's scalar FNMAdd/FNMSub fallback by negating an operand before
-   * the single-rounding {@code fma}. The negated operand is the second one
-   * ({@code fma(x,-y,z)} / {@code fma(x,-y,-z)}), exactly the operand bits
-   * {@link FloatLaneLowering} feeds the same {@code Math.fma} call, so the
-   * two lowerings of one primop agree bit-for-bit on every input: finite
-   * values share one real, and NaN payload propagation (left to the
-   * implementation by IEEE 754) sees identical inputs. Negating the first
-   * operand instead would flip which NaN payload survives whenever {@code x}
-   * or {@code y} is NaN (w190-08).
+   * the single-rounding {@code fma} when {@code negateSecond} holds. The
+   * negated operand is the second one ({@code fma(x,-y,z)} /
+   * {@code fma(x,-y,-z)}), exactly the operand bits {@link FloatLaneLowering}
+   * feeds the same {@code Math.fma} call, so the two lowerings of one
+   * primop agree bit-for-bit on every input: finite values share one real,
+   * and NaN payload propagation (left to the implementation by IEEE 754)
+   * sees identical inputs. Negating the first operand instead would flip
+   * which NaN payload survives whenever {@code x} or {@code y} is NaN
+   * (w190-08). See Note [W290 FP Scalar Lane Conversion Elimination].
    */
-  private static Primops.Emitter negativeFusedMultiplyAdd(boolean subtract) {
+  private static Primops.Emitter fusedMultiplyAdd(boolean subtract, boolean negateSecond) {
     return (cb, a, r) -> {
       EmitterSupport.loadFloat(cb, a[0]);
       EmitterSupport.loadFloat(cb, a[1]);
-      cb.fneg();
+      if (negateSecond) {
+        cb.fneg();
+      }
       EmitterSupport.loadFloat(cb, a[2]);
       if (subtract) {
         cb.fneg();

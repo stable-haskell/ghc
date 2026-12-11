@@ -73,10 +73,10 @@ public final class DoubleFamily implements PrimopFamilySpi {
     out.put("-##", checked("-##", 2, 1, EmitterSupport.doubleBinary(CodeBuilder::dsub)));
     out.put("*##", checked("*##", 2, 1, EmitterSupport.doubleBinary(CodeBuilder::dmul)));
     out.put("/##", checked("/##", 2, 1, EmitterSupport.doubleBinary(CodeBuilder::ddiv)));
-    out.put("fmaddDouble#", checked("fmaddDouble#", 3, 1, fusedMultiplyAdd(false)));
-    out.put("fmsubDouble#", checked("fmsubDouble#", 3, 1, fusedMultiplyAdd(true)));
-    out.put("fnmaddDouble#", checked("fnmaddDouble#", 3, 1, negativeFusedMultiplyAdd(false)));
-    out.put("fnmsubDouble#", checked("fnmsubDouble#", 3, 1, negativeFusedMultiplyAdd(true)));
+    out.put("fmaddDouble#", checked("fmaddDouble#", 3, 1, fusedMultiplyAdd(false, false)));
+    out.put("fmsubDouble#", checked("fmsubDouble#", 3, 1, fusedMultiplyAdd(true, false)));
+    out.put("fnmaddDouble#", checked("fnmaddDouble#", 3, 1, fusedMultiplyAdd(false, true)));
+    out.put("fnmsubDouble#", checked("fnmsubDouble#", 3, 1, fusedMultiplyAdd(true, true)));
     out.put("==##", checked("==##", 2, 1, EmitterSupport.doubleCompare(false, CodeBuilder::ifeq)));
     out.put("/=##", checked("/=##", 2, 1, EmitterSupport.doubleCompare(false, CodeBuilder::ifne)));
     out.put("<##", checked("<##", 2, 1, EmitterSupport.doubleCompare(true, CodeBuilder::iflt)));
@@ -92,8 +92,7 @@ public final class DoubleFamily implements PrimopFamilySpi {
       cb.lxor();
     })));
     out.put("double2Int#", checked("double2Int#", 1, 1, (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      loadDouble(cb, a[0]);
       cb.d2l();
       cb.lstore(r[0]);
     }));
@@ -111,8 +110,7 @@ public final class DoubleFamily implements PrimopFamilySpi {
     // Narrowing rounds to nearest, ties to even (JVM d2f), matching native
     // cvtsd2ss/FCVT on the measured ties, subnormal and overflow edges.
     out.put("double2Float#", checked("double2Float#", 1, 1, (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      loadDouble(cb, a[0]);
       cb.d2f();
       EmitterSupport.storeFloat(cb, r[0]);
     }));
@@ -272,6 +270,31 @@ public final class DoubleFamily implements PrimopFamilySpi {
     cb.labelBinding(join);
   }
 
+  /*
+   * Note [W290 FP Scalar Lane Conversion Elimination]
+   *
+   * <p>Every {@code Double#} lane previously spelled out the same
+   * {@code lload}/{@code longBitsToDouble} load conversion and
+   * {@code doubleToRawLongBits}/{@code lstore} store conversion inline
+   * (seven source sites), and the plain and negated fused bodies duplicated
+   * the whole three-operand conversion sequence. {@link #loadDouble} and
+   * {@link #storeDouble} are now the single emission site for each
+   * conversion, and one parameterized {@link #fusedMultiplyAdd} body serves
+   * all four fused lanes. Emission is byte-identical: the helpers expand
+   * to exactly the former instruction sequences in the former order.
+   */
+  /** Sole emission site for the raw-bits carrier load conversion. */
+  private static void loadDouble(CodeBuilder cb, int slot) {
+    cb.lload(slot);
+    cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+  }
+
+  /** Sole emission site for the raw-bits carrier store conversion. */
+  private static void storeDouble(CodeBuilder cb, int slot) {
+    cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
+    cb.lstore(slot);
+  }
+
   /**
    * Direct {@code java.lang.Math} unary lane on the raw-bits carrier:
    * {@code longBitsToDouble}, {@code Math.<method>}, then
@@ -283,56 +306,38 @@ public final class DoubleFamily implements PrimopFamilySpi {
    */
   private static Primops.Emitter directMathDouble(String op, String method) {
     return checked(op, 1, 1, (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      loadDouble(cb, a[0]);
       cb.invokestatic(EmitterSupport.CD_MATH, method, EmitterSupport.D_D);
-      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
-      cb.lstore(r[0]);
+      storeDouble(cb, r[0]);
     });
   }
 
-  /** The pinned GHC scalar fallback likewise implements fmsub as fma(x,y,-z). */
-  private static Primops.Emitter fusedMultiplyAdd(boolean subtract) {
-    return (cb, a, r) -> {
-      for (int slot : a) {
-        cb.lload(slot);
-        cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
-      }
-      if (subtract) {
-        cb.dneg();
-      }
-      cb.invokestatic(EmitterSupport.CD_MATH, "fma", DDD_D);
-      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
-      cb.lstore(r[0]);
-    };
-  }
-
   /**
-   * Match GHC's scalar FNMAdd/FNMSub fallback by negating an operand before
-   * the single-rounding {@code fma}. The negated operand is the second one
-   * ({@code fma(x,-y,z)} / {@code fma(x,-y,-z)}), exactly the operand bits
-   * {@link FloatLaneLowering} feeds the same {@code Math.fma} call, so the
-   * two lowerings of one primop agree bit-for-bit on every input: finite
-   * values share one real, and NaN payload propagation (left to the
-   * implementation by IEEE 754) sees identical inputs. Negating the first
-   * operand instead would flip which NaN payload survives whenever {@code x}
-   * or {@code y} is NaN (w190-08).
+   * One fused body for all four lanes. The pinned GHC scalar fallback
+   * implements fmsub as {@code fma(x,y,-z)}; the negated forms match GHC's
+   * scalar FNMAdd/FNMSub fallback by negating the second operand before the
+   * single-rounding {@code fma} ({@code fma(x,-y,z)} / {@code fma(x,-y,-z)}),
+   * exactly the operand bits {@link FloatLaneLowering} feeds the same
+   * {@code Math.fma} call, so the two lowerings of one primop agree
+   * bit-for-bit on every input: finite values share one real, and NaN
+   * payload propagation (left to the implementation by IEEE 754) sees
+   * identical inputs. Negating the first operand instead would flip which
+   * NaN payload survives whenever {@code x} or {@code y} is NaN (w190-08).
+   * See Note [W290 FP Scalar Lane Conversion Elimination].
    */
-  private static Primops.Emitter negativeFusedMultiplyAdd(boolean subtract) {
+  private static Primops.Emitter fusedMultiplyAdd(boolean subtract, boolean negateSecond) {
     return (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
-      cb.lload(a[1]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
-      cb.dneg();
-      cb.lload(a[2]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      loadDouble(cb, a[0]);
+      loadDouble(cb, a[1]);
+      if (negateSecond) {
+        cb.dneg();
+      }
+      loadDouble(cb, a[2]);
       if (subtract) {
         cb.dneg();
       }
       cb.invokestatic(EmitterSupport.CD_MATH, "fma", DDD_D);
-      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
-      cb.lstore(r[0]);
+      storeDouble(cb, r[0]);
     };
   }
 
