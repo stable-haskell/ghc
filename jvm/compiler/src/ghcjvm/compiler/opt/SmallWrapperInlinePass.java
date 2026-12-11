@@ -95,6 +95,30 @@ import java.util.Set;
  * the wrapper beta-reduction inside {@code KnownHofSpecializePass} clones
  * for the same substitution discipline restricted to HOF clones.
  *
+ * <p>Note [Trivial thunk bypass]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A top-level zero-formal thunk whose body is exactly one saturated
+ * application {@code w = g a1..an} to a non-self target, with every
+ * actual a non-local variable or a non-string literal, bypasses at each
+ * expression-position use {@code App(w, [])}: the site becomes a copy of
+ * {@code App(g, a1..an)} (re-driven through the rewriter under the
+ * in-progress chain guard, so thunk-to-thunk and thunk-to-wrapper hops
+ * collapse in the same sweep and cycles keep the call). Registration
+ * mirrors the wrapper gates -- {@code reentrant} update, agnostic cost
+ * centre, non-dead-end, no local captures, no filed {@code one_shot}
+ * mark, uniquely bound key; anything else (an updatable thunk whose
+ * memoised entry the copy would duplicate, a string-literal actual whose
+ * static the copy would multiply, a local actual) fails closed. Sound
+ * because a reentrant thunk re-evaluates per entry by contract: entering
+ * {@code w} already computes the copied application with the same global
+ * actuals, so the copy computes the same value with no closure entry --
+ * the cross-module alias {@code w = G.g} and the saturated alias {@code
+ * w = G.g a} both lower to one direct call. Sites under a binder that
+ * shadows the thunk key keep the call, and copies charge the standing
+ * per-wrapper/per-document site and node budgets. See Note [Small
+ * wrapper inline] for the saturated-call discipline this complements
+ * (thunks never beta-reduce; guarded alias copies are the whole rule).
+ *
  * <p>Note [Wrapper inline preserves string literal actuals]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * An expression-level string literal materializes as a static
@@ -235,6 +259,10 @@ public final class SmallWrapperInlinePass implements JstgPass {
       }
     }
     Map<String, Wrapper> wrappers = new HashMap<>();
+    // See Note [Trivial thunk bypass]: zero-formal alias templates, keyed
+    // disjointly from the wrapper map (formals decide which map a key
+    // could ever enter).
+    Map<String, App> thunks = new HashMap<>();
     Set<String> ambiguous = new HashSet<>();
     // See Note [Small wrapper inline]: a filed frontend one_shot mark
     // fails closed, so collect the marked top-level keys up front. Keyed
@@ -262,11 +290,11 @@ public final class SmallWrapperInlinePass implements JstgPass {
     for (Item item : doc.bindings()) {
       if (item instanceof BindGroup g) {
         for (Bind b : g.binds()) {
-          register(b, topCounts, wrappers, ambiguous, oneShotKeys, c);
+          register(b, topCounts, wrappers, thunks, ambiguous, oneShotKeys, c);
         }
       }
     }
-    if (wrappers.isEmpty()) {
+    if (wrappers.isEmpty() && thunks.isEmpty()) {
       return doc;
     }
     // See Note [Small wrapper inline]: every bound key in the document is
@@ -285,7 +313,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
         }
       }
     }
-    State st = new State(c, wrappers, avoid);
+    State st = new State(c, wrappers, thunks, avoid);
     List<Item> items = new ArrayList<>(doc.bindings().size());
     boolean changed = false;
     for (Item item : doc.bindings()) {
@@ -444,6 +472,8 @@ public final class SmallWrapperInlinePass implements JstgPass {
   private static final class State {
     final OptCtx ctx;
     final Map<String, Wrapper> wrappers;
+    /** Trivial thunk templates by key (see Note [Trivial thunk bypass]). */
+    final Map<String, App> thunks;
     final Set<String> avoid;
     final Map<String, Integer> perWrapper = new HashMap<>();
     /** Node-weighted charges per wrapper (see Note [Nested-closure monomorphic wrapper inline]). */
@@ -461,9 +491,10 @@ public final class SmallWrapperInlinePass implements JstgPass {
     int total = 0;
     int seq = 0;
 
-    State(OptCtx ctx, Map<String, Wrapper> wrappers, Set<String> avoid) {
+    State(OptCtx ctx, Map<String, Wrapper> wrappers, Map<String, App> thunks, Set<String> avoid) {
       this.ctx = ctx;
       this.wrappers = wrappers;
+      this.thunks = thunks;
       this.avoid = avoid;
     }
   }
@@ -475,12 +506,18 @@ public final class SmallWrapperInlinePass implements JstgPass {
    * untouched (fail closed).
    */
   private static void register(Bind b, Map<String, Integer> topCounts,
-      Map<String, Wrapper> wrappers, Set<String> ambiguous, Set<String> oneShotKeys,
-      OptCtx ctx) {
+      Map<String, Wrapper> wrappers, Map<String, App> thunks, Set<String> ambiguous,
+      Set<String> oneShotKeys, OptCtx ctx) {
     if (!(b.rhs() instanceof Closure cl)) {
       return;
     }
-    if (cl.body() == null || cl.args().isEmpty()) {
+    if (cl.body() == null) {
+      return;
+    }
+    if (cl.args().isEmpty()) {
+      // See Note [Trivial thunk bypass]: zero-formal candidates take the
+      // alias-template path, never the beta-reduction census below.
+      registerThunk(b, cl, topCounts, thunks, ambiguous, oneShotKeys, ctx);
       return;
     }
     if (!UPDATE_REENTRANT.equals(cl.update())) {
@@ -541,6 +578,59 @@ public final class SmallWrapperInlinePass implements JstgPass {
       freeKeys.add(f.key());
     }
     wrappers.put(key, new Wrapper(List.copyOf(cl.args()), cl.body(), Set.copyOf(freeKeys), stats.nodes()));
+    ctx.recordMatch(NAME, WRAP_INLINE);
+  }
+
+  /**
+   * Register one trivial-thunk candidate. See Note [Trivial thunk bypass].
+   * Anything that is not exactly {@code w = g a1..an} over a reentrant,
+   * agnostic-ccs, live, capture-free, non-one-shot, uniquely bound thunk
+   * registers nothing; every actual must be a non-local variable or a
+   * non-string literal, and the target must not be the thunk itself.
+   */
+  private static void registerThunk(Bind b, Closure cl, Map<String, Integer> topCounts,
+      Map<String, App> thunks, Set<String> ambiguous, Set<String> oneShotKeys, OptCtx ctx) {
+    if (!UPDATE_REENTRANT.equals(cl.update()) || cl.deadEnd() || !AGNOSTIC_CCS.contains(cl.ccs())) {
+      return;
+    }
+    if (!(cl.body() instanceof App app) || app.fun() == null) {
+      return;
+    }
+    for (Ident f : cl.free()) {
+      if (f.isLocal()) {
+        return;
+      }
+    }
+    String key = b.binder().id().key();
+    if (app.fun().key().equals(key)) {
+      return;
+    }
+    for (Arg arg : app.args()) {
+      if (arg instanceof VarArg v) {
+        if (v.id() == null || v.id().isLocal()) {
+          return;
+        }
+      } else if (arg instanceof LitArg la) {
+        // See Note [Trivial thunk bypass]: a copied string literal would
+        // multiply its H1 static per site; every other literal is inert.
+        if (la.lit() == null || "string".equals(la.lit().kind())) {
+          return;
+        }
+      } else {
+        return;
+      }
+    }
+    if (oneShotKeys.contains(key) || topCounts.getOrDefault(key, 0) > 1) {
+      thunks.remove(key);
+      ambiguous.add(key);
+      return;
+    }
+    if (ambiguous.contains(key) || thunks.containsKey(key)) {
+      thunks.remove(key);
+      ambiguous.add(key);
+      return;
+    }
+    thunks.put(key, app);
     ctx.recordMatch(NAME, WRAP_INLINE);
   }
 
@@ -775,6 +865,34 @@ public final class SmallWrapperInlinePass implements JstgPass {
     // Hoisted callee key: one accessor call per site instead of one per
     // gate below (see Note [B3 Opt Pass Throughput]).
     String funKey = a.fun().key();
+    // See Note [Trivial thunk bypass]: a zero-arg use of a registered
+    // alias thunk becomes a copy of its template application, re-driven
+    // under the chain guard. Shadowed sites, sites with arguments, spent
+    // budgets, and in-progress cycles keep the thunk entry (fail closed).
+    App template = st.thunks.get(funKey);
+    if (template != null && a.args().isEmpty() && !scope.isBound(funKey)
+        && !st.chainSet.contains(funKey)) {
+      int nodes = 1 + template.args().size();
+      if (st.total >= MAX_SITES_PER_DOC
+          || st.perWrapper.getOrDefault(funKey, 0) >= MAX_SITES_PER_WRAPPER
+          || st.totalNodes + nodes > MAX_INLINE_NODES_PER_DOC
+          || st.nodesPerWrapper.getOrDefault(funKey, 0) + nodes > MAX_INLINE_NODES_PER_WRAPPER) {
+        return a;
+      }
+      st.chain.addLast(funKey);
+      st.chainSet.add(funKey);
+      try {
+        st.total++;
+        st.totalNodes += nodes;
+        st.nodesPerWrapper.put(funKey, st.nodesPerWrapper.getOrDefault(funKey, 0) + nodes);
+        bumpCount(st.perWrapper, funKey);
+        st.ctx.recordRewrite(NAME, WRAP_INLINE);
+        return rewriteExpr(st, new App(template.fun(), template.args()), scope);
+      } finally {
+        st.chain.removeLast();
+        st.chainSet.remove(funKey);
+      }
+    }
     Wrapper w = st.wrappers.get(funKey);
     if (w == null || scope.lookup(funKey) == null) {
       return a;

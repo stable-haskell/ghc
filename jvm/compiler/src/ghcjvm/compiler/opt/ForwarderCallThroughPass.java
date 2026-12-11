@@ -54,6 +54,23 @@ import java.util.Set;
  * discipline admits every sound collapse while recursive groups keep
  * the conservative all-up-front treatment.
  *
+ * <p>Note [Cross-binding terminus and tick-wrapped forwarder]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Two further trivial-stub shapes collapse without duplicating any body.
+ * (1) Local terminus: a chain ending at a local non-forwarder still is the
+ * beta-redex registration proved -- {@code f x = worker x} with {@code
+ * worker} a uniquely bound top-level closure of the same arity rewrites
+ * {@code f a} to the direct call {@code worker a} (the terminus {@link
+ * Ident} is the one the forwarder body already named), removing the stub
+ * entry exactly as the external terminus does. Arity-mismatched,
+ * twice-bound, non-closure, or merely formal/local termini fail closed.
+ * (2) Tick-wrapped body: {@code f x = <tick> g x} registers with its tick
+ * list carried on the {@link Target}; a collapsed site re-wraps the direct
+ * call in the same ticks, outermost first, composed hop by hop along a
+ * chain (path compression backfills each hop's own suffix), so the tick
+ * fires once per original call and no indirect entry survives. See Note
+ * [Forwarder call-through] for the admission gates both shapes share.
+ *
  * <p>A forwarder is a {@link Closure} with at least one formal, an empty
  * capture list, a profiling-agnostic cost centre ({@code "none"} or {@code
  * "dont-care"}), and a body that is exactly {@code App(g, [x1..xn])} where
@@ -165,6 +182,21 @@ public final class ForwarderCallThroughPass implements JstgPass {
       // so registration would record zero matches. Return identically.
       return doc;
     }
+    // See Note [Cross-binding terminus and tick-wrapped forwarder]: the
+    // arity census of uniquely bound top-level closures, the only local
+    // termini a chain may end at. Twice-bound keys are absent by the
+    // count gate, so no later duplicate can stale an entry.
+    Map<String, Integer> topArity = new HashMap<>((topCounts.size() * 2) + 1);
+    for (Item item : doc.bindings()) {
+      if (item instanceof BindGroup g) {
+        for (Bind b : g.binds()) {
+          String topKey = b.binder().id().key();
+          if (topCounts.getOrDefault(topKey, 0) == 1 && b.rhs() instanceof Closure tc) {
+            topArity.put(topKey, tc.args().size());
+          }
+        }
+      }
+    }
     // Pre-sized from the distinct top-level key count (see Note [B3 Opt
     // Pass Throughput]); the ambiguous set stays lazy (usually empty).
     Map<String, Target> forwarders = new HashMap<>((topCounts.size() * 2) + 1);
@@ -185,7 +217,7 @@ public final class ForwarderCallThroughPass implements JstgPass {
     // once per key.
     Map<String, Target> resolved = new HashMap<>((forwarders.size() * 2) + 1);
     for (String key : forwarders.keySet()) {
-      Target terminus = resolveChain(key, forwarders, bound, resolved);
+      Target terminus = resolveChain(key, forwarders, bound, topArity, resolved);
       if (terminus != null) {
         resolved.put(key, terminus);
       }
@@ -299,7 +331,7 @@ public final class ForwarderCallThroughPass implements JstgPass {
    * (on memoised termini only) the hop distance to that terminus. See Note
    * [Bounded forwarder chains].
    */
-  private record Target(Ident fun, int arity, int hops) {}
+  private record Target(Ident fun, int arity, int hops, List<String> ticks) {}
 
   /**
    * Register one forwarder candidate. See Note [Forwarder call-through].
@@ -325,7 +357,20 @@ public final class ForwarderCallThroughPass implements JstgPass {
     if (!AGNOSTIC_CCS.contains(cl.ccs())) {
       return;
     }
-    if (!(cl.body() instanceof App app)) {
+    // See Note [Cross-binding terminus and tick-wrapped forwarder]: peel
+    // tick layers (outermost first) off the body; the remaining shape must
+    // be the exact saturated forwarder application. The ticks ride the
+    // Target and re-wrap the collapsed call site.
+    Expr body = cl.body();
+    List<String> ticks = List.of();
+    while (body instanceof TickE tick) {
+      if (ticks.isEmpty()) {
+        ticks = new ArrayList<>(2);
+      }
+      ticks.add(tick.tick());
+      body = tick.body();
+    }
+    if (!(body instanceof App app)) {
       return;
     }
     List<Binder> formals = cl.args();
@@ -363,7 +408,7 @@ public final class ForwarderCallThroughPass implements JstgPass {
       ambiguous.add(key);
       return;
     }
-    forwarders.put(key, new Target(target, formals.size(), 0));
+    forwarders.put(key, new Target(target, formals.size(), 0, List.copyOf(ticks)));
     ctx.recordMatch(NAME, FORWARD_CALL);
   }
 
@@ -380,18 +425,22 @@ public final class ForwarderCallThroughPass implements JstgPass {
    * set; the backfill path list stays null until a second hop exists.
    */
   /**
-   * Resolve one registered forwarder transitively to its external terminus.
-   * See Note [Forwarder call-through]. Follows local hops while the target
-   * key is itself a registered forwarder with the same formal count (every
-   * hop applies the target to exactly the hop's formals, so the count
-   * threads through unchanged); answers the external terminus, or {@code
-   * null} (fail closed) on a cycle, an arity-mismatched link, or a chain
-   * ending at a local non-forwarder (including a formal or a shadowed
-   * name, which never registers).
+   * Resolve one registered forwarder transitively to its terminus: the
+   * external target, or (see Note [Cross-binding terminus and
+   * tick-wrapped forwarder]) a uniquely bound local top-level closure of
+   * the same arity. See Note [Forwarder call-through]. Follows local hops
+   * while the target key is itself a registered forwarder with the same
+   * formal count (every hop applies the target to exactly the hop's
+   * formals, so the count threads through unchanged); answers {@code null}
+   * (fail closed) on a cycle, an arity-mismatched link, or a chain ending
+   * at anything else local (a formal, a shadowed name, a twice-bound or
+   * non-closure binding -- none of which registers or censuses). Tick
+   * lists compose along the walk: each hop's own ticks stay outermost
+   * relative to the hops below it.
    */
   private static Target resolveChain(
       String key, Map<String, Target> forwarders, Set<String> bound,
-      Map<String, Target> memo) {
+      Map<String, Integer> topArity, Map<String, Target> memo) {
     Target first = forwarders.get(key);
     if (first == null) {
       return null;
@@ -404,17 +453,26 @@ public final class ForwarderCallThroughPass implements JstgPass {
       }
       return memoHit;
     }
-    // Single-hop fast path (the common case): the target is already
-    // external, so no visited set or path list is allocated. See Note [B3
-    // Opt Pass Throughput]. Matches the loop below exactly (empty path
-    // backfill is a no-op there).
-    if (!bound.contains(first.fun().key())) {
-      Target term = new Target(first.fun(), first.arity(), 1);
+    // Single-hop fast path (the common case): the target is already an
+    // external terminus or a censused local terminus, so no visited set or
+    // path list is allocated. See Note [B3 Opt Pass Throughput]. Matches
+    // the loop below exactly (empty path backfill is a no-op there). A
+    // bound non-forwarder target that is no local terminus resolves
+    // nowhere here exactly as the loop's terminal check answers.
+    String firstKey = first.fun().key();
+    if (!forwarders.containsKey(firstKey)) {
+      boolean external = !bound.contains(firstKey);
+      boolean local = !external && topArity.getOrDefault(firstKey, -1) == arity;
+      if (!external && !local) {
+        return null;
+      }
+      Target term = new Target(first.fun(), arity, 1, first.ticks());
       memo.put(key, term);
       return term;
     }
     Set<String> seen = new HashSet<>(8);
     List<String> path = null;
+    List<List<String>> pathTicks = null;
     String cur = key;
     while (true) {
       Target hit = memo.get(cur);
@@ -428,8 +486,8 @@ public final class ForwarderCallThroughPass implements JstgPass {
         if (total > MAX_CHAIN_HOPS) {
           return null;
         }
-        backfillTerminus(memo, path, hit.fun(), hit.arity(), total);
-        return new Target(hit.fun(), hit.arity(), total);
+        backfillTerminus(memo, path, pathTicks, hit.fun(), hit.arity(), total, hit.ticks());
+        return new Target(hit.fun(), hit.arity(), total, composeTicks(pathTicks, hit.ticks()));
       }
       // Bail out of an unmemoised over-long walk after the bound (the
       // terminal checks below still enforce the exact total).
@@ -443,32 +501,65 @@ public final class ForwarderCallThroughPass implements JstgPass {
       if (t == null || t.arity() != arity) {
         return null;
       }
-      if (!bound.contains(t.fun().key())) {
+      String targetKey = t.fun().key();
+      if (!forwarders.containsKey(targetKey)) {
+        boolean external = !bound.contains(targetKey);
+        boolean local = !external && topArity.getOrDefault(targetKey, -1) == arity;
+        if (!external && !local) {
+          return null;
+        }
         int total = (path == null ? 0 : path.size()) + 1;
-        Target term = new Target(t.fun(), t.arity(), 1);
+        Target term = new Target(t.fun(), arity, 1, t.ticks());
         memo.put(cur, term);
         if (total > MAX_CHAIN_HOPS) {
           return null;
         }
-        backfillTerminus(memo, path, t.fun(), t.arity(), total);
-        return new Target(t.fun(), t.arity(), total);
+        backfillTerminus(memo, path, pathTicks, t.fun(), arity, total, t.ticks());
+        return new Target(t.fun(), arity, total, composeTicks(pathTicks, t.ticks()));
       }
       if (path == null) {
         path = new ArrayList<>(4);
+        pathTicks = new ArrayList<>(4);
       }
       path.add(cur);
-      cur = t.fun().key();
+      pathTicks.add(t.ticks());
+      cur = targetKey;
     }
+  }
+
+  /** Concatenate walked hop ticks (outermost first) before a suffix. */
+  private static List<String> composeTicks(List<List<String>> walked, List<String> suffix) {
+    if (walked == null || walked.isEmpty()) {
+      return suffix;
+    }
+    List<String> out = new ArrayList<>();
+    for (List<String> hop : walked) {
+      out.addAll(hop);
+    }
+    out.addAll(suffix);
+    return List.copyOf(out);
+  }
+
+  /** The tick suffix one backfilled hop at {@code from} still owes. */
+  private static List<String> suffixTicks(
+      List<List<String>> pathTicks, int from, List<String> terminalTicks) {
+    List<String> out = new ArrayList<>(terminalTicks);
+    for (int i = pathTicks.size() - 1; i >= from; i--) {
+      out.addAll(0, pathTicks.get(i));
+    }
+    return List.copyOf(out);
   }
 
   /** Backfill one resolved terminus over the hops that led to it. */
   private static void backfillTerminus(
-      Map<String, Target> memo, List<String> path, Ident fun, int arity, int totalHops) {
+      Map<String, Target> memo, List<String> path, List<List<String>> pathTicks,
+      Ident fun, int arity, int totalHops, List<String> terminalTicks) {
     if (path == null) {
       return;
     }
     for (int i = 0, n = path.size(); i < n; i++) {
-      memo.putIfAbsent(path.get(i), new Target(fun, arity, totalHops - i));
+      memo.putIfAbsent(path.get(i),
+          new Target(fun, arity, totalHops - i, suffixTicks(pathTicks, i, terminalTicks)));
     }
   }
 
@@ -548,7 +639,15 @@ public final class ForwarderCallThroughPass implements JstgPass {
       // over-saturated sites keep the local call (fail closed).
       if (target != null && a.args().size() == target.arity()) {
         ctx.recordRewrite(NAME, FORWARD_CALL);
-        return new App(target.fun(), a.args());
+        // See Note [Cross-binding terminus and tick-wrapped forwarder]:
+        // re-wrap the direct call in the composed ticks, outermost first
+        // (list order), so each tick fires exactly as the stub hop did.
+        Expr direct = new App(target.fun(), a.args());
+        List<String> ticks = target.ticks();
+        for (int i = ticks.size() - 1; i >= 0; i--) {
+          direct = new TickE(ticks.get(i), direct);
+        }
+        return direct;
       }
       return e;
     }
