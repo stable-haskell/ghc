@@ -367,8 +367,11 @@ public final class Scheduler implements Waker {
    * {@code System.gc} or {@code WeakReference}). Guarded by {@link RtsLock#LOCK}.
    */
   static final int DONE_CENSUS_THRESHOLD = 32;
-  private boolean listThreadsObserved = false;
-  private int unclassifiedDoneSinceCensus = 0;
+  // w289-e04: volatile so the lock-free census hits below can observe the
+  // Wave-34K arm condition without RtsLock.LOCK; writes stay under the
+  // lock at the existing sites (spawn/DONE publication, census reads).
+  private volatile boolean listThreadsObserved = false;
+  private volatile int unclassifiedDoneSinceCensus = 0;
   /**
    * W21-3 epoch-cached census snapshot (thread-enumerate fast path):
    * incremented on every fiber spawn and fiber termination (DONE
@@ -381,9 +384,14 @@ public final class Scheduler implements Waker {
    * the registry/censusEligible, never this cache). Guarded by {@link
    * RtsLock#LOCK}.
    */
-  private long threadCensusEpoch = 0L;
-  private List<Fiber> cachedCensusSnapshot = null;
-  private long cachedCensusEpoch = -1L;
+  // w289-e04: volatile epoch + cache fields publish the per-epoch cache
+  // to lock-free readers (see censusEligibleSnapshot); every write stays
+  // under RtsLock.LOCK at the existing bump/build sites, and readers
+  // confirm the epoch before and after reading the cache (seqlock read).
+  private volatile long threadCensusEpoch = 0L;
+  private volatile Fiber[] cachedCensusFibers = null;
+  private volatile List<Fiber> cachedCensusView = null;
+  private volatile long cachedCensusEpoch = -1L;
   /**
    * W29B epoch-cached {@code ThreadId} holder snapshot ({@code
    * listThreads#} fast path): built from the same {@link #censusEligible}
@@ -392,7 +400,7 @@ public final class Scheduler implements Waker {
    * ThreadId[]} instead of rebuilding an {@code ArrayList}, refilling an
    * {@code HsArray}, and re-resolving every holder. Cleared on the exact
    * same {@link #bumpThreadCensusLocked} epoch bump as {@link
-   * #cachedCensusSnapshot} (spawn, termination, census publication), so a
+   * #cachedCensusFibers} (spawn, termination, census publication), so a
    * terminated or collection-dropped fiber is NEVER retained in a stale
    * holder array: zero semantic retention of collected DONE fibers beyond
    * the live epoch (same INV-HEAP-002 administrative discipline: the
@@ -401,7 +409,7 @@ public final class Scheduler implements Waker {
    * H4 sole creation site), so a cloned array observes the same holders
    * as the per-call resolution. Guarded by {@link RtsLock#LOCK}.
    */
-  private Object[] cachedTidSnapshot = null;
+  private volatile Object[] cachedTidSnapshot = null;
   /**
    * Program that owns this scheduler's run (Goal 0024 weak family).
    * Attached once by {@code Main} after link; the snapshot taker reads
@@ -784,16 +792,81 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Zero-copy frozen view over one epoch's census array (w289-e04):
+   * replaces the per-epoch {@code ArrayList} copy with a view over the
+   * single {@code Fiber[]} build, so a cache miss allocates one array
+   * and one tiny view instead of an array plus a list plus its backing
+   * store. {@link java.util.AbstractList} mutators throw
+   * {@link UnsupportedOperationException}, hardening the read-only
+   * contract the old shared {@code ArrayList} relied on by convention
+   * (a caller mutating it would have corrupted the cache for everyone).
+   */
+  static final class FrozenFiberList extends java.util.AbstractList<Fiber> {
+    private final Fiber[] fibers;
+
+    FrozenFiberList(Fiber[] fibers) {
+      this.fibers = fibers;
+    }
+
+    @Override
+    public Fiber get(int index) {
+      if (index < 0 || index >= fibers.length) {
+        throw new IndexOutOfBoundsException("index " + index + " size " + fibers.length);
+      }
+      return fibers[index];
+    }
+
+    @Override
+    public int size() {
+      return fibers.length;
+    }
+  }
+
+  /**
+   * Lock-free census-hit condition (w289-e04): the Wave-34K arm fires
+   * only on the locked path, so a hit may skip the lock only when no
+   * pass is owed (single-cap with a DONE backlog at threshold must take
+   * the locked path to arm {@link Weak#requestPass} exactly once).
+   */
+  private boolean censusArmOwedVolatile() {
+    return singleCap
+        && listThreadsObserved
+        && unclassifiedDoneSinceCensus >= DONE_CENSUS_THRESHOLD;
+  }
+
+  /**
    * M1 census accessor: spawn-ordered census-eligible fibers. Every
    * registered fiber starts eligible and all non-DONE fibers stay eligible;
    * only a DONE fiber whose last published collection left it unretained is
-   * excluded. Takes {@link RtsLock#LOCK}; the registry is never pruned here.
-   * The snapshot copies {@link #censusEligible}, which only ever holds
-   * eligible fibers (a fiber that turned DONE since the last publication
-   * still reads eligible), so repeated scans are proportional to the
-   * eligible set, never to completed history.
+   * excluded. The registry is never pruned here. The snapshot covers
+   * {@link #censusEligible}, which only ever holds eligible fibers (a fiber
+   * that turned DONE since the last publication still reads eligible), so
+   * repeated scans are proportional to the eligible set, never to completed
+   * history. w289-e04: unchanged-epoch reads hit the volatile cache
+   * lock-free; builds take {@link RtsLock#LOCK}.
    */
   List<Fiber> censusEligibleSnapshot() {
+    // w289-e04 lock-free epoch hit: seqlock-read the volatile cache --
+    // epoch before and after, cache fields between. A concurrent bump
+    // (spawn/termination under RtsLock.LOCK) clears the cache fields and
+    // advances the epoch, so any racing read fails a confirm and falls
+    // through to the locked build; a confirmed hit therefore observed
+    // one whole epoch's array. No list rebuild, no lock acquisition.
+    long epoch = threadCensusEpoch;
+    Fiber[] fibers = cachedCensusFibers;
+    List<Fiber> view = cachedCensusView;
+    if (fibers != null
+        && view != null
+        && cachedCensusEpoch == epoch
+        && threadCensusEpoch == epoch) {
+      if (!listThreadsObserved) {
+        listThreadsObserved = true;
+      }
+      if (!censusArmOwedVolatile()) {
+        return view;
+      }
+      // A pass is owed: fall through to the locked path to arm it.
+    }
     synchronized (RtsLock.LOCK) {
       // Wave 34K: any listThreads census read observes; arm one owed pass when
       // enough DONE fibers piled up since the last published collection (the
@@ -804,13 +877,20 @@ public final class Scheduler implements Waker {
       // unchanged, avoiding ArrayList rebuilds across repeated listThreads#
       // calls. The returned list is read-only for callers (ThreadObserveOps
       // only iterates); membership changes bump the epoch and clear it.
-      if (cachedCensusSnapshot != null && cachedCensusEpoch == threadCensusEpoch) {
-        return cachedCensusSnapshot;
+      // w289-e04: the cache is one Fiber[] plus a frozen view (no list copy).
+      long now = threadCensusEpoch;
+      if (cachedCensusFibers != null && cachedCensusEpoch == now) {
+        return cachedCensusView;
       }
-      List<Fiber> snap = new ArrayList<>(censusEligible);
-      cachedCensusSnapshot = snap;
-      cachedCensusEpoch = threadCensusEpoch;
-      return snap;
+      Fiber[] snap = censusEligible.toArray(new Fiber[0]);
+      List<Fiber> frozen = new FrozenFiberList(snap);
+      // Publish epoch first, then the cache fields (volatile stores in
+      // program order): a lock-free reader that sees the array also sees
+      // its epoch (see the seqlock read above).
+      cachedCensusEpoch = now;
+      cachedCensusFibers = snap;
+      cachedCensusView = frozen;
+      return frozen;
     }
   }
 
@@ -825,26 +905,52 @@ public final class Scheduler implements Waker {
    * {@link #censusEligibleSnapshot}).
    */
   Object[] threadIdSnapshot() {
+    // w289-e04 lock-free epoch hit (same seqlock read as
+    // censusEligibleSnapshot): a confirmed hit returns the cached array
+    // with no lock acquisition and no clone -- the caller still clones
+    // before escaping, exactly as on the locked path.
+    long epoch = threadCensusEpoch;
+    Object[] tids = cachedTidSnapshot;
+    if (tids != null
+        && cachedCensusEpoch == epoch
+        && threadCensusEpoch == epoch) {
+      if (!listThreadsObserved) {
+        listThreadsObserved = true;
+      }
+      if (!censusArmOwedVolatile()) {
+        return tids;
+      }
+      // A pass is owed: fall through to the locked path to arm it.
+    }
     synchronized (RtsLock.LOCK) {
       // Wave 34K: the epoch-cache fast path bypasses censusEligibleSnapshot, so
       // observe and arm here too (same single-cap/threshold rule; idempotent).
       listThreadsObserved = true;
       maybeRequestDoneCensusLocked();
-      if (cachedTidSnapshot != null && cachedCensusEpoch == threadCensusEpoch) {
+      long now = threadCensusEpoch;
+      if (cachedTidSnapshot != null && cachedCensusEpoch == now) {
         return cachedTidSnapshot;
       }
-      List<Fiber> fibers = censusEligibleSnapshot();
-      Object[] tids = new Object[fibers.size()];
-      for (int i = 0; i < fibers.size(); i++) {
-        Fiber fib = fibers.get(i);
+      // w289-e04: build straight from censusEligible under this one lock
+      // section (was a nested censusEligibleSnapshot(): a reentrant lock
+      // acquisition plus a throwaway ArrayList copy per epoch miss).
+      // The same pass populates the fiber cache, so a following
+      // censusEligibleSnapshot hits lock-free instead of rebuilding.
+      Fiber[] snap = censusEligible.toArray(new Fiber[0]);
+      Object[] built = new Object[snap.length];
+      for (int i = 0; i < snap.length; i++) {
+        Fiber fib = snap[i];
         ThreadId tid = fib.threadId;
         if (tid == null || tid.fiber != fib) {
           tid = ThreadId.forFiber(fib);
         }
-        tids[i] = tid;
+        built[i] = tid;
       }
-      cachedTidSnapshot = tids;
-      return tids;
+      cachedCensusEpoch = now;
+      cachedCensusFibers = snap;
+      cachedCensusView = new FrozenFiberList(snap);
+      cachedTidSnapshot = built;
+      return built;
     }
   }
 
@@ -855,9 +961,14 @@ public final class Scheduler implements Waker {
    * (the cache reference is cleared immediately, INV-HEAP-002).
    */
   private void bumpThreadCensusLocked() {
-    threadCensusEpoch++;
-    cachedCensusSnapshot = null;
+    // w289-e04: clear the cache fields before advancing the volatile
+    // epoch, so a lock-free seqlock reader racing this bump either sees
+    // the cleared cache (and falls through to the locked build) or
+    // fails its post-read epoch confirm -- never a stale epoch's array.
+    cachedCensusFibers = null;
+    cachedCensusView = null;
     cachedTidSnapshot = null;
+    threadCensusEpoch++;
   }
 
   /**
@@ -4746,8 +4857,14 @@ public final class Scheduler implements Waker {
     OwnerActivity act = beginOwnerActivity(c);
     boolean worked = false;
     try {
-      // Named drain: before the next dispatch.
-      drainOwnerInbox(c);
+      // Named drain: before the next dispatch. w289-e04: in the fast
+      // runtime a clear inboxPending flag means the queue is empty
+      // modulo an in-flight post (see Capability.drainInbox), so the
+      // unconditional cadence drain skips its queue poll; the non-fast
+      // path keeps the exact poll.
+      if (!fastRt || c.inboxPending) {
+        drainOwnerInbox(c);
+      }
       Fiber f = takeNext(c);
       if (f != null) {
         worked = stepCapabilityServe(c, f);

@@ -122,7 +122,7 @@ public final class Dispatcher {
   }
 
   /** YIELD outer arm: timeslice/fuel yield with safe-point drain and poll. */
-  private static int runYieldArm(Fiber f) {
+  private static int runYieldArm(Fiber f, Capability cap) {
     // The scheduler of this version resumes the same fiber, unless the
     // fiber has asked to return the capability (Goal 0009).
     f.yields++;
@@ -131,7 +131,7 @@ public final class Dispatcher {
       AllocationCounterOps.exitNurseryBuffering(f);
       return Abi.YIELD | ARM_EXIT_BIT;
     }
-    drainAtSafePoint(f);
+    drainAtSafePoint(f, cap);
     if (f.checking && f.next != null) {
       int bad = faultLiveExtentIfBad(f, f.next);
       if (bad != Integer.MIN_VALUE) {
@@ -188,7 +188,7 @@ public final class Dispatcher {
    * the entry scratch, exactly like the inline sequence.
    */
   private static int runBlockParkSlow(Fiber f, Capability cap) {
-    drainAtSafePoint(f);
+    drainAtSafePoint(f, cap);
     if (f.checking && f.waitToken != null && !hasResumeNext(f.next)) {
       return f.fault("BLOCK after park without ResumePoint in f.next (RC-2)") | ARM_EXIT_BIT;
     }
@@ -370,7 +370,7 @@ public final class Dispatcher {
           // W3-5b: a raised inboxPending drains on the next block boundary
           // instead of waiting for the 1024-tick throttle.
           if (!FAST_RUNTIME || ((tick++ & 1023) == 0) || inboxPending(f, cap)) {
-            drainAtSafePoint(f);
+            drainAtSafePoint(f, cap);
           }
           // Inbox drain may commit deliveringAsync on the running fiber; re-check
           // before READY→RUNNING / f.next (DO-2 companion to pollAsync gate).
@@ -404,7 +404,7 @@ public final class Dispatcher {
               // W3-5b: same pending-inbox fast drain as the outer arm; the
               // volatile read replaces a queue poll on the empty fast path.
               if ((tick++ & 1023) == 0 || inboxPending(f, cap)) {
-                drainAtSafePoint(f);
+                drainAtSafePoint(f, cap);
                 if (f.deliveringAsync) {
                   status = Abi.RAISE;
                   break;
@@ -588,7 +588,7 @@ public final class Dispatcher {
         }
         case Abi.YIELD -> {
           // Perf lever 2: slow-path arm lives in runYieldArm.
-          int arm = runYieldArm(f);
+          int arm = runYieldArm(f, cap);
           if ((arm & ARM_EXIT_BIT) != 0) {
             return arm & ~ARM_EXIT_BIT;
           }
@@ -837,6 +837,37 @@ public final class Dispatcher {
       return false;
     }
     return s.caps.get(id).inboxPending;
+  }
+
+  /**
+   * Cap-direct safe-point drain (w289-e04): the dispatch loop already
+   * holds the mounted capability, so the drain skips the
+   * {@code scheduler -> caps.get(capId)} walk and bounds re-checks the
+   * one-arg leg pays per safe point. Quiet fast path: with a clear
+   * {@code cap.inboxPending} and a disarmed debug gate there is nothing
+   * to drain -- {@link Capability#drainInbox} would poll an empty queue
+   * (fast runtime) and {@link DapRuntimeGate#onSafePointPoll} returns at
+   * its {@code isArmedFast} gate -- so only the poll-word re-sync runs,
+   * preserving the owner-local legs (skip/limit/queued) a serial block
+   * may have changed since the last refresh. A post still inside
+   * {@code PendingInbox.raised()} (queued, flag not yet stored) is the
+   * same timing window the queue poll already races; it surfaces at the
+   * next block boundary through the raised flag (INV-RTS-002, bounded
+   * by the 1024-tick throttle). Null cap (standalone fiber) delegates
+   * to the exact one-arg walk.
+   */
+  static void drainAtSafePoint(Fiber f, Capability cap) {
+    if (cap == null) {
+      drainAtSafePoint(f);
+      return;
+    }
+    if (FAST_RUNTIME && !cap.inboxPending && !DapRuntimeGate.isArmedFast()) {
+      f.refreshPollFlags();
+      return;
+    }
+    cap.drainInbox();
+    f.refreshPollFlags();
+    DapRuntimeGate.onSafePointPoll(f);
   }
 
   /**

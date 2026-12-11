@@ -485,7 +485,41 @@ public final class Capability {
   private static final boolean FAST_RUNTIME =
       Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
+  /**
+   * Reusable poll batch for {@link #drainInbox} (w289-e04): the drain polls
+   * up to this many messages per {@link RtsLock#LOCK} section instead of
+   * one lock acquisition per message, applying each outside the lock in
+   * FIFO order exactly like the one-by-one loop. Administrative scratch
+   * only (INV-HEAP-002): every slot is nulled before its apply runs, so no
+   * {@code Message} is retained past its application on any exit path.
+   */
+  static final int DRAIN_BATCH = 64;
+
+  final Message[] drainBatch = new Message[DRAIN_BATCH];
+
+  /**
+   * Owner-thread reentrancy guard for {@link #drainBatch} (w289-e04): an
+   * apply that nested-drains this capability must not overwrite the outer
+   * batch's pending slots, so a nested drain polls one message at a time
+   * into slot 0 (already-applied slots are {@code null} and slots past
+   * the in-flight apply are untouched). Plain field: {@code drainInbox}
+   * is owner-only, so only the owning carrier reads/writes it.
+   */
+  boolean drainActive;
+
   public void drainInbox() {
+    // w289-e04 quiet fast path: in the fast runtime a clear
+    // {@link #inboxPending} flag means the queue is empty modulo a post
+    // still inside {@code PendingInbox.raised()} (queued but flag not yet
+    // stored). Such a post publishes the flag before its {@code add*}
+    // returns, so the next safe-point drain observes it -- the same
+    // timing window the poll loop below already races. Skipping the
+    // queue poll here saves one deque probe per quiet drain (the slow
+    // step ingress drains unconditionally on cadence ticks). The
+    // non-fast path keeps the exact poll semantics.
+    if (FAST_RUNTIME && !inboxPending) {
+      return;
+    }
     // W3-5b: clear first so a post that lands mid-drain re-raises the flag;
     // anything still queued afterwards re-raises it below.
     // Slot 7D: the clear is guarded by a volatile read. Most safe-point
@@ -512,15 +546,40 @@ public final class Capability {
     OwnerActivity act = s.beginOwnerActivity(this);
     boolean normal = false;
     try {
+      // w289-e04: poll in FIFO batches under one lock section per batch
+      // (was one acquisition per message); applies still run unlocked,
+      // in the same order, inside the same owner activity. A message
+      // posted by an apply (or a foreign poster) lands in the queue and
+      // is picked up by the next batch poll, exactly like the old loop.
+      // A nested drain (apply re-entry) batches one slot at a time (see
+      // {@link #drainActive}) so it cannot clobber the outer batch.
+      boolean outermost = !drainActive;
+      int batchCap = outermost ? drainBatch.length : 1;
+      if (outermost) {
+        drainActive = true;
+      }
+      try {
       for (;;) {
-        Message msg;
+        int n = 0;
         synchronized (RtsLock.LOCK) {
-          msg = inbox.pollFirst();
+          Message msg;
+          while (n < batchCap && (msg = inbox.pollFirst()) != null) {
+            drainBatch[n++] = msg;
+          }
         }
-        if (msg == null) {
+        if (n == 0) {
           break;
         }
-        s.applyInboxMessage(this, msg);
+        for (int i = 0; i < n; i++) {
+          Message msg = drainBatch[i];
+          drainBatch[i] = null;
+          s.applyInboxMessage(this, msg);
+        }
+      }
+      } finally {
+        if (outermost) {
+          drainActive = false;
+        }
       }
       if (!inbox.isEmpty()) {
         inboxPending = true;
