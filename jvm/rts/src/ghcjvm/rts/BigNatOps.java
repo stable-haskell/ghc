@@ -3443,6 +3443,51 @@ public final class BigNatOps {
     f.r[0] = hi == 0L ? pack(new long[] {lo}, 1) : pack(new long[] {lo, hi}, 2);
   }
 
+  // Note [w282 1-2 limb zero-temp kernels]: the 2x2 mul, the 2-limb
+  // quot-word legs, the quotRemSmall 1-2 limb shapes, and the eff<=2
+  // decimal render below previously staged a temporary long[] (5-slot mul
+  // product, Knuth vn/un/prod/q/r arrays, new long[an] quotient buffers,
+  // and a measure+render double decimalSmall4 pass) and then trim-copied
+  // into the exact result. Each now computes in scalar registers, trims
+  // by value before allocating, and allocates only the exact-size result
+  // backing (zero for mul/decimal: the single result array/buffer). The
+  // column sums mirror BigNatFastArithShow.mul22 and the remainder
+  // recovery mirrors quotRemMagSmall verbatim, so outputs are
+  // bit-identical on every input; gating is only on effective limb
+  // counts (INV-QUAL-006: no shapes, names, or values special-cased).
+  private static void mul22Into(Fiber f, long a0, long a1, long b0, long b1) {
+    long p0 = a0 * b0;
+    long h00 = Math.unsignedMultiplyHigh(a0, b0);
+    long m1 = a0 * b1;
+    long h01 = Math.unsignedMultiplyHigh(a0, b1);
+    long m2 = a1 * b0;
+    long h10 = Math.unsignedMultiplyHigh(a1, b0);
+    long l11 = a1 * b1;
+    long p3 = Math.unsignedMultiplyHigh(a1, b1);
+    long s1 = h00 + m1;
+    long c1 = Long.compareUnsigned(s1, m1) < 0 ? 1L : 0L;
+    s1 += m2;
+    c1 += Long.compareUnsigned(s1, m2) < 0 ? 1L : 0L;
+    long s2 = h01 + h10;
+    long c2 = Long.compareUnsigned(s2, h01) < 0 ? 1L : 0L;
+    s2 += l11;
+    c2 += Long.compareUnsigned(s2, l11) < 0 ? 1L : 0L;
+    s2 += c1;
+    c2 += Long.compareUnsigned(s2, c1) < 0 ? 1L : 0L;
+    long p3c = p3 + c2;
+    if (p3c != 0L) {
+      f.r[0] = ByteArray.wrapWords(new long[] {p0, s1, s2, p3c}, 32);
+    } else if (s2 != 0L) {
+      f.r[0] = ByteArray.wrapWords(new long[] {p0, s1, s2}, 24);
+    } else if (s1 != 0L) {
+      f.r[0] = ByteArray.wrapWords(new long[] {p0, s1}, 16);
+    } else if (p0 != 0L) {
+      f.r[0] = pack(new long[] {p0}, 1);
+    } else {
+      f.r[0] = new ByteArray(0);
+    }
+  }
+
   /**
    * W16-4: 2-limb (128-bit) product, unrolled schoolbook with the exact
    * {@code (carry, carryTop)} pair discipline of
@@ -4148,7 +4193,6 @@ public final class BigNatOps {
       // W16-4: 1-limb, 128-bit 2-limb, and 256-bit 3-4 limb scalar kernels.
       long a0 = limbAt(av, rn, 0);
       long b0 = limbAt(bv, sn, 0);
-      long[] p;
       if (rn <= 1 && sn <= 1) {
         // B3I: the 1-limb leg lives in the outlined `mul11Into` (same
         // zero leg and exact-size product as below, keeping this hot
@@ -4156,11 +4200,14 @@ public final class BigNatOps {
         mul11Into(f, a0, b0);
         return true;
       } else if (rn <= 2 && sn <= 2) {
-        p = mul22(a0, limbAt(av, rn, 1), b0, limbAt(bv, sn, 1));
-      } else {
-        p = mul44(a0, limbAt(av, rn, 1), limbAt(av, rn, 2), limbAt(av, rn, 3),
-            b0, limbAt(bv, sn, 1), limbAt(bv, sn, 2), limbAt(bv, sn, 3));
+        // w282: register 2x2 leg (see Note [w282 1-2 limb zero-temp
+        // kernels]): exact-size result only, no 5-slot staging product
+        // plus pack trim-copy.
+        mul22Into(f, a0, limbAt(av, rn, 1), b0, limbAt(bv, sn, 1));
+        return true;
       }
+      long[] p = mul44(a0, limbAt(av, rn, 1), limbAt(av, rn, 2), limbAt(av, rn, 3),
+          b0, limbAt(bv, sn, 1), limbAt(bv, sn, 2), limbAt(bv, sn, 3));
       f.r[0] = pack(p, p.length);
       return true;
     }
@@ -5038,6 +5085,75 @@ public final class BigNatOps {
   }
 
   /**
+   * w282: 1-2 limb quotient+remainder in pure registers (see Note [w282
+   * 1-2 limb zero-temp kernels]). Same trimmed inputs and outputs as the
+   * {@code un <= 2 && vn <= 2} shapes of {@link #quotRemSmall}/
+   * {@link #quotRemMagSmall}: {@code a < b} answers {@code [0, a]}, the
+   * 1-limb divisor runs the {@code quot128} chain once, and 2x2 runs
+   * {@link #div22} once with the {@code r = u - q*v} recovery copied from
+   * {@link #quotRemMagSmall}. Only the exact-size quotient/remainder
+   * result arrays allocate. Returns {@code null} only on a zero divisor
+   * limb (outside the caller's trimmed, {@code vn >= 1} contract).
+   */
+  private static long[][] quotRemSmall12(long a0, long a1, int un, long b0, long b1, int vn) {
+    if (vn <= 0 || vn > 2 || un > 2) {
+      return null;
+    }
+    if (un < vn) {
+      // Trimmed contract (un == 2 implies a1 != 0): dupMagSmall is exact.
+      return new long[][] {EMPTY_MAG, dupMagSmall(a1, a0, un)};
+    }
+    if (vn == 1) {
+      if (b0 == 0L) {
+        return null;
+      }
+      if (un == 1) {
+        if (Long.compareUnsigned(a0, b0) < 0) {
+          return new long[][] {EMPTY_MAG, a0 == 0L ? EMPTY_MAG : new long[] {a0}};
+        }
+        long q = Long.divideUnsigned(a0, b0);
+        long r = a0 - q * b0;
+        return new long[][] {q == 0L ? EMPTY_MAG : new long[] {q},
+            r == 0L ? EMPTY_MAG : new long[] {r}};
+      }
+      long q1 = 0L;
+      long top = a1;
+      boolean twoWord = Long.compareUnsigned(a1, b0) >= 0;
+      if (twoWord) {
+        q1 = Long.divideUnsigned(a1, b0);
+        top = a1 - q1 * b0;
+      }
+      long q0 = quot128(top, a0, b0);
+      long r = a0 - q0 * b0;
+      long[] qm = twoWord ? new long[] {q0, q1} : (q0 == 0L ? EMPTY_MAG : new long[] {q0});
+      return new long[][] {qm, r == 0L ? EMPTY_MAG : new long[] {r}};
+    }
+    // vn == 2, un == 2 (trimmed contract: b1 != 0).
+    if (b1 == 0L) {
+      return null;
+    }
+    if (Long.compareUnsigned(a1, b1) < 0
+        || (a1 == b1 && Long.compareUnsigned(a0, b0) < 0)) {
+      return new long[][] {EMPTY_MAG, dupMagSmall(a1, a0, un)};
+    }
+    long q = div22(a1, a0, b1, b0);
+    long p0 = q * b0;
+    long p0h = Math.unsignedMultiplyHigh(q, b0);
+    long p1l = q * b1;
+    long p1h = Math.unsignedMultiplyHigh(q, b1);
+    long pmid = p0h + p1l;
+    long carry = Long.compareUnsigned(pmid, p0h) < 0 ? 1L : 0L;
+    if (p1h + carry != 0L) {
+      return null; // Unreachable: exact q keeps q*v below 2^128.
+    }
+    long r0 = a0 - p0;
+    long bor = Long.compareUnsigned(a0, p0) < 0 ? 1L : 0L;
+    long r1 = a1 - pmid - bor;
+    long[] rm = r1 != 0L ? new long[] {r0, r1} : (r0 == 0L ? EMPTY_MAG : new long[] {r0});
+    return new long[][] {q == 0L ? EMPTY_MAG : new long[] {q}, rm};
+  }
+
+  /**
    * W16-4: 1-4 limb Knuth division, base 2^64 with 128-by-64 estimate
    * steps ({@link #quot128}). Caller guarantees trimmed inputs with
    * {@code 1 <= vn <= un <= 4} and {@code v != 0}. The single-limb
@@ -5053,6 +5169,13 @@ public final class BigNatOps {
    */
   static long[][] quotRemSmall(long a0, long a1, long a2, long a3, int un,
       long b0, long b1, long b2, long b3, int vn) {
+    // w282 (see Note [w282 1-2 limb zero-temp kernels] at mul22Into):
+    // 1-2 limb shapes divide in pure registers with exact-size results
+    // only; the staged new long[un] + trim-copy and 2x2 Knuth staging
+    // arrays below stay for the 3-4 limb shapes they now solely serve.
+    if (un <= 2 && vn <= 2) {
+      return quotRemSmall12(a0, a1, un, b0, b1, vn);
+    }
     if (un < vn) {
       long[] r = new long[un];
       if (un > 0) {
@@ -6522,8 +6645,9 @@ public final class BigNatOps {
       return false;
     }
     int n = nLimbs(av);
-    if (n <= 1) {
-      // W278 scalar lane: one quot128 in pure longs (see quotRemWordScalar).
+    if (n <= 2) {
+      // W278/w282 scalar lane: quot128 chain in pure longs (see
+      // quotRemWordScalar); no new long[n] quotient buffer + trim copy.
       quotRemWordScalar(f, av, n, d, false);
       return true;
     }
@@ -6552,7 +6676,7 @@ public final class BigNatOps {
       return false;
     }
     int n = nLimbs(av);
-    if (n <= 1) {
+    if (n <= 2) {
       quotRemWordScalar(f, av, n, d, true);
       return true;
     }
@@ -6574,17 +6698,39 @@ public final class BigNatOps {
   }
 
   /**
-   * W278: scalar {@code <= 1}-limb quot/rem-word lane in pure longs: one
+   * W278/w282: scalar {@code <= 2}-limb quot/rem-word lane in pure longs:
    * {@code quot128(0, a0, d)} (exact unsigned {@code a0 / d} for
-   * {@code a0 < 2^64}, {@code d != 0}), remainder by multiply-subtract.
-   * Zero quotient answers the canonical empty array directly — no
-   * {@code new long[n]} quotient buffer and no trim/copy inside {@code pack}.
-   * Caller guarantees {@code d != 0}; {@code wantRem} selects the
-   * {@code bigNatQuotRemWord} register discipline ({@code f.w[0]} set only
-   * there, exactly like the general legs).
+   * {@code a0 < 2^64}, {@code d != 0}) for one limb, and the two-step
+   * {@code quot128} chain (peel {@code q1} from the top limb when it
+   * reaches {@code d}, else one 128-by-64 step) for two limbs (see Note
+   * [w282 1-2 limb zero-temp kernels] at {@code mul22Into}); remainder by
+   * multiply-subtract. Zero quotient answers the canonical empty array
+   * directly — no {@code new long[n]} quotient buffer and no trim/copy
+   * inside {@code pack} at either width. Caller guarantees {@code d != 0};
+   * {@code wantRem} selects the {@code bigNatQuotRemWord} register
+   * discipline ({@code f.w[0]} set only there, exactly like the general
+   * legs).
    */
   private static void quotRemWordScalar(Fiber f, ByteArray av, int n, long d, boolean wantRem) {
     long a0 = n == 0 ? 0L : av.readInt64(0);
+    if (n == 2) {
+      long a1 = av.readInt64(8);
+      if (Long.compareUnsigned(a1, d) < 0) {
+        long q0 = quot128(a1, a0, d);
+        f.r[0] = q0 == 0L ? new ByteArray(0) : pack(new long[] {q0}, 1);
+        if (wantRem) {
+          f.w[0] = a0 - q0 * d;
+        }
+        return;
+      }
+      long q1 = Long.divideUnsigned(a1, d);
+      long q0 = quot128(a1 - q1 * d, a0, d);
+      f.r[0] = pack(new long[] {q0, q1}, 2);
+      if (wantRem) {
+        f.w[0] = a0 - q0 * d;
+      }
+      return;
+    }
     long q0 = quot128(0L, a0, d);
     f.r[0] = q0 == 0L ? new ByteArray(0) : pack(new long[] {q0}, 1);
     if (wantRem) {
@@ -6623,6 +6769,32 @@ public final class BigNatOps {
    */
   private static void quotRemWordInto(Fiber f, ByteArray av, long d) {
     int an = nLimbs(av);
+    // w282 (see Note [w282 1-2 limb zero-temp kernels] at mul22Into):
+    // <=2-limb dividends run the quot128 chain in registers and pack the
+    // exact-size quotient only (the general leg's new long[an] buffer
+    // plus pack trim-copy is gone at this width); remainder discipline
+    // (f.r[1], ZERO for zero) is unchanged.
+    if (an <= 2) {
+      long a0 = an == 0 ? 0L : av.readInt64(0);
+      long q0;
+      if (an == 2) {
+        long a1 = av.readInt64(8);
+        if (Long.compareUnsigned(a1, d) < 0) {
+          q0 = quot128(a1, a0, d);
+          f.r[0] = q0 == 0L ? new ByteArray(0) : pack(new long[] {q0}, 1);
+        } else {
+          long q1 = Long.divideUnsigned(a1, d);
+          q0 = quot128(a1 - q1 * d, a0, d);
+          f.r[0] = pack(new long[] {q0, q1}, 2);
+        }
+      } else {
+        q0 = quot128(0L, a0, d);
+        f.r[0] = q0 == 0L ? new ByteArray(0) : pack(new long[] {q0}, 1);
+      }
+      long rem = a0 - q0 * d;
+      f.r[1] = rem == 0L ? ZERO : pack(new long[] {rem}, 1);
+      return;
+    }
     long[] q = new long[an];
     long rem = 0L;
     // B3: one view fetch for the whole scan (see Note [B3 BigNat Fast
@@ -16491,6 +16663,75 @@ public final class BigNatOps {
   }
 
   /**
+   * w282: single-pass {@code <= 2}-limb decimal render in pure registers
+   * (see Note [w282 1-2 limb zero-temp kernels] at {@code mul22Into}).
+   * The chunk loop unrolls {@code decimalSmall4}'s {@code top <= 2} passes
+   * straight-line over {@code (w1:w0)} into three chunk locals
+   * ({@code < 2^128 < 10^39}, so three chunks always suffice), sizes the
+   * exact output from the top chunk, and renders in the same pass —
+   * replacing the measure-then-render double {@code decimalSmall4} call
+   * (two full chunk divisions) at this width. The returned buffer is the
+   * only allocation; bytes are identical to {@code decimalSmall4} on
+   * every input (same {@link #divQuot1e19}/{@link #write19} arithmetic).
+   * Callers guarantee {@code 1 <= eff <= 2}, trimmed limbs.
+   */
+  private static byte[] decimalBytesSmall12(long w0, long w1, int eff, boolean neg) {
+    long c0 = 0L, c1 = 0L, c2 = 0L;
+    int nc = 0;
+    int top = eff;
+    while (top > 0) {
+      long rem;
+      if (top == 2) {
+        long q = divQuot1e19(0L, w1);
+        rem = w1 - q * DEC_CHUNK;
+        w1 = q;
+        long q0 = divQuot1e19(rem, w0);
+        rem = w0 - q0 * DEC_CHUNK;
+        w0 = q0;
+      } else {
+        long q = divQuot1e19(0L, w0);
+        rem = w0 - q * DEC_CHUNK;
+        w0 = q;
+      }
+      if (nc == 0) {
+        c0 = rem;
+      } else if (nc == 1) {
+        c1 = rem;
+      } else {
+        c2 = rem;
+      }
+      nc++;
+      if (top == 2 && w1 == 0L) {
+        top = 1;
+      }
+      if (top == 1 && w0 == 0L) {
+        top = 0;
+      }
+    }
+    long topChunk = nc == 1 ? c0 : nc == 2 ? c1 : c2;
+    int topDigits = BigNatFastArithShow.decimalDigitsUnsigned(topChunk);
+    byte[] out = new byte[(neg ? 1 : 0) + topDigits + (nc - 1) * 19];
+    int pos = 0;
+    if (neg) {
+      out[pos++] = (byte) '-';
+    }
+    int start = pos;
+    pos += topDigits;
+    for (int i = nc - 2; i >= 0; i--) {
+      write19(out, pos, i == 0 ? c0 : i == 1 ? c1 : c2);
+      pos += 19;
+    }
+    long v = topChunk;
+    int p = start + topDigits;
+    while (p > start) {
+      long q = Long.divideUnsigned(v, 10L);
+      out[--p] = (byte) ('0' + (int) (v - q * 10L));
+      v = q;
+    }
+    return out;
+  }
+
+  /**
    * Lane decimal-stream: single-quantum base-{@code 10^19} remainder
    * emission over {@code w[0..top)} (general 64-bit limb window, zero
    * workload-specific special-casing). Appends one 19-digit remainder per
@@ -17108,14 +17349,11 @@ public final class BigNatOps {
       return bigIntegerDecimalBytes(mag, eff);
     }
     if (eff <= 2) {
-      // w280: 1-2 limb show in pure registers via decimalSmall4 (no work
-      // copy, no chunk vector, no ShowScratch rental); the exact-size
-      // output buffer is the only allocation. Byte-identical digits.
-      long w0 = mag[0];
-      long w1 = eff > 1 ? mag[1] : 0L;
-      byte[] out = new byte[decimalSmall4(w0, w1, 0L, 0L, eff, false, null)];
-      decimalSmall4(w0, w1, 0L, 0L, eff, false, out);
-      return out;
+      // w280/w282: 1-2 limb show in pure registers, single pass via
+      // decimalBytesSmall12 (no work copy, no chunk vector, no
+      // ShowScratch rental, no measure+render double division); the
+      // exact-size output buffer is the only allocation.
+      return decimalBytesSmall12(mag[0], eff > 1 ? mag[1] : 0L, eff, false);
     }
     return decimalBytesBase(mag, eff);
   }
@@ -17153,6 +17391,12 @@ public final class BigNatOps {
       // (one returned buffer, no `magLimbsCons` clone, no chunk machinery).
       return BigNatFastArithShow.decimalBytesSingleUnsigned(
           singleLimbMagnitude(c, eff), sign < 0);
+    }
+    if (eff == 2 && c instanceof Con.R1 sr2 && sr2.r0 instanceof ByteArray sba2) {
+      // w282: 2-limb show single-pass via decimalBytesSmall12 (see its
+      // doc): limbs read straight from the backing, no magnitude clone,
+      // no scratch rental, no measure+render double division.
+      return decimalBytesSmall12(sba2.readInt64(0), sba2.readInt64(8), 2, sign < 0);
     }
     if (eff <= 4 && c instanceof Con.R1 sr && sr.r0 instanceof ByteArray sba) {
       // w279-s1b: 2..4-limb show in pure registers (see decimalSmall4):

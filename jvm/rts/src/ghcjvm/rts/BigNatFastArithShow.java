@@ -234,12 +234,17 @@ final class BigNatFastArithShow {
     long v = u;
     while (Long.compareUnsigned(v, 1000000000L) >= 0) {
       long q = Long.divideUnsigned(v, 1000000000L);
-      long r = v - q * 1000000000L;
-      for (int k = 0; k < 9; k++) {
-        long d = r % 10L;
-        buf[--pos] = (byte) ('0' + (int) d);
-        r /= 10L;
+      // w282: 9 digits backwards as four pairs plus the leading digit
+      // (four divmod-by-100 steps instead of nine divmod-by-10, zero
+      // temporary arrays; chunk < 10^9 fits int). Byte-identical digits.
+      int c = (int) (v - q * 1000000000L);
+      for (int k = 0; k < 4; k++) {
+        int p = c % 100;
+        c /= 100;
+        buf[--pos] = (byte) ('0' + p % 10);
+        buf[--pos] = (byte) ('0' + p / 10);
       }
+      buf[--pos] = (byte) ('0' + c);
       v = q;
     }
     while (v != 0L) {
