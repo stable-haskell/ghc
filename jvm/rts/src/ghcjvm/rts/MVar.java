@@ -1214,10 +1214,38 @@ public final class MVar implements Blocker {
    * dispatcher-boundary act), and even a hypothetical raced remount only
    * fails the carrier-identity leg closed toward the CAS/locked lanes.
    */
+  /*
+   * Note [W288 Fused Carrier Probe and CAS-First Try-Put]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The lane gate loads {@code Thread.currentThread()} once here and
+   * compares it against the capability's opaque carrier word directly
+   * ({@link Capability#carrierOpaque}, same package), instead of
+   * paying a second {@code currentThread()} load inside
+   * {@link Capability#isCurrentCarrierOpaque}. The global registration
+   * leg ({@link RtsSwitchPoints#isSingleCarrierCapability}) is still
+   * evaluated conjunctively afterwards and unchanged, so the gate
+   * verdict is identical on every thread and the blind-release
+   * premise is byte-identical (INV-RTS-002/-004: no barrier added or
+   * removed, bind/unbind untouched).
+   *
+   * <p>The multi-capability try-put lanes ({@link #tryPutSyncFast},
+   * {@link #tryPut}, {@link #tryPutDirect}) now CAS-first: the CAS
+   * itself witnesses {@code EMPTY}, so the uncontended hit pays one
+   * volatile RMW instead of an acquire load plus the CAS. Only a CAS
+   * miss re-reads the word with {@code getAcquire} to classify flat
+   * FULL (fail) versus {@link Contended} (locked hand-off/hint); a
+   * stale classification can only route to the exact locked slow
+   * path, which re-verifies under {@link RtsLock#LOCK}, so ordering
+   * (payload-before-FULL, O2T-4), waiter FIFO, trace lines, and bank
+   * writes are unchanged. The single-carrier lanes keep opaque load +
+   * release store, and every take/read lane keeps its pairings.
+   */
   private static boolean singleCarrierLane(Capability c) {
-    return c != null
-        && c.isCurrentCarrierOpaque()
-        && RtsSwitchPoints.isSingleCarrierCapability();
+    if (c == null) {
+      return false;
+    }
+    Thread self = Thread.currentThread();
+    return c.carrierOpaque() == self && RtsSwitchPoints.isSingleCarrierCapability();
   }
 
   /**
@@ -1291,15 +1319,17 @@ public final class MVar implements Blocker {
         }
         hint = cur;
       } else {
+        // See Note [W288 Fused Carrier Probe and CAS-First Try-Put]:
+        // the CAS witnesses EMPTY on the hit; only a miss re-reads to
+        // classify flat FULL (fail) versus Contended (hint).
+        if (STATE.compareAndSet(this, EMPTY, ev)) {
+          return true;
+        }
         Object cur = STATE.getAcquire(this);
-        if (cur == EMPTY) {
-          if (STATE.compareAndSet(this, EMPTY, ev)) {
-            return true;
-          }
-        } else if (!(cur instanceof Contended)) {
+        if (cur != EMPTY && !(cur instanceof Contended)) {
           return false;
         }
-        hint = cur;
+        hint = cur instanceof Contended ? cur : null;
       }
     }
     return tryPutSyncSlow(ev, hint);
@@ -1663,14 +1693,17 @@ public final class MVar implements Blocker {
           return Abi.CONTINUE;
         }
       } else {
+        // See Note [W288 Fused Carrier Probe and CAS-First Try-Put]:
+        // CAS witnesses EMPTY on the hit; only a miss re-reads to
+        // classify flat FULL (fail 0) versus Contended/raced-EMPTY
+        // (locked slow path, which re-verifies under RtsLock).
+        if (STATE.compareAndSet(this, EMPTY, v)) {
+          consumePut(f);
+          f.w[0] = 1;
+          return Abi.CONTINUE;
+        }
         Object cur = STATE.getAcquire(this);
-        if (cur == EMPTY) {
-          if (STATE.compareAndSet(this, EMPTY, v)) {
-            consumePut(f);
-            f.w[0] = 1;
-            return Abi.CONTINUE;
-          }
-        } else if (!(cur instanceof Contended)) {
+        if (cur != EMPTY && !(cur instanceof Contended)) {
           consumePut(f);
           f.w[0] = 0;
           return Abi.CONTINUE;
@@ -1742,12 +1775,12 @@ public final class MVar implements Blocker {
           return 0L;
         }
       } else {
+        // See Note [W288 Fused Carrier Probe and CAS-First Try-Put].
+        if (STATE.compareAndSet(this, EMPTY, v)) {
+          return 1L;
+        }
         Object cur = STATE.getAcquire(this);
-        if (cur == EMPTY) {
-          if (STATE.compareAndSet(this, EMPTY, v)) {
-            return 1L;
-          }
-        } else if (!(cur instanceof Contended)) {
+        if (cur != EMPTY && !(cur instanceof Contended)) {
           return 0L;
         }
       }

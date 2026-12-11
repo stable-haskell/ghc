@@ -369,18 +369,44 @@ public abstract class Con {
    */
   public abstract long word(int i);
 
+  /*
+   * Note [W288 Con Fixed-Accessor Devirtualization]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The fixed accessors below were {@code final} delegators to the
+   * virtual {@link #ref(int)}/{@link #word(int)} switches, so every hot
+   * {@code ref0()}/{@code ref1()}/{@code word0()} call paid two
+   * dispatches plus a {@code tableswitch} on the constant index (and
+   * carried the refusal throw in the switch tail). They are now
+   * deliberately non-final: every flat shape overrides the three
+   * accessors it can serve with a single direct {@code final}-field
+   * load (one dispatch, zero switch, zero index arithmetic) and
+   * overrides the rest with the same cold {@link #conRefFailure}/
+   * {@link #conWordFailure} refusal the generic accessor throws, with
+   * the identical shape/index message. {@link ConN} serves the fixed
+   * accessors from its arrays (same {@code ArrayIndexOutOfBounds}
+   * refusal as {@link ConN#ref}/{@link ConN#word} on an empty lane);
+   * {@link TmcSlab} replicates the slot-then-{@code prev} rule for the
+   * fixed indices. The generic {@code ref(i)}/{@code word(i)} switches
+   * are unchanged for indexed callers. Tag reads are unchanged: slack
+   * shapes already serve the inline {@code tag} copy and no-slack
+   * shapes inherit the single {@link #info} chase (INV-RTS-004: final
+   * fields publish through the JLS 17.5 freeze; no new volatile,
+   * fence, or layout byte is introduced anywhere on this path).
+   * Zero new flags, zero workload identity (INV-QUAL-006).
+   */
+
   /** First reference field; throws when this shape carries none. */
-  public final Object ref0() {
+  public Object ref0() {
     return ref(0);
   }
 
   /** Second reference field; throws when this shape carries fewer than two. */
-  public final Object ref1() {
+  public Object ref1() {
     return ref(1);
   }
 
   /** First word field; throws when this shape carries none. */
-  public final long word0() {
+  public long word0() {
     return word(0);
   }
 
@@ -1127,6 +1153,21 @@ public abstract class Con {
     public long word(int i) {
       throw conWordFailure("C0", i);
     }
+
+    @Override
+    public Object ref0() {
+      throw conRefFailure("C0", 0);
+    }
+
+    @Override
+    public Object ref1() {
+      throw conRefFailure("C0", 1);
+    }
+
+    @Override
+    public long word0() {
+      throw conWordFailure("C0", 0);
+    }
   }
 
   /** One word field. */
@@ -1167,6 +1208,21 @@ public abstract class Con {
         return w0;
       }
       throw conWordFailure("W1", i);
+    }
+
+    @Override
+    public Object ref0() {
+      throw conRefFailure("W1", 0);
+    }
+
+    @Override
+    public Object ref1() {
+      throw conRefFailure("W1", 1);
+    }
+
+    @Override
+    public long word0() {
+      return w0;
     }
   }
 
@@ -1212,6 +1268,21 @@ public abstract class Con {
         default -> throw conWordFailure("W2", i);
       };
     }
+
+    @Override
+    public Object ref0() {
+      throw conRefFailure("W2", 0);
+    }
+
+    @Override
+    public Object ref1() {
+      throw conRefFailure("W2", 1);
+    }
+
+    @Override
+    public long word0() {
+      return w0;
+    }
   }
 
   /** One reference field. */
@@ -1244,6 +1315,21 @@ public abstract class Con {
     @Override
     public long word(int i) {
       throw conWordFailure("R1", i);
+    }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      throw conRefFailure("R1", 1);
+    }
+
+    @Override
+    public long word0() {
+      throw conWordFailure("R1", 0);
     }
   }
 
@@ -1299,6 +1385,21 @@ public abstract class Con {
     @Override
     public long word(int i) {
       throw conWordFailure("R2", i);
+    }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      throw conWordFailure("R2", 0);
     }
   }
 
@@ -1374,6 +1475,21 @@ public abstract class Con {
     @Override
     public long word(int i) {
       throw conWordFailure("TmcR2", i);
+    }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      throw conWordFailure("TmcR2", 0);
     }
   }
 
@@ -1489,6 +1605,33 @@ public abstract class Con {
     public long word(int i) {
       throw conWordFailure("TmcSlab", i);
     }
+
+    @Override
+    public Object ref0() {
+      if (len > 0) {
+        return elems[0];
+      }
+      if (prev != null) {
+        return prev;
+      }
+      throw conRefFailure("TmcSlab", 0);
+    }
+
+    @Override
+    public Object ref1() {
+      if (len > 1) {
+        return elems[1];
+      }
+      if (len == 1 && prev != null) {
+        return prev;
+      }
+      throw conRefFailure("TmcSlab", 1);
+    }
+
+    @Override
+    public long word0() {
+      throw conWordFailure("TmcSlab", 0);
+    }
   }
 
   /** One word field and one reference field. */
@@ -1526,6 +1669,21 @@ public abstract class Con {
         return w0;
       }
       throw conWordFailure("W1R1", i);
+    }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      throw conRefFailure("W1R1", 1);
+    }
+
+    @Override
+    public long word0() {
+      return w0;
     }
   }
 
@@ -1565,6 +1723,21 @@ public abstract class Con {
     @Override
     public long word(int i) {
       throw conWordFailure("R3", i);
+    }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      throw conWordFailure("R3", 0);
     }
   }
 
@@ -1616,6 +1789,21 @@ public abstract class Con {
     public long word(int i) {
       throw conWordFailure("R4", i);
     }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      throw conWordFailure("R4", 0);
+    }
   }
 
   /** One word field and two reference fields. */
@@ -1665,6 +1853,21 @@ public abstract class Con {
       }
       throw conWordFailure("W1R2", i);
     }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      return w0;
+    }
   }
 
   /** Two word fields and one reference field. */
@@ -1705,6 +1908,21 @@ public abstract class Con {
         case 1 -> w1;
         default -> throw conWordFailure("W2R1", i);
       };
+    }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      throw conRefFailure("W2R1", 1);
+    }
+
+    @Override
+    public long word0() {
+      return w0;
     }
   }
 
@@ -1758,6 +1976,21 @@ public abstract class Con {
         default -> throw conWordFailure("W2R2", i);
       };
     }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      return w0;
+    }
   }
 
   /** Two word fields and three reference fields. */
@@ -1804,6 +2037,21 @@ public abstract class Con {
         case 1 -> w1;
         default -> throw conWordFailure("W2R3", i);
       };
+    }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      return w0;
     }
   }
 
@@ -1857,6 +2105,21 @@ public abstract class Con {
         default -> throw conWordFailure("W3R1", i);
       };
     }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      throw conRefFailure("W3R1", 1);
+    }
+
+    @Override
+    public long word0() {
+      return w0;
+    }
   }
 
   /**
@@ -1904,6 +2167,21 @@ public abstract class Con {
     @Override
     public long word(int i) {
       throw conWordFailure("R5", i);
+    }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      throw conWordFailure("R5", 0);
     }
   }
 
@@ -1966,6 +2244,21 @@ public abstract class Con {
     public long word(int i) {
       throw conWordFailure("R6", i);
     }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      throw conWordFailure("R6", 0);
+    }
   }
 
   /**
@@ -2020,6 +2313,21 @@ public abstract class Con {
     @Override
     public long word(int i) {
       throw conWordFailure("R7", i);
+    }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      throw conWordFailure("R7", 0);
     }
   }
 
@@ -2089,6 +2397,21 @@ public abstract class Con {
     public long word(int i) {
       throw conWordFailure("R8", i);
     }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      throw conWordFailure("R8", 0);
+    }
   }
 
   /**
@@ -2138,6 +2461,21 @@ public abstract class Con {
         return w0;
       }
       throw conWordFailure("W1R3", i);
+    }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      return w0;
     }
   }
 
@@ -2190,6 +2528,21 @@ public abstract class Con {
       }
       throw conWordFailure("W1R4", i);
     }
+
+    @Override
+    public Object ref0() {
+      return r0;
+    }
+
+    @Override
+    public Object ref1() {
+      return r1;
+    }
+
+    @Override
+    public long word0() {
+      return w0;
+    }
   }
 
   /**
@@ -2233,6 +2586,21 @@ public abstract class Con {
         case 2 -> w2;
         default -> throw conWordFailure("W3", i);
       };
+    }
+
+    @Override
+    public Object ref0() {
+      throw conRefFailure("W3", 0);
+    }
+
+    @Override
+    public Object ref1() {
+      throw conRefFailure("W3", 1);
+    }
+
+    @Override
+    public long word0() {
+      return w0;
     }
   }
 
@@ -2279,6 +2647,21 @@ public abstract class Con {
         case 3 -> w3;
         default -> throw conWordFailure("W4", i);
       };
+    }
+
+    @Override
+    public Object ref0() {
+      throw conRefFailure("W4", 0);
+    }
+
+    @Override
+    public Object ref1() {
+      throw conRefFailure("W4", 1);
+    }
+
+    @Override
+    public long word0() {
+      return w0;
     }
   }
 
@@ -2430,6 +2813,21 @@ public abstract class Con {
     @Override
     public long word(int i) {
       return w[i];
+    }
+
+    @Override
+    public Object ref0() {
+      return r[0];
+    }
+
+    @Override
+    public Object ref1() {
+      return r[1];
+    }
+
+    @Override
+    public long word0() {
+      return w[0];
     }
   }
 
