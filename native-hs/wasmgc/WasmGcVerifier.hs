@@ -2074,6 +2074,16 @@ checkMem m
 -- covers both entry points. See Note [W279 rec-group
 -- forward-reference refusal].
 --
+-- Note [W283 supertype rec-group scope]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkRecScopes' scoped composite heap references but left
+-- supertype edges to 'checkSub' index arithmetic alone; a
+-- supertype naming a later group now refuses at the same
+-- rec-group gate with its own diagnostic, so multi-module type
+-- tables assembled group-by-group fail closed on forward
+-- supertype edges regardless of check order (See Note [W283
+-- supertype rec-group scope]).
+
 -- | Refuse a type-section heap reference to a later @rec@ group.
 checkRecScopes :: [RecGroup] -> Either String ()
 checkRecScopes groups = mapM_ checkSubRefs entries
@@ -2090,12 +2100,22 @@ checkRecScopes groups = mapM_ checkSubRefs entries
       | (gi, _, RecGroup ss) <- indexed
       , s <- ss
       ]
-    checkSubRefs (gi, s) = mapM_ (checkRef gi) (compositeRefs (stComp s))
+    -- See Note [W283 supertype rec-group scope]: supertype edges
+    -- are scoped here too, not only by 'checkSub' index order, so
+    -- a forward supertype crossing a group boundary refuses at
+    -- the rec-group gate whichever check runs first.
+    checkSubRefs (gi, s) =
+      mapM_ (checkRef gi) (compositeRefs (stComp s))
+        >> mapM_ (checkSuperRef gi) (stSupers s)
     checkRef gi r = case rtHeap r of
       HT_Var t
         | Just gj <- Map.lookup (fromIntegral t) groupOf
         , gj > gi ->
             Left "heap type reference to later rec group"
+      _ -> Right ()
+    checkSuperRef gi t = case Map.lookup (fromIntegral t) groupOf of
+      Just gj
+        | gj > gi -> Left "supertype type reference to later rec group"
       _ -> Right ()
 
 -- Note [W282 rec-group prefix subtyping and import uniqueness]

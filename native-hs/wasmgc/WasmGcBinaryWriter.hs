@@ -910,6 +910,7 @@ canonicalizeModule mod_ = do
   checkDupImports sortedImports
   checkDupExports sortedExports
   mapM_ checkRef allRefs
+  checkCanonTypeRefs canonGroups
   Right modT
     { wmTypes = canonGroups
     , wmImports = sortedImports
@@ -1009,6 +1010,43 @@ canonicalizeModule mod_ = do
           Left ("writer: duplicate export name " ++ exportName a)
       | otherwise = checkDupExports (b : rest)
     checkDupExports _ = Right ()
+
+-- Note [W283 canonical type-table refs fail closed]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'canonicalTypeOrder' is total: on a cyclic inter-group
+-- dependency (two singleton groups naming each other) its ready
+-- pool empties and it falls back to declaration order, and its
+-- index map passes dangling heap indices through unchanged, so
+-- 'canonicalizeModule' used to return @Right@ a module the
+-- verifier (and every engine) refuses -- multi-module links
+-- assembling type tables from several sources hit exactly this.
+-- The canonical result is now re-scoped fail-closed: every heap
+-- reference must land inside its own rec group, every supertype
+-- must strictly precede its subtype, and the historic
+-- @writer:@ prefix names the refusal (See Note [W283 canonical
+-- type-table refs fail closed]).
+checkCanonTypeRefs :: [RecGroup] -> Either String ()
+checkCanonTypeRefs groups = mapM_ checkEntry entries
+  where
+    total = sum [length ss | RecGroup ss <- groups]
+    starts = scanl (+) 0 [length ss | RecGroup ss <- groups]
+    entries =
+      [ (start + k, start + length ss, s)
+      | (start, RecGroup ss) <- zip starts groups
+      , (k, s) <- zip [0 :: Int ..] ss
+      ]
+    checkEntry (i, groupEnd, s) =
+      mapM_ checkHeap (heapRefsComposite (stComp s))
+        >> mapM_ checkSuper (stSupers s)
+      where
+        checkHeap t
+          | fromIntegral t < groupEnd = Right ()
+          | fromIntegral t < total =
+              Left "writer: type reference to later rec group"
+          | otherwise = Left "writer: type index out of range"
+        checkSuper sup
+          | fromIntegral sup < i = Right ()
+          | otherwise = Left "writer: supertype index must precede subtype"
 
 -- | Checked deterministic emission: canonicalise first (See Note
 -- [W276 deterministic multi-module linking]), then refuse exactly

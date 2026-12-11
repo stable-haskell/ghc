@@ -39,7 +39,9 @@ import MstgAst
 import MstgCasHasher (hashRaw, hashToHex)
 import MstgToWasmGc (compileModule)
 import WasmGcAst (WasmModule)
+import WasmGcPhase2Verifier (verifyPhase2Bytes)
 import WasmGcTailAndWasiAst (Phase2Config (..), Phase2Module (..), addWasiBridge, emitPhase2Bytes)
+import WasmGcVerifier (verifyWasmModule)
 
 -- ---------------------------------------------------------------------------
 -- Refusals and union helpers
@@ -272,22 +274,48 @@ stripUnreachable mod_ keep = mod_ {mstgItems = concatMap strip (mstgItems mod_)}
 -- Linking
 -- ---------------------------------------------------------------------------
 
+-- Note [W283 linked emission verifies before returning bytes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'emitPhase2Bytes' serialises through the historic unchecked
+-- 'WasmGcBinaryWriter.writeWasm' path, and 'compileModule' does
+-- not self-verify, so a multi-module family whose merged GC
+-- type table or bodies land outside the verifier subset used
+-- to link @Right@ bytes no engine can compile (runnable
+-- emission was the caller's problem).  Linked output is now
+-- gated fail-closed: the AST form must pass 'verifyWasmModule'
+-- and the emitted bytes must pass 'verifyPhase2Bytes' before
+-- either leaves the linker, under the @refuse-wasmlink:@ prefix
+-- (See Note [W283 linked emission verifies before returning
+-- bytes]).
+
 -- | Merge, dead-strip and compile a module family, returning the
--- linked 'WasmModule' AST (no WASI bridge).
+-- linked 'WasmModule' AST (no WASI bridge), verified before
+-- return (See Note [W283 linked emission verifies before
+-- returning bytes]).
 linkWasmModule :: [MstgModule] -> MstgIdent -> Either String WasmModule
 linkWasmModule mods entry = do
   merged <- mergeMstgModules mods
   reach <- linkReachable merged entry
-  compileModule wasmGcProfile (stripUnreachable merged reach) entry
+  linked <- compileModule wasmGcProfile (stripUnreachable merged reach) entry
+  case verifyWasmModule linked of
+    Left err -> refuse ("linked module failed verification: " ++ err)
+    Right _ -> Right linked
 
--- | Merge, dead-strip, compile and emit one deterministic binary.
+-- | Merge, dead-strip, compile and emit one deterministic binary,
+-- verified at the byte level before return (See Note [W283
+-- linked emission verifies before returning bytes]).
 linkWasmModules :: [MstgModule] -> MstgIdent -> Either String ByteString
 linkWasmModules mods entry = do
   linked <- linkWasmModule mods entry
-  emitPhase2Bytes (Phase2Module linked [])
+  bytes <- emitPhase2Bytes (Phase2Module linked [])
+  case verifyPhase2Bytes bytes of
+    Left err -> refuse ("linked bytes failed verification: " ++ err)
+    Right _ -> Right bytes
 
 -- | Merge, dead-strip, compile, bridge and emit one deterministic
--- binary under a phase-2 configuration (WASI memories\/imports).
+-- binary under a phase-2 configuration (WASI memories\/imports),
+-- verified at the byte level before return (See Note [W283
+-- linked emission verifies before returning bytes]).
 linkWasmModulesWith
   :: [MstgModule] -> MstgIdent -> Phase2Config -> Either String ByteString
 linkWasmModulesWith mods entry cfg = do
@@ -295,7 +323,11 @@ linkWasmModulesWith mods entry cfg = do
   reach <- linkReachable merged entry
   base <- compileModule wasmGcProfile (stripUnreachable merged reach) entry
   bridged <- addWasiBridge cfg base
-  emitPhase2Bytes (Phase2Module bridged (maybe [] (: []) (p2Memory cfg)))
+  bytes <-
+    emitPhase2Bytes (Phase2Module bridged (maybe [] (: []) (p2Memory cfg)))
+  case verifyPhase2Bytes bytes of
+    Left err -> refuse ("linked bytes failed verification: " ++ err)
+    Right _ -> Right bytes
 
 -- | Lowercase hex manifest digest of linked bytes via the OS
 -- cryptographic library ('MstgCasHasher'); never hand-rolled.
