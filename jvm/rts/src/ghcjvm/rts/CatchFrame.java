@@ -296,6 +296,45 @@ public final class CatchFrame extends Code {
     }
   }
 
+  /*
+   * Note [W288 Catch Unwind Slimming]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Per-level bulk pops in this class called
+   * {@link Fiber#truncateCausalToRsp} unconditionally, paying a call plus
+   * an argument computation on every catch pop/unwind level even though
+   * the callee's first instruction returns when no causal (thunk-update)
+   * frame is live — the overwhelmingly common shape on the
+   * exception-catch-unwind trajectory. {@link #truncateCausalIfLive}
+   * guards at the call site (the {@code Fiber.popR} precedent): identical
+   * verdicts, identical mutation order, zero call on the no-causal-frame
+   * path. The fused pushers likewise wrote the {@code popCatch} return
+   * point through {@link Fiber#pushContinuation}, whose checking-mode
+   * special-frame refusal is the only semantic beyond the slot write;
+   * {@link #pushPopCatch} keeps that refusal bit-exact (delegating to
+   * {@code pushContinuation} at the same point, after the same partial
+   * writes) and otherwise writes through {@code pushR} plus the same
+   * {@code framesPushed} increment, so the high-water mark, the counter,
+   * and every stack extent are identical. Zero new flags, zero workload
+   * identity (INV-QUAL-006); INV-STACK-001..005 and INV-RTS-002 untouched.
+   */
+
+  /** Guarded causal truncation: no call when no causal frame is live. */
+  private static void truncateCausalIfLive(Fiber f, int absRsp) {
+    if (f.activeThunkUpdateDepth != 0) {
+      f.truncateCausalToRsp(absRsp);
+    }
+  }
+
+  /** Fused-pusher {@code popCatch} write (see Note [W288 Catch Unwind Slimming]). */
+  private static void pushPopCatch(Fiber f, Info popCatch) {
+    if (f.checking && popCatch.unwindKind != Info.UNWIND_NORMAL) {
+      f.pushContinuation(popCatch); // identical checking refusal (throws)
+      return;
+    }
+    f.pushR(popCatch);
+    f.framesPushed++;
+  }
+
   /**
    * Exact catch identity: the direct frame, the compiled frame, or either
    * lazy-handler compiled frame, nothing else. Async unwind delegates any of
@@ -388,7 +427,7 @@ public final class CatchFrame extends Code {
     rs[p + 1] = trampoline;
     f.rsp = p + 2;
     f.pushInfo(COMPILED);
-    f.pushContinuation(popCatch);
+    pushPopCatch(f, popCatch);
     return true;
   }
 
@@ -430,7 +469,7 @@ public final class CatchFrame extends Code {
     rs[p + 2] = handlerEntry;
     f.rsp = p + 3;
     f.pushInfo(COMPILED_LAZY_HANDLER);
-    f.pushContinuation(popCatch);
+    pushPopCatch(f, popCatch);
     return true;
   }
 
@@ -489,7 +528,7 @@ public final class CatchFrame extends Code {
     rs[p + 4] = handlerEntry;
     f.rsp = p + 5;
     f.pushInfo(COMPILED_LAZY_WIDE);
-    f.pushContinuation(popCatch);
+    pushPopCatch(f, popCatch);
     return true;
   }
 
@@ -928,7 +967,7 @@ public final class CatchFrame extends Code {
     rsAbove0[base0 + 2] = null;
     rsAbove0[base0 + 3] = null;
     f.rsp = base0;
-    f.truncateCausalToRsp(f.committedR + base0);
+    truncateCausalIfLive(f, f.committedR + base0);
     f.popW(); // saved install word: storage only, never the handler mask.
     f.dropTopSpecialIf(COMPILED);
     return finishRaiseInline(f, raised);
@@ -1127,7 +1166,7 @@ public final class CatchFrame extends Code {
     rsAbove0[base0 + 3] = null;
     rsAbove0[base0 + 4] = null;
     f.rsp = base0;
-    f.truncateCausalToRsp(f.committedR + base0);
+    truncateCausalIfLive(f, f.committedR + base0);
     long packed0 = f.popW(); // packed word: storage only, never the handler mask.
     restoreNestedMaskIfFolded(f, packed0);
     f.dropTopSpecialIf(COMPILED_LAZY_HANDLER);
@@ -1542,7 +1581,7 @@ public final class CatchFrame extends Code {
     rsAbove0[base0 + 5] = null;
     rsAbove0[base0 + 6] = null;
     f.rsp = base0;
-    f.truncateCausalToRsp(f.committedR + base0);
+    truncateCausalIfLive(f, f.committedR + base0);
     f.popW(); // w1 lane: storage only, never the handler mask.
     f.popW(); // w0 lane: storage only, never the handler mask.
     long packedWide = f.popW(); // packed word: storage only, never the handler mask.
@@ -1646,7 +1685,8 @@ public final class CatchFrame extends Code {
     // a nested tryUnwind all require a clean poll word). The compiled catch#
     // site arms the skip explicitly on the bounced (CONTINUE/ENTER) paths,
     // exactly matching installHandler for those paths.
-    return pushedMaskRestore ? f.stackDepthRefs() : -f.stackDepthRefs();
+    int depth = f.committedR + f.rsp;
+    return pushedMaskRestore ? depth : -depth;
   }
 
   /**
@@ -2496,7 +2536,7 @@ public final class CatchFrame extends Code {
       rs[p - 2] = null;
       rs[p - 3] = null;
       f.rsp = p - 3;
-      f.truncateCausalToRsp(f.committedR + f.rsp);
+      truncateCausalIfLive(f, f.committedR + f.rsp);
     } else {
       f.popR(); // compiled Info
       f.popR(); // trampoline
@@ -2587,7 +2627,7 @@ public final class CatchFrame extends Code {
           rs[p - 2] = null;
           rs[p - 3] = null;
           f.rsp = p - 3;
-          f.truncateCausalToRsp(f.committedR + f.rsp);
+          truncateCausalIfLive(f, f.committedR + f.rsp);
         } else {
           f.popR(); // compiled Info
           trampoline = (Info) f.popR();
@@ -2676,7 +2716,7 @@ public final class CatchFrame extends Code {
           rs[p - 3] = null;
           rs[p - 4] = null;
           f.rsp = p - 4;
-          f.truncateCausalToRsp(f.committedR + f.rsp);
+          truncateCausalIfLive(f, f.committedR + f.rsp);
         } else {
           f.popR(); // lazy Info
           handlerEntry = (Info) f.popR();
@@ -2743,7 +2783,7 @@ public final class CatchFrame extends Code {
         rs[p - 5] = null;
         rs[p - 6] = null;
         f.rsp = p - 6;
-        f.truncateCausalToRsp(f.committedR + f.rsp);
+        truncateCausalIfLive(f, f.committedR + f.rsp);
       } else {
         f.popR(); // wide Info
         out.handlerEntry = (Info) f.popR();
@@ -2772,7 +2812,7 @@ public final class CatchFrame extends Code {
         rs[p - 3] = null;
         rs[p - 4] = null;
         f.rsp = p - 4;
-        f.truncateCausalToRsp(f.committedR + f.rsp);
+        truncateCausalIfLive(f, f.committedR + f.rsp);
       } else {
         f.popR(); // lazy Info
         f.popR(); // handler entry
@@ -2855,7 +2895,7 @@ public final class CatchFrame extends Code {
         rs[p - 5] = null;
         rs[p - 6] = null;
         f.rsp = p - 6;
-        f.truncateCausalToRsp(f.committedR + f.rsp);
+        truncateCausalIfLive(f, f.committedR + f.rsp);
       } else {
         f.popR(); // wide Info
         f.popR(); // handler entry

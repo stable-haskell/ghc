@@ -427,6 +427,13 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     Codegen.PushedReturnFrame retFrame = cg.pushReturnFrameForInline(k, m);
 
     CodeBuilder cb = m.cb;
+    // W288 fast emit (See Note [W288 Catch Unwind Slimming] in CatchFrame):
+    // load the popCatch Info once into a dedicated local instead of
+    // emitting the 4-bytecode infos-array load at the push, clean-pop,
+    // and sync-unwind sites (3x aload0/getfield/ldc/aaload -> 1x + aloads).
+    Codegen.Local popCatchSlot = m.alloc(false);
+    ctx.infoLoad(popCatch).accept(cb);
+    cb.astore(popCatchSlot.slot());
     // Wave 29A fused push: the compiled 1W2REF catch frame plus its popCatch
     // return point (0W1R) under ONE atomic reserve(1, 4): either both frames
     // land or neither does, halving reserve checks with identical overflow
@@ -507,7 +514,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       }
       cb.ldc(packedCounts);
       cb.iadd();
-      ctx.infoLoad(popCatch).accept(cb);
+      cb.aload(popCatchSlot.slot());
       cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledLazyWideWithPop", MT_PUSH_LAZY_WIDE);
     } else if (elidedHandler) {
       // Wave 29AU lazy push: the 1W3R lazy frame (packed mask+freeCount
@@ -547,7 +554,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       }
       cb.ldc(freeCount << 8);
       cb.iadd();
-      ctx.infoLoad(popCatch).accept(cb);
+      cb.aload(popCatchSlot.slot());
       cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledLazy2WithPop", MT_PUSH_LAZY2);
     } else {
       cb.aload(1);
@@ -555,7 +562,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       cb.aload(handler.local().slot());
       cb.aload(1);
       cb.getfield(Codegen.CD_FIBER, "mask", CD_int);
-      ctx.infoLoad(popCatch).accept(cb);
+      cb.aload(popCatchSlot.slot());
       cb.invokestatic(Codegen.CD_CATCH_FRAME, "pushCompiledWithPop", MT_PUSH_COMPILED);
     }
     Label ok1 = cb.newLabel();
@@ -610,7 +617,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       cb.ifeq(nestedDecline);
     }
     cb.aload(1);
-    ctx.infoLoad(popCatch).accept(cb);
+    cb.aload(popCatchSlot.slot());
     cb.iload(depthSlot.slot());
     if (wideHandler) {
       cb.invokestatic(Codegen.CD_CATCH_FRAME, "popCompiledLazyWideInline", MT_POP_COMPILED);
@@ -654,7 +661,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // stack is then untouched and the raise bounces to the dispatcher).
     // depthSlot is reused for the signed depth: zero extra JVM locals.
     cb.aload(1);
-    ctx.infoLoad(popCatch).accept(cb);
+    cb.aload(popCatchSlot.slot());
     cb.iload(depthSlot.slot());
     if (wideHandler) {
       cb.invokestatic(Codegen.CD_CATCH_FRAME, "tryUnwindSyncRaiseLazyWideInline",
