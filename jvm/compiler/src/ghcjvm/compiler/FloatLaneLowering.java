@@ -502,4 +502,74 @@ public final class FloatLaneLowering {
       default -> throw refuseFpCmp(name);
     }
   }
+
+  /** Cold name gate so fused sequences refuse before any emission. */
+  private static void checkFpCmpName(String name) {
+    switch (name) {
+      case "==##", "/=##", "<##", "<=##", ">##", ">=##",
+          "eqFloat#", "neFloat#", "ltFloat#", "leFloat#", "gtFloat#", "geFloat#" -> { }
+      default -> throw refuseFpCmp(name);
+    }
+  }
+
+  /** Cold name gate so fused sequences refuse before any emission. */
+  private static void checkFpBinaryName(String name) {
+    switch (name) {
+      case "+##", "-##", "*##", "/##",
+          "plusFloat#", "minusFloat#", "timesFloat#", "divideFloat#" -> { }
+      default -> throw refuseFpBinary(name);
+    }
+  }
+
+  /**
+   * W279 fused compare-branch: {@code dcmp}/{@code fcmp} plus the matching
+   * conditional jump in one sequence, straight from the two native stack
+   * operands. No comparison int is materialized into a local or word lane
+   * and nothing is boxed ({@code Double.valueOf} routes never appear);
+   * NaN polarity is exactly {@link #emitFpCmp}/{@link #emitFpCmpBranch}.
+   * Both names are validated before emission, so a bogus fused sequence
+   * refuses fail-closed with no partial bytecode.
+   */
+  public static void emitFpCmpBranchFused(String name, CodeBuilder cb, Label isTrue) {
+    checkFpCmpName(name);
+    emitFpCmp(name, cb);
+    emitFpCmpBranch(name, cb, isTrue);
+  }
+
+  /**
+   * W279 fused arithmetic-then-compare-branch for spellings such as
+   * {@code (a +## b) <## c} / {@code (a *## b) <## c}: the stack holds
+   * {@code [z, x, y]} (compare operand below the arithmetic pair), this
+   * emits the binary op on {@code x,y} (two roundings, exactly as
+   * spelled; never fused into one rounding), then compares in reverse
+   * ({@code z} below the result) with the mirrored branch condition:
+   * {@code r < z} is {@code z > r} under {@code dcmpl}/{@code fcmpl}
+   * (NaN yields -1, so the mirrored {@code ifgt} stays false, exactly
+   * the ordered-test polarity of {@link #emitFpCmp}), {@code r > z} is
+   * {@code z < r} under {@code dcmpg}/{@code fcmpg} (NaN yields +1, so
+   * the mirrored {@code iflt} stays false), and equality is symmetric.
+   * No stack swap is needed. The arithmetic result stays a native lane
+   * throughout: no bit-lane round-trip, no boxing, no materialized flag.
+   */
+  public static void emitFpBinaryCmpBranch(String arith, String cmp, CodeBuilder cb,
+      Label isTrue) {
+    checkFpBinaryName(arith);
+    checkFpCmpName(cmp);
+    emitFpBinary(arith, cb);
+    switch (cmp) {
+      case "<##" -> { cb.dcmpl(); cb.ifgt(isTrue); }
+      case "<=##" -> { cb.dcmpl(); cb.ifge(isTrue); }
+      case ">##" -> { cb.dcmpg(); cb.iflt(isTrue); }
+      case ">=##" -> { cb.dcmpg(); cb.ifle(isTrue); }
+      case "==##" -> { cb.dcmpl(); cb.ifeq(isTrue); }
+      case "/=##" -> { cb.dcmpl(); cb.ifne(isTrue); }
+      case "ltFloat#" -> { cb.fcmpl(); cb.ifgt(isTrue); }
+      case "leFloat#" -> { cb.fcmpl(); cb.ifge(isTrue); }
+      case "gtFloat#" -> { cb.fcmpg(); cb.iflt(isTrue); }
+      case "geFloat#" -> { cb.fcmpg(); cb.ifle(isTrue); }
+      case "eqFloat#" -> { cb.fcmpl(); cb.ifeq(isTrue); }
+      case "neFloat#" -> { cb.fcmpl(); cb.ifne(isTrue); }
+      default -> throw refuseFpCmp(cmp);
+    }
+  }
 }

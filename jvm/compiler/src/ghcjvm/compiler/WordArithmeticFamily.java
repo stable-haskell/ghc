@@ -171,7 +171,11 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
       if (subtract) {
         cb.lsub();
       } else {
+        // W279: dup2 duplicates the single sum value, so the carry
+        // comparison reuses the stack copy instead of reloading the
+        // stored low word (one lload saved per wide add).
         cb.ladd();
+        cb.dup2();
       }
       cb.lstore(r[low]);
       if (subtract) {
@@ -180,15 +184,50 @@ public final class WordArithmeticFamily implements PrimopFamilySpi {
         cb.lload(a[1]);
       } else {
         // Carry iff the truncated sum wrapped below its addend.
-        cb.lload(r[low]);
         cb.lload(a[0]);
       }
+      // Subtract: the original a,b pair remains under the stored result.
+      // Borrow iff a < b unsigned; carry iff sum < a unsigned.
       cb.invokestatic(CD_Long, "compareUnsigned", EmitterSupport.JJ_I);
       cb.bipush(31);
       cb.iushr();
       cb.i2l();
       cb.lstore(r[carry]);
     };
+  }
+
+  /**
+   * W279 fused carry-branch: branch to {@code isCarry} iff the unsigned
+   * carry ({@code subtract == false}: truncated sum wrapped below its
+   * first addend) or borrow ({@code subtract == true}: {@code a < b}
+   * unsigned) is 1, straight from {@code Long.compareUnsigned}. No flag
+   * is materialized ({@code >>>31}/{@code i2l} skipped) and nothing is
+   * boxed; callers whose carry feeds only a conditional jump should use
+   * this instead of {@link #carryOp}. Slots are bounds-checked before
+   * any emission, so bad shapes refuse fail-closed.
+   */
+  public static void emitWordCarryBranch(CodeBuilder cb, boolean subtract,
+      int argA, int argB, java.lang.classfile.Label isCarry) {
+    if (argA < 0 || argA > MAX_LOCAL) {
+      throw refuseSlot("emitWordCarryBranch", "arg", 0, argA);
+    }
+    if (argB < 0 || argB > MAX_LOCAL) {
+      throw refuseSlot("emitWordCarryBranch", "arg", 1, argB);
+    }
+    Objects.requireNonNull(cb, "wordarithmetic emitWordCarryBranch builder must not be null");
+    Objects.requireNonNull(isCarry, "wordarithmetic emitWordCarryBranch label must not be null");
+    cb.lload(argA);
+    cb.lload(argB);
+    if (subtract) {
+      // Borrow iff a < b unsigned.
+      cb.invokestatic(CD_Long, "compareUnsigned", EmitterSupport.JJ_I);
+    } else {
+      // Carry iff the truncated sum wrapped below its first addend.
+      cb.ladd();
+      cb.lload(argA);
+      cb.invokestatic(CD_Long, "compareUnsigned", EmitterSupport.JJ_I);
+    }
+    cb.iflt(isCarry);
   }
 
   @Override
