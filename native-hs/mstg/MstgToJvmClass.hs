@@ -213,7 +213,10 @@ jvmAssembleJar prog = do
   -- The per-class emission gate (the @Emitted-Class Verification Gate@
   -- note, homed in JvmEmitVerify): every class clears the gate before
   -- any jar byte is written, so a corrupt class fails closed here
-  -- instead of at HotSpot load.
+  -- instead of at HotSpot load. The gate also enforces the exact
+  -- @ghcjvm.rts.Loader@ class allowlist pre-jar-write, refusing
+  -- direct @java\/lang\/IndexOutOfBoundsException@\/@Throwable@ and
+  -- non-allowlisted @ghcjvm\/rts\/*@ references.
   _ <- EmitVerify.verifyEmittedClasses (jvmMainClass prog) (jvmClasses prog)
   writeJar (Just (dotName (jvmMainClass prog))) entries
   where
