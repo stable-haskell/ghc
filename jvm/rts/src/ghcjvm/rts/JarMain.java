@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -236,7 +237,7 @@ public final class JarMain {
     } catch (RuntimeException e) {
       throw refuseBadPath(what, e);
     }
-    if (!named.toFile().isFile()) {
+    if (!Files.isRegularFile(named)) {
       throw refuseMissingFile(what, raw);
     }
     return named;
@@ -285,11 +286,14 @@ public final class JarMain {
       System.err.println("ghc-jvm: cannot locate launcher jar: " + e);
       return Abi.EXIT_LOAD;
     }
-    if (!selfJar.toFile().isFile()) {
+    if (!Files.isRegularFile(selfJar)) {
       System.err.println("ghc-jvm: launcher is not a packaged jar: " + selfJar);
       return Abi.EXIT_LOAD;
     }
-    List<String> args = Arrays.asList(argv.clone());
+    // W281-s4d: no argv clone — ensureGrants/parse only read the list
+    // (execArgv copies into its own ArrayList); the view shares the
+    // launcher-owned argv array for the launcher's lifetime.
+    List<String> args = Arrays.asList(argv);
     // (1) -Xrs grant FIRST, before any native selection or pipe creation.
     try {
       int grant = Reexec.ensureGrants(selfJar, args);
@@ -356,10 +360,12 @@ public final class JarMain {
     // planning caches every byte it needs before the Haskell run starts.
     // A scan refusal here and a bind refusal below are both loud
     // EXIT_LOAD (scan wins by order when both would fail).
+    // W281-s4d: absolutize once (scan + runPackaged share the string).
+    String appJarPath = appJar.toAbsolutePath().toString();
     Main.LazyJar lazy;
     StartupTimings.Scope jarScanPhase = StartupTimings.begin("jar_read");
     try {
-      lazy = Main.LazyJar.scan(appJar.toAbsolutePath().toString());
+      lazy = Main.LazyJar.scan(appJarPath);
     } catch (IOException e) {
       System.err.println("ghc-jvm: load failed: " + e.getMessage());
       return Abi.EXIT_LOAD;
@@ -493,7 +499,7 @@ public final class JarMain {
       }
       NativeAssets.releasePackagedAssets(ownedDir);
       status = Main.runPackaged(
-          lazy, appJar.toAbsolutePath().toString(), rootId, declaringModule, "native",
+          lazy, appJarPath, rootId, declaringModule, "native",
           progArgs.toArray(new String[0]), stackLimit);
     } finally {
       lazy.close();
@@ -537,8 +543,11 @@ public final class JarMain {
    */
   static Path bindProgramAssets(Path selfJar, Path appJar, Main.LazyJar lazy) {
     Path bindJar = selectBindJar(selfJar, appJar, lazy.contains(NativeAssets.INDEX_ENTRY));
-    Path appAbs = appJar.toAbsolutePath().normalize();
-    if (bindJar.toAbsolutePath().normalize().equals(appAbs)) {
+    // W281-s4d: selectBindJar returns the appJar reference itself on both
+    // single-open lanes, so identity hits skip both toAbsolutePath calls;
+    // the normalized-equality fallback keeps exotic lexical-equal paths exact.
+    if (bindJar == appJar
+        || bindJar.toAbsolutePath().normalize().equals(appJar.toAbsolutePath().normalize())) {
       // SLICE F single-open: assets live in the scanned program archive.
       return NativeAssets.bindPackagedAssets(bindJar, lazy, false);
     }

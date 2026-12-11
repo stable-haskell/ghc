@@ -6,7 +6,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * RTS-owned CAF cells (Goal 0006; INV-RTS-003; ADR 0013).
@@ -25,8 +24,8 @@ public final class CafRegistry {
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * This class deliberately owns no `static {}` block, no
    * `VarHandle`/`MethodHandles` linkage, and no throwing field
-   * initializer: `RUNTIME` construction and the `ThreadLocal`/`AtomicInteger`
-   * below cannot fail, so merely loading `CafRegistry` can never poison
+   * initializer: `RUNTIME` construction and the `ThreadLocal` below
+   * cannot fail, so merely loading `CafRegistry` can never poison
    * it with a sticky `ExceptionInInitializerError` (INV-RTS-003). The
    * cells map itself is a plain `volatile` field: test resets publish
    * with a volatile store and every reader observes them with a volatile
@@ -81,7 +80,7 @@ public final class CafRegistry {
    * <p>~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * <p>Every steady-state CAF read used to probe this {@link ThreadLocal}
    * (thread lookup plus map probe) even though no link stage is ever
-   * active outside linking. {@link #STAGE_COUNT} tracks active stages
+   * active outside linking. {@link #stageCount} tracks active stages
    * process-wide, so reads skip the thread-local probe entirely when the
    * count is zero. Sound: a thread observes its own begin (program order
    * plus the volatile count) before any of its staged reads, and another
@@ -99,7 +98,26 @@ public final class CafRegistry {
    * Path]). Nonzero forces the thread-local staged-map probe on the
    * process-wide registry; zero skips it.
    */
-  private static final AtomicInteger STAGE_COUNT = new AtomicInteger();
+  // W281-s4d: plain volatile int instead of AtomicInteger — reads on the
+  // hot get/putIfAbsent lanes are one volatile load with no atomic-object
+  // indirection, and updates are cold-only (link begin/end), done under
+  // the class monitor in incStageCount/decStageCount below. Ordering
+  // contract unchanged: set-then-count on begin, remove-then-count on end.
+  private static volatile int stageCount;
+
+  /** Cold stage-count increment (link-thread only; class-monitor guarded). */
+  private static void incStageCount() {
+    synchronized (CafRegistry.class) {
+      stageCount++;
+    }
+  }
+
+  /** Cold stage-count decrement (link-thread only; class-monitor guarded). */
+  private static void decStageCount() {
+    synchronized (CafRegistry.class) {
+      stageCount--;
+    }
+  }
 
   /**
    * Begin a link stage on the calling thread. Registrations via {@link
@@ -115,7 +133,7 @@ public final class CafRegistry {
     staged.set(new LinkedHashMap<>());
     // Set-then-count: this thread's later reads observe the stage.
     // See Note [Staged-Link Fast Path].
-    STAGE_COUNT.incrementAndGet();
+    incStageCount();
   }
 
   /**
@@ -137,7 +155,7 @@ public final class CafRegistry {
     // staged map (See Note [Staged-Link Fast Path]). The decrement runs
     // even on the conflict refusal below.
     staged.remove();
-    STAGE_COUNT.decrementAndGet();
+    decStageCount();
     // B3 (See Note [B3 Thunk CAF Cold-Format Outlining] in Thunk): the
     // rollback list is allocated lazily on the first staged insert, so a
     // conflict-free commit allocates nothing, and the conflict diagnostic
@@ -217,7 +235,7 @@ public final class CafRegistry {
     }
     // Remove-then-count (See Note [Staged-Link Fast Path]).
     staged.remove();
-    STAGE_COUNT.decrementAndGet();
+    decStageCount();
   }
 
   /**
@@ -229,7 +247,7 @@ public final class CafRegistry {
   public static void abortLinkStageIfActive() {
     if (staged.get() != null) {
       staged.remove();
-      STAGE_COUNT.decrementAndGet();
+      decStageCount();
     }
   }
 
@@ -248,9 +266,12 @@ public final class CafRegistry {
     // The staged probe runs only while some thread holds a stage.
     // See Note [Staged-Link Fast Path].
     Map<String, Object> pending =
-        (this == RUNTIME && STAGE_COUNT.get() > 0) ? staged.get() : null;
+        (this == RUNTIME && stageCount > 0) ? staged.get() : null;
     if (pending == null) {
-      Object prev = cellsForWrite().putIfAbsent(key, cell);
+      // W281-s4d: steady state is one volatile load + probe inline here;
+      // cellsForWrite (double-checked creation) runs only pre-first-write.
+      ConcurrentHashMap<String, Object> cur = cells;
+      Object prev = (cur == null ? cellsForWrite() : cur).putIfAbsent(key, cell);
       return prev == null ? cell : prev;
     }
     Object already = pending.get(key);
@@ -293,7 +314,7 @@ public final class CafRegistry {
     // Skip the thread-local probe while no stage is active anywhere.
     // See Note [Staged-Link Fast Path].
     Map<String, Object> pending =
-        (this == RUNTIME && STAGE_COUNT.get() > 0) ? staged.get() : null;
+        (this == RUNTIME && stageCount > 0) ? staged.get() : null;
     if (pending != null) {
       Object s = pending.get(key);
       if (s != null) {
@@ -311,7 +332,7 @@ public final class CafRegistry {
 
   /** Test seam: process-wide count of active link stages (See Note [Staged-Link Fast Path]). */
   static int stageCountForTest() {
-    return STAGE_COUNT.get();
+    return stageCount;
   }
 
   /** Test observable: number of registered keys. */

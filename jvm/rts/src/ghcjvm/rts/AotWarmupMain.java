@@ -130,6 +130,28 @@ public final class AotWarmupMain {
   // training turns that never reach the FFI lane.
 
   /**
+   * Lazily-resolved upcall echo handle (W281-s4d): the reflective
+   * {@code findStatic} runs once on the first FFI training turn instead
+   * of per call, and never at {@code AotWarmupMain} class load. A lookup
+   * failure poisons only this holder; the caller wraps it exactly like
+   * the former per-call lookup failure.
+   */
+  private static final class FfiEchoHolder {
+    static final MethodHandle HANDLE;
+
+    static {
+      try {
+        HANDLE = MethodHandles.lookup().findStatic(
+            AotWarmupMain.class, "upcallEcho", MethodType.methodType(int.class, int.class));
+      } catch (ReflectiveOperationException e) {
+        throw new ExceptionInInitializerError(e);
+      }
+    }
+
+    private FfiEchoHolder() {}
+  }
+
+  /**
    * See Note [B3 RTS BCO Cstr Perf] in {@link CStringOps}: every warmup
    * refusal diagnostic lives in one of these cold builders, so the
    * 12000-round training loops carry zero {@code invokedynamic} string
@@ -1194,7 +1216,12 @@ public final class AotWarmupMain {
     }
     // FFI training payload: fixed bytes, known length, no interior NUL,
     // so strnlen answers the bound and strlen answers the length.
-    byte[] ffiTrainingBytes = "ghc-jvm-ffi-training".getBytes(StandardCharsets.UTF_8);
+    // W281-s4d: literal bytes — no charset lookup or encode per call;
+    // still a local, so class load of AotWarmupMain allocates nothing.
+    byte[] ffiTrainingBytes = {
+      'g', 'h', 'c', '-', 'j', 'v', 'm', '-', 'f', 'f', 'i', '-',
+      't', 'r', 'a', 'i', 'n', 'i', 'n', 'g'
+    };
     Object absPlan = MallocOps.resolveDowncallPlan("abs", "int32->int32");
     if (absPlan == null) {
       throw new IllegalStateException("FFI warmup: abs plan did not resolve");
@@ -1245,12 +1272,13 @@ public final class AotWarmupMain {
       // through it past the C2 threshold. The fully qualified FFM linker
       // is deliberate: the simple name belongs to ghcjvm.rts.Linker.
       try (Arena arena = Arena.ofConfined()) {
-        MethodHandle echo = MethodHandles.lookup().findStatic(
-            AotWarmupMain.class, "upcallEcho", MethodType.methodType(int.class, int.class));
+        // W281-s4d: cached echo handle + one nativeLinker() resolution.
+        MethodHandle echo = FfiEchoHolder.HANDLE;
         FunctionDescriptor desc =
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
-        MemorySegment stub = java.lang.foreign.Linker.nativeLinker().upcallStub(echo, desc, arena);
-        MethodHandle call = java.lang.foreign.Linker.nativeLinker().downcallHandle(desc);
+        java.lang.foreign.Linker nativeLinker = java.lang.foreign.Linker.nativeLinker();
+        MemorySegment stub = nativeLinker.upcallStub(echo, desc, arena);
+        MethodHandle call = nativeLinker.downcallHandle(desc);
         for (int i = 0; i < rounds; i++) {
           int x = (i % 1000) + 1;
           int upGot = (int) call.invokeExact(stub, x);

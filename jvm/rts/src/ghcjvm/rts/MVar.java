@@ -1488,8 +1488,13 @@ public final class MVar implements Blocker {
       if (!(cur instanceof Contended)) {
         return decode(cur);
       }
-      if (single && !((Contended) cur).full) {
-        return FAST_MISS;
+      if (single) {
+        // W281-s4d: sole-writer lane reads the episode payload directly
+        // (val written before the volatile full store, same premise as the
+        // flat getOpaque read above); reads never consume or wake, so no
+        // RtsLock trip is needed. Multi-cap contended reads stay locked.
+        Contended c = (Contended) cur;
+        return c.full ? decode(c.val) : FAST_MISS;
       }
     }
     return tryReadSyncSlow();
@@ -1521,11 +1526,17 @@ public final class MVar implements Blocker {
     // invariant. Reads never consume, so concurrent fast readers each observe
     // the same published payload.
     if (trace == StmTxn.NO_TRACE) {
-      Object cur = singleCarrierLane(f)
-          ? STATE.getOpaque(this)
-          : STATE.getAcquire(this);
+      boolean single = singleCarrierLane(f);
+      Object cur = single ? STATE.getOpaque(this) : STATE.getAcquire(this);
       if (cur != EMPTY && !(cur instanceof Contended)) {
         f.r[0] = decode(cur);
+        f.r[1] = null;
+        return Abi.CONTINUE;
+      }
+      // W281-s4d: single-carrier contended-FULL reads deliver payload
+      // directly (see tryReadSyncFast); never consumes or wakes.
+      if (single && cur instanceof Contended c && c.full) {
+        f.r[0] = decode(c.val);
         f.r[1] = null;
         return Abi.CONTINUE;
       }
