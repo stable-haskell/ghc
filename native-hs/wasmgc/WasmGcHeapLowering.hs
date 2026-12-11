@@ -119,6 +119,9 @@ module WasmGcHeapLowering
   , checkSupertypeDeclsW291
   , checkPackedAccessW291
   , checkCanonicalHeapW291
+  , checkCallSitesW293
+  , checkDeclValTypesW293
+  , checkCanonicalHeapW293
   , probeHeapModule
   , emitProbeBytes
   , probeExternalValidatorNames
@@ -2725,3 +2728,114 @@ checkCanonicalHeapW291 mod_ = do
   checkBlockTypeArity mod_
   checkReturnCallTypes mod_
   checkTailPositions mod_
+
+-- Note [Canonical heap admission (W293)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Three use-site families still escaped the W291 fused pass.
+-- First, plain (non-tail) calls: 'checkReturnCallTypes' resolves
+-- every @return_call@\\/ @return_call_ref@ callee, but an
+-- @I_Call@ past the import-plus-defined function index space and
+-- an @I_CallRef@ naming a struct (or dangling) type index passed
+-- unchecked, as did @I_RefFunc@ past the function space.  Second,
+-- @try_table@ block annotations: 'checkBlockTypeArity' walks
+-- @block@\\/ @loop@\\/ @if@ only, so an @I_TryTable (BT_Type idx)@
+-- naming a struct type emitted an unchecked block type.  Third,
+-- declared value types: a concrete @HT_Var@ past the flattened
+-- table in a defined function's extra locals or a global's type
+-- was never range-checked ('checkCastIndices' covers instruction
+-- sites only).  'checkCanonicalHeapW293' closes all three gaps
+-- over the W291 verdicts (See Note [Canonical heap admission
+-- (W291)]).
+
+-- | Admit every plain call site in a module: each @call@ and
+-- @ref.func@ function index must land inside the import-plus-
+-- defined function space ('moduleFuncSig'), and each
+-- @call_ref@ type index must resolve to a function signature.
+-- An out-of-range function index, a struct-typed @call_ref@
+-- signature, or a dangling type index fails closed with the
+-- @heap-lowering:@ prefix (See Note [Canonical heap admission
+-- (W293)]).
+checkCallSitesW293 :: WasmModule -> Either String ()
+checkCallSitesW293 mod_ = walkModuleInstrs mod_ checkInstr
+  where
+    flat = flattenTypes (wmTypes mod_)
+    checkInstr :: Instr -> Either String ()
+    checkInstr instr = case instr of
+      I_Call fidx -> checkFuncIdx "call" fidx
+      I_RefFunc fidx -> checkFuncIdx "ref.func" fidx
+      I_CallRef tidx -> checkCallRef tidx
+      _ -> Right ()
+    checkFuncIdx :: String -> Word32 -> Either String ()
+    checkFuncIdx what fidx =
+      case moduleFuncSig mod_ fidx of
+        Right _ -> Right ()
+        Left _ ->
+          heapErr (what ++ " function index out of range: " ++ show fidx)
+    checkCallRef :: Word32 -> Either String ()
+    checkCallRef tidx =
+      case lookupFuncSig flat tidx of
+        Just _ -> Right ()
+        Nothing ->
+          heapErr
+            ( "call_ref type index is not a function signature: "
+                ++ show tidx
+            )
+
+-- | Admit every declared value-type reference in a module: each
+-- concrete heap index in a defined function's extra locals and
+-- each global's declared type must land inside the flattened
+-- type table, and every @try_table@ @BT_Type@ annotation must
+-- resolve to a function signature.  A local or global naming a
+-- heap type nobody declared, or a @try_table@ block type naming
+-- a struct, fails closed (See Note [Canonical heap admission
+-- (W293)]).
+checkDeclValTypesW293 :: WasmModule -> Either String ()
+checkDeclValTypesW293 mod_ = do
+  mapM_ checkFuncLocals (wmFuncs mod_)
+  mapM_ checkGlobalType (wmGlobals mod_)
+  walkModuleInstrs mod_ checkInstr
+  where
+    flat = flattenTypes (wmTypes mod_)
+    checkVal :: String -> ValType -> Either String ()
+    checkVal what vt = case vt of
+      VT_Ref rt -> checkHeap (rtHeap rt)
+      _ -> Right ()
+      where
+        checkHeap :: HeapType -> Either String ()
+        checkHeap (HT_Var idx)
+          | fromIntegral idx < length flat = Right ()
+          | otherwise =
+              heapErr (what ++ " heap type index out of range: " ++ show idx)
+        checkHeap _ = Right ()
+    checkFuncLocals :: WasmFunc -> Either String ()
+    checkFuncLocals func =
+      mapM_ (checkVal ("local of function " ++ wfName func)) (wfLocals func)
+    checkGlobalType :: WasmGlobal -> Either String ()
+    checkGlobalType glob = checkVal "global type" (wgType glob)
+    checkInstr :: Instr -> Either String ()
+    checkInstr instr = case instr of
+      I_TryTable (BT_Type tidx) _ _ -> checkTryBlock tidx
+      I_TryTable _ _ _ -> Right ()
+      _ -> Right ()
+    checkTryBlock :: Word32 -> Either String ()
+    checkTryBlock tidx =
+      case lookupFuncSig flat tidx of
+        Just _ -> Right ()
+        Nothing ->
+          heapErr
+            ( "try_table block type index is not a function signature: "
+                ++ show tidx
+            )
+
+-- | Admit one module under the canonical WasmGC heap lowering
+-- (W293): the W291 admission, in-range plain @call@\\/ @ref.func@
+-- function indices with function-typed @call_ref@ signatures,
+-- declared local\\/global heap types inside the flattened table,
+-- and function-typed @try_table@ block annotations.  Any
+-- violation fails closed with the @heap-lowering:@ prefix
+-- (See Note [Canonical heap admission (W293)]).
+checkCanonicalHeapW293 :: WasmModule -> Either String ()
+checkCanonicalHeapW293 mod_ = do
+  checkCanonicalHeapW291 mod_
+  checkCallSitesW293 mod_
+  checkDeclValTypesW293 mod_

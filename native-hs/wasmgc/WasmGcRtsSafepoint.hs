@@ -100,6 +100,9 @@ module WasmGcRtsSafepoint
   , checkCanonicalOrderW291
   , checkRegisteredRootsW291
   , checkCanonicalSafepointW291
+  , checkFinalizerRootsW293
+  , checkEphemeronStepsW293
+  , checkCanonicalSafepointW293
   ) where
 
 import Data.Bits (setBit, testBit)
@@ -1322,3 +1325,100 @@ checkCanonicalSafepointW291 table edges roots fins = do
   checkCanonicalOrderW291 table
   checkRegisteredRootsW291 roots
   checkFinalizerGraphB3 fins
+
+-- Note [Canonical safepoint admission (W293)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The W291 fused bundle checked the finalizer graph's shape
+-- (no self-edge, no cycle) but never tied its handles to the
+-- declared root table: an edge naming undeclared handles, or a
+-- weak handle registered as a stable root, passed beside an
+-- otherwise canonical table.  Ephemeron trace steps were not
+-- part of the bundle at all, so a step keeping a value past a
+-- dead key, or naming a key with no ephemeron-key root
+-- declaration, sat unchecked next to a canonical table.
+-- 'checkCanonicalSafepointW293' closes both gaps over the
+-- W291 verdicts: finalizer weak handles must be registered
+-- weak roots and targets must be declared roots, and every
+-- ephemeron step's key must be a declared ephemeron-key root
+-- that is live in the table's frames before its value may be
+-- kept (See Note [Canonical safepoint admission (W291)]).
+
+-- | Admit every weak-finalizer edge against the declared root
+-- table: the weak handle must be a registered weak root and
+-- the resurrected target must name a declared root handle.
+-- An edge over undeclared handles, or a weak handle declared
+-- as any other root sort, fails closed (See Note [Canonical
+-- safepoint admission (W293)]).
+checkFinalizerRootsW293 :: [RootDesc] -> [FinalizerEdge] -> Either String ()
+checkFinalizerRootsW293 roots fins = mapM_ checkEdge fins
+  where
+    weakHandles :: Set.Set Word32
+    weakHandles =
+      Set.fromList [rdHandle r | r <- roots, rdKind r == RootWeak]
+    declared :: Set.Set Word32
+    declared = Set.fromList (map rdHandle roots)
+    checkEdge :: FinalizerEdge -> Either String ()
+    checkEdge edge = do
+      if Set.member (feWeak edge) weakHandles
+        then Right ()
+        else
+          safepointErr
+            ( "finalizer weak handle is not a registered weak root: "
+                ++ show (feWeak edge)
+            )
+      if Set.member (feTarget edge) declared
+        then Right ()
+        else
+          safepointErr
+            ( "finalizer target is not a declared root handle: "
+                ++ show (feTarget edge)
+            )
+
+-- | Admit every ephemeron trace step against the root
+-- declarations and the trace's own live marks: the step's key
+-- must be a declared ephemeron-key root, and the step must
+-- survive 'checkEphemeronStep' over the keys this trace marks
+-- live (a value may be kept only past a key the trace marks
+-- live; ephemeron halves never cross as frame roots, so the
+-- trace marks are the only liveness evidence a bundle
+-- carries).  An orphan key or a kept value past a dead key
+-- fails closed (See Note [Canonical safepoint admission
+-- (W293)]).
+checkEphemeronStepsW293
+  :: [RootDesc] -> [EphemeronStep] -> Either String ()
+checkEphemeronStepsW293 roots steps = mapM_ checkStep steps
+  where
+    keyRoots :: Set.Set Word32
+    keyRoots =
+      Set.fromList [rdHandle r | r <- roots, rdKind r == RootEphemeronKey]
+    liveKeys :: [Word32]
+    liveKeys = [epKey s | s <- steps, epKeyLive s]
+    checkStep :: EphemeronStep -> Either String ()
+    checkStep step = do
+      if Set.member (epKey step) keyRoots
+        then Right ()
+        else
+          safepointErr
+            ( "ephemeron step key is not a declared ephemeron-key root: "
+                ++ show (epKey step)
+            )
+      checkEphemeronStep liveKeys step
+
+-- | Admit one safepoint bundle under the canonical lowering
+-- (W293): the W291 admission, finalizer edges tied to
+-- registered weak roots and declared targets, and ephemeron
+-- trace steps tied to declared key roots the trace marks
+-- live.  Any violation fails closed with the
+-- @rts-safepoint:@ prefix (See Note [Canonical safepoint
+-- admission (W293)]).
+checkCanonicalSafepointW293
+  :: SafepointTable
+  -> [LoopEdge]
+  -> [RootDesc]
+  -> [FinalizerEdge]
+  -> [EphemeronStep]
+  -> Either String ()
+checkCanonicalSafepointW293 table edges roots fins steps = do
+  checkCanonicalSafepointW291 table edges roots fins
+  checkFinalizerRootsW293 roots fins
+  checkEphemeronStepsW293 roots steps

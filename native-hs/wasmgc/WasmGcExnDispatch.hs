@@ -105,6 +105,8 @@ module WasmGcExnDispatch
   , checkTryResultShapeW291
   , checkCatchRoutableW291
   , checkCanonicalExnDispatchW291
+  , checkTryResultHeapW293
+  , checkCanonicalExnDispatchW293
   ) where
 
 import Data.Word (Word8, Word32)
@@ -1487,3 +1489,75 @@ checkCanonicalExnDispatchW291
     checkArmShadowingW291 flat disp
     checkTryResultShapeW291 flat tt
     checkCatchRoutableW291 (ttCatches tt)
+
+-- Note [Canonical exception dispatch admission (W293)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Two result-heap shapes slipped the W291 result gate.
+-- 'checkTryResultShapeW291' bounds a concrete result reference
+-- only in its 'EH_Var' spelling: the identical index carried as
+-- @EH_Abs (HT_Var idx)@ (the shape 'heapToExn' produces for a
+-- core concrete heap type) fell into the catch-all and passed
+-- at any index.  And uninhabited bottom results were refused
+-- only for the 'EH_NoExn' spelling: a @TryOne@ result of
+-- @EH_Abs HT_NoFunc@ or @EH_Abs HT_NoExtern@ named a bottom
+-- heap type no protected body can produce, exactly like
+-- @noexn@, yet passed.  'checkTryResultHeapW293' bounds both
+-- concrete spellings and refuses every bottom-heap result
+-- fail-closed (See Note [Canonical exception dispatch
+-- admission (W291)]).
+
+-- | Admit one @try_table@ result reference heap against the
+-- flattened type table: both concrete spellings (@EH_Var@ and
+-- @EH_Abs (HT_Var _)@) must land inside the table, and no
+-- bottom heap (@EH_NoExn@, @EH_Abs HT_NoFunc@,
+-- @EH_Abs HT_NoExtern@) may be named, since no protected body
+-- can produce a value of an uninhabited result type.  Numeric
+-- and abstract inhabited results need no table lookup
+-- (See Note [Canonical exception dispatch admission (W293)]).
+checkTryResultHeapW293 :: [SubType] -> TryTable -> Either String ()
+checkTryResultHeapW293 flat tt =
+  case ttResult tt of
+    TryOne (EV_Ref ref) -> checkHeap (erHeap ref)
+    _ -> Right ()
+  where
+    checkHeap :: ExnHeap -> Either String ()
+    checkHeap heap =
+      case heap of
+        EH_NoExn -> refuseBottom "noexn"
+        EH_Abs HT_NoFunc -> refuseBottom "nofunc"
+        EH_Abs HT_NoExtern -> refuseBottom "noextern"
+        EH_Var idx -> checkIdx idx
+        EH_Abs (HT_Var idx) -> checkIdx idx
+        _ -> Right ()
+    refuseBottom :: String -> Either String ()
+    refuseBottom what =
+      exnErr ("try_table result type " ++ what ++ " is uninhabited")
+    checkIdx :: Word32 -> Either String ()
+    checkIdx idx
+      | fromIntegral idx < length flat = Right ()
+      | otherwise =
+          exnErr
+            ( "try_table result heap type index out of range: "
+                ++ show idx
+            )
+
+-- | Admit one exception-dispatch bundle under the canonical
+-- lowering (W293): the W291 admission plus a result-heap gate
+-- over both concrete spellings with bottom-heap refusal.  Any
+-- violation fails closed with the @exn-dispatch:@ prefix
+-- (See Note [Canonical exception dispatch admission (W293)]).
+checkCanonicalExnDispatchW293
+  :: Word32
+  -> Word32
+  -> Word32
+  -> [SubType]
+  -> MaskState
+  -> Word32
+  -> TryTable
+  -> CastDispatch
+  -> Either String ()
+checkCanonicalExnDispatchW293
+  typeCount tagCount labelBound flat mask tag tt disp = do
+    checkCanonicalExnDispatchW291
+      typeCount tagCount labelBound flat mask tag tt disp
+    checkTryResultHeapW293 flat tt
