@@ -118,11 +118,18 @@ def _warm_geomean(snap: dict) -> float | None:
     summary = snap.get("suite_summary")
     if not isinstance(summary, dict):
         return None
-    value = summary.get("geomean_warm_ratio")
-    if (isinstance(value, bool) or not isinstance(value, (int, float))
-            or not math.isfinite(value) or value <= 0):
-        return None
-    return float(value)
+    # Linux9/Darwin pair snapshots mint ``geomean_ratio`` (wall-clock
+    # geomean over the pair cells); fall back to it when no warm key
+    # is stamped so those waves still trend. Dict-pair snapshots with
+    # a distorted claim are refused by ``_snapshot_geomean_problem``
+    # before any trendline renders.
+    for key in ("geomean_warm_ratio", "geomean_ratio"):
+        value = summary.get(key)
+        if (not isinstance(value, bool)
+                and isinstance(value, (int, float))
+                and math.isfinite(value) and value > 0):
+            return float(value)
+    return None
 
 
 def platform_trendline(snaps: list[dict]) -> list[dict]:
@@ -478,7 +485,12 @@ def _canonical_pair_problem(snap: dict) -> str | None:
     # platform's latest row); list-form wave pair snapshots carry
     # their own ingest gate and may legitimately be single-variant.
     # Paired means ratio-bearing: a SHA-only JVM gap cell is no pair.
+    # The gate protects the x86_64-linux top-line only: a Darwin
+    # (aarch64-darwin) native ghc-ng wave trends on its own platform
+    # row and cannot overwrite the Linux row, so it is exempt here
+    # (per-cell SHA/canary/ratio checks below still apply).
     if (pair_cells and isinstance(snap.get("cells"), dict)
+            and snapshot_platform(snap) != "aarch64-darwin"
             and not any(v in _JVM_PAIR_VARIANTS
                         and isinstance(c.get("ratio_target_over_native"),
                                        (int, float))
@@ -797,8 +809,7 @@ def variant_evidence_for_snapshot(snap: dict) -> dict[str, dict[str, str]]:
     summary = snap.get("suite_summary")
     paired = (summary.get("paired_cells")
               if isinstance(summary, dict) else None)
-    geomean = (_finite_positive(summary.get("geomean_warm_ratio"))
-               if isinstance(summary, dict) else None)
+    geomean = _warm_geomean(snap)
     native_cells = _native_baseline_cells(snap)
     graal = _graalvm_summary(snap)
     pair_by_variant: dict[str, list[dict]] = {}

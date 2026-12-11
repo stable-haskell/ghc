@@ -451,6 +451,10 @@ def build_snapshot(receipt: dict, verdict: dict) -> dict:
         "suite_summary": {
             "paired_cells": len(ok_cells),
             "geomean_ratio": geomean,
+            # Same recomputed wall-clock geomean under the warm key the
+            # shared trendline renderers read, so this snapshot trends
+            # instead of rendering as None.
+            "geomean_warm_ratio": geomean,
             "median_ratio": median,
         },
         "cells": history_cells,
