@@ -521,14 +521,22 @@ allocLocal i = do
 
 -- | Introduce a @let@/@let-no-escape@ binder, in pre-order, and return its
 -- binder. Every STG @let@ binder is a heap closure, so its representation
--- is @["lifted"]@ when the whole-type derivation fails (a 0-argument
--- closure with a representation-polymorphic result type).
+-- is @["lifted"]@ when the whole-type derivation fails: a 0-argument
+-- closure with a representation-polymorphic result type (a diverging
+-- thunk), or a join point (a @JumpedTo@ closure, recursive groups
+-- included), which is a control label rather than a first-order value,
+-- so a polymorphic join type (for example a recursive loop join over a
+-- type variable) still denotes the lifted label.
 introLetBinder :: Id -> CgStgRhs -> Ex MstgBinder
-introLetBinder i (StgRhsClosure _ _ _ args _ _)
-  | null args
+introLetBinder i (StgRhsClosure _ _ upd args _ _)
+  | (null args || isJumpedTo upd)
   , Nothing <- typePrimRep_maybe (idType i) = do
       j <- allocLocal i
       pure (MstgBinder j [MstgRep "lifted"] Nothing)
+  where
+    isJumpedTo = \case
+      JumpedTo -> True
+      _ -> False
 introLetBinder i _ = introLocal i
 
 -- | Resolve a use: local, then this module's top level, then external.
@@ -1243,7 +1251,7 @@ exprExp mTail = \case
   StgConApp dc _ as _ -> do
     cj <- conRef dc
     aj <- mapM arg as
-    conAppReps dc
+    _lanes <- conAppReps dc
     pure (MCon cj aj)
   StgOpApp op as ty -> do
     oj <- opJ op
@@ -1289,13 +1297,26 @@ arg = \case
   StgVarArg i -> (\j -> MVarArg j) <$> useId i
   StgLitArg l -> (\j -> MLitArg j) <$> lit l
 
--- | The channel for a constructor application is always empty: unarise
--- writes @[]@ at every 'StgConApp' it builds, and only unboxed sums ever
--- carry a non-empty field, which unarise eliminates before codegen input.
-conAppReps :: DataCon -> Ex ()
+-- | Validate one constructor application's field lanes. The channel for
+-- a 'StgConApp' is always empty: unarise writes @[]@ at every application
+-- it builds, and only unboxed sums ever carry a non-empty field, which
+-- unarise eliminates before codegen input. The node itself is lowered
+-- unconditionally by the caller ('MCon' over the constructor registered
+-- by 'conRef', whose descriptor carries @UnboxedLayout "sum"@ plus the
+-- alternative's tag): a sum application that nevertheless reaches this
+-- translation (a hand-built codegen-input fixture, a future unarise
+-- change) must not refuse the whole module. Its payload lanes are
+-- validated here instead, so an alternative whose field representation
+-- is unknowable fails closed with the same diagnostic 'conRef' uses,
+-- while every known-lane sum lowers exactly like any other application.
+conAppReps :: DataCon -> Ex [MstgRep]
 conAppReps dc
-  | isUnboxedSumDataCon dc = failWith "unboxed sum application in codegen-input STG"
-  | otherwise = pure ()
+  | isUnboxedSumDataCon dc = do
+      lanes <- forM (dataConRepArgTys dc) $ \st -> case typePrimRep_maybe (scaledThing st) of
+        Just rs -> mapM repJ rs
+        Nothing -> failWith ("unboxed sum field representation not known: " ++ occNameString (nameOccName (dataConName dc))) >> pure []
+      pure (concat lanes)
+  | otherwise = pure []
 
 altType :: AltType -> Ex MstgAltType
 altType = \case

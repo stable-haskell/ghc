@@ -84,9 +84,7 @@ import GHC.Types.Basic (TopLevelFlag (TopLevel))
 import GHC.Types.Id (Id, idName, idType)
 import GHC.Types.Name.Env (mkNameEnv)
 import GHC.Types.Unique.Supply (initUniqSupply)
-import GHC.Types.Var.Set (isEmptyDVarSet)
-import GHC.Utils.Outputable (ppr, text, (<+>))
-import GHC.Utils.Panic (assertPpr)
+import GHC.Types.Var.Set (dVarSetElems)
 import GHC.Utils.TmpFs (TempDir (..))
 import GHC.Unit.Home.Graph (HomeUnitGraph, lookupHugByModule)
 import GHC.Unit.Home.ModInfo (hm_iface)
@@ -105,7 +103,20 @@ import qualified GhcJvm.Frontend.Json as FJ
 import qualified GhcJvm.Frontend.Paths as Paths
 import Jstg.Ast (bootArchiveAstEnvelope, readAstDocWithEnvelope)
 import Jstg.Json (JVal (..), parseJson)
-import MstgAst (MstgModule (..), TargetProfile, targetProfileFor)
+import MstgAst
+  ( MstgAlt (..)
+  , MstgAltCon (..)
+  , MstgArg (..)
+  , MstgBind (..)
+  , MstgBinder (..)
+  , MstgExpr (..)
+  , MstgIdent (..)
+  , MstgItem (..)
+  , MstgModule (..)
+  , MstgRhs (..)
+  , TargetProfile
+  , targetProfileFor
+  )
 import MstgBridge (fromJstgDoc)
 import MstgCodec (freezeBinary, freezeText)
 import MstgLint (LintError (..), lintModule)
@@ -329,7 +340,9 @@ normalizeCommuted = walk
     normField (k, v) = (k, v)
 
 -- | The commute check: @Export.exportModule@ on the same hook inputs, mapped
--- through render->parse->normalize->read->lift, must equal the direct module.
+-- through render->parse->normalize->read->lift, must equal the direct module
+-- modulo the documented local-identity canonicalization on both sides
+-- (see Note [Module-wide local identities]).
 -- Both sides carry the post-load @interface@ header (ABI hash plus sorted
 -- home imports, exactly as @ghc-jvm-frontend@ completes its documents after
 -- 'Make.load''): the reader requires the key, so the comparison would be
@@ -346,7 +359,7 @@ verifyCommute profile einput direct ownHash deps =
           Right ast -> case fromJstgDoc profile ast of
             Left err -> Left ("commute lift failed: " ++ err)
             Right back
-              | back == addIface (stripDemandFacts direct) ownHash sortedDeps -> Right ()
+              | renameLocalsModule back == renameLocalsModule (addIface (stripDemandFacts direct) ownHash sortedDeps) -> Right ()
               | otherwise ->
                   Left "commute mismatch: bridge module differs from direct module"
   where
@@ -364,6 +377,166 @@ verifyCommute profile einput direct ownHash deps =
 -- See Note [Demand-Info Advisory Facts] in @StgToMstg@.
 stripDemandFacts :: MstgModule -> MstgModule
 stripDemandFacts mm = mm {mstgAdvisory = filter ((/= demandInfoKey) . fst) (mstgAdvisory mm)}
+
+-- Note [Module-wide local identities]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'StgToMstg.allocLocal' (and the JSON oracle it ports) numbers local
+-- binders with a counter that resets at every top-level binder, so a
+-- local name reused across top-level binders with different
+-- representations (the unarised unboxed-sum tag binders @cst_sum@:
+-- @Word#@ in a constructor arm, @Int#@ in a consumer; case binders
+-- named @wild@; CAF saturation thunks) mints module-identical local
+-- identities carrying disagreeing reps, which '-dmstg-lint' rightly
+-- refuses as binder rep drift. The identities themselves are only
+-- ever scoped inside one top-level item, so this driver canonicalizes
+-- them before linting, optimizing and writing: 'renameLocalsModule'
+-- re-numbers every local binder with a counter that continues across
+-- the whole module, in binder pre-order, rewriting uses through the
+-- per-item binder map. Top-level and global identities (unit-qualified)
+-- are untouched, so exports, constructors and advisory facts are
+-- byte-identical. The function is idempotent, and 'verifyCommute'
+-- applies it to the bridge module as well, so the commute check stays
+-- exact modulo this documented local renaming -- every other field,
+-- including every representation, is still compared literally.
+
+-- | Rename state for 'renameLocalsModule': per-name counters plus the
+-- current top-level item's old-to-new local identity map.
+type RenState = (Map.Map (String, String, Maybe String) Int, Map.Map MstgIdent MstgIdent)
+
+newtype Ren a = Ren {runRen :: RenState -> (a, RenState)}
+
+instance Functor Ren where
+  fmap f (Ren g) = Ren $ \s -> let (a, s') = g s in (f a, s')
+
+instance Applicative Ren where
+  pure a = Ren $ \s -> (a, s)
+  Ren f <*> Ren g = Ren $ \s -> let (h, s1) = f s; (a, s2) = g s1 in (h a, s2)
+
+instance Monad Ren where
+  Ren g >>= k = Ren $ \s -> let (a, s') = g s in runRen (k a) s'
+
+-- | Canonicalize local identities to module-wide uniqueness (see
+-- Note [Module-wide local identities]). Total: a use whose binder was
+-- never registered (not producible by 'StgToMstg') is left unchanged
+-- for the linter to refuse, never a partial escape.
+renameLocalsModule :: MstgModule -> MstgModule
+renameLocalsModule mm = mm {mstgItems = fst (runRen (mapM renItem (mstgItems mm)) (Map.empty, Map.empty))}
+  where
+    getsRen f = Ren $ \s -> (f s, s)
+    modifyRen f = Ren $ \s -> ((), f s)
+    isLocalIdent i = case (miUnit i, miModule i, miOrdinal i) of
+      (Nothing, Nothing, Just _) -> True
+      _ -> False
+    registerIdent i
+      | isLocalIdent i = do
+          let k = (miNamespace i, miName i, miParent i)
+          n <- getsRen (Map.findWithDefault 0 k . fst)
+          let fresh = i {miOrdinal = Just (fromIntegral n)}
+          modifyRen $ \(cs, m) -> (Map.insert k (n + 1) cs, Map.insert i fresh m)
+          pure fresh
+      | otherwise = pure i
+    useIdent i
+      | isLocalIdent i = do
+          m <- getsRen snd
+          pure (Map.findWithDefault i i m)
+      | otherwise = pure i
+    binderRenamed b = do
+      i <- registerIdent (binderIdent b)
+      pure b {binderIdent = i}
+    renItem item = do
+      modifyRen $ \(cs, _) -> (cs, Map.empty)
+      case item of
+        MBindGroup isRec binds -> MBindGroup isRec <$> bindsRenamed binds
+        MStringItem binder hex -> do
+          binder' <- binderRenamed binder
+          pure (MStringItem binder' hex)
+    bindsRenamed binds = do
+      ids <- mapM (\(MstgBind b _) -> registerIdent (binderIdent b)) binds
+      mapM (\(MstgBind b r, i) -> do
+              r' <- rhsRenamed r
+              pure (MstgBind b {binderIdent = i} r')) (zip binds ids)
+    rhsRenamed = \case
+      MClosure u c free args body reps dead -> do
+        free' <- mapM useIdent free
+        args' <- mapM binderRenamed args
+        body' <- exprRenamed body
+        pure (MClosure u c free' args' body' reps dead)
+      MConRhs c con as ticks -> do
+        con' <- useIdent con
+        as' <- mapM argRenamed as
+        pure (MConRhs c con' as' ticks)
+      MThunk e -> MThunk <$> exprRenamed e
+      MSingleEntry e -> MSingleEntry <$> exprRenamed e
+      MSelector n con a -> do
+        con' <- useIdent con
+        a' <- argRenamed a
+        pure (MSelector n con' a')
+    argRenamed = \case
+      MVarArg v -> MVarArg <$> useIdent v
+      MLitArg l -> pure (MLitArg l)
+    altConRenamed = \case
+      MDefaultAlt -> pure MDefaultAlt
+      MDataAlt c -> MDataAlt <$> useIdent c
+      MLitAlt l -> pure (MLitAlt l)
+    altRenamed (MstgAlt con bs r) = do
+      con' <- altConRenamed con
+      bs' <- mapM binderRenamed bs
+      r' <- exprRenamed r
+      pure (MstgAlt con' bs' r')
+    exprRenamed = \case
+      MApp f as -> do f' <- useIdent f; as' <- mapM argRenamed as; pure (MApp f' as')
+      MVar v -> MVar <$> useIdent v
+      MLit l -> pure (MLit l)
+      MCon c as -> do c' <- useIdent c; as' <- mapM argRenamed as; pure (MCon c' as')
+      MOp op as reps tc -> do
+        as' <- mapM argRenamed as
+        tc' <- traverse useIdent tc
+        pure (MOp op as' reps tc')
+      MCase scrut binder at alts -> do
+        scrut' <- exprRenamed scrut
+        binder' <- binderRenamed binder
+        alts' <- mapM altRenamed alts
+        pure (MCase scrut' binder' at alts')
+      MLet isRec binds body -> do
+        binds' <- bindsRenamed binds
+        body' <- exprRenamed body
+        pure (MLet isRec binds' body')
+      MLetNoEscape isRec binds body -> do
+        binds' <- bindsRenamed binds
+        body' <- exprRenamed body
+        pure (MLetNoEscape isRec binds' body')
+      MTick t e -> MTick t <$> exprRenamed e
+      MDirectCall f as reps -> do f' <- useIdent f; as' <- mapM argRenamed as; pure (MDirectCall f' as' reps)
+      MPureRecCall f as n reps -> do f' <- useIdent f; as' <- mapM argRenamed as; pure (MPureRecCall f' as' n reps)
+      MUnboxedReturn f as -> do f' <- useIdent f; as' <- mapM argRenamed as; pure (MUnboxedReturn f' as')
+      MAllocCon pm c as -> do c' <- useIdent c; as' <- mapM argRenamed as; pure (MAllocCon pm c' as')
+      MAllocSelector n c a -> do c' <- useIdent c; a' <- argRenamed a; pure (MAllocSelector n c' a')
+      MSpeculativeEval n f fb -> do f' <- exprRenamed f; fb' <- exprRenamed fb; pure (MSpeculativeEval n f' fb')
+      MRegionVirtualCon c as -> do c' <- useIdent c; as' <- mapM argRenamed as; pure (MRegionVirtualCon c' as')
+      MTmcLoop hole input nil a b c -> do
+        hole' <- binderRenamed hole
+        input' <- argRenamed input
+        nil' <- exprRenamed nil
+        a' <- useIdent a
+        b' <- useIdent b
+        c' <- useIdent c
+        pure (MTmcLoop hole' input' nil' a' b' c')
+      MManagedSlice a b c -> do
+        a' <- argRenamed a
+        b' <- argRenamed b
+        c' <- argRenamed c
+        pure (MManagedSlice a' b' c')
+      MSimdCountedLoop n idx bound body -> do
+        idx' <- binderRenamed idx
+        bound' <- argRenamed bound
+        body' <- exprRenamed body
+        pure (MSimdCountedLoop n idx' bound' body')
+      MMakeHaskellWeak k v fin -> do
+        k' <- argRenamed k
+        v' <- argRenamed v
+        fin' <- traverse argRenamed fin
+        pure (MMakeHaskellWeak k' v' fin')
+      MChargeBytes n e -> MChargeBytes n <$> exprRenamed e
 
 -- | The post-load document completion (spec V2.7, mirroring
 -- @ghc-jvm-frontend@): prepend the @interface@ header. 'render' sorts keys,
@@ -494,13 +667,17 @@ installHook profile opts optArg summaryIndex pending failures =
               }
       case exportMstgModule profile sinput of
         Left msgs -> modifyIORef' failures ((name, msgs) :)
-        Right direct -> case checkLint direct of
-          Left msgs -> modifyIORef' failures ((name, msgs) :)
-          Right checked -> case runOpt checked of
-            Left msgs -> modifyIORef' failures ((name, msgs) :)
-            -- Commute verification is deferred to the post-load completion
-            -- below: the @interface@ header only exists after compilation.
-            Right final -> modifyIORef' pending ((name, this, imports, einput, direct, final) :)
+        -- See Note [Module-wide local identities]: canonicalize local
+        -- identities before lint, optimize, commute and write.
+        Right exported ->
+          let direct = renameLocalsModule exported
+           in case checkLint direct of
+                Left msgs -> modifyIORef' failures ((name, msgs) :)
+                Right checked -> case runOpt checked of
+                  Left msgs -> modifyIORef' failures ((name, msgs) :)
+                  -- Commute verification is deferred to the post-load completion
+                  -- below: the @interface@ header only exists after compilation.
+                  Right final -> modifyIORef' pending ((name, this, imports, einput, direct, final) :)
     checkLint mm
       | optLint opts = case lintModule mm of
           Left errs -> Left (map (("lint: " ++) . fmtLint) errs)
@@ -687,9 +864,24 @@ stgLFInfos platform = mkNameEnv . concatMap lfInfos
 
 stgRhsLFInfo :: Platform -> Id -> CgStgRhs -> LambdaFormInfo
 stgRhsLFInfo platform binder = \case
+  -- See Note [Top-level dynamic closures and CAFs] below: the closure's
+  -- captured free variables are passed through exactly as GHC's own
+  -- @cmmTopRhs@ does, for thunks (CAFs) and functions alike.
   StgRhsClosure fvs _ update args _ _ ->
-    assertPpr (isEmptyDVarSet fvs) (text "fvs:" <+> ppr fvs) $
-      if null args
-        then mkLFThunk (idType binder) TopLevel [] update
-        else mkLFReEntrant TopLevel [] args (mkArgDescr platform args)
+    if null args
+      then mkLFThunk (idType binder) TopLevel (dVarSetElems fvs) update
+      else mkLFReEntrant TopLevel (dVarSetElems fvs) args (mkArgDescr platform args)
   StgRhsCon _ con _ _ _ _ -> mkConLFInfo con
+
+-- Note [Top-level dynamic closures and CAFs]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A top-level closure may capture free variables (a /dynamic/ closure:
+-- a CAF thunk or function whose body refers to other top-level
+-- binders of its recursive group), and GHC's own @cmmTopRhs@ passes
+-- that capture list to 'mkLFReEntrant' / 'mkLFThunk'. This driver
+-- previously asserted the list empty and passed @[]@, so any dynamic
+-- top-level closure panicked the whole driver through 'assertPpr'
+-- inside the codegen hook. The capture list is now threaded through
+-- verbatim ('dVarSetElems' in deterministic set order); on the
+-- capture-free shape every real module produced before, the list is
+-- empty and the derived 'LambdaFormInfo' is unchanged.
