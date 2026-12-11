@@ -10,6 +10,7 @@ import ghcjvm.compiler.Jstg.BindGroup;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.CaseE;
 import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Doc;
 import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
@@ -17,6 +18,7 @@ import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
 import java.util.ArrayList;
@@ -106,9 +108,9 @@ import java.util.Set;
  * Note [Composed forcing frames]): a chain may pass through framed
  * links, whose forcing frames compose (outer frames outermost) under
  * binder-collision, hop, and pattern bounds, failing closed otherwise.
- * {@code let}-wrapped redirections are left to the general
- * small-wrapper inliner, as they duplicate allocation discipline this
- * redirection never touches.
+ * Plain-{@code let}-stepped redirections peel and rebuild as in
+ * Note [Let-stepped strict accumulators]; recursive or join-point
+ * lets still fail closed here.
  *
  * <p>Note [Ticked forcing frames]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -152,7 +154,8 @@ import java.util.Set;
  * the new scrutinee formal, an arm pattern becomes an arm-sourced
  * scrutinee; a literal pattern feeding a scrutinee formal fails
  * closed). Case/arm binder keys must stay pairwise distinct across
- * the composed chain or resolution fails closed, as it does on cycles,
+ * the composed chain (see also Note [Let-stepped strict accumulators])
+ * or resolution fails closed, as it does on cycles,
  * hop overflow ({@link #MAX_CHAIN_HOPS}), and chains ending at a local
  * non-wrapper. At a saturated site {@link #rebuildSite} rebuilds the
  * composed frames nested around the direct terminus call, so every
@@ -194,6 +197,28 @@ import java.util.Set;
  * pattern, drop, composed, tick, and actual lists are pre-sized from
  * their known bounds, and the sweep and let bind lists are lazy
  * prefix-copies. Every rewrite decision is unchanged.
+ *
+ * <p>Note [Let-stepped strict accumulators]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A strict worker often steps its accumulator in a plain let between
+ * the forcing frame and the tail call
+ * ({@code \\s acc -> case s of MkW a -> let acc1 = acc +# a in
+ * term acc1}), or before a direct redirection. Registration peels
+ * plain (non-recursive, non-join-point) let layers whose binds are
+ * nullary thunks or constructor values, with binder keys pairwise
+ * distinct and disjoint from the formals, frame binders, and the
+ * wrapper key, and records them on the wrapper; final-call patterns
+ * naming a let binder become {@code LetAt} patterns. At a saturated
+ * site the peeled lets rebuild around the terminus call (inside any
+ * forcing frames) with formals and arm binders substituted by the
+ * site actuals through {@link Substitution}; a substitution refusal,
+ * a let-binder capture of a site actual, or a target naming a let
+ * binder fails closed exactly like the formal-callee leak. Chaining
+ * through a let-stepped link fails closed (a {@code LetAt} in the
+ * forwarded-to wrapper's resolved patterns refuses composition);
+ * a let-stepped wrapper forwarding to a plain/framed terminus keeps
+ * its own lets. Recursive or join-point lets and function-valued
+ * let binds never peel.
  */
 public final class SaturatedTailCallPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -340,6 +365,9 @@ public final class SaturatedTailCallPass implements JstgPass {
     // Non-final: resolution may append the forwarded-to wrapper's frames
     // (see Note [Composed forcing frames]).
     List<Frame> frames;
+    // Peeled plain-let layers, outermost first (see Note
+    // [Let-stepped strict accumulators]); never composed across links.
+    final List<List<Bind>> lets;
     String terminusKey;
     Ident terminusFun;
     int chainHops;
@@ -347,13 +375,14 @@ public final class SaturatedTailCallPass implements JstgPass {
     List<String> resolvedTicks;
 
     Wrapper(List<String> formals, List<Pattern> patterns, String directTarget, Ident directFun,
-        List<String> ticks, List<Frame> frames) {
+        List<String> ticks, List<Frame> frames, List<List<Bind>> lets) {
       this.formals = formals;
       this.patterns = patterns;
       this.directTarget = directTarget;
       this.directFun = directFun;
       this.ticks = ticks;
       this.frames = frames;
+      this.lets = lets;
     }
   }
 
@@ -388,13 +417,17 @@ public final class SaturatedTailCallPass implements JstgPass {
    * A body pattern: formal {@code index}, arm-binder {@code key}, or a
    * literal argument.
    */
-  private sealed interface Pattern permits FormalAt, ArmAt, LitAt {
+  private sealed interface Pattern permits FormalAt, ArmAt, LitAt, LetAt {
   }
 
   private record FormalAt(int index) implements Pattern {
   }
 
   private record ArmAt(String key) implements Pattern {
+  }
+
+  /** A peeled plain-let binder (see Note [Let-stepped strict accumulators]). */
+  private record LetAt(String key) implements Pattern {
   }
 
   private record LitAt(LitArg lit) implements Pattern {
@@ -451,17 +484,71 @@ public final class SaturatedTailCallPass implements JstgPass {
     }
     // See Note [Saturated tail call]: profiling ticks are transparent,
     // so they peel off outside-in and re-wrap every retargeted site.
+    // See Note [Let-stepped strict accumulators]: plain lets peel the
+    // same way for a direct redirection (a let before a forcing case
+    // still fails closed, as before).
     List<String> ticks = new ArrayList<>();
+    List<List<Bind>> lets = new ArrayList<>();
+    Set<String> letKeys = new HashSet<>(formals);
+    letKeys.add(key);
     Expr body = cl.body();
-    while (body instanceof TickE t) {
-      ticks.add(t.tick());
-      body = t.body();
+    while (true) {
+      if (body instanceof TickE t) {
+        ticks.add(t.tick());
+        body = t.body();
+        continue;
+      }
+      List<Bind> layer = peelPlainLetBinds(body);
+      if (layer == null) {
+        break;
+      }
+      if (!addLetKeys(layer, letKeys)) {
+        return;
+      }
+      lets.add(layer);
+      body = ((LetE) body).body();
     }
     if (body instanceof App app) {
-      registerDirect(key, formals, formalIndex, ticks, app, wrappers, ctx);
-    } else if (body instanceof CaseE c) {
+      registerDirect(key, formals, formalIndex, ticks, lets, letKeys, app, wrappers, ctx);
+    } else if (body instanceof CaseE c && lets.isEmpty()) {
       registerFramedChain(key, formals, formalIndex, ticks, c, wrappers, ctx);
     }
+  }
+
+  /**
+   * The binds of a plain (non-recursive, non-join-point) {@code let}
+   * whose binds are all nullary thunks or constructor values — the
+   * only layers a retargeted site can rebuild after substitution
+   * (see Note [Let-stepped strict accumulators]). Null otherwise.
+   */
+  private static List<Bind> peelPlainLetBinds(Expr e) {
+    if (!(e instanceof LetE l) || l.rec() || l.noEscape()) {
+      return null;
+    }
+    for (Bind b : l.binds()) {
+      if (b == null || b.binder() == null || b.binder().id() == null
+          || b.binder().id().key() == null) {
+        return null;
+      }
+      if (b.rhs() instanceof Closure cl) {
+        if (cl.body() == null || cl.args() == null || !cl.args().isEmpty()) {
+          return null;
+        }
+      } else if (!(b.rhs() instanceof ConRhs)) {
+        return null;
+      }
+    }
+    return l.binds();
+  }
+
+  /** Add every bind key of {@code binds} to {@code taken}; false on any repeat. */
+  private static boolean addLetKeys(List<Bind> binds, Set<String> taken) {
+    for (Bind b : binds) {
+      if (!taken.add(b.binder().id().key())) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -470,8 +557,8 @@ public final class SaturatedTailCallPass implements JstgPass {
    * wrapper's own formals.
    */
   private static void registerDirect(String key, List<String> formals,
-      Map<String, Integer> formalIndex, List<String> ticks, App app,
-      Map<String, Wrapper> wrappers, OptCtx ctx) {
+      Map<String, Integer> formalIndex, List<String> ticks, List<List<Bind>> lets,
+      Set<String> letKeys, App app, Map<String, Wrapper> wrappers, OptCtx ctx) {
     if (app.fun() == null || app.fun().key() == null) {
       return;
     }
@@ -483,7 +570,7 @@ public final class SaturatedTailCallPass implements JstgPass {
     // wrapper's own formals. Retargeting {@code w a} to the bare formal
     // would name a binder no call site can see (the {@code unIO}
     // defect: {@code unIO1 = \ds -> ds} is not a redirection).
-    if (formalIndex.containsKey(target)) {
+    if (formalIndex.containsKey(target) || letKeys.contains(target)) {
       return;
     }
     // Pre-sized: one pattern per call argument (see Note [B3 Opt Pass
@@ -492,10 +579,13 @@ public final class SaturatedTailCallPass implements JstgPass {
     for (Arg arg : app.args()) {
       if (arg instanceof VarArg v) {
         Integer idx = formalIndex.get(v.id().key());
-        if (idx == null) {
+        if (idx != null) {
+          patterns.add(new FormalAt(idx));
+        } else if (letKeys.contains(v.id().key())) {
+          patterns.add(new LetAt(v.id().key()));
+        } else {
           return;
         }
-        patterns.add(new FormalAt(idx));
       } else if (arg instanceof LitArg l) {
         patterns.add(new LitAt(l));
       } else {
@@ -504,7 +594,7 @@ public final class SaturatedTailCallPass implements JstgPass {
     }
     ctx.recordMatch(NAME, SAT_TAIL_CALL);
     wrappers.put(key, new Wrapper(List.copyOf(formals), List.copyOf(patterns), target, app.fun(),
-        List.copyOf(ticks), List.of()));
+        List.copyOf(ticks), List.of(), List.copyOf(lets)));
   }
 
   /**
@@ -578,11 +668,37 @@ public final class SaturatedTailCallPass implements JstgPass {
           List.copyOf(arm.binders())));
       body = arm.rhs();
     }
+    // See Note [Let-stepped strict accumulators]: plain lets (and
+    // ticks) between the last frame and the redirection peel the
+    // same way, with binder keys disjoint from formals, frame
+    // binders, and the wrapper key.
+    List<List<Bind>> lets = new ArrayList<>();
+    Set<String> letKeys = new HashSet<>(formalIndex.keySet());
+    letKeys.add(key);
+    letKeys.addAll(armKeys);
+    letKeys.addAll(caseKeys);
+    while (true) {
+      if (body instanceof TickE t) {
+        allTicks.add(t.tick());
+        body = t.body();
+        continue;
+      }
+      List<Bind> layer = peelPlainLetBinds(body);
+      if (layer == null) {
+        break;
+      }
+      if (!addLetKeys(layer, letKeys)) {
+        return;
+      }
+      lets.add(layer);
+      body = ((LetE) body).body();
+    }
     if (frames.isEmpty() || !(body instanceof App app) || app.fun() == null) {
       return;
     }
     String target = app.fun().key();
-    if (target.equals(key) || formalIndex.containsKey(target) || armKeys.contains(target)) {
+    if (target.equals(key) || formalIndex.containsKey(target) || armKeys.contains(target)
+        || letKeys.contains(target)) {
       return;
     }
     List<Pattern> patterns = new ArrayList<>(app.args().size());
@@ -593,6 +709,8 @@ public final class SaturatedTailCallPass implements JstgPass {
           patterns.add(new FormalAt(idx));
         } else if (armKeys.contains(v.id().key())) {
           patterns.add(new ArmAt(v.id().key()));
+        } else if (letKeys.contains(v.id().key())) {
+          patterns.add(new LetAt(v.id().key()));
         } else {
           return;
         }
@@ -604,7 +722,7 @@ public final class SaturatedTailCallPass implements JstgPass {
     }
     ctx.recordMatch(NAME, SAT_TAIL_CALL);
     wrappers.put(key, new Wrapper(List.copyOf(formals), List.copyOf(patterns), target, app.fun(),
-        List.copyOf(allTicks), List.copyOf(frames)));
+        List.copyOf(allTicks), List.copyOf(frames), List.copyOf(lets)));
   }
 
   /**
@@ -648,6 +766,12 @@ public final class SaturatedTailCallPass implements JstgPass {
         composed.add(l);
       } else if (p instanceof ArmAt a) {
         composed.add(a);
+      } else if (p instanceof LetAt) {
+        // See Note [Let-stepped strict accumulators]: chaining
+        // through a let-stepped link never composes; fail closed.
+        // (A FormalAt above may still resolve to this wrapper's own
+        // LetAt pattern, rebuilt by this wrapper's lets.)
+        return null;
       } else {
         return null;
       }
@@ -672,6 +796,13 @@ public final class SaturatedTailCallPass implements JstgPass {
       bound.add(f.caseBinder.id().key());
       for (Binder ab : f.armBinders) {
         bound.add(ab.id().key());
+      }
+    }
+    // See Note [Let-stepped strict accumulators]: an appended frame
+    // binder must not shadow this wrapper's rebuilt let binders.
+    for (List<Bind> layer : w.lets) {
+      for (Bind b : layer) {
+        bound.add(b.binder().id().key());
       }
     }
     for (Frame nf : next.frames) {
@@ -858,6 +989,13 @@ public final class SaturatedTailCallPass implements JstgPass {
               break;
             }
             actuals.add(new VarArg(id));
+          } else if (p instanceof LetAt lt) {
+            Ident id = letIdent(w, lt.key());
+            if (id == null) {
+              ok = false;
+              break;
+            }
+            actuals.add(new VarArg(id));
           } else if (p instanceof LitAt l) {
             actuals.add(l.lit());
           } else {
@@ -988,8 +1126,25 @@ public final class SaturatedTailCallPass implements JstgPass {
    */
   private static Expr rebuildSite(Wrapper w, List<Arg> siteArgs, List<Arg> actuals) {
     App call = new App(w.terminusFun, List.copyOf(actuals));
+    // See Note [Let-stepped strict accumulators]: a site actual naming
+    // a rebuilt let binder would be captured by the rebuilt lets.
+    Set<String> letKeys = new HashSet<>();
+    for (List<Bind> layer : w.lets) {
+      for (Bind b : layer) {
+        letKeys.add(b.binder().id().key());
+      }
+    }
+    for (Arg a : siteArgs) {
+      if (a instanceof VarArg v && letKeys.contains(v.id().key())) {
+        return null;
+      }
+    }
+    Expr withLets = wrapLets(w, siteArgs, call);
+    if (withLets == null) {
+      return null;
+    }
     if (w.frames.isEmpty()) {
-      return rewrapTicks(w, call);
+      return rewrapTicks(w, withLets);
     }
     Set<String> bound = new HashSet<>();
     for (Frame f : w.frames) {
@@ -1011,7 +1166,7 @@ public final class SaturatedTailCallPass implements JstgPass {
     // scope under the enclosing rebuilt arm); a formal-sourced frame's
     // scrutinee sits under every enclosing frame, so its actual must
     // not be captured by any enclosing rebuilt binder.
-    Expr out = call;
+    Expr out = withLets;
     for (int i = w.frames.size() - 1; i >= 0; i--) {
       Frame f = w.frames.get(i);
       Expr scrut;
@@ -1049,6 +1204,102 @@ public final class SaturatedTailCallPass implements JstgPass {
       out = new CaseE(scrut, f.caseBinder, f.caseAltType, List.of(arm));
     }
     return rewrapTicks(w, out);
+  }
+
+  /**
+   * Look up one peeled let binder by key. Returns null (fail closed)
+   * when the key is not a let binder of the wrapper (see Note
+   * [Let-stepped strict accumulators]).
+   */
+  private static Ident letIdent(Wrapper w, String key) {
+    for (List<Bind> layer : w.lets) {
+      for (Bind b : layer) {
+        if (b.binder().id().key().equals(key)) {
+          return b.binder().id();
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Rebuild the peeled plain lets around {@code out}, innermost layer
+   * first, substituting formals and arm binders by the site actuals
+   * in every thunk body / constructor field (see Note
+   * [Let-stepped strict accumulators]). Returns null (fail closed)
+   * on any substitution refusal or unpeelable right-hand side.
+   */
+  private static Expr wrapLets(Wrapper w, List<Arg> siteArgs, Expr out) {
+    if (w.lets.isEmpty()) {
+      return out;
+    }
+    Map<String, Arg> sub = new HashMap<>((w.formals.size() * 2) + 1);
+    for (int i = 0; i < w.formals.size(); i++) {
+      sub.put(w.formals.get(i), siteArgs.get(i));
+    }
+    for (Frame f : w.frames) {
+      for (Binder ab : f.armBinders) {
+        Ident id = armIdent(w, ab.id().key());
+        if (id == null) {
+          return null;
+        }
+        sub.put(ab.id().key(), new VarArg(id));
+      }
+    }
+    Expr result = out;
+    for (int li = w.lets.size() - 1; li >= 0; li--) {
+      List<Bind> binds = new ArrayList<>(w.lets.get(li).size());
+      for (Bind b : w.lets.get(li)) {
+        Rhs rhs = substRhs(b.rhs(), sub);
+        if (rhs == null) {
+          return null;
+        }
+        binds.add(new Bind(b.binder(), rhs));
+      }
+      result = new LetE(false, false, List.copyOf(binds), result);
+    }
+    return result;
+  }
+
+  /**
+   * Substitute {@code sub} in one peeled let right-hand side: a
+   * nullary thunk body through {@link Substitution} (its stored free
+   * list remaps key-for-key, dropping literal-substituted keys), or
+   * constructor fields argument-for-argument. Null (fail closed) on
+   * any other shape or a substitution refusal.
+   */
+  private static Rhs substRhs(Rhs rhs, Map<String, Arg> sub) {
+    if (rhs instanceof Closure cl) {
+      if (cl.body() == null || cl.args() == null || !cl.args().isEmpty()) {
+        return null;
+      }
+      Expr body = Substitution.apply(sub, cl.body());
+      if (body == null) {
+        return null;
+      }
+      List<Ident> free = new ArrayList<>(cl.free() == null ? 0 : cl.free().size());
+      if (cl.free() != null) {
+        for (Ident id : cl.free()) {
+          Arg a = sub.get(id.key());
+          if (a == null) {
+            free.add(id);
+          } else if (a instanceof VarArg v) {
+            free.add(v.id());
+          }
+        }
+      }
+      return new Closure(cl.update(), cl.ccs(), List.copyOf(free), cl.args(), body,
+          cl.typeReps(), cl.deadEnd());
+    }
+    if (rhs instanceof ConRhs cr) {
+      List<Arg> args = new ArrayList<>(cr.args().size());
+      for (Arg a : cr.args()) {
+        Arg r = a instanceof VarArg v ? sub.getOrDefault(v.id().key(), a) : a;
+        args.add(r);
+      }
+      return new ConRhs(cr.ccs(), cr.con(), List.copyOf(args), cr.ticks());
+    }
+    return null;
   }
 
   /** Re-wrap the peeled profiling ticks outside a retargeted site. */

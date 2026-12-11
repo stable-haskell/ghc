@@ -434,9 +434,10 @@ public final class TailLoopPass implements JstgPass {
    * moved case re-scrutinizes the arm's value with the outer binder. A
    * nested case reassociates the same dispatch class; a primop proves
    * its result representations on the node; a manifest literal proves
-   * them by kind under a {@code prim} outer; a constructor is refused
-   * under a {@code prim} outer (a heap value under an unboxed dispatch)
-   * and left to the settle path under any other outer; a bare variable
+   * them by kind under a {@code prim} outer; a constructor floats
+   * under a {@code prim} outer only as a proven unboxed-tuple
+   * construction (see Note [Prim tuple-constructor tail]) and under
+   * any other outer for the settle path; a bare variable
    * naming this alt's own INT#/WORD# field (or a peeled arm-let binder,
    * see Note [Arm wrapper float]) under a {@code prim} outer is
    * the same proof by binder (see Note [Bare prim-field tail]).
@@ -452,17 +453,20 @@ public final class TailLoopPass implements JstgPass {
     }
     List<Rep> binderReps = outer.binder().reps();
     // Note [Bare prim-field tail]: a bare variable arm naming this inner
-    // alt's own INT#/WORD# field binder floats exactly like a primop arm:
-    // the field reps are known on the alt, the moved dispatch scrutinizes
-    // the same already-evaluated scalar, and the capture gates above keep
-    // it resolving to that field. This collapses the box/unbox tower a
-    // primitive tail accumulator leaves behind (`case box of { I# x ->
-    // case x of ... }`) so the back-edge carries the scalar lane, never a
-    // re-boxed I#/W#. A variable that is not this alt's scalar field (an
-    // outer thunk of unverifiable reps) still refuses below.
+    // alt's own field binder floats exactly like a primop arm when the
+    // outer binder reps are all non-reference lanes and equal the
+    // field's reps exactly (single INT#/WORD# lane, or the whole
+    // multi-lane unboxed-tuple field): the field reps are known on the
+    // alt, the moved dispatch scrutinizes the same already-evaluated
+    // scalar lanes, and the capture gates above keep it resolving to
+    // that field. This collapses the box/unbox tower a primitive tail
+    // accumulator leaves behind (`case box of { I# x -> case x of ... }`)
+    // so the back-edge carries the scalar lanes, never a re-boxed
+    // I#/W#. A variable that is not this alt's field of exactly those
+    // reps (an outer thunk of unverifiable reps) still refuses below.
     if (rhs instanceof App app && app.args().isEmpty()
         && outer.altType() != null && "prim".equals(outer.altType().t())
-        && (binderReps.equals(List.of(Rep.INT)) || binderReps.equals(List.of(Rep.WORD)))) {
+        && isUnboxedLanes(binderReps)) {
       for (Binder b : innerArm.binders()) {
         if (b.id().key().equals(app.fun().key()) && b.reps().equals(binderReps)) {
           return true;
@@ -498,10 +502,97 @@ public final class TailLoopPass implements JstgPass {
       return litReps != null && litReps.equals(binderReps)
           && outer.altType() != null && "prim".equals(outer.altType().t());
     }
-    if (rhs instanceof ConE) {
-      return outer.altType() != null && !"prim".equals(outer.altType().t());
+    if (rhs instanceof ConE con) {
+      if (outer.altType() == null) {
+        return false;
+      }
+      if (!"prim".equals(outer.altType().t())) {
+        return true;
+      }
+      // Note [Prim tuple-constructor tail]: a manifest unboxed-tuple
+      // construction under a prim outer floats when its flattened
+      // arg reps equal the binder reps lane-for-lane and every field
+      // is this alt's own scalar field (or a peeled arm-let binder of
+      // the same lane) or a literal of that lane: the moved dispatch
+      // then scrutinizes the manifest tuple of already-evaluated
+      // scalars, so the back-edge carries the unboxed lanes with no
+      // heap tuple. Unknown arg reps (empty list over non-empty args)
+      // and any other field shape fail closed.
+      return isPrimTupleConArm(con, binderReps, innerArm, letBinders);
     }
     return false;
+  }
+
+  /**
+   * True when every lane of {@code reps} is a non-reference lane (the
+   * prim-outer proof shape; an empty list proves nothing).
+   */
+  private static boolean isUnboxedLanes(List<Rep> reps) {
+    if (reps == null || reps.isEmpty()) {
+      return false;
+    }
+    for (Rep r : reps) {
+      if (r == null || r.isRef()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * See Note [Prim tuple-constructor tail]: true when {@code con}'s
+   * flattened arg reps equal {@code binderReps} and each field is this
+   * alt's own binder (or a peeled arm-let binder) of exactly the
+   * field's reps, or a manifest literal of exactly those reps.
+   */
+  private static boolean isPrimTupleConArm(ConE con, List<Rep> binderReps, Alt innerArm,
+      List<Binder> letBinders) {
+    if (con.args() == null || con.argReps() == null
+        || con.argReps().size() != con.args().size() || !isUnboxedLanes(binderReps)) {
+      return false;
+    }
+    List<Rep> flat = new ArrayList<>();
+    for (List<Rep> field : con.argReps()) {
+      if (field == null || field.isEmpty()) {
+        return false;
+      }
+      flat.addAll(field);
+    }
+    if (!flat.equals(binderReps)) {
+      return false;
+    }
+    for (int i = 0; i < con.args().size(); i++) {
+      Arg arg = con.args().get(i);
+      List<Rep> fieldReps = con.argReps().get(i);
+      if (arg instanceof VarArg v) {
+        boolean ok = false;
+        for (Binder b : innerArm.binders()) {
+          if (b.id().key().equals(v.id().key()) && b.reps().equals(fieldReps)) {
+            ok = true;
+            break;
+          }
+        }
+        if (!ok) {
+          for (Binder b : letBinders) {
+            if (b.id().key().equals(v.id().key()) && b.reps().equals(fieldReps)) {
+              ok = true;
+              break;
+            }
+          }
+        }
+        if (!ok) {
+          return false;
+        }
+      } else if (arg instanceof LitArg l) {
+        List<Rep> litReps = literalReps(l.lit());
+        if (litReps == null || !litReps.equals(fieldReps)) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -664,15 +755,18 @@ public final class TailLoopPass implements JstgPass {
    * (arguments duplicate no work, and capture is refused by {@link
    * Substitution}) and the dispatch disappears. A substitution refusal
    * keeps the moved single taken arm, mirroring the fold. Only
-   * manifest-constructor arms under a non-{@code prim} outer settle;
+   * manifest-constructor arms settle (non-{@code prim} outers, plus
+   * proven unboxed-tuple constructions under a {@code prim} outer);
    * anything else keeps the moved outer case unchanged. Every dropping
    * path additionally fails closed on an orphaned stored free, exactly
    * like the literal settle.
    */
   private static Expr settleConArm(OptCtx ctx, CaseE moved, Alt innerArm) {
-    if (!(innerArm.rhs() instanceof ConE con)
-        || moved.altType() == null
-        || "prim".equals(moved.altType().t())) {
+    // See Note [Prim tuple-constructor tail]: a prim outer reaches
+    // here only for a proven unboxed-tuple construction (the floatable
+    // gate above), whose manifest fields settle exactly like the
+    // non-prim constructor fields below.
+    if (!(innerArm.rhs() instanceof ConE con) || moved.altType() == null) {
       return moved;
     }
     ctx.recordMatch(NAME, CASE_CON_SETTLE);
@@ -743,7 +837,9 @@ public final class TailLoopPass implements JstgPass {
    * Substitute a manifest constructor's fields for a taken {@code data}
    * arm's binders. Returns null when the arity disagrees (malformed) or
    * the substitution refuses capture, in which case the caller narrows
-   * to the single taken arm instead.
+   * to the single taken arm instead. A {@code prim} outer settles the
+   * same way for a proven unboxed-tuple construction (see Note
+   * [Prim tuple-constructor tail]).
    */
   private static Expr substConArgs(ConE con, Alt taken) {
     if (taken.binders().size() != con.args().size()) {
