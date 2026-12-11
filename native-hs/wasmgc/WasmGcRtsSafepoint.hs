@@ -93,6 +93,10 @@ module WasmGcRtsSafepoint
   , groupEdgesB3
   , checkFinalizerGraphB3
   , canonSafepointTableB3
+  , checkCanonicalSafepointW290
+  , checkYieldSpillCountW290
+  , checkCrossFrameSlotsW290
+  , checkDuplicateRootsW290
   ) where
 
 import Data.Bits (setBit, testBit)
@@ -1128,3 +1132,113 @@ checkFinalizerGraphB3 = checkFinalizerGraphB11
 -- (See Note [B3 WasmGC Host FFI Perf]).
 canonSafepointTableB3 :: SafepointTable -> Either String SafepointTable
 canonSafepointTableB3 = canonSafepointTableB11
+
+-- Note [Canonical safepoint admission (W290)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The descriptor checks above each own one fact, and four shapes
+-- slipped between them: 'checkYieldSpill' never compares its
+-- declared live count with the slots the frames actually carry,
+-- so an undercounted boundary passed with roots unaccounted;
+-- 'checkLoopPolls' requires a poll per backedge but admits orphan
+-- polls naming no loop (and duplicate backedges); 'checkLiveSlots'
+-- refuses duplicates within one frame but two frames may claim
+-- the same spilled slot, leaving spill ownership ambiguous; and
+-- 'checkWeakRef' takes the first root naming a handle, so a
+-- duplicate registration (one weak, one ephemeron half) resolved
+-- by position instead of refusing. 'checkCanonicalSafepointW290'
+-- is the fused admission pass over exactly those facts plus
+-- 'checkSafepointTable', 'checkLoopPolls', and
+-- 'checkSafepointLiveness' (See Note [Safepoint liveness over
+-- registered roots]).
+
+-- | Admit one yield boundary only when its declared live count
+-- equals the total live slots its frames carry: an under- or
+-- over-count names a live set the spill does not cover (or covers
+-- twice) and is refused fail-closed (See Note [Canonical
+-- safepoint admission (W290)]).
+checkYieldSpillCountW290 :: [StackFrame] -> Word32 -> Either String ()
+checkYieldSpillCountW290 frames liveCount
+  | liveCount == total = Right ()
+  | otherwise =
+      safepointErr
+        ( "yield live count mismatch: declared "
+            ++ show liveCount
+            ++ " but frames carry "
+            ++ show total
+            ++ " live slots"
+        )
+  where
+    total :: Word32
+    total = sum (map (fromIntegral . length . sfLive) frames)
+
+-- | Refuse any live slot claimed by two explicit frames (or twice
+-- by one): spill ownership of that slot is ambiguous, so the
+-- collector cannot tell which frame's continuation the spilled
+-- root belongs to (See Note [Canonical safepoint admission
+-- (W290)]).
+checkCrossFrameSlotsW290 :: [StackFrame] -> Either String ()
+checkCrossFrameSlotsW290 frames = go Set.empty (concatMap sfLive frames)
+  where
+    go :: Set.Set Word32 -> [Word32] -> Either String ()
+    go _ [] = Right ()
+    go seen (slot : rest)
+      | Set.member slot seen =
+          safepointErr ("duplicate live slot across frames: " ++ show slot)
+      | otherwise = go (Set.insert slot seen) rest
+
+-- | Refuse any root handle registered twice: two descriptors for
+-- one handle (for example a weak root and an ephemeron half)
+-- resolve crossing-rights by list position instead of by
+-- registration, so the boundary is ambiguous (See Note [Canonical
+-- safepoint admission (W290)]).
+checkDuplicateRootsW290 :: [RootDesc] -> Either String ()
+checkDuplicateRootsW290 roots = go Set.empty roots
+  where
+    go :: Set.Set Word32 -> [RootDesc] -> Either String ()
+    go _ [] = Right ()
+    go seen (root : rest)
+      | Set.member (rdHandle root) seen =
+          safepointErr ("duplicate root handle: " ++ show (rdHandle root))
+      | otherwise = go (Set.insert (rdHandle root) seen) rest
+
+-- | Require the poll set and the loop-backedge set to coincide:
+-- loop ids are unique on both sides and every poll names a
+-- backedge (no orphan poll) and every backedge carries its poll
+-- (See Note [Canonical safepoint admission (W290)]).
+checkPollBijectionW290 :: [PollPoint] -> [LoopEdge] -> Either String ()
+checkPollBijectionW290 polls edges = do
+  checkUniqueEdgeIds edges
+  if Set.fromList (map ppLoopId polls) == Set.fromList (map leLoopId edges)
+    then Right ()
+    else
+      safepointErr
+        "orphan safepoint poll: poll and loop-edge loop ids differ"
+  where
+    checkUniqueEdgeIds :: [LoopEdge] -> Either String ()
+    checkUniqueEdgeIds = go Set.empty
+      where
+        go :: Set.Set Word32 -> [LoopEdge] -> Either String ()
+        go _ [] = Right ()
+        go seen (edge : rest)
+          | Set.member (leLoopId edge) seen =
+              safepointErr
+                ("duplicate loop edge id: " ++ show (leLoopId edge))
+          | otherwise = go (Set.insert (leLoopId edge) seen) rest
+
+-- | Admit one safepoint bundle under the canonical lowering: a
+-- well-formed table ('checkSafepointTable'), a poll per backedge
+-- with no orphan ('checkLoopPolls' plus the bijection above),
+-- disjoint live slots across frames, unique root handles, and
+-- liveness over registered roots at the yield boundary
+-- ('checkSafepointLiveness').  Any violation fails closed with
+-- the @rts-safepoint:@ prefix (See Note [Canonical safepoint
+-- admission (W290)]).
+checkCanonicalSafepointW290
+  :: SafepointTable -> [LoopEdge] -> [RootDesc] -> Either String ()
+checkCanonicalSafepointW290 table edges roots = do
+  checkSafepointTable table
+  checkLoopPolls (stPolls table) edges
+  checkPollBijectionW290 (stPolls table) edges
+  checkCrossFrameSlotsW290 (stFrames table)
+  checkDuplicateRootsW290 roots
+  checkSafepointLiveness (stFrames table) roots

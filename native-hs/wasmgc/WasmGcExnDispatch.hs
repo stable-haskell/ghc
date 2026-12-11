@@ -98,6 +98,9 @@ module WasmGcExnDispatch
   , canonCastArmsB3
   , canonTryTableB3
   , assembleExnProbe
+  , checkCastDispatchSubtype
+  , checkThrowRouteW290
+  , checkCanonicalExnDispatchW290
   ) where
 
 import Data.Word (Word8, Word32)
@@ -106,7 +109,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 
 import WasmGcAbiImport (encodeFuncType)
-import WasmGcAst (FuncType, HeapType (..))
+import WasmGcAst (CompositeType (..), FuncType, HeapType (..), SubType (..))
 import qualified Data.Set as Set
 import qualified WasmGcLeb128 as L
 
@@ -1190,3 +1193,137 @@ assembleExnProbe sigs tags = do
         ++ [tagSectionId]
         ++ L.encodeU32 (fromIntegral (length tagSectionPayload))
         ++ tagSectionPayload
+
+-- Note [Canonical exception dispatch admission (W290)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkCastDispatch' validates a dispatch against counts only: a
+-- widening arm (scrutinee a leaf, arm naming its header supertype)
+-- or an arm naming a function type passes, yet the emitted
+-- @br_on_cast@ can never narrow to that arm, so its handler is
+-- dead.  'routeThrow' classifies a tag without ever checking the
+-- tag table: an asynchronous tag past the declared count routes
+-- 'DeliverNow' for a payload signature nobody declared.  And
+-- 'checkTryTable' ignores a @TryOne@ result naming @noexn@, an
+-- uninhabited result type no protected body can produce.
+-- 'checkCanonicalExnDispatchW290' closes all three descriptor
+-- gaps in one fused admission pass over the flattened type table,
+-- the tag table, and the mask state (See Note [Shadowed catch
+-- routing] for the route-order half this pass builds on).
+
+-- | Look a flattened subtype up by index, total on out-of-range
+-- indices (See Note [Canonical exception dispatch admission
+-- (W290)]).
+lookupSubExnW290 :: [SubType] -> Word32 -> Maybe SubType
+lookupSubExnW290 flat idx =
+  case drop (fromIntegral idx) flat of
+    (sub : _) -> Just sub
+    [] -> Nothing
+
+-- | The transitive declared-supertype closure of one index over a
+-- flattened table, including the index itself (See Note
+-- [Canonical exception dispatch admission (W290)]).
+supersClosureW290 :: [SubType] -> Word32 -> Set.Set Word32
+supersClosureW290 flat start = go (Set.singleton start) [start]
+  where
+    go :: Set.Set Word32 -> [Word32] -> Set.Set Word32
+    go seen [] = seen
+    go seen (idx : rest) =
+      let fresh =
+            [ s
+            | s <- supersOf idx
+            , not (Set.member s seen)
+            ]
+          seen' = foldl (flip Set.insert) seen fresh
+      in go seen' (rest ++ fresh)
+    supersOf :: Word32 -> [Word32]
+    supersOf idx =
+      case lookupSubExnW290 flat idx of
+        Nothing -> []
+        Just sub -> stSupers sub
+
+-- | True when the first index narrows the second over a flattened
+-- table: equal indices, or the second in the first index's
+-- transitive superset closure (See Note [Canonical exception
+-- dispatch admission (W290)]).
+isSubExnW290 :: [SubType] -> Word32 -> Word32 -> Bool
+isSubExnW290 flat sub sup =
+  sub == sup || Set.member sup (supersClosureW290 flat sub)
+
+-- | Admit one closure-subtype dispatch against the flattened
+-- type table: the scrutinee and every arm type must resolve to
+-- struct types, and every arm type must narrow the scrutinee.
+-- A widening arm, a function/array arm, or a dangling index is
+-- refused fail-closed (See Note [Canonical exception dispatch
+-- admission (W290)]).
+checkCastDispatchSubtype :: [SubType] -> CastDispatch -> Either String ()
+checkCastDispatchSubtype flat disp = do
+  _ <- requireStruct (cdScrutinee disp) "dispatch scrutinee"
+  mapM_ checkArm (cdArms disp)
+  where
+    requireStruct :: Word32 -> String -> Either String ()
+    requireStruct idx what =
+      case lookupSubExnW290 flat idx of
+        Nothing ->
+          exnErr (what ++ " type index out of range: " ++ show idx)
+        Just sub ->
+          case stComp sub of
+            CT_Struct _ -> Right ()
+            CT_Array _ ->
+              exnErr (what ++ " is not a struct type: " ++ show idx)
+            CT_Func _ ->
+              exnErr (what ++ " is not a struct type: " ++ show idx)
+    checkArm :: CastArm -> Either String ()
+    checkArm arm = do
+      _ <- requireStruct (armType arm) "dispatch arm type"
+      if isSubExnW290 flat (armType arm) (cdScrutinee disp)
+        then Right ()
+        else
+          exnErr
+            ( "dispatch arm type not below scrutinee: "
+                ++ show (armType arm)
+                ++ " is not below "
+                ++ show (cdScrutinee disp)
+            )
+
+-- | Route one @throw@ only through a declared tag: the tag must
+-- land inside the tag table ('checkThrowTag') and carry an RTS
+-- sync\\/async class ('routeThrow'), so an undeclared asynchronous
+-- tag can never masquerade as deliverable (See Note [Canonical
+-- exception dispatch admission (W290)]).
+checkThrowRouteW290
+  :: Word32 -> MaskState -> Word32 -> Either String Delivery
+checkThrowRouteW290 tagCount mask tag = do
+  checkThrowTag tagCount tag
+  routeThrow mask tag
+
+-- | Admit one exception-dispatch bundle under the canonical
+-- lowering: a well-formed @try_table@ ('checkTryTable') whose
+-- result annotation is inhabited, a count-valid cast dispatch
+-- ('checkCastDispatch') whose arms genuinely narrow the
+-- scrutinee ('checkCastDispatchSubtype'), and a throw of the
+-- given tag that is declared and routable under the mask.  Any
+-- violation fails closed with the @exn-dispatch:@ prefix
+-- (See Note [Canonical exception dispatch admission (W290)]).
+checkCanonicalExnDispatchW290
+  :: Word32
+  -> Word32
+  -> Word32
+  -> [SubType]
+  -> MaskState
+  -> Word32
+  -> TryTable
+  -> CastDispatch
+  -> Either String ()
+checkCanonicalExnDispatchW290
+  typeCount tagCount labelBound flat mask tag tt disp = do
+    checkTryTable typeCount tagCount labelBound tt
+    checkResult (ttResult tt)
+    checkCastDispatch typeCount labelBound disp
+    checkCastDispatchSubtype flat disp
+    _ <- checkThrowRouteW290 tagCount mask tag
+    Right ()
+  where
+    checkResult :: TryResult -> Either String ()
+    checkResult (TryOne (EV_Ref (ExnRef _ EH_NoExn))) =
+      exnErr "try_table result type noexn is uninhabited"
+    checkResult _ = Right ()

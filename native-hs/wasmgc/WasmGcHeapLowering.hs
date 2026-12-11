@@ -111,6 +111,10 @@ module WasmGcHeapLowering
   , censusBodyB3
   , sigTableB3
   , checkReturnCallTypesB3
+  , checkCanonicalHeapW290
+  , checkMutableFieldAccessW290
+  , checkCastSubtypeEdgesW290
+  , checkTagDeclShapesW290
   , probeHeapModule
   , emitProbeBytes
   , probeExternalValidatorNames
@@ -1419,6 +1423,7 @@ emitProbeBytes wmod = do
   checkArrayAccess (flattenTypes (wmTypes wmod)) wmod
   checkCastIndices (flattenTypes (wmTypes wmod)) wmod
   checkThrowTags wmod
+  checkCanonicalHeapW290 wmod
   checkReturnCallTypes wmod
   checkTailPositions wmod
   case verifyWasmModule wmod of
@@ -2349,3 +2354,163 @@ checkReturnCallTypesB3 mod_ = do
                ++ show got
                ++ " /= caller "
                ++ show want)
+
+-- Note [Canonical heap lowering admission (W290)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The per-site gates above each admit one shape in isolation:
+-- 'checkStructFieldAccess' bounds field indices but not field
+-- mutability, so @struct.set@ on an immutable @$ConStruct@ payload
+-- field passed; 'checkArrayAccess' bounds array indices but not
+-- element mutability, so @array.set@ on an immutable array passed;
+-- 'checkCastIndices' bounds concrete cast indices but never runs
+-- 'checkBrOnCastEdge' over module bodies, so a widening
+-- @br_on_cast@ (leaf source, header target) passed; and
+-- 'checkThrowTags' bounds tag indices but never the declared
+-- payload signature, so a tag naming a signature with results
+-- passed. 'checkCanonicalHeapW290' is the fused admission pass over
+-- exactly those four descriptor facts plus the existing gates, and
+-- 'emitProbeBytes' runs it before emission, so no admitted module
+-- carries an immutable-field write, a widening cast edge, or a
+-- malformed tag payload (See Note [Array, cast and throw-tag gates
+-- in heap lowering]).
+
+-- | Project one declared struct field, refusing out-of-range
+-- indices and non-struct types fail-closed (See Note [Canonical
+-- heap lowering admission (W290)]).
+structFieldAtW290 :: [SubType] -> Word32 -> Word32 -> Either String FieldType
+structFieldAtW290 flat t f =
+  case lookupSubIdx flat t of
+    Nothing ->
+      heapErr ("struct field type index out of range: " ++ show t)
+    Just sub ->
+      case stComp sub of
+        CT_Struct fields ->
+          case drop (fromIntegral f) fields of
+            (field : _) -> Right field
+            [] ->
+              heapErr
+                ( "struct field index out of range: field "
+                    ++ show f
+                    ++ " past "
+                    ++ show (length fields)
+                    ++ " declared fields of struct "
+                    ++ show t
+                )
+        CT_Array _ ->
+          heapErr ("struct field access on array type: " ++ show t)
+        CT_Func _ ->
+          heapErr ("struct field access on function type: " ++ show t)
+
+-- | Admit every heap write in a module only through a mutable
+-- field: each @struct.set@ must name a mutable struct field and
+-- each @array.set@ a mutable array element type.  An immutable
+-- write (for example a @struct.set@ on the @$ConStruct@ payload, or
+-- on the @$ClosureHdr@ tag word) is refused fail-closed
+-- (See Note [Canonical heap lowering admission (W290)]).
+checkMutableFieldAccessW290 :: [SubType] -> WasmModule -> Either String ()
+checkMutableFieldAccessW290 flat mod_ = walkModuleInstrs mod_ checkInstr
+  where
+    checkInstr :: Instr -> Either String ()
+    checkInstr instr = case instr of
+      I_StructSet t f -> checkStructSet t f
+      I_ArraySet t -> checkArraySet t
+      _ -> Right ()
+    checkStructSet :: Word32 -> Word32 -> Either String ()
+    checkStructSet t f = do
+      field <- structFieldAtW290 flat t f
+      if ftMut field
+        then Right ()
+        else
+          heapErr
+            ( "struct.set on immutable field "
+                ++ show f
+                ++ " of struct "
+                ++ show t
+            )
+    checkArraySet :: Word32 -> Either String ()
+    checkArraySet t =
+      case lookupSubIdx flat t of
+        Nothing ->
+          heapErr ("array type index out of range: " ++ show t)
+        Just sub ->
+          case stComp sub of
+            CT_Array elemField
+              | ftMut elemField -> Right ()
+              | otherwise ->
+                  heapErr ("array.set on immutable array type: " ++ show t)
+            CT_Struct _ ->
+              heapErr ("array access on struct type: " ++ show t)
+            CT_Func _ ->
+              heapErr ("array access on function type: " ++ show t)
+
+-- | Admit every concrete @br_on_cast@ edge in a module only when
+-- the target narrows the source: both ends naming concrete heap
+-- types must satisfy 'isHeapSubtype' (the same verdict as
+-- 'checkBrOnCastEdge', run here over every body site).  Edges with
+-- an abstract end need no subtype proof and pass
+-- (See Note [Canonical heap lowering admission (W290)]).
+checkCastSubtypeEdgesW290 :: [SubType] -> WasmModule -> Either String ()
+checkCastSubtypeEdgesW290 flat mod_ = walkModuleInstrs mod_ checkInstr
+  where
+    checkInstr :: Instr -> Either String ()
+    checkInstr instr = case instr of
+      I_BrOnCast _ (RefType _ (HT_Var src)) (RefType _ (HT_Var tgt)) ->
+        checkEdge src tgt
+      I_BrOnCast _ _ _ -> Right ()
+      _ -> Right ()
+    checkEdge :: Word32 -> Word32 -> Either String ()
+    checkEdge src tgt
+      | fromIntegral src < length flat && fromIntegral tgt < length flat =
+          if isHeapSubtype flat tgt src
+            then Right ()
+            else
+              heapErr
+                ( "br_on_cast target/source subtyping violation: "
+                    ++ show tgt
+                    ++ " is not below "
+                    ++ show src
+                )
+      | otherwise = Right ()
+
+-- | Admit every declared tag only when its payload type resolves
+-- to a function signature with empty results: a tag whose payload
+-- signature is missing, non-function, or produces results names no
+-- throwable payload shape and is refused fail-closed
+-- (See Note [Canonical heap lowering admission (W290)]).
+checkTagDeclShapesW290 :: [SubType] -> WasmModule -> Either String ()
+checkTagDeclShapesW290 flat mod_ = mapM_ checkTag (wmTags mod_)
+  where
+    checkTag :: WasmTag -> Either String ()
+    checkTag tag =
+      case lookupFuncSig flat (wtTypeIdx tag) of
+        Nothing ->
+          heapErr
+            ( "tag payload type is not a function signature: "
+                ++ show (wtTypeIdx tag)
+            )
+        Just sig
+          | null (ftResults sig) -> Right ()
+          | otherwise ->
+              heapErr
+                ( "tag payload signature must have empty results: "
+                    ++ show (wtTypeIdx tag)
+                )
+
+-- | Admit one module under the canonical WasmGC heap lowering:
+-- contractive recursive groups, in-range struct/array/cast/throw
+-- use sites, mutable-only heap writes, narrowing concrete
+-- @br_on_cast@ edges, and well-shaped tag payload signatures.
+-- Any violation fails closed with the @heap-lowering:@ prefix
+-- (See Note [Canonical heap lowering admission (W290)]).
+checkCanonicalHeapW290 :: WasmModule -> Either String ()
+checkCanonicalHeapW290 mod_ = do
+  checkRecContractive (wmTypes mod_)
+  checkStructFieldAccess flat mod_
+  checkArrayAccess flat mod_
+  checkCastIndices flat mod_
+  checkThrowTags mod_
+  checkMutableFieldAccessW290 flat mod_
+  checkCastSubtypeEdgesW290 flat mod_
+  checkTagDeclShapesW290 flat mod_
+  where
+    flat = flattenTypes (wmTypes mod_)
