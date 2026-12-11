@@ -87,6 +87,53 @@ public final class PapSpecializer {
     };
   }
 
+  /**
+   * w284-s6a low-arity specialization bound: unary/binary (and nullary)
+   * applications dominate PAP sites, so their verdicts are precomputed
+   * once at class init instead of allocating a fresh {@link InlineDecision}
+   * (or a {@code MethodTypeDesc} site type) per call site. Wider arities
+   * fall back to the general descriptor path -- never silently guessed.
+   */
+  public static final int MAX_LOW_ARITY_SPECIALIZATION = 2;
+
+  private static final InlineDecision LOW_ARITY_FALLBACK = new InlineDecision(
+      Relation.UNKNOWN, false, true, -1, "low-arity-fallback-general-path");
+
+  /** Cached {@code [supplied][expected][knownFun?1:0]} for arities 0..2. */
+  private static final InlineDecision[][][] LOW_ARITY_CACHE = buildLowArityCache();
+
+  private static InlineDecision[][][] buildLowArityCache() {
+    InlineDecision[][][] cache = new InlineDecision[3][3][2];
+    for (int s = 0; s <= MAX_LOW_ARITY_SPECIALIZATION; s++) {
+      for (int e = 0; e <= MAX_LOW_ARITY_SPECIALIZATION; e++) {
+        cache[s][e][0] = decideInline(s, e, false);
+        cache[s][e][1] = decideInline(s, e, true);
+      }
+    }
+    return cache;
+  }
+
+  /**
+   * Low-arity verdict for 0..2 supplied/expected args: the identical
+   * cached instance on every call (zero per-site allocation, no new
+   * constant-pool descriptors). Out-of-range or negative coordinates
+   * return the shared fail-closed fallback (allocating, remainder
+   * unknown); callers needing a verdict there use the general path.
+   */
+  public static InlineDecision decideLowArityPap(int supplied, int expected, boolean knownFun) {
+    if (supplied < 0 || expected < 0 || supplied > MAX_LOW_ARITY_SPECIALIZATION
+        || expected > MAX_LOW_ARITY_SPECIALIZATION) {
+      return LOW_ARITY_FALLBACK;
+    }
+    return LOW_ARITY_CACHE[supplied][expected][knownFun ? 1 : 0];
+  }
+
+  /** Int-only low-arity saturation test: no descriptor or list allocation. */
+  public static boolean isLowAritySaturated(int supplied, int expected, boolean knownFun) {
+    return knownFun && supplied >= 0 && supplied == expected
+        && expected <= MAX_LOW_ARITY_SPECIALIZATION;
+  }
+
   /** True when a known function saturated by {@code supplied} args inlines, Pap-free. */
   public static boolean canInlineSaturated(int supplied, int expected, boolean knownFun) {
     return decideInline(supplied, expected, knownFun).inlineSaturated();
@@ -382,6 +429,13 @@ public final class PapSpecializer {
     if (!knownFun || invokeType == null || suppliedArity < 0
         || invokeType.parameterList().isEmpty()) {
       return false;
+    }
+    // w284-s6a: low-arity non-closure-import sites saturate on int counts
+    // alone (directDescriptorBroken is arity-only there), avoiding its
+    // descriptor re-scan. Closure imports keep the full audit below.
+    if (suppliedArity <= MAX_LOW_ARITY_SPECIALIZATION && !isClosureImport(callee)
+        && saturated(suppliedArity, invokeType.parameterList().size() - 1)) {
+      return true;
     }
     return saturated(suppliedArity, invokeType.parameterList().size() - 1)
         && !directDescriptorBroken(callee, suppliedArity, invokeType);

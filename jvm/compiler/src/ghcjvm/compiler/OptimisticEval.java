@@ -132,6 +132,45 @@ public final class OptimisticEval {
    */
   public record RuntimeGuard(Ident var, Ident conOrNull) {}
 
+  /** Max distinct runtime guards emitted around one eager tree (branch budget). */
+  public static final int MAX_RUNTIME_GUARDS = 2;
+
+  /**
+   * w284-s6a canonical guard plan: the exact guards {@code Codegen} emits,
+   * tightened so no branch is wasted. Duplicates collapse by variable key;
+   * a constructor guard subsumes a WHNF guard on the same variable (one
+   * {@code instanceof}+info check replaces both); cheap WHNF guards sort
+   * before constructor guards so the likeliest miss fails fastest, then by
+   * key for deterministic emission. Fail-closed: a null list/entry/var,
+   * conflicting constructors on one variable, or more than
+   * {@link #MAX_RUNTIME_GUARDS} distinct variables yield the empty plan
+   * (caller stays lazy / emits no guard branches). Pure checks only --
+   * reordering never forces a guarded variable.
+   */
+  public static List<RuntimeGuard> canonicalRuntimeGuards(List<RuntimeGuard> guards) {
+    if (guards == null) {
+      return List.of();
+    }
+    Map<String, RuntimeGuard> byKey = new LinkedHashMap<>();
+    for (RuntimeGuard g : guards) {
+      if (g == null || g.var() == null || g.var().key() == null) {
+        return List.of();
+      }
+      if (!proposeGuard(byKey, g.var(), g.conOrNull())) {
+        return List.of();
+      }
+    }
+    if (byKey.isEmpty() || byKey.size() > MAX_RUNTIME_GUARDS) {
+      return List.of();
+    }
+    List<RuntimeGuard> out = new ArrayList<>(byKey.values());
+    out.sort((a, b) -> {
+      int c = Boolean.compare(a.conOrNull() != null, b.conOrNull() != null);
+      return c != 0 ? c : a.var().key().compareTo(b.var().key());
+    });
+    return List.copyOf(out);
+  }
+
   /**
    * Outcome plus a short machine-readable reason, recorded per site for
    * tests. An eager decision carries the exact tree to emit: the original
@@ -484,19 +523,20 @@ public final class OptimisticEval {
     if (!collectGuards(body, ctx, guards)) {
       return null;
     }
-    if (guards.size() < 1 || guards.size() > 2) {
+    List<RuntimeGuard> canonical =
+        canonicalRuntimeGuards(new ArrayList<>(guards.values()));
+    if (canonical.isEmpty()) {
       return null;
     }
     Map<String, Alias> guardedEnv = new HashMap<>();
-    for (RuntimeGuard g : guards.values()) {
+    for (RuntimeGuard g : canonical) {
       guardedEnv.put(g.var().key(),
           new Alias(false, true, g.conOrNull() == null ? null : g.conOrNull().key(),
               Set.of(), Map.of()));
     }
     int[] gfuel = {TIER1_NODE_BUDGET};
     if (isEagerRef(body, guardedEnv, ctx, gfuel)) {
-      return new Decision(Outcome.EAGER_TIER1, "tier1:guarded-whnf", body,
-          List.copyOf(guards.values()));
+      return new Decision(Outcome.EAGER_TIER1, "tier1:guarded-whnf", body, canonical);
     }
     return null;
   }
