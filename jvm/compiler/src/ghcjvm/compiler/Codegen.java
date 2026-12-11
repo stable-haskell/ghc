@@ -2216,6 +2216,16 @@ final class Codegen {
      * unknown label.
      */
     boolean bodyless;
+    /**
+     * Wave 291 (w291-e10): true when this single-entry thunk's force is
+     * proven Graal-compact ({@code SingleEntryThunkLowering.planGraalInlineForce}:
+     * its emitted force fits Graal's 35B inline budget). Set only at the
+     * single-entry allocation arm; the deferred body emission then clears
+     * the call-site-fallback degradation for the proven-tiny body (see
+     * the thunk body loop in {@link #allocateLocalThunks}). Default false:
+     * every other emitter is unchanged.
+     */
+    boolean graalCompact;
     boolean bodyEmitted;
     /**
      * Wave 32D follow-up: true when this block was registered while its
@@ -12533,6 +12543,12 @@ final class Codegen {
           && SingleEntryThunkLowering.isEligible(let, p.bind())) {
         BlockSpec seSpec = newBlock(Abi.THUNK, p.bind().binder().id().pretty());
         seSpec.captureWordsFullWidth = true;
+        // Wave 291 (w291-e10): a Graal-compact force (see Note [W291
+        // Graal-compact force budget] in SingleEntryThunkLowering) marks
+        // the block so its deferred body keeps normal inline-case
+        // dispatch instead of the call-site-fallback degradation.
+        seSpec.graalCompact =
+            SingleEntryThunkLowering.planGraalInlineForce(let, p.bind()).isPresent();
         emitSingleEntryAlloc(cb,
             new ThunkPlan(p.bind(), seSpec, p.slot(), p.free(), false), words, refs, envLocals);
         m.knownWhnf.remove(p.slot());
@@ -12566,9 +12582,15 @@ final class Codegen {
             && m.locals.containsKey(selSpec.get().targetKey())) {
           // Wave 41 (iso-w41-01): stingy allocation-site selector peek.
           // See Note [Stingy Allocation-Site Selector Peeking].
+          // Wave 291 (w291-e10): the multi-constructor peek site charges
+          // ~41 inline bytes (peek plus inline lazy fallback), past
+          // Graal's 35B budget, so hot $direct callers keep the legacy
+          // selector allocation below instead (see Note [W291
+          // Graal-compact projection budget] in SelectorThunkLowering).
           if (stingySelectorPeek) {
             StingySelectorSite site = classifyStingySelector(doc, p.bind());
             if (site.eligible()
+                && SelectorThunkLowering.graalPeekFitsCaller(site.singleCon(), m.directLane)
                 && site.targetKey().equals(selSpec.get().targetKey())
                 && site.fieldRefIndex() == selSpec.get().fieldRefIndex()
                 && emitStingySelectorPeek(let, p, site, words, refs, envLocals, plans, i, m,
@@ -12665,11 +12687,15 @@ final class Codegen {
       spec.body = cb -> guarded(() -> {
         Method tm = new Method(cb, Map.of(), fnsForBody, known);
         // Wave 32D follow-up: cold return subtrees never re-fork.
-        tm.inCallSiteFallback = spec.inCallSiteFallback;
+        // Wave 291 (w291-e10): a block proven Graal-compact at its
+        // allocation site carries only tiny chargeable shapes (no
+        // primops, lets, or deep cases to re-fork), so it keeps normal
+        // inline-case dispatch even inside a call-site fallback.
+        tm.inCallSiteFallback = spec.inCallSiteFallback && !spec.graalCompact;
         // Wave 33B: local thunks get the same small-frame direct-call budget
         // and inline-case dispatch as top-level thunks (committed on).
         tm.smallFrame = isSmallFrameTarget(cl);
-        tm.allowInlineCase = !spec.inCallSiteFallback;
+        tm.allowInlineCase = !tm.inCallSiteFallback;
         tm.callerKey = m.callerKey;
         tm.topOwner = m.topOwner;
         Counter c = new Counter();

@@ -98,6 +98,56 @@ final class SelectorThunkLowering {
   }
 
   /**
+   * Note [W291 Graal-compact projection budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * GraalVM's default {@code MaxInlineSize} is 35 bytecode bytes: a
+   * generated {@code $direct}/{@code $pure} worker above it (primes sieve
+   * loops, red-black tree map insert/lookup) is not inlined into its hot
+   * caller even when HotSpot C2's {@code FreqInlineSize=325} would accept
+   * it (cf. {@code HotMethodOutliner}). Selector projections are the
+   * hottest field traffic in those workloads, so every inline projection
+   * shape admitted here is charged its emitted bytecode and refused once
+   * past the Graal budget: a direct field is {@code checkcast+getfield}
+   * plus the return (7B), one nested link adds one such pair (6B), and
+   * the stingy peek call sites charge their inline sequences (single
+   * constructor 18B, multi-constructor 41B with its inline lazy
+   * fallback). Refusal is fail-closed: the caller keeps the legacy
+   * thunk/case path, which is sound at any size.
+   */
+  static final int GRAAL_MAX_INLINE_BYTES = 35;
+
+  /** Emitted bytes of one direct field projection (checkcast, getfield, return). */
+  static final int DIRECT_FIELD_BYTES = 7;
+
+  /** Emitted bytes per composed nested link (checkcast plus getfield). */
+  static final int NESTED_LINK_BYTES = 6;
+
+  /** Deepest nested chain whose composed projection fits the Graal budget. */
+  static final int MAX_GRAAL_NESTED_DEPTH =
+      (GRAAL_MAX_INLINE_BYTES - 1) / NESTED_LINK_BYTES;
+
+  /** Inline bytes of the single-constructor stingy peek site (one outlined call). */
+  static final int PEEK_SINGLE_INLINE_BYTES = 18;
+
+  /** Inline bytes of the multi-constructor stingy peek site (peek plus lazy fallback). */
+  static final int PEEK_MULTI_INLINE_BYTES = 41;
+
+  /** True when {@code bytes} fits the Graal inline budget (negative refuses). */
+  static boolean fitsGraalInline(int bytes) {
+    return bytes >= 0 && bytes <= GRAAL_MAX_INLINE_BYTES;
+  }
+
+  /**
+   * True when a stingy peek site may be emitted inline in this caller:
+   * the single-constructor site fits everywhere; the multi-constructor
+   * site (41B) fits only outside hot {@code $direct} callers, which keep
+   * the legacy selector allocation instead (see the budget note above).
+   */
+  static boolean graalPeekFitsCaller(boolean singleCon, boolean hotDirectCaller) {
+    return singleCon || !hotDirectCaller;
+  }
+
+  /**
    * A matched selector: the target variable and the projected lane.
    * w280-s3c: exactly one lane kind is projected — a reference lane
    * ({@code fieldRefIndex >= 0}, {@code fieldWordIndex == -1}) or an
@@ -609,6 +659,16 @@ final class SelectorThunkLowering {
     boolean elidesIntermediate() {
       return depth() >= 2;
     }
+
+    /** Emitted bytes of the composed projection (one link pair each, plus return). */
+    int emittedBytes() {
+      return depth() * NESTED_LINK_BYTES + 1;
+    }
+
+    /** True when the composed projection fits the Graal budget (see the budget note). */
+    boolean fitsGraalInline() {
+      return SelectorThunkLowering.fitsGraalInline(emittedBytes());
+    }
   }
 
   /** Match a chained (nested) selector; see Note [W281 nested selector elision]. */
@@ -691,6 +751,11 @@ final class SelectorThunkLowering {
       e = ia.rhs();
     }
     if (conKeys.size() < 2 || conKeys.stream().anyMatch(java.util.Objects::isNull)) {
+      return Optional.empty();
+    }
+    // W291: refuse chains past the Graal budget (see the budget note);
+    // deeper chains keep the legacy link-by-link thunk path.
+    if (conKeys.size() > MAX_GRAAL_NESTED_DEPTH) {
       return Optional.empty();
     }
     return Optional.of(new NestedSpec(target, conKeys, refPath));
@@ -835,6 +900,16 @@ final class SelectorThunkLowering {
     boolean skipsUpdateFrame() {
       return true;
     }
+
+    /** Emitted bytes of the direct projection (checkcast, getfield, return). */
+    int emittedBytes() {
+      return DIRECT_FIELD_BYTES;
+    }
+
+    /** True when the direct projection fits the Graal budget (see the budget note). */
+    boolean fitsGraalInline() {
+      return SelectorThunkLowering.fitsGraalInline(emittedBytes());
+    }
   }
 
   /**
@@ -918,6 +993,50 @@ final class SelectorThunkLowering {
     }
     emitDirectField(cb, spec.get(), conClass);
     return true;
+  }
+
+  /**
+   * Emit the composed projection for a nested spec (see Note [W281 nested
+   * selector elision] and the W291 budget note above): the operand stack
+   * holds the already-WHNF outer constructor; each link emits one
+   * {@code checkcast} plus {@code getfield r<k>}, so {@code depth} links
+   * stay within {@link #GRAAL_MAX_INLINE_BYTES} exactly when the spec
+   * fits. Intermediate fields must already be WHNF constructors (the
+   * caller proves it, as for {@link #emitDirectField}); a lazy
+   * intermediate keeps the legacy thunk path. Fail closed before any
+   * emission: a null builder/spec/list or element raises
+   * {@link NullPointerException}, a size mismatch or an over-budget
+   * depth raises {@link IllegalArgumentException}.
+   */
+  static void emitNestedField(CodeBuilder cb, NestedSpec spec, List<ClassDesc> conClasses) {
+    if (cb == null) {
+      throw new NullPointerException("builder");
+    }
+    if (spec == null) {
+      throw new NullPointerException("spec");
+    }
+    if (conClasses == null) {
+      throw new NullPointerException("conClasses");
+    }
+    if (conClasses.size() != spec.depth()) {
+      throw new IllegalArgumentException(
+          "nested selector needs one shape class per link: " + conClasses.size()
+              + " classes for depth " + spec.depth());
+    }
+    if (!spec.fitsGraalInline()) {
+      throw new IllegalArgumentException(
+          "nested selector depth " + spec.depth() + " exceeds the Graal budget");
+    }
+    for (ClassDesc conClass : conClasses) {
+      if (conClass == null) {
+        throw new NullPointerException("conClasses element");
+      }
+    }
+    for (int i = 0; i < spec.depth(); i++) {
+      ClassDesc conClass = conClasses.get(i);
+      cb.checkcast(conClass);
+      cb.getfield(conClass, fieldName(false, spec.refPath().get(i)), ConstantDescs.CD_Object);
+    }
   }
 
   /** Match an already-WHNF single-constructor field selection; see the note above. */

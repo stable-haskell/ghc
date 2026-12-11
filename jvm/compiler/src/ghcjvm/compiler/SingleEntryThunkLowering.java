@@ -194,6 +194,149 @@ final class SingleEntryThunkLowering {
   }
 
   /**
+   * Note [W291 Graal-compact force budget]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The HotSpot tier above ({@link #MAX_FORCE_INLINE_BYTES}, 80% of
+   * {@code FreqInlineSize=325}) admits forces GraalVM refuses to inline:
+   * its default {@code MaxInlineSize} is 35 bytecode bytes, and the hot
+   * primes/rb-tree forcing sites (sieve cell demands, tree-node field
+   * forces) sit in {@code $direct}/{@code $pure} workers Graal must
+   * inline whole or not at all. The Graal tier therefore charges only
+   * shapes whose <em>emitted</em> form is provably tiny — a nullary or
+   * atomic-argument application, a literal, a small constructor, or a
+   * shallow case over such shapes — and refuses everything else
+   * (primops, nested lets, wide applications, deep cases) fail-closed:
+   * the caller keeps the allocating single-entry path at any size.
+   * Charges are pessimistic emitted-byte estimates (loads, the enter
+   * invoke, and the return), saturating at the over-budget sentinel.
+   */
+  static final int GRAAL_MAX_INLINE_BYTES = 35;
+
+  /** Sentinel returned by {@link #graalForceBytes} for any over-budget or malformed shape. */
+  static final int GRAAL_OVER_BUDGET = GRAAL_MAX_INLINE_BYTES + 1;
+
+  /** Maximum case-nesting depth charged by {@link #graalForceBytes}. */
+  static final int GRAAL_MAX_CASE_DEPTH = 3;
+
+  /** True when {@code bytes} fits the Graal inline budget (negative refuses). */
+  static boolean fitsGraalInline(int bytes) {
+    return bytes >= 0 && bytes <= GRAAL_MAX_INLINE_BYTES;
+  }
+
+  /**
+   * Estimated emitted bytes of forcing {@code body} inline at its sole
+   * use, or {@link #GRAAL_OVER_BUDGET} for any shape outside the tiny
+   * chargeable set (see the budget note above). Tick wrappers are free;
+   * application arguments are {@link Arg} atoms by construction, so only
+   * a null element or an argument count above three refuses.
+   */
+  static int graalForceBytes(Expr body) {
+    return graalForceBytes(body, 0);
+  }
+
+  private static int graalForceBytes(Expr e, int depth) {
+    if (e == null || depth > GRAAL_MAX_CASE_DEPTH) {
+      return GRAAL_OVER_BUDGET;
+    }
+    return switch (e) {
+      case TickE t -> graalForceBytes(t.body(), depth);
+      case LitE ignored -> 4;
+      case App a -> {
+        if (a.fun() == null || a.args() == null || a.args().size() > 3
+            || a.args().stream().anyMatch(java.util.Objects::isNull)) {
+          yield GRAAL_OVER_BUDGET;
+        }
+        yield 6 + 3 * a.args().size();
+      }
+      case ConE c -> {
+        if (c.con() == null || c.args() == null || c.args().size() > 3
+            || c.args().stream().anyMatch(java.util.Objects::isNull)) {
+          yield GRAAL_OVER_BUDGET;
+        }
+        yield 8 + 4 * c.args().size();
+      }
+      case CaseE c -> {
+        if (c.alts() == null || c.alts().isEmpty() || c.alts().size() > 2) {
+          yield GRAAL_OVER_BUDGET;
+        }
+        int scrutBytes = graalForceBytes(c.scrut(), depth + 1);
+        if (!fitsGraalInline(scrutBytes)) {
+          yield GRAAL_OVER_BUDGET;
+        }
+        int worst = 0;
+        for (Alt alt : c.alts()) {
+          if (alt == null || alt.rhs() == null) {
+            yield GRAAL_OVER_BUDGET;
+          }
+          worst = Math.max(worst, graalForceBytes(alt.rhs(), depth + 1));
+        }
+        int total = scrutBytes + 4 + worst;
+        yield fitsGraalInline(total) ? total : GRAAL_OVER_BUDGET;
+      }
+      case OpE ignored -> GRAAL_OVER_BUDGET;
+      case LetE ignored -> GRAAL_OVER_BUDGET;
+    };
+  }
+
+  /**
+   * A Graal-compact inline-force plan (see the budget note above):
+   * present only when the HotSpot-tier {@link InlineForcePlan} admits
+   * the bind <em>and</em> the emitted force fits
+   * {@link #GRAAL_MAX_INLINE_BYTES}. The compact constructor refuses an
+   * out-of-budget estimate so a plan can never promise Graal inlining
+   * it did not prove.
+   */
+  record GraalInlinePlan(int estimatedBytes) {
+    GraalInlinePlan {
+      if (!fitsGraalInline(estimatedBytes)) {
+        throw new IllegalArgumentException(
+            "Graal inline-force plan bytes out of budget: " + estimatedBytes);
+      }
+    }
+
+    /** No thunk header exists at the use site, so no BLACKHOLE CAS runs. */
+    boolean skipsBlackholeCas() {
+      return true;
+    }
+
+    /** The body is evaluated in place once; no completion update frame. */
+    boolean skipsUpdateFrame() {
+      return true;
+    }
+
+    /** No enter/indirection dispatch on the forced path. */
+    boolean skipsEnterIndirection() {
+      return true;
+    }
+
+    /** Headroom left under the Graal force-inline budget, in estimated bytes. */
+    int budgetHeadroom() {
+      return GRAAL_MAX_INLINE_BYTES - estimatedBytes;
+    }
+  }
+
+  /**
+   * Plan a Graal-compact inline force for {@code bind} inside {@code let}:
+   * present exactly when {@link #planInlineForce} admits the bind and
+   * {@link #graalForceBytes} on its body fits the Graal budget. Fail
+   * closed: a null or malformed input, an ineligible bind, or an
+   * over-budget body yields {@link Optional#empty()}.
+   */
+  static Optional<GraalInlinePlan> planGraalInlineForce(LetE let, Bind bind) {
+    if (planInlineForce(let, bind).isEmpty()) {
+      return Optional.empty();
+    }
+    if (!(bind.rhs() instanceof Closure cl) || cl.body() == null) {
+      return Optional.empty();
+    }
+    int est = graalForceBytes(cl.body());
+    if (!fitsGraalInline(est)) {
+      return Optional.empty();
+    }
+    return Optional.of(new GraalInlinePlan(est));
+  }
+
+  /**
    * True when {@code bind} inside {@code let} may lower to a non-updating
    * {@code Thunk.SingleEntry}. Fail-closed: any unrecognized shape returns
    * false and the caller keeps the legacy updatable path.
