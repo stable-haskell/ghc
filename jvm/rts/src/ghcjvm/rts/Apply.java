@@ -407,24 +407,10 @@ public final class Apply {
     if (!f.indirectionHeadroom(wNeed, rNeed)) {
       return null;
     }
-    Thunk cur = thunk;
-    for (int i = 0; i < INDIRECTION_HOPS; i++) {
-      // Single-read hop (Note [W278 Single-Read Indirection Hop] in Thunk):
-      // one poll plus one acquire per hop; null covers non-indirection,
-      // torn-null, and boxed-null payloads, all refused exactly as the
-      // old stateAcquire+payload pair refused them.
-      Object p = Thunk.indirectPayloadOf(cur);
-      if (p instanceof Pap pap) {
-        f.fuel -= (i + 1);
-        return pap;
-      }
-      if (p instanceof Thunk next) {
-        cur = next;
-        continue;
-      }
-      return null;
-    }
-    return null;
+    // W281: one poll per chase, plain fast lane / acquire slow lane
+    // (See Note [W281 Poll-Hoisted Pap Chase] in Thunk); the (i + 1)
+    // fuel debit on a Pap hit is unchanged.
+    return Thunk.chasePapPayload(thunk, f, true, INDIRECTION_HOPS);
   }
 
   /**
@@ -444,19 +430,9 @@ public final class Apply {
     if (!f.indirectionHeadroom(wNeed, rNeed)) {
       return null;
     }
-    Thunk cur = thunk;
-    for (int i = 0; i < INDIRECTION_HOPS; i++) {
-      Object p = Thunk.indirectPayloadOf(cur);
-      if (p instanceof Pap pap) {
-        return pap;
-      }
-      if (p instanceof Thunk next) {
-        cur = next;
-        continue;
-      }
-      return null;
-    }
-    return null;
+    // W281: same fused chase as resolve, without the fuel debit
+    // (See Note [W281 Poll-Hoisted Pap Chase] in Thunk).
+    return Thunk.chasePapPayload(thunk, f, false, INDIRECTION_HOPS);
   }
 
   /**
@@ -2193,6 +2169,31 @@ public final class Apply {
   }
 
   /**
+   * W281: shared saturation-shape guard of {@link #applyRefVoid} (Pap arm
+   * passes {@code pap.fun}, bare-Info arm passes its own {@code info}):
+   * the verbatim pre-W281 conjunction in its original short-circuit
+   * order, outlined as one copy so both hot void entries stay under C2
+   * {@code FreqInlineSize} (325 B) with headroom. Pure probe: no stack
+   * mutation, no safe point (INV-STACK-001/002/003 unchanged).
+   */
+  private static boolean fitsRefVoidShape(Fiber f, Pap pap, Info fun) {
+    return fun != null
+        && pap.arityLeft == 2
+        && wordCountOf(pap) == fun.wordArgs
+        && refCountOf(pap) + 1 == fun.refArgs
+        && f.stackDepthRefs() + 1 <= f.stackLimit();
+  }
+
+  /** W281 word-lane twin of {@link #fitsRefVoidShape} for {@link #applyWordVoid}. */
+  private static boolean fitsWordVoidShape(Fiber f, Pap pap, Info fun) {
+    return fun != null
+        && pap.arityLeft == 2
+        && wordCountOf(pap) + 1 == fun.wordArgs
+        && refCountOf(pap) == fun.refArgs
+        && f.stackDepthRefs() + 1 <= f.stackLimit();
+  }
+
+  /**
    * W32B-2a: apply a reference-lane argument plus a void actual to an
    * unknown function value (the {@code stg_ap_pv} analogue for a void
    * second actual). A {@link Pap} with exactly two formals left whose lane
@@ -2209,20 +2210,15 @@ public final class Apply {
         target = ind;
       }
     }
-    if (target instanceof Pap pap
-        && pap.fun != null
-        && pap.arityLeft == 2
-        && wordCountOf(pap) == pap.fun.wordArgs
-        && refCountOf(pap) + 1 == pap.fun.refArgs
-        && f.stackDepthRefs() + 1 <= f.stackLimit()) {
+    // W281: both saturation-shape guards ride one shared helper (the
+    // bare-Info arm still compares against the caller's own Info, so a
+    // lazy-import proxy keeps its pre-W281 verdict); identical order.
+    if (target instanceof Pap pap && fitsRefVoidShape(f, pap, pap.fun)) {
       return enterSaturatedRef(f, pap, arg);
     }
     if (target instanceof Info info && info.kind == Abi.FUNCTION && info.formalArity == 2) {
       Pap fn = Pap.ofFunction(info);
-      if (fn.arityLeft == 2
-          && wordCountOf(fn) == info.wordArgs
-          && refCountOf(fn) + 1 == info.refArgs
-          && f.stackDepthRefs() + 1 <= f.stackLimit()) {
+      if (fn.arityLeft == 2 && fitsRefVoidShape(f, fn, info)) {
         return enterSaturatedRef(f, fn, arg);
       }
     }
@@ -2245,20 +2241,13 @@ public final class Apply {
         target = ind;
       }
     }
-    if (target instanceof Pap pap
-        && pap.fun != null
-        && pap.arityLeft == 2
-        && wordCountOf(pap) + 1 == pap.fun.wordArgs
-        && refCountOf(pap) == pap.fun.refArgs
-        && f.stackDepthRefs() + 1 <= f.stackLimit()) {
+    // W281: word-lane twin of the applyRefVoid guard trim above.
+    if (target instanceof Pap pap && fitsWordVoidShape(f, pap, pap.fun)) {
       return enterSaturatedWord(f, pap, arg);
     }
     if (target instanceof Info info && info.kind == Abi.FUNCTION && info.formalArity == 2) {
       Pap fn = Pap.ofFunction(info);
-      if (fn.arityLeft == 2
-          && wordCountOf(fn) + 1 == info.wordArgs
-          && refCountOf(fn) == info.refArgs
-          && f.stackDepthRefs() + 1 <= f.stackLimit()) {
+      if (fn.arityLeft == 2 && fitsWordVoidShape(f, fn, info)) {
         return enterSaturatedWord(f, fn, arg);
       }
     }

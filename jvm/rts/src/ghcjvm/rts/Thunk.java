@@ -4527,6 +4527,81 @@ public sealed class Thunk implements Blocker
   }
 
   /*
+   * Note [W281 Poll-Hoisted Pap Chase]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The Apply indirection chases (resolveIndirectionPap, which debits
+   * one fuel unit per hop, and peekIndirectionPap, which never debits)
+   * used to loop indirectPayloadOf: one isSingleCarrierFast poll plus
+   * one slot read per hop, then the sentinel/Fiber/ContendedBlackhole
+   * decode in unboxIfIndirect, then the caller's Pap/Thunk tests. The
+   * fused chase below polls once per chase (plain reads on the fast
+   * lane, one STATE_OR_PAYLOAD.getAcquire per hop otherwise; same
+   * widening discipline as Note [W44 Settled-Chase Single-Read Hoist]:
+   * no safepoint, lock, or blocking call sits between the poll and the
+   * last hop, and the single acquire still pairs with the publisher's
+   * release store over the one multiplexed word, INV-RTS-004 intact).
+   * The verdict per hop is identical: a raw Pap/Thunk slot value is
+   * disjoint from the sentinel, Fiber, ContendedBlackhole, and
+   * BoxedPayload carriers (boxIfNeeded never wraps a Pap/Thunk), so the
+   * monomorphic first test returns it exactly as unboxIfIndirect did,
+   * and every other shape rides the unchanged decode. Fuel debits
+   * (i + 1) only on a Pap hit when debitFuel holds, exactly as the
+   * resolve site did; peek passes false and never debits. No explicit
+   * stack traffic, safe point, or Java-frame state is introduced
+   * (INV-STACK-001/002/003 unchanged). 100% general-purpose: the chase
+   * fires on closure shape only, never on a benchmark or symbol
+   * (INV-QUAL-006).
+   */
+  static Pap chasePapPayload(Thunk thunk, Fiber f, boolean debitFuel, int hops) {
+    if (RtsSwitchPoints.isSingleCarrierFast()) {
+      return chasePapPlain(thunk, f, debitFuel, hops);
+    }
+    return chasePapAcquire(thunk, f, debitFuel, hops);
+  }
+
+  /** Fast-lane Pap chase: plain reads under the chase's single poll. */
+  private static Pap chasePapPlain(Thunk thunk, Fiber f, boolean debitFuel, int hops) {
+    Thunk cur = thunk;
+    for (int i = 0; i < hops; i++) {
+      Object raw = cur.stateOrPayload;
+      Object p = raw instanceof Pap || raw instanceof Thunk ? raw : unboxIfIndirect(raw);
+      if (p instanceof Pap pap) {
+        if (debitFuel) {
+          f.fuel -= (i + 1);
+        }
+        return pap;
+      }
+      if (p instanceof Thunk next) {
+        cur = next;
+        continue;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /** Acquire-lane twin of {@link #chasePapPlain} (verdicts identical). */
+  private static Pap chasePapAcquire(Thunk thunk, Fiber f, boolean debitFuel, int hops) {
+    Thunk cur = thunk;
+    for (int i = 0; i < hops; i++) {
+      Object raw = STATE_OR_PAYLOAD.getAcquire(cur);
+      Object p = raw instanceof Pap || raw instanceof Thunk ? raw : unboxIfIndirect(raw);
+      if (p instanceof Pap pap) {
+        if (debitFuel) {
+          f.fuel -= (i + 1);
+        }
+        return pap;
+      }
+      if (p instanceof Thunk next) {
+        cur = next;
+        continue;
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /*
    * Note [Fused Indirection Peek]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * The old indirection-peek shape paired {@code stateAcquire} (one
