@@ -84,6 +84,10 @@ module JvmPrimopLower
   , isPrimitiveRep
   , isPrimitiveWorkerCall
   , directWorkerNameFor
+  , narrowIntShiftOps
+  , isNarrowIntShiftOp
+  , floatCmpOps
+  , isFloatCmpOp
   ) where
 
 import qualified Data.Set as Set
@@ -706,3 +710,49 @@ isBoxedScalarOp name = isBoxedCharOp name || isBoxedWord8Op name
 -- | Profiling\/debugging primops (verified stubs).
 isProfilingOp :: String -> Bool
 isProfilingOp = (`Set.member` profilingOpSet)
+
+-- Note [Emitter-inline primop inventories]
+-- The closure-tier int-lane dispatcher carried two literal name
+-- lists inline ('elem' scans at every primop site): the narrow
+-- left\/arithmetic shifts and the floating comparison family. Those
+-- lists are the dispatch contract, so they live here beside every
+-- other classifier set: a name joins an inventory only together
+-- with its lowering, and dispatch, tests, and any future tier all
+-- read the same list instead of drifting copies. The narrow
+-- right-logical shifts stay in 'intShiftOpSet' above; this
+-- inventory holds exactly the left\/arithmetic narrow spellings
+-- the dispatcher spelled out (six names), and the float inventory
+-- holds exactly the eighteen @Double#@\/@Float#@ comparison
+-- spellings (``##`` double plus named float\/double forms) -- the
+-- integer spellings @==#@ etc. are deliberately absent.
+
+-- | Narrow @Int8#@\/@Int16#@\/@Int32#@ left\/arithmetic shifts
+-- sharing the integer shift lane (amount is a machine integer).
+narrowIntShiftOps :: [String]
+narrowIntShiftOps =
+  [ "uncheckedShiftLInt8#", "uncheckedShiftLInt16#", "uncheckedShiftLInt32#"
+  , "uncheckedShiftRAInt8#", "uncheckedShiftRAInt16#", "uncheckedShiftRAInt32#"
+  ]
+
+narrowIntShiftOpSet :: Set.Set String
+narrowIntShiftOpSet = Set.fromList narrowIntShiftOps
+
+-- | True for a narrow left\/arithmetic shift in 'narrowIntShiftOps'.
+isNarrowIntShiftOp :: String -> Bool
+isNarrowIntShiftOp = (`Set.member` narrowIntShiftOpSet)
+
+-- | Floating-point comparisons returning @Int#@: the @##@ double
+-- spellings plus the named @Float#@\/@Double#@ forms.
+floatCmpOps :: [String]
+floatCmpOps =
+  [ "==##", "/=##", "<##", "<=##", ">##", ">=##"
+  , "eqFloat#", "neFloat#", "gtFloat#", "geFloat#", "ltFloat#", "leFloat#"
+  , "eqDouble#", "neDouble#", "gtDouble#", "geDouble#", "ltDouble#", "leDouble#"
+  ]
+
+floatCmpOpSet :: Set.Set String
+floatCmpOpSet = Set.fromList floatCmpOps
+
+-- | True for a floating comparison in 'floatCmpOps'.
+isFloatCmpOp :: String -> Bool
+isFloatCmpOp = (`Set.member` floatCmpOpSet)

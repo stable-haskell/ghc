@@ -2024,21 +2024,26 @@ encodeFrames objCls frames = do
     encodeEach [] _ _ = Right []
     encodeEach ((off, live, stack) : rest) prev prevEntries = do
       let delta = off - prev - 1
-      if delta < 0 || delta > 65535
-        then Left ("jvm-bridge: frame offset out of range at " ++ show off ++ " after " ++ show prev)
-        else do
-          -- One entry per local: a wide local occupies a single entry
-          -- and the walk skips its upper half (this is what @javac@
-          -- emits and HotSpot accepts; @long,top@ pairs are rejected
-          -- as a bad type array size). Holes between assigned slots
-          -- are explicit @Top@ entries ('Nothing' here).
-          -- B3: one slot map per frame instead of a per-slot
-          -- association-list scan (identical entries: frame locals
-          -- carry unique slots; see Note [B3 Mstg Driver Perf] in
-          -- 'MstgAst').
-          let entries = walkLocals (Map.fromList live) 0 (topSlotOf live)
-          tailBytes <- encodeEach rest off (Just entries)
-          Right (encodeFrame delta prevEntries entries stack ++ tailBytes)
+      -- Frame delta and entry counts travel as u2 (JVMS 4.7.4);
+      -- refuse past the bound via the shared closure-tier gates
+      -- instead of masking into a frame at a wrong offset.
+      _ <- case Closure.checkFrameDelta "jvm-bridge: frame" delta of
+        Left why -> Left (why ++ " at " ++ show off ++ " after " ++ show prev)
+        Right () -> Right ()
+      _ <- Closure.checkU2Limit "jvm-bridge: frame locals" (length live)
+      _ <- Closure.checkU2Limit "jvm-bridge: frame stack" (length stack)
+      -- One entry per local: a wide local occupies a single entry
+      -- and the walk skips its upper half (this is what @javac@
+      -- emits and HotSpot accepts; @long,top@ pairs are rejected
+      -- as a bad type array size). Holes between assigned slots
+      -- are explicit @Top@ entries ('Nothing' here).
+      -- B3: one slot map per frame instead of a per-slot
+      -- association-list scan (identical entries: frame locals
+      -- carry unique slots; see Note [B3 Mstg Driver Perf] in
+      -- 'MstgAst').
+      let entries = walkLocals (Map.fromList live) 0 (topSlotOf live)
+      tailBytes <- encodeEach rest off (Just entries)
+      Right (encodeFrame delta prevEntries entries stack ++ tailBytes)
     walkLocals _ slot top
       | slot > top = []
     walkLocals liveMap slot top = case Map.lookup slot liveMap of
@@ -2087,7 +2092,12 @@ encodeFrames objCls frames = do
     encodeVType obj VRef = [0x07] ++ putU2 obj
 
 internUtf8 :: String -> Pool -> Either String (Int, Pool)
-internUtf8 text pool = Right (intern (CpUtf8 text) pool)
+internUtf8 text pool = do
+  -- Fail closed on the u2-carried length (measured in modified
+  -- UTF-8 bytes) instead of letting 'putU2' mask an over-long
+  -- constant into a corrupt pool entry.
+  _ <- Closure.checkUtf8Limit "jvm-bridge: utf8 constant" text
+  Right (intern (CpUtf8 text) pool)
 
 -- | Emit one constant pool entry body (without tag).
 encodeCp :: Cp -> [Word8]
@@ -2178,6 +2188,14 @@ assembleClassWith clsName superName fields methods = do
   _ <- if EmitVerify.poolCountOversize (poolNextFree pool6)
     then Left ("jvm-bridge: constant pool overflow in " ++ clsName)
     else Right ()
+  -- Pool-wide utf8 sweep: direct 'intern (CpUtf8 ...)' sites
+  -- (field/method names, handler catch classes, string constants)
+  -- bypass 'internUtf8', so every pooled text is re-checked here
+  -- before any byte is written.
+  _ <- mapM_ (\(entry, _) -> case entry of
+        CpUtf8 text -> Closure.checkUtf8Limit "jvm-bridge: utf8 constant" text
+        _ -> Right ()) (Map.toList (unPool pool6))
+  _ <- Closure.checkCpLimit ("jvm-bridge: constant pool in " ++ clsName) (poolNextFree pool6)
   let bytes =
         [0xCA, 0xFE, 0xBA, 0xBE]
         ++ putU2 0 ++ putU2 69
@@ -2771,6 +2789,7 @@ buildTops owner known binds = foldr insert (Right Map.empty) binds
           if not (null residual)
             then refuse ("top-level closure captures free variables: " ++ name)
             else Right ()
+          _ <- Closure.checkClosureArity ("jvm-bridge: top-level closure " ++ name) 0 (length args)
           let paramTypes = map (repType . headOrLifted . binderReps) args
               ret = case typeReps of
                 Just [rep] -> repType rep
@@ -4054,17 +4073,13 @@ cIntPrimOp name args st = do
       | Primop.isIntCmpOp name -> cmpFamily
       | Primop.isIntShiftOp name -> intShift
       -- The classifier set holds only the RL narrow shifts; the
-      -- left\/arithmetic narrow shifts share the lane (w276-s9a).
-      | name `elem` ["uncheckedShiftLInt8#", "uncheckedShiftLInt16#"
-                    , "uncheckedShiftLInt32#", "uncheckedShiftRAInt8#"
-                    , "uncheckedShiftRAInt16#", "uncheckedShiftRAInt32#"] -> intShift
+      -- left\/arithmetic narrow shifts share the lane (w276-s9a)
+      -- via the shared narrow-shift inventory in JvmPrimopLower.
+      | Primop.isNarrowIntShiftOp name -> intShift
       | Primop.isIntConvOp name -> convFamily
       | Primop.isNarrowToIntOp name -> convFamily
       | name `elem` ["double2Int#", "float2Int#"] -> convFamily
-      | name `elem` ["==##", "/=##", "<##", "<=##", ">##", ">=##"
-                    , "eqFloat#", "neFloat#", "gtFloat#", "geFloat#", "ltFloat#", "leFloat#"
-                    , "eqDouble#", "neDouble#", "gtDouble#", "geDouble#", "ltDouble#", "leDouble#"] ->
-          doubleCmpFam
+      | Primop.isFloatCmpOp name -> doubleCmpFam
       | Primop.isIntBitOp name -> bitFamily
       | Primop.isAddrCmpOp name -> addrCmp
       | name == "getMaskingState#" -> maskingState
@@ -7257,6 +7272,7 @@ cLetLift :: AstBinder -> String -> [AstIdent] -> [AstBinder] -> AstExpr -> Maybe
          -> [AstBind] -> AstExpr -> CState -> Either String (VType, [Op], CState)
 cLetLift binder _update frees args value typeReps rest body st = do
   captures <- captureTypes frees st
+  _ <- Closure.checkClosureArity "jvm-bridge: lifted closure" (length captures) (length args)
   let base = identName (binderIdent binder)
       uniq = csNextLabel st
       stU = st { csNextLabel = uniq + 1 }
@@ -7365,6 +7381,7 @@ recPhaseA [] st = Right ([], [], st)
 recPhaseA ((AstBind binder rhs, (slot, want)) : rest) st = case rhs of
   AstClosure update _ frees args bodyExpr typeReps _ -> do
     captures <- captureTypes frees st
+    _ <- Closure.checkClosureArity "jvm-bridge: recursive closure" (length captures) (length args)
     let base = identName (binderIdent binder)
         uniq = csNextLabel st
         stU = st { csNextLabel = uniq + 1 }

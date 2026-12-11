@@ -58,6 +58,8 @@ module JvmClosureLower
   , checkLocalSlot
   , checkFrameDelta
   , localSlotSize
+  , maxDescriptorParams
+  , checkClosureArity
   ) where
 
 import Data.Char (isDigit, ord)
@@ -398,7 +400,11 @@ checkU2Limit ctx n
 -- | Byte length of a pool text under modified UTF-8 (JVMS @4.4.7@),
 -- the encoding classfile @CONSTANT_Utf8@ entries actually carry:
 -- NUL takes the two-byte @0xC0 0x80@ form, ASCII one byte, and
--- wider BMP characters two or three bytes. Counting characters
+-- wider BMP characters two or three bytes, and astral characters
+-- six bytes (a CESU-8 surrogate pair, as emitted by the closure
+-- tier's 'putUtf8Body'; counting them as three undercounts by half:
+-- 20000 emoji read as 60000 bytes while 120000 are emitted).
+-- Counting characters
 -- instead undercounts every NUL-bearing name (the closure tier
 -- packs name tables with NUL separators), letting an over-long
 -- constant reach the @u2@ length field and truncate silently.
@@ -409,7 +415,8 @@ mutf8ByteLength = foldr (\c acc -> mutf8CharBytes c + acc) 0
       | c == '\0' = 2
       | c < '\x80' = 1
       | c < '\x800' = 2
-      | otherwise = 3
+      | c < '\x10000' = 3
+      | otherwise = 6
 
 -- | Fail closed when a pool text exceeds the @CONSTANT_Utf8@
 -- length bound, measured in modified-UTF-8 bytes ('mutf8ByteLength')
@@ -454,3 +461,32 @@ localSlotSize slot
   | slot >= 0 && slot < 4 = 1
   | slot >= 4 && slot < 256 = 2
   | otherwise = 4
+
+-- | Largest parameter count any method descriptor may carry
+-- (JVMS @4.3.3@: at most 255 parameters). A
+-- closure worker descriptor carries captures plus parameters, so
+-- the sum is the governed quantity, not either count alone.
+maxDescriptorParams :: Int
+maxDescriptorParams = 255
+
+-- | Fail closed when a closure's capture\/parameter shape cannot
+-- form a legal method descriptor: negative counts, more than
+-- 'maxDescriptorParams' captures (the @Fun@\/@Thunk@ @\<init\>@
+-- descriptor), more than 'maxDescriptorParams' parameters, or a
+-- worker total past the bound. Without this gate a 300-parameter
+-- top closure emitted RIGHT and HotSpot refused the class at load
+-- (ClassFormatError: too many arguments in method signature);
+-- refusing at lowering keeps every emitted class loadable.
+checkClosureArity :: String -> Int -> Int -> Either String ()
+checkClosureArity ctx captures params
+  | captures < 0 || params < 0 =
+      Left (ctx ++ ": closure arity out of range: captures=" ++ show captures
+        ++ " params=" ++ show params ++ " (descriptor limit 255)")
+  | captures > maxDescriptorParams =
+      Left (ctx ++ ": closure captures exceed 255: " ++ show captures)
+  | params > maxDescriptorParams =
+      Left (ctx ++ ": closure params exceed 255: " ++ show params)
+  | captures + params > maxDescriptorParams =
+      Left (ctx ++ ": closure captures+params exceed 255: "
+        ++ show (captures + params))
+  | otherwise = Right ()
