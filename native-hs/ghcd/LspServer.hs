@@ -56,6 +56,9 @@ module LspServer
   , workspacePrepareRenameIn
   , workspaceRename
   , workspaceRenameIn
+  , RenameOutcome (..)
+  , workspaceRenameApply
+  , workspaceRenameApplyIn
   , workspaceTokensFull
   , workspaceTokensDelta
   , validPos
@@ -1200,6 +1203,102 @@ workspaceRenameIn boots ws f l c newName =
 workspaceRename :: Workspace -> FileId -> Int -> Int -> String
                 -> Either RenameRefusal [(FileId, Int, Int)]
 workspaceRename = workspaceRenameIn Set.empty
+
+-- Note [Safe incremental rename apply]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'workspaceRenameApply' closes the loop the pure Slice-10 plan
+-- leaves open: it validates the rename via 'workspacePrepareRenameIn'
+-- + 'workspaceRenameIn' (every refusal is fail-closed and mutates
+-- nothing), then pre-validates every site against the current source
+-- text of its file ('RefBadPosition' on any stale site, still no
+-- mutation), computes the diagnostics dirty set with
+-- 'IncrementalChecker.planRenameInvalidation' over the workspace
+-- import graph (defining module's transitive importer cone unioned
+-- with every site-bearing module), rewrites each affected buffer and
+-- its declaration/call metadata ('renameDecls', 'renameCallPairs')
+-- through 'workspaceApplyDeclEdit', and finally re-pulls diagnostics
+-- over exactly the dirty files ('workspaceRefreshDiagnostics').
+-- Unrelated files are never rebuilt. A rename spanning two or more
+-- interdependent buffers therefore lands atomically or not at all.
+--
+-- See Note [Safe incremental rename apply] at 'RenameOutcome',
+-- 'workspaceRenameApply' and 'workspaceRenameApplyIn'.
+
+-- | Result of a successful safe rename apply: the applied sites,
+-- the invalidated (dirty) files, the refreshed diagnostics over
+-- exactly those files, and the rewritten workspace.
+-- See Note [Safe incremental rename apply].
+data RenameOutcome = RenameOutcome
+  { roSites :: ![(FileId, Int, Int)]
+  , roDirtyFiles :: ![FileId]
+  , roDiagnostics :: ![(FileId, Int, String)]
+  , roWorkspace :: !Workspace
+  } deriving (Eq, Show)
+
+-- | Atomically apply a cross-buffer rename: validate, pre-check
+-- every site text, rewrite affected buffers + metadata, invalidate
+-- the defining module's importer cone plus site files, and refresh
+-- diagnostics over the dirty set. Any refusal leaves the workspace
+-- untouched. See Note [Safe incremental rename apply].
+workspaceRenameApplyIn :: Set.Set String -> Workspace -> FileId -> Int
+                       -> Int -> String -> Either RenameRefusal RenameOutcome
+workspaceRenameApplyIn boots ws f l c newName =
+  let sitesE = workspaceRenameIn boots ws f l c newName
+      prepE = workspacePrepareRenameIn boots ws f l c
+      affectedOf sites = orderedNub [g | (g, _ln, _col) <- sites]
+      srcLinesOf g = case Map.lookup g (wsSpecs ws) of
+        Just sp -> lines (specSrc sp)
+        Nothing -> []
+      siteOk old (g, ln, col) =
+        col >= 0 && case drop (ln - 1) (srcLinesOf g) of
+          (line : _rest) -> ln >= 1
+            && take (length old) (drop col line) == old
+          [] -> False
+      applyAt old ls (ln, col) =
+        [if i == ln - 1
+         then take col line ++ newName ++ drop (col + length old) line
+         else line
+        | (i, line) <- zip [0 ..] ls]
+      newSrcOf old sites g = unlines (foldl (applyAt old)
+        (srcLinesOf g)
+        (reverse (sort [(ln, col) | (gg, ln, col) <- sites, gg == g])))
+      graph = buildModGraph
+        [(docName (srvDoc s), importsOf (unlines (docLines (srvDoc s))))
+        | s <- Map.elems (wsFiles ws)]
+      modOf g = case Map.lookup g (wsFiles ws) of
+        Just s -> docName (srvDoc s)
+        Nothing -> ""
+      modDir = rebuildModDir (wsFiles ws)
+      finish df old sites =
+        let affected = affectedOf sites
+            dirtyMods = planRenameInvalidation graph (modOf df)
+                          [modOf g | g <- affected]
+            dirtyFiles = sort [g | m <- dirtyMods
+                                 , Just g <- [Map.lookup m modDir]]
+            applyFile acc g = case Map.lookup g (wsSpecs ws) of
+              Nothing -> acc
+              Just sp -> snd (workspaceApplyDeclEdit acc g
+                              (newSrcOf old sites g)
+                              (renameDecls old newName (specDecls sp))
+                              (renameCallPairs old newName (specCalls sp)))
+            finalWs = foldl applyFile ws affected
+        in Right (RenameOutcome sites dirtyFiles
+                    (workspaceRefreshDiagnostics finalWs dirtyFiles)
+                    finalWs)
+  in case (prepE, sitesE) of
+       (Left r, _any) -> Left r
+       (_any, Left r) -> Left r
+       (Right (df, old, _defPos), Right sites)
+         | not (all (`Map.member` wsSpecs ws) (affectedOf sites)) ->
+             Left RefUnknownFile
+         | not (all (siteOk old) sites) -> Left RefBadPosition
+         | otherwise -> finish df old sites
+
+-- | 'workspaceRenameApplyIn' with an empty boot set. See Note
+-- [Safe incremental rename apply].
+workspaceRenameApply :: Workspace -> FileId -> Int -> Int -> String
+                     -> Either RenameRefusal RenameOutcome
+workspaceRenameApply = workspaceRenameApplyIn Set.empty
 
 -- | One home file's @semanticTokens/full@ encoding across the
 -- workspace, or 'Nothing' for an unknown file. See Note [Slice 10

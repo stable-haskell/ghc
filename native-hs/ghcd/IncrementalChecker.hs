@@ -91,6 +91,11 @@ module IncrementalChecker
   , epochFingerprint
   , diagCacheKey
   , isDiagCacheStale
+    -- * Safe rename invalidation (w279)
+  , planRenameInvalidation
+  , renameDecls
+  , renameCallPairs
+  , renameWord
     -- * Declarations and worlds
   , SigStatus (..)
   , Decl (..)
@@ -135,7 +140,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import qualified Data.Set as Set
 import Data.Bits ((.&.), (.|.), shiftR)
-import Data.Char (isSpace, ord)
+import Data.Char (isAlpha, isAlphaNum, isSpace, ord)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (sort)
 import Data.Maybe (fromMaybe)
@@ -961,4 +966,69 @@ isDiagCacheStale :: String -> Int -> String -> String
                  -> [(String, Int, String)] -> Bool
 isDiagCacheStale stored epoch rts pkg items =
   stored /= diagCacheKey epoch rts pkg items
+
+-- ------------------------------------------------------------ safe rename invalidation
+
+-- Note [Safe rename invalidation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'planRenameInvalidation' is the module-level dirty plan for a rename
+-- of a binder defined in @defMod@: the defining module's interface
+-- changes (the exported name itself), so its full transitive importer
+-- cone re-checks ('multiDirtyModules' @True@), unioned with every
+-- module carrying a rename site. Unknown defining modules plan
+-- nothing (fail closed, matching 'multiDirtyModules').
+-- 'renameDecls' / 'renameCallPairs' rewrite the checker metadata
+-- (declaration names, bodies, footprints, call edges) with the same
+-- whole-word rule 'renameWord' applies, so a rebuilt world never
+-- mixes the old binder into hashes. Callers validate every site
+-- against the current source before applying any of them, so a
+-- stale site refuses the whole rename with no partial mutation.
+--
+-- See Note [Safe rename invalidation] at 'planRenameInvalidation',
+-- 'renameDecls' and 'renameCallPairs'.
+
+-- | Dirty-module plan for renaming a binder defined in the first
+-- module: its transitive importer cone plus every affected module,
+-- sorted and deduplicated. Unknown defining module: @[]@.
+-- See Note [Safe rename invalidation].
+planRenameInvalidation :: ModGraph -> String -> [String] -> [String]
+planRenameInvalidation g defMod affected
+  | not (knownModule g defMod) = []
+  | otherwise = Set.toList (Set.fromList
+      (multiDirtyModules g defMod True ++ affected))
+
+-- | Replace every whole-word occurrence of @old@ in a text fragment
+-- with @new@, preserving all other characters. Identifiers are
+-- maximal @[A-Za-z_][A-Za-z0-9_']*@ spans, so @old@ never matches
+-- inside a longer name. Total.
+-- See Note [Safe rename invalidation].
+renameWord :: String -> String -> String -> String
+renameWord old new = go
+  where
+    go [] = []
+    go (c : cs)
+      | isAlpha c || c == '_' =
+          let (w, rest) = span isIdentTail (c : cs)
+          in (if w == old then new else w) ++ go rest
+      | otherwise = c : go cs
+    isIdentTail ch = isAlphaNum ch || ch == '_' || ch == '\''
+
+-- | Rename one binder throughout declaration metadata: declaration
+-- name, body text, and footprint callees. Signatures do not mention
+-- the bound name and are left untouched.
+-- See Note [Safe rename invalidation].
+renameDecls :: String -> String -> [Decl] -> [Decl]
+renameDecls old new = map renameDecl
+  where
+    ren w = if w == old then new else w
+    renameDecl d = d { declName = ren (declName d)
+                     , declBody = renameWord old new (declBody d)
+                     , declFootprint = [(a, ren b) | (a, b) <- declFootprint d] }
+
+-- | Rename one binder throughout @(caller, callee)@ call pairs.
+-- See Note [Safe rename invalidation].
+renameCallPairs :: String -> String -> [(String, String)] -> [(String, String)]
+renameCallPairs old new = map (\(a, b) -> (ren a, ren b))
+  where
+    ren w = if w == old then new else w
 
