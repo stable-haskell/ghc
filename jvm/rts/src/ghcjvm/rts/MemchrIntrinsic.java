@@ -182,6 +182,17 @@ final class MemchrIntrinsic {
     long[] repeated = repeatedWords(needles);
     int end = off + len;
     int at = off;
+    while (at + 32 <= end) { // 4-word unroll: four loads, fused hit tests
+      long h0 = anyHit(wordAt(a, at), repeated);
+      long h1 = anyHit(wordAt(a, at + 8), repeated);
+      long h2 = anyHit(wordAt(a, at + 16), repeated);
+      long h3 = anyHit(wordAt(a, at + 24), repeated);
+      if (h0 != 0L) return (at - off) + (Long.numberOfTrailingZeros(h0) >>> 3);
+      if (h1 != 0L) return (at - off) + 8 + (Long.numberOfTrailingZeros(h1) >>> 3);
+      if (h2 != 0L) return (at - off) + 16 + (Long.numberOfTrailingZeros(h2) >>> 3);
+      if (h3 != 0L) return (at - off) + 24 + (Long.numberOfTrailingZeros(h3) >>> 3);
+      at += 32;
+    }
     while (at + 8 <= end) {
       long hit = anyHit(wordAt(a, at), repeated);
       if (hit != 0L) {
@@ -211,6 +222,17 @@ final class MemchrIntrinsic {
     long[] repeated = repeatedWords(needles);
     long end = off + len;
     long at = off;
+    while (at + 32L <= end) { // 4-word unroll twin of the byte[] lane
+      long h0 = anyHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at), repeated);
+      long h1 = anyHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 8L), repeated);
+      long h2 = anyHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 16L), repeated);
+      long h3 = anyHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 24L), repeated);
+      if (h0 != 0L) return (at - off) + (Long.numberOfTrailingZeros(h0) >>> 3);
+      if (h1 != 0L) return (at - off) + 8L + (Long.numberOfTrailingZeros(h1) >>> 3);
+      if (h2 != 0L) return (at - off) + 16L + (Long.numberOfTrailingZeros(h2) >>> 3);
+      if (h3 != 0L) return (at - off) + 24L + (Long.numberOfTrailingZeros(h3) >>> 3);
+      at += 32L;
+    }
     while (at + 8L <= end) {
       long hit = anyHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at), repeated);
       if (hit != 0L) {
@@ -228,6 +250,179 @@ final class MemchrIntrinsic {
       at++;
     }
     return -1L;
+  }
+
+  /**
+   * Break index for a byte-equality split: the span of leading bytes
+   * {@code != needle} ({@code ByteString.span (/= b)} / {@code breakByte b}
+   * cores). {@code len} when the needle never occurs. Reuses the SWAR
+   * {@link #indexOf} scan (4-word unrolled) and clamps absence to len.
+   */
+  static long spanNotEq(byte[] a, int off, int len, byte needle) {
+    long hit = indexOf(a, off, len, needle);
+    return hit < 0L ? len : hit;
+  }
+
+  /** Segment twin of {@link #spanNotEq(byte[], int, int, byte)}. */
+  static long spanNotEq(MemorySegment seg, long off, long len, byte needle) {
+    long hit = indexOf(seg, off, len, needle);
+    return hit < 0L ? len : hit;
+  }
+
+  /** Scalar recheck of the first word containing a non-needle lane. */
+  private static long leadingEqFrom(byte[] a, int at, int end, byte needle) {
+    while (at < end && a[at] == needle) {
+      at++;
+    }
+    return at;
+  }
+
+  /**
+   * Count of leading bytes equal to {@code needle} ({@code ByteString.span
+   * (== b)} core). A word counts wholesale iff its SWAR hit mask is all
+   * eight high bits; the first mixed word is rechecked byte-wise. 4-word
+   * unroll with scalar tail.
+   */
+  static long leadingEq(byte[] a, int off, int len, byte needle) {
+    if (a == null || len < 0) {
+      throw new IllegalArgumentException("REFUSED: leadingEq null/negative span");
+    }
+    long repeated = (needle & 0xFFL) * ONES;
+    int end = off + len;
+    int at = off;
+    while (at + 32 <= end) {
+      if (swarHit(wordAt(a, at), repeated) == HIGHS
+          && swarHit(wordAt(a, at + 8), repeated) == HIGHS
+          && swarHit(wordAt(a, at + 16), repeated) == HIGHS
+          && swarHit(wordAt(a, at + 24), repeated) == HIGHS) {
+        at += 32;
+        continue;
+      }
+      return leadingEqFrom(a, at, end, needle) - off;
+    }
+    while (at + 8 <= end) {
+      if (swarHit(wordAt(a, at), repeated) == HIGHS) {
+        at += 8;
+        continue;
+      }
+      return leadingEqFrom(a, at, end, needle) - off;
+    }
+    return leadingEqFrom(a, at, end, needle) - off;
+  }
+
+  /** Segment twin of {@link #leadingEq(byte[], int, int, byte)}. */
+  static long leadingEq(MemorySegment seg, long off, long len, byte needle) {
+    if (seg == null || len < 0L) {
+      throw new IllegalArgumentException("REFUSED: leadingEq null/negative span");
+    }
+    long repeated = (needle & 0xFFL) * ONES;
+    long end = off + len;
+    long at = off;
+    while (at + 32L <= end) {
+      if (swarHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at), repeated) == HIGHS
+          && swarHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 8L), repeated) == HIGHS
+          && swarHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 16L), repeated) == HIGHS
+          && swarHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 24L), repeated) == HIGHS) {
+        at += 32L;
+        continue;
+      }
+      while (at < end && seg.get(ValueLayout.JAVA_BYTE, at) == needle) {
+        at++;
+      }
+      return at - off;
+    }
+    while (at + 8L <= end) {
+      if (swarHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at), repeated) == HIGHS) {
+        at += 8L;
+        continue;
+      }
+      break;
+    }
+    while (at < end && seg.get(ValueLayout.JAVA_BYTE, at) == needle) {
+      at++;
+    }
+    return at - off;
+  }
+
+  /** True iff {@code b} is in the needle set (scalar span recheck). */
+  private static boolean inNeedles(byte b, byte[] needles) {
+    for (byte n : needles) {
+      if (b == n) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Count of leading bytes in {@code needles} ({@code span (`elem` set)}
+   * core, generalizing {@link #skipWhitespace} from four fixed bytes to an
+   * arbitrary set). A word counts wholesale iff the fused {@link #anyHit}
+   * mask is all eight high bits; 4-word unroll, scalar recheck of the
+   * first mixed word. Empty needle set spans 0.
+   */
+  static long leadingAny(byte[] a, int off, int len, byte[] needles) {
+    if (a == null || needles == null || len < 0) {
+      throw new IllegalArgumentException("REFUSED: leadingAny null/negative span");
+    }
+    if (needles.length == 0) {
+      return 0L;
+    }
+    long[] repeated = repeatedWords(needles);
+    int end = off + len;
+    int at = off;
+    while (at + 32 <= end) {
+      if (anyHit(wordAt(a, at), repeated) == HIGHS
+          && anyHit(wordAt(a, at + 8), repeated) == HIGHS
+          && anyHit(wordAt(a, at + 16), repeated) == HIGHS
+          && anyHit(wordAt(a, at + 24), repeated) == HIGHS) {
+        at += 32;
+        continue;
+      }
+      break;
+    }
+    if (at + 32 > end) {
+      while (at + 8 <= end && anyHit(wordAt(a, at), repeated) == HIGHS) {
+        at += 8;
+      }
+    }
+    while (at < end && inNeedles(a[at], needles)) {
+      at++;
+    }
+    return at - off;
+  }
+
+  /** Segment twin of {@link #leadingAny(byte[], int, int, byte[])}. */
+  static long leadingAny(MemorySegment seg, long off, long len, byte[] needles) {
+    if (seg == null || needles == null || len < 0L) {
+      throw new IllegalArgumentException("REFUSED: leadingAny null/negative span");
+    }
+    if (needles.length == 0) {
+      return 0L;
+    }
+    long[] repeated = repeatedWords(needles);
+    long end = off + len;
+    long at = off;
+    while (at + 32L <= end) {
+      if (anyHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at), repeated) == HIGHS
+          && anyHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 8L), repeated) == HIGHS
+          && anyHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 16L), repeated) == HIGHS
+          && anyHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at + 24L), repeated) == HIGHS) {
+        at += 32L;
+        continue;
+      }
+      break;
+    }
+    if (at + 32L > end) {
+      while (at + 8L <= end
+          && anyHit(seg.get(ValueLayout.JAVA_LONG_UNALIGNED, at), repeated) == HIGHS) {
+        at += 8L;
+      }
+    }
+    while (at < end && inNeedles(seg.get(ValueLayout.JAVA_BYTE, at), needles)) {
+      at++;
+    }
+    return at - off;
   }
 
   /**

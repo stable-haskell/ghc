@@ -588,10 +588,11 @@ final class ListOps {
           && f.fuel > 64) {
         int steps = 0;
         while (steps < 64 && f.pollFlags == 0) {
-          // elem 4x unroll: peek four direct cons/ThreadId cells (pure
-          // reads); any irregular cell falls through to the scalar step
+          // elem 8x unroll (extends the former elem 4x unroll): peek eight
+          // direct cons/ThreadId cells (pure reads); any irregular cell
+          // falls through to the scalar step
           // below with the identical verdict and fuel accounting.
-          if (steps + 4 <= 64) {
+          if (steps + 8 <= 64) {
             ThreadId t0 = fastThreadIdHead(cur, infoCons);
             Object c1 = t0 == null ? null : ((Con.R2) cur).r1;
             ThreadId t1 = fastThreadIdHead(c1, infoCons);
@@ -599,16 +600,26 @@ final class ListOps {
             ThreadId t2 = fastThreadIdHead(c2, infoCons);
             Object c3 = t2 == null ? null : ((Con.R2) c2).r1;
             ThreadId t3 = fastThreadIdHead(c3, infoCons);
-            if (t3 != null) {
+            Object c4 = t3 == null ? null : ((Con.R2) c3).r1;
+            ThreadId t4 = fastThreadIdHead(c4, infoCons);
+            Object c5 = t4 == null ? null : ((Con.R2) c4).r1;
+            ThreadId t5 = fastThreadIdHead(c5, infoCons);
+            Object c6 = t5 == null ? null : ((Con.R2) c5).r1;
+            ThreadId t6 = fastThreadIdHead(c6, infoCons);
+            Object c7 = t6 == null ? null : ((Con.R2) c6).r1;
+            ThreadId t7 = fastThreadIdHead(c7, infoCons);
+            if (t7 != null) {
               if (t0.id == want.id || t1.id == want.id || t2.id == want.id
-                  || t3.id == want.id) {
+                  || t3.id == want.id || t4.id == want.id || t5.id == want.id
+                  || t6.id == want.id || t7.id == want.id) {
                 f.fuel -= steps + (t0.id == want.id ? 0 : t1.id == want.id ? 1
-                    : t2.id == want.id ? 2 : 3);
+                    : t2.id == want.id ? 2 : t3.id == want.id ? 3 : t4.id == want.id ? 4
+                    : t5.id == want.id ? 5 : t6.id == want.id ? 6 : 7);
                 f.r[0] = trueCon;
                 return DONE;
               }
-              steps += 4;
-              cur = ((Con.R2) c3).r1;
+              steps += 8;
+              cur = ((Con.R2) c7).r1;
               advanced = true;
               continue;
             }
@@ -706,6 +717,22 @@ final class ListOps {
           && f.fuel > 64) {
         int steps = 0;
         while (steps < 64 && f.pollFlags == 0) {
+          // wlenAcc 8x unroll: eight direct R2 cells counted per probe
+          // (pure reads); any irregular cell falls through to the scalar
+          // step below with identical count and fuel accounting.
+          if (steps + 8 <= 64 && cur instanceof Con.R2 a0 && a0.info == infoCons
+              && a0.r1 instanceof Con.R2 a1 && a1.info == infoCons
+              && a1.r1 instanceof Con.R2 a2 && a2.info == infoCons
+              && a2.r1 instanceof Con.R2 a3 && a3.info == infoCons
+              && a3.r1 instanceof Con.R2 a4 && a4.info == infoCons
+              && a4.r1 instanceof Con.R2 a5 && a5.info == infoCons
+              && a5.r1 instanceof Con.R2 a6 && a6.info == infoCons
+              && a6.r1 instanceof Con.R2 a7 && a7.info == infoCons) {
+            steps += 8;
+            cur = a7.r1;
+            advanced = true;
+            continue;
+          }
           if (!(cur instanceof Con.R2 cons) || cons.info != infoCons) {
             break;
           }
@@ -2136,6 +2163,140 @@ final class ListOps {
       f.fuel -= k;
       f.r[0] = out;
       return DONE;
+    } finally {
+      if (extraUsed > 0) {
+        Arrays.fill(extra, 0, extraUsed, null);
+      }
+    }
+  }
+
+  /**
+   * Publish a {@code splitAtEvaluated} pair: copy the {@code k} recorded
+   * heads into a fresh prefix spine ({@code f.r[0]}), reuse {@code suffix}
+   * by reference ({@code f.r[1]}), charge once after success. Declines
+   * (cooldown-noted by caller context {@code k}) when fuel cannot cover
+   * the {@code k} consumed prefix cells.
+   */
+  private static int finishSplit(Fiber f, int k, Object h0, Object h1, Object h2, Object h3,
+      Object[] extra, Info infoCons, Object nilCon, Object suffix) {
+    if (k == 0) {
+      f.fuel--;
+      f.r[0] = nilCon;
+      f.r[1] = suffix;
+      return DONE;
+    }
+    if (f.fuel < k) {
+      noteListOpsCooldown(f, k);
+      return NO_PROGRESS;
+    }
+    Object prefix = nilCon;
+    for (int i = k - 1; i >= 0; i--) {
+      prefix = new Con.R2(infoCons, headAt(h0, h1, h2, h3, extra, i), prefix);
+    }
+    AllocationCharge.chargeAfterSuccess(f, (long) k * infoCons.chargeBytes);
+    f.fuel -= k;
+    f.r[0] = prefix;
+    f.r[1] = suffix;
+    return DONE;
+  }
+
+  /**
+   * Guarded evaluated-spine {@code GHC.Internal.List.splitAt} (w281-s4c):
+   * splits at most {@link #MAX_SHORT_SPINE} already-evaluated prefix cells
+   * without entering anything, publishing the pair in {@code f.r[0]}
+   * (fresh prefix copy) and {@code f.r[1]} (original suffix cell reused by
+   * reference, its tail never touched beyond the split cell).
+   *
+   * <p>Exactness contract mirrors {@link #unsafeTakeEvaluated} plus the
+   * {@code $wspan} suffix rule: never forces (spine cells resolve through
+   * {@link #unwrapIndirection} only); {@code n <= 0} yields {@code ([], xs)}
+   * after unwrapping (the lazy pair's components are not entered);
+   * {@code n} beyond the spine yields the whole spine and {@code []};
+   * one fuel unit per consumed prefix cell; guest charge exactly once,
+   * after success. Unevaluated/non-canonical cells, an irregular suffix
+   * cell, or a prefix longer than {@link #MAX_SHORT_SPINE} return
+   * {@link #NO_PROGRESS} with registers untouched so STG runs the
+   * reference {@code splitAt}.
+   *
+   * @return {@link #DONE} with the pair in {@code f.r[0]}/{@code f.r[1]};
+   *     {@link #NO_PROGRESS} with registers untouched otherwise
+   */
+  static int splitAtEvaluated(Fiber f, long n, Object xs,
+      Info infoCons, Info infoNil, Object nilCon) {
+    if (f == null || xs == null
+        || infoCons == null || infoNil == null || nilCon == null) {
+      return NO_PROGRESS;
+    }
+    if (yieldNow(f) || f.allocLimitEnabled) {
+      return NO_PROGRESS;
+    }
+    if (listOpsCoolingDown(f)) {
+      return NO_PROGRESS;
+    }
+    if (n <= 0L) {
+      Object cell = unwrapIndirection(xs);
+      if (cell == null) {
+        return NO_PROGRESS;
+      }
+      f.fuel--;
+      f.r[0] = nilCon;
+      f.r[1] = cell;
+      return DONE;
+    }
+    Object h0 = null;
+    Object h1 = null;
+    Object h2 = null;
+    Object h3 = null;
+    Object[] extra = null;
+    int extraUsed = 0;
+    int k = 0;
+    Object cur = xs;
+    try {
+      while ((long) k < n) {
+        Object cell = unwrapIndirection(cur);
+        if (cell == null) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (isNil(cell, infoNil, nilCon)) {
+          return finishSplit(f, k, h0, h1, h2, h3, extra, infoCons, nilCon, nilCon);
+        }
+        Con.R2 cons = asCons(cell, infoCons);
+        if (cons == null || k == MAX_SHORT_SPINE) {
+          noteListOpsCooldown(f, k);
+          return NO_PROGRESS;
+        }
+        if (k == 0) {
+          h0 = cons.r0;
+        } else if (k == 1) {
+          h1 = cons.r0;
+        } else if (k == 2) {
+          h2 = cons.r0;
+        } else if (k == 3) {
+          h3 = cons.r0;
+        } else {
+          if (extra == null) {
+            extra = f.acquireListOpsScratch();
+          }
+          extra[k - 4] = cons.r0;
+          extraUsed++;
+        }
+        k++;
+        cur = cons.r1;
+        if ((long) k == n) {
+          Object suffix = unwrapIndirection(cur);
+          if (suffix == null) {
+            noteListOpsCooldown(f, k);
+            return NO_PROGRESS;
+          }
+          if (!isNil(suffix, infoNil, nilCon) && asCons(suffix, infoCons) == null) {
+            noteListOpsCooldown(f, k);
+            return NO_PROGRESS;
+          }
+          return finishSplit(f, k, h0, h1, h2, h3, extra, infoCons, nilCon, suffix);
+        }
+      }
+      return NO_PROGRESS; // unreachable: k == n handled in-loop, nil finishes
     } finally {
       if (extraUsed > 0) {
         Arrays.fill(extra, 0, extraUsed, null);

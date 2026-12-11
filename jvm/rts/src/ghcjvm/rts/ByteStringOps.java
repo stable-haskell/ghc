@@ -264,6 +264,113 @@ final class ByteStringOps {
     return DONE;
   }
 
+  // Scan modes for scanByteSpan: 0 = first index, 1 = break, 2 = span-eq.
+  private static final int SCAN_FIND = 0;
+  private static final int SCAN_BREAK = 1;
+  private static final int SCAN_SPAN_EQ = 2;
+
+  /**
+   * Run one SWAR scan mode over a validated span (byte[] or open segment,
+   * bounds checked against the owner exactly like {@link #tryElemIndexByte}).
+   * Returns the mode result (find: -1 when absent), or {@link Long#MIN_VALUE}
+   * on any decline. The {@code bs} owner is fenced reachable across the scan.
+   */
+  private static long scanByteSpan(Object bs, Span span, int mode, byte needle) {
+    try {
+      Object owner = span.contents.owner;
+      long base = span.contents.token;
+      if (owner instanceof byte[] bytes) {
+        if (base < 0L || base > bytes.length || span.n > bytes.length - base
+            || span.n > Integer.MAX_VALUE) {
+          return Long.MIN_VALUE;
+        }
+        int off = (int) base;
+        int len = (int) span.n;
+        return switch (mode) {
+          case SCAN_BREAK -> MemchrIntrinsic.spanNotEq(bytes, off, len, needle);
+          case SCAN_SPAN_EQ -> MemchrIntrinsic.leadingEq(bytes, off, len, needle);
+          default -> MemchrIntrinsic.indexOf(bytes, off, len, needle);
+        };
+      }
+      if (owner instanceof NativeSegment seg && !seg.isClosed()) {
+        if (base < 0L || span.n > seg.byteSize() - base) {
+          return Long.MIN_VALUE;
+        }
+        return switch (mode) {
+          case SCAN_BREAK -> MemchrIntrinsic.spanNotEq(seg.segmentOpen(), base, span.n, needle);
+          case SCAN_SPAN_EQ -> MemchrIntrinsic.leadingEq(seg.segmentOpen(), base, span.n, needle);
+          default -> MemchrIntrinsic.indexOf(seg.segmentOpen(), base, span.n, needle);
+        };
+      }
+      return Long.MIN_VALUE;
+    } catch (RuntimeException e) {
+      return Long.MIN_VALUE;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(bs);
+    }
+  }
+
+  /**
+   * Try {@code ByteString.breakByte} index core over evaluated operands:
+   * publishes the first index of {@code needleWord} (or the payload length
+   * when absent, the valid split point of {@code breakByte}). Same
+   * fail-closed contract as {@link #tryElemIndexByte}; pair construction
+   * stays in the STG body.
+   */
+  static int tryBreakByte(
+      Fiber f, Object bs, long needleWord,
+      Info bsInfo, Info fptrInfo, Info idxInfo, boolean unpackedBs) {
+    if (declineUpFront(f, idxInfo) || needleWord < 0L || needleWord > 0xFFL) {
+      return NO_PROGRESS;
+    }
+    Span span = validatedSpan(bs, bsInfo, fptrInfo, unpackedBs);
+    if (span == null) {
+      return NO_PROGRESS;
+    }
+    long hit = scanByteSpan(bs, span, SCAN_BREAK, (byte) needleWord);
+    return hit == Long.MIN_VALUE ? NO_PROGRESS : publishIndex(f, idxInfo, hit);
+  }
+
+  /**
+   * Try {@code ByteString.span (== b)} index core: publishes the count of
+   * leading bytes equal to {@code needleWord} via the SWAR
+   * {@link MemchrIntrinsic#leadingEq} lane. Same fail-closed contract as
+   * {@link #tryBreakByte}.
+   */
+  static int trySpanByte(
+      Fiber f, Object bs, long needleWord,
+      Info bsInfo, Info fptrInfo, Info idxInfo, boolean unpackedBs) {
+    if (declineUpFront(f, idxInfo) || needleWord < 0L || needleWord > 0xFFL) {
+      return NO_PROGRESS;
+    }
+    Span span = validatedSpan(bs, bsInfo, fptrInfo, unpackedBs);
+    if (span == null) {
+      return NO_PROGRESS;
+    }
+    long hit = scanByteSpan(bs, span, SCAN_SPAN_EQ, (byte) needleWord);
+    return hit == Long.MIN_VALUE ? NO_PROGRESS : publishIndex(f, idxInfo, hit);
+  }
+
+  /**
+   * Try {@code ByteString.findIndex (== b)} index core: publishes the first
+   * index of {@code needleWord}, declining when absent (the STG body builds
+   * {@code Nothing}) — unlike {@code elemIndex}, whose absence raises.
+   * Same fail-closed contract as {@link #tryBreakByte}.
+   */
+  static int tryFindIndexByte(
+      Fiber f, Object bs, long needleWord,
+      Info bsInfo, Info fptrInfo, Info idxInfo, boolean unpackedBs) {
+    if (declineUpFront(f, idxInfo) || needleWord < 0L || needleWord > 0xFFL) {
+      return NO_PROGRESS;
+    }
+    Span span = validatedSpan(bs, bsInfo, fptrInfo, unpackedBs);
+    if (span == null) {
+      return NO_PROGRESS;
+    }
+    long hit = scanByteSpan(bs, span, SCAN_FIND, (byte) needleWord);
+    return hit < 0L ? NO_PROGRESS : publishIndex(f, idxInfo, hit);
+  }
+
   /**
    * Try a JSON whitespace skip over an evaluated {@code BS}: publishes the
    * count of leading space/tab/LF/CR bytes (the {@code n} when the whole
