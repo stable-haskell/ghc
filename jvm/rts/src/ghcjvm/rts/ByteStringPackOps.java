@@ -52,20 +52,22 @@ public final class ByteStringPackOps {
    * primitive bytes (no {@code Closure}/{@code Con} retention across calls,
    * INV-HEAP-002).
    */
-  private static final ThreadLocal<byte[]> STAGE =
-      ThreadLocal.withInitial(() -> new byte[MAX_PACK + 1]);
+  private static final ThreadLocal<Stage> STAGE = ThreadLocal.withInitial(Stage::new);
 
   /**
-   * B3: cached heap-segment view of this thread's {@link #STAGE} buffer
-   * (See Note [B3 RTS ByteString-ApStack Inline Budget] in {@link
-   * ByteArrayPointerOps}). The success path used to build one {@code
-   * MemorySegment.ofArray} view per pack; the view object is immutable and
-   * the staging array never escapes or is replaced per thread, so one view
-   * per thread is observably identical and the publish transfer allocates
-   * no view. Decline paths never touch either thread-local.
+   * W287-e14: one holder per thread carrying both the staging array and
+   * its cached heap-segment view. The pre-fix shape kept two thread-locals
+   * (B3 staging buffer + B3 cached view) and paid two {@code ThreadLocal}
+   * hash lookups per pack — one in the counted/uncounted entry, one in
+   * {@code publishPacked}. The holder costs one lookup per pack total;
+   * buffer and view are immutable pairings (the view is built once over
+   * the never-replaced array, exactly the B3 caching argument), and the
+   * holder never escapes the synchronous stage/publish bracket.
    */
-  private static final ThreadLocal<java.lang.foreign.MemorySegment> STAGE_VIEW =
-      ThreadLocal.withInitial(() -> java.lang.foreign.MemorySegment.ofArray(STAGE.get()));
+  private static final class Stage {
+    final byte[] buf = new byte[MAX_PACK + 1];
+    final java.lang.foreign.MemorySegment view = java.lang.foreign.MemorySegment.ofArray(buf);
+  }
 
   /**
    * Try a single-pass pack of {@code spine} into a pinned array wrapped
@@ -125,12 +127,12 @@ public final class ByteStringPackOps {
       Info fptrInfo,
       Info plainInfo,
       boolean unpackedBs) {
-    byte[] staged = STAGE.get();
-    int n = stageSpine(spine, consInfo, nilInfo, nilVal, w8Info, staged, -1);
+    Stage stage = STAGE.get();
+    int n = stageSpine(spine, consInfo, nilInfo, nilVal, w8Info, stage.buf, -1);
     if (n < 0 || n > MAX_PACK) {
       return NO_PROGRESS;
     }
-    publishPacked(f, n, bsInfo, fptrInfo, plainInfo, unpackedBs);
+    publishPacked(f, stage, n, bsInfo, fptrInfo, plainInfo, unpackedBs);
     return DONE;
   }
 
@@ -150,11 +152,11 @@ public final class ByteStringPackOps {
     // B3: the counted shape reuses the thread-local staging buffer (its
     // `n <= MAX_PACK` bound is enforced by the caller, so the buffer
     // always fits; `stageSpine` stops at `demand`, never at buffer end).
-    byte[] staged = STAGE.get();
-    if (stageSpine(spine, consInfo, nilInfo, nilVal, w8Info, staged, n) != n) {
+    Stage stage = STAGE.get();
+    if (stageSpine(spine, consInfo, nilInfo, nilVal, w8Info, stage.buf, n) != n) {
       return NO_PROGRESS;
     }
-    publishPacked(f, n, bsInfo, fptrInfo, plainInfo, unpackedBs);
+    publishPacked(f, stage, n, bsInfo, fptrInfo, plainInfo, unpackedBs);
     return DONE;
   }
 
@@ -198,6 +200,41 @@ public final class ByteStringPackOps {
       }
       if (i >= limit) {
         return -1;
+      }
+      // packWords 8x unroll (W287-e14): peek eight direct (:)/W8# cells
+      // (pure reads, no writes until all eight prove out); any irregular
+      // cell (nil mid-block, thunk tail, non-W8# head) falls through to
+      // the 4x/scalar legs below, which reach the identical verdict.
+      // Counted demand is honoured by requiring i+8 <= limit. The common
+      // mid-spine run of direct cells now unwraps once per eight elements
+      // instead of once per four.
+      if (i + 8 <= limit && cur instanceof Con.R2 p0 && p0.info == consInfo
+          && p0.r0 instanceof Con.W1 q0 && q0.info == w8Info
+          && p0.r1 instanceof Con.R2 p1 && p1.info == consInfo
+          && p1.r0 instanceof Con.W1 q1 && q1.info == w8Info
+          && p1.r1 instanceof Con.R2 p2 && p2.info == consInfo
+          && p2.r0 instanceof Con.W1 q2 && q2.info == w8Info
+          && p2.r1 instanceof Con.R2 p3 && p3.info == consInfo
+          && p3.r0 instanceof Con.W1 q3 && q3.info == w8Info
+          && p3.r1 instanceof Con.R2 p4 && p4.info == consInfo
+          && p4.r0 instanceof Con.W1 q4 && q4.info == w8Info
+          && p4.r1 instanceof Con.R2 p5 && p5.info == consInfo
+          && p5.r0 instanceof Con.W1 q5 && q5.info == w8Info
+          && p5.r1 instanceof Con.R2 p6 && p6.info == consInfo
+          && p6.r0 instanceof Con.W1 q6 && q6.info == w8Info
+          && p6.r1 instanceof Con.R2 p7 && p7.info == consInfo
+          && p7.r0 instanceof Con.W1 q7 && q7.info == w8Info) {
+        buf[i] = (byte) (q0.w0 & 0xFFL);
+        buf[i + 1] = (byte) (q1.w0 & 0xFFL);
+        buf[i + 2] = (byte) (q2.w0 & 0xFFL);
+        buf[i + 3] = (byte) (q3.w0 & 0xFFL);
+        buf[i + 4] = (byte) (q4.w0 & 0xFFL);
+        buf[i + 5] = (byte) (q5.w0 & 0xFFL);
+        buf[i + 6] = (byte) (q6.w0 & 0xFFL);
+        buf[i + 7] = (byte) (q7.w0 & 0xFFL);
+        i += 8;
+        cur = ListOps.unwrapIndirection(p7.r1);
+        continue;
       }
       // packWords 4x unroll: peek four direct (:)/W8# cells (pure reads, no
       // writes until all four prove out); any irregular cell (nil mid-block,
@@ -246,6 +283,7 @@ public final class ByteStringPackOps {
    */
   private static void publishPacked(
       Fiber f,
+      Stage stage,
       int n,
       Info bsInfo,
       Info fptrInfo,
@@ -253,10 +291,11 @@ public final class ByteStringPackOps {
       boolean unpackedBs) {
     ByteArray arr = ByteArrayOps.newPinnedByteArray(n);
     if (n > 0) {
-      // B3: the cached per-thread view of `staged` (no per-pack view
-      // allocation); the first `n` bytes staged above are exactly what the
+      // B3/W287-e14: the cached per-thread view carried by the Stage
+      // holder (no per-pack view allocation, no second ThreadLocal
+      // lookup); the first `n` bytes staged above are exactly what the
       // bulk transfer reads.
-      arr.copyFromSegment(0, STAGE_VIEW.get(), 0, n);
+      arr.copyFromSegment(0, stage.view, 0, n);
     }
     Addr contents = ByteArrayOps.mutableByteArrayContents(arr);
     Con plain = Con.make(plainInfo, null, new Object[] {arr});

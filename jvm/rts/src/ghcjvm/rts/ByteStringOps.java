@@ -142,71 +142,18 @@ final class ByteStringOps {
     if (declineUpFront(f, idxInfo) || needleWord < 0L || needleWord > 0xFFL) {
       return NO_PROGRESS;
     }
-    if (!(ListOps.unwrapIndirection(bs) instanceof Con c) || c.info != bsInfo) {
+    // W287-e14: reuse the shared validated-span + SWAR scan lane (see
+    // validatedSpan/scanByteSpan below) instead of the duplicated inline
+    // carrier walk this entry used to carry. Identical verdicts: same
+    // descriptor checks, same owner-span bounds, same reachability fence
+    // across the scan, same absent-needle decline; one code path to keep
+    // in sync and one validation body for C2/Graal to inline.
+    Span span = validatedSpan(bs, bsInfo, fptrInfo, unpackedBs);
+    if (span == null) {
       return NO_PROGRESS;
     }
-    Addr contents;
-    long n;
-    try {
-      if (c.wordCount() < 1) {
-        return NO_PROGRESS;
-      }
-      n = c.word(0);
-      if (unpackedBs) {
-        if (c.refCount() < 1 || !(c.ref(0) instanceof Addr a)) {
-          return NO_PROGRESS;
-        }
-        contents = a;
-      } else {
-        if (c.refCount() < 1 || !(c.ref(0) instanceof Con fp)
-            || fp.info != fptrInfo) {
-          return NO_PROGRESS;
-        }
-        if (fp.refCount() < 1 || !(fp.ref(0) instanceof Addr a)) {
-          return NO_PROGRESS;
-        }
-        contents = a;
-      }
-    } catch (RuntimeException e) {
-      return NO_PROGRESS;
-    }
-    if (n < 0L) {
-      return NO_PROGRESS;
-    }
-    // One validated owner span, then the SWAR scan (no per-byte carrier
-    // dispatch). The ForeignPtr/`bs` owner stays reachable across the
-    // scan via the reachability fence, exactly like tryIndexByte.
-    long hit;
-    try {
-      byte needle = (byte) needleWord;
-      Object owner = contents.owner;
-      long base = contents.token;
-      if (owner instanceof byte[] bytes) {
-        if (base < 0L || base > bytes.length || n > bytes.length - base
-            || n > Integer.MAX_VALUE) {
-          return NO_PROGRESS;
-        }
-        hit = MemchrIntrinsic.indexOf(bytes, (int) base, (int) n, needle);
-      } else if (owner instanceof NativeSegment seg && !seg.isClosed()) {
-        if (base < 0L || n > seg.byteSize() - base) {
-          return NO_PROGRESS;
-        }
-        hit = MemchrIntrinsic.indexOf(seg.segmentOpen(), base, n, needle);
-      } else {
-        return NO_PROGRESS;
-      }
-    } catch (RuntimeException e) {
-      return NO_PROGRESS;
-    } finally {
-      java.lang.ref.Reference.reachabilityFence(bs);
-    }
-    if (hit < 0L) {
-      return NO_PROGRESS;
-    }
-    f.r[0] = new Con.W1(idxInfo, hit);
-    AllocationCharge.chargeAfterSuccess(f, idxInfo.chargeBytes);
-    f.fuel--;
-    return DONE;
+    long hit = scanByteSpan(bs, span, SCAN_FIND, (byte) needleWord);
+    return hit < 0L ? NO_PROGRESS : publishIndex(f, idxInfo, hit);
   }
 
   /** Validated payload span extracted by {@link #validatedSpan}. */
@@ -286,6 +233,16 @@ final class ByteStringOps {
         }
         int off = (int) base;
         int len = (int) span.n;
+        // W287-e14: short-span scalar lane. Spans of at most 16 bytes
+        // paid the SWAR setup (repeated-needle broadcast, word loads past
+        // the tail guards) for a handful of bytes; a straight loop over
+        // the already-validated owner span is shorter and stays in
+        // registers. Verdicts are mode-identical to the MemchrIntrinsic
+        // lanes (find: first hit or -1; break: first mismatch or len;
+        // span-eq: leading-equal count).
+        if (len <= 16) {
+          return scanShortBytes(bytes, off, len, mode, needle);
+        }
         return switch (mode) {
           case SCAN_BREAK -> MemchrIntrinsic.spanNotEq(bytes, off, len, needle);
           case SCAN_SPAN_EQ -> MemchrIntrinsic.leadingEq(bytes, off, len, needle);
@@ -308,6 +265,24 @@ final class ByteStringOps {
     } finally {
       java.lang.ref.Reference.reachabilityFence(bs);
     }
+  }
+
+  /** Scalar short-span scan for {@link #scanByteSpan} (len &lt;= 16, bounds proven). */
+  private static long scanShortBytes(byte[] a, int off, int len, int mode, byte needle) {
+    if (mode == SCAN_SPAN_EQ) {
+      int i = 0;
+      while (i < len && a[off + i] == needle) {
+        i++;
+      }
+      return i;
+    }
+    for (int i = 0; i < len; i++) {
+      byte b = a[off + i];
+      if (mode == SCAN_BREAK ? b != needle : b == needle) {
+        return i;
+      }
+    }
+    return mode == SCAN_BREAK ? len : -1L;
   }
 
   /**
@@ -528,6 +503,24 @@ final class ByteStringOps {
             || sa.n > ba.length - ta || sb.n > bb.length - tb
             || sa.n > Integer.MAX_VALUE || sb.n > Integer.MAX_VALUE) {
           return Integer.MIN_VALUE;
+        }
+        // W287-e14: short-span scalar compare. Two payloads of at most 32
+        // bytes paid Arrays.mismatch dispatch plus the length tie-break
+        // call chain; a fused unsigned loop over the validated spans
+        // reaches the identical verdict (first unsigned mismatch diff,
+        // else length order) in one pass.
+        if (sa.n <= 32L && sb.n <= 32L) {
+          int aoff = (int) ta;
+          int boff = (int) tb;
+          int common = (int) Math.min(sa.n, sb.n);
+          for (int i = 0; i < common; i++) {
+            int x = ba[aoff + i] & 0xFF;
+            int y = bb[boff + i] & 0xFF;
+            if (x != y) {
+              return x - y;
+            }
+          }
+          return sa.n < sb.n ? -1 : sa.n > sb.n ? 1 : 0;
         }
         return MemchrIntrinsic.compare(ba, (int) ta, (int) sa.n, bb, (int) tb, (int) sb.n);
       }

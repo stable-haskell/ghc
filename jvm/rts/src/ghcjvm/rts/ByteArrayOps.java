@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.nio.ByteOrder;
+import java.util.Arrays;
+
 /**
  * Primop-facing ByteArray# / MutableByteArray# helpers (W1.13).
  * Word lanes are {@code long}; reference lanes are {@link ByteArray}.
@@ -110,13 +113,27 @@ public final class ByteArrayOps {
   public static void set(Object ba, long off, long len, long byteVal) {
     // See Note [Single-validation Object overloads].
     ByteArray a = asBA(ba);
-    a.setRange(checkSize(off), checkSize(len), (byte) byteVal);
+    int o = checkSize(off);
+    int n = checkSize(len);
+    byte v = (byte) byteVal;
+    // D-122: no zero-length shortcut on the checked path: negative and
+    // past-end offsets refuse via checkSize/setRange exactly as unchecked.
+    // The short/aligned words lane declines every doubt to setRange.
+    if (!trySetWords(a, o, n, v)) {
+      a.setRange(o, n, v);
+    }
   }
 
   public static void set(ByteArray ba, long off, long len, long byteVal) {
     // D-122: no zero-length shortcut on the checked path: negative and
     // past-end offsets refuse via checkSize/setRange exactly as unchecked.
-    asBA(ba).setRange(checkSize(off), checkSize(len), (byte) byteVal);
+    ByteArray a = asBA(ba);
+    int o = checkSize(off);
+    int n = checkSize(len);
+    byte v = (byte) byteVal;
+    if (!trySetWords(a, o, n, v)) {
+      a.setRange(o, n, v);
+    }
   }
 
   public static void copy(
@@ -124,15 +141,13 @@ public final class ByteArrayOps {
     // See Note [Single-validation Object overloads].
     ByteArray s = asBA(src);
     ByteArray d = asBA(dst);
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      // D-122: no zero-length early return: the range validation below
-      // still runs on empty ranges (end-exact OK, past-end refused).
-      if (n > 0 && s.isFrozen() && s.sharesStorageWith(d)
-          && Math.max(srcOff, dstOff) < Math.min(srcOff + n, dstOff + n)) {
-        throw new IndexOutOfBoundsException("memcpy range overlap");
-      }
+    refuseFrozenOverlap(s, srcOff, d, dstOff, n);
+    int so = checkSize(srcOff);
+    int doff = checkSize(dstOff);
+    int nn = checkSize(n);
+    if (!tryCopyWords(s, so, d, doff, nn)) {
+      ByteArray.copy(s, so, d, doff, nn);
     }
-    ByteArray.copy(s, checkSize(srcOff), d, checkSize(dstOff), checkSize(n));
   }
 
   public static void copy(
@@ -142,15 +157,31 @@ public final class ByteArrayOps {
     // Object overload above already binds its own single validation).
     ByteArray s = asBA(src);
     ByteArray d = asBA(dst);
-    if (Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
-      // D-122: no zero-length early return: the range validation below
-      // still runs on empty ranges (end-exact OK, past-end refused).
-      if (n > 0 && s.isFrozen() && s.sharesStorageWith(d)
-          && Math.max(srcOff, dstOff) < Math.min(srcOff + n, dstOff + n)) {
-        throw new IndexOutOfBoundsException("memcpy range overlap");
-      }
+    refuseFrozenOverlap(s, srcOff, d, dstOff, n);
+    int so = checkSize(srcOff);
+    int doff = checkSize(dstOff);
+    int nn = checkSize(n);
+    if (!tryCopyWords(s, so, d, doff, nn)) {
+      ByteArray.copy(s, so, d, doff, nn);
     }
-    ByteArray.copy(s, checkSize(srcOff), d, checkSize(dstOff), checkSize(n));
+  }
+
+  /**
+   * Checked-mode frozen-overlap refusal (D-122). The cheap overlap
+   * precondition runs before the {@code ghcjvm.checkPrimBounds} property
+   * read so the common disjoint/unfrozen copy pays no property lookup;
+   * the property is still read live on every potentially-overlapping
+   * call (runtime {@code System.setProperty} takes effect immediately,
+   * exactly as before). Zero-length ranges never refuse here; the range
+   * validation in the legacy lanes still runs on empty ranges.
+   */
+  private static void refuseFrozenOverlap(
+      ByteArray s, long srcOff, ByteArray d, long dstOff, long n) {
+    if (n > 0 && s.isFrozen() && s.sharesStorageWith(d)
+        && Math.max(srcOff, dstOff) < Math.min(srcOff + n, dstOff + n)
+        && Boolean.getBoolean("ghcjvm.checkPrimBounds")) {
+      throw new IndexOutOfBoundsException("memcpy range overlap");
+    }
   }
 
   public static long compare(
@@ -165,15 +196,195 @@ public final class ByteArrayOps {
     int nn = checkSize(n);
     // D-122: no zero-length shortcut on the checked path: negative and
     // past-end offsets refuse via checkSize/compare exactly as unchecked.
-    return ByteArray.compare(aa, ao, bb, bo, nn);
+    // The short/aligned words lane declines every doubt to compare.
+    long fast = tryCompareWords(aa, ao, bb, bo, nn);
+    return fast != Long.MIN_VALUE ? fast : ByteArray.compare(aa, ao, bb, bo, nn);
   }
 
   public static long compare(
       ByteArray a, long aOff, ByteArray b, long bOff, long n) {
     // D-122: no zero-length shortcut on the checked path: negative and
     // past-end offsets refuse via checkSize/compare exactly as unchecked.
-    return ByteArray.compare(
-        asBA(a), checkSize(aOff), asBA(b), checkSize(bOff), checkSize(n));
+    ByteArray aa = asBA(a);
+    int ao = checkSize(aOff);
+    ByteArray bb = asBA(b);
+    int bo = checkSize(bOff);
+    int nn = checkSize(n);
+    long fast = tryCompareWords(aa, ao, bb, bo, nn);
+    return fast != Long.MIN_VALUE ? fast : ByteArray.compare(aa, ao, bb, bo, nn);
+  }
+
+  // --- short/aligned words[] fast lanes (copy/compare/set) ---
+  //
+  // Note [Short aligned words lanes]: bulk primops on short spans paid the
+  // full segment machinery (cached heap-view fetch, slice/mismatch FFM
+  // dispatch, Pin-monitor fallback probing) through ByteArray.copy/compare/
+  // setRange even for an 8-byte aligned transfer between two plain heap
+  // arrays. The lanes below serve only spans that are provably inside both
+  // logical lengths on unpinned heap storage, inside the standard fast
+  // epoch (enterFastEpoch/exitFastEpoch: pin()/shrink() drain in-epoch
+  // regions before mutating, so words[] and the logical length snapshot
+  // are stable for the bracketed transfer). Every doubt — pinned or lifted
+  // storage (wordsIfUnpinned null), frozen destination, out-of-range span,
+  // same-storage overlap on copy, big-endian host, over-long span — declines
+  // to the exact legacy lane, which reproduces the precise fault or verdict.
+  // Bounds are re-proven inside the epoch against length() before any byte
+  // moves, so a racing shrink can never turn a decline into a stray write.
+  // General lane dispatch only, no benchmark or symbol special-casing
+  // (INV-QUAL-006); INV-RTS-004 untouched (same epoch discipline as the
+  // segment fast lanes, no new ordering).
+
+  /** Host word layout the byte-extraction lanes are defined against. */
+  private static final boolean WORDS_LE_LANE =
+      ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
+
+  /** Aligned copy/compare/set lane cap in bytes (longer spans: legacy). */
+  private static final int SHORT_WORDS_MAX = 512;
+
+  /** Unaligned byte-lane cap in bytes for copy/compare/set. */
+  private static final int SHORT_BYTES_MAX = 64;
+
+  /** Decline sentinel for {@link #tryCompareWords} (verdicts are [-255,255]). */
+  private static final long CMP_DECLINE = Long.MIN_VALUE;
+
+  private static boolean tryCopyWords(ByteArray s, int so, ByteArray d, int doff, int n) {
+    if (n <= 0 || n > SHORT_WORDS_MAX || !WORDS_LE_LANE || d.isFrozen()) {
+      return false;
+    }
+    boolean aligned = ((so | doff | n) & 7) == 0;
+    if (!aligned && n > SHORT_BYTES_MAX) {
+      return false;
+    }
+    int slot = ByteArray.enterFastEpoch();
+    if (slot < 0) {
+      return false;
+    }
+    try {
+      long[] sw = s.wordsIfUnpinned();
+      long[] dw = d.wordsIfUnpinned();
+      if (sw == null || dw == null) {
+        return false;
+      }
+      // so/doff/n are non-negative (checkSize); length()-n < 0 refuses too.
+      if (so > s.length() - n || doff > d.length() - n) {
+        return false;
+      }
+      if (sw == dw && so < doff + n && doff < so + n) {
+        return false; // same-storage overlap: legacy memmove owns it
+      }
+      if (aligned) {
+        System.arraycopy(sw, so >>> 3, dw, doff >>> 3, n >>> 3);
+      } else {
+        copyBytesWords(sw, so, dw, doff, n);
+      }
+      return true;
+    } finally {
+      ByteArray.exitFastEpoch(slot);
+    }
+  }
+
+  private static void copyBytesWords(long[] sw, int so, long[] dw, int doff, int n) {
+    for (int i = 0; i < n; i++) {
+      int si = so + i;
+      int di = doff + i;
+      long b = (sw[si >>> 3] >>> ((si & 7) << 3)) & 0xFFL;
+      int sh = (di & 7) << 3;
+      dw[di >>> 3] = (dw[di >>> 3] & ~(0xFFL << sh)) | (b << sh);
+    }
+  }
+
+  private static long tryCompareWords(ByteArray a, int ao, ByteArray b, int bo, int n) {
+    if (n < 0 || n > SHORT_WORDS_MAX || !WORDS_LE_LANE) {
+      return CMP_DECLINE;
+    }
+    boolean aligned = ((ao | bo | n) & 7) == 0;
+    if (!aligned && n > SHORT_BYTES_MAX) {
+      return CMP_DECLINE;
+    }
+    int slot = ByteArray.enterFastEpoch();
+    if (slot < 0) {
+      return CMP_DECLINE;
+    }
+    try {
+      long[] aw = a.wordsIfUnpinned();
+      long[] bw = b.wordsIfUnpinned();
+      if (aw == null || bw == null) {
+        return CMP_DECLINE;
+      }
+      // n == 0 keeps the legacy range refusal: end-exact OK, past-end and
+      // negative (already checkSize-refused) decline to compare's throw.
+      if (ao > a.length() - n || bo > b.length() - n) {
+        return CMP_DECLINE;
+      }
+      if (n == 0 || (a == b && ao == bo)) {
+        return 0L;
+      }
+      if (aligned) {
+        int words = n >>> 3;
+        int ai = ao >>> 3;
+        int bi = bo >>> 3;
+        for (int i = 0; i < words; i++) {
+          long x = aw[ai + i];
+          long y = bw[bi + i];
+          if (x != y) {
+            for (int k = 0; k < 8; k++) {
+              long xb = (x >>> (k << 3)) & 0xFFL;
+              long yb = (y >>> (k << 3)) & 0xFFL;
+              if (xb != yb) {
+                return xb - yb;
+              }
+            }
+          }
+        }
+        return 0L;
+      }
+      for (int i = 0; i < n; i++) {
+        int ai2 = ao + i;
+        int bi2 = bo + i;
+        long xb = (aw[ai2 >>> 3] >>> ((ai2 & 7) << 3)) & 0xFFL;
+        long yb = (bw[bi2 >>> 3] >>> ((bi2 & 7) << 3)) & 0xFFL;
+        if (xb != yb) {
+          return xb - yb;
+        }
+      }
+      return 0L;
+    } finally {
+      ByteArray.exitFastEpoch(slot);
+    }
+  }
+
+  private static boolean trySetWords(ByteArray a, int off, int len, byte v) {
+    if (len <= 0 || len > SHORT_WORDS_MAX || !WORDS_LE_LANE || a.isFrozen()) {
+      return false;
+    }
+    boolean aligned = ((off | len) & 7) == 0;
+    if (!aligned && len > SHORT_BYTES_MAX) {
+      return false;
+    }
+    int slot = ByteArray.enterFastEpoch();
+    if (slot < 0) {
+      return false;
+    }
+    try {
+      long[] w = a.wordsIfUnpinned();
+      if (w == null || off > a.length() - len) {
+        return false;
+      }
+      if (aligned) {
+        long broadcast = (v & 0xFFL) * 0x0101010101010101L;
+        Arrays.fill(w, off >>> 3, (off + len) >>> 3, broadcast);
+      } else {
+        long bv = v & 0xFFL;
+        for (int i = 0; i < len; i++) {
+          int di = off + i;
+          int sh = (di & 7) << 3;
+          w[di >>> 3] = (w[di >>> 3] & ~(0xFFL << sh)) | (bv << sh);
+        }
+      }
+      return true;
+    } finally {
+      ByteArray.exitFastEpoch(slot);
+    }
   }
 
   // --- byte index (Word8 / Int8 / Char as byte) ---
