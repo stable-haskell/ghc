@@ -56,7 +56,8 @@ import LlvmBitcodeWriter (encodeModule)
 import MstgLlvmMultiLink (unionAgreeing)
 import MstgAst (MstgModule, TargetProfile, jvm25Profile, llvmPhaseBProfile)
 import MstgBridge (fromJstgDoc, toJstgDoc)
-import MstgCodec (freezeBinary, freezeText, roundTripBinaryBytes, thawAny)
+import MstgCodec
+  ( freezeBinary, freezeText, roundTripBinaryBytes, roundTripTextBytes, thawAny )
 import qualified MstgLint as ML
 import MstgOpt
   ( MstgOptEnv (..), MstgToDo, defaultOptEnv, defaultPipeline, passName,
@@ -285,15 +286,52 @@ checkBmstgHeader bs
       Left "bad .bmstg magic/version (want BMSTG\\x03\\x00\\x00)"
   | otherwise = Right ()
 
+-- | Does this stream open with the @BMSTG@ magic (binary leg)?
+isBmstgStream :: BS.ByteString -> Bool
+isBmstgStream bs = BS.take 5 bs == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47]
+
 -- | Pipe thaw (w282-s8c): the binary leg goes through
 -- 'roundTripBinaryBytes', so an accepted @.bmstg@ stream re-freezes
 -- bit-exact on stdout (non-canonical framing refuses instead of
 -- silently normalizing); text streams keep the 'thawAny' door.
 thawMstgPipe :: BS.ByteString -> Either String MstgModule
 thawMstgPipe bs
-  | BS.take 5 bs == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47] =
-      checkBmstgHeader bs >> roundTripBinaryBytes bs
+  | isBmstgStream bs = checkBmstgHeader bs >> roundTripBinaryBytes bs
   | otherwise = checkBmstgHeader bs >> thawAny bs
+
+-- | Lossless pipe thaw (w286-g09): both legs must re-freeze
+-- bit-exact ('roundTripBinaryBytes' \/ 'roundTripTextBytes'). Used
+-- only on identity passthrough legs (no transform, no format
+-- conversion): a transform explicitly normalizes its input, but an
+-- identity leg that silently re-spells a stream breaks the
+-- @pipe1 | pipe2 ==@ single-shot contract in the text projection
+-- exactly as the binary leg would have before w282.
+thawMstgPipeLossless :: BS.ByteString -> Either String MstgModule
+thawMstgPipeLossless bs
+  | isBmstgStream bs = checkBmstgHeader bs >> roundTripBinaryBytes bs
+  | otherwise = checkBmstgHeader bs >> roundTripTextBytes bs
+
+-- | Identity passthrough test: the stage applies no passes and
+-- emits the same projection it consumed, so stdout must reproduce
+-- stdin bit-exact or refuse.
+losslessPassthrough :: Cfg -> Bool -> BS.ByteString -> Bool
+losslessPassthrough cfg identity bs = identity && case cfgOutFmt cfg of
+  Bin -> isBmstgStream bs
+  SExpr -> not (isBmstgStream bs)
+
+-- | The @mstg@ identity stage applies no passes absent a level
+-- or at @-O0@ (mirrors 'runStageOpt').
+stageIdentity :: Cfg -> Bool
+stageIdentity cfg = case cfgOptLevel cfg of
+  Just lvl -> lvl == 0
+  Nothing -> True
+
+-- | Thaw for a stage: lossless on identity passthrough legs,
+-- the lenient 'thawMstgPipe' door on transform\/conversion legs.
+thawPipeStage :: Cfg -> Bool -> BS.ByteString -> Either String MstgModule
+thawPipeStage cfg identity bs
+  | losslessPassthrough cfg identity bs = thawMstgPipeLossless bs
+  | otherwise = thawMstgPipe bs
 
 -- | @opt-mstg@ pass resolution with the level door: an explicit
 -- @--opt=@ selection wins; otherwise @-O0@ means no passes and any
@@ -518,7 +556,7 @@ runCfg cfg = do
     -- stderr, and the module is re-emitted in --out-fmt. MSTG is
     -- terminal here: --lower-next and --opt passes are refused
     -- fail-closed (lowering to LLVM is mstg-llvm-driver's job).
-    "mstg" -> case thawMstgPipe raw of
+    "mstg" -> case thawPipeStage cfg (stageIdentity cfg) raw of
       Left e -> hPutStrLn stderr ("ghc-ir-pipe: " ++ e) >> exitFailure
       Right m
         | cfgLowerNext cfg -> hPutStrLn stderr
@@ -553,11 +591,11 @@ runCfg cfg = do
           Right mm -> case runStageOpt cfg mm of
             Left e -> failEth e
             Right mm2 -> BS.putStr (freezeMstg (cfgOutFmt cfg) mm2)
-    "opt-mstg" -> case thawMstgPipe raw of
+    "opt-mstg" -> case resolvePipeOptPasses cfg of
       Left e -> failEth e
-      Right mm -> case resolvePipeOptPasses cfg of
+      Right passes -> case thawPipeStage cfg (null passes) raw of
         Left e -> failEth e
-        Right passes ->
+        Right mm ->
           let env = (defaultOptEnv (profileForTarget (cfgTarget cfg)))
                 { envLint = cfgLint cfg }
           in case runMstgPipeline env passes mm of
@@ -699,6 +737,17 @@ every MSTG thaw: empty refused, @BMSTG@ streams must carry the exact
 -}
 
 {-
+Note [W286 lossless text pipe]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The text leg joins the binary leg's canonical contract: identity
+passthrough legs ('mstg' absent/@-O0@, @opt-mstg@ with no passes,
+same-projection output) thaw through 'roundTripTextBytes' so a
+non-canonical @.mstg@ spelling refuses with empty stdout instead of
+being silently normalized, while transform\/conversion legs keep
+the lenient 'thawAny' door. Text parsing is nesting-bounded
+(@maxTextDepth@, mirroring the binary budget). Pinned by
+@test_goal0037_w286_g09_mstg_pipe_lossless_triad.py@.
+
 Note [W282 bit-exact pipe]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 'thawMstgPipe' guarantees the stdin->stdout identity leg: binary

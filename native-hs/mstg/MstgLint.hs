@@ -82,7 +82,9 @@ lintErrors mm =
       [ LintError "module" ("duplicate top-level binder: " ++ showIdent ident)
       | ident <- duplicates (ctxTop ctx)
       ]
-    tableChecks = concatMap lintDataCon (mstgDataCons mm) ++ concatMap lintExternal (mstgExternals mm)
+    tableChecks = concatMap lintDataCon (mstgDataCons mm)
+      ++ concatMap lintExternal (mstgExternals mm)
+      ++ tableDupeErrs mm
     layoutReps (FieldReps reps) = Just reps
     layoutReps (UnboxedLayout _) = Nothing
 
@@ -125,9 +127,34 @@ knownCcs = ["current", "dont-care", "caf", "singleton"]
 knownTicks = ["prof", "hpc", "breakpoint", "source"]
 
 lintDataCon :: MstgDataCon -> [LintError]
-lintDataCon (MstgDataCon con _ tag arity _) =
+lintDataCon (MstgDataCon con _ tag arity layout) =
   [ LintError ("datacon." ++ showIdent con) "constructor tag must be positive" | tag <= 0 ]
     ++ [LintError ("datacon." ++ showIdent con) "constructor rep arity must be non-negative" | arity < 0]
+    ++ [ LintError ("datacon." ++ showIdent con) "constructor arity disagrees with field reps"
+       | arityLayoutMismatch arity layout ]
+
+-- | A 'FieldReps' layout declares exactly the constructor's fields,
+-- so its length must equal the declared arity; drift here leaves
+-- backends keying field counts from two different tables. Unboxed
+-- layouts carry no rep list to disagree with.
+arityLayoutMismatch :: Integer -> MstgConLayout -> Bool
+arityLayoutMismatch arity (FieldReps reps) = arity /= toInteger (length reps)
+arityLayoutMismatch _ (UnboxedLayout _) = False
+
+-- | Module-table integrity (w286-g09): duplicate declarations make
+-- every table built with 'Map.fromList' silently keep one entry, so
+-- duplicate datacons\/tycons\/externals and duplicate header keys
+-- (ambiguous under 'lookup') refuse fail-closed at the lint boundary.
+tableDupeErrs :: MstgModule -> [LintError]
+tableDupeErrs mm =
+  [ LintError "module" ("duplicate datacon: " ++ showIdent con)
+  | con <- duplicates [c | MstgDataCon c _ _ _ _ <- mstgDataCons mm] ]
+    ++ [ LintError "module" ("duplicate tycon: " ++ showIdent ty)
+       | ty <- duplicates [t | MstgTyCon t _ <- mstgTyCons mm] ]
+    ++ [ LintError "module" ("duplicate external: " ++ showIdent ext)
+       | ext <- duplicates [e | MstgExternal e _ _ _ _ _ <- mstgExternals mm] ]
+    ++ [ LintError "module" ("duplicate header key: " ++ key)
+       | key <- duplicates (map fst (mstgHeader mm)) ]
 
 lintExternal :: MstgExternal -> [LintError]
 lintExternal (MstgExternal ident arity _ _ _ _) =

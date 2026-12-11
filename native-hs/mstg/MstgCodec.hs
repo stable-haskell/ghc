@@ -14,7 +14,9 @@ module MstgCodec
   , roundTripBinaryBytes
   , freezeText
   , thawText
+  , roundTripTextBytes
   , thawAny
+  , thawAnyLossless
   , binaryMagic
   , stringToUtf8
   , utf8ToString
@@ -917,6 +919,16 @@ thawAny bytes
   | BS.take 5 bytes == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47] = thawBinary bytes
   | otherwise = thawText bytes
 
+-- | Lossless auto-detecting thaw (w286-g09): both projections must
+-- re-freeze byte-identically ('roundTripBinaryBytes' \/ 'roundTripTextBytes'),
+-- so an accepted stream is exactly the canonical freeze of its module.
+-- 'thawAny' stays the lenient door for transform stages that
+-- explicitly normalize their input.
+thawAnyLossless :: BS.ByteString -> Either String MstgModule
+thawAnyLossless bytes
+  | BS.take 5 bytes == BS.pack [0x42, 0x4D, 0x53, 0x54, 0x47] = roundTripBinaryBytes bytes
+  | otherwise = roundTripTextBytes bytes
+
 -- Canonical S-expression text codec.
 
 data SExp
@@ -1251,6 +1263,7 @@ scanNumber input = do
   let (digits, more) = span isDigit digits0
   case digits of
     [] -> Left "bad .mstg number"
+    ['0'] | neg -> Left "noncanonical .mstg integer"
     ('0' : _ : _) -> Left "noncanonical .mstg integer"
     _ -> case more of
       (c : _) | not (isDelim c) -> Left "bad .mstg number suffix"
@@ -1317,20 +1330,35 @@ hexVal = strictLeft (\acc c -> acc * 16 + hexDigit c) 0
       | c >= 'a' && c <= 'f' = ord c - ord 'a' + 10
       | otherwise = ord c - ord 'A' + 10
 
-parseSExp :: [Token] -> Either String (SExp, [Token])
-parseSExp [] = Left "unexpected end of .mstg input"
-parseSExp (TLParen : rest) = parseList rest []
-parseSExp (TRParen : _) = Left "unexpected ) in .mstg input"
-parseSExp (TSym name : rest) = Right (SSym name, rest)
-parseSExp (TStr text : rest) = Right (SStr text, rest)
-parseSExp (TInt n : rest) = Right (SInt n, rest)
+-- | Maximum S-expression nesting admitted by the text thaw path
+-- (w286-g09; mirrors the binary 'maxFrameDepth' budget). The binary
+-- decoder already refused crafted deep nesting fail-closed, but the
+-- text parser recursed one stack frame per '(' with no bound, so a
+-- hostile .mstg stream could force unbounded growth instead of a
+-- clean 'Left'. Sibling subtrees share no budget: depth is the
+-- current root-to-node path length only.
+maxTextDepth :: Int
+maxTextDepth = 4096
 
-parseList :: [Token] -> [SExp] -> Either String (SExp, [Token])
-parseList [] _ = Left "unterminated ( in .mstg input"
-parseList (TRParen : rest) acc = Right (SLst (reverse acc), rest)
-parseList toks acc = do
-  (node, more) <- parseSExp toks
-  parseList more (node : acc)
+parseSExp :: [Token] -> Either String (SExp, [Token])
+parseSExp = parseSExpD 0
+
+parseSExpD :: Int -> [Token] -> Either String (SExp, [Token])
+parseSExpD _ [] = Left "unexpected end of .mstg input"
+parseSExpD depth (TLParen : rest)
+  | depth >= maxTextDepth = Left ".mstg nesting too deep (max 4096)"
+  | otherwise = parseListD (depth + 1) rest []
+parseSExpD _ (TRParen : _) = Left "unexpected ) in .mstg input"
+parseSExpD _ (TSym name : rest) = Right (SSym name, rest)
+parseSExpD _ (TStr text : rest) = Right (SStr text, rest)
+parseSExpD _ (TInt n : rest) = Right (SInt n, rest)
+
+parseListD :: Int -> [Token] -> [SExp] -> Either String (SExp, [Token])
+parseListD _ [] _ = Left "unterminated ( in .mstg input"
+parseListD _ (TRParen : rest) acc = Right (SLst (reverse acc), rest)
+parseListD depth toks acc = do
+  (node, more) <- parseSExpD depth toks
+  parseListD depth more (node : acc)
 
 -- | Canonical S-expression thaw (strict UTF-8, single module, no trailing).
 thawText :: BS.ByteString -> Either String MstgModule
@@ -1341,6 +1369,20 @@ thawText bytes = do
   case rest of
     [] -> decodeModule node
     _ -> Left "trailing tokens after .mstg module"
+
+-- | Canonical text round trip (w286-g09): the text analogue of
+-- 'roundTripBinaryBytes'. Thaws the bytes and re-freezes, demanding
+-- byte identity with the input; non-canonical spellings the lenient
+-- 'thawText' accepts (compact or excess whitespace, @\\/@ or @\\f@
+-- escapes, @-0@) are refused here instead of being silently
+-- normalized, so the identity pipe leg is bit-exact in both
+-- projections. Transform stages keep using 'thawText' \/ 'thawAny'.
+roundTripTextBytes :: BS.ByteString -> Either String MstgModule
+roundTripTextBytes bytes = do
+  mm <- thawText bytes
+  if freezeText mm == bytes
+    then Right mm
+    else Left "round-trip: re-frozen .mstg bytes differ from the input (not canonical)"
 
 -- SExp decoders (fail closed with a positioned message).
 
