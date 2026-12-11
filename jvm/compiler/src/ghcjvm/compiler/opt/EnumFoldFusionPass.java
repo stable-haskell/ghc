@@ -957,7 +957,13 @@ public final class EnumFoldFusionPass implements JstgPass {
     if (body.alts().size() != 2) {
       return null;
     }
-    if (hasTick(body)) {
+    // See Note [Tick-transparent enum spine]: ticks in the arms are
+    // evaluation-neutral and every consumer walk below (free-use counts,
+    // bound keys, tail-call search) already descends through them; the
+    // step-path spine phases peel/splice them verbatim and the base/nil
+    // paths replay the arms verbatim. Only a ticked scrutinee still
+    // refuses: {@link #isListScrutinee} keys on the bare formal entry.
+    if (hasTick(body.scrut())) {
       return null;
     }
     int listPos = -1;
@@ -2302,6 +2308,28 @@ public final class EnumFoldFusionPass implements JstgPass {
     return true;
   }
 
+  /*
+   * Note [Tick-transparent enum spine]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Profiled {@code foldl'} consumers tick the seq spine: {@code let s =
+   * acc +# h in case tick[s] of _ -> tick[C(t, s)]}. The spine machinery
+   * refused every tick on the step path (peel, cover, and splice alike),
+   * and {@code matchConsumer} vetoed any tick in the consumer body
+   * outright, so the canonical strict-fold shape fused only unticked.
+   * Ticks are
+   * evaluation-neutral annotations with no binders, effects, or demand,
+   * so all three phases now treat them transparently: {@code peelSpine}
+   * walks through them recording the wrapper, {@code spineCovers}
+   * unwraps a ticked scrutinee when testing whether a combining let is
+   * forced by its seq case, and {@code spliceSpine} rebuilds the tick
+   * verbatim around the fused tail turn. The combining computation still
+   * runs exactly once per element at the same program point; the tick
+   * keeps its original scope and attribution. A bare lazy combining let
+   * (no forcing case, ticked or not) and literal thread arguments still
+   * fail closed, and every other peel refusal (recursive lets, multi-alt
+   * or multi-binder cases, applications/constructors/primops on the
+   * path) is unchanged.
+   */
   /**
    * Peel the wrapper spine from a cons-arm root down to the tail call:
    * non-recursive lets and single-alt cases with at most one alt binder.
@@ -2312,14 +2340,20 @@ public final class EnumFoldFusionPass implements JstgPass {
    * step-path tail turn preserves order. Returns the wrappers
    * outer-to-inner, or null when the path to the tail call crosses any
    * other node (applications, constructors, primops, multi-alt or
-   * multi-binder cases, recursive lets, ticks). See Note [Enum-fold
+   * multi-binder cases, recursive lets); ticks peel and splice verbatim
+   * (see Note [Tick-transparent enum spine]). See Note [Enum-fold
    * fusion].
    */
   private static List<Expr> peelSpine(Expr root, App tail) {
     List<Expr> out = new ArrayList<>();
     Expr e = root;
     while (e != tail) {
-      if (e instanceof LetE l && !l.rec()) {
+      // See Note [Tick-transparent enum spine]: ticks on the step path are
+      // evaluation-neutral wrappers; peel and splice them verbatim.
+      if (e instanceof TickE t) {
+        out.add(t);
+        e = t.body();
+      } else if (e instanceof LetE l && !l.rec()) {
         out.add(l);
         e = l.body();
       } else if (e instanceof CaseE c && c.alts().size() == 1) {
@@ -2359,7 +2393,13 @@ public final class EnumFoldFusionPass implements JstgPass {
           letKeys.add(b.binder().id().key());
         }
       } else if (w instanceof CaseE c) {
-        if (c.scrut() instanceof App s && s.args().isEmpty()
+        // See Note [Tick-transparent enum spine]: a ticked scrutinee
+        // (`case tick[s] of _ -> ...`) forces the let binder identically.
+        Expr scrut = c.scrut();
+        while (scrut instanceof TickE t) {
+          scrut = t.body();
+        }
+        if (scrut instanceof App s && s.args().isEmpty()
             && letKeys.contains(s.fun().key())) {
           forcedKeys.add(s.fun().key());
         }
@@ -2409,6 +2449,9 @@ public final class EnumFoldFusionPass implements JstgPass {
         Alt a = c.alts().get(0);
         region = new CaseE(c.scrut(), c.binder(), c.altType(),
             List.of(new Alt(a.c(), a.con(), a.lit(), List.copyOf(a.binders()), region)));
+      } else if (w instanceof TickE t) {
+        // See Note [Tick-transparent enum spine].
+        region = new TickE(t.tick(), region);
       } else {
         return null;
       }

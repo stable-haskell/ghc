@@ -628,11 +628,43 @@ public final class DemandProducerCloningPass implements JstgPass {
      * scrutinee calls: no evaluation moves, and a bottom primop operand
      * diverges exactly where it did through the original entry.
      */
+    /*
+     * Note [Let-prefixed producer bodies]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * Producer bodies routinely factor through lazy lets before the
+     * constructor: {@code f x = let y = box x in MkBox y}, or through a
+     * let before the primop case ({@code let r = idx a i in MkBox r}).
+     * Result-tycon recognition now unwraps {@code LetE} prefixes (in any
+     * interleaving with ticks) before classifying, exactly as the
+     * tick-unwrap already did. This is classification-only widening:
+     * clones remain body-identical siblings in the producer's own group,
+     * retargeting still swaps only the callee identity at an
+     * already-demanding scrutinee, and the recursion / sibling-mention
+     * vetoes walk the unwrapped let binds and bodies unchanged, so a
+     * self- or mutually-recursive let-prefixed producer still fails
+     * closed. No binder is substituted, floated, or dropped, so free-
+     * variable safety is identical to the bare shape; a let binding the
+     * scrutinee tick/let test cannot change which constructor a taken
+     * path returns. Symmetrically, the primop-case shape now unwraps
+     * ticks around its primop scrutinee ({@code case tick[(+# x y)] of
+     * r -> MkBox r}), the same evaluation-neutral spine the demanding
+     * call sites already unwrap.
+     */
     /** Known result tycon of a producer body shape, or null (fail closed). */
     private TyConEntry producerResultTycon(Expr body) {
       Expr e = body;
-      while (e instanceof TickE t) {
-        e = t.body();
+      // See Note [Let-prefixed producer bodies].
+      while (true) {
+        if (e instanceof TickE t) {
+          e = t.body();
+        } else if (e instanceof LetE l && l.body() != null) {
+          e = l.body();
+        } else {
+          break;
+        }
+        if (e == null) {
+          break;
+        }
       }
       if (e instanceof ConE ce && ce.con() != null) {
         TyConEntry t = tyconOf(doc, ce.con());
@@ -642,7 +674,13 @@ public final class DemandProducerCloningPass implements JstgPass {
         TyConEntry t = doc.tycons().get(oe.resultTycon().key());
         return t != null && t.constructors() != null && !t.constructors().isEmpty() ? t : null;
       }
-      if (e instanceof CaseE cs && cs.scrut() instanceof OpE
+      // See Note [Let-prefixed producer bodies]: ticks around the primop
+      // scrutinee are evaluation-neutral and unwrap identically.
+      Expr primScrut = e instanceof CaseE cs0 ? cs0.scrut() : null;
+      while (primScrut instanceof TickE t) {
+        primScrut = t.body();
+      }
+      if (e instanceof CaseE cs && primScrut instanceof OpE
           && cs.alts() != null && !cs.alts().isEmpty()) {
         TyConEntry t = null;
         String tKey = null;

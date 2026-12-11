@@ -1476,6 +1476,27 @@ public final class DemandThunkElisionPass implements JstgPass {
 
   // ------------------------------------------------- enclosing-case rule
 
+  /*
+   * Note [Tick-transparent enclosing-case collapse]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * GHC routinely wraps the demanding case (and its scrutinee) in
+   * cost-centre / profiling ticks: {@code let t = RHS in
+   * tick[case tick[t] of alts]}. The unticked matcher refused every such
+   * site, leaving the thunk, its update frame, and its indirection in
+   * place on exactly the profiled programs that measure them. Ticks are
+   * evaluation-neutral annotations (no effect, no demand change, no
+   * binding), so the collapse now unwraps both tick spines, applies the
+   * identical substitution and capture vetoes to the underlying case,
+   * and rebuilds both spines verbatim: the scrutinee ticks wrap the
+   * right-hand side that is now actually entered, and the outer ticks
+   * wrap the collapsed case exactly as they wrapped the let body. Tick
+   * scopes and attribution are therefore preserved node-for-node; only
+   * the demanded scrutinee's entry point moves from the thunk to its
+   * right-hand side, at the same program point. Every other veto
+   * (join points, empty alternatives, alternative-binder capture,
+   * suspicious primops, non-single scrutinee use shapes past the ticks)
+   * still fails closed, ticks first or not.
+   */
   /**
    * {@code let t = RHS in case t of alts} becomes {@code case RHS of b {
    * alts[t := b] }}. Non-recursive only; the scrutinee is already demanded,
@@ -1489,10 +1510,25 @@ public final class DemandThunkElisionPass implements JstgPass {
     if (let.noEscape()) {
       return null;
     }
-    if (!(let.body() instanceof CaseE k)) {
+    // See Note [Tick-transparent enclosing-case collapse]: unwrap the
+    // evaluation-neutral tick spine around the demanding case and around
+    // its scrutinee; both spines are rebuilt verbatim around the collapse.
+    List<TickE> outerTicks = new ArrayList<>();
+    Expr body = let.body();
+    while (body instanceof TickE t) {
+      outerTicks.add(t);
+      body = t.body();
+    }
+    if (!(body instanceof CaseE k) || k.binder() == null || k.binder().id() == null) {
       return null;
     }
-    if (!(k.scrut() instanceof App s) || !s.args().isEmpty() || s.fun() == null
+    List<TickE> scrutTicks = new ArrayList<>();
+    Expr scrut = k.scrut();
+    while (scrut instanceof TickE t) {
+      scrutTicks.add(t);
+      scrut = t.body();
+    }
+    if (!(scrut instanceof App s) || !s.args().isEmpty() || s.fun() == null
         || !b.binder().id().key().equals(s.fun().key())) {
       return null;
     }
@@ -1521,11 +1557,22 @@ public final class DemandThunkElisionPass implements JstgPass {
     }
     ctx.recordMatch(NAME, ENCLOSING_CASE_COLLAPSE);
     ctx.recordRewrite(NAME, ENCLOSING_CASE_COLLAPSE);
-    CaseE collapsed = new CaseE(c.body(), k.binder(), k.altType(), List.copyOf(alts));
-    if (let.binds().size() == 1) {
-      return collapsed;
+    // Rebuild both tick spines verbatim: the scrutinee ticks now wrap the
+    // right-hand side (the expression actually entered), and the outer
+    // ticks wrap the collapsed case exactly as they wrapped the let body.
+    Expr rhs = c.body();
+    for (int i = scrutTicks.size() - 1; i >= 0; i--) {
+      rhs = new TickE(scrutTicks.get(i).tick(), rhs);
     }
-    return dropBind(let, b, collapsed);
+    CaseE collapsed = new CaseE(rhs, k.binder(), k.altType(), List.copyOf(alts));
+    Expr out = collapsed;
+    for (int i = outerTicks.size() - 1; i >= 0; i--) {
+      out = new TickE(outerTicks.get(i).tick(), out);
+    }
+    if (let.binds().size() == 1) {
+      return out;
+    }
+    return dropBind(let, b, out);
   }
 
   /*
