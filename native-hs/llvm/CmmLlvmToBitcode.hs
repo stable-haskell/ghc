@@ -55,6 +55,12 @@ module CmmLlvmToBitcode
   , cmmAtomicPrimopOrdering
   , requireCmmAtomicPrimop
   , atomicAlignOfVar
+  , CmmVectorOp (..)
+  , CmmVectorCat (..)
+  , CmmVectorPrimop (..)
+  , classifyCmmVectorPrimop
+  , requireCmmVectorPrimop
+  , requireSimd128VectorType
   ) where
 
 import LlvmBitcodeAst
@@ -107,7 +113,7 @@ import GHC.Cmm.Dataflow.Label (mapLookup)
 #else
 import GHC.Cmm.Dataflow.Label (Label, LabelMap, lookupFact)
 #endif
-import GHC.Cmm.Type (cIntWidth, widthInBits)
+import GHC.Cmm.Type (Length, Width, cIntWidth, widthInBits)
 import GHC.CmmToLlvm.Base
   ( LlvmM, runLlvm, ghcInternalFunctions, generateExternDecls
   , aliasify, funInsert, llvmFunTy, llvmFunSig, llvmFunArgs
@@ -1075,6 +1081,99 @@ atomicAlignOfVar v = case G.getVarType v of
   G.LMDouble -> 8
   G.LMFloat -> 4
   ty -> die ("no atomic alignment for operand type: " ++ show (ppTy ty))
+
+-- Note [W279 Cmm 128-bit Vector Primops]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- At the Cmm seam the 128-bit SIMD primops arrive as GHC vector
+-- primops ('PrimOp.VecAddOp' and siblings carry a
+-- 'PrimOp.PrimOpVecCat', a lane 'Length' and an element 'Width'),
+-- and vector values as 'G.LMVector' types. The table here is the
+-- Cmm mirror of See Note [W279 Vector/SIMD and Sub-Word Memory
+-- Ops] in 'MstgToLlvm': 'classifyCmmVectorPrimop' accepts only
+-- add\/sub\/mul\/div\/negate\/broadcast at exactly 128 total bits
+-- (lane count times element width), 'Nothing' for wider
+-- vectors (@DoubleX4@ \/ @Int32X8@), non-vector primops, and
+-- zero\/negative lane counts. 'requireSimd128VectorType' pins the
+-- same boundary on 'G.LMVector' types, returning the lane count
+-- and the lowered element type. Wider GHC vectors still lower
+-- through 'lowerType' unchanged; this lane simply declines to
+-- claim them.
+
+-- | One 128-bit Cmm vector primop shape.
+data CmmVectorOp
+  = CmmVecAdd
+  | CmmVecSub
+  | CmmVecMul
+  | CmmVecDiv
+  | CmmVecNegate
+  | CmmVecBroadcast
+  deriving (Eq, Show)
+
+-- | Vector element category (local mirror: GHC's
+-- 'PrimOp.PrimOpVecCat' has no 'Eq'\/'Show').
+data CmmVectorCat = CmmVecInt | CmmVecWord | CmmVecFloat
+  deriving (Eq, Show)
+
+cmmVectorCatOf :: PrimOp.PrimOpVecCat -> CmmVectorCat
+cmmVectorCatOf cat = case cat of
+  PrimOp.IntVec -> CmmVecInt
+  PrimOp.WordVec -> CmmVecWord
+  PrimOp.FloatVec -> CmmVecFloat
+
+-- | A classified 128-bit vector primop: category, lane count and
+-- element width (total width is always 128 bits).
+data CmmVectorPrimop = CmmVectorPrimop
+  { cvOp    :: !CmmVectorOp
+  , cvCat   :: !CmmVectorCat
+  , cvCount :: !Length
+  , cvWidth :: !Width
+  } deriving (Eq, Show)
+
+mkCmmVectorPrimop :: CmmVectorOp -> PrimOp.PrimOpVecCat
+  -> Length -> Width -> Maybe CmmVectorPrimop
+mkCmmVectorPrimop op cat n w
+  | n >= 1 && n * widthInBits w == 128 =
+      Just (CmmVectorPrimop op (cmmVectorCatOf cat) n w)
+  | otherwise = Nothing
+
+-- | Classify one Cmm primop; 'Just' only for a 128-bit vector
+-- add\/sub\/mul\/div\/negate\/broadcast.
+classifyCmmVectorPrimop :: PrimOp.PrimOp -> Maybe CmmVectorPrimop
+classifyCmmVectorPrimop op = case op of
+  PrimOp.VecAddOp cat n w -> mkCmmVectorPrimop CmmVecAdd cat n w
+  PrimOp.VecSubOp cat n w -> mkCmmVectorPrimop CmmVecSub cat n w
+  PrimOp.VecMulOp cat n w -> mkCmmVectorPrimop CmmVecMul cat n w
+  PrimOp.VecDivOp cat n w -> mkCmmVectorPrimop CmmVecDiv cat n w
+  PrimOp.VecNegOp cat n w -> mkCmmVectorPrimop CmmVecNegate cat n w
+  PrimOp.VecBroadcastOp cat n w -> mkCmmVectorPrimop CmmVecBroadcast cat n w
+  _ -> Nothing
+
+-- | Fail-closed classification naming the caller: any primop
+-- outside the 128-bit vector table refuses with the site name.
+requireCmmVectorPrimop :: String -> PrimOp.PrimOp
+  -> Either String CmmVectorPrimop
+requireCmmVectorPrimop site op = case classifyCmmVectorPrimop op of
+  Just primop -> Right primop
+  Nothing -> Left ("CmmLlvmToBitcode: " ++ site
+    ++ ": primop outside the 128-bit vector table")
+
+-- | Validate a GHC vector type as a 128-bit SIMD lane, returning
+-- the lane count and lowered element type. Non-vector types,
+-- non-128 totals and non-scalar elements refuse.
+requireSimd128VectorType :: G.LlvmType -> Either String (Word64, LlvmType)
+requireSimd128VectorType (G.LMVector n t)
+  | n >= 1 && toInteger n * toInteger bits == 128 =
+      Right (fromIntegral n, lowerType t)
+  | otherwise = Left ("CmmLlvmToBitcode: vector type is not 128-bit: <"
+      ++ show n ++ " x " ++ ppTy t ++ ">")
+  where
+    bits = case t of
+      G.LMInt w -> w
+      G.LMFloat -> 32
+      G.LMDouble -> 64
+      _ -> 0
+requireSimd128VectorType t =
+  Left ("CmmLlvmToBitcode: not a vector type: " ++ ppTy t)
 
 -- | A resolved LLVM target triple stays pinned only when it is
 -- structurally a triple: at least three non-empty, whitespace-free

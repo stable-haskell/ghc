@@ -186,6 +186,17 @@ module MstgToLlvm
   , validateDirectWorker
   , lowerDirectWorkerSeq
   , auditDirectWorkers
+  , lowerIndexInt8OffAddr
+  , lowerWriteInt8OffAddr
+  , lowerWriteWord64Array
+  , Simd128Primop (..)
+  , simd128PrimopByName
+  , isSimd128Type
+  , validateSimd128Type
+  , lowerSimd128Binop
+  , lowerSimd128Negate
+  , lowerSimd128Broadcast
+  , auditSimd128
   ) where
 
 import LlvmBitcodeAst
@@ -1036,6 +1047,9 @@ data ByteArrayPrimop
   | BaSet
   | BaCompare
   | BaSizeOfMutable
+  | BaWriteWord64
+  | BaIndexWord64
+  | BaReadWord64
   deriving (Eq, Ord, Enum, Bounded, Show)
 
 -- | Classify a primop spelling; 'Nothing' for any other primop.
@@ -1056,6 +1070,9 @@ byteArrayPrimopByName "copyMutableByteArray#" = Just BaCopyMutable
 byteArrayPrimopByName "copyAddrToByteArray#" = Just BaCopyAddrToByteArray
 byteArrayPrimopByName "setByteArray#" = Just BaSet
 byteArrayPrimopByName "compareByteArrays#" = Just BaCompare
+byteArrayPrimopByName "writeWord64Array#" = Just BaWriteWord64
+byteArrayPrimopByName "indexWord64Array#" = Just BaIndexWord64
+byteArrayPrimopByName "readWord64Array#" = Just BaReadWord64
 byteArrayPrimopByName _ = Nothing
 
 -- | Argument count (state token included where the primop is
@@ -1078,6 +1095,9 @@ byteArrayPrimopArity BaCopyAddrToByteArray = 5
 byteArrayPrimopArity BaSet = 5
 byteArrayPrimopArity BaCompare = 5
 byteArrayPrimopArity BaSizeOfMutable = 1
+byteArrayPrimopArity BaWriteWord64 = 4
+byteArrayPrimopArity BaIndexWord64 = 2
+byteArrayPrimopArity BaReadWord64 = 3
 
 -- | Fail closed on an unknown @ByteArray#@ spelling or an argument
 -- count drift (See Note [W277 Unboxed Sums and ByteArray Bulk
@@ -1110,6 +1130,9 @@ isMutableByteArrayPrimop BaCopyAddrToByteArray = True
 isMutableByteArrayPrimop BaSet = True
 isMutableByteArrayPrimop BaCompare = False
 isMutableByteArrayPrimop BaSizeOfMutable = False
+isMutableByteArrayPrimop BaWriteWord64 = True
+isMutableByteArrayPrimop BaIndexWord64 = False
+isMutableByteArrayPrimop BaReadWord64 = False
 
 -- | A statically known @newByteArray#@ byte count must be
 -- non-negative; negative sizes refuse instead of truncating to a
@@ -1538,7 +1561,9 @@ lowerMustTailSeq site ft callee args resultTmp
 -- same-convention, exact-caller-prototype and immediately followed
 -- by the carrying @ret@ in the same block. 'Nothing' when clean.
 auditFloatWideTail :: LlvmModule -> Maybe String
-auditFloatWideTail m = goFuncs (modFuncs m)
+auditFloatWideTail m = case auditSimd128 m of
+  Just e -> Just e
+  Nothing -> goFuncs (modFuncs m)
   where
     goFuncs [] = Nothing
     goFuncs (f : rest) = case auditFunc f of
@@ -1674,6 +1699,9 @@ data AddrPrimop
   | AddrMinus
   | AddrEq
   | AddrNe
+  | AddrIndexInt8
+  | AddrReadInt8
+  | AddrWriteInt8
   deriving (Eq, Ord, Enum, Bounded, Show)
 
 addrTable :: [(String, AddrPrimop)]
@@ -1685,6 +1713,9 @@ addrTable =
   , ("minusAddr#", AddrMinus)
   , ("eqAddr#", AddrEq)
   , ("neAddr#", AddrNe)
+  , ("indexInt8OffAddr#", AddrIndexInt8)
+  , ("readInt8OffAddr#", AddrReadInt8)
+  , ("writeInt8OffAddr#", AddrWriteInt8)
   ]
 
 -- | Classify an @Addr#@ primop spelling; 'Nothing' for any other.
@@ -2987,3 +3018,228 @@ auditDirectWorkers m =
         | otherwise -> Nothing
       _ -> Just ("MstgToLlvm: direct worker musttail call with a "
         ++ "non-function type in " ++ funName f ++ ": " ++ show callee)
+
+-- Note [W279 Vector/SIMD and Sub-Word Memory Ops]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Three lanes the earlier tables left unnamed. (1) The signed
+-- raw-address byte lane: 'indexInt8OffAddr#'\/@readInt8OffAddr#@\/
+-- @writeInt8OffAddr#@ ride the same @i8@ GEP lane as the unsigned
+-- 'AddrIndexWord8' family (See Note [Address Byte Lane] in
+-- 'MstgToLlvmBitcode': a true byte offset, no word-0 count header),
+-- but the loaded byte zero-extends exactly like the @ByteArray#@
+-- byte lane there -- sign lives in the conversions, never in the
+-- lane -- so a @0xFF@ byte reads back as @255@ on the @i64@ rep.
+-- (2) The 64-bit word lane over a mutable byte array:
+-- @writeWord64Array#@ stores one @i64@ at payload byte offset
+-- @8 + 8*index@ (word-0 count header, then word slots), the slot
+-- 'lowerWriteWordLane' in the bitcode lowering stores through; the
+-- 'ByteArrayPrimop' table now names the read\/index siblings.
+-- (3) 128-bit SIMD vectors: GHC 9.14 spells the lanes
+-- @Int8X16#@\u2026@Int64X2#@, @Word8X16#@\u2026@Word64X2#@,
+-- @FloatX4#@ and @DoubleX2#@ with @plus@\/@minus@\/@times@\/
+-- @divide@\/@and@\/@or@\/@xor@\/@negate@ prefixes and a
+-- @broadcast@ form. 'simd128PrimopByName' is total: unknown
+-- spellings, non-128 lanes (e.g. @Int32X8#@, @DoubleX4#@) and
+-- lane\/operator mismatches (@divideInt32X4#@) are 'Nothing',
+-- never a silent scalar default. Broadcast lowers as
+-- @insertelement zero, scalar, 0@ then @shufflevector@ with the
+-- all-zero index mask, which LLVM accepts on every 128-bit lane.
+-- 'auditSimd128' -- reached from 'auditFloatWideTail' -- refuses a
+-- zero-count vector binop, a vector binop on a non-scalar element,
+-- and a shuffle whose mask constant is not all zeros (the
+-- broadcast shape is the only shuffle this lane emits).
+-- Mask/result-width agreement is left to the LLVM verifier.
+
+-- | Lower @indexInt8OffAddr#@: @i8@ GEP, @i8@ load, zero-extend
+-- to the @i64@ rep (the byte-lane rule above). @baseTmp@ is the
+-- GEP result index; the load and extend follow it. Fail-closed
+-- unless the base travels on the pointer lane.
+lowerIndexInt8OffAddr :: LlvmType -> LlvmValue -> LlvmValue -> Int -> Either String [LlvmInst]
+lowerIndexInt8OffAddr TyPtr base off baseTmp =
+  Right [ IGetElementPtr True (TyInt 8) base [off]
+        , ILoad (TyInt 8) (ValTmp baseTmp) Nothing False
+        , ICast CZExt (ValTmp (baseTmp + 1)) (TyInt 64) ]
+lowerIndexInt8OffAddr ty _ _ _ =
+  Left ("MstgToLlvm: indexInt8OffAddr# needs a pointer base lane, got: " ++ show ty)
+
+-- | Lower @writeInt8OffAddr#@: @i8@ GEP then store of the @i8@
+-- value (callers truncate to @i8@ first, as the byte lane does).
+-- Fail-closed unless the base travels on the pointer lane.
+lowerWriteInt8OffAddr :: LlvmType -> LlvmValue -> LlvmValue -> LlvmValue -> Int -> Either String [LlvmInst]
+lowerWriteInt8OffAddr TyPtr base off val baseTmp =
+  Right [ IGetElementPtr True (TyInt 8) base [off]
+        , IStore val (ValTmp baseTmp) Nothing False ]
+lowerWriteInt8OffAddr ty _ _ _ _ =
+  Left ("MstgToLlvm: writeInt8OffAddr# needs a pointer base lane, got: " ++ show ty)
+
+-- | Lower @writeWord64Array#@: store one @i64@ at payload byte
+-- @8 + 8*index@ of a mutable byte array (word-0 count header).
+-- @baseTmp@ is the @mul@ result index; @add@, GEP follow it.
+-- Fail-closed unless the buffer travels on the pointer lane.
+lowerWriteWord64Array :: LlvmType -> LlvmValue -> LlvmValue -> LlvmValue -> Int -> Either String [LlvmInst]
+lowerWriteWord64Array TyPtr buf idx val baseTmp =
+  Right [ IBinop BMul [] (TyInt 64) idx (ValConst (ConstInt (TyInt 64) 8))
+        , IBinop BAdd [] (TyInt 64) (ValTmp baseTmp) (ValConst (ConstInt (TyInt 64) 8))
+        , IGetElementPtr True (TyInt 8) buf [ValTmp (baseTmp + 1)]
+        , IStore val (ValTmp (baseTmp + 2)) Nothing False ]
+lowerWriteWord64Array ty _ _ _ _ =
+  Left ("MstgToLlvm: writeWord64Array# needs a pointer buffer lane, got: " ++ show ty)
+
+-- | One 128-bit SIMD primop shape.
+data Simd128Primop
+  = SimdBinop !Binop
+  | SimdNegate
+  | SimdBroadcast
+  deriving (Eq, Show)
+
+simd128Lanes :: [(String, LlvmType)]
+simd128Lanes =
+  [ ("Int8X16", TyVector 16 (TyInt 8)), ("Int16X8", TyVector 8 (TyInt 16))
+  , ("Int32X4", TyVector 4 (TyInt 32)), ("Int64X2", TyVector 2 (TyInt 64))
+  , ("Word8X16", TyVector 16 (TyInt 8)), ("Word16X8", TyVector 8 (TyInt 16))
+  , ("Word32X4", TyVector 4 (TyInt 32)), ("Word64X2", TyVector 2 (TyInt 64))
+  , ("FloatX4", TyVector 4 TyFloat), ("DoubleX2", TyVector 2 TyDouble)
+  ]
+
+-- | Resolve an operator prefix at a lane: 'plus'\/@minus@\/@times@
+-- take the integer or float opcode by lane, @divide@ is float-only,
+-- @and@\/@or@\/@xor@ integer-only, the rest are lane-uniform.
+simd128ResolveOp :: String -> Bool -> Maybe Simd128Primop
+simd128ResolveOp op floatLane = case (op, floatLane) of
+  ("plus", True) -> Just (SimdBinop BFAdd)
+  ("plus", False) -> Just (SimdBinop BAdd)
+  ("minus", True) -> Just (SimdBinop BFSub)
+  ("minus", False) -> Just (SimdBinop BSub)
+  ("times", True) -> Just (SimdBinop BFMul)
+  ("times", False) -> Just (SimdBinop BMul)
+  ("divide", True) -> Just (SimdBinop BFDiv)
+  ("and", False) -> Just (SimdBinop BAnd)
+  ("or", False) -> Just (SimdBinop BOr)
+  ("xor", False) -> Just (SimdBinop BXor)
+  ("negate", _) -> Just SimdNegate
+  ("broadcast", _) -> Just SimdBroadcast
+  _ -> Nothing
+
+simd128ElemBits :: LlvmType -> Maybe Int
+simd128ElemBits (TyInt w) = Just w
+simd128ElemBits TyFloat = Just 32
+simd128ElemBits TyDouble = Just 64
+simd128ElemBits _ = Nothing
+
+-- | Whether the type is a 128-bit vector of scalar lanes.
+isSimd128Type :: LlvmType -> Bool
+isSimd128Type (TyVector n e) = case simd128ElemBits e of
+  Just bits -> n >= 1 && toInteger n * toInteger bits == 128
+  Nothing -> False
+isSimd128Type _ = False
+
+-- | Validate a 128-bit SIMD lane, refusing scalars, aggregates
+-- and vectors of any other total width.
+validateSimd128Type :: LlvmType -> Either String ()
+validateSimd128Type ty
+  | isSimd128Type ty = Right ()
+  | otherwise = Left ("MstgToLlvm: not a 128-bit SIMD vector type: " ++ show ty)
+
+-- | Classify a GHC 128-bit SIMD primop spelling with its lane;
+-- 'Nothing' for unknown spellings, non-128 lanes, and
+-- lane\/operator mismatches (integer @divide@, float @and@).
+simd128PrimopByName :: String -> Maybe (LlvmType, Simd128Primop)
+simd128PrimopByName name = case matches of
+  ((laneName, lane) : _) -> case simd128ResolveOp opName (isFloatLaneType lane) of
+    Nothing -> Nothing
+    Just prim -> Just (lane, prim)
+    where
+      opName = take (length name - length laneName - 1) name
+  [] -> Nothing
+  where
+    -- The lane is the known @<Elem>X<N>@ suffix before the @#@.
+    matches = [ (lname, ty) | (lname, ty) <- simd128Lanes
+                            , (lname ++ "#") `isSuffixOf` name ]
+
+-- | Lower one 128-bit vector binary op, failing closed on a
+-- non-128 lane or a float\/integer operator mismatch.
+lowerSimd128Binop :: LlvmType -> Binop -> LlvmValue -> LlvmValue -> Either String LlvmInst
+lowerSimd128Binop ty op a b = case validateSimd128Type ty of
+  Left e -> Left e
+  Right () -> case (ty, isFloatBinop op, isIntBinop op) of
+    (TyVector _ e, True, _)
+      | isFloatLaneType e -> Right (IBinop op [] ty a b)
+    (TyVector _ e, _, True)
+      | not (isFloatLaneType e) -> Right (IBinop op [] ty a b)
+    _ -> Left ("MstgToLlvm: SIMD128 binop " ++ show op ++ " on mismatched lane: " ++ show ty)
+
+-- | Lower 128-bit vector negation: @fneg@ on float lanes,
+-- @sub zero, x@ on integer lanes.
+lowerSimd128Negate :: LlvmType -> LlvmValue -> Either String LlvmInst
+lowerSimd128Negate ty a = case validateSimd128Type ty of
+  Left e -> Left e
+  Right () -> case ty of
+    TyVector _ e
+      | isFloatLaneType e -> Right (IFNeg ty a)
+      | otherwise -> Right (IBinop BSub [] ty (ValConst (simd128Zero ty)) a)
+    _ -> Left ("MstgToLlvm: SIMD128 negate on non-vector lane: " ++ show ty)
+
+simd128Zero :: LlvmType -> LlvmConst
+simd128Zero (TyVector n e) = ConstVector (replicate (fromIntegral n) zeroElem)
+  where
+    zeroElem = case e of
+      TyInt w -> ConstInt (TyInt w) 0
+      TyFloat -> ConstFloat 0
+      TyDouble -> ConstDouble 0
+      _ -> ConstNull
+simd128Zero _ = ConstNull
+
+-- | Lower a 128-bit broadcast: @insertelement@ the scalar at
+-- lane 0 of the zero vector, then @shufflevector@ it across all
+-- lanes with the all-zero mask. @baseTmp@ is the insertelement
+-- result index.
+lowerSimd128Broadcast :: LlvmType -> LlvmValue -> Int -> Either String [LlvmInst]
+lowerSimd128Broadcast ty scalar baseTmp = case validateSimd128Type ty of
+  Left e -> Left e
+  Right () -> Right
+    [ IInsertElement (ValConstTy ty ConstZeroInit) scalar (ValConst (ConstInt (TyInt 32) 0))
+    , IShuffleVector (ValTmp baseTmp) (ValTmp baseTmp)
+        (ValConst (ConstVector (replicate count0 (ConstInt (TyInt 32) 0)))) ]
+  where
+    count0 = case ty of
+      TyVector n _ -> fromIntegral n
+      _ -> 0
+
+-- | Fail-closed SIMD audit (See Note [W279 Vector/SIMD and
+-- Sub-Word Memory Ops]): a vector binop\/fneg on a zero-count
+-- vector or a non-scalar element lane refuses, as does a
+-- @shufflevector@ whose constant mask is not all zeros (a
+-- broadcast mask smuggled into a non-broadcast shuffle) or has
+-- an empty lane list. 'Nothing' when clean.
+auditSimd128 :: LlvmModule -> Maybe String
+auditSimd128 m = firstJustMay [ auditFunc f | f <- modFuncs m ]
+  where
+    firstJustMay [] = Nothing
+    firstJustMay (Just e : _) = Just e
+    firstJustMay (Nothing : rest) = firstJustMay rest
+    auditFunc f = case funBody f of
+      Nothing -> Nothing
+      Just blocks -> firstJustMay [ auditInst inst
+                                  | blk <- blocks, inst <- blockInsts blk ]
+    auditInst inst = case inst of
+      IBinop _ _ ty _ _ -> auditVecTy ty
+      IFNeg ty _ -> auditVecTy ty
+      IShuffleVector _ _ (ValConst (ConstVector mask)) ->
+        case mask of
+          [] -> Just "MstgToLlvm: shufflevector with an empty mask"
+          _ | all isZeroIdx mask -> Nothing
+            | otherwise -> Just "MstgToLlvm: shufflevector mask is not a broadcast (all-zero) mask"
+      _ -> Nothing
+    isZeroIdx (ConstInt _ 0) = True
+    isZeroIdx _ = False
+    auditVecTy (TyVector 0 _) =
+      Just "MstgToLlvm: vector binop on a zero-count vector"
+    auditVecTy (TyVector _ e)
+      | isScalarElem e = Nothing
+      | otherwise =
+          Just ("MstgToLlvm: vector binop on non-scalar element lane: " ++ show e)
+    auditVecTy _ = Nothing
+    isScalarElem TyFloat = True
+    isScalarElem TyDouble = True
+    isScalarElem (TyInt w) = w >= 1
+    isScalarElem _ = False
