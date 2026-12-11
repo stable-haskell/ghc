@@ -3,6 +3,7 @@ package ghcjvm.compiler;
 
 import static java.lang.constant.ConstantDescs.CD_boolean;
 import static java.lang.constant.ConstantDescs.CD_double;
+import static java.lang.constant.ConstantDescs.CD_float;
 import static java.lang.constant.ConstantDescs.CD_int;
 import static java.lang.constant.ConstantDescs.CD_Object;
 import static java.lang.constant.ConstantDescs.CD_long;
@@ -491,6 +492,9 @@ final class PureWorkerLowering {
   private static final Map<String, MultiDef> MULTI_OPS = Map.of(
       "addIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
       "subIntC#", new MultiDef(Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT),
+      // w286-e02: unsigned add with carry out (# low, carry #), the twin
+      // of subWordC# below (WordArithmeticFamily.carryOp(false,..)).
+      "addWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT),
       "plusWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD),
       "subWordC#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.INT),
       "timesWord2#", new MultiDef(Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD));
@@ -557,6 +561,14 @@ final class PureWorkerLowering {
           def(PrimCat.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
       Map.entry("notI#",
           def(PrimCat.NEGNOT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      // w286-e02: wide Int# negation (the emitter's NEGNOT arm already
+      // routes every negateInt* name to lneg; only admission was missing)
+      // and the total overflow probe (0 iff the signed product provably
+      // fits, mirroring IntFamily's multiplyHigh sign-extension test).
+      Map.entry("negateInt#",
+          def(PrimCat.NEGNOT, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
+      Map.entry("mulIntMayOflo#",
+          def(PrimCat.BINARY, Rep.Kind.INT, Rep.Kind.INT, Rep.Kind.INT)),
       Map.entry("and#",
           def(PrimCat.BINARY, Rep.Kind.WORD, Rep.Kind.WORD, Rep.Kind.WORD)),
       Map.entry("or#",
@@ -746,6 +758,17 @@ final class PureWorkerLowering {
           def(PrimCat.CONV, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.DOUBLE)),
       Map.entry("double2Float#",
           def(PrimCat.CONV, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.FLOAT)),
+      // w286-e02: raw-bit FP casts (total; the eager families transport
+      // bits on the long lane, here the native FP lane converts once via
+      // the java.lang.Double/Float raw-bit statics in fpConv).
+      Map.entry("castDoubleToWord64#",
+          def(PrimCat.CONV, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.WORD64)),
+      Map.entry("castWord64ToDouble#",
+          def(PrimCat.CONV, Rep.Kind.WORD64, Rep.Kind.WORD64, Rep.Kind.DOUBLE)),
+      Map.entry("castFloatToWord32#",
+          def(PrimCat.CONV, Rep.Kind.FLOAT, Rep.Kind.FLOAT, Rep.Kind.WORD32)),
+      Map.entry("castWord32ToFloat#",
+          def(PrimCat.CONV, Rep.Kind.WORD32, Rep.Kind.WORD32, Rep.Kind.FLOAT)),
       Map.entry("fmaddDouble#",
           new PrimDef(PrimCat.FMA, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, Rep.Kind.DOUBLE, 0)),
       Map.entry("fmsubDouble#",
@@ -6375,6 +6398,13 @@ final class PureWorkerLowering {
   /** W23: pure-{@code <init>} multi-result carriers (see {@code UnboxedRet}). */
   static final ClassDesc CD_UNBOXED_RET = ClassDesc.of("ghcjvm.rts.UnboxedRet");
   private static final ClassDesc CD_JLONG = ClassDesc.of("java.lang.Long");
+  /** w286-e02: raw-bit FP cast statics (see {@link Emitter#fpConv}). */
+  private static final ClassDesc CD_JDOUBLE = ClassDesc.of("java.lang.Double");
+  private static final ClassDesc CD_JFLOAT = ClassDesc.of("java.lang.Float");
+  private static final MethodTypeDesc MT_D_LONG = MethodTypeDesc.of(CD_long, CD_double);
+  private static final MethodTypeDesc MT_LONG_D = MethodTypeDesc.of(CD_double, CD_long);
+  private static final MethodTypeDesc MT_F_INT = MethodTypeDesc.of(CD_int, CD_float);
+  private static final MethodTypeDesc MT_INT_F = MethodTypeDesc.of(CD_float, CD_int);
   /** W20-4: {@code Math.unsignedMultiplyHigh} for {@code timesWord2#}. */
   private static final ClassDesc CD_MATH = ClassDesc.of("java.lang.Math");
   private static final MethodTypeDesc MT_J_LONG_INT = MethodTypeDesc.of(CD_int, CD_long);
@@ -8176,6 +8206,12 @@ final class PureWorkerLowering {
             FloatLaneLowering.emitFpBinary(name, m.cb);
             break;
           }
+          // w286-e02: mulIntMayOflo# is not a plain product; it yields the
+          // 0/1 overflow probe (see emitMulIntMayOflo).
+          if (name.equals("mulIntMayOflo#")) {
+            emitMulIntMayOflo(op);
+            break;
+          }
           Consumer<CodeBuilder> emit = BINARY_EMIT.get(name);
           if (emit == null) {
             emit = sizedBinaryEmit(name);
@@ -8192,15 +8228,18 @@ final class PureWorkerLowering {
           // names, and malformed arities all keep their existing path.
           Arg survivor = binaryIdentitySurvivor(name, op.args());
           if (survivor != null) {
+            // w286-e02: no re-narrow on this path: the surviving operand is
+            // already in canonical lane form (binder locals and litWord
+            // results alike), so the w278 re-narrow was redundant masking
+            // at this pure primop boundary.
             loadArg(survivor);
           } else {
             loadArg(op.args().get(0));
             loadArg(op.args().get(1));
             emit.accept(m.cb);
+            // w278: sized results re-narrow to their canonical lane form.
+            narrowResult(def.out());
           }
-          // w278: sized results re-narrow to their canonical lane form
-          // (a no-op on already-canonical survivor operands).
-          narrowResult(def.out());
         }
         case SHIFT -> {
           Consumer<CodeBuilder> emit = SHIFT_EMIT.get(name);
@@ -8810,11 +8849,60 @@ final class PureWorkerLowering {
     }
 
     /**
+     * w286-e02: {@code mulIntMayOflo#} on the stack, mirroring
+     * {@code IntFamily} instruction for instruction: the result is 1 iff
+     * {@code Math.multiplyHigh(a, b)} differs from the sign-extension of
+     * the truncated product {@code a * b} (0 exactly when the product
+     * provably fits). Stack: {@code [low, low>>63, high] -> [low, cmp]}.
+     */
+    void emitMulIntMayOflo(OpE op) throws Codegen.Failure {
+      loadArg(op.args().get(0));
+      loadArg(op.args().get(1));
+      m.cb.lmul();
+      m.cb.dup();
+      m.cb.bipush(63);
+      m.cb.lshr();
+      loadArg(op.args().get(0));
+      loadArg(op.args().get(1));
+      m.cb.invokestatic(CD_MATH, "multiplyHigh", EmitterSupport.JJ_J);
+      EmitterSupport.swapTopLongs(m.cb);
+      m.cb.lcmp();
+      m.cb.pop2();
+      CompareFamily.selectNonzero(m.cb);
+    }
+
+    /**
      * W19-1: FP lane conversion. Lane-crossing conversions are single JVM
      * instructions; unsigned word widening materializes through a temp so it
      * reuses {@link EmitterSupport#unsignedToFloating} bit-for-bit.
      */
     void fpConv(String name, OpE op) throws Codegen.Failure {
+      // w286-e02: raw-bit casts. The eager families leave these as the
+      // identity on the long bit-lane; on the native FP lanes the same
+      // bits cross through the java.lang raw-bit statics exactly once.
+      if ("castDoubleToWord64#".equals(name)) {
+        loadArg(op.args().get(0));
+        m.cb.invokestatic(CD_JDOUBLE, "doubleToRawLongBits", MT_D_LONG);
+        return;
+      }
+      if ("castWord64ToDouble#".equals(name)) {
+        loadArg(op.args().get(0));
+        m.cb.invokestatic(CD_JDOUBLE, "longBitsToDouble", MT_LONG_D);
+        return;
+      }
+      if ("castFloatToWord32#".equals(name)) {
+        loadArg(op.args().get(0));
+        m.cb.invokestatic(CD_JFLOAT, "floatToRawIntBits", MT_F_INT);
+        m.cb.i2l();
+        narrow(32);
+        return;
+      }
+      if ("castWord32ToFloat#".equals(name)) {
+        loadArg(op.args().get(0));
+        m.cb.l2i();
+        m.cb.invokestatic(CD_JFLOAT, "intBitsToFloat", MT_INT_F);
+        return;
+      }
       if ("word2Double#".equals(name)) {
         Codegen.Local t = tmp(Rep.WORD);
         loadArg(op.args().get(0));
@@ -9665,6 +9753,28 @@ final class PureWorkerLowering {
           m.cb.lconst_1();
           m.cb.labelBinding(done);
           storeLocal(r0);
+        }
+        case "addWordC#" -> {
+          // w286-e02: (# low sum, carry-out #); carry iff the truncated
+          // sum wrapped below its first addend (WordArithmeticFamily.
+          // carryOp(false, 0, 1)), mirroring the plusWord2# arm below
+          // with the result order unswapped.
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.ladd();
+          storeLocal(r0);
+          loadLocal(r0);
+          loadLocal(x);
+          m.cb.invokestatic(CD_JLONG, "compareUnsigned", EmitterSupport.JJ_I);
+          Label one = m.cb.newLabel();
+          Label done = m.cb.newLabel();
+          m.cb.iflt(one);
+          m.cb.lconst_0();
+          m.cb.goto_(done);
+          m.cb.labelBinding(one);
+          m.cb.lconst_1();
+          m.cb.labelBinding(done);
+          storeLocal(r1);
         }
         case "subWordC#" -> {
           loadLocal(x);
