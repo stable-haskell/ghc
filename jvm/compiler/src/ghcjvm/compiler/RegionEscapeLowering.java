@@ -1320,6 +1320,17 @@ public final class RegionEscapeLowering {
       }
       return new Decision(Outcome.SINKABLE, "single-cold-escape");
     }
+    // w284-s4b: a short-lived pair (exactly 2 fields, live values, every
+    // scrutiny foldable above) escaping at most twice as a whole value
+    // sinks like the single-escape case: whole-value occurrences are
+    // tail positions, so at most one executes per dynamic path and each
+    // sunk ConE materializes at most once -- no shared box is observable
+    // across occurrences. Call-argument/constructor-field uses stay
+    // ESCAPING (uses.bad above), as do non-pair multi-escapes.
+    if (uses.valueExprs.size() == 2 && desc.fieldReps() != null
+        && desc.fieldReps().size() == 2 && !isBoxSeamCtor(desc, con.con())) {
+      return new Decision(Outcome.SINKABLE, "short-lived-pair-sink");
+    }
     return new Decision(Outcome.ESCAPING, "multi-escape");
   }
 

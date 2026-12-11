@@ -446,7 +446,12 @@ public final class ImportDirectLowering {
       // excluded). Filed evidence above always wins over the table.
       var combinator = CombinatorSpecializer.knownCombinator(callee);
       if (combinator == null) {
-        return null;
+        // w284-s4b: strict boot/container helpers outside the canonical
+        // combinator table carry their own saturated evidence here.
+        combinator = strictHelper(callee);
+        if (combinator == null) {
+          return null;
+        }
       }
       return CombinatorSpecializer.combinatorSiteBroken(combinator, arity, invokeType)
           ? Boolean.TRUE : Boolean.FALSE;
@@ -454,6 +459,92 @@ public final class ImportDirectLowering {
     boolean broken = CombinatorSpecializer.knownSiteBroken(
         callee, arity, known.arity(), known.reps(), known.strictness(), invokeType);
     return broken ? Boolean.TRUE : Boolean.FALSE;
+  }
+
+  /**
+   * w284-s4b: canonical evidence for strict boot/container helpers not
+   * in {@link CombinatorSpecializer}'s table, or null. Exact canonical
+   * family+module only (same canonicalization as the known-callee
+   * key): {@code base} list {@code takeWhile}/{@code dropWhile} (all
+   * boxed); strict-{@code containers} {@code empty}/{@code singleton}/
+   * {@code insertWith}/{@code insertWithKey}/{@code alter}/
+   * {@code fromListWith}/{@code fromSet} shapes and {@code keys}/
+   * {@code elems}/{@code assocs} projections, {@code Data.Set}
+   * {@code singleton}/{@code subsetOf}/{@code isSubsetOf}. Map shapes
+   * carry the leading {@code Ord} dictionary boxed lane (IntMap: none,
+   * word-lane key first); strict-module key/value insertions are
+   * {@code S}. Filed evidence always wins (checked before this table);
+   * saturating lane-exact sites link direct, every other shape fails
+   * closed via {@code combinatorSiteBroken}. Lazy
+   * {@code Data.Map}/{@code Data.IntMap} stay excluded. Test-visible.
+   */
+  static CombinatorSpecializer.KnownCombinator strictHelper(Ident callee) {
+    if (callee == null || callee.isLocal() || callee.name() == null
+        || callee.unit() == null || callee.module() == null) {
+      return null;
+    }
+    String family = CombinatorSpecializer.canonicalLibraryUnit(callee.unit());
+    String module = CombinatorSpecializer.canonicalModule(callee.unit(), callee.module());
+    String name = callee.name();
+    if ("base".equals(family) && ("GHC.List".equals(module) || "Data.List".equals(module))) {
+      return switch (name) {
+        case "takeWhile", "dropWhile" -> helper(name, "L", "L");
+        default -> null;
+      };
+    }
+    if (!"containers".equals(family)) {
+      return null;
+    }
+    return switch (module) {
+      case "Data.Map.Strict" -> switch (name) {
+        case "empty" -> helper(name);
+        case "keys", "elems", "assocs" -> helper(name, "L");
+        case "singleton" -> helper(name, "L", "S", "S");
+        case "alter" -> helper(name, "L", "L", "S", "L");
+        case "insertWith", "insertWithKey" -> helper(name, "L", "L", "S", "S", "L");
+        case "fromListWith" -> helper(name, "L", "L", "S");
+        case "fromSet" -> helper(name, "L", "L", "S");
+        default -> null;
+      };
+      case "Data.IntMap.Strict" -> switch (name) {
+        case "empty" -> helper(name);
+        case "keys", "elems", "assocs" -> helper(name, "L");
+        case "singleton" -> intHelper(name, "S", "S");
+        case "alter" -> intHelper(name, "L", "S", "L");
+        case "insertWith", "insertWithKey" -> intHelper(name, "L", "S", "S", "L");
+        case "fromListWith" -> helper(name, "L", "S");
+        default -> null;
+      };
+      case "Data.Set" -> switch (name) {
+        case "empty" -> helper(name);
+        case "singleton" -> helper(name, "S");
+        case "subsetOf", "isSubsetOf" -> helper(name, "L", "L", "L");
+        default -> null;
+      };
+      default -> null;
+    };
+  }
+
+  /** An all-boxed-lane strict helper (nullary {@code empty} included). */
+  private static CombinatorSpecializer.KnownCombinator helper(String name, String... strict) {
+    List<Jstg.Rep> reps = new ArrayList<>(strict.length);
+    for (int i = 0; i < strict.length; i++) {
+      reps.add(Jstg.Rep.LIFTED);
+    }
+    return new CombinatorSpecializer.KnownCombinator(name, strict.length,
+        List.copyOf(reps), List.of(strict));
+  }
+
+  /** An IntMap strict helper: word-lane key second when a function leads. */
+  private static CombinatorSpecializer.KnownCombinator intHelper(String name, String... strict) {
+    List<Jstg.Rep> reps = new ArrayList<>(strict.length);
+    int keyPos = "insertWith".equals(name) || "insertWithKey".equals(name)
+        || "alter".equals(name) ? 1 : 0;
+    for (int i = 0; i < strict.length; i++) {
+      reps.add(i == keyPos ? Jstg.Rep.INT : Jstg.Rep.LIFTED);
+    }
+    return new CombinatorSpecializer.KnownCombinator(name, strict.length,
+        List.copyOf(reps), List.of(strict));
   }
 
   /** Test-observable: drop every filed known callee (probe isolation). */
