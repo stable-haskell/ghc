@@ -134,13 +134,18 @@ public final class Apply {
    * discipline are byte-identical.
    */
   static int wordCountOf(Pap pap) {
+    // W294: flat arms only (see Note [W294 Lane-Table Slimming] below).
     return switch (pap.shapeTag) {
       case Pap.TAG_C0, Pap.TAG_R1, Pap.TAG_R2 -> 0;
       case Pap.TAG_W1, Pap.TAG_W1R1, Pap.TAG_W1R2 -> 1;
       case Pap.TAG_W2, Pap.TAG_W2R1, Pap.TAG_W2R2 -> 2;
-      case Pap.TAG_N -> ((Pap.N) pap).words.length;
-      default -> pap.wordCount();
+      default -> wordCountSlow(pap);
     };
+  }
+
+  /** W294 cold arm of {@link #wordCountOf}: array-backed length or virtual fallback. */
+  private static int wordCountSlow(Pap pap) {
+    return pap.shapeTag == Pap.TAG_N ? ((Pap.N) pap).words.length : pap.wordCount();
   }
 
   /**
@@ -148,14 +153,37 @@ public final class Apply {
    * Saturation Fast Path] in {@link Pap}.
    */
   static int refCountOf(Pap pap) {
+    // W294: flat arms only (see Note [W294 Lane-Table Slimming] below).
     return switch (pap.shapeTag) {
       case Pap.TAG_C0, Pap.TAG_W1, Pap.TAG_W2 -> 0;
       case Pap.TAG_R1, Pap.TAG_W1R1, Pap.TAG_W2R1 -> 1;
       case Pap.TAG_R2, Pap.TAG_W1R2, Pap.TAG_W2R2 -> 2;
-      case Pap.TAG_N -> ((Pap.N) pap).refs.length;
-      default -> pap.refCount();
+      default -> refCountSlow(pap);
     };
   }
+
+  /** W294 cold arm of {@link #refCountOf}: array-backed length or virtual fallback. */
+  private static int refCountSlow(Pap pap) {
+    return pap.shapeTag == Pap.TAG_N ? ((Pap.N) pap).refs.length : pap.refCount();
+  }
+
+  /*
+   * Note [W294 Lane-Table Slimming and Shared Saturation Tail]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The count/reps/descriptor tables above carried their array-backed
+   * (TAG_N) and the descriptor table its nine flat arms inline (88/155/71B),
+   * and the four two-argument enterSaturated* tails each repeated the
+   * checking-fill + next-upgrade + fuel tail. The N arms now ride
+   * wordCountSlow/refCountSlow/argRepsSlow twins, infoOf is one unsigned
+   * tag-range test (flat tags are exactly 0..8; TAG_N and every forward tag
+   * keep the virtual info() fallback, corrupt negative tags mask above 8
+   * and also fall back), and the four tails share finishSaturated
+   * (clearR0 preserves enterSaturatedWW's fast-lane r[0] clear exactly).
+   * Same values, same order, same fills, same fuel debit: pure code-shape
+   * motion so the hot tables and saturation entries stay comfortably
+   * under Graal/C2 inline thresholds at the higher-order-PAP call sites
+   * (INV-STACK-001..005, INV-QUAL-004/006 unchanged; no new flags).
+   */
 
   /**
    * Out-of-range indices fall back to the virtual accessor so the thrown
@@ -237,9 +265,13 @@ public final class Apply {
       case Pap.TAG_W1R2 -> ((Pap.W1R2) pap).reps;
       case Pap.TAG_W2R1 -> ((Pap.W2R1) pap).reps;
       case Pap.TAG_W2R2 -> ((Pap.W2R2) pap).reps;
-      case Pap.TAG_N -> ((Pap.N) pap).argReps();
-      default -> pap.argReps();
+      default -> argRepsSlow(pap);
     };
+  }
+
+  /** W294 cold arm of {@link #argRepsOf} (See Note [W294 Lane-Table Slimming]). */
+  private static byte[] argRepsSlow(Pap pap) {
+    return pap.shapeTag == Pap.TAG_N ? ((Pap.N) pap).argReps() : pap.argReps();
   }
 
   /** W43: shared with {@link ApplyBootstrap}; see {@link #wordAt}. */
@@ -330,19 +362,9 @@ public final class Apply {
 
   /** W289: package-visible so {@link Pap} tails reuse this tableswitch. */
   static Info infoOf(Pap pap) {
-    return switch (pap.shapeTag) {
-      case Pap.TAG_C0,
-          Pap.TAG_W1,
-          Pap.TAG_W2,
-          Pap.TAG_R1,
-          Pap.TAG_R2,
-          Pap.TAG_W1R1,
-          Pap.TAG_W1R2,
-          Pap.TAG_W2R1,
-          Pap.TAG_W2R2 ->
-          Pap.derivedInfo(pap.fun);
-      default -> pap.info();
-    };
+    // W294: flat tags are exactly 0..8 (TAG_W2R2); the unsigned mask keeps
+    // TAG_N, forward tags, and corrupt negative tags on the virtual fallback.
+    return (pap.shapeTag & 0xFF) <= Pap.TAG_W2R2 ? Pap.derivedInfo(pap.fun) : pap.info();
   }
 
   /**
@@ -1942,9 +1964,23 @@ public final class Apply {
     Pap.installCapturesInto(pap, f);
     f.r[nr] = a0;
     f.r[nr + 1] = a1;
+    return finishSaturated(f, pap, wLen, rLen, false);
+  }
+
+  /**
+   * W294 shared saturation tail of the four two-argument {@code
+   * enterSaturated*} arms (See Note [W294 Lane-Table Slimming]): checking
+   * lane fills, the Wave 34AJ real-entry upgrade, and the fuel debit are
+   * verbatim the tails they replace; {@code clearR0} preserves
+   * {@code enterSaturatedWW}'s fast-lane {@code r[0]} clear at {@code rLen
+   * == 0} (the checking fill covers it in that branch, as before).
+   */
+  private static int finishSaturated(Fiber f, Pap pap, int wLen, int rLen, boolean clearR0) {
     if (!FAST_RUNTIME || f.checking) {
       Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
       Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
+    } else if (clearR0 && rLen == 0) {
+      f.r[0] = null;
     }
     // Wave 34AJ: enter the real entry (see tryDirectVoid).
     f.next = pap.resolvedFun();
@@ -1973,13 +2009,7 @@ public final class Apply {
     Pap.installCapturesInto(pap, f);
     f.w[nw] = a1;
     f.r[nr] = a0;
-    if (!FAST_RUNTIME || f.checking) {
-      Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
-      Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
-    }
-    // Wave 34AJ: enter the real entry (see tryDirectVoid).
-    f.next = pap.resolvedFun();
-    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    return finishSaturated(f, pap, wLen, rLen, false);
   }
 
   static int enterSaturatedWR(Fiber f, Pap pap, long a0, Object a1) {
@@ -2004,13 +2034,7 @@ public final class Apply {
     Pap.installCapturesInto(pap, f);
     f.w[nw] = a0;
     f.r[nr] = a1;
-    if (!FAST_RUNTIME || f.checking) {
-      Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
-      Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
-    }
-    // Wave 34AJ: enter the real entry (see tryDirectVoid).
-    f.next = pap.resolvedFun();
-    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    return finishSaturated(f, pap, wLen, rLen, false);
   }
 
   static int enterSaturatedWW(Fiber f, Pap pap, long a0, long a1) {
@@ -2034,15 +2058,7 @@ public final class Apply {
     Pap.installCapturesInto(pap, f);
     f.w[nw] = a0;
     f.w[nw + 1] = a1;
-    if (!FAST_RUNTIME || f.checking) {
-      Arrays.fill(f.w, wLen, Abi.REGISTER_CAPACITY, 0L);
-      Arrays.fill(f.r, rLen, Abi.REGISTER_CAPACITY, null);
-    } else if (rLen == 0) {
-      f.r[0] = null;
-    }
-    // Wave 34AJ: enter the real entry (see tryDirectVoid).
-    f.next = pap.resolvedFun();
-    return FAST_RUNTIME && --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
+    return finishSaturated(f, pap, wLen, rLen, true);
   }
 
   /**

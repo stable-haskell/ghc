@@ -56,8 +56,7 @@ public interface Stack {
       pushContinuation(i);
     } catch (RuntimeException e) {
       // See Note [W291 Atomic Fused Defaults]: never strand the argument.
-      rollbackPush(w0, r0, e);
-      throw e;
+      throw rollbackPush(w0, r0, e);
     }
   }
 
@@ -69,8 +68,7 @@ public interface Stack {
       pushW(v);
       pushContinuation(i);
     } catch (RuntimeException e) {
-      rollbackPush(w0, r0, e);
-      throw e;
+      throw rollbackPush(w0, r0, e);
     }
   }
 
@@ -106,8 +104,11 @@ public interface Stack {
    * Pop back to the ({@code words0}, {@code refs0}) entry depths after a
    * refused fused push; a rollback failure is suppressed onto {@code cause}
    * so the original refusal always reaches the caller (See Note [W291 ...]).
+   * W294: returns {@code cause} so every fused default and pair helper
+   * rethrows through this one-liner catch instead of carrying its own
+   * rollback-plus-rethrow handler bytecode.
    */
-  private void rollbackPush(int words0, int refs0, RuntimeException cause) {
+  private RuntimeException rollbackPush(int words0, int refs0, RuntimeException cause) {
     try {
       while (depthRefs() > refs0) {
         popR();
@@ -118,6 +119,7 @@ public interface Stack {
     } catch (RuntimeException rollbackFailure) {
       cause.addSuppressed(rollbackFailure);
     }
+    return cause;
   }
 
   /*
@@ -188,8 +190,7 @@ public interface Stack {
       pushRefFrame(first, firstInfo);
       pushRefFrame(second, secondInfo);
     } catch (RuntimeException e) {
-      rollbackPush(w0, r0, e);
-      throw e;
+      throw rollbackPush(w0, r0, e);
     }
     return true;
   }
@@ -205,8 +206,7 @@ public interface Stack {
       pushWordFrame(first, firstInfo);
       pushRefFrame(second, secondInfo);
     } catch (RuntimeException e) {
-      rollbackPush(w0, r0, e);
-      throw e;
+      throw rollbackPush(w0, r0, e);
     }
     return true;
   }
@@ -222,8 +222,7 @@ public interface Stack {
       pushRefFrame(first, firstInfo);
       pushWordFrame(second, secondInfo);
     } catch (RuntimeException e) {
-      rollbackPush(w0, r0, e);
-      throw e;
+      throw rollbackPush(w0, r0, e);
     }
     return true;
   }
@@ -239,8 +238,7 @@ public interface Stack {
       pushWordFrame(first, firstInfo);
       pushWordFrame(second, secondInfo);
     } catch (RuntimeException e) {
-      rollbackPush(w0, r0, e);
-      throw e;
+      throw rollbackPush(w0, r0, e);
     }
     return true;
   }

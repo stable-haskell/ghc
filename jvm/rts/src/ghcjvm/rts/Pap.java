@@ -1596,6 +1596,16 @@ public abstract sealed class Pap
         R2 p = (R2) this;
         return ofW1R2(info(), eff, w, p.r0, p.r1, canonicalReps(0b011, 3), left);
       }
+      default:
+        // W294: mixed-reps arms ride the cold twin (mirror of
+        // extendVoidFlatMixed) so this hot table stays small.
+        return extendWordFlatMixed(w, left, eff);
+    }
+  }
+
+  /** W294 cold mixed-lane arm of {@link #extendWordFlat}; same contract. */
+  private Pap extendWordFlatMixed(long w, int left, Info eff) {
+    switch (shapeTag) {
       case TAG_W1R1: {
         W1R1 p = (W1R1) this;
         int pm = repsMaskOrNegative(p.reps);
@@ -1638,6 +1648,16 @@ public abstract sealed class Pap
         W2 p = (W2) this;
         return ofW2R1(info(), eff, p.w0, p.w1, r, canonicalReps(0b100, 3), left);
       }
+      default:
+        // W294: mixed-reps arms ride the cold twin (mirror of
+        // extendVoidFlatMixed) so this hot table stays small.
+        return extendRefFlatMixed(r, left, eff);
+    }
+  }
+
+  /** W294 cold mixed-lane arm of {@link #extendRefFlat}; same contract. */
+  private Pap extendRefFlatMixed(Object r, int left, Info eff) {
+    switch (shapeTag) {
       case TAG_W1R1: {
         W1R1 p = (W1R1) this;
         int pm = repsMaskOrNegative(p.reps);
@@ -1763,6 +1783,12 @@ public abstract sealed class Pap
     if (flat != null) {
       return flat;
     }
+    // W294: wide/exotic flat-miss tail rides the cold twin below.
+    return applyWordGeneral(w, left, eff);
+  }
+
+  /** W294 cold general arm of {@link #applyWord}: the adopt tail verbatim. */
+  private Object applyWordGeneral(long w, int left, Info eff) {
     int nw = Apply.wordCountOf(this);
     long[] grown = new long[nw + 1];
     Apply.copyWordsInto(this, grown, 0);
@@ -1805,6 +1831,12 @@ public abstract sealed class Pap
     if (flat != null) {
       return flat;
     }
+    // W294: wide/exotic flat-miss tail rides the cold twin below.
+    return applyRefGeneral(r, left, eff);
+  }
+
+  /** W294 cold general arm of {@link #applyRef}: the adopt tail verbatim. */
+  private Object applyRefGeneral(Object r, int left, Info eff) {
     long[] keepWords = snapshotWords();
     int nr = Apply.refCountOf(this);
     Object[] grown = new Object[nr + 1];
@@ -2211,45 +2243,68 @@ public abstract sealed class Pap
    * <p>W42: the array-backed arm is the cold {@link #installCapturesSlow}
    * helper (out of line, at/under C2 {@code FreqInlineSize} for the hot
    * table); behavior is identical to the inline bulk copy it replaces.
+   *
+   * <p>W294: each multi-field arm casts once into a local instead of one
+   * {@code checkcast} per field read, and the mixed-reps arms of {@link
+   * #extendWordFlat}/{@link #extendRefFlat} plus the flat-miss adopt tails
+   * of {@link #applyWord}/{@link #applyRef} ride cold twins
+   * ({@code extendWordFlatMixed}/{@code extendRefFlatMixed}/
+   * {@code applyWordGeneral}/{@code applyRefGeneral}, mirroring {@link
+   * #extendVoidFlatMixed}). Same stores, order, reps, and faults; the hot
+   * tables drop from the 323B cliff edge so Graal/C2 keep them inlined at
+   * saturation sites (See Note [W294 Lane-Table Slimming] in {@link Apply}).
    */
   private void installCaptures(Fiber f) {
+    // W294: one cast per arm into a local (was one checkcast per field).
     switch (this.shapeTag) {
       case TAG_C0:
         break;
       case TAG_R1:
         f.r[0] = ((R1) this).r0;
         break;
-      case TAG_R2:
-        f.r[0] = ((R2) this).r0;
-        f.r[1] = ((R2) this).r1;
+      case TAG_R2: {
+        R2 p = (R2) this;
+        f.r[0] = p.r0;
+        f.r[1] = p.r1;
         break;
+      }
       case TAG_W1:
         f.w[0] = ((W1) this).w0;
         break;
-      case TAG_W1R1:
-        f.w[0] = ((W1R1) this).w0;
-        f.r[0] = ((W1R1) this).r0;
+      case TAG_W1R1: {
+        W1R1 p = (W1R1) this;
+        f.w[0] = p.w0;
+        f.r[0] = p.r0;
         break;
-      case TAG_W1R2:
-        f.w[0] = ((W1R2) this).w0;
-        f.r[0] = ((W1R2) this).r0;
-        f.r[1] = ((W1R2) this).r1;
+      }
+      case TAG_W1R2: {
+        W1R2 p = (W1R2) this;
+        f.w[0] = p.w0;
+        f.r[0] = p.r0;
+        f.r[1] = p.r1;
         break;
-      case TAG_W2:
-        f.w[0] = ((W2) this).w0;
-        f.w[1] = ((W2) this).w1;
+      }
+      case TAG_W2: {
+        W2 p = (W2) this;
+        f.w[0] = p.w0;
+        f.w[1] = p.w1;
         break;
-      case TAG_W2R1:
-        f.w[0] = ((W2R1) this).w0;
-        f.w[1] = ((W2R1) this).w1;
-        f.r[0] = ((W2R1) this).r0;
+      }
+      case TAG_W2R1: {
+        W2R1 p = (W2R1) this;
+        f.w[0] = p.w0;
+        f.w[1] = p.w1;
+        f.r[0] = p.r0;
         break;
-      case TAG_W2R2:
-        f.w[0] = ((W2R2) this).w0;
-        f.w[1] = ((W2R2) this).w1;
-        f.r[0] = ((W2R2) this).r0;
-        f.r[1] = ((W2R2) this).r1;
+      }
+      case TAG_W2R2: {
+        W2R2 p = (W2R2) this;
+        f.w[0] = p.w0;
+        f.w[1] = p.w1;
+        f.r[0] = p.r0;
+        f.r[1] = p.r1;
         break;
+      }
       default:
         installCapturesSlow(f);
         break;
@@ -2279,43 +2334,56 @@ public abstract sealed class Pap
    * Single-Pass Saturation].
    */
   static void installCapturesInto(Pap pap, Fiber f) {
+    // W294: one cast per arm into a local (was one checkcast per field).
     switch (pap.shapeTag) {
       case TAG_C0:
         break;
       case TAG_R1:
         f.r[0] = ((R1) pap).r0;
         break;
-      case TAG_R2:
-        f.r[0] = ((R2) pap).r0;
-        f.r[1] = ((R2) pap).r1;
+      case TAG_R2: {
+        R2 p = (R2) pap;
+        f.r[0] = p.r0;
+        f.r[1] = p.r1;
         break;
+      }
       case TAG_W1:
         f.w[0] = ((W1) pap).w0;
         break;
-      case TAG_W1R1:
-        f.w[0] = ((W1R1) pap).w0;
-        f.r[0] = ((W1R1) pap).r0;
+      case TAG_W1R1: {
+        W1R1 p = (W1R1) pap;
+        f.w[0] = p.w0;
+        f.r[0] = p.r0;
         break;
-      case TAG_W1R2:
-        f.w[0] = ((W1R2) pap).w0;
-        f.r[0] = ((W1R2) pap).r0;
-        f.r[1] = ((W1R2) pap).r1;
+      }
+      case TAG_W1R2: {
+        W1R2 p = (W1R2) pap;
+        f.w[0] = p.w0;
+        f.r[0] = p.r0;
+        f.r[1] = p.r1;
         break;
-      case TAG_W2:
-        f.w[0] = ((W2) pap).w0;
-        f.w[1] = ((W2) pap).w1;
+      }
+      case TAG_W2: {
+        W2 p = (W2) pap;
+        f.w[0] = p.w0;
+        f.w[1] = p.w1;
         break;
-      case TAG_W2R1:
-        f.w[0] = ((W2R1) pap).w0;
-        f.w[1] = ((W2R1) pap).w1;
-        f.r[0] = ((W2R1) pap).r0;
+      }
+      case TAG_W2R1: {
+        W2R1 p = (W2R1) pap;
+        f.w[0] = p.w0;
+        f.w[1] = p.w1;
+        f.r[0] = p.r0;
         break;
-      case TAG_W2R2:
-        f.w[0] = ((W2R2) pap).w0;
-        f.w[1] = ((W2R2) pap).w1;
-        f.r[0] = ((W2R2) pap).r0;
-        f.r[1] = ((W2R2) pap).r1;
+      }
+      case TAG_W2R2: {
+        W2R2 p = (W2R2) pap;
+        f.w[0] = p.w0;
+        f.w[1] = p.w1;
+        f.r[0] = p.r0;
+        f.r[1] = p.r1;
         break;
+      }
       default:
         pap.installCapturesSlow(f);
         break;

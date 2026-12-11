@@ -5966,15 +5966,16 @@ public sealed class Thunk implements Blocker
         Object raw = slotAcquireOf(cur);
         if (raw != UNEVAL_SENTINEL) {
           if (raw instanceof Con) {
-            if (settledStackIntact(f, expectedReturnInfo, expectedReturnDepth)) {
+            // W294: one folded leave/r0/return tail (was duplicated per
+            // arm); the intact pop still precedes the leave, and the
+            // mismatch arm still pops nothing. Same statuses, same order.
+            boolean intact = settledStackIntact(f, expectedReturnInfo, expectedReturnDepth);
+            if (intact) {
               f.popFrame(expectedReturnInfo);
-              f.leaveDirect();
-              f.r[0] = raw;
-              return Integer.MIN_VALUE;
             }
             f.leaveDirect();
             f.r[0] = raw;
-            return Abi.RETURN;
+            return intact ? Integer.MIN_VALUE : Abi.RETURN;
           }
           if (raw instanceof Thunk next) {
             cur = next;
