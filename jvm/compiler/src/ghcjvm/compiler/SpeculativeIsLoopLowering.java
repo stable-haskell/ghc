@@ -1106,11 +1106,12 @@ public final class SpeculativeIsLoopLowering {
 
   /**
    * The checked register update. Bitwise updates never overflow; {@code add}
-   * and {@code sub} carry the exact sign-bit test
-   * ({@code ((a^r)&(b^r)) < 0} and {@code ((a^b)&(a^r)) < 0}, mirroring the
-   * per-op IS speculation predicates); {@code mul} carries {@code
-   * mulIntMayOflo#} (zero ⟺ certain no-overflow). Overflow deopts to the
-   * slow loop with the current state boxed.
+   * and {@code sub} ride the fused two-result carry primops {@code
+   * addIntC#}/{@code subIntC#} (truncated result plus exact signed-overflow
+   * flag in one multi-result case, the same {@code IntFamily.signedOverflow}
+   * sequence the old five-case sign-bit chain spelled out); {@code mul}
+   * carries {@code mulIntMayOflo#} (zero ⟺ certain no-overflow). Overflow
+   * deopts to the slow loop with the current state boxed.
    */
   private static Expr buildStep(Match m, Ident goWId, Binder accH, Binder idxH,
       Binder mskH, Expr slowCall, Set<String> taken) {
@@ -1149,40 +1150,31 @@ public final class SpeculativeIsLoopLowering {
       case "integerXor", "integerAnd", "integerOr" ->
         primCase(update, rH, recCall);
       case "integerAdd", "integerSub" -> {
-        boolean isAdd = outer.equals("integerAdd");
-        Binder t1 = tmpBinder(taken, "t1W", rep);
-        // w281: the and-result and the overflow case reuse the dead t1
-        // binder (its value was consumed computing the and/isNeg; neither
-        // arm reads it), and xor2 reuses the dead x binder (consumed by
-        // the update and, for add, by xor2's own scrutinee, which is
-        // evaluated before the rebound store), instead of two fresh
-        // locals per checked hot step.
-        Binder t = t1;
-        // t1 = acc ^ r; x-slot = (add ? x : acc) ^ r; t = t1 & x-slot.
-        // ADD overflows iff ((a^r)&(x^r)) < 0; SUB iff ((a^x)&(a^r)) < 0.
-        OpE xor1 = new OpE(primop("xorI#"),
-            List.of(new VarArg(accH.id()),
-                new VarArg(isAdd ? rH.id() : xH.id())),
-            List.of(Rep.INT), null);
-        OpE xor2 = new OpE(primop("xorI#"),
-            List.of(new VarArg(isAdd ? xH.id() : accH.id()), new VarArg(rH.id())),
-            List.of(Rep.INT), null);
-        OpE and = new OpE(primop("andI#"),
-            List.of(new VarArg(t1.id()), new VarArg(xH.id())),
-            List.of(Rep.INT), null);
-        OpE isNeg = new OpE(primop("<#"),
-            List.of(new VarArg(t.id()), new LitArg(intLit(0))),
-            List.of(Rep.INT), null);
-        // w280: the overflow case reuses the dead t binder (its value was
-        // consumed computing isNeg; neither arm reads it) instead of a
-        // fresh cW local, saving one frame slot per checked hot step.
-        CaseE overflow = new CaseE(isNeg, t,
+        // w288-e12: one fused two-result carry primop replaces the old
+        // update + xor1 + xor2 + and + isNeg primop-case chain (five case
+        // bindings and three dead temporaries per hot iteration). The
+        // multi-result case binds the truncated result (rH, the update's
+        // own binder) and the exact 0/1 overflow flag together; the flag
+        // case then branches lit-1 (overflow, deopt slow) vs default
+        // (certain no-overflow, hot recCall), mirroring the mul arm.
+        // addIntC#/subIntC# are registered two-result primops
+        // (IntFamily.signedOverflow: flag 1 ⟺ signed overflow), so the
+        // partition is exact with no third outcome.
+        String carryOp = outer.equals("integerAdd") ? "addIntC#" : "subIntC#";
+        Binder flagH = tmpBinder(taken, "cW", Rep.INT);
+        OpE fused = new OpE(primop(carryOp),
+            List.of(new VarArg(accH.id()), new VarArg(xH.id())),
+            List.of(Rep.INT, Rep.INT), null);
+        // The flag case reuses the dead x binder (consumed by the fused
+        // carry scrutinee; neither arm reads it) instead of a fresh local.
+        CaseE flagCase = new CaseE(new App(flagH.id(), List.of()), xH,
             new AltType("prim", 0, null, Rep.INT),
             List.of(
                 new Alt("lit", null, intLit(1), List.of(), slowCall),
                 new Alt("default", null, null, List.of(), recCall)));
-        yield primCase(update, rH,
-            primCase(xor1, t1, primCase(xor2, xH, primCase(and, t, overflow))));
+        yield new CaseE(fused, new Binder(rH.id(), List.of(rep, Rep.INT), false),
+            new AltType("multi", 2, null, null),
+            List.of(new Alt("data", null, null, List.of(rH, flagH), flagCase)));
       }
       case "integerMul" -> {
         OpE mayOvf = new OpE(primop("mulIntMayOflo#"),

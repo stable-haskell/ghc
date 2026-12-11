@@ -751,7 +751,7 @@ public final class FoldShowLowering {
    * field rep. See Note [Boxed-Char consumer inline].
    */
   private record InlineUse(Closure consumer, Ident accFormal, Ident chFormal,
-      boolean boxedChar, boolean word8Char, boolean charDirect, Ident directField,
+      boolean boxedChar, boolean word8Char, boolean charDirect, List<Ident> directFields,
       Expr directBody) {}
 
   /*
@@ -761,20 +761,24 @@ public final class FoldShowLowering {
    * (`case c of C# w -> sink acc w`) or discards it (counting sink). The
    * boxed inline paid a per-byte `let chL = C# cw` ConRhs thunk plus box
    * (and the applied-formal gate refused the case shape entirely, keeping
-   * the legacy ConE case). When the sole char use is that single-field
-   * C# case scrutinee, the case peels to its alt body and the field
-   * binder binds straight to the loop's `chr#` lane: no Con, no thunk.
-   * When the char is never referenced, chr#+C# vanish altogether. Any
-   * other use (escape, multi-use, wrong field rep, case-binder capture)
-   * declines fail-closed to the boxed/legacy path. See
-   * {@link #stripCharCase} and the gate in {@link #resolveInlineConsumer}.
+   * the legacy ConE case). When every char use is a single-field C# case
+   * scrutinee, each such case peels to its alt body and its field binder
+   * binds straight to the loop's `chr#` lane: no Con, no thunk. w288-e12
+   * generalizes the peel from the unique destructure to every destructure
+   * on sibling branches (a sink matching the char in two arms previously
+   * marked the match a duplicate and fell back to the per-byte box); the
+   * gate still demands every peeled case binder dead and no remaining
+   * char reference. When the char is never referenced, chr#+C# vanish
+   * altogether. Any other use (escape, multi-use as a value, wrong field
+   * rep, case-binder capture) declines fail-closed to the boxed/legacy
+   * path. See {@link #stripCharCase} and the gate in
+   * {@link #resolveInlineConsumer}.
    */
-  private record CharCase(Ident field, Ident caseBinder, Expr body) {}
+  private record CharCase(List<Ident> fields, List<Ident> caseBinders, Expr body) {}
 
-  /** Mutable peel state for {@link #stripCharCase} (single match only). */
+  /** Mutable peel state for {@link #stripCharCase} (every match). */
   private static final class CharStrip {
-    boolean dup;
-    CharCase hit;
+    final List<CharCase> hits = new ArrayList<>();
   }
 
   /**
@@ -870,16 +874,16 @@ public final class FoldShowLowering {
     // the peeled C# case scrutinee (or no use at all) is admitted here;
     // the applied-formal refusal below still guards every other shape.
     boolean charDirect = false;
-    Ident directField = null;
+    List<Ident> directFields = List.of();
     Expr directBody = fc.body();
     if (boxedChar) {
       try {
         CharCase cc = stripCharCase(fc.body(), chKey, charField);
         if (cc != null && countRefs(cc.body(), chKey, Set.of()) == 0
-            && (cc.caseBinder() == null
-                || countRefs(cc.body(), cc.caseBinder().key(), Set.of()) == 0)) {
+            && cc.caseBinders().stream()
+                .allMatch(cb -> countRefs(cc.body(), cb.key(), Set.of()) == 0)) {
           charDirect = true;
-          directField = cc.field();
+          directFields = cc.fields();
           directBody = cc.body();
         } else if (cc == null && countRefs(fc.body(), chKey, Set.of()) == 0) {
           charDirect = true;
@@ -887,7 +891,7 @@ public final class FoldShowLowering {
         }
       } catch (NullPointerException | IndexOutOfBoundsException ex) {
         charDirect = false;
-        directField = null;
+        directFields = List.of();
         directBody = fc.body();
       }
     }
@@ -898,21 +902,29 @@ public final class FoldShowLowering {
       }
     }
     return new InlineUse(fc, fc.args().get(0).id(), fc.args().get(1).id(), boxedChar,
-        word8Char, charDirect, directField, directBody);
+        word8Char, charDirect, directFields, directBody);
   }
 
   /**
-   * See Note [Direct-field sink lane]: peel the unique
-   * {@code case <ch> of C# w -> body} scrutinee-use to {@code body}
-   * (field binder left as a dangling key the caller substitutes with the
+   * See Note [Direct-field sink lane]: peel every
+   * {@code case <ch> of C# w -> body} scrutinee-use to {@code body} (each
+   * field binder left as a dangling key the caller substitutes with the
    * loop's chr# lane binder). Null when no such single-field alg case
-   * exists; a second match marks {@code dup} and also answers null.
-   * Throws on malformed subtrees so the caller declines fail-closed.
+   * exists. Throws on malformed subtrees so the caller declines fail-closed.
    */
   private static CharCase stripCharCase(Expr body, String chKey, Rep charField) {
     CharStrip st = new CharStrip();
     Expr out = xformCharCase(body, chKey, charField, Set.of(), st);
-    return st.dup || st.hit == null ? null : new CharCase(st.hit.field(), st.hit.caseBinder(), out);
+    if (st.hits.isEmpty()) {
+      return null;
+    }
+    List<Ident> fields = new ArrayList<>();
+    List<Ident> caseBinders = new ArrayList<>();
+    for (CharCase hit : st.hits) {
+      fields.addAll(hit.fields());
+      caseBinders.addAll(hit.caseBinders());
+    }
+    return new CharCase(List.copyOf(fields), List.copyOf(caseBinders), out);
   }
 
   private static Expr xformCharCase(
@@ -923,7 +935,7 @@ public final class FoldShowLowering {
       Alt alt = c.alts() != null && c.alts().size() == 1 ? c.alts().get(0) : null;
       Binder fb = alt == null || alt.binders() == null || alt.binders().size() != 1
           ? null : alt.binders().get(0);
-      boolean peel = !bound.contains(chKey) && !st.dup
+      boolean peel = !bound.contains(chKey)
           && scrut instanceof App a && a.fun() != null && chKey.equals(a.fun().key())
           && a.args() != null && a.args().isEmpty()
           && c.altType() != null && "alg".equals(c.altType().t())
@@ -931,12 +943,9 @@ public final class FoldShowLowering {
           && fb.reps() != null && fb.reps().size() == 1
           && charField.equals(fb.reps().get(0));
       if (peel) {
-        if (st.hit != null) {
-          st.dup = true;
-          return cur;
-        }
         Ident cbId = c.binder() == null ? null : c.binder().id();
-        st.hit = new CharCase(fb.id(), cbId, alt.rhs());
+        st.hits.add(new CharCase(List.of(fb.id()),
+            cbId == null ? List.of() : List.of(cbId), alt.rhs()));
         Set<String> inner = new LinkedHashSet<>(bound);
         if (cbId != null) {
           inner.add(cbId.key());
@@ -1411,8 +1420,8 @@ public final class FoldShowLowering {
       Map<String, Ident> sub = new LinkedHashMap<>();
       sub.put(inline.accFormal().key(), accF.id());
       sub.put(inline.chFormal().key(), cwB.id());
-      if (inline.directField() != null) {
-        sub.put(inline.directField().key(), cwB.id());
+      for (Ident df : inline.directFields()) {
+        sub.put(df.key(), cwB.id());
       }
       Expr inlinedBody = inlineSubst(inline.directBody(), sub, taken);
       perByte = new CaseE(inlinedBody, rB,
@@ -1461,7 +1470,7 @@ public final class FoldShowLowering {
     // See Note [Unboxed-Word8 consumer lane]: chr# is identity-to-bytes
     // here (ASCII digits), so the WORD8 lane feeds w8B straight through.
     Expr chrStep = inline != null && (inline.word8Char()
-        || (inline.charDirect() && inline.directField() == null)) ? perByte
+        || (inline.charDirect() && inline.directFields().isEmpty())) ? perByte
         : primCase(new OpE(primop("chr#"), List.of(new VarArg(w8B.id())),
             List.of(Rep.INT), null), cwB, perByte);
     Expr idxStep = primCase(new OpE(primop("indexWord8Array#"),

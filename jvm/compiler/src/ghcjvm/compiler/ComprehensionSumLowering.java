@@ -426,7 +426,8 @@ public final class ComprehensionSumLowering {
     }
     String outerHeadKey = nested ? prod.consAlt().binders().get(0).id().key() : null;
     Ctx ctx = new Ctx(prod, sum, prodCl, sumCl, fusedId, accFormal,
-        accNextId, elemId, ctors, formalSub, new LinkedHashMap<>(), outerHeadKey);
+        accNextId, elemId, ctors, formalSub, new LinkedHashMap<>(), new LinkedHashMap<>(),
+        outerHeadKey);
     Alt fusedNil = new Alt("data", identOf(ctors, prod.nilKey()), null, List.of(),
         new App(accId, List.of()));
     List<Alt> fusedAlts = new ArrayList<>(2);
@@ -1409,11 +1410,18 @@ public final class ComprehensionSumLowering {
    * filter may also yield. {@code formalSub} renames producer-formal keys
    * to the fused loop formals; {@code holeUses} counts formal-keyed hole
    * next-state arguments during fusion for the occurrence gate.
+   * {@code headField} (w288-e12, mutable spine state) maps a cons-head
+   * variable key to the lane-word field binder of the box case currently
+   * destructuring it on the fusion spine, so the filter shape splices the
+   * accumulator step over that field directly instead of re-casing the
+   * head box per element. Entries are dropped whenever a binder shadows
+   * the head or the field (see {@link #shadowHeadField}) and restored
+   * around sibling alternatives.
    */
   private record Ctx(Prod prod, Sum sum, Closure prodCl, Closure sumCl,
       Ident fused, Binder accFormal, Ident accNext, Ident elemBinder,
       Map<String, Constructor> ctors, Map<String, Ident> formalSub,
-      Map<String, Integer> holeUses, String outerHeadKey) {
+      Map<String, Integer> holeUses, Map<String, Ident> headField, String outerHeadKey) {
     String prodKey() {
       return prod.prod().key();
     }
@@ -1561,7 +1569,12 @@ public final class ComprehensionSumLowering {
       throw refuse("box variable is not used exactly once");
     }
     Map<String, Arg> boxWords = Map.of(b.binder().id().key(), cr.args().get(0));
-    return fuseArmBox(l.body(), ctx, wordVars, boxWords);
+    // w288-e12: the box binder shadows head-field entries inside the let body.
+    Map<String, Ident> savedLet = saveHeadField(ctx);
+    shadowHeadField(ctx, b.binder().id().key());
+    Expr fusedLet = fuseArmBox(l.body(), ctx, wordVars, boxWords);
+    restoreHeadField(ctx, savedLet);
+    return fusedLet;
   }
 
   /**
@@ -1623,7 +1636,12 @@ public final class ComprehensionSumLowering {
       }
       Map<String, Arg> more = new LinkedHashMap<>(boxWords);
       more.put(b.binder().id().key(), cr.args().get(0));
-      return fuseArmBox(l.body(), ctx, wordVars, Map.copyOf(more));
+      // w288-e12: the box binder shadows head-field entries inside the let body.
+      Map<String, Ident> savedLet = saveHeadField(ctx);
+      shadowHeadField(ctx, b.binder().id().key());
+      Expr fusedLet = fuseArmBox(l.body(), ctx, wordVars, Map.copyOf(more));
+      restoreHeadField(ctx, savedLet);
+      return fusedLet;
     }
     if (e instanceof CaseE c) {
       if (c.scrut() instanceof App s && s.fun().key().equals(prodKey)) {
@@ -1639,7 +1657,29 @@ public final class ComprehensionSumLowering {
     return fuseArmCase(c, ctx, wordVars, Map.of());
   }
 
+  /** Drop head-field entries shadowed by binder {@code key} (head or field). */
+  private static void shadowHeadField(Ctx ctx, String key) {
+    ctx.headField().entrySet().removeIf(
+        e -> e.getKey().equals(key) || e.getValue().key().equals(key));
+  }
+
+  /** Snapshot/restore the mutable head-field spine state around a subtree. */
+  private static Map<String, Ident> saveHeadField(Ctx ctx) {
+    return new LinkedHashMap<>(ctx.headField());
+  }
+
+  private static void restoreHeadField(Ctx ctx, Map<String, Ident> saved) {
+    ctx.headField().clear();
+    ctx.headField().putAll(saved);
+  }
+
   private static Expr fuseArmCase(CaseE c, Ctx ctx, Set<String> wordVars, Map<String, Arg> boxWords) {
+    // w288-e12: the case binder shadows any head-field entry for its key
+    // inside this case; sibling alternatives restore via per-alt snapshots.
+    Map<String, Ident> savedCase = saveHeadField(ctx);
+    if (c.binder() != null && c.binder().id() != null) {
+      shadowHeadField(ctx, c.binder().id().key());
+    }
     Set<String> words = new LinkedHashSet<>(wordVars);
     Rep lane = ctx.sum.lane();
     // The case binder of a total word scrutinee names an evaluated word.
@@ -1658,13 +1698,26 @@ public final class ComprehensionSumLowering {
     String boxKey = boxKeyOf(ctx);
     Rep laneOf = ctx.sum.lane();
     boolean scrutIsApp = c.scrut() instanceof App;
+    // w288-e12: a box case directly over a cons-head variable proves the
+    // head is that box on this arm; remember its lane field binder so the
+    // build hole below skips the consumer's per-element re-case.
+    String headVar = null;
+    if (c.scrut() instanceof App sa && sa.fun() != null && sa.args() != null
+        && sa.args().isEmpty()) {
+      String k = sa.fun().key();
+      if (k.equals(ctx.yKey()) || k.equals(ctx.outerHeadKey())) {
+        headVar = k;
+      }
+    }
     List<Alt> alts = new ArrayList<>(c.alts().size());
     for (int i = 0, n = c.alts().size(); i < n; i++) {
       Alt a = c.alts().get(i);
+      Map<String, Ident> savedAlt = saveHeadField(ctx);
       Set<String> branch = new LinkedHashSet<>(words);
       if (a.binders() != null) {
         for (Binder bb : a.binders()) {
           branch.remove(bb.id().key());
+          shadowHeadField(ctx, bb.id().key());
         }
       }
       // An I# field binder names an evaluated word on its own arm. This is
@@ -1676,6 +1729,9 @@ public final class ComprehensionSumLowering {
           && a.binders().size() == 1
           && laneOf.equals(singleRep(a.binders().get(0)))) {
         branch.add(a.binders().get(0).id().key());
+        if (headVar != null) {
+          ctx.headField().put(headVar, a.binders().get(0).id());
+        }
       }
       Expr rhs;
       if (boxWords.isEmpty()) {
@@ -1684,7 +1740,9 @@ public final class ComprehensionSumLowering {
         rhs = fuseArmBox(a.rhs(), ctx, branch, boxWords);
       }
       alts.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      restoreHeadField(ctx, savedAlt);
     }
+    restoreHeadField(ctx, savedCase);
     return new CaseE(c.scrut(), c.binder(), c.altType(), List.copyOf(alts));
   }
 
@@ -1781,6 +1839,15 @@ public final class ComprehensionSumLowering {
 
   /** Filter shape: the head flows through; mirror the element case. */
   private static Expr filterElem(VarArg head, List<Arg> tail, Ctx ctx) {
+    // w288-e12: on a spine where the arm already destructured this head
+    // box (`case y of I# v -> ... build ...`), the head provably is the
+    // consumer's box constructor here, so the element case (and its
+    // default, unreachable on this arm) collapses to the accumulator
+    // step over the destructured field: one data case per element saved.
+    Ident headField = ctx.headField().get(head.id().key());
+    if (headField != null) {
+      return accStep(ctx, new VarArg(headField), tail);
+    }
     Sum sum = ctx.sum;
     Binder elemBinder = new Binder(ctx.elemBinder(), List.of(Rep.LIFTED), false);
     CaseE step = accStep(ctx, new VarArg(sum.fieldBinder().id()), tail);
