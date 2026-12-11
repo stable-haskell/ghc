@@ -93,7 +93,8 @@ class Triad(unittest.TestCase):
         src = PURE.read_text(encoding="utf-8")
         for pin in ('"negateInt#"', '"mulIntMayOflo#"', '"castDoubleToWord64#"',
                     '"castFloatToWord32#"', '"addWordC#"', "emitMulIntMayOflo",
-                    "doubleToRawLongBits", "no re-narrow on this path"):
+                    "doubleToRawLongBits", "no re-narrow on this path",
+                    "m.cb.dup2();\n      storeLocal(low)"):
             self.assertIn(pin, src, f"missing pin: {pin}")
         self.assertLessEqual(len(Path(__file__).read_text(encoding="utf-8").splitlines()), 135)
         self.assertEqual(find_banned_git_log_s([Path(__file__)]), [])

@@ -8853,21 +8853,23 @@ final class PureWorkerLowering {
      * {@code IntFamily} instruction for instruction: the result is 1 iff
      * {@code Math.multiplyHigh(a, b)} differs from the sign-extension of
      * the truncated product {@code a * b} (0 exactly when the product
-     * provably fits). Stack: {@code [low, low>>63, high] -> [low, cmp]}.
+     * provably fits). The truncated product rides one staging local
+     * ({@code IntFamily}'s result slot): {@code [exp, high] -> [cmp]} with
+     * no cross-category stack surgery.
      */
     void emitMulIntMayOflo(OpE op) throws Codegen.Failure {
+      Codegen.Local low = tmp(Rep.INT);
       loadArg(op.args().get(0));
       loadArg(op.args().get(1));
       m.cb.lmul();
-      m.cb.dup();
+      m.cb.dup2();
+      storeLocal(low);
       m.cb.bipush(63);
       m.cb.lshr();
       loadArg(op.args().get(0));
       loadArg(op.args().get(1));
       m.cb.invokestatic(CD_MATH, "multiplyHigh", EmitterSupport.JJ_J);
-      EmitterSupport.swapTopLongs(m.cb);
       m.cb.lcmp();
-      m.cb.pop2();
       CompareFamily.selectNonzero(m.cb);
     }
 
