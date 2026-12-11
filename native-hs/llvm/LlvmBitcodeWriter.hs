@@ -1831,11 +1831,19 @@ validateFunc f = dupCheck `seq` pass1 `seq` pass2 `seq` pass3 `seq` pass4
           predSet = Set.fromList preds
           got = map snd pairs
           dup = length got /= Map.size (Map.fromList (zip got (repeat () :: [()])) )
-      in if length got /= length preds || any (`Set.notMember` predSet) got || dup
-         then werr ("phi entries do not match predecessors of block "
-                    ++ blkName ++ ": got " ++ show got
-                    ++ " but predecessors are " ++ show preds)
-         else ()
+          -- See Note [W281 PHI dominance bounds]: an empty PHI in a
+          -- predecessor-free block (entry) passed the length check
+          -- below (0 == 0) and encoded to bitcode every LLVM
+          -- verifier refuses; refuse it at emission like the
+          -- reader now refuses it at decode.
+          emptyPhi = null pairs
+      in if emptyPhi
+         then werr ("phi with no incoming values in block " ++ blkName)
+         else if length got /= length preds || any (`Set.notMember` predSet) got || dup
+              then werr ("phi entries do not match predecessors of block "
+                         ++ blkName ++ ": got " ++ show got
+                         ++ " but predecessors are " ++ show preds)
+              else ()
     checkPhi _ _ = ()
     succs b = case lastMay (blockInsts b) of
       Nothing -> werr ("internal: empty block in succs: " ++ blockName b)

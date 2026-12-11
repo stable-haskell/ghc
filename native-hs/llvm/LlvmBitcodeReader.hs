@@ -65,6 +65,7 @@ import Data.Bits ((.&.), complement, shiftL, shiftR, xor)
 import Data.Char (chr)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 import Data.Word (Word8, Word32, Word64)
 import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 
@@ -2433,10 +2434,16 @@ decAtomicRMW fe nextId ws = do
 -- | @[ty, (delta, bb)...]@: deltas are sign-rotated @nextId - valId@.
 decPhi :: FEnv -> Int -> [Word64] -> Either String (LlvmInst, Maybe LlvmType)
 decPhi fe nextId ws = case ws of
-  (tyW : rest) -> do
-    ty <- geTypeAt (feMod fe) tyW
-    pairs <- decPhiPairs fe nextId ty rest
-    Right (IPhi ty pairs, Just ty)
+  (tyW : rest) -> if null rest
+    -- See Note [W281 PHI dominance bounds]: a PHI with no incoming
+    -- pairs decodes (in the entry block, whose predecessor list is
+    -- empty, even the whole-body predecessor check passes it) to a
+    -- node every LLVM verifier refuses; refuse it at the record.
+    then Left "bitcode: PHI with no incoming values"
+    else do
+      ty <- geTypeAt (feMod fe) tyW
+      pairs <- decPhiPairs fe nextId ty rest
+      Right (IPhi ty pairs, Just ty)
   _ -> Left "bitcode: bad PHI record"
   where
     decPhiPairs
@@ -2684,6 +2691,7 @@ decFunction ge rf params blk = case blkItems blk of
     (insts, fe1) <- decInstSeq fe (funcBase fe) recs
     blks <- splitBlocks n (map fst insts)
     checkDangling (feInstNext fe1) (map fst insts)
+    checkPhiStructure blks
     Right blks
   _ -> Left ("bitcode function block: missing DECLAREBLOCKS in "
             ++ rfName rf)
@@ -2791,6 +2799,127 @@ isTerminator (ICondBr _ _ _) = True
 isTerminator (ISwitch _ _ _ _) = True
 isTerminator IUnreachable = True
 isTerminator _ = False
+
+-- | Note [W281 PHI dominance bounds]: 'decPhi' validates each PHI
+-- operand's type and incoming block index against the
+-- DECLAREBLOCKS count, but never against the assembled body, so a
+-- crafted FUNCTION_BLOCK thawed to a module the writer itself
+-- refuses to re-encode (its @validateFunc@ pass 2 crashes with a
+-- bare @error@ instead of a 'Left'): PHIs below the first
+-- non-PHI instruction, incoming entries that are duplicated, name
+-- a non-predecessor, or miss a predecessor, and branch targets
+-- naming no assembled block. Worse, a PHI operand could be a
+-- result defined in a block that does not dominate the incoming
+-- predecessor -- on that edge the value does not exist yet, which
+-- LLVM's verifier rejects ("PHI operand does not dominate").
+-- Mirror the writer's pass 2 here as total 'Left' refusals, and
+-- add the dominance half: a 'ValTmp' PHI operand's defining block
+-- must dominate the incoming predecessor block (a back-edge PHI
+-- operand defined in the header or latch passes, because the
+-- header dominates the latch). Unreachable blocks keep the
+-- universal dominator set, so their PHIs stay permissive exactly
+-- as the verifier tolerates unreachable code.
+checkPhiStructure :: [LlvmBlock] -> Either String ()
+checkPhiStructure blks = do
+  mapM_ checkTarget (concatMap succNames blks)
+  mapM_ checkGrouped blks
+  mapM_ checkEntries indexed
+  mapM_ checkOperands indexed
+  where
+    indexed = zip [0 ..] blks
+    nb = length blks
+    idxOf = Map.fromList [ (blockName b, i) | (i, b) <- indexed ]
+    nameOf = Map.fromList [ (i, blockName b) | (i, b) <- indexed ]
+    succNames b = case lastMay (blockInsts b) of
+      Just (IBr t)             -> [t]
+      Just (ICondBr _ t e)     -> [t, e]
+      Just (ISwitch _ _ d cs)  -> d : map snd cs
+      _                        -> []
+    nameIdx ctx n = case Map.lookup n idxOf of
+      Just i -> Right i
+      Nothing -> Left ("bitcode: dangling block reference in " ++ ctx ++ ": " ++ show n)
+    checkTarget n = nameIdx "terminator" n >> Right ()
+    -- Predecessors with edge multiplicity (a conditional branch to
+    -- the same block twice files it twice), exactly as the
+    -- writer's @predMap@ in @validateFunc@ files them.
+    predMult = foldr filePred Map.empty indexed
+      where
+        filePred (bi, b) m = foldr
+          (\sn acc -> case Map.lookup sn idxOf of
+             Just si -> Map.insertWith (++) si [bi] acc
+             Nothing -> acc) m (succNames b)
+    predSetOf bi = Set.fromList (Map.findWithDefault [] bi predMult)
+    isPhiI (IPhi _ _) = True
+    isPhiI _ = False
+    checkGrouped b
+      | any isPhiI (snd (span isPhiI (blockInsts b))) =
+          Left ("bitcode: phi not grouped at top of block " ++ blockName b)
+      | otherwise = Right ()
+    checkEntries (bi, b) = mapM_ checkOne [ p | IPhi _ p <- blockInsts b ]
+      where
+        checkOne pairs = do
+          got <- mapM (nameIdx "PHI incoming block" . snd) pairs
+          let preds = Map.findWithDefault [] bi predMult
+              predNames = [ Map.findWithDefault "?" p nameOf | p <- preds ]
+              dup = length got /= Set.size (Set.fromList got)
+              bad = dup || length got /= length preds
+                    || any (`Set.notMember` predSetOf bi) got
+          if null pairs
+            then Left "bitcode: PHI with no incoming values"
+            else if bad
+              then Left ("bitcode: PHI entries do not match predecessors of block "
+                         ++ blockName b ++ ": got " ++ show (map snd pairs)
+                         ++ " but predecessors are " ++ show predNames)
+              else Right ()
+    -- Defining block of every result, mirroring the @mt@ accounting
+    -- of 'decInstSeq' (calls produce a result iff non-void).
+    produces (ICall _ _ ft _ _ _) = case ft of
+      TyFun r _ _ -> r /= TyVoid
+      _           -> False
+    produces (IStore _ _ _ _) = False
+    produces (IStoreAtomic _ _ _ _ _) = False
+    produces (IFence _ _) = False
+    produces (IRet _) = False
+    produces (IBr _) = False
+    produces (ICondBr _ _ _) = False
+    produces (ISwitch _ _ _ _) = False
+    produces IUnreachable = False
+    produces _ = True
+    defMap = goBlocks Map.empty 0 indexed
+      where
+        goBlocks !m _ [] = m
+        goBlocks !m !k ((bi, b) : rest) = goBlocks m1 k1 rest
+          where
+            (m1, k1) = goInsts m k bi (blockInsts b)
+        goInsts !m !k _ [] = (m, k)
+        goInsts !m !k bi (i : is)
+          | produces i = goInsts (Map.insert k bi m) (k + 1) bi is
+          | otherwise = goInsts m k bi is
+    doms = goFix dom0
+      where
+        univ = Set.fromList [0 .. nb - 1]
+        dom0 = Map.fromList [ (i, if i == 0 then Set.singleton 0 else univ) | i <- [0 .. nb - 1] ]
+        goFix cur = let nxt = step cur in if nxt == cur then cur else goFix nxt
+        step cur = Map.mapWithKey (upd cur) cur
+        upd _ 0 _ = Set.singleton 0
+        upd cur b old
+          | Set.null ps = old
+          | otherwise = Set.insert b
+              (Set.foldr (\pr acc -> Set.intersection (Map.findWithDefault Set.empty pr cur) acc) univ ps)
+          where ps = predSetOf b
+    checkOperands (_bi, b) = mapM_ checkPhi [ p | IPhi _ p <- blockInsts b ]
+      where
+        checkPhi pairs = mapM_ checkPair pairs
+        checkPair (ValTmp k, predName) = do
+          pj <- nameIdx "PHI incoming block" predName
+          db <- case Map.lookup k defMap of
+            Just d -> Right d
+            Nothing -> Left "bitcode: PHI operand is a dangling forward reference"
+          if Set.member db (Map.findWithDefault Set.empty pj doms)
+            then Right ()
+            else Left ("bitcode: PHI operand does not dominate predecessor "
+                       ++ show predName ++ " of block " ++ blockName b)
+        checkPair (_, _) = Right ()
 
 -- | Every used 'ValTmp' must name a decoded result.
 checkDangling :: Int -> [LlvmInst] -> Either String ()
