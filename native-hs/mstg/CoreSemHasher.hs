@@ -67,6 +67,7 @@ import Data.Map.Strict (Map)
 import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
 import Data.Ord (comparing)
+import Data.Ratio (denominator, numerator)
 import Data.Set (Set)
 import qualified Data.Set as Set
 import Data.Word (Word8, Word32, Word64)
@@ -79,9 +80,11 @@ import CoreSemCache
   , SemOptFacts (..)
   , SymbolEntry (..)
   , costCenterIdFor
+  , defaultSemEpoch
   , hash256Bytes
   , hash256FromBytes
   , hash256Hex
+  , utf8Bytes
   )
 
 import GHC.Core (Alt (..), AltCon (..), Bind (..), CoreExpr, CoreProgram, Expr (..))
@@ -145,12 +148,23 @@ data HasherConfig = HasherConfig
     -- whose name sits in a home module resolves through the
     -- home-package maps; anything else encodes canonically as
     -- @(UnitId, ModuleName, OccName, NameSpace)@.
+  , hcEpoch :: !Word64
+    -- ^ Epoch salt mixed into every SCC digest: compiler flags,
+    -- libdir, nominal-tag set and RTS ABI drift change the epoch
+    -- and therefore every @H_sem@ \/ @H_adt@, so stale cache
+    -- entries miss safely. Alpha-equivalent inputs in one epoch
+    -- still hit deterministically.
+  , hcUnfolding :: !String
+    -- ^ Unfolding-policy tag (e.g. @\"std\"@ vs
+    -- @\"expose-all\"@), also salted into every digest.
   } deriving (Show)
 
 defaultHasherConfig :: HasherConfig
 defaultHasherConfig = HasherConfig
   { hcNominalTags = Set.empty
   , hcHomeModules = Set.empty
+  , hcEpoch = defaultSemEpoch
+  , hcUnfolding = "std"
   }
 
 -- | Canonical external key: @(UnitId, ModuleName, OccName, NameSpace)@.
@@ -258,7 +272,19 @@ putBytes :: BS.ByteString -> BB.Builder
 putBytes bs = len32 (BS.length bs) <> BB.byteString bs
 
 putText :: String -> BB.Builder
-putText s = putBytes (BS.pack (map (fromIntegral . ord) s))
+putText s = putBytes (utf8Bytes s)
+
+-- | Unsigned LEB128 over a full 'Word64' (epoch values exceed the
+-- non-negative 'Int' range 'varint' is used for).
+varint64 :: Word64 -> BB.Builder
+varint64 w0
+  | w0 < 128 = BB.word8 (fromIntegral w0)
+  | otherwise =
+      BB.word8 (fromIntegral (w0 `mod` 128) + 128) <> varint64 (w0 `div` 128)
+
+-- | Epoch salt prefixing every SCC digest stream.
+epochSalt :: HasherConfig -> BB.Builder
+epochSalt cfg = tag 0x60 <> varint64 (hcEpoch cfg) <> putText (hcUnfolding cfg)
 
 putRole :: Role -> BB.Builder
 putRole Nominal = tag 0x01
@@ -383,9 +409,15 @@ encLit ee lit = tag 0x17 <> case lit of
   LitString bs -> tag 0x03 <> putBytes bs
   LitNullAddr -> tag 0x04
   LitRubbish torc rep -> tag 0x05 <> putToC torc <> encType ee rep
-  LitFloat r -> tag 0x06 <> putText (show (fromRational r :: Double))
-  LitDouble r -> tag 0x07 <> putText (show (fromRational r :: Double))
+  -- Exact rationals: rendering through 'Double' merged distinct
+  -- literals that round to the same double (unsafe cache hit).
+  LitFloat r -> tag 0x06 <> putRational r
+  LitDouble r -> tag 0x07 <> putRational r
   LitLabel fs fod -> tag 0x08 <> putText (unpackFS fs) <> putFoD fod
+
+-- | Exact rational encoding: numerator and denominator verbatim.
+putRational :: Rational -> BB.Builder
+putRational r = putText (show (numerator r)) <> putText (show (denominator r))
 
 -- | 'TypeOrConstraint' tag for 'LitRubbish'.
 putToC :: TypeOrConstraint -> BB.Builder
@@ -435,52 +467,87 @@ encExpr ee e = case e of
   Coercion co -> tag 0x1F <> encCo ee co
 
 -- | Local 'let': 'NonRec' binds one level; local 'Rec' groups go
--- through the same minimal-SCC canonicalizer as top level (sorted by
--- 'preHash'), so declaration order of local recursive groups never
--- leaks into the hash. All group binders are bound up front in
--- canonical order, so every RHS and the body share one deterministic
--- level assignment.
+-- through 'encLocalRec' (structural WL order with blob-minimal
+-- tie-breaking). All group binders are bound up front in canonical
+-- order, so every RHS and the body share one deterministic level
+-- assignment.
 encLet :: EncEnv -> Bind Var -> CoreExpr -> BB.Builder
 encLet ee b body = case b of
   NonRec x rhs ->
     tag 0x1A <> tag 0x00 <> encType ee (varType x)
     <> encExpr ee rhs <> encExpr (bindVar x ee) body
-  Rec pairs ->
-    let groups = localRecGroups ee pairs
-        binders = concatMap (map fst) groups
-        full = bindVars binders ee
-    in tag 0x1A <> tag 0x01 <> varint (length groups)
-       <> mconcat
-            [ varint (length g)
-              <> mconcat [ encType full (varType x) <> encExpr full rhs | (x, rhs) <- g ]
-            | g <- groups
-            ]
-       <> encExpr full body
+  Rec pairs -> encLocalRec ee pairs body
 
--- | Partition a local 'Rec' group into minimal SCCs over member
--- free-variable edges, ordered canonically by 'preHash'. Pre-hashes
--- run with a temporary member map (local binders '->' slot) plus
--- 'SelfEdge', so intra-group references never leak names.
-localRecGroups :: EncEnv -> [(Var, CoreExpr)] -> [[(Var, CoreExpr)]]
-localRecGroups ee pairs =
-  -- Binder keys computed once and shared by the member set and the
-  -- slot map (the old version mapped the pairs twice).
-  let pairKeys = map (getKey . varUnique . fst) pairs
-      keys = Set.fromList pairKeys
-      tmpMembers = Map.fromList (zip pairKeys [0 ..])
-      preEnv = ee { eeMembers = tmpMembers, eePreHash = True }
-      nodes =
-        [ ((b, rhs), getKey (varUnique b), exprMemberKeys keys rhs)
-        | (b, rhs) <- pairs
-        ]
-      sccs = stronglyConnComp nodes
-  in map (orderScc preEnv) sccs
-  where
-    orderScc _ (AcyclicSCC one) = [one]
-    orderScc penv (CyclicSCC ms) =
-      let pre (_, rhs) = buildStrict (encExpr penv rhs)
-          keyed = [(pre (b, rhs), b, rhs) | (b, rhs) <- ms]
-      in [(b, rhs) | (_, b, rhs) <- sortBy (comparing (\(h, _, _) -> h)) keyed]
+-- | Local 'Rec' encoding with canonical member order: structural
+-- WL refinement over the whole group, then lexicographic
+-- permutation minimization of the full member+body blob over
+-- structurally tied blocks (bound 8, mirroring 'resolveSccOrder').
+-- All binders are bound up front in canonical order, so every RHS
+-- and the body share one deterministic level assignment. Tied
+-- blocks larger than the bound keep WL order (documented bound;
+-- the encoding stays total because this encoder is pure 'Builder').
+--
+-- Known limitation: the desugarer rewrites mutually recursive
+-- local /function/ groups behind a generated selector tuple with
+-- declaration-order projections, correlating inner and outer
+-- swaps; per-let canonicalization cannot absorb that joint
+-- relabeling, so declaration order of such groups can still
+-- affect the hash (alpha-renaming invariance is unaffected).
+-- Top-level mutual recursion has no such rewriting and is fully
+-- order-invariant via 'resolveSccOrder'.
+encLocalRec :: EncEnv -> [(Var, CoreExpr)] -> CoreExpr -> BB.Builder
+encLocalRec ee pairs body =
+  case pairs of
+    [] -> tag 0x1A <> tag 0x01 <> varint 0 <> encExpr ee body
+    _ ->
+      let k = length pairs
+          pairKeys = map (getKey . varUnique . fst) pairs
+          memberSet = Set.fromList pairKeys
+          tmpMembers = Map.fromList (zip pairKeys [0 ..])
+          preEnv = ee { eeMembers = tmpMembers, eePreHash = True }
+          preHashes = [ buildStrict (encMember preEnv b rhs) | (b, rhs) <- pairs ]
+          outEdges =
+            [ [ posOf key | key <- exprMemberKeys memberSet rhs ]
+            | (_, rhs) <- pairs ]
+          posOf key = Map.findWithDefault k key tmpMembers
+          pairAt = lookupPos (headPair pairs) (posMap pairs)
+          headPair (p : _) = p
+          headPair [] = error "encLocalRec: empty Rec group"
+          encodeOrdered ordPos =
+            let ordered = map pairAt ordPos
+                full = bindVars (map fst ordered) ee
+            in tag 0x1A <> tag 0x01 <> varint k
+               <> mconcat [ encType full (varType b) <> encExpr full rhs
+                          | (b, rhs) <- ordered ]
+               <> encExpr full body
+          blobOf ordPos = buildStrict (encodeOrdered ordPos)
+          -- Structural WL colors (pre-hashes ignored): the desugarer
+          -- merges mutually recursive local functions behind a
+          -- generated selector binder with declaration-order tags, so
+          -- members can have distinct pre-hashes yet be symmetric.
+          -- Tying by structure alone and minimizing the full blob
+          -- over each structural block restores order invariance.
+          colors = wlColors (replicate k BS.empty) outEdges
+          colorAt = lookupPos (-1) (posMap colors)
+          hashAt = lookupPos BS.empty (posMap preHashes)
+          baseOrder = sortBy (comparing (\i -> (colorAt i, hashAt i))) [0 .. k - 1]
+          groups = groupTies baseOrder
+          groupTies [] = []
+          groupTies (i : is) =
+            let (tied, rest) = span (\j -> colorAt j == colorAt i) is
+            in (i : tied) : groupTies rest
+          searchGroups [] order = order
+          searchGroups (g : gs) order
+            | length g <= 1 || length g > 8 = searchGroups gs order
+            | otherwise =
+                let inBlock = Set.fromList g
+                    splice p =
+                      let (pre, rest) = span (`Set.notMember` inBlock) order
+                      in pre ++ p ++ drop (length g) rest
+                    cands = [ splice p | p <- permutations g ]
+                    best = minimumBy (comparing blobOf) cands
+                in searchGroups gs best
+      in encodeOrdered (searchGroups groups baseOrder)
 
 -- | Free-variable keys of an expression restricted to a member set.
 -- Keys are 'Unique' keys ('Word64' in GHC 9.14).
@@ -523,7 +590,8 @@ encAlts ee alts =
         in ((isDef, conB), a)
       keyed = sortBy (comparing fst) (map one alts)
   in varint (length keyed) <> mconcat
-       [ BB.byteString conB <> varint (length bs) <> encExpr (bindVars bs ee) rhs
+       [ BB.byteString conB <> varint (length bs)
+         <> encAltBinderTypes ee bs <> encExpr (bindVars bs ee) rhs
        | ((_, conB), Alt _ bs rhs) <- keyed
        ]
 
@@ -537,11 +605,22 @@ encTick ee ti x = case ti of
   Breakpoint _ bid fvs ->
     tag 0x1D <> tag 0x03 <> encBreakpointId bid <> encBreakFVs ee fvs <> encExpr ee x
 
+-- | Alternative binder types\/kinds, encoded progressively (each
+-- binder type sees the binders before it, as in dependent GADT
+-- refinements where existential variables are leading alt binders).
+-- Omitting them merged branches differing only in binder type.
+encAltBinderTypes :: EncEnv -> [Var] -> BB.Builder
+encAltBinderTypes ee0 = go ee0
+  where
+    go _ [] = mempty
+    go env (b : rest) = encType env (varType b) <> go (bindVar b env) rest
+
 encCostCentre :: CostCentre -> BB.Builder
 encCostCentre cc = case cc of
   NormalCC { cc_name = n, cc_mod = m } ->
     tag 0x01 <> putText (unpackFS n) <> putText (moduleNameString (Unit.moduleName m))
-  _ -> tag 0x02
+  AllCafsCC { cc_mod = m } ->
+    tag 0x02 <> putText (moduleNameString (Unit.moduleName m))
 
 encBreakFVs :: EncEnv -> [Var] -> BB.Builder
 encBreakFVs ee fvs = varint (length fvs) <> mconcat (map (encVarRef ee) fvs)
@@ -566,8 +645,12 @@ encType ee t = case t of
   AppTy a b -> tag 0x24 <> encType ee a <> encType ee b
   TyConApp tc args -> encTyConRef ee tc args
   ForAllTy b body ->
+    -- Binder kind included: @forall a@ at kind @*@ and at kind
+    -- @* -> *@ are different types even when every use encodes
+    -- alike; omitting the kind merged them unsafely.
     let v = binderVar b
-    in tag 0x25 <> putForAllFlag (forAllFlagOf b) <> encType (bindVar v ee) body
+    in tag 0x25 <> putForAllFlag (forAllFlagOf b)
+       <> encType ee (varType v) <> encType (bindVar v ee) body
   FunTy { ft_af = af, ft_mult = m, ft_arg = a, ft_res = r } ->
     tag 0x26 <> encFunArgFlag af <> encType ee m <> encType ee a <> encType ee r
   LitTy l -> tag 0x27 <> encTyLit l
@@ -803,10 +886,15 @@ tyKindKeys = go Set.empty
 
 dataConDepKeys :: DC.DataCon -> Set Word64
 dataConDepKeys dc =
-  Set.unions (map (tyKindKeysWith (conBound dc) . scaledThing) (DC.dataConOrigArgTys dc))
+  Set.unions $
+    [ tyKindKeys (varType v)
+    | v <- DC.dataConUnivTyVars dc ++ DC.dataConExTyCoVars dc ]
+    ++ map (tyKindKeysWith (conBound dc) . scaledThing) (DC.dataConOrigArgTys dc)
   where
     conBound d =
-      Set.fromList (map (getKey . varUnique) (DC.dataConUnivTyVars d))
+      Set.fromList
+        (map (getKey . varUnique)
+          (DC.dataConUnivTyVars d ++ DC.dataConExTyCoVars d))
     tyKindKeysWith bound t = case t of
       TyVarTy v
         | getKey (varUnique v) `Set.member` bound -> Set.empty
@@ -970,7 +1058,7 @@ hashTyConScc cfg tyDeps members = do
         Just tc -> tc
         Nothing -> error "hashTyConScc: member missing"
   (orderedU, finalEncs) <- resolveSccOrder uniqs preHashes outEdges encodeFinal
-  let digest = sha256 (buildStrict (tag 0x02 <> varint k <> mconcat (map BB.byteString finalEncs)))
+  let digest = sha256 (buildStrict (tag 0x02 <> epochSalt cfg <> varint k <> mconcat (map BB.byteString finalEncs)))
   return TyConSccHash
     { thAdt = digest
     , thSlots = zip [memberBy u | u <- orderedU] [0 ..]
@@ -1204,7 +1292,7 @@ hashValueScc cfg valDeps tyDeps dataDeps members = do
   (orderedU, finalEncs) <- resolveSccOrder uniqs preHashes outEdges encodeFinal
   let orderedBR = [memberBy u | u <- orderedU]
       -- 'finalEncs' already run in canonical slot order.
-      digest = sha256 (buildStrict (tag 0x03 <> varint k <> mconcat (map BB.byteString finalEncs)))
+      digest = sha256 (buildStrict (tag 0x03 <> epochSalt cfg <> varint k <> mconcat (map BB.byteString finalEncs)))
       slots = zip orderedBR [0 ..]
       syms = concat
         [ collectMemberSyms digest b i rhs
@@ -1334,7 +1422,7 @@ encTyCon :: EncEnv -> TC.TyCon -> BB.Builder
 encTyCon ee tc =
   tag 0x50 <> encType full (TC.tyConKind tc)
   <> varint nTv
-  <> mconcat [ encType ee (varType tv) | tv <- tvs ]
+  <> encTvKinds ee tvs
   <> varint (length cons)
   <> mconcat (zipWith (encDataCon ee full) [0 ..] cons)
   <> nominalSalt (eeCfg ee) tc
@@ -1344,14 +1432,38 @@ encTyCon ee tc =
     full = bindVars tvs ee
     cons = maybe [] id (TC.tyConDataCons_maybe tc)
 
--- | One 'DataCon' at its positional tag: universe binders
--- (continuing the 'TyCon' De Bruijn scope), original argument types.
+-- | Type-variable kinds encoded progressively: a later variable's
+-- kind may mention an earlier variable, which must encode as a De
+-- Bruijn index, never by (renamable) name.
+encTvKinds :: EncEnv -> [Var] -> BB.Builder
+encTvKinds ee0 = go ee0
+  where
+    go _ [] = mempty
+    go env (v : rest) = encType env (varType v) <> go (bindVar v env) rest
+
+-- | One 'DataCon' at its positional tag: universe binder kinds,
+-- existential variables (count, kinds, then bound for the argument
+-- types), original argument types. Existentials were previously
+-- unbound, so renaming one changed @H_adt@ (alpha miss) and two
+-- constructors differing only in an existential kind collided.
 encDataCon :: EncEnv -> EncEnv -> Int -> DC.DataCon -> BB.Builder
 encDataCon _ee full pos dc =
-  let exBnd = bindVars (DC.dataConUnivTyVars dc) full
+  let univ = DC.dataConUnivTyVars dc
+      exs = DC.dataConExTyCoVars dc
+      (univB, uEnv) = goKinds full univ
+      (exB, exBnd) = goKinds uEnv exs
       args = DC.dataConOrigArgTys dc
   in tag 0x51 <> varint pos <> varint (length args)
+     <> varint (length univ) <> univB
+     <> varint (length exs) <> exB
      <> mconcat (map (encScaledArg exBnd) args)
+  where
+    goKinds env0 = go env0
+      where
+        go env [] = (mempty, env)
+        go env (v : rest) =
+          let (restB, env') = go (bindVar v env) rest
+          in (encType env (varType v) <> restB, env')
 
 -- | A 'DataCon' argument with its multiplicity: both affect identity.
 encScaledArg :: EncEnv -> Scaled Type -> BB.Builder

@@ -35,14 +35,22 @@ module CoreSemCache
   , SemSummaryEntry (..)
   , SymbolEntry (..)
   , costCenterIdFor
+    -- * Epochs
+  , defaultSemEpoch
+  , semEpochFor
+  , utf8Bytes
     -- * Cache
   , CoreSemCache
   , newCoreSemCache
+  , newCoreSemCacheEpoch
+  , cacheEpoch
   , defaultMaxEntries
   , defaultMaxBytes
   , lookupSemCache
+  , lookupSemCacheEpoch
   , lookupSemSymbols
   , insertSemCache
+  , insertSemCacheEpoch
   , cacheStats
     -- * Disk layout
   , semEntryPath
@@ -135,6 +143,57 @@ hash256FromBytes bs
 
 zeroHash256 :: Hash256
 zeroHash256 = Hash256 (BS.replicate 32 0)
+
+-- ------------------------------------------------------------ epochs
+
+-- | Strict UTF-8 encoding (the old @fromIntegral . ord@ byte map
+-- truncated every @Char@ above 255 modulo 256, colliding distinct
+-- texts). Surrogates cannot occur in a Haskell 'String' read from
+-- valid input; they encode as their (invalid) 3-byte form here and
+-- 'bytesToStr' refuses them on the way back, failing closed.
+utf8Bytes :: String -> BS.ByteString
+utf8Bytes s = BS.pack (concatMap encChar s)
+  where
+    encChar c
+      | n < 128 = [fromIntegral n]
+      | n < 2048 =
+          [ fromIntegral (192 + n `div` 64)
+          , fromIntegral (128 + n `mod` 64) ]
+      | n < 65536 =
+          [ fromIntegral (224 + n `div` 4096)
+          , fromIntegral (128 + (n `div` 64) `mod` 64)
+          , fromIntegral (128 + n `mod` 64) ]
+      | otherwise =
+          [ fromIntegral (240 + n `div` 262144)
+          , fromIntegral (128 + (n `div` 16384) `mod` 64)
+          , fromIntegral (128 + (n `div` 64) `mod` 64)
+          , fromIntegral (128 + n `mod` 64) ]
+      where n = ord c
+
+-- | FNV-1a 64 fingerprint over length-prefixed UTF-8 strings. This
+-- is a namespace partition key, not a digest: colliding epochs only
+-- share a cache namespace, and every hit still requires an exact
+-- salted @H_sem@ match (see 'CoreSemHasher').
+semEpochFor :: [String] -> Word64
+semEpochFor = go 14695981039346656037 . concatMap frame
+  where
+    frame s = let bs = utf8Bytes s
+                  n = BS.length bs
+              in [ fromIntegral ((n `div` 16777216) `mod` 256)
+                 , fromIntegral ((n `div` 65536) `mod` 256)
+                 , fromIntegral ((n `div` 256) `mod` 256)
+                 , fromIntegral (n `mod` 256) ]
+                 ++ BS.unpack bs
+    go h [] = h
+    go h (b : rest) =
+      let h' = (h `xor` fromIntegral b) * 1099511628211
+      in h' `seq` go h' rest
+
+-- | Cache-format / RTS-ABI epoch of this build. Bumping the format
+-- or the RTS ABI must bump this value so stale disk entries miss
+-- safely instead of being served to a newer runtime.
+defaultSemEpoch :: Word64
+defaultSemEpoch = semEpochFor ["core-sem-cache-format-2", "rts-abi-1"]
 
 -- ------------------------------------------------------------ summaries
 
@@ -317,10 +376,46 @@ intercalateS _ [x] = x
 intercalateS sep (x : xs) = x . showString sep . intercalateS sep xs
 
 strToBytes :: String -> BS.ByteString
-strToBytes = BS.pack . map (fromIntegral . ord)
+strToBytes = utf8Bytes
 
-bytesToStr :: BS.ByteString -> String
-bytesToStr = map (toEnum . fromIntegral) . BS.unpack
+-- | Strict UTF-8 decoding: overlong forms, surrogates, truncated
+-- sequences and values above U+10FFFF are refused (fail closed),
+-- never silently replaced.
+bytesToStr :: BS.ByteString -> Either String String
+bytesToStr bs = go (BS.unpack bs)
+  where
+    cont b
+      | b >= 128 && b < 192 = Right (fromIntegral (b - 128) :: Int)
+      | otherwise = Left "invalid UTF-8 continuation byte"
+    go [] = Right []
+    go (b0 : rest)
+      | b0 < 128 = (toEnum (fromIntegral b0) :) <$> go rest
+      | b0 >= 192 && b0 < 224 = case rest of
+          (b1 : more) -> do
+            x1 <- cont b1
+            let n = (fromIntegral (b0 - 192) :: Int) * 64 + x1
+            if n < 128 then Left "overlong UTF-8" else (toEnum n :) <$> go more
+          [] -> Left "truncated UTF-8 sequence"
+      | b0 >= 224 && b0 < 240 = case rest of
+          (b1 : b2 : more) -> do
+            x1 <- cont b1
+            x2 <- cont b2
+            let n = (fromIntegral (b0 - 224) :: Int) * 4096 + x1 * 64 + x2
+            if n < 2048 || (n >= 55296 && n < 57344)
+              then Left "overlong or surrogate UTF-8"
+              else (toEnum n :) <$> go more
+          _ -> Left "truncated UTF-8 sequence"
+      | b0 >= 240 && b0 < 245 = case rest of
+          (b1 : b2 : b3 : more) -> do
+            x1 <- cont b1
+            x2 <- cont b2
+            x3 <- cont b3
+            let n = (fromIntegral (b0 - 240) :: Int) * 262144 + x1 * 4096 + x2 * 64 + x3
+            if n < 65536 || n > 1114111
+              then Left "overlong or out-of-range UTF-8"
+              else (toEnum n :) <$> go more
+          _ -> Left "truncated UTF-8 sequence"
+      | otherwise = Left "invalid UTF-8 leading byte"
 
 -- | Tiny recursive-descent JSON value parser (objects with string
 -- keys, arrays, strings with escapes, numbers, true/false/null).
@@ -329,7 +424,8 @@ data JVal = JStr String | JNum String | JBool Bool | JNull | JArr [JVal] | JObj 
 
 decodeEntryJSON :: BS.ByteString -> Either String SemSummaryEntry
 decodeEntryJSON bs = do
-  v <- parseJson (bytesToStr bs)
+  txt <- bytesToStr bs
+  v <- parseJson txt
   case v of
     JObj fs -> do
       h <- reqStr fs "semHash" >>= hash256FromHex
@@ -386,7 +482,8 @@ decodeEntryJSON bs = do
 
 decodeSymbolsJSON :: BS.ByteString -> Either String [SymbolEntry]
 decodeSymbolsJSON bs = do
-  v <- parseJson (bytesToStr bs)
+  txt <- bytesToStr bs
+  v <- parseJson txt
   case v of
     JArr xs -> mapM one xs
     JStr _ -> Left "symbols: need array"
@@ -420,10 +517,18 @@ decodeSymbolsJSON bs = do
 -- ambiguity) fails closed. The three list shapes are exhaustive, so
 -- no whole-pattern wildcard is needed.
 readsInt :: String -> Either String Int
-readsInt s = case reads s of
-  [(n, rest)] -> if null rest then Right n else Left "bad number"
-  [] -> Left "bad number"
-  (_ : _ : _) -> Left "bad number"
+readsInt s
+  | not (isDecimal s) = Left "bad number"
+  | otherwise = case reads s of
+      [(n, rest)] -> if null rest then Right n else Left "bad number"
+      [] -> Left "bad number"
+      (_ : _ : _) -> Left "bad number"
+  where
+    -- JSON numbers only: optional '-' then ASCII digits (no hex,
+    -- no leading '+', no spaces -- all of which 'reads' accepts).
+    isDecimal ('-' : ds) = not (null ds) && all isDigit ds
+    isDecimal ds = not (null ds) && all isDigit ds
+    isDigit c = c >= '0' && c <= '9'
 
 reqStr :: [(String, JVal)] -> String -> Either String String
 reqStr fs k = case lookup k fs of
@@ -447,12 +552,20 @@ reqInt fs k = case lookup k fs of
   Just (JObj _) -> Left (k ++ ": need number")
   Nothing -> Left ("missing field: " ++ k)
 
+-- | Unsigned JSON decimal: non-empty ASCII digits only (rejects
+-- signs, hex and spaces that 'reads' would otherwise accept).
+isUnsignedDecimal :: String -> Bool
+isUnsignedDecimal ds = not (null ds) && all isDigit ds
+  where isDigit c = c >= '0' && c <= '9'
+
 reqWord64 :: [(String, JVal)] -> String -> Either String Word64
 reqWord64 fs k = case lookup k fs of
-  Just (JNum s) -> case reads s of
-    [(n, rest)] -> if null rest then Right n else Left (k ++ ": bad number")
-    [] -> Left (k ++ ": bad number")
-    (_ : _ : _) -> Left (k ++ ": bad number")
+  Just (JNum s)
+    | not (isUnsignedDecimal s) -> Left (k ++ ": bad number")
+    | otherwise -> case reads s of
+        [(n, rest)] -> if null rest then Right n else Left (k ++ ": bad number")
+        [] -> Left (k ++ ": bad number")
+        (_ : _ : _) -> Left (k ++ ": bad number")
   Just (JStr _) -> Left (k ++ ": need number")
   Just (JBool _) -> Left (k ++ ": need number")
   Just JNull -> Left (k ++ ": need number")
@@ -605,13 +718,21 @@ data CacheState = CacheState
   , cscMaxEntries :: !Int
   , cscMaxBytes :: !Int
   , cscDir :: !(Maybe FilePath)
+  , cscEpoch :: !Word64
+    -- ^ Epoch this instance is bound to. Epoch-checked lookups and
+    -- inserts from another epoch fail closed (miss / no-op), so
+    -- flag, unfolding or RTS-ABI drift can never produce a hit.
   }
 
 -- | Thread-safe bounded cache handle.
 newtype CoreSemCache = CoreSemCache (MVar CacheState)
 
 newCoreSemCache :: Maybe FilePath -> Int -> Int -> IO CoreSemCache
-newCoreSemCache dir maxE maxB = fmap CoreSemCache $ newMVar CacheState
+newCoreSemCache dir maxE maxB = newCoreSemCacheEpoch defaultSemEpoch dir maxE maxB
+
+-- | Create a cache bound to one epoch (see 'cscEpoch').
+newCoreSemCacheEpoch :: Word64 -> Maybe FilePath -> Int -> Int -> IO CoreSemCache
+newCoreSemCacheEpoch epoch dir maxE maxB = fmap CoreSemCache $ newMVar CacheState
   { cscEntries = Map.empty
   , cscBytes = 0
   , cscHits = 0
@@ -619,7 +740,12 @@ newCoreSemCache dir maxE maxB = fmap CoreSemCache $ newMVar CacheState
   , cscMaxEntries = max 1 maxE
   , cscMaxBytes = max 1024 maxB
   , cscDir = dir
+  , cscEpoch = epoch
   }
+
+-- | The epoch this cache instance is bound to.
+cacheEpoch :: CoreSemCache -> IO Word64
+cacheEpoch (CoreSemCache v) = cscEpoch <$> readMVar v
 
 cacheStats :: CoreSemCache -> IO (Int, Int, Int, Int)
 cacheStats (CoreSemCache v) = do
@@ -630,29 +756,40 @@ entryBytes :: SemSummaryEntry -> Int
 entryBytes e = BS.length (semUnfolding e) + 256
 
 lookupSemCache :: CoreSemCache -> Hash256 -> Int -> IO (Maybe SemSummaryEntry)
-lookupSemCache (CoreSemCache v) h proj = modifyMVar v $ \c ->
-  case Map.lookup (h, proj) (cscEntries c) of
-    Just ce -> do
-      now <- getMonotonicTimeNSec
-      let ce' = ce { ceUsedNs = now }
-          c' = c { cscEntries = Map.insert (h, proj) ce' (cscEntries c)
-                 , cscHits = cscHits c + 1 }
-      return (c', Just (ceEntry ce))
-    Nothing -> case cscDir c of
-      Nothing -> return (c { cscMisses = cscMisses c + 1 }, Nothing)
-      Just dir -> do
-        mbs <- readEntryDisk dir h proj
-        case mbs of
-          Nothing -> return (c { cscMisses = cscMisses c + 1 }, Nothing)
-          Just (e, syms) -> do
-            now <- getMonotonicTimeNSec
-            let (entries', bytes') = insertBounded (h, proj)
-                  (CacheEntry e syms (entryBytes e) now)
-                  (cscEntries c) (cscBytes c) (cscMaxEntries c) (cscMaxBytes c)
-                c' = c { cscEntries = entries'
-                       , cscBytes = bytes'
-                       , cscHits = cscHits c + 1 }
-            return (c', Just e)
+lookupSemCache cache@(CoreSemCache v) h proj = do
+  epoch <- cscEpoch <$> readMVar v
+  lookupSemCacheEpoch cache epoch h proj
+
+-- | Epoch-checked lookup: an epoch other than the instance epoch,
+-- or a negative projection index, is a safe miss (never a hit).
+lookupSemCacheEpoch :: CoreSemCache -> Word64 -> Hash256 -> Int -> IO (Maybe SemSummaryEntry)
+lookupSemCacheEpoch (CoreSemCache v) epoch h proj = modifyMVar v $ \c ->
+  if proj < 0 || epoch /= cscEpoch c
+    then return (c { cscMisses = cscMisses c + 1 }, Nothing)
+    else lookupIn c
+  where
+    lookupIn c = case Map.lookup (h, proj) (cscEntries c) of
+      Just ce -> do
+        now <- getMonotonicTimeNSec
+        let ce' = ce { ceUsedNs = now }
+            c' = c { cscEntries = Map.insert (h, proj) ce' (cscEntries c)
+                   , cscHits = cscHits c + 1 }
+        return (c', Just (ceEntry ce))
+      Nothing -> case cscDir c of
+        Nothing -> return (c { cscMisses = cscMisses c + 1 }, Nothing)
+        Just dir -> do
+          mbs <- readEntryDisk dir h proj
+          case mbs of
+            Nothing -> return (c { cscMisses = cscMisses c + 1 }, Nothing)
+            Just (e, syms) -> do
+              now <- getMonotonicTimeNSec
+              let (entries', bytes') = insertBounded (h, proj)
+                    (CacheEntry e syms (entryBytes e) now)
+                    (cscEntries c) (cscBytes c) (cscMaxEntries c) (cscMaxBytes c)
+                  c' = c { cscEntries = entries'
+                         , cscBytes = bytes'
+                         , cscHits = cscHits c + 1 }
+              return (c', Just e)
 
 -- | Symbol rows cached alongside an entry (memory level only; disk
 -- has the @.sym.json@ sidecar, read by 'readEntryDisk').
@@ -662,10 +799,17 @@ lookupSemSymbols (CoreSemCache v) h proj = do
   return (ceSymbols <$> Map.lookup (h, proj) (cscEntries c))
 
 insertSemCache :: CoreSemCache -> SemSummaryEntry -> [SymbolEntry] -> IO ()
-insertSemCache (CoreSemCache v) e syms = modifyMVar_ v $ \c -> do
+insertSemCache cache@(CoreSemCache v) e syms = do
+  epoch <- cscEpoch <$> readMVar v
+  insertSemCacheEpoch cache epoch e syms
+
+-- | Epoch-checked insert: another epoch, or a negative projection
+-- index, refuses the entry (no memory or disk store).
+insertSemCacheEpoch :: CoreSemCache -> Word64 -> SemSummaryEntry -> [SymbolEntry] -> IO ()
+insertSemCacheEpoch (CoreSemCache v) epoch e syms = modifyMVar_ v $ \c -> do
   now <- getMonotonicTimeNSec
   let eb = entryBytes e
-  if eb > cscMaxBytes c
+  if semProjIdx e < 0 || epoch /= cscEpoch c || eb > cscMaxBytes c
     then return c
     else do
       let (entries', bytes', _evicted) = insertEvict (semHash e, semProjIdx e)
@@ -771,9 +915,14 @@ readEntryDisk dir h proj = do
           raw <- BS.readFile path
           case decodeEntryJSON raw of
             Left _ -> return Nothing
-            Right e -> do
-              syms <- readSyms dir h proj
-              return (Just (e, syms))
+            -- Identity check: a file whose embedded hash/index do
+            -- not match the requested slot is a safe miss, never a
+            -- hit (guards path/content confusion and stale layout).
+            Right e
+              | semHash e /= h || semProjIdx e /= proj -> return Nothing
+              | otherwise -> do
+                  syms <- readSyms dir h proj
+                  return (Just (e, syms))
     readSyms d hh pp = do
       let spath = semSymPath d hh pp
       exists <- doesFileExist spath

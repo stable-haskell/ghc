@@ -53,6 +53,7 @@ module CoreSemDriver
     -- * Driver entry points
   , hashCoreFiles
   , compilePackageGraph
+  , driverSemEpoch
   , verifyReceipt
     -- * CLI
   , driverMain
@@ -90,8 +91,9 @@ import CoreSemCache
   , hash256Hex
   , insertSemCache
   , lookupSemCache
-  , newCoreSemCache
+  , newCoreSemCacheEpoch
   , readEntryDisk
+  , semEpochFor
   )
 import CoreSemHasher
   ( ExportSemEnv
@@ -569,10 +571,28 @@ hashModule hcfg home st (ms, guts) = do
 
 -- ------------------------------------------------------------ hashing entry point
 
+-- | Epoch for one driver configuration: session flags (path-only
+-- @-i@ flags excluded, they do not change semantics), the pinned
+-- GHC libdir, the nominal-tag set, and the unfolding policy.
+-- Any drift changes every @H_sem@ \/ @H_adt@ and every cache
+-- namespace, so stale entries miss safely; identical configs
+-- derive identical epochs deterministically across runs.
+driverSemEpoch :: DriverConfig -> Word64
+driverSemEpoch cfg = semEpochFor
+  (["core-sem-driver-1", "rts-abi-1", "unfolding-std"]
+  ++ filter (not . isPathFlag) (dcExtraFlags cfg)
+  ++ ["ghc-libdir:" ++ dcGhcLibdir cfg]
+  ++ ["nominal:" ++ t | t <- Set.toList (dcNominalTags cfg)])
+  where
+    isPathFlag ('-' : 'i' : _) = True
+    isPathFlag _ = False
+
 hasherConfigOf :: DriverConfig -> Set String -> HasherConfig
 hasherConfigOf cfg home = defaultHasherConfig
   { hcNominalTags = dcNominalTags cfg
   , hcHomeModules = home
+  , hcEpoch = driverSemEpoch cfg
+  , hcUnfolding = "std"
   }
 
 homeOf :: [(ModSummary, ModGuts)] -> Set String
@@ -615,11 +635,14 @@ mkModuleHash ms thashes shashes = ModuleHash
 -- entries (hook, then memory + atomic disk insert).
 compilePackageGraph :: DriverConfig -> [FilePath] -> IO (Either String PackageGraphResult)
 compilePackageGraph cfg files = do
-  cache <- newCoreSemCache (dcCacheDir cfg) defaultMaxEntries defaultMaxBytes
   desugared <- runDesugar cfg files
   case desugared of
     Left e -> return (Left e)
     Right pairs -> do
+      -- Epoch-bound cache: the epoch derives from this config, so
+      -- flag\/toolchain drift partitions memory and salted hashes.
+      cache <- newCoreSemCacheEpoch (driverSemEpoch cfg) (dcCacheDir cfg)
+        defaultMaxEntries defaultMaxBytes
       let home = homeOf pairs
           hcfg = hasherConfigOf cfg home
           mods = [moduleNameString (G.ms_mod_name ms) | (ms, _) <- pairs]
