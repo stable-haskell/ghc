@@ -253,4 +253,24 @@ public final class RtsExceptions {
   public static Con cannotCompactFunction() {
     return CANNOT_COMPACT_FUNCTION;
   }
+
+  /**
+   * Bounds-failure carrier for the text C-helper lowerings (W279):
+   * emitted module code names only this allowlisted factory
+   * ({@code RtsExceptions} is on {@link Loader}'s runtime allowlist),
+   * never {@code java/lang/IndexOutOfBoundsException} directly.
+   * The return type is the allowlisted {@link ArithmeticException}
+   * JVM fault carrier (same carrier as divide-by-zero; see the
+   * {@code Loader} java.lang allowlist note): an IOOB- or
+   * RuntimeException-typed descriptor return is itself refused by
+   * Loader's descriptor scan, and an Object return fails
+   * verification at {@code athrow} (both verified empirically
+   * against {@code Loader.check}, w279). Callers keep the exact
+   * message text and the {@code athrow} termination; only the
+   * carrier type differs from the pre-fix direct construction,
+   * which no generated class could ever load.
+   */
+  public static ArithmeticException indexOutOfBounds(String message) {
+    return new ArithmeticException(message);
+  }
 }

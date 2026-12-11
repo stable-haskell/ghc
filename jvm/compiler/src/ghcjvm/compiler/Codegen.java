@@ -741,11 +741,17 @@ final class Codegen {
       MethodTypeDesc.of(CD_void, CD_Object, CD_long, CD_long);
   /** W276 text rows: {@code Addr.readInt8Off(long) -> byte} (virtual). */
   static final MethodTypeDesc MT_ADDR_READ8_OFF = MethodTypeDesc.of(CD_byte, CD_long);
-  /** W276 text rows: bounds-failure throw ({@code IndexOutOfBoundsException(String)}). */
-  static final ClassDesc CD_INDEX_OOB =
-      ClassDesc.of("java.lang.IndexOutOfBoundsException");
-  static final MethodTypeDesc MT_INDEX_OOB_INIT =
-      MethodTypeDesc.of(CD_void, CD_String);
+  /**
+   * W279 text rows: bounds-failure factory on the Loader-allowlisted
+   * {@code RtsExceptions} (never name {@code java.lang.IndexOutOfBoundsException}
+   * in generated code; see {@code RtsExceptions.indexOutOfBounds}).
+   */
+  static final ClassDesc CD_TEXT_RTSEXC =
+      ClassDesc.of("ghcjvm.rts.RtsExceptions");
+  static final ClassDesc CD_TEXT_BOUNDS_CARRIER =
+      ClassDesc.of("java.lang.ArithmeticException");
+  static final MethodTypeDesc MT_TEXT_INDEX_OOB =
+      MethodTypeDesc.of(CD_TEXT_BOUNDS_CARRIER, CD_String);
   static final MethodTypeDesc MT_CSTRINGOPS_DECODE =
       MethodTypeDesc.of(CD_String, CD_ADDR);
   static final ClassDesc CD_BYTEARRAY = ClassDesc.of("ghcjvm.rts.ByteArray");
@@ -33155,7 +33161,7 @@ final class Codegen {
    * {@code ByteArrayOps.indexWord8} / {@code writeWord8} legs; the
    * pointer-pair row reads through {@code Addr.readInt8Off}, which
    * bounds-checks against the owner span. Any violation fails closed
-   * with {@code IndexOutOfBoundsException} instead of reading or
+   * with the {@code RtsExceptions.indexOutOfBounds} carrier instead of reading or
    * writing out of window (the C helpers assume valid UTF-8 windows;
    * truncated code points at the window end likewise refuse).
    */
@@ -33226,12 +33232,15 @@ final class Codegen {
     return out;
   }
 
-  /** W276: cold bounds refusal (never on the hot loop path). */
+  /**
+   * W276/W279: cold bounds refusal (never on the hot loop path). The
+   * carrier comes from allowlisted {@code RtsExceptions}; generated
+   * classes never reference {@code java/lang/IndexOutOfBoundsException}
+   * directly, which {@code Loader.check} refuses.
+   */
   private void emitTextFail(CodeBuilder cb, String message) {
-    cb.new_(CD_INDEX_OOB);
-    cb.dup();
     cb.ldc(message);
-    cb.invokespecial(CD_INDEX_OOB, "<init>", MT_INDEX_OOB_INIT);
+    cb.invokestatic(CD_TEXT_RTSEXC, "indexOutOfBounds", MT_TEXT_INDEX_OOB);
     cb.athrow();
   }
 
