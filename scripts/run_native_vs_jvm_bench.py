@@ -35,8 +35,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS_DIR = ROOT / "benchmarks" / "harness"
 SUITE_DIR = ROOT / "benchmarks" / "suite"
-if str(HARNESS_DIR) not in sys.path:
-    sys.path.insert(0, str(HARNESS_DIR))
+# perf_dashboard (canonical .hs hashing) lives in scripts/, harness
+# modules in benchmarks/harness/; both must resolve identically no
+# matter how this file is invoked (script, module, or wave wrapper).
+for _dir in (str(HARNESS_DIR), str(ROOT / "scripts")):
+    if _dir not in sys.path:
+        sys.path.insert(0, _dir)
 
 from collectors import (  # noqa: E402
     DEFAULT_COMPILE_TIMEOUT_S,
@@ -2657,7 +2661,7 @@ def build_bench_provenance(
     *,
     oracle_mismatches: int = 0,
     canary_passed: bool = False,
-    same_argv: bool = True,
+    same_argv: bool = False,
     suite_root: Path | str = SUITE_DIR,
     manifest_path: Path | str | None = None,
 ) -> dict:
@@ -2683,6 +2687,7 @@ def build_bench_provenance(
     if not isinstance(hashes, dict):
         hashes = {}
     per_cell: dict[str, str] = {}
+    requested: set[str] = set()
     for cell in cells or []:
         if not isinstance(cell, dict):
             continue
@@ -2691,6 +2696,7 @@ def build_bench_provenance(
         if not family:
             continue
         key = f"{family}:{variant}"
+        requested.add(key)
         sha = hashes.get(key, hashes.get(family))
         if not isinstance(sha, str) or len(sha) != 64:
             continue
@@ -2703,11 +2709,17 @@ def build_bench_provenance(
         mismatches = int(oracle_mismatches)
     except (TypeError, ValueError):
         mismatches = 1
+    # Fail closed: the canonical mode is claimed only when every
+    # requested cell resolved to a SHA-256 (never for an empty or
+    # partial map, e.g. the ImportError fallback above). Downstream
+    # ingest refuses any non-canonical mode.
+    complete = bool(requested) and set(per_cell) == requested
     return {
-        "provenance_mode": PROVENANCE_MODE_CANONICAL,
+        "provenance_mode": (PROVENANCE_MODE_CANONICAL if complete
+                            else "unresolved-canonical-hs"),
         "canonical_source_sha256": per_cell,
         "same_argv": bool(same_argv),
-        "stdout_byte_identical": bool(per_cell) and mismatches == 0,
+        "stdout_byte_identical": complete and mismatches == 0,
         "seeded_canary_passed": bool(canary_passed),
     }
 
@@ -4373,9 +4385,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     # INV-TEST-004: genuine campaign canary over the compiled artifacts
     # (never hardcoded: False when nothing compiled or a side fails).
-    # Native and JVM execute identical program argv by construction (the
-    # cold/warm loops build both from the same seed/variant/extra args;
-    # only the launcher prefix differs), hence same_argv=True.
+    # same_argv is claimed only from the executed canary, which runs
+    # both sides under identical seed/variant/extra argv (only the
+    # launcher prefix differs) and passes only on byte agreement;
+    # never synthesized from construction alone.
     try:
         canary_passed = run_bench_two_seed_canary(
             executed_cells, programs, mode=mode, opt=args.opt,
@@ -4387,7 +4400,7 @@ def main(argv: list[str] | None = None) -> int:
         canary_passed = False
     provenance_claim = build_bench_provenance(
         executed_cells, oracle_mismatches=oracle_mismatches,
-        canary_passed=canary_passed, same_argv=True,
+        canary_passed=canary_passed, same_argv=bool(canary_passed),
     )
     summary = {
         "schema": "ghcjvm-native-jvm-summary-v1",

@@ -10,7 +10,10 @@
 # llvm_phaseb), all.
 # JVM legs run scripts/run_native_vs_jvm_bench.py with
 #   --tier all --mode {warm|cold} --jvm {temurin|graal}
-#   --budget-seconds <N> --out <out-dir>/bench-<target>-<mode>.json
+#   --budget-seconds <N> --out <out-dir>/bench-<target>-<mode>
+#   --json <out-dir>/bench-<target>-<mode>.json
+# (--out is the runner's raw-evidence directory, outside the repo;
+# --json is the summary file. Warm and cold never share either path.)
 # (`all` mode runs both the cold and the warm leg; multibackend legs
 # are modeless and run once per wave).
 # Non-JVM legs run the canonical multibackend campaign
@@ -77,6 +80,9 @@ case "${BUDGET_SECONDS}" in
     entry_fail "--budget-seconds '${BUDGET_SECONDS}' is not a positive number of seconds"
     ;;
 esac
+if [[ "${BUDGET_SECONDS}" =~ ^0+$ ]]; then
+  entry_fail "--budget-seconds '${BUDGET_SECONDS}' is not a positive number of seconds"
+fi
 if [[ -z "${MODE}" ]]; then
   MODE="all"
 fi
@@ -102,7 +108,8 @@ entry_check_disk_min_gb 30 "." "/tmp"
 entry_check_git_rev "${REV}" "${ALLOW_NO_GIT}" "${ALLOW_DIRTY}"
 
 if [[ -z "${OUT_DIR}" ]]; then
-  OUT_DIR="${REPO}/perf-wave-out/wave-${TARGET}-${MODE}"
+  # Runner requires --out outside the repo (require_out_dir).
+  OUT_DIR="${TMPDIR:-/tmp}/perf-wave-out/wave-${TARGET}-${MODE}"
 fi
 
 TARGETS=()
@@ -161,8 +168,8 @@ print_wave_plan() {
       temurin | graal)
         jh="$(entry_resolve_jdk "${leg}")"
         for m in "${MODES[@]}"; do
-          printf 'CMD: python3 %s --tier all --mode %s --jvm %s --java %s/bin/java --budget-seconds %s --out %s/bench-%s-%s.json\n' \
-            "${RUN_BENCH}" "${m}" "${leg}" "${jh}" "${BUDGET_SECONDS}" "${OUT_DIR}" "${leg}" "${m}"
+          printf 'CMD: python3 %s --tier all --mode %s --jvm %s --java %s/bin/java --budget-seconds %s --out %s/bench-%s-%s --json %s/bench-%s-%s.json\n' \
+            "${RUN_BENCH}" "${m}" "${leg}" "${jh}" "${BUDGET_SECONDS}" "${OUT_DIR}" "${leg}" "${m}" "${OUT_DIR}" "${leg}" "${m}"
         done
         ;;
       clr | wasmgc | llvm)
@@ -189,7 +196,8 @@ run_wave_plan() {
         for m in "${MODES[@]}"; do
           args=(python3 "${RUN_BENCH}" --tier all --mode "${m}" --jvm "${leg}"
             --java "${jh}/bin/java" --budget-seconds "${BUDGET_SECONDS}"
-            --out "${OUT_DIR}/bench-${leg}-${m}.json")
+            --out "${OUT_DIR}/bench-${leg}-${m}"
+            --json "${OUT_DIR}/bench-${leg}-${m}.json")
           entry_log "wave: ${args[*]}"
           "${args[@]}"
         done
