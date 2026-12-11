@@ -122,6 +122,11 @@ module MstgOptGeneral
   , localCse
   , countCseSites
   , strengthReduceExpr
+  , floatOutInvariant
+  , countFloatOutSites
+  , pruneDeadAlts
+  , countDeadArmSites
+  , floatOutDeadArm
   ) where
 
 import Data.List (isInfixOf, isSuffixOf)
@@ -6075,3 +6080,331 @@ cseSubst dup keep = go Set.empty
       | otherwise = blocked
     hideBinds binds blocked = hideList [binder | MstgBind binder _ <- binds] blocked
     hideOne = hideBinder
+
+-- Note [Invariant Lambda Float-Out]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A single-binding @MLet@ whose right-hand side is a closure and whose
+-- captured locals are all bound outside the enclosing loop is rebuilt
+-- once per iteration\/recursive call for nothing: the closure value is
+-- invariant, so the binding floats above the loop head and is allocated
+-- once. Loop heads are 'MSimdCountedLoop' bodies and recursive
+-- @MLet@\/@MLetNoEscape@ groups (each member body re-enters per
+-- recursive call). The float peels through tick\/charge wrappers,
+-- case alternatives, and let bodies, accumulating every binder crossed
+-- (loop index\/hole, group binders, closure parameters, case and
+-- alternative binders, intervening let binders) into a forbidden set.
+--
+-- Soundness gates (every violation leaves the binding in place):
+--
+-- * The target is a single-binding 'MLet' over a closure (join points
+--   in 'MLetNoEscape' never float: their jumped-to discipline is
+--   position-sensitive, see Note [Nullary Join Splicing]).
+-- * The closure binder itself is not forbidden (not rebound on the
+--   peel path or by the loop head), and a non-recursive closure never
+--   self-references.
+-- * Every local free variable of the closure body (minus its
+--   parameters and itself) and every entry of its declared capture
+--   list is outside the forbidden set: the closure cannot observe the
+--   loop index, a group sibling that changes per call, a case field,
+--   or any intervening let value. Globals are loop-invariant by
+--   construction and always pass.
+-- * Malformed (shadowing) binder inputs pass through unchanged via
+--   'malformedBinderInput', so no floated binder can capture an
+--   outer occurrence of the same identity.
+--
+-- Closure creation is pure and effect-free in every backend, so
+-- hoisting it above a case alternative or loop head that may not be
+-- taken evaluates nothing observable earlier; the continuation keeps
+-- resolving the binder to the same closure value. Capture lists are
+-- recomputed ('refreshFrees') when any float fires, mirroring
+-- 'localCse'. Sweeps iterate to a bounded fixpoint (one float per
+-- loop head per sweep), keeping the pass idempotent.
+floatOutInvariant :: MstgModule -> MstgModule
+floatOutInvariant mm
+  | malformedBinderInput mm = mm
+  | otherwise = case foFix (0 :: Int) mm (0 :: Int) of
+      (_, 0) -> mm
+      (mm2, _) -> refreshFrees mm2
+  where
+    foFix k m n
+      | k >= 100 = (m, n)
+      | m2 == m = (m, n)
+      | otherwise = foFix (k + 1) m2 (n + k2)
+      where
+        (m2, k2) = foModule m
+
+-- | Number of invariant lambdas 'floatOutInvariant' would float.
+countFloatOutSites :: MstgModule -> Int
+countFloatOutSites mm
+  | malformedBinderInput mm = 0
+  | otherwise = snd (foFixCount (0 :: Int) mm)
+  where
+    foFixCount k m
+      | k >= 100 = (m, 0)
+      | m2 == m = (m, 0)
+      | otherwise = let (m3, rest) = foFixCount (k + 1) m2 in (m3, k2 + rest)
+      where
+        (m2, k2) = foModule m
+
+-- | Candidate hoist: @(recursive flag, floated binding, body without
+-- the target let)@.
+type FoCand = (Bool, MstgBind, MstgExpr)
+
+-- | Peel wrappers\/case alts\/let bodies from a loop body looking for
+-- one floatable single-closure let (see Note [Invariant Lambda
+-- Float-Out]). The forbidden set starts at the loop head's binders
+-- and grows at every binder crossed.
+tryFloatFrom :: Set.Set MstgIdent -> MstgExpr -> Maybe FoCand
+tryFloatFrom forb expr = case expr of
+  MTick tick body -> (\(r, b, e) -> (r, b, MTick tick e)) <$> tryFloatFrom forb body
+  MChargeBytes n body -> (\(r, b, e) -> (r, b, MChargeBytes n e)) <$> tryFloatFrom forb body
+  MCase scrut binder altType alts ->
+    let forb1 = Set.insert (binderIdent binder) forb
+     in goAlts forb1 [] alts
+    where
+      goAlts _ _ [] = Nothing
+      goAlts forb1 done (alt@(MstgAlt con binders rhs) : rest) =
+        case tryFloatFrom (foldr (Set.insert . binderIdent) forb1 binders) rhs of
+          Just (r, b, e) -> Just (r, b, MCase scrut binder altType (reverse done ++ MstgAlt con binders e : rest))
+          Nothing -> goAlts forb1 (alt : done) rest
+  MLet rec [bind] body
+    | foEligible forb rec bind -> Just (rec, bind, body)
+    | otherwise ->
+        let forb' = Set.insert (binderIdent (bindBinder bind)) forb
+         in (\(r, b, e) -> (r, b, MLet rec [bind] e)) <$> tryFloatFrom forb' body
+  MLet rec binds body ->
+    let forb' = foldr (Set.insert . binderIdent) forb [binder | MstgBind binder _ <- binds]
+     in (\(r, b, e) -> (r, b, MLet rec binds e)) <$> tryFloatFrom forb' body
+  MLetNoEscape rec binds body ->
+    let forb' = foldr (Set.insert . binderIdent) forb [binder | MstgBind binder _ <- binds]
+     in (\(r, b, e) -> (r, b, MLetNoEscape rec binds e)) <$> tryFloatFrom forb' body
+  _ -> Nothing
+  where
+    bindBinder (MstgBind binder _) = binder
+
+-- | The floatability check for one candidate binding (see Note).
+foEligible :: Set.Set MstgIdent -> Bool -> MstgBind -> Bool
+foEligible forb rec (MstgBind binder rhs) = case rhs of
+  MClosure _ _ free args cbody _ _ ->
+    let bid = binderIdent binder
+        rawFrees = freeVarsExprSet cbody `Set.difference` Set.fromList (map binderIdent args)
+        frees = Set.filter isLocalIdent (rawFrees `Set.difference` Set.singleton bid)
+     in bid `Set.notMember` forb
+        && Set.null (frees `Set.intersection` forb)
+        && Set.null (Set.difference (Set.fromList free) (Set.singleton bid) `Set.intersection` forb)
+        && (rec || bid `Set.notMember` rawFrees)
+  _ -> False
+
+foModule :: MstgModule -> (MstgModule, Int)
+foModule mm = (mm {mstgItems = reverse itemsR}, n)
+  where
+    (itemsR, n) = strictLeft step ([], 0) (mstgItems mm)
+    step (acc, k) item =
+      let (item', k2) = foItem item in (item' : acc, k + k2)
+    foItem (MBindGroup rec binds) =
+      let (binds', k) = strictLeft stepB ([], 0) binds
+          stepB (acc, kk) bind =
+            let (bind', k2) = foBind bind in (bind' : acc, kk + k2)
+       in (MBindGroup rec (reverse binds'), k)
+    foItem other@(MStringItem _ _) = (other, 0)
+
+foBind :: MstgBind -> (MstgBind, Int)
+foBind (MstgBind binder rhs) =
+  let (rhs', k) = foRhs rhs in (MstgBind binder rhs', k)
+
+foRhs :: MstgRhs -> (MstgRhs, Int)
+foRhs rhs = case rhs of
+  MClosure u c free args body tr dd ->
+    let (body', k) = foExpr body in (MClosure u c free args body' tr dd, k)
+  MThunk body -> let (body', k) = foExpr body in (MThunk body', k)
+  MSingleEntry body -> let (body', k) = foExpr body in (MSingleEntry body', k)
+  MConRhs _ _ _ _ -> (rhs, 0)
+  MSelector _ _ _ -> (rhs, 0)
+
+foExpr :: MstgExpr -> (MstgExpr, Int)
+foExpr expr = case expr of
+  MCase scrut binder altType alts ->
+    let (scrut', k1) = foExpr scrut
+        (altsR, k2) = strictLeft stepA ([], 0) alts
+        stepA (acc, k) (MstgAlt con binders rhs) =
+          let (rhs', k3) = foExpr rhs in (MstgAlt con binders rhs' : acc, k + k3)
+     in (MCase scrut' binder altType (reverse altsR), k1 + k2)
+  MLet rec binds body ->
+    let (binds', k1) = foBinds binds
+        (body', k2) = foExpr body
+        base = MLet rec binds' body'
+     in case if rec then foHoistFromGroup binds' (MLet rec binds' body') else Nothing of
+          Just (r, b, e) -> (MLet r [b] e, k1 + k2 + 1)
+          Nothing -> (base, k1 + k2)
+  MLetNoEscape rec binds body ->
+    let (binds', k1) = foBinds binds
+        (body', k2) = foExpr body
+        base = MLetNoEscape rec binds' body'
+     in case if rec then foHoistFromGroup binds' base else Nothing of
+          Just (r, b, e) -> (MLet r [b] e, k1 + k2 + 1)
+          Nothing -> (base, k1 + k2)
+  MTick tick body -> let (body', k) = foExpr body in (MTick tick body', k)
+  MSpeculativeEval budget fast fallback ->
+    let (fast', k1) = foExpr fast
+        (fallback', k2) = foExpr fallback
+     in (MSpeculativeEval budget fast' fallback', k1 + k2)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    let (nil', k) = foExpr nil in (MTmcLoop hole input nil' cons elemFn tailFn, k)
+  MSimdCountedLoop width idx bound body ->
+    let (body', k1) = foExpr body
+        base = MSimdCountedLoop width idx bound body'
+     in case tryFloatFrom (Set.singleton (binderIdent idx)) body' of
+          Just (r, b, e) -> (MLet r [b] (MSimdCountedLoop width idx bound e), k1 + 1)
+          Nothing -> (base, k1)
+  MChargeBytes n body -> let (body', k) = foExpr body in (MChargeBytes n body', k)
+  _ -> (expr, 0)
+
+foBinds :: [MstgBind] -> ([MstgBind], Int)
+foBinds binds = (reverse bindsR, n)
+  where
+    (bindsR, n) = strictLeft step ([], 0) binds
+    step (acc, k) bind =
+      let (bind', k2) = foBind bind in (bind' : acc, k + k2)
+
+-- | First floatable lambda inside some member body of a recursive
+-- group, floated above the whole group. The rebuilt group expression
+-- is supplied by the caller (it knows MLet vs MLetNoEscape); each
+-- candidate member is rebuilt here and spliced back by position.
+foHoistFromGroup :: [MstgBind] -> MstgExpr -> Maybe FoCand
+foHoistFromGroup binds whole = go binds []
+  where
+    groupIds = Set.fromList [binderIdent binder | MstgBind binder _ <- binds]
+    go [] _ = Nothing
+    go ((MstgBind binder rhs) : rest) done = case rhs of
+      MClosure u c free args body tr dd ->
+        case tryFloatFrom (groupIds `Set.union` Set.fromList (map binderIdent args)) body of
+          Just (r, b, e) ->
+            let rebuilt = case whole of
+                  MLet rec _bs bd -> MLet rec (reverse done ++ MstgBind binder (MClosure u c free args e tr dd) : rest) bd
+                  MLetNoEscape rec _bs bd -> MLetNoEscape rec (reverse done ++ MstgBind binder (MClosure u c free args e tr dd) : rest) bd
+                  _ -> whole
+             in Just (r, b, rebuilt)
+          Nothing -> go rest (MstgBind binder rhs : done)
+      _ -> go rest (MstgBind binder rhs : done)
+
+-- Note [Unreachable Case-Arm Pruning]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'MstgEval.matchAlts' tries non-default alternatives in list order
+-- and defaults last (in their list order), so three arm shapes can
+-- never be taken: a binderless literal arm whose literal already
+-- headed an earlier binderless literal arm (the first match wins
+-- and a non-match falls through identically), and every default arm
+-- after the first (the first default matches everything the later
+-- ones could). Dropping them shrinks dispatch and removes dead
+-- bodies backends would otherwise lower. Relative order of the
+-- survivors is preserved, so first-match and default-last semantics
+-- are unchanged by construction.
+--
+-- Gates (every violation keeps the arm): bindered literal arms are
+-- never pruned and never shadow a later duplicate (conservative:
+-- their match behavior is backend-specific); rubbish literals never
+-- prune (their match throws rather than compares); data arms are
+-- untouched. Malformed binder inputs pass through unchanged via
+-- 'malformedBinderInput'. One bottom-up sweep reaches every case
+-- (nested cases inside dropped arms are counted before the drop).
+pruneDeadAlts :: MstgModule -> MstgModule
+pruneDeadAlts mm
+  | malformedBinderInput mm = mm
+  | otherwise = case daModule mm of
+      (_, 0) -> mm
+      (mm2, _) -> mm2
+
+-- | Number of arms 'pruneDeadAlts' would drop.
+countDeadArmSites :: MstgModule -> Int
+countDeadArmSites mm
+  | malformedBinderInput mm = 0
+  | otherwise = snd (daModule mm)
+
+-- | Both -O2 rewrites of this slice, float-out first so a floated
+-- lambda is visible to later passes at its loop-external home.
+floatOutDeadArm :: MstgModule -> MstgModule
+floatOutDeadArm mm
+  | malformedBinderInput mm = mm
+  | otherwise = pruneDeadAlts (floatOutInvariant mm)
+
+daModule :: MstgModule -> (MstgModule, Int)
+daModule mm = (mm {mstgItems = reverse itemsR}, n)
+  where
+    (itemsR, n) = strictLeft step ([], 0) (mstgItems mm)
+    step (acc, k) item =
+      let (item', k2) = daItem item in (item' : acc, k + k2)
+    daItem (MBindGroup rec binds) =
+      let (binds', k) = strictLeft stepB ([], 0) binds
+          stepB (acc, kk) bind =
+            let (bind', k2) = daBind bind in (bind' : acc, kk + k2)
+       in (MBindGroup rec (reverse binds'), k)
+    daItem other@(MStringItem _ _) = (other, 0)
+
+daBind :: MstgBind -> (MstgBind, Int)
+daBind (MstgBind binder rhs) =
+  let (rhs', k) = daRhs rhs in (MstgBind binder rhs', k)
+
+daRhs :: MstgRhs -> (MstgRhs, Int)
+daRhs rhs = case rhs of
+  MClosure u c free args body tr dd ->
+    let (body', k) = daExpr body in (MClosure u c free args body' tr dd, k)
+  MThunk body -> let (body', k) = daExpr body in (MThunk body', k)
+  MSingleEntry body -> let (body', k) = daExpr body in (MSingleEntry body', k)
+  MConRhs _ _ _ _ -> (rhs, 0)
+  MSelector _ _ _ -> (rhs, 0)
+
+daExpr :: MstgExpr -> (MstgExpr, Int)
+daExpr expr = case expr of
+  MCase scrut binder altType alts ->
+    let (scrut', k1) = daExpr scrut
+        (altsR, k2) = strictLeft stepA ([], 0) alts
+        stepA (acc, k) alt =
+          let (alt', k3) = daAlt alt in (alt' : acc, k + k3)
+        kept = daPrune (reverse altsR)
+     in (MCase scrut' binder altType kept, k1 + k2 + (length altsR - length kept))
+  MLet rec binds body ->
+    let (binds', k1) = daBinds binds
+        (body', k2) = daExpr body
+     in (MLet rec binds' body', k1 + k2)
+  MLetNoEscape rec binds body ->
+    let (binds', k1) = daBinds binds
+        (body', k2) = daExpr body
+     in (MLetNoEscape rec binds' body', k1 + k2)
+  MTick tick body -> let (body', k) = daExpr body in (MTick tick body', k)
+  MSpeculativeEval budget fast fallback ->
+    let (fast', k1) = daExpr fast
+        (fallback', k2) = daExpr fallback
+     in (MSpeculativeEval budget fast' fallback', k1 + k2)
+  MTmcLoop hole input nil cons elemFn tailFn ->
+    let (nil', k) = daExpr nil in (MTmcLoop hole input nil' cons elemFn tailFn, k)
+  MSimdCountedLoop width idx bound body ->
+    let (body', k) = daExpr body in (MSimdCountedLoop width idx bound body', k)
+  MChargeBytes n body -> let (body', k) = daExpr body in (MChargeBytes n body', k)
+  _ -> (expr, 0)
+  where
+    daAlt (MstgAlt con binders rhs) =
+      let (rhs', k) = daExpr rhs in (MstgAlt con binders rhs', k)
+    daBinds binds = (reverse bindsR, n)
+      where
+        (bindsR, n) = strictLeft step ([], 0) binds
+        step (acc, k) bind =
+          let (bind', k2) = daBind bind in (bind' : acc, k + k2)
+
+-- | Drop unreachable literal\/default arms (see Note [Unreachable
+-- Case-Arm Pruning]), preserving survivor order.
+daPrune :: [MstgAlt] -> [MstgAlt]
+daPrune alts = go [] [] False alts
+  where
+    go acc _ _ [] = reverse acc
+    go acc lits seenDef (alt@(MstgAlt con binders _) : rest) = case con of
+      MDefaultAlt
+        | seenDef -> go acc lits seenDef rest
+        | otherwise -> go (alt : acc) lits True rest
+      MLitAlt lit
+        | not (null binders) -> go (alt : acc) lits seenDef rest
+        | daRubbish lit -> go (alt : acc) lits seenDef rest
+        | lit `elem` lits -> go acc lits seenDef rest
+        | otherwise -> go (alt : acc) (lit : lits) seenDef rest
+      MDataAlt _ -> go (alt : acc) lits seenDef rest
+    daRubbish (RubbishLit _) = True
+    daRubbish _ = False

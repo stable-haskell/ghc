@@ -30,10 +30,14 @@
 -- 'defaultPipeline': loop-carried @Maybe@\/@Either@\/pair
 -- constructors on recursive workers specialised into
 -- @f$spec<Con><tag>@ siblings), @charge-coalesce@ (recomputed per-RHS
--- 'ChargeBytes' accounting), and @strength-reduce@ (@-O2@ only via
+-- 'ChargeBytes' accounting), @strength-reduce@ (@-O2@ only via
 -- 'defaultPipeline': power-of-two multiply\/divide\/remainder become
 -- shifts\/masks where sign-safe; see Note [Power-of-Two Strength
--- Reduction] in 'MstgOptGeneral').
+-- Reduction] in 'MstgOptGeneral'), and @float-out-dead-arm@ (@-O2@
+-- only via 'defaultPipeline': loop-invariant lambdas float above
+-- loop heads and unreachable duplicate literal\/default case arms
+-- are pruned; see Notes [Invariant Lambda Float-Out] and
+-- [Unreachable Case-Arm Pruning] in 'MstgOptGeneral').
 module MstgOpt
   ( MstgToDo (..)
   , MstgOptEnv (..)
@@ -59,6 +63,7 @@ module MstgOpt
   , passSpecConstr
   , passChargeCoalesce
   , passStrengthReduce
+  , passFloatOutDeadArm
   ) where
 
 import Data.Bits ((.&.), (.|.), xor)
@@ -69,6 +74,7 @@ import MstgAst
 import MstgLint (LintError (..), lintErrors, malformedBinderInput)
 import MstgOptGeneral
   ( contify
+  , floatOutDeadArm
   , etaReduce
   , generalWorkerTier
   , inlineNullaryJoins
@@ -172,6 +178,21 @@ passStrengthReduce = MstgPass "strength-reduce" run
       | malformedBinderInput mm = mm
       | otherwise = mapModuleExpr strengthReduceExpr mm
 
+-- | 'MstgOptGeneral.floatOutDeadArm' as a pipeline step: float
+-- loop-invariant local lambdas above 'MSimdCountedLoop' heads and
+-- recursive let groups, and prune unreachable duplicate
+-- literal\/default case arms. Only in 'defaultPipeline' (the @-O2@
+-- tier): both rewrites change allocation\/dispatch structure beyond
+-- the conservative tiers, so @-O1@ keeps the original shapes. See
+-- Note [Invariant Lambda Float-Out] and Note [Unreachable Case-Arm
+-- Pruning] in 'MstgOptGeneral'.
+passFloatOutDeadArm :: MstgToDo
+passFloatOutDeadArm = MstgPass "float-out-dead-arm" run
+  where
+    run _ mm
+      | malformedBinderInput mm = mm
+      | otherwise = floatOutDeadArm mm
+
 
 -- Pipeline plumbing.
 
@@ -227,6 +248,7 @@ defaultPipeline :: [MstgToDo]
 defaultPipeline =
   [ passPeephole
   , passStrengthReduce
+  , passFloatOutDeadArm
   , passLocalCse
   , passSingleEntrySelector
   , passVirtualCon
