@@ -7116,18 +7116,23 @@ final class PureWorkerLowering {
       returnResult();
     }
 
-    /** W16-5a: return the stack top as the {@code $pureRec} method result. */
+    /**
+     * Note [Stack-neutral fuel restore] (w290-e01): {@link #emitFuelRestore}
+     * consumes exactly the {@code Fiber} reference it loads and leaves the
+     * operand stack height unchanged, so the live result riding below it
+     * needs no spill: the restore runs directly under the result and the
+     * return consumes it in place. W31 spilled the result to a fresh temp
+     * (one local slot plus a store/load pair on every exit); eliminating
+     * that spill changes no fuel accounting (remainder still restored
+     * exactly once per exit) and shrinks {@code maxLocals} of every
+     * local-fuel worker. W16-5a: return the stack top as the result.
+     */
     void returnResult() {
-      // W31: with activation-local fuel the remainder is charged back to
-      // f.fuel under the return value (spilled to a temp): consumed fuel
-      // stays visible exactly once on every exit path.
+      // W31 (w290-e01): charge the local-fuel remainder back to f.fuel
+      // under the live result (see Note [Stack-neutral fuel restore]):
+      // consumed fuel stays visible exactly once on every exit path.
       if (useLocalFuel) {
-        Rep rr = rec.resultRep() != null ? rec.resultRep()
-            : (rec.wordResult() ? Rep.INT : Rep.LIFTED);
-        Codegen.Local t = tmp(rr);
-        storeLocal(t);
         emitFuelRestore();
-        loadLocal(t);
       }
       // W19-1: FP results return native; wordResult stays long, refs Object.
       if (rec.resultRep() != null && rec.resultRep().kind() == Rep.Kind.DOUBLE) {
@@ -7157,22 +7162,28 @@ final class PureWorkerLowering {
     }
 
     /**
-     * P0 B3 (See Note [Tight scalar worker materialization]): whether a
-     * self-tail actual needs a staging temporary before the parallel
-     * copy. Literals never do (no local to clobber); a variable needs
-     * one exactly when its source local is itself overwritten by this
-     * copy (its slot is one of {@code storedSlots}). An env-miss keeps
-     * the previous behavior exactly ({@link #loadArg} throws at the
-     * direct move instead of at the staging load; both abort the
-     * compile with no class emitted).
+     * Note [Prefix-ordered parallel copy] (w290-e01, refining P0 B3 See
+     * Note [Tight scalar worker materialization]): write-backs emit in
+     * index order, so a direct source is dead only once an EARLIER
+     * write-back has stored over its slot. Staging is therefore needed
+     * exactly for sources whose slot lies in {@code storedEarlierSlots}
+     * (targets of earlier non-invariant moves), a strict subset of the
+     * old full-target-set rule: a swap suffix stages one temp instead of
+     * two, a chain through a binder stages none, and a 3-cycle stages
+     * two instead of three. Staged sources are snapshotted before any
+     * store and direct sources are read before their slot is stored, so
+     * parallel-copy semantics are unchanged. Literals and env-misses
+     * never stage (an env-miss still throws at the direct
+     * {@link #loadArg}, aborting the compile with no class emitted).
      */
-    boolean needsStagingTmp(Arg a, java.util.Set<Integer> storedSlots) {
+    boolean needsStagingTmp(Arg a, java.util.Set<Integer> storedEarlierSlots) {
       if (!(a instanceof VarArg va)) {
         return false;
       }
       Codegen.Local src = env.get(va.id().key());
-      return src != null && storedSlots.contains(src.slot());
+      return src != null && storedEarlierSlots.contains(src.slot());
     }
+
 
     /**
      * W31: charge the local-fuel remainder back to the fiber. The abort
@@ -7386,22 +7397,17 @@ final class PureWorkerLowering {
         // W21-5: snapshot non-invariant sources first (parallel-assignment
         // order), then write back. Invariant actuals need no temporary and
         // no write-back.
-        // P0 B3 (See Note [Tight scalar worker materialization]): only
-        // clobbered sources ride staging temporaries; a source whose local
-        // no write-back overwrites moves directly in the second phase
-        // (literals never clobber, and disjoint locals are immune to the
-        // stores exactly like the $jvmDirect staged parallel copies).
+        // P0 B3 (See Note [Tight scalar worker materialization]):
+        // w290-e01 prefix rule (See Note [Prefix-ordered parallel
+        // copy]): only sources clobbered by an EARLIER write-back ride
+        // staging temporaries; a source whose slot no earlier store
+        // overwrites moves directly in the second phase (literals never
+        // clobber, and not-yet-stored locals are still live when read).
         // Staged sources are immune (they ride temporaries) and direct
-        // sources are disjoint from every store, so the parallel-copy
-        // semantics are unchanged while small scalar loops save one local
-        // plus one load/store pair per disjoint actual per backedge.
-        java.util.Set<Integer> storedSlots = new java.util.HashSet<>();
-        for (int i = 0; i < payload.size(); i++) {
-          if (isSelfLocal(payload.get(i), rec.formals().get(i))) {
-            continue;
-          }
-          storedSlots.add(rec.formals().get(i).slot());
-        }
+        // sources are read before their slot is stored, so the
+        // parallel-copy semantics are unchanged while tight loops save
+        // one local plus one load/store pair per prefix-safe actual.
+        java.util.Set<Integer> storedEarlier = new java.util.HashSet<>();
         List<Codegen.Local> tmps = new ArrayList<>();
         List<Boolean> invariant = new ArrayList<>();
         for (int i = 0; i < payload.size(); i++) {
@@ -7411,7 +7417,9 @@ final class PureWorkerLowering {
             continue;
           }
           invariant.add(false);
-          if (!needsStagingTmp(payload.get(i), storedSlots)) {
+          boolean staged = needsStagingTmp(payload.get(i), storedEarlier);
+          storedEarlier.add(rec.formals().get(i).slot());
+          if (!staged) {
             tmps.add(null);
             continue;
           }
@@ -7546,10 +7554,8 @@ final class PureWorkerLowering {
         m.cb.labelBinding(refill);
         m.cb.pop2();
         m.cb.pop();
-        abortIfSet("checking");
-        abortIfSet("deliveringAsync");
-        abortIfSet("allocLimitEnabled");
-        abortIfSet("yieldToScheduler");
+        abortIfAnySet("checking", "deliveringAsync", "allocLimitEnabled",
+            "yieldToScheduler");
         // W34I: outlined step-budget refill. The four gate polls stay
         // inline (Wave 31 / Wave 34E pin them in the worker); the helper
         // accumulates flag[1] and enforces PURE_MAX_STEPS with identical
@@ -7598,10 +7604,8 @@ final class PureWorkerLowering {
       m.cb.lconst_0();
       m.cb.lcmp();
       m.cb.ifgt(cont);
-      abortIfSet("checking");
-      abortIfSet("deliveringAsync");
-      abortIfSet("allocLimitEnabled");
-      abortIfSet("yieldToScheduler");
+      abortIfAnySet("checking", "deliveringAsync", "allocLimitEnabled",
+          "yieldToScheduler");
       // W34E: additive refill: f.fuel += PURE_QUANTUM. A head charge that
       // crossed the boundary (f.fuel in (k - PURE_QUANTUM, 0] after a k-tick
       // charge) lands exactly where k single charges would, so amortized
@@ -7629,8 +7633,27 @@ final class PureWorkerLowering {
 
     /** W16-5a: bail out to the shared abort block when a fiber flag is set. */
     void abortIfSet(String field) {
-      m.cb.aload(1);
-      m.cb.getfield(CD_FIBER, field, CD_boolean);
+      abortIfAnySet(field);
+    }
+
+    /**
+     * Note [Merged bailout poll] (w290-e01): the four quantum gate polls
+     * are plain side-effect-free field reads with one identical target,
+     * so OR-ing them into a single conditional branch preserves the
+     * bailout condition exactly (bail iff any flag is set; the flags are
+     * re-read per quantum, never cached) while emitting one branch edge
+     * instead of four at each refill site. The tile trampoline still
+     * takes every in-tile edge ({@code tileAbortTaken} set at emit time,
+     * as before).
+     */
+    void abortIfAnySet(String... fields) {
+      for (int i = 0; i < fields.length; i++) {
+        m.cb.aload(1);
+        m.cb.getfield(CD_FIBER, fields[i], CD_boolean);
+        if (i > 0) {
+          m.cb.ior();
+        }
+      }
       m.cb.ifne(abortLab);
       if (inTile) {
         tileAbortTaken = true;

@@ -12023,19 +12023,24 @@ final class JvmDirectWorkerLowering {
 
     /**
      * See Note [Compact $jvmDirect backedge guards] (staged parallel
-     * copies): whether actual {@code a} needs a staging temporary before
-     * this copy stores into its targets. Literals never do (no local to
-     * clobber); a variable needs one exactly when its source local is
-     * itself overwritten by this copy (its slot is one of {@code
-     * storedSlots}). A statics-slot or nullary-constructor reference has
-     * no env local and is never a copy target, so it moves directly.
+     * copies) and Note [Prefix-ordered parallel copy] (w290-e01,
+     * mirroring {@code PureWorkerLowering}): write-backs emit in index
+     * order, so actual {@code a} needs a staging temporary exactly when
+     * an EARLIER write-back already stored over its source slot (its
+     * slot lies in {@code storedEarlierSlots}, the targets of earlier
+     * non-skip moves) — a strict subset of the old full-target-set
+     * rule. Literals never stage (no local to clobber); a statics-slot
+     * or nullary-constructor reference has no env local and is never a
+     * copy target, so it moves directly. Staged sources are snapshotted
+     * before any store and direct sources are read before their slot is
+     * stored, so parallel-copy semantics are unchanged.
      */
-    boolean needsStagingTmp(Arg a, Set<Integer> storedSlots) {
+    boolean needsStagingTmp(Arg a, Set<Integer> storedEarlierSlots) {
       if (!(a instanceof VarArg va)) {
         return false;
       }
       Codegen.Local src = env.get(va.id().key());
-      return src != null && storedSlots.contains(src.slot());
+      return src != null && storedEarlierSlots.contains(src.slot());
     }
 
     /**
@@ -13015,16 +13020,11 @@ final class JvmDirectWorkerLowering {
         if (app.args().size() + base != rec.formalReps().size()) {
           throw new Codegen.Failure("jvmDirect: self-tail arity mismatch");
         }
-        Set<Integer> storedSlots = new HashSet<>();
-        for (int i = base; i < rec.formalReps().size(); i++) {
-          if (rec.formalReps().get(i).isVoid() || rec.formals().get(i) == null) {
-            continue;
-          }
-          if (isSelfLocal(app.args().get(i - base), rec.formals().get(i))) {
-            continue;
-          }
-          storedSlots.add(rec.formals().get(i).slot());
-        }
+        // w290-e01: prefix rule (See Note [Prefix-ordered parallel
+        // copy]): only sources clobbered by an EARLIER write-back ride
+        // staging temporaries, so tight backedges stage strictly fewer
+        // temps than the old full-target-set rule.
+        Set<Integer> storedEarlier = new HashSet<>();
         List<Codegen.Local> tmps = new ArrayList<>();
         List<Boolean> skip = new ArrayList<>();
         for (int i = 0; i < rec.formalReps().size(); i++) {
@@ -13039,7 +13039,9 @@ final class JvmDirectWorkerLowering {
             continue;
           }
           skip.add(false);
-          if (!needsStagingTmp(app.args().get(i - base), storedSlots)) {
+          boolean staged = needsStagingTmp(app.args().get(i - base), storedEarlier);
+          storedEarlier.add(rec.formals().get(i).slot());
+          if (!staged) {
             tmps.add(null);
             continue;
           }
@@ -13108,8 +13110,9 @@ final class JvmDirectWorkerLowering {
       // See Note [Compact $jvmDirect backedge guards]: one upfront poll
       // covers both the mid-quantum and the boundary successor (both
       // already polled), the window counts down in the int lane, and the
-      // slow answer classifies out of the steps local with an empty
-      // stack. The heap lane keeps the exact legacy per-fiber fuel RMW
+      // slow answer classifies on the operand stack via dup2 (w290-e01:
+      // no steps spill/reload round-trip). The heap lane keeps the exact
+      // legacy per-fiber fuel RMW
       // (multi-fiber round-robin quanta are bit-identical: quantumSlowPath
       // refills unconditionally, so it cannot replace the decrement).
       // W24c: every join below is targeted from live-or-dead branches of
@@ -13151,20 +13154,22 @@ final class JvmDirectWorkerLowering {
       // accumulated step counts: {@code -1} is a transient gate refusal
       // (yield block, zero cooldown); {@code -2} is total-step
       // exhaustion or genuine multi-fiber round-robin expiry (abort
-      // block, cooldown armed). The stack is empty on both paths; the
-      // answer parks in steps first so classification needs no dup2/pop2
-      // dance (storing a sentinel that then unwinds is unobservable:
-      // every negative successor leaves the method at once).
+      // block, cooldown armed). w290-e01: classify the answer on the
+      // stack with dup2 instead of parking it in steps and reloading it
+      // twice: the >= 0 edge carries one copy to the ok label (the only
+      // edge that stores steps, keeping the accumulator for the next
+      // quantum), the -1 edge consumes the last copy before the yield
+      // jump, and every other negative falls into the abort jump with
+      // an empty stack and no dead store (storing a sentinel that then
+      // unwinds was unobservable, and the reloads were pure spills).
       m.cb.aload(1);
       m.cb.lload(steps.slot());
       m.cb.invokestatic(CD_JVM_DIRECT, "quantumSlowPath", MT_FIBER_J_J);
-      m.cb.lstore(steps.slot());
-      m.cb.lload(steps.slot());
+      m.cb.dup2();
       m.cb.lconst_0();
       m.cb.lcmp();
       Label ok = m.cb.newLabel();
       m.cb.ifge(ok);
-      m.cb.lload(steps.slot());
       m.cb.ldc(-1L);
       m.cb.lcmp();
       Label slowYield = m.cb.newLabel();
@@ -13179,6 +13184,9 @@ final class JvmDirectWorkerLowering {
       m.cb.goto_(yieldAbortLab);
       terminal();
       bind("fuel-ok", ok, branchLive);
+      // The ok edge owns the surviving answer copy: keep the accumulator
+      // for the next quantum (the only steps store on this path).
+      m.cb.lstore(steps.slot());
       // A successful refill opens a fresh local quantum window.
       m.cb.ldc(JvmDirectSupport.JVM_DIRECT_QUANTUM);
       m.cb.istore(qFuel.slot());
@@ -16952,16 +16960,10 @@ final class JvmDirectWorkerLowering {
       if (app.args() == null || app.args().size() != ij.formalReps().size()) {
         throw refuseDetail("inline join arity mismatch calling", app.fun());
       }
-      Set<Integer> storedSlots = new HashSet<>();
-      for (int i = 0; i < ij.formalReps().size(); i++) {
-        if (ij.formalReps().get(i).isVoid() || ij.formals().get(i) == null) {
-          continue;
-        }
-        if (isSelfLocal(app.args().get(i), ij.formals().get(i))) {
-          continue;
-        }
-        storedSlots.add(ij.formals().get(i).slot());
-      }
+      // w290-e01: prefix rule (See Note [Prefix-ordered parallel
+      // copy]): only sources clobbered by an EARLIER write-back ride
+      // staging temporaries at this jump site as well.
+      Set<Integer> storedEarlier = new HashSet<>();
       List<Codegen.Local> tmps = new ArrayList<>();
       List<Boolean> skip = new ArrayList<>();
       for (int i = 0; i < ij.formalReps().size(); i++) {
@@ -16977,7 +16979,9 @@ final class JvmDirectWorkerLowering {
           continue;
         }
         skip.add(false);
-        if (!needsStagingTmp(app.args().get(i), storedSlots)) {
+        boolean staged = needsStagingTmp(app.args().get(i), storedEarlier);
+        storedEarlier.add(ij.formals().get(i).slot());
+        if (!staged) {
           tmps.add(null);
           continue;
         }
