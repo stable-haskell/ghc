@@ -213,10 +213,66 @@ public final class HotMethodOutliner {
    * budget; the size legs keep lifting the genuinely cold arms around
    * them. The one exception is a diverging cold arm (dead-end tail,
    * {@link #shouldOutlineErrorArm}): it never returns, so it cannot be
-   * the recursive continuation and still lifts at any weight.
+   * the recursive continuation and still lifts at any weight. w294-e04:
+   * the enclosing-function set the classifier scans ({@code funKeys} in
+   * {@code ColdArmOutlining}) now includes local closure and let-rec-group
+   * binders, not only the top-level function, so a local recursive loop's
+   * hot arm is kept inline by this same predicate; and the inline backedge
+   * it preserves is the shape that fits Graal's 35B budget
+   * ({@link #GRAAL_MAX_INLINE_BYTES}).
    */
   public static boolean shouldKeepInlineRecursive(boolean selfRecursive, boolean diverging) {
     return selfRecursive && !diverging;
+  }
+
+  /**
+   * Graal inline budget (w294-e04): GraalVM's default {@code MaxInlineSize}
+   * is {@value #GRAAL_MAX_INLINE_BYTES} bytecode bytes (the same budget
+   * {@code SingleEntryThunkLowering.GRAAL_MAX_INLINE_BYTES} charges for
+   * single-entry forces, see Note [W291 Graal-compact force budget] there).
+   * The C2 {@link #FREQ_INLINE_SIZE} cliff (325B) is therefore not the only
+   * hot-method budget: a $direct/$pure loop body Graal refuses to inline
+   * loses loop peeling and tail-call threading even when C2 accepts it.
+   * The inline recursive shape is the one form that fits the Graal budget
+   * loop-side: argument loads plus a {@code goto} backedge (and its fuel
+   * poll), with no generic entry dispatch, no frame materialization, and
+   * no outlined-helper call between the arm and the loop head.
+   */
+  public static final int GRAAL_MAX_INLINE_BYTES = 35;
+
+  /**
+   * True when {@code bytes} fits Graal's {@code MaxInlineSize} inline
+   * budget ({@link #GRAAL_MAX_INLINE_BYTES}). Total on every non-negative
+   * estimate, saturating estimates included.
+   *
+   * @throws IllegalArgumentException on negative bytes
+   */
+  public static boolean fitsGraalInlineBudget(long bytes) {
+    if (bytes < 0) {
+      throw new IllegalArgumentException(
+          "fitsGraalInlineBudget requires bytes >= 0: " + bytes);
+    }
+    return bytes <= GRAAL_MAX_INLINE_BYTES;
+  }
+
+  /**
+   * Bounce-tail outlining policy (w294-e04): the slow bounce materialization
+   * of a tail call delegates to the shared per-shape helper only on a
+   * $direct lane whose tail is NOT the recursive-group backedge. The
+   * backedge is the hot loop tail: its legacy lane (register writes,
+   * {@code next} install, fuel poll, {@code goto} loop head) is the inline
+   * sequence that keeps the recursive body inside Graal's 35B budget
+   * ({@link #fitsGraalInlineBudget}) and C2's hot-inline budget alike,
+   * whereas the outlined bounce call adds a generic helper invocation on
+   * every iteration of the recursive loop (the w291 lesson, applied at
+   * the Codegen emission site rather than only in the arm classifier).
+   * Non-recursive slow tails are cold by construction (reached only after
+   * the direct-entry speculation failed), so they keep the shared helper.
+   *
+   * @return {@code directLane && !recursiveBackedge}
+   */
+  public static boolean shouldOutlineBounceTail(boolean directLane, boolean recursiveBackedge) {
+    return directLane && !recursiveBackedge;
   }
 
   /** Saturation cap for {@link #estimatedExprBytes} (overflow-proof). */

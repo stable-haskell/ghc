@@ -74,7 +74,14 @@ import java.util.function.Predicate;
  * is the recursive continuation, not a failure arm) and restricts a
  * small case qualified only by a cold/error arm to lifting that cold arm
  * alone, so the w286/w289 byte legs no longer cascade lifts onto the
- * hot arms of recursive loops)
+ * hot arms of recursive loops; w294-e04 additionally extends the
+ * recursive guard to LOCAL enclosing functions (let-bound closures and
+ * let-rec groups, via {@link #localFunKeys}: a local recursive loop's arm
+ * tail-calling its own local function is the hot continuation exactly as
+ * a top-level one is, and outlining it put a generic $arm call on every
+ * local iteration), recognises a throw arm whose tail is a nested
+ * all-error case as diverging (not only a bare dead-end App), and never
+ * lets a recursive-kept default qualify a case as cold)
  * is lifted into a fresh
  * module-local function {@code <fun>$arm<case>_<arm>} taking the case
  * binder plus the pattern binders plus any enclosing value locals as
@@ -218,6 +225,9 @@ public final class ColdArmOutlining {
     // w291-e01: keys of the enclosing function (or its recursive group):
     // an arm referencing one is the recursive hot continuation and stays
     // inline in every tier; see HotMethodOutliner.shouldKeepInlineRecursive.
+    // w294-e04: the set is extended on entry to every local closure body
+    // (localFunKeys), so arms of a local let-rec loop calling the local
+    // function are classified recursive too, not only top-level loops.
     Set<String> funKeys = Set.of();
     String funCcs = "none";
     int caseSeq;
@@ -369,7 +379,15 @@ public final class ColdArmOutlining {
             for (Binder a : cl.args()) {
               cenv.put(a.id().key(), a);
             }
+            // w294-e04: entering this local function body extends the
+            // enclosing-function set saved/restored around the recursion,
+            // so case arms inside this closure that tail-call it (or a
+            // let-rec sibling) classify as recursive hot continuations
+            // via callsEnclosingFun, exactly like top-level loops.
+            Set<String> savedFunKeys = ctx.funKeys;
+            ctx.funKeys = localFunKeys(savedFunKeys, l, b.binder());
             Expr nb = rewriteExpr(cl.body(), cenv, innerJoins, ctx);
+            ctx.funKeys = savedFunKeys;
             if (nb != cl.body()) {
               rhs = new Closure(cl.update(), cl.ccs(), cl.free(), cl.args(),
                   nb, cl.typeReps(), cl.deadEnd());
@@ -509,8 +527,16 @@ public final class ColdArmOutlining {
       if (shadowed[i]) {
         continue;
       }
+      // w294-e04: a recursive-kept arm never qualifies the case as cold:
+      // its default is the recursive continuation (see the recursive[]
+      // classification above), and letting its size legs set coldDefault
+      // spuriously armed the coldOnly path for a case whose only heavy
+      // arm is the hot loop tail. Genuine diverging error arms still
+      // qualify via the first leg (shouldKeepInlineRecursive is false
+      // for them by construction).
       if (HotMethodOutliner.shouldOutlineErrorArm(n, errorArm[i])
           || ("default".equals(alts.get(i).c())
+              && !HotMethodOutliner.shouldKeepInlineRecursive(recursive[i], errorArm[i])
               && HotMethodOutliner.shouldOutlineColdDefault(n, armW[i], armBytes[i]))) {
         coldDefault = true;
         break;
@@ -703,12 +729,39 @@ public final class ColdArmOutlining {
   }
 
   /**
+   * w294-e04: enclosing-function keys inside the local closure {@code self}
+   * of let {@code l}: the enclosing set plus {@code self}, plus every
+   * binder of the let group when the let is a recursive group (mutual
+   * local recursion, the local analogue of the top-level recursive-group
+   * keys in {@code rewriteOnce}). Shape-only (binders of the enclosing
+   * let itself); a non-rec closure cannot reference itself, so adding its
+   * key is inert there and decisive exactly for rec groups.
+   */
+  private static Set<String> localFunKeys(Set<String> enclosing, LetE l, Binder self) {
+    Set<String> out = new LinkedHashSet<>(enclosing.size() + l.binds().size() + 1);
+    out.addAll(enclosing);
+    if (self != null && self.id() != null) {
+      out.add(self.id().key());
+    }
+    if (l.rec()) {
+      for (Bind gb : l.binds()) {
+        if (gb != null && gb.binder() != null && gb.binder().id() != null) {
+          out.add(gb.binder().id().key());
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
    * w291-e01: true when {@code rhs} freely references the enclosing
    * function or a member of its recursive group (tail or argument
    * position, through nested lets/cases/closures; occurrences bound
    * inside {@code rhs} itself do not count). Reuses {@link #freeIdents},
    * so the scan is lexical and terminates on every finite arm. No names
    * are recognised: the keys come from the enclosing bind's own group.
+   * w294-e04: the enclosing set also carries local closure/let-rec keys
+   * (see {@link #localFunKeys}), so local recursive loops guard alike.
    */
   private static boolean callsEnclosingFun(Ctx ctx, Expr rhs) {
     if (ctx.funKeys.isEmpty()) {
@@ -742,6 +795,13 @@ public final class ColdArmOutlining {
    * callee, which never returns). Structural descent only, so it
    * terminates on every finite arm; a non-App or locally-called tail is
    * never an error arm, so ordinary hot calls keep their inline shape.
+   *
+   * <p>w294-e04: the descent also follows a tail {@code CaseE} when EVERY
+   * alternative diverges alike (a nested throw dispatch: the scrutinee
+   * computation aside, no alternative produces a normal result, so the
+   * arm never returns either). A mixed case tail — any non-diverging
+   * alternative — is not an error arm. The recursion is structural over
+   * the finite arm, so it terminates; an empty case never qualifies.
    */
   private static boolean isErrorArm(Ctx ctx, Expr rhs) {
     Expr cur = rhs;
@@ -750,6 +810,16 @@ public final class ColdArmOutlining {
         cur = t.body();
       } else if (cur instanceof LetE l) {
         cur = l.body();
+      } else if (cur instanceof CaseE c) {
+        if (c.alts() == null || c.alts().isEmpty()) {
+          return false;
+        }
+        for (Alt a : c.alts()) {
+          if (a == null || !isErrorArm(ctx, a.rhs())) {
+            return false;
+          }
+        }
+        return true;
       } else {
         break;
       }

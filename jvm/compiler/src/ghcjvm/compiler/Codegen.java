@@ -15953,11 +15953,16 @@ final class Codegen {
         m.cb.ireturn();
         if (!leafLink) {
           m.cb.labelBinding(slowTail);
-          if (useOutliner(m) && !(own && recursiveTop.contains(f.key()))) {
-            // Share the slow-path argument spill through the per-shape
-            // outlined bounce helper (one helper plus a call per site
-            // instead of re-emitted loads/stores). The recursive-group
-            // backedge keeps its fuel-polling legacy lane below.
+          if (HotMethodOutliner.shouldOutlineBounceTail(useOutliner(m),
+              own && recursiveTop.contains(f.key()))) {
+            // w294-e04: the gate is HotMethodOutliner.shouldOutlineBounceTail
+            // (direct lane and not the recursive backedge). Share the
+            // slow-path argument spill through the per-shape outlined
+            // bounce helper (one helper plus a call per site instead of
+            // re-emitted loads/stores). The recursive-group backedge keeps
+            // its fuel-polling legacy lane below: that inline goto tail is
+            // the hot loop shape inside Graal's 35B inline budget (see
+            // HotMethodOutliner.GRAAL_MAX_INLINE_BYTES).
             String slowBounce = outliner.bounceHelper(nw, nr);
             m.cb.aload(1);
             (own ? infoLoad(entryLabel.get(f.key())) : importLoad(f, callee)).accept(m.cb);
