@@ -3,6 +3,7 @@ package ghcjvm.compiler;
 
 import ghcjvm.compiler.Jstg.Alt;
 import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.Binder;
 import ghcjvm.compiler.Jstg.BindGroup;
@@ -20,6 +21,7 @@ import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.OptFacts;
 import ghcjvm.compiler.Jstg.StringItem;
 import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.DirectMethodHandleDesc;
@@ -360,6 +362,13 @@ public final class ImportDirectLowering {
             && papApp.fun() != bind.binder().id()) {
           continue;
         }
+        // w288-e11: an arg-taking relay (``wrap y = worker cap y``) is
+        // likewise derived in pass 2 from the worker's suffix shape;
+        // filing its own formal lanes here would mask the authoritative
+        // worker evidence (and a lazy/unknown worker must file nothing).
+        if (!closure.args().isEmpty() && isRelayCall(closure, bind)) {
+          continue;
+        }
         List<Jstg.Rep> reps = new ArrayList<>(closure.args().size());
         for (Binder arg : closure.args()) {
           reps.add(arg != null && arg.reps() != null && arg.reps().size() == 1
@@ -377,6 +386,106 @@ public final class ImportDirectLowering {
       }
     }
     filePapWrapperCallees(doc);
+    fileRelayWrapperCallees(doc);
+  }
+
+  /**
+   * Note [Relay wrapper shape]: a top-level {@code Closure} with at
+   * least one argument whose body is exactly {@code App(worker,
+   * capturedPrefix ++ ownFormalsInOrder)}, where every prefix argument
+   * is a {@code VarArg} naming one of the closure's {@code free}
+   * captures (never a formal, never the binder itself) and the worker
+   * is a distinct global. Such a wrapper is a direct-worker relay: its
+   * callers supply only the suffix, so pass 2 may file it at the
+   * wrapper's own arity with the worker's remaining reps/strictness.
+   * Any deviation (permuted/duplicated suffix, formal in the prefix,
+   * literal prefix, local or self worker) is not a relay and keeps the
+   * pass-1 filing unchanged.
+   */
+  private static boolean isRelayCall(Closure closure, Bind bind) {
+    if (!(closure.body() instanceof App app) || app.fun() == null
+        || app.fun().isLocal() || bind == null || bind.binder() == null
+        || app.fun() == bind.binder().id()) {
+      return false;
+    }
+    List<Arg> call = app.args();
+    int own = closure.args().size();
+    if (call == null || own == 0 || call.size() < own) {
+      return false;
+    }
+    int prefix = call.size() - own;
+    Set<String> formalKeys = new HashSet<>(own * 2 + 1);
+    for (Binder formal : closure.args()) {
+      if (formal == null || formal.id() == null) {
+        return false;
+      }
+      formalKeys.add(formal.id().key());
+    }
+    Set<String> freeKeys = new HashSet<>((closure.free() == null ? 0 : closure.free().size()) * 2 + 1);
+    if (closure.free() != null) {
+      for (Ident free : closure.free()) {
+        if (free != null) {
+          freeKeys.add(free.key());
+        }
+      }
+    }
+    for (int i = 0; i < prefix; i++) {
+      if (!(call.get(i) instanceof VarArg captured)
+          || !freeKeys.contains(captured.id().key())
+          || formalKeys.contains(captured.id().key())) {
+        return false;
+      }
+    }
+    for (int i = 0; i < own; i++) {
+      if (!(call.get(prefix + i) instanceof VarArg suffix)
+          || !suffix.id().key().equals(closure.args().get(i).id().key())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * w288-e11: file relay wrappers by their worker suffix. Pass 1
+   * skipped every relay-shaped bind (see {@link #isRelayCall}), so a
+   * relay whose worker is unknown, lazy in the prefix, arity-mismatched
+   * (the call does not exactly saturate the worker), or multi-rep in
+   * the suffix files nothing and keeps the legacy path; a relay over a
+   * known all-strict-prefix worker files at its own arity with
+   * {@code remainingReps}/{@code remainingStrictness} -- the same
+   * derivation as the 0-arg Pap wrappers, generalized to wrappers that
+   * still take parameters. The minted site keeps the caller's own
+   * wrapper coordinates.
+   */
+  private static void fileRelayWrapperCallees(Doc doc) {
+    for (Item item : doc.bindings()) {
+      if (!(item instanceof BindGroup group)) {
+        continue;
+      }
+      for (Bind bind : group.binds()) {
+        if (bind.binder() == null || bind.binder().id() == null
+            || bind.binder().id().isLocal()
+            || !(bind.rhs() instanceof Closure closure)
+            || closure.args().isEmpty()
+            || !isRelayCall(closure, bind)) {
+          continue;
+        }
+        App app = (App) closure.body();
+        int prefix = app.args().size() - closure.args().size();
+        KnownCallee worker = knownCallee(app.fun());
+        if (worker == null || worker.arity() != app.args().size()
+            || CombinatorSpecializer.papWrapperBroken(
+                worker.arity(), worker.strictness(), prefix)) {
+          continue;
+        }
+        List<Jstg.Rep> remaining = CombinatorSpecializer.remainingReps(worker.reps(), prefix);
+        if (remaining != null && remaining.size() != closure.args().size()) {
+          continue;
+        }
+        registerKnownCallee(bind.binder().id(), closure.args().size(), remaining,
+            CombinatorSpecializer.remainingStrictness(worker.strictness(), prefix));
+      }
+    }
   }
 
   /**
@@ -489,6 +598,9 @@ public final class ImportDirectLowering {
     if ("base".equals(family) && ("GHC.List".equals(module) || "Data.List".equals(module))) {
       return switch (name) {
         case "takeWhile", "dropWhile" -> helper(name, "L", "L");
+        // w288-e11: predicate/list splitters are boxed-lane pairs like
+        // takeWhile ((a -> Bool), [a] -> ([a], [a])).
+        case "span", "break", "partition" -> helper(name, "L", "L");
         default -> null;
       };
     }
@@ -502,7 +614,10 @@ public final class ImportDirectLowering {
         case "singleton" -> helper(name, "L", "S", "S");
         case "alter" -> helper(name, "L", "L", "S", "L");
         case "insertWith", "insertWithKey" -> helper(name, "L", "L", "S", "S", "L");
-        case "fromListWith" -> helper(name, "L", "L", "S");
+        // w288-e11: insertLookupWithKey adds the lookup result pair to
+        // insertWithKey's shape; fromAscListWith mirrors fromListWith.
+        case "insertLookupWithKey" -> helper(name, "L", "L", "S", "S", "L");
+        case "fromListWith", "fromAscListWith" -> helper(name, "L", "L", "S");
         case "fromSet" -> helper(name, "L", "L", "S");
         default -> null;
       };
@@ -512,13 +627,20 @@ public final class ImportDirectLowering {
         case "singleton" -> intHelper(name, "S", "S");
         case "alter" -> intHelper(name, "L", "S", "L");
         case "insertWith", "insertWithKey" -> intHelper(name, "L", "S", "S", "L");
-        case "fromListWith" -> helper(name, "L", "S");
+        // w288-e11: IntMap mirror of the strict-Map lookup-insert above.
+        case "insertLookupWithKey" -> intHelper(name, "L", "S", "S", "L");
+        case "fromListWith", "fromAscListWith" -> helper(name, "L", "S");
         default -> null;
       };
       case "Data.Set" -> switch (name) {
         case "empty" -> helper(name);
         case "singleton" -> helper(name, "S");
         case "subsetOf", "isSubsetOf" -> helper(name, "L", "L", "L");
+        // w288-e11: binary Set relations and the ascending-list build
+        // carry the same boxed dictionary-first shapes as subsetOf /
+        // fromList above.
+        case "disjoint", "isProperSubsetOf" -> helper(name, "L", "L", "L");
+        case "fromAscList" -> helper(name, "L", "S");
         default -> null;
       };
       default -> null;
@@ -539,7 +661,7 @@ public final class ImportDirectLowering {
   private static CombinatorSpecializer.KnownCombinator intHelper(String name, String... strict) {
     List<Jstg.Rep> reps = new ArrayList<>(strict.length);
     int keyPos = "insertWith".equals(name) || "insertWithKey".equals(name)
-        || "alter".equals(name) ? 1 : 0;
+        || "insertLookupWithKey".equals(name) || "alter".equals(name) ? 1 : 0;
     for (int i = 0; i < strict.length; i++) {
       reps.add(i == keyPos ? Jstg.Rep.INT : Jstg.Rep.LIFTED);
     }

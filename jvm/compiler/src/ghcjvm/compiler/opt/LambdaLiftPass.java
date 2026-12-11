@@ -416,6 +416,12 @@ public final class LambdaLiftPass implements JstgPass {
             : l;
         if (l.binds().size() == 1 && !l.noEscape()) {
           entry = tryLift(ctx, cur, scope, localFns);
+          if (entry == null) {
+            // w288-e11: a short-lived frame tryLift refuses (typically
+            // because it captures another local function) may still be
+            // a pure forwarder: flatten it onto its callee instead.
+            entry = tryFlattenForwarder(ctx, cur);
+          }
         }
       } finally {
         for (int i = n - 1; i >= 0; i--) {
@@ -667,6 +673,168 @@ public final class LambdaLiftPass implements JstgPass {
         lifted.args(), renamedBody, lifted.typeReps(), lifted.deadEnd());
     floated.add(new BindGroup(selfRec, List.of(new Bind(floatBinder, floatedCl))));
     return renamedEntry;
+  }
+
+  /**
+   * Note [Forwarder frame flattening]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A single-binding non-recursive {@code reentrant} local whose body
+   * is exactly {@code App(fun, formals-in-order)} is a short-lived
+   * forwarding frame: every saturated call {@code App(g, actuals)} in
+   * the let body is rewritten to {@code App(fun, actuals)} and the
+   * frame bind drops, collapsing the let. This reaches the shapes
+   * {@link #tryLift} must refuse -- in particular forwarders capturing
+   * another local function, which can never float while that capture
+   * stays a local. Fail-closed on every deviation: recursive or
+   * join-point frames, a self-forwarder, permuted/duplicated/dropped
+   * forwarding arguments, a formal shadowing the callee, any binder
+   * inside the body shadowing the callee, any non-saturated or
+   * data-position use of the frame (via {@link #allCallsSaturated}),
+   * a dead frame, and any call site nested inside a closure (whose
+   * {@code free} list the rewrite would have to repair).
+   */
+  private Expr tryFlattenForwarder(OptCtx ctx, LetE l) {
+    if (l.rec() || l.noEscape() || l.binds().size() != 1) {
+      return null;
+    }
+    Bind b = l.binds().get(0);
+    if (!(b.rhs() instanceof Closure cl) || cl.args().isEmpty()
+        || !"reentrant".equals(cl.update())
+        || !(cl.body() instanceof App fwd) || fwd.fun() == null) {
+      return null;
+    }
+    String fKey = b.binder().id().key();
+    String funKey = fwd.fun().key();
+    if (funKey.equals(fKey) || fwd.args() == null || fwd.args().size() != cl.args().size()) {
+      return null;
+    }
+    Set<String> formalKeys = new HashSet<>((cl.args().size() * 2) + 1);
+    for (int i = 0; i < cl.args().size(); i++) {
+      String formalKey = cl.args().get(i).id().key();
+      if (!formalKeys.add(formalKey)
+          || !(fwd.args().get(i) instanceof VarArg forwarded)
+          || !forwarded.id().key().equals(formalKey)) {
+        return null;
+      }
+    }
+    if (formalKeys.contains(funKey) || allKeys(l.body()).contains(funKey)) {
+      return null;
+    }
+    int nargs = cl.args().size();
+    if (!allCallsSaturated(l.body(), fKey, nargs, false)
+        || !PeepholeLicmPass.occursFree(l.body(), fKey, new HashSet<>())) {
+      return null;
+    }
+    Expr rewritten = rewriteForwarderCalls(l.body(), fKey, fwd.fun(), nargs,
+        new HashSet<>(), false);
+    if (rewritten == null) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, "flatten-forwarder");
+    return rewritten;
+  }
+
+  /**
+   * Rewrite saturated {@code App(g, actuals)} to {@code App(fun,
+   * actuals)} under the same shadowing discipline as
+   * {@link #rewriteCalls}. Returns null on any inconsistency; a call
+   * site inside a nested closure ({@code inNested}) refuses, since
+   * the inserted callee ident would escape that closure's capture
+   * list.
+   */
+  private Expr rewriteForwarderCalls(Expr e, String fKey, Ident fun, int nargs,
+      Set<String> shadowed, boolean inNested) {
+    if (e instanceof App a) {
+      if (!shadowed.contains(a.fun().key()) && a.fun().key().equals(fKey)) {
+        if (inNested || a.args().size() != nargs) {
+          return null;
+        }
+        return new App(fun, a.args());
+      }
+      return e;
+    }
+    if (e instanceof CaseE c) {
+      Expr scrut = rewriteForwarderCalls(c.scrut(), fKey, fun, nargs, shadowed, inNested);
+      if (scrut == null) {
+        return null;
+      }
+      boolean addedCb = scopeAdd(shadowed, c.binder().id().key());
+      List<Alt> alts = new ArrayList<>();
+      try {
+        for (Alt a : c.alts()) {
+          boolean[] addedBinders = new boolean[a.binders().size()];
+          for (int i = 0; i < a.binders().size(); i++) {
+            addedBinders[i] = scopeAdd(shadowed, a.binders().get(i).id().key());
+          }
+          Expr rhs;
+          try {
+            rhs = rewriteForwarderCalls(a.rhs(), fKey, fun, nargs, shadowed, inNested);
+          } finally {
+            for (int i = a.binders().size() - 1; i >= 0; i--) {
+              scopeDrop(shadowed, a.binders().get(i).id().key(), addedBinders[i]);
+            }
+          }
+          if (rhs == null) {
+            return null;
+          }
+          alts.add(rhs == a.rhs() ? a : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+        }
+      } finally {
+        scopeDrop(shadowed, c.binder().id().key(), addedCb);
+      }
+      return new CaseE(scrut, c.binder(), c.altType(), List.copyOf(alts));
+    }
+    if (e instanceof LetE l) {
+      boolean[] rhsAdded = l.rec() ? scopePushBinds(shadowed, l.binds()) : null;
+      List<Bind> binds = new ArrayList<>();
+      try {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure c) {
+            List<Binder> as = c.args();
+            boolean[] argAdded = new boolean[as.size()];
+            for (int i = 0; i < as.size(); i++) {
+              argAdded[i] = scopeAdd(shadowed, as.get(i).id().key());
+            }
+            Expr body;
+            try {
+              body = rewriteForwarderCalls(c.body(), fKey, fun, nargs, shadowed, true);
+            } finally {
+              for (int i = as.size() - 1; i >= 0; i--) {
+                scopeDrop(shadowed, as.get(i).id().key(), argAdded[i]);
+              }
+            }
+            if (body == null) {
+              return null;
+            }
+            binds.add(body == c.body() ? b
+                : new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+                    c.args(), body, c.typeReps(), c.deadEnd())));
+          } else {
+            binds.add(b);
+          }
+        }
+      } finally {
+        if (rhsAdded != null) {
+          scopePopBinds(shadowed, l.binds(), rhsAdded);
+        }
+      }
+      boolean[] bodyAdded = scopePushBinds(shadowed, l.binds());
+      Expr be;
+      try {
+        be = rewriteForwarderCalls(l.body(), fKey, fun, nargs, shadowed, inNested);
+      } finally {
+        scopePopBinds(shadowed, l.binds(), bodyAdded);
+      }
+      if (be == null) {
+        return null;
+      }
+      return new LetE(l.noEscape(), l.rec(), List.copyOf(binds), be);
+    }
+    if (e instanceof TickE t) {
+      Expr body = rewriteForwarderCalls(t.body(), fKey, fun, nargs, shadowed, inNested);
+      return body == null ? null : new TickE(t.tick(), body);
+    }
+    return e;
   }
 
   /** True for exactly one primitive (non-ref, non-void) rep lane. */

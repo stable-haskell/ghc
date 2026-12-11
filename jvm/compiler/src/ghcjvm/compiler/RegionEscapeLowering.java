@@ -1331,6 +1331,18 @@ public final class RegionEscapeLowering {
         && desc.fieldReps().size() == 2 && !isBoxSeamCtor(desc, con.con())) {
       return new Decision(Outcome.SINKABLE, "short-lived-pair-sink");
     }
+    // w288-e11: the same short-lived region shape at three fields
+    // (Tuple3-style frames): exactly 3 fields, live values, every
+    // scrutiny foldable above, at most two whole-value tail escapes.
+    // Each sunk ConE substitutes the three fields at its own arm, so
+    // the region frame never materializes as a shared box. One-field
+    // and four-plus-field multi-escapes, triple escapes, constant
+    // constructors (handled above), and box-seam constructors stay
+    // ESCAPING exactly as before.
+    if (uses.valueExprs.size() == 2 && desc.fieldReps() != null
+        && desc.fieldReps().size() == 3 && !isBoxSeamCtor(desc, con.con())) {
+      return new Decision(Outcome.SINKABLE, "short-lived-region-sink");
+    }
     return new Decision(Outcome.ESCAPING, "multi-escape");
   }
 
