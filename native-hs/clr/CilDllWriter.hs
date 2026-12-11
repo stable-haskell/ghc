@@ -1024,10 +1024,17 @@ checkInstr policy localSet memberIdx m instr =
     -- | A @tail.@ prefix must wrap a managed call whose return type
     -- matches the enclosing method's: any other callee (including
     -- @newobj@) or a crossed return boundary is unverifiable (see
-    -- Note [Tail call protected contexts] in 'JstgToCil').
+    -- Note [Tail call protected contexts] in 'JstgToCil'). A plain
+    -- @call@ under the prefix must additionally be a direct static
+    -- call (@hasThis@ false): the @$clrDirect@ workers are static
+    -- methods, and an instance-shaped plain @call@ token (which
+    -- 'checkCallSite' cannot resolve for external parents) would
+    -- encode an unverifiable @this@-less instance call.
     checkTailCall :: CilMethod -> CilInstr -> Either String ()
     checkTailCall meth inner = case inner of
-      ICall site -> matchReturn site
+      ICall site -> check (not (csHasThis site))
+        "CilDllWriter: tail. call must target a static method"
+        >> matchReturn site
       ICallVirt site -> matchReturn site
       _ -> Left "CilDllWriter: tail prefix on non-call"
       where

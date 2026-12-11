@@ -13,9 +13,12 @@
 --   scalar ('TInt64'\/'TFloat64') compiles to @\<name\>$clrDirect@
 --   with a trailing @(int depth)@ parameter. The prologue throws the
 --   dedicated 'GhcClrRtsGen' @BounceException@ once
---   @depth >= 'maxClrDirectDepth'@. Direct self-tail calls compile to
---   a CIL back-edge (see 'emitSelfLoop'), so they consume neither
---   stack nor budget.
+--   @depth >= 'maxClrDirectDepth'@. When the declared parameters and
+--   result are likewise all unboxed scalars, direct self-tail calls
+--   compile to a terminal @tail. call@ of the @$clrDirect@ worker
+--   itself ('directPrimLoop'); they consume neither stack nor budget.
+--   Every other direct self-tail edge keeps the CIL back-edge (see
+--   'emitSelfLoop').
 -- * @$fiber@: any other depth-set binding compiles to
 --   @\<name\>$fiber@ with the same depth parameter and guard. The
 --   depth set holds every self-recursive binding plus every helper on
@@ -2363,6 +2366,21 @@ isScalarType TInt64 = True
 isScalarType TFloat64 = True
 isScalarType _ = False
 
+-- | True for an unboxed primitive direct loop: the result and at
+-- least one declared parameter are scalar ('isScalarType'), and
+-- every other declared parameter is scalar or 'TObject' (a join
+-- continuation or capture threaded unchanged along the edge, as on
+-- the GHC-transformed @$wloop$fiber@ worker). A self-tail edge can
+-- then leave the worker through a terminal @tail. call@ of the
+-- direct static worker itself instead of a CIL back-edge (see
+-- 'lowerKnownCall'). The appended @(int depth)@ worker parameter
+-- is machine bookkeeping, not a declared parameter, and rides
+-- unchanged on the tail edge.
+directPrimLoop :: [CilType] -> CilType -> Bool
+directPrimLoop params ret =
+  isScalarType ret && any isScalarType params
+    && all (\t -> isScalarType t || t == TObject) params
+
 -- | True for CIL value types that need 'IBox' to ride 'TObject'.
 isValueType :: CilType -> Bool
 isValueType TInt32 = True
@@ -4209,9 +4227,12 @@ scalarArg ptypes arg = case arg of
 --    target the worker directly (never the wrapper): tail edges pass
 --    the token unchanged, non-tail edges pass @depth + 1@. Tail edges
 --    additionally carry the @tail.@ prefix ('endArm' makes them
---    method-terminal so the prefix verifies), and direct self-tail
---    edges compile to a CIL back-edge ('emitSelfLoop'), which is
---    O(1) by construction rather than by JIT cooperation.
+--    method-terminal so the prefix verifies). Direct self-tail
+--    edges on an unboxed primitive @$clrDirect@ loop
+--    ('directPrimLoop') are terminal @tail. call@ edges to the
+--    worker itself; every other direct self-tail edge compiles to
+--    a CIL back-edge ('emitSelfLoop'), O(1) by construction rather
+--    than by JIT cooperation.
 -- 3. The guard remains as a fail-closed net for genuinely
 --    stack-consuming (non-tail) nesting. Tail cycles never consume
 --    budget, so they neither overflow nor bounce; 'fixTailCalls'
@@ -9194,8 +9215,11 @@ lowerTagToEnum tycon args = case args of
 
 -- | Lower a same-module call: coerce arguments and emit @tail.@ for
 -- tail-position calls into the depth set (see Note [Tail cycles and
--- depth threading]); a direct self-tail call compiles to a CIL
--- back-edge instead. Calls from a depth-having method to a
+-- depth threading]); a direct self-tail call on a @$clrDirect@
+-- worker with unboxed primitive parameters and result
+-- ('directPrimLoop') emits @tail. call@ of that worker, and every
+-- other direct self-tail call compiles to a CIL back-edge instead.
+-- Calls from a depth-having method to a
 -- depth-guarded callee target the worker with the threaded token
 -- (unchanged on tail edges, @depth + 1@ otherwise); every other call
 -- targets the wrapper, which forwards @depth 0@.
@@ -9253,9 +9277,13 @@ lowerKnownCall env fun args cal = do
         coerced ++ depthCode ++ [ICall site, IStLoc tmp, ILdLoc tmp]) extra
       return rest
     EQ -> case (leLoop env, tailEdge, isSelf) of
-      (Just loopL, True, True) ->
-        (calRet cal,) <$> emitSelfLoop loopL (calRet cal) 0
-          wanteds lowered
+      -- Unboxed primitive loops tail-call the @$clrDirect@ worker
+      -- directly (fall through to the general tail edge below);
+      -- every other direct self-tail edge is a CIL back-edge.
+      (Just loopL, True, True)
+        | not (directPrimLoop wanteds (calRet cal)) ->
+          (calRet cal,) <$> emitSelfLoop loopL (calRet cal) 0
+            wanteds lowered
       _ -> do
         coerced <- case zipWith coerceTo wanteds lowered of
           codes -> case sequence codes of
@@ -9355,9 +9383,10 @@ lowerDirectLocal env fun args local = do
         -- Loop back-edges only reassign the declared parameters: the
         -- leading capture slots are loop-invariant (the call would
         -- just reload them), so they are skipped here.
-        (Just loopL, True, True) ->
-          (lcRet local,) <$> emitSelfLoop loopL (lcRet local)
-            (fromIntegral nFree) (drop nFree wanteds) lowered
+        (Just loopL, True, True)
+          | not (directPrimLoop (drop nFree wanteds) (lcRet local)) ->
+            (lcRet local,) <$> emitSelfLoop loopL (lcRet local)
+              (fromIntegral nFree) (drop nFree wanteds) lowered
         _ -> do
           coerced <- case zipWith coerceTo wanteds full of
             codes -> case sequence codes of
