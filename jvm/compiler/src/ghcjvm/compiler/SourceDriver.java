@@ -734,7 +734,9 @@ public final class SourceDriver {
       // W273: -haddock-opts (HasArg) and bare -l (consumes its library
       // name as a separate token, verified against stock ghc -c);
       // joined -l<lib>/-L<dir> ride whole in the prefix rule below.
-      "-haddock-opts", "-l");
+      // W282: -x <extension> (stock GHC: separate value only, governing
+      // following operands; joined -xhs/-x=hs stay bannered downstream).
+      "-haddock-opts", "-l", "-x");
 
   // Joined Prefix package spellings are classified by
   // UnitPaths.prefixFlag (stock GHC 9.14 verified; -unit forms absent).
@@ -1363,7 +1365,7 @@ public final class SourceDriver {
 
   /** Stock GHC's exit-1 refusal for one unresolvable `--make` target. */
   private static int missingTargetError(String spelling) {
-    if (spelling.endsWith(".hs") || spelling.endsWith(".lhs")
+    if (spelling.endsWith(".hs") || spelling.endsWith(".lhs") || spelling.endsWith(".hs-boot")
         || spelling.indexOf('/') >= 0 || spelling.indexOf('\\') >= 0) {
       System.err.println("<no location info>: error: [GHC-49196] Can't find " + spelling);
       System.err.println();
@@ -1378,6 +1380,59 @@ public final class SourceDriver {
     System.err.println(
         "target \u2018" + spelling + "\u2019 is not a module name or a source file");
     return 1;
+  }
+
+  /*
+   * Note [W282 extension-mismatch operands are linker inputs]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Stock GHC 9.14 treats an operand whose extension is neither a
+   * Haskell suffix (`.hs`/`.lhs`/`.hs-boot`) nor the `-x` extension in
+   * effect at that operand as a linker input: with `-c` and no other
+   * target it warns `the following files would be used as linker
+   * inputs...` and refuses `no input files` (exit 1), and a missing
+   * `.hs-boot` operand is `<command line>: does not exist:` (exit 1).
+   * The driver answered its exit-2 usage banner instead. Native
+   * companions keep their staged lane; mixed operand lists keep the
+   * historical usage refusal (the frontend owns the mixed wording).
+   */
+  private static int extensionMismatchError(
+      java.util.List<String> spellings,
+      java.util.List<String> extensions,
+      java.util.List<Path> resolved) {
+    for (int k = 0; k < spellings.size(); k++) {
+      if (spellings.get(k).endsWith(".hs-boot") && resolved.get(k) == null) {
+        System.err.println("<command line>: does not exist: " + spellings.get(k));
+        return 1;
+      }
+    }
+    java.util.List<String> linkerInputs = new java.util.ArrayList<>();
+    for (int k = 0; k < spellings.size(); k++) {
+      String spelling = spellings.get(k);
+      if (!isExtensionMismatch(spelling, extensions.get(k))
+          || NativeAssets.isNativeAssetSpelling(spelling)) {
+        return -1;
+      }
+      linkerInputs.add(spelling);
+    }
+    System.err.println("Warning: the following files would be used as linker inputs, "
+        + "but linking is not being done: " + String.join(" ", linkerInputs));
+    System.err.println("ghc: no input files");
+    System.err.println("Usage: For basic information, try the `--help' option.");
+    return 1;
+  }
+
+  /** True when {@code spelling} carries a non-Haskell extension for its `-x` state. */
+  private static boolean isExtensionMismatch(String spelling, String extInEffect) {
+    int slash = Math.max(spelling.lastIndexOf('/'), spelling.lastIndexOf('\\'));
+    int dot = spelling.lastIndexOf('.');
+    if (dot <= slash || dot == spelling.length() - 1) {
+      return false;
+    }
+    if (extInEffect != null) {
+      return false;
+    }
+    String suffix = spelling.substring(dot + 1);
+    return !suffix.equals("hs") && !suffix.equals("lhs") && !suffix.equals("hs-boot");
   }
 
   private static boolean isModuleName(String spelling) {
@@ -1605,6 +1660,9 @@ public final class SourceDriver {
     boolean verbosityExplicit = false;
     Boolean frontendCotuneOpt = null;
     java.util.List<String> sourceArgs = new java.util.ArrayList<>();
+    // W282: `-x <ext>` in effect at each operand (`null` before any `-x`).
+    String currentExtension = null;
+    java.util.List<String> sourceExtensions = new java.util.ArrayList<>();
     java.util.List<String> extraFrontendArgs = new java.util.ArrayList<>();
     // W275: a value-taking flag riding lone at end of argv (no token
     // follows) is GHC's missing-argument refusal, which outranks the
@@ -1823,12 +1881,21 @@ public final class SourceDriver {
           }
           if (FRONTEND_VALUE_FLAGS.contains(arg)) {
             if (i + 1 >= argv.length) {
+              // W282: a trailing bare -x is stock's unrecognised-flag
+              // refusal (with suggestions), never missing-argument.
+              if (arg.equals("-x")) {
+                return unknownFlagError(arg);
+              }
               trailingMissingArg = arg;
               extraFrontendArgs.add(arg);
               break;
             }
             extraFrontendArgs.add(arg);
-            extraFrontendArgs.add(argv[++i]);
+            String valueToken = argv[++i];
+            if (arg.equals("-x")) {
+              currentExtension = valueToken;
+            }
+            extraFrontendArgs.add(valueToken);
             break;
           }
           if (arg.indexOf('=') >= 0
@@ -1851,7 +1918,8 @@ public final class SourceDriver {
               // next token; banner them like every other
               // unrecognised spelling instead of eating a source.
               String eqPrefix = arg.substring(0, arg.indexOf('='));
-              if (eqPrefix.equals("-hpcdir") || eqPrefix.equals("-F")) {
+              if (eqPrefix.equals("-hpcdir") || eqPrefix.equals("-F") || eqPrefix.equals("-x")) {
+                // W282: stock GHC has no =-joined -x either (bannered).
                 return unknownFlagError(arg);
               }
               if (i + 1 >= argv.length) {
@@ -2081,6 +2149,7 @@ public final class SourceDriver {
             return unknownFlagError(arg);
           }
           sourceArgs.add(arg);
+          sourceExtensions.add(currentExtension);
           break;
       }
     }
@@ -2131,8 +2200,12 @@ public final class SourceDriver {
     }
     int entryIndex = -1;
     for (int k = 0; k < sourceArgs.size(); k++) {
-      if ((sourceArgs.get(k).endsWith(".hs") || sourceArgs.get(k).endsWith(".lhs"))
-          && resolvedSources.get(k) != null) {
+      String spelling = sourceArgs.get(k);
+      // W282: `-x <ext>` overrides the filename extension entirely, so
+      // any operand under an in-effect `-x` is a Haskell input.
+      boolean xMatch = sourceExtensions.get(k) != null;
+      if ((spelling.endsWith(".hs") || spelling.endsWith(".lhs") || spelling.endsWith(".hs-boot")
+              || xMatch) && resolvedSources.get(k) != null) {
         entryIndex = k;
         break;
       }
@@ -2157,6 +2230,10 @@ public final class SourceDriver {
       if (makeSeen) {
         return missingTargetError(sourceArgs.get(0));
       }
+      int mismatch = extensionMismatchError(sourceArgs, sourceExtensions, resolvedSources);
+      if (mismatch >= 0) {
+        return mismatch;
+      }
       return usageError("need one existing .hs file, got: " + sourceArgs.get(0));
     }
     Path entryPath = resolvedSources.get(entryIndex);
@@ -2165,8 +2242,11 @@ public final class SourceDriver {
     // (all-bare tops, the `ghc --make` shape) forwards every additional
     // resolved `.hs` root so the frontend builds the upstream union.
     boolean fileMode = false;
-    for (String spelling : sourceArgs) {
-      if (spelling.endsWith(".hs") || spelling.endsWith(".lhs")) {
+    for (int k = 0; k < sourceArgs.size(); k++) {
+      String spelling = sourceArgs.get(k);
+      String extInEffect = sourceExtensions.get(k);
+      if (spelling.endsWith(".hs") || spelling.endsWith(".lhs") || spelling.endsWith(".hs-boot")
+          || extInEffect != null) {
         fileMode = true;
         break;
       }
@@ -2392,6 +2472,14 @@ public final class SourceDriver {
   // usageError.
   private static int unknownFlagError(String flag) {
     System.err.println("ghc: unrecognised flag: " + flag);
+    // W282: stock GHC appends a did-you-mean block for the bare/-=-joined
+    // -x spellings and for -show-all-packages (verified against stock
+    // ghc 9.14); joined -xhs and every other spelling stay plain.
+    if (flag.equals("-x") || flag.startsWith("-x=")) {
+      System.err.println("did you mean one of:\n  -D\n  -F\n  -H");
+    } else if (flag.equals("-show-all-packages")) {
+      System.err.println("did you mean one of:\n  -hide-all-packages");
+    }
     System.err.println();
     System.err.println("Usage: For basic information, try the `--help' option.");
     return 1;

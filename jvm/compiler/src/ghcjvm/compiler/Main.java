@@ -696,6 +696,14 @@ public final class Main {
       return 1;
     }
     System.err.println("ghc: unrecognised flag: " + flag);
+    // W282: stock GHC appends a did-you-mean block for the bare/-=-joined
+    // -x spellings and for -show-all-packages (verified against stock
+    // ghc 9.14); joined -xhs and every other spelling stay plain.
+    if (flag.equals("-x") || flag.startsWith("-x=")) {
+      System.err.println("did you mean one of:\n  -D\n  -F\n  -H");
+    } else if (flag.equals("-show-all-packages")) {
+      System.err.println("did you mean one of:\n  -hide-all-packages");
+    }
     System.err.println();
     System.err.println("Usage: For basic information, try the `--help' option.");
     return 1;
