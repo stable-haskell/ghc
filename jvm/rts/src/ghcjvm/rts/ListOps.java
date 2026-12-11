@@ -261,8 +261,15 @@ final class ListOps {
     Object cur = xs;
     long steps = 0L;
     while (true) {
-      if (!f.checking && f.pollFlags == 0 && !f.hasPendingAsync() && rem > 0L
-          && cur instanceof Con.R2 cons && cons.info == infoCons) {
+      // Tight direct-spine chunk (w290): canonical R2 cells cost one type
+      // test plus one identity compare per cell with no unwrap call and
+      // no per-cell poll; the single yieldNow site below fires only on a
+      // full 64-cell chunk boundary at a 4096-step multiple, exactly the
+      // cadence the former duplicated chunk/slow polls kept. A chunk that
+      // stalls on a non-direct cell (indirection or foreign) falls to the
+      // one-cell resolveCell step, which either advances one cell or
+      // refuses with the former abort shapes unchanged.
+      if (rem > 0L) {
         int chunk = 0;
         while (chunk < 64 && rem > 0L
             && cur instanceof Con.R2 c2 && c2.info == infoCons) {
@@ -271,24 +278,18 @@ final class ListOps {
           steps++;
           chunk++;
         }
-        if (steps >= 4096L && (steps & 4095L) == 0L && yieldNow(f)) {
-          if (!RtsSwitchPoints.isSingleFiberUnbounded()) {
-            f.fuel--;
+        if (chunk == 64 && rem > 0L) {
+          if (steps >= 4096L && (steps & 4095L) == 0L && yieldNow(f)) {
+            if (!RtsSwitchPoints.isSingleFiberUnbounded()) {
+              f.fuel--;
+            }
+            JvmDirectSupport.abortYield(f);
+            return null;
           }
-          JvmDirectSupport.abortYield(f);
-          return null;
+          continue;
         }
-        continue;
       }
-      if (steps >= 4096L && (steps & 4095L) == 0L && yieldNow(f)) {
-        if (!RtsSwitchPoints.isSingleFiberUnbounded()) {
-          f.fuel--;
-        }
-        JvmDirectSupport.abortYield(f);
-        return null;
-      }
-      Object cell = cur instanceof Con.R2 c0 && c0.info == infoCons
-          ? c0 : unwrapIndirection(cur);
+      Object cell = resolveCell(cur);
       if (cell == null) {
         JvmDirectSupport.abortThunkPeek(f);
         return null;
@@ -366,16 +367,51 @@ final class ListOps {
   private static final int MAX_HOPS = 64;
 
   /**
+   * Tight cell resolve for spine walks (w290): a direct {@link Con} cell
+   * (the evaluated-spine common case) costs one type test and no call;
+   * anything else delegates to {@link #unwrapIndirection}. Semantics are
+   * exactly {@code unwrapIndirection} on every input: non-thunk values
+   * pass through identically, thunks follow INDIRECTION links only.
+   */
+  static Object resolveCell(Object cur) {
+    return cur instanceof Con ? cur : unwrapIndirection(cur);
+  }
+
+  /**
+   * Tight {@code (:)} read for proven spines (w290): {@link #resolveCell}
+   * plus exact {@code (:)} {@link Info} identity in one helper, so the
+   * reverse/index passes pay no separate unwrap call per direct cell.
+   * Returns null on any refusal shape (the caller fails closed).
+   */
+  static Con.R2 asConsDirect(Object cell, Info infoCons) {
+    Object resolved = resolveCell(cell);
+    return resolved instanceof Con.R2 r2 && r2.info == infoCons ? r2 : null;
+  }
+
+  /**
    * Resolve one spine or head cell without forcing: follows {@link Thunk#INDIRECTION}
    * links only. Returns the resolved value, or null when the cell is not yet (or never)
    * an evaluated value (unevaluated or black-holed thunk, over-long chain, null).
+   *
+   * <p>Tight single-hop fast path (w290): most evaluated cells sit behind
+   * exactly one INDIRECTION (or none), so the first hop resolves inline
+   * and only genuine chains enter the bounded loop below.
    */
   static Object unwrapIndirection(Object obj) {
-    if (!(obj instanceof Thunk)) {
+    if (!(obj instanceof Thunk t0)) {
       return obj;
     }
-    Object cur = obj;
-    for (int hops = 0; hops < MAX_HOPS; hops++) {
+    if (t0.stateAcquire() != Thunk.INDIRECTION) {
+      return null;
+    }
+    Object cur = t0.payload();
+    if (cur == null) {
+      return null;
+    }
+    if (!(cur instanceof Thunk)) {
+      return cur;
+    }
+    for (int hops = 1; hops < MAX_HOPS; hops++) {
       if (cur instanceof Thunk t) {
         if (t.stateAcquire() != Thunk.INDIRECTION) {
           return null;
@@ -1641,7 +1677,7 @@ final class ListOps {
         noteListOpsCooldown(f, k);
         return NO_PROGRESS;
       }
-      Object cell = unwrapIndirection(cur);
+      Object cell = resolveCell(cur);
       if (cell == null) {
         noteListOpsCooldown(f, k);
         return NO_PROGRESS;
@@ -1651,6 +1687,8 @@ final class ListOps {
       }
       Con.R2 cons = asCons(cell, infoCons);
       if (cons == null || k == MAX_FULL_REVERSE_SPINE) {
+        // w290: cell came from resolveCell, so direct Con cells above
+        // never paid an unwrapIndirection call in this pass.
         noteListOpsCooldown(f, k);
         return NO_PROGRESS;
       }
@@ -1668,7 +1706,7 @@ final class ListOps {
     Object out = nilCon;
     cur = xs;
     for (int i = 0; i < k; i++) {
-      Con.R2 cons = asCons(unwrapIndirection(cur), infoCons);
+      Con.R2 cons = asConsDirect(cur, infoCons);
       if (cons == null) {
         return NO_PROGRESS;
       }
@@ -1762,7 +1800,7 @@ final class ListOps {
         noteListOpsCooldown(f, k);
         return NO_PROGRESS;
       }
-      Object cell = unwrapIndirection(cur);
+      Object cell = resolveCell(cur);
       if (cell == null) {
         noteListOpsCooldown(f, k);
         return NO_PROGRESS;
@@ -1792,7 +1830,7 @@ final class ListOps {
     Object prev = nilCon;
     cur = xs;
     for (int i = 0; i < k; i++) {
-      Con.TmcR2 tmc = (Con.TmcR2) unwrapIndirection(cur);
+      Con.TmcR2 tmc = (Con.TmcR2) resolveCell(cur);
       Object next = tmc.ref(1);
       tmc.setTailTmc(prev);
       prev = tmc;

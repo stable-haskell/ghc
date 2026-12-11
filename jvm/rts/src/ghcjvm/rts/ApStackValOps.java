@@ -154,9 +154,13 @@ public final class ApStackValOps {
     }
     List<ApStack.FrameSnap> frames = ap.frames();
     long cursor = 0;
-    int n = frames.size();
-    for (int t = 0; t < n; t++) {
-      ApStack.FrameSnap snap = frames.get(n - 1 - t);
+    // Tight top-first walk (w290): the capture list is bottom-first, so
+    // top-first frame order is a plain descending index -- no per-frame
+    // (n-1-t) arithmetic and no iterator allocation. frames() is the
+    // immutable List.copyOf snapshot, so indexed access stays O(1).
+    int i = frames.size();
+    while (i > 0) {
+      ApStack.FrameSnap snap = frames.get(--i);
       long run = 1L + snap.words.length + snap.refs.length;
       if (offset < cursor + run) {
         return probeFrame(f, snap, offset - cursor, offset);
@@ -175,18 +179,21 @@ public final class ApStackValOps {
    * on the walk.
    */
   private static int probeFrame(Fiber f, ApStack.FrameSnap snap, long slot, long offset) {
-    // B3: the frame/offset rendering is cold-only (built inside the fault
-    // helpers below); the hot dispatch keeps no string allocation.
-    String frame = snap.info.name;
+    // B3 + w290: the frame/offset rendering is cold-only (built inside
+    // the fault helpers below); the hot dispatch keeps no string
+    // allocation and does not even load snap.info.name on a hit. The
+    // word-lane length is loaded once into a local instead of re-read
+    // through the array header on every comparison.
+    int wordLen = snap.words.length;
     if (slot == 0) {
-      return faultHeaderSlot(f, offset, frame);
+      return faultHeaderSlot(f, offset, snap);
     }
-    if (slot <= snap.words.length) {
-      return faultWordLane(f, offset, frame);
+    if (slot <= wordLen) {
+      return faultWordLane(f, offset, snap);
     }
-    Object value = snap.refs[(int) (slot - 1 - snap.words.length)];
+    Object value = snap.refs[(int) (slot - 1 - wordLen)];
     if (value == null) {
-      return faultNullRef(f, offset, frame);
+      return faultNullRef(f, offset, snap);
     }
     if (value instanceof Info info) {
       if (info.kind == Abi.FUNCTION && info.formalArity > 0) {
@@ -195,9 +202,9 @@ public final class ApStackValOps {
         return Abi.RETURN;
       }
       if (info.kind == Abi.FUNCTION) {
-        return faultEnteredFunction(f, offset, frame);
+        return faultEnteredFunction(f, offset, snap);
       }
-      return faultInfoKind(f, offset, frame, info.kind);
+      return faultInfoKind(f, offset, snap, info.kind);
     }
     if (value instanceof Con || value instanceof Thunk || value instanceof Pap) {
       f.w[0] = 1;
@@ -205,13 +212,13 @@ public final class ApStackValOps {
       return Abi.RETURN;
     }
     if (value instanceof ApStack) {
-      return faultSuspended(f, offset, frame);
+      return faultSuspended(f, offset, snap);
     }
     String carrier = unliftedKind(value);
     if (carrier != null) {
-      return faultUnlifted(f, offset, frame, carrier);
+      return faultUnlifted(f, offset, snap, carrier);
     }
-    return faultUnclassified(f, offset, frame, value.getClass().getName());
+    return faultUnclassified(f, offset, snap, value.getClass().getName());
   }
 
   /**
@@ -228,61 +235,61 @@ public final class ApStackValOps {
             + " is negative (flat index space starts at 0)");
   }
 
-  private static int faultHeaderSlot(Fiber f, long offset, String frame) {
+  private static int faultHeaderSlot(Fiber f, long offset, ApStack.FrameSnap snap) {
     return f.fault(
         "REFUSED: getApStackVal# header slot offset " + offset
-            + " in frame " + frame
+            + " in frame " + snap.info.name
             + " (Info metadata never leaks as a value)");
   }
 
-  private static int faultWordLane(Fiber f, long offset, String frame) {
+  private static int faultWordLane(Fiber f, long offset, ApStack.FrameSnap snap) {
     return f.fault(
         "REFUSED: getApStackVal# word-lane slot offset " + offset
-            + " in frame " + frame
+            + " in frame " + snap.info.name
             + " (longs never fabricate references)");
   }
 
-  private static int faultNullRef(Fiber f, long offset, String frame) {
+  private static int faultNullRef(Fiber f, long offset, ApStack.FrameSnap snap) {
     return f.fault(
         "REFUSED: getApStackVal# null ref slot offset " + offset
-            + " in frame " + frame
+            + " in frame " + snap.info.name
             + " (dead register/slot has no lifted value)");
   }
 
-  private static int faultEnteredFunction(Fiber f, long offset, String frame) {
+  private static int faultEnteredFunction(Fiber f, long offset, ApStack.FrameSnap snap) {
     return f.fault(
         "REFUSED: getApStackVal# Info ref slot offset " + offset
-            + " in frame " + frame
+            + " in frame " + snap.info.name
             + " (entered-only function label never leaks as a value)");
   }
 
-  private static int faultInfoKind(Fiber f, long offset, String frame, int kind) {
+  private static int faultInfoKind(Fiber f, long offset, ApStack.FrameSnap snap, int kind) {
     return f.fault(
         "REFUSED: getApStackVal# Info ref slot offset " + offset
-            + " in frame " + frame
+            + " in frame " + snap.info.name
             + " (" + infoKindName(kind)
             + " metadata never leaks as a value)");
   }
 
-  private static int faultSuspended(Fiber f, long offset, String frame) {
+  private static int faultSuspended(Fiber f, long offset, ApStack.FrameSnap snap) {
     return f.fault(
         "REFUSED: getApStackVal# suspended ApStack ref slot offset " + offset
-            + " in frame " + frame
+            + " in frame " + snap.info.name
             + " (captured suspensions never read as values)");
   }
 
-  private static int faultUnlifted(Fiber f, long offset, String frame, String carrier) {
+  private static int faultUnlifted(Fiber f, long offset, ApStack.FrameSnap snap, String carrier) {
     return f.fault(
         "REFUSED: getApStackVal# unlifted " + carrier
             + " ref slot offset " + offset
-            + " in frame " + frame
+            + " in frame " + snap.info.name
             + " (unlifted payload carriers never read as lifted values)");
   }
 
-  private static int faultUnclassified(Fiber f, long offset, String frame, String javaClass) {
+  private static int faultUnclassified(Fiber f, long offset, ApStack.FrameSnap snap, String javaClass) {
     return f.fault(
         "REFUSED: getApStackVal# unclassified ref payload offset " + offset
-            + " in frame " + frame
+            + " in frame " + snap.info.name
             + " (" + javaClass
             + " is not a lifted Haskell closure)");
   }
@@ -318,45 +325,25 @@ public final class ApStackValOps {
    * the unclassified arm, never via a silent accept.
    */
   private static String unliftedKind(Object value) {
-    if (value instanceof Addr) {
-      return "Addr#";
-    }
-    if (value instanceof VecCarrier) {
-      return "vector";
-    }
-    if (value instanceof ByteArray) {
-      return "ByteArray#";
-    }
-    if (value instanceof HsArray) {
-      return "Array#";
-    }
-    if (value instanceof MutVar) {
-      return "MutVar#";
-    }
-    if (value instanceof MVar) {
-      return "MVar#";
-    }
-    if (value instanceof TVar) {
-      return "TVar#";
-    }
-    if (value instanceof Weak) {
-      return "Weak#";
-    }
-    if (value instanceof Bco) {
-      return "BCO#";
-    }
-    if (value instanceof ThreadId) {
-      return "ThreadId#";
-    }
-    if (value instanceof PromptTag) {
-      return "PromptTag#";
-    }
-    if (value instanceof CompactRegion) {
-      return "Compact#";
-    }
-    if (value instanceof StableTable.StablePtr) {
-      return "StablePtr#";
-    }
-    return null;
+    // Single type-pattern dispatch (w290): one switch replaces the
+    // former 13-deep instanceof ladder; the default arm stays fail-closed
+    // (null -> the caller refuses as unclassified, naming the Java class),
+    // so future carriers can never slip through as lifted values.
+    return switch (value) {
+      case Addr a -> "Addr#";
+      case VecCarrier v -> "vector";
+      case ByteArray b -> "ByteArray#";
+      case HsArray h -> "Array#";
+      case MutVar m -> "MutVar#";
+      case MVar m -> "MVar#";
+      case TVar t -> "TVar#";
+      case Weak w -> "Weak#";
+      case Bco b -> "BCO#";
+      case ThreadId t -> "ThreadId#";
+      case PromptTag p -> "PromptTag#";
+      case CompactRegion c -> "Compact#";
+      case StableTable.StablePtr s -> "StablePtr#";
+      default -> null;
+    };
   }
 }

@@ -516,8 +516,30 @@ public final class JvmDirectSupport {
     }
   }
 
-  /** Cache key: worker method name and exact method type descriptor. */
-  private record HoKey(String name, String type) {}
+  /**
+   * Cache key: worker method name and exact {@link MethodType} (w290).
+   * Keying on the {@code MethodType} itself (structural equality) drops
+   * the per-resolve descriptor-string rendering that the former string
+   * key paid on every higher-order call.
+   */
+  private record HoKey(String name, MethodType type) {}
+
+  /**
+   * Bounded {@link MethodType} shape cache (w290): the former
+   * {@code hoMethodType} allocated a fresh {@code Class<?>[]} parameter
+   * array plus a {@code MethodType} on every {@code resolveHo}, cache hit
+   * or miss. Helper-backed shapes are tiny (at most two captures, one or
+   * two call lanes per side), so the packed shape key below admits only
+   * shapes with every count in {@code [0,255]} and at most two capture
+   * reps; anything wider bypasses the cache and computes directly.
+   * Admission stops at {@link #HO_METHOD_TYPE_LIMIT} shapes so a hostile
+   * shape stream cannot grow the table without bound. Values are pure
+   * type shapes (no guest roots, INV-HEAP-005).
+   */
+  private static final int HO_METHOD_TYPE_LIMIT = 256;
+
+  private static final ConcurrentHashMap<Long, MethodType> HO_METHOD_TYPES =
+      new ConcurrentHashMap<>();
 
   /** One class's resolved workers: capture-free handle or miss marker. */
   private record HoEntry(MethodHandle mh, boolean miss) {
@@ -676,7 +698,7 @@ public final class JvmDirectSupport {
       return null;
     }
     String name = directWorkerName(fun.label);
-    HoKey key = new HoKey(name, mt.toMethodDescriptorString());
+    HoKey key = new HoKey(name, mt);
     ConcurrentHashMap<HoKey, HoEntry> table = HO_TABLES.get(fun.code.getClass());
     HoEntry entry = table.get(key);
     if (entry == null) {
@@ -762,33 +784,87 @@ public final class JvmDirectSupport {
       } else if (n == 2) {
         mh = MethodHandles.insertArguments(mh, 1, p0, p1);
       } else {
-        // Defensive totality: unreachable under the resolve gates (at most
-        // two captures), kept allocation-identical to the former array
-        // staging if a future gate ever widens the prefix.
-        Object[] caps = new Object[n];
+        // Defensive totality beyond the admitted <=2 captures (w290):
+        // unreachable under the resolve gates today, but if a future gate
+        // widens the prefix each capture binds at its own growing
+        // position (1+i) instead of staging through an Object[n] array
+        // that insertArguments would copy again. The scalar lanes above
+        // (capW0/capR0/... first-two bookkeeping) are untouched.
         int cwi = 0;
         int cri = 0;
         for (int i = 0; i < n; i++) {
           if (capReps[i] == Abi.REP_REF) {
-            caps[i] = pap.refAt(cri++);
+            mh = MethodHandles.insertArguments(mh, 1 + i, pap.refAt(cri++));
           } else {
-            caps[i] = pap.wordAt(cwi++);
+            mh = MethodHandles.insertArguments(mh, 1 + i, pap.wordAt(cwi++));
           }
         }
-        mh = MethodHandles.insertArguments(mh, 1, caps);
       }
     }
     return new HoTarget(mh, wordResult, capW0, capW1, capR0, capR1);
   }
 
+  /*
+   * Wave 31 / W28F: lane-exact worker type shapes are
+   * {@code (Fiber, capturesInOrder..., callArgsInOrder..., int) ->
+   * long/Object}; only long/Object lanes resolve (see the cached
+   * wrapper below and the direct builder it delegates to on a miss).
+   */
   /**
-   * Wave 31 / W28F: lane-exact worker type for a (captures + args) shape in
-   * formal order: {@code (Fiber, capturesInOrder..., callArgsInOrder..., int)
-   * -> long/Object}. Only {@code long} ({@code REP_INT}/{@code REP_WORD}) and
-   * {@code Object} ({@code REP_REF}) lanes are supported; anything else returns
-   * {@code null} and the caller bounces.
+   * Cached shape lookup (w290): packs the shape into one {@code long}
+   * (result lane + capture reps + the four counts, 8 bits each) and
+   * serves the {@link MethodType} from {@link #HO_METHOD_TYPES} with
+   * zero array allocation on a hit. Returns null exactly when
+   * {@link #hoMethodTypeDirect} does (nulls are never cached: a miss
+   * shape recomputes and still misses, preserving fail-closed totality).
+   * Negative lane counts refuse here instead of sizing a negative array
+   * in the direct builder.
    */
   private static MethodType hoMethodType(
+      byte[] capReps, int words, int refs, int nWords, int nRefs, boolean wordResult) {
+    if (capReps == null || capReps.length != words + refs || nWords < 0 || nRefs < 0) {
+      return null;
+    }
+    Long packed = hoMtPack(capReps, words, refs, nWords, nRefs, wordResult);
+    if (packed != null) {
+      MethodType hit = HO_METHOD_TYPES.get(packed);
+      if (hit != null) {
+        return hit;
+      }
+    }
+    MethodType mt = hoMethodTypeDirect(capReps, words, refs, nWords, nRefs, wordResult);
+    if (mt != null && packed != null && HO_METHOD_TYPES.size() < HO_METHOD_TYPE_LIMIT) {
+      MethodType prev = HO_METHOD_TYPES.putIfAbsent(packed, mt);
+      if (prev != null) {
+        return prev;
+      }
+    }
+    return mt;
+  }
+
+  /**
+   * Pack a cache-eligible shape, or null to bypass the cache (w290):
+   * eligibility is every count in {@code [0,255]} and at most two
+   * capture reps, so each field owns a private byte of the key and no
+   * two shapes can collide. Bypassed shapes compute in
+   * {@link #hoMethodTypeDirect} exactly as before.
+   */
+  private static Long hoMtPack(
+      byte[] capReps, int words, int refs, int nWords, int nRefs, boolean wordResult) {
+    if (capReps.length > 2 || words < 0 || words > 255 || refs < 0 || refs > 255
+        || nWords > 255 || nRefs > 255) {
+      return null;
+    }
+    long packed = (wordResult ? 1L : 0L)
+        | ((long) words << 8) | ((long) refs << 16)
+        | ((long) nWords << 24) | ((long) nRefs << 32);
+    for (int i = 0; i < capReps.length; i++) {
+      packed |= ((long) (capReps[i] & 0xff)) << (40 + 8 * i);
+    }
+    return packed;
+  }
+
+  private static MethodType hoMethodTypeDirect(
       byte[] capReps, int words, int refs, int nWords, int nRefs, boolean wordResult) {
     if (capReps == null || capReps.length != words + refs) {
       return null;
