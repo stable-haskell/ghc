@@ -1622,7 +1622,9 @@ hsWeakNew :: CallSite
 hsWeakNew =
   CallSite hsWeakRef ".ctor" True [] TVoid [TObject, TObject, TObject]
 
--- | @deRefWeak#@ pair: @ValueTuple2(target-or-null, alive-flag)@.
+-- | @deRefWeak#@ RTS pair: @ValueTuple2(target-or-null, alive-flag)@
+-- (RTS order; the lowering swaps it to the GHC @(alive, target)@
+-- order, see Note [deRefWeak Lane Order]).
 hsWeakDeRefPair :: CallSite
 hsWeakDeRefPair = CallSite hsWeakRef "DeRefPair" False []
   (TClass valueTuple2Ref) [TClass hsWeakRef]
@@ -1973,7 +1975,80 @@ rtsTypeDefsWithHooks = map patch Rts.rtsTypeDefs
       | tdName td == "HsThread"
         && "Yield" `notElem` map metName (tdMethods td) =
           td { tdMethods = tdMethods td ++ [hsThreadYieldMethod] }
+      | tdName td == "HsStablePtr" = patchStablePtr td
       | otherwise = td
+
+-- | Real (verifiable) @HsStablePtr@ bodies installed by
+-- 'rtsTypeDefsWithHooks': the @GhcClrRtsGen@ stubs throw the
+-- native sentinel, so @makeStablePtr#@ could never execute on a
+-- real CLR. The patched shape adds a @target@ root edge, a
+-- @freed@ flag, and the static @nextKey@ counter alongside the
+-- existing initonly @key@; @StableNew@ mints the next key and
+-- publishes the target, @StableDeRef@ reads it back (null once
+-- freed), @StableFree@ releases the edge, and @StableKeyOf@
+-- projects the key. The simulator still intercepts these names
+-- natively ('CilSimOracle' @nativeStable@), so oracle and CLR
+-- executions agree by construction.
+stableTargetSite :: FieldRefSite
+stableTargetSite = FieldRefSite hsStablePtrRef "target" TObject
+
+stableFreedSite :: FieldRefSite
+stableFreedSite = FieldRefSite hsStablePtrRef "freed" TInt32
+
+stableKeySite :: FieldRefSite
+stableKeySite = FieldRefSite hsStablePtrRef "key" TInt32
+
+stableNextKeySite :: FieldRefSite
+stableNextKeySite = FieldRefSite hsStablePtrRef "nextKey" TInt32
+
+stableCtorSite :: CallSite
+stableCtorSite =
+  CallSite hsStablePtrRef ".ctor" True [] TVoid [TInt32]
+
+stableNewMethod :: CilMethod
+stableNewMethod = CilMethod "StableNew" (TClass hsStablePtrRef)
+  [("val", TObject)] True True False True [CilLocal TInt32 False] Nothing
+  [ ILdSFld stableNextKeySite, IDup, ILdcI4 1, IAdd
+  , IStSFld stableNextKeySite, IStLoc 0
+  , ILdLoc 0, INewObj stableCtorSite
+  , IDup, ILdArg 0, IStFld stableTargetSite
+  , IRet ] Nothing False
+
+stableDeRefMethod :: CilMethod
+stableDeRefMethod = CilMethod "StableDeRef" TObject
+  [("sp", TClass hsStablePtrRef)] True True False True [] Nothing
+  [ ILdArg 0, ILdFld stableFreedSite, IBrTrue (Label "stableDeRef$dead")
+  , ILdArg 0, ILdFld stableTargetSite, IRet
+  , ILabel (Label "stableDeRef$dead"), ILdNull, IRet ] Nothing False
+
+stableFreeMethod :: CilMethod
+stableFreeMethod = CilMethod "StableFree" TVoid
+  [("sp", TClass hsStablePtrRef)] True True False True [] Nothing
+  [ ILdArg 0, ILdcI4 1, IStFld stableFreedSite
+  , ILdArg 0, ILdNull, IStFld stableTargetSite
+  , IRet ] Nothing False
+
+stableKeyOfMethod :: CilMethod
+stableKeyOfMethod = CilMethod "StableKeyOf" TInt32
+  [("sp", TClass hsStablePtrRef)] True True False True [] Nothing
+  [ILdArg 0, ILdFld stableKeySite, IRet] Nothing False
+
+patchStablePtr :: CilTypeDef -> CilTypeDef
+patchStablePtr td =
+  td { tdFields = tdFields td ++ [f | f <- addedFields
+         , fldName f `notElem` map fldName (tdFields td)]
+     , tdMethods = map replaceBody (tdMethods td) }
+  where
+    addedFields =
+      [ CilField "target" TObject False True False
+      , CilField "freed" TInt32 False True False
+      , CilField "nextKey" TInt32 True True False ]
+    replaceBody m = case metName m of
+      "StableNew" -> stableNewMethod
+      "StableDeRef" -> stableDeRefMethod
+      "StableFree" -> stableFreeMethod
+      "StableKeyOf" -> stableKeyOfMethod
+      _ -> m
 
 -- | @yield#@ fragment: one explicit RTS capability call (void, so
 -- no result to pop; the pop lives inside the RTS body).
@@ -5408,6 +5483,8 @@ lowerStatefulOp name reps args = do
     _ -> return lowered
   (mode, ty, code) <- if name == "finalizeWeak#"
     then lowerFinalizeWeak lowered'
+    else if name == "deRefWeak#"
+    then lowerDeRefWeak reps lowered'
     else case statefulCode name lowered' of
       Left _ -> do
         (ty', code') <- lowerPrimStub name reps lowered hadNull vals
@@ -5731,9 +5808,8 @@ statefulCode primop vals = case (primop, vals) of
     weak <- boxToObject (TClass hsWeakRef,
       k ++ v ++ [ILdNull] ++ [INewObj hsWeakNew])
     Right (PairIt, TObject, weak)
-  ("deRefWeak#", [(ty, code)]) -> do
-    weak <- coerceTo (TClass hsWeakRef) (ty, code)
-    Right (AlreadyPaired, TObject, weak ++ [ICall hsWeakDeRefPair])
+  -- 'deRefWeak#' is intercepted in 'lowerStatefulOp' (lane swap,
+  -- see Note [deRefWeak Lane Order]).
   -- 'finalizeWeak#' is intercepted in 'lowerStatefulOp' (it needs
   -- the Pap host and fresh slots; see 'lowerFinalizeWeak').
   ("makeHaskellWeak#", [key, val, fin]) -> do
@@ -8605,6 +8681,42 @@ casLaneBody name lane arrC subC old new = do
 -- @isinst Pap@, which is also the guard that keeps kernel finalizers
 -- allocation-free. See Note [GCHandle Roots].
 --
+-- Note [deRefWeak Lane Order]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC 9.14 @deRefWeak#@ returns the flat triple
+-- @(# State#, Int# alive, a #)@ (the JVM sibling in
+-- @JvmPrimopLower@ reads it as @(flag, value)@), so after state
+-- erasure the @MultiAlt@ binders are @[alive, target]@. The RTS
+-- @HsWeak.DeRefPair@ carrier rides the opposite order
+-- @(target, alive)@, which 'multiProjectNested' would project
+-- positionally: the alive binder unboxed the target lane and the
+-- target binder received the boxed flag (observed in the
+-- simulator: @unbox.any@ of the null\/target lane). The lowering
+-- therefore swaps the two lanes into a fresh pair. The legacy
+-- kernel spelling (primop reps @["lifted"]@, as in the hand-built
+-- @CilDllWriterCheck@ program) declares a single lifted result
+-- and keeps the RTS order unchanged.
+-- See Note [deRefWeak Lane Order].
+
+-- | Lower @deRefWeak# wk@: the @(alive, target)@ pair for the
+-- @MultiAlt@ projection (see Note [deRefWeak Lane Order]).
+lowerDeRefWeak :: [Ast.AstRep] -> [(CilType, [CilInstr])]
+  -> Lower (PairMode, CilType, [CilInstr])
+lowerDeRefWeak reps [(ty, code)] = do
+  weak <- case coerceTo (TClass hsWeakRef) (ty, code) of
+    Left err -> throwL err
+    Right c -> return c
+  pair <- case reps of
+    [Ast.AstRep "lifted"] -> return (weak ++ [ICall hsWeakDeRefPair])
+    _ -> do
+      slot <- freshSlot TObject
+      return (weak ++ [ICall hsWeakDeRefPair, IStLoc slot
+        , ILdLoc slot, ILdFld valueTuple2Item2
+        , ILdLoc slot, ILdFld valueTuple2Item1
+        , INewObj valueTuple2Ctor])
+  return (AlreadyPaired, TObject, pair)
+lowerDeRefWeak _ _ = throwL "primop arity mismatch: deRefWeak#"
+
 -- | Lower @finalizeWeak# wk@: kill the weak, then invoke a Pap
 -- finalizer when one is registered. Result rides the erased-state
 -- carrier like every stateful effect (void payload).
