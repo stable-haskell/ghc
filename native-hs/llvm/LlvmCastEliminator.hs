@@ -23,6 +23,10 @@
 --   folds width-matched @ptrtoint (bitcast (inttoptr x))@ to @x@, and
 --   rewrites @ptrtoint (bitcast p)@ to @ptrtoint p@ (same-typed
 --   no-op hops only);
+-- * folds same-width identity casts (@trunc@\/@zext@\/@sext@\/
+--   @fptrunc@\/@fpext@ to their operand's own type, W290) and, in
+--   'pruneNarrowingCasts', @trunc (trunc x)@ chains whose outer
+--   destination is no wider than the inner truncation;
 -- * rewrites @inttoptr (add (ptrtoint p, off))@ pointer arithmetic to
 --   @getelementptr i8, ptr p, off@ (pointer-sized add and base, and an
 --   integer-typed offset, only);
@@ -188,7 +192,11 @@ constFold tbl c = case c of
   ConstArray cs -> ConstArray (map (constFold tbl) cs)
   ConstVector cs -> ConstVector (map (constFold tbl) cs)
   ConstStruct cs -> ConstStruct (map (constFold tbl) cs)
-  ConstTrunc t inner -> ConstTrunc t (constFold tbl inner)
+  -- W290: a constant @trunc@ to the payload's own type is the
+  -- payload itself (same-width truncation discards no bits).
+  ConstTrunc t inner ->
+    let inner' = constFold tbl inner
+    in if constTypeOf inner' == Just t then inner' else ConstTrunc t inner'
   ConstAdd a b -> ConstAdd (constFold tbl a) (constFold tbl b)
   ConstSub a b -> ConstSub (constFold tbl a) (constFold tbl b)
   ConstIntToPtr t inner -> ConstIntToPtr t (constFold tbl inner)
@@ -701,6 +709,16 @@ foldInst ctx tys im fm inst = case inst of
             Just target -> Just target
             Nothing -> Nothing
         _ -> Nothing
+  -- W290: a same-width @trunc@\/@zext@\/@sext@ (integer) or
+  -- @fptrunc@\/@fpext@ (float) cast discards and invents no bits, so
+  -- it forwards its operand exactly, mirroring the @CBitCast@ arm
+  -- above. Genuinely narrowing or widening casts carry a different
+  -- destination type and survive untouched.
+  ICast op v dt
+    | op `elem` [CTrunc, CZExt, CSExt, CFPTrunc, CFPExt]
+    , valTypeOf (ctxArgs ctx) (ctxFuncs ctx) tys (resolveFold fm v)
+        == Just dt ->
+        Just (resolveFold fm v)
   -- W287: @fneg (fneg x)@ is @x@: 'IFNeg' flips the sign bit, so
   -- the double negation restores every bit pattern exactly,
   -- including NaN payloads and signed zeros.
@@ -1139,6 +1157,11 @@ narrowRule ctx tys im rid inst = case inst of
     -- W287: @trunc (zext x)@ is the same dead cast as the 'CSExt'
     -- case: the low @m@ bits survive both compositions unchanged.
     Just (ICast CZExt x _) -> narrowWith x
+    -- W290: @trunc (trunc x)@ narrows in place only when the outer
+    -- destination is no wider than the inner truncation: the low
+    -- bits then agree. A wider outer destination would invent the
+    -- discarded middle bits, so that chain survives untouched.
+    Just (ICast CTrunc x (TyInt wi)) -> narrowTruncWith x wi
     _ -> Nothing
     where
       narrowWith x
@@ -1147,6 +1170,16 @@ narrowRule ctx tys im rid inst = case inst of
             Just w
               | w == m -> Just (Left x)
               | m < w -> Just (Right (ICast CTrunc x (TyInt m)))
+            _ -> Nothing
+      -- See the @CTrunc@ arm above: only an outer destination no
+      -- wider than the inner truncation (@m <= wi@) may narrow in
+      -- place; equality of source and destination widths forwards.
+      narrowTruncWith x wi
+        | x == ValTmp rid = Nothing
+        | otherwise = case widthOf x of
+            Just w
+              | w == m && m <= wi -> Just (Left x)
+              | m < w && m <= wi -> Just (Right (ICast CTrunc x (TyInt m)))
             _ -> Nothing
   _ -> Nothing
   where

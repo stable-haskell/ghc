@@ -748,13 +748,27 @@ decUnnamedAddr w = case w of
 -- spaces now cap at 'countCap' (the writer refuses the same bound,
 -- so writer-emitted modules are unaffected) and the flags refuse
 -- past @1@, exactly the writer's spelling.
+-- | Largest accepted unnamed calling-convention id (See Note [W290
+-- CCInfo packing bound] in @LlvmBitcodeWriter@).
+maxCallConv :: Word64
+maxCallConv = 8191
+
+-- Note [W290 CCInfo packing bound]: 'decCallConv' range-checked only
+-- against @maxBound Int@, so a hostile convention word such as
+-- @2^40@ thawed into a 'CCOther' the writer happily re-encoded even
+-- though no LLVM reader accepts it and @(cc << 1)@ in CALL @CCInfo@
+-- overlaps flag bits 14-16. Unnamed conventions now cap at
+-- 'maxCallConv' (8191), mirroring the writer's refusal; every real
+-- LLVM convention id is far below it.
 decCallConv :: Word64 -> Either String CallConv
 decCallConv w = case w of
   0 -> Right CCC
   8 -> Right CCFast
   10 -> Right CCGhc
   18 -> Right CCTail
-  _ -> CCOther <$> checkIx "calling convention" w
+  _ | w > maxCallConv ->
+        Left ("bitcode: calling convention exceeds bound: " ++ show w)
+    | otherwise -> CCOther <$> checkIx "calling convention" w
 
 -- | Atomic ordering codes.
 decOrdering :: Word64 -> Either String AtomicOrdering

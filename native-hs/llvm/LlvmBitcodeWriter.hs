@@ -258,8 +258,17 @@ encCC CCC         = fromIntegral ccC
 encCC CCFast      = fromIntegral ccFast
 encCC CCGhc       = fromIntegral ccGhc
 encCC CCTail      = fromIntegral ccTail
+-- Note [W290 CCInfo packing bound]: 'encCCInfo' packs the convention
+-- as @(cc << 1)@ beside flag bits 0, 14, 15 and 16, so a convention
+-- id past 8191 sets flag bits (8192 << 1 is exactly bit 14) and wraps
+-- through the shift for still larger ids: the emitted word no
+-- longer decodes to the spelled convention. Every real LLVM
+-- calling-convention id is far below the bound; the reader refuses
+-- the same bound (See Note [W290 CCInfo packing bound] in
+-- @LlvmBitcodeReader@), so writer-emitted modules are unaffected.
 encCC (CCOther n)
   | n < 0     = werr ("W287 writer: calling convention out of range: " ++ show n)
+  | n > 8191  = werr ("W290 writer: calling convention out of range: " ++ show n)
   | otherwise = fromIntegral n
 
 -- | Linkage encoding (matches @getEncodedLinkage@).
