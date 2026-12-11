@@ -9,6 +9,10 @@
 module MultiArchNativeCompiler
   ( TargetImage (..)
   , compileTargetImage
+  , wordCmpPrimOpsM
+  , primOpSupportedOn
+  , modulePrimOps
+  , preflightModule
   ) where
 
 import qualified Data.ByteString as B
@@ -18,8 +22,18 @@ import ElfWriter (ElfKind (..), ElfMachine (..), emitElfWithGot)
 import GotImageSection (ghcColdTableSymbol, ghcEntryGotSymbol)
 import MachOVerifier (verifyMachOWithGot)
 import MachOWriter (emitMachOWithGot)
-import MstgAst (MstgModule)
+import MstgAst
+  ( MstgAlt (..)
+  , MstgBind (..)
+  , MstgExpr (..)
+  , MstgItem (..)
+  , MstgModule (..)
+  , MstgOp (..)
+  , MstgRhs (..)
+  )
 import MstgToArm64Atoms (CompiledNative (..))
+import qualified MstgToArm64Atoms as Arm64Atoms
+import qualified MstgToX86_64Atoms as X86Atoms
 import MstgToRv64Atoms (CompiledRv64 (..), rv64LinkReachable)
 import MstgToX86_64Atoms (CompiledX86 (..), x86LinkReachable)
 import MultiArchCasStore (CasStats, CompiledMulti (..), compileWithCasMulti)
@@ -64,7 +78,21 @@ compileTargetImage
   -> String
   -> MstgModule
   -> IO (Either String TargetImage)
-compileTargetImage tgt eps casDir doOpt entry mm = do
+compileTargetImage tgt eps casDir doOpt entry mm
+  | null entry = return (Left "refuse-multiarch: empty entry symbol")
+  | otherwise = case preflightModule tgt mm of
+      Left err -> return (Left err)
+      Right () -> compileTargetImageGo tgt eps casDir doOpt entry mm
+
+compileTargetImageGo
+  :: MultiTarget
+  -> BackendPassEpoch
+  -> FilePath
+  -> Bool
+  -> String
+  -> MstgModule
+  -> IO (Either String TargetImage)
+compileTargetImageGo tgt eps casDir doOpt entry mm = do
   result <- compileWithCasMulti tgt eps casDir doOpt entry mm
   case result of
     Left err -> return (Left err)
@@ -72,6 +100,81 @@ compileTargetImage tgt eps casDir doOpt entry mm = do
       CMArm64 cn -> arm64Image tgt cn stats
       CMX86 cx -> x86Image tgt cx stats
       CMRv64 cx -> rv64Image tgt cx stats
+
+-- Note [Unsigned Word comparison parity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The unsigned @Word@\/@Word64@ comparison primops are lowered by the
+-- AArch64 ('Arm64Atoms.wordCmpPrimOps') and x86-64
+-- ('X86Atoms.wordCmpPrimOps') lanes but not by the RISC-V lane, so a
+-- module using one must fail closed on @linux-riscv64@ before any CAS
+-- work instead of deep inside that lane's primop refusal. 'wordCmpPrimOpsM'
+-- is the shared list; 'preflightModule' also verifies the two lanes'
+-- lists still agree, so a future one-lane addition cannot silently
+-- drift the single-binary parity surface.
+-- See Note [Unsigned Word comparisons] in "Arm64MstgCodegen".
+
+-- | Unsigned comparison primops shared by the AArch64 and x86-64 lanes.
+wordCmpPrimOpsM :: [String]
+wordCmpPrimOpsM = Arm64Atoms.wordCmpPrimOps
+
+-- | True when the target's family lowers @op@. Only the unsigned Word
+-- comparison lane is classified here (supported on AArch64 and x86-64,
+-- refused on RISC-V); every other primop is deferred to the atoms
+-- lane, which refuses it there if unsupported.
+primOpSupportedOn :: MultiTarget -> String -> Bool
+primOpSupportedOn tgt op
+  | op `elem` wordCmpPrimOpsM = targetFamily tgt /= FamRv64
+  | otherwise = True
+
+-- | All @MPrimOp@ names occurring in a module, in traversal order.
+modulePrimOps :: MstgModule -> [String]
+modulePrimOps mm = concatMap itemPrimOps (mstgItems mm)
+  where
+    itemPrimOps (MBindGroup _ binds) = concatMap bindPrimOps binds
+    itemPrimOps (MStringItem _ _) = []
+    bindPrimOps (MstgBind _ rhs) = rhsPrimOps rhs
+    rhsPrimOps MClosure {rhsBody = e} = exprPrimOps e
+    rhsPrimOps (MConRhs _ _ _ _) = []
+    rhsPrimOps (MThunk e) = exprPrimOps e
+    rhsPrimOps (MSingleEntry e) = exprPrimOps e
+    rhsPrimOps (MSelector _ _ _) = []
+    exprPrimOps (MOp (MPrimOp n) _ _ _) = [n]
+    exprPrimOps (MOp _ _ _ _) = []
+    exprPrimOps (MCase s _ _ alts) =
+      exprPrimOps s ++ concatMap (\(MstgAlt _ _ body) -> exprPrimOps body) alts
+    exprPrimOps (MLet _ binds body) =
+      concatMap bindPrimOps binds ++ exprPrimOps body
+    exprPrimOps (MLetNoEscape _ binds body) =
+      concatMap bindPrimOps binds ++ exprPrimOps body
+    exprPrimOps (MTick _ e) = exprPrimOps e
+    exprPrimOps (MSpeculativeEval _ a b_) = exprPrimOps a ++ exprPrimOps b_
+    exprPrimOps (MTmcLoop _ _ e _ _ _) = exprPrimOps e
+    exprPrimOps (MSimdCountedLoop _ _ _ e) = exprPrimOps e
+    exprPrimOps (MChargeBytes _ e) = exprPrimOps e
+    exprPrimOps (MApp _ _) = []
+    exprPrimOps (MVar _) = []
+    exprPrimOps (MLit _) = []
+    exprPrimOps (MCon _ _) = []
+    exprPrimOps (MDirectCall _ _ _) = []
+    exprPrimOps (MPureRecCall _ _ _ _) = []
+    exprPrimOps (MUnboxedReturn _ _) = []
+    exprPrimOps (MAllocCon _ _ _) = []
+    exprPrimOps (MAllocSelector _ _ _) = []
+    exprPrimOps (MRegionVirtualCon _ _) = []
+    exprPrimOps (MManagedSlice _ _ _) = []
+    exprPrimOps (MMakeHaskellWeak _ _ _) = []
+
+-- | Fail-closed preflight: lane word-compare lists must agree, and
+-- every primop in the module must be supported on this target.
+-- See Note [Unsigned Word comparison parity].
+preflightModule :: MultiTarget -> MstgModule -> Either String ()
+preflightModule tgt mm
+  | Arm64Atoms.wordCmpPrimOps /= X86Atoms.wordCmpPrimOps =
+      Left "refuse-multiarch: AArch64/x86-64 wordCmpPrimOps parity drift"
+  | otherwise = case filter (not . primOpSupportedOn tgt) (modulePrimOps mm) of
+      [] -> Right ()
+      (op : _) ->
+        Left ("refuse-multiarch: primop " ++ op ++ " unsupported on " ++ targetName tgt)
 
 -- | Link, emit, and verify an Arm64 unit for a Mach-O\/ELF\/PE target.
 arm64Image :: MultiTarget -> CompiledNative -> CasStats -> IO (Either String TargetImage)

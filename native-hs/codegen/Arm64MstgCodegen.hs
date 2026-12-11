@@ -23,6 +23,10 @@ module Arm64MstgCodegen
   , encMul64
   , encSdiv64
   , encCmpReg64
+  , encCset64
+  , encCset64Checked
+  , invCond
+  , unsignedCond
   , encB
   , encBl
   , encBCond
@@ -122,9 +126,15 @@ data Cond
   | CondLE
   | CondGT
   | CondGE
+  | CondHS
+  | CondLO
+  | CondHI
+  | CondLS
   deriving (Eq, Show, Enum, Bounded)
 
--- | 4-bit condition field.
+-- | 4-bit condition field. The signed four keep their historic codes;
+-- the unsigned four are the carry-flag conditions (@HS@/@LO@/@HI@/@LS@,
+-- unsigned @>=@\/@<@\/@>@\/@<=@ after a @CMP@).
 condBits :: Cond -> Word8
 condBits CondEQ = 0x0
 condBits CondNE = 0x1
@@ -132,6 +142,64 @@ condBits CondLT = 0xB
 condBits CondLE = 0xD
 condBits CondGT = 0xC
 condBits CondGE = 0xA
+condBits CondHS = 0x2
+condBits CondLO = 0x3
+condBits CondHI = 0x8
+condBits CondLS = 0x9
+
+-- Note [Unsigned Word comparisons]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'unsignedCond' maps a signed comparison condition to the unsigned
+-- condition testing the same @CMP@ flags unsignedly: @LT->LO@ (carry
+-- clear), @LE->LS@, @GT->HI@, @GE->HS@; @EQ@\/@NE@ and already-unsigned
+-- conditions are unchanged. This is the whole AArch64 side of the
+-- @Word#@ comparison primops (@ltWord#@ etc., See Note [Unsigned Word
+-- comparisons] in "MstgToArm64Atoms"): one @CMP@ plus one @CSET@, the
+-- identical flag test the signed lane uses, so no new flag-setting
+-- instruction exists to mis-encode.
+-- See Note [Unsigned Word comparisons].
+
+-- | Unsigned interpretation of a comparison condition.
+unsignedCond :: Cond -> Cond
+unsignedCond CondLT = CondLO
+unsignedCond CondLE = CondLS
+unsignedCond CondGT = CondHI
+unsignedCond CondGE = CondHS
+unsignedCond CondEQ = CondEQ
+unsignedCond CondNE = CondNE
+unsignedCond CondHS = CondHS
+unsignedCond CondLO = CondLO
+unsignedCond CondHI = CondHI
+unsignedCond CondLS = CondLS
+
+-- | Inverted condition (for @CSET@ via @CSINC@).
+invCond :: Cond -> Cond
+invCond CondEQ = CondNE
+invCond CondNE = CondEQ
+invCond CondLT = CondGE
+invCond CondGE = CondLT
+invCond CondLE = CondGT
+invCond CondGT = CondLE
+invCond CondHS = CondLO
+invCond CondLO = CondHS
+invCond CondHI = CondLS
+invCond CondLS = CondHI
+
+-- | @CSET Xd, cond@ (@CSINC Xd, XZR, XZR, !cond@).
+encCset64 :: Word8 -> Cond -> Word32
+encCset64 rd c =
+  0x9A800400
+    .|. ((31 :: Word32) `shiftL` 16)
+    .|. ((fromIntegral (condBits (invCond c)) .&. 0xF) `shiftL` 12)
+    .|. ((31 :: Word32) `shiftL` 5)
+    .|. (fromIntegral rd .&. 0x1F)
+
+-- | 'encCset64' refusing a destination above @X30@: @Rd = XZR@ would
+-- silently discard the comparison result.
+-- See Note [Checked A64 offset encoders].
+encCset64Checked :: Word8 -> Cond -> Either String Word32
+encCset64Checked rd c =
+  encCset64 rd c <$ checkA64Off "CSET destination must be X0..X30 (X31 is XZR)" (rd <= 30)
 
 -- ------------------------------------------------------------ encoders
 --

@@ -28,6 +28,7 @@ module MstgToArm64Atoms
   , checkArmSpill
   , checkArmFrameLayout
   , checkArmArgReg
+  , wordCmpPrimOps
   , nubOrdB3
   , nubLastB3
   , sortNubB3
@@ -48,6 +49,8 @@ import Arm64MstgCodegen
   , encCbnz64
   , encCmpImm64
   , encCmpReg64
+  , encCset64
+  , unsignedCond
   , encLdpPost64
   , encLdr64
   , encLdrReg64
@@ -182,6 +185,16 @@ nativeEntryFor LinuxX86_64 = "main"
 -- | Fail-closed refusal prefix.
 refuse :: String -> Either String a
 refuse why = Left ("refuse-mstg: " ++ why)
+
+-- | Unsigned comparison primops this lane lowers (single-binary NCG
+-- parity surface; "MultiArchNativeCompiler" compares it against the
+-- x86-64 lane's list).
+-- See Note [Unsigned Word comparisons] in "Arm64MstgCodegen".
+wordCmpPrimOps :: [String]
+wordCmpPrimOps =
+  [ "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#"
+  , "eqWord64#", "neWord64#", "ltWord64#", "leWord64#", "gtWord64#", "geWord64#"
+  ]
 
 -- ------------------------------------------------------------ Arch helpers
 
@@ -457,31 +470,9 @@ encCsetVC rd =
     .|. ((31 :: Word32) `shiftL` 5)
     .|. (fromIntegral rd .&. 0x1F)
 
--- | Inverted condition (for @CSET@ via @CSINC@).
-invCond :: Cond -> Cond
-invCond CondEQ = CondNE
-invCond CondNE = CondEQ
-invCond CondLT = CondGE
-invCond CondGE = CondLT
-invCond CondLE = CondGT
-invCond CondGT = CondLE
-
-condBits :: Cond -> Word32
-condBits CondEQ = 0x0
-condBits CondNE = 0x1
-condBits CondLT = 0xB
-condBits CondLE = 0xD
-condBits CondGT = 0xC
-condBits CondGE = 0xA
-
--- | @CSET Xd, cond@ (@CSINC Xd, XZR, XZR, !cond@).
-encCset64 :: Word8 -> Cond -> Word32
-encCset64 rd c =
-  0x9A800400
-    .|. ((31 :: Word32) `shiftL` 16)
-    .|. ((condBits (invCond c) .&. 0xF) `shiftL` 12)
-    .|. ((31 :: Word32) `shiftL` 5)
-    .|. (fromIntegral rd .&. 0x1F)
+-- 'encCset64'\/'invCond'\/'unsignedCond' now live in "Arm64MstgCodegen"
+-- (See Note [Unsigned Word comparisons] there); they are byte-identical
+-- to the local definitions this module used to carry.
 
 -- ------------------------------------------------------------ shared runtime
 
@@ -796,7 +787,8 @@ emitArgInto env ctx dst (MVarArg ident) b = emitVarInto env ctx dst ident b
 -- (INV-COMP-003) makes every conversion below the identity; arithmetic
 -- reuses the proven @ADD@\/@SUB@\/@MUL@\/@SDIV@\/@UDIV@ encoders, and
 -- @narrow8\/16\/32Word#@ masks mirror @MstgToWasmGc.narrowMask@.
--- Unsigned @Word@ comparisons stay refused (the documented next gap);
+-- Unsigned @Word@ @\/@ @Word64@ comparisons are lowered (See Note
+-- [Unsigned Word comparisons] in "Arm64MstgCodegen");
 -- the Word bit-count\/byteswap primop family is lowered
 -- (See Note [Word bit-count and byteswap]; see also the general
 -- variable-shifts note).
@@ -846,6 +838,32 @@ emitPrimOp env ctx op args b = case (op, args) of
   (">#", _) -> refuse "arity: ># wants 2 args"
   (">=#", [a, c]) -> cmpOp CondGE a c b
   (">=#", _) -> refuse "arity: >=# wants 2 args"
+  -- See Note [Unsigned Word comparisons] in "Arm64MstgCodegen": the
+  -- same @CMP@\/@CSET@ pair as the signed lane, unsigned condition.
+  ("eqWord#", [a, c]) -> wordCmpOp CondEQ a c b
+  ("eqWord#", _) -> refuse "arity: eqWord# wants 2 args"
+  ("neWord#", [a, c]) -> wordCmpOp CondNE a c b
+  ("neWord#", _) -> refuse "arity: neWord# wants 2 args"
+  ("ltWord#", [a, c]) -> wordCmpOp CondLT a c b
+  ("ltWord#", _) -> refuse "arity: ltWord# wants 2 args"
+  ("leWord#", [a, c]) -> wordCmpOp CondLE a c b
+  ("leWord#", _) -> refuse "arity: leWord# wants 2 args"
+  ("gtWord#", [a, c]) -> wordCmpOp CondGT a c b
+  ("gtWord#", _) -> refuse "arity: gtWord# wants 2 args"
+  ("geWord#", [a, c]) -> wordCmpOp CondGE a c b
+  ("geWord#", _) -> refuse "arity: geWord# wants 2 args"
+  ("eqWord64#", [a, c]) -> wordCmpOp CondEQ a c b
+  ("eqWord64#", _) -> refuse "arity: eqWord64# wants 2 args"
+  ("neWord64#", [a, c]) -> wordCmpOp CondNE a c b
+  ("neWord64#", _) -> refuse "arity: neWord64# wants 2 args"
+  ("ltWord64#", [a, c]) -> wordCmpOp CondLT a c b
+  ("ltWord64#", _) -> refuse "arity: ltWord64# wants 2 args"
+  ("leWord64#", [a, c]) -> wordCmpOp CondLE a c b
+  ("leWord64#", _) -> refuse "arity: leWord64# wants 2 args"
+  ("gtWord64#", [a, c]) -> wordCmpOp CondGT a c b
+  ("gtWord64#", _) -> refuse "arity: gtWord64# wants 2 args"
+  ("geWord64#", [a, c]) -> wordCmpOp CondGE a c b
+  ("geWord64#", _) -> refuse "arity: geWord64# wants 2 args"
   ("andI#", [a, c]) -> arith encAndReg64 a c b
   ("andI#", _) -> refuse "arity: andI# wants 2 args"
   ("and#", [a, c]) -> arith encAndReg64 a c b
@@ -1024,6 +1042,8 @@ emitPrimOp env ctx op args b = case (op, args) of
     cmpOp cond a c b0 = do
       b1 <- evalBinOperands a c b0
       Right (emitW (encCset64 0 cond) (emitW (encCmpReg64 9 10) b1))
+    -- See Note [Unsigned Word comparisons] in "Arm64MstgCodegen".
+    wordCmpOp cond a c b0 = cmpOp (unsignedCond cond) a c b0
     -- See Note [Word-lane arithmetic and conversions]: the 64-bit
     -- machine model makes every conversion below the identity move.
     identMove a b0 = emitArgInto env ctx 0 a b0

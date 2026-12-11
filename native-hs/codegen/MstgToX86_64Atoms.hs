@@ -73,6 +73,7 @@ module MstgToX86_64Atoms
   , checkX86RegTables
   , x86LinkReachable
   , x86ResolveAll
+  , wordCmpPrimOps
   , nubOrdB3
   , nubLastB3
   , sortNubB3
@@ -292,6 +293,15 @@ x86EntryFor arch = refuse ("x86_64 only, got " ++ show arch)
 -- | Fail-closed refusal prefix.
 refuse :: String -> Either String a
 refuse why = Left ("refuse-x86_64: " ++ why)
+
+-- | Unsigned comparison primops this lane lowers; must stay identical
+-- to the AArch64 lane's list (single-binary NCG parity surface, checked
+-- by "MultiArchNativeCompiler").
+wordCmpPrimOps :: [String]
+wordCmpPrimOps =
+  [ "eqWord#", "neWord#", "ltWord#", "leWord#", "gtWord#", "geWord#"
+  , "eqWord64#", "neWord64#", "ltWord64#", "leWord64#", "gtWord64#", "geWord64#"
+  ]
 
 -- | Pseudo-target addressing the GOT base itself (generic apply).
 ghcEntryGotX86 :: String
@@ -664,8 +674,11 @@ emitArgInto env ctx dst (MVarArg ident) b = emitVarInto env ctx dst ident b
 -- @narrow8\/16Word#@ mask via @AND r64, imm32@ (mirroring
 -- @MstgToWasmGc.narrowMask@) while @narrow32Word#@ shifts (@SHL 32@ then
 -- @SHR 32@) because @AND r64, imm32@ sign-extends @0xFFFFFFFF@ to the
--- identity. Unsigned @Word@ comparisons stay refused (the documented
--- next gap); the Word bit-count\/byteswap primop family is lowered per
+-- identity. Unsigned @Word@ @\/@ @Word64@ comparisons are lowered with
+-- the carry-flag @SETcc@ conditions (@SETB@\/@SETBE@\/@SETA@\/@SETAE@,
+-- mirroring the AArch64 @LO@\/@LS@\/@HI@\/@HS@ lane in
+-- Note [Unsigned Word comparisons] in "Arm64MstgCodegen"); the Word
+-- bit-count\/byteswap primop family is lowered per
 -- Note [Word bit-count and byteswap] in @X86_64BinaryEncode@. See also
 -- Note [General variable shifts] there.
 --
@@ -720,6 +733,32 @@ emitPrimOp env ctx op args b = case (op, args) of
   (">#", _) -> refuse "arity: ># wants 2 args"
   (">=#", [a, c]) -> cmpOp CGE a c b
   (">=#", _) -> refuse "arity: >=# wants 2 args"
+  -- Unsigned lane: identical CMP\/SETcc pair, carry-flag condition
+  -- (unsigned < = CB, <= = CBE, > = CA, >= = CAE; EQ\/NE unchanged).
+  ("eqWord#", [a, c]) -> cmpOp CE a c b
+  ("eqWord#", _) -> refuse "arity: eqWord# wants 2 args"
+  ("neWord#", [a, c]) -> cmpOp CNE a c b
+  ("neWord#", _) -> refuse "arity: neWord# wants 2 args"
+  ("ltWord#", [a, c]) -> cmpOp CB a c b
+  ("ltWord#", _) -> refuse "arity: ltWord# wants 2 args"
+  ("leWord#", [a, c]) -> cmpOp CBE a c b
+  ("leWord#", _) -> refuse "arity: leWord# wants 2 args"
+  ("gtWord#", [a, c]) -> cmpOp CA a c b
+  ("gtWord#", _) -> refuse "arity: gtWord# wants 2 args"
+  ("geWord#", [a, c]) -> cmpOp CAE a c b
+  ("geWord#", _) -> refuse "arity: geWord# wants 2 args"
+  ("eqWord64#", [a, c]) -> cmpOp CE a c b
+  ("eqWord64#", _) -> refuse "arity: eqWord64# wants 2 args"
+  ("neWord64#", [a, c]) -> cmpOp CNE a c b
+  ("neWord64#", _) -> refuse "arity: neWord64# wants 2 args"
+  ("ltWord64#", [a, c]) -> cmpOp CB a c b
+  ("ltWord64#", _) -> refuse "arity: ltWord64# wants 2 args"
+  ("leWord64#", [a, c]) -> cmpOp CBE a c b
+  ("leWord64#", _) -> refuse "arity: leWord64# wants 2 args"
+  ("gtWord64#", [a, c]) -> cmpOp CA a c b
+  ("gtWord64#", _) -> refuse "arity: gtWord64# wants 2 args"
+  ("geWord64#", [a, c]) -> cmpOp CAE a c b
+  ("geWord64#", _) -> refuse "arity: geWord64# wants 2 args"
   ("andI#", [a, c]) -> arith encAndRR a c b
   ("andI#", _) -> refuse "arity: andI# wants 2 args"
   ("and#", [a, c]) -> arith encAndRR a c b
