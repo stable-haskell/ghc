@@ -36,24 +36,24 @@ public final class ExceptionFamily {
   private ExceptionFamily() {}
 
   /**
-   * Cold pending-delivery tail of the verdict (Wave 29AR shape, same
-   * order as {@link MaskFrame#finishInline}): outlined so the hot
-   * clean-fiber verdict stays on the poll word plus the folded
-   * no-async-throw switchpoint.
-   */
-  private static boolean deliveryDue(Fiber f) {
-    return f.pollFlags != 0
-        || (!RtsSwitchPoints.isNoAsyncThrow() && f.hasPendingAsync());
-  }
-
-  /**
    * Shared verdict, consulted before any mutation: no checking fiber,
    * no delivery due, fuel headroom for the single charge, and the
    * decoupled fast-runtime gate (last, so checking/poll/fuel declines
    * skip the property probe entirely).
+   *
+   * <p>Wave 290-e15: the delivery test folds inline (the outlined
+   * {@code deliveryDue} helper it replaces cost one invoke per verdict
+   * on every catch/mask pop). The conjunct order is the old helper's
+   * exact De Morgan dual, short-circuit for short-circuit: poll word
+   * first, folded no-async-throw switchpoint second, the {@code
+   * hasPendingAsync} queue probe only once the switchpoint has fallen
+   * (INV-RTS-002: a live {@code throwTo} flips the switchpoint and
+   * re-arms this probe), fast-runtime gate last.
    */
   private static boolean verdictOk(Fiber f) {
-    return !f.checking && f.fuel > 1 && !deliveryDue(f) && CatchFrame.isFastRuntime();
+    return !f.checking && f.fuel > 1 && f.pollFlags == 0
+        && (RtsSwitchPoints.isNoAsyncThrow() || !f.hasPendingAsync())
+        && CatchFrame.isFastRuntime();
   }
 
   /**
@@ -129,7 +129,14 @@ public final class ExceptionFamily {
     // Folded nested mask (lazy geometries): no MaskFrame exists to
     // restore, so the pre-catch mask rides in the packed word's low
     // byte. Plain savedMask words never carry bit 30: one branch.
-    CatchFrame.restoreNestedMaskIfFolded(f, packed);
+    // Wave 290-e15: the bit test is inlined here (the
+    // CatchFrame.restoreNestedMaskIfFolded/hasNestedMask pair it calls
+    // costs two invokes per catch pop on the sync trajectory); the
+    // verdict is bit-identical — bit 30 gates, low byte restores —
+    // exactly the MaskFrame.finishNestedInline single-pass shape.
+    if ((packed & CatchFrame.NESTED_MASK_ACTIVE_BIT) != 0) {
+      f.mask = (int) packed & 0xFF;
+    }
     if (f.specialTop != 0) {
       f.dropTopSpecialIf(catchInfo);
     }
@@ -147,9 +154,13 @@ public final class ExceptionFamily {
     // Wave 286-e12: direct depth read (see popCatchNoExc) and a word-floor
     // guard so a word-stolen mask frame declines with zero mutation instead
     // of throwing from popW() after popR() already dropped the frame ref.
+    // Wave 290-e15: the frame identity is read once into a local (the
+    // identity check and the special-stack drop below each spelled
+    // MaskFrame.frame(), two invokes for one static-final read).
+    Info frame = MaskFrame.frame();
     if (f == null || f.rsp < 1 || f.committedR + f.rsp != expectedDepthRefs
         || f.stackDepthWords() < 1
-        || f.rs[f.rsp - 1] != MaskFrame.frame() || !verdictOk(f)) {
+        || f.rs[f.rsp - 1] != frame || !verdictOk(f)) {
       return false;
     }
     // Wave 289-e15: one fused popWordFrame (nulls the ref slot, pops the
@@ -157,7 +168,7 @@ public final class ExceptionFamily {
     // pair: identical final rsp/wsp and truncate argument on success.
     f.mask = (int) f.popWordFrame();
     if (f.specialTop != 0) {
-      f.dropTopSpecialIf(MaskFrame.frame());
+      f.dropTopSpecialIf(frame);
     }
     --f.fuel;
     return true;

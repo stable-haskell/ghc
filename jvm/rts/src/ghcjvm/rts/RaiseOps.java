@@ -29,6 +29,22 @@ package ghcjvm.rts;
 public final class RaiseOps {
   private RaiseOps() {}
 
+  /**
+   * Wave 290-e15: the one shared null-fiber misuse exception. The old
+   * cold leg allocated a fresh trace-capturing {@code
+   * NullPointerException} (carrier plus captured stack array) on every
+   * misuse throw; this instance is built once at class load and simply
+   * rethrown. The class and message are unchanged (plain {@code
+   * NullPointerException}, no subclass), so misuse attribution and
+   * {@code catch (NullPointerException)} sites observe identical
+   * behavior; instance identity across throws is the only difference,
+   * and no consumer can observe it (the throw site is a programming
+   * error, not a Haskell value). The null-payload leg below keeps its
+   * allocation-free {@link Fiber#fault} refusal untouched.
+   */
+  private static final NullPointerException NULL_FIBER_NPE =
+      new NullPointerException("raise without a fiber");
+
   public static int raise(Fiber f, Object payload) {
     // Wave 289-e15: both misuse legs outlined into raiseCold (B3 hot/cold
     // split) so the hot raise body stays a peek + identity branch + raise,
@@ -54,7 +70,7 @@ public final class RaiseOps {
   /** Cold misuse legs of {@link #raise}: null fiber throws, null payload faults. */
   private static int raiseCold(Fiber f, Object payload) {
     if (f == null) {
-      throw new NullPointerException("raise without a fiber");
+      throw NULL_FIBER_NPE;
     }
     // Fail closed: a null payload is not a Haskell value. Fault with
     // zero mutation (no wrapper allocated, no cache/raised/mask/delivery

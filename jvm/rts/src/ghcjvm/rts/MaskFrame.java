@@ -100,16 +100,15 @@ public final class MaskFrame extends Code {
    * steady state is one static read plus one volatile read, and the virtual
    * {@code hasPendingAsync} probe still runs only after the switchpoint
    * falls). Verdict-identical to the replaced condition.
+   *
+   * <p>Wave 290-e15: both call sites now test the poll word inline
+   * before reaching this probe (the B2 poll-first leg moved to {@link
+   * #finishInline}/{@link #finishNestedInline}), so the cold tail drops
+   * its own poll re-read: entered only with {@code pollFlags == 0}
+   * observed, the verdict is the switchpoint/queue decision alone,
+   * bit-identical at both sites (INV-RTS-002 unchanged).
    */
   private static boolean hasPendingDelivery(Fiber f) {
-    // B2: poll-word first. A set word proves a delivery is due on both legs
-    // below (the switchpoint leg returns it verbatim; the fallback leg ORs it
-    // in), so returning early skips the switchpoint probe on exactly the
-    // delivery-due unmask. Verdict-identical: when the word is clear both
-    // shapes reduce to the same switchpoint/harness decision.
-    if (f.pollFlags != 0) {
-      return true;
-    }
     if (RtsSwitchPoints.isNoAsyncThrow()) {
       return false;
     }
@@ -172,8 +171,11 @@ public final class MaskFrame extends Code {
     // pollFlags word stays authoritative either way). INV-RTS-002 intact:
     // any live throwTo flips the switchpoint and re-arms this check.
     // Outlined cold (WO-W29AR); see hasPendingDelivery for the identical
-    // condition.
-    if (hasPendingDelivery(f)) {
+    // condition. Wave 290-e15: the poll word is tested inline first, so
+    // the delivery-due bounce leg (exactly the async throwTo crossing
+    // INV-RTS-002 exists for) skips the outlined probe call; the helper
+    // re-reads the word on the clean leg, verdict bit-identical.
+    if (f.pollFlags != 0 || hasPendingDelivery(f)) {
       f.fuel = 0L;
       return false;
     }
@@ -223,7 +225,8 @@ public final class MaskFrame extends Code {
       return false;
     }
     f.mask = ((int) packedWord) & 0xFF;
-    if (hasPendingDelivery(f)) {
+    // Wave 290-e15: poll-first inline leg, same shape as finishInline.
+    if (f.pollFlags != 0 || hasPendingDelivery(f)) {
       f.fuel = 0L;
       return false;
     }
