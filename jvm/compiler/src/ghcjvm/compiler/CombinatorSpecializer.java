@@ -5,7 +5,9 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * w277-s2c: boxed/unboxed lane-kind algebra for direct worker clones.
@@ -75,21 +77,26 @@ public final class CombinatorSpecializer {
     if (params.isEmpty()) {
       return true;
     }
-    List<Lane> expected = new ArrayList<>(expectedReps.size());
-    for (Jstg.Rep rep : expectedReps) {
-      Lane lane = expectedLane(rep);
+    // w289-e03: allocation-free two-pass scan (no lane list per site).
+    // Pass 1 validates every rep and counts non-void lanes; pass 2
+    // compares lane kinds in order. Same verdict as the old list form.
+    int lanes = 0;
+    for (int i = 0, n = expectedReps.size(); i < n; i++) {
+      Lane lane = expectedLane(expectedReps.get(i));
       if (lane == Lane.UNSUPPORTED) {
         return true;
       }
       if (lane != null) {
-        expected.add(lane);
+        lanes++;
       }
     }
-    if (expected.size() != params.size() - 1) {
+    if (lanes != params.size() - 1) {
       return true;
     }
-    for (int i = 0; i < expected.size(); i++) {
-      if (laneOf(params.get(i + 1)) != expected.get(i)) {
+    int at = 1;
+    for (int i = 0, n = expectedReps.size(); i < n; i++) {
+      Lane lane = expectedLane(expectedReps.get(i));
+      if (lane != null && laneOf(params.get(at++)) != lane) {
         return true;
       }
     }
@@ -353,22 +360,25 @@ public final class CombinatorSpecializer {
     String module = canonicalModule(callee.unit(), callee.module());
     if ("base".equals(family)) {
       if ("GHC.List".equals(module) || "Data.List".equals(module)) {
-        return listCombinator(callee.name());
+        return LIST_COMBINATORS.get(callee.name());
       }
       if ("GHC.Maybe".equals(module) || "Data.Maybe".equals(module)) {
-        return maybeCombinator(callee.name());
+        return MAYBE_COMBINATORS.get(callee.name());
+      }
+      if ("GHC.Either".equals(module) || "Data.Either".equals(module)) {
+        return EITHER_COMBINATORS.get(callee.name());
       }
       return null;
     }
     if ("containers".equals(family)) {
       if ("Data.Map.Strict".equals(module)) {
-        return strictMapCombinator(callee.name(), false);
+        return STRICT_MAP_COMBINATORS.get(callee.name());
       }
       if ("Data.IntMap.Strict".equals(module)) {
-        return strictMapCombinator(callee.name(), true);
+        return INT_MAP_COMBINATORS.get(callee.name());
       }
       if ("Data.Set".equals(module)) {
-        return setCombinator(callee.name());
+        return SET_COMBINATORS.get(callee.name());
       }
     }
     return null;
@@ -393,27 +403,86 @@ public final class CombinatorSpecializer {
     return new KnownCombinator(name, strict.length, List.copyOf(reps), List.of(strict));
   }
 
-  /** w282-s3a: canonical {@code base} list combinators (w281 four plus folds/zips). */
-  private static KnownCombinator listCombinator(String name) {
-    return switch (name) {
-      case "map", "filter", "concatMap" -> lifted(name, "L", "L");
-      case "zip" -> lifted(name, "L", "L");
-      case "foldl'", "foldr'" -> lifted(name, "L", "S", "S");
-      case "zipWith", "foldr", "foldl", "scanl", "scanr" -> lifted(name, "L", "L", "L");
-      case "unzip", "concat", "length", "reverse" -> lifted(name, "L");
-      default -> null;
-    };
+  // w289-e03: canonical tables are built once at class init and shared
+  // by every site (the old per-call switches re-allocated the record,
+  // its rep list, and its strictness list on every lookup). Entries
+  // keep the exact w281/w282 shapes; additions are the predicate/list
+  // splitters and producers whose boxed shapes mirror them.
+  private static void put(Map<String, KnownCombinator> table, KnownCombinator c) {
+    table.put(c.name(), c);
   }
 
-  /** w282-s3a: canonical {@code base} maybe combinators (all boxed lanes). */
-  private static KnownCombinator maybeCombinator(String name) {
-    return switch (name) {
-      case "maybe" -> lifted(name, "L", "L", "L");
-      case "fromMaybe", "mapMaybe" -> lifted(name, "L", "S");
-      case "isJust", "isNothing", "fromJust" -> lifted(name, "S");
-      case "catMaybes", "maybeToList" -> lifted(name, "L");
-      default -> null;
-    };
+  /** w282-s3a table, extended w289-e03 (splitters, zip3, producers). */
+  private static final Map<String, KnownCombinator> LIST_COMBINATORS = listTable();
+
+  private static Map<String, KnownCombinator> listTable() {
+    Map<String, KnownCombinator> t = new HashMap<>();
+    put(t, lifted("map", "L", "L"));
+    put(t, lifted("filter", "L", "L"));
+    put(t, lifted("concatMap", "L", "L"));
+    put(t, lifted("zip", "L", "L"));
+    put(t, lifted("foldl'", "L", "S", "S"));
+    put(t, lifted("foldr'", "L", "S", "S"));
+    put(t, lifted("zipWith", "L", "L", "L"));
+    put(t, lifted("foldr", "L", "L", "L"));
+    put(t, lifted("foldl", "L", "L", "L"));
+    put(t, lifted("scanl", "L", "L", "L"));
+    put(t, lifted("scanr", "L", "L", "L"));
+    put(t, lifted("unzip", "L"));
+    put(t, lifted("concat", "L"));
+    put(t, lifted("length", "L"));
+    put(t, lifted("reverse", "L"));
+    // w289-e03: predicate splitters/tests and list producers (all boxed).
+    put(t, lifted("takeWhile", "L", "L"));
+    put(t, lifted("dropWhile", "L", "L"));
+    put(t, lifted("span", "L", "L"));
+    put(t, lifted("break", "L", "L"));
+    put(t, lifted("partition", "L", "L"));
+    put(t, lifted("any", "L", "L"));
+    put(t, lifted("all", "L", "L"));
+    put(t, lifted("zip3", "L", "L", "L"));
+    put(t, lifted("unzip3", "L"));
+    put(t, lifted("and", "L"));
+    put(t, lifted("or", "L"));
+    put(t, lifted("sum", "L"));
+    put(t, lifted("product", "L"));
+    put(t, lifted("iterate", "L", "L"));
+    put(t, lifted("repeat", "L"));
+    put(t, lifted("cycle", "L"));
+    put(t, lifted("until", "L", "L", "L"));
+    return Map.copyOf(t);
+  }
+
+  /** w282-s3a table, extended w289-e03 ({@code listToMaybe}). */
+  private static final Map<String, KnownCombinator> MAYBE_COMBINATORS = maybeTable();
+
+  private static Map<String, KnownCombinator> maybeTable() {
+    Map<String, KnownCombinator> t = new HashMap<>();
+    put(t, lifted("maybe", "L", "L", "L"));
+    put(t, lifted("fromMaybe", "L", "S"));
+    put(t, lifted("mapMaybe", "L", "S"));
+    put(t, lifted("isJust", "S"));
+    put(t, lifted("isNothing", "S"));
+    put(t, lifted("fromJust", "S"));
+    put(t, lifted("catMaybes", "L"));
+    put(t, lifted("maybeToList", "L"));
+    put(t, lifted("listToMaybe", "L"));
+    return Map.copyOf(t);
+  }
+
+  /** w289-e03: canonical {@code base} either combinators (all boxed lanes). */
+  private static final Map<String, KnownCombinator> EITHER_COMBINATORS = eitherTable();
+
+  private static Map<String, KnownCombinator> eitherTable() {
+    Map<String, KnownCombinator> t = new HashMap<>();
+    put(t, lifted("either", "L", "L", "L"));
+    put(t, lifted("left", "L", "L"));
+    put(t, lifted("right", "L", "L"));
+    put(t, lifted("isLeft", "S"));
+    put(t, lifted("isRight", "S"));
+    put(t, lifted("fromLeft", "L", "S"));
+    put(t, lifted("fromRight", "L", "S"));
+    return Map.copyOf(t);
   }
 
   /**
@@ -422,41 +491,66 @@ public final class CombinatorSpecializer {
    * on the keyed exports) and {@code Data.IntMap.Strict} (word-lane
    * key, no dictionary).
    */
-  private static KnownCombinator strictMapCombinator(String name, boolean intMap) {
-    return switch (name) {
-      case "map" -> lifted(name, "L", "L");
-      case "mapWithKey" -> lifted(name, "L", "L", "L");
-      case "filter" -> lifted(name, "L", "S");
-      case "filterWithKey" -> lifted(name, "L", "S");
-      case "foldl'" -> lifted(name, "L", "S", "S");
-      case "toList", "size", "null" -> lifted(name, "L");
-      case "insert" -> intMap ? intKey(name, "S", "S", "L") : lifted(name, "L", "S", "S", "L");
-      case "lookup", "delete", "member", "notMember" ->
-          intMap ? intKey(name, "S", "L") : lifted(name, "L", "S", "L");
-      case "fromList" -> intMap ? lifted(name, "S") : lifted(name, "L", "S");
-      case "union" -> intMap ? lifted(name, "L", "L") : lifted(name, "L", "L", "L");
-      case "unionWith" -> intMap ? lifted(name, "L", "L", "L") : lifted(name, "L", "L", "L", "L");
-      case "intersection" -> intMap ? lifted(name, "L", "L") : lifted(name, "L", "L", "L");
-      case "intersectionWith" ->
-          intMap ? lifted(name, "L", "L", "L") : lifted(name, "L", "L", "L", "L");
-      case "difference" -> intMap ? lifted(name, "L", "L") : lifted(name, "L", "L", "L");
-      default -> null;
-    };
+  private static final Map<String, KnownCombinator> STRICT_MAP_COMBINATORS =
+      strictMapTable(false);
+
+  private static final Map<String, KnownCombinator> INT_MAP_COMBINATORS =
+      strictMapTable(true);
+
+  private static Map<String, KnownCombinator> strictMapTable(boolean intMap) {
+    Map<String, KnownCombinator> t = new HashMap<>();
+    put(t, lifted("map", "L", "L"));
+    put(t, lifted("mapWithKey", "L", "L", "L"));
+    put(t, lifted("filter", "L", "S"));
+    put(t, lifted("filterWithKey", "L", "S"));
+    put(t, lifted("foldl'", "L", "S", "S"));
+    put(t, lifted("toList", "L"));
+    put(t, lifted("size", "L"));
+    put(t, lifted("null", "L"));
+    put(t, intMap ? intKey("insert", "S", "S", "L") : lifted("insert", "L", "S", "S", "L"));
+    put(t, intMap ? intKey("lookup", "S", "L") : lifted("lookup", "L", "S", "L"));
+    put(t, intMap ? intKey("delete", "S", "L") : lifted("delete", "L", "S", "L"));
+    put(t, intMap ? intKey("member", "S", "L") : lifted("member", "L", "S", "L"));
+    put(t, intMap ? intKey("notMember", "S", "L") : lifted("notMember", "L", "S", "L"));
+    put(t, intMap ? lifted("fromList", "S") : lifted("fromList", "L", "S"));
+    put(t, intMap ? lifted("union", "L", "L") : lifted("union", "L", "L", "L"));
+    put(t, intMap ? lifted("unionWith", "L", "L", "L") : lifted("unionWith", "L", "L", "L", "L"));
+    put(t, intMap ? lifted("intersection", "L", "L") : lifted("intersection", "L", "L", "L"));
+    put(t, intMap ? lifted("intersectionWith", "L", "L", "L")
+        : lifted("intersectionWith", "L", "L", "L", "L"));
+    put(t, intMap ? lifted("difference", "L", "L") : lifted("difference", "L", "L", "L"));
+    // w289-e03: ascending build, key remap, split, and extrema views.
+    put(t, intMap ? lifted("fromAscList", "S") : lifted("fromAscList", "L", "S"));
+    put(t, intMap ? lifted("mapKeys", "L", "L") : lifted("mapKeys", "L", "L", "L"));
+    put(t, intMap ? intKey("split", "S", "L") : lifted("split", "L", "S", "L"));
+    put(t, intMap ? lifted("findMin", "L") : lifted("findMin", "L", "L"));
+    put(t, intMap ? lifted("findMax", "L") : lifted("findMax", "L", "L"));
+    return Map.copyOf(t);
   }
 
-  /** w282-s3a: canonical {@code Data.Set} combinators (boxed lanes; dict first where {@code Ord}). */
-  private static KnownCombinator setCombinator(String name) {
-    return switch (name) {
-      case "insert", "member", "notMember" -> lifted(name, "L", "S", "L");
-      case "map" -> lifted(name, "L", "L", "L");
-      case "delete" -> lifted(name, "L", "S");
-      case "filter" -> lifted(name, "L", "S");
-      case "foldl'" -> lifted(name, "L", "S", "S");
-      case "fromList" -> lifted(name, "L", "S");
-      case "toList", "size", "null" -> lifted(name, "L");
-      case "union", "intersection", "difference" -> lifted(name, "L", "L", "L");
-      default -> null;
-    };
+  /** w282-s3a table, extended w289-e03 ({@code split}/{@code findMin}/{@code findMax}). */
+  private static final Map<String, KnownCombinator> SET_COMBINATORS = setTable();
+
+  private static Map<String, KnownCombinator> setTable() {
+    Map<String, KnownCombinator> t = new HashMap<>();
+    put(t, lifted("insert", "L", "S", "L"));
+    put(t, lifted("member", "L", "S", "L"));
+    put(t, lifted("notMember", "L", "S", "L"));
+    put(t, lifted("map", "L", "L", "L"));
+    put(t, lifted("delete", "L", "S"));
+    put(t, lifted("filter", "L", "S"));
+    put(t, lifted("foldl'", "L", "S", "S"));
+    put(t, lifted("fromList", "L", "S"));
+    put(t, lifted("toList", "L"));
+    put(t, lifted("size", "L"));
+    put(t, lifted("null", "L"));
+    put(t, lifted("union", "L", "L", "L"));
+    put(t, lifted("intersection", "L", "L", "L"));
+    put(t, lifted("difference", "L", "L", "L"));
+    put(t, lifted("split", "L", "S", "L"));
+    put(t, lifted("findMin", "L", "L"));
+    put(t, lifted("findMax", "L", "L"));
+    return Map.copyOf(t);
   }
 
   /**

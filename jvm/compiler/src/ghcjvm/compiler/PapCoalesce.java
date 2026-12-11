@@ -84,18 +84,18 @@ public final class PapCoalesce {
     if (spine.isEmpty()) {
       return let;
     }
+    // w289-e03: the common one-level spine delegates to tryFuseSingle
+    // (identical gates, identical tick reapplication) and skips the
+    // simulation's HashSet/flag-array allocation entirely.
+    if (spine.size() == 1) {
+      Expr fused = tryFuseSingle(spine.get(0).binds().get(0), cur, isKnownFun);
+      return fused != null ? fused : let;
+    }
     // Fuse through TickE wrappers around the innermost call (profiling
     // ticks annotate the call site, not the PAP frames); the ticks are
     // reapplied around the fused call in original order.
-    List<String> ticks = null;
-    Expr core = cur;
-    while (core instanceof TickE t) {
-      if (ticks == null) {
-        ticks = new ArrayList<>(4);
-      }
-      ticks.add(t.tick());
-      core = t.body();
-    }
+    List<String> ticks = new ArrayList<>(2);
+    Expr core = unwrapTicks(cur, ticks);
     if (!(core instanceof App outer) || outer.fun() == null || outer.args() == null) {
       return let;
     }
@@ -105,6 +105,8 @@ public final class PapCoalesce {
     // fused so far), applying tryFuseSingle's gates in its order per
     // level. Same fused set, same rebuild, no per-level arg copying.
     boolean[] fusedFlags = new boolean[spine.size()];
+    // w289-e03: per-level inner-body ticks, recorded only on fusion.
+    List<List<String>> levelTicks = new ArrayList<>(Collections.nCopies(spine.size(), null));
     Set<String> accKeys = new HashSet<>();
     for (Arg a : outer.args()) {
       if (a instanceof VarArg v && v.id() != null) {
@@ -117,6 +119,9 @@ public final class PapCoalesce {
     boolean changed = false;
     for (int i = spine.size() - 1; i >= 0; i--) {
       Bind b = spine.get(i).binds().get(0);
+      if (b.binder() == null || b.binder().id() == null) {
+        continue;
+      }
       String key = b.binder().id().key();
       if (!accFun.equals(key) || b.binder().exported() || accKeys.contains(key)) {
         continue;
@@ -124,7 +129,11 @@ public final class PapCoalesce {
       if (!(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
         continue;
       }
-      if (!(c.body() instanceof App inner) || inner.args() == null || inner.fun() == null) {
+      // w289-e03: fuse through TickE wrappers around the inner staged
+      // call, exactly as tryFuseSingle does for the one-level shape.
+      List<String> innerTicks = new ArrayList<>(2);
+      Expr innerCore = unwrapTicks(c.body(), innerTicks);
+      if (!(innerCore instanceof App inner) || inner.args() == null || inner.fun() == null) {
         continue;
       }
       String innerKey = inner.fun().key();
@@ -134,6 +143,7 @@ public final class PapCoalesce {
       if (isKnownFun.test(innerKey)) {
         continue;
       }
+      levelTicks.set(i, innerTicks);
       fusedFlags[i] = true;
       changed = true;
       fusedFun = inner.fun();
@@ -155,16 +165,19 @@ public final class PapCoalesce {
     for (int i = 0; i < spine.size(); i++) {
       if (fusedFlags[i]) {
         Closure c = (Closure) spine.get(i).binds().get(0).rhs();
-        fusedArgs.addAll(((App) c.body()).args());
+        // w289-e03: the staged body may be tick-wrapped (fused above);
+        // unwrap to the same App the simulation fused.
+        fusedArgs.addAll(((App) unwrapTicks(c.body(), new ArrayList<>(2))).args());
       }
     }
     fusedArgs.addAll(outer.args());
     Expr result = new App(fusedFun, Collections.unmodifiableList(fusedArgs));
-    if (ticks != null) {
-      for (int i = ticks.size() - 1; i >= 0; i--) {
-        result = new TickE(ticks.get(i), result);
+    for (int i = 0; i < spine.size(); i++) {
+      if (fusedFlags[i] && levelTicks.get(i) != null) {
+        result = wrapTicks(result, levelTicks.get(i));
       }
     }
+    result = wrapTicks(result, ticks);
     // w283-s6c: rebuild every non-fused spine let around the fused core,
     // innermost first (original nesting order), keeping every
     // referenced binder in scope.
@@ -178,9 +191,37 @@ public final class PapCoalesce {
   }
 
   /**
+   * Strip {@code TickE} wrappers off {@code e} (outermost first), appending
+   * their names to {@code sink}; returns the core expression (possibly
+   * null). w289-e03: shared by the outer-call and inner-body unwraps.
+   */
+  static Expr unwrapTicks(Expr e, List<String> sink) {
+    Expr cur = e;
+    while (cur instanceof TickE t) {
+      sink.add(t.tick());
+      cur = t.body();
+    }
+    return cur;
+  }
+
+  /** Reapply {@code ticks} around {@code e} in original (outermost-first) order. */
+  private static Expr wrapTicks(Expr e, List<String> ticks) {
+    Expr result = e;
+    for (int i = ticks.size() - 1; i >= 0; i--) {
+      result = new TickE(ticks.get(i), result);
+    }
+    return result;
+  }
+
+  /**
    * Fuse one level: {@code b = \[] -> App(f, inner)} with body {@code
    * App(b, outer)} becomes {@code App(f, inner ++ outer)}. Returns null when
    * the shape or the single-use/side-effect conditions do not hold.
+   * w289-e03: also fuses through {@code TickE} wrappers around the inner
+   * staged call (profiling ticks annotate the call, not the PAP frame;
+   * the old shape check refused every tick-wrapped inner body), and
+   * every malformed coordinate -- null binder/id/fun/args, a null-id
+   * argument -- refuses fail-closed instead of throwing.
    */
   static Expr tryFuseSingle(Bind b, Expr body, Predicate<String> isKnownFun) {
     if (b == null) {
@@ -189,22 +230,18 @@ public final class PapCoalesce {
     if (isKnownFun == null) {
       throw new IllegalArgumentException("tryFuseSingle requires an exact-arity callee predicate");
     }
-    // w283-s6c: fuse through TickE wrappers around the outer saturated
-    // call (profiling ticks annotate the call site, not the PAP frame);
-    // the ticks are reapplied around the fused call in original order.
-    List<String> ticks = null;
-    Expr core = body;
-    while (core instanceof TickE t) {
-      if (ticks == null) {
-        ticks = new ArrayList<>(4);
-      }
-      ticks.add(t.tick());
-      core = t.body();
-    }
-    if (!(core instanceof App outer)) {
+    // w283-s6c + w289-e03: fuse through TickE wrappers around the outer
+    // saturated call and around the inner staged call; every tick is
+    // reapplied around the fused call (inner ticks innermost).
+    List<String> outerTicks = new ArrayList<>(2);
+    Expr core = unwrapTicks(body, outerTicks);
+    if (!(core instanceof App outer) || outer.fun() == null || outer.args() == null) {
       return null;
     }
     Binder binder = b.binder();
+    if (binder == null || binder.id() == null) {
+      return null;
+    }
     String key = binder.id().key();
     if (!outer.fun().key().equals(key)) {
       return null;
@@ -218,7 +255,9 @@ public final class PapCoalesce {
     if (!(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
       return null;
     }
-    if (!(c.body() instanceof App inner)) {
+    List<String> innerTicks = new ArrayList<>(2);
+    Expr innerCore = unwrapTicks(c.body(), innerTicks);
+    if (!(innerCore instanceof App inner) || inner.fun() == null || inner.args() == null) {
       return null;
     }
     String innerKey = inner.fun().key();
@@ -237,12 +276,8 @@ public final class PapCoalesce {
     fused.addAll(inner.args());
     fused.addAll(outer.args());
     Expr result = new App(inner.fun(), Collections.unmodifiableList(fused));
-    if (ticks != null) {
-      for (int i = ticks.size() - 1; i >= 0; i--) {
-        result = new TickE(ticks.get(i), result);
-      }
-    }
-    return result;
+    result = wrapTicks(result, innerTicks);
+    return wrapTicks(result, outerTicks);
   }
 
   /**
@@ -253,8 +288,14 @@ public final class PapCoalesce {
    * per call on this hot single-use probe; the verdict is unchanged.
    */
   private static boolean argsMention(List<Arg> args, String key) {
+    if (args == null) {
+      return false;
+    }
     for (int i = 0, n = args.size(); i < n; i++) {
-      if (args.get(i) instanceof VarArg v && v.id().key().equals(key)) {
+      // w289-e03 totality: a null-id VarArg names nothing (matches the
+      // spine simulation's accKeys build, which skips null ids) instead
+      // of throwing on the hot single-use probe.
+      if (args.get(i) instanceof VarArg v && v.id() != null && v.id().key().equals(key)) {
         return true;
       }
     }
