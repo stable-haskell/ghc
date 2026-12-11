@@ -250,21 +250,38 @@ public final class Capability {
       // and a drain clearing concurrently still observes the queued
       // message through its poll loop / tail isEmpty re-raise, with the
       // 1024-tick periodic drain as backstop (INV-RTS-004).
+      //
+      // w290-e04: the mounted-fiber leg now runs only on the false->true
+      // transition. On a burst post (flag already raised) the mounted
+      // fiber's inbox bit is already published: the first post after the
+      // last drain marked the then-mounted fiber, and any fiber mounted
+      // since refreshed its poll word from this very flag in
+      // {@code Fiber.mount} (which reads {@code cap.inboxPending}), so it
+      // either observed the raised flag or the transition post's own
+      // mounted read named it. The remaining race (a mount whose refresh
+      // read the flag before the transition store while the transition
+      // post marked the previous mount) is covered without the bit: the
+      // dispatch loop re-reads {@code cap.inboxPending} directly at every
+      // block boundary ({@code Dispatcher} CONTINUE arms), so delivery
+      // still surfaces at the next safe point (INV-RTS-002); the summary
+      // word stays a hint with the 1024-tick backstop (INV-RTS-004). This
+      // saves one volatile {@code mountedFiber} read plus the
+      // {@code markInboxPending} call per burst post on wake-heavy rings.
       if (!inboxPending) {
         inboxPending = true;
-      }
-      // Wave 29P v2: record the post in the mounted fiber's summary word
-      // with zero RMWs and zero scheduler/caps walks (one shared volatile
-      // read on the steady-state burst path, one plain volatile store on
-      // the first post after a drain) so the hot summary check observes the
-      // post promptly without bouncing the line across capability cores.
-      // Missing the mount (unmounted/queued fiber) is safe: dispatch entry
-      // drains with a fresh inbox read before running the fiber (INV-RTS-004:
-      // the inboxPending volatile release-store above orders the post; the
-      // summary word is only a hint with the 1024-tick drain backstop).
-      Fiber mounted = mountedFiber;
-      if (mounted != null) {
-        mounted.markInboxPending();
+        // Wave 29P v2: record the post in the mounted fiber's summary word
+        // with zero RMWs and zero scheduler/caps walks (one plain volatile
+        // store on the first post after a drain) so the hot summary check
+        // observes the post promptly without bouncing the line across
+        // capability cores. Missing the mount (unmounted/queued fiber) is
+        // safe: dispatch entry drains with a fresh inbox read before
+        // running the fiber (INV-RTS-004: the inboxPending volatile
+        // release-store above orders the post; the summary word is only a
+        // hint with the 1024-tick drain backstop).
+        Fiber mounted = mountedFiber;
+        if (mounted != null) {
+          mounted.markInboxPending();
+        }
       }
     }
 
@@ -432,8 +449,27 @@ public final class Capability {
             .concat(" (Addition A)"));
   }
 
-  /** Clear carrier when {@code self} still owns it (end of capability loop). */
+  /**
+   * Clear carrier when {@code self} still owns it (end of capability loop).
+   *
+   * <p>w290-e04: the CAS is guarded by an opaque self-equality read (See
+   * Note [Single-Carrier Opaque Identity Read] in {@link RtsSwitchPoints}):
+   * when this capability is bound to another thread (or unbound) the CAS
+   * below could only fail, but attempting it still requests the carrier
+   * cache line in exclusive state, bouncing it across cores on every
+   * {@code Scheduler.unbindOtherCaps} sweep of a multi-capability step.
+   * The opaque read keeps the line shared; only the actual owner's unbind
+   * pays the exclusive CAS. Verdict-identical: {@code carrierOpaque() !=
+   * self} proves the CAS would not have cleared anything (the field can
+   * only change by bind/unbind CAS, and a lost race to a new binder still
+   * fails the CAS exactly as before), so binding state observed by every
+   * caller is unchanged (INV-RTS-001/004: no barrier added or removed on
+   * the bind path, which keeps its volatile CAS).
+   */
   void casUnbind(Thread self) {
+    if (carrierOpaque() != self) {
+      return;
+    }
     CARRIER.compareAndSet(this, self, null);
   }
 
@@ -581,7 +617,19 @@ public final class Capability {
           drainActive = false;
         }
       }
-      if (!inbox.isEmpty()) {
+      // w290-e04: guarded tail re-raise. A message still queued here was
+      // inserted through PendingInbox, whose raised() already stored
+      // inboxPending=true (the store happens-before this owner's read of
+      // the flag in every interleaving where the insert completed, and a
+      // still-in-flight insert re-raises itself); the unconditional store
+      // therefore re-stored the same value, paying a MESI-exclusive
+      // volatile store per drain that ended with a racing post. Reading
+      // the flag first keeps the shared line shared when it is already
+      // raised; when it reads false and the queue is non-empty the
+      // re-raise store runs exactly as before, so a post landing after
+      // the final poll is still observed at the next safe point
+      // (INV-RTS-002/004, Slot 7D guarded-store shape).
+      if (!inboxPending && !inbox.isEmpty()) {
         inboxPending = true;
       }
       normal = true;

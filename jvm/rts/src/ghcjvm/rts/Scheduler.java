@@ -1835,10 +1835,25 @@ public final class Scheduler implements Waker {
     }
   }
 
-  /** Release any other capabilities still held by {@code self} (RR move). */
+  /**
+   * Release any other capabilities still held by {@code self} (RR move).
+   *
+   * <p>w290-e04: caps this thread does not currently own are skipped with
+   * one opaque carrier read (shared line) instead of a CAS attempt per
+   * cap per step ({@link Capability#casUnbind} carries the same guard for
+   * its other callers). The sweep runs on every multi-capability
+   * {@link #step()} / {@link #stepCapability(int)} call, so on a
+   * thread-ring over several capabilities the steady state paid one
+   * exclusive carrier-line request per foreign cap per hop; now it pays
+   * shared reads only, and the owner's own release still CASes exactly
+   * once. Verdict-identical: a cap whose carrier is not {@code self}
+   * could not have been cleared by the CAS (See Note [Single-Carrier
+   * Opaque Identity Read] in {@link RtsSwitchPoints}; bind/unbind CAS
+   * discipline and O2T-D1/D2 ownership are untouched, INV-RTS-001/004).
+   */
   private void unbindOtherCaps(Capability keep, Thread self) {
     for (Capability c : caps) {
-      if (c != keep) {
+      if (c != keep && c.carrierOpaque() == self) {
         c.casUnbind(self);
       }
     }
@@ -4035,12 +4050,28 @@ public final class Scheduler implements Waker {
       if (directHandoff == null && c.runq.isEmpty()) {
         return null;
       }
-      OwnerActivity act = OwnerActivity.begin(this, c);
-      if (c.inboxPending || pendingMigrationCount != 0) {
-        act.markNormal();
-        act.close();
+      // w290-e04: decline checks BEFORE opening the owner activity and
+      // before dequeueing. The inbox/migration legs previously ran after
+      // {@code OwnerActivity.begin} (register + pooled-token rearm, then
+      // markNormal/close to unwind: pure churn on every declined turn),
+      // and the occupied-dispatch-record leg ran after the dequeue, so a
+      // refused candidate paid a poll plus the cold restore requeue. All
+      // three legs are read-only probes under this same
+      // {@link RtsLock#LOCK} section, and {@code dispatchingFiber} is
+      // written only by the owning carrier (the carrier check above pins
+      // this thread as that carrier), so evaluating them first changes no
+      // verdict: the slow path re-checks every leg under the lock exactly
+      // as before, the tick still bumps only on the success path below,
+      // and no activity is opened on a turn that never dispatches
+      // (INV-RTS-001/002 safepoints and D-015 owner-activity protection
+      // are unchanged -- a declined fast turn still runs the full slow
+      // owner activity). Saves one begin/close pair per inbox-pending
+      // turn and one dequeue/restore per occupied-record turn on
+      // wake-heavy rings.
+      if (c.inboxPending || pendingMigrationCount != 0 || c.dispatchingFiber != null) {
         return null;
       }
+      OwnerActivity act = OwnerActivity.begin(this, c);
       // See Note [B3 Direct Handoff Slot]: the stash is consumed before
       // the run queue (it was logically enqueued first); a faulted or
       // STM-armed stash takes the caller's normal restore below.
@@ -4481,6 +4512,15 @@ public final class Scheduler implements Waker {
    */
   private Fiber tryChainNextLocked(
       Capability c, Thread self, Fiber root, boolean stopOnRootDone, int ran, int maxSteps) {
+    // w290-e04: cheapest/most-discriminating legs first. The empty-queue
+    // leg now runs before the timer/timeout/weak due probes: every leg is
+    // a pure read under this same {@link RtsLock#LOCK} section (no leg
+    // mutates state or observes another leg's effects), so the disjunction
+    // verdict is order-independent, while the drained-queue shape -- the
+    // batch-ending hop on every ring burst -- previously paid all three
+    // due probes ({@code System.nanoTime()} in the REAL timer probe
+    // included) before reaching the leg that ends the batch. The
+    // cadence/carrier/inbox legs stay ahead of it exactly as before.
     if (ran >= maxSteps
         || stopped
         || exitRequest != null
@@ -4493,11 +4533,11 @@ public final class Scheduler implements Waker {
         || c.inboxPending
         || pendingMigrationCount != 0
         || ((c.ingressTick + 1) & 63) == 1
+        // See Note [B3 Handoff Visibility]: the stashed fiber counts as queued.
+        || (directHandoff == null && c.runq.isEmpty())
         || (timers != null && timers.hasDueFast())
         || TimeoutOps.hasDueFast(timeoutQueue)
-        || Weak.isPendingPass()
-        // See Note [B3 Handoff Visibility]: the stashed fiber counts as queued.
-        || (directHandoff == null && c.runq.isEmpty())) {
+        || Weak.isPendingPass()) {
       return null;
     }
     // See Note [B3 Direct Handoff Slot]: the stash is consumed before the

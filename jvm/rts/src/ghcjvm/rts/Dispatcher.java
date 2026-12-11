@@ -68,10 +68,14 @@ public final class Dispatcher {
       throw new IllegalStateException("scheduled fiber without a scheduler cannot mount");
     }
     int id = f.capId;
-    if (id < 0 || id >= s.caps.size()) {
+    // w290-e04: one list load for the bounds check and the lookup (the
+    // single-step dispatch path pays this per hop; identical verdicts and
+    // identical fault for an out-of-range capId).
+    java.util.List<Capability> caps = s.caps;
+    if (id < 0 || id >= caps.size()) {
       throw new IllegalStateException("scheduled fiber capId " + id + " names no live capability");
     }
-    Capability cap = s.caps.get(id);
+    Capability cap = caps.get(id);
     f.mount(cap);
     return cap;
   }
@@ -238,8 +242,10 @@ public final class Dispatcher {
     // W12-4: buffer charges while running Haskell code.
     AllocationCounterOps.enterNurseryBuffering(f);
     // Wave 22A (ISO-02a): same re-arm as the fast loop above
-    // (fallback block entry).
-    if (cap != null) {
+    // (fallback block entry). w290-e04: guarded store -- blocks that used
+    // no bounded tail link still hold the full budget, and re-storing the
+    // same value paid a write to the capability line per block entry.
+    if (cap != null && cap.tailBudget != Capability.TAIL_BUDGET) {
       cap.tailBudget = Capability.TAIL_BUDGET;
     }
     int status = i.code.run(i.label, f);
@@ -287,15 +293,25 @@ public final class Dispatcher {
   public static int runChained(Fiber f, Capability cap) {
     RtsSwitchPoints.noteFiberDispatched(f);
     Capability mount;
-    if (!f.scheduled) {
-      mount = null;
-    } else if (cap != null
-        && f.scheduler != null
-        && f.capId >= 0
-        && f.capId < f.scheduler.caps.size()
-        && f.scheduler.caps.get(f.capId) == cap) {
+    // w290-e04: fused mount-resolution probe. The chained batch dequeued
+    // {@code f} from {@code cap}, so this is the steady-state hop shape on
+    // every ring transfer; it previously reloaded {@code f.scheduler}
+    // three times and re-walked {@code caps.size()} + {@code caps.get}
+    // before mounting the very capability the caller handed in. One
+    // scheduler load, one list load, one bounds check, one get: identical
+    // accept shape (scheduled, in-range, {@code caps.get(capId) == cap}),
+    // identical fallback to {@link #mountForRun} for every other shape
+    // (standalone, null/mismatched cap, missing scheduler), so mounting
+    // and the WE-1 park window are unchanged (INV-STACK-001..003,
+    // INV-RTS-001).
+    Scheduler s = cap != null && f.scheduled ? f.scheduler : null;
+    java.util.List<Capability> caps = s != null ? s.caps : null;
+    int id = f.capId;
+    if (caps != null && id >= 0 && id < caps.size() && caps.get(id) == cap) {
       f.mount(cap);
       mount = cap;
+    } else if (!f.scheduled) {
+      mount = null;
     } else {
       mount = mountForRun(f);
     }
@@ -427,8 +443,13 @@ public final class Dispatcher {
               // Wave 22A (ISO-02a): re-arm the direct tail-call budget. Every
               // block entry starts a fresh excursion of at most TAIL_BUDGET
               // nested $direct tail frames (covers both the bounce path and
-              // plain iteration).
-              if (cap != null) {
+              // plain iteration). w290-e04: guarded store (same shape as
+              // the slow fallback): when the previous block consumed no
+              // tail link the budget still reads TAIL_BUDGET and the
+              // re-arm store is skipped; any consumed/foreign value still
+              // rearms to exactly TAIL_BUDGET before the block runs, so
+              // the INV-STACK-004 bound is identical.
+              if (cap != null && cap.tailBudget != Capability.TAIL_BUDGET) {
                 cap.tailBudget = Capability.TAIL_BUDGET;
               }
               status = next.code.run(next.label, f);
@@ -567,8 +588,8 @@ public final class Dispatcher {
           // W12-4: buffer charges while running Haskell code.
           AllocationCounterOps.enterNurseryBuffering(f);
           // Wave 22A (ISO-02a): same re-arm as the fast loop above
-          // (fallback block entry).
-          if (cap != null) {
+          // (fallback block entry). w290-e04: guarded store, as above.
+          if (cap != null && cap.tailBudget != Capability.TAIL_BUDGET) {
             cap.tailBudget = Capability.TAIL_BUDGET;
           }
           status = i.code.run(i.label, f);
