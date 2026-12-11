@@ -2285,6 +2285,14 @@ final class Codegen {
     boolean jvmDirectWordResult;
     /** W24: declared result rep of the {@code $jvmDirect} worker. */
     Rep jvmDirectResult;
+    /**
+     * W278-s2c: scalarized strict-product result lanes (2-3 word lanes)
+     * when the worker returns an unboxed product through the
+     * {@code UnboxedRet} carrier; {@code jvmDirectResult} then carries
+     * the first lane and the worker descriptor returns the carrier.
+     * Empty for every legacy single-lane worker.
+     */
+    List<Rep> jvmDirectResultLanes = List.of();
     /** Set once the {@code $jvmDirect} method is emitted. */
     boolean jvmDirectEmitted;
     /**
@@ -4176,8 +4184,14 @@ final class Codegen {
               BlockSpec spec = blocks.get(entryLabel.get(b.binder().id().key()));
               spec.jvmDirectParams = JvmDirectWorkerLowering.methodParams(cl);
               spec.jvmDirectFormalReps = formalRepsOf(cl);
-              spec.jvmDirectWordResult = jvmDirectWordResultOf(cl);
-              spec.jvmDirectResult = JvmDirectWorkerLowering.resultRep(cl);
+              // W278-s2c: scalarized multi-lane results carry their first
+              // lane in jvmDirectResult and the full lanes alongside.
+              spec.jvmDirectResultLanes = JvmDirectWorkerLowering.multiResultLanes(cl);
+              spec.jvmDirectWordResult = !spec.jvmDirectResultLanes.isEmpty()
+                  || jvmDirectWordResultOf(cl);
+              spec.jvmDirectResult = !spec.jvmDirectResultLanes.isEmpty()
+                  ? spec.jvmDirectResultLanes.get(0)
+                  : JvmDirectWorkerLowering.resultRep(cl);
             }
           }
         }
@@ -4640,7 +4654,8 @@ final class Codegen {
         b.jvmDirectEmitted = true;
         owner = b.owner;
         clb.withMethodBody("b" + b.label + "$jvmDirect",
-            JvmDirectWorkerLowering.jvmDirectMt(b.jvmDirectParams, b.jvmDirectResult),
+            JvmDirectWorkerLowering.jvmDirectMt(b.jvmDirectParams, b.jvmDirectResult,
+                b.jvmDirectResultLanes),
             ClassFile.ACC_PRIVATE | ClassFile.ACC_FINAL, b.jvmDirectBody);
       }
     }
@@ -15788,6 +15803,9 @@ final class Codegen {
       BlockSpec target = blocks.get(lab);
       List<Rep> callResults = valueReps(k);
       if (target.jvmDirectParams != null && target.jvmDirectResult != null
+          // W278-s2c: the eager call site delivers one lane; multi-lane
+          // workers enter only through their own entry bridge above.
+          && target.jvmDirectResultLanes.isEmpty()
           && callResults.size() == 1
           && !callResults.get(0).isVoid()
           && callResults.get(0).isRef() == !target.jvmDirectWordResult
@@ -21399,9 +21417,15 @@ final class Codegen {
     if (jv.jvmDirect() && isJvmDirectWorkerSmall(cl)) {
       spec.jvmDirectParams = JvmDirectWorkerLowering.methodParams(cl);
       spec.jvmDirectFormalReps = formalRepsOf(cl);
-      spec.jvmDirectWordResult = jvmDirectWordResultOf(cl);
-      spec.jvmDirectResult = JvmDirectWorkerLowering.resultRep(cl);
+      // W278-s2c: see the pre-population site above.
+      spec.jvmDirectResultLanes = JvmDirectWorkerLowering.multiResultLanes(cl);
+      spec.jvmDirectWordResult = !spec.jvmDirectResultLanes.isEmpty()
+          || jvmDirectWordResultOf(cl);
+      spec.jvmDirectResult = !spec.jvmDirectResultLanes.isEmpty()
+          ? spec.jvmDirectResultLanes.get(0)
+          : JvmDirectWorkerLowering.resultRep(cl);
       boolean wordResult = spec.jvmDirectWordResult;
+      List<Rep> resultLanes = spec.jvmDirectResultLanes;
       spec.jvmDirectBody = cb -> guarded(() -> {
         List<String> bindKeys = new ArrayList<>();
         for (Binder a : cl.args()) {
@@ -21412,7 +21436,7 @@ final class Codegen {
         jvmDirectEmitOwner = fn.key();
         try {
           emitJvmDirectMethod(cb, cl, fn.key(), formalRepsOf(cl), bindKeys,
-              JvmDirectWorkerLowering.resultRep(cl), wordResult, 0);
+              spec.jvmDirectResult, wordResult, 0, resultLanes);
         } finally {
           jvmDirectEmitOwner = prevOwner;
         }
@@ -21448,7 +21472,7 @@ final class Codegen {
             jvmDirectEmitOwner = liftOwner;
             try {
               emitJvmDirectMethod(cb, l.closure(), l.key(), combined, bindKeys,
-                  result, wordResult, l.freeKeys().size());
+                  result, wordResult, l.freeKeys().size(), List.of());
             } finally {
               jvmDirectEmitOwner = prevOwner;
             }
@@ -21604,7 +21628,7 @@ final class Codegen {
    */
   private void emitJvmDirectMethod(CodeBuilder cb, Closure cl, String selfKey,
       List<Rep> combinedReps, List<String> bindKeys, Rep resultRep,
-      boolean wordResult, int freeCount) throws Failure {
+      boolean wordResult, int freeCount, List<Rep> resultLanes) throws Failure {
     Method m = new Method(cb, Map.of(), Map.of(), LocalFunctions.of(cl.body()));
     int s = 2;
     List<Local> formals = new ArrayList<>();
@@ -21631,7 +21655,7 @@ final class Codegen {
             // W24b: formals carry null for erased VOID (State#) slots, which
             // List.copyOf rejects; use a null-tolerant unmodifiable copy.
             Collections.unmodifiableList(new ArrayList<>(formals)), depth,
-            wordResult, resultRep, freeCount));
+            wordResult, resultRep, freeCount, resultLanes));
   }
 
   /** W14-3: constructor metadata and table allocation for {@code $pure} emission. */
@@ -21783,7 +21807,7 @@ final class Codegen {
             && !pureBlocked.contains(key)) {
           return new JvmDirectWorkerLowering.JRecTarget("b" + lab + "$jvmDirect",
               ts.jvmDirectFormalReps, ts.jvmDirectResult, true, List.of(), List.of(),
-              ts.jvmDirectParams);
+              ts.jvmDirectParams, ts.jvmDirectResultLanes);
         }
         PureWorkerLowering.Verdict tv =
             pureVerdicts.getOrDefault(key, PureWorkerLowering.Verdict.NONE);
@@ -22775,7 +22799,8 @@ final class Codegen {
     }
     ldcInt(cb, JvmDirectWorkerLowering.maxDepth());
     cb.invokevirtual(thisClass, "b" + targetLabel + "$jvmDirect",
-        JvmDirectWorkerLowering.jvmDirectMt(target.jvmDirectParams, target.jvmDirectResult));
+        JvmDirectWorkerLowering.jvmDirectMt(target.jvmDirectParams, target.jvmDirectResult,
+            target.jvmDirectResultLanes));
     Local out = m.alloc(!target.jvmDirectWordResult);
     store(out, cb);
     cb.aload(1);
@@ -22887,17 +22912,22 @@ final class Codegen {
     }
     ldcInt(cb, JvmDirectWorkerLowering.maxDepth());
     cb.invokevirtual(thisClass, "b" + spec.label + "$jvmDirect",
-        JvmDirectWorkerLowering.jvmDirectMt(spec.jvmDirectParams, spec.jvmDirectResult));
+        JvmDirectWorkerLowering.jvmDirectMt(spec.jvmDirectParams, spec.jvmDirectResult,
+            spec.jvmDirectResultLanes));
     // W24b: void (state-threaded) results discard the dummy long; the
     // eager banks expect no value.
     boolean voidResult =
         spec.jvmDirectResult == null || spec.jvmDirectResult.isVoid();
+    // W278-s2c: a scalarized multi-lane result arrives as one carrier
+    // reference; its lanes are extracted into the result banks only on
+    // the commit path below (the abort path discards the local).
+    boolean multiResult = JvmDirectWorkerLowering.isMultiLanes(spec.jvmDirectResultLanes);
     Local out;
     if (voidResult) {
       cb.pop2();
       out = null;
     } else {
-      out = m.alloc(spec.jvmDirectResult.isRef());
+      out = m.alloc(multiResult || spec.jvmDirectResult.isRef());
       store(out, cb);
     }
     cb.aload(1);
@@ -22927,7 +22957,22 @@ final class Codegen {
     ldcInt(cb, 0);
     cb.putfield(CD_FIBER, "jvmDirectThunkStreak", CD_int);
     countJvmDirect(cb, "jvmDirectCommits");
-    writeResults(out == null ? List.of() : List.of(new Val(out, null)), m);
+    if (multiResult) {
+      // W278-s2c: extract each carrier word lane into the result banks
+      // in declared lane order (see multiResultLanes).
+      ClassDesc carrier = JvmDirectWorkerLowering.carrierClass(spec.jvmDirectResultLanes);
+      List<Val> vals = new ArrayList<>();
+      for (int i = 0; i < spec.jvmDirectResultLanes.size(); i++) {
+        Local lane = m.alloc(false);
+        cb.aload(out.slot());
+        cb.getfield(carrier, "w" + i, CD_long);
+        store(lane, cb);
+        vals.add(new Val(lane, null));
+      }
+      writeResults(vals, m);
+    } else {
+      writeResults(out == null ? List.of() : List.of(new Val(out, null)), m);
+    }
     ldcInt(cb, Abi.RETURN);
     cb.ireturn();
     cb.labelBinding(eager);

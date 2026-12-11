@@ -1713,11 +1713,23 @@ final class JvmDirectWorkerLowering {
         continue;
       }
       Rep declared = resultRep(all.get(k));
+      List<Rep> multi = multiResultLanes(all.get(k));
       Rep lane = bodyLane.get(k);
-      // W276-s1c: unboxed-sum tag results cross INT/WORD on the one long
-      // lane (Admission.sameWordLane), as in the arm-join lane walk.
-      if (lane == null || declared == null || lane.isRef() != declared.isRef()
+      if (isMultiLanes(multi)) {
+        // W278-s2c: the declared product lanes are the body's result
+        // type by construction (frontend-arbitrated); the single-lane
+        // body walk only proves the body is laneable at all (a tuple
+        // tail walks as the lifted product lane). Lifted workers keep
+        // the legacy convention: their free-variable threading has no
+        // carrier bridge yet, so they stay refused fail-closed.
+        if (lane == null || lifted.containsKey(k)) {
+          layers.put(k, "LANE_MISMATCH");
+          continue;
+        }
+      } else if (lane == null || declared == null || lane.isRef() != declared.isRef()
           || (!lane.equals(declared) && !Admission.sameWordLane(lane, declared))) {
+        // W276-s1c: unboxed-sum tag results cross INT/WORD on the one long
+        // lane (Admission.sameWordLane), as in the arm-join lane walk.
         layers.put(k, "LANE_MISMATCH");
         continue;
       }
@@ -2421,6 +2433,38 @@ final class JvmDirectWorkerLowering {
   }
 
   /**
+   * W278-s2c: scalarized strict-product result lanes of a closure: 2-3
+   * non-void results, every lane a word kind, with an admitted
+   * {@code UnboxedRet} carrier shape ({@link PureWorkerLowering#multiResult}).
+   * Such a {@code $jvmDirect} worker returns the lanes in the
+   * escape-analysis-scalarized carrier instead of allocating a boxed
+   * {@code Con} product at its tail and immediately destructuring it at
+   * the consuming {@code multi} case; the carrier never escapes the
+   * inlined call (its fields are extracted into locals at the call
+   * site), so no intermediate boxed carrier object is allocated in
+   * steady state. Empty for every other shape (reference/double lanes,
+   * 4+ lanes, single-lane results): those keep the legacy convention
+   * exactly. General and lane-keyed only.
+   */
+  static List<Rep> multiResultLanes(Closure cl) {
+    List<Rep> rs = PureWorkerLowering.multiResult(cl);
+    if (rs == null || rs.size() > 3) {
+      return List.of();
+    }
+    for (Rep r : rs) {
+      if (!isWordKind(r.kind())) {
+        return List.of();
+      }
+    }
+    return rs;
+  }
+
+  /** W278-s2c: whether a lane list is a scalarized multi-lane result. */
+  static boolean isMultiLanes(List<Rep> lanes) {
+    return lanes != null && lanes.size() >= 2;
+  }
+
+  /**
    * W24b: whether the closure's signature fits the raw {@code $jvmDirect}
    * convention: at most 6 formals of admitted value lanes
    * (long-carried word lanes including 64-bit and sub-word, plus lifted
@@ -2447,7 +2491,13 @@ final class JvmDirectWorkerLowering {
       return false;
     }
     Rep r = resultRep(cl);
-    return r != null && (r.isVoid() || isAdmittedLane(r));
+    if (r != null && (r.isVoid() || isAdmittedLane(r))) {
+      return true;
+    }
+    // W278-s2c: a 2-3 word-lane strict product result rides the carrier
+    // convention (see {@link #multiResultLanes}); all other multi-lane
+    // shapes stay refused here.
+    return isMultiLanes(multiResultLanes(cl));
   }
 
   /**
@@ -5676,7 +5726,14 @@ final class JvmDirectWorkerLowering {
         return hoResult;
       }
       if (e instanceof App app && all.containsKey(resolve(app.fun().key()))) {
-        return resultRep(all.get(resolve(app.fun().key())));
+        Rep r = resultRep(all.get(resolve(app.fun().key())));
+        // W278-s2c: a multi-lane sibling call carries its carrier
+        // reference on the worker stack, so it walks as the lifted
+        // lane (joining tuple-ConE tails, which also walk LIFTED).
+        if (r == null && isMultiLanes(multiResultLanes(all.get(resolve(app.fun().key()))))) {
+          return Rep.LIFTED;
+        }
+        return r;
       }
       // W28F-2: declared lanes of the admitted external Integer workers
       // (mirrors the register-helper contract in appRef above).
@@ -5858,7 +5915,13 @@ final class JvmDirectWorkerLowering {
         if (!isTupleCon.test(key)) {
           return deny("CON_FIELDS_UNKNOWN");
         }
-        boolean seen = false;
+        // W278-s2c: a 2-3 component all-word tuple is the scalarized
+        // strict-product tail (the emitter packs it into the carrier
+        // exactly when the enclosing worker declares multi-lane
+        // results, and refuses it otherwise), so the scan admits the
+        // shape here and lets the result-lane gates decide.
+        int seen = 0;
+        boolean allWord = true;
         for (Arg a : args) {
           Rep ar = argRep(a, scope);
           if (ar == null) {
@@ -5867,12 +5930,18 @@ final class JvmDirectWorkerLowering {
           if (ar.isVoid()) {
             continue;
           }
-          if (!isAdmittedLane(ar) || seen) {
+          if (!isAdmittedLane(ar)) {
             return deny("CON_TUPLE_SHAPE");
           }
-          seen = true;
+          if (!isWordKind(ar.kind())) {
+            allWord = false;
+          }
+          seen++;
         }
-        return seen;
+        if (seen == 1) {
+          return true;
+        }
+        return seen >= 2 && seen <= 3 && allWord;
       }
       if (args.size() != fields.size()) {
         return deny("CON_ARITY");
@@ -7035,14 +7104,94 @@ final class JvmDirectWorkerLowering {
         }
         return true;
       }
+      // W278-s2c: a sibling $jvmDirect multi-lane worker scrutinee binds
+      // its declared word lanes into the arm (the emitter invokes the
+      // worker and extracts the carrier fields; see multiWorkerApp).
+      if (c.scrut() instanceof App app) {
+        return bindWorkerMultiLanes(inner, a, multiLanesOfApp(app));
+      }
+      // W278-s2c: a literal unboxed-tuple scrutinee binds its argument
+      // lanes directly (the emitter loads the arguments, no carrier).
+      if (c.scrut() instanceof ConE sc && isTupleCon.test(sc.con().key())) {
+        return bindWorkerMultiLanes(inner, a, tupleArgLanes(sc));
+      }
       return false;
+    }
+
+    /** W278-s2c: declared multi-lane result of a sibling worker call. */
+    List<Rep> multiLanesOfApp(App app) {
+      Closure tc = app == null ? null : all.get(resolve(app.fun().key()));
+      return tc == null ? List.of() : multiResultLanes(tc);
+    }
+
+    /** W278-s2c: non-void argument lanes of a tuple constructor application. */
+    List<Rep> tupleArgLanes(ConE sc) {
+      List<Rep> out = new ArrayList<>();
+      if (sc.argReps() == null) {
+        return out;
+      }
+      for (List<Rep> r : sc.argReps()) {
+        if (r == null || r.size() != 1 || r.get(0).isVoid()) {
+          continue;
+        }
+        out.add(r.get(0));
+      }
+      return out;
+    }
+
+    /**
+     * W278-s2c: bind arm binders to declared word lanes when the counts
+     * and lane kinds agree (word lanes cross INT/WORD widths on the one
+     * long lane). Returns false on any mismatch (fail-closed).
+     */
+    boolean bindWorkerMultiLanes(Map<String, Rep> inner, Alt a, List<Rep> lanes) {
+      if (!isMultiLanes(lanes) || a.binders() == null || a.binders().size() != lanes.size()) {
+        return false;
+      }
+      for (int i = 0; i < lanes.size(); i++) {
+        if (lanes.get(i).isRef() || !isWordKind(lanes.get(i).kind())) {
+          return false;
+        }
+        List<Rep> breps = a.binders().get(i).reps();
+        if (breps == null || breps.size() != 1 || breps.get(0).isVoid() || breps.get(0).isRef()
+            || (!breps.get(0).equals(lanes.get(i))
+                && !Admission.sameWordLane(breps.get(0), lanes.get(i)))) {
+          return false;
+        }
+        inner.put(a.binders().get(i).id().key(), breps.get(0));
+      }
+      return true;
+    }
+
+    /**
+     * W278-s2c: value lane of a 2-3 lane {@code multi} case over a
+     * sibling multi-lane worker call or a literal tuple scrutinee (the
+     * three-binder shapes the two-result pair arm does not cover).
+     */
+    Rep multiWorkerLane(CaseE c, Map<String, Rep> scope) {
+      if (c.alts() == null || c.alts().size() != 1) {
+        return null;
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null || a.binders() == null
+          || a.binders().size() < 2 || a.binders().size() > 3) {
+        return null;
+      }
+      Map<String, Rep> inner = new LinkedHashMap<>(scope);
+      boolean bound = false;
+      if (c.scrut() instanceof App app) {
+        bound = bindWorkerMultiLanes(inner, a, multiLanesOfApp(app));
+      } else if (c.scrut() instanceof ConE sc && isTupleCon.test(sc.con().key())) {
+        bound = bindWorkerMultiLanes(inner, a, tupleArgLanes(sc));
+      }
+      return bound ? laneOf(a.rhs(), inner) : null;
     }
 
     /** Wave 34A: value lane of a two-result {@code (#,#)} multi case. */
     Rep pairMultiLane(CaseE c, Map<String, Rep> scope) {
       Alt a = pairMultiArm(c);
       if (a == null) {
-        return null;
+        return multiWorkerLane(c, scope);
       }
       Map<String, Rep> inner = new LinkedHashMap<>(scope);
       // W29V: atomic state pairs bind through the atomic path.
@@ -8056,7 +8205,13 @@ final class JvmDirectWorkerLowering {
    *     arguments (empty for top-level members)
    */
   record JRecTarget(String method, List<Rep> formalReps, Rep resultRep, boolean recursive,
-      List<String> freeKeys, List<Rep> freeReps, List<Rep> pureParams) {
+      List<String> freeKeys, List<Rep> freeReps, List<Rep> pureParams,
+      List<Rep> resultLanes) {
+    /** Legacy single-lane target (no explicit multi-lane result). */
+    JRecTarget(String method, List<Rep> formalReps, Rep resultRep, boolean recursive,
+        List<String> freeKeys, List<Rep> freeReps, List<Rep> pureParams) {
+      this(method, formalReps, resultRep, recursive, freeKeys, freeReps, pureParams, List.of());
+    }
     /**
      * Descriptor params for a {@code $jvmDirect} invoke (voids erased):
      * lambda-lifted free variables first, then the formal arguments —
@@ -8087,7 +8242,19 @@ final class JvmDirectWorkerLowering {
    * VOID} entries for erased positions.
    */
   record RecInfo(String selfKey, List<Rep> formalReps, List<Codegen.Local> formals,
-      Codegen.Local depth, boolean wordResult, Rep resultRep, int freeCount) {}
+      Codegen.Local depth, boolean wordResult, Rep resultRep, int freeCount,
+      List<Rep> resultLanes) {
+    /** Legacy single-lane worker (no scalarized multi-lane result). */
+    RecInfo(String selfKey, List<Rep> formalReps, List<Codegen.Local> formals,
+        Codegen.Local depth, boolean wordResult, Rep resultRep, int freeCount) {
+      this(selfKey, formalReps, formals, depth, wordResult, resultRep, freeCount, List.of());
+    }
+
+    /** W278-s2c: whether this worker returns a scalarized multi-lane product. */
+    boolean multiResult() {
+      return isMultiLanes(resultLanes);
+    }
+  }
 
   /**
    * Codegen-provided construction context: constructor metadata plus index
@@ -8184,7 +8351,7 @@ final class JvmDirectWorkerLowering {
    * immutable lists); distinct worker signatures are bounded by the lane
    * combinations, so the memo stays tiny even in a long-lived daemon.
    */
-  private record JvmDirectMtKey(List<Rep> params, Rep result) {}
+  private record JvmDirectMtKey(List<Rep> params, Rep result, List<Rep> lanes) {}
 
   private static final ConcurrentHashMap<JvmDirectMtKey, MethodTypeDesc> JVM_DIRECT_MT_CACHE =
       new ConcurrentHashMap<>();
@@ -8200,9 +8367,23 @@ final class JvmDirectWorkerLowering {
    * entry bridge observes.
    */
   static MethodTypeDesc jvmDirectMt(List<Rep> params, Rep result) {
+    return jvmDirectMt(params, result, List.of());
+  }
+
+  /**
+   * W278-s2c: like {@link #jvmDirectMt(List, Rep)} but a 2-3 word-lane
+   * strict-product result returns the scalarized {@code UnboxedRet}
+   * carrier ({@code RetWW}/{@code RetWWW}) instead of one lane: callers
+   * extract the {@code w0..} fields into locals at the call site, so the
+   * carrier is escape-analysis scalarized and no boxed {@code Con}
+   * product crosses the call. Empty lanes keep the legacy descriptor
+   * byte-identically (same cache key shape as before this overload).
+   */
+  static MethodTypeDesc jvmDirectMt(List<Rep> params, Rep result, List<Rep> lanes) {
     // B3: the snapshot is free for immutable lane lists and keeps the key
     // safe when a caller passes a mutable list.
-    JvmDirectMtKey key = new JvmDirectMtKey(List.copyOf(params), result);
+    List<Rep> laneCopy = lanes == null ? List.of() : List.copyOf(lanes);
+    JvmDirectMtKey key = new JvmDirectMtKey(List.copyOf(params), result, laneCopy);
     MethodTypeDesc hit = JVM_DIRECT_MT_CACHE.get(key);
     if (hit != null) {
       return hit;
@@ -8213,9 +8394,27 @@ final class JvmDirectWorkerLowering {
       ps[i + 1] = FloatLaneLowering.laneDesc(params.get(i));
     }
     ps[params.size() + 1] = CD_int;
-    MethodTypeDesc mt = MethodTypeDesc.of(FloatLaneLowering.laneDesc(result), ps);
+    ClassDesc carrier = isMultiLanes(laneCopy) ? carrierClass(laneCopy) : null;
+    MethodTypeDesc mt = MethodTypeDesc.of(
+        carrier != null ? carrier : FloatLaneLowering.laneDesc(result), ps);
     JVM_DIRECT_MT_CACHE.put(key, mt);
     return mt;
+  }
+
+  /** W278-s2c: {@code UnboxedRet} carrier class of a multi-lane result. */
+  static ClassDesc carrierClass(List<Rep> lanes) {
+    return PureWorkerLowering.carrierClassFor(lanes);
+  }
+
+  /**
+   * W278-s2c: carrier constructor descriptor for all-word lanes:
+   * {@code (long, ...)} with one long per lane, in lane order (the
+   * {@code w0, w1, w2} field order of {@code RetWW}/{@code RetWWW}).
+   */
+  static MethodTypeDesc carrierCtorMt(List<Rep> lanes) {
+    ClassDesc[] ps = new ClassDesc[lanes.size()];
+    java.util.Arrays.fill(ps, CD_long);
+    return MethodTypeDesc.of(CD_void, ps);
   }
 
   /**
@@ -11567,7 +11766,12 @@ final class JvmDirectWorkerLowering {
      * enforcing that any non-aborted reference result is settled WHNF.
      */
     void returnResult() {
-      if (rec.wordResult()) {
+      if (rec.multiResult()) {
+        // W278-s2c: the stack already holds the scalarized carrier
+        // (built by con() or returned by a sibling multi-lane call);
+        // its word lanes are strict values, so no WHNF peek applies.
+        m.cb.areturn();
+      } else if (rec.wordResult()) {
         m.cb.lreturn();
       } else {
         m.cb.invokestatic(CD_THUNK, "unwrapWhnf", MT_THUNK_UNWRAP);
@@ -11578,7 +11782,10 @@ final class JvmDirectWorkerLowering {
     }
 
     void returnRaw() {
-      if (rec.wordResult()) {
+      if (rec.multiResult()) {
+        // W278-s2c: sibling multi-lane call result already on the stack.
+        m.cb.areturn();
+      } else if (rec.wordResult()) {
         m.cb.lreturn();
       } else {
         m.cb.areturn();
@@ -11644,7 +11851,12 @@ final class JvmDirectWorkerLowering {
 
     /** W24: return a dummy value on an abort unwind (flag already set). */
     void returnDummy() {
-      if (rec.wordResult()) {
+      if (rec.multiResult()) {
+        // W278-s2c: the null carrier is the multi-lane bounce sentinel;
+        // every consumer checks the abort flag before extracting fields.
+        m.cb.aconst_null();
+        m.cb.areturn();
+      } else if (rec.wordResult()) {
         m.cb.lconst_0();
         m.cb.lreturn();
       } else {
@@ -12460,6 +12672,13 @@ final class JvmDirectWorkerLowering {
             Codegen.pureMt(t.pureParams(), t.resultRep(), false));
         return;
       }
+      // W278-s2c: a multi-lane sibling call only type-checks against a
+      // multi-lane caller (the carrier rides the stack); any other
+      // direction is a shape surprise and deoptimizes before the call.
+      if (isMultiLanes(t.resultLanes()) && !rec.multiResult()) {
+        deoptCall(app);
+        return;
+      }
       // W24x: fuelQuantum already polls once per backedge on every lane.
       fuelQuantum();
       depthCheck();
@@ -12470,8 +12689,9 @@ final class JvmDirectWorkerLowering {
       EmitterSupport.pushInt(m.cb, 1);
       m.cb.isub();
       m.cb.invokevirtual(ctx.thisClass(), t.method(),
-          jvmDirectMt(t.callParams(), t.resultRep()));
-      flagPropagate(t.resultRep());
+          jvmDirectMt(t.callParams(), t.resultRep(), t.resultLanes()));
+      // W278-s2c: the carrier is one reference slot on abort-unwind.
+      flagPropagate(isMultiLanes(t.resultLanes()) ? Rep.LIFTED : t.resultRep());
     }
 
     /**
@@ -12625,6 +12845,12 @@ final class JvmDirectWorkerLowering {
         terminal();
         return;
       }
+      // W278-s2c: multi-lane sibling tails only against a multi-lane
+      // caller (returnRaw then returns the carrier unchanged).
+      if (isMultiLanes(t.resultLanes()) != rec.multiResult()) {
+        deoptCall(app);
+        return;
+      }
       // W24x: fuelQuantum already polls once per backedge on every lane.
       fuelQuantum();
       depthCheck();
@@ -12635,7 +12861,7 @@ final class JvmDirectWorkerLowering {
       EmitterSupport.pushInt(m.cb, 1);
       m.cb.isub();
       m.cb.invokevirtual(ctx.thisClass(), t.method(),
-          jvmDirectMt(t.callParams(), t.resultRep()));
+          jvmDirectMt(t.callParams(), t.resultRep(), t.resultLanes()));
       returnRaw();
     }
 
@@ -12814,6 +13040,16 @@ final class JvmDirectWorkerLowering {
 
     void con(String key, List<Arg> args) throws Codegen.Failure {
       if (ctx.isTupleCon(key)) {
+        if (rec.multiResult()) {
+          // W278-s2c: strict-product tail: pack the 2-3 word lanes into
+          // the scalarized carrier instead of allocating a boxed Con
+          // product. Arguments stage through temporaries in lane order
+          // (evaluation order preserved), then one pure-<init> carrier
+          // construction; no allocation charge (tuples own no heap
+          // object on the eager path either).
+          carrierCon(args);
+          return;
+        }
         // W24b: transparent wired unboxed tuple: no object exists, so
         // deliver the single non-void component directly (all-void
         // tuples erase to the dummy, mirroring the eager conApp rule).
@@ -12893,6 +13129,38 @@ final class JvmDirectWorkerLowering {
       }
       m.cb.invokespecial(cls, "<init>", MethodTypeDesc.of(CD_void, params));
       charge(fields);
+    }
+
+    /**
+     * W278-s2c: build the scalarized multi-lane carrier for a tuple
+     * application in a multi-lane worker (see {@link #con}). Non-void
+     * arguments must number exactly the declared lanes; each stages
+     * through a word temporary so argument evaluation order is kept.
+     */
+    void carrierCon(List<Arg> args) throws Codegen.Failure {
+      List<Codegen.Local> lanes = new ArrayList<>();
+      for (Arg a : args) {
+        if (argIsVoidE(a)) {
+          continue;
+        }
+        Codegen.Local t = tmp(Rep.INT);
+        loadArg(a);
+        storeLocal(t);
+        lanes.add(t);
+      }
+      if (lanes.size() != rec.resultLanes().size()) {
+        throw new Codegen.Failure("jvmDirect: multi tuple arity mismatch");
+      }
+      ClassDesc carrier = carrierClass(rec.resultLanes());
+      if (carrier == null) {
+        throw new Codegen.Failure("jvmDirect: no carrier for multi lanes");
+      }
+      m.cb.new_(carrier);
+      m.cb.dup();
+      for (Codegen.Local t : lanes) {
+        loadLocal(t);
+      }
+      m.cb.invokespecial(carrier, "<init>", carrierCtorMt(rec.resultLanes()));
     }
 
     /**
@@ -15512,6 +15780,153 @@ final class JvmDirectWorkerLowering {
     }
 
     /**
+     * W278-s2c: the single sequencing arm of a 2-3 lane unboxed-tuple
+     * {@code multi} case (one {@code data} alternative over a
+     * {@code (#...#)} constructor with 2-3 binders, no default), or null.
+     */
+    Alt multiTupleArm(CaseE c) {
+      if (c.alts() == null || c.alts().size() != 1) {
+        return null;
+      }
+      Alt a = c.alts().get(0);
+      if (!"data".equals(a.c()) || a.con() == null || a.con().name() == null
+          || !a.con().name().startsWith("(#") || !a.con().name().endsWith("#)")
+          || a.binders() == null || a.binders().size() < 2 || a.binders().size() > 3) {
+        return null;
+      }
+      return a;
+    }
+
+    /**
+     * W278-s2c: bind decoded word lanes into scope for a multi arm body
+     * (tail or value position), restoring the previous bindings after.
+     * Mirrors the multiPairPrim bind/restore discipline generalized to
+     * 2-3 lanes.
+     */
+    void bindMultiLanesBody(Alt a, List<Rep> lanes, List<Codegen.Local> tmps, boolean tail)
+        throws Codegen.Failure {
+      List<String> keys = new ArrayList<>();
+      List<Codegen.Local> prevs = new ArrayList<>();
+      List<Boolean> hadLane = new ArrayList<>();
+      List<Rep> prevLane = new ArrayList<>();
+      try {
+        for (int i = 0; i < lanes.size(); i++) {
+          String k = a.binders().get(i).id().key();
+          keys.add(k);
+          prevs.add(env.put(k, tmps.get(i)));
+          hadLane.add(laneEnv.containsKey(k));
+          prevLane.add(laneEnv.put(k, lanes.get(i)));
+        }
+        if (tail) {
+          tail(a.rhs());
+        } else {
+          value(a.rhs());
+        }
+      } finally {
+        for (int i = keys.size() - 1; i >= 0; i--) {
+          String k = keys.get(i);
+          if (hadLane.get(i)) {
+            laneEnv.put(k, prevLane.get(i));
+          } else {
+            laneEnv.remove(k);
+          }
+          if (prevs.get(i) == null) {
+            env.remove(k);
+          } else {
+            env.put(k, prevs.get(i));
+          }
+        }
+      }
+    }
+
+    /** W278-s2c: validate one arm binder against its declared word lane. */
+    Rep multiBinderRep(Alt a, int i, Rep lane) throws Codegen.Failure {
+      List<Rep> breps = a.binders().get(i).reps();
+      if (breps == null || breps.size() != 1 || breps.get(0).isVoid() || breps.get(0).isRef()
+          || (!breps.get(0).equals(lane) && !Admission.sameWordLane(breps.get(0), lane))) {
+        throw refuseDetail("bad multi worker binder", a.binders().get(i).id());
+      }
+      return breps.get(0);
+    }
+
+    /**
+     * W278-s2c: lower a {@code multi} case over a sibling multi-lane
+     * {@code $jvmDirect} worker call: invoke the worker with the usual
+     * fuel/depth guards, propagate its abort flag, then extract the
+     * carrier {@code w0..} fields into locals and bind the arm binders.
+     * On abort the carrier is null and {@code flagPropagate} has already
+     * unwound, so field extraction never touches it.
+     */
+    void multiWorkerApp(CaseE c, Alt a, JRecTarget t, App app, boolean tail)
+        throws Codegen.Failure {
+      List<Rep> lanes = t.resultLanes();
+      if (!t.recursive() || a.binders().size() != lanes.size()) {
+        throw refuseDetail("bad multi worker call", app.fun());
+      }
+      List<Rep> binderReps = new ArrayList<>();
+      for (int i = 0; i < lanes.size(); i++) {
+        binderReps.add(multiBinderRep(a, i, lanes.get(i)));
+      }
+      fuelQuantum();
+      depthCheck();
+      m.cb.aload(0);
+      m.cb.aload(1);
+      loadCallArgs(t, app);
+      m.cb.iload(rec.depth().slot());
+      EmitterSupport.pushInt(m.cb, 1);
+      m.cb.isub();
+      m.cb.invokevirtual(ctx.thisClass(), t.method(),
+          jvmDirectMt(t.callParams(), t.resultRep(), lanes));
+      flagPropagate(Rep.LIFTED);
+      Codegen.Local carrier = tmp(Rep.LIFTED);
+      storeLocal(carrier);
+      ClassDesc carrierClass = carrierClass(lanes);
+      if (carrierClass == null) {
+        throw refuseDetail("bad multi worker carrier", app.fun());
+      }
+      List<Codegen.Local> tmps = new ArrayList<>();
+      for (int i = 0; i < lanes.size(); i++) {
+        loadLocal(carrier);
+        m.cb.getfield(carrierClass, "w" + i, CD_long);
+        Codegen.Local tmp = tmp(binderReps.get(i));
+        storeLocal(tmp);
+        tmps.add(tmp);
+      }
+      bindMultiLanesBody(a, binderReps, tmps, tail);
+    }
+
+    /**
+     * W278-s2c: lower a {@code multi} case over a literal unboxed-tuple
+     * scrutinee: load each non-void argument into a word temporary and
+     * bind the arm binders. No carrier and no constructor allocation.
+     */
+    void multiConTuple(CaseE c, Alt a, ConE sc, boolean tail) throws Codegen.Failure {
+      List<Arg> vals = new ArrayList<>();
+      for (Arg arg : sc.args()) {
+        if (!argIsVoidE(arg)) {
+          vals.add(arg);
+        }
+      }
+      if (vals.size() != a.binders().size() || vals.size() < 2 || vals.size() > 3) {
+        throw refuseDetail("bad multi tuple scrutinee", sc.con());
+      }
+      List<Rep> binderReps = new ArrayList<>();
+      List<Codegen.Local> tmps = new ArrayList<>();
+      for (int i = 0; i < vals.size(); i++) {
+        List<Rep> breps = a.binders().get(i).reps();
+        if (breps == null || breps.size() != 1 || breps.get(0).isVoid() || breps.get(0).isRef()) {
+          throw refuseDetail("bad multi tuple binder", a.binders().get(i).id());
+        }
+        binderReps.add(breps.get(0));
+        Codegen.Local tmp = tmp(breps.get(0));
+        loadArg(vals.get(i));
+        storeLocal(tmp);
+        tmps.add(tmp);
+      }
+      bindMultiLanesBody(a, binderReps, tmps, tail);
+    }
+
+    /**
      * W24b: sequence one stateful primop through its {@code multi} case.
      * The primop executes inline (statement or single value); result
      * components bind to fresh temps (plus the case binder for
@@ -15520,6 +15935,23 @@ final class JvmDirectWorkerLowering {
      * loudly instead of mis-sequencing state.
      */
     void multi(CaseE c, boolean tail) throws Codegen.Failure {
+      // W278-s2c: scalarized strict-product consumption: a multi case
+      // over a sibling multi-lane worker call extracts the carrier
+      // fields into locals (no boxed Con product crosses the call), and
+      // a multi case over a literal tuple scrutinee loads its arguments
+      // directly (no carrier at all).
+      Alt tupleArm = multiTupleArm(c);
+      if (tupleArm != null && c.scrut() instanceof ConE sc && ctx.isTupleCon(sc.con().key())) {
+        multiConTuple(c, tupleArm, sc, tail);
+        return;
+      }
+      if (tupleArm != null && c.scrut() instanceof App app) {
+        JRecTarget t = ctx.recTarget(ctx.resolveKey(app.fun().key()));
+        if (t != null && isMultiLanes(t.resultLanes())) {
+          multiWorkerApp(c, tupleArm, t, app, tail);
+          return;
+        }
+      }
       // Wave 34A: two-result (#,#) multi cases (carry/overflow primops and
       // BigNatOps pair workers) bind both components and lower the arm.
       Alt pair = pairMultiArm(c);
@@ -15839,6 +16271,11 @@ final class JvmDirectWorkerLowering {
       String liftedKey = ctx.resolveKey(jb.binder().id().key());
       JRecTarget t = ctx.recTarget(liftedKey);
       if (t == null || t.resultRep() == null || t.resultRep().isVoid()) {
+        return false;
+      }
+      // W278-s2c: inline joins keep the legacy single-lane jump; a
+      // multi-lane join target stays a real worker call.
+      if (isMultiLanes(t.resultLanes())) {
         return false;
       }
       if (t.resultRep().isRef() == rec.wordResult()) {
