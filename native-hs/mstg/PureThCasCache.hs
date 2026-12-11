@@ -38,6 +38,7 @@ module PureThCasCache
   , cacheInsertEpochChecked
   , cacheLookupEpochTarget
   , sliceEnv
+  , blankPart
   , renderKey
   , renderEnv
   ) where
@@ -354,9 +355,11 @@ cacheInsertEpochChecked epoch e env entry cache =
 cacheLookupEpochTarget :: Epoch -> String -> Exp -> ReifyEnv -> SpliceCache -> Maybe CasEntry
 cacheLookupEpochTarget epoch target e env cache
   | blankPart target = Nothing
-  | otherwise = case cacheLookupEpoch epoch e env cache of
-      Just entry | validCasKey (epochSpliceKey epoch e env) && ceTarget entry == target -> Just entry
+  | otherwise = case cacheLookup key cache of
+      Just entry | validCasKey key && ceTarget entry == target -> Just entry
       _other -> Nothing
+  where
+    key = epochSpliceKey epoch e env
 
 -- | All names occurring in an expression (functions, constructors,
 -- quoted names, and names inside types, patterns, and nested

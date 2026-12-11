@@ -773,7 +773,7 @@ expandChecked cfg e = case e of
 -- 'expandExp': supported integer splices evaluate through BCOv2 and
 -- splice back as literals; anything else fails closed.
 expandNestedLoc :: EvalConfig -> (Int, Int) -> Exp -> Either String (Exp, (Int, Int))
-expandNestedLoc cfg loc e = case expandChecked cfg e of
+expandNestedLoc cfg loc e = case expandExp cfg e of
   Right out -> Right (out, loc)
   Left err -> Left err
 

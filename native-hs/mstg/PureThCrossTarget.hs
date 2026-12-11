@@ -255,7 +255,8 @@ backendLegs =
 xTargetBackend :: XTarget -> XBackend
 xTargetBackend t = case t of
   XJvm -> BJvm; XClr -> BClr; XWasm -> BWasmGc
-  XLinuxRv64 -> BLlvm; _other -> BNcg
+  XDarwinArm64 -> BNcg; XLinuxX86_64 -> BNcg
+  XLinuxRv64 -> BLlvm; XLinuxArm32 -> BNcg
 
 -- | The pinned toolchain epoch for this build: non-blank components
 -- satisfying 'mkEpoch', rotated whenever compiler, RTS, or codegen
@@ -294,19 +295,20 @@ proveCrossTargetEpoch epoch cfg e env = map proof allXTargets
 -- never mutate the cache. See Note [PureTH cross-target epoch binding].
 evalEpochCached :: Epoch -> EvalConfig -> Exp -> ReifyEnv -> SpliceCache
   -> (Either SpliceError Integer, SpliceCache, Bool)
-evalEpochCached epoch cfg e env cache =
-  case spliceCheckBounds cfg e of
+evalEpochCached epoch cfg e env cache
+  | blankPart (ecTarget cfg) = (Left (UnsupportedExp "blank target triple"), cache, False)
+  | otherwise = case spliceCheckBounds cfg e of
     Left err -> (Left err, cache, False)
     Right () -> case spliceCheckGate cfg e of
       Left err -> (Left err, cache, False)
-      Right () -> case cacheLookupEpoch epoch e env cache of
+      Right () -> case cacheLookupEpochTarget epoch (ecTarget cfg) e env cache of
         Just entry -> (Right (ceValue entry), cache, True)
         Nothing -> case evalSplice cfg e of
           Left err -> (Left err, cache, False)
           Right r -> case cacheInsertEpochChecked epoch e env
               (CasEntry (srValue r) (ecTarget cfg)) cache of
             Right cache' -> (Right (srValue r), cache', False)
-            Left _cerr -> (Right (srValue r), cache, False)
+            Left cerr -> (Left (InterpFailed ("cache insert refused: " ++ show cerr)), cache, False)
 
 -- | Render a cross-target proof row.
 renderXProof :: XProof -> String
