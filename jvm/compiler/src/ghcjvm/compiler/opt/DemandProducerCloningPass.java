@@ -610,6 +610,67 @@ public final class DemandProducerCloningPass implements JstgPass {
       return null;
     }
 
+    /*
+     * Note [Arithmetic/array producers]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * Arithmetic and array producers rarely return a bare constructor:
+     * the boxed result is built by casing a primop
+     * ({@code case indexIntArray# a i of r -> MkBox r},
+     * {@code case (+# x y) of r -> MkBox r}), or the primop itself names
+     * its result tycon ({@code tagToEnum#}). Both shapes are eligible
+     * producers when every alternative constructs the same known tycon
+     * (or the primop names a known result tycon), keyed only on the
+     * constructor/tycon registry and expression shapes. A case over any
+     * other scrutinee shape, a mixed-tycon alternative set, an empty
+     * alternative list, or an unknown tycon stays ineligible, so an
+     * App-scrutinized dispatch producer is still refused. Clones remain
+     * body-identical siblings retargeted only at already-demanding
+     * scrutinee calls: no evaluation moves, and a bottom primop operand
+     * diverges exactly where it did through the original entry.
+     */
+    /** Known result tycon of a producer body shape, or null (fail closed). */
+    private TyConEntry producerResultTycon(Expr body) {
+      Expr e = body;
+      while (e instanceof TickE t) {
+        e = t.body();
+      }
+      if (e instanceof ConE ce && ce.con() != null) {
+        TyConEntry t = tyconOf(doc, ce.con());
+        return t != null && t.constructors() != null && !t.constructors().isEmpty() ? t : null;
+      }
+      if (e instanceof OpE oe && oe.resultTycon() != null && doc.tycons() != null) {
+        TyConEntry t = doc.tycons().get(oe.resultTycon().key());
+        return t != null && t.constructors() != null && !t.constructors().isEmpty() ? t : null;
+      }
+      if (e instanceof CaseE cs && cs.scrut() instanceof OpE
+          && cs.alts() != null && !cs.alts().isEmpty()) {
+        TyConEntry t = null;
+        String tKey = null;
+        for (Alt a : cs.alts()) {
+          Expr rhs = a.rhs();
+          while (rhs instanceof TickE tk) {
+            rhs = tk.body();
+          }
+          if (!(rhs instanceof ConE ce) || ce.con() == null) {
+            return null;
+          }
+          TyConEntry at = tyconOf(doc, ce.con());
+          if (at == null || at.id() == null || at.constructors() == null
+              || at.constructors().isEmpty()) {
+            return null;
+          }
+          if (tKey == null) {
+            tKey = at.id().key();
+            t = at;
+          } else if (!tKey.equals(at.id().key())) {
+            return null;
+          }
+        }
+        return t;
+      }
+      return null;
+    }
+
     private boolean isEligibleProducer(String key, int callArity) {
       Integer known = producerArity.get(key);
       if (known != null) {
@@ -633,14 +694,9 @@ public final class DemandProducerCloningPass implements JstgPass {
       while (body instanceof TickE t) {
         body = t.body();
       }
-      if (body instanceof ConE ce && ce.con() != null) {
-        // See Note [Two-level strict field scrutiny]: any known tycon is
-        // eligible; the single-constructor flag gates the 1-level paths.
-        TyConEntry resultTycon = tyconOf(doc, ce.con());
-        if (resultTycon == null || resultTycon.constructors() == null
-            || resultTycon.constructors().isEmpty()) {
-          return false;
-        }
+      // See Note [Arithmetic/array producers]: known-tycon shapes only.
+      TyConEntry resultTycon = producerResultTycon(body);
+      if (resultTycon != null) {
         producerSingle.put(key, resultTycon.constructors().size() == 1);
         if (mentionsKeyDirect(body, key) || mentionsGroup(body, key)) {
           // Recursive or mutually-recursive producer: never clone.
@@ -687,12 +743,9 @@ public final class DemandProducerCloningPass implements JstgPass {
       while (hBody instanceof TickE t) {
         hBody = t.body();
       }
-      if (!(hBody instanceof ConE hce) || hce.con() == null) {
-        return false;
-      }
-      TyConEntry hTycon = tyconOf(doc, hce.con());
-      if (hTycon == null || hTycon.constructors() == null
-          || hTycon.constructors().isEmpty()) {
+      // See Note [Arithmetic/array producers].
+      TyConEntry hTycon = producerResultTycon(hBody);
+      if (hTycon == null) {
         return false;
       }
       producerSingle.put(key, hTycon.constructors().size() == 1);

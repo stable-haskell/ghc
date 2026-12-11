@@ -18,6 +18,7 @@ import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Ident;
 import ghcjvm.compiler.Jstg.Item;
 import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.LitArg;
 import ghcjvm.compiler.Jstg.LitE;
 import ghcjvm.compiler.Jstg.OpE;
 import ghcjvm.compiler.Jstg.OptFacts;
@@ -25,6 +26,7 @@ import ghcjvm.compiler.Jstg.Rep;
 import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.TickE;
 import ghcjvm.compiler.Jstg.VarArg;
+import ghcjvm.compiler.Primops;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -195,6 +197,7 @@ public final class DemandThunkElisionPass implements JstgPass {
   public static final String TRIVIAL_THUNK_INLINE = "trivial-thunk-inline";
   public static final String ENCLOSING_CASE_COLLAPSE = "enclosing-case-collapse";
   public static final String STRICT_ACTUAL_PREFETCH = "strict-actual-prefetch";
+  public static final String STRICT_OP_ARG = "strict-op-arg";
 
   /** Maximum fixpoint sweeps over one document (rewrites are monotone). */
   private static final int MAX_ITERS = 8;
@@ -424,6 +427,11 @@ public final class DemandThunkElisionPass implements JstgPass {
         return Set.of();
       }
       Expr scrut = unwrapTicks(k.scrut());
+      if (scrut instanceof OpE oe) {
+        // See Note [Strict primop arguments].
+        out.addAll(strictFormalsInOp(oe, formalIndex, shadowed));
+        return out;
+      }
       if (scrut instanceof App s && s.fun() != null) {
         if (s.args().isEmpty()) {
           Integer idx = formalIndex.get(s.fun().key());
@@ -436,6 +444,10 @@ public final class DemandThunkElisionPass implements JstgPass {
         }
       }
       return out;
+    }
+    if (e instanceof OpE oe) {
+      // See Note [Strict primop arguments].
+      return strictFormalsInOp(oe, formalIndex, shadowed);
     }
     if (e instanceof App a) {
       if (a.fun() == null) {
@@ -571,6 +583,12 @@ public final class DemandThunkElisionPass implements JstgPass {
         return false;
       }
       Expr scrut = unwrapTicks(k.scrut());
+      if (scrut instanceof OpE oe) {
+        // See Note [Strict primop arguments].
+        Map<String, Integer> fi = new HashMap<>();
+        fi.put(key, pos);
+        return strictFormalsInOp(oe, fi, Set.of()).contains(pos);
+      }
       if (scrut instanceof App s && s.fun() != null && s.args().isEmpty()) {
         return key.equals(s.fun().key());
       }
@@ -578,6 +596,12 @@ public final class DemandThunkElisionPass implements JstgPass {
       // demanded inner call that ENTRY-demands this formal first also
       // evaluates nothing before demanding it.
       return scrut instanceof App s && demandsFormalThroughCall(s, c, key, env);
+    }
+    if (e instanceof OpE oe) {
+      // See Note [Strict primop arguments].
+      Map<String, Integer> fi = new HashMap<>();
+      fi.put(key, pos);
+      return strictFormalsInOp(oe, fi, Set.of()).contains(pos);
     }
     if (e instanceof App a) {
       if (a.fun() != null && key.equals(a.fun().key())) {
@@ -1168,6 +1192,10 @@ public final class DemandThunkElisionPass implements JstgPass {
       if (hit != null) {
         return hit;
       }
+      hit = tryStrictOpArg(ctx, doc, let, b, c, occ);
+      if (hit != null) {
+        return hit;
+      }
       hit = tryTrivialInline(ctx, let, b, c, occ);
       if (hit != null) {
         return hit;
@@ -1264,6 +1292,8 @@ public final class DemandThunkElisionPass implements JstgPass {
     SCRUT,
     /** The occurrence is a call argument: {@code App(fun, ...)}. */
     CALL_ARG,
+    /** The occurrence is a primop argument: {@code OpE(op, ...)}. */
+    OP_ARG,
     /** The occurrence is captured (heap cell, closure, operand). */
     CAPTURED
   }
@@ -1279,7 +1309,13 @@ public final class DemandThunkElisionPass implements JstgPass {
    * checks).
    */
   private record Occ(boolean enter, Parent parent, App node, int argIndex,
-      boolean spine, int ticks, boolean captured, Set<String> shadowed) {}
+      boolean spine, int ticks, boolean captured, Set<String> shadowed,
+      OpE opNode, int opIndex) {
+    Occ(boolean enter, Parent parent, App node, int argIndex,
+        boolean spine, int ticks, boolean captured, Set<String> shadowed) {
+      this(enter, parent, node, argIndex, spine, ticks, captured, shadowed, null, -1);
+    }
+  }
 
   private static void collectRhsOccs(Rhs rhs, String key, List<Occ> occs) {
     if (rhs instanceof Closure c) {
@@ -1344,11 +1380,18 @@ public final class DemandThunkElisionPass implements JstgPass {
       return;
     }
     if (e instanceof OpE o) {
-      for (Arg arg : o.args()) {
+      for (int i = 0; i < o.args().size(); i++) {
+        Arg arg = o.args().get(i);
         if (arg instanceof VarArg v && v.id() != null
             && key.equals(v.id().key()) && !shadow.contains(key)) {
-          occs.add(new Occ(false, Parent.CAPTURED, null, -1, false, ticks, true,
-              shadow.snapshot()));
+          // See Note [Strict primop arguments]: a primop operand is a
+          // same-point demanded position for strict primops, not a heap
+          // capture; captured contexts keep the CAPTURED veto.
+          occs.add(captured
+              ? new Occ(false, Parent.CAPTURED, null, -1, false, ticks, true,
+                  shadow.snapshot())
+              : new Occ(false, Parent.OP_ARG, null, i, spine, ticks, false,
+                  shadow.snapshot(), o, i));
         }
       }
       return;
@@ -1659,6 +1702,180 @@ public final class DemandThunkElisionPass implements JstgPass {
     }
     ctx.recordRewrite(NAME, STRICT_CALL_ARG);
     return dropBind(let, b, body);
+  }
+
+  /*
+   * Note [Strict primop arguments]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A primop executes only with every non-void operand in hand: the
+   * arithmetic, comparison, and array primop families in {@link Primops}
+   * are strict in each non-void position, so a single-use thunk feeding
+   * such a position as {@code let t = RHS in E[op(... t ...)]} is already
+   * demanded at exactly the primop node. Wrapping that node in place,
+   * {@code case RHS of t -> op(... t ...)}, evaluates RHS at the same
+   * program point (arm-local when the primop sits in a case arm, so an
+   * untaken arm never forces it) and drops the thunk/update. Positions
+   * the primop table marks rep-polymorphic ({@link Primops#argRepPoly}:
+   * {@code touch#}, stable-pointer payloads, levpoly inits) never enter
+   * their operand, control-effect and continuation primops are vetoed,
+   * and unknown primops fail closed: only a known spec, matching arity,
+   * and a non-void strictly-demanding position fire.
+   *
+   * <p>The same strictness feeds entry derivation: a body head that is
+   * (or cases) a primop over a formal at a strict position, with every
+   * other operand a literal, demands that formal before any other
+   * effect, exactly like the case/tail-call heads. Any other operand
+   * shape fails closed (operand evaluation order is unspecified).
+   */
+  /** True when known primop {@code name} strictly demands argument {@code i}. */
+  static boolean isStrictOpArg(String name, int i, int arity) {
+    if (name == null || i < 0 || Primops.isControlEffect(name)
+        || Primops.argRepPoly(name, i) || isSuspiciousOpName(name)) {
+      return false;
+    }
+    switch (name) {
+      case "touch#", "keepAlive#", "makeStablePtr#", "reallyUnsafePtrEquality#",
+          "getCurrentCCS#", "getCCSOf#", "prefetchValue0#", "prefetchValue1#",
+          "prefetchValue2#", "prefetchValue3#" -> {
+        return false;
+      }
+      default -> {
+        // fall through to the spec check below
+      }
+    }
+    Primops.Spec spec = Primops.specOrNull(name);
+    return spec != null && spec.arity() == arity && i < spec.argReps().size()
+        && !spec.argReps().get(i).isVoid();
+  }
+
+  /** Formal positions demanded by primop head {@code op} (see the note). */
+  private static Set<Integer> strictFormalsInOp(OpE op,
+      Map<String, Integer> formalIndex, Set<String> shadowed) {
+    if (op.op() == null || op.args() == null || formalIndex == null) {
+      return Set.of();
+    }
+    Set<Integer> out = new HashSet<>();
+    for (int i = 0; i < op.args().size(); i++) {
+      if (!isStrictOpArg(op.op().name(), i, op.args().size())) {
+        continue;
+      }
+      boolean othersLit = true;
+      for (int j = 0; j < op.args().size(); j++) {
+        if (j != i && !(op.args().get(j) instanceof LitArg)) {
+          othersLit = false;
+          break;
+        }
+      }
+      if (othersLit && op.args().get(i) instanceof VarArg v && v.id() != null
+          && !shadowed.contains(v.id().key())) {
+        Integer idx = formalIndex.get(v.id().key());
+        if (idx != null) {
+          out.add(idx);
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * {@code let t = RHS in E[op(... t ...)]} with the single use at a
+   * strictly-demanding primop position becomes
+   * {@code E[case RHS of t -> op(... t ...)]} in place, binding dropped.
+   * See Note [Strict primop arguments].
+   */
+  private Expr tryStrictOpArg(OptCtx ctx, Doc doc, LetE let, Bind b, Closure c, Occ occ) {
+    if (occ.parent() != Parent.OP_ARG || occ.opNode() == null || occ.ticks() != 0
+        || occ.captured() || occ.opIndex() < 0
+        || occ.opIndex() >= occ.opNode().args().size()) {
+      return null;
+    }
+    OpE op = occ.opNode();
+    if (op.op() == null || !isStrictOpArg(op.op().name(), occ.opIndex(), op.args().size())) {
+      return null;
+    }
+    if (containsSuspiciousOp(c.body()) || containsSuspiciousOp(let.body())) {
+      return null;
+    }
+    Set<String> free = freeVars(c.body());
+    free.remove(b.binder().id().key());
+    for (String shadowed : occ.shadowed()) {
+      if (free.contains(shadowed)) {
+        return null;
+      }
+    }
+    ctx.recordMatch(NAME, STRICT_OP_ARG);
+    Expr wrapped = new CaseE(c.body(), b.binder(), new AltType("poly", 0, null, null),
+        List.of(new Alt("default", null, null, List.of(), op)));
+    Expr body = replaceOpNode(let.body(), op, wrapped);
+    if (body == null || body == let.body()) {
+      return null;
+    }
+    ctx.recordRewrite(NAME, STRICT_OP_ARG);
+    return dropBind(let, b, body);
+  }
+
+  /** Replace the exact {@code target} {@link OpE} node, or null if absent. */
+  private static Expr replaceOpNode(Expr e, OpE target, Expr replacement) {
+    if (e == null) {
+      return null;
+    }
+    if (e instanceof OpE o) {
+      return o == target ? replacement : e;
+    }
+    if (e instanceof App || e instanceof LitE || e instanceof ConE) {
+      return e;
+    }
+    if (e instanceof CaseE cs) {
+      Expr scrut = replaceOpNode(cs.scrut(), target, replacement);
+      if (scrut == null) {
+        return null;
+      }
+      List<Alt> alts = new ArrayList<>(cs.alts().size());
+      boolean changed = scrut != cs.scrut();
+      for (Alt a : cs.alts()) {
+        Expr rhs = replaceOpNode(a.rhs(), target, replacement);
+        if (rhs == null) {
+          return null;
+        }
+        changed |= rhs != a.rhs();
+        alts.add(rhs == a.rhs() ? a
+            : new Alt(a.c(), a.con(), a.lit(), a.binders(), rhs));
+      }
+      return changed ? new CaseE(scrut, cs.binder(), cs.altType(), List.copyOf(alts)) : cs;
+    }
+    if (e instanceof LetE l) {
+      List<Bind> binds = new ArrayList<>(l.binds().size());
+      boolean changed = false;
+      for (Bind bind : l.binds()) {
+        Bind nb = bind;
+        if (bind.rhs() instanceof Closure cl) {
+          Expr body = replaceOpNode(cl.body(), target, replacement);
+          if (body == null) {
+            return null;
+          }
+          if (body != cl.body()) {
+            nb = new Bind(bind.binder(), new Closure(cl.update(), cl.ccs(), cl.free(),
+                cl.args(), body, cl.typeReps(), cl.deadEnd()));
+          }
+        }
+        binds.add(nb);
+        changed |= nb != bind;
+      }
+      Expr body = replaceOpNode(l.body(), target, replacement);
+      if (body == null) {
+        return null;
+      }
+      changed |= body != l.body();
+      return changed ? new LetE(l.noEscape(), l.rec(), List.copyOf(binds), body) : l;
+    }
+    if (e instanceof TickE t) {
+      Expr body = replaceOpNode(t.body(), target, replacement);
+      if (body == null) {
+        return null;
+      }
+      return body == t.body() ? t : new TickE(t.tick(), body);
+    }
+    return e;
   }
 
   /** True for right-hand sides that cannot diverge or raise: values. */
