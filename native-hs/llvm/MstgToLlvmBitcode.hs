@@ -208,10 +208,18 @@ import LlvmBitcodeAst
 import LlvmCastEliminator (eliminateCastSoup)
 import LlvmIrQualityAudit (auditModuleQualityWith, exemptNames)
 import MstgToLlvm
-  ( FfiSafety (..)
+  ( BoundAction (..)
+  , CallClass (..)
+  , FfiSafety (..)
   , ForeignCall (..)
   , DirectWorkerSpec (..)
+  , StackBound (..)
   , TailSite (..)
+  , defaultStackLimit
+  , lowerStackBoundSeq
+  , stackBoundAction
+  , stackDepthGlobalName
+  , stackLimitGlobalName
   , auditFloatHeapClosureCc
   , byteArrayPrimopByName
   , directWorkerTyOk
@@ -2289,6 +2297,34 @@ tickDirectDepth = do
   _ <- emit (IStore next depthAddr Nothing False)
   pure ()
 
+-- | Emit the explicit stack-bound check for one safe point (See
+-- Note [W280 Explicit Safe-Point Stack Bounds] in 'MstgToLlvm'):
+-- 'BoundCheck' at allocation and thunk-forcing safe points loads
+-- @mstg.stackDepth@ and @mstg.stackLimit@, compares signed @>=@,
+-- and branches to a fresh overflow block (trapping via
+-- @mstg.abort@ + @unreachable@, exactly 'trapHere') or the fresh
+-- continuation block the caller then emits into. 'BoundBounce'
+-- additionally increments the depth word first, marking one
+-- bounded recursive-closure tail bounce. Noreturn-trap classes
+-- emit nothing. The limit word checked is the pinned
+-- 'defaultStackLimit' global, never a baked-in constant at the
+-- site, so 'auditStackBounds' sees one auditable shape.
+emitStackBound :: CallClass -> Bool -> M ()
+emitStackBound cc recursive =
+  case stackBoundAction (StackBound cc recursive defaultStackLimit) of
+    BoundNone -> pure ()
+    _ -> do
+      ovfBlk <- fresh "stack.ovf"
+      contBlk <- fresh "stack.cont"
+      firstTmp <- M $ \st -> Right (stNext st, st)
+      insts <- eitherFail
+        (lowerStackBoundSeq
+          (StackBound cc recursive defaultStackLimit) contBlk ovfBlk firstTmp)
+      mapM_ emit insts
+      beginBlock ovfBlk
+      trapHere
+      beginBlock contBlk
+
 -- | Heap object type with @n@ fat-slot payloads: @tag@ plus one
 -- @(i64 word, ptr link)@ lane pair per payload. Every lane is 8
 -- bytes, so the object is @8 * (1 + 2 * n)@ bytes with no padding.
@@ -2378,6 +2414,7 @@ allocObject tag payloads = do
 allocLanes
   :: LlvmValue -> [(LlvmValue, LlvmValue)] -> M (LlvmValue, LlvmType)
 allocLanes tag lanes = do
+  emitStackBound CcAlloc False
   let n = length lanes
       sty = objType n
       size = intConst i64 (fromIntegral (8 * (1 + 2 * n)))
@@ -2443,6 +2480,7 @@ loadTag obj = do
 -- current '%cap' is forwarded.
 forceObj :: LlvmValue -> M LlvmValue
 forceObj obj = do
+  emitStackBound CcForce False
   let forceTy = TyFun TyPtr [TyPtr, TyPtr] False
   spillFiberRoot obj
   cap <- capActual
@@ -7549,6 +7587,7 @@ lowerDirectTail ctx _self sig callee args = do
           finishDirectTail tk calleeSig name (capVs ++ keptU ++ [heap])
     _ -> do
       tickDirectDepth
+      emitStackBound CcDirect True
       -- An unknown function value in tail position must produce the
       -- enclosing return (see Note [Expected-Type Higher-Order
       -- Apply]); anything else lowers exactly as before.
@@ -19247,6 +19286,36 @@ fiberRootGlobal = LlvmGlobal
   , globAttrs = []
   }
 
+-- | The explicit stack bound words (See Note [W280 Explicit
+-- Safe-Point Stack Bounds] in 'MstgToLlvm'): the depth counter
+-- starts at zero and the limit is pinned to 'defaultStackLimit';
+-- 'auditStackBounds' refuses any other initializer.
+stackDepthGlobal, stackLimitGlobal :: LlvmGlobal
+stackDepthGlobal = LlvmGlobal
+  { globName = stackDepthGlobalName
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = i64
+  , globInit = Just (ConstInt i64 0)
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+stackLimitGlobal = LlvmGlobal
+  { globName = stackLimitGlobalName
+  , globLinkage = LInternal
+  , globVisibility = VDefault
+  , globIsConst = False
+  , globType = i64
+  , globInit = Just (ConstInt i64 defaultStackLimit)
+  , globSection = Nothing
+  , globAlign = Just 8
+  , globUnnamedAddr = UANone
+  , globAttrs = []
+  }
+
 -- | In-flight exception payload slot and enclosing-handler depth
 -- counter (See Note [Status-Return Exception Lowering]): plain
 -- mutable globals, null\/zero initialized, zero casts.
@@ -20264,7 +20333,7 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
               ++ map coalesceAllocSlabsFunc (reverse (stFuncs st))
               ++ [func | Just func <- [mainFunc]]
           raw =
-            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, slowLockGlobal, capGlobal, fiberRootGlobal, exceptionGlobal, exceptionDepthGlobal, exceptionFrameHeadGlobal, argvCountGlobal, argvVecGlobal] ++ reverse (stGlobals st) ++ gotTables layout bindTops) [] funcs False
+            LlvmModule triple datalayout (astUnit doc ++ "." ++ astModule doc) ([nurseryHp, nurseryHpLim, slowLockGlobal, capGlobal, fiberRootGlobal, stackDepthGlobal, stackLimitGlobal, exceptionGlobal, exceptionDepthGlobal, exceptionFrameHeadGlobal, argvCountGlobal, argvVecGlobal] ++ reverse (stGlobals st) ++ gotTables layout bindTops) [] funcs False
       -- Whole-module IR quality seal: eliminate residual cast soup,
       -- canonicalize every declaration and direct call to the
       -- authoritative generalized prototype, then enforce the

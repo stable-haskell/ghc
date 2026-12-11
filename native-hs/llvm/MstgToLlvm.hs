@@ -81,6 +81,16 @@ module MstgToLlvm
   , selectRoots
   , strategyEncodable
   , resolveRoots
+  , StackBound (..)
+  , BoundAction (..)
+  , stackBoundAction
+  , validateStackBound
+  , stackDepthGlobalName
+  , stackLimitGlobalName
+  , defaultStackLimit
+  , maxStackLimit
+  , lowerStackBoundSeq
+  , auditStackBounds
   , auditTier3
   , ByteArrayPrimop (..)
   , byteArrayPrimopByName
@@ -895,6 +905,167 @@ resolveRoots site cc = case selectRoots site cc of
       ++ "variadic declaration the writer cannot emit "
       ++ "(see Note [Vararg Declaration Gap]); spill roots instead")
   s -> Right s
+
+-- Note [W280 Explicit Safe-Point Stack Bounds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The explicit Haskell stack bound is a pair of module words, never
+-- a native register or Java local ('INV-STACK-001', 'INV-STACK-002'):
+-- @mstg.stackDepth@ counts outstanding recursive-closure tail
+-- bounces and @mstg.stackLimit@ pins the bound they are checked
+-- against. Every safe point ('isSafePoint': allocation, thunk
+-- forcing, direct and foreign calls -- never a noreturn trap) emits
+-- an explicit check, load-depth / load-limit / @icmp sge@ /
+-- conditional branch to an overflow trap block (the bitcode
+-- lowering traps there via @mstg.abort@ + @unreachable@) or the
+-- continuation block. Recursive-closure tail sites -- the
+-- non-@musttail@ fallback in @lowerDirectTail@, where neither a
+-- phi backedge nor a frame-reusing jump bounds the native stack --
+-- additionally increment the depth word before checking
+-- ('BoundBounce', one bounded bounce per tail jump), so deep
+-- closure recursion trips the pinned limit instead of overflowing
+-- the native stack. Frame-reusing @musttail@ shapes and SSA phi
+-- loops need no bounce: they hold O(1) native stack by
+-- construction (See Note [Tail-Call Fastcc Continuation Jumps] in
+-- 'MstgToLlvmBitcode' and Note [W273 Tailcc Mutual Recursion and
+-- Frame Invariants] above). 'auditStackBounds' pins the emitted
+-- shapes fail-closed: the depth global is an @i64@ zero word, the
+-- limit global is an @i64@ pinned to 'defaultStackLimit', no
+-- function body stores to the limit, and every depth store is
+-- paired with a signed @>=@ check in the same function.
+
+-- | Name of the explicit stack depth counter (one @i64@ word).
+stackDepthGlobalName :: String
+stackDepthGlobalName = "mstg.stackDepth"
+
+-- | Name of the pinned stack limit word.
+stackLimitGlobalName :: String
+stackLimitGlobalName = "mstg.stackLimit"
+
+-- | Default explicit-stack bound: outstanding recursive-closure
+-- bounces trap past one million instead of growing the native
+-- stack without bound.
+defaultStackLimit :: Integer
+defaultStackLimit = 1000000
+
+-- | Largest admissible pinned stack limit; anything above refuses
+-- so the bound stays a real bound, never an unbounded word.
+maxStackLimit :: Integer
+maxStackLimit = 1000000000
+
+-- | The facts about one safe point that decide its stack bound.
+data StackBound = StackBound
+  { sbClass     :: !CallClass
+    -- ^ Safe-point call class of the site.
+  , sbRecursive :: !Bool
+    -- ^ The site is a recursive-closure tail bounce.
+  , sbLimit     :: !Integer
+    -- ^ Pinned limit the emission checks against.
+  } deriving (Eq, Show)
+
+-- | How a safe point observes the explicit stack bound.
+data BoundAction
+  = BoundNone
+    -- ^ Not a safe point (noreturn trap): emit nothing.
+  | BoundCheck
+    -- ^ Load depth and limit; branch to overflow at or past it.
+  | BoundBounce
+    -- ^ Increment depth, then check: one bounded bounce.
+  deriving (Eq, Ord, Enum, Bounded, Show)
+
+-- | Decide the bound action for a site (See Note [W280 Explicit
+-- Safe-Point Stack Bounds]): only safe points check, and only
+-- recursive-closure tail sites bounce.
+stackBoundAction :: StackBound -> BoundAction
+stackBoundAction sb
+  | not (isSafePoint (sbClass sb)) = BoundNone
+  | sbRecursive sb = BoundBounce
+  | otherwise = BoundCheck
+
+-- | Fail-closed limit validation: the pinned bound must be
+-- positive and at most 'maxStackLimit'.
+validateStackBound :: StackBound -> Either String ()
+validateStackBound sb
+  | sbLimit sb <= 0 =
+      Left ("MstgToLlvm: non-positive stack limit: " ++ show (sbLimit sb))
+  | sbLimit sb > maxStackLimit =
+      Left ("MstgToLlvm: excessive stack limit: " ++ show (sbLimit sb))
+  | otherwise = Right ()
+
+-- | Lower the stack-bound sequence for one safe point: the depth
+-- (incremented first for a bounce), the limit, a signed @>=@
+-- compare, and a conditional branch from the overflow block to
+-- the continuation block. @firstTmp@ is the first free temporary
+-- index, exactly the producer discipline of 'lowerMustTailSeq'.
+-- Fails closed on an invalid limit; a non-safe-point site emits
+-- nothing.
+lowerStackBoundSeq
+  :: StackBound -> String -> String -> Int -> Either String [LlvmInst]
+lowerStackBoundSeq sb contBlk ovfBlk firstTmp =
+  case validateStackBound sb of
+    Left e -> Left e
+    Right () -> Right $ case stackBoundAction sb of
+      BoundNone -> []
+      BoundCheck ->
+        [ ILoad (TyInt 64) (ValGlobal stackDepthGlobalName) (Just 8) False
+        , ILoad (TyInt 64) (ValGlobal stackLimitGlobalName) (Just 8) False
+        , ICmp ICmpSge (TyInt 64) (ValTmp firstTmp) (ValTmp (firstTmp + 1))
+        , ICondBr (ValTmp (firstTmp + 2)) ovfBlk contBlk
+        ]
+      BoundBounce ->
+        [ ILoad (TyInt 64) (ValGlobal stackDepthGlobalName) (Just 8) False
+        , IBinop BAdd [] (TyInt 64) (ValTmp firstTmp)
+            (ValConst (ConstInt (TyInt 64) 1))
+        , IStore (ValTmp (firstTmp + 1)) (ValGlobal stackDepthGlobalName)
+            (Just 8) False
+        , ILoad (TyInt 64) (ValGlobal stackLimitGlobalName) (Just 8) False
+        , ICmp ICmpSge (TyInt 64) (ValTmp (firstTmp + 1))
+            (ValTmp (firstTmp + 2))
+        , ICondBr (ValTmp (firstTmp + 3)) ovfBlk contBlk
+        ]
+
+-- | Fail-closed whole-module stack-bound audit (See Note [W280
+-- Explicit Safe-Point Stack Bounds]): 'Nothing' when the bound
+-- globals carry their pinned shapes, no function stores to the
+-- limit, and every depth store is paired with a signed @>=@ check
+-- in the same function.
+auditStackBounds :: LlvmModule -> Maybe String
+auditStackBounds m =
+  firstJustMay (map auditGlob (modGlobals m)
+    ++ map auditFunc (modFuncs m))
+  where
+    firstJustMay [] = Nothing
+    firstJustMay (Just e : _) = Just e
+    firstJustMay (Nothing : rest) = firstJustMay rest
+    auditGlob g
+      | globName g == stackDepthGlobalName =
+          if globType g == TyInt 64
+            && globInit g == Just (ConstInt (TyInt 64) 0)
+            then Nothing
+            else Just ("MstgToLlvm: stack depth global must be an "
+              ++ "i64 zero word: " ++ globName g)
+      | globName g == stackLimitGlobalName =
+          if globType g == TyInt 64
+            && globInit g == Just (ConstInt (TyInt 64) defaultStackLimit)
+            then Nothing
+            else Just ("MstgToLlvm: stack limit global must be an i64 "
+              ++ "word pinned to the default limit: " ++ globName g)
+      | otherwise = Nothing
+    auditFunc f = case funBody f of
+      Nothing -> Nothing
+      Just blocks ->
+        let insts = concatMap blockInsts blocks
+        in if any (isStoreTo stackLimitGlobalName) insts
+             then Just ("MstgToLlvm: store to the pinned stack limit "
+               ++ "refused in " ++ funName f)
+             else if any (isStoreTo stackDepthGlobalName) insts
+               && not (any isSgeCheck insts)
+               then Just ("MstgToLlvm: stack depth bounce without a "
+                 ++ "paired sge check refused in " ++ funName f)
+               else Nothing
+    isStoreTo name (IStore _ (ValGlobal n) _ _) = n == name
+    isStoreTo _ _ = False
+    isSgeCheck (ICmp ICmpSge (TyInt 64) _ _) = True
+    isSgeCheck _ = False
 
 -- | Audit one emitted call against the site claims, the call class
 -- and the foreign registry: 'Nothing' when the marker, class and
@@ -2722,11 +2893,13 @@ lowerCcTailSeq what cc site ft callee args resultTmp
 -- non-value type. 'Nothing' when clean.
 auditFloatHeapClosureCc :: LlvmModule -> Maybe String
 auditFloatHeapClosureCc m =
-  case auditTailccFrames m of
+  case auditStackBounds m of
     Just e -> Just e
-    Nothing -> case auditDirectWorkers m of
+    Nothing -> case auditTailccFrames m of
       Just e -> Just e
-      Nothing -> firstJustMay [ auditFunc f | f <- modFuncs m ]
+      Nothing -> case auditDirectWorkers m of
+        Just e -> Just e
+        Nothing -> firstJustMay [ auditFunc f | f <- modFuncs m ]
   where
     firstJustMay [] = Nothing
     firstJustMay (Just e : _) = Just e
