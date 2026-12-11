@@ -66,7 +66,7 @@ public final class AddrCopyFamily implements PrimopFamilySpi {
    * bounds refusal with no op attribution, a null array as a raw
    * NullPointerException, a negative slot value was silently emitted,
    * and a long array was silently admitted. Every row is therefore
-   * wrapped in checked(op, wantArgs, wantResults) (the ArrayFamily
+   * wrapped in checked3(op, body) (the ArrayFamily
    * precedent): a null carrier/slots refuses with the attributed null
    * diagnostic, an off-arity array with an IllegalArgumentException
    * naming the op and the saw/want shapes, and a negative or past-limit
@@ -125,54 +125,36 @@ public final class AddrCopyFamily implements PrimopFamilySpi {
             .concat(", want [0, 65535]"));
   }
 
-  /**
-   * Slot-index bounds gate (W193-02): every physical slot must name a
-   * plausible method local. Runs after the arity gate, so refused shapes
-   * keep their arity diagnostic and only exact-arity calls reach the
-   * value scan.
+  /*
+   * Note [W292 AddrCopy specialized (3,0) wrapper]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Both registered rows share the single physical shape (3,0), so the
+   * wrapper is specialized to it: the emit hot path pays the null and
+   * arity gates plus three inline slot compares, with no want-shape
+   * branch, no generic slot scan, and no helper call (w292-e10). Refusal
+   * texts are byte-identical to the generic wrapper (same refuse*
+   * builders, same (3,0) want shape), and valid calls delegate unchanged.
    */
-  private static void checkSlots(String op, int[] a, int[] r) {
-    for (int i = 0; i < a.length; i++) {
-      if (a[i] < 0 || a[i] > MAX_LOCAL) {
-        throw refuseSlot(op, "arg", i, a[i]);
-      }
-    }
-    for (int i = 0; i < r.length; i++) {
-      if (r[i] < 0 || r[i] > MAX_LOCAL) {
-        throw refuseSlot(op, "result", i, r[i]);
-      }
-    }
-  }
-
-  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
-  private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
-      Primops.Emitter body) {
+  private static Primops.Emitter checked3(String op, Primops.Emitter body) {
     if (body == null) {
       throw new IllegalArgumentException(
           "addrcopy ".concat(op).concat(" emitter body must not be null"));
     }
     return (cb, a, r) -> {
       if (cb == null || a == null || r == null) {
-        throw refuseNullSlots(op, wantArgs, wantResults);
+        throw refuseNullSlots(op, 3, 0);
       }
-      if (a.length != wantArgs || r.length != wantResults) {
-        throw refuseArity(op, a.length, r.length, wantArgs, wantResults);
+      if (a.length != 3 || r.length != 0) {
+        throw refuseArity(op, a.length, r.length, 3, 0);
       }
-      // W288: the only registered shape is (3,0), so its slot proof is
-      // three inline compares -- no checkSlots helper call and no loop
-      // on the emit hot path. Any other shape keeps the generic scan.
-      if (wantArgs == 3 && wantResults == 0) {
-        if (a[0] < 0 || a[0] > MAX_LOCAL) {
-          throw refuseSlot(op, "arg", 0, a[0]);
-        }
-        if (a[1] < 0 || a[1] > MAX_LOCAL) {
-          throw refuseSlot(op, "arg", 1, a[1]);
-        }
-        if (a[2] < 0 || a[2] > MAX_LOCAL) {
-          throw refuseSlot(op, "arg", 2, a[2]);
-        }
-      } else {
-        checkSlots(op, a, r);
+      if (a[0] < 0 || a[0] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", 0, a[0]);
+      }
+      if (a[1] < 0 || a[1] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", 1, a[1]);
+      }
+      if (a[2] < 0 || a[2] > MAX_LOCAL) {
+        throw refuseSlot(op, "arg", 2, a[2]);
       }
       body.emit(cb, a, r);
     };
@@ -189,7 +171,7 @@ public final class AddrCopyFamily implements PrimopFamilySpi {
     // return, so an emitter-side zero skip (the copyAddrToByteArray#
     // flag-gated RTS lane) would drop those refusals here. Each row
     // keeps its own name in the arity refusal.
-    out.put("copyAddrToAddr#", checked("copyAddrToAddr#", 3, 0, (cb, a, r) -> {
+    out.put("copyAddrToAddr#", checked3("copyAddrToAddr#", (cb, a, r) -> {
       cb.aload(a[0]);
       cb.aload(a[1]);
       cb.lload(a[2]);
@@ -197,7 +179,7 @@ public final class AddrCopyFamily implements PrimopFamilySpi {
     }));
     // copyAddrToAddrNonOverlapping#: same shape, disjoint-spans promise (unchecked).
     out.put("copyAddrToAddrNonOverlapping#",
-        checked("copyAddrToAddrNonOverlapping#", 3, 0, (cb, a, r) -> {
+        checked3("copyAddrToAddrNonOverlapping#", (cb, a, r) -> {
           cb.aload(a[0]);
           cb.aload(a[1]);
           cb.lload(a[2]);

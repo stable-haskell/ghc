@@ -16748,13 +16748,8 @@ public final class BigNatOps {
     }
     // Top chunk at minimal width, filled backwards into its exact segment
     // (a fixed-width write19 window would overrun the exact-size buffer).
-    long v = topChunk;
-    int p = start + topDigits;
-    while (p > start) {
-      long q = Long.divideUnsigned(v, 10L);
-      out[--p] = (byte) ('0' + (int) (v - q * 10L));
-      v = q;
-    }
+    // w292-e10: pair-wise top chunk (one divmod-by-100 per two digits).
+    BigNatFastArithShow.writeTopDecimal(out, start, start + topDigits, topChunk);
     return len;
   }
 
@@ -16817,13 +16812,8 @@ public final class BigNatOps {
       write19(out, pos, i == 0 ? c0 : i == 1 ? c1 : c2);
       pos += 19;
     }
-    long v = topChunk;
-    int p = start + topDigits;
-    while (p > start) {
-      long q = Long.divideUnsigned(v, 10L);
-      out[--p] = (byte) ('0' + (int) (v - q * 10L));
-      v = q;
-    }
+    // w292-e10: pair-wise top chunk (one divmod-by-100 per two digits).
+    BigNatFastArithShow.writeTopDecimal(out, start, start + topDigits, topChunk);
     return out;
   }
 
@@ -16903,13 +16893,8 @@ public final class BigNatOps {
       write19(out, pos, i == 0 ? c0 : i == 1 ? c1 : i == 2 ? c2 : c3);
       pos += 19;
     }
-    long v = topChunk;
-    int p = start + topDigits;
-    while (p > start) {
-      long q = Long.divideUnsigned(v, 10L);
-      out[--p] = (byte) ('0' + (int) (v - q * 10L));
-      v = q;
-    }
+    // w292-e10: pair-wise top chunk (one divmod-by-100 per two digits).
+    BigNatFastArithShow.writeTopDecimal(out, start, start + topDigits, topChunk);
     return out;
   }
 
@@ -17007,13 +16992,8 @@ public final class BigNatOps {
       write19(out, pos, ch);
       pos += 19;
     }
-    long v = topChunk;
-    int p = start + topDigits;
-    while (p > start) {
-      long q = Long.divideUnsigned(v, 10L);
-      out[--p] = (byte) ('0' + (int) (v - q * 10L));
-      v = q;
-    }
+    // w292-e10: pair-wise top chunk (one divmod-by-100 per two digits).
+    BigNatFastArithShow.writeTopDecimal(out, start, start + topDigits, topChunk);
     return out;
   }
 

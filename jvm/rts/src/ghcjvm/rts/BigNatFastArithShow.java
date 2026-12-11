@@ -156,65 +156,65 @@ final class BigNatFastArithShow {
    * is decided by one threshold cascade; zero answers one digit
    * ({@code "0"}), exactly like the decimal engine's empty case.
    */
+  // w292-e10: digit thresholds 10^1..10^19 (10^19 in unsigned bits).
+  // Static and read-only; sized by decimal place only (INV-QUAL-006).
+  private static final long[] POW10_THRESHOLDS = {
+      10L, 100L, 1000L, 10000L, 100000L, 1000000L, 10000000L, 100000000L,
+      1000000000L, 10000000000L, 100000000000L, 1000000000000L, 10000000000000L,
+      100000000000000L, 1000000000000000L, 10000000000000000L, 100000000000000000L,
+      1000000000000000000L, 0x8AC7230489E80000L};
+
+  /**
+   * W278/w292-e10: unsigned decimal digit count of one limb in pure longs
+   * (no {@code long[]} magnitude staging, no chunk vector). Binary search
+   * over {@link #POW10_THRESHOLDS} decides the width in at most five
+   * unsigned compares (the old nested cascade paid up to sixteen
+   * sequential compares on the common small-value path); zero answers one
+   * digit ({@code "0"}), exactly like the decimal engine's empty case.
+   * Answers identical to the cascade on every {@code u < 2^64}.
+   */
   static int decimalDigitsUnsigned(long u) {
     if (u == 0L) {
       return 1;
     }
-    long hi = Long.divideUnsigned(u, 0x8AC7230489E80000L); // 10^19
-    if (hi != 0L) {
-      // u >= 10^19 (and < 2*10^19 since u < 2^64): exactly 20 digits.
-      return 20;
-    }
-    // lo == u < 10^19, but may exceed Long.MAX_VALUE as a signed long, so
-    // every threshold test is unsigned.
-    long t = u;
-    int loDigits = 19;
-    if (Long.compareUnsigned(t, 1000000000000000000L) < 0) {
-      loDigits = 18;
-      if (Long.compareUnsigned(t, 100000000000000000L) < 0) {
-        loDigits = 17;
-        if (Long.compareUnsigned(t, 10000000000000000L) < 0) {
-          loDigits = 16;
-          if (Long.compareUnsigned(t, 1000000000000000L) < 0) {
-            loDigits = 15;
-            if (Long.compareUnsigned(t, 100000000000000L) < 0) {
-              loDigits = 14;
-              if (Long.compareUnsigned(t, 10000000000000L) < 0) {
-                loDigits = 13;
-                if (Long.compareUnsigned(t, 1000000000000L) < 0) {
-                  loDigits = 12;
-                  if (Long.compareUnsigned(t, 100000000000L) < 0) {
-                    loDigits = 11;
-                    if (Long.compareUnsigned(t, 10000000000L) < 0) {
-                      loDigits = 10;
-                      if (Long.compareUnsigned(t, 1000000000L) < 0) {
-                        loDigits = 9;
-                        if (Long.compareUnsigned(t, 100000000L) < 0) {
-                          loDigits = 8;
-                          if (Long.compareUnsigned(t, 10000000L) < 0) {
-                            loDigits = 7;
-                            if (Long.compareUnsigned(t, 1000000L) < 0) {
-                              loDigits = 6;
-                              if (Long.compareUnsigned(t, 100000L) < 0) {
-                                loDigits = 5;
-                                if (Long.compareUnsigned(t, 10000L) < 0) {
-                                  loDigits = t < 1000L ? (t < 100L ? (t < 10L ? 1 : 2) : 3) : 4;
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
+    int lo = 0;
+    int hi = POW10_THRESHOLDS.length;
+    while (lo < hi) {
+      int mid = (lo + hi) >>> 1;
+      if (Long.compareUnsigned(u, POW10_THRESHOLDS[mid]) < 0) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
       }
     }
-    return loDigits;
+    return lo + 1;
+  }
+
+  /**
+   * w292-e10: render exactly {@code end - start} decimal digits of
+   * {@code v} (callers guarantee {@code v < 10^(end-start)}) backwards into
+   * {@code buf[start..end)}, two digits per unsigned divmod-by-100 -- one
+   * division per pair instead of one per digit, and none for a lone
+   * trailing digit. Byte-identical to the per-digit divide-by-10 loop it
+   * replaces on every admitted input, including zero-padded interior
+   * heads and values above {@code Long.MAX_VALUE} (unsigned division and
+   * multiply-subtract remainders throughout).
+   */
+  static void writeTopDecimal(byte[] buf, int start, int end, long v) {
+    int p = end;
+    int width = end - start;
+    while (width >= 2) {
+      long q = Long.divideUnsigned(v, 100L);
+      int c = (int) (v - q * 100L);
+      int ones = c - (c / 10) * 10;
+      buf[--p] = (byte) ('0' + ones);
+      buf[--p] = (byte) ('0' + (c - ones) / 10);
+      v = q;
+      width -= 2;
+    }
+    if (width == 1) {
+      buf[--p] = (byte) ('0' + (int) v);
+    }
   }
 
   /**
@@ -247,11 +247,8 @@ final class BigNatFastArithShow {
       buf[--pos] = (byte) ('0' + c);
       v = q;
     }
-    while (v != 0L) {
-      long d = v % 10L;
-      buf[--pos] = (byte) ('0' + (int) d);
-      v /= 10L;
-    }
+    // w292-e10: pair-wise tail (one divmod-by-100 per two digits).
+    writeTopDecimal(buf, neg ? 1 : 0, pos, v);
     if (neg) {
       buf[0] = (byte) '-';
     }
