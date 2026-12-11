@@ -26,6 +26,9 @@ module GreenCst
   , GKind (..)
   , Green (..)
   , RepairStats (..)
+  , BracketIssue (..)
+  , bracketIssues
+  , bracketMissingClosers
     -- * Chunking
   , chunkModule
   , scanToks
@@ -1491,38 +1494,99 @@ greenOfChunk _ls c
 parseToks :: [String] -> Chunk -> [Tok] -> Green
 parseToks _ls c toks
   | null sig = mkNode GStub [] ("empty chunk @" ++ show (chunkStartLine c))
-  | bal /= 0 = mkNode GStub (map mkLeaf sig)
-      ("unbalanced " ++ balWhat ++ " @" ++ show (chunkStartLine c)
-       ++ ": " ++ take 80 (unwords (map tokText sig)))
+  | not (null issues) = mkNode GStub (map mkLeaf sig)
+      ("unbalanced bracket @" ++ show (chunkStartLine c) ++ ": "
+       ++ firstIssue ++ ": " ++ take 80 (unwords (map tokText sig)))
   | dangling || hasHole =
       mkNode (GHole (classifyHole sig)) (map mkLeaf sig)
         ("hole @" ++ show (chunkStartLine c))
   | otherwise = mkDecl sig
   where
     sig = [t | t <- toks, not (isTriviaTok t)]
-    bal = bracketBalance sig
-    balWhat = if bal > 0 then "open" else "close"
+    issues = bracketIssues sig
+    firstIssue = case issues of
+      (i : _rest) -> describeBracketIssue i
+      [] -> "none"
     dangling = case reverse sig of
                  (t : _) -> isDangling (tokKind t)
                  [] -> False
     hasHole = any (\t -> tokKind t == TkHoleTok) sig
 
--- | Net bracket balance over @()[]{}@, ignoring islands and strings.
-bracketBalance :: [Tok] -> Int
-bracketBalance toks = goBal 0 toks
+-- Note [Bracket mismatch recovery]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A net bracket count cannot see type mismatches: @(x]@ nets
+-- to zero yet never parses. 'bracketIssues' therefore matches brackets
+-- with a typed stack over @()\[\]{}@ (trivia, strings and QQ islands are
+-- distinct token kinds, so they never nest): a closer matching the stack
+-- top pops it; a closer matching a different opener is a
+-- 'BracketMismatch' carrying the expected closer, and recovery pops the
+-- top opener (treats the closer as its close) so later tokens keep
+-- matching deterministically; a closer on an empty stack is a
+-- 'BracketUnmatchedClose' and is dropped; openers still on the stack at
+-- end of input become 'BracketUnclosed' issues, innermost first. Every
+-- issue pins the exact offending token, and 'parseToks' stubs the chunk
+-- (siblings keep their own greens) instead of misparsing it as a decl.
+-- 'bracketMissingClosers' is the safe repair text: the closers for the
+-- still-unclosed openers, innermost first, suitable for one insertion
+-- at the chunk tail. Mismatches and unmatched closers have no safe
+-- automatic repair (the intended grouping is ambiguous), so no
+-- insertion is offered for them alone.
+-- See Note [Bracket mismatch recovery].
+
+-- | One typed bracket fault at an exact token. See Note [Bracket
+-- mismatch recovery].
+data BracketIssue
+  = BracketUnclosed Tok Char
+    -- ^ Opener never closed; the 'Char' is its expected closer.
+  | BracketMismatch Tok Char
+    -- ^ Closer token; the 'Char' is the closer its opener expected.
+  | BracketUnmatchedClose Tok
+    -- ^ Closer with no opener on the stack.
+  deriving (Eq, Show)
+
+-- | Human-readable rendering of one bracket fault at its token span.
+describeBracketIssue :: BracketIssue -> String
+describeBracketIssue (BracketUnclosed t c) =
+  "unclosed opener '" ++ tokText t ++ "' at " ++ show (tokLine t)
+  ++ ":" ++ show (tokCol t) ++ ", missing '" ++ [c] ++ "'"
+describeBracketIssue (BracketMismatch t c) =
+  "mismatched closer '" ++ tokText t ++ "' at " ++ show (tokLine t)
+  ++ ":" ++ show (tokCol t) ++ ", expected '" ++ [c] ++ "'"
+describeBracketIssue (BracketUnmatchedClose t) =
+  "unmatched closer '" ++ tokText t ++ "' at " ++ show (tokLine t)
+  ++ ":" ++ show (tokCol t)
+
+-- | Typed bracket matching with deterministic recovery. See Note
+-- [Bracket mismatch recovery].
+bracketIssues :: [Tok] -> [BracketIssue]
+bracketIssues toks = goB toks [] []
   where
-    goBal n [] = n
-    goBal n (t : ts) =
-      let n' = step n (tokKind t)
-      in n' `seq` goBal n' ts
-    step :: Int -> TokKind -> Int
-    step n TkLParen = n + 1
-    step n TkRParen = n - 1
-    step n TkLBracket = n + 1
-    step n TkRBracket = n - 1
-    step n TkLBrace = n + 1
-    step n TkRBrace = n - 1
-    step n _ = n
+    goB :: [Tok] -> [(Tok, Char)] -> [BracketIssue] -> [BracketIssue]
+    goB [] stack acc =
+      reverse acc ++ [BracketUnclosed t c | (t, c) <- stack]
+    goB (t : ts) stack acc = case tokKind t of
+      TkLParen -> goB ts ((t, ')') : stack) acc
+      TkLBracket -> goB ts ((t, ']') : stack) acc
+      TkLBrace -> goB ts ((t, '}') : stack) acc
+      TkRParen -> closeB ')' t ts stack acc
+      TkRBracket -> closeB ']' t ts stack acc
+      TkRBrace -> closeB '}' t ts stack acc
+      _other -> goB ts stack acc
+    closeB :: Char -> Tok -> [Tok] -> [(Tok, Char)] -> [BracketIssue]
+          -> [BracketIssue]
+    closeB want t ts stack acc = case stack of
+      [] -> goB ts [] (BracketUnmatchedClose t : acc)
+      ((_o, got) : rest)
+        | got == want -> goB ts rest acc
+        | otherwise -> goB ts rest (BracketMismatch t got : acc)
+
+-- | Closers still missing after typed recovery, innermost first:
+-- inserting this text at the chunk tail closes every unclosed opener.
+-- Empty when nothing is unclosed (balanced input, or only
+-- mismatch\/unmatched faults, which have no safe automatic repair).
+bracketMissingClosers :: [Tok] -> String
+bracketMissingClosers toks =
+  [c | BracketUnclosed _uTok c <- bracketIssues toks]
 
 isDangling :: TokKind -> Bool
 isDangling TkEq = True

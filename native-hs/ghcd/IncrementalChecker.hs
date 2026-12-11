@@ -96,6 +96,8 @@ module IncrementalChecker
   , renameDecls
   , renameCallPairs
   , renameWord
+    -- * Provably-unused imports (w281 quick fixes)
+  , unusedImportsOf
     -- * Declarations and worlds
   , SigStatus (..)
   , Decl (..)
@@ -142,7 +144,7 @@ import qualified Data.Set as Set
 import Data.Bits ((.&.), (.|.), shiftR)
 import Data.Char (isAlpha, isAlphaNum, isSpace, ord)
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (sort)
+import Data.List (isPrefixOf, sort)
 import Data.Maybe (fromMaybe)
 import Data.Word (Word8, Word32, Word64)
 import Foreign (Ptr)
@@ -1031,4 +1033,36 @@ renameCallPairs :: String -> String -> [(String, String)] -> [(String, String)]
 renameCallPairs old new = map (\(a, b) -> (ren a, ren b))
   where
     ren w = if w == old then new else w
+
+-- ------------------------------------------------------------ provably-unused imports
+
+-- Note [Provably-unused imports]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A quick fix may only propose removing an import when the removal is
+-- provably behavior-preserving from the evidence supplied. 'unusedImportsOf'
+-- takes @(module, completeExportList)@ pairs plus every identifier
+-- spelling used in the importing file (qualified spellings such as
+-- @Data.Map.lookup@ arrive as single tokens, see 'GreenCst.spanQualified').
+-- A module is used when any of its exported binders appears unqualified,
+-- when any used spelling is qualified under it (@Module.@ prefix), or
+-- when the bare module name itself is used. Anything else is reported,
+-- sorted and deduplicated. The contract is deliberately narrow: callers
+-- must supply the module's *complete* export list (home-module decls or
+-- the pinned boot binder index); modules with unknown exports are never
+-- passed in, so an unqualified name that could come from an unlisted
+-- module can never be misjudged as unused.
+-- See Note [Provably-unused imports].
+
+-- | Modules from @(module, complete exports)@ pairs that no used
+-- identifier spelling can resolve to. Sorted, duplicate-free, total.
+-- See Note [Provably-unused imports].
+unusedImportsOf :: [(String, [String])] -> [String] -> [String]
+unusedImportsOf imports used =
+  Set.toList (Set.fromList [m | (m, exports) <- imports, not (moduleUsed m exports)])
+  where
+    usedSet = Set.fromList used
+    moduleUsed m exports =
+      m `Set.member` usedSet
+      || any (`Set.member` usedSet) exports
+      || any (isPrefixOf (m ++ ".")) used
 

@@ -156,6 +156,8 @@ module LspServer
   , inlayRangeOf
   , workspaceCodeActionEdits
   , importLineOf
+    -- * Slice 22 (w281) bracket-repair quick fix
+  , bracketFixOf
   ) where
 
 import qualified Data.Map.Strict as Map
@@ -2912,7 +2914,8 @@ inlayJsonIn srv sl el =
 -- See Note [Slice 14 inlay hints and signature code actions].
 actionsJson :: ServerState -> JVal -> String
 actionsJson srv msg =
-  "{\"actions\":[" ++ intercalate "," (editActs ++ holeActs ++ leakActs) ++ "]}"
+  "{\"actions\":[" ++ intercalate ","
+  (editActs ++ holeActs ++ leakActs ++ bracketActs) ++ "]}"
   where
     l = fromMaybe 0 (optInt msg "line")
     declsAtLine = [d | d <- Map.elems (wDecls (srvWorld srv))
@@ -2931,6 +2934,12 @@ actionsJson srv msg =
     holeActs =
       ["{\"title\":\"fill typed hole\",\"kind\":\"quickfix\"}"
       | (hl, m) <- srvDiags srv, hl == l, take 4 m == "hole"]
+    -- w281: unclosed-bracket repair (see Note [Bracket repair quick
+    -- fix]); mismatched/unmatched closers offer nothing here.
+    bracketActs =
+      ["{\"title\":\"insert missing closing brackets "
+       ++ jsonEscape closers ++ "\",\"kind\":\"quickfix\"}"
+      | Just (_ln, closers) <- [bracketFixOf srv l l]]
     leakActs =
       ["{\"title\":\"fix strictness leak (Stage-B perf refusal)\",\"kind\":\"quickfix\"}"
       | d <- declsAtLine
@@ -3343,10 +3352,23 @@ rangeIdents srv sl el =
      , t <- chunkToks c, tokLine t >= sl, tokLine t <= el
      , TkIdent w <- [tokKind t]]
 
--- | Every identifier spelling in one server. See Note [Slice 13
--- quick-fix code actions and watched delta reload].
-allIdents :: ServerState -> [String]
-allIdents srv = rangeIdents srv 1 (length (docLines (srvDoc srv)) + 1)
+-- | Identifier spellings outside @import@ lines: the import line naming
+-- a module is not a use of it, so unused-import proofs must not count
+-- it. See Note [Provably-unused imports].
+bodyIdentsOf :: ServerState -> [String]
+bodyIdentsOf srv =
+  [ w
+  | c <- docChunks (srvDoc srv), take 1 (chunkKey c) /= "#"
+  , t <- chunkToks c
+  , tokLine t `Set.notMember` importLines
+  , TkIdent w <- [tokKind t] ]
+  where
+    importLines = Set.fromList
+      [ n | (n, l) <- zip [(1 :: Int) ..] (docLines (srvDoc srv))
+          , isImportLine l ]
+    isImportLine l = case words (dropWhile isSpace l) of
+      ("import" : _rest) -> True
+      _noImport -> False
 
 -- | The module head of a source: @module M ...@ on one line, with the
 -- same qualifier-tolerant spelling as 'importsOf'. 'Nothing' when no
@@ -3406,7 +3428,6 @@ workspaceCodeActionsIn boots ws f sl sc el ec =
         ownBinders = Set.fromList (Map.keys (wDecls (srvWorld srv)))
         imported = importsOf (unlines (docLines (srvDoc srv)))
         names = orderedNub (rangeIdents srv sl el)
-        uses = Set.fromList (allIdents srv)
         missing =
           [ CodeAction ("add-import:" ++ dm ++ ":" ++ w)
                        ("add import " ++ dm ++ " for " ++ w) "quickfix"
@@ -3425,15 +3446,30 @@ workspaceCodeActionsIn boots ws f sl sc el ec =
                 Just bm | bm /= ownMod, not (bm `elem` imported) -> [bm]
                 _noBoot -> []
           ]
-        redundant =
-          [ CodeAction ("remove-import:" ++ m)
-                       ("remove redundant import " ++ m) "quickfix"
+        -- Provably-unused imports (w281): only modules with a complete
+        -- export list in hand (home decls, or the pinned boot index
+        -- inverted) are judged, via 'unusedImportsOf', which also
+        -- honours qualified uses (@Lib.helper@) that a bare-name scan
+        -- used to miss. See Note [Provably-unused imports] in
+        -- IncrementalChecker and Note [Bracket mismatch recovery] in
+        -- GreenCst.
+        bootExportsOf bm = [b | (b, m2) <- Map.toList boots, m2 == bm]
+        knownExports =
+          [ (m, Map.keys (wDecls (srvWorld dsrv)))
           | m <- orderedNub imported
           , m /= ownMod
           , Just df <- [Map.lookup m (wsModFile ws)]
           , df /= f
-          , Just dsrv <- [Map.lookup df (wsFiles ws)]
-          , all (`Set.notMember` uses) (Map.keys (wDecls (srvWorld dsrv)))
+          , Just dsrv <- [Map.lookup df (wsFiles ws)] ]
+          ++ [ (m, bootExportsOf m)
+             | m <- orderedNub imported
+             , m /= ownMod
+             , not (null (bootExportsOf m))
+             , not (m `Map.member` wsModFile ws) ]
+        redundant =
+          [ CodeAction ("remove-import:" ++ m)
+                       ("remove redundant import " ++ m) "quickfix"
+          | m <- unusedImportsOf knownExports (bodyIdentsOf srv)
           ]
         dead =
           [ CodeAction ("remove-binding:" ++ b)
@@ -3441,7 +3477,19 @@ workspaceCodeActionsIn boots ws f sl sc el ec =
           | b <- Map.keys (wDecls (srvWorld srv))
           , isDeadBinder ws f srv b
           ]
-        acts = missing ++ redundant ++ dead
+        bracketActs = case bracketFixOf srv sl el of
+          Just (_ln, closers) ->
+            [ CodeAction "close-brackets"
+                         ("insert missing closing brackets " ++ closers)
+                         "quickfix" ]
+          Nothing -> []
+        acts = dedupById (missing ++ redundant ++ dead ++ bracketActs)
+        dedupById = goActs Set.empty
+          where
+            goActs _seen [] = []
+            goActs seen (a : rest)
+              | caId a `Set.member` seen = goActs seen rest
+              | otherwise = a : goActs (Set.insert (caId a) seen) rest
 
 -- | Whether a binder is referenced nowhere in the workspace: no
 -- incoming reference sites in any file, no use of its name in any
@@ -3506,8 +3554,9 @@ workspaceApplyCodeActionIn boots ws f actId =
     Nothing -> Left "codeaction-unknown-file: unknown file"
     Just srv -> case splitAction actId of
       ["add-import", m, b] -> applyAddImport boots ws f srv m b
-      ["remove-import", m] -> applyRemoveImport ws f srv m
+      ["remove-import", m] -> applyRemoveImport boots ws f srv m
       ["remove-binding", b] -> applyRemoveBinding ws f srv b
+      ["close-brackets"] -> applyCloseBrackets ws f srv
       _noAction -> Left ("codeaction-unknown-action: unknown action: " ++ actId)
 
 -- | Insert @import M@ after the module head (or at line 1) for a
@@ -3551,23 +3600,30 @@ moduleHeadLine l = case words (dropWhile isSpace l) of
   ("module" : _rest) -> True
   _noHead -> False
 
--- | Delete every @import M@ line for a provably unused home import.
--- Stale when the import is gone, no longer home, or used again.
--- See Note [Slice 13 quick-fix code actions and watched delta reload].
-applyRemoveImport :: Workspace -> FileId -> ServerState -> String
+-- | Delete every @import M@ line for a provably unused import.
+-- Stale when the import is gone, its exports are unknown, or it is
+-- used again (unqualified or qualified: see 'unusedImportsOf').
+-- See Note [Slice 13 quick-fix code actions and watched delta reload]
+-- and Note [Provably-unused imports].
+applyRemoveImport :: Map.Map String String -> Workspace -> FileId
+                  -> ServerState -> String
                   -> Either String ([FileId], Workspace)
-applyRemoveImport ws f srv m =
+applyRemoveImport boots ws f srv m =
   let ownMod = docName (srvDoc srv)
       ls = docLines (srvDoc srv)
       imported = importsOf (unlines ls)
-      uses = Set.fromList (allIdents srv)
-      homeUnused = case Map.lookup m (wsModFile ws) of
+      bootExports = [b | (b, m2) <- Map.toList boots, m2 == m]
+      knownExports = case Map.lookup m (wsModFile ws) of
         Just df | df /= f, m /= ownMod ->
           case Map.lookup df (wsFiles ws) of
-            Just dsrv ->
-              all (`Set.notMember` uses) (Map.keys (wDecls (srvWorld dsrv)))
-            Nothing -> False
-        _noHome -> False
+            Just dsrv -> Just (Map.keys (wDecls (srvWorld dsrv)))
+            Nothing -> Nothing
+        _noHome
+          | m /= ownMod, not (null bootExports) -> Just bootExports
+          | otherwise -> Nothing
+      homeUnused = case knownExports of
+        Just es -> m `elem` unusedImportsOf [(m, es)] (bodyIdentsOf srv)
+        Nothing -> False
   in if not (m `elem` imported) || not homeUnused
      then Left ("codeaction-stale-action: action no longer applies: "
                 ++ "remove-import:" ++ m)
@@ -3580,6 +3636,65 @@ applyRemoveImport ws f srv m =
                                    , c2 <- cs])
            (newDecls, newCalls) = cur
        in Right (workspaceApplyDeclEdit ws f newSrc newDecls newCalls)
+
+-- Note [Bracket repair quick fix]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'bracketFixOf' finds the first non-directive, non-dimmed chunk
+-- overlapping a line range whose typed bracket scan still has unclosed
+-- openers (see Note [Bracket mismatch recovery] in GreenCst) and
+-- returns @(line, closers)@: the line of the chunk's last significant
+-- token and the missing closers, innermost first. Inserting those
+-- closers at that line's end is the whole repair, so the proposal is
+-- safe by construction. Mismatched and unmatched closers yield no
+-- closers and therefore no action: guessing the intended grouping
+-- could silently change meaning, so those faults stay diagnostics
+-- only. 'applyCloseBrackets' re-derives the fix at apply time and
+-- refuses stale when nothing is unclosed any more.
+-- See Note [Bracket repair quick fix] at 'bracketFixOf' and
+-- 'applyCloseBrackets'.
+
+-- | Missing-closer insertion for the first bracket-broken chunk
+-- overlapping @[sl..el]@: @(lastSignificantLine, closers)@.
+-- See Note [Bracket repair quick fix].
+bracketFixOf :: ServerState -> Int -> Int -> Maybe (Int, String)
+bracketFixOf srv sl el = case fixes of
+  ((ln, closers) : _rest) -> Just (ln, closers)
+  [] -> Nothing
+  where
+    fixes =
+      [ (ln, closers)
+      | c <- docChunks (srvDoc srv)
+      , take 1 (chunkKey c) /= "#"
+      , not (chunkDimmed c)
+      , chunkStartLine c <= el
+      , sl <= chunkEndLine c
+      , let sig = [t | t <- chunkToks c, not (isTriviaTok t)]
+      , not (null sig)
+      , let closers = bracketMissingClosers sig
+      , not (null closers)
+      , let ln = tokLine (lastSigTok sig) ]
+    lastSigTok :: [Tok] -> Tok
+    lastSigTok [] = Tok TkHoleTok sl 0 ""
+    lastSigTok [t] = t
+    lastSigTok (_t : ts) = lastSigTok ts
+
+-- | Append the missing closers at the broken chunk's last significant
+-- line through the incremental edit path. Stale (refused, workspace
+-- unchanged) when no chunk still has unclosed openers. See Note
+-- [Bracket repair quick fix].
+applyCloseBrackets :: Workspace -> FileId -> ServerState
+                   -> Either String ([FileId], Workspace)
+applyCloseBrackets ws f srv =
+  case bracketFixOf srv 1 (length (docLines (srvDoc srv)) + 1) of
+    Nothing -> Left ("codeaction-stale-action: action no longer applies: "
+                     ++ "close-brackets")
+    Just (ln, closers) ->
+      let ls = docLines (srvDoc srv)
+          newSrc = unlines
+            [if n == ln then l ++ closers else l
+            | (n, l) <- zip [(1 :: Int) ..] ls]
+          (newDecls, newCalls) = currentDecls ws f srv
+      in Right (workspaceApplyDeclEdit ws f newSrc newDecls newCalls)
 
 -- | Delete a workspace-unreferenced binder: its declarations, its
 -- call edges and its source lines go in one rebuild. Stale when the
