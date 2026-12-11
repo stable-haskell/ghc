@@ -335,7 +335,28 @@ public final class StableTable {
       throw new IllegalStateException("REFUSED: registerStaticPtr on null referent");
     }
     Object prior = spt.putIfAbsent(new SptKey(w0, w1), referent);
+    // W281-s1a bridge (See Note [W281-s1a SPT insert bridge] below): a Con
+    // referent also registers in the live MallocOps table behind the
+    // hs_spt_lookup foreign leg, so an insert made here resolves there.
+    if (referent instanceof Con con) {
+      MallocOps.registerStaticPtr(w0, w1, con);
+    }
     return prior != null ? prior : referent;
+  }
+
+  /**
+   * {@code hs_spt_insert} backing (native {@code rts/StaticPtrTable.c}:
+   * {@code hs_spt_insert(key, data)}, the RTS-internal registration entry
+   * behind link-time static-pointer registration; no pinned Haskell
+   * foreign import declares it). First registration wins, null refuses
+   * loudly, and a {@link Con} referent bridges into {@link
+   * MallocOps#registerStaticPtr} so the foreign {@code hs_spt_lookup} /
+   * {@code hs_spt_key_count} legs observe the insert. Returns the prior
+   * referent on a duplicate key, else {@code referent} (matching
+   * {@link #registerStaticPtr}).
+   */
+  public Object sptInsert(long w0, long w1, Object referent) {
+    return registerStaticPtr(w0, w1, referent);
   }
 
   /** {@code hs_spt_lookup} backing: the registered referent, or null on a miss. */
@@ -359,4 +380,20 @@ public final class StableTable {
     }
     return out;
   }
+
+  /*
+   * Note [W281-s1a SPT insert bridge]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Two SPT tables existed side by side: this deterministic table and the
+   * live MallocOps table behind the hs_spt_lookup foreign leg (populated
+   * only from Con.noteConstructed). An insert through StableTable was
+   * therefore invisible to a later foreign lookup. registerStaticPtr now
+   * bridges Con referents into MallocOps (same first-wins putIfAbsent
+   * discipline in both tables; non-Con referents cannot enter the
+   * Con-typed live table and stay local to this deterministic backing).
+   * The bridge runs only on the Con branch, so non-Con callers never
+   * initialize MallocOps. hs_spt_insert itself is RTS-internal
+   * registration (no pinned Haskell foreign import), so Admission admits
+   * no foreign shape for it; sptInsert is its named backing leg here.
+   */
 }

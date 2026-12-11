@@ -967,6 +967,21 @@ public final class Admission {
   static final String SPT_KEY_COUNT_LABEL = "hs_spt_key_count";
 
   /**
+   * W281-s1a insert pin: {@code hs_spt_insert(key, data)} is the native
+   * RTS-internal registration entry ({@code rts/StaticPtrTable.c}), not a
+   * pinned Haskell foreign import of {@code GHC.Internal.StaticPtr}
+   * (which declares lookup/key_count/keys only). No foreign {@code OpE}
+   * admits this label — {@link Check#sptForeign} deliberately excludes
+   * it, so a foreign-shaped insert refuses at link exactly like
+   * {@code hs_spt_keys}. Registration resolves through the RTS leg
+   * instead: {@code StableTable.sptInsert} (bridging {@code Con}
+   * referents into {@code MallocOps.registerStaticPtr}, the table the
+   * admitted lookup/key_count rows read). The constant is pinned here so
+   * the refusal is named, never a silent fall-through to a downcall.
+   */
+  static final String SPT_INSERT_LABEL = "hs_spt_insert";
+
+  /**
    * HELLO-FFI store rows: exact labels for the pinned RTS global
    * stores (Globals.c first-winner slots, Thread.hs:259 unsafe ccall
    * Ptr -&gt; IO Ptr). Lower to the synchronous {@code
@@ -6637,6 +6652,9 @@ public final class Admission {
      * {@code hs_spt_lookup(addr, void#) -> addr} and {@code
      * hs_spt_key_count(void#) -> word64}. Any other label, conv,
      * safety, target, function flag, arity, or rep stays refused.
+     * In particular {@link #SPT_INSERT_LABEL} shape-matches nothing
+     * here: insert is the RTS-internal registration leg (W281-s1a,
+     * {@code StableTable.sptInsert}), never a Haskell foreign op.
      */
     boolean sptForeign(OpE op) {
       Op o = op.op();
