@@ -97,8 +97,10 @@ module JvmEmitVerify
   , verifyClassesAgainst
   , loaderJavaAllowlist
   , loaderRtsAllowlist
+  , productionContractOwners
   , loaderRefusedRefs
   , loaderAllowsRef
+  , cpMemberRefs
   ) where
 
 import Data.Char (ord)
@@ -207,6 +209,27 @@ loaderRtsAllowlist =
   , "ghcjvm/rts/UnboxedRet$RetWWDD", "ghcjvm/rts/UnboxedRet$RetDDDW", "ghcjvm/rts/UnboxedRet$RetDDWD"
   , "ghcjvm/rts/UnboxedRet$RetDWDD", "ghcjvm/rts/UnboxedRet$RetWDDD"
   ]
+
+-- | Canonical production-contract owners admitted for production
+-- (@mstg\/prod\/@) owner classes, mirroring
+-- @JvmRtsAbi.productionRtsOwners@ (the canonical home; duplicated
+-- here because this gate is dependency-free,
+-- @base@+@bytestring@ only). Three entries (@Capability@,
+-- @Dispatcher@, @Abi@) are real @jvm\/rts@ classes the production
+-- emitter references but @Loader@\'s guest allowlist never admits,
+-- so without this production-shaped admission a valid production
+-- class failed this gate on its @Dispatcher.run@ reference.
+-- @JvmRtsAbi.contractAlignmentDefects@ asserts the two lists agree.
+-- See Note [Production Member Alignment] in 'JvmRtsAbi'.
+productionContractOwners :: [String]
+productionContractOwners =
+  [ "ghcjvm/rts/Closure", "ghcjvm/rts/Con", "ghcjvm/rts/Thunk"
+  , "ghcjvm/rts/Pap", "ghcjvm/rts/Info", "ghcjvm/rts/Fiber"
+  , "ghcjvm/rts/Capability", "ghcjvm/rts/Dispatcher", "ghcjvm/rts/Abi"
+  , "ghcjvm/rts/ApplyBootstrap", "ghcjvm/rts/ImportBootstrap"
+  , "ghcjvm/rts/Code"
+  ]
+
 -- | Largest legal @constant_pool_count@ (JVMS: entries + 1 in a
 -- @u2@, so @65535@); parity with the emitter-side
 -- @poolNextFree > 65535@ refusal and the retired Java
@@ -359,6 +382,7 @@ loaderAllowsRef owner programNames ref0
   | anyOwn = True
   | core `elem` loaderJavaAllowlist = True
   | core `elem` loaderRtsAllowlist = True
+  | isProductionOwner && core `elem` productionContractOwners = True
   | "ghcjvm/rts/Con$" `isPrefixOf` core = True
   | "ghcjvm/rts/UnboxedRet$" `isPrefixOf` core = True
   | "bridge/" `isPrefixOf` owner = not ("ghcjvm/" `isPrefixOf` core)
@@ -372,6 +396,11 @@ loaderAllowsRef owner programNames ref0
     -- refused carriers.
     refusedCarrier = core `elem` loaderRefusedRefs
       && not ("bridge/rt/" `isPrefixOf` owner)
+    -- Production (@mstg\/prod\/@) classes are application-loaded
+    -- against the canonical contract, not @Loader@ guests; guest
+    -- (@hs\/@) owners keep the exact allowlist verdict above.
+    -- See Note [Production Member Alignment] in 'JvmRtsAbi'.
+    isProductionOwner = "mstg/prod/" `isPrefixOf` owner
     anyOwn = any (startsWithDollar core) programNames
       || startsWithDollar core owner || startsWithDollar owner core
 
@@ -436,6 +465,71 @@ cpClassRefs count bytes = [u | (_, idx) <- cls, Just u <- [lookup idx utf8s]]
         cur = count - n
         idx2 bs = maybe 0 id (word16beOpt (BS.take 2 bs))
         bytesOf len bs = map (toEnum . fromEnum) (BS.unpack (BS.take len (BS.drop 3 bs)))
+
+-- | @(owner, name, descriptor)@ of every field\/method reference
+-- (@CONSTANT_Fieldref@\/@Methodref@\/@InterfaceMethodref@) in the
+-- pool, resolved through @CONSTANT_Utf8@. Same lenient truncation
+-- contract as 'cpClassRefs': stops at the first unreadable entry
+-- and keeps the refs gathered so far; an unreadable pool count
+-- yields no refs. This is the member-level companion of the
+-- class-level allowlist gate: callers pin the exact production
+-- descriptors ('JvmRtsAbi.productionRtsMembers') or bridge members
+-- ('JvmPureRtsGen.pureRtsMembers') against these triples.
+-- See Note [Production Member Alignment] in 'JvmRtsAbi'.
+cpMemberRefs :: BS.ByteString -> [(String, String, String)]
+cpMemberRefs bytes
+  | total >= 1 = resolve (go (total - 1) (BS.drop 10 bytes) [] [] [] [])
+  | otherwise = []
+  where
+    total = case word16beOpt (BS.take 2 (BS.drop 8 bytes)) of
+      Just c -> c
+      Nothing -> 0
+    resolve (us, cs, ns, ms) =
+      [ (o, n, d)
+      | (_, (ci, ni)) <- reverse ms
+      , Just nameIdx <- [lookup ci cs]
+      , Just o <- [lookup nameIdx us]
+      , Just (nIdx, dIdx) <- [lookup ni ns]
+      , Just n <- [lookup nIdx us]
+      , Just d <- [lookup dIdx us]
+      ]
+    go 0 _ us cs ns ms = (us, cs, ns, ms)
+    go n rest us cs ns ms
+      | BS.null rest = (us, cs, ns, ms)
+      | otherwise = case tag of
+          1 -> case word16beOpt (BS.take 2 (BS.drop 1 rest)) of
+            Just len -> go (n - 1) (BS.drop (3 + len) rest)
+              ((cur, bytesOf len rest) : us) cs ns ms
+            Nothing -> (us, cs, ns, ms)
+          5 -> go (n - 2) (BS.drop 9 rest) us cs ns ms
+          6 -> go (n - 2) (BS.drop 9 rest) us cs ns ms
+          7 -> go (n - 1) (BS.drop 3 rest) us
+              ((cur, idx2 (BS.drop 1 rest)) : cs) ns ms
+          12 -> go (n - 1) (BS.drop 5 rest) us cs
+              ((cur, (idx2 (BS.drop 1 rest), idx2 (BS.drop 3 rest))) : ns) ms
+          9 -> memberRef
+          10 -> memberRef
+          11 -> memberRef
+          15 -> go (n - 1) (BS.drop 4 rest) us cs ns ms
+          3 -> go (n - 1) (BS.drop 5 rest) us cs ns ms
+          4 -> go (n - 1) (BS.drop 5 rest) us cs ns ms
+          17 -> go (n - 1) (BS.drop 5 rest) us cs ns ms
+          18 -> go (n - 1) (BS.drop 5 rest) us cs ns ms
+          _ -> case tag of
+            8 -> go (n - 1) (BS.drop 3 rest) us cs ns ms
+            16 -> go (n - 1) (BS.drop 3 rest) us cs ns ms
+            19 -> go (n - 1) (BS.drop 3 rest) us cs ns ms
+            20 -> go (n - 1) (BS.drop 3 rest) us cs ns ms
+            _ -> (us, cs, ns, ms)
+      where
+        tag = fromEnum (BS.head rest)
+        cur = total - n
+        memberRef = go (n - 1) (BS.drop 5 rest) us cs ns
+          ((cur, (idx2 (BS.drop 1 rest), idx2 (BS.drop 3 rest))) : ms)
+        idx2 bs = maybe 0 id (word16beOpt (BS.take 2 bs))
+        bytesOf len bs =
+          map (toEnum . fromEnum) (BS.unpack (BS.take len (BS.drop 3 bs)))
+
 asciiBytes :: String -> BS.ByteString
 asciiBytes = BS.pack . map (fromIntegral . ord)
 

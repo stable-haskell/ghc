@@ -34,6 +34,11 @@ module JvmRtsAbi
   , productionRtsOwners
   , productionRtsOwnerNames
   , productionOwnerFor
+  , productionRtsMembers
+  , productionMemberFor
+  , contractAlignmentDefects
+  , bridgeMemberDefects
+  , productionMemberDefects
   -- * Embedding and gates
   , rtsAbiEmbeddedClasses
   , isBridgeRtClass
@@ -49,7 +54,8 @@ module JvmRtsAbi
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import qualified JvmPureRtsGen as Pure (pureRtsClasses)
+import JvmEmitVerify (cpMemberRefs, loaderAllowsRef, productionContractOwners)
+import qualified JvmPureRtsGen as Pure (pureRtsClasses, pureRtsMembers)
 
 -- | Single-pass prefix test over the raw characters: no length pass
 -- and no prefix-sized copy (was @take (length prefix)@ per site).
@@ -149,6 +155,154 @@ productionOwnerFor :: String -> Either String String
 productionOwnerFor role = case Map.lookup role productionOwnerMap of
   Just owner -> Right owner
   Nothing -> Left ("unknown production RTS role: " ++ role)
+
+-- ---------------------------------------------------------------------------
+-- Production member contract (descriptor-level alignment)
+-- ---------------------------------------------------------------------------
+
+-- | Note [Production Member Alignment]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Owner-level alignment (the 12 canonical owners above) is not
+-- enough: a class can name the right owner with the wrong member
+-- descriptor and still fail HotSpot linkage. This section pins the
+-- member level. 'productionRtsMembers' lists the exact
+-- @(owner, name, descriptor)@ triples the production emitter
+-- ('JvmProductionLower') references on @ghcjvm\/rts\/@ owners;
+-- 'JvmPureRtsGen.pureRtsMembers' is the bridge-spelling twin,
+-- derived from the assembler spec table. 'bridgeMemberDefects'
+-- and 'productionMemberDefects' extract every field\/method
+-- reference from emitted bytes ('JvmEmitVerify.cpMemberRefs') and
+-- refuse any @bridge\/rt@ (resp. canonical-owner) triple outside
+-- its table, and 'contractAlignmentDefects' refuses drift between
+-- the owner contract here, the verifier admission list
+-- ('JvmEmitVerify.productionContractOwners') and the member
+-- table owners. The generated @Info.invokeDirect*@ family (one
+-- name per lane shape) is the one documented prefix exemption in
+-- 'productionMemberDefects'; companion @$@ carriers
+-- (@Con$W1@, @Apply@, ...) ride the @Loader@ prefix\/allowlist
+-- shapes and are tabled here for lookup but owner-checked only.
+-- See Note [Production Member Alignment].
+
+-- | Exact production member triples emitted by
+-- 'JvmProductionLower': @(owner, name, descriptor)@ for the
+-- @Code@\/@Info@\/@Fiber@\/@Thunk@\/@Pap@\/@Con@\/@Dispatcher@
+-- surface plus the @Apply@\/@Con$W1@..@Con$R2@ companion carriers.
+productionRtsMembers :: [(String, String, String)]
+productionRtsMembers =
+  [ ("ghcjvm/rts/Code", "<init>", "()V")
+  , ("ghcjvm/rts/Info", "blockWithFormal",
+      "(Lghcjvm/rts/Code;IILjava/lang/String;IIIII)Lghcjvm/rts/Info;")
+  , ("ghcjvm/rts/Info", "initPackedInfos",
+      "(Lghcjvm/rts/Code;[Lghcjvm/rts/Info;Ljava/lang/String;Ljava/lang/String;I)V")
+  , ("ghcjvm/rts/Info", "tag", "I")
+  , ("ghcjvm/rts/Fiber", "<init>", "(JIZ)V")
+  , ("ghcjvm/rts/Fiber", "w", "[J")
+  , ("ghcjvm/rts/Fiber", "r", "[Ljava/lang/Object;")
+  , ("ghcjvm/rts/Fiber", "next", "Lghcjvm/rts/Info;")
+  , ("ghcjvm/rts/Fiber", "fuel", "J")
+  , ("ghcjvm/rts/Fiber", "takeR", "(I)Ljava/lang/Object;")
+  , ("ghcjvm/rts/Fiber", "reserve", "(II)Z")
+  , ("ghcjvm/rts/Fiber", "reserveFailed", "()I")
+  , ("ghcjvm/rts/Fiber", "pushContinuation", "(Lghcjvm/rts/Info;)V")
+  , ("ghcjvm/rts/Thunk", "of0", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Thunk;")
+  , ("ghcjvm/rts/Thunk", "enterForCaseReturn",
+      "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
+  , ("ghcjvm/rts/Pap", "ofFunction", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;")
+  , ("ghcjvm/rts/Con", "of0", "(I)Lghcjvm/rts/Con;")
+  , ("ghcjvm/rts/Con", "make",
+      "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)Lghcjvm/rts/Con;")
+  , ("ghcjvm/rts/Con", "info", "Lghcjvm/rts/Info;")
+  , ("ghcjvm/rts/Con", "word", "(I)J")
+  , ("ghcjvm/rts/Con", "ref", "(I)Ljava/lang/Object;")
+  , ("ghcjvm/rts/Con$W1", "<init>", "(Lghcjvm/rts/Info;J)V")
+  , ("ghcjvm/rts/Con$R1", "<init>", "(Lghcjvm/rts/Info;Ljava/lang/Object;)V")
+  , ("ghcjvm/rts/Con$W2", "<init>", "(Lghcjvm/rts/Info;JJ)V")
+  , ("ghcjvm/rts/Con$R2", "<init>",
+      "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V")
+  , ("ghcjvm/rts/Dispatcher", "run", "(Lghcjvm/rts/Fiber;)I")
+  , ("ghcjvm/rts/Apply", "apply1W", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;J)I")
+  , ("ghcjvm/rts/Apply", "apply1R",
+      "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I")
+  ]
+
+-- | Canonical members indexed once by @(owner, name)@.
+productionMemberMap :: Map.Map (String, String) String
+productionMemberMap =
+  Map.fromList [((o, n), d) | (o, n, d) <- productionRtsMembers]
+
+-- | Descriptor of one production member, by owner and name.
+-- Refuses unknown pairs instead of guessing a spelling.
+-- See Note [Production Member Alignment].
+productionMemberFor :: String -> String -> Either String String
+productionMemberFor owner name =
+  case Map.lookup (owner, name) productionMemberMap of
+    Just desc -> Right desc
+    Nothing ->
+      Left ("unknown production RTS member: " ++ owner ++ "." ++ name)
+
+-- | Representative production owner shape for admission probes:
+-- production classes are application-loaded, so the verifier
+-- admission verdict is taken from an @mstg\/prod\/@ owner.
+productionProbeOwner :: String
+productionProbeOwner = "mstg/prod/Probe"
+
+-- | Drift between the three statements of the production
+-- contract: this module\'s owner list, the verifier admission
+-- list ('productionContractOwners'), and the member-table
+-- owners. Empty means aligned; every entry names one drifted
+-- owner. Pre-fix this named @Capability@\/@Dispatcher@\/@Abi@,
+-- which the verifier refused for production owners.
+-- See Note [Production Member Alignment].
+contractAlignmentDefects :: [String]
+contractAlignmentDefects =
+  [ "production owner not admitted for production owners: " ++ o
+  | o <- productionRtsOwnerNames
+  , not (loaderAllowsRef productionProbeOwner [] o)
+  ]
+  ++ [ "verifier contract owner missing here: " ++ o
+     | o <- productionContractOwners
+     , o `notElem` productionRtsOwnerNames
+     ]
+  ++ [ "production member owner not admitted: " ++ o
+     | o <- Set.toList memberOwnerSet
+     , not (loaderAllowsRef productionProbeOwner [] o)
+     ]
+  where
+    memberOwnerSet =
+      Set.fromList [o | (o, _, _) <- productionRtsMembers]
+
+-- | Unaligned @bridge\/rt@ member references in emitted classes:
+-- every field\/method reference naming a @bridge\/rt@ owner must
+-- match a declared 'Pure.pureRtsMembers' triple exactly
+-- (descriptor included). Names the offending class and triple.
+-- See Note [Production Member Alignment].
+bridgeMemberDefects :: [(String, BS.ByteString)] -> [String]
+bridgeMemberDefects classes =
+  [ cls ++ " -> " ++ o ++ "." ++ n ++ " " ++ d
+  | (cls, bytes) <- classes
+  , (o, n, d) <- cpMemberRefs bytes
+  , isBridgeRtClass o
+  , (o, n, d) `notElem` Pure.pureRtsMembers
+  ]
+
+-- | Unaligned canonical-owner member references in emitted
+-- classes: every reference naming one of the 12 canonical
+-- production owners must match a 'productionRtsMembers' triple
+-- exactly, except the generated @Info.invokeDirect*@ family.
+-- References to sibling program owners and companion @$@
+-- carriers are owner-checked by the verifier gate, not here.
+-- See Note [Production Member Alignment].
+productionMemberDefects :: [(String, BS.ByteString)] -> [String]
+productionMemberDefects classes =
+  [ cls ++ " -> " ++ o ++ "." ++ n ++ " " ++ d
+  | (cls, bytes) <- classes
+  , (o, n, d) <- cpMemberRefs bytes
+  , Set.member o productionOwnerSet
+  , not (hasPrefix "invokeDirect" n)
+  , (o, n, d) `notElem` productionRtsMembers
+  ]
+  where
+    productionOwnerSet = Set.fromList productionRtsOwnerNames
 
 -- ---------------------------------------------------------------------------
 -- Embedding and gates

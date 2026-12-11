@@ -43,6 +43,8 @@
 module JvmPureRtsGen
   ( pureRtsClasses
   , rtsSelfCheck
+  , pureRtsMembers
+  , pureRtsMemberFor
   ) where
 
 import Data.Bits (shiftR, (.&.))
@@ -94,28 +96,62 @@ rtExnCls = "java/lang/RuntimeException"
 arraycopyDesc :: String
 arraycopyDesc = "(Ljava/lang/Object;ILjava/lang/Object;II)V"
 
+-- | @(this-class, super-class, access, fields, methods)@ per
+-- emitted class: the single spec table both byte assembly and
+-- 'pureRtsMembers' derive from, so the declared member contract
+-- can never drift from the emitted descriptors.
+classSpecs :: [(String, String, Int, [FieldSpec], [AsmMethod])]
+classSpecs =
+  [ (thunkCls, objCls, 0x0421, thunkFields, thunkMethods)
+  , (funCls, objCls, 0x0421, [], funMethods)
+  , (papCls, funCls, 0x0021, papFields, papMethods)
+  , (conCls, objCls, 0x0021, conFields, [conCtor])
+  , ("bridge/rt/Tuple2", objCls, 0x0021, tuple2Fields, [tupleCtor "bridge/rt/Tuple2" 2])
+  , ("bridge/rt/Tuple3", objCls, 0x0021, tuple3Fields, [tupleCtor "bridge/rt/Tuple3" 3])
+  , ("bridge/rt/Tuple4", objCls, 0x0021, tuple4Fields, [tupleCtor "bridge/rt/Tuple4" 4])
+  , ("bridge/rt/MutVar", objCls, 0x0021, mutFields, [mutCtor])
+  , ("bridge/rt/ByteArr", objCls, 0x0021, byteFields, [byteCtor])
+  , ("bridge/rt/HsArr", objCls, 0x0021, hsArrFields, [hsArrCtor])
+  , ("bridge/rt/HsMVar", objCls, 0x0021, hsCellFields, [hsCellCtor "bridge/rt/HsMVar"])
+  , ("bridge/rt/HsTVar", objCls, 0x0021, hsCellFields, [hsCellCtor "bridge/rt/HsTVar"])
+  , ("bridge/rt/HsWeak", objCls, 0x0021, hsWeakFields, [hsWeakCtor])
+  , ("bridge/rt/HsStable", objCls, 0x0021, hsStableFields, [hsStableCtor])
+  , ("bridge/rt/HsBigNat", objCls, 0x0021, hsBigNatFields, [hsBigNatCtor])
+  , ("bridge/rt/HsExn", rtExnCls, 0x0021, hsexnFields, hsexnMethods)
+  ]
+
 assembled :: [(String, Either String BS.ByteString)]
 assembled =
-  [ build thunkCls objCls 0x0421 thunkFields thunkMethods
-  , build funCls objCls 0x0421 [] funMethods
-  , build papCls funCls 0x0021 papFields papMethods
-  , build conCls objCls 0x0021 conFields [conCtor]
-  , build "bridge/rt/Tuple2" objCls 0x0021 tuple2Fields [tupleCtor "bridge/rt/Tuple2" 2]
-  , build "bridge/rt/Tuple3" objCls 0x0021 tuple3Fields [tupleCtor "bridge/rt/Tuple3" 3]
-  , build "bridge/rt/Tuple4" objCls 0x0021 tuple4Fields [tupleCtor "bridge/rt/Tuple4" 4]
-  , build "bridge/rt/MutVar" objCls 0x0021 mutFields [mutCtor]
-  , build "bridge/rt/ByteArr" objCls 0x0021 byteFields [byteCtor]
-  , build "bridge/rt/HsArr" objCls 0x0021 hsArrFields [hsArrCtor]
-  , build "bridge/rt/HsMVar" objCls 0x0021 hsCellFields [hsCellCtor "bridge/rt/HsMVar"]
-  , build "bridge/rt/HsTVar" objCls 0x0021 hsCellFields [hsCellCtor "bridge/rt/HsTVar"]
-  , build "bridge/rt/HsWeak" objCls 0x0021 hsWeakFields [hsWeakCtor]
-  , build "bridge/rt/HsStable" objCls 0x0021 hsStableFields [hsStableCtor]
-  , build "bridge/rt/HsBigNat" objCls 0x0021 hsBigNatFields [hsBigNatCtor]
-  , build "bridge/rt/HsExn" rtExnCls 0x0021 hsexnFields hsexnMethods
+  [ (name, assembleClass name super access fields methods)
+  | (name, super, access, fields, methods) <- classSpecs
   ]
-  where
-    build name super access fields methods =
-      (name, assembleClass name super access fields methods)
+
+-- | @(owner, name, descriptor)@ of every field and method the
+-- emitted @bridge\/rt@ classes declare, derived from 'classSpecs'
+-- (the same specs the assembler consumes). This is the bridge
+-- spelling of the member contract: 'JvmRtsAbi' pins every
+-- @bridge\/rt@ member reference found in emitted bytes against
+-- this table, just as production references are pinned against
+-- @JvmRtsAbi.productionRtsMembers@ (@ghcjvm\/rts\/@ descriptors).
+-- See Note [Production Member Alignment] in 'JvmRtsAbi'.
+pureRtsMembers :: [(String, String, String)]
+pureRtsMembers =
+  [ (cls, fname, fdesc)
+  | (cls, _, _, fields, _) <- classSpecs
+  , (fname, fdesc, _) <- fields
+  ]
+  ++ [ (cls, amName m, amDesc m)
+     | (cls, _, _, _, methods) <- classSpecs
+     , m <- methods
+     ]
+
+-- | Descriptor of one declared bridge member, by owner and name.
+-- Refuses unknown owners\/names instead of guessing a spelling.
+pureRtsMemberFor :: String -> String -> Either String String
+pureRtsMemberFor owner name =
+  case [d | (o, n, d) <- pureRtsMembers, o == owner, n == name] of
+    (d : _) -> Right d
+    [] -> Left ("unknown bridge/rt member: " ++ owner ++ "." ++ name)
 
 -- ---------------------------------------------------------------------------
 -- Member definitions
