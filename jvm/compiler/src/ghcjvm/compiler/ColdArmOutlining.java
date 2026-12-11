@@ -645,6 +645,21 @@ public final class ColdArmOutlining {
    */
   private static Bind tryLift(Ctx ctx, int seq, int arm, Binder caseBinder, Alt a,
       Map<String, Binder> enclosing, Set<String> joins) {
+    // w279-s2c PEA guard: a bare (tick-transparent) Con/Tuple arm that
+    // RegionEscapeLowering can scalarize stays inline. Outlining it would
+    // put a call boundary between construction and use, defeating Graal
+    // partial escape analysis; ineligible shapes (unknown descriptor,
+    // over-bound fields) keep the legacy lift decision below.
+    Expr armRhs = a.rhs();
+    while (armRhs instanceof TickE t) {
+      armRhs = t.body();
+    }
+    if (armRhs instanceof ConE ce) {
+      Jstg.Constructor desc = ctx.doc.constructors().get(ce.con().key());
+      if (RegionEscapeLowering.isPeaScalarizable(desc, ce.args())) {
+        return null;
+      }
+    }
     // See Note [B3 Compiler Lowering Perf]: presized to the proven
     // binder counts (no regrow on the per-arm lift path).
     Set<String> armKeys = new LinkedHashSet<>(a.binders().size() * 2 + 2);

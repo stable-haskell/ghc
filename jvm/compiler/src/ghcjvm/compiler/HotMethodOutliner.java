@@ -66,6 +66,30 @@ public final class HotMethodOutliner {
   }
 
   /**
+   * Total fields a Graal-PEA-friendly constructor shape may carry
+   * (w279-s2c): the widened {@code RegionEscapeLowering} bounds
+   * ({@code <= 8} words + {@code <= 8} refs). Larger shapes keep the
+   * legacy allocation and their existing outlined-helper lanes.
+   */
+  public static final int MAX_PEA_FIELDS = 16;
+
+  /**
+   * w279-s2c PEA shape gate: true when a {@code (words, refs)} constructor
+   * shape scalarizes (see {@code RegionEscapeLowering.isPeaScalarizable})
+   * and any minted helper for the shape stays hot-inlinable, so Graal/C2
+   * partial escape analysis sees constructor and uses in one inline
+   * graph. Fail-closed: negative, empty, or over-bound shapes refuse.
+   */
+  public static boolean isPeaFriendlyShape(int words, int refs) {
+    if (words < 0 || refs < 0 || words > MAX_PEA_FIELDS || refs > MAX_PEA_FIELDS) {
+      return false;
+    }
+    int total = words + refs;
+    return total >= 1 && total <= MAX_PEA_FIELDS
+        && fitsHotInline((int) estimatedHelperBytes(words, refs, false));
+  }
+
+  /**
    * Worst-case {@code code_length} of one minted helper: every lane costs
    * at most 12 bytes (wide load/store forms and {@code ldc_w} included)
    * plus a 16-byte tail. Pure upper bound; valid shapes never exceed the

@@ -73,13 +73,15 @@ import java.util.function.Predicate;
  * </ol>
  *
  * <p><b>Scope bounds (V1, fail-closed).</b> Join scalarization supports
- * word-lane fields only ({@code <= 4} words), nullary jumps included; a
+ * word-lane fields only ({@code <= 8} words), nullary jumps included; a
  * jumping constructor with a reference field refuses that formal.
- * Let-bound folding supports words and references ({@code <= 4} each) by
- * substitution, but only for heap-allocating constructors carrying a live
- * value (a variable field): live nullary and constant (all-literal) uses
- * keep the legacy static load and W12-5 charge coalescing, which own
- * exactly those shapes. A formal or binding with
+ * Let-bound folding supports words and references ({@code <= 8} each) by
+ * substitution for heap-allocating constructors carrying a live value
+ * (a variable field), plus all-literal constructors whose every use is a
+ * foldable scrutiny (w279-s2c, {@code case-only-constant}): live nullary
+ * and whole-value-escaping constant uses keep the legacy static load and
+ * W12-5 charge coalescing, which own exactly those shapes. A formal or
+ * binding with
  * any escaping use (returned as a {@code Closure}, stored into a heap field
  * via a call argument, captured by a nested closure, called as a function,
  * mentioned under a nested closure) refuses and keeps the legacy
@@ -175,10 +177,15 @@ public final class RegionEscapeLowering {
     }
   }
 
-  /** V1 field bounds (matches the deliverable: {@code <= 4} words). */
-  static final int MAX_WORD_FIELDS = 4;
-  /** V1 field bounds for let-bound folding (references substitute cleanly). */
-  static final int MAX_REF_FIELDS = 4;
+  /**
+   * Field bounds (w279-s2c: widened {@code 4 -> 8} so Tuple5-8 and wide
+   * word constructors scalarize; folding substitutes fields directly and
+   * join scalarization expands at most 8 lanes, well within the register
+   * banks). Shapes beyond 8 per lane keep the legacy allocation.
+   */
+  static final int MAX_WORD_FIELDS = 8;
+  /** Field bounds for let-bound folding (references substitute cleanly). */
+  static final int MAX_REF_FIELDS = 8;
   /** Closure-inlining budgets: body nodes and saturated call sites. */
   static final int MAX_INLINE_NODES = 24;
   static final int MAX_INLINE_SITES = 4;
@@ -631,6 +638,18 @@ public final class RegionEscapeLowering {
       return false;
     }
     return !wordsOnly || refs == 0;
+  }
+
+  /**
+   * w279-s2c Graal PEA gate: a heap-allocating constructor shape this
+   * pass can virtualize (non-nullary, within the field bounds). Hot
+   * non-escaping instances fold to scalar field uses, so neither HotSpot
+   * C2 nor Graal partial escape analysis ever sees the allocation.
+   * Fail-closed: null/void/unboxed/over-bound shapes return false.
+   */
+  public static boolean isPeaScalarizable(Constructor desc, List<Arg> args) {
+    return desc != null && args != null && eligibleCtor(desc, args.size(), false)
+        && !isSharedNullary(desc, args);
   }
 
   /** Shared nullary constructors are already static: nothing to gain. */
@@ -1223,9 +1242,23 @@ public final class RegionEscapeLowering {
     if (!hasLiveField) {
       boolean unused =
           uses.scrutCases.isEmpty() && uses.valueExprs.isEmpty();
-      return unused
-          ? new Decision(Outcome.VIRTUAL, "dead-constant")
-          : new Decision(Outcome.ESCAPING, "constant-legacy");
+      if (unused) {
+        return new Decision(Outcome.VIRTUAL, "dead-constant");
+      }
+      // w279-s2c: an all-literal constructor scrutinized only by foldable
+      // cases never materializes either (the fields are literals, so the
+      // fold substitutes constants): scalarize it for Graal PEA instead
+      // of keeping the legacy box. Whole-value escapes keep the legacy
+      // W12-5 charge-coalescing shape below.
+      if (uses.valueExprs.isEmpty()) {
+        for (CaseE c : uses.scrutCases) {
+          if (foldKnownConCase(c, con.con(), con.args(), desc.fieldReps()) == null) {
+            return new Decision(Outcome.ESCAPING, "constant-legacy");
+          }
+        }
+        return new Decision(Outcome.VIRTUAL, "case-only-constant");
+      }
+      return new Decision(Outcome.ESCAPING, "constant-legacy");
     }
     for (CaseE c : uses.scrutCases) {
       if (foldKnownConCase(c, con.con(), con.args(), desc.fieldReps()) == null) {
@@ -1857,15 +1890,11 @@ public final class RegionEscapeLowering {
         Expr scrut = unwrapTicks(c.scrut());
         if (scrut instanceof ConE ce) {
           Constructor desc = ctors.get(ce.con().key());
-          boolean liveField = false;
-          for (Arg a : ce.args()) {
-            if (a instanceof VarArg) {
-              liveField = true;
-              break;
-            }
-          }
+          // w279-s2c: all-literal ConE scrutinees fold too (fields are
+          // constants): the non-escaping box never materializes, leaving
+          // Graal PEA nothing to eliminate. Shared nullaries still refuse.
           if (desc != null && eligibleCtor(desc, ce.args().size(), false)
-              && !isSharedNullary(desc, ce.args()) && liveField) {
+              && !isSharedNullary(desc, ce.args())) {
             Expr folded = foldKnownConCase(c, ce.con(), ce.args(), desc.fieldReps());
             if (folded != null) {
               count.n++;
