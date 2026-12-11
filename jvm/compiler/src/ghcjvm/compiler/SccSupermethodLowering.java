@@ -320,8 +320,33 @@ public final class SccSupermethodLowering {
     return edges;
   }
 
+  /**
+   * Note [Flattened tail-chain peel]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * STG wraps tail positions in long {@link TickE}/{@link LetE} body spines
+   * (scc ticks around let-bound mutual calls). The old walk recursed one
+   * Java frame per wrapper on every candidate body; this peel is a flat
+   * loop: ticks always descend, lets descend only in tail position (a
+   * let body inherits the let's tailness exactly, while its binds are
+   * never tail — the walk never entered them). The verdicts are identical
+   * to the recursive peel; only the per-wrapper frames are gone.
+   */
+  static Expr flattenTailChain(Expr e, boolean tail) {
+    Expr cur = e;
+    while (true) {
+      if (cur instanceof TickE t) {
+        cur = t.body();
+      } else if (tail && cur instanceof LetE l) {
+        cur = l.body();
+      } else {
+        return cur;
+      }
+    }
+  }
+
   private static void collectSaturatedTailApps(
       Expr e, boolean tail, Map<String, Closure> candidates, Set<String> out) {
+    e = flattenTailChain(e, tail);
     switch (e) {
       case LitE ignored -> {}
       case App a -> {
@@ -482,10 +507,14 @@ public final class SccSupermethodLowering {
       if (cl == null || !cl.free().isEmpty()) {
         return null;
       }
-      int[] lanes = memberLanes(cl);
-      if (lanes == null) {
+      // Packed lanes (see memberLanesPacked): decode in place instead of
+      // allocating one int[] carrier per member on the admission path.
+      long packed = memberLanesPacked(cl);
+      if (packed < 0) {
         return null;
       }
+      int laneWords = (int) (packed >>> 32);
+      int laneRefs = (int) packed;
       if (hasLocalFunctions(cl.body())) {
         return null;
       }
@@ -494,8 +523,8 @@ public final class SccSupermethodLowering {
         return null;
       }
       weight += c;
-      words = Math.max(words, lanes[0]);
-      refs = Math.max(refs, lanes[1]);
+      words = Math.max(words, laneWords);
+      refs = Math.max(refs, laneRefs);
       if (words > MAX_WORD_SLOTS || refs > MAX_REF_SLOTS) {
         return null;
       }
@@ -503,7 +532,7 @@ public final class SccSupermethodLowering {
       if (ident == null) {
         return null;
       }
-      members.add(new Member(ident, cl, i, lanes[0], lanes[1]));
+      members.add(new Member(ident, cl, i, laneWords, laneRefs));
     }
     long est = estimateBytes(scc.size(), weight);
     if (est > MAX_EST_BYTES) {
@@ -534,24 +563,57 @@ public final class SccSupermethodLowering {
   /**
    * Lane counts of a member's non-void formals, or null when a formal has
    * several representations (no positional union slot exists for it).
+   * Delegates to {@link #memberLanesPacked} so both shapes share the one
+   * flattened single-lane scan (identical verdicts, one walk).
    */
   static int[] memberLanes(Closure cl) {
+    long packed = memberLanesPacked(cl);
+    if (packed < 0) {
+      return null;
+    }
+    return new int[] {(int) (packed >>> 32), (int) packed};
+  }
+
+  /**
+   * Note [Packed member lanes]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Admission walks every candidate formal once; the old shape allocated
+   * an {@code int[]} carrier per member and re-read {@code reps()} plus
+   * {@code get(0)} up to three times per binder. The packed form holds
+   * both counts in one {@code long} ({@code words << 32 | refs}, {@code -1}
+   * on the multi-lane/null refusal) with the reps list and its single
+   * lane hoisted into locals, so the admission scan is allocation-free
+   * and touches each binder's lane exactly once. Void and empty-rep
+   * formals ride no slot, exactly as before.
+   */
+  static long memberLanesPacked(Closure cl) {
+    if (cl == null || cl.args() == null) {
+      return -1L;
+    }
     int w = 0;
     int r = 0;
     for (Binder b : cl.args()) {
-      if (b.reps().isEmpty() || (b.reps().size() == 1 && b.reps().get(0).isVoid())) {
+      if (b == null) {
+        return -1L;
+      }
+      List<Rep> reps = b.reps();
+      if (reps == null || reps.isEmpty()) {
         continue;
       }
-      if (b.reps().size() != 1) {
-        return null;
+      if (reps.size() != 1) {
+        return -1L;
       }
-      if (b.reps().get(0).isRef()) {
+      Rep lane = reps.get(0);
+      if (lane == null || lane.isVoid()) {
+        continue;
+      }
+      if (lane.isRef()) {
         r++;
       } else {
         w++;
       }
     }
-    return new int[] {w, r};
+    return ((long) w << 32) | (r & 0xffffffffL);
   }
 
   /**
@@ -560,7 +622,32 @@ public final class SccSupermethodLowering {
    * per-method {@code LocalFunctions} scope, so the shared loop refuses them.
    */
   static boolean hasLocalFunctions(Expr body) {
-    switch (body) {
+    // Flattened tail spine (see Note [Flattened tail-chain peel]): tick
+    // wrappers and let bodies descend in this loop instead of recursing;
+    // each let layer still gets its closure scan, and closure bodies
+    // themselves recurse as before (they are non-tail).
+    Expr cur = body;
+    while (cur instanceof TickE || cur instanceof LetE) {
+      if (cur instanceof TickE t) {
+        cur = t.body();
+        continue;
+      }
+      LetE l = (LetE) cur;
+      if (!l.noEscape()) {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl && !cl.args().isEmpty()) {
+            return true;
+          }
+        }
+      }
+      for (Bind b : l.binds()) {
+        if (b.rhs() instanceof Closure cl && hasLocalFunctions(cl.body())) {
+          return true;
+        }
+      }
+      cur = l.body();
+    }
+    switch (cur) {
       case LitE ignored -> {
         return false;
       }
@@ -573,23 +660,11 @@ public final class SccSupermethodLowering {
       case ConE ignored -> {
         return false;
       }
-      case TickE t -> {
-        return hasLocalFunctions(t.body());
+      case TickE ignored -> {
+        return false;
       }
-      case LetE l -> {
-        if (!l.noEscape()) {
-          for (Bind b : l.binds()) {
-            if (b.rhs() instanceof Closure cl && !cl.args().isEmpty()) {
-              return true;
-            }
-          }
-        }
-        for (Bind b : l.binds()) {
-          if (b.rhs() instanceof Closure cl && hasLocalFunctions(cl.body())) {
-            return true;
-          }
-        }
-        return hasLocalFunctions(l.body());
+      case LetE ignored -> {
+        return false;
       }
       case CaseE c -> {
         if (hasLocalFunctions(c.scrut())) {

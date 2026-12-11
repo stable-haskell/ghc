@@ -724,20 +724,67 @@ final class SelectorThunkLowering {
     return -1;
   }
 
-  /** Ref index of binder {@code pos}, or -1 unless it rides a single ref lane. */
-  private static int refIndexAt(List<Binder> binders, int pos) {
-    List<Rep> reps = binders.get(pos).reps();
-    if (reps == null || reps.size() != 1 || reps.get(0) == null || !reps.get(0).isRef()) {
-      return -1;
+  /**
+   * Note [Single-scan lane indices]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A mixed word/ref constructor spine used to be walked twice per
+   * projected field: {@code refIndexAt} counted reference lanes before
+   * the binder, {@code wordIndexAt} counted word lanes before it, each
+   * re-reading every earlier binder's reps. {@link #laneIndicesAt} counts
+   * both lane kinds in one flattened pass over the spine prefix (the
+   * projected binder's own reps are read once to validate its single
+   * non-void lane). The historical single-lane accessor below delegates
+   * to it, so nested-selector matching keeps its exact verdicts while
+   * {@link #matchDirectWhnf} pays one spine walk per projection.
+   */
+  record LaneIndices(int refIndex, int wordIndex) {}
+
+  /**
+   * Both lane counts before {@code pos} in one pass, or {@code (-1, -1)}
+   * when the spine/position is malformed or the projected binder does
+   * not ride exactly one non-void lane. Zero-width and non-singleton
+   * lanes before {@code pos} count in neither numbering, matching the
+   * old per-kind walks.
+   */
+  static LaneIndices laneIndicesAt(List<Binder> binders, int pos) {
+    if (binders == null || pos < 0 || pos >= binders.size()) {
+      return new LaneIndices(-1, -1);
     }
-    int ref = 0;
+    Rep projected = singleLane(binders.get(pos));
+    if (projected == null || projected.isVoid()) {
+      return new LaneIndices(-1, -1);
+    }
+    int refs = 0;
+    int words = 0;
     for (int i = 0; i < pos; i++) {
-      List<Rep> r = binders.get(i).reps();
-      if (r != null && r.size() == 1 && r.get(0) != null && r.get(0).isRef()) {
-        ref++;
+      Rep lane = binders.get(i) == null ? null : singleLane(binders.get(i));
+      if (lane != null && !lane.isVoid()) {
+        if (lane.isRef()) {
+          refs++;
+        } else {
+          words++;
+        }
       }
     }
-    return ref;
+    return new LaneIndices(refs, words);
+  }
+
+  /** The binder's sole lane, or null when it rides zero or several reps. */
+  private static Rep singleLane(Binder b) {
+    if (b == null || b.reps() == null || b.reps().size() != 1) {
+      return null;
+    }
+    return b.reps().get(0);
+  }
+
+  /** Ref index of binder {@code pos}, or -1 unless it rides a single ref lane. */
+  private static int refIndexAt(List<Binder> binders, int pos) {
+    Rep lane = binders == null || pos < 0 || pos >= binders.size()
+        ? null : singleLane(binders.get(pos));
+    if (lane == null || !lane.isRef()) {
+      return -1;
+    }
+    return laneIndicesAt(binders, pos).refIndex();
   }
 
   /**
@@ -819,10 +866,35 @@ final class SelectorThunkLowering {
     }
     cb.checkcast(conClass);
     if (spec.wordProjection()) {
-      cb.getfield(conClass, "w" + spec.fieldWordIndex(), ConstantDescs.CD_long);
+      cb.getfield(conClass, fieldName(true, spec.fieldWordIndex()), ConstantDescs.CD_long);
     } else {
-      cb.getfield(conClass, "r" + spec.fieldRefIndex(), ConstantDescs.CD_Object);
+      cb.getfield(conClass, fieldName(false, spec.fieldRefIndex()), ConstantDescs.CD_Object);
     }
+  }
+
+  /**
+   * Note [Cached selector field names]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Direct field emission ran a fresh string concat ({@code "r" + k} /
+   * {@code "w" + k}) on every projection site. Constructor lanes are
+   * small (the Con shapes cap at a handful of fields), so the first
+   * eight names per lane kind are interned constants shared by every
+   * emission; wider indices keep the one-off concat. A negative index
+   * is a malformed spec and refuses fail-closed here as well as in the
+   * {@link DirectWhnfSpec} constructor.
+   */
+  private static final String[] FIELD_NAMES_REF = {"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"};
+  private static final String[] FIELD_NAMES_WORD = {"w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"};
+
+  /** Field name for lane {@code index} ({@code r<k>} refs, {@code w<k>} words). */
+  static String fieldName(boolean word, int index) {
+    if (index < 0) {
+      throw new IllegalArgumentException("selector field index must be non-negative: " + index);
+    }
+    if (index < FIELD_NAMES_REF.length) {
+      return word ? FIELD_NAMES_WORD[index] : FIELD_NAMES_REF[index];
+    }
+    return (word ? "w" : "r") + index;
   }
 
   /**
@@ -905,8 +977,12 @@ final class SelectorThunkLowering {
       return Optional.empty();
     }
     boolean wordProj = !projectedReps.get(0).isRef();
-    int refIndex = wordProj ? -1 : refIndexAt(alt.binders(), pos);
-    int wordIndex = wordProj ? wordIndexAt(alt.binders(), pos) : -1;
+    // One flattened spine pass for both lane numberings (see Note
+    // [Single-scan lane indices]); the projected lane kind above picks
+    // which count addresses the field.
+    LaneIndices lanes = laneIndicesAt(alt.binders(), pos);
+    int refIndex = wordProj ? -1 : lanes.refIndex();
+    int wordIndex = wordProj ? lanes.wordIndex() : -1;
     if (wordProj ? wordIndex < 0 : refIndex < 0) {
       return Optional.empty();
     }
@@ -939,24 +1015,6 @@ final class SelectorThunkLowering {
       }
     }
     return Optional.of(new DirectWhnfSpec(conKey, pos, refIndex, wordIndex, wordProj, scrutIsCon));
-  }
-
-  /** Word index of binder {@code pos}, or -1 unless it rides a single word lane. */
-  private static int wordIndexAt(List<Binder> binders, int pos) {
-    List<Rep> reps = binders.get(pos).reps();
-    if (reps == null || reps.size() != 1 || reps.get(0) == null || reps.get(0).isRef()
-        || reps.get(0).isVoid()) {
-      return -1;
-    }
-    int word = 0;
-    for (int i = 0; i < pos; i++) {
-      List<Rep> r = binders.get(i).reps();
-      if (r != null && r.size() == 1 && r.get(0) != null && !r.get(0).isRef()
-          && !r.get(0).isVoid()) {
-        word++;
-      }
-    }
-    return word;
   }
 
   /** Present descriptors must saturate the spine and agree on lane kinds. */

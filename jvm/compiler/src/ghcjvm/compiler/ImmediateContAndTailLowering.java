@@ -140,10 +140,32 @@ public final class ImmediateContAndTailLowering {
     if (e == null || loopKeys == null || loopKeys.isEmpty()) {
       return false;
     }
-    if (e instanceof App a) {
+    // Flattened tail spine: tick wrappers and let bodies descend in this
+    // loop (a let body inherits the let's tailness; its closure binds are
+    // scanned non-tail at each layer) instead of one recursive frame per
+    // wrapper. Case alternatives and closure bodies still recurse.
+    Expr cur = e;
+    while (true) {
+      if (cur instanceof TickE t) {
+        cur = t.body();
+        continue;
+      }
+      if (cur instanceof LetE l) {
+        for (Bind b : l.binds()) {
+          if (b.rhs() instanceof Closure cl
+              && hasSelfNonTailApp(cl.body(), false, loopKeys)) {
+            return true;
+          }
+        }
+        cur = l.body();
+        continue;
+      }
+      break;
+    }
+    if (cur instanceof App a) {
       return !inTail && a.fun() != null && loopKeys.contains(a.fun().key());
     }
-    if (e instanceof CaseE c) {
+    if (cur instanceof CaseE c) {
       if (hasSelfNonTailApp(c.scrut(), false, loopKeys)) {
         return true;
       }
@@ -153,19 +175,6 @@ public final class ImmediateContAndTailLowering {
         }
       }
       return false;
-    }
-    if (e instanceof LetE l) {
-      for (Bind b : l.binds()) {
-        if (b.rhs() instanceof Closure cl) {
-          if (hasSelfNonTailApp(cl.body(), false, loopKeys)) {
-            return true;
-          }
-        }
-      }
-      return hasSelfNonTailApp(l.body(), inTail, loopKeys);
-    }
-    if (e instanceof TickE t) {
-      return hasSelfNonTailApp(t.body(), inTail, loopKeys);
     }
     return false;
   }
@@ -266,39 +275,55 @@ public final class ImmediateContAndTailLowering {
    * frame allocation for them either. Three or more references refuse.
    */
   static int continuationBudget(int maxNodes, List<Rep> results) {
-    int charge = 0;
+    return chargedBudget(maxNodes, resultShape(results));
+  }
+
+  /** Charged budget for an already-counted shape (see Note [Multi-Result Continuation Charge]). */
+  private static int chargedBudget(int maxNodes, ResultShape shape) {
+    return maxNodes - Math.max(0, shape.nonVoid() - 1);
+  }
+
+  /**
+   * Note [One-pass result shape]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The eligibility gates need both result counts (reference lanes and
+   * non-void lanes) and the charged budget derives from the non-void
+   * count. The old shape rescanned the result list separately in
+   * {@code continuationBudget}, {@code refResultCount}, and
+   * {@code nonVoidResultCount} — up to three walks per call site on the
+   * Codegen hot path. {@link #resultShape} counts both in one flattened
+   * pass (null list and null elements count as neither kind, exactly as
+   * the separate walks did), and every gate below shares that one shape.
+   */
+  record ResultShape(int refs, int nonVoid) {}
+
+  /** One-pass {@link ResultShape} of {@code results} (null-safe: all-zero). */
+  static ResultShape resultShape(List<Rep> results) {
+    int refs = 0;
+    int nonVoid = 0;
     if (results != null) {
-      int nonVoid = 0;
       for (Rep r : results) {
-        if (r != null && !r.isVoid()) {
-          nonVoid++;
+        if (r != null) {
+          if (r.isRef()) {
+            refs++;
+          }
+          if (!r.isVoid()) {
+            nonVoid++;
+          }
         }
       }
-      charge = Math.max(0, nonVoid - 1);
     }
-    return maxNodes - charge;
+    return new ResultShape(refs, nonVoid);
   }
 
   /** w287-e03: count of reference-lane results (nulls count as neither). */
   private static int refResultCount(List<Rep> results) {
-    int refs = 0;
-    for (Rep r : results) {
-      if (r != null && r.isRef()) {
-        refs++;
-      }
-    }
-    return refs;
+    return resultShape(results).refs();
   }
 
   /** w287-e03: count of non-void results (nulls count as neither). */
   private static int nonVoidResultCount(List<Rep> results) {
-    int n = 0;
-    for (Rep r : results) {
-      if (r != null && !r.isVoid()) {
-        n++;
-      }
-    }
-    return n;
+    return resultShape(results).nonVoid();
   }
 
   /**
@@ -325,8 +350,9 @@ public final class ImmediateContAndTailLowering {
         return false;
       }
     }
-    int refs = refResultCount(results);
-    int nonVoid = nonVoidResultCount(results);
+    ResultShape shape = resultShape(results);
+    int refs = shape.refs();
+    int nonVoid = shape.nonVoid();
     // See Note [Multi-Result Continuation Charge]: all-scalar (any arity),
     // one-reference mixed multi-results, and the pure two-reference pair
     // admit under the charged budget; three or more references refuse.
@@ -334,7 +360,7 @@ public final class ImmediateContAndTailLowering {
     if (refs > 1 && !pairRef) {
       return false;
     }
-    int budget = continuationBudget(UNKNOWN_RETURN_MAX_NODES, results);
+    int budget = chargedBudget(UNKNOWN_RETURN_MAX_NODES, shape);
     return astNodes(c, budget) <= budget;
   }
 
@@ -366,7 +392,8 @@ public final class ImmediateContAndTailLowering {
     if (c == null || !outerIsTail || results == null || !directReturnGuaranteed) {
       return false;
     }
-    if (refResultCount(results) == 2 && nonVoidResultCount(results) == 2) {
+    ResultShape shape = resultShape(results);
+    if (shape.refs() == 2 && shape.nonVoid() == 2) {
       return false;
     }
     if (!immediateReturnEligible(c, true, results)
