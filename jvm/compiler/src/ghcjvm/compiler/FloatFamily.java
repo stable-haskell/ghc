@@ -96,17 +96,8 @@ public final class FloatFamily implements PrimopFamilySpi {
     })));
     out.put("castFloatToWord32#", checked("castFloatToWord32#", 1, 1, EmitterSupport.unary(cb -> {})));
     out.put("castWord32ToFloat#", checked("castWord32ToFloat#", 1, 1, EmitterSupport.unary(cb -> {})));
-    // Double-intermediate sqrt via f2d/Math.sqrt/d2f. A C sweep was reported
-    // over 2139095040 non-negative finite patterns incl +0 with zero observed
-    // divergences; no retained run exit/stdout/timing/immutable-cc/FPCR record
-    // exists, so no universal sqrtf/FSQRT/sqrtss equivalence is claimed here.
-    out.put("sqrtFloat#", checked("sqrtFloat#", 1, 1, (cb, a, r) -> {
-      EmitterSupport.loadFloat(cb, a[0]);
-      cb.f2d();
-      cb.invokestatic(EmitterSupport.CD_MATH, "sqrt", EmitterSupport.D_D);
-      cb.d2f();
-      EmitterSupport.storeFloat(cb, r[0]);
-    }));
+    // Double-intermediate sqrt via f2d/Math.sqrt/d2f (see directMathFloat).
+    out.put("sqrtFloat#", directMathFloat("sqrtFloat#", "sqrt"));
     // JVM f2l: NaN to zero, out of range saturates. Native float2Int# is
     // undefined there (x86 yields integer-indefinite); ARM64 saturates like
     // f2l. The defined finite domain [-2^63,2^63) truncates toward zero.
@@ -214,6 +205,29 @@ public final class FloatFamily implements PrimopFamilySpi {
   private static final long F_MINEXP = -150L;
   /** FHIGHBIT (StgPrimFloat.c:37). */
   private static final long F_HIDDEN_BIT = 0x800000L;
+
+  /**
+   * Direct {@code java.lang.Math} unary lane on the double carrier:
+   * widen with {@code f2d} (exact), call {@code Math.<method>}, narrow
+   * with {@code d2f}, and store through the zero-extending float lane.
+   * The double intermediate is the {@code sqrt} lane's proven shape: a C
+   * sweep was reported over 2139095040 non-negative finite patterns incl
+   * +0 with zero observed divergences; no retained run record exists, so
+   * no universal {@code sqrtf} equivalence is claimed. {@code Math} calls
+   * are strict and intrinsic-eligible, with no RTS/native stub on the
+   * path. Mirrors {@code DoubleFamily.directMathDouble} and the direct
+   * lanes of {@code NativeMathFamily} (Note [W288 Direct Math
+   * Transcendentals]).
+   */
+  private static Primops.Emitter directMathFloat(String op, String method) {
+    return checked(op, 1, 1, (cb, a, r) -> {
+      EmitterSupport.loadFloat(cb, a[0]);
+      cb.f2d();
+      cb.invokestatic(EmitterSupport.CD_MATH, method, EmitterSupport.D_D);
+      cb.d2f();
+      EmitterSupport.storeFloat(cb, r[0]);
+    });
+  }
 
   /** Math.fma rounds once; negating z for fmsub adds no rounding step. */
   private static Primops.Emitter fusedMultiplyAdd(boolean subtract) {

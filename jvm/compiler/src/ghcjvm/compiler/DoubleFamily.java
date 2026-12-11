@@ -98,13 +98,7 @@ public final class DoubleFamily implements PrimopFamilySpi {
       cb.lstore(r[0]);
     }));
     // Math.sqrt is correctly rounded (its specification); fabs clears the sign bit, as C fabs does.
-    out.put("sqrtDouble#", checked("sqrtDouble#", 1, 1, (cb, a, r) -> {
-      cb.lload(a[0]);
-      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
-      cb.invokestatic(EmitterSupport.CD_MATH, "sqrt", EmitterSupport.D_D);
-      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
-      cb.lstore(r[0]);
-    }));
+    out.put("sqrtDouble#", directMathDouble("sqrtDouble#", "sqrt"));
     out.put("fabsDouble#", checked("fabsDouble#", 1, 1, EmitterSupport.unary(cb -> {
       cb.ldc(Long.MAX_VALUE);
       cb.land();
@@ -276,6 +270,25 @@ public final class DoubleFamily implements PrimopFamilySpi {
     EmitterSupport.swapTopLongs(cb);
     cb.goto_(head);
     cb.labelBinding(join);
+  }
+
+  /**
+   * Direct {@code java.lang.Math} unary lane on the raw-bits carrier:
+   * {@code longBitsToDouble}, {@code Math.<method>}, then
+   * {@code doubleToRawLongBits}. {@code Math.sqrt} is correctly rounded
+   * per its specification, as C {@code sqrt} is. {@code Math} calls are
+   * strict and intrinsic-eligible, with no RTS/native stub on the path.
+   * Mirrors {@code FloatFamily.directMathFloat} and the direct lanes of
+   * {@code NativeMathFamily} (Note [W288 Direct Math Transcendentals]).
+   */
+  private static Primops.Emitter directMathDouble(String op, String method) {
+    return checked(op, 1, 1, (cb, a, r) -> {
+      cb.lload(a[0]);
+      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      cb.invokestatic(EmitterSupport.CD_MATH, method, EmitterSupport.D_D);
+      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
+      cb.lstore(r[0]);
+    });
   }
 
   /** The pinned GHC scalar fallback likewise implements fmsub as fma(x,y,-z). */

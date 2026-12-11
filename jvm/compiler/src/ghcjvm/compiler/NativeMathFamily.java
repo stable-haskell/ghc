@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import static java.lang.constant.ConstantDescs.CD_Double;
+import static java.lang.constant.ConstantDescs.CD_Float;
+
 import java.lang.constant.ClassDesc;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -26,15 +29,17 @@ import java.util.Set;
  * {@code (2,1,[FLOAT,FLOAT],[FLOAT])}. No poly, no control effect, parks
  * false.
  *
- * <p>Both lanes are raw-bit word lanes, so the emitters are direct
- * {@code invokestatic} edges with no conversion: {@code Double#} travels
- * as the full 64 bits, {@code Float#} in the low 32 bits with the high 32
- * zero, exactly the {@code NativeMath} lane contract. Unary lanes use JVM
- * descriptor {@code (J)J}; powers use {@code (J,J)J}. Every emitter loads
- * all argument lanes before the call and stores after, satisfying the
- * seam's aliasing rule for aliased result slots. PURE profile refuses in
- * the RTS (no fallback); profile selection is trusted in-package code
- * only and unreachable from the emitted call sites.
+ * <p>Both lanes are raw-bit word lanes: {@code Double#} travels as the
+ * full 64 bits, {@code Float#} in the low 32 bits with the high 32 zero.
+ * Eight lanes ({@code exp}/{@code log}/{@code sin}/{@code cos} on both
+ * carriers) call {@code java.lang.Math} directly (see Note [W288 Direct
+ * Math Transcendentals] below); the remaining 26 keep the single
+ * {@code NativeMath} {@code invokestatic} edge with descriptor
+ * {@code (J)J} / {@code (J,J)J}. Every emitter loads all argument lanes
+ * before the call and stores after, satisfying the aliasing rule for
+ * aliased result slots. PURE profile refuses in the RTS (no fallback);
+ * profile selection is trusted in-package code only and unreachable from
+ * the emitted call sites.
  *
  * <p>Claims: {@code primops/families/nativemath.json}. {@code Primops}
  * keeps the Spec shapes.
@@ -95,11 +100,11 @@ public final class NativeMathFamily implements PrimopFamilySpi {
    * refuses with the op-attributed slot diagnostic. An exact-arity,
    * in-bounds call delegates unchanged. Valid arities emit byte-identical
    * bodies. Edge payloads (NaN, infinities, negative zero) need no value
-   * gate: both lanes are raw-bit word lanes with no conversion and no
-   * value-dependent control flow (one invokestatic edge; the triad pins
-   * the absence of branch and conversion opcodes), so every 2^64 double
-   * pattern and 2^32 float pattern reaches the NativeMath facade
-   * unchanged and IEEE-754 semantics stay entirely inside the RTS seam.
+   * gate: both lanes are raw-bit word lanes with no value-dependent
+   * control flow, so every 2^64 double pattern and 2^32 float pattern
+   * reaches its callee unchanged -- the {@code NativeMath} facade for
+   * the seam lanes, {@code java.lang.Math} for the direct lanes of
+   * Note [W288 Direct Math Transcendentals].
    */
   /**
    * B3 cold null-slot refusal: a null carrier or slot array is a malformed
@@ -182,6 +187,48 @@ public final class NativeMathFamily implements PrimopFamilySpi {
     return checked(op, 1, 1, body);
   }
 
+  /*
+   * Note [W288 Direct Math Transcendentals]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * exp, log, sin and cos (both carriers) are emitted as direct
+   * java.lang.Math calls: raw bits decode with Double.longBitsToDouble /
+   * Float.intBitsToFloat, Math.<op> runs on the double carrier (the
+   * float lane widens exactly with f2d and narrows with d2f, mirroring
+   * the sqrtFloat# double-intermediate in FloatFamily), and the result
+   * raw-bits encode back with doubleToRawLongBits / floatToRawIntBits
+   * plus the low-32 zero-extension. Math.* are strict, intrinsic-eligible
+   * JDK calls, so these hot lanes skip the NativeMath facade entirely:
+   * no (J)J bit lane, no FFM downcall, no pure-profile refusal, and no
+   * dependence on native-access grants or the host libm. sqrtDouble# /
+   * sqrtFloat# already take this shape in DoubleFamily / FloatFamily;
+   * the other 26 lanes keep the libm seam, whose results are host-libm
+   * bits that Math.* does not reproduce (expm1/log1p precision edges,
+   * inverse/hyperbolic functions, pow).
+   */
+  private static Primops.Emitter directMathDouble(String op, String method) {
+    Primops.Emitter body = EmitterSupport.unary(cb -> {
+      cb.invokestatic(CD_Double, "longBitsToDouble", EmitterSupport.J_D);
+      cb.invokestatic(EmitterSupport.CD_MATH, method, EmitterSupport.D_D);
+      cb.invokestatic(CD_Double, "doubleToRawLongBits", EmitterSupport.D_J);
+    });
+    return checked(op, 1, 1, body);
+  }
+
+  private static Primops.Emitter directMathFloat(String op, String method) {
+    Primops.Emitter body = EmitterSupport.unary(cb -> {
+      cb.l2i();
+      cb.invokestatic(CD_Float, "intBitsToFloat", EmitterSupport.I_F);
+      cb.f2d();
+      cb.invokestatic(EmitterSupport.CD_MATH, method, EmitterSupport.D_D);
+      cb.d2f();
+      cb.invokestatic(CD_Float, "floatToRawIntBits", EmitterSupport.F_I);
+      cb.i2l();
+      cb.ldc(0xFFFF_FFFFL);
+      cb.land();
+    });
+    return checked(op, 1, 1, body);
+  }
+
   private static Primops.Emitter lane2(String op, String method) {
     // Built once per lane name: per-emit compilation reuses this delegate
     // with zero allocation (the guard above is the only per-emit cost).
@@ -195,12 +242,12 @@ public final class NativeMathFamily implements PrimopFamilySpi {
 
   private static Map<String, Primops.Emitter> buildEmitters() {
     Map<String, Primops.Emitter> out = new LinkedHashMap<>();
-    out.put("expDouble#", lane("expDouble#", "expDouble"));
+    out.put("expDouble#", directMathDouble("expDouble#", "exp"));
     out.put("expm1Double#", lane("expm1Double#", "expm1Double"));
-    out.put("logDouble#", lane("logDouble#", "logDouble"));
+    out.put("logDouble#", directMathDouble("logDouble#", "log"));
     out.put("log1pDouble#", lane("log1pDouble#", "log1pDouble"));
-    out.put("sinDouble#", lane("sinDouble#", "sinDouble"));
-    out.put("cosDouble#", lane("cosDouble#", "cosDouble"));
+    out.put("sinDouble#", directMathDouble("sinDouble#", "sin"));
+    out.put("cosDouble#", directMathDouble("cosDouble#", "cos"));
     out.put("tanDouble#", lane("tanDouble#", "tanDouble"));
     out.put("asinDouble#", lane("asinDouble#", "asinDouble"));
     out.put("acosDouble#", lane("acosDouble#", "acosDouble"));
@@ -212,12 +259,12 @@ public final class NativeMathFamily implements PrimopFamilySpi {
     out.put("acoshDouble#", lane("acoshDouble#", "acoshDouble"));
     out.put("atanhDouble#", lane("atanhDouble#", "atanhDouble"));
     out.put("**##", lane2("**##", "powerDouble"));
-    out.put("expFloat#", lane("expFloat#", "expFloat"));
+    out.put("expFloat#", directMathFloat("expFloat#", "exp"));
     out.put("expm1Float#", lane("expm1Float#", "expm1Float"));
-    out.put("logFloat#", lane("logFloat#", "logFloat"));
+    out.put("logFloat#", directMathFloat("logFloat#", "log"));
     out.put("log1pFloat#", lane("log1pFloat#", "log1pFloat"));
-    out.put("sinFloat#", lane("sinFloat#", "sinFloat"));
-    out.put("cosFloat#", lane("cosFloat#", "cosFloat"));
+    out.put("sinFloat#", directMathFloat("sinFloat#", "sin"));
+    out.put("cosFloat#", directMathFloat("cosFloat#", "cos"));
     out.put("tanFloat#", lane("tanFloat#", "tanFloat"));
     out.put("asinFloat#", lane("asinFloat#", "asinFloat"));
     out.put("acosFloat#", lane("acosFloat#", "acosFloat"));
