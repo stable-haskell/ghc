@@ -57,6 +57,7 @@ import LlvmProtoTable
   )
 import MstgToLlvmBitcode (rtsInterface)
 
+import Data.List (nub, sortBy)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
 import Data.Set (Set)
@@ -348,11 +349,18 @@ findGlobal = Map.lookup
 -- arity\/calling-convention drift, post-pass prototype conflicts, or
 -- any 'auditModuleQuality' violation.
 sealLinkUnit :: String -> [LinkMember] -> Either String [LinkMember]
-sealLinkUnit entry members = do
-  checkMemberNames members
+sealLinkUnit entry members0 = do
+  checkMemberNames members0
   -- Fail closed on corrupt members before any name indexing runs
   -- (See Note [Link-Unit Member Definitions]).
-  checkMemberDefs members
+  checkMemberDefs members0
+  -- Note [W282 Canonical Member Order]: seal in member-name order so
+  -- the unified GOT/info rows ('unifyGot' concatenates in member
+  -- order), the GOT template pick, duplicate-export blame and the
+  -- returned member list are byte-identical for any input
+  -- permutation. Member names are unique here ('checkMemberNames'),
+  -- so the name sort is total.
+  let members = sortBy (\a b -> compare (lmName a) (lmName b)) members0
   entryIx <- case findMember entry members of
     Just ix -> Right ix
     Nothing ->
@@ -367,7 +375,7 @@ sealLinkUnit entry members = do
   checkCalls withDecls
   sealed <- mapM (sealOne (unitIface withDecls)) withDecls
   mapM_ checkSelfContained sealed
-  pure sealed
+  pure (map sortUsedMember sealed)
   where
     findMember want = go (0 :: Int)
       where
@@ -496,10 +504,18 @@ unitIface :: [LinkMember] -> InterfaceProtoMap
 unitIface members =
   Map.union (unitDefProtos members) rtsInterface
 
+-- | Appending-linkage metadata globals every member may carry:
+-- LLVM unions them at link time ('LlvmBitcodeWriter.mergeModules'),
+-- so per-member copies are legal metadata, never duplicate exports
+-- (See Note [W282 Sorted Used Metadata]).
+isUsedGlobal :: String -> Bool
+isUsedGlobal name = name == "llvm.used" || name == "llvm.compiler.used"
+
 -- | No symbol may carry two externally-visible definitions: those
 -- would collide at static-link time. Module-local (@LInternal@)
 -- duplicates (per-module runtime-helper copies, module-scoped
--- strings) stay legal. Aliases share the one symbol namespace, so
+-- strings) stay legal, as do per-member @llvm.used@ metadata
+-- globals ('isUsedGlobal'). Aliases share the one symbol namespace, so
 -- exported alias names clash exactly like functions and globals
 -- (See Note [Link-Unit Alias and Prefix-Data References]).
 checkDupExports :: [LinkMember] -> Either String ()
@@ -519,6 +535,7 @@ checkDupExports members = case clashes of
          | member <- members
          , g <- Map.elems (definedGlobals (lmModule member))
          , globLinkage g /= LInternal
+         , not (isUsedGlobal (globName g))
          ]
       ++ [ (aliasName a, lmName member)
          | member <- members
@@ -783,15 +800,23 @@ promoteCrossModule members =
               map (promoteGlobal ix) (modGlobals (lmModule member))
           }
       }
+    -- Note [W282 Private CAF Promotion]: a cross-module CAF/closure
+    -- may arrive @LPrivate@ (the Cmm lane maps GHC @Private@ there),
+    -- which is even less visible than @LInternal@: sealing it as-is
+    -- left an @external@ declaration in the user backed only by a
+    -- private definition the static linker cannot see, so the unit
+    -- linked to an undefined symbol. Both module-local linkages
+    -- promote to @LExternal@ when single-owned and referenced
+    -- elsewhere; never-referenced private/internal copies stay put.
     promoteFunc ix f = case funBody f of
       Just _
-        | funLinkage f == LInternal
+        | funLinkage f `elem` [LInternal, LPrivate]
         , referencedElsewhere ix (funName f) ->
             f { funLinkage = LExternal }
       _ -> f
     promoteGlobal ix g = case globInit g of
       Just _
-        | globLinkage g == LInternal
+        | globLinkage g `elem` [LInternal, LPrivate]
         , referencedElsewhere ix (globName g) ->
             g { globLinkage = LExternal }
       _ -> g
@@ -1077,3 +1102,27 @@ checkSelfContained member =
         ++ " in " ++ lmName member)
   where
     m = lmModule member
+
+-- Note [W282 Sorted Used Metadata]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The writer's canonical sort orders globals/functions/aliases by
+-- name and 'mergeModules' unions @llvm.used@ entries sorted, but it
+-- does not reorder entries inside one member's @llvm.used@ array, so
+-- a permuted entry list would encode differently per member.
+-- Sealing therefore sorts (and deduplicates) each member's
+-- @llvm.used@/@llvm.compiler.used@ entries by their printed
+-- constant -- the same total order 'mergeModules' uses -- and
+-- rewrites the array length to match. Non-array initializers are
+-- left untouched for the writer's own refusal.
+sortUsedMember :: LinkMember -> LinkMember
+sortUsedMember member = member { lmModule = m { modGlobals = map sortUsed (modGlobals m) } }
+  where
+    m = lmModule member
+    sortUsed g
+      | isUsedGlobal (globName g) = case globInit g of
+          Just (ConstArray elems) ->
+            let sorted = nub (sortBy (\a b -> compare (show a) (show b)) elems)
+            in g { globType = TyArray (fromIntegral (length sorted)) TyPtr
+                 , globInit = Just (ConstArray sorted) }
+          _ -> g
+      | otherwise = g

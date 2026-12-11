@@ -98,7 +98,12 @@ import GHC.Utils.Logger (Logger)
 
 import CmmLlvmToBitcode
   (bitcodeSummary, cmmStreamToBitcodeThin, requireWellFormedTriple)
-import LlvmBitcodeAst (LlvmModule)
+import LlvmBitcodeAst
+  ( LlvmAlias (..)
+  , LlvmFunc (..)
+  , LlvmGlobal (..)
+  , LlvmModule (..)
+  )
 import LlvmBitcodeWriter (encodeModuleChecked, mergeModules, pinnedDataLayout)
 #if defined(WITH_MSTG_PIPE)
 -- Note [W278 --from-bmstg mode]: the @.bmstg -> .bc@ lowering lives in
@@ -550,6 +555,30 @@ writeLlvmConfig cfgDir triple layout = do
 -- * Post-compile native steps (@--compile-obj@ / @--link-exe@)
 -- ---------------------------------------------------------------------------
 
+-- Note [W282 Alias-Shadowed Declarations]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The Cmm lane spells every closure/CAF definition as an alias
+-- (@Lib_caf_closure@ -> @Lib_caf_closure$def@) in its owner module,
+-- while importing modules declare the same name as a plain global.
+-- 'mergeModules' refuses that alias/global name collision even
+-- though the alias definition satisfies the declaration (exactly
+-- @llvm-link@ semantics), so a cross-module CAF program could not
+-- link at all. Drop body-less/initializer-less declarations whose
+-- name any member defines as an alias before merging; genuine
+-- definitions keep their names and still refuse loudly in the merge.
+dropAliasShadowedDecls :: [LlvmModule] -> [LlvmModule]
+dropAliasShadowedDecls ms = map dropDecls ms
+  where
+    aliasNames = Set.fromList [aliasName a | m <- ms, a <- modAliases m]
+    dropDecls m = m
+      { modGlobals = filter keepGlob (modGlobals m)
+      , modFuncs = filter keepFunc (modFuncs m)
+      }
+    keepGlob g = globInit g /= Nothing
+      || not (Set.member (globName g) aliasNames)
+    keepFunc f = funBody f /= Nothing
+      || not (Set.member (funName f) aliasNames)
+
 -- | Compile every emitted @.bc@ to a relocatable object with pinned
 -- @clang -O2 -Wno-override-module -c@ (plus @-flto=thin@ under
 -- @--thinlto@). Objects land in @objDir@, one per module, sorted by
@@ -876,12 +905,15 @@ compileViaGhc opts = do
   -- via the accumulation map) into one deterministic linked .bc
   -- through the writer's fail-closed merge; a refusal exits before
   -- any linked file is written, and per-module .bc files above are
-  -- untouched either way.
+  -- untouched either way. Note [W282 Sorted Link Input]: sort the
+  -- accumulation-map keys explicitly here (not via 'Map.toList'
+  -- order) so the merge input order is the sorted module-name order
+  -- at this call site, matching 'compileBitcodeObjs'.
   case optLinkBc opts of
     Nothing -> pure ()
     Just linked -> do
       mmap <- readIORef lowered
-      case mergeModules [m | (_name, m) <- Map.toList mmap] of
+      case mergeModules (dropAliasShadowedDecls [mmap Map.! n | n <- sort (Map.keys mmap)]) of
         Left e -> do
           hPutStrLn stderr ("llvm-bitcode-driver: --link-bc merge refused: " ++ e)
           exitWith (ExitFailure 1)
