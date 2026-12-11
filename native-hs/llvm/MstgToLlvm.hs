@@ -92,6 +92,11 @@ module MstgToLlvm
   , lowerStackBoundSeq
   , auditStackBounds
   , auditTier3
+  , gepSourceTypeOk
+  , phiTypeOk
+  , constGepIndexType
+  , constGepOk
+  , auditGepPhiInst
   , ByteArrayPrimop (..)
   , byteArrayPrimopByName
   , byteArrayPrimopArity
@@ -1066,6 +1071,93 @@ auditStackBounds m =
     isStoreTo _ _ = False
     isSgeCheck (ICmp ICmpSge (TyInt 64) _ _) = True
     isSgeCheck _ = False
+
+-- Note [GEP/PHI Shape Gate]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~
+-- LLVM's verifier refuses @getelementptr@s with no indices, with a
+-- non-integer index at any step, indexing past a scalar source
+-- element, or with a @void@\/@label@\/@metadata@\/function source
+-- element type, and refuses @phi@s of non-first-class type. The
+-- predicates below are the single shape policy shared by the
+-- lowering gate ('MstgToLlvmBitcode') and the bitcode writer
+-- ('LlvmBitcodeWriter', which additionally keeps its stricter
+-- constant-@i32@ struct-step rule for instruction GEPs; constant
+-- GEPs are exempt from that rule in LLVM 21, see
+-- Note [GEP Struct Indices] in the writer). Opaque @ptr@ as a GEP
+-- source element type stays accepted: canonical lowering emits it
+-- (the @argv@ lane) and LLVM 21 verifies it.
+
+-- | GEP source element types LLVM accepts as a starting type.
+gepSourceTypeOk :: LlvmType -> Bool
+gepSourceTypeOk t = case t of
+  TyVoid -> False
+  TyLabel -> False
+  TyMetadata -> False
+  TyFun _ _ _ -> False
+  _ -> True
+
+-- | First-class types a @phi@ may carry.
+phiTypeOk :: LlvmType -> Bool
+phiTypeOk = gepSourceTypeOk
+
+-- | Type of a constant GEP index ('Nothing' for null-like forms,
+-- which carry no type of their own and so cannot type an index).
+constGepIndexType :: LlvmConst -> Maybe LlvmType
+constGepIndexType c = case c of
+  ConstInt ty _ -> Just ty
+  ConstFloat _ -> Just TyFloat
+  ConstDouble _ -> Just TyDouble
+  ConstBitCast dt _ -> Just dt
+  ConstPtrToInt dt _ -> Just dt
+  ConstIntToPtr dt _ -> Just dt
+  ConstTrunc dt _ -> Just dt
+  ConstGep _ _ _ _ -> Just TyPtr
+  ConstGlobalAddr _ -> Just TyPtr
+  ConstAdd a _ -> constGepIndexType a
+  ConstSub a _ -> constGepIndexType a
+  _ -> Nothing
+
+-- | Constant-GEP well-formedness: non-empty integer indices that do
+-- not step past a scalar element of an accepted source type. An
+-- out-of-range struct field stops the walk (LLVM does not bound
+-- constant struct steps), mirroring the writer's instruction rule.
+constGepOk :: LlvmType -> [LlvmConst] -> Bool
+constGepOk st idxs = case idxs of
+  [] -> False
+  -- The first index steps over @st@ itself (pointer arithmetic, any
+  -- integer width); descent into elements starts at the second.
+  (_ : rest) -> gepSourceTypeOk st && allInt idxs && goElem st rest
+  where
+    allInt [] = True
+    allInt (c : cs) = case constGepIndexType c of
+      Just (TyInt _) -> allInt cs
+      _ -> False
+    goElem _ [] = True
+    goElem (TyStruct _ ets) (c : cs) = case c of
+      ConstInt _ k -> case indexList ets (fromIntegral k) of
+        Just t -> goElem t cs
+        Nothing -> True
+      _ -> True
+    goElem (TyArray _ e) (_ : cs) = goElem e cs
+    goElem (TyVector _ e) (_ : cs) = goElem e cs
+    goElem _ (_ : _) = False
+
+-- | Audit one emitted GEP\/PHI instruction shape (See
+-- Note [GEP/PHI Shape Gate]): 'Nothing' when the shape is
+-- well-formed, otherwise the fail-closed refusal naming it.
+auditGepPhiInst :: LlvmInst -> Maybe String
+auditGepPhiInst inst = case inst of
+  IGetElementPtr _ st _ idxs
+    | null idxs -> Just "MstgToLlvm: getelementptr with no indices"
+    | not (gepSourceTypeOk st) ->
+        Just ("MstgToLlvm: getelementptr source element type refused: "
+          ++ show st)
+    | otherwise -> Nothing
+  IPhi ty _
+    | phiTypeOk ty -> Nothing
+    | otherwise -> Just ("MstgToLlvm: phi of non-first-class type refused: "
+        ++ show ty)
+  _ -> Nothing
 
 -- | Audit one emitted call against the site claims, the call class
 -- and the foreign registry: 'Nothing' when the marker, class and

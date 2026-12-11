@@ -221,6 +221,7 @@ import MstgToLlvm
   , stackDepthGlobalName
   , stackLimitGlobalName
   , auditFloatHeapClosureCc
+  , auditGepPhiInst
   , byteArrayPrimopByName
   , directWorkerTyOk
   , lowerDirectWorkerSeq
@@ -20067,6 +20068,27 @@ mstgTriple = "arm64-apple-macosx"
 mstgDataLayout :: String
 mstgDataLayout = hostDataLayout
 
+-- | See Note [GEP/PHI Shape Gate] in 'MstgToLlvm': refuse ill-typed
+-- GEP\/PHI shapes (indexless GEPs, non-first-class PHI types,
+-- refused GEP source element types) at lowering time as a
+-- 'lowerFail'-shaped @Left@, naming the first offending function,
+-- instead of leaving them for the writer to reject at encode time.
+-- The writer enforces the same gate plus per-index typing and
+-- constant-GEP typing on every module it serializes.
+auditGepPhiShapes :: LlvmModule -> Maybe String
+auditGepPhiShapes m = goFuncs (modFuncs m)
+  where
+    goFuncs [] = Nothing
+    goFuncs (f : fs) = case funBody f of
+      Nothing -> goFuncs fs
+      Just blocks -> case firstBad (concatMap blockInsts blocks) of
+        Just e -> Just ("GEP/PHI shape refused in " ++ funName f ++ ": " ++ e)
+        Nothing -> goFuncs fs
+    firstBad [] = Nothing
+    firstBad (i : is) = case auditGepPhiInst i of
+      Just e -> Just e
+      Nothing -> firstBad is
+
 -- | Lower a whole document.
 lowerDoc :: AstDoc -> Either String LlvmModule
 lowerDoc = lowerDocWith Nothing
@@ -20356,7 +20378,9 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
               ("MstgToLlvmBitcode: IR quality gate: " ++ show issues)
           Right () -> case auditFloatHeapClosureCc canon of
             Just e -> lowerFail ("MstgToLlvmBitcode: " ++ e)
-            Nothing -> pure canon
+            Nothing -> case auditGepPhiShapes canon of
+              Just e -> lowerFail ("MstgToLlvmBitcode: " ++ e)
+              Nothing -> pure canon
 -- | Emit one shared global per field-less constructor (@[]@, 'True',
 -- 'False', ...), so uses lower as ordinary global references. The
 -- object is a zero-payload 'objType' (@{ i64 tag }@); sharing is

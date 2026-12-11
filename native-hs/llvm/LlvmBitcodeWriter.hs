@@ -33,7 +33,9 @@ module LlvmBitcodeWriter
 
 import Bitstream
 import LlvmBitcodeAst
-import MstgToLlvm (auditCStringPapIORef, auditFloatWideTail, auditShiftAndIntWidths)
+import MstgToLlvm (auditCStringPapIORef, auditFloatWideTail,
+                   auditShiftAndIntWidths, constGepOk, gepSourceTypeOk,
+                   phiTypeOk)
 
 import Data.Bits (shiftL, shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
@@ -1822,7 +1824,7 @@ validateFunc f = dupCheck `seq` pass1 `seq` pass2 `seq` pass3 `seq` pass4
         goChecks (i : is) = case checkPhi blk i of () -> goChecks is
     isPhi (IPhi _ _) = True
     isPhi _          = False
-    checkPhi blk (IPhi _ pairs) =
+    checkPhi blk (IPhi ty pairs) =
       let blkName = blockName blk
           preds = Map.findWithDefault [] blkName predMap
           -- See Note [B3 LLVM Core Perf]: one 'Set' per block, so
@@ -1837,7 +1839,15 @@ validateFunc f = dupCheck `seq` pass1 `seq` pass2 `seq` pass3 `seq` pass4
           -- verifier refuses; refuse it at emission like the
           -- reader now refuses it at decode.
           emptyPhi = null pairs
-      in if emptyPhi
+      -- See Note [GEP/PHI Shape Gate] in 'MstgToLlvm': a phi of a
+      -- non-first-class type (@void@\/@label@\/@metadata@\/function)
+      -- is refused by LLVM's verifier at every incoming site, and
+      -- null-like incoming values would otherwise slip past the
+      -- operand-type pass below with no typed witness.
+      in if not (phiTypeOk ty)
+         then werr ("phi of non-first-class type in block " ++ blkName
+                    ++ ": " ++ show ty)
+         else if emptyPhi
          then werr ("phi with no incoming values in block " ++ blkName)
          else if length got /= length preds || any (`Set.notMember` predSet) got || dup
               then werr ("phi entries do not match predecessors of block "
@@ -2015,9 +2025,19 @@ validateFunc f = dupCheck `seq` pass1 `seq` pass2 `seq` pass3 `seq` pass4
         -- a rule LLVM does not enforce.
         checkGepIdxs :: [LlvmType] -> Map Int LlvmType -> LlvmType
                      -> [LlvmValue] -> ()
+        -- See Note [GEP/PHI Shape Gate] in 'MstgToLlvm': an indexless
+        -- GEP, a non-integer index at ANY step (the array\/vector
+        -- steps below previously went unchecked past the first
+        -- index), or a @void@\/@label@\/@metadata@\/function source
+        -- element type all fail LLVM verification, so refuse them
+        -- here deterministically instead of emitting dead bitcode.
         checkGepIdxs ps tm st idxs = case idxs of
-          [] -> ()
-          (v : vs) -> requireInt v `seq` go st vs
+          [] -> werr ("getelementptr with no indices in function "
+                      ++ funName f ++ ": source type " ++ show st)
+          (v : vs) -> requireInt v `seq` case gepSourceTypeOk st of
+            False -> werr ("getelementptr source element type refused"
+                           ++ " in function " ++ funName f ++ ": " ++ show st)
+            True -> go st vs
           where
             requireInt x
               | TyInt _ <- idxTy x = ()
@@ -2057,8 +2077,8 @@ validateFunc f = dupCheck `seq` pass1 `seq` pass2 `seq` pass3 `seq` pass4
                 -- here: without a concrete field index there is
                 -- nothing sound to descend into.
                 _other -> ()
-            go (TyArray _ e) (_ : vs) = go e vs
-            go (TyVector _ e) (_ : vs) = go e vs
+            go (TyArray _ e) (x : vs) = requireInt x `seq` go e vs
+            go (TyVector _ e) (x : vs) = requireInt x `seq` go e vs
             -- Indices past a scalar step are rejected by LLVM 21
             -- (@invalid getelementptr indices@), so the writer fails
             -- loudly instead of emitting them.
@@ -2686,10 +2706,59 @@ checkDuplicateSymbols m = go Set.empty symbols
           werr ("duplicate symbol name: " ++ show n ++ " (" ++ lnk ++ " linkage)")
       | otherwise = go (Set.insert n seen) rest
 
+-- | Every constant @getelementptr@ in the module (global\/prefix
+-- initializers and constants embedded in instruction operands,
+-- recursively) must satisfy 'constGepOk' (See Note [GEP/PHI Shape
+-- Gate] in 'MstgToLlvm'): non-empty integer indices over an accepted
+-- source element type, never stepping past a scalar. Instruction
+-- GEPs are checked per-function in 'validateFunc'; constant GEPs
+-- otherwise reached the bitstream with no typing pass at all.
+checkConstGeps :: LlvmModule -> ()
+checkConstGeps m = goGlobals (modGlobals m) `seq` goFuncs (modFuncs m)
+  where
+    goGlobals [] = ()
+    goGlobals (g : gs) = case globInit g of
+      Nothing -> goGlobals gs
+      Just c -> checkConsts ("global " ++ globName g) c `seq` goGlobals gs
+    goFuncs [] = ()
+    goFuncs (f : fs) = checkPrefix f `seq` goBody f `seq` goFuncs fs
+    checkPrefix f = case funPrefixData f of
+      Nothing -> ()
+      Just (_, c) -> checkConsts ("prefix data of " ++ funName f) c
+    goBody f = case funBody f of
+      Nothing -> ()
+      Just blocks -> goInsts (concatMap blockInsts blocks)
+      where
+        goInsts [] = ()
+        goInsts (i : is) = checkInst i `seq` goInsts is
+        checkInst i = goConsts [ c | (_, ValConst c) <- typedOperands i ]
+        goConsts [] = ()
+        goConsts (c : cs) = checkConsts (funName f) c `seq` goConsts cs
+    checkConsts ctx c = goGeps (constGepsOf c)
+      where
+        goGeps [] = ()
+        goGeps ((st, is) : rest)
+          | constGepOk st is = goGeps rest
+          | otherwise = werr ("ill-typed constant getelementptr in "
+                              ++ ctx ++ ": source type " ++ show st
+                              ++ ", indices " ++ show is)
+    constGepsOf c = case c of
+      ConstGep _ st b is -> (st, is) : (constGepsOf b ++ concatMap constGepsOf is)
+      ConstArray cs -> concatMap constGepsOf cs
+      ConstVector cs -> concatMap constGepsOf cs
+      ConstStruct cs -> concatMap constGepsOf cs
+      ConstBitCast _ x -> constGepsOf x
+      ConstPtrToInt _ x -> constGepsOf x
+      ConstIntToPtr _ x -> constGepsOf x
+      ConstTrunc _ x -> constGepsOf x
+      ConstAdd a b -> constGepsOf a ++ constGepsOf b
+      ConstSub a b -> constGepsOf a ++ constGepsOf b
+      _ -> []
+
 -- | Encode a module to LLVM bitcode bytes. Deterministic: the same
 -- 'LlvmModule' always yields byte-identical output.
 encodeModule :: LlvmModule -> ByteString
-encodeModule m0 = checkTargetTripleLayout m `seq` checkModuleAudit m `seq` checkCallArity m `seq` checkDuplicateSymbols m `seq` runBW $ do
+encodeModule m0 = checkTargetTripleLayout m `seq` checkModuleAudit m `seq` checkCallArity m `seq` checkDuplicateSymbols m `seq` checkConstGeps m `seq` runBW $ do
   emitMagic
   -- Identification block.
   enterBlock identBlock 2
