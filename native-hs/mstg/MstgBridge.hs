@@ -20,8 +20,16 @@ module MstgBridge
   ( fromJstgDoc
   , toJstgDoc
   , advisoryKeys
+  , stgToMstgModule
+  , mstgToStgModule
+  , ustgToStgModule
+  , stgToUstgModule
+  , stgToJstgDoc
+  , jstgDocToStgModule
+  , phaseUstgToJstgDoc
   ) where
 
+import Data.List (intercalate)
 import Data.Maybe (fromMaybe)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -30,6 +38,7 @@ import MstgTotal (indexList)
 import qualified Jstg.Ast as JA
 import Jstg.Json (JVal (..))
 import MstgAst
+import qualified PhaseIrs as PI
 
 -- | Fresh-ordinal supply threaded manually (the build closure is
 -- @base@-only, so no @mtl@ state monad).
@@ -655,3 +664,706 @@ substIdx from to = sub
     subRhs (MThunk body) = MThunk (sub body)
     subRhs (MSingleEntry body) = MSingleEntry (sub body)
     subRhs (MSelector field con scrut) = MSelector field con (substA scrut)
+
+-- ------------------------------------------------------------ PhaseIrs bridge
+--
+-- Note [PhaseIrs <-> MSTG erasures]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @PhaseIrs.Stg@ is the resumable pre-'unarise' form; 'MstgModule' is
+-- the managed form every backend consumes. This section composes
+-- them so a frozen STG/USTG module can re-enter the driver pipeline
+-- (and the legacy JSTG backends, via 'toJstgDoc') without a detour
+-- through 'PhasePipeline' (which would drag the CIL emitter into
+-- every bridge consumer). The erasures are explicit and fail-closed
+-- in the reverse direction:
+--
+-- * Types and 'PI.IdInfo' have no MSTG counterpart (binders carry
+--   reps only, as in JSTG); the reverse direction rebuilds a type
+--   skeleton from the first rep spelling and 'PI.stdIdInfo'.
+-- * Closure @ccs@\/type-reps\/dead-end and 'PI.ClosureInfo' payload
+--   reps are dropped one way and reconstructed the other (update
+--   spelling preserved; thunk captures recomputed from free vars).
+-- * Zero-argument @SApp@ becomes the canonical 'MVar' enter, and a
+--   bare 'MVar' returns as 'PI.SVar' (never a zero-arg call).
+-- * Managed MSTG nodes with no STG form ('MTmcLoop', SIMD loops,
+--   slices, real continuations, ...) refuse with 'Left' naming the
+--   node, as do unknown rep\/update spellings and unbound locals.
+
+-- | Canonical MSTG spelling of a 'PI.PrimRep'.
+primRepSpelling :: PI.PrimRep -> String
+primRepSpelling rep = case rep of
+  PI.LiftedRep -> "lifted"
+  PI.UnliftedRep -> "unlifted"
+  PI.IntRep -> "int"
+  PI.Int64Rep -> "int64"
+  PI.Word64Rep -> "word64"
+  PI.WordRep -> "word"
+  PI.DoubleRep -> "double"
+  PI.FloatRep -> "float"
+  PI.AddrRep -> "addr"
+  PI.VoidRep -> "void"
+  PI.TupleRep reps -> "tuple(" ++ intercalate "," (map primRepSpelling reps) ++ ")"
+
+-- | Parse one MSTG rep spelling. Unknown spellings refuse: guessing
+-- a rep would silently miscompile the resumed module.
+spellingToPrimRep :: String -> Either String PI.PrimRep
+spellingToPrimRep spelling = case spelling of
+  "lifted" -> Right PI.LiftedRep
+  "unlifted" -> Right PI.UnliftedRep
+  "int" -> Right PI.IntRep
+  "int64" -> Right PI.Int64Rep
+  "word64" -> Right PI.Word64Rep
+  "word" -> Right PI.WordRep
+  "double" -> Right PI.DoubleRep
+  "float" -> Right PI.FloatRep
+  "addr" -> Right PI.AddrRep
+  "void" -> Right PI.VoidRep
+  _ -> case stripTuple spelling of
+    Nothing -> Left ("mstgToStgModule: unknown rep spelling: " ++ spelling)
+    Just inner -> PI.TupleRep <$> mapM spellingToPrimRep (splitCommaTop inner)
+  where
+    stripTuple text
+      | "tuple(" `isPrefixOfText` text && ")" `isSuffixOfText` text =
+          Just (drop 6 (take (length text - 1) text))
+      | otherwise = Nothing
+    isPrefixOfText prefix text = take (length prefix) text == prefix
+    isSuffixOfText suffix text = drop (length text - length suffix) text == suffix
+
+splitCommaTop :: String -> [String]
+splitCommaTop [] = []
+splitCommaTop text =
+  let (field, rest) = breakAtTop 0 text
+  in field : case rest of
+    [] -> []
+    (_ : more) -> splitCommaTop more
+  where
+    breakAtTop :: Int -> String -> (String, String)
+    breakAtTop _ [] = ([], [])
+    breakAtTop depth (c : cs)
+      | c == '(' = let (field, rest) = breakAtTop (depth + 1) cs in (c : field, rest)
+      | c == ')' = let (field, rest) = breakAtTop (depth - 1) cs in (c : field, rest)
+      | c == ',' && depth == 0 = ([], ',' : cs)
+      | otherwise = let (field, rest) = breakAtTop depth cs in (c : field, rest)
+
+-- | Canonical MSTG spelling of a 'PI.UpdateFlag'.
+updateSpelling :: PI.UpdateFlag -> String
+updateSpelling flag = case flag of
+  PI.ReEntrant -> "reentrant"
+  PI.Updatable -> "updatable"
+  PI.SingleEntry -> "single-entry"
+
+-- | Parse an MSTG closure update spelling, fail-closed.
+spellingToUpdate :: String -> Either String PI.UpdateFlag
+spellingToUpdate spelling = case spelling of
+  "reentrant" -> Right PI.ReEntrant
+  "updatable" -> Right PI.Updatable
+  "single-entry" -> Right PI.SingleEntry
+  _ -> Left ("mstgToStgModule: unknown update flag: " ++ spelling)
+
+-- | STG identity to MSTG identity inside module @modName@.
+stgIdentOfModule :: String -> String -> PI.Unique -> MstgIdent
+stgIdentOfModule modName name unique =
+  MstgIdent Nothing (Just modName) (PI.uniqNs unique) name Nothing
+    (Just (toInteger (PI.uniqId unique)))
+
+-- | Inverse identity skeleton: namespace and ordinal survive;
+-- unit\/module\/parent are rebuilt by the caller where known.
+uniqueOfMstgIdent :: MstgIdent -> PI.Unique
+uniqueOfMstgIdent ident =
+  PI.Unique (miNamespace ident) (fromMaybe 0 (fmap intOfInteger (miOrdinal ident)))
+  where
+    intOfInteger :: Integer -> Int
+    intOfInteger ord = if ord > 0 then fromIntegral ord else 0
+
+-- | Type skeleton for a rebuilt STG binder: MSTG binders carry reps,
+-- not types, so the first rep spelling is the honest residue.
+typeSkeletonOfReps :: [PI.PrimRep] -> PI.CoreType
+typeSkeletonOfReps reps = case reps of
+  [] -> PI.LitTy "lifted"
+  (rep : _) -> PI.LitTy (primRepSpelling rep)
+
+stgLitToMstg :: PI.Literal -> MstgLit
+stgLitToMstg lit = case lit of
+  PI.MachInt n rep -> NumberLit (primRepSpelling rep) (show n)
+  PI.MachWord n rep -> NumberLit (primRepSpelling rep) (show n)
+  PI.MachDouble d -> NumberLit "double" (show d)
+  PI.MachFloat f -> NumberLit "float" (show f)
+  PI.MachChar c -> CharLit [c]
+  PI.MachStr text -> StringLit text
+  PI.NullAddr -> NullAddrLit
+
+readTotal :: Read a => String -> String -> Either String a
+readTotal what text = case reads text of
+  [(value, "")] -> Right value
+  _ -> Left ("mstgToStgModule: bad " ++ what ++ " literal: " ++ text)
+
+mstgLitToStg :: MstgLit -> Either String PI.Literal
+mstgLitToStg lit = case lit of
+  NumberLit "double" text -> PI.MachDouble <$> readTotal "double" text
+  NumberLit "float" text -> PI.MachFloat <$> readTotal "float" text
+  NumberLit typ text -> do
+    rep <- spellingToPrimRep typ
+    n <- readTotal "integer" text
+    case rep of
+      PI.IntRep -> Right (PI.MachInt n rep)
+      PI.Int64Rep -> Right (PI.MachInt n rep)
+      PI.WordRep -> Right (PI.MachWord n rep)
+      PI.Word64Rep -> Right (PI.MachWord n rep)
+      _ -> Left ("mstgToStgModule: integer literal with non-integer rep: " ++ typ)
+  CharLit [c] -> Right (PI.MachChar c)
+  CharLit _ -> Left "mstgToStgModule: char literal must hold exactly one character"
+  StringLit text -> Right (PI.MachStr text)
+  NullAddrLit -> Right PI.NullAddr
+  FloatBits _ -> Left "mstgToStgModule: FloatBits literal has no STG form (want NumberLit float)"
+  DoubleBits _ -> Left "mstgToStgModule: DoubleBits literal has no STG form (want NumberLit double)"
+  RubbishLit _ -> Left "mstgToStgModule: RubbishLit literal has no STG form"
+  LabelLit _ _ -> Left "mstgToStgModule: LabelLit literal has no STG form"
+
+-- STG -> MSTG (total on the STG fragment; see Note above).
+
+stgIdToMstgIdent :: String -> PI.StgId -> MstgIdent
+stgIdToMstgIdent modName sid =
+  stgIdentOfModule modName (PI.sidName sid) (PI.sidUnique sid)
+
+stgBinderToMstg :: String -> PI.StgId -> MstgBinder
+stgBinderToMstg modName sid =
+  MstgBinder (stgIdToMstgIdent modName sid)
+    (map (MstgRep . primRepSpelling) (PI.sidReps sid)) Nothing
+
+stgConToMstgIdent :: String -> PI.DataCon -> MstgIdent
+stgConToMstgIdent modName dc =
+  stgIdentOfModule modName (PI.dcName dc) (PI.dcUnique dc)
+
+stgTyConToMstgIdent :: String -> PI.TyCon -> MstgIdent
+stgTyConToMstgIdent modName tc =
+  stgIdentOfModule modName (PI.tcName tc) (PI.tcUnique tc)
+
+stgArgToMstg :: String -> PI.StgArg -> MstgArg
+stgArgToMstg modName arg = case arg of
+  PI.StgVarArg sid -> MVarArg (stgIdToMstgIdent modName sid)
+  PI.StgLitArg lit -> MLitArg (stgLitToMstg lit)
+
+-- | Case discriminant for lowering: a uniform data-constructor case
+-- over a known tycon keeps its 'MAlgAlt'; anything else is poly.
+stgAltTypeOf :: String -> [PI.TyCon] -> [PI.StgAlt] -> MstgAltType
+stgAltTypeOf modName tycons alts = case alts of
+  (PI.StgAlt (PI.DataAltCon firstDc) _ _ : rest)
+    | all sameTycon rest && found ->
+        MAlgAlt (stgIdentOfModule modName tyconName (PI.tcUnique tyconFound))
+    | otherwise -> MPolyAlt
+    where
+      tyconName = PI.dcTyCon firstDc
+      sameTycon (PI.StgAlt (PI.DataAltCon dc) _ _) = PI.dcTyCon dc == tyconName
+      sameTycon (PI.StgAlt _ _ _) = False
+      foundTycons = [tc | tc <- tycons, PI.tcName tc == tyconName]
+      found = case foundTycons of
+        (_ : _) -> True
+        [] -> False
+      tyconFound = case foundTycons of
+        (tc : _) -> tc
+        [] -> PI.TyCon tyconName (PI.Unique "tc" 0) 0 [] PI.AlgTyCon
+  _ -> MPolyAlt
+
+stgAltToMstg :: String -> PI.StgAlt -> MstgAlt
+stgAltToMstg modName (PI.StgAlt con binders rhs) =
+  MstgAlt (altConOf con) (map (stgBinderToMstg modName) binders)
+    (stgExprToMstg modName [] rhs)
+  where
+    altConOf altCon = case altCon of
+      PI.DataAltCon dc -> MDataAlt (stgConToMstgIdent modName dc)
+      PI.LitAltCon lit -> MLitAlt (stgLitToMstg lit)
+      PI.DefaultAltCon -> MDefaultAlt
+
+stgExprToMstg :: String -> [PI.TyCon] -> PI.StgExpr -> MstgExpr
+stgExprToMstg modName tycons expr = case expr of
+  PI.SVar sid -> MVar (stgIdToMstgIdent modName sid)
+  PI.SLit lit -> MLit (stgLitToMstg lit)
+  PI.SApp fun [] -> MVar (stgIdToMstgIdent modName fun)
+  PI.SApp fun args ->
+    MApp (stgIdToMstgIdent modName fun) (map (stgArgToMstg modName) args)
+  PI.SCon dc args ->
+    MCon (stgConToMstgIdent modName dc) (map (stgArgToMstg modName) args)
+  PI.SOp name args ->
+    MOp (MPrimOp name) (map (stgArgToMstg modName) args) [] Nothing
+  PI.SLet bind body -> case bind of
+    PI.StgNonRec binder rhs ->
+      MLet False [stgPairToMstg modName tycons binder rhs]
+        (stgExprToMstg modName tycons body)
+    PI.StgRec pairs ->
+      MLet True (map (uncurry (stgPairToMstg modName tycons)) pairs)
+        (stgExprToMstg modName tycons body)
+  PI.SCase scrut binder alts ->
+    MCase (stgExprToMstg modName tycons scrut)
+      (stgBinderToMstg modName binder)
+      (stgAltTypeOf modName tycons alts)
+      (map (stgAltToMstg modName) alts)
+  PI.STick tick body -> MTick tick (stgExprToMstg modName tycons body)
+
+stgRhsToMstg :: String -> [PI.TyCon] -> PI.StgRhs -> MstgRhs
+stgRhsToMstg modName tycons rhs = case rhs of
+  PI.StgCon dc args ->
+    MConRhs "current" (stgConToMstgIdent modName dc)
+      (map (stgArgToMstg modName) args) Nothing
+  PI.StgThunk _ci body -> MThunk (stgExprToMstg modName tycons body)
+  PI.StgFun ci args body ->
+    MClosure (updateSpelling (PI.ciUpdate ci)) "current"
+      (map (stgIdToMstgIdent modName) (PI.ciCaptures ci))
+      (map (stgBinderToMstg modName) args)
+      (stgExprToMstg modName tycons body) Nothing Nothing
+
+stgPairToMstg :: String -> [PI.TyCon] -> PI.StgId -> PI.StgRhs -> MstgBind
+stgPairToMstg modName tycons binder rhs =
+  MstgBind (stgBinderToMstg modName binder) (stgRhsToMstg modName tycons rhs)
+
+-- | One STG bind as MSTG binds: a recursive group contributes one
+-- bind per pair (an empty group contributes none, never a stub).
+
+-- | Flattened @rec@ flag of a top-level bind list for the single
+-- 'MBindGroup' a lowered STG module becomes.
+stgBindsRec :: [PI.StgBind] -> Bool
+stgBindsRec binds = case binds of
+  (PI.StgRec _ : _) -> True
+  (_ : rest) -> stgBindsRec rest
+  [] -> False
+
+stgBindsFlatten :: String -> [PI.TyCon] -> [PI.StgBind] -> [MstgBind]
+stgBindsFlatten modName tycons binds = concatMap flatten binds
+  where
+    flatten bind = case bind of
+      PI.StgNonRec binder rhs -> [stgPairToMstg modName tycons binder rhs]
+      PI.StgRec pairs -> map (uncurry (stgPairToMstg modName tycons)) pairs
+
+stgTyConsToMstg :: String -> [PI.TyCon] -> ([MstgTyCon], [MstgDataCon])
+stgTyConsToMstg modName tycons =
+  ( map tyconOf tycons
+  , concatMap dataConsOf tycons
+  )
+  where
+    tyconOf tc =
+      MstgTyCon (stgTyConToMstgIdent modName tc)
+        [(stgConToMstgIdent modName dc, toInteger (PI.dcTag dc)) | dc <- PI.tcCons tc]
+    dataConsOf tc = map (dataConOf tc) (PI.tcCons tc)
+    dataConOf tc dc =
+      MstgDataCon (stgConToMstgIdent modName dc)
+        (stgTyConToMstgIdent modName tc)
+        (toInteger (PI.dcTag dc))
+        (toInteger (length (PI.dcArgReps dc)))
+        (FieldReps (map (MstgRep . primRepSpelling) (PI.dcArgReps dc)))
+
+-- | Lower a resumable STG module to the managed 'MstgModule' every
+-- backend (and 'toJstgDoc') consumes. Total: every STG shape has a
+-- base-subset MSTG form; see Note [PhaseIrs <-> MSTG erasures] for
+-- the documented type\/info\/closure-metadata erasures.
+stgToMstgModule :: PI.StgModule -> MstgModule
+stgToMstgModule sm =
+  let modName = PI.smodName sm
+      tycons = PI.smodTyCons sm
+      (mstgTycons, mstgCons) = stgTyConsToMstg modName tycons
+  in MstgModule
+    { mstgUnit = ""
+    , mstgName = modName
+    , mstgTarget = ""
+    , mstgJstgVersion = "2.2"
+    , mstgHeader = []
+    , mstgAdvisory = []
+    , mstgDataCons = mstgCons
+    , mstgTyCons = mstgTycons
+    , mstgExternals = []
+    , mstgItems =
+        [MBindGroup (stgBindsRec (PI.smodBinds sm))
+          (stgBindsFlatten modName tycons (PI.smodBinds sm))]
+    }
+
+-- MSTG -> STG (fail-closed; see Note above).
+
+-- | All binders occurring anywhere in a managed module, for the
+-- identity-to-binder environment the reverse lowering resolves
+-- through. Total over every 'MstgExpr' constructor.
+collectMstgBinders :: MstgModule -> [MstgBinder]
+collectMstgBinders mm = concatMap itemBinders (mstgItems mm)
+  where
+    itemBinders item = case item of
+      MBindGroup _ binds -> concatMap bindBinders binds
+      MStringItem binder _ -> [binder]
+    bindBinders (MstgBind binder rhs) = binder : rhsBinders rhs
+    rhsBinders rhs = case rhs of
+      MClosure _ _ _ args body _ _ -> args ++ exprBinders body
+      MConRhs _ _ _ _ -> []
+      MThunk body -> exprBinders body
+      MSingleEntry body -> exprBinders body
+      MSelector _ _ _ -> []
+    exprBinders expr = case expr of
+      MCase scrut binder _ alts ->
+        binder : exprBinders scrut ++ concatMap altBinders alts
+      MLet _ binds body -> concatMap bindBinders binds ++ exprBinders body
+      MLetNoEscape _ binds body ->
+        concatMap bindBinders binds ++ exprBinders body
+      MTick _ body -> exprBinders body
+      MSpeculativeEval _ fast fallback ->
+        exprBinders fast ++ exprBinders fallback
+      MTmcLoop hole _ nil _ _ _ -> hole : exprBinders nil
+      MSimdCountedLoop _ idx _ body -> idx : exprBinders body
+      MChargeBytes _ body -> exprBinders body
+      MApp _ _ -> []
+      MVar _ -> []
+      MLit _ -> []
+      MCon _ _ -> []
+      MOp _ _ _ _ -> []
+      MDirectCall _ _ _ -> []
+      MPureRecCall _ _ _ _ -> []
+      MUnboxedReturn _ _ -> []
+      MAllocCon _ _ _ -> []
+      MAllocSelector _ _ _ -> []
+      MRegionVirtualCon _ _ -> []
+      MManagedSlice _ _ _ -> []
+      MMakeHaskellWeak _ _ _ -> []
+    altBinders (MstgAlt _ binders rhs) = binders ++ exprBinders rhs
+
+-- | Environment for the reverse lowering: binder identity, plus the
+-- constructor table (for 'PI.DataCon' reconstruction).
+data StgLowerEnv = StgLowerEnv
+  { sleBinders :: Map.Map MstgIdent MstgBinder
+  , sleCons :: Map.Map MstgIdent MstgDataCon
+  , sleTyCons :: Map.Map MstgIdent MstgTyCon
+  , sleStatics :: Set.Set MstgIdent
+  }
+
+mkStgLowerEnv :: MstgModule -> StgLowerEnv
+mkStgLowerEnv mm =
+  let cons = Map.fromList [(con, dc) | dc@(MstgDataCon con _ _ _ _) <- mstgDataCons mm]
+      tycons = Map.fromList [(tc, t) | t@(MstgTyCon tc _) <- mstgTyCons mm]
+  in StgLowerEnv
+    { sleBinders = Map.fromList [(mbIdent b, b) | b <- collectMstgBinders mm]
+    , sleCons = cons
+    , sleTyCons = tycons
+    , sleStatics = Set.fromList (Map.keys cons ++ Map.keys tycons)
+    }
+
+mstgBinderToStgId :: MstgBinder -> Either String PI.StgId
+mstgBinderToStgId (MstgBinder ident reps _) = do
+  parsed <- mapM (spellingToPrimRep . repText) reps
+  Right (PI.StgId (miName ident) (uniqueOfMstgIdent ident)
+    (typeSkeletonOfReps parsed) parsed PI.stdIdInfo)
+  where
+    repText (MstgRep spelling) = spelling
+
+-- | Resolve an MSTG identity to a rebuilt STG binder. Bound locals
+-- and top-level binders resolve through the collected environment;
+-- qualified externals get the documented lifted skeleton; an
+-- unbound local refuses instead of being invented.
+stgIdOfMstgIdent :: StgLowerEnv -> MstgIdent -> Either String PI.StgId
+stgIdOfMstgIdent env ident = case Map.lookup ident (sleBinders env) of
+  Just binder -> mstgBinderToStgId binder
+  Nothing -> case miModule ident of
+    Just _ -> Right (PI.StgId (miName ident) (uniqueOfMstgIdent ident)
+      (PI.LitTy "lifted") [PI.LiftedRep] PI.stdIdInfo)
+    Nothing -> Left ("mstgToStgModule: unbound local identifier: " ++ miName ident)
+
+-- | Rebuild a 'PI.DataCon' from the constructor table: name, unique,
+-- tag and field reps survive; argument types are the rep-spelling
+-- skeleton (MSTG stores reps, not types).
+stgDataConOfMstgIdent :: StgLowerEnv -> MstgIdent -> Either String PI.DataCon
+stgDataConOfMstgIdent env ident = case Map.lookup ident (sleCons env) of
+  Nothing -> Left ("mstgToStgModule: constructor not in table: " ++ miName ident)
+  Just (MstgDataCon _ tyconIdent tag _ layout) -> do
+    argReps <- case layout of
+      FieldReps reps -> mapM (spellingToPrimRep . repText) reps
+      UnboxedLayout kind ->
+        Left ("mstgToStgModule: unboxed-layout constructor has no STG form: " ++ kind)
+    Right (PI.DataCon (miName ident) (uniqueOfMstgIdent ident) (fromIntegerTag tag)
+      (map (PI.LitTy . primRepSpelling) argReps) argReps (miName tyconIdent))
+  where
+    repText (MstgRep spelling) = spelling
+    fromIntegerTag :: Integer -> Int
+    fromIntegerTag n = if n > 0 then fromIntegral n else 0
+
+mstgArgToStg :: StgLowerEnv -> MstgArg -> Either String PI.StgArg
+mstgArgToStg env arg = case arg of
+  MVarArg ident -> PI.StgVarArg <$> stgIdOfMstgIdent env ident
+  MLitArg lit -> PI.StgLitArg <$> mstgLitToStg lit
+
+mstgAltConToStg :: StgLowerEnv -> MstgAltCon -> Either String PI.AltCon
+mstgAltConToStg env altCon = case altCon of
+  MDefaultAlt -> Right PI.DefaultAltCon
+  MDataAlt ident -> PI.DataAltCon <$> stgDataConOfMstgIdent env ident
+  MLitAlt lit -> PI.LitAltCon <$> mstgLitToStg lit
+
+mstgAltToStg :: StgLowerEnv -> MstgAlt -> Either String PI.StgAlt
+mstgAltToStg env (MstgAlt con binders rhs) =
+  PI.StgAlt <$> mstgAltConToStg env con
+    <*> mapM mstgBinderToStgId binders
+    <*> mstgExprToStg env rhs
+
+-- | Managed nodes with no STG form refuse by name (never dropped).
+managedNodeRefusal :: String -> Either String a
+managedNodeRefusal node =
+  Left ("mstgToStgModule: managed node has no STG form: " ++ node)
+
+mstgExprToStg :: StgLowerEnv -> MstgExpr -> Either String PI.StgExpr
+mstgExprToStg env expr = case expr of
+  MApp fun args ->
+    PI.SApp <$> stgIdOfMstgIdent env fun <*> mapM (mstgArgToStg env) args
+  MVar ident -> PI.SVar <$> stgIdOfMstgIdent env ident
+  MLit lit -> PI.SLit <$> mstgLitToStg lit
+  MCon con args ->
+    PI.SCon <$> stgDataConOfMstgIdent env con <*> mapM (mstgArgToStg env) args
+  MOp (MPrimOp name) args _ _ ->
+    PI.SOp name <$> mapM (mstgArgToStg env) args
+  MOp _ _ _ _ ->
+    Left "mstgToStgModule: non-primop MOp has no STG form (want MPrimOp)"
+  MCase scrut binder _ alts ->
+    PI.SCase <$> mstgExprToStg env scrut
+      <*> mstgBinderToStgId binder
+      <*> mapM (mstgAltToStg env) alts
+  MLet rec binds body -> mstgLetToStg env rec binds body
+  MLetNoEscape rec binds body -> mstgLetToStg env rec binds body
+  MTick tick body -> PI.STick tick <$> mstgExprToStg env body
+  MDirectCall _ _ _ -> managedNodeRefusal "MDirectCall"
+  MPureRecCall _ _ _ _ -> managedNodeRefusal "MPureRecCall"
+  MUnboxedReturn _ _ -> managedNodeRefusal "MUnboxedReturn"
+  MAllocCon _ _ _ -> managedNodeRefusal "MAllocCon"
+  MAllocSelector _ _ _ -> managedNodeRefusal "MAllocSelector"
+  MSpeculativeEval _ _ _ -> managedNodeRefusal "MSpeculativeEval"
+  MRegionVirtualCon _ _ -> managedNodeRefusal "MRegionVirtualCon"
+  MTmcLoop _ _ _ _ _ _ -> managedNodeRefusal "MTmcLoop"
+  MManagedSlice _ _ _ -> managedNodeRefusal "MManagedSlice"
+  MSimdCountedLoop _ _ _ _ -> managedNodeRefusal "MSimdCountedLoop"
+  MMakeHaskellWeak _ _ _ -> managedNodeRefusal "MMakeHaskellWeak"
+  MChargeBytes _ _ -> managedNodeRefusal "MChargeBytes"
+
+pairOfBind :: StgLowerEnv -> MstgBind -> Either String (PI.StgId, PI.StgRhs)
+pairOfBind env (MstgBind binder rhs) = do
+  sid <- mstgBinderToStgId binder
+  srhs <- mstgRhsToStg env rhs
+  Right (sid, srhs)
+
+-- | Bind group to STG binds: recursive groups stay one 'PI.StgRec';
+-- non-recursive binds stay separate 'PI.StgNonRec' binds in order.
+mstgBindsToStgList :: StgLowerEnv -> Bool -> [MstgBind] -> Either String [PI.StgBind]
+mstgBindsToStgList env rec binds
+  | rec = (: []) <$> (PI.StgRec <$> mapM (pairOfBind env) binds)
+  | otherwise = mapM nonRecOf binds
+  where
+    nonRecOf bind = do
+      (sid, srhs) <- pairOfBind env bind
+      Right (PI.StgNonRec sid srhs)
+
+-- | Let lowering: recursive lets stay one group; parallel
+-- non-recursive binds nest as successive single 'PI.SLet's.
+mstgLetToStg :: StgLowerEnv -> Bool -> [MstgBind] -> MstgExpr -> Either String PI.StgExpr
+mstgLetToStg env rec binds body
+  | rec = do
+      pairs <- mapM (pairOfBind env) binds
+      PI.SLet (PI.StgRec pairs) <$> mstgExprToStg env body
+  | otherwise = go binds
+  where
+    go [] = mstgExprToStg env body
+    go (bind : rest) = do
+      (sid, srhs) <- pairOfBind env bind
+      PI.SLet (PI.StgNonRec sid srhs) <$> go rest
+
+-- | Captures for a rebuilt thunk: free variables of the body that
+-- resolve in the environment, statics (constructors\/tycons) excluded.
+thunkCaptures :: StgLowerEnv -> PI.UpdateFlag -> MstgExpr -> Either String PI.ClosureInfo
+thunkCaptures env update body = do
+  let free = [ident | ident <- freeVarsExpr body, not (Set.member ident (sleStatics env))]
+  captures <- mapM (stgIdOfMstgIdent env) free
+  Right (PI.ClosureInfo update captures (map firstRep captures))
+  where
+    firstRep sid = case PI.sidReps sid of
+      (rep : _) -> rep
+      [] -> PI.LiftedRep
+
+mstgRhsToStg :: StgLowerEnv -> MstgRhs -> Either String PI.StgRhs
+mstgRhsToStg env rhs = case rhs of
+  MClosure update _ free args body _ _ -> do
+    flag <- spellingToUpdate update
+    captures <- mapM (stgIdOfMstgIdent env) free
+    if null args
+      then PI.StgThunk (PI.ClosureInfo flag captures (map firstRep captures))
+             <$> mstgExprToStg env body
+      else do
+        argIds <- mapM mstgBinderToStgId args
+        PI.StgFun (PI.ClosureInfo flag captures (map firstRep argIds)) argIds
+          <$> mstgExprToStg env body
+  MConRhs _ con args _ -> do
+    dc <- stgDataConOfMstgIdent env con
+    PI.StgCon dc <$> mapM (mstgArgToStg env) args
+  MThunk body -> do
+    ci <- thunkCaptures env PI.Updatable body
+    PI.StgThunk ci <$> mstgExprToStg env body
+  MSingleEntry body -> do
+    ci <- thunkCaptures env PI.SingleEntry body
+    PI.StgThunk ci <$> mstgExprToStg env body
+  MSelector _ _ _ -> managedNodeRefusal "MSelector"
+  where
+    firstRep sid = case PI.sidReps sid of
+      (rep : _) -> rep
+      [] -> PI.LiftedRep
+
+mstgTyConsToStg :: StgLowerEnv -> [MstgTyCon] -> Either String [PI.TyCon]
+mstgTyConsToStg env tycons = mapM tyconOf tycons
+  where
+    tyconOf (MstgTyCon ident ctors) = do
+      cons <- mapM (stgDataConOfMstgIdent env . fst) ctors
+      Right (PI.TyCon (miName ident) (uniqueOfMstgIdent ident) 0 cons PI.AlgTyCon)
+
+mstgItemsToStgBinds :: StgLowerEnv -> [MstgItem] -> Either String [PI.StgBind]
+mstgItemsToStgBinds env items = concatMapM itemBinds items
+  where
+    concatMapM _ [] = Right []
+    concatMapM f (x : xs) = do
+      first <- f x
+      rest <- concatMapM f xs
+      Right (first ++ rest)
+    itemBinds item = case item of
+      MBindGroup rec binds -> mstgBindsToStgList env rec binds
+      MStringItem _ _ ->
+        Left "mstgToStgModule: string item has no STG bind form"
+
+-- | Raise a managed module back to resumable STG. Refuses (never
+-- guesses) on managed nodes, unknown rep\/update spellings,
+-- unbound locals, missing constructors and string items.
+mstgToStgModule :: MstgModule -> Either String PI.StgModule
+mstgToStgModule mm = do
+  let env = mkStgLowerEnv mm
+  tycons <- mstgTyConsToStg env (mstgTyCons mm)
+  binds <- mstgItemsToStgBinds env (mstgItems mm)
+  Right (PI.StgModule (mstgName mm) tycons binds)
+
+-- USTG <-> STG: 'unarise' post-condition (exactly one non-tuple rep
+-- per binder) checked fail-closed in the STG-to-USTG direction.
+
+ustgIdToStgId :: PI.UstgId -> PI.StgId
+ustgIdToStgId uid =
+  PI.StgId (PI.uidName uid) (PI.uidUnique uid) (PI.uidType uid)
+    [PI.uidRep uid] (PI.uidInfo uid)
+
+stgIdToUstgId :: PI.StgId -> Either String PI.UstgId
+stgIdToUstgId sid = case PI.sidReps sid of
+  [rep] -> case rep of
+    PI.TupleRep _ ->
+      Left ("stgToUstgModule: binder " ++ PI.sidName sid ++ " has tuple rep (unarise eliminates it)")
+    _ -> Right (PI.UstgId (PI.sidName sid) (PI.sidUnique sid) (PI.sidType sid) rep (PI.sidInfo sid))
+  reps -> Left ("stgToUstgModule: binder " ++ PI.sidName sid
+    ++ " has " ++ show (length reps) ++ " reps (want exactly 1)")
+
+ustgArgToStg :: PI.UstgArg -> PI.StgArg
+ustgArgToStg arg = case arg of
+  PI.UstgVarArg uid -> PI.StgVarArg (ustgIdToStgId uid)
+  PI.UstgLitArg lit -> PI.StgLitArg lit
+
+ustgAltToStg :: PI.UstgAlt -> PI.StgAlt
+ustgAltToStg (PI.UstgAlt con binders rhs) =
+  PI.StgAlt con (map ustgIdToStgId binders) (ustgExprToStg rhs)
+
+ustgExprToStg :: PI.UstgExpr -> PI.StgExpr
+ustgExprToStg expr = case expr of
+  PI.UVar uid -> PI.SVar (ustgIdToStgId uid)
+  PI.ULit lit -> PI.SLit lit
+  PI.UApp fun args -> PI.SApp (ustgIdToStgId fun) (map ustgArgToStg args)
+  PI.UCon dc args -> PI.SCon dc (map ustgArgToStg args)
+  PI.UOp name args -> PI.SOp name (map ustgArgToStg args)
+  PI.ULet bind body -> PI.SLet (ustgBindToStg bind) (ustgExprToStg body)
+  PI.UCase scrut binder alts ->
+    PI.SCase (ustgExprToStg scrut) (ustgIdToStgId binder) (map ustgAltToStg alts)
+  PI.UTick tick body -> PI.STick tick (ustgExprToStg body)
+
+ustgRhsToStg :: PI.UstgRhs -> PI.StgRhs
+ustgRhsToStg rhs = case rhs of
+  PI.UstgCon dc args -> PI.StgCon dc (map ustgArgToStg args)
+  PI.UstgThunk uc body ->
+    PI.StgThunk (PI.ClosureInfo (PI.ucUpdate uc)
+      (map ustgIdToStgId (PI.ucCaptures uc))
+      (map PI.uidRep (PI.ucCaptures uc))) (ustgExprToStg body)
+  PI.UstgFun uc args body ->
+    PI.StgFun (PI.ClosureInfo (PI.ucUpdate uc)
+      (map ustgIdToStgId (PI.ucCaptures uc)) (map PI.uidRep args))
+      (map ustgIdToStgId args) (ustgExprToStg body)
+
+ustgBindToStg :: PI.UstgBind -> PI.StgBind
+ustgBindToStg bind = case bind of
+  PI.UstgNonRec binder rhs ->
+    PI.StgNonRec (ustgIdToStgId binder) (ustgRhsToStg rhs)
+  PI.UstgRec pairs ->
+    PI.StgRec [(ustgIdToStgId binder, ustgRhsToStg rhs) | (binder, rhs) <- pairs]
+
+-- | Raise an unarised module to STG (payload reps reconstructed
+-- from binder reps; 'PI.UstgClosure' carries no reps of its own).
+ustgToStgModule :: PI.UstgModule -> PI.StgModule
+ustgToStgModule um = PI.StgModule (PI.umodName um) (PI.umodTyCons um)
+  (map ustgBindToStg (PI.umodBinds um))
+
+stgArgToUstg :: PI.StgArg -> Either String PI.UstgArg
+stgArgToUstg arg = case arg of
+  PI.StgVarArg sid -> PI.UstgVarArg <$> stgIdToUstgId sid
+  PI.StgLitArg lit -> Right (PI.UstgLitArg lit)
+
+stgAltToUstg :: PI.StgAlt -> Either String PI.UstgAlt
+stgAltToUstg (PI.StgAlt con binders rhs) =
+  PI.UstgAlt con <$> mapM stgIdToUstgId binders <*> stgExprToUstg rhs
+
+stgExprToUstg :: PI.StgExpr -> Either String PI.UstgExpr
+stgExprToUstg expr = case expr of
+  PI.SVar sid -> PI.UVar <$> stgIdToUstgId sid
+  PI.SLit lit -> Right (PI.ULit lit)
+  PI.SApp fun args ->
+    PI.UApp <$> stgIdToUstgId fun <*> mapM stgArgToUstg args
+  PI.SCon dc args -> PI.UCon dc <$> mapM stgArgToUstg args
+  PI.SOp name args -> PI.UOp name <$> mapM stgArgToUstg args
+  PI.SLet bind body ->
+    PI.ULet <$> stgBindToUstg bind <*> stgExprToUstg body
+  PI.SCase scrut binder alts ->
+    PI.UCase <$> stgExprToUstg scrut <*> stgIdToUstgId binder
+      <*> mapM stgAltToUstg alts
+  PI.STick tick body -> PI.UTick tick <$> stgExprToUstg body
+
+stgRhsToUstg :: PI.StgRhs -> Either String PI.UstgRhs
+stgRhsToUstg rhs = case rhs of
+  PI.StgCon dc args -> PI.UstgCon dc <$> mapM stgArgToUstg args
+  PI.StgThunk ci body -> do
+    captures <- mapM stgIdToUstgId (PI.ciCaptures ci)
+    PI.UstgThunk (PI.UstgClosure (PI.ciUpdate ci) captures)
+      <$> stgExprToUstg body
+  PI.StgFun ci args body -> do
+    captures <- mapM stgIdToUstgId (PI.ciCaptures ci)
+    uargs <- mapM stgIdToUstgId args
+    PI.UstgFun (PI.UstgClosure (PI.ciUpdate ci) captures) uargs
+      <$> stgExprToUstg body
+
+stgBindToUstg :: PI.StgBind -> Either String PI.UstgBind
+stgBindToUstg bind = case bind of
+  PI.StgNonRec binder rhs ->
+    PI.UstgNonRec <$> stgIdToUstgId binder <*> stgRhsToUstg rhs
+  PI.StgRec pairs -> do
+    converted <- mapM pairOf pairs
+    Right (PI.UstgRec converted)
+  where
+    pairOf (binder, rhs) = do
+      ubinder <- stgIdToUstgId binder
+      urhs <- stgRhsToUstg rhs
+      Right (ubinder, urhs)
+
+-- | Arise-check an STG module: every binder (bind, capture, arg,
+-- case and alternative binders) must carry exactly one non-tuple
+-- rep. The first offending binder refuses by name.
+stgToUstgModule :: PI.StgModule -> Either String PI.UstgModule
+stgToUstgModule sm = do
+  binds <- mapM stgBindToUstg (PI.smodBinds sm)
+  Right (PI.UstgModule (PI.smodName sm) (PI.smodTyCons sm) binds)
+
+-- JSTG compositions through the existing bridge.
+
+-- | Resumable STG straight to a legacy JSTG document for the
+-- pre-MSTG backends: @toJstgDoc . stgToMstgModule@.
+stgToJstgDoc :: PI.StgModule -> Either String AstDoc
+stgToJstgDoc = toJstgDoc . stgToMstgModule
+
+-- | Legacy JSTG document to resumable STG (fail-closed on managed
+-- nodes and unbound locals, via 'mstgToStgModule').
+jstgDocToStgModule :: TargetProfile -> AstDoc -> Either String PI.StgModule
+jstgDocToStgModule profile doc = fromJstgDoc profile doc >>= mstgToStgModule
+
+-- | Unarised module to legacy JSTG, via STG and the MSTG bridge.
+phaseUstgToJstgDoc :: PI.UstgModule -> Either String AstDoc
+phaseUstgToJstgDoc = stgToJstgDoc . ustgToStgModule

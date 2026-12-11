@@ -30,18 +30,30 @@ module MstgDriverPipeline
   , runDriverOpt
   , driverOutputName
   , driverDumpName
+  , freezeFrozenIr
+  , thawFrozenIr
+  , frozenIrFingerprint
+  , frozenIrToMstg
+  , thawFrozenIrToMstg
+  , frozenIrFileName
   ) where
 
+import Data.Bits (xor)
+import Data.Char (chr)
 import Data.List (intercalate, isPrefixOf, isSuffixOf)
+import Data.Word (Word64, Word8)
+import Numeric (showHex)
 import qualified Data.ByteString as BS
+import DualWireCodec (IsResumableIr (..), freezeBin, thawBin)
 import Jstg.Ast (AstDoc, bootArchiveAstEnvelope, readAstDocWithEnvelope)
 import Jstg.Json (parseJson)
 import MstgAst
-import MstgBridge (fromJstgDoc, toJstgDoc)
+import MstgBridge (fromJstgDoc, toJstgDoc, stgToMstgModule, ustgToStgModule)
 import MstgCodec (freezeBinary, freezeText, thawBinary, thawText, utf8ToString)
 import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 import MstgLint (LintError (..))
 import MstgOpt
+import qualified PhaseIrs as PI
 
 -- ---------------------------------------------------------------------------
 -- Input formats
@@ -343,3 +355,110 @@ renderMstgBinary = freezeBinary
 -- valid base-subset JSTG.
 drivenToJstg :: DrivenModule -> Either String AstDoc
 drivenToJstg = toJstgDoc . drivenPost
+
+-- ---------------------------------------------------------------------------
+-- PhaseIrs composition: deterministic freeze / re-entry / fingerprint
+-- ---------------------------------------------------------------------------
+--
+-- Note [FrozenIr driver entry]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The driver historically composed only JSTG\/MSTG\/BMSTG inputs.
+-- Frozen resumable IRs from the GHC phases ('PI.FrozenIr') now enter
+-- through the same driver: freeze canonicalizes first (tycon tables
+-- sorted, see Note [FrozenIr composition] in 'PhaseIrs'), and thaw
+-- dispatches on the exact 4-byte magic, decodes with the matching
+-- 'DualWireCodec' witness, then re-freezes and compares bytes.
+-- Re-entry therefore accepts exactly the canonical byte streams
+-- 'freezeFrozenIr' emits -- a bit-flipped, truncated, trailing-byte
+-- or non-canonical-order stream refuses fail-closed instead of
+-- resuming a subtly different module. The fingerprint is FNV-1a\/64
+-- over those canonical bytes: deterministic across runs and
+-- processes, and it changes iff the canonical frozen form changes.
+
+-- | Freeze a frozen IR to its canonical binary bytes (magic +
+-- wire version + payload, via 'DualWireCodec.freezeBin' on the
+-- canonicalized module). Deterministic: equal canonical modules
+-- freeze to identical bytes.
+freezeFrozenIr :: PI.FrozenIr -> BS.ByteString
+freezeFrozenIr frozen = case PI.frozenCanonical frozen of
+  PI.FrozenCore m -> freezeBin m
+  PI.FrozenStg m -> freezeBin m
+  PI.FrozenUstg m -> freezeBin m
+  PI.FrozenCmm m -> freezeBin m
+
+-- | Thaw and check one phase module against its canonical bytes.
+-- The witness supplies only the expected magic; the returned value
+-- is the decoded module, re-frozen and byte-compared before use.
+thawCheckedFrozen
+  :: IsResumableIr ir
+  => ir -> BS.ByteString -> (ir -> PI.FrozenIr) -> Either String PI.FrozenIr
+thawCheckedFrozen witness bytes wrap = do
+  decoded <- thawBin witness bytes
+  let frozen = wrap decoded
+  if freezeFrozenIr frozen == bytes
+    then Right frozen
+    else Left "thawFrozenIr: non-canonical IR bytes (re-freeze differs)"
+
+-- | Re-enter a frozen IR from canonical binary bytes of any phase,
+-- dispatched by exact magic. Refuses truncated headers, unknown
+-- magics, unsupported wire versions (inside 'DualWireCodec'),
+-- trailing bytes and non-canonical encodings.
+thawFrozenIr :: BS.ByteString -> Either String PI.FrozenIr
+thawFrozenIr bytes
+  | BS.length bytes < 8 =
+      Left "thawFrozenIr: truncated header (want magic + wire version)"
+  | otherwise = case PI.tagForMagic (peekMagic bytes) of
+      Nothing -> Left ("thawFrozenIr: unknown IR magic: " ++ peekMagic bytes)
+      Just tag -> case tag of
+        PI.TagCore ->
+          thawCheckedFrozen PI.sampleCoreModule bytes PI.FrozenCore
+        PI.TagStg ->
+          thawCheckedFrozen PI.sampleStgModule bytes PI.FrozenStg
+        PI.TagUstg ->
+          thawCheckedFrozen PI.sampleUstgModule bytes PI.FrozenUstg
+        PI.TagCmm ->
+          thawCheckedFrozen PI.sampleCmmModule bytes PI.FrozenCmm
+  where
+    peekMagic bs = map byteToChar (BS.unpack (BS.take 4 bs))
+    byteToChar :: Word8 -> Char
+    byteToChar w = chr (fromIntegral w)
+
+-- | FNV-1a 64 fingerprint of the canonical frozen bytes, rendered
+-- as zero-padded lowercase hex (16 digits). Pure and total.
+frozenIrFingerprint :: PI.FrozenIr -> String
+frozenIrFingerprint frozen =
+  let digest = foldl' step fnvOffsetBasis (BS.unpack (freezeFrozenIr frozen))
+      hex = showHex digest ""
+  in replicate (16 - length hex) '0' ++ hex
+  where
+    fnvOffsetBasis :: Word64
+    fnvOffsetBasis = 14695981039346656037
+    fnvPrime :: Word64
+    fnvPrime = 1099511628211
+    step :: Word64 -> Word8 -> Word64
+    step acc octet = (acc `xor` fromIntegral octet) * fnvPrime
+
+-- | File name for a frozen module next to driver outputs:
+-- @\<module\>\<phase extension\>@, e.g. @Sample.bstg@.
+frozenIrFileName :: PI.FrozenIr -> FilePath
+frozenIrFileName frozen =
+  PI.frozenModuleName frozen ++ PI.tagExtension (PI.frozenTag frozen)
+
+-- | Compose a frozen IR into the driver's managed module form.
+-- STG lowers directly and USTG via STG (see 'MstgBridge'); Core and
+-- Cmm refuse by name: Core must first lower through the phase
+-- pipeline (@coreToStg@) and Cmm is the terminal form, so neither
+-- may silently enter the managed pipeline here.
+frozenIrToMstg :: PI.FrozenIr -> Either String MstgModule
+frozenIrToMstg frozen = case frozen of
+  PI.FrozenStg sm -> Right (stgToMstgModule sm)
+  PI.FrozenUstg um -> Right (stgToMstgModule (ustgToStgModule um))
+  PI.FrozenCore _ ->
+    Left "frozenIrToMstg: Core IR must lower via coreToStg before driver entry"
+  PI.FrozenCmm _ ->
+    Left "frozenIrToMstg: Cmm IR is terminal and does not enter the MSTG driver"
+
+-- | One-shot re-entry composition: canonical bytes in, managed
+-- module out (used by @ghc | ghc@ style pipe stages).
+thawFrozenIrToMstg :: BS.ByteString -> Either String MstgModule
+thawFrozenIrToMstg bytes = thawFrozenIr bytes >>= frozenIrToMstg

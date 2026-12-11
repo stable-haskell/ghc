@@ -33,7 +33,15 @@ module PhaseIrs
   , coreManifestLams, coreExprType, coSource, coTarget
   , intTyCon, wordTyCon, doubleTyCon, floatTyCon, charTyCon, addrTyCon
   , boolTyCon, trueDc, falseDc
+  , PhaseTag (..), FrozenIr (..)
+  , allPhaseTags, tagName, tagMagicOf, tagExtension
+  , tagForMagic, tagForExtension
+  , frozenTag, frozenMagic, frozenPhaseName, frozenModuleName
+  , frozenBindCount, canonicalTyCons, frozenCanonical
   ) where
+
+import Data.List (isSuffixOf, sortBy)
+import Data.Ord (comparing)
 
 -- ------------------------------------------------------------ wire header
 
@@ -550,3 +558,136 @@ sampleCmmModule = CmmModule
           ]
       ]
   }
+
+-- ------------------------------------------------------------ composition
+--
+-- Note [FrozenIr composition]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- One closed sum over the four resumable phase modules, so a driver
+-- (@MstgDriverPipeline@) can freeze, hash, pipe and re-enter a module
+-- from any phase through a single deterministic entry point instead
+-- of four near-identical per-phase paths. Dispatch on re-entry is by
+-- exact 4-byte magic ('tagForMagic'): no prefix or suffix guessing, so
+-- a @BCOR@ stream is never silently thawed as STG. Serialization
+-- itself lives in 'DualWireCodec' (this module stays dependency-free
+-- below @base@ and cannot import it back); this section supplies only
+-- the pure composition: tags, magics, extensions, names, counts and
+-- the canonical form. Canonicalization sorts 'TyCon' tables by
+-- (namespace, unique id, name) -- tycon table order is declaration
+-- metadata, not semantics -- while bind and block order (which *is*
+-- semantic) is preserved exactly. Two modules differing only in
+-- tycon order therefore freeze to identical bytes, and re-entry can
+-- refuse any non-canonical byte stream by re-freezing and comparing.
+
+-- | Closed set of resumable phases, in pipeline order.
+data PhaseTag = TagCore | TagStg | TagUstg | TagCmm
+  deriving (Eq, Ord, Show, Bounded, Enum)
+
+-- | Every phase tag in pipeline order (explicit list: a new phase
+-- must be named here and in every tag function below).
+allPhaseTags :: [PhaseTag]
+allPhaseTags = [TagCore, TagStg, TagUstg, TagCmm]
+
+-- | Short phase name used in fingerprints, file names and errors.
+tagName :: PhaseTag -> String
+tagName tag = case tag of
+  TagCore -> "core"
+  TagStg -> "stg"
+  TagUstg -> "ustg"
+  TagCmm -> "cmm"
+
+-- | 4-byte binary magic naming the phase, as emitted by
+-- @DualWireCodec.encodeBinary@ after 'irWireVersion'.
+tagMagicOf :: PhaseTag -> String
+tagMagicOf tag = case tag of
+  TagCore -> coreIrMagic
+  TagStg -> stgIrMagic
+  TagUstg -> ustgIrMagic
+  TagCmm -> cmmIrMagic
+
+-- | Binary file extension for a frozen module of this phase.
+tagExtension :: PhaseTag -> String
+tagExtension tag = case tag of
+  TagCore -> ".bcore"
+  TagStg -> ".bstg"
+  TagUstg -> ".bustg"
+  TagCmm -> ".bcmm"
+
+-- | Resolve a 4-byte magic to its phase. Exact match only: unknown,
+-- truncated or padded magics refuse ('Nothing') instead of guessing.
+tagForMagic :: String -> Maybe PhaseTag
+tagForMagic magic = case magic of
+  "BCOR" -> Just TagCore
+  "BSTG" -> Just TagStg
+  "BUST" -> Just TagUstg
+  "BCMM" -> Just TagCmm
+  _ -> Nothing
+
+-- | Resolve a file path's binary extension to its phase. The full
+-- suffix must match, so @x.bstgx@ and @x.bcor@ refuse.
+tagForExtension :: FilePath -> Maybe PhaseTag
+tagForExtension path = go allPhaseTags
+  where
+    go [] = Nothing
+    go (tag : rest)
+      | tagExtension tag `isSuffixOf` path = Just tag
+      | otherwise = go rest
+
+-- | One frozen module from any resumable phase: the single value a
+-- composable @ghc | ghc | ghc@ pipeline hands across a freeze/thaw
+-- seam without knowing the phase statically.
+data FrozenIr
+  = FrozenCore CoreModule
+  | FrozenStg StgModule
+  | FrozenUstg UstgModule
+  | FrozenCmm CmmModule
+  deriving (Eq, Show)
+
+-- | Phase of a frozen module. Total over every constructor.
+frozenTag :: FrozenIr -> PhaseTag
+frozenTag frozen = case frozen of
+  FrozenCore _ -> TagCore
+  FrozenStg _ -> TagStg
+  FrozenUstg _ -> TagUstg
+  FrozenCmm _ -> TagCmm
+
+-- | Binary magic a re-entry dispatcher peeks at bytes 0-3.
+frozenMagic :: FrozenIr -> String
+frozenMagic = tagMagicOf . frozenTag
+
+-- | Short phase name of a frozen module.
+frozenPhaseName :: FrozenIr -> String
+frozenPhaseName = tagName . frozenTag
+
+-- | Source module name carried by the frozen module.
+frozenModuleName :: FrozenIr -> String
+frozenModuleName frozen = case frozen of
+  FrozenCore m -> cmodName m
+  FrozenStg m -> smodName m
+  FrozenUstg m -> umodName m
+  FrozenCmm m -> cmmodName m
+
+-- | Top-level bind count (procedure count for Cmm): the cheap
+-- structural summary drivers log without a full traversal.
+frozenBindCount :: FrozenIr -> Int
+frozenBindCount frozen = case frozen of
+  FrozenCore m -> length (cmodBinds m)
+  FrozenStg m -> length (smodBinds m)
+  FrozenUstg m -> length (umodBinds m)
+  FrozenCmm m -> length (cmmodProcs m)
+
+-- | Canonical 'TyCon' order: (namespace, unique id, name). Stable
+-- for equal keys, total, and idempotent.
+canonicalTyCons :: [TyCon] -> [TyCon]
+canonicalTyCons =
+  sortBy (comparing (\tc -> (uniqNs (tcUnique tc), uniqId (tcUnique tc), tcName tc)))
+
+-- | Canonical form of a frozen module: tycon tables sorted, every
+-- bind, block and procedure left in its original (semantic) order.
+-- 'CmmModule' has no tycon table and is already canonical.
+frozenCanonical :: FrozenIr -> FrozenIr
+frozenCanonical frozen = case frozen of
+  FrozenCore m -> FrozenCore m {cmodTyCons = canonicalTyCons (cmodTyCons m)}
+  FrozenStg m -> FrozenStg m {smodTyCons = canonicalTyCons (smodTyCons m)}
+  FrozenUstg m -> FrozenUstg m {umodTyCons = canonicalTyCons (umodTyCons m)}
+  FrozenCmm m -> FrozenCmm m
