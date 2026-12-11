@@ -49,6 +49,10 @@ module StgMultiTargetPipeline
   ( MultiTarget (..)
   , allTargets
   , parseTargets
+  , sortMultiTargets
+  , parseTargetsStrict
+  , validateTargetRequest
+  , validatePipelineInputs
   , targetName
   , targetSuffix
   , targetProfile
@@ -199,7 +203,119 @@ parseTargets name =
     pipeTargetAlias TargetLlvmBc "llvm" = True
     pipeTargetAlias _ _ = False
 
--- | Parse @--to-target=@ for one pipe stage: exactly one backend.
+-- | Canonicalize a multi-target request for emission: deduplicate
+-- is the caller's job ('parseTargetsStrict' refuses duplicates);
+-- this only sorts into stable emission order so @-j1@ and @-j8@
+-- produce identical artifact sequences.
+sortMultiTargets :: [MultiTarget] -> [MultiTarget]
+sortMultiTargets = sort
+
+-- | Strictly validate a multi-target request: a missing request, an
+-- empty or unknown spelling, and a duplicated leg (@all@ counts once
+-- per leg, so @["all", "jvm-jar"]@ duplicates) fail closed. Expands
+-- @all@ and returns canonical emission order. This is the pipeline
+-- twin of @UnifiedMultiTargetLink.parseLinkTargetsStrict@: the
+-- driver, the direct compile, and the link all refuse the same
+-- malformed requests instead of silently emitting twice or nothing.
+-- See Note [W287 Unified Multi-Target Routing].
+parseTargetsStrict :: [String] -> Either String [MultiTarget]
+parseTargetsStrict [] =
+  Left "missing --target (want jvm-jar|cil-dll|arm64-macho|arm64-elf|x86_64-elf|x86_64-pe|wasm-gc|llvm-bc|all)"
+parseTargetsStrict spellings = do
+  expanded <- concat <$> mapM expandOne spellings
+  checkDuplicates expanded
+  Right (sortMultiTargets expanded)
+  where
+    expandOne "" =
+      Left "empty --target spelling (want jvm-jar|cil-dll|arm64-macho|arm64-elf|x86_64-elf|x86_64-pe|wasm-gc|llvm-bc|all)"
+    expandOne spelling = parseTargets spelling
+    checkDuplicates legs = goDups legs []
+      where
+        goDups [] _ = Right ()
+        goDups (leg : more) seen
+          | leg `elem` seen =
+              Left ("duplicate --target: " ++ targetName leg)
+          | otherwise = goDups more (leg : seen)
+
+-- | Fail-closed validation of an already-parsed target request at
+-- the library boundary: no targets and duplicated legs refuse;
+-- otherwise the request passes through in canonical emission order.
+validateTargetRequest :: [MultiTarget] -> Either String [MultiTarget]
+validateTargetRequest [] =
+  Left "no targets requested (want at least one of jvm-jar|cil-dll|arm64-macho|arm64-elf|x86_64-elf|x86_64-pe|wasm-gc|llvm-bc)"
+validateTargetRequest targets
+  | hasDuplicate (sort targets) =
+      Left "duplicate target in request"
+  | otherwise = Right (sortMultiTargets targets)
+  where
+    hasDuplicate (a : b : rest)
+      | a == b = True
+      | otherwise = hasDuplicate (b : rest)
+    hasDuplicate _ = False
+
+-- | Refuse a compile whose inputs cannot link honestly: no modules
+-- at all, modules disagreeing on their non-empty MSTG target (mixed
+-- ABI profiles must never emit one target's object from another's
+-- bytes), or the same @(unit, name)@ compilation unit entering twice
+-- (merging one unit with itself duplicates rather than shares its
+-- bindings). Twin of the link-side checks in
+-- @UnifiedMultiTargetLink@, applied here so the driver path refuses
+-- exactly what the link path refuses.
+-- See Note [W287 Unified Multi-Target Routing].
+validatePipelineInputs :: [MstgModule] -> Either String [MstgModule]
+validatePipelineInputs [] =
+  Left "link: no input modules (need at least one MSTG module)"
+validatePipelineInputs mms = do
+  checkUniform mms
+  checkDupUnits mms
+  Right mms
+  where
+    distinctTargets =
+      dedupeSorted [t | mm <- mms, let t = mstgTarget mm, not (null t)]
+    dedupeSorted = go . sort
+      where
+        go [] = []
+        go [x] = [x]
+        go (x : y : rest)
+          | x == y = go (y : rest)
+          | otherwise = x : go (y : rest)
+    checkUniform _ = case distinctTargets of
+      (_ : _ : _) ->
+        Left
+          ("cross-target object mismatch: input modules disagree on MSTG target "
+            ++ intercalate " vs " distinctTargets
+            ++ " (refusing rather than mixing objects across ABI profiles)")
+      _ -> Right ()
+    checkDupUnits _ = case firstDup (sort [(mstgUnit mm, mstgName mm) | mm <- mms]) of
+      Just (unit, name) ->
+        Left
+          ("duplicate entry unit: " ++ unit ++ ":" ++ name
+            ++ " enters the link twice (refusing rather than merging one unit twice)")
+      Nothing -> Right ()
+    firstDup (a : b : rest)
+      | a == b = Just a
+      | otherwise = firstDup (b : rest)
+    firstDup _ = Nothing
+
+-- Note [W287 Unified Multi-Target Routing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Before this slice the driver path (@compileModulesToTargets@) and
+-- the link path (@UnifiedMultiTargetLink.linkModules@) enforced
+-- different request contracts: the link refused missing, empty,
+-- unknown, or duplicated target spellings, mixed-target inputs, and
+-- duplicate entry units, while the pipeline silently emitted zero
+-- artifacts for an empty request, duplicated artifacts for a
+-- duplicated leg, and merged mixed-ABI modules without a word. The
+-- strict validators above (@parseTargetsStrict@,
+-- @validateTargetRequest@, @validatePipelineInputs@) are the single
+-- contract: every compile entry (tiered, epoch-cached, DAG-cached,
+-- bmstg dump) validates inputs and targets before merge, and the
+-- driver resolves repeated @--target@ flags through
+-- @parseTargetsStrict@. Emission order is canonical
+-- ('sortMultiTargets') on every path, so artifact sequences are
+-- byte-identical regardless of request order or worker count.
+--
+-- Parse @--to-target=@ for one pipe stage: exactly one backend.
 -- @all@, the empty string, and unknown spellings fail closed, because
 -- a stdout stream can carry one artifact only. Accepts every spelling
 -- 'parseTargets' accepts (canonical names plus pipe aliases).
@@ -1190,12 +1306,14 @@ compileModulesToTargets opts = compileModulesToTargetsTiered (pipelineOptTier op
 -- tiers is an optimizer defect, not a licence to differ.
 compileModulesToTargetsTiered :: MstgOptTier -> PipelineOpts -> [MstgModule] -> Either String [TargetArtifact]
 compileModulesToTargetsTiered tier opts mms = do
-  merged <- mergeMstgModules mms
+  validated <- validatePipelineInputs mms
+  targets <- validateTargetRequest (poTargets opts)
+  merged <- mergeMstgModules validated
   let normed = normalizeAltOrder merged
       unboxed = unboxIntEntry (poEntry opts) normed
   pruned <- pruneDeadFromEntry (poEntry opts) unboxed
   checkUniqueTopNames pruned
-  mapM (compileOne pruned) (poTargets opts)
+  mapM (compileOne pruned) targets
   where
     compileOne base target = do
       optimized <- compileOneTarget tier opts base target
@@ -1385,12 +1503,14 @@ compileModulesToTargetsCached
   :: CasFingerprint -> EpochCache -> PipelineOpts -> [MstgModule]
   -> Either String ([TargetArtifact], EpochCache)
 compileModulesToTargetsCached fp cache0 opts mms = do
-  merged <- mergeMstgModules mms
+  validated <- validatePipelineInputs mms
+  targets <- validateTargetRequest (poTargets opts)
+  merged <- mergeMstgModules validated
   let normed = normalizeAltOrder merged
       unboxed = unboxIntEntry (poEntry opts) normed
   pruned <- pruneDeadFromEntry (poEntry opts) unboxed
   checkUniqueTopNames pruned
-  go pruned cache0 (poTargets opts) []
+  go pruned cache0 targets []
   where
     go _pruned cache [] acc = Right (reverse acc, cache)
     go pruned cache (target : rest) acc = do
@@ -1460,12 +1580,14 @@ compileDagCachedWith :: (MultiTarget -> Either String [(MstgModule, CasDagPlan)]
 compileDagCachedWith plannedByTarget fp cache0 opts mms
   | null (poTargets opts) = Left "dag-cache: no targets requested"
   | otherwise = do
-      merged <- mergeMstgModules mms
+      validated <- validatePipelineInputs mms
+      targets <- validateTargetRequest (poTargets opts)
+      merged <- mergeMstgModules validated
       let normed = normalizeAltOrder merged
           unboxed = unboxIntEntry (poEntry opts) normed
       pruned <- pruneDeadFromEntry (poEntry opts) unboxed
       checkUniqueTopNames pruned
-      let firstTarget = case poTargets opts of
+      let firstTarget = case targets of
             (t : _) -> t
             [] -> TargetJvmJar
       firstPlans <- plannedByTarget firstTarget
@@ -1513,7 +1635,7 @@ compileDagCachedWith plannedByTarget fp cache0 opts mms
                     go rest cache' (TargetArtifact t bytes pruned : acc)
                       ((targetName t, key, False) : reports)
                   _ -> Left (targetName t ++ ": dag-cache produced no artifact")
-      go (poTargets opts) cache0 [] []
+      go targets cache0 [] []
 
 -- | One input module paired with its caller-supplied ModIface hash
 -- bytes and its ModIface-selective 'CasDagPlan' (see
@@ -1561,7 +1683,8 @@ dagIfacePlanModules ifaceOf fp target mms = do
 -- 'freezeBinary'. Fail closed on any link\/prune\/lint refusal.
 dumpBmstgStdout :: PipelineOpts -> [MstgModule] -> Either String BS.ByteString
 dumpBmstgStdout opts mms = do
-  merged <- mergeMstgModules mms
+  validated <- validatePipelineInputs mms
+  merged <- mergeMstgModules validated
   let normed = normalizeAltOrder merged
       unboxed = unboxIntEntry (poEntry opts) normed
   pruned <- pruneDeadFromEntry (poEntry opts) unboxed

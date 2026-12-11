@@ -9,7 +9,7 @@
 --
 -- Usage:
 --
--- > ghc-stg-multi-target [--ghc-libdir DIR] [--target T|all] [--entry FN]
+-- > ghc-stg-multi-target [--ghc-libdir DIR] [--target T|all ...] [--entry FN]
 -- >   [-o FILE | --out-dir DIR [--stem NAME]] [--emit-bmstg DIR]
 -- >   (every long option also accepts @--key=value@)
 -- >   [--opt-mstg] [--dmstg-lint | --no-dmstg-lint]
@@ -167,6 +167,7 @@ driverVersion = "ghc-stg-multi-target 0.1"
 data Opts = Opts
   { optLibdir :: Maybe FilePath
   , optTargets :: [MultiTarget]
+  , optTargetSpellings :: [String]
   , optEntry :: String
   , optOutput :: Maybe FilePath
   , optOutDir :: Maybe FilePath
@@ -178,7 +179,7 @@ data Opts = Opts
   }
 
 parseOpts :: [String] -> Either String Opts
-parseOpts = go (Opts Nothing allTargets "entry" Nothing Nothing "prog" Nothing False True []) . normalize
+parseOpts = go (Opts Nothing allTargets [] "entry" Nothing Nothing "prog" Nothing False True []) . normalize
   where
     -- Accept @--key=value@ for every long driver option (the check suite
     -- spells @--target=all@); anything else passes through untouched so
@@ -191,12 +192,21 @@ parseOpts = go (Opts Nothing allTargets "entry" Nothing Nothing "prog" Nothing F
       (k, '=' : v)
         | k `elem` ["--target", "--ghc-libdir", "--entry", "--out-dir", "--stem", "--emit-bmstg"] -> Just (k, v)
       _ -> Nothing
+    -- Repeated @--target@ flags compose and resolve once through
+    -- 'parseTargetsStrict' at the end (see Note [W287 Unified
+    -- Multi-Target Routing] in 'StgMultiTargetPipeline'): duplicated
+    -- legs, @all@ plus a member, unknown and empty spellings refuse
+    -- here with exit 2 instead of silently last-wins emitting one
+    -- leg twice or dropping the earlier request. No @--target@ at
+    -- all keeps the historical @all@ default.
     go o = \case
-      [] -> Right o {optRest = reverse (optRest o)}
+      [] -> case reverse (optTargetSpellings o) of
+        [] -> Right o {optRest = reverse (optRest o)}
+        spellings -> case parseTargetsStrict spellings of
+          Right ts -> Right o {optTargets = ts, optRest = reverse (optRest o)}
+          Left err -> Left err
       "--ghc-libdir" : d : xs -> go o {optLibdir = Just d} xs
-      "--target" : t : xs -> case parseTargets t of
-        Right ts -> go o {optTargets = ts} xs
-        Left err -> Left err
+      "--target" : t : xs -> go o {optTargetSpellings = t : optTargetSpellings o} xs
       "--entry" : e : xs -> go o {optEntry = e} xs
       "-o" : f : xs -> go o {optOutput = Just f} xs
       "--out-dir" : d : xs -> go o {optOutDir = Just d} xs

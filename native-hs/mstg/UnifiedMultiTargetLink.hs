@@ -29,6 +29,9 @@ module UnifiedMultiTargetLink
   , linkTargetName
   , linkTargetExtension
   , linkTargetProfile
+  , multiTargetOfLinkTarget
+  , linkTargetOfMultiTarget
+  , linkTargetsOfMultiTargets
   , parseLinkTarget
   , LinkOptions (..)
   , defaultLinkOptions
@@ -63,11 +66,15 @@ import MstgToCilDll (mstgToDll)
 import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
 import MstgToWasmGc (compileModule)
 import StgMultiTargetPipeline
-  ( checkUniqueTopNames
+  ( MultiTarget (..)
+  , checkUniqueTopNames
   , disambiguateTopBinders
   , mergeMstgModules
   , normalizeAltOrder
   , pruneDeadFromEntry
+  , targetName
+  , targetProfile
+  , targetSuffix
   , unboxIntEntry
   )
 import WasmGcBinaryWriter (writeWasm)
@@ -95,21 +102,56 @@ linkTargetName LinkCilDll = "cil-dll"
 linkTargetName LinkWasmGc = "wasm-gc"
 linkTargetName LinkDarwinMachO = "darwin-arm64"
 
--- | Artifact file extension (without the dot).
+-- | Artifact file extension (without the dot). Delegates to the
+-- pipeline suffix table ('targetSuffix') through
+-- 'multiTargetOfLinkTarget' so the link and pipeline artifact names
+-- cannot drift (see Note [W287 Unified Multi-Target Routing]).
 linkTargetExtension :: LinkTarget -> String
-linkTargetExtension LinkJvmJar = "jar"
-linkTargetExtension LinkCilDll = "dll"
-linkTargetExtension LinkWasmGc = "wasm"
-linkTargetExtension LinkDarwinMachO = "macho"
+linkTargetExtension target = case targetSuffix (multiTargetOfLinkTarget target) of
+  ('.' : rest) -> rest
+  suffix -> suffix
 
--- | Optimizer profile per target: managed JIT targets keep their
+-- | Optimizer profile per target. Delegates to the single pipeline
+-- profile table ('targetProfile'): managed JIT targets keep their
 -- platform profile; the native leg optimizes under the LLVM Phase B
 -- profile, matching the native codegenerators.
 linkTargetProfile :: LinkTarget -> TargetProfile
-linkTargetProfile LinkJvmJar = jvm25Profile
-linkTargetProfile LinkCilDll = clr10Profile
-linkTargetProfile LinkWasmGc = wasmGcProfile
-linkTargetProfile LinkDarwinMachO = llvmPhaseBProfile
+linkTargetProfile = targetProfile . multiTargetOfLinkTarget
+
+-- | The pipeline leg of one link leg: the four link legs are the
+-- @jvm-jar@, @cil-dll@, @wasm-gc@ and @arm64-macho@ subset of the
+-- eight-leg pipeline table. Total on 'LinkTarget'.
+-- See Note [W287 Unified Multi-Target Routing].
+multiTargetOfLinkTarget :: LinkTarget -> MultiTarget
+multiTargetOfLinkTarget LinkJvmJar = TargetJvmJar
+multiTargetOfLinkTarget LinkCilDll = TargetCilDll
+multiTargetOfLinkTarget LinkWasmGc = TargetWasmGc
+multiTargetOfLinkTarget LinkDarwinMachO = TargetArm64Macho
+
+-- | The link leg of one pipeline target, when the pipeline leg is
+-- one of the four link legs; the ELF\\/PE object legs and @llvm-bc@
+-- have no link leg and map to 'Nothing' rather than forcing a
+-- misrouted emission. Total on 'MultiTarget'.
+linkTargetOfMultiTarget :: MultiTarget -> Maybe LinkTarget
+linkTargetOfMultiTarget TargetJvmJar = Just LinkJvmJar
+linkTargetOfMultiTarget TargetCilDll = Just LinkCilDll
+linkTargetOfMultiTarget TargetWasmGc = Just LinkWasmGc
+linkTargetOfMultiTarget TargetArm64Macho = Just LinkDarwinMachO
+linkTargetOfMultiTarget _ = Nothing
+
+-- | Project a pipeline request onto link legs: every requested leg
+-- must have one, in request order. A pipeline-only leg
+-- (@arm64-elf@, @x86_64-elf@, @x86_64-pe@, @llvm-bc@) refuses the
+-- whole projection by name instead of being silently dropped.
+linkTargetsOfMultiTargets :: [MultiTarget] -> Either String [LinkTarget]
+linkTargetsOfMultiTargets = mapM project
+  where
+    project target = case linkTargetOfMultiTarget target of
+      Just leg -> Right leg
+      Nothing ->
+        Left
+          ("link: pipeline target " ++ targetName target
+            ++ " has no link leg (want a subset of jvm-jar|cil-dll|wasm-gc|arm64-macho)")
 
 -- | Parse @--target@: one concrete name or @all@.
 parseLinkTarget :: String -> Either String [LinkTarget]
