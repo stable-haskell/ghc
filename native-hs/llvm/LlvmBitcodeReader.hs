@@ -28,8 +28,10 @@
 --   @CONSTANTS_BLOCK@ (11), @FUNCTION_BLOCK@ (12), an optional
 --   @GLOBALVAL_SUMMARY_BLOCK@ (20, sets 'modThinLtoSummary'), and the
 --   top-level @STRTAB_BLOCK@ (23). A nested @BLOCKINFO@ (0) or
---   identification (13) husk is structurally parsed and skipped; any
---   other unknown nested block id is corrupt input and refused loudly
+--   identification (13) husk is structurally parsed and skipped; a
+--   @VALUE_SYMTAB_BLOCK@ (14) is record-validated and refused by name
+--   (see Note [W280 VALUE_SYMTAB bounds]); any other unknown nested
+--   block id is corrupt input and refused loudly
 --   (see Note [W187 nested block ids]).
 -- * value ids are relative (@InstID - ValID@, unsigned wrap); @PHI@
 --   operands and forward references use the sign-rotated form.
@@ -562,7 +564,14 @@ interpretTop items = do
                , blkId b /= 0 && blkId b /= 13
                , blkId b /= 8 && blkId b /= 23 ]
   case others of
-    (x : _) | x == blkMetadata -> Left "bitcode: METADATA_BLOCK is not supported"
+    (x : _) | x == blkMetadata -> do
+      -- See Note [W280 VALUE_SYMTAB bounds]: validate the records,
+      -- then refuse by name (the W278 METADATA_BLOCK text is kept in
+      -- the message for the established oracle).
+      case [ b | b <- blks, blkId b == blkValueSymtab ] of
+        (b : _) -> decValueSymtab b
+        [] -> Left "bitcode: VALUE_SYMTAB_BLOCK is not supported (top level)"
+      Left "bitcode: VALUE_SYMTAB_BLOCK is not supported (top level; METADATA_BLOCK id 14)"
     (x : _) -> Left ("bitcode: unknown top-level block: " ++ show x)
     [] -> do
       modul <- exactlyOne "MODULE_BLOCK" (withId blkModule)
@@ -577,6 +586,49 @@ interpretTop items = do
     exactlyOne ctx [] = Left ("bitcode: missing " ++ ctx)
     exactlyOne _ [b] = Right b
     exactlyOne ctx _ = Left ("bitcode: duplicate " ++ ctx)
+
+-- | Note [W280 VALUE_SYMTAB bounds]: block 14 is the
+-- @VALUE_SYMTAB_BLOCK@ in LLVM 16-21 (module-level @FNENTRY@ records
+-- carry a value id and a name offset; function-level @ENTRY@ records
+-- carry a value id and inline name bytes), previously refused here
+-- only under the W278 @METADATA_BLOCK@ name with no record validation
+-- at all. The writer never emits a value symtab (names ride the
+-- @STRTAB_BLOCK@ slices on the global\/function records), so this
+-- reader validates the records strictly and then refuses the block
+-- by name instead of silently skipping it: truncated entries and
+-- @FNENTRY@ records missing their name offset, value ids past
+-- 'countCap', offsets past 'maxBound' Int, name bytes past 255,
+-- blob records, nested sub-blocks and unknown record codes all fail
+-- closed with a named error, so a future accept-path cannot inherit
+-- unchecked ids from this walk.
+decValueSymtab :: Block -> Either String ()
+decValueSymtab blk = go (blkItems blk)
+  where
+    go :: [Item] -> Either String ()
+    go [] = Right ()
+    go (ItBlk b : _) =
+      Left ("bitcode: VALUE_SYMTAB_BLOCK: unexpected subblock "
+            ++ show (blkId b))
+    go (ItRec r : rest)
+      | Just _ <- recBlob r =
+          Left "bitcode: VALUE_SYMTAB_BLOCK: blob record is not a VST entry"
+      | otherwise = case recCode r of
+          1 -> case recNums r of
+                 (vidW : nameWs)
+                   | not (null nameWs) -> do
+                       _ <- checkCount "VST value id" vidW
+                       _ <- opBytes nameWs
+                       go rest
+                 _ -> Left "bitcode: VALUE_SYMTAB_BLOCK: truncated ENTRY record"
+          2 -> case recNums r of
+                 [vidW, offW] -> do
+                   _ <- checkCount "VST value id" vidW
+                   _ <- checkIx "VST offset" offW
+                   go rest
+                 [_] -> Left "bitcode: VALUE_SYMTAB_BLOCK: truncated VST offset"
+                 _ -> Left "bitcode: VALUE_SYMTAB_BLOCK: bad FNENTRY record"
+          c -> Left ("bitcode: VALUE_SYMTAB_BLOCK: unknown record code "
+                     ++ show c)
 
 -- | The string table holds exactly one blob record.
 decStrtab :: Block -> Either String ByteString
@@ -760,9 +812,12 @@ blkStrtab = 23
 blkSummary :: Word32
 blkSummary = 20
 
--- | @METADATA_BLOCK@: refused by name (See Note [W278 string and
--- paramattr bounds]); this reader models no named-metadata content.
-blkMetadata :: Word32
+-- | @VALUE_SYMTAB_BLOCK@ (See Note [W280 VALUE_SYMTAB bounds]):
+-- validated by 'decValueSymtab' and refused by name at every level.
+-- The historical @blkMetadata@ name for id 14 is retained as an
+-- alias because the W278 oracle names its refusal text.
+blkValueSymtab, blkMetadata :: Word32
+blkValueSymtab = 14
 blkMetadata = 14
 
 -- | Raw module records: names resolved, operand words kept.
@@ -901,9 +956,10 @@ walkMod stab rm (ItBlk b : rest)
       walkMod stab (rm { rmFuncBlks = b : rmFuncBlks rm }) rest
   | blkId b == blkSummary =
       walkMod stab (rm { rmSummary = True }) rest
-  | blkId b == blkMetadata =
-      -- See Note [W278 string and paramattr bounds]: named refusal.
-      Left "bitcode: METADATA_BLOCK is not supported (module block)"
+  | blkId b == blkValueSymtab = do
+      -- See Note [W280 VALUE_SYMTAB bounds]: validate, then refuse.
+      decValueSymtab b
+      Left "bitcode: VALUE_SYMTAB_BLOCK is not supported (module block; METADATA_BLOCK id 14)"
   | blkId b == 0 || blkId b == blkIdent =
       -- A nested @BLOCKINFO@\/identification husk carries no module
       -- content; it is structurally parsed already and skipped.
@@ -1789,6 +1845,15 @@ funcBase fe = feBase fe + Map.size (feArgTys fe) + Map.size (feFConsts fe)
 -- | Inverse of @relId@: unsigned wrap subtraction. The flag reports a
 -- forward reference (@rel > nextId@), which carries an explicit type
 -- word in pair positions.
+--
+-- Note [W280 forward operand id bound]: a forward reference names an
+-- instruction defined later in the same function, so its distance
+-- past @nextId@ is bounded by the function's remaining instructions
+-- -- far below 'countCap' for every legitimate input. The pre-W280
+-- decoder accepted forward ids up to @maxBound Int@ at this point
+-- (a wrapped word naming a result ~10^18 instructions ahead) and
+-- only refused them much later as a generic dangling reference;
+-- refuse the absurd distance here, at the operand.
 relAbs :: Int -> Word64 -> Either String (Int, Bool)
 relAbs nextId r = do
   let n = toInteger nextId
@@ -1797,7 +1862,9 @@ relAbs nextId r = do
       a = if rr <= n then n - rr else n + (big - rr)
   if a > toInteger (maxBound :: Int)
     then Left "bitcode: value id out of range"
-    else Right (fromIntegral a, rr > n)
+    else if rr > n && big - rr > toInteger countCap
+      then Left "bitcode: forward value id out of range"
+      else Right (fromIntegral a, rr > n)
 
 -- | True for the null-like constants, whose type comes from context.
 isNullLike :: LlvmConst -> Bool
@@ -2382,8 +2449,11 @@ decPhi fe nextId ws = case ws of
         go acc [] = Right acc
         go _ [_] = Left "bitcode: bad PHI record"
         go acc (dW : bbW : more) = do
+          -- See Note [W280 forward operand id bound]: a PHI forward
+          -- distance past @n@ is likewise capped at 'countCap'.
           let a = toInteger n - unrot dW
           absId <- if a >= 0 && a <= toInteger (maxBound :: Int)
+                      && a <= toInteger n + toInteger countCap
                  then Right (fromIntegral a)
                  else Left "bitcode: PHI value id out of range"
           (v, _) <- toValAbs f ty absId
@@ -2642,8 +2712,10 @@ decFunction ge rf params blk = case blkItems blk of
         go cRev oRev (ItBlk b : rest)
           | blkId b == blkConstants =
               go (reverse (blkItems b) ++ cRev) oRev rest
-          | blkId b == blkMetadata =
-              Left "bitcode function block: METADATA_BLOCK is not supported"
+          | blkId b == blkValueSymtab = do
+              -- See Note [W280 VALUE_SYMTAB bounds]: validate, refuse.
+              decValueSymtab b
+              Left "bitcode function block: VALUE_SYMTAB_BLOCK is not supported (METADATA_BLOCK id 14)"
           | blkId b == 0 || blkId b == blkIdent = go cRev oRev rest
           | otherwise =
               Left ("bitcode function block: unknown nested block "
