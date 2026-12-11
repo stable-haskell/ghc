@@ -109,6 +109,27 @@ data Item
 countCap :: Word64
 countCap = 16777216
 
+-- | Note [W278 string and paramattr bounds]: string-record operands
+-- (triple\/layout\/section\/source) and string-table slices (symbol
+-- names) had no length bound, so a hostile record could force a
+-- multi-megabyte 'String' the writer can never emit; 'decGroups'\
+-- 'decLists' likewise accepted non-sequential\/empty\/unknown paramattr
+-- ids and wrapping valued-attribute words that then vanished or died
+-- on re-encode. 65536 bytes is generous headroom over every legitimate
+-- triple\/layout\/section\/source\/symbol spelling and still refuses
+-- hostile lengths at the bound. @METADATA_BLOCK@ (14) carries no named
+-- refusal in 'walkMod'\/'partitionConsts' either: it is refused by name
+-- there and at top level instead of as a bare unknown id.
+maxStringBytes :: Int
+maxStringBytes = 65536
+
+-- | Refuse a string length past 'maxStringBytes'.
+checkStringLen :: String -> Int -> Either String ()
+checkStringLen ctx n
+  | n > maxStringBytes =
+      Left ("bitcode: string length exceeds bound: " ++ show n ++ " (" ++ ctx ++ ")")
+  | otherwise = Right ()
+
 -- | A count that must fit an 'Int' and stay below 'countCap'.
 checkCount :: String -> Word64 -> Either String Int
 checkCount ctx v
@@ -541,6 +562,7 @@ interpretTop items = do
                , blkId b /= 0 && blkId b /= 13
                , blkId b /= 8 && blkId b /= 23 ]
   case others of
+    (x : _) | x == blkMetadata -> Left "bitcode: METADATA_BLOCK is not supported"
     (x : _) -> Left ("bitcode: unknown top-level block: " ++ show x)
     [] -> do
       modul <- exactlyOne "MODULE_BLOCK" (withId blkModule)
@@ -581,13 +603,16 @@ strSlice :: ByteString -> Word64 -> Word64 -> Either String String
 strSlice stab off len = do
   o <- checkIx "string offset" off
   l <- checkIx "string length" len
+  checkStringLen "string table slice" l
   if sliceOK (BS.length stab) o l
     then Right (map (chr . fromIntegral) (BS.unpack (BS.take l (BS.drop o stab))))
     else Left "bitcode: string table slice out of range"
 
 -- | Operand bytes to a 'String' (triple, layout, section, filename).
 opBytes :: [Word64] -> Either String String
-opBytes = mapM byteChar
+opBytes ws = do
+  checkStringLen "string record" (length ws)  -- See Note [W278 string and paramattr bounds]
+  mapM byteChar ws
   where
     byteChar :: Word64 -> Either String Char
     byteChar w
@@ -735,6 +760,11 @@ blkStrtab = 23
 blkSummary :: Word32
 blkSummary = 20
 
+-- | @METADATA_BLOCK@: refused by name (See Note [W278 string and
+-- paramattr bounds]); this reader models no named-metadata content.
+blkMetadata :: Word32
+blkMetadata = 14
+
 -- | Raw module records: names resolved, operand words kept.
 data RawGlobal = RawGlobal
   { rgName :: !String
@@ -871,6 +901,9 @@ walkMod stab rm (ItBlk b : rest)
       walkMod stab (rm { rmFuncBlks = b : rmFuncBlks rm }) rest
   | blkId b == blkSummary =
       walkMod stab (rm { rmSummary = True }) rest
+  | blkId b == blkMetadata =
+      -- See Note [W278 string and paramattr bounds]: named refusal.
+      Left "bitcode: METADATA_BLOCK is not supported (module block)"
   | blkId b == 0 || blkId b == blkIdent =
       -- A nested @BLOCKINFO@\/identification husk carries no module
       -- content; it is structurally parsed already and skipped.
@@ -999,10 +1032,28 @@ decAttr (0 : k : rest) = do
   a <- decEnumAttr k
   Right (a, rest)
 decAttr (1 : k : v : rest) = case k of
-  33 -> Right (AUwtable (fromIntegral v), rest)
-  1 -> Right (AAlign (fromIntegral v), rest)
+  -- See Note [W278 string and paramattr bounds]: valued words are
+  -- range-checked before any narrowing conversion, so a wrapping
+  -- @Word64@ cannot smuggle a negative\/huge 'Int' into the AST.
+  33 | v <= 2 -> Right (AUwtable (fromIntegral v), rest)
+  33 -> Left ("bitcode: bad uwtable value: " ++ show v)
+  1 -> do
+    a <- attrAlignVal v
+    Right (AAlign a, rest)
   _ -> Left ("bitcode: unknown valued attribute kind: " ++ show k)
 decAttr _ = Left "bitcode: malformed attribute encoding"
+
+-- | An @align@ attribute value: a positive power of two fitting an
+-- 'Int' (the writer's own emission rule; see Note [W278 string and
+-- paramattr bounds]).
+attrAlignVal :: Word64 -> Either String Int
+attrAlignVal v
+  | v == 0 || v .&. (v - 1) /= 0 =
+      Left ("bitcode: bad attribute align value: " ++ show v)
+  | otherwise = checkIx "attribute align" v
+    >>= \a -> if a > 0 && a .&. (a - 1) == 0
+              then Right a
+              else Left ("bitcode: bad attribute align value: " ++ show v)
 
 -- | Decode a whole encoded attribute list.
 --
@@ -1020,31 +1071,55 @@ decAttrs ws0 = reverse <$> go [] ws0
       (a, rest) <- decAttr ws
       go (a : acc) rest
 
+-- | A paramattr group index: @0@ (return), @4294967295@ (function,
+-- mirroring 'attrFunIndex'), or a 1-based parameter index below
+-- 'countCap' (see Note [W278 string and paramattr bounds]).
+checkAttrIndex :: Word64 -> Either String Int
+checkAttrIndex w
+  | w == 0 || w == 4294967295 = Right (fromIntegral w)
+  | w >= 1 && w <= countCap = Right (fromIntegral w)
+  | otherwise = Left ("bitcode: bad attribute index: " ++ show w)
+
 -- | Decode @PARAMATTR_GROUP_BLOCK@: @ENTRY@ records @[gid, index, ...]@.
+--
+-- See Note [W278 string and paramattr bounds]: group ids must be the
+-- dense 1-based sequence the writer emits, the index must be a legal
+-- attribute position, and an entry must carry at least one attribute;
+-- anything else is refused instead of being silently dropped later.
 decGroups :: Block -> Either String (Map Int (Int, [LlvmAttr]))
-decGroups blk = go Map.empty (blkItems blk)
+decGroups blk = go Map.empty 1 (blkItems blk)
   where
-    go :: Map Int (Int, [LlvmAttr]) -> [Item] -> Either String (Map Int (Int, [LlvmAttr]))
-    go m [] = Right m
-    go _ (ItBlk b : _) =
+    go :: Map Int (Int, [LlvmAttr]) -> Int -> [Item]
+       -> Either String (Map Int (Int, [LlvmAttr]))
+    go m _ [] = Right m
+    go _ _ (ItBlk b : _) =
       Left ("bitcode paramattr-group block: unexpected subblock "
             ++ show (blkId b))
-    go m (ItRec r : rest)
+    go m expected (ItRec r : rest)
       | recCode r == 3 = case recNums r of
           (gidW : idxW : items) -> do
             gid <- checkIx "attribute group id" gidW
-            idx <- checkIx "attribute index" idxW
+            if gid /= expected
+              then Left ("bitcode paramattr-group block: non-sequential group id "
+                         ++ show gid ++ " (expected " ++ show expected ++ ")")
+              else Right ()
+            idx <- checkAttrIndex idxW
+            if null items
+              then Left "bitcode paramattr-group block: empty attribute group"
+              else Right ()
             attrs <- decAttrs items
-            if Map.member gid m
-              then Left "bitcode: duplicate attribute group"
-              else go (Map.insert gid (idx, attrs) m) rest
+            go (Map.insert gid (idx, attrs) m) (expected + 1) rest
           _ -> Left "bitcode paramattr-group block: bad ENTRY record"
       | otherwise = Left ("bitcode paramattr-group block: unknown record code "
                           ++ show (recCode r))
 
 -- | Decode @PARAMATTR_BLOCK@: @ENTRY@ records list group ids.
-decLists :: Block -> Either String (Map Int [Int])
-decLists blk = go Map.empty 1 (blkItems blk)
+--
+-- See Note [W278 string and paramattr bounds]: lists must be non-empty
+-- and reference existing groups exactly once (the writer never emits
+-- an empty list, a dangling id, or a repeated group).
+decLists :: Map Int (Int, [LlvmAttr]) -> Block -> Either String (Map Int [Int])
+decLists groups blk = go Map.empty 1 (blkItems blk)
   where
     go :: Map Int [Int] -> Int -> [Item] -> Either String (Map Int [Int])
     go m _ [] = Right m
@@ -1053,10 +1128,22 @@ decLists blk = go Map.empty 1 (blkItems blk)
             ++ show (blkId b))
     go m lid (ItRec r : rest)
       | recCode r == 2 = do
+          if null (recNums r)
+            then Left "bitcode paramattr block: empty attribute list"
+            else Right ()
           gids <- mapM (checkIx "attribute group id") (recNums r)
+          checkGids Map.empty gids
           go (Map.insert lid gids m) (lid + 1) rest
       | otherwise = Left ("bitcode paramattr block: unknown record code "
                           ++ show (recCode r))
+    checkGids :: Map Int () -> [Int] -> Either String ()
+    checkGids _ [] = Right ()
+    checkGids seen (g : gs)
+      | g < 1 || not (Map.member g groups) =
+          Left ("bitcode paramattr block: unknown attribute group: " ++ show g)
+      | Map.member g seen =
+          Left ("bitcode paramattr block: duplicate attribute group in list: " ++ show g)
+      | otherwise = checkGids (Map.insert g () seen) gs
 
 -- ---------------------------------------------------------------------------
 -- * Constants
@@ -1539,7 +1626,7 @@ decodeModule blk stab = do
     _ -> Left "bitcode: MODULE_BLOCK must declare VERSION = [2]"
   types <- maybe (Left "bitcode: missing TYPE_BLOCK") decTypes (rmTypeBlk rm)
   groups <- maybe (Right Map.empty) decGroups (rmGrpBlk rm)
-  lists <- maybe (Right Map.empty) decLists (rmAttrBlk rm)
+  lists <- maybe (Right Map.empty) (decLists groups) (rmAttrBlk rm)
   let names = indexMap
         (map rgName (rmGlobals rm)
          ++ map rfName (rmFuncs rm)
@@ -2393,6 +2480,8 @@ decFunction ge rf params blk = case blkItems blk of
         go cRev oRev (ItBlk b : rest)
           | blkId b == blkConstants =
               go (reverse (blkItems b) ++ cRev) oRev rest
+          | blkId b == blkMetadata =
+              Left "bitcode function block: METADATA_BLOCK is not supported"
           | blkId b == 0 || blkId b == blkIdent = go cRev oRev rest
           | otherwise =
               Left ("bitcode function block: unknown nested block "

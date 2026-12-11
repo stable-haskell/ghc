@@ -48,7 +48,7 @@ import Data.Maybe (fromMaybe)
 import Data.Ord (comparing)
 import Data.Set (Set)
 import qualified Data.Set as Set
-import Data.Word (Word32, Word64)
+import Data.Word (Word8, Word32, Word64)
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 
 -- ---------------------------------------------------------------------------
@@ -311,13 +311,24 @@ attrKindCode ASignExt      = 24
 -- | Encode one attribute inside a group: enum attributes as @[0, kind]@,
 -- integer attributes as @[1, kind, value]@ (matches @writeAttributeGroupTable@).
 encAttr :: LlvmAttr -> [Word64]
-encAttr a@(AUwtable v)  = [1, attrKindCode a, fromIntegral v]
+-- Note [W278 writer string and valued-attr bounds]: @AUwtable@ values
+-- outside LLVM's @0\/1\/2@ and alignments past @2^62@ wrapped through
+-- 'fromIntegral' into bare words a downstream verifier (and this
+-- module's own reader) must refuse; byte strings likewise wrapped
+-- chars past 255 mod 256 and had no length bound. Both now fail loudly
+-- at emission, mirroring the reader. The writer never emits a
+-- @METADATA_BLOCK@ (block 14); the reader refuses it by name.
+encAttr a@(AUwtable v)
+  | v < 0 || v > 2 = werr ("bad uwtable value: " ++ show v)
+  | otherwise      = [1, attrKindCode a, fromIntegral v]
 -- An attribute alignment outside LLVM's rule (positive power of two)
 -- would sail through as a bare word and die in a downstream verifier;
 -- refuse it at emission instead.
 encAttr a@(AAlign v)
   | v <= 0 || v .&. (v - 1) /= 0 =
       werr ("invalid attribute alignment: " ++ show v)
+  | v > 4611686018427387904 =  -- 2^62, the reader's exponent ceiling
+      werr ("invalid attribute alignment (too large): " ++ show v)
   | otherwise = [1, attrKindCode a, fromIntegral v]
 encAttr a               = [0, attrKindCode a]
 
@@ -765,9 +776,37 @@ buildStrtab m = (tab, size, bytes)
         in (Map.insert s off t, off + BS.length bs, bs : racc)
     bytes = BS.concat (reverse revBss)
 
--- | String bytes (ASCII\/UTF-8 raw bytes; the reader indexes by byte).
+-- | Maximum emitted byte-string length (See Note [W278 writer string
+-- and valued-attr bounds]; mirrors the reader's @maxStringBytes@).
+maxStringBytes :: Int
+maxStringBytes = 65536
+
+-- | One character as a byte, refusing codepoints past 255 instead of
+-- wrapping them mod 256 (See Note [W278 writer string and valued-attr
+-- bounds]).
+byteWord8 :: String -> Char -> Word8
+byteWord8 ctx c
+  | fromEnum c <= 0xFF = fromIntegral (fromEnum c)
+  | otherwise = werr (ctx ++ ": string byte out of range: " ++ show c)
+
+-- | Refuse an over-long byte string at emission.
+checkedString :: String -> String -> ()
+checkedString ctx s
+  | length s > maxStringBytes =
+      werr (ctx ++ ": string length exceeds bound: " ++ show (length s))
+  | otherwise = ()
+
+-- | A checked string as bitcode operand words, one per byte.
+byteWords :: String -> String -> [Word64]
+byteWords ctx s =
+  checkedString ctx s `seq` map (fromIntegral . byteWord8 ctx) s
+
+-- | String bytes (ASCII raw bytes; the reader indexes by byte, and
+-- refuses any byte past 255 -- see Note [W278 writer string and
+-- valued-attr bounds]).
 strBytes :: String -> ByteString
-strBytes = BS.pack . map (fromIntegral . fromEnum)
+strBytes s = checkedString "string table name" s
+  `seq` BS.pack (map (byteWord8 "string table name") s)
 
 -- | Collect section names in first-use order (globals then functions).
 --
@@ -2644,7 +2683,7 @@ encodeModule m0 = checkTargetTripleLayout m `seq` checkModuleAudit m `seq` check
   emitMagic
   -- Identification block.
   enterBlock identBlock 2
-  rec identCodeString (map (fromIntegral . fromEnum) producer)
+  rec identCodeString (byteWords "producer string" producer)
   rec identCodeEpoch [0]
   exitBlock
   emitModule
@@ -2680,16 +2719,14 @@ encodeModule m0 = checkTargetTripleLayout m `seq` checkModuleAudit m `seq` check
         mapM_ (rec paramAttrEntry . map fromIntegral) ll
         exitBlock
       if null (modTriple m) then pure ()
-      else rec modCodeTriple (map (fromIntegral . fromEnum) (modTriple m) :: [Word64])
+      else rec modCodeTriple (byteWords "target triple" (modTriple m))
       if null (effectiveDataLayout m) then pure ()
-      else rec modCodeDatalayout (map (fromIntegral . fromEnum) (effectiveDataLayout m))
-      mapM_ (\s -> rec modCodeSectionName
-                     (map (fromIntegral . fromEnum) s))
+      else rec modCodeDatalayout (byteWords "data layout" (effectiveDataLayout m))
+      mapM_ (\s -> rec modCodeSectionName (byteWords "section name" s))
             (map fst (sortBy (comparing snd)
                              (Map.toList (envSections env0))))
       if null (modSourceFile m) then pure ()
-      else rec modCodeSourceFilename
-               (map (fromIntegral . fromEnum) (modSourceFile m))
+      else rec modCodeSourceFilename (byteWords "source filename" (modSourceFile m))
       mapM_ (emitGlobal env0) (modGlobals m)
       mapM_ (emitFuncDecl env0) (modFuncs m)
       mapM_ (emitAlias env0) (modAliases m)
