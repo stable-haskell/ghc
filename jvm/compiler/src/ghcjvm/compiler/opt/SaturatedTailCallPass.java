@@ -219,6 +219,26 @@ import java.util.Set;
  * a let-stepped wrapper forwarding to a plain/framed terminus keeps
  * its own lets. Recursive or join-point lets and function-valued
  * let binds never peel.
+ *
+ * <p>Note [Local-only capture lists in rebuilt lets]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * A closure free list may name locals only: JSTG verify refuses a
+ * non-local (top-level or external, {@code module != null}) ident in
+ * any closure's capture list. A peeled let thunk therefore peels
+ * only when every ident on its stored free list is already local
+ * (see {@link #peelPlainLetBinds}); a layer naming a non-local free
+ * never peels, so its wrapper never registers. At a saturated site
+ * the rebuilt thunk's free list is remapped key-for-key through
+ * {@link #rebuildFreeList}: a formal substituted by a local site
+ * actual stays captured, a formal substituted by a literal drops
+ * out, and a formal substituted by a top-level or external actual
+ * also drops out — the substituted body references that binding
+ * directly, and top-level/external references need no capture slot
+ * (the same exemption the verifier's capture check applies). Two
+ * formals substituted by the same actual collapse to one entry, so
+ * the rebuilt list never carries a duplicate key either. A null
+ * ident, a null key, or a variable actual with a null ident fails
+ * the rebuild closed and the site keeps its original call.
  */
 public final class SaturatedTailCallPass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
@@ -533,6 +553,18 @@ public final class SaturatedTailCallPass implements JstgPass {
       if (b.rhs() instanceof Closure cl) {
         if (cl.body() == null || cl.args() == null || !cl.args().isEmpty()) {
           return null;
+        }
+        // See Note [Local-only capture lists in rebuilt lets]: a
+        // peeled thunk may capture locals only, so a stored free
+        // list naming a top-level/external (or null) ident keeps
+        // the layer from peeling at all.
+        if (cl.free() == null) {
+          return null;
+        }
+        for (Ident f : cl.free()) {
+          if (f == null || f.key() == null || !f.isLocal()) {
+            return null;
+          }
         }
       } else if (!(b.rhs() instanceof ConRhs)) {
         return null;
@@ -1264,7 +1296,8 @@ public final class SaturatedTailCallPass implements JstgPass {
   /**
    * Substitute {@code sub} in one peeled let right-hand side: a
    * nullary thunk body through {@link Substitution} (its stored free
-   * list remaps key-for-key, dropping literal-substituted keys), or
+   * list remaps through {@link #rebuildFreeList}, dropping
+   * literal-substituted and non-local keys), or
    * constructor fields argument-for-argument. Null (fail closed) on
    * any other shape or a substitution refusal.
    */
@@ -1277,18 +1310,13 @@ public final class SaturatedTailCallPass implements JstgPass {
       if (body == null) {
         return null;
       }
-      List<Ident> free = new ArrayList<>(cl.free() == null ? 0 : cl.free().size());
-      if (cl.free() != null) {
-        for (Ident id : cl.free()) {
-          Arg a = sub.get(id.key());
-          if (a == null) {
-            free.add(id);
-          } else if (a instanceof VarArg v) {
-            free.add(v.id());
-          }
-        }
+      // See Note [Local-only capture lists in rebuilt lets]: the
+      // rebuilt capture list names locals only, deduplicated.
+      List<Ident> free = rebuildFreeList(cl.free(), sub);
+      if (free == null) {
+        return null;
       }
-      return new Closure(cl.update(), cl.ccs(), List.copyOf(free), cl.args(), body,
+      return new Closure(cl.update(), cl.ccs(), free, cl.args(), body,
           cl.typeReps(), cl.deadEnd());
     }
     if (rhs instanceof ConRhs cr) {
@@ -1300,6 +1328,53 @@ public final class SaturatedTailCallPass implements JstgPass {
       return new ConRhs(cr.ccs(), cr.con(), List.copyOf(args), cr.ticks());
     }
     return null;
+  }
+
+  /**
+   * Remap one peeled thunk's stored free list through the site
+   * substitution for the rebuilt closure at a retargeted site. See
+   * Note [Local-only capture lists in rebuilt lets]: an unsubstituted
+   * entry passes through, a literal-substituted entry drops out, a
+   * variable-substituted entry follows its actual, and any resulting
+   * non-local (top-level/external) ident drops out as well — the
+   * substituted body references that binding directly and needs no
+   * capture slot for it. Duplicate keys (two formals substituted by
+   * the same actual) collapse to their first occurrence. Returns
+   * null (fail closed) on a null ident, a null key, or a variable
+   * actual carrying a null ident, so the caller keeps the site's
+   * original call instead of rebuilding a malformed capture list.
+   */
+  private static List<Ident> rebuildFreeList(List<Ident> stored, Map<String, Arg> sub) {
+    if (stored == null) {
+      return List.of();
+    }
+    List<Ident> free = new ArrayList<>(stored.size());
+    Set<String> seen = new HashSet<>(stored.size() * 2 + 1);
+    for (Ident id : stored) {
+      if (id == null || id.key() == null) {
+        return null;
+      }
+      Arg a = sub.get(id.key());
+      Ident cand;
+      if (a == null) {
+        cand = id;
+      } else if (a instanceof VarArg v) {
+        if (v.id() == null || v.id().key() == null) {
+          return null;
+        }
+        cand = v.id();
+      } else {
+        // A literal substitution consumes the capture entirely.
+        continue;
+      }
+      if (!cand.isLocal()) {
+        continue;
+      }
+      if (seen.add(cand.key())) {
+        free.add(cand);
+      }
+    }
+    return List.copyOf(free);
   }
 
   /** Re-wrap the peeled profiling ticks outside a retargeted site. */
