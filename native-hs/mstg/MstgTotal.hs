@@ -11,6 +11,8 @@ module MstgTotal
   ( indexList
   , lastMay
   , snocView
+  , headMay
+  , zipExactMay
   , hexDigitChar
   , padHexLeft
   ) where
@@ -56,6 +58,30 @@ snocView (x : xs) = Just (go [] x xs)
   where
     go acc l [] = (reverse acc, l)
     go acc l (y : ys) = go (l : acc) y ys
+
+-- | Total 'head': 'Nothing' on the empty list.
+headMay :: [a] -> Maybe a
+headMay [] = Nothing
+headMay (x : _) = Just x
+
+-- Note [Exact pairing or refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'zip' and 'zipWith' silently truncate to the shorter list. That
+-- truncation is a latent miscompilation whenever two lists must pair
+-- one-to-one (let binders with their RHSs in 'StgToMstg', binders with
+-- their registered renamer identities in 'StgToMstgDriver'): a length
+-- drift introduced by a later edit would drop a binding without any
+-- diagnostic. 'zipExactMay' makes the pairing exact or refused:
+-- 'Nothing' on any length mismatch, and callers handle 'Nothing'
+-- fail-closed (a recorded translation error, never a dropped binder).
+-- On equal-length inputs, which every current call site constructs by
+-- mapping over one list, the result is identical to 'zip'.
+
+-- | Total exact zip: 'Nothing' unless both lists have the same length.
+zipExactMay :: [a] -> [b] -> Maybe [(a, b)]
+zipExactMay [] [] = Just []
+zipExactMay (x : xs) (y : ys) = ((x, y) :) <$> zipExactMay xs ys
+zipExactMay _ _ = Nothing
 
 -- | Total hex digit: 'Just' for 0..15, 'Nothing' otherwise.
 hexDigitChar :: Int -> Maybe Char

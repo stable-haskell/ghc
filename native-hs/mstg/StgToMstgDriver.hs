@@ -121,6 +121,7 @@ import MstgBridge (fromJstgDoc)
 import MstgCodec (freezeBinary, freezeText)
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (MstgOptEnv (..), defaultOptEnv, defaultPipeline, runMstgPipeline)
+import MstgTotal (zipExactMay)
 import StgToMstg (StgInput (..), demandInfoKey, exportMstgModule)
 
 driverVersion :: String
@@ -419,8 +420,10 @@ instance Monad Ren where
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The renamer's old-to-new map is lexically scoped: 'withSavedRenMap'
 -- snapshots it around closure formals, a case binder with its
--- alternatives, each alternative's binders, and each @let@ group with
--- its body, restoring it on exit (counters keep advancing, see
+-- alternatives, each alternative's binders, each @let@ group with
+-- its body, the @MTmcLoop@ hole (over its input, nil node and function
+-- identities), and the @MSimdCountedLoop@ index (over its body only),
+-- restoring it on exit (counters keep advancing, see
 -- Note [Module-wide local identities]). Previously registrations
 -- leaked into sibling scopes: harmless while 'StgToMstg.allocLocal'
 -- keeps old identities unique within a top-level item, but a single
@@ -480,9 +483,17 @@ renameLocalsModule mm = mm {mstgItems = fst (runRen (mapM renItem (mstgItems mm)
           pure (MStringItem binder' hex)
     bindsRenamed binds = do
       ids <- mapM (\(MstgBind b _) -> registerIdent (binderIdent b)) binds
+      -- See Note [Exact pairing or refusal] in "MstgTotal": 'ids' comes
+      -- from mapping over 'binds' itself, so the lengths agree by
+      -- construction; the exact zip keeps a future drift from silently
+      -- truncating away a binding (the 'Nothing' fallback is unreachable
+      -- today and only keeps this pure renamer total).
+      let pairs = case zipExactMay binds ids of
+            Just ps -> ps
+            Nothing -> zip binds ids
       mapM (\(MstgBind b r, i) -> do
               r' <- rhsRenamed r
-              pure (MstgBind b {binderIdent = i} r')) (zip binds ids)
+              pure (MstgBind b {binderIdent = i} r')) pairs
     rhsRenamed = \case
       MClosure u c free args body reps dead -> do
         free' <- mapM useIdent free
@@ -551,23 +562,36 @@ renameLocalsModule mm = mm {mstgItems = fst (runRen (mapM renItem (mstgItems mm)
       MAllocSelector n c a -> do c' <- useIdent c; a' <- argRenamed a; pure (MAllocSelector n c' a')
       MSpeculativeEval n f fb -> do f' <- exprRenamed f; fb' <- exprRenamed fb; pure (MSpeculativeEval n f' fb')
       MRegionVirtualCon c as -> do c' <- useIdent c; as' <- mapM argRenamed as; pure (MRegionVirtualCon c' as')
+      -- See Note [Scoped renamer registrations]: the loop hole bounds
+      -- 'input', 'nil' and the three function identities (the
+      -- 'freeVarsExprSet' scope in "MstgAst"), so its registration is
+      -- scoped to the loop node and restored on exit. Previously it
+      -- leaked into sibling scopes, retargeting later uses of a reused
+      -- old identity to the hole's fresh identity.
       MTmcLoop hole input nil a b c -> do
-        hole' <- binderRenamed hole
-        input' <- argRenamed input
-        nil' <- exprRenamed nil
-        a' <- useIdent a
-        b' <- useIdent b
-        c' <- useIdent c
+        (hole', input', nil', a', b', c') <- withSavedRenMap $ do
+          hole' <- binderRenamed hole
+          input' <- argRenamed input
+          nil' <- exprRenamed nil
+          a' <- useIdent a
+          b' <- useIdent b
+          c' <- useIdent c
+          pure (hole', input', nil', a', b', c')
         pure (MTmcLoop hole' input' nil' a' b' c')
       MManagedSlice a b c -> do
         a' <- argRenamed a
         b' <- argRenamed b
         c' <- argRenamed c
         pure (MManagedSlice a' b' c')
+      -- See Note [Scoped renamer registrations]: the counted-loop index
+      -- bounds 'body' only ('bound' is renamed outside its scope), so
+      -- its registration is scoped likewise and restored on exit.
       MSimdCountedLoop n idx bound body -> do
-        idx' <- binderRenamed idx
         bound' <- argRenamed bound
-        body' <- exprRenamed body
+        (idx', body') <- withSavedRenMap $ do
+          idx' <- binderRenamed idx
+          body' <- exprRenamed body
+          pure (idx', body')
         pure (MSimdCountedLoop n idx' bound' body')
       MMakeHaskellWeak k v fin -> do
         k' <- argRenamed k

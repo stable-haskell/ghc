@@ -130,7 +130,7 @@ import MstgAst
   , localIdent
   )
 import MstgCodec (freezeBinary, freezeText)
-import MstgTotal (padHexLeft)
+import MstgTotal (padHexLeft, zipExactMay)
 
 -- Note [Direct MSTG emission normalizations]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -484,9 +484,26 @@ globalId _entity n = case nameModule_maybe n of
   Nothing -> failWith ("external name without a module: " ++ occNameString occ) >> pure errorIdent
   Just m ->
     let (ns, parent) = nsPair occ
-     in pure (MstgIdent (Just (unitString (moduleUnit m))) (Just (moduleNameString (moduleName m))) ns (occNameString occ) parent Nothing)
+     in do
+          -- See Note [Unknown occurrence namespaces fail closed].
+          when (ns == "?") $ failWith ("unknown occurrence namespace: " ++ occNameString occ)
+          pure (MstgIdent (Just (unitString (moduleUnit m))) (Just (moduleNameString (moduleName m))) ns (occNameString occ) parent Nothing)
   where
     occ = nameOccName n
+
+-- Note [Unknown occurrence namespaces fail closed]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'nsPair' maps the four GHC 9.14 occurrence namespaces (var, data
+-- constructor, type variable, type/class) to @v@/@d@/@tv@/@t@ and every
+-- other namespace to @\"?\"@. The @\"?\"@ spelling is not an admitted
+-- MSTG identity namespace, so emitting it would manufacture an invalid
+-- identity that only a downstream linter could refuse (cryptically, and
+-- possibly after a silent mis-keying of the identity tables). The two
+-- monadic identity constructors ('allocLocal' for locals, 'globalId'
+-- for globals/top level) now record a translation error on @\"?\"@
+-- instead: the whole export refuses fail-closed. 'nsPair' itself stays
+-- pure (it also feeds the ordinal counter key), and on every GHC 9.14
+-- namespace the emitted identities are unchanged.
 
 resetLocals :: Ex ()
 resetLocals = modifySt $ \s -> s {stLocal = M.empty, stLocalOrd = M.empty}
@@ -515,6 +532,8 @@ allocLocal i = do
   let occ = nameOccName (idName i)
       nk = nsKey occ
       (ns, parent) = nsPair occ
+  -- See Note [Unknown occurrence namespaces fail closed].
+  when (ns == "?") $ failWith ("unknown occurrence namespace: " ++ occNameString occ)
   k <- getsSt (M.findWithDefault 0 nk . stLocalOrd)
   let j = MstgIdent Nothing Nothing ns (occNameString occ) parent (Just (fromIntegral k))
   modifySt $ \s -> s {stLocal = M.insert (key i) j (stLocal s), stLocalOrd = M.insert nk (k + 1) (stLocalOrd s)}
@@ -804,18 +823,38 @@ opResultReps (StgPrimOp p) ty
   | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of
       Just rs -> mapM repJ rs
       Nothing -> failWith "representation not known: operation result" >> pure []
-  | otherwise = concat <$> mapM (laneReps p) (laneTypes ty)
+  | otherwise = case laneTypes ty of
+      Just lanes -> concat <$> mapM (laneReps p) lanes
+      Nothing -> failWith "representation not known: operation result" >> pure []
 opResultReps _ ty = repsOf "operation result" ty
 
+-- Note [Total unboxed-tuple lanes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'laneTypes' used a guarded pattern @[dc] <- tyConDataCons tc@, so an
+-- unboxed-tuple tycon whose data-constructor count was not exactly one
+-- fell through to the single-lane case @[t]@: the whole tuple would be
+-- treated as one lane and could silently acquire a single whole-type
+-- representation. GHC 9.14 unboxed-tuple tycons always carry exactly
+-- one data constructor, so the fall-through was unreachable, but a
+-- silent fall-through on an extensible GHC sum type is exactly the
+-- INV-QUAL-004 hazard. 'laneTypes' is now total-explicit: 'Nothing'
+-- refuses the lane decomposition, and both callers handle 'Nothing'
+-- fail-closed (a recorded error here, 'Nothing' reps at the
+-- closure-type site). On every GHC 9.14 unboxed tuple the decomposition
+-- is byte-identical to the guarded version.
+
 -- | The unboxed-tuple lanes of a result type, recursively; any other type
--- is its own single lane.
-laneTypes :: Type -> [Type]
+-- is its own single lane. 'Nothing' when an unboxed-tuple tycon does not
+-- carry exactly one data constructor (see Note [Total unboxed-tuple lanes]).
+laneTypes :: Type -> Maybe [Type]
 laneTypes t = case splitTyConApp_maybe t of
   Just (tc, args)
-    | isUnboxedTupleTyCon tc
-    , [dc] <- tyConDataCons tc ->
-        concatMap (laneTypes . scaledThing) (dataConInstArgTys dc args)
-  _ -> [t]
+    | isUnboxedTupleTyCon tc -> tupleLanes tc args
+  _ -> Just [t]
+  where
+    tupleLanes tc args = case tyConDataCons tc of
+      [dc] -> concat <$> mapM (laneTypes . scaledThing) (dataConInstArgTys dc args)
+      _ -> Nothing
 
 -- | The primops that may use the @"lifted"@ representative for an
 -- unknowable result lane: exactly the five never-returning raise primops.
@@ -878,7 +917,7 @@ closureTypeRepsAtoms ty
   | isEmptyVarSet (tyCoVarsOfType ty) = case typePrimRep_maybe ty of
       Just rs -> Just <$> mapM repJ rs
       Nothing -> pure Nothing
-  | otherwise = case mapM typePrimRep_maybe (laneTypes ty) of
+  | otherwise = case laneTypes ty >>= mapM typePrimRep_maybe of
       Just rss -> Just <$> mapM repJ (concat rss)
       Nothing -> pure Nothing
 
@@ -990,6 +1029,12 @@ reconstructEmptyCaseWith trigger body ty appJ = do
 -- The binder carries the callee's concrete result reps.
 emitEmptyCase :: [MstgRep] -> MstgExpr -> Ex MstgExpr
 emitEmptyCase reps scrut = do
+  -- See Note [Total unboxed-tuple lanes] for the fail-closed pattern: the
+  -- trigger only ever offers non-empty reps (the P4 check in 'p4p5'), so
+  -- an empty list here is a defect, not a shape to lower. Record the
+  -- error (the whole export refuses) instead of emitting a zero-lane
+  -- @MMultiAlt 0@ marker that no reader admits.
+  when (null reps) $ failWith "empty-case reconstruction with no result representations"
   bid <- emptyCaseBinderId
   let binder = MstgBinder bid reps Nothing
   pure (MCase scrut binder (emptyCaseAltType reps) [])
@@ -1287,7 +1332,13 @@ exprExp mTail = \case
         rhss <- mapM (rhsB . snd) ps
         bj <- exprExp mTailLet body
         pure (binders, rhss, bj)
-      let binds = zipWith MstgBind binders rhss
+      -- See Note [Exact pairing or refusal] in "MstgTotal": binders and
+      -- RHSs are constructed by mapping over the same pair list, so the
+      -- lengths agree by construction; a mismatch is a defect and must
+      -- refuse, never silently truncate away a binding via 'zipWith'.
+      binds <- case zipExactMay binders rhss of
+        Just pairs -> pure (map (uncurry MstgBind) pairs)
+        Nothing -> failWith "let binders and RHSs length mismatch" >> pure (zipWith MstgBind binders rhss)
       -- No optFactsFields: See Note [Direct MSTG emission normalizations].
       pure (if tag == "let" then MLet isRec binds bj else MLetNoEscape isRec binds bj)
     alt mTailAlt (GenStgAlt con bs r) = do
