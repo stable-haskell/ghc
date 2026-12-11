@@ -79,6 +79,16 @@ import java.util.Set;
  * cannot leave a stale entry behind (such documents are rejected by
  * verification, and the pass refuses them independently).
  *
+ * <p>Note [Bounded forwarder chains]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Only {@code reentrant}, non-dead-end closures register (an updatable,
+ * single-entry, or dead-end wrapper carries sharing/dispatch semantics a
+ * bare call-through would silently drop; see Note [Saturated tail call] in
+ * {@code SaturatedTailCallPass}). Chain resolution is bounded by
+ * {@link #MAX_CHAIN_HOPS}: memoised termini carry their hop distance, so a
+ * chain longer than the bound resolves nowhere however its links were
+ * visited first, and adversarial documents cannot force unbounded walks.
+ *
  * <p>Note [B3 Opt Pass Throughput]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Throughput-only shapes: census and resolution maps are pre-sized from
@@ -96,6 +106,13 @@ public final class ForwarderCallThroughPass implements JstgPass {
 
   /** Profiling-agnostic cost centres a forwarder body may carry. */
   private static final Set<String> AGNOSTIC_CCS = Set.of("none", "dont-care");
+
+  /**
+   * Maximum forwarder-chain length collapsed in one document. Real wrapper
+   * chains are a few hops; anything longer fails closed (calls kept) rather
+   * than walking an adversarial chain. See Note [Bounded forwarder chains].
+   */
+  static final int MAX_CHAIN_HOPS = 32;
 
   @Override
   public String name() {
@@ -277,8 +294,12 @@ public final class ForwarderCallThroughPass implements JstgPass {
     }
   }
 
-  /** One collapsible forwarder: the external target plus its formal count. */
-  private record Target(Ident fun, int arity) {}
+  /**
+   * One collapsible forwarder: the external target, its formal count, and
+   * (on memoised termini only) the hop distance to that terminus. See Note
+   * [Bounded forwarder chains].
+   */
+  private record Target(Ident fun, int arity, int hops) {}
 
   /**
    * Register one forwarder candidate. See Note [Forwarder call-through].
@@ -294,6 +315,11 @@ public final class ForwarderCallThroughPass implements JstgPass {
       return;
     }
     if (cl.body() == null || cl.args().isEmpty() || !cl.free().isEmpty()) {
+      return;
+    }
+    // See Note [Bounded forwarder chains]: only reentrant, live closures
+    // inline; updatable/single-entry/dead-end wrappers keep their calls.
+    if (!"reentrant".equals(cl.update()) || cl.deadEnd()) {
       return;
     }
     if (!AGNOSTIC_CCS.contains(cl.ccs())) {
@@ -337,7 +363,7 @@ public final class ForwarderCallThroughPass implements JstgPass {
       ambiguous.add(key);
       return;
     }
-    forwarders.put(key, new Target(target, formals.size()));
+    forwarders.put(key, new Target(target, formals.size(), 0));
     ctx.recordMatch(NAME, FORWARD_CALL);
   }
 
@@ -383,8 +409,9 @@ public final class ForwarderCallThroughPass implements JstgPass {
     // Opt Pass Throughput]. Matches the loop below exactly (empty path
     // backfill is a no-op there).
     if (!bound.contains(first.fun().key())) {
-      memo.put(key, first);
-      return first;
+      Target term = new Target(first.fun(), first.arity(), 1);
+      memo.put(key, term);
+      return term;
     }
     Set<String> seen = new HashSet<>(8);
     List<String> path = null;
@@ -395,8 +422,19 @@ public final class ForwarderCallThroughPass implements JstgPass {
         if (hit.arity() != arity) {
           return null;
         }
-        backfillTerminus(memo, path, hit);
-        return hit;
+        // See Note [Bounded forwarder chains]: the memoised hop distance
+        // plus the hops walked here must stay within the bound.
+        int total = (path == null ? 0 : path.size()) + hit.hops();
+        if (total > MAX_CHAIN_HOPS) {
+          return null;
+        }
+        backfillTerminus(memo, path, hit.fun(), hit.arity(), total);
+        return new Target(hit.fun(), hit.arity(), total);
+      }
+      // Bail out of an unmemoised over-long walk after the bound (the
+      // terminal checks below still enforce the exact total).
+      if (path != null && path.size() > MAX_CHAIN_HOPS) {
+        return null;
       }
       if (!seen.add(cur)) {
         return null;
@@ -406,9 +444,14 @@ public final class ForwarderCallThroughPass implements JstgPass {
         return null;
       }
       if (!bound.contains(t.fun().key())) {
-        backfillTerminus(memo, path, t);
-        memo.put(cur, t);
-        return t;
+        int total = (path == null ? 0 : path.size()) + 1;
+        Target term = new Target(t.fun(), t.arity(), 1);
+        memo.put(cur, term);
+        if (total > MAX_CHAIN_HOPS) {
+          return null;
+        }
+        backfillTerminus(memo, path, t.fun(), t.arity(), total);
+        return new Target(t.fun(), t.arity(), total);
       }
       if (path == null) {
         path = new ArrayList<>(4);
@@ -420,12 +463,12 @@ public final class ForwarderCallThroughPass implements JstgPass {
 
   /** Backfill one resolved terminus over the hops that led to it. */
   private static void backfillTerminus(
-      Map<String, Target> memo, List<String> path, Target terminus) {
+      Map<String, Target> memo, List<String> path, Ident fun, int arity, int totalHops) {
     if (path == null) {
       return;
     }
     for (int i = 0, n = path.size(); i < n; i++) {
-      memo.putIfAbsent(path.get(i), terminus);
+      memo.putIfAbsent(path.get(i), new Target(fun, arity, totalHops - i));
     }
   }
 

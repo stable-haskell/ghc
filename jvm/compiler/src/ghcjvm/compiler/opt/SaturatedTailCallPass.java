@@ -106,6 +106,16 @@ import java.util.Set;
  * small-wrapper inliner, as are {@code let}-wrapped redirections, which
  * duplicate allocation discipline this redirection never touches.
  *
+ * <p>Note [Bounded saturated chains]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Chain resolution is bounded by {@link #MAX_CHAIN_HOPS} two ways: the
+ * visiting set caps {@code resolveOne} recursion depth (stack safety on
+ * adversarial documents, however long the chain), and each resolved wrapper
+ * records its composed hop distance so a chain longer than the bound fails
+ * closed however its links were visited first. Pattern indices are
+ * bounds-checked before substitution. Only saturated sites retarget, so an
+ * under-saturated (PAP-allocating) site keeps its partial application.
+ *
  * <p>Note [B3 Opt Pass Throughput]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Throughput-only shapes: the census/resolution maps and the sweep,
@@ -119,6 +129,13 @@ public final class SaturatedTailCallPass implements JstgPass {
 
   /** Rule name for match/rewrite statistics. */
   public static final String SAT_TAIL_CALL = "sat-tail-call";
+
+  /**
+   * Maximum wrapper-chain length resolved to a terminus. Real worker chains
+   * are a few hops; anything longer fails closed (calls kept). See Note
+   * [Bounded saturated chains].
+   */
+  static final int MAX_CHAIN_HOPS = 32;
 
   @Override
   public String name() {
@@ -251,6 +268,7 @@ public final class SaturatedTailCallPass implements JstgPass {
     final Frame frame;
     String terminusKey;
     Ident terminusFun;
+    int chainHops;
     List<Pattern> resolved;
     List<String> resolvedTicks;
 
@@ -378,6 +396,9 @@ public final class SaturatedTailCallPass implements JstgPass {
   private static void registerDirect(String key, List<String> formals,
       Map<String, Integer> formalIndex, List<String> ticks, App app,
       Map<String, Wrapper> wrappers, OptCtx ctx) {
+    if (app.fun() == null || app.fun().key() == null) {
+      return;
+    }
     String target = app.fun().key();
     if (target.equals(key)) {
       return;
@@ -520,6 +541,11 @@ public final class SaturatedTailCallPass implements JstgPass {
     if (w.resolved != null) {
       return w;
     }
+    // See Note [Bounded saturated chains]: cap recursion depth so an
+    // over-long chain fails closed instead of overflowing the stack.
+    if (visiting.size() >= MAX_CHAIN_HOPS) {
+      return null;
+    }
     if (!visiting.add(key)) {
       return null;
     }
@@ -533,6 +559,7 @@ public final class SaturatedTailCallPass implements JstgPass {
         }
         w.terminusKey = w.directTarget;
         w.terminusFun = w.directFun;
+        w.chainHops = 1;
         w.resolved = w.patterns;
         w.resolvedTicks = w.ticks;
         return w;
@@ -540,6 +567,7 @@ public final class SaturatedTailCallPass implements JstgPass {
       if (!tops.containsKey(w.directTarget)) {
         w.terminusKey = w.directTarget;
         w.terminusFun = w.directFun;
+        w.chainHops = 1;
         w.resolved = w.patterns;
         w.resolvedTicks = w.ticks;
         return w;
@@ -554,11 +582,20 @@ public final class SaturatedTailCallPass implements JstgPass {
       if (w.patterns.size() != next.formals.size()) {
         return null;
       }
+      // See Note [Bounded saturated chains]: composed hop distance bound
+      // (order-independent, unlike the recursion-depth cap alone).
+      int hops = 1 + next.chainHops;
+      if (hops > MAX_CHAIN_HOPS) {
+        return null;
+      }
       // Pre-sized: one entry per next-link pattern (see Note [B3 Opt Pass
       // Throughput]).
       List<Pattern> composed = new ArrayList<>(next.patterns.size());
       for (Pattern p : next.patterns) {
         if (p instanceof FormalAt f) {
+          if (f.index() < 0 || f.index() >= w.patterns.size()) {
+            return null;
+          }
           composed.add(w.patterns.get(f.index()));
         } else if (p instanceof LitAt l) {
           composed.add(l);
@@ -572,6 +609,7 @@ public final class SaturatedTailCallPass implements JstgPass {
       ticks.addAll(next.resolvedTicks);
       w.terminusKey = next.terminusKey;
       w.terminusFun = next.terminusFun;
+      w.chainHops = hops;
       w.resolved = List.copyOf(composed);
       w.resolvedTicks = List.copyOf(ticks);
       return w;
@@ -610,6 +648,10 @@ public final class SaturatedTailCallPass implements JstgPass {
         boolean ok = true;
         for (Pattern p : w.resolved) {
           if (p instanceof FormalAt f) {
+            if (f.index() < 0 || f.index() >= a.args().size()) {
+              ok = false;
+              break;
+            }
             actuals.add(a.args().get(f.index()));
           } else if (p instanceof ArmAt at) {
             Ident id = armIdent(w, at.key());
