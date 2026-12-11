@@ -279,7 +279,67 @@ def _th_inventory_stems() -> list[str]:
         return []
     return [line.strip() for line in lines
             if line.strip() and not line.strip().startswith("#")
-            and line.strip().startswith("GHC.Internal.TH.")]
+            and line.strip().startswith(("GHC.Internal.TH.", "GHC.Boot.TH."))]
+
+
+# Note [TH closure refs]: TH test programs (T20842, T20711, T23968,
+# T24111, TH_overloaded_csp, TH_viewPatPrint, TH_nameSpace, T10734)
+# link against BOTH TH units: ``ghc-boot-th-9.14`` (GHC.Boot.TH.*,
+# the boot TH surface real GHC links TH programs against) and
+# ``ghc-internal`` (GHC.Internal.TH.Syntax/Lift/Lib, staged by
+# refresh_boot_archive --stage-th-support). The inventory pins only
+# the ghc-internal stems, so Boot.TH refs were never located as
+# --ref-doc and TH programs compiled past missing units. The pinned
+# universe below is the ghc-boot-th-9.14 exposed-module list (its
+# TH.* modules, dependency order) plus the always-required
+# ghc-internal Syntax/Lift pair; stems join the inventory stems
+# deduplicated, in order, and docs are located bare or unit-prefixed
+# (``ghc-boot-th-9.14_GHC.Boot.TH.Syntax.jstg.json``).
+BOOT_TH_STEMS = (
+    "GHC.Boot.TH.Syntax",
+    "GHC.Boot.TH.Quote",
+    "GHC.Boot.TH.Lib.Map",
+    "GHC.Boot.TH.Lib",
+    "GHC.Boot.TH.Lift",
+    "GHC.Boot.TH.PprLib",
+    "GHC.Boot.TH.Ppr",
+)
+ALWAYS_TH_STEMS = ("GHC.Internal.TH.Syntax", "GHC.Internal.TH.Lift")
+# ghc-boot-th-9.14 also exposes the TH-adjacent peer modules
+# GHC.Boot.TH.Syntax/Quote bodies reference (language-extension and
+# foreign-source declarations); pin them in the same universe so a
+# Boot.TH doc referencing a peer locates it instead of compiling
+# past a missing unit (same failure shape as the TH.* stems).
+BOOT_TH_PEER_STEMS = (
+    "GHC.LanguageExtensions.Type",
+    "GHC.ForeignSrcLang.Type",
+    "GHC.Lexeme",
+)
+BOOT_TH_UNIT = "ghc-boot-th-9.14"
+
+
+def th_doc_stem(name: str) -> str:
+    """Bare module stem of a closure document file name.
+
+    ``ghc-boot-th-9.14_GHC.Boot.TH.Syntax.jstg.json`` ->
+    ``GHC.Boot.TH.Syntax``; bare names pass through unchanged.
+    Total: unknown shapes return the ``.jstg.json``-stripped name.
+    """
+    stem = _doc_stem(Path(name))
+    _head, sep, tail = stem.partition("_")
+    if sep and tail[:1].isupper():
+        return tail
+    return stem
+
+
+def _th_stems() -> list[str]:
+    """TH ref-doc stem universe: inventory + ghc-boot-th + always pair."""
+    seen: list[str] = []
+    for stem in (*_th_inventory_stems(), *BOOT_TH_STEMS, *ALWAYS_TH_STEMS,
+                 *BOOT_TH_PEER_STEMS):
+        if stem not in seen:
+            seen.append(stem)
+    return seen
 
 
 def _th_ref_docs(boot_docs, closure_docs, closure_dir, build_dir, prefix):
@@ -300,7 +360,7 @@ def _th_ref_docs(boot_docs, closure_docs, closure_dir, build_dir, prefix):
     the installed prefix docs, in that order. Returns (found, missing)
     in inventory order, deduplicated by document name.
     """
-    stems = _th_inventory_stems()
+    stems = _th_stems()
     if not stems:
         return [], []
 
@@ -320,10 +380,19 @@ def _th_ref_docs(boot_docs, closure_docs, closure_dir, build_dir, prefix):
         hit = by_name.get(f"{stem}.jstg.json")
         if hit is not None:
             return hit
+        # Out-of-tree units stage unit-prefixed docs (ghc-boot-th-9.14_
+        # GHC.Boot.TH.Syntax.jstg.json, ghc-internal-9.1401_GHC.Internal
+        # .TH.Lift.jstg.json); bare-name lookup alone misses them.
+        for name in sorted(by_name):
+            if th_doc_stem(name) == stem:
+                return by_name[name]
         for directory in search_dirs:
             candidate = directory / f"{stem}.jstg.json"
             if candidate.is_file():
                 return candidate
+            prefixed = sorted(directory.glob(f"*_{stem}.jstg.json"))
+            if prefixed:
+                return prefixed[0]
         return None
 
     needed, found_by_stem = [], {}
