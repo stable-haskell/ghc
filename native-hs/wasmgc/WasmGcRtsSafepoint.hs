@@ -97,6 +97,9 @@ module WasmGcRtsSafepoint
   , checkYieldSpillCountW290
   , checkCrossFrameSlotsW290
   , checkDuplicateRootsW290
+  , checkCanonicalOrderW291
+  , checkRegisteredRootsW291
+  , checkCanonicalSafepointW291
   ) where
 
 import Data.Bits (setBit, testBit)
@@ -1242,3 +1245,80 @@ checkCanonicalSafepointW290 table edges roots = do
   checkCrossFrameSlotsW290 (stFrames table)
   checkDuplicateRootsW290 roots
   checkSafepointLiveness (stFrames table) roots
+
+-- Note [Canonical safepoint admission (W291)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The W290 fused pass still admitted three table shapes.
+-- First, canonical order: 'canonSafepointTable' sorts polls by
+-- loop id, frames by frame id and live slots ascending, but the
+-- admission pass accepted any permutation, so two tables with
+-- identical content admitted (and emitted) byte-differently.
+-- Second, a declared root with @rdRegistered = False@ passed
+-- whenever no live slot named its handle, even though the table
+-- itself declares an unregistered handle at the yield boundary.
+-- Third, the weak-finalizer graph was never part of the fused
+-- bundle: a cyclic resurrection graph sat beside an otherwise
+-- canonical table unchecked.  'checkCanonicalSafepointW291'
+-- closes all three gaps over the W290 verdicts
+-- (See Note [Canonical safepoint admission (W290)]).
+
+-- | Require one safepoint table in canonical emission order:
+-- poll loop ids strictly ascending, frame ids strictly ascending,
+-- and every frame's live-slot vector strictly ascending (the
+-- exact order 'canonSafepointTable' emits).  A permuted table is
+-- refused fail-closed instead of being silently re-sorted at a
+-- different layer (See Note [Canonical safepoint admission
+-- (W291)]).
+checkCanonicalOrderW291 :: SafepointTable -> Either String ()
+checkCanonicalOrderW291 table = do
+  checkAscending
+    "safepoint polls not in canonical order"
+    (map ppLoopId (stPolls table))
+  checkAscending
+    "safepoint frames not in canonical order"
+    (map sfId (stFrames table))
+  mapM_ checkFrameLive (stFrames table)
+  where
+    checkFrameLive :: StackFrame -> Either String ()
+    checkFrameLive frame =
+      checkAscending
+        ( "live slots not in canonical order in frame "
+            ++ show (sfId frame)
+        )
+        (sfLive frame)
+    checkAscending :: String -> [Word32] -> Either String ()
+    checkAscending _ [] = Right ()
+    checkAscending _ [_] = Right ()
+    checkAscending msg (first : rest@(second : _))
+      | first < second = checkAscending msg rest
+      | otherwise = safepointErr msg
+
+-- | Refuse any declared root that the RTS never registered: an
+-- unregistered handle named in the boundary's own root table is
+-- a raw reference escape declaration (INV-HEAP-005), whether or
+-- not a live slot happens to name it at this boundary
+-- (See Note [Canonical safepoint admission (W291)]).
+checkRegisteredRootsW291 :: [RootDesc] -> Either String ()
+checkRegisteredRootsW291 roots = mapM_ checkRoot roots
+  where
+    checkRoot :: RootDesc -> Either String ()
+    checkRoot root
+      | rdRegistered root = Right ()
+      | otherwise =
+          safepointErr
+            ("unregistered root handle: " ++ show (rdHandle root))
+
+-- | Admit one safepoint bundle under the canonical lowering
+-- (W291): the W290 admission, canonical poll\\/frame\\/live-slot
+-- ordering, every declared root registered, and a well-formed
+-- weak-finalizer graph with no self-revival edge or directed
+-- resurrection cycle ('checkFinalizerGraphB3').  Any violation
+-- fails closed with the @rts-safepoint:@ prefix
+-- (See Note [Canonical safepoint admission (W291)]).
+checkCanonicalSafepointW291
+  :: SafepointTable -> [LoopEdge] -> [RootDesc] -> [FinalizerEdge] -> Either String ()
+checkCanonicalSafepointW291 table edges roots fins = do
+  checkCanonicalSafepointW290 table edges roots
+  checkCanonicalOrderW291 table
+  checkRegisteredRootsW291 roots
+  checkFinalizerGraphB3 fins

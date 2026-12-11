@@ -101,6 +101,10 @@ module WasmGcExnDispatch
   , checkCastDispatchSubtype
   , checkThrowRouteW290
   , checkCanonicalExnDispatchW290
+  , checkArmShadowingW291
+  , checkTryResultShapeW291
+  , checkCatchRoutableW291
+  , checkCanonicalExnDispatchW291
   ) where
 
 import Data.Word (Word8, Word32)
@@ -109,7 +113,7 @@ import qualified Data.ByteString as BS
 import Data.ByteString (ByteString)
 
 import WasmGcAbiImport (encodeFuncType)
-import WasmGcAst (CompositeType (..), FuncType, HeapType (..), SubType (..))
+import WasmGcAst (CompositeType (..), FuncType (..), HeapType (..), SubType (..))
 import qualified Data.Set as Set
 import qualified WasmGcLeb128 as L
 
@@ -1327,3 +1331,159 @@ checkCanonicalExnDispatchW290
     checkResult (TryOne (EV_Ref (ExnRef _ EH_NoExn))) =
       exnErr "try_table result type noexn is uninhabited"
     checkResult _ = Right ()
+
+-- Note [Canonical exception dispatch admission (W291)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The W290 fused pass still admitted three dispatch shapes.
+-- First, arm-vs-arm shadowing: 'checkCastDispatch' refuses an
+-- exact duplicate arm type and 'checkCastDispatchSubtype' proves
+-- every arm below the scrutinee, but a general arm placed before
+-- a narrower arm (header first, leaf second) always fires first,
+-- so the leaf handler is dead; an arm naming the scrutinee type
+-- itself always fires and makes the fallthrough dead.  Second,
+-- the @try_table@ result annotation was only count-checked: a
+-- @TrySig@ naming a struct type or a signature with parameters
+-- (never a legal block type) and a @TryOne@ concrete reference
+-- past the type table both passed.  Third, a catch arm could name
+-- a declared tag outside the RTS sync\\/async pair, which
+-- 'routeThrow' refuses to classify, so its handler could never be
+-- reached by a routable throw.  'checkCanonicalExnDispatchW291'
+-- closes all three gaps over the W290 verdicts
+-- (See Note [Canonical exception dispatch admission (W290)]).
+
+-- | Refuse shadowed dispatch arms: no arm may name the scrutinee
+-- type itself (it always fires, shadowing the fallthrough), and
+-- no later arm may name a type at or below an earlier arm's type
+-- (the earlier @br_on_cast@ always takes those values first, so
+-- the later handler is dead).  Specific-before-general arm order
+-- (a leaf arm before its supertype arm) is admitted: the leaf
+-- test fires first and the general arm still receives every
+-- remaining value (See Note [Canonical exception dispatch
+-- admission (W291)]).
+checkArmShadowingW291 :: [SubType] -> CastDispatch -> Either String ()
+checkArmShadowingW291 flat disp = do
+  mapM_ checkScrutineeArm (cdArms disp)
+  checkOrder [] (cdArms disp)
+  where
+    checkScrutineeArm :: CastArm -> Either String ()
+    checkScrutineeArm arm
+      | armType arm == cdScrutinee disp =
+          exnErr
+            ( "dispatch arm names the scrutinee type itself: "
+                ++ show (armType arm)
+                ++ " always fires and shadows the fallthrough"
+            )
+      | otherwise = Right ()
+    checkOrder :: [CastArm] -> [CastArm] -> Either String ()
+    checkOrder _ [] = Right ()
+    checkOrder earlier (arm : rest) = do
+      mapM_ (checkShadowed arm) earlier
+      checkOrder (arm : earlier) rest
+    checkShadowed :: CastArm -> CastArm -> Either String ()
+    checkShadowed later earlierArm
+      | isSubExnW290 flat (armType later) (armType earlierArm) =
+          exnErr
+            ( "shadowed dispatch arm type "
+                ++ show (armType later)
+                ++ " is at or below earlier arm type "
+                ++ show (armType earlierArm)
+            )
+      | otherwise = Right ()
+
+-- | Admit one @try_table@ result annotation against the flattened
+-- type table: a @TrySig@ must resolve to a function signature
+-- with empty parameters (a block type never consumes operands),
+-- and a @TryOne@ concrete heap reference must land inside the
+-- table.  Abstract and numeric results need no table lookup
+-- (See Note [Canonical exception dispatch admission (W291)]).
+checkTryResultShapeW291 :: [SubType] -> TryTable -> Either String ()
+checkTryResultShapeW291 flat tt =
+  case ttResult tt of
+    TryNoResult -> Right ()
+    TryOne val -> checkVal val
+    TrySig idx -> checkSig idx
+  where
+    checkVal :: ExnVal -> Either String ()
+    checkVal val =
+      case val of
+        EV_Ref ref -> checkRefHeap (erHeap ref)
+        _ -> Right ()
+    checkRefHeap :: ExnHeap -> Either String ()
+    checkRefHeap heap =
+      case heap of
+        EH_Var idx
+          | fromIntegral idx < length flat -> Right ()
+          | otherwise ->
+              exnErr
+                ( "try_table result heap type index out of range: "
+                    ++ show idx
+                )
+        _ -> Right ()
+    checkSig :: Word32 -> Either String ()
+    checkSig idx =
+      case lookupSubExnW290 flat idx of
+        Nothing ->
+          exnErr
+            ( "try_table signature index out of range: " ++ show idx )
+        Just sub ->
+          case stComp sub of
+            CT_Func (FuncType params _)
+              | null params -> Right ()
+              | otherwise ->
+                  exnErr
+                    ( "try_table signature must have empty parameters: "
+                        ++ show idx
+                    )
+            CT_Struct _ ->
+              exnErr
+                ( "try_table signature is not a function signature: "
+                    ++ show idx
+                )
+            CT_Array _ ->
+              exnErr
+                ( "try_table signature is not a function signature: "
+                    ++ show idx
+                )
+
+-- | Admit every catch arm only through a routable RTS tag: each
+-- tagged clause must classify under 'tagExnClass' (tag 0 sync,
+-- tag 1 async), so a handler for a tag no routable throw can
+-- carry is refused fail-closed instead of sitting dead in the
+-- table (See Note [Canonical exception dispatch admission
+-- (W291)]).
+checkCatchRoutableW291 :: [CatchClause] -> Either String ()
+checkCatchRoutableW291 clauses = mapM_ checkClause clauses
+  where
+    checkClause :: CatchClause -> Either String ()
+    checkClause clause =
+      case clauseTag clause of
+        Nothing -> Right ()
+        Just tag ->
+          case tagExnClass tag of
+            Right _ -> Right ()
+            Left err -> Left err
+
+-- | Admit one exception-dispatch bundle under the canonical
+-- lowering (W291): the W290 admission, unshadowed dispatch arms
+-- against the flattened type table, a well-shaped result
+-- annotation, and catch arms routed only through RTS sync\\/async
+-- tags.  Any violation fails closed with the @exn-dispatch:@
+-- prefix (See Note [Canonical exception dispatch admission
+-- (W291)]).
+checkCanonicalExnDispatchW291
+  :: Word32
+  -> Word32
+  -> Word32
+  -> [SubType]
+  -> MaskState
+  -> Word32
+  -> TryTable
+  -> CastDispatch
+  -> Either String ()
+checkCanonicalExnDispatchW291
+  typeCount tagCount labelBound flat mask tag tt disp = do
+    checkCanonicalExnDispatchW290
+      typeCount tagCount labelBound flat mask tag tt disp
+    checkArmShadowingW291 flat disp
+    checkTryResultShapeW291 flat tt
+    checkCatchRoutableW291 (ttCatches tt)

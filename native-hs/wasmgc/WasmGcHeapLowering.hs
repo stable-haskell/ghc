@@ -115,6 +115,10 @@ module WasmGcHeapLowering
   , checkMutableFieldAccessW290
   , checkCastSubtypeEdgesW290
   , checkTagDeclShapesW290
+  , checkCanonicalPrefixW291
+  , checkSupertypeDeclsW291
+  , checkPackedAccessW291
+  , checkCanonicalHeapW291
   , probeHeapModule
   , emitProbeBytes
   , probeExternalValidatorNames
@@ -2514,3 +2518,210 @@ checkCanonicalHeapW290 mod_ = do
   checkTagDeclShapesW290 flat mod_
   where
     flat = flattenTypes (wmTypes mod_)
+
+-- Note [Canonical heap admission (W291)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The W290 fused pass still admitted four descriptor shapes the
+-- canonical lowering never emits.  First, a drifted first type
+-- group (an immutable thunk value slot, a swapped payload field)
+-- passed whenever no body site touched the drifted field, because
+-- 'checkClosureShapes' pins exactly five subtypes while lowered
+-- modules legitimately append further types after the canonical
+-- group.  Second, declared supertype edges were never themselves
+-- validated: a forward supertype reference, a final supertype, or
+-- a struct subtype whose fields do not extend its supertype's
+-- fields as a prefix all passed 'checkRecContractive', which only
+-- refuses empty, function-only and cyclic groups.  Third,
+-- @struct.get_s@\\/@struct.get_u@ and @array.get_s@\\/@array.get_u@
+-- on an unpacked (@ST_Val@) field or element passed the field and
+-- array gates, which bound indices but never storage sorts; the
+-- signed\\/unsigned forms are only defined on packed @i8@\\/@i16@
+-- storage.  Fourth, @BT_Type@ block annotations and tail-call
+-- position\\/signature discipline stayed outside the fused pass.
+-- 'checkCanonicalHeapW291' closes all four gaps over the W290
+-- verdicts (See Note [Canonical heap lowering admission (W290)]).
+
+-- | Require the first declared type group to be exactly the
+-- canonical closure group ('closureRecGroup'): later groups may
+-- append further heap types, but the five canonical descriptors at
+-- indices 0--4 must keep their pinned finality, supertype edges,
+-- field mutabilities and value sorts, so a drifted group fails
+-- closed even when no use site touches the drifted field
+-- (See Note [Canonical heap admission (W291)]).
+checkCanonicalPrefixW291 :: WasmModule -> Either String ()
+checkCanonicalPrefixW291 mod_ =
+  case wmTypes mod_ of
+    (grp : _)
+      | grp == closureRecGroup -> Right ()
+      | otherwise ->
+          heapErr
+            "first type group is not the canonical closure group"
+    [] ->
+      heapErr "first type group is not the canonical closure group"
+
+-- | Admit every declared supertype edge in a flattened type table:
+-- each supertype index must resolve to an earlier, non-final type
+-- of the same composite kind, named at most once per declaration;
+-- a struct subtype's fields must extend its supertype's fields as
+-- an exact prefix, an array subtype must keep its supertype's
+-- element field, and a function subtype must keep its supertype's
+-- signature (the canonical lowering declares no widening function
+-- subtypes).  Any violation fails closed with the
+-- @heap-lowering:@ prefix (See Note [Canonical heap admission
+-- (W291)]).
+checkSupertypeDeclsW291 :: [SubType] -> Either String ()
+checkSupertypeDeclsW291 flat = mapM_ checkOne (zip indices flat)
+  where
+    indices :: [Word32]
+    indices = map fromIntegral [0 :: Int ..]
+    checkOne :: (Word32, SubType) -> Either String ()
+    checkOne (idx, sub) = do
+      checkDistinct idx (stSupers sub)
+      mapM_ (checkSuper idx sub) (stSupers sub)
+    checkDistinct :: Word32 -> [Word32] -> Either String ()
+    checkDistinct idx supers
+      | length (nub supers) == length supers = Right ()
+      | otherwise =
+          heapErr
+            ( "duplicate declared supertype at type " ++ show idx )
+    checkSuper :: Word32 -> SubType -> Word32 -> Either String ()
+    checkSuper idx sub sup = do
+      supSub <- requireSuper sup
+      if sup >= idx
+        then
+          heapErr
+            ( "earlier supertype required: type "
+                ++ show idx
+                ++ " declares supertype "
+                ++ show sup
+            )
+        else
+          if stFinal supSub
+            then
+              heapErr
+                ( "final supertype refused: type "
+                    ++ show idx
+                    ++ " declares final supertype "
+                    ++ show sup
+                )
+            else checkKind idx sub sup supSub
+    requireSuper :: Word32 -> Either String SubType
+    requireSuper sup =
+      case lookupSubIdx flat sup of
+        Nothing ->
+          heapErr ("supertype type index out of range: " ++ show sup)
+        Just supSub -> Right supSub
+    checkKind :: Word32 -> SubType -> Word32 -> SubType -> Either String ()
+    checkKind idx sub sup supSub =
+      case (stComp sub, stComp supSub) of
+        (CT_Struct fields, CT_Struct supFields)
+          | take (length supFields) fields == supFields -> Right ()
+          | otherwise ->
+              heapErr
+                ( "struct supertype field prefix mismatch: type "
+                    ++ show idx
+                    ++ " fields do not extend supertype "
+                    ++ show sup
+                    ++ " fields as a prefix"
+                )
+        (CT_Array elemField, CT_Array supElem)
+          | elemField == supElem -> Right ()
+          | otherwise ->
+              heapErr
+                ( "array supertype element mismatch: type "
+                    ++ show idx
+                    ++ " declares supertype "
+                    ++ show sup
+                    ++ " with a different element field"
+                )
+        (CT_Func sig, CT_Func supSig)
+          | sig == supSig -> Right ()
+          | otherwise ->
+              heapErr
+                ( "function supertype signature mismatch: type "
+                    ++ show idx
+                    ++ " declares supertype "
+                    ++ show sup
+                    ++ " with a different signature"
+                )
+        _ ->
+          heapErr
+            ( "supertype composite kind mismatch: type "
+                ++ show idx
+                ++ " declares supertype "
+                ++ show sup
+                ++ " of a different composite kind"
+            )
+
+-- | Admit every signed\\/unsigned packed access in a module only on
+-- packed storage: each @struct.get_s@\\/@struct.get_u@ must name a
+-- field stored as @i8@ or @i16@, and each
+-- @array.get_s@\\/@array.get_u@ must name an array whose element is
+-- stored packed.  The signed\\/unsigned forms on a full-width
+-- (@ST_Val@) field or element are refused fail-closed, as are
+-- accesses on a non-struct\\/non-array type
+-- (See Note [Canonical heap admission (W291)]).
+checkPackedAccessW291 :: [SubType] -> WasmModule -> Either String ()
+checkPackedAccessW291 flat mod_ = walkModuleInstrs mod_ checkInstr
+  where
+    checkInstr :: Instr -> Either String ()
+    checkInstr instr = case instr of
+      I_StructGetS t f -> checkStructPacked t f
+      I_StructGetU t f -> checkStructPacked t f
+      I_ArrayGetS t -> checkArrayPacked t
+      I_ArrayGetU t -> checkArrayPacked t
+      _ -> Right ()
+    checkStructPacked :: Word32 -> Word32 -> Either String ()
+    checkStructPacked t f = do
+      field <- structFieldAtW290 flat t f
+      case ftStorage field of
+        ST_Pack8 -> Right ()
+        ST_Pack16 -> Right ()
+        ST_Val _ ->
+          heapErr
+            ( "signed/unsigned struct get on unpacked field "
+                ++ show f
+                ++ " of struct "
+                ++ show t
+                ++ ": packed storage required"
+            )
+    checkArrayPacked :: Word32 -> Either String ()
+    checkArrayPacked t =
+      case lookupSubIdx flat t of
+        Nothing ->
+          heapErr ("array type index out of range: " ++ show t)
+        Just sub ->
+          case stComp sub of
+            CT_Array elemField ->
+              case ftStorage elemField of
+                ST_Pack8 -> Right ()
+                ST_Pack16 -> Right ()
+                ST_Val _ ->
+                  heapErr
+                    ( "signed/unsigned array get on unpacked element "
+                        ++ "of array type "
+                        ++ show t
+                        ++ ": packed storage required"
+                    )
+            CT_Struct _ ->
+              heapErr ("array access on struct type: " ++ show t)
+            CT_Func _ ->
+              heapErr ("array access on function type: " ++ show t)
+
+-- | Admit one module under the canonical WasmGC heap lowering
+-- (W291): the W290 admission, the exact canonical closure prefix
+-- group, valid earlier non-final supertype declarations with
+-- struct field-prefix discipline, packed-only signed\\/unsigned
+-- accesses, function-typed @BT_Type@ block annotations, and exact
+-- tail-call signature and position discipline.  Any violation
+-- fails closed with the @heap-lowering:@ prefix
+-- (See Note [Canonical heap admission (W291)]).
+checkCanonicalHeapW291 :: WasmModule -> Either String ()
+checkCanonicalHeapW291 mod_ = do
+  checkCanonicalHeapW290 mod_
+  checkCanonicalPrefixW291 mod_
+  checkSupertypeDeclsW291 (flattenTypes (wmTypes mod_))
+  checkPackedAccessW291 (flattenTypes (wmTypes mod_)) mod_
+  checkBlockTypeArity mod_
+  checkReturnCallTypes mod_
+  checkTailPositions mod_
