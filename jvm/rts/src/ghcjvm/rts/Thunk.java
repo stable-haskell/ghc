@@ -2214,13 +2214,16 @@ public sealed class Thunk implements Blocker
      * See Note [ThunkW1 Unboxed Scalar Result and JMM Ordering].
      */
     public int evalW1(Fiber f) {
-      Object cur = slotAcquire();
+      // See Note [W290 Fused Enter Claim and Settled-Peek Chain]: one
+      // poll + one read; the claim arm reuses snapshot+lane.
+      boolean fast = RtsSwitchPoints.isSingleCarrierFast();
+      Object cur = fast ? slotPlain() : STATE_OR_PAYLOAD.getAcquire(this);
       if (cur == W1_EVALUATED) {
         f.w[0] = w1Val;
         return Abi.RETURN;
       }
       if (cur == UNEVAL_SENTINEL) {
-        return claimUnevaluated(f);
+        return claimUnevaluatedFrom(f, cur, fast);
       }
       if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
         return parkWaiter(f);
@@ -2316,13 +2319,16 @@ public sealed class Thunk implements Blocker
       // one snapshot decoded locally (marker, claim, park, indirection)
       // instead of a second poll+read inside super.enter on every
       // non-marker entry; claim CAS / park recheck absorb races.
-      Object cur = slotAcquire();
+      // See Note [W290 Fused Enter Claim and Settled-Peek Chain]: one
+      // poll + one read; the claim arm reuses snapshot+lane.
+      boolean fast = RtsSwitchPoints.isSingleCarrierFast();
+      Object cur = fast ? slotPlain() : STATE_OR_PAYLOAD.getAcquire(this);
       if (cur == W1_EVALUATED) {
         f.r[0] = boxedW1();
         return Abi.RETURN;
       }
       if (cur == UNEVAL_SENTINEL) {
-        return claimUnevaluated(f);
+        return claimUnevaluatedFrom(f, cur, fast);
       }
       if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
         return parkWaiter(f);
@@ -2726,13 +2732,16 @@ public sealed class Thunk implements Blocker
       // See Note [W289 Fused Scalar Publish-Enter and Settled-Con Peek]:
       // non-settled states dispatch from this one snapshot instead of
       // re-reading through enter -> super.enter (two extra polls/reads).
-      Object cur = slotAcquire();
+      // See Note [W290 Fused Enter Claim and Settled-Peek Chain]: one
+      // poll + one read; the claim arm reuses snapshot+lane.
+      boolean fast = RtsSwitchPoints.isSingleCarrierFast();
+      Object cur = fast ? slotPlain() : STATE_OR_PAYLOAD.getAcquire(this);
       if (cur == SETTLED_PRIM) {
         return (long) VAL_VH.getOpaque(this);
       }
       int st;
       if (cur == UNEVAL_SENTINEL) {
-        st = claimUnevaluated(f);
+        st = claimUnevaluatedFrom(f, cur, fast);
       } else if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
         st = parkWaiter(f);
       } else {
@@ -2842,13 +2851,16 @@ public sealed class Thunk implements Blocker
       // non-marker entry; a concurrent updatePrim landing after this
       // read is absorbed by the claim CAS / park recheck, and the
       // marker-hardened enterIndirectee never leaks the marker.
-      Object cur = slotAcquire();
+      // See Note [W290 Fused Enter Claim and Settled-Peek Chain]: one
+      // poll + one read; the claim arm reuses snapshot+lane.
+      boolean fast = RtsSwitchPoints.isSingleCarrierFast();
+      Object cur = fast ? slotPlain() : STATE_OR_PAYLOAD.getAcquire(this);
       if (cur == SETTLED_PRIM) {
         f.r[0] = boxSettled();
         return Abi.RETURN;
       }
       if (cur == UNEVAL_SENTINEL) {
-        return claimUnevaluated(f);
+        return claimUnevaluatedFrom(f, cur, fast);
       }
       if (cur instanceof Fiber || cur instanceof ContendedBlackhole) {
         return parkWaiter(f);
@@ -4922,7 +4934,17 @@ public sealed class Thunk implements Blocker
    * lock, or blocking call sits between the read and the decode.
    */
   public final boolean isEvaluatedAcquire() {
-    return decodeState(slotAcquire()) == INDIRECTION;
+    // See Note [W290 Fused Enter Claim and Settled-Peek Chain]: decode
+    // the one snapshot locally — INDIRECTION is exactly "not the
+    // unevaluated sentinel and not a black hole" (decodeState's two
+    // refusals; scalar markers and collision carriers fall through to
+    // evaluated), so no decodeState call/int round-trip is paid. The
+    // single slotAcquire still pairs with the publisher's release
+    // store (INV-RTS-004); verdicts identical on every slot shape.
+    Object cur = slotAcquire();
+    return cur != UNEVAL_SENTINEL
+        && !(cur instanceof Fiber)
+        && !(cur instanceof ContendedBlackhole);
   }
 
   /**
@@ -5070,13 +5092,33 @@ public sealed class Thunk implements Blocker
    * never mutates.
    */
   static Object settledConPeek(Thunk t) {
-    Object cur =
-        RtsSwitchPoints.isSingleCarrierFast()
-            ? t.stateOrPayload
-            : STATE_OR_PAYLOAD.getAcquire(t);
+    return settledConPeekLane(t, RtsSwitchPoints.isSingleCarrierFast());
+  }
+
+  /**
+   * Lane-supplied twin of {@link #settledConPeek} (See Note [W290 Fused
+   * Enter Claim and Settled-Peek Chain]): the caller already polled the
+   * single-carrier lane once (e.g. {@code peekAll} over a capture
+   * array), so this peek reads plain under that poll or acquires once
+   * (INV-RTS-004 pairing unchanged), and a {@link Thunk}-valued first
+   * hop walks hops 2..4 from the snapshot in hand on the same lane —
+   * no second poll, no first-hop re-read. Verdicts match the old
+   * {@code unwrapIfCon(t) instanceof Con} fallback exactly, including
+   * its {@link PrimResult} first-hop stop: a settled-{@code PrimResult}
+   * owner (marker box already decoded above) or an unsettled one whose
+   * payload is a Thunk answers null instead of chaining, just as
+   * {@code unwrapIfCon}'s first-hop {@code PrimResult} arm returned the
+   * owner itself. Mid-chain {@code PrimResult} hops keep the chain
+   * twins' box-or-original verdicts.
+   */
+  static Object settledConPeekLane(Thunk t, boolean fast) {
+    Object cur = fast ? t.stateOrPayload : STATE_OR_PAYLOAD.getAcquire(t);
     Object c = settledConFromSnapshot(t, cur);
-    if (c instanceof Thunk) {
-      Object u = unwrapIfCon(t);
+    if (c instanceof Thunk hop) {
+      if (t instanceof PrimResult) {
+        return null;
+      }
+      Object u = fast ? unwrapIfConChainPlain(t, hop) : unwrapIfConChainAcquire(t, hop);
       return u instanceof Con ? u : null;
     }
     return c;
@@ -5612,9 +5654,14 @@ public sealed class Thunk implements Blocker
    * {@code f.r[0]} on {@link Abi#ENTER}. Returns the next dispatcher status.
    */
   public int enter(Fiber f) {
-    Object cur = slotAcquire();
+    // See Note [W290 Fused Enter Claim and Settled-Peek Chain] below:
+    // one lane poll + one slot read for the whole dispatch; the
+    // unevaluated arm claims from this snapshot+lane instead of
+    // re-polling/re-reading inside claimUnevaluated.
+    boolean fast = RtsSwitchPoints.isSingleCarrierFast();
+    Object cur = fast ? stateOrPayload : STATE_OR_PAYLOAD.getAcquire(this);
     if (cur == UNEVAL_SENTINEL) {
-      return claimUnevaluated(f);
+      return claimUnevaluatedFrom(f, cur, fast);
     }
     if (cur instanceof Con || cur instanceof Pap) {
       f.r[0] = cur;
@@ -5624,6 +5671,69 @@ public sealed class Thunk implements Blocker
       return parkWaiter(f);
     }
     return enterIndirectee(f, cur);
+  }
+
+  /*
+   * Note [W290 Fused Enter Claim and Settled-Peek Chain]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every enter site (base, ThunkW1.evalW1/enter, PrimResult.forceLong/
+   * enter) used to pay slotAcquire (one isSingleCarrierFast poll plus
+   * one read) and then, on the unevaluated arm, claimUnevaluated paid
+   * a SECOND poll plus a re-read (fast lane) before the plain store or
+   * CAS. The fused claim below takes the caller's snapshot+lane: with
+   * telemetry off (the hot case) the snapshot is still fresh (only
+   * local decodes sat between poll/read and the claim, no lock,
+   * blocking call, or safepoint-bearing call), so the fast lane
+   * rechecks with one plain load and stores plain, and the acquire
+   * lane goes straight to the same CAS(UNEVAL -> f) linearization —
+   * one poll saved per claim on both lanes (INV-RTS-004: the CAS /
+   * publisher-release pairing is untouched; single-carrier widening
+   * discipline identical to claimUnevaluated's). When telemetry IS
+   * enabled its pre-claim call may stale the snapshot/lane, so the
+   * fused claim re-decides lane+slot exactly like the old
+   * claimUnevaluated post-gate body (telemetry still runs exactly
+   * once, verdicts bit-identical). settledConPeek likewise stops
+   * re-entering unwrapIfCon on a Thunk-valued first hop (a second
+   * poll plus a first-hop re-read): it walks hops 2..4 from the
+   * snapshot it already holds, on its one lane, preserving
+   * unwrapIfCon's PrimResult first-hop verdict (see settledConPeek).
+   * peekAll hoists the same lane poll over a whole capture array.
+   * 100% general-purpose: fires on slot shape only (INV-QUAL-006);
+   * no explicit-stack state touched (INV-STACK-001..005).
+   */
+  int claimUnevaluatedFrom(Fiber f, Object cur, boolean fast) {
+    if (CausalJfrTelemetry.isEnabledFast()) {
+      int pre = CausalJfrTelemetry.checkPreClaimDepth(f, this);
+      if (pre != Abi.CONTINUE) {
+        return pre;
+      }
+      // Telemetry call ran: snapshot/lane may be stale, so re-decide
+      // exactly like claimUnevaluated's post-gate body (still one
+      // telemetry verdict for this claim, as before).
+      if (RtsSwitchPoints.isSingleCarrierFast()) {
+        if (stateOrPayload == UNEVAL_SENTINEL) {
+          stateOrPayload = f;
+          return beginEvaluation(f);
+        }
+        return Abi.ENTER;
+      }
+      return STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, f)
+          ? beginEvaluation(f)
+          : Abi.ENTER;
+    }
+    if (fast) {
+      // cur == UNEVAL_SENTINEL from the caller's fresh snapshot; the
+      // plain recheck guards the store with no call in between (the
+      // telemetry-off gate above is a folded poll, no slot writer).
+      if (stateOrPayload == UNEVAL_SENTINEL) {
+        stateOrPayload = f;
+        return beginEvaluation(f);
+      }
+      return Abi.ENTER;
+    }
+    return STATE_OR_PAYLOAD.compareAndSet(this, UNEVAL_SENTINEL, f)
+        ? beginEvaluation(f)
+        : Abi.ENTER;
   }
 
   /**

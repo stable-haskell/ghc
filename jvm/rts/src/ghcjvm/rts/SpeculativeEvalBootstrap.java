@@ -410,15 +410,42 @@ public final class SpeculativeEvalBootstrap {
   static Object[] peekAll(Object[] args) {
     for (int i = 0; i < args.length; i++) {
       if (args[i] instanceof Thunk) {
+        // See Note [W290 Fused Enter Claim and Settled-Peek Chain] in
+        // Thunk: poll the single-carrier lane once for the whole array
+        // (non-Thunk captures before i never poll, exactly as before)
+        // and peek every remaining capture on that lane — one poll
+        // total instead of one per Thunk capture. Verdicts, the
+        // prefix arraycopy, and the first-abort throw are unchanged.
+        boolean fast = RtsSwitchPoints.isSingleCarrierFast();
         Object[] out = new Object[args.length];
         System.arraycopy(args, 0, out, 0, i);
         for (int j = i; j < args.length; j++) {
-          out[j] = peekOrAbort(args[j]);
+          out[j] = peekOrAbortLane(args[j], fast);
         }
         return out;
       }
     }
     return args;
+  }
+
+  /**
+   * Lane-supplied twin of {@link #peekOrAbort} (See Note [W290 Fused
+   * Enter Claim and Settled-Peek Chain] in Thunk): a {@link Thunk}
+   * capture peeks via {@link Thunk#settledConPeekLane} on the caller's
+   * one lane poll (one plain read on the fast lane, one {@code
+   * getAcquire} otherwise, INV-RTS-004 unchanged) and aborts
+   * identically when unsettled; every other capture rides through
+   * untouched, exactly as {@link #peekOrAbort}.
+   */
+  static Object peekOrAbortLane(Object x, boolean fast) {
+    if (x instanceof Thunk t) {
+      Object settled = Thunk.settledConPeekLane(t, fast);
+      if (settled != null) {
+        return settled;
+      }
+      throw new SpeculationProfiler.SpeculativeAbort("<outer-thunk>");
+    }
+    return x;
   }
 
   /**
