@@ -63,9 +63,19 @@ module UnifiedBackendPipeline
   , parseBackendTargetsStrict
   , resolveBackendFlag
   , renderBackendDispatch
+    -- * Pipeline epoch fingerprint (warm-session binding)
+  , pipelineEpochLen
+  , pipelineFingerprintInput
+  , pipelineFingerprint
+  , pipelineEpochSha
+  , isValidPipelineEpochSha
+  , checkPipelineEpochAgreement
   ) where
 
-import Data.List (nub, sort)
+import Data.Bits (shiftR, xor, (.&.), (.|.))
+import Data.Char (ord)
+import Data.List (intercalate, nub, sort)
+import Data.Word (Word32, Word64, Word8)
 import GHC.Driver.Backend
   ( UnifiedBackend (..)
   , backendName
@@ -292,6 +302,150 @@ renderBackendDispatch legs =
       Right ext -> ext
       Left _err -> "native"
 
+-- ------------------------------------------------------------ epoch fingerprint
+-- The pipeline epoch fingerprint binds a warm daemon session to the
+-- exact dispatch shape it was warmed under. One fingerprint covers
+-- every fact selection alone does not pin: the leg set (name, triple,
+-- canonical spelling, emission artifact, required link script) and the
+-- strict-verification gate flags. See Note [W288 Daemon Pipeline Epoch Binding].
+
+-- | Length of a pipeline epoch SHA: 16 lowercase hex chars, matching
+-- the daemon epoch length ('UnifiedGhcdDaemon.epochShaLen') so a
+-- pipeline fingerprint can pin a warm session directly.
+-- See Note [W288 Daemon Pipeline Epoch Binding].
+pipelineEpochLen :: Int
+pipelineEpochLen = 16
+
+-- | Canonical fingerprint input for one dispatch: one row per leg in
+-- canonical registry order (@name triple spelling artifact script@,
+-- @native@\/@-@ for the leg without an in-tree artifact\/script),
+-- then the strict and forbidden verifier flags. Deterministic bytes:
+-- identical dispatches render identical input regardless of request
+-- order or spelling aliases.
+-- See Note [W288 Daemon Pipeline Epoch Binding].
+pipelineFingerprintInput :: [UnifiedBackend] -> String
+pipelineFingerprintInput legs =
+  unlines
+    [ backendName leg ++ " " ++ backendTriple leg ++ " "
+        ++ backendTargetSpelling leg ++ " " ++ artifactOf leg ++ " "
+        ++ scriptOf leg
+    | leg <- sortUnifiedBackends legs
+    ]
+    ++ "verify-all:" ++ intercalate "," strictVerifyFlags ++ "\n"
+    ++ "verify-forbidden:" ++ intercalate "," forbiddenVerifyFlags ++ "\n"
+  where
+    artifactOf leg = case backendEmitArtifact leg of
+      Right ext -> ext
+      Left _err -> "native"
+    scriptOf leg = case requiredBackendScript leg of
+      Just script -> script
+      Nothing -> "-"
+
+-- | UTF-8 bytes of the fingerprint input (total: surrogates and
+-- out-of-range code points become U+FFFD; the canonical input is
+-- ASCII by construction, so this is the identity on every real row).
+-- See Note [W288 Daemon Pipeline Epoch Binding].
+utf8BytesOf :: String -> [Word8]
+utf8BytesOf = concatMap encodeChar
+  where
+    encodeChar :: Char -> [Word8]
+    encodeChar c
+      | n < 0x80 = [fromIntegral n]
+      | n < 0x800 =
+          [ 0xC0 .|. fromIntegral (n `shiftR` 6)
+          , 0x80 .|. fromIntegral (n .&. 0x3F)
+          ]
+      | n < 0x10000
+      , n < 0xD800 || n >= 0xE000 =
+          [ 0xE0 .|. fromIntegral (n `shiftR` 12)
+          , 0x80 .|. fromIntegral ((n `shiftR` 6) .&. 0x3F)
+          , 0x80 .|. fromIntegral (n .&. 0x3F)
+          ]
+      | n >= 0x10000 && n <= 0x10FFFF =
+          [ 0xF0 .|. fromIntegral (n `shiftR` 18)
+          , 0x80 .|. fromIntegral ((n `shiftR` 12) .&. 0x3F)
+          , 0x80 .|. fromIntegral ((n `shiftR` 6) .&. 0x3F)
+          , 0x80 .|. fromIntegral (n .&. 0x3F)
+          ]
+      | otherwise = [0xEF, 0xBF, 0xBD]
+      where
+        n :: Word32
+        n = fromIntegral (ord c)
+
+-- | One lowercase hex digit for a masked nibble (0..15). The fallback
+-- is unreachable: callers mask to four bits first.
+-- See Note [W288 Daemon Pipeline Epoch Binding].
+hexDigitLower :: Word64 -> Char
+hexDigitLower nibble = case nibble of
+  0 -> '0'
+  1 -> '1'
+  2 -> '2'
+  3 -> '3'
+  4 -> '4'
+  5 -> '5'
+  6 -> '6'
+  7 -> '7'
+  8 -> '8'
+  9 -> '9'
+  10 -> 'a'
+  11 -> 'b'
+  12 -> 'c'
+  13 -> 'd'
+  14 -> 'e'
+  15 -> 'f'
+  _ -> '0'
+
+-- | 64-bit FNV-1a over the canonical fingerprint input, rendered as
+-- 'pipelineEpochLen' lowercase hex digits. Order-independent (the
+-- input is canonicalized) and alias-independent (spellings resolve to
+-- legs before rendering).
+-- See Note [W288 Daemon Pipeline Epoch Binding].
+pipelineFingerprint :: [UnifiedBackend] -> String
+pipelineFingerprint legs =
+  let digest = foldl step 14695981039346656037 (utf8BytesOf (pipelineFingerprintInput legs))
+  in [hexDigitLower ((digest `shiftR` shift) .&. 0xf) | shift <- [60, 56 .. 0]]
+  where
+    step :: Word64 -> Word8 -> Word64
+    step acc byte = (acc `xor` fromIntegral byte) * 1099511628211
+
+-- | The pipeline epoch SHA for one dispatch: the fingerprint itself
+-- (its 64-bit rendering is exactly 'pipelineEpochLen' hex chars), so
+-- a daemon warm session pinned to an epoch SHA can be bound to this
+-- dispatch with 'checkPipelineEpochAgreement'.
+-- See Note [W288 Daemon Pipeline Epoch Binding].
+pipelineEpochSha :: [UnifiedBackend] -> String
+pipelineEpochSha = pipelineFingerprint
+
+-- | True only for exact pipeline epoch SHAs: 16 lowercase hex chars
+-- and nothing else (same rule as the daemon epoch guard).
+-- See Note [W288 Daemon Pipeline Epoch Binding].
+isValidPipelineEpochSha :: String -> Bool
+isValidPipelineEpochSha sha =
+  length sha == pipelineEpochLen && all isHexLower sha
+  where
+    isHexLower c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+-- | Bind one pinned epoch SHA to one dispatch: refuse an empty
+-- dispatch (no pipeline identity to bind), a malformed epoch, and any
+-- fingerprint mismatch, naming the offending values. A warm session
+-- whose epoch does not match the requested dispatch fails closed
+-- here instead of serving artifacts compiled under another pipeline.
+-- See Note [W288 Daemon Pipeline Epoch Binding].
+checkPipelineEpochAgreement :: String -> [UnifiedBackend] -> Either String ()
+checkPipelineEpochAgreement sha legs
+  | null legs =
+      Left "epoch: missing backends (a warm session needs a non-empty pipeline dispatch)"
+  | not (isValidPipelineEpochSha sha) =
+      Left
+        ("epoch: malformed pipeline epoch " ++ show sha
+          ++ " (want 16 lowercase hex chars)")
+  | sha == pipelineEpochSha legs = Right ()
+  | otherwise =
+      Left
+        ("epoch: warm-session mismatch: pinned epoch " ++ sha
+          ++ " does not match pipeline fingerprint " ++ pipelineEpochSha legs
+          ++ " for this dispatch (refusing rather than serving artifacts compiled under another pipeline)")
+
 -- Note [W185 Unified Backend Dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- This binding owns the multi-backend dispatch the single binary
@@ -347,3 +501,21 @@ renderBackendDispatch legs =
 -- 'validateBackendLink' runs all three (missing request first,
 -- then duplicates, then scripts) before any emission runs.
 -- See Note [W184 Backend Link Binding].
+--
+-- Note [W288 Daemon Pipeline Epoch Binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A warm daemon session is only valid for the dispatch shape it was
+-- warmed under. 'pipelineFingerprintInput' renders that shape
+-- canonically (legs in registry order with name, triple, spelling,
+-- artifact and required script, plus the strict\/forbidden verifier
+-- flags), and 'pipelineFingerprint' hashes it to a 16-hex epoch SHA —
+-- the same shape the daemon epoch guard accepts
+-- ('UnifiedGhcdDaemon.isValidEpochSha'), so a pipeline fingerprint
+-- can pin a warm session without a second spelling of the rule.
+-- 'checkPipelineEpochAgreement' is the fail-closed gate: empty
+-- dispatch, malformed epoch, and mismatch all refuse with the
+-- offending values named. The daemon folds the fingerprint into its
+-- warm-cache key and refuses a pinned-epoch session whose requested
+-- dispatch fingerprints differently; 'WayDynShim.planDynTooShimForEpoch'
+-- applies the same epoch shape before planning legacy links.
+-- See Note [W288 Daemon Pipeline Epoch Binding].

@@ -88,6 +88,9 @@ module UnifiedGhcdDaemon
     -- * Warm H_mstg content-addressed cache
   , MstgCache
   , mstgCacheKey
+  , mstgCacheKeyForPipeline
+  , requestBackendLegs
+  , checkWarmSessionEpoch
   , newMstgCache
   , lookupMstgCache
   , insertMstgCache
@@ -211,7 +214,14 @@ import GhcdMcpTools (toolNames)
 import qualified GhcdMcpJsonRpc as Mcp
 import qualified LegacyHiProjector as LegacyHi
 import RealGhcHi (GhcIfaceError (..), renderGhcIfaceError)
-import WayDynShim (planDynTooShim, standardDynTooPaths)
+import WayDynShim (planDynTooShim, planDynTooShimForEpoch, standardDynTooPaths)
+import GHC.Driver.Backend (UnifiedBackend, parseBackend, resolveBackendForTarget)
+import UnifiedBackendPipeline
+  ( checkPipelineEpochAgreement
+  , pipelineEpochSha
+  , resolveBackendFlag
+  , sortUnifiedBackends
+  )
 import WayErasure (LegacyWay (..), acceptDynamicToo, checkWayCompatible)
 import NativeHsCpp (cppPreprocess, defaultCppConfig)
 import NativeUnlit (unlit)
@@ -540,6 +550,27 @@ fnv1aHex16 bs =
 --
 -- See Note [Daemon epoch binding (INV-COMP-008)] at 'epochShaLen',
 -- 'isValidEpochSha', 'resolveEpochSha' and 'resolveDefaultCompilerId'.
+
+-- Note [W288 Warm Session Pipeline Epoch Binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The socket epoch binds a daemon process; the pipeline fingerprint
+-- binds what that process may serve. Every compile request now
+-- extracts the backend legs it names ('requestBackendLegs', through
+-- the 'UnifiedBackendPipeline' registry resolvers), fingerprints the
+-- dispatch ('pipelineEpochSha'), and folds that fingerprint into the
+-- warm-cache key ('mstgCacheKeyForPipeline'), so an entry warmed
+-- under one dispatch shape is invisible to a request naming another.
+-- When the session compiler id is itself a valid epoch SHA (see Note
+-- [Daemon epoch binding (INV-COMP-008)]), 'handleClient' additionally
+-- refuses any request whose legs fingerprint differently
+-- ('checkPipelineEpochAgreement'): a pinned warm session fails
+-- closed with the mismatch named instead of serving cross-pipeline
+-- artifacts. Sessions without a valid epoch pin keep serving, still
+-- keyed by fingerprint. 'checkWarmSessionEpoch' exposes the same
+-- gate for callers that pin an epoch explicitly, and
+-- 'WayDynShim.planDynTooShimForEpoch' applies the epoch shape before
+-- planning warm-session legacy links.
+-- See Note [W288 Warm Session Pipeline Epoch Binding].
 
 -- | Length of a validated daemon epoch SHA: 16 lowercase hex chars (a
 -- truncated SHA-256 over the compiler\/RTS fingerprints, minted by the
@@ -1032,6 +1063,64 @@ mstgCacheKey compilerId target clientCwd argv stdinBytes =
     , stdinBytes
     ])
 
+-- | Backend legs named by one request argv, in canonical registry
+-- order. Candidates are bare tokens plus the operands of @--backend@
+-- and @--target@ (separate or @=@ form); each resolves through the
+-- registry exactly as 'UnifiedBackendPipeline.parseBackendTargetsStrict'
+-- resolves it (backend name, then target spelling, then @-f@ switch).
+-- Tokens that resolve to no leg (file names, ordinary flags) are
+-- ignored, so the result is the request's pipeline shape, never a
+-- guess at the target. See Note [W288 Warm Session Pipeline Epoch Binding].
+requestBackendLegs :: [String] -> [UnifiedBackend]
+requestBackendLegs argv =
+  sortUnifiedBackends [leg | tok <- candidateTokens argv, Just leg <- [resolveToken tok]]
+  where
+    candidateTokens [] = []
+    candidateTokens ("--backend" : tok : rest) = tok : candidateTokens rest
+    candidateTokens ("--target" : tok : rest) = tok : candidateTokens rest
+    candidateTokens (arg : rest)
+      | "--backend=" `isPrefixOf` arg = drop 10 arg : candidateTokens rest
+      | "--target=" `isPrefixOf` arg = drop 9 arg : candidateTokens rest
+      | otherwise = arg : candidateTokens rest
+    resolveToken tok = case parseBackend tok of
+      Right leg -> Just leg
+      Left _err -> case resolveBackendForTarget tok of
+        Right leg -> Just leg
+        Left _targetErr -> case resolveBackendFlag tok of
+          Right leg -> Just leg
+          Left _flagErr -> Nothing
+
+-- | Pipeline-bound content key for one compile request: the
+-- 'mstgCacheKey' identity with the pipeline epoch fingerprint folded
+-- in first, so a warm entry minted under one dispatch shape can
+-- never be served to a request naming another. See Note [W288 Warm
+-- Session Pipeline Epoch Binding].
+mstgCacheKeyForPipeline :: String -> String -> String -> FilePath -> [String] -> ByteString -> String
+mstgCacheKeyForPipeline pipelineEpoch compilerId target clientCwd argv stdinBytes =
+  fnv1aHex16 (BS.concat
+    [ encodeUtf8String pipelineEpoch, BS.singleton 0
+    , encodeUtf8String compilerId, BS.singleton 0
+    , encodeUtf8String target, BS.singleton 0
+    , encodeUtf8String clientCwd, BS.singleton 0
+    , encodeUtf8String (unlines argv), BS.singleton 0
+    , stdinBytes
+    ])
+
+-- | Bind one pinned warm-session epoch to one request argv: the legs
+-- the request names must fingerprint to exactly the pinned epoch.
+-- Fails closed when the request names no leg (no pipeline identity
+-- to bind), when the pinned epoch is malformed, and on any mismatch,
+-- returning the validated epoch on success. See Note [W288 Warm
+-- Session Pipeline Epoch Binding].
+checkWarmSessionEpoch :: String -> [String] -> Either String String
+checkWarmSessionEpoch pinnedEpoch argv = case requestBackendLegs argv of
+  [] ->
+    Left
+      "warm-session: request names no backend leg (refusing to bind a pipeline epoch to an unnamed dispatch)"
+  legs -> case checkPipelineEpochAgreement pinnedEpoch legs of
+    Left why -> Left why
+    Right () -> Right pinnedEpoch
+
 -- | An empty cache.
 newMstgCache :: IO (MVar MstgCache)
 newMstgCache = newMVar MstgCache
@@ -1363,24 +1452,40 @@ handleClient runner clientFd pid maxJobs target compilerId sem stateVar cache = 
               return ()
             Right (clientCwd, rawArgv, stdinBytes) -> do
               let normArgv = stripDaemonFlags rawArgv
-                  key = mstgCacheKey compilerId (targetDirName target) clientCwd normArgv stdinBytes
+                  legs = requestBackendLegs normArgv
+                  pipeEpoch = pipelineEpochSha legs
+                  key = mstgCacheKeyForPipeline pipeEpoch compilerId (targetDirName target) clientCwd normArgv stdinBytes
                   regen = shouldBypassCache rawArgv
-              cached <- if regen then return Nothing else lookupMstgCache cache key
-              case cached of
-                Just triple -> completeRequest triple True
-                Nothing -> do
-                  (code, outBs, errBs, warm) <- withActiveJob $
-                    tryRun clientCwd normArgv stdinBytes
-                  when (code == 0) (insertMstgCache cache key code outBs errBs)
-                  modifyMVar_ stateVar $ \st -> do
-                    now <- getMonotonicTimeNSec
-                    return st
-                      { dsCompletedJobs = dsCompletedJobs st + 1
-                      , dsCacheHits = dsCacheHits st + (if warm then 1 else 0)
-                      , dsLastActivityNs = now
-                      }
-                  _ <- writeFrame clientFd tagCompileResp (encodeCompileResp code outBs errBs)
+                  -- See Note [W288 Warm Session Pipeline Epoch Binding]:
+                  -- a session pinned to a valid epoch SHA serves only
+                  -- requests whose named legs fingerprint to that epoch.
+                  sessionGate
+                    | isValidEpochSha compilerId && not (null legs) =
+                        checkPipelineEpochAgreement compilerId legs
+                    | otherwise = Right ()
+              cached <- case sessionGate of
+                Left _why -> return Nothing
+                Right () -> if regen then return Nothing else lookupMstgCache cache key
+              case sessionGate of
+                Left why -> do
+                  let errBs = encodeUtf8String ("unified-ghcd: warm session refused: " ++ why ++ "\n")
+                  _ <- writeFrame clientFd tagCompileResp (encodeCompileResp 1 BS.empty errBs)
                   return ()
+                Right () -> case cached of
+                  Just triple -> completeRequest triple True
+                  Nothing -> do
+                    (code, outBs, errBs, warm) <- withActiveJob $
+                      tryRun clientCwd normArgv stdinBytes
+                    when (code == 0) (insertMstgCache cache key code outBs errBs)
+                    modifyMVar_ stateVar $ \st -> do
+                      now <- getMonotonicTimeNSec
+                      return st
+                        { dsCompletedJobs = dsCompletedJobs st + 1
+                        , dsCacheHits = dsCacheHits st + (if warm then 1 else 0)
+                        , dsLastActivityNs = now
+                        }
+                    _ <- writeFrame clientFd tagCompileResp (encodeCompileResp code outBs errBs)
+                    return ()
               where
                 -- | Record a finished request served from the warm
                 -- @H_mstg@ cache (never an active runner job).
@@ -1709,6 +1814,8 @@ legacyHiSmoke :: Bool
 legacyHiSmoke =
   decodedOk
     && not (null (planDynTooShim (standardDynTooPaths "out" "Smoke")))
+    && epochBoundShimOk
+    && epochMalformedRefused
     && not (null (renderGhcIfaceError GhcEmptyModuleName))
     && acceptDynamicToo ["-dynamic-too", "-c"] == (["-c"], True)
     && checkWayCompatible WayDyn WayVanilla == Right ()
@@ -1716,6 +1823,14 @@ legacyHiSmoke =
     decodedOk = case LegacyHi.decodeLegacyHi (LegacyHi.projectLegacyHi [legacyHiSmokeRec]) of
       Left _ -> False
       Right blob -> LegacyHi.blobRecords blob == [legacyHiSmokeRec]
+    -- See Note [W288 Warm Session Pipeline Epoch Binding]: shims plan
+    -- only under a validated warm-session epoch.
+    epochBoundShimOk = case planDynTooShimForEpoch "0123456789abcdef" (standardDynTooPaths "out" "Smoke") of
+      Right shims -> length shims == 2
+      Left _ -> False
+    epochMalformedRefused = case planDynTooShimForEpoch "NOT-AN-EPOCH" (standardDynTooPaths "out" "Smoke") of
+      Right _ -> False
+      Left _ -> True
 
 -- | Minimal valid package unit: content hashes plus empty sections.
 -- See Note [Unified Ghcd Multi-Protocol Consolidation].

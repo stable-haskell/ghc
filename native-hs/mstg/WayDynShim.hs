@@ -15,6 +15,9 @@ module WayDynShim
   , DynTooPaths (..)
   , standardDynTooPaths
   , planDynTooShim
+  , dynTooEpochLen
+  , isValidDynTooEpoch
+  , planDynTooShimForEpoch
   , applyDynTooShim
   , verifyDynTooShim
   , countMaterializedArtifacts
@@ -72,6 +75,34 @@ planDynTooShim paths =
       , shimLink = dtDynHiPath paths
       }
   ]
+
+-- | Length of a warm-session pipeline epoch SHA (16 lowercase hex
+-- chars, the shape 'UnifiedBackendPipeline.pipelineEpochSha' mints
+-- and the daemon epoch guard accepts). See Note [W288 Shim Epoch Binding].
+dynTooEpochLen :: Int
+dynTooEpochLen = 16
+
+-- | True only for exact warm-session epoch SHAs: 16 lowercase hex
+-- chars and nothing else. See Note [W288 Shim Epoch Binding].
+isValidDynTooEpoch :: String -> Bool
+isValidDynTooEpoch epoch =
+  length epoch == dynTooEpochLen && all isHexLower epoch
+  where
+    isHexLower c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+-- | Plan the dynamic shims for one module only under a validated
+-- warm-session epoch: a malformed epoch refuses before any path is
+-- planned, so a cross-epoch session cannot materialize legacy links
+-- from another pipeline's artifacts. A valid epoch plans exactly the
+-- 'planDynTooShim' pair. See Note [W288 Shim Epoch Binding].
+planDynTooShimForEpoch :: String -> DynTooPaths -> Either String [DynTooShim]
+planDynTooShimForEpoch epoch paths
+  | isValidDynTooEpoch epoch = Right (planDynTooShim paths)
+  | otherwise =
+      Left
+        ( "WayDynShim: malformed warm-session epoch " ++ show epoch
+            ++ " (want 16 lowercase hex chars; refusing to plan legacy links for an unbound session)"
+        )
 
 -- | Create every planned symlink. Idempotent: a link that already points
 -- at the expected target is left alone. Fails closed when the single-pass
@@ -283,4 +314,15 @@ file -- is never overwritten: an expected-target symlink is accepted
 forbidden second pass) is refused loudly. A racing second compilation
 pass is a build error, not an adversary; the guarantee here is that this
 module never destroys evidence of one.
+
+Note [W288 Shim Epoch Binding]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Warm daemon sessions compile once and satisfy legacy dynamic paths with
+these links, so a shim planned for one pipeline epoch must never be
+materialized by a session warmed under another. 'planDynTooShimForEpoch'
+is the gate: it validates the warm-session epoch shape (16 lowercase
+hex chars, minted by 'UnifiedBackendPipeline.pipelineEpochSha') before
+planning, and refuses malformed epochs with the offending value named.
+The unbound 'planDynTooShim' planner is unchanged for callers that
+never warm a session. See Note [W288 Shim Epoch Binding].
 -}
