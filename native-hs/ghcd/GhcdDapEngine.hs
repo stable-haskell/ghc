@@ -146,6 +146,11 @@ import GotInfoLayout
 --   (depth + 1); at a non-call line it behaves like 'ReqNext'.
 -- * 'ReqStepOut' returns from the innermost function: it pops exactly one
 --   frame and advances the caller past the call (depth - 1).
+-- When that call sits on the caller's last line, advancing past it
+-- completes the caller too: completion cascades ('returnToCaller') to
+-- the nearest caller whose cursor stays inside its span, so a stepped
+-- fiber never carries a corrupt @line > endLine@ frame that would
+-- refuse every later step and local inspection.
 --
 -- Every mutating step pushes a journal entry first, so 'ReqStepBack'
 -- restores the recorded depth. See Note [DAP variable references] for how
@@ -964,6 +969,16 @@ frameAt frs i
       | n == 1 = Just fr
       | otherwise = go rest (n - 1)
 
+-- | Return to the caller below a popped frame: advance its cursor past
+-- the call, cascading through any caller whose call sits on its last
+-- line (advancing it would leave @line > endLine@). See Note [DAP
+-- stepping semantics].
+returnToCaller :: [DapFrame] -> [DapFrame]
+returnToCaller [] = []
+returnToCaller (caller : below)
+  | frameLine caller >= frameEndLine caller = returnToCaller below
+  | otherwise = advanceCursor caller : below
+
 -- | 'ReqNext': advance the innermost cursor, never pushing; a completed
 -- frame pops and its caller advances past the call. See Note [DAP stepping
 -- semantics].
@@ -973,10 +988,7 @@ stepNext f = case fiberFrames f of
   (fr : rest)
     | frameLine fr < frameEndLine fr ->
         (setFiberFrames f (advanceCursor fr : rest), True)
-    | otherwise -> case rest of
-        [] -> (setFiberFrames f [], True)
-        (caller : below) ->
-          (setFiberFrames f (advanceCursor caller : below), True)
+    | otherwise -> (setFiberFrames f (returnToCaller rest), True)
 
 -- | 'ReqStepIn': descend into the current call when there is one (depth
 -- + 1), else behave like 'ReqNext'. See Note [DAP stepping semantics].
@@ -995,10 +1007,7 @@ stepIn f = case fiberFrames f of
 stepOut :: ModelFiber -> (ModelFiber, Bool)
 stepOut f = case fiberFrames f of
   [] -> (f, False)
-  (_ : rest) -> case rest of
-    [] -> (setFiberFrames f [], True)
-    (caller : below) ->
-      (setFiberFrames f (advanceCursor caller : below), True)
+  (_ : rest) -> (setFiberFrames f (returnToCaller rest), True)
 
 -- | 'stepDemand': jump to the next 'ThunkUpdateFrame' force along the
 -- fiber's lazy demand chain, skipping intermediate strict plumbing.
