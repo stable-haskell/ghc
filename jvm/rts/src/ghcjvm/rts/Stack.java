@@ -49,14 +49,75 @@ public interface Stack {
    * could leave the argument slot pushed when the Info push refused).
    */
   default void pushRefFrame(Object o, Info i) {
-    pushR(o);
-    pushContinuation(i);
+    int w0 = depthWords();
+    int r0 = depthRefs();
+    try {
+      pushR(o);
+      pushContinuation(i);
+    } catch (RuntimeException e) {
+      // See Note [W291 Atomic Fused Defaults]: never strand the argument.
+      rollbackPush(w0, r0, e);
+      throw e;
+    }
   }
 
   /** Word-lane twin of {@link #pushRefFrame}. */
   default void pushWordFrame(long v, Info i) {
-    pushW(v);
-    pushContinuation(i);
+    int w0 = depthWords();
+    int r0 = depthRefs();
+    try {
+      pushW(v);
+      pushContinuation(i);
+    } catch (RuntimeException e) {
+      rollbackPush(w0, r0, e);
+      throw e;
+    }
+  }
+
+  /*
+   * Note [W291 Atomic Fused Defaults and Exact Pair Reserves]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The fused defaults above used to compose push-then-pushContinuation
+   * unguarded: a refusing Info push (checking stacks refuse special
+   * frames) stranded the already-pushed argument slot, leaving a frame
+   * with no Info on top (INV-STACK-001/002/003 violated by the default
+   * itself, even though {@code Fiber}'s override refuses before any
+   * mutation). The defaults now snapshot both lane depths and, on any
+   * {@link RuntimeException}, pop back to exactly those depths before
+   * rethrowing: a refused fused push is all-or-nothing on every {@code
+   * Stack} implementation, with the original exception (not a rollback
+   * artifact) reaching the caller. The two-frame {@code tryPush*} pair
+   * helpers below apply the same rule to the two-argument cold arms:
+   * ONE {@link #reserve} sized exactly to the pair both frames need
+   * (ref+ref: 4 refs; word+ref / ref+word: 1 word + 3 refs; word+word:
+   * 2 words + 2 refs) and only then both fused pushes, first-pushed
+   * (deeper) frame first. A refused reserve writes zero slots and a
+   * refused second push rolls the first frame back off. Single-frame
+   * sites keep the W290 {@code tryPush*} reserves; the pair helpers
+   * replace the four hand-rolled reserve+push blocks in {@code Apply}
+   * so the exact sizing lives in exactly one place. Rollback pops only
+   * slots above the entry snapshot -- slots this call pushed -- and on
+   * {@code Fiber} (which refuses before mutating) the snapshot already
+   * matches, so the loop is a no-op. No safe point sits inside any of
+   * these pushes (INV-STACK-001..005, INV-RTS-001/002 unchanged).
+   */
+
+  /**
+   * Pop back to the ({@code words0}, {@code refs0}) entry depths after a
+   * refused fused push; a rollback failure is suppressed onto {@code cause}
+   * so the original refusal always reaches the caller (See Note [W291 ...]).
+   */
+  private void rollbackPush(int words0, int refs0, RuntimeException cause) {
+    try {
+      while (depthRefs() > refs0) {
+        popR();
+      }
+      while (depthWords() > words0) {
+        popW();
+      }
+    } catch (RuntimeException rollbackFailure) {
+      cause.addSuppressed(rollbackFailure);
+    }
   }
 
   /*
@@ -107,6 +168,80 @@ public interface Stack {
       return false;
     }
     pushContinuation(i);
+    return true;
+  }
+
+  /**
+   * W291 exact pair push (See Note [W291 Atomic Fused Defaults and Exact
+   * Pair Reserves]): ONE reserve of exactly (0, 4) for two ref frames,
+   * then {@code first} (the deeper frame) and {@code second} (on top).
+   * On refusal no slot is written; on a refused push both frames roll
+   * back to the entry depths and the exception propagates.
+   */
+  default boolean tryPushTwoRefFrames(Object first, Info firstInfo, Object second, Info secondInfo) {
+    if (!reserve(0, 4)) {
+      return false;
+    }
+    int w0 = depthWords();
+    int r0 = depthRefs();
+    try {
+      pushRefFrame(first, firstInfo);
+      pushRefFrame(second, secondInfo);
+    } catch (RuntimeException e) {
+      rollbackPush(w0, r0, e);
+      throw e;
+    }
+    return true;
+  }
+
+  /** W291 exact pair push, word frame below ref frame: reserves (1, 3); see {@link #tryPushTwoRefFrames}. */
+  default boolean tryPushWordRefFrames(long first, Info firstInfo, Object second, Info secondInfo) {
+    if (!reserve(1, 3)) {
+      return false;
+    }
+    int w0 = depthWords();
+    int r0 = depthRefs();
+    try {
+      pushWordFrame(first, firstInfo);
+      pushRefFrame(second, secondInfo);
+    } catch (RuntimeException e) {
+      rollbackPush(w0, r0, e);
+      throw e;
+    }
+    return true;
+  }
+
+  /** W291 exact pair push, ref frame below word frame: reserves (1, 3); see {@link #tryPushTwoRefFrames}. */
+  default boolean tryPushRefWordFrames(Object first, Info firstInfo, long second, Info secondInfo) {
+    if (!reserve(1, 3)) {
+      return false;
+    }
+    int w0 = depthWords();
+    int r0 = depthRefs();
+    try {
+      pushRefFrame(first, firstInfo);
+      pushWordFrame(second, secondInfo);
+    } catch (RuntimeException e) {
+      rollbackPush(w0, r0, e);
+      throw e;
+    }
+    return true;
+  }
+
+  /** W291 exact pair push, two word frames: reserves (2, 2); see {@link #tryPushTwoRefFrames}. */
+  default boolean tryPushTwoWordFrames(long first, Info firstInfo, long second, Info secondInfo) {
+    if (!reserve(2, 2)) {
+      return false;
+    }
+    int w0 = depthWords();
+    int r0 = depthRefs();
+    try {
+      pushWordFrame(first, firstInfo);
+      pushWordFrame(second, secondInfo);
+    } catch (RuntimeException e) {
+      rollbackPush(w0, r0, e);
+      throw e;
+    }
     return true;
   }
 

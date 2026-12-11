@@ -1733,11 +1733,10 @@ public final class Apply {
     if (fn instanceof Thunk thunk) {
       Pap ind = resolveIndirectionPap(f, thunk, 0, 5);
       if (ind == null) {
-        if (!f.reserve(0, 4)) {
+        // W291: one exact pair reserve (0, 4) inside the guarded helper.
+        if (!f.tryPushTwoRefFrames(a1, ApplyFrame.ref(), a0, ApplyFrame.ref())) {
           return f.reserveFailed();
         }
-        f.pushRefFrame(a1, ApplyFrame.ref());
-        f.pushRefFrame(a0, ApplyFrame.ref());
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -1768,11 +1767,10 @@ public final class Apply {
     if (fn instanceof Thunk thunk) {
       Pap ind = resolveIndirectionPap(f, thunk, 1, 4);
       if (ind == null) {
-        if (!f.reserve(1, 3)) {
+        // W291: one exact pair reserve (1, 3) inside the guarded helper.
+        if (!f.tryPushWordRefFrames(a1, ApplyFrame.word(), a0, ApplyFrame.ref())) {
           return f.reserveFailed();
         }
-        f.pushWordFrame(a1, ApplyFrame.word());
-        f.pushRefFrame(a0, ApplyFrame.ref());
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -1802,11 +1800,10 @@ public final class Apply {
     if (fn instanceof Thunk thunk) {
       Pap ind = resolveIndirectionPap(f, thunk, 1, 4);
       if (ind == null) {
-        if (!f.reserve(1, 3)) {
+        // W291: one exact pair reserve (1, 3) inside the guarded helper.
+        if (!f.tryPushRefWordFrames(a1, ApplyFrame.ref(), a0, ApplyFrame.word())) {
           return f.reserveFailed();
         }
-        f.pushRefFrame(a1, ApplyFrame.ref());
-        f.pushWordFrame(a0, ApplyFrame.word());
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -1836,11 +1833,10 @@ public final class Apply {
     if (fn instanceof Thunk thunk) {
       Pap ind = resolveIndirectionPap(f, thunk, 2, 3);
       if (ind == null) {
-        if (!f.reserve(2, 2)) {
+        // W291: one exact pair reserve (2, 2) inside the guarded helper.
+        if (!f.tryPushTwoWordFrames(a1, ApplyFrame.word(), a0, ApplyFrame.word())) {
           return f.reserveFailed();
         }
-        f.pushWordFrame(a1, ApplyFrame.word());
-        f.pushWordFrame(a0, ApplyFrame.word());
         f.r[0] = thunk;
         return Abi.ENTER;
       }
@@ -2207,20 +2203,24 @@ public final class Apply {
    * mutation, no safe point (INV-STACK-001/002/003 unchanged).
    */
   private static boolean fitsRefVoidShape(Fiber f, Pap pap, Info fun) {
+    // W291: exact-arity saturation pushes ZERO stack slots (the void takes
+    // no lane and no frame), so no stack headroom is sized here at all.
+    // The former depth+1 <= limit clause excluded fibers sitting exactly
+    // at their limit, whose fallback void-frame push then failed reserve:
+    // a saturation that needs nothing was refused for want of one slot.
     return fun != null
         && pap.arityLeft == 2
         && wordCountOf(pap) == fun.wordArgs
-        && refCountOf(pap) + 1 == fun.refArgs
-        && f.stackDepthRefs() + 1 <= f.stackLimit();
+        && refCountOf(pap) + 1 == fun.refArgs;
   }
 
   /** W281 word-lane twin of {@link #fitsRefVoidShape} for {@link #applyWordVoid}. */
   private static boolean fitsWordVoidShape(Fiber f, Pap pap, Info fun) {
+    // W291: zero-slot saturation, zero headroom demand (see fitsRefVoidShape).
     return fun != null
         && pap.arityLeft == 2
         && wordCountOf(pap) + 1 == fun.wordArgs
-        && refCountOf(pap) == fun.refArgs
-        && f.stackDepthRefs() + 1 <= f.stackLimit();
+        && refCountOf(pap) == fun.refArgs;
   }
 
   /**
@@ -2329,10 +2329,10 @@ public final class Apply {
 
   /** Force {@code thunk}, then deliver the void to the forced function (VD-2 case (a)). */
   private static int enterThenApplyVoid(Fiber f, Thunk thunk) {
-    if (!f.reserve(0, 1)) {
+    // W291: guarded fused push (exact (0, 1) reserve inside the helper).
+    if (!f.tryPushContinuation(ApplyFrame.voidFrame())) {
       return f.reserveFailed();
     }
-    f.pushContinuation(ApplyFrame.voidFrame());
     f.r[0] = thunk;
     // Wave 32C: bounded synchronous Thunk -> Pap/Info force (covers
     // applyVoid, e.g. bracket_'s catch# (Thunk io) path, letting

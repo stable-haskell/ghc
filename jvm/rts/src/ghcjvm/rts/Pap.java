@@ -2116,8 +2116,13 @@ public abstract sealed class Pap
       } else {
         scanP -= 1;
       }
+      // W291: lane counts are monotonic in the scan, so an exact overflow
+      // is final the moment either lane passes capacity -- stop early.
+      if (exactW > Abi.REGISTER_CAPACITY || exactR > Abi.REGISTER_CAPACITY) {
+        return true;
+      }
     }
-    return exactW > Abi.REGISTER_CAPACITY || exactR > Abi.REGISTER_CAPACITY;
+    return false;
   }
 
   // ------------------------------------------------- W28 typed fast-apply
@@ -2332,6 +2337,14 @@ public abstract sealed class Pap
       // upgrade per saturating step, lent to every probe below.
       int cw = Apply.wordCountOf(this);
       int cr = Apply.refCountOf(this);
+      // W291: exact-capacity fault BEFORE speculation. An over-capacity
+      // image provably declines both probes (direct shapes cap at 3 lanes;
+      // the specializer declines above REGISTER_CAPACITY), so the fault
+      // the register tail would return is exact here -- same helper, same
+      // text, no fuel debit, no profiler observation on a faulting path.
+      if (cw + 1 > Abi.REGISTER_CAPACITY || cr > Abi.REGISTER_CAPACITY) {
+        return saturationCapacityFault(f);
+      }
       boolean gateOpen = Apply.directGateOpen(f);
       Info eff = resolvedFun();
       int direct = Apply.tryDirectWordKnown(f, this, w, cw, cr, eff, gateOpen);
@@ -2366,6 +2379,10 @@ public abstract sealed class Pap
       // upgrade per saturating step, lent to every probe below.
       int cw = Apply.wordCountOf(this);
       int cr = Apply.refCountOf(this);
+      // W291: exact-capacity fault before speculation (see apply1W).
+      if (cw > Abi.REGISTER_CAPACITY || cr + 1 > Abi.REGISTER_CAPACITY) {
+        return saturationCapacityFault(f);
+      }
       boolean gateOpen = Apply.directGateOpen(f);
       Info eff = resolvedFun();
       int direct = Apply.tryDirectRefKnown(f, this, r, cw, cr, eff, gateOpen);
