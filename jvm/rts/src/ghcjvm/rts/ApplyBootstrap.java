@@ -233,6 +233,80 @@ public final class ApplyBootstrap {
     RETARGETS.incrementAndGet();
   }
 
+  /**
+   * Note [W282 lane-chain direct saturation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A curried multi-stage call reaches one {@code invokedynamic} site
+   * per stage, and every non-saturating stage materialized a heap
+   * {@code Pap} on the register path. The PIC builders pre-classify a
+   * stage sequence by lane totals instead: when the summed stage
+   * words/refs exactly saturate the remaining arity at the final
+   * stage, the shape is direct-saturable Pap-free (the compiler-side
+   * lane-exact verdict in {@code PapSpecializer} decides the same
+   * flattening with {@code Rep} lists); a still-partial total keeps
+   * its exact remainder, and a stage that saturates or overshoots
+   * before the last productive stage, mismatched/null/negative
+   * stage coordinates, or overflowing totals fail closed to the
+   * allocating path. Zero-width stages make no progress.
+   */
+  public record LaneChainDecision(
+      boolean directSaturate, boolean allocatesPap, int remainingArity,
+      int totalWords, int totalRefs, String reason) {}
+
+  /** Lane-total saturation verdict for successive per-stage lane counts. */
+  public static LaneChainDecision decideLaneChain(
+      int expectedArity, int[] stageWords, int[] stageRefs) {
+    LaneChainDecision unknown = new LaneChainDecision(false, true, -1, -1, -1,
+        "lane-chain-unknown-arity");
+    if (expectedArity < 0 || stageWords == null || stageRefs == null
+        || stageWords.length != stageRefs.length) {
+      return unknown;
+    }
+    int lastProductive = -1;
+    int checkWords = 0;
+    int checkRefs = 0;
+    for (int i = 0; i < stageWords.length; i++) {
+      if (stageWords[i] < 0 || stageRefs[i] < 0) {
+        return unknown;
+      }
+      if (stageWords[i] > Integer.MAX_VALUE - checkWords
+          || stageRefs[i] > Integer.MAX_VALUE - checkRefs) {
+        return new LaneChainDecision(false, true, -1, -1, -1, "lane-chain-overflow");
+      }
+      checkWords += stageWords[i];
+      checkRefs += stageRefs[i];
+      if (stageWords[i] + stageRefs[i] > 0) {
+        lastProductive = i;
+      }
+    }
+    int totalWords = 0;
+    int totalRefs = 0;
+    for (int i = 0; i < stageWords.length; i++) {
+      if (stageWords[i] > Integer.MAX_VALUE - totalWords
+          || stageRefs[i] > Integer.MAX_VALUE - totalRefs) {
+        return new LaneChainDecision(false, true, -1, -1, -1, "lane-chain-overflow");
+      }
+      totalWords += stageWords[i];
+      totalRefs += stageRefs[i];
+      int total = totalWords + totalRefs;
+      if (i < lastProductive && total >= expectedArity) {
+        return new LaneChainDecision(false, true, -1, totalWords, totalRefs,
+            "lane-chain-oversaturated");
+      }
+    }
+    int total = totalWords + totalRefs;
+    if (total == expectedArity) {
+      return new LaneChainDecision(true, false, 0, totalWords, totalRefs,
+          "lane-chain-saturated");
+    }
+    if (total < expectedArity) {
+      return new LaneChainDecision(false, true, expectedArity - total, totalWords, totalRefs,
+          "lane-chain-partial");
+    }
+    return new LaneChainDecision(false, true, -1, totalWords, totalRefs,
+        "lane-chain-oversaturated");
+  }
+
   private ApplyBootstrap() {}
 
   // ------------------------------------------------------------ bootstraps

@@ -273,6 +273,94 @@ public final class PapSpecializer {
     return decideUnrolledPap(alreadySupplied, expectedArity, stageSupplied).inlineSaturated();
   }
 
+  /**
+   * Note [W282 lane-typed Pap chains]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@link #decideUnrolledPap} flattens a multi-stage call by arity
+   * counts alone, but a direct entry consumes a concrete lane image:
+   * a chain whose flattened lanes place a word where a reference
+   * belongs cannot enter it. This verdict therefore carries each
+   * wrapper's {@link Jstg.Rep} list (innermost first) and flattens
+   * them against {@code expectedReps}: saturated-and-lane-exact
+   * inlines with every productive wrapper elided, a lane-exact proper
+   * prefix collapses to exactly one final {@code Pap} carrying the
+   * flattened prefix, and a lane mismatch, early saturation (a wrapper
+   * reaching the expected arity before the last productive wrapper),
+   * oversaturation, or any null coordinate allocates with zero
+   * wrappers claimed elided. Void reps consume arity but no lane.
+   * Zero-width wrappers collapse for free without counting.
+   */
+  public record LaneChainDecision(
+      Relation relation, boolean inlineSaturated, boolean allocatesHeapPap,
+      int remainingArity, int flattenedArity, int wrappersElided, String reason) {}
+
+  /** Lane-chain verdict for {@code wrappers} (innermost first) vs {@code expectedReps}. */
+  public static LaneChainDecision decideLanePapChain(
+      List<Jstg.Rep> expectedReps, List<List<Jstg.Rep>> wrappers) {
+    LaneChainDecision unknown = new LaneChainDecision(Relation.UNKNOWN, false, true, -1, -1, 0,
+        "lane-pap-chain-unknown-arity");
+    if (expectedReps == null || wrappers == null || expectedReps.stream().anyMatch(java.util.Objects::isNull)) {
+      return unknown;
+    }
+    int expected = expectedReps.size();
+    int lastProductive = -1;
+    for (int i = 0; i < wrappers.size(); i++) {
+      List<Jstg.Rep> w = wrappers.get(i);
+      if (w == null || w.stream().anyMatch(java.util.Objects::isNull)) {
+        return unknown;
+      }
+      if (!w.isEmpty()) {
+        lastProductive = i;
+      }
+    }
+    int total = 0;
+    int productive = 0;
+    int lanePos = 0;
+    for (int i = 0; i < wrappers.size(); i++) {
+      List<Jstg.Rep> w = wrappers.get(i);
+      if (!w.isEmpty()) {
+        productive++;
+      }
+      for (Jstg.Rep r : w) {
+        total++;
+        if (!r.isVoid()) {
+          while (lanePos < expected && expectedReps.get(lanePos).isVoid()) {
+            lanePos++;
+          }
+          if (lanePos < expected && !sameLane(r, expectedReps.get(lanePos))) {
+            return new LaneChainDecision(Relation.UNKNOWN, false, true, -1, total, 0,
+                "lane-pap-chain-lane-mismatch");
+          }
+          lanePos++;
+        }
+      }
+      if (i < lastProductive && total >= expected) {
+        return new LaneChainDecision(Relation.OVERSATURATED, false, true, -1, total, 0,
+            "lane-pap-chain-oversaturated");
+      }
+    }
+    Relation rel = classify(total, expected);
+    return switch (rel) {
+      case SATURATED -> new LaneChainDecision(rel, true, false, 0, total, productive,
+          "lane-pap-chain-saturated");
+      case PARTIAL -> new LaneChainDecision(rel, false, true, expected - total, total,
+          Math.max(0, productive - 1), "lane-pap-chain-partial");
+      case OVERSATURATED -> new LaneChainDecision(rel, false, true, -1, total, 0,
+          "lane-pap-chain-oversaturated");
+      case UNKNOWN -> unknown;
+    };
+  }
+
+  private static boolean sameLane(Jstg.Rep a, Jstg.Rep b) {
+    return a.isRef() == b.isRef() && a.isVoid() == b.isVoid();
+  }
+
+  /** True when lane-typed chain flattening saturates inline, Pap-free. */
+  public static boolean canInlineSaturatedLanePapChain(
+      List<Jstg.Rep> expectedReps, List<List<Jstg.Rep>> wrappers) {
+    return decideLanePapChain(expectedReps, wrappers).inlineSaturated();
+  }
+
   /** Args still needed to saturate, or {@code -1} when not a known partial/saturated shape. */
   public static int remainingArity(int supplied, int expected) {
     Relation rel = classify(supplied, expected);

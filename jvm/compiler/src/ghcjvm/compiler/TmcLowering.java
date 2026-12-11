@@ -517,6 +517,158 @@ public final class TmcLowering {
         consShape(innerKc), wordSiblings, List.copyOf(siblings)));
   }
 
+  /**
+   * Note [W282 chained TMC wraps]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@link #classifyNestedWrap} stops at depth two. A chained wrap
+   * nests any number of constructor cells through successive
+   * single-bind lets -- {@code let c1 = Inner(sibs, res) in let c2 =
+   * Mid(sibs, c1) in Outer(sibs, c2)} -- the {@code (:)} triple
+   * unroll or {@code Bin}-over-{@code (:)}-over-{@code Bin} shape.
+   * {@link #classifyChainedWrap} walks the let chain innermost-first
+   * and reports outer-first constructor keys, hole path, and shapes:
+   * the tail variable occurs exactly once, in the innermost cell
+   * only; each intermediate cell occurs exactly once, in the next
+   * level out; every other leaf is a distinct variable sibling.
+   * Recognition is analysis-only like the depth-2 case ({@code
+   * Codegen} seals one 2-ref link today), and Pap-relevant
+   * downstream: a lane-exact saturated chain-application over a
+   * chained accumulation needs no intermediate heap {@code Pap} (see
+   * {@code PapSpecializer}'s lane-chain verdict). A word-lane sibling
+   * classifies but is neither chained-binary nor supported.
+   */
+  public record ChainedWrap(
+      List<String> conKeys, List<Integer> holePath, List<ConsShape> shapes,
+      int wordSiblings, List<String> siblingKeys) {}
+
+  /** Recognized chained wraps only: every level binary-shaped, no word siblings. */
+  public static boolean isChainedBinaryWrap(ChainedWrap w) {
+    if (w == null || w.wordSiblings() != 0 || w.conKeys().size() < 2) {
+      return false;
+    }
+    for (ConsShape s : w.shapes()) {
+      if (s == ConsShape.OTHER) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** True only for the all-{@code (:)} unroll: every level 2-ref with hole@1. */
+  public static boolean isChainedEmitterSupportedWrap(ChainedWrap w) {
+    if (!isChainedBinaryWrap(w)) {
+      return false;
+    }
+    for (int i = 0; i < w.shapes().size(); i++) {
+      if (w.shapes().get(i) != ConsShape.LIST_2REF || w.holePath().get(i) != 1) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Classify one let-chained wrap expression; empty on every malformed shape. */
+  public static Optional<ChainedWrap> classifyChainedWrap(
+      Expr wrapped, String tailKey, Map<String, Constructor> constructors) {
+    if (wrapped == null || tailKey == null || tailKey.isEmpty() || constructors == null) {
+      return Optional.empty();
+    }
+    // levels innermost-first: each let bind, then the final constructor
+    List<ConE> conses = new ArrayList<>();
+    List<String> cells = new ArrayList<>();
+    Expr cur = unwrapTicks(wrapped);
+    while (cur instanceof LetE let) {
+      if (let.rec() || let.binds() == null || let.binds().size() != 1) {
+        return Optional.empty();
+      }
+      Bind bind = let.binds().get(0);
+      if (bind.binder() == null || bind.binder().id() == null
+          || !(bind.rhs() instanceof ConRhs rhs) || rhs.con() == null || rhs.args() == null) {
+        return Optional.empty();
+      }
+      cells.add(bind.binder().id().key());
+      conses.add(new ConE(rhs.con(), rhs.args(), null));
+      cur = unwrapTicks(let.body());
+    }
+    if (!(cur instanceof ConE outer) || outer.con() == null || cells.isEmpty()) {
+      return Optional.empty();
+    }
+    conses.add(outer);
+    int levels = conses.size();
+    List<List<String>> keys = new ArrayList<>();
+    List<List<Rep>> reps = new ArrayList<>();
+    for (ConE ce : conses) {
+      List<Rep> fields = nonVoidReps(constructors.get(ce.con().key()));
+      if (fields == null || fields.isEmpty() || ce.args() == null
+          || fields.size() != ce.args().size()) {
+        return Optional.empty();
+      }
+      List<String> ks = new ArrayList<>();
+      for (Arg arg : ce.args()) {
+        if (!(arg instanceof VarArg v) || v.id() == null) {
+          return Optional.empty();
+        }
+        ks.add(v.id().key());
+      }
+      keys.add(ks);
+      reps.add(fields);
+    }
+    // hole path innermost-first: tail in level 0, cell i in level i+1
+    List<Integer> holeInnerFirst = new ArrayList<>();
+    int wordSiblings = 0;
+    Set<String> seen = new HashSet<>();
+    for (int lvl = 0; lvl < levels; lvl++) {
+      String holeKey = lvl == 0 ? tailKey : cells.get(lvl - 1);
+      int hole = -1;
+      for (int i = 0; i < keys.get(lvl).size(); i++) {
+        String key = keys.get(lvl).get(i);
+        if (key.equals(holeKey)) {
+          if (hole >= 0) {
+            return Optional.empty();
+          }
+          hole = i;
+          if (!reps.get(lvl).get(i).isRef()) {
+            wordSiblings++;
+          }
+          continue;
+        }
+        if (key.equals(tailKey) || cells.contains(key)) {
+          return Optional.empty();
+        }
+        if (!seen.add(key)) {
+          return Optional.empty();
+        }
+        if (!reps.get(lvl).get(i).isRef()) {
+          wordSiblings++;
+        }
+      }
+      if (hole < 0) {
+        return Optional.empty();
+      }
+      holeInnerFirst.add(hole);
+    }
+    List<String> conKeys = new ArrayList<>();
+    List<ConsShape> shapes = new ArrayList<>();
+    List<Integer> holePath = new ArrayList<>();
+    for (int lvl = levels - 1; lvl >= 0; lvl--) {
+      conKeys.add(conses.get(lvl).con().key());
+      shapes.add(consShape(constructors.get(conses.get(lvl).con().key())));
+      holePath.add(holeInnerFirst.get(lvl));
+    }
+    // siblings collected innermost-first; report outer-first field order
+    List<String> outerSiblings = new ArrayList<>();
+    for (int lvl = levels - 1; lvl >= 0; lvl--) {
+      String holeKey = lvl == 0 ? tailKey : cells.get(lvl - 1);
+      for (String key : keys.get(lvl)) {
+        if (!key.equals(holeKey)) {
+          outerSiblings.add(key);
+        }
+      }
+    }
+    return Optional.of(new ChainedWrap(List.copyOf(conKeys), List.copyOf(holePath),
+        List.copyOf(shapes), wordSiblings, List.copyOf(outerSiblings)));
+  }
+
   /** A vetted nested accumulation: uniform nested wrap, leaf census, seal verdict. */
   public record NestedAccumulation(
       String selfKey, NestedWrap wrap, int links, int skips, int exits,
