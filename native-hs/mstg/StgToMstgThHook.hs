@@ -17,7 +17,8 @@
 --    fail-closed impurity gate ('checkSpliceUnit'), evaluating pure
 --    integer splices in-process through 'evalSplice' (BCOv2 reference
 --    interpreter, fixed 64-bit semantics, deterministic fuel), and
---    caching results keyed by @(splice_H_sem, env_H_sem)@ ('spliceKey');
+--    caching results keyed by the epoch-scoped
+--    @(splice_H_sem, env_H_sem)@ ('epochSpliceKey' under 'tpEpoch');
 -- 4. runs macro directives (@-- \@pureth-derive makeLenses:Foo@,
 --    @deriveJSON:Foo@) and reification probes (@-- \@pureth-reify Foo@)
 --    purely through 'PureThDerive' \/ 'reify';
@@ -81,17 +82,23 @@ import PureThBcoV2Eval
   , defaultEvalConfig
   , evalSplice
   , expandUnit
+  , spliceCheckBounds
+  , spliceCheckGate
   )
 import PureThCasCache
   ( CasEntry (..)
   , CasKey
+  , Epoch
   , SpliceCache
-  , cacheInsert
+  , blankPart
+  , cacheInsertEpochChecked
   , cacheLookup
+  , cacheLookupEpochTarget
   , emptyCache
-  , spliceKey
+  , epochSpliceKey
+  , validCasKey
   )
-import PureThCrossTarget (spliceDecl)
+import PureThCrossTarget (spliceDecl, standardEpoch)
 import PureThDerive (deriveJSON, makeLenses)
 import PureThImpurityGate
   ( GateResult (..)
@@ -116,6 +123,7 @@ data ThPolicy = ThPolicy
   { tpAllowRunIO :: Bool
   , tpTarget :: String
   , tpFuel :: Int
+  , tpEpoch :: Epoch
   } deriving (Eq, Show)
 
 -- | Default policy: fail closed on @runIO@, JVM target, generous fuel
@@ -125,6 +133,7 @@ defaultThPolicy = ThPolicy
   { tpAllowRunIO = False
   , tpTarget = "jvm-unknown-java25-ghc"
   , tpFuel = 100000
+  , tpEpoch = standardEpoch
   }
 
 -- | Explicitly @runIO@-permissive policy. The static gate waives
@@ -435,7 +444,7 @@ runThHookOnSource pol st modName src =
 
     expandSplicedUnit ds env stAcc splices decls expanded mstgs line unit =
       case unit of
-        UnitSplice _ e -> case cachedEval (cfgAt line) env stAcc e of
+        UnitSplice _ e -> case cachedEval (tpEpoch pol) (cfgAt line) env stAcc e of
           (Left err, stNext) -> (Left (mapPermittedErr pol e err), stNext)
           (Right (value, key, hit), stNext) ->
             case spliceModule modName (tpTarget pol) line (cfgAt line) e of
@@ -461,11 +470,14 @@ runThHookOnSource pol st modName src =
 -- the caller re-evaluates hermetically under the current target
 -- instead of silently reusing a foreign-target value.
 cacheLookupValid :: EvalConfig -> CasKey -> SpliceCache -> Maybe CasEntry
-cacheLookupValid cfg key cache = case cacheLookup key cache of
-  Just entry
-    | ceTarget entry == ecTarget cfg -> Just entry
-    | otherwise -> Nothing
-  Nothing -> Nothing
+cacheLookupValid cfg key cache
+  | blankPart (ecTarget cfg) = Nothing
+  | not (validCasKey key) = Nothing
+  | otherwise = case cacheLookup key cache of
+      Just entry
+        | ceTarget entry == ecTarget cfg && not (blankPart (ceTarget entry)) -> Just entry
+        | otherwise -> Nothing
+      Nothing -> Nothing
 
 -- | Evaluate one splice expression through the @(splice_H_sem,
 -- env_H_sem)@ cache: hits reuse the stored value with zero
@@ -473,25 +485,41 @@ cacheLookupValid cfg key cache = case cacheLookup key cache of
 -- The lookup is target-validated ('cacheLookupValid'): a stale
 -- cross-target stub misses and is refreshed by re-evaluation.
 cachedEval
-  :: EvalConfig
+  :: Epoch
+  -> EvalConfig
   -> ReifyEnv
   -> ThHookState
   -> Exp
   -> (Either SpliceError (Integer, CasKey, Bool), ThHookState)
-cachedEval cfg env st e =
-  let key = spliceKey e env
-  in case cacheLookupValid cfg key (thsCache st) of
-    Just entry ->
-      (Right (ceValue entry, key, True), st { thsHits = thsHits st + 1 })
-    Nothing -> case evalSplice cfg e of
+cachedEval epoch cfg env st e =
+  -- Bounds (fuel, blank target, depth) and the impurity gate run
+  -- BEFORE any cache probe, mirroring 'evalEpochCached': a
+  -- hand-poisoned entry can never launder an over-deep, negative-
+  -- fuel, blank-target, or impure splice, and refusals leave the
+  -- cache and counters unchanged. The probe and insert are
+  -- epoch-scoped (INV-COMP-008): a retired-epoch entry misses and
+  -- re-evaluates under the live epoch key.
+  case spliceCheckBounds cfg e of
+    Left err -> (Left err, st)
+    Right () -> case spliceCheckGate cfg e of
+      Left err -> (Left err, st)
+      Right () -> probe
+  where
+    key = epochSpliceKey epoch e env
+    probe = case cacheLookupEpochTarget epoch (ecTarget cfg) e env (thsCache st) of
+      Just entry -> case cacheLookupValid cfg key (thsCache st) of
+        Just _ -> (Right (ceValue entry, key, True), st { thsHits = thsHits st + 1 })
+        Nothing -> miss
+      Nothing -> miss
+    miss = case evalSplice cfg e of
       Left err -> (Left err, st)
       Right r ->
         let entry = CasEntry (srValue r) (ecTarget cfg)
-            stNext = st
-              { thsCache = cacheInsert key entry (thsCache st)
-              , thsEvals = thsEvals st + 1
-              }
-        in (Right (srValue r, key, False), stNext)
+        in case cacheInsertEpochChecked epoch e env entry (thsCache st) of
+             Left cerr -> (Left (InterpFailed ("cache insert refused: " ++ show cerr)), st)
+             Right cache' ->
+               (Right (srValue r, key, False),
+                st { thsCache = cache', thsEvals = thsEvals st + 1 })
 
 -- | Lower one evaluated splice to its lint-clean 'MstgModule',
 -- restamped to the fixture module and the policy target.

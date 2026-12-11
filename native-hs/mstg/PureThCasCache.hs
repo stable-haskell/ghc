@@ -26,8 +26,11 @@ module PureThCasCache
   , Epoch (..)
   , EpochError (..)
   , mkEpoch
+  , validateEpoch
+  , epochValid
   , epochFingerprint
   , epochSpliceKey
+  , epochSpliceKeyChecked
   , cacheLookupEpoch
   , cacheInsertEpoch
   , matchesEpoch
@@ -61,6 +64,7 @@ module PureThCasCache
 -- and are forbidden whenever an 'Epoch' is in scope.
 
 import qualified Data.ByteString.Char8 as BC
+import Data.Char (isSpace)
 import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as S
@@ -133,19 +137,10 @@ data EpochError
 -- | A fingerprint is blank when it carries no visible character
 -- (all whitespace) or smuggles a frame separator ('\NUL').
 blankPart :: String -> Bool
-blankPart = goWs
-  where
-    -- One pass, two phases: blank iff all-whitespace or any NUL
-    -- anywhere (a NUL after visible text still blanks, so the
-    -- post-visible phase must keep scanning for it).
-    goWs [] = True
-    goWs ('\NUL' : _) = True
-    goWs (c : cs)
-      | c == ' ' || c == '\t' || c == '\n' || c == '\r' = goWs cs
-      | otherwise = goRest cs
-    goRest [] = False
-    goRest ('\NUL' : _) = True
-    goRest (_ : cs) = goRest cs
+blankPart s = any (== '\NUL') s || all isSpace s
+-- Full 'Data.Char.isSpace' class (incl. vertical tab / form feed):
+-- the old four-character set let @"\v"@ / @"\f"@ pass as visible
+-- fingerprints, keying epochs and targets under invisible parts.
 
 -- | Smart constructor: empty or blank components refuse instead of
 -- keying weakly under an underspecified epoch. See Note
@@ -159,6 +154,21 @@ mkEpoch compiler rts codegen
   | blankPart rts = Left BlankRtsFingerprint
   | blankPart codegen = Left BlankCodegenFingerprint
   | otherwise = Right (Epoch compiler rts codegen)
+
+-- | Re-validate a directly constructed 'Epoch': the record export
+-- lets callers bypass 'mkEpoch' with empty\/blank components, which
+-- would key cache entries under an underspecified epoch. Epoch-scoped
+-- checked APIs run this first and refuse fail-closed.
+validateEpoch :: Epoch -> Either EpochError Epoch
+validateEpoch ep@(Epoch compiler rts codegen) = case mkEpoch compiler rts codegen of
+  Right _ -> Right ep
+  Left err -> Left err
+
+-- | True exactly when 'validateEpoch' accepts the epoch.
+epochValid :: Epoch -> Bool
+epochValid ep = case validateEpoch ep of
+  Right _ -> True
+  Left _ -> False
 
 -- | Length-framed epoch rendering: distinct triples never collide
 -- (@"ab"+"c"@ and @"a"+"bc"@ frame differently).
@@ -181,6 +191,13 @@ epochSpliceKey epoch e env =
     , ckEnvHash = hexOf (fp ++ "\0" ++ renderEnv (sliceEnv e env))
     }
 
+-- | Checked epoch key: refuses an epoch 'validateEpoch' rejects, so
+-- a hand-built blank epoch cannot mint weakly scoped keys.
+epochSpliceKeyChecked :: Epoch -> Exp -> ReifyEnv -> Either EpochError CasKey
+epochSpliceKeyChecked epoch e env = case validateEpoch epoch of
+  Left err -> Left err
+  Right ep -> Right (epochSpliceKey ep e env)
+
 -- | Epoch-scoped lookup: the key is recomputed under the live epoch, so
 -- an entry cached under a retired epoch deterministically misses; see
 -- Note [INV-COMP-008 epoch keying].
@@ -196,7 +213,8 @@ cacheInsertEpoch epoch e env entry = cacheInsert (epochSpliceKey epoch e env) en
 -- live epoch key. A retired-epoch key fails the predicate, so stale
 -- entries are never reused across toolchain drift.
 matchesEpoch :: Epoch -> Exp -> ReifyEnv -> CasKey -> Bool
-matchesEpoch epoch e env k = epochSpliceKey epoch e env == k
+matchesEpoch epoch e env k =
+  epochValid epoch && epochSpliceKey epoch e env == k
 
 -- Note [B3 PureTH Mstg Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -301,6 +319,7 @@ closureEntryNames env =
 data CasError
   = MalformedCasKey
   | BlankEntryTarget
+  | InvalidEpoch EpochError
   deriving (Eq, Show)
 
 -- | A well-formed key: both halves are 64-digit lowercase hex
@@ -346,7 +365,9 @@ cacheLookupTarget target k cache
 -- refusals as 'cacheInsertChecked'. See Note [INV-COMP-008 epoch keying].
 cacheInsertEpochChecked :: Epoch -> Exp -> ReifyEnv -> CasEntry -> SpliceCache -> Either CasError SpliceCache
 cacheInsertEpochChecked epoch e env entry cache =
-  cacheInsertChecked (epochSpliceKey epoch e env) entry cache
+  case epochSpliceKeyChecked epoch e env of
+    Left eerr -> Left (InvalidEpoch eerr)
+    Right key -> cacheInsertChecked key entry cache
 
 -- | Epoch- and target-scoped lookup: hit only when the entry was keyed
 -- under the live 'Epoch', its key is well-formed, and it was stamped for
@@ -354,6 +375,7 @@ cacheInsertEpochChecked epoch e env entry cache =
 -- malformed keys deterministically miss.
 cacheLookupEpochTarget :: Epoch -> String -> Exp -> ReifyEnv -> SpliceCache -> Maybe CasEntry
 cacheLookupEpochTarget epoch target e env cache
+  | not (epochValid epoch) = Nothing
   | blankPart target = Nothing
   | otherwise = case cacheLookup key cache of
       Just entry | validCasKey key && ceTarget entry == target -> Just entry

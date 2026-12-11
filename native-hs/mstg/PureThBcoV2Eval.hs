@@ -79,6 +79,7 @@ module PureThBcoV2Eval
 -- exhaustion stays deterministic: 'checkBounds' refuses negative fuel
 -- up front and 'OutOfFuel' maps to 'FuelExhausted'.
 
+import Data.Char (isSpace)
 import qualified Data.Map.Strict as Map
 import MstgAst
 import MstgToBcoV2 (compileMstgModule)
@@ -160,10 +161,15 @@ evalSpliceInt cfg e = fmap srValue (evalSplice cfg e)
 checkBounds :: EvalConfig -> Exp -> Either SpliceError ()
 checkBounds cfg e
   | ecFuel cfg < 0 = Left (FuelExhausted (ecFuel cfg))
+  | blankTarget (ecTarget cfg) = Left (UnsupportedExp "blank target triple")
   | d > ecMaxDepth cfg = Left (SpliceTooDeep d (ecMaxDepth cfg))
   | otherwise = Right ()
   where
     d = expDepth e
+    -- Full whitespace class: a blank triple stamps modules and
+    -- cache entries under no target at all. Shared wording with
+    -- the cross-target cache choke point ('evalEpochCached').
+    blankTarget s = all isSpace s || '\NUL' `elem` s
 
 -- | Static nesting depth of the evaluation spine: one plus the
 -- deepest child, over expressions, statements, bodies, guards,
@@ -589,7 +595,7 @@ occursVar n x = case x of
   LetE ds y -> any decOcc ds || occursVar n y
   CaseE s ms -> occursVar n s || any matchOcc ms
   CondE c t f -> occursVar n c || occursVar n t || occursVar n f
-  MultiIfE gs -> any (\(_, y) -> occursVar n y) gs
+  MultiIfE gs -> any (\(g, y) -> guardOcc g || occursVar n y) gs
   DoE ss -> any stmtOcc ss
   CompE ss -> any stmtOcc ss
   ArithSeqE r -> rangeOcc r
@@ -602,15 +608,21 @@ occursVar n x = case x of
   where
     occM Nothing = False
     occM (Just e) = occursVar n e
-    clauseOcc (Clause _ (NormalB y) _) = occursVar n y
-    clauseOcc _ = False
-    decOcc (ValD _ (NormalB r) _) = occursVar n r
-    decOcc _ = False
-    matchOcc (Match _ (NormalB y) _) = occursVar n y
-    matchOcc _ = False
+    clauseOcc (Clause _ b ds) = bodyOcc b || any decOcc ds
+    decOcc d = case d of
+      FunD _ cs -> any clauseOcc cs
+      ValD _ b ds -> bodyOcc b || any decOcc ds
+      ClassD _ _ _ _ ds -> any decOcc ds
+      InstanceD _ _ _ ds -> any decOcc ds
+      _ -> False
+    bodyOcc (NormalB y) = occursVar n y
+    bodyOcc (GuardedB gs) = any (\(g, y) -> guardOcc g || occursVar n y) gs
+    guardOcc (NormalG y) = occursVar n y
+    guardOcc (PatG s) = stmtOcc s
+    matchOcc (Match _ b ds) = bodyOcc b || any decOcc ds
     stmtOcc s = case s of
       BindS _ y -> occursVar n y
-      LetS _ -> False
+      LetS ds -> any decOcc ds
       NoBindS y -> occursVar n y
       ParS xss -> any (any stmtOcc) xss
     rangeOcc r = case r of
@@ -752,7 +764,7 @@ expandChecked cfg e = case e of
   UnboxedSumE x alt arity -> (\y -> UnboxedSumE y alt arity) <$> expandChecked cfg x
   ListE xs -> ListE <$> mapM (expandChecked cfg) xs
   SigE x t -> SigE <$> expandChecked cfg x <*> pure t
-  LetE ds b -> LetE ds <$> expandChecked cfg b
+  LetE ds b -> LetE <$> mapM (expandDec cfg) ds <*> expandChecked cfg b
   CaseE s ms -> CaseE <$> expandChecked cfg s <*> mapM (expandMatch cfg) ms
   CondE c t f -> CondE <$> expandChecked cfg c <*> expandChecked cfg t <*> expandChecked cfg f
   MultiIfE gs -> MultiIfE <$> mapM (\(g, x) -> (,) <$> expandGuard cfg g <*> expandChecked cfg x) gs
@@ -779,11 +791,26 @@ expandNestedLoc cfg loc e = case expandExp cfg e of
 
 -- | Expand a clause body.
 expandClause :: EvalConfig -> Clause -> Either String Clause
-expandClause cfg (Clause ps b ds) = Clause ps <$> expandBody cfg b <*> pure ds
+expandClause cfg (Clause ps b ds) =
+  Clause ps <$> expandBody cfg b <*> mapM (expandDec cfg) ds
 
 -- | Expand a match body.
 expandMatch :: EvalConfig -> Match -> Either String Match
-expandMatch cfg (Match p b ds) = Match p <$> expandBody cfg b <*> pure ds
+expandMatch cfg (Match p b ds) =
+  Match p <$> expandBody cfg b <*> mapM (expandDec cfg) ds
+
+-- | Expand nested splices in a declaration body (value and function
+-- clauses, including nested where-groups). Patterns, types, and
+-- signatures are leaves. Was: declaration bodies were returned
+-- unexpanded, so @let x = $(6 * 7) in x + 1@ kept its splice and
+-- failed closed at lowering instead of evaluating in-process.
+expandDec :: EvalConfig -> Dec -> Either String Dec
+expandDec cfg d = case d of
+  FunD n cs -> FunD n <$> mapM (expandClause cfg) cs
+  ValD p b ds -> ValD p <$> expandBody cfg b <*> mapM (expandDec cfg) ds
+  ClassD cx n bs fs ds -> ClassD cx n bs fs <$> mapM (expandDec cfg) ds
+  InstanceD so cx t ds -> InstanceD so cx t <$> mapM (expandDec cfg) ds
+  _other -> Right d
 
 -- | Expand a body.
 expandBody :: EvalConfig -> Body -> Either String Body
@@ -801,7 +828,7 @@ expandGuard cfg g = case g of
 expandStmt :: EvalConfig -> Stmt -> Either String Stmt
 expandStmt cfg s = case s of
   BindS p x -> BindS p <$> expandChecked cfg x
-  LetS ds -> Right (LetS ds)
+  LetS ds -> LetS <$> mapM (expandDec cfg) ds
   NoBindS x -> NoBindS <$> expandChecked cfg x
   ParS xss -> ParS <$> mapM (mapM (expandStmt cfg)) xss
 
