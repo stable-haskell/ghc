@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE OverloadedRecordDot #-}
 
@@ -36,6 +37,9 @@ module GHC.Tc.Zonk.Type (
   ) where
 
 import GHC.Prelude
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 
 import GHC.Builtin.Types
 import GHC.Hs
@@ -476,7 +480,11 @@ commitFlexi DefaultFlexi tv zonked_kind
   | otherwise
   = do { traceTc "Defaulting flexi tyvar to UnusedType:" (pprTyVar tv)
           -- See Note [The types Any and UnusedType] in GHC.Builtin.Types, esp wrinkle (Any6)
+#if defined(__MHS__)
+       ; newUnusedType (getName tv) zonked_kind }
+#else
        ; newUnusedType tv.varName zonked_kind }
+#endif
 
 zonkCoVarOcc :: CoVar -> ZonkTcM Coercion
 zonkCoVarOcc cv
@@ -698,10 +706,64 @@ zonkLocalBinds (HsIPBinds x (IPBinds dict_binds binds )) = do
              return (IPBind dict_id' n e')
 
 ---------------------------------------------
+-- LHsBinds GhcTc is a list of GenLocated, while collectHsBindsBinders still
+-- sees XRec. [IdP GhcTc] does not reduce to [Var] under MicroHs.
+#if defined(__MHS__)
+tcBinders :: a -> [Var]
+tcBinders binds =
+  unsafeCoerce (collectHsBindsBinders @GhcTc @GhcTc CollNoDictBinders
+                  (unsafeCoerce binds))
+#else
+tcBinders :: LHsBinds GhcTc -> [Var]
+tcBinders = collectHsBindsBinders CollNoDictBinders
+#endif
+
+-- XExplicitSum, XTuplePat and XSumPat are [Type] at GhcTc, but MicroHs
+-- leaves the family stuck so mapM does not see the list.
+-- XApplicativeStmt is a single Type, and likewise stays stuck.
+#if defined(__MHS__)
+asTypes :: a -> [Type]
+asTypes = unsafeCoerce
+
+toExtTypes :: [Type] -> a
+toExtTypes = unsafeCoerce
+
+asType :: a -> Type
+asType = unsafeCoerce
+
+toExtType :: Type -> a
+toExtType = unsafeCoerce
+
+-- XCRuleBndrs GhcTc = [Var], but the family stays stuck under traverse.
+asVars :: a -> [Var]
+asVars = unsafeCoerce
+
+toExtVars :: [Var] -> a
+toExtVars = unsafeCoerce
+#else
+asTypes :: [Type] -> [Type]
+asTypes x = x
+
+toExtTypes :: [Type] -> [Type]
+toExtTypes x = x
+
+asType :: Type -> Type
+asType x = x
+
+toExtType :: Type -> Type
+toExtType x = x
+
+asVars :: [Var] -> [Var]
+asVars x = x
+
+toExtVars :: [Var] -> [Var]
+toExtVars x = x
+#endif
+
 zonkRecMonoBinds :: LHsBinds GhcTc -> ZonkBndrTcM (LHsBinds GhcTc)
 zonkRecMonoBinds binds
   = mfix $ \ new_binds ->
-  do { extendIdZonkEnvRec (collectHsBindsBinders CollNoDictBinders new_binds)
+  do { extendIdZonkEnvRec (tcBinders new_binds)
      ; noBinders $ zonkMonoBinds binds }
 
 ---------------------------------------------
@@ -751,7 +813,7 @@ zonk_bind (XHsBindsLR (AbsBinds { abs_tvs = tyvars, abs_ev_vars = evs
     runZonkBndrT (zonkEvBndrsX    evs     ) $ \ new_evs      ->
     runZonkBndrT (zonkTcEvBinds_s ev_binds) $ \ new_ev_binds ->
   do { (new_val_bind, new_exports) <- mfix $ \ ~(new_val_binds, new_exports) ->
-       let new_bndrs = collectHsBindsBinders CollNoDictBinders new_val_binds
+       let new_bndrs = tcBinders new_val_binds
                        ++ map abe_poly new_exports
        -- Tie the knot with the `abe_poly` binders too, since they
        -- may be mentioned in the `abe_prags` of the `exports`
@@ -1013,9 +1075,9 @@ zonkExpr (ExplicitTuple x tup_args boxed)
 
 
 zonkExpr (ExplicitSum args alt arity expr)
-  = do new_args <- mapM zonkTcTypeToTypeX args
+  = do new_args <- mapM zonkTcTypeToTypeX (asTypes args)
        new_expr <- zonkLExpr expr
-       return (ExplicitSum new_args alt arity new_expr)
+       return (ExplicitSum (toExtTypes new_args) alt arity new_expr)
 
 zonkExpr (HsCase x expr ms)
   = do new_expr <- zonkLExpr expr
@@ -1328,7 +1390,11 @@ zonkStmt _ (ParStmt bind_ty stmts_w_bndrs mzip_op bind_op)
          do { new_bndrs <- zonkIdOccs bndrs
             ; return (ParStmtBlock x new_stmts new_bndrs new_return) }
 
+#if defined(__MHS__)
+zonkStmt zBody (RecStmt { recS_stmts = L seg_loc segStmts, recS_later_ids = lvs
+#else
 zonkStmt zBody (RecStmt { recS_stmts = L _ segStmts, recS_later_ids = lvs
+#endif
                         , recS_rec_ids = rvs
                         , recS_ret_fn = ret_id, recS_mfix_fn = mfix_id
                         , recS_bind_fn = bind_id
@@ -1353,7 +1419,11 @@ zonkStmt zBody (RecStmt { recS_stmts = L _ segStmts, recS_later_ids = lvs
              ; new_later_rets <- noBinders $ mapM zonkExpr later_rets
              ; new_rec_rets   <- noBinders $ mapM zonkExpr rec_rets
              ; return $
+#if defined(__MHS__)
+               RecStmt { recS_stmts = L seg_loc new_segStmts
+#else
                RecStmt { recS_stmts = noLocA new_segStmts
+#endif
                        , recS_later_ids = new_lvs
                        , recS_rec_ids = new_rvs, recS_ret_fn = new_ret_id
                        , recS_mfix_fn = new_mfix_id, recS_bind_fn = new_bind_id
@@ -1428,11 +1498,26 @@ zonkStmt zBody (BindStmt xbs pat body)
 
 -- Scopes: join > ops (in reverse order) > pats (in forward order)
 --              > rest of stmts
+-- XXStmtLR does not pin ApplicativeStmt's pass under MicroHs, so
+-- XApplicativeStmt is applied to SyntaxExprTc and does not reduce to Type.
+#if defined(__MHS__)
+zonkStmt _zBody (XStmtLR x)
+  = case unsafeCoerce x :: ApplicativeStmt GhcTc GhcTc of
+      ApplicativeStmt body_ty args mb_join ->
+        do { new_mb_join   <- zonk_join mb_join
+           ; new_args      <- zonk_args args
+           ; new_body_ty   <- noBinders $ zonkTcTypeToTypeX (asType body_ty)
+           ; return $ XStmtLR $
+               (unsafeCoerce
+                 (ApplicativeStmt (toExtType new_body_ty) new_args new_mb_join
+                    :: ApplicativeStmt GhcTc GhcTc)) }
+#else
 zonkStmt _zBody (XStmtLR (ApplicativeStmt body_ty args mb_join))
   = do  { new_mb_join   <- zonk_join mb_join
         ; new_args      <- zonk_args args
         ; new_body_ty   <- noBinders $ zonkTcTypeToTypeX body_ty
         ; return $ XStmtLR $ ApplicativeStmt new_body_ty new_args new_mb_join }
+#endif
   where
     zonk_join Nothing  = return Nothing
     zonk_join (Just j) = Just <$> zonkSyntaxExpr j
@@ -1465,10 +1550,20 @@ zonkStmt _zBody (XStmtLR (ApplicativeStmt body_ty args mb_join))
            ; return $ (new_op, new_arg) : new_args }
     zonk_args_rev [] = return []
 
+#if defined(__MHS__)
+    -- forM does not see FailOperator as Maybe.
+    zonk_arg (ApplicativeArgOne fail_op pat expr isBody)
+      = do { new_expr <- zonkLExpr expr
+           ; new_fail <- case fail_op of
+                           Nothing -> return Nothing
+                           Just op -> Just <$> don'tBind (zonkSyntaxExpr op)
+           ; return (ApplicativeArgOne new_fail pat new_expr isBody) }
+#else
     zonk_arg (ApplicativeArgOne fail_op pat expr isBody)
       = do { new_expr <- zonkLExpr expr
            ; new_fail <- forM fail_op $ don'tBind . zonkSyntaxExpr
            ; return (ApplicativeArgOne new_fail pat new_expr isBody) }
+#endif
     zonk_arg (ApplicativeArgMany x stmts ret pat ctxt)
       = runZonkBndrT (zonkStmts zonkLExpr stmts) $ \ new_stmts ->
         do { new_ret <- zonkExpr ret
@@ -1539,9 +1634,9 @@ zonk_pat (ListPat ty pats)
         ; return (ListPat ty' pats') }
 
 zonk_pat (TuplePat tys pats boxed)
-  = do  { tys' <- noBinders $ mapM zonkTcTypeToTypeX tys
+  = do  { tys' <- noBinders $ mapM zonkTcTypeToTypeX (asTypes tys)
         ; pats' <- zonkPats pats
-        ; return (TuplePat tys' pats' boxed) }
+        ; return (TuplePat (toExtTypes tys') pats' boxed) }
 
 zonk_pat (OrPat ty pats)
   = do  { ty' <- noBinders $ zonkTcTypeToTypeX ty
@@ -1549,9 +1644,9 @@ zonk_pat (OrPat ty pats)
         ; return (OrPat ty' pats') }
 
 zonk_pat (SumPat tys pat alt arity )
-  = do  { tys' <- noBinders $ mapM zonkTcTypeToTypeX tys
+  = do  { tys' <- noBinders $ mapM zonkTcTypeToTypeX (asTypes tys)
         ; pat' <- zonkPat pat
-        ; return (SumPat tys' pat' alt arity) }
+        ; return (SumPat (toExtTypes tys') pat' alt arity) }
 
 zonk_pat p@(ConPat { pat_con = L con_loc con
                    , pat_args = args
@@ -1745,13 +1840,14 @@ zonkRule rule@(HsRule { rd_bndrs = bndrs
                             , rd_rhs   = new_rhs } } }
    where
      add_tvs :: [TyVar] -> RuleBndrs GhcTc -> RuleBndrs GhcTc
-     add_tvs tvs rbs@(RuleBndrs { rb_ext = bndrs }) = rbs { rb_ext = tvs ++ bndrs }
+     add_tvs tvs rbs@(RuleBndrs { rb_ext = bndrs }) =
+       rbs { rb_ext = toExtVars (tvs ++ asVars bndrs) }
 
 
 zonkRuleBndrs :: RuleBndrs GhcTc -> (RuleBndrs GhcTc -> ZonkTcM a) -> ZonkTcM a
 zonkRuleBndrs rb@(RuleBndrs { rb_ext = bndrs }) thing_inside
-  = runZonkBndrT (traverse zonk_it bndrs) $ \ new_bndrs ->
-    thing_inside (rb { rb_ext = new_bndrs })
+  = runZonkBndrT (traverse zonk_it (asVars bndrs)) $ \ new_bndrs ->
+    thing_inside (rb { rb_ext = toExtVars new_bndrs })
   where
     zonk_it v
       | isId v     = zonkIdBndrX v

@@ -1,0 +1,34 @@
+From a3124497cc3d716a12ca7e08a32a0e32b245d109 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Tue, 1 Dec 2026 12:55:03 +0900
+Subject: [PATCH 01/14] runtime: guard T_NEG64 overflow check with
+ WANT_OVERFLOW
+
+Upstream already guards T_NEG for Int; the Int64 negation path was
+missed, so negate (minBound :: Int64) still trapped on targets where
+WANT_OVERFLOW defaults to 0 (Windows, MinGW, WASM, embedded).
+Wrap it in #if WANT_OVERFLOW to match T_NEG.
+
+Unix WANT_OVERFLOW already defaults to 0 upstream (wrapping Int/Int64
+semantics matching GHC); no config change needed here.
+---
+ src/runtime/eval.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/runtime/eval.c b/src/runtime/eval.c
+index df7979e3..f8ea8ef1 100644
+--- a/src/runtime/eval.c
++++ b/src/runtime/eval.c
+@@ -7641,7 +7641,11 @@ evalprimret(NODEPTR n, enum node_tag tag)
+     unint64:
+       switch (get_XTAG(p)) {
+       case D_IND:        p = get_IND(p); goto unint64;
+-      case T_NEG64:      if ((int64_t)x64u == INT64_MIN) raise_rts(exn_overflow); r64u = -x64u; break;
++      case T_NEG64:
++#if WANT_OVERFLOW
++                         if ((int64_t)x64u == INT64_MIN) raise_rts(exn_overflow);
++#endif
++                         r64u = -x64u; break;
+       case T_UNEG64:     r64u = -x64u; break;
+       case T_INV64:      r64u = ~x64u; break;
+       case T_POPCOUNT64: ru = POPCOUNT64(x64u); SETINT(n, (value_t)ru); RET;

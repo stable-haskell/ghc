@@ -30,6 +30,9 @@ module GHC.Rename.Expr (
    ) where
 
 import GHC.Prelude hiding (head, init, last, scanl, tail)
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 import GHC.Hs
 
 import GHC.Tc.Errors.Types
@@ -431,10 +434,10 @@ rnExpr (NegApp _ e _)
 rnExpr (HsGetField _ e f)
  = do { (getField, fv_getField) <- lookupSyntaxName getFieldName
       ; (e, fv_e) <- rnLExpr e
-      ; let f' = rnDotFieldOcc <$> f
+      ; let f' = rnLDotFieldOcc f
       ; return ( mkExpandedExpr
                    (HsGetField noExtField e f')
-                   (mkGetField getField e (fmap (unLoc . dfoLabel) f'))
+                   (mkGetField getField e (dotFieldLabel f'))
                , fv_e `plusFV` fv_getField ) }
 
 rnExpr (HsProjection _ fs)
@@ -523,6 +526,12 @@ rnExpr (ExplicitTuple _ tup_args boxity)
        ; (tup_args', fvs) <- mapAndUnzipM rnTupArg tup_args
        ; return (ExplicitTuple noExtField tup_args' boxity, plusFVs fvs) }
   where
+#if defined(__MHS__)
+    -- Pin the pass of the local helper: MicroHs otherwise infers it
+    -- result-first (`HsTupArg GhcRn` on both sides) and then rejects the
+    -- parsed `tup_args` at the `mapAndUnzipM` call.
+    rnTupArg :: HsTupArg GhcPs -> RnM (HsTupArg GhcRn, FreeVars)
+#endif
     rnTupArg (Present x e) = do { (e',fvs) <- rnLExpr e
                                 ; return (Present x e', fvs) }
     rnTupArg (Missing _) = return (Missing noExtField, emptyFVs)
@@ -897,8 +906,22 @@ However we can still defer this error completely, and we do defer it if
 rnDotFieldOcc :: DotFieldOcc GhcPs ->  DotFieldOcc GhcRn
 rnDotFieldOcc (DotFieldOcc x label) = DotFieldOcc x label
 
+-- XRec (GhcPass p) has no Functor instance under MicroHs. Anno of
+-- DotFieldOcc is EpAnnCO on every pass, so the location can be reused.
+rnLDotFieldOcc :: XRec GhcPs (DotFieldOcc GhcPs)
+               -> XRec GhcRn (DotFieldOcc GhcRn)
+rnLDotFieldOcc (L l x) = L l (rnDotFieldOcc x)
+
+-- fmap (unLoc . dfoLabel) keeps the DotFieldOcc annotation (EpAnnCO),
+-- which is what LocatedAn NoEpAnns FieldLabelString is. mapXRec cannot
+-- do that: Anno FieldLabelString is SrcSpanAnnN.
+dotFieldLabel :: XRec GhcRn (DotFieldOcc GhcRn)
+              -> LocatedAn NoEpAnns FieldLabelString
+dotFieldLabel (L l (DotFieldOcc _ lab)) = L l (unLoc lab)
+
 rnFieldLabelStrings :: FieldLabelStrings GhcPs -> FieldLabelStrings GhcRn
-rnFieldLabelStrings (FieldLabelStrings fls) = FieldLabelStrings (fmap (fmap rnDotFieldOcc) fls)
+rnFieldLabelStrings (FieldLabelStrings fls) =
+  FieldLabelStrings (NE.map rnLDotFieldOcc fls)
 
 {-
 ************************************************************************
@@ -1862,9 +1885,17 @@ segsToStmts empty_rec_stmt ((defs, uses, fwds, ss) : segs) fvs_later
     (later_stmts, later_uses) = segsToStmts empty_rec_stmt segs fvs_later
     new_stmt | non_rec   = head ss
              | otherwise = L (getLoc (head ss)) rec_stmt
-    rec_stmt = empty_rec_stmt { recS_stmts     = noLocA (toList ss)
+    rec_stmt = empty_rec_stmt { recS_stmts     = stmts_list
                               , recS_later_ids = nameSetElemsStable used_later
                               , recS_rec_ids   = nameSetElemsStable fwds }
+#if defined(__MHS__)
+          -- Pin the statement-list annotation for MicroHs: the bare
+          -- `noLocA (toList ss)` leaves it ambiguous and MicroHs will not
+          -- unify it through the `recS_stmts` field's `XRec` wrapper by
+          -- inference alone (same shape as `do_stmts` in GHC.HsToCore.Expr).
+    stmts_list :: XRec GhcRn [LStmt GhcRn (LocatedA (body GhcRn))]
+#endif
+    stmts_list = noLocA (toList ss)
           -- See Note [Deterministic ApplicativeDo and RecursiveDo desugaring]
     non_rec    = NE.isSingleton ss && isEmptyNameSet fwds
     used_later = defs `intersectNameSet` later_uses
@@ -2156,8 +2187,17 @@ mkStmtTreeOptimal stmts =
                -> ((left,left_cost), (StmtTreeOne (stmt_arr ! hi), 1))
                | left_cost > right_cost
                -> ((StmtTreeOne (stmt_arr ! lo), 1), (right,right_cost))
-               | otherwise -> minimumBy (comparing cost)
+               | otherwise ->
+#if defined(__MHS__)
+                 -- Monad comprehensions are list-only here, and the
+                 -- in-scope minimumBy is Foldable1.minimumBy. Map the
+                 -- NonEmpty so the argument stays Foldable1.
+                 minimumBy (comparing cost)
+                   (fmap (\k -> (arr ! (lo,k), arr ! (k+1,hi))) ks)
+#else
+                 minimumBy (comparing cost)
                  [ (arr ! (lo,k), arr ! (k+1,hi)) | k <- ks ]
+#endif
            where
              (left, left_cost) = arr ! (lo,hi-1)
              (right, right_cost) = arr ! (lo+1,hi)
@@ -2267,7 +2307,14 @@ stmtTreeToStmts monad_names ctxt (StmtTreeApplicative trees) tail tail_fvs = do
              -- Need 'pureAName' and not 'returnMName' here, so that it requires
              -- 'Applicative' and not 'Monad' whenever possible (until #20540 is fixed).
              (pure_name, _) <- lookupQualifiedDoName (HsDoStmt ctxt) pureAName
-             let expr = HsApp noExtField (noLocA (genHsVar pure_name)) tup
+             let expr = HsApp noExtField pure_app tup
+#if defined(__MHS__)
+                 -- Pin the function position for MicroHs: the bare
+                 -- `noLocA (genHsVar pure_name)` leaves the annotation
+                 -- ambiguous (same shape as `mfix_arg` in GHC.HsToCore.Expr).
+                 pure_app :: LHsExpr GhcRn
+#endif
+                 pure_app = noLocA (genHsVar pure_name)
              return (expr, emptyFVs)
      return ( ApplicativeArgMany
               { xarg_app_arg_many = noExtField
@@ -2404,13 +2451,26 @@ definitelyLazyPattern (L loc pat) =
     EmbTyPat{}  -> True
     InvisPat{}  -> True
 
-    XPat ext        -> case ghcPass @p of
-      GhcRn
-        | HsPatExpanded _ p <- ext
-        -> definitelyLazyPattern (L loc p)
-      GhcTc -> case ext of
-        ExpansionPat _ p -> definitelyLazyPattern (L loc p)
-        CoPat {} -> panic "definitelyLazyPattern: CoPat"
+    XPat ext        ->
+#if defined(__MHS__)
+      -- XXPat (GhcPass p) does not reduce inside the case.
+      case ghcPass @p of
+        GhcRn -> case unsafeCoerce ext :: HsPatExpansion (Pat GhcRn) (Pat GhcRn) of
+          HsPatExpanded _ p ->
+            definitelyLazyPattern (L loc (unsafeCoerce p :: Pat (GhcPass p)))
+        GhcTc -> case unsafeCoerce ext :: XXPatGhcTc of
+          ExpansionPat _ p ->
+            definitelyLazyPattern (L loc (unsafeCoerce p :: Pat (GhcPass p)))
+          CoPat {} -> panic "definitelyLazyPattern: CoPat"
+#else
+      case ghcPass @p of
+        GhcRn
+          | HsPatExpanded _ p <- ext
+          -> definitelyLazyPattern (L loc p)
+        GhcTc -> case ext of
+          ExpansionPat _ p -> definitelyLazyPattern (L loc p)
+          CoPat {} -> panic "definitelyLazyPattern: CoPat"
+#endif
 
 {-
 Note [ApplicativeDo and refutable patterns]
@@ -2889,7 +2949,7 @@ mkProjection getFieldName circName (field :| fields) = foldl' f (proj field) fie
 mkProjUpdateSetField :: Name -> Name -> LHsRecProj GhcRn (LHsExpr GhcRn) -> (LHsExpr GhcRn -> LHsExpr GhcRn)
 mkProjUpdateSetField get_field set_field (L _ (HsFieldBind { hfbLHS = (L _ (FieldLabelStrings flds')), hfbRHS = arg } ))
   = let {
-      ; flds = NE.map (fmap (unLoc . dfoLabel)) flds'
+      ; flds = NE.map dotFieldLabel flds'
       ; final = last flds  -- quux
       ; fields = init flds   -- [foo, bar, baz]
       ; getters = \a -> foldl' (mkGet get_field) (a :| []) fields  -- Ordered from deep to shallow.

@@ -1,0 +1,132 @@
+From 14408bcd10954b2d1f60c9598cf0589a4021b5fe Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Tue, 1 Dec 2026 13:31:00 +0900
+Subject: [PATCH 04/14] ffi: desugar polymorphic foreign imports via shared
+ dropForall
+
+GHC allows an explicit forall on a foreign import type, but the C
+signature cannot take type arguments. Drop leading foralls (keeping
+any constraints, which still fail loudly in codegen) before computing
+arrows in Desugar.ccall and throughout FFI codegen, so polymorphic
+imports like Ptr a -> Int -> IO Int get the right arity instead of
+being misclassified as pure nullary imports wrapped in IO.performIO.
+
+Share one dropForall helper from MicroHs.Expr next to
+dropForallContext. checkIO strips the forall before testing for IO,
+so pure polymorphic address imports (forall a. Ptr a) no longer leak
+an EForall into the Ptr/FunPtr check.
+---
+ src/MicroHs/Desugar.hs |  4 +---
+ src/MicroHs/Expr.hs    |  8 +++++++-
+ src/MicroHs/FFI.hs     | 17 +++++++++--------
+ 3 files changed, 17 insertions(+), 12 deletions(-)
+
+diff --git a/src/MicroHs/Desugar.hs b/src/MicroHs/Desugar.hs
+index ca6bbcc2..f3933343 100644
+--- a/src/MicroHs/Desugar.hs
++++ b/src/MicroHs/Desugar.hs
+@@ -50,9 +50,7 @@ dsDef flags mn ffiNo adef =
+     Fcn f eqns -> [(f, wrapTick (useTicks flags) f $ dsEqns (getSLoc f) eqns)]
+     ForImp cc _ ie i at ->
+       -- An explicit forall (as GHC allows) does not change the C type.
+-      let dropForalls (EForall _ _ ty) = dropForalls ty
+-          dropForalls ty = ty
+-          t = dropForalls at
++      let t = dropForall at
+       in  [(i, ccall t $ Lit $ mkForImp mn ffiNo cc ie i t)]
+     -- Foreign exports don't fit very well into the desugared syntax.
+     -- We represent
+diff --git a/src/MicroHs/Expr.hs b/src/MicroHs/Expr.hs
+index 20139dc1..6db52ddf 100644
+--- a/src/MicroHs/Expr.hs
++++ b/src/MicroHs/Expr.hs
+@@ -56,7 +56,7 @@ module MicroHs.Expr(
+   getAppM, getApp,
+   TyVar, freeTyVars,
+   getImplies,
+-  dropForallContext,
++  dropForallContext, dropForall,
+   ) where
+ import qualified Prelude(); import MHSPrelude
+ import Data.ByteString(ByteString)
+@@ -1326,3 +1326,9 @@ dropForallContext :: EType -> EType
+ dropForallContext (EForall _ _ t) = dropForallContext t
+ dropForallContext t | Just (_, t') <- getImplies t = dropForallContext t'
+                     | otherwise = t
++
++-- Drop leading explicit foralls (as GHC allows on foreign imports).
++-- Constraints are kept: FFI cannot take dictionaries.
++dropForall :: EType -> EType
++dropForall (EForall _ _ u) = dropForall u
++dropForall u = u
+diff --git a/src/MicroHs/FFI.hs b/src/MicroHs/FFI.hs
+index f6a1a398..cffb7a34 100644
+--- a/src/MicroHs/FFI.hs
++++ b/src/MicroHs/FFI.hs
+@@ -27,7 +27,7 @@ makeFFI _ forExps exclude dss =
+       jsincs   = if any isJS ffiImports then ["emscripten.h"] else []
+         where isJS (ImpJS _, _, _, _) = True
+               isJS _ = False
+-      mkSig (_, i, CType t, js) = let (as, ior) = getArrows t in mkExportSig js i as ior ++ ";"
++      mkSig (_, i, CType t, js) = let (as, ior) = getArrows (dropForall t) in mkExportSig js i as ior ++ ";"
+       header = unlines
+         ["#include <stdint.h>",
+          "#if defined(__cplusplus)",
+@@ -77,7 +77,7 @@ mkExport (i, _, _, _) = "  { \"" ++ unIdent i ++ "\", 0 },"
+ 
+ mkExportWrapper :: Int -> (Ident, Ident, CType, IsJavascript) -> String
+ mkExportWrapper no (_, n, CType t, js) = unlines $
+-  let (as, ior) = getArrows t
++  let (as, ior) = getArrows (dropForall t)
+       r = checkIO ior
+       outT = expTypeName js r
+       arg k a = "  mhs_from_" ++ expTypeHsName js a ++ "(ffe_alloc(), 0, _x" ++ show k ++ "); ffe_apply();"
+@@ -117,9 +117,10 @@ mkMhsFun fn body = "from_t mhs_" ++ fn ++ "(int s) { " ++ body ++ "; }"
+ 
+ checkIO :: EType -> EType
+ checkIO iot =
+-  case dropApp identIO iot of
+-    Nothing -> iot -- errorMessage (getSLoc iot) $ "foreign return type must be IO: " ++ showEType iot
++  case dropApp identIO iot' of
++    Nothing -> iot' -- errorMessage (getSLoc iot) $ "foreign return type must be IO: " ++ showEType iot
+     Just t  -> t
++  where iot' = dropForall iot
+ 
+ dropApp :: Ident -> EType -> Maybe EType
+ dropApp i (EApp (EVar i') t) | i == i' = Just t
+@@ -151,7 +152,7 @@ mkHdr (ImpStatic _ IPtr fn, f, iot, _) =
+       body = "return " ++ mkRet r 0 (s ++ "&" ++ fn)
+   in  mkMhsFun ("addr_" ++ f) body
+ mkHdr (ImpStatic _ IFunc fn, f, t, _) =
+-  let (as, ior) = getArrows t
++  let (as, ior) = getArrows (dropForall t)
+       r = checkIO ior
+       len = length as
+       call = fn ++ "(" ++ intercalate ", " (zipWith mkArg as [0..]) ++ ")"
+@@ -162,7 +163,7 @@ mkHdr (ImpStatic _ IFunc fn, f, t, _) =
+           "return " ++ mkRet r len call
+   in  mkMhsFun f fcall
+ mkHdr (ImpStatic _ IValue val, f, t, _) =
+-  let (as, ior) = getArrows t
++  let (as, ior) = getArrows (dropForall t)
+       r = checkIO ior
+       len = length as
+       call = expandArgs t len (\ i -> mkArg (as !! i) i) val
+@@ -173,7 +174,7 @@ mkHdr (ImpStatic _ IValue val, f, t, _) =
+           "return " ++ mkRet r len call
+   in  mkMhsFun f fcall
+ mkHdr (ImpJS s, f, ty, _) =
+-  let (as, ior) = getArrows ty
++  let (as, ior) = getArrows (dropForall ty)
+       rt = checkIO ior
+       jsr = jsTypeNameR rt
+       n = length as
+@@ -244,7 +245,7 @@ cCallTypeName (EVar i) | Just (c, _) <- lookup (unIdent i) cNewtypes = c
+ cCallTypeName t = cTypeName t
+ 
+ arity :: EType -> Int
+-arity = length . fst . getArrows
++arity = length . fst . getArrows . dropForall
+ 
+ -- Use to construct 'foreign import/export ccall' wrapper.
+ cTypeHsName :: HasCallStack => EType -> String

@@ -1,4 +1,5 @@
 
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE DerivingVia #-}
 {-# LANGUAGE PatternSynonyms #-}
 --
@@ -47,7 +48,11 @@ import System.IO.Unsafe ( unsafeInterleaveIO )
 import System.IO        ( fixIO )
 import Control.Monad
 import Control.Monad.Trans.Reader
+#if defined(__MHS__)
+import Control.Monad.Catch (MonadCatch, MonadMask, MonadThrow, generalBracket)
+#else
 import Control.Monad.Catch (MonadCatch, MonadMask, MonadThrow)
+#endif
 import GHC.Utils.Monad
 import GHC.Utils.Logger
 import Control.Applicative (Alternative(..))
@@ -61,7 +66,27 @@ import Control.Concurrent (forkIO, killThread)
 
 
 newtype IOEnv env a = IOEnv' (env -> IO a)
+#if defined(__MHS__)
+  -- As in GHC.Driver.Monad: mhs cannot derive MonadMask via ReaderT.
+  deriving (MonadThrow, MonadCatch, MonadFix) via (ReaderT env IO)
+#else
   deriving (MonadThrow, MonadCatch, MonadMask, MonadFix) via (ReaderT env IO)
+#endif
+
+#if defined(__MHS__)
+instance MonadMask (IOEnv env) where
+  mask f = IOEnv' $ \env -> mask $ \restore ->
+    let restoreIO (IOEnv' g) = IOEnv' (restore . g)
+    in unIOEnv (f restoreIO) env
+  uninterruptibleMask f = IOEnv' $ \env -> uninterruptibleMask $ \restore ->
+    let restoreIO (IOEnv' g) = IOEnv' (restore . g)
+    in unIOEnv (f restoreIO) env
+  generalBracket acquire release use = IOEnv' $ \env ->
+    generalBracket
+      (unIOEnv acquire env)
+      (\resource exitCase -> unIOEnv (release resource exitCase) env)
+      (\resource -> unIOEnv (use resource) env)
+#endif
 
 
 -- See Note [The one-shot state monad trick] in GHC.Utils.Monad

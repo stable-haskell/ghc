@@ -1,4 +1,7 @@
+{-# LANGUAGE CPP            #-}
+{-# LANGUAGE DataKinds      #-}
 {-# LANGUAGE RankNTypes     #-}
+{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies   #-}
 {-# LANGUAGE BlockArguments #-}
 
@@ -46,6 +49,9 @@ import GHC.Utils.Panic
 import GHC.Utils.Misc
 
 import Control.Monad
+#if defined(__MHS__)
+import Unsafe.Coerce (unsafeCoerce)
+#endif
 
 {-
 Note [Arrow overview]
@@ -99,7 +105,7 @@ tcProc pat cmd@(L loc (HsCmdTop names _)) exp_ty
         -- start with the names as they are used to desugar the proc itself
         -- See #17423
         ; names' <- setSrcSpanA loc $
-            mapM (tcSyntaxName ProcOrigin arr_ty) names
+            mapM (tcSyntaxName ProcOrigin arr_ty) (rnCmdSyntax names)
         ; let cmd_env = CmdEnv { cmd_arr = arr_ty }
         ; (pat', cmd') <- newArrowScope
                           $ tcCheckPat (ArrowMatchCtxt ProcExpr) pat (unrestricted arg_ty)
@@ -137,7 +143,7 @@ tcCmdTop :: CmdEnv
 tcCmdTop env names (L loc (HsCmdTop _names cmd)) cmd_ty@(cmd_stk, res_ty)
   = setSrcSpanA loc $
     do  { cmd' <- tcCmd env cmd cmd_ty
-        ; return (L loc $ HsCmdTop (CmdTopTc cmd_stk res_ty names) cmd') }
+        ; return (L loc $ HsCmdTop (mkCmdTopTc (CmdTopTc cmd_stk res_ty names)) cmd') }
 
 ----------------------------------------
 tcCmd  :: CmdEnv -> LHsCmd GhcRn -> CmdType -> TcM (LHsCmd GhcTc)
@@ -306,7 +312,7 @@ tc_cmd env cmd@(HsCmdArrForm fixity expr f cmd_args) (cmd_stk, res_ty)
             ; stk_ty <- newFlexiTyVarTy liftedTypeKind
             ; res_ty <- newFlexiTyVarTy liftedTypeKind
             ; names' <- setSrcSpanA loc $
-                mapM (tcSyntaxName ArrowCmdOrigin arr_ty) names
+                mapM (tcSyntaxName ArrowCmdOrigin arr_ty) (rnCmdSyntax names)
             ; let env' = env { cmd_arr = arr_ty }
             ; cmd' <- tcCmdTop env' names' cmd (stk_ty, res_ty)
             ; return (cmd',  mkCmdArrTy env' (mkPairTy alphaTy stk_ty) res_ty) }
@@ -332,7 +338,7 @@ tcCmdMatchLambda :: CmdEnv
                  -> CmdType
                  -> TcM (HsWrapper, MatchGroup GhcTc (LHsCmd GhcTc))
 tcCmdMatchLambda env ctxt arity
-                 mg@MG { mg_alts = L l matches, mg_ext = origin }
+                 MG { mg_alts = L l matches, mg_ext = origin }
                  (cmd_stk, res_ty)
   = do { (co, arg_tys, cmd_stk') <- matchExpectedCmdArgs arity cmd_stk
 
@@ -341,8 +347,12 @@ tcCmdMatchLambda env ctxt arity
            addErrCtxt . MatchInCtxt . unLoc <*> tc_match check_arg_tys cmd_stk'
 
        ; let arg_tys' = map unrestricted arg_tys
-             mg' = mg { mg_alts = L l matches'
-                      , mg_ext = MatchGroupTc arg_tys' res_ty origin }
+             -- Rebuild. Updating the renamed group keeps MatchGroup GhcRn
+             -- under MicroHs, and XMG GhcTc does not reduce to MatchGroupTc.
+             mg' :: MatchGroup GhcTc (LHsCmd GhcTc)
+             mg' = MG { mg_alts = L l matches'
+                      , mg_ext = mkCmdMatchGroupTc
+                                   (MatchGroupTc arg_tys' res_ty origin) }
 
        ; return (mkWpCastN co, mg') }
   where
@@ -352,14 +362,18 @@ tcCmdMatchLambda env ctxt arity
                                 tcMatchPats match_ctxt pats (map ExpFunPatTy arg_tys) $
                                 tc_grhss grhss cmd_stk' (mkCheckExpType res_ty)
 
-           ; return $ L mtch_loc (Match { m_ext = noExtField
-                                        , m_ctxt = match_ctxt
-                                        , m_pats = L l pats'
-                                        , m_grhss = grhss' }) }
+           ; let match' :: LMatch GhcTc (LHsCmd GhcTc)
+                 match' = L mtch_loc (Match { m_ext = noExtField
+                                            , m_ctxt = match_ctxt
+                                            , m_pats = L l pats'
+                                            , m_grhss = grhss' })
+           ; return match' }
 
     match_ctxt = ArrowMatchCtxt ctxt
     pg_ctxt    = PatGuard match_ctxt
 
+    tc_grhss :: GRHSs GhcRn (LHsCmd GhcRn) -> TcType -> ExpType -> TcM (GRHSs GhcTc (LHsCmd GhcTc))
+    tc_grhs :: TcType -> ExpType -> GRHS GhcRn (LHsCmd GhcRn) -> TcM (GRHS GhcTc (LHsCmd GhcTc))
     tc_grhss (GRHSs x grhss binds) stk_ty res_ty
         = do { (binds',grhss') <- tcLocalBinds binds $
                                   mapM (wrapLocMA (tc_grhs stk_ty res_ty)) grhss
@@ -397,12 +411,14 @@ tcArrDoStmt :: CmdEnv -> TcCmdStmtChecker
 tcArrDoStmt env _ (LastStmt x rhs noret _) res_ty thing_inside
   = do  { rhs' <- tcCmd env rhs (unitTy, res_ty)
         ; thing <- thing_inside (panic "tcArrDoStmt")
-        ; return (LastStmt x rhs' noret noSyntaxExpr, thing) }
+          -- Same pin as tcGuardStmt: MicroHs instantiates noSyntaxExpr
+          -- before the typechecked statement pass is known.
+        ; return (LastStmt x rhs' noret (noSyntaxExpr @'Typechecked), thing) }
 
 tcArrDoStmt env _ (BodyStmt _ rhs _ _) res_ty thing_inside
   = do  { (rhs', elt_ty) <- tc_arr_rhs env rhs
         ; thing          <- thing_inside res_ty
-        ; return (BodyStmt elt_ty rhs' noSyntaxExpr noSyntaxExpr, thing) }
+        ; return (BodyStmt elt_ty rhs' (noSyntaxExpr @'Typechecked) (noSyntaxExpr @'Typechecked), thing) }
 
 tcArrDoStmt env ctxt (BindStmt _ pat rhs) res_ty thing_inside
   = do  { (rhs', pat_ty) <- tc_arr_rhs env rhs
@@ -467,6 +483,32 @@ tc_arr_rhs env rhs = do { ty <- newFlexiTyVarTy liftedTypeKind
 
 mkPairTy :: Type -> Type -> Type
 mkPairTy t1 t2 = mkTyConApp pairTyCon [t1,t2]
+
+-- XCmdTop is an open family. MicroHs leaves XCmdTop GhcRn stuck, so the
+-- renamed syntax table never becomes [(Name, HsExpr GhcRn)].
+rnCmdSyntax :: XCmdTop GhcRn -> CmdSyntaxTable GhcRn
+rnCmdSyntax names =
+#if defined(__MHS__)
+  unsafeCoerce names
+#else
+  names
+#endif
+
+mkCmdTopTc :: CmdTopTc -> XCmdTop GhcTc
+mkCmdTopTc top =
+#if defined(__MHS__)
+  unsafeCoerce top
+#else
+  top
+#endif
+
+mkCmdMatchGroupTc :: MatchGroupTc -> XMG GhcTc (LHsCmd GhcTc)
+mkCmdMatchGroupTc x =
+#if defined(__MHS__)
+  unsafeCoerce x
+#else
+  x
+#endif
 
 arrowTyConKind :: Kind          --  *->*->*
 arrowTyConKind = mkVisFunTysMany [liftedTypeKind, liftedTypeKind] liftedTypeKind

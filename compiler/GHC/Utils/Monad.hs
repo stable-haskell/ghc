@@ -190,7 +190,9 @@ mapAccumLM_NonEmpty
  -> acc -> NonEmpty x -> m (acc, NonEmpty y)
 {-# INLINE mapAccumLM_NonEmpty #-}
 mapAccumLM_NonEmpty f s (x:|xs) =
-  [(s2, x':|xs') | (s1, x') <- f s x, (s2, xs') <- mapAccumLM_List f s1 xs]
+  do (s1, x')  <- f s x
+     (s2, xs') <- mapAccumLM_List f s1 xs
+     return (s2, x' :| xs')
 
 -- | Monadic version of mapSnd
 mapSndM :: (Applicative m, Traversable f) => (b -> m c) -> f (a,b) -> m (f (a,c))

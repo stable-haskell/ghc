@@ -3,7 +3,7 @@
 --
 -- Type - public interface
 
-{-# LANGUAGE FlexibleContexts, PatternSynonyms, ViewPatterns, MultiWayIf, RankNTypes #-}
+{-# LANGUAGE CPP, FlexibleContexts, PatternSynonyms, ViewPatterns, MultiWayIf, RankNTypes #-}
 {-# OPTIONS_GHC -fno-warn-orphans #-}
 
 -- | Main functions for manipulating types and type-related things
@@ -3214,11 +3214,21 @@ mkScaled = Scaled
 scaledSet :: Scaled a -> b -> Scaled b
 scaledSet (Scaled m _) b = Scaled m b
 
+#if defined(__MHS__)
+-- MicroHs does not expand the 'Mult' synonym (which is 'Type') when
+-- checking the builder against the pattern signature; spell it out.
+pattern OneTy :: Type
+#else
 pattern OneTy :: Mult
+#endif
 pattern OneTy <- (isOneTy -> True)
   where OneTy = oneDataConTy
 
+#if defined(__MHS__)
+pattern ManyTy :: Type
+#else
 pattern ManyTy :: Mult
+#endif
 pattern ManyTy <- (isManyTy -> True)
   where ManyTy = manyDataConTy
 

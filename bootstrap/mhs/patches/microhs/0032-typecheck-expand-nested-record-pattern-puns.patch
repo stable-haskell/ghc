@@ -1,0 +1,42 @@
+From 451bdf4c00000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Mon, 7 Dec 2026 21:10:00 +0900
+Subject: [PATCH] Expand puns inside nested record patterns
+
+tCheckPat does not call dsEFields. A nested pattern
+`C { x = D { y } }` therefore reached dsRecCon with an EFieldPun
+and died in unEField. Expand field payloads while expanding the
+outer record.
+
+---
+ src/MicroHs/TypeCheck.hs | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -4471,6 +4471,12 @@ dsEField flds e EFieldWild = do
+     Just c -> return [ EField [f'] (EVar f') | f <- conFields c, f `notElem` ids, let f' = setSLocIdent loc f ]
+     _ -> tcError (getSLoc e) "record wildcard not allowed"
+ 
++-- A field payload is itself a pattern. tCheckPat does not expand puns,
++-- so nested `C { x = D { y } }` must be expanded here or dsRecCon dies.
++expandFieldPat :: EField -> T EField
++expandFieldPat (EField is p) = EField is <$> dsEFields p
++expandFieldPat f = return f
++
+ -- Patterns need to expand EFieldWild before type checking
+ dsEFields :: EPat -> T EPat
+ dsEFields apat =
+@@ -4489,7 +4495,10 @@ dsEFields apat =
+     -- Record-update scrutinee patterns from dsUpdateCase carry their
+     -- constructor and type explicitly; nothing to expand.
+     EQVar _ _ -> return apat
+-    EUpdate c fs -> EUpdate c . concat <$> mapM (dsEField fs c) fs
++    EUpdate c fs -> do
++      fs1 <- concat <$> mapM (dsEField fs c) fs
++      fs2 <- mapM expandFieldPat fs1
++      return (EUpdate c fs2)
+     EParen p -> dsEFields p
+     ENegApp _ -> return apat
+     EOr ps -> EOr <$> mapM dsEFields ps

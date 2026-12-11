@@ -42,6 +42,9 @@ import GHC.Types.SrcLoc
 import GHC.Rename.HsType ( rnLHsType )
 
 import Control.Monad    ( unless, when, void )
+#if defined(__MHS__)
+import Unsafe.Coerce ( unsafeCoerce )
+#endif
 
 import {-# SOURCE #-} GHC.Rename.Expr ( rnLExpr )
 
@@ -71,6 +74,28 @@ import qualified GHC.Boot.TH.Syntax as TH (Q)
 
 import qualified GHC.LanguageExtensions as LangExt
 import qualified Data.Set as Set
+
+#if defined(__MHS__)
+-- LIdP / LIdOccP stay stuck XRec applications. fmap then looks for
+-- Functor (XRec (GhcPass 'Renamed)) instead of GenLocated.
+psLId :: a -> LocatedN RdrName
+psLId = unsafeCoerce
+
+rnLIdP :: a -> LIdP GhcRn
+rnLIdP = unsafeCoerce
+
+rnLIdOcc :: a -> LIdOccP GhcRn
+rnLIdOcc = unsafeCoerce
+#else
+psLId :: LIdP GhcPs -> LocatedN RdrName
+psLId x = x
+
+rnLIdP :: LIdP GhcRn -> LIdP GhcRn
+rnLIdP x = x
+
+rnLIdOcc :: LIdOccP GhcRn -> LIdOccP GhcRn
+rnLIdOcc x = x
+#endif
 
 {-
 ************************************************************************
@@ -187,7 +212,12 @@ rn_utbracket (VarBr _ is_value_name rdr_name)
        ; let name = greName gre
        ; if is_value_name then checkThLocalNameNoLift loc_name else checkThLocalTyName gre
        ; check_namespace is_value_name $ greName gre
-       ; return (VarBr noExtField is_value_name (fmap (greName . unwrapUserRdr) loc_name), unitFV name) }
+       -- Same payload as fmap (greName . unwrapUserRdr) loc_name. The
+       -- annotation has to be pinned: rnLIdP's argument is fully
+       -- polymorphic, so l2l cannot see HasAnnotation otherwise.
+       ; let loc_id :: LocatedN Name
+             loc_id = L (l2l (locA rdr_name)) name
+       ; return (VarBr noExtField is_value_name (rnLIdP loc_id), unitFV name) }
 
 rn_utbracket (ExpBr _ e) = do { (e', fvs) <- rnLExpr e
                                 ; return (ExpBr noExtField e', fvs) }
@@ -282,7 +312,12 @@ rnUntypedSpliceGen run_splice (flavour, run_pending) splice
   = addErrCtxt (UntypedSpliceCtxt splice) $ do
     { level <- getThLevel
     ; case level of
+#if defined(__MHS__)
+        -- Empty record match on this pattern synonym is rejected.
+        TypedBrack _
+#else
         TypedBrack {}
+#endif
           -> failWithTc $ thSyntaxError
                         $ MismatchedSpliceType Untyped IsSplice
 
@@ -432,11 +467,11 @@ rnUntypedSplice (HsUntypedSpliceExpr _ expr) flavour
 
 rnUntypedSplice (HsQuasiQuote _ quoter quote) flavour
   = do  { -- Rename the quoter; akin to the HsVar case of rnExpr
-        ; quoter' <- lookupLocatedOccRnGRE WL_TermVariable quoter
-        ; let res_name = WithUserRdr (unLoc quoter) <$> quoter'
+        ; quoter' <- lookupLocatedOccRnGRE WL_TermVariable (psLId quoter)
+        ; let res_name = WithUserRdr (unLoc (psLId quoter)) <$> quoter'
         ; checkThLocalNameNoLift res_name
         ; let loc_name = fmap greName quoter'
-        ; return (HsQuasiQuote (HsQuasiQuoteExt flavour) loc_name quote, unitFV (unLoc loc_name)) }
+        ; return (HsQuasiQuote (HsQuasiQuoteExt flavour) (rnLIdP loc_name) quote, unitFV (unLoc loc_name)) }
 
 ---------------------
 rnTypedSplice :: HsTypedSplice GhcPs -- Typed splice expression
@@ -452,7 +487,12 @@ rnTypedSplice sp@(HsTypedSpliceExpr _ expr)
                 ; return (HsTypedSplice (HsTypedSpliceNested n') (HsTypedSpliceExpr noExtField e), fvs)
                 }
 
+#if defined(__MHS__)
+        -- Empty record match on this pattern synonym is rejected.
+        UntypedBrack _ _
+#else
         UntypedBrack {}
+#endif
           -> failWithTc $ thSyntaxError $ MismatchedSpliceType Typed IsSplice
 
         _ -> do { unlessXOptM LangExt.TemplateHaskell
@@ -976,9 +1016,13 @@ checkThLocalName allow_lifting loc_gre
                   | otherwise = True
         ; dflags <- getDynFlags
         ; checkCrossLevelLifting dflags (LevelCheckSplice $ unLoc loc_gre) top_lvl is_local allow_lifting bind_lvl use_lvl use_lvl_idx name_var } } }
-  where rdr = userRdrName $ unLoc name_var
-        name_var = fmap greName <$> loc_gre
-        name = unwrap name_var
+  where rdr = userRdrName $ unLoc name_var_loc
+        -- Pin the fmap at LocatedN. The HsVar field is LIdOccP, and a
+        -- stuck XRec there makes fmap look up the wrong Functor.
+        name_var_loc :: LocatedN (WithUserRdr Name)
+        name_var_loc = fmap greName <$> loc_gre
+        name_var = rnLIdOcc name_var_loc
+        name = unwrap name_var_loc
         unwrap = unwrapUserRdr . unLoc
 
 --------------------------------------

@@ -1202,6 +1202,14 @@ instance Outputable FixedRuntimeRepOrigin where
     = text "FrOrigin" <> braces (vcat [ text "frr_type:" <+> ppr ty
                                       , text "frr_context:" <+> ppr cxt ])
 
+-- | Are we in a positive (covariant) or negative (contravariant) position?
+--
+-- See Note [Positional information in representation-polymorphism errors].
+-- Declared here, above 'FixedRuntimeRepContext': MicroHs promotes
+-- constructors only after it has checked the data declaration, and that
+-- context uses 'Neg'.
+data Polarity = Pos | Neg
+
 -- | The context in which a representation-polymorphism check was performed.
 --
 -- Does not include the type on which the check was performed; see
@@ -1507,11 +1515,6 @@ errors in precisely the following two situations:
 
      This uses the 'FRRDeepSubsumption' constructor of 'FixedRuntimeRepContext'.
 -}
-
--- | Are we in a positive (covariant) or negative (contravariant) position?
---
--- See Note [Positional information in representation-polymorphism errors].
-data Polarity = Pos | Neg
 
 -- | Flip the 'Polarity': turn positive into negative and vice-versa.
 type FlipPolarity :: Polarity -> Polarity

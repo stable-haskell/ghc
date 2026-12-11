@@ -34,6 +34,7 @@ import GHC.Utils.Misc (split)
 import GHC.Utils.Outputable
 import GHC.Utils.Panic (panic)
 import GHC.Hs.Extension
+import Unsafe.Coerce (unsafeCoerce)
 import Language.Haskell.Syntax.Expr ( HsExpr )
 import Language.Haskell.Syntax.Extension
 import Language.Haskell.Syntax.Lit
@@ -119,10 +120,15 @@ type instance XOverLit GhcPs = NoExtField
 type instance XOverLit GhcRn = OverLitRn
 type instance XOverLit GhcTc = OverLitTc
 
+-- MicroHs does not reduce XOverLit in a GhcPass branch.
 pprXOverLit :: GhcPass p -> XOverLit (GhcPass p) -> SDoc
-pprXOverLit GhcPs noExt = ppr noExt
-pprXOverLit GhcRn OverLitRn{ ol_from_fun = from_fun } = ppr from_fun
-pprXOverLit GhcTc OverLitTc{ ol_witness = witness } = pprExpr witness
+pprXOverLit GhcPs ext = ppr (unsafeCoerce ext :: NoExtField)
+pprXOverLit GhcRn ext =
+  case unsafeCoerce ext :: OverLitRn of
+    OverLitRn{ ol_from_fun = from_fun } -> ppr from_fun
+pprXOverLit GhcTc ext =
+  case unsafeCoerce ext :: OverLitTc of
+    OverLitTc{ ol_witness = witness } -> pprExpr witness
 
 type instance XXOverLit (GhcPass _) = DataConCantHappen
 
@@ -166,8 +172,9 @@ hsLitNeedsParens p = go
     go (HsWord16Prim {})  = False
     go (HsWord64Prim {})  = False
     go (HsWord32Prim {})  = False
+    -- MicroHs does not reduce XXLit in a GhcPass branch.
     go (XLit x)           = case ghcPass @x of
-      GhcTc -> case x of
+      GhcTc -> case unsafeCoerce x :: HsLitTc of
          (HsInteger _ x _) -> p > topPrec && x < 0
          (HsRat  x _)      -> p > topPrec && fl_neg x
 
@@ -236,8 +243,9 @@ instance IsPass p => Outputable (HsLit (GhcPass p)) where
     ppr (HsWord16Prim st w) = pprWithSourceText st (pprPrimWord16 w)
     ppr (HsWord32Prim st w) = pprWithSourceText st (pprPrimWord32 w)
     ppr (HsWord64Prim st w) = pprWithSourceText st (pprPrimWord64 w)
+    -- MicroHs does not reduce XXLit in a GhcPass branch.
     ppr (XLit x)            = case ghcPass @p of
-      GhcTc -> case x of
+      GhcTc -> case unsafeCoerce x :: HsLitTc of
          (HsInteger st i _) -> pprWithSourceText st (integer i)
          (HsRat  f _)       -> ppr f
 
@@ -277,8 +285,9 @@ pmPprHsLit (HsWord32Prim _ w) = integer w
 pmPprHsLit (HsWord64Prim _ w) = integer w
 pmPprHsLit (HsFloatPrim _ f)  = ppr f
 pmPprHsLit (HsDoublePrim _ d) = ppr d
+-- MicroHs does not reduce XXLit in a GhcPass branch.
 pmPprHsLit (XLit x)           = case ghcPass @p of
-  GhcTc -> case x of
+  GhcTc -> case unsafeCoerce x :: HsLitTc of
    (HsInteger _ i _)  -> integer i
    (HsRat f _)        -> ppr f
 

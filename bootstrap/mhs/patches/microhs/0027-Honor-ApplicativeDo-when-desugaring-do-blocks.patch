@@ -1,0 +1,257 @@
+From 7ada7fed3c4b8bb6c38d9f0929ae4be3b8256241 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 2 Dec 2026 18:34:17 +0900
+Subject: [PATCH 27/30] Honor ApplicativeDo when desugaring do blocks
+
+---
+ doc/MicroHs.md           |  4 +++-
+ src/MicroHs/Compile.hs   | 31 +++++++++++++++++--------------
+ src/MicroHs/Flags.hs     |  4 ++++
+ src/MicroHs/Main.hs      |  2 ++
+ src/MicroHs/TCMonad.hs   |  1 +
+ src/MicroHs/TypeCheck.hs |  8 +++++---
+ tests/AppDoDisabled.hs   | 17 +++++++++++++++++
+ tests/AppDoDisabled.ref  |  1 +
+ tests/AppDoRet.hs        |  1 +
+ tests/AppDoZip.hs        |  1 +
+ tests/all.tests          |  1 +
+ 11 files changed, 53 insertions(+), 18 deletions(-)
+ create mode 100644 tests/AppDoDisabled.hs
+ create mode 100644 tests/AppDoDisabled.ref
+
+diff --git a/doc/MicroHs.md b/doc/MicroHs.md
+index e26e0808..da06d471 100644
+--- a/doc/MicroHs.md
++++ b/doc/MicroHs.md
+@@ -20,7 +20,9 @@ Contents:
+ The language is an extended subset of [Haskell 2010](https://www.haskell.org/onlinereport/haskell2010/).
+ 
+ Differences from Haskell 2010 and GHC:
+-* All supported extensions are always enabled. The only exception is `CPP`, which must be turned on with `{-# LANGUAGE CPP #-}` or the `-XCPP` flag. Other `LANGUAGE` pragmas are ignored, so a pragma for an unsupported extension (e.g., `StrictData`), or one that turns something off (e.g., `NoImplicitPrelude`), has no effect.
++* Most supported extensions are always enabled. Enable `CPP` with `{-# LANGUAGE CPP #-}` or `-XCPP`.
++* `ApplicativeDo` is off by default. Enable it with `{-# LANGUAGE ApplicativeDo #-}` or `-XApplicativeDo`. A file's last `ApplicativeDo` or `NoApplicativeDo` setting in its header overrides the command-line default.
++* Other `LANGUAGE` pragmas are ignored.
+ * Kind variables need an explicit `forall`.
+ * Data type contexts are not supported.
+ * `main` in the top module given to `mhs` is the program entry point, whatever the module is called.
+diff --git a/src/MicroHs/Compile.hs b/src/MicroHs/Compile.hs
+index f05257b2..be4c1315 100644
+--- a/src/MicroHs/Compile.hs
++++ b/src/MicroHs/Compile.hs
+@@ -228,7 +228,9 @@ compileModule flags impt mn pathfn file = do
+   -- ghc-compat (GHC.IO.Buffer) carries {-# LANGUAGE CPP, NoImplicitPrelude #-}
+   -- without importing Prelude.
+   let noImpPrel = noImplicitPrelude flags
+-  ((dmdl, syms, imported, tTCDesug, tImp), _) <- compileModuleP flags impt (addPreludeImport noImpPrel pmdl)
++  let appDo = headerExtensionSetting "ApplicativeDo" file
++  ((dmdl, syms, imported, tTCDesug, tImp), _) <-
++    compileModuleWithHeader appDo flags impt (addPreludeImport noImpPrel pmdl)
+ 
+   t4 <- liftIO getTimeMilli
+   cmdl <- liftIO $ evaluate $ compileToCombinators dmdl
+@@ -266,7 +268,10 @@ compileModule flags impt mn pathfn file = do
+   return (cmdl, syms, tThis + tImp)
+ 
+ compileModuleP :: Flags -> ImpType -> EModule -> CM ((TModule [LDef], Symbols, [(ImpType, IdentModule)], Time, Time), TCState)
+-compileModuleP flags impt mdl@(EModule _ _ defs) = do
++compileModuleP = compileModuleWithHeader Nothing
++
++compileModuleWithHeader :: Maybe Bool -> Flags -> ImpType -> EModule -> CM ((TModule [LDef], Symbols, [(ImpType, IdentModule)], Time, Time), TCState)
++compileModuleWithHeader appDo flags impt mdl@(EModule _ _ defs) = do
+   -- liftIO $ putStrLn $ showEModule mdl
+   -- liftIO $ putStrLn $ showEDefs defs
+   let
+@@ -281,8 +286,9 @@ compileModuleP flags impt mdl@(EModule _ _ defs) = do
+     -- is imported through a re-export or a restricted import list.
+     genericImport = ImportSpec ImpNormal True genericsMdl (Just genericsAlias) Nothing
+     generic = maybe [] (\tm -> [(genericImport, tm)]) (lookupCache genericsMdl cash)
++    localFlags = flags { applicativeDo = fromMaybe (applicativeDo flags) appDo }
+     (tmdl, glob', syms, tcstate) =
+-      typeCheck flags (getCacheTables cash) impt (zip specs impMdls ++ generic) mdl
++      typeCheck localFlags (getCacheTables cash) impt (zip specs impMdls ++ generic) mdl
+   modify $ setCacheTables glob'
+   dumpIf flags Dtypecheck $
+     liftIO $ putStrLn $ "type checked:\n" ++ showTModule showEDefs tmdl ++ "-----\n"
+@@ -327,11 +333,9 @@ addPreludeImport noImpPrel (EModule mn es ds) =
+ -- pragmas appearing before the 'module' keyword (or the first top-level
+ -- declaration). Skips '--' line comments and nested '{- ... -}' comments
+ -- (as well as '#...'-style CPP output lines like '#line ...').
+--- Returns Just True if the last NoImplicitPrelude mention disables the
+--- implicit Prelude import, Just False if ImplicitPrelude re-enables it,
+--- and Nothing if neither appears.
+-headerPreludeSetting :: String -> Maybe Bool
+-headerPreludeSetting file = scanHeader Nothing (dropBom (dropShebang file))
++-- The last positive or negative mention of the extension wins.
++headerExtensionSetting :: String -> String -> Maybe Bool
++headerExtensionSetting extension file = scanHeader Nothing (dropBom (dropShebang file))
+   where
+     dropShebang ('#':'!':cs) = dropWhile (/= '\n') cs
+     dropShebang cs = cs
+@@ -381,12 +385,11 @@ headerPreludeSetting file = scanHeader Nothing (dropBom (dropShebang file))
+         (kw:rest) | map toLower kw == "options_ghc" -> foldl applyOpt cur (words (unwords rest))
+         _ -> cur
+       where
+-        applyExt _ e | e == "NoImplicitPrelude" = Just True
+-        applyExt c e | e == "ImplicitPrelude"   = Just False
+-                     | otherwise                = c
+-        applyOpt _ e | e == "-XNoImplicitPrelude" = Just True
+-        applyOpt c e | e == "-XImplicitPrelude"   = Just False
+-                     | otherwise                  = c
++        applyExt _ e | e == extension = Just True
++        applyExt _ e | e == "No" ++ extension = Just False
++        applyExt c _ = c
++        applyOpt c ('-':'X':e) = applyExt c e
++        applyOpt c _ = c
+ 
+     splitComma :: String -> [String]
+     splitComma s =
+diff --git a/src/MicroHs/Flags.hs b/src/MicroHs/Flags.hs
+index 55636649..c04ed88c 100644
+--- a/src/MicroHs/Flags.hs
++++ b/src/MicroHs/Flags.hs
+@@ -40,6 +40,7 @@ data Flags = Flags {
+   fPgm       :: Maybe String, -- preprocessor for -F
+   fArgs      :: [String],   -- arguments for preprocessor
+   doF        :: Bool,       -- run preprocessor
++  applicativeDo :: Bool,    -- desugar applicative do blocks
+   noImplicitPrelude :: Bool, -- disable the implicit 'import Prelude'
+   interactive:: Bool,       -- enter interactive mode
+   evalArg    :: Maybe String, -- evaluate an expression
+@@ -87,6 +88,7 @@ defaultFlags = Flags {
+   fPgm       = Nothing,
+   fArgs      = [],
+   doF        = False,
++  applicativeDo = False,
+   noImplicitPrelude = False,
+   interactive = False,
+   evalArg     = Nothing,
+@@ -110,6 +112,8 @@ dumpIf flags df act | df `elem` dfs || Dall `elem` dfs = act
+ applyXFlag :: Flags -> String -> Maybe Flags
+ applyXFlag f "NoImplicitPrelude" = Just f{ noImplicitPrelude = True }
+ applyXFlag f "ImplicitPrelude"   = Just f{ noImplicitPrelude = False }
++applyXFlag f "ApplicativeDo"     = Just f{ applicativeDo = True }
++applyXFlag f "NoApplicativeDo"   = Just f{ applicativeDo = False }
+ applyXFlag f "CPP"               = Just f{ doCPP = True }
+ applyXFlag f "NoCPP"             = Just f{ doCPP = False }
+ applyXFlag _ _                   = Nothing
+diff --git a/src/MicroHs/Main.hs b/src/MicroHs/Main.hs
+index 3849d5da..32f9ac60 100644
+--- a/src/MicroHs/Main.hs
++++ b/src/MicroHs/Main.hs
+@@ -136,6 +136,8 @@ longUsage = usage ++ "\nOptions:\n" ++ details
+       \--version          Print the version\n\
+       \-XCPP              Run cpphs on source files\n\
+       \-XNoCPP           Do not run cpphs on source files\n\
++      \-XApplicativeDo    Enable applicative do desugaring\n\
++      \-XNoApplicativeDo  Disable applicative do desugaring (default)\n\
+       \-XNoImplicitPrelude  Do not add an implicit 'import Prelude'\n\
+       \-XImplicitPrelude  Add an implicit 'import Prelude' (default)\n\
+       \-z                 Compress the combinator code\n\
+diff --git a/src/MicroHs/TCMonad.hs b/src/MicroHs/TCMonad.hs
+index c6f2b44e..ed121008 100644
+--- a/src/MicroHs/TCMonad.hs
++++ b/src/MicroHs/TCMonad.hs
+@@ -215,6 +215,7 @@ data Ctx
+   deriving (Show)
+ 
+ data TCState = TC {
++  useApplicativeDo :: Bool,
+   moduleName  :: IdentModule,           -- current module name
+   modulePackage :: String,              -- package being built, or main
+   unique      :: Int,                   -- unique number
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 77e4b36a..423eb30a 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -232,7 +232,7 @@ typeCheck flags globs impt aimps (EModule mn exps defs) =
+       case defs of
+         SetTCState tcs : _ -> xTCStateToTCState tcs  -- hack to set the saved TCState
+         _ -> mkTCState mn (maybe "main" (fst . splitNameVer) (buildPkg flags)) globs imps
+-  in case tcRun (tcDefs flags impt defs) tc of
++  in case tcRun (tcDefs flags impt defs) tc{ useApplicativeDo = applicativeDo flags } of
+        (tds, tcs) ->
+          let
+            thisMdl = (mn, mkTModule tds tcs)
+@@ -585,7 +585,8 @@ mkTCState mdlName pkg globs mdls =
+     -- Every import makes its names available qualified with one of these.
+     quals = nub $ mdlName : [ fromMaybe mn mas | (ImportSpec _ _ _ mas _, TModule mn _ _ _ _ _) <- mdls ]
+ 
+-  in TC { moduleName = mdlName,
++  in TC { useApplicativeDo = False,
++          moduleName = mdlName,
+           modulePackage = pkg,
+           unique = 1,
+           fixTable = addPrimFixs allFixes,
+@@ -3786,7 +3787,8 @@ tcExprR mt ae =
+     EParen e -> tcExpr mt e
+     EDo mmn ass -> do
+       env <- gets valueTable
+-      case if isNothing mmn then dsApplicativeDo env loc ass else Nothing of
++      active <- gets useApplicativeDo
++      case if active && isNothing mmn then dsApplicativeDo env loc ass else Nothing of
+         Just appDo -> tcExpr mt appDo
+         Nothing -> do
+           case ass of
+diff --git a/tests/AppDoDisabled.hs b/tests/AppDoDisabled.hs
+new file mode 100644
+index 00000000..5f465d19
+--- /dev/null
++++ b/tests/AppDoDisabled.hs
+@@ -0,0 +1,17 @@
++module AppDoDisabled(main) where
++
++newtype M a = M a
++
++instance Functor M where
++  fmap f m = do { x <- m; return (f x) }
++
++instance Applicative M where
++  pure = M
++  M f <*> M x = M (f x)
++
++instance Monad M where
++  M x >>= k = k x
++
++main :: IO ()
++main = case fmap (+ 1) (M (41 :: Int)) of
++  M x -> print x
+diff --git a/tests/AppDoDisabled.ref b/tests/AppDoDisabled.ref
+new file mode 100644
+index 00000000..d81cc071
+--- /dev/null
++++ b/tests/AppDoDisabled.ref
+@@ -0,0 +1 @@
++42
+diff --git a/tests/AppDoRet.hs b/tests/AppDoRet.hs
+index 2d79470d..630e99b7 100644
+--- a/tests/AppDoRet.hs
++++ b/tests/AppDoRet.hs
+@@ -1,3 +1,4 @@
++{-# LANGUAGE ApplicativeDo #-}
+ -- ApplicativeDo with `return` and a `let` mentioning a bound variable.
+ module AppDoRet(main) where
+ 
+diff --git a/tests/AppDoZip.hs b/tests/AppDoZip.hs
+index 4648b57e..603e7556 100644
+--- a/tests/AppDoZip.hs
++++ b/tests/AppDoZip.hs
+@@ -1,3 +1,4 @@
++{-# LANGUAGE ApplicativeDo #-}
+ -- ApplicativeDo over a type with no Monad instance (ZipList).
+ module AppDoZip(main) where
+ 
+diff --git a/tests/all.tests b/tests/all.tests
+index b837438a..6e689c58 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -147,6 +147,7 @@ GenericRep
+ # Compiler simplification regressions
+ AppDoRet
+ AppDoZip
++AppDoDisabled
+ BigTuple
+ BootHsBoot
+ DeriveEnumData
+-- 
+2.54.0
+

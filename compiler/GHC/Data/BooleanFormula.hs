@@ -1,4 +1,5 @@
 {-# OPTIONS_GHC -Wno-orphans #-}
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE UndecidableInstances #-}
 {-# LANGUAGE TypeFamilies #-}
 
@@ -24,9 +25,15 @@ import GHC.Prelude hiding ( init, last )
 import GHC.Types.Unique
 import GHC.Types.Unique.Set
 import GHC.Types.SrcLoc (unLoc)
+#if defined(__MHS__)
+import GHC.Types.SrcLoc (GenLocated(..))
+#endif
 import GHC.Utils.Outputable
 import GHC.Parser.Annotation ( SrcSpanAnnL )
 import GHC.Hs.Extension (GhcPass (..), OutputableBndrId)
+#if defined(__MHS__)
+import GHC.Hs.Extension (IdGhcP)
+#endif
 import Language.Haskell.Syntax.Extension (Anno, LIdP, IdP)
 import Language.Haskell.Syntax.BooleanFormula
 
@@ -50,9 +57,18 @@ bfMap :: (LIdP (GhcPass p) -> LIdP (GhcPass p'))
 bfMap f = go
   where
     go (Var    a  ) = Var     $ f a
+#if defined(__MHS__)
+    -- MicroHs cannot see through 'XRec (GhcPass p)' to the 'Functor
+    -- (GenLocated SrcSpanAnnL)' instance; map the 'L' constructor directly.
+    go (And    bfs) = And     $ map goL bfs
+    go (Or     bfs) = Or      $ map goL bfs
+    go (Parens bf ) = Parens  $ goL bf
+    goL (L l x) = L l (go x)
+#else
     go (And    bfs) = And     $ map (fmap go) bfs
     go (Or     bfs) = Or      $ map (fmap go) bfs
     go (Parens bf ) = Parens  $ fmap go bf
+#endif
 
 bfTraverse  :: Applicative f
             => (LIdP (GhcPass p) -> f (LIdP (GhcPass p')))
@@ -61,9 +77,17 @@ bfTraverse  :: Applicative f
 bfTraverse f = go
   where
     go (Var    a  ) = Var    <$> f a
+#if defined(__MHS__)
+    -- As in 'bfMap' above: traverse the 'L' constructor directly.
+    go (And    bfs) = And    <$> traverse @[] goT bfs
+    go (Or     bfs) = Or     <$> traverse @[] goT bfs
+    go (Parens bf ) = Parens <$> goT bf
+    goT (L l x) = L l <$> go x
+#else
     go (And    bfs) = And    <$> traverse @[] (traverse go) bfs
     go (Or     bfs) = Or     <$> traverse @[] (traverse go) bfs
     go (Parens bf ) = Parens <$> traverse go bf
+#endif
 
 
 
@@ -121,6 +145,24 @@ eval f (Parens x) = eval f (unLoc x)
 
 -- Simplify a boolean formula.
 -- The argument function should give the truth of the atoms, or Nothing if undecided.
+#if defined(__MHS__)
+-- MicroHs matches class constraints by spelling and does not look
+-- through the 'LIdP' synonym to the interface-stored expanded form;
+-- spell the constraint expanded (same meaning). Likewise, map the
+-- 'L' constructor directly instead of 'fmap' (see 'bfMap' above).
+-- Do not mention Eq (XRec _ (BooleanFormula _)): that constraint loops
+-- with Eq (BooleanFormula) and MicroHs leaves it stuck.
+simplify :: forall p. Eq (GenLocated (Anno (IdGhcP p)) (IdGhcP p))
+          => (LIdP (GhcPass p) ->  Maybe Bool)
+          -> BooleanFormula (GhcPass p)
+          -> BooleanFormula (GhcPass p)
+simplify f (Var a) = case f a of
+  Nothing -> Var a
+  Just b  -> mkBool b
+simplify f (And xs) = mkAnd (map (\(L l x) -> L l (simplify @p f x)) xs)
+simplify f (Or xs)  = mkOr  (map (\(L l x) -> L l (simplify @p f x)) xs)
+simplify f (Parens x) = simplify @p f (unLoc x)
+#else
 simplify :: forall p. Eq (LIdP (GhcPass p))
           => (LIdP (GhcPass p) ->  Maybe Bool)
           -> BooleanFormula (GhcPass p)
@@ -131,11 +173,18 @@ simplify f (Var a) = case f a of
 simplify f (And xs) = mkAnd (map (fmap (simplify f)) xs)
 simplify f (Or xs)  = mkOr  (map (fmap (simplify f)) xs)
 simplify f (Parens x) = simplify f (unLoc x)
+#endif
 
 -- Test if a boolean formula is satisfied when the given values are assigned to the atoms
 -- if it is, returns Nothing
 -- if it is not, return (Just remainder)
+#if defined(__MHS__)
+-- As in 'simplify' above: spell the constraint expanded for MicroHs,
+-- and instantiate the recursive call at the same rigid pass.
+isUnsatisfied :: forall p. Eq (GenLocated (Anno (IdGhcP p)) (IdGhcP p))
+#else
 isUnsatisfied :: Eq (LIdP (GhcPass p))
+#endif
               => (LIdP (GhcPass p) -> Bool)
               -> BooleanFormula (GhcPass p)
               -> Maybe (BooleanFormula (GhcPass p))
@@ -144,24 +193,42 @@ isUnsatisfied f bf
     | otherwise  = Just bf'
   where
   f' x = if f x then Just True else Nothing
+#if defined(__MHS__)
+  bf' = simplify @p f' bf
+#else
   bf' = simplify f' bf
+#endif
 
 -- prop_simplify:
 --   eval f x == True   <==>  isTrue  (simplify (Just . f) x)
 --   eval f x == False  <==>  isFalse (simplify (Just . f) x)
 
 -- If the boolean formula holds, does that mean that the given atom is always true?
+#if defined(__MHS__)
+-- As in 'simplify' above: spell the constraint reduced for MicroHs.
+impliesAtom :: Eq (IdGhcP p) => BooleanFormula (GhcPass p) -> LIdP (GhcPass p) -> Bool
+#else
 impliesAtom :: Eq (IdP (GhcPass p)) => BooleanFormula (GhcPass p) -> LIdP (GhcPass p) -> Bool
+#endif
 Var x  `impliesAtom` y = (unLoc x) == (unLoc y)
 And xs `impliesAtom` y = any (\x -> unLoc x `impliesAtom` y) xs
            -- we have all of xs, so one of them implying y is enough
 Or  xs `impliesAtom` y = all (\x -> unLoc x `impliesAtom` y) xs
 Parens x `impliesAtom` y = unLoc x `impliesAtom` y
 
+#if defined(__MHS__)
+-- As in 'simplify' above: spell the constraint reduced for MicroHs.
+implies :: (Uniquable (IdGhcP p)) => BooleanFormula (GhcPass p) -> BooleanFormula (GhcPass p) -> Bool
+#else
 implies :: (Uniquable (IdP (GhcPass p))) => BooleanFormula (GhcPass p) -> BooleanFormula (GhcPass p) -> Bool
+#endif
 implies e1 e2 = go (Clause emptyUniqSet [e1]) (Clause emptyUniqSet [e2])
   where
+#if defined(__MHS__)
+    go :: Uniquable (IdGhcP p) => Clause (GhcPass p) -> Clause (GhcPass p) -> Bool
+#else
     go :: Uniquable (IdP (GhcPass p)) => Clause (GhcPass p) -> Clause (GhcPass p) -> Bool
+#endif
     go l@Clause{ clauseExprs = hyp:hyps } r =
         case hyp of
             Var x | memberClauseAtoms (unLoc x) r -> True
@@ -217,7 +284,12 @@ pprBooleanFormula pprVar = pprBooleanFormula' pprVar pprAnd pprOr
   pprOr  p = cparen (p > 2) . fsep . intersperse vbar
 
 -- Pretty print human in readable format, "either `a' or `b' or (`c', `d' and `e')"?
+#if defined(__MHS__)
+-- As above: spell the constraint expanded for MicroHs.
+pprBooleanFormulaNice :: Outputable (GenLocated (Anno (IdGhcP p)) (IdGhcP p)) => BooleanFormula (GhcPass p) -> SDoc
+#else
 pprBooleanFormulaNice :: Outputable (LIdP (GhcPass p)) => BooleanFormula (GhcPass p) -> SDoc
+#endif
 pprBooleanFormulaNice = pprBooleanFormula' pprVar pprAnd pprOr 0
   where
   pprVar _ = quotes . ppr

@@ -472,7 +472,23 @@ type KindRepEnv = TypeMap (Id, Maybe (LHsExpr GhcTc))
 -- environment containing 'KindRep's which we've already generated so we can
 -- re-use them opportunistically.
 newtype KindRepM a = KindRepM { unKindRepM :: StateT KindRepEnv TcRn a }
+#if !defined(__MHS__)
                    deriving (Functor, Applicative, Monad)
+#endif
+
+#if defined(__MHS__)
+-- Derived instances need Coercible GenLocated XRec, which does not reduce.
+instance Functor KindRepM where
+  fmap f (KindRepM m) = KindRepM (fmap f m)
+
+instance Applicative KindRepM where
+  pure a = KindRepM (pure a)
+  KindRepM mf <*> KindRepM mx = KindRepM (mf <*> mx)
+
+instance Monad KindRepM where
+  KindRepM m >>= k = KindRepM (m >>= (unKindRepM . k))
+  return = pure
+#endif
 
 liftTc :: TcRn a -> KindRepM a
 liftTc = KindRepM . lift

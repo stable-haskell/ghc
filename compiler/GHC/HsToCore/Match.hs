@@ -1,4 +1,9 @@
 
+{-# LANGUAGE CPP #-}
+#if defined(__MHS__)
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE TypeApplications #-}
+#endif
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE MonadComprehensions #-}
 {-# LANGUAGE OverloadedLists #-}
@@ -25,7 +30,11 @@ where
 import GHC.Prelude
 import GHC.Platform
 
+#if defined(__MHS__)
+import {-# SOURCE #-} GHC.HsToCore.Expr (dsExpr)
+#else
 import {-#SOURCE#-} GHC.HsToCore.Expr (dsExpr)
+#endif
 
 import GHC.Types.Basic
 
@@ -77,6 +86,9 @@ import GHC.Types.Unique
 import GHC.Types.Unique.DFM
 
 import Control.Monad ( zipWithM, unless )
+#if defined(__MHS__)
+import Unsafe.Coerce (unsafeCoerce)
+#endif
 import Data.List.NonEmpty (NonEmpty(..), nonEmpty)
 import qualified Data.List.NonEmpty as NE
 import qualified Data.Map as Map
@@ -258,7 +270,12 @@ match (v:vs) ty eqns    -- Eqns can be empty, but each equation is nonempty
 matchEmpty :: MatchId -> Type -> DsM (NonEmpty (MatchResult CoreExpr))
 -- See Note [Empty case alternatives]
 matchEmpty var res_ty
+#if defined(__MHS__)
+  -- MHS lacks OverloadedLists; (:|) is the same singleton NonEmpty.
+  = return (MR_Fallible mk_seq :| [])
+#else
   = return [MR_Fallible mk_seq]
+#endif
   where
     mk_seq fail = return $ mkWildCase (Var var) (idScaledType var) res_ty
                                       [Alt DEFAULT [] fail]
@@ -306,7 +323,14 @@ matchView (var :| vars) ty eqns@(eqn1 :| _)
 
 -- decompose the first pattern and leave the rest alone
 decomposeFirstPat :: (Pat GhcTc -> Pat GhcTc) -> EquationInfoNE -> EquationInfoNE
+#if defined(__MHS__)
+-- mapXRec, not fmap: XRec (GhcPass p) has no Functor instance under MicroHs.
+-- The pass has to be written out. A naked variable leaves XRec stuck.
+decomposeFirstPat extract eqn@(EqnMatch { eqn_pat = pat }) =
+  eqn{eqn_pat = mapXRec @(GhcPass 'Typechecked) extract pat}
+#else
 decomposeFirstPat extract eqn@(EqnMatch { eqn_pat = pat }) = eqn{eqn_pat = fmap extract pat}
+#endif
 decomposeFirstPat _ (EqnDone {}) = panic "decomposeFirstPat"
 
 getCoPat, getBangPat, getViewPat :: Pat GhcTc -> Pat GhcTc
@@ -320,7 +344,15 @@ getViewPat _                 = panic "getViewPat"
 -- | Use this pattern synonym to match on a 'ViewPat'.
 --
 -- N.B.: View patterns can occur inside HsExpansions.
+#if defined(__MHS__)
+-- A pattern-synonym signature does not expand the GhcTc synonym, so
+-- it disagrees with getTcViewPat's expanded GhcPass 'Typechecked.
+pattern TcViewPat :: HsExpr (GhcPass 'Typechecked)
+                  -> Pat (GhcPass 'Typechecked)
+                  -> Pat (GhcPass 'Typechecked)
+#else
 pattern TcViewPat :: HsExpr GhcTc -> Pat GhcTc -> Pat GhcTc
+#endif
 pattern TcViewPat viewExpr pat <- (getTcViewPat -> (viewExpr, pat))
 
 getTcViewPat :: Pat GhcTc -> (HsExpr GhcTc, Pat GhcTc)
@@ -406,6 +438,15 @@ tidyEqnInfo v eqn@(EqnMatch { eqn_pat = (L loc pat) }) = do
   (wrap, pat') <- tidy1 v (not . isGoodSrcSpan . locA $ loc) pat
   return (wrap, eqn{eqn_pat = L loc pat' })
 
+#if defined(__MHS__)
+-- collectPatBinders stays [IdP a]. The binders are Ids.
+mhsPatIds :: LPat GhcTc -> [Id]
+mhsPatIds pat = unsafeCoerce (collectPatBinders @GhcTc CollNoDictBinders pat)
+#else
+mhsPatIds :: LPat GhcTc -> [Id]
+mhsPatIds = collectPatBinders CollNoDictBinders
+#endif
+
 tidy1 :: Id                  -- The Id being scrutinised
       -> Bool                -- `True` if the pattern was generated, `False` if it was user-written
       -> Pat GhcTc           -- The pattern against which it is to be matched
@@ -450,7 +491,7 @@ tidy1 v _ (LazyPat _ pat)
     -- Doing this check during type-checking is unsatisfactory because we may
     -- not fully know the zonked types yet. We sure do here.
   = putSrcSpanDs (getLocA pat) $
-    do  { let unlifted_bndrs = filter (isUnliftedType . idType) (collectPatBinders CollNoDictBinders pat)
+    do  { let unlifted_bndrs = filter (isUnliftedType . idType) (mhsPatIds pat)
             -- NB: the binders can't be representation-polymorphic, so we're OK to call isUnliftedType
         ; unless (null unlifted_bndrs) $
           diagnosticDs (DsLazyPatCantBindVarsOfUnliftedType unlifted_bndrs)
@@ -529,7 +570,12 @@ tidy1 _ _ (OrPat ty lpats)
     hs_var :: Var -> LHsExpr GhcTc
     hs_var v = noLocA $ mkHsVar (noLocA v)
     single_grhs :: LHsExpr GhcTc -> GRHSs GhcTc (LHsExpr GhcTc)
+#if defined(__MHS__)
+    -- MHS lacks OverloadedLists; (:|) is the same singleton NonEmpty.
+    single_grhs e = GRHSs emptyComments ((noLocA $ GRHS noAnn [] e) :| []) (EmptyLocalBinds noExtField)
+#else
     single_grhs e = GRHSs emptyComments [noLocA $ GRHS noAnn [] e] (EmptyLocalBinds noExtField)
+#endif
 
 -- Everything else goes through unchanged...
 tidy1 _ _ non_interesting_pat
@@ -1052,7 +1098,11 @@ groupEquations :: Platform -> [EquationInfoNE] -> [NonEmpty (PatGroup, EquationI
 -- (b) none of the gi are empty
 -- The ordering of equations is unchanged
 groupEquations platform eqns
+#if defined(__MHS__)
+  = NE.groupBy same_gp $ fmap (\eqn -> (patGroup platform (firstPat eqn), eqn)) eqns
+#else
   = NE.groupBy same_gp $ [(patGroup platform (firstPat eqn), eqn) | eqn <- eqns]
+#endif
   -- comprehension on NonEmpty
   where
     same_gp :: (PatGroup,EquationInfo) -> (PatGroup,EquationInfo) -> Bool
@@ -1076,7 +1126,12 @@ subGroup elems empty lookup insert group
     accumulate pg_map (pg, eqn)
       = case lookup pg pg_map of
           Just eqns -> insert pg (NE.cons eqn eqns) pg_map
+#if defined(__MHS__)
+          -- MHS lacks OverloadedLists; (:|) is the same singleton NonEmpty.
+          Nothing   -> insert pg (eqn :| []) pg_map
+#else
           Nothing   -> insert pg [eqn] pg_map
+#endif
     -- pg_map :: Map a [EquationInfo]
     -- Equations seen so far in reverse order of appearance
 

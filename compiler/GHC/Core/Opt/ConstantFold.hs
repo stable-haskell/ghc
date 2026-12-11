@@ -3202,16 +3202,30 @@ is_expr_mul num_ops x e = if
 
 
 -- | Match the application of a binary primop
+#if defined(__MHS__)
+-- MicroHs does not expand synonyms in pattern-synonym signatures.
+-- 'Arg CoreBndr' and 'CoreExpr' are both 'Expr Var'.
+pattern BinOpApp :: Expr Var -> PrimOp -> Expr Var -> Expr Var
+#else
 pattern BinOpApp :: Arg CoreBndr -> PrimOp -> Arg CoreBndr -> CoreExpr
+#endif
 pattern BinOpApp x op y = OpVal op `App` x `App` y
 
 -- | Match a primop
+#if defined(__MHS__)
+pattern OpVal :: PrimOp -> Expr Var
+#else
 pattern OpVal:: PrimOp  -> Arg CoreBndr
+#endif
 pattern OpVal op <- Var (isPrimOpId_maybe -> Just op) where
    OpVal op = Var (primOpId op)
 
 -- | Match a literal
+#if defined(__MHS__)
+pattern L :: Integer -> Expr Var
+#else
 pattern L :: Integer -> Arg CoreBndr
+#endif
 pattern L i <- Lit (LitNumber _ i)
 
 -- | Explicit "type-class"-like dictionary for numeric primops

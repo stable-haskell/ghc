@@ -3,6 +3,7 @@
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TupleSections #-}
+{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
 {-# OPTIONS_GHC -Wno-incomplete-uni-patterns #-}
@@ -138,7 +139,9 @@ tcMatchPats :: forall a.
 --   Returns only the /value/ patterns; see Note [tcMatchPats]
 
 tcMatchPats match_ctxt pats pat_tys thing_inside
-  = assertPpr (count isVisibleExpPatType pat_tys == count isVisArgLPat pats)
+  -- isVisArgLPat is quantified over the pass. MicroHs does not instantiate
+  -- that variable from the list element, so XRec stays unreduced.
+  = assertPpr (count isVisibleExpPatType pat_tys == count (isVisArgLPat @GhcRn) pats)
               (ppr pats $$ ppr pat_tys) $
        -- Check PRECONDITION
        -- When we get @patterns the (length pats) will change
@@ -519,7 +522,11 @@ pat_to_type (EmbTyPat _ (HsTP x t)) =
 pat_to_type (VarPat _ lname)  =
   do { tell (tpBuilderExplicitTV (unLoc lname))
      ; return b }
-  where b = noLocA (HsTyVar noAnn NotPromoted $ fmap noUserRdr lname)
+  where
+    -- LIdP is XRec. MicroHs has no Functor instance for that family.
+    b = noLocA (HsTyVar noAnn NotPromoted (nameToUserRdr lname))
+    nameToUserRdr :: LIdP GhcRn -> LIdOccP GhcRn
+    nameToUserRdr (L l n) = L l (noUserRdr n)
 pat_to_type (WildPat _) = return b
   where b = noLocA (HsWildCardTy noExtField)
 pat_to_type (SigPat _ pat sig_ty)
@@ -798,6 +805,8 @@ Another example is #26331.
         -- This is a pretty odd place to make the switch, but
         -- it was easy to do.
         ; let
+              unmangled_result :: Pat GhcTc
+              possibly_mangled_result :: Pat GhcTc
               unmangled_result = TuplePat con_arg_tys pats' boxity
                                  -- pat_ty /= pat_ty iff coi /= IdCo
               possibly_mangled_result
@@ -1705,11 +1714,12 @@ splitConTyArgs :: ConLike -> HsConPatDetails GhcRn
 -- See Note [Type applications in patterns] (W4)
 -- This function is monadic only to emit error messages
 splitConTyArgs con_like (PrefixCon arg_pats) = do
-  check_con_pat_arity con_like (count isVisArgLPat arg_pats)
+  check_con_pat_arity con_like (count (isVisArgLPat @GhcRn) arg_pats)
   split_con_ty_args Prefix con_like arg_pats
 splitConTyArgs con_like (InfixCon arg1 arg2) = do
   -- should not occur: (@a :+ b), (a :+ @b), or (@a :+ @b)
-  massert (isVisArgLPat arg1 && isVisArgLPat arg2)
+  -- Same instantiation as tcMatchPats: pin the pass before counting.
+  massert ((isVisArgLPat @GhcRn) arg1 && (isVisArgLPat @GhcRn) arg2)
   check_con_pat_arity con_like 2
   split_con_ty_args Infix con_like [arg1, arg2]
 splitConTyArgs _ p@(RecCon {}) = return ([], [], p) -- No type args in RecCon

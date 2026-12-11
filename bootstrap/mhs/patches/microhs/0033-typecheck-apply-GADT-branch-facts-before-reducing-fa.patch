@@ -1,0 +1,131 @@
+From f9c38c438e5324f9a2b8d93cd938660115b8d957 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 9 Dec 2026 10:52:02 +0900
+Subject: [PATCH] typecheck: apply GADT branch facts before reducing families,
+ accept definite open-family match
+
+---
+ src/MicroHs/TypeCheck.hs | 32 +++++++++++++++++---------------
+ tests/FamBranch.hs       | 32 ++++++++++++++++++++++++++++++++
+ tests/FamBranch.ref      |  3 +++
+ tests/all.tests          |  1 +
+ 4 files changed, 53 insertions(+), 15 deletions(-)
+ create mode 100644 tests/FamBranch.hs
+ create mode 100644 tests/FamBranch.ref
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 1ae34ae9..b196c5cf 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -829,7 +829,10 @@ renormalizeFamEqs = do
+ rewriteGivens :: EType -> T EType
+ rewriteGivens t = do
+   fes <- gets famEqTable
+-  if null fes then return t
++  eqs0 <- gets typeEqTable
++  -- Without stuck-family facts, still apply the variable equalities
++  -- (e.g. GADT branch facts p ~ 'Typechecked) so families can reduce.
++  if null fes then return (normTypeEq eqs0 t)
+   else do
+     eqs <- gets typeEqTable
+     let norm = normTypeEq eqs
+@@ -1467,19 +1470,18 @@ matchFamEqn fam args = do
+         MatchMaybe -> return Nothing
+     matchOpen isFam args eqns = do
+       rs <- mapM (matchEqn isFam args) eqns
+-      let blocked = any (isMaybe . snd) rs
+-          hits = [ (rhs, s) | (rhs, MatchSubst s) <- rs ]
+-      if blocked then return Nothing
+-        else case hits of
+-               [] -> return Nothing
+-               (rhs0, s0) : rest ->
+-                 let r0 = subst s0 rhs0
+-                 in  if all (\ (rhs, s) -> eqEType r0 (subst s rhs)) rest
+-                     then return (Just r0)
+-                     -- Conflicting overlap: stuck, never guess (P0-4/P0-5).
+-                     else return Nothing
+-    isMaybe MatchMaybe = True
+-    isMaybe _ = False
++      let hits = [ (rhs, s) | (rhs, MatchSubst s) <- rs ]
++      -- A definite match wins even when a sibling equation is still
++      -- undecided: registerTypeInst rejects non-coincident overlaps, so
++      -- refining the arguments cannot change the result.
++      case hits of
++        [] -> return Nothing
++        (rhs0, s0) : rest ->
++          let r0 = subst s0 rhs0
++          in  if all (\ (rhs, s) -> eqEType r0 (subst s rhs)) rest
++              then return (Just r0)
++              -- Conflicting overlap: stuck, never guess (P0-4/P0-5).
++              else return Nothing
+ 
+ -- Reduce family applications anywhere in a type, threading one total step
+ -- budget through the whole traversal (never duplicated across branches).
+@@ -5692,7 +5694,7 @@ solveConstraints = do
+     -- becomes Eq Int (F Bool ~> Int) and matches the Eq Int instance.
+     -- Without this, integer-literal patterns against F Bool report
+     -- "no instance for (Eq (F Bool))" even though F Bool reduces to Int.
+-    cs' <- mapM (\ (i,t) -> do { t0 <- derefUVar t; t1 <- expandSynFam t0; return (i, normTypeEq eqs t1) }) cs
++    cs' <- mapM (\ (i,t) -> do { t0 <- derefUVar t; t1 <- expandSynFam (normTypeEq eqs t0); return (i, normTypeEq eqs t1) }) cs
+ --    tcTrace ("constraints:\n" ++ unlines (map showConstraint cs'))
+     (unsolved, solved, improves) <- solveMany cs' [] [] []
+     putConstraints unsolved
+diff --git a/tests/FamBranch.hs b/tests/FamBranch.hs
+new file mode 100644
+index 00000000..2036132a
+--- /dev/null
++++ b/tests/FamBranch.hs
+@@ -0,0 +1,32 @@
++module FamBranch(main) where
++
++-- GADT branch facts must reach family reduction: inside the TInt branch
++-- (a ~ Int), Rep a reduces to Bool.
++data Tag a where
++  TInt  :: Tag Int
++  TBool :: Tag Bool
++
++type family Rep a
++type instance Rep Int  = Bool
++type instance Rep Bool = Int
++
++conv :: Tag a -> Rep a -> String
++conv TInt  b = if b then "yes" else "no"
++conv TBool n = show (n + 1)
++
++-- An open-family equation that matches definitely wins even though a
++-- sibling equation is undecided (the argument's second component is rigid).
++data P a b = P
++
++type family Sib a
++type instance Sib (P a Int)  = a
++type instance Sib (P Bool b) = Bool
++
++sib :: P Bool x -> Sib (P Bool x) -> Bool
++sib _ b = not b
++
++main :: IO ()
++main = do
++  putStrLn (conv TInt True)
++  putStrLn (conv TBool 41)
++  print (sib (P :: P Bool Char) True)
+diff --git a/tests/FamBranch.ref b/tests/FamBranch.ref
+new file mode 100644
+index 00000000..fb362766
+--- /dev/null
++++ b/tests/FamBranch.ref
+@@ -0,0 +1,3 @@
++yes
++42
++False
+diff --git a/tests/all.tests b/tests/all.tests
+index 0683149b..2193b96a 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -161,3 +161,4 @@ ImportCtor
+ LetSCC
+ PromTypeable
+ SemiEqns
++FamBranch
+-- 
+2.54.0
+

@@ -2722,11 +2722,19 @@ hscParseIdentifier :: HscEnv -> String -> IO (LocatedN RdrName)
 hscParseIdentifier hsc_env str =
     runInteractiveHsc hsc_env $ hscParseThing parseIdentifier str
 
+#if defined(__MHS__)
+hscParseThing :: Outputable thing
+#else
 hscParseThing :: (Outputable thing, Data thing)
+#endif
               => Lexer.P thing -> String -> Hsc thing
 hscParseThing = hscParseThingWithLocation "<interactive>" 1
 
+#if defined(__MHS__)
+hscParseThingWithLocation :: Outputable thing => String -> Int
+#else
 hscParseThingWithLocation :: (Outputable thing, Data thing) => String -> Int
+#endif
                           -> Lexer.P thing -> String -> Hsc thing
 hscParseThingWithLocation source linenumber parser str = do
     dflags <- getDynFlags

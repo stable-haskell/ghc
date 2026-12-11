@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE BlockArguments #-}
 {-# LANGUAGE TupleSections #-}
@@ -1217,31 +1218,45 @@ leavesMatch (L _ (Match { m_pats = L _ pats
         `unionVarSet` defined_vars)
     | L _ (GRHS _ stmts body) <- toList grhss]
 
--- Replace the leaf commands in a match
+-- Replace the leaf commands in a match.
+--
+-- dsCases is the only caller, and it always swaps HsCmd leaves for HsExpr.
+-- The types stay at those two constructors so Anno (Match/GRHS) reduces.
+-- MicroHs matches those instances first-order and does not use a
+-- polymorphic Anno equality (expected body', actual body, at the L pattern).
 
 replaceLeavesMatch
-        :: ( Anno (Match GhcTc (LocatedA (body' GhcTc))) ~ Anno (Match GhcTc (LocatedA (body GhcTc)))
-           , Anno (GRHS GhcTc (LocatedA (body' GhcTc))) ~ Anno (GRHS GhcTc (LocatedA (body GhcTc))))
-        => Type                                 -- new result type
-        -> [LocatedA (body' GhcTc)] -- replacement leaf expressions of that type
-        -> LMatch GhcTc (LocatedA (body GhcTc))  -- the matches of a case command
-        -> ([LocatedA (body' GhcTc)],            -- remaining leaf expressions
-            LMatch GhcTc (LocatedA (body' GhcTc))) -- updated match
+        :: Type
+        -> [LHsExpr GhcTc]
+        -> LMatch GhcTc (LHsCmd GhcTc)
+        -> ([LHsExpr GhcTc], LMatch GhcTc (LHsExpr GhcTc))
 replaceLeavesMatch _res_ty leaves
                         (L loc
-                          match@(Match { m_grhss = GRHSs x grhss binds }))
+                          (Match { m_ctxt = ctxt
+                                 , m_pats = pats
+                                 , m_grhss = GRHSs x grhss binds }))
   = let
+#if defined(__MHS__)
+        -- Data.List.mapAccumL is list-only. Length is preserved, so the
+        -- rebuilt GRHS list is non-empty.
+        (leaves', grhss_list) = mapAccumL replaceLeavesGRHS leaves (toList grhss)
+        grhss' = case nonEmpty grhss_list of
+                   Just ne -> ne
+                   Nothing -> panic "replaceLeavesMatch: empty GRHS list"
+#else
         (leaves', grhss') = mapAccumL replaceLeavesGRHS leaves grhss
+#endif
     in
-    (leaves', L loc (match { m_ext = noExtField, m_grhss = GRHSs x grhss' binds }))
+    -- Construct the Match. The body parameter changes from HsCmd to HsExpr.
+    (leaves', L loc (Match { m_ext = noExtField
+                           , m_ctxt = ctxt
+                           , m_pats = pats
+                           , m_grhss = GRHSs x grhss' binds }))
 
 replaceLeavesGRHS
-        :: ( Anno (Match GhcTc (LocatedA (body' GhcTc))) ~ Anno (Match GhcTc (LocatedA (body GhcTc)))
-           , Anno (GRHS GhcTc (LocatedA (body' GhcTc))) ~ Anno (GRHS GhcTc (LocatedA (body GhcTc))))
-        => [LocatedA (body' GhcTc)]  -- replacement leaf expressions of that type
-        -> LGRHS GhcTc (LocatedA (body GhcTc))     -- rhss of a case command
-        -> ([LocatedA (body' GhcTc)],              -- remaining leaf expressions
-            LGRHS GhcTc (LocatedA (body' GhcTc)))  -- updated GRHS
+        :: [LHsExpr GhcTc]
+        -> LGRHS GhcTc (LHsCmd GhcTc)
+        -> ([LHsExpr GhcTc], LGRHS GhcTc (LHsExpr GhcTc))
 replaceLeavesGRHS (leaf:leaves) (L loc (GRHS x stmts _))
   = (leaves, L loc (GRHS x stmts leaf))
 replaceLeavesGRHS [] _ = panic "replaceLeavesGRHS []"

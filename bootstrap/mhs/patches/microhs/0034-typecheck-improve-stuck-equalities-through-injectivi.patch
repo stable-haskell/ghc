@@ -1,0 +1,164 @@
+From 3283fca1a44008ee73597610b61272f71ae38740 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 9 Dec 2026 11:37:02 +0900
+Subject: [PATCH] typecheck: improve stuck equalities through injectivity
+ annotations
+
+---
+ src/MicroHs/TypeCheck.hs | 76 +++++++++++++++++++++++++++++++++++++++-
+ tests/FamInj.hs          | 33 +++++++++++++++++
+ tests/FamInj.ref         |  3 ++
+ tests/all.tests          |  1 +
+ 4 files changed, 112 insertions(+), 1 deletion(-)
+ create mode 100644 tests/FamInj.hs
+ create mode 100644 tests/FamInj.ref
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index b196c5cf..a88a2e77 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -5752,9 +5752,83 @@ solveMany (cns@(di, ct) : cnss) uns sol imp = do
+           msol <- solver loc iCls cts
+ --          tcTrace ("solveMany msol=" ++ show msol)
+           case msol of
+-            Nothing           -> solveMany        cnss  (cns : uns)                  sol         imp
++            Nothing           -> do
++              -- A stuck equality may still improve through an injective family.
++              is <- if iCls == mkIdent nameTypeEq then famInjImprove loc cts else return []
++              solveMany cnss (cns : uns) sol (is ++ imp)
+             Just (de, gs, is) -> solveMany (gs ++ cnss)        uns ((ct, (di, de)) : sol) (is ++ imp)
+ 
++-- Improvement from injectivity annotations (F a b = r | r -> b) for a stuck
++-- equality t1 ~ t2:
++--  * F as ~ F bs: unify the injective arguments pairwise.
++--  * F as ~ t:    if exactly one equation's RHS can match t (family
++--    applications and unification variables inside t, and family
++--    applications inside the RHS, match anything), unify the injective
++--    arguments with that equation's patterns.
++-- Only pairs that mention a unification variable and no family are
++-- returned, so every improvement makes progress and the solver terminates.
++famInjImprove :: SLoc -> [EType] -> T [Improve]
++famInjImprove loc [t1, t2] = do
++  ft <- gets famTable
++  mn <- gets moduleName
++  let isFam h = isJust (famLookup ft mn h)
++      famApp t = case getAppM t of
++                   Just (h, as) | Just (_, fi) <- famLookup ft mn h
++                                , not (famDecomposable fi)
++                                , length as == famArity fi -> Just (h, fi, as)
++                   _ -> Nothing
++  t1' <- derefUVar t1
++  t2' <- derefUVar t2
++  prs <- case (famApp t1', famApp t2') of
++    (Just (h1, fi, as1), Just (h2, _, as2))
++      | h1 == h2 -> return [ (as1 !! j, as2 !! j) | j <- injIdx fi ]
++      | otherwise -> return []
++    (Just (_, fi, as), Nothing) -> byEqn isFam fi as t2'
++    (Nothing, Just (_, fi, as)) -> byEqn isFam fi as t1'
++    _ -> return []
++  prs' <- mapM (\ (a, b) -> (,) <$> derefUVar a <*> derefUVar b) prs
++  return [ (loc, a, b) | (a, b) <- prs', not (eqEType a b), progress isFam a, progress isFam b ]
++  where
++    byEqn isFam fi as t = do
++      let hits = [ (e, s) | e <- famEqns fi
++                          , Just s <- [matchRhs isFam (map idKindIdent (famEqnVars e)) (famEqnRhs e) t] ]
++      case hits of
++        [(e, s)] -> return [ (a, subst s p)
++                           | j <- injIdx fi
++                           , let p = famEqnPats e !! j, let a = as !! j
++                           , all (`notElem` map idKindIdent (famEqnVars e)) (freeTyVars [subst s p]) ]
++        _ -> return []
++    injIdx fi = [ j | j <- [0 .. famArity fi - 1], famInjArg fi j ]
++    -- A pair is useful when it has no family inside (so unify cannot defer it).
++    progress isFam t = case t of
++      EApp f a -> progress isFam f && progress isFam a
++      EVar i   -> not (isFam i)
++      EUVar _  -> True
++      _        -> False
++famInjImprove _ _ = return []
++
++-- One-way match of an equation RHS (binding vs) against a type.  Nothing
++-- means the RHS can never produce the type; unification variables and
++-- family applications in the type, and family applications in the RHS,
++-- are treated as "might match" without binding anything.
++matchRhs :: (Ident -> Bool) -> [Ident] -> EType -> EType -> Maybe [(Ident, EType)]
++matchRhs isFam vs = go []
++  where
++    go s p t
++      | EUVar _ <- t = Just s
++      | blocked t || blocked p = Just s
++    go s (EVar v) t
++      | v `elem` vs = case lookup v s of
++                        Nothing -> Just ((v, t) : s)
++                        Just t' | eqEType t t' -> Just s
++                                | otherwise    -> Just s    -- non-linear: may still become equal
++    go s (EApp pf pa) (EApp tf ta) = do { s' <- go s pf tf; go s' pa ta }
++    go s p t | eqEType p t = Just s
++    go _ _ _ = Nothing
++    blocked ty = case getAppM ty of
++                   Just (h, _) -> isFam h
++                   Nothing     -> False
++
+ solveInst :: SolveOne
+ solveInst loc iCls cts = do
+ --  traceM $ "solveInst " ++ prettyShow cts
+diff --git a/tests/FamInj.hs b/tests/FamInj.hs
+new file mode 100644
+index 00000000..15219da4
+--- /dev/null
++++ b/tests/FamInj.hs
+@@ -0,0 +1,33 @@
++module FamInj(main) where
++
++data Proxy p = Proxy
++
++class Tag p where
++  tag :: Proxy p -> String
++instance Tag Int  where tag _ = "int"
++instance Tag Bool where tag _ = "bool"
++
++-- Injective in p: G p0 ~ Maybe Bool must improve p0 := Int.
++type family G p = r | r -> p
++type instance G Int  = Maybe Bool
++type instance G Bool = [Char]
++
++tagOf :: forall p . Tag p => G p -> String
++tagOf _ = tag (Proxy :: Proxy p)
++
++-- Injective in a only: F p a0 ~ F p Integer must improve a0 := Integer.
++type family F p a = r | r -> a
++type instance F Int  a = [a]
++type instance F Bool a = Maybe a
++
++twice :: Show a => Proxy p -> F p a -> F p a -> String
++twice _ _ _ = "twice"
++
++useInteger :: Proxy p -> F p Integer -> String
++useInteger p x = twice p x x
++
++main :: IO ()
++main = do
++  putStrLn (tagOf (Just True))
++  putStrLn (tagOf ("x" :: String))
++  putStrLn (useInteger (Proxy :: Proxy Int) ([1] :: F Int Integer))
+diff --git a/tests/FamInj.ref b/tests/FamInj.ref
+new file mode 100644
+index 00000000..9eca3dd7
+--- /dev/null
++++ b/tests/FamInj.ref
+@@ -0,0 +1,3 @@
++int
++bool
++twice
+diff --git a/tests/all.tests b/tests/all.tests
+index 2193b96a..8f92d5b0 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -162,3 +162,4 @@ LetSCC
+ PromTypeable
+ SemiEqns
+ FamBranch
++FamInj
+-- 
+2.54.0
+
