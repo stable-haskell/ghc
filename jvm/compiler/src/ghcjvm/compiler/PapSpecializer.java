@@ -138,6 +138,64 @@ public final class PapSpecializer {
     return decideOpaquePap(alreadySupplied, expectedArity, nowSupplied).inlineSaturated();
   }
 
+  /**
+   * Note [W280 chained opaque-Pap saturation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Fusion shapes apply a higher-order argument through intermediate
+   * partial applications ({@code ((f x) y) z}), so one opaque Pap may
+   * be further supplied by several successive stages, not one site.
+   * The verdict sums {@code alreadySupplied} plus every stage count
+   * with overflow checking: only a final total exactly saturating
+   * {@code expectedArity} inlines Pap-free. A stage that saturates or
+   * overshoots before the last stage goes through the apply chain
+   * (oversaturated verdict, allocating); a still-partial total keeps
+   * its exact remainder; negative, unknown-arity, null-stage, and
+   * overflowing counts fail closed to the allocating path. Zero-width
+   * stages make no progress and cannot saturate early.
+   */
+  public static InlineDecision decideChainedOpaquePap(
+      int alreadySupplied, int expectedArity, int... stageSupplied) {
+    if (expectedArity < 0 || alreadySupplied < 0 || stageSupplied == null) {
+      return new InlineDecision(Relation.UNKNOWN, false, true, -1,
+          "chained-opaque-pap-unknown-arity");
+    }
+    int total = alreadySupplied;
+    for (int i = 0; i < stageSupplied.length; i++) {
+      int stage = stageSupplied[i];
+      if (stage < 0) {
+        return new InlineDecision(Relation.UNKNOWN, false, true, -1,
+            "chained-opaque-pap-unknown-arity");
+      }
+      if (stage > Integer.MAX_VALUE - total) {
+        return new InlineDecision(Relation.UNKNOWN, false, true, -1,
+            "chained-opaque-pap-overflow");
+      }
+      total += stage;
+      if (i < stageSupplied.length - 1 && stage > 0 && total >= expectedArity) {
+        return new InlineDecision(Relation.OVERSATURATED, false, true, -1,
+            "chained-opaque-pap-oversaturated");
+      }
+    }
+    Relation rel = classify(total, expectedArity);
+    return switch (rel) {
+      case SATURATED -> new InlineDecision(rel, true, false, 0,
+          "chained-opaque-pap-saturated");
+      case PARTIAL -> new InlineDecision(rel, false, true, expectedArity - total,
+          "chained-opaque-pap-partial");
+      case OVERSATURATED -> new InlineDecision(rel, false, true, -1,
+          "chained-opaque-pap-oversaturated");
+      case UNKNOWN -> new InlineDecision(rel, false, true, -1,
+          "chained-opaque-pap-unknown-arity");
+    };
+  }
+
+  /** True when chained opaque-Pap stages exactly saturate in Pap-free inline form. */
+  public static boolean canInlineSaturatedChainedOpaquePap(
+      int alreadySupplied, int expectedArity, int... stageSupplied) {
+    return decideChainedOpaquePap(alreadySupplied, expectedArity, stageSupplied)
+        .inlineSaturated();
+  }
+
   /** Args still needed to saturate, or {@code -1} when not a known partial/saturated shape. */
   public static int remainingArity(int supplied, int expected) {
     Relation rel = classify(supplied, expected);

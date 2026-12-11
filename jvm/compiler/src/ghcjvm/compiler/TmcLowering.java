@@ -327,6 +327,56 @@ public final class TmcLowering {
   }
 
   /**
+   * Note [W280 balanced-tree accumulation]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A balanced-tree accumulator ({@code binary-trees} {@code Node},
+   * {@code rb-tree-map} ref-only {@code Bin}) is a zero-word wrap with
+   * three or more reference fields, no word-lane sibling (a word size
+   * field computed from the recursive result is not bound before the
+   * call and refuses), and exactly one subtree hole. {@link
+   * #analyzeAccumulation} runs the full spine classification in
+   * tree-allowing mode -- uniform wrap constructor, hole index, and
+   * sibling variables across every LINK leaf, every sibling bound
+   * before the evaluated self-call, single recursion, sealable base or
+   * EXIT leaf -- and reports the vetted plan plus its {@link WrapShape}.
+   * {@code emitterSealable} stays exactly {@link #isEmitterSupportedWrap}:
+   * {@code Codegen} emits only the 2-ref {@code TmcR2} seal today, so
+   * {@link #decide} still refuses tree wraps at the claim boundary and
+   * tree accumulations keep the legacy lowering until a multi-ref seal
+   * exists. Recognition is nevertheless Pap-relevant downstream: a
+   * saturated chained application over a recognized accumulation needs
+   * no temporary heap {@code Pap} (see {@code PapSpecializer}'s chained
+   * opaque-Pap verdict).
+   */
+  public static boolean isBalancedTreeWrap(WrapShape w) {
+    return w != null && w.shape() == ConsShape.TREE_MULTIREF && w.wordSiblings() == 0
+        && w.fieldCount() >= 3;
+  }
+
+  /** A vetted accumulation plan, its wrap shape, and the emitter-seal verdict. */
+  public record Accumulation(Plan plan, WrapShape wrap, boolean emitterSealable) {}
+
+  /**
+   * Tree-allowing accumulation analysis (see Note [W280 balanced-tree
+   * accumulation]): empty on every refusal {@link #decide} would make,
+   * plus word-sibling wraps and cross-leaf sibling disagreement.
+   * Fail-closed on null coordinates.
+   */
+  public static Optional<Accumulation> analyzeAccumulation(
+      Ident self, Closure cl, Map<String, Constructor> constructors) {
+    if (self == null || cl == null || constructors == null) {
+      return Optional.empty();
+    }
+    InnerResult in = decideInner(self, cl, constructors, true);
+    noteAnalysis(in.decision().claimed());
+    if (!in.decision().claimed()) {
+      return Optional.empty();
+    }
+    return Optional.of(new Accumulation(in.decision().plan(), in.wrap(),
+        isEmitterSupportedWrap(in.wrap())));
+  }
+
+  /**
    * Leaf census of a spine: {@code safePoints} counts LINK+SKIP
    * backedges, {@code sealFenceRequired} marks a needed seal fence,
    * and {@code sealable} holds when a LINK exists (plan-level audit
@@ -449,13 +499,16 @@ public final class TmcLowering {
   /** Analysis with a machine-readable refusal reason for tests. */
   public static Decision decide(
       Ident self, Closure cl, Map<String, Constructor> constructors) {
-    Decision d = decideInner(self, cl, constructors);
+    Decision d = decideInner(self, cl, constructors, false).decision();
     noteAnalysis(d.claimed());
     return d;
   }
 
-  private static Decision refuse(String reason) {
-    return new Decision(false, reason, null);
+  /** Inner outcome: the claim verdict plus the first LINK wrap, when claimed. */
+  private record InnerResult(Decision decision, WrapShape wrap) {}
+
+  private static InnerResult refuse(String reason) {
+    return new InnerResult(new Decision(false, reason, null), null);
   }
 
   /** True when the named formal carries no runtime lane. */
@@ -599,8 +652,8 @@ public final class TmcLowering {
     }
   }
 
-  private static Decision decideInner(
-      Ident self, Closure cl, Map<String, Constructor> constructors) {
+  private static InnerResult decideInner(
+      Ident self, Closure cl, Map<String, Constructor> constructors, boolean allowTree) {
     String selfKey = self.key();
     List<Binder> formals = cl.args();
     if (formals.isEmpty()) {
@@ -695,7 +748,7 @@ public final class TmcLowering {
     if (outer.binder() != null && !taken.add(outer.binder().id().key())) {
       return refuse("not-tmc: outer binder shadows an in-scope variable");
     }
-    SpineCtx ctx = new SpineCtx(selfKey, formalIndex, formals);
+    SpineCtx ctx = new SpineCtx(selfKey, formalIndex, formals, allowTree);
     if (isList) {
       ctx.consKey = consAlt.con().key();
       ctx.consId = consAlt.con();
@@ -842,13 +895,13 @@ public final class TmcLowering {
       }
     }
     Kind kind = isList ? Kind.LIST : Kind.COUNTER;
-    return new Decision(true, "tmc",
+    return new InnerResult(new Decision(true, "tmc",
         new Plan(selfKey, List.copyOf(formals), listIdx, kind, ctx.consId, ctx.consKey,
             List.copyOf(spineBinders), outer.binder(), outer.altType(),
             List.copyOf(outer.alts()), spineIndex, List.copyOf(baseAlts),
             List.copyOf(headBinds), headKey, ctx.tailVarKey,
             List.copyOf(ctx.nextArgs), List.copyOf(slotVars), spine,
-            List.copyOf(treeBinders), unwrapTicks(outer.scrut())));
+            List.copyOf(treeBinders), unwrapTicks(outer.scrut()))), ctx.wrap);
   }
 
   private static boolean isTwoRefCons(Alt alt, Map<String, Constructor> constructors) {
@@ -874,6 +927,8 @@ public final class TmcLowering {
     Ident consId;
     /** First LINK leaf's wrap shape (see Note [W279 binary-constructor wraps]). */
     WrapShape wrap;
+    /** Tree-allowing mode (see Note [W280 balanced-tree accumulation]). */
+    final boolean allowTree;
     int links;
     int skips;
     int exits;
@@ -884,10 +939,12 @@ public final class TmcLowering {
     final Set<String> linkTailKeys = new HashSet<>();
     String refusal;
 
-    SpineCtx(String selfKey, Map<String, Integer> formalIndex, List<Binder> formals) {
+    SpineCtx(String selfKey, Map<String, Integer> formalIndex, List<Binder> formals,
+        boolean allowTree) {
       this.selfKey = selfKey;
       this.formalIndex = formalIndex;
       this.formals = formals;
+      this.allowTree = allowTree;
     }
   }
 
@@ -1074,8 +1131,11 @@ public final class TmcLowering {
     // The wrap constructor: preset for LIST, discovered (and
     // manifest-checked) for COUNTER. Only the emitter-supported seal
     // claims today; a recognized multi-ref tree wrap refuses here, at
-    // the claim boundary, until a multi-ref seal exists.
-    if (!isEmitterSupportedWrap(wrap)) {
+    // the claim boundary, until a multi-ref seal exists -- except in
+    // tree-allowing accumulation analysis (see Note [W280
+    // balanced-tree accumulation]), which records the binary wrap for
+    // downstream Pap-free verdicts without claiming an emission.
+    if (!isEmitterSupportedWrap(wrap) && !(ctx.allowTree && isBinaryWrap(wrap))) {
       ctx.refusal = wrap.shape() == ConsShape.TREE_MULTIREF && wrap.wordSiblings() == 0
           ? "not-tmc: multi-ref tree wrap recognized but no multi-ref seal yet"
           : "not-tmc: cons wrap is not a 0-word 2-ref constructor";
@@ -1090,7 +1150,10 @@ public final class TmcLowering {
       return null;
     } else if (ctx.wrap != null
         && (ctx.wrap.holeIndex() != wrap.holeIndex()
-            || ctx.wrap.fieldCount() != wrap.fieldCount())) {
+            || ctx.wrap.fieldCount() != wrap.fieldCount()
+            || (ctx.allowTree && !ctx.wrap.siblingKeys().equals(wrap.siblingKeys())))) {
+      // Tree accumulation also requires identical sibling variables in
+      // order across leaves: the sealed siblings are state, not rebuildable.
       ctx.refusal = "not-tmc: cons leaves disagree on wrap shape";
       return null;
     } else if (ctx.wrap == null) {
