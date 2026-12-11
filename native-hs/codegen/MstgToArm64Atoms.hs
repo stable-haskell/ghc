@@ -30,6 +30,8 @@ module MstgToArm64Atoms
   , checkArmArgReg
   , checkArmSlotOffsets
   , checkArmArgReload
+  , checkArmStagingCount
+  , planArmSpillRun
   , wordCmpPrimOps
   , nubOrdB3
   , nubLastB3
@@ -40,6 +42,7 @@ module MstgToArm64Atoms
 import qualified Data.ByteString as B
 import Arm64MstgCodegen
   ( Cond (..)
+  , checkA64AllocatableReg
   , checkA64Frame
   , encAddImm64
   , encAddReg64
@@ -589,7 +592,9 @@ emptyEnv self slots = Env Map.empty Map.empty Map.empty self slots
 lookupVar :: Env -> MstgIdent -> Either String (Either Word8 Int)
 lookupVar env ident =
   case Map.lookup ident (envRegs env) of
-    Just r -> Right (Left r)
+    Just r -> case checkA64AllocatableReg r of
+      Left e -> Left e
+      Right _ -> Right (Left r)
     Nothing -> case Map.lookup ident (envSlots env) of
       Just off -> Right (Right off)
       Nothing -> refuse ("unbound variable: " ++ show ident)
@@ -714,17 +719,60 @@ checkArmFrameLayout = do
 -- plain @LDP@\/@LDR@ encoders would otherwise mask or alias onto @XZR@.
 -- See Note [w289-g04 monotonic slot allocation and reload gates].
 
--- | Fail unless @offs@ is a valid ascending run of frame slots, each
--- exactly 8 bytes past its predecessor (hence pairwise distinct).
+-- Note [w290-g04 user-window slot runs]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkArmSlotOffsets' used to accept any in-frame 8-stepped run: the
+-- single slot @[tmpSlot]@, and runs ending in it such as @[288, 296]@,
+-- alias the in-frame scratch cell nested thunk stubs spill their cell
+-- pointer into, and a run starting below @slotBase@ aliases the
+-- argument-staging \/ prim-scratch windows. The gate now pins every
+-- offset to the user window @[slotBase, slotBase + 8*(maxSlots-1)]@
+-- ('checkArmSpill' still bounds it inside the frame).
+-- See Note [w290-g04 user-window slot runs].
+
+-- | Fail unless @offs@ is a valid ascending run of user-window frame
+-- slots, each exactly 8 bytes past its predecessor (hence pairwise
+-- distinct and disjoint from staging, prim-scratch and 'tmpSlot').
+-- See Note [w290-g04 user-window slot runs].
 checkArmSlotOffsets :: String -> [Int] -> Either String ()
 checkArmSlotOffsets what offs = do
-  mapM_ (checkArmSpill what) offs
+  mapM_ checkUser offs
   go offs
   where
+    checkUser off
+      | off < slotBase =
+          refuse (what ++ ": user slot aliases the staging/prim-scratch window below slotBase: " ++ show off)
+      | off > slotBase + 8 * (maxSlots - 1) =
+          refuse (what ++ ": user slot escapes the user window toward tmpSlot: " ++ show off)
+      | otherwise = checkArmSpill what off
     go (a : b : rest)
       | b - a == 8 = go (b : rest)
       | otherwise = refuse (what ++ ": slot offsets are not a distinct ascending 8-stepped run")
     go _ = Right ()
+
+-- | Plan a run of @n@ consecutive user slots starting at @base@: the
+-- exact offsets 'allocSlots' may hand out, validated as one run before
+-- any binder is bound to them (See Note [w290-g04 user-window slot
+-- runs]). A negative count, a base inside the staging\/prim-scratch
+-- windows, or a run reaching the @tmpSlot@ cell refuses fail-closed.
+planArmSpillRun :: Int -> Int -> Either String [Int]
+planArmSpillRun base n
+  | n < 0 = refuse ("spill run count is negative: " ++ show n)
+  | otherwise = do
+      let offs = [base + 8 * i | i <- [0 .. n - 1]]
+      checkArmSlotOffsets "spill-run" offs
+      Right offs
+
+-- | Fail unless a call-staging plan of @n@ lanes fits the 8-slot
+-- argument-staging window @argScratch 0..7@: lane 8 would land on
+-- @primScratchSlot@ and silently alias live primop staging.
+-- 'stageArgs' gates its 'maxArity' through this check.
+-- See Note [w290-g04 user-window slot runs].
+checkArmStagingCount :: Int -> Either String Int
+checkArmStagingCount n
+  | n < 0 = refuse ("staging lane count is negative: " ++ show n)
+  | n > 8 = refuse "staging lane count exceeds 8 (lane 8 aliases primScratchSlot)"
+  | otherwise = Right n
 
 -- | Fail unless reloading @n@ argument registers starting at @base@
 -- keeps every destination in @X0@--@X30@ (@X31@ is @XZR@\/@SP@, never a
@@ -1258,7 +1306,9 @@ resolveCall env _ctx ident
 stageArgs :: String -> Int -> Env -> Ctx -> [MstgArg] -> Asm -> Either String Asm
 stageArgs label maxArity env ctx args b0
   | length args > maxArity = refuse label
-  | otherwise = go (0 :: Int) args b0
+  | otherwise = do
+      _ <- checkArmStagingCount maxArity
+      go (0 :: Int) args b0
   where
     go _ [] b = Right b
     go i (a : rest) b = do
@@ -1486,10 +1536,7 @@ allocSlots env n = do
   let base = nextSlot env
   if n < 0 || base + 8 * n > slotBase + 8 * maxSlots
     then refuse "frame overflow: too many live let-bound scalars"
-    else do
-      let offs = [base + 8 * i | i <- [0 .. n - 1]]
-      checkArmSlotOffsets "spill-slot" offs
-      Right offs
+    else planArmSpillRun base n
 
 -- | Lower @let@\/@let-no-escape@. Strict values spill to frame slots;
 -- zero-argument closures become memoized GOT-forced thunk cells.

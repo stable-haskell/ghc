@@ -69,6 +69,11 @@ module MstgToX86_64Atoms
   , checkX86Spill
   , checkX86FrameLayout
   , checkX86SlotOffsets
+  , checkX86StagingCount
+  , planX86SpillRun
+  , x86CalleeSavedRegs
+  , x86PrimScratchRegs
+  , checkX86HeldReg
   , x86ReservedRegs
   , checkX86Scratch
   , checkX86RegTables
@@ -466,13 +471,46 @@ checkX86Scratch r
   | r `elem` x86ReservedRegs = refuse ("scratch aliases a reserved register: " ++ show r)
   | otherwise = Right r
 
+-- Note [w290-g04 x86 callee-saved discipline]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- SysV AMD64 callee-saved general registers are @RBX@, @RBP@ and
+-- @R12@--@R15@; this backend additionally pins @R15@ as the bump-arena
+-- pointer and never saves @RBX@\/@R12@--@R14@ in a prologue (only
+-- @push RBP@ makes @RBP@ safe to own). A held Haskell variable allocated
+-- to a callee-saved register would therefore corrupt the caller's state
+-- across the first call. 'x86CalleeSavedRegs' names the file,
+-- 'x86PrimScratchRegs' the @RAX@\/@R10@\/@R11@ primop lane scratch the
+-- register-table gate must also cover, and 'checkX86HeldReg' is the
+-- boundary 'lookupVar' applies to any variable-to-register binding.
+-- See Note [w290-g04 x86 callee-saved discipline].
+
+-- | SysV callee-saved file (@RBX@, @RBP@, @R12@--@R15@; @R15@ is the
+-- arena pointer here, '@x86ReservedRegs' without @RSP@).
+x86CalleeSavedRegs :: [Reg]
+x86CalleeSavedRegs = [RBX, RBP, R12, R13, R14, R15]
+
+-- | Primop lane scratch ('emitPrimOp' stages operands in @R10@\/@R11@
+-- and returns in @RAX@); pinned by 'checkX86RegTables'.
+x86PrimScratchRegs :: [Reg]
+x86PrimScratchRegs = [RAX, R10, R11]
+
+-- | Fail unless @r@ may hold a Haskell variable across a call: caller
+-- saved and unreserved (never callee-saved, frame pointer, stack
+-- pointer, or the arena pointer).
+-- See Note [w290-g04 x86 callee-saved discipline].
+checkX86HeldReg :: Reg -> Either String Reg
+checkX86HeldReg r
+  | r `elem` x86ReservedRegs =
+      refuse ("held variable aliases a reserved register (callee-saved/frame/arena; prologue saves only RBP): " ++ show r)
+  | otherwise = Right r
+
 -- | Pin the register tables: every argument, lane and apply register is
 -- usable scratch (caller-saved, unreserved), and each table is pairwise
 -- distinct within itself (a duplicated lane would silently overwrite an
 -- earlier staged value; overlap across tables is by design).
 checkX86RegTables :: Either String ()
 checkX86RegTables = do
-  mapM_ checkX86Scratch (argRegs ++ laneRegs ++ applyRegs)
+  mapM_ checkX86Scratch (argRegs ++ laneRegs ++ applyRegs ++ x86PrimScratchRegs)
   mapM_ checkDistinct [("argRegs", argRegs), ("laneRegs", laneRegs), ("applyRegs", applyRegs)]
   mapM_ checkX86IncomingArgOff x86IncomingArgOffs
   where
@@ -520,17 +558,61 @@ checkX86IncomingArgOff off
 -- slots exactly 8 bytes apart descending, hence distinct).
 -- See Note [w289-g04 x86 monotonic slot allocation].
 
--- | Fail unless @offs@ is a valid descending run of frame slots, each
--- exactly 8 bytes below its predecessor (hence pairwise distinct).
+-- Note [w290-g04 x86 user-window slot runs]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Mirror of the AArch64 user-window gate (See Note [w290-g04 user-window
+-- slot runs] in "MstgToArm64Atoms"): 'checkX86SlotOffsets' used to accept
+-- any in-frame descending run, including @[-296]@ ('tmpSlot', the cell
+-- nested thunk stubs spill into), @[-288]@ ('primScratchSlot'), runs
+-- ending in either, and runs inside the staging window @-8..-64@.
+-- Every offset is now pinned to the user window
+-- @[userOff (maxSlots-1) .. userOff 0]@ = @[-272 .. -72]@.
+-- See Note [w290-g04 x86 user-window slot runs].
+
+-- | Fail unless @offs@ is a valid descending run of user-window frame
+-- slots, each exactly 8 bytes below its predecessor (hence pairwise
+-- distinct and disjoint from staging, prim-scratch and 'tmpSlot').
+-- See Note [w290-g04 x86 user-window slot runs].
 checkX86SlotOffsets :: String -> [Int] -> Either String ()
 checkX86SlotOffsets what offs = do
-  mapM_ (checkX86Spill what) offs
+  mapM_ checkUser offs
   go offs
   where
+    checkUser off
+      | off > userOff 0 =
+          refuse (what ++ ": user slot aliases the staging window above userOff 0: " ++ show off)
+      | off < userOff (maxSlots - 1) =
+          refuse (what ++ ": user slot escapes the user window toward primScratchSlot/tmpSlot: " ++ show off)
+      | otherwise = checkX86Spill what off
     go (a : b : rest)
       | a - b == 8 = go (b : rest)
       | otherwise = refuse (what ++ ": slot offsets are not a distinct descending 8-stepped run")
     go _ = Right ()
+
+-- | Plan a run of @n@ consecutive user slots starting at user index
+-- @k@: the exact offsets 'allocSlots' may hand out, validated as one
+-- run before any binder is bound to them (See Note [w290-g04 x86
+-- user-window slot runs]). A negative count or a run reaching the
+-- prim-scratch\/tmp cells refuses fail-closed.
+planX86SpillRun :: Int -> Int -> Either String [Int]
+planX86SpillRun k n
+  | n < 0 = refuse ("spill run count is negative: " ++ show n)
+  | k < 0 = refuse ("spill run starts at a negative user index: " ++ show k)
+  | otherwise = do
+      let offs = [userOff (k + i) | i <- [0 .. n - 1]]
+      checkX86SlotOffsets "spill-run" offs
+      Right offs
+
+-- | Fail unless a call-staging plan of @n@ lanes fits the 8-slot
+-- staging window @scratchOff 0..7@: lane 8 would land on @userOff 0@
+-- and silently alias the first user spill slot. 'stageArgs' gates its
+-- 'maxArity' through this check.
+-- See Note [w290-g04 x86 user-window slot runs].
+checkX86StagingCount :: Int -> Either String Int
+checkX86StagingCount n
+  | n < 0 = refuse ("staging lane count is negative: " ++ show n)
+  | n > 8 = refuse "staging lane count exceeds 8 (lane 8 aliases userOff 0)"
+  | otherwise = Right n
 
 -- | Number of user slots ever allocated in this environment lineage:
 -- one past the largest index @k@ with @userOff k@ present in the
@@ -633,7 +715,9 @@ emptyEnv self slots = Env Map.empty Map.empty Map.empty self slots
 lookupVar :: Env -> MstgIdent -> Either String (Either Reg Int)
 lookupVar env ident =
   case Map.lookup ident (envRegs env) of
-    Just r -> Right (Left r)
+    Just r -> case checkX86HeldReg r of
+      Left e -> Left e
+      Right _ -> Right (Left r)
     Nothing -> case Map.lookup ident (envSlots env) of
       Just off -> Right (Right off)
       Nothing -> refuse ("unbound variable: " ++ show ident)
@@ -1222,7 +1306,9 @@ resolveCall env _ctx ident
 stageArgs :: String -> Int -> Env -> Ctx -> [MstgArg] -> AsmX -> Either String AsmX
 stageArgs label maxArity env ctx args b0
   | length args > maxArity = refuse label
-  | otherwise = go (0 :: Int) args b0
+  | otherwise = do
+      _ <- checkX86StagingCount maxArity
+      go (0 :: Int) args b0
   where
     go _ [] b = Right b
     go i (a : rest) b = do
@@ -1524,10 +1610,7 @@ allocSlots env n = do
   let used = usedSlots env
   if n < 0 || used + n > maxSlots
     then refuse "frame overflow: too many live let-bound scalars"
-    else do
-      let offs = [userOff (used + i) | i <- [0 .. n - 1]]
-      checkX86SlotOffsets "spill-slot" offs
-      Right offs
+    else planX86SpillRun used n
 
 -- | Lower @let@\/@let-no-escape@. Strict values spill to frame slots;
 -- zero-argument closures become memoized GOT-forced thunk cells.

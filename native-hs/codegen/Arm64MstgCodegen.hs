@@ -60,6 +60,13 @@ module Arm64MstgCodegen
   , encLsr64Checked
   , encLsl64Checked
   , checkA64Frame
+  , A64RegClass (..)
+  , a64RegClass
+  , a64CalleeSavedRegs
+  , a64CallerSavedRegs
+  , a64IsCalleeSaved
+  , checkA64AllocatableReg
+  , checkA64ScratchReg
   , encStrb
   , encLdrb
   , encLsr64
@@ -474,6 +481,98 @@ checkA64Frame total
       _ <- encSubImm64Checked 31 31 (fromIntegral (total - 16))
       _ <- encAddImm64Checked 31 31 (fromIntegral (total - 16))
       Right total
+
+-- Note [w290-g04 A64 register classes and callee-saved discipline]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- AAPCS64 register roles: @X0@--@X7@ argument, @X8@--@X18@ caller-saved
+-- scratch (@X16@\/@X17@ are the intra-procedure-call IPs, still
+-- caller-saved), @X19@--@X27@ callee-saved, @X28@ callee-saved and here
+-- additionally pinned as the bump-arena pointer, @X29@ frame pointer,
+-- @X30@ link register, @X31@ @SP@\/@XZR@ by context. The plain encoders
+-- mask register fields to 5 bits, so an allocation landing on
+-- @X19@--@X31@ silently clobbers a callee-saved register (this backend's
+-- prologues save only @X29@\/@X30@), the arena pointer, or @SP@ itself.
+-- 'a64RegClass' is the total classification; 'checkA64AllocatableReg'
+-- admits exactly the caller-saved file @X0@--@X18@ a held Haskell variable
+-- may live in across a call, and 'checkA64ScratchReg' the narrower
+-- @X8@--@X18@ lane scratch. Registers above @X31@ do not exist.
+-- See Note [w290-g04 A64 register classes and callee-saved discipline].
+
+-- | Role of one A64 general register (See Note above).
+data A64RegClass
+  = A64ArgReg
+  | A64ScratchReg
+  | A64CalleeSavedReg
+  | A64ArenaReg
+  | A64FrameReg
+  | A64LinkReg
+  | A64ZeroReg
+  deriving (Eq, Show, Enum, Bounded)
+
+-- | Total register classification; 'Nothing' above @X31@.
+a64RegClass :: Word8 -> Maybe A64RegClass
+a64RegClass r
+  | r <= 7 = Just A64ArgReg
+  | r <= 18 = Just A64ScratchReg
+  | r <= 27 = Just A64CalleeSavedReg
+  | r == 28 = Just A64ArenaReg
+  | r == 29 = Just A64FrameReg
+  | r == 30 = Just A64LinkReg
+  | r == 31 = Just A64ZeroReg
+  | otherwise = Nothing
+
+-- | Callee-saved file including the arena-pinned @X28@.
+a64CalleeSavedRegs :: [Word8]
+a64CalleeSavedRegs = [19 .. 28]
+
+-- | Caller-saved file a held variable may be allocated in: @X0@--@X18@.
+a64CallerSavedRegs :: [Word8]
+a64CallerSavedRegs = [0 .. 18]
+
+-- | Whether @r@ is callee-saved (including @X28@; @X29@\/@X30@ are
+-- separately saved by every prologue and are never allocatable either).
+a64IsCalleeSaved :: Word8 -> Bool
+a64IsCalleeSaved r = r `elem` a64CalleeSavedRegs
+
+-- | Fail unless @r@ is in the allocatable caller-saved file @X0@--@X18@.
+-- See Note [w290-g04 A64 register classes and callee-saved discipline].
+checkA64AllocatableReg :: Word8 -> Either String Word8
+checkA64AllocatableReg r = case a64RegClass r of
+  Just A64ArgReg -> Right r
+  Just A64ScratchReg -> Right r
+  Just A64CalleeSavedReg ->
+    Left ("refuse-a64: register X" ++ show r ++ " is callee-saved (X19-X27); allocatable file is X0-X18")
+  Just A64ArenaReg ->
+    Left "refuse-a64: register X28 is the pinned bump-arena pointer (callee-saved); allocatable file is X0-X18"
+  Just A64FrameReg ->
+    Left "refuse-a64: register X29 is the frame pointer; allocatable file is X0-X18"
+  Just A64LinkReg ->
+    Left "refuse-a64: register X30 is the link register; allocatable file is X0-X18"
+  Just A64ZeroReg ->
+    Left "refuse-a64: register X31 is SP/XZR, never an allocation destination"
+  Nothing ->
+    Left ("refuse-a64: register X" ++ show r ++ " does not exist (file is X0-X31)")
+
+-- | Fail unless @r@ is lane scratch @X8@--@X18@ (never an argument lane,
+-- so staging into it cannot clobber a not-yet-consumed input).
+-- See Note [w290-g04 A64 register classes and callee-saved discipline].
+checkA64ScratchReg :: Word8 -> Either String Word8
+checkA64ScratchReg r = case a64RegClass r of
+  Just A64ScratchReg -> Right r
+  Just A64ArgReg ->
+    Left ("refuse-a64: register X" ++ show r ++ " is an argument register, not scratch (want X8-X18)")
+  Just A64CalleeSavedReg ->
+    Left ("refuse-a64: register X" ++ show r ++ " is callee-saved (X19-X27); scratch file is X8-X18")
+  Just A64ArenaReg ->
+    Left "refuse-a64: register X28 is the pinned bump-arena pointer; scratch file is X8-X18"
+  Just A64FrameReg ->
+    Left "refuse-a64: register X29 is the frame pointer; scratch file is X8-X18"
+  Just A64LinkReg ->
+    Left "refuse-a64: register X30 is the link register; scratch file is X8-X18"
+  Just A64ZeroReg ->
+    Left "refuse-a64: register X31 is SP/XZR, never a scratch destination"
+  Nothing ->
+    Left ("refuse-a64: register X" ++ show r ++ " does not exist (file is X0-X31)")
 
 -- | @STRB Wt, [Xn]@ (store one byte).
 encStrb :: Word8 -> Word8 -> Word32
