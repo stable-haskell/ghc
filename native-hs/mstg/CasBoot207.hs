@@ -1,3 +1,5 @@
+{-# LANGUAGE CPP #-}
+{-# LANGUAGE ForeignFunctionInterface #-}
 -- SPDX-License-Identifier: Apache-2.0
 -- | Deterministic 207-boot-module qualification core for Lane 14
 -- (@cas-boot207@): declaration-SCC partitioning plus canonical
@@ -33,6 +35,14 @@
 --  SHA-256 through OS crypto (see 'CoreSemHasher'). FNV-1a keeps the
 --  check dependency-free (@base@ + @containers@ + @bytestring@) so it
 --  compiles with bare @ghc --make -Wall -Werror@ on @PATH@.
+--
+--  Epoch choice: the corpus-level boot epoch (see
+--  Note [CasBoot207 Epoch SHA-256] below) is the one place this
+--  module needs a cryptographic digest, so it alone goes to the
+--  standard OS library (CommonCrypto @CC_SHA256@ on Darwin, OpenSSL
+--  @SHA256@ elsewhere; Linux links need @-lcrypto@), the same rule
+--  as 'PkgCasHash.sha256'. No hand-written cryptography, and the
+--  FNV layer above is unchanged.
 --
 --  Lexer limits: a total, comment- and string-aware lexer. @--@ line
 --  comments and nested @{- -}@ block comments are dropped; @{-# #-}@
@@ -127,10 +137,24 @@ module CasBoot207
   , alphaNormalForm
   , hSemOf
   , hMstgOf
+  , EpochHex (..)
+  , epochHexText
+  , parseEpochHex
+  , bootEpochDigest
+  , verifyBootEpoch
   ) where
 
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Unsafe as BSU
 import Data.Bits ((.&.), (.|.), shiftR, xor)
+#ifdef darwin_HOST_OS
+import Foreign.C.Types (CUInt (..))
+#else
+import Foreign.C.Types (CSize (..))
+#endif
+import Foreign.Marshal.Alloc (allocaBytes)
+import Foreign.Ptr (Ptr, castPtr)
+import System.IO.Unsafe (unsafePerformIO)
 import Data.Char (chr, isAlpha, isAlphaNum, isDigit, isLower, isSpace, ord)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (sort, sortOn)
@@ -787,3 +811,126 @@ hMstgOf deps selfH = fnv1a64Hex (renderAll "")
       showString (hashHexText selfH)
         . foldr (.) id [showString n . showChar '=' . showString (hashHexText h) | (n, h) <- sortedDeps]
         . showString abiTag
+
+-- ------------------------------------------------------------ boot epoch
+
+-- | Canonical boot-epoch digest: 64 lowercase hex characters
+-- (a full SHA-256). See Note [CasBoot207 Epoch SHA-256].
+newtype EpochHex = EpochHex String deriving (Eq, Ord, Show)
+
+-- | Render an epoch digest to its 64-character hex text.
+epochHexText :: EpochHex -> String
+epochHexText (EpochHex s) = s
+
+-- | Parse a canonical epoch digest; every malformed shape (wrong
+-- length, uppercase, non-hex) fails closed to 'Nothing'. A 16-char
+-- FNV 'HashHex' is never a valid epoch.
+parseEpochHex :: String -> Maybe EpochHex
+parseEpochHex s
+  | length s == 64 && all isHexLower s = Just (EpochHex s)
+  | otherwise = Nothing
+
+-- ------------------------------------------------------------ SHA-256 (OS crypto)
+
+#ifdef darwin_HOST_OS
+foreign import ccall unsafe "CC_SHA256"
+  c_epochSha256 :: Ptr Word8 -> CUInt -> Ptr Word8 -> IO (Ptr Word8)
+#else
+foreign import ccall unsafe "SHA256"
+  c_epochSha256 :: Ptr Word8 -> CSize -> Ptr Word8 -> IO (Ptr Word8)
+#endif
+
+-- | Plain SHA-256 of a byte string via the OS library (32-byte
+-- digest). See Note [CasBoot207 Epoch SHA-256].
+sha256Bytes :: BS.ByteString -> BS.ByteString
+sha256Bytes bs = unsafePerformIO $
+  BSU.unsafeUseAsCStringLen bs $ \(ptr, _len) ->
+    allocaBytes 32 $ \out -> do
+      _ <- c_epochSha256 (castPtr ptr) (fromIntegral len64) (castPtr out)
+      BS.packCStringLen (castPtr out, 32)
+  where
+    len64 = fromIntegral (BS.length bs) :: Word64
+{-# NOINLINE sha256Bytes #-}
+
+-- | Lowercase hex rendering, strict single pass over byte indices.
+hexLowerOf :: BS.ByteString -> String
+hexLowerOf bs = go id 0
+  where
+    len = BS.length bs
+    go acc i
+      | i >= len = acc ""
+      | otherwise =
+          let acc' = acc . hexByte (BS.index bs i)
+           in acc' `seq` go acc' (i + 1)
+    hexByte w =
+      let hi = fromIntegral (w `shiftR` 4) :: Int
+          lo = fromIntegral (w .&. 0xF) :: Int
+       in (hexDigitW hi :) . (hexDigitW lo :)
+    hexDigitW d = case d of
+      0 -> '0'
+      1 -> '1'
+      2 -> '2'
+      3 -> '3'
+      4 -> '4'
+      5 -> '5'
+      6 -> '6'
+      7 -> '7'
+      8 -> '8'
+      9 -> '9'
+      10 -> 'a'
+      11 -> 'b'
+      12 -> 'c'
+      13 -> 'd'
+      14 -> 'e'
+      15 -> 'f'
+      _ -> '0'
+
+-- | Length-prefixed field: distinct field lists can never collide
+-- by concatenation ambiguity, even when a field contains ':'.
+epochField :: String -> String
+epochField s = show (length s) ++ ":" ++ s
+
+-- | Domain-separated epoch digest over @(path, H_sem, H_mstg)@
+-- triples sorted by path, or 'Nothing' for an empty corpus (fail
+-- closed: an empty slice must never hash to a usable epoch).
+-- See Note [CasBoot207 Epoch SHA-256].
+bootEpochDigest :: [(FilePath, HashHex, HashHex)] -> Maybe EpochHex
+bootEpochDigest [] = Nothing
+bootEpochDigest entries = Just (EpochHex (hexLowerOf (sha256Bytes material)))
+  where
+    sorted = sortOn (\(p, _, _) -> p) entries
+    text = "cas-boot207-epoch/1"
+      ++ concat [epochField p ++ epochField (hashHexText hs) ++ epochField (hashHexText hm)
+                | (p, hs, hm) <- sorted]
+    material = BS.pack (concatMap utf8EncodeChar text)
+
+-- | Verify a corpus against an expected epoch: the recomputed
+-- digest must be well-formed and byte-identical, else a refusal
+-- naming both digests (no epoch escapes on mismatch).
+-- See Note [CasBoot207 Epoch SHA-256].
+verifyBootEpoch :: EpochHex -> [(FilePath, HashHex, HashHex)] -> Either String EpochHex
+verifyBootEpoch expected entries = case bootEpochDigest entries of
+  Nothing -> Left "boot-epoch: empty corpus carries no epoch"
+  Just actual
+    | actual == expected -> Right actual
+    | otherwise -> Left ("boot-epoch: epoch mismatch (expected "
+        ++ epochHexText expected ++ ", computed " ++ epochHexText actual ++ ")")
+
+{-
+Note [CasBoot207 Epoch SHA-256]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'bootEpochDigest' binds the whole qualified slice @(path, H_sem,
+H_mstg)@ into one domain-separated SHA-256 ('cas-boot207-epoch/1',
+length-prefixed fields, entries sorted by path), so the epoch is
+invariant under input permutation and changes under any content,
+dependency, or selection drift. The FNV-1a 'HashHex' layer is
+unchanged: FNV is an accelerator-grade content hash, while the
+epoch is the value a boot-archive link is verified against
+(INV-COMP-008), so it must be collision-resistant. Strictness is
+fail-closed at every boundary: 'parseEpochHex' accepts exactly 64
+lowercase hex characters, the empty corpus has no epoch
+('Nothing', never a hash of nothing), and 'verifyBootEpoch'
+returns 'Left' naming expected and computed digests on mismatch.
+The digest itself comes from the OS crypto library through FFI
+(CommonCrypto on Darwin, OpenSSL elsewhere), never hand-written.
+-}

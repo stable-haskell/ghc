@@ -11,6 +11,10 @@ module JvmBootArchiveLower
   , compileBootDocsToJar
   , compileBootDocsToJarOpt
   , compileBootDocsToExecutableJar
+  , jarEpochHex
+  , verifyJarEpoch
+  , compileBootArchiveToJarEpoch
+  , compileBootArchiveToExecutableJarEpoch
   ) where
 
 import Data.List (sortOn)
@@ -27,6 +31,7 @@ import MstgToJvmClass
   , compileBootArchive
   , jvmClassesToJar
   )
+import PkgCasHash (sha256, toHexLower)
 
 -- | Boot-archive compile statistics: module, binding, class, and jar
 -- byte counts plus refusal counters (always zero on success).
@@ -37,6 +42,7 @@ data BootCompileStats = BootCompileStats
   , bcsBytes :: Int
   , bcsRefusedModules :: Int
   , bcsRefusedBindings :: Int
+  , bcsEpoch :: String
   } deriving (Eq, Show)
 
 -- | Compile boot-archive modules with no optimization passes to a
@@ -107,7 +113,7 @@ packBootDocs executable docs = do
 compileBootDocsToJarOpt :: [AstDoc] -> Either String (BS.ByteString, BootCompileStats)
 compileBootDocsToJarOpt = compileBootDocsToJar
 
--- | Lift archive statistics with the jar byte count.
+-- | Lift archive statistics with the jar byte count and epoch.
 toStats :: BS.ByteString -> BootArchiveStats -> BootCompileStats
 toStats jar stats = BootCompileStats
   { bcsModules = basModules stats
@@ -116,4 +122,66 @@ toStats jar stats = BootCompileStats
   , bcsBytes = BS.length jar
   , bcsRefusedModules = basRefusedModules stats
   , bcsRefusedBindings = basRefusedBindings stats
+  , bcsEpoch = jarEpochHex jar
   }
+
+-- ------------------------------------------------------------ jar epoch
+
+-- | Deterministic jar epoch: SHA-256 of the canonical jar bytes,
+-- 64 lowercase hex characters. Because 'packBootDocs' output is
+-- byte-canonical (sorted entries, fixed stamp), identical inputs
+-- always yield the same epoch and any drift changes it.
+jarEpochHex :: BS.ByteString -> String
+jarEpochHex jar = toHexLower (sha256 jar)
+
+-- | Strict epoch shape: exactly 64 lowercase hex characters.
+isEpochHex :: String -> Bool
+isEpochHex s = length s == 64 && all isHexLowerChar s
+  where
+    isHexLowerChar c = ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')
+
+-- | Verify jar bytes against an expected epoch: malformed
+-- epochs and mismatches refuse naming expected and computed
+-- digests; no jar bytes escape on refusal.
+verifyJarEpoch :: String -> BS.ByteString -> Either String String
+verifyJarEpoch expected jar
+  | not (isEpochHex expected) =
+      Left "boot-archive: malformed jar epoch (expected 64 lowercase hex)"
+  | otherwise = case jarEpochHex jar of
+      actual
+        | actual == expected -> Right actual
+        | otherwise -> Left ("boot-archive: jar epoch mismatch (expected "
+            ++ expected ++ ", computed " ++ actual ++ ")")
+
+-- | Epoch-verified library jar: compile deterministically, then
+-- refuse (no bytes) unless the jar epoch equals @expectedEpoch@
+-- exactly. See Note [W287 Boot Archive Jar Epoch].
+compileBootArchiveToJarEpoch :: String -> [MstgModule] -> Either String (BS.ByteString, BootCompileStats)
+compileBootArchiveToJarEpoch expected modules = do
+  (jar, stats) <- compileBootArchiveToJar modules
+  _ <- verifyJarEpoch expected jar
+  Right (jar, stats)
+
+-- | Epoch-verified executable jar: same strict gate as
+-- 'compileBootArchiveToJarEpoch' over the @Main-Class@ jar.
+-- See Note [W287 Boot Archive Jar Epoch].
+compileBootArchiveToExecutableJarEpoch :: String -> [MstgModule] -> Either String (BS.ByteString, BootCompileStats)
+compileBootArchiveToExecutableJarEpoch expected modules = do
+  (jar, stats) <- compileBootArchiveToExecutableJar modules
+  _ <- verifyJarEpoch expected jar
+  Right (jar, stats)
+
+{-
+Note [W287 Boot Archive Jar Epoch]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'jarEpochHex' pins a boot-archive build by the SHA-256 of its
+canonical jar bytes (sorted entries, fixed 1980 stamp, verifier
+emission gate), reported as 'bcsEpoch' on every compile. The
+epoch wrappers verify a caller-pinned epoch strictly before
+returning any bytes: malformed shapes (anything but 64 lowercase
+hex) and mismatches refuse deterministically, so an archive built
+from a drifted module set or a stale cache entry can never pass
+as the live boot epoch (INV-COMP-008). Determinism is the
+enabling property: repeated builds are byte-identical, so the
+epoch is stable across runs and sensitive to any input drift.
+-}

@@ -40,9 +40,14 @@ module PureJvmBootLinker
   , resolveBootEntry
   , compileLinkJar
   , nonClosedReason
+  , missingSymbolReason
   , canonicaliseJarBytes
   , manifestMainClass
   , deterministicJarStamp
+  , bootLinkEpochHex
+  , parseLinkEpochHex
+  , verifyBootLinkEpoch
+  , linkModulesJarEpoch
   ) where
 
 import qualified Data.ByteString as BS
@@ -55,17 +60,29 @@ import InTreeMstgPipeline
   , defaultLinkEntry
   , linkCompiledJarStrict
   )
+import Data.Maybe (fromMaybe)
 import MstgAst
   ( MstgAlt (..)
   , MstgBind (..)
+  , MstgDataCon (..)
   , MstgExpr (..)
+  , MstgIdent (..)
   , MstgItem (..)
   , MstgModule (..)
   , MstgOp (..)
   , MstgRhs (..)
+  , MstgTyCon (..)
   , binderIdent
+  , freeVarsRhs
+  , miModule
   , miName
+  , miNamespace
+  , miParent
+  , mstgDataCons
+  , mstgTyCons
   )
+import PkgCasFormat (utf8Encode)
+import PkgCasHash (sha256, toHexLower)
 import JarWriter
   ( ZipEntryRaw (..)
   , decodeNameBytes
@@ -94,10 +111,12 @@ data LinkStats = LinkStats
   } deriving (Eq, Show)
 
 -- | Refuse a module set that cannot link closed, before any
--- lowering: empty, duplicate-named, or importing a home module that
--- is not in the set. The import check itself lives in
--- 'linkCompiledJarStrict'; this preflight only names the failure
--- class deterministically for callers that link pre-compiled units.
+-- lowering: empty, duplicate-named, importing a home module that
+-- is not in the set, or referencing a home symbol the set does
+-- not bind (see 'missingSymbolReason'). The import and entry
+-- checks themselves live in 'linkCompiledJarStrict'; this
+-- preflight only names the failure class deterministically for
+-- callers that link pre-compiled units.
 nonClosedReason :: [CompiledModule] -> Maybe String
 nonClosedReason [] = Just "pure-link: no input modules"
 nonClosedReason mods
@@ -105,11 +124,58 @@ nonClosedReason mods
       Just ("pure-link: duplicate module(s): " ++ intercalate ", " dupes)
   | not (null missing) =
       Just ("pure-link: unlinked external module(s): " ++ intercalate ", " missing)
-  | otherwise = Nothing
+  | otherwise = missingSymbolReason mods
   where
     names = map cmName mods
     dupes = [n | n <- nub names, length (filter (== n) names) > 1]
     missing = nub [imp | m <- mods, (imp, _) <- cmImports m, imp `notElem` names]
+
+-- | Every name one module binds for closed-world resolution:
+-- top-level binder names plus its data-constructor and type
+-- constructor names (constructor references are never missing
+-- symbols when the defining module is in the set).
+moduleBoundNames :: MstgModule -> [String]
+moduleBoundNames mm = bootTopNames mm ++ conNames ++ tyNames
+  where
+    conNames = [miName ci | MstgDataCon ci _ _ _ _ <- mstgDataCons mm]
+    tyNames = [miName ti | MstgTyCon ti _ <- mstgTyCons mm]
+      ++ [miName ci | MstgTyCon _ pairs <- mstgTyCons mm, (ci, _) <- pairs]
+
+-- | Free value references of one module's binds (locals already
+-- removed by 'freeVarsRhs', closure parameters subtracted).
+moduleFreeRefs :: MstgModule -> [MstgIdent]
+moduleFreeRefs mm = concat [freeVarsRhs rhs | item <- mstgItems mm, MstgBind _ rhs <- itemBinds item]
+  where
+    itemBinds (MBindGroup _ binds) = binds
+    itemBinds _ = []
+
+-- | Closed missing-symbol refusal (see Note [W287 Closed Boot
+-- Link]): a free value reference qualified by a module inside
+-- the set whose name that module does not bind can never link
+-- closed, even when every import is present. References to
+-- modules outside the set are pinned externals and never refuse
+-- here; constructor\/type identities (parented, non-value
+-- namespace) are likewise out of scope.
+missingSymbolReason :: [CompiledModule] -> Maybe String
+missingSymbolReason mods = case missing of
+    [] -> Nothing
+    _ -> Just ("pure-link: missing symbol(s) in closed module set: " ++ intercalate ", " missing)
+  where
+    ordered = sortBy (comparing cmName) mods
+    boundOf = [(cmName m, moduleBoundNames (cmOptimized m)) | m <- ordered]
+    isMissingSymbol ident = case miModule ident of
+      Nothing -> False
+      Just home
+        | miNamespace ident /= "v" -> False
+        | miParent ident /= Nothing -> False
+        | otherwise -> case lookup home boundOf of
+            Nothing -> False
+            Just bound -> miName ident `notElem` bound
+    renderSymbol ident = fromMaybe "?" (miModule ident) ++ "." ++ miName ident
+    missing = nub [renderSymbol ident
+                  | m <- ordered
+                  , ident <- moduleFreeRefs (cmOptimized m)
+                  , isMissingSymbol ident]
 
 -- | Link already-compiled modules to verified runnable jar bytes.
 -- The entry must name a top-level binder of the merged unit and
@@ -127,6 +193,60 @@ linkModulesJar spec mods = case nonClosedReason mods of
       jar0 <- linkCompiledJarStrict (lsLint spec) (lsEntry spec) ordered
       jar <- canonicaliseJarBytes jar0
       Right (jar, LinkStats (length mods) (sort (map cmName mods)) (lsEntry spec))
+
+-- | Length-prefixed field for epoch material: distinct field
+-- lists never collide by concatenation ambiguity.
+linkEpochField :: String -> String
+linkEpochField s = show (length s) ++ ":" ++ s
+
+-- | Strict link epoch (see Note [W287 Closed Boot Link]):
+-- SHA-256 over the entry name and, per module in sorted-name
+-- order, its name, interface hash, and canonical optimized-unit
+-- rendering. Input order never moves the epoch; any content,
+-- interface, or entry drift does. Rendered as 64 lowercase hex.
+bootLinkEpochHex :: String -> [CompiledModule] -> String
+bootLinkEpochHex entry mods = toHexLower (sha256 (utf8Encode material))
+  where
+    ordered = sortBy (comparing cmName) mods
+    material = "pure-jvm-boot-link-epoch/1" ++ linkEpochField entry
+      ++ concat [ linkEpochField (cmName m)
+                    ++ linkEpochField (fromMaybe "" (cmIfaceHash m))
+                    ++ linkEpochField (show (cmOptimized m))
+                | m <- ordered ]
+
+-- | Parse a canonical link epoch; every malformed shape (wrong
+-- length, uppercase, non-hex) fails closed to 'Nothing'.
+parseLinkEpochHex :: String -> Maybe String
+parseLinkEpochHex s
+  | length s == 64 && all isHexLowerChar s = Just s
+  | otherwise = Nothing
+  where
+    isHexLowerChar c = ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')
+
+-- | Verify a module set against an expected epoch hex: malformed
+-- epochs, empty sets, and mismatches refuse with no jar bytes
+-- named only by the error. On success returns the verified epoch.
+-- See Note [W287 Closed Boot Link].
+verifyBootLinkEpoch :: String -> String -> [CompiledModule] -> Either String String
+verifyBootLinkEpoch expected entry mods = case parseLinkEpochHex expected of
+  Nothing -> Left "pure-link: malformed boot epoch (expected 64 lowercase hex)"
+  Just wanted
+    | null mods -> Left "pure-link: no input modules carries no boot epoch"
+    | otherwise -> case bootLinkEpochHex entry mods of
+        actual
+          | actual == wanted -> Right actual
+          | otherwise -> Left ("pure-link: boot epoch mismatch (expected "
+              ++ wanted ++ ", computed " ++ actual ++ ")")
+
+-- | Epoch-verified link: the set must match @expectedEpoch@
+-- exactly ('verifyBootLinkEpoch') before any lowering runs, so a
+-- stale or drifted unit set refuses deterministically with no
+-- jar bytes instead of linking a different program than the
+-- caller pinned. Closedness and primop refusals still apply.
+linkModulesJarEpoch :: String -> LinkSpec -> [CompiledModule] -> Either String (BS.ByteString, LinkStats)
+linkModulesJarEpoch expected spec mods = do
+  _ <- verifyBootLinkEpoch expected (lsEntry spec) mods
+  linkModulesJar spec mods
 
 -- | Primops whose JVM lowering is a stub, a silent default, or a
 -- non-terminating retry loop (see Note [W274 Unsupported Concurrency
@@ -309,3 +429,29 @@ payload (@forkIO@ handshake), or crashes with a carrier cast
 the optimized modules' 'MOp' nodes, so it fires identically
 for fresh @.hs@ compiles and resumed @.bmstg@ units.
 -}
+
+{-
+Note [W287 Closed Boot Link]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Two strictness gaps closed at the same boundary. (1) Closed
+missing symbols: 'nonClosedReason' previously checked that every
+imported home module was present, but a set could import @Lib@
+while referencing @Lib.nope@ and pass preflight, leaving the
+failure to downstream lowering (or worse, a stub). The link is
+now closed at symbol granularity: every free value reference
+('freeVarsRhs', so locals and closure parameters never count)
+qualified by a module in the set must resolve to a name that
+module binds (top-level binder, data constructor, or type
+constructor); otherwise 'missingSymbolReason' refuses naming
+every missing @Module.symbol@ sorted, with no jar bytes.
+References to modules outside the set are pinned externals and
+parented constructor\/type identities, so they never refuse.
+(2) Epoch verification: 'bootLinkEpochHex' is a
+domain-separated SHA-256 (@pure-jvm-boot-link-epoch/1@,
+length-prefixed fields) over the entry, and per module in
+sorted order its name, interface hash, and optimized rendering;
+'linkModulesJarEpoch' verifies a caller-pinned epoch strictly
+(64 lowercase hex, non-empty set, exact match) before any
+lowering, so stale or drifted units refuse deterministically
+(INV-COMP-008) instead of linking a different program.
+-} 
