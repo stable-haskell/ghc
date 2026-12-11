@@ -2301,17 +2301,26 @@ public final class Scheduler implements Waker {
     // subsumes the inboxPending hint (every insert raises it), so the hint
     // leg is dropped with a verdict-identical gate and one fewer volatile
     // read per direct wake.
+    // w294-e03: cheapest-first gate order. The fiber legs (plain fields on
+    // the already-loaded fiber) now run before the
+    // {@code isSingleCapability()} speculation probe and the carrier
+    // VarHandle leg: every leg is a pure read under this same
+    // {@link RtsLock#LOCK} section, so the conjunction verdict is
+    // order-independent, while decline shapes (stale token, non-BLOCKED,
+    // non-MVar waiter -- every ping-pong miss retry) previously paid the
+    // probe before reaching the leg that declines. {@code singleCap}
+    // (final) still short-circuits multi-capability wakes first.
     if (singleCap
+        && fiber.state == FiberState.BLOCKED
+        && fiber.waitToken == token
+        && fiber.blockedOn instanceof MVar
+        && pendingMigrationCount == 0
+        && c.dispatchingFiber != null
+        && c.inbox.isEmpty()
         && RtsSwitchPoints.isSingleCapability()
         // Opaque carrier leg (See Note [Single-Carrier Opaque Identity Read]
         // in RtsSwitchPoints): self-equality only, verdict-identical.
-        && c.carrierOpaque() == Thread.currentThread()
-        && c.dispatchingFiber != null
-        && c.inbox.isEmpty()
-        && pendingMigrationCount == 0
-        && fiber.state == FiberState.BLOCKED
-        && fiber.waitToken == token
-        && fiber.blockedOn instanceof MVar) {
+        && c.carrierOpaque() == Thread.currentThread()) {
       if (token instanceof WaitEdge edge) {
         // Slot 7D: RtsLock-only MVAR wakes settle with one release store
         // (this method holds RtsLock and the gate above proved a live MVar
@@ -2398,20 +2407,24 @@ public final class Scheduler implements Waker {
       return false;
     }
     Capability c = caps.get(id);
+    // w294-e03: cheapest-first gate order (same shape as
+    // {@link #postHandoffWakeLocked}): the plain fiber legs run before the
+    // speculation/property probes; every leg is a pure read under
+    // {@link RtsLock#LOCK}, so the verdict is order-independent.
     if (!recordTrace
         && singleCap
+        && fiber.state == FiberState.BLOCKED
+        && fiber.waitToken == token
+        && fiber.blockedOn == blocker
+        && pendingMigrationCount == 0
+        && c.dispatchingFiber != null
+        // See Note [Wake-Gate Ground Truth]: exact isEmpty subsumes the hint.
+        && c.inbox.isEmpty()
         && RtsSwitchPoints.isSingleCapability()
         && (fastRuntimeAtInit || isFastRuntime())
         // Opaque carrier leg (See Note [Single-Carrier Opaque Identity Read]
         // in RtsSwitchPoints): self-equality only, verdict-identical.
-        && c.carrierOpaque() == Thread.currentThread()
-        && c.dispatchingFiber != null
-        // See Note [Wake-Gate Ground Truth]: exact isEmpty subsumes the hint.
-        && c.inbox.isEmpty()
-        && pendingMigrationCount == 0
-        && fiber.state == FiberState.BLOCKED
-        && fiber.waitToken == token
-        && fiber.blockedOn == blocker) {
+        && c.carrierOpaque() == Thread.currentThread()) {
       Object b = fiber.blockedOn;
       fiber.blockedOn = null;
       fiber.waitToken = null;
@@ -4054,7 +4067,12 @@ public final class Scheduler implements Waker {
       // Wave 29P: the single-cap prologue skipped the bind; re-verify
       // ownership under the lock before dispatching (falls back to null,
       // i.e. the exact slow path, when the binding is gone).
-      if (c.carrier != Thread.currentThread()) {
+      // w294-e03: opaque self-equality read (See Note [Single-Carrier
+      // Opaque Identity Read] in RtsSwitchPoints): under
+      // {@link RtsLock#LOCK} the opaque read is exact, and the volatile
+      // load-acquire bought no ordering the monitor does not already
+      // provide on this lock-held entry (INV-RTS-001/004).
+      if (c.carrierOpaque() != Thread.currentThread()) {
         return null;
       }
       // See Note [B3 Handoff Visibility]: the stashed fiber counts as queued.
@@ -4095,11 +4113,16 @@ public final class Scheduler implements Waker {
           f.runQueueCap = -1;
         }
       }
+      // w294-e03: the occupied-record leg is gone from this refuse check:
+      // the pre-check above already declined on {@code dispatchingFiber !=
+      // null} under this same lock section, and nothing between the two
+      // reads writes the field ({@code OwnerActivity.begin} registers
+      // depth only; the dequeue touches the run queue), so the second
+      // read could only repeat the first verdict on every dispatch.
       if (f == null
           || f.faultMessage() != null
           || f.stmResumeBody != null
-          || f.stmResumeTrace != null
-          || c.dispatchingFiber != null) {
+          || f.stmResumeTrace != null) {
         // See Note [B3 Wake-Restore Budget]: the refused-candidate restore
         // (requeue head, flag heal, activity close) runs only off the hot
         // dispatch; it stays outlined so this hot entry keeps its budget.
@@ -4260,7 +4283,12 @@ public final class Scheduler implements Waker {
     }
     Capability c = caps.get(0);
     Thread self = Thread.currentThread();
-    if (c.carrier != self
+    // w294-e03: opaque self-equality carrier leg (see the
+    // {@code singleCapOwned} proof in {@link #stepCapability}): this gate
+    // only selects the batch fast path, and every decline or false entry
+    // lands on the exact slow step, whose lock-held checks decide
+    // ownership. Saves the volatile load-acquire per batch entry.
+    if (c.carrierOpaque() != self
         || c.dispatchingFiber != null
         || c.inboxPending
         || (timers != null && timers.hasDueFast())
@@ -4785,8 +4813,16 @@ public final class Scheduler implements Waker {
     // both reads (a dead-carrier steal needs !isAlive, impossible for self).
     // tryBeginFastDispatch and the slow path still re-check c.carrier == self
     // and dispatchingFiber under RtsLock.LOCK before dispatching.
+    // w294-e03: opaque self-equality read for the carrier leg (See Note
+    // [Single-Carrier Opaque Identity Read] in {@link RtsSwitchPoints}).
+    // This prologue is optimization-only: a stale false positive merely
+    // attempts the fast entry, whose lock-held carrier re-check in
+    // {@link #tryBeginFastDispatch} declines to the exact slow path, and
+    // bindCarrier's CAS still hard-faults a second live carrier
+    // (O2T-D1); a stale false negative runs the full bind prologue below.
+    // No ownership verdict is decided here (INV-RTS-001/004).
     boolean singleCapOwned =
-        singleCap && c.carrier == self && c.dispatchingFiber == null;
+        singleCap && c.carrierOpaque() == self && c.dispatchingFiber == null;
     // D-014: refuse an unsupported recursive carrier run before it can
     // unbind the outer capability. Queues and bindings stay untouched.
     if (!singleCapOwned && carrierDispatchesOnAnyCap(self)) {

@@ -568,7 +568,15 @@ public final class Capability {
     // queue poll here saves one deque probe per quiet drain (the slow
     // step ingress drains unconditionally on cadence ticks). The
     // non-fast path keeps the exact poll semantics.
-    if (FAST_RUNTIME && !inboxPending) {
+    // w294-e03: one volatile read serves both the quiet fast path and the
+    // guarded clear below (was two reads of {@link #inboxPending} per
+    // drain). Verdict-identical: a concurrent post raising the flag after
+    // this read is observed at the next safe-point drain exactly as
+    // before, and a post that raised it before the read is cleared below
+    // with the tail re-raise still covering mid-drain posts
+    // (INV-RTS-002/004).
+    boolean pending = inboxPending;
+    if (FAST_RUNTIME && !pending) {
       return;
     }
     // W3-5b: clear first so a post that lands mid-drain re-raises the flag;
@@ -581,7 +589,7 @@ public final class Capability {
     // post/drain interleaving (a post that lands around the drain still
     // re-raises through the store in PendingInbox.raised or the re-raise
     // below).
-    if (inboxPending) {
+    if (pending) {
       inboxPending = false;
     }
     Scheduler s = scheduler;

@@ -380,7 +380,13 @@ public final class Dispatcher {
         case Abi.CONTINUE -> {
           // W12-4: re-enter buffering before any CONTINUE body (YIELD/RAISE
           // resumes re-arm here; idempotent while already active).
-          AllocationCounterOps.enterNurseryBuffering(f);
+          // w294-e03: guarded re-arm, same shape as the fast-loop entries
+          // below -- the callee's first act is this exact flag test, so
+          // steady bounces pay one field read instead of a static call
+          // per outer-arm bounce (ring/STM retry resumes).
+          if (!f.nurseryBufferingActive) {
+            AllocationCounterOps.enterNurseryBuffering(f);
+          }
           // O2-3: drain before READY→RUNNING so an applyWake cannot leave READY
           // across the rest of this dispatch iteration (park would throw).
           // W3-5b: a raised inboxPending drains on the next block boundary
@@ -586,7 +592,10 @@ public final class Dispatcher {
           // otherwise); no safepoint ran between, so no re-check is owed.
           Info i = f.next;
           // W12-4: buffer charges while running Haskell code.
-          AllocationCounterOps.enterNurseryBuffering(f);
+          // w294-e03: guarded re-arm (see the outer CONTINUE arm above).
+          if (!f.nurseryBufferingActive) {
+            AllocationCounterOps.enterNurseryBuffering(f);
+          }
           // Wave 22A (ISO-02a): same re-arm as the fast loop above
           // (fallback block entry). w290-e04: guarded store, as above.
           if (cap != null && cap.tailBudget != Capability.TAIL_BUDGET) {

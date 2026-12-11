@@ -3250,9 +3250,26 @@ public final class Fiber implements Stack {
     }
     if (w == cap.scratchW && r == cap.scratchR) {
       // Already mounted: the cache links are current (mount is a no-op).
-      mountedCap = cap;
-      cap.mountedFiber = this;
-      refreshPollFlags();
+      // w294-e03: guarded link stores + fused poll refresh against the
+      // known {@code cap} (was two unconditional volatile stores and a
+      // {@link #refreshPollFlags} call that re-read {@code mountedCap}).
+      // Verdict-identical: {@code mountedCap} can only name this same cap
+      // here (owner-only mount/unmount writes it), a foreign post's
+      // {@code markInboxPending} still lands on the same word, and the
+      // recompute below reads the same live {@code cap.inboxPending}
+      // volatile {@code refreshPollFlags} would read via the mount cache
+      // (INV-RTS-001/002/004; the word stays a hint with the drain
+      // backstop unchanged).
+      if (mountedCap != cap) {
+        mountedCap = cap;
+      }
+      if (cap.mountedFiber != this) {
+        cap.mountedFiber = this;
+      }
+      int p = pollBits(cap.inboxPending);
+      if (pollFlags != p) {
+        pollFlags = p;
+      }
       return;
     }
     w = cap.scratchW;
@@ -3277,9 +3294,21 @@ public final class Fiber implements Stack {
     }
     // Wave 19 Track 4: cache the mount for the hot inbox/async probes and
     // link the capability back-pointer used by foreign inbox posts.
-    mountedCap = cap;
-    cap.mountedFiber = this;
-    refreshPollFlags();
+    // w294-e03: guarded link stores + fused poll refresh against the
+    // known {@code cap}, exactly as the already-mounted arm above (the
+    // {@code mountedFiber} store is skipped when a stale link already
+    // names this fiber; the word recompute is the same live read
+    // {@link #refreshPollFlags} performed through the just-stored cache).
+    if (mountedCap != cap) {
+      mountedCap = cap;
+    }
+    if (cap.mountedFiber != this) {
+      cap.mountedFiber = this;
+    }
+    int p = pollBits(cap.inboxPending);
+    if (pollFlags != p) {
+      pollFlags = p;
+    }
   }
 
   /**
@@ -3480,11 +3509,19 @@ public final class Fiber implements Stack {
     // truth, so deferring them here changes no delivery verdict
     // (INV-RTS-002/004). Otherwise publish the full recompute directly
     // (no mountedCap / scheduler.caps.get(id) walk).
-    if ((pollFlags & POLL_INBOX_BIT) != 0) {
+    // w294-e03: one volatile read serves the bailout and the guarded
+    // store (was two reads on every transition post -- the first post
+    // after a drain, i.e. every ping-pong hop's wake mark). Verdict-
+    // identical under the same race the two-read shape already allowed:
+    // a concurrent publisher landing between the read and the store is
+    // overwritten by the same recompute either way, and the owner's next
+    // refresh re-syncs authoritatively (INV-RTS-002/004).
+    int seen = pollFlags;
+    if ((seen & POLL_INBOX_BIT) != 0) {
       return;
     }
     int p = pollBits(true);
-    if (pollFlags != p) {
+    if (seen != p) {
       pollFlags = p;
     }
   }
