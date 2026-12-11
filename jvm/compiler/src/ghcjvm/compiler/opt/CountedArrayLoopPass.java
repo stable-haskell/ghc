@@ -2447,21 +2447,45 @@ public final class CountedArrayLoopPass implements JstgPass {
       rootKey = null;
     } else if (js.valueRoot() instanceof VarArg vv) {
       rootKey = vv.id().key();
-      if (rootKey.equals(h.idxKey()) || isLoopArg(h, rootKey)) {
+      if (rootKey.equals(h.idxKey())) {
         return null;
       }
+      // Note [Carried scalar fill root]: a root naming a loop argument is
+      // loop-invariant by construction here: matchStoreChain already proved
+      // every non-index tail argument is passed through as the identical
+      // binder, so the carried INT#/WORD# lane never changes across the
+      // back-edge. Fusing it lets the word loop broadcast the scalar once
+      // into a register WORD lane (constWp) instead of re-reading/boxing
+      // per byte; a boxed (non-INT/WORD) or rep-mismatched carried root, a
+      // chain-rebound root, or a tail that rewrites the lane (refused in
+      // matchStoreChain) all fail closed to the scalar loop. 0-trip and
+      // negative-length entries never reach the word loop: buildDispatch
+      // gates on alignment plus at least 8 remaining, else the untouched
+      // scalar epilogue runs.
+      boolean carried = isLoopArg(h, rootKey);
       Set<String> chain = new HashSet<>();
       collectBoundKeys(h.bodyArm(), chain);
       if (chain.contains(rootKey)) {
         return null;
       }
-      if (!resolvable(c, loop, h, rootKey)) {
+      if (!carried && !resolvable(c, loop, h, rootKey)) {
         return null;
       }
       valueReps = inlineValueReps(js.valueViaOp());
       if (valueReps == null
           || (!valueReps.equals(INT) && !valueReps.equals(WORD))) {
         return null;
+      }
+      if (carried) {
+        List<Rep> rootReps = null;
+        for (Binder a : h.args()) {
+          if (a.id().key().equals(rootKey)) {
+            rootReps = a.reps();
+          }
+        }
+        if (rootReps == null || !rootReps.equals(valueReps)) {
+          return null;
+        }
       }
       valueSeg = new App(vv.id(), List.of());
     } else {

@@ -304,7 +304,7 @@ public final class TailLoopPass implements JstgPass {
     // value with the outer binder, so every arm must prove its value
     // carries the binder's representations first.
     for (Alt a : inner.alts()) {
-      if (!floatableArmRhs(a.rhs(), outer)) {
+      if (!floatableArmRhs(a.rhs(), outer, a)) {
         return outer;
       }
     }
@@ -329,16 +329,38 @@ public final class TailLoopPass implements JstgPass {
    * its result representations on the node; a manifest literal proves
    * them by kind under a {@code prim} outer; a constructor is refused
    * under a {@code prim} outer (a heap value under an unboxed dispatch)
-   * and left to the settle path under any other outer. Anything else —
+   * and left to the settle path under any other outer; a bare variable
+   * naming this alt's own INT#/WORD# field under a {@code prim} outer is
+   * the same proof by alt binder (see Note [Bare prim-field tail]).
+   * Anything else —
    * variables and applications of unverifiable representations, lets,
    * ticks, primops or literals of unknown or mismatching
    * representations — fails the whole float closed.
    */
-  private static boolean floatableArmRhs(Expr rhs, CaseE outer) {
+  private static boolean floatableArmRhs(Expr rhs, CaseE outer, Alt innerArm) {
     if (rhs instanceof CaseE) {
       return true;
     }
     List<Rep> binderReps = outer.binder().reps();
+    // Note [Bare prim-field tail]: a bare variable arm naming this inner
+    // alt's own INT#/WORD# field binder floats exactly like a primop arm:
+    // the field reps are known on the alt, the moved dispatch scrutinizes
+    // the same already-evaluated scalar, and the capture gates above keep
+    // it resolving to that field. This collapses the box/unbox tower a
+    // primitive tail accumulator leaves behind (`case box of { I# x ->
+    // case x of ... }`) so the back-edge carries the scalar lane, never a
+    // re-boxed I#/W#. A variable that is not this alt's scalar field (an
+    // outer thunk of unverifiable reps) still refuses below.
+    if (rhs instanceof App app && app.args().isEmpty()
+        && outer.altType() != null && "prim".equals(outer.altType().t())
+        && (binderReps.equals(List.of(Rep.INT)) || binderReps.equals(List.of(Rep.WORD)))) {
+      for (Binder b : innerArm.binders()) {
+        if (b.id().key().equals(app.fun().key()) && b.reps().equals(binderReps)) {
+          return true;
+        }
+      }
+      return false;
+    }
     if (rhs instanceof OpE op) {
       return op.resultReps() != null && op.resultReps().equals(binderReps);
     }
