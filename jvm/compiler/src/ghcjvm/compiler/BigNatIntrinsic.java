@@ -1835,8 +1835,8 @@ final class BigNatIntrinsic {
   static final MethodTypeDesc MT_POW2 =
       MethodTypeDesc.of(Codegen.CD_CON, Codegen.CD_FIBER, CD_long,
           Codegen.CD_INFO, Codegen.CD_INFO);
-  static final MethodTypeDesc MT_SHOWLEN =
-      MethodTypeDesc.of(CD_long, CD_Object);
+  // w279-s1b: MT_SHOWLEN lives in BigNatFastArithShow (the emitted
+  // integerShowLength descriptor for the <=4-limb register show lanes).
 
   /**
    * W21-5: whether the whole body is {@code length (show n)} with a
@@ -2165,6 +2165,8 @@ final class BigNatIntrinsic {
    * an already-bound formal, so the fast path calls {@code
    * BigNatOps.integerShowLength} with zero {@code Con.R2} spine cells. An
    * invalid input ({@code -1}) binds slow and runs the legacy spine.
+   * w279-s1b: <=4-limb magnitudes answer from the register-only RTS lane
+   * (see {@link BigNatFastArithShow}) with no byte[] materialization.
    */
   static boolean tryEmitShowLength(Codegen cg, Doc doc, Ident fn, Closure cl, Codegen.Method m)
       throws Codegen.Failure {
@@ -2181,7 +2183,7 @@ final class BigNatIntrinsic {
     }
     CodeBuilder cb = m.cb;
     cb.aload(nLocal.slot());
-    cb.invokestatic(CD_BIGNATOPS, "integerShowLength", MT_SHOWLEN);
+    cb.invokestatic(CD_BIGNATOPS, "integerShowLength", BigNatFastArithShow.MT_SHOWLEN);
     Codegen.Local tR = m.alloc(false);
     cb.lstore(tR.slot());
     cb.lload(tR.slot());

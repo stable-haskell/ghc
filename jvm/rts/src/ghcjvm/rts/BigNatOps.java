@@ -5892,6 +5892,27 @@ public final class BigNatOps {
       // so an exact-size run (top digit nonzero) returns directly instead
       // of paying a second copy; only a trimmed run copies once.
       long d = v[0];
+      if (un <= 4) {
+        // w279-s1b: <=4-limb single-word division in pure registers. The
+        // quotient digits ride q0..q3 locals and the exact-size result is
+        // allocated once, retiring the q[un] over-allocation plus trim
+        // copyOf on every short quotient (pidigits/bignum:arith shape).
+        // Zero scratch buffers; bit-identical quot128 chain.
+        long q0 = 0L, q1 = 0L, q2 = 0L, q3 = 0L;
+        long rem = 0L;
+        long qi;
+        if (un > 3) { qi = quot128(rem, u[3], d); q3 = qi; rem = u[3] - qi * d; }
+        if (un > 2) { qi = quot128(rem, u[2], d); q2 = qi; rem = u[2] - qi * d; }
+        if (un > 1) { qi = quot128(rem, u[1], d); q1 = qi; rem = u[1] - qi * d; }
+        qi = quot128(rem, u[0], d); q0 = qi; rem = u[0] - qi * d;
+        int qn = q3 != 0L ? 4 : q2 != 0L ? 3 : q1 != 0L ? 2 : q0 != 0L ? 1 : 0;
+        long[] qm = qn == 0 ? EMPTY_MAG
+            : qn == 1 ? new long[] {q0}
+            : qn == 2 ? new long[] {q0, q1}
+            : qn == 3 ? new long[] {q0, q1, q2}
+            : new long[] {q0, q1, q2, q3};
+        return new long[][] {qm, rem == 0L ? EMPTY_MAG : new long[] {rem}};
+      }
       long[] q = new long[un];
       long rem = 0L;
       for (int i = un - 1; i >= 0; i--) {
@@ -7320,6 +7341,34 @@ public final class BigNatOps {
     }
     if (be == 1 && b0 == 0L) {
       be = 0;
+    }
+    // w279-s1b: <=4-limb GCD stages zero fresh buffers on the normal path.
+    // Trimmed-to-<=2-limb pairs ride the register-only scalar Stein leg;
+    // wider pairs fill the depth-guarded ThreadLocal scratch straight from
+    // the a0..a3/b0..b3 registers already read above (was: two exact-size
+    // staging arrays per call). Zero inputs and scratch re-entry keep the
+    // established owned-copy leg via gcdLimbsOwned below.
+    if (ae > 0 && be > 0 && ae <= 2 && be <= 2) {
+      long[] g = gcdScalar2(a1, a0, b1, b0);
+      return g == null ? null : pack(g, g.length);
+    }
+    if (ae > 0 && be > 0) {
+      GcdScratch sc = GCD_SCRATCH.get();
+      if (sc.depth == 0) {
+        sc.depth = 1;
+        try {
+          for (int i = 0; i < ae; i++) {
+            sc.u[i] = pick4(a0, a1, a2, a3, i);
+          }
+          for (int i = 0; i < be; i++) {
+            sc.v[i] = pick4(b0, b1, b2, b3, i);
+          }
+          long[] g = gcdReduceInPlace(sc.u, ae, sc.v, be);
+          return g == null ? null : pack(g, g.length);
+        } finally {
+          sc.depth = 0;
+        }
+      }
     }
     long[] sa = new long[ae];
     for (int i = 0; i < ae; i++) {
@@ -16064,6 +16113,88 @@ public final class BigNatOps {
   }
 
   /**
+   * w279-s1b: {@code <=4}-limb decimal show/length in pure registers. The
+   * repeated {@code 10^19} division runs on four limb locals
+   * ({@code w0..w3}) and at most five chunk locals ({@code < 2^256 < 10^78},
+   * so five 19-digit chunks always suffice): no work-copy array, no chunk
+   * vector, no {@code magLimbsCons} clone, and no scratch rental. With
+   * {@code out == null} this answers the exact rendered length (sign byte
+   * included) allocating nothing; otherwise it renders into the caller's
+   * exact-size {@code out} (the only allocation, owned by the caller) and
+   * answers the same length. General limb-count sizing only; the chunk
+   * arithmetic is {@link #divQuot1e19}/{@link #write19} verbatim, so the
+   * bytes are identical to {@link #decimalBytesTiny} on every input.
+   * Callers guarantee {@code 1 <= eff <= 4} trimmed limbs and, when
+   * {@code out != null}, {@code out.length} equals the null-out answer.
+   */
+  private static int decimalSmall4(long w0, long w1, long w2, long w3, int eff,
+      boolean neg, byte[] out) {
+    long c0 = 0L, c1 = 0L, c2 = 0L, c3 = 0L, c4 = 0L;
+    int nc = 0;
+    int top = eff;
+    while (top > 0) {
+      long rem = 0L;
+      for (int i = top - 1; i >= 0; i--) {
+        long limb = pick4(w0, w1, w2, w3, i);
+        long qi = divQuot1e19(rem, limb);
+        rem = limb - qi * DEC_CHUNK;
+        if (i == 0) {
+          w0 = qi;
+        } else if (i == 1) {
+          w1 = qi;
+        } else if (i == 2) {
+          w2 = qi;
+        } else {
+          w3 = qi;
+        }
+      }
+      if (nc == 0) {
+        c0 = rem;
+      } else if (nc == 1) {
+        c1 = rem;
+      } else if (nc == 2) {
+        c2 = rem;
+      } else if (nc == 3) {
+        c3 = rem;
+      } else {
+        c4 = rem;
+      }
+      nc++;
+      while (top > 0 && pick4(w0, w1, w2, w3, top - 1) == 0L) {
+        top--;
+      }
+    }
+    long topChunk = nc == 1 ? c0 : nc == 2 ? c1 : nc == 3 ? c2 : nc == 4 ? c3 : c4;
+    int topDigits = BigNatFastArithShow.decimalDigitsUnsigned(topChunk);
+    int total = topDigits + (nc - 1) * 19;
+    int len = (neg ? 1 : 0) + total;
+    if (out == null) {
+      return len;
+    }
+    int pos = 0;
+    if (neg) {
+      out[pos++] = (byte) '-';
+    }
+    int start = pos;
+    pos += topDigits;
+    for (int i = nc - 2; i >= 0; i--) {
+      long ch = i == 0 ? c0 : i == 1 ? c1 : i == 2 ? c2 : i == 3 ? c3 : c4;
+      write19(out, pos, ch);
+      pos += 19;
+    }
+    // Top chunk at minimal width, filled backwards into its exact segment
+    // (a fixed-width write19 window would overrun the exact-size buffer).
+    long v = topChunk;
+    int p = start + topDigits;
+    while (p > start) {
+      long q = Long.divideUnsigned(v, 10L);
+      out[--p] = (byte) ('0' + (int) (v - q * 10L));
+      v = q;
+    }
+    return len;
+  }
+
+  /**
    * Lane decimal-stream: single-quantum base-{@code 10^19} remainder
    * emission over {@code w[0..top)} (general 64-bit limb window, zero
    * workload-specific special-casing). Appends one 19-digit remainder per
@@ -16722,6 +16853,19 @@ public final class BigNatOps {
       return BigNatFastArithShow.decimalBytesSingleUnsigned(
           singleLimbMagnitude(c, eff), sign < 0);
     }
+    if (eff <= 4 && c instanceof Con.R1 sr && sr.r0 instanceof ByteArray sba) {
+      // w279-s1b: 2..4-limb show in pure registers (see decimalSmall4):
+      // limbs read straight from the backing, no magnitude clone, no
+      // scratch rental; the exact-size output buffer is the only alloc.
+      long w0 = sba.readInt64(0);
+      long w1 = eff > 1 ? sba.readInt64(8) : 0L;
+      long w2 = eff > 2 ? sba.readInt64(16) : 0L;
+      long w3 = eff > 3 ? sba.readInt64(24) : 0L;
+      boolean neg = sign < 0;
+      byte[] out = new byte[decimalSmall4(w0, w1, w2, w3, eff, neg, null)];
+      decimalSmall4(w0, w1, w2, w3, eff, neg, out);
+      return out;
+    }
     // P2 sub2x remediation: zero-copy magnitude view. No decimal engine
     // mutates its input (the serial engine divides a rented-scratch or
     // exact-size work copy; the divide-and-conquer splits read the input
@@ -16766,6 +16910,15 @@ public final class BigNatOps {
           long u = singleLimbMagnitude(c, eff);
           long len = BigNatFastArithShow.decimalDigitsUnsigned(u);
           return sign < 0 && u != 0L ? len + 1L : len;
+        }
+        if (eff <= 4 && c instanceof Con.R1 lr && lr.r0 instanceof ByteArray lba) {
+          // w279-s1b: 2..4-limb length in pure registers (see
+          // decimalSmall4): zero allocation, no byte[] materialization.
+          return decimalSmall4(lba.readInt64(0),
+              eff > 1 ? lba.readInt64(8) : 0L,
+              eff > 2 ? lba.readInt64(16) : 0L,
+              eff > 3 ? lba.readInt64(24) : 0L,
+              eff, sign < 0, null);
         }
       }
     }
