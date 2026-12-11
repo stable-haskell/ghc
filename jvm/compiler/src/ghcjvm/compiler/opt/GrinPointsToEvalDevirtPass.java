@@ -102,8 +102,25 @@ public final class GrinPointsToEvalDevirtPass implements JstgPass {
   /** Per-document devirtualization budget: sites past it keep their eval call. */
   static final int MAX_DEVIRT_SITES = 512;
 
+  /*
+   * Note [Bounded saturated-app chain for hot workers]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The singleton-target chain bound was 4: a scrutinee fed through a
+   * worker/wrapper cascade ({@code w0 x = w1 x}, {@code w1 x = w2 x}, ...)
+   * longer than four saturated hops kept its eval call even though every
+   * link is the beta-substitution {@link #resolveAppCon} already proves,
+   * which is exactly the hot recursive-worker shape (wrapper entry,
+   * dictionary/workspace unpacking stubs, then the real worker) that
+   * pays the indirect entry on every iteration. The bound is now 16.
+   * Termination never rested on this depth cap alone: every hop adds
+   * its effective callee key to the shared {@code visiting} set and
+   * never removes it, so cyclic chains fail closed on the repeat and
+   * the depth counter only caps the substitution maps built per
+   * scrutinee. Sixteen hops bounds that per-site work while admitting
+   * every realistic wrapper cascade; chains past it keep their call.
+   */
   /** Maximum saturated singleton-target wrapper hops followed per scrutinee. */
-  private static final int MAX_APP_CHAIN = 4;
+  private static final int MAX_APP_CHAIN = 16;
 
   /** Suffix of compiler-generated direct worker loops (see the direct-loop guard Note). */
   private static final String JVM_DIRECT_SUFFIX = "$jvmDirect";

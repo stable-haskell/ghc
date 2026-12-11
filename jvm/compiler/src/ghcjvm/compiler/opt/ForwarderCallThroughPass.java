@@ -71,10 +71,14 @@ import java.util.Set;
  * fires once per original call and no indirect entry survives. See Note
  * [Forwarder call-through] for the admission gates both shapes share.
  *
- * <p>A forwarder is a {@link Closure} with at least one formal, an empty
- * capture list, a profiling-agnostic cost centre ({@code "none"} or {@code
+ * <p>A forwarder is a {@link Closure} with at least one formal, a
+ * profiling-agnostic cost centre ({@code "none"} or {@code
  * "dont-care"}), and a body that is exactly {@code App(g, [x1..xn])} where
- * each argument is the matching formal passed as a plain variable, in order.
+ * each argument is the matching formal passed as a plain variable, in
+ * order. The body may sit under tick/let layers and the capture list may
+ * be non-empty when every captured variable is unreferenced by that body
+ * (see Note [Let-wrapped forwarder body]); a captured or formal callee
+ * never registers.
  * Thunks (zero formals) never qualify: collapsing {@code f = g} would
  * duplicate the evaluation of {@code g} at every use and destroy the
  * sharing the thunk memoizes. The target may be external (no binder
@@ -333,6 +337,31 @@ public final class ForwarderCallThroughPass implements JstgPass {
    */
   private record Target(Ident fun, int arity, int hops, List<String> ticks) {}
 
+  /*
+   * Note [Let-wrapped forwarder body]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Two registered shapes widened for hot recursive workers, whose
+   * forwarding stubs routinely carry a lazy workspace let or a dead
+   * capture from an earlier specialization:
+   * (1) Tick/let peel: ticks and lets peel together (bounded at 32
+   *     layers) to the saturated application. A peeled let's binds are
+   *     lazy and, because registration fails closed whenever the callee
+   *     or any formal key is let-bound, unreferenced by the body, so
+   *     they are never forced on the forwarded path and dropping the
+   *     stub entry at a call site preserves exact evaluation. Ticks
+   *     keep their outer-to-inner order on the {@link Target} and
+   *     re-wrap the direct call, exactly as tick-wrapped bodies did.
+   * (2) Unused captures: a non-empty {@code free} list no longer vetoes
+   *     registration when no captured key is the callee — the body's
+   *     only other references are the formals themselves, so every
+   *     capture is dead on this path and the caller's environment is
+   *     unaffected by skipping the stub. A callee that is itself a
+   *     formal or a captured variable fails closed: naming it at the
+   *     call site could capture the wrong binding.
+   * Both shapes keep every other gate (reentrant, live, agnostic cost
+   * centre, saturated in-order formals, unique top-level key, bounded
+   * chain resolution) unchanged.
+   */
   /**
    * Register one forwarder candidate. See Note [Forwarder call-through].
    * Anything that is not exactly {@code f x1..xn = g x1..xn} with the
@@ -346,7 +375,7 @@ public final class ForwarderCallThroughPass implements JstgPass {
     if (!(b.rhs() instanceof Closure cl)) {
       return;
     }
-    if (cl.body() == null || cl.args().isEmpty() || !cl.free().isEmpty()) {
+    if (cl.body() == null || cl.args().isEmpty()) {
       return;
     }
     // See Note [Bounded forwarder chains]: only reentrant, live closures
@@ -361,14 +390,34 @@ public final class ForwarderCallThroughPass implements JstgPass {
     // tick layers (outermost first) off the body; the remaining shape must
     // be the exact saturated forwarder application. The ticks ride the
     // Target and re-wrap the collapsed call site.
+    // See Note [Let-wrapped forwarder body]: let layers peel alongside
+    // the ticks; their binder keys ride along for the fail-closed
+    // callee/formal checks below. The peel is bounded so adversarial
+    // nesting cannot force an unbounded walk (an unpeeled tick/let head
+    // simply fails the App check that follows).
     Expr body = cl.body();
     List<String> ticks = List.of();
-    while (body instanceof TickE tick) {
-      if (ticks.isEmpty()) {
-        ticks = new ArrayList<>(2);
+    Set<String> letKeys = null;
+    for (int peel = 0; peel < 32; peel++) {
+      if (body instanceof TickE tick) {
+        if (ticks.isEmpty()) {
+          ticks = new ArrayList<>(2);
+        }
+        ticks.add(tick.tick());
+        body = tick.body();
+        continue;
       }
-      ticks.add(tick.tick());
-      body = tick.body();
+      if (body instanceof LetE let) {
+        if (letKeys == null) {
+          letKeys = new HashSet<>();
+        }
+        for (Bind lb : let.binds()) {
+          letKeys.add(lb.binder().id().key());
+        }
+        body = let.body();
+        continue;
+      }
+      break;
     }
     if (!(body instanceof App app)) {
       return;
@@ -392,6 +441,26 @@ public final class ForwarderCallThroughPass implements JstgPass {
     }
     String key = b.binder().id().key();
     if (target.key().equals(key)) {
+      return;
+    }
+    // See Note [Let-wrapped forwarder body]: fail closed when a peeled
+    // let binds the callee or any formal (the name at the call site would
+    // be the let binder, not the formal/terminus), when the callee is a
+    // formal itself, or when the callee is captured free (naming the
+    // captured identity at a call site could bind the wrong value).
+    // Captures the body never references are dead on this path and do
+    // not veto registration.
+    String targetKey = target.key();
+    boolean badTarget = letKeys != null && letKeys.contains(targetKey);
+    for (int i = 0, n = formals.size(); !badTarget && i < n; i++) {
+      String fk = formals.get(i).id().key();
+      badTarget = fk.equals(targetKey) || (letKeys != null && letKeys.contains(fk));
+    }
+    for (int i = 0, n = cl.free().size(); !badTarget && i < n; i++) {
+      Ident fr = cl.free().get(i);
+      badTarget = fr != null && fr.key().equals(targetKey);
+    }
+    if (badTarget) {
       return;
     }
     // See Note [Forwarder call-through]: a top-level key bound twice
