@@ -413,10 +413,19 @@ buildMethod cp bm =
 
 -- ------------------------------------------------------------ validation
 
--- | Internal binary-name shape: @seg/seg@, no dots, every segment a
--- nonempty ASCII identifier (@[0-9A-Za-z_$]@, digit allowed past the
--- first slot only by the JVM rule the verifier pins; the writer
--- keeps the ASCII subset and refuses empties).
+-- | Internal binary-name shape (JVMS §4.2.1): @seg/seg@, no dots,
+-- every segment a nonempty ASCII unqualified name
+-- (@[A-Za-z_$][0-9A-Za-z_$]*@: a digit may follow the head slot
+-- but never lead it, and @-@ is not an identifier character at
+-- all). The charset gate below and this segment-head gate are
+-- the two halves of that shape: 'validClassChar' pins the
+-- per-character alphabet (letters, digits past any slot, @_$@,
+-- and the @/@ separator), while the head gate refuses a segment
+-- such as @9bad@ that the alphabet alone would admit. Frame
+-- class names reach the same shape through 'validFrameClass',
+-- so a malformed @Object@ verification type refuses at the
+-- frame encoder instead of interning a @CONSTANT_Class@ the
+-- verifier rejects at load.
 validateClassName :: String -> Either String ()
 validateClassName cls = do
   unless (not (null cls))
@@ -427,9 +436,18 @@ validateClassName cls = do
     (Left ("classfile writer: malformed class name: " ++ cls))
   unless (all (not . null) (splitOn '/' cls))
     (Left ("classfile writer: malformed class name: " ++ cls))
+  unless (all validSegmentHead (splitOn '/' cls))
+    (Left ("classfile writer: malformed class name: " ++ cls))
   where
     unless :: Bool -> Either String () -> Either String ()
     unless cond act = if cond then Right () else act
+
+-- | One internal-name segment head: never a digit (and never the
+-- empty segment, which the emptiness gate above already refused;
+-- the empty arm keeps the predicate total on its own).
+validSegmentHead :: String -> Bool
+validSegmentHead [] = False
+validSegmentHead (c : _) = not (c >= '0' && c <= '9')
 
 edgeSlash :: String -> Bool
 edgeSlash [] = True
@@ -446,7 +464,7 @@ edgeSlash s = startsSlash s || endsSlash s
 validClassChar :: Char -> Bool
 validClassChar c =
   (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-    || (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '-' || c == '/'
+    || (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '/'
 
 splitOn :: Char -> String -> [String]
 splitOn _ [] = [""]
@@ -1752,7 +1770,21 @@ analyzeFlow code entry = do
     mergeNexts states queue (next : rest) st1 = case Map.lookup next states of
       Nothing -> mergeNexts (Map.insert next st1 states) (IntSet.insert next queue) rest st1
       Just old ->
-        if length (flowStack old) /= length (flowStack st1)
+        -- Depth conflicts compare WORD depth ('stackWords') as
+        -- well as entry count: a category-2 value is one entry
+        -- here but two JVM stack slots, so joining @[Long]@
+        -- (one entry, two words) against @[Int]@ (one entry, one
+        -- word) must refuse instead of widening to a one-entry
+        -- @Top@ frame whose serialized height matches neither
+        -- predecessor. The entry-count arm stays: word-equal but
+        -- entry-misaligned stacks (@[Long]@ vs @[Int,Int]@)
+        -- cannot join entrywise either. The locals-length arm
+        -- is the same fail-closed shape: 'zipWith' below would
+        -- silently truncate a mismatched tail, and every
+        -- well-formed state carries exactly @maxLocals@ locals.
+        if stackWords (flowStack old) /= stackWords (flowStack st1)
+          || length (flowStack old) /= length (flowStack st1)
+          || length (flowLocals old) /= length (flowLocals st1)
           then Left "classfile writer: stack depth conflict at a control-flow join"
           else
             let joined = FlowState

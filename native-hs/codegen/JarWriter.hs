@@ -18,10 +18,13 @@
 -- surrogate code point in an entry name or the main class, entry
 -- names that are empty, overlong, NUL- or backslash-carrying,
 -- leading- or trailing-slash, or carrying @.@, @..@ or empty
--- segments, duplicate entry names (including a caller-passed
--- @META-INF/MANIFEST.MF@ colliding with the generated manifest,
--- checked with @Data.Set@), and sizes or offsets above the @u4@
--- bound. Entry counts above 65535 ride ZIP64 end records (exact @u8@
+-- segments, control characters (below @' '@ or @DEL@), duplicate
+-- entry names (including a caller-passed @META-INF/MANIFEST.MF@
+-- colliding with the generated manifest, checked with
+-- @Data.Set@), sizes or offsets above the @u4@ bound, and
+-- @STORED@ entries whose stored CRC-32 disagrees with the
+-- payload (checked on both the raw-write and the raw-read paths,
+-- See Note [STORED CRC Verification]). Entry counts above 65535 ride ZIP64 end records (exact @u8@
 -- counts), which @java.util.jar.JarFile@ reads. Manifest header lines wrap at 72
 -- UTF-8 bytes with @\r\n @ continuation, never splitting a
 -- multi-byte character (matching the JAR specification and
@@ -274,6 +277,13 @@ encodeEntryName name = do
     _ -> Left "jar writer: entry name is empty"
   refuseUnless (not ('\0' `elem` name)) "entry name carries NUL"
   refuseUnless (not ('\\' `elem` name)) "entry name carries a backslash"
+  -- Control characters (including CR/LF) would make the entry
+  -- stream ambiguous to line-oriented ZIP tooling and manifest
+  -- style readers even though libzip tolerates them; the raw
+  -- splicing paths refuse them fail-closed, matching the CR/LF/NUL
+  -- refusal on main-class and manifest-header values.
+  refuseUnless (all (\c -> c >= ' ' && c /= '\DEL') name)
+    "entry name carries a control character"
   refuseUnless (first /= '/') "entry name has a leading slash"
   refuseUnless (lastChar /= '/') "entry name has a trailing slash"
   refuseUnless (not (any (`elem` [".", ".."]) (splitSlash name)))
@@ -591,20 +601,30 @@ readCentralOne bs off = do
       -- unread past the payload.
       let dataStart = local + 30 + localNameLen + localExtraLen
           compLen = fromIntegral compSize
+          payload = BS.take compLen (BS.drop dataStart bs)
       refuseUnless (dataStart + compLen <= BS.length bs) "zip reader: entry payload out of bounds"
+      -- See Note [STORED CRC Verification] at 'checkStoredCrcRaw':
+      -- a STORED payload whose recomputed digest disagrees with
+      -- the central directory refuses here, so a bit-flipped boot
+      -- or dependency archive fails closed at read time instead
+      -- of being re-spliced into the assembled executable jar.
+      -- DEFLATED payloads keep the historical unchecked splice.
+      checkStoredCrcRaw method crc payload
       Right (Just ZipEntryRaw
         { zerPath = name
         , zerMethod = fromIntegral method
         , zerCrc32 = crc
         , zerUncompSize = uncompSize
-        , zerPayload = BS.take compLen (BS.drop dataStart bs)
+        , zerPayload = payload
         })
   Right (nextOff, entry)
 
 -- | Parse every central-directory entry, skipping directories.
 -- Methods other than 0 (@STORED@) and 8 (@DEFLATED@) refuse, as do
--- multi-disk archives, ZIP64 sentinel sizes/counts/offsets and a
--- central directory whose entries do not exactly fill its extent.
+-- multi-disk archives, ZIP64 sentinel sizes/counts/offsets, a
+-- central directory whose entries do not exactly fill its extent,
+-- and @STORED@ entries whose CRC-32 disagrees with the payload
+-- (See Note [STORED CRC Verification]).
 readZipEntriesRaw :: BS.ByteString -> Either String [ZipEntryRaw]
 readZipEntriesRaw bs = do
   refuseUnless (BS.length bs >= 22) "zip reader: input too short"
@@ -699,6 +719,30 @@ data RawEntry = RawEntry
   , rawPayload :: BS.ByteString
   } deriving (Show)
 
+-- Note [STORED CRC Verification]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A raw @STORED@ (method 0) entry carries its payload verbatim, so
+-- the stored CRC-32 is a pure function of the payload bytes: this
+-- writer recomputes it with 'crc32' and refuses any mismatch
+-- instead of splicing a caller-supplied digest into the local and
+-- central headers. Without the check a stale or corrupt digest
+-- produced an archive that @java.util.zip.ZipFile@ accepts at
+-- open time and rejects only when the entry is read -- a corrupt
+-- jar that looked deterministic until first use. The check runs
+-- on both raw paths: 'toRawEntry' gates emission through
+-- 'writeJarWithManifestRaw', and 'readCentralOne' gates the
+-- reader (and therefore every re-splice through
+-- @ExecutableJarAssembler@) on the same predicate. @DEFLATED@
+-- (method 8) entries are exempt: their digest covers the inflated
+-- bytes, which this pure splicing layer never materializes.
+-- See Note [STORED CRC Verification] at 'checkStoredCrcRaw',
+-- 'toRawEntry' and 'readCentralOne'.
+checkStoredCrcRaw :: Int -> Word32 -> BS.ByteString -> Either String ()
+checkStoredCrcRaw method storedCrc payload
+  | method /= 0 = Right ()
+  | crc32 payload == storedCrc = Right ()
+  | otherwise = Left "jar writer: STORED CRC mismatch"
+
 toRawEntry :: ZipEntryRaw -> Either String RawEntry
 toRawEntry entry = do
   nameBytes <- encodeEntryName (zerPath entry)
@@ -709,6 +753,10 @@ toRawEntry entry = do
   refuseUnless (toInteger (zerUncompSize entry) <= 0xFFFFFFFF) "jar writer: raw size exceeds the u4 bound"
   refuseUnless (method /= 0 || compLen == toInteger (zerUncompSize entry))
     "jar writer: STORED raw sizes disagree"
+  -- See Note [STORED CRC Verification] at 'checkStoredCrcRaw':
+  -- a STORED digest that disagrees with its payload refuses here
+  -- rather than being copied into both headers verbatim.
+  checkStoredCrcRaw method (zerCrc32 entry) (zerPayload entry)
   Right RawEntry
     { rawName = nameBytes
     , rawMethod = method

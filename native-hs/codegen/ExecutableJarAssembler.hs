@@ -232,7 +232,13 @@ envelopeRaws spec = do
               ++ ejsEntryModuleName spec ++ "/" ++ ejsEntrySymbol spec)
 
 -- | Boot-archive entries, kept as stored except the manifest the
--- assembled manifest replaces.
+-- assembled manifest replaces. The reader ('readZipEntriesRaw')
+-- recomputes the CRC-32 of every @STORED@ payload it slices
+-- (See Note [STORED CRC Verification] in @JarWriter@), so a
+-- bit-flipped stored boot entry refuses here instead of being
+-- re-spliced into the assembled executable jar; @DEFLATED@
+-- entries keep the historical unchecked raw splice because
+-- their digest covers inflated bytes this layer never produces.
 bootRaws :: BS.ByteString -> Either String [ZipEntryRaw]
 bootRaws bytes = do
   entries <- case readZipEntriesRaw bytes of
