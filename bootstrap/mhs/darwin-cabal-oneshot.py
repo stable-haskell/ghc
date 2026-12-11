@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
-"""Rewrite cabal's build-cabal-mhs.sh for the 7GB Darwin runner.
+"""Fit cabal's build-cabal-mhs.sh onto the 7GB Darwin runner.
 
-Stage 1 and stage 2 fit in a 400M-cell heap and leave a cache that
-reloads. The stage-3 cache does not: a fresh mhs dies with
-ERR: alloc_node while parsing it (run 48461486499). Skip stage 3 and
-stage 4 so last-good stays the stage-2 cache, and link Main once at
--H500M with a -g360M soft limit. The other mhs invocations stay at
--H400M -K8M.
+A cell is 16 bytes. +RTS -H600M -K64M reserves 9.6GB and mhs does not
+collect until that heap is nearly full, so Phase 5 swap-stalls
+macos-latest (run 48402465539). -H400M (6.4GB) does fit. Reloading the
+194MB stage-3 cache used to die with ERR: alloc_node (run 48461486499)
+because the cache parser cannot GCCHECK; patch 0036 collects once when
+the free map is empty. Skipping stage 3 and stage 4 and linking Main
+from the stage-2 cache at -H500M -g360M did not: that reservation is
+8GB, and the link compiled every skipped module with no output until
+the 360-minute cap (run 48552697855).
 
-The cabal toolchain clones its own MicroHs pin and links that eval.c.
-That pin does not contain patch 0036, so an unpatched mhs rejects -g
-(run 48503246000 printed the old eval usage at the link). Apply that
-patch after checkout. Linux does not run this script.
+Keep every stage. Rewrite all four +RTS sites to -H400M -K8M -g240M so
+compilation collects around 3.84GB instead of sitting on a 6.4GB heap.
+The cabal pin's eval.c rejects -g; apply patch 0036 after its checkout.
+Linux does not run this script.
 """
 
 import sys
 from pathlib import Path
 
 OLD = "+RTS -H600M -K64M -RTS"
-SMALL = "+RTS -H400M -K8M -RTS"
-LINK = "+RTS -H500M -K8M -g360M -RTS"
+DARWIN = "+RTS -H400M -K8M -g240M -RTS"
 # cabal's build_toolchain checks this pin out, then compiles eval.c twice
 # (stage-0 install and the self-hosted mhs). Both must see patch 0036.
 CHECKOUT = '    git -C "$MHS_SRC_DIR" checkout "$MHS_COMMIT"\n'
@@ -30,9 +32,12 @@ SOFT_LIMIT = (
     '      "$GITHUB_WORKSPACE/bootstrap/mhs/patches/microhs/'
     '0036-runtime-collect-at-a-soft-cell-limit.patch"\n'
 )
-
-# Call sites, after indentation is stripped.
-SKIP = (
+# Must stay live. Commenting these out folds their modules into the link.
+STAGES = (
+    "step_mhs stage1 ",
+    "step_mhs stage2a ",
+    "step_mhs stage2c ",
+    "step_mhs stage2d ",
     "step_mhs stage3 ",
     "step_mhs stage4_ciflags ",
     "step_mhs stage4_pflags ",
@@ -41,12 +46,6 @@ SKIP = (
     "step_mhs stage4_spol ",
     "step_mhs stage4_pplan ",
     "step_mhs stage4_cmain ",
-)
-KEEP = (
-    "step_mhs stage1 ",
-    "step_mhs stage2a ",
-    "step_mhs stage2c ",
-    "step_mhs stage2d ",
 )
 
 
@@ -63,48 +62,20 @@ def rewrite(text: str) -> str:
     text = text.replace(CHECKOUT, SOFT_LIMIT, 1)
     if text.count("0036-runtime-collect-at-a-soft-cell-limit.patch") != 1:
         die("soft-limit patch apply was not unique")
-    skipped = 0
-    small = 0
-    linked = 0
-    out = []
-    for line in text.splitlines(keepends=True):
-        body = line[:-1] if line.endswith("\n") else line
-        nl = "\n" if line.endswith("\n") else ""
-        stripped = body.lstrip()
-        if stripped.startswith(SKIP):
-            out.append(f"# darwin-oneshot: {body}{nl}")
-            skipped += 1
-            continue
-        if OLD in body and '"${flags_ro[@]}"' in body:
-            body = body.replace(OLD, LINK)
-            linked += 1
-        elif OLD in body:
-            body = body.replace(OLD, SMALL)
-            small += 1
-        out.append(body + nl)
-    if skipped != len(SKIP):
-        die(f"skipped {skipped} stage lines, expected {len(SKIP)}")
-    if linked != 1:
-        die(f"rewrote {linked} link lines, expected 1")
-    if small != 3:
-        die(f"rewrote {small} small heaps, expected 3 (shims, step, test)")
-    new = "".join(out)
-    if OLD in new or "H600M" in new:
-        die("H600M survived the rewrite")
-    if new.count(LINK) != 1 or new.count("-g360M") != 1:
-        die("link RTS flag is not unique")
-    if new.count(SMALL) != 3:
-        die("400M RTS flag count is not 3")
-    for keep in KEEP:
-        # A kept call is indented and not commented.
-        if f"\n  {keep}" not in f"\n{new}":
-            die(f"missing kept call {keep.strip()}")
-        if f"# darwin-oneshot:   {keep}" in new:
-            die(f"kept call was commented: {keep.strip()}")
-    for skip in SKIP:
-        if f"# darwin-oneshot:" not in new or skip not in new:
-            die(f"missing skipped call {skip.strip()}")
-    return new
+    n = text.count(OLD)
+    if n != 4:
+        die(f"expected 4 {OLD} sites, found {n}")
+    text = text.replace(OLD, DARWIN)
+    if "H600M" in text or "K64M" in text or "H500M" in text:
+        die("old heap flag survived the rewrite")
+    if text.count(DARWIN) != 4 or text.count("-g240M") != 4:
+        die("darwin RTS flag is not on all 4 sites")
+    for stage in STAGES:
+        if f"\n  {stage}" not in f"\n{text}":
+            die(f"missing stage call {stage.strip()}")
+        if f"# darwin-oneshot:   {stage}" in text:
+            die(f"stage was commented out: {stage.strip()}")
+    return text
 
 
 def main() -> None:
@@ -113,7 +84,7 @@ def main() -> None:
     path = Path(sys.argv[1])
     new = rewrite(path.read_text())
     path.write_text(new)
-    print(f"darwin-cabal-oneshot: {path} stage3+stage4 skipped, link {LINK}")
+    print(f"darwin-cabal-oneshot: {path} staged build, {DARWIN}")
 
 
 if __name__ == "__main__":
