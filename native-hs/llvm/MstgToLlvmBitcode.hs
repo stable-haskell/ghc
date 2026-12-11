@@ -148,8 +148,10 @@
 -- 'TVar#' cells are single fresh words with single-threaded STM
 -- semantics (See Note [TVar Cells]); 'dataToTagSmall#' and
 -- 'dataToTagLarge#' read the 0-based constructor tag (See Note
--- [Data-Tag Small\/Large Lowering]); 'yield#' is an inline
--- sequencing point (See Note [Scheduler Yield]); full-word
+-- [Data-Tag Small\/Large Lowering]); 'yield#' yields the timeslice
+-- (See Note [Scheduler Yield]), 'delay#' sleeps via @nanosleep@ and
+-- 'mkWeak#'\/'deRefWeak#' ride a three-slot weak cell (See Note
+-- [W279 RTS Concurrency and Weak/Stable Hooks]); full-word
 -- address atomics ('atomicReadWordAddr#', 'atomicWriteWordAddr#',
 -- 'atomicCasWordAddr#', 'atomicExchangeWordAddr#' and the
 -- 'fetch*WordAddr#' family) are sequentially consistent machine-word
@@ -229,6 +231,10 @@ import MstgToLlvm
   , validateCellType
   , validateRaiseArity
   , validateUnboxedSumLayout
+  , rtsHookPrimopByName
+  , validateRtsHookPrimop
+  , weakCellBytes
+  , weakCellSlot
   )
 import LlvmTypedClosureBuilder (Cb, gepField, runCbFrom)
 import LlvmProtoTable
@@ -1254,8 +1260,11 @@ effectfulPrimops =
   , "dataToTagSmall#"
   , "dataToTagLarge#"
   , "yield#"
+  , "delay#"
   , "makeStablePtr#"
   , "deRefStablePtr#"
+  , "mkWeak#"
+  , "deRefWeak#"
   , "keepAlive#"
   , "atomicSwapMutVar#"
   , "finalizeWeak#"
@@ -4162,6 +4171,10 @@ lowerPrimop ctx name args rets tycon = do
   case byteArrayPrimopByName name of
     Just _ -> eitherFail (validateByteArrayPrimop name (length args))
     Nothing -> pure ()
+  case rtsHookPrimopByName name of
+    Just _ -> eitherFail
+      (validateRtsHookPrimop name (length args) (length rets))
+    Nothing -> pure ()
   lowerPrimopDispatch ctx name args rets tycon
 
 -- | Primop dispatch proper (see 'lowerPrimop' for the policy gate).
@@ -4513,6 +4526,8 @@ lowerPrimopDispatch ctx name args rets tycon = case name of
   "touch#" -> touch
   "makeStablePtr#" -> makeStablePtr
   "deRefStablePtr#" -> deRefStablePtr
+  "mkWeak#" -> mkWeakPrim
+  "deRefWeak#" -> deRefWeakPrim
   "atomicSwapMutVar#" -> atomicSwapMutVar
   "finalizeWeak#" -> finalizeWeak
   "seq#" -> seqPrim
@@ -4666,9 +4681,12 @@ lowerPrimopDispatch ctx name args rets tycon = case name of
   "readTVarIO#" -> readTVar
   "writeTVar#" -> writeTVar
   "sameTVar#" -> sameTVar
-  -- 'yield#' (See Note [Scheduler Yield]): an inline sequencing
-  -- point on the erased state token.
+  -- 'yield#' (See Note [Scheduler Yield]): a real @sched_yield@
+  -- timeslice yield on the erased state token.
   "yield#" -> yieldPrim
+  -- 'delay#' (See Note [W279 RTS Concurrency and Weak/Stable
+  -- Hooks]): a @nanosleep@ for the microsecond count.
+  "delay#" -> delayPrim
   -- 'noDuplicate#' on an erased state token is the identity sequencing.
   "noDuplicate#" -> noDuplicate
   -- Explicit-endian byte swaps (ADR 0033 big-endian audit): the
@@ -5193,6 +5211,50 @@ lowerPrimopDispatch ctx name args rets tycon = case name of
       [_, _] -> lowerFail
         "MstgToLlvmBitcode: deRefStablePtr# needs a stable pointer"
       _ -> lowerFail "MstgToLlvmBitcode: deRefStablePtr# needs 2 args"
+    -- See Note [W279 RTS Concurrency and Weak/Stable Hooks] in
+    -- 'MstgToLlvm': a weak cell is one 'mstg.alloc' of
+    -- 'weakCellBytes' with the key, value and finalizer pointers at
+    -- the pinned 'weakCellSlot' byte offsets. This lane has no
+    -- collector (see Note [Stable Pointers Without a Collector]),
+    -- so the cell is never reclaimed or finalized implicitly; the
+    -- finalizer pointer rides the cell for the explicit
+    -- 'finalizeWeak#' trap lane, exactly like a stable pointer
+    -- rides its payload.
+    mkWeakPrim = case args of
+      [(k, TyPtr), (v, TyPtr), (f, TyPtr), _s] -> do
+        cell <- emitV
+          (ICall TailNone CCFast (TyFun TyPtr [i64] False)
+            (ValGlobal "mstg.alloc")
+            [intConst i64 (fromIntegral weakCellBytes)] [ANoAlias])
+        mapM_ (weakStore cell) [(0 :: Int, k), (1, v), (2, f)]
+        buildStruct rets [(cell, TyPtr)]
+      [_, _, _, _] -> lowerFail
+        "MstgToLlvmBitcode: mkWeak# needs lifted (pointer) key, value and finalizer"
+      _ -> lowerFail "MstgToLlvmBitcode: mkWeak# needs 4 args"
+    weakStore cell (slotIdx, val) = do
+      off <- case weakCellSlot slotIdx of
+        Just off -> pure (fromIntegral off :: Integer)
+        Nothing -> lowerFail
+          ("MstgToLlvmBitcode: mkWeak# slot out of range: " ++ show slotIdx)
+      cellSlot <- emitV
+        (IGetElementPtr True (TyInt 8) cell [intConst i64 off])
+      _ <- emit (IStore val cellSlot Nothing False)
+      pure ()
+    -- 'deRefWeak#' (same Note): the cell is live for its whole
+    -- externally rooted lifetime, so the flag lane is the live
+    -- marker @0@ and the value lane is the stored pointer, verbatim.
+    deRefWeakPrim = case args of
+      [(w, TyPtr), _s] -> case rets of
+        [_, _] -> do
+          slot <- emitV
+            (IGetElementPtr True (TyInt 8) w [intConst i64 8])
+          v <- emitV (ILoad TyPtr slot Nothing False)
+          buildStruct rets [(intConst i64 0, i64), (v, TyPtr)]
+        _ -> lowerFail
+          "MstgToLlvmBitcode: deRefWeak# needs two result reps"
+      [_, _] -> lowerFail
+        "MstgToLlvmBitcode: deRefWeak# needs a lifted (pointer) weak cell"
+      _ -> lowerFail "MstgToLlvmBitcode: deRefWeak# needs 2 args"
     -- 'keepAlive#' is handled at the 'AstOp' site ('keepAliveRaw'):
     -- its continuation arrives as a raw function reference, which
     -- the pre-lowered primop arguments no longer name.
@@ -6350,16 +6412,54 @@ lowerPrimopDispatch ctx name args rets tycon = case name of
     -- Note [Scheduler Yield]
     -- ~~~~~~~~~~~~~~~~~~~~~~~
     -- 'yield#' takes the (erased) state token and answers the empty
-    -- struct: a single-threaded no-op sequencing point. This backend
-    -- has no scheduler state (no threads, no preemption), so there
-    -- is nothing to suspend or resume; the continuation runs inline
-    -- with live variables intact, which is exactly what the LLVM
-    -- optimizer observes. Any arity but one refuses loudly.
+    -- struct, but the sequencing point is real: 'fork#' spawns real
+    -- operating-system threads (see Note [Threads and Blocking
+    -- MVars]), so the yield calls @sched_yield@ and gives up the
+    -- timeslice exactly like the blocking 'MVar#' spins do. The
+    -- continuation runs inline with live variables intact, which is
+    -- exactly what the LLVM optimizer observes. Any arity but one
+    -- refuses loudly (the W279 shape gate fires first).
     yieldPrim = case (args, rets) of
-      ([_s], []) -> buildStruct rets []
+      ([_s], []) -> do
+        _ <- emitV
+          (ICall TailNone CCC (TyFun i32 [] False)
+            (ValGlobal "sched_yield") [] [])
+        buildStruct rets []
       ([_s], _) ->
         lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs no result rep")
       _ -> lowerFail ("MstgToLlvmBitcode: " ++ name ++ " needs 1 arg")
+    -- See Note [W279 RTS Concurrency and Weak/Stable Hooks] in
+    -- 'MstgToLlvm': 'delay#' sleeps for a microsecond count via
+    -- @nanosleep@ over a stack @timespec@ {sec, nsec}. The split
+    -- mirrors 'delayTimespec' instruction for instruction: clamp a
+    -- negative count to zero with a select, then @sdiv@\/@srem@ by
+    -- 1000000 and scale the remainder to nanoseconds. The result of
+    -- the call is discarded (an interrupted sleep is a scheduling
+    -- detail no canonical program observes), and the primop answers
+    -- the empty struct like 'yield#' does.
+    delayPrim = case args of
+      [(usVal, usTy), _s] -> do
+        usRaw <- coerceI64 (usVal, usTy)
+        isNeg <- emitV (ICmp ICmpSlt i64 usRaw (intConst i64 0))
+        us <- emitV (ISelect i64 isNeg (intConst i64 0) usRaw)
+        sec <- emitV (IBinop BSDiv [] i64 us (intConst i64 1000000))
+        remUs <- emitV (IBinop BSRem [] i64 us (intConst i64 1000000))
+        nsec <- emitV (IBinop BMul [] i64 remUs (intConst i64 1000))
+        let tsTy = TyStruct False [i64, i64]
+        ts <- emitV (IAlloca tsTy (intConst i64 1) (Just 8))
+        secSlot <- emitV
+          (IGetElementPtr False tsTy ts [intConst i64 0, intConst i64 0])
+        _ <- emit (IStore sec secSlot Nothing False)
+        nsecSlot <- emitV
+          (IGetElementPtr False tsTy ts [intConst i64 0, intConst i64 1])
+        _ <- emit (IStore nsec nsecSlot Nothing False)
+        _ <- noteForeignDecl "nanosleep" i32 [TyPtr, TyPtr]
+        _ <- emitV
+          (ICall TailNone CCC (TyFun i32 [TyPtr, TyPtr] False)
+            (ValGlobal "nanosleep")
+            [ts, ValConstTy TyPtr ConstNull] [])
+        buildStruct rets []
+      _ -> lowerFail "MstgToLlvmBitcode: delay# needs 2 args"
     noDuplicate = case args of
       [_x] -> buildStruct rets []
       _ -> lowerFail "MstgToLlvmBitcode: noDuplicate# needs 1 arg"

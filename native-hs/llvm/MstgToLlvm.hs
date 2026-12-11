@@ -65,6 +65,14 @@ module MstgToLlvm
   , validateMaskPrimop
   , maskDepthGlobalName
   , lowerMaskFrameMarker
+  , RtsHookPrimop (..)
+  , rtsHookPrimopByName
+  , rtsHookPrimopArity
+  , rtsHookPrimopResultReps
+  , validateRtsHookPrimop
+  , delayTimespec
+  , weakCellBytes
+  , weakCellSlot
   , TailSite (..)
   , classifyTail
   , GcRootsMode (..)
@@ -665,6 +673,101 @@ lowerMaskFrameMarker name cell = case maskPrimopByName name of
     in Right (IStore
       (ValConst (ConstInt (TyInt 64) depth)) cell (Just 8) False)
   Nothing -> Left ("MstgToLlvm: unknown mask primop: " ++ name)
+
+-- Note [W279 RTS Concurrency and Weak/Stable Hooks]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The five RTS capability primops of this slice share one auditable
+-- shape table so the bitcode lowering ('MstgToLlvmBitcode') refuses
+-- arity or result-rep drift before emitting anything: 'fork#' spawns
+-- an operating-system thread, 'yield#' yields the timeslice,
+-- 'delay#' sleeps for a microsecond count, 'mkWeak#' builds a weak
+-- cell, and 'makeStablePtr#' pins a payload as a stable pointer.
+-- Arity counts the erased @State#@ token; result reps exclude it
+-- (the convention every neighbouring lane in the bitcode dispatch
+-- already observes). 'deRefWeak#' rides along as the read half of
+-- the 'mkWeak#' cell: this lane has no collector, so a weak cell is
+-- live for its whole (externally rooted) lifetime and dereference
+-- observes the stored value with the live flag. 'delayTimespec' is
+-- the pure split the @nanosleep@ emission mirrors instruction for
+-- instruction (negative counts clamp to zero, never a negative
+-- @timespec@), and the weak cell is pinned at three pointer slots:
+-- key at byte 0, value at byte 8, finalizer at byte 16.
+-- See Note [W279 RTS Concurrency and Weak/Stable Hooks] at
+-- 'delayPrim', 'mkWeakPrim' and 'yieldPrim' in 'MstgToLlvmBitcode'.
+
+-- | One RTS concurrency\/weak\/stable hook primop.
+data RtsHookPrimop
+  = RtsFork
+  | RtsYield
+  | RtsDelay
+  | RtsMkWeak
+  | RtsDeRefWeak
+  | RtsMakeStablePtr
+  deriving (Eq, Ord, Enum, Bounded, Show)
+
+-- | Classify an RTS hook spelling; 'Nothing' for any other primop.
+rtsHookPrimopByName :: String -> Maybe RtsHookPrimop
+rtsHookPrimopByName "fork#" = Just RtsFork
+rtsHookPrimopByName "yield#" = Just RtsYield
+rtsHookPrimopByName "delay#" = Just RtsDelay
+rtsHookPrimopByName "mkWeak#" = Just RtsMkWeak
+rtsHookPrimopByName "deRefWeak#" = Just RtsDeRefWeak
+rtsHookPrimopByName "makeStablePtr#" = Just RtsMakeStablePtr
+rtsHookPrimopByName _ = Nothing
+
+-- | Operand count including the trailing @State#@ token.
+rtsHookPrimopArity :: RtsHookPrimop -> Int
+rtsHookPrimopArity RtsFork = 2
+rtsHookPrimopArity RtsYield = 1
+rtsHookPrimopArity RtsDelay = 2
+rtsHookPrimopArity RtsMkWeak = 4
+rtsHookPrimopArity RtsDeRefWeak = 2
+rtsHookPrimopArity RtsMakeStablePtr = 2
+
+-- | Result rep count excluding the @State#@ result.
+rtsHookPrimopResultReps :: RtsHookPrimop -> Int
+rtsHookPrimopResultReps RtsFork = 1
+rtsHookPrimopResultReps RtsYield = 0
+rtsHookPrimopResultReps RtsDelay = 0
+rtsHookPrimopResultReps RtsMkWeak = 1
+rtsHookPrimopResultReps RtsDeRefWeak = 2
+rtsHookPrimopResultReps RtsMakeStablePtr = 1
+
+-- | Fail-closed shape check: unknown names, arity drift and
+-- result-rep drift all refuse with the pinned counts.
+validateRtsHookPrimop :: String -> Int -> Int -> Either String ()
+validateRtsHookPrimop name nargs nrets = case rtsHookPrimopByName name of
+  Nothing -> Left ("MstgToLlvm: unknown RTS hook primop: " ++ name)
+  Just primop
+    | nargs /= rtsHookPrimopArity primop ->
+        Left ("MstgToLlvm: " ++ name ++ " needs "
+          ++ show (rtsHookPrimopArity primop) ++ " args, got " ++ show nargs)
+    | nrets /= rtsHookPrimopResultReps primop ->
+        Left ("MstgToLlvm: " ++ name ++ " needs "
+          ++ show (rtsHookPrimopResultReps primop)
+          ++ " result reps, got " ++ show nrets)
+    | otherwise -> Right ()
+
+-- | Split a @threadDelay#@ microsecond count into the @(seconds,
+-- nanoseconds)@ fields of a POSIX @timespec@: negative counts clamp
+-- to zero (the @nanosleep@ lane) and the nanosecond field stays in
+-- @[0, 999999000]@ by construction.
+delayTimespec :: Integer -> (Integer, Integer)
+delayTimespec micros
+  | micros <= 0 = (0, 0)
+  | otherwise = (micros `div` 1000000, (micros `rem` 1000000) * 1000)
+
+-- | Weak cell size in bytes: three pointer slots (see the Note).
+weakCellBytes :: Int
+weakCellBytes = 24
+
+-- | Byte offset of a weak cell slot: 0 key, 1 value, 2 finalizer;
+-- any other slot refuses instead of reading/writing past the cell.
+weakCellSlot :: Int -> Maybe Int
+weakCellSlot 0 = Just 0
+weakCellSlot 1 = Just 8
+weakCellSlot 2 = Just 16
+weakCellSlot _ = Nothing
 
 -- Note [Tail-Call Markers]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~
