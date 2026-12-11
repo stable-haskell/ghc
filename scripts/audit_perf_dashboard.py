@@ -354,22 +354,29 @@ def detect_inv_test_004_markdown(
     ratio_re = _MD_RATIO_RE
     plain_re = _MD_PLAIN_NUM_RE
     section: str | None = None
+    spider = False
     for lineno, line in enumerate(md_text.splitlines(), start=1):
         stripped = line.strip()
         if stripped.startswith("## Multi-backend summary"):
-            section = "summary"
+            section, spider = "summary", False
             continue
         if stripped.startswith("## Matched-cells head-to-head"):
-            section = "matched"
+            section, spider = "matched", False
             continue
-        if stripped.startswith("### NoFib"):
-            section = "scaling"
+        if stripped.startswith("### Category spider"):
+            spider = section == "matched"
+            continue
+        if stripped.startswith("## NoFib input-size / time scaling") \
+                or stripped.startswith("### NoFib"):
+            section, spider = "scaling", False
             continue
         if stripped.startswith("## "):
-            section = None
+            section, spider = None, False
             continue
-        if stripped.startswith("### ") and section == "scaling":
-            section = None
+        if stripped.startswith("### "):
+            spider = False
+            if section == "scaling":
+                section = None
             continue
         if section is None or not line.startswith("| "):
             continue
@@ -396,6 +403,34 @@ def detect_inv_test_004_markdown(
                         f"INV-TEST-004: rendered multi-backend summary "
                         f"row leaks synthetic/unprovenanced ratios on "
                         f"{sorted(set(leaked))} "
+                        f"(PERF-DASHBOARD.md:{lineno}): head-to-head "
+                        f"cells must render "
+                        f"n/a (pending canonical .hs compile — "
+                        f"INV-TEST-004)"
+                    ),
+                })
+        elif section == "matched" and spider:
+            if len(parts) < 7:
+                continue
+            category = parts[1].strip()
+            if (not category or category == "Category"
+                    or set(category) <= {"-", ":", " "}):
+                continue
+            leaked = [backend for index, backend in (
+                (4, "clr_net10"), (5, "llvm_phaseb"),
+                (6, "wasmgc_wasmtime47"))
+                if backend in quarantined and ratio_re.search(parts[index])]
+            if leaked:
+                findings.append({
+                    "detector": "A7",
+                    "severity": "CRITICAL",
+                    "cell": f"PERF-DASHBOARD.md:{lineno}",
+                    "backend": ",".join(sorted(set(leaked))),
+                    "mode": "rendered-spider",
+                    "message": (
+                        f"INV-TEST-004: rendered Category-spider row "
+                        f"for {category} leaks synthetic/unprovenanced "
+                        f"ratios on {sorted(set(leaked))} "
                         f"(PERF-DASHBOARD.md:{lineno}): head-to-head "
                         f"cells must render "
                         f"n/a (pending canonical .hs compile — "
@@ -546,18 +581,25 @@ def detect_stale_ab_experiments(
     return findings
 
 
-def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
-    """A9 — ready-to-retire rows left in the flag-sprawl registry.
+FLAG_SPRAWL_MAX_TOTAL = 164
+_FLAG_SPRAWL_BUCKETS = (
+    "keep-user", "keep-diagnostic", "retire-commit-default", "retire-dead")
+_FLAG_SPRAWL_KINDS = ("sysprop", "env", "compiler-flag")
 
-    A row is ready to retire when it is bucketed ``retire-dead``
-    (mention-only phantom or test-only reference: no switch to keep)
-    or ``retire-commit-default`` with zero production reads (no live
-    reader left to commit a default for). Ready rows must be pruned
-    from the registry, never accumulated. ``keep-user`` and
-    ``keep-diagnostic`` rows are never flagged. Malformed registries,
-    duplicate ``(kind, name)`` rows, and summary counts that disagree
-    with the flag rows fail closed as ``CRITICAL``. ``None`` (no
-    registry supplied) is clean by construction.
+
+def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
+    """A9 — phase-2 retirement gate for the flag-sprawl registry.
+
+    Any ``retire-dead`` or ``retire-commit-default`` row is
+    ``CRITICAL`` regardless of production reads: phase 2 retires the
+    internal toggles themselves, so no retire row may be inventoried
+    (prune it; the committed default is the only behaviour).
+    ``keep-user`` and ``keep-diagnostic`` rows are never flagged, but
+    the registry total must stay below 165 rows. Unknown buckets,
+    malformed registries, duplicate ``(kind, name)`` rows, and
+    summary counts that disagree with the flag rows fail closed as
+    ``CRITICAL``. ``None`` (no registry supplied) is clean by
+    construction.
     """
     findings: list[dict] = []
 
@@ -591,21 +633,27 @@ def detect_flag_sprawl_retirements(registry: dict | None) -> list[dict]:
         seen.add(key)
         buckets[entry["bucket"]] = buckets.get(entry["bucket"], 0) + 1
         kinds[entry["kind"]] = kinds.get(entry["kind"], 0) + 1
-        if entry["bucket"] == "retire-dead":
+        if entry["bucket"] in ("retire-dead", "retire-commit-default"):
             crit(entry["name"],
-                 f"A9: retire-dead row {entry['name']} must be pruned "
-                 "(no live switch remains to keep)")
-        elif (entry["bucket"] == "retire-commit-default"
-              and entry.get("production_reads") == 0):
+                 f"A9: {entry['bucket']} row {entry['name']} must be "
+                 "pruned (phase-2 retirement; the committed default "
+                 "is the only behaviour)")
+        elif entry["bucket"] not in _FLAG_SPRAWL_BUCKETS:
             crit(entry["name"],
-                 f"A9: ready retire-commit-default row {entry['name']} "
-                 "has zero production reads and must be pruned")
+                 f"A9: unknown bucket {entry['bucket']!r} for "
+                 f"{entry['name']}; refusing to pass unclassified row")
+    if len(registry["flags"]) > FLAG_SPRAWL_MAX_TOTAL:
+        crit("flag-sprawl-registry.summary",
+             f"A9: registry total {len(registry['flags'])} >= 165 "
+             f"(max {FLAG_SPRAWL_MAX_TOTAL}); prune retired toggles")
     summary = registry.get("summary")
     if not isinstance(summary, dict):
         crit("flag-sprawl-registry.summary",
              "A9: registry summary missing; refusing to pass drift")
         return findings
-    expected = {"total": len(registry["flags"]), **buckets, **kinds}
+    expected = {"total": len(registry["flags"]),
+                **{b: buckets.get(b, 0) for b in _FLAG_SPRAWL_BUCKETS},
+                **{k: kinds.get(k, 0) for k in _FLAG_SPRAWL_KINDS}}
     for key, want in expected.items():
         if summary.get(key) != want:
             crit(f"summary.{key}",
@@ -1265,10 +1313,11 @@ def render_markdown_report(audit: dict, history: dict) -> str:
         "`scripts/run_ab_reeval.py`), plus entries with malformed "
         "additive epoch metadata (hard refusal lives in "
         "`perf_dashboard` load/ingest).",
-        "- `A9` flags ready-to-retire flag-sprawl registry rows "
-        "(`retire-dead` rows and zero-production-read "
-        "`retire-commit-default` rows, `CRITICAL`), plus duplicate "
-        "rows, summary drift, and malformed registries (fail closed).",
+        "- `A9` flags any phase-2 `retire-dead` / "
+        "`retire-commit-default` flag-sprawl registry row (regardless "
+        "of production reads, `CRITICAL`), a registry total `>= 165`, "
+        "unknown buckets, duplicate rows, summary drift, and "
+        "malformed registries (fail closed).",
         "",
     ]
     return "\n".join(lines)
