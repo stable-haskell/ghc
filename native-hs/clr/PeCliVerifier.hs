@@ -61,6 +61,7 @@ module PeCliVerifier
   , dedupSortedB3
   , allDistinctB3
   , countDistinctB3
+  , checkDeclaredMaxStack
   , checkTypeSigBytes
   , checkMethodSigBytes
   , maxSigDepth
@@ -3440,6 +3441,32 @@ runStack ce hasRet instrs handlers codeSize rva = do
           else Right []
       Right (fallSuccs ++ [(t, h2) | t <- diTargets i])
 
+-- Note [Fat MaxStack Declaration]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A fat header carries an explicit @MaxStack@ field, and
+-- ECMA-335 III.1.8 requires it to be at least the maximum stack
+-- depth the body actually reaches: the runtime allocates the
+-- declared depth, so a body whose abstract interpretation
+-- ('runStack') exceeds it underflows its frame slot even when
+-- every instruction decodes and balances. 'maxStackVerify'
+-- therefore refuses (@checkDeclaredMaxStack@) any fat body with
+-- @computed > declared@, naming the body RVA and both depths.
+-- Declared-above-computed stays legal (the writer pins exact
+-- equality, but an over-declaring foreign image wastes frame
+-- space, it does not corrupt it); declared zero under a pushing
+-- body is the same refusal. Tiny bodies declare nothing and
+-- keep the fixed limit of 8.
+
+-- | Fat-header declaration gate (see Note [Fat MaxStack
+-- Declaration]): refuse when the computed stack depth exceeds
+-- the depth the fat header declares.
+checkDeclaredMaxStack :: Word32 -> Int -> Int -> Either String ()
+checkDeclaredMaxStack rva computed declared
+  | computed <= declared = Right ()
+  | otherwise = Left ("declared maxstack " ++ show declared
+      ++ " at body RVA 0x" ++ hex8 rva
+      ++ " is below computed stack depth " ++ show computed)
+
 -- | Compute max stack per method body: (RVA, computed, declared).
 maxStackVerify :: ByteString -> Either String [(Word32, Int, Int)]
 maxStackVerify bs = do
@@ -3469,7 +3496,11 @@ maxStackVerify bs = do
           then Right (rva, computed, computed)
           else Left ("tiny method body at RVA 0x" ++ hex8 rva
             ++ " needs stack " ++ show computed ++ " (> 8)")
-        else Right (rva, computed, mbiMaxStack body)
+        else do
+          -- See Note [Fat MaxStack Declaration]: the declared
+          -- depth must cover the computed depth.
+          checkDeclaredMaxStack rva computed (mbiMaxStack body)
+          Right (rva, computed, mbiMaxStack body)
 
 -- ------------------------------------------------------------ B3 live driver
 --

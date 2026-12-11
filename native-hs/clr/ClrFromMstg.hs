@@ -31,6 +31,7 @@ module ClrFromMstg
   , evalEmittedDll
   , validateEmittedDllBounds
   , validateModuleRtsHooks
+  , validateModulesRtsHooks
   , runClrFromMstg
   , clrFromMstgMain
   ) where
@@ -114,6 +115,33 @@ validateModuleRtsHooks mm = do
   asm <- mstgToCilAssembly mm
   checkClrRtsHooks asm
 
+-- Note [Multi-Module Resume Gates]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'emitClrDllMulti' used to link straight through
+-- 'mstgModulesToDll' (which verifies the joint image with
+-- 'verifyDll'), skipping the two gates 'emitClrDll' applies to
+-- every single-module resume: the per-module RTS-hook census
+-- ('validateModuleRtsHooks', see Note [CLR RTS Concurrency
+-- Hooks] in "JstgToCil") and the emitted-PE bounds walk
+-- ('validateEmittedDllBounds'). A joint link therefore carried
+-- no hook guarantee at this door -- a module whose own lowering
+-- lacked a hook could ride into a linked DLL -- and no bounds
+-- guarantee beyond the verifier's structural pass. The multi
+-- spelling now applies 'validateModulesRtsHooks' to every
+-- module in canonical link order before joint lowering, and
+-- 'validateEmittedDllBounds' to the linked bytes after it, so
+-- single- and multi-module resumes refuse through identical
+-- gates. 'mstgModulesToDll' verification stays as the inner
+-- backstop; these gates are the resume door's contract.
+
+-- | Refuse a multi-module link when any module's own lowering
+-- lacks the explicit CLR RTS concurrency hooks (see Note
+-- [Multi-Module Resume Gates]). Modules are checked in the
+-- order given; callers pass canonical link order so the first
+-- refusal is deterministic under input permutation.
+validateModulesRtsHooks :: [MstgModule] -> Either String ()
+validateModulesRtsHooks modules = mapM_ validateModuleRtsHooks modules
+
 
 -- Note [Emitted PE Bounds Gate]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -137,7 +165,7 @@ validateEmittedDllBounds dll = do
   let opt = fromIntegral pe + 24
   sizeOpt <- u32le (fromIntegral pe + 20) >>= \v ->
     checkLenFrom (opt + fromIntegral (v .&. 0xFFFF)) "optional header out of bounds"
-      >> Right (fromIntegral (v .&. 0xFFFF) :: Word32)
+      >> Right (v .&. 0xFFFF)
   magic <- u16le opt
   dirBase <- case magic of
     0x20B -> Right (opt + 112)
@@ -221,13 +249,20 @@ resumableDllFromBytes format bytes = do
 -- | Link several resumed modules into one verified deterministic
 -- DLL. Input order is irrelevant: modules are sorted by name
 -- before joint lowering; empty and duplicate-named links refuse.
+-- Every module passes 'validateModulesRtsHooks' in canonical
+-- order before the joint lowering, and the linked bytes pass
+-- 'validateEmittedDllBounds' after it (see Note
+-- [Multi-Module Resume Gates]), matching the 'emitClrDll'
+-- single-module door exactly.
 emitClrDllMulti :: [MstgModule] -> Either String BS.ByteString
 emitClrDllMulti modules = case sorted of
   [] -> Left "clr --from-mstg: refusing multi-module link of zero modules"
   (firstModule : _)
     | hasDuplicateNames ->
         Left "clr --from-mstg: refusing multi-module link with duplicate module names"
-    | otherwise -> mstgModulesToDll (mstgName firstModule) sorted
+    | otherwise -> validateModulesRtsHooks sorted
+        >> mstgModulesToDll (mstgName firstModule) sorted
+        >>= \dll -> validateEmittedDllBounds dll >> Right dll
   where
     -- | Canonical link order (See Note [Deterministic
     -- Multi-Module Link]): by module name, total and stable.

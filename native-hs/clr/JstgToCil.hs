@@ -2070,6 +2070,21 @@ ilThreadYield = [ICall rtsYieldSite]
 -- for @HsThread.Spawn@, @HsThread.Yield@ (body wrapping the BCL
 -- leaf) and @GhcMVar.Take@\/@Put@. A hand-built assembly missing
 -- any hook refuses naming it, never silently pairing.
+--
+-- Note [RTS Hook Method Signatures]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Presence alone is not pairing: a same-named MethodDef with the
+-- wrong return type, parameter types, or instance shape would
+-- satisfy a name-only census while every lowered call site in
+-- 'clrRtsHookSites' binds to a signature the callee does not
+-- declare, so the emitted image is unverifiable (ECMA-335
+-- III.4.14 call binding) even though the site shapes check out.
+-- 'checkMethod' therefore pins each hook MethodDef to the exact
+-- static signature in 'hookMethodShapes' -- the same table the
+-- site gate uses, so site and callee cannot drift apart -- and
+-- refuses naming the type, method, wanted shape, and found
+-- shape. @HsThread.Yield@ keeps its additional body gate (the
+-- BCL @Thread.Yield@ wrapper) on top of its signature.
 
 -- | Refuse an assembly whose concurrency primops cannot resolve
 -- to explicit RTS capability calls (see Note [CLR RTS Concurrency
@@ -2077,9 +2092,7 @@ ilThreadYield = [ICall rtsYieldSite]
 checkClrRtsHooks :: CilAssembly -> Either String ()
 checkClrRtsHooks asm = do
   mapM_ checkSite clrRtsHookSites
-  mapM_ checkMethod
-    [ ("HsThread", "Spawn"), ("HsThread", "Yield")
-    , ("GhcMVar", "Take"), ("GhcMVar", "Put") ]
+  mapM_ checkMethod hookMethodShapes
   case [m | td <- caTypes asm, tdName td == "HsThread"
           , m <- tdMethods td, metName m == "Yield"] of
     (m : _)
@@ -2102,13 +2115,31 @@ checkClrRtsHooks asm = do
       , ("Take", TObject, [TClass mvarRef])
       , ("Put", TVoid, [TClass mvarRef, TObject])
       , ("Yield", TVoid, []) ]
-    checkMethod :: (String, String) -> Either String ()
-    checkMethod (tyName, meth) =
-      case [() | td <- caTypes asm, tdName td == tyName
-               , m <- tdMethods td, metName m == meth] of
-        (_ : _) -> Right ()
+    -- | Exact static MethodDef shape per hook (see Note [RTS Hook
+    -- Method Signatures]): declaring type, method name, return
+    -- type, and parameter types in declaration order. Derived
+    -- from the same shapes 'checkSite' pins the call sites to.
+    hookMethodShapes :: [(String, String, CilType, [CilType])]
+    hookMethodShapes =
+      [ ("HsThread", "Spawn", TClass hsThreadRef, [TObject])
+      , ("HsThread", "Yield", TVoid, [])
+      , ("GhcMVar", "Take", TObject, [TClass mvarRef])
+      , ("GhcMVar", "Put", TVoid, [TClass mvarRef, TObject]) ]
+    checkMethod :: (String, String, CilType, [CilType]) -> Either String ()
+    checkMethod (tyName, meth, wantRet, wantParams) =
+      case [m | td <- caTypes asm, tdName td == tyName
+              , m <- tdMethods td, metName m == meth] of
         [] -> Left ("clr RTS hooks: missing RTS method "
           ++ tyName ++ "." ++ meth)
+        (m : _)
+          | metStatic m && metReturn m == wantRet
+              && map snd (metParams m) == wantParams -> Right ()
+          | otherwise -> Left ("clr RTS hooks: bad RTS hook method signature "
+              ++ tyName ++ "." ++ meth
+              ++ " (want static " ++ show wantRet ++ " " ++ show wantParams
+              ++ ", got " ++ (if metStatic m then "static " else "instance ")
+              ++ show (metReturn m) ++ " " ++ show (map snd (metParams m))
+              ++ ")")
 
 -- | @delay#@ fragment: microseconds to milliseconds (@us \\ 1000@,
 -- truncated toward zero by @div@), clamped at zero label-free via
