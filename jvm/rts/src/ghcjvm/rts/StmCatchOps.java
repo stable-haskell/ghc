@@ -2,7 +2,6 @@
 package ghcjvm.rts;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -27,6 +26,16 @@ import java.util.List;
  */
 public final class StmCatchOps {
   private StmCatchOps() {}
+
+  /**
+   * W293 shared empty word lane for the restart seeds: both seeds carry
+   * zero words, and {@link ApStack.FrameSnap#adopt} stores the array by
+   * reference (resume paths only bulk-copy out of a snap, never write
+   * into it — and an empty array admits no write in any case), so one
+   * static instance replaces a fresh {@code new long[0]} plus its
+   * defensive clone per seed.
+   */
+  private static final long[] EMPTY_WORDS = new long[0];
 
   /**
    * r0-transport seed for {@link #restartOuter} (R5R0SEED). STATIC and
@@ -107,8 +116,7 @@ public final class StmCatchOps {
     }
     f.pushR(parent);
     f.pushR(action);
-    f.pushR(handler);
-    f.pushInfo(CatchStmFrame.frame());
+    f.pushRefFrame(handler, CatchStmFrame.frame()); // W293 fused top pair
     return Stm.enterNullaryAction(f, action);
   }
 
@@ -200,8 +208,11 @@ public final class StmCatchOps {
     // inner chunk with the static capture-free R0Seed carrying it as explicit
     // payload (first in, so last bottom-first: it runs first on resumption).
     Object completed = f.r[0];
-    List<ApStack.FrameSnap> accum = new ArrayList<>();
-    accum.add(new ApStack.FrameSnap(R0Seed.frame(), new long[0], new Object[] {completed}));
+    // W293: pre-sized to the frozen restart depth (no regrow copies);
+    // seeds adopt the shared empty word lane instead of allocating and
+    // defensively cloning a fresh long[0] each.
+    List<ApStack.FrameSnap> accum = new ArrayList<>(16);
+    accum.add(ApStack.FrameSnap.adopt(R0Seed.frame(), EMPTY_WORDS, new Object[] {completed}));
     while (true) {
       if (f.stackDepthRefs() <= 0) {
         return faultNoAtomically(f);
@@ -222,20 +233,14 @@ public final class StmCatchOps {
       if (top.kind == Abi.STOP) {
         return faultNoAtomically(f);
       }
-      if (top == MaskFrame.frame()) {
-        // Copy the restore frame into the suspended chunk, then apply it
-        // to the restarting continuation (pinned RaiseAsync mask arms).
-        ApStack.FrameSnap snap = f.snapAndPop(top);
-        accum.add(snap);
-        f.mask = (int) snap.words[0];
-        continue;
-      }
-      if (CatchFrame.isFrame(top)) {
-        // catch# inside the stale nest (direct or compiled: the snap copies
-        // declared slots and word 0 is the saved mask in both): copy into
-        // the suspended chunk, then roll back for the restarting
-        // continuation — restore the saved mask and drop the handler WITHOUT
-        // installing it (mirrors the STM_RETRY bypass arm of CatchFrame.unwind).
+      if (top == MaskFrame.frame() || CatchFrame.isFrame(top)) {
+        // W293 merged arm (one dispatch body for both identities): copy the
+        // frame into the suspended chunk, then roll back for the restarting
+        // continuation — restore the saved mask (word 0 in both shapes; the
+        // snap copies declared slots). MaskFrame applies its restore to the
+        // restarting continuation (pinned RaiseAsync mask arm); catch# drops
+        // its handler WITHOUT installing it (mirrors the STM_RETRY bypass
+        // arm of CatchFrame.unwind), because the nest is stale, not raising.
         ApStack.FrameSnap snap = f.snapAndPop(top);
         accum.add(snap);
         f.mask = (int) snap.words[0];
@@ -252,34 +257,36 @@ public final class StmCatchOps {
         if (!(raw instanceof Thunk thunk)) {
           return faultBadUpdate(f);
         }
-        List<ApStack.FrameSnap> chunk = new ArrayList<>(accum);
-        Collections.reverse(chunk); // bottom-first
+        // W293: build bottom-first by reverse iteration (one pre-sized
+        // allocation; replaces the copy-then-in-place-reverse pair).
+        List<ApStack.FrameSnap> chunk = new ArrayList<>(accum.size());
+        for (int i = accum.size() - 1; i >= 0; i--) {
+          chunk.add(accum.get(i));
+        }
         thunk.publishApStack(new ApStack(chunk));
         accum.clear();
         accum.add(
-            new ApStack.FrameSnap(Thunk.enterUpdateeFrame(), new long[0], new Object[] {thunk}));
+            ApStack.FrameSnap.adopt(
+                Thunk.enterUpdateeFrame(), EMPTY_WORDS, new Object[] {thunk}));
         continue;
       }
       if (top == CatchRetryFrame.frame()) {
         // orElse inside the stale nest: discard WITHOUT read retention —
         // the snapshots are stale, so mergeReads would poison the restart.
         // Never captured: resuming a stale STM frame is unsound.
-        // Layout: leftChild, right, outer, phase(w), Info.
-        f.popR(); // Info
-        f.popW(); // phase
+        // Layout: leftChild, right, outer, phase(w), Info. W293 fused
+        // discard: popWordFrame (Info+phase), popR (outer), popRefFrame
+        // (right+leftTxn) — three legs, one truncate per fused pair.
+        f.popWordFrame();
         f.popR(); // outer
-        f.popR(); // right
-        f.popR(); // leftTxn
+        f.popRefFrame();
         continue;
       }
       if (top == CatchStmFrame.frame()) {
         // Nested catchSTM# inside the stale nest: discard WITHOUT
         // abortChild read retention (stale) and WITHOUT capture.
-        // Layout: parent, action, handler, Info.
-        f.popR(); // Info
-        f.popR(); // handler
-        f.popR(); // action
-        f.popR(); // parentTxn
+        // Layout: parent, action, handler, Info — one bulk discard.
+        f.discardRefs(4);
         continue;
       }
       accum.add(f.snapAndPop(top));

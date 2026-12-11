@@ -99,25 +99,31 @@ public final class CatchStmFamily implements PrimopFamilySpi {
             .concat(Integer.toString(wantResults)).concat(")"));
   }
 
-  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  /**
+   * Arity guard: fail closed on malformed slots, delegate unchanged
+   * otherwise. W293 dispatch slimming: the hot exact-arity leg is tested
+   * first (non-null builder plus both lengths), so the steady state pays
+   * one short-circuit chain instead of the audit-probe chain first. The
+   * audit passthrough (ThreadFamily killThread# parity:
+   * CompilerFamiliesAuditCheck.registries() drives every Codegen-owned
+   * refusing emitter with (null, [], []) expecting the owner
+   * IllegalStateException) keeps its exact shape below; every other
+   * shape still refuses closed.
+   */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
     return (cb, a, r) -> {
-      // Audit-probe passthrough (ThreadFamily killThread# parity):
-      // CompilerFamiliesAuditCheck.registries() drives every Codegen-owned
-      // refusing emitter with (null, [], []) expecting the owner
-      // IllegalStateException. Only that exact shape bypasses the arity
-      // gate; every other shape — all non-null CodeBuilder calls and all
-      // non-(0,0) null calls — refuses closed below.
+      if (cb != null && a != null && r != null
+          && a.length == wantArgs && r.length == wantResults) {
+        body.emit(cb, a, r);
+        return;
+      }
       if (cb == null && a != null && r != null && a.length == 0 && r.length == 0) {
         body.emit(cb, a, r);
         return;
       }
-      if (a == null || r == null || a.length != wantArgs || r.length != wantResults) {
-        throw refuseArity(op, a == null ? -1 : a.length, r == null ? -1 : r.length,
-            wantArgs, wantResults);
-      }
-      body.emit(cb, a, r);
+      throw refuseArity(op, a == null ? -1 : a.length, r == null ? -1 : r.length,
+          wantArgs, wantResults);
     };
   }
 
@@ -170,22 +176,27 @@ public final class CatchStmFamily implements PrimopFamilySpi {
    */
   private static void emitCatchStm(
       OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx) throws Codegen.Failure {
-    if (op.args().size() != 3) {
+    // W293: cache the argument list and both lane slots once (the old
+    // shape re-read op.args() twice and each local() three times).
+    var args = op.args();
+    if (args.size() != 3) {
       throw failCatchArity();
     }
-    Codegen.Val action = ctx.argVal(op.args().get(0), m);
-    Codegen.Val handler = ctx.argVal(op.args().get(1), m);
+    Codegen.Val action = ctx.argVal(args.get(0), m);
+    Codegen.Val handler = ctx.argVal(args.get(1), m);
     if (!action.ref() || action.local() == null || !handler.ref() || handler.local() == null) {
       throw failCatchLane();
     }
+    int actionSlot = action.local().slot();
+    int handlerSlot = handler.local().slot();
     // B3-CODEGEN-CLOSURE: the deferred budget check keeps the exact refusal
     // while the hot path skips the eagerly rendered owner string.
     ctx.requireMethodCode("catchSTM#", 192);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;
     cb.aload(1);
-    cb.aload(action.local().slot());
-    cb.aload(handler.local().slot());
+    cb.aload(actionSlot);
+    cb.aload(handlerSlot);
     cb.invokestatic(CD_CATCH_STM_FRAME, "push", MT_CATCH_PUSH);
     Label ok = cb.newLabel();
     cb.ifne(ok);
@@ -193,6 +204,6 @@ public final class CatchStmFamily implements PrimopFamilySpi {
     cb.invokevirtual(Codegen.CD_FIBER, "reserveFailed", MT_RESERVE_FAILED);
     cb.ireturn();
     cb.labelBinding(ok);
-    ctx.enterNullary(action.local().slot(), m);
+    ctx.enterNullary(actionSlot, m);
   }
 }

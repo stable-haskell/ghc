@@ -14,7 +14,6 @@ import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -212,25 +211,31 @@ public final class ExceptionFamily implements PrimopFamilySpi {
             .concat(Integer.toString(wantResults)).concat(")"));
   }
 
-  /** Arity guard: fail closed on malformed slots, delegate unchanged otherwise. */
+  /**
+   * Arity guard: fail closed on malformed slots, delegate unchanged
+   * otherwise. W293 dispatch slimming: the hot exact-arity leg is tested
+   * first (non-null builder plus both lengths), so the steady state pays
+   * one short-circuit chain instead of the audit-probe chain first. The
+   * audit passthrough (ThreadFamily killThread# parity:
+   * CompilerFamiliesAuditCheck.registries() drives every Codegen-owned
+   * refusing emitter with (null, [], []) expecting the owner
+   * IllegalStateException) keeps its exact (null, [], []) shape below;
+   * every other shape still refuses closed.
+   */
   private static Primops.Emitter checked(String op, int wantArgs, int wantResults,
       Primops.Emitter body) {
     return (cb, a, r) -> {
-      // Audit-probe passthrough (ThreadFamily killThread# parity):
-      // CompilerFamiliesAuditCheck.registries() drives every Codegen-owned
-      // refusing emitter with (null, [], []) expecting the owner
-      // IllegalStateException. Only that exact shape bypasses the arity
-      // gate; every other shape — all non-null CodeBuilder calls and all
-      // non-(0,0) null calls — refuses closed below.
+      if (cb != null && a != null && r != null
+          && a.length == wantArgs && r.length == wantResults) {
+        body.emit(cb, a, r);
+        return;
+      }
       if (cb == null && a != null && r != null && a.length == 0 && r.length == 0) {
         body.emit(cb, a, r);
         return;
       }
-      if (a == null || r == null || a.length != wantArgs || r.length != wantResults) {
-        throw refuseEmitterArity(op, a == null ? -1 : a.length, r == null ? -1 : r.length,
-            wantArgs, wantResults);
-      }
-      body.emit(cb, a, r);
+      throw refuseEmitterArity(op, a == null ? -1 : a.length, r == null ? -1 : r.length,
+          wantArgs, wantResults);
     };
   }
 
@@ -329,6 +334,31 @@ public final class ExceptionFamily implements PrimopFamilySpi {
   }
 
   /**
+   * W293 wide-lane emission helpers: the wide push used to partition the
+   * captures into two per-emission {@code ArrayList}s and then walk them
+   * twice more (partition, lane-mask, emit). The frozen geometry (at
+   * most 4 reference lanes, 2 word lanes) now rides in scalar locals
+   * filled by the single capture walk, and these helpers emit one lane
+   * (null / zero for a missing lane) in the original frozen order.
+   */
+  private static void emitRefLane(CodeBuilder cb, Codegen.Local local) {
+    if (local != null) {
+      cb.aload(local.slot());
+    } else {
+      cb.aconst_null();
+    }
+  }
+
+  /** Word-lane twin of {@link #emitRefLane}: missing lanes push zero. */
+  private static void emitWordLane(CodeBuilder cb, Codegen.Local local) {
+    if (local != null) {
+      cb.lload(local.slot());
+    } else {
+      cb.lconst_0();
+    }
+  }
+
+  /**
    * {@code catch# io handler s}: push the compiled {@link ghcjvm.rts.CatchFrame},
    * enter {@code io}, pop the frame on success; on raise the trampoline applies
    * {@code handler} to the exception (W1.10 / Goal 0007 frame protocol).
@@ -365,17 +395,22 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    */
   private static void emitCatch(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    if (op.args().size() != 3) {
+    // W293: cache the argument list and the action/handler operands once
+    // (the old shape re-read op.args().get(...) at every dispatch leg).
+    var args = op.args();
+    if (args.size() != 3) {
       throw new Codegen.Failure("catch# expects action, handler, and State# arguments");
     }
+    var actionArg = args.get(0);
+    var handlerArg = args.get(1);
     Codegen cg = m.codegen();
     // Wave 33F: an elided single-use action names no slot, so it is never
     // resolved with argVal; it is invoked directly at the apply site below.
     // The handler Pap is always materialized (it rides in the pushed
     // CatchFrame), so it resolves exactly as before.
-    boolean elidedAction = cg.hasElidedLocalAction(op.args().get(0), m);
+    boolean elidedAction = cg.hasElidedLocalAction(actionArg, m);
     if (!elidedAction) {
-      Codegen.Val io = ctx.argVal(op.args().get(0), m);
+      Codegen.Val io = ctx.argVal(actionArg, m);
       if (!io.ref() || io.local() == null) {
         throw new Codegen.Failure("catch# expects reference-lane io and handler locals");
       }
@@ -386,11 +421,11 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // plus the handler entry instead of a heap Pap. Wave 29AW: shapes wider
     // than 2 all-reference captures (up to 4 refs plus 2 words) ride the
     // wide sibling frame instead of the narrow one.
-    boolean elidedHandler = cg.hasElidedLocalCatchHandler(op.args().get(1), m);
-    boolean wideHandler = elidedHandler && cg.hasElidedLazyWideHandler(op.args().get(1), m);
+    boolean elidedHandler = cg.hasElidedLocalCatchHandler(handlerArg, m);
+    boolean wideHandler = elidedHandler && cg.hasElidedLazyWideHandler(handlerArg, m);
     Codegen.Val handler = null;
     if (!elidedHandler) {
-      handler = ctx.argVal(op.args().get(1), m);
+      handler = ctx.argVal(handlerArg, m);
       if (!handler.ref() || handler.local() == null) {
         throw new Codegen.Failure("catch# expects reference-lane io and handler locals");
       }
@@ -408,7 +443,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // today's MaskFrame shape.
     boolean foldNestedMask = false;
     Codegen.MaskedDirectAction foldedMask = null;
-    if ((elidedHandler || wideHandler) && op.args().get(0) instanceof VarArg actionVar) {
+    if (elidedHandler && actionArg instanceof VarArg actionVar) {
       Codegen.MaskedDirectAction masked = m.maskedDirectActions.get(actionVar.id().key());
       if (masked != null
           && (masked.newMask() == Abi.MASKED_INTERRUPTIBLE
@@ -462,50 +497,59 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       // plus popCatch under ONE atomic reserve(3, 7). Reference captures
       // ride in free order in c0..c3 (missing lanes push null), word
       // captures in free order in w0..w1 (missing lanes push 0).
+      // W293: the wide-geometry re-check above already ran for this exact
+      // operand this emission; only the vanished-registration null leg
+      // remains (single-threaded codegen cannot lose the shape between).
       Codegen.LocalDirectClosure ldc =
-          m.localDirectClosures.get(((VarArg) op.args().get(1)).id().key());
-      if (ldc == null || !cg.hasElidedLazyWideHandler(op.args().get(1), m)) {
+          m.localDirectClosures.get(((VarArg) handlerArg).id().key());
+      if (ldc == null) {
         throw new Codegen.Failure("catch# wide elided handler vanished before push");
       }
-      // B3 Ctrl Families Perf (see Note [B3 Ctrl Families Perf]): pre-sized
-      // to the frozen lane capacities (4 refs, 2 words); no regrow garbage.
+      // W293 single capture walk (see Note on emitRefLane): scalar lanes
+      // plus counts and lane mask in one pass — zero per-emission list
+      // allocation, and counts past the frozen caps keep the old packed
+      // word (only the first 4 refs / 2 words are stored, as before).
       // Fail-closed on a null capture local (the admission re-check above
       // rejects them, so this guards a stale registration, never the hot path).
-      List<Codegen.Local> refLocals = new ArrayList<>(4);
-      List<Codegen.Local> wordLocals = new ArrayList<>(2);
-      for (Codegen.Local fl : ldc.freeLocals()) {
+      List<Codegen.Local> frees = ldc.freeLocals();
+      Codegen.Local ref0 = null, ref1 = null, ref2 = null, ref3 = null;
+      Codegen.Local word0 = null, word1 = null;
+      int refCount = 0, wordCount = 0, laneMask = 0;
+      for (int i = 0; i < frees.size(); i++) {
+        Codegen.Local fl = frees.get(i);
         if (fl == null) {
           throw failNullCapture();
         }
-        (fl.ref() ? refLocals : wordLocals).add(fl);
-      }
-      int laneMask = 0;
-      List<Codegen.Local> frees = ldc.freeLocals();
-      for (int i = 0; i < frees.size(); i++) {
-        if (frees.get(i) == null) {
-          throw failNullCapture();
-        }
-        if (frees.get(i).ref()) {
+        if (fl.ref()) {
           laneMask |= 1 << i;
+          if (refCount == 0) {
+            ref0 = fl;
+          } else if (refCount == 1) {
+            ref1 = fl;
+          } else if (refCount == 2) {
+            ref2 = fl;
+          } else if (refCount == 3) {
+            ref3 = fl;
+          }
+          refCount++;
+        } else {
+          if (wordCount == 0) {
+            word0 = fl;
+          } else if (wordCount == 1) {
+            word1 = fl;
+          }
+          wordCount++;
         }
       }
-      int packedCounts = (refLocals.size() << 8) | (wordLocals.size() << 16) | (laneMask << 24);
+      int packedCounts = (refCount << 8) | (wordCount << 16) | (laneMask << 24);
       cb.aload(1);
       ctx.infoLoad(ldc.label()).accept(cb);
-      for (int i = 0; i < 4; i++) {
-        if (i < refLocals.size()) {
-          cb.aload(refLocals.get(i).slot());
-        } else {
-          cb.aconst_null();
-        }
-      }
-      for (int i = 0; i < 2; i++) {
-        if (i < wordLocals.size()) {
-          cb.lload(wordLocals.get(i).slot());
-        } else {
-          cb.lconst_0();
-        }
-      }
+      emitRefLane(cb, ref0);
+      emitRefLane(cb, ref1);
+      emitRefLane(cb, ref2);
+      emitRefLane(cb, ref3);
+      emitWordLane(cb, word0);
+      emitWordLane(cb, word1);
       if (foldedPacked != null) {
         cb.iload(foldedPacked.slot());
       } else {
@@ -522,8 +566,8 @@ public final class ExceptionFamily implements PrimopFamilySpi {
       // under ONE atomic reserve(1, 5). The captures ride in the enclosing
       // method's live locals; missing lanes push null.
       Codegen.LocalDirectClosure ldc =
-          m.localDirectClosures.get(((VarArg) op.args().get(1)).id().key());
-      if (ldc == null || !cg.hasElidedLocalCatchHandler(op.args().get(1), m)) {
+          m.localDirectClosures.get(((VarArg) handlerArg).id().key());
+      if (ldc == null) { // W293: elided-handler re-check already ran above
         throw new Codegen.Failure("catch# elided handler vanished before push");
       }
       int freeCount = ldc.freeLocals().size();
@@ -595,7 +639,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // MaskFrame traffic); otherwise the action runs exactly as before
     // (a MaskedDirectAction wrapper still inlines its own toggle).
     int stSlot = cg.emitInvokeActionVoid(
-        foldNestedMask ? new VarArg(foldedMask.inner()) : op.args().get(0), m);
+        foldNestedMask ? new VarArg(foldedMask.inner()) : actionArg, m);
     cb.iload(stSlot);
     cb.ldc(Abi.RETURN);
     Label nonReturn = cb.newLabel();
@@ -685,7 +729,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // worker with the popped exception; otherwise applyRefVoid applies the
     // handler Pap. Either way the exception is popped from f.r[0] into a
     // fresh local first (clearing the register, like the legacy sequence).
-    int handlerStSlot = cg.emitInvokeHandlerRefVoid(op.args().get(1), handler, m);
+    int handlerStSlot = cg.emitInvokeHandlerRefVoid(handlerArg, handler, m);
     cb.iload(handlerStSlot);
     cb.ldc(Abi.RETURN);
     Label handlerNonReturn = cb.newLabel();
@@ -749,15 +793,17 @@ public final class ExceptionFamily implements PrimopFamilySpi {
    */
   private static void emitMask(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx, int newMask)
       throws Codegen.Failure {
-    if (op.args().size() != 2) {
+    var maskArgs = op.args(); // W293: read the operand list once
+    if (maskArgs.size() != 2) {
       throw new Codegen.Failure(op.op().name() + " expects an action and State# arguments");
     }
+    var maskActionArg = maskArgs.get(0);
     Codegen cg = m.codegen();
     // Wave 33F: an elided single-use action names no slot, so it is never
     // resolved with argVal; it is invoked directly at the apply site below.
-    boolean elidedAction = cg.hasElidedLocalAction(op.args().get(0), m);
+    boolean elidedAction = cg.hasElidedLocalAction(maskActionArg, m);
     if (!elidedAction) {
-      Codegen.Val action = ctx.argVal(op.args().get(0), m);
+      Codegen.Val action = ctx.argVal(maskActionArg, m);
       if (!action.ref() || action.local() == null) {
         throw new Codegen.Failure(op.op().name() + " expects a reference-lane action local");
       }
@@ -814,7 +860,7 @@ public final class ExceptionFamily implements PrimopFamilySpi {
     // expected top frame restores the mask inline (when pushed) and either
     // tails or resumes the pushed continuation frame; an inner ApplyFrame
     // return or any non-RETURN status keeps the Dispatcher bounce path.
-    int stSlot = cg.emitInvokeActionVoid(op.args().get(0), m);
+    int stSlot = cg.emitInvokeActionVoid(maskActionArg, m);
     cb.iload(stSlot);
     cb.ldc(Abi.RETURN);
     Label nonReturn = cb.newLabel();

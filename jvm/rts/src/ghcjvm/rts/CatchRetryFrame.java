@@ -58,6 +58,13 @@ public final class CatchRetryFrame extends Code {
    * Cold both-branches-retried park (see the Note above): merges both read
    * sets idempotently into the outer, requests the outer retry, and raises
    * {@code STM_RETRY} to the enclosing {@code atomically#} frame.
+   *
+   * <p>W293 allocation slimming: the retry is raised through the shared
+   * immutable {@link HsException#STM_RETRY_SHARED} carrier (the same
+   * instance {@link Stm} raises on every {@code retry#}) instead of one
+   * fresh wrapper per both-branches park; consumers match on the tag only
+   * and clear {@code f.raised} without mutating the carrier, so verdicts
+   * are unchanged.
    */
   private static int parkBoth(Fiber f, StmTxn outer, StmTxn leftTxn) {
     StmTxn rightTxn = f.currentTxn;
@@ -68,8 +75,30 @@ public final class CatchRetryFrame extends Code {
     }
     outer.requestRetry();
     f.currentTxn = outer;
-    f.raised = new HsException(HsException.STM_RETRY, null);
+    f.raised = HsException.STM_RETRY_SHARED;
     return Abi.RAISE;
+  }
+
+  /**
+   * Shared synchronous-return leg of {@link #run} and {@link #finishInline}
+   * (W293 fused pops): the frame top is Info+phase (one fused
+   * {@code popWordFrame}, superseding the popR+popW pair and its second
+   * causal truncate), then the outer transaction, then the discarded
+   * right+leftTxn pair in one fused {@code popRefFrame}. Merges the child
+   * into the outer exactly like the old duplicated legs; returns
+   * {@link Abi#RETURN} on a clean merge or the {@code faultNoTxn} verdict.
+   */
+  private static int popAndMerge(Fiber f) {
+    f.popWordFrame(); // Info + phase (phase is dead on the return leg)
+    StmTxn outer = (StmTxn) f.popR();
+    f.popRefFrame(); // right + leftTxn (reads merge through outer.mergeChild)
+    StmTxn child = f.currentTxn;
+    if (outer == null || child == null) {
+      return faultNoTxn(f);
+    }
+    outer.mergeChild(child);
+    f.currentTxn = outer;
+    return Abi.RETURN;
   }
 
   /**
@@ -97,18 +126,7 @@ public final class CatchRetryFrame extends Code {
 
   @Override
   public int run(int label, Fiber f) {
-    f.popR(); // Info
-    f.popW(); // phase
-    StmTxn outer = (StmTxn) f.popR();
-    f.popR(); // right
-    f.popR(); // leftTxn (reads already merged on phase-0→1 if phase was 1)
-    StmTxn child = f.currentTxn;
-    if (outer == null || child == null) {
-      return faultNoTxn(f);
-    }
-    outer.mergeChild(child);
-    f.currentTxn = outer;
-    return Abi.RETURN;
+    return popAndMerge(f);
   }
 
   /**
@@ -132,17 +150,10 @@ public final class CatchRetryFrame extends Code {
     if (f.stackDepthRefs() != expectedDepthRefs || f.topInfo() != FRAME) {
       return Abi.RETURN;
     }
-    f.popR(); // Info
-    f.popW(); // phase
-    StmTxn outer = (StmTxn) f.popR();
-    f.popR(); // right
-    f.popR(); // leftTxn (reads merge through outer.mergeChild below)
-    StmTxn child = f.currentTxn;
-    if (outer == null || child == null) {
-      return faultNoTxn(f);
+    int merged = popAndMerge(f);
+    if (merged != Abi.RETURN) {
+      return merged;
     }
-    outer.mergeChild(child);
-    f.currentTxn = outer;
     // Same no-async-throw gate as AtomicallyFrame.finishInline (see the Note
     // above): skips the virtual hasPendingAsync call while no throwTo was
     // ever queued.
@@ -163,7 +174,13 @@ public final class CatchRetryFrame extends Code {
     StmTxn outer = (StmTxn) f.popR();
     Object right = f.popR();
     StmTxn leftTxn = (StmTxn) f.popR();
-    if (f.raised == null || !HsException.STM_RETRY.equals(f.raised.tag())) {
+    // W293: every retry# raises the shared carrier, so the identity leg
+    // answers the steady state without the tag-string comparison; a fresh
+    // STM_RETRY-tagged carrier still matches through the equals fallback.
+    HsException raised = f.raised;
+    if (raised == null
+        || (raised != HsException.STM_RETRY_SHARED
+            && !HsException.STM_RETRY.equals(raised.tag()))) {
       // D-050: a non-retry exception abandons the child like the async
       // walk (AsyncUnwind CatchRetryFrame arm): retain the child's reads
       // in the outer transaction, discard its writes, then restore outer.

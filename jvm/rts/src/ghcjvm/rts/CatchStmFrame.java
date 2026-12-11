@@ -44,7 +44,14 @@ public final class CatchStmFrame extends Code {
    * Hoisted so {@link #unwind} keeps one call and no tag comparison inline.
    */
   static boolean shouldBypass(Fiber f) {
-    return f.deliveringAsync || f.raised == null || HsException.STM_RETRY.equals(f.raised.tag());
+    // W293: identity leg first for the shared retry carrier (every retry#
+    // raises it); the tag comparison stays as the fallback for a freshly
+    // constructed STM_RETRY carrier. Verdicts identical on every leg.
+    HsException raised = f.raised;
+    return f.deliveringAsync
+        || raised == null
+        || raised == HsException.STM_RETRY_SHARED
+        || HsException.STM_RETRY.equals(raised.tag());
   }
 
   /**
@@ -64,8 +71,7 @@ public final class CatchStmFrame extends Code {
     f.currentTxn = child;
     f.pushR(parent);
     f.pushR(action);
-    f.pushR(handler);
-    f.pushInfo(FRAME);
+    f.pushRefFrame(handler, FRAME); // W293 fused top pair (handler + Info)
     return true;
   }
 
@@ -93,10 +99,11 @@ public final class CatchStmFrame extends Code {
 
   @Override
   public int unwind(Fiber f) {
-    f.popR(); // Info
-    Object handler = f.popR();
-    f.popR(); // action
-    StmTxn parent = (StmTxn) f.popR();
+    // W293 fused pops: (Info, handler) returns the handler; (action,
+    // parent) returns the parent and drops the dead action slot. Two
+    // fused pops with one causal truncate each replace four popR legs.
+    Object handler = f.popRefFrame();
+    StmTxn parent = (StmTxn) f.popRefFrame();
     if (parent == null) {
       return faultNoParent(f);
     }
