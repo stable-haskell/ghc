@@ -14,7 +14,6 @@ import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -71,45 +70,12 @@ public final class MutVarIntrinsic {
   private static final String K_STREF = ConcSyncIntrinsic.conKey(UNIT, STREF_MODULE, "STRef");
   private static final String K_PAIR = ConcSyncIntrinsic.conKey(UNIT, TUPLE_MODULE, "(,)");
 
-  /**
-   * B3: live (non-void) formals without per-attempt stream or regrow garbage:
-   * one pre-sized list plus a single pass.
-   *
-   * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
-   * on every recognition attempt.
-   */
-  private static List<Binder> liveFormals(Closure cl) {
-    List<Binder> args = cl.args();
-    List<Binder> live = new ArrayList<>(args.size());
-    for (int i = 0, n = args.size(); i < n; i++) {
-      Binder b = args.get(i);
-      if (!Codegen.isVoidFormal(b)) {
-        live.add(b);
-      }
-    }
-    return live;
-  }
-
-  /**
-   * B3: live (non-void) result reps without the per-attempt {@code Stream}
-   * pipeline the hot dispatcher used to allocate on every miss.
-   *
-   * <p>B3-2: indexed loop — the enhanced-for allocated an {@code Iterator}
-   * on every recognition attempt.
-   */
-  private static List<Rep> liveReps(List<Rep> res) {
-    if (res == null) {
-      return List.of();
-    }
-    List<Rep> out = new ArrayList<>(res.size());
-    for (int i = 0, n = res.size(); i < n; i++) {
-      Rep r = res.get(i);
-      if (!r.isVoid()) {
-        out.add(r);
-      }
-    }
-    return out;
-  }
+  // W285-s6a: the recognition gate below records the first two live
+  // formals and the first live result rep in scalars during a single
+  // indexed pass -- no ArrayList (or iterator/stream) allocation on any
+  // attempt, hit or miss. Verdicts are identical to the former
+  // live-formal/live-rep list shapes: exactly two live lifted formals
+  // and exactly one live lifted result admit.
 
   private static final MethodHandle DOC;
   private static final MethodHandle THIS_CLASS;
@@ -162,13 +128,40 @@ public final class MutVarIntrinsic {
     if (!MODULE.equals(doc.module())) {
       return false;
     }
-    List<Binder> live = liveFormals(cl);
     // (ref, function, void#): exactly two lifted formals, one lifted result.
-    if (live.size() != 2 || !isLiftedFormal(live.get(0)) || !isLiftedFormal(live.get(1))) {
+    Binder refB = null;
+    Binder fnB = null;
+    int liveCount = 0;
+    List<Binder> args = cl.args();
+    for (int i = 0, n = args.size(); i < n; i++) {
+      Binder b = args.get(i);
+      if (!Codegen.isVoidFormal(b)) {
+        if (liveCount == 0) {
+          refB = b;
+        } else if (liveCount == 1) {
+          fnB = b;
+        }
+        liveCount++;
+      }
+    }
+    if (liveCount != 2 || !isLiftedFormal(refB) || !isLiftedFormal(fnB)) {
       return false;
     }
-    List<Rep> liveRes = liveReps(cl.typeReps());
-    if (liveRes.size() != 1 || liveRes.get(0).kind() != Rep.Kind.LIFTED) {
+    Rep liveRes = null;
+    int resCount = 0;
+    List<Rep> reps = cl.typeReps();
+    if (reps != null) {
+      for (int i = 0, n = reps.size(); i < n; i++) {
+        Rep r0 = reps.get(i);
+        if (!r0.isVoid()) {
+          if (resCount == 0) {
+            liveRes = r0;
+          }
+          resCount++;
+        }
+      }
+    }
+    if (resCount != 1 || liveRes.kind() != Rep.Kind.LIFTED) {
       return false;
     }
     Map<String, Jstg.Constructor> ctors = doc.constructors();
@@ -184,8 +177,8 @@ public final class MutVarIntrinsic {
     int ciStRef = cg.cons.computeIfAbsent(kStRef, x -> cg.cons.size());
     int ciPair = cg.cons.computeIfAbsent(kPair, x -> cg.cons.size());
 
-    Codegen.Local lRef = m.local(live.get(0).id());
-    Codegen.Local lFn = m.local(live.get(1).id());
+    Codegen.Local lRef = m.local(refB.id());
+    Codegen.Local lFn = m.local(fnB.id());
     CodeBuilder cb = m.cb;
     cb.aload(1);
     cb.aload(lRef.slot());

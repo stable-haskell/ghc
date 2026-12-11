@@ -130,18 +130,28 @@ public final class MutVarFamily implements PrimopFamilySpi {
   }
 
   /**
+   * Deterministic slot guard (w285-s6a): the single predicate behind
+   * {@link #checkSlots} for the casMutVar#/atomicModify lanes, mirrored by
+   * the w285-s6a triad so compiler-side refusal and test oracle cannot
+   * drift apart.
+   */
+  static boolean slotRefused(int slot) {
+    return slot < 0 || slot > MAX_LOCAL;
+  }
+
+  /**
    * Slot-index bounds gate: every physical slot must name a plausible
    * method local. Runs after the arity gate, so refused shapes keep their
    * arity diagnostic and only exact-arity calls reach the value scan.
    */
   private static void checkSlots(String op, int[] a, int[] r) {
     for (int i = 0; i < a.length; i++) {
-      if (a[i] < 0 || a[i] > MAX_LOCAL) {
+      if (slotRefused(a[i])) {
         throw refuseSlot(op, "arg", i, a[i]);
       }
     }
     for (int i = 0; i < r.length; i++) {
-      if (r[i] < 0 || r[i] > MAX_LOCAL) {
+      if (slotRefused(r[i])) {
         throw refuseSlot(op, "result", i, r[i]);
       }
     }

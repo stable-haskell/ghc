@@ -132,15 +132,36 @@ public final class ArrayFamily implements PrimopFamilySpi {
             .concat(Integer.toString(slot)));
   }
 
+  /** Largest admittable method-local index (JVMS max_locals is u2). */
+  static final int MAX_LOCAL = 0xFFFF;
+
+  /**
+   * Deterministic slot guard (w285-s6a): negative or past-limit slots name
+   * no allocated local. Previously only negatives refused here and an
+   * oversize slot escaped into the classfile API with no op attribution.
+   */
+  static boolean slotRefused(int slot) {
+    return slot < 0 || slot > MAX_LOCAL;
+  }
+
+  /**
+   * Deterministic runtime index guard (w285-s6a): the exact condition the
+   * {@code readArray#} fast lane below branches on. {@code length} is the
+   * array's logical length; any negative length refuses every index.
+   */
+  static boolean indexRefused(long idx, long length) {
+    return idx < 0 || idx >= length;
+  }
+
   /** Slot-bounds guard: every physical slot must name an allocated local. */
   private static void requireSlots(String op, int[] args, int[] results) {
     for (int s : args) {
-      if (s < 0) {
+      if (slotRefused(s)) {
         throw refuseSlot(op, s);
       }
     }
     for (int s : results) {
-      if (s < 0) {
+      if (slotRefused(s)) {
         throw refuseSlot(op, s);
       }
     }
@@ -209,12 +230,40 @@ public final class ArrayFamily implements PrimopFamilySpi {
       cb.aload(a[2]);
       cb.invokevirtual(CD_HS_ARRAY, "write", MT_ARRAY_WRITE);
     };
+    // readArr (w285-s6a): valid indices take an inline-lane guard against
+    // the logical length (see indexRefused) and narrow with l2i -- no
+    // Math.toIntExact call and no boxing on the arr018 read loop. Any
+    // out-of-range index (negative, >= length, or past int range) leaves
+    // the fast lane for the original exact-int + HsArray.read path, so
+    // every trap keeps its previous exception type and message exactly.
     Primops.Emitter readArr = (cb, a, r) -> {
+      Label slow = cb.newLabel();
+      Label negSlow = cb.newLabel();
+      Label done = cb.newLabel();
       cb.aload(a[0]);
       cb.checkcast(CD_HS_ARRAY);
+      cb.dup();
+      cb.invokevirtual(CD_HS_ARRAY, "length", MT_ARRAY_LENGTH); // [arr, len]
+      cb.lload(a[1]);
+      cb.lconst_0();
+      cb.lcmp();
+      cb.iflt(negSlow); // [arr, len]
+      cb.i2l();
+      cb.lload(a[1]);
+      cb.lcmp(); // [arr, cmp(len, idx)]
+      cb.ifle(slow); // len <= idx -> slow lane; stack: [arr]
+      cb.lload(a[1]);
+      cb.l2i();
+      cb.invokevirtual(CD_HS_ARRAY, "read", MT_ARRAY_READ);
+      cb.astore(r[0]);
+      cb.goto_(done);
+      cb.labelBinding(negSlow); // [arr, len]
+      cb.pop(); // [arr]
+      cb.labelBinding(slow); // [arr]
       EmitterSupport.emitExactInt(cb, a[1]);
       cb.invokevirtual(CD_HS_ARRAY, "read", MT_ARRAY_READ);
       cb.astore(r[0]);
+      cb.labelBinding(done);
     };
     Primops.Emitter unsafeFreeze = (cb, a, r) -> {
       cb.aload(a[0]);
