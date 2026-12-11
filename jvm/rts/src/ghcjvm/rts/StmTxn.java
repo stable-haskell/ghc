@@ -103,7 +103,9 @@ public final class StmTxn {
    * (read, write, validation, commit, retry-park); only the 9th distinct
    * TVar spills to the lazily allocated overflow maps.
    */
-  private static final int INLINE_CAP = 8;
+  // W288: package-private so {@link TVar#appendSnapshotIntoIfRoom} gates on
+  // the same capacity constant (same package; no API surface change).
+  static final int INLINE_CAP = 8;
 
   /*
    * Note [B3 Shared Lock-Order Comparator]
@@ -975,7 +977,11 @@ public final class StmTxn {
     if (!hasRead(tv)) {
       StmTxn owner = findEntryOwner(tv);
       if (owner == null) {
-        recordRead(tv, tv.snapshot());
+        // W288: zero-allocation inline append (see recordReadFast); the
+        // allocating Snapshot record runs only on a full inline log.
+        if (!recordReadFast(tv)) {
+          recordRead(tv, tv.snapshot());
+        }
       } else {
         recordRead(tv, owner.snapshotOf(tv));
         if (owner.hasWrite(tv)) {
@@ -1395,6 +1401,23 @@ public final class StmTxn {
     }
   }
 
+  /** W288: inline log size for the {@link TVar#appendSnapshotIntoIfRoom} capacity gate. */
+  int inlineLogSize() {
+    return inlineSize;
+  }
+
+  /**
+   * W288: zero-allocation first-read recording for the general tails (see
+   * Note [W288 Contended Snapshot Fast Logging] in {@link TVar}). Returns
+   * {@code true} when the SEQ-bracketed snapshot landed in the inline log;
+   * {@code false} on a full log, where the caller runs {@link #recordRead}
+   * with {@link TVar#snapshot} exactly as before. Caller guarantees no
+   * existing read entry and no ancestor owner for {@code tv}.
+   */
+  boolean recordReadFast(TVar tv) {
+    return tv.appendSnapshotIntoIfRoom(this);
+  }
+
   /**
    * R-5 test seam: install a snapshot taken via {@link TVar#snapshotSeam} into the
    * read set without a second production {@link TVar#snapshot()} call.
@@ -1452,7 +1475,11 @@ public final class StmTxn {
     }
     if (!hasRead(tv)) {
       StmTxn owner = findEntryOwner(tv);
-      recordRead(tv, owner == null ? tv.snapshot() : owner.snapshotOf(tv));
+      // W288: unowned first reads ride the zero-allocation inline append;
+      // owned reads and full logs keep the exact Snapshot record below.
+      if (owner != null || !recordReadFast(tv)) {
+        recordRead(tv, owner == null ? tv.snapshot() : owner.snapshotOf(tv));
+      }
     }
     putWrite(tv, value);
   }
@@ -1990,6 +2017,18 @@ public final class StmTxn {
       // under zero-alloc ordered inline locks (see lockInlineN) — no union
       // set, no lock-order list.
       int n = inlineSize;
+      // W288: 0-2 TVar logs validate over the dedicated direct lanes below
+      // (zero allocation, no lockInlineN selection, no 8-slot chain); the
+      // empty log is vacuously valid exactly as the old no-op lock trip was.
+      if (n == 0) {
+        return true;
+      }
+      if (n == 1) {
+        return validateInline1();
+      }
+      if (n == 2) {
+        return validateInline2();
+      }
       // W286-e05: 3-4 TVar logs validate over the 4-wide direct-slot lane.
       if (n == 3 || n == 4) {
         return validateSmall34(n);
@@ -2041,6 +2080,55 @@ public final class StmTxn {
       return readsValidLocked();
     } finally {
       unlockAll(locked);
+    }
+  }
+
+  /**
+   * W288: authoritative validation for an inline-only 1-TVar log. Acquires
+   * the single commit lock through {@link #acquireSingle} (plain stale probe
+   * plus TTAS spin — a stale observation already proves this validation
+   * false, versions being monotonic) and compares the acquire load against
+   * {@code sv0} under the held lock, exactly as {@link #readsValidLocked}.
+   * Zero allocation; the lock is released on every exit.
+   */
+  private boolean validateInline1() {
+    if (!acquireSingle(t0, sv0)) {
+      return false;
+    }
+    try {
+      return t0.version() == sv0;
+    } finally {
+      t0.commitLock.unlock();
+    }
+  }
+
+  /**
+   * W288: authoritative validation for an inline-only 2-TVar log. Acquires
+   * the ordered pair through {@link #acquireOrderedPair} (same
+   * {@code lockOrderId} order, same stale-probe early abort as the pair
+   * commit) and compares both acquire loads against {@code sv0}/{@code sv1}
+   * under the held locks, exactly as {@link #readsValidLocked}. Zero
+   * allocation; locks release in reverse order on every exit.
+   */
+  private boolean validateInline2() {
+    TVar first = t0;
+    TVar second = t1;
+    long firstExpect = sv0;
+    long secondExpect = sv1;
+    if (t1.lockOrderId < t0.lockOrderId) {
+      first = t1;
+      second = t0;
+      firstExpect = sv1;
+      secondExpect = sv0;
+    }
+    if (!acquireOrderedPair(first, second, firstExpect, secondExpect)) {
+      return false;
+    }
+    try {
+      return t0.version() == sv0 && t1.version() == sv1;
+    } finally {
+      second.commitLock.unlock();
+      first.commitLock.unlock();
     }
   }
 
@@ -2952,9 +3040,11 @@ public final class StmTxn {
    * single-held/TTAS probes (See Note [Single-Held Pre-Check Before the
    * Second Try-Lock], See Note [Slot-5 Ordered Try-Lock Commit]) still
    * catch invalidations that land after the fused probe. The single
-   * entry stays fully exempt and validates under its one lock: its one
-   * lock trip is cheaper than any probe-plus-branch on the dominant
-   * fresh outcome. The general path (3+-TVar inline, traced, overflow)
+   * entry rides the same probe discipline since W288 (see Note [W288
+   * Single-TVar Contended Acquisition]): under contention its one lock
+   * trip is exactly what a doomed commit must not pay, so it probes and
+   * spins like the pair entry and validates under the held lock. The
+   * general path (3+-TVar inline, traced, overflow)
    * keeps the shared scan: its lockInlineN acquisition has no
    * per-iteration probe, so the scan is its only early abort.
    * Generality is log-cardinality only (1-TVar transactions skip the
@@ -3328,6 +3418,44 @@ public final class StmTxn {
     return first.versionPlain() != firstExpect || second.versionPlain() != secondExpect;
   }
 
+  /**
+   * W288: single-TVar sibling of the {@link #acquireOrderedPair} first-lock
+   * arm (see Note [W288 Single-TVar Contended Acquisition] below). A plain
+   * stale observation aborts before any lock traffic; a contended lock is
+   * taken test-and-test-and-set style with a bounded spin re-probing
+   * staleness each iteration (versions are monotonic, so a stale spin
+   * observation proves the caller's under-lock validation would fail too),
+   * falling back to blocking {@code lock()} only when the budget is
+   * exhausted — the same CAS the old blocking entry used, so no AQS queue
+   * node is allocated on the spin-success path and no barrier changes
+   * (INV-RTS-004). Returns {@code true} with the lock held, {@code false}
+   * with the lock not held (caller aborts / reports invalid).
+   */
+  private static boolean acquireSingle(TVar tv, long expect) {
+    if (tv.versionPlain() != expect) {
+      return false;
+    }
+    if (!tv.commitLock.tryLock()) {
+      boolean held = false;
+      int spins = COMMIT_PAIR_SPIN_TRIES;
+      while (!held && tv.commitLock.isLocked()) {
+        if (tv.versionPlain() != expect) {
+          return false;
+        }
+        if (--spins == 0) {
+          tv.commitLock.lock();
+          held = true;
+        } else {
+          Thread.onSpinWait();
+        }
+      }
+      if (!held && !tv.commitLock.tryLock()) {
+        tv.commitLock.lock();
+      }
+    }
+    return true;
+  }
+
   /*
    * Note [Pair-Commit Pre-Lock Staleness Probe]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3519,6 +3647,31 @@ public final class StmTxn {
    * identity anywhere on this path (INV-QUAL-006).
    */
 
+  /*
+   * Note [W288 Single-TVar Contended Acquisition]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The dedicated 1-TVar commit used to enter through a bare blocking
+   * {@code commitLock.lock()}: every contended single-cell commit (the
+   * hot counter/balance shape) queued on the AQS, allocating a waiter
+   * node and parking the carrier even when the transaction was already
+   * doomed by a fresher version — while the 2-TVar pair entry right
+   * below/above it already aborted doomed commits lock-free and spun
+   * TTAS on a fresh one. The single entry now acquires through {@link
+   * #acquireSingle}: one plain version probe (monotonic versions make a
+   * stale observation decisive), then {@code tryLock}, then a bounded
+   * TTAS spin ({@code COMMIT_PAIR_SPIN_TRIES}, re-probing staleness per
+   * iteration), then the same blocking {@code lock()} fallback. The
+   * authoritative acquire-load validation in {@link #finishInline1Locked}
+   * still runs under the held lock, publication still goes through
+   * {@link TVar#publishWriteFused} payload-before-version, and the D-028
+   * post-release wake posting is unchanged (INV-RTS-002/004): only the
+   * doomed-commit lock trip and the spin-success AQS node are gone.
+   * {@link #validateInline1} rides the same acquisition, so validation
+   * of a stale 1-TVar log is likewise lock-free. Generality is
+   * log-cardinality only (exactly one distinct TVar on any workload) —
+   * no workload identity anywhere (INV-QUAL-006). Zero new flags.
+   */
+
   /**
    * P0 dedicated 1-TVar inline commit. Same contract as {@link #finishInline2}
    * restricted to {@code inlineSize == 1}: the single commit lock (no
@@ -3528,7 +3681,12 @@ public final class StmTxn {
    * #finishInline}). See Note [Single-TVar Inline Commit and Park].
    */
   private Outcome finishInline1() {
-    t0.commitLock.lock();
+    // See Note [W288 Single-TVar Contended Acquisition]: doomed contended
+    // commits abort here with zero lock traffic instead of parking.
+    if (!acquireSingle(t0, sv0)) {
+      note("stm-abort");
+      return Outcome.ABORTED;
+    }
     List<MessageWakeup> pending;
     try {
       pending = finishInline1Locked();

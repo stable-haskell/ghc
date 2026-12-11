@@ -332,6 +332,48 @@ public final class TVar {
     }
   }
 
+  /*
+   * Note [W288 Contended Snapshot Fast Logging]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The general (nested/overflow/full-log) transaction tails in
+   * {@link StmTxn#readSlow} and {@link StmTxn#write} used to record a
+   * first read of a cell no ancestor owned by allocating a fresh
+   * {@link Snapshot} ({@link #snapshot()}) and installing it through
+   * {@code recordRead}/{@code appendSlot} — one heap object per distinct
+   * TVar per such transaction, on exactly the contended {@code orElse}
+   * child and full-log shapes that already pay parent walks. The entry
+   * below folds the capacity gate into {@link #appendSnapshotInto}: when
+   * the inline log has room it stores the SEQ-bracketed (version, value)
+   * pair straight into the primitive slots (zero allocation, same
+   * acquire quadruple, same {@code SNAPSHOT_OPTIMISTIC_TRIPLES} bound,
+   * same {@code commitLock} fallback — only the {@link Snapshot} object
+   * and the dual-representation {@code appendSlot} fill are gone, and
+   * {@code snapAt} materializes the object lazily exactly as on every
+   * other fast path). When the inline log is full it returns {@code
+   * false} untouched and the caller runs the allocating overflow record
+   * verbatim, so overflow semantics and trace notes are unchanged
+   * (INV-RTS-004). The caller guarantees no existing read entry for this
+   * cell in the transaction (the same premise as {@link
+   * #appendSnapshotInto}); generality is log-cardinality only — no
+   * workload identity anywhere (INV-QUAL-006).
+   */
+
+  /**
+   * W288: zero-allocation snapshot append into {@code txn} when its inline
+   * log has room (see Note [W288 Contended Snapshot Fast Logging] above).
+   * Returns {@code false} without touching the log when the inline log is
+   * full, so the caller falls back to the allocating overflow record
+   * exactly as before. Caller guarantees no existing read entry for this
+   * TVar in {@code txn}.
+   */
+  boolean appendSnapshotIntoIfRoom(StmTxn txn) {
+    if (txn.inlineLogSize() >= StmTxn.INLINE_CAP) {
+      return false;
+    }
+    appendSnapshotInto(txn);
+    return true;
+  }
+
   /**
    * Wave 33I: single-capability zero-allocation snapshot append into
    * {@code txn}'s next inline slot. Caller-verified: the caller must have
