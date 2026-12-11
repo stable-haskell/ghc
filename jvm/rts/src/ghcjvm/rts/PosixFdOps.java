@@ -609,7 +609,17 @@ public final class PosixFdOps {
     /** The {@code open} input-source (path) probe label. */
     OPEN("PosixFdOps open"),
     /** The OFD {@code struct flock} span probe label. */
-    OFD("PosixFdOps fcntlOfdLock");
+    OFD("PosixFdOps fcntlOfdLock"),
+    /** W286 path-stat output probe label. */
+    STAT("PosixFdOps stat"),
+    /** W286 lstat output probe label. */
+    LSTAT("PosixFdOps lstat"),
+    /** W286 access input-path probe label. */
+    ACCESS("PosixFdOps access"),
+    /** W286 creat input-path probe label. */
+    CREAT("PosixFdOps creat"),
+    /** W286 chmod input-path probe label. */
+    CHMOD("PosixFdOps chmod");
 
     final String text;
 
@@ -1757,21 +1767,30 @@ public final class PosixFdOps {
    * native call and errno is untouched.
    */
   private static MemorySegment openPathSlice(Addr path) {
+    return pathSlice(path, "open", LiftedLabel.OPEN);
+  }
+
+  /**
+   * W286 generalized NUL-terminated path slice (the {@code open} discipline
+   * above, per-op refusal/probe labels): stat/lstat/access/creat/chmod
+   * paths ride the same bounded scan with no syscall on refusal.
+   */
+  private static MemorySegment pathSlice(Addr path, String what, LiftedLabel label) {
     // B3 I/O hot-path cold outlining: every refusal below rides a cold
     // helper so this entry carries zero string concatenation.
     if (path == null) {
-      throw refuseNullAddr("open");
+      throw refuseNullAddr(what);
     }
     if (path.profile() != Addr.Profile.NATIVE) {
-      throw refuseNonNative("open");
+      throw refuseNonNative(what);
     }
     if (!(path.owner instanceof NativeSegment seg) || seg.isClosed()) {
-      throw refuseClosedOwner("open");
+      throw refuseClosedOwner(what);
     }
     long offset = path.token;
     long size = seg.byteSize();
     if (offset < 0L || Long.compareUnsigned(offset, size) > 0) {
-      throw refuseOverrun("open", offset, 0L, size);
+      throw refuseOverrun(what, offset, 0L, size);
     }
     // Bounded NUL scan (the owner's remaining span is the bound): every
     // byte is probed through the segment, never past it.
@@ -1789,7 +1808,7 @@ public final class PosixFdOps {
     }
     // Input-direction lifted probe over exactly the bytes the kernel
     // reads (the NUL terminator rides along, never past it).
-    probeLifted(path, LiftedLabel.OPEN, seg, offset, len + 1);
+    probeLifted(path, label, seg, offset, len + 1);
     return mem.asSlice(offset, len + 1);
   }
 
@@ -2083,5 +2102,219 @@ public final class PosixFdOps {
       fds.refuseIfLiftedIntersect("PosixFdOps pipe2", offset, 8L);
     }
     return seg.segment().asSlice(offset, 8L);
+  }
+
+  /*
+   * Note [W286 Path Ops]
+   * ~~~~~~~~~~~~~~~~~~~~~
+   * The remaining {@code GHC.Internal.System.Posix.Internals} /
+   * {@code GHC.Internal.System.IO} path rows ({@code c_stat}/
+   * {@code __hscore_stat}, {@code lstat}/ {@code __hscore_lstat},
+   * {@code c_access}, {@code c_umask}, {@code c_pipe}, {@code c_creat},
+   * {@code c_chmod}, and the {@code openBinaryTempFile5} {@code
+   * __hscore_open} O_CREAT|O_EXCL shape above) share one lazy FFM
+   * binding, resolved per symbol from the frozen candidates exactly
+   * like {@link #pipeHandles} (never in the mandatory NAMES set, so a
+   * libc missing one row cannot fail the whole profile). stat/lstat
+   * resolve through {@link PosixStatFieldsOps#resolvedStatSymbol}
+   * (Darwin x86_64 {@code $INODE64}, bare elsewhere) with a bare-name
+   * fallback. Paths ride {@link #pathSlice}; stat buffers are
+   * output-validated at the pinned {@code sizeof(struct stat)} span;
+   * mode lanes refuse outside int32 before any syscall. Success
+   * preserves errno; {@code -1} publishes the captured C errno;
+   * {@code creat} mirror-commits like {@code open}; {@code umask}
+   * returns the previous mask and never fails, like C.
+   */
+
+  private static final int P_STAT = 0;
+  private static final int P_LSTAT = 1;
+  private static final int P_ACCESS = 2;
+  private static final int P_UMASK = 3;
+  private static final int P_CREAT = 4;
+  private static final int P_CHMOD = 5;
+  private static volatile MethodHandle[] pathOpHandles;
+
+  @SuppressWarnings("restricted")
+  private static MethodHandle[] pathOpHandles() {
+    MethodHandle[] h = pathOpHandles;
+    if (h != null) {
+      return h;
+    }
+    synchronized (SELECT_LOCK) {
+      h = pathOpHandles;
+      if (h != null) {
+        return h;
+      }
+      requireNativeAccess();
+      String[] logical = {"stat", "lstat", "access", "umask", "creat", "chmod"};
+      FunctionDescriptor[] descs = {
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+      };
+      h = new MethodHandle[logical.length];
+      for (int i = 0; i < logical.length; i++) {
+        String[] syms = i < 2
+            ? new String[] {PosixStatFieldsOps.resolvedStatSymbol(logical[i]), logical[i]}
+            : new String[] {logical[i]};
+        for (String candidate : PosixLibcLookup.candidates()) {
+          SymbolLookup lookup;
+          try {
+            lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+          } catch (RuntimeException e) {
+            continue;
+          }
+          for (String sym : syms) {
+            var found = lookup.find(sym);
+            if (found.isPresent()) {
+              try {
+                h[i] = Linker.nativeLinker().downcallHandle(found.get(), descs[i],
+                    Linker.Option.captureCallState("errno"));
+              } catch (RuntimeException e) {
+                h[i] = null;
+              }
+              break;
+            }
+          }
+          if (h[i] != null) {
+            break;
+          }
+        }
+      }
+      pathOpHandles = h;
+      return h;
+    }
+  }
+
+  private static MethodHandle pathOp(int index, String facade) {
+    MethodHandle h = pathOpHandles()[index];
+    if (h == null) {
+      throw refuseNoBinding(facade);
+    }
+    return h;
+  }
+
+  private static int checkedMode(long mode, String what) {
+    if (mode != (int) mode) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps " + what + " mode " + mode + " outside the int32 lane");
+    }
+    return (int) mode;
+  }
+
+  /** {@code int stat(const char* path, struct stat* buf)} ({@code __hscore_stat}). */
+  public static int stat(Addr path, Addr buf) {
+    return statLike(path, buf, P_STAT, "stat", LiftedLabel.STAT);
+  }
+
+  /** {@code int lstat(const char* path, struct stat* buf)} ({@code __hscore_lstat}). */
+  public static int lstat(Addr path, Addr buf) {
+    return statLike(path, buf, P_LSTAT, "lstat", LiftedLabel.LSTAT);
+  }
+
+  private static int statLike(Addr path, Addr buf, int index, String what, LiftedLabel label) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = pathOp(index, what);
+    MemorySegment cPath = pathSlice(path, what, label);
+    MemorySegment dst = storageSlice(buf, PosixTermOps.statStructSize(), what, true);
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, cPath, dst);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed(what, t);
+    }
+  }
+
+  /** {@code int access(const char* path, int mode)} ({@code c_access}). */
+  public static int access(Addr path, long mode) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = pathOp(P_ACCESS, "access");
+    int imode = checkedMode(mode, "access");
+    MemorySegment cPath = pathSlice(path, "access", LiftedLabel.ACCESS);
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, cPath, imode);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("access", t);
+    }
+  }
+
+  /** {@code mode_t umask(mode_t mask)} ({@code c_umask}): returns the previous mask. */
+  public static int umask(long mask) {
+    MethodHandle h = pathOp(P_UMASK, "umask");
+    int imask = checkedMode(mask, "umask");
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      return (int) h.invokeExact(state, imask);
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("umask", t);
+    }
+  }
+
+  /** {@code int creat(const char* path, mode_t mode)} ({@code c_creat}). */
+  public static int creat(Addr path, long mode) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = pathOp(P_CREAT, "creat");
+    int imode = checkedMode(mode, "creat");
+    MemorySegment cPath = pathSlice(path, "creat", LiftedLabel.CREAT);
+    synchronized (PosixFdTable.lifecycleLock()) {
+      MemorySegment state = ERRNO_STATE.get();
+      try {
+        int rc = (int) h.invokeExact(state, cPath, imode);
+        if (rc < 0) {
+          DeviceErrno.set(capturedErrno(state));
+        } else {
+          PosixFdTable.noteOpened(rc);
+          ofdReleaseLocked(rc);
+        }
+        return rc;
+      } catch (IllegalStateException e) {
+        throw e;
+      } catch (Throwable t) {
+        throw failed("creat", t);
+      }
+    }
+  }
+
+  /** {@code int chmod(const char* path, mode_t mode)} ({@code c_chmod}). */
+  public static int chmod(Addr path, long mode) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = pathOp(P_CHMOD, "chmod");
+    int imode = checkedMode(mode, "chmod");
+    MemorySegment cPath = pathSlice(path, "chmod", LiftedLabel.CHMOD);
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, cPath, imode);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("chmod", t);
+    }
+  }
+
+  /** {@code int pipe(int fds[2])} ({@code c_pipe}): {@link #pipe2} with no flags. */
+  public static int pipe(Addr fds) {
+    return pipe2(fds, 0L);
   }
 }

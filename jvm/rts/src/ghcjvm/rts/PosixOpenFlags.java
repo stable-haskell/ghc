@@ -38,6 +38,16 @@ public final class PosixOpenFlags {
   /** No-op on Unix; nonzero only on Windows runtimes. */
   public static final int O_BINARY = 0;
 
+  // Platform-identical access(2) mode bits (POSIX <unistd.h>).
+  /** Existence probe ({@code F_OK}). */
+  public static final int F_OK = 0;
+  /** Readability probe ({@code R_OK}). */
+  public static final int R_OK = 4;
+  /** Writability probe ({@code W_OK}). */
+  public static final int W_OK = 2;
+  /** Executability probe ({@code X_OK}). */
+  public static final int X_OK = 1;
+
   // Platform-identical fcntl commands and close-on-exec flag (POSIX).
   /** Duplicate file descriptor ({@code F_DUPFD} not exposed here). */
   public static final int F_GETFD = 1;
@@ -254,6 +264,18 @@ public final class PosixOpenFlags {
       case "o_binary":
       case "O_BINARY":
         return O_BINARY;
+      case "f_ok":
+      case "F_OK":
+        return F_OK;
+      case "r_ok":
+      case "R_OK":
+        return R_OK;
+      case "w_ok":
+      case "W_OK":
+        return W_OK;
+      case "x_ok":
+      case "X_OK":
+        return X_OK;
       case "o_append":
       case "O_APPEND":
         return darwin ? DARWIN_O_APPEND : LINUX_O_APPEND;

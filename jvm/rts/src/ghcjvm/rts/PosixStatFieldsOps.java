@@ -221,6 +221,25 @@ public final class PosixStatFieldsOps {
     return (mode & S_IFMT) == 0140000L ? 1 : 0;
   }
 
+  /** {@code S_ISLNK}: 1 when {@code (mode & S_IFMT) == S_IFLNK}, else 0. */
+  public static int sIsLnk(long mode) {
+    return (mode & S_IFMT) == 0120000L ? 1 : 0;
+  }
+
+  /**
+   * The exact native symbol for a path-stat row ({@code stat}/{@code
+   * lstat}) on this JVM: the {@code $INODE64} suffixed name on Darwin
+   * x86_64 (the {@code PosixTermOps.fstat} discipline), the bare name
+   * elsewhere. Pure metadata; never touches errno.
+   */
+  static String resolvedStatSymbol(String logical) {
+    if (("stat".equals(logical) || "lstat".equals(logical))
+        && PosixTermOps.isDarwinX86_64()) {
+      return logical + "$INODE64";
+    }
+    return logical;
+  }
+
   // ---- Addr bridging (PosixTermOps discipline) ----
 
   private static NativeSegment segOf(Addr a, String op) {
