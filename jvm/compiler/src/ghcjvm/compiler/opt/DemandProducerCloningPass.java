@@ -25,6 +25,7 @@ import ghcjvm.rts.Json;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -116,6 +117,29 @@ import java.util.Set;
  * tycon and binds nothing the clone decision could observe. Demand
  * classification (outer-box vs field-strict) follows the data
  * alternative's binders exactly as before.
+ *
+ * <p>Note [Single-use let-variable scrutinee look-through]
+ * A demanding case frequently scrutinizes a single-use let variable
+ * whose thunk body is the producer call itself:
+ * {@code let r = f x in case r of Con ... -> ...}. The direct
+ * scrutinee shape sees only the variable entry {@code App(r, [])} and
+ * recorded no demand. Look-through recognizes exactly that shape,
+ * fail-closed: the let is non-recursive, the variable is bound once
+ * in its group, its right-hand side is a 0-argument closure whose
+ * body past ticks is a call node, the variable has exactly one
+ * shadow-aware use in the group (counted over the let body and the
+ * sibling right-hand sides), the producer key is neither a group key
+ * nor shadowed at the let, and no intervening binder rebinds the
+ * variable key (See Note [Clone retarget shadowing]). Demand kind is
+ * classified by the very same {@code demandingDataAlt} /
+ * two-level rules as a direct call. Retargeting swaps only the callee
+ * identity inside the thunk body -- the precise {@code App} node the
+ * planner recorded, rebuild under its tick spine -- so the call is
+ * still entered exactly when the single scrutinee use demands it:
+ * no evaluation moves, exception order is unchanged, and no binder is
+ * added, dropped, or substituted, so {@link JstgVerify} scoping is
+ * untouched. A multi-use, recursive, capturing, or shadowed variable
+ * records nothing, exactly like an ineligible direct call.
  *
  * <p>Note [B3 Opt Pass Throughput]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -230,7 +254,7 @@ public final class DemandProducerCloningPass implements JstgPass {
     // Phase 2: retarget demanding scrutinee calls at the emitted clones.
     // The complete clone map is known, so group order cannot matter.
     Retargeter rt = new Retargeter(ctx, cloneIdents, retargetCpr, retargetStrict,
-        planner.producerArity(), planner.producerSingle(), doc);
+        planner.producerArity(), planner.producerSingle(), planner.letVarTargets(), doc);
     List<Item> out = new ArrayList<>(items.size());
     for (int ti = 0, tn = items.size(); ti < tn; ti++) {
       Item item = items.get(ti);
@@ -279,11 +303,55 @@ public final class DemandProducerCloningPass implements JstgPass {
 
   /** Eligibility analysis plus demand collection over the whole module. */
   private static final class Planner {
+    /** One look-through candidate: the producer call node in a thunk body. */
+    private record LetThunkInfo(App app) {}
+
     private final Doc doc;
     private final Map<String, Bind> topBinds = new LinkedHashMap<>();
     private final Map<String, Set<String>> groupKeys = new HashMap<>();
     private final Map<String, Integer> producerArity = new HashMap<>();
     private final Map<String, Boolean> producerSingle = new HashMap<>();
+    // See Note [Single-use let-variable scrutinee look-through]: stack of
+    // innermost let entries (null value = shadow marker) plus the identity
+    // map from recorded thunk-body call nodes to their demand kind
+    // (TRUE = field-strict, FALSE = outer-box).
+    private final List<Map.Entry<String, LetThunkInfo>> letEnv = new ArrayList<>();
+    private final Map<App, Boolean> letVarTargets = new IdentityHashMap<>();
+
+    /** Recorded let-thunk call nodes to demand kind, by node identity. */
+    Map<App, Boolean> letVarTargets() {
+      return letVarTargets;
+    }
+
+    private int letEnvMark() {
+      return letEnv.size();
+    }
+
+    private void letEnvPush(String key, LetThunkInfo info) {
+      // SimpleEntry (not Map.entry): null values are shadow markers.
+      letEnv.add(new java.util.AbstractMap.SimpleEntry<>(key, info));
+    }
+
+    private void letEnvRestore(int mark) {
+      while (letEnv.size() > mark) {
+        letEnv.remove(letEnv.size() - 1);
+      }
+    }
+
+    /** Innermost let entry for {@code key}, or null when shadowed/absent. */
+    private LetThunkInfo letEnvGet(String key) {
+      for (int i = letEnv.size() - 1; i >= 0; i--) {
+        Map.Entry<String, LetThunkInfo> e = letEnv.get(i);
+        if (e.getKey().equals(key)) {
+          return e.getValue();
+        }
+      }
+      return null;
+    }
+
+    private void letEnvShadow(String key) {
+      letEnv.add(new java.util.AbstractMap.SimpleEntry<>(key, null));
+    }
 
     Planner(Doc doc) {
       this.doc = doc;
@@ -332,15 +400,18 @@ public final class DemandProducerCloningPass implements JstgPass {
               // See Note [Clone retarget shadowing]: a top-level formal
               // reusing a producer key shadows it for the whole body.
               int mark = scope.mark();
+              int envMark = letEnvMark();
               List<Binder> formals = c.args();
               for (int j = 0, m = formals.size(); j < m; j++) {
                 Binder a = formals.get(j);
                 if (a != null && a.id() != null) {
                   scope.push(a.id().key());
+                  letEnvShadow(a.id().key());
                 }
               }
               collectFromExpr(c.body(), demands, scope);
               scope.restore(mark);
+              letEnvRestore(envMark);
             }
           }
         }
@@ -358,57 +429,100 @@ public final class DemandProducerCloningPass implements JstgPass {
         // the shadowing local, never the top-level producer.
         if (s != null && s.fun() != null && !scope.contains(s.fun().key())) {
           noteDemand(s, c, demands);
+        } else if (s != null && s.fun() != null && s.args() != null
+            && s.args().isEmpty()) {
+          // See Note [Single-use let-variable scrutinee look-through].
+          LetThunkInfo info = letEnvGet(s.fun().key());
+          if (info != null) {
+            Boolean kind = demandKind(info.app(), c);
+            if (kind != null) {
+              Demand d = demands.computeIfAbsent(info.app().fun().key(),
+                  k -> new Demand());
+              if (kind) {
+                d.strictFields = true;
+              } else {
+                d.cpr = true;
+              }
+              letVarTargets.put(info.app(), kind);
+            }
+          }
         }
         int mark = scope.mark();
+        int envMark = letEnvMark();
         if (c.binder() != null && c.binder().id() != null) {
           scope.push(c.binder().id().key());
+          letEnvShadow(c.binder().id().key());
         }
         List<Alt> caseAlts = c.alts();
         for (int i = 0, n = caseAlts.size(); i < n; i++) {
           Alt a = caseAlts.get(i);
           int alt = scope.mark();
+          int altEnv = letEnvMark();
           if (a.binders() != null) {
             List<Binder> altBinders = a.binders();
             for (int j = 0, m = altBinders.size(); j < m; j++) {
               Binder bd = altBinders.get(j);
               if (bd != null && bd.id() != null) {
                 scope.push(bd.id().key());
+                letEnvShadow(bd.id().key());
               }
             }
           }
           collectFromExpr(a.rhs(), demands, scope);
           scope.restore(alt);
+          letEnvRestore(altEnv);
         }
         scope.restore(mark);
+        letEnvRestore(envMark);
         return;
       }
       if (e instanceof LetE l) {
         // See Note [Clone retarget shadowing]: group keys shadow up front.
+        // See Note [Single-use let-variable scrutinee look-through]:
+        // candidates are computed against the outer scope, before any
+        // group key is pushed.
         int mark = scope.mark();
+        int envMark = letEnvMark();
         List<Bind> letBinds = l.binds();
+        Set<String> groupKeySet = new HashSet<>();
+        Map<String, Integer> keyCounts = new HashMap<>();
         for (int i = 0, n = letBinds.size(); i < n; i++) {
           Bind b = letBinds.get(i);
           if (b.binder() != null && b.binder().id() != null) {
-            scope.push(b.binder().id().key());
+            groupKeySet.add(b.binder().id().key());
+            keyCounts.merge(b.binder().id().key(), 1, Integer::sum);
+          }
+        }
+        Map<String, Integer> uses = l.rec() ? Map.of() : countGroupUses(l, groupKeySet);
+        for (int i = 0, n = letBinds.size(); i < n; i++) {
+          Bind b = letBinds.get(i);
+          if (b.binder() != null && b.binder().id() != null) {
+            String bk = b.binder().id().key();
+            letEnvPush(bk, letVarCandidate(b, l, groupKeySet, keyCounts, uses, scope));
+            scope.push(bk);
           }
         }
         for (int i = 0, n = letBinds.size(); i < n; i++) {
           Bind b = letBinds.get(i);
           if (b.rhs() instanceof Closure c) {
             int body = scope.mark();
+            int bodyEnv = letEnvMark();
             List<Binder> formals = c.args();
             for (int j = 0, m = formals.size(); j < m; j++) {
               Binder a = formals.get(j);
               if (a != null && a.id() != null) {
                 scope.push(a.id().key());
+                letEnvShadow(a.id().key());
               }
             }
             collectFromExpr(c.body(), demands, scope);
             scope.restore(body);
+            letEnvRestore(bodyEnv);
           }
         }
         collectFromExpr(l.body(), demands, scope);
         scope.restore(mark);
+        letEnvRestore(envMark);
         return;
       }
       if (e instanceof TickE t) {
@@ -422,30 +536,187 @@ public final class DemandProducerCloningPass implements JstgPass {
      * immediately unboxes the returned single-constructor result).
      */
     private void noteDemand(App s, CaseE c, Map<String, Demand> demands) {
+      Boolean kind = demandKind(s, c);
+      if (kind == null) {
+        return;
+      }
+      Demand d = demands.computeIfAbsent(s.fun().key(), k -> new Demand());
+      if (kind) {
+        d.strictFields = true;
+      } else {
+        d.cpr = true;
+      }
+    }
+
+    /**
+     * Demand kind a saturated call to an eligible producer records at
+     * case {@code c}: {@code TRUE} = field-strict clone, {@code FALSE} =
+     * outer-box clone, null = no demand. Shared by direct scrutinee
+     * calls and single-use let-variable look-through, so both classify
+     * by exactly the same rules. See Notes [Default-arm demand] and
+     * [Two-level strict field scrutiny].
+     */
+    private Boolean demandKind(App s, CaseE c) {
       String key = s.fun().key();
       int arity = s.args() == null ? 0 : s.args().size();
       if (!isEligibleProducer(key, arity)) {
-        return;
+        return null;
       }
-      // See Note [Default-arm demand].
       Alt alt = demandingDataAlt(c);
       if (alt != null) {
-        // See Note [Two-level strict field scrutiny]: the 1-level
-        // $cpr/$strictFields classification is single-constructor only.
         if (!isSingleCtorProducer(key)) {
-          return;
+          return null;
         }
-        Demand d = demands.computeIfAbsent(key, k -> new Demand());
-        if (alt.binders() == null || alt.binders().isEmpty()) {
-          d.cpr = true;
-        } else {
-          d.strictFields = true;
+        return alt.binders() == null || alt.binders().isEmpty()
+            ? Boolean.FALSE : Boolean.TRUE;
+      }
+      if (strictTwoLevelAlts(doc, c)) {
+        return Boolean.TRUE;
+      }
+      return null;
+    }
+
+    /**
+     * Look-through candidate for one let bind, or null (fail closed).
+     * See Note [Single-use let-variable scrutinee look-through]. The
+     * outer {@code scope} is read before any group key is pushed, so a
+     * producer key shadowed at the let (or bound in the group itself)
+     * never qualifies.
+     */
+    private LetThunkInfo letVarCandidate(Bind b, LetE l, Set<String> groupKeySet,
+        Map<String, Integer> keyCounts, Map<String, Integer> uses, Scope scope) {
+      if (l.rec() || b.binder() == null || b.binder().id() == null
+          || !(b.rhs() instanceof Closure c) || !c.args().isEmpty()) {
+        return null;
+      }
+      String key = b.binder().id().key();
+      if (keyCounts.getOrDefault(key, 0) != 1 || uses.getOrDefault(key, 0) != 1) {
+        return null;
+      }
+      Expr body = c.body();
+      while (body instanceof TickE t) {
+        body = t.body();
+      }
+      if (!(body instanceof App s) || s.fun() == null || s.args() == null
+          || s.args().isEmpty()) {
+        return null;
+      }
+      String producerKey = s.fun().key();
+      if (groupKeySet.contains(producerKey) || scope.contains(producerKey)) {
+        return null;
+      }
+      return new LetThunkInfo(s);
+    }
+
+    /**
+     * Shadow-aware use counts of every group key over the let body and
+     * all sibling right-hand sides. A non-recursive sibling mention of
+     * a group key names an outer binding; counting it can only
+     * overcount (fail closed), never undercount this group's variable.
+     */
+    private static Map<String, Integer> countGroupUses(LetE l, Set<String> targets) {
+      Map<String, Integer> counts = new HashMap<>();
+      countUsesInto(l.body(), targets, new Scope(), counts);
+      for (Bind b : l.binds()) {
+        countBindUses(b, targets, counts);
+      }
+      return counts;
+    }
+
+    private static void countBindUses(Bind b, Set<String> targets,
+        Map<String, Integer> counts) {
+      Scope scope = new Scope();
+      if (b.rhs() instanceof Closure c) {
+        for (Ident f : c.free()) {
+          if (f != null) {
+            countKey(f.key(), targets, scope, counts);
+          }
         }
+        for (Binder a : c.args()) {
+          if (a != null && a.id() != null) {
+            scope.push(a.id().key());
+          }
+        }
+        countUsesInto(c.body(), targets, scope, counts);
+      } else if (b.rhs() instanceof ConRhs cr) {
+        countArgs(cr.args(), targets, scope, counts);
+      }
+    }
+
+    private static void countKey(String key, Set<String> targets, Scope scope,
+        Map<String, Integer> counts) {
+      if (key != null && targets.contains(key) && !scope.contains(key)) {
+        counts.merge(key, 1, Integer::sum);
+      }
+    }
+
+    private static void countArgs(List<Arg> args, Set<String> targets, Scope scope,
+        Map<String, Integer> counts) {
+      if (args == null) {
         return;
       }
-      // See Note [Two-level strict field scrutiny].
-      if (strictTwoLevelAlts(doc, c)) {
-        demands.computeIfAbsent(key, k -> new Demand()).strictFields = true;
+      for (Arg a : args) {
+        if (a instanceof VarArg v && v.id() != null) {
+          countKey(v.id().key(), targets, scope, counts);
+        }
+      }
+    }
+
+    private static void countUsesInto(Expr e, Set<String> targets, Scope scope,
+        Map<String, Integer> counts) {
+      if (e instanceof App a) {
+        if (a.fun() != null) {
+          countKey(a.fun().key(), targets, scope, counts);
+        }
+        countArgs(a.args(), targets, scope, counts);
+      } else if (e instanceof ConE ce) {
+        countArgs(ce.args(), targets, scope, counts);
+      } else if (e instanceof OpE op) {
+        countArgs(op.args(), targets, scope, counts);
+      } else if (e instanceof CaseE c) {
+        countUsesInto(c.scrut(), targets, scope, counts);
+        int mark = scope.mark();
+        if (c.binder() != null && c.binder().id() != null) {
+          scope.push(c.binder().id().key());
+        }
+        for (Alt a : c.alts()) {
+          int alt = scope.mark();
+          if (a.binders() != null) {
+            for (Binder bd : a.binders()) {
+              if (bd != null && bd.id() != null) {
+                scope.push(bd.id().key());
+              }
+            }
+          }
+          countUsesInto(a.rhs(), targets, scope, counts);
+          scope.restore(alt);
+        }
+        scope.restore(mark);
+      } else if (e instanceof LetE l) {
+        int mark = scope.mark();
+        Set<String> group = new HashSet<>();
+        for (Bind b : l.binds()) {
+          if (b.binder() != null && b.binder().id() != null) {
+            group.add(b.binder().id().key());
+          }
+        }
+        if (l.rec()) {
+          for (String k : group) {
+            scope.push(k);
+          }
+        }
+        for (Bind b : l.binds()) {
+          countBindUses(b, targets, counts);
+        }
+        if (!l.rec()) {
+          for (String k : group) {
+            scope.push(k);
+          }
+        }
+        countUsesInto(l.body(), targets, scope, counts);
+        scope.restore(mark);
+      } else if (e instanceof TickE t) {
+        countUsesInto(t.body(), targets, scope, counts);
       }
     }
 
@@ -1131,18 +1402,20 @@ public final class DemandProducerCloningPass implements JstgPass {
     private final Map<String, String> retargetStrict;
     private final Map<String, Integer> producerArity;
     private final Map<String, Boolean> producerSingle;
+    private final Map<App, Boolean> letVarTargets;
     private final Doc doc;
 
     Retargeter(OptCtx ctx, Map<String, Ident> cloneIdents,
         Map<String, String> retargetCpr, Map<String, String> retargetStrict,
         Map<String, Integer> producerArity, Map<String, Boolean> producerSingle,
-        Doc doc) {
+        Map<App, Boolean> letVarTargets, Doc doc) {
       this.ctx = ctx;
       this.cloneIdents = cloneIdents;
       this.retargetCpr = retargetCpr;
       this.retargetStrict = retargetStrict;
       this.producerArity = producerArity;
       this.producerSingle = producerSingle;
+      this.letVarTargets = letVarTargets;
       this.doc = doc;
     }
 
@@ -1175,6 +1448,25 @@ public final class DemandProducerCloningPass implements JstgPass {
      */
     private Bind rewriteNestedBind(Bind b, Scope scope) {
       if (b.rhs() instanceof Closure c) {
+        // See Note [Single-use let-variable scrutinee look-through]: the
+        // planner recorded this precise thunk-body call node (identity
+        // keyed, so no shadow recheck can misfire); swap only its callee
+        // identity under the original tick spine.
+        App target = demandingApp(c.body());
+        Boolean fieldDemand = target == null ? null : letVarTargets.get(target);
+        if (fieldDemand != null && target.fun() != null) {
+          String cloneKey = fieldDemand
+              ? retargetStrict.get(target.fun().key())
+              : retargetCpr.get(target.fun().key());
+          Ident cloneId = cloneKey == null ? null : cloneIdents.get(cloneKey);
+          if (cloneId != null) {
+            ctx.recordMatch(NAME, CALLSITE_RETARGETED);
+            ctx.recordRewrite(NAME, CALLSITE_RETARGETED);
+            Expr rebuilt = retargetScrutinee(c.body(), target, cloneId);
+            return new Bind(b.binder(), new Closure(c.update(), c.ccs(), c.free(),
+                c.args(), rebuilt, c.typeReps(), c.deadEnd()));
+          }
+        }
         int mark = scope.mark();
         List<Binder> formals = c.args();
         for (int i = 0, n = formals.size(); i < n; i++) {

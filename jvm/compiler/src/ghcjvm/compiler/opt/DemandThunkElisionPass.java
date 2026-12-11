@@ -63,7 +63,8 @@ import java.util.Set;
  *       and the use reachable from the {@code let} body through
  *       {@code LetE}-body / {@code CaseE}-scrutinee spine positions only
  *       (never under a lambda, a case alternative, or a heap constructor),
- *       with no tick crossed and no shadowing of the right-hand side's free
+ *       with ticks transparent (See Note [Tick-transparent strict-let
+ *       elision]) and no shadowing of the right-hand side's free
  *       variables. Demand must be <em>demands-first</em> (the callee cases
  *       the formal on entry, derived locally, so the hoisted evaluation
  *       cannot overtake any other effect) or, for frontend {@code S} demand
@@ -1683,6 +1684,29 @@ public final class DemandThunkElisionPass implements JstgPass {
 
   // ---------------------------------------------------- strict-call rule
 
+  /*
+   * Note [Tick-transparent strict-let elision]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * GHC routinely wraps the demanding call, primop, or entering use in
+   * cost-centre ticks: {@code let t = RHS in tick[f ... t ...]}. The
+   * strict-call-arg, strict-op-arg, and trivial-inline rules refused
+   * every tick-crossed single use ({@code occ.ticks() != 0}), leaving the
+   * thunk, its update frame, and its indirection in place on exactly the
+   * profiled programs that measure them. Ticks bind nothing and evaluate
+   * nothing (See Note [Tick-transparent enclosing-case collapse], which
+   * already relies on this), and every rewrite here is strictly local
+   * to the use node: {@code replaceNode}/{@code replaceOpNode} descend
+   * tick spines and rebuild them verbatim, so the inserted
+   * {@code case RHS of t -> ...} (or the inlined value/indirection) sits
+   * inside exactly the ticks that wrapped the use. Evaluation point,
+   * demand order, and exception ordering are therefore unchanged: the
+   * right-hand side is entered under the same ticks, at the same program
+   * point, as the thunk entry it replaces. Every other veto (capture,
+   * shadowing of the right-hand side's free variables, suspicious
+   * primops, demand kind, totality) still fails closed, ticks first or
+   * not; the recorded tick count is retained for attribution but no
+   * longer decides eligibility.
+   */
   /**
    * {@code let t = RHS in E[f ... t ...]} with the single use at strict
    * argument {@code i} of a saturated call to a known function becomes
@@ -1700,12 +1724,13 @@ public final class DemandThunkElisionPass implements JstgPass {
    * the call -- no evaluation is hoisted above the case, and a divergent
    * right-hand side still diverges only on the paths that demanded it.
    * Uses under a nested closure or heap capture stay vetoed via {@code
-   * captured}, and tick-crossed paths via {@code ticks}, so only
-   * same-point demanded positions are admitted.
+   * captured}; tick spines are transparent (See Note [Tick-transparent
+   * strict-let elision]), so only same-point demanded positions are
+   * admitted.
    */
   private Expr tryStrictCallArg(OptCtx ctx, Doc doc, LetE let, Bind b, Closure c,
       Occ occ, Map<String, StrictSig> env) {
-    if (occ.parent() != Parent.CALL_ARG || occ.node() == null || occ.ticks() != 0
+    if (occ.parent() != Parent.CALL_ARG || occ.node() == null
         || occ.captured()) {
       return null;
     }
@@ -1831,7 +1856,7 @@ public final class DemandThunkElisionPass implements JstgPass {
    * See Note [Strict primop arguments].
    */
   private Expr tryStrictOpArg(OptCtx ctx, Doc doc, LetE let, Bind b, Closure c, Occ occ) {
-    if (occ.parent() != Parent.OP_ARG || occ.opNode() == null || occ.ticks() != 0
+    if (occ.parent() != Parent.OP_ARG || occ.opNode() == null
         || occ.captured() || occ.opIndex() < 0
         || occ.opIndex() >= occ.opNode().args().size()) {
       return null;
@@ -1942,7 +1967,7 @@ public final class DemandThunkElisionPass implements JstgPass {
    * calls] for why arm-local replacement preserves strictness.
    */
   private Expr tryTrivialInline(OptCtx ctx, LetE let, Bind b, Closure c, Occ occ) {
-    if (!occ.enter() || occ.node() == null || occ.ticks() != 0 || occ.captured()) {
+    if (!occ.enter() || occ.node() == null || occ.captured()) {
       return null;
     }
     Expr rhs = c.body();
