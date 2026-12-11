@@ -112,15 +112,30 @@ final class SingleEntryThunkLowering {
    * allocating path.
    */
   static boolean canInlineForce(LetE let, Bind bind) {
+    return eligibleForceBytes(let, bind) >= 0;
+  }
+
+  /**
+   * W293: the one eligibility-plus-budget probe behind
+   * {@link #canInlineForce}, {@link #planInlineForce}, and
+   * {@link #planGraalInlineForce}. The old shapes each re-ran the full
+   * {@link #isEligible} proof, re-checked the closure shape, and (for the
+   * Graal plan) allocated an {@code Optional} plus plan record only to
+   * discard them. One probe returns the estimated bytes, or -1 when the
+   * bind is ineligible, malformed, or over budget; verdicts are identical
+   * to the three separate shapes.
+   */
+  private static long eligibleForceBytes(LetE let, Bind bind) {
     if (!isEligible(let, bind)) {
-      return false;
+      return -1;
     }
     // isEligible proved rhs is a 0-arg single-entry Closure; re-check the
     // shape before reading its body so a racing/malformed frame fails closed.
     if (!(bind.rhs() instanceof Closure cl) || cl.body() == null) {
-      return false;
+      return -1;
     }
-    return estimateForceBytes(cl.body()) <= MAX_FORCE_INLINE_BYTES;
+    long est = estimateForceBytes(cl.body());
+    return est <= MAX_FORCE_INLINE_BYTES ? est : -1;
   }
 
   /**
@@ -180,14 +195,8 @@ final class SingleEntryThunkLowering {
    * the allocating single-entry or legacy updatable path).
    */
   static Optional<InlineForcePlan> planInlineForce(LetE let, Bind bind) {
-    if (!isEligible(let, bind)) {
-      return Optional.empty();
-    }
-    if (!(bind.rhs() instanceof Closure cl) || cl.body() == null) {
-      return Optional.empty();
-    }
-    long est = estimateForceBytes(cl.body());
-    if (est > MAX_FORCE_INLINE_BYTES) {
+    long est = eligibleForceBytes(let, bind);
+    if (est < 0) {
       return Optional.empty();
     }
     return Optional.of(new InlineForcePlan(est));
@@ -242,18 +251,21 @@ final class SingleEntryThunkLowering {
       case TickE t -> graalForceBytes(t.body(), depth);
       case LitE ignored -> 4;
       case App a -> {
-        if (a.fun() == null || a.args() == null || a.args().size() > 3
-            || a.args().stream().anyMatch(java.util.Objects::isNull)) {
+        // W293: plain loop (see hasNullArg): the old stream allocated a
+        // spliterator plus lambda per node on this hot estimate path and
+        // blocked C2/Graal inlining of the estimator itself.
+        List<Arg> aArgs = a.args();
+        if (a.fun() == null || aArgs == null || aArgs.size() > 3 || hasNullArg(aArgs)) {
           yield GRAAL_OVER_BUDGET;
         }
-        yield 6 + 3 * a.args().size();
+        yield 6 + 3 * aArgs.size();
       }
       case ConE c -> {
-        if (c.con() == null || c.args() == null || c.args().size() > 3
-            || c.args().stream().anyMatch(java.util.Objects::isNull)) {
+        List<Arg> cArgs = c.args();
+        if (c.con() == null || cArgs == null || cArgs.size() > 3 || hasNullArg(cArgs)) {
           yield GRAAL_OVER_BUDGET;
         }
-        yield 8 + 4 * c.args().size();
+        yield 8 + 4 * cArgs.size();
       }
       case CaseE c -> {
         if (c.alts() == null || c.alts().isEmpty() || c.alts().size() > 2) {
@@ -276,6 +288,16 @@ final class SingleEntryThunkLowering {
       case OpE ignored -> GRAAL_OVER_BUDGET;
       case LetE ignored -> GRAAL_OVER_BUDGET;
     };
+  }
+
+  /** True when any element of {@code args} is null (W293 stream-free scan). */
+  private static boolean hasNullArg(List<Arg> args) {
+    for (int i = 0; i < args.size(); i++) {
+      if (args.get(i) == null) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -323,7 +345,9 @@ final class SingleEntryThunkLowering {
    * over-budget body yields {@link Optional#empty()}.
    */
   static Optional<GraalInlinePlan> planGraalInlineForce(LetE let, Bind bind) {
-    if (planInlineForce(let, bind).isEmpty()) {
+    // W293: one allocation-free probe (see eligibleForceBytes) instead of
+    // building and discarding a HotSpot-tier Optional<InlineForcePlan>.
+    if (eligibleForceBytes(let, bind) < 0) {
       return Optional.empty();
     }
     if (!(bind.rhs() instanceof Closure cl) || cl.body() == null) {
@@ -483,17 +507,45 @@ final class SingleEntryThunkLowering {
    * nested closures.
    */
   record PathUses(int maxCount, boolean allForcing) {
+    /**
+     * Note [W293 interned path uses]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * {@code maxCount} saturates at 2 and {@code allForcing} is a boolean,
+     * so only six distinct summaries exist. The eligibility walk composed
+     * a fresh record per node (one allocation per {@code then} and per
+     * {@code mention}); interning all six values makes composition
+     * allocation-free and keeps the walkers small enough for C2/Graal to
+     * inline into their hot callers. Values are equal by construction:
+     * {@link #of} is the only internal producer, and the canonical
+     * constructor remains for callers that build a summary directly.
+     */
     static final PathUses NONE = new PathUses(0, true);
+    static final PathUses NONE_NONFORCING = new PathUses(0, false);
+    static final PathUses ONE_FORCING = new PathUses(1, true);
+    static final PathUses ONE_NONFORCING = new PathUses(1, false);
+    static final PathUses VETO = new PathUses(2, false);
+    static final PathUses TWO_FORCING = new PathUses(2, true);
+
+    /** The interned summary for {@code (count, forcing)}; count clamps to [0, 2]. */
+    static PathUses of(int count, boolean forcing) {
+      if (count <= 0) {
+        return forcing ? NONE : NONE_NONFORCING;
+      }
+      if (count == 1) {
+        return forcing ? ONE_FORCING : ONE_NONFORCING;
+      }
+      return forcing ? TWO_FORCING : VETO;
+    }
 
     /** Sequential composition: counts add (capped), forcing conjoins. */
     PathUses then(PathUses next) {
-      return new PathUses(Math.min(2, maxCount + next.maxCount), allForcing && next.allForcing);
+      return of(Math.min(2, maxCount + next.maxCount), allForcing && next.allForcing);
     }
   }
 
   /** One mention: forcing exactly when it is demanded in place. */
   private static PathUses mention(boolean forcing) {
-    return new PathUses(1, forcing);
+    return PathUses.of(1, forcing);
   }
 
   /**
@@ -672,7 +724,7 @@ final class SingleEntryThunkLowering {
           worst = Math.max(worst, arm.maxCount());
           forcing = forcing && arm.allForcing();
         }
-        PathUses arms = new PathUses(Math.min(2, worst), forcing);
+        PathUses arms = PathUses.of(Math.min(2, worst), forcing);
         return scrut.then(arms);
       }
       case LetE l -> {
@@ -922,9 +974,13 @@ final class SingleEntryThunkLowering {
 
   /** B3: allocation-free ASCII case-insensitive substring search (see above). */
   private static boolean containsFolded(String hay, String needle) {
+    // W293: lengths hoisted once (the old shape re-read both lengths in
+    // every inner-loop bound check on this per-primop scan).
+    int hayLen = hay.length();
+    int needleLen = needle.length();
     outer:
-    for (int i = 0; i + needle.length() <= hay.length(); i++) {
-      for (int j = 0; j < needle.length(); j++) {
+    for (int i = 0; i + needleLen <= hayLen; i++) {
+      for (int j = 0; j < needleLen; j++) {
         if (foldAscii(hay.charAt(i + j)) != needle.charAt(j)) {
           continue outer;
         }

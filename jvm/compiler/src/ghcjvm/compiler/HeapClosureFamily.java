@@ -296,6 +296,11 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
         }
         found = r;
         count++;
+        // W293: a second non-void lane already decides the refusal
+        // (count != 1); stop instead of scanning the remaining lanes.
+        if (count > 1) {
+          throw failClosureResult("one Int# result");
+        }
       }
     }
     if (count != 1 || found.kind() != Rep.Kind.INT) {
@@ -343,12 +348,21 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
   }
 
   /**
+   * W293: primop name and its closure-operand label were rebuilt by string
+   * concatenation on every emission. Both are
+   * frozen constants now, so the hot emission path allocates no strings;
+   * the refusal builders still concatenate, but only on cold failures.
+   */
+  private static final String CLOSURE_SIZE = "closureSize#";
+  private static final String CLOSURE_SIZE_CLOSURE = "closureSize# closure";
+
+  /**
    * {@code closureSize#}: {@code a -> Int#}. Straight-line: the size arrives
    * in {@code w[0]}; never enters, never bounces.
    */
   private static void emitClosureSize(OpE op, Codegen.Cont k, Codegen.Method m, CodegenCtx ctx)
       throws Codegen.Failure {
-    String name = "closureSize#";
+    String name = CLOSURE_SIZE;
     if (op == null || op.args() == null) {
       throw failClosureNull(name);
     }
@@ -358,7 +372,7 @@ public final class HeapClosureFamily implements PrimopFamilySpi {
       throw failClosureArity(name);
     }
     checkClosureSizeResults(op);
-    int closure = refArg(ctx, args, 0, m, name + " closure");
+    int closure = refArg(ctx, args, 0, m, CLOSURE_SIZE_CLOSURE);
     boolean nonTail = !(k instanceof Codegen.Tail);
     ctx.pushReturnFrameIfNeeded(k, m);
     CodeBuilder cb = m.cb;

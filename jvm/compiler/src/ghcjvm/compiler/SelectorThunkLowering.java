@@ -283,9 +283,11 @@ final class SelectorThunkLowering {
     int wordIndex = -1;
     boolean wordProj = false;
     String conKey = null;
-    String sig0 = null;
+    // W293: first-alternative spines kept by reference for lazy lane-kind
+    // comparison (see sameBinderKinds); no signature strings allocated.
+    List<Binder> sigBinders0 = null;
     String tyconKey0 = null;
-    String descSig0 = null;
+    List<Rep> descReps0 = null;
     // w279-s3c: the distinct-constructor set is only consulted on the
     // multi-alternative path; the common single-alternative selector
     // allocates no set at all.
@@ -416,37 +418,41 @@ final class SelectorThunkLowering {
     // present, distinct descriptor per constructor over one tycon with
     // identical field-rep kinds. A malformed binder frame yields no
     // signature and refuses.
-    // w279-s3c: the lane-signature string is only ever compared across
-    // alternatives, so the overwhelmingly common single-alternative
-    // selector builds none (its binder frames are still validated by
-    // the free-variable shadow check after the loop).
-    String sig = multi ? repSignature(binders) : null;
-    if (multi && sig == null) {
+    // w279-s3c: lane kinds are only ever compared across alternatives, so
+    // the overwhelmingly common single-alternative selector builds no
+    // signature at all (its binder frames are still validated by the
+    // free-variable shadow check after the loop). W293: comparisons are
+    // lazy lane-kind walks (see sameBinderKinds) instead of allocating a
+    // signature string per alternative plus a descriptor string.
+    if (multi && sigBinders0 != null
+        && (altRefIndex != refIndex || altWordProj != wordProj
+            || (altWordProj && altWordIndex != wordIndex)
+            || !sameBinderKinds(sigBinders0, binders))) {
       return Optional.empty();
     }
-    if (!multi || sig0 == null) {
-      sig0 = sig;
+    if (!multi || sigBinders0 == null) {
+      if (multi && !binderFramesOk(binders)) {
+        return Optional.empty();
+      }
+      sigBinders0 = binders;
       refIndex = altRefIndex;
       wordIndex = altWordProj ? altWordIndex : -1;
       wordProj = altWordProj;
       conKey = altConKey;
-    } else if (altRefIndex != refIndex || altWordProj != wordProj
-        || (altWordProj && altWordIndex != wordIndex) || !sig.equals(sig0)) {
-      return Optional.empty();
     }
     if (multi) {
       if (ctors == null || altConKey == null || desc == null || desc.fieldReps() == null
           || desc.tycon() == null || desc.tycon().key() == null || !seenCons.add(altConKey)) {
         return Optional.empty();
       }
-      String dSig = repSignatureOf(desc.fieldReps());
-      if (dSig == null) {
-        return Optional.empty();
-      }
-      if (tyconKey0 == null) {
+      if (descReps0 == null) {
+        if (!repFramesOk(desc.fieldReps())) {
+          return Optional.empty();
+        }
         tyconKey0 = desc.tycon().key();
-        descSig0 = dSig;
-      } else if (!tyconKey0.equals(desc.tycon().key()) || !dSig.equals(descSig0)) {
+        descReps0 = desc.fieldReps();
+      } else if (!tyconKey0.equals(desc.tycon().key())
+          || !sameRepKinds(descReps0, desc.fieldReps())) {
         return Optional.empty();
       }
     }
@@ -456,11 +462,17 @@ final class SelectorThunkLowering {
     // for the shared tycon, never a further constructor the legacy case
     // would fault on but a Selector projection would misread.
     if (multi) {
+      // W293: stop as soon as the count passes the alternative count;
+      // the refusal verdict is already decided and the rest of the map
+      // need not be walked.
       int tyconCons = 0;
       for (Constructor dc : ctors.values()) {
         if (dc != null && dc.tycon() != null && tyconKey0 != null
             && tyconKey0.equals(dc.tycon().key())) {
           tyconCons++;
+          if (tyconCons > c.alts().size()) {
+            break;
+          }
         }
       }
       if (tyconCons != c.alts().size()) {
@@ -505,41 +517,111 @@ final class SelectorThunkLowering {
         wordProj ? wordIndex : -1, wordProj));
   }
 
-  /**
-   * w278-s3c: lane-kind signature of one alternative's binder spine
-   * ({@code r} ref, {@code v} void, {@code w} word, {@code z} zero-width or
-   * multi-lane), or null on a malformed frame (null binder, identity, or
-   * key). Multi-alternative selectors require identical signatures so the
-   * projected ref index addresses the same lane shape on every
-   * constructor.
+  /*
+   * Note [W293 lazy lane-kind comparison]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Multi-alternative admission compared per-alternative signature
+   * strings ({@code r} ref, {@code v} void, {@code w} word, {@code z}
+   * zero-width or multi-lane): one {@code StringBuilder} plus one
+   * {@code String} per alternative, plus one per descriptor spine. The
+   * strings were only ever compared for equality against the first
+   * alternative, so the comparisons below walk the two spines in lockstep
+   * and answer the same equality verdicts with no allocation: identical
+   * lengths and identical {@link #laneKind} at every position, malformed
+   * frames (null binder, identity, key, or rep) refusing exactly where
+   * the old signatures came back null. The first spine is kept by
+   * reference in {@link #match}; JSTG spines are immutable records, so
+   * the verdict cannot drift between alternatives.
    */
-  private static String repSignature(List<Binder> binders) {
+  /** True when every binder frame is well-formed (non-null binder/identity/key). */
+  private static boolean binderFramesOk(List<Binder> binders) {
     if (binders == null) {
-      return null;
+      return false;
     }
-    StringBuilder sb = new StringBuilder(binders.size());
     for (Binder b : binders) {
       if (b == null || b.id() == null || b.id().key() == null) {
-        return null;
+        return false;
       }
-      sb.append(laneKind(b.reps()));
     }
-    return sb.toString();
+    return true;
   }
 
-  /** w278-s3c: lane-kind signature of a descriptor field-rep spine. */
-  private static String repSignatureOf(List<Rep> reps) {
+  /** True when every descriptor rep is present. */
+  private static boolean repFramesOk(List<Rep> reps) {
     if (reps == null) {
-      return null;
+      return false;
     }
-    StringBuilder sb = new StringBuilder(reps.size());
     for (Rep r : reps) {
       if (r == null) {
-        return null;
+        return false;
       }
-      sb.append(r.isRef() ? 'r' : r.isVoid() ? 'v' : 'w');
     }
-    return sb.toString();
+    return true;
+  }
+
+  /** True when both binder spines carry identical lane kinds throughout. */
+  private static boolean sameBinderKinds(List<Binder> first, List<Binder> other) {
+    if (first == null || other == null || first.size() != other.size()) {
+      return false;
+    }
+    for (int i = 0; i < first.size(); i++) {
+      Binder a = first.get(i);
+      Binder b = other.get(i);
+      if (a == null || a.id() == null || a.id().key() == null
+          || b == null || b.id() == null || b.id().key() == null) {
+        return false;
+      }
+      if (laneKind(a.reps()) != laneKind(b.reps())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** True when both descriptor spines carry identical lane kinds throughout. */
+  private static boolean sameRepKinds(List<Rep> first, List<Rep> other) {
+    if (first == null || other == null || first.size() != other.size()) {
+      return false;
+    }
+    for (int i = 0; i < first.size(); i++) {
+      Rep a = first.get(i);
+      Rep b = other.get(i);
+      if (a == null || b == null) {
+        return false;
+      }
+      char ka = a.isRef() ? 'r' : a.isVoid() ? 'v' : 'w';
+      char kb = b.isRef() ? 'r' : b.isVoid() ? 'v' : 'w';
+      if (ka != kb) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * True when a binder spine and a descriptor spine carry identical lane
+   * kinds throughout (the {@link #matchDirectWhnf} agreement check).
+   * Malformed frames refuse: the old signature compare dereferenced the
+   * binder signature without a null check and could only reach this
+   * point after {@code validBinders}, so verdicts on admitted shapes are
+   * unchanged and malformed shapes now refuse cleanly instead.
+   */
+  private static boolean binderKindsMatchReps(List<Binder> binders, List<Rep> reps) {
+    if (binders == null || reps == null || binders.size() != reps.size()) {
+      return false;
+    }
+    for (int i = 0; i < binders.size(); i++) {
+      Binder b = binders.get(i);
+      Rep r = reps.get(i);
+      if (b == null || b.id() == null || b.id().key() == null || r == null) {
+        return false;
+      }
+      char rk = r.isRef() ? 'r' : r.isVoid() ? 'v' : 'w';
+      if (laneKind(b.reps()) != rk) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static char laneKind(List<Rep> reps) {
@@ -635,10 +717,28 @@ final class SelectorThunkLowering {
    */
   record NestedSpec(String targetKey, List<String> conKeys, List<Integer> refPath) {
     NestedSpec {
-      if (targetKey == null || conKeys == null || refPath == null
-          || conKeys.size() != refPath.size() || refPath.size() < 2
-          || conKeys.stream().anyMatch(java.util.Objects::isNull)
-          || refPath.stream().anyMatch(i -> i == null || i < 0)) {
+      // W293: plain loops (short-circuit order preserved from the old
+      // stream shape): streams allocated a spliterator plus lambda per
+      // construction on the nested-match success path.
+      boolean bad = targetKey == null || conKeys == null || refPath == null
+          || conKeys.size() != refPath.size() || refPath.size() < 2;
+      if (!bad) {
+        for (String conKey : conKeys) {
+          if (conKey == null) {
+            bad = true;
+            break;
+          }
+        }
+      }
+      if (!bad) {
+        for (Integer link : refPath) {
+          if (link == null || link < 0) {
+            bad = true;
+            break;
+          }
+        }
+      }
+      if (bad) {
         throw new IllegalArgumentException(
             "nested selector needs a target and a >=2 ref path with constructors");
       }
@@ -715,9 +815,8 @@ final class SelectorThunkLowering {
             || proj.fun().key() == null) {
           return Optional.empty();
         }
-        int pos = binderPos(binders, proj.fun().key());
-        int ref = pos < 0 ? -1 : refIndexAt(binders, pos);
-        if (ref < 0 || !descMatches(ctors, conKey, binders, pos)) {
+        int ref = refIndexOfKey(binders, proj.fun().key());
+        if (ref < 0 || !descMatches(ctors, conKey, binders)) {
           return Optional.empty();
         }
         conKeys.add(conKey);
@@ -732,9 +831,8 @@ final class SelectorThunkLowering {
           || !sa.args().isEmpty() || sa.fun() == null || sa.fun().key() == null) {
         return Optional.empty();
       }
-      int pos = binderPos(binders, sa.fun().key());
-      int ref = pos < 0 ? -1 : refIndexAt(binders, pos);
-      if (ref < 0 || !descMatches(ctors, conKey, binders, pos)
+      int ref = refIndexOfKey(binders, sa.fun().key());
+      if (ref < 0 || !descMatches(ctors, conKey, binders)
           || ic.alts() == null || ic.alts().size() != 1) {
         return Optional.empty();
       }
@@ -750,7 +848,14 @@ final class SelectorThunkLowering {
       conKey = ia.con() == null ? null : ia.con().key();
       e = ia.rhs();
     }
-    if (conKeys.size() < 2 || conKeys.stream().anyMatch(java.util.Objects::isNull)) {
+    boolean nullCon = false;
+    for (String ck : conKeys) {
+      if (ck == null) {
+        nullCon = true;
+        break;
+      }
+    }
+    if (conKeys.size() < 2 || nullCon) {
       return Optional.empty();
     }
     // W291: refuse chains past the Graal budget (see the budget note);
@@ -780,6 +885,43 @@ final class SelectorThunkLowering {
     return true;
   }
 
+  /**
+   * Note [W293 fused nested ref scan]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@link #matchNested} used to scan the spine twice per link:
+   * {@code binderPos} to locate the projected binder, then
+   * {@code refIndexAt} (which re-read the projected lane and re-walked
+   * the prefix through {@code laneIndicesAt}) to count its reference
+   * lane. One pass now locates and counts together: single-lane
+   * reference binders before the match increment the count exactly as
+   * the lane walks did (zero-width and word lanes count in neither
+   * numbering here), and the projected binder must ride a single
+   * reference lane. A malformed frame before the match refuses (-1);
+   * {@code matchNested} has already run {@code validBinders} on each
+   * spine, so this is unreachable on its admitted shapes and verdicts
+   * are unchanged.
+   */
+  private static int refIndexOfKey(List<Binder> binders, String key) {
+    if (binders == null || key == null) {
+      return -1;
+    }
+    int refs = 0;
+    for (int i = 0; i < binders.size(); i++) {
+      Binder b = binders.get(i);
+      if (b == null || b.id() == null || b.id().key() == null) {
+        return -1;
+      }
+      Rep lane = singleLane(b);
+      if (key.equals(b.id().key())) {
+        return lane != null && lane.isRef() ? refs : -1;
+      }
+      if (lane != null && !lane.isVoid() && lane.isRef()) {
+        refs++;
+      }
+    }
+    return -1;
+  }
+
   private static int binderPos(List<Binder> binders, String key) {
     for (int i = 0; i < binders.size(); i++) {
       if (key.equals(binders.get(i).id().key())) {
@@ -798,9 +940,10 @@ final class SelectorThunkLowering {
    * re-reading every earlier binder's reps. {@link #laneIndicesAt} counts
    * both lane kinds in one flattened pass over the spine prefix (the
    * projected binder's own reps are read once to validate its single
-   * non-void lane). The historical single-lane accessor below delegates
-   * to it, so nested-selector matching keeps its exact verdicts while
-   * {@link #matchDirectWhnf} pays one spine walk per projection.
+   * non-void lane), so {@link #matchDirectWhnf} pays one spine walk per
+   * projection. W293: nested-selector matching uses the fused
+   * {@code refIndexOfKey} scan instead (see Note [W293 fused nested ref
+   * scan] above).
    */
   record LaneIndices(int refIndex, int wordIndex) {}
 
@@ -840,16 +983,6 @@ final class SelectorThunkLowering {
       return null;
     }
     return b.reps().get(0);
-  }
-
-  /** Ref index of binder {@code pos}, or -1 unless it rides a single ref lane. */
-  private static int refIndexAt(List<Binder> binders, int pos) {
-    Rep lane = binders == null || pos < 0 || pos >= binders.size()
-        ? null : singleLane(binders.get(pos));
-    if (lane == null || !lane.isRef()) {
-      return -1;
-    }
-    return laneIndicesAt(binders, pos).refIndex();
   }
 
   /**
@@ -1111,22 +1244,27 @@ final class SelectorThunkLowering {
         return Optional.empty();
       }
       if (desc != null && desc.fieldReps() != null
-          && (!descMatches(ctors, conKey, alt.binders(), pos)
-              || !repSignature(alt.binders()).equals(repSignatureOf(desc.fieldReps())))) {
+          && (!descMatches(ctors, conKey, alt.binders())
+              || !binderKindsMatchReps(alt.binders(), desc.fieldReps()))) {
         return Optional.empty();
       }
     } else {
       // WHNF alone does not name the constructor: the descriptor must
       // prove this type's sole constructor, saturated and lane-agreeing.
       if (desc == null || desc.fieldReps() == null || desc.tycon() == null
-          || desc.tycon().key() == null || !descMatches(ctors, conKey, alt.binders(), pos)
-          || !repSignature(alt.binders()).equals(repSignatureOf(desc.fieldReps()))) {
+          || desc.tycon().key() == null || !descMatches(ctors, conKey, alt.binders())
+          || !binderKindsMatchReps(alt.binders(), desc.fieldReps())) {
         return Optional.empty();
       }
+      // W293: stop at the second constructor for this tycon; the refusal
+      // verdict (!= 1) is already decided.
       int tyconCons = 0;
       for (Constructor dc : ctors.values()) {
         if (dc != null && dc.tycon() != null && desc.tycon().key().equals(dc.tycon().key())) {
           tyconCons++;
+          if (tyconCons > 1) {
+            break;
+          }
         }
       }
       if (tyconCons != 1) {
@@ -1136,9 +1274,15 @@ final class SelectorThunkLowering {
     return Optional.of(new DirectWhnfSpec(conKey, pos, refIndex, wordIndex, wordProj, scrutIsCon));
   }
 
-  /** Present descriptors must saturate the spine and agree on lane kinds. */
+  /**
+   * Present descriptors must saturate the spine and agree on lane kinds.
+   * W293: the old {@code pos} parameter was never read in the body (the
+   * saturation and lane-agreement scans cover the whole spine), so it is
+   * gone; callers no longer keep a binder position alive purely to pass
+   * it here, which is what lets {@link #matchNested} fuse its scans.
+   */
   private static boolean descMatches(Map<String, Constructor> ctors, String conKey,
-      List<Binder> binders, int pos) {
+      List<Binder> binders) {
     if (conKey == null || ctors == null) {
       return true;
     }
