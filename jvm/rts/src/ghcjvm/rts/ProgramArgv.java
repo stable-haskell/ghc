@@ -72,9 +72,11 @@ import java.util.List;
  * Abi#FAULT}. Only a null fiber throws (there is no fault carrier), and
  * capture-time validation throws (there is no fiber yet either).
  *
- * <p>The holder is EXPLICIT: this class never names the integrator-owned
- * scheduler field. The integrator's glue reads that field and calls {@link
- * #fillArgv}.
+ * <p>The holder is EXPLICIT: callers pass it to {@link #fillArgv}. The one
+ * narrow exception is {@link #fillArgvForFiber}, the production-lowering
+ * wrapper, which reads {@code f.scheduler.programArgv} itself (a null
+ * scheduler yields a null holder, which {@link #fillArgv} FAULTs rather
+ * than dereferencing).
  */
 public final class ProgramArgv implements AutoCloseable {
   /** Hard cap on {@code setProgArgv} argc (fail closed above it). */
@@ -253,6 +255,28 @@ public final class ProgramArgv implements AutoCloseable {
       }
       return Abi.RETURN;
     }
+  }
+
+  /**
+   * Narrow scheduler-holder wrapper over {@link #fillArgv} for lowered
+   * {@code getProgArgv} call sites: the holder is the running fiber's
+   * scheduler-retained {@code programArgv} (null when uncaptured). A null
+   * scheduler yields a null holder, so the call FAULTs through
+   * {@link #fillArgv} instead of dereferencing a missing scheduler; a null
+   * fiber still throws (no fault carrier exists), exactly as
+   * {@link #fillArgv}.
+   *
+   * @param f the calling fiber
+   * @param argcOut the {@code int*} cell, or C NULL likewise
+   * @param argvOut the {@code char***} cell, or C NULL likewise
+   * @return {@link Abi#RETURN} or {@link Abi#FAULT}, as {@link #fillArgv}
+   */
+  public static int fillArgvForFiber(Fiber f, Object argcOut, Object argvOut) {
+    if (f == null) {
+      throw new IllegalStateException("REFUSED: getProgArgv with null fiber");
+    }
+    Scheduler s = f.scheduler;
+    return fillArgv(f, argcOut, argvOut, s == null ? null : s.programArgv);
   }
 
   /**

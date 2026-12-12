@@ -116,7 +116,9 @@ checks =
   , ("-bad-safety-refused", isLeft rBadSafety, detail rBadSafety)
   , ("-bad-result-refused", isLeft rBadRes, detail rBadRes)
   , ("-bad-state-refused", isLeft rBadState, detail rBadState)
-  , ("-realpath-unproven-refused", isLeft rRealpath, detail rRealpath)
+  , ("+realpath", hasUtf8 "ghcjvm/rts/DirectoryAndProcessOps" rRealpath && hasUtf8 "realpath" rRealpath, detail rRealpath)
+  , ("-realpath-no-token", isLeft (run (tailMod (MForeignStatic "ccall" "unsafe" "realpath" True)
+       [v aB, v aB] ["addr"] [aB, sB])), "missing State#")
   , ("-access-wrong-safety", isLeft rAccess, detail rAccess)
   , ("-ofd-interruptible-refused", isLeft rOfd, detail rOfd)
   ]

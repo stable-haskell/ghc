@@ -5,11 +5,8 @@
 -- ($wc_pollLoop safe / new5 unsafe) and @kqueue@ (new1 unsafe) were
 -- refused (probe16 FAIL 27/44/71). Positive: exact @ccall safe|unsafe@
 -- shapes emit the synchronous @FdWaitOps@ legs. Negative: wrong
--- conv/safety/lanes/token/result and every @kevent@ shape refuse.
--- Pinned @kevent@ has 6 non-state args incl. @nevents@ (new9/new13)
--- but @FdWaitOps.nativeKevent@ takes 5 params, so no accurate call
--- exists yet. Positives require the integrator hookup of
--- 'foreignPoll'/'lowerFdWaitForeign' in JvmProductionLower.
+-- wrong conventions, types and missing token fail closed. The pinned
+-- kevent shape takes six non-state arguments including nevents.
 module Main (main) where
 import Control.Monad (unless)
 import Data.Char (ord)
@@ -107,14 +104,13 @@ main = do
     [addrArg, nfdsArg, timeoutArg] ["int32"] pollFormals)
   expectLeft "poll-wrong-result" (mkMod "ccall" "unsafe" "poll"
     [addrArg, nfdsArg, timeoutArg, rwArg] ["int64"] pollFormals)
-  -- (-) kevent pinned shapes (7 args incl. state, with nevents) and
-  -- the inaccurate 5-arg non-state Java shape: all refused.
-  expectLeft "kevent-new13" (mkMod "ccall" "unsafe" "kevent"
+  let keventLeg = ["ghcjvm/rts/FdWaitOps", "nativeKevent", "(JLjava/lang/Object;JLjava/lang/Object;JLjava/lang/Object;)I"]
+  expectCall "kevent-new13" (mkMod "ccall" "unsafe" "kevent"
     [kqfdArg, nullAddr, litI32 "0", addrArg, timeoutArg, addrArg, rwArg]
-    ["int32"] [kqfdB, addrB, timeoutB])
-  expectLeft "kevent-new9" (mkMod "ccall" "unsafe" "kevent"
+    ["int32"] [kqfdB, addrB, timeoutB]) keventLeg
+  expectCall "kevent-new9" (mkMod "ccall" "unsafe" "kevent"
     [kqfdArg, addrArg, timeoutArg, nullAddr, litI32 "0", addrArg, rwArg]
-    ["int32"] [kqfdB, addrB, timeoutB])
+    ["int32"] [kqfdB, addrB, timeoutB]) keventLeg
   expectLeft "kevent-five-arg" (mkMod "ccall" "unsafe" "kevent"
     [kqfdArg, addrArg, timeoutArg, addrArg, addrArg, rwArg]
     ["int32"] [kqfdB, addrB, timeoutB])

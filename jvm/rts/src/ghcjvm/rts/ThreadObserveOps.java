@@ -46,6 +46,68 @@ public final class ThreadObserveOps {
     return Runtime.getRuntime().availableProcessors();
   }
 
+  /**
+   * {@code setNumCapabilities} leg for the fixed-count JVM profile
+   * ({@code foreign ccall safe static}, {@code (word32, void#) -> []}):
+   * validates the request against the running fiber's scheduler and
+   * preserves its capability count; it never resizes.
+   *
+   * <p>Pinned semantics ({@code rts/Schedule.c}, non-threaded RTS):
+   * {@code if (new_n_capabilities != 1) errorBelch("setNumCapabilities:
+   * not supported in the non-threaded RTS"); return;}. There the
+   * enabled count is invariably 1; here the count is fixed at
+   * scheduler construction ({@link Scheduler#enabledCapabilitiesOf},
+   * never added or removed afterwards) and the target advertises
+   * {@code rtsSupportsBoundThreads == 0}, so the same branch is taken
+   * against the actual enabled count: a request equal to it returns
+   * silently (the previously valid fixed-profile behaviour), any
+   * other in-lane request emits the pinned diagnostic verbatim via
+   * {@link RtsErrorAndMonadOps#debugBelch2(String, String)} (program
+   * prefix plus message plus LF on stderr, exactly as native
+   * {@code errorBelch}) and returns with the count unchanged. The
+   * pinned branch has no separate positivity check (the Haskell
+   * wrapper rejects {@code <= 0} before the C call), so {@code 0}
+   * takes the not-supported diagnostic here too.
+   *
+   * @param current the running fiber; supplies its scheduler
+   * @param requested the {@code word32} capability request, on the long lane
+   * @throws NullPointerException when {@code current} is null
+   * @throws IllegalArgumentException when {@code requested} is outside
+   *     the unsigned word32 lane
+   * @throws IllegalStateException when {@code current} has no scheduler,
+   *     or the enabled-capabilities cell disagrees with the scheduler's
+   *     structural capability count (fail closed, never guess)
+   */
+  public static void setNumCapabilities(Fiber current, long requested) {
+    if (current == null) {
+      throw new NullPointerException("ThreadObserveOps.setNumCapabilities fiber");
+    }
+    if (requested < 0L || requested > 0xFFFFFFFFL) {
+      throw new IllegalArgumentException(
+          "ThreadObserveOps.setNumCapabilities requested " + requested
+              + " outside the word32 lane");
+    }
+    Scheduler sched = current.scheduler;
+    if (sched == null) {
+      throw new IllegalStateException(
+          "ThreadObserveOps.setNumCapabilities: fiber " + current.id
+              + " has no scheduler");
+    }
+    long enabled = Scheduler.enabledCapabilitiesOf(current).readInt32OffAt(0) & 0xFFFFFFFFL;
+    if (enabled != sched.caps.size()) {
+      throw new IllegalStateException(
+          "ThreadObserveOps.setNumCapabilities: enabled_capabilities " + enabled
+              + " disagrees with scheduler capability count " + sched.caps.size());
+    }
+    if (requested == enabled) {
+      return;
+    }
+    String prog = sched.programName;
+    String prefix = (prog == null || prog.isEmpty()) ? "" : prog + ": ";
+    RtsErrorAndMonadOps.debugBelch2(prefix,
+        "setNumCapabilities: not supported in the non-threaded RTS");
+  }
+
   private ThreadObserveOps() {}
 
   /**

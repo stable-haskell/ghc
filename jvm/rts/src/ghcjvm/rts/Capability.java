@@ -37,6 +37,32 @@ public final class Capability {
   }
 
   public final int id;
+
+  /**
+   * Per-capability IO-manager control descriptor (native
+   * {@code getCapability(cap_no)->iomgr->control_fd} in {@code rts/IOManager.c},
+   * initialised to {@code -1} at capability creation there and here). Written
+   * only through {@link EventManagerStore#setIOManagerControlFd(Fiber, int, int)},
+   * which resolves the capability inside the running fiber's own scheduler, so
+   * schedulers never share a cell. Volatile: the native store is a relaxed
+   * store read by the capability's manager; a volatile write is the JVM
+   * analogue that keeps the last-set value coherently observable. {@code -1}
+   * is the absent/reset sentinel (the pinned {@code fd = -1} cleanup sites).
+   * The JVM scheduler never parks on this descriptor, so setting it re-points
+   * nothing and wakes nobody, exactly as record-only.
+   */
+  volatile int ioManagerControlFd = -1;
+
+  /** Record {@code fd} as this capability's IO-manager control descriptor. */
+  void setIOManagerControlFd(int fd) {
+    ioManagerControlFd = fd;
+  }
+
+  /** The last descriptor recorded for this capability ({@code -1} if unset). */
+  public int ioManagerControlFd() {
+    return ioManagerControlFd;
+  }
+
   final ArrayDeque<Fiber> runq = new ArrayDeque<>();
   /**
    * Top-down `evalWhnf` staging slots (W41-04 `iso-w41-04`, PRD §4).

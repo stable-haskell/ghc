@@ -132,8 +132,10 @@ main = do
   -- (-) neighbouring spellings stay outside the family.
   expectLeft "clone-stack" (run (mkTail (pc "stg_cloneMyStackzh" ghcInternal)
     [MVarArg snapId] ["unlifted"] [snapB])) ""
-  expectLeft "small-bitmap" (run (mkTail (pc "getSmallBitmapzh" ghcInternal)
-    binCall ["word", "word"] binArgs)) ""
+  expectBytes "small-bitmap" (run (mkTail (pc "getSmallBitmapzh" ghcInternal)
+    binCall ["word", "word"] binArgs)) (facade "getSmallBitmap")
+  expectLeft "small-bitmap-wrong-result" (run (mkTail (pc "getSmallBitmapzh" ghcInternal)
+    binCall ["word"] binArgs)) ""
   expectLeft "primop-form" (run (mkTail (MPrimOp "getStackFieldszh")
     [MVarArg snapId] ["word32"] [snapB])) ""
   putStrLn "JvmProductionStackmetaCheck: ok"

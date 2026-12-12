@@ -136,6 +136,6 @@ main = do
     (mkMod (fs "unsafe" "rts_setMainThread") [MVarArg sId] [] [uB, stB] [] lit41 ["int"])
   expectLeft "mainthread-word-lane"
     (mkMod (fs "unsafe" "rts_setMainThread") [MVarArg wId, MVarArg sId] [] [wB, stB] [] lit41 ["int"])
-  expectLeft "outside-family"
-    (tailMod (MPrimOp "numSparks#") [MVarArg sId] ["void", "int"] [stB] ["int"])
+  expectLeft "numSparks-wrong-lane"
+    (tailMod (MPrimOp "numSparks#") [MVarArg sId] ["void", "word"] [stB] ["word"])
   putStrLn "JvmProductionCapcallsCheck: ok"

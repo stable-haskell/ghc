@@ -38,6 +38,11 @@ public final class EventManagerStore {
    * Event.Manager} / {@code TimerManager} documents).
    */
   private static volatile int timerManagerControlFd = -1;
+
+  /**
+   * Shared cell for the legacy single-operand {@link #setIOManagerControlFd(int)}
+   * fallback only; the production per-capability cell lives on {@link Capability}.
+   */
   private static volatile int ioManagerControlFd = -1;
   private static volatile int ioManagerWakeupFd = -1;
 
@@ -60,9 +65,57 @@ public final class EventManagerStore {
   }
 
   /**
-   * Record the IO-manager control descriptor ({@code
-   * setIOManagerControlFd}). Record-only, same contract as {@link
-   * #setTimerManagerControlFd}.
+   * Record the IO-manager control descriptor for one capability (native
+   * {@code setIOManagerControlFd(uint32_t cap_no, int fd)} in {@code
+   * rts/IOManager.c}): the descriptor lands in that capability's own cell
+   * ({@link Capability#ioManagerControlFd}), never in a shared store, and
+   * {@code fd == -1} resets it to the absent sentinel. The capability is
+   * resolved inside the running fiber's own scheduler ({@code
+   * fiber.scheduler.caps}), so concurrent schedulers are fully isolated and
+   * no static registry exists. The capability number is the unsigned 32-bit
+   * lane the Haskell {@code CUInt} operand carries, compared unsigned
+   * against the scheduler's capability count exactly like the native
+   * {@code cap_no < getNumCapabilities()} test. An out-of-range capability
+   * (or a fiber with no scheduler) stores nothing and warns with the native
+   * {@code errorBelch} text; it never throws, matching the native warning
+   * path. A bad descriptor for a valid capability keeps the hosted
+   * {@link #checkedFd} refusal. Record-only beyond the cell: the JVM
+   * scheduler never parks on a descriptor, so nothing is re-pointed or woken.
+   *
+   * @param fiber the running fiber (supplies its scheduler; never retained)
+   * @param capNo the unsigned capability number ({@code CUInt} bit pattern)
+   * @param fd the control descriptor to record ({@code -1} reset or {@code >= 0})
+   */
+  public static void setIOManagerControlFd(Fiber fiber, int capNo, int fd) {
+    if (fiber == null || fiber.scheduler == null) {
+      warnIllegalCapability();
+      return;
+    }
+    Scheduler scheduler = fiber.scheduler;
+    long cap = Integer.toUnsignedLong(capNo);
+    if (cap >= scheduler.caps.size()) {
+      warnIllegalCapability();
+      return;
+    }
+    checkedFd(fd, "setIOManagerControlFd");
+    scheduler.caps.get((int) cap).setIOManagerControlFd(fd);
+  }
+
+  /** Native warning text for an illegal capability number (errorBelch leg). */
+  private static void warnIllegalCapability() {
+    System.err.println(
+        "warning: setIOManagerControlFd called with illegal capability number.");
+  }
+
+  /**
+   * Legacy hosted single-operand fallback: record the IO-manager control
+   * descriptor in the shared cell. Retained only for the retiring Java
+   * compiler leg ({@code setIOManagerControlFd(int32, void#) -> []}), which
+   * has no instance in the pinned 207-module corpus; the production Haskell
+   * lowering never emits this shape for {@code setIOManagerControlFd} (the
+   * real operands are {@code [word32 cap, int32 fd, void#]} and route through
+   * {@link #setIOManagerControlFd(Fiber, int, int)}). New callers must not use
+   * this overload: it has no capability, so it cannot isolate schedulers.
    *
    * @param fd the control descriptor to record ({@code -1} absent or {@code >= 0}
    *     means closed/absent)
@@ -72,7 +125,7 @@ public final class EventManagerStore {
     ioManagerControlFd = fd;
   }
 
-  /** The last value recorded by {@link #setIOManagerControlFd}. */
+  /** The last value recorded by the legacy {@link #setIOManagerControlFd(int)}. */
   public static int ioManagerControlFd() {
     return ioManagerControlFd;
   }

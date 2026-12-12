@@ -112,7 +112,9 @@ plan ident mm mixed = do
   owner <- moduleOwner (mstgUnit mm) (mstgName mm)
   heaps <- heapConstructors ident mm
   rows <- concat <$> mapM item (mstgItems mm)
-  let bindings = map fst rows
+  let litRows = [row (litBinder bytes) [] L.KindAddr (Just bytes)
+                | bytes <- exprStringLitBytes mm]
+      bindings = map fst rows ++ litRows
       defs = [def | (_, Just def) <- rows]
       planned = Map.fromList [(L.identityKey (L.bindingId b), ()) | b <- bindings]
       declared = [ident (binderIdent b) | it <- mstgItems mm, b <- boundBindersItem it]
@@ -150,6 +152,10 @@ plan ident mm mixed = do
     binding _ | mixed = pure []
     binding (MstgBind b _) = bad ("executable boot binding requires code: " ++ miName (binderIdent b))
     row b refs kind bytes = L.Binding (ident (binderIdent b)) refs kind Nothing Nothing Nothing Nothing bytes Nothing
+    litBinder bytes = MstgBinder
+      (MstgIdent (Just (mstgUnit mm)) (Just (mstgName mm)) "v"
+        ("$lit" ++ bytes) Nothing Nothing)
+      [MstgRep "addr"] Nothing
     checkRef keys r
       | L.identEntity r == "binding", L.identModule r == mstgName mm,
         L.identUnit r == mstgUnit mm, Map.notMember (L.identityKey r) keys =
@@ -198,6 +204,77 @@ plan ident mm mixed = do
                     "word", "word8", "word16", "word32", "word64"]
     refLanes = ["addr", "lifted", "unlifted", "boxed"]
     pinnedLabels = ["libdwPoolRelease", "backtraceFree", "free"]
+
+-- Note [Expression string literals (g37-stringpool)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- An expression-level @StringLit@ has no top-level @MStringItem@:
+-- the pinned corpus carries it inline (e.g. the @TypeLitSymbol @
+-- case scrutinee in @GHC.Internal.Show@), so 'plan' synthesizes
+-- one @addr@ manifest binding per distinct payload, under the
+-- exact Java @Admission.exprLiteralKey@ identity ($lit plus the
+-- payload hex, this module, namespace @v@, no parent\/ordinal) --
+-- the row the Java @Codegen@ appends for every materialized
+-- @exprLiterals@ entry, and the row @ghcjvm.rts.Linker.addrValue@
+-- fills a @$lit@ statics slot from (exact bytes, never altered).
+-- Only payloads the Linker admits (even-length lowercase hex)
+-- are synthesized; a malformed payload plans no binding and no
+-- slot, so the use site refuses fail-closed with its existing
+-- no-planned-slot message. Static-constructor arguments are not
+-- collected ('arg' below refuses a @StringLit@ there, unchanged),
+-- and a string literal alternative is not collected (the Java
+-- admission refuses it outright). Same bytes in one module share
+-- the one binding, exactly as in Java.
+-- See Note [Expression string literals (g37-stringpool)].
+exprStringLitBytes :: MstgModule -> [String]
+exprStringLitBytes mm =
+  Map.keys (Map.fromList [(bytes, ()) | bytes <- concatMap itemBytes (mstgItems mm)])
+  where
+    itemBytes (MBindGroup _ binds) = concatMap (rhsBytes . bindRhsOf) binds
+    itemBytes (MStringItem _ _) = []
+    bindRhsOf (MstgBind _ rhs) = rhs
+
+rhsBytes :: MstgRhs -> [String]
+rhsBytes (MClosure _ _ _ _ body _ _) = exprBytes body
+rhsBytes (MThunk body) = exprBytes body
+rhsBytes (MSingleEntry body) = exprBytes body
+rhsBytes (MConRhs _ _ _ _) = []
+rhsBytes (MSelector _ _ _) = []
+
+exprBytes :: MstgExpr -> [String]
+exprBytes expr = case expr of
+  MApp _ args -> concatMap argBytes args
+  MVar _ -> []
+  MLit lit -> litBytes lit
+  MCon _ args -> concatMap argBytes args
+  MOp _ args _ _ -> concatMap argBytes args
+  MCase scrut _ _ alts -> exprBytes scrut ++ concatMap altBody alts
+  MLet _ bs body -> concatMap (rhsBytes . bindRhsOf) bs ++ exprBytes body
+  MLetNoEscape _ bs body -> concatMap (rhsBytes . bindRhsOf) bs ++ exprBytes body
+  MTick _ e -> exprBytes e
+  MDirectCall _ args _ -> concatMap argBytes args
+  MPureRecCall _ args _ _ -> concatMap argBytes args
+  MUnboxedReturn _ args -> concatMap argBytes args
+  MAllocCon _ _ args -> concatMap argBytes args
+  MAllocSelector _ _ arg -> argBytes arg
+  MSpeculativeEval _ fast fallback -> exprBytes fast ++ exprBytes fallback
+  MRegionVirtualCon _ args -> concatMap argBytes args
+  MTmcLoop _ arg body _ _ _ -> argBytes arg ++ exprBytes body
+  MManagedSlice owner off len -> concatMap argBytes [owner, off, len]
+  MSimdCountedLoop _ _ arg body -> argBytes arg ++ exprBytes body
+  MMakeHaskellWeak key val fin -> argBytes key ++ argBytes val ++ maybe [] argBytes fin
+  MChargeBytes _ e -> exprBytes e
+  where
+    altBody (MstgAlt _ _ body) = exprBytes body
+    bindRhsOf (MstgBind _ rhs) = rhs
+
+argBytes :: MstgArg -> [String]
+argBytes (MLitArg lit) = litBytes lit
+argBytes (MVarArg _) = []
+
+litBytes :: MstgLit -> [String]
+litBytes (StringLit bytes)
+  | even (length bytes) && all isLowerHexDigit bytes = [bytes]
+litBytes _ = []
 
 withinLane :: String -> Integer -> Bool
 withinLane rep n = case lookup rep lanes of

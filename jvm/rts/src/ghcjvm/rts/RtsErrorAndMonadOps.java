@@ -374,6 +374,28 @@ public final class RtsErrorAndMonadOps {
    * @throws NullPointerException when {@code msg} is null
    */
   public static void debugLn(byte[] msg) {
+    emitDebugLine(System.out, msg);
+  }
+
+  /**
+   * Raw-byte stderr twin of {@link #debugLn} ({@code
+   * GHC.Internal.Debug.debugErrLn}: {@code MutableByteArray# -> IO ()},
+   * NUL-terminated message). Writes the bytes before the first NUL
+   * plus a single {@code '\n'} to {@link System#err}, flushed before
+   * return; a payload with no NUL writes whole. Unlike the {@code
+   * ErrorBelchOps.debugErrLn} leg, which decodes the payload to a
+   * {@code String} first, no charset decode/re-encode happens here,
+   * so non-UTF-8 bytes survive exactly (native {@code fprintf(stderr,
+   * "%s\n", s)} byte fidelity).
+   *
+   * @param msg the NUL-terminated message bytes; null refuses closed
+   * @throws NullPointerException when {@code msg} is null
+   */
+  public static void debugErrLn(byte[] msg) {
+    emitDebugLine(System.err, msg);
+  }
+
+  private static void emitDebugLine(java.io.PrintStream stream, byte[] msg) {
     if (msg == null) {
       throw new NullPointerException("msg");
     }
@@ -384,9 +406,9 @@ public final class RtsErrorAndMonadOps {
     byte[] line = new byte[end + 1];
     System.arraycopy(msg, 0, line, 0, end);
     line[end] = '\n';
-    synchronized (System.out) {
-      System.out.write(line, 0, line.length);
-      System.out.flush();
+    synchronized (stream) {
+      stream.write(line, 0, line.length);
+      stream.flush();
     }
   }
 

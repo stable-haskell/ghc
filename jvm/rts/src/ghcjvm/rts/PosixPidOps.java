@@ -247,6 +247,92 @@ public final class PosixPidOps {
     }
   }
 
+  /**
+   * {@code pid_t waitpid(pid_t pid, int *status, int options)} leg for
+   * the pinned {@code ccall unsafe "waitpid"} boot shape
+   * ({@code (int32, addr, int32, void#) -> int32} in
+   * {@code GHC.Internal.System.Posix.Internals.c_waitpid}): the kernel
+   * pid rides back verbatim (0 when WNOHANG reports the child still
+   * running, -1 on kernel error with the captured errno published to
+   * {@link DeviceErrno}, ECHILD when the capture is empty), and the
+   * raw wait-status word lands in the caller's 4-byte status cell.
+   * A Java {@code null}/{@code nullAddr} status crosses as C
+   * {@code NULL} (status discarded, exactly as C permits); any other
+   * non-native status, a closed owner, a span outside the segment, a
+   * read-only target, or a lifted-cell intersection refuses before
+   * any downcall with no effect. Pid and options must each fit the
+   * signed int32 C lane (never narrowed); option bits outside
+   * WNOHANG|WUNTRACED|WCONTINUED publish EINVAL and answer -1 with
+   * no downcall, as in {@link #waitpidStatus}. This leg only reaps
+   * existing children; it never forks.
+   */
+  public static int waitpid(long pid, Addr status, long options) {
+    if (WAITPID == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.waitpid has no libc waitpid binding on this JVM");
+    }
+    if (pid < Integer.MIN_VALUE || pid > Integer.MAX_VALUE) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.waitpid pid " + pid + " outside signed int32 range");
+    }
+    if (options < Integer.MIN_VALUE || options > Integer.MAX_VALUE) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.waitpid options " + options + " outside signed int32 range");
+    }
+    if (((int) options & ~WAIT_OPTION_BITS) != 0) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return -1;
+    }
+    java.lang.foreign.MemorySegment buf = statusSliceOrNull(status);
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = (int) WAITPID.invokeExact(state, (int) pid, buf, (int) options);
+      if (rc < 0) {
+        int captured = state.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
+        DeviceErrno.set(captured != 0 ? captured : DeviceErrno.ECHILD);
+        return -1;
+      }
+      return rc;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      DeviceErrno.set(DeviceErrno.EINTR);
+      return -1;
+    } catch (Throwable e) {
+      if (e instanceof IllegalStateException ise) {
+        throw ise;
+      }
+      throw new IllegalStateException("REFUSED: PosixPidOps.waitpid downcall failed: " + e, e);
+    }
+  }
+
+  /** Nullable 4-byte status-cell slice; see {@link #waitpid}. */
+  private static java.lang.foreign.MemorySegment statusSliceOrNull(Addr status) {
+    if (status == null || (status.profile() == Addr.Profile.PURE && status.token == 0L)) {
+      return java.lang.foreign.MemorySegment.NULL;
+    }
+    if (status.profile() != Addr.Profile.NATIVE) {
+      throw new IllegalStateException(
+          "REFUSED: waitpid status needs a native Addr, have " + status.profile());
+    }
+    if (!(status.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw new IllegalStateException("REFUSED: waitpid status owner closed or missing");
+    }
+    long base = status.token;
+    long size = seg.byteSize();
+    if (base < 0 || base > size || 4L > size - base) {
+      throw new IllegalStateException(
+          "REFUSED: waitpid status span over [" + base + ",+4) outside 0.." + size);
+    }
+    if (seg.segment().isReadOnly()) {
+      throw new IllegalStateException(
+          "REFUSED: waitpid status target is read-only; refusing output span [" + base + ",+4)");
+    }
+    if (seg.hasLiftedCells()) {
+      status.refuseIfLiftedIntersect("waitpid status", base, 4L);
+    }
+    return seg.segment().asSlice(base, 4L);
+  }
+
   // ---- w296: uid/gid identity, getpgid, sysconf, group/passwd rewind ----
   //
   // Note [W296 Id Sysconf Group Rewind]

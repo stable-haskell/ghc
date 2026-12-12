@@ -1,27 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused triad for the 'foreignMisc' static foreign calls
--- (slot ffimisc, Goal 0037), through the public emitter only
--- ('lowerProductionArchive', entryless):
---
--- * Regression: @hs_free_stable_ptr@, @reportHeapOverflow@ and
---   @reportStackOverflow@ were refused as unsupported foreign ops
---   in the production kernel.
--- * Positive: exact @MForeignStatic@ shapes emit the approved RTS
---   legs (owner, method and descriptor in the produced class bytes).
--- * Negative: safe twins, wrong result signature, missing or
---   malformed state token, missing operand, and the labels with no
---   expressible direct leg (@debugErrLn@, @debugLn@,
---   @flushEventLog@, @getNumberOfProcessors@, @getProgArgv@,
---   @lookupIPE@, @rts_setMainThread@,
---   @rts_enableThreadAllocationLimit@,
---   @rts_disableThreadAllocationLimit@, @setNumCapabilities@)
---   refuse fail-closed.
---
--- Integration note: positives require the integrator hookup of
--- 'foreignMisc' dispatch in 'JvmProductionLower' (not run this
--- wave). Standalone once wired:
--- ghc --make -inative-hs/mstg -inative-hs/driver -inative-hs/jstg
--- JvmProductionFfiMiscCheck.hs
+-- | Check the emitted production descriptors for admitted foreign calls,
+-- and reject wrong conventions, state tokens, arities and carrier types.
 module Main (main) where
 import Control.Monad (unless)
 import Data.Char (ord)
@@ -115,25 +94,41 @@ main = do
     [MVarArg sId] [] [uBind, stBind])
   expectLeft "stack-safe-twin" (mod1 "safe" "reportStackOverflow"
     [MVarArg uId, MVarArg sId] [] [uBind, stBind])
-  -- (-) labels with no expressible direct leg stay refused.
-  expectLeft "debugErrLn-no-leg" (mod1 "unsafe" "debugErrLn"
+  -- Newly supported signatures and their rejected safety twins.
+  expectCall "debugErrLn" (mod1 "unsafe" "debugErrLn"
     [MVarArg uId, MVarArg sId] [] [uBind, stBind])
-  expectLeft "debugLn-no-leg" (mod1 "unsafe" "debugLn"
+    ["ghcjvm/rts/RtsErrorAndMonadOps", "debugErrLn", "([B)V"]
+  expectLeft "debugErrLn-wrong-safety" (mod1 "safe" "debugErrLn"
     [MVarArg uId, MVarArg sId] [] [uBind, stBind])
-  expectLeft "flushEventLog-no-leg" (mod1 "safe" "flushEventLog"
+  expectCall "debugLn" (mod1 "unsafe" "debugLn"
+    [MVarArg uId, MVarArg sId] [] [uBind, stBind])
+    ["ghcjvm/rts/RtsErrorAndMonadOps", "debugLn", "([B)V"]
+  expectLeft "debugLn-wrong-safety" (mod1 "safe" "debugLn"
+    [MVarArg uId, MVarArg sId] [] [uBind, stBind])
+  expectCall "flushEventLog" (mod1 "safe" "flushEventLog"
+    [MVarArg aId, MVarArg sId] [] [aBind, stBind])
+    ["ghcjvm/rts/TraceSink", "flushEventLog", "(Lghcjvm/rts/Addr;)V"]
+  expectLeft "flushEventLog-wrong-safety" (mod1 "unsafe" "flushEventLog"
     [MVarArg aId, MVarArg sId] [] [aBind, stBind])
   expectLeft "processors-wrong-safety" (mkMod (fs "ccall" "safe" "getNumberOfProcessors")
     [MVarArg sId] ["word32"] [stBind] "lifted" "a")
-  expectLeft "getProgArgv-no-leg" (mod1 "unsafe" "getProgArgv"
+  expectCall "getProgArgv" (mod1 "unsafe" "getProgArgv"
     [MVarArg aId, MVarArg aId, MVarArg sId] [] [aBind, stBind])
-  expectLeft "lookupIPE-no-leg" (mkMod (fs "ccall" "safe" "lookupIPE")
-    [MVarArg aId, MVarArg aId, MVarArg sId] ["word8"] [aBind, stBind] "lifted" "a")
+    ["ghcjvm/rts/ProgramArgv", "fillArgvForFiber", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"]
+  expectLeft "getProgArgv-wrong-safety" (mod1 "safe" "getProgArgv"
+    [MVarArg aId, MVarArg aId, MVarArg sId] [] [aBind, stBind])
+  expectCall "lookupIPE" (mkMod (fs "ccall" "safe" "lookupIPE")
+    [MVarArg aId, MVarArg aId, MVarArg sId] ["word8"] [aBind, stBind] "int" "a")
+    ["ghcjvm/rts/IpeOps", "lookupWord8", "(Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;)I"]
+  expectLeft "lookupIPE-wrong-safety" (mkMod (fs "ccall" "unsafe" "lookupIPE")
+    [MVarArg aId, MVarArg aId, MVarArg sId] ["word8"] [aBind, stBind] "int" "a")
   expectLeft "setMainThread-wrong-safety" (mod1 "safe" "rts_setMainThread"
     [MVarArg uId, MVarArg sId] [] [uBind, stBind])
   expectLeft "enableAllocLimit-wrong-safety" (mod1 "safe" "rts_enableThreadAllocationLimit"
     [MVarArg uId, MVarArg sId] [] [uBind, stBind])
   expectLeft "disableAllocLimit-wrong-safety" (mod1 "safe" "rts_disableThreadAllocationLimit"
     [MVarArg uId, MVarArg sId] [] [uBind, stBind])
-  expectLeft "setNumCapabilities-no-leg" (mod1 "safe" "setNumCapabilities"
+  expectCall "setNumCapabilities-fixed-profile" (mod1 "safe" "setNumCapabilities"
     [MVarArg wId, MVarArg sId] [] [wBind, stBind])
+    ["ghcjvm/rts/ThreadObserveOps", "setNumCapabilities", "(Lghcjvm/rts/Fiber;J)V"]
   putStrLn "JvmProductionFfiMiscCheck: ok"

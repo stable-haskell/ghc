@@ -109,7 +109,8 @@ import java.util.Optional;
  * <p>Guest visibility: the {@link Loader} allowlist is class-only, so
  * allowlisting this class exposes every {@code public} member to guest
  * bytecode. Only the three primop facades ({@link #traceEvent}, {@link
- * #traceBinaryEvent}, {@link #traceMarker}) and the guest flag read
+ * #traceBinaryEvent}, {@link #traceMarker}), the eventlog flush facade
+ * ({@link #flushEventLog}) and the guest flag read
  * {@link #userTraceFlag} are public. Every sink
  * control (enable, drain, counters, caps) is package-private: trusted
  * same-package code ({@code ghcjvm.rts.Main}, the RTS checks) keeps
@@ -188,6 +189,13 @@ public final class TraceSink {
   private static long dropped;
   /** Oversize rejections since the last {@link #drainRejectedOversize}. M1: saturates at MAX. */
   private static long rejectedOversize;
+  /**
+   * Highest sequence admitted at the last enabled {@link #flushEventLog},
+   * or -1 when no enabled flush has run (or the ring was empty then).
+   * Written only under {@link #LOCK} by the flush; read host-side
+   * through {@link #flushedThroughSeq()}.
+   */
+  private static volatile long flushedThroughSeq = -1;
 
   /**
    * Enables or disables the sink (programmatic toggle only). Disabling
@@ -263,6 +271,52 @@ public final class TraceSink {
         .ifPresent(bytes -> post(cap, Kind.MARKER, bytes));
   }
 
+  /*
+   * Note [Eventlog Flush in an In-Memory Sink]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Native {@code flushEventLog} pushes the buffered {@code .eventlog}
+   * writer out to the file, gated on {@code eventlog_enabled}. This
+   * sink has no writer buffer: emits already copy their payload and
+   * admit it into the ring under {@link #LOCK} (copy-on-emit), so ring
+   * admission is the durability point and there is nothing staged
+   * behind it to push. The enabled flush is therefore the lock-ordered
+   * publication of that point: it takes {@link #LOCK} -- waiting out
+   * any in-flight post -- and records the highest admitted sequence
+   * in {@link #flushedThroughSeq}. After it returns, every event
+   * admitted before the flush is in the ring and visible to a later
+   * host {@link #drain} on any thread, and no event is drained,
+   * dropped, or altered by the flush itself. While disabled, no
+   * event was ever admitted, so the flush returns at the volatile
+   * gate exactly like the native disabled flush. The {@code Addr}
+   * operand is the pinned corpus dummy (the {@code nullAddr#} the
+   * Haskell binding passes); like the native entry it is never
+   * dereferenced or validated, so even a PURE zero address is safe.
+   */
+  /**
+   * {@code flushEventLog}: publish every event admitted so far (See
+   * Note [Eventlog Flush in an In-Memory Sink]). Disabled: one
+   * volatile check, then return. Enabled: under the sink lock, the
+   * flush watermark advances to the last admitted sequence (-1 when
+   * the ring is empty). The dummy operand is ignored.
+   */
+  public static void flushEventLog(Addr ignored) {
+    if (!enabled) {
+      return;
+    }
+    synchronized (LOCK) {
+      flushedThroughSeq = nextSeq - 1;
+    }
+  }
+
+  /**
+   * Highest sequence admitted at the last enabled flush, or -1 when
+   * no enabled flush has run since reset. Package-private: see
+   * {@link #drain}.
+   */
+  static long flushedThroughSeq() {
+    return flushedThroughSeq;
+  }
+
   /**
    * Returns the queued events oldest-first and clears the ring. Both
    * counters are untouched: they drain separately. Package-private:
@@ -317,7 +371,8 @@ public final class TraceSink {
 
   /**
    * Test support: clears the ring, both counters, the sequence, the
-   * static-read counter and the gate hook, and disables.
+   * flush watermark, the static-read counter and the gate hook, and
+   * disables.
    */
   static void resetForTest() {
     synchronized (LOCK) {
@@ -325,6 +380,7 @@ public final class TraceSink {
       dropped = 0;
       rejectedOversize = 0;
       nextSeq = 0;
+      flushedThroughSeq = -1;
     }
     gateHookForTest = null;
     staticBytesReadForTest = 0;

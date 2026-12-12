@@ -45,9 +45,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   the {@code __hscore_} wrapper, HsBase.h, which calls {@code
  *   open(2)}).</li>
  *   <li>W250 {@code fcntl} rows: {@code capi} wrappers {@code
- *   ...ZC17...ZCfcntl} ({@code (int32,int32,void#)->int32}, read) and
+ *   ...ZC17...ZCfcntl} ({@code (int32,int32,void#)->int32}, read),
  *   {@code ...ZC16...ZCfcntl} ({@code (int32,int32,int64,void#)->int32},
- *   write), plus the nullary {@code __hscore_f_getfl}/{@code
+ *   write) and {@code ...ZC15...ZCfcntl}
+ *   ({@code (int32,int32,addr,void#)->int32}, the classic
+ *   {@code c_fcntl_lock} flock-pointer form over {@link #fcntlAddr}),
+ *   plus the nullary {@code __hscore_f_getfl}/{@code
  *   __hscore_f_setfl} command consts and the {@code __hscore_o_*}
  *   open-flag consts. See Note [W250 Fcntl Open] below.</li>
  * <li>W253 OFD-lock row: the {@code capi interruptible} wrapper {@code
@@ -211,7 +214,7 @@ public final class PosixFdOps {
   /** Frozen symbol rows, dispatch order. */
   private static final String[] NAMES = {
     "read", "lseek", "close", "dup", "dup2", "ftruncate", "write",
-    "open", "fcntl", "fcntl", "isatty", "poll", "fsync",
+    "open", "fcntl", "fcntl", "isatty", "poll", "fsync", "fcntl",
   };
 
   private static final int READ = 0;
@@ -233,6 +236,10 @@ public final class PosixFdOps {
   private static final int POLL = 11;
   // w284: libc fsync(2) (int fsync(int)), the hFlush doFlush leg.
   private static final int FSYNC = 12;
+  // Address-carrying fcntl(2): int fcntl(int, int, struct flock*) (the
+  // Posix.Internals c_fcntl_lock wrapper); same libc symbol, pointer
+  // descriptor. See fcntlAddr.
+  private static final int FCNTL_ADDR = 13;
 
   /** Downcall descriptors in dispatch order; 64-bit off_t/size_t. */
   private static final FunctionDescriptor[] DESCRIPTORS = {
@@ -272,6 +279,10 @@ public final class PosixFdOps {
         ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT),
     // int fsync(int)
     FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+    // int fcntl(int, int, struct flock*): the variadic pointer form
+    // (classic F_GETLK/F_SETLK over the host struct flock).
+    FunctionDescriptor.of(
+        ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
   };
 
   /**
@@ -288,6 +299,7 @@ public final class PosixFdOps {
     {},
     {},
     {},
+    {Linker.Option.firstVariadicArg(2)},
   };
 
   /** Captured-state layout ({@code struct{int errno}}); the state segment leads each call. */
@@ -601,6 +613,8 @@ public final class PosixFdOps {
     OPEN("PosixFdOps open"),
     /** The OFD {@code struct flock} span probe label. */
     OFD("PosixFdOps fcntlOfdLock"),
+    /** The classic {@code struct flock} span probe label. */
+    FCNTLADDR("PosixFdOps fcntlAddr"),
     /** W286 path-stat output probe label. */
     STAT("PosixFdOps stat"),
     /** W286 lstat output probe label. */
@@ -1093,6 +1107,98 @@ public final class PosixFdOps {
     } catch (Throwable t) {
       throw failed("fcntl", t);
     }
+  }
+
+  /**
+   * {@code int fcntl(int fd, int cmd, struct flock *flock)}: the
+   * address-carrying variadic form (the {@code Posix.Internals}
+   * {@code c_fcntl_lock} wrapper; classic {@code F_GETLK}/{@code
+   * F_SETLK} locks and their release over the HOST {@code struct
+   * flock} storage the pinned frontend pokes -- offsets and total
+   * size are the host's, because the guest buffer is laid out by the
+   * same pinned frontend that baked the command). This is a direct
+   * kernel downcall, errno captured on {@code -1} exactly like
+   * {@link #fcntlWrite}; it is NOT the emulated OFD envelope
+   * ({@link #fcntlOfdLock}, whose commands and Linux-layout storage
+   * are a different row). The span is validated before any syscall:
+   * NATIVE profile, live owner, at least the host flock size
+   * remaining (32 bytes on Linux, 24 on Darwin), writable storage
+   * (the query form writes the answer back), and no lifted-cell
+   * intersection. The call runs synchronously in the native call
+   * itself -- no Java monitor park and no scheduler suspension is
+   * introduced here; only non-blocking F_GETLK and F_SETLK are accepted.
+   *
+   * @param fd file descriptor (int32 lane)
+   * @param cmd host fcntl command (int32 lane)
+   * @param flock NATIVE {@link Addr} holding the host-layout flock
+   * @return 0, or -1 with errno set
+   */
+  public static int fcntlAddr(long fd, long cmd, Addr flock) {
+    int ifd = checkedFd(fd, "fcntl");
+    if (cmd != (int) cmd) {
+      throw refuseFcntlCmd(cmd);
+    }
+    // A struct flock span is only a valid buffer for lock commands.
+    // Reject arbitrary fcntl commands before entering native code.
+    // The blocking OFD lock has its own scheduler-aware entry point.
+    boolean darwin = PosixLibcLookup.isDarwinOs(System.getProperty("os.name", ""));
+    if (cmd != (darwin ? 7 : 5) && cmd != (darwin ? 8 : 6)) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return -1;
+    }
+    MemorySegment span = fcntlFlockSlice(flock);
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = handle(FCNTL_ADDR, "fcntl");
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, ifd, (int) cmd, span);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("fcntl", t);
+    }
+  }
+
+  /** Host {@code struct flock} size: 32 bytes on Linux, 24 on Darwin. */
+  private static long flockBytesForHost() {
+    return PosixLibcLookup.isDarwinOs(System.getProperty("os.name", ""))
+        ? 24L
+        : 32L;
+  }
+
+  /**
+   * The validated host-flock span for {@link #fcntlAddr}: every check
+   * runs BEFORE any syscall and refusals throw with errno untouched.
+   */
+  private static MemorySegment fcntlFlockSlice(Addr flock) {
+    long bytes = flockBytesForHost();
+    if (flock == null) {
+      throw refuseNullAddr("fcntlAddr");
+    }
+    if (flock.profile() != Addr.Profile.NATIVE) {
+      throw refuseNonNative("fcntlAddr");
+    }
+    if (!(flock.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw refuseClosedOwner("fcntlAddr");
+    }
+    long offset = flock.token;
+    long size = seg.byteSize();
+    if (offset < 0L
+        || Long.compareUnsigned(offset, size) > 0
+        || Long.compareUnsigned(bytes, size - offset) > 0) {
+      throw refuseOverrun("fcntlAddr", offset, bytes, size);
+    }
+    if (seg.segment().isReadOnly()) {
+      throw refuseReadOnly("fcntlAddr");
+    }
+    if (seg.hasLiftedCells()) {
+      flock.refuseIfLiftedIntersect(LiftedLabel.FCNTLADDR.text, offset, bytes);
+    }
+    return seg.segment().asSlice(offset, bytes);
   }
 
   /*

@@ -124,6 +124,21 @@ public final class IpeOps {
   }
 
   /**
+   * Narrow {@code word8} leg of {@link #lookup} for lane-based emitters
+   * whose result lanes carry {@code int} (the production foreign-call
+   * dispatch): {@code 1} on a hit (72-byte image written into the
+   * caller-owned out buffer, seven cells installed), {@code 0} on a
+   * miss (out buffer byte-identical, without even validating it).
+   * Pure delegation: null-key, profile, closed-owner, and short-buffer
+   * refusals, the miss-before-validation order, and the buffer lifetime
+   * (no allocation, ownership transfer, or pre-validation here) are
+   * exactly {@link #lookup}'s.
+   */
+  public static int lookupWord8(Addr keyAddr, Addr outBufAddr) {
+    return lookup(keyAddr, outBufAddr) ? 1 : 0;
+  }
+
+  /**
    * Hit-leg image writer for {@link #lookup} (See Note [IPE Lookup
    * Cold-Refusal Outlining]): the seven private per-call snapshots, the
    * word writes (info echoes the input key's absolute address), then the

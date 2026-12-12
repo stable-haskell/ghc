@@ -125,7 +125,8 @@ checks =
   , ("-nulladdr-word-tail", isL (run ["int"] (MLit NullAddrLit)))
     -- (-) no native address is constructed for label\/string tails.
   , ("-label-tail", isL (run ["addr"] (MLit (LabelLit "free" "function"))))
-  , ("-string-tail-noslot", isL (run ["addr"] (MLit (StringLit "00"))))
+  , ("-bad-string-hex", isL (run ["addr"] (MLit (StringLit "0x"))))
+  , ("+string-tail-slot", isR (run ["addr"] (MLit (StringLit "00"))))
     -- (-) rubbish outside the single word-rep row fails closed.
   , ("-rubbish-lifted-tail", isL (run ["int"] (MLit (RubbishLit [MstgRep "lifted"]))))
   , ("-rubbish-two-tail", isL (run ["int"] (MLit (RubbishLit (map MstgRep ["int", "int"])))))

@@ -1,25 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused triad for the 'foreignDebug' static foreign calls
--- (slot ffidebug, Goal 0037), through the public emitter only
--- ('lowerProductionArchive', entryless):
---
--- * Regression: @errorBelch2@, @debugBelch2@ and @setProgArgv@
---   were refused as unsupported foreign ops in the production
---   kernel.
--- * Positive: exact @MForeignStatic "ccall" "unsafe" label True@
---   shapes emit the approved RTS legs (owner and descriptor in
---   the produced class bytes).
--- * Negative: malformed state token, wrong result signature,
---   missing trailing token, safe twin, and the labels with no
---   expressible direct leg (@debugLn@, @getProgArgv@,
---   @flushEventLog@, @getNumberOfProcessors@) refuse
---   fail-closed.
---
--- Integration note: positives require the integrator hookup of
--- 'foreignDebug' dispatch in 'JvmProductionLower' (not run
--- this wave). Standalone once wired:
--- ghc --make -inative-hs/mstg -inative-hs/driver -inative-hs/jstg
--- JvmProductionFfidebugCheck.hs
+-- | Check the emitted production descriptors for admitted foreign calls,
+-- and reject wrong conventions, state tokens, arities and carrier types.
 module Main (main) where
 import Control.Monad (unless)
 import Data.Char (ord)
@@ -117,12 +98,18 @@ main = do
   -- (-) safe belch twin and the labels with no direct leg stay refused.
   expectLeft "safe-belch" (mkMod (fs "ccall" "safe" "errorBelch2")
     [MVarArg aId, MVarArg aId, MVarArg sId] [] [aBind, stBind] "lifted" "a")
-  expectLeft "debugLn-no-leg" (mkMod (fs "ccall" "unsafe" "debugLn")
+  expectLeft "debugLn-address-instead-of-array" (mkMod (fs "ccall" "unsafe" "debugLn")
     [MVarArg aId, MVarArg sId] [] [aBind, stBind] "lifted" "a")
-  expectLeft "getProgArgv-no-leg" (mkMod (fs "ccall" "unsafe" "getProgArgv")
-    [MVarArg aId, MVarArg aId, MVarArg sId] [] [aBind, stBind] "lifted" "a")
-  expectLeft "flushEventLog-no-leg" (mkMod (fs "ccall" "safe" "flushEventLog")
-    [MVarArg aId, MVarArg sId] [] [aBind, stBind] "lifted" "a")
+  expectCall "getProgArgv" (mkMod (fs "ccall" "unsafe" "getProgArgv")
+    [MVarArg aId, MVarArg aId, MVarArg sId] [] [aBind, stBind] "addr" "a")
+    ["ghcjvm/rts/ProgramArgv", "fillArgvForFiber", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"]
+  expectLeft "getProgArgv-wrong-safety" (mkMod (fs "ccall" "safe" "getProgArgv")
+    [MVarArg aId, MVarArg aId, MVarArg sId] [] [aBind, stBind] "addr" "a")
+  expectCall "flushEventLog" (mkMod (fs "ccall" "safe" "flushEventLog")
+    [MVarArg aId, MVarArg sId] [] [aBind, stBind] "addr" "a")
+    ["ghcjvm/rts/TraceSink", "flushEventLog", "(Lghcjvm/rts/Addr;)V"]
+  expectLeft "flushEventLog-wrong-safety" (mkMod (fs "ccall" "unsafe" "flushEventLog")
+    [MVarArg aId, MVarArg sId] [] [aBind, stBind] "addr" "a")
   expectLeft "processors-wrong-safety" (mkMod (fs "ccall" "safe" "getNumberOfProcessors")
     [MVarArg sId] ["word32"] [stBind] "lifted" "a")
   putStrLn "JvmProductionFfidebugCheck: ok"

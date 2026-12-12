@@ -2140,7 +2140,9 @@ planProgram modules = do
       -- and zero-width use are checked by erasedCoercionTail.
       imports <- mapM (importRow siblings)
         (filter (\i -> foreignId i && not (slotted i) && i /= coercionToken) (nubOnKey id (freeIdents (mpBinds plan) ++
-          [v | cb <- mpBinds plan, v <- staticRefIdentsOf (cbRhs cb), Map.member v siblings])))
+          [v | cb <- mpBinds plan
+               , v <- staticRefIdentsOf (mstgUnit (mpModule plan)) (mstgName (mpModule plan)) (cbRhs cb)
+               , Map.member v siblings])))
       pure plan { mpImports = imports }
     planStaticsOf targets plan = do
       derived <- planStatics targets plan
@@ -2203,42 +2205,57 @@ planStatics targets plan = Right
   [StaticSlot ident idx kind | (idx, (ident, kind)) <- zip [0 ..] rows]
   where
     rows = nubOnKey (LM.identityKey . fst)
-      [row | cb <- mpBinds plan, ident <- staticRefIdentsOf (cbRhs cb)
+      [row | cb <- mpBinds plan
+           , ident <- staticRefIdentsOf (mstgUnit (mpModule plan)) (mstgName (mpModule plan)) (cbRhs cb)
            , Just row <- [Map.lookup (LM.identityKey (manifestIdent ident)) targets]]
 
 -- | Every variable identity referenced by a right-hand side, in
 -- traversal order: tail variables, application callees, values in
 -- argument\/scrutinee positions, and nested binds. Bound locals are
 -- kept; callers filter by slot identity (locals carry ordinals, so
--- they never collide with top-level slot identities).
-staticRefIdentsOf :: MstgRhs -> [MstgIdent]
-staticRefIdentsOf (MClosure _ _ _ _ body _ _) = staticRefIdentsExpr body
-staticRefIdentsOf (MThunk body) = staticRefIdentsExpr body
-staticRefIdentsOf (MSingleEntry body) = staticRefIdentsExpr body
-staticRefIdentsOf (MConRhs _ _ args _) = [i | MVarArg i <- args]
-staticRefIdentsOf (MSelector _ _ _) = []
+-- they never collide with top-level slot identities). An
+-- expression @StringLit@ (in tail, scrutinee, or argument
+-- position -- the @Codegen.loadExprLiteral@ and addr-load carrier
+-- rows) references its synthetic @$lit@ identity
+-- ('exprStringLitIdent'); 'planStatics' keeps it only when the
+-- manifest plans that @addr@ binding (see Note [Expression string
+-- literals (g37-stringpool)] in @JvmProductionStatics@). A static
+-- constructor argument is not a slot load ('MConRhs' keeps variables
+-- only), and a string literal alternative head references nothing.
+staticRefIdentsOf :: String -> String -> MstgRhs -> [MstgIdent]
+staticRefIdentsOf unit modName rhs = case rhs of
+  (MClosure _ _ _ _ body _ _) -> staticRefIdentsExpr unit modName body
+  (MThunk body) -> staticRefIdentsExpr unit modName body
+  (MSingleEntry body) -> staticRefIdentsExpr unit modName body
+  (MConRhs _ _ args _) -> [i | MVarArg i <- args]
+  (MSelector _ _ _) -> []
 
-staticRefIdentsExpr :: MstgExpr -> [MstgIdent]
-staticRefIdentsExpr expr = case expr of
+staticRefIdentsExpr :: String -> String -> MstgExpr -> [MstgIdent]
+staticRefIdentsExpr unit modName expr = case expr of
   MApp callee args -> callee : concatMap argRefs args
   MVar i -> [i]
+  MLit (StringLit bytes) -> [exprStringLitIdent unit modName bytes]
   MLit _ -> []
   MCon _ args -> concatMap argRefs args
   MUnboxedReturn _ args -> concatMap argRefs args
   MOp _ args _ _ -> concatMap argRefs args
   MCase scrut _ _ alts ->
-    staticRefIdentsExpr scrut ++ concatMap altRefs alts
+    staticRefIdentsExpr unit modName scrut ++ concatMap altRefs alts
   MLet _ bs body ->
-    concatMap (staticRefIdentsOf . bindRhsOf) bs ++ staticRefIdentsExpr body
+    concatMap (staticRefIdentsOf unit modName . bindRhsOf) bs
+      ++ staticRefIdentsExpr unit modName body
   MLetNoEscape _ bs body ->
-    concatMap (staticRefIdentsOf . bindRhsOf) bs ++ staticRefIdentsExpr body
-  MTick _ e -> staticRefIdentsExpr e
-  MChargeBytes _ e -> staticRefIdentsExpr e
+    concatMap (staticRefIdentsOf unit modName . bindRhsOf) bs
+      ++ staticRefIdentsExpr unit modName body
+  MTick _ e -> staticRefIdentsExpr unit modName e
+  MChargeBytes _ e -> staticRefIdentsExpr unit modName e
   _ -> []
   where
     argRefs (MVarArg i) = [i]
+    argRefs (MLitArg (StringLit bytes)) =
+      [exprStringLitIdent unit modName bytes]
     argRefs (MLitArg _) = []
-    altRefs (MstgAlt _ _ body) = staticRefIdentsExpr body
+    altRefs (MstgAlt _ _ body) = staticRefIdentsExpr unit modName body
     bindRhsOf (MstgBind _ rhs) = rhs
 
 -- | All free references that may need import rows: callees of 'MApp',
@@ -2325,8 +2342,18 @@ planManifest :: ModulePlan -> Either String LM.Manifest
 planManifest plan = do
   let tables = mpData plan
       bindings = LM.manifestBindings tables ++ map (manifestBinding plan) (mpBinds plan)
-      expected = [LM.identityKey (manifestIdent (binderIdent b))
+      declared = [LM.identityKey (manifestIdent (binderIdent b))
                  | item <- mstgItems (mpModule plan), b <- boundBindersItem item]
+      -- Synthetic @$lit@ addr bindings planned by
+      -- 'JvmProductionStatics' for expression string literals are
+      -- manifest rows with no declared binder; every other
+      -- non-declared table row would be one of those synthesized
+      -- rows. Declared binders are still required exactly once
+      -- (sort equality + the duplicate check below).
+      synthetic = [k | b <- LM.manifestBindings tables
+                     , let k = LM.identityKey (LM.bindingId b)
+                     , k `notElem` declared]
+      expected = declared ++ synthetic
       actual = map (LM.identityKey . LM.bindingId) bindings
   if sort actual /= sort expected || firstDuplicate actual /= Nothing
     then Left ("production-rts: incomplete or duplicate binding table " ++ mpOwner plan)
@@ -2393,7 +2420,8 @@ bindRefs plan cb = nubOnKey locKey (calls ++ cons ++ values)
     cons = filter (`Set.member` ctors) (usedCtors rhs)
     slots = Set.fromList (map (LM.identityKey . ssId) (mpStatics plan))
     values = filter (\i -> Set.member i tops ||
-      Set.member (LM.identityKey (manifestIdent i)) slots) (staticRefIdentsOf rhs)
+      Set.member (LM.identityKey (manifestIdent i)) slots)
+      (staticRefIdentsOf (mstgUnit (mpModule plan)) (mstgName (mpModule plan)) rhs)
 
 -- | 'MApp' callees in a right-hand side.
 freeCallees :: MstgRhs -> [MstgIdent]
@@ -2530,11 +2558,20 @@ data Loc
 data LEnv = LEnv
   { leLocs :: [(LocKey, Loc)]
   , leFormalReps :: [(LocKey, String)]
+  -- Proven transparent forwarders in scope: lifted formals recorded
+  -- by 'paramEnv' (@Nothing@: any saturated application forwards)
+  -- and local binds already planned @ResForward@ (@Just@ logical
+  -- arity), so a later local tail-calling such a sibling (the
+  -- pinned @$j@ -> @fail1@ shape) plans transitively. Entries are
+  -- deleted whenever a binder shadows the key (see the @extend*@
+  -- helpers), carried for captures by 'capEnvOf', and filtered to
+  -- the visible scope at join expansion.
+  , leForwarders :: [(LocKey, Maybe Int)]
   } deriving (Eq, Show)
 
 -- | Empty environment.
 emptyEnv :: LEnv
-emptyEnv = LEnv [] []
+emptyEnv = LEnv [] [] []
 
 -- | Extend an environment (shadowing allowed: newest first).
 extendEnv :: [(MstgIdent, Loc)] -> LEnv -> LEnv
@@ -2544,7 +2581,21 @@ extendEnv binds env = extendEnvKeys
 -- | Extend an environment with pre-keyed locations (sibling block
 -- labels and save restores).
 extendEnvKeys :: [(LocKey, Loc)] -> LEnv -> LEnv
-extendEnvKeys pairs env = env { leLocs = pairs ++ leLocs env }
+extendEnvKeys pairs env = env
+  { leLocs = pairs ++ leLocs env
+  , leForwarders = filterForwarderKeys (map fst pairs) (leForwarders env)
+  }
+
+-- | Drop forwarder proofs for keys a new binder shadows.
+filterForwarderKeys :: [LocKey] -> [(LocKey, Maybe Int)] -> [(LocKey, Maybe Int)]
+filterForwarderKeys ks = filter ((`notElem` ks) . fst)
+
+-- | Record a local bind planned @ResForward@ (logical arity) so
+-- later locals in its scope can plan through it transitively.
+extendForwarder :: MstgIdent -> Int -> LEnv -> LEnv
+extendForwarder ident arity env = env
+  { leForwarders = (locKey ident, Just arity)
+      : filterForwarderKeys [locKey ident] (leForwarders env) }
 
 -- | Exact single repetition carried by a binder: no reps is the
 -- erased @void@ rep (as in 'planBinderReps'), one rep spells itself,
@@ -2573,6 +2624,8 @@ extendEnvBinders pairs env = env
       [(locKey (binderIdent binder), rep)
        | (binder, _loc) <- pairs, Just rep <- [binderRepString binder]]
       ++ leFormalReps env
+  , leForwarders = filterForwarderKeys
+      (map (locKey . binderIdent . fst) pairs) (leForwarders env)
   }
 
 -- | 'extendEnvBinders' for a binder whose exact repetition is
@@ -2584,7 +2637,11 @@ extendEnvReps pairs env = env
       ++ leLocs env
   , leFormalReps = [(locKey ident, rep) | (ident, _loc, rep) <- pairs]
       ++ leFormalReps env
+  , leForwarders = filterForwarderKeys
+      (map (locKey . fst3) pairs) (leForwarders env)
   }
+  where
+    fst3 (a, _, _) = a
 
 -- | Ident key: the exact identity (unit, module, namespace, name,
 -- parent, ordinal). Ordinals distinguish shadowed locals and
@@ -3096,7 +3153,10 @@ paramEnv _ctx cb =
   case cbRhs cb of
     MClosure _ _ _ args _ _ _ ->
       emptyEnv { leLocs = cbJoinLocs cb ++ go 0 0 (zip args (cbArgReps cb))
-               , leFormalReps = zip (map (locKey . binderIdent) args) (cbArgReps cb) }
+               , leFormalReps = zip (map (locKey . binderIdent) args) (cbArgReps cb)
+               , leForwarders =
+                   [(locKey (binderIdent b), Nothing)
+                    | (b, rep) <- zip args (cbArgReps cb), rep == "lifted"] }
     _ -> emptyEnv
   where
     go _ _ [] = []
@@ -3426,6 +3486,11 @@ analyzeRefInline ctx env binder dataAlts defBody res vSlot = do
 -- default arm. Every arm is itself tail-lowered.
 lowerCaseTail :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> MstgAltType -> [MstgAlt]
              -> ResShape -> GenM [COp]
+-- As in lowerTail, annotations do not change the value or its lane.
+lowerCaseTail ctx env (MTick _ e) binder ty@(MPrimAlt _) alts res =
+  lowerCaseTail ctx env e binder ty alts res
+lowerCaseTail ctx env (MChargeBytes _ e) binder ty@(MPrimAlt _) alts res =
+  lowerCaseTail ctx env e binder ty alts res
 lowerCaseTail ctx env scrut binder ty alts res = do
   let dataAlts =
         [(con, binders, body) | MstgAlt (MDataAlt con) binders body <- alts]
@@ -5279,7 +5344,7 @@ lowerWeakTransfer _ _ _ _ _ = Nothing
 
 -- Note [Stack-decode metadata primcalls are terminal transfers]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- The family is exactly the eight pinned @MPrimCall@s below (unit
+-- The family is exactly the fourteen pinned @MPrimCall@s below (unit
 -- @ghc-internal@), mirroring Java @Admission.stackDecodePrimcall@ \
 -- @Admission.heapClosuresPrimcall@ (the @aToWordzh@ row) and
 -- @Codegen.emitStackDecode@ \/ @emitHeapClosuresPrimcall@ against
@@ -5302,8 +5367,23 @@ lowerWeakTransfer _ _ _ _ _ = Nothing
 --   @CPushInt 2, CIReturn@. No layout is fabricated here: bank
 --   publication, frame resolution and every refusal stay inside
 --   the RTS entries.
+-- * @getStackInfoTableAddrzh@ @([unlifted] -> [addr])@:
+--   @StackDecodeFacade.getStackInfoTableAddr(Object)Addr@, staged
+--   into @f.r[0]@.
+-- * @getWordzh@ @([unlifted,word] -> [word])@:
+--   @StackDecodeFacade.getWord(Object,long)long@, staged into
+--   @f.w[0]@.
+-- * @getUnderflowFrameNextChunkzh@ @([unlifted,word] ->
+--   [unlifted])@: @StackDecodeFacade.getUnderflowFrameNextChunk@
+--   @(Object,long)Object@, staged into @f.r[0]@.
+-- * @getSmallBitmapzh@ @([unlifted,word] -> [word,word])@: the void
+--   tuple @getSmallBitmap(Fiber,Object,long)void@ fills exactly
+--   @w[0]\/w[1]@, so terminal delivery is the bare full return.
 -- * @getBCOLargeBitmapzh@ \/ @getRetFunLargeBitmapzh@
---   @([unlifted,word] -> [addr,word])@: admitted-but-never-emit
+--   @([unlifted,word] -> [addr,word])@,
+--   @getRetFunSmallBitmapzh@ @([unlifted,word] -> [word,word])@ and
+--   @isArgGenBigRetFunTypezh@ @([unlifted,word] -> [int])@:
+--   admitted-but-never-emit
 --   in Java (@emitDecodeNever@): the exact shape is backstopped,
 --   then a checked @Fiber.fault@ with the pinned
 --   @stack-decode never-emit: <label> (BCO\/RET_FUN out of
@@ -5334,7 +5414,10 @@ lowerStackMeta ctx env op args reps = case op of
     | label `elem` [ "getStackFieldszh", "advanceStackFrameLocationzh"
                    , "getInfoTableAddrszh", "getLargeBitmapzh"
                    , "getRetFunLargeBitmapzh", "getBCOLargeBitmapzh"
-                   , "getStackClosurezh", "aToWordzh" ] ->
+                   , "getStackClosurezh", "getStackInfoTableAddrzh"
+                   , "getWordzh", "getUnderflowFrameNextChunkzh"
+                   , "getSmallBitmapzh", "getRetFunSmallBitmapzh"
+                   , "isArgGenBigRetFunTypezh", "aToWordzh" ] ->
         Just (go label unit)
   _ -> Nothing
   where
@@ -5351,6 +5434,12 @@ lowerStackMeta ctx env op args reps = case op of
     wantOf "getStackClosurezh" = ["lifted"]
     wantOf "advanceStackFrameLocationzh" = ["unlifted", "word", "int"]
     wantOf "getInfoTableAddrszh" = ["addr", "addr"]
+    wantOf "getStackInfoTableAddrzh" = ["addr"]
+    wantOf "getWordzh" = ["word"]
+    wantOf "getUnderflowFrameNextChunkzh" = ["unlifted"]
+    wantOf "getSmallBitmapzh" = ["word", "word"]
+    wantOf "getRetFunSmallBitmapzh" = ["word", "word"]
+    wantOf "isArgGenBigRetFunTypezh" = ["int"]
     wantOf "aToWordzh" = ["word"]
     wantOf _ = ["addr", "word"]
     dispatch label = case label of
@@ -5377,6 +5466,43 @@ lowerStackMeta ctx env op args reps = case op of
             ++ storeR0 [CLoadRef outSlot]
             ++ [CPushInt 2, CIReturn])
         _ -> refuseArity label "want 2 ([unlifted stack snapshot, word offset])"
+      "getStackInfoTableAddrzh" -> case args of
+        [snapArg] -> do
+          snapOps <- carrierOps label snapArg
+          outSlot <- freshSlot SRef
+          pure (snapOps
+            ++ [ CInvokeStatic "ghcjvm/rts/StackDecodeFacade"
+                   "getStackInfoTableAddr"
+                   "(Ljava/lang/Object;)Lghcjvm/rts/Addr;"
+               , CStoreRef outSlot ]
+            ++ storeR0 [CLoadRef outSlot]
+            ++ [CPushInt 2, CIReturn])
+        _ -> refuseArity label "want 1 ([unlifted stack snapshot])"
+      "getWordzh" -> case args of
+        [snapArg, offArg] -> do
+          snapOps <- carrierOps label snapArg
+          offOps <- lowerWArg ctx env offArg
+          outSlot <- freshSlot SLong
+          pure (snapOps ++ offOps
+            ++ [ CInvokeStatic "ghcjvm/rts/StackDecodeFacade"
+                   "getWord" "(Ljava/lang/Object;J)J"
+               , CStoreLong outSlot ]
+            ++ storeW0 [CLoadLong outSlot]
+            ++ [CPushInt 2, CIReturn])
+        _ -> refuseArity label "want 2 ([unlifted stack snapshot, word offset])"
+      "getUnderflowFrameNextChunkzh" -> case args of
+        [snapArg, offArg] -> do
+          snapOps <- carrierOps label snapArg
+          offOps <- lowerWArg ctx env offArg
+          outSlot <- freshSlot SRef
+          pure (snapOps ++ offOps
+            ++ [ CInvokeStatic "ghcjvm/rts/StackDecodeFacade"
+                   "getUnderflowFrameNextChunk"
+                   "(Ljava/lang/Object;J)Ljava/lang/Object;"
+               , CStoreRef outSlot ]
+            ++ storeR0 [CLoadRef outSlot]
+            ++ [CPushInt 2, CIReturn])
+        _ -> refuseArity label "want 2 ([unlifted stack snapshot, word offset])"
       "advanceStackFrameLocationzh" -> tupleCall label
         "advanceStackFrameLocation"
         "want 2 ([unlifted stack snapshot, word offset])"
@@ -5385,6 +5511,9 @@ lowerStackMeta ctx env op args reps = case op of
         "want 2 ([unlifted stack snapshot, word offset])"
       "getLargeBitmapzh" -> tupleCall label
         "getLargeBitmap"
+        "want 2 ([unlifted stack snapshot, word offset])"
+      "getSmallBitmapzh" -> tupleCall label
+        "getSmallBitmap"
         "want 2 ([unlifted stack snapshot, word offset])"
       "aToWordzh" -> case args of
         [aArg] -> do
@@ -6043,6 +6172,118 @@ lowerHscoreFlags _ctx env op args reps = case op of
         _ -> refuseGen ("hscore-flags " ++ label ++ " arity: "
           ++ "want 1 ([State#]), saw " ++ show (length args))
 
+-- Note [Event-manager control fds are terminal transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family (exact names, terminal incl CIReturn, MForeignStatic,
+-- ccall unsafe static, physical result reps []):
+--
+-- * setIOManagerControlFd: [word32 cap, int32 fd, State#] -> [] --
+--   the real pinned shape (CUInt -> CInt -> IO () in
+--   GHC.Internal.Event.Thread c_setIOManagerControlFd; corpus
+--   $wstartIOManagerThread stages the variable cap and the -1 reset
+--   literal, probe28 FAILs 11/70 for the old 2-arg refusal). Native
+--   setIOManagerControlFd(uint32_t, int) in rts/IOManager.c stores
+--   the fd in getCapability(cap_no)->iomgr->control_fd when
+--   cap_no < getNumCapabilities() (unsigned) and warns otherwise.
+--   The running fiber plus both operands (each long-lane via
+--   lowerWArg, narrowed l2i as plain 32-bit cells) call
+--   EventManagerStore.setIOManagerControlFd(Fiber, int, int), which
+--   resolves the capability inside that fiber's own scheduler -- no
+--   shared cell, no static registry -- and warns + stores nothing
+--   for an illegal capability. fd = -1 resets the per-capability
+--   cell to the absent sentinel. The old hosted 2-arg shape has
+--   zero instances in the pinned 207 corpus, so it refuses on arity
+--   here instead of silently dropping the capability; the legacy
+--   Java (int)V overload remains only for the retiring Java leg.
+-- * setIOManagerWakeupFd and setTimerManagerControlFd:
+--   [int32 fd, State#] -> [] (corpus Event.Control / Event.Manager /
+--   TimerManager, incl. the -1 cleanup literals). The fd rides
+--   lowerWArg, narrows l2i, and calls the record-only
+--   EventManagerStore cell (ioManagerWakeupFd /
+--   timerManagerControlFd, each refusing an fd below the -1 absent
+--   sentinel): the JVM scheduler never parks on a descriptor, so no
+--   descriptor is re-pointed and no thread is woken, matching the
+--   native store-only setters.
+--
+-- Every operand lane is checked exactly (cap word32, fd int32;
+-- variable binder rep or number-literal type) before lowerWArg.
+-- The terminal CPushInt 2, CIReturn leaves the empty stack the []
+-- result demands -- the strict result check at the MOp callsites
+-- (tail, multi and single-word alike) is the caller's. Wrong
+-- conv/safety/function-flag, non-empty result reps, wrong arity,
+-- wrong lane or a non-token state argument refuse fail-closed;
+-- labels outside the family are 'Nothing' here.
+--
+-- | Lower one event-manager control-fd setter as a terminal
+-- transfer (see Note [Event-manager control fds are terminal
+-- transfers]). 'Nothing' means the op is outside the family; a
+-- malformed in-family call is @Just (refuseGen ...@).
+lowerManagerControl :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                    -> Maybe (GenM [COp])
+lowerManagerControl ctx env op args reps = case op of
+  MForeignStatic conv safety label isFn
+    | label `elem` controlLabels -> Just (lowerControl conv safety label isFn)
+  _ -> Nothing
+  where
+    controlLabels =
+      [ "setIOManagerControlFd"
+      , "setIOManagerWakeupFd"
+      , "setTimerManagerControlFd"
+      ]
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    lowerControl conv safety label isFn = do
+      _ <- liftEither (if conv == "ccall" && safety == "unsafe" && isFn
+          then Right ()
+          else Left ("production-rts: manager-control " ++ label
+            ++ " is not a ccall unsafe static function ("
+            ++ closureCoverage ++ ")"))
+      _ <- if physical == [] then pure ()
+        else refuseGen ("manager-control " ++ label ++ " result reps "
+          ++ show physical ++ ": want []")
+      if label == "setIOManagerControlFd"
+        then lowerIoControl
+        else lowerPlainControl label
+    lowerIoControl = case args of
+      [capArg, fdArg, stArg]
+        | primStateToken env stArg -> do
+            _ <- checkWordLane "cap" ["word32"] capArg
+            _ <- checkWordLane "fd" ["int32"] fdArg
+            capOps <- lowerWArg ctx env capArg
+            fdOps <- lowerWArg ctx env fdArg
+            pure ([CLoadRef 1] ++ capOps ++ [CL2I] ++ fdOps ++ [CL2I
+                 , CInvokeStatic "ghcjvm/rts/EventManagerStore"
+                     "setIOManagerControlFd" "(Lghcjvm/rts/Fiber;II)V"
+                 , CPushInt 2, CIReturn])
+        | otherwise ->
+            refuseGen ("manager-control setIOManagerControlFd"
+              ++ " state argument is not the erased State# token")
+      _ -> refuseGen ("manager-control setIOManagerControlFd arity: "
+        ++ "want 3 ([word32, int32, State#]), saw " ++ show (length args))
+    lowerPlainControl label = case args of
+      [fdArg, stArg]
+        | primStateToken env stArg -> do
+            _ <- checkWordLane "fd" ["int32"] fdArg
+            fdOps <- lowerWArg ctx env fdArg
+            pure (fdOps ++ [ CL2I
+                 , CInvokeStatic "ghcjvm/rts/EventManagerStore" label "(I)V"
+                 , CPushInt 2, CIReturn ])
+        | otherwise ->
+            refuseGen ("manager-control " ++ label
+              ++ " state argument is not the erased State# token")
+      _ -> refuseGen ("manager-control " ++ label ++ " arity: "
+        ++ "want 2 ([int32, State#]), saw " ++ show (length args))
+    checkWordLane what want arg = case arg of
+      MVarArg v -> case lookup (locKey v) (leFormalReps env) of
+        Just actual | actual `notElem` want -> refuseGen
+          ("manager-control " ++ what ++ " lane " ++ actual
+            ++ ": want " ++ show want)
+        _ -> pure ()
+      MLitArg (NumberLit typ _)
+        | typ `elem` want -> pure ()
+        | otherwise -> refuseGen ("manager-control " ++ what
+            ++ " literal lane " ++ typ ++ ": want " ++ show want)
+      _ -> refuseGen ("manager-control " ++ what ++ " argument lane")
+
 -- | Pinned tag-conversion primop names (exact GHC spellings). Both
 -- @dataToTagSmall#@ spellings share one lowering: the JVM target has
 -- no pointer tagging, so small and large differ only where pointer
@@ -6430,6 +6671,39 @@ localName ctx ident = mcMod ctx ++ "." ++ Closure.escapeBase (miName ident)
 -- words, callable local blocks) before the body. Recursive functions
 -- allocate all the PAPs first, then connect sibling references before
 -- publishing the group to the body.
+data RecursiveRhs
+  = RecursiveWorker CodeBind
+  | RecursiveConstructor MstgIdent [MstgArg]
+  | RecursiveThunk MstgRhs MstgExpr
+
+-- See Note [Strict saturated return forwarding]. A nested worker can
+-- also forward a lifted formal of its enclosing function. Only use
+-- concrete lexical evidence. An unknown local is not a continuation.
+capturedForwarders :: LEnv -> Forwarders
+capturedForwarders env = Map.union formalMap recordedMap
+  where
+    formalMap = Map.fromList
+      [ (MstgIdent Nothing Nothing ns name parent ordinal, Nothing)
+      | (key@(Nothing, Nothing, ns, name, parent, ordinal), "lifted") <- leFormalReps env
+      , lookup key (leFormalReps env) == Just "lifted"
+      , Just (LRParam _) <- [lookup key (leLocs env)] ]
+    keyIdent (u, m, ns, name, parent, ordinal) =
+      MstgIdent u m ns name parent ordinal
+    -- Locals already planned @ResForward@ in this scope: recorded
+    -- PAP binds ('leForwarders', updated at their bind sites and
+    -- shadow-filtered by every @extend*@) and closed workers
+    -- reachable as @LFun@ descriptors carrying their shape. This is
+    -- the transitive step the plain formal scan lacks: a later
+    -- local whose tail saturates through such a sibling (the
+    -- pinned @$j@ -> @fail1@ shape, @fail1@ itself forwarding to a
+    -- captured formal) forwards only through a proven sibling.
+    recordedMap = Map.fromList
+      ( [(keyIdent k, v) | (k, v) <- leForwarders env]
+        ++ [(keyIdent k, Just (length argReps))
+            | (k, LFun (CalLabel _ _ _ argReps ResForward)) <- nubOnKey fst (leLocs env)]
+        ++ [(keyIdent k, Just (length argReps))
+            | (k, LFun (CalImport _ _ _ argReps ResForward)) <- nubOnKey fst (leLocs env)] )
+
 lowerLetTail :: MCtx -> LEnv -> Bool -> [MstgBind] -> MstgExpr -> ResShape -> GenM [COp]
 lowerLetTail ctx env False binds body res = do
   (env', prefix) <- lowerNonRecBinds ctx env binds
@@ -6438,41 +6712,62 @@ lowerLetTail ctx env False binds body res = do
 lowerLetTail ctx env True binds body res = do
   plans <- liftEither (mapM classify binds)
   slots <- mapM (const (freshSlot SRef)) plans
-  let envR = extendEnv [(binderIdent binder, LRJava slot)
-                          | ((binder, _, _, _, _), slot) <- zip plans slots] env
-      compileOne ((binder, rhs, cb, isFun, found), slot)
-        | isFun = do
-            captures <- localCaptures ctx envR cb
-            localPap ctx envR True slot cb captures
-        | otherwise = recValueThunk ctx envR slot binder rhs found
+  let envR0 = extendEnv [(binderIdent binder, LRJava slot)
+                          | ((binder, _), slot) <- zip plans slots] env
+      envR = foldr (\((binder, member), _) e -> case member of
+                    RecursiveWorker cb | cbRes cb == ResForward ->
+                      extendForwarder (binderIdent binder) (cbArity cb) e
+                    _ -> e)
+                   envR0 (zip plans slots)
+      compileOne ((binder, member), slot) = case member of
+        RecursiveWorker cb -> do
+          captures <- localCaptures ctx envR cb
+          localPap ctx envR True slot cb captures
+        RecursiveConstructor con args -> recConKnot ctx envR slot con args
+        RecursiveThunk rhs found -> recValueThunk ctx envR slot binder rhs found
   pieces <- mapM compileOne (zip plans slots)
   bodyOps <- lowerTail ctx envR body res
   pure (concatMap fst pieces ++ concatMap snd pieces
         ++ [CInvokeStatic "ghcjvm/rts/Pap" "seal" "()V"] ++ bodyOps)
   where
-    -- One recursive-group member: binder, rhs, planned bind, isFun, body.
+    -- Plan every member before allocating or publishing the group.
     classify (MstgBind binder rhs@(MClosure _ _ _ args found _ _))
-      | not (null args) = fmap (\cb -> (binder, rhs, cb, True, found))
-          (planBind Map.empty (mcUnit ctx) (mcMod ctx) (-1)
+      | not (null args) = fmap (\cb -> (binder, RecursiveWorker cb))
+          (planBind (capturedForwarders env) (mcUnit ctx) (mcMod ctx) (-1)
             (binderIdent binder) rhs)
       | otherwise = classifyValue binder rhs found
     classify (MstgBind binder rhs@(MThunk found)) =
       classifyValue binder rhs found
+    classify (MstgBind binder rhs@(MConRhs _ con args _)) =
+      classifyCon binder rhs con args
     classify (MstgBind binder (MSingleEntry _)) =
       Left ("production-rts: recursive single-entry value bind staged ("
         ++ closureCoverage ++ "): " ++ miName (binderIdent binder))
     classify (MstgBind binder _) =
       Left ("production-rts: recursive value bind staged ("
         ++ closureCoverage ++ "): " ++ miName (binderIdent binder))
+    classifyCon binder rhs con args
+      | map repSpelling (binderReps binder) /= ["lifted"] =
+          Left ("production-rts: recursive constructor bind " ++ miName (binderIdent binder)
+            ++ " binder reps " ++ show (map repSpelling (binderReps binder))
+            ++ ", want [lifted] (" ++ closureCoverage ++ ")")
+      | otherwise = case planBind (capturedForwarders env) (mcUnit ctx) (mcMod ctx) (-1)
+              (binderIdent binder) rhs of
+        Left why -> Left why
+        Right cb
+          | cbRes cb == ResR -> Right (binder, RecursiveConstructor con args)
+          | otherwise ->
+              Left ("production-rts: recursive constructor bind " ++ miName (binderIdent binder)
+                ++ " result " ++ show (cbRes cb) ++ ", want ResR (" ++ closureCoverage ++ ")")
     classifyValue binder rhs found = case rhs of
       MClosure "single-entry" _ _ _ _ _ _ ->
         Left ("production-rts: recursive single-entry value bind staged ("
           ++ closureCoverage ++ "): " ++ miName (binderIdent binder))
-      _ -> case planBind Map.empty (mcUnit ctx) (mcMod ctx) (-1)
+      _ -> case planBind (capturedForwarders env) (mcUnit ctx) (mcMod ctx) (-1)
               (binderIdent binder) rhs of
         Left why -> Left why
         Right cb -> case cbRes cb of
-          ResR -> Right (binder, rhs, cb, False, found)
+          ResR -> Right (binder, RecursiveThunk rhs found)
           ResW -> Left ("production-rts: recursive word value bind staged ("
             ++ closureCoverage ++ "): " ++ miName (binderIdent binder))
           ResTuple _ ->
@@ -6534,6 +6829,42 @@ recValueThunk ctx envR dest binder rhs found = do
           ++ thunkLaneArray False nr refLoads
           ++ [CInvokeVirtual "ghcjvm/rts/Thunk" "setEnv"
                 "([J[Ljava/lang/Object;)V"]
+  pure (allocOps, fillOps)
+
+-- | One recursive-group constructor bind: a pure knot such as
+-- @xs = (:) x xs@ (the pinned-corpus @GHC.Internal.List.repeat@
+-- shape; Java @Admission@ Note [Pure constructor knots] and
+-- @Codegen.emitLetInline@ phased @letrec@ allocation). Allocate one
+-- unpublished @Thunk.linkHolder()@ per member in the shared alloc
+-- phase, before any sibling fill can load it; in the fill phase,
+-- load the constructor arguments (a sibling back-edge loads the
+-- holder object itself, never an absent local), build the @Con@,
+-- and @publish@ it into the holder -- the holder's release store
+-- makes the knot visible JMM-safely (INV-RTS-004) -- then overwrite
+-- the member slot with the @Con@ directly, exactly as Java
+-- (@dup_x1@ + @publish@ + @astore@ of the same slot; the temporary
+-- slot here stands in for @dup_x1@, which the COp vocabulary lacks).
+-- No argument is entered in the fill phase, so no black hole is
+-- created and no holder is ever entered before publish; a sibling
+-- captured before its publish names the holder, whose
+-- @INDIRECTION@ the forcing machine (and @derefLinkHolder@) resolves
+-- to this same @Con@ object, preserving pointer identity of the
+-- knot. CAF state is untouched: holders are dynamic and never
+-- registered. The @Pap.seal@ after all fills is unchanged.
+recConKnot :: MCtx -> LEnv -> Int -> MstgIdent -> [MstgArg]
+           -> GenM ([COp], [COp])
+recConKnot ctx envR dest con args = do
+  tmp <- freshSlot SRef
+  conOps <- lowerConValue ctx envR con args
+  let allocOps = [ CInvokeStatic "ghcjvm/rts/Thunk" "linkHolder"
+                     "()Lghcjvm/rts/Thunk;"
+                 , CStoreRef dest ]
+      fillOps = conOps
+        ++ [ CStoreRef tmp
+           , CLoadRef dest, CLoadRef tmp
+           , CInvokeVirtual "ghcjvm/rts/Thunk" "publish"
+               "(Ljava/lang/Object;)V"
+           , CLoadRef tmp, CStoreRef dest ]
   pure (allocOps, fillOps)
 
 -- | Classify a recursive-group value thunk's captures against the
@@ -6599,7 +6930,7 @@ lowerNonRecBind ctx env binder rhs = case rhs of
   MClosure _ _ _ args _ _ _ | null args ->
     lowerThunk ctx env binder rhs (rhsBodyOf rhs)
   MClosure {} -> do
-    cb <- liftEither (planBind Map.empty (mcUnit ctx) (mcMod ctx) (-1)
+    cb <- liftEither (planBind (capturedForwarders env) (mcUnit ctx) (mcMod ctx) (-1)
       (binderIdent binder) rhs)
     captures <- localCaptures ctx env cb
     if null captures then do
@@ -6613,7 +6944,11 @@ lowerNonRecBind ctx env binder rhs = case rhs of
     else do
       slot <- freshSlot SRef
       (make, _) <- localPap ctx env False slot cb captures
-      pure (extendEnv [(binderIdent binder, LRJava slot)] env, make)
+      let env1 = extendEnv [(binderIdent binder, LRJava slot)] env
+          env2 = if cbRes cb == ResForward
+                 then extendForwarder (binderIdent binder) (cbArity cb) env1
+                 else env1
+      pure (env2, make)
   MSelector {} ->
     refuseGen ("selector bind staged (" ++ closureCoverage ++ ")")
   where
@@ -6627,9 +6962,20 @@ lowerNonRecBind ctx env binder rhs = case rhs of
 lowerThunk :: MCtx -> LEnv -> MstgBinder -> MstgRhs -> MstgExpr
            -> GenM (LEnv, [COp])
 lowerThunk ctx env binder rhs found = do
-  cb0 <- liftEither (planBind Map.empty (mcUnit ctx) (mcMod ctx) (-1)
+  cb0 <- liftEither (planBind (capturedForwarders env) (mcUnit ctx) (mcMod ctx) (-1)
     (binderIdent binder) rhs)
   case cbRes cb0 of
+    -- Note [Nullary join points]
+    -- A non-recursive jumped-to binding returns directly to the
+    -- enclosing continuation. It cannot be memoized in a single
+    -- Thunk payload or recomputed as a word operand (case labels
+    -- require an empty stack). Expand the body only on a tail edge. Remember
+    -- the lexical keys, not their slots: a case continuation may
+    -- restore the same captures into different JVM locals. Each
+    -- expansion drops the join itself and every younger binding.
+    shape | MClosure "jumped-to" _ _ [] _ (Just _) _ <- rhs ->
+      let scope = Set.fromList (map fst (leLocs env))
+      in pure (extendEnv [(binderIdent binder, LJoin shape found scope)] env, [])
     ResW -> GenM (\st -> Right
       ((extendEnvBinders [(binder, LWExpr found)] env, []), st))
     ResR -> do
@@ -6706,16 +7052,6 @@ lowerThunk ctx env binder rhs found = do
           env1 = extendEnv [(binderIdent binder, LRJava s)] env
       GenM (\st -> Right ((env1, cellOps ++ [CStoreRef s]), st))
     ResForward -> refuseGen "unknown local thunk result"
-    -- Note [Nullary join points]
-    -- A non-recursive jumped-to binding returns directly to the
-    -- enclosing continuation. It cannot be memoized in a single
-    -- Thunk payload. Expand the body only on a tail edge. Remember
-    -- the lexical keys, not their slots: a case continuation may
-    -- restore the same captures into different JVM locals. Each
-    -- expansion drops the join itself and every younger binding.
-    shape@(ResTuple _) | MClosure "jumped-to" _ _ [] _ (Just _) _ <- rhs ->
-      let scope = Set.fromList (map fst (leLocs env))
-      in pure (extendEnv [(binderIdent binder, LJoin shape found scope)] env, [])
     ResTuple _ -> refuseGen ("multi-result local thunk staged ("
       ++ closureCoverage ++ ")")
 
@@ -6742,6 +7078,8 @@ capEnvOf env caps joinLocs = emptyEnv
       ++ [(k, LRParam (rParamSlot nw j)) | (j, (k, _)) <- zip [0..] refCaps]
   , leFormalReps =
       [(k, rep) | (k, _) <- caps, Just rep <- [lookup k (leFormalReps env)]]
+  , leForwarders =
+      [(k, v) | (k, v) <- leForwarders env, k `elem` map fst caps]
   }
   where
     (wordCaps, refCaps, _) = partitionCaps env [c | c@(_, loc) <- caps, loc /= LVoid]
@@ -6945,8 +7283,17 @@ wordRubbishLit reps = case map repSpelling reps of
 -- 'slotCastOps' @Addr@ cast. No planned slot, no load: the
 -- tail refuses rather than constructing a native address.
 stringLitIdent :: MCtx -> String -> MstgIdent
-stringLitIdent ctx bytes =
-  MstgIdent (Just (mcUnit ctx)) (Just (mcMod ctx)) "v"
+stringLitIdent ctx = exprStringLitIdent (mcUnit ctx) (mcMod ctx)
+
+-- | The synthetic @$lit@ identity for one module (unit, module,
+-- payload hex): the exact identity 'JvmProductionStatics.plan'
+-- synthesizes its @addr@ binding under, so slot planning here and
+-- the manifest row there name the same slot. A payload the
+-- Linker refuses (not even-length lowercase hex) plans no binding
+-- there, hence no slot here, and the use sites refuse as before.
+exprStringLitIdent :: String -> String -> String -> MstgIdent
+exprStringLitIdent unit modName bytes =
+  MstgIdent (Just unit) (Just modName) "v"
     ("$lit" ++ bytes) Nothing Nothing
 
 -- | Literal in tail position. A char literal delivers its code
@@ -6969,8 +7316,20 @@ stringLitIdent ctx bytes =
 -- is planned, and refuses fail-closed when none is: no native
 -- address is ever constructed here (@LabelLit@ likewise
 -- refuses). Single word-rep @RubbishLit@ delivers the lane
--- zero on the word lane (the 'lowerWArg' row); every other
--- rubbish\/lane pairing refuses.
+-- zero on the word lane (the 'lowerWArg' row), and single
+-- reference-rep @RubbishLit@ (@lifted@\/@unlifted@\/@addr@\/
+-- @boxed@, the 'refRubbishLit' row) delivers the reference
+-- lane zero @CNull@ through 'deliverR' -- the exact dual the
+-- 'lowerRArg' row already emits for the same literal in
+-- argument position, never a widened word zero or an invented
+-- carrier. Corpus shape (probe28): the single
+-- expression-position rubbish in the pinned 207, the
+-- @RubbishLit [\"lifted\"]@ scrutinee of the poly case heading
+-- @GHC.Internal.Event.Manager.$wstep@, which reaches this
+-- lane at 'ResR' through the reference-case force. Every
+-- other rubbish\/lane pairing (zero or multi-rep, word rep on
+-- the reference lane, reference rep on the word lane, any
+-- tuple lane) refuses.
 lowerLitTail :: MCtx -> LEnv -> MstgLit -> ResShape -> GenM [COp]
 lowerLitTail ctx env lit res = case (lit, res) of
   (NumberLit typ raw, ResW) -> do
@@ -6992,6 +7351,8 @@ lowerLitTail ctx env lit res = case (lit, res) of
     GenM (\st -> Right (deliverW [CPushLong n], st))
   (RubbishLit reps, ResW) | wordRubbishLit reps ->
     GenM (\st -> Right (deliverW [CPushLong 0], st))
+  (RubbishLit reps, ResR) | refRubbishLit reps ->
+    GenM (\st -> Right (deliverR [CNull], st))
   (NullAddrLit, ResR) ->
     deliverR <$> lowerRArg ctx env (MLitArg NullAddrLit)
   (StringLit bytes, ResR) ->
@@ -7146,7 +7507,8 @@ lowerVarTail ctx env ident res
         | expected == actual ->
             let visible (key, _) = Set.member key scope
             in lowerTail ctx (env { leLocs = filter visible (leLocs env)
-                                  , leFormalReps = filter visible (leFormalReps env) })
+                                  , leFormalReps = filter visible (leFormalReps env)
+                                  , leForwarders = filter visible (leForwarders env) })
                  body actual
         | otherwise -> refuseGen "join result shape mismatch"
       (LWExpr sub, ResW) -> deliverW <$> lowerWStraight ctx env sub
@@ -7206,6 +7568,8 @@ lowerWStraight ctx env sub = case sub of
   MLetNoEscape False binds body -> straightLet binds body
   MOp (MPrimOp name) args reps _
     | Just gen <- lowerFpBinary ctx env name args (map repSpelling reps) -> gen
+  MOp (MPrimOp name) args reps _
+    | Just gen <- lowerInt64Ops ctx env name args (map repSpelling reps) -> gen
   MOp op args _ _ -> lowerClosurePrimop ctx env op args
   _ -> refuseGen "word expression shape"
   where
@@ -7289,6 +7653,8 @@ lowerWArg ctx env arg = case arg of
     lowerWStraightArg sub = case sub of
       MVar v -> lowerWArg ctx env (MVarArg v)
       MLit lit -> lowerWArg ctx env (MLitArg lit)
+      MOp (MPrimOp name) args reps _
+        | Just gen <- lowerInt64Ops ctx env name args (map repSpelling reps) -> gen
       MOp op args _ _ -> lowerClosurePrimop ctx env op args
       _ -> refuseGen "word argument shape"
     -- The Java @Admission@\/@Codegen@ rubbish row verbatim:
@@ -7374,6 +7740,14 @@ lowerExtraWords ctx env name args reps
 -- member here). The declared result must be exactly @[int64]@;
 -- operands ride the word lane through 'lowerWArg', which refuses
 -- reference\/void variables, and the sequence leaves one long.
+-- The straight-word lane ('lowerWStraight' and the @LWExpr@ row
+-- of 'lowerWArg') routes here too, ahead of
+-- 'lowerClosurePrimop' (whose arity table has no @Int64#@
+-- arithmetic spellings): probe28's @plusInt64#@ in @$w$cmod@ and
+-- @subInt64#@ in @$w$cdiv@ (both @result_reps [int64]@ over two
+-- @int64@ operands in @GHC.Internal.Int@) recompute through that
+-- lane, while the tail\/multi\/single-word lanes reach this
+-- helper through 'statePrimop'.
 lowerInt64Ops :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
               -> Maybe (GenM [COp])
 lowerInt64Ops ctx env name args reps
@@ -8093,6 +8467,28 @@ lowerPointerEq ctx env name args reps
         ("pointer-equality operand for " ++ prim
           ++ " is a literal (" ++ closureCoverage ++ ")")
 
+-- | The RTS address call for a pinned function label, exactly the
+-- Java @Codegen.loadLabelLiteral@ legs: the (class, method) pair
+-- whose @()Lghcjvm\/rts\/Addr;@ result is the label's token address.
+-- Any other (name, what) pair is outside the pinned row.
+pinnedLabelAddrCall :: String -> String -> Maybe (String, String)
+pinnedLabelAddrCall name what = case (name, what) of
+  ("free", "function") ->
+    Just ("ghcjvm/rts/MallocOps", "finalizerFreeAddress")
+  ("libdwPoolRelease", "function") ->
+    Just ("ghcjvm/rts/LibdwDisabled", "poolReleaseAddress")
+  ("backtraceFree", "function") ->
+    Just ("ghcjvm/rts/LibdwDisabled", "backtraceFreeAddress")
+  _ -> Nothing
+
+-- | Reference-lane rubbish row (see Note [Pinned function-label and
+-- reference-rubbish literal arguments] at 'lowerRArg'): exactly one
+-- rep, of a reference-lane spelling only.
+refRubbishLit :: [MstgRep] -> Bool
+refRubbishLit reps = case map repSpelling reps of
+  [rep] -> Set.member rep refLaneReps
+  _ -> False
+
 -- | Reference argument (trivial by ANF): variable as-is, numeric
 -- literal boxed through the pinned @I#@ row.
 --
@@ -8109,12 +8505,47 @@ lowerPointerEq ctx env name args reps
 -- argument@ failures): the @addr@ field of @ForeignPtr@ in
 -- @GHC.Internal.Event.Array.empty1@, @KEvent@ arguments in
 -- @GHC.Internal.Event.KQueue.new5@, and kin -- every pinned
--- occurrence sits in an @addr@ position. Every other literal
--- keeps the @non-numeric reference argument@ refusal here: a
--- @LabelLit@ native address is not constructed, a @StringLit@
--- rodata address has no lane-lowerer on this path, and
--- reference-lane @RubbishLit@ stays refused exactly as the Java
--- @Admission@ rubbish row refuses it.
+-- occurrence sits in an @addr@ position.
+--
+-- Note [Pinned function-label and reference-rubbish literal arguments]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Result25's three @non-numeric reference argument@ failures ride
+-- this lane with two further literal shapes, each lowered only
+-- through its exact existing RTS leg (no address is constructed
+-- here and no placeholder value is minted):
+--
+-- * @LabelLit name \\\"function\\\"@ for exactly the three pinned
+--   finalizer labels the Java @Admission@ label row and the RTS
+--   @Linker.labelValue@ (@ArgLabel@) row admit: @free@ lowers to
+--   @ghcjvm\/rts\/MallocOps.finalizerFreeAddress()Lghcjvm\/rts\/Addr;@,
+--   @libdwPoolRelease@ to
+--   @ghcjvm\/rts\/LibdwDisabled.poolReleaseAddress()Lghcjvm\/rts\/Addr;@,
+--   and @backtraceFree@ to
+--   @ghcjvm\/rts\/LibdwDisabled.backtraceFreeAddress()Lghcjvm\/rts\/Addr;@
+--   -- the direct calls of the Java @Codegen.loadLabelLiteral@ leg.
+--   Corpus: the @addr@ argument of @$winsertCFinalizer@ in
+--   @GHC.Internal.Conc.Signal.$wrunHandlersPtr@ (@{\&}free@) and in
+--   @GHC.Internal.ExecutionStack.Internal.collectStackTrace1@
+--   (@{\&}libdwPoolRelease@, @{\&}backtraceFree@). Any other label
+--   (data labels, unpinned names) keeps the refusal below: no
+--   native address is constructed and no user-FFI resolution is
+--   invented on this lane.
+-- * @RubbishLit [rep]@ with exactly one reference-lane rep
+--   (@lifted@\/@unlifted@\/@addr@\/@boxed@, the 'refLaneReps' set)
+--   lowers to @CNull@, the reference-lane zero -- the exact dual
+--   of the word lane's zero (the @lowerWArg@ rubbish row). GHC
+--   plants rubbish only where the value is never inspected, so
+--   the dead slot carries the lane zero and nothing pretends to
+--   be a real pointer: provenance is preserved by refusing every
+--   other shape (zero\/multi-rep rubbish, a word-lane rep here)
+--   instead of widening a word zero into a reference. Corpus:
+--   the @unlifted@ fields of @EventManager@ rebuilt in
+--   @GHC.Internal.Event.Manager.$wstep@
+--   (@RubbishLit [\\\"unlifted\\\"]@).
+--
+-- Every other literal keeps the @non-numeric reference argument@
+-- refusal here: a @StringLit@ rodata address has no lane-lowerer
+-- on this path (planned @$lit@ slots are the tail lane's row).
 lowerRArg :: MCtx -> LEnv -> MstgArg -> GenM [COp]
 lowerRArg ctx env arg = case arg of
   MVarArg ident -> case lookup (locKey ident) (leLocs env) of
@@ -8144,6 +8575,12 @@ lowerRArg ctx env arg = case arg of
   MLitArg NullAddrLit -> GenM (\st -> Right
     ([CInvokeStatic "ghcjvm/rts/Addr" "nullAddr"
         "()Lghcjvm/rts/Addr;"], st))
+  MLitArg (LabelLit name what) -> case pinnedLabelAddrCall name what of
+    Just (cls, meth) -> GenM (\st -> Right
+      ([CInvokeStatic cls meth "()Lghcjvm/rts/Addr;"], st))
+    Nothing -> refuseGen "non-numeric reference argument"
+  MLitArg (RubbishLit reps)
+    | refRubbishLit reps -> GenM (\st -> Right ([CNull], st))
   MLitArg _ -> refuseGen "non-numeric reference argument"
   where
     -- A closed function as a first-class value: a @Pap@ over its
@@ -8229,6 +8666,99 @@ loadCons ctx i =
 -- sites check the result reps they pass here strictly (exactly
 -- @[]@, void filtered).
 
+-- lookupIPE returns a C boolean through the Word8# lane. IpeOps
+-- owns the buffer's native lifetime and leaves misses untouched.
+foreignIpe :: [RtsCall]
+foreignIpe =
+  [ RtsCall "ccall" "safe" "lookupIPE" [RtsAddr, RtsAddr]
+      (Just (RtsInt "word8")) "IpeOps" "lookupWord8"
+  ]
+
+-- The JVM's fixed-capability profile advertises no bound threads.
+-- Validate the requested count against the live scheduler and issue
+-- GHC's non-threaded diagnostic on an unsupported resize request.
+foreignCaps :: [RtsCall]
+foreignCaps =
+  [ RtsCall "ccall" "safe" "setNumCapabilities"
+      [RtsFiber, RtsLong "word32"]
+      Nothing "ThreadObserveOps" "setNumCapabilities"
+  ]
+
+-- | The exact @foreign capi unsafe static@ address-carrying
+-- @fcntl@ wrapper @...ZC15...ZCfcntl@ (@GHC.Internal.System.Posix.Internals@
+-- @c_fcntl_lock@: @(int32, int32, addr, void#) -> int32@ in the pinned
+-- corpus, the fd and command on long lanes and the pointer storage on
+-- the @Addr@ lane, the C @int@ result via @i2l@ hence @RtsInt@). The
+-- operation is the direct kernel downcall @PosixFdOps.fcntlAddr@
+-- @(long, long, Addr)int@: the classic flock-pointer form over the
+-- HOST @struct flock@ the pinned frontend pokes (its offsets and
+-- total size are the host's, 32 bytes on Linux and 24 on Darwin;
+-- the leg validates that span, a writable NATIVE owner, and no
+-- lifted-cell intersection before any syscall, then captures errno
+-- on @-1@ exactly like @fcntlWrite@). It is deliberately NOT the
+-- emulated OFD envelope @fcntlOfdLock@ (a different label, command
+-- set, and Linux-only layout whose blocking form parks on a Java
+-- monitor): this row introduces no monitor park and no scheduler
+-- suspension -- the call runs synchronously in the native call,
+-- exactly as the C @unsafe@ import does, with errno set on @-1@ and
+-- preserved on success. No pinned corpus caller reaches this wrapper
+-- (only its definition in @Posix.Internals@); the command value and
+-- flock layout are the caller's and the host kernel's, passed
+-- through unchanged. Operands exclude the trailing zero-width state
+-- token. The @safe@ and @interruptible@ spellings and every other
+-- label stay refused here.
+foreignFcntlAddr :: [RtsCall]
+foreignFcntlAddr =
+  [ RtsCall "capi" "unsafe"
+      "ghczuwrapperZC15ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCfcntl"
+      [RtsLong "int32", RtsLong "int32", RtsAddr]
+      (Just (RtsInt "int32")) "PosixFdOps" "fcntlAddr"
+  ]
+
+-- | The pinned @ccall unsafe waitpid@ boot shape
+-- (@GHC.Internal.System.Posix.Internals.c_waitpid@:
+-- @(int32, addr, int32, void#) -> int32@) over the guarded
+-- @PosixPidOps.waitpid@ leg @(long, Addr, long) -> int@: the pid
+-- and options ride the long lane, the caller's 4-byte status cell
+-- rides as the native @Addr@ the kernel fills, and the kernel pid
+-- returns on the int lane (@i2l@ at the call site). The leg
+-- range-checks both int lanes, refuses option bits outside
+-- WNOHANG|WUNTRACED|WCONTINUED with EINVAL and -1 without a
+-- downcall, publishes the captured errno to the @DeviceErrno@
+-- cell on -1, and never forks. Operands exclude the trailing
+-- zero-width state token. Deliberately absent: any @safe@ or
+-- @capi@ twin (no such pinned shape; a suspending wait needs its
+-- own continuation, not this synchronous row).
+foreignWaitPid :: [RtsCall]
+foreignWaitPid =
+  [ RtsCall "ccall" "unsafe" "waitpid"
+      [RtsLong "int32", RtsAddr, RtsLong "int32"]
+      (Just (RtsInt "int32")) "PosixPidOps" "waitpid"
+  ]
+
+-- | The @flushEventLog@ eventlog flush (slot eventflush): the
+-- pinned corpus shape is @ccall safe static "flushEventLog"@ with
+-- operands @[nullAddr#, void#]@ and result reps @[]@ (the dummy
+-- @Addr#@ the Haskell binding passes, plus the trailing zero-width
+-- state token), one occurrence in
+-- @GHC.Internal.Debug.Trace.flushEventLog1@. The row rides the
+-- synchronous @TraceSink.flushEventLog@ @(Addr) -> void@ leg: the
+-- dummy address rides the reference lane (the @nullAddr#@ literal
+-- materializes the pure zero @Addr@ through @lowerRArg@) and the
+-- RTS entry never dereferences it, exactly as the native entry
+-- ignores its dummy operand. The enabled\/disabled gate lives
+-- inside the RTS entry (See Note [Eventlog Flush in an
+-- In-Memory Sink] in @TraceSink.java@): while disabled it returns
+-- at the volatile check; while enabled it publishes every event
+-- admitted so far under the sink lock, draining and dropping
+-- nothing. No unsafe twin and no operand-less shape occur in the
+-- pinned corpus, so neither is admitted here.
+foreignLogFlush :: [RtsCall]
+foreignLogFlush =
+  [ RtsCall "ccall" "safe" "flushEventLog" [RtsAddr] Nothing
+      "TraceSink" "flushEventLog"
+  ]
+
 -- | Statically vetted non-blocking @foreign ccall unsafe static@
 -- debug-diagnostic and program-argv calls (slot ffidebug).
 -- @errorBelch2@ and @debugBelch2@ ride the synchronous
@@ -8241,15 +8771,7 @@ loadCons ctx i =
 -- rides @ProgramArgv.setProgArgv@ @(long, Object) -> void@ on
 -- the long and reference lanes (the leg refuses out-of-range
 -- @argc@ fail-closed). Operands exclude the trailing zero-width
--- state token. Deliberately absent (no expressible direct leg):
--- @debugLn@ and @debugErrLn@ (their @byte[]@ legs need a
--- @ByteArray.payload@ extraction before the call, which the
--- lane operands cannot emit); @getProgArgv@ (its
--- @ProgramArgv.fillArgv@ leg needs the holder pulled from
--- @fiber.scheduler.programArgv@ plus an int FAULT dispatch);
--- @flushEventLog@ (no RTS wrapper exists; its corpus shape is
--- also @safe@); @getNumberOfProcessors@ (no dedicated static
--- RTS leg exists, only the generic dispatch fallback).
+-- state token.
 foreignDebug :: [RtsCall]
 foreignDebug =
   [ RtsCall "ccall" "unsafe" "errorBelch2"
@@ -8958,6 +9480,10 @@ primTransfer ctx env op args reps =
     <|> lowerThreadCounters ctx env op args reps
     <|> lowerCapabilityTransfer ctx env op args reps
     <|> lowerHscoreFlags ctx env op args reps
+    <|> lowerHeapObservation ctx env op args reps
+    <|> lowerManagerControl ctx env op args reps
+    <|> lowerGetProgArgv ctx env op args reps
+    <|> lowerDebugMessage ctx env op args reps
     <|> lowerKeventTransfer ctx env op args reps
     <|> lowerRealpath ctx env op args reps
     <|> lowerForeignShutdown ctx env op args reps
@@ -9162,6 +9688,27 @@ lowerForeignWait ctx env op args reps = case op of
 lowerCapabilityTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
                         -> Maybe (GenM [COp])
 lowerCapabilityTransfer ctx env op args reps = case op of
+  -- Both operations enqueue the lifted value without entering it.
+  -- par# returns the RTS flag. spark# returns the original reference.
+  MPrimOp "par#" -> Just $ do
+    checkRes "par#" ["int"]
+    case args of
+      [arg] -> do
+        payload <- sparkValue arg
+        pure (deliverW (poolCap ++ payload ++
+          [CInvokeStatic "ghcjvm/rts/SparkPrimopOps" "par"
+            "(Lghcjvm/rts/SparkPool;ILjava/lang/Object;)J"]))
+      _ -> refuseArity "par#" "want 1 ([lifted])"
+  MPrimOp "spark#" -> Just $ do
+    checkRes "spark#" ["lifted"]
+    case args of
+      [arg, stArg] -> do
+        checkState "spark#" stArg
+        payload <- sparkValue arg
+        pure (deliverR (poolCap ++ payload ++
+          [CInvokeStatic "ghcjvm/rts/SparkPrimopOps" "spark"
+            "(Lghcjvm/rts/SparkPool;ILjava/lang/Object;)Ljava/lang/Object;"]))
+      _ -> refuseArity "spark#" "want 2 ([lifted, State#])"
   MPrimOp "getSpark#" -> Just $ do
     _ <- checkRes "getSpark#" ["int", "lifted"]
     case args of
@@ -9215,6 +9762,10 @@ lowerCapabilityTransfer ctx env op args reps = case op of
       [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "scheduler" "Lghcjvm/rts/Scheduler;"
       , CGetField "ghcjvm/rts/Scheduler" "sparks" "Lghcjvm/rts/SparkPool;"
       , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "capId" "I" ]
+    sparkValue arg@(MVarArg v) = case lookup (locKey v) (leFormalReps env) of
+      Just rep | rep /= "lifted" -> refuseGen ("non-lifted spark value " ++ rep)
+      _ -> lowerRArg ctx env arg
+    sparkValue _ = refuseGen "spark value must be a lifted variable"
     falseOps =
       [ CNew "ghcjvm/rts/Con$C0", CDup, CPushString "GHC.Types.False"
       , CPushInt 1, CPushInt 0, CNewByteArray
@@ -9260,6 +9811,125 @@ lowerCapabilityTransfer ctx env op args reps = case op of
       lowerRArg ctx env arg
     refVarOps _ _ = refuseGen
       "capability-transfer rts_setMainThread argument must be a variable"
+
+-- Note [Heap observation primops are terminal transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly the three bare @MPrimOp@s below. 'Nothing' outside
+-- it; a malformed in-family call is @Just (refuseGen ...)@. Every
+-- path ends in @CIReturn@, so callers wire it only where a transfer
+-- is in progress, with the strict result check at @MOp@ (tail, multi
+-- and single-word alike). The physical result reps (void filtered)
+-- must be exactly @[int]@ for all three.
+--
+-- * @closureSize#@ @[lifted] -> [int]@ (pinned
+--   @GHC.Internal.Heap.Closures.closureSize@: one @lifted@ variable,
+--   @result_reps [int]@; probe22\/result25 FAIL "unsupported primop
+--   closureSize#"). Java @HeapClosureFamily.emitClosureSize@:
+--   reference operand, no cast (the RTS kind gates refuse precisely),
+--   @ghcjvm.rts.HeapClosureOps.closureSize(Fiber,Object)int@. The RTS
+--   entry measures the real carrier (boxed DataCons, dynamic THUNK,
+--   PAP, arrays, mutable cells) in machine words into @f.w[0]@, or
+--   returns @Abi.FAULT@ with a named @REFUSED@ on any other carrier.
+--   No size is fabricated here: no layout table is consulted and no
+--   carrier is entered or forced.
+-- * @whereFrom#@ @[lifted, addr, void] -> [int]@ (pinned
+--   @GHC.Internal.InfoProv.Types.getIPE1_sat@: @obj@ lifted, @p@
+--   addr, @void#@ state token, @result_reps [int]@). Java
+--   @WhereFromFamily.emitWhereFrom@: both reference lanes resolved,
+--   the out buffer @checkcast@ to @ghcjvm.rts.Addr@ (null flows into
+--   the RTS refusal), the trailing @State#@ token validated, then
+--   @ghcjvm.rts.WhereFromOps.whereFrom(Fiber,Object,Addr)int@. The
+--   RTS fills the out buffer from the closure's CURRENT info-table
+--   @InfoProvEnt@ and publishes the hit\/miss flag in @f.w[0]@; a miss
+--   leaves the buffer untouched, an unsupported carrier faults. The
+--   closure is inspected only: never entered, forced, or chased.
+-- * @numSparks#@ @[void] -> [int]@ (pinned
+--   @GHC.Internal.Conc.Sync.numSparks1@: the @void#@ state token as
+--   sole argument, @result_reps [int]@). Java @SparkFamily@
+--   @emitNumSparks@: the calling fiber's shared pool and capability
+--   into @ghcjvm.rts.SparkPrimopOps.numSparks(SparkPool,int)long@,
+--   which returns the local pool's real pending-element count
+--   (@pool.pending(cap)@). No counter is fabricated: the count is
+--   read from the live pool on every call. The @long@ result is
+--   staged into @f.w[0]@ (the word array and index are pushed before
+--   the pool\/capability operands) and @RETURN@ (2) is returned.
+--
+-- @closureSize#@ and @whereFrom#@ are status ops: the RTS returns its
+-- actual @Abi@ status (@RETURN@ with the answer already in @f.w[0]@,
+-- @FAULT@ on refusal), propagated untouched under @CIReturn@ -- the
+-- @lowerWeakTransfer@ precedent, and the terminal form of the Java
+-- @dispatchSimple@ (dup, compare @FAULT@, return) fused with the
+-- tail delivery, since the integrator's @MOp@ wiring owns the
+-- continuation. The state argument must be the erased token
+-- ('primStateToken'); reference operands must be variables
+-- ('lowerRArg' refuses literal\/word\/void lanes); the @whereFrom#@
+-- out buffer must be an @addr@ variable when its formal rep is
+-- recorded.
+lowerHeapObservation :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                     -> Maybe (GenM [COp])
+lowerHeapObservation ctx env (MPrimOp name) args reps
+  | name `elem` ["closureSize#", "whereFrom#", "numSparks#"] = Just $ do
+      _ <- checkRes
+      case name of
+        "closureSize#" -> case args of
+          [closureArg] -> do
+            closureOps <- refVarOps "closure" closureArg
+            pure ([CLoadRef 1] ++ closureOps
+              ++ [ CInvokeStatic "ghcjvm/rts/HeapClosureOps" "closureSize"
+                     "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+                 , CIReturn ])
+          _ -> refuseArity "want 1 ([lifted])"
+        "whereFrom#" -> case args of
+          [closureArg, outArg, stArg] -> do
+            _ <- checkState stArg
+            closureOps <- refVarOps "closure" closureArg
+            outOps <- addrVarOps outArg
+            pure ([CLoadRef 1] ++ closureOps ++ outOps
+              ++ [ CCheckCast "ghcjvm/rts/Addr"
+                 , CInvokeStatic "ghcjvm/rts/WhereFromOps" "whereFrom"
+                     "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Lghcjvm/rts/Addr;)I"
+                 , CIReturn ])
+          _ -> refuseArity "want 3 ([lifted, addr, State#])"
+        _ -> case args of
+          [stArg] -> do
+            _ <- checkState stArg
+            pure ([ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "w" "[J"
+                  , CPushInt 0 ]
+              ++ poolCap
+              ++ [ CInvokeStatic "ghcjvm/rts/SparkPrimopOps" "numSparks"
+                     "(Lghcjvm/rts/SparkPool;I)J"
+                 , CAStoreW, CPushInt 2, CIReturn ])
+          _ -> refuseArity "want 1 ([State#])"
+  | otherwise = Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    poolCap =
+      [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "scheduler" "Lghcjvm/rts/Scheduler;"
+      , CGetField "ghcjvm/rts/Scheduler" "sparks" "Lghcjvm/rts/SparkPool;"
+      , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "capId" "I" ]
+    checkRes
+      | physical == ["int"] = pure ()
+      | otherwise = refuseGen ("heap-observe " ++ name ++ " result reps "
+          ++ show physical ++ ": want " ++ show ["int"])
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen ("heap-observe " ++ name
+          ++ " state argument is not the erased State# token")
+    refVarOps _ arg@(MVarArg _) = lowerRArg ctx env arg
+    refVarOps what _ = refuseGen ("heap-observe " ++ name ++ " " ++ what
+      ++ " argument must be a variable")
+    addrVarOps arg@(MVarArg v) = do
+      _ <- case lookup (locKey v) (leFormalReps env) of
+        Just "addr" -> pure ()
+        Just actual -> refuseGen ("heap-observe " ++ name
+          ++ " out-buffer lane " ++ actual ++ ": want addr")
+        Nothing -> pure ()
+      lowerRArg ctx env arg
+    addrVarOps _ = refuseGen ("heap-observe " ++ name
+      ++ " out-buffer argument must be a variable")
+    refuseArity want = refuseGen ("heap-observe " ++ name ++ " arity: "
+      ++ want ++ ", saw " ++ show (length args) ++ " args")
+lowerHeapObservation _ _ _ _ _ = Nothing
 
 
 -- | Lower the SAFE @base_strerror_r@ row as a terminal transfer
@@ -9468,6 +10138,174 @@ lowerForeignShutdown ctx env op args reps = case op of
       _ -> refuseGen ("foreign-shutdown " ++ label ++ " " ++ what
         ++ " argument lane")
 
+-- Note [Debug messages and overflow reports are terminal transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family (exact labels, terminal incl CIReturn):
+-- @debugLn@ \/ @debugErrLn@ (@MForeignStatic@, @ccall unsafe static@
+-- function, @[unlifted MutableByteArray#, State#] -> []@; pinned
+-- @GHC.Internal.Debug.$wdebugLn@ \/ @$wdebugErrLn@: the @ipv1@
+-- argument is the @newByteArray#@ @unlifted@ result, result reps
+-- @[]@), @reportStackOverflow@ (@[unlifted ThreadId#, State#] ->
+-- []@; pinned @GHC.Internal.TopHandler@ \/ @Conc.Sync@) and
+-- @reportHeapOverflow@ (@[State#] -> []@; pinned
+-- @GHC.Internal.TopHandler@ \/ @Conc.Sync@). Java
+-- @Admission.debugLn@\/@debugErrLn@\/@reportStackOverflow@
+-- \/ @reportHeapOverflow@ and @Codegen.emitDebugLn@
+-- \/ @emitDebugErrLn@\/@emitReportStackOverflow@
+-- \/ @emitReportHeapOverflow@ admit exactly these shapes and
+-- refuse every other conv\/safety\/function flag, arity, lane or
+-- result rep; this helper mirrors those guards fail-closed.
+--
+-- Byte fidelity: the message carrier is gated to
+-- @ghcjvm.rts.ByteArray@ (@CCheckCast@) and its @payload()@
+-- @byte[]@ extracted (@CInvokeVirtual ... "()[B"@, the Java leg
+-- verbatim), then handed raw to @RtsErrorAndMonadOps.debugLn@
+-- (stdout) \/ @debugErrLn@ (stderr): both legs trim at the first
+-- NUL and append one LF on the raw bytes -- no @String@
+-- decode\/re-encode anywhere on this path, so invalid UTF-8 and
+-- embedded NUL bytes survive exactly as native @fprintf@ @%s@
+-- would emit them. (The pre-existing
+-- @ErrorBelchOps.debugErrLn(byte[])@ leg decodes UTF-8 to
+-- @String@ first and is deliberately not used here.) No @Addr@
+-- overload is needed: the pinned lane is @unlifted@, not @addr@,
+-- and @payload()@ already supplies the exact bytes.
+--
+-- Overflow legs: Java verbatim -- @CLoadRef 1@ (running fiber)
+-- plus the @unlifted@ ThreadId# reference lane into
+-- @StackOverflowReportOps.reportOverflow(Fiber,Object)void@ (the
+-- leg gates the carrier to @ThreadId@ itself), and the fiber
+-- alone into @HeapOverflowReportOps.reportOverflow(Fiber)void@.
+-- Every leg is synchronous and report-only (the Haskell caller
+-- owns any exit), ends @CPushInt 2, CIReturn@ (@Abi.RETURN@), and
+-- leaves the empty physical @[]@ result the strict @MOp@ check
+-- demands: a terminal transfer, never a value producer (the
+-- integrator wiring at @MOp@ -- tail, multi and single-word --
+-- owns that check, as for 'lowerForeignShutdown'). The state
+-- argument must be the erased token ('primStateToken');
+-- message\/thread arguments must be variables whose known formal
+-- lane is exactly @unlifted@ (an unknown lane reaches the
+-- carrier @checkcast@ \/ RTS carrier gate, as the Java reference-
+-- lane check requires a reference lane there). Name outside the
+-- family is 'Nothing'; every malformed in-family shape is
+-- @Just (refuseGen ...)@.
+lowerDebugMessage :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                  -> Maybe (GenM [COp])
+lowerDebugMessage ctx env op args reps = case op of
+  MForeignStatic conv safety label isFn
+    | label `elem` debugLabels -> Just (lowerLeg conv safety label isFn)
+  _ -> Nothing
+  where
+    debugLabels =
+      [ "debugLn", "debugErrLn"
+      , "reportStackOverflow", "reportHeapOverflow" ]
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    lowerLeg conv safety label isFn = do
+      _ <- checkShape conv safety label isFn
+      _ <- checkRes label
+      case label of
+        "reportHeapOverflow" -> heapLeg label
+        "reportStackOverflow" -> stackLeg label
+        _ -> debugLeg label
+    checkShape conv safety label isFn
+      | conv == "ccall" && safety == "unsafe" && isFn = pure ()
+      | otherwise = refuseGen ("debug-message " ++ label ++ " shape "
+          ++ show (conv, safety, isFn)
+          ++ ": want ccall unsafe static function")
+    checkRes label
+      | null physical = pure ()
+      | otherwise = refuseGen ("debug-message " ++ label ++ " result reps "
+          ++ show physical ++ ": want []")
+    heapLeg label = case args of
+      [stArg] -> do
+        _ <- checkState label stArg
+        pure [ CLoadRef 1
+             , CInvokeStatic "ghcjvm/rts/HeapOverflowReportOps"
+                 "reportOverflow" "(Lghcjvm/rts/Fiber;)V"
+             , CPushInt 2, CIReturn ]
+      _ -> refuseArity label "want 1 ([State#])"
+    stackLeg label = case args of
+      [tidArg, stArg] -> do
+        _ <- checkState label stArg
+        tidOps <- unliftedVarOps label "ThreadId#" tidArg
+        pure ([CLoadRef 1] ++ tidOps
+          ++ [ CInvokeStatic "ghcjvm/rts/StackOverflowReportOps"
+                 "reportOverflow" "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)V"
+             , CPushInt 2, CIReturn ])
+      _ -> refuseArity label "want 2 ([ThreadId#, State#])"
+    debugLeg label = case args of
+      [msgArg, stArg] -> do
+        _ <- checkState label stArg
+        msgOps <- unliftedVarOps label "MutableByteArray#" msgArg
+        pure (msgOps ++ [ CCheckCast "ghcjvm/rts/ByteArray"
+             , CInvokeVirtual "ghcjvm/rts/ByteArray" "payload" "()[B"
+             , CInvokeStatic "ghcjvm/rts/RtsErrorAndMonadOps" label "([B)V"
+             , CPushInt 2, CIReturn ])
+      _ -> refuseArity label "want 2 ([MutableByteArray#, State#])"
+    checkState label stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen ("debug-message " ++ label
+          ++ " state argument is not the erased State# token")
+    unliftedVarOps label what arg@(MVarArg v) = do
+      _ <- case lookup (locKey v) (leFormalReps env) of
+        Just "unlifted" -> pure ()
+        Just actual -> refuseGen ("debug-message " ++ label ++ " " ++ what
+          ++ " lane " ++ actual ++ ": want unlifted")
+        Nothing -> pure ()
+      lowerRArg ctx env arg
+    unliftedVarOps label what _ = refuseGen ("debug-message " ++ label
+      ++ " " ++ what ++ " argument must be a variable")
+    refuseArity label want = refuseGen ("debug-message " ++ label
+      ++ " arity: " ++ want ++ ", saw " ++ show (length args) ++ " args")
+
+-- Note [getProgArgv fills the caller cells and returns FAULT]
+-- ProgramArgv.fillArgvForFiber already returns the dispatch status
+-- (RETURN or FAULT). Pass it through unchanged. A branch on that
+-- status would need to spill it before reaching a stack-map label.
+lowerGetProgArgv :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                 -> Maybe (GenM [COp])
+lowerGetProgArgv ctx env op args reps = case op of
+  MForeignStatic conv safety label isFn
+    | label == "getProgArgv" -> Just (lowerLeg conv safety isFn)
+  _ -> Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    lowerLeg conv safety isFn = do
+      _ <- checkShape conv safety isFn
+      _ <- checkRes
+      case args of
+        [argcArg, argvArg, stArg] -> do
+          _ <- checkState stArg
+          argcOps <- addrVarOps "argcOut" argcArg
+          argvOps <- addrVarOps "argvOut" argvArg
+          pure ([CLoadRef 1] ++ argcOps ++ argvOps
+            ++ [ CInvokeStatic "ghcjvm/rts/ProgramArgv" "fillArgvForFiber"
+                   "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+               , CIReturn ])
+        _ -> refuseGen ("get-prog-argv getProgArgv arity: want 3 "
+          ++ "([Addr#, Addr#, State#]), saw " ++ show (length args) ++ " args")
+    checkShape conv safety isFn
+      | conv == "ccall" && safety == "unsafe" && isFn = pure ()
+      | otherwise = refuseGen ("get-prog-argv getProgArgv shape "
+          ++ show (conv, safety, isFn)
+          ++ ": want ccall unsafe static function")
+    checkRes
+      | null physical = pure ()
+      | otherwise = refuseGen ("get-prog-argv getProgArgv result reps "
+          ++ show physical ++ ": want []")
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen
+          "get-prog-argv getProgArgv state argument is not the erased State# token"
+    addrVarOps what arg@(MVarArg v) = do
+      _ <- case lookup (locKey v) (leFormalReps env) of
+        Just "addr" -> pure ()
+        Just actual -> refuseGen ("get-prog-argv getProgArgv " ++ what
+          ++ " lane " ++ actual ++ ": want addr")
+        Nothing -> pure ()
+      lowerRArg ctx env arg
+    addrVarOps what _ = refuseGen ("get-prog-argv getProgArgv " ++ what
+      ++ " argument must be a variable")
+
 lowerForeignStrerror :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
                      -> Maybe (GenM [COp])
 lowerForeignStrerror ctx env op args reps = case op of
@@ -9669,7 +10507,8 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
     token : rest | primStateToken env token -> select (reverse rest)
     _ -> refuseGen ("foreign call " ++ label ++ " missing state token")
   where
-    table = foreignFloating ++ foreignDebug ++ foreignFiles ++ foreignStat ++ foreignSystem
+    table = foreignIpe ++ foreignCaps ++ foreignWaitPid ++ foreignLogFlush ++ foreignFcntlAddr
+         ++ foreignFloating ++ foreignDebug ++ foreignFiles ++ foreignStat ++ foreignSystem
          ++ foreignMemory ++ foreignText ++ foreignTerminal ++ foreignPaths
          ++ foreignConstants ++ foreignMisc ++ foreignStatExtras ++ foreignSeek ++ foreignPoll
     select actual =
@@ -9941,45 +10780,14 @@ foreignText =
       (Just (RtsInt "int32")) "LibdwDisabled" "lookupLocation"
   ]
 
--- | Miscellaneous RTS-diagnostic and thread-admin static foreign
--- calls with an exact approved direct leg (mirroring the Java
--- @Admission@ \/ @Codegen@ rows and the pinned corpus shapes):
--- @hs_free_stable_ptr@ rides @StablePtrOps.free@ @(Object) -> void@
--- on the reference lane (the carrier is validated inside the leg);
--- @reportHeapOverflow@ rides @HeapOverflowReportOps.reportOverflow@
--- @(Fiber) -> void@, the running fiber supplying the program name;
--- @reportStackOverflow@ rides @StackOverflowReportOps.reportOverflow@
--- @(Fiber, Object) -> void@, the fiber supplying the stack size and
--- the @unlifted@ ThreadId# riding the reference lane. Operands
--- exclude the trailing zero-width state token. Deliberately absent
--- (no expressible direct lane row; each stays refused fail-closed):
--- @debugErrLn@ \/ @debugLn@ (their @byte[]@ legs need a
--- @ByteArray.payload@ extraction before the call, which the lane
--- operands cannot emit); @flushEventLog@ (no RTS wrapper exists);
--- @getNumberOfProcessors@ and @setNumCapabilities@ (no dedicated
--- static leg; only the generic @MallocOps.invokeForeign@ boxed
--- intercept answers them); @getProgArgv@ (its
--- @ProgramArgv.fillArgv@ leg needs the holder pulled from
--- @fiber.scheduler.programArgv@ plus an int FAULT dispatch);
--- @lookupIPE@ (@IpeOps.lookup@ returns @boolean@, whose @Z@
--- descriptor no lane produces); @rts_setMainThread@
--- (@TopHandlerOps.installMainThread@ returns @Object@, which needs
--- a pop the lane dispatch cannot emit); and
--- @rts_enableThreadAllocationLimit@ \/
--- @rts_disableThreadAllocationLimit@ (only the generic
--- @MallocOps.invokeForeign@ intercept arms\/disarms the resolved
--- carrier fiber).
+-- | Free a stable pointer using the carrier-checked RTS entry.
+-- Debug and overflow calls need additional checks before dispatch.
+-- See Note [Debug messages and overflow reports are terminal transfers].
 foreignMisc :: [RtsCall]
 foreignMisc =
   [ RtsCall "ccall" "unsafe" "hs_free_stable_ptr"
       [RtsRef "addr" "java/lang/Object"]
       Nothing "StablePtrOps" "free"
-  , RtsCall "ccall" "unsafe" "reportHeapOverflow"
-      [RtsFiber]
-      Nothing "HeapOverflowReportOps" "reportOverflow"
-  , RtsCall "ccall" "unsafe" "reportStackOverflow"
-      [RtsFiber, RtsRef "unlifted" "java/lang/Object"]
-      Nothing "StackOverflowReportOps" "reportOverflow"
   ]
 
 foreignSeek :: [RtsCall]
@@ -13967,13 +14775,14 @@ slotSize SLong = 2
 slotSize _ = 1
 
 -- | Closure-tier instructions. Symbolic references (owners, names,
--- descriptors, strings) are interned by the encoder; control flow is
--- forward-only (no loops) with an empty stack at every label.
+-- descriptors, strings) are interned by the encoder; the operand
+-- stack is empty at every label. All branches must be forward.
 data COp
   = CLabel String
   | CGoTo String
+  | CGoToW String
   | CIfEq String | CIfNe String
-  | CIfGt String
+  | CIfGt String | CIfLe String
   | CIfCmpEq String | CIfCmpNe String | CIfCmpLt String
   | CIfCmpLe String | CIfCmpGt String | CIfCmpGe String
   | CIfNull String | CIfNonNull String
@@ -14067,9 +14876,11 @@ stackDelta :: COp -> Either String Int
 stackDelta op = case op of
   CLabel _ -> Right 0
   CGoTo _ -> Right 0
+  CGoToW _ -> Right 0
   CIfEq _ -> Right (-1)
   CIfNe _ -> Right (-1)
   CIfGt _ -> Right (-1)
+  CIfLe _ -> Right (-1)
   CIfCmpEq _ -> Right (-2)
   CIfCmpNe _ -> Right (-2)
   CIfCmpLt _ -> Right (-2)
@@ -14175,9 +14986,11 @@ opSize :: Int -> COp -> Int
 opSize off op = case op of
   CLabel _ -> 0
   CGoTo _ -> 3
+  CGoToW _ -> 5
   CIfEq _ -> 3
   CIfNe _ -> 3
   CIfGt _ -> 3
+  CIfLe _ -> 3
   CIfCmpEq _ -> 3
   CIfCmpNe _ -> 3
   CIfCmpLt _ -> 3
@@ -14277,9 +15090,11 @@ layoutOps = go 0
 opTargets :: COp -> [String]
 opTargets op = case op of
   CGoTo t -> [t]
+  CGoToW t -> [t]
   CIfEq t -> [t]
   CIfNe t -> [t]
   CIfGt t -> [t]
+  CIfLe t -> [t]
   CIfCmpEq t -> [t]
   CIfCmpNe t -> [t]
   CIfCmpLt t -> [t]
@@ -14293,6 +15108,104 @@ opTargets op = case op of
   CTableSwitch def arms -> def : arms
   _ -> []
 
+-- Note [Branch widening]
+-- ~~~~~~~~~~~~~~~~~~~~~~~
+-- Short branches (@goto@ and the conditional @if*@ forms) carry a
+-- signed 16-bit target offset from the branch instruction (JVMS
+-- @6.5.goto@, @6.5.if*)@; a method whose branch spans more than
+-- 32767 bytes (in either direction) cannot use them, and there is
+-- no wide conditional form. 'widenBranches' rewrites only the
+-- branches whose offset falls outside @[-32768,32767]@ in the
+-- current layout, then re-lays out, because widening one branch
+-- grows the span (and may push the @tableswitch@ padding) of
+-- others crossing it. The pass is monotone: a widened branch never
+-- narrows back, each pass widens at least one branch, and the fuel
+-- bound (one pass per original instruction, plus one) therefore
+-- reaches a fixed point where every remaining short branch fits.
+-- Methods with no out-of-range branch are returned unchanged, so
+-- normal methods keep their deterministic minimal encoding and
+-- code size.
+--
+-- @goto t@ widens to the single @goto_w t@ (@0xC8@, signed 32-bit
+-- offset, JVMS @6.5.goto_w@), which fits every offset in a method
+-- whose @code_length@ already passed the @u2@ bound. A conditional
+-- @if t@ widens to the three-instruction expansion
+--
+-- > if<not-cond> $widen<n>   (short, offset +9)
+-- > goto_w t
+-- > $widen<n>:
+--
+-- The inverted short branch always fits (it skips exactly the
+-- five-byte @goto_w@); the synthetic label sits at an empty-stack
+-- point (the conditional popped its operands, @goto_w@ pushes
+-- nothing), so the walk emits its stack-map frame there under the
+-- same empty-label invariant as producer labels, and adjacent
+-- producer\/synthetic labels sharing one offset still emit a
+-- single frame ('enterLabel'). Synthetic names are chosen
+-- deterministically as the first @$widen<n>@ not already used as a
+-- label in the stream. A widened branch whose target label is
+-- missing is left short: 'encodeCMethod' refuses it by name
+-- before any bytes are emitted, exactly as before. Backward
+-- branches widen by the same rule on the signed offset; their
+-- target label was already passed by the walk, which emitted its
+-- frame at its (smaller) offset.
+widenBranches :: [COp] -> [COp]
+widenBranches ops = go (length ops + 2) ops
+  where
+    go 0 current = current
+    go fuel current =
+      let placed = layoutOps current
+          labelAt = Map.fromList [(name, off) | (off, CLabel name) <- placed]
+          used0 = Set.fromList [name | (_, CLabel name) <- placed]
+          (next, changed) = rewrite labelAt used0 placed
+      in if changed then go (fuel - 1) next else current
+    rewrite _ _ [] = ([], False)
+    rewrite labelAt used ((off, op) : rest) =
+      let adapted = adapt labelAt used off op
+      in case adapted of
+           Left used1 ->
+             let (tailOps, changed1) = rewrite labelAt used1 rest
+             in (op : tailOps, changed1)
+           Right (used1, expanded) ->
+             let (tailOps, _) = rewrite labelAt used1 rest
+             in (expanded ++ tailOps, True)
+    adapt labelAt used off op = case op of
+      CGoTo t | outOfRange labelAt off t -> Right (used, [CGoToW t])
+      _ -> case (invertCond op, opTargets op) of
+             (Just inv, [t])
+               | outOfRange labelAt off t ->
+                   let syn = freshSynthetic used
+                   in Right (Set.insert syn used, [inv syn, CGoToW t, CLabel syn])
+             _ -> Left used
+    outOfRange labelAt off t = case Map.lookup t labelAt of
+      Nothing -> False
+      Just tgt -> let rel = tgt - off in rel < -32768 || rel > 32767
+    freshSynthetic used = go (1 :: Int)
+      where
+        go n | Set.notMember ("$widen" ++ show n) used = "$widen" ++ show n
+             | otherwise = go (n + 1)
+
+-- | The inverse short conditional for one conditional branch (the
+-- same operands, opposite outcome), or 'Nothing' for non-conditional
+-- and already-wide ops. Every conditional 'COp' has an inverse here.
+invertCond :: COp -> Maybe (String -> COp)
+invertCond op = case op of
+  CIfEq _ -> Just CIfNe
+  CIfNe _ -> Just CIfEq
+  CIfGt _ -> Just CIfLe
+  CIfLe _ -> Just CIfGt
+  CIfCmpEq _ -> Just CIfCmpNe
+  CIfCmpNe _ -> Just CIfCmpEq
+  CIfCmpLt _ -> Just CIfCmpGe
+  CIfCmpGe _ -> Just CIfCmpLt
+  CIfCmpLe _ -> Just CIfCmpGt
+  CIfCmpGt _ -> Just CIfCmpLe
+  CIfNull _ -> Just CIfNonNull
+  CIfNonNull _ -> Just CIfNull
+  CIfAcmpEq _ -> Just CIfAcmpNe
+  CIfAcmpNe _ -> Just CIfAcmpEq
+  _ -> Nothing
+
 -- | Stack-map frame kinds used here: every join carries an empty
 -- operand stack and unchanged locals, so @same_frame@ (plus one
 -- leading @append@ when the method adds locals) suffices. Longs never
@@ -14301,13 +15214,14 @@ data FrameKind = SameFrame | AppendFrame [(Int, SlotType)]
   deriving (Eq, Show)
 
 -- | Encode one closure-tier method: code bytes, @(offset, frame)@
--- pairs, maximum stack depth, pool and condy bootstraps. Fails closed
--- on missing labels, backward branches, nonempty stacks at labels, or
--- stack underflow.
+-- pairs, maximum stack depth, pool and condy bootstraps. Out-of-range
+-- short branches are widened first (Note [Branch widening]). Fails
+-- closed on missing labels, nonempty stacks at labels, or stack
+-- underflow.
 encodeCMethod :: Pool -> String -> CMethod
               -> Either String ([Word8], [(Int, Int, Bool)], Int, Pool, [BsmKey])
 encodeCMethod pool _owner cm = do
-  let placed = layoutOps (cmOps cm)
+  let placed = layoutOps (widenBranches (cmOps cm))
   let labelAt = Map.fromList [(name, off) | (off, CLabel name) <- placed]
   -- Total end offset in one strict pass: the accumulator after the
   -- final op is exactly what 'last placed' used to project (0 on the
@@ -14425,8 +15339,9 @@ enterLabel cm off (CLabel _) st =
   else
     let delta = off - walkPrev st - 1
     -- Adjacent branch targets denote one JVM offset. Its frame
-    -- was emitted for the first label. A real back edge still fails
-    -- at the branch instruction in encodeOpAt.
+    -- was emitted for the first label. A backward branch targets a
+    -- label already passed here, whose frame was emitted at its
+    -- smaller offset; the walk needs no second frame for it.
     in if off == walkPrev st then Right st
     else if delta < 0
       then Left "production-rts: backward branch"
@@ -14564,9 +15479,11 @@ encodeOpAt :: Int -> COp -> Map.Map String Int -> Pool
 encodeOpAt off op labelAt pool = case op of
   CLabel _ -> Right ([], pool, [])
   CGoTo t -> branch 0xA7 t
+  CGoToW t -> branchW t
   CIfEq t -> branch 0x99 t
   CIfNe t -> branch 0x9A t
   CIfGt t -> branch 0x9D t
+  CIfLe t -> branch 0x9E t
   CIfCmpEq t -> branch 0x9F t
   CIfCmpNe t -> branch 0xA0 t
   CIfCmpLt t -> branch 0xA1 t
@@ -14693,16 +15610,25 @@ encodeOpAt off op labelAt pool = case op of
   where
     target name = case Map.lookup name labelAt of
       Nothing -> Left ("production-rts: missing label " ++ name)
-      Just tgt ->
-        if tgt <= off
-        then Left ("production-rts: backward branch to " ++ name)
-        else Right tgt
+      Just tgt
+        | tgt <= off -> Left ("production-rts: backward branch to " ++ name)
+        | otherwise -> Right tgt
     branch opcode name = do
       tgt <- target name
       let rel = tgt - off
       _ <- if rel >= -32768 && rel <= 32767 then Right ()
         else Left ("production-rts: branch out of range to " ++ name)
       Right ([opcode] ++ putI2 rel, pool, [])
+    -- @goto_w@ (JVMS @6.5.goto_w@): opcode @0xC8@ with a signed
+    -- 32-bit offset. Reachable only through 'widenBranches', whose
+    -- fixed point guarantees the short form did not fit; the
+    -- 32-bit guard stays fail-closed for any other caller.
+    branchW name = do
+      tgt <- target name
+      let rel = tgt - off
+      _ <- if rel >= -2147483648 && rel <= 2147483647 then Right ()
+        else Left ("production-rts: branch out of range to " ++ name)
+      Right ([0xC8] ++ putI4 rel, pool, [])
 
 -- ---------------------------------------------------------------------------
 -- Closure-tier class assembly
