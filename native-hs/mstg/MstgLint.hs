@@ -31,6 +31,7 @@ module MstgLint
   , joinPointErrors
   ) where
 
+import Data.List (isSuffixOf, stripPrefix)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import MstgAst
@@ -222,13 +223,75 @@ lintDataCon (MstgDataCon con _ tag arity layout) =
     ++ [ LintError ("datacon." ++ showIdent con) "constructor arity disagrees with field reps"
        | arityLayoutMismatch arity layout ]
 
--- | A 'FieldReps' layout declares exactly the constructor's fields,
--- so its length must equal the declared arity; drift here leaves
+-- | A 'FieldReps' layout declares the constructor's
+-- representation-bearing fields. Zero-width fields (coercion and
+-- @Void#@-typed type parameters, e.g. @HRefl@ with @"rep_arity"=2@
+-- and @field_reps=[]@, @TrApp@, @STret@) are omitted from the rep
+-- list, so its length may fall short of the declared arity but
+-- never exceed it; a longer rep list (or a negative arity) leaves
 -- backends keying field counts from two different tables. Unboxed
--- layouts carry no rep list to disagree with.
+-- layouts carry no rep list to disagree with. See Note [Zero-Width
+-- Constructor Fields (w297-g01)].
 arityLayoutMismatch :: Integer -> MstgConLayout -> Bool
-arityLayoutMismatch arity (FieldReps reps) = arity /= toInteger (length reps)
+arityLayoutMismatch arity (FieldReps reps) =
+  arity < 0 || toInteger (length reps) > arity
 arityLayoutMismatch _ (UnboxedLayout _) = False
+
+-- Note [Zero-Width Constructor Fields (w297-g01)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @rep_arity@ counts every field, including erased ones; the
+-- @field_reps@ list names only fields with a runtime
+-- representation. Phantom\/coercion constructors therefore
+-- legitimately carry fewer reps than their arity, and the sound
+-- invariant is @0 <= length fieldReps <= arity@ (length is
+-- non-negative by construction), with negative arity refused
+-- separately. See Note [Zero-Width Constructor Fields (w297-g01)]
+-- at 'arityLayoutMismatch'.
+
+-- | Uniform-lane primops: arithmetic and comparison primops whose
+-- (two) operands live in one machine lane, named
+-- @<stem><Lane>#@ with a lane in 'uniformPrimLanes'. Mixed-lane
+-- primops are deliberately absent: shifts take a value plus an
+-- @Int#@ shift count, and array\/addr writes\/reads take an
+-- @Int#@ index plus a value of the element lane, so their literal
+-- operands legitimately disagree in type. See Note [Uniform-Lane
+-- Primop Literals (w297-g01)].
+isUniformPrimOp :: String -> Bool
+isUniformPrimOp name
+  | not (isSuffixOf "#" name) = False
+  | otherwise = any matches uniformPrimStems
+  where
+    base = take (length name - 1) name
+    matches stem = case stripPrefix stem base of
+      Just lane -> lane `elem` uniformPrimLanes
+      Nothing -> False
+
+uniformPrimLanes :: [String]
+uniformPrimLanes =
+  [ "Int", "Int8", "Int16", "Int32", "Int64"
+  , "Word", "Word8", "Word16", "Word32", "Word64"
+  , "Float", "Double"
+  ]
+
+uniformPrimStems :: [String]
+uniformPrimStems =
+  [ "plus", "minus", "times", "negate", "abs", "signum"
+  , "div", "mod", "quot", "rem", "quotRem", "remQuot"
+  , "and", "or", "xor", "eq", "ne", "lt", "le", "gt", "ge"
+  , "min", "max"
+  ]
+
+-- Note [Uniform-Lane Primop Literals (w297-g01)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The primop-literal agreement check exists to refuse drifted
+-- producers that fold two lanes under one arithmetic primop
+-- (e.g. @plusInt#@ on an @int@ and a @word@ literal). It is
+-- scoped to uniform-lane primops ('isUniformPrimOp') only:
+-- mixed-lane primops such as @writeWordArray# mba 0# 1##@,
+-- @writeInt64OffAddr# a 0# v@ and @uncheckedShiftL# w 3#@ pair a
+-- genuine @Int#@ index\/count with a differently-typed value
+-- literal and must not be refused. See Note [Uniform-Lane Primop
+-- Literals (w297-g01)] at 'isUniformPrimOp'.
 
 -- | Module-table integrity (w286-g09): duplicate declarations make
 -- every table built with 'Map.fromList' silently keep one entry, so
@@ -536,12 +599,14 @@ lintExpr ctx scope direct path expr = case expr of
     opErrs ++ tyconErrs ++ primLitErrs ++ concatMap (lintArg ctx scope opDirect (path ++ ".op")) args
     where
       opDirect = direct && isPurePrimOp op
-      -- A machine primop applied to two number literals of different
-      -- types is ill-typed (every folded primop demands one lane): the
-      -- peephole never folds it, and the mismatch is refused here so a
+      -- A uniform-lane machine primop applied to two number
+      -- literals of different types is ill-typed: the peephole
+      -- never folds it, and the mismatch is refused here so a
       -- drifted producer cannot smuggle it to a backend.
+      -- Mixed-lane primops (shifts, indexed writes) are exempt;
+      -- see Note [Uniform-Lane Primop Literals (w297-g01)].
       primLitErrs = case op of
-        MPrimOp _ -> case [typ | MLitArg (NumberLit typ _) <- args] of
+        MPrimOp name | isUniformPrimOp name -> case [typ | MLitArg (NumberLit typ _) <- args] of
           (first : rest)
             | any (/= first) rest ->
                 [LintError path "primop literal operand types disagree"]

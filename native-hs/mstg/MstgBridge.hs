@@ -72,20 +72,20 @@ fromJstgDoc :: TargetProfile -> AstDoc -> Either String MstgModule
 fromJstgDoc profile doc = do
   items <- mapM fromItem (astItems doc)
   let header = astHeader doc
-  Right
-    ( MstgModule
-        { mstgUnit = astUnit doc
-        , mstgName = astModule doc
-        , mstgTarget = tpName profile
-        , mstgJstgVersion = astVersion doc
-        , mstgHeader = header
-        , mstgAdvisory = extractAdvisory header
-        , mstgDataCons = map fromDataCon (astConstructors doc)
-        , mstgTyCons = map fromTyCon (astTycons doc)
-        , mstgExternals = map fromExternal (astExternals doc)
-        , mstgItems = items
-        }
-    )
+      mm =
+        MstgModule
+          { mstgUnit = astUnit doc
+          , mstgName = astModule doc
+          , mstgTarget = tpName profile
+          , mstgJstgVersion = astVersion doc
+          , mstgHeader = header
+          , mstgAdvisory = extractAdvisory header
+          , mstgDataCons = map fromDataCon (astConstructors doc)
+          , mstgTyCons = map fromTyCon (astTycons doc)
+          , mstgExternals = map fromExternal (astExternals doc)
+          , mstgItems = items
+          }
+  Right (renameShadowedLocals mm)
 
 extractAdvisory :: [(String, JVal)] -> [(String, String)]
 extractAdvisory header =
@@ -195,6 +195,283 @@ fromTyCon (AstTycon ident ctors) =
 fromExternal :: AstExternal -> MstgExternal
 fromExternal (AstExternal ident arity lf details reps deadEnd) =
   MstgExternal (fromIdent ident) arity lf details (fmap (map fromRep) reps) deadEnd
+
+-- Note [Shadowed Local Ordinals (w297-g01)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- JSTG documents carry un-uniqued local names: distinct nested
+-- scopes reuse one local identity (@v:ds:0@, @v:eta:0@, @v:wild:0@)
+-- for binders of different representations, so a decoded module
+-- refuses at the lint boundary with @binder rep drift@ before any
+-- backend runs (123 of the 207 boot-archive docs). The live-STG
+-- door already solved the same shape in
+-- @PureJvmBootLinker.renameShadowedLocals@ (w264-10). This is that
+-- alpha-renaming moved to the bridge: 'fromJstgDoc' now emits
+-- unique local binders, so every decoded consumer (the phase pipe's
+-- @decodeInputBytes@, the MstgCheck lifts, the driver pipeline)
+-- observes the same disambiguated module. A local binder is
+-- alpha-renamed to a fresh ordinal exactly when its identity is
+-- already in scope (shadowing) or its first-seen representation
+-- list in the module differs (drift); bound uses are rewritten
+-- under the same scope discipline, names and reps are untouched,
+-- and top-level identities keep theirs. See Note [Shadowed Local
+-- Ordinals (w297-g01)] at 'renameShadowedLocals'.
+
+-- | 'MstgBinder' field accessors by pattern match: the JSTG
+-- 'AstBinder' record shares the field names, so the selectors are
+-- ambiguous in this module (the bridge has always destructured).
+bstIdent :: MstgBinder -> MstgIdent
+bstIdent (MstgBinder i _ _) = i
+
+bstReps :: MstgBinder -> [MstgRep]
+bstReps (MstgBinder _ rs _) = rs
+
+bstWithIdent :: MstgIdent -> MstgBinder -> MstgBinder
+bstWithIdent i (MstgBinder _ rs ex) = MstgBinder i rs ex
+
+-- | Alpha-rename shadowed\/drifted locals to fresh ordinals (see
+-- Note [Shadowed Local Ordinals (w297-g01)]). Scope: closure
+-- arguments bind the body, case\/alternative binders bind their
+-- bodies, recursive let binders bind rhs and body, non-recursive
+-- let binders bind only the body, TMC holes bind the nil branch
+-- and SIMD indices bind the loop body. Top-level binders keep
+-- their identities; every use resolves through the in-scope map.
+renameShadowedLocals :: MstgModule -> MstgModule
+renameShadowedLocals mm = mm {mstgItems = items'}
+  where
+    (items', _) = renBItems (freshStart, Map.empty, Map.empty) (mstgItems mm)
+    -- Fresh ordinals start above every ordinal a binder in the
+    -- module used, so a renamed local can never collide with an
+    -- existing one.
+    freshStart = succ (foldl max 0 [o | i <- binderIdentsModule mm, Just o <- [miOrdinal i]])
+
+-- | Rename state: next fresh ordinal, in-scope local map, and the
+-- first-seen reps per local identity ('MstgLint' drift is
+-- module-global, so disjoint scopes must agree too).
+type RenBSt = (Integer, Map.Map MstgIdent MstgIdent, Map.Map MstgIdent [MstgRep])
+
+-- | Keep the fresh counter and reps table, restore the outer scope.
+renBRestore :: RenBSt -> RenBSt -> RenBSt
+renBRestore (_, outerEnv, _) (n', _, reps') = (n', outerEnv, reps')
+
+renBUse :: RenBSt -> MstgIdent -> MstgIdent
+renBUse (_, env, _) i = Map.findWithDefault i i env
+
+renBBinder :: RenBSt -> MstgBinder -> (MstgBinder, RenBSt)
+renBBinder (n, env, reps) b
+  | not (isLocalIdent old) = (b, (n, env, reps))
+  | drift || shadowed =
+      let fresh = old {miOrdinal = Just n}
+       in (bstWithIdent fresh b, (n + 1, Map.insert old fresh env, reps))
+  | otherwise =
+      ( b
+      , ( n
+        , Map.insert old old env
+        , Map.insert old (bstReps b) reps
+        )
+      )
+  where
+    old = bstIdent b
+    drift = case Map.lookup old reps of
+      Just seen -> seen /= bstReps b
+      Nothing -> False
+    shadowed = Map.member old env
+
+renBBinders :: RenBSt -> [MstgBinder] -> ([MstgBinder], RenBSt)
+renBBinders st [] = ([], st)
+renBBinders st (b : rest) =
+  let (b', st1) = renBBinder st b
+      (rest', st2) = renBBinders st1 rest
+   in (b' : rest', st2)
+
+renBList :: RenBSt -> [a] -> (RenBSt -> a -> (a, RenBSt)) -> ([a], RenBSt)
+renBList st0 xs f = go st0 [] xs
+  where
+    go st acc [] = (reverse acc, st)
+    go st acc (x : rest) =
+      let (y, st') = f st x
+       in go st' (y : acc) rest
+
+renBItems :: RenBSt -> [MstgItem] -> ([MstgItem], RenBSt)
+renBItems st items = renBList st items renBItem
+
+renBItem :: RenBSt -> MstgItem -> (MstgItem, RenBSt)
+renBItem st (MBindGroup rec binds) =
+  let (binds', st') = renBList st binds renBTopBind
+   in (MBindGroup rec binds', st')
+renBItem st item@(MStringItem _ _) = (item, st)
+
+-- | Top-level binders are globals: identity kept, rhs renamed.
+renBTopBind :: RenBSt -> MstgBind -> (MstgBind, RenBSt)
+renBTopBind st (MstgBind b rhs) =
+  let (rhs', st') = renBRhs st rhs
+   in (MstgBind b rhs', renBRestore st st')
+
+renBRhs :: RenBSt -> MstgRhs -> (MstgRhs, RenBSt)
+renBRhs st (MClosure u c free args body ty dd) =
+  let free' = map (renBUse st) free
+      (args', st1) = renBBinders st args
+      (body', st2) = renBExpr st1 body
+   in (MClosure u c free' args' body' ty dd, renBRestore st st2)
+renBRhs st (MConRhs c con args dd) =
+  let (args', st') = renBList st args renBArg
+   in (MConRhs c (renBUse st con) args' dd, renBRestore st st')
+renBRhs st (MThunk e) =
+  let (e', st') = renBExpr st e in (MThunk e', renBRestore st st')
+renBRhs st (MSingleEntry e) =
+  let (e', st') = renBExpr st e in (MSingleEntry e', renBRestore st st')
+renBRhs st (MSelector n con a) =
+  let (a', st') = renBArg st a
+   in (MSelector n (renBUse st con) a', renBRestore st st')
+
+renBArg :: RenBSt -> MstgArg -> (MstgArg, RenBSt)
+renBArg st (MVarArg i) = (MVarArg (renBUse st i), st)
+renBArg st a@(MLitArg _) = (a, st)
+
+renBAlt :: RenBSt -> MstgAlt -> (MstgAlt, RenBSt)
+renBAlt st (MstgAlt con bs e) =
+  let con' = case con of
+        MDefaultAlt -> MDefaultAlt
+        MLitAlt l -> MLitAlt l
+        MDataAlt c -> MDataAlt (renBUse st c)
+      (bs', st1) = renBBinders st bs
+      (e', st2) = renBExpr st1 e
+   in (MstgAlt con' bs' e', renBRestore st st2)
+
+renBExpr :: RenBSt -> MstgExpr -> (MstgExpr, RenBSt)
+renBExpr st (MApp f args) =
+  let (args', st') = renBList st args renBArg
+   in (MApp (renBUse st f) args', renBRestore st st')
+renBExpr st (MVar v) = (MVar (renBUse st v), st)
+renBExpr st e@(MLit _) = (e, st)
+renBExpr st (MCon c args) =
+  let (args', st') = renBList st args renBArg
+   in (MCon (renBUse st c) args', renBRestore st st')
+renBExpr st (MOp op args reps ret) =
+  let (args', st') = renBList st args renBArg
+   in (MOp op args' reps (fmap (renBUse st) ret), renBRestore st st')
+renBExpr st (MCase s b ty alts) =
+  let (s', st1) = renBExpr st s
+      (b', st2) = renBBinder st1 b
+      (alts', st3) = renBList st2 alts renBAlt
+   in (MCase s' b' ty alts', renBRestore st st3)
+renBExpr st (MLet rec binds body) = renBLet st rec binds body MLet
+renBExpr st (MLetNoEscape rec binds body) = renBLet st rec binds body MLetNoEscape
+renBExpr st (MTick s e) =
+  let (e', st') = renBExpr st e in (MTick s e', renBRestore st st')
+renBExpr st (MDirectCall f args reps) =
+  let (args', st') = renBList st args renBArg
+   in (MDirectCall (renBUse st f) args' reps, renBRestore st st')
+renBExpr st (MPureRecCall f args n reps) =
+  let (args', st') = renBList st args renBArg
+   in (MPureRecCall (renBUse st f) args' n reps, renBRestore st st')
+renBExpr st (MUnboxedReturn f args) =
+  let (args', st') = renBList st args renBArg
+   in (MUnboxedReturn (renBUse st f) args', renBRestore st st')
+renBExpr st (MAllocCon pm c args) =
+  let (args', st') = renBList st args renBArg
+   in (MAllocCon pm (renBUse st c) args', renBRestore st st')
+renBExpr st (MAllocSelector n c a) =
+  let (a', st') = renBArg st a
+   in (MAllocSelector n (renBUse st c) a', renBRestore st st')
+renBExpr st (MSpeculativeEval n f b) =
+  let (f', st1) = renBExpr st f
+      (b', st2) = renBExpr st1 b
+   in (MSpeculativeEval n f' b', renBRestore st st2)
+renBExpr st (MRegionVirtualCon c args) =
+  let (args', st') = renBList st args renBArg
+   in (MRegionVirtualCon (renBUse st c) args', renBRestore st st')
+renBExpr st (MTmcLoop hole input nil consCon elemFn tailFn) =
+  let (input', st1) = renBArg st input
+      (hole', st2) = renBBinder st1 hole
+      (nil', st3) = renBExpr st2 nil
+   in ( MTmcLoop hole' input' nil'
+          (renBUse st2 consCon) (renBUse st2 elemFn) (renBUse st2 tailFn)
+      , renBRestore st st3 )
+renBExpr st (MManagedSlice a b c) =
+  let (a', st1) = renBArg st a
+      (b', st2) = renBArg st1 b
+      (c', st3) = renBArg st2 c
+   in (MManagedSlice a' b' c', renBRestore st st3)
+renBExpr st (MSimdCountedLoop n idx bound body) =
+  let (bound', st1) = renBArg st bound
+      (idx', st2) = renBBinder st1 idx
+      (body', st3) = renBExpr st2 body
+   in (MSimdCountedLoop n idx' bound' body', renBRestore st st3)
+renBExpr st (MMakeHaskellWeak k v fin) =
+  let (k', st1) = renBArg st k
+      (v', st2) = renBArg st1 v
+      (fin', st3) = traverseArg st2 fin
+   in (MMakeHaskellWeak k' v' fin', renBRestore st st3)
+  where
+    traverseArg s Nothing = (Nothing, s)
+    traverseArg s (Just a) = let (a', s') = renBArg s a in (Just a', s')
+renBExpr st (MChargeBytes n e) =
+  let (e', st') = renBExpr st e in (MChargeBytes n e', renBRestore st st')
+
+-- | Let renaming: recursive binders scope over rhs and body;
+-- non-recursive binders scope over the body only.
+renBLet :: RenBSt -> Bool -> [MstgBind] -> MstgExpr
+       -> (Bool -> [MstgBind] -> MstgExpr -> MstgExpr)
+       -> (MstgExpr, RenBSt)
+renBLet st rec binds body mk =
+  let (bs', stB) = renBBinders st [b | MstgBind b _ <- binds]
+      rhsSt0 = if rec then stB else st
+      (rhs', stR) = renBList rhsSt0 [r | MstgBind _ r <- binds] renBRhs
+      binds' = zipWith MstgBind bs' rhs'
+      -- The first-seen reps table (and fresh supply) must thread
+      -- through the right-hand sides into the body and beyond:
+      -- discarding the rhs state lets a later disjoint binder
+      -- with the same identity but different reps slip past the
+      -- drift check unrenamed (w297-g01).
+      (nR, _, repsR) = stR
+      (_, envB, repsB) = stB
+      -- Non-recursive right-hand sides start from the outer
+      -- state, so their reps table lacks the let binders' own
+      -- first-seen entries; the binders win on shared keys.
+      (body', stEnd) = renBExpr (nR, envB, Map.union repsB repsR) body
+   in (mk rec binds' body', renBRestore st stEnd)
+
+-- | Every binder identity declared in the module (top-level,
+-- closure parameters, case binders, alternative binders, let
+-- binders, TMC holes and SIMD indices); the fresh-ordinal supply
+-- starts above all of these.
+binderIdentsModule :: MstgModule -> [MstgIdent]
+binderIdentsModule mm = concatMap itemIdents (mstgItems mm)
+  where
+    itemIdents (MBindGroup _ binds) = concatMap bindIdents binds
+    itemIdents (MStringItem binder _) = [bstIdent binder]
+    bindIdents (MstgBind binder rhs) = bstIdent binder : rhsIdents rhs
+    rhsIdents rhs = case rhs of
+      MClosure _ _ _ args body _ _ -> map bstIdent args ++ exprIdents body
+      MThunk body -> exprIdents body
+      MSingleEntry body -> exprIdents body
+      MConRhs _ _ _ _ -> []
+      MSelector _ _ _ -> []
+    exprIdents expr = case expr of
+      MApp _ _ -> []
+      MVar _ -> []
+      MLit _ -> []
+      MCon _ _ -> []
+      MOp _ _ _ _ -> []
+      MCase _ binder _ alts ->
+        bstIdent binder : concatMap altIdents alts
+      MLet _ binds body -> concatMap bindIdents binds ++ exprIdents body
+      MLetNoEscape _ binds body -> concatMap bindIdents binds ++ exprIdents body
+      MTick _ body -> exprIdents body
+      MDirectCall _ _ _ -> []
+      MPureRecCall _ _ _ _ -> []
+      MUnboxedReturn _ _ -> []
+      MAllocCon _ _ _ -> []
+      MAllocSelector _ _ _ -> []
+      MSpeculativeEval _ fast fallback -> exprIdents fast ++ exprIdents fallback
+      MRegionVirtualCon _ _ -> []
+      MTmcLoop hole _ nil _ _ _ -> bstIdent hole : exprIdents nil
+      MManagedSlice _ _ _ -> []
+      MSimdCountedLoop _ idx _ body -> bstIdent idx : exprIdents body
+      MMakeHaskellWeak _ _ _ -> []
+      MChargeBytes _ body -> exprIdents body
+    altIdents (MstgAlt _ binders rhs) =
+      map bstIdent binders ++ exprIdents rhs
 
 -- Lowering: MSTG -> JSTG (valid legacy AstDoc).
 
