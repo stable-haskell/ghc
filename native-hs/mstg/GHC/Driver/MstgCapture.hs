@@ -170,7 +170,10 @@ runCaptureWith mode libdir optArg flags includes sources scratch = do
     installNoAsmPhaseHook
     pending <- liftIO (newIORef [])
     failures <- liftIO (newIORef [])
-    installCaptureHook optArg (filter (\f -> take 2 f `elem` ["-X", "-f"]) flags) pending failures
+    -- Recorded frontend options are exactly the tokens the driver
+    -- forwarded for the GHC session (never -j/-package* plumbing);
+    -- see Note [Upstream runner flags (flags43)] in GhcdMain.
+    installCaptureHook optArg (filter isFrontendFlag flags) pending failures
     messager <- batchMessager
     (depErrs, graph) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
     res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just messager) graph
@@ -336,6 +339,17 @@ stgRhsLFInfo platform binder rhs = case rhs of
         then mkLFThunk (idType binder) TopLevel [] update
         else mkLFReEntrant TopLevel [] args (mkArgDescr platform args)
   StgRhsCon _ con _ _ _ _ -> mkConLFInfo con
+
+-- | Frontend tokens forwarded to the GHC session, as opposed to the
+-- driver plumbing (@-j@, @-package@, @-package-db@,
+-- @-hide-all-packages@) 'captureSources' adds around them. The driver
+-- gatekeeps the exact spellings (GhcdMain @frontendFlag@); this only
+-- classifies what already reached @flags@ for the recorded
+-- @siOptFlags@.
+isFrontendFlag :: String -> Bool
+isFrontendFlag f
+  | take 2 f `elem` ["-X", "-f", "-d", "-W"] = True
+  | otherwise = f `elem` ["-no-user-package-db", "-rtsopts"]
 
 lintText :: LintError -> String
 lintText err = "[" ++ lintScope err ++ "] " ++ lintMessage err

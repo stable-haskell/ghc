@@ -495,7 +495,7 @@ infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: " ++ intercalate " " backendNames
-  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg -ddump-stg-final --from-mstg --from-bmstg --to-target --make -c --boot-archive --boot-jar --rts-abi=bridge|production -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
+  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg -ddump-stg-final --from-mstg --from-bmstg --to-target --make -c --boot-archive --boot-jar --rts-abi=bridge|production -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages -dcore-lint -dstg-lint -dcmm-lint -fno-dump-with-ways -no-user-package-db -rtsopts -fno-warn-missed-specialisations -fshow-warning-groups -fdiagnostics-color=never -fno-diagnostics-show-caret -fprint-error-index-links=never -Werror=compat -dno-debug-output --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -1103,10 +1103,44 @@ dynamicTooArgRefusal a
 -- empty operands and unknown flags refuse fail-closed.
 -- Only forward options owned by GHC's source frontend. In particular,
 -- driver output paths and plugin options must not escape the scratch tree.
+--
+-- Note [Upstream runner flags (flags43)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The exact @DEFAULT_COMPILER_ALWAYS_FLAGS@ set the upstream testsuite
+-- runner passes on every compile (@scripts/run_upstream_runtests.py@,
+-- @TEST_HC_OPTS@ from upstream @test.mk@ minus @EXTRA_HC_OPTS@) is
+-- accepted verbatim on both the direct and @--make@ doors. Every
+-- accepted token is forwarded in 'ccFrontendFlags' into
+-- @GHC.Driver.MstgCapture@'s @parseDynamicFlags@, so the pinned GHC
+-- session really sets the corresponding @DynFlag@s: @-dcore-lint@ /
+-- @-dstg-lint@ enable GHC's own Core\/STG lint passes over this
+-- compilation (no local re-implementation is claimed), and
+-- @-no-user-package-db@, @-rtsopts@, the @-f@ diagnostic\/warning
+-- toggles, @-Werror=compat@ and @-dno-debug-output@ take their usual
+-- DynFlag meanings. Exact spellings only: an argument form
+-- (@-dcore-lint=x@), a different value (@-fdiagnostics-color=bogus@),
+-- a plugin flag (@-fplugin@...) or any other token is not a frontend
+-- flag here and refuses as an unknown compile\/make flag.
+--
+-- @-dcmm-lint@ also sets its DynFlag through the same parse, but
+-- source capture replaces the StgToCmm phase (see
+-- @GHC.Driver.MstgCapture@), so no Cmm exists for it to lint on this
+-- door: the flag is accepted for runner compatibility and is not
+-- claimed to lint anything here. Core\/STG linting above is the real,
+-- in-session effect.
 frontendFlag :: String -> Bool
 #if __GLASGOW_HASKELL__ >= 914
 frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
-              || a `elem` ["-fdicts-strict", "-fspec-constr", "-flate-dmd-anal", "-funbox-small-strict-fields"]
+              || a `elem` [ "-fdicts-strict", "-fspec-constr", "-flate-dmd-anal"
+                          , "-funbox-small-strict-fields"
+                          , "-dcore-lint", "-dstg-lint", "-dcmm-lint"
+                          , "-fno-dump-with-ways", "-no-user-package-db"
+                          , "-rtsopts", "-fno-warn-missed-specialisations"
+                          , "-fshow-warning-groups"
+                          , "-fdiagnostics-color=never"
+                          , "-fno-diagnostics-show-caret"
+                          , "-fprint-error-index-links=never"
+                          , "-Werror=compat", "-dno-debug-output" ]
 #else
 frontendFlag _ = False
 #endif
