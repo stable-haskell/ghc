@@ -247,7 +247,9 @@ import MstgAst (MstgBind (..), MstgItem (..), MstgModule, TargetProfile,
                 binderIdent, miName, mstgItems, mstgName, mstgUnit)
 import PkgCasHash (sha256, toHexLower)
 import JvmEmitVerify (verifyClassesAgainst, verifyProductionAbiClasses)
-import JvmProductionLower (lowerProductionArchive, productionHostClass, lowerProductionModule, prodClasses, productionJar)
+import JvmProductionLower (lowerProductionArchive, lowerProductionArchiveWith, productionHostClass, lowerProductionModule, prodClasses, productionJar)
+import JvmProductionBootIndex (readProductionBootIndex)
+import qualified LinkMetadata as LM
 import JvmRtsAbi (RtsAbi (..), assertNoBridgeRt, defaultRtsAbi, parseRtsAbi)
 import MstgCodec (freezeText, utf8ToString)
 import StgMultiTargetPipeline
@@ -441,7 +443,7 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [--boot-archive] INPUT... | --make [--target=T]... [-c] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | -ddump-stg-final INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [--boot-archive] [--boot-jar PATH] INPUT... | --make [--target=T]... [-c] [--boot-jar PATH] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | -ddump-stg-final INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
 
 #if __GLASGOW_HASKELL__ >= 914
@@ -491,7 +493,7 @@ infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: " ++ intercalate " " backendNames
-  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg -ddump-stg-final --from-mstg --from-bmstg --to-target --make -c --boot-archive --rts-abi=bridge|production -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
+  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg -ddump-stg-final --from-mstg --from-bmstg --to-target --make -c --boot-archive --boot-jar --rts-abi=bridge|production -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -799,7 +801,7 @@ isTargetCompileArgs args = case targetArgRest args of
   Nothing -> False
   where
     isCompileOperand a =
-      a `elem` ["-", "-o", "--entry", "--boot-archive", "--out-dir", "--stem", "--opt-mstg",
+      a `elem` ["-", "-o", "--entry", "--boot-archive", "--boot-jar", "--out-dir", "--stem", "--opt-mstg",
                 "-odir", "--odir", "-hidir", "--hidir",
                 "-package-db", "--package-db", "-package", "--package",
                 "-hide-all-packages", "--hide-all-packages"]
@@ -809,7 +811,7 @@ isTargetCompileArgs args = case targetArgRest args of
         || "-ddump-mstg=" `isPrefixOf` a || "-ddump-stg-final=" `isPrefixOf` a
         || "--ddump-mstg=" `isPrefixOf` a || "--ddump-stg-final=" `isPrefixOf` a
         || "-dynamic-too=" `isPrefixOf` a
-        || "--entry=" `isPrefixOf` a || "--boot-archive=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
+        || "--entry=" `isPrefixOf` a || "--boot-archive=" `isPrefixOf` a || "--boot-jar=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
         || "--stem=" `isPrefixOf` a || "-odir=" `isPrefixOf` a
         || "--odir=" `isPrefixOf` a || "-hidir=" `isPrefixOf` a
         || "--hidir=" `isPrefixOf` a || "-hidir" `isPrefixOf` a
@@ -1072,10 +1074,11 @@ data CompileCfg = CompileCfg
   , ccIncludeDirs :: [FilePath]
   , ccFrontendFlags :: [String]
   , ccBootArchive :: Bool
+  , ccBootJar :: Maybe FilePath
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False [] [] [] False
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False [] [] [] False Nothing
 
 -- | First ill-formed @-haddock-opts@ operand, if any.
 -- See Note [W278 -dynamic-too/-haddock-opts parity].
@@ -1131,6 +1134,12 @@ parseCompileOpts = go defaultCompileCfg []
     go cfg inputs ("-o" : rest) = needOpt cfg inputs "-o" rest (\v c -> c {ccOut = Just v})
     go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {ccEntry = v})
     go cfg inputs ("--boot-archive" : rest) = go (cfg {ccBootArchive = True}) inputs rest
+    go cfg inputs ("--boot-jar" : rest) = case rest of
+      [] -> Left "missing argument to flag --boot-jar"
+      (v : more)
+        | null v -> Left "empty argument to flag --boot-jar"
+        | ccBootJar cfg /= Nothing -> Left "duplicate --boot-jar"
+        | otherwise -> go (cfg {ccBootJar = Just v}) inputs more
     go cfg inputs ("--out-dir" : rest) = needOpt cfg inputs "--out-dir" rest (\v c -> c {ccOutDir = Just v})
     go cfg inputs ("--stem" : rest) = needOpt cfg inputs "--stem" rest (\v c -> c {ccStem = Just v})
     go cfg inputs ("-odir" : rest) = needOpt cfg inputs "-odir" rest (\v c -> c {ccObjDir = Just v})
@@ -1153,6 +1162,10 @@ parseCompileOpts = go defaultCompileCfg []
           Right lvl -> go (cfg {ccOptLevel = lvl}) inputs rest
       | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {ccEntry = v})
       | "--boot-archive=" `isPrefixOf` a = Left ("--boot-archive takes no argument: " ++ a)
+      | "--boot-jar=" `isPrefixOf` a = case drop (length "--boot-jar=") a of
+          v | null v -> Left "empty argument to flag --boot-jar"
+            | ccBootJar cfg /= Nothing -> Left "duplicate --boot-jar"
+            | otherwise -> go (cfg {ccBootJar = Just v}) inputs rest
       | "--out-dir=" `isPrefixOf` a = optEq cfg inputs "--out-dir" (drop 10 a) rest (\v c -> c {ccOutDir = Just v})
       | "--stem=" `isPrefixOf` a = optEq cfg inputs "--stem" (drop 7 a) rest (\v c -> c {ccStem = Just v})
       | "-odir=" `isPrefixOf` a = optEq cfg inputs "-odir" (drop 6 a) rest (\v c -> c {ccObjDir = Just v})
@@ -1638,6 +1651,48 @@ compileJvmArchive RtsAbiBridge jobs modules =
       checked <- verifyBootClassesPar jobs pair
       pure (checked >> packBootJar pair)
 
+-- Note [Goal 0037 --boot-jar production boot index]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @--boot-jar PATH@ (pair or @=@ form, at most once) names a previously
+-- built production boot library archive. It is honoured only on the
+-- production JVM archive doors: @--target=jvm --rts-abi=production
+-- --boot-archive@ and @--make -c --target=jvm --rts-abi=production@
+-- (library mode, no @--entry@). The archive is read and its manifest
+-- index decoded ('readProductionBootIndex') before any @.hs@ is
+-- compiled and before anything is written, so a missing, unreadable,
+-- empty, corrupted, duplicate-bearing or target-incompatible archive
+-- refuses fail-closed with no writes. Only the app modules are then
+-- lowered ('lowerProductionArchiveWith') into a separate app jar to be
+-- run alongside the boot jar. No environment variable is consulted:
+-- the explicit flag is the only source. Without the flag both doors
+-- keep their existing @lowerProductionArchive@ behaviour.
+-- See Note [RTS selection at emission].
+
+-- | Load and validate the @--boot-jar@ index, refusing fail-closed on
+-- any unreadable, empty, corrupt or empty-index archive. Called
+-- before source capture and before any output write on both doors.
+loadBootJarIndex :: Maybe FilePath -> IO (Maybe [LM.Manifest])
+loadBootJarIndex Nothing = pure Nothing
+loadBootJarIndex (Just path) = do
+  r <- try (B.readFile path) :: IO (Either SomeException B.ByteString)
+  case r of
+    Left e -> refuseBackend ("--boot-jar: cannot read " ++ path ++ ": " ++ show e) >> exitFailure
+    Right bs
+      | B.null bs -> refuseBackend ("--boot-jar: empty boot archive: " ++ path) >> exitFailure
+      | otherwise -> case readProductionBootIndex bs of
+          Left e -> refuseBackend ("--boot-jar: " ++ path ++ ": " ++ e) >> exitFailure
+          Right [] -> refuseBackend ("--boot-jar: empty boot index: " ++ path) >> exitFailure
+          Right ms -> pure (Just ms)
+
+-- | Production archive lowering against a prebuilt boot index.
+-- See Note [Goal 0037 --boot-jar production boot index].
+compileJvmArchiveWith :: [LM.Manifest] -> [MstgModule] -> IO (Either String B.ByteString)
+compileJvmArchiveWith manifests modules = pure $ do
+  (classes, jar) <- lowerProductionArchiveWith manifests (map lambdaLift modules)
+  assertNoBridgeRt classes
+  _ <- verifyProductionAbiClasses [] classes
+  pure jar
+
 targetCompileMain :: [String] -> IO ()
 targetCompileMain raw = do
   (abi, args) <- eitherOrRefuse (extractRtsAbi raw)
@@ -1653,6 +1708,13 @@ targetCompileMain raw = do
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "--target: no targets selected" >> exitFailure
   jobs <- resolveJobs cfg
+  -- See Note [Goal 0037 --boot-jar production boot index]: refuse a
+  -- misplaced --boot-jar, and read/index the archive, before any .hs
+  -- capture (loadInputs below) and before any write.
+  when (ccBootJar cfg /= Nothing
+        && not (abi == RtsAbiProduction && ccBootArchive cfg && targets == [TargetJvmJar]))
+    (refuseBackend "--boot-jar needs --target=jvm --rts-abi=production --boot-archive (or --make -c)" >> exitFailure)
+  mBoot <- loadBootJarIndex (ccBootJar cfg)
   -- GHC coalesces repeated home targets. Reject duplicate archive
   -- inputs before that can conceal a second definition.
   when (ccBootArchive cfg) $ do
@@ -1665,7 +1727,9 @@ targetCompileMain raw = do
     then case targets of
       [TargetJvmJar] -> case modules of
         (m0 : _) -> do
-          jar <- compileJvmArchive abi jobs modules >>= eitherOrRefuse
+          jar <- case mBoot of
+            Just ms -> compileJvmArchiveWith ms modules >>= eitherOrRefuse
+            Nothing -> compileJvmArchive abi jobs modules >>= eitherOrRefuse
           pure [TargetArtifact TargetJvmJar jar m0]
         [] -> refuseBackend "--boot-archive: no input modules" >> exitFailure
       _other -> refuseBackend "--boot-archive needs exactly --target=jvm (boot-archive jar)" >> exitFailure
@@ -1837,6 +1901,12 @@ parseMakeOpts = go defaultMakeCfg []
     go cfg inputs ("--hide-all-packages" : rest) = go (cfg {mkCfg = (mkCfg cfg) {ccHideAll = True}}) inputs rest
     go cfg inputs ("-haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {mkCfg = (mkCfg c) {ccHaddockOpts = ccHaddockOpts (mkCfg c) ++ [v]}})
     go cfg inputs ("--haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {mkCfg = (mkCfg c) {ccHaddockOpts = ccHaddockOpts (mkCfg c) ++ [v]}})
+    go cfg inputs ("--boot-jar" : rest) = case rest of
+      [] -> Left "missing argument to flag --boot-jar"
+      (v : more)
+        | null v -> Left "empty argument to flag --boot-jar"
+        | ccBootJar (mkCfg cfg) /= Nothing -> Left "duplicate --boot-jar"
+        | otherwise -> go (cfg {mkCfg = (mkCfg cfg) {ccBootJar = Just v}}) inputs more
     go cfg inputs ("--make" : rest) = go cfg inputs rest
     go cfg inputs ("-c" : rest) = go (cfg {mkCompileOnly = True}) inputs rest
     go cfg inputs ("--target" : rest) = needOpt cfg inputs "--target" rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
@@ -1867,6 +1937,10 @@ parseMakeOpts = go defaultMakeCfg []
       | "--target=" `isPrefixOf` a = optEq cfg inputs "--target" (drop 9 a) rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
       | "--backend=" `isPrefixOf` a = optEq cfg inputs "--backend" (drop 10 a) rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
       | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v}, mkEntrySet = True})
+      | "--boot-jar=" `isPrefixOf` a = case drop (length "--boot-jar=") a of
+          v | null v -> Left "empty argument to flag --boot-jar"
+            | ccBootJar (mkCfg cfg) /= Nothing -> Left "duplicate --boot-jar"
+            | otherwise -> go (cfg {mkCfg = (mkCfg cfg) {ccBootJar = Just v}}) inputs rest
       | "--out-dir=" `isPrefixOf` a = optEq cfg inputs "--out-dir" (drop 10 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccOutDir = Just v}})
       | "--stem=" `isPrefixOf` a = optEq cfg inputs "--stem" (drop 7 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccStem = Just v}})
       | "-odir=" `isPrefixOf` a = optEq cfg inputs "-odir" (drop 6 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccObjDir = Just v}})
@@ -2109,6 +2183,16 @@ makeMain raw = do
   targets <- eitherOrRefuse $ case reverse (mkTargetsRev mcfg) of
     [] -> Right [TargetJvmJar]
     spellings -> resolveMakeTargets spellings
+  -- See Note [Goal 0037 --boot-jar production boot index]: --boot-jar
+  -- is honoured only by --make -c production JVM library mode; the
+  -- archive is indexed before graph discovery, source capture and
+  -- any write (including --out-dir creation in the -c door).
+  when (ccBootJar cfg /= Nothing
+        && not (mkCompileOnly mcfg && abi == RtsAbiProduction && targets == [TargetJvmJar]))
+    (refuseBackend "--boot-jar needs --make -c --target=jvm --rts-abi=production (or --target=jvm --rts-abi=production --boot-archive)" >> exitFailure)
+  when (ccBootJar cfg /= Nothing && mkEntrySet mcfg)
+    (refuseBackend "--boot-jar with --make -c needs library mode (no --entry)" >> exitFailure)
+  mBoot <- loadBootJarIndex (ccBootJar cfg)
   let searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory inputs ++ ["."])
   discovered <- discoverMakeGraph searchDirs inputs
   (topo, byName) <- eitherOrRefuse discovered
@@ -2117,7 +2201,7 @@ makeMain raw = do
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "make: no targets selected" >> exitFailure
   if mkCompileOnly mcfg
-    then makeCompileOnlyMain abi mcfg cfg targets prof topo byName rootNames
+    then makeCompileOnlyMain abi mcfg cfg targets prof topo byName rootNames mBoot
     else do
       jobs <- resolveJobs cfg
       let localNames = map modName topo
@@ -2155,8 +2239,8 @@ dedupDirs = go []
 -- | @-c@ routing: refuse conflicting\/stdout shapes up front, create
 -- @--out-dir@ once, then compile each root over its closure.
 makeCompileOnlyMain :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget] -> TargetProfile
-                    -> [ModInfo] -> Map.Map String ModInfo -> [String] -> IO ()
-makeCompileOnlyMain abi mcfg cfg targets prof topo byName rootNames = do
+                    -> [ModInfo] -> Map.Map String ModInfo -> [String] -> Maybe [LM.Manifest] -> IO ()
+makeCompileOnlyMain abi mcfg cfg targets prof topo byName rootNames mBoot = do
   when (abi == RtsAbiProduction && TargetJvmJar `notElem` targets)
     (refuseBackend "--rts-abi=production requires a JVM target" >> exitFailure)
   case (ccOut cfg, ccOutDir cfg, ccObjDir cfg) of
@@ -2185,11 +2269,11 @@ makeCompileOnlyMain abi mcfg cfg targets prof topo byName rootNames = do
       case r of
         Left e -> refuseBackend ("make: cannot create --out-dir " ++ dir ++ ": " ++ show e) >> exitFailure
         Right () -> pure ()
-  mapM_ (compileRoot abi mcfg cfg targets prof topo byName) rootNames
+  mapM_ (compileRoot abi mcfg cfg targets prof topo byName mBoot) rootNames
 
 compileRoot :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget] -> TargetProfile
-            -> [ModInfo] -> Map.Map String ModInfo -> String -> IO ()
-compileRoot abi mcfg cfg targets prof topo byName rootName = do
+            -> [ModInfo] -> Map.Map String ModInfo -> Maybe [LM.Manifest] -> String -> IO ()
+compileRoot abi mcfg cfg targets prof topo byName mBoot rootName = do
   let closure = closureOf byName topo rootName
       rootPath = case [modPath i | i <- closure, modName i == rootName] of
         (p : _p) -> p
@@ -2204,12 +2288,19 @@ compileRoot abi mcfg cfg targets prof topo byName rootName = do
   let topNames = [miName (binderIdent b) | mm <- modules, MBindGroup _r binds <- mstgItems mm, MstgBind b _rhs <- binds]
       libraryMode = not (mkEntrySet mcfg)
         && (abi == RtsAbiProduction || ("entry" `notElem` topNames && "main" `notElem` topNames))
-  arts <- if libraryMode
-    then compileLibraryTargets (compileJvmArchive abi jobs) (ccOptLevel cfg >= 1) targets modules >>= eitherOrRefuse
-    else do
-      let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
-          opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
-      eitherOrRefuse (compileForAbi abi opts modules)
+  arts <- case mBoot of
+    Just ms -> case modules of
+      (m0 : _) -> do
+        jar <- compileJvmArchiveWith ms modules >>= eitherOrRefuse
+        pure [TargetArtifact TargetJvmJar jar m0]
+      [] -> refuseBackend "make: library -c: no input modules" >> exitFailure
+    Nothing
+      | libraryMode ->
+          compileLibraryTargets (compileJvmArchive abi jobs) (ccOptLevel cfg >= 1) targets modules >>= eitherOrRefuse
+      | otherwise -> do
+          let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
+              opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
+          eitherOrRefuse (compileForAbi abi opts modules)
   emitMakeHiFiles cfg (makeUnitOf modules) closure
   emitDumpStgMstg cfg modules
   mapM_ (\(TargetArtifact t bytes _mod) -> do

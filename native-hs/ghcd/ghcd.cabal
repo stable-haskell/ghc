@@ -121,6 +121,7 @@ executable ghcd
     , JvmClosureLower
     , JvmEmitVerify
     , JvmPrimopLower
+    , JvmProductionBootIndex
     , JvmProductionLower
     , JvmProductionStatics
     , MstgLibraryTargets
@@ -266,6 +267,7 @@ executable ghc
     , JvmClosureLower
     , JvmEmitVerify
     , JvmPrimopLower
+    , JvmProductionBootIndex
     , JvmProductionLower
     , JvmProductionStatics
     , MstgLibraryTargets

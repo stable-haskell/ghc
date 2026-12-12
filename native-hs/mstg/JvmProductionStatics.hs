@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Static data in a production module is allocated by the RTS linker.
 -- See Note [Static boot bindings].
-module JvmProductionStatics (dataManifest, staticTables, heapConstructors) where
+module JvmProductionStatics (dataManifest, staticTables, heapConstructors, moduleOwner) where
 
 import Control.Monad (unless)
 import Data.Char (isAscii, isAlphaNum, ord)

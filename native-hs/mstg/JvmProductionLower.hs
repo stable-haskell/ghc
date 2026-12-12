@@ -55,6 +55,7 @@ module JvmProductionLower
   , ProductionLink (..)
   , lowerProductionProgram
   , lowerProductionArchive
+  , lowerProductionArchiveWith
   , productionModuleClass
   , packageProductionLink
   , closureCoverage
@@ -1502,9 +1503,20 @@ checkEntryShape entry cb
 -- | Emit whole modules with no launcher. Plan all identities first and
 -- reject any unsupported binding before publishing any artifact.
 lowerProductionArchive :: [MstgModule] -> Either String ([(String, BS.ByteString)], BS.ByteString)
-lowerProductionArchive [] = Left "production-rts: no boot modules"
-lowerProductionArchive modules = do
-  plans <- planProgram modules
+lowerProductionArchive = lowerProductionArchiveWith []
+
+-- | Like 'lowerProductionArchive', but cross-module metadata may be
+-- supplied by validated precompiled archive manifests (for example
+-- the real @boot-archive@ @.link.json@ documents) instead of
+-- recompiling those modules in the same run. When the archive is
+-- nonempty, function signatures, constructor tags\/field reps and
+-- @addr@\/@static@\/@caf@ slots are taken from the exact manifest
+-- identities there and pinned boot rows never mask a miss; when it
+-- is empty the same-run\/pinned behaviour is preserved exactly.
+lowerProductionArchiveWith :: [LM.Manifest] -> [MstgModule] -> Either String ([(String, BS.ByteString)], BS.ByteString)
+lowerProductionArchiveWith _archive [] = Left "production-rts: no boot modules"
+lowerProductionArchiveWith archive modules = do
+  plans <- planProgramWith archive modules
   mapM_ checkExecutable [cb | plan <- plans, cb <- mpBinds plan]
   manifests <- mapM planManifest plans
   let texts = map LM.encodeManifest manifests
@@ -1722,19 +1734,149 @@ planTopBinds mm =
       MSingleEntry {} -> True
   ]
 
+-- | Exact cross-module metadata indexed from validated precompiled
+-- archive manifests, keyed by canonical 'LM.identityKey'. Present
+-- only when the caller supplied a nonempty archive; absent means
+-- the legacy same-run\/pinned planning path.
+data BootArchiveIndex = BootArchiveIndex
+  { baiPresent :: Bool
+  , baiClasses :: [String]
+  , baiFuns :: Map.Map String (Int, [String], Maybe [String])
+  , baiSlots :: Map.Map String (LM.Identity, StaticSlotKind)
+  , baiCtors :: Map.Map String LM.Constructor
+  , baiSeen :: Set.Set String
+  }
+
+emptyBootArchiveIndex :: BootArchiveIndex
+emptyBootArchiveIndex =
+  BootArchiveIndex False [] Map.empty Map.empty Map.empty Set.empty
+
+-- | Validate and index archive manifests. Duplicate classes and
+-- duplicate binding identities are ambiguous definitions and refuse;
+-- identical constructor rows merge (each boot manifest lists the
+-- constructors it uses) while conflicting tag\/rep descriptions
+-- refuse, mirroring the RTS @Linker@. Function rows must carry an
+-- arity covering their physical @arg_reps@ (logical arity counts
+-- void formals the manifest erases) and valid rep spellings.
+buildBootArchiveIndex :: [LM.Manifest] -> Either String BootArchiveIndex
+buildBootArchiveIndex manifests = do
+  case firstDuplicate (map LM.manifestClass manifests) of
+    Just dup -> Left ("production-rts: duplicate precompiled class in archive: " ++ dup)
+    Nothing -> Right ()
+  mapM_ checkArchiveHeader manifests
+  go emptyBootArchiveIndex { baiPresent = not (null manifests)
+                           , baiClasses = map LM.manifestClass manifests } manifests
+  where
+    checkArchiveHeader mf
+      | null (LM.manifestUnit mf) || null (LM.manifestModule mf)
+          || null (LM.manifestClass mf) =
+          Left "production-rts: malformed precompiled archive manifest header"
+      | otherwise = Right ()
+    go idx [] = Right idx
+    go idx (mf : rest) = do
+      idx1 <- foldlBindings idx (LM.manifestBindings mf)
+      idx2 <- foldlCtors idx1 (LM.manifestConstructors mf)
+      go idx2 rest
+    foldlBindings idx [] = Right idx
+    foldlBindings idx (b : bs) = do
+      idx1 <- addArchiveBinding idx b
+      foldlBindings idx1 bs
+    foldlCtors idx [] = Right idx
+    foldlCtors idx (c : cs) = do
+      idx1 <- addArchiveCtor idx c
+      foldlCtors idx1 cs
+
+addArchiveBinding :: BootArchiveIndex -> LM.Binding -> Either String BootArchiveIndex
+addArchiveBinding idx b = do
+  let ident = LM.bindingId b
+      key = LM.identityKey ident
+      dup k = Left ("production-rts: duplicate binding definition in precompiled archive: " ++ k)
+  case LM.bindingKind b of
+    LM.KindFunction -> do
+      (arity, argReps) <- case (LM.bindingArity b, LM.bindingArgReps b) of
+        (Just a, Just rs) -> Right (a, rs)
+        _ -> Left ("production-rts: malformed function binding in precompiled archive: " ++ key)
+      _ <- if arity >= length argReps
+             then Right ()
+             else Left ("production-rts: function arity below arg_reps in precompiled archive: " ++ key)
+      _ <- mapM repValid argReps
+      _ <- mapM (mapM repValid) (LM.bindingResultReps b)
+      if Set.member key (baiSeen idx)
+        then dup key
+        else Right idx { baiSeen = Set.insert key (baiSeen idx)
+                       , baiFuns = Map.insert key (arity, argReps, LM.bindingResultReps b) (baiFuns idx) }
+    kind
+      | Just slotKind <- bindingSlotKind kind ->
+          if Set.member key (baiSeen idx)
+            then dup key
+            else Right idx { baiSeen = Set.insert key (baiSeen idx)
+                           , baiSlots = Map.insert key (ident, slotKind) (baiSlots idx) }
+      | otherwise ->
+          if Set.member key (baiSeen idx)
+            then dup key
+            else Right idx { baiSeen = Set.insert key (baiSeen idx) }
+
+addArchiveCtor :: BootArchiveIndex -> LM.Constructor -> Either String BootArchiveIndex
+addArchiveCtor idx c = do
+  let key = LM.identityKey (LM.ctorId c)
+  _ <- if LM.ctorTag c < 0
+         then Left ("production-rts: negative constructor tag in precompiled archive: " ++ key)
+         else Right ()
+  _ <- mapM repValid (LM.ctorFieldReps c)
+  case Map.lookup key (baiCtors idx) of
+    Nothing -> Right idx { baiCtors = Map.insert key c (baiCtors idx) }
+    Just prior
+      | LM.ctorTag prior == LM.ctorTag c
+          && LM.ctorFieldReps prior == LM.ctorFieldReps c -> Right idx
+      | otherwise -> Left ("production-rts: conflicting constructor in precompiled archive: " ++ key)
+
+-- | A pinned boot constructor identity resolved from the archive
+-- index instead of the hardcoded row: a miss fails closed rather
+-- than falling back to the pinned table.
+archiveCtorRow :: BootArchiveIndex -> (String, String, String, Integer, [String]) -> Either String CtorRow
+archiveCtorRow idx (unit, modName, name, _tag, _reps) =
+  case Map.lookup key (baiCtors idx) of
+    Nothing -> Left ("production-rts: boot constructor not in precompiled archive: "
+      ++ show (unit, modName, name) ++ " (" ++ closureCoverage ++ ")")
+    Just c -> Right CtorRow
+      { crIdent = MstgIdent (Just unit) (Just modName) "d" name Nothing Nothing
+      , crTag = toInteger (LM.ctorTag c)
+      , crRepArity = toInteger (length (LM.ctorFieldReps c))
+      , crReps = LM.ctorFieldReps c
+      }
+  where
+    key = LM.identityKey (manifestIdent
+      (MstgIdent (Just unit) (Just modName) "d" name Nothing Nothing))
+
+-- | A same-run local constructor row must agree exactly (tag and
+-- field reps) with the archive description of the same identity.
+checkCtorAgainstArchive :: BootArchiveIndex -> CtorRow -> Either String ()
+checkCtorAgainstArchive idx row
+  | not (baiPresent idx) = Right ()
+  | otherwise = case Map.lookup (LM.identityKey (manifestIdent (crIdent row))) (baiCtors idx) of
+      Nothing -> Right ()
+      Just c
+        | toInteger (LM.ctorTag c) == crTag row && LM.ctorFieldReps c == crReps row -> Right ()
+        | otherwise -> Left ("production-rts: constructor conflicts with precompiled archive: "
+            ++ show (miUnit (crIdent row), miModule (crIdent row), miName (crIdent row))
+            ++ " (" ++ closureCoverage ++ ")")
+
 -- | Analyze one module: assign labels, lanes and constructor rows.
 -- Imports stay empty until 'planProgram' sees every linked
 -- module. Local (let-bound) closures get labels during body
 -- lowering; only top-level binds appear here.
-planModule :: Forwarders -> MstgModule -> Either String ModulePlan
-planModule known mm = do
+planModuleWith :: BootArchiveIndex -> Forwarders -> MstgModule -> Either String ModulePlan
+planModuleWith idx known mm = do
   tables <- staticTables manifestIdent mm
   let owner = LM.manifestClass tables
       binds = planTopBinds mm
   codeBinds <- planBinds known (mstgUnit mm) (mstgName mm) 0 binds
   ctorRows <- planLocalCtors mm
+  mapM_ (checkCtorAgainstArchive idx) ctorRows
   let needBoot = needsBootCtor codeBinds
-  bootRows <- mapM pinnedCtorRow (if needBoot then bootPinnedCtors else [])
+  bootRows <- if baiPresent idx
+                then mapM (archiveCtorRow idx) (if needBoot then bootPinnedCtors else [])
+                else mapM pinnedCtorRow (if needBoot then bootPinnedCtors else [])
   let ctors = nubOnKey crKey (ctorRows ++ bootRows)
   Right ModulePlan
     { mpModule = mm
@@ -2110,22 +2252,35 @@ planLocalCtors mm = do
 -- linked alongside (same lowering run), else from the pinned boot
 -- import table ('bootPinnedImports').
 planProgram :: [MstgModule] -> Either String [ModulePlan]
-planProgram modules = do
+planProgram = planProgramWith []
+
+-- | Whole-program planning with an optional precompiled archive:
+-- same-run siblings keep their analyzed signatures (cross-checked
+-- against any archive definition of the same identity), foreign
+-- functions\/constructors\/slots otherwise resolve from the exact
+-- archive identities, and an archive class overlapping a linked
+-- module's emitted class refuses.
+planProgramWith :: [LM.Manifest] -> [MstgModule] -> Either String [ModulePlan]
+planProgramWith archive modules = do
   -- See Note [Whole-module link planning].
+  idx <- buildBootArchiveIndex archive
   let known = forwardingGroup Map.empty (concatMap planTopBinds modules)
-  cores <- mapM (planModule known) modules
+  cores <- mapM (planModuleWith idx known) modules
   case firstDuplicate (map mpOwner cores) of
     Just name -> Left ("production-rts: duplicate boot module " ++ name)
     Nothing -> Right ()
+  case [c | c <- baiClasses idx, c `elem` map mpOwner cores] of
+    (c : _) -> Left ("production-rts: precompiled archive class overlaps linked module: " ++ c)
+    [] -> Right ()
   let siblings = Map.fromList [(cbIdent cb, cb) | plan <- cores, cb <- mpBinds plan]
-  let targets = slotTargets cores
-  resolved <- mapM (resolve targets siblings) cores
+  targets <- slotTargetsWith idx cores
+  resolved <- mapM (resolve idx targets siblings) cores
   -- Linker-filled statics slots (see 'planStatics'): indices are
   -- fixed here, before any class is lowered, so every emitted load
   -- and 'LM.manifestStatics' name the same slot.
   mapM (planStaticsOf targets) resolved
   where
-    resolve targets siblings plan = do
+    resolve idx targets siblings plan = do
       let mm = mpModule plan
           foreignId i = case (miUnit i, miModule i) of
             (Just u, Just m) -> (u,m) /= (mstgUnit mm, mstgName mm)
@@ -2138,11 +2293,15 @@ planProgram modules = do
           slotted i = Map.member (LM.identityKey (manifestIdent i)) targets
       -- coercionToken# has no code entry. Its exact declaration, arity
       -- and zero-width use are checked by erasedCoercionTail.
-      imports <- mapM (importRow siblings)
+      imports <- mapM (importRowWith idx siblings)
         (filter (\i -> foreignId i && not (slotted i) && i /= coercionToken) (nubOnKey id (freeIdents (mpBinds plan) ++
           [v | cb <- mpBinds plan
                , v <- staticRefIdentsOf (mstgUnit (mpModule plan)) (mstgName (mpModule plan)) (cbRhs cb)
-               , Map.member v siblings])))
+               -- A bare function value still needs an import Info to
+               -- construct its PAP, even when its defining module was
+               -- compiled in an earlier invocation.
+               , Map.member v siblings
+                 || Map.member (LM.identityKey (manifestIdent v)) (baiFuns idx)])))
       pure plan { mpImports = imports }
     planStaticsOf targets plan = do
       derived <- planStatics targets plan
@@ -2151,42 +2310,60 @@ planProgram modules = do
         , mpData = (mpData plan) { LM.manifestStatics =
             [LM.StaticEntry (ssId s) (staticSlotKindText (ssKind s)) | s <- derived] }
         }
-    -- Every @addr@\/@static@ binding planned by 'staticTables' plus
-    -- every lifted CAF code bind across the linked program, keyed by
-    -- canonical identity key. 'staticTables' omits executable binds,
-    -- so without the CAF rows a cross-module CAF reference would
-    -- find no slot (and, before the import-row exclusion above, a
-    -- bogus import row instead).
-    slotTargets cores = Map.union linkedSlots pinnedBootSlots
-      where
-        linkedSlots = Map.fromList
-          ( [ (LM.identityKey (LM.bindingId b), (LM.bindingId b, kind))
-            | plan <- cores
-            , b <- LM.manifestBindings (mpData plan)
-            , Just kind <- [bindingSlotKind (LM.bindingKind b)]
-            ]
-          ++ [ (LM.identityKey (manifestIdent (cbIdent cb))
-              , (manifestIdent (cbIdent cb), SlotCaf))
-             | plan <- cores
-             , cb <- mpBinds plan
-             , isLiftedCafBind cb
-             ]
-          )
-        -- Pinned boot dictionary for the canonical @Num@ selectors
-        -- above: the real @boot-archive.jar@
-        -- @GHC\/Internal\/Num.link.json@ records @$fNumInt@ (unit
-        -- @ghc-internal@, namespace @v@, no parent\/ord) as kind
-        -- @static@, so a referencing module fills its slot from the
-        -- boot archive. 'Map.union' is left-biased: a linked
-        -- in-program binding of the same canonical identity always
-        -- wins over this pinned row, and a noncanonical identity
-        -- (different unit, parent or ord) keys elsewhere and finds
-        -- no slot.
-        pinnedBootSlots = Map.fromList
+-- | Every @addr@\/@static@ binding planned by 'staticTables' plus
+-- every lifted CAF code bind across the linked program, keyed by
+-- canonical identity key. 'staticTables' omits executable binds,
+-- so without the CAF rows a cross-module CAF reference would
+-- find no slot (and, before the import-row exclusion above, a
+-- bogus import row instead). With a precompiled archive, its exact
+-- @addr@\/@static@\/@caf@ bindings join the target set below the
+-- linked rows: a same-identity definition of a different slot kind,
+-- or an archive function over a linked slot identity, is an
+-- ambiguous overlapping definition and refuses. The pinned boot
+-- slot dictionary participates only when no archive was supplied.
+slotTargetsWith :: BootArchiveIndex -> [ModulePlan]
+                -> Either String (Map.Map String (LM.Identity, StaticSlotKind))
+slotTargetsWith idx cores = do
+  case [k | (k, (_, kind)) <- Map.toList linkedSlots
+          , Just (_, archiveKind) <- [Map.lookup k (baiSlots idx)]
+          , archiveKind /= kind ] of
+    (k : _) -> Left ("production-rts: slot kind conflicts with precompiled archive: " ++ k)
+    [] -> Right ()
+  case [k | k <- Map.keys linkedSlots, Map.member k (baiFuns idx)] of
+    (k : _) -> Left ("production-rts: archive function overlaps linked slot: " ++ k)
+    [] -> Right ()
+  Right (Map.union linkedSlots (Map.union (baiSlots idx) pinnedBootSlots))
+  where
+    linkedSlots = Map.fromList
+      ( [ (LM.identityKey (LM.bindingId b), (LM.bindingId b, kind))
+        | plan <- cores
+        , b <- LM.manifestBindings (mpData plan)
+        , Just kind <- [bindingSlotKind (LM.bindingKind b)]
+        ]
+      ++ [ (LM.identityKey (manifestIdent (cbIdent cb))
+          , (manifestIdent (cbIdent cb), SlotCaf))
+         | plan <- cores
+         , cb <- mpBinds plan
+         , isLiftedCafBind cb
+         ]
+      )
+    -- Pinned boot dictionary for the canonical @Num@ selectors
+    -- above: the real @boot-archive.jar@
+    -- @GHC\/Internal\/Num.link.json@ records @$fNumInt@ (unit
+    -- @ghc-internal@, namespace @v@, no parent\/ord) as kind
+    -- @static@, so a referencing module fills its slot from the
+    -- boot archive. 'Map.union' is left-biased: a linked
+    -- in-program binding of the same canonical identity always
+    -- wins over this pinned row, and a noncanonical identity
+    -- (different unit, parent or ord) keys elsewhere and finds
+    -- no slot.
+    pinnedBootSlots
+      | baiPresent idx = Map.empty
+      | otherwise = Map.fromList
           [ (LM.identityKey pinnedNumInt, (pinnedNumInt, SlotStatic)) ]
-        pinnedNumInt = manifestIdent
-          (MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Num")
-            "v" "$fNumInt" Nothing Nothing)
+    pinnedNumInt = manifestIdent
+      (MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Num")
+        "v" "$fNumInt" Nothing Nothing)
 
 -- | Slot kind a manifest binding can fill (@addr@\/@static@\/@caf@);
 -- functions, constructors-as-values and refused rows fill no slot.
@@ -2303,6 +2480,60 @@ bootPinnedImports =
   , ("ghc-internal", "GHC.Internal.Num", "abs", 1, ["lifted"], ["lifted"])
   , ("ghc-internal", "GHC.Internal.Num", "signum", 1, ["lifted"], ["lifted"])
   ]
+
+-- | Build one import row with archive awareness. Without an
+-- archive this is exactly 'importRow'. With one, a non-sibling
+-- callee resolves only by its exact canonical identity in the
+-- archive function table (pinned rows never mask a miss), and a
+-- same-run sibling whose analyzed signature disagrees with an
+-- archive definition of the same identity -- in arity, physical
+-- argument reps, both-known result reps, or function-vs-slot kind
+-- -- is an ambiguous overlapping definition and refuses. An
+-- archive row with omitted result reps (a forwarder signature
+-- the manifest does not record) does not override the analyzed
+-- same-run result.
+importRowWith :: BootArchiveIndex -> Map.Map MstgIdent CodeBind
+              -> MstgIdent -> Either String ImportRow
+importRowWith idx siblings ident
+  | not (baiPresent idx) = importRow siblings ident
+  | otherwise = case Map.lookup ident siblings of
+      Just cb -> do
+        checkSiblingAgainstArchive idx cb
+        Right ImportRow
+          { irIdent = ident, irArity = cbArity cb
+          , irArgReps = cbArgReps cb, irResReps = cbResReps cb }
+      Nothing -> case Map.lookup key (baiFuns idx) of
+        Just (arity, argReps, resReps) -> Right ImportRow
+          { irIdent = ident, irArity = arity
+          , irArgReps = argReps, irResReps = resReps }
+        Nothing -> Left ("production-rts: unknown import "
+          ++ show (miUnit ident, miModule ident, miName ident)
+          ++ " in precompiled archive (" ++ closureCoverage ++ ")")
+  where
+    key = LM.identityKey (manifestIdent ident)
+
+-- | Cross-check one same-run sibling against the archive definition
+-- of its exact identity, when one exists.
+checkSiblingAgainstArchive :: BootArchiveIndex -> CodeBind -> Either String ()
+checkSiblingAgainstArchive idx cb = do
+  let key = LM.identityKey (manifestIdent (cbIdent cb))
+      shown = show (miUnit (cbIdent cb), miModule (cbIdent cb), miName (cbIdent cb))
+      conflict what = Left ("production-rts: " ++ what
+        ++ " conflicts with precompiled archive: " ++ shown
+        ++ " (" ++ closureCoverage ++ ")")
+  _ <- if Map.member key (baiSlots idx)
+         then conflict "linked function"
+         else Right ()
+  case Map.lookup key (baiFuns idx) of
+    Nothing -> Right ()
+    Just (arity, argReps, resReps) -> do
+      _ <- if arity == cbArity cb
+              && argReps == filter (not . isVoidRep) (cbArgReps cb)
+             then Right () else conflict "linked signature"
+      case (resReps, cbResReps cb) of
+        (Just archiveRes, Just linkedRes)
+          | archiveRes /= linkedRes -> conflict "linked signature"
+        _ -> Right ()
 
 -- | Build one import row: same-run modules contribute their analyzed
 -- lanes; anything else must be pinned.
@@ -2528,9 +2759,11 @@ manifestIdent ident = LM.Identity
 -- | Callee resolution for 'MApp'. The @[String]@ field is the logical
 -- argument reps in formal order (void entries included); the two
 -- 'Int's after the label are the physical word\/ref lane counts.
+-- Imports also carry the logical arity. For a partial application of
+-- an erased import, only the supplied prefix has known void positions.
 data Callee
   = CalLabel Int Int Int [String] ResShape
-  | CalImport Int Int Int [String] ResShape
+  | CalImport Int Int Int Int [String] ResShape
   deriving (Eq, Show)
 
 -- | Lexical value locations. Words live in long params, on the operand
@@ -4320,7 +4553,7 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
           Just (LRParam _) -> Right ()
           Just (LRJava _) -> Right ()
           Just (LFun (CalLabel _ _ _ _ declared)) -> localShape declared
-          Just (LFun (CalImport _ _ _ _ declared)) -> localShape declared
+          Just (LFun (CalImport _ _ _ _ _ declared)) -> localShape declared
           Just _ -> Left "production-rts: non-reference multi callee"
           Nothing -> knownResult callee oversat
       knownResult callee oversat = case calleeResReps callee of
@@ -6765,8 +6998,8 @@ capturedForwarders ctx env =
       ( [(keyIdent k, v) | (k, v) <- leForwarders env]
         ++ [(keyIdent k, Just (length argReps))
             | (k, LFun (CalLabel _ _ _ argReps ResForward)) <- nubOnKey fst (leLocs env)]
-        ++ [(keyIdent k, Just (length argReps))
-            | (k, LFun (CalImport _ _ _ argReps ResForward)) <- nubOnKey fst (leLocs env)] )
+        ++ [(keyIdent k, Just arity)
+            | (k, LFun (CalImport _ _ _ arity _ ResForward)) <- nubOnKey fst (leLocs env)] )
 
 lowerLetTail :: MCtx -> LEnv -> Bool -> [MstgBind] -> MstgExpr -> ResShape -> GenM [COp]
 lowerLetTail ctx env False binds body res = do
@@ -7281,7 +7514,7 @@ thunkRefLoad ctx (LFun (CalLabel label _ _ _ _)) = GenM (\st -> Right
     , CInvokeStatic "ghcjvm/rts/Pap" "ofFunction"
         "(Lghcjvm/rts/Info;)Lghcjvm/rts/Pap;" ]
   , st))
-thunkRefLoad ctx (LFun (CalImport idx _ _ _ _)) = GenM (\st -> Right
+thunkRefLoad ctx (LFun (CalImport idx _ _ _ _ _)) = GenM (\st -> Right
   ( [ CLoadRef 0, CGetField (mcOwner ctx) "imports" "[Lghcjvm/rts/Info;"
     , CPushInt idx, CALoadR
     , CInvokeStatic "ghcjvm/rts/Pap" "ofFunction"
@@ -8669,7 +8902,7 @@ lowerRArg ctx env arg = case arg of
     Nothing -> case lookupStaticSlot ctx ident of
       Just _ -> staticSlotLoad ctx ident
       Nothing -> do
-        target <- resolveCallee ctx env ident
+        target <- resolveCallee ctx env [] ident
         case target of
           Left callee -> papOf callee
           Right _ -> refuseGen ("unbound variable " ++ miName ident)
@@ -8706,7 +8939,7 @@ lowerRArg ctx env arg = case arg of
       , st))
     -- Cross-module function values would need another class's
     -- private @infos@ table: staged (cross-module calls stay direct).
-    papOf (CalImport idx _ _ _ _) = GenM (\st -> Right
+    papOf (CalImport idx _ _ _ _ _) = GenM (\st -> Right
       ( [ CLoadRef 0, CGetField (mcOwner ctx) "imports" "[Lghcjvm/rts/Info;"
         , CPushInt idx, CALoadR
         , CInvokeStatic "ghcjvm/rts/Pap" "ofFunction"
@@ -13074,11 +13307,53 @@ isUnsigned name = Set.member name unsignedCmpNames || isNarrowWordCmp name
         ["eqWord", "neWord", "gtWord", "geWord", "ltWord", "leWord"]
       _ -> False
 
+-- Note [Erased void import formals]
+-- Archive import rows erase void formals: arity is logical (void
+-- counts one) but arg_reps is physical (see
+-- 'checkSiblingAgainstArchive', which compares against
+-- @filter (not . isVoidRep)@). Void positions are unrecoverable from
+-- the archive row alone, so they are recovered only from
+-- supplied-actual evidence ('voidFormalArg') at the two
+-- 'resolveCallee' call sites: the tail-call site passes its saturated
+-- prefix (oversaturated surplus belongs to the returned value), and
+-- the function-as-value site passes @[]@ (PAP over the import Info,
+-- whose logical arity the RTS owns). A missing rep becomes @void@
+-- only after exact counts validate: every physical rep is a known
+-- lane spelling, a saturated prefix consumes every physical rep
+-- exactly once with exactly the missing void count, and a partial
+-- prefix over-consumes neither kind. An already-logical row
+-- (@length reps == arity@, same-run siblings) is preserved verbatim.
+
+-- | Reconstruct logical arg reps for one import row from the
+-- supplied actuals (saturated prefix only; see note above).
+logicalImportArgReps :: MCtx -> LEnv -> [MstgArg] -> ImportRow
+                     -> Either String [String]
+logicalImportArgReps ctx env supplied row
+  | length reps == arity = Right reps
+  | length reps > arity || any isVoidRep reps = Left mismatch
+  | otherwise = recover (arity - length reps) reps (take arity supplied)
+  where
+    arity = irArity row
+    reps = irArgReps row
+    mismatch = "production-rts: import arity mismatch " ++ miName (irIdent row)
+      ++ " (logical arity " ++ show arity ++ ", physical reps " ++ show reps ++ ")"
+    -- Each actual consumes one formal. At saturation both counts must
+    -- therefore reach zero. Never materialize an unknown suffix from
+    -- an archive-controlled arity, even for a function passed as a value.
+    recover _ _ [] = Right []
+    recover n rs (a:as)
+      | voidFormalArg ctx env a =
+          if n > 0 then (voidRepSpelling :) <$> recover (n - 1) rs as
+          else Left mismatch
+      | otherwise = case rs of
+          r:rest -> (r :) <$> recover n rest as
+          [] -> Left mismatch
+
 -- | Resolve an application head to a callee: local functions first,
 -- then same-module tops, intra-program modules, pinned boot imports,
 -- and finally first-class function values.
-resolveCallee :: MCtx -> LEnv -> MstgIdent -> GenM (Either Callee Loc)
-resolveCallee ctx env ident = do
+resolveCallee :: MCtx -> LEnv -> [MstgArg] -> MstgIdent -> GenM (Either Callee Loc)
+resolveCallee ctx env supplied ident = do
   let key = locKey ident
   case lookup key (leLocs env) of
     Just (LFun callee) -> GenM (\st -> Right (Left callee, st))
@@ -13100,14 +13375,12 @@ resolveCallee ctx env ident = do
         _ -> case matchImportIdx ctx ident of
           Just (idx, row) -> do
             want <- liftEither (importRes row)
-            let nw = length [() | r <- irArgReps row, isW r]
-                nr = length [() | r <- irArgReps row, not (isW r), not (isVoidRep r)]
-            _ <- liftEither (if irArity row == length (irArgReps row)
-                && nw + nr <= irArity row then Right ()
-              else Left ("production-rts: import arity mismatch "
-                ++ miName ident))
+            logicalReps <- liftEither
+              (logicalImportArgReps ctx env supplied row)
+            let nw = length [() | r <- logicalReps, isW r]
+                nr = length [() | r <- logicalReps, not (isW r), not (isVoidRep r)]
             GenM (\st -> Right
-              (Left (CalImport idx nw nr (irArgReps row) want), st))
+              (Left (CalImport idx nw nr (irArity row) logicalReps want), st))
           Nothing -> refuseGen ("unknown callee " ++ miName ident)
   where
     isW r = Set.member r wordLaneReps
@@ -13463,7 +13736,7 @@ lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) 
     Nothing -> callIt
   where
     callIt = do
-      resolved <- resolveCallee ctx env callee
+      resolved <- resolveCallee ctx env args callee
       case resolved of
         Left cal -> case liftedResultArity of
           Just arity | arity > 0 && length args > arity -> do
@@ -14747,11 +15020,11 @@ lowerCatchTransfer ctx env op args reps = case op of
 -- (refused by the lane lowerers), fails closed.
 lowerCallTail :: MCtx -> LEnv -> Callee -> [MstgArg] -> ResShape -> GenM [COp]
 lowerCallTail ctx env callee args res = do
-  let (nw, nr, argReps, want) = case callee of
-        CalLabel _ w r reps s -> (w, r, reps, s)
-        CalImport _ w r reps s -> (w, r, reps, s)
-  if length args < length argReps
-    then underApplied argReps
+  let (nw, nr, arity, argReps, want) = case callee of
+        CalLabel _ w r reps s -> (w, r, length reps, reps, s)
+        CalImport _ w r n reps s -> (w, r, n, reps, s)
+  if length args < arity
+    then underApplied arity argReps
     else exactCall nw nr argReps want
   where
     exactCall nw nr argReps want = do
@@ -14789,7 +15062,7 @@ lowerCallTail ctx env callee args res = do
       -- module boundary therefore consumes no Java stack.
       let next = case callee of
             CalLabel label _ _ _ _ -> laneNext "infos" label
-            CalImport idx _ _ _ _ -> laneNext "imports" idx
+            CalImport idx _ _ _ _ _ -> laneNext "imports" idx
       cont <- fuelChecked next
       pure (guardOps ++ laneStores wordOps refOps ++ cont)
 
@@ -14814,7 +15087,7 @@ lowerCallTail ctx env callee args res = do
       _ -> False
     calleeRes = case callee of
       CalLabel _ _ _ _ shape -> shape
-      CalImport _ _ _ _ shape -> shape
+      CalImport _ _ _ _ _ shape -> shape
 
     -- Note [Underapplied known calls]
     -- A known callee supplied fewer arguments than its logical arity
@@ -14838,16 +15111,16 @@ lowerCallTail ctx env callee args res = do
     -- Zero supplied arguments refuse: a bare function value is the
     -- value-position path ('papOf' in 'lowerRArg'), not an
     -- application, and fabricating an apply would invent input.
-    underApplied argReps = do
+    underApplied arity argReps = do
       _ <- liftEither (if res == ResR then Right ()
         else Left ("production-rts: underapplied call of "
           ++ show (length args) ++ " against logical arity "
-          ++ show (length argReps)
+          ++ show arity
           ++ " in a non-lifted result position (a partial application"
           ++ " is a lifted PAP) (" ++ closureCoverage ++ ")"))
       _ <- liftEither (if null args then Left
         ("production-rts: zero-argument underapplication against "
-          ++ "logical arity " ++ show (length argReps)
+          ++ "logical arity " ++ show arity
           ++ " (function-as-value is not an application) ("
           ++ closureCoverage ++ ")")
         else Right ())
@@ -14871,7 +15144,7 @@ lowerCallTail ctx env callee args res = do
       CalLabel label _ _ _ _ ->
         [ CLoadRef 0, CGetField (mcOwner ctx) "infos" "[Lghcjvm/rts/Info;"
         , CPushInt label, CALoadR ]
-      CalImport idx _ _ _ _ ->
+      CalImport idx _ _ _ _ _ ->
         [ CLoadRef 0, CGetField (mcOwner ctx) "imports" "[Lghcjvm/rts/Info;"
         , CPushInt idx, CALoadR ]
     -- Install lanes into registers then bounce through @f.next@.
@@ -14918,12 +15191,12 @@ lowerCallTail ctx env callee args res = do
       _ -> False
     calleeArgReps = case callee of
       CalLabel _ _ _ reps _ -> reps
-      CalImport _ _ _ reps _ -> reps
+      CalImport _ _ _ _ reps _ -> reps
     linkedBind (CalLabel lab _ _ _ _) =
       case [cb | cb <- Map.elems (mcTops ctx), cbLabel cb == lab] of
         [cb] -> Just cb
         _ -> Nothing
-    linkedBind (CalImport idx _ _ _ _) =
+    linkedBind (CalImport idx _ _ _ _ _) =
       case indexList (mcImports ctx) idx of
         Just row ->
           case (Map.lookup (locKey (irIdent row)) (mcTops ctx)

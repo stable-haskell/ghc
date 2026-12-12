@@ -23,9 +23,9 @@ import java.util.jar.JarFile;
  *
  * <pre>
  * java -cp ghc-jvm-rts.jar ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N]
- *     [--check-live-extent] [--stats] [--link-only] PROGRAM.jar Module.entry N
+ *     [--check-live-extent] [--stats] [--link-only] [--boot-jar BOOT.jar] PROGRAM.jar Module.entry N
  * java -cp ghc-jvm-rts.jar ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N]
- *     [--check-live-extent] [--stats] [--link-only] --io PROGRAM.jar Module.main
+ *     [--check-live-extent] [--stats] [--link-only] [--boot-jar BOOT.jar] --io PROGRAM.jar Module.main
  * </pre>
  *
  * <p>{@code --link-only} links and loads the program, then exits without
@@ -741,6 +741,7 @@ public final class Main {
     boolean linkOnly = false;
     boolean io = false;
     String profile = "pure";
+    String bootJar = null;
     int i = 0;
     try {
       for (; i < argv.length && argv[i].startsWith("--"); i++) {
@@ -750,6 +751,13 @@ public final class Main {
           case "--check-live-extent" -> checking = true;
           case "--stats" -> stats = true;
           case "--link-only" -> linkOnly = true;
+          case "--boot-jar" -> {
+            if (bootJar != null) return hsExit(usage("duplicate --boot-jar"));
+            bootJar = argv[++i];
+            if (bootJar.isEmpty() || bootJar.startsWith("--")) {
+              return hsExit(usage("--boot-jar requires a file"));
+            }
+          }
           case "--io" -> io = true;
           case "--profile" -> profile = argv[++i];
           default -> {
@@ -821,7 +829,7 @@ public final class Main {
     Info entryInfo;
     Info flushInfo = null;
     Linker linker;
-    try (LazyJar lazy = LazyJar.scan(jar)) {
+    try (LazyJar lazy = LazyJar.scan(jar, bootJar)) {
       linker = new Linker(lazy);
       if (io) {
         // Union link: the shutdown flush root (when the program
@@ -2036,7 +2044,7 @@ public final class Main {
     System.err.println("ghc-jvm: " + message);
     MallocOps.flushCStdioIfNeeded();
     System.err.println(
-        "usage: ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] [--link-only] [--io] [--profile pure|native] PROGRAM.jar Module.entry N");
+        "usage: ghcjvm.rts.Main [--stack-limit SLOTS] [--fuel N] [--check-live-extent] [--stats] [--link-only] [--boot-jar BOOT.jar] [--io] [--profile pure|native] PROGRAM.jar Module.entry N");
     return hsExit(Abi.EXIT_USAGE);
   }
 
@@ -2120,6 +2128,8 @@ public final class Main {
    */
   static final class LazyJar implements AutoCloseable {
     private final JarFile jar;
+    private JarFile boot;
+    private final Set<String> bootNames = new HashSet<>();
     private final Map<String, Long> sizes;
     private final Set<String> names;
     private final Set<String> registeredNativeLibs = new HashSet<>();
@@ -2168,6 +2178,16 @@ public final class Main {
      * Entry tables are sized up front (See Note [Sized Entry Tables]).
      */
     static LazyJar scan(String path) throws IOException {
+      return scan(path, null);
+    }
+
+    // Note [Explicit production boot companion]
+    // Classpath lookup cannot supply Linker manifests. Scan the two
+    // archives as one definition space, without granting the companion
+    // any launcher, native library or parent-loader privileges. Both
+    // use the same entry and inflation caps. Reject collisions before
+    // fetching any embedded library from the application.
+    static LazyJar scan(String path, String bootPath) throws IOException {
       JarFile jf = new JarFile(path);
       LazyJar lazy = new LazyJar(jf, tableCapacity(jf));
       try {
@@ -2195,6 +2215,7 @@ public final class Main {
             }
           }
         }
+        if (bootPath != null) lazy.addBoot(bootPath);
         if (!nativeLibs.isEmpty()) {
           nativeLibs.sort(null);
           for (String lib : nativeLibs) {
@@ -2202,14 +2223,36 @@ public final class Main {
           }
         }
       } catch (IOException | RuntimeException e) {
-        try {
-          jf.close();
-        } catch (IOException ignored) {
-          // Best effort; the scan failure below is the loud signal.
-        }
+        lazy.close();
         throw e;
       }
       return lazy;
+    }
+
+    private void addBoot(String path) throws IOException {
+      boot = new JarFile(path);
+      Enumeration<JarEntry> entries = boot.entries();
+      while (entries.hasMoreElements()) {
+        JarEntry e = entries.nextElement();
+        String name = e.getName();
+        if (!name.startsWith("hs/") || name.contains("//") || name.contains("/../")
+            || name.contains("/./") || name.indexOf('\\') >= 0
+            || !(name.endsWith(".class") || name.endsWith(".link.json"))
+            || e.getMethod() != JarEntry.STORED) {
+          throw new IOException("unexpected production boot entry " + name);
+        }
+        if (names.size() >= MAX_JAR_ENTRIES) throw new IOException("program jar has too many entries");
+        if (!names.add(name)) throw new IOException("duplicate boot entry " + name);
+        bootNames.add(name);
+        sizes.put(name, e.getSize());
+      }
+      if (bootNames.isEmpty()) throw new IOException("empty production boot archive");
+      for (String name : bootNames) {
+        String sibling = name.endsWith(".class")
+            ? name.substring(0, name.length() - ".class".length()) + ".link.json"
+            : name.substring(0, name.length() - ".link.json".length()) + ".class";
+        if (!bootNames.contains(sibling)) throw new IOException("missing boot entry " + sibling);
+      }
     }
 
     /*
@@ -2283,12 +2326,13 @@ public final class Main {
       if (closed) {
         throw new IOException("program jar reader is closed: " + name);
       }
-      JarEntry e = jar.getJarEntry(name);
+      JarFile source = bootNames.contains(name) ? boot : jar;
+      JarEntry e = source.getJarEntry(name);
       if (e == null) {
         throw new IOException("program jar entry vanished: " + name);
       }
       byte[] bytes;
-      try (var in = jar.getInputStream(e)) {
+      try (var in = source.getInputStream(e)) {
         long size = sizes.getOrDefault(name, -1L);
         if (size >= 0 && size <= MAX_JAR_ENTRY_BYTES) {
           bytes = new byte[(int) size];
@@ -2321,6 +2365,13 @@ public final class Main {
     public synchronized void close() {
       if (!closed) {
         closed = true;
+        if (boot != null) {
+          try {
+            boot.close();
+          } catch (IOException ignored) {
+            // Always close the application as well.
+          }
+        }
         try {
           jar.close();
         } catch (IOException ignored) {
