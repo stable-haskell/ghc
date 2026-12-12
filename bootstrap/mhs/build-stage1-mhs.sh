@@ -203,6 +203,7 @@ build_toolchain() {
     } | shasum -a 256
   )"
   if [ -x "$mhs_bin" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$toolchain_key" ] \
+      && ls "$TOOLCHAIN_DIR/mhs-$MHS_VERSION/packages"/time-*.pkg >/dev/null 2>&1 \
       && [ "${MHS_FORCE_REBUILD:-0}" != "1" ]; then
     echo "=== [toolchain] Reusing MicroHs $MHS_VERSION in $mhs_prefix ==="
     "$mhs_bin" --version
@@ -289,6 +290,51 @@ build_toolchain() {
 
   MHS_BIN="$mhs_bin" MCABAL_BIN="$mcabal" MHS_SRC="$mhs_src" \
     PKG_OUT_DIR="$registry/packages" "$ROOT/bootstrap/mhs/rebuild-mhs-packages.sh"
+
+  # Standard pure-Haskell deps the stage build imports (mirrors CI Phase
+  # 2d). They normally arrive via a prebuilt seed registry; build them
+  # here when the seed is absent so a bare checkout is self-contained.
+  if ! ls "$registry/packages"/time-*.pkg >/dev/null 2>&1; then
+    echo "=== [toolchain] Installing standard mcabal deps into $registry ==="
+    (
+      export CABALDIR="$mhs_prefix"
+      export PATH="$(dirname "$mhs_bin"):$mhs_src/libexec:$PATH"
+      unset MHSDIR || true
+      "$mcabal" update
+      "$mcabal" fetch os-string
+      os_dir=
+      for d in "$mhs_prefix"/packages/os-string-*; do
+        if [ -f "$d/os-string.cabal" ]; then
+          [ -z "$os_dir" ] || { echo "more than one os-string package dir" >&2; exit 1; }
+          os_dir="$d"
+        fi
+      done
+      [ -n "$os_dir" ] || { echo "os-string package dir not found" >&2; exit 1; }
+      patch -d "$os_dir" -p1 \
+        < "$ROOT/bootstrap/mhs/patches/os-string/0001-import-prelude-under-mhs.patch"
+      "$mcabal" -r install os-string
+      "$mcabal" fetch pretty
+      pretty_dir=
+      for d in "$mhs_prefix"/packages/pretty-*; do
+        if [ -f "$d/pretty.cabal" ]; then
+          [ -z "$pretty_dir" ] || { echo "more than one pretty package dir" >&2; exit 1; }
+          pretty_dir="$d"
+        fi
+      done
+      [ -n "$pretty_dir" ] || { echo "pretty package dir not found" >&2; exit 1; }
+      patch -d "$pretty_dir" -p1 \
+        < "$ROOT/bootstrap/mhs/patches/pretty/0001-build-with-microhs.patch"
+      (cd "$pretty_dir" && "$mcabal" install)
+      for pkg in containers parsec filepath time async random; do
+        "$mcabal" -r install "$pkg"
+      done
+    )
+    # Persist into the seed so later toolchain rebuilds reuse them.
+    if [ "$seed" != "$registry" ]; then
+      mkdir -p "$seed/packages"
+      cp -RL "$registry/packages"/*.pkg "$seed/packages/" 2>/dev/null || true
+    fi
+  fi
   printf '%s\n' "$toolchain_key" | write_if_changed "$stamp"
   ls -lh "$mhs_bin"
 }
