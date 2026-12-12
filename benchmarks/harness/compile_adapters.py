@@ -629,10 +629,25 @@ def build_composite_steps(
 
 
 def classify_jar_entry(name: str) -> str:
-    """Map a JAR entry path to one disjoint footprint category."""
+    """Map a JAR entry path to one disjoint footprint category.
+
+    Production (``exe:ghc``) jars lay out their Haskell classes as
+    ``hs/main/*.class`` (the application unit) and ``hs/<unit>/*.class``
+    for every other (boot) unit, each class paired with a sibling
+    ``.link.json``; those pairings are accounted before the legacy
+    rules below, which are otherwise preserved unchanged.
+    """
     lower = name.lower()
     if name.startswith("META-INF/ghcjvm/"):
         return "link metadata"
+    if name.endswith(".link.json"):
+        return "link metadata"
+    if name.startswith("hs/main/") and name.endswith(".class"):
+        return "application classes"
+    if name.startswith("hs/") and name.endswith(".class"):
+        unit, sep, _tail = name[3:].partition("/")
+        if unit and sep:
+            return "boot/library classes"
     if name.startswith("ghcjvm/rts/") or name.startswith("ghcjvm/runtime/"):
         return "JVM RTS"
     if name.startswith("ghcjvm/boot/") or name.startswith("ghcjvm/library/"):
