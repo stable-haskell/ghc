@@ -16,7 +16,10 @@ try:
 except ImportError:
     from test_goal0037_w300_linkabi_production_triad import BOOT, EXE, LIBDIR, PROBE, RTS, find_jdk_bin
 _F = "Float# -> Float# -> Float#"; _D = "Double# -> Double# -> Double#"; _FC = "Float# -> Float# -> Int#"; _DC = "Double# -> Double# -> Int#"
-SPECS = [("fAdd", _F, "x y = plusFloat# x y"), ("fSub", _F, "x y = minusFloat# x y"), ("fMul", _F, "x y = timesFloat# x y"),
+SPECS = [("fPow", _F, "x y = powerFloat# x y"), ("dPow", _D, "x y = (**##) x y"),
+ ("fSqrt", "Float# -> Float#", "x = sqrtFloat# x"), ("dSqrt", "Double# -> Double#", "x = sqrtDouble# x"),
+ ("w2f", "Word# -> Float#", "x = word2Float# x"), ("w2d", "Word# -> Double#", "x = word2Double# x"),
+ ("fAdd", _F, "x y = plusFloat# x y"), ("fSub", _F, "x y = minusFloat# x y"), ("fMul", _F, "x y = timesFloat# x y"),
  ("fDiv", _F, "x y = divideFloat# x y"), ("dAdd", _D, "x y = (+##) x y"), ("dSub", _D, "x y = (-##) x y"),
  ("dMul", _D, "x y = (*##) x y"), ("dDiv", _D, "x y = (/##) x y"), ("fEq", _FC, "x y = eqFloat# x y"),
  ("fNe", _FC, "x y = neFloat# x y"), ("fLt", _FC, "x y = ltFloat# x y"), ("fLe", _FC, "x y = leFloat# x y"),
@@ -27,12 +30,12 @@ SPECS = [("fAdd", _F, "x y = plusFloat# x y"), ("fSub", _F, "x y = minusFloat# x
  ("f2i", "Float# -> Int#", "x = float2Int# x"), ("f2d", "Float# -> Double#", "x = float2Double# x"),
  ("d2f", "Double# -> Float#", "x = double2Float# x")]
 LABELS = [n for n, _, _ in SPECS]
-HS = ("{-# LANGUAGE MagicHash, UnboxedTuples #-}\nmodule FloatMod where\nimport GHC.Prim (Int#, Float#, Double#, plusFloat#, minusFloat#, timesFloat#, divideFloat#, (+##), (-##), (*##), (/##), eqFloat#, neFloat#, ltFloat#, leFloat#, gtFloat#, geFloat#, (==##), (/=##), (<##), (<=##), (>##), (>=##), int2Float#, int2Double#, double2Int#, float2Int#, float2Double#, double2Float#)\n"
+HS = ("{-# LANGUAGE MagicHash, UnboxedTuples #-}\nmodule FloatMod where\nimport GHC.Prim (Int#, Float#, Double#, Word#, powerFloat#, (**##), sqrtFloat#, sqrtDouble#, word2Float#, word2Double#, plusFloat#, minusFloat#, timesFloat#, divideFloat#, (+##), (-##), (*##), (/##), eqFloat#, neFloat#, ltFloat#, leFloat#, gtFloat#, geFloat#, (==##), (/=##), (<##), (<=##), (>##), (>=##), int2Float#, int2Double#, double2Int#, float2Int#, float2Double#, double2Float#)\n"
       + "".join(f"{{-# NOINLINE {n} #-}}\n{n} :: {t}\n{n} {b}\n" for n, t, b in SPECS))
 ILLS = ("{-# LANGUAGE MagicHash, UnboxedTuples #-}\nmodule IllMod where\nimport GHC.Prim (Int#, Float#, plusFloat#)\nbad :: Int# -> Int# -> Float#\nbad x y = plusFloat# x y\n",
         "{-# LANGUAGE MagicHash, UnboxedTuples #-}\nmodule IllConv where\nimport GHC.Prim (Int#, Double#, Float#, int2Float#, double2Int#, eqFloat#)\nbad :: Double# -> Float#\nbad x = int2Float# x\nbad2 :: Int# -> Int#\nbad2 x = double2Int# x\nbad3 :: Double# -> Double# -> Int#\nbad3 x y = eqFloat# x y\n")
 PROBE_JAVA = """
-import ghcjvm.rts.*;
+package ghcjvm.rts;
 public class FloatProbe {
   static void ck(boolean c, String m) { if (!c) throw new AssertionError(m); }
   static void run(Info info, int in, long x, long y, long want) {
@@ -41,6 +44,7 @@ public class FloatProbe {
     f.w[0] = x; if (in == 2) f.w[1] = y; f.pushInfo(Stop.frame(1, 0)); f.next = info;
     ck(Dispatcher.run(f) == Abi.DONE, "DONE"); ck(f.w[0] == want, "lane " + f.w[0] + " want " + want); }
   public static void main(String[] rows) throws Exception {
+    if (Boolean.getBoolean("probe.nativeMath")) NativeMath.selectNativeProfile();
     for (String row : rows) probe(row.split(","));
   }
   static void probe(String[] a) throws Exception {
@@ -48,9 +52,9 @@ public class FloatProbe {
     Info info = null; for (int k = 0; k < 128; ++k) { Info i; try { i = code.info(k); } catch (Throwable t) { break; } if (i != null && ("FloatMod." + a[0]).equals(i.name)) { info = i; break; } }
     ck(info != null, "INFO-MISSING FloatMod." + a[0]);
     switch (a[0]) {
-      case "fAdd", "fSub", "fMul", "fDiv", "fEq", "fNe", "fLt", "fLe", "fGt", "fGe" -> run(info, 2, Long.parseLong(a[1]), Long.parseLong(a[2]), Long.parseLong(a[3]));
+      case "fPow", "dPow", "fAdd", "fSub", "fMul", "fDiv", "fEq", "fNe", "fLt", "fLe", "fGt", "fGe" -> run(info, 2, Long.parseLong(a[1]), Long.parseLong(a[2]), Long.parseLong(a[3]));
       case "dAdd", "dSub", "dMul", "dDiv", "dEq", "dNe", "dLt", "dLe", "dGt", "dGe" -> run(info, 2, Long.parseLong(a[1]), Long.parseLong(a[2]), Long.parseLong(a[3]));
-      case "i2f", "i2d", "d2i", "f2i", "f2d", "d2f" -> run(info, 1, Long.parseLong(a[1]), 0L, Long.parseLong(a[2]));
+      case "fSqrt", "dSqrt", "w2f", "w2d", "i2f", "i2d", "d2i", "f2i", "f2d", "d2f" -> run(info, 1, Long.parseLong(a[1]), 0L, Long.parseLong(a[2]));
       default -> throw new AssertionError("INFO-MISSING FloatMod." + a[0]);
     } System.out.println("FLOAT-OK " + a[0]); }
 }
@@ -83,7 +87,7 @@ class FloatLiveTriadTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="g37-floatlive-"); cls.addClassCleanup(tmp.cleanup); cls.cwd = Path(tmp.name).resolve()
         for src, dst in ((RTS, "rts.jar"), (BOOT, "boot.jar")): shutil.copyfile(src, cls.cwd / dst)
         (cls.cwd / "FloatMod.hs").write_text(HS, encoding="utf-8"); (cls.cwd / "LoaderProbe.java").write_text(PROBE, encoding="utf-8"); (cls.cwd / "FloatProbe.java").write_text(PROBE_JAVA, encoding="utf-8")
-        subprocess.run([str(cls.jdk / "javac"), "-cp", "rts.jar", "LoaderProbe.java", "FloatProbe.java"], cwd=cls.cwd, check=True, timeout=60, capture_output=True)
+        subprocess.run([str(cls.jdk / "javac"), "-cp", "rts.jar", "-d", ".", "LoaderProbe.java", "FloatProbe.java"], cwd=cls.cwd, check=True, timeout=60, capture_output=True)
         cls.shims = cls.cwd / "shims"; cls.shims.mkdir()
         for name in ("java", "javac", "ghc", "python", "python3"):
             stub = cls.shims / name; stub.write_text("#!/bin/sh\necho hit >> hits\nexit 99\n", encoding="utf-8"); stub.chmod(0o700)
@@ -104,7 +108,11 @@ class FloatLiveTriadTest(unittest.TestCase):
         return res
 
     def java_raw(self, who, *args):
+        if who == "FloatProbe":
+            who = "ghcjvm.rts.FloatProbe"
         cmd = [str(self.jdk / "java"), "-Xverify:all", "-Xmx256m", "-XX:ActiveProcessorCount=2", "-XX:-UsePerfData", "-cp", "rts.jar:boot.jar:.:floats.jar", who, *args]
+        if who == "ghcjvm.rts.FloatProbe" and getattr(self, "native_math", False):
+            cmd[1:1] = ["--enable-native-access=ALL-UNNAMED", "-Dprobe.nativeMath=true"]
         if sys.platform == "darwin":
             policy = ('(version 1)(allow default)(deny network*)(deny file-write*)' f'(allow file-write* (subpath "{self.cwd}") (literal "/dev/null"))' '(deny file-read* (subpath "/Users"))')
             cmd = ["/usr/bin/sandbox-exec", "-p", policy, *cmd]
@@ -121,6 +129,23 @@ class FloatLiveTriadTest(unittest.TestCase):
     def check_rows(self):
         results = self.java("FloatProbe", *self.rows).splitlines()
         self.assertEqual(results, ["FLOAT-OK " + row.split(",")[0] for row in self.rows])
+
+    def test_pure_profile_refuses_native_math(self):
+        row = ",".join(map(str, ("fPow", fb(2.0), fb(3.0), fb(8.0))))
+        res = self.java_raw("FloatProbe", row)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn(b"REFUSED: NativeMath powerFloat requires the native profile", res.stderr)
+
+    def test_native_power(self):
+        self.native_math = True
+        for fmt, bits in (("f", fb), ("d", db)):
+            self.probe(fmt + "Pow", bits(2.0), bits(3.0), bits(8.0))
+
+    def test_sqrt_and_unsigned_conversions(self):
+        for fmt, bits in (("f", fb), ("d", db)):
+            self.probe(fmt + "Sqrt", bits(9.0), bits(3.0))
+            for raw in (0, 1, -1, MIN, MIN + 1, MAX):
+                self.probe("w2" + fmt, raw, bits(float(raw & ((1 << 64) - 1))))
 
     def test_float_conversions(self):
         for x in (0.0, -0.0, 3.99, -3.99, 1.125, 1e20, -1e20, INF, -INF):

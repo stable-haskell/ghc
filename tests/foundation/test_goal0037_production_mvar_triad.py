@@ -18,7 +18,13 @@ except ImportError:
     from test_goal0037_w300_linkabi_production_triad import BOOT, EXE, LIBDIR, PROBE, RTS, find_jdk_bin
 HS = """{-# LANGUAGE MagicHash, UnboxedTuples #-}
 module MVarMod where
-import GHC.Prim (Int#, MVar#, State#, takeMVar#, readMVar#, putMVar#)
+import GHC.Prim (Int#, MVar#, State#, takeMVar#, readMVar#, putMVar#, tryTakeMVar#, tryReadMVar#, tryPutMVar#)
+tryTakeW :: MVar# s Int -> State# s -> (# State# s, Int#, Int #)
+tryTakeW mv s = tryTakeMVar# mv s
+tryReadW :: MVar# s Int -> State# s -> (# State# s, Int#, Int #)
+tryReadW mv s = tryReadMVar# mv s
+tryPutW :: MVar# s Int -> Int -> State# s -> (# State# s, Int# #)
+tryPutW mv x s = tryPutMVar# mv x s
 {-# NOINLINE takeW #-}
 takeW :: MVar# s Int -> State# s -> (# State# s, Int #)
 takeW mv s = takeMVar# mv s
@@ -49,10 +55,30 @@ public class MVarProbe {
   public static void main(String[] a) throws Exception {
     Code code = Class.forName("hs.main.MVarMod").asSubclass(Code.class).getConstructor(Info[].class, Object[].class, Info[].class).newInstance(new Info[0], new Object[0], new Info[0]);
     Info info = null;
-    for (int k = 0; k < 4; ++k) { Info i = code.info(k); if (i != null && ("MVarMod." + (a[0].equals("takeBlock") ? "takeW" : a[0])).equals(i.name)) info = i; }
+    for (int k = 0; k < 7; ++k) { Info i = code.info(k); if (i != null && ("MVarMod." + (a[0].equals("takeBlock") ? "takeW" : a[0])).equals(i.name)) info = i; }
     ck(info != null, "INFO-MISSING MVarMod." + a[0]);
     Fiber f = fiber();
     switch (a[0]) {
+      case "tryTakeW", "tryReadW", "tryPutW" -> {
+        boolean put = a[0].equals("tryPutW");
+        for (boolean full : new boolean[]{true, false}) {
+          Object prior = new Object(), item = new Object();
+          MVar mv = new MVar();
+          if (full) fill(mv, prior);
+          Fiber probe = fiber();
+          probe.r[0] = mv;
+          if (put) probe.r[1] = item;
+          probe.w[0] = -1;
+          probe.pushInfo(Stop.frame(1, put ? 0 : 1));
+          probe.next = info;
+          ck(Dispatcher.run(probe) == Abi.DONE && probe.blockedOn == null, "must never block");
+          ck(probe.w[0] == (full == put ? 0 : 1), "wrong success flag");
+          if (!put && full) ck(probe.r[0] == prior, "wrong read/take identity");
+          if (put) ckFull(mv, full ? prior : item, "put must preserve an occupied cell");
+          else if (a[0].equals("tryReadW") && full) ckFull(mv, prior, "read preserves contents");
+          else ck(mv.isEmpty(), "take empties, empty cell stays empty");
+        }
+      }
       case "takeW" -> { Object v = new Object(); MVar mv = new MVar(); fill(mv, v);
         ck(info.wordArgs == 0 && info.refArgs == 1 && info.formalArity == 2, "take info");
         f.r[0] = mv; f.pushInfo(Stop.frame(0, 1)); f.next = info;
@@ -109,7 +135,7 @@ class LiveMVarTriadTest(unittest.TestCase):
             self.assertEqual(sorted(n for n in jar.namelist() if n.endswith(".class")), ["hs/main/MVarMod.class"])
             rows = json.loads(jar.read("hs/main/MVarMod.link.json"))["bindings"]
             self.assertCountEqual([r["id"]["name"] for r in rows if r["kind"] == "function"],
-                                  ["takeW", "readW", "putW", "takeTwice"])
+                                  ["takeW", "readW", "putW", "takeTwice", "tryTakeW", "tryReadW", "tryPutW"])
             self.assertIn("LOADER-OK hs/main/MVarMod", self.java("LoaderProbe", "mvar.jar", "hs/main/MVarMod"))
     def compile(self, *inputs, ok=True, out="mvar.jar"):
         target = self.cwd / out
@@ -135,6 +161,11 @@ class LiveMVarTriadTest(unittest.TestCase):
     def test_positive_read_put_non_tail_and_bounded_block(self):
         for name in ("readW", "putW", "takeTwice", "takeBlock"):
             with self.subTest(name=name): self.assertEqual(self.java("MVarProbe", name).strip(), "MVAR-OK " + name)
+    def test_nonblocking_cells(self):
+        for name in ("tryTakeW", "tryReadW", "tryPutW"):
+            with self.subTest(name=name):
+                self.assertEqual(self.java("MVarProbe", name).strip(), "MVAR-OK " + name)
+
     def test_negative_illtyped_malformed_and_truncated_refused(self):
         (self.cwd / "IllMod.hs").write_text(ILLTYPED, encoding="utf-8")
         self.compile("IllMod.hs", ok=False, out="bad.jar")

@@ -17,12 +17,12 @@ try:
 except ImportError:
     from test_goal0037_w300_linkabi_production_triad import BOOT, EXE, LIBDIR, PROBE, RTS, find_jdk_bin
 _PAIR = "Int# -> Int# -> (# Int#, Int# #)"; _WORDPAIR = "Word# -> Word# -> (# Word#, Word# #)"
-HS_SPECS = [("qrIntTail", _PAIR, "x y = quotRemInt# x y"), ("qrIntCase", _PAIR, "x y = case quotRemInt# x y of (# q, r #) -> (# q, r #)"),
+HS_SPECS = [("qrWide", "Word# -> " + _WORDPAIR, "hi lo d = quotRemWord2# hi lo d"), ("qrIntTail", _PAIR, "x y = quotRemInt# x y"), ("qrIntCase", _PAIR, "x y = case quotRemInt# x y of (# q, r #) -> (# q, r #)"),
  ("qrWordCase", _WORDPAIR, "x y = case quotRemWord# x y of (# q, r #) -> (# q, r #)"), ("addIntCTail", _PAIR, "x y = addIntC# x y"),
  ("addIntCCase", _PAIR, "x y = case addIntC# x y of (# r, c #) -> (# r, c #)"), ("subIntCCase", _PAIR, "x y = case subIntC# x y of (# r, c #) -> (# r, c #)"),
  ("popCntW", "Word# -> Word#", "x = popCnt# x"), ("clzW", "Word# -> Word#", "x = clz# x"), ("ctzW", "Word# -> Word#", "x = ctz# x")]
 HS = ("{-# LANGUAGE MagicHash, UnboxedTuples #-}\nmodule PairMod where\n"
-      "import GHC.Prim (Int#, Word#, quotRemInt#, quotRemWord#, addIntC#, subIntC#, popCnt#, clz#, ctz#)\n"
+      "import GHC.Prim (Int#, Word#, quotRemInt#, quotRemWord#, quotRemWord2#, addIntC#, subIntC#, popCnt#, clz#, ctz#)\n"
       + "".join(f"{{-# NOINLINE {n} #-}}\n{n} :: {t}\n{n} {b}\n" for n, t, b in HS_SPECS))
 ILLS = ("{-# LANGUAGE MagicHash, UnboxedTuples #-}\nmodule IllMod where\nimport GHC.Prim (Int#, Word#, quotRemWord#)\nbad :: Int# -> Int# -> (# Word#, Word# #)\nbad x y = quotRemWord# x y\n", "{-# LANGUAGE MagicHash, UnboxedTuples #-}\nmodule IllArity where\nimport GHC.Prim (Int#, addIntC#)\nbad :: Int# -> (# Int#, Int# #)\nbad x = addIntC# x\n")
 PROBE_JAVA = """
@@ -32,9 +32,21 @@ public class PairProbe {
   static Fiber fiber(Info info, int wr) { Fiber f = new Fiber(65536L, 1024, true); ck(f.reserve(2, 2), "reserve"); f.pushInfo(Stop.frame(wr, 0)); f.next = info; return f; }
   public static void main(String[] a) throws Exception {
     Code code = Class.forName("hs.main.PairMod").asSubclass(Code.class).getConstructor(Info[].class, Object[].class, Info[].class).newInstance(new Info[0], new Object[0], new Info[0]);
-    Info info = null; for (int k = 0; k < 9; ++k) { Info i = code.info(k); if (i != null && ("PairMod." + a[0].replace("z", "zz")).equals(i.name)) info = i; }
+    Info info = null; for (int k = 0; k < 10; ++k) { Info i = code.info(k); if (i != null && ("PairMod." + a[0].replace("z", "zz")).equals(i.name)) info = i; }
     ck(info != null, "INFO-MISSING PairMod." + a[0]);
     switch (a[0]) {
+      case "qrWide" -> {
+        ck(info.wordArgs == 3 && info.refArgs == 0 && info.formalArity == 3, "wide pair info");
+        Fiber f = fiber(info, 2);
+        for (int i = 0; i < 3; ++i) f.w[i] = Long.parseUnsignedLong(a[i + 1]);
+        int status = Dispatcher.run(f);
+        if (a.length == 4) ck(status == Abi.FAULT, "invalid quotient accepted");
+        else {
+          ck(status == Abi.DONE, "wide division failed");
+          ck(f.w[0] == Long.parseUnsignedLong(a[4]), "wide quotient " + Long.toUnsignedString(f.w[0]));
+          ck(f.w[1] == Long.parseUnsignedLong(a[5]), "wide remainder " + Long.toUnsignedString(f.w[1]));
+        }
+      }
       case "qrIntTail", "qrIntCase", "qrWordCase", "addIntCTail", "addIntCCase", "subIntCCase" -> {
         ck(info.wordArgs == 2 && info.refArgs == 0 && info.formalArity == 2, "pair info");
         Fiber f = fiber(info, 2); f.w[0] = Long.parseLong(a[1]); f.w[1] = Long.parseLong(a[2]);
@@ -87,7 +99,7 @@ class LivePairsTriadTest(unittest.TestCase):
         with zipfile.ZipFile(cls.cwd / "pairs.jar") as jar:
             self.assertEqual(sorted(n for n in jar.namelist() if n.endswith(".class")), ["hs/main/PairMod.class"])
             rows = json.loads(jar.read("hs/main/PairMod.link.json"))["bindings"]
-            self.assertCountEqual([r["id"]["name"] for r in rows if r["kind"] == "function"], ["qrIntTail", "qrIntCase", "qrWordCase", "addIntCTail", "addIntCCase", "subIntCCase", "popCntW", "clzW", "ctzW"])
+            self.assertCountEqual([r["id"]["name"] for r in rows if r["kind"] == "function"], ["qrWide", "qrIntTail", "qrIntCase", "qrWordCase", "addIntCTail", "addIntCCase", "subIntCCase", "popCntW", "clzW", "ctzW"])
             self.assertIn("LOADER-OK hs/main/PairMod", self.java("LoaderProbe", "pairs.jar", "hs/main/PairMod"))
 
     def compile(self, *inputs, ok=True, out="pairs.jar"):
@@ -111,6 +123,17 @@ class LivePairsTriadTest(unittest.TestCase):
     def pair(self, fn, x, y, want):
         self.assertNotEqual(want[0], want[1], f"{fn}{x},{y}: lanes not distinguishable")
         self.assertEqual(self.java("PairProbe", fn, str(x), str(y), str(want[0]), str(want[1])).strip(), f"PAIR-OK {fn}")
+
+    def test_wide_word_division(self):
+        # With the high bit of the remainder set, comparison after shifting
+        # alone loses the carry and can skip a required subtraction.
+        top = (1 << 64) - 1
+        for hi, lo, d in ((1 << 63, 0, top), (top - 1, top, top),
+                          (1, 0, 3), (0, top, 7), (35, 123, 97)):
+            q, r = divmod((hi << 64) | lo, d)
+            self.java("PairProbe", "qrWide", *map(str, (hi, lo, d, q, r)))
+        for bad in ((0, 0, 0), (23, 7, 23), (top, 3, 11)):
+            self.java("PairProbe", "qrWide", *map(str, bad))
 
     def test_regression_quotrem_truncating_both_paths(self):
         for fn in ("qrIntTail", "qrIntCase"):
