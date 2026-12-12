@@ -2038,6 +2038,51 @@ def _is_custom_warning_flag(arg: str) -> bool:
     return False
 
 
+# Note [W298 make-lane bytecode/breakpoint/rtsopts/custom-payload lanes]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The d0ef burn-down residual dies rc=2 at this seam on ordinary
+# pinned-GHC spellings the frontend (and the installed CLI's ``-f`` /
+# ``-W`` forwarding lanes) already validate loudly. Each family below
+# rides verbatim ONLY on the ``--make`` lane (testlib whole-module
+# emission, where every live row carries them); the plain link and
+# ``-c`` profiles keep their pinned refusals, so no older triad pin
+# outside the residual list moves. Exact spellings/payloads only:
+# byte-code selectors (``flagSpec`` entries selecting bytecode
+# alongside object code; the compile-only shape already emits the
+# object lane, so the selector is inert here), the breakpoint-off
+# polarity (``flagSpec "break-points"``; insertion needs the
+# interpreter, disabling it never does), the compile-time RTS-access
+# payloads spelled by live rows (``all`` keeps its pinned refusal:
+# bare ``-rtsopts`` already rides and no live row needs the joined
+# spelling), and the custom-category ``=`` payloads (the same
+# ``validWarningCategory`` grammar as :func:`_is_custom_warning_flag`,
+# now in ``-Werror=`` / ``-Wwarn=`` / ``-Wno-error=`` form so
+# ``should_fail`` goldens keep the frontend's own diagnostics instead
+# of this seam's refusal banner). ``-shell`` names no GHC flag and
+# stays on the generic refusal below.
+_BYTECODE_MAKE_FLAGS = (
+    "-fbyte-code-and-object-code", "-fprefer-byte-code", "-fbyte-code",
+)
+_BREAKPOINT_OFF_FLAGS = (
+    "-fno-break-points",
+)
+_RTSOPTS_MAKE_PAYLOADS = ("none", "some", "ignore", "ignoreAll")
+
+
+def _is_custom_warning_payload(arg: str) -> bool:
+    """Whether ``arg`` is a custom-category ``=`` warning payload.
+
+    Exactly ``-Werror=<cat>`` / ``-Wwarn=<cat>`` / ``-Wno-error=<cat>``
+    with :func:`_is_custom_warning_category` holding for ``cat``
+    (prefix scan, so no newline smuggling and no second ``=``).
+    """
+    for prefix in ("-Wno-error=", "-Werror=", "-Wwarn="):
+        if arg.startswith(prefix):
+            payload = arg[len(prefix):]
+            return "=" not in payload and _is_custom_warning_category(payload)
+    return False
+
+
 def _is_warning_control(arg: str) -> bool:
     """Whether ``arg`` is a GHC warning control the frontend validates.
 
@@ -2713,11 +2758,10 @@ def compile_arguments(argv: list[str],
     ``-fpackage-trust`` / ``-distrust-all-packages`` ride their own
     Safe Haskell lane instead -- see Note [Adapter Safe Haskell
     trust flags]),
-    ``-outputdir`` / ``-hidir`` / ``-odir`` (no output-dir lane:
-    only ``driver`` ``cmm_src`` rows pair ``-outputdir`` with
-    refused ``-no-hs-main`` on refused ``.cmm`` inputs; every other
-    use is a makefile/test-framework directive, never
-    ``simple_build`` ``extra_hc_opts``), bare ``-i`` (which would
+    ``-hidir`` / ``-odir`` (no such lane; ``-outputdir`` rides only
+    on the ``--make`` lane under the working-dir value grammar --
+    see Note [W298 make-lane bytecode/breakpoint/rtsopts/custom-payload
+    lanes]), bare ``-i`` (which would
     clear the import path), C-toolchain companions (``-pgmP`` /
     ``-pgmL``, ``-D`` / ``-U`` / ``-I``, ``-optP*`` / ``-optl*`` /
     non-warning ``-optc`` payloads -- safe C warning controls ride
@@ -2737,10 +2781,10 @@ def compile_arguments(argv: list[str],
     here: there is no warning-emission lane on this seam, so the
     adapter fails closed before exec instead of forging a quietly
     passing compile) and the remaining ``-W``
-    ``=``-payload spellings (custom-category payloads such as
-    ``-Werror=x-dangerous`` / ``-Wwarn=x-mostly-harmless`` /
-    ``-Wno-error=x-harmless``,
-    ``-Werror=<unpinned-group>``, ``-Wwarn=...``,
+    ``=``-payload spellings beyond the custom-category payloads
+    riding on the ``--make`` lane (see Note [W298 make-lane
+    bytecode/breakpoint/rtsopts/custom-payload lanes]:
+    ``-Werror=<unpinned-group>``, ``-Wwarn=<unpinned-name>``,
     ``-Wno-error=<unpinned-name>``), other ``=``-payload
     spellings beyond the pinned ``=never`` / ``=always`` rendering
     pairs, the evidenced ``-with-rtsopts=`` value form, the
@@ -2783,6 +2827,11 @@ def compile_arguments(argv: list[str],
     # ``@<file>`` words expand here (the ``-unit`` value never does),
     # so every expanded token faces the exact classifier below.
     argv = _expand_response_args(list(argv))
+    # See Note [W298 make-lane bytecode/breakpoint/rtsopts/custom-payload lanes]
+    # and the ``-outputdir`` branch below: recipe invocations spell
+    # ``-outputdir <dir>`` before ``--make``, so the lane gate scans
+    # the whole argv instead of the already-seen prefix.
+    make_anywhere = '--make' in argv
     forwarded, sources = [], []
     output, make_seen, opt_seen = None, False, False
     compile_only = False
@@ -3074,6 +3123,14 @@ def compile_arguments(argv: list[str],
             forwarded.append(arg)
         elif arg in _RTS_LINK_FLAGS:
             forwarded.append(arg)  # exact link option; runtime +RTS brackets ride verbatim
+        elif make_seen and arg in _BYTECODE_MAKE_FLAGS:
+            # See Note [W298 make-lane bytecode/breakpoint/rtsopts/custom-payload lanes].
+            forwarded.append(arg)  # exact selector; pinned frontend validates
+        elif make_seen and arg in _BREAKPOINT_OFF_FLAGS:
+            forwarded.append(arg)  # exact off polarity; pinned frontend validates
+        elif make_seen and arg.startswith("-rtsopts=") \
+                and arg[len("-rtsopts="):] in _RTSOPTS_MAKE_PAYLOADS:
+            forwarded.append(arg)  # exact payload; installed CLI owns the mode
         elif arg in _RENDERING_FLAGS:
             forwarded.append(arg)  # exact rendering spelling; real GHC validates
         elif arg in _WARNING_ERROR_FLAGS:
@@ -3082,6 +3139,9 @@ def compile_arguments(argv: list[str],
             forwarded.append(arg)  # pinned -Werror=/-Wno-error= payload; real GHC validates
         elif _is_warning_group_payload(arg):
             forwarded.append(arg)  # pinned warning-group payload (w273); real GHC validates
+        elif make_seen and _is_custom_warning_payload(arg):
+            # See Note [W298 make-lane bytecode/breakpoint/rtsopts/custom-payload lanes].
+            forwarded.append(arg)  # custom-category payload; real GHC validates
         elif arg in _DEBUG_OUTPUT_FLAGS:
             forwarded.append(arg)  # exact debug-output spelling; real GHC validates
         elif arg in _CHECK_OUTPUT_FLAGS:
@@ -3472,6 +3532,27 @@ def compile_arguments(argv: list[str],
                                    'has no JVM target lane (fail closed)')
             backpack_outputdir_seen = True
             forwarded.extend([arg, argv[index]])
+        elif arg == '-outputdir' and make_anywhere and not backpack_lane:
+            # See Note [W298 make-lane bytecode/breakpoint/rtsopts/custom-payload lanes]:
+            # recipe lanes spell ``-outputdir <dir> --make ...``; the
+            # value must be a safe relative directory word (the
+            # working-dir grammar: no traversal, absolute, dash-led or
+            # blank smuggling) and the installed CLI appends its own
+            # owned outputdir after it, so artifacts stay confined.
+            # Off the ``--make`` lane the pinned refusals below stand.
+            index += 1
+            if index >= len(argv) or not _is_working_dir_value(argv[index]):
+                raise AdapterError(
+                    'unsupported compiler flag -outputdir; needs one safe '
+                    'relative directory value on the --make lane')
+            forwarded.extend([arg, argv[index]])
+        elif arg.startswith('-outputdir=') and make_anywhere \
+                and not backpack_lane:
+            if not _is_working_dir_value(arg[len('-outputdir='):]):
+                raise AdapterError(
+                    'unsupported compiler flag -outputdir=; needs one safe '
+                    'relative directory value on the --make lane')
+            forwarded.append(arg)  # exact value spelling; pinned CLI validates
         elif _is_language_toggle(arg):
             forwarded.append(arg)  # GHC language toggle; pinned frontend validates
         elif arg == '-package':
