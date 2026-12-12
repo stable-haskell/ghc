@@ -1,0 +1,134 @@
+From ec31c568b5cfa284365bb3f09b724d16d3a850a5 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 9 Dec 2026 17:53:33 +0900
+Subject: [PATCH 35/42] typecheck: reduce saturated family applications before
+ splitting an application in unifyR
+
+---
+ src/MicroHs/TypeCheck.hs | 29 +++++++++++++++++++++++++-
+ tests/FamUnifySplit.hs   | 44 ++++++++++++++++++++++++++++++++++++++++
+ tests/FamUnifySplit.ref  |  4 ++++
+ tests/all.tests          |  1 +
+ 4 files changed, 77 insertions(+), 1 deletion(-)
+ create mode 100644 tests/FamUnifySplit.hs
+ create mode 100644 tests/FamUnifySplit.ref
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 28b3118a..0bae0f32 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -1190,6 +1190,19 @@ famHeadedT t =
+     Just (h, _) -> isFamConT h
+     Nothing -> return False
+ 
++-- Is the type a family application with exactly as many arguments as the
++-- family's arity?  Extra arguments are an ordinary application of the
++-- (stuck) result, which can be split safely.
++famSaturatedT :: HasCallStack => EType -> T Bool
++famSaturatedT t =
++  case getAppM t of
++    Just (h, as) -> do
++      mfi <- findFam h
++      return $ case mfi of
++        Just (_, fi) -> length as == famArity fi
++        Nothing -> False
++    Nothing -> return False
++
+ -- Three-valued equation match. MatchMaybe means "blocked": the argument is
+ -- not yet refined enough (meta-variable, stuck family application, or
+ -- higher-kinded variable head), so no equation may be skipped or committed
+@@ -1670,7 +1683,21 @@ unifyR loc o t1@(EApp f1 a1) t2@(EApp f2 a2) = do
+             -- involved (it may still reduce); otherwise split as before.
+             if isJust mfi1 || hh2 then unifyStuck loc o t1 t2
+             else do { unifyR loc o f1 f2; unifyR loc o a1 a2 }
+-      _ -> do { unifyR loc o f1 f2; unifyR loc o a1 a2 }
++      _ -> do
++        -- A head that is not a constructor (e.g. a unification variable in
++        -- m a ~ XRec X Y) would split the other side into a partly applied
++        -- family.  If either side is a saturated family application,
++        -- reduce first.  If nothing reduces the family is stuck, so defer
++        -- instead of splitting.
++        sat1 <- famSaturatedT t1
++        sat2 <- famSaturatedT t2
++        if sat1 || sat2 then do
++          r1 <- derefUVar t1 >>= expandSynFam
++          r2 <- derefUVar t2 >>= expandSynFam
++          if eqEType r1 t1 && eqEType r2 t2
++            then unifyStuck loc o t1 t2
++            else unifyR loc o r1 r2
++         else do { unifyR loc o f1 f2; unifyR loc o a1 a2 }
+ unifyR loc o t1@(EUVar r1) t2@(EUVar r2) | r1 < r2   = unifyVar loc o r2 t1   -- always make higher
+                                          | r1 > r2   = unifyVar loc o r1 t2   --   TRefs point to lower
+                                          | otherwise = return ()
+diff --git a/tests/FamUnifySplit.hs b/tests/FamUnifySplit.hs
+new file mode 100644
+index 00000000..e00d53f1
+--- /dev/null
++++ b/tests/FamUnifySplit.hs
+@@ -0,0 +1,44 @@
++module FamUnifySplit(main) where
++import qualified Data.Foldable as F
++
++data L l e = L l e
++
++instance Functor (L l) where
++  fmap f (L l e) = L l (f e)
++instance Foldable (L l) where
++  foldr f z (L _ e) = f e z
++instance Traversable (L l) where
++  traverse f (L l e) = fmap (L l) (f e)
++
++data P = P
++type family Anno p
++type instance Anno P = ()
++
++-- XRec P a reduces to L () a; m a ~ XRec P a0 must not split m := XRec P.
++type family XRec p a
++type instance XRec P a = L (Anno P) a
++
++type family Wrap p a
++type instance Wrap Int a = Maybe a
++
++mapX :: (a -> b) -> XRec P a -> XRec P b
++mapX f x = fmap f x
++
++travX :: (a -> Maybe b) -> XRec P a -> Maybe (XRec P b)
++travX f x = traverse f x
++
++sumX :: XRec P Int -> Int
++sumX x = F.foldr (+) 0 x
++
++mapW :: (a -> b) -> Wrap Int a -> Wrap Int b
++mapW f x = fmap f x
++
++unL :: XRec P a -> a
++unL (L _ e) = e
++
++main :: IO ()
++main = do
++  print (unL (mapX (+ 1) (L () (41 :: Int))))
++  print (fmap unL (travX (\ n -> if n > 0 then Just (n * 2) else Nothing) (L () (21 :: Int))))
++  print (sumX (L () 7))
++  print (mapW show (Just (3 :: Int)))
+diff --git a/tests/FamUnifySplit.ref b/tests/FamUnifySplit.ref
+new file mode 100644
+index 00000000..4ac8e177
+--- /dev/null
++++ b/tests/FamUnifySplit.ref
+@@ -0,0 +1,4 @@
++42
++Just 42
++7
++Just "3"
+diff --git a/tests/all.tests b/tests/all.tests
+index 5bb0d533..44b29c1a 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -168,3 +168,4 @@ SemiEqns
+ FamBranch
+ FamInj
+ RecUpdType
++FamUnifySplit
+-- 
+2.56.1
+

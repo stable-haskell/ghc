@@ -1,0 +1,131 @@
+From 3762ba2ac6a143fde64613ec8f6b0d8a69d47b97 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Wed, 9 Dec 2026 17:53:45 +0900
+Subject: [PATCH 36/42] typecheck: stop superclass expansion cycles, reduce
+ families in given constraints
+
+---
+ src/MicroHs/TypeCheck.hs | 21 ++++++++++++++-------
+ tests/SuperCycle.hs      | 36 ++++++++++++++++++++++++++++++++++++
+ tests/SuperCycle.ref     |  3 +++
+ tests/all.tests          |  1 +
+ 4 files changed, 54 insertions(+), 7 deletions(-)
+ create mode 100644 tests/SuperCycle.hs
+ create mode 100644 tests/SuperCycle.ref
+
+diff --git a/src/MicroHs/TypeCheck.hs b/src/MicroHs/TypeCheck.hs
+index 0bae0f32..25ddf70b 100644
+--- a/src/MicroHs/TypeCheck.hs
++++ b/src/MicroHs/TypeCheck.hs
+@@ -778,7 +778,9 @@ withDict i c ta = do
+ 
+ addDict :: HasCallStack => (Ident, EConstraint) -> T ()
+ addDict (i, c) = do
+-  c' <- derefUVar c
++  -- Reduce families so the given matches wanted constraints regardless of
++  -- how the family application was spelled.
++  c' <- derefUVar c >>= expandSynFam
+   if null (metaTvs [c']) then
+     addInstDict i c'
+    else
+@@ -5575,10 +5577,14 @@ splitPatSynType t = impossiblePP t
+ --  * components of a tupled constraint
+ --  * superclasses of a constraint
+ expandDict :: HasCallStack => Expr -> EConstraint -> T [InstDictC]
+-expandDict edict ct = expandDict' [] [] edict ct
+-
+-expandDict' :: HasCallStack => [IdKind] -> [EConstraint] -> Expr -> EConstraint -> T [InstDictC]
+-expandDict' avks actx edict acc = do
++expandDict edict ct = expandDict' [] [] [] edict ct
++
++-- The [Ident] lists the classes whose superclasses are being expanded.  A
++-- class that reaches itself through its superclasses (e.g. with a family
++-- applied to its argument, IsPass p => IsPass (NoGhcTcPass p)) is kept as a
++-- dictionary but not expanded again, so the expansion terminates.
++expandDict' :: HasCallStack => [Ident] -> [IdKind] -> [EConstraint] -> Expr -> EConstraint -> T [InstDictC]
++expandDict' active avks actx edict acc = do
+   let
+     (bvks, bctx, cc) = splitContext acc
+     (iCls, args) = getApp cc
+@@ -5586,7 +5592,7 @@ expandDict' avks actx edict acc = do
+     ctx = actx ++ bctx
+   case getTupleConstr iCls of
+     Just _ -> do
+-      concat <$> mapM (\ (i, a) -> expandDict' vks ctx (mkTupleSel i (length args) `EApp` edict) a) (zip [0..] args)
++      concat <$> mapM (\ (i, a) -> expandDict' active vks ctx (mkTupleSel i (length args) `EApp` edict) a) (zip [0..] args)
+     Nothing -> do
+       ct <- gets classTable
+       case M.lookup iCls ct of
+@@ -5602,7 +5608,8 @@ expandDict' avks actx edict acc = do
+             vs = map idKindIdent iks
+             sub = zip vs args
+             sups' = map (subst sub) sups
+-          insts <- concat <$> mapM (\ (i, sup) -> expandDict' vks ctx (EVar (mkSuperSel iCls i) `EApp` edict) sup) (zip [1 ..] sups')
++          insts <- if iCls `elem` active then return [] else
++                   concat <$> mapM (\ (i, sup) -> expandDict' (iCls : active) vks ctx (EVar (mkSuperSel iCls i) `EApp` edict) sup) (zip [1 ..] sups')
+           return $ (edict, vks, ctx, cc, fds) : insts
+ 
+ mkSuperSel :: HasCallStack =>
+diff --git a/tests/SuperCycle.hs b/tests/SuperCycle.hs
+new file mode 100644
+index 00000000..71192489
+--- /dev/null
++++ b/tests/SuperCycle.hs
+@@ -0,0 +1,36 @@
++module SuperCycle(main) where
++
++-- A class whose superclass mentions itself at a family-transformed type.
++-- Expanding the superclasses of a given IsPass p must terminate.
++type family NoTc p
++type instance NoTc Int = Int
++type instance NoTc Bool = Int
++
++class IsPass (NoTc p) => IsPass p where
++  passName :: p -> String
++
++instance IsPass Int where passName _ = "int"
++instance IsPass Bool where passName _ = "bool"
++
++describe :: IsPass p => p -> String
++describe p = passName p
++
++type family Wrap2 p
++type instance Wrap2 Int = Bool
++
++class Pretty a where
++  pretty :: a -> String
++instance Pretty Char where pretty c = [c]
++
++-- The given is spelled with a family; the wanted (Pretty Bool-ish) is not.
++type family Ch p
++type instance Ch Int = Char
++
++useGiven :: Pretty (Ch Int) => Char -> String
++useGiven c = pretty c
++
++main :: IO ()
++main = do
++  putStrLn (describe (1 :: Int))
++  putStrLn (describe True)
++  putStrLn (useGiven 'x')
+diff --git a/tests/SuperCycle.ref b/tests/SuperCycle.ref
+new file mode 100644
+index 00000000..80354c92
+--- /dev/null
++++ b/tests/SuperCycle.ref
+@@ -0,0 +1,3 @@
++int
++bool
++x
+diff --git a/tests/all.tests b/tests/all.tests
+index 44b29c1a..d2a487c3 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -169,3 +169,4 @@ FamBranch
+ FamInj
+ RecUpdType
+ FamUnifySplit
++SuperCycle
+-- 
+2.56.1
+

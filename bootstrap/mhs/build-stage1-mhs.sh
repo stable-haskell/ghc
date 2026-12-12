@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build GHC stage1 artefacts with MicroHs (mhs 0.17.3.0).
+# Build GHC stage1 artefacts with MicroHs (mhs 0.17.10.0).
 #
 #   bootstrap/mhs/build-stage1-mhs.sh [toolchain|tools|ghc-boot|compiler|ghc|test|all]
 #
@@ -54,9 +54,9 @@ LOG_DIR="$OUT/log"
 SHARE_DIR="$OUT/share"
 mkdir -p "$TOOLCHAIN_DIR/bin" "$CACHE_DIR" "$AUTOGEN" "$WORK_DIR" "$BIN_DIR" "$LOG_DIR" "$SHARE_DIR"
 
-MHS_VERSION="0.17.3.0"
+MHS_VERSION="0.17.10.0"
 MHS_REPO_URL="${MHS_REPO_URL:-https://github.com/augustss/MicroHs.git}"
-MHS_COMMIT="${MHS_COMMIT:-b8f17c8b}"
+MHS_COMMIT="${MHS_COMMIT:-d9029a6a}"
 
 # --- compiler selection -------------------------------------------------------
 # Respect an explicit caller override; otherwise prefer the toolchain we built,
@@ -236,9 +236,9 @@ build_toolchain() {
   # Build the unmodified C bootstrap executable and helper tools as needed.
   local stage0="${STAGE0_MHS:-$mhs_src/bin/mhs}"
   local mcabal="${MCABAL_BIN:-$mhs_src/bin/mcabal}"
-  local cpphs="${CPPHS_BIN:-$mhs_src/bin/cpphs}"
+  local cpphs="${CPPHS_BIN:-$mhs_src/libexec/cpphs}"
   if [ ! -x "$stage0" ] || [ ! -x "$mcabal" ] || [ ! -x "$cpphs" ]; then
-    make -C "$mhs_src" bin/mhs bin/mcabal bin/cpphs
+    make -C "$mhs_src" bin/mhs bin/mcabal libexec/cpphs
   fi
   export PATH="$(dirname "$cpphs"):$PATH"
   echo "=== [toolchain] Self-compiling MicroHs.Main ==="
@@ -250,7 +250,7 @@ build_toolchain() {
     local stage0_shim="$WORK_DIR/mhs-stage0-shim"
     rm -rf "$stage0_shim"
     mkdir -p "$stage0_shim/GHC"
-    git show b8f17c8b:lib/GHC/Generics.hs > "$stage0_shim/GHC/Generics.hs"
+    git show d9029a6a:lib/GHC/Generics.hs > "$stage0_shim/GHC/Generics.hs"
     MHSDIR=. "$stage0" "${MHS_RTS[@]}" -C"$WORK_DIR/mhs-toolchain.mhscache" -z -i -imhs -isrc -i"$stage0_shim" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
     mkdir -p "$mhs_prefix/bin"
     local stack_ldflags=()

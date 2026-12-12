@@ -10,8 +10,8 @@ the 7GB runner cap.
 Even more importantly, stock build-cabal-mhs.sh runs every checkpoint
 stage with `-c -o "$MHS_WORK_DIR/${name}.c"` and then deletes the .c
 file, which forces mhs to load ~190MB of combinators into RAM on every
-stage reload. Switching the MicroHs checkout to our patched b8f17c8b
-series (0001..0041, including patch 0041's split combinator sidecar)
+stage reload. Switching the MicroHs checkout to our patched d9029a6a
+(v0.17.10.0) series (0001..0041, including the split combinator sidecar)
 and running intermediate checkpoints with `-fno-code` keeps combinators
 on disk until the final link, eliminating both swap-stalls and
 `ERR: heap exhausted` on Darwin. Linux does not run this script.
@@ -23,7 +23,7 @@ from pathlib import Path
 OLD = "+RTS -H600M -K64M -RTS"
 DARWIN = "+RTS -H400M -K8M -g240M -RTS"
 OLD_COMMIT = 'MHS_COMMIT="${MHS_COMMIT:-4be0a3cd}"\n'
-NEW_COMMIT = 'MHS_COMMIT="${MHS_COMMIT:-b8f17c8b}"\n'
+NEW_COMMIT = 'MHS_COMMIT="${MHS_COMMIT:-d9029a6a}"\n'
 CHECKOUT = '    git -C "$MHS_SRC_DIR" checkout "$MHS_COMMIT"\n'
 APPLY_PATCHES = (
     '    git -C "$MHS_SRC_DIR" checkout "$MHS_COMMIT"\n'
