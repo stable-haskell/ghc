@@ -13,7 +13,7 @@ pins total GhcdMain pickLibdir, named-duplicate validation, explicit
 link tables, and the link artifact-set validator.
 """
 from __future__ import annotations
-import shutil, subprocess, sys, tempfile, unittest
+import os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _jvm_test_cache import cached_javac, find_banned_git_log_s
@@ -44,6 +44,32 @@ JARCHECK = ("import java.nio.file.*; import java.util.zip.*;\n"
 def run(cmd, timeout=900):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
+def openssl_link_flags(platform=None, env=None, store_root="/nix/store"):
+    """Linux: -optl-lcrypto plus -optl-L<dir> when an OpenSSL libcrypto.so
+    dir resolves (mirrors mk/goal0037-stage12.mk: OPENSSL_LIB_DIR,
+    OPENSSL_ROOT_DIR/lib, /nix/store/*openssl*-dev/lib then *openssl*/lib,
+    /run/current-system/sw/lib). Darwin: [] (no -lcrypto needed). An
+    explicit OPENSSL_LIB_DIR without libcrypto.so fails closed."""
+    platform = sys.platform if platform is None else platform
+    if not platform.startswith("linux"):
+        return []
+    env = os.environ if env is None else env
+    libdir = env.get("OPENSSL_LIB_DIR", "")
+    if libdir and not (Path(libdir) / "libcrypto.so").is_file():
+        raise AssertionError(f"OPENSSL_LIB_DIR={libdir} has no libcrypto.so for -lcrypto")
+    if not libdir and env.get("OPENSSL_ROOT_DIR"):
+        cand = Path(env["OPENSSL_ROOT_DIR"]) / "lib"
+        if (cand / "libcrypto.so").is_file():
+            libdir = str(cand)
+    if not libdir and Path(store_root).is_dir():
+        for pat in ("*openssl*-dev/lib/libcrypto.so", "*openssl*/lib/libcrypto.so"):
+            hits = sorted(Path(store_root).glob(pat))
+            if hits:
+                libdir = str(hits[0].parent); break
+    if not libdir and Path("/run/current-system/sw/lib/libcrypto.so").is_file():
+        libdir = "/run/current-system/sw/lib"
+    return ([f"-optl-L{libdir}"] if libdir else []) + ["-optl-lcrypto"]
+
 def build_driver() -> str:
     ghc = str(PINNED) if PINNED.is_file() else shutil.which("ghc")
     assert ghc, "pinned GHC 9.14 not found"
@@ -60,6 +86,7 @@ def build_driver() -> str:
                  f"-i{MSTG}", f"-i{ROOT/'native-hs/clr'}", f"-i{ROOT/'native-hs/codegen'}",
                  f"-i{ROOT/'native-hs/declscc'}", f"-i{ROOT/'native-hs/jstg'}",
                  f"-i{ROOT/'native-hs/llvm'}", f"-i{ROOT/'native-hs/wasmgc'}",
+                 *openssl_link_flags(),
                  "-main-is", "Main", str(DRIVER),
                  "-outputdir", str(OBJ), "-o", str(BIN)], timeout=1500)
         assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]

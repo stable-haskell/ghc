@@ -128,6 +128,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, sort, sortBy)
 import Data.Char (isAlpha, isAlphaNum, isDigit, isUpper, ord, toLower)
+import qualified Data.Foldable as Foldable
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word8)
@@ -1839,7 +1840,7 @@ maxCondLen = 1024
 -- 'GhcdMcpEpoch.utf8ByteLength' field-for-field.
 -- See Note [W295 unified DAP/MCP bounds].
 dapUtf8ByteLength :: String -> Int
-dapUtf8ByteLength = foldl' (\acc c -> acc + charBytes c) 0
+dapUtf8ByteLength = Foldable.foldl' (\acc c -> acc + charBytes c) 0
   where
     charBytes c
       | ord c < 128 = 1

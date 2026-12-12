@@ -67,6 +67,7 @@ module GhcdMcpEpoch
 
 import Control.Concurrent.MVar (MVar, newMVar, readMVar, modifyMVar, modifyMVar_)
 import Data.Char (ord)
+import qualified Data.Foldable as Foldable
 import Data.List (isInfixOf)
 import Data.Map.Strict (Map)
 import qualified Data.Map.Strict as Map
@@ -470,7 +471,7 @@ checkFrameBytes n
 -- are wire budgets: counting 'Char's undercounts multibyte input by
 -- up to 4x, so every size check on text goes through this. Total.
 utf8ByteLength :: String -> Int
-utf8ByteLength = foldl' (\acc c -> acc + charBytes c) 0
+utf8ByteLength = Foldable.foldl' (\acc c -> acc + charBytes c) 0
   where
     charBytes c
       | ord c < 128 = 1
