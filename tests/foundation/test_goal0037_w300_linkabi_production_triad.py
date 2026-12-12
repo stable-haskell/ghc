@@ -27,7 +27,28 @@ entry :: Int# -> Int#
 entry x = answer x
 """
 PROBE = """
-import ghcjvm.rts.Loader; import java.util.zip.ZipFile;
+import ghcjvm.rts.*; import java.util.zip.ZipFile;
+class PapProbe {
+  public static void main(String[] args) throws Exception {
+    Code code = Class.forName("hs.main.Mixed").asSubclass(Code.class)
+        .getConstructor(Info[].class, Object[].class, Info[].class)
+        .newInstance(new Info[0], new Object[0], new Info[0]);
+    Fiber f = new Fiber(65536L, 1024, true);
+    if (!f.reserve(2, 2)) throw new AssertionError("reserve");
+    Info entry = code.info(0);
+    if (!"Mixed.make".equals(entry.name)) throw new AssertionError(entry.name);
+    f.r[0] = entry;
+    f.w[0] = Long.MIN_VALUE;
+    f.pushInfo(Stop.frame(0, 1));
+    f.next = entry;
+    if (Dispatcher.run(f) != Abi.DONE) throw new AssertionError("dispatch");
+    Pap pap = (Pap) f.r[0];
+    if (pap.arityLeft != 1 || pap.refCount() != 1 || pap.wordCount() != 1
+        || pap.refAt(0) != entry || pap.wordAt(0) != Long.MIN_VALUE)
+      throw new AssertionError("wrong captured value or arity");
+    System.out.println(java.util.Arrays.toString(pap.argReps()) + " " + pap.info().name);
+  }
+}
 public class LoaderProbe {
   public static void main(String[] a) throws Exception {
     try (ZipFile zf = new ZipFile(a[0])) {
@@ -163,6 +184,74 @@ entry x = case answer (I# x) of I# y -> y
             self.assertEqual(actual.strip(), str(want))
         path.write_text(src.replace("x + 1", "x + True"), encoding="utf-8")
         self.compile("Boxed.hs", mode=("--make", "-c"), ok=False)
+
+    def test_open_local_function_captures(self):
+        src = """{-# LANGUAGE MagicHash #-}
+module OpenFns where
+import GHC.Prim (Int#, (-#), (+#))
+{-# NOINLINE call #-}
+call :: (Int# -> Int#) -> Int# -> Int#
+call f x = f x
+entry :: Int# -> Int#
+entry x = call (\\y -> x -# y) 3#
+loop :: Int# -> Int#
+loop x = call go 5#
+  where
+    go n = case n of
+      0# -> x
+      _ -> go (n -# 1#)
+{-# NOINLINE minus #-}
+minus :: Int# -> Int# -> Int#
+minus x y = x -# y
+partial :: Int# -> Int#
+partial x = call (minus x) 3#
+{-# NOINLINE save #-}
+save :: (Int# -> Int#) -> Int# -> Int#
+save f x = call (\\y -> f (x +# y)) 4#
+ref :: Int# -> Int#
+ref x = save (minus x) 5#
+mutual :: Int# -> Int#
+mutual x = call oddStep 5#
+  where
+    oddStep n = case n of
+      0# -> x
+      _ -> evenStep (n -# 1#)
+    evenStep n = case n of
+      0# -> x +# 7#
+      _ -> oddStep (n -# 1#)
+"""
+        path = self.cwd / "OpenFns.hs"
+        path.write_text(src, encoding="utf-8")
+        self.compile("OpenFns.hs")
+        with zipfile.ZipFile(self.cwd / "two.jar") as jar:
+            code = jar.read("hs/main/OpenFns.class")
+            for method in (b"ofN", b"unsafeSharingEnv", b"seal"):
+                self.assertIn(method, code)
+        self.assertIn("LOADER-OK hs/main/OpenFns",
+                      self.java("LoaderProbe", "two.jar", "hs/main/OpenFns"))
+        for name, x, want in [("entry", 45, 42), ("entry", -(1 << 63), (1 << 63) - 3),
+                              ("loop", 123, 123), ("loop", -65, -65),
+                              ("partial", 8, 5), ("ref", 51, 42), ("mutual", 35, 42)]:
+            actual = self.java("ghcjvm.rts.Main", "two.jar", "OpenFns." + name, str(x))
+            self.assertEqual(actual.strip(), str(want))
+        path.write_text(src.replace("x -# y", "unknown -# y"), encoding="utf-8")
+        self.compile("OpenFns.hs", ok=False)
+
+    def test_mixed_capture_metadata(self):
+        src = r"""{-# LANGUAGE MagicHash, UnboxedTuples #-}
+module Mixed where
+import GHC.Prim (Int#, (+#))
+make :: (Int# -> Int#) -> Int# -> (# (Int# -> Int#) #)
+make a z = (# \x -> a (z +# x) #)
+"""
+        path = self.cwd / "Mixed.hs"
+        path.write_text(src, encoding="utf-8")
+        self.compile("Mixed.hs")
+        self.assertIn("LOADER-OK hs/main/Mixed",
+                      self.java("LoaderProbe", "two.jar", "hs/main/Mixed"))
+        self.assertRegex(self.java("PapProbe").strip(), r"^\[0, 1\] Mixed\..+/pap$")
+        path.write_text(src.replace("a (z +# x)", "z (a +# x)"), encoding="utf-8")
+        self.compile("Mixed.hs", ok=False)
 
     def test_oversaturated_selector(self):
         # The first argument chooses a function. The remaining two

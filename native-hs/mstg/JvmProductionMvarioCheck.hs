@@ -11,7 +11,7 @@
 --   at multi-scrutinee and tail positions.
 -- * Negative: wrong arity, word or mismatched result reps, a
 --   non-token state argument, a literal cell\/value, a word-lane
---   cell, and @newMVar#@ (outside this family) refuse fail-closed.
+--   cell, and @newMVar#@ with a non-token refuse fail-closed.
 --
 -- Run with make -f mk/goal0037-stage12.mk library-checks CHECKS=JvmProductionMvarioCheck
 module Main (main) where
@@ -133,8 +133,8 @@ main = do
   expectLeft "word-cell" (runMod (mkMod "takeMVar#" ["lifted"]
     takeArgs [b "mv" ["word"] 2, stArg] (b "x" ["lifted"] 4)
     (MVar (loc "x" 4)) "lifted")) "reference argument is a word"
-  -- (-) allocation is outside this family: no transfer, fail closed.
-  expectLeft "new-outside-family" (runMod (mkMod "newMVar#" ["unlifted"]
-    [MVarArg sId] [stArg] (b "x" ["unlifted"] 4)
-    (MVar (loc "x" 4)) "unlifted")) "unsupported multi scrutinee"
+  -- (-) Allocation requires an erased token, even inside a multi case.
+  expectLeft "new-value-token" (runMod (mkMod "newMVar#" ["unlifted"]
+    [MVarArg sId] [b "s" ["int"] 3] (b "x" ["unlifted"] 4)
+    (MVar (loc "x" 4)) "unlifted")) "arity/state"
   putStrLn "JvmProductionMvarioCheck: ok"

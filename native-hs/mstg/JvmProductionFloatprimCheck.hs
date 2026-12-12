@@ -121,14 +121,20 @@ main = do
   mapM_ (\(p, r) -> expectRight p r)
     [ ("castDoubleToWord64#", "double"), ("castWord64ToDouble#", "double")
     , ("castFloatToWord32#", "float"), ("castWord32ToFloat#", "float") ]
-  -- (-) binary arithmetic / comparisons: no sound lane in this tier
-  -- (no D*/F* opcode, no semantics-matching public helper); refuse.
+  -- Binary arithmetic now has typed JVM instructions. Each family
+  -- must still reject a missing operand and a surplus operand.
+  let binary rep prim = do
+        case run prim rep 2 of
+          Left why -> failCheck (prim ++ " refused: " ++ why)
+          Right _ -> pure ()
+        expectLeft prim rep 1 "arity"
+        expectLeft prim rep 3 "arity"
+  mapM_ (binary "double") ["+##", "-##", "*##", "/##"]
+  mapM_ (binary "float") ["plusFloat#", "minusFloat#", "timesFloat#", "divideFloat#"]
   mapM_ (\p -> expectLeft p "double" 2 "unsupported primop")
-    [ "+##", "-##", "*##", "/##", "==##", "/=##", "<##", ">=##"
-    , "eqDouble#", "ltDouble#" ]
+    ["==##", "/=##", "<##", ">=##", "eqDouble#", "ltDouble#"]
   mapM_ (\p -> expectLeft p "float" 2 "unsupported primop")
-    [ "plusFloat#", "minusFloat#", "timesFloat#", "divideFloat#"
-    , "eqFloat#", "neFloat#", "ltFloat#", "geFloat#" ]
+    ["eqFloat#", "neFloat#", "ltFloat#", "geFloat#"]
   -- (-) invented spellings fail closed.
   expectLeft "negateDoubleWord64#" "double" 1 "unsupported primop"
   expectLeft "fabsInt#" "double" 1 "unsupported primop"

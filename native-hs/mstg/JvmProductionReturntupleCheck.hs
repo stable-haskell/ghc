@@ -4,7 +4,7 @@
 -- scrutinee was refused as an unboxed sum; (+) void-erased fields,
 -- primop\\/var\\/app scrutinees and a lifted solo field; (-)
 -- two\\/zero physical lanes, arity and rep mismatches, sum\\/lit\\/
--- default ambiguities, omitted\\/wrong scrutinee reps and nested
+-- default ambiguities, omitted\\/wrong scrutinee reps and incompatible nested
 -- scrutinees refuse fail-closed. Via 'lowerProductionProgram' only.
 -- The tested bind is a non-entry worker (every top-level bind is
 -- lowered); 'runBinds' appends the canonical @Int# -> Int#@ entry
@@ -103,7 +103,8 @@ checks =
       (MCase (MCon pairCon [MVarArg xId, MVarArg xId]) (b "ds" ["int"] 9) (MMultiAlt 2)
         [MstgAlt (MDataAlt pairCon) [vB, iB] body1]) xA ["int"]))
   , ("-app-missing-reps", bad "missing disambiguation" (run (solo (MApp (top "nope") [MVarArg xId]) [iB] 1 body1) xA ["int"]))
-  , ("-nested-scrut", bad "multi scrutinee shape" (run (solo (MCase (MVar xId) (b "ds" ["int"] 9) (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] (MVar xId)]) [iB] 1 body1) xA ["int"]))
+  , ("+nested-scrut", isR (run (solo (MCase (MVar xId) (b "ds" ["int"] 9) (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] (MVar xId)]) [iB] 1 body1) xA ["int"]))
+  , ("-nested-scrut", bad "variable lane mismatch" (run (solo (MCase (MVar xId) (b "ds" ["int"] 9) (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] (MVar xId)]) [lB] 1 (MVar yId)) xA ["lifted"]))
   , ("-lane-mismatch", bad "reference argument is a word" (run (solo (MVar xId) [lB] 1 (MVar yId)) xA ["lifted"]))
   ]
 main :: IO ()
