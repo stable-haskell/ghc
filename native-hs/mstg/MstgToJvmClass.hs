@@ -2962,11 +2962,25 @@ emitExternalStubs owner exts st = do
              , OInvokeSpecial Closure.papClassName "<init>" Closure.papCtorDesc
              , OAReturn
              , OLabel "extPapExact"
-             , OLoadRef 1
+             , OLoadRef 1, OCheckCast "[Ljava/lang/Object;"
              , OInvokeStatic (eiOwner info) (eiMethod info) extStubDesc
              , OAReturn ] []
       bytes <- assembleClassWith cls "bridge/rt/Fun" [] [ctor, arityM, applyM]
       Right (cls, bytes)
+
+-- Note [W297 Ext Exact-Branch Checkcast]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The external adapter's exact-arity branch passed the argument
+-- array straight from local 1 into the (@[Ljava\/lang\/Object;)@
+-- stub. Stack-map frames type locals as @java\/lang\/Object@, so
+-- HotSpot refused every @$Ext@ adapter at the @invokestatic@ with
+-- "Bad type on operand stack: Object is not assignable to
+-- [Ljava/lang/Object;" (6,776 adapter classes in the boot
+-- archive), while the under\/over branches -- which already
+-- checkcast the array into @Pap.<init>@ -- verified. The exact
+-- branch now checkcasts like its siblings (a no-op refinement of
+-- the stack type), mirroring the @\$Fun@ adapters' unboxing.
+-- See Note [W297 Ext Exact-Branch Checkcast].
 
 -- | The boxed-@Int@ 'Num' operation an external stub method
 -- implements for real, matched on the sanitized stub name
@@ -3628,12 +3642,77 @@ hexBytes (hi : lo : rest) = do
 -- native allocation semantics.
 rodataTableOps :: String -> Either String [Op]
 rodataTableOps bytes = case hexBytes bytes of
-  Just bs -> Right ([OConstInt (length table), ONewArray 8]
-    ++ concatMap storeByte (zip [0 ..] table))
+  Just bs
+    | length table <= inlineRodataMax -> Right ([OConstInt (length table), ONewArray 8]
+        ++ concatMap storeByte (zip [0 ..] table))
+    | otherwise -> Right (compactRodataOps table)
     where
       table = bs ++ [0]
       storeByte (idx, b) = [ODup, OConstInt idx, OConstInt b, OBAStore]
   Nothing -> refuse ("bad string literal hex " ++ take 32 bytes)
+
+-- | Largest rodata table built with inline per-byte stores. Past
+-- this, the per-byte @dup\/iconst\/bastore@ sequence (roughly five
+-- code bytes per table byte) risks the 65535-byte method-code cap
+-- (JVMS \u00a76.3) for literals such as the ~15 KiB Unicode bitmaps,
+-- whose thunk methods refused with "method code exceeds 65535
+-- bytes". See Note [W297 Compact Rodata Tables].
+inlineRodataMax :: Int
+inlineRodataMax = 4096
+
+-- | Chunk size (table bytes) for 'compactRodataOps': a chunk rides
+-- one @CONSTANT_String@ whose modified-UTF-8 body (JVMS \u00a74.4.7)
+-- is at most twice the chunk length, comfortably under the
+-- 65535-byte Utf8 cap the pool sweep enforces.
+rodataChunkBytes :: Int
+rodataChunkBytes = 8192
+
+-- | Compact rodata builder for oversized tables: pack the bytes
+-- into chunked Latin-1 @String@ constants (byte @b@ rides char
+-- @b@, exactly the round-trip 'putUtf8Body' already guarantees),
+-- decode each chunk with @ISO-8859-1@, and accumulate into a
+-- @byte[]@ via 'java.io.ByteArrayOutputStream'. Byte-exact like
+-- the inline form (same trailing NUL, same @byte[]@ carrier) at
+-- roughly chunk-size code bytes per chunk instead of per byte, so
+-- a table of any size stays far under the method-code cap. This
+-- is straight-line code (no branches), so it needs no stack-map
+-- frames; the @bridge\/@ owner gate admits the JDK references.
+compactRodataOps :: [Int] -> [Op]
+compactRodataOps table =
+  [ONew "java/io/ByteArrayOutputStream", ODup
+  , OInvokeSpecial "java/io/ByteArrayOutputStream" "<init>" "()V"]
+  ++ concatMap chunkOps (chunksOf rodataChunkBytes table)
+  ++ [OInvokeVirtual "java/io/ByteArrayOutputStream" "toByteArray" "()[B"]
+  where
+    chunkOps chunk =
+      [ ODup, OLdcString (map toEnum chunk)
+      , OGetStatic "java/nio/charset/StandardCharsets" "ISO_8859_1"
+          "Ljava/nio/charset/Charset;"
+      , OInvokeVirtual "java/lang/String" "getBytes"
+          "(Ljava/nio/charset/Charset;)[B"
+      , OInvokeVirtual "java/io/ByteArrayOutputStream" "write" "([B)V" ]
+
+-- | Split a list into non-empty chunks of at most @n@ elements
+-- (total; the empty list yields no chunks).
+chunksOf :: Int -> [a] -> [[a]]
+chunksOf n xs = case drop n xs of
+  [] -> if null xs then [] else [xs]
+  rest -> take n xs : chunksOf n rest
+
+{-
+Note [W297 Compact Rodata Tables]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Oversized @CString#@ literals (the Unicode @bitmap#@ tables,
+~15 KiB each) refused whole-archive lowering: the inline
+@newarray\/bastore@ builder emitted >65535 code bytes into the
+single thunk method that owns the literal. Building such tables
+from chunked Latin-1 string constants keeps every emitted method
+near chunk-size code bytes while preserving the byte-exact
+@byte[]@ carrier (trailing NUL included) that @indexCharOffAddr#@
+and friends consume. Small tables keep the inline form, so
+existing emissions below the threshold are byte-identical.
+See Note [W297 Compact Rodata Tables].
+-}
 
 -- | Narrow a 64-bit @Int#@ literal to the 32-bit lane by two's
 -- complement wrap: the real corpus stores @4294967295 :: Int#@, whose
