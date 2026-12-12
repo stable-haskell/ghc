@@ -419,6 +419,21 @@ isStdoutOp name = name == "putStr#" || name == "printString#"
 isUnsignedWordOp :: String -> Bool
 isUnsignedWordOp = (`Set.member` unsignedWordOpSet)
 
+-- | The unsigned division\/remainder contract as one table:
+-- @(primop, owner, helper, descriptor)@ rows. 'unsignedDivRemOps'
+-- and 'unsignedDivRemCall' both read this table (the old pairing of
+-- a hand-written list with a hand-written pattern match could drift
+-- in either direction: a name on the list with no call, or a call
+-- with no list entry, and 'checkPrimopInventories' only caught the
+-- first). Signed @quotInt#@\/@remInt#@ are never rows.
+unsignedDivRemTable :: [(String, String, String, String)]
+unsignedDivRemTable =
+  [ ("quotWord#", "java/lang/Long", "divideUnsigned", "(JJ)J")
+  , ("remWord#", "java/lang/Long", "remainderUnsigned", "(JJ)J")
+  , ("quotWord64#", "java/lang/Long", "divideUnsigned", "(JJ)J")
+  , ("remWord64#", "java/lang/Long", "remainderUnsigned", "(JJ)J")
+  ]
+
 -- | Every primop name 'unsignedDivRemCall' resolves, in lane order.
 -- Production-lane kernels (slice-1 and closure tiers alike) guard on
 -- this inventory so the allowlisted surface and the emitted
@@ -426,19 +441,15 @@ isUnsignedWordOp = (`Set.member` unsignedWordOpSet)
 -- apart: a name joins the inventory only when 'unsignedDivRemCall'
 -- resolves it, and signed @quotInt#@\/@remInt@# are never members.
 unsignedDivRemOps :: [String]
-unsignedDivRemOps =
-  [ "quotWord#", "remWord#", "quotWord64#", "remWord64#" ]
+unsignedDivRemOps = [name | (name, _, _, _) <- unsignedDivRemTable]
 
 -- | Unsigned word division\/remainder call on the 64-bit word lane:
 -- @(owner, name, descriptor)@ of the @java.lang.Long@ helper, so a
 -- word value with the sign bit set divides unsigned (matching native
 -- @Word#@ semantics) instead of riding signed @ldiv@\/@lrem@.
 unsignedDivRemCall :: String -> Maybe (String, String, String)
-unsignedDivRemCall "quotWord#" = Just ("java/lang/Long", "divideUnsigned", "(JJ)J")
-unsignedDivRemCall "remWord#" = Just ("java/lang/Long", "remainderUnsigned", "(JJ)J")
-unsignedDivRemCall "quotWord64#" = Just ("java/lang/Long", "divideUnsigned", "(JJ)J")
-unsignedDivRemCall "remWord64#" = Just ("java/lang/Long", "remainderUnsigned", "(JJ)J")
-unsignedDivRemCall _ = Nothing
+unsignedDivRemCall name =
+  lookup name [(op, (owner, helper, desc)) | (op, owner, helper, desc) <- unsignedDivRemTable]
 
 -- | True when 'unsignedDivRemCall' resolves the primop name.
 isUnsignedDivRemOp :: String -> Bool
@@ -873,6 +884,20 @@ checkStrictPrimopArity ctx name supplied
 -- 'unsignedDivRemCall' exactly once, no signed
 -- @quotInt#@\/@remInt#@ spelling sits in the unsigned inventory,
 -- and the strict unary and binary sets are disjoint.
+--
+-- W296 extends the gate to the cross-set contracts the dispatchers
+-- silently rely on (each re-derived from the sets themselves, so a
+-- future edit that adds a name to one inventory without its
+-- lowering -- or to the wrong lane family -- fails here instead of
+-- miscompiling): every table row names the @java\/lang\/Long@
+-- owner, the @(JJ)J@ descriptor, and the helper its @quot@\/@rem@
+-- spelling promises; every unsigned div\/rem name is classified by
+-- 'unsignedWordOpSet'; the @Char#@ comparisons ride
+-- 'intCmpOpSet'; the boxed @Word8#@ arithmetic rides
+-- 'narrowWordArithSet'; the floating comparisons never leak into
+-- the integer comparison lane; and the two list-shaped inventories
+-- ('narrowIntShiftOps', 'floatCmpOps') carry no duplicate entries
+-- (their 'Set' views would mask a repeated name).
 checkPrimopInventories :: String -> Either String ()
 checkPrimopInventories ctx
   | not (null unresolved) =
@@ -883,8 +908,37 @@ checkPrimopInventories ctx
       Left (ctx ++ ": duplicate unsignedDivRemOps entries")
   | not (Set.null overlap) =
       Left (ctx ++ ": strict unary/binary overlap: " ++ show (Set.toList overlap))
+  | not (null badRows) =
+      Left (ctx ++ ": unsignedDivRemTable row mistargeted: " ++ show badRows)
+  | not (null unclassified) =
+      Left (ctx ++ ": unsigned div/rem outside unsignedWordOpSet: " ++ show unclassified)
+  | not (null charLeaks) =
+      Left (ctx ++ ": char comparisons outside intCmpOpSet: " ++ show charLeaks)
+  | not (null boxedLeaks) =
+      Left (ctx ++ ": boxed Word8 arithmetic outside narrowWordArithSet: " ++ show boxedLeaks)
+  | not (null floatLeaks) =
+      Left (ctx ++ ": float comparisons inside intCmpOpSet: " ++ show floatLeaks)
+  | Set.size (Set.fromList narrowIntShiftOps) /= length narrowIntShiftOps =
+      Left (ctx ++ ": duplicate narrowIntShiftOps entries")
+  | Set.size (Set.fromList floatCmpOps) /= length floatCmpOps =
+      Left (ctx ++ ": duplicate floatCmpOps entries")
   | otherwise = Right ()
   where
     unresolved = [n | n <- unsignedDivRemOps, not (isUnsignedDivRemOp n)]
-    signedLeaks = [n | n <- unsignedDivRemOps, n == "quotInt#" || n == "remInt#"]
+    signedLeaks =
+      [ n | n <- unsignedDivRemOps
+          , n `elem` ["quotInt#", "remInt#", "quotInt64#", "remInt64#"] ]
     overlap = Set.intersection strictUnaryOpSet strictBinaryOpSet
+    badRows =
+      [ row | row@(op, owner, helper, desc) <- unsignedDivRemTable
+            , owner /= "java/lang/Long" || desc /= "(JJ)J"
+              || (take 4 op == "quot" && helper /= "divideUnsigned")
+              || (take 3 op == "rem" && helper /= "remainderUnsigned")
+              || unsignedDivRemCall op /= Just (owner, helper, desc) ]
+    unclassified = [n | n <- unsignedDivRemOps, not (Set.member n unsignedWordOpSet)]
+    charLeaks =
+      [ n | n <- ["eqChar#", "neChar#", "gtChar#", "geChar#", "ltChar#", "leChar#"]
+          , not (Set.member n intCmpOpSet) ]
+    boxedLeaks =
+      [ n | n <- Set.toList boxedWord8ArithOpSet, not (Set.member n narrowWordArithSet) ]
+    floatLeaks = [n | n <- floatCmpOps, Set.member n intCmpOpSet]

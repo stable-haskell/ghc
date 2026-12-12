@@ -73,6 +73,7 @@ module MstgToJvmClass
   , hsThreadClassName
   , assembleClassWith
   , AsmMethod (..)
+  , ExHandler (..)
   , FieldSpec (..)
   , Op (..)
   , VType (..)
@@ -578,7 +579,14 @@ classFilePoolCount bytes
   | BS.unpack (BS.take 4 bytes) /= [0xCA, 0xFE, 0xBA, 0xBE] =
       Left "jvm-bridge: bad class magic for pool count"
   | otherwise = case map fromEnum (BS.unpack (BS.take 2 (BS.drop 8 bytes))) of
-      [hi, lo] -> Right (hi * 256 + lo)
+      -- A zero count names no pool at all (index 0 is reserved and
+      -- every real classfile carries at least its own entries), so
+      -- the old @Right 0@ readback accepted a truncated header as a
+      -- well-formed empty pool; refuse it like the other bad shapes.
+      [hi, lo]
+        | hi * 256 + lo == 0 ->
+            Left "jvm-bridge: zero constant pool count in class file"
+        | otherwise -> Right (hi * 256 + lo)
       _ -> Left "jvm-bridge: class file pool count unreadable"
 
 -- | Structural check: the class bytes carry a @StackMapTable@
@@ -2191,13 +2199,21 @@ assembleClassWith clsName superName fields methods = do
   _ <- mapM_ (\f -> do
     _ <- Closure.checkUnqualifiedName
       ("jvm-bridge: field name in " ++ clsName) False (fsName f)
-    Closure.checkFieldDescriptor
-      ("jvm-bridge: field descriptor for " ++ fsName f) (fsDesc f)) fields
+    _ <- Closure.checkFieldDescriptor
+      ("jvm-bridge: field descriptor for " ++ fsName f) (fsDesc f)
+    Closure.checkFieldAccess
+      ("jvm-bridge: field access for " ++ fsName f) (fsFlags f)) fields
   _ <- mapM_ (\m -> do
     _ <- Closure.checkUnqualifiedName
       ("jvm-bridge: method name in " ++ clsName) True (amName m)
     _ <- Closure.checkMethodDescriptor
       ("jvm-bridge: method descriptor for " ++ amName m) (amDesc m)
+    _ <- Closure.checkMethodAccess
+      ("jvm-bridge: method access for " ++ amName m) (amName m) (amDesc m) (amAccess m)
+    _ <- mapM_ (\handler -> case ehCatch handler of
+      Just catchCls -> Closure.checkClassBinaryName
+        ("jvm-bridge: catch class in " ++ amName m) catchCls
+      Nothing -> Right ()) (amHandlers m)
     Closure.checkU2Limit
       ("jvm-bridge: max_locals for " ++ amName m) (amMaxLocals m)) methods
   let fieldKeys = sort [(fsName f, fsDesc f) | f <- fields]
@@ -2220,11 +2236,11 @@ assembleClassWith clsName superName fields methods = do
   -- Duplicate (name, descriptor) methods are a ClassFormatError at
   -- load time; refuse them at assembly instead of emitting a
   -- corrupt class (see Note [W275-s9d Duplicate Top Method Names]).
-  let keys = [(amName m, amDesc m) | m <- methods]
-      dupMethod = case [k | k <- nub keys, length (filter (== k) keys) > 1] of
-        (k : _) -> Just k
-        [] -> Nothing
-  _ <- case dupMethod of
+  -- W296: the sorted adjacent scan ('adjacentDup', already the field
+  -- gate's shape) replaces the quadratic nub/filter recount -- the
+  -- verdict is identical (duplicates are exactly the adjacent equal
+  -- pairs of the sorted key list) at sort cost instead of n^2.
+  _ <- case adjacentDup (sort [(amName m, amDesc m) | m <- methods]) of
     Just (n, d) -> Left ("jvm-bridge: duplicate method " ++ n ++ d ++ " in " ++ clsName)
     Nothing -> Right ()
   (methodBytes, pool5) <- emitMethods methods pool4

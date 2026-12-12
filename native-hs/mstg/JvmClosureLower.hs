@@ -71,8 +71,11 @@ module JvmClosureLower
   , checkFieldDescriptor
   , checkClassBinaryName
   , checkUnqualifiedName
+  , checkFieldAccess
+  , checkMethodAccess
   ) where
 
+import Data.Bits (complement, (.&.))
 import Data.Char (isDigit, ord)
 import MstgTotal (hexDigitChar)
 
@@ -142,21 +145,35 @@ escapeBase base = encAll base ""
             Just c -> c : hexDigits q
             Nothing -> '?' : hexDigits q
 
+-- | Spelling of one closure unique: non-negative counts ride their
+-- decimal digits (the historical shape, unchanged for every valid
+-- program); a negative count is a corrupt shape with no JVMS-legal
+-- decimal spelling ('-' may ride a JVM name, but the old emission
+-- @f$w-1@ encoded the sign where every consumer expects digits), so
+-- it spells @neg<digits>@ through 'Integer' (negating 'minBound' in
+-- 'Int' would wrap back to a negative and reintroduce the sign).
+-- The @neg@ prefix cannot collide with a non-negative spelling,
+-- whose first character is always a digit.
+uniqSuffix :: Int -> String
+uniqSuffix uniq
+  | uniq >= 0 = show uniq
+  | otherwise = "neg" ++ show (negate (toInteger uniq))
+
 -- | Static worker method name for a local closure binding.
 workerMethodName :: String -> Int -> String
-workerMethodName base uniq = escapeBase base ++ "$w" ++ show uniq
+workerMethodName base uniq = escapeBase base ++ "$w" ++ uniqSuffix uniq
 
 -- | Binary name of the @Fun@ subclass for a closure. 'Nothing' selects
 -- the top-level shape (@Owner\/base$Fun@); 'Just' numbers apart local
 -- closures sharing a binder base name.
 funClassFor :: String -> String -> Maybe Int -> String
 funClassFor owner base uniq =
-  owner ++ "/" ++ escapeBase base ++ "$Fun" ++ maybe "" show uniq
+  owner ++ "/" ++ escapeBase base ++ "$Fun" ++ maybe "" uniqSuffix uniq
 
 -- | Binary name of the @Thunk@ subclass for a nullary closure.
 thunkClassFor :: String -> String -> Maybe Int -> String
 thunkClassFor owner base uniq =
-  owner ++ "/" ++ escapeBase base ++ "$Thunk" ++ maybe "" show uniq
+  owner ++ "/" ++ escapeBase base ++ "$Thunk" ++ maybe "" uniqSuffix uniq
 
 -- | Capture field names: @c0 .. c(n-1)@ in capture order. A
 -- non-positive count has no captures (the refusal gate for a
@@ -260,9 +277,14 @@ ownerOfShardClass :: String -> String
 ownerOfShardClass cls =
   let rev = reverse cls
       digs = takeWhile isDigit rev
+      owner = reverse (drop (length digs + 2) rev)
   in case drop (length digs) rev of
     ('C' : '$' : _)
-      | not (null digs) -> reverse (drop (length digs + 2) rev)
+      -- A bare @$C<digits>@ has no owner class: stripping it yielded
+      -- the empty string, which downstream named as a class of its
+      -- own in cross-shard calls. The input itself is the only
+      -- owner it can honestly name, so it rides unchanged.
+      | not (null digs) && not (null owner) -> owner
     _ -> cls
 
 -- | Binary name of the @Fun@ base class: the cast target for a
@@ -741,3 +763,109 @@ checkMethodDescriptor ctx desc = case desc of
       Left why -> Left why
       Right (_, []) -> Right ()
       Right _ -> Left "trailing text after return type"
+
+-- Note [W296 Access flags and special-method invariants]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The assembly boundary validated names and descriptors but wrote
+-- access flags verbatim through the truncating @putU2@ writers: a
+-- flag word of @0x10000@ emitted as @0@, a negative word emitted as
+-- its low sixteen bits, @<init>@ could return @I@, and a static
+-- @<init>@ assembled cleanly -- every shape HotSpot refuses at load
+-- as a @ClassFormatError@. The two gates below range-check the flag
+-- word first (so truncation can never resurrect a wrong flag), then
+-- enforce the JVMS 4.5\/4.6 bit contracts: only the named access
+-- bits may be set, at most one visibility bit, @ACC_FINAL@ fields
+-- are never @volatile@\/@transient@, abstract methods are never
+-- @private@\/@static@\/@final@\/@synchronized@\/@native@\/
+-- @strictfp@, and the special names keep their descriptor
+-- invariants (@<init>@ returns @V@ and is never static\/final\/
+-- abstract; @<clinit>@ is exactly @()V@ and never abstract). Every
+-- flag word the emitter itself synthesizes (@0x0001@, @0x0009@,
+-- 'cafSlotAccess', 'forceCafAccess') satisfies these gates by
+-- construction.
+
+-- | Field access bits JVMS 4.5 names: public, private, protected,
+-- static, final, volatile, transient, synthetic, enum.
+fieldAccessMask :: Int
+fieldAccessMask = 0x50DF
+
+-- | Method access bits JVMS 4.6 names: public, private, protected,
+-- static, final, synchronized, bridge, varargs, native, abstract,
+-- strictfp, synthetic.
+methodAccessMask :: Int
+methodAccessMask = 0x1DFF
+
+-- | Visibility bits set in one access word (public\/private\/
+-- protected are mutually exclusive in both tables above).
+visibilityBits :: Int -> [Int]
+visibilityBits flags = [bit | bit <- [0x0001, 0x0002, 0x0004], flags .&. bit /= 0]
+
+-- | Fail closed on an access word outside the @u2@ range or carrying
+-- bits JVMS does not name for this table (the emitter's @putU2@
+-- would silently truncate either shape into a different word).
+checkAccessWord :: String -> Int -> Int -> String -> Either String ()
+checkAccessWord ctx flags mask kind
+  | flags < 0 || flags > 65535 =
+      Left (ctx ++ ": " ++ kind ++ " access flags out of u2 range: " ++ show flags)
+  | flags .&. complement mask /= 0 =
+      Left (ctx ++ ": " ++ kind ++ " access flags carry unnamed bits: " ++ show flags)
+  | length (visibilityBits flags) > 1 =
+      Left (ctx ++ ": " ++ kind ++ " access flags carry multiple visibility bits: "
+        ++ show flags)
+  | otherwise = Right ()
+
+-- | Fail closed on a field access word HotSpot would refuse at load
+-- (JVMS 4.5): out of range, unnamed bits, multiple visibility bits,
+-- or @ACC_FINAL@ combined with @ACC_VOLATILE@\/@ACC_TRANSIENT@.
+checkFieldAccess :: String -> Int -> Either String ()
+checkFieldAccess ctx flags
+  | flags .&. 0x0010 /= 0 && flags .&. 0x0040 /= 0 =
+      Left (ctx ++ ": field is both final and volatile: " ++ show flags)
+  | flags .&. 0x0010 /= 0 && flags .&. 0x0080 /= 0 =
+      Left (ctx ++ ": field is both final and transient: " ++ show flags)
+  | otherwise = checkAccessWord ctx flags fieldAccessMask "field"
+
+-- | True when a validated descriptor returns @V@: class names in a
+-- descriptor cannot carry @)@ (see 'badNameChar'), so the trailing
+-- @")V"@ reversed is exactly the return spelling.
+descriptorReturnsVoid :: String -> Bool
+descriptorReturnsVoid desc = case reverse desc of
+  ('V' : ')' : _) -> True
+  _ -> False
+
+-- | Fail closed on a method access word or special-method shape
+-- HotSpot would refuse at load (JVMS 4.6): out of range, unnamed
+-- bits, multiple visibility bits, @ACC_ABSTRACT@ combined with
+-- @private@\/@static@\/@final@\/@synchronized@\/@native@\/
+-- @strictfp@, a non-void or static\/final\/abstract @<init>@, or a
+-- @<clinit>@ that is not exactly @()V@ (or is abstract).
+checkMethodAccess :: String -> String -> String -> Int -> Either String ()
+checkMethodAccess ctx name desc flags
+  | name == "<init>" || name == "<clinit>" = checkSpecialMethod ctx name desc flags
+  | flags .&. 0x0400 /= 0 && abstractForbidden flags =
+      Left (ctx ++ ": abstract method is private/static/final/synchronized/native/strict: "
+        ++ show flags)
+  | otherwise = checkAccessWord ctx flags methodAccessMask "method"
+  where
+    abstractForbidden word =
+      word .&. (0x0002 + 0x0008 + 0x0010 + 0x0020 + 0x0100 + 0x0800) /= 0
+
+-- | Special-name half of 'checkMethodAccess', split out so each
+-- refusal names the invariant it enforces.
+checkSpecialMethod :: String -> String -> String -> Int -> Either String ()
+checkSpecialMethod ctx name desc flags = do
+  _ <- checkAccessWord ctx flags methodAccessMask "method"
+  _ <- checkMethodDescriptor ctx desc
+  if name == "<init>"
+    then
+      if not (descriptorReturnsVoid desc)
+        then Left (ctx ++ ": <init> must return void: " ++ desc)
+        else if flags .&. (0x0008 + 0x0010 + 0x0400) /= 0
+          then Left (ctx ++ ": <init> must not be static, final or abstract: " ++ show flags)
+          else Right ()
+    else
+      if desc /= "()V"
+        then Left (ctx ++ ": <clinit> must be exactly ()V: " ++ desc)
+        else if flags .&. 0x0400 /= 0
+          then Left (ctx ++ ": <clinit> must not be abstract: " ++ show flags)
+          else Right ()
