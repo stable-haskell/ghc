@@ -517,7 +517,9 @@ def exe_doc_version_refusals(docs) -> list[str]:
     """``name:version`` for docs stage1 ``exe:ghc`` refuses to read.
 
     The exe AST reader accepts only ``jstg`` 2.2/2.3-draft; a stale
-    vendored document (e.g. the 2.0-draft ``GHC.Internal.Prim.Panic``)
+    vendored document (e.g. a 2.0-draft document such as the former
+    ``GHC.Internal.Prim.Panic`` copy, since regenerated at 2.3-draft
+    from pinned source -- see its PROVENANCE.md)
     must fail closed here, naming the offender, instead of surfacing
     as an opaque downstream compile refusal.
     """

@@ -125,7 +125,11 @@ class PixelExeGhcTriad(unittest.TestCase):
         self.assertEqual(jar_mod.exe_doc_version_refusals([self.work / "LibDoc.jstg.json"]), [])
         _panic = ROOT / "tests/boot-closure-services/closure/GHC.Internal.Prim.Panic.jstg.json"
         if _panic.is_file():
-            self.assertTrue(any("Panic" in r for r in jar_mod.exe_doc_version_refusals([_panic])))
+            # Regenerated at JSTG 2.3-draft from pinned source (see its
+            # PROVENANCE.md + test_goal0037_panic_jstg_regen_triad.py):
+            # the vendored document is accepted; synthetic stale
+            # versions stay refused there.
+            self.assertEqual(jar_mod.exe_doc_version_refusals([_panic]), [])
     def test_pixel_sh_wiring(self):
         sh = (ROOT / "scripts/pixel.sh").read_text()
         for needle in ("--backend-driver", "GHC_JVM_BACKEND_DRIVER", "GHC_JVM_USE_EXE_GHC", "GHC_JVM_EXE",
