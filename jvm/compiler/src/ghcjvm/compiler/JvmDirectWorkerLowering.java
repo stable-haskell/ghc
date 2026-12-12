@@ -13658,6 +13658,13 @@ final class JvmDirectWorkerLowering {
      * so the standard RTS division-by-zero path executes with exact
      * Haskell frames). Signed lanes use raw {@code ldiv}/{@code lrem}
      * exactly like the eager emitters.
+     *
+     * <p>w296-e01 (parity with $pureRec): unsigned lanes take the
+     * signed fast path when both canonical operands are non-negative
+     * (signed == unsigned there, so {@code ldiv}/{@code lrem} is
+     * exact); a top-bit-set operand takes the slow label with the
+     * unsigned library call unchanged. The zero-divisor bail fires
+     * before either path, so div0 semantics are untouched.
      */
     void divOp(OpE op) throws Codegen.Failure {
       String name = op.op().name();
@@ -13673,17 +13680,48 @@ final class JvmDirectWorkerLowering {
       m.cb.lcmp();
       refAbort();
       m.cb.ifeq(abortLab);
+      if (!unsigned) {
+        loadArg(op.args().get(0));
+        loadLocal(divisor);
+        switch (name) {
+          case "quotInt#" -> m.cb.ldiv();
+          case "remInt#" -> m.cb.lrem();
+          default -> throw refuseBadDivision(name);
+        }
+        return;
+      }
+      Codegen.Local dividend = m.alloc(false);
       loadArg(op.args().get(0));
+      storeLocal(dividend);
+      Label slow = m.cb.newLabel();
+      Label done = m.cb.newLabel();
+      loadLocal(divisor);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      m.cb.iflt(slow);
+      loadLocal(dividend);
+      m.cb.lconst_0();
+      m.cb.lcmp();
+      m.cb.iflt(slow);
+      loadLocal(dividend);
       loadLocal(divisor);
       switch (name) {
-        case "quotInt#" -> m.cb.ldiv();
-        case "remInt#" -> m.cb.lrem();
+        case "quotWord#" -> m.cb.ldiv();
+        case "remWord#" -> m.cb.lrem();
+        default -> throw refuseBadDivision(name);
+      }
+      m.cb.goto_(done);
+      m.cb.labelBinding(slow);
+      loadLocal(dividend);
+      loadLocal(divisor);
+      switch (name) {
         case "quotWord#" ->
           m.cb.invokestatic(CD_JLONG, "divideUnsigned", EmitterSupport.JJ_J);
         case "remWord#" ->
           m.cb.invokestatic(CD_JLONG, "remainderUnsigned", EmitterSupport.JJ_J);
         default -> throw refuseBadDivision(name);
       }
+      m.cb.labelBinding(done);
     }
 
     /**
@@ -15967,16 +16005,24 @@ final class JvmDirectWorkerLowering {
           // locals (no boxed pair). Zero divisor and MIN_VALUE/-1 bail to
           // the shared abort block (refAbort + abortLab, exactly like
           // divOp), so the eager path raises exactly.
+          // w296-e01 (parity with $pureRec): y*(y+1) == 0 iff y is 0
+          // or -1 (one factor is odd, so only 0/-1 vanish mod 2^64);
+          // the common path pays one lcmp and the rare branch below
+          // re-checks the exact zero and MIN_VALUE/-1 rows.
+          loadLocal(y);
+          loadLocal(y);
+          m.cb.lconst_1();
+          m.cb.ladd();
+          m.cb.lmul();
+          m.cb.lconst_0();
+          m.cb.lcmp();
+          Label ok = m.cb.newLabel();
+          m.cb.ifne(ok);
+          refAbort();
           loadLocal(y);
           m.cb.lconst_0();
           m.cb.lcmp();
-          refAbort();
           m.cb.ifeq(abortLab);
-          Label ok = m.cb.newLabel();
-          loadLocal(y);
-          m.cb.ldc(-1L);
-          m.cb.lcmp();
-          m.cb.ifne(ok);
           loadLocal(x);
           m.cb.ldc(Long.MIN_VALUE);
           m.cb.lcmp();
@@ -16003,9 +16049,27 @@ final class JvmDirectWorkerLowering {
           m.cb.lcmp();
           refAbort();
           m.cb.ifeq(abortLab);
+          // w296-e01 (parity with $pureRec): signed fast path for
+          // canonical non-negative pairs; unsigned call on slow label.
+          Label slow = m.cb.newLabel();
+          Label haveQ = m.cb.newLabel();
+          loadLocal(y);
+          m.cb.lconst_0();
+          m.cb.lcmp();
+          m.cb.iflt(slow);
+          loadLocal(x);
+          m.cb.lconst_0();
+          m.cb.lcmp();
+          m.cb.iflt(slow);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.ldiv();
+          m.cb.goto_(haveQ);
+          m.cb.labelBinding(slow);
           loadLocal(x);
           loadLocal(y);
           m.cb.invokestatic(CD_JLONG, "divideUnsigned", EmitterSupport.JJ_J);
+          m.cb.labelBinding(haveQ);
           storeLocal(r0);
           loadLocal(x);
           loadLocal(r0);

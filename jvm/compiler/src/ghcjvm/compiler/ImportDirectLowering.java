@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * W17-1: the compiler side of {@code jstg-2.3-draft} optimization facts and
@@ -284,6 +285,27 @@ public final class ImportDirectLowering {
   private static final KnownCallee CONFLICT = new KnownCallee(-1, null, null);
   private static final Map<String, KnownCallee> KNOWN = new ConcurrentHashMap<>();
 
+  /**
+   * w296-e01: generation counter behind the one-entry known-callee memo
+   * in {@link #knownCallee}. Every filing ({@link #registerKnownCallee},
+   * {@link #clearKnownForTests}) publishes its {@link #KNOWN} mutation
+   * first and increments {@link #KNOWN_GEN} after, so a memo entry
+   * tagged with the current generation always reflects a table state
+   * that includes every filing up to that generation; a concurrent
+   * filing can only leave a stale tag, which the next lookup treats as
+   * a miss and recomputes. The memo is keyed by {@link Ident} identity
+   * (records are immutable, so identity implies identical coordinates)
+   * and holds only the most recent callee per thread: repeated sites
+   * to one callee (the divmod/primes helper sites in a hot module)
+   * skip the canonical-key string build and the map probe entirely.
+   */
+  private static final AtomicLong KNOWN_GEN = new AtomicLong();
+
+  private record KnownMemo(long gen, Ident callee, KnownCallee result) {}
+
+  private static final ThreadLocal<KnownMemo> KNOWN_MEMO =
+      ThreadLocal.withInitial(() -> new KnownMemo(-1L, null, null));
+
   private static String knownKey(Ident callee) {
     // w279-s3a: canonical library-family coordinates (see
     // CombinatorSpecializer.canonicalLibraryUnit/canonicalModule):
@@ -325,6 +347,8 @@ public final class ImportDirectLowering {
     final KnownCallee evidence = filed;
     KNOWN.compute(knownKey(callee),
         (k, old) -> old == null || old.equals(evidence) ? evidence : CONFLICT);
+    // w296-e01: publish-after-mutate (see KNOWN_GEN).
+    KNOWN_GEN.incrementAndGet();
   }
 
   /** The filed compiled-callee evidence for {@code callee}, or null when unknown. */
@@ -333,7 +357,18 @@ public final class ImportDirectLowering {
         || callee.module() == null || callee.name() == null) {
       return null;
     }
-    return KNOWN.get(knownKey(callee));
+    // w296-e01: identity memo behind the registration generation (see
+    // KNOWN_GEN). A hit returns the exact table value: the generation
+    // tag proves no filing landed since the entry was computed, and
+    // Ident identity proves the coordinates are the same object.
+    long gen = KNOWN_GEN.get();
+    KnownMemo memo = KNOWN_MEMO.get();
+    if (memo.gen() == gen && memo.callee() == callee) {
+      return memo.result();
+    }
+    KnownCallee result = KNOWN.get(knownKey(callee));
+    KNOWN_MEMO.set(new KnownMemo(gen, callee, result));
+    return result;
   }
 
   /**
@@ -694,6 +729,8 @@ public final class ImportDirectLowering {
   /** Test-observable: drop every filed known callee (probe isolation). */
   static void clearKnownForTests() {
     KNOWN.clear();
+    // w296-e01: invalidate every memo entry with the mutation.
+    KNOWN_GEN.incrementAndGet();
   }
 
   /**

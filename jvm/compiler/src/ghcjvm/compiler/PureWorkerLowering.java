@@ -8066,7 +8066,7 @@ final class PureWorkerLowering {
      * decrement between sibling calls, as in real GHC {@code $wtak}) passes
      * the spine through instead of breaking it. Returns 0 when the scrutinee
      * is neither a direct call nor a pure step through a single arm, so only
-     * genuine spine heads preset a multi-tick charge. Multi-arm cases, lets,
+     * genuine spine heads preset a multi-tick charge. Multi-arm cases,
      * and non-call tails stop the count (conservative: those sites charge
      * singly). A self-tail loop-back in tail position is counted: it consumes
      * one prepaid spine tick at the backedge (see {@link #callTail}).
@@ -8101,8 +8101,17 @@ final class PureWorkerLowering {
       if (e instanceof CaseE c) {
         return spineCalls(c, tailPos);
       }
-      if (e instanceof LetE) {
-        return 0;
+      if (e instanceof LetE l) {
+        // w296-e01: continue the spine through the let body (rfib-shaped
+        // worker bodies bind sibling results in lets). Sound by the
+        // fuelSpineHead contract: let-RHS sites emitted before the body
+        // may consume prepaid ticks first and the remaining body sites
+        // then charge singly, so the dynamic total is the prepaid k
+        // plus any singly-charged remainder -- never below the
+        // per-site baseline, at most a harmless over-charge on abort.
+        // The loop head binds before the body, so a counted loop-back
+        // still re-enters through the head charge each iteration.
+        return spineBody(l.body(), tailPos);
       }
       if (e instanceof App app) {
         if (!isSibCall(app)) {
@@ -9089,6 +9098,16 @@ final class PureWorkerLowering {
      * MIN_VALUE} and {@code MIN_VALUE % -1} to {@code 0} precisely as GHC
      * does, so no {@code -1} guard); unsigned lanes use {@code
      * Long.divideUnsigned}/{@code Long.remainderUnsigned}.
+     *
+     * <p>w296-e01: unsigned lanes take a signed fast path first. When
+     * both canonical operands are non-negative as signed longs the
+     * signed and unsigned interpretations coincide, so a raw
+     * {@code ldiv}/{@code lrem} is exact and avoids the library call
+     * per step (the Graal integer-divmod/primes hot loops carry small
+     * non-negative words). Either operand with its top bit set goes to
+     * the slow label, which runs the unsigned library call unchanged;
+     * the zero-divisor bail above fires before either path, so div0
+     * semantics are untouched on both.
      */
     void divOp(OpE op) throws Codegen.Failure {
       if (guardFlag == null || guardAbort == null) {
@@ -9113,18 +9132,47 @@ final class PureWorkerLowering {
       if (inTile) {
         tileAbortTaken = true;
       }
-      loadArg(op.args().get(0));
-      loadLocal(divisor);
       // w278: quotient/remainder by name family (wide and narrow lanes);
       // the admission check above already refused every other name.
       boolean quot = name.startsWith("quot");
-      if (unsigned) {
+      if (!unsigned) {
+        loadArg(op.args().get(0));
+        loadLocal(divisor);
+        if (quot) {
+          m.cb.ldiv();
+        } else {
+          m.cb.lrem();
+        }
+      } else {
+        // w296-e01: signed fast path for canonical non-negative pairs;
+        // the unsigned library call remains the exact slow path.
+        Codegen.Local dividend = m.alloc(false);
+        loadArg(op.args().get(0));
+        storeLocal(dividend);
+        Label slow = m.cb.newLabel();
+        Label done = m.cb.newLabel();
+        loadLocal(divisor);
+        m.cb.lconst_0();
+        m.cb.lcmp();
+        m.cb.iflt(slow);
+        loadLocal(dividend);
+        m.cb.lconst_0();
+        m.cb.lcmp();
+        m.cb.iflt(slow);
+        loadLocal(dividend);
+        loadLocal(divisor);
+        if (quot) {
+          m.cb.ldiv();
+        } else {
+          m.cb.lrem();
+        }
+        m.cb.goto_(done);
+        m.cb.labelBinding(slow);
+        loadLocal(dividend);
+        loadLocal(divisor);
         m.cb.invokestatic(CD_JLONG, quot ? "divideUnsigned" : "remainderUnsigned",
             EmitterSupport.JJ_J);
-      } else if (quot) {
-        m.cb.ldiv();
-      } else {
-        m.cb.lrem();
+        m.cb.labelBinding(done);
       }
       if (op.resultReps() != null && op.resultReps().size() == 1
           && op.resultReps().get(0) != null) {
@@ -9897,24 +9945,33 @@ final class PureWorkerLowering {
           if (guardAbort == null) {
             throw refuseDetail("quotRem needs an abort channel:", name);
           }
+          // w296-e01: one product test replaces the two always-taken
+          // compares above. y*(y+1) is 0 mod 2^64 iff y is 0 or -1:
+          // exactly one factor is odd, so the 2-adic valuation of the
+          // product is that of the even factor, which reaches 64 only
+          // for 0/-1. The common (nonzero-product) path pays one lcmp;
+          // the rare branch below re-checks the exact original rows.
           loadLocal(y);
+          loadLocal(y);
+          m.cb.lconst_1();
+          m.cb.ladd();
+          m.cb.lmul();
           m.cb.lconst_0();
           m.cb.lcmp();
+          Label ok = m.cb.newLabel();
+          m.cb.ifne(ok);
           bounceUsed = true;
-          m.cb.ifeq(guardAbort);
           if (inTile) {
             tileAbortTaken = true;
           }
-          Label ok = m.cb.newLabel();
           loadLocal(y);
-          m.cb.ldc(-1L);
+          m.cb.lconst_0();
           m.cb.lcmp();
-          m.cb.ifne(ok);
+          m.cb.ifeq(guardAbort);
           loadLocal(x);
           m.cb.ldc(Long.MIN_VALUE);
           m.cb.lcmp();
           m.cb.ifne(ok);
-          bounceUsed = true;
           m.cb.goto_(guardAbort);
           m.cb.labelBinding(ok);
           loadLocal(x);
@@ -9943,9 +10000,28 @@ final class PureWorkerLowering {
           if (inTile) {
             tileAbortTaken = true;
           }
+          // w296-e01: signed fast path when both canonical lanes are
+          // non-negative (signed == unsigned there); the library call
+          // stays exact on the slow label for top-bit-set operands.
+          Label slow = m.cb.newLabel();
+          Label haveQ = m.cb.newLabel();
+          loadLocal(y);
+          m.cb.lconst_0();
+          m.cb.lcmp();
+          m.cb.iflt(slow);
+          loadLocal(x);
+          m.cb.lconst_0();
+          m.cb.lcmp();
+          m.cb.iflt(slow);
+          loadLocal(x);
+          loadLocal(y);
+          m.cb.ldiv();
+          m.cb.goto_(haveQ);
+          m.cb.labelBinding(slow);
           loadLocal(x);
           loadLocal(y);
           m.cb.invokestatic(CD_JLONG, "divideUnsigned", EmitterSupport.JJ_J);
+          m.cb.labelBinding(haveQ);
           storeLocal(r0);
           loadLocal(x);
           loadLocal(r0);
