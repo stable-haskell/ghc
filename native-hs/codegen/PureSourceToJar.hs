@@ -87,7 +87,7 @@ module PureSourceToJar
 
 import qualified Data.ByteString as BS
 import Control.Exception (IOException, bracket, try)
-import Control.Monad (foldM, forM)
+import Control.Monad (forM)
 import Data.Bits (shiftL, shiftR, xor, (.&.), (.|.))
 import Data.Char (chr, isAlphaNum, isDigit, isSpace, ord)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, sort)
@@ -142,7 +142,19 @@ import MstgDriverPipeline
   , resolvePasses
   , runDriverOpt
   )
-import MstgToJvmClass (JvmProgram (..), jvmAssembleJar, jvmCompileDoc, jvmMainClass)
+import qualified Data.Map.Strict as Map
+import JvmPureRtsGen (pureRtsClasses)
+import MstgToJvmClass
+  ( JvmProgram (..)
+  , buildGlobals
+  , compileOneModule
+  , forkRunnerClasses
+  , hsThreadClasses
+  , hsXStackClasses
+  , jvmAssembleJar
+  , jvmMainClass
+  , jvmMainClassName
+  )
 import MstgLint (LintError (..), lintModule)
 import MstgOpt (MstgOptEnv (..), MstgToDo, defaultOptEnv, defaultPipeline, runMstgPipeline)
 import EnvelopePackager
@@ -2569,41 +2581,70 @@ resolvePureJvmEntry mm =
       _ -> False
 
 -- | Multi-module JVM link over driven MSTG modules: every unit
--- lowers through 'MstgBridge.toJstgDoc' and compiles through the
--- single-module JVM emitter, and the class rows merge
--- deterministically into one program. The first unit carries the
--- entry: its main class becomes the program main (and hence the
--- jar manifest @Main-Class@). Same-named classes with differing
--- bytes are refused; byte-identical duplicates (shared runtime
--- data classes) merge silently.
+-- lowers through 'MstgBridge.toJstgDoc', then all documents compile
+-- jointly through 'MstgToJvmClass.compileOneModule' over the
+-- cross-module globals table ('MstgToJvmClass.buildGlobals'), so a
+-- module-qualified application head (@Lib.add7@) resolves to the
+-- defining module's worker instead of the caller's zero-stub
+-- external (see Note [W297 Cross-Module Pure JVM Link]). The
+-- first unit carries the entry; class names keep the
+-- single-module shape (@bridge\/\<Module\>Main@ via
+-- 'MstgToJvmClass.jvmMainClassName'), so the entry unit's class
+-- remains the jar manifest @Main-Class@. Same-named classes with
+-- differing bytes are refused; byte-identical duplicates (shared
+-- runtime data classes) merge silently.
 jvmLinkDrivenModules :: [(MstgModule, String, [Integer])] -> Either String JvmProgram
 jvmLinkDrivenModules [] = Left "pure jvm-backend: no modules to link"
-jvmLinkDrivenModules units = do
-  progs <- mapM compileOne units
-  mergeJvmPrograms progs
+jvmLinkDrivenModules ((entryMm, entry, entryArgs) : rest) = do
+  entryDoc <- withModuleLabel entryMm (toJstgDoc entryMm)
+  restDocs <- mapM (\(mm, _, _) -> withModuleLabel mm (toJstgDoc mm)) rest
+  let docs = entryDoc : restDocs
+  globals <- buildGlobals jvmMainClassName docs
+  parts <- mapM (compileOneModule globals jvmMainClassName (astModule entryDoc) entry entryArgs) docs
+  _ <-
+    if Set.size (Set.fromList [name | (name, _, _) <- parts]) == length parts
+      then Right ()
+      else Left "pure jvm-backend: duplicate sanitized module class"
+  merged <-
+    mergeJvmClasses
+      ([(name, bytes) | (name, bytes, _) <- parts]
+        ++ concat [extras | (_, _, extras) <- parts]
+        ++ pureRtsClasses
+        ++ hsXStackClasses
+        ++ forkRunnerClasses
+        ++ hsThreadClasses)
+  Right (JvmProgram (jvmMainClassName entryDoc) merged)
   where
-    compileOne (mm, entry, args) = do
-      doc <- withModuleLabel mm (toJstgDoc mm)
-      jvmCompileDoc doc entry args
     withModuleLabel mm =
       either (Left . (("pure jvm-backend (" ++ mstgName mm ++ "): ") ++)) Right
 
--- | Deterministic program merge: entry order wins for the main
--- class, rows merge by binary name.
-mergeJvmPrograms :: [JvmProgram] -> Either String JvmProgram
-mergeJvmPrograms [] = Left "pure jvm-backend: no programs to merge"
-mergeJvmPrograms [prog] = Right prog
-mergeJvmPrograms (first : rest) = foldM mergeTwo first rest
+-- | Deterministic class merge by binary name (sorted by name via
+-- the map): byte-identical duplicates merge, conflicts refuse.
+-- Twin of the emitter's internal merge in 'MstgToJvmClass'.
+mergeJvmClasses :: [(String, BS.ByteString)] -> Either String [(String, BS.ByteString)]
+mergeJvmClasses pairs = mapM check (Map.toList (foldr insert Map.empty pairs))
   where
-    mergeTwo acc prog = do
-      rows <- foldM insertRow (jvmClasses acc) (jvmClasses prog)
-      Right acc {jvmClasses = rows}
-    insertRow accRows (name, bytes) = case lookup name accRows of
-      Nothing -> Right (accRows ++ [(name, bytes)])
-      Just prev
-        | prev == bytes -> Right accRows
-        | otherwise ->
-            Left ("pure jvm-backend: conflicting class bytes for " ++ name)
+    insert (name, bytes) table = Map.insertWith (++) name [bytes] table
+    check (name, []) = Left ("pure jvm-backend: empty class group " ++ name)
+    check (name, bytes : rest)
+      | all (== bytes) rest = Right (name, bytes)
+      | otherwise =
+          Left ("pure jvm-backend: conflicting class bytes for " ++ name)
+
+-- Note [W297 Cross-Module Pure JVM Link]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pure backend used to compile each module standalone
+-- ('jvmCompileDoc') and merge the resulting programs: a
+-- module-qualified call such as @Lib.add7 35@ from @Main@ then
+-- resolved to @Main@'s own external stub, which returns the type
+-- default, so cross-module computations silently evaluated to
+-- zero. Compiling jointly over 'buildGlobals' (the
+-- 'jvmCompileModules' recipe) resolves the qualified head to the
+-- defining module's static worker. The namer stays
+-- 'jvmMainClassName' rather than the multi-module
+-- @bridge\/\<Module\>@ namer, preserving the single-module class
+-- names and manifest entries existing callers pin.
+-- See Note [W297 Cross-Module Pure JVM Link].
 
 -- | Drive MSTG-phase inputs and link them straight to an
 -- executable JAR: decode ('decodeDriverInput'), fail-closed lint,
@@ -2618,11 +2659,12 @@ compilePureJvmBackend
   -> Either String PureJvmBackendLink
 compilePureJvmBackend req labeled = do
   triples <- mapM driveOne labeled
-  let mods = [mstgName (drivenPost driven) | (driven, _, _) <- triples]
+  let mods = [mstgName (drivenPost driven) | (driven, _) <- triples]
   -- See Note [HsCodegenCompileSpeed linear module checks].
   case hasNoDupModules mods of
     False -> Left "pure jvm-backend: duplicate module across MSTG documents"
     True -> do
+      _ <- checkUniformDrivenTarget triples
       units <- mapM toUnit triples
       ordered <- orderEntryFirst units
       prog <- jvmLinkDrivenModules ordered
@@ -2655,20 +2697,72 @@ compilePureJvmBackend req labeled = do
         Left errs -> Left (label ++ ": " ++ renderLintErrors errs)
         Right driven -> Right driven
       doc <- withLabel label (drivenToJstg driven)
-      entry <- withLabel label (resolvePureJvmEntry (drivenPost driven))
-      Right (driven, doc, entry)
-    toUnit (driven, _doc, entry) =
-      Right (mstgName (drivenPost driven), drivenPost driven, entry)
+      Right (driven, doc)
+    -- Entry resolution happens once, on the entry module only
+    -- (see Note [W297 Pure JVM Backend Entry Resolution] below):
+    -- the sole module of a single-module link, or the unique
+    -- @Main@ module of a multi-module link. Helper modules keep
+    -- their own nullary-Int entry when they have one (the
+    -- standalone-compile shape 'jvmLinkDrivenModules' preserves)
+    -- and otherwise fall back to their first top-level binder.
+    toUnit (driven, _doc) =
+      Right (mstgName (drivenPost driven), drivenPost driven)
     orderEntryFirst units = case units of
       [] -> Left "pure jvm-backend: no modules to link"
-      [(_, mm, entry)] -> Right [(mm, entry, [])]
-      _ -> case [u | u@(name, _, _) <- units, name == "Main"] of
-        [(_, mm, entry)] ->
-          Right
-            ((mm, entry, []) : [(m, e, []) | (n, m, e) <- units, n /= "Main"])
+      [(_, mm)] -> do
+        entry <- resolveEntryModule mm
+        Right [(mm, entry, [])]
+      _ -> case [mm | (name, mm) <- units, name == "Main"] of
+        [entryMm] -> do
+          entry <- resolveEntryModule entryMm
+          helpers <- mapM helperUnit [(n, m) | (n, m) <- units, n /= "Main"]
+          Right ((entryMm, entry, []) : helpers)
         _ ->
           Left
             "pure jvm-backend: multi-module link wants exactly one Main module carrying the entry"
+    resolveEntryModule mm =
+      either (Left . ((mstgName mm ++ ": ") ++)) Right (resolvePureJvmEntry mm)
+    helperUnit (_, mm) = case resolvePureJvmEntry mm of
+      Right entry -> Right (mm, entry, [])
+      Left _ -> case firstTopEntry mm of
+        Just (entry, args) -> Right (mm, entry, args)
+        Nothing ->
+          Left
+            ("pure jvm-backend: no top-level bindings in helper module "
+              ++ mstgName mm)
+    -- First top-level binder with zero baked arguments of its
+    -- closure arity: the synthetic helper @main@ generated by the
+    -- per-module emitter is never the jar entry (the entry module
+    -- is first), so only its shape matters, not its result.
+    firstTopEntry mm = go (mstgItems mm)
+      where
+        go [] = Nothing
+        go (MBindGroup _ (MstgBind binder rhs : _) : _) =
+          Just (miName (binderIdent binder), replicate (closureArity rhs) 0)
+        go (_ : rest) = go rest
+        closureArity rhs = case rhs of
+          MClosure _ _ _ params _ _ _ -> length params
+          _ -> 0
+    -- Twin of 'UnifiedMultiTargetLink.checkUniformModuleTarget'
+    -- (and the pipeline's uniform-target check): distinct
+    -- non-empty MSTG targets refuse rather than emit a JVM object
+    -- from another leg's bytes. See Note [W297 Pure JVM Backend
+    -- Entry Resolution].
+    checkUniformDrivenTarget triples = case distinctTargets of
+      (_ : _ : _) ->
+        Left
+          ("pure jvm-backend: cross-target object mismatch: input modules disagree on MSTG target "
+            ++ intercalate " vs " distinctTargets
+            ++ " (refusing rather than mixing objects across ABI profiles)")
+      _ -> Right ()
+      where
+        distinctTargets =
+          nubSorted
+            [ mstgTarget (drivenPost driven)
+            | (driven, _) <- triples
+            , not (null (mstgTarget (drivenPost driven)))
+            ]
+        nubSorted = foldr (\x acc -> if x `elem` acc then acc else sort (x : acc)) []
     driveArtifacts triples =
       MstgDriveResult
         [ MstgDrivenInput
@@ -2677,22 +2771,22 @@ compilePureJvmBackend req labeled = do
             (if hasMstgOut then freezeText (drivenPost driven) else BS.empty)
             (if hasBmstgOut then freezeBinary (drivenPost driven) else BS.empty)
             (if mdrDumpRaw req then freezeText (drivenPre driven) else BS.empty)
-        | (driven, doc, _entry) <- triples
+        | (driven, doc) <- triples
         ]
         [ (mstgName (drivenPost driven) <.> "mstg", freezeText (drivenPost driven))
-        | (driven, _, _) <- triples
+        | (driven, _) <- triples
         , hasMstgOut
         ]
         [ (mstgName (drivenPost driven) <.> "bmstg", freezeBinary (drivenPost driven))
-        | (driven, _, _) <- triples
+        | (driven, _) <- triples
         , hasBmstgOut
         ]
         ( [ (mstgName (drivenPost driven) <.> "dump-mstg-raw", freezeText (drivenPre driven))
-          | (driven, _, _) <- triples
+          | (driven, _) <- triples
           , mdrDumpRaw req
           ]
             ++ [ (mstgName (drivenPost driven) <.> "dump-mstg", freezeText (drivenPost driven))
-               | (driven, _, _) <- triples
+               | (driven, _) <- triples
                , mdrDump req
                ]
         )
@@ -2707,3 +2801,17 @@ compilePureJvmBackend req labeled = do
     withLintLabel label =
       either (Left . (((label ++ ": ") ++) . renderLintErrors)) Right
     withNoLabel = either (Left . (("pure jvm-backend: " ++) )) Right
+
+-- Note [W297 Pure JVM Backend Entry Resolution]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pure JVM backend used to resolve a nullary-Int entry in
+-- every input module, so a real multi-module program whose helper
+-- modules bind only functions (no entry of their own) was refused
+-- before linking. Entry resolution now happens once, on the entry
+-- module only (the sole module, or the unique @Main@), mirroring
+-- 'UnifiedMultiTargetLink.resolveEntry' and the pipeline's
+-- single-preparation contract: helpers keep their own entry when
+-- they have one and otherwise fall back to their first top-level
+-- binder with zero baked arguments. The uniform-target refusal
+-- above is the twin of 'checkUniformModuleTarget' in the link.
+-- See Note [W297 Pure JVM Backend Entry Resolution].

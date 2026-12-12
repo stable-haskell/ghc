@@ -3016,6 +3016,23 @@ runPureJvmBackendJob opts mStdin clientCwd outJar = do
             ("pure jvm-backend: .cabal inputs need the envelope link (refused with "
               ++ pureJvmBackendFlag
               ++ ")")
+      | optJvmTarget opts /= "25" =
+          Just
+            ("pure jvm-backend: -fjvm-target="
+              ++ optJvmTarget opts
+              ++ " is not honoured on the pure JVM backend, which pins ClassFile v69 (jvm25); refusing rather than silently emitting v69 (refused with "
+              ++ pureJvmBackendFlag
+              ++ ")")
+      | not (null (optOptJvm opts)) =
+          Just
+            ("pure jvm-backend: -optjvm needs the -fjvm-launcher stub (refused with "
+              ++ pureJvmBackendFlag
+              ++ ")")
+      | not (null (optCabalFlags opts)) =
+          Just
+            ("pure jvm-backend: --cabal-flag/-f flags need the envelope link (refused with "
+              ++ pureJvmBackendFlag
+              ++ ")")
       | otherwise = Nothing
     fileInputs = [p | p <- optSources opts, p /= "-"]
     stdinEntry = case ("-" `elem` optSources opts, mStdin, kindOf "-") of
