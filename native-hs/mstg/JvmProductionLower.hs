@@ -7070,6 +7070,44 @@ loadCons ctx i =
 -- @[]@, void filtered).
 
 -- | Statically vetted non-blocking @foreign ccall unsafe static@
+-- debug-diagnostic and program-argv calls (slot ffidebug).
+-- @errorBelch2@ and @debugBelch2@ ride the synchronous
+-- @ErrorBelchOps@ legs @(Fiber, Object, Object) -> void@
+-- exactly as the Java @Codegen@ rows emit them: the leading
+-- @Fiber@ lane consumes no guest argument (the running fiber is
+-- loaded from slot 1, supplying the program-name metadata) and
+-- both C-string carriers ride reference lanes as
+-- @java\/lang\/Object@, the leg's domain gate. @setProgArgv@
+-- rides @ProgramArgv.setProgArgv@ @(long, Object) -> void@ on
+-- the long and reference lanes (the leg refuses out-of-range
+-- @argc@ fail-closed). Operands exclude the trailing zero-width
+-- state token. Deliberately absent (no expressible direct leg):
+-- @debugLn@ and @debugErrLn@ (their @byte[]@ legs need a
+-- @ByteArray.payload@ extraction before the call, which the
+-- lane operands cannot emit); @getProgArgv@ (its
+-- @ProgramArgv.fillArgv@ leg needs the holder pulled from
+-- @fiber.scheduler.programArgv@ plus an int FAULT dispatch);
+-- @flushEventLog@ (no RTS wrapper exists; its corpus shape is
+-- also @safe@); @getNumberOfProcessors@ (no dedicated static
+-- RTS leg exists, only the generic dispatch fallback).
+foreignDebug :: [RtsCall]
+foreignDebug =
+  [ RtsCall "ccall" "unsafe" "errorBelch2"
+      [ RtsFiber
+      , RtsRef "addr" "java/lang/Object"
+      , RtsRef "addr" "java/lang/Object" ]
+      Nothing "ErrorBelchOps" "errorBelch2"
+  , RtsCall "ccall" "unsafe" "debugBelch2"
+      [ RtsFiber
+      , RtsRef "addr" "java/lang/Object"
+      , RtsRef "addr" "java/lang/Object" ]
+      Nothing "ErrorBelchOps" "debugBelch2"
+  , RtsCall "ccall" "unsafe" "setProgArgv"
+      [RtsLong "int32", RtsRef "addr" "java/lang/Object"]
+      Nothing "ProgramArgv" "setProgArgv"
+  ]
+
+-- | Statically vetted non-blocking @foreign ccall unsafe static@
 -- file-descriptor calls, mirroring the exact Java @Admission@
 -- and @Codegen@ rows (synchronous @PosixFdOps@ \/ @PosixFdTable@
 -- \/ @DeviceTty@ legs; the fd rides the long lane, the C @int@
@@ -7471,6 +7509,7 @@ primTransfer ctx env op args reps =
     <|> lowerMaskTransfer ctx env op args reps
     <|> lowerStmTransfer ctx env op args reps
     <|> lowerForkTransfer ctx env op args reps
+    <|> lowerForeignWait ctx env op args reps
     <|> lowerAtomicMutVar ctx env op args reps
     <|> lowerMVarTransfer ctx env op args reps
     <|> lowerTryCellMulti ctx env op args reps
@@ -7479,6 +7518,150 @@ primTransfer ctx env op args reps =
           (lowerMultiArithmetic ctx env op args reps <|> lowerCarryOps ctx env op args reps
             <|> lowerFpDecode ctx env op args reps
             <|> lowerWideQuot ctx env op args reps)
+
+-- Note [Suspending foreign waits are terminal transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly the three pinned suspending rows whose RTS legs
+-- return an @Abi@ status instead of a value (Java
+-- @Admission.fdReady@ \/ @fdReadSafe@ \/ @fdWriteSafe@ and
+-- @Codegen.emitFdReadySafe@ \/ @emitFdReadSafe@ \/ @emitFdWriteSafe@;
+-- RTS @FdWaitOps.fdReadySafe@ \/ @SafeIoOps.readSafe@ \/
+-- @writeSafe@):
+--
+-- * @ccall safe fdReady(int32, word8, int64, word8, void#) -> int32@
+--   into @FdWaitOps.fdReadySafe(Fiber,J,J,J)I@. The @isSock@ lane is
+--   validated and never loaded: Java loads its @Val@ but emits no
+--   load, and POSIX ignores it in the RTS leg.
+-- * @capi safe@ wrapper22 @read(int32, addr, word64, void#) ->
+--   int64@ into @SafeIoOps.readSafe(Fiber,J,Addr,J)I@.
+-- * @capi safe@ wrapper20 @write(int32, addr, word64, void#) ->
+--   int64@ into @SafeIoOps.writeSafe(Fiber,J,Addr,J)I@.
+--
+-- Each sequence mirrors the Java emitter's suspension protocol
+-- exactly: @Fiber.clearResultBank()@, install
+-- @ContinueResume.frame()@ into @Fiber.next@ BEFORE the RTS call,
+-- then the call. On @CONTINUE@ (0) the RTS has staged the answer
+-- in @f.w[0]@ (errno in the fiber device cell on @-1@): the bank
+-- is cleared again (@clearResultBank@ preserves words) and
+-- @RETURN@ (2) is returned. Every other status -- @BLOCK@ (3)
+-- parking (the installed resume frame re-enters the pushed
+-- continuation on wake), @FAULT@ (9), or any yield -- is returned
+-- unchanged with @CIReturn@. Blocking is never collapsed into a
+-- fabricated success, safety is never substituted, and no signal
+-- or masking semantics are shortcut: an interruptible spelling
+-- would need its own leg and refuses here by staying outside the
+-- family.
+--
+-- Outside this family (synchronous siblings, 'Nothing' here):
+-- @poll@ (@FdWaitOps.nativePoll@ returns its @int@ directly),
+-- unsafe @fdReady@ (@FdWaitOps.pollReady@), and unsafe wrappers
+-- 23\\/21 @read@\\/ @write@ (the synchronous @PosixFdOps@ rows in
+-- 'foreignFiles'). The pinned 207 corpus carries no interruptible
+-- @read@\\/ @write@ wrapper (ffi16: only the safe and unsafe pairs
+-- above). The state argument must be the erased token
+-- ('primStateToken'), word operands must sit on their pinned lanes
+-- ('int32'\\/ @word8@\\/ @int64@\\/ @word64@ as declared), the buffer
+-- must be an @addr@ variable, and the physical result reps
+-- (void filtered from the declared reps) must be exactly
+-- @[int32]@ for @fdReady@ or @[int64]@ for @read@\\/ @write@.
+
+-- | Lower one suspending foreign wait as a terminal transfer (see
+-- Note [Suspending foreign waits are terminal transfers]). The op
+-- is the full 'MstgOp' and the last argument the declared result
+-- reps with void included; physical reps are derived by filtering
+-- void here. 'Nothing' means the op is outside the family; a
+-- malformed in-family call is @Just (refuseGen ...@). The emitted
+-- sequence ends in @CIReturn@ on every path and leaves the answer
+-- in @f.w[0]@; the wiring caller owns the strict result-rep check.
+lowerForeignWait :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                 -> Maybe (GenM [COp])
+lowerForeignWait ctx env op args reps = case op of
+  MForeignStatic "ccall" "safe" "fdReady" True -> Just $ do
+    _ <- checkRes ["int32"]
+    case args of
+      [fdArg, writeArg, msecsArg, sockArg, stArg] -> do
+        _ <- checkState stArg
+        fdOps <- wordOps "fd" "int32" fdArg
+        writeOps <- wordOps "write" "word8" writeArg
+        msecsOps <- wordOps "msecs" "int64" msecsArg
+        _ <- wordOps "isSock" "word8" sockArg
+        statusTail
+          (clearBank ++ installFrame ++ [CLoadRef 1] ++ fdOps ++ writeOps
+            ++ msecsOps
+            ++ [ CInvokeStatic "ghcjvm/rts/FdWaitOps" "fdReadySafe"
+                   "(Lghcjvm/rts/Fiber;JJJ)I" ])
+      _ -> refuseGen ("foreign-wait fdReady arity: want 5, saw "
+        ++ show (length args))
+  MForeignStatic "capi" "safe" label True
+    | Just (meth, name) <- lookup label safeIoTable -> Just $ do
+        _ <- checkRes ["int64"]
+        case args of
+          [fdArg, bufArg, countArg, stArg] -> do
+            _ <- checkState stArg
+            fdOps <- wordOps "fd" "int32" fdArg
+            bufOps <- addrVarOps bufArg
+            countOps <- wordOps "count" "word64" countArg
+            statusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1] ++ fdOps ++ bufOps
+                ++ [ CCheckCast "ghcjvm/rts/Addr" ] ++ countOps
+                ++ [ CInvokeStatic "ghcjvm/rts/SafeIoOps" meth
+                       "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;J)I" ])
+          _ -> refuseGen ("foreign-wait " ++ name ++ " arity: want 4, saw "
+            ++ show (length args))
+  _ -> Nothing
+  where
+    safeIoTable =
+      [ ( "ghczuwrapperZC22ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCread"
+        , ("readSafe", "read"))
+      , ( "ghczuwrapperZC20ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCwrite"
+        , ("writeSafe", "write")) ]
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    checkRes want
+      | physical == want = pure ()
+      | otherwise = refuseGen ("foreign-wait result reps " ++ show physical
+          ++ ": want " ++ show want)
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen
+          "foreign-wait state argument is not the erased State# token"
+    wordOps what want arg = do
+      _ <- checkWordLane what want arg
+      lowerWArg ctx env arg
+    checkWordLane what want arg = case arg of
+      MVarArg v -> case lookup (locKey v) (leFormalReps env) of
+        Just actual | actual /= want -> refuseGen
+          ("foreign-wait " ++ what ++ " lane " ++ actual
+            ++ ": want " ++ want)
+        _ -> pure ()
+      MLitArg (NumberLit typ _)
+        | typ == want -> pure ()
+        | otherwise -> refuseGen
+            ("foreign-wait " ++ what ++ " literal lane " ++ typ
+              ++ ": want " ++ want)
+      _ -> refuseGen ("foreign-wait " ++ what ++ " argument lane")
+    addrVarOps arg@(MVarArg v) = do
+      _ <- case lookup (locKey v) (leFormalReps env) of
+        Just "addr" -> pure ()
+        Just actual -> refuseGen
+          ("foreign-wait buffer lane " ++ actual ++ ": want addr")
+        Nothing -> pure ()
+      lowerRArg ctx env arg
+    addrVarOps _ = refuseGen "foreign-wait buffer argument must be a variable"
+    clearBank =
+      [ CLoadRef 1
+      , CInvokeVirtual "ghcjvm/rts/Fiber" "clearResultBank" "()V" ]
+    installFrame =
+      [ CLoadRef 1
+      , CInvokeStatic "ghcjvm/rts/ContinueResume" "frame"
+          "()Lghcjvm/rts/Info;"
+      , CPutField "ghcjvm/rts/Fiber" "next" "Lghcjvm/rts/Info;" ]
+    statusTail callOps = do
+      slot <- freshSlot SInt
+      lCont <- freshLabel "fwait"
+      GenM (\st -> Right (callOps
+        ++ [ CStoreInt slot, CLoadInt slot, CIfEq lCont
+           , CLoadInt slot, CIReturn
+           , CLabel lCont ] ++ clearBank ++ [CPushInt 2, CIReturn], st))
 
 -- Note [Static foreign calls to RTS methods]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -7509,7 +7692,7 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
     token : rest | primStateToken env token -> select (reverse rest)
     _ -> refuseGen ("foreign call " ++ label ++ " missing state token")
   where
-    table = foreignFloating ++ foreignFiles ++ foreignStat ++ foreignSystem
+    table = foreignFloating ++ foreignDebug ++ foreignFiles ++ foreignStat ++ foreignSystem
          ++ foreignMemory ++ foreignText ++ foreignTerminal
     select actual =
       case [row | row@(RtsCall cc mode sym inputs result _ _) <- table
@@ -11042,8 +11225,12 @@ lowerCallTail ctx env callee args res = do
 
 -- | Lane of one higher-order argument, resolved from typed sources
 -- only: the lexical location in 'LEnv' for variables, the literal
--- representation spelling for literals, and the exact state-token
--- identities ('argIsStateToken') for zero-width actuals. The result
+-- representation spelling for literals, and 'voidFormalArg' for
+-- zero-width actuals (a local erased token, or the exact
+-- @realWorld@#\/@coercionToken@# identity backed by a declared
+-- zero-width external; the primop-only 'primStateToken' shortcut is
+-- not evidence at an ordinary higher-order call, so an undeclared,
+-- wrong-unit or nonempty-rep token refuses below). The result
 -- shape of the call never selects a lane: a word argument applied
 -- where a reference is expected (or vice versa) must not be coerced
 -- through the wrong @Apply@ entry, whose JVM descriptor would not
@@ -11053,7 +11240,7 @@ data HoLane = HoW | HoR | HoV deriving (Eq, Show)
 -- | Resolve one argument's lane (see 'HoLane').
 hoLaneOfArg :: MCtx -> LEnv -> MstgArg -> GenM HoLane
 hoLaneOfArg ctx env arg
-  | argIsStateToken env arg = GenM (\st -> Right (HoV, st))
+  | voidFormalArg ctx env arg = GenM (\st -> Right (HoV, st))
   | otherwise = case arg of
       MVarArg ident -> case lookup (locKey ident) (leLocs env) of
         Just (LWParam _) -> GenM (\st -> Right (HoW, st))
