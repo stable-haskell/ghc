@@ -337,12 +337,6 @@ lastTokMaybe [] = Nothing
 lastTokMaybe [t] = Just t
 lastTokMaybe (_ : ts) = lastTokMaybe ts
 
--- | Total last-chunk end-line projection.
-lastChunkEnd :: [Chunk] -> Line
-lastChunkEnd [] = 0
-lastChunkEnd [c] = chunkEndLine c
-lastChunkEnd (_ : cs) = lastChunkEnd cs
-
 -- ------------------------------------------------------------ scanner
 
 data ScanState = ScanState
@@ -1202,6 +1196,15 @@ isDirKey k = case k of
   ('#' : _) -> True
   _u30 -> False
 
+-- | Directive-chunk keys only (@#L<n>@, minted by 'mkDirChunk'): a
+-- strict subset of 'isDirKey', which also covers anonymous pragma
+-- chunks (@#anon<n>@) that /do/ participate in the fresh emitter's
+-- declaration chain. See Note [Directive-aware leading-gap restart].
+isDirChunkKey :: String -> Bool
+isDirChunkKey k = case k of
+  ('#' : 'L' : _) -> True
+  _uDirKey -> False
+
 -- | Chunk a module under the given CPP configuration.
 chunkModule :: [(String, Bool)] -> String -> ModuleDoc
 chunkModule cfg src = chunkModuleLines cfg (lines src)
@@ -2010,6 +2013,29 @@ applyEdit doc sl el newLs =
      then fullRechunk doc newLines
      else incremental doc slC newLines
 
+-- Note [Directive-aware leading-gap restart]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A fresh parse emits declaration chunks with @prevEnd = 0@ and chains
+-- each chunk's @prevEnd@ from the previous /declaration/ chunk only
+-- (directive chunks merge in afterwards by line), so a declaration's
+-- 'chunkLeading' gap spans every line since the last declaration --
+-- module header and @#ifdef@\/@#endif@ lines included. The earlier
+-- incremental repair seeded the suffix emitter with the last kept
+-- chunk's end line /including/ trailing directive chunks, so an edit
+-- inside or below a CPP region re-emitted the first suffix declaration
+-- with those gap lines silently dropped: @applyEdit@ then disagreed
+-- with a fresh parse on 'chunkLeading' alone and 'editCommutes'
+-- failed for every CPP call. 'fastRepair' now seeds @prevEnd@ from
+-- the last kept non-directive chunk (0 when the kept prefix holds
+-- none), exactly the fresh emitter's chain, so leading-gap
+-- attribution commutes across directive boundaries as well. The
+-- filter is 'isDirChunkKey' (@#L<n>@ directive chunks only), not
+-- 'isDirKey': anonymous pragma chunks (@#anon<n>@) ride the fresh
+-- emitter chain, so excluding them would re-break commutation
+-- around @{\-\# LINE \#-\}@ pragmas instead.
+--
+-- See Note [Directive-aware leading-gap restart] at 'fastRepair'.
+
 -- | Bounded repair given the edit start line and the spliced line
 -- vector. Only the suffix from the first damaged chunk is re-scanned:
 -- the restart state comes from the fixed-up exit checkpoint of the last
@@ -2061,7 +2087,10 @@ incremental doc sl newLines
         Just bc -> tokLine t > wl
                    || (tokLine t == wl && tokCol t > bc)
     isBodyT t = not (tokLine t `Set.member` dirLinesNew) && bodyOk t
-    prevEnd = lastChunkEnd keepPrefix
+    prevEnd = case [chunkEndLine c | c <- keepPrefix
+                                    , not (isDirChunkKey (chunkKey c))] of
+                   [] -> 0
+                   es -> lastLineOf 0 es
     prevSig = case [chunkEndLine c | c <- keepPrefix
                                    , not (isDirKey (chunkKey c))] of
                 [] -> -1
@@ -2072,6 +2101,7 @@ incremental doc sl newLines
     -- Suffix-only repair from the last kept chunk: a single scan of the
     -- suffix lines with absolute numbering, re-emitted with the kept
     -- emitter state, then exit-fixed and spliced after the kept prefix.
+    -- See Note [Directive-aware leading-gap restart].
     fastRepair :: Chunk -> (ModuleDoc, RepairStats)
     fastRepair lastKept =
       let sufOut = scanToksFrom [MNormal] restartLine

@@ -26,6 +26,7 @@ module GhcDiagnosticsJson
   , diagnosticToJson
   ) where
 
+import Data.Char (isSpace)
 import Data.List (sort, sortBy, tails)
 import Data.Word (Word32, Word64)
 import GhcdMcpJson
@@ -218,9 +219,28 @@ renderJsonl ds = go ds ""
     go [] = id
     go (d : rest) = (renderJson (diagnosticToJson d) ++) . ('\n' :) . go rest
 
--- | Parse JSONL back (one object per non-empty line).
+-- Note [Blank JSONL separator lines]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'parseJsonlDiagnostics' (and 'parseJsonl') skip blank separator
+-- lines: empty or whitespace-only lines are log-pipeline padding,
+-- never records, so a stream framed by blank lines decodes exactly
+-- like its unframed core. Line numbers in refusal messages stay
+-- physical (blank lines count), and any other malformed line still
+-- refuses the whole stream at its line -- blank-line tolerance
+-- never admits garbage.
+--
+-- See Note [Blank JSONL separator lines] at 'parseJsonl' and
+-- 'parseJsonlDiagnostics'.
+
+-- | A line carrying no record: empty or whitespace-only.
+-- See Note [Blank JSONL separator lines].
+isBlankLine :: String -> Bool
+isBlankLine = all isSpace
+
+-- | Parse JSONL back (one object per non-blank line).
+-- See Note [Blank JSONL separator lines].
 parseJsonl :: String -> Either String [JVal]
-parseJsonl = mapM parseJson . filter (not . null) . lines
+parseJsonl = mapM parseJson . filter (not . isBlankLine) . lines
 
 -- Note [Fail-closed diagnostic spans]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -517,9 +537,10 @@ diagnosticFromJson v = do
   validateDiagnostic diag
   Right diag
 
--- | Strict JSONL decode: every non-empty line must parse and decode
+-- | Strict JSONL decode: every non-blank line must parse and decode
 -- to a validated 'Diagnostic'; the first bad line refuses the whole
 -- stream with its 1-based line number (no partial prefix).
+-- See Note [Blank JSONL separator lines] for blank separators.
 -- See Note [Unified strict JSON wire schema].
 parseJsonlDiagnostics :: String -> Either String [Diagnostic]
 parseJsonlDiagnostics input = go 1 (lines input)
@@ -527,7 +548,7 @@ parseJsonlDiagnostics input = go 1 (lines input)
     go :: Int -> [String] -> Either String [Diagnostic]
     go _ln [] = Right []
     go ln (line : rest)
-      | null line = go (ln + 1) rest
+      | isBlankLine line = go (ln + 1) rest
       | otherwise = case parseJson line of
           Left err -> Left ("line " ++ show ln ++ ": " ++ err)
           Right v -> case diagnosticFromJson v of

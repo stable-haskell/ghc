@@ -866,15 +866,35 @@ multiDirtyModules g root sigChanged
 -- See Note [Slice 9 transitive ABI invalidation] at 'abiFingerprint'
 -- and 'planAbiInvalidation'.
 
+-- Note [ABI sealed component escaping]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'abiFingerprint' and 'abiFingerprintDecls' joined their rows with
+-- bare NUL separators over unescaped name\/signature text, so
+-- @("a", "b\\0c")@ and @("a\\0b", "c")@ sealed to the identical
+-- payload: a real interface change hashed ABI-equal and
+-- 'planAbiInvalidation' cutoff-pruned to the edited module alone,
+-- serving stale downstream interfaces past a signature change (the
+-- same boundary-shift class 'escapeSealed' already closed for
+-- 'epochFingerprint' and 'hashHSig'; see Note [Sealed component
+-- escaping]). Every text component now passes through
+-- 'escapeSealed', which is injective and the identity on ordinary
+-- source text, so fingerprints of NUL\/US-free interfaces are
+-- unchanged while boundary-shifted pairs always differ.
+--
+-- See Note [ABI sealed component escaping] at 'abiFingerprint' and
+-- 'abiFingerprintDecls'.
+
 -- | Interface-ABI fingerprint of one module: sorted @(name, signature,
 -- exported)@ triples over the canonical @"ABI"@ payload. Total: a
 -- missing signature hashes as the empty string.
--- See Note [Slice 9 transitive ABI invalidation].
+-- See Note [Slice 9 transitive ABI invalidation] and
+-- Note [ABI sealed component escaping].
 abiFingerprint :: [(String, Maybe String, Bool)] -> HSig
 abiFingerprint decls = HSig (sha256String payload)
   where
     rows = sort [(n, fromMaybe "" s, e) | (n, s, e) <- decls]
-    renderRow (n, s, e) = n ++ "\0" ++ s ++ "\0" ++ show e ++ "\0"
+    renderRow (n, s, e) =
+      escapeSealed n ++ "\0" ++ escapeSealed s ++ "\0" ++ show e ++ "\0"
     payload = "ABI\0" ++ concatMap renderRow rows
 
 -- | Declaration-level interface fingerprint: the full 'HSig' payload
@@ -885,14 +905,17 @@ abiFingerprint decls = HSig (sha256String payload)
 -- while a kind-elaboration, fixity, header or instance change --
 -- each of which changes 'HSig' -- cascades to transitive importers
 -- instead of silently serving stale downstream interfaces. Total.
--- See Note [Slice 9 transitive ABI invalidation].
+-- See Note [Slice 9 transitive ABI invalidation] and
+-- Note [ABI sealed component escaping].
 abiFingerprintDecls :: [Decl] -> HSig
 abiFingerprintDecls decls = HSig (sha256String payload)
   where
     renderRow d = concat
-      [ declName d, "\0", fromMaybe "" (declSig d), "\0"
+      [ escapeSealed (declName d), "\0"
+      , escapeSealed (fromMaybe "" (declSig d)), "\0"
       , show (declSigStatus d), "\0", show (declKindElab d), "\0"
-      , fixT, "\0", show (declIsHeader d), "\0", show (declIsInstance d), "\0" ]
+      , escapeSealed fixT, "\0", show (declIsHeader d), "\0"
+      , show (declIsInstance d), "\0" ]
       where
         fixT = case declFixity d of
           Nothing -> ""

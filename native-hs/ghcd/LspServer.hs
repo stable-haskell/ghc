@@ -154,6 +154,7 @@ module LspServer
   , pullDiagnosticJson
   , pullResultIdWithToolchain
   , diagCacheKeyOf
+  , classifyDiagCacheFor
   , isDiagCacheStaleFor
   , docVersionOf
   , inlayRangeOf
@@ -4469,21 +4470,11 @@ coalesceDiagBatches batches =
 
 -- | Content hash of a diagnostic snapshot for @resultId@: lowercase
 -- hex over the sorted items. See Note [Slice 15 folding, selection,
--- linked editing and workspace diagnostics].
+-- linked editing and workspace diagnostics] and
+-- Note [SHA-256 diagnostic tags].
 workspaceDiagResultId :: [(FileId, Int, String)] -> String
-workspaceDiagResultId items = "diag-" ++ wordHex (hashStr' (show (sort items)))
-
--- | Lowercase hex without a prefix; @0@ renders as @"0"@. Total.
--- See Note [Slice 15 folding, selection, linked editing and workspace
--- diagnostics].
-wordHex :: Word64 -> String
-wordHex w
-  | w == 0 = "0"
-  | otherwise = reverse (digits w)
-  where
-    digits :: Word64 -> String
-    digits 0 = []
-    digits n = hexDig (fromIntegral (n `mod` 16)) : digits (n `div` 16)
+workspaceDiagResultId items =
+  "diag-" ++ epochFingerprint 0 "" (show (sort items))
 
 -- | Workspace diagnostic report for @workspace/diagnostic@: the
 -- deterministically ordered items over the workspace (or one scoped
@@ -5897,15 +5888,37 @@ foldersChangeResp srv msg =
 -- 'pullDiagResp', 'inlayRangeOf', 'workspaceCodeActionEdits' and
 -- 'importLineOf'.
 
+-- Note [SHA-256 diagnostic tags]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pull and report tags previously sealed the sorted snapshot with
+-- the 64-bit FNV-style 'hashStr'': a birthday collision between two
+-- snapshots minted the identical @resultId@, so a repeated
+-- @previousResultId@ query answered @unchanged@ and served stale
+-- diagnostics as current. 'pullResultIdOf' is now the toolchain-free
+-- 'diagCacheKeyOf' (OS SHA-256 over @(epoch, "", "")@ plus the
+-- sorted snapshot, the exact @diag-<64 hex>-<64 hex>@ shape
+-- 'classifyDiagCache' accepts), and 'workspaceDiagResultId' seals
+-- its sorted snapshot with 'epochFingerprint' the same way. Tags
+-- stay opaque to clients (@diag-@ prefix, equality semantics,
+-- order-free determinism all preserved); only the collision
+-- resistance changed. 'isDiagCacheStaleFor' likewise delegates to
+-- the single-source 'classifyDiagCacheFor' classifier instead of
+-- re-deriving freshness by string inequality, so the workspace
+-- predicate and the checker verdict can never drift apart.
+--
+-- See Note [SHA-256 diagnostic tags] at 'pullResultIdOf',
+-- 'workspaceDiagResultId', 'classifyDiagCacheFor' and
+-- 'isDiagCacheStaleFor'.
+
 -- | Epoch-tagged content tag of one pull-diagnostic snapshot:
--- @"diag-<epoch>-<hex>"@ over the deterministically sorted items.
+-- @"diag-<64 hex>-<64 hex>"@ over the deterministically sorted
+-- items (see Note [SHA-256 diagnostic tags]).
 -- A semantic edit bumps the checker epoch ('refreshWorld') and an
 -- upstream SCC bump rebuilds the world, so both change the tag and
 -- force a @full@ re-pull. See Note [Slice 21 pull diagnostics,
 -- range inlay and reversible code actions].
 pullResultIdOf :: Int -> [(FileId, Int, String)] -> String
-pullResultIdOf epoch items =
-  "diag-" ++ show epoch ++ "-" ++ wordHex (hashStr' (show (sort items)))
+pullResultIdOf epoch items = diagCacheKeyOf epoch "" "" items
 
 -- | Toolchain-bound diagnostic cache tag: the INV-COMP-008 epoch
 -- fingerprint (checker epoch plus RTS and @.pkg-cas@ fingerprints,
@@ -5924,14 +5937,25 @@ diagCacheKeyOf :: Int -> String -> String -> [(FileId, Int, String)] -> String
 diagCacheKeyOf epoch rts pkg items =
   diagCacheKey epoch rts pkg [(show f, l, m) | (f, l, m) <- items]
 
+-- | Workspace-item form of 'classifyDiagCache': why a stored
+-- toolchain-bound tag is (or is not) reusable for this snapshot.
+-- See Note [SHA-256 diagnostic tags].
+classifyDiagCacheFor :: String -> Int -> String -> String
+                     -> [(FileId, Int, String)] -> DiagCacheVerdict
+classifyDiagCacheFor stored epoch rts pkg items =
+  classifyDiagCache stored epoch rts pkg
+    [(show f, l, m) | (f, l, m) <- items]
+
 -- | Fail-closed stale-cache predicate for workspace items: 'True'
--- exactly when the stored tag differs from the recomputed
--- toolchain-bound key.
--- See Note [INV-COMP-008 epoch fingerprints and strict version headers].
+-- exactly when the stored tag does not classify 'DiagFresh' against
+-- the recomputed toolchain-bound key (malformed, stale-epoch and
+-- stale-content tags all miss, never hit).
+-- See Note [INV-COMP-008 epoch fingerprints and strict version headers]
+-- and Note [SHA-256 diagnostic tags].
 isDiagCacheStaleFor :: String -> Int -> String -> String
                     -> [(FileId, Int, String)] -> Bool
 isDiagCacheStaleFor stored epoch rts pkg items =
-  stored /= diagCacheKeyOf epoch rts pkg items
+  classifyDiagCacheFor stored epoch rts pkg items /= DiagFresh
 
 -- | Single-file pull-diagnostic snapshot: @(kind, resultId, items)@.
 -- @(unchanged, tag, [])@ on a matching @previousResultId@, @(full,
