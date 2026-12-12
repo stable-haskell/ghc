@@ -20,6 +20,8 @@ import Control.Monad (unless)
 import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
 import MstgAst
+import JvmProductionBootIndex (readProductionBootIndex)
+import JvmProductionLower (lowerProductionArchive, lowerProductionArchiveWith)
 import JvmProductionLower
   (ProductionLink (..), ProductionProgram (..), lowerProductionProgram)
 import System.Exit (exitFailure)
@@ -86,9 +88,34 @@ xA = MVarArg xId; tblArg = MVarArg tblA; voidArg = MVarArg voidA
 lit1 = MLitArg (NumberLit "int" "1")
 cafApp :: [MstgArg] -> MstgExpr
 cafApp = MApp cafA
+-- BenchmarkHarness.runBenchmark1 enters an imported arity-zero cell
+-- (exitFailure) with a void state token under a one-lane tuple case.
+archiveApply :: MstgIdent -> [MstgArg] -> Either String String
+archiveApply target args = do
+  let provider = mkMod "CafA" [MBindGroup False
+        [ MstgBind (binder "CafA" "v" "tbl1" ["lifted"])
+            (MConRhs "singleton" (top "CafA" "d" "MkT") [MLitArg (NumberLit "word" "7")] Nothing)
+        , fun "CafA" "worker" [binder "CafA" "v" "s" ["void"]] (MVar tblA) ["lifted"]
+        , cafBind ]]
+      out = binder "CafB" "v" "out" ["lifted"]
+      solo = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "MkSolo#" Nothing Nothing
+      body = MCase (MApp target args) (binder "CafB" "v" "ds" ["lifted"]) (MMultiAlt 1)
+        [MstgAlt (MDataAlt solo) [out] (MVar (top "CafB" "v" "out"))]
+      client = mkMod "CafB" [MBindGroup False
+        [fun "CafB" "use" [binder "CafB" "v" "state" ["void"]] body ["lifted"]]]
+  (_, jar) <- lowerProductionArchive [provider]
+  boot <- readProductionBootIndex jar
+  (classes, _) <- lowerProductionArchiveWith boot [client]
+  pure (concatMap (map (toEnum . fromEnum) . BS.unpack . snd) classes)
+
 checks :: [(String, Bool)]
 checks =
-  [ -- (R) regression: CAF applied to a word arg formerly refused staged;
+  [ ("R-archive-caf-multi-void", either (const False) ("applyVoid" `isInfixOf`) archiveVoid)
+  , ("+archive-caf-multi-state", either (const False) ("applyVoid" `isInfixOf`)
+      (archiveApply cafA [MVarArg (top "CafB" "v" "state")]))
+  , ("-archive-static-multi", either (const True) (const False) (archiveApply tblA [voidArg]))
+  , ("-archive-caf-nullary-multi", either (const True) (const False) (archiveApply cafA []))
+  , -- (R) regression: CAF applied to a word arg formerly refused staged;
     -- now apply1W on the bare cell, with no prior forceEnter.
     ("R-caf-word-apply", has "apply1W" rWord && lacks "enterForCaseReturn" rWord)
     -- (+): exact Apply entries selected by each argument's lane
@@ -107,11 +134,15 @@ checks =
   , ("-caf-foreign-unlinked", isL (run [modB] "CafB.entry"))
   ]
   where
+    archiveVoid = archiveApply cafA [voidArg]
     rWord = run [modA (cafApp [xA])] "CafA.entry"
     rThree = run [modA (cafApp [xA, lit1, tblArg])] "CafA.entry"
 main :: IO ()
 main = do
   let fails = [n | (n, ok) <- checks, not ok]
   mapM_ (\n -> hPutStrLn stderr ("FAIL " ++ n)) fails
+  case archiveApply cafA [voidArg] of
+    Left why -> hPutStrLn stderr why
+    Right _ -> pure ()
   unless (null fails) exitFailure
   putStrLn ("JvmProductionCafappsCheck ok=" ++ show (length checks))

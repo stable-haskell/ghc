@@ -4555,7 +4555,18 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
           Just (LFun (CalLabel _ _ _ _ declared)) -> localShape declared
           Just (LFun (CalImport _ _ _ _ _ declared)) -> localShape declared
           Just _ -> Left "production-rts: non-reference multi callee"
+          -- See Note [CAF application in a multi-value case].
+          Nothing | not (null args), Just slot <- lookupStaticSlot ctx callee
+                  , ssKind slot == SlotCaf -> Right ()
           Nothing -> knownResult callee oversat
+      -- Note [CAF application in a multi-value case]
+      -- An imported CAF has a statics slot and no function import row.
+      -- Its own result is a lifted closure. When given arguments (even
+      -- a single void token, as for exitFailure), Apply enters the cell
+      -- and calls that closure. The continuation describes the result
+      -- of the call just as for a lexical callback. A bare entry still
+      -- needs the cell's own result layout. lowerAppTail checks the
+      -- arguments and refuses known constructor targets.
       knownResult callee oversat = case calleeResReps callee of
         Just ["lifted"] | oversat -> Right ()
         Just decl -> checkDeclResReps decl "callee"
