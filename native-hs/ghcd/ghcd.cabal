@@ -123,6 +123,7 @@ executable ghcd
     , JvmPrimopLower
     , JvmProductionLower
     , JvmProductionStatics
+    , MstgLibraryTargets
     , LinkMetadata
     , JvmPureRtsGen
     , JvmRtsAbi
@@ -267,6 +268,7 @@ executable ghc
     , JvmPrimopLower
     , JvmProductionLower
     , JvmProductionStatics
+    , MstgLibraryTargets
     , LinkMetadata
     , JvmPureRtsGen
     , JvmRtsAbi

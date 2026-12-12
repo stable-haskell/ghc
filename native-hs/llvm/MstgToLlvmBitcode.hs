@@ -1870,6 +1870,15 @@ builtinInferredType callee
   | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$cabs" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$csignum" = Just [TyPtr]
   | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$cfromInteger" = Just [TyPtr]
+  -- Class-op spellings (see Note [Num Int Class-Op Dictionary
+  -- Application]): dictionary-gated at lowering; the boxed result
+  -- lane is a heap pointer either way.
+  | isBaseFn callee "GHC.Internal.Num" "+" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Num" "-" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Num" "*" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Num" "negate" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Num" "abs" = Just [TyPtr]
+  | isBaseFn callee "GHC.Internal.Num" "signum" = Just [TyPtr]
   -- Finalizer-list execution returns its unit through the
   -- single-field struct (See Note [ForeignPtr Finalizers]).
   | isBaseFn callee "GHC.Internal.ForeignPtr" "addForeignPtrConcFinalizer2" =
@@ -11768,6 +11777,41 @@ unboxIntArg arg = do
     _ -> lowerFail
       "MstgToLlvmBitcode: Num Int method needs an Int (or box)"
 
+-- Note [Num Int Class-Op Dictionary Application]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- At @-O0@ a pinned-GHC @Int@ arithmetic site is the class selector
+-- applied to the dictionary: @op $fNumInt x y@, with @op@ the
+-- @GHC.Internal.Num@ class op ('+', '-', '*', 'negate', 'abs',
+-- 'signum') recorded as an arity-1 external. The dictionary
+-- argument is never lowered (it names an external CAF with no
+-- definition in the link unit); only its canonical
+-- @$fNumInt@ identity selects the path, and the remaining
+-- explicit arguments dispatch to the exact boxed-@Int@ cores
+-- above ('numIntBinBuiltin' and its unary family, whose result
+-- is the boxed @I#@ heap value). Any other dictionary, any other
+-- class op (notably @fromInteger@, whose argument is an
+-- @Integer@), and any dropped explicit argument keep the honest
+-- refusal: no other dictionary is ever replaced by @Int@.
+-- See Note [Num Int Class-Op Dictionary Application] and
+-- Note [Num Int Methods].
+
+-- | Canonical-@$fNumInt@ class-op application (see Note
+-- [Num Int Class-Op Dictionary Application]): 'Nothing' unless
+-- the callee is a total-@Int@ class op and the first argument is
+-- syntactically the canonical @$fNumInt@ dictionary identity.
+numIntClassOpBuiltin :: AstIdent -> [AstArg] -> Maybe (M (LlvmValue, LlvmType))
+numIntClassOpBuiltin callee args = case args of
+  (AstVar dict : rest)
+    | isBaseFn dict "GHC.Internal.Num" "$fNumInt" ->
+        if isBaseFn callee "GHC.Internal.Num" "+" then Just (numIntBinBuiltin BAdd rest)
+        else if isBaseFn callee "GHC.Internal.Num" "-" then Just (numIntBinBuiltin BSub rest)
+        else if isBaseFn callee "GHC.Internal.Num" "*" then Just (numIntBinBuiltin BMul rest)
+        else if isBaseFn callee "GHC.Internal.Num" "negate" then Just (numIntNegBuiltin rest)
+        else if isBaseFn callee "GHC.Internal.Num" "abs" then Just (numIntAbsBuiltin rest)
+        else if isBaseFn callee "GHC.Internal.Num" "signum" then Just (numIntSignumBuiltin rest)
+        else Nothing
+  _ -> Nothing
+
 -- Note [Boxed Double Float Methods]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Pinned GHC 9.14 sometimes leaves the boxed 'Double'/'Float'
@@ -14390,6 +14434,9 @@ lowerBuiltinApp ctx callee args
       Just <$> numIntSignumBuiltin args
   | isBaseFn callee "GHC.Internal.Num" "$fNumInt_$cfromInteger" =
       Just <$> numIntFromIntegerBuiltin ctx args
+  -- Class-op dictionary application at @-O0@ (see Note
+  -- [Num Int Class-Op Dictionary Application]): @op $fNumInt x y@.
+  | Just act <- numIntClassOpBuiltin callee args = Just <$> act
   -- Boxed 'Double'/'Float' arithmetic wrappers (see Note [Boxed
   -- Double Float Methods]): unbox, run the exact IEEE-754 lane,
   -- rebox.

@@ -241,11 +241,13 @@ import qualified GhcdMcpJson as McpJson
 import GhcdMcpJsonRpc (RpcEnv (..), dispatchOne, idOrNull, isValidId)
 import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
 import MstgDriverPipeline (knownPassNames, parseOptMstg)
+import MstgOptGeneral (lambdaLift)
+import MstgLibraryTargets (compileLibraryTargets)
 import MstgAst (MstgBind (..), MstgItem (..), MstgModule, TargetProfile,
                 binderIdent, miName, mstgItems, mstgName, mstgUnit)
 import PkgCasHash (sha256, toHexLower)
-import JvmEmitVerify (verifyClassesAgainst)
-import JvmProductionLower (lowerDataArchive, lowerProductionModule, prodClasses, productionJar)
+import JvmEmitVerify (verifyClassesAgainst, verifyProductionAbiClasses)
+import JvmProductionLower (lowerProductionArchive, productionHostClass, lowerProductionModule, prodClasses, productionJar)
 import JvmRtsAbi (RtsAbi (..), assertNoBridgeRt, defaultRtsAbi, parseRtsAbi)
 import MstgCodec (freezeText, utf8ToString)
 import StgMultiTargetPipeline
@@ -1579,18 +1581,18 @@ verifyBootClassesPar jobs (verifierName, allClasses)
         pure (case [e | Left e <- results] of
                 (e : _es) -> Left e
                 [] -> Right ())
-  where
-    firstDupBoot (a : b : rest)
-      | a == b = Just a
-      | otherwise = firstDupBoot (b : rest)
-    firstDupBoot _rest = Nothing
+
+firstDupBoot :: [String] -> Maybe String
+firstDupBoot (a : b : rest)
+  | a == b = Just a
+  | otherwise = firstDupBoot (b : rest)
+firstDupBoot _ = Nothing
 
 -- Note [RTS selection at emission]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Select the JVM ABI once per request. Production emission must never
--- retry a rejected module through the bridge. The boot archive and
--- entryless library routes still need production module tables, so
--- refuse those requests before writing any outputs.
+-- retry a rejected module through the bridge. Both archive and compile-only
+-- requests preserve module boundaries, identities and linker tables.
 extractRtsAbi :: [String] -> Either String (RtsAbi, [String])
 extractRtsAbi = go Nothing []
   where
@@ -1615,7 +1617,26 @@ compileForAbi RtsAbiProduction = \opts modules ->
     emitProduction mm entry = do
       prog <- lowerProductionModule mm entry
       assertNoBridgeRt (prodClasses prog)
+      _ <- verifyProductionAbiClasses [productionHostClass mm] (prodClasses prog)
       productionJar prog
+
+-- | Whole modules have no host launcher. Check every guest before
+-- making any output available, including in multi-target builds.
+compileJvmArchive :: RtsAbi -> Int -> [MstgModule] -> IO (Either String B.ByteString)
+compileJvmArchive RtsAbiProduction _ modules = pure $ do
+  -- Captured join points need explicit parameters before they become
+  -- separate methods. Reuse the saturated-call lifting pass on this
+  -- private lowering input. Serialized phase boundaries stay unchanged.
+  (classes, jar) <- lowerProductionArchive (map lambdaLift modules)
+  assertNoBridgeRt classes
+  _ <- verifyProductionAbiClasses [] classes
+  pure jar
+compileJvmArchive RtsAbiBridge jobs modules =
+  case compileModulesToBootClasses modules of
+    Left err -> pure (Left err)
+    Right pair -> do
+      checked <- verifyBootClassesPar jobs pair
+      pure (checked >> packBootJar pair)
 
 targetCompileMain :: [String] -> IO ()
 targetCompileMain raw = do
@@ -1632,18 +1653,19 @@ targetCompileMain raw = do
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "--target: no targets selected" >> exitFailure
   jobs <- resolveJobs cfg
+  -- GHC coalesces repeated home targets. Reject duplicate archive
+  -- inputs before that can conceal a second definition.
+  when (ccBootArchive cfg) $ do
+    paths <- mapM canonPath inputs
+    case firstDupBoot (sort paths) of
+      Nothing -> pure ()
+      Just path -> refuseBackend ("duplicate boot input " ++ path) >> exitFailure
   modules <- loadInputs cfg inputs prof >>= eitherOrRefuse
   arts <- if ccBootArchive cfg
     then case targets of
       [TargetJvmJar] -> case modules of
-        (m0 : _) | abi == RtsAbiProduction -> do
-          (classes, jar) <- eitherOrRefuse (lowerDataArchive modules)
-          _ <- eitherOrRefuse (assertNoBridgeRt classes)
-          pure [TargetArtifact TargetJvmJar jar m0]
-        (m0 : _rest) -> do
-          pair <- eitherOrRefuse (compileModulesToBootClasses modules)
-          _ <- verifyBootClassesPar jobs pair >>= eitherOrRefuse
-          jar <- eitherOrRefuse (packBootJar pair)
+        (m0 : _) -> do
+          jar <- compileJvmArchive abi jobs modules >>= eitherOrRefuse
           pure [TargetArtifact TargetJvmJar jar m0]
         [] -> refuseBackend "--boot-archive: no input modules" >> exitFailure
       _other -> refuseBackend "--boot-archive needs exactly --target=jvm (boot-archive jar)" >> exitFailure
@@ -2074,8 +2096,6 @@ makeMain raw = do
   (abi, args) <- eitherOrRefuse (extractRtsAbi raw)
   (mcfg, inputs) <- eitherOrRefuse (parseMakeOpts args)
   let cfg = mkCfg mcfg
-  when (abi == RtsAbiProduction && mkCompileOnly mcfg)
-    (refuseBackend "production RTS -c requires module tables" >> exitFailure)
   _ <- validatePkgCfg (pkgCfgOfCfg cfg) >>= eitherOrRefuse
   if null inputs
     then refuseBackend "make: no input sources (want .hs/.lhs roots)" >> exitFailure
@@ -2097,7 +2117,7 @@ makeMain raw = do
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "make: no targets selected" >> exitFailure
   if mkCompileOnly mcfg
-    then makeCompileOnlyMain mcfg cfg targets prof topo byName rootNames
+    then makeCompileOnlyMain abi mcfg cfg targets prof topo byName rootNames
     else do
       jobs <- resolveJobs cfg
       let localNames = map modName topo
@@ -2134,9 +2154,11 @@ dedupDirs = go []
 
 -- | @-c@ routing: refuse conflicting\/stdout shapes up front, create
 -- @--out-dir@ once, then compile each root over its closure.
-makeCompileOnlyMain :: MakeCfg -> CompileCfg -> [MultiTarget] -> TargetProfile
+makeCompileOnlyMain :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget] -> TargetProfile
                     -> [ModInfo] -> Map.Map String ModInfo -> [String] -> IO ()
-makeCompileOnlyMain mcfg cfg targets prof topo byName rootNames = do
+makeCompileOnlyMain abi mcfg cfg targets prof topo byName rootNames = do
+  when (abi == RtsAbiProduction && TargetJvmJar `notElem` targets)
+    (refuseBackend "--rts-abi=production requires a JVM target" >> exitFailure)
   case (ccOut cfg, ccOutDir cfg, ccObjDir cfg) of
     (Just _out, Just _dir, _od) ->
       refuseBackend "make: at most one of -o and --out-dir" >> exitFailure
@@ -2163,11 +2185,11 @@ makeCompileOnlyMain mcfg cfg targets prof topo byName rootNames = do
       case r of
         Left e -> refuseBackend ("make: cannot create --out-dir " ++ dir ++ ": " ++ show e) >> exitFailure
         Right () -> pure ()
-  mapM_ (compileRoot mcfg cfg targets prof topo byName) rootNames
+  mapM_ (compileRoot abi mcfg cfg targets prof topo byName) rootNames
 
-compileRoot :: MakeCfg -> CompileCfg -> [MultiTarget] -> TargetProfile
+compileRoot :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget] -> TargetProfile
             -> [ModInfo] -> Map.Map String ModInfo -> String -> IO ()
-compileRoot mcfg cfg targets prof topo byName rootName = do
+compileRoot abi mcfg cfg targets prof topo byName rootName = do
   let closure = closureOf byName topo rootName
       rootPath = case [modPath i | i <- closure, modName i == rootName] of
         (p : _p) -> p
@@ -2177,24 +2199,17 @@ compileRoot mcfg cfg targets prof topo byName rootName = do
         Nothing -> takeBaseName (dropExtension rootPath)
   jobs <- resolveJobs cfg
   modules <- loadInputs cfg {ccIncludeDirs = mkDirsRev mcfg} (map modPath closure) prof >>= eitherOrRefuse
-  -- See Note [W297 Library Mode And Boot Archive]: a library root
-  -- with no --entry and no entry/main binder compiles whole (no
-  -- prune to a fabricated first-binder entry) as a JVM boot jar;
-  -- other targets refuse cleanly instead of inventing an entry.
+  -- A library has no designated entry. Keep its class and symbol
+  -- tables whole when several backends are requested together.
   let topNames = [miName (binderIdent b) | mm <- modules, MBindGroup _r binds <- mstgItems mm, MstgBind b _rhs <- binds]
-      libraryMode = not (mkEntrySet mcfg) && "entry" `notElem` topNames && "main" `notElem` topNames
-  arts <- if libraryMode && targets == [TargetJvmJar]
-    then case modules of
-      (m0 : _rest) -> do
-        pair <- eitherOrRefuse (compileModulesToBootClasses modules)
-        _ <- verifyBootClassesPar jobs pair >>= eitherOrRefuse
-        jar <- eitherOrRefuse (packBootJar pair)
-        pure [TargetArtifact TargetJvmJar jar m0]
-      [] -> refuseBackend "make: library -c: no input modules" >> exitFailure
+      libraryMode = not (mkEntrySet mcfg)
+        && (abi == RtsAbiProduction || ("entry" `notElem` topNames && "main" `notElem` topNames))
+  arts <- if libraryMode
+    then compileLibraryTargets (compileJvmArchive abi jobs) (ccOptLevel cfg >= 1) targets modules >>= eitherOrRefuse
     else do
       let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
           opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
-      eitherOrRefuse (compileModulesToTargets opts modules)
+      eitherOrRefuse (compileForAbi abi opts modules)
   emitMakeHiFiles cfg (makeUnitOf modules) closure
   emitDumpStgMstg cfg modules
   mapM_ (\(TargetArtifact t bytes _mod) -> do

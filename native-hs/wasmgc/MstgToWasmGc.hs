@@ -176,7 +176,7 @@
 -- Output is deterministic: type indices follow declaration order,
 -- functions follow top-level order (then synthetics), signatures are
 -- deduplicated in first-use order, and every table uses ordered maps.
-module MstgToWasmGc (compileModule, compileModuleWithJsExports, compileModuleB3, compileModuleB10, optWasmBodiesB3, optWasmBodiesB10, optBaseHelpers, optCopyProp, optDeadLet, optFloatClosures, optKnownCon, optKnownLit, parseDecimal, squeezeDeadTopsB10, dedupElemB3, exportNamesUniqueB3) where
+module MstgToWasmGc (compileModule, compileModuleWithJsExports, compileWholeModule, compileModuleB3, compileModuleB10, optWasmBodiesB3, optWasmBodiesB10, optBaseHelpers, optCopyProp, optDeadLet, optFloatClosures, optKnownCon, optKnownLit, parseDecimal, squeezeDeadTopsB10, dedupElemB3, exportNamesUniqueB3) where
 
 import Control.Monad (foldM, (<=<))
 import qualified Data.Map.Strict as Map
@@ -3437,11 +3437,19 @@ type TopInfo = ([MstgBinder], MstgExpr, Maybe [MstgRep])
 -- closures (See Note [Top-level data as values in WasmGC]);
 -- 'MStringItem' items are ignored.
 collectTops :: MstgModule -> Map.Map MstgIdent TopInfo
-collectTops mod_ = goItems Map.empty (mstgItems mod_)
+collectTops mod_ = fst (goItems (Map.empty, Set.empty) (mstgItems mod_))
   where
     -- Total strict tail recursion over the module items: the
     -- accumulator is forced at every step, exactly the evaluation
     -- behaviour the strict fold had, byte-identical output.
+    -- Duplicate identities fail closed: an exact-duplicate top
+    -- (equal 'TopInfo', semantics-preserving per Note [Merge
+    -- Drops Exact-Duplicate Bindings] in 'StgMultiTargetPipeline')
+    -- keeps the first entry, but the same identity with a differing
+    -- 'TopInfo' is poisoned -- removed from the census and never
+    -- reinserted -- so no caller can silently alias a reference to
+    -- the first of two conflicting definitions; downstream entry
+    -- and variable lookups then refuse honestly.
     goItems acc [] = acc
     goItems acc (item : rest) =
       let acc' = insertItem acc item in acc' `seq` goItems acc' rest
@@ -3458,9 +3466,16 @@ collectTops mod_ = goItems Map.empty (mstgItems mod_)
       MSingleEntry body -> insertTop ([], body, Just (binderReps binder))
       MSelector field con scrut -> insertTop ([], MAllocSelector field con scrut, Just (binderReps binder))
       where
-        insertTop info = case Map.lookup (binderIdent binder) acc of
-          Just _ -> acc
-          Nothing -> Map.insert (binderIdent binder) info acc
+        insertTop info
+          | binderIdent binder `Set.member` snd acc = acc
+          | otherwise = case Map.lookup (binderIdent binder) (fst acc) of
+              Just prev
+                | prev == info -> acc
+                | otherwise ->
+                    ( Map.delete (binderIdent binder) (fst acc)
+                    , Set.insert (binderIdent binder) (snd acc)
+                    )
+              Nothing -> (Map.insert (binderIdent binder) info (fst acc), snd acc)
 
 -- | Top-level order of binders (module order; See Note
 -- [Top-level data as values in WasmGC]).
@@ -3473,6 +3488,147 @@ topClosureOrder mod_ =
   where
     bindsOf (MBindGroup _ binds) = binds
     bindsOf (MStringItem _ _) = []
+
+-- Note [Nullary top references materialise before inference in WasmGC]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'collectTops' registers every top-level binder as a function --
+-- closures with their arguments, and every other right-hand side
+-- ('MConRhs', 'MThunk', 'MSingleEntry', 'MSelector') as a nullary
+-- function over its right-hand-side expression -- but the sort
+-- inference walks ('rawValueSorts', 'valSortsResolved') resolve a
+-- bare 'MVar' only against the local environment, so an
+-- expression-position use of a nullary top refused with @unbound
+-- variable@ before code generation ever reached the global-table
+-- path in 'cmpVar'. Cross-module CAFs folded at @-O1@ are exactly
+-- this shape: @LibB.entry = LibA.baseVal@ with @LibA.baseVal = 40 + 2@
+-- folded to a home 'MConRhs' CAF @baseVal = IS 42@ referenced by a
+-- bare 'MVar'. 'materializeNullaryTopVarRefs' rewrites every
+-- unshadowed expression-position 'MVar' naming a collected nullary
+-- top to @MApp ident []@ before inference, so forcing follows the
+-- call path the top was already compiled through; the pipeline's
+-- @materializeWasmTopRefs@ performs the same rewrite for the
+-- entry path, and running it again here keeps whole-module library
+-- compiles caller-independent. A constructor CAF keeps its lifted
+-- cell: the rewrite only changes the use site, the top's own
+-- function still builds e.g. @IS n@ from its untouched literal
+-- field (small 'Integer' stays a lifted heap value -- no unboxing
+-- to a bare scalar and no width wrapping). Argument positions,
+-- parameterized tops used as values, externals, string-segment
+-- binders (never collected tops) and shadowed locals pass through
+-- unchanged and keep refusing fail-closed downstream.
+-- See Note [Nullary top references materialise before inference in WasmGC].
+
+-- | Rewrite unshadowed expression-position references to collected
+-- nullary tops as nullary calls (See Note [Nullary top references
+-- materialise before inference in WasmGC]).
+materializeNullaryTopVarRefs :: MstgModule -> MstgModule
+materializeNullaryTopVarRefs mod_ = mod_ {mstgItems = map matItem (mstgItems mod_)}
+  where
+    -- A top materialises only when it is an unambiguous closed
+    -- nullary: present in the 'collectTops' census with no
+    -- arguments (differing-duplicate identities are poisoned
+    -- there), every top bind for the identity a closed nullary
+    -- right-hand side, and no two binds for the identity with
+    -- differing right-hand sides. A closure with declared free
+    -- variables ('rhsFree') is open -- an @MApp ident []@ would
+    -- call it without its captures -- so it never materialises,
+    -- matching @isNullaryTop@ in 'InTreeMstgPipeline' and the JVM
+    -- @checkTopCaf@ open-CAF refusal; references to it (and to an
+    -- ambiguous duplicate identity) stay bare and refuse
+    -- downstream instead of silently aliasing the first definition.
+    topBinds =
+      [ (binderIdent b, rhs)
+      | item <- mstgItems mod_
+      , MBindGroup _ binds <- [item]
+      , MstgBind b rhs <- binds
+      ]
+    closedNullaryRhs rhs = case rhs of
+      MClosure _ _ free args _ _ _ -> null args && null free
+      MThunk _ -> True
+      MSingleEntry _ -> True
+      MConRhs _ _ _ _ -> True
+      MSelector _ _ _ -> True
+    rhsSets = foldl step Map.empty topBinds
+      where
+        step acc (ident, rhs) =
+          Map.insert ident (Set.insert rhs (Map.findWithDefault Set.empty ident acc)) acc
+    closedNullary =
+      Set.fromList
+        [ ident
+        | (ident, rhss) <- Map.toList rhsSets
+        , all closedNullaryRhs (Set.toList rhss)
+        ]
+    ambiguous =
+      Set.fromList [ident | (ident, rhss) <- Map.toList rhsSets, Set.size rhss > 1]
+    nullaryTops =
+      Set.fromList
+        [ ident
+        | (ident, (args, _, _)) <- Map.toList (collectTops mod_)
+        , null args
+        , ident `Set.member` closedNullary
+        ]
+        `Set.difference` ambiguous
+    matItem item = case item of
+      MBindGroup rec binds -> MBindGroup rec (map matTopBind binds)
+      MStringItem binder bytes -> MStringItem binder bytes
+    matTopBind (MstgBind binder rhs) = MstgBind binder (matRhs Set.empty rhs)
+    matBinds locals binds =
+      let locals' = Set.union locals (Set.fromList [binderIdent b | MstgBind b _ <- binds])
+       in [MstgBind b (matRhs locals' rhs) | MstgBind b rhs <- binds]
+    matRhs locals rhs = case rhs of
+      MClosure upd ccs free args body reps dd ->
+        MClosure upd ccs free args
+          (matExpr
+            (Set.union locals
+              (Set.union (Set.fromList free) (Set.fromList (map binderIdent args))))
+            body)
+          reps dd
+      MConRhs _ _ _ _ -> rhs
+      MThunk body -> MThunk (matExpr locals body)
+      MSingleEntry body -> MSingleEntry (matExpr locals body)
+      MSelector _ _ _ -> rhs
+    matExpr locals expr = case expr of
+      MVar ident
+        | ident `Set.member` nullaryTops && ident `Set.notMember` locals -> MApp ident []
+        | otherwise -> MVar ident
+      MApp _ _ -> expr
+      MLit _ -> expr
+      MCon _ _ -> expr
+      MOp _ _ _ _ -> expr
+      MDirectCall _ _ _ -> expr
+      MPureRecCall _ _ _ _ -> expr
+      MUnboxedReturn _ _ -> expr
+      MAllocCon _ _ _ -> expr
+      MAllocSelector _ _ _ -> expr
+      MRegionVirtualCon _ _ -> expr
+      MManagedSlice _ _ _ -> expr
+      MMakeHaskellWeak _ _ _ -> expr
+      MCase scrut binder ty alts ->
+        MCase (matExpr locals scrut) binder ty (map matAlt alts)
+        where
+          matAlt (MstgAlt con binders body) =
+            MstgAlt con binders
+              (matExpr
+                (Set.union locals
+                  (Set.fromList (binderIdent binder : map binderIdent binders)))
+                body)
+      MLet rec binds body -> MLet rec (matBinds locals binds) (matExpr locals' body)
+        where
+          locals' = Set.union locals (Set.fromList [binderIdent b | MstgBind b _ <- binds])
+      MLetNoEscape rec binds body ->
+        MLetNoEscape rec (matBinds locals binds) (matExpr locals' body)
+        where
+          locals' = Set.union locals (Set.fromList [binderIdent b | MstgBind b _ <- binds])
+      MTick tag body -> MTick tag (matExpr locals body)
+      MChargeBytes n body -> MChargeBytes n (matExpr locals body)
+      MSpeculativeEval n fast slow ->
+        MSpeculativeEval n (matExpr locals fast) (matExpr locals slow)
+      MTmcLoop hole input nil cons fun tl ->
+        MTmcLoop hole input
+          (matExpr (Set.insert (binderIdent hole) locals) nil)
+          cons fun tl
+      MSimdCountedLoop n idx bound body ->
+        MSimdCountedLoop n idx bound (matExpr (Set.insert (binderIdent idx) locals) body)
 
 -- | Function-position targets inside an expression, in traversal
 -- order (used for reachability and call-graph analysis).
@@ -14010,7 +14166,7 @@ allBinderNames mod_ =
 -- closure as @main@. Anything outside the supported subset fails
 -- closed with @refuse-wasmgc: ...@.
 compileModule :: TargetProfile -> MstgModule -> MstgIdent -> Either String WasmModule
-compileModule profile mod_ entry = compileWith profile mod_ entry []
+compileModule profile mod_ entry = compileWithMode False profile mod_ entry []
 
 -- | Lower an 'MstgModule' like 'compileModule', additionally exporting
 -- the named top-level closures as @foreign export javascript@
@@ -14019,7 +14175,42 @@ compileModule profile mod_ entry = compileWith profile mod_ entry []
 -- ABI (only @i64@ and @(ref null extern)@ lanes); higher-order lanes
 -- are refused so raw closures never escape.
 compileModuleWithJsExports :: TargetProfile -> MstgModule -> MstgIdent -> [(String, MstgIdent)] -> Either String WasmModule
-compileModuleWithJsExports profile mod_ entry specs = compileWith profile mod_ entry specs
+compileModuleWithJsExports profile mod_ entry specs = compileWithMode False profile mod_ entry specs
+
+-- | Lower a whole library module: every callable top-level binder
+-- (closure, thunk or single-entry) is a root, exported under its
+-- own binder name together with the data tops reachable from those
+-- roots; no @main@ export is fabricated.
+-- See Note [W297 Whole-Module Library -c Per Target] and
+-- Note [Whole-module WasmGC roots are callable tops].
+-- Note [Whole-module WasmGC roots are callable tops]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned @-O0@ library IR (e.g. @Lib.answer x = x + 1@) carries
+-- compiler-generated module-metadata tops beside the user closure:
+-- @MStringItem@ segments (@$trModule1@, @$trModule3@) feeding
+-- @MConRhs@ data tops (@$trModule2@, @$trModule4@, @$trModule@).
+-- Keeping every collected top forced those data tops through the
+-- emitter, where the string segment is not a collected top at all
+-- and the use refused with @global data used as a value:
+-- main.Lib.$trModule1@, even though no user closure reaches any of
+-- them. Whole-module mode therefore roots reachability at the
+-- callable tops (closure, thunk and single-entry binders), exactly
+-- the tops a WasmGC library can export as functions, and keeps
+-- every data top reachable from those roots (reachable data tops
+-- still compile as nullary functions and export under their own
+-- names). Unreached data and string tops are not emitted, the same
+-- prune an entry compile applies; a module with no callable top
+-- falls back to keeping every collected top. A callable top that
+-- does reference a string segment still refuses fail-closed in
+-- 'cmpVar' until the segment lane learns that use. Discovery walks
+-- the whole kept slice in this mode so lifted closures inside any
+-- kept top materialise, not only those under the first top.
+-- See Note [Whole-module WasmGC roots are callable tops].
+
+compileWholeModule :: TargetProfile -> MstgModule -> Either String WasmModule
+compileWholeModule profile mod_ = case topClosureOrder mod_ of
+  [] -> refuse "whole-module library compile: no top-level binders"
+  (firstTop : _tops) -> compileWithMode True profile mod_ firstTop []
 
 -- Note [B3 WasmGC body pipeline]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -15529,8 +15720,8 @@ lowerUnboxedCons mod_ = mod_ {mstgItems = map goItem (mstgItems mod_)}
               }
         }
 
-compileWith :: TargetProfile -> MstgModule -> MstgIdent -> [(String, MstgIdent)] -> Either String WasmModule
-compileWith profile mod_ entry exportSpecs = do
+compileWithMode :: Bool -> TargetProfile -> MstgModule -> MstgIdent -> [(String, MstgIdent)] -> Either String WasmModule
+compileWithMode wholeModule profile mod_ entry exportSpecs = do
   -- Site-collection failures surface as compiler refusals so every
   -- 'compileModule' failure carries the uniform @refuse-wasmgc:@
   -- marker (the companion path keeps the @mstg-jsffi:@ detail).
@@ -15566,14 +15757,39 @@ compileWith profile mod_ entry exportSpecs = do
   -- innermost so the float machinery sees the eventual apply sites
   -- (See Note [Tier-2 partial-application dispatch in WasmGC]).
   modPap <- optPapEta (lowerUnboxedCons (normalizeModuleForWasmGc mod_))
-  let modN = optKnownCon (optKnownLit (optCopyProp (optDeadLet (optFloatClosures (optBaseHelpers (optUnpackCString modPap))))))
+  let modPre = optKnownCon (optKnownLit (optCopyProp (optDeadLet (optFloatClosures (optBaseHelpers (optUnpackCString modPap))))))
+      -- See Note [Nullary top references materialise before inference
+      -- in WasmGC]: bare references to nullary tops (cross-module
+      -- constructor CAFs included) become nullary calls before any
+      -- sort inference walks the bodies.
+      modN = materializeNullaryTopVarRefs modPre
   te <- buildTypeEnv modN
   let tops = collectTops modN
   _ <- orRefuse (Map.lookup entry tops) "unknown entry closure"
   -- Unwrap boot wrappers so the reachability slice starts at the
   -- real user closure instead of refusing on external RTS glue.
-  -- See Note [Boot entry unwrapping in WasmGC].
-  let entryEff = unwrapBootEntry tops entry
+  -- See Note [Boot entry unwrapping in WasmGC]. Whole-module mode
+  -- has no designated entry: its roots are the callable tops (See
+  -- Note [Whole-module WasmGC roots are callable tops]).
+  let callableTopSet = Set.fromList
+        [ binderIdent binder
+        | item <- mstgItems modN
+        , MBindGroup _ binds <- [item]
+        , MstgBind binder rhs <- binds
+        , callableRhs rhs
+        ]
+      callableRhs rhs = case rhs of
+        MClosure _ _ _ _ _ _ _ -> True
+        MThunk _ -> True
+        MSingleEntry _ -> True
+        MConRhs _ _ _ _ -> False
+        MSelector _ _ _ -> False
+      callableRoots = [ident | ident <- topClosureOrder modN, Set.member ident callableTopSet]
+      entryEff = if wholeModule
+        then case callableRoots of
+          (root0 : _) -> root0
+          [] -> entry
+        else unwrapBootEntry tops entry
   specIdents <- mapM (\(_, ident) -> case Map.member ident tops of
       True -> Right ident
       False -> refuse ("unknown exported closure: " ++ show ident)) exportSpecs
@@ -15582,9 +15798,15 @@ compileWith profile mod_ entry exportSpecs = do
     True -> Right ()
     False -> refuse "exported JavaScript names must be unique and differ from main"
   let reach = reachableTops tops entryEff
-      reachSet = Set.fromList (reach ++ specIdents)
+      -- See Note [Whole-module WasmGC roots are callable tops]:
+      -- whole-module reachability unions the slices of every
+      -- callable root; a module with no callable top keeps every
+      -- collected top reachable from itself.
+      wholeRoots = if null callableRoots then Map.keys tops else callableRoots
+      reachSet = if wholeModule then Set.fromList (concatMap (reachableTops tops) wholeRoots)
+                   else Set.fromList (reach ++ specIdents)
       topOrderReach = [ident | ident <- topClosureOrder modN, Set.member ident reachSet]
-  disc <- discover tops reach
+  disc <- discover tops (if wholeModule then topOrderReach else reach)
   mapM_ (checkStraightLine . fdBody) (Map.elems (discLifted disc))
   let liftDefs = discLifted disc
       topDefs =
@@ -15726,6 +15948,14 @@ compileWith profile mod_ entry exportSpecs = do
        Right () -> Right ())
     (Map.toList bounceCounts)
   entryIdx <- orRefuse (Map.lookup (FKTop entryEff) (cxFunIdx ctx)) "unknown entry closure"
+  wholeExports <- if wholeModule
+    then mapM (\ident -> case Map.lookup (FKTop ident) (cxFunIdx ctx) of
+                            Just idx -> Right (ExpFunc (miName ident) idx)
+                            Nothing -> refuse ("whole-module library compile: top not emitted: " ++ miName ident)) topOrderReach
+    else Right []
+  _ <- case wholeModule && length (nub (map miName topOrderReach)) /= length topOrderReach of
+         True -> refuse "whole-module library compile: duplicate top-level export names"
+         False -> Right ()
   globals <- buildGlobals ctx funOrder
   -- Call-table element emission (See Note [ADT br_on_cast/br_table
   -- dispatch in WasmGC]): the declarative segment lists every
@@ -15751,7 +15981,7 @@ compileWith profile mod_ entry exportSpecs = do
   -- @wasmtime run@ (no --invoke) executes it as a WASI command.
   -- The wrapper is appended after every compiled function with
   -- its own @() -> ()@ type; the entry must take no parameters.
-  let needsStart = usesPrint || usesExit
+  let needsStart = not wholeModule && (usesPrint || usesExit)
       entryParams = Map.findWithDefault [] (FKTop entryEff) (cxFunParams ctx)
       entryResults = Map.findWithDefault [] (FKTop entryEff) (cxFunResults ctx)
   _ <- case needsStart && not (null entryParams) of
@@ -15789,7 +16019,7 @@ compileWith profile mod_ entry exportSpecs = do
           True -> [startFunc]
           False -> []
       , wmGlobals = globals
-      , wmExports = [ExpFunc "main" entryIdx] ++ specExports ++ case usesPrint of
+      , wmExports = (if wholeModule then wholeExports else [ExpFunc "main" entryIdx]) ++ specExports ++ case usesPrint of
           True -> [ExpMem "memory" 0]
           False -> []
           ++ case needsStart of

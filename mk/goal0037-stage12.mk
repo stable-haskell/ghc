@@ -482,3 +482,7 @@ self-check: stage2 ## Run the stage-2 resident acceptance probes.
 
 clean: ## Remove Goal 0037 stage outputs (under ignored .build/).
 	@rm -rf "$(BUILD)"
+
+.PHONY: library-checks
+library-checks: ## Test production JVM lowering and entryless library targets
+	@PINNED_GHC="$(GHC)" timeout 1800 python3 -B "$(ROOT)/scripts/check_goal0037_libraries.py" $(CHECKS)

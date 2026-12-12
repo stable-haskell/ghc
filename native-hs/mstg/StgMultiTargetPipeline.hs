@@ -69,6 +69,8 @@ module StgMultiTargetPipeline
   , prepareLinkedModule
   , TargetArtifact (..)
   , compileModulesToTargets
+  , compileOneTarget
+  , normalizeHeapReps
   , compileModulesToTargetsCached
   , compileBmstgToTargets
   , compileBmstgStreamToTarget
@@ -1247,29 +1249,62 @@ renameIdent ren ident = Map.findWithDefault ident ident ren
 -- and pruned-in (observed on the multi-module CAS DAG slice). Forcing
 -- a nullary top is exactly a nullary call, so 'materializeWasmTopRefs'
 -- rewrites every unshadowed expression-position 'MVar' naming a home
--- nullary top ('MClosure' with no arguments, 'MThunk', 'MSingleEntry')
--- to @MApp ident []@, for the WasmGC target only. Argument and
--- call-head positions (higher-order passing), constructor\/selector
--- tops, non-nullary tops, externals and shadowed locals pass through
--- unchanged, so anything still unresolvable keeps refusing downstream
--- fail-closed instead of being silently invented here.
+-- nullary top ('MClosure' with no arguments, 'MThunk', 'MSingleEntry',
+-- 'MConRhs', 'MSelector') to @MApp ident []@, for the WasmGC target
+-- only. The set is exactly the tops the WasmGC lowerer registers as
+-- nullary functions in its @collectTops@ census ('MConRhs' and
+-- 'MSelector' included), so a folded cross-module CAF such as
+-- @LibA.baseVal = IS 42@ ('MConRhs' over a lifted small-'Integer'
+-- constructor cell, built by the top's own function with its literal
+-- field untouched -- no unboxing, no wrapping) forces through the
+-- same call path as a nullary closure instead of refusing as an
+-- unbound variable in sort inference. Argument and call-head
+-- positions (higher-order passing), non-nullary tops, externals and
+-- shadowed locals pass through unchanged, so anything still
+-- unresolvable keeps refusing downstream fail-closed instead of being
+-- silently invented here.
 materializeWasmTopRefs :: MstgModule -> MstgModule
 materializeWasmTopRefs mm = mm {mstgItems = map matItem (mstgItems mm)}
   where
-    nullaryTop (MstgBind _ rhs) = case rhs of
-      MClosure _ _ _ args _ _ _ -> null args
+    -- A closure with declared free variables ('rhsFree') is open:
+    -- a nullary call would invoke it without its captures, so it
+    -- is not a nullary top (matching @isNullaryTop@ in
+    -- 'InTreeMstgPipeline' and the JVM @checkTopCaf@ open-CAF
+    -- refusal in 'JvmProductionLower'). An identity bound by two
+    -- differing right-hand sides is ambiguous and likewise never
+    -- materialises: the reference stays bare and refuses
+    -- downstream instead of silently aliasing the first definition
+    -- ('collectTops' in the WasmGC backend poisons the same
+    -- identities). Exact-duplicate binds keep the first, per
+    -- Note [Merge Drops Exact-Duplicate Bindings].
+    nullaryTop rhs = case rhs of
+      MClosure _ _ free args _ _ _ -> null args && null free
       MThunk _ -> True
       MSingleEntry _ -> True
-      MConRhs _ _ _ _ -> False
-      MSelector _ _ _ -> False
-    tops =
+      -- See Note [WasmGC materialises bare top-level values]:
+      -- 'collectTops' registers constructor and selector tops as
+      -- nullary functions too, so forcing one is a nullary call.
+      MConRhs _ _ _ _ -> True
+      MSelector _ _ _ -> True
+    topBinds =
+      [ (binderIdent binder, b)
+      | item <- mstgItems mm
+      , MBindGroup _ binds <- [item]
+      , b@(MstgBind binder _) <- binds
+      ]
+    rhsSets = foldl step Map.empty topBinds
+      where
+        step acc (ident, MstgBind _ rhs) =
+          Map.insert ident (Set.insert rhs (Map.findWithDefault Set.empty ident acc)) acc
+    closedNullary =
       Set.fromList
-        [ binderIdent binder
-        | item <- mstgItems mm
-        , MBindGroup _ binds <- [item]
-        , b@(MstgBind binder _) <- binds
-        , nullaryTop b
+        [ ident
+        | (ident, rhss) <- Map.toList rhsSets
+        , all nullaryTop (Set.toList rhss)
         ]
+    ambiguous =
+      Set.fromList [ident | (ident, rhss) <- Map.toList rhsSets, Set.size rhss > 1]
+    tops = closedNullary `Set.difference` ambiguous
     matItem item = case item of
       MBindGroup rec binds -> MBindGroup rec (map matTopBind binds)
       MStringItem binder bytes -> MStringItem binder bytes
@@ -1280,7 +1315,10 @@ materializeWasmTopRefs mm = mm {mstgItems = map matItem (mstgItems mm)}
     matRhs locals rhs = case rhs of
       MClosure upd ccs free args body reps dd ->
         MClosure upd ccs free args
-          (matExpr (Set.union locals (Set.fromList (map binderIdent args))) body)
+          (matExpr
+            (Set.union locals
+              (Set.union (Set.fromList free) (Set.fromList (map binderIdent args))))
+            body)
           reps dd
       MConRhs _ _ _ _ -> rhs
       MThunk body -> MThunk (matExpr locals body)

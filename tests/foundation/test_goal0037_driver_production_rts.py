@@ -30,15 +30,54 @@ class ProductionDriver(unittest.TestCase):
 import ghcjvm.rts.Loader;
 import ghcjvm.rts.Code;
 import ghcjvm.rts.Info;
+import ghcjvm.rts.Con;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Stop;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Abi;
 import java.util.zip.ZipFile;
 public class DataProbe {
   public static void main(String[] owners) throws Exception {
     try (var file = new ZipFile("program.jar")) {
       for (String name : owners) {
         Loader.check(name, name, file.getInputStream(file.getEntry(name + ".class")).readAllBytes());
-        Class.forName(name.replace('/', '.')).asSubclass(Code.class)
+        Code code = Class.forName(name.replace('/', '.')).asSubclass(Code.class)
           .getConstructor(Info[].class, Object[].class, Info[].class)
           .newInstance(new Info[0], new Object[0], new Info[0]);
+        if (name.contains("/UnicodeData/Simple")) {
+          boolean lower = name.endsWith("SimpleLowerCaseMapping");
+          for (long[] pair : new long[][]{
+              {'A', lower ? 'a' : 'A'}, {'z', lower ? 'z' : 'Z'},
+              {0x10400, lower ? 0x10428 : 0x10400},
+              {0x10428, lower ? 0x10428 : 0x10400}, {0x10ffff, 0x10ffff}}) {
+            Fiber fiber = new Fiber(4096L, 1024, true);
+            if (!fiber.reserve(0, 1)) throw new AssertionError(fiber.faultMessage());
+            fiber.pushInfo(Stop.frame(1, 0));
+            fiber.next = code.info(0);
+            fiber.w[0] = pair[0];
+            int status = Dispatcher.run(fiber);
+            if (status != Abi.DONE || fiber.w[0] != pair[1])
+              throw new AssertionError(name + " input " + pair[0] + " got " + fiber.w[0]
+                  + " status " + status + " " + fiber.faultMessage());
+          }
+        }
+        if (name.equals("hs/ghc-internal/GHC/Internal/Data/Bool")) {
+          for (int tag : new int[]{1, 2}) {
+            Fiber fiber = new Fiber(1024L, 1024, true);
+            if (!fiber.reserve(0, 1)) throw new AssertionError(fiber.faultMessage());
+            fiber.pushInfo(Stop.frame(0, 1));
+            fiber.next = code.info(0);
+            fiber.r[0] = Con.of0(1);
+            fiber.r[1] = Con.of0(2);
+            fiber.r[2] = Con.of0(tag);
+            Object expected = fiber.r[tag - 1];
+            int status = Dispatcher.run(fiber);
+            if (status != Abi.DONE)
+              throw new AssertionError("dispatch status " + status + " " + fiber.faultMessage());
+            if (fiber.r[0] != expected)
+              throw new AssertionError("bool returned wrong arm at tag " + tag);
+          }
+        }
       }
     }
     System.out.println("verified " + owners.length);
@@ -115,6 +154,21 @@ public class DataProbe {
         self.compile("--make", "--target=jvm", ABI, "-o", "program.jar", "Value.hs")
         self.check_jar(4294967295)
 
+    def test_wide_word_locals_and_captured_thunks(self):
+        # The Unicode worker emitted fload instead of lstore at b0$direct
+        # offset 3. The tuple module miscounted [J in Thunk.of descriptors.
+        docs = ROOT / ".build/demo-bootlib/docs"
+        names = ["GHC.Internal.Unicode.Char.UnicodeData.Simple" + x + "CaseMapping"
+                 for x in ("Lower", "Title", "Upper")] + ["GHC.Internal.Data.Tuple"]
+        paths = [docs / (name + ".jstg.json") for name in names]
+        flags = ["--target=jvm", ABI, "--boot-archive", "-o", "program.jar"]
+        self.compile(*flags, *paths)
+        owners = ["hs/ghc-internal/" + name.replace(".", "/") for name in names]
+        self.assertEqual(self.java("DataProbe", *owners), b"verified 4\n")
+        (self.cwd / "program.jar").unlink()
+        self.compile(*flags, *paths, paths[0], ok=False)
+        self.assertFalse((self.cwd / "program.jar").exists())
+
     def test_real_static_archive(self):
         # The previous production path rejected every archive. Compare
         # complete link tables against independently produced boot metadata.
@@ -137,9 +191,14 @@ public class DataProbe {
                     path = owner + ".link.json"
                     self.assertEqual(self.tables(actual.read(path)), self.tables(oracle.read(path)))
         self.assertEqual(self.java("DataProbe", *owners), b"verified 13\n")
+        # The original isolated case failed at ireturn 63. Verify the
+        # real callable module and its static data next to a data-only one.
+        self.compile(*flags, paths[0], docs / "GHC.Internal.Data.Bool.jstg.json")
+        self.assertEqual(self.java("DataProbe", owners[0], "hs/ghc-internal/GHC/Internal/Data/Bool"),
+                         b"verified 2\n")
         # A valid prefix cannot make a partial archive publishable.
         (self.cwd / "program.jar").unlink()
-        for bad in (paths[0], docs / "GHC.Internal.Data.Bool.jstg.json"):
+        for bad in (paths[0], docs / "GHC.Internal.Unicode.Version.jstg.json"):
             self.compile(*flags, paths[0], bad, ok=False)
             self.assertFalse((self.cwd / "program.jar").exists())
 

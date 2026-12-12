@@ -114,6 +114,42 @@
 -- 'Data.Map.Strict' snapshots. The allowlists, verdict order,
 -- refusal order and diagnostics are unchanged from the list form.
 -- See Note [W298 Set-Membership Emission Gate].
+--
+-- Note [Production ABI Preflight]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'verifyProductionAbiClasses' is a separate, narrower gate for
+-- @--rts-abi=production@ programs, run before jar packaging. The
+-- bridge gate above deliberately admits @bridge\/@ program classes
+-- and @mstg\/prod\/@ production-contract owners under their own
+-- shapes; this preflight admits neither by prefix. A class is a
+-- host launcher only when its exact internal name appears in the
+-- caller-supplied host list (there is no @$Host@-suffix or package
+-- guessing, and a listed host that is absent from the program
+-- refuses); a host must extend @java\/lang\/Object@ and its
+-- references are host references, never presented to
+-- @ghcjvm.rts.Loader.check@. Every other class is a guest: it must
+-- be structurally complete, declare exactly its entry name, extend
+-- @ghcjvm\/rts\/Code@ (or @ghcjvm\/rts\/Con@, the wide-Con companion
+-- shape @Loader.check@ routes to its strict companion rule), and
+-- every @CONSTANT_Class@ and descriptor type reference must satisfy
+-- the default-profile @Loader.allowed@ contract copied from
+-- production @Loader.java@ (own-module prefix derived from the
+-- declared name, the exact @java.lang@ and RTS allowlists, the
+-- @Con$@\/@UnboxedRet$@ prefix shapes, the exact bootstrap
+-- descriptors, direct-worker owners, and the wide-Con bounds
+-- carrier). This gate predicts @Loader.check@ on identity,
+-- superclass and references only: the real @Loader.check@ (verifier,
+-- @\<clinit\>@ ban, wide-Con body rule, bootstrap validation) stays
+-- required externally and is not replaced here. Pool facts
+-- (identity, superclass, class\/member\/descriptor refs) are
+-- resolved from the one strict 'walkPoolFull' snapshot, taken only
+-- after 'scanClass' has refused structurally incomplete bytes; the
+-- lenient bridge-gate pool scans are not re-run on this path, and
+-- no equivalence beyond @scanClass@-complete inputs is claimed.
+-- Coverage limit: identity\/superclass\/references only, not
+-- bytecode verifiability, @StackMapTable@, @\<clinit\>@, or
+-- bootstrap validation.
+-- See Note [Production ABI Preflight].
 module JvmEmitVerify
   ( EmitVerifyReport (..)
   , emitClassMinor
@@ -133,6 +169,12 @@ module JvmEmitVerify
   , loaderRefusedRefs
   , loaderAllowsRef
   , cpMemberRefs
+  , verifyProductionAbiClasses
+  , productionGuestSuperclasses
+  , productionHostSuperclass
+  , classFileDeclaredName
+  , classFileSuperclassName
+  , loaderAllowsGuestRef
   ) where
 
 import Data.Char (ord)
@@ -711,7 +753,7 @@ type MethodScan = ([Int], Int, [[Int]])
 scanClass :: BS.ByteString -> Maybe ([BS.ByteString], Maybe String, [MethodScan])
 scanClass bytes = do
   poolN <- word16beOpt (BS.take 2 (BS.drop 8 bytes))
-  (utf8s, classes, rest0) <- walkPoolFull poolN 1 (BS.drop 10 bytes) [] []
+  (utf8s, classes, _, _, _, rest0) <- walkPoolFull poolN 1 (BS.drop 10 bytes) [] [] [] [] []
   let utf8Map = Map.fromList utf8s
       utf8Of i = Map.findWithDefault BS.empty i utf8Map
   rest1 <- skipBytes 6 rest0
@@ -741,40 +783,57 @@ skipBytes n bs
   | BS.length bs >= n = Just (BS.drop n bs)
   | otherwise = Nothing
 
+-- | The one strict pool walk: @Utf8@, @Class@, @NameAndType@ and
+-- member-ref entries plus @MethodType@ descriptor indices, each in
+-- pool order, with the bytes after the pool. 'Nothing' on any
+-- truncation or unknown tag. Callers that need only a subset
+-- ignore the rest instead of re-walking the pool leniently.
 walkPoolFull :: Int -> Int -> BS.ByteString -> [(Int, BS.ByteString)]
+             -> [(Int, Int)] -> [(Int, (Int, Int))] -> [(Int, (Int, Int))]
              -> [(Int, Int)]
-             -> Maybe ([(Int, BS.ByteString)], [(Int, Int)], BS.ByteString)
-walkPoolFull poolN idx rest accU accC
-  | idx >= poolN = Just (reverse accU, reverse accC, rest)
+             -> Maybe ([(Int, BS.ByteString)], [(Int, Int)]
+                       , [(Int, (Int, Int))], [(Int, (Int, Int))]
+                       , [(Int, Int)], BS.ByteString)
+walkPoolFull poolN idx rest accU accC accN accM accD
+  | idx >= poolN = Just (reverse accU, reverse accC, reverse accN
+                         , reverse accM, reverse accD, rest)
   | otherwise = case BS.uncons rest of
       Nothing -> Nothing
       Just (tag, afterTag) -> case tag of
         1 -> do len <- rdU2 afterTag
                 (body, more) <- splitBytes len (BS.drop 2 afterTag)
-                walkPoolFull poolN (idx + 1) more ((idx, body) : accU) accC
-        5 -> skipPool 8 2 afterTag accC
-        6 -> skipPool 8 2 afterTag accC
-        3 -> skipPool 4 1 afterTag accC
-        4 -> skipPool 4 1 afterTag accC
+                walkPoolFull poolN (idx + 1) more ((idx, body) : accU) accC accN accM accD
+        5 -> skipPool 8 2 afterTag accC accN accM accD
+        6 -> skipPool 8 2 afterTag accC accN accM accD
+        3 -> skipPool 4 1 afterTag accC accN accM accD
+        4 -> skipPool 4 1 afterTag accC accN accM accD
         7 -> case rdU2 afterTag of
-               Just nameIdx -> skipPool 2 1 afterTag ((idx, nameIdx) : accC)
+               Just nameIdx -> skipPool 2 1 afterTag ((idx, nameIdx) : accC) accN accM accD
                Nothing -> Nothing
-        8 -> skipPool 2 1 afterTag accC
-        16 -> skipPool 2 1 afterTag accC
-        19 -> skipPool 2 1 afterTag accC
-        20 -> skipPool 2 1 afterTag accC
-        9 -> skipPool 4 1 afterTag accC
-        10 -> skipPool 4 1 afterTag accC
-        11 -> skipPool 4 1 afterTag accC
-        12 -> skipPool 4 1 afterTag accC
-        17 -> skipPool 4 1 afterTag accC
-        18 -> skipPool 4 1 afterTag accC
-        15 -> skipPool 3 1 afterTag accC
+        8 -> skipPool 2 1 afterTag accC accN accM accD
+        16 -> case rdU2 afterTag of
+                Just d -> skipPool 2 1 afterTag accC accN accM ((idx, d) : accD)
+                Nothing -> Nothing
+        19 -> skipPool 2 1 afterTag accC accN accM accD
+        20 -> skipPool 2 1 afterTag accC accN accM accD
+        9 -> memberRef afterTag
+        10 -> memberRef afterTag
+        11 -> memberRef afterTag
+        12 -> case pairU2 afterTag of
+                Just nd -> skipPool 4 1 afterTag accC ((idx, nd) : accN) accM accD
+                Nothing -> Nothing
+        17 -> skipPool 4 1 afterTag accC accN accM accD
+        18 -> skipPool 4 1 afterTag accC accN accM accD
+        15 -> skipPool 3 1 afterTag accC accN accM accD
         _ -> Nothing
   where
-    skipPool n step afterTag accC2 = do
+    skipPool n step afterTag accC2 accN2 accM2 accD2 = do
       more <- skipBytes n afterTag
-      walkPoolFull poolN (idx + step) more accU accC2
+      walkPoolFull poolN (idx + step) more accU accC2 accN2 accM2 accD2
+    pairU2 bs = (,) <$> rdU2 bs <*> rdU2 (BS.drop 2 bs)
+    memberRef at = case pairU2 at of
+      Just p -> skipPool 4 1 at accC accN ((idx, p) : accM) accD
+      Nothing -> Nothing
 
 splitBytes :: Int -> BS.ByteString -> Maybe (BS.ByteString, BS.ByteString)
 splitBytes n bs
@@ -988,3 +1047,334 @@ walkCode code = go 0 code False []
     isBranchOp op =
       (op >= 0x99 && op <= 0xA8) || op == 0xAA || op == 0xAB
         || op == 0xC6 || op == 0xC7 || op == 0xC8 || op == 0xC9
+
+-- ---------------------------------------------------------------------------
+-- Production-ABI preflight (see Note [Production ABI Preflight])
+-- ---------------------------------------------------------------------------
+
+-- | Superclasses a production guest may declare: @ghcjvm\/rts\/Code@
+-- for module classes and @ghcjvm\/rts\/Con@ for the wide-Con
+-- companions @Loader.check@ routes to its strict companion rule.
+-- Exact production @Loader.java@ superclass rule.
+-- See Note [Production ABI Preflight].
+productionGuestSuperclasses :: [String]
+productionGuestSuperclasses = ["ghcjvm/rts/Code", "ghcjvm/rts/Con"]
+
+-- | The one superclass a declared production host launcher may
+-- declare (@java\/lang\/Object@, as @JvmProductionLower@ emits).
+-- See Note [Production ABI Preflight].
+productionHostSuperclass :: String
+productionHostSuperclass = "java/lang/Object"
+
+-- | Declared @this_class@ internal name of a class file, resolved
+-- through its @CONSTANT_Class@ pool entry; 'Nothing' when the pool
+-- cannot be walked or the index is zero\/unresolved.
+-- See Note [Production ABI Preflight].
+classFileDeclaredName :: BS.ByteString -> Maybe String
+classFileDeclaredName bytes = parseProdPool bytes >>= ppDeclared
+
+-- | Declared @super_class@ internal name of a class file, resolved
+-- through its @CONSTANT_Class@ pool entry; 'Nothing' when the pool
+-- cannot be walked or the index is zero\/unresolved (an interface,
+-- or @super_class@ @0@, which @Loader.check@ refuses as no
+-- superclass).
+-- See Note [Production ABI Preflight].
+classFileSuperclassName :: BS.ByteString -> Maybe String
+classFileSuperclassName bytes = parseProdPool bytes >>= ppSuper
+
+-- | Pool facts for the production preflight, resolved once from
+-- the single strict 'walkPoolFull' walk: declared this\/super
+-- names, every @CONSTANT_Class@ name (in 'cpClassRefs' order,
+-- reverse pool order, so the first refused reference named is
+-- unchanged), every member reference (pool order, as
+-- 'cpMemberRefs'), and every @NameAndType@\/@MethodType@
+-- descriptor string (pool order across both entry kinds).
+-- Unresolved entries are dropped, exactly as the lenient scans
+-- dropped them; the preflight reaches this only on
+-- @scanClass@-complete bytes, so an unreadable pool here fails
+-- closed as structurally incomplete.
+-- See Note [Production ABI Preflight].
+data ProdPool = ProdPool
+  { ppDeclared :: Maybe String
+  , ppSuper :: Maybe String
+  , ppClassRefs :: [String]
+  , ppMembers :: [(String, String, String)]
+  , ppDescs :: [String]
+  }
+
+parseProdPool :: BS.ByteString -> Maybe ProdPool
+parseProdPool bytes = do
+  poolN <- word16beOpt (BS.take 2 (BS.drop 8 bytes))
+  (utf8s, classes, nts, members, mtDescs, rest0) <-
+    walkPoolFull poolN 1 (BS.drop 10 bytes) [] [] [] [] []
+  let utf8Map = Map.fromList utf8s
+      classMap = Map.fromList classes
+      ntMap = Map.fromList nts
+      resolveAt off = do
+        idx <- rdU2 (BS.drop off rest0)
+        if idx == 0 then Nothing else nameOfClass idx
+      nameOfClass idx = do
+        nameIdx <- Map.lookup idx classMap
+        body <- Map.lookup nameIdx utf8Map
+        Just (map (toEnum . fromEnum) (BS.unpack body))
+      utf8Of idx = map (toEnum . fromEnum) . BS.unpack <$> Map.lookup idx utf8Map
+      descOrder = map snd (sort (mtDescs ++ [(e, d) | (e, (_, d)) <- nts]))
+      resolveMember (_, (ci, ni)) = do
+        owner <- nameOfClass ci
+        (nIdx, dIdx) <- Map.lookup ni ntMap
+        member <- utf8Of nIdx
+        desc <- utf8Of dIdx
+        pure (owner, member, desc)
+  -- A class row maps a Class index to a Utf8 index. Resolve the
+  -- Class index, never the Utf8 index as if it were a second Class.
+  -- Every row must resolve. Dropping a failed lookup would omit a
+  -- guest reference from the Loader allowlist check.
+  refs <- mapM (nameOfClass . fst) (reverse classes)
+  memberRefs <- mapM resolveMember members
+  descriptors <- mapM utf8Of descOrder
+  Just ProdPool
+    { ppDeclared = resolveAt 2
+    , ppSuper = resolveAt 4
+    , ppClassRefs = refs
+    , ppMembers = memberRefs
+    , ppDescs = descriptors
+    }
+
+-- | @Loader.allowed@ verdict for one guest reference under the
+-- default profile (no opt-in host FFI): primitive cores pass, then
+-- the own-module prefix (equal or @prefix$@-nested), the exact RTS
+-- and @java.lang@ allowlists, and the @Con$@\/@UnboxedRet$@ prefix
+-- shapes. Copied from production @Loader.java@ ('allowed').
+-- See Note [Production ABI Preflight].
+loaderAllowsGuestRef :: String -> String -> Bool
+loaderAllowsGuestRef prefix ref0
+  | length core == 1 = True
+  | core == prefix = True
+  | startsWithDollar core prefix = True
+  | core `Set.member` loaderRtsSet = True
+  | core `Set.member` loaderJavaSet = True
+  | "ghcjvm/rts/Con$" `isPrefixOf` core = True
+  | "ghcjvm/rts/UnboxedRet$" `isPrefixOf` core = True
+  | otherwise = False
+  where core = coreTypeName ref0
+
+-- | Exact bootstrap descriptors @Loader.descriptor@ exempts
+-- (@BOOTSTRAP_DESCS@, @FFI_BOOTSTRAP_DESCS@, @IMPORT_BOOTSTRAP_DESCS@,
+-- @CAF_BOOTSTRAP_DESCS@, @CONDY_BOOTSTRAP_DESCS@,
+-- @CAS_BOOTSTRAP_DESCS@, @SPEC_BOOTSTRAP_DESCS@ in @Loader.java@).
+-- See Note [Production ABI Preflight].
+bootstrapExactDescriptors :: Set String
+bootstrapExactDescriptors = Set.fromList
+  [ "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;"
+  , "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;I)Ljava/lang/invoke/CallSite;"
+  , "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;)Ljava/lang/invoke/CallSite;"
+  , "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Ljava/lang/invoke/CallSite;"
+  , "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/invoke/CallSite;"
+  , "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;"
+  , "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;I)Ljava/lang/Object;"
+  , "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;I)Ljava/lang/invoke/CallSite;"
+  ]
+
+-- | Module prefix of a declared guest name: the name truncated at
+-- its first @$@ (companions share their module class's prefix, as
+-- @Loader.loadCompanions@ passes the module prefix).
+-- See Note [Production ABI Preflight].
+guestModulePrefix :: String -> String
+guestModulePrefix = takeWhile (/= '$')
+
+-- | True for a statically-bound direct-worker method reference
+-- (@Loader.isDirectWorkerRef@): an @hs\/@ owner, a
+-- @b\<N\>$direct\/$sdirect\/$pure\/$pureRec\/$unboxed\/$jvmDirect@
+-- name, and a @Fiber@-led descriptor.
+-- See Note [Production ABI Preflight].
+isProductionDirectWorkerRef :: (String, String, String) -> Bool
+isProductionDirectWorkerRef (owner, name, desc) =
+  "hs/" `isPrefixOf` owner
+    && isDirectWorkerName name
+    && "(Lghcjvm/rts/Fiber;" `isPrefixOf` desc
+
+-- | @Loader.isDirectWorkerName@: @b\<digits\>$@ plus one of the six
+-- worker suffixes, exactly.
+-- See Note [Production ABI Preflight].
+isDirectWorkerName :: String -> Bool
+isDirectWorkerName name = case name of
+  ('b' : rest) -> case span isDigit10 rest of
+    (digits, '$' : suffix)
+      | not (null digits) -> suffix `elem`
+          ["direct", "sdirect", "pure", "pureRec", "unboxed", "jvmDirect"]
+    _ -> False
+  _ -> False
+  where isDigit10 c = c >= '0' && c <= '9'
+
+-- | Class types named by one field or method descriptor, in order:
+-- @L...;@ cores (array brackets stripped). A malformed descriptor
+-- (unterminated @L@, missing return type, empty) yields one
+-- @\<malformed-descriptor>@ sentinel core, which no allowlist admits,
+-- so it fails closed at the caller.
+-- See Note [Production ABI Preflight].
+descriptorClassTypes :: String -> [String]
+descriptorClassTypes desc
+  | desc `Set.member` bootstrapExactDescriptors = []
+  | otherwise = case desc of
+      ('(' : rest) -> methodTypes rest
+      _ -> fst (fieldType desc)
+  where
+    methodTypes s = case s of
+      (')' : ret) -> fst (fieldType ret)
+      [] -> ["<malformed-descriptor>"]
+      _ -> let (ts, s') = fieldType s in ts ++ methodTypes s'
+    fieldType s = case dropWhile (== '[') s of
+      ('L' : rest) -> case break (== ';') rest of
+        (nm, ';' : more) -> ([nm], more)
+        _ -> (["<malformed-descriptor>"], "")
+      (_ : more) -> ([], more)
+      [] -> (["<malformed-descriptor>"], "")
+
+-- | Production-ABI preflight before jar packaging (see Note
+-- [Production ABI Preflight]): 'hostNames' are the exact internal
+-- names of the program's host launcher classes (empty for a
+-- program launched by an external RTS launcher); every named host
+-- must be present. Every unlisted class is a guest and must
+-- satisfy the full guest contract. Fails closed naming the first
+-- offending class and cause. The real @Loader.check@ remains
+-- required externally for every guest.
+verifyProductionAbiClasses :: [String] -> [(String, BS.ByteString)]
+                            -> Either String EmitVerifyReport
+verifyProductionAbiClasses hostNames classes
+  | null classes =
+      Left "production-abi: empty program has no classes to verify"
+  | any null hostNames =
+      Left "production-abi: empty host class name in configuration"
+  | otherwise = case firstDuplicate (map fst classes) of
+      Just dup -> Left ("production-abi: duplicate class name " ++ dup)
+      Nothing -> case missingHost of
+        Just h -> Left ("production-abi: host class " ++ h
+          ++ " missing from program")
+        Nothing -> do
+          smts <- mapM checkOne classes
+          Right (EmitVerifyReport (length classes)
+            (length (filter id smts)) totalBytes)
+  where
+    hostSet = Set.fromList hostNames
+    programSet = Set.fromList (map fst classes)
+    missingHost = case [h | h <- hostNames, Set.notMember h programSet] of
+      (h : _) -> Just h
+      [] -> Nothing
+    totalBytes = sum (map (BS.length . snd) classes)
+    checkOne (name, bytes)
+      | BS.length bytes < 10 =
+          Left ("production-abi: class file too short in " ++ name)
+      | magic /= [0xCA, 0xFE, 0xBA, 0xBE] =
+          Left ("production-abi: bad magic in " ++ name)
+      | minor /= Just emitClassMinor || major /= Just emitClassMajor =
+          Left ("production-abi: bad version in " ++ name
+            ++ " (want minor 0 major 69)")
+      | poolBad =
+          Left ("production-abi: oversize constant pool in " ++ name)
+      | otherwise = case scanClass bytes of
+          Nothing -> Left ("production-abi: class " ++ name
+            ++ " is not structurally complete")
+          Just (_, _, methods) -> case parseProdPool bytes of
+            Nothing -> Left ("production-abi: class " ++ name
+              ++ " is not structurally complete")
+            Just pool -> do
+              let hasSmt = any (\(_, _, ss) -> not (null ss)) methods
+              checkIdentity name pool
+              if Set.member name hostSet
+                then checkHostSuper name pool >> Right hasSmt
+                else checkGuest name pool >> Right hasSmt
+      where
+        magic = map fromEnum (BS.unpack (BS.take 4 bytes))
+        minor = word16beOpt (BS.take 2 (BS.drop 4 bytes))
+        major = word16beOpt (BS.take 2 (BS.drop 6 bytes))
+        poolBad = case word16beOpt (BS.take 2 (BS.drop 8 bytes)) of
+          Just n -> poolCountOversize n
+          Nothing -> True
+
+-- | Both roles must declare exactly their entry name.
+-- See Note [Production ABI Preflight].
+checkIdentity :: String -> ProdPool -> Either String ()
+checkIdentity name pool = case ppDeclared pool of
+  Just d
+    | d == name -> Right ()
+    | otherwise -> Left ("production-abi: class " ++ name
+        ++ " declares this_class " ++ d ++ " (entry-name mismatch)")
+  Nothing -> Left ("production-abi: class " ++ name
+    ++ " has unresolved this_class")
+
+-- | A named host launcher must extend @java\/lang\/Object@; its
+-- references are host references and are not guest-constrained.
+-- See Note [Production ABI Preflight].
+checkHostSuper :: String -> ProdPool -> Either String ()
+checkHostSuper name pool = case ppSuper pool of
+  Just s
+    | s == productionHostSuperclass -> Right ()
+    | otherwise -> Left ("production-abi: host class " ++ name
+        ++ " superclass must be " ++ productionHostSuperclass
+        ++ ", got " ++ s)
+  Nothing -> Left ("production-abi: host class " ++ name
+    ++ " has unresolved superclass")
+
+-- | Guest contract: @Code@\/@Con@ superclass plus every class and
+-- descriptor reference @Loader.allowed@-clean (direct-worker and
+-- wide-Con bounds-carrier exemptions as in @Loader.check@).
+-- See Note [Production ABI Preflight].
+checkGuest :: String -> ProdPool -> Either String ()
+checkGuest name pool = case ppSuper pool of
+  Nothing -> Left ("production-abi: guest class " ++ name
+    ++ " has unresolved superclass")
+  Just sup
+    | sup `notElem` productionGuestSuperclasses ->
+        Left ("production-abi: guest class " ++ name
+          ++ " superclass must be ghcjvm/rts/Code or ghcjvm/rts/Con, got " ++ sup)
+    | otherwise -> checkGuestRefs name sup pool
+
+-- | Guest reference scan over @CONSTANT_Class@ entries, direct
+-- workers, and name-and-type\/method-type descriptors.
+-- See Note [Production ABI Preflight].
+checkGuestRefs :: String -> String -> ProdPool -> Either String ()
+checkGuestRefs name sup pool
+  | not (null badWorkers) =
+      Left ("production-abi: guest class " ++ name
+        ++ " references non-worker member " ++ badWorkers)
+  | otherwise = case badRefs of
+      (r : _) -> Left ("production-abi: guest class " ++ name ++ " references "
+        ++ r
+        ++ ", outside its module, the runtime allowlist and the java.lang allowlist")
+      [] -> case badDesc of
+        Just d -> Left ("production-abi: guest class " ++ name
+          ++ " descriptor references " ++ d
+          ++ ", outside its module, the runtime allowlist and the java.lang allowlist")
+        Nothing -> Right ()
+  where
+    prefix = guestModulePrefix name
+    memberRefs = ppMembers pool
+    workerOwners = Set.fromList
+      -- Loader.directWorkerOwners excludes same-module references.
+      -- A module may read its own fields and call its own workers.
+      [o | r@(o, _, _) <- memberRefs, isProductionDirectWorkerRef r
+         , o /= name, o /= prefix, not (startsWithDollar o prefix)
+         , not (startsWithDollar name o), not (startsWithDollar o name)]
+    badWorkers = case [show (o, n, d)
+                       | r@(o, n, d) <- memberRefs
+                       , Set.member o workerOwners
+                       , not (isProductionDirectWorkerRef r)] of
+      (b : _) -> b
+      [] -> ""
+    refs = ppClassRefs pool
+    badRefs = [r | r <- refs, not (guestRefOk r)]
+    guestRefOk r0 =
+      let core = coreTypeName r0
+      in loaderAllowsGuestRef prefix r0
+        || Set.member core workerOwners
+        || (sup == "ghcjvm/rts/Con"
+            && core == "java/lang/IndexOutOfBoundsException")
+    descTypes = [t | d <- ppDescs pool
+                   , not (d `Set.member` bootstrapExactDescriptors)
+                   , t <- descriptorClassTypes d]
+    -- Descriptor types get no direct-worker or wide-Con IOOBE
+    -- exemption: @Loader.descriptor@ routes them only through
+    -- @allowed@ (those exemptions cover @ClassEntry@ refs only).
+    badDesc = case [t | t <- descTypes, not (loaderAllowsGuestRef prefix t)] of
+      (t : _) -> Just t
+      [] -> Nothing

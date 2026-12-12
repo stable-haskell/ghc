@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _jvm_test_cache import cached_javac, find_banned_git_log_s
 ROOT = Path(__file__).resolve().parents[2]
-BIN = ROOT / ".build/goal0037/stage1/ghc"
+BIN = Path(os.environ.get("GHC_JVM_EXE_GHC", ROOT / ".build/goal0037/stage1/ghc")).resolve()
 OWNED = [ROOT / n for n in ("native-hs/ghcd/GhcdMain.hs", "native-hs/mstg/StgMultiTargetPipeline.hs")]
 HDR = {"format": "jstg", "interface": {"hash": "0" * 32, "imports": []}, "opt": "-O0", "opt_flags": [],
        "producer": {"frontend": "ghc-jvm-frontend 0.1", "ghc": "9.14"},
@@ -123,10 +123,42 @@ class BootArchiveTriad(unittest.TestCase):
         self.assert_jar(jar)
 
     def test_regression_make_c_multitarget_library_allowed(self):
+        # Regression (job1922): library -c fabricated first-binder entry
+        # `answer`, refused by JVM arity + LLVM result-type inference.
+        arts = {"jvm": (".jar", b"PK"), "llvm": (".bc", b"BC\xc0\xde"),
+                "clr": (".dll", b"MZ"), "wasmgc": (".wasm", b"\x00asm")}
         od = self.work / "od-multi"
         p = run([str(BIN), "--make", "-c", "--target=jvm", "--target=llvm", "--target=clr", "--target=wasmgc", "-odir", str(od), "Lib.hs"], self.work, timeout=600, env=self.env)
         self.assertEqual(p.returncode, 0, (p.stdout + p.stderr)[-2000:])
-        self.assertTrue((od / "Lib.jar").is_file() and (od / "Lib.bc").is_file())
+        for tgt, (suf, magic) in arts.items():
+            f = od / f"Lib{suf}"
+            self.assertTrue(f.is_file() and f.stat().st_size > 8, tgt)
+            self.assertTrue(f.read_bytes().startswith(magic), tgt)
+        self.assert_jar(od / "Lib.jar")
+        # (+) whole-module wasm exports the top under its own name, no fabricated entry
+        self.assertIn(b"answer", (od / "Lib.wasm").read_bytes())
+        # (+) each non-JVM target alone is a whole-module library compile
+        for tgt, (suf, magic) in arts.items():
+            if tgt == "jvm": continue
+            od1 = self.work / f"od-only-{tgt}"
+            p = run([str(BIN), "--make", "-c", f"--target={tgt}", "-odir", str(od1), "Lib.hs"], self.work, timeout=600, env=self.env)
+            self.assertEqual(p.returncode, 0, (tgt, p.stdout + p.stderr)[-1000:])
+            f = od1 / f"Lib{suf}"; self.assertTrue(f.is_file() and f.read_bytes().startswith(magic), tgt)
+        # (+) real chain shape: LibB library root importing LibA, multi-target
+        (self.work / "LibA.hs").write_text("module LibA where\nbaseVal = 40 + 2\n")
+        (self.work / "LibB.hs").write_text("module LibB where\nimport LibA\nmidVal = LibA.baseVal\n")
+        od2 = self.work / "od-chain"
+        p = run([str(BIN), "--make", "-c", "--target=jvm", "--target=llvm", "--target=clr", "--target=wasmgc", "-odir", str(od2), "LibB.hs"], self.work, timeout=600, env=self.env)
+        self.assertEqual(p.returncode, 0, (p.stdout + p.stderr)[-2000:])
+        for tgt, (suf, magic) in arts.items():
+            f = od2 / f"LibB{suf}"
+            self.assertTrue(f.is_file() and f.read_bytes().startswith(magic), tgt)
+    def test_negative_library_native_target_refuses_no_artifact(self):
+        od = self.work / "od-native"
+        p = run([str(BIN), "--make", "-c", "--target=arm64-elf", "-odir", str(od), "Lib.hs"], self.work, timeout=600, env=self.env)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse((od / "Lib.arm64.elf").exists())
+        self.assertFalse((od / "Lib.jar").exists())
     def test_regression_no_boot_flag_refuses_prune(self):
         p, jar = self.exe("plain", ["--target=jvm", "-o", "OUT", "Lib.jstg.json", "Util.jstg.json"])
         self.assertNotEqual(p.returncode, 0); self.assertFalse(jar.exists())

@@ -4817,6 +4817,139 @@ isMetaGlobal ident =
    in "$tc" `isPrefixOf` nm || "$krep" `isPrefixOf` nm
         || "krep" `isPrefixOf` nm
 
+-- Note [Canonical Num Int Dictionary Application (CLR)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- At -O0 a pinned-GHC @Int@ arithmetic site is the class selector
+-- applied to the dictionary: @op $fNumInt x y@ with @op@ a
+-- @GHC.Internal.Num@ class-op external (see the JVM twin in
+-- @MstgToJvmClass@, Note [Canonical Num Int Dictionary
+-- Application]). The canonical @$fNumInt@ methods are total
+-- @Int#@ primop wrappers (@+#@/@-#@/@*#@, @negateInt#@,
+-- @abs@ as @x >=# 0 ? x : negateInt# x@, @signum@ as
+-- @x ># 0 ? 1 : x ==# 0 ? 0 : -1@). When -- and only when -- the
+-- head is a canonical @GHC.Internal.Num@ class op and the first
+-- supplied argument is the canonical @$fNumInt@ dictionary, the
+-- remaining explicit arguments lower on the boxed-@Int@ ABI:
+-- unbox each @I#@ cell (its @int@ field rides the 'ConData'
+-- @x0@ lane; a canonically boxed @Int64@ capture unboxes
+-- directly), run the 64-bit primop lane, and rebox through the
+-- document's own @I#@ 'ConFields' shape, so the result is
+-- indistinguishable from a constructed @I#@. Any other
+-- dictionary, operation (@fromInteger@ takes an @Integer@), or
+-- arity keeps the existing path untouched: saturated-only here,
+-- under\/over-application refuses loudly by name.
+-- See Note [Canonical Num Int Dictionary Application (CLR)].
+
+-- | Qualified constructor key for the boxed-@Int@ cell.
+numIntIzhKey :: String
+numIntIzhKey = "ghc-internal.GHC.Internal.Types.I#"
+
+-- | Canonical @GHC.Internal.Num@ class op with a total @Int@
+-- instance method: explicit-argument count (@+@/@-@/@*@ take two,
+-- @negate@/@abs@/@signum@ take one). Identity is the fully
+-- qualified canonical name, never a source-level name.
+numIntOpOfIdent :: Ast.AstIdent -> Maybe (String, Int)
+numIntOpOfIdent ident
+  | Ast.identUnit ident == Just "ghc-internal"
+    && Ast.identModule ident == Just "GHC.Internal.Num"
+    && Ast.identNamespace ident == "v" = case Ast.identName ident of
+      "+" -> Just ("+", 2)
+      "-" -> Just ("-", 2)
+      "*" -> Just ("*", 2)
+      "negate" -> Just ("negate", 1)
+      "abs" -> Just ("abs", 1)
+      "signum" -> Just ("signum", 1)
+      _ -> Nothing
+  | otherwise = Nothing
+
+-- | The canonical @$fNumInt@ dictionary identity, as the first
+-- supplied argument of a class-op application.
+isCanonicalNumIntDictApp :: [Ast.AstArg] -> Bool
+isCanonicalNumIntDictApp (Ast.AstVar ident : _) =
+  Ast.identUnit ident == Just "ghc-internal"
+    && Ast.identModule ident == Just "GHC.Internal.Num"
+    && Ast.identNamespace ident == "v"
+    && Ast.identName ident == "$fNumInt"
+isCanonicalNumIntDictApp _ = False
+
+-- | Unbox one boxed-@Int@ operand to a bare 64-bit lane (see Note
+-- [Canonical Num Int Dictionary Application (CLR)]): an @I#@
+-- 'ConData' cell reads its @x0@ field; a canonically boxed
+-- @Int64@ capture ('boxCanon' at Pap\/direct-call sites) unboxes
+-- directly; a bare scalar passes through (widened). Anything
+-- else refuses by name.
+unboxBoxedInt :: (CilType, [CilInstr]) -> Lower [CilInstr]
+unboxBoxedInt (TInt64, code) = return code
+unboxBoxedInt (TInt32, code) = return (code ++ [IConv ConvI8])
+unboxBoxedInt (TClass r, code)
+  | r == conDataRef = return (code ++ [ILdFld conDataX0])
+unboxBoxedInt (TObject, code) = do
+  slot <- freshSlot TObject
+  conL <- freshLabel "numInt$con"
+  doneL <- freshLabel "numInt$done"
+  return (code ++ [IStLoc slot
+    , ILdLoc slot, IIsInst (TClass conDataRef), IBrTrue conL
+    , ILdLoc slot, IUnboxAny TInt64, IBr doneL
+    , ILabel conL, ILdLoc slot, ICastClass (TClass conDataRef)
+    , ILdFld conDataX0, ILabel doneL])
+unboxBoxedInt (ty, _) =
+  throwL ("Num Int operation needs a boxed Int, found " ++ show ty)
+
+-- | Lower a saturated canonical @Num Int@ application (see Note
+-- [Canonical Num Int Dictionary Application (CLR)]): unbox the
+-- explicit arguments, run the primop lane, rebox as @I#@ through
+-- the document's own constructor shape.
+lowerNumIntApp :: String -> Int -> Ast.AstIdent -> [Ast.AstArg]
+  -> Lower (CilType, [CilInstr])
+lowerNumIntApp opName arity fun args = case drop 1 args of
+  rest
+    | length rest /= arity ->
+        throwL ("unsupported Num Int application arity: " ++ identKey fun
+          ++ " takes " ++ show arity ++ " explicit arguments, got "
+          ++ show (length rest))
+    | otherwise -> do
+        lowered <- mapM lowerArg rest
+        unboxed <- mapM unboxBoxedInt lowered
+        result <- numIntCombine opName unboxed
+        reboxBoxedInt result
+  where
+    numIntCombine :: String -> [[CilInstr]] -> Lower [CilInstr]
+    numIntCombine name operands = case (name, operands) of
+      ("+", [a, b]) -> return (a ++ b ++ [IAdd])
+      ("-", [a, b]) -> return (a ++ b ++ [ISub])
+      ("*", [a, b]) -> return (a ++ b ++ [IMul])
+      ("negate", [a]) -> return (a ++ [INeg])
+      ("abs", [a]) -> do
+        slot <- freshSlot TInt64
+        doneL <- freshLabel "numAbs$done"
+        return (a ++ [IStLoc slot
+          , ILdLoc slot, ILdcI8 0, IClt, IBrFalse doneL
+          , ILdLoc slot, INeg, IStLoc slot
+          , ILabel doneL, ILdLoc slot])
+      ("signum", [a]) -> do
+        slot <- freshSlot TInt64
+        posL <- freshLabel "numSg$pos"
+        zeroL <- freshLabel "numSg$zero"
+        doneL <- freshLabel "numSg$done"
+        return (a ++ [IStLoc slot
+          , ILdLoc slot, ILdcI8 0, ICgt, IBrTrue posL
+          , ILdLoc slot, ILdcI8 0, ICeq, IBrTrue zeroL
+          , ILdcI8 (-1), IBr doneL
+          , ILabel posL, ILdcI8 1, IBr doneL
+          , ILabel zeroL, ILdcI8 0
+          , ILabel doneL])
+      _ -> throwL ("unsupported Num Int operation: " ++ opName)
+    reboxBoxedInt :: [CilInstr] -> Lower (CilType, [CilInstr])
+    reboxBoxedInt result = do
+      env <- askEnv
+      case Map.lookup numIntIzhKey (leCons env) of
+        Just shape@(ConFields _ [rep])
+          | Ast.repSpelling rep `elem` ["int", "int64"] ->
+              case lowerConShape numIntIzhKey shape [(TInt64, result)] of
+                Right val -> return val
+                Left err -> throwL err
+        _ -> throwL "Num Int operation needs the I# constructor shape"
+
 -- | Resolve a variable: parameters (argument slots) first, then
 -- let-bound locals, then lambda-lifted locals (an inline 'Pap'
 -- capturing the lifted free variables), then value-position globals
@@ -4973,6 +5106,13 @@ lowerExpr expr = case expr of
   Ast.AstApp fun args
     | Just builtin <- matchCanonBuiltin fun args ->
         lowerCanonBuiltin builtin args
+    -- See Note [Canonical Num Int Dictionary Application (CLR)]:
+    -- a canonical @GHC.Internal.Num@ class op applied to the
+    -- @$fNumInt@ dictionary lowers to the real boxed-@Int@
+    -- primop lane; any other dictionary keeps the general path.
+    | Just (numOp, numArity) <- numIntOpOfIdent fun
+      , isCanonicalNumIntDictApp args ->
+        lowerNumIntApp numOp numArity fun args
     -- See Note [Frozen Call Stacks and IO Errors]: a
     -- 'withFrozenCallStack' application whose body observes the stack
     -- refuses loudly here with the historical higher-order class
