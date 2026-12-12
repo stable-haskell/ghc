@@ -345,4 +345,16 @@ release completion claims still require their actual technical outcomes.
   Pixel sweeps until `temurin-jar` reaches 100% conformance, then run a final
   `graal-jar` parity validation sweep. Redirect the freed Darwin Mac capacity
   to quiet-host `INV-TEST-004` perf sweeps and faster `temurin-jar` runs.
+- **Goal 0037 Production Cutover & Retirement of `jvm/compiler/` (User
+  Decision, 2026-12-12):** Finish Goal 0037 completely and retire the old
+  split Java compiler approach (`jvm/compiler/`), following this exact cutover
+  ladder:
+  1. **P0 Milestone 1:** Compile all **207 `boot-archive` modules** directly
+     through `exe:ghc` (`MstgToJvmClass.hs`) to HotSpot-verified `.jar`s with
+     zero `jvm/compiler/` Java subprocesses.
+  2. **P0 Milestone 2:** Flip `pixel.sh` / `testsuite-closure` and Suite-37 /
+     NoFib perf runners onto `exe:ghc` (`MstgToJvmClass.hs`).
+  3. **P0 Milestone 3 (Goal 0037 DONE):** Clean Hadrian-free `stage1 -> stage2`
+     self-host on macOS + Linux-9, **delete `jvm/compiler/`** (keeping only
+     `jvm/rts/`), and verify `INV-COMP-006` (zero Python) end-to-end.
 
