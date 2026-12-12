@@ -4,6 +4,7 @@
 -- Capture post-unarisation STG before GHC emits native code.
 module GHC.Driver.MstgCapture
   ( captureDriverSources
+  , captureExecutableSources
   , runCapture
   ) where
 
@@ -66,7 +67,24 @@ import GHC.Types.SourceError (throwErrors)
 -- before returning so scheduling cannot affect link order.
 captureDriverSources
   :: FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> IO (Either String [MstgModule])
-captureDriverSources libdir optArg flags includes sources
+captureDriverSources = captureWith Library
+
+-- Note [GHC owns IO startup]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Preserve the pinned frontend's root for executable builds. Its :Main.main
+-- calls runMainIO around the user action. Libraries can declare a module
+-- Main without an IO entry, so they suppress that demand. Neither mode links
+-- native objects: the target backend consumes the captured STG.
+captureExecutableSources
+  :: FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> IO (Either String [MstgModule])
+captureExecutableSources = captureWith Executable
+
+data CaptureMode = Library | Executable
+
+captureWith
+  :: CaptureMode -> FilePath -> String -> [String] -> [FilePath] -> [FilePath]
+  -> IO (Either String [MstgModule])
+captureWith mode libdir optArg flags includes sources
   | optArg `notElem` ["-O0", "-O1", "-O2"] =
       pure (Left ("capture: unsupported optimization flag " ++ optArg ++ " (want -O0, -O1 or -O2)"))
   | null libdir =
@@ -89,7 +107,7 @@ captureDriverSources libdir optArg flags includes sources
                 [] -> do
                   tmp <- getTemporaryDirectory
                   bracket (mkdtemp (tmp </> "ghc-capture-")) removePathForcibly
-                    (runCapture libdir optArg flags includes (nub sources))
+                    (runCaptureWith mode libdir optArg flags includes (nub sources))
 
 -- | The shared capture core: one 'G.runGhc' session over actual target
 -- paths with every artifact isolated under @scratch@. The caller owns
@@ -98,7 +116,12 @@ captureDriverSources libdir optArg flags includes sources
 runCapture
   :: FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> FilePath
   -> IO (Either String [MstgModule])
-runCapture libdir optArg flags includes sources scratch = do
+runCapture = runCaptureWith Library
+
+runCaptureWith
+  :: CaptureMode -> FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> FilePath
+  -> IO (Either String [MstgModule])
+runCaptureWith mode libdir optArg flags includes sources scratch = do
   let objDir = scratch </> "obj"
       hiDirS = scratch </> "hi"
       hieDirS = scratch </> "hie"
@@ -117,9 +140,10 @@ runCapture libdir optArg flags includes sources scratch = do
     unless (null leftover) (liftIO (ioError (userError ("unexpected GHC flags: " ++ show (map G.unLoc leftover)))))
     liftIO (initUniqSupply (initialUnique df1) (uniqueIncrement df1))
     let df2 = df1
-          -- The target linker owns entry selection. Suppress GHC's native
-          -- Main.main demand and synthetic :Main wrapper during STG capture.
-          { mainModuleNameIs = mkModuleName ":Main"
+          -- See Note [GHC owns IO startup].
+          { mainModuleNameIs = case mode of
+              Library -> mkModuleName ":Main"
+              Executable -> mainModuleNameIs df1
           , objectDir = Just objDir
           , hiDir = Just hiDirS
           , hieDir = Just hieDirS

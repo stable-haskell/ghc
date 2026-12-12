@@ -66,6 +66,7 @@ executable ghcd
                     ../llvm
                     ../wasmgc
                     ../driver
+                    ../plan
   build-depends:
       base >= 4.18 && < 5
     , bytestring
@@ -105,23 +106,30 @@ executable ghcd
     , CilBlobSig
     , CilDllWriter
     , CilSimOracle
+    , ClassFileWriter
     , CodeAtom
     , DeclSccGraph
     , DeclSccReproWaves
     , DeclSccToMstg
     , ElfVerifier
     , ElfWriter
+    , EnvelopePackager
+    , ExecutableJarAssembler
+    , FinishedMethod
     , GhcClrRtsGen
     , GotImageSection
     , HindleyMilnerTc
     , JarWriter
     , Jstg.Ast
     , Jstg.Json
+    , Jstg.SrcLocRewrite
     , JstgToCil
     , JvmClosureLower
     , JvmEmitVerify
     , JvmPrimopLower
     , JvmProductionBootIndex
+    , JvmProductionExecutable
+    , JvmProductionJarInputs
     , JvmProductionLower
     , JvmProductionStatics
     , MstgLibraryTargets
@@ -135,7 +143,11 @@ executable ghcd
     , LlvmProtoTable
     , LlvmTypedClosureBuilder
     , MachOVerifier
+    , MetadataPrunePlan
+    , MetadataReachability
     , MachOWriter
+    , ModuleFastPathMethods
+    , ModuleTailLower
     , MstgAst
     , MstgBridge
     , MstgCasHasher
@@ -154,6 +166,7 @@ executable ghcd
     , MstgToX86_64Atoms
     , MstgTotal
     , ParallelUnitParser
+    , PlanModel
     , PeCliVerifier
     , PeCoffVerifier
     , PeCoffWriter
@@ -212,6 +225,7 @@ executable ghc
                     ../llvm
                     ../wasmgc
                     ../driver
+                    ../plan
   build-depends:
       base >= 4.18 && < 5
     , bytestring
@@ -251,23 +265,30 @@ executable ghc
     , CilBlobSig
     , CilDllWriter
     , CilSimOracle
+    , ClassFileWriter
     , CodeAtom
     , DeclSccGraph
     , DeclSccReproWaves
     , DeclSccToMstg
     , ElfVerifier
     , ElfWriter
+    , EnvelopePackager
+    , ExecutableJarAssembler
+    , FinishedMethod
     , GhcClrRtsGen
     , GotImageSection
     , HindleyMilnerTc
     , JarWriter
     , Jstg.Ast
     , Jstg.Json
+    , Jstg.SrcLocRewrite
     , JstgToCil
     , JvmClosureLower
     , JvmEmitVerify
     , JvmPrimopLower
     , JvmProductionBootIndex
+    , JvmProductionExecutable
+    , JvmProductionJarInputs
     , JvmProductionLower
     , JvmProductionStatics
     , MstgLibraryTargets
@@ -281,7 +302,11 @@ executable ghc
     , LlvmProtoTable
     , LlvmTypedClosureBuilder
     , MachOVerifier
+    , MetadataPrunePlan
+    , MetadataReachability
     , MachOWriter
+    , ModuleFastPathMethods
+    , ModuleTailLower
     , MstgAst
     , MstgBridge
     , MstgCasHasher
@@ -300,6 +325,7 @@ executable ghc
     , MstgToX86_64Atoms
     , MstgTotal
     , ParallelUnitParser
+    , PlanModel
     , PeCliVerifier
     , PeCoffVerifier
     , PeCoffWriter

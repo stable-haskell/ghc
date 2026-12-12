@@ -31,6 +31,7 @@ module EnvelopePackager
   ( PackagedEnvelope (..)
   , normalizeNixStoreLibraryPath
   , packageEnvelope
+  , entryText
   , packageEnvelopesToJar
   , helloPackagedEnvelope
   , rewriteSrcLocFileArgs

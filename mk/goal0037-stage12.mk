@@ -153,7 +153,7 @@ check-tools: ## Fail closed when the Haskell toolchain is missing.
 	@if [ "$(UNAME_S)" = Linux ]; then if [ -n "$(OPENSSL_LIB_DIR)" ]; then test -f "$(OPENSSL_LIB_DIR)/libcrypto.so" || { echo "goal0037: OPENSSL_LIB_DIR=$(OPENSSL_LIB_DIR) has no libcrypto.so for -lcrypto (auto-resolve searched /nix/store/*openssl*/lib; fix or unset OPENSSL_LIB_DIR)" >&2; exit 1; }; else test -f /usr/lib/libcrypto.so -o -f /usr/lib64/libcrypto.so -o -f /run/current-system/sw/lib/libcrypto.so || { echo "goal0037: Linux -lcrypto not found: no /nix/store/*openssl*/lib/libcrypto.so auto-resolved and no system libcrypto.so (set OPENSSL_LIB_DIR=)" >&2; exit 1; }; fi; fi
 
 prepare-src: ## Symlink the real sources into per-package staging farms.
-	@for d in codegen declscc mstg jstg clr llvm wasmgc ghcd driver; do test -d "$(ROOT)/native-hs/$$d" || { echo "goal0037: missing source dir native-hs/$$d (sparse checkout? git sparse-checkout add native-hs/$$d)" >&2; exit 1; }; done
+	@for d in codegen plan declscc mstg jstg clr llvm wasmgc ghcd driver; do test -d "$(ROOT)/native-hs/$$d" || { echo "goal0037: missing source dir native-hs/$$d (sparse checkout? git sparse-checkout add native-hs/$$d)" >&2; exit 1; }; done
 	@for f in mstg/ghc-jvm-umbrella.cabal mstg/pkg-cas.cabal mstg/cas-ghc-lib.cabal ghcd/ghcd.cabal; do test -f "$(ROOT)/native-hs/$$f" || { echo "goal0037: missing cabal file native-hs/$$f" >&2; exit 1; }; done
 	@rm -rf "$(STAGE_SRC)"
 	@mkdir -p "$(STAGE_SRC)/umbrella" "$(STAGE_SRC)/pkg-cas" "$(STAGE_SRC)/cas-ghc-lib" "$(STAGE_SRC)/ghcd"
@@ -164,6 +164,7 @@ prepare-src: ## Symlink the real sources into per-package staging farms.
 	@for f in "$(ROOT)/native-hs/ghcd"/*; do case $$f in *.cabal) ;; *) ln -s "$$f" "$(STAGE_SRC)/ghcd/" ;; esac; done
 	@ln -s "$(ROOT)/native-hs/ghcd/ghcd.cabal" "$(STAGE_SRC)/ghcd/"
 	@ln -s "$(ROOT)/native-hs/codegen" "$(STAGE_SRC)/codegen"
+	@ln -s "$(ROOT)/native-hs/plan" "$(STAGE_SRC)/plan"
 	@ln -s "$(ROOT)/native-hs/declscc" "$(STAGE_SRC)/declscc"
 	@ln -s "$(ROOT)/native-hs/mstg" "$(STAGE_SRC)/mstg"
 	@ln -s "$(ROOT)/native-hs/jstg" "$(STAGE_SRC)/jstg"

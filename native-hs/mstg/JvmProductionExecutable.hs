@@ -1,0 +1,143 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Production executable packaging: turn the STORED user-only
+-- class\/manifest archive emitted by
+-- 'JvmProductionLower.lowerProductionArchiveWith' into the user rows
+-- of a standalone executable JAR.
+--
+-- The archive is validated in full by
+-- 'JvmProductionBootIndex.readProductionBootIndex' (STORED paired
+-- @<owner>.class@ \/ @<owner>.link.json@ entries only, structurally
+-- complete production classes under their entry owners, canonical
+-- 'LinkMetadata' manifests, no duplicate binding identities), so
+-- legacy @bridge\/@ artifacts, missing or unpaired siblings,
+-- duplicate paths and misshapen classes refuse before any entry
+-- record is considered. The root is then required to be the exact
+-- synthetic @:Main.main@ the @ghcjvm.rts.JarMain@ launcher enforces
+-- (@main\/:Main.main@, entity @binding@, namespace @v@, unnumbered):
+-- one CAF (the usual unoptimized wrapper) or a function of arity 1 whose physical
+-- @arg_reps@ are empty (the void @State#@ token) and whose
+-- @result_reps@ are @[\"lifted\"]@, declared in the requested
+-- @main@-unit module. Nothing is invented: a missing, duplicate or
+-- misshapen root, a raw user action in place of the synthetic
+-- wrapper, or a declaration by any other module refuses.
+--
+-- On success 'productionEntryRows' returns the original user rows
+-- plus the canonical @META-INF\/ghcjvm\/entry.json@ record built
+-- through the 'LinkMetadata' canonical emitter (the same
+-- construction 'EnvelopePackager' uses for its entry record).
+-- 'packageProductionExecutable' feeds those rows to
+-- 'ExecutableJarAssembler.assembleUserRowsJarBytes' with
+-- @requireEntry = True@, so the assembled JAR carries
+-- @Main-Class: ghcjvm.rts.JarMain@. No shell, subprocess or
+-- launcher wrapper is involved at any point.
+module JvmProductionExecutable
+  ( packageProductionExecutable
+  , productionEntryRows
+  ) where
+
+import qualified Data.ByteString as BS
+import Data.List (sortOn)
+import EnvelopePackager (entryText)
+import ExecutableJarAssembler (ExecutableJarSpec (..), assembleUserRowsJarBytes)
+import JarWriter (ZipEntryRaw (..), encodeUtf8, readZipEntriesRaw)
+import qualified LinkMetadata as LM
+import MstgAst (MstgBind (..), MstgBinder (..), MstgIdent (..), MstgItem (..),
+                 MstgModule (..), MstgRhs (..))
+import JvmProductionBootIndex (readProductionBootIndex)
+
+refuse :: String -> Either String a
+refuse why = Left ("production-executable: " ++ why)
+
+-- | The whole-program entry record path, as the assembler and
+-- @JarMain@ pin it.
+entryRecordPath :: FilePath
+entryRecordPath = "META-INF/ghcjvm/entry.json"
+
+-- | The exact synthetic root identity (mirrors the Java
+-- @JarMain.checkEntryRecord@ \/ @Linker.rootMain@ rule).
+rootIdentity :: LM.Identity
+rootIdentity = LM.Identity "binding" "main" ":Main" "main" "v" Nothing Nothing
+
+-- | Package a production user archive (the output of
+-- 'JvmProductionLower.lowerProductionArchiveWith') as a standalone
+-- executable JAR. The entry module and symbol are read from the
+-- spec (@ejsEntryModuleName@ \/ @ejsEntrySymbol@): the symbol must
+-- be the recorded @main@, never a raw user action, and the module
+-- must be the @main@-unit module declaring the synthetic root.
+packageProductionExecutable
+  :: ExecutableJarSpec -> [MstgModule] -> BS.ByteString -> IO (Either String BS.ByteString)
+packageProductionExecutable spec modules archive
+  | ejsEntrySymbol spec /= "main" =
+      return (refuse ("entry symbol \"" ++ ejsEntrySymbol spec
+        ++ "\" is not the recorded synthetic main (a raw user action is never substituted)"))
+  | otherwise = case productionEntryRows modules (ejsEntryModuleName spec) archive of
+      Left why -> return (Left why)
+      Right rows -> assembleUserRowsJarBytes spec True rows
+
+-- | Validate a production user archive for the requested declaring
+-- module and return its rows plus the canonical entry record.
+-- Pure and total: every malformed, legacy, unpaired, duplicate or
+-- root-less input refuses with 'Left'.
+productionEntryRows :: [MstgModule] -> String -> BS.ByteString -> Either String [(FilePath, BS.ByteString)]
+productionEntryRows modules requestedModule archive
+  | null requestedModule = refuse "empty requested main module"
+  | otherwise = do
+      manifests <- readProductionBootIndex archive
+      expected <- capturedKind requestedModule modules
+      root <- findRoot expected requestedModule manifests
+      entryBytes <- entryText root >>= encodeUtf8
+      rows <- archiveRows archive
+      case [path | (path, _) <- rows, path == entryRecordPath] of
+        [] -> Right (sortOn fst rows ++ [(entryRecordPath, entryBytes)])
+        (bad : _) -> refuse ("archive already carries an entry record at \"" ++ bad ++ "\"")
+
+-- | The archive's own rows, in path order. The boot index has
+-- already refused every non-STORED, unpaired or unsupported entry,
+-- so this re-read only lifts the payloads out.
+archiveRows :: BS.ByteString -> Either String [(FilePath, BS.ByteString)]
+archiveRows archive = case readZipEntriesRaw archive of
+  Left why -> refuse ("archive unreadable: " ++ why)
+  Right entries -> Right [(zerPath e, zerPayload e) | e <- entries]
+
+-- Note [Captured IO root kind]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned frontend can return a CAF (linkCafRoot forces it, then
+-- applies the state token) or a function. Compare the manifest with
+-- the exact captured binder before permitting either calling convention.
+capturedKind :: String -> [MstgModule] -> Either String LM.BindingKind
+capturedKind owner modules =
+  case [rhs | m <- modules, mstgName m == owner, mstgUnit m == "main"
+            , MBindGroup _ bs <- mstgItems m, MstgBind b rhs <- bs
+            , binderIdent b == root] of
+    [MClosure upd _ [] [] _ _ _]
+      | upd == "updatable" || upd == "single-entry" -> Right LM.KindCaf
+    [MThunk _] -> Right LM.KindCaf
+    [MSingleEntry _] -> Right LM.KindCaf
+    [MClosure "reentrant" _ [] [_] _ _ _] -> Right LM.KindFunction
+    _ -> refuse ("expected a unique captured IO root in " ++ owner)
+  where
+    root = MstgIdent (Just "main") (Just ":Main") "v" "main" Nothing Nothing
+
+findRoot :: LM.BindingKind -> String -> [LM.Manifest] -> Either String (String, LM.Identity, Int)
+findRoot expected requestedModule manifests =
+  case [(m, b) | m <- manifests, b <- LM.manifestBindings m
+              , LM.bindingId b == rootIdentity] of
+    [] -> refuse ("no synthetic main/:Main.main root binding declared by main-unit module \""
+      ++ requestedModule ++ "\"")
+    [(m, b)] -> do
+      if LM.manifestUnit m == "main" && LM.manifestModule m == requestedModule
+        then Right ()
+        else refuse ("synthetic main/:Main.main is declared by "
+          ++ LM.manifestUnit m ++ "/" ++ LM.manifestModule m
+          ++ ", not by requested main-unit module \"" ++ requestedModule ++ "\"")
+      -- See Note [Captured IO root kind].
+      if LM.bindingKind b /= expected
+        then refuse "captured root kind disagrees with manifest"
+        else case (expected, LM.bindingArity b, LM.bindingArgReps b, LM.bindingResultReps b) of
+          (LM.KindCaf, Nothing, Nothing, Nothing) -> Right ()
+          (LM.KindFunction, Just 1, Just [], Just ["lifted"]) -> Right ()
+          _ -> refuse "invalid IO root calling convention"
+      case LM.bindingLabel b of
+        Just label | label >= 0 -> Right (requestedModule, LM.bindingId b, label)
+        _ -> refuse "synthetic main/:Main.main lacks a valid code label"
+    _ -> refuse "duplicate synthetic main/:Main.main root binding"
