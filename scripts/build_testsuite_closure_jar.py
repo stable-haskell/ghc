@@ -304,7 +304,8 @@ BOOT_TH_STEMS = (
     "GHC.Boot.TH.PprLib",
     "GHC.Boot.TH.Ppr",
 )
-ALWAYS_TH_STEMS = ("GHC.Internal.TH.Syntax", "GHC.Internal.TH.Lift")
+ALWAYS_TH_STEMS = ("GHC.Internal.TH.Syntax", "GHC.Internal.TH.Lift",
+                   "GHC.Internal.TH.Quote", "GHC.Internal.TH.Lib")
 # ghc-boot-th-9.14 also exposes the TH-adjacent peer modules
 # GHC.Boot.TH.Syntax/Quote bodies reference (language-extension and
 # foreign-source declarations); pin them in the same universe so a
@@ -316,6 +317,44 @@ BOOT_TH_PEER_STEMS = (
     "GHC.Lexeme",
 )
 BOOT_TH_UNIT = "ghc-boot-th-9.14"
+
+# Note [w297 closure-archive units]: darwin-5 pixel logs (job-1881..1883,
+# job-1899) proved closure-archive.jar carried none of the burn-down
+# units below, so TH/heap/os-string/transformers importers refused rc=3
+# at link. The TH stems are now *emitted* into the archive (not ref-only):
+# closure specs materialize their documents, `_th_ref_docs` locates them,
+# and `main` keeps them as compile targets instead of stripping them
+# into `th_only`. Boot isolation is unchanged -- no TH stem joins the
+# 207-document boot index; only the closure archive grows.
+W297_EMITTED_TH_STEMS = frozenset((
+    *ALWAYS_TH_STEMS, *BOOT_TH_STEMS, *BOOT_TH_PEER_STEMS))
+
+# Driver-vendored closure documents (single-provider rule owned by
+# DRIVER_VENDORED_CLOSURE_MODULES in build_testsuite_closure.py; paths
+# mirror UpstreamTestsuiteBatchDriver's committed defaults). The closure
+# builder never emits these modules into testsuite-closure/, so the jar
+# builder ships the vendored documents themselves: without this,
+# GHC.Internal.System.Mem.perform{GC,MajorGC} and
+# GHC.Internal.Control.Monad.{unless,forever,replicateM_} (w297, 13x/15x)
+# had no provider in closure-archive.jar even though their specs exist.
+VENDORED_CLOSURE_DOC_RELS = (
+    "tests/boot-closure-services/closure/GHC.Internal.Prim.Panic.jstg.json",
+    "tests/weak-qual-src/closure/GHC.Internal.System.Mem.jstg.json",
+    "s0-prep/managed-span/closure/GHC.Internal.Control.Monad.jstg.json",
+)
+
+
+def vendored_closure_docs(root=ROOT) -> list[Path]:
+    """Existing driver-vendored closure docs under `root`, sorted by name.
+
+    Absent files (sparse checkout without the vendored tree) are simply
+    omitted -- never invented, never an error (mirrors the documented
+    no-op behaviour for absent inputs in the module docstring).
+    """
+    root = Path(root)
+    found = [root / rel for rel in VENDORED_CLOSURE_DOC_RELS
+             if (root / rel).is_file()]
+    return sorted(found, key=lambda p: p.name)
 
 
 def th_doc_stem(name: str) -> str:
@@ -564,6 +603,13 @@ def main() -> int:
         return 0
     boot_names = {p.name for p in boot_docs}
     closure_docs = [p for p in closure_docs if p.name not in boot_names]
+    # Ship the driver-vendored documents (see VENDORED_CLOSURE_DOC_RELS):
+    # deterministic name dedup, boot names stay excluded (boot isolation).
+    _by_name = {p.name: p for p in closure_docs}
+    for _vendored in vendored_closure_docs():
+        if _vendored.name not in boot_names and _vendored.name not in _by_name:
+            _by_name[_vendored.name] = _vendored
+    closure_docs = [_by_name[name] for name in sorted(_by_name)]
     if not closure_docs:
         print("closure-archive: no extra closure documents; nothing to package", file=sys.stderr)
         return 0
@@ -575,12 +621,25 @@ def main() -> int:
 
     # ghc-internal TH ref-docs: containers documents reference
     # GHC.Internal.TH.Syntax/TH.Lift (unit ghc-internal is absent from
-    # the boot index by design); wire the staged documents as
-    # --ref-doc only (never emitted into the jar, class-footprint
-    # bound) and fail loudly when a referenced one cannot be located,
-    # instead of compiling past missing-unit warnings.
+    # the boot index by design). w297: the pinned TH stems are emitted
+    # into this closure archive as compile targets (see
+    # W297_EMITTED_TH_STEMS); boot isolation is unchanged. Fail loudly
+    # when a referenced one cannot be located instead of compiling
+    # past missing-unit warnings.
     th_ref_docs, th_missing = _th_ref_docs(boot_docs, closure_docs, closure_dir, build_dir, prefix)
-    th_only = [p for p in th_ref_docs if p.name not in boot_names]
+    # w297: TH stems are emitted into the archive (compile targets), not
+    # stripped ref-only; any other located ref-doc stays th_only.
+    emitted_th = [p for p in th_ref_docs
+                  if p.name not in boot_names
+                  and th_doc_stem(p.name) in W297_EMITTED_TH_STEMS]
+    th_only = [p for p in th_ref_docs
+               if p.name not in boot_names and p not in emitted_th]
+    _present = {p.name for p in closure_docs}
+    for _th_doc in emitted_th:
+        if _th_doc.name not in _present:
+            closure_docs.append(_th_doc)
+            _present.add(_th_doc.name)
+    closure_docs = sorted(closure_docs, key=lambda p: p.name)
     if th_missing_refuses(th_missing, strict=strict_th):
         print(f"closure-archive: ghc-internal TH ref-docs absent ({', '.join(th_missing)}); "
               "stage them via scripts/refresh_boot_archive.py --stage-th-support; refusing",

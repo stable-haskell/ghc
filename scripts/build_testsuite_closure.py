@@ -3,7 +3,8 @@
 """Deterministic builder for `.build/testsuite-closure/*.jstg.json` (Goal 0035).
 
 Ensures the extra boot/base/deepseq/array/ghc-experimental/containers/
-bytestring/binary/text/transformers/mtl/ghc-boot/ghc-boot-th/ghc-internal
+bytestring/binary/text/transformers/mtl/ghc-boot/ghc-boot-th/ghc-internal/
+os-string/ghc-heap (w297 burn-down units)
 JSTG closure modules used by `UpstreamTestsuiteBatchDriver` during the
 stock GHC 9.14 testsuite campaign exist under `<build>/testsuite-closure/`.
 When all documents are already present on disk, `ensure_testsuite_closure`
@@ -126,6 +127,10 @@ OOT_TARBALLS: dict[str, str] = {
     "directory-1.3.10.0": "directory-1.3.10.0.tar.gz",
     "filepath-1.5.4.0": "filepath-1.5.4.0.tar.gz",
     "mtl-2.3.1": "mtl-2.3.1.tar.gz",
+    # os-string-2.0.8 (w297): pinned offline tarball backs System.OsString.*;
+    # without it the batch recipe never ran and directory/filepath OsPath
+    # importers refused as "not in the program" (15-72x per darwin-5 logs).
+    "os-string-2.0.8": "os-string-2.0.8.tar.gz",
     "process-1.6.29.0": "process-1.6.29.0.tar.gz",
     "time-1.15": "time-1.15.tar.gz",
     "unix-2.8.8.0": "unix-2.8.8.0.tar.gz",
@@ -157,6 +162,11 @@ IN_TREE_BATCH_UNITS: frozenset[str] = frozenset({
     # self-consistent and a stale Compact document rebuilds whole-unit
     # via the OOT_REQUIRED_CONTENT canaries below (w266-08).
     "ghc-compact-0.1.0.0",
+    # w297: ghc-heap (GHC.Exts.Heap.* modules import each other same-unit;
+    # one batch keeps recorded interface hashes self-consistent) and
+    # ghc-boot-th (GHC.Boot.TH.* universe, incl. Ppr; same-unit imports).
+    "ghc-heap-9.14",
+    "ghc-boot-th-9.14",
 })
 
 # Per-unit optimization flags, mirroring the package's own library build
@@ -295,6 +305,10 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         ("GHC.Internal.StaticPtr.jstg.json", '"name":"deRefStaticPtr"'),
         ("GHC.Internal.StaticPtr.jstg.json", '"name":"unsafeLookupStaticPtr"'),
         ("GHC.Internal.StaticPtr.jstg.json", '"name":"staticPtrKeys"'),
+        # w297: TH programs reference GHC.Internal.TH.Syntax.mkName*;
+        # a stale Syntax document without it must trip the internal
+        # whole-unit rebuild instead of refusing at link (rc=3, ~71x).
+        ("GHC.Internal.TH.Syntax.jstg.json", "mkName"),
     ],
     "pretty-1.1.3.6": [
         (
@@ -389,6 +403,11 @@ OOT_EXTRA_FLAGS: dict[str, list[str]] = {
     # templates (legacy String path: pure base imports only, no
     # os-string); they need the C preprocessor, like pretty above.
     "filepath-1.5.4.0": ["-cpp"],
+    # os-string's Posix/Windows modules are `#include "Common.hs"`
+    # CPP templates (like filepath above); ghc-heap's Heap.hs carries
+    # `#include "ghcconfig.h"` + PROFILING/WORDS_BIGENDIAN CPP (w297).
+    "os-string-2.0.8": ["-cpp"],
+    "ghc-heap-9.14": ["-cpp"],
     # time's cabal uses `default-language: GHC2021` plus PatternSynonyms/
     # LambdaCase/ViewPatterns default-extensions. The builder's
     # `-XHaskell2010` (via `_plain_flags`, applied before these) makes
@@ -609,7 +628,7 @@ def _oot_generated_includes(unit_id: str) -> list[str]:
     the only two places those headers exist. Missing dirs are omitted;
     the batch then fails loudly for that unit alone (see dispatch).
     """
-    if unit_id not in OOT_HSC_UNITS:
+    if unit_id not in OOT_HSC_UNITS and unit_id not in IN_TREE_BATCH_UNITS:
         return []
     oracle = PINNED_GHC.parent.parent
     out: list[str] = []
@@ -871,15 +890,64 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # GHC.Compact.Serialized, which had no spec at all (w266-08). It
     # imports GHC.Compact same-unit, so both ride the in-tree batch.
     ("GHC.Compact.Serialized.jstg.json", "ghc-compact-0.1.0.0", "libraries/ghc-compact", "GHC.Compact.Serialized"),
-    # ghc-internal (extra stock-testsuite bindings; GHC.Internal.TH.Syntax
-    # is deliberately absent: 5544 bindings exceed the Stage-1 class
-    # footprint, refused under ADR 0012 section 1 "Stage 2: shard classes",
-    # so type-data T22500 stays failing on $fQuoteQ by architectural bound)
+    # ghc-internal (extra stock-testsuite bindings). w297 supersedes the
+    # earlier Syntax exclusion for the *closure* archive only: TH test
+    # programs reference GHC.Internal.TH.Syntax.{mkName*,...} ($fQuoteQ,
+    # Lift/Quote classes) ~71x and refused rc=3 for want of a provider.
+    # The 207-document boot archive is untouched (boot isolation: Syntax
+    # stays out of bootlib.index.json; closure emission is opt-in here).
     ("GHC.Internal.Control.Monad.IO.Class.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Control.Monad.IO.Class"),
     ("GHC.Internal.PrimopWrappers.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.PrimopWrappers"),
+    # GHC.Internal.Control.Monad.{unless,forever,replicateM_,...} (15x):
+    # row pinned like System.Mem above; emission is skipped because the
+    # driver loads its vendored document (DRIVER_VENDORED_CLOSURE_MODULES,
+    # s0-prep/managed-span/closure/). The jar builder ships that vendored
+    # document into closure-archive.jar (w297), closing the archive gap.
+    ("GHC.Internal.Control.Monad.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Control.Monad"),
+    ("GHC.Internal.TH.Syntax.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.TH.Syntax"),
+    ("GHC.Internal.TH.Lift.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.TH.Lift"),
+    ("GHC.Internal.TH.Quote.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.TH.Quote"),
+    ("GHC.Internal.TH.Lib.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.TH.Lib"),
     # ghc-boot-9.14 (in-tree batch)
     ("ghc-boot-9.14_GHC.Utils.Encoding.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Utils.Encoding"),
     ("ghc-boot-9.14_GHC.Utils.Encoding.UTF8.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Utils.Encoding.UTF8"),
+    # ghc-boot-th-9.14 (in-tree batch, w297): the exposed TH universe the
+    # jar builder already names as ref-docs (BOOT_TH_STEMS/PEER), now with
+    # closure specs so documents materialize (GHC.Boot.TH.Ppr etc. ~71x
+    # with the ghc-internal TH rows above). Boot index unchanged.
+    ("ghc-boot-th-9.14_GHC.Boot.TH.Syntax.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.Boot.TH.Syntax"),
+    ("ghc-boot-th-9.14_GHC.Boot.TH.Quote.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.Boot.TH.Quote"),
+    ("ghc-boot-th-9.14_GHC.Boot.TH.Lib.Map.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.Boot.TH.Lib.Map"),
+    ("ghc-boot-th-9.14_GHC.Boot.TH.Lib.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.Boot.TH.Lib"),
+    ("ghc-boot-th-9.14_GHC.Boot.TH.Lift.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.Boot.TH.Lift"),
+    ("ghc-boot-th-9.14_GHC.Boot.TH.PprLib.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.Boot.TH.PprLib"),
+    ("ghc-boot-th-9.14_GHC.Boot.TH.Ppr.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.Boot.TH.Ppr"),
+    ("ghc-boot-th-9.14_GHC.LanguageExtensions.Type.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.LanguageExtensions.Type"),
+    ("ghc-boot-th-9.14_GHC.ForeignSrcLang.Type.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.ForeignSrcLang.Type"),
+    ("ghc-boot-th-9.14_GHC.Lexeme.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.Lexeme"),
+    # ghc-heap-9.14 (in-tree batch, w297; `-cpp` in OOT_EXTRA_FLAGS):
+    # every `.hs` module in the pinned tree. Excluded: FFIClosures and
+    # its generated Profiling{Disabled,Enabled} variants + Utils (no
+    # `.hs` source anywhere: cabal-generated from `.hsc` templates;
+    # spec'ing them would only fail loudly). Heap docs were 0 in the
+    # closure archive, so every GHC.Exts.Heap.* importer refused rc=3.
+    ("ghc-heap-9.14_GHC.Exts.Heap.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Heap"),
+    ("ghc-heap-9.14_GHC.Exts.Heap.Closures.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Heap.Closures"),
+    ("ghc-heap-9.14_GHC.Exts.Heap.ClosureTypes.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Heap.ClosureTypes"),
+    ("ghc-heap-9.14_GHC.Exts.Heap.Constants.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Heap.Constants"),
+    ("ghc-heap-9.14_GHC.Exts.Heap.InfoTable.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Heap.InfoTable"),
+    ("ghc-heap-9.14_GHC.Exts.Heap.InfoTable.Types.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Heap.InfoTable.Types"),
+    ("ghc-heap-9.14_GHC.Exts.Heap.InfoTableProf.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Heap.InfoTableProf"),
+    ("ghc-heap-9.14_GHC.Exts.Heap.ProfInfo.PeekProfInfo.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Heap.ProfInfo.PeekProfInfo"),
+    ("ghc-heap-9.14_GHC.Exts.Heap.ProfInfo.Types.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Heap.ProfInfo.Types"),
+    ("ghc-heap-9.14_GHC.Exts.Stack.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Stack"),
+    ("ghc-heap-9.14_GHC.Exts.Stack.Constants.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Stack.Constants"),
+    ("ghc-heap-9.14_GHC.Exts.Stack.Decode.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Stack.Decode"),
+    # GHC.Parser.String (ghc-9.14, plain path, w297): `lexString` provider
+    # for parser-adjacent test programs; source lives at compiler/GHC/
+    # Parser/String.hs in the pinned tree (src_rel "compiler"), its
+    # GHC.Parser.* imports resolve to the installed `.hi` interfaces.
+    ("ghc-9.14_GHC.Parser.String.jstg.json", "ghc-9.14", "compiler", "GHC.Parser.String"),
     # containers-0.8 (out-of-tree batch, src/ layout)
     ("containers-0.8_Data.Map.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Internal"),
     ("containers-0.8_Data.Set.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Set.Internal"),
@@ -1021,6 +1089,32 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("transformers-0.6.1.2_Control.Monad.Signatures.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Signatures"),
     ("transformers-0.6.1.2_Control.Monad.Trans.Class.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Class"),
     ("transformers-0.6.1.2_Control.Monad.Trans.Reader.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Reader"),
+    # w297: the remaining transformers-0.6.1.2 `.cabal` exposed modules
+    # (measured from the pinned tarball). Only Signatures/Class/Reader
+    # were spec'd, so every other Control.Monad.Trans.* importer
+    # (State/Writer/Except/Cont/Accum/Select/RWS/Maybe/Identity, ~90x)
+    # refused rc=3. Same single batch as the rows above.
+    ("transformers-0.6.1.2_Control.Applicative.Backwards.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Applicative.Backwards"),
+    ("transformers-0.6.1.2_Control.Applicative.Lift.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Applicative.Lift"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.Accum.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Accum"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.Cont.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Cont"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.Except.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Except"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.Identity.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Identity"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.Maybe.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Maybe"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.RWS.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.RWS"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.RWS.CPS.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.RWS.CPS"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.RWS.Lazy.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.RWS.Lazy"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.RWS.Strict.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.RWS.Strict"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.Select.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Select"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.State.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.State"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.State.Lazy.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.State.Lazy"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.State.Strict.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.State.Strict"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.Writer.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Writer"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.Writer.CPS.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Writer.CPS"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.Writer.Lazy.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Writer.Lazy"),
+    ("transformers-0.6.1.2_Control.Monad.Trans.Writer.Strict.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Control.Monad.Trans.Writer.Strict"),
+    ("transformers-0.6.1.2_Data.Functor.Constant.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Data.Functor.Constant"),
+    ("transformers-0.6.1.2_Data.Functor.Reverse.jstg.json", "transformers-0.6.1.2", "libraries/transformers", "Data.Functor.Reverse"),
     # mtl-2.3.1 (out-of-tree batch)
     ("mtl-2.3.1_Control.Monad.Cont.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Cont.Class"),
     ("mtl-2.3.1_Control.Monad.Error.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Error.Class"),
@@ -1081,6 +1175,22 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("filepath-1.5.4.0_System.FilePath.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.FilePath"),
     ("filepath-1.5.4.0_System.FilePath.Posix.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.FilePath.Posix"),
     ("filepath-1.5.4.0_System.FilePath.Windows.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.FilePath.Windows"),
+    # os-string-2.0.8 (out-of-tree batch, tarball-backed, `-cpp`; w297):
+    # the POSIX exposed modules from the pinned tarball's `.cabal`.
+    # System.OsString.Windows is the platform-conditional sibling of
+    # Posix (IS_WINDOWS template) and is excluded on this platform, like
+    # directory's Windows module; Posix/Internal carry the live refs.
+    # Common.hs is an included template, not an exposed module.
+    ("os-string-2.0.8_System.OsString.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString"),
+    ("os-string-2.0.8_System.OsString.Posix.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString.Posix"),
+    ("os-string-2.0.8_System.OsString.Internal.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString.Internal"),
+    ("os-string-2.0.8_System.OsString.Internal.Exception.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString.Internal.Exception"),
+    ("os-string-2.0.8_System.OsString.Internal.Types.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString.Internal.Types"),
+    ("os-string-2.0.8_System.OsString.Encoding.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString.Encoding"),
+    ("os-string-2.0.8_System.OsString.Encoding.Internal.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString.Encoding.Internal"),
+    ("os-string-2.0.8_System.OsString.Data.ByteString.Short.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString.Data.ByteString.Short"),
+    ("os-string-2.0.8_System.OsString.Data.ByteString.Short.Internal.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString.Data.ByteString.Short.Internal"),
+    ("os-string-2.0.8_System.OsString.Data.ByteString.Short.Word16.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString.Data.ByteString.Short.Word16"),
     # time-1.15 (out-of-tree batch, `lib/` layout): the pure core --
     # Calendar/Day, Clock.Internal UTCTime/DiffTime, Format class and
     # LocalTime internals -- whose transitive same-unit imports avoid
@@ -1608,7 +1718,11 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                 "-no-link",
                 "-this-unit-id", unit_id,
                 *_plain_flags(unit_id),
+                # w297: per-unit extras (ghc-heap `-cpp` for ghcconfig.h)
+                # plus oracle generated-include dirs, as on the OOT path.
+                *OOT_EXTRA_FLAGS.get(unit_id, []),
                 f"-i{src_dir}",
+                *[f"-I{inc}" for inc in _oot_generated_includes(unit_id)],
                 "-outputdir", str(obj_dir),
                 *targets,
             ]
@@ -1718,7 +1832,22 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
                               % (spec[0], unit_id, spec[3]),
                               file=sys.stderr)
         for unit_id, batch in in_tree_batches.items():
-            _build_in_tree_batch(unit_id, batch)
+            try:
+                _build_in_tree_batch(unit_id, batch)
+            except subprocess.CalledProcessError:
+                # w297 (ghc-heap): one unpreprocessable module must not
+                # crash the whole closure build nor lose its siblings;
+                # retry per module, report every refusal loudly.
+                print("build_testsuite_closure: %s batch failed; "
+                      "retrying per module" % unit_id, file=sys.stderr)
+                for spec in batch:
+                    try:
+                        _build_in_tree_batch(unit_id, [spec])
+                    except subprocess.CalledProcessError:
+                        print("build_testsuite_closure: skipped %s (%s): "
+                              "frontend refused %s"
+                              % (spec[0], unit_id, spec[3]),
+                              file=sys.stderr)
 
         internal_targets: list[tuple[str, str, Path, Path | None]] = []
         gen_build_dir: Path | None = None
