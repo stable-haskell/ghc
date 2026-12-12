@@ -430,9 +430,10 @@ public final class PosixLibcLookup {
    * {@code openpty} provider candidates for an {@code os.name} probe:
    * Darwin is exactly {@code [libSystem]}; Linux is the frozen
    * {@code libutil.so.1} rows followed by the {@code libc.so.6} rows
-   * (glibc &gt;= 2.34 carries {@code openpty} there too); unknown is
-   * empty (fail-closed at the binder). See Note [W296 Posix Env Pty
-   * Time Id Providers].
+   * (glibc &gt;= 2.34 carries {@code openpty} there too), then the
+   * mapped nix-store libc/libutil siblings (NixOS has no frozen
+   * multiarch paths); unknown is empty (fail-closed at the binder).
+   * See Note [W296 Posix Env Pty Time Id Providers].
    */
   static List<String> ptyCandidatesFor(String osName) {
     if (isDarwinOs(osName)) {
@@ -441,9 +442,47 @@ public final class PosixLibcLookup {
     if (isLinuxOs(osName)) {
       LinkedHashSet<String> out = new LinkedHashSet<>(List.of(LINUX_LIBUTIL_CANDIDATES));
       out.addAll(List.of(LINUX_LIBC_CANDIDATES));
+      out.addAll(nixLibcPaths());
+      out.addAll(nixSiblingPaths("libutil.so.1"));
       return List.copyOf(out);
     }
     return List.of();
+  }
+
+  /**
+   * Pure sibling derivation behind {@link #nixSiblingPaths}: each
+   * mapped nix-store {@code libc.so.6} path contributes the same-named
+   * directory's {@code leaf} row. Inputs that do not end exactly with
+   * {@code /lib/libc.so.6} contribute nothing (fail-closed shape, the
+   * {@link #acceptNixLibc} discipline). Package-visible for hermetic
+   * triads (no {@code /proc/self/maps} contact).
+   */
+  static List<String> nixSiblingsFrom(List<String> libcPaths, String leaf) {
+    if (leaf == null || leaf.isEmpty() || leaf.contains("/")) {
+      return List.of();
+    }
+    LinkedHashSet<String> out = new LinkedHashSet<>();
+    if (libcPaths == null) {
+      return List.of();
+    }
+    for (String libc : libcPaths) {
+      if (libc != null && libc.endsWith("/lib/libc.so.6")) {
+        out.add(libc.substring(0, libc.length() - "libc.so.6".length()) + leaf);
+      }
+    }
+    return List.copyOf(out);
+  }
+
+  /**
+   * Nix-store sibling-library paths (same glibc lib directory as each
+   * mapped {@code libc.so.6}): the NixOS fallback for the libutil/
+   * libdl providers, whose frozen multiarch paths do not exist on
+   * NixOS (observed live on x86_64-linux-1, w296 follow-up: openpty
+   * refused unbound while the mapped glibc dir carried
+   * {@code lib/libutil.so.1}). Empty on any read failure/non-Linux.
+   */
+  static List<String> nixSiblingPaths(String leaf) {
+    return nixSiblingsFrom(nixLibcPaths(), leaf);
   }
 
   /** {@code openpty} providers for this JVM. See {@link #ptyCandidatesFor}. */
@@ -455,8 +494,9 @@ public final class PosixLibcLookup {
    * {@code dlopen} provider candidates for an {@code os.name} probe:
    * Darwin is exactly {@code [libSystem]}; Linux is the frozen
    * {@code libdl.so.2} rows followed by the {@code libc.so.6} rows
-   * (glibc &gt;= 2.34 carries {@code dlopen} there too); unknown is
-   * empty (fail-closed at the binder).
+   * (glibc &gt;= 2.34 carries {@code dlopen} there too), then the
+   * mapped nix-store libc/libdl siblings; unknown is empty
+   * (fail-closed at the binder).
    */
   static List<String> dlopenCandidatesFor(String osName) {
     if (isDarwinOs(osName)) {
@@ -465,6 +505,8 @@ public final class PosixLibcLookup {
     if (isLinuxOs(osName)) {
       LinkedHashSet<String> out = new LinkedHashSet<>(List.of(LINUX_LIBDL_CANDIDATES));
       out.addAll(List.of(LINUX_LIBC_CANDIDATES));
+      out.addAll(nixLibcPaths());
+      out.addAll(nixSiblingPaths("libdl.so.2"));
       return List.copyOf(out);
     }
     return List.of();

@@ -51,7 +51,8 @@ public final class W296Probe {
         && !PosixLibcLookup.environIsFunctionFor("Linux"));
     ck("pos-pty-dlopen-rows", PosixLibcLookup.ptyCandidatesFor("Darwin").equals(List.of("/usr/lib/libSystem.B.dylib"))
         && PosixLibcLookup.ptyCandidatesFor("Linux").get(0).endsWith("libutil.so.1")
-        && PosixLibcLookup.dlopenCandidatesFor("Linux").get(0).endsWith("libdl.so.2"));
+        && PosixLibcLookup.dlopenCandidatesFor("Linux").get(0).endsWith("libdl.so.2")
+        && PosixLibcLookup.nixSiblingsFrom(List.of("/nix/store/abc123-glibc-2.42/lib/libc.so.6", "/lib64/libc.so.6"), "libutil.so.1").equals(List.of("/nix/store/abc123-glibc-2.42/lib/libutil.so.1")) && PosixLibcLookup.nixSiblingsFrom(null, "x").isEmpty());
     ck("neg-unknown-os-closed", PosixLibcLookup.dNameOffsetFor("Windows") == -1 && PosixLibcLookup.scOpenMaxFor(null) == -1
         && PosixLibcLookup.atSymlinkNofollowFor("") == -1 && PosixLibcLookup.environSymbolFor("Plan9").isEmpty()
         && PosixLibcLookup.ptyCandidatesFor(null).isEmpty() && PosixLibcLookup.dlopenCandidatesFor("Windows").isEmpty());
