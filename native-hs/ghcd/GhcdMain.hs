@@ -241,6 +241,7 @@ import StgMultiTargetPipeline
   , parsePipeTarget
   , parseTargets
   , targetProfile
+  , validateTargetRequest
   , targetSuffix
   , verifyArtifactMagic
   )
@@ -474,7 +475,13 @@ pickLibdir cs = go cs
   where
     -- First candidate holding @settings@ wins; otherwise the last
     -- (exe-relative, always absolute) candidate: total, never refuses.
-    go [] = pure (last cs)
+    -- The fallback reads the candidate head through 'reverse' pattern
+    -- matching, never the partial Prelude @last@ (INV-QUAL-004): the
+    -- non-emptiness precondition of @last cs@ lived only in the outer
+    -- branch above, one edit away from an @errorEmptyList@ crash.
+    go [] = case reverse cs of
+      (fallback : _rest) -> pure fallback
+      [] -> pure (libdirForBindir ".")
     go (c : rest) = do
       ok <- doesFileExist (c </> "settings")
       if ok then pure c else go rest
@@ -546,7 +553,19 @@ resolveCompileTarget name = case canonicalBackend name of
 resolveMakeTargets :: [String] -> Either String [MultiTarget]
 resolveMakeTargets spellings = do
   canons <- accumulateTargetSpellings spellings
-  concat <$> mapM resolveCompileTarget canons
+  resolved <- concat <$> mapM resolveCompileTarget canons
+  _validated <- validateTargetRequest resolved
+  pure resolved
+-- The accumulation above deduplicates canonical *spellings*
+-- (@jvm25@ collapses onto @jvm@), but two distinct spellings can
+-- still resolve onto one leg (@jvm@ and @jvm-jar@, @ncg@ and the host
+-- native name, @llvm@ and @llvm-bc@): those duplicates used to flow
+-- into the compile and refuse late (or worse, emit twice) with no
+-- leg named. Validating the *resolved* legs through the pipeline
+-- boundary refuses them here, naming the leg. Request order is
+-- preserved for the caller (the pipeline canonicalizes emission
+-- order itself); only the verdict is taken from the boundary.
+-- See Note [W296 Strict Resolved Target Request].
 
 -- | Resolve a @--to-target=@ spelling to exactly one pipeline target.
 -- See Note [W275 unified target dispatch].

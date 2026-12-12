@@ -195,14 +195,24 @@ emptyValueRefusal :: [String] -> Either String ()
 emptyValueRefusal = scan
   where
     valueFlags = ["--ghc-libdir", "--target", "--entry", "-o", "--out-dir", "--stem", "--emit-bmstg"]
+    boolFlags = ["--opt-mstg", "--dmstg-lint", "--no-dmstg-lint"]
     scan [] = Right ()
     scan [_flag] = Right ()
     scan (flag : value : rest)
       | flag `elem` valueFlags && null value =
           Left (flag ++ " needs a non-empty argument")
+      | flag `elem` valueFlags && (value `elem` valueFlags || value `elem` boolFlags) =
+          Left (flag ++ " refuses flag-like value: " ++ value
+            ++ " (a value-taking flag must not swallow the next driver flag)")
       | flag == "--stem" && ('/' `elem` value || '\\' `elem` value || value == "." || value == "..") =
           Left ("--stem refuses path separator or dot segment: " ++ value)
       | otherwise = scan (value : rest)
+-- Flag-like values (@--entry --target jvm-jar@) used to be consumed
+-- as the value itself: the entry became the literal @--target@ and
+-- the real target spelling fell into the GHC passthrough tail,
+-- failing far from the typo. The pair scan now refuses a driver flag
+-- in value position by name (exit 2), like the empty-value refusal.
+-- See Note [W296 Flag-Like Driver Values].
 --
 -- Note [W293 Strict Driver Values]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -212,6 +222,14 @@ emptyValueRefusal = scan
 -- driver now refuses them (exit 2) before parsing, and a stem with
 -- a separator cannot escape the output directory either. GHC flags
 -- in the passthrough tail keep their historical treatment.
+--
+-- Note [W296 Flag-Like Driver Values]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The same pair scan also refuses a driver flag sitting in value
+-- position (@--entry --target@, @--stem --opt-mstg@): consuming it
+-- silently re-routes every following token into the GHC passthrough
+-- tail. Exit 2 naming both flags; GHC's own flags are untouched.
+-- See Note [W296 Flag-Like Driver Values].
 
 parseOpts :: [String] -> Either String Opts
 parseOpts args = case emptyValueRefusal normalized of

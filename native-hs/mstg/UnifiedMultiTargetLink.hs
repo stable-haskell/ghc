@@ -45,6 +45,7 @@ module UnifiedMultiTargetLink
   , emitLinkTarget
   , checkArtifactForTarget
   , checkArtifactsForTargets
+  , validateLinkArtifactSet
   , linkModules
   , linkManifest
   , digestBytes
@@ -135,7 +136,15 @@ linkTargetOfMultiTarget TargetJvmJar = Just LinkJvmJar
 linkTargetOfMultiTarget TargetCilDll = Just LinkCilDll
 linkTargetOfMultiTarget TargetWasmGc = Just LinkWasmGc
 linkTargetOfMultiTarget TargetArm64Macho = Just LinkDarwinMachO
-linkTargetOfMultiTarget _ = Nothing
+linkTargetOfMultiTarget TargetArm64Elf = Nothing
+linkTargetOfMultiTarget TargetX86_64Elf = Nothing
+linkTargetOfMultiTarget TargetX86_64Pe = Nothing
+linkTargetOfMultiTarget TargetLlvmBc = Nothing
+-- Explicit 'Nothing' arms, no catch-all (INV-QUAL-004): the four
+-- pipeline-only legs are named so a fifth 'LinkTarget' leg or a new
+-- 'MultiTarget' leg fails -Wincomplete-uni-patterns under -Werror
+-- until both tables are deliberately extended together.
+-- See Note [W296 Strict Resolved Target Request].
 
 -- | Project a pipeline request onto link legs: every requested leg
 -- must have one, in request order. A pipeline-only leg
@@ -181,7 +190,7 @@ parseLinkTarget name =
     _ ->
       Left
         ("unknown link target: " ++ name
-          ++ " (want jvm-jar|cil-dll|arm64-macho|wasm-gc|darwin-arm64|all)")
+          ++ " (want jvm-jar|cil-dll|wasm-gc|darwin-arm64|arm64-macho|all|jvm|clr|wasmgc)")
 
 -- | Canonicalize a link-target request for @-jN@ execution:
 -- deduplicate and sort into stable emission order so every worker
@@ -547,6 +556,43 @@ checkArtifactForTarget artifact =
 checkArtifactsForTargets :: [LinkArtifact] -> Either String [LinkArtifact]
 checkArtifactsForTargets = mapM checkArtifactForTarget
 
+-- | Validate a whole emitted artifact set at the library boundary:
+-- non-empty, every artifact magic-correct for its own leg (via
+-- 'checkArtifactsForTargets'), no leg emitted twice, and no output
+-- file name claimed twice (two legs writing one path would silently
+-- overwrite each other on disk). Programmatic callers assembling
+-- artifacts from 'emitLinkTarget' directly get the same fail-closed
+-- contract 'linkModules' enforces on its own emission.
+-- See Note [W296 Strict Link Artifact Set].
+validateLinkArtifactSet :: [LinkArtifact] -> Either String [LinkArtifact]
+validateLinkArtifactSet [] =
+  Left "link: no artifacts to validate (want at least one emitted target object)"
+validateLinkArtifactSet artifacts = do
+  checked <- checkArtifactsForTargets artifacts
+  case firstDuplicate (sort (map laTarget checked)) of
+    Just dup ->
+      Left ("link: duplicate link target in artifact set: " ++ linkTargetName dup)
+    Nothing -> case firstDuplicate (sort (map laFileName checked)) of
+      Just name ->
+        Left ("link: duplicate artifact file name in artifact set: " ++ name)
+      Nothing -> Right checked
+  where
+    firstDuplicate (a : b : rest)
+      | a == b = Just a
+      | otherwise = firstDuplicate (b : rest)
+    firstDuplicate _ = Nothing
+
+-- Note [W296 Strict Link Artifact Set]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkArtifactsForTargets' verified each artifact against its own
+-- leg but accepted a set with one leg twice or two legs sharing one
+-- output file name: a hand-assembled emission could overwrite its
+-- own jar on disk and still pass the magic check.
+-- 'validateLinkArtifactSet' now refuses empty sets, duplicated legs
+-- (naming the leg) and duplicated file names (naming the path)
+-- before the magic verdict is trusted, and 'linkModules' routes its
+-- final emission through it. See Note [W296 Strict Link Artifact Set].
+
 -- | Run the per-target 'MstgOpt' pipeline when 'loOptMstg' holds (the
 -- 6-pass default pipeline under the target profile, lint boundary on);
 -- otherwise emit the prepared module unchanged.
@@ -624,7 +670,7 @@ linkModules opts targets mms = do
   _ <- requireLinkScripts requested (loLinkScripts opts)
   prepared <- prepareForLink opts validated
   emitted <- mapM (\target -> emitLinkTarget opts target prepared) requested
-  checkArtifactsForTargets emitted
+  validateLinkArtifactSet emitted
 
 -- ---------------------------------------------------------------------------
 -- Manifest

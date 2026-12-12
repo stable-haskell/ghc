@@ -244,15 +244,20 @@ parseTargetsStrict spellings = do
 validateTargetRequest :: [MultiTarget] -> Either String [MultiTarget]
 validateTargetRequest [] =
   Left "no targets requested (want at least one of jvm-jar|cil-dll|arm64-macho|arm64-elf|x86_64-elf|x86_64-pe|wasm-gc|llvm-bc)"
-validateTargetRequest targets
-  | hasDuplicate (sort targets) =
-      Left "duplicate target in request"
-  | otherwise = Right (sortMultiTargets targets)
+validateTargetRequest targets = case firstDuplicate (sort targets) of
+  Just dup -> Left ("duplicate --target: " ++ targetName dup)
+  Nothing -> Right (sortMultiTargets targets)
   where
-    hasDuplicate (a : b : rest)
-      | a == b = True
-      | otherwise = hasDuplicate (b : rest)
-    hasDuplicate _ = False
+    firstDuplicate (a : b : rest)
+      | a == b = Just a
+      | otherwise = firstDuplicate (b : rest)
+    firstDuplicate _ = Nothing
+-- The refusal names the duplicated leg (as 'parseTargetsStrict' and
+-- the link twin 'validateLinkTargetRequest' always did): programmatic
+-- callers feeding resolved legs (e.g. GhcdMain @--make@ accumulation,
+-- where @jvm@ and @jvm-jar@ resolve onto one leg) see the leg, not a
+-- bare "duplicate" with no spelling to fix. See Note [W296 Strict
+-- Resolved Target Request].
 
 -- | Refuse a compile whose inputs cannot link honestly: no modules
 -- at all, modules disagreeing on their non-empty MSTG target (mixed
@@ -335,7 +340,25 @@ targetProfile :: MultiTarget -> TargetProfile
 targetProfile TargetJvmJar = jvm25Profile
 targetProfile TargetCilDll = clr10Profile
 targetProfile TargetWasmGc = wasmGcProfile
-targetProfile _ = llvmPhaseBProfile
+targetProfile TargetArm64Macho = llvmPhaseBProfile
+targetProfile TargetArm64Elf = llvmPhaseBProfile
+targetProfile TargetX86_64Elf = llvmPhaseBProfile
+targetProfile TargetX86_64Pe = llvmPhaseBProfile
+targetProfile TargetLlvmBc = llvmPhaseBProfile
+-- Explicit arms, no catch-all (INV-QUAL-004): a future 'MultiTarget'
+-- leg must make a deliberate profile choice here; -Wincomplete-uni-
+-- patterns under -Wall -Werror then refuses to compile until it has.
+-- See Note [W296 Strict Resolved Target Request].
+
+-- Note [W296 Strict Resolved Target Request]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'validateTargetRequest' is the library boundary for already-resolved
+-- legs (the @--make@ door resolves spellings before validating), so
+-- its duplicate refusal names the leg exactly like the spelling-level
+-- 'parseTargetsStrict' does. Both native families keep the LLVM Phase
+-- B profile; the table is now spelled out per leg so adding a leg
+-- cannot silently inherit it.
+-- See Note [W296 Strict Resolved Target Request].
 
 -- ---------------------------------------------------------------------------
 -- Options and artifacts
