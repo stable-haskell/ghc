@@ -121,6 +121,163 @@ public final class SafeIoOps {
     return submit(f, fd, buf, count, true);
   }
 
+  // Note [Safe realpath rides the safe-io lane]
+  // `char *realpath(const char *path, char *resolved)` (the directory
+  // package `c_realpath :: CString -> CString -> IO CString` safe row):
+  // resolution is a filesystem walk, so the safe leg queues on this
+  // lane exactly like read/write — never inline on the capability.
+  // The request carries span leases on BOTH spans (the pinned path
+  // bytes and the caller-owned output buffer; a STATIC path needs no
+  // lease, its immutable bytes riding the strong Addr edge), parks on
+  // an FD_WRITE edge (the lane-classifier direction: realpath writes
+  // the buffer), and a worker runs the pinned directory leg —
+  // `CStringOps.decodeCString`, `DirectoryAndProcessOps.realpath`,
+  // `DirectoryAndProcessOps.writeRealpathBuffer` — off-capability.
+  // Completion rides `MessageSafeIoComplete`: the long result is the
+  // C success sentinel (0) or -1 with the captured errno (the directory
+  // leg publishes `DeviceErrno` on the worker thread; too-small output
+  // buffer publishes ERANGE), and the Addr answer ALSO lands in the
+  // reference handoff slot 0 at settle (`writeHandoffRef0`: the buffer
+  // itself on success, `Addr.nullAddr()` on any failure), which the
+  // dispatch mount restores to `r[0]` — the lane the `addr` result
+  // rep names. Structural malformations (null/non-NATIVE/read-only or
+  // overrun buffer, PURE/MANAGED/unleased path, lifted-cell span)
+  // refuse on the capability with `FAULT` before any park; semantic
+  // failures (empty, traversing, missing path) complete -1 + errno
+  // exactly like the synchronous pinned leg. Roots: the request and
+  // its fiber ride the park edge into lane linkage until owner
+  // `afterWake`, both leases pin their segments across the hop, and
+  // the completion message roots the fiber through owner settlement.
+  // Cancellation inherits the lane discipline: UNINTERRUPTIBLE while
+  // queued or in flight, LOST once settled.
+
+  /** ERANGE on both pinned profiles (Linux and Darwin): no DeviceErrno pin. */
+  private static final int REALPATH_ERANGE = 34;
+
+  /** Pinned path bytes plus the span lease pinning them (null for STATIC). */
+  private record Realpath(Addr path, NativeOpLease pathLease) {}
+
+  /**
+   * Safe {@code realpath(path, buf)} leg: queue only, never inline.
+   * Returns {@link Abi#BLOCK} (parked; success delivers {@code buf} in
+   * {@code r[0]}, failure delivers {@code Addr.nullAddr()} in {@code r[0]}
+   * with the errno in the fiber's device cell at owner apply), or {@link
+   * Abi#FAULT} (loud structural refusal before any park).
+   */
+  public static int realpathSafe(Fiber f, Addr path, Addr buf) {
+    if (f == null) {
+      throw new NullPointerException("SafeIoOps fiber");
+    }
+    if (isReadOnlyTarget(false, buf)) {
+      return f.fault("REFUSED: SafeIoOps realpathSafe on read-only native storage");
+    }
+    NativeOpLease bufLease;
+    long bufCount;
+    try {
+      bufCount = remainingSpan(buf, "buffer");
+      bufLease = NativeOpLease.acquireSpan(buf, bufCount);
+    } catch (IllegalStateException e) {
+      return f.fault(e.getMessage());
+    }
+    NativeOpLease pathLease = null;
+    try {
+      if (path == null) {
+        throw coldRealpathNullPath();
+      }
+      if (path.profile() == Addr.Profile.NATIVE) {
+        pathLease = NativeOpLease.acquireSpan(path, remainingSpan(path, "path"));
+      } else if (path.profile() != Addr.Profile.STATIC) {
+        throw coldRealpathPathProfile(path.profile());
+      }
+    } catch (IllegalStateException e) {
+      bufLease.release();
+      return f.fault(e.getMessage());
+    }
+    // Death + capacity + park + enqueue atomic under RtsLock, mirroring
+    // submit: every exit below the acquires releases both leases.
+    synchronized (RtsLock.LOCK) {
+      if (death != null) {
+        bufLease.release();
+        if (pathLease != null) {
+          pathLease.release();
+        }
+        return f.fault(coldWorkerDead());
+      }
+      if (f.scheduler == null) {
+        bufLease.release();
+        if (pathLease != null) {
+          pathLease.release();
+        }
+        return f.fault("REFUSED: SafeIoOps realpathSafe requires a scheduler for completion post");
+      }
+      if (LANE.requests.size() >= CAPACITY) {
+        bufLease.release();
+        if (pathLease != null) {
+          pathLease.release();
+        }
+        return f.fault(coldCapacity());
+      }
+      WaitEdge edge = new WaitEdge(
+          WaitEdge.Kind.FD_WRITE,
+          WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+          LANE,
+          f,
+          LANE.nextEdge.getAndIncrement());
+      Request req = new Request(
+          BoundTask.OwnerKind.POOL, f, edge, 0, buf, bufCount, true, bufLease, null,
+          new Realpath(path, pathLease));
+      return enqueueRequestLocked(f, req);
+    }
+  }
+
+  /** Remaining span {@code [offset, segment size)}; cold refusals off-path. */
+  private static long remainingSpan(Addr a, String what) {
+    if (a == null) {
+      throw coldRealpathNullAddr(what);
+    }
+    if (!(a.owner instanceof NativeSegment seg)) {
+      throw coldRealpathNotNative(what);
+    }
+    long offset = a.token;
+    long size = seg.byteSize();
+    if (offset < 0L || Long.compareUnsigned(offset, size) > 0) {
+      throw coldRealpathSpan(what, offset, size);
+    }
+    return size - offset;
+  }
+
+  private static IllegalStateException coldRealpathNullAddr(String what) {
+    return new IllegalStateException("REFUSED: SafeIoOps realpathSafe with null " + what + " Addr");
+  }
+
+  private static IllegalStateException coldRealpathNotNative(String what) {
+    return new IllegalStateException(
+        "REFUSED: SafeIoOps realpathSafe " + what + " address is not a NATIVE Addr");
+  }
+
+  private static IllegalStateException coldRealpathSpan(String what, long offset, long size) {
+    return new IllegalStateException(
+        "REFUSED: SafeIoOps realpathSafe " + what + " offset "
+            + Long.toUnsignedString(offset) + " over segment of " + size);
+  }
+
+  private static IllegalStateException coldRealpathNullPath() {
+    return new IllegalStateException("REFUSED: SafeIoOps realpathSafe with null path Addr");
+  }
+
+  private static IllegalStateException coldRealpathPathProfile(Addr.Profile profile) {
+    return new IllegalStateException(
+        "REFUSED: SafeIoOps realpathSafe path address has unsupported profile " + profile);
+  }
+
+  /** Release a request's buffer lease and, for realpath, its path lease. */
+  private static void releaseLeases(Request r) {
+    r.lease.release();
+    if (r.realpath != null && r.realpath.pathLease() != null) {
+      r.realpath.pathLease().release();
+    }
+  }
+
   /**
    * Direction-specific read-only-target check, hoisted out of {@link #submit}
    * so the hot entry stays small. No allocation, no concatenation: the
@@ -225,17 +382,27 @@ public final class SafeIoOps {
         LANE.nextEdge.getAndIncrement());
     Request req =
         new Request(BoundTask.OwnerKind.POOL, f, edge, (int) fd, buf, count, write, lease, wait);
+    return enqueueRequestLocked(f, req);
+  }
+
+  /**
+   * Park + enqueue tail shared by the fd submit and {@link #realpathSafe}:
+   * lane linkage, scheduler block, queue add, and worker wakeups. Called
+   * with {@link RtsLock#LOCK} held.
+   */
+  private static int enqueueRequestLocked(Fiber f, Request req) {
+    WaitEdge edge = req.edge;
     LANE.linking = req;
     try {
       Fiber.park(f, LANE, edge);
     } catch (RuntimeException e) {
       LANE.linking = null;
-      lease.release();
+      releaseLeases(req);
       throw e;
     }
     LANE.linking = null;
     if (f.state != FiberState.BLOCKED) {
-      lease.release();
+      releaseLeases(req);
       throw new IllegalStateException("park must BLOCK without wakeCredits");
     }
     f.scheduler.block(f);
@@ -265,6 +432,10 @@ public final class SafeIoOps {
     final boolean write;
     final NativeOpLease lease;
     final KeventWait kevent;
+    /** Non-null only for realpath requests (span leases, no fd lane). */
+    final Realpath realpath;
+    /** Worker-written Addr answer for realpath (buffer or nullAddr). */
+    Addr resultAddr;
     // Lifecycle, RtsLock only: QUEUED (!claimed && !settled) -> ACTIVE
     // (claimed && !settled, worker committed, C call may be in flight) ->
     // SETTLED (settled, terminal, exactly once). Claim (poll -> ACTIVE) and
@@ -291,7 +462,14 @@ public final class SafeIoOps {
 
     private Request(BoundTask.OwnerKind owner, Fiber fiber, WaitEdge edge, int fd,
         Addr buf, long count, boolean write, NativeOpLease lease, KeventWait kevent) {
+      this(owner, fiber, edge, fd, buf, count, write, lease, kevent, null);
+    }
+
+    private Request(BoundTask.OwnerKind owner, Fiber fiber, WaitEdge edge, int fd,
+        Addr buf, long count, boolean write, NativeOpLease lease, KeventWait kevent,
+        Realpath realpath) {
       this.kevent = kevent;
+      this.realpath = realpath;
       if (owner == null || fiber == null || edge == null || lease == null) {
         throw new IllegalStateException("REFUSED: SafeIoOps.Request binding has a null lane");
       }
@@ -302,12 +480,31 @@ public final class SafeIoOps {
         throw new IllegalStateException(
             "REFUSED: SafeIoOps.Request direction does not match the edge kind");
       }
-      if (!lease.hasFd()) {
-        throw new IllegalStateException(
-            "REFUSED: SafeIoOps.Request fd lane carries a span-only lease");
-      }
-      if (lease.fd() != fd) {
-        throw new IllegalStateException("REFUSED: SafeIoOps.Request fd does not match the lease fd");
+      if (realpath == null) {
+        if (!lease.hasFd()) {
+          throw new IllegalStateException(
+              "REFUSED: SafeIoOps.Request fd lane carries a span-only lease");
+        }
+        if (lease.fd() != fd) {
+          throw new IllegalStateException("REFUSED: SafeIoOps.Request fd does not match the lease fd");
+        }
+      } else {
+        // Realpath: span leases only, never a fabricated fd lane. A NATIVE
+        // path carries the lease pinning that exact Addr; a STATIC path
+        // carries none (immutable bytes ride the strong Addr edge).
+        if (lease.hasFd()) {
+          throw new IllegalStateException(
+              "REFUSED: SafeIoOps.Request realpath buffer lease carries an fd lane");
+        }
+        if (realpath.path().profile() == Addr.Profile.NATIVE) {
+          if (realpath.pathLease() == null || realpath.pathLease().buf() != realpath.path()) {
+            throw new IllegalStateException(
+                "REFUSED: SafeIoOps.Request realpath NATIVE path lacks its span lease");
+          }
+        } else if (realpath.pathLease() != null) {
+          throw new IllegalStateException(
+              "REFUSED: SafeIoOps.Request realpath non-NATIVE path carries a span lease");
+        }
       }
       this.owner = owner;
       this.fiber = fiber;
@@ -547,7 +744,7 @@ public final class SafeIoOps {
         continue;
       }
       try {
-        q.lease.release();
+        releaseLeases(q);
       } catch (Throwable t) {
         if (drainFailure == null) {
           drainFailure = t;
@@ -557,7 +754,7 @@ public final class SafeIoOps {
     Throwable postFailure = drainFailure;
     for (Request r : owned) {
       try {
-        r.lease.release();
+        releaseLeases(r);
       } catch (Throwable t) {
         if (postFailure == null) {
           postFailure = t;
@@ -621,7 +818,7 @@ public final class SafeIoOps {
         }
         if (releaseDetached) {
           try {
-            r.lease.release();
+            releaseLeases(r);
           } catch (Throwable t) {
             workerDied(t);
             return;
@@ -653,7 +850,10 @@ public final class SafeIoOps {
     String failure = null;
     try {
       try {
-        if (r.kevent != null) {
+        if (r.realpath != null) {
+          // See Note [Safe realpath rides the safe-io lane].
+          rc = runRealpath(r);
+        } else if (r.kevent != null) {
           // See Note [A kevent wait owns its output].
           rc = FdWaitOps.nativeKevent(r.fd, Addr.nullAddr(), 0, r.buf,
               r.kevent.events(), r.kevent.timeout());
@@ -669,13 +869,13 @@ public final class SafeIoOps {
           errno = DeviceErrno.get();
         }
       } catch (Throwable t) {
-        failure = coldWorkerFailed(r.write, t);
+        failure = r.realpath != null ? coldWorkerRealpathFailed(t) : coldWorkerFailed(r.write, t);
         rc = -1L;
         errno = 0;
       }
     } finally {
       try {
-        r.lease.release();
+        releaseLeases(r);
       } catch (Throwable t) {
         if (failure == null) {
           failure = coldLeaseFailed(t);
@@ -688,6 +888,39 @@ public final class SafeIoOps {
   /** Cold worker-failure text: message byte-identical, built off the hot leg. */
   private static String coldWorkerFailed(boolean write, Throwable t) {
     return "SafeIoOps: worker " + (write ? "write" : "read") + " failed: " + t;
+  }
+
+  /** Cold realpath worker-failure text, built off the leg. */
+  private static String coldWorkerRealpathFailed(Throwable t) {
+    return "SafeIoOps: worker realpath failed: " + t;
+  }
+
+  /**
+   * Worker leg of {@link #realpathSafe} (see Note [Safe realpath rides the
+   * safe-io lane]): decode the pinned path under its lease, resolve with
+   * the pinned directory leg, and write the caller buffer through the
+   * pinned buffer leg. Answers 0 with {@code resultAddr = buf} on success;
+   * -1 with {@code resultAddr = Addr.nullAddr()} on any failure — the
+   * directory leg has published the worker thread's errno cell (read by
+   * the caller exactly on -1), and an over-long resolution publishes
+   * ERANGE here because the pinned buffer leg answers nullAddr without
+   * touching the cell.
+   */
+  private static long runRealpath(Request r) {
+    String path = CStringOps.decodeCString(r.realpath.path());
+    String resolved = DirectoryAndProcessOps.realpath(path);
+    if (resolved == null) {
+      r.resultAddr = Addr.nullAddr();
+      return -1L;
+    }
+    Addr out = DirectoryAndProcessOps.writeRealpathBuffer(r.buf, resolved);
+    if (out == Addr.nullAddr()) {
+      DeviceErrno.set(REALPATH_ERANGE);
+      r.resultAddr = Addr.nullAddr();
+      return -1L;
+    }
+    r.resultAddr = out;
+    return 0L;
   }
 
   /** Cold lease-release-failure text: message byte-identical, built off the leg. */
@@ -709,6 +942,13 @@ public final class SafeIoOps {
         r.result = rc;
         r.errno = errno;
         r.failure = failure;
+        if (failure == null && r.realpath != null) {
+          // Stage the Addr answer in reference handoff slot 0 before the
+          // post (the StrerrorOps complete discipline): the mount
+          // restores it to r[0], the lane the addr result rep names.
+          r.fiber.writeHandoffRef0(
+              r.resultAddr != null ? r.resultAddr : Addr.nullAddr());
+        }
         post = true;
       }
     }

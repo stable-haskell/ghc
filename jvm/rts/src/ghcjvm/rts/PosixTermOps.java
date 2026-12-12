@@ -1165,9 +1165,11 @@ public final class PosixTermOps {
    * {@code name} is a nullable C string (NULL asks libc to skip the
    * slave-name copy; a present name is scanned bounded to its NUL
    * inside the live owner before the call, never past it);
-   * {@code termios} is the nullable pinned-layout OUTPUT span (the
-   * default terminal settings openpty installs) and {@code winsize}
-   * the nullable 8-byte {@code struct winsize} OUTPUT span
+   * {@code termios} is the nullable pinned-layout const-input span
+   * (when non-NULL, openpty installs the terminal attributes from
+   * {@code *termp}, so a read-only buffer is legal C) and
+   * {@code winsize} the nullable 8-byte const-input
+   * {@code struct winsize} span
    * ({@code ws_row/ws_col/ws_xpixel/ws_ypixel}, four u16). A Java
    * {@code null} or {@code Addr.nullAddr()} means C NULL for the
    * three nullable arguments and is refused for the two fd out-params.
@@ -1260,8 +1262,8 @@ public final class PosixTermOps {
     MemorySegment master = sliceOfOutput(amaster, 4L, "openpty", "amaster");
     MemorySegment slave = sliceOfOutput(aslave, 4L, "openpty", "aslave");
     MemorySegment cName = cStringOrNull(name, "openpty", "name");
-    MemorySegment cTermios = sliceOrNullOutput(termios, layout.termiosSize, "openpty", "termios");
-    MemorySegment cWinsize = sliceOrNullOutput(winsize, WINSIZE_BYTES, "openpty", "winsize");
+    MemorySegment cTermios = sliceOrNull(termios, layout.termiosSize, "openpty", "termios");
+    MemorySegment cWinsize = sliceOrNull(winsize, WINSIZE_BYTES, "openpty", "winsize");
     MemorySegment state = ERRNO_STATE.get();
     try {
       int rc = (int) h.invokeExact(state, master, slave, cName, cTermios, cWinsize);

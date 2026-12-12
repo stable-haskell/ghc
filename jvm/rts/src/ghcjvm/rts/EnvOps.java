@@ -90,6 +90,9 @@ public final class EnvOps {
   /** Live {@code environ} tables (segment groups), oldest first. Guarded by lock. */
   private static final List<List<NativeSegment>> RETAINED_ENVIRONS = new ArrayList<>();
 
+  /** Retained {@code _NSGetEnviron} indirection slots, oldest first. Guarded by lock. */
+  private static final List<NativeSegment> RETAINED_NS_SLOTS = new ArrayList<>();
+
   /**
    * Reads an environment variable, mirroring C {@code getenv}.
    *
@@ -301,6 +304,48 @@ public final class EnvOps {
           } catch (RuntimeException | Error ignored) {
             // Best-effort release on the failure path.
           }
+        }
+      }
+    }
+  }
+
+  /**
+   * Darwin {@code _NSGetEnviron()}: answers a {@code char***} — the
+   * address of one retained eight-byte slot holding the fresh
+   * {@link #environ()} {@code char**} table. The pinned guest
+   * ({@code System.Posix.Env.Internal.getCEnviron}) peeks the slot
+   * once to reach the table and then walks it until NULL, exactly
+   * like C; the {@code clearEnv} fallback pokes NULL through the
+   * peeked table pointer, which the retained mutable table accepts.
+   * This is one pointer level deeper than {@link #environ()} (the
+   * {@code __hscore_environ} spelling) and than
+   * {@code DirectoryAndProcessOps.nsGetEnviron()} (the Linux
+   * {@code environ} variable spelling, which answers the table
+   * itself): the two shapes must never be substituted.
+   *
+   * @return the NATIVE {@code char***} indirection-slot address
+   */
+  public static Addr nsGetEnviron() {
+    Addr table = environ();
+    NativeSegment slot = new NativeSegment(8);
+    boolean done = false;
+    try {
+      Addr slotAddr = slot.addr(0);
+      NativePointerStoreOps.writeAddrOffAt(slotAddr, 0, table);
+      synchronized (OVERLAY_LOCK) {
+        RETAINED_NS_SLOTS.add(slot);
+        while (RETAINED_NS_SLOTS.size() > MAX_RETAINED_ENVIRONS) {
+          RETAINED_NS_SLOTS.remove(0).close();
+        }
+      }
+      done = true;
+      return slotAddr;
+    } finally {
+      if (!done) {
+        try {
+          slot.close();
+        } catch (RuntimeException | Error ignored) {
+          // Best-effort release on the failure path.
         }
       }
     }

@@ -1613,9 +1613,37 @@ public final class DirectoryAndProcessOps {
    * Never blocks and never reaps twice.
    */
   public static int getProcessExitCode(long handle) {
+    Integer code = pollExit(handle);
+    if (code == null) {
+      return PROCESS_RUNNING;
+    }
+    return code == REAP_FAILED ? OP_FAILED : code;
+  }
+
+  /**
+   * Note [Process exit status and poll result]
+   *
+   * The process library (cbits/posix/runProcess.c) returns 1 on exit
+   * and writes the signed status separately. SIGINT and SIGHUP decode
+   * to -2 and -1. Neither can be a sentinel inside this interface.
+   * Keep the legacy one-argument API's sentinel conversion at its edge.
+   */
+  public static int getProcessExitCode(long handle, Addr out) {
+    Integer code = pollExit(handle);
+    if (code == null) {
+      return 0;
+    }
+    if (code == REAP_FAILED) {
+      return OP_FAILED;
+    }
+    out.writeInt32OffAt(0L, code.longValue());
+    return 1;
+  }
+
+  private static Integer pollExit(long handle) {
     if (handle <= 0) {
       DeviceErrno.set(DeviceErrno.EBADF);
-      return OP_FAILED;
+      return REAP_FAILED;
     }
     Integer cached = EXIT_CACHE.get(handle);
     if (cached != null) {
@@ -1624,29 +1652,29 @@ public final class DirectoryAndProcessOps {
     Child child = PROCS.get(handle);
     if (child == null) {
       DeviceErrno.set(DeviceErrno.EBADF);
-      return OP_FAILED;
+      return REAP_FAILED;
     }
     if (!child.isLegacy()) {
       Integer r = tryReapPosix(handle, child);
       if (r == null) {
-        return PROCESS_RUNNING;
+        return null;
       }
       if (r == REAP_FAILED) {
         DeviceErrno.set(ECHILD);
-        return OP_FAILED;
+        return REAP_FAILED;
       }
       return r;
     }
     Process proc = child.legacy;
     if (proc.isAlive()) {
-      return PROCESS_RUNNING;
+      return null;
     }
     try {
       return cacheExit(handle, proc.exitValue());
     } catch (IllegalThreadStateException e) {
-      return PROCESS_RUNNING;
+      return null;
     } catch (RuntimeException e) {
-      return OP_FAILED;
+      return REAP_FAILED;
     }
   }
 
