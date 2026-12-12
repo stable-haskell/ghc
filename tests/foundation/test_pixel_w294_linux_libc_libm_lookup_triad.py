@@ -29,6 +29,13 @@ package ghcjvm.rts;
 public final class W294Probe {
   private W294Probe() {}
   public static void main(String[] a) {
+    if (a[0].equals("sibling")) {
+      String good = PosixLibcLookup.nixLibmSiblingFor(
+          "/nix/store/0d8g8n0a11v6f5m2h416ajyxmnkwc3md-glibc-2.42-67/lib/libc.so.6");
+      String bad = PosixLibcLookup.nixLibmSiblingFor("/tmp/evil/libc.so.6");
+      System.out.println("good=" + good + "|bad=" + bad);
+      return;
+    }
     if (a[0].equals("native")) {
       NativeMath.selectNativeProfile();
       System.out.println("exp0=" + Double.longBitsToDouble(
@@ -119,6 +126,8 @@ class W294(unittest.TestCase):
         self.assertNotIn("strerror_r,", first[0].split("|", 3)[3].replace("__xpg_strerror_r", ""))
 
     def test_positive_native_math_binds(self) -> None:
+        sib = _run("sibling")
+        self.assertIn("good=/nix/store/0d8g8n0a11v6f5m2h416ajyxmnkwc3md-glibc-2.42-67/lib/libm.so.6|bad=null", sib)
         out = _run("native")
         self.assertIn("exp0=1.0", out)
         self.assertIn("sinhalfpi=1.0", out)

@@ -168,9 +168,25 @@ public final class PosixLibcLookup {
     if (isLinuxOs(osName)) {
       LinkedHashSet<String> out = new LinkedHashSet<>(List.of(LINUX_LIBM_CANDIDATES));
       out.addAll(List.of(LINUX_LIBC_CANDIDATES));
+      List<String> nix = nixLibcPaths();
+      for (String libc : nix) {
+        String sibling = nixLibmSiblingFor(libc);
+        if (sibling != null) {
+          out.add(sibling);
+        }
+      }
+      out.addAll(nix);
       return List.copyOf(out);
     }
     return List.of();
+  }
+
+  /** Derive the sibling {@code libm.so.6} from an accepted nix-store libc path. */
+  static String nixLibmSiblingFor(String libcPath) {
+    if (!acceptNixLibc(libcPath)) {
+      return null;
+    }
+    return libcPath.substring(0, libcPath.length() - "libc.so.6".length()) + "libm.so.6";
   }
 
   /** OS-aware libm candidates for this JVM. See {@link #libmCandidatesFor}. */
@@ -189,11 +205,18 @@ public final class PosixLibcLookup {
       return new String[][] {{DARWIN_LIBSYSTEM, "__xpg_strerror_r", "strerror_r"}};
     }
     if (isLinuxOs(osName)) {
-      String[][] rows = new String[LINUX_LIBC_CANDIDATES.length][];
-      for (int i = 0; i < LINUX_LIBC_CANDIDATES.length; i++) {
-        rows[i] = new String[] {LINUX_LIBC_CANDIDATES[i], "__xpg_strerror_r"};
+      List<String[]> rows = new ArrayList<>(LINUX_LIBC_CANDIDATES.length + 2);
+      LinkedHashSet<String> seen = new LinkedHashSet<>();
+      for (String path : LINUX_LIBC_CANDIDATES) {
+        seen.add(path);
+        rows.add(new String[] {path, "__xpg_strerror_r"});
       }
-      return rows;
+      for (String nix : nixLibcPaths()) {
+        if (seen.add(nix)) {
+          rows.add(new String[] {nix, NIX_STRERROR_SYMBOL});
+        }
+      }
+      return rows.toArray(new String[0][]);
     }
     return new String[0][];
   }
