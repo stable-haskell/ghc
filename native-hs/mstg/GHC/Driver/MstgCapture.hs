@@ -17,6 +17,7 @@ import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileE
 import System.FilePath ((</>), takeDirectory)
 import System.Posix.Temp (mkdtemp)
 import MstgAst (MstgModule, jvm25Profile)
+import MstgBridge (renameShadowedLocals)
 import MstgLint (LintError, enforceLintBoundary, lintMessage, lintScope)
 import StgToMstg (StgInput (..), exportMstgModule)
 import qualified GHC as G
@@ -214,7 +215,9 @@ installCaptureHook optArg opts pending failures =
             }
       liftIO (case exportMstgModule jvm25Profile sinput of
         Left msgs -> record failures (name, msgs)
-        Right mm -> case enforceLintBoundary "capture" True mm of
+        -- Direct STG export uses the same per-binding ordinal supply
+        -- as JSTG. See Note [Shadowed Local Ordinals (w297-g01)].
+        Right mm -> case enforceLintBoundary "capture" True (renameShadowedLocals mm) of
           Left errs -> record failures (name, map lintText errs)
           Right checked -> record pending (name, checked))
       pure (if stgToCmmOmitIfPragmas cfg then mkNameEnv [] else stgLFInfos (stgToCmmPlatform cfg) binds)

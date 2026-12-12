@@ -47,6 +47,21 @@ class PinnedSourceCapture(unittest.TestCase):
         for suffix in ("*.hi", "*.o", "*.hie"):
             self.assertEqual(list(self.cwd.rglob(suffix)), [])
 
+    def test_real_suite_module_local_ordinals(self):
+        # Independent top-level bindings and modules can reuse a name
+        # with different reps. Both capture and the merged IR must lint.
+        harness = ROOT / "benchmarks/harness/BenchmarkHarness.hs"
+        for bench in ("fib", "collatz"):
+            with self.subTest(bench=bench):
+                src = ROOT / "benchmarks/suite/tier1" / bench / "Main.hs"
+                ir = self.driver("--dump-bmstg", "-", "--entry", "main", "-O1",
+                                 src, harness).stdout
+                self.assertTrue(ir.startswith(b"BMSTG\x03\0\0"), ir[:80])
+                self.assertIn(b"BenchmarkHarness", ir)
+                truncated = self.driver("--from-bmstg", "-", "--to-target=jvm",
+                                        stdin=ir[:-1], success=False)
+                self.assertEqual(truncated.stdout, b"")
+
     def test_positive_serialized_stage(self):
         (self.cwd / "Value.hs").write_text(
             "{-# LANGUAGE NumericUnderscores #-}\nmodule Value where\nentry :: Int\nentry = 4_2\n")

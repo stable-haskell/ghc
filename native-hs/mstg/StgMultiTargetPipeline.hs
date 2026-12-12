@@ -129,7 +129,7 @@ import JarWriter (writeJar)
 import JvmEmitVerify (verifyEmittedClasses)
 import MstgOpt (MstgToDo, defaultOptEnv, defaultPipeline, passPeephole, passSingleEntrySelector, runMstgPipeline)
 import LlvmBitcodeWriter (encodeModule)
-import MstgBridge (toJstgDoc)
+import MstgBridge (renameShadowedLocals, toJstgDoc)
 import MstgToArm64Atoms (CompiledNative (..), compileMstgModuleWithEntry)
 import MstgToCilDll (mstgToDll)
 import MstgToJvmClass (bootVerifierClass, compileBootArchive, jvmAssembleJar, mstgToJvmProgram)
@@ -1387,7 +1387,12 @@ prepareLinkedModule opts validated = do
         let unboxed = unboxIntEntry (poEntry opts) (normalizeAltOrder merged)
         pruneDeadFromEntry (poEntry opts) unboxed
   checkUniqueTopNames prepared
-  Right prepared
+  -- The ordinal supply of each captured module starts at zero. A join
+  -- can therefore reintroduce drift even after the individual modules
+  -- passed lint. See Note [Shadowed Local Ordinals (w297-g01)].
+  Right (case validated of
+    _ : _ : _ -> renameShadowedLocals prepared
+    _ -> prepared)
 
 -- Note [W297 Library Mode And Boot Archive]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

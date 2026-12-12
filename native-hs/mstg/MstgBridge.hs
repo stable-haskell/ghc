@@ -18,6 +18,7 @@
 -- documents and refusal behavior are byte-identical.
 module MstgBridge
   ( fromJstgDoc
+  , renameShadowedLocals
   , toJstgDoc
   , advisoryKeys
   , stgToMstgModule
