@@ -28,6 +28,7 @@ module JvmPrimopLower
   , unsignedDivRemOps
   , unsignedDivRemCall
   , isShiftWordOp
+  , isNarrowWordLeftShiftOp
   -- Boot-archive surface (WO37): lane families beyond the scalar kernel.
   , isIntArithOp
   , isIntCmpOp
@@ -127,6 +128,15 @@ narrowWordCmpSet = Set.fromList
   , "gtWord8#", "geWord8#", "ltWord8#", "leWord8#"
   , "gtWord16#", "geWord16#", "ltWord16#", "leWord16#"
   , "gtWord32#", "geWord32#", "ltWord32#", "leWord32#"
+  ]
+-- | Narrow word LEFT shifts: the post-shift width mask alone
+-- decides the low bits (they depend only on the low bits of the
+-- value), so the emitter may skip the pre-shift mask the logical
+-- right shifts need. See Note [Narrow Word Shift Masks] in
+-- 'MstgToJvmClass'.
+narrowWordLeftShiftOpSet :: Set.Set String
+narrowWordLeftShiftOpSet = Set.fromList
+  [ "uncheckedShiftLWord8#", "uncheckedShiftLWord16#", "uncheckedShiftLWord32#"
   ]
 doubleOpSet, charOpSet, unsignedWordOpSet :: Set.Set String
 doubleOpSet = Set.fromList
@@ -466,6 +476,11 @@ isShiftWordOp name =
     || name == "uncheckedShiftL64#"
     || name == "uncheckedShiftRL64#"
     || name == "uncheckedShiftRA64#"
+
+-- | Narrow word left shifts whose pre-shift width mask is
+-- redundant (see 'narrowWordLeftShiftOpSet').
+isNarrowWordLeftShiftOp :: String -> Bool
+isNarrowWordLeftShiftOp = (`Set.member` narrowWordLeftShiftOpSet)
 
 -- ---------------------------------------------------------------------------
 -- Boot-archive families

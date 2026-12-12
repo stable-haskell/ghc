@@ -3463,9 +3463,20 @@ emitTopThunkClass thunkCls owner worker desc ret = do
 -- at @baseSlot@ (@0@ for static workers, @1@ for instance @compute@),
 -- then the body compiles against those locals (plus globals) and
 -- returns @(ops, retType, innerMaxLocals, mergedState)@.
-compileClosureBody :: Int -> [(AstIdent, VType)] -> [(AstBinder, VType)] -> AstExpr -> CState
+--
+-- Note [Local Worker Tail Bounce]: when @mSelf@ names the worker's
+-- own binder, saturated tail self-calls stamp the bounce marker
+-- ('rewriteTailSelfLocal') and compile against a bounce context over
+-- the /parameter/ slots only -- captures keep their leading slots
+-- untouched across the loop, so a recursive-let loop with captured
+-- constants bounces exactly like a top-level self-loop instead of
+-- paying an @invokestatic@ (and a growing Java stack) per hop. The
+-- loop-head label prefixes the returned ops; top-level workers keep
+-- their existing bounce in 'compileBind', and @Nothing@ (thunks)
+-- never stamps.
+compileClosureBody :: Int -> [(AstIdent, VType)] -> [(AstBinder, VType)] -> AstExpr -> VType -> Maybe AstIdent -> CState
                    -> Either String ([Op], VType, Int, CState)
-compileClosureBody baseSlot captures params body st = do
+compileClosureBody baseSlot captures params body ret mSelf st = do
   let capTypes = map snd captures
       parTypes = map snd params
       (capSlots, afterCap) = assignSlots baseSlot capTypes
@@ -3479,9 +3490,18 @@ compileClosureBody baseSlot captures params body st = do
         | ((binder, vtype), slot) <- zip params parSlots
         ]
       keepKeys = Map.keysSet localMap
-      stW = st
+      h0 = length (csHandlers st)
+      (bounceLabel, stLbl) = freshLabel "tailBounce" st
+      (bodyB, usedBounce) = case mSelf of
+        Just selfId -> rewriteTailSelfLocal selfId (map fst params) body
+        Nothing -> (body, False)
+      mBounce = case mSelf of
+        Just selfId | usedBounce ->
+          Just (BounceCtx bounceLabel selfId (zip parSlots parTypes) ret h0)
+        _ -> Nothing
+      stW = stLbl
         { csNextSlot = afterAll
-        , csBounce = Nothing
+        , csBounce = mBounce
         , csLocals = localMap
         -- B3: 'Set.member' over the key set instead of 'elem'
         -- (which folds the whole set per key; identical filtering;
@@ -3490,8 +3510,9 @@ compileClosureBody baseSlot captures params body st = do
         , csStateToks = Map.filterWithKey (\key _ -> key `Set.member` keepKeys) (csStateToks st)
         }
       stW1 = foldr markState stW (map fst params)
-  (retType, ops, stW2) <- cExpr body stW1
-  Right (ops, retType, csNextSlot stW2, mergeWorkerState st stW2)
+  (retType, ops, stW2) <- cExpr bodyB stW1
+  let bodyOps = if usedBounce then OLabel bounceLabel : ops else ops
+  Right (bodyOps, retType, csNextSlot stW2, mergeWorkerState st stW2)
 
 -- | Merge a worker-body state back into the enclosing state: the
 -- enclosing frame and local slot allocator stay untouched while label
@@ -3541,14 +3562,30 @@ topFunValue info owner name =
 -- at lowering time falls back to the ordinary call (see
 -- 'cTailBounce'), so the rewrite alone can never miscompile.
 rewriteTailSelf :: String -> String -> [AstBinder] -> AstExpr -> (AstExpr, Bool)
-rewriteTailSelf selfName selfMod params = go
+rewriteTailSelf selfName selfMod params =
+  rewriteTailSelfWith isSelf (length params)
   where
-    arity = length params
-    isSelf fun = identName fun == selfName
-      && identOrdinal fun == Nothing
-      && moduleOk (identModule fun)
-    moduleOk Nothing = True
-    moduleOk (Just m) = m == selfMod
+    isSelf fun = Closure.isSelfCall Closure.TopSelfCall selfName Nothing
+      (Just selfMod) (identName fun) (identOrdinal fun) (identModule fun)
+
+-- | 'rewriteTailSelf' for a local worker (lambda-lifted or
+-- recursive-let): the self identity is the binder key
+-- @(name, ordinal)@ (see 'Closure.LocalSelfCall'), matching the
+-- local-fun table the saturated-call path resolves through.
+rewriteTailSelfLocal :: AstIdent -> [AstBinder] -> AstExpr -> (AstExpr, Bool)
+rewriteTailSelfLocal selfId params =
+  rewriteTailSelfWith isSelf (length params)
+  where
+    isSelf fun = Closure.isSelfCall Closure.LocalSelfCall
+      (identName selfId) (identOrdinal selfId) (identModule selfId)
+      (identName fun) (identOrdinal fun) (identModule fun)
+
+-- | Shared tail-position walker for 'rewriteTailSelf' and
+-- 'rewriteTailSelfLocal': stamps saturated self-calls (arity per
+-- 'Closure.tailCallPlan') in tail positions only.
+rewriteTailSelfWith :: (AstIdent -> Bool) -> Int -> AstExpr -> (AstExpr, Bool)
+rewriteTailSelfWith isSelf arity = go
+  where
     go (AstApp fun args)
       | isSelf fun
         && Closure.tailCallPlan True arity (length args) == Closure.TailBounce
@@ -4435,7 +4472,7 @@ cWordPrimOp name args st = do
       narrowWordShift = case split of
         [(haveVal, oVal), (haveAmt, oAmt)] -> Right (VLong,
           oVal ++ coerceOps haveVal VLong
-          ++ [OLdcLong (narrowWordMask name), OLongAnd]
+          ++ preMaskFor name
           ++ oAmt ++ coerceOps haveAmt VInt
           ++ [shiftOpN name, OLdcLong (narrowWordMask name), OLongAnd], st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
@@ -4443,6 +4480,11 @@ cWordPrimOp name args st = do
         | "Word16" `isInfixOf` n = 65535
         | "Word8" `isInfixOf` n = 255
         | otherwise = 4294967295
+      -- See Note [Narrow Word Shift Masks]: left shifts skip the
+      -- pre-mask; logical\/arithmetic right shifts keep it.
+      preMaskFor n
+        | Primop.isNarrowWordLeftShiftOp n = []
+        | otherwise = [OLdcLong (narrowWordMask n), OLongAnd]
       shiftOpN n
         | "ShiftRL" `isInfixOf` n = OLongUshr
         | "ShiftL" `isInfixOf` n = OLongShl
@@ -5197,6 +5239,34 @@ mvarTakeUnbox want split st = case split of
       ++ unboxOps want ++ discardVals rest, st1)
   _ -> Right (want, discardVals split ++ zeroOps want, st)
 
+-- Note [Single-Evaluation DivMod]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @quotRemInt#@\/@quotRemWord#@, @addIntC#@ and @subIntC#@ each
+-- compute two lanes from the same operand pair. The old emission
+-- spliced both operands' ops into each lane's sequence, so any
+-- non-trivial argument (a call, a case) evaluated twice per
+-- primop -- twice the bytecode and twice the runtime work on the
+-- @integer-divmod@\/bignum hot path. Each operand now evaluates
+-- once into a temp, and both lanes reload it; the division itself
+-- still rides @idiv@+@irem@ (the JVM has no divmod opcode), but
+-- argument code runs and occupies classfile bytes exactly once.
+-- Results are bit-identical: argument expressions are pure JSTG
+-- values and the reloads reproduce the same stack operands.
+-- See Note [Single-Evaluation DivMod].
+
+-- Note [Narrow Word Shift Masks]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A narrow left shift @uncheckedShiftLWord8#@\/@16@\/@32#@ ends in a
+-- width mask (@land@ with 255\/65535\/2^32-1@). The low @k@ bits of
+-- @(x << n)@ depend only on the low @k@ bits of @x@, so masking @x@
+-- before the shift (the pre-mask logical right shifts genuinely
+-- need, to bring high bits down into the width) cannot change the
+-- masked result: @((x & M) << n) & M == (x << n) & M@. Left shifts
+-- therefore skip the pre-mask (@Primop.isNarrowWordLeftShiftOp@),
+-- saving an @ldc2_w@+@land@ pair per hot shift; right shifts keep
+-- both masks and are byte-identical to before.
+-- See Note [Narrow Word Shift Masks].
+
 -- | Multi-valued primops: a few divide\/remainder and carry families
 -- compute exactly; everything else evaluates its arguments and
 -- returns a carrier of type defaults.
@@ -5239,6 +5309,7 @@ cMultiPrimOp name args reps st = do
           (arrayOps, arraySlot, stB) = boxArgsToArray boxed stA
       (carrierOps, stC) <- wrapCarrier 2 arraySlot stB
       Right (VRef, spawnOps ++ arrayOps ++ carrierOps, stC)
+    -- See Note [Single-Evaluation DivMod].
     intDivMod unsigned splitM typesM stM = case splitM of
       [(haveA, oA), (haveB, oB)]
         -- Int-lane results (notably @quotRemInt#@) divide in 32-bit
@@ -5246,32 +5317,45 @@ cMultiPrimOp name args reps st = do
         -- field to the binder reps, so the carrier must box exactly
         -- what the consumer unboxes. A @Long@ carrier under @int@
         -- binders fails at runtime (@Long cannot be cast to Integer@).
+        -- Operands evaluate once into temps and both lanes reload
+        -- them: the old shape spliced each argument's ops into the
+        -- quotient and remainder sequences separately, re-running
+        -- every argument computation (and any call it contains)
+        -- twice per divmod. See Note [Single-Evaluation DivMod].
         | all (== VInt) typesM ->
-            let (qTmp, stA) = freshTemp VInt stM
-                (rTmp, stB) = freshTemp VInt stA
-                evalQ = oA ++ coerceOps haveA VInt ++ oB ++ coerceOps haveB VInt ++ [OIDiv, OStoreInt qTmp]
-                evalR = oA ++ coerceOps haveA VInt ++ oB ++ coerceOps haveB VInt ++ [OIRem, OStoreInt rTmp]
+            let (aTmp, stA) = freshTemp VInt stM
+                (bTmp, stB) = freshTemp VInt stA
+                (qTmp, stC) = freshTemp VInt stB
+                (rTmp, stD) = freshTemp VInt stC
+                evalAB = oA ++ coerceOps haveA VInt ++ [OStoreInt aTmp]
+                  ++ oB ++ coerceOps haveB VInt ++ [OStoreInt bTmp]
+                evalQ = [OLoadInt aTmp, OLoadInt bTmp, OIDiv, OStoreInt qTmp]
+                evalR = [OLoadInt aTmp, OLoadInt bTmp, OIRem, OStoreInt rTmp]
                 boxed = [(VInt, [OLoadInt qTmp]), (VInt, [OLoadInt rTmp])]
-                (arrayOps, arraySlot, stC) = boxArgsToArray boxed stB
+                (arrayOps, arraySlot, stE) = boxArgsToArray boxed stD
             in do
-              (carrierOps, stD) <- wrapCarrier 2 arraySlot stC
-              Right (VRef, evalQ ++ evalR ++ arrayOps ++ carrierOps, stD)
+              (carrierOps, stF) <- wrapCarrier 2 arraySlot stE
+              Right (VRef, evalAB ++ evalQ ++ evalR ++ arrayOps ++ carrierOps, stF)
         | otherwise ->
-            let (qTmp, stA) = freshTemp VLong stM
-                (rTmp, stB) = freshTemp VLong stA
+            let (aTmp, stA) = freshTemp VLong stM
+                (bTmp, stB) = freshTemp VLong stA
+                (qTmp, stC) = freshTemp VLong stB
+                (rTmp, stD) = freshTemp VLong stC
                 divOp = if unsigned
                   then OInvokeStatic "java/lang/Long" "divideUnsigned" "(JJ)J"
                   else OLongDiv
                 remOp = if unsigned
                   then OInvokeStatic "java/lang/Long" "remainderUnsigned" "(JJ)J"
                   else OLongRem
-                evalQ = oA ++ coerceOps haveA VLong ++ oB ++ coerceOps haveB VLong ++ [divOp, OStoreLong qTmp]
-                evalR = oA ++ coerceOps haveA VLong ++ oB ++ coerceOps haveB VLong ++ [remOp, OStoreLong rTmp]
+                evalAB = oA ++ coerceOps haveA VLong ++ [OStoreLong aTmp]
+                  ++ oB ++ coerceOps haveB VLong ++ [OStoreLong bTmp]
+                evalQ = [OLoadLong aTmp, OLoadLong bTmp, divOp, OStoreLong qTmp]
+                evalR = [OLoadLong aTmp, OLoadLong bTmp, remOp, OStoreLong rTmp]
                 boxed = [(VLong, [OLoadLong qTmp]), (VLong, [OLoadLong rTmp])]
-                (arrayOps, arraySlot, stC) = boxArgsToArray boxed stB
+                (arrayOps, arraySlot, stE) = boxArgsToArray boxed stD
             in do
-              (carrierOps, stD) <- wrapCarrier 2 arraySlot stC
-              Right (VRef, evalQ ++ evalR ++ arrayOps ++ carrierOps, stD)
+              (carrierOps, stF) <- wrapCarrier 2 arraySlot stE
+              Right (VRef, evalAB ++ evalQ ++ evalR ++ arrayOps ++ carrierOps, stF)
       _ -> multiStub splitM (map repType reps) stM
     -- Exact 32-bit add-with-carry: the sum wraps in @int@ while the
     -- carry is computed in @long@ over zero-extended operands, so
@@ -5281,18 +5365,22 @@ cMultiPrimOp name args reps st = do
     intAddCarry splitM typesM stM = case splitM of
       [(haveA, oA), (haveB, oB)]
         | all (== VInt) typesM ->
-            let (sTmp, stA) = freshTemp VInt stM
-                (cTmp, stB) = freshTemp VInt stA
-                evalS = oA ++ coerceOps haveA VInt ++ oB ++ coerceOps haveB VInt ++ [OIAdd, OStoreInt sTmp]
-                evalC = widen oA haveA ++ widen oB haveB ++ [OLongAdd, OLdcInt 32, OLongUshr, OLongToInt, OStoreInt cTmp]
+            let (aTmp, stA) = freshTemp VInt stM
+                (bTmp, stB) = freshTemp VInt stA
+                (sTmp, stC) = freshTemp VInt stB
+                (cTmp, stD) = freshTemp VInt stC
+                evalAB = oA ++ coerceOps haveA VInt ++ [OStoreInt aTmp]
+                  ++ oB ++ coerceOps haveB VInt ++ [OStoreInt bTmp]
+                evalS = [OLoadInt aTmp, OLoadInt bTmp, OIAdd, OStoreInt sTmp]
+                evalC = widenT aTmp ++ widenT bTmp ++ [OLongAdd, OLdcInt 32, OLongUshr, OLongToInt, OStoreInt cTmp]
                 boxed = [(VInt, [OLoadInt sTmp]), (VInt, [OLoadInt cTmp])]
-                (arrayOps, arraySlot, stC) = boxArgsToArray boxed stB
+                (arrayOps, arraySlot, stE) = boxArgsToArray boxed stD
             in do
-              (carrierOps, stD) <- wrapCarrier 2 arraySlot stC
-              Right (VRef, evalS ++ evalC ++ arrayOps ++ carrierOps, stD)
+              (carrierOps, stF) <- wrapCarrier 2 arraySlot stE
+              Right (VRef, evalAB ++ evalS ++ evalC ++ arrayOps ++ carrierOps, stF)
       _ -> multiStub splitM typesM stM
       where
-        widen o have = o ++ coerceOps have VInt ++ [OIntToLong, OLdcLong 4294967295, OLongAnd]
+        widenT t = [OLoadInt t, OIntToLong, OLdcLong 4294967295, OLongAnd]
     -- Exact 32-bit subtract-with-borrow: the difference wraps in
     -- @int@ while the borrow is @1@ iff the zero-extended minuend
     -- is below the subtrahend (@Long.compareUnsigned@). Kernels only
@@ -5300,20 +5388,24 @@ cMultiPrimOp name args reps st = do
     intSubBorrow splitM typesM stM = case splitM of
       [(haveA, oA), (haveB, oB)]
         | all (== VInt) typesM -> do
-            let (sTmp, stA) = freshTemp VInt stM
-                (cTmp, stB) = freshTemp VInt stA
-                evalS = oA ++ coerceOps haveA VInt ++ oB ++ coerceOps haveB VInt ++ [OISub, OStoreInt sTmp]
-                cmpOps = widen oA haveA ++ widen oB haveB
+            let (aTmp, stA) = freshTemp VInt stM
+                (bTmp, stB) = freshTemp VInt stA
+                (sTmp, stC) = freshTemp VInt stB
+                (cTmp, stD) = freshTemp VInt stC
+                evalAB = oA ++ coerceOps haveA VInt ++ [OStoreInt aTmp]
+                  ++ oB ++ coerceOps haveB VInt ++ [OStoreInt bTmp]
+                evalS = [OLoadInt aTmp, OLoadInt bTmp, OISub, OStoreInt sTmp]
+                cmpOps = widenT aTmp ++ widenT bTmp
                   ++ [OInvokeStatic "java/lang/Long" "compareUnsigned" "(JJ)I", OConstInt 0]
-            (_, cmpEmitted, stC) <- cCompare KLt cmpOps stB
+            (_, cmpEmitted, stE) <- cCompare KLt cmpOps stD
             let borrowOps = cmpEmitted ++ [OStoreInt cTmp]
                 boxed = [(VInt, [OLoadInt sTmp]), (VInt, [OLoadInt cTmp])]
-                (arrayOps, arraySlot, stD) = boxArgsToArray boxed stC
-            (carrierOps, stE) <- wrapCarrier 2 arraySlot stD
-            Right (VRef, evalS ++ borrowOps ++ arrayOps ++ carrierOps, stE)
+                (arrayOps, arraySlot, stF) = boxArgsToArray boxed stE
+            (carrierOps, stG) <- wrapCarrier 2 arraySlot stF
+            Right (VRef, evalAB ++ evalS ++ borrowOps ++ arrayOps ++ carrierOps, stG)
       _ -> multiStub splitM typesM stM
       where
-        widen o have = o ++ coerceOps have VInt ++ [OIntToLong, OLdcLong 4294967295, OLongAnd]
+        widenT t = [OLoadInt t, OIntToLong, OLdcLong 4294967295, OLongAnd]
     -- Exact single-threaded compare-and-swap over the volatile cell:
     -- reference equality between the current payload and the expected
     -- argument decides; success stores the new argument. The carrier
@@ -7549,7 +7641,7 @@ cLetLift binder _update frees args value typeReps rest body st = do
       allocOps = [ONew funCls, ODup]
         ++ concatMap (rawLoadOps stReg) captures
         ++ [OInvokeSpecial funCls "<init>" ctorDesc, OStoreRef slot]
-  (workerM, funClsB, stW) <- liftWorker stBind worker funCls desc captures params value ret
+  (workerM, funClsB, stW) <- liftWorker stBind worker funCls desc captures params value ret (binderIdent binder)
   let stX = stW { csExtraMethods = csExtraMethods stW ++ [workerM]
                 , csExtraClasses = csExtraClasses stW ++ [funClsB] }
   (bodyType, bodyOps, stBody) <- cLetStrict rest body stX
@@ -7566,11 +7658,11 @@ cLetLift binder _update frees args value typeReps rest body st = do
 -- | Compile the lifted worker body and its 'Fun' subclass, mirroring
 -- the recursive worker path with full result coercion.
 liftWorker :: CState -> String -> String -> String -> [(AstIdent, VType)] -> [(AstBinder, VType)]
-           -> AstExpr -> VType
+           -> AstExpr -> VType -> AstIdent
            -> Either String (AsmMethod, (String, BS.ByteString), CState)
-liftWorker st worker funCls desc captures params value ret = do
+liftWorker st worker funCls desc captures params value ret selfId = do
   let h0 = length (csHandlers st)
-  (bodyOps, retType, innerMaxLocals, st1) <- compileClosureBody 0 captures params value st
+  (bodyOps, retType, innerMaxLocals, st1) <- compileClosureBody 0 captures params value ret (Just selfId) st
   let bodyOpsCoerced = bodyOps ++ coerceOps retType ret
       (newHandlers, st2) = takeNewHandlers h0 st1
       method = buildWorker worker captures params innerMaxLocals bodyOpsCoerced ret newHandlers
@@ -7775,9 +7867,9 @@ recPhaseB (rec : rest) st = do
 -- | Compile one recursive binding body and its back-patch stores.
 recPhaseBind :: RecBind -> CState -> Either String ([Op], CState)
 recPhaseBind rec st = case rec of
-  RecFun _ captures worker funCls desc params bodyExpr ret slot -> do
+  RecFun binder captures worker funCls desc params bodyExpr ret slot -> do
     let h0 = length (csHandlers st)
-    (bodyOps, retType, innerMaxLocals, st1) <- compileClosureBody 0 captures params bodyExpr st
+    (bodyOps, retType, innerMaxLocals, st1) <- compileClosureBody 0 captures params bodyExpr ret (Just (binderIdent binder)) st
     let bodyOpsCoerced = bodyOps ++ coerceOps retType ret
     let (newHandlers, st2) = takeNewHandlers h0 st1
         method = buildWorker worker captures params innerMaxLocals bodyOpsCoerced ret newHandlers
@@ -7788,7 +7880,7 @@ recPhaseBind rec st = case rec of
     Right (patchOps, st5)
   RecThunk _ captures thunkCls slot want thunkBody -> do
     let h0 = length (csHandlers st)
-    (bodyOps, retType, innerMaxLocals, st1) <- compileClosureBody 1 captures [] thunkBody st
+    (bodyOps, retType, innerMaxLocals, st1) <- compileClosureBody 1 captures [] thunkBody want Nothing st
     let bodyOpsCoerced = bodyOps ++ coerceOps retType want
     let (newHandlers, st2) = takeNewHandlers h0 st1
     (thunkCls2, thunkBytes) <- emitThunkClass thunkCls captures innerMaxLocals bodyOpsCoerced want newHandlers

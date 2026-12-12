@@ -51,6 +51,8 @@ module JvmClosureLower
   , TailCallPlan (..)
   , tailCallPlan
   , tailBouncePrimop
+  , SelfCall (..)
+  , isSelfCall
   , bigNatWordPrimops
   , isBigNatWordPrimop
   , pinnedByteArrayPrimops
@@ -482,6 +484,32 @@ tailCallPlan isSelf arity supplied
 -- is intercepted there and never emitted into a class file.
 tailBouncePrimop :: String
 tailBouncePrimop = "__tailBounce#"
+
+-- | Identity shape of a self-call for tail-bounce stamping
+-- ('tailCallPlan'): a top-level worker is named by its bare binder
+-- name (ordinal @Nothing@, module-checked), while a lambda-lifted
+-- or recursive-let local worker is named by its full binder key
+-- @(name, ordinal)@ -- the same key the local-fun table resolves
+-- calls through. Stamping only fires on an exact identity match,
+-- so a same-named shadowed binder never bounces into the wrong
+-- worker's parameter slots.
+data SelfCall = TopSelfCall | LocalSelfCall deriving (Eq, Show)
+
+-- | Does the call @(funName, funOrd, funMod)@ name the worker
+-- @(selfName, selfOrd, selfMod)@ under the given identity shape?
+-- 'TopSelfCall' requires an unordained call ident whose module,
+-- when present, is the worker's module; 'LocalSelfCall' requires
+-- exact name-and-ordinal equality (locals carry no meaningful
+-- module spelling, and the key space is the binder key).
+isSelfCall :: SelfCall -> String -> Maybe Integer -> Maybe String
+           -> String -> Maybe Integer -> Maybe String -> Bool
+isSelfCall TopSelfCall selfName _selfOrd selfMod funName funOrd funMod =
+  funName == selfName && funOrd == Nothing && moduleOk funMod
+  where
+    moduleOk Nothing = True
+    moduleOk (Just m) = Just m == selfMod
+isSelfCall LocalSelfCall selfName selfOrd _selfMod funName funOrd _funMod =
+  funName == selfName && funOrd == selfOrd
 
 -- | Word-pair primops behind @ghc-bignum@ limb arithmetic: carry
 -- add\\/subtract, the 128-bit word sum, the signed double-width
