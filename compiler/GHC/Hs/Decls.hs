@@ -131,6 +131,7 @@ import GHC.Types.Fixity
 import GHC.Utils.Misc (count)
 import GHC.Utils.Outputable
 import GHC.Utils.Panic
+import Unsafe.Coerce (unsafeCoerce)
 import GHC.Types.SrcLoc
 import GHC.Types.SourceText
 import GHC.Core.Type
@@ -982,10 +983,14 @@ cidDeprecation = fmap unLoc . decl_deprecation (ghcPass @p)
   where
     decl_deprecation :: GhcPass p  -> ClsInstDecl (GhcPass p)
                      -> Maybe (LocatedP (WarningTxt (GhcPass p)))
-    decl_deprecation GhcPs (ClsInstDecl{ cid_ext = (depr, _, _) } )
-      = depr
-    decl_deprecation GhcRn (ClsInstDecl{ cid_ext = depr })
-      = depr
+    -- MicroHs does not reduce XCClsInstDecl in a GhcPass branch.
+    decl_deprecation GhcPs (ClsInstDecl{ cid_ext = ext })
+      = case unsafeCoerce ext :: ( Maybe (LWarningTxt GhcPs)
+                                 , AnnClsInstDecl
+                                 , AnnSortKey DeclTag ) of
+          (depr, _, _) -> unsafeCoerce depr
+    decl_deprecation GhcRn (ClsInstDecl{ cid_ext = ext })
+      = unsafeCoerce (unsafeCoerce ext :: Maybe (LWarningTxt GhcRn))
     decl_deprecation _ _ = Nothing
 
 instance OutputableBndrId p
@@ -1151,10 +1156,13 @@ derivDeprecation = fmap unLoc . decl_deprecation (ghcPass @p)
   where
     decl_deprecation :: GhcPass p  -> DerivDecl (GhcPass p)
                      -> Maybe (LocatedP (WarningTxt (GhcPass p)))
-    decl_deprecation GhcPs (DerivDecl{ deriv_ext = (depr, _) })
-      = depr
-    decl_deprecation GhcRn (DerivDecl{ deriv_ext = (depr, _) })
-      = depr
+    -- MicroHs does not reduce XCDerivDecl in a GhcPass branch.
+    decl_deprecation GhcPs (DerivDecl{ deriv_ext = ext })
+      = case unsafeCoerce ext :: (Maybe (LWarningTxt GhcPs), AnnDerivDecl) of
+          (depr, _) -> unsafeCoerce depr
+    decl_deprecation GhcRn (DerivDecl{ deriv_ext = ext })
+      = case unsafeCoerce ext :: (Maybe (LWarningTxt GhcRn), AnnDerivDecl) of
+          (depr, _) -> unsafeCoerce depr
     decl_deprecation _ _ = Nothing
 
 instance OutputableBndrId p
@@ -1200,10 +1208,11 @@ instance OutputableBndrId p
     ppr (StockStrategy    _) = text "stock"
     ppr (AnyclassStrategy _) = text "anyclass"
     ppr (NewtypeStrategy  _) = text "newtype"
+    -- MicroHs does not reduce XViaStrategy in a GhcPass branch.
     ppr (ViaStrategy ty)     = text "via" <+> case ghcPass @p of
-                                                GhcPs -> ppr ty
-                                                GhcRn -> ppr ty
-                                                GhcTc -> ppr ty
+                                                GhcPs -> ppr (unsafeCoerce ty :: XViaStrategyPs)
+                                                GhcRn -> ppr (unsafeCoerce ty :: LHsSigType GhcRn)
+                                                GhcTc -> ppr (unsafeCoerce ty :: Type)
 
 instance Outputable XViaStrategyPs where
     ppr (XViaStrategyPs _ t) = ppr t
