@@ -41,15 +41,27 @@ import GHC.StgToCmm.Layout (mkArgDescr)
 import GHC.StgToCmm.Types (LambdaFormInfo (..), ModuleLFInfos)
 import GHC.Types.Basic (TopLevelFlag (TopLevel))
 import GHC.Types.Id (Id, idName, idType)
+import GHC.Types.ForeignCall (CCallTarget (..))
 import GHC.Types.Name.Env (mkNameEnv)
+import GHC.Types.Name.Reader (GlobalRdrElt)
 import GHC.Types.SourceFile (HscSource (..))
-import GHC.Types.SrcLoc (noLoc)
+import GHC.Types.SrcLoc (getLoc, noLoc, unLoc)
 import GHC.Types.Unique.Supply (initUniqSupply)
 import GHC.Types.Var.Set (isEmptyDVarSet)
 import GHC.Unit.Module (mkModuleName, moduleName, moduleNameString)
 import GHC.Unit.Module.Graph (mgModSummaries)
 import GHC.Unit.Module.ModSummary (ms_hsc_src, ms_mod_name)
+import GHC.Core.Reduction (Reduction (..))
+import GHC.Core.Type (dropForAlls, splitFunTys)
+import GHC.Data.Bag (Bag)
+import GHC.Data.FastString (unpackFS)
+import GHC.Hs.Decls (CImportSpec (..), ForeignDecl (..), ForeignImport (..), LForeignDecl)
+import GHC.Hs.Extension (GhcRn, GhcTc)
 import GHC.Stg.Syntax (CgStgRhs, CgStgTopBinding, GenStgBinding (..), GenStgRhs (..), GenStgTopBinding (..))
+import GHC.Tc.Errors.Types (ArgOrResult (..), IllegalForeignTypeReason (..), TcRnMessage (..))
+import GHC.Tc.Gen.Foreign (normaliseFfiType, tcForeignImports')
+import GHC.Tc.Utils.Monad (TcM, addErrTc, setSrcSpanA)
+import GHC.Tc.Utils.TcType (tcSplitIOType_maybe)
 import GHC.Utils.Outputable (ppr, text, (<+>))
 import GHC.Utils.TmpFs (TempDir (..))
 import GHC.Utils.Panic (assertPpr)
@@ -154,6 +166,7 @@ runCaptureWith mode libdir optArg flags includes sources scratch = do
     _ <- G.setSessionDynFlags (gopt_set df2 Opt_ForceRecomp)
     targets <- mapM (\f -> G.guessTarget f Nothing Nothing) sources
     G.setTargets targets
+    installForeignImportHook
     installNoAsmPhaseHook
     pending <- liftIO (newIORef [])
     failures <- liftIO (newIORef [])
@@ -193,6 +206,59 @@ installNoAsmPhaseHook = do
         T_MergeForeign _ _ f _ -> pure f
         _ -> runPrior tp
   modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {runPhaseHook = Just (PhaseHook hooked)}})
+
+-- Note [Effect-only RTS foreign imports must be IO]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC's 'checkForeignRes' admits a pure (non-IO) result for ordinary
+-- @foreign import ccall@ declarations. That is wrong for the effect-only
+-- RTS entries 'getProgArgv' and 'setNumCapabilities': both mutate or
+-- observe RTS-global state through the running fiber, so their production
+-- legs require the erased @State#@ token that only an @IO@ result carries
+-- through desugaring. A pure declaration erases that token away and used
+-- to be accepted here, reaching STG lowering tokenless. Refuse it at
+-- typechecking, before STG erasure, via 'tcForeignImportsHook': delegate
+-- to 'tcForeignImports'' unchanged, then inspect each GhcTc declaration's
+-- normalized type (the same 'normaliseFfiType' + 'splitFunTys' pipeline
+-- @tcFImport@ uses). Matching is on the C label of the static target, never
+-- on source text or the Haskell binder, so alias declarations are refused
+-- too. Genuine @IO@ results pass, including a newtype (or synonym) whose
+-- normalized head is @IO@, and pure imports of every other label pass
+-- untouched. The check is scoped to these two labels: it never disables
+-- @realWorld#@ or pure FFI in general.
+installForeignImportHook :: G.Ghc ()
+installForeignImportHook =
+  modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {tcForeignImportsHook = Just checkedTcForeignImports}})
+
+-- | Delegate to GHC's own foreign-import typechecking unchanged, then
+-- refuse pure declarations of the effect-only RTS labels in
+-- 'effectOnlyForeignLabels'.
+checkedTcForeignImports
+  :: [LForeignDecl GhcRn]
+  -> TcM ([Id], [LForeignDecl GhcTc], Bag GlobalRdrElt)
+checkedTcForeignImports decls = do
+  (ids, tcDecls, gres) <- tcForeignImports' decls
+  mapM_ checkEffectOnlyForeign tcDecls
+  pure (ids, tcDecls, gres)
+
+-- | The effect-only RTS entries whose production legs consume the
+-- running fiber through the erased @State#@ token.
+effectOnlyForeignLabels :: [String]
+effectOnlyForeignLabels = ["getProgArgv", "setNumCapabilities"]
+
+-- | Refuse one GhcTc foreign import whose C label is effect-only and
+-- whose normalized result type is not @IO@. Foreign exports and imports
+-- of any other label (or target shape) are out of scope and pass.
+checkEffectOnlyForeign :: LForeignDecl GhcTc -> TcM ()
+checkEffectOnlyForeign decl = case unLoc decl of
+  ForeignImport {fd_name = binder, fd_fi = CImport _ _ _ _ (CFunction (StaticTarget _ lbl _ _))}
+    | unpackFS lbl `elem` effectOnlyForeignLabels ->
+        setSrcSpanA (getLoc decl) $ do
+          (Reduction _ normTy, _) <- normaliseFfiType (idType (unLoc binder))
+          let (_, resTy) = splitFunTys (dropForAlls normTy)
+          case tcSplitIOType_maybe resTy of
+            Just _ -> pure ()
+            Nothing -> addErrTc (TcRnIllegalForeignType (Just Result) IOResultExpected)
+  _ -> pure ()
 
 -- | Interpret one 'G.runGhc' capture outcome fail-closed: load
 -- failure, per-module lowering\/lint failures, duplicate captures and
