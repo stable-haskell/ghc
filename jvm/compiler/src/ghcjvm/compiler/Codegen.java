@@ -62,7 +62,17 @@ import java.lang.classfile.MethodModel;
 import java.lang.classfile.attribute.CodeAttribute;
 import java.lang.classfile.attribute.StackMapFrameInfo;
 import java.lang.classfile.attribute.StackMapTableAttribute;
+import java.lang.classfile.ClassTransform;
+import java.lang.classfile.CodeElement;
+import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.BranchInstruction;
 import java.lang.classfile.instruction.ExceptionCatch;
+import java.lang.classfile.instruction.LabelTarget;
+import java.lang.classfile.instruction.LookupSwitchInstruction;
+import java.lang.classfile.instruction.ReturnInstruction;
+import java.lang.classfile.instruction.SwitchCase;
+import java.lang.classfile.instruction.TableSwitchInstruction;
+import java.lang.classfile.instruction.ThrowInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.DynamicCallSiteDesc;
 import java.lang.constant.MethodTypeDesc;
@@ -555,6 +565,11 @@ final class Codegen {
       MethodTypeDesc.of(CD_long, CD_long, CD_ADDR, CD_long);
   static final MethodTypeDesc MT_POSIXFDOPS_DUP =
       MethodTypeDesc.of(CD_int, CD_long);
+  /** W297: {@code PosixFdOps.pipe(Addr) -> int} / {@code pipe2(Addr,long) -> int}. */
+  static final MethodTypeDesc MT_POSIXFDOPS_PIPE =
+      MethodTypeDesc.of(CD_int, CD_ADDR);
+  static final MethodTypeDesc MT_POSIXFDOPS_PIPE2 =
+      MethodTypeDesc.of(CD_int, CD_ADDR, CD_long);
   static final ClassDesc CD_SIGNALINSTALLOPS = ClassDesc.of("ghcjvm.rts.SignalInstallOps");
   static final MethodTypeDesc MT_SIGNALINSTALLOPS_INSTALL_NULL_MASK =
       MethodTypeDesc.of(CD_long, CD_long, CD_long, CD_Object);
@@ -4452,6 +4467,9 @@ final class Codegen {
       ClassLimits.requireStage1Footprint(ownerPretty, poolFloorEstimate(
           blocks.size() + directCount + sdirectCount, methodTotal), methodTotal);
       byte[] bytes = ClassFile.of().build(thisClass, this::buildClass);
+      // W297: strip builder-rewritten dead Throwable regions (clean
+      // classes returned byte-identical; assertBuiltSizes backstops).
+      bytes = stripDeadThrowableRegions(bytes);
       // Iso-05 part 2 (gate committed off): no companion classes are built;
       // wide constructors take the Con.ConN fallback.
       requireCompleteCollection(true);
@@ -4546,6 +4564,109 @@ final class Codegen {
       }
     }
     return false;
+  }
+
+  /**
+   * W297: strip builder-rewritten dead regions before verification.
+   * When emission terminates a path and a later untargeted label binds
+   * dead bytes, the class builder fills them with {@code nop; athrow}
+   * under a {@code java/lang/Throwable} handler/frame (the
+   * {@code gcdeInteger} {@code b172} rc=3 shape), which the Loader
+   * refuses. Generated code never emits JVM try/catch (INV-STACK-002),
+   * so every Throwable handler is such an artifact. This pass drops,
+   * per affected method, all elements after a terminator up to the
+   * next branch-targeted label, plus every Throwable handler, and
+   * rebuilds via {@code transformClass} (stack maps recompute without
+   * the dead frame). Clean classes return byte-identical input;
+   * {@code assertBuiltSizes} remains the fail-closed backstop if an
+   * artifact survives (3 passes, so dead regions exposed by dropping
+   * an outer dead region are re-stripped).
+   */
+  static byte[] stripDeadThrowableRegions(byte[] bytes) {
+    byte[] current = bytes;
+    for (int pass = 0; pass < 3; pass++) {
+      var model = ClassFile.of().parse(current);
+      boolean anyDead = false;
+      Set<CodeElement> drop = Collections.newSetFromMap(new IdentityHashMap<>());
+      for (MethodModel method : model.methods()) {
+        if (method.code().isEmpty()
+            || !(method.code().get() instanceof CodeAttribute attr)
+            || !deadThrowableIn(attr)) {
+          continue;
+        }
+        anyDead = true;
+        collectDeadElements(attr, drop);
+      }
+      if (!anyDead) {
+        return current;
+      }
+      current = ClassFile.of().transformClass(model,
+          ClassTransform.transformingMethodBodies(
+              method -> method.code().isPresent()
+                  && method.code().get() instanceof CodeAttribute attr
+                  && deadThrowableIn(attr),
+              (builder, element) -> {
+                if (drop.contains(element)) {
+                  return;
+                }
+                if (element instanceof ExceptionCatch ec
+                    && ec.catchType().isPresent()
+                    && "java/lang/Throwable".equals(
+                        ec.catchType().get().name().stringValue())) {
+                  return;
+                }
+                builder.with(element);
+              }));
+    }
+    return current;
+  }
+
+  /** Elements of one affected method that form dead regions (see above). */
+  private static void collectDeadElements(CodeAttribute attr, Set<CodeElement> drop) {
+    List<CodeElement> elements = attr.elementStream().toList();
+    Set<Label> targeted = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (CodeElement e : elements) {
+      if (e instanceof BranchInstruction branch) {
+        targeted.add(branch.target());
+      } else if (e instanceof LookupSwitchInstruction sw) {
+        targeted.add(sw.defaultTarget());
+        for (SwitchCase c : sw.cases()) {
+          targeted.add(c.target());
+        }
+      } else if (e instanceof TableSwitchInstruction sw) {
+        targeted.add(sw.defaultTarget());
+        for (SwitchCase c : sw.cases()) {
+          targeted.add(c.target());
+        }
+      } else if (e instanceof ExceptionCatch ec
+          && !(ec.catchType().isPresent()
+              && "java/lang/Throwable".equals(
+                  ec.catchType().get().name().stringValue()))) {
+        targeted.add(ec.handler());
+      }
+    }
+    boolean terminated = false;
+    boolean dead = false;
+    for (CodeElement e : elements) {
+      if (e instanceof LabelTarget lt) {
+        if (targeted.contains(lt.label())) {
+          dead = false;
+          terminated = false;
+        } else if (terminated) {
+          dead = true;
+        }
+      }
+      if (dead) {
+        drop.add(e);
+        continue;
+      }
+      if (e instanceof ReturnInstruction || e instanceof ThrowInstruction) {
+        terminated = true;
+      } else if (e instanceof BranchInstruction branch
+          && (branch.opcode() == Opcode.GOTO || branch.opcode() == Opcode.GOTO_W)) {
+        terminated = true;
+      }
+    }
   }
 
   /**
@@ -8437,7 +8558,9 @@ final class Codegen {
         // auto-SCC (See Note [Profiling Attribution in Codegen]), so the
         // tick lowers transparently. Disabled or non-prof ticks keep the
         // legacy refusal, byte-identical to before.
-        if (profilingAttribution() && "prof".equals(t.tick())) {
+        // W297: source/hpc ticks lower transparently (see Admission).
+        if ((profilingAttribution() && "prof".equals(t.tick()))
+            || "source".equals(t.tick()) || "hpc".equals(t.tick())) {
           expr(t.body(), k, m, slot);
         } else {
           throw new Failure("tick reached code generation");
@@ -30312,6 +30435,19 @@ final class Codegen {
     } else if (Admission.isProcessLabel(label)) {
       // W275-s1b: System.Process rows onto DirectoryAndProcessOps legs.
       emitProcessForeign(op, k, m);
+    } else if (Admission.RUN_INTERACTIVE_PROCESS_LABEL.equals(label)) {
+      // W297: createProcess C helper onto the MallocOps pre-plan leg.
+      emitRunInteractiveProcess(op, k, m);
+    } else if (Admission.SET_NUM_CAPABILITIES_LABEL.equals(label)) {
+      // W297: capability setter onto the MallocOps pre-plan leg.
+      emitSetNumCapabilities(op, k, m);
+    } else if (Admission.SLEEP_LABEL.equals(label)) {
+      // W297: unix sleep onto the MallocOps pre-plan leg.
+      emitUserForeign(op, k, m);
+    } else if (Admission.PIPE_LABEL.equals(label)
+        || Admission.PIPE2_LABEL.equals(label)) {
+      // W297/W270: pipe/pipe2 onto the PosixFdOps legs.
+      emitPipeForeign(op, k, m);
     } else if (Admission.isAsciiLabel(label)) {
       // W275-s1b: ByteString ASCII rows onto inline Long/Addr writes.
       emitAsciiForeign(op, k, m);
@@ -30379,7 +30515,8 @@ final class Codegen {
       emitS0ManagedSnapshot(op, k, m);
     } else if (Admission.PERFORM_MAJOR_GC_LABEL.equals(label)
         || Admission.PERFORM_BLOCKING_MAJOR_GC_LABEL.equals(label)
-        || Admission.PERFORM_GC_LABEL.equals(label)) {
+        || Admission.PERFORM_GC_LABEL.equals(label)
+        || Admission.PERFORM_GC_UNDERSCORE_LABEL.equals(label)) {
       emitPerformGcForeign(op, k, m);
     } else if (Admission.SET_MAIN_THREAD_LABEL.equals(label)) {
       emitSetMainThread(op, k, m);
@@ -31209,13 +31346,14 @@ final class Codegen {
    */
   private void emitPerformGcForeign(OpE op, Cont k, Method m) throws Failure {
     String label = op.op().name();
-    if (!Admission.PERFORM_MAJOR_GC_LABEL.equals(label)
+    boolean alias = Admission.PERFORM_GC_UNDERSCORE_LABEL.equals(label);
+    if (!alias && !Admission.PERFORM_MAJOR_GC_LABEL.equals(label)
         && !Admission.PERFORM_BLOCKING_MAJOR_GC_LABEL.equals(label)
         && !Admission.PERFORM_GC_LABEL.equals(label)) {
       throw refuseForeignReached(label);
     }
     if (!"ccall".equals(op.op().conv())
-        || !"safe".equals(op.op().safety())
+        || !("safe".equals(op.op().safety()) || (alias && "unsafe".equals(op.op().safety())))
         || !"static".equals(op.op().target())
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 1
@@ -33534,9 +33672,12 @@ final class Codegen {
    */
   private void emitProcessForeign(OpE op, Cont k, Method m) throws Failure {
     String label = op.op().name();
+    boolean waitInterruptible = Admission.PROCESS_WAIT_LABEL.equals(label)
+        && "interruptible".equals(op.op().safety());
     if (!Admission.isProcessLabel(label)
         || !"ccall".equals(op.op().conv())
-        || !("unsafe".equals(op.op().safety()) || "safe".equals(op.op().safety()))
+        || !("unsafe".equals(op.op().safety()) || "safe".equals(op.op().safety())
+            || waitInterruptible)
         || !"static".equals(op.op().target())
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() < 2
@@ -33603,6 +33744,100 @@ final class Codegen {
     cb.i2l();
     cb.lstore(out.slot());
     deliver(List.of(new Val(out, null)), k, m);
+  }
+
+  /**
+   * W297 {@code pipe}/{@code pipe2} rows: exact shapes onto the
+   * synchronous {@code PosixFdOps.pipe}/{@code pipe2} legs (int result
+   * widened to the long lane). Admission has already refused every
+   * other shape; the guards below stay as backstops.
+   */
+  private void emitPipeForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean pipe2 = Admission.PIPE2_LABEL.equals(label);
+    if (!pipe2 && !Admission.PIPE_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != (pipe2 ? 3 : 2)
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val fds = argVal(op.args().get(0), m);
+    if (!fds.ref()) {
+      throw new Failure(label + " argument lanes");
+    }
+    if (pipe2) {
+      Val flags = argVal(op.args().get(1), m);
+      if (flags.ref() || !zeroWidthArg(op.args().get(2), m)) {
+        throw new Failure(label + " argument lanes");
+      }
+      ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 64);
+      CodeBuilder cb = m.cb;
+      load(fds, cb);
+      cb.checkcast(CD_ADDR);
+      load(flags, cb);
+      cb.invokestatic(CD_POSIXFDOPS, "pipe2", MT_POSIXFDOPS_PIPE2);
+    } else {
+      if (!zeroWidthArg(op.args().get(1), m)) {
+        throw new Failure(label + " argument lanes");
+      }
+      ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 48);
+      CodeBuilder cb = m.cb;
+      load(fds, cb);
+      cb.checkcast(CD_ADDR);
+      cb.invokestatic(CD_POSIXFDOPS, "pipe", MT_POSIXFDOPS_PIPE);
+    }
+    Local result = m.alloc(false);
+    m.cb.i2l();
+    m.cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /**
+   * W297 {@code runInteractiveProcess} row: exact 14-arg shape through
+   * the generic user-foreign leg into {@code MallocOps.invokeForeign},
+   * whose pre-plan switch intercepts the label (argv/env arrays, pipe
+   * creation, failedDoing protocol; never a native downcall).
+   */
+  private void emitRunInteractiveProcess(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.RUN_INTERACTIVE_PROCESS_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 14
+        || !List.of(Rep.INT32).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    if (!zeroWidthArg(op.args().get(13), m)) {
+      throw refuseStateToken(label);
+    }
+    emitUserForeign(op, k, m);
+  }
+
+  /**
+   * W297 {@code setNumCapabilities} row: exact {@code (word32, void#)
+   * -> []} safe shape through the generic user-foreign leg into the
+   * {@code MallocOps} pre-plan intercept (advisory no-op there).
+   */
+  private void emitSetNumCapabilities(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.SET_NUM_CAPABILITIES_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"safe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !op.resultReps().isEmpty()) {
+      throw refuseForeignReached(label);
+    }
+    if (!zeroWidthArg(op.args().get(1), m)) {
+      throw refuseStateToken(label);
+    }
+    emitUserForeign(op, k, m);
   }
 
   /**
@@ -34930,13 +35165,18 @@ final class Codegen {
   private void emitSptForeign(OpE op, Cont k, Method m) throws Failure {
     String label = op.op().name();
     boolean lookup = Admission.SPT_LOOKUP_LABEL.equals(label);
-    if ((!lookup && !Admission.SPT_KEY_COUNT_LABEL.equals(label))
+    boolean keyCount = Admission.SPT_KEY_COUNT_LABEL.equals(label);
+    boolean resultOk = lookup
+        ? List.of(Rep.ADDR).equals(op.resultReps())
+        : List.of(Rep.WORD64).equals(op.resultReps());
+    if ((!lookup && !keyCount)
         || !"ccall".equals(op.op().conv())
-        || !"unsafe".equals(op.op().safety())
+        || !("unsafe".equals(op.op().safety())
+            || (keyCount && "safe".equals(op.op().safety())))
         || !"static".equals(op.op().target())
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != (lookup ? 2 : 1)
-        || !List.of(lookup ? Rep.ADDR : Rep.WORD64).equals(op.resultReps())) {
+        || !resultOk) {
       throw refuseForeignReached(label);
     }
     if (lookup && !Rep.ADDR.equals(userFfiArgRep(op.args().get(0), m))) {

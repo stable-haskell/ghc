@@ -4883,6 +4883,7 @@ public final class MallocOps {
       case "rts_getThreadId", "cmp_thread", "eq_thread",
           "rts_enableThreadAllocationLimit", "rts_disableThreadAllocationLimit",
           "getNumberOfProcessors", "setNumCapabilities",
+          "pipe", "sleep", "runInteractiveProcess", "performGC_",
           "lockFile", "unlockFile",
           "__hscore_bufsiz", "__hscore_f_getfl", "__hscore_f_setfl",
           "__hscore_f_setfd", "__hscore_fd_cloexec", "__hscore_sizeof_stat",
@@ -6013,6 +6014,225 @@ public final class MallocOps {
    * {@code sig} has the form {@code "arg1,arg2->res"} (e.g. {@code "double->double"} or
    * {@code "addr,int32->void"}).
    */
+  // W297 failedDoing messages (native segments; the C helper writes a
+  // char* the caller peeks immediately, so a static image suffices).
+  private static final java.lang.foreign.MemorySegment RIP_FAIL_SPAWN =
+      ripFailMessage("runInteractiveProcess: spawn failed");
+  private static final java.lang.foreign.MemorySegment RIP_FAIL_GROUP =
+      ripFailMessage("runInteractiveProcess: child group/user unsupported");
+  private static final java.lang.foreign.MemorySegment RIP_FAIL_ENV =
+      ripFailMessage("runInteractiveProcess: env with redirected stdio unsupported");
+  private static final java.lang.foreign.MemorySegment RIP_FAIL_FD =
+      ripFailMessage("runInteractiveProcess: bad fd");
+
+  private static java.lang.foreign.MemorySegment ripFailMessage(String text) {
+    byte[] bytes = (text + "\0").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    NativeSegment seg = new NativeSegment(bytes.length);
+    java.lang.foreign.MemorySegment mem = seg.segment().reinterpret(bytes.length);
+    for (int i = 0; i < bytes.length; i++) {
+      mem.set(java.lang.foreign.ValueLayout.JAVA_BYTE, i, bytes[i]);
+    }
+    return mem;
+  }
+
+  /** W297: sleep(3) semantics — unslept whole seconds (ceil), 0 on completion. */
+  private static long sleepSeconds(long secs) {
+    if (secs <= 0L) {
+      return 0L;
+    }
+    long deadline = System.nanoTime() + secs * 1_000_000_000L;
+    if (deadline < 0L) {
+      deadline = Long.MAX_VALUE;
+    }
+    while (true) {
+      long remainingNs = deadline - System.nanoTime();
+      if (remainingNs <= 0L) {
+        return 0L;
+      }
+      try {
+        Thread.sleep(remainingNs / 1_000_000L, (int) (remainingNs % 1_000_000L));
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        long left = deadline - System.nanoTime();
+        return left <= 0L ? 0L : Math.min(secs, (left + 999_999_999L) / 1_000_000_000L);
+      }
+    }
+  }
+
+  /** W297: bounded C-string read at a native address (fail closed). */
+  private static String ripCStringAt(long address) {
+    java.lang.foreign.MemorySegment mem =
+        java.lang.foreign.MemorySegment.ofAddress(address).reinterpret(Long.MAX_VALUE);
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    for (long i = 0L; i < 16384L; i++) {
+      byte b = mem.get(java.lang.foreign.ValueLayout.JAVA_BYTE, i);
+      if (b == 0) {
+        return out.toString(java.nio.charset.StandardCharsets.UTF_8);
+      }
+      out.write(b);
+    }
+    throw new IllegalStateException("REFUSED: runInteractiveProcess C string over 16384 bytes");
+  }
+
+  /** W297: CString-array read; null pointer -> null; unbounded arrays refuse. */
+  private static java.util.List<String> ripStringArray(Object arg) {
+    if (arg == null) {
+      return null;
+    }
+    long base = toNativeAddress(arg).address();
+    if (base == 0L) {
+      return null;
+    }
+    java.lang.foreign.MemorySegment arr =
+        java.lang.foreign.MemorySegment.ofAddress(base).reinterpret(Long.MAX_VALUE);
+    java.util.List<String> out = new java.util.ArrayList<>();
+    for (int i = 0; i < 4096; i++) {
+      long ptr = arr.get(java.lang.foreign.ValueLayout.JAVA_LONG, (long) i * 8L);
+      if (ptr == 0L) {
+        return out;
+      }
+      out.add(ripCStringAt(ptr));
+    }
+    throw new IllegalStateException("REFUSED: runInteractiveProcess array over 4096 entries");
+  }
+
+  private static String ripCStringArg(Object arg) {
+    if (arg == null || toNativeAddress(arg).address() == 0L) {
+      return null;
+    }
+    if (arg instanceof Addr a
+        && (a.profile() == Addr.Profile.STATIC || a.profile() == Addr.Profile.NATIVE)) {
+      return readCStringArg(arg);
+    }
+    return ripCStringAt(toNativeAddress(arg).address());
+  }
+
+  private static void ripWriteInt32(Object arg, int value) {
+    toNativeAddress(arg).reinterpret(4)
+        .set(java.lang.foreign.ValueLayout.JAVA_INT, 0L, value);
+  }
+
+  private static long ripFail(Object failedDoingArg, java.lang.foreign.MemorySegment msg) {
+    if (failedDoingArg != null) {
+      toNativeAddress(failedDoingArg).reinterpret(8)
+          .set(java.lang.foreign.ValueLayout.JAVA_LONG, 0L, msg.address());
+    }
+    return DirectoryAndProcessOps.INVALID_HANDLE;
+  }
+
+  private static int ripDevNullFd() {
+    byte[] bytes = "/dev/null\0".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    NativeSegment seg = new NativeSegment(bytes.length);
+    java.lang.foreign.MemorySegment mem = seg.segment().reinterpret(bytes.length);
+    for (int i = 0; i < bytes.length; i++) {
+      mem.set(java.lang.foreign.ValueLayout.JAVA_BYTE, i, bytes[i]);
+    }
+    return PosixFdOps.open(Addr.box(seg, 0L), 2L, 0L); // O_RDWR
+  }
+
+  /**
+   * W297: the {@code runInteractiveProcess} C helper
+   * ({@code process-1.6.26.1} {@code System.Process.Posix}): argv and
+   * env are null-terminated C-string arrays (null envp = inherit), cwd
+   * a nullable C string, stream fds {@code -1} = create pipe (parent
+   * end written through the out-pointer), {@code -2} = /dev/null,
+   * {@code >=0} = dup onto the child's standard stream. Returns the
+   * process handle (PHANDLE) or -1 with {@code *pFailedDoing} set.
+   * Child group/user pointers and env-with-redirected-stdio fail
+   * closed (no spawn leg combines them); flags are advisory here
+   * (posix_spawn already closes fds 3+ and resets caught signals).
+   */
+  private static long runInteractiveProcess(Object[] args) {
+    if (args == null || args.length < 13) {
+      throw new IllegalStateException("REFUSED: runInteractiveProcess needs 13 args");
+    }
+    Object failedDoing = args[12];
+    java.util.List<String> argvList = ripStringArray(args[0]);
+    if (argvList == null || argvList.isEmpty()) {
+      return ripFail(failedDoing, RIP_FAIL_SPAWN);
+    }
+    String[] argv = argvList.toArray(new String[0]);
+    String cwd = ripCStringArg(args[1]);
+    java.util.Map<String, String> env = null;
+    java.util.List<String> envList = ripStringArray(args[2]);
+    if (envList != null) {
+      env = new java.util.LinkedHashMap<>();
+      for (String e : envList) {
+        int eq = e.indexOf('=');
+        if (eq < 0) {
+          return ripFail(failedDoing, RIP_FAIL_ENV);
+        }
+        env.put(e.substring(0, eq), e.substring(eq + 1));
+      }
+    }
+    if (toNativeAddress(args[9]).address() != 0L
+        || toNativeAddress(args[10]).address() != 0L) {
+      return ripFail(failedDoing, RIP_FAIL_GROUP);
+    }
+    int inFd = (int) toLong(args[3]);
+    int outFd = (int) toLong(args[4]);
+    int errFd = (int) toLong(args[5]);
+    if (inFd < -2 || outFd < -2 || errFd < -2) {
+      return ripFail(failedDoing, RIP_FAIL_FD);
+    }
+    boolean inheritAll = inFd == 0 && outFd == 1 && errFd == 2;
+    boolean devNullAll = inFd == -2 && outFd == -2 && errFd == -2;
+    if (env != null && !inheritAll && !devNullAll) {
+      return ripFail(failedDoing, RIP_FAIL_ENV);
+    }
+    // Resolve child fds: pipes we create close in the parent after spawn.
+    int[] child = {inFd, outFd, errFd};
+    int[] parentEnds = {-1, -1, -1};
+    java.util.List<Integer> closeAfter = new java.util.ArrayList<>();
+    try {
+      for (int s = 0; s < 3; s++) {
+        if (child[s] == -1) {
+          Addr pair = Addr.box(new NativeSegment(8), 0L);
+          if (PosixFdOps.pipe(pair) != 0) {
+            return ripFail(failedDoing, RIP_FAIL_SPAWN);
+          }
+          java.lang.foreign.MemorySegment mem = toNativeAddress(pair).reinterpret(8);
+          int r = mem.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
+          int w = mem.get(java.lang.foreign.ValueLayout.JAVA_INT, 4L);
+          // stdin: child reads r, parent writes w. stdout/stderr: swap.
+          child[s] = s == 0 ? r : w;
+          parentEnds[s] = s == 0 ? w : r;
+          closeAfter.add(child[s]);
+        } else if (child[s] == -2) {
+          int dn = ripDevNullFd();
+          if (dn < 0) {
+            return ripFail(failedDoing, RIP_FAIL_SPAWN);
+          }
+          child[s] = dn;
+          closeAfter.add(dn);
+        }
+      }
+      long handle;
+      if (env != null && devNullAll) {
+        handle = DirectoryAndProcessOps.spawnProcess(argv, cwd, env);
+      } else if (env != null) {
+        handle = DirectoryAndProcessOps.spawnProcessInherit(argv, cwd, env);
+      } else {
+        handle = DirectoryAndProcessOps.spawnProcessFd(argv, cwd, child[0], child[1], child[2]);
+      }
+      if (handle == DirectoryAndProcessOps.INVALID_HANDLE) {
+        return ripFail(failedDoing, RIP_FAIL_SPAWN);
+      }
+      for (int s = 0; s < 3; s++) {
+        ripWriteInt32(args[6 + s], parentEnds[s]);
+      }
+      return handle;
+    } finally {
+      for (int fd : closeAfter) {
+        try {
+          PosixFdOps.close(fd);
+        } catch (RuntimeException ignored) {
+          // Parent-copy close is best-effort (child already dup2'd it).
+        }
+      }
+    }
+  }
+
   public static Object invokeForeign(String symbol, String sig, Object[] args) {
     ensureUserStubsPublished();
     String cleanSym = cleanSymbolName(symbol);
@@ -6068,6 +6288,28 @@ public final class MallocOps {
       }
       case "setNumCapabilities" -> {
         return null;
+      }
+      case "sleep" -> {
+        // W297: unix sleep(3) (CUInt seconds in, unslept seconds out).
+        long secs = args.length >= 1 ? toLong(args[0]) : 0L;
+        return sleepSeconds(secs);
+      }
+      case "pipe" -> {
+        // W297: bare pipe(2) (PosixFdOps.pipe leg; pair at the Addr).
+        if (!(args.length >= 1 && args[0] instanceof Addr pipeAddr)) {
+          throw new IllegalStateException("REFUSED: pipe needs an Addr fd pair");
+        }
+        return (long) PosixFdOps.pipe(pipeAddr);
+      }
+      case "performGC_" -> {
+        // W297 alias row: advisory GC record (Weak.performGc is the
+        // suspending Codegen leg; this boxed path only records).
+        RtsErrorAndMonadOps.performGC();
+        return null;
+      }
+      case "runInteractiveProcess" -> {
+        // W297: createProcess C helper (see runInteractiveProcess below).
+        return runInteractiveProcess(args);
       }
       case "lockFile" -> {
         // D-129: real in-process lock tracking (mkFD regular-file branch).

@@ -132,6 +132,14 @@ public final class Admission {
   static final String PERFORM_MAJOR_GC_LABEL = "performMajorGC";
   static final String PERFORM_BLOCKING_MAJOR_GC_LABEL = "performBlockingMajorGC";
   static final String PERFORM_GC_LABEL = "performGC";
+  /**
+   * W297 rc=3 alias row: the {@code performGC_} label observed in the
+   * Pixel refusal census (1x) with the same {@code (void#) -> []} shape
+   * as {@link #PERFORM_GC_LABEL}. Safety admits {@code safe} or
+   * {@code unsafe} for this alias only (the trio above stays
+   * {@code safe}-only); lowers to the same {@code Weak.performGc} leg.
+   */
+  static final String PERFORM_GC_UNDERSCORE_LABEL = "performGC_";
 
   /**
    * ADR 0015 v5 no-libdw disabled-profile rows: the four exact {@code ccall
@@ -1255,11 +1263,58 @@ public final class Admission {
    * direct-return shape is admitted alongside the out-pointer shape.
    * Every other label, conv, target, function flag, arity, or rep stays
    * refused. Safety admits {@code unsafe} (the pinned declarations) and
-   * {@code safe}; {@code interruptible} stays refused.
+   * {@code safe}; W297 additionally admits {@code interruptible} for
+   * {@code waitForProcess} only (the pinned process-1.6.26.1 declaration
+   * is {@code ccall interruptible}, the blocking wait that must stay
+   * killable by {@code throwTo}; it lowers to the same synchronous leg).
    */
   static final String PROCESS_GET_EXIT_LABEL = "getProcessExitCode";
   static final String PROCESS_WAIT_LABEL = "waitForProcess";
   static final String PROCESS_TERMINATE_LABEL = "terminateProcess";
+
+  /**
+   * W297 rc=3 process rows: the exact {@code foreign ccall unsafe
+   * static} function {@code runInteractiveProcess} of pinned
+   * {@code process-1.6.26.1} {@code System.Process.Posix}
+   * ({@code c_runInteractiveProcess :: Ptr CString -> CString -> Ptr
+   * CString -> FD -> FD -> FD -> Ptr FD -> Ptr FD -> Ptr FD -> Ptr
+   * CGid -> Ptr CUid -> CInt -> Ptr CString -> IO PHANDLE}; FD/CInt/
+   * PHANDLE ride int32, pointers ride addr, plus the void token:
+   * 14 JSTG args, {@code [int32]} result). Every {@code createProcess}
+   * spawn (including {@code runInteractiveProcess}/{@code spawnProcess})
+   * funnels through this C helper, so its absence refused 13 Pixel
+   * tests. Lowers through the generic user-foreign leg into the
+   * {@code MallocOps} pre-plan intercept (argv/env C-string arrays,
+   * pipe creation for {@code -1} fds, {@code /dev/null} for {@code -2},
+   * child group/user refused fail-closed). Every other conv, safety,
+   * target, label, arity, or rep stays refused.
+   */
+  static final String RUN_INTERACTIVE_PROCESS_LABEL = "runInteractiveProcess";
+
+  /**
+   * W297 rc=3 capability row: the exact {@code foreign ccall safe
+   * static} function {@code setNumCapabilities} of
+   * {@code GHC.Internal.Conc.Sync} ({@code CInt -> IO ()}; shape
+   * {@code (word32, void#) -> []} from the pinned JSTG
+   * {@code setNumCapabilities1_sat} word32-prim case). The RTS leg
+   * already exists ({@code MallocOps} pre-plan intercept, advisory
+   * no-op: the JVM scheduler owns capability count); only admission
+   * was missing. Every other conv, safety, target, label, arity, or
+   * rep stays refused.
+   */
+  static final String SET_NUM_CAPABILITIES_LABEL = "setNumCapabilities";
+
+  /**
+   * W297 rc=3 sleep row: the exact {@code foreign ccall safe static}
+   * (interruptible twin admitted) function {@code sleep} of pinned
+   * {@code unix-2.8} {@code System.Posix.Unistd}
+   * ({@code c_sleep :: CUInt -> IO CUInt}; shape {@code (word32,
+   * void#) -> [word32]}, seconds in, unslept seconds out). Lowers
+   * through the generic user-foreign leg into {@code MallocOps}
+   * ({@code Thread.sleep} with remaining-time answer). Every other
+   * conv, target, label, arity, or rep stays refused.
+   */
+  static final String SLEEP_LABEL = "sleep";
 
   /**
    * W275-s1b ByteString ASCII rows: the exact {@code foreign ccall unsafe
@@ -1757,10 +1812,20 @@ public final class Admission {
    * synchronous {@code PosixFdOps.pipe2} leg (lazily bound pipe2 with
    * pipe fallback; fd-pair output slice, mirror commit, kernel EINVAL
    * on unknown flag bits). Every other conv/safety/target/label/
-   * arity/rep stays refused (in particular the bare {@code pipe} label
-   * and the interruptible/safe shapes).
+   * arity/rep stays refused (in particular the interruptible/safe
+   * shapes).
    */
   static final String PIPE2_LABEL = "pipe2";
+
+  /**
+   * W297 rc=3 bare-pipe row: exact {@code foreign ccall unsafe static}
+   * function {@code pipe} of {@code GHC.Internal.System.Posix.Internals}
+   * ({@code c_pipe :: Ptr CInt -> IO CInt}; shape {@code (addr, void#)
+   * -> int32} from the pinned JSTG). Lowers to the synchronous
+   * {@code PosixFdOps.pipe} leg ({@code pipe2} with no flags). Every
+   * other conv/safety/target/label/arity/rep stays refused.
+   */
+  static final String PIPE_LABEL = "pipe";
 
   /**
    * ka7 stack-clone seam (contract review 0bc928b7): exact primcall bind
@@ -3509,7 +3574,7 @@ public final class Admission {
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || sptForeign(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
           || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdLseek64(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || threadIdQueryForeign(op) || allocLimitForeign(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || dirPathForeign(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op) || pipe2Foreign(op) || processForeign(op) || asciiForeign(op) || textForeign(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || dirPathForeign(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op) || pipe2Foreign(op) || pipeForeign(op) || processForeign(op) || runInteractiveProcessForeign(op) || setNumCapabilitiesForeign(op) || sleepForeign(op) || asciiForeign(op) || textForeign(op)) {
                 boolean adjustor = createAdjustorForeign(op);
                 for (int ai = 0; ai < op.args().size(); ai++) {
                   Arg a = op.args().get(ai);
@@ -3944,7 +4009,13 @@ public final class Admission {
           // wrapped body; disabled or non-prof ticks keep the legacy
           // refusal, byte-identical to before.
           // See Note [Tick refusals keep body references] below.
-          if (Codegen.profilingAttribution() && "prof".equals(t.tick())) {
+          // W297: "source" ticks (SourceNote debug annotations) and
+          // "hpc" ticks (coverage counters) carry no program semantics;
+          // admitting them checks the body and drops the annotation
+          // (hpc .tix counters are not emitted — coverage output is the
+          // only loss, never program values). Unknown ticks still refuse.
+          if ((Codegen.profilingAttribution() && "prof".equals(t.tick()))
+              || "source".equals(t.tick()) || "hpc".equals(t.tick())) {
             expr(t.body(), env);
           } else {
             expr(t.body(), env);
@@ -4464,14 +4535,17 @@ public final class Admission {
      */
     boolean performGcForeign(OpE op) {
       Op o = op.op();
+      String label = o.name();
+      // W297: the performGC_ alias admits safe|unsafe; the Mem trio
+      // stays safe-only (pinned declarations).
+      boolean alias = PERFORM_GC_UNDERSCORE_LABEL.equals(label);
       if (!"ccall".equals(o.conv())
-          || !"safe".equals(o.safety())
+          || !("safe".equals(o.safety()) || (alias && "unsafe".equals(o.safety())))
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())) {
         return false;
       }
-      String label = o.name();
-      if (!PERFORM_MAJOR_GC_LABEL.equals(label)
+      if (!alias && !PERFORM_MAJOR_GC_LABEL.equals(label)
           && !PERFORM_BLOCKING_MAJOR_GC_LABEL.equals(label)
           && !PERFORM_GC_LABEL.equals(label)) {
         return false;
@@ -5073,9 +5147,13 @@ public final class Admission {
     boolean processForeign(OpE op) {
       Op o = op.op();
       String label = o.name();
+      // W297: pinned waitForProcess is ccall interruptible (see the
+      // PROCESS_WAIT_LABEL row above); unsafe|safe remain for all three.
+      boolean waitInterruptible = PROCESS_WAIT_LABEL.equals(label)
+          && "interruptible".equals(o.safety());
       if (!isProcessLabel(label)
           || !"ccall".equals(o.conv())
-          || !("unsafe".equals(o.safety()) || "safe".equals(o.safety()))
+          || !("unsafe".equals(o.safety()) || "safe".equals(o.safety()) || waitInterruptible)
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() < 2
@@ -6735,8 +6813,12 @@ public final class Admission {
      */
     boolean sptForeign(OpE op) {
       Op o = op.op();
+      // W297: key_count admits safe|unsafe (the rc=3 census shape);
+      // lookup stays unsafe/addr exact; word64-only result stays pinned
+      // (w276 neg_count_result: int64 result refuses).
+      boolean keyCount = SPT_KEY_COUNT_LABEL.equals(o.name());
       if (!"ccall".equals(o.conv())
-          || !"unsafe".equals(o.safety())
+          || !("unsafe".equals(o.safety()) || (keyCount && "safe".equals(o.safety())))
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())) {
         return false;
@@ -6750,7 +6832,7 @@ public final class Admission {
         }
         return foreignToken(argReps(op.args().get(1)));
       }
-      if (SPT_KEY_COUNT_LABEL.equals(o.name())) {
+      if (keyCount) {
         return op.args().size() == 1
             && ONE_WORD64.equals(op.resultReps())
             && foreignToken(argReps(op.args().get(0)));
@@ -6860,6 +6942,69 @@ public final class Admission {
       }
       List<Rep> token = argReps(op.args().get(2));
       return token != null && (token.isEmpty() || (token.size() == 1 && token.get(0).isVoid()));
+    }
+
+    /** W297: exact pinned bare {@code pipe} shape (see {@link #PIPE_LABEL}). */
+    boolean pipeForeign(OpE op) {
+      Op o = op.op();
+      if (!PIPE_LABEL.equals(o.name()) || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target()) || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2 || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      return ONE_ADDR.equals(argReps(op.args().get(0)))
+          && foreignToken(argReps(op.args().get(1)));
+    }
+
+    /** W297: exact pinned {@code setNumCapabilities} shape (see {@link #SET_NUM_CAPABILITIES_LABEL}). */
+    boolean setNumCapabilitiesForeign(OpE op) {
+      Op o = op.op();
+      if (!SET_NUM_CAPABILITIES_LABEL.equals(o.name()) || !"ccall".equals(o.conv())
+          || !"safe".equals(o.safety())
+          || !"static".equals(o.target()) || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2 || !op.resultReps().isEmpty()) {
+        return false;
+      }
+      return ONE_WORD32.equals(argReps(op.args().get(0)))
+          && foreignToken(argReps(op.args().get(1)));
+    }
+
+    /** W297: exact pinned {@code sleep} shape (see {@link #SLEEP_LABEL}). */
+    boolean sleepForeign(OpE op) {
+      Op o = op.op();
+      if (!SLEEP_LABEL.equals(o.name()) || !"ccall".equals(o.conv())
+          || !("safe".equals(o.safety()) || "interruptible".equals(o.safety()))
+          || !"static".equals(o.target()) || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 2 || !ONE_WORD32.equals(op.resultReps())) {
+        return false;
+      }
+      return ONE_WORD32.equals(argReps(op.args().get(0)))
+          && foreignToken(argReps(op.args().get(1)));
+    }
+
+    /** W297: exact pinned {@code runInteractiveProcess} shape (see {@link #RUN_INTERACTIVE_PROCESS_LABEL}). */
+    boolean runInteractiveProcessForeign(OpE op) {
+      Op o = op.op();
+      if (!RUN_INTERACTIVE_PROCESS_LABEL.equals(o.name()) || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target()) || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 14 || !ONE_INT32.equals(op.resultReps())) {
+        return false;
+      }
+      // argv, cwd, env, fdin, fdout, fderr, pfdIn, pfdOut, pfdErr,
+      // pChildGroup, pChildUser, flags, pFailedDoing, token.
+      for (int i : new int[] {0, 1, 2, 6, 7, 8, 9, 10, 12}) {
+        if (!ONE_ADDR.equals(argReps(op.args().get(i)))) {
+          return false;
+        }
+      }
+      for (int i : new int[] {3, 4, 5, 11}) {
+        if (!ONE_INT32.equals(argReps(op.args().get(i)))) {
+          return false;
+        }
+      }
+      return foreignToken(argReps(op.args().get(13)));
     }
 
     /**
