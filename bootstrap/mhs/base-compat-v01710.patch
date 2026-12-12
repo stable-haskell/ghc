@@ -298,7 +298,7 @@ index e33d49b7..877648e7 100644
  exeExt = if _isWindows then "exe" else ""
  
 +data XdgDirectory = XdgData | XdgConfig | XdgCache | XdgState
-+  deriving (Eq, Ord, Show, Bounded, Enum)
++  deriving (Eq, Ord, Show)
 +
 +getXdgDirectory :: XdgDirectory -> FilePath -> IO FilePath
 +getXdgDirectory kind relative = do
