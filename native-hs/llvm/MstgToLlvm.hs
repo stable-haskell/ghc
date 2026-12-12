@@ -223,6 +223,7 @@ import LlvmBitcodeAst
 import LlvmCastEliminator (producesResult)
 
 import qualified Data.ByteString as BS
+import qualified Data.Foldable as Foldable
 import Data.List (isPrefixOf, isSuffixOf, sortBy)
 import Data.Ord (comparing)
 import Data.Set (Set)
@@ -503,7 +504,7 @@ data FpEvent = FpAlloc | FpTouch | FpFinalize
 -- touch after finalization, no finalization without allocation.
 -- 'Nothing' when the trace respects the discipline.
 auditForeignPtrTrace :: [FpEvent] -> Maybe String
-auditForeignPtrTrace events = case foldl' step (False, False, Nothing) events of
+auditForeignPtrTrace events = case Foldable.foldl' step (False, False, Nothing) events of
   (_, _, Just err) -> Just err
   (_, _, Nothing) -> Nothing
   where
@@ -652,7 +653,7 @@ maskStep s name = maybe s maskPrimopState (maskPrimopByName name)
 -- every @unmask@ closes an open @mask@ region and no region is left
 -- open, otherwise the fail-closed refusal.
 auditMaskBalance :: [String] -> Maybe String
-auditMaskBalance prims = case foldl' step (0 :: Int, Nothing) prims of
+auditMaskBalance prims = case Foldable.foldl' step (0 :: Int, Nothing) prims of
   (_, Just err) -> Just err
   (depth, Nothing)
     | depth == 0 -> Nothing

@@ -40,6 +40,7 @@ module MstgDriverPipeline
 
 import Data.Bits (xor)
 import Data.Char (chr)
+import qualified Data.Foldable as Foldable
 import Data.List (intercalate, isPrefixOf, isSuffixOf)
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
@@ -427,7 +428,7 @@ thawFrozenIr bytes
 -- as zero-padded lowercase hex (16 digits). Pure and total.
 frozenIrFingerprint :: PI.FrozenIr -> String
 frozenIrFingerprint frozen =
-  let digest = foldl' step fnvOffsetBasis (BS.unpack (freezeFrozenIr frozen))
+  let digest = Foldable.foldl' step fnvOffsetBasis (BS.unpack (freezeFrozenIr frozen))
       hex = showHex digest ""
   in replicate (16 - length hex) '0' ++ hex
   where
