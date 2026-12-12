@@ -16,7 +16,11 @@
 --   written as 'InfixE' over the matching operator name;
 -- * @negate e@;
 -- * @if c then t else f@ over a comparison condition;
--- * @case@ over integer literals with a wildcard default;
+-- * @case@ over integer literals with a wildcard default, plus a
+--   single variable pattern binding the scrutinee;
+-- * infix operators in prefix application form (@quot 10 3@) and
+--   'UInfixE' (unparenthesised-operator) spelling, which lower
+--   through the same operator table as 'InfixE';
 -- * @let@ value bindings (@ValD (VarP n)@) in A-normal case-of-value
 --   form (the same shape strict primop operands use), including shadowing
 --   and nesting; a non-terminating splice such as
@@ -49,6 +53,7 @@ module PureThBcoV2Eval
   , expandUnit
   , expandUnitPat
   , expandExp
+  , expandPat
   , expandNestedLoc
   , spliceCheckBounds
   , spliceCheckGate
@@ -560,6 +565,16 @@ lowerExpr e = case e of
       [x, y] -> return (MOp (MPrimOp prim) [x, y] [intRep] Nothing)
       _ -> lowerFail "internal: binary operator arity")
     Nothing -> lowerFail ("unsupported operator: " ++ nameBase op)
+  UInfixE a (VarE op) b -> case Map.lookup (nameBase op) arithOpMap of
+    Just prim -> lowerArgs [a, b] (\args -> case args of
+      [x, y] -> return (MOp (MPrimOp prim) [x, y] [intRep] Nothing)
+      _ -> lowerFail "internal: binary operator arity")
+    Nothing -> lowerFail ("unsupported operator: " ++ nameBase op)
+  AppE (AppE (VarE f) a) b
+    | Just prim <- Map.lookup (nameBase f) arithOpMap ->
+        lowerArgs [a, b] (\args -> case args of
+          [x, y] -> return (MOp (MPrimOp prim) [x, y] [intRep] Nothing)
+          _ -> lowerFail "internal: binary operator arity")
   AppE (VarE f) x
     | nameBase f == "negate" -> lowerArgs [x] (\args -> case args of
         [a] -> return (MOp (MPrimOp "negateInt#") [a] [intRep] Nothing)
@@ -576,21 +591,26 @@ lowerExpr e = case e of
   CaseE s ms -> do
     ss <- lowerExpr s
     b <- freshBinder "m"
-    alts <- mapM lowerMatch ms
+    alts <- mapM (lowerMatch (binderIdent b)) ms
     return (MCase ss b (MPrimAlt intRep) alts)
   _ -> lowerFail ("unsupported splice expression: " ++ renderExp e)
 
--- | Lower one integer case match: literal and wildcard patterns over a
--- normal body. Anything else fails closed.
-lowerMatch :: Match -> Lower MstgAlt
-lowerMatch (Match p body _) = case body of
-  NormalB x -> do
-    xx <- lowerExpr x
-    case p of
-      LitP (IntegerL n) -> return (MstgAlt (MLitAlt (NumberLit "int" (show n))) [] xx)
-      LitP (IntPrimL n) -> return (MstgAlt (MLitAlt (NumberLit "int" (show n))) [] xx)
-      WildP -> return (MstgAlt MDefaultAlt [] xx)
-      _ -> lowerFail ("unsupported match pattern: " ++ renderPat p)
+-- | Lower one integer case match: literal, wildcard, and single
+-- variable patterns (binding the case binder) over a normal body.
+-- Anything else fails closed.
+lowerMatch :: MstgIdent -> Match -> Lower MstgAlt
+lowerMatch binder (Match p body _) = case body of
+  NormalB x -> case p of
+    VarP n -> do
+      xx <- extendVars [(n, binder)] (lowerExpr x)
+      return (MstgAlt MDefaultAlt [] xx)
+    _ -> do
+      xx <- lowerExpr x
+      case p of
+        LitP (IntegerL n) -> return (MstgAlt (MLitAlt (NumberLit "int" (show n))) [] xx)
+        LitP (IntPrimL n) -> return (MstgAlt (MLitAlt (NumberLit "int" (show n))) [] xx)
+        WildP -> return (MstgAlt MDefaultAlt [] xx)
+        _ -> lowerFail ("unsupported match pattern: " ++ renderPat p)
   GuardedB _ -> lowerFail "guarded matches are unsupported in splices"
 
 -- | Lower a @let@ group of plain value bindings.
@@ -778,13 +798,14 @@ expandUnit cfg unit = case unit of
     Left err -> Left err
     Right e -> fmap renderExp (expandExp cfg e)
 
--- | Expand a splice unit in pattern position: @[p| .. |@ quotes pass
--- through, quasiquotes expand through the blessed @quotePat@
+-- | Expand a splice unit in pattern position: @[p| .. |@ quotes expand
+-- their nested splices ('expandPat', so a view-pattern splice is
+-- evaluated), quasiquotes expand through the blessed @quotePat@
 -- direction ('expandQuasiPat'), and every other unit fails closed
 -- (only quotes and quasiquotes denote patterns).
 expandUnitPat :: SpliceUnit -> Either String Pat
 expandUnitPat unit = case unit of
-  UnitQuotePat p -> Right p
+  UnitQuotePat p -> expandPat defaultEvalConfig p
   UnitQuasi q raw -> expandQuasiPat q raw
   _other -> Left ("pattern expansion supports only [p| .. |] and blessed quasiquotes, got " ++ show _other)
 
@@ -807,16 +828,23 @@ expandExp cfg e = case checkBounds cfg e of
 expandChecked :: EvalConfig -> Exp -> Either String Exp
 expandChecked cfg e = case e of
   SpliceE k raw x -> case evalSplice cfg x of
-    Left err -> Left ("in $(" ++ raw ++ "): " ++ renderSpliceError err)
     Right r -> Right (srExp r)
-    where _ = k
+    -- A splice whose payload is not a supported integer splice
+    -- (@$(varE (mkName "x"))@, declaration splices such as
+    -- @$(return [d| .. |])@) is not an impurity: the impurity gate
+    -- already ran inside 'evalSplice', so defer it structurally to
+    -- the frontend Template Haskell evaluator with nested splices
+    -- expanded, instead of refusing the module. Gate, fuel, depth,
+    -- and corrupt-payload failures stay refused (fail closed).
+    Left (UnsupportedExp _) -> SpliceE k raw <$> expandChecked cfg x
+    Left err -> Left ("in $(" ++ raw ++ "): " ++ renderSpliceError err)
   AppE f x -> AppE <$> expandChecked cfg f <*> expandChecked cfg x
   AppTypeE f t -> AppTypeE <$> expandChecked cfg f <*> pure t
   InfixE ml o mr -> InfixE <$> trav ml <*> expandChecked cfg o <*> trav mr
     where trav = maybe (Right Nothing) (fmap Just . expandChecked cfg)
   UInfixE a o b -> UInfixE <$> expandChecked cfg a <*> expandChecked cfg o <*> expandChecked cfg b
   ParensE x -> ParensE <$> expandChecked cfg x
-  LamE ps b -> LamE ps <$> expandChecked cfg b
+  LamE ps b -> LamE <$> mapM (expandPat cfg) ps <*> expandChecked cfg b
   LamCaseE cs -> LamCaseE <$> mapM (expandClause cfg) cs
   TupE xs -> TupE <$> mapM (maybe (Right Nothing) (fmap Just . expandChecked cfg)) xs
   UnboxedTupE xs -> UnboxedTupE <$> mapM (maybe (Right Nothing) (fmap Just . expandChecked cfg)) xs
@@ -833,8 +861,16 @@ expandChecked cfg e = case e of
   TExpE x -> TExpE <$> expandChecked cfg x
   QuoteE _ _ -> Right e
   QuasiE q raw -> case expandQuasi q raw of
-    Left err -> Left err
     Right x -> expandExp cfg x
+    -- A custom quasiquoter defined by a sibling module (the
+    -- @[pq| .. |]@ / @[aQuoter| .. |]@ shapes) is not one of the
+    -- four blessed quoters this engine expands itself. Defer it
+    -- structurally to the frontend quoter when its raw body is
+    -- gate-clean; an impure body still fails closed, and blessed
+    -- quoters keep expanding above.
+    Left _ -> case checkExp (ecOccurrence cfg) (QuoteE QuoteExp raw) of
+      GateClean -> Right e
+      GateRefused ds -> Left (renderSpliceError (GateRefusals ds))
   _ -> Right e
 
 -- | Expand nested splices while preserving the occurrence source span:
@@ -848,15 +884,71 @@ expandNestedLoc cfg loc e = case expandExp cfg e of
   Right out -> Right (out, loc)
   Left err -> Left err
 
+-- | Expand nested splices in a pattern: the function expression of a
+-- view pattern (@(\$(6 * 7) -> x)@, the @TH_spliceViewPat@ shape) and
+-- every sub-pattern expand recursively; names, literals, and types
+-- are leaves. Total over 'Pat': an over-deep pattern fails closed
+-- with the same depth bound as expressions (patterns ride inside
+-- expression spines here, unlike the lowering leaves of Note
+-- [PureTH BCO fuel and depth], because expansion recurses into them).
+expandPat :: EvalConfig -> Pat -> Either String Pat
+expandPat cfg p
+  | patDepth p > ecMaxDepth cfg =
+      Left (renderSpliceError (SpliceTooDeep (patDepth p) (ecMaxDepth cfg)))
+  | otherwise = go p
+  where
+    go q = case q of
+      ViewP x r -> ViewP <$> expandChecked cfg x <*> go r
+      ConP n ps -> ConP n <$> mapM go ps
+      TupP ps -> TupP <$> mapM go ps
+      UnboxedTupP ps -> UnboxedTupP <$> mapM go ps
+      UnboxedSumP r a arit -> (\r' -> UnboxedSumP r' a arit) <$> go r
+      InfixP a n b -> (\a' b' -> InfixP a' n b') <$> go a <*> go b
+      UInfixP a n b -> (\a' b' -> UInfixP a' n b') <$> go a <*> go b
+      ParensP r -> ParensP <$> go r
+      TildeP r -> TildeP <$> go r
+      BangP r -> BangP <$> go r
+      AsP n r -> AsP n <$> go r
+      RecP n fs -> RecP n <$> mapM goField fs
+      ListP ps -> ListP <$> mapM go ps
+      SigP r t -> (\r' -> SigP r' t) <$> go r
+      LitP _ -> Right q
+      VarP _ -> Right q
+      WildP -> Right q
+      TypeP _ -> Right q
+    goField (FieldPat n r) = FieldPat n <$> go r
+
+-- | Static nesting depth of a pattern spine (types are leaves).
+patDepth :: Pat -> Int
+patDepth p = case p of
+  ViewP x r -> 1 + max (expDepth x) (patDepth r)
+  ConP _ ps -> 1 + maxDepthsBy patDepth ps
+  TupP ps -> 1 + maxDepthsBy patDepth ps
+  UnboxedTupP ps -> 1 + maxDepthsBy patDepth ps
+  UnboxedSumP r _ _ -> 1 + patDepth r
+  InfixP a _ b -> 1 + max (patDepth a) (patDepth b)
+  UInfixP a _ b -> 1 + max (patDepth a) (patDepth b)
+  ParensP r -> 1 + patDepth r
+  TildeP r -> 1 + patDepth r
+  BangP r -> 1 + patDepth r
+  AsP _ r -> 1 + patDepth r
+  RecP _ fs -> 1 + maxDepthsBy (\(FieldPat _ r) -> patDepth r) fs
+  ListP ps -> 1 + maxDepthsBy patDepth ps
+  SigP r _ -> 1 + patDepth r
+  LitP _ -> 1
+  VarP _ -> 1
+  WildP -> 1
+  TypeP _ -> 1
+
 -- | Expand a clause body.
 expandClause :: EvalConfig -> Clause -> Either String Clause
 expandClause cfg (Clause ps b ds) =
-  Clause ps <$> expandBody cfg b <*> mapM (expandDec cfg) ds
+  Clause <$> mapM (expandPat cfg) ps <*> expandBody cfg b <*> mapM (expandDec cfg) ds
 
 -- | Expand a match body.
 expandMatch :: EvalConfig -> Match -> Either String Match
 expandMatch cfg (Match p b ds) =
-  Match p <$> expandBody cfg b <*> mapM (expandDec cfg) ds
+  Match <$> expandPat cfg p <*> expandBody cfg b <*> mapM (expandDec cfg) ds
 
 -- | Expand nested splices in a declaration body (value and function
 -- clauses, including nested where-groups). Patterns, types, and
@@ -866,7 +958,7 @@ expandMatch cfg (Match p b ds) =
 expandDec :: EvalConfig -> Dec -> Either String Dec
 expandDec cfg d = case d of
   FunD n cs -> FunD n <$> mapM (expandClause cfg) cs
-  ValD p b ds -> ValD p <$> expandBody cfg b <*> mapM (expandDec cfg) ds
+  ValD p b ds -> ValD <$> expandPat cfg p <*> expandBody cfg b <*> mapM (expandDec cfg) ds
   ClassD cx n bs fs ds -> ClassD cx n bs fs <$> mapM (expandDec cfg) ds
   InstanceD so cx t ds -> InstanceD so cx t <$> mapM (expandDec cfg) ds
   _other -> Right d
@@ -886,7 +978,7 @@ expandGuard cfg g = case g of
 -- | Expand a statement.
 expandStmt :: EvalConfig -> Stmt -> Either String Stmt
 expandStmt cfg s = case s of
-  BindS p x -> BindS p <$> expandChecked cfg x
+  BindS p x -> BindS <$> expandPat cfg p <*> expandChecked cfg x
   LetS ds -> LetS <$> mapM (expandDec cfg) ds
   NoBindS x -> NoBindS <$> expandChecked cfg x
   ParS xss -> ParS <$> mapM (mapM (expandStmt cfg)) xss
