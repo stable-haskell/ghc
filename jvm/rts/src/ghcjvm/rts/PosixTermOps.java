@@ -1146,4 +1146,138 @@ public final class PosixTermOps {
       throw new IndexOutOfBoundsException("PosixTermOps span arithmetic overflow");
     }
   }
+
+  /*
+   * Note [W296 Openpty]
+   * ~~~~~~~~~~~~~~~~~~~~
+   * The closure-archive census refuses openpty (9 hits, the
+   * System.Posix.Terminal createSession/pty chain) because no RTS leg
+   * existed. This leg is a direct libc downcall bound lazily and
+   * per-symbol through {@link PosixLibcLookup#ptyCandidates()} (Darwin
+   * libSystem; Linux libutil rows then libc rows) — deliberately NOT
+   * a seventh row of the frozen six-symbol {@link #TABLE}: that table
+   * is all-or-nothing at profile selection, and a libc missing
+   * openpty must not fail fstat/tcgetattr selection for every other
+   * lane (the PosixFdOps pathOp precedent).
+   *
+   * <p>Argument discipline follows this class: {@code amaster}/
+   * {@code aslave} are required 4-byte OUTPUT spans (the two fd ints);
+   * {@code name} is a nullable C string (NULL asks libc to skip the
+   * slave-name copy; a present name is scanned bounded to its NUL
+   * inside the live owner before the call, never past it);
+   * {@code termios} is the nullable pinned-layout OUTPUT span (the
+   * default terminal settings openpty installs) and {@code winsize}
+   * the nullable 8-byte {@code struct winsize} OUTPUT span
+   * ({@code ws_row/ws_col/ws_xpixel/ws_ypixel}, four u16). A Java
+   * {@code null} or {@code Addr.nullAddr()} means C NULL for the
+   * three nullable arguments and is refused for the two fd out-params.
+   * Errno discipline as {@link #fstat}: success preserves the cell,
+   * -1 publishes the captured errno.
+   */
+
+  /** {@code struct winsize} span: four unsigned shorts on both profiles. */
+  private static final long WINSIZE_BYTES = 8L;
+
+  /** Lazily bound {@code openpty} handle (per-symbol, w296 providers). */
+  private static volatile MethodHandle openptyHandle;
+  private static volatile boolean openptyTried;
+
+  @SuppressWarnings("restricted")
+  private static MethodHandle openptyHandle() {
+    MethodHandle h = openptyHandle;
+    if (h != null || openptyTried) {
+      return h;
+    }
+    synchronized (SELECT_LOCK) {
+      if (openptyTried) {
+        return openptyHandle;
+      }
+      requireNativeAccess();
+      FunctionDescriptor desc = FunctionDescriptor.of(
+          ValueLayout.JAVA_INT,
+          ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+          ValueLayout.ADDRESS, ValueLayout.ADDRESS);
+      for (String candidate : PosixLibcLookup.ptyCandidates()) {
+        SymbolLookup lookup;
+        try {
+          lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+        } catch (RuntimeException e) {
+          continue;
+        }
+        var found = lookup.find("openpty");
+        if (found.isPresent()) {
+          try {
+            h = Linker.nativeLinker().downcallHandle(
+                found.get(), desc, Linker.Option.captureCallState("errno"));
+          } catch (RuntimeException e) {
+            h = null;
+          }
+          break;
+        }
+      }
+      openptyHandle = h;
+      openptyTried = true;
+      return h;
+    }
+  }
+
+  /** Nullable bounded C-string slice: NULL crosses as C NULL; a present string must NUL-terminate inside its owner. */
+  private static MemorySegment cStringOrNull(Addr a, String op, String what) {
+    if (a == null || (a.profile() == Addr.Profile.PURE && a.token == 0L)) {
+      return MemorySegment.NULL;
+    }
+    NativeSegment seg = segOf(a, op);
+    long base = a.token;
+    long size = seg.byteSize();
+    requireSpan(seg, base, 1L, op, what);
+    MemorySegment mem = seg.segment();
+    long remaining = size - base;
+    for (long i = 0L; i < remaining; i++) {
+      if (mem.get(ValueLayout.JAVA_BYTE, base + i) == 0) {
+        return mem.asSlice(base, i + 1L);
+      }
+    }
+    throw new IllegalStateException(
+        "REFUSED: " + op + " " + what + " has no NUL in " + remaining + " bytes");
+  }
+
+  /**
+   * {@code openpty(int *amaster, int *aslave, char *name, const struct
+   * termios *termp, const struct winsize *winp)}: allocates a fresh
+   * master/slave pty pair, writing the two fds through {@code amaster}
+   * and {@code aslave} (required 4-byte output spans). {@code name},
+   * {@code termios} and {@code winsize} may each be C NULL. Returns 0
+   * on success, -1 with the captured errno published on failure
+   * (EMFILE/ENFILE/ENOMEM from libc), like C. See Note [W296 Openpty].
+   */
+  public static int openpty(Addr amaster, Addr aslave, Addr name, Addr termios, Addr winsize) {
+    Layout layout = layout();
+    MethodHandle h = openptyHandle();
+    if (h == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixTermOps.openpty has no libc openpty binding on this JVM");
+    }
+    MemorySegment master = sliceOfOutput(amaster, 4L, "openpty", "amaster");
+    MemorySegment slave = sliceOfOutput(aslave, 4L, "openpty", "aslave");
+    MemorySegment cName = cStringOrNull(name, "openpty", "name");
+    MemorySegment cTermios = sliceOrNullOutput(termios, layout.termiosSize, "openpty", "termios");
+    MemorySegment cWinsize = sliceOrNullOutput(winsize, WINSIZE_BYTES, "openpty", "winsize");
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, master, slave, cName, cTermios, cWinsize);
+      if (rc == -1) {
+        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      }
+      return rc;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      DeviceErrno.set(DeviceErrno.EINTR);
+      return -1;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixTermOps.openpty downcall failed: " + e, e);
+    }
+  }
 }

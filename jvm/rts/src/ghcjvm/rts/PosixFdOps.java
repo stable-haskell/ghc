@@ -610,7 +610,15 @@ public final class PosixFdOps {
     /** W286 creat input-path probe label. */
     CREAT("PosixFdOps creat"),
     /** W286 chmod input-path probe label. */
-    CHMOD("PosixFdOps chmod");
+    CHMOD("PosixFdOps chmod"),
+    /** W296 utimensat input-path probe label. */
+    UTIMENSAT("PosixFdOps utimensat"),
+    /** W296 lutimes input-path probe label. */
+    LUTIMES("PosixFdOps lutimes"),
+    /** W296 utime input-path probe label. */
+    UTIME("PosixFdOps utime"),
+    /** W296 dlopen input-path probe label. */
+    DLOPEN("PosixFdOps dlopen");
 
     final String text;
 
@@ -2123,6 +2131,11 @@ public final class PosixFdOps {
   private static final int P_UMASK = 3;
   private static final int P_CREAT = 4;
   private static final int P_CHMOD = 5;
+  // W296: utimensat(2)/lutimes(2)/utime(2) timestamp setters (appended
+  // rows only; the six frozen indices above never move).
+  private static final int P_UTIMENSAT = 6;
+  private static final int P_LUTIMES = 7;
+  private static final int P_UTIME = 8;
   private static volatile MethodHandle[] pathOpHandles;
 
   @SuppressWarnings("restricted")
@@ -2137,7 +2150,10 @@ public final class PosixFdOps {
         return h;
       }
       requireNativeAccess();
-      String[] logical = {"stat", "lstat", "access", "umask", "creat", "chmod"};
+      String[] logical = {
+        "stat", "lstat", "access", "umask", "creat", "chmod",
+        "utimensat", "lutimes", "utime",
+      };
       FunctionDescriptor[] descs = {
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
@@ -2145,6 +2161,16 @@ public final class PosixFdOps {
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+        // int utimensat(int, const char*, const struct timespec[2], int)
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+        // int lutimes(const char*, const struct timeval[2])
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+        // int utime(const char*, const struct utimbuf*)
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
       };
       h = new MethodHandle[logical.length];
       for (int i = 0; i < logical.length; i++) {
@@ -2307,5 +2333,231 @@ public final class PosixFdOps {
   /** {@code int pipe(int fds[2])} ({@code c_pipe}): {@link #pipe2} with no flags. */
   public static int pipe(Addr fds) {
     return pipe2(fds, 0L);
+  }
+
+  /*
+   * Note [W296 Timestamp Setters And Dlopen]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The closure-archive census refuses utimensat/lutimes/utime (the
+   * System.Posix.Files setFileTimes chain) and dlopen (the dynamic
+   * loader the RTS's own FFI admission path names). All four ride the
+   * same lazy per-symbol discipline as the path rows above:
+   *
+   * <ul>
+   * <li>{@code utimensat(dirfd, path, times[2], flag)} and
+   * {@code lutimes(path, times[2])}: the times span is two 16-byte
+   * records on both pinned profiles (Darwin/Linux {@code timespec}
+   * and {@code timeval} are {sec i64, nsec/usec i64-with-padding}
+   * pairs), so the input slice is exactly 32 bytes. A Java
+   * {@code null}/{@code nullAddr} times crosses as C {@code NULL}
+   * (both timestamps set to now, the C contract); {@code UTIME_NOW}/
+   * {@code UTIME_OMIT} encodings inside the guest's own timespec
+   * bytes pass through verbatim (see
+   * {@link PosixLibcLookup#utimeNowFor}). The only flag bit admitted
+   * besides 0 is this OS's {@code AT_SYMLINK_NOFOLLOW}
+   * ({@link PosixLibcLookup#atSymlinkNofollowFor}); any other bit
+   * publishes EINVAL and answers -1 with no syscall, like C on a bad
+   * flag. {@code lutimes} is the nofollow spelling on both profiles
+   * (glibc declares it in {@code <sys/time.h>} over its 64-bit-time
+   * redirect; Darwin declares it natively there too).</li>
+   * <li>{@code utime(path, utimbuf)}: the legacy 16-byte
+   * {@code {actime i64, modtime i64}} span, NULL times allowed with
+   * the same now-semantics.</li>
+   * <li>{@code dlopen(path, flags)}: providers come from
+   * {@link PosixLibcLookup#dlopenCandidatesFor} (Darwin libSystem;
+   * Linux libdl rows then libc rows), bound lazily per symbol like
+   * the path rows (never in the mandatory NAMES set, so a libc
+   * missing dlopen cannot fail the whole profile). The handle rides
+   * back as the raw pointer value in the {@code long} lane (0 on
+   * failure). dlopen does not set errno on failure (the reason lives
+   * in dlerror's buffer), so a NULL answer publishes the captured
+   * errno when the capture is non-empty and EIO otherwise; success
+   * preserves the cell. The path still rides {@link #pathSlice}:
+   * an unterminated or non-NATIVE path refuses before any load, and
+   * a NULL path (dlopen(NULL) = main-program handle) refuses the
+   * same way rather than handing out a handle to ourselves.</li>
+   * </ul>
+   *
+   * Errno discipline matches the path rows: success preserves the
+   * cell; -1 (or NULL for dlopen) publishes the captured C errno.
+   */
+
+  /** Bytes in one {@code timespec[2]}/{@code timeval[2]} span (2 x 16B, both profiles). */
+  private static final long TIMES_PAIR_BYTES = 32L;
+
+  /** Bytes in one legacy {@code struct utimbuf} span ({@code actime}, {@code modtime}). */
+  private static final long UTIMBUF_BYTES = 16L;
+
+  /** The times slice for a timestamp leg: NULL crosses as C NULL, else the full input span. */
+  private static MemorySegment timesSliceOrNull(Addr times, long bytes, String what) {
+    if (times == null || (times.profile() == Addr.Profile.PURE && times.token == 0L)) {
+      return MemorySegment.NULL;
+    }
+    return storageSlice(times, bytes, what, false);
+  }
+
+  /**
+   * {@code int utimensat(int dirfd, const char* path, const struct
+   * timespec times[2], int flag)} ({@code c_utimensat}): sets
+   * access/modification times at nanosecond precision. {@code dirfd}
+   * rides verbatim (AT_FDCWD=-100 included); only flag 0 and this OS's
+   * AT_SYMLINK_NOFOLLOW are admitted (other bits: EINVAL, -1, no call).
+   * {@code times} may be NULL (both now). See Note [W296 Timestamp
+   * Setters And Dlopen].
+   */
+  public static int utimensat(long dirfd, Addr path, Addr times, long flag) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = pathOp(P_UTIMENSAT, "utimensat");
+    if (dirfd != (int) dirfd) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps utimensat dirfd " + dirfd + " outside the int32 lane");
+    }
+    if (flag != (int) flag) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFdOps utimensat flag " + flag + " outside the int32 lane");
+    }
+    int nofollow = PosixLibcLookup.atSymlinkNofollowFor(System.getProperty("os.name", ""));
+    if (nofollow < 0 || (flag != 0L && flag != (long) nofollow)) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return -1;
+    }
+    MemorySegment cPath = pathSlice(path, "utimensat", LiftedLabel.UTIMENSAT);
+    MemorySegment cTimes = timesSliceOrNull(times, TIMES_PAIR_BYTES, "utimensat");
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, (int) dirfd, cPath, cTimes, (int) flag);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("utimensat", t);
+    }
+  }
+
+  /**
+   * {@code int lutimes(const char* path, const struct timeval
+   * times[2])} ({@code c_lutimes}): like {@link #utimensat} with
+   * AT_SYMLINK_NOFOLLOW implied (the link itself is stamped, never
+   * its target). {@code times} may be NULL (both now).
+   */
+  public static int lutimes(Addr path, Addr times) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = pathOp(P_LUTIMES, "lutimes");
+    MemorySegment cPath = pathSlice(path, "lutimes", LiftedLabel.LUTIMES);
+    MemorySegment cTimes = timesSliceOrNull(times, TIMES_PAIR_BYTES, "lutimes");
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, cPath, cTimes);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("lutimes", t);
+    }
+  }
+
+  /**
+   * {@code int utime(const char* path, const struct utimbuf* times)}
+   * ({@code c_utime}): the legacy second-precision setter over the
+   * 16-byte {@code {actime, modtime}} span. {@code times} may be NULL
+   * (both now). Follows symlinks, like C.
+   */
+  public static int utime(Addr path, Addr times) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = pathOp(P_UTIME, "utime");
+    MemorySegment cPath = pathSlice(path, "utime", LiftedLabel.UTIME);
+    MemorySegment cTimes = timesSliceOrNull(times, UTIMBUF_BYTES, "utime");
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, cPath, cTimes);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("utime", t);
+    }
+  }
+
+  /** Lazily bound {@code dlopen} handle (per-symbol, providers via PosixLibcLookup w296 rows). */
+  private static volatile MethodHandle dlopenHandle;
+  private static volatile boolean dlopenTried;
+
+  @SuppressWarnings("restricted")
+  private static MethodHandle dlopenHandle() {
+    MethodHandle h = dlopenHandle;
+    if (h != null || dlopenTried) {
+      return h;
+    }
+    synchronized (SELECT_LOCK) {
+      if (dlopenTried) {
+        return dlopenHandle;
+      }
+      requireNativeAccess();
+      FunctionDescriptor desc = FunctionDescriptor.of(
+          ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT);
+      for (String candidate : PosixLibcLookup.dlopenCandidates()) {
+        SymbolLookup lookup;
+        try {
+          lookup = SymbolLookup.libraryLookup(candidate, Arena.global());
+        } catch (RuntimeException e) {
+          continue;
+        }
+        var found = lookup.find("dlopen");
+        if (found.isPresent()) {
+          try {
+            h = Linker.nativeLinker().downcallHandle(
+                found.get(), desc, Linker.Option.captureCallState("errno"));
+          } catch (RuntimeException e) {
+            h = null;
+          }
+          break;
+        }
+      }
+      dlopenHandle = h;
+      dlopenTried = true;
+      return h;
+    }
+  }
+
+  /**
+   * {@code void* dlopen(const char* path, int flags)}: loads the
+   * shared object at {@code path} (RTLD_* flags ride the int32 lane
+   * verbatim) and answers its handle as the raw pointer value, or 0
+   * on failure with errno published (captured, else EIO; dlopen
+   * itself reports the real cause via dlerror, not errno). A NULL or
+   * unterminated path refuses before any load. See Note [W296
+   * Timestamp Setters And Dlopen].
+   */
+  public static long dlopen(Addr path, long flags) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = dlopenHandle();
+    if (h == null) {
+      throw refuseNoBinding("dlopen");
+    }
+    int iflags = checkedMode(flags, "dlopen");
+    MemorySegment cPath = pathSlice(path, "dlopen", LiftedLabel.DLOPEN);
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      MemorySegment handle = (MemorySegment) h.invokeExact(state, cPath, iflags);
+      if (handle == null || handle.address() == 0L) {
+        int captured = capturedErrno(state);
+        DeviceErrno.set(captured != 0 ? captured : DeviceErrno.EIO);
+        return 0L;
+      }
+      return handle.address();
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("dlopen", t);
+    }
   }
 }

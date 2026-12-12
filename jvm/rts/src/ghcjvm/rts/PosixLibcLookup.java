@@ -349,4 +349,226 @@ public final class PosixLibcLookup {
     }
     return true;
   }
+
+  /*
+   * Note [W296 Posix Env Pty Time Id Providers]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The closure-archive refusal census (top POSIX rows:
+   * {@code __hscore_d_name}, {@code openpty}, {@code setgrent}/
+   * {@code setpwent}, {@code _NSGetEnviron}, {@code geteuid}/
+   * {@code sysconf}/{@code getpgid}, {@code utimensat}/{@code lutimes}/
+   * {@code utime}, {@code dlopen}) named rows that neither a frozen
+   * candidate list nor a per-OS constant existed for. This section is
+   * the one pure seam for those rows (header-transcribed goldens,
+   * never probed from a foreign library at class-init):
+   *
+   * <ul>
+   * <li>{@code openpty} (BSD {@code <util.h>} / glibc {@code <pty.h>}):
+   * Darwin resolves it in libSystem; Linux in {@code libutil.so.1}
+   * (frozen multiarch rows below) and, since glibc 2.34 merged libutil
+   * into libc, also in the {@code libc.so.6} rows appended after.</li>
+   * <li>{@code dlopen}: Darwin libSystem; Linux {@code libdl.so.2}
+   * rows, then the {@code libc.so.6} rows (glibc 2.34 merged libdl
+   * likewise). First candidate providing the symbol wins, exactly
+   * like {@link #libcCandidatesFor}.</li>
+   * <li>Environment pointer: Darwin exposes it only through the
+   * {@code _NSGetEnviron()} function ({@code <crt_externs.h>}, returns
+   * {@code char***}); Linux exposes the {@code environ} variable
+   * directly. {@link #environSymbolFor} names the native spelling and
+   * {@link #environIsFunctionFor} records which shape it is, so the
+   * guest-overlay leg in {@code DirectoryAndProcessOps} never has to
+   * string-match {@code os.name} itself.</li>
+   * <li>{@code offsetof(struct dirent, d_name)}: 21 on Darwin
+   * (64-bit dirent), 19 on Linux (glibc {@code d_name} after the
+   * 8-byte ino + 8-byte off + 2-byte reclen + 1-byte type). The same
+   * goldens {@code PosixOpenFlags} pins for {@code __hscore_d_name}.</li>
+   * <li>{@code sysconf(_SC_OPEN_MAX)} name: 5 on Darwin
+   * ({@code <unistd.h>}), 4 on Linux (glibc {@code bits/confname.h}
+   * enum: ARG_MAX, CHILD_MAX, CLK_TCK, NGROUPS_MAX, OPEN_MAX). The
+   * spawn fd-scan previously passed the literal 30 on both profiles,
+   * which names an unrelated variable on each; it now routes here.</li>
+   * <li>{@code AT_SYMLINK_NOFOLLOW}: 0x20 on Darwin
+   * ({@code <sys/fcntl.h>}), 0x100 on Linux ({@code <fcntl.h>}).</li>
+   * <li>{@code UTIME_NOW}/{@code UTIME_OMIT} timespec {@code tv_nsec}
+   * sentinels: -1/-2 on Darwin; (1&lt;&lt;30)-1 / (1&lt;&lt;30)-2 on Linux
+   * (glibc {@code bits/stat.h}), where -1 would be a real nanosecond
+   * count. {@link #utimeNowFor}/{@link #utimeOmitFor} keep the
+   * encoding in one place.</li>
+   * </ul>
+   *
+   * Every probe below is total: {@code null} or unknown OS answers the
+   * documented empty/-1 fail-closed sentinel, never a foreign-OS
+   * guess. {@code setgrent}/{@code setpwent} need no row here: both
+   * spellings exist with identical {@code void(void)} shape in the
+   * base providers of both profiles, so the {@code PosixPidOps} legs
+   * resolve them through plain {@link #libcCandidates()}.
+   */
+
+  /** Frozen Linux libutil rows ({@code openpty} provider), absolute only. */
+  static final String[] LINUX_LIBUTIL_CANDIDATES = {
+    "/lib/x86_64-linux-gnu/libutil.so.1",
+    "/usr/lib/x86_64-linux-gnu/libutil.so.1",
+    "/lib/aarch64-linux-gnu/libutil.so.1",
+    "/usr/lib/aarch64-linux-gnu/libutil.so.1",
+    "/lib64/libutil.so.1",
+    "/usr/lib/libutil.so.1",
+    "/lib/libutil.so.1",
+  };
+
+  /** Frozen Linux libdl rows ({@code dlopen} provider), absolute only. */
+  static final String[] LINUX_LIBDL_CANDIDATES = {
+    "/lib/x86_64-linux-gnu/libdl.so.2",
+    "/usr/lib/x86_64-linux-gnu/libdl.so.2",
+    "/lib/aarch64-linux-gnu/libdl.so.2",
+    "/usr/lib/aarch64-linux-gnu/libdl.so.2",
+    "/lib64/libdl.so.2",
+    "/usr/lib/libdl.so.2",
+    "/lib/libdl.so.2",
+  };
+
+  /**
+   * {@code openpty} provider candidates for an {@code os.name} probe:
+   * Darwin is exactly {@code [libSystem]}; Linux is the frozen
+   * {@code libutil.so.1} rows followed by the {@code libc.so.6} rows
+   * (glibc &gt;= 2.34 carries {@code openpty} there too); unknown is
+   * empty (fail-closed at the binder). See Note [W296 Posix Env Pty
+   * Time Id Providers].
+   */
+  static List<String> ptyCandidatesFor(String osName) {
+    if (isDarwinOs(osName)) {
+      return List.of(DARWIN_LIBSYSTEM);
+    }
+    if (isLinuxOs(osName)) {
+      LinkedHashSet<String> out = new LinkedHashSet<>(List.of(LINUX_LIBUTIL_CANDIDATES));
+      out.addAll(List.of(LINUX_LIBC_CANDIDATES));
+      return List.copyOf(out);
+    }
+    return List.of();
+  }
+
+  /** {@code openpty} providers for this JVM. See {@link #ptyCandidatesFor}. */
+  static List<String> ptyCandidates() {
+    return ptyCandidatesFor(System.getProperty("os.name", ""));
+  }
+
+  /**
+   * {@code dlopen} provider candidates for an {@code os.name} probe:
+   * Darwin is exactly {@code [libSystem]}; Linux is the frozen
+   * {@code libdl.so.2} rows followed by the {@code libc.so.6} rows
+   * (glibc &gt;= 2.34 carries {@code dlopen} there too); unknown is
+   * empty (fail-closed at the binder).
+   */
+  static List<String> dlopenCandidatesFor(String osName) {
+    if (isDarwinOs(osName)) {
+      return List.of(DARWIN_LIBSYSTEM);
+    }
+    if (isLinuxOs(osName)) {
+      LinkedHashSet<String> out = new LinkedHashSet<>(List.of(LINUX_LIBDL_CANDIDATES));
+      out.addAll(List.of(LINUX_LIBC_CANDIDATES));
+      return List.copyOf(out);
+    }
+    return List.of();
+  }
+
+  /** {@code dlopen} providers for this JVM. See {@link #dlopenCandidatesFor}. */
+  static List<String> dlopenCandidates() {
+    return dlopenCandidatesFor(System.getProperty("os.name", ""));
+  }
+
+  /**
+   * Native spelling of the process-environment pointer for an
+   * {@code os.name} probe: Darwin {@code "_NSGetEnviron"} (a function
+   * returning {@code char***}), Linux {@code "environ"} (the variable
+   * itself). Empty on an unknown OS (fail-closed; no guess).
+   */
+  static String environSymbolFor(String osName) {
+    if (isDarwinOs(osName)) {
+      return "_NSGetEnviron";
+    }
+    if (isLinuxOs(osName)) {
+      return "environ";
+    }
+    return "";
+  }
+
+  /**
+   * True exactly when {@link #environSymbolFor} names a function the
+   * caller must invoke (Darwin {@code _NSGetEnviron}); false for the
+   * Linux variable spelling and for every unknown OS.
+   */
+  static boolean environIsFunctionFor(String osName) {
+    return isDarwinOs(osName);
+  }
+
+  /**
+   * {@code offsetof(struct dirent, d_name)} for an {@code os.name}
+   * probe: 21 on Darwin, 19 on Linux, -1 (fail-closed sentinel) on an
+   * unknown OS. Consumed by the {@code __hscore_d_name} leg; callers
+   * refuse on the sentinel rather than peeking at a guessed offset.
+   */
+  static int dNameOffsetFor(String osName) {
+    if (isDarwinOs(osName)) {
+      return 21;
+    }
+    if (isLinuxOs(osName)) {
+      return 19;
+    }
+    return -1;
+  }
+
+  /**
+   * The {@code sysconf} name for {@code _SC_OPEN_MAX} on an
+   * {@code os.name} probe: 5 on Darwin, 4 on Linux, -1 (fail-closed
+   * sentinel) on an unknown OS.
+   */
+  static int scOpenMaxFor(String osName) {
+    if (isDarwinOs(osName)) {
+      return 5;
+    }
+    if (isLinuxOs(osName)) {
+      return 4;
+    }
+    return -1;
+  }
+
+  /**
+   * {@code AT_SYMLINK_NOFOLLOW} for an {@code os.name} probe: 0x20 on
+   * Darwin, 0x100 on Linux, -1 (fail-closed sentinel) on an unknown OS.
+   * The only {@code utimensat} flag bit the RTS legs accept besides 0.
+   */
+  static int atSymlinkNofollowFor(String osName) {
+    if (isDarwinOs(osName)) {
+      return 0x20;
+    }
+    if (isLinuxOs(osName)) {
+      return 0x100;
+    }
+    return -1;
+  }
+
+  /**
+   * {@code UTIME_NOW} timespec {@code tv_nsec} sentinel for an
+   * {@code os.name} probe: -1 on Darwin, (1&lt;&lt;30)-1 on Linux, -1 on an
+   * unknown OS (the Darwin spelling rides the sentinel; the unknown-OS
+   * answer is refused by {@link #atSymlinkNofollowFor}-style callers
+   * before any timespec is built, never encoded silently).
+   */
+  static int utimeNowFor(String osName) {
+    if (isLinuxOs(osName)) {
+      return (1 << 30) - 1;
+    }
+    return -1;
+  }
+
+  /**
+   * {@code UTIME_OMIT} timespec {@code tv_nsec} sentinel for an
+   * {@code os.name} probe: -2 on Darwin, (1&lt;&lt;30)-2 on Linux, -2 on an
+   * unknown OS (same sentinel discipline as {@link #utimeNowFor}).
+   */
+  static int utimeOmitFor(String osName) {
+    if (isLinuxOs(osName)) {
+      return (1 << 30) - 2;
+    }
+    return -2;
+  }
 }

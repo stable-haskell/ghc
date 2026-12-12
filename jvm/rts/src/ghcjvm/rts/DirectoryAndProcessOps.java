@@ -1102,9 +1102,10 @@ public final class DirectoryAndProcessOps {
       }
     }
     long cap = 1024L;
-    if (p.sysconf != null) {
+    int scOpenMax = PosixLibcLookup.scOpenMaxFor(System.getProperty("os.name", ""));
+    if (p.sysconf != null && scOpenMax >= 0) {
       try {
-        long v = (long) p.sysconf.invokeExact(30);
+        long v = (long) p.sysconf.invokeExact(scOpenMax);
         if (v > 0) {
           cap = Math.min(v, 65536L);
         }
@@ -2044,5 +2045,115 @@ public final class DirectoryAndProcessOps {
     }
     seg.setString(buf.token, resolved, java.nio.charset.StandardCharsets.UTF_8);
     return buf;
+  }
+
+  /*
+   * Note [W296 DName Environ Timestamp Paths]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Three refusal-census rows land here as pure-JDK/String legs (the
+   * Addr-shaped twins live in PosixFdOps, the FFM identity legs in
+   * PosixPidOps):
+   *
+   * <ul>
+   * <li>{@code __hscore_d_name}: the Haskell dirent reader peeks the
+   * entry name at {@code offsetof(struct dirent, d_name)} of the raw
+   * readdir bytes. The offset is per-OS (21 Darwin, 19 Linux; see
+   * {@link PosixLibcLookup#dNameOffsetFor} and the identical
+   * {@code PosixOpenFlags} goldens) and this leg refuses loudly on an
+   * unknown OS instead of answering a guessed offset.</li>
+   * <li>{@code _NSGetEnviron} (Darwin) / {@code environ} (Linux): the
+   * guest asks for the address of its environment table. The real
+   * host table would expose the JVM's own environment and bypass the
+   * guest overlay ({@code EnvOps} setenv/unsetenv writes), so the leg
+   * answers the guest-visible snapshot table {@link EnvOps#environ()}
+   * builds — the same {@code char**} shape both native spellings
+   * return (NULL-terminated {@code "name=value"} entries the guest
+   * walks until NULL). {@link PosixLibcLookup#environSymbolFor}
+   * records which native spelling the host profile carries; the
+   * answer is the overlay table on both, by design, exactly like the
+   * existing {@code __hscore_environ} leg.</li>
+   * <li>{@link #utimensatPath}/{@link #lutimesPath}: the
+   * String-path, nanosecond-precision twins of {@link #utimePath}
+   * (which stays millis + NOFOLLOW for its frozen callers). A
+   * negative nanos argument omits that timestamp (the
+   * {@code UTIME_OMIT} shape at this lane's granularity);
+   * {@code followLinks=false} stamps the link itself (lutimes
+   * semantics), true follows to the target (utimensat flag 0).</li>
+   * </ul>
+   */
+
+  /**
+   * {@code __hscore_d_name}: {@code offsetof(struct dirent, d_name)}
+   * for this JVM's OS (21 Darwin, 19 Linux).
+   *
+   * @throws IllegalStateException on an unknown OS (no guessed offset)
+   */
+  public static int hscoreDName() {
+    int offset = PosixLibcLookup.dNameOffsetFor(System.getProperty("os.name", ""));
+    if (offset < 0) {
+      throw new IllegalStateException(
+          "REFUSED: DirectoryAndProcessOps.hscoreDName has no d_name offset for os.name="
+              + System.getProperty("os.name", ""));
+    }
+    return offset;
+  }
+
+  /**
+   * {@code _NSGetEnviron}/{@code environ}: the guest-visible
+   * {@code char**} environment table (host snapshot merged with the
+   * guest overlay, NULL-terminated). Delegates to
+   * {@link EnvOps#environ()}; see Note [W296 DName Environ Timestamp
+   * Paths] for why the overlay table answers on both profiles.
+   *
+   * @return the NATIVE {@code char**} table address
+   */
+  public static Addr nsGetEnviron() {
+    return EnvOps.environ();
+  }
+
+  /**
+   * Set access/modification times at nanosecond precision (epoch
+   * nanos; either argument negative omits that timestamp).
+   * {@code followLinks=false} stamps the path itself (lutimes
+   * semantics, symlinks included); {@code true} stamps the target.
+   * {@code 0} on success, {@code -1} with errno published fail-closed.
+   */
+  public static int utimensatPath(
+      String path, long atimeNanos, long mtimeNanos, boolean followLinks) {
+    Path p = checkedPath(path);
+    if (p == null) {
+      return fail(DeviceErrno.EINVAL);
+    }
+    boolean exists = followLinks
+        ? Files.exists(p)
+        : Files.exists(p, LinkOption.NOFOLLOW_LINKS);
+    if (!exists) {
+      return fail(ENOENT);
+    }
+    try {
+      LinkOption[] opts =
+          followLinks ? new LinkOption[0] : new LinkOption[] {LinkOption.NOFOLLOW_LINKS};
+      BasicFileAttributeView view = Files.getFileAttributeView(p, BasicFileAttributeView.class, opts);
+      if (view == null) {
+        return fail(DeviceErrno.EIO);
+      }
+      FileTime atime =
+          atimeNanos < 0L ? null : FileTime.from(atimeNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+      FileTime mtime =
+          mtimeNanos < 0L ? null : FileTime.from(mtimeNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+      view.setTimes(mtime, atime, null);
+      return 0;
+    } catch (IOException | RuntimeException e) {
+      return failWith(e);
+    }
+  }
+
+  /**
+   * {@code lutimes} String-path twin: stamps the link itself, never
+   * its target. Delegates to {@link #utimensatPath} with
+   * {@code followLinks=false}.
+   */
+  public static int lutimesPath(String path, long atimeNanos, long mtimeNanos) {
+    return utimensatPath(path, atimeNanos, mtimeNanos, false);
   }
 }

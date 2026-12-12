@@ -246,4 +246,288 @@ public final class PosixPidOps {
       throw new IllegalStateException("REFUSED: PosixPidOps.waitpidStatus downcall failed: " + e, e);
     }
   }
+
+  // ---- w296: uid/gid identity, getpgid, sysconf, group/passwd rewind ----
+  //
+  // Note [W296 Id Sysconf Group Rewind]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // The closure-archive census refuses geteuid/sysconf/getpgid (and the
+  // setgrent/setpwent pair at 16 hits) because no RTS leg existed: the
+  // JDK exposes the pid ({@link #getpid}) but no uid/gid/pgid query, and
+  // no way to rewind the libc group/passwd databases. These legs are
+  // direct libc downcalls resolved per symbol through
+  // {@link PosixLibcLookup#candidates()} (explicit libraryLookup against
+  // the frozen candidates only; never defaultLookup):
+  //
+  // <ul>
+  // <li>{@code getuid}/{@code geteuid}/{@code getgid}/{@code getegid}
+  // return {@code uid_t}/{@code gid_t} (unsigned 32-bit on both pinned
+  // profiles). The int32 downcall lane is widened unsigned
+  // ({@code raw &amp; 0xffffffff}), so the {@code (uid_t)-1} sentinel
+  // rides verbatim as 4294967295 exactly like C; the {@code long} lane
+  // can never overflow. These four C calls have no failure return.</li>
+  // <li>{@code getpgid(pid)}: any int32 pid rides to the kernel
+  // verbatim (0 = self; negative/out-of-range pids are the kernel's
+  // EINVAL/ESRCH to judge, exactly as C and as {@link #kill}). On -1
+  // the captured errno is published (EINVAL when the capture is empty);
+  // success preserves the cell.</li>
+  // <li>{@code sysconf(_SC_OPEN_MAX)}: the name comes from
+  // {@link PosixLibcLookup#scOpenMaxFor} (5 Darwin, 4 Linux; the spawn
+  // fd-scan's old literal 30 named an unrelated variable on both).
+  // sysconf reports errors as -1 with errno set, indistinguishable
+  // from a genuine -1 value for other names; for _SC_OPEN_MAX a
+  // negative answer is never valid, so -1 publishes the captured
+  // errno (EINVAL when empty) and returns -1 like C callers expect.</li>
+  // <li>{@code setgrent}/{@code setpwent} rewind the libc group/passwd
+  // databases so a following {@code getgrent}/{@code getpwent} scan
+  // restarts at the first entry; {@code endgrent}/{@code endpwent}
+  // close the database (the pairing Haskell's GroupEntry/PasswdEntry
+  // enumeration brackets). All four are {@code void(void)} in C with
+  // no failure return (POSIX setgrent is specified void; implementations
+  // that cannot open the file simply leave the scan empty), so a bound
+  // leg answers 0 and an unbound leg answers -1 with EIO published,
+  // fail-closed like every other -1 leg here.</li>
+  // </ul>
+  //
+  // Binding is lazy and per symbol (the PosixFdOps pathOp precedent):
+  // one missing symbol cannot fail the whole lane, and an unbound
+  // symbol refuses loudly at its own leg instead of at class-init.
+
+  /** First candidate providing each w296 symbol wins; handles built once. */
+  private static volatile java.lang.invoke.MethodHandle[] idHandles;
+
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle[] idHandles() {
+    java.lang.invoke.MethodHandle[] h = idHandles;
+    if (h != null) {
+      return h;
+    }
+    synchronized (PosixPidOps.class) {
+      h = idHandles;
+      if (h != null) {
+        return h;
+      }
+      PosixFdOps.requireNativeAccess();
+      String[] logical = {
+        "getuid", "geteuid", "getgid", "getegid", "getpgid", "sysconf",
+        "setgrent", "setpwent", "endgrent", "endpwent",
+      };
+      java.lang.foreign.FunctionDescriptor idDesc = java.lang.foreign.FunctionDescriptor.of(
+          java.lang.foreign.ValueLayout.JAVA_INT);
+      java.lang.foreign.FunctionDescriptor[] descs = {
+        idDesc, idDesc, idDesc, idDesc,
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.JAVA_INT),
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_LONG, java.lang.foreign.ValueLayout.JAVA_INT),
+        java.lang.foreign.FunctionDescriptor.ofVoid(),
+        java.lang.foreign.FunctionDescriptor.ofVoid(),
+        java.lang.foreign.FunctionDescriptor.ofVoid(),
+        java.lang.foreign.FunctionDescriptor.ofVoid(),
+      };
+      java.lang.foreign.Linker.Option capture = java.lang.foreign.Linker.Option.captureCallState("errno");
+      h = new java.lang.invoke.MethodHandle[logical.length];
+      for (int i = 0; i < logical.length; i++) {
+        for (String candidate : PosixLibcLookup.candidates()) {
+          java.lang.foreign.SymbolLookup lookup;
+          try {
+            lookup = java.lang.foreign.SymbolLookup.libraryLookup(
+                candidate, java.lang.foreign.Arena.global());
+          } catch (RuntimeException e) {
+            continue;
+          }
+          var found = lookup.find(logical[i]);
+          if (found.isPresent()) {
+            try {
+              h[i] = java.lang.foreign.Linker.nativeLinker().downcallHandle(
+                  found.get(), descs[i], capture);
+            } catch (RuntimeException e) {
+              h[i] = null;
+            }
+            break;
+          }
+        }
+      }
+      idHandles = h;
+      return h;
+    }
+  }
+
+  private static final int ID_GETUID = 0;
+  private static final int ID_GETEUID = 1;
+  private static final int ID_GETGID = 2;
+  private static final int ID_GETEGID = 3;
+  private static final int ID_GETPGID = 4;
+  private static final int ID_SYSCONF = 5;
+  private static final int ID_SETGRENT = 6;
+  private static final int ID_SETPWENT = 7;
+  private static final int ID_ENDGRENT = 8;
+  private static final int ID_ENDPWENT = 9;
+
+  private static java.lang.invoke.MethodHandle idOp(int index, String facade) {
+    java.lang.invoke.MethodHandle h = idHandles()[index];
+    if (h == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps." + facade + " has no libc " + facade + " binding on this JVM");
+    }
+    return h;
+  }
+
+  /**
+   * Widen one {@code uid_t}/{@code gid_t} downcall lane unsigned: the
+   * raw int32 bits are the C value verbatim, so {@code (uid_t)-1} reads
+   * 4294967295L, never a sign-extended -1. Package seam for hermetic
+   * assertion of the unsigned widening (no syscall needed).
+   */
+  static long checkedId(int raw) {
+    return raw & 0xffff_ffffL;
+  }
+
+  /** {@code uid_t geteuid(void)}: effective user id, unsigned widened. See Note [W296 Id Sysconf Group Rewind]. */
+  public static long geteuid() {
+    return invokeId(ID_GETEUID, "geteuid");
+  }
+
+  /** {@code uid_t getuid(void)}: real user id, unsigned widened. */
+  public static long getuid() {
+    return invokeId(ID_GETUID, "getuid");
+  }
+
+  /** {@code gid_t getegid(void)}: effective group id, unsigned widened. */
+  public static long getegid() {
+    return invokeId(ID_GETEGID, "getegid");
+  }
+
+  /** {@code gid_t getgid(void)}: real group id, unsigned widened. */
+  public static long getgid() {
+    return invokeId(ID_GETGID, "getgid");
+  }
+
+  private static long invokeId(int index, String facade) {
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int raw = (int) idOp(index, facade).invokeExact(state);
+      return checkedId(raw);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps." + facade + " interrupted during downcall", e);
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps." + facade + " downcall failed: " + e, e);
+    }
+  }
+
+  /**
+   * {@code pid_t getpgid(pid_t pid)}: process-group id for {@code pid}
+   * (0 = the calling process), or -1 with the captured errno published
+   * (ESRCH for a dead pid, EINVAL for a negative one) exactly like C.
+   * An out-of-int32 pid lane refuses before the call, never narrowed.
+   */
+  public static long getpgid(long pid) {
+    if (pid < Integer.MIN_VALUE || pid > Integer.MAX_VALUE) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.getpgid pid " + pid + " outside signed int32 range");
+    }
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = (int) idOp(ID_GETPGID, "getpgid").invokeExact(state, (int) pid);
+      if (rc < 0) {
+        int captured = state.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
+        DeviceErrno.set(captured != 0 ? captured : DeviceErrno.EINVAL);
+        return -1L;
+      }
+      return rc & 0xffff_ffffL;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      DeviceErrno.set(DeviceErrno.EINTR);
+      return -1L;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.getpgid downcall failed: " + e, e);
+    }
+  }
+
+  /**
+   * {@code sysconf(_SC_OPEN_MAX)}: the kernel's open-file ceiling for
+   * this process (the {@code getdtablesize} shape), resolved under the
+   * per-OS name from {@link PosixLibcLookup#scOpenMaxFor}. Returns the
+   * value verbatim on success (errno preserved, like C); on -1 the
+   * captured errno is published (EINVAL when empty) and -1 rides back,
+   * exactly how C callers disambiguate sysconf errors.
+   */
+  public static long sysconfOpenMax() {
+    int name = PosixLibcLookup.scOpenMaxFor(System.getProperty("os.name", ""));
+    if (name < 0) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.sysconfOpenMax has no _SC_OPEN_MAX name for os.name="
+              + System.getProperty("os.name", ""));
+    }
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      long rc = (long) idOp(ID_SYSCONF, "sysconf").invokeExact(state, name);
+      if (rc < 0L) {
+        int captured = state.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
+        DeviceErrno.set(captured != 0 ? captured : DeviceErrno.EINVAL);
+        return -1L;
+      }
+      return rc;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      DeviceErrno.set(DeviceErrno.EINTR);
+      return -1L;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps.sysconfOpenMax downcall failed: " + e, e);
+    }
+  }
+
+  /** {@code void setgrent(void)}: rewind the group database. 0 when bound, -1 (EIO published) when unbound. */
+  public static int setgrent() {
+    return invokeRewind(ID_SETGRENT, "setgrent");
+  }
+
+  /** {@code void setpwent(void)}: rewind the passwd database. 0 when bound, -1 (EIO published) when unbound. */
+  public static int setpwent() {
+    return invokeRewind(ID_SETPWENT, "setpwent");
+  }
+
+  /** {@code void endgrent(void)}: close the group database. 0 when bound, -1 (EIO published) when unbound. */
+  public static int endgrent() {
+    return invokeRewind(ID_ENDGRENT, "endgrent");
+  }
+
+  /** {@code void endpwent(void)}: close the passwd database. 0 when bound, -1 (EIO published) when unbound. */
+  public static int endpwent() {
+    return invokeRewind(ID_ENDPWENT, "endpwent");
+  }
+
+  private static int invokeRewind(int index, String facade) {
+    java.lang.invoke.MethodHandle h = idHandles()[index];
+    if (h == null) {
+      DeviceErrno.set(DeviceErrno.EIO);
+      return -1;
+    }
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      h.invokeExact(state);
+      return 0;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      DeviceErrno.set(DeviceErrno.EINTR);
+      return -1;
+    } catch (Throwable e) {
+      if (e instanceof IllegalStateException ise) {
+        throw ise;
+      }
+      throw new IllegalStateException(
+          "REFUSED: PosixPidOps." + facade + " downcall failed: " + e, e);
+    }
+  }
 }
