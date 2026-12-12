@@ -12,6 +12,7 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import Text.Printf (printf)
 import qualified LinkMetadata as L
 import MstgAst
 import JvmProductionStatics (staticTables)
@@ -67,9 +68,30 @@ argsOf rep lit = defArgs (staticTables identOf (litModule rep lit))
 bad :: String -> MstgLit -> Bool
 bad rep lit = argsOf rep lit == Nothing
 
+hexTableCase :: Bool
+hexTableCase =
+  let arg = MLitArg (LabelLit "hs_bytestring_lower_hex_table" "data")
+      actual = staticTables identOf (mkModule ["addr","addr"] [arg,arg])
+      expected = concatMap (printf "%02x" . fromEnum)
+        (concatMap (printf "%02x") [0..255 :: Int] :: String)
+  in case actual of
+    Left _ -> False
+    Right m -> case [(i, bytes) | L.Binding i _ L.KindAddr _ _ _ _ (Just bytes) _
+                                      <- L.manifestBindings m] of
+      [(i, bytes)] -> bytes == expected && defArgs actual ==
+        Just [L.ArgStatic i "addr", L.ArgStatic i "addr"]
+      _ -> False
+
 checks :: [(String, Bool)]
 checks =
-  [ -- R: code points above 1114111 refused in every numeric lane.
+  [ ("R-Base16-lowerTable", case argsOf "addr" (LabelLit "hs_bytestring_lower_hex_table" "data") of
+        Just [L.ArgStatic _ "addr"] -> True
+        _ -> False)
+  , ("+all-octets-one-shared-address", hexTableCase)
+  , ("-wrong-label-kind", bad "addr" (LabelLit "hs_bytestring_lower_hex_table" "function"))
+  , ("-wrong-label-lane", bad "word" (LabelLit "hs_bytestring_lower_hex_table" "data"))
+  , ("-unknown-table", bad "addr" (LabelLit "hs_bytestring_lower_hex_table2" "data"))
+  , -- R: code points above 1114111 refused in every numeric lane.
     ("R-char-above-max-word", bad "word" (CharLit "1114112"))
   , ("R-char-above-max-int64", bad "int64" (CharLit "1114112"))
   , ("R-char-huge-word64", bad "word64" (CharLit "999999999"))

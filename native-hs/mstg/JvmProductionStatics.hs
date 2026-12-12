@@ -167,6 +167,9 @@ plan ident mm mixed = do
           Right (L.ArgStatic (ident v) (if miNamespace v == "d" then "constructor" else "binding"))
       | otherwise = bad ("non-reference static variable " ++ miName v)
     arg "addr" (MLitArg NullAddrLit) = Right L.ArgNullAddr
+    arg "addr" (MLitArg lit)
+      | Just bytes <- pinnedReadOnlyData lit =
+          Right (L.ArgStatic (ident (binderIdent (litBinder bytes))) "addr")
     arg rep (MLitArg (NumberLit ty raw))
       | ty == rep, length raw <= 20, Just n <- readMaybe raw :: Maybe Integer,
         show n == raw, withinLane rep n =
@@ -205,6 +208,22 @@ plan ident mm mixed = do
     refLanes = ["addr", "lifted", "unlifted", "boxed"]
     pinnedLabels = ["libdwPoolRelease", "backtraceFree", "free"]
 
+-- Note [Static bytestring hex table]
+-- The pinned bytestring C library exports a read-only array containing
+-- two lower-case hex digits per octet, most significant digit first.
+-- Reproduce the 512 ASCII bytes in the module's literal pool. This is
+-- data, never a callable function label or a mutable external cell.
+-- Interning the payload lets multiple fields share one linker address.
+pinnedReadOnlyData :: MstgLit -> Maybe String
+pinnedReadOnlyData (LabelLit "hs_bytestring_lower_hex_table" "data") =
+  Just lowerHexTable
+pinnedReadOnlyData _ = Nothing
+
+lowerHexTable :: String
+lowerHexTable =
+  let digits = "0123456789abcdef"
+  in concat [showHex (ord c) "" | hi <- digits, lo <- digits, c <- [hi, lo]]
+
 -- Note [Expression string literals (g37-stringpool)]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- An expression-level @StringLit@ has no top-level @MStringItem@:
@@ -237,7 +256,10 @@ rhsBytes :: MstgRhs -> [String]
 rhsBytes (MClosure _ _ _ _ body _ _) = exprBytes body
 rhsBytes (MThunk body) = exprBytes body
 rhsBytes (MSingleEntry body) = exprBytes body
-rhsBytes (MConRhs _ _ _ _) = []
+-- See Note [Static bytestring hex table]. Only pool admitted data
+-- labels here. Inline strings in constructor fields still refuse.
+rhsBytes (MConRhs _ _ args _) =
+  [bytes | MLitArg lit <- args, Just bytes <- [pinnedReadOnlyData lit]]
 rhsBytes (MSelector _ _ _) = []
 
 exprBytes :: MstgExpr -> [String]
