@@ -95,6 +95,10 @@ module StgMultiTargetPipeline
   , disambiguateTopBinders
   , countRenamed
   , materializeWasmTopRefs
+  , alphaRenameLocalBinders
+  , decodeJstgInputBytes
+  , decodeBootInputBytes
+  , compileModulesToBootJar
   , cleanupOptModule
   , eliminateDeadBindings
   , inlineSmallWrappers
@@ -117,13 +121,15 @@ import MstgCodec (freezeBinary, thawBinary)
 import MstgLint (LintError (..), lintModule)
 import PkgCasHash (sha256)
 import PkgCasWriter (CasDagPlan (..), CasFingerprint, CasIfaceDagSpec (..), casBundleKey, casFourTargets, casKeyHex, casTargetKey, loadCasBundle, planCasDagIface, storeCasBundle)
-import UnifiedMstgPhasePipe (CasDagModulePlan (..), casDagPlanModules, casDagUnitId, cleanupOptModule, eliminateDeadBindings, foldDuplicateBindings, inlineSmallWrappers, moduleDepKeys, moduleKey, specializeKnownConstructors)
+import UnifiedMstgPhasePipe (CasDagModulePlan (..), InputLang (..), casDagPlanModules, casDagUnitId, cleanupOptModule, decodeBmstgBytes, decodeJstgBytes, decodeMstgBytes, eliminateDeadBindings, foldDuplicateBindings, inlineSmallWrappers, moduleDepKeys, moduleKey, specializeKnownConstructors)
+import JarWriter (writeJar)
+import JvmEmitVerify (verifyEmittedClasses)
 import MstgOpt (MstgToDo, defaultOptEnv, defaultPipeline, passPeephole, passSingleEntrySelector, runMstgPipeline)
 import LlvmBitcodeWriter (encodeModule)
 import MstgBridge (toJstgDoc)
 import MstgToArm64Atoms (CompiledNative (..), compileMstgModuleWithEntry)
 import MstgToCilDll (mstgToDll)
-import MstgToJvmClass (jvmAssembleJar, mstgToJvmProgram)
+import MstgToJvmClass (bootVerifierClass, compileBootArchive, jvmAssembleJar, mstgToJvmProgram)
 import MstgToLlvmBitcode (lowerDocWith)
 import MstgToWasmGc (compileModule)
 import MstgToX86_64Atoms (compileX86ModuleWithEntry)
@@ -1358,10 +1364,251 @@ prepareLinkedModule :: PipelineOpts -> [MstgModule] -> Either String MstgModule
 prepareLinkedModule opts validated = do
   merged <-
     mergeMstgModules (disambiguateTopBinders (poEntry opts) validated)
-  let unboxed = unboxIntEntry (poEntry opts) (normalizeAltOrder merged)
-  pruned <- pruneDeadFromEntry (poEntry opts) unboxed
-  checkUniqueTopNames pruned
-  Right pruned
+  -- Library mode (empty entry): no entry binder is designated, so
+  -- nothing is unboxed or pruned -- every top-level binder survives
+  -- for the boot-archive jar / .bmstg dump doors. An executable
+  -- compile still needs a named entry (see the tiered guard below).
+  -- See Note [W297 Library Mode And Boot Archive].
+  prepared <-
+    if null (poEntry opts)
+      then Right (normalizeAltOrder merged)
+      else do
+        let unboxed = unboxIntEntry (poEntry opts) (normalizeAltOrder merged)
+        pruneDeadFromEntry (poEntry opts) unboxed
+  checkUniqueTopNames prepared
+  Right prepared
+
+-- Note [W297 Library Mode And Boot Archive]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Boot-archive documents (207 pinned modules) are a library, not a
+-- program: no @Main.entry@ exists, so the executable doors above --
+-- unbox the entry, prune to its reachable slice -- refuse them
+-- ('prune: unknown entry'). The boot door below compiles every
+-- module whole through 'compileBootArchive' (the shared core of
+-- @JvmBootArchiveLower.compileBootDocsToExecutableJar@, whose
+-- module is not in this package's module list: the jar packing
+-- here mirrors its @packBootDocs True@ exactly -- verifier splice,
+-- emission gate, executable manifest, sorted entries) with zero
+-- subprocesses. Decoding @.jstg.json@ first applies
+-- 'alphaRenameLocalBinders': the JSON producer restarts local
+-- ordinals per top-level binder, so one local identity can carry
+-- two disagreeing rep lists and '-dmstg-lint' refuses the module
+-- as binder rep drift before any backend runs (the same
+-- canonicalization the StgToMstg driver applies to its own output;
+-- see Note [Module-wide local identities] there). Top-level and
+-- global identities are untouched.
+-- See Note [W297 Library Mode And Boot Archive].
+
+-- | Rename local binders to module-wide unique identities: a
+-- per-name counter continues across the whole module while the
+-- old-to-new map stays lexically scoped (closure formals, case
+-- binder with alternatives, each alternative, each let group, TMC
+-- hole, SIMD index), so a use resolves only through its enclosing
+-- binders. Unregistered local uses pass through for the linter.
+alphaRenameLocalBinders :: MstgModule -> MstgModule
+alphaRenameLocalBinders mm =
+  mm {mstgItems = fst (runAlphaRen (mapM renItem (mstgItems mm)) (Map.empty, Map.empty))}
+  where
+    getsA f = AlphaRen $ \st -> (f st, st)
+    modifyA f = AlphaRen $ \st -> ((), f st)
+    alphaLocal i = case (miUnit i, miModule i, miOrdinal i) of
+      (Nothing, Nothing, Just _) -> True
+      _ -> False
+    registerA i
+      | alphaLocal i = do
+          let key = (miNamespace i, miName i, miParent i)
+          n <- getsA (Map.findWithDefault 0 key . fst)
+          let fresh = i {miOrdinal = Just (fromIntegral n)}
+          modifyA $ \(cs, m) -> (Map.insert key (n + 1) cs, Map.insert i fresh m)
+          pure fresh
+      | otherwise = pure i
+    useA i
+      | alphaLocal i = do
+          m <- getsA snd
+          pure (Map.findWithDefault i i m)
+      | otherwise = pure i
+    binderA b = do
+      i <- registerA (binderIdent b)
+      pure b {binderIdent = i}
+    scopedA act = do
+      saved <- getsA snd
+      a <- act
+      modifyA $ \(cs, _m) -> (cs, saved)
+      pure a
+    renItem item = do
+      modifyA $ \(cs, _m) -> (cs, Map.empty)
+      case item of
+        MBindGroup isRec binds -> MBindGroup isRec <$> bindsA binds
+        MStringItem binder hex -> do
+          binder' <- binderA binder
+          pure (MStringItem binder' hex)
+    bindsA binds = do
+      ids <- mapM (\(MstgBind b _) -> registerA (binderIdent b)) binds
+      mapM (\(MstgBind b r, i) -> do
+              r' <- rhsA r
+              pure (MstgBind b {binderIdent = i} r'))
+           (zip binds ids)
+    rhsA = \case
+      MClosure u c free args body reps dead -> do
+        free' <- mapM useA free
+        (args', body') <- scopedA $ do
+          args' <- mapM binderA args
+          body' <- exprA body
+          pure (args', body')
+        pure (MClosure u c free' args' body' reps dead)
+      MConRhs c con as ticks -> do
+        con' <- useA con
+        as' <- mapM argA as
+        pure (MConRhs c con' as' ticks)
+      MThunk e -> MThunk <$> exprA e
+      MSingleEntry e -> MSingleEntry <$> exprA e
+      MSelector n con a -> do
+        con' <- useA con
+        a' <- argA a
+        pure (MSelector n con' a')
+    argA = \case
+      MVarArg v -> MVarArg <$> useA v
+      MLitArg l -> pure (MLitArg l)
+    altA (MstgAlt con bs r) = do
+      con' <- case con of
+        MDefaultAlt -> pure MDefaultAlt
+        MDataAlt c -> MDataAlt <$> useA c
+        MLitAlt l -> pure (MLitAlt l)
+      (bs', r') <- scopedA $ do
+        bs' <- mapM binderA bs
+        r' <- exprA r
+        pure (bs', r')
+      pure (MstgAlt con' bs' r')
+    exprA = \case
+      MApp f as -> do f' <- useA f; as' <- mapM argA as; pure (MApp f' as')
+      MVar v -> MVar <$> useA v
+      MLit l -> pure (MLit l)
+      MCon c as -> do c' <- useA c; as' <- mapM argA as; pure (MCon c' as')
+      MOp op as reps tc -> do
+        as' <- mapM argA as
+        tc' <- traverse useA tc
+        pure (MOp op as' reps tc')
+      MCase scrut binder at alts -> do
+        scrut' <- exprA scrut
+        (binder', alts') <- scopedA $ do
+          binder' <- binderA binder
+          alts' <- mapM altA alts
+          pure (binder', alts')
+        pure (MCase scrut' binder' at alts')
+      MLet isRec binds body -> letA MLet isRec binds body
+      MLetNoEscape isRec binds body -> letA MLetNoEscape isRec binds body
+      MTick t e -> MTick t <$> exprA e
+      MDirectCall f as reps -> do f' <- useA f; as' <- mapM argA as; pure (MDirectCall f' as' reps)
+      MPureRecCall f as n reps -> do f' <- useA f; as' <- mapM argA as; pure (MPureRecCall f' as' n reps)
+      MUnboxedReturn f as -> do f' <- useA f; as' <- mapM argA as; pure (MUnboxedReturn f' as')
+      MAllocCon pm c as -> do c' <- useA c; as' <- mapM argA as; pure (MAllocCon pm c' as')
+      MAllocSelector n c a -> do c' <- useA c; a' <- argA a; pure (MAllocSelector n c' a')
+      MSpeculativeEval n f fb -> do f' <- exprA f; fb' <- exprA fb; pure (MSpeculativeEval n f' fb')
+      MRegionVirtualCon c as -> do c' <- useA c; as' <- mapM argA as; pure (MRegionVirtualCon c' as')
+      MTmcLoop hole input nil a b c -> do
+        (hole', input', nil', a', b', c') <- scopedA $ do
+          hole' <- binderA hole
+          input' <- argA input
+          nil' <- exprA nil
+          a' <- useA a
+          b' <- useA b
+          c' <- useA c
+          pure (hole', input', nil', a', b', c')
+        pure (MTmcLoop hole' input' nil' a' b' c')
+      MManagedSlice a b c -> do
+        a' <- argA a
+        b' <- argA b
+        c' <- argA c
+        pure (MManagedSlice a' b' c')
+      MSimdCountedLoop n idx bound body -> do
+        bound' <- argA bound
+        (idx', body') <- scopedA $ do
+          idx' <- binderA idx
+          body' <- exprA body
+          pure (idx', body')
+        pure (MSimdCountedLoop n idx' bound' body')
+      MMakeHaskellWeak k v fin -> do
+        k' <- argA k
+        v' <- argA v
+        fin' <- traverse argA fin
+        pure (MMakeHaskellWeak k' v' fin')
+      MChargeBytes n e -> MChargeBytes n <$> exprA e
+    letA mk isRec binds body = do
+      (binds', body') <- scopedA $ do
+        binds' <- bindsA binds
+        body' <- exprA body
+        pure (binds', body')
+      pure (mk isRec binds' body')
+
+-- | Rename state for 'alphaRenameLocalBinders': per-name counters
+-- plus the lexically scoped old-to-new local identity map.
+type AlphaRenState = (Map.Map (String, String, Maybe String) Int, Map.Map MstgIdent MstgIdent)
+
+newtype AlphaRen a = AlphaRen {runAlphaRen :: AlphaRenState -> (a, AlphaRenState)}
+
+instance Functor AlphaRen where
+  fmap f (AlphaRen g) = AlphaRen $ \st -> let (a, st') = g st in (f a, st')
+
+instance Applicative AlphaRen where
+  pure a = AlphaRen $ \st -> (a, st)
+  AlphaRen f <*> AlphaRen g = AlphaRen $ \st -> let (h, st1) = f st; (a, st2) = g st1 in (h a, st2)
+
+instance Monad AlphaRen where
+  AlphaRen g >>= k = AlphaRen $ \st -> let (a, st') = g st in runAlphaRen (k a) st'
+
+-- | Decode one @.jstg.json@ document: lift, alpha-rename locals
+-- (see Note [W297 Library Mode And Boot Archive]), then lint.
+-- The plain 'decodeInputBytes' door lints before any rename can
+-- run, so boot documents refuse there as binder rep drift.
+decodeJstgInputBytes :: TargetProfile -> BS.ByteString -> Either String MstgModule
+decodeJstgInputBytes profile bytes = do
+  mm <- decodeJstgBytes profile bytes
+  let renamed = alphaRenameLocalBinders mm
+  case lintModule renamed of
+    Left errs -> Left (unlines (map show errs))
+    Right () -> Right renamed
+
+-- | Decode one serialized input for the boot-archive door:
+-- alpha-rename locals, but no @MstgLint@ gate. Pinned boot docs
+-- carry producer primop shapes (mixed-lane number literals) that
+-- the executable-door lint refuses by design yet the raw
+-- AstDoc boot path ('JvmBootVerifyCheck') compiles and verifies
+-- whole; the boot door's gates are the emission verifier here
+-- and HotSpot @-Xverify:all@ downstream, never a lint pass that
+-- would refuse the pinned archive. See Note [W297 Library Mode
+-- And Boot Archive].
+decodeBootInputBytes :: TargetProfile -> InputLang -> BS.ByteString -> Either String MstgModule
+decodeBootInputBytes profile lang bytes = do
+  mm <- case lang of
+    LangHs -> Left "boot decode: .hs inputs lower through the source producer"
+    LangLhs -> Left "boot decode: .lhs inputs lower through the source producer"
+    LangMstg -> decodeMstgBytes bytes
+    LangBmstg -> decodeBmstgBytes bytes
+    LangMstgSexpr -> decodeMstgBytes bytes
+    LangJstg -> decodeJstgBytes profile bytes
+  Right (alphaRenameLocalBinders mm)
+
+-- | Compile whole modules (no entry, no prune) to one executable
+-- boot-archive jar: per-module documents through
+-- 'compileBootArchive', the spliced @BootVerifier@ as
+-- @Main-Class@, every class through the emission gate first.
+-- In-process only; zero subprocesses.
+compileModulesToBootJar :: [MstgModule] -> Either String BS.ByteString
+compileModulesToBootJar mms = do
+  validated <- validatePipelineInputs mms
+  docs <- mapM toJstgDoc validated
+  (classes, _stats) <- compileBootArchive docs
+  (verifierName, verifierBytes) <- bootVerifierClass
+  if null classes
+    then Left "boot-archive: empty class set (no module classes lowered)"
+    else if verifierName `elem` map fst classes
+      then Left ("boot-archive: module class collides with verifier " ++ verifierName)
+      else Right ()
+  let allClasses = (verifierName, verifierBytes) : classes
+      entries = [(name ++ ".class", bytes) | (name, bytes) <- sortOn fst allClasses]
+      dotName = map (\c -> if c == '/' then '.' else c) verifierName
+  _ <- verifyEmittedClasses verifierName allClasses
+  writeJar (Just dotName) entries
 
 -- | Link, prune to the entry, then compile the pruned module once per
 -- target (per-target profile, lint boundary, optional 6-pass 'MstgOpt',
@@ -1379,6 +1626,13 @@ compileModulesToTargetsTiered :: MstgOptTier -> PipelineOpts -> [MstgModule] -> 
 compileModulesToTargetsTiered tier opts mms = do
   validated <- validatePipelineInputs mms
   targets <- validateTargetRequest (poTargets opts)
+  -- See Note [W297 Library Mode And Boot Archive]: per-target
+  -- backends invoke one entry closure, so library mode (empty
+  -- entry) refuses here; the boot-archive jar door below is the
+  -- no-entry compile.
+  if null (poEntry opts)
+    then Left "compile: library mode (empty --entry) needs --boot-archive (per-target backends invoke one entry binder)"
+    else Right ()
   pruned <- prepareLinkedModule opts validated
   mapM (compileOne pruned) targets
   where

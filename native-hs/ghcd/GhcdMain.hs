@@ -236,7 +236,10 @@ import StgMultiTargetPipeline
   ( MultiTarget (..)
   , PipelineOpts (..)
   , TargetArtifact (..)
+  , compileModulesToBootJar
   , compileModulesToTargets
+  , decodeBootInputBytes
+  , decodeJstgInputBytes
   , dumpBmstgStdout
   , parsePipeTarget
   , parseTargets
@@ -250,7 +253,6 @@ import UnifiedMstgPhasePipe
   , InputLang (..)
   , StagePipeOpts (..)
   , decodeBmstgStreamChecked
-  , decodeInputBytes
   , lowerHsSources
   , maxBmstgInputBytes
   , parseStagePipeArgs
@@ -409,14 +411,14 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] INPUT... | --make [--target=T]... [-c] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | -ddump-stg-final INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [--boot-archive] INPUT... | --make [--target=T]... [-c] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | -ddump-stg-final INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
 
 infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: " ++ intercalate " " backendNames
-  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg -ddump-stg-final --from-mstg --from-bmstg --to-target --make -c -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
+  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg -ddump-stg-final --from-mstg --from-bmstg --to-target --make -c --boot-archive -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -724,7 +726,7 @@ isTargetCompileArgs args = case targetArgRest args of
   Nothing -> False
   where
     isCompileOperand a =
-      a `elem` ["-", "-o", "--entry", "--out-dir", "--stem", "--opt-mstg",
+      a `elem` ["-", "-o", "--entry", "--boot-archive", "--out-dir", "--stem", "--opt-mstg",
                 "-odir", "--odir", "-hidir", "--hidir",
                 "-package-db", "--package-db", "-package", "--package",
                 "-hide-all-packages", "--hide-all-packages"]
@@ -734,7 +736,7 @@ isTargetCompileArgs args = case targetArgRest args of
         || "-ddump-mstg=" `isPrefixOf` a || "-ddump-stg-final=" `isPrefixOf` a
         || "--ddump-mstg=" `isPrefixOf` a || "--ddump-stg-final=" `isPrefixOf` a
         || "-dynamic-too=" `isPrefixOf` a
-        || "--entry=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
+        || "--entry=" `isPrefixOf` a || "--boot-archive=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
         || "--stem=" `isPrefixOf` a || "-odir=" `isPrefixOf` a
         || "--odir=" `isPrefixOf` a || "-hidir=" `isPrefixOf` a
         || "--hidir=" `isPrefixOf` a || "-hidir" `isPrefixOf` a
@@ -996,10 +998,11 @@ data CompileCfg = CompileCfg
   , ccDumpStgFinal :: Bool
   , ccDynamicToo :: Bool
   , ccHaddockOpts :: [String]
+  , ccBootArchive :: Bool
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False []
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False [] False
 
 -- | First ill-formed @-haddock-opts@ operand, if any.
 -- See Note [W278 -dynamic-too/-haddock-opts parity].
@@ -1043,6 +1046,7 @@ parseCompileOpts = go defaultCompileCfg []
     go cfg inputs ("--haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {ccHaddockOpts = ccHaddockOpts c ++ [v]})
     go cfg inputs ("-o" : rest) = needOpt cfg inputs "-o" rest (\v c -> c {ccOut = Just v})
     go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {ccEntry = v})
+    go cfg inputs ("--boot-archive" : rest) = go (cfg {ccBootArchive = True}) inputs rest
     go cfg inputs ("--out-dir" : rest) = needOpt cfg inputs "--out-dir" rest (\v c -> c {ccOutDir = Just v})
     go cfg inputs ("--stem" : rest) = needOpt cfg inputs "--stem" rest (\v c -> c {ccStem = Just v})
     go cfg inputs ("-odir" : rest) = needOpt cfg inputs "-odir" rest (\v c -> c {ccObjDir = Just v})
@@ -1064,6 +1068,7 @@ parseCompileOpts = go defaultCompileCfg []
           Left why -> Left why
           Right lvl -> go (cfg {ccOptLevel = lvl}) inputs rest
       | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {ccEntry = v})
+      | "--boot-archive=" `isPrefixOf` a = Left ("--boot-archive takes no argument: " ++ a)
       | "--out-dir=" `isPrefixOf` a = optEq cfg inputs "--out-dir" (drop 10 a) rest (\v c -> c {ccOutDir = Just v})
       | "--stem=" `isPrefixOf` a = optEq cfg inputs "--stem" (drop 7 a) rest (\v c -> c {ccStem = Just v})
       | "-odir=" `isPrefixOf` a = optEq cfg inputs "-odir" (drop 6 a) rest (\v c -> c {ccObjDir = Just v})
@@ -1180,9 +1185,11 @@ loadMakeInputs jobs waves topo = do
 
 -- | Load inputs in order: contiguous @.hs@ runs lower as one DeclSCC unit,
 -- @-@ reads the checked stdin stream, serialized files decode checked.
-loadInputs :: Int -> [FilePath] -> TargetProfile -> IO (Either String [MstgModule])
-loadInputs _jobs [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
-loadInputs jobs paths prof = go [] paths
+-- The boot flag selects the boot-archive decode (alpha-rename, no
+-- lint gate; see 'decodeBootInputBytes').
+loadInputs :: Bool -> Int -> [FilePath] -> TargetProfile -> IO (Either String [MstgModule])
+loadInputs _boot _jobs [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
+loadInputs boot jobs paths prof = go [] paths
   where
     go acc [] = pure (Right (reverse acc))
     go acc (p : rest)
@@ -1225,8 +1232,15 @@ loadInputs jobs paths prof = go [] paths
         Left e -> Left ("cannot read " ++ p ++ ": " ++ show e)
         Right bs -> case resolveInputLang Nothing p of
           Left e -> Left e
-          Right LangJstg -> decodeInputBytes prof LangJstg bs
-          Right _lang -> decodeBmstgStreamChecked bs
+          -- See Note [W297 Library Mode And Boot Archive]: jstg
+          -- locals are alpha-renamed before the lint boundary
+          -- (the plain decodeInputBytes door lints first and
+          -- refuses boot docs as binder rep drift); the boot door
+          -- decodes alpha-renamed with no lint gate at all.
+          Right lang
+            | boot -> decodeBootInputBytes prof lang bs
+            | lang == LangJstg -> decodeJstgInputBytes prof bs
+            | otherwise -> decodeBmstgStreamChecked bs
 
 eitherOrRefuse :: Either String a -> IO a
 eitherOrRefuse (Left e) = refuseBackend e >> exitFailure
@@ -1477,9 +1491,18 @@ targetCompileMain args = do
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "--target: no targets selected" >> exitFailure
   jobs <- resolveJobs cfg
-  modules <- loadInputs jobs inputs prof >>= eitherOrRefuse
-  let opts = PipelineOpts (ccEntry cfg) targets (ccOptLevel cfg >= 1) True
-  arts <- eitherOrRefuse (compileModulesToTargets opts modules)
+  modules <- loadInputs (ccBootArchive cfg) jobs inputs prof >>= eitherOrRefuse
+  arts <- if ccBootArchive cfg
+    then case targets of
+      [TargetJvmJar] -> case modules of
+        (m0 : _rest) -> do
+          jar <- eitherOrRefuse (compileModulesToBootJar modules)
+          pure [TargetArtifact TargetJvmJar jar m0]
+        [] -> refuseBackend "--boot-archive: no input modules" >> exitFailure
+      _other -> refuseBackend "--boot-archive needs exactly --target=jvm (boot-archive jar)" >> exitFailure
+    else do
+      let opts = PipelineOpts (ccEntry cfg) targets (ccOptLevel cfg >= 1) True
+      eitherOrRefuse (compileModulesToTargets opts modules)
   hints <- mapM hiHintOf inputs
   emitHiFiles cfg hints modules
   emitDumpStgMstg cfg modules
@@ -2002,10 +2025,25 @@ compileRoot mcfg cfg targets prof topo byName rootName = do
         Just s -> s
         Nothing -> takeBaseName (dropExtension rootPath)
   jobs <- resolveJobs cfg
-  modules <- loadInputs jobs [modPath i | i <- closure] prof >>= eitherOrRefuse
-  let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
-      opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
-  arts <- eitherOrRefuse (compileModulesToTargets opts modules)
+  modules <- loadInputs False jobs [modPath i | i <- closure] prof >>= eitherOrRefuse
+  -- See Note [W297 Library Mode And Boot Archive]: a library root
+  -- with no --entry and no entry/main binder compiles whole (no
+  -- prune to a fabricated first-binder entry) as a JVM boot jar;
+  -- other targets refuse cleanly instead of inventing an entry.
+  let topNames = [miName (binderIdent b) | mm <- modules, MBindGroup _r binds <- mstgItems mm, MstgBind b _rhs <- binds]
+      libraryMode = not (mkEntrySet mcfg) && "entry" `notElem` topNames && "main" `notElem` topNames
+  arts <- if libraryMode
+    then case targets of
+      [TargetJvmJar] -> case modules of
+        (m0 : _rest) -> do
+          jar <- eitherOrRefuse (compileModulesToBootJar modules)
+          pure [TargetArtifact TargetJvmJar jar m0]
+        [] -> refuseBackend "make: library -c: no input modules" >> exitFailure
+      _other -> refuseBackend "make: library -c without --entry/entry/main needs --target=jvm (boot-archive jar)" >> exitFailure
+    else do
+      let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
+          opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
+      eitherOrRefuse (compileModulesToTargets opts modules)
   emitMakeHiFiles cfg (makeUnitOf modules) closure
   emitDumpStgMstg cfg modules
   mapM_ (\(TargetArtifact t bytes _mod) -> do
@@ -2096,13 +2134,13 @@ stagePipeMain rawArgs = do
     else if strictBmstg && not (spoFromMstgStdout spo)
     then case paths of
            [p] -> loadStrictBmstgFile p >>= eitherOrRefuse
-           [] -> loadInputs 1 paths prof >>= eitherOrRefuse
+           [] -> loadInputs False 1 paths prof >>= eitherOrRefuse
            _many -> refuseBackend "stage: --from-bmstg takes exactly one input" >> exitFailure
     else if spoFromMstgStdout spo
     then if null paths
          then readBmstgStdinChecked >>= eitherOrRefuse >>= pure . (: [])
          else refuseBackend "stage: --from-mstg/--from-bmstg - refuses file inputs" >> exitFailure
-    else loadInputs 1 paths prof >>= eitherOrRefuse
+    else loadInputs False 1 paths prof >>= eitherOrRefuse
   let opts = PipelineOpts entry [TargetJvmJar] (optLvl >= 1) True
   case (pipeTarget, spoDumpStdout spo) of
     (Just _t, True) ->
@@ -2429,7 +2467,7 @@ warmCompile mtarget files cache = do
               -- the reported sets stay the planner's cached/compiled.
               compileMods = if hasEntry compileMods0 || not (hasEntry topo)
                             then compileMods0 else topo
-          loaded <- loadInputs 1 [modPath i | i <- compileMods] (targetProfile TargetJvmJar)
+          loaded <- loadInputs False 1 [modPath i | i <- compileMods] (targetProfile TargetJvmJar)
           case loaded of
             Left e -> pure ([singleLine ("error: compile failed: " ++ e)], oldCache)
             Right modules -> do
