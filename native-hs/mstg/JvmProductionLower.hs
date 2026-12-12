@@ -4685,6 +4685,9 @@ lowerWordCase ctx env scrut binder litAlts defBody res = do
   case scrut of
     MApp {} -> viaReturn vals
     MCase {} -> viaReturn vals
+    MLet {} -> viaReturn vals
+    MLetNoEscape {} -> viaReturn vals
+    MTick {} -> viaReturn vals
     MOp op _ _ _ | Just _ <- tagPrimopName op -> viaReturn vals
     MOp op args reps _ | Just _ <- primTransfer ctx env op args reps -> viaReturn vals
     MVar v -> dispatchInline vals (lowerWArg ctx env (MVarArg v))
@@ -4693,7 +4696,9 @@ lowerWordCase ctx env scrut binder litAlts defBody res = do
     MOp op args reps _ -> dispatchInline vals (wordPrimop ctx env op args reps)
     _ -> refuseGen "word scrutinee shape"
   where
-    -- A nested case or dataToTag# may evaluate a thunk, resume,
+    -- A join point inside the scrutinee must resume this case, not
+    -- the enclosing function's return continuation. As for nested
+    -- cases and dataToTag#, the computation may evaluate a thunk, resume,
     -- or raise. Its result travels through the same return point
     -- as an application, never on the JVM operand stack.
     viaReturn vals = do
@@ -8087,6 +8092,123 @@ lowerWArg ctx env arg = case arg of
         , "word", "word8", "word16", "word32", "word64" ]
       _ -> False
 
+-- Note [Byte-offset scalar word-lane primops: Word8ArrayAs*]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly the remaining scalar @Word8ArrayAs*@ rows of the
+-- Java compiler's @ByteArrayFamily@ @INDEX_PAIRS@ \/@WRITE_ROWS@
+-- tables and @Primops@ specs (@closure41.tsv@: every row in
+-- @GHC.Internal.PrimopWrappers@), namely, for each of @Char@,
+-- @WideChar@, @Int@, @Int16@, @Int64@, @Word64@, @Float@, @Double@:
+-- @index*@ (pure), @read*@ (stateful) and @write*@ (stateful).
+-- Each mirrors the Java @baIndex@ \/@baWrite@ shape onto the typed
+-- @ghcjvm.rts.ByteArrayOps@ overload (carrier, @checkcast
+-- ghcjvm\/rts\/ByteArray@, byte offset, value, @invokestatic@; no
+-- scaling, masking, casting or bounds logic here -- the RTS entry
+-- owns all of it, @checkSize(off)@ included; the second operand is a
+-- byte offset, never an element index):
+--
+-- * @Char@ -> @asChar@ \/ @writeAsChar@ (@["word"]@; 1-byte
+--   zero-extended lane), @WideChar@ -> @asWideChar@ \/
+--   @writeAsWideChar@ (@["word"]@; the 4-byte lane),
+--   @Int@ -> @asInt@ \/ @writeAsInt@ (@["int"]@; 8-byte lane),
+--   @Int16@ -> @asInt16@ \/ @writeAsInt16@ (@["int16"]@),
+--   @Int64@ -> @asInt64@ \/ @writeAsInt64@ (@["int64"]@),
+--   @Word64@ -> @asWord64@ \/ @writeAsWord64@ (@["word64"]@): all
+--   raw @long@ in \/ out exactly as the typed RTS overloads read or
+--   narrow the bytes.
+-- * @Float@ -> @asFloatBits@ \/ @writeAsFloatBits@ (@["float"]@)
+--   and @Double@ -> @asDoubleBits@ \/ @writeAsDoubleBits@
+--   (@["double"]@): the raw-bits @long@ lane, masked to 32 bits for
+--   @Float@ inside the RTS entry, bit-preserving inside the entry
+--   for @Double@.
+--
+-- Deliberately absent ('Nothing' below): the @Addr@ rows
+-- (@ByteArrayPointerOps@, excluded from this assignment), the pure
+-- @indexWord8ArrayAsWord#@ owned by 'byteArrayWordLoadCall', and the
+-- @Word16@ \/ @Int32@ \/ @Word32@ \/ @Word@ @As*@ rows already owned
+-- by 'lowerByteExtra' -- no second entry is emitted for any of them
+-- here. Result reps arrive void-filtered and are checked strictly
+-- against the table below; the trailing @State#@ of a stateful form
+-- emits no lane and must be the erased token ('primStateToken');
+-- carriers must be variables (the ANF shape every pinned occurrence
+-- takes) and offset\/value operands ride the word lane
+-- ('lowerWArg'), so @Float@\/@Double@ values ride their raw bits.
+
+-- | Lower one byte-offset scalar word-lane primop. The name is the
+-- bare primop spelling and the last argument is the exact physical
+-- result reps (void filtered). 'Nothing' means the name is outside
+-- the family above; a malformed in-family call is
+-- @Just (refuseGen ...)@. On success the instructions leave a single
+-- @long@ for a pure\/stateful read or the empty stack for a
+-- state-only write.
+lowerByteAsExtra :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+               -> Maybe (GenM [COp])
+lowerByteAsExtra ctx env name args resReps =
+  case lookup name byteAsExtraSpecs of
+    Nothing -> Nothing
+    Just (meth, wantArity, wantReps) -> Just $ do
+      _ <- liftEither (if resReps == wantReps then Right ()
+        else Left ("byte-as-extra primop result reps " ++ name ++ ": want "
+          ++ show wantReps ++ ", saw " ++ show resReps))
+      _ <- liftEither (if length args == wantArity then Right ()
+        else Left ("byte-as-extra primop arity " ++ name ++ ": want "
+          ++ show wantArity ++ ", saw " ++ show (length args)))
+      let desc = if wantArity == 4
+            then "(Lghcjvm/rts/ByteArray;JJ)V"
+            else "(Lghcjvm/rts/ByteArray;J)J"
+          callOps = [CInvokeStatic "ghcjvm/rts/ByteArrayOps" meth desc]
+      case (wantArity, args) of
+        (2, [ba, off]) -> do
+          baOps <- carrierOps ba
+          offOps <- lowerWArg ctx env off
+          pure (baOps ++ castOps ++ offOps ++ callOps)
+        (3, [ba, off, st]) | primStateToken env st -> do
+          baOps <- carrierOps ba
+          offOps <- lowerWArg ctx env off
+          pure (baOps ++ castOps ++ offOps ++ callOps)
+        (4, [ba, off, val, st]) | primStateToken env st -> do
+          baOps <- carrierOps ba
+          offOps <- lowerWArg ctx env off
+          valOps <- lowerWArg ctx env val
+          pure (baOps ++ castOps ++ offOps ++ valOps ++ callOps)
+        _ -> refuseGen ("byte-as-extra primop " ++ name
+          ++ " arity/state: want " ++ show wantArity
+          ++ " args with the erased state token where shown, saw "
+          ++ show (length args) ++ " args")
+  where
+    -- (ByteArrayOps entry, physical arity, exact void-filtered reps).
+    byteAsExtraSpecs =
+      [ ("readWord8ArrayAsChar#", ("asChar", 3, ["word"]))
+      , ("readWord8ArrayAsWideChar#", ("asWideChar", 3, ["word"]))
+      , ("readWord8ArrayAsInt#", ("asInt", 3, ["int"]))
+      , ("readWord8ArrayAsInt16#", ("asInt16", 3, ["int16"]))
+      , ("readWord8ArrayAsInt64#", ("asInt64", 3, ["int64"]))
+      , ("readWord8ArrayAsWord64#", ("asWord64", 3, ["word64"]))
+      , ("readWord8ArrayAsFloat#", ("asFloatBits", 3, ["float"]))
+      , ("readWord8ArrayAsDouble#", ("asDoubleBits", 3, ["double"]))
+      , ("writeWord8ArrayAsChar#", ("writeAsChar", 4, []))
+      , ("writeWord8ArrayAsWideChar#", ("writeAsWideChar", 4, []))
+      , ("writeWord8ArrayAsInt#", ("writeAsInt", 4, []))
+      , ("writeWord8ArrayAsInt16#", ("writeAsInt16", 4, []))
+      , ("writeWord8ArrayAsInt64#", ("writeAsInt64", 4, []))
+      , ("writeWord8ArrayAsWord64#", ("writeAsWord64", 4, []))
+      , ("writeWord8ArrayAsFloat#", ("writeAsFloatBits", 4, []))
+      , ("writeWord8ArrayAsDouble#", ("writeAsDoubleBits", 4, []))
+      , ("indexWord8ArrayAsChar#", ("asChar", 2, ["word"]))
+      , ("indexWord8ArrayAsWideChar#", ("asWideChar", 2, ["word"]))
+      , ("indexWord8ArrayAsInt#", ("asInt", 2, ["int"]))
+      , ("indexWord8ArrayAsInt16#", ("asInt16", 2, ["int16"]))
+      , ("indexWord8ArrayAsInt64#", ("asInt64", 2, ["int64"]))
+      , ("indexWord8ArrayAsWord64#", ("asWord64", 2, ["word64"]))
+      , ("indexWord8ArrayAsFloat#", ("asFloatBits", 2, ["float"]))
+      , ("indexWord8ArrayAsDouble#", ("asDoubleBits", 2, ["double"]))
+      ]
+    castOps = [CCheckCast "ghcjvm/rts/ByteArray"]
+    carrierOps arg0 = case arg0 of
+      MVarArg _ -> lowerRArg ctx env arg0
+      _ -> refuseGen ("byte-as-extra primop carrier for " ++ name
+        ++ " must be a variable")
+
 -- Note [Extra word-lane primops: negateInt64#]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Family: exactly @negateInt64#@ (@Int64# -> Int64#@), the one
@@ -9409,6 +9531,119 @@ lowerAddrStores ctx env name args resReps
 -- are reference lanes (the Java specs pin the @read@\/@index@\/
 -- @new@ element positions to the lifted\/unlifted carrier), so a
 -- word result rep on those rows is malformed here, not a box.
+
+-- Note [Boxed-array clone\\/freeze\\/thaw in the production tier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly the nine bare primops below (pinned JSTG:
+-- @GHC.Internal.PrimopWrappers@ case-runs each bare spelling), mirroring
+-- the Java compiler's @ArrayFamily@ emitters over the single
+-- @ghcjvm.rts.HsArray@ carrier. Names already owned elsewhere are
+-- deliberately absent: @unsafeThawArray#@ belongs to
+-- 'lowerBoxedTransfers', @unsafeFreeze*@ \/ @new*@ \/ @read*@ \/
+-- @write*@ \/ @index*@ \/ @sizeof*@ belong to 'lowerStateArrays', and
+-- the @copy*@ rows belong to 'lowerBoxedTransfers' \/
+-- 'lowerMoreCopies'; admitting any of them again would double-claim
+-- the name. The @checkcast ghcjvm\\/rts\\/HsArray@ is the carrier
+-- authority, so a @ByteArray@ in an array lane refuses there.
+--
+-- * @freezeArray#@ \/ @freezeSmallArray#@ (@[MutableArray#, Int#, Int#,
+--   State#] -> (State#, Array#)@) and the pure @cloneArray#@ \/
+--   @cloneSmallArray#@ (@[Array#, Int#, Int#] -> Array#@, no @State#@)
+--   -> @HsArray.freezeSlice(int,int)HsArray@: a fresh frozen copy of
+--   @[offset, offset+n)@ (the RTS copy is published by its release
+--   fence before the frozen flag is set).
+-- * @cloneMutableArray#@ \/ @cloneSmallMutableArray#@, @thawArray#@ and
+--   @thawSmallArray#@ (@[Array#\\/MutableArray#, Int#, Int#, State#] ->
+--   (State#, MutableArray#)@) -> @HsArray.cloneSlice(int,int)HsArray@:
+--   a fresh mutable copy of the slice (the Java @thawSlice@ emitter is
+--   the @cloneSlice@ body verbatim). @cloneSlice@ validates the range
+--   itself (negative or overrun offsets\/lengths raise
+--   @IndexOutOfBoundsException@).
+-- * @unsafeThawSmallArray#@ (@[SmallArray#, State#] ->
+--   (State#, SmallMutableArray#)@) -> @HsArray.unsafeThaw()HsArray@:
+--   the same closure is returned (identity, no copy) with only the
+--   informational frozen flag cleared.
+--
+-- In every row the two @Int#@ lanes narrow with
+-- @java\\/lang\\/Math.toIntExact@ (the @EmitterSupport.emitExactInt@
+-- lane), so out-of-int offsets and lengths raise
+-- @ArithmeticException@ -- never a truncating @l2i@. Result reps arrive
+-- already void-filtered, so every row's result is exactly one
+-- reference rep. Carriers must be variables (the ANF shape); the
+-- @State#@ position emits no lane and must be the erased token
+-- ('primStateToken').
+--
+-- | Lower one boxed-array clone\\/freeze\\/thaw primop: 'Nothing'
+-- outside the family above, a fail-closed refusal for a malformed
+-- in-family shape, else the instruction sequence leaving a single
+-- reference.
+lowerBoxedMore :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+               -> Maybe (GenM [COp])
+lowerBoxedMore ctx env name args resReps
+  | name `elem` freezeNames = Just $ sliceLeg "freezeSlice" args 4
+  | name `elem` cloneMutableNames = Just $ sliceLeg "cloneSlice" args 4
+  | name `elem` thawNames = Just $ sliceLeg "cloneSlice" args 4
+  | name `elem` pureCloneNames = Just $ sliceLeg "freezeSlice" args 3
+  | name == "unsafeThawSmallArray#" = Just $ case args of
+      [arrArg, stArg] -> do
+        _ <- checkRefReps
+        _ <- checkState stArg
+        arrOps <- carrierOps arrArg
+        pure (arrOps ++ castOps ++
+          [ CInvokeVirtual "ghcjvm/rts/HsArray" "unsafeThaw"
+              "()Lghcjvm/rts/HsArray;" ])
+      _ -> refuseArity 2
+  | otherwise = Nothing
+  where
+    freezeNames = ["freezeArray#", "freezeSmallArray#"]
+    cloneMutableNames = ["cloneMutableArray#", "cloneSmallMutableArray#"]
+    thawNames = ["thawArray#", "thawSmallArray#"]
+    pureCloneNames = ["cloneArray#", "cloneSmallArray#"]
+    castOps = [CCheckCast "ghcjvm/rts/HsArray"]
+    exactIntOps =
+      [CInvokeStatic "java/lang/Math" "toIntExact" "(J)I"]
+    refuseArity :: Int -> GenM [COp]
+    refuseArity want = refuseGen ("boxed-more HsArray primop " ++ name
+      ++ " arity: want " ++ show want ++ ", saw " ++ show (length args))
+    checkReps want = liftEither
+      (if resReps == want then Right ()
+       else Left ("production-rts: boxed-more HsArray primop " ++ name
+         ++ " result reps: want " ++ show want ++ ", saw " ++ show resReps))
+    checkRefReps = case resReps of
+      [rep] | rep `elem` ["lifted", "unlifted", "addr"] ->
+        liftEither (Right ())
+      _ -> checkReps ["<reference>"]
+    checkState stArg = liftEither
+      (if primStateToken env stArg then Right ()
+       else Left ("production-rts: boxed-more HsArray primop " ++ name
+         ++ " requires the erased state token at its State# position"))
+    carrierOps arg@(MVarArg _) = lowerRArg ctx env arg
+    carrierOps _ = refuseGen ("boxed-more HsArray primop " ++ name
+      ++ " carrier must be a variable")
+    -- One slice leg: @[carrier, offset, n]@ (pure clone) or
+    -- @[carrier, offset, n, State#]@ (stateful rows), emitting the
+    -- @freezeSlice@ or @cloneSlice@ RTS entry named by the row.
+    sliceLeg meth sliceArgs want = case sliceArgs of
+      [arrArg, offArg, nArg] | want == 3 -> do
+        _ <- checkRefReps
+        arrOps <- carrierOps arrArg
+        offOps <- lowerWArg ctx env offArg
+        nOps <- lowerWArg ctx env nArg
+        pure (arrOps ++ castOps ++ offOps ++ exactIntOps
+          ++ nOps ++ exactIntOps
+          ++ [ CInvokeVirtual "ghcjvm/rts/HsArray" meth
+                 "(II)Lghcjvm/rts/HsArray;" ])
+      [arrArg, offArg, nArg, stArg] | want == 4 -> do
+        _ <- checkRefReps
+        _ <- checkState stArg
+        arrOps <- carrierOps arrArg
+        offOps <- lowerWArg ctx env offArg
+        nOps <- lowerWArg ctx env nArg
+        pure (arrOps ++ castOps ++ offOps ++ exactIntOps
+          ++ nOps ++ exactIntOps
+          ++ [ CInvokeVirtual "ghcjvm/rts/HsArray" meth
+                 "(II)Lghcjvm/rts/HsArray;" ])
+      _ -> refuseArity want
 
 -- | Lower one stateful (or pure index\/sizeof) @HsArray@ primop:
 -- 'Nothing' outside the family, a fail-closed refusal for a
@@ -11595,6 +11830,8 @@ statePrimop ctx env (MPrimOp name) args reps =
      <|> use lowerByteResize <|> use lowerTouchOps
      <|> use lowerNewMVar <|> use lowerTryCell <|> use lowerFpBinary
      <|> use lowerFpCompare <|> use lowerFpConvert <|> use lowerByteExtra
+     <|> use lowerByteAsExtra <|> use lowerByteAddrExtra
+     <|> use lowerByteCompare <|> use lowerBoxedMore
      <|> use lowerExtraWords <|> use lowerAddressExtra <|> use lowerFpMath
      <|> use lowerByteAtomic <|> use lowerWeakOps <|> use lowerThreadQueries
 statePrimop ctx env op args reps =
@@ -11916,6 +12153,108 @@ lowerAddressExtra ctx env name args resReps
 -- rides 'lowerWArg'. @int2Addr#@ and @addr2Int#@ stay outside the
 -- family ('Nothing' below): they are target-defined\/UNRESOLVED in
 -- the RTS and refuse fail-closed at the call site.
+-- Note [Byte-array pointer primops in the production tier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly the @ByteArrayPointerFamily@ registry of the
+-- Java compiler (@ByteArrayPointerFamily@ in @jvm\/compiler@, specs in
+-- @Primops.registerByteArrayPointerFamily@), onto the @Object@ carrier
+-- overloads of @ghcjvm.rts.ByteArrayPointerOps@, mirroring its emitters
+-- exactly (no @checkcast@ on the carrier: the RTS entry validates the
+-- @ByteArray@ and the frozen\\/mutable pinned-contents path itself):
+--
+-- * @indexAddrArray#@ \\/ @indexWord8ArrayAsAddr#@
+--   (@[ByteArray#, Int#] -> Addr#@, pure)
+--   -> @ByteArrayPointerOps.indexAddrArray\\/
+--   indexWord8ArrayAsAddr(Object;J)Lghcjvm\\/rts\\/Addr;@: element-index
+--   and byte-offset forms respectively; frozen pinned carriers only,
+--   8-byte alignment refusal and every F-A2 cell decision stay in the
+--   RTS entry, whose result reference is left verbatim here.
+-- * @readAddrArray#@ \\/ @readWord8ArrayAsAddr#@
+--   (@[MutableByteArray#, Int#, State#] -> (State#, Addr#)@)
+--   -> @readAddrArray\\/readWord8ArrayAsAddr(Object;J)LAddr;@:
+--   mutable pinned carriers only, same discipline.
+-- * @writeAddrArray#@ \\/ @writeWord8ArrayAsAddr#@
+--   (@[MutableByteArray#, Int#, Addr#, State#] -> State#@)
+--   -> @writeAddrArray\\/writeWord8ArrayAsAddr(Object;J,LAddr;)V@:
+--   the value rides the reference lane behind the emitter's single
+--   @checkcast ghcjvm\\/rts\\/Addr@ (its machine word is stored by the
+--   RTS; a null @Addr@ refuses there, never converted here), and the
+--   result is the empty (void-only) stack.
+--
+-- Pinned-corpus occurrences (@closure41.tsv@ inventory:
+-- @Data.Array.Base@, @Data.Array.IO.Internals@,
+-- @GHC.Internal.PrimopWrappers@; real JSTG in @testsuite-closure@)
+-- use exactly these arities and reps: @[\"addr\"]@ for every load,
+-- @[]@ for every store (void filtered). Index\\/offset rides
+-- 'lowerWArg'; carrier and stored value must be variables (the ANF
+-- shape); the trailing @State#@ emits no lane and must be the erased
+-- token ('primStateToken'). No scaling, masking, casting or bounds
+-- logic is emitted here: element scaling, byte-offset alignment,
+-- carrier pinning and stale-cell refusals are precisely the RTS
+-- entries' own.
+lowerByteAddrExtra :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+                   -> Maybe (GenM [COp])
+lowerByteAddrExtra ctx env name args resReps
+  | Just (meth, wantArity, wantReps, stateful, isWrite) <-
+      lookup name byteAddrSpecs = Just $ do
+      _ <- liftEither (if resReps == wantReps then Right ()
+        else Left ("byteaddr-extra primop " ++ name ++ " result reps: want "
+          ++ show wantReps ++ ", saw " ++ show resReps))
+      _ <- liftEither (if length args == wantArity then Right ()
+        else Left ("byteaddr-extra primop " ++ name ++ " arity: want "
+          ++ show wantArity ++ ", saw " ++ show (length args)))
+      case args of
+        [carrier, idx] | not stateful -> loadOps meth carrier idx
+        [carrier, idx, st] | stateful, not isWrite -> do
+          _ <- checkState st
+          loadOps meth carrier idx
+        [carrier, idx, val, st] | isWrite -> do
+          _ <- checkState st
+          cOps <- carrierOps carrier
+          iOps <- lowerWArg ctx env idx
+          vOps <- operandOps val
+          pure (cOps ++ iOps ++ vOps ++ [CCheckCast "ghcjvm/rts/Addr",
+            CInvokeStatic "ghcjvm/rts/ByteArrayPointerOps" meth
+              "(Ljava/lang/Object;JLghcjvm/rts/Addr;)V"])
+        _ -> refuseGen ("byteaddr-extra primop " ++ name
+          ++ " arity/state: want " ++ show wantArity
+          ++ " args with the erased state token last, saw "
+          ++ show (length args) ++ " args")
+  | otherwise = Nothing
+  where
+    -- (ByteArrayPointerOps entry, physical arity incl. State#,
+    -- exact void-filtered reps, stateful?, write?).
+    byteAddrSpecs =
+      [ ("indexAddrArray#", ("indexAddrArray", 2, ["addr"], False, False))
+      , ("indexWord8ArrayAsAddr#",
+          ("indexWord8ArrayAsAddr", 2, ["addr"], False, False))
+      , ("readAddrArray#", ("readAddrArray", 3, ["addr"], True, False))
+      , ("readWord8ArrayAsAddr#",
+          ("readWord8ArrayAsAddr", 3, ["addr"], True, False))
+      , ("writeAddrArray#", ("writeAddrArray", 4, [], True, True))
+      , ("writeWord8ArrayAsAddr#",
+          ("writeWord8ArrayAsAddr", 4, [], True, True))
+      ]
+    loadOps meth carrier idx = do
+      cOps <- carrierOps carrier
+      iOps <- lowerWArg ctx env idx
+      pure (cOps ++ iOps ++
+        [CInvokeStatic "ghcjvm/rts/ByteArrayPointerOps" meth
+          "(Ljava/lang/Object;J)Lghcjvm/rts/Addr;"])
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen ("byteaddr-extra primop " ++ name
+          ++ " state argument is not the erased State# token")
+    carrierOps arg0@(MVarArg _) = lowerRArg ctx env arg0
+    carrierOps _ = refuseGen ("byteaddr-extra primop " ++ name
+      ++ " carrier must be a variable")
+    operandOps arg0@(MVarArg v) = case lookup (locKey v) (leFormalReps env) of
+      Just rep | rep /= "addr" -> refuseGen ("byteaddr-extra primop " ++ name
+        ++ " operand must be an address, saw " ++ rep)
+      _ -> lowerRArg ctx env arg0
+    operandOps _ = refuseGen ("byteaddr-extra primop " ++ name
+      ++ " operand must be a variable")
+
 lowerAddrMath :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
               -> Maybe (GenM [COp])
 lowerAddrMath ctx env name args resReps
@@ -12028,22 +12367,35 @@ lowerAddrMath ctx env name args resReps
 --   -> @fetchAddWord@ \/ @fetchSubWord@ \/ @fetchAndWord@ \/
 --   @fetchOrWord@ \/ @fetchXorWord@ @(ByteArray,long,long)long@,
 --   each returning the prior word (wraparound mod 2^64 in the RTS).
+-- * @casInt8Array#@ \/ @casInt16Array#@
+--   (@[MutableByteArray#, Int#, Int8#\/Int16#, same, State#] ->
+--   (State#, same)@) -> @ghcjvm.rts.NarrowByteArrayCasOps.casInt8@ \/
+--   @casInt16@(Object,long,long,long)long@: the narrow
+--   @NarrowByteArrayCasFamily@ emitter shape exactly (raw 64-bit
+--   expected\/desired lanes forwarded, no @checkcast@ -- the
+--   @Object@ overload owns the carrier check; the RTS entry
+--   truncates inputs to the low 8\/16 bits, applies the byte-offset
+--   (8) \/ 16-bit-unit (16) index lane over its aligned cover, and
+--   sign-extends the witness).
 --
 -- Pinned-corpus occurrences (@demo-bootlib\/docs@, probe16): only
 -- @fetchAddIntArray#@ (@Event.Manager@, @Event.Thread@,
 -- @Event.TimerManager@, @Event.Unique@); the remaining rows are the
--- identical @ByteArrayAtomicFamily@ emitter shapes. Deliberately
--- absent: @casInt8Array#@ \/ @casInt16Array#@ (the narrow
--- @NarrowByteArrayCasFamily@, @Object@ overloads of
--- @NarrowByteArrayCasOps@ with 1\/2-byte @elem@ widths),
--- @fetchNandIntArray#@ (handler-owned resumable lowering in the Java
--- compiler, not a direct emitter), every @MutVar@ atomic (owned by
--- the mutvar lanes), and every address atomic: those names return
--- 'Nothing' here and refuse fail-closed at the call site, never
--- approximated. Result reps arrive already void-filtered and are
--- checked strictly against the table below (@["int"]@ for read\/
--- write-free rows, @["int32"]@ \/ @["int64"]@ for the matching CAS
--- rows, @[]@ for the write); the trailing @State#@ emits no lane and
+-- identical @ByteArrayAtomicFamily@ \/ @NarrowByteArrayCasFamily@
+-- emitter shapes. Deliberately absent: @fetchNandIntArray#@
+-- (handler-owned resumable lowering in both Java production paths:
+-- @NandFamily@ installs @NandResume.arrayFrame@ for one strong CX
+-- per dispatch with YIELD-on-loss over @AtomicNandOps.array@, and
+-- the direct worker leaves it absent because there is no exact
+-- eager target to mirror; the spinning @ByteArrayOps.fetchNandWord@
+-- loop has no compiler emitter and is never mirrored here), every
+-- @MutVar@ atomic (owned by the mutvar lanes), and every address
+-- atomic: those names return 'Nothing' here and refuse fail-closed
+-- at the call site, never approximated. Result reps arrive already
+-- void-filtered and are checked strictly against the table below
+-- (@["int"]@ for read\/write-free rows, @["int8"]@ \/ @["int16"]@
+-- \/ @["int32"]@ \/ @["int64"]@ for the matching CAS rows, @[]@
+-- for the write); the trailing @State#@ emits no lane and
 -- must be the erased token ('primStateToken'); carriers must be
 -- variables (the ANF shape); index\/value operands ride the word
 -- lane ('lowerWArg').
@@ -12057,58 +12409,66 @@ lowerByteAtomic :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
 lowerByteAtomic ctx env name args resReps =
   case lookup name byteAtomicSpecs of
     Nothing -> Nothing
-    Just (meth, wantArity, wantReps, desc) -> Just $ do
+    Just (callOwner, meth, wantArity, wantReps, desc, wantCast) -> Just $ do
       _ <- liftEither (if resReps == wantReps then Right ()
         else Left ("byte-atomic primop result reps " ++ name ++ ": want "
           ++ show wantReps ++ ", saw " ++ show resReps))
       _ <- liftEither (if length args == wantArity then Right ()
         else Left ("byte-atomic primop arity " ++ name ++ ": want "
           ++ show wantArity ++ ", saw " ++ show (length args)))
-      let callOps = [CInvokeStatic "ghcjvm/rts/ByteArrayOps" meth desc]
+      let callOps = [CInvokeStatic callOwner meth desc]
+          rowCastOps = if wantCast then castOps else []
       case (wantArity, args) of
         (3, [ba, idx, st]) | primStateToken env st -> do
           baOps <- carrierOps ba
           idxOps <- lowerWArg ctx env idx
-          pure (baOps ++ castOps ++ idxOps ++ callOps)
+          pure (baOps ++ rowCastOps ++ idxOps ++ callOps)
         (4, [ba, idx, val, st]) | primStateToken env st -> do
           baOps <- carrierOps ba
           idxOps <- lowerWArg ctx env idx
           valOps <- lowerWArg ctx env val
-          pure (baOps ++ castOps ++ idxOps ++ valOps ++ callOps)
+          pure (baOps ++ rowCastOps ++ idxOps ++ valOps ++ callOps)
         (5, [ba, idx, expArg, desArg, st]) | primStateToken env st -> do
           baOps <- carrierOps ba
           idxOps <- lowerWArg ctx env idx
           expOps <- lowerWArg ctx env expArg
           desOps <- lowerWArg ctx env desArg
-          pure (baOps ++ castOps ++ idxOps ++ expOps ++ desOps ++ callOps)
+          pure (baOps ++ rowCastOps ++ idxOps ++ expOps ++ desOps ++ callOps)
         _ -> refuseGen ("byte-atomic primop " ++ name
           ++ " arity/state: want " ++ show wantArity
           ++ " args with the erased state token last, saw "
           ++ show (length args) ++ " args")
   where
-    -- (ByteArrayOps entry, physical arity incl. State#, exact
-    -- void-filtered reps, typed-overload descriptor).
+    -- (owner class, entry, physical arity incl. State#, exact
+    -- void-filtered reps, descriptor, emit carrier checkcast?).
+    -- The narrow rows call the @Object@ overloads on
+    -- @NarrowByteArrayCasOps@ with no checkcast, exactly as
+    -- @NarrowByteArrayCasFamily@ emits them.
     byteAtomicSpecs =
-      [ ("atomicReadIntArray#", ("atomicReadWord", 3, ["int"],
-          "(Lghcjvm/rts/ByteArray;J)J"))
-      , ("atomicWriteIntArray#", ("atomicWriteWord", 4, [],
-          "(Lghcjvm/rts/ByteArray;JJ)V"))
-      , ("casIntArray#", ("casWord", 5, ["int"],
-          "(Lghcjvm/rts/ByteArray;JJJ)J"))
-      , ("casInt32Array#", ("casInt32", 5, ["int32"],
-          "(Lghcjvm/rts/ByteArray;JJJ)J"))
-      , ("casInt64Array#", ("casInt64", 5, ["int64"],
-          "(Lghcjvm/rts/ByteArray;JJJ)J"))
-      , ("fetchAddIntArray#", ("fetchAddWord", 4, ["int"],
-          "(Lghcjvm/rts/ByteArray;JJ)J"))
-      , ("fetchSubIntArray#", ("fetchSubWord", 4, ["int"],
-          "(Lghcjvm/rts/ByteArray;JJ)J"))
-      , ("fetchAndIntArray#", ("fetchAndWord", 4, ["int"],
-          "(Lghcjvm/rts/ByteArray;JJ)J"))
-      , ("fetchOrIntArray#", ("fetchOrWord", 4, ["int"],
-          "(Lghcjvm/rts/ByteArray;JJ)J"))
-      , ("fetchXorIntArray#", ("fetchXorWord", 4, ["int"],
-          "(Lghcjvm/rts/ByteArray;JJ)J"))
+      [ ("atomicReadIntArray#", ("ghcjvm/rts/ByteArrayOps", "atomicReadWord",
+          3, ["int"], "(Lghcjvm/rts/ByteArray;J)J", True))
+      , ("atomicWriteIntArray#", ("ghcjvm/rts/ByteArrayOps", "atomicWriteWord",
+          4, [], "(Lghcjvm/rts/ByteArray;JJ)V", True))
+      , ("casIntArray#", ("ghcjvm/rts/ByteArrayOps", "casWord", 5, ["int"],
+          "(Lghcjvm/rts/ByteArray;JJJ)J", True))
+      , ("casInt32Array#", ("ghcjvm/rts/ByteArrayOps", "casInt32", 5,
+          ["int32"], "(Lghcjvm/rts/ByteArray;JJJ)J", True))
+      , ("casInt64Array#", ("ghcjvm/rts/ByteArrayOps", "casInt64", 5,
+          ["int64"], "(Lghcjvm/rts/ByteArray;JJJ)J", True))
+      , ("casInt8Array#", ("ghcjvm/rts/NarrowByteArrayCasOps", "casInt8",
+          5, ["int8"], "(Ljava/lang/Object;JJJ)J", False))
+      , ("casInt16Array#", ("ghcjvm/rts/NarrowByteArrayCasOps", "casInt16",
+          5, ["int16"], "(Ljava/lang/Object;JJJ)J", False))
+      , ("fetchAddIntArray#", ("ghcjvm/rts/ByteArrayOps", "fetchAddWord",
+          4, ["int"], "(Lghcjvm/rts/ByteArray;JJ)J", True))
+      , ("fetchSubIntArray#", ("ghcjvm/rts/ByteArrayOps", "fetchSubWord",
+          4, ["int"], "(Lghcjvm/rts/ByteArray;JJ)J", True))
+      , ("fetchAndIntArray#", ("ghcjvm/rts/ByteArrayOps", "fetchAndWord",
+          4, ["int"], "(Lghcjvm/rts/ByteArray;JJ)J", True))
+      , ("fetchOrIntArray#", ("ghcjvm/rts/ByteArrayOps", "fetchOrWord",
+          4, ["int"], "(Lghcjvm/rts/ByteArray;JJ)J", True))
+      , ("fetchXorIntArray#", ("ghcjvm/rts/ByteArrayOps", "fetchXorWord",
+          4, ["int"], "(Lghcjvm/rts/ByteArray;JJ)J", True))
       ]
     castOps = [CCheckCast "ghcjvm/rts/ByteArray"]
     carrierOps arg0 = case arg0 of
@@ -12582,6 +12942,30 @@ lowerAddrLoads ctx env name args reps =
 --   @writeChar@, @writeWord16Array#@ -> @writeWord16@,
 --   @writeInt32Array#@ -> @writeInt32@, @writeWord32Array#@ ->
 --   @writeWord32@ (each narrowing the value inside the RTS entry).
+-- * Remaining scalar element widths (slot byteext42; same raw
+--   word-lane shape, no @Word8ArrayAs*@ rows): @indexInt8Array#@ ->
+--   @indexInt8@ (@readInt8(checkSize(i))@ sign-extended, @["int8"]@;
+--   the stateful @readInt8Array#@ \\/ @writeInt8Array#@ twins stay
+--   with 'lowerStateByteWrites' and are not duplicated here);
+--   @readInt16Array#@ \\/ @indexInt16Array#@ -> @indexInt16@
+--   (@readInt16(elem(i,2))@, @["int16"]@) with @writeInt16Array#@ ->
+--   @writeInt16@; @readInt64Array#@ \\/ @indexInt64Array#@ ->
+--   @indexInt64@ (@readInt64(elem(i,8))@, @["int64"]@) with
+--   @writeInt64Array#@ -> @writeInt64@; @readWord64Array#@ \\/
+--   @indexWord64Array#@ -> @indexWord64@ (@readInt64(elem(i,8))@,
+--   @["word64"]@) with @writeWord64Array#@ -> @writeWord64@;
+--   @readWideCharArray#@ \\/ @indexWideCharArray#@ ->
+--   @indexWideChar@ (delegates to the 4-byte @indexWord32@ lane,
+--   @["word"]@) with @writeWideCharArray#@ -> @writeWideChar@;
+--   @readFloatArray#@ \\/ @indexFloatArray#@ -> @indexFloatBits@
+--   (@floatToRawIntBits(readFloat(elem(i,4))) & 0xffffffff@, the raw
+--   bits on the long lane, @["float"]@) with @writeFloatArray#@ ->
+--   @writeFloatBits@; @readDoubleArray#@ \\/ @indexDoubleArray#@ ->
+--   @indexDoubleBits@ (@doubleToRawLongBits(readDouble(elem(i,8)))@,
+--   @["double"]@) with @writeDoubleArray#@ -> @writeDoubleBits@.
+--   Every entry takes @(ByteArray,long)long@ or
+--   @(ByteArray,long,long)void@ exactly; element scaling, masking,
+--   sign extension and bounds all stay inside the RTS entry.
 --
 -- Pinned-corpus occurrences (@demo-bootlib\/docs@): @readIntArray#@,
 -- @writeIntArray#@, @writeCharArray#@, @writeWord8ArrayAsWord#@ and
@@ -12590,8 +12974,8 @@ lowerAddrLoads ctx env name args reps =
 -- widths. Deliberately absent: the pure names already owned by
 -- 'byteArrayWordLoadCall' (@indexWord8ArrayAsWord#@ above all -- no
 -- second entry is emitted for it here), the names already owned by
--- 'lowerStateByteWrites' (@byteWriteSpecs@), and every @Int16@,
--- @WideChar@, @Float@, @Double@, @Int64@, @Char@-as, @Int@-as or
+-- 'lowerStateByteWrites' (@byteWriteSpecs@, including the stateful
+-- @Int8@ pair above), and every @Char@-as, @Int@-as or
 -- @Float@\/@Double@-as width: those names return 'Nothing' here and
 -- refuse fail-closed at the call site, never approximated. Result
 -- reps arrive already void-filtered and are checked strictly
@@ -12668,6 +13052,25 @@ lowerByteExtra ctx env name args resReps =
       , ("indexWord8ArrayAsWord16#", ("asWord16", 2, ["word16"]))
       , ("indexWord8ArrayAsInt32#", ("asInt32", 2, ["int32"]))
       , ("indexWord8ArrayAsWord32#", ("asWord32", 2, ["word32"]))
+      , ("indexInt8Array#", ("indexInt8", 2, ["int8"]))
+      , ("readInt16Array#", ("indexInt16", 3, ["int16"]))
+      , ("readInt64Array#", ("indexInt64", 3, ["int64"]))
+      , ("readWord64Array#", ("indexWord64", 3, ["word64"]))
+      , ("readWideCharArray#", ("indexWideChar", 3, ["word"]))
+      , ("readFloatArray#", ("indexFloatBits", 3, ["float"]))
+      , ("readDoubleArray#", ("indexDoubleBits", 3, ["double"]))
+      , ("writeInt16Array#", ("writeInt16", 4, []))
+      , ("writeInt64Array#", ("writeInt64", 4, []))
+      , ("writeWord64Array#", ("writeWord64", 4, []))
+      , ("writeWideCharArray#", ("writeWideChar", 4, []))
+      , ("writeFloatArray#", ("writeFloatBits", 4, []))
+      , ("writeDoubleArray#", ("writeDoubleBits", 4, []))
+      , ("indexInt16Array#", ("indexInt16", 2, ["int16"]))
+      , ("indexInt64Array#", ("indexInt64", 2, ["int64"]))
+      , ("indexWord64Array#", ("indexWord64", 2, ["word64"]))
+      , ("indexWideCharArray#", ("indexWideChar", 2, ["word"]))
+      , ("indexFloatArray#", ("indexFloatBits", 2, ["float"]))
+      , ("indexDoubleArray#", ("indexDoubleBits", 2, ["double"]))
       ]
     castOps = [CCheckCast "ghcjvm/rts/ByteArray"]
     carrierOps arg0 = case arg0 of
@@ -12827,6 +13230,73 @@ lowerStateByteWrites ctx env name args reps =
               ++ dstOps ++ castOps ++ dstOffOps ++ [CLoadLong lenSlot]
               ++ callOps ++ [CLabel lDone])
       _ -> arityRefusal
+
+-- Note [compareByteArrays# in the production tier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is the single pure row @compareByteArrays#@
+-- (@[ByteArray#\/MutableByteArray#, Int#, ByteArray#\/
+-- MutableByteArray#, Int#, Int#] -> Int#@; @Primops@ spec arity 5,
+-- result arity 1, no @State#@ lane) of the Java compiler's
+-- @ByteArrayFamily@ @checked@ emitter and the direct worker's
+-- @compareByteArrays#@ case, onto the typed frozen RTS entry
+-- @ghcjvm.rts.ByteArrayOps.compare(ByteArray,long,ByteArray,long,long)long@
+-- (@MT_BAJBAJJ_J@ in both Java emitters): each carrier is a variable
+-- (the ANF shape) behind its @checkcast ghcjvm\/rts\/ByteArray@, the
+-- two offsets and the size ride the word lane ('lowerWArg'), and the
+-- @long@ verdict stays on the stack as the single @int@ lane. The
+-- RTS entry owns every refusal, in its frozen order (@asBA@ carrier,
+-- @checkSize@ first offset, @asBA@ carrier, @checkSize@ second
+-- offset, @checkSize@ size; @ByteArray.compare@ then range-checks
+-- both spans before its @n == 0@ verdict), so no bounds logic,
+-- scaling or conversion is emitted here. There is deliberately no
+-- zero-length bypass (unlike @ByteArrayFamily@'s w272-s4c empty-range
+-- shortcut and the @copy@ rows' skip below): an empty range still
+-- reaches the entry and validates both carriers, offsets and size
+-- exactly as the RTS @D-122@ checked path prescribes.
+--
+-- Pinned-corpus occurrences (@closure41@, every one declared
+-- @result_reps int@): @Data.Array.Byte@ (8), @Data.ByteString.Short.Internal@
+-- (28), @Data.Text@ (17) and its @Array@ \/ @Internal@ \/ @Lazy@
+-- family, @GHC.Internal.PrimopWrappers@ (1) and
+-- @System.Directory.Internal.*@ \/ @OsPath@. Result reps arrive
+-- already void-filtered and must be exactly @["int"]@.
+
+-- | Lower @compareByteArrays#@. The name is the bare primop spelling;
+-- 'Nothing' means the name is outside the family above. On success
+-- the instructions leave a single @long@ for the @int@ result.
+lowerByteCompare :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+                 -> Maybe (GenM [COp])
+lowerByteCompare ctx env name args resReps
+  | name /= "compareByteArrays#" = Nothing
+  | otherwise = Just $ do
+      _ <- wantRes
+      _ <- wantArity
+      case args of
+        [a, aOff, b, bOff, n] -> do
+          aOps <- refOps a
+          aOffOps <- lowerWArg ctx env aOff
+          bOps <- refOps b
+          bOffOps <- lowerWArg ctx env bOff
+          nOps <- lowerWArg ctx env n
+          pure (aOps ++ castOps ++ aOffOps ++ bOps ++ castOps
+                ++ bOffOps ++ nOps
+                ++ [CInvokeStatic "ghcjvm/rts/ByteArrayOps" "compare"
+                      "(Lghcjvm/rts/ByteArray;JLghcjvm/rts/ByteArray;JJ)J"])
+        _ -> refuseGen ("byte-compare primop " ++ name
+          ++ " arity: want 5 [ByteArray#, Int#, ByteArray#, Int#, Int#], saw "
+          ++ show (length args) ++ " args")
+  where
+    castOps = [CCheckCast "ghcjvm/rts/ByteArray"]
+    wantRes = liftEither (if resReps == ["int"] then Right ()
+      else Left ("byte-compare primop " ++ name ++ " result reps "
+        ++ show resReps ++ ", want [\"int\"]"))
+    wantArity = liftEither (if length args == 5 then Right ()
+      else Left ("byte-compare primop " ++ name ++ " arity: want 5 "
+        ++ "[ByteArray#, Int#, ByteArray#, Int#, Int#], saw "
+        ++ show (length args)))
+    refOps arg@(MVarArg _) = lowerRArg ctx env arg
+    refOps _ = refuseGen ("byte-compare primop " ++ name
+      ++ " reference operand must be a variable")
 
 -- Note [Bulk addr\\/byte-array copies in the production tier]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
