@@ -8,7 +8,7 @@
 -- every arm/default, the @MApp@ continuation binder, reference
 -- results, CharLit arms, and full signed\/unsigned 64-bit literal
 -- shapes; (-) out-of-range 64-bit spellings, unsupported literal
--- types, and nested-case scrutinees fail closed. Standalone:
+-- types, and invalid nested-case scrutinees fail closed. Standalone:
 -- ghc --make -inative-hs/mstg -inative-hs/driver -inative-hs/jstg
 -- JvmProductionWordcases37Check.hs (not run this wave).
 module Main (main) where
@@ -143,7 +143,8 @@ checks =
   , ("-scrut-lit-over", bad "bad case literal" (runA (wc (MLit (num "word64" "18446744073709551616")) [altL (num "word64" "1") lit1, altD lit0]) xWord ["int"]))
   , ("-double-lit", bad "bad case literal" (runA (varCase (num "double" "1")) xWord ["int"]))
   , ("-string-lit", bad "non-numeric case literal" (runA (varCase (StringLit "1")) xWord ["int"]))
-  , ("-nested-case", bad "nested word case" (runA (wc (wc (MVar xId) [altD lit0]) [altD lit1]) xWord ["int"]))
+  , ("+nested-case", runA (wc (wc (MVar xId) [altD lit0]) [altD lit1]) xWord ["int"])
+  , ("-nested-literal", bad "bad case literal" (runA (wc (wc (MVar xId) [altL (num "word64" "18446744073709551616") lit0]) [altD lit1]) xWord ["int"]))
   ]
 
 failuresOf :: [(String, Either String ())] -> [(String, String)]
