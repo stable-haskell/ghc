@@ -4535,6 +4535,23 @@ realWorldToken :: MstgIdent
 realWorldToken = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Prim")
   "v" "realWorld#" Nothing Nothing
 
+coercionToken :: MstgIdent
+coercionToken = realWorldToken { miName = "coercionToken#" }
+
+-- Note [Evidence for erased call arguments]
+-- Pinned GHC can pass realWorld# or coercionToken# directly to an
+-- ordinary function. Require the release adapter's zero-width external
+-- declaration as well as the exact wired identity. This is not a license
+-- to use a coercion as a State# token at an effectful primop.
+voidFormalArg :: MCtx -> LEnv -> MstgArg -> Bool
+voidFormalArg ctx env arg = argIsStateToken env arg || case arg of
+  MVarArg v | v == realWorldToken || v == coercionToken ->
+    case [(arity, rs) | MstgExternal e arity _ _ rs _ <- mcExts ctx, e == v] of
+      [(0, Just [])] -> True
+      [(0, Just [MstgRep "void"])] -> True
+      _ -> False
+  _ -> False
+
 voidTokens :: [MstgIdent]
 voidTokens =
   [ MstgIdent (Just "ghc-internal") (Just m) ns name Nothing Nothing
@@ -4816,7 +4833,7 @@ globalKeys ctx =
   -- without capturing a JVM slot. Recognize only exact wired identities
   -- here. The use site still checks whether erasure is legal, including
   -- the stricter rule for realWorld# at ordinary call positions.
-  map locKey (realWorldToken : voidTokens)
+  map locKey (coercionToken : realWorldToken : voidTokens)
   ++ Map.keys (mcTops ctx)
   ++ Map.keys (mcOthers ctx)
   ++ map (locKey . irIdent) (mcImports ctx)
@@ -8810,7 +8827,8 @@ lowerCallTail ctx env callee args res = do
           ++ show (length argReps - nw - nr) ++ " void)"))
       _ <- liftEither (if res == want then Right ()
         else Left "production-rts: result shape mismatch in tail call")
-      _ <- liftEither (if all (argIsStateToken env) voidArgs then Right ()
+      -- See Note [Evidence for erased call arguments].
+      _ <- liftEither (if all (voidFormalArg ctx env) voidArgs then Right ()
         else Left ("production-rts: non-state-token argument for void formal "
           ++ "(logical reps " ++ show argReps ++ ")"))
       wordOps <- mapM (lowerWArg ctx env) wordArgs
@@ -8868,7 +8886,7 @@ lowerCallTail ctx env callee args res = do
            , CStoreRef papSlot ]
         ++ transfer)
     prefixLane (a, rep)
-      | isVoidRep rep && argIsStateToken env a = GenM (\st -> Right (HoV, st))
+      | isVoidRep rep && voidFormalArg ctx env a = GenM (\st -> Right (HoV, st))
       | isVoidRep rep = refuseGen ("production-rts: underapplied call"
           ++ " non-state-token argument for void formal (rep " ++ rep ++ ")")
       | otherwise = case repLane rep of
