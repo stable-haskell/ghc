@@ -38,6 +38,53 @@ from pathlib import Path
 # ordered list (was: ``inc not in <list>`` scan per candidate).
 # See Note [B3 Python Tooling Perf].
 ROOT = Path(__file__).resolve().parents[1]
+
+# Note [w298 backend driver]: ``--backend-driver {exe-ghc,java-compiler}``
+# (env ``GHC_JVM_BACKEND_DRIVER``, legacy ``GHC_JVM_USE_EXE_GHC=1``) selects
+# how closure documents become ``closure-archive.jar``: stage1 ``exe:ghc``
+# in-process (zero ``jvm/compiler/`` Java subprocesses) or the legacy Java
+# compiler, requested explicitly only until its M3 deletion. Precedence:
+# flag > ``GHC_JVM_BACKEND_DRIVER`` > ``GHC_JVM_USE_EXE_GHC=1`` > default
+# (``exe-ghc`` when the stage1 binary resolves, else the legacy path so
+# clean checkouts keep their documented no-op behaviour). Unknown values
+# and an explicitly requested but absent ``exe:ghc`` fail closed.
+BACKEND_DRIVERS = ("exe-ghc", "java-compiler")
+DEFAULT_EXE_GHC = ROOT / ".build" / "goal0037" / "stage1" / "ghc"
+
+
+def resolve_exe_ghc(explicit=None, env=None) -> Path | None:
+    """Stage1 ``exe:ghc`` from flag > ``$GHC_JVM_EXE`` > default, else None."""
+    env = os.environ if env is None else env
+    raw = explicit or env.get("GHC_JVM_EXE", "")
+    cand = Path(raw) if raw else DEFAULT_EXE_GHC
+    return cand if cand.is_file() else None
+
+
+def resolve_backend_driver(explicit=None, env=None, exe=None) -> str:
+    """Resolve the backend driver (see Note [w298 backend driver])."""
+    env = os.environ if env is None else env
+    driver = explicit or env.get("GHC_JVM_BACKEND_DRIVER", "") or (
+        "exe-ghc" if env.get("GHC_JVM_USE_EXE_GHC", "") == "1" else "")
+    if driver and driver not in BACKEND_DRIVERS:
+        raise ValueError(
+            f"unknown backend driver {driver!r} (want one of: {', '.join(BACKEND_DRIVERS)})")
+    if driver:
+        return driver
+    # ``exe=None`` auto-resolves; ``exe=False`` forces the absent case.
+    exe_path = resolve_exe_ghc(env=env) if exe is None else exe
+    return "exe-ghc" if exe_path else "java-compiler"
+
+
+def require_exe_ghc(driver, explicit=None, env=None) -> Path:
+    """The stage1 binary for ``exe-ghc``; fail closed when absent."""
+    exe = resolve_exe_ghc(explicit, env=env)
+    if driver == "exe-ghc" and exe is None:
+        raise ValueError(
+            "backend-driver=exe-ghc but no stage1 exe:ghc resolves "
+            "(set GHC_JVM_EXE or build .build/goal0037/stage1/ghc)")
+    return exe
+
+
 PINNED_SOURCE = Path("/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source")
 PINNED_GHC = Path("/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/bin/ghc")
 
@@ -1421,8 +1468,18 @@ def check_closure_agrees(build: Path | None = None) -> list[str]:
     return mismatches
 
 
-def ensure_testsuite_closure(build: Path | None = None) -> Path:
-    """Ensure all closure `.jstg.json` files exist in `<build>/testsuite-closure`."""
+def ensure_testsuite_closure(build: Path | None = None,
+                             backend_driver: str | None = None,
+                             exe_ghc: Path | None = None) -> Path:
+    """Ensure all closure `.jstg.json` files exist in `<build>/testsuite-closure`.
+
+    ``backend_driver`` (see Note [w298 backend driver]) binds the
+    INV-COMP-008 stamp to the stage1 binary under ``exe-ghc``; document
+    emission still rides ``ghc-jvm-frontend`` (the unified ``exe:ghc``
+    has no ``--jstg-out`` door), while the downstream archive step runs
+    fully in-process under ``exe-ghc``.
+    """
+    driver = resolve_backend_driver(backend_driver, exe=exe_ghc)
     build_dir = (build if build is not None else (ROOT / ".build")).resolve()
     closure_dir = build_dir / "testsuite-closure"
     closure_dir.mkdir(parents=True, exist_ok=True)
@@ -1542,8 +1599,13 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
         build_dir / "boot-archive/frontend/bin/ghc-jvm-frontend",
         build_dir / "frontend/bin/ghc-jvm-frontend",
     ]
+    # exe-ghc: stamp identity binds the stage1 binary bytes (INV-COMP-008)
+    # so an exe rebuild invalidates present documents exactly once.
+    _exe_fp = require_exe_ghc(driver, explicit=str(exe_ghc) if exe_ghc else None) \
+        if driver == "exe-ghc" else None
     built_fingerprint = frontend_fingerprint(
-        next((p for p in _fe_candidates if p.is_file()), _fe_candidates[0]))
+        _exe_fp if _exe_fp is not None
+        else next((p for p in _fe_candidates if p.is_file()), _fe_candidates[0]))
     if built_fingerprint is not None and not frontend_stamp_matches(
             closure_dir, built_fingerprint):
         rebuild_specs = [
@@ -1928,7 +1990,21 @@ def ensure_testsuite_closure(build: Path | None = None) -> Path:
 
 
 if __name__ == "__main__":
-    out = ensure_testsuite_closure()
+    import argparse
+    _p = argparse.ArgumentParser(description=__doc__)
+    _p.add_argument("--backend-driver", default=None, choices=BACKEND_DRIVERS,
+                    help="closure backend driver (default: $GHC_JVM_BACKEND_DRIVER, "
+                         "$GHC_JVM_USE_EXE_GHC=1, else exe-ghc when stage1 resolves)")
+    _p.add_argument("--exe", dest="exe_ghc", default=None,
+                    help="stage1 exe:ghc path (default: $GHC_JVM_EXE or "
+                         ".build/goal0037/stage1/ghc)")
+    _a = _p.parse_args()
+    try:
+        out = ensure_testsuite_closure(backend_driver=_a.backend_driver,
+                                       exe_ghc=Path(_a.exe_ghc) if _a.exe_ghc else None)
+    except ValueError as exc:
+        print(f"build_testsuite_closure: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
     mismatches = check_closure_agrees()
     print(f"testsuite-closure ready: {len(list(out.glob('*.jstg.json')))} modules in {out} ({len(mismatches)} interface mismatches)")
     for mismatch in mismatches:

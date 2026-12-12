@@ -12,8 +12,13 @@ opt-in through `GHC_JVM_EXTRA_CLOSURE_DOCS_DIR` (documents, riding as
 further `--program` at assembly).
 
 This helper compiles exactly the closure documents into one library JAR
-with the installed compiler -- `ghcjvm.compiler.Main --ref-doc
-<boot-docs> --jar closure-archive.jar <closure-docs>` (never
+with the selected backend driver (``--backend-driver`` /
+``GHC_JVM_BACKEND_DRIVER``, ``GHC_JVM_USE_EXE_GHC=1``; see Note
+[w298 backend driver]): by default stage1 ``exe:ghc``
+(``$GHC_JVM_EXE``, ``ghc --target=jvm --boot-archive``) in-process with
+zero ``jvm/compiler/`` Java subprocesses, or -- only when explicitly
+requested -- the legacy installed compiler ``ghcjvm.compiler.Main
+--ref-doc <boot-docs> --jar closure-archive.jar <closure-docs>`` (never
 `--require-entry`: a library set, exactly like the driver's library
 link lane) -- and records a digest binding the compiler+RTS jars, the
 boot index bytes, and every closure document. A matching digest with a
@@ -38,7 +43,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from build_testsuite_closure import ensure_testsuite_closure
+from build_testsuite_closure import (BACKEND_DRIVERS, ensure_testsuite_closure,
+                                     require_exe_ghc, resolve_backend_driver,
+                                     resolve_exe_ghc)
 
 COMPILER_NAME = "jvm-unknown-java25-ghc"
 CLOSURE_JAR_NAME = "closure-archive.jar"
@@ -460,6 +467,109 @@ def th_missing_refuses(missing, *, strict: bool) -> bool:
     return bool(missing) and strict
 
 
+def exe_closure_argv(exe, out_jar, boot_docs, closure_docs, th_only=()) -> list[str]:
+    """Stage1 ``exe:ghc`` argv for the closure archive (w298 cutover).
+
+    ``ghc --target=jvm --boot-archive`` compiles the boot + TH-ref +
+    closure documents whole, in-process: zero ``jvm/compiler/`` Java
+    subprocesses, no ``ghcjvm.compiler.Main``. Deterministic order
+    (boot sorted, then th_only, then closure sorted) keeps the jar
+    byte-stable for a fixed input set.
+    """
+    docs = [str(p) for p in sorted(boot_docs, key=lambda p: Path(p).name)]
+    docs += [str(p) for p in th_only]
+    docs += [str(p) for p in sorted(closure_docs, key=lambda p: Path(p).name)]
+    return [str(exe), "--target=jvm", "--boot-archive", "-o", str(out_jar), *docs]
+
+
+def java_closure_argv(java, cp_jars, out_jar, boot_docs, closure_docs, th_only=()) -> list[str]:
+    """Legacy (``java-compiler`` driver only) compiler argv, unchanged."""
+    return [str(java), "-Xmx4g", "-XX:ActiveProcessorCount=4",
+            "-cp", os.pathsep.join(str(p) for p in cp_jars),
+            "ghcjvm.compiler.Main",
+            *[arg for doc in sorted(boot_docs, key=lambda p: str(p)) for arg in ("--ref-doc", str(doc))],
+            *[arg for doc in th_only for arg in ("--ref-doc", str(doc))],
+            "--jar", str(out_jar),
+            *[str(doc) for doc in sorted(closure_docs, key=lambda p: str(p))]]
+
+
+def _exe_fingerprint(exe, boot_docs, closure_docs, extra_docs=(), th_missing=()) -> str:
+    """INV-COMP-008 digest for ``exe-ghc`` archives: stage1 bytes + docs."""
+    entries: list[tuple[str, str, str]] = [
+        ("exe_ghc", Path(exe).name, _sha_file(Path(exe)))]
+    for role, docs in (("boot_doc", boot_docs), ("th_only", extra_docs),
+                       ("closure_doc", closure_docs)):
+        for path in docs:
+            path = Path(path)
+            entries.append((role, path.name, _sha_file(path)))
+    entries.extend(("th_missing", str(stem), "") for stem in th_missing)
+    digest = hashlib.sha256()
+    digest.update(b"closure-fingerprint-exe-1\0")
+    for role, name, file_sha in sorted(entries):
+        digest.update(f"{role}\0{name}\0{file_sha}\n".encode("utf-8"))
+    return digest.hexdigest()
+
+
+EXE_ACCEPTED_JSTG_VERSIONS = ("2.2-draft", "2.3-draft")
+
+
+def exe_doc_version_refusals(docs) -> list[str]:
+    """``name:version`` for docs stage1 ``exe:ghc`` refuses to read.
+
+    The exe AST reader accepts only ``jstg`` 2.2/2.3-draft; a stale
+    vendored document (e.g. the 2.0-draft ``GHC.Internal.Prim.Panic``)
+    must fail closed here, naming the offender, instead of surfacing
+    as an opaque downstream compile refusal.
+    """
+    refused = []
+    for path in docs:
+        path = Path(path)
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            refused.append(f"{path.name}:unreadable")
+            continue
+        if doc.get("format") != "jstg" or doc.get("version") not in EXE_ACCEPTED_JSTG_VERSIONS:
+            refused.append(f"{path.name}:{doc.get('version')}")
+    return refused
+
+
+def _docs_in(docs_dir) -> list[Path] | None:
+    """Sorted ``*.jstg.json`` in ``docs_dir``, or None when absent/empty."""
+    try:
+        docs = sorted(Path(docs_dir).glob("*.jstg.json"))
+    except OSError:
+        return None
+    return docs or None
+
+
+def resolve_boot_docs_exe(build_dir) -> list[Path] | None:
+    """Boot documents for the exe lane (no installed prefix required).
+
+    ``$GHC_JVM_BOOT_DOCS_DIR`` > staged ``boot-archive``/``demo-bootlib``
+    docs under the build dir > the same trees under any ancestor's
+    ``.build`` (fleet slots share the main checkout's 207-doc tree).
+    """
+    override = os.environ.get("GHC_JVM_BOOT_DOCS_DIR", "")
+    if override:
+        hit = _docs_in(override)
+        if hit is not None:
+            return hit
+    build_dir = Path(build_dir)
+    for cand in (build_dir / "boot-archive" / "docs", build_dir / "demo-bootlib" / "docs"):
+        hit = _docs_in(cand)
+        if hit is not None:
+            return hit
+    for anc in ROOT.parents:
+        for cand in (anc / ".build" / "demo-bootlib" / "docs",
+                     anc / ".build" / "boot-archive" / "docs",
+                     anc / "demo-bootlib" / "docs"):
+            hit = _docs_in(cand)
+            if hit is not None:
+                return hit
+    return None
+
+
 def loader_check_argv(java, cp_jars, jar_path) -> list[str]:
     """Argv for the production compile-only LoaderCheck gate over a jar."""
     return [str(java), "-cp", os.pathsep.join(str(p) for p in cp_jars),
@@ -558,6 +668,14 @@ def main() -> int:
                              "archive, rebuilding on failure) so a stale/bad "
                              "closure-archive.jar cannot silently poison "
                              "runs (see also $GHC_JVM_VERIFY_LOADER=1)")
+    parser.add_argument("--backend-driver", default=None, choices=BACKEND_DRIVERS,
+                        help="closure archive driver (default: $GHC_JVM_BACKEND_DRIVER, "
+                             "$GHC_JVM_USE_EXE_GHC=1, else exe-ghc when stage1 "
+                             "exe:ghc resolves; java-compiler is the legacy "
+                             "fallback, only when requested)")
+    parser.add_argument("--exe", dest="exe_ghc", default=None,
+                        help="stage1 exe:ghc path (default: $GHC_JVM_EXE or "
+                             ".build/goal0037/stage1/ghc)")
     parser.add_argument("--require-zero-refusals", action="store_true",
                         help="fail closed when the refusal audit records any "
                              "refused binding in a watched package (text/"
@@ -573,7 +691,21 @@ def main() -> int:
         "GHC_JVM_VERIFY_LOADER", "") == "1"
 
     build_dir = Path(args.build_dir) if args.build_dir else (ROOT / ".build")
-    closure_dir = ensure_testsuite_closure(build_dir)
+    try:
+        exe_path = Path(args.exe_ghc) if args.exe_ghc else resolve_exe_ghc()
+        driver = resolve_backend_driver(args.backend_driver, exe=exe_path)
+        if driver == "exe-ghc":
+            exe_path = require_exe_ghc(driver, explicit=args.exe_ghc)
+    except ValueError as exc:
+        print(f"closure-archive: {exc}", file=sys.stderr)
+        return 2
+    try:
+        closure_dir = ensure_testsuite_closure(
+            build_dir, backend_driver=driver,
+            exe_ghc=exe_path if driver == "exe-ghc" else None)
+    except ValueError as exc:
+        print(f"closure-archive: {exc}", file=sys.stderr)
+        return 2
     closure_docs = sorted(closure_dir.glob("*.jstg.json"))
     jar_path = closure_dir / CLOSURE_JAR_NAME
     digest_path = closure_dir / CLOSURE_DIGEST_NAME
@@ -582,25 +714,40 @@ def main() -> int:
         return 0
 
     prefix = _resolve_prefix(args.prefix, args.compiler_env)
-    if prefix is None:
-        print("closure-archive: no installed prefix; leaving the closure unpackaged", file=sys.stderr)
-        return 0
-    compiler_jar = prefix / "libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar"
-    rts_jar = prefix / "libexec/ghc-jvm/jvm/ghc-jvm-rts.jar"
-    bcprov_jar = prefix / "libexec/ghc-jvm/deps/bcprov-jdk18on-1.83.jar"
-    missing = [str(p) for p in (compiler_jar, rts_jar, bcprov_jar) if not p.is_file()]
-    if missing:
-        print(f"closure-archive: toolchain jars absent ({', '.join(missing)}); "
-              "leaving the closure unpackaged", file=sys.stderr)
-        return 0
-    java = _resolve_java(args.java, prefix)
-    if java is None:
-        print("closure-archive: no java executable; leaving the closure unpackaged", file=sys.stderr)
-        return 0
-    boot_docs = _boot_doc_paths(prefix)
-    if boot_docs is None:
-        print("closure-archive: no installed boot index; leaving the closure unpackaged", file=sys.stderr)
-        return 0
+    compiler_jar = rts_jar = bcprov_jar = None
+    if driver == "java-compiler":
+        # Legacy fallback, only when requested (see Note [w298 backend
+        # driver] in build_testsuite_closure.py): unchanged preconditions.
+        if prefix is None:
+            print("closure-archive: no installed prefix; leaving the closure unpackaged", file=sys.stderr)
+            return 0
+        compiler_jar = prefix / "libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar"
+        rts_jar = prefix / "libexec/ghc-jvm/jvm/ghc-jvm-rts.jar"
+        bcprov_jar = prefix / "libexec/ghc-jvm/deps/bcprov-jdk18on-1.83.jar"
+        missing = [str(p) for p in (compiler_jar, rts_jar, bcprov_jar) if not p.is_file()]
+        if missing:
+            print(f"closure-archive: toolchain jars absent ({', '.join(missing)}); "
+                  "leaving the closure unpackaged", file=sys.stderr)
+            return 0
+        java = _resolve_java(args.java, prefix)
+        if java is None:
+            print("closure-archive: no java executable; leaving the closure unpackaged", file=sys.stderr)
+            return 0
+        boot_docs = _boot_doc_paths(prefix)
+        if boot_docs is None:
+            print("closure-archive: no installed boot index; leaving the closure unpackaged", file=sys.stderr)
+            return 0
+    else:
+        # exe-ghc: no Java compiler subprocess and no toolchain jars; boot
+        # documents come from the installed index when present, else the
+        # staged boot-archive/demo-bootlib trees (resolve_boot_docs_exe).
+        boot_docs = _boot_doc_paths(prefix) if prefix is not None else None
+        if boot_docs is None:
+            boot_docs = resolve_boot_docs_exe(build_dir)
+        if boot_docs is None:
+            print("closure-archive: no boot documents; leaving the closure unpackaged", file=sys.stderr)
+            return 0
+        java = _resolve_java(args.java, prefix)
     boot_names = {p.name for p in boot_docs}
     closure_docs = [p for p in closure_docs if p.name not in boot_names]
     # Ship the driver-vendored documents (see VENDORED_CLOSURE_DOC_RELS):
@@ -658,13 +805,24 @@ def main() -> int:
             print("closure-archive: no extra closure documents; nothing to package", file=sys.stderr)
             return 0
 
-    index = prefix / "share/ghc-jvm/bootlib.index.json"
-    fingerprint = _fingerprint(compiler_jar, rts_jar, bcprov_jar, index, boot_docs, closure_docs, th_only, th_missing=th_missing)
+    if driver == "exe-ghc":
+        version_refusals = exe_doc_version_refusals([*boot_docs, *th_only, *closure_docs])
+        if version_refusals:
+            print(f"closure-archive: exe:ghc refuses JSTG versions "
+                  f"({', '.join(version_refusals[:4])}"
+                  f"{'...' if len(version_refusals) > 4 else ''}); "
+                  "regenerate the documents at jstg "
+                  f"{'/'.join(EXE_ACCEPTED_JSTG_VERSIONS)}; refusing", file=sys.stderr)
+            return 1
+        fingerprint = _exe_fingerprint(exe_path, boot_docs, closure_docs, th_only, th_missing=th_missing)
+    else:
+        index = prefix / "share/ghc-jvm/bootlib.index.json"
+        fingerprint = _fingerprint(compiler_jar, rts_jar, bcprov_jar, index, boot_docs, closure_docs, th_only, th_missing=th_missing)
     try:
         stamped = digest_path.read_text(encoding="utf-8").strip()
     except OSError:
         stamped = ""
-    cp_jars = (compiler_jar, rts_jar, bcprov_jar)
+    cp_jars = () if driver == "exe-ghc" else (compiler_jar, rts_jar, bcprov_jar)
     if stamped == fingerprint and jar_path.is_file():
         if verify and not verify_loader(java, cp_jars, jar_path):
             print("closure-archive: existing archive failed LoaderCheck; rebuilding",
@@ -678,13 +836,9 @@ def main() -> int:
         tmp_jar.unlink()
     except OSError:
         pass
-    argv = [str(java), "-Xmx4g", "-XX:ActiveProcessorCount=4",
-            "-cp", os.pathsep.join(str(p) for p in (compiler_jar, rts_jar, bcprov_jar)),
-            "ghcjvm.compiler.Main",
-            *[arg for doc in sorted(boot_docs) for arg in ("--ref-doc", str(doc))],
-            *[arg for doc in th_only for arg in ("--ref-doc", str(doc))],
-            "--jar", str(tmp_jar),
-            *[str(doc) for doc in closure_docs]]
+    argv = (exe_closure_argv(exe_path, tmp_jar, boot_docs, closure_docs, th_only)
+            if driver == "exe-ghc"
+            else java_closure_argv(java, cp_jars, tmp_jar, boot_docs, closure_docs, th_only))
     try:
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=BUILD_TIMEOUT_SECS)
     except (OSError, subprocess.TimeoutExpired) as exc:
