@@ -948,6 +948,61 @@ public final class Addr {
         && at < envelope.byteSize();
   }
 
+  /** Convert the internal miss marker to the canonical null pointer used by Addr#. */
+  public static Addr memchr(Addr base, long needle, long len) {
+    Object hit = memchrCarrier(base, needle, len);
+    return hit == null ? nullAddr() : (Addr) hit;
+  }
+
+  // The bytestring builder ABI takes the value before the destination.
+  // writeNativeBytes validates the whole span and owner before mutation.
+  private static Addr writeAscii(Addr dest, String digits) {
+    dest.writeNativeBytes(0, digits.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    return dest.plus(digits.length());
+  }
+
+  // cbits/itoa.c writes exactly width decimal digits, backwards from
+  // the end of the field. Enforce its domain before touching the buffer.
+  private static String padded(long value, int width) {
+    String text = Long.toString(value);
+    if (value < 0 || text.length() > width) {
+      throw new IllegalArgumentException("REFUSED: value outside padded decimal field");
+    }
+    return "0".repeat(width - text.length()) + text;
+  }
+
+  public static Addr intDec(long value, Addr dest) {
+    return writeAscii(dest, Integer.toString((int) value));
+  }
+
+  public static Addr longLongIntDec(long value, Addr dest) {
+    return writeAscii(dest, Long.toString(value));
+  }
+
+  public static Addr uintDec(long value, Addr dest) {
+    return writeAscii(dest, Integer.toUnsignedString((int) value));
+  }
+
+  public static Addr uintHex(long value, Addr dest) {
+    return writeAscii(dest, Integer.toHexString((int) value));
+  }
+
+  public static Addr longLongUintDec(long value, Addr dest) {
+    return writeAscii(dest, Long.toUnsignedString(value));
+  }
+
+  public static Addr longLongUintHex(long value, Addr dest) {
+    return writeAscii(dest, Long.toHexString(value));
+  }
+
+  public static void intDecPadded9(long value, Addr dest) {
+    writeAscii(dest, padded((int) value, 9));
+  }
+
+  public static void longLongIntDecPadded18(long value, Addr dest) {
+    writeAscii(dest, padded(value, 18));
+  }
+
   /** Native {@code writeInt8OffAddr#} at {@code this + offset}. */
   public void writeInt8Off(long offset, byte v) {
     // W20-5 single-capability fast path: like readInt8Off, plus the

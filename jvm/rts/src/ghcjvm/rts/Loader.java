@@ -202,6 +202,16 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/TimeoutOps",
       "ghcjvm/rts/MonotonicClock",
       "ghcjvm/rts/CpuTimeOps",
+      "ghcjvm/rts/TimeClockOps",
+      "ghcjvm/rts/PosixTimesOps",
+      "ghcjvm/rts/TermiosSpeedOps",
+      "ghcjvm/rts/PosixSigsetOps",
+      "ghcjvm/rts/WaitStatusOps",
+      "ghcjvm/rts/PosixIdentityOps",
+      "ghcjvm/rts/ByteStringPrimitives",
+      "ghcjvm/rts/TextPrimitives",
+      "ghcjvm/rts/Utf8Primitives",
+      "ghcjvm/rts/StaticPtrOps",
       "ghcjvm/rts/FdWaitOps",
       // Terminal syscall entry points only. The request records, lanes
       // and native leases remain private to the RTS.

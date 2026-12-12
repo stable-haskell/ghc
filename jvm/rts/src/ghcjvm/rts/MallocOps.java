@@ -3739,6 +3739,25 @@ public final class MallocOps {
     STATIC_PTR_TABLE.putIfAbsent(new SptKey(w0, w1), con);
   }
 
+  /** Registered StaticPtr closure for a fingerprint, or null (See {@link StaticPtrOps}). */
+  static Con lookupRegisteredStaticPtr(long w0, long w1) {
+    return STATIC_PTR_TABLE.get(new SptKey(w0, w1));
+  }
+
+  /** Snapshot of the live Con table's fingerprints (See {@link StaticPtrOps}). */
+  static java.util.List<long[]> registeredStaticPtrKeys() {
+    java.util.List<long[]> keys = new java.util.ArrayList<>(STATIC_PTR_TABLE.size());
+    for (SptKey key : STATIC_PTR_TABLE.keySet()) {
+      keys.add(new long[] {key.w0(), key.w1()});
+    }
+    return keys;
+  }
+
+  /** Stable 16-byte native image of a fingerprint (See {@link StaticPtrOps}, Note [SPT key images]). */
+  static java.lang.foreign.MemorySegment staticPtrKeyImage(long w0, long w1) {
+    return sptKeyImage(new SptKey(w0, w1));
+  }
+
   private static long toLong(Object raw) {
     return ((Number) raw).longValue();
   }
@@ -6557,76 +6576,32 @@ public final class MallocOps {
       }
       case "hs_spt_lookup" -> {
         // GHC.Internal.StaticPtr.unsafeLookupStaticPtr: one addr arg, a
-        // Ptr Word64 over two little-endian words (w0, w1). A hit returns
-        // the HeapAddrOps identity address so addrToAny# inverts to the
-        // registered Con; a miss returns NULL (nullPtr check in Haskell).
+        // Ptr Word64 over two words (w0, w1); delegated to the direct
+        // StaticPtrOps leg (see StaticPtrOps for the exact ABI: hit ->
+        // HeapAddrOps identity addr, miss/null -> null addr).
         if (args.length < 1) {
           return Addr.nullAddr();
         }
-        java.lang.foreign.MemorySegment keyPtr = toNativeAddress(args[0]);
-        if (keyPtr.equals(java.lang.foreign.MemorySegment.NULL)) {
-          return Addr.nullAddr();
+        if (!(args[0] instanceof Addr keyAddr)) {
+          throw new IllegalStateException("REFUSED: hs_spt_lookup needs an Addr key");
         }
-        java.lang.foreign.MemorySegment keyMem = keyPtr.reinterpret(16);
-        long w0 = keyMem.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 0);
-        long w1 = keyMem.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 8);
-        Con con = STATIC_PTR_TABLE.get(new SptKey(w0, w1));
-        if (con != null) {
-          return HeapAddrOps.fromValue(con);
-        }
-        // W298: fall back to the deterministic StableTable backing (an
-        // hs_spt_insert there with a non-Con closure carrier, e.g. an
-        // MVar, resolves here as its HeapAddrOps identity address).
-        Object sptRef = StablePtrOps.hsSptLookup(w0, w1);
-        if (sptRef == null) {
-          return Addr.nullAddr();
-        }
-        try {
-          return HeapAddrOps.fromValue(sptRef);
-        } catch (RuntimeException notClosure) {
-          return Addr.nullAddr();
-        }
+        return StaticPtrOps.hsSptLookup(keyAddr);
       }
       case "hs_spt_key_count" -> {
-        // W298: union of the live Con table and the deterministic
-        // StableTable backing (Con inserts bridge into both, so the
-        // union never double-counts a bridged key).
-        java.util.HashSet<String> keys = new java.util.HashSet<>();
-        for (SptKey k : STATIC_PTR_TABLE.keySet()) {
-          keys.add(k.w0() + ":" + k.w1());
-        }
-        for (long[] k : StableTable.RUNTIME.sptKeysSorted()) {
-          keys.add(k[0] + ":" + k[1]);
-        }
-        return (long) keys.size();
+        // Union of the live Con table and the deterministic StableTable
+        // backing (StaticPtrOps.hsSptKeyCount; bridged Con keys once).
+        return (long) StaticPtrOps.hsSptKeyCount();
       }
       case "hs_spt_keys" -> {
         // (Ptr a, CInt maxCount): write up to max stable per-key addresses
-        // (See Note [SPT key images]) into the pointer array; return count.
+        // (See Note [SPT key images], StaticPtrOps.hsSptKeys); return count.
         if (args.length < 2) {
           return 0L;
         }
-        java.lang.foreign.MemorySegment outPtr = toNativeAddress(args[0]);
-        if (outPtr.equals(java.lang.foreign.MemorySegment.NULL)) {
-          return 0L;
+        if (!(args[0] instanceof Addr outAddr)) {
+          throw new IllegalStateException("REFUSED: hs_spt_keys needs an Addr out array");
         }
-        int max = (int) toLong(args[1]);
-        if (max <= 0) {
-          return 0L;
-        }
-        java.lang.foreign.MemorySegment out = outPtr.reinterpret((long) max * 8L);
-        int count = 0;
-        for (SptKey k : STATIC_PTR_TABLE.keySet()) {
-          if (count >= max) {
-            break;
-          }
-          out.set(
-              java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED,
-              (long) count * 8L,
-              sptKeyImage(k).address());
-          count++;
-        }
-        return (long) count;
+        return (long) StaticPtrOps.hsSptKeys(outAddr, (int) toLong(args[1]));
       }
       case "hs_try_putmvar" -> {
         // Downcall shape (int cap, HsStablePtr sp); RTS takes ownership of
