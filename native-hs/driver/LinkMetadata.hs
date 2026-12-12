@@ -29,7 +29,9 @@
 -- @id@\/@con@\/@args@. Per-kind binding extras (@label@, @arity@,
 -- @arg_reps@, @result_reps@, @bytes@, @refusal@) are optional but
 -- type-checked when present, because the real @Pruner@ reference manifest
--- carries kind-only bindings with no extras.
+-- carries kind-only bindings with no extras. The one exception is
+-- @dead_end@: on a @caf@ binding it must be @true@ with a @label@ present
+-- (decoding as 'KindBottomCaf'), and it is refused on every other kind.
 --
 -- Hashes are supplied data, never computed here: no ZIP parsing, no CRC,
 -- no SHA, no filesystem, no FFI. Only @base@ imports.
@@ -328,11 +330,17 @@ data Identity = Identity
   , identParent :: Maybe String
   } deriving (Eq, Show)
 
--- | The five binding kinds @Codegen.manifest@ emits.
+-- | The binding kinds @Codegen.manifest@ emits, plus 'KindBottomCaf',
+-- which shares the ordinary @caf@ wire kind and is distinguished only
+-- by the optional @dead_end@:true binding key (immediately after
+-- @label@ in the encoder field order, canonical-sorted on the wire).
+-- A plain @caf@ with no @dead_end@ decodes to 'KindCaf' exactly as
+-- before.
 data BindingKind
   = KindRefused
   | KindFunction
   | KindCaf
+  | KindBottomCaf
   | KindAddr
   | KindStatic
   deriving (Eq, Show)
@@ -560,7 +568,8 @@ bindingKeys kind =
     extra =
       case kind of
         KindFunction -> ["label", "arity", "arg_reps", "result_reps"]
-        KindCaf -> ["label"]
+        KindCaf -> ["label", "dead_end"]
+        KindBottomCaf -> ["label", "dead_end"]
         KindAddr -> ["bytes"]
         KindStatic -> []
         KindRefused -> ["refusal"]
@@ -599,11 +608,29 @@ decodeBinding modName docUnit val = do
     case (kind, bytesVal) of
       (KindAddr, Just raw) -> fmap Just (checkHexBytes raw)
       _ -> Right Nothing
+  -- @dead_end@ is admitted only on @caf@ above (every other kind
+  -- refuses it as an unknown key). When present it must be the JSON
+  -- boolean @true@ and the binding must carry a @label@; it then
+  -- promotes the kind to 'KindBottomCaf'. Absent, the kind is the
+  -- legacy @caf@ ('KindCaf') unchanged. Duplicate keys never reach
+  -- here: the canonical parser refuses them.
+  deadKind <-
+    case lookup "dead_end" kvs of
+      Nothing -> Right kind
+      Just rawDead -> do
+        flag <- asBool "binding \"dead_end\"" rawDead
+        if not flag
+          then Left "binding: \"dead_end\" must be true when present"
+          else case (kind, labelVal) of
+                 (KindCaf, Just _) -> Right KindBottomCaf
+                 (KindCaf, Nothing) ->
+                   Left "binding: \"dead_end\" requires \"label\""
+                 _ -> Left "binding: \"dead_end\" is only permitted on \"caf\""
   Right
     Binding
       { bindingId = ident
       , bindingRefs = refs
-      , bindingKind = kind
+      , bindingKind = deadKind
       , bindingLabel = labelVal
       , bindingArity = arityVal
       , bindingArgReps = argRepsVal
@@ -799,12 +826,22 @@ bindingKindText kind =
     KindRefused -> "refused"
     KindFunction -> "function"
     KindCaf -> "caf"
+    KindBottomCaf -> "caf"
     KindAddr -> "addr"
     KindStatic -> "static"
 
 maybeField :: String -> Maybe JVal -> [(String, JVal)]
 maybeField _ Nothing = []
 maybeField key (Just v) = [(key, v)]
+
+-- | The @dead_end@ marker: present (as @true@) only for
+-- 'KindBottomCaf'; every other kind, 'KindCaf' included, encodes
+-- exactly as before with no such key.
+deadEndField :: Binding -> Maybe JVal
+deadEndField b =
+  case bindingKind b of
+    KindBottomCaf -> Just (JBool True)
+    _ -> Nothing
 
 bindingToJVal :: Binding -> JVal
 bindingToJVal b =
@@ -814,6 +851,7 @@ bindingToJVal b =
       , ("refs", JArr (map identityToJVal (bindingRefs b)))
       ]
         ++ maybeField "label" (fmap JNum (bindingLabel b))
+        ++ maybeField "dead_end" (deadEndField b)
         ++ maybeField "arity" (fmap JNum (bindingArity b))
         ++ maybeField "arg_reps" (fmap (JArr . map JStr) (bindingArgReps b))
         ++ maybeField "result_reps" (fmap (JArr . map JStr) (bindingResultReps b))

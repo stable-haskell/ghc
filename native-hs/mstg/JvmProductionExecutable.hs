@@ -123,6 +123,13 @@ archiveRows archive = case readZipEntriesRaw archive of
 -- The pinned frontend can return a CAF (linkCafRoot forces it, then
 -- applies the state token) or a function. Compare the manifest with
 -- the exact captured binder before permitting either calling convention.
+-- A CAF the lowering proved bottoming carries the marked-bottom kind
+-- on the wire as an ordinary @caf@ row (@dead_end:true@), which the
+-- RTS Linker reads as a CAF exactly like 'LM.KindCaf'; the marking is
+-- a lowering proof, not a captured-binder shape, so the two CAF kinds
+-- agree here and nowhere else: a function root never agrees with
+-- either CAF kind, and the label-only CAF calling convention below
+-- is enforced unchanged for both.
 capturedKind :: String -> [MstgModule] -> Either String LM.BindingKind
 capturedKind owner modules =
   case [rhs | m <- modules, mstgName m == owner, mstgUnit m == "main"
@@ -137,6 +144,18 @@ capturedKind owner modules =
   where
     root = MstgIdent (Just "main") (Just ":Main") "v" "main" Nothing Nothing
 
+-- | The captured root kind and the manifest root kind agree when
+-- they are identical, or when both are CAF kinds: a marked-bottom
+-- CAF row is an ordinary CAF entry on the wire (see Note [Captured
+-- IO root kind]). No other cross-kind agreement exists.
+rootKindAgrees :: LM.BindingKind -> LM.BindingKind -> Bool
+rootKindAgrees expected actual =
+  expected == actual || (isCafKind expected && isCafKind actual)
+  where
+    isCafKind LM.KindCaf = True
+    isCafKind LM.KindBottomCaf = True
+    isCafKind _ = False
+
 findRoot :: LM.BindingKind -> String -> [LM.Manifest] -> Either String (String, LM.Identity, Int)
 findRoot expected requestedModule manifests =
   case [(m, b) | m <- manifests, b <- LM.manifestBindings m
@@ -150,7 +169,7 @@ findRoot expected requestedModule manifests =
           ++ LM.manifestUnit m ++ "/" ++ LM.manifestModule m
           ++ ", not by requested main-unit module \"" ++ requestedModule ++ "\"")
       -- See Note [Captured IO root kind].
-      if LM.bindingKind b /= expected
+      if not (rootKindAgrees expected (LM.bindingKind b))
         then refuse "captured root kind disagrees with manifest"
         else case (expected, LM.bindingArity b, LM.bindingArgReps b, LM.bindingResultReps b) of
           (LM.KindCaf, Nothing, Nothing, Nothing) -> Right ()

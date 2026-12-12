@@ -293,13 +293,8 @@ checkBindingRow b = case LM.bindingKind b of
     check (isJust (LM.bindingArgReps b)) (ctx "function row without arg_reps")
     check (LM.bindingBytes b == Nothing) (ctx "function row carries bytes")
     check (LM.bindingRefusal b == Nothing) (ctx "function row carries refusal")
-  LM.KindCaf -> do
-    check (isJust (LM.bindingLabel b)) (ctx "caf row without label")
-    check (LM.bindingArity b == Nothing) (ctx "caf row carries arity")
-    check (LM.bindingArgReps b == Nothing) (ctx "caf row carries arg_reps")
-    check (LM.bindingResultReps b == Nothing) (ctx "caf row carries result_reps")
-    check (LM.bindingBytes b == Nothing) (ctx "caf row carries bytes")
-    check (LM.bindingRefusal b == Nothing) (ctx "caf row carries refusal")
+  LM.KindCaf -> checkCafLikeRow
+  LM.KindBottomCaf -> checkCafLikeRow
   LM.KindAddr -> do
     case LM.bindingBytes b of
       Just bytes -> checkAddrHex (ctx "addr row bytes") bytes
@@ -317,6 +312,17 @@ checkBindingRow b = case LM.bindingKind b of
     check (LM.bindingBytes b == Nothing) (ctx "static row carries bytes")
     check (LM.bindingRefusal b == Nothing) (ctx "static row carries refusal")
   where
+    -- A marked bottom CAF is an ordinary CAF on the wire (kind
+    -- @caf@ plus @dead_end:true@, which the RTS Linker reads as a
+    -- CAF), so it carries exactly the label-only CAF row shape:
+    -- no arity, reps, bytes or refusal may ride along.
+    checkCafLikeRow = do
+      check (isJust (LM.bindingLabel b)) (ctx "caf row without label")
+      check (LM.bindingArity b == Nothing) (ctx "caf row carries arity")
+      check (LM.bindingArgReps b == Nothing) (ctx "caf row carries arg_reps")
+      check (LM.bindingResultReps b == Nothing) (ctx "caf row carries result_reps")
+      check (LM.bindingBytes b == Nothing) (ctx "caf row carries bytes")
+      check (LM.bindingRefusal b == Nothing) (ctx "caf row carries refusal")
     ctx why = "binding row " ++ LM.identityKey (LM.bindingId b) ++ ": " ++ why
 
 -- | Address bytes are non-empty even-length lowercase hex, the only
@@ -331,7 +337,8 @@ checkAddrHex ctx bytes =
 -- | Every public non-'ReturnPoint' method matches its manifest code
 -- row, and vice versa: a 'Function' method needs its 'KindFunction'
 -- row with the same binding, label and formal arity; a 'Thunk'
--- method needs its 'KindCaf' row. A missing or orphan row refuses
+-- method needs its 'KindCaf' (or marked-bottom 'KindBottomCaf') row.
+-- A missing or orphan row refuses
 -- either way, so the class and the link manifest describe the same
 -- program.
 checkMethodBindings :: PackagedEnvelope -> Either String ()
@@ -349,7 +356,9 @@ checkMethodBindings env = do
     codeRows =
       [ b
       | b <- peBindings env
-      , LM.bindingKind b == LM.KindFunction || LM.bindingKind b == LM.KindCaf
+      , LM.bindingKind b == LM.KindFunction
+        || LM.bindingKind b == LM.KindCaf
+        || LM.bindingKind b == LM.KindBottomCaf
       ]
     rowMatches (m, info) b =
       LM.bindingId b == fmBinding m
@@ -358,6 +367,7 @@ checkMethodBindings env = do
           (LM.KindFunction, Function) ->
             LM.bindingArity b == Just (miFormalArity info)
           (LM.KindCaf, Thunk) -> True
+          (LM.KindBottomCaf, Thunk) -> True
           _ -> False
     checkMethodRow rows method@(m, info) =
       case filter (rowMatches method) rows of

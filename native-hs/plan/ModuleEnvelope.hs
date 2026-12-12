@@ -3508,6 +3508,18 @@ encodeBinding binding = PObj $ case LM.bindingKind binding of
     , ("label", PInt (expectNum "label" (LM.bindingLabel binding)))
     , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
     ]
+  -- A bottom CAF is the canonical ordinary CAF link kind: it
+  -- encodes exactly as 'LM.KindCaf' plus @dead_end@:true, mirroring
+  -- 'LM.bindingToJVal'. Plain CAF rows keep the legacy wire with no
+  -- such key. (Bottom rows are refused as plan inputs in
+  -- 'ModuleRequest'; envelopes only ever carry produced rows.)
+  LM.KindBottomCaf ->
+    [ ("dead_end", PBool True)
+    , ("id", encodeIdentity (LM.bindingId binding))
+    , ("kind", PStr "caf")
+    , ("label", PInt (expectNum "label" (LM.bindingLabel binding)))
+    , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
+    ]
   LM.KindStatic ->
     [ ("id", encodeIdentity (LM.bindingId binding))
     , ("kind", PStr "static")

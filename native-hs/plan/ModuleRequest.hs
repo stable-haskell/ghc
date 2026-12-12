@@ -996,6 +996,14 @@ encodeBinding binding = PObj $ case mbKind binding of
     , ("refs", PArr (map encodeIdentity (mbRefs binding)))
     , ("refusal", PStr (expectStr "refusal" (mbRefusal binding)))
     ]
+  -- 'LM.KindBottomCaf' is a manifest link kind (@caf@ plus
+  -- @dead_end@:true), never a plan kind: 'parseKind' yields only
+  -- 'LM.KindCaf' for @caf@ and the plan wire forbids @dead_end@, and
+  -- 'validateBinding' refuses a hand-built bottom row. Encoding one
+  -- as a plain CAF would silently drop the marker, so this arm is a
+  -- programmer error on an unvalidated request, like 'expectInfo'.
+  LM.KindBottomCaf ->
+    error "ModuleRequest.kind: bottom CAF kind is not a plan binding kind"
 
 -- | Partial field accessors below are total on validated requests:
 -- the decoder only builds the matching shape per kind, and
@@ -1061,6 +1069,12 @@ bindingKeys kind = case kind of
   LM.KindStatic -> (["id", "kind", "refs"], [])
   LM.KindAddr -> (["id", "kind", "refs", "bytes"], [])
   LM.KindRefused -> (["id", "kind", "refs", "refusal"], [])
+  -- Unreachable: 'decodeBinding' only passes 'parseKind' results,
+  -- which never yield 'LM.KindBottomCaf', and the plan wire forbids
+  -- the @dead_end@ key. Admitting it here would silently drop the
+  -- marker at decode, so this arm refuses like 'expectInfo'.
+  LM.KindBottomCaf ->
+    error "ModuleRequest.kind: bottom CAF kind is not a plan binding kind"
 
 optWord :: String -> [(String, JVal)] -> String -> Either String (Maybe Integer)
 optWord ctx kvs key = case lookup key kvs of
@@ -1266,6 +1280,7 @@ hasBody binding = case mbBody binding of
 forbidRefusedKind :: String -> ModuleBinding -> Either String ()
 forbidRefusedKind ctx binding = case mbKind binding of
   LM.KindRefused -> Left (ctx ++ ": refused kind prohibited under full coverage")
+  LM.KindBottomCaf -> Left (ctx ++ ": bottom CAF kind is not a plan binding kind")
   _ -> Right ()
 
 -- | Imports are external: an import must not reference the request
@@ -1423,6 +1438,11 @@ validateBinding r providedIds importIds binding = do
       case mbRefusal binding of
         Nothing -> Left (ctx ++ ": refused binding needs a reason")
         Just reason -> unless (not (null reason)) (Left (ctx ++ ": empty refusal reason"))
+    -- 'LM.KindBottomCaf' is a manifest link kind, not a plan input:
+    -- no plan wire or producer yields it, so a hand-built bottom row
+    -- refuses here instead of aliasing to the ordinary CAF arm.
+    LM.KindBottomCaf ->
+      Left (ctx ++ ": bottom CAF kind is not a plan binding kind")
   -- The full identity binds to the embedded plan: unit, module, name
   -- and namespace must agree, and the plan hashes to the request.
   case mbBody binding of

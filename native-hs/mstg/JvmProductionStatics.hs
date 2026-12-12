@@ -1,9 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Static data in a production module is allocated by the RTS linker.
 -- See Note [Static boot bindings].
-module JvmProductionStatics (dataManifest, staticTables, heapConstructors, moduleOwner, pinnedReadOnlyData) where
+module JvmProductionStatics (dataManifest, staticTables, heapConstructors, moduleOwner, pinnedReadOnlyData, pinnedDataLoad) where
 
 import Control.Monad (unless)
+import Data.Bits ((.&.), shiftR)
 import Data.Char (isAscii, isAlphaNum, ord)
 import Data.Int (Int64)
 import Data.List (isInfixOf)
@@ -215,9 +216,65 @@ plan ident mm mixed = do
 -- data, never a callable function label or a mutable external cell.
 -- Interning the payload lets multiple fields share one linker address.
 pinnedReadOnlyData :: MstgLit -> Maybe String
-pinnedReadOnlyData (LabelLit "hs_bytestring_lower_hex_table" "data") =
-  Just lowerHexTable
-pinnedReadOnlyData _ = Nothing
+pinnedReadOnlyData lit = snd <$> pinnedTable lit
+
+-- Note [Pinned bytestring data loads]
+-- Keep each admitted C data label, its access width and its payload
+-- together. Both expression planning and emission use this table.
+-- For the split powers of five, reproduce the integer definitions in
+-- bytestring's aligned-static-hs-data.c. The target is little endian.
+pinnedDataLoad :: String -> MstgLit -> Bool
+pinnedDataLoad op lit = (fst <$> pinnedTable lit) == Just op
+
+pinnedTable :: MstgLit -> Maybe (String, String)
+pinnedTable (LabelLit label "data") = lookup label byteStringTables
+pinnedTable _ = Nothing
+
+byteStringTables :: [(String, (String, String))]
+byteStringTables =
+  [ ("hs_bytestring_lower_hex_table", ("readWord16OffAddr#", lowerHexTable))
+  , ("hs_bytestring_digit_pairs_table", ("indexWord16OffAddr#", digitPairsHex))
+  , ("hs_bytestring_float_pow5_inv_split", words64 59 30 False False)
+  , ("hs_bytestring_float_pow5_split", words64 61 46 False True)
+  , ("hs_bytestring_double_pow5_inv_split", words64 125 291 True False)
+  , ("hs_bytestring_double_pow5_split", words64 125 325 True True)
+  ]
+  where
+    words64 bits limit wide normal =
+      ("indexWord64OffAddr#", pow5Hex bits limit wide normal)
+    byteHex :: Integer -> String
+    byteHex b = showHex (b `shiftR` 4) (showHex (b .&. 15) "")
+    digitPairsHex :: String
+    digitPairsHex = concat
+      [ byteHex (48 + i `div` 10) ++ byteHex (48 + i `mod` 10)
+      | i <- [0 .. 99] ]
+    -- Pow5 table payload (integer closed form): entry
+    -- @i@ over @p = 5^i@ is @finv@ (@(1 << (blen-1+bitcount))\/p + 1@)
+    -- or @fnorm@ (@p@ shifted so its bit length becomes
+    -- @bitcount@), stored little-endian; 128-bit entries store the
+    -- low word first.
+    pow5Hex :: Integer -> Integer -> Bool -> Bool -> String
+    pow5Hex bitcount maxI split128 norm = go 0 1
+      where
+        go i p
+          | i > maxI = []
+          | otherwise = le64Hex x ++ hiHex ++ go (i + 1) (p * 5)
+          where
+            blen = bitLen p
+            x | norm = let s = blen - bitcount
+                       in if s < 0 then p * 2 ^ negate s
+                                  else p `shiftR` fromInteger s
+              | otherwise = 2 ^ (blen - 1 + bitcount) `div` p + 1
+            hiHex | split128 = le64Hex (x `shiftR` 64)
+                  | otherwise = ""
+        le64Hex :: Integer -> String
+        le64Hex v = concat [byteHex ((v `shiftR` (8 * k)) .&. 255) | k <- [0 .. 7]]
+    bitLen :: Integer -> Integer
+    bitLen v | v <= 0 = 0
+             | otherwise = go 0 v
+      where
+        go n 0 = n
+        go n u = go (n + 1) (u `shiftR` 1)
 
 lowerHexTable :: String
 lowerHexTable =

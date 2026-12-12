@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ("ghcd", "codegen", "plan", "declscc", "mstg", "jstg", "clr", "llvm", "wasmgc", "driver")
 PATTERNS = ("mstg/JvmProduction*Check.hs", "mstg/G37Lib*Check.hs",
+            "plan/ModuleBindingKindBottomPlan52Check.hs",
             "mstg/StgMultiTargetWasm*Check.hs", "llvm/G37Lib*Check.hs",
             "wasmgc/WasmGcWholeModuleLibCheck.hs")
 
