@@ -199,6 +199,24 @@ import java.util.Set;
  * cancels. All arithmetic wraps in two's-complement 64-bit {@code
  * long}, bit-identical to the emitter on both lanes.
  *
+ * <p>Note [Same-var add, extremum minus, mul-shift compose, sign-known
+ * compares (w296)]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * {@code x +# x = x <<# 1} (and the word lane): doubling is one left
+ * shift in wrapping 64-bit arithmetic. {@code x -# MIN = x +# MIN}:
+ * negation fixes the {@code Long.MIN_VALUE} bit pattern, so subtracting
+ * it is adding it, in either lane. A multiply by a power of two
+ * composes with a nested left shift into one shift by the summed
+ * amount ({@code (x <<# a) *# 2^k = x <<# (a+k)}, and its mirror),
+ * guarded by the same {@code [0, 64)} amount window as shift
+ * composition. Finally an order predicate against {@code 0} over a
+ * let-bound sign-clearing thunk is constant: {@code (x andI# m) >=# 0}
+ * and {@code (x >>u# a) >=# 0} ({@code a >= 1}) always hold because the
+ * inner result's sign bit is zero, and {@code <# 0} never does; the
+ * mirrored literal-first spellings fold through
+ * {@link #flipCompare}. Out-of-range amounts, negative masks, word-lane
+ * comparisons, and non-zero comparison literals fail closed.
+ *
  * <p>Termination: no rule creates a {@link CaseE}, and a reassociation
  * replaces the outer site with one {@link OpE} over a bare variable
  * (strictly less nesting), so the per-sweep {@link OpE} and {@link CaseE}
@@ -382,7 +400,15 @@ public final class IntWordConstFoldPass implements JstgPass {
       Map<String, OpE> env) {
     if (e instanceof OpE o) {
       // OpE operands are atomic Args: no Expr children to visit first.
-      Expr folded = foldOp(ctx, o);
+      // See Note [Same-var add, extremum minus, mul-shift compose,
+      // sign-known compares (w296)]: a multiply or comparison over a
+      // let-bound thunk is offered to the nested rules first, because
+      // the direct fold would otherwise consume it as a shallower
+      // identity over the thunk variable and hide the composition.
+      Expr folded = nestedFirst(ctx, o, env);
+      if (folded == null) {
+        folded = foldOp(ctx, o);
+      }
       if (folded == null) {
         folded = foldNestedShiftMask(ctx, o, env);
       }
@@ -568,6 +594,95 @@ public final class IntWordConstFoldPass implements JstgPass {
   }
 
   /**
+   * Offer a multiply/comparison over a let-bound variable to the nested
+   * rules before the direct fold. See Note [Same-var add, extremum
+   * minus, mul-shift compose, sign-known compares (w296)]. Returns null
+   * for every other shape so the direct fold keeps first claim there.
+   */
+  private static Expr nestedFirst(OptCtx ctx, OpE o, Map<String, OpE> env) {
+    if (env == null || env.isEmpty() || o.op() == null || o.op().name() == null
+        || o.args() == null || o.args().size() != 2) {
+      return null;
+    }
+    String name = o.op().name();
+    if (!isMulOp(name) && !isComparisonOp(name)) {
+      return null;
+    }
+    Ident v0 = varOperand(o.args().get(0));
+    Ident v1 = varOperand(o.args().get(1));
+    if ((v0 == null || !env.containsKey(v0.key()))
+        && (v1 == null || !env.containsKey(v1.key()))) {
+      return null;
+    }
+    return foldNestedShiftMask(ctx, o, env);
+  }
+
+  /**
+   * Constant outcome of an int order predicate against {@code 0} over a
+   * let-bound sign-clearing thunk. See Note [Same-var add, extremum
+   * minus, mul-shift compose, sign-known compares (w296)]. Returns null
+   * (fail closed) on any other shape: a word-lane predicate, a non-zero
+   * literal, a negative mask, a zero logical-shift amount, or an inner
+   * primop outside the sign-clearing pair.
+   */
+  private static Expr foldSignKnownCompare(OptCtx ctx, OpE o, String name, IntLane lane,
+      Map<String, OpE> env) {
+    if (lane != IntLane.INT) {
+      return null;
+    }
+    Ident var = null;
+    String op = null;
+    Long l1 = litOperand(name, 1, o.args().get(1), lane);
+    Long l0 = litOperand(name, 0, o.args().get(0), lane);
+    Ident v0 = varOperand(o.args().get(0));
+    Ident v1 = varOperand(o.args().get(1));
+    if (v0 != null && l1 != null && l1 == 0L) {
+      var = v0;
+      op = name;
+    } else if (v1 != null && l0 != null && l0 == 0L) {
+      var = v1;
+      op = flipCompare(name);
+    }
+    if (var == null) {
+      return null;
+    }
+    OpE inner = env.get(var.key());
+    if (inner == null || inner.op() == null || inner.op().name() == null
+        || inner.args() == null || inner.args().size() != 2
+        || inner.resultReps() == null || inner.resultReps().size() != 1
+        || inner.resultReps().get(0) == null
+        || inner.resultReps().get(0).kind() != Rep.Kind.INT
+        || varOperand(inner.args().get(0)) == null) {
+      return null;
+    }
+    String inName = inner.op().name();
+    boolean signClear;
+    if ("andI#".equals(inName)) {
+      Long m = litOperand(inName, 1, inner.args().get(1), lane);
+      signClear = m != null && m >= 0;
+    } else if ("uncheckedIShiftRL#".equals(inName)) {
+      Long a = litOperand(inName, 1, inner.args().get(1), lane);
+      signClear = a != null && a >= 1 && a < 64;
+    } else {
+      signClear = false;
+    }
+    if (!signClear) {
+      return null;
+    }
+    Long r;
+    if (">=#".equals(op)) {
+      r = Long.valueOf(1L);
+    } else if ("<#".equals(op)) {
+      r = Long.valueOf(0L);
+    } else {
+      return null;
+    }
+    ctx.recordMatch(NAME, BITMASK_FOLD);
+    ctx.recordRewrite(NAME, BITMASK_FOLD);
+    return litResult(lane, name, r);
+  }
+
+  /**
    * Reassociate one outer shift/mask primop over a variable bound to an
    * inner shift/mask primop in {@code env}. See Note [Nested shift/mask
    * reassociation]. Returns null (fail closed) on any other shape.
@@ -581,6 +696,16 @@ public final class IntWordConstFoldPass implements JstgPass {
       return null;
     }
     String name = o.op().name();
+    // See Note [Same-var add, extremum minus, mul-shift compose,
+    // sign-known compares (w296)]: comparisons are not nested primops;
+    // they compose only by the sign-known rule (int lane, int result).
+    if (isComparisonOp(name)) {
+      IntLane cmpLane = laneOf(name);
+      if (cmpLane != IntLane.INT || o.resultReps().get(0).kind() != Rep.Kind.INT) {
+        return null;
+      }
+      return foldSignKnownCompare(ctx, o, name, cmpLane, env);
+    }
     if (!isNestedPrimop(name)) {
       return null;
     }
@@ -617,6 +742,13 @@ public final class IntWordConstFoldPass implements JstgPass {
     }
     Ident x = varOperand(inner.args().get(0));
     Long i1 = litOperand(inName, 1, inner.args().get(1), lane);
+    if (x == null && isMulOp(inName)) {
+      // See Note [Same-var add, extremum minus, mul-shift compose,
+      // sign-known compares (w296)]: a commutative multiply may spell
+      // its literal first; the variable operand is still the value.
+      x = varOperand(inner.args().get(1));
+      i1 = litOperand(inName, 0, inner.args().get(0), lane);
+    }
     Long o1 = litOperand(name, 1, o.args().get(1), lane);
     if (x == null || i1 == null || o1 == null) {
       return null;
@@ -716,6 +848,19 @@ public final class IntWordConstFoldPass implements JstgPass {
       ctx.recordMatch(NAME, BITMASK_FOLD);
       ctx.recordRewrite(NAME, BITMASK_FOLD);
       return litResult(lane, name, 0);
+    } else if ("L".equals(outerKind) && isMulOp(inName) && isPow2Bits(i1)
+        && inShiftRange(o1) && o1 + Long.numberOfTrailingZeros(i1) < 64) {
+      // See Note [Same-var add, extremum minus, mul-shift compose,
+      // sign-known compares (w296)]: (x * 2^k) << a = x << (k + a).
+      outName = name;
+      outLit = o1 + Long.numberOfTrailingZeros(i1);
+      litType = "int";
+    } else if ("L".equals(innerKind) && isMulOp(name) && isPow2Bits(o1)
+        && inShiftRange(i1) && i1 + Long.numberOfTrailingZeros(o1) < 64) {
+      // (x << a) * 2^k = x << (a + k), in the lane's left-shift spelling.
+      outName = lane == IntLane.INT ? "uncheckedIShiftL#" : "uncheckedShiftL#";
+      outLit = i1 + Long.numberOfTrailingZeros(o1);
+      litType = "int";
     } else {
       return null;
     }
@@ -926,6 +1071,10 @@ public final class IntWordConstFoldPass implements JstgPass {
     Expr out = null;
     if (v0 != null && v1 != null && v0.key().equals(v1.key())) {
       out = switch (name) {
+        // See Note [Same-var add, extremum minus, mul-shift compose,
+        // sign-known compares (w296)]: x + x doubles, one left shift.
+        case "+#", "plusWord#" -> shiftBy(o,
+            lane == IntLane.INT ? "uncheckedIShiftL#" : "uncheckedShiftL#", v0, 1);
         case "-#", "minusWord#", "xorI#", "xor#" -> litResult(lane, name, 0);
         case "==#", "eqWord#", "<=#", "leWord#", ">=#", "geWord#" -> litResult(lane, name, 1);
         case "/=#", "neWord#", "<#", "ltWord#", ">#", "gtWord#" -> litResult(lane, name, 0);
@@ -970,12 +1119,35 @@ public final class IntWordConstFoldPass implements JstgPass {
       case "quotWord#" -> quotWordIdentity(o, var, lit, varFirst);
       case "remInt#" -> varFirst && lit == 1 ? litResult(lane, name, 0) : null;
       case "remWord#" -> remWordIdentity(lane, o, var, lit, varFirst);
-      case "-#", "minusWord#" -> varFirst && lit == 0 ? new App(var, List.of()) : null;
+      case "-#", "minusWord#" -> minusIdentity(lane, name, o, var, lit, varFirst);
       case "uncheckedIShiftL#", "uncheckedIShiftRA#", "uncheckedIShiftRL#",
           "uncheckedShiftL#", "uncheckedShiftRL#" ->
           varFirst && lit == 0 ? new App(var, List.of()) : null;
       default -> null;
     };
+  }
+
+  /**
+   * Subtract identity: {@code x - 0 = x}, and {@code x - MIN = x + MIN}
+   * because negation fixes the {@code Long.MIN_VALUE} bit pattern in
+   * both lanes. See Note [Same-var add, extremum minus, mul-shift
+   * compose, sign-known compares (w296)]. Returns null (fail closed)
+   * for a literal-first form or any other literal.
+   */
+  private static Expr minusIdentity(IntLane lane, String name, OpE o, Ident var, long lit,
+      boolean varFirst) {
+    if (!varFirst) {
+      return null;
+    }
+    if (lit == 0) {
+      return new App(var, List.of());
+    }
+    if (lit != Long.MIN_VALUE) {
+      return null;
+    }
+    String plus = lane == IntLane.INT ? "+#" : "plusWord#";
+    return litBinOp(o, plus, var, lane == IntLane.INT ? "int" : "word",
+        format(lane, plus, lit));
   }
 
   /**

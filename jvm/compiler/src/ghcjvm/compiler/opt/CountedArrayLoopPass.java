@@ -4961,7 +4961,7 @@ public final class CountedArrayLoopPass implements JstgPass {
     // Java-long literals first + k*stride and the span test computes
     // last - first, so both endpoints must sit well inside the long
     // range for that arithmetic to be exact rather than wrapping. The
-    // 2^60 window keeps first + k*stride (k < trips <= 64, stride <= 16)
+    // 2^60 window keeps first + k*stride (k < trips <= 128, stride <= 16)
     // and last - first (within 2^61) exact in signed 64 bits; endpoints
     // outside it refuse the unroll instead of substituting wrapped
     // literal indices GHC would never have produced.
@@ -4976,7 +4976,12 @@ public final class CountedArrayLoopPass implements JstgPass {
       return null;
     }
     long trips = (last - first) / stride + 1;
-    if (trips < 1 || trips > 64) {
+    // W296 widening: the straight-line copy budget rises from 64 to
+    // 128 trips; the substituted indices first + k*stride stay exact
+    // inside the 2^60 window above (k < 128, stride <= 16), and every
+    // other gate (divisible span, scalar accumulator lane for S > 1)
+    // is unchanged, so a wider unroll proof is the same proof.
+    if (trips < 1 || trips > 128) {
       return null;
     }
     // Formals are never rebound inside the body (or substitution and the

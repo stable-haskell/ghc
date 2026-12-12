@@ -14620,10 +14620,22 @@ public final class StreamFoldFusionPass implements JstgPass {
    * fused loop's canonical {@code >=#} guard is unchanged; a pairing
    * whose literal arm disagrees with its operator polarity (for
    * example {@code <#(i, hi)} with {@code []} on literal 1, which
-   * would generate while {@code i >= hi}) refuses the site, as do
-   * off-by-one forward spellings ({@code >#(i, hi)} / {@code <=#(i,
-   * hi)} as exit tests). Reversed operators are matched only, never
+   * would generate while {@code i >= hi}) refuses the site. The
+   * inclusive forward spellings are admitted separately below.
+   * Reversed operators are matched only, never
    * constructed, and are gated on {@link Primops#supported}.
+   *
+   * <p>W296 widening: the inclusive forward spellings
+   * {@code >#(i, hi)} (exit-on-true) and {@code <=#(i, hi)}
+   * (continue-on-true) join the bound layouts, denoting exactly
+   * {@code i > hi} as the exit condition. The parsed operator and its
+   * polarity ride along in {@link SfGen} and the fused loop re-emits
+   * them verbatim (behind a {@link Primops#supported} gate), so the
+   * index sequence {@code lo, lo+S, ...} and every load are identical
+   * to the scalar generator; the canonical {@code >=#} guard is kept
+   * only for the spellings that already denote it. A pairing whose
+   * literal arm disagrees with the new operators' polarity refuses
+   * exactly as before.
    *
    * <p>The generator step may advance by a literal stride
    * {@code S} in {@code [1, 8]} ({@code +# i S} in either operand
@@ -14661,7 +14673,8 @@ public final class StreamFoldFusionPass implements JstgPass {
    * {@code swappedExit} records the reversed bound spelling.
    */
   private record SfGen(String iKey, String hiKey, String arrKey,
-      Ident tupleCon, AltType loadAltType, boolean swappedExit, long stride) {}
+      Ident tupleCon, AltType loadAltType, boolean swappedExit, long stride,
+      String boundOp, boolean exitOnTrue) {}
 
   private static OpE sfOp(String name, List<Arg> args, List<Rep> reps) {
     return new OpE(new Op("primop", name, null, null, null, null, null),
@@ -14850,6 +14863,17 @@ public final class StreamFoldFusionPass implements JstgPass {
         && sfIsVar(test.args().get(0), hiKey) && sfIsVar(test.args().get(1), iKey)) {
       swappedExit = true;
       exitOnTrue = false;
+    } else if (boundOp.equals(">#")
+        && sfIsVar(test.args().get(0), iKey) && sfIsVar(test.args().get(1), hiKey)) {
+      // See Note [Counted generator bound layouts and stride] (w296):
+      // inclusive exit-on-true spelling, i > hi.
+      swappedExit = false;
+      exitOnTrue = true;
+    } else if (boundOp.equals("<=#")
+        && sfIsVar(test.args().get(0), iKey) && sfIsVar(test.args().get(1), hiKey)) {
+      // Inclusive continue-on-true spelling: load while i <= hi.
+      swappedExit = false;
+      exitOnTrue = false;
     } else {
       return null;
     }
@@ -14959,7 +14983,8 @@ public final class StreamFoldFusionPass implements JstgPass {
         || genChain.contains(arrKey)) {
       return null;
     }
-    return new SfGen(iKey, hiKey, arrKey, lalt.con(), load.altType(), swappedExit, stride);
+    return new SfGen(iKey, hiKey, arrKey, lalt.con(), load.altType(), swappedExit, stride,
+        boundOp, exitOnTrue);
   }
 
   /**
@@ -15018,11 +15043,18 @@ public final class StreamFoldFusionPass implements JstgPass {
     if (!Primops.supported(g.foldOp())) {
       return body;
     }
+    // See Note [Counted generator bound layouts and stride] (w296):
+    // the fused loop re-emits the generator's own bound operator, so
+    // an inclusive spelling this profile does not admit refuses here.
+    if (!Primops.supported(s.boundOp())) {
+      return body;
+    }
     Arg initArg = call.args().get(0);
     Arg loArg = genApp.args().get(0);
     Arg hiArg = genApp.args().get(1);
     Arg arrArg = genApp.args().get(2);
-    // Fused closed loop: case >=# i hi -> exit[acc]; default -> strict step.
+    // Fused closed loop: the generator's bound case -> exit[acc] on
+    // its exit side; the other side runs the strict step.
     Ident fusedId = freshLocalId("sffused", taken);
     Binder accF = new Binder(freshLocalId("sfacc", taken), List.of(Rep.INT), false);
     Binder iF = new Binder(freshLocalId("sfi", taken), List.of(Rep.INT), false);
@@ -15063,13 +15095,17 @@ public final class StreamFoldFusionPass implements JstgPass {
         List.of(new VarArg(arrF.id()), new VarArg(iF.id())), List.of(Rep.LIFTED)),
         tbF, s.loadAltType(),
         List.of(new Alt("data", s.tupleCon(), null, List.of(elemF), strict)));
-    Expr fusedBody = new CaseE(sfOp(">=#",
+    // See Note [Counted generator bound layouts and stride] (w296):
+    // emit the generator's own bound operator and polarity verbatim;
+    // the canonical >=# exit-on-true shape is the special case below.
+    Alt litArm = new Alt("lit", null,
+        new Lit("number", "int", "1", null, null, null, null, null),
+        List.of(), s.exitOnTrue() ? exitExpr : load);
+    Alt defArm = new Alt("default", null, null, List.of(),
+        s.exitOnTrue() ? load : exitExpr);
+    Expr fusedBody = new CaseE(sfOp(s.boundOp(),
         List.of(new VarArg(iF.id()), new VarArg(hiF.id())), List.of(Rep.INT)),
-        gbF, primIntAlt(),
-        List.of(new Alt("lit", null,
-            new Lit("number", "int", "1", null, null, null, null, null),
-            List.of(), exitExpr),
-            new Alt("default", null, null, List.of(), load)));
+        gbF, primIntAlt(), List.of(litArm, defArm));
     Closure fusedCl = new Closure("reentrant", "current", List.of(),
         List.of(accF, iF, hiF, arrF), fusedBody, List.of(Rep.INT), false);
     Bind fusedBind = new Bind(new Binder(fusedId, List.of(Rep.LIFTED), false), fusedCl);
