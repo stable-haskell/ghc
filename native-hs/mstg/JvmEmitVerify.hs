@@ -28,12 +28,16 @@
 -- are refused for every owner except the @bridge\/rt@ runtime,
 -- which legitimately names @Throwable@ (see 'loaderAllowsRef').
 --
--- The gate is intentionally dependency-free (@base@ plus
--- @bytestring@ only): the header and pool reads duplicate the
--- two 4-line scans of 'MstgToJvmClass.classFilePoolCount' and
+-- The gate is intentionally dependency-light (@base@ plus
+-- @bytestring@ and @containers@ only): the header and pool reads
+-- duplicate the two 4-line scans of
+-- 'MstgToJvmClass.classFilePoolCount' and
 -- 'MstgToJvmClass.hasStackMapTable' so test harnesses and
 -- @native-hs\/codegen@ users get the check without importing the
--- whole lowering closure.
+-- whole lowering closure. Membership tests run against
+-- 'Data.Set.Set' snapshots built once per gate run (see
+-- Note [W298 Set-Membership Emission Gate] below), never against
+-- the raw program-name or allowlist lists.
 --
 -- Note [Emitted-Class Verification Gate]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -97,6 +101,19 @@
 -- shallow header gate only (legacy truncated headers), where no
 -- declared name exists to compare.
 -- See Note [W293 Exact Class-Set Shape].
+--
+-- Note [W298 Set-Membership Emission Gate]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The boot-archive gate runs over every emitted class (@72,836@),
+-- so membership must never rescan a list: the program-name set and
+-- the three allowlist sets are built once per gate run and shared
+-- by every class, and the own-program companion test enumerates
+-- only the @\$@-prefixes of the referenced name (there is exactly
+-- one candidate program name per @\$@ in the reference) instead of
+-- scanning every program name. Pool-index resolution likewise uses
+-- 'Data.Map.Strict' snapshots. The allowlists, verdict order,
+-- refusal order and diagnostics are unchanged from the list form.
+-- See Note [W298 Set-Membership Emission Gate].
 module JvmEmitVerify
   ( EmitVerifyReport (..)
   , emitClassMinor
@@ -121,6 +138,9 @@ module JvmEmitVerify
 import Data.Char (ord)
 import Data.List (isPrefixOf, sort)
 import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import Data.Set (Set)
 
 -- | Minor version every emitted class must carry (Java 25 @v69@).
 -- See Note [Emitted-Class Verification Gate].
@@ -276,10 +296,9 @@ data EmitVerifyReport = EmitVerifyReport
 verifyEmittedClasses :: String -> [(String, BS.ByteString)] -> Either String EmitVerifyReport
 verifyEmittedClasses mainName classes = do
   report <- verifyClassSet classes
-  case lookup mainName classes of
-    Just _ -> Right report
-    Nothing ->
-      Left ("emit-verify: main class " ++ mainName ++ " missing from program")
+  if Set.member mainName (Set.fromList (map fst classes))
+    then Right report
+    else Left ("emit-verify: main class " ++ mainName ++ " missing from program")
 
 -- | Gate an arbitrary class set with no single-main requirement:
 -- non-empty, then 'verifyOneClass' for every entry (the shared core
@@ -301,10 +320,12 @@ verifyClassesAgainst :: [String] -> [(String, BS.ByteString)] -> Either String E
 verifyClassesAgainst _ [] = Left "emit-verify: empty program has no classes to verify"
 verifyClassesAgainst programNames classes = do
   checkClassSetShape classes
-  mapM_ (verifyOneClass programNames) classes
-  Right (EmitVerifyReport (length classes) smt total)
+  smts <- mapM (verifyOneClass programSet) classes
+  Right (EmitVerifyReport (length classes) (length (filter id smts)) total)
   where
-    smt = length (filter (hasStackMapTable . snd) classes)
+    -- One set snapshot per gate run, shared by every class
+    -- (see Note [W298 Set-Membership Emission Gate]).
+    programSet = Set.fromList programNames
     total = sum (map (BS.length . snd) classes)
 
 -- | Class-set shape gate (see Note [W293 Exact Class-Set Shape]):
@@ -332,9 +353,12 @@ firstDuplicate names = go (sort names)
 
 -- | Gate one class file: length, magic, v69 version, pool count,
 -- then the @Loader@ allowlist over its @CONSTANT_Class@ references.
+-- Returns whether the class carries a @StackMapTable@ (the report
+-- count), computed from the single structural scan shared by the
+-- declared-name, leak and defect checks below.
 -- See Note [Emitted-Class Verification Gate].
-verifyOneClass :: [String] -> (String, BS.ByteString) -> Either String ()
-verifyOneClass programNames (name, bytes)
+verifyOneClass :: Set String -> (String, BS.ByteString) -> Either String Bool
+verifyOneClass programSet (name, bytes)
   | BS.length bytes < 10 = Left ("emit-verify: class file too short in " ++ name)
   | magic /= [0xCA, 0xFE, 0xBA, 0xBE] = Left ("emit-verify: bad magic in " ++ name)
   | minor /= Just emitClassMinor || major /= Just emitClassMajor =
@@ -345,6 +369,12 @@ verifyOneClass programNames (name, bytes)
     minor = word16beOpt (BS.take 2 (BS.drop 4 bytes))
     major = word16beOpt (BS.take 2 (BS.drop 6 bytes))
     poolCount = word16beOpt (BS.take 2 (BS.drop 8 bytes))
+    -- One structural scan per class, demanded only past the header
+    -- and pool gates (laziness keeps the refusal order identical).
+    scan = scanClass bytes
+    hasSmt = case scan of
+      Just (_, _, methods) -> any (\(_, _, smts) -> not (null smts)) methods
+      Nothing -> containsText "StackMapTable" bytes
     checkPool (Just n)
       | poolCountOversize n =
           Left ("emit-verify: oversize constant pool in " ++ name
@@ -352,7 +382,7 @@ verifyOneClass programNames (name, bytes)
       | otherwise = checkRefs (cpClassRefs n bytes)
     checkPool Nothing =
       Left ("emit-verify: class file pool count unreadable in " ++ name)
-    checkRefs refs = case [r | r <- refs, not (loaderAllowsRef name programNames r)] of
+    checkRefs refs = case [r | r <- refs, not (loaderAllowsRefSet name programSet r)] of
       [] -> Right ()
       (r : _) -> Left ("emit-verify: class " ++ name ++ " references " ++ r
         ++ ", outside its module, the runtime allowlist and the java.lang allowlist")
@@ -361,7 +391,7 @@ verifyOneClass programNames (name, bytes)
     -- to the name it is gated under; an unresolved this_class
     -- (zero, or naming no CONSTANT_Class/Utf8 pool entry) refuses.
     -- Truncated bytes keep the shallow header gate only.
-    checkDeclared = case scanClass bytes of
+    checkDeclared = case scan of
       Just (_, declared, _) -> case declared of
         Just d
           | d == name -> Right ()
@@ -371,13 +401,24 @@ verifyOneClass programNames (name, bytes)
           ++ " has unresolved this_class")
       Nothing -> Right ()
     checkLeaks
-      | hasEmptyStackMapTable bytes =
+      | emptySmt =
           Left ("emit-verify: empty dead StackMapTable in " ++ name)
-      | hasThrowableLeak name bytes =
+      | throwableLeak =
           Left ("emit-verify: java/lang/Throwable leak in " ++ name)
-      | otherwise = case stackMapTableDefect bytes of
+      | otherwise = case smtDefect of
           Just why -> Left ("emit-verify: " ++ why ++ " in " ++ name)
-          Nothing -> Right ()
+          Nothing -> Right hasSmt
+    emptySmt = case scan of
+      Just (_, _, methods) -> any (\(_, _, ss) -> any smtBodyEmpty ss) methods
+      Nothing -> False
+    throwableLeak
+      | "bridge/rt/" `isPrefixOf` name = False
+      | otherwise = case scan of
+          Just (utf8s, _, _) -> asciiBytes "java/lang/Throwable" `elem` utf8s
+          Nothing -> containsText "java/lang/Throwable" bytes
+    smtDefect = case scan of
+      Just (_, _, methods) -> defectOfMethods methods
+      Nothing -> Nothing
 
 -- | Big-endian 16-bit word, 'Nothing' unless exactly two bytes follow.
 -- The length guard above guarantees two bytes for every read, so a
@@ -428,14 +469,21 @@ loaderRefusedRefs =
 -- @ghcjvm\/@ names, keeping the emitter runtime surface.
 -- See Note [Emitted-Class Verification Gate].
 loaderAllowsRef :: String -> [String] -> String -> Bool
-loaderAllowsRef owner programNames ref0
+loaderAllowsRef owner programNames =
+  loaderAllowsRefSet owner (Set.fromList programNames)
+
+-- | 'loaderAllowsRef' against a pre-built program-name set: the
+-- verdict order is identical, membership is 'Set.member'.
+-- See Note [W298 Set-Membership Emission Gate].
+loaderAllowsRefSet :: String -> Set String -> String -> Bool
+loaderAllowsRefSet owner programSet ref0
   | refusedCarrier = False
   | length core == 1 = True
-  | core `elem` programNames = True
+  | core `Set.member` programSet = True
   | anyOwn = True
-  | core `elem` loaderJavaAllowlist = True
-  | core `elem` loaderRtsAllowlist = True
-  | isProductionOwner && core `elem` productionContractOwners = True
+  | core `Set.member` loaderJavaSet = True
+  | core `Set.member` loaderRtsSet = True
+  | isProductionOwner && core `Set.member` productionSet = True
   | "ghcjvm/rts/Con$" `isPrefixOf` core = True
   | "ghcjvm/rts/UnboxedRet$" `isPrefixOf` core = True
   | "bridge/" `isPrefixOf` owner = not ("ghcjvm/" `isPrefixOf` core)
@@ -447,15 +495,41 @@ loaderAllowsRef owner programNames ref0
     -- @BootVerifier@ handler); exempt it exactly as
     -- 'hasThrowableLeak' does. Every other owner still loses the
     -- refused carriers.
-    refusedCarrier = core `elem` loaderRefusedRefs
+    refusedCarrier = core `Set.member` refusedSet
       && not ("bridge/rt/" `isPrefixOf` owner)
     -- Production (@mstg\/prod\/@) classes are application-loaded
     -- against the canonical contract, not @Loader@ guests; guest
     -- (@hs\/@) owners keep the exact allowlist verdict above.
     -- See Note [Production Member Alignment] in 'JvmRtsAbi'.
     isProductionOwner = "mstg/prod/" `isPrefixOf` owner
-    anyOwn = any (startsWithDollar core) programNames
+    -- Companion test without scanning the program: a program name
+    -- @p@ satisfies 'startsWithDollar' @core@ exactly when @p@ is
+    -- the prefix of @core@ ending at one of its @\$@ characters,
+    -- so only those prefixes are membership-tested.
+    -- See Note [W298 Set-Membership Emission Gate].
+    anyOwn = any (`Set.member` programSet) dollarPrefixes
       || startsWithDollar core owner || startsWithDollar owner core
+    dollarPrefixes = [take i core | (i, c) <- zip [0 ..] core, c == '$']
+
+-- | Set snapshot of 'loaderJavaAllowlist', built once.
+-- See Note [W298 Set-Membership Emission Gate].
+loaderJavaSet :: Set String
+loaderJavaSet = Set.fromList loaderJavaAllowlist
+
+-- | Set snapshot of 'loaderRtsAllowlist', built once.
+-- See Note [W298 Set-Membership Emission Gate].
+loaderRtsSet :: Set String
+loaderRtsSet = Set.fromList loaderRtsAllowlist
+
+-- | Set snapshot of 'productionContractOwners', built once.
+-- See Note [W298 Set-Membership Emission Gate].
+productionSet :: Set String
+productionSet = Set.fromList productionContractOwners
+
+-- | Set snapshot of 'loaderRefusedRefs', built once.
+-- See Note [W298 Set-Membership Emission Gate].
+refusedSet :: Set String
+refusedSet = Set.fromList loaderRefusedRefs
 
 startsWithDollar :: String -> String -> Bool
 startsWithDollar s prefix = case drop (length prefix) s of
@@ -483,9 +557,10 @@ coreTypeName = stripDesc . stripArray
 -- a complete entry naming a refused class is never skipped.
 -- See Note [Emitted-Class Verification Gate].
 cpClassRefs :: Int -> BS.ByteString -> [String]
-cpClassRefs count bytes = [u | (_, idx) <- cls, Just u <- [lookup idx utf8s]]
+cpClassRefs count bytes = [u | (_, idx) <- cls, Just u <- [Map.lookup idx utf8Map]]
   where
     (utf8s, cls) = go (count - 1) (BS.drop 10 bytes) [] []
+    utf8Map = Map.fromList utf8s
     go 0 _ us cs = (us, cs)
     go n rest us cs
       | BS.null rest = (us, cs)
@@ -540,12 +615,16 @@ cpMemberRefs bytes
     resolve (us, cs, ns, ms) =
       [ (o, n, d)
       | (_, (ci, ni)) <- reverse ms
-      , Just nameIdx <- [lookup ci cs]
-      , Just o <- [lookup nameIdx us]
-      , Just (nIdx, dIdx) <- [lookup ni ns]
-      , Just n <- [lookup nIdx us]
-      , Just d <- [lookup dIdx us]
+      , Just nameIdx <- [Map.lookup ci csMap]
+      , Just o <- [Map.lookup nameIdx usMap]
+      , Just (nIdx, dIdx) <- [Map.lookup ni nsMap]
+      , Just n <- [Map.lookup nIdx usMap]
+      , Just d <- [Map.lookup dIdx usMap]
       ]
+      where
+        usMap = Map.fromList us
+        csMap = Map.fromList cs
+        nsMap = Map.fromList ns
     go 0 _ us cs ns ms = (us, cs, ns, ms)
     go n rest us cs ns ms
       | BS.null rest = (us, cs, ns, ms)
@@ -594,12 +673,15 @@ asciiBytes = BS.pack . map (fromIntegral . ord)
 -- See Note [Emitted-Class Verification Gate].
 hasEmptyStackMapTable :: BS.ByteString -> Bool
 hasEmptyStackMapTable bytes = case scanClass bytes of
-  Just (_, _, methods) -> any (\(_, _, smts) -> any smtEmpty smts) methods
+  Just (_, _, methods) -> any (\(_, _, smts) -> any smtBodyEmpty smts) methods
   Nothing -> False
-  where
-    smtEmpty [] = True
-    smtEmpty [_] = True
-    smtEmpty (hi : lo : _) = hi == 0 && lo == 0
+
+-- | One @StackMapTable@ body declares zero frame entries (or is
+-- too short to declare any).
+smtBodyEmpty :: [Int] -> Bool
+smtBodyEmpty [] = True
+smtBodyEmpty [_] = True
+smtBodyEmpty (hi : lo : _) = hi == 0 && lo == 0
 
 -- | True when a non-@bridge\/rt@ class references
 -- @java\/lang\/Throwable@: exact pool @Utf8@ match on structurally
@@ -630,25 +712,21 @@ scanClass :: BS.ByteString -> Maybe ([BS.ByteString], Maybe String, [MethodScan]
 scanClass bytes = do
   poolN <- word16beOpt (BS.take 2 (BS.drop 8 bytes))
   (utf8s, classes, rest0) <- walkPoolFull poolN 1 (BS.drop 10 bytes) [] []
+  let utf8Map = Map.fromList utf8s
+      utf8Of i = Map.findWithDefault BS.empty i utf8Map
   rest1 <- skipBytes 6 rest0
   ifaceN <- rdU2 rest1
   rest2 <- skipBytes (2 + 2 * ifaceN) rest1
-  (_, rest3) <- scanMembers (lookupUtf8 utf8s) rest2 False
-  (methods, rest4) <- scanMembers (lookupUtf8 utf8s) rest3 True
-  (_, _, _) <- scanAttrs (lookupUtf8 utf8s) rest4 False
-  Just (map snd utf8s, declaredName utf8s classes rest0, methods)
+  (_, rest3) <- scanMembers utf8Of rest2 False
+  (methods, rest4) <- scanMembers utf8Of rest3 True
+  (_, _, _) <- scanAttrs utf8Of rest4 False
+  Just (map snd utf8s, declaredName utf8Map (Map.fromList classes) rest0, methods)
   where
     declaredName us cs rest = do
       thisIdx <- rdU2 (BS.drop 2 rest)
-      nameIdx <- lookup thisIdx cs
-      body <- lookup nameIdx us
+      nameIdx <- Map.lookup thisIdx cs
+      body <- Map.lookup nameIdx us
       Just (map (toEnum . fromEnum) (BS.unpack body))
-
-lookupUtf8 :: [(Int, BS.ByteString)] -> Int -> BS.ByteString
-lookupUtf8 [] _ = BS.empty
-lookupUtf8 ((i, s) : rest) n
-  | i == n = s
-  | otherwise = lookupUtf8 rest n
 
 rdU2 :: BS.ByteString -> Maybe Int
 rdU2 bs = word16beOpt (BS.take 2 bs)
@@ -760,7 +838,11 @@ splitCodeBody body = do
 stackMapTableDefect :: BS.ByteString -> Maybe String
 stackMapTableDefect bytes = case scanClass bytes of
   Nothing -> Nothing
-  Just (_, _, methods) -> firstDefect (map checkMethod methods)
+  Just (_, _, methods) -> defectOfMethods methods
+
+-- | 'stackMapTableDefect' over an already-scanned method list.
+defectOfMethods :: [MethodScan] -> Maybe String
+defectOfMethods methods = firstDefect (map checkMethod methods)
   where
     firstDefect [] = Nothing
     firstDefect (Just why : _) = Just why
@@ -770,13 +852,20 @@ stackMapTableDefect bytes = case scanClass bytes of
       Just (branches, boundaries) -> case traverse parseFrames smts of
         Left why -> Just ("malformed StackMapTable: " ++ why)
         Right frameLists ->
-          case [o | offs <- frameLists, o <- offs, o `notElem` boundaries] of
-            (off : _) ->
+          case firstOffBoundary (Set.fromList boundaries) frameLists of
+            Just off ->
               Just ("StackMapTable frame at non-instruction offset " ++ show off)
-            []
+            Nothing
               | (branches || excN > 0) && all null frameLists ->
                   Just "branching method without StackMapTable"
               | otherwise -> Nothing
+
+-- | First frame offset outside the instruction-boundary set.
+firstOffBoundary :: Set Int -> [[Int]] -> Maybe Int
+firstOffBoundary boundarySet frameLists =
+  case [o | offs <- frameLists, o <- offs, Set.notMember o boundarySet] of
+    (off : _) -> Just off
+    [] -> Nothing
 
 -- | Decode one @StackMapTable@ body to its frame offsets, exactly:
 -- entry count, JVMS 4.10.1.9 frame tags, verification-type tags
@@ -848,7 +937,9 @@ walkCode code = go 0 code False []
       | otherwise = Nothing
     go off (op : rest) branches bounds = do
       (len, isBr) <- instrLen off op rest
-      rest' <- if length rest >= len - 1 then Just (drop (len - 1) rest) else Nothing
+      -- @rest@ holds the @total - off - 1@ bytes after @op@, so
+      -- the fit test needs no fresh length walk per instruction.
+      rest' <- if total - off >= len then Just (drop (len - 1) rest) else Nothing
       go (off + len) rest' (branches || isBr) (off : bounds)
     instrLen off op rest
       | op == 0xAA = switchLen off rest True
