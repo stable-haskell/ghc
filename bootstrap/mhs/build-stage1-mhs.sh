@@ -283,7 +283,7 @@ build_toolchain() {
   rm -rf "$runtime/src/runtime"
   cp -R "$mhs_src/src/runtime" "$runtime/src/runtime"
   if [ ! -f "$runtime/mhs.conf" ]; then
-    make -C "$mhs_src" machdep
+    make -C "$mhs_src" machdep mhs.conf
     cp "$mhs_src/mhs.conf" "$runtime/mhs.conf"
   fi
   cp "$cpphs" "$mhs_prefix/bin/cpphs"
