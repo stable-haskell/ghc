@@ -2147,19 +2147,36 @@ planProgram modules = do
     -- so without the CAF rows a cross-module CAF reference would
     -- find no slot (and, before the import-row exclusion above, a
     -- bogus import row instead).
-    slotTargets cores = Map.fromList
-      ( [ (LM.identityKey (LM.bindingId b), (LM.bindingId b, kind))
-        | plan <- cores
-        , b <- LM.manifestBindings (mpData plan)
-        , Just kind <- [bindingSlotKind (LM.bindingKind b)]
-        ]
-      ++ [ (LM.identityKey (manifestIdent (cbIdent cb))
-          , (manifestIdent (cbIdent cb), SlotCaf))
-         | plan <- cores
-         , cb <- mpBinds plan
-         , isLiftedCafBind cb
-         ]
-      )
+    slotTargets cores = Map.union linkedSlots pinnedBootSlots
+      where
+        linkedSlots = Map.fromList
+          ( [ (LM.identityKey (LM.bindingId b), (LM.bindingId b, kind))
+            | plan <- cores
+            , b <- LM.manifestBindings (mpData plan)
+            , Just kind <- [bindingSlotKind (LM.bindingKind b)]
+            ]
+          ++ [ (LM.identityKey (manifestIdent (cbIdent cb))
+              , (manifestIdent (cbIdent cb), SlotCaf))
+             | plan <- cores
+             , cb <- mpBinds plan
+             , isLiftedCafBind cb
+             ]
+          )
+        -- Pinned boot dictionary for the canonical @Num@ selectors
+        -- above: the real @boot-archive.jar@
+        -- @GHC\/Internal\/Num.link.json@ records @$fNumInt@ (unit
+        -- @ghc-internal@, namespace @v@, no parent\/ord) as kind
+        -- @static@, so a referencing module fills its slot from the
+        -- boot archive. 'Map.union' is left-biased: a linked
+        -- in-program binding of the same canonical identity always
+        -- wins over this pinned row, and a noncanonical identity
+        -- (different unit, parent or ord) keys elsewhere and finds
+        -- no slot.
+        pinnedBootSlots = Map.fromList
+          [ (LM.identityKey pinnedNumInt, (pinnedNumInt, SlotStatic)) ]
+        pinnedNumInt = manifestIdent
+          (MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Num")
+            "v" "$fNumInt" Nothing Nothing)
 
 -- | Slot kind a manifest binding can fill (@addr@\/@static@\/@caf@);
 -- functions, constructors-as-values and refused rows fill no slot.
@@ -2247,6 +2264,19 @@ freeIdents binds = nubOnKey id (concatMap (freeRhs . cbRhs) binds)
 bootPinnedImports :: [(String, String, String, Int, [String], [String])]
 bootPinnedImports =
   [ ("ghc-internal", "GHC.Internal.Char", "chr", 1, ["lifted"], ["lifted"])
+  -- Canonical @Num@ class selectors (unit\/module\/name only; the
+  -- matcher additionally requires namespace @v@ and no parent\/ord, so
+  -- a noncanonical same-named identity never matches): each is the
+  -- arity-1 dictionary selector returning the selected method, as
+  -- recorded in the real @boot-archive.jar@
+  -- @GHC\/Internal\/Num.link.json@ (kind @function@, @arity@ 1,
+  -- @arg_reps@\/@result_reps@ @[lifted]@).
+  , ("ghc-internal", "GHC.Internal.Num", "+", 1, ["lifted"], ["lifted"])
+  , ("ghc-internal", "GHC.Internal.Num", "-", 1, ["lifted"], ["lifted"])
+  , ("ghc-internal", "GHC.Internal.Num", "*", 1, ["lifted"], ["lifted"])
+  , ("ghc-internal", "GHC.Internal.Num", "negate", 1, ["lifted"], ["lifted"])
+  , ("ghc-internal", "GHC.Internal.Num", "abs", 1, ["lifted"], ["lifted"])
+  , ("ghc-internal", "GHC.Internal.Num", "signum", 1, ["lifted"], ["lifted"])
   ]
 
 -- | Build one import row: same-run modules contribute their analyzed
@@ -3362,7 +3392,18 @@ lowerCaseTail ctx env scrut binder ty alts res = do
   -- case and a literal arm under a poly\/alg case. Silently dropping
   -- such an arm would miscompile, so fail closed here.
   case ty of
-    MPrimAlt _
+    MPrimAlt rep
+      -- Addr# is unboxed, but an Addr carrier occupies a reference
+      -- lane. Bind it without entering the carrier as a thunk.
+      | repSpelling rep == "addr" -> case alts of
+          [MstgAlt MDefaultAlt [] body] -> do
+            (prelude, _) <- nonTailPrelude ctx ResR "addrCase" env $ \envA -> do
+              slot <- freshSlot SRef
+              rest <- lowerTail ctx (extendEnv [(binder, LRJava slot)] envA) body res
+              pure (takeR0Store slot ++ rest)
+            transfer <- lowerTail ctx env scrut ResR
+            pure (prelude ++ transfer)
+          _ -> refuseGen "address case requires one default alternative"
       | null dataAlts -> lowerWordCase ctx env scrut binder litAlts defBody res
       | otherwise -> refuseGen "data alternative in primitive case"
     MPolyAlt
@@ -3409,9 +3450,17 @@ lowerCaseTail ctx env scrut binder ty alts res = do
 --   before the arm runs.
 -- * @MVar@: at most one physical lane (a variable carries one
 --   register), lowered through its lane's argument path.
--- * @MOp@: only the single-word primop shape, and only when the
---   operation's declared result reps spell that one rep exactly;
---   multi-result primops refuse here.
+-- * @MOp@: a supported operation with exactly the declared physical
+--   result reps. State tokens have no physical lane.
+-- * Nested @MCase@\/@MLet@\/@MLetNoEscape@\/@MTick@ scrutinees:
+--   re-entered through the same typed continuation as @MApp@
+--   ('nonTailPrelude' at this case's physical 'shape', lanes grabbed
+--   from the fiber registers on resume) and lowered at exactly that
+--   shape with 'lowerTail'. No operand-stack shortcut carries the
+--   result across the suspension. A nested result whose lanes do
+--   not spell this shape refuses inside that lowering (variable or
+--   literal lane mismatch, tuple arity, call result shape), never
+--   coercing through the wrong register lane.
 --
 -- The case binder names the whole tuple and binds to 'LVoid', so
 -- any use of it refuses like the erased state token; void binders
@@ -3521,6 +3570,13 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
           pure (concatMap snd pairs ++ bodyOps)
         transfer <- lowerAppTail ctx env callee args shape
         pure (prelude ++ transfer)
+      nestedTuple scrutE = do
+        (prelude, _label) <- nonTailPrelude ctx shape "mcaseN" env $ \envA -> do
+          pairs <- mapM grabOne (zip physPairs (fieldIndices lanes))
+          bodyOps <- lowerTail ctx (armEnvFrom [p | (p, _) <- pairs] envA) body res
+          pure (concatMap snd pairs ++ bodyOps)
+        transfer <- lowerTail ctx env scrutE shape
+        pure (prelude ++ transfer)
       -- A state-only result has no carrier. A single reference is
       -- kept in a typed JVM local, exactly like the word path below.
       opState decl action = do
@@ -3549,6 +3605,10 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
     MUnboxedReturn scont args -> inlineTuple scont args
     MVar v -> inlineVar v
     MApp callee args -> appTuple callee args
+    MCase {} -> nestedTuple scrut
+    MLet {} -> nestedTuple scrut
+    MLetNoEscape {} -> nestedTuple scrut
+    MTick {} -> nestedTuple scrut
     MOp op args decl _
       | Just terminal <- lowerPanicCall ctx env op args decl ->
           if null physPairs then terminal else refuseGen "panic call result lanes"
@@ -3885,6 +3945,78 @@ lowerTail ctx env expr res = case expr of
   MTick _ inner -> lowerTail ctx env inner res
   MChargeBytes _ inner -> lowerTail ctx env inner res
   _ -> refuseGen "expression shape"
+
+-- | Masking-state query and current-thread identity primops, mirroring
+-- the Java @ExceptionFamily@ \/ @ThreadFamily@ emitters exactly:
+--
+-- * @getMaskingState# :: State# s -> (# State# s, Int# #)@
+--   (@Primops@ Spec (1,2,[VOID],[VOID,INT])): load the running fiber
+--   from local slot 1 (@CLoadRef 1@, the Java @aload(1)@ precedent),
+--   read its @public volatile int mask@ field (@Fiber.mask@, @Abi@
+--   0=unmasked, 1=masked-uninterruptible, 2=masked-interruptible,
+--   matching GHC @Exception.cmm@), and widen @i2l@ to the word lane,
+--   yielding a single @long@. The @volatile@ load is the JMM-correct
+--   read: it happens-after the owning carrier's volatile mask stores
+--   (see Note [Mask Publication \/ JMM Ordering] in @Fiber@), so the
+--   observed level is never older than the latest completed mask
+--   transition. This is a pure query: it stores nothing, installs no
+--   mask\/catch frame, polls or delivers no asynchronous exception,
+--   touches no Java interrupt status, and consults no signal handler
+--   (Haskell interruptibility lives solely in @Fiber.mask@ here).
+--
+-- * @myThreadId# :: State# RealWorld -> (# State# RealWorld, ThreadId# #)@
+--   (@Primops@ Spec (1,2,[VOID],[VOID,UNLIFTED])): load slot 1 and
+--   invoke @ThreadId.forFiber@, the H4 sole creation site
+--   (@(Lghcjvm\/rts\/Fiber;)Lghcjvm\/rts\/ThreadId;@), yielding a single
+--   reference. The memo fast path is a @volatile@ acquire load of
+--   @Fiber.threadId@ publishing the canonical holder; a cold miss
+--   allocates exactly one holder under @RtsLock.LOCK@ and fails closed
+--   on a null, scheduler-less, or unassigned fiber (the Java emitter
+--   is unconditional on the running fiber, which production dispatch
+--   always supplies allocator-owned). The Java carrier thread is never
+--   substituted for the Haskell fiber (INV-RTS-001): no
+--   @Thread.currentThread@ identity, no scheduler mutation beyond the
+--   holder memo, and no effect on masking or interruptibility.
+--
+-- Both take exactly one zero-width state token (the pinned @void#@
+-- global or an erased local, via 'argIsStateToken') emitting no lane,
+-- and require the exact physical result reps (@[int]@ \/ @[unlifted]@,
+-- void already filtered by the caller). Name outside the family is
+-- 'Nothing'; every malformed in-family shape (wrong arity, non-token
+-- state argument, mismatched result reps) refuses fail-closed.
+lowerMaskQuery :: MCtx -> LEnv -> String -> [MstgArg] -> [String] -> Maybe (GenM [COp])
+lowerMaskQuery _ctx env name args resReps
+  | name == "getMaskingState#" = Just $ do
+      _ <- checkRes ["int"]
+      case args of
+        [stArg] -> do
+          _ <- checkState stArg
+          pure [CLoadRef 1
+            , CGetField "ghcjvm/rts/Fiber" "mask" "I", CI2L]
+        _ -> refuseGen ("mask-query getMaskingState# arity: want 1"
+          ++ " (State#), saw " ++ show (length args)
+          ++ " (" ++ closureCoverage ++ ")")
+  | name == "myThreadId#" = Just $ do
+      _ <- checkRes ["unlifted"]
+      case args of
+        [stArg] -> do
+          _ <- checkState stArg
+          pure [CLoadRef 1
+            , CInvokeStatic "ghcjvm/rts/ThreadId" "forFiber"
+                "(Lghcjvm/rts/Fiber;)Lghcjvm/rts/ThreadId;"]
+        _ -> refuseGen ("mask-query myThreadId# arity: want 1"
+          ++ " (State#), saw " ++ show (length args)
+          ++ " (" ++ closureCoverage ++ ")")
+  | otherwise = Nothing
+  where
+    checkRes want
+      | resReps == want = pure ()
+      | otherwise = refuseGen ("mask-query " ++ name ++ " result reps "
+          ++ show resReps ++ ": want " ++ show want)
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen ("mask-query " ++ name
+          ++ " state argument is not the erased State# token")
 
 -- | Boot-closure panic primcalls: the exact @MPrimCall stg_paniczh@\/
 -- @stg_absentErrorzh@ operations of @GHC.Internal.Prim.Panic@,
@@ -4681,6 +4813,73 @@ lowerWArg ctx env arg = case arg of
       MOp op args _ _ -> lowerClosurePrimop ctx env op args
       _ -> refuseGen "word argument shape"
 
+-- Note [Int64 primops on the long lane]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family, validated against the Java @Primops.sizedSpecs@ table (the
+-- authoritative @Spec@ shapes), @SizedFamily@ emitters and the
+-- @PureWorkerLowering@ \/ @JvmDirectWorkerLowering@ legs: exactly
+-- @plusInt64#@, @subInt64#@, @timesInt64#@, @quotInt64#@, @remInt64#@
+-- (@binarySpec@ over @Rep.INT64@) and @uncheckedIShiftL64#@,
+-- @uncheckedIShiftRA64#@, @uncheckedIShiftRL64#@ (@shiftSpec@:
+-- @Int64# -> Int# -> Int64#@). Pinned-corpus occurrences
+-- (@demo-bootlib\/docs@): @plusInt64#@ 10, @subInt64#@ 15,
+-- @timesInt64#@ 1, @quotInt64#@ 7, @remInt64#@ 2,
+-- @uncheckedIShiftL64#@ 8, @uncheckedIShiftRA64#@ 3, every one with
+-- @result_reps [int64]@; @uncheckedIShiftRL64#@ has no corpus
+-- occurrence but the identical Java spec\/emitter shape.
+-- @quotInt64#@\/@remInt64#@ are corroborated (not invented):
+-- @sizedSpecs@ registers both for signed 64-bit lanes and
+-- @SizedFamily@ emits signed @ldiv@\/@lrem@ for every signed width,
+-- mirrored by the @PureWorkerLowering@ DIV arm. Arithmetic mirrors
+-- @EmitterSupport.narrowed@ at width 64, which is the identity
+-- (@narrow@ returns immediately at 64 bits), so the emitted forms
+-- are the raw long ops @ladd@\/@lsub@\/@lmul@\/@ldiv@\/@lrem@ with
+-- no mask or sign-extension sequence. Shifts mirror
+-- @EmitterSupport.shift@ verbatim: value, count, @l2i@, then
+-- @lshl@\/@lshr@\/@lushr@ (the JVM masks the count to 6 bits).
+-- A zero divisor faults through the JVM @ldiv@\/@lrem@ exactly as
+-- the eager Java leg and the existing @quotInt#@\/@remInt#@ kernel
+-- path; @MIN_VALUE \/ -1@ wraps, again per the JVM. Deliberately
+-- outside this family ('Nothing' below, fail-closed at the caller):
+-- @quotRemInt64#@ (@sizedSpecs@\/@SizedFamily@ emit the simultaneous
+-- pair only below 64 bits) and @negateInt64#@ (not an assigned
+-- member here). The declared result must be exactly @[int64]@;
+-- operands ride the word lane through 'lowerWArg', which refuses
+-- reference\/void variables, and the sequence leaves one long.
+lowerInt64Ops :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+              -> Maybe (GenM [COp])
+lowerInt64Ops ctx env name args reps
+  | name `notElem` [ "plusInt64#", "subInt64#", "timesInt64#"
+                   , "quotInt64#", "remInt64#"
+                   , "uncheckedIShiftL64#", "uncheckedIShiftRA64#"
+                   , "uncheckedIShiftRL64#" ] = Nothing
+  | otherwise = Just $ case (args, reps) of
+      ([aArg, bArg], ["int64"]) -> do
+        aOps <- lowerWArg ctx env aArg
+        bOps <- lowerWArg ctx env bArg
+        opOps <- int64OpOps name
+        pure (aOps ++ bOps ++ opOps)
+      _
+        | reps /= ["int64"] -> refuseGen
+            ("int64 primop " ++ name ++ " declares a non-int64 result ("
+              ++ closureCoverage ++ ")")
+        | otherwise -> refuseGen
+            ("int64 primop arity " ++ name ++ ": want 2, saw "
+              ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
+  where
+    int64OpOps :: String -> GenM [COp]
+    int64OpOps prim = case prim of
+      "plusInt64#" -> pure [CLAdd]
+      "subInt64#" -> pure [CLSub]
+      "timesInt64#" -> pure [CLMul]
+      "quotInt64#" -> pure [CLDiv]
+      "remInt64#" -> pure [CLRem]
+      "uncheckedIShiftL64#" -> pure [CL2I, CLShl]
+      "uncheckedIShiftRA64#" -> pure [CL2I, CLShr]
+      "uncheckedIShiftRL64#" -> pure [CL2I, CLShrL]
+      _ -> refuseGen ("int64 primop outside family " ++ prim
+        ++ " (" ++ closureCoverage ++ ")")
+
 -- Note [Pointer-identity primops]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Family, validated against the pinned JSTG corpus and both Java
@@ -5111,6 +5310,8 @@ statePrimop ctx env (MPrimOp name) args reps =
       use family = family ctx env name args physical
   in use lowerStateBytes <|> use lowerStateArrays <|> use lowerStateByteWrites
      <|> use lowerStateMutVars <|> use lowerPointerEq
+     <|> use lowerAddrMath <|> use lowerAddrLoads
+     <|> use lowerMaskQuery <|> use lowerInt64Ops
 statePrimop _ _ _ _ _ = Nothing
 
 checkStateResult :: ResShape -> [MstgRep] -> GenM [COp] -> GenM [COp]
@@ -5178,6 +5379,131 @@ byteArrayWordLoadCall name = lookup name
   , ("indexWordArray#", "indexWord")
   , ("indexWord8ArrayAsWord#", "asWord")
   ]
+
+-- Note [Addr arithmetic and comparison primops]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly the nine pure Addr primops of the Java
+-- compiler's @AddrAddFamily@ (@plusAddr#@, @minusAddr#@, @remAddr#@)
+-- and @EqAddrFamily@ (@eqAddr#@, @neAddr#@, @ltAddr#@, @leAddr#@,
+-- @gtAddr#@, @geAddr#@) @Primops@ specs: every row is @2 -> 1@, the
+-- address lanes ride the reference lane, the offset\/modulus lane
+-- rides the word lane, @plusAddr#@ returns the @[addr]@ rep and the
+-- other eight return @[int]@. Each row delegates every profile,
+-- bounds and signedness decision to the exact production
+-- @ghcjvm.rts.Addr@ entry it names, so no address is ever fabricated
+-- here and no object identity is converted to a numeric word:
+--
+-- * @plusAddr#@ -> @Addr.plus(J)Lghcjvm\/rts\/Addr;@: wraparound
+--   signed byte offset on the token in every profile (STATIC moves
+--   the offset within the same owner, MANAGED keeps the anchor,
+--   NATIVE requires the open owner); the offset is unchecked here
+--   and bounds-checked by the consuming read, exactly as in the RTS.
+-- * @minusAddr#@ -> @Addr.minus(Lghcjvm\/rts\/Addr;)J@: REFUSED on
+--   STATIC, cross-profile and distinct-native-owner pairs inside
+--   the RTS; MANAGED subtraction is anchor-scoped to one referent.
+-- * @remAddr#@ -> @Addr.rem(J)J@: unsigned remainder
+--   (@Long.remainderUnsigned@, GHC @mo_wordURem@) over the machine
+--   word (PURE token, or NATIVE absolute address); STATIC and
+--   MANAGED refuse inside the RTS, zero modulus refuses there too.
+-- * @eqAddr#@ \/ @neAddr#@ -> @Addr.eqCarrier(Object,Object)Z@:
+--   carrier-aware (Addr pairs by value incl. STATIC owner identity
+--   plus token and MANAGED referent identity plus token, cross-
+--   profile pairs false); @neAddr#@ is its exact inversion, the
+--   Java family's inverted-@eq@ branch.
+-- * @ltAddr#@ \/ @leAddr#@ \/ @gtAddr#@ \/ @geAddr#@ ->
+--   @Addr.lt\/le\/gt\/ge(Addr)Z@: unsigned order
+--   (@Long.compareUnsigned@ over @wordBitsValidated@); STATIC,
+--   cross-profile, distinct-owner and MANAGED pairs refuse inside
+--   the RTS -- never a token or identity shortcut here. Boolean
+--   results widen with @i2l@ onto the long word lane (@[int]@).
+--
+-- Address operands must be reference-lane variables (literals and
+-- closed-function values refuse: a fresh carrier would forge an
+-- identity the source never had); the offset\/modulus operand
+-- rides 'lowerWArg'. @int2Addr#@ and @addr2Int#@ stay outside the
+-- family ('Nothing' below): they are target-defined\/UNRESOLVED in
+-- the RTS and refuse fail-closed at the call site.
+lowerAddrMath :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+              -> Maybe (GenM [COp])
+lowerAddrMath ctx env name args resReps
+  | name `elem` familyNames = Just $ do
+      _ <- checkReps (if name == "plusAddr#" then ["addr"] else ["int"])
+      case (name, args) of
+        ("plusAddr#", [aArg, nArg]) -> do
+          aOps <- addrOperand aArg
+          nOps <- lowerWArg ctx env nArg
+          pure (aOps ++ [CCheckCast "ghcjvm/rts/Addr"] ++ nOps ++
+            [ CInvokeVirtual "ghcjvm/rts/Addr" "plus"
+                "(J)Lghcjvm/rts/Addr;" ])
+        ("remAddr#", [aArg, mArg]) -> do
+          aOps <- addrOperand aArg
+          mOps <- lowerWArg ctx env mArg
+          pure (aOps ++ [CCheckCast "ghcjvm/rts/Addr"] ++ mOps ++
+            [ CInvokeVirtual "ghcjvm/rts/Addr" "rem" "(J)J" ])
+        ("minusAddr#", [aArg, bArg]) -> do
+          aOps <- addrOperand aArg
+          bOps <- addrOperand bArg
+          pure (aOps ++ [CCheckCast "ghcjvm/rts/Addr"]
+            ++ bOps ++ [CCheckCast "ghcjvm/rts/Addr"]
+            ++ [ CInvokeVirtual "ghcjvm/rts/Addr" "minus"
+                   "(Lghcjvm/rts/Addr;)J" ])
+        ("eqAddr#", [aArg, bArg]) -> do
+          aOps <- addrOperand aArg
+          bOps <- addrOperand bArg
+          pure (aOps ++ bOps ++
+            [ CInvokeStatic "ghcjvm/rts/Addr" "eqCarrier"
+                "(Ljava/lang/Object;Ljava/lang/Object;)Z"
+            , CI2L ])
+        ("neAddr#", [aArg, bArg]) -> do
+          aOps <- addrOperand aArg
+          bOps <- addrOperand bArg
+          pure (aOps ++ bOps ++
+            [ CInvokeStatic "ghcjvm/rts/Addr" "eqCarrier"
+                "(Ljava/lang/Object;Ljava/lang/Object;)Z"
+            , CI2L, CPushLong 1, CLXor ])
+        (ordName, [aArg, bArg])
+          | ordName `elem` ["ltAddr#", "leAddr#", "gtAddr#", "geAddr#"] -> do
+            aOps <- addrOperand aArg
+            bOps <- addrOperand bArg
+            pure (aOps ++ [CCheckCast "ghcjvm/rts/Addr"]
+              ++ bOps ++ [CCheckCast "ghcjvm/rts/Addr"]
+              ++ [ CInvokeVirtual "ghcjvm/rts/Addr" (ordMethod ordName)
+                     "(Lghcjvm/rts/Addr;)Z"
+                 , CI2L ])
+        _ -> refuseGen ("addr-math primop " ++ name ++ " arity: want 2, saw "
+          ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
+  | otherwise = Nothing
+  where
+    familyNames = ["plusAddr#", "minusAddr#", "eqAddr#", "ltAddr#"
+                  , "leAddr#", "geAddr#", "gtAddr#", "neAddr#", "remAddr#"]
+    checkReps want = liftEither
+      (if resReps == want then Right ()
+       else Left ("production-rts: addr-math primop " ++ name
+         ++ " result reps: want " ++ show want ++ ", saw " ++ show resReps
+         ++ " (" ++ closureCoverage ++ ")"))
+    ordMethod ordName = case ordName of
+      "ltAddr#" -> "lt"; "leAddr#" -> "le"
+      "gtAddr#" -> "gt"; _ -> "ge"
+    -- One address operand: a variable on a reference lane, or a
+    -- statics-slot variable. Literals refuse (each would mint a
+    -- fresh carrier identity), closed functions refuse (a fresh
+    -- Pap per mention), and word\/void variables refuse in
+    -- 'lowerRArg'.
+    addrOperand :: MstgArg -> GenM [COp]
+    addrOperand arg@(MVarArg ident) =
+      case lookup (locKey ident) (leLocs env) of
+        Just (LFun _) -> refuseGen
+          ("addr-math operand for " ++ name
+            ++ " is a closed function value (" ++ closureCoverage ++ ")")
+        Just _ -> lowerRArg ctx env arg
+        Nothing -> case lookupStaticSlot ctx ident of
+          Just _ -> lowerRArg ctx env arg
+          Nothing -> refuseGen
+            ("addr-math operand for " ++ name ++ " is unbound "
+              ++ miName ident ++ " (" ++ closureCoverage ++ ")")
+    addrOperand _ = refuseGen
+      ("addr-math operand for " ++ name
+        ++ " must be a variable (" ++ closureCoverage ++ ")")
 
 -- Note [Stateful byte-array primops]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5300,6 +5626,140 @@ lowerByteArrayWordLoad ctx env name args =
     byteArrayCarrierOps _ _ _ =
       refuseGen ("byte-array load carrier for " ++ name
         ++ " must be a variable")
+
+-- Note [Addr loads in the production tier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly the @Addr@ load primops below, mirroring the
+-- Java compiler families (@OffAddrFamily@, @OffAddr16Family@,
+-- @OffAddr32ByteFamily@, @OffAddr64Family@, @WideCharFamily@,
+-- @ReadWord8Family@, @IndexCharFamily@) onto the public instance
+-- methods of @ghcjvm.rts.Addr@ (Loader guest-allowlisted; no direct
+-- FFM here, every profile\/bounds\/span refusal stays in the RTS
+-- method). The carrier rides the reference lane with the same
+-- @checkcast ghcjvm\/rts\/Addr@ the Java emitters emit, the offset
+-- \/index rides the word lane, and the trailing @State#@ of a
+-- @read*#@ emits no lane and must be the erased token
+-- ('argIsStateToken'):
+--
+-- * 1-byte byte-offset group -> @readInt8Off(J)B@: @readInt8*@ names
+--   sign-extend (@i2l@); @Char#@\/@Word8#@ names zero-extend
+--   (the Java @sipush 0xFF; iand; i2l@, spelled on the long lane
+--   here: @i2l@ then @& 0xFF@, bit-identical for a byte load).
+-- * @indexCharOffAddr#@ -> @readCharOff(J)C@ then @i2l@ (the one
+--   STATIC\/read-only-NATIVE NUL-terminator load; a distinct entry
+--   from the mutable 1-byte group above, never conflated).
+-- * 4-byte element group -> @readWideCharOff(J)J@ (index scaled x4
+--   and zero-extended inside the RTS entry): @Int32#@ names
+--   re-sign-extend (@l2i\/i2l@); @Word32#@\/@Float#@\/WideChar pass
+--   the zero-extended bits through bit-exact.
+-- * 4-byte byte-offset @Word8As*@ group -> @readInt32OffAt(J)J@
+--   (sign-extending RTS load): @AsInt32#@ re-sign-extends;
+--   @AsWord32#@\/@AsWideChar#@\/@AsFloat#@ mask @& 0xFFFFFFFF@.
+-- * 2-byte element group -> @readInt16Off(J)J@ (sign-extended RTS
+--   load): @Int16#@ passes through; @Word16#@ masks @& 0xFFFF@.
+--   The byte-offset @AsInt16#\/AsWord16#@ twins use
+--   @readInt16OffAt(J)J@ identically.
+-- * 8-byte element group -> @readInt64Off(J)J@ (index scaled x8 in
+--   the RTS entry; all five lanes @Int#\/Word#\/Int64#\/Word64#\/
+--   Double#@ pass the 64 bits through, Double as raw bits). The
+--   byte-offset @Word8As*@ twins use @readInt64OffAt(J)J@.
+--
+-- Writes and @indexStablePtrOffAddr#@
+-- (reference-result pointer-cell loads) and the vector
+-- @index*OffAddr#@ forms are deliberately absent: those names
+-- return 'Nothing' here. Result reps arrive already void-filtered
+-- and are checked strictly against each name's single physical
+-- result; carriers must be variables (the ANF shape).
+
+-- | Addr load lowering. 'Nothing' for a name outside the family
+-- above; 'Just' of a refusal for a malformed in-family call
+-- (arity, result reps, carrier shape, state token); otherwise
+-- 'Just' an action leaving a single @long@ on the stack.
+lowerAddrLoads :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+               -> Maybe (GenM [COp])
+lowerAddrLoads ctx env name args reps =
+  case lookup name addrLoadSpecs of
+    Nothing -> Nothing
+    Just (stateful, meth, desc, post, wantRep) -> Just $ do
+      _ <- liftEither (if reps == [wantRep] then Right ()
+        else Left ("addr load result reps " ++ name ++ ": want ["
+          ++ wantRep ++ "], saw " ++ show reps))
+      let load = loadOps meth desc post
+      case args of
+        [carrier, idx, st] | stateful -> stateToken st >> load carrier idx
+        [carrier, idx] | not stateful -> load carrier idx
+        _ -> refuseGen ("addr load arity " ++ name ++ ": want "
+          ++ (if stateful then "3" else "2") ++ ", saw " ++ show (length args))
+  where
+    -- Stateful, Addr method, descriptor, extension instructions, result rep.
+    addrLoadSpecs =
+      [ ("readInt8OffAddr#", (True, "readInt8Off", "(J)B", [CI2L], "int8"))
+      , ("indexInt8OffAddr#", (False, "readInt8Off", "(J)B", [CI2L], "int8"))
+      , ("readCharOffAddr#", (True, "readInt8Off", "(J)B", [CI2L, CPushLong 255, CLAnd], "word"))
+      , ("readWord8OffAddr#", (True, "readInt8Off", "(J)B", [CI2L, CPushLong 255, CLAnd], "word8"))
+      , ("readWord8OffAddrAsChar#", (True, "readInt8Off", "(J)B", [CI2L, CPushLong 255, CLAnd], "word"))
+      , ("indexWord8OffAddr#", (False, "readInt8Off", "(J)B", [CI2L, CPushLong 255, CLAnd], "word8"))
+      , ("indexWord8OffAddrAsChar#", (False, "readInt8Off", "(J)B", [CI2L, CPushLong 255, CLAnd], "word"))
+      , ("indexCharOffAddr#", (False, "readCharOff", "(J)C", [CI2L], "word"))
+      , ("readWideCharOffAddr#", (True, "readWideCharOff", "(J)J", [], "word"))
+      , ("indexWideCharOffAddr#", (False, "readWideCharOff", "(J)J", [], "word"))
+      , ("readInt32OffAddr#", (True, "readWideCharOff", "(J)J", [CL2I, CI2L], "int32"))
+      , ("indexInt32OffAddr#", (False, "readWideCharOff", "(J)J", [CL2I, CI2L], "int32"))
+      , ("readWord32OffAddr#", (True, "readWideCharOff", "(J)J", [], "word32"))
+      , ("indexWord32OffAddr#", (False, "readWideCharOff", "(J)J", [], "word32"))
+      , ("readFloatOffAddr#", (True, "readWideCharOff", "(J)J", [], "float"))
+      , ("indexFloatOffAddr#", (False, "readWideCharOff", "(J)J", [], "float"))
+      , ("readWord8OffAddrAsInt32#", (True, "readInt32OffAt", "(J)J", [CL2I, CI2L], "int32"))
+      , ("indexWord8OffAddrAsInt32#", (False, "readInt32OffAt", "(J)J", [CL2I, CI2L], "int32"))
+      , ("readWord8OffAddrAsWord32#", (True, "readInt32OffAt", "(J)J", [CPushLong 4294967295, CLAnd], "word32"))
+      , ("indexWord8OffAddrAsWord32#", (False, "readInt32OffAt", "(J)J", [CPushLong 4294967295, CLAnd], "word32"))
+      , ("readWord8OffAddrAsWideChar#", (True, "readInt32OffAt", "(J)J", [CPushLong 4294967295, CLAnd], "word"))
+      , ("indexWord8OffAddrAsWideChar#", (False, "readInt32OffAt", "(J)J", [CPushLong 4294967295, CLAnd], "word"))
+      , ("readWord8OffAddrAsFloat#", (True, "readInt32OffAt", "(J)J", [CPushLong 4294967295, CLAnd], "float"))
+      , ("indexWord8OffAddrAsFloat#", (False, "readInt32OffAt", "(J)J", [CPushLong 4294967295, CLAnd], "float"))
+      , ("readInt16OffAddr#", (True, "readInt16Off", "(J)J", [], "int16"))
+      , ("indexInt16OffAddr#", (False, "readInt16Off", "(J)J", [], "int16"))
+      , ("readWord16OffAddr#", (True, "readInt16Off", "(J)J", [CPushLong 65535, CLAnd], "word16"))
+      , ("indexWord16OffAddr#", (False, "readInt16Off", "(J)J", [CPushLong 65535, CLAnd], "word16"))
+      , ("readWord8OffAddrAsInt16#", (True, "readInt16OffAt", "(J)J", [], "int16"))
+      , ("indexWord8OffAddrAsInt16#", (False, "readInt16OffAt", "(J)J", [], "int16"))
+      , ("readWord8OffAddrAsWord16#", (True, "readInt16OffAt", "(J)J", [CPushLong 65535, CLAnd], "word16"))
+      , ("indexWord8OffAddrAsWord16#", (False, "readInt16OffAt", "(J)J", [CPushLong 65535, CLAnd], "word16"))
+      , ("readIntOffAddr#", (True, "readInt64Off", "(J)J", [], "int"))
+      , ("indexIntOffAddr#", (False, "readInt64Off", "(J)J", [], "int"))
+      , ("readWordOffAddr#", (True, "readInt64Off", "(J)J", [], "word"))
+      , ("indexWordOffAddr#", (False, "readInt64Off", "(J)J", [], "word"))
+      , ("readInt64OffAddr#", (True, "readInt64Off", "(J)J", [], "int64"))
+      , ("indexInt64OffAddr#", (False, "readInt64Off", "(J)J", [], "int64"))
+      , ("readWord64OffAddr#", (True, "readInt64Off", "(J)J", [], "word64"))
+      , ("indexWord64OffAddr#", (False, "readInt64Off", "(J)J", [], "word64"))
+      , ("readDoubleOffAddr#", (True, "readInt64Off", "(J)J", [], "double"))
+      , ("indexDoubleOffAddr#", (False, "readInt64Off", "(J)J", [], "double"))
+      , ("readWord8OffAddrAsInt#", (True, "readInt64OffAt", "(J)J", [], "int"))
+      , ("indexWord8OffAddrAsInt#", (False, "readInt64OffAt", "(J)J", [], "int"))
+      , ("readWord8OffAddrAsWord#", (True, "readInt64OffAt", "(J)J", [], "word"))
+      , ("indexWord8OffAddrAsWord#", (False, "readInt64OffAt", "(J)J", [], "word"))
+      , ("readWord8OffAddrAsInt64#", (True, "readInt64OffAt", "(J)J", [], "int64"))
+      , ("indexWord8OffAddrAsInt64#", (False, "readInt64OffAt", "(J)J", [], "int64"))
+      , ("readWord8OffAddrAsWord64#", (True, "readInt64OffAt", "(J)J", [], "word64"))
+      , ("indexWord8OffAddrAsWord64#", (False, "readInt64OffAt", "(J)J", [], "word64"))
+      , ("readWord8OffAddrAsDouble#", (True, "readInt64OffAt", "(J)J", [], "double"))
+      , ("indexWord8OffAddrAsDouble#", (False, "readInt64OffAt", "(J)J", [], "double"))
+      , ("readAddrOffAddr#", (True, "readAddrOff", "(J)Lghcjvm/rts/Addr;", [], "addr"))
+      , ("indexAddrOffAddr#", (False, "readAddrOff", "(J)Lghcjvm/rts/Addr;", [], "addr"))
+      ]
+    stateToken arg0
+      | primStateToken env arg0 = pure ()
+      | otherwise = refuseGen ("addr load state token for " ++ name
+          ++ " is not the erased State# token")
+    loadOps meth desc post carrier idx = do
+      carrierOps <- case carrier of
+        MVarArg _ -> lowerRArg ctx env carrier
+        _ -> refuseGen ("addr load carrier for " ++ name
+          ++ " must be a variable")
+      idxOps <- lowerWArg ctx env idx
+      pure (carrierOps ++ [CCheckCast "ghcjvm/rts/Addr"] ++ idxOps
+          ++ [CInvokeVirtual "ghcjvm/rts/Addr" meth desc] ++ post)
 
 -- Note [Stateful byte-array primops in the production tier]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5934,9 +6394,9 @@ lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) 
   -- (@Thunk.enterForCaseReturn@ -- ENTER declines blackhole and
   -- update via the dispatcher), exactly the lexical zero-argument
   -- shapes in 'lowerHigherOrderTail'. Applying a CAF cell to
-  -- arguments (the Java compiler's enter-then-apply thunk call)
-  -- is staged in this tier and refuses by name; the cell is never
-  -- delivered as if it were already a function value.
+  -- arguments uses the ordinary higher-order apply path. Apply
+  -- enters a Thunk itself, saving the arguments on the Haskell
+  -- stack before forcing the shared cell.
   --
   -- An @addr@\/@static@ slot is already WHNF (the Linker-filled
   -- @Addr@ object \/ shared @Con@; 'staticSlotLoad' checkcasts to
@@ -5953,8 +6413,15 @@ lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) 
         GenM (\st -> Right (ops ++ [CStoreRef sSlot] ++ forceOps, st))
       ([], _) -> refuseGen ("zero-argument CAF in word position "
         ++ miName callee)
-      _ -> refuseGen ("CAF applied to arguments staged ("
-        ++ closureCoverage ++ "): " ++ miName callee)
+      _ | Just cb <- Map.lookup (locKey callee) (mcTops ctx)
+                   <|> (snd <$> Map.lookup (locKey callee) (mcOthers ctx))
+        , MClosure { rhsBody = MCon {} } <- cbRhs cb ->
+            refuseGen ("CAF applied to arguments returns a constructor: " ++ miName callee)
+        | otherwise -> do
+            ops <- staticSlotLoad ctx callee
+            slotId <- freshSlot SRef
+            transfer <- lowerHigherOrderTail ctx env (LRJava slotId) args res
+            pure (ops ++ [CStoreRef slotId] ++ transfer)
     Just slot -> case (args, res) of
       ([], ResR) -> deliverR <$> staticSlotLoad ctx callee
       ([], _) -> refuseGen ("zero-argument static value in word position "

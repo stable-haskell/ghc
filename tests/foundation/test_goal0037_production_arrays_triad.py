@@ -20,6 +20,7 @@ HS = """{-# LANGUAGE MagicHash, UnboxedTuples #-}
 module ArrayMod where
 import GHC.Prim (Int#, Word#, State#,
   newByteArray#, writeWordArray#, readWordArray#, newArray#, writeArray#, readArray#, (*#),
+  RealWorld, Addr#, neAddr#, plusAddr#, indexWord8OffAddr#, word8ToWord#, getMaskingState#,
   newMutVar#, readMutVar#, writeMutVar#, reallyUnsafePtrEquality#)
 {-# NOINLINE byteWord #-}
 byteWord :: Int# -> Word# -> State# s -> (# State# s, Word# #)
@@ -39,6 +40,12 @@ cell z w s0 = case newMutVar# z s0 of
 {-# NOINLINE identical #-}
 identical :: Int -> Int -> Int#
 identical x y = reallyUnsafePtrEquality# x y
+different :: Addr# -> Addr# -> Int#
+different x y = neAddr# x y
+byteAt :: Addr# -> Int# -> Word#
+byteAt a n = word8ToWord# (indexWord8OffAddr# (plusAddr# a n) 0#)
+maskValue :: State# RealWorld -> (# State# RealWorld, Int# #)
+maskValue s = getMaskingState# s
 """
 ILLTYPED = """{-# LANGUAGE MagicHash, UnboxedTuples #-}
 module IllMod where
@@ -56,7 +63,7 @@ public class ArrayProbe {
       .getConstructor(Info[].class, Object[].class, Info[].class)
       .newInstance(new Info[0], new Object[0], new Info[0]);
     Info info = null;
-    for (int k = 0; k < 4; ++k) { Info i = code.info(k);
+    for (int k = 0; k < 7; ++k) { Info i = code.info(k);
       if (i != null && ("ArrayMod." + a[0]).equals(i.name)) info = i; }
     ck(info != null, "INFO-MISSING ArrayMod." + a[0]);
     Fiber f = new Fiber(65536L, 1024, true); ck(f.reserve(2, 2), "reserve");
@@ -84,6 +91,23 @@ public class ArrayProbe {
         f.pushInfo(Stop.frame(1, 0)); f.next = info;
         ck(Dispatcher.run(f) == Abi.DONE, "ptrEq DONE");
         ck(f.w[0] == (same ? 1L : 0L), "ptrEq result"); }
+      case "different" -> {
+        Addr x = Addr.staticBytes(new byte[]{9, 10});
+        int offset = Integer.parseInt(a[1]);
+        f.r[0] = x; f.r[1] = x.plus(offset);
+        f.pushInfo(Stop.frame(1, 0)); f.next = info;
+        ck(Dispatcher.run(f) == Abi.DONE, "neAddr DONE");
+        ck(f.w[0] == offset, "neAddr must return 0 or 1, got " + f.w[0]); }
+      case "byteAt" -> {
+        f.r[0] = Addr.staticBytes(new byte[]{42, -1}); f.w[0] = 1;
+        f.pushInfo(Stop.frame(1, 0)); f.next = info;
+        ck(Dispatcher.run(f) == Abi.DONE, "byteAt DONE");
+        ck(f.w[0] == 255L, "byteAt must zero extend"); }
+      case "maskValue" -> {
+        int mask = Integer.parseInt(a[1]); f.mask = mask;
+        f.pushInfo(Stop.frame(1, 0)); f.next = info;
+        ck(Dispatcher.run(f) == Abi.DONE, "mask DONE");
+        ck(f.w[0] == mask, "mask changed"); }
       default -> throw new AssertionError("INFO-MISSING ArrayMod." + a[0]);
     }
     System.out.println("ARRAY-OK " + a[0]);
@@ -119,7 +143,7 @@ class LiveArraysTriadTest(unittest.TestCase):
             self.assertEqual(sorted(n for n in jar.namelist() if n.endswith(".class")), ["hs/main/ArrayMod.class"])
             rows = json.loads(jar.read("hs/main/ArrayMod.link.json"))["bindings"]
             self.assertCountEqual([r["id"]["name"] for r in rows if r["kind"] == "function"],
-                                  ["byteWord", "arrLifted", "cell", "identical"])
+                                  ["byteWord", "arrLifted", "cell", "identical", "different", "byteAt", "maskValue"])
             self.assertIn("LOADER-OK hs/main/ArrayMod", self.java("LoaderProbe", "arrays.jar", "hs/main/ArrayMod"))
 
     def compile(self, *inputs, ok=True, out="arrays.jar"):
@@ -156,6 +180,13 @@ class LiveArraysTriadTest(unittest.TestCase):
         self.assertEqual(self.java("ArrayProbe", "cell").strip(), "ARRAY-OK cell")
         for same in ("true", "false"):
             self.assertEqual(self.java("ArrayProbe", "identical", same).strip(), "ARRAY-OK identical")
+
+    def test_address_and_mask_results(self):
+        for offset in ("1", "0"):
+            self.java("ArrayProbe", "different", offset)
+        self.java("ArrayProbe", "byteAt")
+        for mask in ("0", "1", "2"):
+            self.java("ArrayProbe", "maskValue", mask)
 
     def test_negative_illtyped_malformed_and_truncated_refused(self):
         (self.cwd / "IllMod.hs").write_text(ILLTYPED, encoding="utf-8")

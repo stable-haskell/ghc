@@ -132,6 +132,38 @@ class LinkabiProductionTriadTest(unittest.TestCase):
         for given, want in (("41", "42"), ("4294967295", "4294967296"), ("9223372036854775807", "-9223372036854775808")):
             self.assertEqual(self.java("ghcjvm.rts.Main", "two.jar", "UMain.entry", given).strip(), want)
 
+    def test_boxed_num_selector_with_boot_dictionary(self):
+        src = """{-# LANGUAGE MagicHash #-}
+module Boxed where
+import GHC.Exts (Int(I#), Int#)
+{-# NOINLINE answer #-}
+answer :: Int -> Int
+answer x = x + 1
+entry :: Int# -> Int#
+entry x = case answer (I# x) of I# y -> y
+"""
+        path = self.cwd / "Boxed.hs"
+        path.write_text(src, encoding="utf-8")
+        self.compile("Boxed.hs", mode=("--make", "-c"))
+        self.assertIn("LOADER-OK hs/main/Boxed",
+                      self.java("LoaderProbe", "two.jar", "hs/main/Boxed"))
+        # --make -c produces a library. The RTS reads the dependency
+        # manifests from the program jar, independently of its classpath.
+        shutil.copyfile(self.cwd / "boot.jar", self.cwd / "linked.jar")
+        with zipfile.ZipFile(self.cwd / "two.jar") as lib, zipfile.ZipFile(
+            self.cwd / "linked.jar", "a"
+        ) as program:
+            guests = [n for n in lib.namelist() if n.startswith("hs/")]
+            self.assertCountEqual(guests, ["hs/main/Boxed.class", "hs/main/Boxed.link.json"])
+            for guest in guests:
+                self.assertNotIn(guest, program.namelist())
+                program.writestr(guest, lib.read(guest))
+        for x, want in [(41, 42), (-1, 0), ((1 << 63) - 1, -(1 << 63))]:
+            actual = self.java("ghcjvm.rts.Main", "linked.jar", "Boxed.entry", str(x))
+            self.assertEqual(actual.strip(), str(want))
+        path.write_text(src.replace("x + 1", "x + True"), encoding="utf-8")
+        self.compile("Boxed.hs", mode=("--make", "-c"), ok=False)
+
     def test_oversaturated_selector(self):
         # The first argument chooses a function. The remaining two
         # arguments apply to that function, in order. A swap changes

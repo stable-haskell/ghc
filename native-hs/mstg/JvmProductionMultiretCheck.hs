@@ -111,7 +111,8 @@ checks =
   , ("-app-rep-mismatch", bad "do not disambiguate" (runC (tupleCons 2) [pairFun, fun xA ["int"] (mc (MApp (top "pairf") [MVarArg xId]) soloCon [iB] 1 (plus1 fId))]))
   , ("-app-missing-reps", bad "missing disambiguation" (run (mc (MApp (top "nope") [MVarArg xId]) soloCon [iB] 1 (plus1 fId)) xA ["int"]))
   , ("-op-multi", bad "multi primop scrutinee" (run (mc (MOp (MPrimOp "+#") [MVarArg xId, intL "1"] [MstgRep "int", MstgRep "int"] Nothing) pairCon [iB, gB] 2 add2) xA ["int"]))
-  , ("-nested-scrut", bad "multi scrutinee shape" (run (mc (MCase (MVar xId) (b "ds" ["int"] 9) (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] (MVar xId)]) soloCon [iB] 1 (plus1 fId)) xA ["int"]))
+  , ("+nested-scrut", isR (run (mc (MCase (MVar xId) (b "ds" ["int"] 9) (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] (MVar xId)]) soloCon [iB] 1 (plus1 fId)) xA ["int"]))
+  , ("-nested-scrut-lane", bad "variable lane mismatch" (run (mc (MCase (MVar xId) (b "ds" ["int"] 9) (MPrimAlt (MstgRep "int")) [MstgAlt MDefaultAlt [] (MVar xId)]) soloCon [lB] 1 (MVar yId)) xA ["lifted"]))
   , ("-lane-mismatch", bad "reference argument is a word" (run (mc (MVar xId) soloCon [lB] 1 (MVar yId)) xA ["lifted"]))
   , ("-bad-rep", bad "bogus" (run (mc (MCon soloCon [intL "1"]) soloCon [b "f" ["bogus"] 3] 1 (plus1 fId)) [] ["int"]))
   ]
