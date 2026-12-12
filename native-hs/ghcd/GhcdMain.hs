@@ -2079,16 +2079,14 @@ compileRoot mcfg cfg targets prof topo byName rootName = do
   -- other targets refuse cleanly instead of inventing an entry.
   let topNames = [miName (binderIdent b) | mm <- modules, MBindGroup _r binds <- mstgItems mm, MstgBind b _rhs <- binds]
       libraryMode = not (mkEntrySet mcfg) && "entry" `notElem` topNames && "main" `notElem` topNames
-  arts <- if libraryMode
-    then case targets of
-      [TargetJvmJar] -> case modules of
-        (m0 : _rest) -> do
-          pair <- eitherOrRefuse (compileModulesToBootClasses modules)
-          _ <- verifyBootClassesPar jobs pair >>= eitherOrRefuse
-          jar <- eitherOrRefuse (packBootJar pair)
-          pure [TargetArtifact TargetJvmJar jar m0]
-        [] -> refuseBackend "make: library -c: no input modules" >> exitFailure
-      _other -> refuseBackend "make: library -c without --entry/entry/main needs --target=jvm (boot-archive jar)" >> exitFailure
+  arts <- if libraryMode && targets == [TargetJvmJar]
+    then case modules of
+      (m0 : _rest) -> do
+        pair <- eitherOrRefuse (compileModulesToBootClasses modules)
+        _ <- verifyBootClassesPar jobs pair >>= eitherOrRefuse
+        jar <- eitherOrRefuse (packBootJar pair)
+        pure [TargetArtifact TargetJvmJar jar m0]
+      [] -> refuseBackend "make: library -c: no input modules" >> exitFailure
     else do
       let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
           opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True

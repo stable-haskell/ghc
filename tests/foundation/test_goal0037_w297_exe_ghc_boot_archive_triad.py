@@ -121,6 +121,12 @@ class BootArchiveTriad(unittest.TestCase):
         self.assertEqual(p.returncode, 0, (p.stdout + p.stderr)[-2000:])
         self.assertFalse(self.hits.exists(), "poisoned toolchain invoked during -c library compile")
         self.assert_jar(jar)
+
+    def test_regression_make_c_multitarget_library_allowed(self):
+        od = self.work / "od-multi"
+        p = run([str(BIN), "--make", "-c", "--target=jvm", "--target=llvm", "--target=clr", "--target=wasmgc", "-odir", str(od), "Lib.hs"], self.work, timeout=600, env=self.env)
+        self.assertEqual(p.returncode, 0, (p.stdout + p.stderr)[-2000:])
+        self.assertTrue((od / "Lib.jar").is_file() and (od / "Lib.bc").is_file())
     def test_regression_no_boot_flag_refuses_prune(self):
         p, jar = self.exe("plain", ["--target=jvm", "-o", "OUT", "Lib.jstg.json", "Util.jstg.json"])
         self.assertNotEqual(p.returncode, 0); self.assertFalse(jar.exists())
