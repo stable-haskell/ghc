@@ -1559,7 +1559,7 @@ public final class MallocOps {
   private static boolean isFdBaseName(String cand) {
     return switch (cand) {
       case "write", "read", "close", "lseek", "dup", "dup2", "ftruncate", "fsync", "_exit",
-          "exit" -> true;
+          "openat", "mkfifo", "exit" -> true;
       default -> false;
     };
   }
@@ -4900,8 +4900,8 @@ public final class MallocOps {
           "__hscore_o_tmpfile", "__hscore_o_accmode",
           "rts_isThreaded", "rintDouble", "rintFloat", "debugBelch2",
           "createAdjustor", "freeHaskellFunctionPtr", "<wrapper>", "wrapper",
-          "hs_spt_lookup", "hs_spt_key_count", "hs_spt_keys",
-          "hs_try_putmvar" ->
+          "hs_spt_lookup", "hs_spt_key_count", "hs_spt_keys", "hs_spt_insert",
+          "hs_try_putmvar", "openat", "mkfifo", "_NSGetExecutablePath", "__hscore_open" ->
         true;
       default -> false;
     };
@@ -6301,6 +6301,45 @@ public final class MallocOps {
         }
         return (long) PosixFdOps.pipe(pipeAddr);
       }
+      case "openat" -> {
+        // W298: openat(2) through the frozen-candidate PosixFdOps binding
+        // (never the generic defaultLookup plan): (dirfd, path, flags, mode).
+        if (!(args.length >= 3 && args[0] instanceof Number odir
+            && args[1] instanceof Addr opath && args[2] instanceof Number oflags)) {
+          throw new IllegalStateException("REFUSED: openat needs (dirfd, path Addr, flags)");
+        }
+        long omode = args.length >= 4 && args[3] instanceof Number om ? om.longValue() : 0L;
+        return (long) PosixFdOps.openat(odir.longValue(), opath, oflags.longValue(), omode);
+      }
+      case "mkfifo" -> {
+        // W298: mkfifo(2) through PosixFdOps (path Addr, mode).
+        if (!(args.length >= 2 && args[0] instanceof Addr mpath
+            && args[1] instanceof Number mmode)) {
+          throw new IllegalStateException("REFUSED: mkfifo needs (path Addr, mode)");
+        }
+        return (long) PosixFdOps.mkfifo(mpath, mmode.longValue());
+      }
+      case "write" -> {
+        // W298: write(2) on a NATIVE buffer rides the PosixFdOps binding
+        // (buffered-stdout/ordering discipline included); any other
+        // carrier shape falls through to the generic plan below, exactly
+        // as before (never a silent drop).
+        if (args.length >= 3 && args[0] instanceof Number wfd && args[1] instanceof Addr wbuf
+            && args[2] instanceof Number wcount
+            && wbuf.profile() == Addr.Profile.NATIVE) {
+          return PosixFdOps.write(wfd.longValue(), wbuf, wcount.longValue());
+        }
+      }
+      case "_NSGetExecutablePath" -> {
+        // W298: Darwin executable-path row through PosixFdOps (frozen
+        // PosixLibcLookup candidates only, never defaultLookup).
+        if (!(args.length >= 2 && args[0] instanceof Addr ebuf
+            && args[1] instanceof Addr esz)) {
+          throw new IllegalStateException(
+              "REFUSED: _NSGetExecutablePath needs (buf Addr, bufsize Addr)");
+        }
+        return (long) PosixFdOps.executablePath(ebuf, esz);
+      }
       case "performGC_" -> {
         // W297 alias row: advisory GC record (Weak.performGc is the
         // suspending Codegen leg; this boxed path only records).
@@ -6399,7 +6438,19 @@ public final class MallocOps {
         setNativeErrno(val);
         return null;
       }
-      case "__hscore_open" -> symbol = cleanSym = "open";
+      case "__hscore_open" -> {
+        // W298: the __hscore_open wrapper row (HsBase.h: open(2)) rides the
+        // frozen-candidate PosixFdOps.open binding on the native-path
+        // shape; any other carrier shape keeps the legacy generic "open"
+        // plan below (never a silent drop, never a defaultLookup bypass
+        // on the pinned shape).
+        if (args.length >= 3 && args[0] instanceof Addr hpath
+            && args[1] instanceof Number hflags && args[2] instanceof Number hmode
+            && hpath.profile() == Addr.Profile.NATIVE) {
+          return (long) PosixFdOps.open(hpath, hflags.longValue(), hmode.longValue());
+        }
+        symbol = cleanSym = "open";
+      }
       case "__hscore_fstat" -> symbol = cleanSym = "fstat";
       case "__hscore_stat" -> symbol = cleanSym = "stat";
       case "__hscore_lstat" -> symbol = cleanSym = "lstat";
@@ -6481,6 +6532,29 @@ public final class MallocOps {
         }
         return null;
       }
+      case "hs_spt_insert" -> {
+        // W298: hs_spt_insert(key, data) — key points at the 16-byte
+        // fingerprint (w0, w1); data is the StaticPtr closure identity
+        // (a MANAGED anchor inverting via HeapAddrOps.toValue, or the
+        // carrier itself). Registration rides the clean StablePtrOps
+        // helper (first wins; Con referents bridge into STATIC_PTR_TABLE
+        // below, see StableTable.registerStaticPtr).
+        if (!(args.length >= 2 && args[0] instanceof Addr ikey)) {
+          throw new IllegalStateException("REFUSED: hs_spt_insert needs (key Addr, data)");
+        }
+        java.lang.foreign.MemorySegment ikeyMem = toNativeAddress(ikey).reinterpret(16);
+        long iw0 = ikeyMem.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 0);
+        long iw1 = ikeyMem.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 8);
+        Object idata = args[1];
+        Object iref = idata instanceof Addr iaddr
+            ? HeapAddrOps.toValue(iaddr)
+            : idata;
+        if (iref == null) {
+          throw new IllegalStateException("REFUSED: hs_spt_insert on null data");
+        }
+        StablePtrOps.hsSptInsert(iw0, iw1, iref);
+        return null;
+      }
       case "hs_spt_lookup" -> {
         // GHC.Internal.StaticPtr.unsafeLookupStaticPtr: one addr arg, a
         // Ptr Word64 over two little-endian words (w0, w1). A hit returns
@@ -6497,13 +6571,34 @@ public final class MallocOps {
         long w0 = keyMem.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 0);
         long w1 = keyMem.get(java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED, 8);
         Con con = STATIC_PTR_TABLE.get(new SptKey(w0, w1));
-        if (con == null) {
+        if (con != null) {
+          return HeapAddrOps.fromValue(con);
+        }
+        // W298: fall back to the deterministic StableTable backing (an
+        // hs_spt_insert there with a non-Con closure carrier, e.g. an
+        // MVar, resolves here as its HeapAddrOps identity address).
+        Object sptRef = StablePtrOps.hsSptLookup(w0, w1);
+        if (sptRef == null) {
           return Addr.nullAddr();
         }
-        return HeapAddrOps.fromValue(con);
+        try {
+          return HeapAddrOps.fromValue(sptRef);
+        } catch (RuntimeException notClosure) {
+          return Addr.nullAddr();
+        }
       }
       case "hs_spt_key_count" -> {
-        return (long) STATIC_PTR_TABLE.size();
+        // W298: union of the live Con table and the deterministic
+        // StableTable backing (Con inserts bridge into both, so the
+        // union never double-counts a bridged key).
+        java.util.HashSet<String> keys = new java.util.HashSet<>();
+        for (SptKey k : STATIC_PTR_TABLE.keySet()) {
+          keys.add(k.w0() + ":" + k.w1());
+        }
+        for (long[] k : StableTable.RUNTIME.sptKeysSorted()) {
+          keys.add(k[0] + ":" + k[1]);
+        }
+        return (long) keys.size();
       }
       case "hs_spt_keys" -> {
         // (Ptr a, CInt maxCount): write up to max stable per-key addresses
@@ -7395,6 +7490,9 @@ public final class MallocOps {
    * ownership to the RTS). The capability argument selects no scheduler
    * action on this single-capability target. Never blocks, never throws to
    * the C caller: stale ids and non-MVar referents are silent no-ops.
+   * W298: the put rides {@link MVar#tryPut}, whose slow path wakes queued
+   * takers/readers, so a Concurrent {@code takeMVar} waiter (and any STM
+   * transaction retrying on the MVar) observes the value — no lost wakeup.
    */
   public static void hsTryPutMvarUpcall(int cap, long spId) {
     // P2-5: C ran immediately before this upcall entry; mark then drain.

@@ -58,6 +58,30 @@ import java.util.List;
  * {@code -hy<n>}, {@code -hc}, {@code -hr}, {@code -ha}, {@code -hb}
  * are acknowledged and recorded (host/JFR owns heap sampling).
  *
+ * <p>Note [W298 Rtsopts Policy]
+ *
+ * <p>T12870a/d died rc=5 ({@code REFUSED: RtsFlags unsupported RTS flag}):
+ * the baked {@code -rtsopts[=<policy>]} mode (pinned GHC
+ * {@code rts/RtsFlags.c} {@code parseRtsFlags} + {@code -rtsopts}: bare =
+ * {@code all}, then {@code some}/{@code none}/{@code ignore}/
+ * {@code ignoreAll}) had no runtime policy here, so every {@code +RTS}
+ * bracket was parsed as flags regardless of the compiled-in mode. The
+ * mode arrives as the launch property {@code -Dghcjvm.rts.rtsopts=<policy>}
+ * (the baked tier, applied first) or as a {@code -rtsopts[=<policy>]}
+ * argv token before any terminator; {@link #rtsoptsMode} defaults to
+ * {@code ALL} (the pre-policy lane behaviour every other run relies on).
+ * Semantics per pinned GHC: {@code ALL} applies flags as above;
+ * {@code SOME} refuses command-line {@code +RTS}/{@code --rts-flag} (only
+ * the baked tier applies); {@code NONE} refuses any runtime RTS flags;
+ * {@code IGNORE} consumes brackets and {@code --rts-flag} pairs without
+ * applying them (and ignores {@code GHCRTS}); {@code IGNORE_ALL} passes
+ * every remaining token through verbatim as a program argument (the
+ * baked tier from launch properties still applies, T12870h). The single
+ * explicit carrier {@code --rts-flag <flag>} applies one RTS flag
+ * without a bracket in {@code ALL} mode. Unknown policies, dangling or
+ * empty {@code --rts-flag} values, and disallowed carriers refuse
+ * fail-closed; a refusal never silently mutates the mode.
+ *
  * <p>Both lanes apply the same pinned order: {@link JarMain} honours
  * {@link #applyLaunchProperties} ({@code -Dghcjvm.rts.eventlog},
  * {@code -Dghcjvm.rts.generations}, {@code -Dghcjvm.rts.compactGc},
@@ -112,6 +136,43 @@ public final class RtsFlags {
 
   /** W295-p03: {@code -v<n>} verbosity (pinned default 0). */
   private static volatile int verbosity;
+
+  /**
+   * W298: baked {@code -rtsopts} policy (pinned {@code RtsOpts}):
+   * bare {@code -rtsopts} is {@code ALL}; the default (no baked policy)
+   * is {@code ALL}, preserving the pre-policy lane behaviour.
+   */
+  enum RtsoptsMode { ALL, SOME, NONE, IGNORE, IGNORE_ALL }
+
+  private static volatile RtsoptsMode rtsoptsMode = RtsoptsMode.ALL;
+
+  /** Current baked {@code -rtsopts} policy (see Note [W298 Rtsopts Policy]). */
+  static RtsoptsMode rtsoptsMode() {
+    return rtsoptsMode;
+  }
+
+  /** Canonical GHC spelling of {@link #rtsoptsMode()} ({@code "all"} when unset). */
+  static String rtsoptsPolicy() {
+    return switch (rtsoptsMode()) {
+      case SOME -> "some";
+      case NONE -> "none";
+      case IGNORE -> "ignore";
+      case IGNORE_ALL -> "ignoreAll";
+      case ALL -> "all";
+    };
+  }
+
+  /** Total {@code -rtsopts} policy parser; unknown spellings refuse. */
+  private static RtsoptsMode parseRtsoptsPolicy(String value, String tok) {
+    return switch (value) {
+      case "all" -> RtsoptsMode.ALL;
+      case "some" -> RtsoptsMode.SOME;
+      case "none" -> RtsoptsMode.NONE;
+      case "ignore" -> RtsoptsMode.IGNORE;
+      case "ignoreAll" -> RtsoptsMode.IGNORE_ALL;
+      default -> throw refuse("bad rtsopts policy in " + tok);
+    };
+  }
 
   /**
    * W286-e15 one-shot launch snapshots: system properties and the
@@ -217,11 +278,19 @@ public final class RtsFlags {
     }
     List<String> prog = new ArrayList<>();
     boolean rtsMode = false;
+    boolean ignoreBracket = false;
     int i = 0;
     while (i < args.size()) {
       String tok = args.get(i++);
       if (tok == null) {
         throw new IllegalStateException("REFUSED: RtsFlags.parse with null arg");
+      }
+      // W298 (See Note [W298 Rtsopts Policy]): ignoreAll passes every
+      // remaining token through verbatim, exactly like pinned GHC with
+      // -rtsopts=ignoreAll (no +RTS recognition at all).
+      if (rtsoptsMode == RtsoptsMode.IGNORE_ALL) {
+        prog.add(tok);
+        continue;
       }
       if ("--RTS".equals(tok)) {
         prog.addAll(args.subList(i, args.size()));
@@ -232,12 +301,44 @@ public final class RtsFlags {
         prog.addAll(args.subList(i, args.size()));
         break;
       }
+      if (tok.equals("-rtsopts") || tok.startsWith("-rtsopts=")) {
+        rtsoptsMode = tok.equals("-rtsopts") ? RtsoptsMode.ALL
+            : parseRtsoptsPolicy(tok.substring("-rtsopts=".length()), tok);
+        continue;
+      }
+      if ("--rts-flag".equals(tok)) {
+        // W298: single explicit RTS-flag carrier (no bracket needed).
+        if (rtsoptsMode == RtsoptsMode.NONE || rtsoptsMode == RtsoptsMode.SOME) {
+          throw refuse("--rts-flag not allowed under -rtsopts=" + rtsoptsPolicy());
+        }
+        if (i >= args.size() || args.get(i) == null || args.get(i).isEmpty()) {
+          throw refuse("--rts-flag needs a non-empty flag");
+        }
+        String flagTok = args.get(i++);
+        if (rtsoptsMode == RtsoptsMode.IGNORE) {
+          continue;
+        }
+        if (flagTok.equals("-po")) {
+          if (i >= args.size() || args.get(i) == null || args.get(i).isEmpty()) {
+            throw refuse("-po needs a non-empty file");
+          }
+          profOutput = args.get(i++);
+        } else {
+          applyFlag(flagTok);
+        }
+        continue;
+      }
       if ("+RTS".equals(tok)) {
+        if (rtsoptsMode == RtsoptsMode.NONE || rtsoptsMode == RtsoptsMode.SOME) {
+          throw refuse("+RTS not allowed under -rtsopts=" + rtsoptsPolicy());
+        }
+        ignoreBracket = rtsoptsMode == RtsoptsMode.IGNORE;
         rtsMode = true;
         continue;
       }
       if ("-RTS".equals(tok)) {
         rtsMode = false;
+        ignoreBracket = false;
         continue;
       }
       if (rtsMode && tok.equals("-po")) {
@@ -246,9 +347,14 @@ public final class RtsFlags {
         if (i >= args.size() || args.get(i) == null || args.get(i).isEmpty()) {
           throw refuse("-po needs a non-empty file");
         }
-        profOutput = args.get(i++);
+        String poFile = args.get(i++);
+        if (!ignoreBracket) {
+          profOutput = poFile;
+        }
       } else if (rtsMode) {
-        applyFlag(tok);
+        if (!ignoreBracket) {
+          applyFlag(tok);
+        }
       } else {
         prog.add(tok);
       }
@@ -265,6 +371,13 @@ public final class RtsFlags {
    */
   static void applyEnv() {
     if (envApplied) {
+      return;
+    }
+    // W298: GHCRTS is a runtime RTS-flag source, so the ignore modes
+    // skip it entirely (pinned GHC: -rtsopts=ignore/ignoreAll ignore
+    // GHCRTS; the baked tier still applies, T12870h).
+    if (rtsoptsMode == RtsoptsMode.IGNORE || rtsoptsMode == RtsoptsMode.IGNORE_ALL) {
+      envApplied = true;
       return;
     }
     applyEnv(System.getenv("GHCRTS"));
@@ -305,6 +418,10 @@ public final class RtsFlags {
   static void applyLaunchProperties() {
     if (launchPropertiesApplied) {
       return;
+    }
+    String rtsopts = System.getProperty("ghcjvm.rts.rtsopts");
+    if (rtsopts != null) {
+      rtsoptsMode = parseRtsoptsPolicy(rtsopts, "-Dghcjvm.rts.rtsopts=" + rtsopts);
     }
     String gens = System.getProperty("ghcjvm.rts.generations");
     if (gens != null) {
@@ -562,6 +679,7 @@ public final class RtsFlags {
     profOutput = null;
     heapProfFile = "";
     verbosity = 0;
+    rtsoptsMode = RtsoptsMode.ALL;
     launchPropertiesApplied = false;
     envApplied = false;
     eventlogStyles = "";

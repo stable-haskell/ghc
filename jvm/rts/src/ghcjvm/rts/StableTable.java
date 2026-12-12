@@ -369,6 +369,26 @@ public final class StableTable {
     return spt.size();
   }
 
+  /**
+   * W298 clean {@code hs_spt_insert} helper on {@link #RUNTIME} (native
+   * {@code rts/StaticPtrTable.c}): first registration wins, null refuses
+   * loudly, {@link Con} referents bridge into the live MallocOps table
+   * (see {@link #sptInsert}).
+   */
+  public static Object hsSptInsert(long w0, long w1, Object referent) {
+    return RUNTIME.sptInsert(w0, w1, referent);
+  }
+
+  /** W298 clean {@code hs_spt_lookup} helper on {@link #RUNTIME}: referent or null on a miss. */
+  public static Object hsSptLookup(long w0, long w1) {
+    return RUNTIME.sptLookup(w0, w1);
+  }
+
+  /** W298 clean {@code hs_spt_key_count} helper on {@link #RUNTIME}. */
+  public static int hsSptKeyCount() {
+    return RUNTIME.sptKeyCount();
+  }
+
   /** {@code hs_spt_keys} backing: a deterministic sorted copy of the live fingerprint keys. */
   public List<long[]> sptKeysSorted() {
     List<SptKey> keys = new ArrayList<>(spt.keySet());

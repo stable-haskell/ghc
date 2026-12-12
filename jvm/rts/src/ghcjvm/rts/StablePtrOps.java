@@ -43,6 +43,30 @@ public final class StablePtrOps {
   }
 
   /**
+   * W298: clean Static Pointer Table helpers (native
+   * {@code hs_spt_insert} / {@code hs_spt_lookup} / {@code hs_spt_key_count},
+   * {@code rts/StaticPtrTable.c}) over the deterministic
+   * {@link StableTable} backing. Keys are the 16-byte fingerprint word
+   * pair {@code (w0, w1)}; first registration wins; a lookup miss answers
+   * null (the native NULL); a null referent refuses loudly. See Note
+   * [W276-s3d Deterministic StaticPtr table backing] in
+   * {@link StableTable}.
+   */
+  public static Object hsSptInsert(long w0, long w1, Object referent) {
+    return StableTable.hsSptInsert(w0, w1, referent);
+  }
+
+  /** W298: {@code hs_spt_lookup} — the registered referent, or null on a miss. */
+  public static Object hsSptLookup(long w0, long w1) {
+    return StableTable.hsSptLookup(w0, w1);
+  }
+
+  /** W298: {@code hs_spt_key_count} — the number of registered fingerprints. */
+  public static int hsSptKeyCount() {
+    return StableTable.hsSptKeyCount();
+  }
+
+  /**
    * F-STAB: validate a guest StablePtr carrier (runtime table ownership,
    * intact edges). The lifted-cell installer validates every stored carrier
    * through this single choke point; no duplicated edge checks.

@@ -618,7 +618,13 @@ public final class PosixFdOps {
     /** W296 utime input-path probe label. */
     UTIME("PosixFdOps utime"),
     /** W296 dlopen input-path probe label. */
-    DLOPEN("PosixFdOps dlopen");
+    DLOPEN("PosixFdOps dlopen"),
+    /** W298 openat input-path probe label. */
+    OPENAT("PosixFdOps openat"),
+    /** W298 mkfifo input-path probe label. */
+    MKFIFO("PosixFdOps mkfifo"),
+    /** W298 _NSGetExecutablePath output-buffer probe label. */
+    EXECPATH("PosixFdOps executablePath");
 
     final String text;
 
@@ -2136,6 +2142,12 @@ public final class PosixFdOps {
   private static final int P_UTIMENSAT = 6;
   private static final int P_LUTIMES = 7;
   private static final int P_UTIME = 8;
+  // W298: openat(2)/mkfifo(2)/_NSGetExecutablePath(3) (appended rows only;
+  // the nine frozen indices above never move). openat is variadic in libc
+  // (mode rides only with O_CREAT/O_TMPFILE): firstVariadicArg(3).
+  private static final int P_OPENAT = 9;
+  private static final int P_MKFIFO = 10;
+  private static final int P_NSGETEXEC = 11;
   private static volatile MethodHandle[] pathOpHandles;
 
   @SuppressWarnings("restricted")
@@ -2152,7 +2164,7 @@ public final class PosixFdOps {
       requireNativeAccess();
       String[] logical = {
         "stat", "lstat", "access", "umask", "creat", "chmod",
-        "utimensat", "lutimes", "utime",
+        "utimensat", "lutimes", "utime", "openat", "mkfifo", "_NSGetExecutablePath",
       };
       FunctionDescriptor[] descs = {
         FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
@@ -2169,6 +2181,16 @@ public final class PosixFdOps {
         FunctionDescriptor.of(
             ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
         // int utime(const char*, const struct utimbuf*)
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+        // int openat(int, const char*, int, ...): fixed use with mode last.
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
+            ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+        // int mkfifo(const char*, mode_t)
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+        // int _NSGetExecutablePath(char*, uint32_t*) (Darwin libSystem only)
         FunctionDescriptor.of(
             ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
       };
@@ -2188,8 +2210,12 @@ public final class PosixFdOps {
             var found = lookup.find(sym);
             if (found.isPresent()) {
               try {
-                h[i] = Linker.nativeLinker().downcallHandle(found.get(), descs[i],
-                    Linker.Option.captureCallState("errno"));
+                h[i] = i == P_OPENAT
+                    ? Linker.nativeLinker().downcallHandle(found.get(), descs[i],
+                        Linker.Option.captureCallState("errno"),
+                        Linker.Option.firstVariadicArg(3))
+                    : Linker.nativeLinker().downcallHandle(found.get(), descs[i],
+                        Linker.Option.captureCallState("errno"));
               } catch (RuntimeException e) {
                 h[i] = null;
               }
@@ -2327,6 +2353,106 @@ public final class PosixFdOps {
       throw e;
     } catch (Throwable t) {
       throw failed("chmod", t);
+    }
+  }
+
+  /**
+   * {@code int openat(int dirfd, const char* path, int flags, int mode)}:
+   * the {@code openat(2)} row ({@code AT_FDCWD} = -100 rides the int32
+   * lane like any fd). The fixed three-value use of the variadic libc
+   * entry (mode rides last, {@code firstVariadicArg(3)} at bind). Path
+   * validation, errno, and the mirror commit mirror {@link #open}
+   * exactly (the syscall plus {@code noteOpened} hold the lifecycle
+   * lock as one transaction).
+   *
+   * @return the new fd, or -1 with errno set
+   */
+  public static int openat(long dirfd, Addr path, long flags, long mode) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = pathOp(P_OPENAT, "openat");
+    int idirfd = checkedFd(dirfd, "openat");
+    if (flags != (int) flags) {
+      throw refuseOpenFlags(flags);
+    }
+    int imode = checkedMode(mode, "openat");
+    MemorySegment cPath = pathSlice(path, "openat", LiftedLabel.OPENAT);
+    synchronized (PosixFdTable.lifecycleLock()) {
+      MemorySegment state = ERRNO_STATE.get();
+      try {
+        int rc = (int) h.invokeExact(state, idirfd, cPath, (int) flags, imode);
+        if (rc < 0) {
+          DeviceErrno.set(capturedErrno(state));
+        } else {
+          PosixFdTable.noteOpened(rc);
+          ofdReleaseLocked(rc);
+        }
+        return rc;
+      } catch (IllegalStateException e) {
+        throw e;
+      } catch (Throwable t) {
+        throw failed("openat", t);
+      }
+    }
+  }
+
+  /**
+   * {@code int mkfifo(const char* path, mode_t mode)}: creates a FIFO
+   * (named pipe) node. No fd is opened, so no table interaction;
+   * success preserves errno, {@code -1} publishes the captured C errno
+   * (e.g. {@code EEXIST} when the node already exists).
+   *
+   * @return 0 on success, or -1 with errno set
+   */
+  public static int mkfifo(Addr path, long mode) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = pathOp(P_MKFIFO, "mkfifo");
+    int imode = checkedMode(mode, "mkfifo");
+    MemorySegment cPath = pathSlice(path, "mkfifo", LiftedLabel.MKFIFO);
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, cPath, imode);
+      if (rc < 0) {
+        DeviceErrno.set(capturedErrno(state));
+      }
+      return rc;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("mkfifo", t);
+    }
+  }
+
+  /**
+   * {@code int _NSGetExecutablePath(char* buf, uint32_t* bufsize)}:
+   * the Darwin libSystem row behind {@code getExecutablePath}. The
+   * caller passes its buffer capacity in {@code *bufsize}; on success
+   * the NUL-terminated path lands in {@code buf}, {@code *bufsize}
+   * holds the needed capacity (path bytes + NUL), and 0 returns. A
+   * too-small buffer returns -1 with {@code *bufsize} updated to the
+   * needed capacity (no errno: the C contract reports via the return
+   * value and the size cell). Both addresses are output-validated
+   * NATIVE slices BEFORE any call; a capacity claiming more than the
+   * buffer span refuses loudly. Resolved only through
+   * {@link PosixLibcLookup} candidates (never {@code defaultLookup});
+   * a libc without the symbol (every Linux profile) refuses fail-closed
+   * via {@link #pathOp} — base's Linux lane reads {@code /proc/self/exe}
+   * in Haskell and never reaches this row.
+   *
+   * @return 0 on success, -1 when the buffer is too small
+   */
+  public static int executablePath(Addr buf, Addr sizePtr) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = pathOp(P_NSGETEXEC, "_NSGetExecutablePath");
+    MemorySegment sizeSlice = storageSlice(sizePtr, 4L, "executablePath", true);
+    long capacity = sizeSlice.get(ValueLayout.JAVA_INT_UNALIGNED, 0L) & 0xffffffffL;
+    MemorySegment bufSlice = storageSlice(buf, capacity, "executablePath", true);
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      return (int) h.invokeExact(state, bufSlice, sizeSlice);
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("_NSGetExecutablePath", t);
     }
   }
 
