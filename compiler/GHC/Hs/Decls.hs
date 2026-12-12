@@ -697,7 +697,10 @@ instance OutputableBndrId p
       pp_kind = case result of
                   NoSig    _         -> empty
                   KindSig  _ kind    -> dcolon <+> ppr kind
-                  TyVarSig _ tv_bndr -> text "=" <+> ppr tv_bndr
+                  -- MicroHs does not reduce Anno, so Outputable of the
+                  -- located binder does not match. The payload is what
+                  -- ppr prints without -dppr-debug.
+                  TyVarSig _ (L _ tv_bndr) -> text "=" <+> ppr tv_bndr
       pp_inj = case mb_inj of
                  Just (L _ (InjectivityAnn _ lhs rhs)) ->
                    hsep [ vbar, ppr lhs, arrow, hsep (map ppr rhs) ]
@@ -910,7 +913,7 @@ pprConDecl (ConDeclGADT { con_names = cons
     <+> (sep [pprHsOuterSigTyVarBndrs outer_bndrs
                 <+> hsep (map pprHsForAllTelescope inner_bndrs)
                 <+> pprLHsContext mcxt,
-              sep (ppr_args args ++ [ppr res_ty]) ])
+              sep (ppr_args args ++ [pprHsType (unLoc res_ty)]) ])
   where
     ppr_args (PrefixConGADT _ args) = map (pprHsConDeclFieldWith (\arr tyDoc -> tyDoc <+> ppr_arr arr)) args
     ppr_args (RecConGADT _ fields) = [pprHsConDeclRecFields (unLoc fields) <+> arrow]
@@ -919,7 +922,8 @@ pprConDecl (ConDeclGADT { con_names = cons
     -- (cf. dataConDisplayType in Note [Displaying linear fields] in GHC.Core.DataCon)
     ppr_arr (HsLinearAnn _) = sdocOption sdocLinearTypes $ \show_linear_types ->
                                   if show_linear_types then lollipop else arrow
-    ppr_arr arr = pprHsArrow arr
+    -- pprHsArrow wants Outputable of the NoGhcTc multiplicity.
+    ppr_arr arr = pprHsMultAnnArrow arr
 
 ppr_con_names :: (OutputableBndr a) => [GenLocated l a] -> SDoc
 ppr_con_names = pprWithCommas (pprPrefixOcc . unLoc)
@@ -1364,10 +1368,11 @@ instance (OutputableBndrId p) => Outputable (RuleDecls (GhcPass p)) where
                , rds_rules = rules })
     = pprWithSourceText st (text "{-# RULES")
           <+> vcat (punctuate semi (map ppr rules)) <+> text "#-}"
+              -- MicroHs does not reduce XCRuleDecls in a GhcPass branch.
               where st = case ghcPass @p of
-                           GhcPs | (_, st) <- ext -> st
-                           GhcRn -> ext
-                           GhcTc -> ext
+                           GhcPs -> snd (unsafeCoerce ext :: ((EpaLocation, EpToken "#-}"), SourceText))
+                           GhcRn -> unsafeCoerce ext :: SourceText
+                           GhcTc -> unsafeCoerce ext :: SourceText
 
 instance (OutputableBndrId p) => Outputable (RuleDecl (GhcPass p)) where
   ppr (HsRule { rd_ext  = ext
@@ -1380,10 +1385,11 @@ instance (OutputableBndrId p) => Outputable (RuleDecl (GhcPass p)) where
                nest 4 (ppr bndrs <+> pprExpr (unLoc lhs)),
                nest 6 (equals <+> pprExpr (unLoc rhs)) ]
         where
+          -- MicroHs does not reduce XHsRule in a GhcPass branch.
           st = case ghcPass @p of
-                 GhcPs | (_, st) <- ext -> st
-                 GhcRn | (_, st) <- ext -> st
-                 GhcTc | (_, st) <- ext -> st
+                 GhcPs -> snd (unsafeCoerce ext :: ((ActivationAnn, EpToken "="), SourceText))
+                 GhcRn -> snd (unsafeCoerce ext :: (HsRuleRn, SourceText))
+                 GhcTc -> snd (unsafeCoerce ext :: (HsRuleRn, SourceText))
 
 pprFullRuleName :: SourceText -> GenLocated a (RuleName) -> SDoc
 pprFullRuleName st (L _ n) = pprWithSourceText st (doubleQuotes $ ftext n)
@@ -1411,11 +1417,13 @@ instance OutputableBndrId p
         => Outputable (WarnDecls (GhcPass p)) where
     ppr (Warnings ext decls)
       = ftext src <+> vcat (punctuate semi (map ppr decls)) <+> text "#-}"
+      -- MicroHs does not reduce XWarnings in a GhcPass branch.
       where src = case ghcPass @p of
-              GhcPs | (_, SourceText src) <- ext -> src
-              GhcRn | SourceText src <- ext -> src
-              GhcTc | SourceText src <- ext -> src
-              _ -> panic "WarnDecls"
+              GhcPs -> warn_src (snd (unsafeCoerce ext :: ((EpaLocation, EpToken "#-}"), SourceText)))
+              GhcRn -> warn_src (unsafeCoerce ext :: SourceText)
+              GhcTc -> warn_src (unsafeCoerce ext :: SourceText)
+            warn_src (SourceText s) = s
+            warn_src NoSourceText   = panic "WarnDecls"
 
 instance OutputableBndrId p
        => Outputable (WarnDecl (GhcPass p)) where
@@ -1465,7 +1473,10 @@ type instance XCRoleAnnotDecl GhcTc = NoExtField
 
 type instance XXRoleAnnotDecl (GhcPass _) = DataConCantHappen
 
-instance OutputableBndr (IdP (GhcPass p))
+-- OutputableBndr (IdP (GhcPass p)) does not reduce to
+-- OutputableBndr (IdGhcP p) under MicroHs. OutputableBndrId carries
+-- the reduced constraint.
+instance OutputableBndrId p
        => Outputable (RoleAnnotDecl (GhcPass p)) where
   ppr (RoleAnnotDecl _ ltycon roles)
     = text "type role" <+> pprPrefixOcc (unLoc ltycon) <+>

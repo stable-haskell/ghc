@@ -199,7 +199,12 @@ type GhcTc   = GhcPass 'Typechecked -- Output of typechecker
 -- which is very useful, for example, when pretty-printing.
 -- See Note [IsPass].
 class ( NoGhcTcPass (NoGhcTcPass p) ~ NoGhcTcPass p
+#if !defined(__MHS__)
+      -- MicroHs recursively expands this superclass at declaration time
+      -- and overflows its stack. Ground instances discharge it directly,
+      -- so drop it under MicroHs.
       , IsPass (NoGhcTcPass p)
+#endif
       ) => IsPass p where
   ghcPass :: GhcPass p
 
