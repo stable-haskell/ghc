@@ -158,6 +158,12 @@ public final class HostVmFfiRtsAndLoaderCheck {
     check("hshandle.open", !handle.isClosed(), "fresh handle closed");
     Object out = handle.invoke();
     check("hshandle.invoke", out == pap, "fiber did not return the Pap");
+    // The result must survive scheduler teardown and stay invocation-local.
+    Pap other = Pap.ofN(papInfo, fun.self, new long[0], new Object[0], new byte[0], 1);
+    try (HsHandle second = HsHandle.export(other)) {
+      check("hshandle.independent", other != pap && second.invoke() == other
+          && handle.invoke() == pap, "invocations shared or lost their result");
+    }
     handle.close();
     check("hshandle.closed", handle.isClosed(), "close did not stick");
     handle.close();

@@ -244,9 +244,17 @@ public final class HsHandle implements AutoCloseable {
     depth[0]++;
     try {
       Fiber fiber = scheduler.newFiber(0);
-      fiber.next = new EnterRoot(closure).entry();
+      // Note [HsHandle result lifetime]
+      // runUntilIdle releases the terminal fiber's register banks. Capture
+      // the single WHNF in this invocation's stop frame before that release.
+      // The private scheduler has no other carrier running during setup.
+      EnterRoot root = new EnterRoot(closure);
+      fiber.popR();
+      fiber.pushInfo(root.stop);
+      fiber.next = root.entry();
       scheduler.runUntilIdle();
-      return finish(fiber);
+      finish(fiber);
+      return root.result;
     } finally {
       depth[0]--;
       if (outermost) {
@@ -310,6 +318,8 @@ public final class HsHandle implements AutoCloseable {
   private static final class EnterRoot extends Code {
     private final Closure closure;
     private final Info self;
+    private final Info stop = Info.block(this, 1, Abi.STOP, "hs-handle-stop", 0, 1, 0, 0);
+    private Object result;
 
     EnterRoot(Closure closure) {
       this.closure = closure;
@@ -323,13 +333,24 @@ public final class HsHandle implements AutoCloseable {
 
     @Override
     public int run(int label, Fiber f) {
+      if (label == 1) {
+        f.popR();
+        result = f.r[0];
+        return Abi.DONE;
+      }
       f.r[0] = closure;
       return Abi.ENTER;
     }
 
     @Override
+    public int unwind(Fiber f) {
+      f.popR();
+      return f.uncaught();
+    }
+
+    @Override
     public Info info(int label) {
-      return self;
+      return label == 1 ? stop : self;
     }
   }
 }
