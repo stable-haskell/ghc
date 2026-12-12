@@ -18,6 +18,13 @@ or any unpinned host leaks into the offload path. The remote shell
 auto-resolves the Linux-9 toolchain (``GHC_PKG_914`` and the OpenSSL
 ``-L`` dir for ``-lcrypto``) before invoking make, so callers need no
 ad-hoc environment wrapper (w294-g02; the makefile mirrors the rules).
+The pinned local toolchain (``/build/linux9-914/bin/ghc`` + plain
+``ghc-pkg``) wins first, sibling tools derive from it so the package
+db matches the compiler, and cabal/make/cc-wrapper/gmp/libffi are
+found dynamically from the GHC closure via ``nix-store -qR`` (no
+hardcoded store hashes). The smoke leg refuses a ghcd-only pass: it
+requires the generated stage2 ``ghc --self-check`` plus the stage1
+compiler path recorded in stage2 provenance.
 
 Standard library only. Local unit checks stay deterministic by
 injecting a fake ``run_cmd``; only real runs touch the network.
@@ -43,6 +50,8 @@ REMOTE_SSH = REPO / "scripts" / "remote_ssh.sh"
 CANONICAL_HOST = "x86_64-linux-9"
 SHORT_ALIAS = "linux-9"
 REMOTE_DIR_DEFAULT = "/build/jvm-ghc-linux9-clean"
+PINNED_LINUX9_BIN = "/build/linux9-914/bin"
+PINNED_LINUX9_GHC = "/build/linux9-914/bin/ghc"
 STAGE_MAKEFILE = "mk/goal0037-stage12.mk"
 LOCAL_STAGE_FILES = ("cabal.project.stage1", "cabal.project.stage2")
 
@@ -195,24 +204,84 @@ def find_missing_packages(text: str) -> list[str]:
 # Only a libcrypto.so-bearing dir qualifies: -lcrypto needs that exact
 # linker name, not a libcrypto.so.3-only runtime dir. Double quotes
 # only, so the snippet embeds verbatim inside single quotes.
-LINUX9_RESOLVE_SHELL = (
-    'if [ -z "${GHC_PKG_914:-}" ]; then\n'
-    '  for _c in "$(command -v ghc-pkg-9.14 2>/dev/null)" '
-    '"$HOME/.ghcup/bin/ghc-pkg-9.14" /nix/store/*/bin/ghc-pkg-9.14; do\n'
-    '    if [ -n "$_c" ] && [ -x "$_c" ]; then GHC_PKG_914="$_c"; break; fi\n'
-    '  done\n'
-    'fi\n'
-    'export GHC_PKG_914\n'
-    'if [ -z "${OPENSSL_LIB_DIR:-}" ]; then\n'
-    '  for _d in /nix/store/*openssl*-dev/lib /nix/store/*openssl*/lib '
-    '/run/current-system/sw/lib; do\n'
-    '    if [ -e "$_d/libcrypto.so" ]; then OPENSSL_LIB_DIR="$_d"; break; fi\n'
-    '  done\n'
-    'fi\n'
-    'export OPENSSL_LIB_DIR\n'
-    'echo "goal0037-stage12 toolchain: GHC_PKG_914=${GHC_PKG_914:-<path-default>} '
-    'OPENSSL_LIB_DIR=${OPENSSL_LIB_DIR:-<system-default>}"\n'
-)
+#
+# Note [Pinned local linux9-914]: /build/linux9-914/bin/ghc + plain
+# ghc-pkg (no version suffix) is the verified local toolchain; it must
+# win over PATH/ghcup/store guesses so the package db tool matches the
+# compiler (the makefile then takes STAGE1_GHC_PKG from the exported
+# GHC_PKG_914, never from a libdir-relative guess). Sibling ghc/ghc-pkg
+# derive from whichever side was resolved. cabal, make, the cc/ld
+# wrappers and the gmp/libffi -L dirs are found dynamically from the
+# pinned GHC closure via nix-store -qR (store-root derived at runtime;
+# no hardcoded hashes), with versioned store globs only as fallback.
+LINUX9_RESOLVE_SHELL = r"""
+if [ -z "${PINNED_GHC:-}" ] && [ -z "${GHC_PKG_914:-}" ] && [ -x "/build/linux9-914/bin/ghc" ]; then
+  PINNED_GHC="/build/linux9-914/bin/ghc"
+fi
+if [ -n "${PINNED_GHC:-}" ] && [ ! -x "$PINNED_GHC" ]; then
+  echo "goal0037-stage12: PINNED_GHC=$PINNED_GHC is not executable (explicit override fails closed)" >&2; exit 1
+fi
+if [ -z "${GHC_PKG_914:-}" ] && [ -n "${PINNED_GHC:-}" ]; then
+  _ghcdir=${PINNED_GHC%/*}; _ghcbase=${PINNED_GHC##*/}; _gsuffix=${_ghcbase#ghc}
+  for _c in "$_ghcdir/ghc-pkg$_gsuffix" "$_ghcdir/ghc-pkg" "$_ghcdir/ghc-pkg-9.14"; do
+    if [ -x "$_c" ]; then GHC_PKG_914="$_c"; break; fi
+  done
+fi
+if [ -z "${GHC_PKG_914:-}" ]; then
+  for _c in "/build/linux9-914/bin/ghc-pkg" "/build/linux9-914/bin/ghc-pkg-9.14" "$(command -v ghc-pkg-9.14 2>/dev/null)" "$HOME/.ghcup/bin/ghc-pkg-9.14" /nix/store/*/bin/ghc-pkg-9.14; do
+    if [ -n "$_c" ] && [ -x "$_c" ]; then GHC_PKG_914="$_c"; break; fi
+  done
+fi
+if [ -n "${GHC_PKG_914:-}" ] && [ ! -x "$GHC_PKG_914" ]; then
+  echo "goal0037-stage12: GHC_PKG_914=$GHC_PKG_914 is not executable (explicit override fails closed)" >&2; exit 1
+fi
+if [ -z "${PINNED_GHC:-}" ] && [ -n "${GHC_PKG_914:-}" ]; then
+  _pkgdir=${GHC_PKG_914%/*}; _pkgbase=${GHC_PKG_914##*/}; _suffix=${_pkgbase#ghc-pkg}
+  for _c in "$_pkgdir/ghc$_suffix" "$_pkgdir/ghc"; do
+    if [ -x "$_c" ]; then PINNED_GHC="$_c"; break; fi
+  done
+fi
+for _d in "${PINNED_GHC:-}" "${GHC_PKG_914:-}"; do
+  if [ -n "$_d" ]; then
+    _d=${_d%/*}
+    case ":${PATH}:" in *":$_d:"*) ;; *) PATH="$_d:${PATH}";; esac
+  fi
+done
+_ldflags=""
+if command -v nix-store >/dev/null 2>&1 && [ -n "${PINNED_GHC:-}" ]; then
+  _real=$(readlink -f "$PINNED_GHC" 2>/dev/null || true)
+  _root=${_real%/bin/*}
+  # nix-store -qR lists package roots, never their bin/lib subdirectories.
+  # Use the selected compiler closure only. The flake shell below covers
+  # machines without the installed offline tools.
+  for _p in $(timeout 30 nix-store -qR "$_root" 2>/dev/null || true); do
+    case "$_p" in
+      *-cabal-install-*|*-gnumake-*|*-gcc-wrapper-*|*-binutils-wrapper-*)
+        if [ -d "$_p/bin" ]; then PATH="$_p/bin:$PATH"; fi;;
+      *-gmp-*) if [ -e "$_p/lib/libgmp.so" ]; then _ldflags="-L$_p/lib $_ldflags"; fi;;
+      *-libffi-*) if [ -e "$_p/lib/libffi.so" ]; then _ldflags="-L$_p/lib $_ldflags"; fi;;
+      *-openssl-*) if [ -z "${OPENSSL_LIB_DIR:-}" ] && [ -e "$_p/lib/libcrypto.so" ]; then OPENSSL_LIB_DIR="$_p/lib"; fi;;
+    esac
+  done
+fi
+export GHC_PKG_914
+if [ -z "${OPENSSL_LIB_DIR:-}" ]; then
+  for _d in /nix/store/*openssl*-dev/lib /nix/store/*openssl*/lib /run/current-system/sw/lib; do
+    if [ -e "$_d/libcrypto.so" ]; then OPENSSL_LIB_DIR="$_d"; break; fi
+  done
+fi
+export OPENSSL_LIB_DIR
+if [ -n "$_ldflags" ]; then NIX_LDFLAGS="${NIX_LDFLAGS:-} $_ldflags"; export NIX_LDFLAGS; fi
+if [ -n "${OPENSSL_LIB_DIR:-}" ]; then
+  case "${NIX_LDFLAGS:-}" in *"$OPENSSL_LIB_DIR"*) ;; *) NIX_LDFLAGS="${NIX_LDFLAGS:-} -L$OPENSSL_LIB_DIR"; export NIX_LDFLAGS;; esac
+fi
+if [ -z "${GHC_JVM_GHC_LIBDIR:-}" ] && [ -n "${PINNED_GHC:-}" ] && [ -x "$PINNED_GHC" ]; then
+  GHC_JVM_GHC_LIBDIR="$(timeout 20 "$PINNED_GHC" --print-libdir 2>/dev/null || true)"
+  export GHC_JVM_GHC_LIBDIR
+fi
+export PINNED_GHC PATH
+echo "goal0037-stage12 toolchain: PINNED_GHC=${PINNED_GHC:-<path-default>} GHC_PKG_914=${GHC_PKG_914:-<path-default>} OPENSSL_LIB_DIR=${OPENSSL_LIB_DIR:-<system-default>} GHC_JVM_GHC_LIBDIR=${GHC_JVM_GHC_LIBDIR:-<unset>}"
+"""
 
 
 def _has_libcrypto(directory: Path) -> bool:
@@ -258,12 +327,36 @@ def find_openssl_lib_dir(env: dict | None = None,
     return ""
 
 
+def find_pinned_ghc(env: dict | None = None,
+                    pinned_bin: str = PINNED_LINUX9_BIN) -> str:
+    """Resolve the pinned local ghc ("" when absent; make fails closed).
+
+    Explicit ``PINNED_GHC`` must be an absolute existing file, else
+    fail closed. Otherwise the pinned local ``ghc`` under *pinned_bin*.
+    """
+    env = os.environ if env is None else env
+    override = (env.get("PINNED_GHC") or "").strip()
+    if override:
+        candidate = Path(override)
+        if not candidate.is_absolute() or not candidate.is_file():
+            raise OffloadError(
+                f"PINNED_GHC={override!r} is not an existing file; "
+                f"fix it or unset it to auto-resolve {PINNED_LINUX9_GHC}"
+            )
+        return str(candidate)
+    candidate = Path(pinned_bin) / "ghc"
+    return str(candidate) if candidate.is_file() else ""
+
+
 def find_ghc_pkg_914(env: dict | None = None, store_root: str = "/nix/store",
-                     home: str | Path | None = None, which=None) -> str:
+                     home: str | Path | None = None, which=None,
+                     pinned_bin: str = PINNED_LINUX9_BIN) -> str:
     """Resolve ghc-pkg-9.14 ("" when none is found; make fails closed).
 
     Explicit ``GHC_PKG_914`` must be an absolute existing file, else
-    fail closed. Otherwise PATH, then ghcup, then the Nix store.
+    fail closed. Otherwise the sibling of an explicit ``PINNED_GHC``
+    (so the package db tool matches the compiler), then the pinned
+    local plain/versioned ghc-pkg, then PATH, ghcup, and the Nix store.
     """
     env = os.environ if env is None else env
     override = (env.get("GHC_PKG_914") or "").strip()
@@ -275,6 +368,16 @@ def find_ghc_pkg_914(env: dict | None = None, store_root: str = "/nix/store",
                 "fix it or unset it to auto-resolve ghc-pkg-9.14"
             )
         return str(candidate)
+    pinned_ghc = find_pinned_ghc(env, pinned_bin=pinned_bin) \
+        if (env.get("PINNED_GHC") or "").strip() else ""
+    if pinned_ghc:
+        sibling = derive_ghc_pkg_from_ghc(pinned_ghc)
+        if Path(sibling).is_file():
+            return sibling
+    for name in ("ghc-pkg", "ghc-pkg-9.14"):
+        candidate = Path(pinned_bin) / name
+        if candidate.is_file():
+            return str(candidate)
     found = (shutil.which if which is None else which)("ghc-pkg-9.14")
     if found:
         return str(found)
@@ -286,6 +389,18 @@ def find_ghc_pkg_914(env: dict | None = None, store_root: str = "/nix/store",
         if candidate.is_file():
             return str(candidate)
     return ""
+
+
+def derive_ghc_pkg_from_ghc(ghc_path: str) -> str:
+    """Sibling ghc-pkg for a ghc path (ghc -> ghc-pkg, ghc-9.14 -> -9.14)."""
+    ghc = Path(ghc_path)
+    suffix = ghc.name[len("ghc"):] if ghc.name.startswith("ghc") \
+        and not ghc.name.startswith("ghc-pkg") else ""
+    mapped = ghc.with_name(f"ghc-pkg{suffix}")
+    if mapped.is_file():
+        return str(mapped)
+    plain = ghc.with_name("ghc-pkg")
+    return str(plain) if plain.is_file() else str(mapped)
 
 
 def derive_ghc_from_pkg(ghc_pkg_914: str) -> str:
@@ -321,7 +436,7 @@ def build_remote_shell(remote_dir: str) -> str:
         # exact same make line runs with a complete PATH. The inner
         # shell re-runs the same auto-resolution (w294-g02) instead of
         # trusting that exported variables survive nix develop.
-        "if command -v make >/dev/null 2>&1; then\n"
+        "if command -v make >/dev/null 2>&1 && command -v cabal >/dev/null 2>&1; then\n"
         f"make -f {STAGE_MAKEFILE} stage1 stage2\n"
         "else\n"
         "nix develop --offline . --command bash -lc '\n"
@@ -331,12 +446,37 @@ def build_remote_shell(remote_dir: str) -> str:
         'echo "goal0037-stage12 smoke: ghcd --version --health '
         '--self-check (--daemon/--make modes covered by ghcd triads)"\n'
         'STAGE1_BIN=".build/goal0037/stage1/ghcd"\n'
+        'STAGE1_GHC_BIN=".build/goal0037/stage1/ghc"\n'
         'STAGE2_BIN=".build/goal0037/stage2/ghcd"\n'
+        'STAGE2_GHC_BIN=".build/goal0037/stage2/ghc"\n'
+        'PROV=".build/goal0037/stage2/provenance.txt"\n'
         'test -x "$STAGE1_BIN"\n'
+        'test -x "$STAGE1_GHC_BIN"\n'
         'test -x "$STAGE2_BIN"\n'
+        'test -x "$STAGE2_GHC_BIN"\n'
+        'test -f "$PROV"\n'
+        'grep -q "^stage1-ghc-only: " "$PROV" || '
+        '{ echo "goal0037-stage12: provenance lacks stage1-ghc-only" >&2; exit 1; }\n'
+        'grep -q "sha256=" "$PROV" || '
+        '{ echo "goal0037-stage12: provenance lacks sha256=" >&2; exit 1; }\n'
+        'S1_GHC="$(grep "^stage1-ghc-only: " "$PROV" | head -n 1 | cut -d" " -f2)"\n'
+        'case "$S1_GHC" in */.build/goal0037/stage1/ghc) ;; *) '
+        'echo "goal0037-stage12: provenance stage1-ghc-only=$S1_GHC '
+        'is not .build/goal0037/stage1/ghc" >&2; exit 1;; esac\n'
+        'test -x "$S1_GHC"\n'
+        'test "$S1_GHC" -ef "$STAGE1_GHC_BIN"\n'
+        'S1_HASH=$(sha256sum "$S1_GHC" | cut -d" " -f1)\n'
+        'grep -Fxq "stage1-ghc-only: $S1_GHC sha256=$S1_HASH version=$("$S1_GHC" --numeric-version)" "$PROV"\n'
+        'S1_LIBDIR="$(grep "^stage1-libdir: " "$PROV" | head -n 1 | cut -d" " -f2)"\n'
+        'test -n "$S1_LIBDIR"\n'
+        'test "$("$STAGE2_GHC_BIN" --print-libdir)" = "$S1_LIBDIR" || '
+        '{ echo "goal0037-stage12: stage2 ghc libdir != provenance stage1-libdir" >&2; exit 1; }\n'
         '"$STAGE2_BIN" --version\n'
         '"$STAGE2_BIN" --health\n'
         '"$STAGE2_BIN" --self-check\n'
+        '"$S1_GHC" --self-check\n'
+        '"$STAGE2_GHC_BIN" --self-check\n'
+        '"$STAGE2_GHC_BIN" --version\n'
     )
 
 
@@ -345,7 +485,8 @@ def preflight_local(repo_root: Path) -> dict:
     notes: dict = {"checked": [], "skipped": [], "violations": []}
     try:
         notes["toolchain"] = {
-            "ghc_pkg_914": find_ghc_pkg_914() or "<auto: PATH/ghcup/store>",
+            "pinned_ghc": find_pinned_ghc() or f"<auto: {PINNED_LINUX9_GHC}>",
+            "ghc_pkg_914": find_ghc_pkg_914() or "<auto: pinned/PATH/ghcup/store>",
             "openssl_lib_dir": find_openssl_lib_dir() or "<system-default>",
         }
     except OffloadError as exc:  # bad explicit env fails preflight closed
@@ -455,7 +596,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         epilog=(
             "Remote command: real-package wiring probes for all four "
             "stage packages, then make -f mk/goal0037-stage12.mk stage1 "
-            "stage2 plus stage2 ghcd --version / --health / --self-check; "
+            "stage2 plus stage2 ghcd/ghc --self-check gated on the "
+            "provenance stage1-ghc-only compiler path; "
             "sync is additive rsync (never --delete)."
         ),
     )

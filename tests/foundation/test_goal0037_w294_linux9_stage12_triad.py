@@ -14,7 +14,7 @@ flags, cached_javac Java oracle; negative (-) = bogus overrides fail closed.
 
 from __future__ import annotations
 
-import importlib.util, os, subprocess, sys, tempfile, unittest
+import importlib.util, os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,7 +50,7 @@ def find_jdk() -> Path:
 
 def run_make(args: list[str], extra: dict) -> subprocess.CompletedProcess:
     env = {**os.environ, **extra}
-    return subprocess.run(["make", "-f", "mk/goal0037-stage12.mk", *args],
+    return subprocess.run([shutil.which("make") or "make", "-f", "mk/goal0037-stage12.mk", *args],
                           cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
 
 
