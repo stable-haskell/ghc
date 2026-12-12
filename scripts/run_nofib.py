@@ -2677,10 +2677,26 @@ def _compile_jvm_exe_ghc(
     out_jar: Path,
     timeout: float,
     hc_opts: list[str] | None = None,
+    extra_flags: Sequence[str] = (),
+    frontend_cotune: bool | None = None,
 ) -> dict:
-    """Compile one nofib program through :class:`ExeGhcDriver`."""
+    """Compile one nofib program through :class:`ExeGhcDriver`.
+
+    Compiler flags propagate exactly as on the frontend path: the
+    ``split_hc_opts`` compiler subset of ``hc_opts``, the caller's
+    language ``extra_flags``, and the frontend co-tuning set when
+    enabled all ride the ``exe:ghc`` invocation (the compiler refuses
+    flags it cannot honour, fail-closed). The RTS/heap subset is
+    withheld and recorded, never silently dropped.
+    """
     frontend_opt = frontend_opt_for(bench_id)
     opt = frontend_opt.lstrip("-") if frontend_opt else "O1"
+    compiler_opts, withheld = split_hc_opts(list(hc_opts or []))
+    cotune_flags = (
+        list(FRONTEND_COTUNE_FLAGS)
+        if frontend_cotune_enabled(frontend_cotune, frontend_opt) else []
+    )
+    forwarded = [*extra_flags, *compiler_opts, *cotune_flags]
     start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
     driver = ExeGhcDriver(entry="main")
     try:
@@ -2689,21 +2705,23 @@ def _compile_jvm_exe_ghc(
             jvm_sources(plan), out_jar, opt=opt,
             include_dirs=[Path(r) for r in plan["roots"]],
             timeout_s=timeout, cwd=plan["main"].parent,
+            extra_flags=forwarded,
         )
     except CompileRefused as exc:
         return {"status": "missing-prerequisite", "note": str(exc),
-                "frontend_opt": frontend_opt}
+                "frontend_opt": frontend_opt, "withheld_rts_hc_opts": withheld}
     except subprocess.TimeoutExpired:
         return {"status": "compile-timeout",
                 "note": f"exe:ghc timed out after {timeout}s",
-                "frontend_opt": frontend_opt}
+                "frontend_opt": frontend_opt, "withheld_rts_hc_opts": withheld}
     except CompileFailed as exc:
         return {"status": "compile-failed", "note": str(exc),
-                "frontend_opt": frontend_opt}
+                "frontend_opt": frontend_opt, "withheld_rts_hc_opts": withheld}
     wall_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns
     return {"status": "ok", "wall_ns": wall_ns,
             "jar_bytes": out_jar.stat().st_size,
             "frontend_opt": frontend_opt, "compiler": "jvm-exe-ghc",
+            "withheld_rts_hc_opts": withheld,
             "provenance": result["provenance"]}
 
 
@@ -2741,7 +2759,8 @@ def compile_jvm(
                 "note": f"non-Main entry module {module!r}; jar entry is Main.main"}
     if exe_ghc_enabled(_USE_EXE_GHC):
         return _compile_jvm_exe_ghc(
-            bench_id, plan, build_dir, out_jar, timeout, hc_opts
+            bench_id, plan, build_dir, out_jar, timeout, hc_opts,
+            extra_flags=list(extra_flags), frontend_cotune=frontend_cotune,
         )
     if instance is None:
         if holder is not None:

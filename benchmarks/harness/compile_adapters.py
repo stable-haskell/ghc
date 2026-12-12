@@ -91,6 +91,19 @@ def resolve_exe_ghc(
     )
 
 
+def _exe_source_kind(p: Path) -> str | None:
+    """``"jstg"``/``"hs"``/None for one exe:ghc input.
+
+    ``Path.suffix`` of ``Foo.jstg.json`` is ``.json``, never
+    ``.jstg.json``; classify on the full compound suffix instead.
+    """
+    if p.name.endswith(".jstg.json"):
+        return "jstg"
+    if p.suffix == ".hs":
+        return "hs"
+    return None
+
+
 def exe_ghc_argv(
     tool: str | Path,
     sources: Sequence[Path],
@@ -100,33 +113,67 @@ def exe_ghc_argv(
     entry: str | None = None,
     include_dirs: Sequence[Path] = (),
     profile: str = "native",
+    extra_flags: Sequence[str] = (),
 ) -> list[str]:
     """Argv for one in-process ``exe:ghc --target=jvm`` compile.
 
-    ``.hs`` sources compile directly (``MstgToJvmClass`` in-process);
-    frozen ``.jstg.json`` documents ride ``--boot-archive``. Any other
-    suffix, an unknown opt level, or an unknown profile is refused.
+    ``.hs`` sources compile directly (``MstgToJvmClass`` in-process,
+    ``--make`` when include dirs are present so ``-iDIR`` is accepted);
+    frozen ``.jstg.json`` documents ride ``--boot-archive``. Mixed
+    ``.hs``/``.jstg.json`` inputs, any other suffix, an unknown opt
+    level, an unknown or non-``native`` profile (``exe:ghc`` has no
+    compile-time profile flag; ``pure`` is a launch-time
+    :func:`jvm_profile_defines` surface), and empty extra flags are
+    refused. Preserve the order and spelling of caller-supplied flags
+    so paired arguments and search-path resets reach the frontend intact.
     """
     if opt not in ("O0", "O1", "O2"):
         raise CompileRefused(f"unsupported opt level: {opt}")
     if profile not in PROFILES:
         raise CompileRefused(f"unknown profile: {profile}")
+    if profile != "native":
+        raise CompileRefused(
+            f"jvm-exe-ghc has no compile-time profile flag (got {profile!r}); "
+            "apply jvm_profile_defines at launch instead"
+        )
     srcs = [Path(s) for s in sources]
     if not srcs:
         raise CompileRefused("jvm-exe-ghc requires at least one source")
+    kinds = []
     for s in srcs:
-        if s.suffix not in (".hs", ".jstg.json"):
+        kind = _exe_source_kind(s)
+        if kind is None:
             raise CompileRefused(
-                f"jvm-exe-ghc accepts .hs or .jstg.json only, not {s.suffix}"
+                f"jvm-exe-ghc accepts .hs or .jstg.json only, not {s.name}"
             )
+        kinds.append(kind)
+    if len(set(kinds)) > 1:
+        raise CompileRefused(
+            "jvm-exe-ghc refuses mixed .hs and .jstg.json sources; "
+            "compile one kind per invocation"
+        )
+    is_jstg = kinds[0] == "jstg"
+    if any(not isinstance(f, str) or not f for f in extra_flags):
+        raise CompileRefused("jvm-exe-ghc extra flag must be a non-empty string")
+    if extra_flags and extra_flags[-1] == "-i":
+        raise CompileRefused("jvm-exe-ghc flag -i requires a directory")
+    has_includes = bool(include_dirs) or any(f.startswith("-i") for f in extra_flags)
+    if is_jstg and has_includes:
+        raise CompileRefused(
+            "jvm-exe-ghc include dirs apply to .hs inputs only, "
+            "not frozen .jstg.json documents"
+        )
     argv = [str(tool), "--target=jvm"]
-    if any(s.suffix == ".jstg.json" for s in srcs):
+    if not is_jstg and has_includes:
+        argv.append("--make")
+    if is_jstg:
         argv.append("--boot-archive")
     argv.append(f"-{opt}")
     if entry:
         argv += ["--entry", entry]
     for inc in include_dirs:
         argv.append(f"-i{inc}")
+    argv += list(extra_flags)
     argv += ["-o", str(output)]
     argv += [str(s) for s in srcs]
     return argv
@@ -258,16 +305,24 @@ def build_command(
     include_dirs: tuple[Path, ...] | list[Path] = (),
     profile: str = "native",
     frontend_cotune: bool | None = None,
+    entry: str | None = None,
+    extra_flags: Sequence[str] = (),
 ) -> list[str]:
     """Build the timed invocation argv for one compiler category.
 
     Raises CompileRefused for unsupported combinations (Stage 2 backend-only
     never accepts .hs input; a missing daemon socket is not silently served
     by a CLI fallback; source_composite is a two-step pipeline built by
-    build_composite_steps, never a single pseudo-executable).
+    build_composite_steps, never a single pseudo-executable). ``entry`` and
+    ``extra_flags`` are exe:ghc-only options: passing them for any other
+    category is refused, never silently ignored.
     """
     if compiler not in COMPILERS:
         raise CompileRefused(f"unknown compiler category: {compiler}")
+    if compiler != "jvm-exe-ghc" and (entry is not None or extra_flags):
+        raise CompileRefused(
+            f"entry/extra_flags are jvm-exe-ghc only, not {compiler}"
+        )
     if opt not in ("O0", "O1", "O2"):
         raise CompileRefused(f"unsupported opt level: {opt}")
     if profile not in PROFILES:
@@ -355,8 +410,8 @@ def build_command(
         return argv + ["-o", str(output), str(source)]
     if compiler == "jvm-exe-ghc":
         return exe_ghc_argv(
-            tool, [source], output, opt=opt, include_dirs=include_dirs,
-            profile=profile,
+            tool, [source], output, opt=opt, entry=entry,
+            include_dirs=include_dirs, profile=profile, extra_flags=extra_flags,
         )
     if compiler == "jvm-full-backend":
         raise CompileRefused(
@@ -1195,6 +1250,7 @@ class ExeGhcDriver:
         profile: str = "native",
         timeout_s: float = 600.0,
         cwd: Path | None = None,
+        extra_flags: Sequence[str] = (),
     ) -> dict:
         """Compile ``sources`` to ``output`` jar; return status+provenance."""
         if self.exe_ghc is None:
@@ -1204,7 +1260,7 @@ class ExeGhcDriver:
         argv = exe_ghc_argv(
             self.exe_ghc, sources, output, opt=opt,
             entry=entry if entry is not None else self.entry,
-            include_dirs=include_dirs, profile=profile,
+            include_dirs=include_dirs, profile=profile, extra_flags=extra_flags,
         )
         output = Path(output)
         output.parent.mkdir(parents=True, exist_ok=True)
