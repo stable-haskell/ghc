@@ -177,6 +177,7 @@ public final class ThreadOps {
       case SAFE_STRERROR -> BLOCKED_ON_C_CALL;
       case FD_READ -> BLOCKED_ON_READ;
       case FD_WRITE -> BLOCKED_ON_WRITE;
+      case OFD_LOCK, SAFE_OPEN -> BLOCKED_ON_C_CALL;
       case BOUND_PARK, STABLE_PTR -> throw noPinnedStatus(edge.kind);
     };
   }

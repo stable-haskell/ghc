@@ -63,6 +63,8 @@ public final class ThreadOpsCheck {
       case THROWTO_SENDER -> new ThrowToBlocker(s,
           new MessageThrowTo(f, f, new HsException(HsException.USER, "x"), true), null, false);
       case SAFE_STRERROR -> StrerrorOps.LANE;
+      case OFD_LOCK -> OfdWaitOps.LANE;
+      case SAFE_OPEN -> OpenRequestOps.SAFE_LANE;
       case FD_READ, FD_WRITE -> FdWaitOps.LANE;
       case BOUND_PARK, STABLE_PTR -> new Object();
     };
@@ -114,6 +116,8 @@ public final class ThreadOpsCheck {
       {WaitEdge.Kind.SAFE_STRERROR, 10},
       {WaitEdge.Kind.FD_READ, 3},
       {WaitEdge.Kind.FD_WRITE, 4},
+      {WaitEdge.Kind.SAFE_OPEN, 10},
+      {WaitEdge.Kind.OFD_LOCK, 10},
     };
     for (Object[] row : rows) {
       WaitEdge.Kind kind = (WaitEdge.Kind) row[0];
@@ -188,7 +192,7 @@ public final class ThreadOpsCheck {
   }
 
   private static void realMVarPark(Scheduler s) {
-    Fiber f = root(s);
+    Fiber f = s.newFiber(0);
     f.next = ReEnter.frame();
     MVar m = new MVar();
     int st = m.take(f);

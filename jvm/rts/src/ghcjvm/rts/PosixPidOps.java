@@ -53,6 +53,59 @@ public final class PosixPidOps {
   }
 
   /**
+   * {@code ENOSYS} on this host ABI: 78 on Darwin, 38 on Linux
+   * (selected from {@code os.name} like {@link #waitOptionBitsFor}).
+   */
+  public static final int ENOSYS =
+      enosysFor(System.getProperty("os.name", ""));
+
+  /**
+   * The host {@code ENOSYS} value for an {@code os.name} probe string:
+   * Darwin ({@code Mac}/{@code Darwin}) selects 78, everything else
+   * (the pinned Linux profile) 38. Package seam for hermetic unit
+   * assertion, mirroring {@link #waitOptionBitsFor(String)}.
+   */
+  static int enosysFor(String osName) {
+    if (osName == null) {
+      throw new IllegalArgumentException("osName must be non-null");
+    }
+    String lower = osName.toLowerCase(java.util.Locale.ROOT);
+    boolean darwin = lower.contains("mac") || lower.contains("darwin");
+    return darwin ? 78 : 38;
+  }
+
+  /**
+   * {@code fork()} leg for the pinned {@code c_fork} foreign op
+   * ({@code GHC.Internal.System.Posix.Internals.c_fork},
+   * {@code ccall unsafe static fork :: IO CPid}, the
+   * {@code (void#) -> int32} shape).
+   *
+   * <p>Target-defined unavailable-syscall behavior: a JVM cannot
+   * safely fork a copy of its own image (the child would inherit a
+   * half-initialised JVM, locks, threads and GC state), so actual
+   * process replication is unsupported on this target. This leg
+   * therefore never issues a libc {@code fork} downcall and never
+   * fabricates a pid (neither the child-side {@code 0} nor a
+   * parent-side positive pid, either of which guest code could
+   * mistake for a real child). It publishes the real host-ABI
+   * {@code ENOSYS} (78 on Darwin, 38 on Linux; see {@link #ENOSYS})
+   * to the {@link DeviceErrno} cell -- the cell the pinned
+   * {@code __hscore_get_errno} readback observes -- and returns
+   * {@code -1} exactly as a failing C {@code fork}, so Haskell
+   * {@code throwErrnoIfMinus1} raises the documented
+   * unavailable-syscall error. This is distinct from the Haskell
+   * thread primitive {@code fork#}/{@code forkOn#}
+   * ({@link ForkOps}), which spawns a Haskell thread and is
+   * unaffected.
+   *
+   * @return always {@code -1}, with {@link DeviceErrno} set to {@link #ENOSYS}
+   */
+  public static int fork() {
+    DeviceErrno.set(ENOSYS);
+    return -1;
+  }
+
+  /**
    * {@code kill(pid, sig)} leg for the pinned unix {@code c_kill}
    * ({@code CPid -> CInt -> IO CInt}, w271-s3e; {@code signalProcess}):
    * both lanes must fit the signed {@code int32} C-int range before

@@ -42,9 +42,20 @@ import java.util.List;
  * {@link FailReason#OUT_OF_MEMORY} fault (see {@link #translateOom}), so a
  * caller catching CloneFailedException observes a typed fault in both cases.
  *
+ * <p>Other-thread clone ({@code stg_sendCloneStackMessagezh}) is the
+ * send/deliver pair below: the sender only validates carriers and posts a
+ * {@link CloneRequest} to the target's owner inbox; the snapshot is taken
+ * later, by the owning carrier at a semantic safe point, and published into
+ * the request's MVar. No thread ever reads another thread's live stack.
+ * Delivery failures (bad constructor info, clone failure, full reply MVar)
+ * never fault the target — the target is read-only here and may be DONE —
+ * and never publish into the reply MVar, whose only legal value is the
+ * boxed snapshot. They are routed to the captured requester instead (see
+ * {@link #deliverClone}), so a requester parked on the reply MVar is raised
+ * rather than stranded forever.
+ *
  * <p>Out of scope: the 13-primop decode chain, Backtrace rendering,
- * other-thread {@code stg_sendCloneStackMessagezh}, arbitrary primcalls,
- * foreign-call routing, and Addr# reinterpretation.
+ * arbitrary primcalls, foreign-call routing, and Addr# reinterpretation.
  */
 public final class StackClone {
   private StackClone() {}
@@ -423,6 +434,373 @@ public final class StackClone {
       }
     }
     return translateOom(() -> capture(owner, maxSlots));
+  }
+
+  /**
+   * Terminal production leg for {@code stg_cloneMyStackzh} (own stack):
+   * capture {@code fiber}'s explicit stack, stage the snapshot into the
+   * result bank {@code fiber.r[0]} (the Java capture block's
+   * {@code f.r[0]} store), and return {@link Abi#RETURN}. A
+   * {@link CloneFailedException} (corrupt extent, malformed/cyclic link,
+   * slot-budget refusal, heap exhaustion) converts exactly as the Java
+   * compiler's inline capture handler does — {@code fiber.fault(message)},
+   * yielding {@link Abi#FAULT} — instead of escaping through dispatch, so
+   * emitted classes need no exception table of their own. A null fiber has
+   * no fault sink and returns {@link Abi#FAULT} directly.
+   */
+  public static int cloneMyStackOrFault(Fiber fiber) {
+    if (fiber == null) {
+      return Abi.FAULT;
+    }
+    try {
+      fiber.r[0] = snapshot(fiber);
+      return Abi.RETURN;
+    } catch (CloneFailedException e) {
+      return fiber.fault(e.getMessage());
+    }
+  }
+
+  // ------------------------------------------------- other-thread clone
+
+  /**
+   * One in-flight other-thread clone request: the destination MVar, resolved
+   * (and validated) by the sender at send time. Transport rides the token
+   * slot of a {@link MessageWakeup} posted to the target's owner inbox; the
+   * scheduler intercepts this token type before the wake leg (see
+   * {@code Scheduler.applyInboxMessage}), so it never reaches
+   * {@code applyWake} and wakes nobody. Immutable; the MVar reference is a
+   * scheduler administrative root while the request is in flight.
+   */
+  public static final class CloneRequest {
+    private final MVar mvar;
+    private final Info snapshotInfo;
+    private final Fiber requester;
+
+    CloneRequest(MVar mvar, Info snapshotInfo) {
+      this(mvar, snapshotInfo, null);
+    }
+
+    /**
+     * @param requester the sending fiber awaiting the reply MVar, captured
+     *     at send time so a delivery failure can be raised on it instead of
+     *     faulting the (possibly DONE, always read-only) target; null only
+     *     on the legacy carrier-only send leg, which names no waiter
+     */
+    CloneRequest(MVar mvar, Info snapshotInfo, Fiber requester) {
+      this.mvar = mvar;
+      this.snapshotInfo = snapshotInfo;
+      this.requester = requester;
+    }
+
+    /** Destination cell the snapshot is published into. */
+    public MVar mvar() {
+      return mvar;
+    }
+
+    /**
+     * Requester awaiting {@link #mvar()}, or null on a legacy request that
+     * captured no waiter (delivery failures then publish nothing and fault
+     * nobody — see {@link #failRequester}).
+     */
+    public Fiber requester() {
+      return requester;
+    }
+
+    /**
+     * Canonical {@code StackSnapshot} constructor descriptor supplied by the
+     * caller at request creation (the pinned {@code StackSnapshot_constructor_
+     * closure} info; never fabricated here). Delivery boxes the raw snapshot
+     * as {@code new Con.R1(snapshotInfo, snapshot)} — the JVM analogue of
+     * {@code rts_apply(cap, StackSnapshot_constructor_closure, newStack)}.
+     */
+    public Info snapshotInfo() {
+      return snapshotInfo;
+    }
+  }
+
+  /**
+   * {@code stg_sendCloneStackMessagezh} sender leg (pinned
+   * {@code CloneStack.cloneThreadStack1}: {@code ThreadId#}, {@code
+   * StablePtr#} naming the fresh empty result MVar, {@code State#} ->
+   * {@code []}). Runs on the sending thread and touches only the two
+   * carriers: the ThreadId holder is read for its fiber identity, the
+   * stable pointer is dereferenced through the runtime table, and the
+   * request is posted to the target fiber's owner inbox under the shared
+   * RTS lock. The target's stack is never read here; {@link #deliverClone}
+   * clones it later on the owning carrier at a safe point. There is no
+   * DONE shortcut: pinned {@code handleCloneStackMessage} clones {@code
+   * tso->stackobj} unconditionally (a finished thread's stack object still
+   * exists and is cloned as-is), so a DONE target takes the same message
+   * route and its real final stack is cloned by the owner — never a
+   * fabricated empty snapshot.
+   *
+   * @param threadIdCarrier the {@code ThreadId#} carrier (a {@link ThreadId})
+   * @param stablePtrCarrier the {@code StablePtr#} carrier naming the MVar
+   *     ({@code StablePtr#} points at the {@code MVar#} directly, via
+   *     {@code unsafeCoerce} in the caller, so dereferencing yields the cell)
+   * @param snapshotInfo canonical {@code StackSnapshot} constructor info
+   *     (single constructor, tag 1, one reference field), supplied by the
+   *     caller/lowerer at request creation and carried in the
+   *     {@link CloneRequest} for owner-side boxing
+   * @throws IllegalStateException on a non-canonical {@code snapshotInfo}, a
+   *     non-ThreadId carrier, a stable pointer not naming an MVar, or a
+   *     scheduler-less target
+   */
+  public static void sendCloneStackMessage(
+      Object threadIdCarrier, Object stablePtrCarrier, Info snapshotInfo) {
+    sendCloneStackMessage(threadIdCarrier, stablePtrCarrier, snapshotInfo, null);
+  }
+
+  /**
+   * Requester-capturing sender leg: as {@link #sendCloneStackMessage} (same
+   * validation, same throw-through contract for direct callers), but the
+   * in-flight {@link CloneRequest} also captures {@code requester} — the
+   * fiber that will {@code takeMVar} the reply — so owner-side delivery
+   * failure can be raised on that fiber instead of stranding it.
+   *
+   * @param requester sending fiber awaiting the reply MVar, or null when no
+   *     waiter identity is available (legacy leg)
+   */
+  public static void sendCloneStackMessage(
+      Object threadIdCarrier, Object stablePtrCarrier, Info snapshotInfo, Fiber requester) {
+    if (!isCanonicalSnapshotInfo(snapshotInfo)) {
+      throw refuseBadSnapshotInfo(snapshotInfo);
+    }
+    if (!(threadIdCarrier instanceof ThreadId tid)) {
+      throw refuseBadTid(threadIdCarrier);
+    }
+    Object payload = StablePtrOps.deRef(stablePtrCarrier);
+    if (!(payload instanceof MVar mvar)) {
+      throw refuseNotMVar(payload);
+    }
+    Fiber target = tid.fiber;
+    Scheduler sched = target.scheduler;
+    if (sched == null) {
+      throw refuseNoScheduler(target);
+    }
+    sched.postToOwner(
+        target, new MessageWakeup(target, new CloneRequest(mvar, snapshotInfo, requester)));
+  }
+
+  /**
+   * Terminal production leg for {@code stg_sendCloneStackMessagezh}
+   * (sender): validate and post exactly as {@link #sendCloneStackMessage},
+   * then return {@link Abi#RETURN} so the sender continues its protocol.
+   * Every documented refusal — non-canonical constructor info, non-ThreadId
+   * carrier, stable pointer not naming an MVar, scheduler-less target
+   * ({@link IllegalStateException} from the sender leg) and bad-capability
+   * or mismatched posting ({@link IllegalArgumentException} /
+   * {@link NullPointerException} from
+   * {@link Scheduler#postToOwner}) — converts via
+   * {@code sender.fault(message)} to {@link Abi#FAULT} instead of escaping
+   * through the sender's dispatch. A null sender has no fault sink and
+   * returns {@link Abi#FAULT} directly.
+   */
+  public static int sendCloneStackMessageOrFault(
+      Fiber sender, Object threadIdCarrier, Object stablePtrCarrier, Info snapshotInfo) {
+    if (sender == null) {
+      return Abi.FAULT;
+    }
+    try {
+      // The sender is the requester awaiting the reply MVar: capture it in
+      // the request so a later delivery failure is raised on this fiber,
+      // never on the target (finding 2, cloneaudit34).
+      sendCloneStackMessage(threadIdCarrier, stablePtrCarrier, snapshotInfo, sender);
+      return Abi.RETURN;
+    } catch (IllegalStateException | IllegalArgumentException | NullPointerException e) {
+      return sender.fault(e.getMessage());
+    }
+  }
+
+  /**
+   * Owner-side delivery of one {@link CloneRequest}. Called only by the
+   * scheduler's inbox apply on the target's owning carrier, at a semantic
+   * safe point: the target is either suspended, or is the fiber dispatching
+   * on this carrier between blocks, so its explicit stack is materialized
+   * and exclusively owned by this thread for the duration of the call
+   * (INV-STACK-003). The clone is read-only on the target (suspend/resume
+   * and the state token are untouched). Mirroring pinned {@code
+   * handleCloneStackMessage} exactly: clone the target's stack object
+   * unconditionally (no DONE branch — a finished thread's final stack is
+   * cloned as-is), lift it by applying the canonical {@code StackSnapshot}
+   * constructor carried in the request ({@code new Con.R1(info, snap)}; an
+   * MVar needs a lifted value, raw {@code Snapshot} is never published),
+   * and {@code performTryPutMVar} it into the request MVar. A clone failure,
+   * a non-canonical constructor info, or a full reply MVar publishes
+   * nothing (the MVar's only legal value is the boxed snapshot, so no
+   * exception object may be put there) and faults nobody on the target
+   * side: the target is read-only here and may be DONE, so faulting it —
+   * the pre-fix behaviour — kills an innocent fiber while the requester
+   * parked on the reply MVar hangs forever (finding 2, cloneaudit34).
+   * Instead the failure is raised on the captured requester via
+   * {@link #failRequester}; nothing throws through the drain either (which
+   * would fault whichever fiber happened to be dispatching).
+   *
+   * @param target the fiber named by the request message
+   * @param request the in-flight request (destination MVar + constructor
+   *     info + captured requester)
+   * @return true when the boxed snapshot was published
+   */
+  public static boolean deliverClone(Fiber target, CloneRequest request) {
+    Info snapshotInfo = request.snapshotInfo();
+    if (!isCanonicalSnapshotInfo(snapshotInfo)) {
+      failRequester(
+          request,
+          "REFUSED: stg_sendCloneStackMessagezh non-canonical StackSnapshot constructor info");
+      return false;
+    }
+    Snapshot snap;
+    try {
+      snap = snapshot(target);
+    } catch (CloneFailedException e) {
+      failRequester(request, "stg_sendCloneStackMessagezh: clone failed: " + e.getMessage());
+      return false;
+    }
+    return publishOrFault(request, target, new Con.R1(snapshotInfo, snap));
+  }
+
+  /**
+   * Route one delivery failure to the captured requester — never to the
+   * target, never into the reply MVar. The established channel is the
+   * ordinary mask-aware asynchronous-exception leg: a {@link
+   * MessageThrowTo} posted to the requester's owner inbox under the shared
+   * RTS lock ({@link Scheduler#postToOwner}, the existing JMM lock; no new
+   * locking discipline), applied by the unmodified owner path
+   * ({@code applyThrowToMessage} → async enqueue → deliverable raise),
+   * which cancels an MVar block via {@code clearBlockForAsync} and wakes
+   * the requester. A masked requester keeps the exception pending until
+   * its next interruptible point, per ordinary {@code throwTo} semantics.
+   *
+   * <p>Payload discipline: no exception type is fabricated here. The
+   * carrier is {@code HsException(USER, RtsExceptions
+   * .blockedIndefinitelyOnMVar())} — the pre-existing placeholder the
+   * scheduler's own deadlock detection already raises on exactly an
+   * MVar-blocked fiber (with its established {@code CatchFrame} key and
+   * {@code TopHandler} rendering), because a failed delivery is precisely
+   * the condition that the requester's reply MVar will never be filled.
+   * The sender is the requester itself (self-throwTo precedent): both
+   * endpoints then resolve to the requester in root snapshots, and the
+   * sender-release leg is a no-op (the requester is parked on the reply
+   * MVar, not on a {@code ThrowToBlocker} naming itself). The fine-grained
+   * cause in {@code detail} is carried only by the synchronous fallback
+   * below; it is not encoded in the asynchronous payload.
+   *
+   * <p>Fail-closed edges, none of which throw through the drain or touch
+   * the target: a legacy request with no captured requester names no
+   * waiter, so nothing is raised and nothing is published; a DONE/faulted
+   * requester has no waiter left to strand, so nothing is posted; a
+   * scheduler-less requester, or a posting refused by the owner leg (bad
+   * capability after migration/teardown), falls back to recording {@code
+   * detail} on the requester itself via {@link Fiber#fault} — the
+   * synchronous channel {@link #cloneMyStackOrFault} already uses — so the
+   * failure is loud on the right fiber even when no inbox accepts it.
+   */
+  private static void failRequester(CloneRequest request, String detail) {
+    Fiber requester = request.requester();
+    if (requester == null) {
+      return;
+    }
+    if (requester.state == FiberState.DONE || requester.faultMessage() != null) {
+      return;
+    }
+    Scheduler sched = requester.scheduler;
+    if (sched == null) {
+      requester.fault(detail);
+      return;
+    }
+    try {
+      sched.postToOwner(
+          requester,
+          new MessageThrowTo(
+              requester,
+              requester,
+              new HsException(HsException.USER, RtsExceptions.blockedIndefinitelyOnMVar()),
+              true));
+    } catch (IllegalArgumentException | NullPointerException refused) {
+      requester.fault(detail);
+    }
+  }
+
+  /**
+   * Publish the boxed {@code StackSnapshot} into {@code mvar} without staging
+   * through any live fiber's result bank (a bank lane may hold the target's
+   * pending block results at a safe point). The publisher is a throwaway
+   * scratch fiber (the {@code TimeoutOps} sender precedent): scheduler-less
+   * lane ({@code capId} -1, so no capability inbox probe), never enqueued,
+   * never dispatched. Publication is pinned {@code performTryPutMVar} via
+   * {@link MVar#tryPutDirect}: the uncontended CAS publishes FULL, and every
+   * other empty shape delegates to the locked {@code tryPut} hand-off (queued
+   * readers broadcast, at most one parked taker owns the value at put time).
+   * Unlike the retired sync-only {@code tryPutSyncFast} lane, a miss here is
+   * never a gate artifact (fast-runtime/fuel/inbox gates cannot strand a
+   * parked requester): {@code tryPutDirect} returns 0 only when the cell is
+   * genuinely FULL. A full cell violates the pinned fresh-empty-MVar
+   * contract ({@code cloneThreadStack} creates it empty for this one
+   * delivery), so the failure is raised on the captured requester (see
+   * {@link #failRequester}) rather than parking, clobbering the resident
+   * value, silently dropping the snapshot, or faulting the target.
+   */
+  private static boolean publishOrFault(
+      CloneRequest request, Fiber target, Object boxedSnapshot) {
+    Fiber publisher = new Fiber(Abi.DEFAULT_FUEL, 256, false);
+    publisher.scheduler = target.scheduler;
+    publisher.capId = -1;
+    if (request.mvar().tryPutDirect(publisher, boxedSnapshot) == 1L) {
+      return true;
+    }
+    failRequester(
+        request,
+        "REFUSED: stg_sendCloneStackMessagezh result MVar is full"
+            + " (contract: fresh empty MVar from cloneThreadStack)");
+    return false;
+  }
+
+  /**
+   * Canonical {@code StackSnapshot} constructor shape: one constructor
+   * (tag 1) with exactly one reference field ({@code StackSnapshot
+   * !StackSnapshot#}). The descriptor itself is caller-supplied at request
+   * creation (linker/lowerer canonical info); this check only refuses
+   * shapes that could not box a one-ref constructor honestly — it never
+   * fabricates or substitutes a descriptor. Geometry rides {@code
+   * fieldReps} (constructor factories record zero word/ref args), so the
+   * field count and rep are the authoritative shape.
+   */
+  private static boolean isCanonicalSnapshotInfo(Info info) {
+    return info != null
+        && info.kind == Abi.CONSTRUCTOR
+        && info.tag == 1
+        && info.fieldCount() == 1
+        && info.fieldRep(0) == Abi.REP_REF;
+  }
+
+  /** Cold refusal: non-canonical StackSnapshot constructor descriptor. */
+  private static IllegalStateException refuseBadSnapshotInfo(Info info) {
+    return new IllegalStateException(
+        "REFUSED: stg_sendCloneStackMessagezh StackSnapshot constructor info is not the"
+            + " canonical single-reference-field constructor (got "
+            + (info == null ? "null" : info.name + " kind=" + info.kind + " tag=" + info.tag)
+            + ")");
+  }
+
+  /** Cold refusal: non-ThreadId carrier. */
+  private static IllegalStateException refuseBadTid(Object carrier) {
+    return new IllegalStateException(
+        "REFUSED: stg_sendCloneStackMessagezh ThreadId# carrier is "
+            + (carrier == null ? "null" : carrier.getClass().getName()));
+  }
+
+  /** Cold refusal: stable pointer does not name an MVar. */
+  private static IllegalStateException refuseNotMVar(Object payload) {
+    return new IllegalStateException(
+        "REFUSED: stg_sendCloneStackMessagezh StablePtr# does not name an MVar (got "
+            + (payload == null ? "null" : payload.getClass().getName())
+            + ")");
+  }
+
+  /** Cold refusal: scheduler-less target cannot receive a handoff. */
+  private static IllegalStateException refuseNoScheduler(Fiber target) {
+    return new IllegalStateException(
+        "REFUSED: stg_sendCloneStackMessagezh target fiber " + target.id + " has no scheduler");
   }
 
   /** Shared empty lanes for zero-live-slot segments on the fast path. Never mutated. */

@@ -50,7 +50,11 @@ public final class WaitEdge {
     /** waitRead# park on the fd-wait service (direction: read). */
     FD_READ,
     /** waitWrite# park on the fd-wait service (direction: write). */
-    FD_WRITE
+    FD_WRITE,
+    /** Interruptible F_OFD_SETLKW park on the OFD-wait service. */
+    OFD_LOCK,
+    /** An off-capability open request retains its caller until completion or cancellation. */
+    SAFE_OPEN
   }
 
   public enum EdgeClass {

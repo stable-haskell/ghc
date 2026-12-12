@@ -125,10 +125,11 @@ main = do
   -- (-) missing trailing state token.
   expectLeft "missing-token" (mkMod (fs "ccall" "unsafe" "close")
     [MVarArg fId] ["int32"] [fBind, stBind] "int32" "x")
-  -- (-) safe open twin and safe access twin stay refused.
-  expectLeft "safe-open" (mkMod (fs "ccall" "safe" "__hscore_open")
+  -- Safe open uses a suspendable request. Access remains unsafe-only.
+  expectCall "safe-open" (mkMod (fs "ccall" "safe" "__hscore_open")
     [MVarArg aId, MVarArg fId, MVarArg mId, MVarArg sId]
     ["int32"] [aBind, fBind, mBind, stBind] "int32" "x")
+    ["ghcjvm/rts/OpenRequestOps", "openSafe", "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;JJ)I"]
   expectLeft "access-safe" (mkMod (fs "ccall" "safe" "access")
     [MVarArg aId, zero32, MVarArg sId]
     ["int32"] [aBind, fBind, stBind] "int32" "x")

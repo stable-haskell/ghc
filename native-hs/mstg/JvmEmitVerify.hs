@@ -242,6 +242,7 @@ loaderRtsAllowlist =
   , "ghcjvm/rts/SparkPool$Spark", "ghcjvm/rts/SparkPrimopOps", "ghcjvm/rts/Delay"
   , "ghcjvm/rts/TimeoutOps", "ghcjvm/rts/MonotonicClock", "ghcjvm/rts/CpuTimeOps"
   , "ghcjvm/rts/FdWaitOps", "ghcjvm/rts/NandResume", "ghcjvm/rts/PosixFdOps"
+  , "ghcjvm/rts/OfdWaitOps", "ghcjvm/rts/OpenRequestOps"
   , "ghcjvm/rts/PosixFdTable", "ghcjvm/rts/LibcStdioOps", "ghcjvm/rts/DeviceTty"
   , "ghcjvm/rts/SafeIoOps", "ghcjvm/rts/EventManagerStore", "ghcjvm/rts/IOManagerThreadStore"
   , "ghcjvm/rts/SavedTermiosStore", "ghcjvm/rts/MallocOps", "ghcjvm/rts/PosixStatFieldsOps"

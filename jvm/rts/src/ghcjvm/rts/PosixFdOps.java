@@ -56,8 +56,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <li>W253 OFD-lock row: the {@code capi interruptible} wrapper {@code
  *   ...LinuxOFDZCfcntl} ({@code (int32,int32,addr,void#)->int32}, the
  *   {@code F_OFD_SETLK}/{@code F_OFD_SETLKW} whole-file lock, the {@code
- *   F_OFD_GETLK} query, and the {@code F_UNLCK} release over the
- *   Linux-layout {@code struct flock} storage). See Note [W253 OFD File
+ *   F_OFD_GETLK} query, and the {@code F_UNLCK} release over the guest
+ *   {@code struct flock} storage), plus the ZC15 {@code c_fcntl_lock}
+ *   POSIX row routed through the same shared {@link #fcntlOfdLock} API.
+ *   The guest layout and lock-type values follow the command vocabulary
+ *   (Darwin or Linux), never the JVM host. See Note [W253 OFD File
  *   Locking] below.</li>
  * <li>W254 timer/wakeup/errno rows: the direct {@code ccall unsafe}
  *   setters {@code setTimerManagerControlFd} and {@code
@@ -129,14 +132,27 @@ import java.util.concurrent.atomic.AtomicInteger;
  * release) runs as an emulated in-process OFD registry in this backend,
  * never as a kernel {@code fcntl(2)} downcall:
  * <ul>
- * <li>The guest {@code struct flock} bytes always follow the Linux
- * layout (the pinned frontend bakes {@code #{poke struct flock, ...}}
- * offsets: {@code l_type} u16 at 0, {@code l_whence} u16 at 2, {@code
- * l_start} i64 at 8, {@code l_len} i64 at 16, {@code l_pid} i32 at 24,
- * 32 bytes total on every pinned Linux host), however the JVM host is
- * laid out. macOS has no {@code F_OFD_*} commands at all, so a real
- * downcall could not behave deterministically across Linux and macOS
- * hosts; the emulation answers identically on both.</li>
+ * <li>The guest {@code struct flock} bytes follow the <em>guest</em>
+ * command vocabulary, selected by the {@code cmd} value (the pinned
+ * frontend is Darwin: its {@code #{poke struct flock, ...}} offsets are
+ * {@code l_start} i64 at 0, {@code l_len} i64 at 8, {@code l_pid} i32
+ * at 16, {@code l_type} u16 at 20, {@code l_whence} u16 at 22, 24 bytes
+ * total, with Darwin lock types {@code F_RDLCK}=1/{@code F_UNLCK}=2/
+ * {@code F_WRLCK}=3 and OFD commands 90/91/92, verified against the
+ * current macOS SDK {@code sys/fcntl.h}; a Linux guest instead bakes
+ * {@code l_type} at 0, {@code l_whence} at 2, {@code l_start} at 8,
+ * {@code l_len} at 16, {@code l_pid} at 24, 32 bytes, lock types
+ * {@code F_RDLCK}=0/{@code F_WRLCK}=1/{@code F_UNLCK}=2, OFD commands
+ * 36/37/38). <em>Conversion:</em> the command selects the layout, guest
+ * lock types are canonicalized on input and converted back on the
+ * {@code GETLK} output writeback (field-wise at the guest offsets, so
+ * the output alignment needs no base-alignment assumption beyond the
+ * 8-byte struct alignment rule below); the set forms never write the
+ * buffer. This call is never a kernel downcall, so the shared registry
+ * answers for both vocabularies in-process (POSIX via this shared API
+ * inherits the per-description OFD conflict semantics documented on
+ * {@link #fcntlOfdLock}; classic per-process POSIX lock merging is not
+ * reproduced).</li>
  * <li>Conflict identity is the kernel-authoritative {@code (dev, ino)}
  * pair read via {@code PosixTermOps.fstat} plus the canonical {@code
  * PosixStatFieldsOps} offsets (identity-grade only: equality, never
@@ -1013,9 +1029,23 @@ public final class PosixFdOps {
    * read-only storage is a legal source, and the NUL must land inside the
    * owner's remaining span. Success records the fresh open description in
    * {@link PosixFdTable} and preserves errno; {@code -1} sets the cell
-   * and records nothing. The syscall plus the mirror commit hold the owned
-   * lifecycle lock as one transaction (the dup2 discipline: a recycled
-   * number replaces any prior entry instead of aliasing it).
+   * and records nothing. Only the mirror commit ({@code noteOpened} plus
+   * the OFD stale-guard release) holds the owned lifecycle lock; the
+   * {@code open(2)} downcall itself runs WITHOUT it. {@code open(2)} can
+   * block indefinitely (FIFO rendezvous, NFS/FUSE), and holding the
+   * lifecycle lock across it stalls every close/dup/OFD-registry
+   * operation behind a peer that may itself need one of those
+   * operations to arrive. Splitting syscall from commit is safe here
+   * (unlike {@code close}, whose lock is load-bearing below): the
+   * returned fd number is unpublished until this method returns and
+   * the kernel keeps it occupied in between, so no other thread can
+   * close, dup onto, or be handed that number before the commit under
+   * the lock records it (a recycled number still replaces any prior
+   * entry instead of aliasing it, and the commit's epoch bump is the
+   * linearization point in-flight waits observe). {@code close} keeps
+   * syscall-plus-commit under the lock because a closed number CAN be
+   * reused inside the window, and a split would let a stale
+   * {@code noteClosed} mark the reuser's descriptor closed.
    *
    * <p>See Note [W250 Fcntl Open]: synchronous on the capability.
    *
@@ -1031,24 +1061,30 @@ public final class PosixFdOps {
       throw refuseOpenMode(mode);
     }
     MemorySegment cPath = openPathSlice(path);
-    synchronized (PosixFdTable.lifecycleLock()) {
-      MemorySegment state = ERRNO_STATE.get();
-      try {
-        int rc = (int) h.invokeExact(state, cPath, (int) flags, (int) mode);
-        if (rc < 0) {
-          DeviceErrno.set(capturedErrno(state));
-        } else {
-          PosixFdTable.noteOpened(rc);
-          // W253: a recycled number carries no OFD past (stale-guard).
-          ofdReleaseLocked(rc);
-        }
-        return rc;
-      } catch (IllegalStateException e) {
-        throw e;
-      } catch (Throwable t) {
-        throw failed("open", t);
+    // The blocking downcall runs WITHOUT the lifecycle lock (see the
+    // method doc): a FIFO/NFS rendezvous must not stall close/dup/OFD
+    // registry work. The thread-local errno capture state makes the
+    // unlocked syscall race-free (the ftruncate/fsync discipline).
+    MemorySegment state = ERRNO_STATE.get();
+    int rc;
+    try {
+      rc = (int) h.invokeExact(state, cPath, (int) flags, (int) mode);
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("open", t);
+    }
+    if (rc < 0) {
+      DeviceErrno.set(capturedErrno(state));
+    } else {
+      // Mirror commit under the lifecycle lock, exactly as before.
+      synchronized (PosixFdTable.lifecycleLock()) {
+        PosixFdTable.noteOpened(rc);
+        // W253: a recycled number carries no OFD past (stale-guard).
+        ofdReleaseLocked(rc);
       }
     }
+    return rc;
   }
 
   /**
@@ -1419,35 +1455,149 @@ public final class PosixFdOps {
   }
 
   /**
-   * W253 OFD commands (Linux asm-generic {@code fcntl.h}, baked as
-   * Haskell literals by the pinned frontend on every Linux host, so
-   * these values arrive identically however the JVM host is laid out;
-   * macOS has no counterparts). Public: the run probe and diagnostics
-   * share this single source of truth.
+   * W253 OFD commands, Linux vocabulary (asm-generic {@code fcntl.h}:
+   * {@code F_OFD_GETLK}=36, {@code F_OFD_SETLK}=37,
+   * {@code F_OFD_SETLKW}=38), baked as Haskell literals by a Linux
+   * frontend. Public: the run probe and diagnostics share this single
+   * source of truth. These three values keep their historical meaning;
+   * the Darwin vocabulary lives in {@link #DARWIN_F_OFD_GETLK} and kin
+   * below (the pinned frontend is Darwin, so guest code actually
+   * arrives with 90/91/92).
    */
   public static final int F_OFD_GETLK = 36;
   public static final int F_OFD_SETLK = 37;
   public static final int F_OFD_SETLKW = 38;
 
   /**
-   * OFD lock types ({@code F_RDLCK}/{@code F_WRLCK}/{@code F_UNLCK},
-   * identical on Linux and Darwin headers).
+   * OFD commands, Darwin vocabulary (macOS SDK {@code sys/fcntl.h}:
+   * {@code F_OFD_SETLK}=90, {@code F_OFD_SETLKW}=91,
+   * {@code F_OFD_GETLK}=92; the pinned Darwin frontend bakes 90/91 as
+   * literals in {@code GHC.Internal.IO.Handle.Lock.LinuxOFD}).
+   */
+  public static final int DARWIN_F_OFD_SETLK = 90;
+  public static final int DARWIN_F_OFD_SETLKW = 91;
+  public static final int DARWIN_F_OFD_GETLK = 92;
+
+  /**
+   * Classic POSIX lock commands for the ZC15 {@code c_fcntl_lock} row
+   * ({@code System.Posix.Internals}, routed through this shared API by
+   * its caller): Darwin {@code F_GETLK}/{@code F_SETLK}/{@code
+   * F_SETLKW} = 7/8/9 (macOS SDK {@code sys/fcntl.h}); Linux = 5/6/7
+   * (asm-generic). Note {@code 7} is both Darwin {@code F_GETLK} and
+   * Linux {@code F_SETLKW}: the three-argument {@link #fcntlOfdLock}
+   * resolves 7 as Darwin {@code F_GETLK} (the pinned frontend), and
+   * callers carrying a Linux guest must use the explicit-layout
+   * overload.
+   */
+  public static final int DARWIN_F_GETLK = 7;
+  public static final int DARWIN_F_SETLK = 8;
+  public static final int DARWIN_F_SETLKW = 9;
+  public static final int LINUX_F_GETLK = 5;
+  public static final int LINUX_F_SETLK = 6;
+  public static final int LINUX_F_SETLKW = 7;
+
+  /**
+   * Lock types, Linux vocabulary ({@code F_RDLCK}=0/{@code
+   * F_WRLCK}=1/{@code F_UNLCK}=2).
    */
   public static final int F_RDLCK = 0;
   public static final int F_WRLCK = 1;
   public static final int F_UNLCK = 2;
 
   /**
-   * Linux {@code struct flock} guest layout (see Note [W253 OFD File
-   * Locking]): field offsets in bytes; the span is 32 bytes on every
-   * pinned Linux host (x86_64 and aarch64 agree).
+   * Lock types, Darwin vocabulary (macOS SDK {@code sys/fcntl.h}:
+   * {@code F_RDLCK}=1/{@code F_UNLCK}=2/{@code F_WRLCK}=3; the pinned
+   * Darwin frontend bakes these as the {@code l_type} literals).
    */
-  private static final long OFD_L_TYPE = 0L;
-  private static final long OFD_L_WHENCE = 2L;
-  private static final long OFD_L_START = 8L;
-  private static final long OFD_L_LEN = 16L;
-  private static final long OFD_L_PID = 24L;
-  private static final long OFD_FLOCK_BYTES = 32L;
+  public static final int DARWIN_F_RDLCK = 1;
+  public static final int DARWIN_F_UNLCK = 2;
+  public static final int DARWIN_F_WRLCK = 3;
+
+  /** Canonical lock kinds the registry speaks (guest values convert at the seam). */
+  private enum LockKind {
+    READ,
+    WRITE,
+    UNLOCK
+  }
+
+  /** Canonical lock actions the shared API speaks (OFD and POSIX commands map here). */
+  private enum LockAction {
+    GETLK,
+    SETLK,
+    SETLKW
+  }
+
+  /**
+   * Guest {@code struct flock} layouts (see Note [W253 OFD File
+   * Locking]). Darwin (LP64 macOS SDK {@code struct flock}: {@code
+   * off_t l_start; off_t l_len; pid_t l_pid; short l_type; short
+   * l_whence;}): start 0, len 8, pid 16, type 20, whence 22, 24 bytes.
+   * Linux (asm-generic x86_64/aarch64): type 0, whence 2, start 8, len
+   * 16, pid 24, 32 bytes. Both carry an {@code off_t}, so the C struct
+   * alignment is 8 on both; a guest base not 8-aligned refuses rather
+   * than reading/writing fields through a misaligned span. The
+   * {@code rd/wr/un} fields are the lock-type values in that guest
+   * vocabulary, for input canonicalization and {@code GETLK} output
+   * conversion.
+   */
+  private enum FlockLayout {
+    DARWIN(24L, 0L, 8L, 16L, 20L, 22L, DARWIN_F_RDLCK, DARWIN_F_WRLCK, DARWIN_F_UNLCK),
+    LINUX(32L, 8L, 16L, 24L, 0L, 2L, F_RDLCK, F_WRLCK, F_UNLCK);
+
+    final long bytes;
+    final long startOff;
+    final long lenOff;
+    final long pidOff;
+    final long typeOff;
+    final long whenceOff;
+    final int rdVal;
+    final int wrVal;
+    final int unVal;
+
+    FlockLayout(
+        long bytes,
+        long startOff,
+        long lenOff,
+        long pidOff,
+        long typeOff,
+        long whenceOff,
+        int rdVal,
+        int wrVal,
+        int unVal) {
+      this.bytes = bytes;
+      this.startOff = startOff;
+      this.lenOff = lenOff;
+      this.pidOff = pidOff;
+      this.typeOff = typeOff;
+      this.whenceOff = whenceOff;
+      this.rdVal = rdVal;
+      this.wrVal = wrVal;
+      this.unVal = unVal;
+    }
+
+    /** Canonicalizes one guest {@code l_type} value; null when outside the vocabulary. */
+    LockKind kindOf(int guestType) {
+      if (guestType == rdVal) {
+        return LockKind.READ;
+      }
+      if (guestType == wrVal) {
+        return LockKind.WRITE;
+      }
+      if (guestType == unVal) {
+        return LockKind.UNLOCK;
+      }
+      return null;
+    }
+
+    /** The guest {@code l_type} value for one canonical kind (GETLK output). */
+    int valueOf(LockKind kind) {
+      return switch (kind) {
+        case READ -> rdVal;
+        case WRITE -> wrVal;
+        case UNLOCK -> unVal;
+      };
+    }
+  }
 
   /** One emulated OFD hold: the conflict identity plus writer/shared mode. */
   private record OfdLock(long dev, long ino, boolean forWriting) {}
@@ -1460,19 +1610,32 @@ public final class PosixFdOps {
   private static final ConcurrentHashMap<Integer, OfdLock> OFD_LOCKS = new ConcurrentHashMap<>();
 
   /**
-   * {@code int fcntl(int fd, int cmd, struct flock *flock)} for the
-   * {@code LinuxOFD} row: the {@code F_OFD_SETLK}/{@code F_OFD_SETLKW}
-   * whole-file lock, the {@code F_OFD_GETLK} query, and the {@code
-   * F_UNLCK} release over the emulated in-process registry (see Note
-   * [W253 OFD File Locking]). Never a kernel downcall: answers are
-   * identical on Linux and macOS hosts.
+   * {@code int fcntl(int fd, int cmd, struct flock *flock)} — the real
+   * variadic C ABI third argument is a {@code struct flock *} — for the
+   * {@code LinuxOFD} row and, through this same shared API, the ZC15
+   * {@code c_fcntl_lock} POSIX row: the whole-file lock, the blocking
+   * lock, the {@code GETLK} query, and the {@code F_UNLCK} release over
+   * the emulated in-process registry (see Note [W253 OFD File
+   * Locking]). Never a kernel downcall.
+   *
+   * <p>The command selects BOTH the action and the guest layout (the
+   * command vocabularies never overlap except the documented {@code 7}):
+   * Darwin OFD 90/91/92 and Darwin POSIX 7/8/9 read the 24-byte Darwin
+   * layout with Darwin lock types; Linux OFD 36/37/38 and Linux POSIX
+   * 5/6 read the 32-byte Linux layout with Linux lock types. {@code 7}
+   * resolves as Darwin {@code F_GETLK} here (the pinned frontend); a
+   * caller carrying a Linux guest, whose {@code F_SETLKW} is also 7,
+   * MUST use {@link #fcntlOfdLock(long, long, Addr, boolean)} with
+   * {@code darwinLayout=false} so the vocabulary is never guessed from
+   * buffer bytes. POSIX commands routed here inherit the per-description
+   * OFD conflict semantics of the shared registry (see the Note).
    *
    * @param fd file descriptor (int32 lane)
-   * @param cmd one of {@link #F_OFD_GETLK}/{@link #F_OFD_SETLK}/{@link #F_OFD_SETLKW}
-   * @param flock NATIVE {@link Addr} holding the Linux-layout {@code
-   *     struct flock} (validated before any effect; the query form is
-   *     output-validated for the writeback, the set forms are
-   *     input-validated)
+   * @param cmd a lock command in either guest vocabulary (see above)
+   * @param flock NATIVE 8-aligned {@link Addr} holding the guest-layout
+   *     {@code struct flock} (validated before any effect; the query form
+   *     is output-validated for the writeback, the set forms are
+   *     input-validated and never write the buffer)
    * @return 0, or -1 with errno set ({@code EAGAIN} on a nonblocking
    *     conflict, {@code EINVAL} on an unknown command, bad type,
    *     range, or whence, the {@code fstat} errno on an unfstatable
@@ -1484,44 +1647,128 @@ public final class PosixFdOps {
       throw refuseFcntlCmd(cmd);
     }
     int icmd = (int) cmd;
-    boolean query = icmd == F_OFD_GETLK;
-    if (!query && icmd != F_OFD_SETLK && icmd != F_OFD_SETLKW) {
+    FlockLayout layout;
+    LockAction action;
+    if (icmd == DARWIN_F_OFD_SETLK || icmd == DARWIN_F_SETLK) {
+      layout = FlockLayout.DARWIN;
+      action = LockAction.SETLK;
+    } else if (icmd == DARWIN_F_OFD_SETLKW || icmd == DARWIN_F_SETLKW) {
+      layout = FlockLayout.DARWIN;
+      action = LockAction.SETLKW;
+    } else if (icmd == DARWIN_F_OFD_GETLK || icmd == DARWIN_F_GETLK) {
+      layout = FlockLayout.DARWIN;
+      action = LockAction.GETLK;
+    } else if (icmd == F_OFD_SETLK || icmd == LINUX_F_SETLK) {
+      layout = FlockLayout.LINUX;
+      action = LockAction.SETLK;
+    } else if (icmd == F_OFD_SETLKW) {
+      layout = FlockLayout.LINUX;
+      action = LockAction.SETLKW;
+    } else if (icmd == F_OFD_GETLK || icmd == LINUX_F_GETLK) {
+      layout = FlockLayout.LINUX;
+      action = LockAction.GETLK;
+    } else {
       DeviceErrno.set(DeviceErrno.EINVAL);
       return -1;
     }
-    MemorySegment span = ofdFlockSlice(flock, query);
-    int type = Short.toUnsignedInt(span.get(ValueLayout.JAVA_SHORT, OFD_L_TYPE));
-    int whence = Short.toUnsignedInt(span.get(ValueLayout.JAVA_SHORT, OFD_L_WHENCE));
-    long start = span.get(ValueLayout.JAVA_LONG, OFD_L_START);
-    long len = span.get(ValueLayout.JAVA_LONG, OFD_L_LEN);
+    return fcntlOfdLock(ifd, action, layout, flock);
+  }
+
+  /**
+   * Explicit-layout form of {@link #fcntlOfdLock(long, long, Addr)}: the
+   * caller (which knows its wrapper's guest vocabulary — Darwin for the
+   * pinned frontend's ZC0/ZC15 rows, Linux for a Linux frontend) pins
+   * the layout, so the ambiguous {@code 7} (Darwin {@code F_GETLK} vs
+   * Linux {@code F_SETLKW}) is resolved by the caller, never by sniffing
+   * buffer bytes. Within the pinned layout both the OFD and the POSIX
+   * command numbers of that vocabulary are accepted; every other
+   * command is {@code EINVAL}. All other semantics (validation,
+   * interruptible blocking wait, errno) are identical to the
+   * three-argument form.
+   *
+   * @param darwinLayout true for the Darwin vocabulary/layout, false for Linux
+   */
+  public static int fcntlOfdLock(long fd, long cmd, Addr flock, boolean darwinLayout) {
+    int ifd = checkedFd(fd, "fcntlOfdLock");
+    if (cmd != (int) cmd) {
+      throw refuseFcntlCmd(cmd);
+    }
+    int icmd = (int) cmd;
+    FlockLayout layout = darwinLayout ? FlockLayout.DARWIN : FlockLayout.LINUX;
+    LockAction action;
+    if (darwinLayout) {
+      if (icmd == DARWIN_F_OFD_SETLK || icmd == DARWIN_F_SETLK) {
+        action = LockAction.SETLK;
+      } else if (icmd == DARWIN_F_OFD_SETLKW || icmd == DARWIN_F_SETLKW) {
+        action = LockAction.SETLKW;
+      } else if (icmd == DARWIN_F_OFD_GETLK || icmd == DARWIN_F_GETLK) {
+        action = LockAction.GETLK;
+      } else {
+        DeviceErrno.set(DeviceErrno.EINVAL);
+        return -1;
+      }
+    } else {
+      if (icmd == F_OFD_SETLK || icmd == LINUX_F_SETLK) {
+        action = LockAction.SETLK;
+      } else if (icmd == F_OFD_SETLKW || icmd == LINUX_F_SETLKW) {
+        action = LockAction.SETLKW;
+      } else if (icmd == F_OFD_GETLK || icmd == LINUX_F_GETLK) {
+        action = LockAction.GETLK;
+      } else {
+        DeviceErrno.set(DeviceErrno.EINVAL);
+        return -1;
+      }
+    }
+    return fcntlOfdLock(ifd, action, layout, flock);
+  }
+
+  /** Shared worker: canonical kind in, guest-layout fields at the seam. */
+  private static int fcntlOfdLock(int ifd, LockAction action, FlockLayout layout, Addr flock) {
+    boolean query = action == LockAction.GETLK;
+    MemorySegment span = ofdFlockSlice(flock, query, layout);
+    int guestType = Short.toUnsignedInt(span.get(ValueLayout.JAVA_SHORT, layout.typeOff));
+    int whence = Short.toUnsignedInt(span.get(ValueLayout.JAVA_SHORT, layout.whenceOff));
+    long start = span.get(ValueLayout.JAVA_LONG, layout.startOff);
+    long len = span.get(ValueLayout.JAVA_LONG, layout.lenOff);
     if (whence != 0 || start != 0L || len != 0L) {
       DeviceErrno.set(DeviceErrno.EINVAL);
       return -1;
     }
-    if (type != F_RDLCK && type != F_WRLCK && type != F_UNLCK) {
+    LockKind kind = layout.kindOf(guestType);
+    if (kind == null) {
       DeviceErrno.set(DeviceErrno.EINVAL);
       return -1;
     }
     if (query) {
-      return ofdGetlk(span, ifd, type);
+      return ofdGetlk(span, ifd, kind, layout);
     }
-    if (type == F_UNLCK) {
+    if (kind == LockKind.UNLOCK) {
       ofdUnlock(ifd);
       return 0;
     }
-    if (icmd == F_OFD_SETLK) {
-      return ofdSetlk(ifd, type);
+    boolean wantWrite = kind == LockKind.WRITE;
+    if (action == LockAction.SETLK) {
+      return ofdSetlk(ifd, wantWrite);
     }
-    return ofdSetlkw(ifd, type);
+    return ofdSetlkw(ifd, wantWrite);
+  }
+
+  /** Cold misaligned-flock-base refusal constructor (struct alignment is 8). */
+  private static IllegalStateException refuseMisalignedFlock(long offset) {
+    return new IllegalStateException(
+        "REFUSED: PosixFdOps fcntlOfdLock flock base offset "
+            + offset
+            + " is not 8-aligned (struct flock alignment)");
   }
 
   /**
-   * The validated Linux-layout {@code struct flock} span: direction-aware
-   * checks BEFORE any effect (the query form writes back, so read-only
-   * targets refuse; the set forms only read). Refusals throw with errno
+   * The validated guest-layout {@code struct flock} span (exact layout
+   * size — never a weakened smaller span): direction-aware checks
+   * BEFORE any effect (the query form writes back, so read-only targets
+   * refuse; the set forms only read). Refusals throw with errno
    * untouched. The lifted-cell probe uses the precomputed OFD label.
    */
-  private static MemorySegment ofdFlockSlice(Addr flock, boolean output) {
+  private static MemorySegment ofdFlockSlice(Addr flock, boolean output, FlockLayout layout) {
     if (flock == null) {
       throw refuseNullAddr("fcntlOfdLock");
     }
@@ -1535,16 +1782,19 @@ public final class PosixFdOps {
     long size = seg.byteSize();
     if (offset < 0L
         || Long.compareUnsigned(offset, size) > 0
-        || Long.compareUnsigned(OFD_FLOCK_BYTES, size - offset) > 0) {
-      throw refuseOverrun("fcntlOfdLock", offset, OFD_FLOCK_BYTES, size);
+        || Long.compareUnsigned(layout.bytes, size - offset) > 0) {
+      throw refuseOverrun("fcntlOfdLock", offset, layout.bytes, size);
+    }
+    if ((offset & 7L) != 0L) {
+      throw refuseMisalignedFlock(offset);
     }
     if (output && seg.segment().isReadOnly()) {
       throw refuseReadOnly("fcntlOfdLock");
     }
     if (seg.hasLiftedCells()) {
-      flock.refuseIfLiftedIntersect(LiftedLabel.OFD.text, offset, OFD_FLOCK_BYTES);
+      flock.refuseIfLiftedIntersect(LiftedLabel.OFD.text, offset, layout.bytes);
     }
-    return seg.segment().asSlice(offset, OFD_FLOCK_BYTES);
+    return seg.segment().asSlice(offset, layout.bytes);
   }
 
   /**
@@ -1574,17 +1824,17 @@ public final class PosixFdOps {
    * Haskell side only branches on blocked vs free). Caller holds the
    * lifecycle lock.
    */
-  private static int ofdBlockerLocked(int fd, long dev, long ino, boolean wantWrite) {
+  private static LockKind ofdBlockerLocked(int fd, long dev, long ino, boolean wantWrite) {
     for (java.util.Map.Entry<Integer, OfdLock> e : OFD_LOCKS.entrySet()) {
       if (e.getKey().intValue() == fd) {
         continue;
       }
       OfdLock other = e.getValue();
       if (other.dev() == dev && other.ino() == ino && (wantWrite || other.forWriting())) {
-        return other.forWriting() ? F_WRLCK : F_RDLCK;
+        return other.forWriting() ? LockKind.WRITE : LockKind.READ;
       }
     }
-    return -1;
+    return null;
   }
 
   /**
@@ -1617,38 +1867,39 @@ public final class PosixFdOps {
   }
 
   /**
-   * The {@code F_OFD_GETLK} query: reports the blocker type (pid 0,
-   * documented unknown) or {@code F_UNLCK}, never mutates, never
-   * touches errno.
+   * The {@code GETLK} query (OFD or POSIX command, either guest
+   * vocabulary): reports the blocker type converted back into the
+   * guest {@code l_type} value at the guest {@code l_type}/{@code
+   * l_pid} offsets (pid 0, documented unknown) or the guest {@code
+   * F_UNLCK} value, never mutates the registry, never touches errno.
    */
-  private static int ofdGetlk(MemorySegment span, int fd, int type) {
+  private static int ofdGetlk(MemorySegment span, int fd, LockKind kind, FlockLayout layout) {
     Object guard = PosixFdTable.lifecycleLock();
     synchronized (guard) {
-      if (type == F_UNLCK) {
-        span.set(ValueLayout.JAVA_SHORT, OFD_L_TYPE, (short) F_UNLCK);
+      if (kind == LockKind.UNLOCK) {
+        span.set(ValueLayout.JAVA_SHORT, layout.typeOff, (short) layout.valueOf(LockKind.UNLOCK));
         return 0;
       }
       long[] id = ofdIdentityLocked(fd);
       if (id == null) {
         return -1;
       }
-      int blocker = ofdBlockerLocked(fd, id[0], id[1], type == F_WRLCK);
-      if (blocker < 0) {
-        span.set(ValueLayout.JAVA_SHORT, OFD_L_TYPE, (short) F_UNLCK);
+      LockKind blocker = ofdBlockerLocked(fd, id[0], id[1], kind == LockKind.WRITE);
+      if (blocker == null) {
+        span.set(ValueLayout.JAVA_SHORT, layout.typeOff, (short) layout.valueOf(LockKind.UNLOCK));
         return 0;
       }
-      span.set(ValueLayout.JAVA_SHORT, OFD_L_TYPE, (short) blocker);
-      span.set(ValueLayout.JAVA_INT, OFD_L_PID, 0);
+      span.set(ValueLayout.JAVA_SHORT, layout.typeOff, (short) layout.valueOf(blocker));
+      span.set(ValueLayout.JAVA_INT, layout.pidOff, 0);
       return 0;
     }
   }
 
   /**
-   * The nonblocking {@code F_OFD_SETLK} lock: records the hold (same-fd
+   * The nonblocking {@code SETLK} lock: records the hold (same-fd
    * re-lock converts) or refuses the conflict with {@code EAGAIN}.
    */
-  private static int ofdSetlk(int fd, int type) {
-    boolean wantWrite = type == F_WRLCK;
+  private static int ofdSetlk(int fd, boolean wantWrite) {
     Object guard = PosixFdTable.lifecycleLock();
     synchronized (guard) {
       long[] id = ofdIdentityLocked(fd);
@@ -1665,14 +1916,15 @@ public final class PosixFdOps {
   }
 
   /**
-   * The blocking {@code F_OFD_SETLKW} lock: parks on the lifecycle
+   * The blocking {@code SETLKW} lock: parks on the lifecycle
    * monitor until the identity frees (spurious-safe re-check; a Java
    * interrupt surfaces as {@code EINTR} for the Haskell retry loop,
    * like a signal during the native call). Holds the capability while
-   * waiting, like the synchronous open leg on a slow filesystem.
+   * waiting, like the synchronous open leg on a slow filesystem. The
+   * interruptible semantics are vocabulary-independent: OFD and POSIX
+   * blocking commands in either layout land here.
    */
-  private static int ofdSetlkw(int fd, int type) {
-    boolean wantWrite = type == F_WRLCK;
+  private static int ofdSetlkw(int fd, boolean wantWrite) {
     Object guard = PosixFdTable.lifecycleLock();
     synchronized (guard) {
       for (;;) {

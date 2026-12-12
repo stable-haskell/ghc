@@ -2478,6 +2478,10 @@ public final class Scheduler implements Waker {
       }
       if (!stale) {
         switch (msg) {
+          // Snapshot only on the owning capability, after the migration
+          // check above. This request never consumes the target's wait.
+          case MessageWakeup w when w.token() instanceof StackClone.CloneRequest request ->
+              applyCloneStackMessage(target, request);
           case MessageWakeup w -> applyWake(w.target(), w.token(), "wakeup");
           case MessageHandOffComplete h -> applyWake(h.target(), h.token(), "handoff");
           case MessageBlackHoleWake b -> applyWake(b.target(), b.token(), "bh-wake");
@@ -2495,6 +2499,22 @@ public final class Scheduler implements Waker {
         act.markNormal();
       }
       act.close();
+    }
+  }
+
+  /**
+   * Owner-side other-thread stack clone ({@code stg_sendCloneStackMessagezh}):
+   * clone {@code target}'s explicit stack on this owning carrier at the
+   * current semantic safe point and publish the snapshot into the request's
+   * MVar ({@link StackClone#deliverClone}). The target is never woken,
+   * parked, or resumed by this apply; its stack is read-only here.
+   */
+  private void applyCloneStackMessage(Fiber target, StackClone.CloneRequest req) {
+    StackClone.deliverClone(target, req);
+    if (recordTrace) {
+      synchronized (RtsLock.LOCK) {
+        trace.add("clone-stack " + target.id);
+      }
     }
   }
 
@@ -5787,6 +5807,8 @@ public final class Scheduler implements Waker {
     drainFinalizersAtShutdown();
     FdWaitOps.detach(this);
     SafeIoOps.detach(this);
+    OpenRequestOps.detach(this);
+    OfdWaitOps.detach(this);
     // D-126: the strerror lane keeps no waiter past shutdown either.
     StrerrorOps.detachScheduler(this);
     if (timers != null) {

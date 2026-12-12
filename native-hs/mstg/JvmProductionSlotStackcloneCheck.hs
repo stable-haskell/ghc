@@ -8,10 +8,11 @@
 --   @CloneStack.cloneMyStack1@ \\/ @Backtrace.$llLift7@,
 --   @stg_sendCloneStackMessagezh []@ in @cloneThreadStack1@,
 --   @clearCCS# ["lifted"]@ in @CCS.clearCCS1@).
--- * Positive: clone emits @StackClone.snapshot@, clearCCS emits
---   @Apply.applyVoid@, in tail, multi and single-word shapes.
--- * Negative: wrong unit\\/reps\\/arity\\/token\\/lane refuse
---   fail-closed; sendClone always refuses (no RTS leg exists).
+-- * Positive: clone emits the terminal
+--   @StackClone.cloneMyStackOrFault(Fiber)int@ (failure converts
+--   to @f.fault@/@Abi.FAULT@ in the RTS helper; no handler emitted),
+--   clearCCS emits @Apply.applyVoid@, in tail/multi/single-word.
+-- * Negative: wrong unit/reps/arity/token/lane refuse fail-closed.
 --
 -- Integration note: positives/negatives require the integrator
 -- hookup of 'lowerStackClone' at the MOp callsites (not run here).
@@ -97,10 +98,10 @@ main :: IO ()
 main = do
   expectCalls "clone-multi"
     (multiMod cloneOp cloneArgs ["unlifted"] [stB] (b "x" ["unlifted"] 4) (MVar xId) ["unlifted"])
-    ["ghcjvm/rts/StackClone", "snapshot", "(Lghcjvm/rts/Fiber;)Lghcjvm/rts/StackClone$Snapshot;"]
+    ["ghcjvm/rts/StackClone", "cloneMyStackOrFault", "(Lghcjvm/rts/Fiber;)I"]
   expectCalls "clone-tail"
     (tailMod cloneOp cloneArgs ["void", "unlifted"] [stB] ["unlifted"])
-    ["ghcjvm/rts/StackClone", "snapshot"]
+    ["ghcjvm/rts/StackClone", "cloneMyStackOrFault", "(Lghcjvm/rts/Fiber;)I"]
   expectCalls "clear-multi"
     (multiMod clearOp clearArgs ["lifted"] [actB, stB] (b "y" ["lifted"] 6) lit41 ["int"])
     ["ghcjvm/rts/Apply", "applyVoid", "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"]
@@ -110,9 +111,9 @@ main = do
   expectCalls "clear-word"
     (tailMod clearOp clearArgs ["void", "int"] [actB, stB] ["int"])
     ["ghcjvm/rts/Apply", "applyVoid"]
-  expectLeft "send-gap"
+  expectLeft "send-without-result-constructor"
     (tailMod sendOp sendArgs [] [tidB, b "ptr" ["addr"] 2, stB] [])
-    "no production RTS leg"
+    "unknown constructor StackSnapshot"
   expectLeft "clone-unit"
     (tailMod (MPrimCall "stg_cloneMyStackzh" "other") cloneArgs ["void", "unlifted"] [stB] ["unlifted"])
     "is not ghc-internal"

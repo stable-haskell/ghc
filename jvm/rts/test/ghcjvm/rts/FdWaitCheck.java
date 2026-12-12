@@ -10,6 +10,7 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.locks.LockSupport;
 
 /**
@@ -17,7 +18,10 @@ import java.util.concurrent.locks.LockSupport;
  * readiness, park/wake, EOF, bad-fd raise (all masks), async
  * cancel, incarnation invalidation, capacity, detach, snapshot
  * and threadstatus arms, scheduler-owned pending, FAILED
- * owner fault consume (producer text, legacy fallback, stale).
+ * owner fault consume (producer text, legacy fallback, stale), and
+ * the production safe {@code nativeKeventSafe} wait leg (true
+ * scheduler park, exact wait token, owner-side completion, malformed
+ * and closed refusals with no leaked park or lease).
  *
  * <p>Requires native access ({@code --enable-native-access=
  * ALL-UNNAMED}): the service binds real {@code poll(2)}, and the
@@ -891,9 +895,189 @@ public final class FdWaitCheck {
     }
   }
 
+  private static void safeLaneEmpty(String name) {
+    boolean empty;
+    synchronized (RtsLock.LOCK) {
+      empty = SafeIoOps.LANE.requests.isEmpty();
+    }
+    check(name, empty, "global safe-io lane leaked requests");
+  }
+
+  /** Safe-kevent refusal shape (SafeIoCheck.faultCase mirror). */
+  private static void keventSafeRefuses(String name, Fiber f, int rc, NativeSegment seg) {
+    String msg = f.faultMessage();
+    check(name + ".fault",
+        rc == Abi.FAULT && msg != null && msg.startsWith("REFUSED:"),
+        "rc=" + rc + " msg=" + msg);
+    check(name + ".no-park",
+        f.state != FiberState.BLOCKED && f.blockedOn == null && f.waitToken == null,
+        "state=" + f.state + " token=" + f.waitToken);
+    if (seg != null) {
+      check(name + ".no-lease", NativeOpLease.leasedCount(seg) == 0, "leaked lease");
+    }
+  }
+
+  /**
+   * Production {@code nativeKeventSafe} leg through a true scheduler:
+   * the wait parks on the safe-io lane under its exact {@link WaitEdge}
+   * token (worker completion alone never wakes it), the owner apply
+   * lands {@code w[0]} and releases park + lease, and malformed or
+   * closed inputs fault before any park or lease. Darwin only: the
+   * leg delegates to the direct kevent syscall inline elsewhere.
+   */
+  private static void keventSafe() throws Throwable {
+    if (!PosixOpenFlags.isDarwin(System.getProperty("os.name"))) {
+      return;
+    }
+    int kq = FdWaitOps.nativeKqueue();
+    check("kevents.kqueue-open", kq >= 0, "fd=" + kq);
+    if (kq < 0) {
+      return;
+    }
+    Scheduler s = new Scheduler(1);
+    NativeSegment ev = new NativeSegment(32);
+    NativeSegment ts = new NativeSegment(16);
+    NativeSegment evShort = new NativeSegment(16);
+    NativeSegment tsShort = new NativeSegment(8);
+    NativeSegment evRo = NativeSegment.readOnlyCString(new byte[32]);
+    NativeSegment evLifted = new NativeSegment(32);
+    try {
+      Addr evAddr = ev.addr(0);
+      Addr tsAddr = ts.addr(0);
+      // (+) Zero-timeout poll of an empty kqueue (no changes registered,
+      // zero timespec): parks, then the owner applies result 0.
+      Fiber f = parkable(s.newFiber(0));
+      f.w[0] = 999L;
+      int rc = FdWaitOps.nativeKeventSafe(f, kq, Addr.nullAddr(), 0L, evAddr, 1L, tsAddr);
+      check("kevents.blocks", rc == Abi.BLOCK, "rc=" + rc);
+      Object token = f.waitToken;
+      check("kevents.token-exact",
+          token instanceof WaitEdge e && e.kind == WaitEdge.Kind.FD_READ && e.waiter == f
+              && e.resource == SafeIoOps.LANE && f.blockedOn == SafeIoOps.LANE,
+          "token=" + token + " blockedOn=" + f.blockedOn);
+      check("kevents.status-read", threadStatus(f) == ThreadOps.BLOCKED_ON_READ, "status");
+      boolean linked;
+      synchronized (RtsLock.LOCK) {
+        linked = token instanceof WaitEdge e2 && SafeIoOps.hasRequest(SafeIoOps.LANE, f, e2);
+      }
+      check("kevents.lane-linked", linked, "request not linked under the exact token");
+      boolean ready = drainUntil(s, () -> f.state == FiberState.READY);
+      check("kevents.owner-completes",
+          ready && f.raised == null && f.faultMessage() == null, "state=" + f.state);
+      check("kevents.owner-result",
+          f.w[0] == 0L && f.waitToken == null && f.blockedOn == null, "w0=" + f.w[0]);
+      check("kevents.no-lease",
+          NativeOpLease.leasedCount(ev) == 0 && NativeOpLease.leasedCount(ts) == 0,
+          "leaked lease");
+      safeLaneEmpty("kevents.safe-lane-empty");
+      laneEmpty("kevents.fd-lane-empty");
+      // (+) nevents=0 cannot sleep: the inline direct leg answers 0.
+      Fiber g = parkable(s.newFiber(0));
+      g.w[0] = 999L;
+      int rc0 = FdWaitOps.nativeKeventSafe(g, kq, Addr.nullAddr(), 0L, evAddr, 0L, tsAddr);
+      check("kevents.zero-events",
+          rc0 == Abi.CONTINUE && g.w[0] == 0L && g.state != FiberState.BLOCKED
+              && g.waitToken == null,
+          "rc=" + rc0 + " w0=" + g.w[0]);
+      // (+) Closed kqueue fd: the worker downcall decides EBADF and the
+      // owner lands -1 + errno, with no fault, park or lease left.
+      int dead = FdWaitOps.nativeKqueue();
+      closeFd(dead);
+      Fiber df = parkable(s.newFiber(0));
+      df.w[0] = 999L;
+      FdWaitOps.nativeKeventSafe(df, dead, Addr.nullAddr(), 0L, evAddr, 1L, tsAddr);
+      boolean dready = drainUntil(s, () -> df.state == FiberState.READY);
+      check("kevents.closed-ebadf",
+          dready && df.w[0] == -1L && df.deviceErrno == DeviceErrno.EBADF
+              && df.faultMessage() == null && df.waitToken == null && df.blockedOn == null,
+          "state=" + df.state + " w0=" + df.w[0] + " errno=" + df.deviceErrno);
+      check("kevents.closed-no-lease", NativeOpLease.leasedCount(ev) == 0, "leaked lease");
+      // (-) Malformed shapes fault REFUSED before any park or lease.
+      evLifted.setLiftedCells(new NativeSegment.StablePtrCellTable(
+          Map.of(0L, new NativeSegment.StablePtrCell(
+              new StableTable.StablePtr(1L, new Object(), null)))));
+      NativeSegment dyingEv = new NativeSegment(32);
+      Addr doomedEv = dyingEv.addr(0);
+      dyingEv.close();
+      NativeSegment dyingTs = new NativeSegment(16);
+      Addr doomedTs = dyingTs.addr(0);
+      dyingTs.close();
+      Fiber c1 = parkable(s.newFiber(0));
+      keventSafeRefuses("kevents.changes-nonempty", c1,
+          FdWaitOps.nativeKeventSafe(c1, kq, evAddr, 0L, evAddr, 1L, tsAddr), ev);
+      Fiber n1 = parkable(s.newFiber(0));
+      keventSafeRefuses("kevents.nchanges-nonzero", n1,
+          FdWaitOps.nativeKeventSafe(n1, kq, Addr.nullAddr(), 1L, evAddr, 1L, tsAddr), ev);
+      Fiber n2 = parkable(s.newFiber(0));
+      keventSafeRefuses("kevents.events-null", n2,
+          FdWaitOps.nativeKeventSafe(n2, kq, Addr.nullAddr(), 0L, null, 1L, tsAddr), ev);
+      Fiber n3 = parkable(s.newFiber(0));
+      keventSafeRefuses("kevents.events-raw", n3,
+          FdWaitOps.nativeKeventSafe(n3, kq, Addr.nullAddr(), 0L, Addr.pure(1L), 1L, tsAddr), ev);
+      Fiber n4 = parkable(s.newFiber(0));
+      keventSafeRefuses("kevents.events-short", n4,
+          FdWaitOps.nativeKeventSafe(n4, kq, Addr.nullAddr(), 0L, evShort.addr(0), 1L, tsAddr),
+          evShort);
+      Fiber n5 = parkable(s.newFiber(0));
+      keventSafeRefuses("kevents.events-readonly", n5,
+          FdWaitOps.nativeKeventSafe(n5, kq, Addr.nullAddr(), 0L, evRo.addr(0), 1L, tsAddr), evRo);
+      Fiber n6 = parkable(s.newFiber(0));
+      keventSafeRefuses("kevents.events-lifted", n6,
+          FdWaitOps.nativeKeventSafe(n6, kq, Addr.nullAddr(), 0L, evLifted.addr(0), 1L, tsAddr),
+          evLifted);
+      Fiber n7 = parkable(s.newFiber(0));
+      keventSafeRefuses("kevents.events-closed", n7,
+          FdWaitOps.nativeKeventSafe(n7, kq, Addr.nullAddr(), 0L, doomedEv, 1L, tsAddr), null);
+      Fiber n8 = parkable(s.newFiber(0));
+      keventSafeRefuses("kevents.timespec-raw", n8,
+          FdWaitOps.nativeKeventSafe(n8, kq, Addr.nullAddr(), 0L, evAddr, 1L, Addr.pure(1L)), ev);
+      Fiber n9 = parkable(s.newFiber(0));
+      keventSafeRefuses("kevents.timespec-short", n9,
+          FdWaitOps.nativeKeventSafe(n9, kq, Addr.nullAddr(), 0L, evAddr, 1L, tsShort.addr(0)),
+          ev);
+      Fiber n10 = parkable(s.newFiber(0));
+      keventSafeRefuses("kevents.timespec-closed", n10,
+          FdWaitOps.nativeKeventSafe(n10, kq, Addr.nullAddr(), 0L, evAddr, 1L, doomedTs), ev);
+      // (-) Out-of-range lanes keep the inline direct-leg errno shape:
+      // CONTINUE with w[0] = -1, never a park.
+      Fiber hf = parkable(s.newFiber(0));
+      hf.w[0] = 999L;
+      int hrc = FdWaitOps.nativeKeventSafe(hf, 1L << 40, Addr.nullAddr(), 0L, evAddr, 1L, tsAddr);
+      check("kevents.fd-huge-ebadf",
+          hrc == Abi.CONTINUE && hf.w[0] == -1L && hf.state != FiberState.BLOCKED
+              && hf.waitToken == null,
+          "rc=" + hrc + " w0=" + hf.w[0]);
+      Fiber nf = parkable(s.newFiber(0));
+      nf.w[0] = 999L;
+      int nrc = FdWaitOps.nativeKeventSafe(nf, kq, Addr.nullAddr(), 0L, evAddr,
+          Long.MAX_VALUE, tsAddr);
+      check("kevents.nevents-huge-ebadf",
+          nrc == Abi.CONTINUE && nf.w[0] == -1L && nf.state != FiberState.BLOCKED
+              && nf.waitToken == null,
+          "rc=" + nrc + " w0=" + nf.w[0]);
+      check("kevents.no-lease-final",
+          NativeOpLease.leasedCount(ev) == 0 && NativeOpLease.leasedCount(ts) == 0
+              && NativeOpLease.leasedCount(evShort) == 0
+              && NativeOpLease.leasedCount(evLifted) == 0,
+          "leaked lease");
+      safeLaneEmpty("kevents.safe-lane-empty-final");
+      laneEmpty("kevents.fd-lane-empty-final");
+    } finally {
+      ev.close();
+      ts.close();
+      evShort.close();
+      tsShort.close();
+      // evRo is an auto-arena snapshot and is never closed (SafeIoCheck).
+      evLifted.close();
+      closeFd(kq);
+      s.shutdown();
+    }
+  }
+
   public static void main(String[] args) throws Throwable {
     bindTestCalls();
     keventCounts();
+    keventSafe();
     inlineFast();
     badFdSync();
     parkWakeRead();

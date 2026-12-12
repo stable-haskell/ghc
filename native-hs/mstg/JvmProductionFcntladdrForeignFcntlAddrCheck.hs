@@ -115,7 +115,7 @@ checks =
   , ("+fcntl-read-sibling-kept", hasUtf8 "fcntlRead" rRead && hasUtf8 "(JJ)I" rRead, detail rRead)
   , ("-safe-refused", isLeft rSafe, detail rSafe)
   , ("-interruptible-refused", isLeft rInterruptible, detail rInterruptible)
-  , ("-ofd-label-refused", isLeft rOfdLabel, detail rOfdLabel)
+  , ("+ofd-label", hasUtf8 "ghcjvm/rts/OfdWaitOps" rOfdLabel, detail rOfdLabel)
   , ("-bad-result-refused", isLeft rBadRes, detail rBadRes)
   , ("-bad-third-operand-refused", isLeft rBadThird, detail rBadThird)
   , ("-bad-state-refused", isLeft rBadState, detail rBadState)

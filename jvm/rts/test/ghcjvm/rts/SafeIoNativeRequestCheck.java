@@ -630,8 +630,14 @@ public final class SafeIoNativeRequestCheck {
         require(req.result == 7L && req.errno == 0 && req.failure == null,
             "complete recorded result=" + req.result + " errno=" + req.errno
                 + " failure=" + req.failure);
-        require(s.trace.contains("post MessageSafeIoComplete " + f.id),
-            "complete did not post to the owner");
+        // Production trace recording is optional. Check the actual owner
+        // inbox and the exact request token before delivery instead.
+        synchronized (RtsLock.LOCK) {
+          require(s.caps.get(0).inbox.peekLast() instanceof MessageSafeIoComplete posted
+              && posted.target() == f && posted.token() == edge
+              && posted.result() == 7L && posted.errno() == 0 && posted.failureText() == null,
+              "complete did not post to the owner");
+        }
         // A losing second completion records nothing: the winner's bytes stand.
         SafeIoOps.complete(req, 99L, 5, "late");
         require(req.result == 7L && req.errno == 0 && req.failure == null,

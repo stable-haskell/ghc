@@ -1737,9 +1737,13 @@ public final class Main {
           (f.state == FiberState.BLOCKED
                   && (f.blockedOn instanceof StrerrorOps.StrerrorLane
                       || f.blockedOn instanceof FdWaitOps.FdWaitLane
-                      || f.blockedOn instanceof SafeIoOps.SafeIoLane))
+                      || f.blockedOn instanceof SafeIoOps.SafeIoLane
+                      || f.blockedOn instanceof OpenRequestOps.OpenLane
+                      || f.blockedOn instanceof OfdWaitOps.OfdLane))
               || (f.state != FiberState.DONE && FdWaitOps.hasPendingFor(s))
               || (f.state != FiberState.DONE && SafeIoOps.hasPendingFor(s))
+              || (f.state != FiberState.DONE && OpenRequestOps.hasPendingFor(s))
+              || (f.state != FiberState.DONE && OfdWaitOps.hasPendingFor(s))
               // D-127: a sibling fiber linked on the strerror lane holds the
               // idle foreign wait too, even when the root itself is not
               // blocked on strerror.

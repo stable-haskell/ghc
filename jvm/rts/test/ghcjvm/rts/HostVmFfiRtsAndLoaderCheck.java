@@ -530,6 +530,29 @@ public final class HostVmFfiRtsAndLoaderCheck {
             "<clinit> admitted without opt-in"));
 
     // Pure guest module: passes in every mode (harness sanity).
+    // The production LinuxOFD class first failed here. Only the two
+    // public syscall owners are exposed. The worker queue, lease and
+    // waiter types are scheduler-private, even with Java FFI enabled.
+    byte[] dropReturn = {0x57, (byte) 0xb1};
+    byte[] ofd = plantOneCall("ghcjvm/rts/OfdWaitOps", "request",
+        "(Lghcjvm/rts/Fiber;JJLghcjvm/rts/Addr;)I",
+        new byte[] {1, 9, 9, 1}, dropReturn, 6, 0);
+    byte[] open = plantOneCall("ghcjvm/rts/OpenRequestOps", "openSafe",
+        "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;JJ)I",
+        new byte[] {1, 1, 9, 9}, dropReturn, 6, 0);
+    withFlag(null, null, () -> {
+      check("loader.linux-ofd", loaderAccepts(ofd), "production file lock refused");
+      check("loader.safe-open", loaderAccepts(open), "production open refused");
+    });
+    for (String type : List.of("OfdWaitOps$Waiter", "OpenRequestOps$Request", "NativeOpLease")) {
+      byte[] internal = plantOneCall("ghcjvm/rts/" + type, "probe", "()V",
+          new byte[0], new byte[] {(byte) 0xb1}, 0, 0);
+      withFlag(null, null, () -> check("loader.private-" + type,
+          !loaderAccepts(internal), "private resource exposed"));
+      withFlag("true", null, () -> check("loader.private-ffi-" + type,
+          !loaderAccepts(internal), "private resource exposed through Java FFI"));
+    }
+
     byte[] pure = plantClass("p/T1", "ghcjvm/rts/Code", List.of(
         new PlantMethod("run", "()V", 0, 0, new byte[] {(byte) 0xB1},
             new ArrayList<>())));

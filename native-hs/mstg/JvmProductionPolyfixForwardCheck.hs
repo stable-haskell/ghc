@@ -4,6 +4,7 @@ module Main (main) where
 import Control.Monad (unless)
 import Data.List (isInfixOf)
 import MstgAst
+import MstgOptGeneral (lambdaLift)
 import JvmProductionLower (ProductionLink (..), lowerProductionProgram)
 import qualified LinkMetadata as LM
 import System.Exit (exitFailure)
@@ -112,6 +113,11 @@ trMod v = mkMod "GHC.Internal.Data.Typeable.Internal"
                         , MstgAlt (MDataAlt trTyId) [bnd (bxId 6) "word64", bnd (bxId 7) "word64", bnd (dsId 10) "lifted", bnd (dsId 11) "lifted", bnd (dsId 12) "lifted"] (MApp jId [lit0, lit1]) ])) ])) Nothing) ]
 run :: Bool -> Int -> Either String ProductionLink
 run sh v = lowerProductionProgram [tnMod, intMod, tlMod sh, trMod v] "GHC.Internal.TypeLits.entry"
+-- The archive driver lifts fail1 while its caller remains nested.
+-- Exercise that exact boundary as well as the lexical path above.
+lifted :: Int -> Either String ProductionLink
+lifted v = lowerProductionProgram
+  [tnMod, intMod, tlMod False, lambdaLift (trMod v)] "GHC.Internal.TypeLits.entry"
 bindingsOf :: Either String ProductionLink -> Either String [LM.Binding]
 bindingsOf (Left why) = Left why
 bindingsOf (Right link) = do
@@ -132,6 +138,12 @@ okRows = bindingsOf (run False 0)
 checks :: [(String, Bool)]
 checks =
   [ ("R-mFun-j-through-fail1", fwdRow "$mFun" 3 okRows)
+  , ("R-lifted-fail1-in-local-join", fwdRow "$mFun" 3 (bindingsOf (lifted 0)))
+  , ("+lifted-entry-kept", case rowOf "entry" (bindingsOf (lifted 0)) of
+        Just row -> LM.bindingResultReps row == Just ["int"]
+        Nothing -> False)
+  , ("-lifted-nonforwarder", uninf (lifted 1))
+  , ("-lifted-unrelated-tail", uninf (lifted 3))
   , ("R-withSomeSNat-sat", fwdRow "withSomeSNat" 2 okRows)
   , ("+concrete-entry-kept", case rowOf "entry" okRows of { Just r -> LM.bindingResultReps r == Just ["int"]; Nothing -> False })
   , ("-arm-shadowed-fail1", uninf (run False 2))

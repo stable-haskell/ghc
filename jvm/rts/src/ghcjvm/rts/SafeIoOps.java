@@ -150,7 +150,23 @@ public final class SafeIoOps {
     return "SafeIoOps: capacity " + CAPACITY + " requests exceeded";
   }
 
+  // Note [A kevent wait owns its output]
+  // The ordinary read request leases a byte count. The Darwin kernel
+  // instead takes a count of 32-byte records. Keep the conversion at
+  // this boundary and retain the immutable timespec across the park.
+  static int waitKevent(Fiber f, long fd, Addr buf, long events, Addr timeout) {
+    return submit(f, fd, buf, Math.multiplyExact(events, 32L), false,
+        new KeventWait(events, timeout));
+  }
+
+  private record KeventWait(long events, Addr timeout) {}
+
   private static int submit(Fiber f, long fd, Addr buf, long count, boolean write) {
+    return submit(f, fd, buf, count, write, null);
+  }
+
+  private static int submit(
+      Fiber f, long fd, Addr buf, long count, boolean write, KeventWait wait) {
     if (f == null) {
       throw new NullPointerException("SafeIoOps fiber");
     }
@@ -190,7 +206,7 @@ public final class SafeIoOps {
         lease.release();
         return f.fault(coldCapacity());
       }
-      return enqueueLocked(f, lease, fd, buf, count, write);
+      return enqueueLocked(f, lease, fd, buf, count, write, wait);
     }
   }
 
@@ -200,7 +216,7 @@ public final class SafeIoOps {
    * RtsLock#LOCK} held; the park/block/enqueue order is unchanged.
    */
   private static int enqueueLocked(
-      Fiber f, NativeOpLease lease, long fd, Addr buf, long count, boolean write) {
+      Fiber f, NativeOpLease lease, long fd, Addr buf, long count, boolean write, KeventWait wait) {
     WaitEdge edge = new WaitEdge(
         write ? WaitEdge.Kind.FD_WRITE : WaitEdge.Kind.FD_READ,
         WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
@@ -208,7 +224,7 @@ public final class SafeIoOps {
         f,
         LANE.nextEdge.getAndIncrement());
     Request req =
-        new Request(BoundTask.OwnerKind.POOL, f, edge, (int) fd, buf, count, write, lease);
+        new Request(BoundTask.OwnerKind.POOL, f, edge, (int) fd, buf, count, write, lease, wait);
     LANE.linking = req;
     try {
       Fiber.park(f, LANE, edge);
@@ -248,6 +264,7 @@ public final class SafeIoOps {
     final long count;
     final boolean write;
     final NativeOpLease lease;
+    final KeventWait kevent;
     // Lifecycle, RtsLock only: QUEUED (!claimed && !settled) -> ACTIVE
     // (claimed && !settled, worker committed, C call may be in flight) ->
     // SETTLED (settled, terminal, exactly once). Claim (poll -> ACTIVE) and
@@ -269,6 +286,12 @@ public final class SafeIoOps {
         long count,
         boolean write,
         NativeOpLease lease) {
+      this(owner, fiber, edge, fd, buf, count, write, lease, null);
+    }
+
+    private Request(BoundTask.OwnerKind owner, Fiber fiber, WaitEdge edge, int fd,
+        Addr buf, long count, boolean write, NativeOpLease lease, KeventWait kevent) {
+      this.kevent = kevent;
       if (owner == null || fiber == null || edge == null || lease == null) {
         throw new IllegalStateException("REFUSED: SafeIoOps.Request binding has a null lane");
       }
@@ -630,7 +653,11 @@ public final class SafeIoOps {
     String failure = null;
     try {
       try {
-        if (r.write) {
+        if (r.kevent != null) {
+          // See Note [A kevent wait owns its output].
+          rc = FdWaitOps.nativeKevent(r.fd, Addr.nullAddr(), 0, r.buf,
+              r.kevent.events(), r.kevent.timeout());
+        } else if (r.write) {
           rc = PosixFdOps.write(r.fd, r.buf, r.count);
         } else {
           rc = PosixFdOps.read(r.fd, r.buf, r.count);

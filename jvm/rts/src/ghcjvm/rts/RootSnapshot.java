@@ -593,7 +593,17 @@ public final class RootSnapshot {
       ArrayList<HsException> inboxExns = new ArrayList<>();
       ArrayList<Integer> inboxLive = new ArrayList<>();
       ArrayList<Handoff> handoffs = new ArrayList<>();
+      // A clone request owns the reply MVar between stable-pointer
+      // release and owner delivery. Ordinary wake tokens carry no roots.
+      ArrayList<Object> strong = new ArrayList<>(rtsRoots);
       for (Message m : inbox) {
+        if (m instanceof MessageWakeup wake
+            && wake.token() instanceof StackClone.CloneRequest clone) {
+          strong.add(clone.mvar());
+          if (clone.requester() != null) {
+            markTargetLive(clone.requester(), "clone requester", index, inboxLive);
+          }
+        }
         messageRoots(m, index, frozen, inboxExns, inboxLive, handoffs);
       }
       ArrayList<Integer> threadIdLive = new ArrayList<>(threadIdKeeps.size());
@@ -610,7 +620,7 @@ public final class RootSnapshot {
           List.copyOf(stablePtrs),
           copyObjects(cafs, "caf"),
           copyObjects(statics, "static"),
-          copyObjects(rtsRoots, "rts root"),
+          copyObjects(strong, "rts root"),
           List.copyOf(inboxExns),
           List.copyOf(inboxLive),
           List.copyOf(handoffs),
@@ -916,6 +926,8 @@ public final class RootSnapshot {
           || tokenKind == WaitEdge.Kind.NIO
           || tokenKind == WaitEdge.Kind.FD_READ
           || tokenKind == WaitEdge.Kind.FD_WRITE
+          || tokenKind == WaitEdge.Kind.SAFE_OPEN
+          || tokenKind == WaitEdge.Kind.OFD_LOCK
           || tokenKind == WaitEdge.Kind.SAFE_STRERROR) {
         throw fiberFail(f.id, "unpaired ingress token (blockedOn/waitToken disagree)");
       }
@@ -938,6 +950,26 @@ public final class RootSnapshot {
           throw fiberFail(f.id, "unpaired ingress park (blockedOn/waitToken disagree)");
         }
         return ParkClass.ALWAYS_LIVE;
+      }
+      if (f.blockedOn instanceof OpenRequestOps.OpenLane
+          || f.blockedOn instanceof OfdWaitOps.OfdLane) {
+        if (!(f.waitToken instanceof WaitEdge edge)
+            || edge.waiter != f || edge.resource != f.blockedOn) {
+          throw fiberFail(f.id, "unpaired open or file-lock request");
+        }
+        synchronized (RtsLock.LOCK) {
+          if (f.blockedOn instanceof OpenRequestOps.OpenLane open
+              && tokenKind == WaitEdge.Kind.SAFE_OPEN
+              && OpenRequestOps.hasRequest(open, f, edge)) {
+            return ParkClass.ALWAYS_LIVE;
+          }
+          if (f.blockedOn instanceof OfdWaitOps.OfdLane ofd
+              && tokenKind == WaitEdge.Kind.OFD_LOCK
+              && OfdWaitOps.hasRequest(ofd, f, edge)) {
+            return ParkClass.ALWAYS_LIVE;
+          }
+        }
+        throw fiberFail(f.id, "open or file-lock park without a matching request");
       }
       ParkClass lane = classifyStrerrorPark(f, tokenKind);
       if (lane != null) {

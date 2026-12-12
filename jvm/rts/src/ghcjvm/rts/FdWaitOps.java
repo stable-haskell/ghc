@@ -658,6 +658,36 @@ public final class FdWaitOps {
   // These sizes do not describe other BSDs. Only accept bounded native
   // spans, never a raw numeric address. No Haskell references may lie
   // in storage exposed to libc. The event list is an output buffer.
+  /**
+   * Wait-only capi kevent. Use the normal safe-fd worker and its owner
+   * mailbox. The worker owns a snapshot of the optional timespec and a
+   * lease on the writable event array until the native call finishes.
+   */
+  public static int nativeKeventSafe(Fiber f, long fd, Object changes, long nchanges,
+      Object events, long nevents, Object timespec) {
+    if (nchanges != 0 || (changes != null && changes != Addr.nullAddr())) {
+      return f.fault("REFUSED: safe kevent requires an empty change list");
+    }
+    if (fd < Integer.MIN_VALUE || fd > Integer.MAX_VALUE || nevents < 0 || nevents > MAX_NFDS
+        || nevents == 0 || !PosixOpenFlags.isDarwin(System.getProperty("os.name"))) {
+      // An invalid request, an unsupported host or an empty event list
+      // cannot sleep. Keep the exact errno semantics of the direct leg.
+      f.w[0] = nativeKevent(fd, changes, nchanges, events, nevents, timespec);
+      return Abi.CONTINUE;
+    }
+    try {
+      keventSpan(events, nevents * 32L, true, "eventlist");
+      Addr timeout = Addr.nullAddr();
+      if (timespec != null && timespec != Addr.nullAddr()) {
+        MemorySegment ts = keventSpan(timespec, 16L, false, "timespec");
+        timeout = NativeSegment.readOnlyBytes(ts.toArray(ValueLayout.JAVA_BYTE)).addr(0);
+      }
+      return SafeIoOps.waitKevent(f, fd, (Addr) events, nevents, timeout);
+    } catch (IllegalStateException invalid) {
+      return f.fault(invalid.getMessage());
+    }
+  }
+
   private static MemorySegment keventSpan(Object arg, long bytes, boolean output, String leg) {
     if (bytes == 0L) {
       return MemorySegment.NULL;

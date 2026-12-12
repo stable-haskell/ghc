@@ -120,7 +120,7 @@ checks =
   , ("-realpath-no-token", isLeft (run (tailMod (MForeignStatic "ccall" "unsafe" "realpath" True)
        [v aB, v aB] ["addr"] [aB, sB])), "missing State#")
   , ("-access-wrong-safety", isLeft rAccess, detail rAccess)
-  , ("-ofd-interruptible-refused", isLeft rOfd, detail rOfd)
+  , ("+ofd-interruptible", hasUtf8 "ghcjvm/rts/OfdWaitOps" rOfd, detail rOfd)
   ]
 
 main :: IO ()
