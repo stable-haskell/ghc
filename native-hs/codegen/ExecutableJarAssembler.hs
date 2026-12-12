@@ -25,6 +25,7 @@ module ExecutableJarAssembler
   ( ExecutableJarSpec (..)
   , PreloadedBootCache (..)
   , preloadBootCache
+  , preloadBootCacheFromRows
   , assembleExecutableJarBytes
   , assembleExecutableJarCachedBytes
   , assembleExecutableJarPruned
@@ -392,11 +393,15 @@ nativeRaws (Just dir) = do
       case rowsResult of
         Left why -> return (Left why)
         Right [] -> return (refuse ("native dir is present but empty: " ++ dir))
-        Right rows -> return (Right (storedRaws (map mapNative rows)))
-  where
-    mapNative (path, bytes)
-      | path == "native.json" = ("META-INF/ghcjvm/native.json", bytes)
-      | otherwise = ("NATIVE/" ++ path, bytes)
+        Right rows -> return (Right (storedRaws (map mapNativeRow rows)))
+
+-- | Native row mapping (See Note [Standalone JAR Input Snapshot]):
+-- a top-level @native.json@ maps to @META-INF/ghcjvm/native.json@,
+-- every other file maps under @NATIVE/@.
+mapNativeRow :: (FilePath, BS.ByteString) -> (FilePath, BS.ByteString)
+mapNativeRow (path, bytes)
+  | path == "native.json" = ("META-INF/ghcjvm/native.json", bytes)
+  | otherwise = ("NATIVE/" ++ path, bytes)
 
 -- | License inputs: every file maps under
 -- @META-INF/ghcjvm/licenses/@.
@@ -673,6 +678,51 @@ preloadBootCache bootArchiveJar mBootLinksStoredJar bcprovJar rtsDir mNativeDir 
       , pbcNativeEntries = nativeEntries
       , pbcLicenseEntries = licenseEntries
       }
+
+-- Note [Standalone JAR Input Snapshot]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A production snapshot reads every standalone-JAR input exactly
+-- once, validates those immutable bytes, and packages the same
+-- rows through 'assembleUserRowsJarCachedBytes'. This constructor
+-- folds caller-read rows into a 'PreloadedBootCache' with no path
+-- I/O of its own, so a file swapped on disk after the read can
+-- never enter the assembled JAR. Boot entries arrive already
+-- decoded and strictly validated by the caller on the raw entry
+-- set (manifest included); the manifest filter below therefore
+-- only mirrors 'bootRaws' shape and never precedes validation.
+-- Native and license rows use the same path mappings as
+-- 'nativeRaws' \/ 'licenseRaws'.
+preloadBootCacheFromRows
+  :: [ZipEntryRaw] -- ^ boot entries, strictly validated on the raw set
+  -> [ZipEntryRaw] -- ^ dependency entries ('depRaws' of the read bytes)
+  -> [(FilePath, BS.ByteString)] -- ^ RTS rows, relative paths
+  -> [(FilePath, BS.ByteString)] -- ^ native rows, relative paths
+  -> [(FilePath, BS.ByteString)] -- ^ license rows, relative paths
+  -> Either String PreloadedBootCache
+preloadBootCacheFromRows bootEntries dep rtsRows nativeRows licenseRows = do
+  case [path | (path, _) <- rtsRows, ".class" `isSuffixOf` path] of
+    [] -> refuse "rts dir contributes no classes"
+    _ -> Right ()
+  case bootEntries of
+    [] -> refuse "boot archive contributes no entries"
+    _ -> Right ()
+  case dep of
+    [] -> refuse "dependency jar contributes no classes"
+    _ -> Right ()
+  let kept = [e | e <- bootEntries, zerPath e /= "META-INF/MANIFEST.MF"]
+      bootKept = [e | e <- kept, not (".link.json" `isSuffixOf` zerPath e)]
+  Right PreloadedBootCache
+    { pbcBootEntries = kept
+    , pbcBootKept = bootKept
+    , pbcStoredLinks = []
+    , pbcStoredLinkVals = []
+    , pbcDepEntries = dep
+    , pbcRtsEntries = storedRaws (sortOn fst rtsRows)
+    , pbcNativeEntries = storedRaws (map mapNativeRow (sortOn fst nativeRows))
+    , pbcLicenseEntries = storedRaws
+        [("META-INF/ghcjvm/licenses/" ++ path, bytes)
+        | (path, bytes) <- sortOn fst licenseRows]
+    }
 
 -- | Assemble unpruned standalone executable JAR bytes purely in memory
 -- from a warm 'PreloadedBootCache' and the user envelopes in @spec@,

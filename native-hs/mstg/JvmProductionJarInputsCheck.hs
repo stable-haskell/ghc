@@ -21,6 +21,8 @@ import qualified Data.ByteString as BS
 import ExecutableJarAssembler (ExecutableJarSpec (..))
 import JarWriter (writeJar)
 import JvmProductionJarInputs (loadProductionJarSpec)
+import JvmProductionLower (lowerProductionArchiveWith)
+import MstgAst
 import MstgCasHasher (hashRaw, hashToHex)
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive)
 import System.Environment (getArgs, lookupEnv, setEnv, unsetEnv)
@@ -39,6 +41,25 @@ vRts = "GHC_JVM_RTS_CLASSES"; vBc = "GHC_JVM_BCPROV_JAR"
 vNat = "GHC_JVM_NATIVE_DIR"; vLic = "GHC_JVM_LICENSES_DIR"
 envNames :: [String]
 envNames = [vRts, vBc, vNat, vLic]
+-- Real production archive (STORED paired class+manifest) via the
+-- public lowering path: the snapshot loader strict-validates it.
+top :: String -> String -> String -> MstgIdent
+top m ns n = MstgIdent (Just "main") (Just m) ns n Nothing Nothing
+bootModule :: MstgModule
+bootModule = MstgModule
+  { mstgUnit = "main", mstgName = "Main", mstgTarget = "jvm25"
+  , mstgJstgVersion = "3.0", mstgHeader = [], mstgAdvisory = []
+  , mstgDataCons = [MstgDataCon (top "Main" "d" "MkT") (top "Main" "t" "T") 1 1
+      (FieldReps [MstgRep "word"])]
+  , mstgTyCons = [], mstgExternals = []
+  , mstgItems = [MBindGroup False [MstgBind
+      (MstgBinder (top "Main" "v" "val") [MstgRep "lifted"] Nothing)
+      (MClosure "updatable" "caf" [] []
+        (MCon (top "Main" "d" "MkT") [MLitArg (NumberLit "word" "7")])
+        (Just [MstgRep "lifted"]) Nothing)]] }
+realBootJar :: BS.ByteString
+realBootJar = case lowerProductionArchiveWith [] [bootModule] of
+  Right (_, jar) -> jar; Left _ -> BS.empty
 natLibBytes :: BS.ByteString
 natLibBytes = bytesOf "fixture-lib"
 natLibSha :: String
@@ -63,10 +84,10 @@ mkFx root = do
            "nativeNoIndex/native", "nativeBad", "nativeEmpty", "nativeBadRow/native/darwin64",
            "nativeBadHash/native/darwin64", "nativeMissing", "nativeDup/native/darwin64",
            "nativeNoSignal/native/darwin64", "licenses", "licensesEmpty"]
-  w "boot.jar" (jarBytes [("hs/Main.class", classBytes), ("hs/Main.link.json", bytesOf "{}")])
+  w "boot.jar" realBootJar
   w "bad-placement.jar" (jarBytes [("META-INF/Evil.class", classBytes), ("hs/Main.class", classBytes)])
   w "garbage.jar" (bytesOf "not a zip archive"); w "empty.jar" BS.empty
-  w "rts/ghcjvm/rts/JarMain.class" (bytesOf "jar-main-fixture")
+  w "rts/ghcjvm/rts/JarMain.class" classBytes
   w "rtsNoMain/ghcjvm/rts/Other.class" classBytes
   w "bcprov.jar" (jarBytes [("org/bouncycastle/X.class", classBytes), ("META-INF/MANIFEST.MF", manBytes)])
   w "bcprov-empty.jar" (jarBytes [("META-INF/MANIFEST.MF", manBytes)])

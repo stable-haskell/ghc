@@ -32,18 +32,21 @@
 -- launcher wrapper is involved at any point.
 module JvmProductionExecutable
   ( packageProductionExecutable
+  , packageProductionExecutableSnapshot
   , productionEntryRows
   ) where
 
 import qualified Data.ByteString as BS
 import Data.List (sortOn)
 import EnvelopePackager (entryText)
-import ExecutableJarAssembler (ExecutableJarSpec (..), assembleUserRowsJarBytes)
+import ExecutableJarAssembler (ExecutableJarSpec (..), assembleUserRowsJarBytes,
+                               assembleUserRowsJarCachedBytes)
 import JarWriter (ZipEntryRaw (..), encodeUtf8, readZipEntriesRaw)
 import qualified LinkMetadata as LM
 import MstgAst (MstgBind (..), MstgBinder (..), MstgIdent (..), MstgItem (..),
                  MstgModule (..), MstgRhs (..))
 import JvmProductionBootIndex (readProductionBootIndex)
+import JvmProductionJarInputs (ProductionJarSnapshot (..))
 
 refuse :: String -> Either String a
 refuse why = Left ("production-executable: " ++ why)
@@ -73,6 +76,22 @@ packageProductionExecutable spec modules archive
   | otherwise = case productionEntryRows modules (ejsEntryModuleName spec) archive of
       Left why -> return (Left why)
       Right rows -> assembleUserRowsJarBytes spec True rows
+
+-- | Package from one validated snapshot: the entry rows are
+-- assembled purely in memory from the cache built from the same
+-- single read that passed strict boot\/asset validation, so no
+-- input path is re-read between validation and packaging
+-- (See Note [Standalone JAR Input Snapshot] in
+-- 'JvmProductionJarInputs'). Pure and total.
+packageProductionExecutableSnapshot
+  :: ProductionJarSnapshot -> [MstgModule] -> BS.ByteString -> Either String BS.ByteString
+packageProductionExecutableSnapshot snap modules archive
+  | ejsEntrySymbol (pjsSpec snap) /= "main" =
+      refuse ("entry symbol \"" ++ ejsEntrySymbol (pjsSpec snap)
+        ++ "\" is not the recorded synthetic main (a raw user action is never substituted)")
+  | otherwise = do
+      rows <- productionEntryRows modules (ejsEntryModuleName (pjsSpec snap)) archive
+      assembleUserRowsJarCachedBytes (pjsCache snap) True rows
 
 -- | Validate a production user archive for the requested declaring
 -- module and return its rows plus the canonical entry record.

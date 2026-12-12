@@ -46,6 +46,7 @@
 -- 'LinkMetadata' canonical encoding.
 module JvmProductionBootIndex
   ( readProductionBootIndex
+  , validateProductionBootEntries
   ) where
 
 import JvmEmitVerify (verifyProductionAbiClasses)
@@ -64,6 +65,15 @@ readProductionBootIndex bytes = do
   entries <- case readZipEntriesRaw bytes of
     Left why -> Left ("production-boot-index: " ++ why)
     Right rows -> Right rows
+  validateProductionBootEntries entries
+
+-- | Pure production index validator over already-decoded raw
+-- entries: the single strict gate a snapshot must clear on the
+-- exact entries it will package, before any manifest stripping
+-- or other assembly-side filtering. 'readProductionBootIndex'
+-- is the raw decoder followed by this validator.
+validateProductionBootEntries :: [ZipEntryRaw] -> Either String [LM.Manifest]
+validateProductionBootEntries entries = do
   mapM_ checkStoredShape entries
   case firstDuplicate (map zerPath entries) of
     Just dup -> refuse ("duplicate entry path \"" ++ dup ++ "\" (paths are unique, normalized production jar paths)")

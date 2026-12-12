@@ -249,8 +249,8 @@ import PkgCasHash (sha256, toHexLower)
 import JvmEmitVerify (verifyClassesAgainst, verifyProductionAbiClasses)
 import JvmProductionLower (lowerProductionArchive, lowerProductionArchiveWith, productionHostClass, lowerProductionModule, prodClasses, productionJar)
 import JvmProductionBootIndex (readProductionBootIndex)
-import JvmProductionExecutable (packageProductionExecutable)
-import JvmProductionJarInputs (loadProductionJarSpec)
+import JvmProductionExecutable (packageProductionExecutableSnapshot)
+import JvmProductionJarInputs (ProductionJarSnapshot (..), loadPinnedProductionJarSnapshot)
 import qualified LinkMetadata as LM
 import JvmRtsAbi (RtsAbi (..), assertNoBridgeRt, defaultRtsAbi, parseRtsAbi)
 import MstgCodec (freezeText, utf8ToString)
@@ -1678,11 +1678,12 @@ compileJvmArchive RtsAbiBridge jobs modules =
 -- @-c@). It requires the entry to be exactly @main@: an explicit
 -- @--entry@ other than @main@ refuses before capture, and inputs
 -- without a @main@ binder refuse after capture, on both doors. The
--- executable spec is loaded from the same explicit boot jar
--- ('loadProductionJarSpec', validated before capture together with
--- the boot index above), the app modules are lowered with
--- 'compileJvmArchiveWith', and the result is packaged runnable
--- ('packageProductionExecutable') before any artifact, interface or
+-- executable inputs are loaded as one snapshot from the same
+-- explicit boot jar ('loadPinnedProductionJarSnapshot': the validated
+-- boot index and the packaging cache are the same single read),
+-- the app modules are lowered with 'compileJvmArchiveWith', and
+-- the result is packaged runnable from that snapshot
+-- ('packageProductionExecutableSnapshot') before any artifact, interface or
 -- dump output is written, so every refusal leaves no output file.
 -- Non-JVM targets and the bridge ABI refuse as misplaced
 -- @--boot-jar@. The library forms above (@--boot-archive@ here,
@@ -1741,10 +1742,17 @@ targetCompileMain raw = do
     (refuseBackend "--boot-jar needs --target=jvm --rts-abi=production --boot-archive (library), --target=jvm --rts-abi=production with a main entry (runnable app), or --make -c/--make equivalents" >> exitFailure)
   when (bootAppMode && ccEntrySet cfg && ccEntry cfg /= "main")
     (refuseBackend "--boot-jar app mode needs --entry main (or no --entry with a main binder)" >> exitFailure)
-  mBoot <- loadBootJarIndex (ccBootJar cfg)
-  mSpec <- case (bootAppMode, ccBootJar cfg) of
-    (True, Just bootPath) -> Just <$> (loadProductionJarSpec bootPath >>= eitherOrRefuse)
-    _other -> pure Nothing
+  -- App mode: one snapshot read supplies both the boot index and
+  -- the packaging cache, so validated and packaged bytes are the
+  -- same immutable read. Library/compile-only modes keep the
+  -- index-only load and never package.
+  (mBoot, mSnap) <- case (bootAppMode, ccBootJar cfg) of
+    (True, Just bootPath) -> do
+      snap <- loadPinnedProductionJarSnapshot bootPath >>= eitherOrRefuse
+      pure (Just (pjsManifests snap), Just snap)
+    _other -> do
+      ms <- loadBootJarIndex (ccBootJar cfg)
+      pure (ms, Nothing)
   -- GHC coalesces repeated home targets. Reject duplicate archive
   -- inputs before that can conceal a second definition.
   when (ccBootArchive cfg) $ do
@@ -1764,11 +1772,11 @@ targetCompileMain raw = do
         [] -> refuseBackend "--boot-archive: no input modules" >> exitFailure
       _other -> refuseBackend "--boot-archive needs exactly --target=jvm (boot-archive jar)" >> exitFailure
     else if bootAppMode
-      then case (mBoot, mSpec) of
-        (Just ms, Just spec) -> case modules of
+      then case (mBoot, mSnap) of
+        (Just ms, Just snap) -> case modules of
           (m0 : _) -> do
             appJar <- compileJvmArchiveWith ms modules >>= eitherOrRefuse
-            packaged <- packageProductionExecutable spec modules appJar >>= eitherOrRefuse
+            packaged <- eitherOrRefuse (packageProductionExecutableSnapshot snap modules appJar)
             pure [TargetArtifact TargetJvmJar packaged m0]
           [] -> refuseBackend "--boot-jar: no input modules" >> exitFailure
         _other -> refuseBackend "--boot-jar app mode: missing boot index or executable spec" >> exitFailure
@@ -2237,10 +2245,17 @@ makeMain raw = do
     (refuseBackend "--boot-jar with --make -c needs library mode (no --entry)" >> exitFailure)
   when (bootAppMode && mkEntrySet mcfg && ccEntry cfg /= "main")
     (refuseBackend "--boot-jar app mode needs --entry main (or no --entry with a main binder)" >> exitFailure)
-  mBoot <- loadBootJarIndex (ccBootJar cfg)
-  mSpec <- case (bootAppMode, ccBootJar cfg) of
-    (True, Just bootPath) -> Just <$> (loadProductionJarSpec bootPath >>= eitherOrRefuse)
-    _other -> pure Nothing
+  -- App mode: one snapshot read supplies both the boot index and
+  -- the packaging cache, so validated and packaged bytes are the
+  -- same immutable read. Library/compile-only modes keep the
+  -- index-only load and never package.
+  (mBoot, mSnap) <- case (bootAppMode, ccBootJar cfg) of
+    (True, Just bootPath) -> do
+      snap <- loadPinnedProductionJarSnapshot bootPath >>= eitherOrRefuse
+      pure (Just (pjsManifests snap), Just snap)
+    _other -> do
+      ms <- loadBootJarIndex (ccBootJar cfg)
+      pure (ms, Nothing)
   let searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory inputs ++ ["."])
   discovered <- discoverMakeGraph searchDirs inputs
   (topo, byName) <- eitherOrRefuse discovered
@@ -2259,11 +2274,11 @@ makeMain raw = do
       let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
           opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
       arts <- if bootAppMode
-        then case (mBoot, mSpec) of
-          (Just ms, Just spec) -> case modules of
+        then case (mBoot, mSnap) of
+          (Just ms, Just snap) -> case modules of
             (m0 : _) -> do
               appJar <- compileJvmArchiveWith ms modules >>= eitherOrRefuse
-              packaged <- packageProductionExecutable spec modules appJar >>= eitherOrRefuse
+              packaged <- eitherOrRefuse (packageProductionExecutableSnapshot snap modules appJar)
               pure [TargetArtifact TargetJvmJar packaged m0]
             [] -> refuseBackend "--boot-jar: no input modules" >> exitFailure
           _other -> refuseBackend "--boot-jar app mode: missing boot index or executable spec" >> exitFailure
