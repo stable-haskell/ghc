@@ -15,7 +15,8 @@ This helper compiles exactly the closure documents into one library JAR
 with the selected backend driver (``--backend-driver`` /
 ``GHC_JVM_BACKEND_DRIVER``, ``GHC_JVM_USE_EXE_GHC=1``; see Note
 [w298 backend driver]): by default stage1 ``exe:ghc``
-(``$GHC_JVM_EXE``, ``ghc --target=jvm --boot-archive``) in-process with
+(``$GHC_JVM_EXE``, ``ghc --target=jvm --rts-abi=production
+--boot-archive``) in-process with
 zero ``jvm/compiler/`` Java subprocesses, or -- only when explicitly
 requested -- the legacy installed compiler ``ghcjvm.compiler.Main
 --ref-doc <boot-docs> --jar closure-archive.jar <closure-docs>`` (never
@@ -24,10 +25,46 @@ link lane) -- and records a digest binding the compiler+RTS jars, the
 boot index bytes, and every closure document. A matching digest with a
 present archive is a zero-cost no-op; any drift rebuilds once.
 
+# Note [production boot companion]: the exe lane always requests the
+# production RTS ABI on its existing ``--boot-archive`` door (the raw
+# exe accepts ``--target=jvm --rts-abi=production --boot-archive`` for
+# frozen ``.jstg.json`` library inputs and refuses the bridge retry;
+# there is no silent fallback). When ``GHC_JVM_PRODUCTION_BOOT_JAR``
+# (or ``--production-boot-jar``) names the separate production
+# 207+Panic boot archive, the closure modules instead ride the raw
+# exe's validated ``--boot-jar`` index door: the boot documents leave
+# the positional inputs (the companion index already provides them, so
+# compiling them again would duplicate every boot class in the
+# closure jar), any closure document the companion already provides
+# (notably ``GHC.Internal.Prim.Panic``) is dropped for the same
+# reason, and the companion itself is passed by flag only, never as a
+# positional input. An explicitly configured companion that is
+# missing, empty, corrupt, or lacks the Panic module fails closed
+# (exit 1) instead of falling back to boot-doc inputs. Unconfigured,
+# the exe lane keeps compiling the boot documents as inputs exactly
+# as before; the java-compiler lane is unchanged (the env var is
+# noted and ignored there) until the backend-driver flip.
+
 No network, no downloads, no silent skips: absent inputs (no closure
 documents, no installed toolchain jars, no boot index) no-op with a
 stderr note and exit 0 so clean checkouts keep the driver's legacy
 behaviour; present-but-broken inputs rebuild-fail loudly (exit 1).
+
+# Note [closure44 exe-lane hardening]: the exe-ghc lane alone departs
+# from that legacy no-op contract. On this lane an empty input set
+# (no closure/boot documents, nothing beyond the companion) or a
+# missing/empty output archive is a failure (exit 1), never a silent
+# success; an explicitly set-but-invalid GHC_JVM_BOOT_DOCS_DIR refuses
+# instead of borrowing another tree's documents. The companion is
+# validated early and exactly (see ``production_boot_modules``):
+# STORED paired entries via the production_boot_closure validators,
+# actual manifest module uniqueness, and duplicate binding identities
+# mirroring the exe boot-index reader. Duplicate modules among the
+# remaining compile inputs (bare vs unit-prefixed spellings) refuse;
+# the one legitimate duplicate -- a closure/TH document the companion
+# already provides, notably the vendored Panic doc -- is excluded
+# with a note before that check, never compiled twice. The
+# java-compiler lane keeps every legacy behaviour above unchanged.
 """
 from __future__ import annotations
 
@@ -38,6 +75,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -46,6 +84,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from build_testsuite_closure import (BACKEND_DRIVERS, ensure_testsuite_closure,
                                      require_exe_ghc, resolve_backend_driver,
                                      resolve_exe_ghc)
+from production_boot_closure import _read_archive as _read_stored_archive
+from production_boot_closure import validate_link_manifests
 
 COMPILER_NAME = "jvm-unknown-java25-ghc"
 CLOSURE_JAR_NAME = "closure-archive.jar"
@@ -62,8 +102,66 @@ BUILD_TIMEOUT_SECS = 1800
 # every compiled document present, zero counts explicit) beside the jar;
 # ``--require-zero-refusals`` fail-closes on any watched refusal.
 _REFUSAL_RE = re.compile(r"^ghc-jvm-compiler: (\S+): refused (\S+): (.*)$")
+# Note [closure44 exe refusal audit]: the exe lane never emits the
+# Java line above; its whole-compile failures surface as
+# ``ghc: refusing: <msg>`` (GhcdMain refuseBackend, exit 1). Recording
+# those lines keeps the audit truthful on this lane instead of a
+# false zero-refusal clean record (the nonzero exit already fails
+# the build; the audit must not claim otherwise).
+_EXE_REFUSAL_RE = re.compile(r"^ghc: refusing: (.*)$")
 _REFUSAL_SUFFIX = ".jstg.json"
 WATCHED_PACKAGES = ("text", "bytestring", "containers", "unix", "process", "directory")
+
+PRODUCTION_RTS_ABI = "production"
+PRODUCTION_BOOT_JAR_ENV = "GHC_JVM_PRODUCTION_BOOT_JAR"
+PRODUCTION_BOOT_PANIC_MODULE = "GHC.Internal.Prim.Panic"
+
+
+def resolve_production_boot_jar(explicit=None, env=None) -> Path | None:
+    """Configured production boot companion jar, or None when unset.
+
+    Explicit ``--production-boot-jar`` wins over
+    ``GHC_JVM_PRODUCTION_BOOT_JAR``; blank counts as unset (legacy
+    behaviour). No default path is invented: unconfigured runs never
+    pass ``--boot-jar`` (see Note [production boot companion]).
+    """
+    raw = explicit if explicit is not None else (env if env is not None else os.environ).get(
+        PRODUCTION_BOOT_JAR_ENV, "")
+    raw = str(raw).strip()
+    return Path(raw) if raw else None
+
+
+# Note [shared link-manifest rules]: the pinned v2 schema, entry-owner
+# derivation and binding-identity validation live in
+# ``production_boot_closure.validate_link_manifests`` so the single-jar
+# door below and the merged boot+closure door apply identical rules
+# without a circular import (this module already imports the STORED
+# archive reader from there).
+
+
+def production_boot_modules(boot_jar) -> set[str]:
+    """Module names a production boot jar provides; fail closed.
+
+    Exact STORED companion validation: entry shape (STORED, paired
+    ``.class``/``.link.json`` under ``hs/``, unique paths, no Zip64,
+    no encryption, intact CRCs) is the existing
+    ``production_boot_closure`` validator's job.  On top of it, the
+    shared ``validate_link_manifests`` applies the exe boot-index
+    reader's manifest rules (pinned ABI/schema, entry-owner and
+    unit/module-derived owner, module and binding-identity uniqueness,
+    legacy ``{}`` placeholders path-derived only).  This door adds the
+    production-companion requirement the merger does not: the archive
+    must provide ``GHC.Internal.Prim.Panic``.  Raises ``ValueError`` on
+    any refusal; there is no fallback.
+    """
+    path = Path(boot_jar)
+    entries = _read_stored_archive("production boot", path)
+    modules = validate_link_manifests(entries, f"production boot jar {path}")
+    if PRODUCTION_BOOT_PANIC_MODULE not in modules:
+        raise ValueError(
+            f"production boot jar lacks {PRODUCTION_BOOT_PANIC_MODULE} "
+            f"(want the production 207+Panic archive): {path}")
+    return modules
 
 
 def _doc_stem(path: Path) -> str:
@@ -81,6 +179,44 @@ def module_name_of(stem: str) -> str:
     if sep and tail[:1].isupper():
         return tail
     return stem
+
+
+def duplicate_doc_modules(docs) -> dict[str, list[str]]:
+    """Modules supplied by more than one distinct document path.
+
+    Filename dedup alone misses the bare vs unit-prefixed spelling
+    pair (``Data.Fixed.jstg.json`` and
+    ``containers-0.8_Data.Fixed.jstg.json`` compile the same module
+    twice); the exe refuses duplicate input paths but not duplicate
+    modules, so the exe lane checks this on its final input set.
+    Returns ``{module: sorted document names}`` for offenders only.
+    """
+    by_module: dict[str, dict[str, str]] = {}
+    for path in docs:
+        path = Path(path)
+        module = module_name_of(_doc_stem(path))
+        by_module.setdefault(module, {})[str(path)] = path.name
+    return {module: sorted(set(names.values()))
+            for module, names in sorted(by_module.items())
+            if len(names) > 1}
+
+
+def exclude_companion_docs(docs, boot_modules) -> tuple[list, list]:
+    """Split docs into (kept, dropped-by-companion-module), input order.
+
+    The legitimate duplicate: a document whose module the production
+    companion already provides (notably the vendored
+    ``GHC.Internal.Prim.Panic`` doc) is excluded with a note instead
+    of being compiled a second time. Applies to closure and TH-only
+    documents alike on the exe lane.
+    """
+    kept, dropped = [], []
+    for path in docs:
+        if module_name_of(_doc_stem(Path(path))) in boot_modules:
+            dropped.append(path)
+        else:
+            kept.append(path)
+    return kept, dropped
 
 
 def watched_package(stem: str, module: str) -> str | None:
@@ -135,6 +271,22 @@ def audit_refusals(stderr_text: str, doc_paths) -> dict:
     for line in (stderr_text or "").splitlines():
         match = _REFUSAL_RE.match(line.strip())
         if match is None:
+            exe_match = _EXE_REFUSAL_RE.match(line.strip())
+            if exe_match is None:
+                continue
+            reason = exe_match.group(1)
+            stem = next((s for s in sorted(modules)
+                         if s in reason or modules[s]["module"] in reason),
+                        None)
+            if stem is None:
+                stem = "ghc-refusing"
+                modules.setdefault(stem, {"module": stem, "watched": None,
+                                           "refusals": []})
+                by_module.setdefault(stem, stem)
+            modules[stem]["refusals"].append(
+                {"binding": "refusing",
+                 "category": classify_refusal_reason(reason),
+                 "reason": reason})
             continue
         module, binding, reason = match.groups()
         stem = by_module.get(module)
@@ -467,19 +619,42 @@ def th_missing_refuses(missing, *, strict: bool) -> bool:
     return bool(missing) and strict
 
 
-def exe_closure_argv(exe, out_jar, boot_docs, closure_docs, th_only=()) -> list[str]:
+def exe_closure_argv(exe, out_jar, boot_docs, closure_docs, th_only=(),
+                     production_boot_jar=None) -> list[str]:
     """Stage1 ``exe:ghc`` argv for the closure archive (w298 cutover).
 
-    ``ghc --target=jvm --boot-archive`` compiles the boot + TH-ref +
-    closure documents whole, in-process: zero ``jvm/compiler/`` Java
-    subprocesses, no ``ghcjvm.compiler.Main``. Deterministic order
-    (boot sorted, then th_only, then closure sorted) keeps the jar
-    byte-stable for a fixed input set.
+    ``ghc --target=jvm --rts-abi=production --boot-archive`` compiles
+    the boot + TH-ref + closure documents whole, in-process: zero
+    ``jvm/compiler/`` Java subprocesses, no ``ghcjvm.compiler.Main``.
+    Deterministic order (boot sorted, then th_only, then closure
+    sorted) keeps the jar byte-stable for a fixed input set.
+
+    With ``production_boot_jar`` the validated companion (see
+    :func:`production_boot_modules`) rides ``--boot-jar`` only: the
+    boot documents are *not* positional inputs (their classes would
+    duplicate the companion's), and a companion passed among the
+    inputs refuses with ``ValueError`` before any invocation. A
+    missing/non-file companion likewise refuses here; full archive
+    validation is :func:`production_boot_modules`' job in ``main``.
     """
     docs = [str(p) for p in sorted(boot_docs, key=lambda p: Path(p).name)]
     docs += [str(p) for p in th_only]
     docs += [str(p) for p in sorted(closure_docs, key=lambda p: Path(p).name)]
-    return [str(exe), "--target=jvm", "--boot-archive", "-o", str(out_jar), *docs]
+    argv = [str(exe), "--target=jvm", f"--rts-abi={PRODUCTION_RTS_ABI}", "--boot-archive"]
+    if production_boot_jar is not None:
+        boot = Path(production_boot_jar)
+        if not boot.is_file():
+            raise ValueError(
+                f"production boot jar is not an existing file: {boot}; refusing")
+        boot_abs = os.path.abspath(boot)
+        if any(os.path.abspath(p) == boot_abs for p in (*boot_docs, *th_only, *closure_docs)):
+            raise ValueError(
+                "production boot jar is a companion archive passed via "
+                f"--boot-jar only, never a positional input: {boot}; refusing")
+        argv += ["--boot-jar", str(boot)]
+        docs = [str(p) for p in th_only]
+        docs += [str(p) for p in sorted(closure_docs, key=lambda p: Path(p).name)]
+    return [*argv, "-o", str(out_jar), *docs]
 
 
 def java_closure_argv(java, cp_jars, out_jar, boot_docs, closure_docs, th_only=()) -> list[str]:
@@ -493,10 +668,24 @@ def java_closure_argv(java, cp_jars, out_jar, boot_docs, closure_docs, th_only=(
             *[str(doc) for doc in sorted(closure_docs, key=lambda p: str(p))]]
 
 
-def _exe_fingerprint(exe, boot_docs, closure_docs, extra_docs=(), th_missing=()) -> str:
-    """INV-COMP-008 digest for ``exe-ghc`` archives: stage1 bytes + docs."""
+def _exe_fingerprint(exe, boot_docs, closure_docs, extra_docs=(), th_missing=(),
+                     production_boot_jar=None) -> str:
+    """INV-COMP-008 digest for ``exe-ghc`` archives.
+
+    Binds the real stage1 exe bytes, the production RTS ABI every exe
+    closure compile now requests, every positional document, and --
+    where the ``--boot-jar`` companion route is used -- the companion
+    jar's SHA-256 (``boot_docs`` then contributes no entries because
+    the boot documents are not inputs; the jar bytes cover them).
+    Schema 2: digests stamped under the bridge-ABI schema never
+    match, so existing archives rebuild exactly once.
+    """
     entries: list[tuple[str, str, str]] = [
-        ("exe_ghc", Path(exe).name, _sha_file(Path(exe)))]
+        ("exe_ghc", Path(exe).name, _sha_file(Path(exe))),
+        ("rts_abi", PRODUCTION_RTS_ABI, "")]
+    if production_boot_jar is not None:
+        boot = Path(production_boot_jar)
+        entries.append(("production_boot_jar", boot.name, _sha_file(boot)))
     for role, docs in (("boot_doc", boot_docs), ("th_only", extra_docs),
                        ("closure_doc", closure_docs)):
         for path in docs:
@@ -504,7 +693,7 @@ def _exe_fingerprint(exe, boot_docs, closure_docs, extra_docs=(), th_missing=())
             entries.append((role, path.name, _sha_file(path)))
     entries.extend(("th_missing", str(stem), "") for stem in th_missing)
     digest = hashlib.sha256()
-    digest.update(b"closure-fingerprint-exe-1\0")
+    digest.update(b"closure-fingerprint-exe-2\0")
     for role, name, file_sha in sorted(entries):
         digest.update(f"{role}\0{name}\0{file_sha}\n".encode("utf-8"))
     return digest.hexdigest()
@@ -551,12 +740,19 @@ def resolve_boot_docs_exe(build_dir) -> list[Path] | None:
     ``$GHC_JVM_BOOT_DOCS_DIR`` > staged ``boot-archive``/``demo-bootlib``
     docs under the build dir > the same trees under any ancestor's
     ``.build`` (fleet slots share the main checkout's 207-doc tree).
+    An explicitly set override that holds no documents orients no
+    fallback: it raises ``ValueError`` (closure44) instead of silently
+    borrowing another tree's documents.
     """
     override = os.environ.get("GHC_JVM_BOOT_DOCS_DIR", "")
     if override:
         hit = _docs_in(override)
-        if hit is not None:
-            return hit
+        if hit is None:
+            raise ValueError(
+                f"GHC_JVM_BOOT_DOCS_DIR={override} holds no *.jstg.json "
+                "documents; refusing to borrow boot documents from "
+                "another tree")
+        return hit
     build_dir = Path(build_dir)
     for cand in (build_dir / "boot-archive" / "docs", build_dir / "demo-bootlib" / "docs"):
         hit = _docs_in(cand)
@@ -678,6 +874,11 @@ def main() -> int:
     parser.add_argument("--exe", dest="exe_ghc", default=None,
                         help="stage1 exe:ghc path (default: $GHC_JVM_EXE or "
                              ".build/goal0037/stage1/ghc)")
+    parser.add_argument("--production-boot-jar", default=None,
+                        help="separate production 207+Panic boot archive "
+                             "companion for the exe-ghc lane "
+                             "(default: $GHC_JVM_PRODUCTION_BOOT_JAR; "
+                             "see Note [production boot companion])")
     parser.add_argument("--require-zero-refusals", action="store_true",
                         help="fail closed when the refusal audit records any "
                              "refused binding in a watched package (text/"
@@ -691,6 +892,7 @@ def main() -> int:
         "GHC_JVM_REQUIRE_ZERO_CLOSURE_REFUSALS", "") == "1"
     verify = args.verify_loader or os.environ.get(
         "GHC_JVM_VERIFY_LOADER", "") == "1"
+    production_boot_jar = resolve_production_boot_jar(args.production_boot_jar)
 
     build_dir = Path(args.build_dir) if args.build_dir else (ROOT / ".build")
     try:
@@ -713,7 +915,7 @@ def main() -> int:
     digest_path = closure_dir / CLOSURE_DIGEST_NAME
     if not closure_docs:
         print("closure-archive: no closure documents; nothing to package", file=sys.stderr)
-        return 0
+        return 1 if driver == "exe-ghc" else 0
 
     prefix = _resolve_prefix(args.prefix, args.compiler_env)
     compiler_jar = rts_jar = bcprov_jar = None
@@ -745,10 +947,15 @@ def main() -> int:
         # staged boot-archive/demo-bootlib trees (resolve_boot_docs_exe).
         boot_docs = _boot_doc_paths(prefix) if prefix is not None else None
         if boot_docs is None:
-            boot_docs = resolve_boot_docs_exe(build_dir)
+            try:
+                boot_docs = resolve_boot_docs_exe(build_dir)
+            except ValueError as exc:
+                print(f"closure-archive: {exc}; refusing", file=sys.stderr)
+                return 1
         if boot_docs is None:
-            print("closure-archive: no boot documents; leaving the closure unpackaged", file=sys.stderr)
-            return 0
+            print("closure-archive: no boot documents; refusing on the "
+                  "exe-ghc lane (no success without inputs)", file=sys.stderr)
+            return 1
         java = _resolve_java(args.java, prefix)
     boot_names = {p.name for p in boot_docs}
     closure_docs = [p for p in closure_docs if p.name not in boot_names]
@@ -761,7 +968,7 @@ def main() -> int:
     closure_docs = [_by_name[name] for name in sorted(_by_name)]
     if not closure_docs:
         print("closure-archive: no extra closure documents; nothing to package", file=sys.stderr)
-        return 0
+        return 1 if driver == "exe-ghc" else 0
     absent = [str(p) for p in (*boot_docs, *closure_docs) if not p.is_file()]
     if absent:
         print(f"closure-archive: documents absent ({', '.join(absent[:4])}"
@@ -805,10 +1012,53 @@ def main() -> int:
         closure_docs = [p for p in closure_docs if p.name not in th_names]
         if not closure_docs:
             print("closure-archive: no extra closure documents; nothing to package", file=sys.stderr)
-            return 0
+            return 1 if driver == "exe-ghc" else 0
+
+    # Note [production boot companion]: an explicitly configured
+    # companion takes over boot provision on the exe lane -- validate
+    # it fail-closed, drop the boot documents (and any closure doc the
+    # companion already provides, e.g. Panic) from the inputs so no
+    # class is emitted twice, and never fall back silently. The
+    # java-compiler lane keeps its legacy argv/fingerprint untouched.
+    effective_boot_docs = boot_docs
+    if driver == "exe-ghc" and production_boot_jar is not None:
+        try:
+            boot_modules = production_boot_modules(production_boot_jar)
+        except ValueError as exc:
+            print(f"closure-archive: {exc}; refusing (no fallback to "
+                  "boot-doc inputs)", file=sys.stderr)
+            return 1
+        effective_boot_docs = []
+        closure_docs, dropped = exclude_companion_docs(closure_docs, boot_modules)
+        th_only, dropped_th = exclude_companion_docs(th_only, boot_modules)
+        dropped_all = dropped + dropped_th
+        if dropped_all:
+            print("closure-archive: production boot companion already provides "
+                  f"({', '.join(sorted(p.name for p in dropped_all))}); "
+                  "excluding from closure inputs (no duplicate classes)",
+                  file=sys.stderr)
+        if not closure_docs and not th_only:
+            print("closure-archive: no closure documents beyond the production "
+                  "boot companion; refusing on the exe-ghc lane "
+                  "(no success without inputs)", file=sys.stderr)
+            return 1
+    elif driver == "java-compiler" and production_boot_jar is not None:
+        print(f"closure-archive: note: {PRODUCTION_BOOT_JAR_ENV} is ignored "
+              "on the java-compiler lane (legacy --ref-doc route unchanged)",
+              file=sys.stderr)
 
     if driver == "exe-ghc":
-        version_refusals = exe_doc_version_refusals([*boot_docs, *th_only, *closure_docs])
+        duplicates = duplicate_doc_modules(
+            [*effective_boot_docs, *th_only, *closure_docs])
+        if duplicates:
+            detail = "; ".join(
+                f"{module} ({', '.join(names)})"
+                for module, names in list(duplicates.items())[:4])
+            print(f"closure-archive: duplicate module documents on the "
+                  f"exe-ghc lane: {detail}; refusing", file=sys.stderr)
+            return 1
+        version_refusals = exe_doc_version_refusals(
+            [*effective_boot_docs, *th_only, *closure_docs])
         if version_refusals:
             print(f"closure-archive: exe:ghc refuses JSTG versions "
                   f"({', '.join(version_refusals[:4])}"
@@ -816,7 +1066,10 @@ def main() -> int:
                   "regenerate the documents at jstg "
                   f"{'/'.join(EXE_ACCEPTED_JSTG_VERSIONS)}; refusing", file=sys.stderr)
             return 1
-        fingerprint = _exe_fingerprint(exe_path, boot_docs, closure_docs, th_only, th_missing=th_missing)
+        fingerprint = _exe_fingerprint(
+            exe_path, effective_boot_docs, closure_docs, th_only,
+            th_missing=th_missing,
+            production_boot_jar=production_boot_jar)
     else:
         index = prefix / "share/ghc-jvm/bootlib.index.json"
         fingerprint = _fingerprint(compiler_jar, rts_jar, bcprov_jar, index, boot_docs, closure_docs, th_only, th_missing=th_missing)
@@ -826,30 +1079,58 @@ def main() -> int:
         stamped = ""
     cp_jars = () if driver == "exe-ghc" else (compiler_jar, rts_jar, bcprov_jar)
     if stamped == fingerprint and jar_path.is_file():
-        if verify and not verify_loader(java, cp_jars, jar_path):
+        if (verify or driver == "exe-ghc") \
+                and not verify_loader(java, cp_jars, jar_path):
             print("closure-archive: existing archive failed LoaderCheck; rebuilding",
                   file=sys.stderr)
         else:
             print(f"closure-archive: ready: {len(closure_docs)} modules in {jar_path} (digest match)")
             return 0
 
-    tmp_jar = jar_path.with_name(CLOSURE_JAR_NAME + ".tmp")
-    try:
-        tmp_jar.unlink()
-    except OSError:
-        pass
-    argv = (exe_closure_argv(exe_path, tmp_jar, boot_docs, closure_docs, th_only)
-            if driver == "exe-ghc"
-            else java_closure_argv(java, cp_jars, tmp_jar, boot_docs, closure_docs, th_only))
+    if driver == "exe-ghc":
+        # Unique temp name: parallel fleet slots must not collide on
+        # the fixed legacy temp path the java lane keeps.
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=CLOSURE_JAR_NAME + ".", suffix=".tmp", dir=jar_path.parent)
+        os.close(fd)
+        tmp_jar = Path(tmp_name)
+    else:
+        tmp_jar = jar_path.with_name(CLOSURE_JAR_NAME + ".tmp")
+        try:
+            tmp_jar.unlink()
+        except OSError:
+            pass
+    if driver == "exe-ghc":
+        try:
+            argv = exe_closure_argv(exe_path, tmp_jar, effective_boot_docs,
+                                    closure_docs, th_only,
+                                    production_boot_jar=production_boot_jar)
+        except ValueError as exc:
+            print(f"closure-archive: {exc}; refusing", file=sys.stderr)
+            try:
+                tmp_jar.unlink()
+            except OSError:
+                pass
+            return 1
+    else:
+        argv = java_closure_argv(java, cp_jars, tmp_jar, boot_docs,
+                                 closure_docs, th_only)
     try:
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=BUILD_TIMEOUT_SECS)
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"closure-archive: compiler spawn failed: {exc}", file=sys.stderr)
+        try:
+            tmp_jar.unlink()
+        except OSError:
+            pass
         return 1
     # Deterministic refusal audit over every compiled document (see Note
     # [Closure refusal audit]); recorded even on compiler failure so the
-    # classification survives the rc!=0 tail below.
-    audit = audit_refusals(proc.stderr or "", closure_docs)
+    # classification survives the rc!=0 tail below. The exe lane audits
+    # its whole input set (boot + th_only + closure), not closure alone.
+    audit_docs = ([*effective_boot_docs, *th_only, *closure_docs]
+                  if driver == "exe-ghc" else closure_docs)
+    audit = audit_refusals(proc.stderr or "", audit_docs)
     audit_path = closure_dir / REFUSAL_AUDIT_NAME
     try:
         audit_path.write_text(audit_json(audit), encoding="utf-8")
@@ -875,7 +1156,8 @@ def main() -> int:
         except OSError:
             pass
         return 1
-    if verify and not verify_loader(java, cp_jars, tmp_jar):
+    if (verify or driver == "exe-ghc") \
+            and not verify_loader(java, cp_jars, tmp_jar):
         print("closure-archive: rebuilt archive failed LoaderCheck; refusing", file=sys.stderr)
         try:
             tmp_jar.unlink()

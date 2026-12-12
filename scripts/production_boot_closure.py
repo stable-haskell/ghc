@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Combine two boot/closure archives into one production companion jar.
+
+``combine_boot_closure(boot, closure, output)`` writes a single companion
+``--boot-jar`` holding every entry of both distinct archives: real STORED
+paired ``hs/**/*.class`` and ``hs/**/*.link.json`` entries, paths and data
+preserved verbatim, sorted by path, with the deterministic
+``(1980, 1, 1, 0, 0, 0)`` timestamp the production 207+Panic companion
+uses.  The result carries no directory entries and no Zip64.  Publication
+is atomic: the archive is built and re-verified beside the output and
+renamed over it only on success, so a refusal leaves any pre-existing
+output byte-identical.
+
+Before anything is written, the merged entry set is validated with the
+same manifest rules the exe boot-index reader applies (``validate_link_
+manifests``, shared with ``production_boot_modules``): manifest module
+names unique across the union, no binding identity repeated across
+manifests, ``class`` equals the entry owner and the unit/module-derived
+owner, and every genuine (non-placeholder) manifest pinned to the
+``ghc-jvm-link`` v2 / ``ghc-jvm-rts-0.4-draft`` schema.  A legacy
+headerless ``{}`` placeholder manifest contributes only its
+path-derived module (see ``validate_link_manifests``); the Panic-module
+requirement stays ``production_boot_modules``-only, so merging is not
+turned into a production-companion check.
+
+Fail closed (``ValueError``, nothing published) on: a missing/empty/
+unreadable archive, an entry that is compressed, encrypted, a directory,
+Zip64-bearing, duplicated within one archive, or colliding across the two
+archives; an invalid path (not ``hs/``-rooted, absolute, empty/``.``/``..``
+components, backslashes, or a suffix other than ``.class``/``.link.json``);
+an unpaired class or link entry; identical input archives; an output
+that would replace an input; or a merged manifest set violating the
+rules above.  No Java, no build, no caching layer: this is
+deterministic test-harness tooling for Pixel.
+
+CLI: ``production_boot_closure.py <boot> <closure> <output>``.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import struct
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+_EPOCH = (1980, 1, 1, 0, 0, 0)
+_CLASS = ".class"
+_LINK = ".link.json"
+_ZIP64_EXTRA = 0x0001
+
+
+def _invalid(label: str, path: Path, name: str, why: str) -> ValueError:
+    return ValueError(f"{label} archive {path}: invalid entry path {name!r}: {why}")
+
+
+def _validate_path(label: str, path: Path, name: str) -> None:
+    if not name or "\x00" in name or "\\" in name:
+        raise _invalid(label, path, name, "empty, NUL or backslash in path")
+    if name.startswith("/") or name.endswith("/"):
+        raise _invalid(label, path, name, "absolute path or directory entry")
+    parts = name.split("/")
+    if len(parts) < 2 or parts[0] != "hs" or any(p in ("", ".", "..") for p in parts):
+        raise _invalid(label, path, name, "want a clean hs/... relative path")
+    if name.endswith(_CLASS):
+        stem = name[: -len(_CLASS)]
+    elif name.endswith(_LINK):
+        stem = name[: -len(_LINK)]
+    else:
+        raise _invalid(label, path, name, "want a .class or .link.json entry")
+    if not stem[len("hs/"):]:
+        raise _invalid(label, path, name, "empty entry stem")
+
+
+def _has_zip64_extra(info: zipfile.ZipInfo) -> bool:
+    extra = info.extra or b""
+    offset = 0
+    while offset + 4 <= len(extra):
+        header_id, size = struct.unpack_from("<HH", extra, offset)
+        if header_id == _ZIP64_EXTRA:
+            return True
+        offset += 4 + size
+    return (info.file_size >= 0xFFFFFFFF or info.compress_size >= 0xFFFFFFFF
+            or info.header_offset >= 0xFFFFFFFF)
+
+
+def _read_archive(label: str, path: Path) -> dict[str, bytes]:
+    if not path.is_file():
+        raise ValueError(f"{label} archive is not an existing file: {path}")
+    if path.stat().st_size == 0:
+        raise ValueError(f"{label} archive is empty: {path}")
+    if not zipfile.is_zipfile(path):
+        raise ValueError(f"{label} archive is not a readable zip archive: {path}")
+    entries: dict[str, bytes] = {}
+    try:
+        with zipfile.ZipFile(path) as zf:
+            infos = zf.infolist()
+            if not infos:
+                raise ValueError(f"{label} archive has no entries: {path}")
+            for info in infos:
+                name = info.filename
+                _validate_path(label, path, name)
+                if info.is_dir():
+                    raise _invalid(label, path, name, "directory entry")
+                if name in entries:
+                    raise ValueError(
+                        f"{label} archive {path}: duplicate entry {name!r}")
+                if info.compress_type != zipfile.ZIP_STORED:
+                    raise ValueError(
+                        f"{label} archive {path}: entry {name!r} is compressed "
+                        f"(type {info.compress_type}); want real STORED entries")
+                if info.flag_bits & 0x1:
+                    raise ValueError(
+                        f"{label} archive {path}: entry {name!r} is encrypted")
+                if _has_zip64_extra(info):
+                    raise ValueError(
+                        f"{label} archive {path}: entry {name!r} uses Zip64")
+                entries[name] = zf.read(info)
+    except ValueError:
+        raise
+    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError,
+            NotImplementedError) as exc:
+        raise ValueError(f"{label} archive cannot be read: {path}: {exc}") from exc
+    classes = {n[: -len(_CLASS)] for n in entries if n.endswith(_CLASS)}
+    links = {n[: -len(_LINK)] for n in entries if n.endswith(_LINK)}
+    unpaired = sorted(classes ^ links)
+    if unpaired:
+        shown = ", ".join(unpaired[:3])
+        raise ValueError(
+            f"{label} archive {path}: {len(unpaired)} unpaired entries "
+            f"(missing .class/.link.json pair), first: {shown}")
+    return entries
+
+
+_LINK_FORMAT = "ghc-jvm-link"
+_LINK_VERSION = 2
+_LINK_RTS_ABI = "ghc-jvm-rts-0.4-draft"
+_LINK_TOP_KEYS = frozenset(("format", "version", "rts_abi", "unit", "module",
+                            "class", "bindings", "imports", "statics",
+                            "constructors", "static_defs"))
+_IDENTITY_KEYS = frozenset(("entity", "module", "name", "ns", "unit",
+                            "ord", "parent"))
+
+
+def _manifest_owner(unit, module, where: str) -> str:
+    """Entry owner for unit/module, mirroring ``moduleOwner`` exactly
+    (``JvmProductionStatics`` / ``ghcjvm.rts.UnitPaths.modulePrefix``):
+    ``hs/<escaped unit>/<module with dots as slashes>`` where escaping
+    doubles ``z``, maps ``.`` to ``zi`` and hex-escapes the rest."""
+    if not isinstance(unit, str) or not unit \
+            or any(ord(c) < 0x20 or ord(c) > 0x7E for c in unit):
+        raise ValueError(f"{where}: bad unit {unit!r}")
+    if not isinstance(module, str) or not module or ".." in module \
+            or module.startswith(".") or module.endswith(".") \
+            or any(not (c.isascii() and (c.isalnum() or c in "._'"))
+                   for c in module):
+        raise ValueError(f"{where}: bad module {module!r}")
+
+    def escape(c: str) -> str:
+        if c == "z":
+            return "zz"
+        if c == ".":
+            return "zi"
+        if c.isalnum() or c in "_-":
+            return c
+        return "zx" + format(ord(c), "x")
+
+    return "hs/" + "".join(escape(c) for c in unit) + "/" \
+        + module.replace(".", "/")
+
+
+def _identity_key(ident, where: str) -> tuple:
+    """Canonical binding identity tuple (the ``identityKey`` fields),
+    validated exactly as ``LinkMetadata.decodeIdentity`` does."""
+    if not isinstance(ident, dict) or not set(ident) <= _IDENTITY_KEYS:
+        raise ValueError(f"{where}: malformed binding identity {ident!r}")
+    for field in ("entity", "unit", "module", "name", "ns"):
+        if not isinstance(ident.get(field), str) or not ident[field]:
+            raise ValueError(f"{where}: identity field {field!r} must be a "
+                             f"non-empty string: {ident!r}")
+    if ident["entity"] not in ("binding", "constructor"):
+        raise ValueError(f"{where}: unknown identity entity {ident['entity']!r}")
+    ordinal = ident.get("ord")
+    if ordinal is not None and (isinstance(ordinal, bool)
+                                or not isinstance(ordinal, int)):
+        raise ValueError(f"{where}: identity ord must be a number: {ident!r}")
+    parent = ident.get("parent")
+    if parent is not None and not isinstance(parent, str):
+        raise ValueError(f"{where}: identity parent must be a string: {ident!r}")
+    return (ident["entity"], ident["unit"], ident["module"], ident["name"],
+            ident["ns"], ordinal, parent)
+
+
+def _is_root_main_binding(unit: str, ident: dict) -> bool:
+    """Boot-index root-main exception (``JvmProductionBootIndex``):
+    a home-unit ``main``/``:Main.main`` (``v``, unnumbered) binder."""
+    return (unit == "main" and ident.get("unit") == "main"
+            and ident.get("module") == ":Main"
+            and ident.get("name") == "main" and ident.get("ns") == "v"
+            and ident.get("ord") is None)
+
+
+def validate_link_manifests(entries: dict[str, bytes], context: str) -> set[str]:
+    """Manifest module names in an already shape-validated entry set.
+
+    The shared manifest rules both doors apply (``production_boot_
+    modules`` for a single companion, ``combine_boot_closure`` for the
+    merged union): every manifest carrying a header (all genuine
+    production manifests) is checked against the exe boot-index
+    reader's actual rules (``JvmProductionBootIndex`` /
+    ``LinkMetadata``) -- pinned format/version/RTS ABI and exact v2 top
+    keys, ``class`` equals the entry owner and the unit/module-derived
+    owner, manifest module names unique across the set, every binding's
+    unit (and module, modulo the root-main exception) equals its
+    manifest header, and no binding identity repeats across manifests
+    (constructor rows are shared boot rows and are deliberately not
+    deduplicated).  A manifest with no header at all (the legacy ``{}``
+    placeholder shape older tooling wrote) contributes its
+    path-derived module only -- the module behind
+    ``hs/<unit>/<Module/path>`` for any unit, never a guessed prefix.
+    Raises ``ValueError`` on any refusal; callers add their own
+    archive-level requirements (e.g. the Panic module) on top.
+    """
+    modules: dict[str, str] = {}
+    identities: dict[tuple, str] = {}
+    for name in sorted(entries):
+        if not name.endswith(_LINK):
+            continue
+        owner = name[: -len(_LINK)]
+        where = f"{context}: manifest {name!r}"
+        try:
+            doc = json.loads(entries[name].decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ValueError(f"{where}: not strict UTF-8 JSON: {exc}") from exc
+        if not isinstance(doc, dict):
+            raise ValueError(f"{where}: manifest must be a JSON object")
+        if not doc:
+            segments = owner.split("/")
+            module = ".".join(segments[2:]) if len(segments) > 2 else ""
+            if not module:
+                raise ValueError(f"{where}: cannot derive a module name")
+        else:
+            if set(doc) - _LINK_TOP_KEYS or not _LINK_TOP_KEYS <= set(doc):
+                raise ValueError(
+                    f"{where}: manifest keys are not the pinned v2 link schema")
+            if doc["format"] != _LINK_FORMAT or type(doc["version"]) is not int \
+                    or doc["version"] != _LINK_VERSION \
+                    or doc["rts_abi"] != _LINK_RTS_ABI:
+                raise ValueError(f"{where}: not a pinned production link manifest")
+            unit, module, klass = doc["unit"], doc["module"], doc["class"]
+            if klass != owner:
+                raise ValueError(
+                    f"{where}: owner mismatch: manifest class {klass!r}, "
+                    f"entry owner {owner!r}")
+            if _manifest_owner(unit, module, where) != owner:
+                raise ValueError(
+                    f"{where}: owner mismatch: unit/module derive a "
+                    f"different entry owner than {owner!r}")
+            for field in ("bindings", "imports", "statics", "constructors",
+                          "static_defs"):
+                if not isinstance(doc[field], list):
+                    raise ValueError(f"{where}: {field!r} must be an array")
+            for row in doc["bindings"]:
+                if not isinstance(row, dict) or "id" not in row:
+                    raise ValueError(f"{where}: binding row without an id")
+                key = _identity_key(row["id"], where)
+                ident = row["id"]
+                if ident["unit"] != unit:
+                    raise ValueError(
+                        f"{where}: binding {ident['module']}.{ident['name']} "
+                        f"names unit {ident['unit']!r}, header unit is {unit!r}")
+                if ident["module"] != module \
+                        and not _is_root_main_binding(unit, ident):
+                    raise ValueError(
+                        f"{where}: binding {ident['module']}.{ident['name']} "
+                        f"names module {ident['module']!r}, header module "
+                        f"is {module!r}")
+                if key in identities:
+                    raise ValueError(
+                        f"{where}: duplicate binding identity across "
+                        f"manifests (also in {identities[key]}): "
+                        f"{ident['module']}.{ident['name']}")
+                identities[key] = name
+        if module in modules:
+            raise ValueError(
+                f"{context}: duplicate manifest module "
+                f"{module!r} ({modules[module]} and {name})")
+        modules[module] = name
+    return set(modules)
+
+
+def _verify_candidate(path: Path, expected: dict[str, bytes]) -> None:
+    with zipfile.ZipFile(path) as zf:
+        infos = zf.infolist()
+        names = [i.filename for i in infos]
+        if names != sorted(expected):
+            raise ValueError("candidate entry list is not the sorted union")
+        for info in infos:
+            if info.is_dir() or info.compress_type != zipfile.ZIP_STORED \
+                    or info.date_time != _EPOCH or _has_zip64_extra(info):
+                raise ValueError(f"candidate entry {info.filename!r} is not "
+                                 "deterministic STORED shape")
+            if zf.read(info) != expected[info.filename]:
+                raise ValueError(f"candidate entry {info.filename!r} data differs")
+
+
+def combine_boot_closure(boot: Path, closure: Path, output: Path) -> Path:
+    """Merge two STORED paired ``hs/**`` archives into one companion jar.
+
+    Deterministic (sorted paths, epoch timestamps, STORED, no directory
+    entries, no Zip64) and atomic (renamed over ``output`` only after the
+    candidate is written and re-verified).  Raises ``ValueError`` without
+    publishing anything on any refusal; see the module docstring.
+    """
+    boot, closure, output = Path(boot), Path(closure), Path(output)
+    boot_key, closure_key, output_key = (boot.resolve(), closure.resolve(),
+                                         output.resolve())
+    if boot_key == closure_key:
+        raise ValueError(f"boot and closure archives must be distinct: {boot}")
+    if output_key in (boot_key, closure_key):
+        raise ValueError(f"output must not replace an input archive: {output}")
+    if not output.parent.is_dir():
+        raise ValueError(f"output directory does not exist: {output.parent}")
+    merged: dict[str, bytes] = {}
+    for label, path in (("boot", boot), ("closure", closure)):
+        entries = _read_archive(label, path)
+        collisions = sorted(set(merged) & set(entries))
+        if collisions:
+            raise ValueError(
+                f"boot/closure collision on {collisions[0]!r} "
+                f"({len(collisions)} colliding paths): {boot} vs {closure}")
+        merged.update(entries)
+    # Union-level manifest check (module/binding uniqueness, path owner,
+    # pinned ABI) before anything is written, let alone renamed over the
+    # output: two archives can be path-disjoint yet still collide as
+    # modules or bindings in the merged companion.
+    validate_link_manifests(merged, "merged boot/closure archive")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{output.name}.", suffix=".tmp",
+                                    dir=output.parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as raw:
+            with zipfile.ZipFile(raw, "w", compression=zipfile.ZIP_STORED,
+                                 allowZip64=False) as zf:
+                for name in sorted(merged):
+                    info = zipfile.ZipInfo(name, date_time=_EPOCH)
+                    info.compress_type = zipfile.ZIP_STORED
+                    info.create_system = 0
+                    info.external_attr = 0o100644 << 16
+                    zf.writestr(info, merged[name])
+            raw.flush()
+            os.fsync(raw.fileno())
+        _verify_candidate(tmp, merged)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, output)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return output
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Combine boot and closure jars into one deterministic "
+                    "production companion --boot-jar.")
+    parser.add_argument("boot", type=Path, help="boot archive (STORED hs/** pairs)")
+    parser.add_argument("closure", type=Path, help="closure archive (STORED hs/** pairs)")
+    parser.add_argument("output", type=Path, help="companion jar to publish atomically")
+    args = parser.parse_args(argv)
+    try:
+        combine_boot_closure(args.boot, args.closure, args.output)
+    except (ValueError, OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(args.output)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
