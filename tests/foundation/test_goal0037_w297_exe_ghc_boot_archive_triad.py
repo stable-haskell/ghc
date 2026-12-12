@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Goal 0037 w297-g02 exe:ghc --boot-archive triad (INV-QUAL-007).
-Regression: 207 boot docs refused twice over -- .jstg.json decode linted
-locals before any rename (binder rep drift: v:wild:0) and the executable
-door pruned to a nonexistent Main.entry (prune: unknown entry).
+Regression: 207 boot docs refused twice over -- .jstg.json decode linted locals before any rename (binder rep drift: v:wild:0) and the executable door pruned to a nonexistent Main.entry (prune: unknown entry).
 Positive (+): --target=jvm --boot-archive compiles .jstg.json whole to an
 executable BootVerifier jar in-process (poisoned PATH), java -Xverify:all
 runs it, Loader.check classifies every class; --make -c library (no entry/main) compiles whole the same way.
@@ -36,9 +34,10 @@ def closure(top, mod, arg_reps, lit):
     return {"binder": binder(ident(top, mod), ["lifted"], True),
             "rhs": {"kind": "closure", "update": "updatable", "ccs": "dont-care", "free": [],
                     "args": [binder(ident("wild", None, 0), arg_reps)], "body": body}}
-def doc(mod, binds):
-    return {**HDR, "module": {"name": mod, "unit": "probe"},
-            "bindings": [{"kind": "bind", "rec": False, "binds": [b]} for b in binds], "constructors": [], "externals": [], "tycons": []}
+def doc(mod, binds, big=False):
+    bs = [{"kind": "bind", "rec": False, "binds": [b]} for b in binds]
+    if big: bs.append({"kind": "string", "binder": binder(ident("bigtable", mod, 0), ["addr"], True), "bytes": "ab" * 9000})
+    return {**HDR, "module": {"name": mod, "unit": "probe"}, "bindings": bs, "constructors": [], "externals": [], "tycons": []}
 LIBHS = "module Lib where\nanswer :: Int -> Int\nanswer x = x + 1\n"
 PROBE = """import ghcjvm.rts.Loader;
 import java.util.zip.ZipFile;
@@ -80,7 +79,7 @@ class BootArchiveTriad(unittest.TestCase):
             s = cls.shims / t; s.write_text(f"#!/bin/sh\necho hit >> {cls.hits}\nexit 99\n"); s.chmod(0o755)
         cls.env = dict(os.environ, PATH=f"{cls.shims}:{os.environ['PATH']}")
         (cls.work / "Lib.jstg.json").write_text(json.dumps(doc("Probe.Lib", [
-            closure("answer", "Probe.Lib", ["int"], 42), closure("other", "Probe.Lib", ["lifted"], "prim")])))
+            closure("answer", "Probe.Lib", ["int"], 42), closure("other", "Probe.Lib", ["lifted"], "prim")], True)))
         (cls.work / "Util.jstg.json").write_text(json.dumps(doc("Probe.Util", [
             closure("util", "Probe.Util", ["lifted"], 1)])))
         (cls.work / "Lib.hs").write_text(LIBHS)

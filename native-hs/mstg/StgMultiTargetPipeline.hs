@@ -99,6 +99,8 @@ module StgMultiTargetPipeline
   , decodeJstgInputBytes
   , decodeBootInputBytes
   , compileModulesToBootJar
+  , compileModulesToBootClasses
+  , packBootJar
   , cleanupOptModule
   , eliminateDeadBindings
   , inlineSmallWrappers
@@ -1588,15 +1590,87 @@ decodeBootInputBytes profile lang bytes = do
     LangJstg -> decodeJstgBytes profile bytes
   Right (alphaRenameLocalBinders mm)
 
--- | Compile whole modules (no entry, no prune) to one executable
--- boot-archive jar: per-module documents through
--- 'compileBootArchive', the spliced @BootVerifier@ as
--- @Main-Class@, every class through the emission gate first.
--- In-process only; zero subprocesses.
-compileModulesToBootJar :: [MstgModule] -> Either String BS.ByteString
-compileModulesToBootJar mms = do
+-- Note [W297 Oversized String Chunking]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A top-level byte-string literal lowers to one thunk method whose
+-- body stores the table byte by byte (@rodataTableOps@ in
+-- @MstgToJvmClass@): past ~9,000 bytes the method code passes the
+-- JVM 64KiB limit and the lowerer refuses the whole archive (the
+-- pinned @bitmap#@ tables are ~16,000 bytes). The boot door there-
+-- fore splits any string item over 6,000 bytes into chunk string
+-- items plus a thunk that copies the chunks into one fresh byte
+-- array with @copyByteArray#@ and freezes it -- the exact primop
+-- shapes the bridge checks exercise -- so every emitted method
+-- stays bounded while the value (and the binder identity other
+-- modules reference) is unchanged.
+-- See Note [W297 Oversized String Chunking].
+
+-- | Hex-char budget per chunked string item (6,000 bytes).
+bootStringChunkHex :: Int
+bootStringChunkHex = 12000
+
+-- | Split oversized top-level string items into bounded chunks
+-- plus a copy-and-freeze thunk (see Note [W297 Oversized String
+-- Chunking]). Odd-length hex (already malformed) is left alone
+-- for the lowerer to refuse downstream.
+chunkOversizedStringItems :: MstgModule -> MstgModule
+chunkOversizedStringItems mm = mm {mstgItems = concatMap splitItem (mstgItems mm)}
+  where
+    splitItem item@(MStringItem binder hex)
+      | length hex <= bootStringChunkHex || odd (length hex) = [item]
+      | otherwise = chunkItems ++ [MBindGroup False [MstgBind binder (MClosure "reentrant" "current" [] [] concatExpr Nothing Nothing)]]
+      where
+        chunks = hexChunks hex
+        chunkBinders =
+          [ binder {binderIdent = (binderIdent binder) {miName = miName (binderIdent binder) ++ "$w297c" ++ show i}}
+          | i <- [0 :: Int .. length chunks - 1]
+          ]
+        chunkItems = zipWith (\b c -> MStringItem b c) chunkBinders chunks
+        totalBytes = length hex `div` 2
+        mutB = chunkLocal "$w297mut" 900000
+        concatExpr = seqCase (MOp (MPrimOp "newByteArray#") [litArg totalBytes, w297World] [liftedRep] Nothing) mutB
+          (foldr step (MOp (MPrimOp "unsafeFreezeByteArray#") [MVarArg (binderIdent mutB), w297World] [liftedRep] Nothing)
+            (zip3 [0 :: Int ..] chunkBinders chunks))
+        step (i, cb, chex) body =
+          seqCase (MOp (MPrimOp "copyByteArray#")
+                    [MVarArg (binderIdent cb), litArg 0, MVarArg (binderIdent mutB), litArg (i * (bootStringChunkHex `div` 2)), litArg (length chex `div` 2), w297World]
+                    [] Nothing)
+                  (chunkLocal ("$w297st" ++ show i) (900001 + i)) body
+    splitItem item = [item]
+    hexChunks = go
+      where
+        go [] = []
+        go cs = let (a, b) = splitAt bootStringChunkHex cs in a : go b
+    seqCase rhs binder body = MCase rhs binder MPolyAlt [MstgAlt MDefaultAlt [] body]
+    litArg :: Int -> MstgArg
+    litArg n = MLitArg (NumberLit "int" (show n))
+    liftedRep = MstgRep "lifted"
+    chunkLocal :: String -> Int -> MstgBinder
+    chunkLocal name ordI = MstgBinder (MstgIdent Nothing Nothing "v" name Nothing (Just (fromIntegral ordI))) [MstgRep "lifted"] Nothing
+    w297World = MVarArg (MstgIdent (Just "ghc-prim") (Just "GHC.Prim") "v" "realWorld#" Nothing Nothing)
+
+-- Note [W297 Parallel Boot Verify]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The emission gate is per-class except for main-class presence and
+-- duplicate-name shape, so the driver door may verify round-robin
+-- chunks concurrently through 'JvmEmitVerify.verifyClassesAgainst'
+-- against the full program-name set (identical per-class checks,
+-- identical refusal on the first failing chunk in index order)
+-- after the same two set-level checks itself. The pure door below
+-- keeps the single-threaded 'verifyEmittedClasses' call.
+-- See Note [W297 Parallel Boot Verify] in "GhcdMain".
+
+-- | Compile whole modules (no entry, no prune) to the boot-archive
+-- class set: per-module documents through 'compileBootArchive'
+-- (oversized string items chunked first, see Note [W297
+-- Oversized String Chunking]), the spliced @BootVerifier@ class
+-- first. Unverified: callers gate with 'verifyEmittedClasses'
+-- (or chunked 'JvmEmitVerify.verifyClassesAgainst', see Note
+-- [W297 Parallel Boot Verify]) before 'packBootJar'.
+compileModulesToBootClasses :: [MstgModule] -> Either String (String, [(String, BS.ByteString)])
+compileModulesToBootClasses mms = do
   validated <- validatePipelineInputs mms
-  docs <- mapM toJstgDoc validated
+  docs <- mapM toJstgDoc (map chunkOversizedStringItems validated)
   (classes, _stats) <- compileBootArchive docs
   (verifierName, verifierBytes) <- bootVerifierClass
   if null classes
@@ -1604,11 +1678,26 @@ compileModulesToBootJar mms = do
     else if verifierName `elem` map fst classes
       then Left ("boot-archive: module class collides with verifier " ++ verifierName)
       else Right ()
-  let allClasses = (verifierName, verifierBytes) : classes
-      entries = [(name ++ ".class", bytes) | (name, bytes) <- sortOn fst allClasses]
-      dotName = map (\c -> if c == '/' then '.' else c) verifierName
+  Right (verifierName, (verifierName, verifierBytes) : classes)
+
+-- | Pack a verified boot class set as the executable jar:
+-- @Main-Class@ verifier manifest, entries in ascending path
+-- order. Pair with the emission gate before calling.
+packBootJar :: (String, [(String, BS.ByteString)]) -> Either String BS.ByteString
+packBootJar (verifierName, allClasses) = writeJar (Just dotName) entries
+  where
+    entries = [(name ++ ".class", bytes) | (name, bytes) <- sortOn fst allClasses]
+    dotName = map (\c -> if c == '/' then '.' else c) verifierName
+
+-- | Compile whole modules (no entry, no prune) to one executable
+-- boot-archive jar: 'compileModulesToBootClasses', every class
+-- through the emission gate, then 'packBootJar'. In-process
+-- only; zero subprocesses.
+compileModulesToBootJar :: [MstgModule] -> Either String BS.ByteString
+compileModulesToBootJar mms = do
+  pair@(verifierName, allClasses) <- compileModulesToBootClasses mms
   _ <- verifyEmittedClasses verifierName allClasses
-  writeJar (Just dotName) entries
+  packBootJar pair
 
 -- | Link, prune to the entry, then compile the pruned module once per
 -- target (per-target profile, lint boundary, optional 6-pass 'MstgOpt',

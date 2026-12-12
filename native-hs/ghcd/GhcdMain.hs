@@ -231,15 +231,17 @@ import MstgDriverPipeline (knownPassNames, parseOptMstg)
 import MstgAst (MstgBind (..), MstgItem (..), MstgModule, TargetProfile,
                 binderIdent, miName, mstgItems, mstgName, mstgUnit)
 import PkgCasHash (sha256, toHexLower)
+import JvmEmitVerify (verifyClassesAgainst)
 import MstgCodec (freezeText, utf8ToString)
 import StgMultiTargetPipeline
   ( MultiTarget (..)
   , PipelineOpts (..)
   , TargetArtifact (..)
-  , compileModulesToBootJar
+  , compileModulesToBootClasses
   , compileModulesToTargets
   , decodeBootInputBytes
   , decodeJstgInputBytes
+  , packBootJar
   , dumpBmstgStdout
   , parsePipeTarget
   , parseTargets
@@ -1477,6 +1479,49 @@ abiHashMain [fp]
   | otherwise = refuseQuery "--abi-hash requires exactly one input file"
 abiHashMain _other = refuseQuery "--abi-hash requires exactly one input file"
 
+-- Note [W297 Parallel Boot Verify]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Emission verification is per-class apart from main-class
+-- presence and duplicate-name shape, so the boot door runs the
+-- two set-level checks once, then verifies round-robin chunks
+-- concurrently (compile job count, else capability count) through
+-- 'verifyClassesAgainst' against the full program-name set:
+-- identical per-class checks and refusal text, first failure in
+-- chunk-index order wins. A 207-module archive emits ~72k
+-- classes and single-threaded verification dominates the whole
+-- compile (measured: tens of seconds to lower, many minutes to
+-- verify serially). The pure pipeline door keeps the serial
+-- 'verifyEmittedClasses' call for small closures.
+-- See Note [W297 Parallel Boot Verify].
+
+-- | Verify a boot class set concurrently by round-robin chunks.
+verifyBootClassesPar :: Int -> (String, [(String, B.ByteString)]) -> IO (Either String ())
+verifyBootClassesPar jobs (verifierName, allClasses)
+  | null allClasses = pure (Left "emit-verify: empty program has no classes to verify")
+  | lookup verifierName allClasses == Nothing =
+      pure (Left ("emit-verify: main class " ++ verifierName ++ " missing from program"))
+  | otherwise = case firstDupBoot (sort (map fst allClasses)) of
+      Just dup -> pure (Left ("emit-verify: duplicate class name " ++ dup))
+      Nothing -> do
+        caps <- getNumCapabilities
+        -- Verification is pure checking with no ordering
+        -- semantics: the default -j1 compile setting must not
+        -- serialize it (a 207-module archive verifies serially
+        -- for many minutes), so an unset/single job count falls
+        -- back to the capability count.
+        let n = if jobs <= 1 then max 1 caps else jobs
+            names = map fst allClasses
+            chunks = filter (not . null) [[c | (j, c) <- zip [0 ..] allClasses, j `mod` n == i] | i <- [0 .. n - 1]]
+        results <- mapParJobs n (\chunk -> pure (verifyClassesAgainst names chunk)) chunks
+        pure (case [e | Left e <- results] of
+                (e : _es) -> Left e
+                [] -> Right ())
+  where
+    firstDupBoot (a : b : rest)
+      | a == b = Just a
+      | otherwise = firstDupBoot (b : rest)
+    firstDupBoot _rest = Nothing
+
 targetCompileMain :: [String] -> IO ()
 targetCompileMain args = do
   (pref, stripped) <- eitherOrRefuse (extractPkgFlags args)
@@ -1496,7 +1541,9 @@ targetCompileMain args = do
     then case targets of
       [TargetJvmJar] -> case modules of
         (m0 : _rest) -> do
-          jar <- eitherOrRefuse (compileModulesToBootJar modules)
+          pair <- eitherOrRefuse (compileModulesToBootClasses modules)
+          _ <- verifyBootClassesPar jobs pair >>= eitherOrRefuse
+          jar <- eitherOrRefuse (packBootJar pair)
           pure [TargetArtifact TargetJvmJar jar m0]
         [] -> refuseBackend "--boot-archive: no input modules" >> exitFailure
       _other -> refuseBackend "--boot-archive needs exactly --target=jvm (boot-archive jar)" >> exitFailure
@@ -2036,7 +2083,9 @@ compileRoot mcfg cfg targets prof topo byName rootName = do
     then case targets of
       [TargetJvmJar] -> case modules of
         (m0 : _rest) -> do
-          jar <- eitherOrRefuse (compileModulesToBootJar modules)
+          pair <- eitherOrRefuse (compileModulesToBootClasses modules)
+          _ <- verifyBootClassesPar jobs pair >>= eitherOrRefuse
+          jar <- eitherOrRefuse (packBootJar pair)
           pure [TargetArtifact TargetJvmJar jar m0]
         [] -> refuseBackend "make: library -c: no input modules" >> exitFailure
       _other -> refuseBackend "make: library -c without --entry/entry/main needs --target=jvm (boot-archive jar)" >> exitFailure
