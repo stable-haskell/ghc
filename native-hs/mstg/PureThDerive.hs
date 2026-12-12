@@ -31,6 +31,20 @@ module PureThDerive
   , expandLookupTable
   , stagedPower
   , stagedPoly
+  , stringPrimLChecked
+  , stringPrimLExp
+  , litE
+  , tupleSectionExp
+  , unboxedTupleExp
+  , typedQuoteExp
+  , tupleTypeName
+  , tupleDataName
+  , unboxedTupleTypeName
+  , unboxedTupleDataName
+  , unboxedSumTypeName
+  , gadtDataD
+  , doExp
+  , returnExp
   , blessedQuasiQuoters
   , expandQuasiQuoter
   , expandQuasiPat
@@ -431,6 +445,91 @@ stagedPoly _ [] = Left (NotDerivable (mkNameQ Nothing "poly") "empty coefficient
 stagedPoly x coeffs = Right (Code (TExpE (foldr horner (LitE (IntegerL 0)) coeffs)))
   where
     horner c acc = InfixE (Just (LitE (IntegerL c))) (VarE (mkNameQ Nothing "+")) (Just (InfixE (Just x) (VarE (mkNameQ Nothing "*")) (Just acc)))
+
+-- | Checked 'StringPrimL' construction (the TH_StringPrimL shape):
+-- bytes must lie in @[0,255]@, the @Word8@ range. The result is a
+-- frozen byte literal (an immutable @Addr\#@ payload in the target
+-- program), not a hardware pointer escape, so no 'Addr#' name is
+-- ever constructed here. Out-of-range bytes fail closed.
+stringPrimLChecked :: [Integer] -> Either DeriveError Lit
+stringPrimLChecked bs = case firstBad bs of
+  Just b -> Left (NotDerivable (mkNameQ Nothing "stringPrimL")
+    ("byte out of range: " ++ show b))
+  Nothing -> Right (StringPrimL [toEnum (fromInteger b) | b <- bs])
+  where
+    firstBad [] = Nothing
+    firstBad (b : rest)
+      | b < 0 || b > 255 = Just b
+      | otherwise = firstBad rest
+
+-- | 'stringPrimLChecked' lifted to an expression.
+stringPrimLExp :: [Integer] -> Either DeriveError Exp
+stringPrimLExp bs = fmap LitE (stringPrimLChecked bs)
+
+-- | The pure @litE@/@lift@ of a literal: a splice-time literal
+-- becomes the literal expression itself, with no evaluation.
+litE :: Lit -> Exp
+litE = LitE
+
+-- | Tuple-section / unboxed-tuple / typed-quote constructors
+-- (the T15843 shapes): holes stay 'Nothing', payloads are data.
+tupleSectionExp :: [Maybe Exp] -> Exp
+tupleSectionExp = TupE
+
+unboxedTupleExp :: [Maybe Exp] -> Exp
+unboxedTupleExp = UnboxedTupE
+
+typedQuoteExp :: Exp -> Exp
+typedQuoteExp = TExpE
+
+-- | Tuple / unboxed-tuple / unboxed-sum names (the T24750 shapes):
+-- @tupleTypeName 2 = ''(,)@, @unboxedSumTypeName 2 = ''Sum2#@.
+-- Arity below 2 denotes no tuple and fails closed.
+tupleTypeName :: Int -> Either DeriveError Name
+tupleTypeName n = tupleName "(,)" n
+
+tupleDataName :: Int -> Either DeriveError Name
+tupleDataName n = tupleName "(,)" n
+
+unboxedTupleTypeName :: Int -> Either DeriveError Name
+unboxedTupleTypeName n = unboxedTupleName n
+
+unboxedTupleDataName :: Int -> Either DeriveError Name
+unboxedTupleDataName n = unboxedTupleName n
+
+unboxedSumTypeName :: Int -> Either DeriveError Name
+unboxedSumTypeName n
+  | n < 1 = Left (NotDerivable (mkNameQ Nothing "unboxedSumTypeName")
+      ("unboxed sum arity must be positive: " ++ show n))
+  | otherwise = Right (mkNameQ Nothing ("Sum" ++ show n ++ "#"))
+
+tupleName :: String -> Int -> Either DeriveError Name
+tupleName _ n
+  | n < 2 = Left (NotDerivable (mkNameQ Nothing "tupleTypeName")
+      ("tuple arity must be at least 2: " ++ show n))
+  | otherwise = Right (mkNameQ Nothing ("(" ++ replicate (n - 1) ',' ++ ")"))
+
+unboxedTupleName :: Int -> Either DeriveError Name
+unboxedTupleName n
+  | n < 2 = Left (NotDerivable (mkNameQ Nothing "unboxedTupleTypeName")
+      ("unboxed tuple arity must be at least 2: " ++ show n))
+  | otherwise = Right (mkNameQ Nothing
+      ("(#" ++ intercalate "," (replicate n "") ++ "#)"))
+
+-- | A GADT declaration in where-syntax form (the T20842 shape):
+-- each constructor is @Con :: args -> Ty@.
+gadtDataD :: Name -> [(Name, [Type])] -> Dec
+gadtDataD ty cons = DataD [] ty [] Nothing
+  [ GadtC [cn] [(Bang NoSourceUnpackedness NoSourceStrictness, t) | t <- ts] (ConT ty)
+  | (cn, ts) <- cons ] []
+
+-- | @do@ block and @return@ application constructors (the T9022
+-- shape): plain expression data, no splice executes here.
+doExp :: [Stmt] -> Exp
+doExp = DoE
+
+returnExp :: Exp -> Exp
+returnExp x = AppE (VarE (mkNameQ Nothing "return")) x
 
 -- ---------------------------------------------------------------------------
 -- Slice 6 burndown: source-location preservation and nested hygiene

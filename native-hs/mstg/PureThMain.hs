@@ -124,7 +124,17 @@ run opts src = case parseSpliceUnit src of
 -- zero re-evaluation; on a miss the splice runs through BCOv2 once and
 -- the result is stored under its content address.
 expandCached :: String -> EvalConfig -> Exp -> IO (Either String String)
-expandCached dir cfg e = do
+expandCached dir cfg e = case expandSpliceLit cfg e of
+  -- Pure litE/lift/stringPrimL payloads denote their literal
+  -- directly: no evaluation, no cache entry (the value is the
+  -- immutable literal itself, never an integer result).
+  Just lit -> return (Right (renderExp lit))
+  Nothing -> expandCachedEval dir cfg e
+
+-- | Cached BCOv2 evaluation for splices with no pure literal
+-- reduction (see 'expandSpliceLit').
+expandCachedEval :: String -> EvalConfig -> Exp -> IO (Either String String)
+expandCachedEval dir cfg e = do
   let key = spliceKey e emptyReifyEnv
       path = dir ++ "/" ++ ckExprHash key ++ "-" ++ ckEnvHash key ++ ".cache"
   createDirectoryIfMissing True dir

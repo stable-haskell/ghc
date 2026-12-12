@@ -28,6 +28,8 @@ module PureThReify
   , reifyRoles
   , newName
   , newNameChecked
+  , litBytes
+  , isImmutableLit
   , lookupTyCon
   , lookupClass
   , lookupVar
@@ -558,3 +560,39 @@ freshUniq occurrenceSeed base counter =
     goBase acc (c : rest) =
       let acc' = acc * 1114113 + toInteger (fromEnum c) + 1
       in acc' `seq` goBase acc' rest
+
+-- | Bytes of an immutable @StringPrimL@ literal: each stored
+-- character must lie in @[0,255]@ (the @Word8@ range @stringPrimL@
+-- accepts). Any other literal, or a prim string carrying a character
+-- outside the byte range, yields 'Nothing'. A byte literal is frozen
+-- data: constructing one never touches a hardware address, so it is
+-- not a foreign-pointer escape (cf. TH_StringPrimL).
+litBytes :: Lit -> Maybe [Integer]
+litBytes l = case l of
+  StringPrimL s
+    | all inByteRange s -> Just (map (toInteger . fromEnum) s)
+    | otherwise -> Nothing
+  IntegerL _ -> Nothing
+  IntPrimL _ -> Nothing
+  WordPrimL _ -> Nothing
+  FloatPrimL _ -> Nothing
+  DoublePrimL _ -> Nothing
+  StringL _ -> Nothing
+  CharL _ -> Nothing
+  where
+    inByteRange c = let n = fromEnum c in n >= 0 && n <= 255
+
+-- | Whether a literal is immutable pure data that may be spliced
+-- without evaluation: every finite literal qualifies, except a
+-- @StringPrimL@ whose characters leave the byte range (such a
+-- literal cannot denote a @Word8@ sequence and fails closed).
+isImmutableLit :: Lit -> Bool
+isImmutableLit l = case l of
+  StringPrimL _ -> litBytes l /= Nothing
+  IntegerL _ -> True
+  IntPrimL _ -> True
+  WordPrimL _ -> True
+  FloatPrimL _ -> True
+  DoublePrimL _ -> True
+  StringL _ -> True
+  CharL _ -> True

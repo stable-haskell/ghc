@@ -55,6 +55,7 @@ module PureThBcoV2Eval
   , expandExp
   , expandPat
   , expandNestedLoc
+  , expandSpliceLit
   , spliceCheckBounds
   , spliceCheckGate
   ) where
@@ -93,8 +94,9 @@ import MstgToBcoV2 (compileMstgModule)
 import BcoV2Ast (BcoV2Module (..), validateModule)
 import BcoV2Interp
 import PureThAst
-import PureThDerive (expandQuasiQuoter, expandQuasiPat)
+import PureThDerive (expandQuasiQuoter, expandQuasiPat, stringPrimLChecked)
 import PureThImpurityGate (ImpurityDiagnosis, GateResult (..), checkExp, checkEvalTrace)
+import PureThReify (isImmutableLit)
 import PureThParser (SpliceUnit (..))
 
 -- | Evaluation configuration: fixed fuel and a static nesting-depth
@@ -555,6 +557,8 @@ lowerExpr :: Exp -> Lower MstgExpr
 lowerExpr e = case e of
   LitE (IntegerL n) -> return (MLit (NumberLit "int" (show n)))
   LitE (IntPrimL n) -> return (MLit (NumberLit "int" (show n)))
+  LitE (StringPrimL _) ->
+    lowerFail ("immutable byte literal is not an integer splice: " ++ renderExp e)
   ParensE x -> lowerExpr x
   VarE n -> Lower (\(LSt next scope vars spin) -> case Map.lookup n vars of
     Just ident -> Right (MVar ident, LSt next scope vars spin)
@@ -781,6 +785,56 @@ usedPrimops m = goItems (mstgItems m) []
 -- unified @\<triple\>-ghc@ entrypoint shares one implementation).
 -- ---------------------------------------------------------------------------
 
+-- | Reduce a pure literal application (@litE@, @lift@,
+-- @stringPrimL [..]@) to the literal it denotes, or fail closed
+-- with 'Left' when a byte is out of range. 'Nothing' means the
+-- application is not a pure literal application and keeps the
+-- ordinary expansion/evaluation path. A @StringPrimL@ result is
+-- immutable byte data, never an @Addr\#@ name (TH_StringPrimL).
+pureLitApp :: Exp -> Exp -> Maybe (Either String Exp)
+pureLitApp (VarE n) arg = case nameBase n of
+  "litE" -> litApp arg
+  "lift" -> litApp arg
+  "stringPrimL" -> case arg of
+    ListE items -> case byteList items of
+      Just bs -> Just (either (Left . show) (Right . LitE) (stringPrimLChecked bs))
+      Nothing -> Nothing
+    ParensE inner -> pureLitApp (VarE n) inner
+    _other -> Nothing
+  _other -> Nothing
+  where
+    litApp a = case litOf a of
+      Just l
+        | isImmutableLit l -> Just (Right (LitE l))
+        | otherwise -> Just (Left "stringPrimL byte out of range in literal")
+      Nothing -> Nothing
+    litOf (LitE l) = Just l
+    litOf (ParensE x) = litOf x
+    litOf _other = Nothing
+    byteList = goBytes []
+      where
+        goBytes acc [] = Just (reverse acc)
+        goBytes acc (LitE (IntegerL b) : rest) = goBytes (b : acc) rest
+        goBytes acc (LitE (IntPrimL b) : rest) = goBytes (b : acc) rest
+        goBytes _acc (_other : _rest) = Nothing
+pureLitApp _other _arg = Nothing
+
+-- | The literal a splice payload denotes without evaluation, when
+-- it is a pure @litE@/@lift@/@stringPrimL@ application over an
+-- immutable literal (see 'pureLitApp'). Any other payload, or a
+-- payload whose expansion refuses, is 'Nothing' and keeps the
+-- gated BCOv2 path, so impure payloads still fail closed there.
+expandSpliceLit :: EvalConfig -> Exp -> Maybe Exp
+expandSpliceLit cfg e = case expandExp cfg e of
+  Right out -> case stripParens out of
+    LitE l
+      | isImmutableLit l -> Just (LitE l)
+    _other -> Nothing
+  Left _msg -> Nothing
+  where
+    stripParens (ParensE x) = stripParens x
+    stripParens x = x
+
 -- | Expand one splice unit to Haskell source text.
 expandUnit :: EvalConfig -> SpliceUnit -> Either String String
 expandUnit cfg unit = case unit of
@@ -789,9 +843,11 @@ expandUnit cfg unit = case unit of
   UnitQuoteType t -> Right (renderType t)
   UnitQuotePat p -> Right (renderPat p)
   UnitQuoteTyped e -> fmap renderExp (expandExp cfg e)
-  UnitSplice _ e -> case evalSplice cfg e of
-    Left err -> Left (renderSpliceError err)
-    Right r -> Right (renderExp (srExp r))
+  UnitSplice _ e -> case expandSpliceLit cfg e of
+    Just lit -> Right (renderExp lit)
+    Nothing -> case evalSplice cfg e of
+      Left err -> Left (renderSpliceError err)
+      Right r -> Right (renderExp (srExp r))
   UnitVarQuote n -> Right (renderName n)
   UnitTypeQuote n -> Right ("'" ++ renderName n)
   UnitQuasi q raw -> case expandQuasi q raw of
@@ -827,18 +883,29 @@ expandExp cfg e = case checkBounds cfg e of
 -- checked; splices re-enter 'evalSplice', which checks its own.
 expandChecked :: EvalConfig -> Exp -> Either String Exp
 expandChecked cfg e = case e of
-  SpliceE k raw x -> case evalSplice cfg x of
-    Right r -> Right (srExp r)
-    -- A splice whose payload is not a supported integer splice
-    -- (@$(varE (mkName "x"))@, declaration splices such as
-    -- @$(return [d| .. |])@) is not an impurity: the impurity gate
-    -- already ran inside 'evalSplice', so defer it structurally to
-    -- the frontend Template Haskell evaluator with nested splices
-    -- expanded, instead of refusing the module. Gate, fuel, depth,
-    -- and corrupt-payload failures stay refused (fail closed).
-    Left (UnsupportedExp _) -> SpliceE k raw <$> expandChecked cfg x
-    Left err -> Left ("in $(" ++ raw ++ "): " ++ renderSpliceError err)
-  AppE f x -> AppE <$> expandChecked cfg f <*> expandChecked cfg x
+  SpliceE k raw x -> case expandSpliceLit cfg x of
+    Just lit -> Right lit
+    Nothing -> case evalSplice cfg x of
+      Right r -> Right (srExp r)
+      -- A splice whose payload is not a supported integer splice
+      -- (@$(varE (mkName "x"))@, declaration splices such as
+      -- @$(return [d| .. |])@) is not an impurity: the impurity gate
+      -- already ran inside 'evalSplice', so defer it structurally to
+      -- the frontend Template Haskell evaluator with nested splices
+      -- expanded, instead of refusing the module. Gate, fuel, depth,
+      -- and corrupt-payload failures stay refused (fail closed).
+      Left (UnsupportedExp _) -> SpliceE k raw <$> expandChecked cfg x
+      Left err -> Left ("in $(" ++ raw ++ "): " ++ renderSpliceError err)
+  AppE f x -> case pureLitApp f x of
+    Just (Right lit) -> Right lit
+    Just (Left err) -> Left err
+    Nothing -> do
+      f' <- expandChecked cfg f
+      x' <- expandChecked cfg x
+      case pureLitApp f' x' of
+        Just (Right lit) -> Right lit
+        Just (Left err) -> Left err
+        Nothing -> Right (AppE f' x')
   AppTypeE f t -> AppTypeE <$> expandChecked cfg f <*> pure t
   InfixE ml o mr -> InfixE <$> trav ml <*> expandChecked cfg o <*> trav mr
     where trav = maybe (Right Nothing) (fmap Just . expandChecked cfg)
