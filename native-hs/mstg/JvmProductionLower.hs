@@ -77,7 +77,7 @@ import qualified JvmClosureLower as Closure
   , checkUtf8Limit, escapeBase, localSlotSize, mutf8ByteLength )
 import qualified JvmPrimopLower as Primop (unsignedDivRemCall)
 import qualified LinkMetadata as LM
-import JvmProductionStatics (heapConstructors, staticTables)
+import JvmProductionStatics (heapConstructors, pinnedReadOnlyData, staticTables)
 import PkgCasFormat (utf8Encode)
 import MstgAst
   ( MstgAlt (..)
@@ -2412,7 +2412,7 @@ staticRefIdentsExpr unit modName expr = case expr of
   MApp callee args -> callee : concatMap argRefs args
   MVar i -> [i]
   MLit (StringLit bytes) -> [exprStringLitIdent unit modName bytes]
-  MLit _ -> []
+  MLit lit -> maybe [] (: []) (pinnedDataLitIdent unit modName lit)
   MCon _ args -> concatMap argRefs args
   MUnboxedReturn _ args -> concatMap argRefs args
   MOp _ args _ _ -> concatMap argRefs args
@@ -2431,7 +2431,8 @@ staticRefIdentsExpr unit modName expr = case expr of
     argRefs (MVarArg i) = [i]
     argRefs (MLitArg (StringLit bytes)) =
       [exprStringLitIdent unit modName bytes]
-    argRefs (MLitArg _) = []
+    argRefs (MLitArg lit) =
+      maybe [] (: []) (pinnedDataLitIdent unit modName lit)
     altRefs (MstgAlt _ _ body) = staticRefIdentsExpr unit modName body
     bindRhsOf (MstgBind _ rhs) = rhs
 
@@ -7655,6 +7656,26 @@ exprStringLitIdent unit modName bytes =
   MstgIdent (Just unit) (Just modName) "v"
     ("$lit" ++ bytes) Nothing Nothing
 
+-- | The shared @$lit@ identity of the exact pinned read-only data
+-- label ('JvmProductionStatics.pinnedReadOnlyData', Note [Static
+-- bytestring hex table] there): its 512-byte payload rides the same
+-- string-pool slot a @StringLit@ of those bytes would, in argument,
+-- static-ref, direct-carrier and tail positions alike. Every other
+-- label is @Nothing@ here and keeps its existing refusal.
+pinnedDataLitIdent :: String -> String -> MstgLit -> Maybe MstgIdent
+pinnedDataLitIdent unit modName lit =
+  (\bytes -> exprStringLitIdent unit modName bytes) <$> pinnedReadOnlyData lit
+
+-- | Load that shared slot, or refuse fail-closed when no @addr@
+-- slot is planned for the payload: no native address is ever
+-- constructed for a data label.
+pinnedDataSlotLoad :: MCtx -> MstgLit -> GenM [COp]
+pinnedDataSlotLoad ctx lit = case pinnedDataLitIdent (mcUnit ctx) (mcMod ctx) lit of
+  Just ident | Just slot <- lookupStaticSlot ctx ident
+             , ssKind slot == SlotAddr -> staticSlotLoad ctx ident
+  _ -> refuseGen ("string literal has no planned $lit addr slot "
+    ++ maybe "" (take 32) (pinnedReadOnlyData lit) ++ " (" ++ closureCoverage ++ ")")
+
 -- | Literal in tail position. A char literal delivers its code
 -- point on the word lane, or boxed through the pinned @C#@ row in
 -- reference position -- never through @I#@ (the wrong box), and
@@ -7673,8 +7694,10 @@ exprStringLitIdent unit modName bytes =
 -- reference position loads its planned @$lit@ @addr@ slot
 -- ('stringLitIdent', the Java @loadExprLiteral@ row) when one
 -- is planned, and refuses fail-closed when none is: no native
--- address is ever constructed here (@LabelLit@ likewise
--- refuses). Single word-rep @RubbishLit@ delivers the lane
+-- address is ever constructed here. The exact pinned read-only
+-- data label (@hs_bytestring_lower_hex_table@) delivers its shared
+-- @$lit@ slot on this lane too ('pinnedDataSlotLoad'); every other
+-- @LabelLit@ refuses. Single word-rep @RubbishLit@ delivers the lane
 -- zero on the word lane (the 'lowerWArg' row), and single
 -- reference-rep @RubbishLit@ (@lifted@\/@unlifted@\/@addr@\/
 -- @boxed@, the 'refRubbishLit' row) delivers the reference
@@ -7720,6 +7743,8 @@ lowerLitTail ctx env lit res = case (lit, res) of
         deliverR <$> staticSlotLoad ctx (stringLitIdent ctx bytes)
       _ -> refuseGen ("string literal has no planned $lit addr slot "
         ++ take 32 bytes ++ " (" ++ closureCoverage ++ ")")
+  (lit, ResR) | Just _ <- pinnedDataLitIdent (mcUnit ctx) (mcMod ctx) lit ->
+    deliverR <$> pinnedDataSlotLoad ctx lit
   _ -> refuseGen "literal shape"
 
 -- | The planned statics slot for an identity, if any (own or
@@ -8940,6 +8965,13 @@ refRubbishLit reps = case map repSpelling reps of
 --   @GHC.Internal.Event.Manager.$wstep@
 --   (@RubbishLit [\\\"unlifted\\\"]@).
 --
+-- The exact pinned read-only data label
+-- (@hs_bytestring_lower_hex_table@, 'pinnedReadOnlyData') also loads
+-- its shared planned @$lit@ @addr@ slot here ('pinnedDataSlotLoad'),
+-- the Java @Codegen.loadLabelLiteral@ hex-table row: the static
+-- constructor payload generalized to expression argument position.
+-- No other data label is admitted on this lane.
+--
 -- Every other literal keeps the @non-numeric reference argument@
 -- refusal here: a @StringLit@ rodata address has no lane-lowerer
 -- on this path (planned @$lit@ slots are the tail lane's row).
@@ -8972,6 +9004,8 @@ lowerRArg ctx env arg = case arg of
   MLitArg NullAddrLit -> GenM (\st -> Right
     ([CInvokeStatic "ghcjvm/rts/Addr" "nullAddr"
         "()Lghcjvm/rts/Addr;"], st))
+  MLitArg lit | Just _ <- pinnedDataLitIdent (mcUnit ctx) (mcMod ctx) lit ->
+    pinnedDataSlotLoad ctx lit
   MLitArg (LabelLit name what) -> case pinnedLabelAddrCall name what of
     Just (cls, meth) -> GenM (\st -> Right
       ([CInvokeStatic cls meth "()Lghcjvm/rts/Addr;"], st))
@@ -12496,6 +12530,19 @@ lowerAddrLoads ctx env name args reps =
           _ -> refuseGen ("addr load carrier for " ++ name
             ++ " string literal has no planned $lit addr slot ("
             ++ closureCoverage ++ ")")
+      -- Direct-carrier row for the exact pinned corpus shape: every
+      -- expression use of the hex-table label in the pinned archive
+      -- is the @readWord16OffAddr#@ carrier (88 hits, @["word16"]@
+      -- result, state token third), loading the shared @$lit@ slot
+      -- like a @StringLit@ carrier above. Out-of-contract calls keep
+      -- the readwordabi refusal: any other addr-load primop over
+      -- this label (e.g. @readWord32OffAddr#@) falls through to the
+      -- generic carrier refusal below, and wrong reps refuse before
+      -- the carrier is reached.
+      MLitArg lit
+        | name == "readWord16OffAddr#"
+        , Just _ <- pinnedDataLitIdent (mcUnit ctx) (mcMod ctx) lit ->
+          pinnedDataSlotLoad ctx lit
       _ -> refuseGen ("addr load carrier for " ++ name
         ++ " must be a variable or a pinned literal address ("
         ++ closureCoverage ++ ")")

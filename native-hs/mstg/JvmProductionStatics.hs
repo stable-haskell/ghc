@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- | Static data in a production module is allocated by the RTS linker.
 -- See Note [Static boot bindings].
-module JvmProductionStatics (dataManifest, staticTables, heapConstructors, moduleOwner) where
+module JvmProductionStatics (dataManifest, staticTables, heapConstructors, moduleOwner, pinnedReadOnlyData) where
 
 import Control.Monad (unless)
 import Data.Char (isAscii, isAlphaNum, ord)
@@ -296,6 +296,13 @@ argBytes (MVarArg _) = []
 litBytes :: MstgLit -> [String]
 litBytes (StringLit bytes)
   | even (length bytes) && all isLowerHexDigit bytes = [bytes]
+-- See Note [Static bytestring hex table]: the exact pinned read-only
+-- data label carries the same shared $lit payload in expression
+-- position (argument, scrutinee primop carrier, direct and tail
+-- uses) as in a static constructor field. No other data label is
+-- admitted here.
+litBytes lit
+  | Just bytes <- pinnedReadOnlyData lit = [bytes]
 litBytes _ = []
 
 withinLane :: String -> Integer -> Bool
