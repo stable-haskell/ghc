@@ -122,6 +122,7 @@ executable ghcd
     , JvmEmitVerify
     , JvmPrimopLower
     , JvmProductionLower
+    , JvmProductionStatics
     , LinkMetadata
     , JvmPureRtsGen
     , JvmRtsAbi
@@ -265,6 +266,7 @@ executable ghc
     , JvmEmitVerify
     , JvmPrimopLower
     , JvmProductionLower
+    , JvmProductionStatics
     , LinkMetadata
     , JvmPureRtsGen
     , JvmRtsAbi

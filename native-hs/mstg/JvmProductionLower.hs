@@ -54,6 +54,7 @@ module JvmProductionLower
   -- * Track H Slice 2: multi-module closure tier
   , ProductionLink (..)
   , lowerProductionProgram
+  , lowerDataArchive
   , productionModuleClass
   , packageProductionLink
   , closureCoverage
@@ -74,6 +75,8 @@ import qualified JvmClosureLower as Closure
   , checkUtf8Limit, escapeBase, localSlotSize, mutf8ByteLength )
 import qualified JvmPrimopLower as Primop (unsignedDivRemCall)
 import qualified LinkMetadata as LM
+import JvmProductionStatics (dataManifest)
+import PkgCasFormat (utf8Encode)
 import MstgAst
   ( MstgAlt (..)
   , MstgAltCon (..)
@@ -1431,6 +1434,22 @@ checkEntryShape entry cb
       ++ "): " ++ entry ++ " has " ++ show (cbWords cb) ++ " words, "
       ++ show (cbRefs cb) ++ " refs, " ++ show (cbArgReps cb)
       ++ " -> " ++ show (cbResReps cb) ++ ")")
+
+-- | Emit a complete entryless library. See Note [Static boot bindings].
+-- Validate every binding before emitting a code-free class. Never declare
+-- one of the data modules as a program main.
+lowerDataArchive :: [MstgModule] -> Either String ([(String, BS.ByteString)], BS.ByteString)
+lowerDataArchive [] = Left "production-rts: no boot modules"
+lowerDataArchive modules = do
+  manifests <- mapM (dataManifest manifestIdent) modules
+  case firstDuplicate (map LM.manifestClass manifests) of
+    Just name -> Left ("production-rts: duplicate boot module " ++ name)
+    Nothing -> Right ()
+  let plans = zipWith (\mm m -> ModulePlan mm (LM.manifestClass m) [] [] []) modules manifests
+  classes <- mapM (\plan -> lowerModuleClass [plan] plan) plans
+  let docs = [(LM.manifestClass m ++ ".link.json", utf8Encode (LM.encodeManifest m)) | m <- manifests]
+  jar <- productionJarWith (docs ++ [(n ++ ".class", bytes) | (n, bytes) <- classes]) Nothing
+  pure (classes, jar)
 
 -- | Pack a linked program as a deterministic @.jar@: every class plus
 -- its @.link.json@, sorted by path. The optional manifest main class
@@ -3911,7 +3930,12 @@ walk cm ((off, op) : rest) labelAt endOff st = do
   _ <- if depth1 < 0
     then Left ("production-rts: stack underflow at offset " ++ show off)
     else Right ()
-  let max1 = max (walkMax st1) depth1
+  -- CFault expands to aload, ldc, invokevirtual, ireturn. It has
+  -- zero net effect but needs two slots even in a code-free module.
+  let peak = case op of
+        CFault _ _ -> walkDepth st1 + 2
+        _ -> depth1
+      max1 = max (walkMax st1) peak
   let st2 = st1 { walkDepth = depth1, walkMax = max1 }
   st3 <- checkReturn off op st2
   (bytes, pool1, bsms1) <- encodeOpAt off op labelAt (walkPool st3)

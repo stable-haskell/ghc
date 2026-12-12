@@ -245,7 +245,7 @@ import MstgAst (MstgBind (..), MstgItem (..), MstgModule, TargetProfile,
                 binderIdent, miName, mstgItems, mstgName, mstgUnit)
 import PkgCasHash (sha256, toHexLower)
 import JvmEmitVerify (verifyClassesAgainst)
-import JvmProductionLower (lowerProductionModule, prodClasses, productionJar)
+import JvmProductionLower (lowerDataArchive, lowerProductionModule, prodClasses, productionJar)
 import JvmRtsAbi (RtsAbi (..), assertNoBridgeRt, defaultRtsAbi, parseRtsAbi)
 import MstgCodec (freezeText, utf8ToString)
 import StgMultiTargetPipeline
@@ -1626,8 +1626,6 @@ targetCompileMain raw = do
     Nothing -> refuseBackend "--target: missing operand" >> exitFailure
   (cfg0, inputs) <- eitherOrRefuse (parseCompileOpts rest)
   let cfg = withPkgCfg pref cfg0
-  when (abi == RtsAbiProduction && ccBootArchive cfg)
-    (refuseBackend "production RTS boot archives require module tables" >> exitFailure)
   _ <- validatePkgCfg (pkgCfgOfCfg cfg) >>= eitherOrRefuse
   targets <- eitherOrRefuse (resolveCompileTarget tname)
   prof <- case targets of
@@ -1638,6 +1636,10 @@ targetCompileMain raw = do
   arts <- if ccBootArchive cfg
     then case targets of
       [TargetJvmJar] -> case modules of
+        (m0 : _) | abi == RtsAbiProduction -> do
+          (classes, jar) <- eitherOrRefuse (lowerDataArchive modules)
+          _ <- eitherOrRefuse (assertNoBridgeRt classes)
+          pure [TargetArtifact TargetJvmJar jar m0]
         (m0 : _rest) -> do
           pair <- eitherOrRefuse (compileModulesToBootClasses modules)
           _ <- verifyBootClassesPar jobs pair >>= eitherOrRefuse

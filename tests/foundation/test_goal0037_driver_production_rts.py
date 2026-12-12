@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise actual source, the serialized pipe, the RTS Loader and HotSpot."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -25,7 +26,26 @@ class ProductionDriver(unittest.TestCase):
         cls.jdk = find_jdk()
         shutil.copyfile(rts_jar(), cls.cwd / "rts.jar")
         (cls.cwd / "LoaderProbe.java").write_text(PROBE)
-        subprocess.run([cls.jdk / "javac", "-cp", "rts.jar", "LoaderProbe.java"],
+        (cls.cwd / "DataProbe.java").write_text("""
+import ghcjvm.rts.Loader;
+import ghcjvm.rts.Code;
+import ghcjvm.rts.Info;
+import java.util.zip.ZipFile;
+public class DataProbe {
+  public static void main(String[] owners) throws Exception {
+    try (var file = new ZipFile("program.jar")) {
+      for (String name : owners) {
+        Loader.check(name, name, file.getInputStream(file.getEntry(name + ".class")).readAllBytes());
+        Class.forName(name.replace('/', '.')).asSubclass(Code.class)
+          .getConstructor(Info[].class, Object[].class, Info[].class)
+          .newInstance(new Info[0], new Object[0], new Info[0]);
+      }
+    }
+    System.out.println("verified " + owners.length);
+  }
+}
+""")
+        subprocess.run([cls.jdk / "javac", "-cp", "rts.jar", "LoaderProbe.java", "DataProbe.java"],
                        cwd=cls.cwd, check=True, timeout=30)
         cls.shims = cls.cwd / "shims"
         cls.shims.mkdir()
@@ -95,8 +115,52 @@ class ProductionDriver(unittest.TestCase):
         self.compile("--make", "--target=jvm", ABI, "-o", "program.jar", "Value.hs")
         self.check_jar(4294967295)
 
+    def test_real_static_archive(self):
+        # The previous production path rejected every archive. Compare
+        # complete link tables against independently produced boot metadata.
+        docs = ROOT / ".build/demo-bootlib/docs"
+        reference = ROOT / ".build/boot-archive/boot-archive.jar"
+        names = ("Data.Coerce", "Bignum.Backend", "Event.TimeOut",
+                 "Foreign.ForeignPtr", "Data.Eq", "Type.Reflection",
+                 "Heap.Constants", "TypeNats.Internal", "Data.Type.Bool",
+                 "Prim", "TypeLits.Internal", "Foreign.StablePtr",
+                 "Bignum.Backend.Selected")
+        paths = [docs / f"GHC.Internal.{name}.jstg.json" for name in names]
+        owners = ["hs/ghc-internal/GHC/Internal/" + name.replace(".", "/") for name in names]
+        flags = ["--target=jvm", ABI, "--boot-archive", "-o", "program.jar"]
+        self.compile(*flags, *paths)
+        with zipfile.ZipFile(reference) as oracle, zipfile.ZipFile(self.cwd / "program.jar") as actual:
+            self.assertEqual(sorted(n for n in actual.namelist() if n.endswith(".class")),
+                             sorted(n + ".class" for n in owners))
+            for owner in owners:
+                with self.subTest(owner=owner):
+                    path = owner + ".link.json"
+                    self.assertEqual(self.tables(actual.read(path)), self.tables(oracle.read(path)))
+        self.assertEqual(self.java("DataProbe", *owners), b"verified 13\n")
+        # A valid prefix cannot make a partial archive publishable.
+        (self.cwd / "program.jar").unlink()
+        for bad in (paths[0], docs / "GHC.Internal.Data.Bool.jstg.json"):
+            self.compile(*flags, paths[0], bad, ok=False)
+            self.assertFalse((self.cwd / "program.jar").exists())
+
+    @staticmethod
+    def tables(raw):
+        value = json.loads(raw)
+        if value.get("workers") == {}:
+            del value["workers"]
+        # Link tables use identities. Ignore insertion order only for
+        # these keyed rows and sets, retaining argument and field order.
+        def key(item):
+            return json.dumps(item, sort_keys=True)
+        for row in value["bindings"]:
+            row["refs"].sort(key=key)
+        for table in ("bindings", "constructors", "static_defs"):
+            value[table].sort(key=key)
+        return value
+
     def test_refuse_unsupported_and_conflicting_requests(self):
-        self.source("42")
+        # An executable definition still requires code in an archive.
+        self.source("2147483647 + 1")
         for flags in (["--target=jvm", ABI, "--boot-archive"], ["--target=llvm", ABI],
                       ["--target=jvm", ABI, "--rts-abi=bridge"],
                       ["--target=jvm", "--rts-abi=unexpected"],

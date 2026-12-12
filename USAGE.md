@@ -44,6 +44,18 @@ a host launcher and requires the production RTS on the classpath.
 java -Xverify:all -cp ".build/jvm/ghc-jvm-rts.jar:$work/prod.jar" 'mstg.prod.Value$Host'
 ```
 
+A production boot library can contain data-only modules. For example,
+with the pinned boot documents prepared, run
+
+```sh
+"$compiler" --target=jvm --rts-abi=production --boot-archive \
+  -o "$work/data.jar" .build/demo-bootlib/docs/GHC.Internal.Data.Eq.jstg.json
+```
+
+This produces one RTS code class and a matching `.link.json` table
+per module. The archive has no main entry. A module that requires
+executable labels currently causes the entire production archive to fail.
+
 Use the same selector on the receiving side of a binary MSTG pipe.
 Unsupported production requests fail without retrying through the bridge.
 The current default boot archive uses the bridge ABI.
