@@ -2619,6 +2619,12 @@ repType :: AstRep -> VType
 repType rep
   -- See Note [W272 Float Lane and Wide Frame Slots].
   | repSpelling rep == "float" = VFloat
+  -- See Note [Int64 Machine Model]: @Int#@ is the 64-bit machine
+  -- word on the pinned 64-bit profile, so the spelling @int@ rides
+  -- the two-slot @J@ lane exactly like @Word#@\/@Int64#@. The narrow
+  -- spellings (@int8@\/@int16@\/@int32@) keep the one-slot @I@ lane
+  -- below and truncate to their width at the operator.
+  | repSpelling rep == "int" = VLong
   | otherwise = case Primop.laneOfRep (repSpelling rep) of
       Primop.IntLane -> VInt
       Primop.WordLane -> VLong
@@ -2675,6 +2681,13 @@ buildGlobals namer docs = do
 
 -- | Binary name of a synthetic data class for a constructor, qualified
 -- by the owning module class so joint archives never collide.
+-- The wired-in Int constructor crosses module boundaries as a single
+-- nominal class. Its layout and constructor are fixed by GHC. Identical
+-- classfiles deduplicate at the archive join. A local data constructor
+-- named I# keeps its own module-specific carrier.
+intCarrier :: String
+intCarrier = "bridge/ghc-internal/GHC/Internal/Types/data/Izh"
+
 dataClassName :: String -> String -> String
 dataClassName owner con = owner ++ "/data/" ++ sanitize con
 
@@ -2718,7 +2731,10 @@ buildCons owner decls = foldr insert (Right Map.empty) decls
         FieldReps reps ->
           let fields = map repType reps
               nFields = toInteger (length fields)
-              cls | nFields > 0 = Just (dataClassName owner name)
+              cls | name == "I#", identUnit con == Just "ghc-internal"
+                  , identModule con == Just "GHC.Internal.Types"
+                  , identNamespace con == "d", fields == [VLong] = Just intCarrier
+                  | nFields > 0 = Just (dataClassName owner name)
                   | identName tc `Set.member` multiNullaryTycons =
                       Just (dataClassName owner name)
                   | otherwise = Nothing
@@ -2927,13 +2943,19 @@ emitExternalStubs owner exts st = do
   let infos = Map.elems (buildExtInfos owner (dedupe exts))
   methods <- mapM extMethod infos
   classes <- mapM extAdapter infos
-  Right (methods, classes, st)
+  numClasses <- case izhClassOf st of
+    Just izh -> mapM (numIntAdapterClassBytes owner izh) numTargets
+    Nothing -> Right []
+  Right (methods, classes ++ numClasses, st)
   where
+    numTargets = [(identName ident, n)
+      | AstExternal ident _ _ _ _ _ <- dedupe exts
+      , Just n <- [numIntOpOfIdent ident]]
     dedupe = Map.elems . Map.fromList . map (\e@(AstExternal ident _ _ _ _ _) -> (identName ident, e))
     extMethod info = Right (case intNumOpOf (eiMethod info) of
       Just binop -> case Map.lookup "I#" (csCons st) of
         Just (ConInfo (Just izh) _ _ _ _ _) ->
-          AsmMethod (eiMethod info) extStubDesc 0x0009 3 [VRef, VRef, VInt]
+          AsmMethod (eiMethod info) extStubDesc 0x0009 4 [VRef, VRef, VLong]
             (intNumBody izh binop) []
         _ -> stubMethod info
       Nothing -> stubMethod info)
@@ -2988,20 +3010,166 @@ emitExternalStubs owner exts st = do
 -- @*@ to @$czt$@. Anything else keeps the honest type-default stub.
 intNumOpOf :: String -> Maybe Op
 intNumOpOf method
-  | "$fNumInt_" `isInfixOf` method && "$czp" `isInfixOf` method = Just OIAdd
-  | "$fNumInt_" `isInfixOf` method && "$czm" `isInfixOf` method = Just OISub
-  | "$fNumInt_" `isInfixOf` method && "$czt" `isInfixOf` method = Just OIMul
+  | "$fNumInt_" `isInfixOf` method && "$czp" `isInfixOf` method = Just OLongAdd
+  | "$fNumInt_" `isInfixOf` method && "$czm" `isInfixOf` method = Just OLongSub
+  | "$fNumInt_" `isInfixOf` method && "$czt" `isInfixOf` method = Just OLongMul
   | otherwise = Nothing
 
 -- | Real boxed-@Int@ arithmetic for one 'Num' stub: unbox both
--- @Object[]@ arguments through the @Izh@ carrier (@f0:I@), apply the
--- integer operation, and re-box the result in a fresh @Izh@.
+-- @Object[]@ arguments through the @Izh@ carrier (@f0:J@, see Note
+-- [Int64 Machine Model]), apply the 64-bit operation, and re-box
+-- the result in a fresh @Izh@.
 intNumBody :: String -> Op -> [Op]
 intNumBody izh binop =
-  [ OLoadRef 0, OConstInt 0, OAALoad, OCheckCast izh, OGetField izh "f0" "I"
-  , OLoadRef 0, OConstInt 1, OAALoad, OCheckCast izh, OGetField izh "f0" "I"
-  , binop, OStoreInt 2
-  , ONew izh, ODup, OLoadInt 2, OInvokeSpecial izh "<init>" "(I)V", OAReturn ]
+  [ OLoadRef 0, OConstInt 0, OAALoad, OCheckCast izh, OGetField izh "f0" "J"
+  , OLoadRef 0, OConstInt 1, OAALoad, OCheckCast izh, OGetField izh "f0" "J"
+  , binop, OStoreLong 2
+  , ONew izh, ODup, OLoadLong 2, OInvokeSpecial izh "<init>" "(J)V", OAReturn ]
+
+-- Note [Canonical Num Int Dictionary Application]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- At -O0 a pinned-GHC @Int@ arithmetic site is the class selector
+-- applied to the dictionary: @op $fNumInt x y@ with @op@ a
+-- @GHC.Internal.Num@ class-op external whose recorded arity is 1
+-- (the selector stage), so the generic external path sees a
+-- 3-argument over-application, slices off @[dict]@ for the stub,
+-- and the real 'Pap' dispatcher throws @over-applied Pap@ on the
+-- remaining arguments. The canonical @$fNumInt@ methods are total
+-- @Int#@ primop wrappers (see the boot-archive @GHC.Internal.Num@
+-- document: @$c+@/@$-@/@$*@ over @+#@/@-#@/@*#@, @$cnegate@ over
+-- @negateInt#@, @$cabs@ as @x >=# 0 ? x : negateInt# x@, and
+-- @$csignum@ as @x ># 0 ? 1 : x ==# 0 ? 0 : -1@), exactly the
+-- @Izh@ arithmetic 'intNumBody' already emits for the unwrapped
+-- @$fNumInt_$c<op>$@ method externals. When -- and only when --
+-- the head is a canonical @GHC.Internal.Num@ class op and the
+-- first supplied argument is the canonical @$fNumInt@
+-- dictionary identity, application lowering therefore dispatches
+-- the remaining explicit arguments to a real per-op 'Fun'
+-- adapter ('numIntAdapterClassBytes') instead of the generic
+-- stub/Pap route; under-applied forms ride the same adapter
+-- through 'Pap'. Any other dictionary keeps the existing path
+-- untouched: it is never replaced by @Int@, and no other
+-- operation gains invented semantics (@fromInteger@, whose
+-- argument is an @Integer@, stays on the generic path).
+-- See Note [Canonical Num Int Dictionary Application].
+
+-- | The owning module's @Izh@ carrier class, when the module
+-- declares @I#@ over one @J@ field.
+izhClassOf :: CState -> Maybe String
+izhClassOf st = case Map.lookup "I#" (csCons st) of
+  Just (ConInfo (Just cls) [VLong] _ _ _ _) | cls == intCarrier -> Just cls
+  _ -> Nothing
+
+-- | Canonical @GHC.Internal.Num@ class op with a total @Int@
+-- instance method: explicit-argument count (@+@/@-@/@*@ take two,
+-- @negate@/@abs@/@signum@ take one). Identity is the fully
+-- qualified canonical name, never a source-level name.
+numIntOpOfIdent :: AstIdent -> Maybe Int
+numIntOpOfIdent ident
+  | identUnit ident == Just "ghc-internal"
+    && identModule ident == Just "GHC.Internal.Num"
+    && identNamespace ident == "v" = case identName ident of
+      "+" -> Just 2
+      "-" -> Just 2
+      "*" -> Just 2
+      "negate" -> Just 1
+      "abs" -> Just 1
+      "signum" -> Just 1
+      _ -> Nothing
+  | otherwise = Nothing
+
+-- | The canonical @$fNumInt@ dictionary identity.
+isCanonicalNumIntDict :: AstIdent -> Bool
+isCanonicalNumIntDict ident =
+  identUnit ident == Just "ghc-internal"
+    && identModule ident == Just "GHC.Internal.Num"
+    && identNamespace ident == "v"
+    && identName ident == "$fNumInt"
+
+-- | 'Fun' adapter class carrying one real @$fNumInt@ method:
+-- stable per-op tag (never a binder-derived name).
+numIntAdapterClass :: String -> String -> String
+numIntAdapterClass owner opName = owner ++ "/NumInt_" ++ tag ++ "$Fun"
+  where
+    tag = case opName of
+      "+" -> "plus"
+      "-" -> "minus"
+      "*" -> "times"
+      "negate" -> "negate"
+      "abs" -> "abs"
+      "signum" -> "signum"
+      _ -> "op"
+
+-- | Unbox argument @idx@ of the @Object[]@ in local 1 to a @J@:
+-- a boxed @Number@ through @longValue@, or the shared @Izh@
+-- carrier through its public @f0:J@ field. Leaves one @J@.
+numIntUnboxArg :: String -> Int -> [Op]
+numIntUnboxArg izh idx =
+  let suf = show idx
+      numL = "numArgNum" ++ suf
+      doneL = "numArgDone" ++ suf
+  in [ OLoadRef 1, OCheckCast "[Ljava/lang/Object;", OConstInt idx, OAALoad
+     , ODup, OInstanceOf "java/lang/Number", OIfNe numL
+     , OCheckCast izh, OGetField izh "f0" "J", OGoto doneL
+     , OLabel numL, OCheckCast "java/lang/Number"
+     , OInvokeVirtual "java/lang/Number" "longValue" "()J"
+     , OLabel doneL ]
+
+-- | Real @$fNumInt@ method body over the boxed explicit
+-- arguments (locals: 0 this, 1 args, 2-3 result
+-- @J@); the same unbox\/operate\/rebox shape as 'intNumBody',
+-- at the 64-bit lane (see Note [Int64 Machine Model]).
+numIntComputeOps :: String -> String -> [Op]
+numIntComputeOps izh opName =
+  let boxRes = [ONew izh, ODup, OLoadLong 2, OInvokeSpecial izh "<init>" "(J)V", OAReturn]
+  in case opName of
+    "+" -> numIntUnboxArg izh 0 ++ [OStoreLong 2, OLoadLong 2] ++ numIntUnboxArg izh 1 ++ [OLongAdd, OStoreLong 2] ++ boxRes
+    "-" -> numIntUnboxArg izh 0 ++ [OStoreLong 2, OLoadLong 2] ++ numIntUnboxArg izh 1 ++ [OLongSub, OStoreLong 2] ++ boxRes
+    "*" -> numIntUnboxArg izh 0 ++ [OStoreLong 2, OLoadLong 2] ++ numIntUnboxArg izh 1 ++ [OLongMul, OStoreLong 2] ++ boxRes
+    "negate" -> numIntUnboxArg izh 0 ++ [OLongNeg, OStoreLong 2] ++ boxRes
+    "abs" -> numIntUnboxArg izh 0 ++
+      [ OStoreLong 2, OLoadLong 2, OLdcLong 0, OLongCmp, OConstInt 0, OIfIcmp KGe "numAbsDone"
+      , OLoadLong 2, OLongNeg, OStoreLong 2, OGoto "numAbsDone"
+      , OLabel "numAbsDone" ] ++ boxRes
+    "signum" -> numIntUnboxArg izh 0 ++
+      [ OStoreLong 2, OLoadLong 2, OLdcLong 0, OLongCmp, OConstInt 0, OIfIcmp KGl "numSgPos"
+      , OLoadLong 2, OLdcLong 0, OLongCmp, OConstInt 0, OIfIcmp KLt "numSgNeg"
+      , OGoto "numSgDone"
+      , OLabel "numSgNeg", OLdcLong (-1), OStoreLong 2, OGoto "numSgDone"
+      , OLabel "numSgPos", OLdcLong 1, OStoreLong 2
+      , OLabel "numSgDone" ] ++ boxRes
+    _ -> [ONull, OAReturn]
+
+-- | Emit one real @$fNumInt@ 'Fun' adapter: under-application
+-- grows a 'Pap', exact application computes, over-application
+-- chains through a fresh 'Pap' (the external-adapter shape).
+numIntAdapterClassBytes :: String -> String -> (String, Int)
+                          -> Either String (String, BS.ByteString)
+numIntAdapterClassBytes owner izh (opName, arityN) = do
+  let cls = numIntAdapterClass owner opName
+      ctor = AsmMethod "<init>" "()V" 0x0001 1 [VRef]
+        [OLoadRef 0, OInvokeSpecial "bridge/rt/Fun" "<init>" "()V", OReturn] []
+      arityM = AsmMethod "arity" "()I" 0x0001 1 [VRef]
+        [OConstInt arityN, OIReturn] []
+      papHead = [ONew Closure.papClassName, ODup, OLoadRef 0, OCheckCast Closure.funClassName, OLoadRef 1
+                 , OCheckCast "[Ljava/lang/Object;"
+                 , OInvokeSpecial Closure.papClassName "<init>" Closure.papCtorDesc]
+      applyOps =
+        [ OLoadRef 1, OArrayLength, OConstInt arityN
+        , OIfIcmp KLt "numPapUnder"
+        , OLoadRef 1, OArrayLength, OConstInt arityN
+        , OIfIcmp KEq "numPapExact"
+        ]
+        ++ papHead
+        ++ [ OConstInt 0, OANewArray "java/lang/Object"
+           , OInvokeVirtual Closure.papClassName "apply" Closure.funApplyDesc
+           , OAReturn
+           , OLabel "numPapUnder" ]
+        ++ papHead ++ [OAReturn, OLabel "numPapExact"]
+        ++ numIntComputeOps izh opName
+      applyM = AsmMethod "apply" Closure.funApplyDesc 0x0001 4 [VRef, VRef, VLong] applyOps []
+  bytes <- assembleClassWith cls "bridge/rt/Fun" [] [ctor, arityM, applyM]
+  Right (cls, bytes)
 
 -- | Compile one document plus entry\/args to class bytes. Returns
 -- @[(binary-name, bytes)]@ with the main class first.
@@ -3053,14 +3221,16 @@ compileOneModule globals namer entryMod entryFun args doc = do
       -- a result case ending in a local join application) returns
       -- a boxed @Integer@ that 'compileMain' unboxes. Anything
       -- else (wide scalar results) refuses.
-      _ <- if tiRet entryInfo `elem` [VInt, VRef]
+      -- See Note [Int64 Machine Model]: a wide entry returns @J@;
+      -- a narrow @int32@ entry still returns @I@ and prints on @I@.
+      _ <- if tiRet entryInfo `elem` [VInt, VLong, VRef]
         then Right ()
         else refuse ("entry " ++ entryFun ++ " does not return Int")
       _ <- if tiArity entryInfo /= length args
         then refuse ("entry " ++ entryFun ++ " arity mismatch")
         else Right ()
-      argInts <- mapM toInt32 args
-      mainMethod <- compileMain (tiOwner entryInfo) entryFun (tiDesc entryInfo) (tiRet entryInfo) argInts
+      argOps <- mapM entryConstant (zip (tiParams entryInfo) args)
+      mainMethod <- compileMain (tiOwner entryInfo) entryFun (tiDesc entryInfo) (tiRet entryInfo) argOps
       Right [mainMethod]
     else Right []
   (mainBytes, otherBytes, extraClasses) <- case compiled of
@@ -3234,43 +3404,59 @@ compileBind binder rhs clsName st = case rhs of
       map snd (sortOn fst [(slot, vtype) | (_, (slot, vtype)) <- Map.toList (csLocals stB)])
 
 -- | Compile the generated @main@: print @entry(args)@ to stdout.
-compileMain :: String -> String -> String -> VType -> [Int] -> Either String AsmMethod
-compileMain clsName entry entryDesc ret argInts = Right (AsmMethod "main" "([Ljava/lang/String;)V" 0x0009 2 [VRef, VInt] ops [])
+-- See Note [Int64 Machine Model]: wide entries print on the @J@
+-- lane (@ldc2_w@ arguments, @(J)V@ println); narrow @int32@ entries
+-- keep the @I@ lane.
+compileMain :: String -> String -> String -> VType -> [Op] -> Either String AsmMethod
+compileMain clsName entry entryDesc ret argOps =
+  Right (AsmMethod "main" "([Ljava/lang/String;)V" 0x0009 (slotWords resTy + 1)
+    [VRef, resTy] ops [])
   where
-    -- Lifted entries return a boxed @Int@: either a plain
-    -- @java/lang/Integer@ (bare-int producers box through
-    -- @valueOf@ at the reference boundary) or the @I#@ data
-    -- carrier (field @f0@). Unbox whichever arrives; anything
-    -- else fails loudly with a 'ClassCastException' at the cast
-    -- instead of printing junk.
+    resTy = case ret of
+      VInt -> VInt
+      _ -> VLong
+    -- Lifted entries return a boxed @Int@ (see Note [Int64 Machine
+    -- Model]): either a plain @java/lang/Number@ (@Long@ from the
+    -- wide boxing lane, @Integer@ from narrow producers) or the
+    -- @I#@ data carrier (field @f0:J@). Unbox whichever arrives;
+    -- anything else fails loudly with a 'ClassCastException' at the
+    -- cast instead of printing junk.
     unboxEntry = case ret of
       VRef ->
-        [ ODup, OInstanceOf "java/lang/Integer", OIfNe "entryInt"
-        , OCheckCast izhCls, OGetField izhCls "f0" "I", OGoto "entryDone"
-        , OLabel "entryInt"
-        , OCheckCast "java/lang/Integer", OInvokeVirtual "java/lang/Integer" "intValue" "()I"
+        [ ODup, OInstanceOf "java/lang/Number", OIfNe "entryNum"
+        , OCheckCast izhCls, OGetField izhCls "f0" "J", OGoto "entryDone"
+        , OLabel "entryNum"
+        , OCheckCast "java/lang/Number", OInvokeVirtual "java/lang/Number" "longValue" "()J"
         , OLabel "entryDone"
         ]
       _ -> []
-    izhCls = dataClassName clsName "I#"
+    izhCls = intCarrier
     -- The unboxed result parks in slot 1 across the joins (frame
     -- stacks encode every reference as @Object@, which would lose
     -- the @PrintStream@ type if @System.out@ sat below the join),
     -- then prints through a fresh @getstatic@.
-    ops = map OConstInt argInts
+    (storeOp, loadOp, printlnDesc) = case resTy of
+      VInt -> (OStoreInt 1, OLoadInt 1, "(I)V")
+      _ -> (OStoreLong 1, OLoadLong 1, "(J)V")
+    ops = argOps
       ++ [ OInvokeStatic clsName (Closure.escapeBase entry) entryDesc ]
       ++ unboxEntry
-      ++ [ OStoreInt 1
+      ++ [ storeOp
          , OGetStatic "java/lang/System" "out" "Ljava/io/PrintStream;"
-         , OLoadInt 1
-         , OInvokeVirtual "java/io/PrintStream" "println" "(I)V"
+         , loadOp
+         , OInvokeVirtual "java/io/PrintStream" "println" printlnDesc
          , OReturn ]
 
--- | 32-bit bounds check for baked entry arguments.
-toInt32 :: Integer -> Either String Int
-toInt32 n
-  | n >= -2147483648 && n <= 2147483647 = Right (fromInteger n)
+-- | The invoked parameter descriptor determines each baked argument's
+-- lane, independently of the result descriptor.
+entryConstant :: (VType, Integer) -> Either String Op
+entryConstant (VLong, n)
+  | n >= -9223372036854775808 && n <= 9223372036854775807 = Right (OLdcLong n)
   | otherwise = refuse "entry argument out of Int range"
+entryConstant (VInt, n)
+  | n >= -2147483648 && n <= 2147483647 = Right (OConstInt (fromInteger n))
+  | otherwise = refuse "entry argument out of Int32 range"
+entryConstant _ = refuse "entry argument requires an integral parameter"
 
 -- ---------------------------------------------------------------------------
 -- Closure emission: Fun\/Thunk subclasses plus static workers
@@ -3751,10 +3937,22 @@ existing emissions below the threshold are byte-identical.
 See Note [W297 Compact Rodata Tables].
 -}
 
--- | Narrow a 64-bit @Int#@ literal to the 32-bit lane by two's
--- complement wrap: the real corpus stores @4294967295 :: Int#@, whose
--- unsigned 32-bit pattern the lane preserves (@-1@). Lane arithmetic
--- already wraps mod 2^32, so literals narrow the same way.
+-- Note [Int64 Machine Model]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @Int#@ is a signed 64-bit machine word on the pinned profile
+-- (@INV-COMP-003@: 64-bit machine model): the @int@ rep spelling
+-- therefore rides the JVM @long@ lane (literals, locals, fields,
+-- descriptors, returns, and operators) exactly like @Word#@ and
+-- @Int64#@, and arithmetic wraps mod 2^64. The legacy 32-bit lane
+-- miscompiled @2147483647 + 1@ to @-2147483648@, @4294967295@ to
+-- @-1@, and @65536 * 65536@ to @0@. Narrow reps (@int8@, @int16@,
+-- @int32@, @char@, and the narrow word spellings) keep their
+-- one-slot lanes and explicit truncating operators unchanged.
+-- See Note [Int64 Machine Model].
+
+-- | Narrow a literal to 32 bits by two's complement wrap. Only the
+-- narrow @int32@ spelling (and legacy narrow literals) use this;
+-- the wide @int@ spelling is range-checked at 64 bits in 'cLit'.
 narrowInt32 :: Integer -> Int
 narrowInt32 n
   | m >= 2147483648 = fromInteger (m - 4294967296)
@@ -3799,7 +3997,15 @@ hexDoubleToWord bits = case hexBytes bits of
 -- | Compile a literal.
 cLit :: AstLiteral -> Either String (VType, [Op])
 cLit (NumberLiteral rep text)
-  | rep == "int" || rep == "int8" || rep == "int16" || rep == "int32" =
+  | rep == "int" =
+      -- See Note [Int64 Machine Model]: @Int#@ literals are signed
+      -- 64-bit; out-of-range text refuses instead of wrapping.
+      case (reads text :: [(Integer, String)]) of
+      [(n, "")] -> if n >= -9223372036854775808 && n <= 9223372036854775807
+        then Right (VLong, [OLdcLong n])
+        else refuse "int literal out of Int range"
+      _ -> refuse ("bad integer literal " ++ text)
+  | rep == "int8" || rep == "int16" || rep == "int32" =
       case (reads text :: [(Integer, String)]) of
       [(n, "")] -> Right (VInt, [OConstInt (narrowInt32 n)])
       _ -> refuse ("bad integer literal " ++ text)
@@ -3992,7 +4198,11 @@ cPrimOp name args reps tycon st
   | otherwise = case reps of
       [] -> cVoidPrimOp name args st
       [rep] -> case Primop.laneOfRep (repSpelling rep) of
-        Primop.IntLane -> cIntPrimOp name args st
+        -- See Note [Int64 Machine Model]: the wide @int@ spelling
+        -- rides the long lane; narrow spellings keep the int lane.
+        Primop.IntLane
+          | repSpelling rep == "int" -> cWideIntPrimOp name args st
+          | otherwise -> cIntPrimOp name args st
         Primop.CharLane -> cCharPrimOp name args st
         Primop.WordLane -> cWordPrimOp name args st
         -- See Note [W272 Float Lane and Wide Frame Slots]: the
@@ -4013,6 +4223,112 @@ cForeignOp args reps st = do
   where
     headOrLifted [] = AstRep "lifted"
     headOrLifted (rep : _) = rep
+
+-- | The wide @Int#@ lane (see Note [Int64 Machine Model]): operands
+-- coerce to @Long@ and the signed 64-bit operators wrap mod 2^64.
+-- Shifts take an @int@ amount (JVM long shifts). Narrowing from
+-- @Word#@\/@Int64#@ and widening conversions are bit identities on
+-- the long lane; @double2Int#@\/@float2Int#@ convert at 64 bits.
+-- Remaining @Int#@-result names (sizes, masking state, address and
+-- floating comparisons, byte-array reads through the narrow lane)
+-- delegate to 'cIntPrimOp' and widen the one-slot result: their
+-- values are JVM-native counts or 0\/1 flags, where the int lane is
+-- exact, and every operand they truncate is an index or offset.
+cWideIntPrimOp :: String -> [AstArg] -> CState -> Either String (VType, [Op], CState)
+cWideIntPrimOp name args st
+  | name `elem` ["readWord8ArrayAsInt#", "indexWord8ArrayAsInt#"] =
+      do (split, st1) <- cArgsSplit args st
+         byteTypedLoad 8 1 True VLong split st1
+  | name `elem` ["readIntArray#", "indexIntArray#"] = do
+      (split, st1) <- cArgsSplit args st
+      case split of
+        (haveArr, oArr) : (haveIdx, oIdx) : rest -> Right (VLong,
+          oArr ++ coerceOps haveArr VRef ++ oIdx ++ coerceOps haveIdx VInt
+          ++ [ OSwap
+             , OCheckCast "bridge/rt/HsArr"
+             , OGetField "bridge/rt/HsArr" "arr" "[Ljava/lang/Object;"
+             , OSwap, OAALoad] ++ unboxOps VLong ++ discardVals rest, st1)
+        _ -> Right (VLong, discardVals split ++ [OLdcLong 0], st1)
+  | otherwise = do
+      (split, st1) <- cArgsSplit args st
+      let ops = concatMap (\(have, o) -> o ++ coerceOps have VLong) split
+          stub = Right (VLong, ops ++ concat (replicate (length split) [OPop2])
+                   ++ [OLdcLong 0], st1)
+          binary op2 = case split of
+            [_, _] -> Right (VLong, ops ++ [op2], st1)
+            _ -> stub
+          unary op1 = case split of
+            [_] -> Right (VLong, ops ++ [op1], st1)
+            _ -> stub
+          cmp kind = case split of
+            [_, _] -> do
+              (_, cmpOps, st2) <- cLongCompare kind ops st1
+              Right (VLong, cmpOps ++ [OIntToLong], st2)
+            _ -> stub
+          cmpKind n
+            | n `elem` ["==#", "eqInt#"] = KEq
+            | n `elem` ["/=#", "neInt#"] = KNe
+            | n `elem` ["<#", "ltInt#"] = KLt
+            | n `elem` ["<=#", "leInt#"] = KLe
+            | n `elem` [">#", "gtInt#"] = KGl
+            | otherwise = KGe
+          shift = case split of
+            [(haveVal, oVal), (haveAmt, oAmt)] -> Right (VLong,
+              oVal ++ coerceOps haveVal VLong
+              ++ oAmt ++ coerceOps haveAmt VInt ++ [shiftOp name], st1)
+            _ -> stub
+          shiftOp n
+            | "IShiftL" `isInfixOf` n = OLongShl
+            | "IShiftRL" `isInfixOf` n = OLongUshr
+            | otherwise = OLongShr
+          conv1 extra = case split of
+            [(have, o)] -> Right (VLong, o ++ extra have, st1)
+            _ -> stub
+      case name of
+        "+#" -> binary OLongAdd
+        "-#" -> binary OLongSub
+        "*#" -> binary OLongMul
+        "quot#" -> binary OLongDiv
+        "rem#" -> binary OLongRem
+        "quotInt#" -> binary OLongDiv
+        "remInt#" -> binary OLongRem
+        "negateInt#" -> unary OLongNeg
+        "andI#" -> binary OLongAnd
+        "orI#" -> binary OLongOr
+        "xorI#" -> binary OLongXor
+        "notI#" -> conv1 (\have -> coerceOps have VLong ++ [OLdcLong (-1), OLongXor])
+        "==#" -> cmp KEq
+        "/=#" -> cmp KNe
+        "<#" -> cmp KLt
+        "<=#" -> cmp KLe
+        ">#" -> cmp KGl
+        ">=#" -> cmp KGe
+        _ | name `elem` ["eqInt#", "neInt#", "ltInt#", "leInt#", "gtInt#", "geInt#"] ->
+              cmp (cmpKind name)
+          | name `elem` ["uncheckedIShiftL#", "uncheckedIShiftRL#", "uncheckedIShiftRA#"] ->
+              shift
+          | name `elem` ["word2Int#", "int64ToInt#", "word64ToInt#", "int2Int64#"] ->
+              conv1 (\have -> coerceOps have VLong)
+          | name == "double2Int#" ->
+              conv1 (\have -> coerceOps have VDouble ++ [ODoubleToLong])
+          | name == "float2Int#" -> conv1 (\have ->
+              if have == VFloat then [OFloatToLong]
+              else coerceOps have VDouble ++ [ODoubleToLong])
+          | name == "narrow32Int#" -> conv1 (\have -> coerceOps have VLong
+              ++ [OConstInt 32, OLongShl, OConstInt 32, OLongShr])
+          | name == "popCnt#" -> conv1 (\have -> coerceOps have VLong
+              ++ [OInvokeStatic "java/lang/Long" "bitCount" "(J)I", OIntToLong])
+          | name == "clz#" -> conv1 (\have -> coerceOps have VLong
+              ++ [OInvokeStatic "java/lang/Long" "numberOfLeadingZeros" "(J)I", OIntToLong])
+          | name == "ctz#" -> conv1 (\have -> coerceOps have VLong
+              ++ [OInvokeStatic "java/lang/Long" "numberOfTrailingZeros" "(J)I", OIntToLong])
+          | name == "byteSwap#" -> conv1 (\have -> coerceOps have VLong
+              ++ [OInvokeStatic "java/lang/Long" "reverseBytes" "(J)J"])
+          | otherwise -> do
+              (ty, narrowOps, st2) <- cIntPrimOp name args st
+              case ty of
+                VInt -> Right (VLong, narrowOps ++ [OIntToLong], st2)
+                _ -> Right (ty, narrowOps, st2)
 
 -- | The scalar integer lane: operands coerce to @Int#@, the kernel
 -- arithmetic and comparisons keep their exact shapes, narrow and
@@ -4554,7 +4870,7 @@ cWordPrimOp name args st = do
       -- Conversions into the word lane.
       wordConvFamily = case split of
         [(have, o)]
-          | name == "int2Word#" -> Right (VLong, o ++ coerceOps have VInt ++ [OIntToLong], st1)
+          | name == "int2Word#" -> Right (VLong, o ++ coerceOps have VLong, st1)
           | name `elem` ["int64ToWord64#", "word64ToInt64#", "wordToWord64#", "word64ToWord#"
                         , "word8ToWord#", "word16ToWord#", "word32ToWord#", "word64ToWord#"
                         , "wordToWord8#", "wordToWord16#", "wordToWord32#", "word8ToWord16#"] ->
@@ -4568,7 +4884,7 @@ cWordPrimOp name args st = do
         | n == "narrow16Word#" = 65535
         | otherwise = 4294967295
       convToLong = case split of
-        [(have, o)] -> Right (VLong, o ++ coerceOps have VInt ++ [OIntToLong], st1)
+        [(have, o)] -> Right (VLong, o ++ coerceOps have VLong, st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
       -- Typed @ByteArray@ 64-bit loads (w273-s9c): element-scaled
       -- typed spellings and byte-offset @As*@ spellings share the
@@ -4582,9 +4898,9 @@ cWordPrimOp name args st = do
       -- its conversion is @f2i@, never a widening round-trip.
       floatWordConv = case split of
         [(have, o)]
-          | have == VFloat -> Right (VLong, o ++ [OFloatToInt, OIntToLong], st1)
+          | have == VFloat -> Right (VLong, o ++ [OFloatToLong], st1)
           | otherwise -> Right (VLong, o ++ coerceOps have VDouble
-              ++ [ODoubleToInt, OIntToLong], st1)
+              ++ [ODoubleToLong], st1)
         _ -> Right (VLong, ops ++ concat (replicate (length split) [OPop2]) ++ [OLdcLong 0], st1)
       -- Bit cast @castFloatToWord32@\/@castWord64ToDouble@ counterpart:
       -- raw float bits through @Float.floatToRawIntBits@, never a
@@ -5378,6 +5694,23 @@ cMultiPrimOp name args reps st = do
             in do
               (carrierOps, stF) <- wrapCarrier 2 arraySlot stE
               Right (VRef, evalAB ++ evalS ++ evalC ++ arrayOps ++ carrierOps, stF)
+        -- See Note [Int64 Machine Model]: wide @Int#@ carry is the
+        -- unsigned overflow of the 64-bit sum (@sum <u a@).
+        | all (== VLong) typesM -> do
+            let (aTmp, stA) = freshTemp VLong stM
+                (bTmp, stB) = freshTemp VLong stA
+                (sTmp, stC) = freshTemp VLong stB
+                (cTmp, stD) = freshTemp VInt stC
+                evalAB = oA ++ coerceOps haveA VLong ++ [OStoreLong aTmp]
+                  ++ oB ++ coerceOps haveB VLong ++ [OStoreLong bTmp]
+                evalS = [OLoadLong aTmp, OLoadLong bTmp, OLongAdd, OStoreLong sTmp]
+                cmpOps = [OLoadLong sTmp, OLoadLong aTmp]
+            (_, cmpEmitted, stE) <- cUnsignedCompare KLt cmpOps stD
+            let boxed = [(VLong, [OLoadLong sTmp]), (VLong, [OLoadInt cTmp, OIntToLong])]
+                (arrayOps, arraySlot, stF) = boxArgsToArray boxed stE
+            (carrierOps, stG) <- wrapCarrier 2 arraySlot stF
+            Right (VRef, evalAB ++ evalS ++ cmpEmitted ++ [OStoreInt cTmp]
+                   ++ arrayOps ++ carrierOps, stG)
       _ -> multiStub splitM typesM stM
       where
         widenT t = [OLoadInt t, OIntToLong, OLdcLong 4294967295, OLongAnd]
@@ -5403,6 +5736,22 @@ cMultiPrimOp name args reps st = do
                 (arrayOps, arraySlot, stF) = boxArgsToArray boxed stE
             (carrierOps, stG) <- wrapCarrier 2 arraySlot stF
             Right (VRef, evalAB ++ evalS ++ borrowOps ++ arrayOps ++ carrierOps, stG)
+        -- See Note [Int64 Machine Model]: wide borrow is @a <u b@.
+        | all (== VLong) typesM -> do
+            let (aTmp, stA) = freshTemp VLong stM
+                (bTmp, stB) = freshTemp VLong stA
+                (sTmp, stC) = freshTemp VLong stB
+                (cTmp, stD) = freshTemp VInt stC
+                evalAB = oA ++ coerceOps haveA VLong ++ [OStoreLong aTmp]
+                  ++ oB ++ coerceOps haveB VLong ++ [OStoreLong bTmp]
+                evalS = [OLoadLong aTmp, OLoadLong bTmp, OLongSub, OStoreLong sTmp]
+                cmpOps = [OLoadLong aTmp, OLoadLong bTmp]
+            (_, cmpEmitted, stE) <- cUnsignedCompare KLt cmpOps stD
+            let boxed = [(VLong, [OLoadLong sTmp]), (VLong, [OLoadInt cTmp, OIntToLong])]
+                (arrayOps, arraySlot, stF) = boxArgsToArray boxed stE
+            (carrierOps, stG) <- wrapCarrier 2 arraySlot stF
+            Right (VRef, evalAB ++ evalS ++ cmpEmitted ++ [OStoreInt cTmp]
+                   ++ arrayOps ++ carrierOps, stG)
       _ -> multiStub splitM typesM stM
       where
         widenT t = [OLoadInt t, OIntToLong, OLdcLong 4294967295, OLongAnd]
@@ -5414,7 +5763,7 @@ cMultiPrimOp name args reps st = do
     -- token argument evaluates and discards).
     mutCas splitM typesM stM = case splitM of
       (haveMv, oMv) : (haveNew, oNew) : (haveExp, oExp) : rest
-        | typesM == [VInt, VRef] -> do
+        | typesM == [VInt, VRef] || typesM == [VLong, VRef] -> do
             let (mvTmp, stA) = freshTemp VRef stM
                 (newTmp, stB) = freshTemp VRef stA
                 (expTmp, stC) = freshTemp VRef stB
@@ -5435,7 +5784,9 @@ cMultiPrimOp name args reps st = do
                           , OConstInt 1, OGoto ljoin
                           , OLabel lfail, OConstInt 0
                           , OLabel ljoin, OStoreInt flagTmp ]
-                boxed = [(VInt, [OLoadInt flagTmp]), (VRef, [OLoadRef expTmp])]
+                boxed = if typesM == [VLong, VRef]
+                  then [(VLong, [OLoadInt flagTmp, OIntToLong]), (VRef, [OLoadRef expTmp])]
+                  else [(VInt, [OLoadInt flagTmp]), (VRef, [OLoadRef expTmp])]
                 (arrayOps, arraySlot, stH) = boxArgsToArray boxed stG
             (carrierOps, stI) <- wrapCarrier 2 arraySlot stH
             Right (VRef, evalArgs ++ evalCur ++ evalCas ++ discardVals rest ++ arrayOps ++ carrierOps, stI)
@@ -5446,7 +5797,7 @@ cMultiPrimOp name args reps st = do
     -- like the @State#@ token, so consumers must honour the flag).
     weakDeRef splitM typesM stM = case splitM of
       (haveW, oW) : rest
-        | typesM == [VInt, VRef] ->
+        | typesM == [VInt, VRef] || typesM == [VLong, VRef] ->
             let (wTmp, stA) = freshTemp VRef stM
                 (vTmp, stB) = freshTemp VRef stA
                 (fTmp, stC) = freshTemp VInt stB
@@ -5460,7 +5811,9 @@ cMultiPrimOp name args reps st = do
                         , OConstInt 0, OGoto ldone
                         , OLabel llive, OConstInt 1
                         , OLabel ldone, OStoreInt fTmp ]
-                boxed = [(VInt, [OLoadInt fTmp]), (VRef, [OLoadRef vTmp])]
+                boxed = if typesM == [VLong, VRef]
+                  then [(VLong, [OLoadInt fTmp, OIntToLong]), (VRef, [OLoadRef vTmp])]
+                  else [(VInt, [OLoadInt fTmp]), (VRef, [OLoadRef vTmp])]
                 (arrayOps, arraySlot, stF) = boxArgsToArray boxed stE
             in do
               (carrierOps, stG) <- wrapCarrier 2 arraySlot stF
@@ -5519,6 +5872,38 @@ cMultiPrimOp name args reps st = do
                 cmpOps = [OLoadLong pT, OLoadInt loT, OIntToLong]
             (_, cmpEmitted, stG) <- cLongCompare KNe cmpOps stF
             let boxed = [(VInt, [OLoadInt fT]), (VInt, [OLoadInt hiT]), (VInt, [OLoadInt loT])]
+                (arrayOps, arraySlot, stH) = boxArgsToArray boxed stG
+            (carrierOps, stI) <- wrapCarrier 3 arraySlot stH
+            Right (VRef, evalArgs ++ evalP ++ cmpEmitted ++ [OStoreInt fT]
+              ++ arrayOps ++ carrierOps, stI)
+        | typesM == [VLong, VLong, VLong] -> do
+            -- See Note [Int64 Machine Model]: the wide signed
+            -- double-width product is 128-bit (@(flag, hi, lo)@);
+            -- @BigInteger@ carries the exact product, @longValue@
+            -- takes each 64-bit half, and the flag is @1@ iff the
+            -- high half is not the sign extension of the low half.
+            let (aT, stA) = freshTemp VLong stM
+                (bT, stB) = freshTemp VLong stA
+                (pT, stC) = freshTemp VRef stB
+                (loT, stD) = freshTemp VLong stC
+                (hiT, stE) = freshTemp VLong stD
+                (fT, stF) = freshTemp VInt stE
+                biVal = "java/math/BigInteger"
+                evalArgs = oA ++ coerceOps haveA VLong ++ [OStoreLong aT]
+                  ++ oB ++ coerceOps haveB VLong ++ [OStoreLong bT]
+                evalP = [ OLoadLong aT
+                        , OInvokeStatic biVal "valueOf" "(J)Ljava/math/BigInteger;"
+                        , OLoadLong bT
+                        , OInvokeStatic biVal "valueOf" "(J)Ljava/math/BigInteger;"
+                        , OInvokeVirtual biVal "multiply" "(Ljava/math/BigInteger;)Ljava/math/BigInteger;"
+                        , OStoreRef pT
+                        , OLoadRef pT, OInvokeVirtual biVal "longValue" "()J", OStoreLong loT
+                        , OLoadRef pT, OConstInt 64
+                        , OInvokeVirtual biVal "shiftRight" "(I)Ljava/math/BigInteger;"
+                        , OInvokeVirtual biVal "longValue" "()J", OStoreLong hiT ]
+                cmpOps = [OLoadLong hiT, OLoadLong loT, OConstInt 63, OLongShr]
+            (_, cmpEmitted, stG) <- cLongCompare KNe cmpOps stF
+            let boxed = [(VLong, [OLoadInt fT, OIntToLong]), (VLong, [OLoadLong hiT]), (VLong, [OLoadLong loT])]
                 (arrayOps, arraySlot, stH) = boxArgsToArray boxed stG
             (carrierOps, stI) <- wrapCarrier 3 arraySlot stH
             Right (VRef, evalArgs ++ evalP ++ cmpEmitted ++ [OStoreInt fT]
@@ -5756,7 +6141,7 @@ cVoidPrimOp name args st = do
           byteTypedStore 2 2 VInt split st1
       | name == "writeInt8Array#" -> byteTypedStore 1 1 VInt split st1
       | name == "writeCharArray#" -> byteTypedStore 4 4 VInt split st1
-      | name == "writeWord8ArrayAsInt#" -> byteTypedStore 4 1 VInt split st1
+      | name == "writeWord8ArrayAsInt#" -> byteTypedStore 8 1 VLong split st1
       | name `elem` ["writeWord8ArrayAsInt64#", "writeWord8ArrayAsWord64#"
                     , "writeWord8ArrayAsWord#"] ->
           byteTypedStore 8 1 VLong split st1
@@ -5813,11 +6198,10 @@ cDoublePrimOp name args st = do
           | otherwise -> Right (VDouble, o ++ coerceOps have (convFrom name) ++ [convOp name], st1)
         _ -> stub
       convFrom n
-        | n `elem` ["int2Double#", "int2Float#"] = VInt
-        | n `elem` ["word2Double#", "word2Float#", "int64ToDouble#"] = VLong
+        | n `elem` ["int2Double#", "int2Float#", "word2Double#", "word2Float#", "int64ToDouble#"] = VLong
         | otherwise = VDouble
       convOp n
-        | n `elem` ["int2Double#", "int2Float#"] = OIntToDouble
+        | n `elem` ["int2Double#", "int2Float#"] = OLongToDouble
         | n `elem` ["word2Double#", "word2Float#", "int64ToDouble#"] = OLongToDouble
         | n `elem` ["double2Int#", "float2Int#"] = ODoubleToInt
         | otherwise = ODoubleToLong
@@ -5979,11 +6363,10 @@ cFloatPrimOp name args st = do
           | otherwise -> Right (VFloat, o ++ coerceOps have (convFrom name) ++ [convOp name], st1)
         _ -> stub
       convFrom n
-        | n == "int2Float#" = VInt
-        | n == "word2Float#" = VLong
+        | n == "int2Float#" || n == "word2Float#" = VLong
         | otherwise = VDouble
       convOp n
-        | n == "int2Float#" = OIntToFloat
+        | n == "int2Float#" = OLongToFloat
         | n == "word2Float#" = OLongToFloat
         | otherwise = ODoubleToFloat
       -- @java.lang.Math@ carries no float overloads for these
@@ -6606,7 +6989,7 @@ cApp fun args st = case resolveAppTarget fun st of
       | identName fun `elem` ["error", "undefined", "errorWithoutStackTrace"] ->
           cThrowErrorApp (identName fun) info args st
       | isAbsentSumBottom fun -> absentSumBottomCall args st
-      | otherwise -> cExtApp info args st
+      | otherwise -> cNumIntExtApp fun info args st
     TopTarget info owner
       | tiArity info > 0 && null args ->
           Right (VRef, topFunValue info owner (identName fun), st)
@@ -6784,6 +7167,28 @@ cThrowErrorApp _name info args st
              , OInvokeSpecial "bridge/rt/HsExn" "<init>" "(Ljava/lang/Object;)V", OAThrow]
           ++ zeroOps (eiRet info)
         , st3)
+
+-- | Canonical @$fNumInt@ application (see Note [Canonical Num Int
+-- Dictionary Application]): head is a canonical class op, first
+-- argument is the canonical @$fNumInt@ dictionary identity, and
+-- the remaining explicit arguments do not exceed the method
+-- arity. Saturated forms apply the real adapter directly;
+-- under-applied forms (including the dictionary alone) ride it
+-- through 'Pap'. Anything else -- above all any other dictionary
+-- -- keeps the generic external path untouched.
+cNumIntExtApp :: AstIdent -> ExtInfo -> [AstArg] -> CState -> Either String (VType, [Op], CState)
+cNumIntExtApp fun info args st = case (numIntOpOfIdent fun, args, izhClassOf st) of
+  (Just arityN, AstVar dictId : rest, Just _)
+    | isCanonicalNumIntDict dictId && length rest <= arityN ->
+        let cls = numIntAdapterClass (eiOwner info) (identName fun)
+            funOps = [ONew cls, ODup, OInvokeSpecial cls "<init>" "()V"]
+        in if length rest == arityN
+          then do
+            (split, st1) <- cArgsSplit rest st
+            let (arrayOps, arraySlot, st2) = boxArgsToArray split st1
+            Right (eiRet info, arrayOps ++ funApplyOps funOps arraySlot (eiRet info), st2)
+          else cUnderApp funOps rest st
+  _ -> cExtApp info args st
 
 -- | Apply an external stub: box the arguments and call the stub with
 -- the full array, unboxing to the declared result. Arity mismatches
@@ -7109,7 +7514,11 @@ cPolyCase scrut binder alts st = do
 cCase :: AstExpr -> AstBinder -> AstAltType -> [AstAlt] -> CState -> Either String (VType, [Op], CState)
 cCase scrut binder altType alts st = case altType of
   PrimAlt rep -> case Primop.laneOfRep (repSpelling rep) of
-    Primop.IntLane -> cIntCase scrut binder alts st
+    -- See Note [Int64 Machine Model]: wide @Int#@ scrutinees dispatch
+    -- on the long lane; narrow spellings keep the int decision list.
+    Primop.IntLane
+      | repSpelling rep == "int" -> cLongCase scrut binder alts st
+      | otherwise -> cIntCase scrut binder alts st
     Primop.CharLane -> cIntCase scrut binder alts st
     Primop.WordLane -> cLongCase scrut binder alts st
     Primop.DoubleLane
@@ -7260,6 +7669,11 @@ cLongCaseArms scrutOps slot st2 alts = do
   Right (unified, scrutOps ++ [OStoreLong slot] ++ chainOps, st4)
   where
     longCheck next (NumberLiteral rep text)
+      | rep == "int" =
+          case (reads text :: [(Integer, String)]) of
+            [(n, "")] | n >= -9223372036854775808 && n <= 9223372036854775807 ->
+              Just [OLdcLong n, OLongCmp, OConstInt 0, OIfIcmp KNe next]
+            _ -> Nothing
       | rep == "word" || rep == "word8" || rep == "word16" || rep == "word32"
         || rep == "word64" =
           case (reads text :: [(Integer, String)]) of
