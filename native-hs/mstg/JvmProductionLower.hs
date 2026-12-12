@@ -6421,6 +6421,299 @@ primTransfer ctx env op args reps =
           (lowerMultiArithmetic ctx env op args reps <|> lowerCarryOps ctx env op args reps
             <|> lowerFpDecode ctx env op args reps)
 
+-- Note [Static foreign calls to RTS methods]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Match the full source convention and signature before emitting a call.
+-- Only the compiler's table supplies a class, method, or descriptor. A
+-- guest label is never a JVM name or a request to resolve a native symbol.
+-- Rows here implement direct, synchronous returns. Calls that suspend or
+-- transfer control require their own continuation and cannot use this path.
+data RtsCall = RtsCall String String String [RtsLane] (Maybe RtsLane) String String
+data RtsLane = RtsLong String | RtsInt String | RtsAddr | RtsRef String String
+             | RtsFiber | RtsFloat | RtsDouble
+
+rtsLaneType :: RtsLane -> (String, String)
+rtsLaneType lane = case lane of
+  RtsLong rep -> (rep, "J")
+  RtsInt rep -> (rep, "I")
+  RtsAddr -> ("addr", "Lghcjvm/rts/Addr;")
+  RtsRef rep cls -> (rep, "L" ++ cls ++ ";")
+  RtsFiber -> ("", "Lghcjvm/rts/Fiber;")
+  RtsFloat -> ("float", "F")
+  RtsDouble -> ("double", "D")
+
+-- See Note [Static foreign calls to RTS methods].
+lowerRtsCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+             -> Maybe (GenM [COp])
+lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
+  Just $ case reverse args of
+    token : rest | primStateToken env token -> select (reverse rest)
+    _ -> refuseGen ("foreign call " ++ label ++ " missing state token")
+  where
+    table = foreignFloating ++ foreignStat ++ foreignSystem
+         ++ foreignMemory ++ foreignText ++ foreignTerminal
+    select actual =
+      case [row | row@(RtsCall cc mode sym inputs result _ _) <- table
+                , cc == conv, mode == safety, sym == label
+                , maybe [] (pure . MstgRep . fst . rtsLaneType) result == reps
+                , let expected = filter (not . null) (map (fst . rtsLaneType) inputs)
+                , length expected == length actual
+                , and (zipWith compatible actual expected)] of
+        [RtsCall _ _ _ inputs result owner method] -> do
+          ops <- operands inputs actual
+          let desc = "(" ++ concatMap (snd . rtsLaneType) inputs ++ ")"
+                   ++ maybe "V" (snd . rtsLaneType) result
+          pure (ops ++ [CInvokeStatic ("ghcjvm/rts/" ++ owner) method desc]
+                ++ maybe [] fromJvm result)
+        [] -> refuseGen ("unsupported foreign call or signature " ++ show (conv,safety,label,reps))
+        _ -> refuseGen ("ambiguous foreign call " ++ label)
+    compatible (MVarArg v) rep = case lookup (locKey v) (leFormalReps env) of
+      Just actual -> actual == rep
+      Nothing -> case lookupStaticSlot ctx v of
+        Just slot | ssKind slot == SlotAddr -> rep == "addr"
+        _ -> True -- checked by the lane load and reference cast below
+    compatible (MLitArg (NumberLit typ _)) rep = typ == rep
+    compatible (MLitArg (FloatBits _)) rep = rep == "float"
+    compatible (MLitArg (DoubleBits _)) rep = rep == "double"
+    compatible (MLitArg _) rep = rep == "addr"
+    operands [] [] = pure []
+    operands (RtsFiber : more) actual =
+      (CLoadRef 1 :) <$> operands more actual
+    operands (lane : more) (x : xs) = do
+      pre <- toJvm lane x
+      post <- operands more xs
+      pure (pre ++ post)
+    operands _ _ = refuseGen ("foreign call " ++ label ++ " arity mismatch")
+    toJvm lane x = case lane of
+      RtsLong "float" -> fpOperandBits ctx env "foreign" label True x
+      RtsLong "double" -> fpOperandBits ctx env "foreign" label False x
+      RtsLong _ -> lowerWArg ctx env x
+      RtsInt _ -> (++ [CL2I]) <$> lowerWArg ctx env x
+      RtsAddr -> (++ [CCheckCast "ghcjvm/rts/Addr"]) <$> lowerRArg ctx env x
+      RtsRef _ cls -> (++ [CCheckCast cls | cls /= "java/lang/Object"]) <$> lowerRArg ctx env x
+      RtsFiber -> refuseGen "unexpected explicit Fiber argument"
+      RtsFloat -> (++ [CL2I, CInvokeStatic "java/lang/Float" "intBitsToFloat" "(I)F"])
+                  <$> fpOperandBits ctx env "foreign" label True x
+      RtsDouble -> (++ [CInvokeStatic "java/lang/Double" "longBitsToDouble" "(J)D"])
+                   <$> fpOperandBits ctx env "foreign" label False x
+    fromJvm lane = case lane of
+      RtsInt _ -> [CI2L]
+      RtsFloat -> [ CInvokeStatic "java/lang/Float" "floatToRawIntBits" "(F)I"
+                  , CI2L, CPushLong 4294967295, CLAnd ]
+      RtsDouble -> [CInvokeStatic "java/lang/Double" "doubleToRawLongBits" "(D)J"]
+      RtsLong _ -> []
+      RtsAddr -> []
+      RtsRef _ _ -> []
+      RtsFiber -> []
+lowerRtsCall _ _ _ _ _ = Nothing
+
+foreignFloating :: [RtsCall]
+foreignFloating =
+  [ RtsCall "ccall" "unsafe" "isFloatDenormalized" [RtsLong "float"] (Just (RtsLong "int")) "FloatClassifyOps" "isFloatDenormalized"
+  , RtsCall "ccall" "unsafe" "isFloatFinite" [RtsLong "float"] (Just (RtsLong "int")) "FloatClassifyOps" "isFloatFinite"
+  , RtsCall "ccall" "unsafe" "isFloatInfinite" [RtsLong "float"] (Just (RtsLong "int")) "FloatClassifyOps" "isFloatInfinite"
+  , RtsCall "ccall" "unsafe" "isFloatNaN" [RtsLong "float"] (Just (RtsLong "int")) "FloatClassifyOps" "isFloatNaN"
+  , RtsCall "ccall" "unsafe" "isFloatNegativeZero" [RtsLong "float"] (Just (RtsLong "int")) "FloatClassifyOps" "isFloatNegativeZero"
+  , RtsCall "ccall" "unsafe" "isDoubleDenormalized" [RtsLong "double"] (Just (RtsLong "int")) "DoubleClassifyOps" "isDoubleDenormalized"
+  , RtsCall "ccall" "unsafe" "isDoubleFinite" [RtsLong "double"] (Just (RtsLong "int")) "DoubleClassifyOps" "isDoubleFinite"
+  , RtsCall "ccall" "unsafe" "isDoubleInfinite" [RtsLong "double"] (Just (RtsLong "int")) "DoubleClassifyOps" "isDoubleInfinite"
+  , RtsCall "ccall" "unsafe" "isDoubleNaN" [RtsLong "double"] (Just (RtsLong "int")) "DoubleClassifyOps" "isDoubleNaN"
+  , RtsCall "ccall" "unsafe" "isDoubleNegativeZero" [RtsLong "double"] (Just (RtsLong "int")) "DoubleClassifyOps" "isDoubleNegativeZero"
+  , RtsCall "ccall" "unsafe" "__int_encodeDouble" [RtsLong "int", RtsLong "int"] (Just RtsDouble) "PrimFloatEncodeOps" "intEncodeDouble"
+  , RtsCall "ccall" "unsafe" "__word_encodeDouble" [RtsLong "word", RtsLong "int"] (Just RtsDouble) "PrimFloatEncodeOps" "wordEncodeDouble"
+  , RtsCall "ccall" "unsafe" "rintDouble" [RtsDouble] (Just RtsDouble) "PrimFloatEncodeOps" "rintDouble"
+  , RtsCall "ccall" "unsafe" "rintFloat" [RtsFloat] (Just RtsFloat) "PrimFloatEncodeOps" "rintFloat"
+  ]
+
+foreignMemory :: [RtsCall]
+foreignMemory =
+  [ RtsCall "ccall" "unsafe" "malloc" [RtsLong "word64"] (Just RtsAddr) "MallocOps" "malloc"
+  , RtsCall "ccall" "unsafe" "free" [RtsAddr] Nothing "MallocOps" "free"
+  , RtsCall "ccall" "unsafe" "calloc" [RtsLong "word64", RtsLong "word64"] (Just RtsAddr) "MallocOps" "calloc"
+  , RtsCall "ccall" "unsafe" "calloc" [RtsLong "word64", RtsLong "int64"] (Just RtsAddr) "MallocOps" "calloc"
+  , RtsCall "ccall" "unsafe" "calloc" [RtsLong "int64", RtsLong "word64"] (Just RtsAddr) "MallocOps" "calloc"
+  , RtsCall "ccall" "unsafe" "calloc" [RtsLong "int64", RtsLong "int64"] (Just RtsAddr) "MallocOps" "calloc"
+  , RtsCall "ccall" "unsafe" "realloc" [RtsAddr, RtsLong "word64"] (Just RtsAddr) "MallocOps" "realloc"
+  , RtsCall "ccall" "unsafe" "realloc" [RtsAddr, RtsLong "int64"] (Just RtsAddr) "MallocOps" "realloc"
+  , RtsCall "ccall" "unsafe" "freeHaskellFunctionPtr" [RtsAddr] Nothing "MallocOps" "freeHaskellFunPtr"
+  , RtsCall "ccall" "unsafe" "memcpy" [RtsAddr, RtsAddr, RtsLong "word64"] (Just RtsAddr) "MemMoveOps" "move"
+  , RtsCall "ccall" "unsafe" "memcpy" [RtsAddr, RtsAddr, RtsLong "int64"] (Just RtsAddr) "MemMoveOps" "move"
+  , RtsCall "ccall" "unsafe" "memmove" [RtsAddr, RtsAddr, RtsLong "word64"] (Just RtsAddr) "MemMoveOps" "move"
+  , RtsCall "ccall" "unsafe" "strlen" [RtsAddr] (Just (RtsLong "int")) "CStringOps" "strlen"
+  , RtsCall "ccall" "unsafe" "strlen" [RtsAddr] (Just (RtsLong "int64")) "CStringOps" "strlen"
+  , RtsCall "ccall" "unsafe" "strlen" [RtsAddr] (Just (RtsLong "word64")) "CStringOps" "strlen"
+  , RtsCall "ccall" "unsafe" "__hsbase_MD5Init" [RtsAddr] Nothing "FingerprintMd5" "init"
+  , RtsCall "ccall" "unsafe" "__hsbase_MD5Update" [RtsAddr, RtsAddr, RtsInt "int32"] Nothing "FingerprintMd5" "update"
+  , RtsCall "ccall" "unsafe" "__hsbase_MD5Final" [RtsAddr, RtsAddr] Nothing "FingerprintMd5" "finish"
+  ]
+
+foreignStat :: [RtsCall]
+foreignStat =
+  [ RtsCall "ccall" "unsafe" "__hscore_fstat"
+      [RtsLong "int32", RtsAddr] (Just (RtsInt "int32"))
+      "PosixTermOps" "fstat"
+  , RtsCall "ccall" "unsafe" "__hscore_ftruncate"
+      [RtsLong "int32", RtsLong "int64"] (Just (RtsInt "int32"))
+      "PosixFdOps" "ftruncate"
+  , RtsCall "ccall" "unsafe" "__hscore_st_dev"
+      [RtsAddr] (Just (RtsLong "int32"))
+      "PosixStatFieldsOps" "statDevice"
+  , RtsCall "ccall" "unsafe" "__hscore_st_ino"
+      [RtsAddr] (Just (RtsLong "word64"))
+      "PosixStatFieldsOps" "statInode"
+  , RtsCall "ccall" "unsafe" "__hscore_st_mode"
+      [RtsAddr] (Just (RtsInt "word16"))
+      "PosixTermOps" "statMode"
+  , RtsCall "ccall" "unsafe" "__hscore_st_size"
+      [RtsAddr] (Just (RtsLong "int64"))
+      "PosixTermOps" "statSize"
+  , RtsCall "ccall" "unsafe" "__hscore_sizeof_stat"
+      [] (Just (RtsLong "int"))
+      "PosixTermOps" "sizeofStat"
+  , RtsCall "ccall" "unsafe" "__hscore_f_getfl"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "fcntlGetfl"
+  , RtsCall "ccall" "unsafe" "__hscore_f_getfd"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "fcntlGetfd"
+  , RtsCall "ccall" "unsafe" "__hscore_f_dupfd"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "fcntlDupfd"
+  , RtsCall "ccall" "unsafe" "__hscore_f_setfl"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "fcntlSetfl"
+  , RtsCall "ccall" "unsafe" "__hscore_o_nonblock"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "oNonblock"
+  , RtsCall "ccall" "unsafe" "__hscore_o_rdonly"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "oRdonly"
+  , RtsCall "ccall" "unsafe" "__hscore_o_wronly"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "oWronly"
+  , RtsCall "ccall" "unsafe" "__hscore_o_rdwr"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "oRdwr"
+  , RtsCall "ccall" "unsafe" "__hscore_o_append"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "oAppend"
+  , RtsCall "ccall" "unsafe" "__hscore_o_creat"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "oCreat"
+  , RtsCall "ccall" "unsafe" "__hscore_o_noctty"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "oNoctty"
+  , RtsCall "ccall" "unsafe" "__hscore_o_cloexec"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "oCloexec"
+  , RtsCall "ccall" "unsafe" "__hscore_o_nofollow"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "oNofollow"
+  , RtsCall "ccall" "unsafe" "__hscore_o_directory"
+      [] (Just (RtsInt "int32")) "PosixFdOps" "oDirectory"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC5ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISDIR"
+      [RtsLong "word16"] (Just (RtsInt "int32"))
+      "PosixStatFieldsOps" "sIsDir"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC8ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISREG"
+      [RtsLong "word16"] (Just (RtsInt "int32"))
+      "PosixStatFieldsOps" "sIsReg"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC7ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISCHR"
+      [RtsLong "word16"] (Just (RtsInt "int32"))
+      "PosixStatFieldsOps" "sIsChr"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC6ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISBLK"
+      [RtsLong "word16"] (Just (RtsInt "int32"))
+      "PosixStatFieldsOps" "sIsBlk"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC4ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISFIFO"
+      [RtsLong "word16"] (Just (RtsInt "int32"))
+      "PosixStatFieldsOps" "sIsFifo"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC3ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSzuISSOCK"
+      [RtsLong "word16"] (Just (RtsInt "int32"))
+      "PosixStatFieldsOps" "sIsSock"
+  ]
+
+foreignSystem :: [RtsCall]
+foreignSystem =
+  [ RtsCall "ccall" "unsafe" "__hscore_get_errno" []
+      (Just (RtsInt "int32")) "DeviceErrno" "get"
+  , RtsCall "ccall" "unsafe" "__hscore_set_errno" [RtsLong "int32"]
+      Nothing "PosixFdOps" "setErrno"
+  , RtsCall "ccall" "unsafe" "getMonotonicNSec" []
+      (Just (RtsLong "word64")) "MonotonicClock" "nowNanos"
+  , RtsCall "ccall" "unsafe" "rtsSupportsBoundThreads" []
+      (Just (RtsLong "int")) "ThreadLabelOps" "rtsSupportsBoundThreads"
+  , RtsCall "ccall" "unsafe" "rts_isThreaded" []
+      (Just (RtsLong "int")) "ThreadLabelOps" "rtsIsThreaded"
+  , RtsCall "ccall" "unsafe" "getpid" []
+      (Just (RtsInt "int32")) "PosixPidOps" "getpid"
+  , RtsCall "ccall" "unsafe" "rts_getThreadId"
+      [RtsRef "unlifted" "java/lang/Object"]
+      (Just (RtsLong "word64")) "MallocOps" "rtsGetThreadIdFast"
+  , RtsCall "ccall" "unsafe" "eq_thread"
+      [ RtsRef "unlifted" "java/lang/Object"
+      , RtsRef "unlifted" "java/lang/Object" ]
+      (Just (RtsLong "word8")) "MallocOps" "eqThreadFast"
+  , RtsCall "ccall" "unsafe" "cmp_thread"
+      [ RtsRef "unlifted" "java/lang/Object"
+      , RtsRef "unlifted" "java/lang/Object" ]
+      (Just (RtsLong "int32")) "MallocOps" "cmpThreadFast"
+  ]
+
+foreignText :: [RtsCall]
+foreignText =
+  [ RtsCall "ccall" "unsafe" "localeEncoding" [] (Just RtsAddr)
+      "LocaleIconvOwner" "localeEncodingAddr"
+  , RtsCall "ccall" "unsafe" "hs_iconv_open" [RtsAddr, RtsAddr]
+      (Just (RtsLong "int64")) "IconvOps" "open"
+  , RtsCall "ccall" "unsafe" "hs_iconv_close" [RtsLong "int64"]
+      (Just (RtsInt "int32")) "IconvOps" "close"
+  , RtsCall "ccall" "unsafe" "hs_iconv"
+      [RtsLong "int64", RtsAddr, RtsAddr, RtsAddr, RtsAddr]
+      (Just (RtsLong "word64")) "IconvOps" "convert"
+  , RtsCall "ccall" "unsafe" "getenv" [RtsAddr] (Just RtsAddr)
+      "EnvOps" "getenv"
+  , RtsCall "ccall" "unsafe" "__hsbase_unsetenv" [RtsAddr]
+      (Just (RtsInt "int32")) "EnvOps" "unsetenv"
+  , RtsCall "ccall" "unsafe" "libdwPoolTake" [] (Just RtsAddr)
+      "LibdwDisabled" "poolTake"
+  , RtsCall "ccall" "unsafe" "libdwPoolClear" [] Nothing
+      "LibdwDisabled" "poolClear"
+  , RtsCall "ccall" "unsafe" "libdwGetBacktrace"
+      [RtsRef "addr" "java/lang/Object"] (Just RtsAddr)
+      "LibdwDisabled" "getBacktrace"
+  , RtsCall "ccall" "unsafe" "libdwLookupLocation"
+      [ RtsRef "addr" "java/lang/Object"
+      , RtsRef "addr" "java/lang/Object"
+      , RtsRef "addr" "java/lang/Object" ]
+      (Just (RtsInt "int32")) "LibdwDisabled" "lookupLocation"
+  ]
+
+foreignTerminal :: [RtsCall]
+foreignTerminal =
+  [ RtsCall "ccall" "unsafe" "__hscore_icanon" [] (Just (RtsInt "int32")) "PosixTermOps" "icanon"
+  , RtsCall "ccall" "unsafe" "__hscore_echo" [] (Just (RtsInt "int32")) "PosixTermOps" "echo"
+  , RtsCall "ccall" "unsafe" "__hscore_vmin" [] (Just (RtsInt "int32")) "PosixTermOps" "vmin"
+  , RtsCall "ccall" "unsafe" "__hscore_vtime" [] (Just (RtsInt "int32")) "PosixTermOps" "vtime"
+  , RtsCall "ccall" "unsafe" "__hscore_tcsanow" [] (Just (RtsInt "int32")) "PosixTermOps" "tcsanow"
+  , RtsCall "ccall" "unsafe" "__hscore_sigttou" [] (Just (RtsInt "int32")) "PosixTermOps" "sigttou"
+  , RtsCall "ccall" "unsafe" "__hscore_sig_block" [] (Just (RtsInt "int32")) "PosixTermOps" "sigBlock"
+  , RtsCall "ccall" "unsafe" "__hscore_sig_setmask" [] (Just (RtsInt "int32")) "PosixTermOps" "sigSetmask"
+  , RtsCall "ccall" "unsafe" "__hscore_sizeof_termios" [] (Just (RtsLong "int")) "PosixTermOps" "sizeofTermios"
+  , RtsCall "ccall" "unsafe" "__hscore_sizeof_sigset_t" [] (Just (RtsLong "int")) "PosixTermOps" "sizeofSigset"
+  , RtsCall "ccall" "unsafe" "__hscore_lflag" [RtsAddr] (Just (RtsLong "word64")) "PosixTermOps" "lflag"
+  , RtsCall "ccall" "unsafe" "__hscore_poke_lflag" [RtsAddr, RtsLong "word64"] Nothing "PosixTermOps" "pokeLflag"
+  , RtsCall "ccall" "unsafe" "__hscore_ptr_c_cc" [RtsAddr] (Just RtsAddr) "PosixTermOps" "ccAddr"
+  , RtsCall "capi" "unsafe" "ghczuwrapperZC10ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCtcgetattr" [RtsLong "int32", RtsAddr] (Just (RtsInt "int32")) "PosixTermOps" "tcgetattr"
+  , RtsCall "capi" "unsafe" "ghczuwrapperZC9ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCtcsetattr" [RtsLong "int32", RtsLong "int32", RtsAddr] (Just (RtsInt "int32")) "PosixTermOps" "tcsetattr"
+  , RtsCall "capi" "unsafe" "ghczuwrapperZC13ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCsigemptyset" [RtsAddr] (Just (RtsInt "int32")) "PosixTermOps" "sigemptyset"
+  , RtsCall "capi" "unsafe" "ghczuwrapperZC12ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCsigaddset" [RtsAddr, RtsLong "int32"] (Just (RtsInt "int32")) "PosixTermOps" "sigaddset"
+  , RtsCall "capi" "unsafe" "ghczuwrapperZC11ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCsigprocmask" [RtsLong "int32", RtsAddr, RtsAddr] (Just (RtsInt "int32")) "PosixTermOps" "sigprocmask"
+  , RtsCall "ccall" "unsafe" "__hscore_get_saved_termios" [RtsLong "int32"] (Just RtsAddr) "SavedTermiosStore" "getSavedTermios"
+  , RtsCall "ccall" "unsafe" "__hscore_set_saved_termios" [RtsLong "int32", RtsAddr] Nothing "SavedTermiosStore" "setSavedTermios"
+  , RtsCall "ccall" "unsafe" "isatty" [RtsLong "int32"] (Just (RtsLong "int32")) "DeviceTty" "isatty"
+  , RtsCall "ccall" "unsafe" "getOrSetSystemEventThreadEventManagerStore" [RtsRef "addr" "java/lang/Object"] (Just (RtsRef "addr" "java/lang/Object")) "EventManagerStore" "getOrSetSystemEventThread"
+  , RtsCall "ccall" "unsafe" "getOrSetSystemTimerThreadEventManagerStore" [RtsRef "addr" "java/lang/Object"] (Just (RtsRef "addr" "java/lang/Object")) "EventManagerStore" "getOrSetSystemTimerThread"
+  , RtsCall "ccall" "unsafe" "getOrSetGHCConcSignalSignalHandlerStore" [RtsRef "addr" "java/lang/Object"] (Just (RtsRef "addr" "java/lang/Object")) "EventManagerStore" "getOrSetGHCConcSignalSignalHandlerStore"
+  , RtsCall "ccall" "unsafe" "getOrSetSystemEventThreadIOManagerThreadStore" [RtsRef "addr" "java/lang/Object"] (Just (RtsRef "addr" "java/lang/Object")) "IOManagerThreadStore" "getOrSetSystemEventThreadIOManagerThreadStore"
+  , RtsCall "ccall" "unsafe" "getOrSetSystemTimerThreadIOManagerThreadStore" [RtsRef "addr" "java/lang/Object"] (Just (RtsRef "addr" "java/lang/Object")) "IOManagerThreadStore" "getOrSetSystemTimerThreadIOManagerThreadStore"
+  , RtsCall "ccall" "unsafe" "setTimerManagerControlFd" [RtsLong "int32"] Nothing "PosixFdOps" "setTimerManagerControlFd"
+  , RtsCall "ccall" "unsafe" "setIOManagerWakeupFd" [RtsLong "int32"] Nothing "PosixFdOps" "setIOManagerWakeupFd"
+  , RtsCall "ccall" "unsafe" "setIOManagerControlFd" [RtsInt "int32"] Nothing "EventManagerStore" "setIOManagerControlFd"
+  , RtsCall "ccall" "unsafe" "stg_sig_install" [RtsLong "int32", RtsLong "int32", RtsRef "addr" "java/lang/Object"] (Just (RtsLong "int32")) "SignalInstallOps" "installNullMask"
+  ]
+
 statePrimop :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
 statePrimop ctx env (MPrimOp name) args reps =
   let physical = filter (not . isVoidRep) (map repSpelling reps)
@@ -6433,7 +6726,8 @@ statePrimop ctx env (MPrimOp name) args reps =
      <|> use lowerByteResize <|> use lowerTouchOps
      <|> use lowerNewMVar <|> use lowerFpBinary
      <|> use lowerFpCompare <|> use lowerFpConvert <|> use lowerByteExtra
-statePrimop ctx env op args reps = lowerHeapBoxCall ctx env op args reps
+statePrimop ctx env op args reps =
+  lowerHeapBoxCall ctx env op args reps <|> lowerRtsCall ctx env op args reps
 
 checkStateResult :: ResShape -> [MstgRep] -> GenM [COp] -> GenM [COp]
 checkStateResult want reps action = do
