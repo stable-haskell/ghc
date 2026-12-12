@@ -183,6 +183,8 @@ data St = St
   , stFeat :: !(S.Set String)
   , stErr :: ![String]
   , stCallee :: !(M.Map Word64 CalleeInfo)
+  , stTopOrd :: !(M.Map String Int)
+  , stClaimed :: !(S.Set String)
   , stManifest :: !(M.Map String ManifestConst)
   , stHome :: !(String, String)
   }
@@ -340,7 +342,7 @@ exportMstgModule profile si = case reverse (stErr final) of
   [] -> Right mm
   errs -> Left errs
   where
-    (mm, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty M.empty (unit, modName))
+    (mm, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty M.empty S.empty M.empty (unit, modName))
     unit = unitString (moduleUnit (siModule si))
     modName = moduleNameString (moduleName (siModule si))
 
@@ -350,7 +352,8 @@ exportMstgModule profile si = case reverse (stErr final) of
       mapM_ localTyCon (siTyCons si)
       items <- mapM topItem (siBinds si)
       facts <- fmap concat (mapM topFacts (siBinds si))
-      manis <- getsSt (M.elems . stManifest)
+      -- Emit private ordinals in allocation order within each name.
+      manis <- getsSt (sortOn (\c -> (manifestOrd c, manifestKey c)) . M.elems . stManifest)
       synths <- mapM synthManifest manis
       s <- getsSt id
       -- See Note [External Manifest Constants]: a synthesized home
@@ -401,14 +404,16 @@ exportMstgModule profile si = case reverse (stErr final) of
 
     -- Top-level identities are fixed before any body is read, so a use that
     -- precedes its definition in document order still resolves.
-    assignTop _ [] = pure ()
+    assignTop counts [] = modifySt $ \s -> s {stTopOrd = counts}
     assignTop counts (i : is) = do
       let n = idName i
           occ = nameOccName n
       if isExternalName n
         then do
           j <- globalId "binding" n
-          modifySt $ \s -> s {stTop = M.insert (key i) j (stTop s)}
+          modifySt $ \s -> s
+            { stTop = M.insert (key i) j (stTop s)
+            , stClaimed = S.insert (nsKey occ) (stClaimed s) }
           assignTop counts is
         else do
           let (ns, parent) = nsPair occ
@@ -593,31 +598,19 @@ useId i = do
           -- constant resolves to its synthesized home alias, so the
           -- foreign unit never appears as a binder and no foreign
           -- external entry is recorded for it.
-          Just _ -> do
-            j <- manifestAlias i
-            noteManifest i j
-            pure j
+          Just (dc, lits) -> noteManifest i dc lits
           Nothing -> do
             j <- globalId "binding" (idName i)
             external i j
             pure j
       | otherwise -> failWith ("unbound internal binder: " ++ occOf i) >> pure errorIdent
 
--- | The home-unit alias identity for one external manifest constant
--- (See Note [External Manifest Constants]): the foreign occurrence
--- re-homed under this document's own unit and module, in
--- global-binding shape (no ordinal, mirroring the JSON adapter's
--- ord-less alias). Uses recorded before synthesis resolve to this
--- alias and 'synthManifest' defines it, so the foreign unit never
--- appears as a binder and a multi-module link supplying the foreign
--- module cannot collide with it.
-manifestAlias :: Id -> Ex MstgIdent
-manifestAlias i = do
+-- See Note [Private identities for manifest constants].
+manifestAlias :: OccName -> Maybe Int -> Ex MstgIdent
+manifestAlias occ ordinal = do
   (homeUnit, homeMod) <- getsSt stHome
   let (ns, parent) = nsPair occ
-  pure (MstgIdent (Just homeUnit) (Just homeMod) ns (occNameString occ) parent Nothing)
-  where
-    occ = nameOccName (idName i)
+  pure (MstgIdent (Just homeUnit) (Just homeMod) ns (occNameString occ) parent (fromIntegral <$> ordinal))
 
 external :: Id -> MstgIdent -> Ex ()
 external i j = do
@@ -631,8 +624,6 @@ external i j = do
     dj <- deadEndFieldExt i
     let entry = MstgExternal j (fromIntegral (idArity i)) (lfName (idLFInfo_maybe i)) det repsField dj
     modifySt $ \s -> s {stExt = M.insert k entry (stExt s)}
-  -- See Note [External Manifest Constants].
-  noteManifest i j
   where
     -- Every 'IdDetails' constructor is spelled out (INV-QUAL-004: no
     -- silent catch-all on an extensible GHC sum); the constructors
@@ -673,8 +664,8 @@ external i j = do
 -- data-constructor worker applied to types and literals only -- the
 -- adapter materializes it as a synthesized non-recursive home binding
 -- defining a home-unit alias: the foreign occurrence re-homed under
--- the linking module's own unit and module, in global-binding shape
--- (no ordinal). Every use of the constant recorded during the module
+-- the linking module's own unit and module, with a private ordinal
+-- when the home name is taken. Every use of the constant recorded during the module
 -- traversal resolves to that alias ('useId' hands out the alias and
 -- records no foreign external entry), and 'synthManifest' defines the
 -- alias at assembly, so the foreign unit never appears as a binder
@@ -690,9 +681,9 @@ external i j = do
 -- coercion, tick, cast, or nested value keeps the plain external
 -- entry. Recursive manifest constants (for example @:%@ over two
 -- manifest arguments) are not unfolded; they stay external until a
--- dedicated slice teaches recursive materialization. When two
--- modules materialize the same constant, the link keeps one copy
--- (see Note [Merge Drops Exact-Duplicate Bindings]). Both adapters
+-- dedicated slice teaches recursive materialization. Each importing
+-- module owns its alias. Repeated uses in that module share it
+-- (see Note [Private identities for manifest constants]). Both adapters
 -- implement the same rule, here and 'GhcJvm.Frontend.Export', so the
 -- commute check in 'InTreeMstgPipeline.verifyCommuteModule' still
 -- holds.
@@ -701,22 +692,41 @@ external i j = do
 -- binding (See Note [External Manifest Constants]).
 data ManifestConst = ManifestConst
   { manifestKey :: !String
+  , manifestOrd :: !(Maybe Int)
   , manifestId :: !Id
   , manifestIdent :: !MstgIdent
   , manifestCon :: !DataCon
   , manifestLits :: ![Literal]
   }
 
--- | Record an external manifest constant for end-of-module synthesis
--- (See Note [External Manifest Constants]). Anything outside the
--- manifest subset keeps only its plain external entry.
-noteManifest :: Id -> MstgIdent -> Ex ()
-noteManifest i j = case manifestConst i of
-  Nothing -> pure ()
-  Just (dc, lits) ->
-    modifySt $ \s -> s {stManifest = M.insert k (ManifestConst k i j dc lits) (stManifest s)}
-  where
-    k = identKey "binding" j
+-- Note [Private identities for manifest constants]
+-- A module can export a wrapper with the same occurrence as the
+-- imported constant it wraps. Key the cache by the original foreign
+-- identity so repeated uses agree and distinct imports stay distinct.
+-- Only the synthesized definition moves into the home module. If the
+-- global name is taken by a top-level definition or an earlier alias,
+-- continue the top-level ordinal supply for that namespace (V3.3).
+-- No foreign binder or GHC Unique reaches the document (V3.2).
+noteManifest :: Id -> DataCon -> [Literal] -> Ex MstgIdent
+noteManifest i dc lits = do
+  original <- globalId "binding" (idName i)
+  let origin = identKey "binding" original
+  cached <- getsSt (M.lookup origin . stManifest)
+  case cached of
+    Just entry -> pure (manifestIdent entry)
+    Nothing -> do
+      let occ = nameOccName (idName i)
+          nk = nsKey occ
+      taken <- getsSt (S.member nk . stClaimed)
+      next <- getsSt (M.findWithDefault 0 nk . stTopOrd)
+      let ordinal = if taken then Just next else Nothing
+      j <- manifestAlias occ ordinal
+      let entry = ManifestConst (identKey "binding" j) ordinal i j dc lits
+      modifySt $ \s -> s
+        { stManifest = M.insert origin entry (stManifest s)
+        , stClaimed = S.insert nk (stClaimed s)
+        , stTopOrd = if taken then M.insert nk (next + 1) (stTopOrd s) else stTopOrd s }
+      pure j
 
 -- | The manifest-constant subset of interface unfoldings: a lifted
 -- heap constant whose evaluated unfolding template is a

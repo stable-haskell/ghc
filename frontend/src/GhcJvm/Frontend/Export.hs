@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE ExplicitNamespaces #-}
 {-# LANGUAGE LambdaCase #-}
-{-# LANGUAGE PatternSynonyms #-}
 
 -- | The JSTG v2 serializer (ADR 0010; docs/spec/JSTG-V2.md).
 --
@@ -23,6 +23,7 @@ import Control.Monad (forM, when)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
+import Data.List (sortOn)
 import Data.Word (Word64)
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import Numeric (showHex)
@@ -96,42 +97,42 @@ import GhcJvm.Frontend.GhcCompatAdapter
   , compatLitNumIsBigNat
   , compatLitNumTypeName
   , compatStgTopBinders
-  , pattern CompatAlgAlt
-  , pattern CompatJumpedTo
-  , pattern CompatLitChar
-  , pattern CompatLitDouble
-  , pattern CompatLitFloat
-  , pattern CompatLitLabel
-  , pattern CompatLitNullAddr
-  , pattern CompatLitNumber
-  , pattern CompatLitRubbish
-  , pattern CompatLitString
-  , pattern CompatMultiValAlt
-  , pattern CompatPolyAlt
-  , pattern CompatPrimAlt
-  , pattern CompatReEntrant
-  , pattern CompatSingleEntry
-  , pattern CompatStgAlt
-  , pattern CompatStgApp
-  , pattern CompatStgCase
-  , pattern CompatStgConApp
-  , pattern CompatStgFCallOp
-  , pattern CompatStgLet
-  , pattern CompatStgLetNoEscape
-  , pattern CompatStgLit
-  , pattern CompatStgLitArg
-  , pattern CompatStgOpApp
-  , pattern CompatStgPrimCallOp
-  , pattern CompatStgPrimOp
-  , pattern CompatStgNonRec
-  , pattern CompatStgRec
-  , pattern CompatStgRhsClosure
-  , pattern CompatStgRhsCon
-  , pattern CompatStgTick
-  , pattern CompatStgTopLifted
-  , pattern CompatStgTopStringLit
-  , pattern CompatStgVarArg
-  , pattern CompatUpdatable
+  , data CompatAlgAlt
+  , data CompatJumpedTo
+  , data CompatLitChar
+  , data CompatLitDouble
+  , data CompatLitFloat
+  , data CompatLitLabel
+  , data CompatLitNullAddr
+  , data CompatLitNumber
+  , data CompatLitRubbish
+  , data CompatLitString
+  , data CompatMultiValAlt
+  , data CompatPolyAlt
+  , data CompatPrimAlt
+  , data CompatReEntrant
+  , data CompatSingleEntry
+  , data CompatStgAlt
+  , data CompatStgApp
+  , data CompatStgCase
+  , data CompatStgConApp
+  , data CompatStgFCallOp
+  , data CompatStgLet
+  , data CompatStgLetNoEscape
+  , data CompatStgLit
+  , data CompatStgLitArg
+  , data CompatStgOpApp
+  , data CompatStgPrimCallOp
+  , data CompatStgPrimOp
+  , data CompatStgNonRec
+  , data CompatStgRec
+  , data CompatStgRhsClosure
+  , data CompatStgRhsCon
+  , data CompatStgTick
+  , data CompatStgTopLifted
+  , data CompatStgTopStringLit
+  , data CompatStgVarArg
+  , data CompatUpdatable
   )
 import GHC.Types.Basic (FunctionOrData (..), Levity (..), isOneShotInfo)
 import GHC.Types.CostCentre (CostCentreStack, isCafCCS, isCurrentCCS, maybeSingletonCCS)
@@ -203,6 +204,8 @@ data St = St
   , stFeat :: !(S.Set String)
   , stErr :: ![String]
   , stCallee :: !(M.Map Word64 CalleeInfo)
+  , stTopOrd :: !(M.Map String Int)
+  , stClaimed :: !(S.Set String)
   , stManifest :: !(M.Map String ManifestConst)
   , stHome :: !(String, String)
   }
@@ -252,7 +255,7 @@ exportModule ei = case reverse (stErr final) of
   [] -> Right doc
   errs -> Left errs
   where
-    (doc, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty M.empty (unit, modName))
+    (doc, final) = runEx build (St M.empty M.empty M.empty M.empty M.empty M.empty S.empty [] M.empty M.empty S.empty M.empty (unit, modName))
     unit = unitString (moduleUnit (eiModule ei))
     modName = moduleNameString (moduleName (eiModule ei))
 
@@ -261,7 +264,8 @@ exportModule ei = case reverse (stErr final) of
       mapM_ recordCallee (eiBinds ei)
       mapM_ localTyCon (eiTyCons ei)
       items <- mapM topItem (eiBinds ei)
-      manis <- getsSt (M.elems . stManifest)
+      -- Emit private ordinals in allocation order within each name.
+      manis <- getsSt (sortOn (\c -> (manifestOrd c, manifestKey c)) . M.elems . stManifest)
       synths <- mapM synthManifest manis
       s <- getsSt id
       -- See Note [External Manifest Constants] in StgToMstg: a
@@ -287,14 +291,16 @@ exportModule ei = case reverse (stErr final) of
 
     -- Top-level identities are fixed before any body is read, so a use that
     -- precedes its definition in document order still resolves.
-    assignTop _ [] = pure ()
+    assignTop counts [] = modifySt $ \s -> s {stTopOrd = counts}
     assignTop counts (i : is) = do
       let n = idName i
           occ = nameOccName n
       if isExternalName n
         then do
           j <- globalId "binding" n
-          modifySt $ \s -> s {stTop = M.insert (key i) j (stTop s)}
+          modifySt $ \s -> s
+            { stTop = M.insert (key i) j (stTop s)
+            , stClaimed = S.insert (nsKey occ) (stClaimed s) }
           assignTop counts is
         else do
           let nk = nsKey occ
@@ -474,36 +480,23 @@ useId i = do
           -- manifest constant resolves to its synthesized home alias,
           -- so the foreign unit never appears as a binder (Rule V3.2)
           -- and no foreign external entry is recorded for it.
-          Just _ -> do
-            j <- manifestAlias i
-            noteManifest i j
-            pure j
+          Just (dc, lits) -> noteManifest i dc lits
           Nothing -> do
             j <- globalId "binding" (idName i)
             external i j
             pure j
       | otherwise -> failWith ("unbound internal binder: " ++ occOf i)
 
--- | The home-unit alias identity for one external manifest constant
--- (see Note [External Manifest Constants] in StgToMstg): the foreign
--- occurrence re-homed under this document's own unit and module, in
--- global-binding shape (no 'ord', so Rule V3.3 skips it). Uses
--- recorded before synthesis resolve to this alias and 'synthManifest'
--- defines it, so the foreign unit never appears as a binder
--- (Rule V3.2) and a '--ref-doc' supplying the foreign module cannot
--- collide with it.
-manifestAlias :: Id -> Ex J
-manifestAlias i = do
+-- See Note [Private identities for manifest constants].
+manifestAlias :: OccName -> Maybe Int -> Ex J
+manifestAlias occ ordinal = do
   (homeUnit, homeMod) <- getsSt stHome
   pure . obj $
     [ ("entity", JStr "binding")
     , ("unit", JStr homeUnit)
     , ("module", JStr homeMod)
     , ("name", JStr (occNameString occ))
-    ]
-      ++ nsFields occ
-  where
-    occ = nameOccName (idName i)
+    ] ++ maybe [] (\n -> [("ord", JNum n)]) ordinal ++ nsFields occ
 
 external :: Id -> J -> Ex ()
 external i j = do
@@ -525,8 +518,6 @@ external i j = do
               ++ repsField
               ++ dj
     modifySt $ \s -> s {stExt = M.insert k entry (stExt s)}
-  -- See Note [External Manifest Constants] in StgToMstg.
-  noteManifest i j
   where
     details = \case
       DataConWorkId dc -> conRef dc >> pure "con-worker"
@@ -549,22 +540,41 @@ external i j = do
 -- binding (see Note [External Manifest Constants] in StgToMstg).
 data ManifestConst = ManifestConst
   { manifestKey :: !String
+  , manifestOrd :: !(Maybe Int)
   , manifestId :: !Id
   , manifestIdent :: !J
   , manifestCon :: !DataCon
   , manifestLits :: ![CompatLiteral]
   }
 
--- | Record an external manifest constant for end-of-module synthesis
--- (see Note [External Manifest Constants] in StgToMstg). Anything
--- outside the manifest subset keeps only its plain external entry.
-noteManifest :: Id -> J -> Ex ()
-noteManifest i j = case manifestConst i of
-  Nothing -> pure ()
-  Just (dc, lits) ->
-    modifySt $ \s -> s {stManifest = M.insert k (ManifestConst k i j dc lits) (stManifest s)}
-  where
-    k = render j
+-- Note [Private identities for manifest constants]
+-- A module can export a wrapper with the same occurrence as the
+-- imported constant it wraps. Key the cache by the original foreign
+-- identity so repeated uses agree and distinct imports stay distinct.
+-- Only the synthesized definition moves into the home module. If the
+-- global name is taken by a top-level definition or an earlier alias,
+-- continue the top-level ordinal supply for that namespace (V3.3).
+-- No foreign binder or GHC Unique reaches the document (V3.2).
+noteManifest :: Id -> DataCon -> [CompatLiteral] -> Ex J
+noteManifest i dc lits = do
+  original <- globalId "binding" (idName i)
+  let origin = render original
+  cached <- getsSt (M.lookup origin . stManifest)
+  case cached of
+    Just entry -> pure (manifestIdent entry)
+    Nothing -> do
+      let occ = nameOccName (idName i)
+          nk = nsKey occ
+      taken <- getsSt (S.member nk . stClaimed)
+      next <- getsSt (M.findWithDefault 0 nk . stTopOrd)
+      let ordinal = if taken then Just next else Nothing
+      j <- manifestAlias occ ordinal
+      let entry = ManifestConst (render j) ordinal i j dc lits
+      modifySt $ \s -> s
+        { stManifest = M.insert origin entry (stManifest s)
+        , stClaimed = S.insert nk (stClaimed s)
+        , stTopOrd = if taken then M.insert nk (next + 1) (stTopOrd s) else stTopOrd s }
+      pure j
 
 -- | The manifest-constant subset of interface unfoldings: a lifted
 -- heap constant whose evaluated unfolding template is a

@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE ExplicitNamespaces #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE PatternSynonyms #-}
 -- The patterns below carry no explicit signatures on purpose (see
@@ -48,42 +49,42 @@ module GhcJvm.Frontend.GhcCompatAdapter
   , CompatLiteral
   , CompatLitNumType
   , CompatUpdateFlag
-  , pattern CompatStgTopLifted
-  , pattern CompatStgTopStringLit
-  , pattern CompatStgNonRec
-  , pattern CompatStgRec
-  , pattern CompatStgRhsClosure
-  , pattern CompatStgRhsCon
-  , pattern CompatStgApp
-  , pattern CompatStgLit
-  , pattern CompatStgConApp
-  , pattern CompatStgOpApp
-  , pattern CompatStgCase
-  , pattern CompatStgLet
-  , pattern CompatStgLetNoEscape
-  , pattern CompatStgTick
-  , pattern CompatStgVarArg
-  , pattern CompatStgLitArg
-  , pattern CompatStgPrimOp
-  , pattern CompatStgPrimCallOp
-  , pattern CompatStgFCallOp
-  , pattern CompatStgAlt
-  , pattern CompatPolyAlt
-  , pattern CompatMultiValAlt
-  , pattern CompatAlgAlt
-  , pattern CompatPrimAlt
-  , pattern CompatReEntrant
-  , pattern CompatUpdatable
-  , pattern CompatSingleEntry
-  , pattern CompatJumpedTo
-  , pattern CompatLitChar
-  , pattern CompatLitNumber
-  , pattern CompatLitString
-  , pattern CompatLitNullAddr
-  , pattern CompatLitRubbish
-  , pattern CompatLitFloat
-  , pattern CompatLitDouble
-  , pattern CompatLitLabel
+  , data CompatStgTopLifted
+  , data CompatStgTopStringLit
+  , data CompatStgNonRec
+  , data CompatStgRec
+  , data CompatStgRhsClosure
+  , data CompatStgRhsCon
+  , data CompatStgApp
+  , data CompatStgLit
+  , data CompatStgConApp
+  , data CompatStgOpApp
+  , data CompatStgCase
+  , data CompatStgLet
+  , data CompatStgLetNoEscape
+  , data CompatStgTick
+  , data CompatStgVarArg
+  , data CompatStgLitArg
+  , data CompatStgPrimOp
+  , data CompatStgPrimCallOp
+  , data CompatStgFCallOp
+  , data CompatStgAlt
+  , data CompatPolyAlt
+  , data CompatMultiValAlt
+  , data CompatAlgAlt
+  , data CompatPrimAlt
+  , data CompatReEntrant
+  , data CompatUpdatable
+  , data CompatSingleEntry
+  , data CompatJumpedTo
+  , data CompatLitChar
+  , data CompatLitNumber
+  , data CompatLitString
+  , data CompatLitNullAddr
+  , data CompatLitRubbish
+  , data CompatLitFloat
+  , data CompatLitDouble
+  , data CompatLitLabel
   , compatLitNumTypeName
   , compatLitNumIsBigNat
     -- * Re-exported codegen-input STG surface
