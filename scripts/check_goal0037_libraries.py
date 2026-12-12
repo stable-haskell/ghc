@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,24 @@ SOURCES = ("ghcd", "codegen", "declscc", "mstg", "jstg", "clr", "llvm", "wasmgc"
 PATTERNS = ("mstg/JvmProduction*Check.hs", "mstg/G37Lib*Check.hs",
             "mstg/StgMultiTargetWasm*Check.hs", "llvm/G37Lib*Check.hs",
             "wasmgc/WasmGcWholeModuleLibCheck.hs")
+
+
+def linux_verifiers(check: str) -> list[str]:
+    """The systemd user manager has its own PATH outside the Nix shell."""
+    if check != "G37LibLlvmNumIntCheck":
+        return []
+    bins = []
+    for tool in ("opt", "llvm-bcanalyzer"):
+        found = shutil.which(tool)
+        if not found:
+            raise SystemExit(f"{check} requires {tool} in the pinned LLVM shell")
+        binary = Path(found).resolve(strict=True)
+        if not binary.is_relative_to("/nix/store") or binary.name != tool:
+            raise SystemExit(f"Expected a Nix LLVM executable for {tool}, found {binary}")
+        bins.append(binary.parent)
+    if bins[0] != bins[1]:
+        raise SystemExit("LLVM verifiers must come from the same Nix bin directory")
+    return [f"--setenv=PATH={bins[0]}"]
 
 
 def run_check(exe: Path) -> None:
@@ -28,6 +47,7 @@ def run_check(exe: Path) -> None:
         # delegated user namespaces must refuse rather than run unconfined.
         subprocess.run([
             "systemd-run", "--user", "--quiet", "--pipe", "--wait", "--collect",
+            *linux_verifiers(exe.name),
             "-p", "PrivateNetwork=yes", "-p", "PrivateTmp=yes", "-p", "ProtectHome=yes",
             "-p", "ProtectSystem=strict", "-p", "NoNewPrivileges=yes",
             "-p", "RestrictAddressFamilies=AF_UNIX", "-p", "MemoryMax=768M",
@@ -54,6 +74,10 @@ def main() -> None:
     missing = requested.difference(src.stem for src in sources)
     if missing:
         raise SystemExit(f"Unknown checks: {sorted(missing)}")
+    if sys.platform == "linux":
+        for source in sources:
+            if not requested or source.stem in requested:
+                linux_verifiers(source.stem)
     includes = os.pathsep.join("native-hs/" + name for name in SOURCES)
     build = ROOT / ".build" / "goal0037"
     build.mkdir(parents=True, exist_ok=True)
