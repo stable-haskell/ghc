@@ -75,7 +75,16 @@ public final class ContinuationOps {
     // One rooted Pap carries both live values at the unmask poll. Its env uses
     // the existing Pap edge protocol, with no separate administrative carrier.
     Pap work = Pap.ofR2(PAP, HANDLER_WORK, handler, continuation, ENV_R2, 1);
-    capture.detach(f);
+    try {
+      capture.detach(f);
+    } catch (IllegalStateException ownerChanged) {
+      // Totality (INV-QUAL-004): a primop status entry never lets a Java
+      // exception escape into the dispatcher. Detach validates before it
+      // commits on the flat path, so a refusal here (a stack mutated
+      // between prepare and detach) is a clean target FAULT with the
+      // owner's own diagnostic text.
+      return f.fault(ownerChanged.getMessage());
+    }
     f.clearResultBank();
     f.r[0] = work;
     f.next = HANDLER;

@@ -381,9 +381,10 @@ public final class ContinuationCapture {
         }
         // CatchStmFrame is a RETURN_POINT with 3REF; its exact identity above
         // is the CATCH_STM barrier (pinned Continuation.c:95-102). Names are
-        // not semantic frame identities. Unknown non-return kinds fail closed.
+        // not semantic frame identities. See Note [Non-return frames are
+        // capture barriers] below.
         if (info.kind != Abi.RETURN_POINT) {
-          throw new Rejected("non-return frame in continuation");
+          throw new Rejected("capture barrier before matching prompt");
         }
         int firstR = r - 1 - info.refSlots;
         int firstW = w - info.wordSlots;
@@ -435,6 +436,24 @@ public final class ContinuationCapture {
       }
     }
   }
+
+  /*
+   * Note [Non-return frames are capture barriers]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Native `captureContinuationAndAbort` (Continuation.c) copies only
+   * RET_BCO/RET_SMALL/RET_BIG return frames; its default case returns NULL
+   * for every other frame, and `stg_control0zh_ll` raises
+   * NoMatchingContinuationPrompt on NULL. A well-formed frame here whose
+   * kind is not RETURN_POINT (geometry corruption has already been
+   * rejected above in both walks) is exactly that default case: the walk
+   * cannot copy past it, so no matching prompt is reachable and the
+   * rejection must carry the barrier text that PromptTagOps converts into
+   * the GHC raise. Reporting a distinct engine fault instead left such
+   * stacks at exit 4, invisible to `catch#` (the w296 cont_missing_prompt_err
+   * burn-down). STOP, ThunkUpdate, Atomically, CatchRetry and CatchStm
+   * frames keep their exact barrier identity above; this note only widens
+   * the same verdict to the remaining non-return kinds.
+   */
 
   /**
    * Zero-allocation backward validation over the initial top segment. On a
@@ -541,9 +560,10 @@ public final class ContinuationCapture {
     }
     // CatchStmFrame is a RETURN_POINT with 3REF; its exact identity above
     // is the CATCH_STM barrier (pinned Continuation.c:95-102). Names are
-    // not semantic frame identities. Unknown non-return kinds fail closed.
+    // not semantic frame identities. See Note [Non-return frames are
+    // capture barriers] in prepare.
     if (info.kind != Abi.RETURN_POINT) {
-      throw new Rejected("non-return frame in continuation");
+      throw new Rejected("capture barrier before matching prompt");
     }
   }
 

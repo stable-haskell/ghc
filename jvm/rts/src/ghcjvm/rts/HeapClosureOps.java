@@ -249,6 +249,20 @@ public final class HeapClosureOps {
       clearStaleRefs(f);
       return Abi.RETURN;
     }
+    // Note [W296 bare FUNCTION entry size]
+    //
+    // A function value reaches this primop either as Pap.ofFunction (size 1
+    // above, pinned by W294) or as its bare FUNCTION entry Info in
+    // eager/direct lanes (the same shape ContinuationOps.applicable and
+    // HeapAddrOps admit as a closure value). Both are the same native FUN
+    // object: one header word, zero captured payload. Non-FUNCTION
+    // descriptors stay refused below: a CONSTRUCTOR/THUNK descriptor alone
+    // is metadata, never a measured closure.
+    if (closure instanceof Info info && info.kind == Abi.FUNCTION && info.code != null) {
+      f.w[0] = HEADER_WORDS;
+      clearStaleRefs(f);
+      return Abi.RETURN;
+    }
     if (!(closure instanceof Con con)) {
       return f.fault("REFUSED: closureSize# on a non-constructor non-THUNK value (partial: ordinary manifest-linked boxed DataCons and dynamic THUNKs only)");
     }

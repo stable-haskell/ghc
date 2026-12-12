@@ -44,9 +44,12 @@ public final class HeapAddrOps {
    * {@code anyToAddr#}: wrap a lifted heap closure in a managed identity
    * address (zero offset).
    *
-   * <p>Accepted input is exactly {@link Con}, {@link Thunk}, or {@link Pap}
-   * (constructors, functions via {@code Pap.ofFunction}, PAPs, and thunks —
-   * constructor-only would be wrong, and functions/PAPs/thunks are opaque
+   * <p>Accepted input is exactly {@link Con}, {@link Thunk}, {@link Pap},
+   * {@link HsArray}, {@link ByteArray}, {@link MutVar}, {@link MVar},
+   * {@link Weak}, or a bare {@link Abi#FUNCTION} {@link Info} entry
+   * (constructors, functions via {@code Pap.ofFunction} or a bare entry
+   * descriptor, PAPs, thunks, and the remaining lifted heap-object carriers
+   * — constructor-only would be wrong, and every accepted shape is opaque
    * identity here, never entered). No force, no chase, no info/state read:
    * the wrapper anchors the exact object behind {@link Addr#managedAddr}.
    *
@@ -57,7 +60,15 @@ public final class HeapAddrOps {
    *     cell, or JDK value); the input is untouched
    */
   public static Addr fromValue(Object value) {
-    if (value instanceof Con || value instanceof Thunk || value instanceof Pap) {
+    // See Note [HeapAddrOps carrier admission] on the class javadoc list:
+    // every genuine heap-object carrier anchors identically; a bare
+    // FUNCTION Info is the entry descriptor a function value rides in
+    // eager/direct lanes (mirroring ContinuationOps.applicable), while
+    // non-FUNCTION descriptors are metadata, never closures.
+    if (value instanceof Con || value instanceof Thunk || value instanceof Pap
+        || value instanceof HsArray || value instanceof ByteArray
+        || value instanceof MutVar || value instanceof MVar || value instanceof Weak
+        || (value instanceof Info info && info.kind == Abi.FUNCTION && info.code != null)) {
       return Addr.managedAddr(value);
     }
     throw failFromValue(value);

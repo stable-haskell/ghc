@@ -34,10 +34,12 @@ package ghcjvm.rts;
  *
  * <p>Admitted lane shapes (Wave 23, Track E): at most 4 scalar lanes ({@code long}
  * word lanes incl. 64-bit opaques, {@code double}/{@code float} lanes) and at most 4
- * reference lanes, restricted to the forty-six shapes below (the Wave 23
+ * reference lanes, restricted to the 130 shapes below (the Wave 23
  * fifteen plus the Track E twenty-four: the missing double+reference pairs
  * and the full word/double scalar cube at arities 3-4; plus the Wave 294
- * seven Float# pairs). Anything else keeps
+ * seven Float# pairs; plus the Wave 296 eighty-four Float#-bearing shapes
+ * completing the full {word, double, float} scalar cube at arities 3-4).
+ * Anything else keeps
  * the eager {@code Fiber.w[]}/{@code r[]} path (fail-closed admission in
  * {@code PureWorkerLowering}).
  */
@@ -672,6 +674,1238 @@ public class UnboxedRet {
     }
   }
 
+  /* Wave 296: the Float# completion of the scalar cube. Track E
+   * completed every word/double shape at arities 3-4 and Wave 294
+   * added the Float# pairs; the shapes below complete the full
+   * {word, double, float} cube at arities 3-4 (every shape naming
+   * at least one Float# lane), so an unboxed-sum worker returning
+   * any flattened scalar lane list over these kinds has an exact
+   * carrier. Field order is per-kind counters in lane order
+   * (w, d, f), matching the carriers above; a Float# lane reads
+   * its raw binary32 bits zero-extended in f.w. */
+
+  /** Lanes in order: long, long, float. */
+  public static final class RetWWF extends UnboxedRet {
+    public final long w0;
+    public final long w1;
+    public final float f0;
+
+    public RetWWF(long w0, long w1, float f0) {
+      this.w0 = w0;
+      this.w1 = w1;
+      this.f0 = f0;
+    }
+  }
+
+  /** Lanes in order: long, double, float. */
+  public static final class RetWDF extends UnboxedRet {
+    public final long w0;
+    public final double d0;
+    public final float f0;
+
+    public RetWDF(long w0, double d0, float f0) {
+      this.w0 = w0;
+      this.d0 = d0;
+      this.f0 = f0;
+    }
+  }
+
+  /** Lanes in order: long, float, long. */
+  public static final class RetWFW extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+    public final long w1;
+
+    public RetWFW(long w0, float f0, long w1) {
+      this.w0 = w0;
+      this.f0 = f0;
+      this.w1 = w1;
+    }
+  }
+
+  /** Lanes in order: long, float, double. */
+  public static final class RetWFD extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+    public final double d0;
+
+    public RetWFD(long w0, float f0, double d0) {
+      this.w0 = w0;
+      this.f0 = f0;
+      this.d0 = d0;
+    }
+  }
+
+  /** Lanes in order: long, float, float. */
+  public static final class RetWFF extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+    public final float f1;
+
+    public RetWFF(long w0, float f0, float f1) {
+      this.w0 = w0;
+      this.f0 = f0;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: double, long, float. */
+  public static final class RetDWF extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+    public final float f0;
+
+    public RetDWF(double d0, long w0, float f0) {
+      this.d0 = d0;
+      this.w0 = w0;
+      this.f0 = f0;
+    }
+  }
+
+  /** Lanes in order: double, double, float. */
+  public static final class RetDDF extends UnboxedRet {
+    public final double d0;
+    public final double d1;
+    public final float f0;
+
+    public RetDDF(double d0, double d1, float f0) {
+      this.d0 = d0;
+      this.d1 = d1;
+      this.f0 = f0;
+    }
+  }
+
+  /** Lanes in order: double, float, long. */
+  public static final class RetDFW extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+    public final long w0;
+
+    public RetDFW(double d0, float f0, long w0) {
+      this.d0 = d0;
+      this.f0 = f0;
+      this.w0 = w0;
+    }
+  }
+
+  /** Lanes in order: double, float, double. */
+  public static final class RetDFD extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+    public final double d1;
+
+    public RetDFD(double d0, float f0, double d1) {
+      this.d0 = d0;
+      this.f0 = f0;
+      this.d1 = d1;
+    }
+  }
+
+  /** Lanes in order: double, float, float. */
+  public static final class RetDFF extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+    public final float f1;
+
+    public RetDFF(double d0, float f0, float f1) {
+      this.d0 = d0;
+      this.f0 = f0;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: float, long, long. */
+  public static final class RetFWW extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+    public final long w1;
+
+    public RetFWW(float f0, long w0, long w1) {
+      this.f0 = f0;
+      this.w0 = w0;
+      this.w1 = w1;
+    }
+  }
+
+  /** Lanes in order: float, long, double. */
+  public static final class RetFWD extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+    public final double d0;
+
+    public RetFWD(float f0, long w0, double d0) {
+      this.f0 = f0;
+      this.w0 = w0;
+      this.d0 = d0;
+    }
+  }
+
+  /** Lanes in order: float, long, float. */
+  public static final class RetFWF extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+    public final float f1;
+
+    public RetFWF(float f0, long w0, float f1) {
+      this.f0 = f0;
+      this.w0 = w0;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: float, double, long. */
+  public static final class RetFDW extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+    public final long w0;
+
+    public RetFDW(float f0, double d0, long w0) {
+      this.f0 = f0;
+      this.d0 = d0;
+      this.w0 = w0;
+    }
+  }
+
+  /** Lanes in order: float, double, double. */
+  public static final class RetFDD extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+    public final double d1;
+
+    public RetFDD(float f0, double d0, double d1) {
+      this.f0 = f0;
+      this.d0 = d0;
+      this.d1 = d1;
+    }
+  }
+
+  /** Lanes in order: float, double, float. */
+  public static final class RetFDF extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+    public final float f1;
+
+    public RetFDF(float f0, double d0, float f1) {
+      this.f0 = f0;
+      this.d0 = d0;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: float, float, long. */
+  public static final class RetFFW extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+    public final long w0;
+
+    public RetFFW(float f0, float f1, long w0) {
+      this.f0 = f0;
+      this.f1 = f1;
+      this.w0 = w0;
+    }
+  }
+
+  /** Lanes in order: float, float, double. */
+  public static final class RetFFD extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+    public final double d0;
+
+    public RetFFD(float f0, float f1, double d0) {
+      this.f0 = f0;
+      this.f1 = f1;
+      this.d0 = d0;
+    }
+  }
+
+  /** Lanes in order: float, float, float. */
+  public static final class RetFFF extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+    public final float f2;
+
+    public RetFFF(float f0, float f1, float f2) {
+      this.f0 = f0;
+      this.f1 = f1;
+      this.f2 = f2;
+    }
+  }
+
+  /** Lanes in order: long, long, long, float. */
+  public static final class RetWWWF extends UnboxedRet {
+    public final long w0;
+    public final long w1;
+    public final long w2;
+    public final float f0;
+
+    public RetWWWF(long w0, long w1, long w2, float f0) {
+      this.w0 = w0;
+      this.w1 = w1;
+      this.w2 = w2;
+      this.f0 = f0;
+    }
+  }
+
+  /** Lanes in order: long, long, double, float. */
+  public static final class RetWWDF extends UnboxedRet {
+    public final long w0;
+    public final long w1;
+    public final double d0;
+    public final float f0;
+
+    public RetWWDF(long w0, long w1, double d0, float f0) {
+      this.w0 = w0;
+      this.w1 = w1;
+      this.d0 = d0;
+      this.f0 = f0;
+    }
+  }
+
+  /** Lanes in order: long, long, float, long. */
+  public static final class RetWWFW extends UnboxedRet {
+    public final long w0;
+    public final long w1;
+    public final float f0;
+    public final long w2;
+
+    public RetWWFW(long w0, long w1, float f0, long w2) {
+      this.w0 = w0;
+      this.w1 = w1;
+      this.f0 = f0;
+      this.w2 = w2;
+    }
+  }
+
+  /** Lanes in order: long, long, float, double. */
+  public static final class RetWWFD extends UnboxedRet {
+    public final long w0;
+    public final long w1;
+    public final float f0;
+    public final double d0;
+
+    public RetWWFD(long w0, long w1, float f0, double d0) {
+      this.w0 = w0;
+      this.w1 = w1;
+      this.f0 = f0;
+      this.d0 = d0;
+    }
+  }
+
+  /** Lanes in order: long, long, float, float. */
+  public static final class RetWWFF extends UnboxedRet {
+    public final long w0;
+    public final long w1;
+    public final float f0;
+    public final float f1;
+
+    public RetWWFF(long w0, long w1, float f0, float f1) {
+      this.w0 = w0;
+      this.w1 = w1;
+      this.f0 = f0;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: long, double, long, float. */
+  public static final class RetWDWF extends UnboxedRet {
+    public final long w0;
+    public final double d0;
+    public final long w1;
+    public final float f0;
+
+    public RetWDWF(long w0, double d0, long w1, float f0) {
+      this.w0 = w0;
+      this.d0 = d0;
+      this.w1 = w1;
+      this.f0 = f0;
+    }
+  }
+
+  /** Lanes in order: long, double, double, float. */
+  public static final class RetWDDF extends UnboxedRet {
+    public final long w0;
+    public final double d0;
+    public final double d1;
+    public final float f0;
+
+    public RetWDDF(long w0, double d0, double d1, float f0) {
+      this.w0 = w0;
+      this.d0 = d0;
+      this.d1 = d1;
+      this.f0 = f0;
+    }
+  }
+
+  /** Lanes in order: long, double, float, long. */
+  public static final class RetWDFW extends UnboxedRet {
+    public final long w0;
+    public final double d0;
+    public final float f0;
+    public final long w1;
+
+    public RetWDFW(long w0, double d0, float f0, long w1) {
+      this.w0 = w0;
+      this.d0 = d0;
+      this.f0 = f0;
+      this.w1 = w1;
+    }
+  }
+
+  /** Lanes in order: long, double, float, double. */
+  public static final class RetWDFD extends UnboxedRet {
+    public final long w0;
+    public final double d0;
+    public final float f0;
+    public final double d1;
+
+    public RetWDFD(long w0, double d0, float f0, double d1) {
+      this.w0 = w0;
+      this.d0 = d0;
+      this.f0 = f0;
+      this.d1 = d1;
+    }
+  }
+
+  /** Lanes in order: long, double, float, float. */
+  public static final class RetWDFF extends UnboxedRet {
+    public final long w0;
+    public final double d0;
+    public final float f0;
+    public final float f1;
+
+    public RetWDFF(long w0, double d0, float f0, float f1) {
+      this.w0 = w0;
+      this.d0 = d0;
+      this.f0 = f0;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: long, float, long, long. */
+  public static final class RetWFWW extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+    public final long w1;
+    public final long w2;
+
+    public RetWFWW(long w0, float f0, long w1, long w2) {
+      this.w0 = w0;
+      this.f0 = f0;
+      this.w1 = w1;
+      this.w2 = w2;
+    }
+  }
+
+  /** Lanes in order: long, float, long, double. */
+  public static final class RetWFWD extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+    public final long w1;
+    public final double d0;
+
+    public RetWFWD(long w0, float f0, long w1, double d0) {
+      this.w0 = w0;
+      this.f0 = f0;
+      this.w1 = w1;
+      this.d0 = d0;
+    }
+  }
+
+  /** Lanes in order: long, float, long, float. */
+  public static final class RetWFWF extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+    public final long w1;
+    public final float f1;
+
+    public RetWFWF(long w0, float f0, long w1, float f1) {
+      this.w0 = w0;
+      this.f0 = f0;
+      this.w1 = w1;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: long, float, double, long. */
+  public static final class RetWFDW extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+    public final double d0;
+    public final long w1;
+
+    public RetWFDW(long w0, float f0, double d0, long w1) {
+      this.w0 = w0;
+      this.f0 = f0;
+      this.d0 = d0;
+      this.w1 = w1;
+    }
+  }
+
+  /** Lanes in order: long, float, double, double. */
+  public static final class RetWFDD extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+    public final double d0;
+    public final double d1;
+
+    public RetWFDD(long w0, float f0, double d0, double d1) {
+      this.w0 = w0;
+      this.f0 = f0;
+      this.d0 = d0;
+      this.d1 = d1;
+    }
+  }
+
+  /** Lanes in order: long, float, double, float. */
+  public static final class RetWFDF extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+    public final double d0;
+    public final float f1;
+
+    public RetWFDF(long w0, float f0, double d0, float f1) {
+      this.w0 = w0;
+      this.f0 = f0;
+      this.d0 = d0;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: long, float, float, long. */
+  public static final class RetWFFW extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+    public final float f1;
+    public final long w1;
+
+    public RetWFFW(long w0, float f0, float f1, long w1) {
+      this.w0 = w0;
+      this.f0 = f0;
+      this.f1 = f1;
+      this.w1 = w1;
+    }
+  }
+
+  /** Lanes in order: long, float, float, double. */
+  public static final class RetWFFD extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+    public final float f1;
+    public final double d0;
+
+    public RetWFFD(long w0, float f0, float f1, double d0) {
+      this.w0 = w0;
+      this.f0 = f0;
+      this.f1 = f1;
+      this.d0 = d0;
+    }
+  }
+
+  /** Lanes in order: long, float, float, float. */
+  public static final class RetWFFF extends UnboxedRet {
+    public final long w0;
+    public final float f0;
+    public final float f1;
+    public final float f2;
+
+    public RetWFFF(long w0, float f0, float f1, float f2) {
+      this.w0 = w0;
+      this.f0 = f0;
+      this.f1 = f1;
+      this.f2 = f2;
+    }
+  }
+
+  /** Lanes in order: double, long, long, float. */
+  public static final class RetDWWF extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+    public final long w1;
+    public final float f0;
+
+    public RetDWWF(double d0, long w0, long w1, float f0) {
+      this.d0 = d0;
+      this.w0 = w0;
+      this.w1 = w1;
+      this.f0 = f0;
+    }
+  }
+
+  /** Lanes in order: double, long, double, float. */
+  public static final class RetDWDF extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+    public final double d1;
+    public final float f0;
+
+    public RetDWDF(double d0, long w0, double d1, float f0) {
+      this.d0 = d0;
+      this.w0 = w0;
+      this.d1 = d1;
+      this.f0 = f0;
+    }
+  }
+
+  /** Lanes in order: double, long, float, long. */
+  public static final class RetDWFW extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+    public final float f0;
+    public final long w1;
+
+    public RetDWFW(double d0, long w0, float f0, long w1) {
+      this.d0 = d0;
+      this.w0 = w0;
+      this.f0 = f0;
+      this.w1 = w1;
+    }
+  }
+
+  /** Lanes in order: double, long, float, double. */
+  public static final class RetDWFD extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+    public final float f0;
+    public final double d1;
+
+    public RetDWFD(double d0, long w0, float f0, double d1) {
+      this.d0 = d0;
+      this.w0 = w0;
+      this.f0 = f0;
+      this.d1 = d1;
+    }
+  }
+
+  /** Lanes in order: double, long, float, float. */
+  public static final class RetDWFF extends UnboxedRet {
+    public final double d0;
+    public final long w0;
+    public final float f0;
+    public final float f1;
+
+    public RetDWFF(double d0, long w0, float f0, float f1) {
+      this.d0 = d0;
+      this.w0 = w0;
+      this.f0 = f0;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: double, double, long, float. */
+  public static final class RetDDWF extends UnboxedRet {
+    public final double d0;
+    public final double d1;
+    public final long w0;
+    public final float f0;
+
+    public RetDDWF(double d0, double d1, long w0, float f0) {
+      this.d0 = d0;
+      this.d1 = d1;
+      this.w0 = w0;
+      this.f0 = f0;
+    }
+  }
+
+  /** Lanes in order: double, double, double, float. */
+  public static final class RetDDDF extends UnboxedRet {
+    public final double d0;
+    public final double d1;
+    public final double d2;
+    public final float f0;
+
+    public RetDDDF(double d0, double d1, double d2, float f0) {
+      this.d0 = d0;
+      this.d1 = d1;
+      this.d2 = d2;
+      this.f0 = f0;
+    }
+  }
+
+  /** Lanes in order: double, double, float, long. */
+  public static final class RetDDFW extends UnboxedRet {
+    public final double d0;
+    public final double d1;
+    public final float f0;
+    public final long w0;
+
+    public RetDDFW(double d0, double d1, float f0, long w0) {
+      this.d0 = d0;
+      this.d1 = d1;
+      this.f0 = f0;
+      this.w0 = w0;
+    }
+  }
+
+  /** Lanes in order: double, double, float, double. */
+  public static final class RetDDFD extends UnboxedRet {
+    public final double d0;
+    public final double d1;
+    public final float f0;
+    public final double d2;
+
+    public RetDDFD(double d0, double d1, float f0, double d2) {
+      this.d0 = d0;
+      this.d1 = d1;
+      this.f0 = f0;
+      this.d2 = d2;
+    }
+  }
+
+  /** Lanes in order: double, double, float, float. */
+  public static final class RetDDFF extends UnboxedRet {
+    public final double d0;
+    public final double d1;
+    public final float f0;
+    public final float f1;
+
+    public RetDDFF(double d0, double d1, float f0, float f1) {
+      this.d0 = d0;
+      this.d1 = d1;
+      this.f0 = f0;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: double, float, long, long. */
+  public static final class RetDFWW extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+    public final long w0;
+    public final long w1;
+
+    public RetDFWW(double d0, float f0, long w0, long w1) {
+      this.d0 = d0;
+      this.f0 = f0;
+      this.w0 = w0;
+      this.w1 = w1;
+    }
+  }
+
+  /** Lanes in order: double, float, long, double. */
+  public static final class RetDFWD extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+    public final long w0;
+    public final double d1;
+
+    public RetDFWD(double d0, float f0, long w0, double d1) {
+      this.d0 = d0;
+      this.f0 = f0;
+      this.w0 = w0;
+      this.d1 = d1;
+    }
+  }
+
+  /** Lanes in order: double, float, long, float. */
+  public static final class RetDFWF extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+    public final long w0;
+    public final float f1;
+
+    public RetDFWF(double d0, float f0, long w0, float f1) {
+      this.d0 = d0;
+      this.f0 = f0;
+      this.w0 = w0;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: double, float, double, long. */
+  public static final class RetDFDW extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+    public final double d1;
+    public final long w0;
+
+    public RetDFDW(double d0, float f0, double d1, long w0) {
+      this.d0 = d0;
+      this.f0 = f0;
+      this.d1 = d1;
+      this.w0 = w0;
+    }
+  }
+
+  /** Lanes in order: double, float, double, double. */
+  public static final class RetDFDD extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+    public final double d1;
+    public final double d2;
+
+    public RetDFDD(double d0, float f0, double d1, double d2) {
+      this.d0 = d0;
+      this.f0 = f0;
+      this.d1 = d1;
+      this.d2 = d2;
+    }
+  }
+
+  /** Lanes in order: double, float, double, float. */
+  public static final class RetDFDF extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+    public final double d1;
+    public final float f1;
+
+    public RetDFDF(double d0, float f0, double d1, float f1) {
+      this.d0 = d0;
+      this.f0 = f0;
+      this.d1 = d1;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: double, float, float, long. */
+  public static final class RetDFFW extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+    public final float f1;
+    public final long w0;
+
+    public RetDFFW(double d0, float f0, float f1, long w0) {
+      this.d0 = d0;
+      this.f0 = f0;
+      this.f1 = f1;
+      this.w0 = w0;
+    }
+  }
+
+  /** Lanes in order: double, float, float, double. */
+  public static final class RetDFFD extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+    public final float f1;
+    public final double d1;
+
+    public RetDFFD(double d0, float f0, float f1, double d1) {
+      this.d0 = d0;
+      this.f0 = f0;
+      this.f1 = f1;
+      this.d1 = d1;
+    }
+  }
+
+  /** Lanes in order: double, float, float, float. */
+  public static final class RetDFFF extends UnboxedRet {
+    public final double d0;
+    public final float f0;
+    public final float f1;
+    public final float f2;
+
+    public RetDFFF(double d0, float f0, float f1, float f2) {
+      this.d0 = d0;
+      this.f0 = f0;
+      this.f1 = f1;
+      this.f2 = f2;
+    }
+  }
+
+  /** Lanes in order: float, long, long, long. */
+  public static final class RetFWWW extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+    public final long w1;
+    public final long w2;
+
+    public RetFWWW(float f0, long w0, long w1, long w2) {
+      this.f0 = f0;
+      this.w0 = w0;
+      this.w1 = w1;
+      this.w2 = w2;
+    }
+  }
+
+  /** Lanes in order: float, long, long, double. */
+  public static final class RetFWWD extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+    public final long w1;
+    public final double d0;
+
+    public RetFWWD(float f0, long w0, long w1, double d0) {
+      this.f0 = f0;
+      this.w0 = w0;
+      this.w1 = w1;
+      this.d0 = d0;
+    }
+  }
+
+  /** Lanes in order: float, long, long, float. */
+  public static final class RetFWWF extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+    public final long w1;
+    public final float f1;
+
+    public RetFWWF(float f0, long w0, long w1, float f1) {
+      this.f0 = f0;
+      this.w0 = w0;
+      this.w1 = w1;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: float, long, double, long. */
+  public static final class RetFWDW extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+    public final double d0;
+    public final long w1;
+
+    public RetFWDW(float f0, long w0, double d0, long w1) {
+      this.f0 = f0;
+      this.w0 = w0;
+      this.d0 = d0;
+      this.w1 = w1;
+    }
+  }
+
+  /** Lanes in order: float, long, double, double. */
+  public static final class RetFWDD extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+    public final double d0;
+    public final double d1;
+
+    public RetFWDD(float f0, long w0, double d0, double d1) {
+      this.f0 = f0;
+      this.w0 = w0;
+      this.d0 = d0;
+      this.d1 = d1;
+    }
+  }
+
+  /** Lanes in order: float, long, double, float. */
+  public static final class RetFWDF extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+    public final double d0;
+    public final float f1;
+
+    public RetFWDF(float f0, long w0, double d0, float f1) {
+      this.f0 = f0;
+      this.w0 = w0;
+      this.d0 = d0;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: float, long, float, long. */
+  public static final class RetFWFW extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+    public final float f1;
+    public final long w1;
+
+    public RetFWFW(float f0, long w0, float f1, long w1) {
+      this.f0 = f0;
+      this.w0 = w0;
+      this.f1 = f1;
+      this.w1 = w1;
+    }
+  }
+
+  /** Lanes in order: float, long, float, double. */
+  public static final class RetFWFD extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+    public final float f1;
+    public final double d0;
+
+    public RetFWFD(float f0, long w0, float f1, double d0) {
+      this.f0 = f0;
+      this.w0 = w0;
+      this.f1 = f1;
+      this.d0 = d0;
+    }
+  }
+
+  /** Lanes in order: float, long, float, float. */
+  public static final class RetFWFF extends UnboxedRet {
+    public final float f0;
+    public final long w0;
+    public final float f1;
+    public final float f2;
+
+    public RetFWFF(float f0, long w0, float f1, float f2) {
+      this.f0 = f0;
+      this.w0 = w0;
+      this.f1 = f1;
+      this.f2 = f2;
+    }
+  }
+
+  /** Lanes in order: float, double, long, long. */
+  public static final class RetFDWW extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+    public final long w0;
+    public final long w1;
+
+    public RetFDWW(float f0, double d0, long w0, long w1) {
+      this.f0 = f0;
+      this.d0 = d0;
+      this.w0 = w0;
+      this.w1 = w1;
+    }
+  }
+
+  /** Lanes in order: float, double, long, double. */
+  public static final class RetFDWD extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+    public final long w0;
+    public final double d1;
+
+    public RetFDWD(float f0, double d0, long w0, double d1) {
+      this.f0 = f0;
+      this.d0 = d0;
+      this.w0 = w0;
+      this.d1 = d1;
+    }
+  }
+
+  /** Lanes in order: float, double, long, float. */
+  public static final class RetFDWF extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+    public final long w0;
+    public final float f1;
+
+    public RetFDWF(float f0, double d0, long w0, float f1) {
+      this.f0 = f0;
+      this.d0 = d0;
+      this.w0 = w0;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: float, double, double, long. */
+  public static final class RetFDDW extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+    public final double d1;
+    public final long w0;
+
+    public RetFDDW(float f0, double d0, double d1, long w0) {
+      this.f0 = f0;
+      this.d0 = d0;
+      this.d1 = d1;
+      this.w0 = w0;
+    }
+  }
+
+  /** Lanes in order: float, double, double, double. */
+  public static final class RetFDDD extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+    public final double d1;
+    public final double d2;
+
+    public RetFDDD(float f0, double d0, double d1, double d2) {
+      this.f0 = f0;
+      this.d0 = d0;
+      this.d1 = d1;
+      this.d2 = d2;
+    }
+  }
+
+  /** Lanes in order: float, double, double, float. */
+  public static final class RetFDDF extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+    public final double d1;
+    public final float f1;
+
+    public RetFDDF(float f0, double d0, double d1, float f1) {
+      this.f0 = f0;
+      this.d0 = d0;
+      this.d1 = d1;
+      this.f1 = f1;
+    }
+  }
+
+  /** Lanes in order: float, double, float, long. */
+  public static final class RetFDFW extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+    public final float f1;
+    public final long w0;
+
+    public RetFDFW(float f0, double d0, float f1, long w0) {
+      this.f0 = f0;
+      this.d0 = d0;
+      this.f1 = f1;
+      this.w0 = w0;
+    }
+  }
+
+  /** Lanes in order: float, double, float, double. */
+  public static final class RetFDFD extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+    public final float f1;
+    public final double d1;
+
+    public RetFDFD(float f0, double d0, float f1, double d1) {
+      this.f0 = f0;
+      this.d0 = d0;
+      this.f1 = f1;
+      this.d1 = d1;
+    }
+  }
+
+  /** Lanes in order: float, double, float, float. */
+  public static final class RetFDFF extends UnboxedRet {
+    public final float f0;
+    public final double d0;
+    public final float f1;
+    public final float f2;
+
+    public RetFDFF(float f0, double d0, float f1, float f2) {
+      this.f0 = f0;
+      this.d0 = d0;
+      this.f1 = f1;
+      this.f2 = f2;
+    }
+  }
+
+  /** Lanes in order: float, float, long, long. */
+  public static final class RetFFWW extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+    public final long w0;
+    public final long w1;
+
+    public RetFFWW(float f0, float f1, long w0, long w1) {
+      this.f0 = f0;
+      this.f1 = f1;
+      this.w0 = w0;
+      this.w1 = w1;
+    }
+  }
+
+  /** Lanes in order: float, float, long, double. */
+  public static final class RetFFWD extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+    public final long w0;
+    public final double d0;
+
+    public RetFFWD(float f0, float f1, long w0, double d0) {
+      this.f0 = f0;
+      this.f1 = f1;
+      this.w0 = w0;
+      this.d0 = d0;
+    }
+  }
+
+  /** Lanes in order: float, float, long, float. */
+  public static final class RetFFWF extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+    public final long w0;
+    public final float f2;
+
+    public RetFFWF(float f0, float f1, long w0, float f2) {
+      this.f0 = f0;
+      this.f1 = f1;
+      this.w0 = w0;
+      this.f2 = f2;
+    }
+  }
+
+  /** Lanes in order: float, float, double, long. */
+  public static final class RetFFDW extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+    public final double d0;
+    public final long w0;
+
+    public RetFFDW(float f0, float f1, double d0, long w0) {
+      this.f0 = f0;
+      this.f1 = f1;
+      this.d0 = d0;
+      this.w0 = w0;
+    }
+  }
+
+  /** Lanes in order: float, float, double, double. */
+  public static final class RetFFDD extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+    public final double d0;
+    public final double d1;
+
+    public RetFFDD(float f0, float f1, double d0, double d1) {
+      this.f0 = f0;
+      this.f1 = f1;
+      this.d0 = d0;
+      this.d1 = d1;
+    }
+  }
+
+  /** Lanes in order: float, float, double, float. */
+  public static final class RetFFDF extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+    public final double d0;
+    public final float f2;
+
+    public RetFFDF(float f0, float f1, double d0, float f2) {
+      this.f0 = f0;
+      this.f1 = f1;
+      this.d0 = d0;
+      this.f2 = f2;
+    }
+  }
+
+  /** Lanes in order: float, float, float, long. */
+  public static final class RetFFFW extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+    public final float f2;
+    public final long w0;
+
+    public RetFFFW(float f0, float f1, float f2, long w0) {
+      this.f0 = f0;
+      this.f1 = f1;
+      this.f2 = f2;
+      this.w0 = w0;
+    }
+  }
+
+  /** Lanes in order: float, float, float, double. */
+  public static final class RetFFFD extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+    public final float f2;
+    public final double d0;
+
+    public RetFFFD(float f0, float f1, float f2, double d0) {
+      this.f0 = f0;
+      this.f1 = f1;
+      this.f2 = f2;
+      this.d0 = d0;
+    }
+  }
+
+  /** Lanes in order: float, float, float, float. */
+  public static final class RetFFFF extends UnboxedRet {
+    public final float f0;
+    public final float f1;
+    public final float f2;
+    public final float f3;
+
+    public RetFFFF(float f0, float f1, float f2, float f3) {
+      this.f0 = f0;
+      this.f1 = f1;
+      this.f2 = f2;
+      this.f3 = f3;
+    }
+  }
+
   /**
    * Build the carrier for a completed eager call from the register banks:
    * word lanes from {@code f.w[0..n)}, reference lanes via {@link
@@ -937,6 +2171,258 @@ public class UnboxedRet {
     if (carrier == RetDF.class) {
       return new RetDF(Double.longBitsToDouble(f.w[0]),
           Float.intBitsToFloat((int) f.w[1]));
+    }
+    if (carrier == RetWWF.class) {
+      return new RetWWF(f.w[0], f.w[1], Float.intBitsToFloat((int) f.w[2]));
+    }
+    if (carrier == RetWDF.class) {
+      return new RetWDF(f.w[0], Double.longBitsToDouble(f.w[1]), Float.intBitsToFloat((int) f.w[2]));
+    }
+    if (carrier == RetWFW.class) {
+      return new RetWFW(f.w[0], Float.intBitsToFloat((int) f.w[1]), f.w[2]);
+    }
+    if (carrier == RetWFD.class) {
+      return new RetWFD(f.w[0], Float.intBitsToFloat((int) f.w[1]), Double.longBitsToDouble(f.w[2]));
+    }
+    if (carrier == RetWFF.class) {
+      return new RetWFF(f.w[0], Float.intBitsToFloat((int) f.w[1]), Float.intBitsToFloat((int) f.w[2]));
+    }
+    if (carrier == RetDWF.class) {
+      return new RetDWF(Double.longBitsToDouble(f.w[0]), f.w[1], Float.intBitsToFloat((int) f.w[2]));
+    }
+    if (carrier == RetDDF.class) {
+      return new RetDDF(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]), Float.intBitsToFloat((int) f.w[2]));
+    }
+    if (carrier == RetDFW.class) {
+      return new RetDFW(Double.longBitsToDouble(f.w[0]), Float.intBitsToFloat((int) f.w[1]), f.w[2]);
+    }
+    if (carrier == RetDFD.class) {
+      return new RetDFD(Double.longBitsToDouble(f.w[0]), Float.intBitsToFloat((int) f.w[1]), Double.longBitsToDouble(f.w[2]));
+    }
+    if (carrier == RetDFF.class) {
+      return new RetDFF(Double.longBitsToDouble(f.w[0]), Float.intBitsToFloat((int) f.w[1]), Float.intBitsToFloat((int) f.w[2]));
+    }
+    if (carrier == RetFWW.class) {
+      return new RetFWW(Float.intBitsToFloat((int) f.w[0]), f.w[1], f.w[2]);
+    }
+    if (carrier == RetFWD.class) {
+      return new RetFWD(Float.intBitsToFloat((int) f.w[0]), f.w[1], Double.longBitsToDouble(f.w[2]));
+    }
+    if (carrier == RetFWF.class) {
+      return new RetFWF(Float.intBitsToFloat((int) f.w[0]), f.w[1], Float.intBitsToFloat((int) f.w[2]));
+    }
+    if (carrier == RetFDW.class) {
+      return new RetFDW(Float.intBitsToFloat((int) f.w[0]), Double.longBitsToDouble(f.w[1]), f.w[2]);
+    }
+    if (carrier == RetFDD.class) {
+      return new RetFDD(Float.intBitsToFloat((int) f.w[0]), Double.longBitsToDouble(f.w[1]), Double.longBitsToDouble(f.w[2]));
+    }
+    if (carrier == RetFDF.class) {
+      return new RetFDF(Float.intBitsToFloat((int) f.w[0]), Double.longBitsToDouble(f.w[1]), Float.intBitsToFloat((int) f.w[2]));
+    }
+    if (carrier == RetFFW.class) {
+      return new RetFFW(Float.intBitsToFloat((int) f.w[0]), Float.intBitsToFloat((int) f.w[1]), f.w[2]);
+    }
+    if (carrier == RetFFD.class) {
+      return new RetFFD(Float.intBitsToFloat((int) f.w[0]), Float.intBitsToFloat((int) f.w[1]), Double.longBitsToDouble(f.w[2]));
+    }
+    if (carrier == RetFFF.class) {
+      return new RetFFF(Float.intBitsToFloat((int) f.w[0]), Float.intBitsToFloat((int) f.w[1]), Float.intBitsToFloat((int) f.w[2]));
+    }
+    if (carrier == RetWWWF.class) {
+      return new RetWWWF(f.w[0], f.w[1], f.w[2], Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetWWDF.class) {
+      return new RetWWDF(f.w[0], f.w[1], Double.longBitsToDouble(f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetWWFW.class) {
+      return new RetWWFW(f.w[0], f.w[1], Float.intBitsToFloat((int) f.w[2]), f.w[3]);
+    }
+    if (carrier == RetWWFD.class) {
+      return new RetWWFD(f.w[0], f.w[1], Float.intBitsToFloat((int) f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetWWFF.class) {
+      return new RetWWFF(f.w[0], f.w[1], Float.intBitsToFloat((int) f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetWDWF.class) {
+      return new RetWDWF(f.w[0], Double.longBitsToDouble(f.w[1]), f.w[2], Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetWDDF.class) {
+      return new RetWDDF(f.w[0], Double.longBitsToDouble(f.w[1]), Double.longBitsToDouble(f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetWDFW.class) {
+      return new RetWDFW(f.w[0], Double.longBitsToDouble(f.w[1]), Float.intBitsToFloat((int) f.w[2]), f.w[3]);
+    }
+    if (carrier == RetWDFD.class) {
+      return new RetWDFD(f.w[0], Double.longBitsToDouble(f.w[1]), Float.intBitsToFloat((int) f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetWDFF.class) {
+      return new RetWDFF(f.w[0], Double.longBitsToDouble(f.w[1]), Float.intBitsToFloat((int) f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetWFWW.class) {
+      return new RetWFWW(f.w[0], Float.intBitsToFloat((int) f.w[1]), f.w[2], f.w[3]);
+    }
+    if (carrier == RetWFWD.class) {
+      return new RetWFWD(f.w[0], Float.intBitsToFloat((int) f.w[1]), f.w[2], Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetWFWF.class) {
+      return new RetWFWF(f.w[0], Float.intBitsToFloat((int) f.w[1]), f.w[2], Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetWFDW.class) {
+      return new RetWFDW(f.w[0], Float.intBitsToFloat((int) f.w[1]), Double.longBitsToDouble(f.w[2]), f.w[3]);
+    }
+    if (carrier == RetWFDD.class) {
+      return new RetWFDD(f.w[0], Float.intBitsToFloat((int) f.w[1]), Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetWFDF.class) {
+      return new RetWFDF(f.w[0], Float.intBitsToFloat((int) f.w[1]), Double.longBitsToDouble(f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetWFFW.class) {
+      return new RetWFFW(f.w[0], Float.intBitsToFloat((int) f.w[1]), Float.intBitsToFloat((int) f.w[2]), f.w[3]);
+    }
+    if (carrier == RetWFFD.class) {
+      return new RetWFFD(f.w[0], Float.intBitsToFloat((int) f.w[1]), Float.intBitsToFloat((int) f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetWFFF.class) {
+      return new RetWFFF(f.w[0], Float.intBitsToFloat((int) f.w[1]), Float.intBitsToFloat((int) f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetDWWF.class) {
+      return new RetDWWF(Double.longBitsToDouble(f.w[0]), f.w[1], f.w[2], Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetDWDF.class) {
+      return new RetDWDF(Double.longBitsToDouble(f.w[0]), f.w[1], Double.longBitsToDouble(f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetDWFW.class) {
+      return new RetDWFW(Double.longBitsToDouble(f.w[0]), f.w[1], Float.intBitsToFloat((int) f.w[2]), f.w[3]);
+    }
+    if (carrier == RetDWFD.class) {
+      return new RetDWFD(Double.longBitsToDouble(f.w[0]), f.w[1], Float.intBitsToFloat((int) f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetDWFF.class) {
+      return new RetDWFF(Double.longBitsToDouble(f.w[0]), f.w[1], Float.intBitsToFloat((int) f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetDDWF.class) {
+      return new RetDDWF(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]), f.w[2], Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetDDDF.class) {
+      return new RetDDDF(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]), Double.longBitsToDouble(f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetDDFW.class) {
+      return new RetDDFW(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]), Float.intBitsToFloat((int) f.w[2]), f.w[3]);
+    }
+    if (carrier == RetDDFD.class) {
+      return new RetDDFD(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]), Float.intBitsToFloat((int) f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetDDFF.class) {
+      return new RetDDFF(Double.longBitsToDouble(f.w[0]), Double.longBitsToDouble(f.w[1]), Float.intBitsToFloat((int) f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetDFWW.class) {
+      return new RetDFWW(Double.longBitsToDouble(f.w[0]), Float.intBitsToFloat((int) f.w[1]), f.w[2], f.w[3]);
+    }
+    if (carrier == RetDFWD.class) {
+      return new RetDFWD(Double.longBitsToDouble(f.w[0]), Float.intBitsToFloat((int) f.w[1]), f.w[2], Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetDFWF.class) {
+      return new RetDFWF(Double.longBitsToDouble(f.w[0]), Float.intBitsToFloat((int) f.w[1]), f.w[2], Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetDFDW.class) {
+      return new RetDFDW(Double.longBitsToDouble(f.w[0]), Float.intBitsToFloat((int) f.w[1]), Double.longBitsToDouble(f.w[2]), f.w[3]);
+    }
+    if (carrier == RetDFDD.class) {
+      return new RetDFDD(Double.longBitsToDouble(f.w[0]), Float.intBitsToFloat((int) f.w[1]), Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetDFDF.class) {
+      return new RetDFDF(Double.longBitsToDouble(f.w[0]), Float.intBitsToFloat((int) f.w[1]), Double.longBitsToDouble(f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetDFFW.class) {
+      return new RetDFFW(Double.longBitsToDouble(f.w[0]), Float.intBitsToFloat((int) f.w[1]), Float.intBitsToFloat((int) f.w[2]), f.w[3]);
+    }
+    if (carrier == RetDFFD.class) {
+      return new RetDFFD(Double.longBitsToDouble(f.w[0]), Float.intBitsToFloat((int) f.w[1]), Float.intBitsToFloat((int) f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetDFFF.class) {
+      return new RetDFFF(Double.longBitsToDouble(f.w[0]), Float.intBitsToFloat((int) f.w[1]), Float.intBitsToFloat((int) f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetFWWW.class) {
+      return new RetFWWW(Float.intBitsToFloat((int) f.w[0]), f.w[1], f.w[2], f.w[3]);
+    }
+    if (carrier == RetFWWD.class) {
+      return new RetFWWD(Float.intBitsToFloat((int) f.w[0]), f.w[1], f.w[2], Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetFWWF.class) {
+      return new RetFWWF(Float.intBitsToFloat((int) f.w[0]), f.w[1], f.w[2], Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetFWDW.class) {
+      return new RetFWDW(Float.intBitsToFloat((int) f.w[0]), f.w[1], Double.longBitsToDouble(f.w[2]), f.w[3]);
+    }
+    if (carrier == RetFWDD.class) {
+      return new RetFWDD(Float.intBitsToFloat((int) f.w[0]), f.w[1], Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetFWDF.class) {
+      return new RetFWDF(Float.intBitsToFloat((int) f.w[0]), f.w[1], Double.longBitsToDouble(f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetFWFW.class) {
+      return new RetFWFW(Float.intBitsToFloat((int) f.w[0]), f.w[1], Float.intBitsToFloat((int) f.w[2]), f.w[3]);
+    }
+    if (carrier == RetFWFD.class) {
+      return new RetFWFD(Float.intBitsToFloat((int) f.w[0]), f.w[1], Float.intBitsToFloat((int) f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetFWFF.class) {
+      return new RetFWFF(Float.intBitsToFloat((int) f.w[0]), f.w[1], Float.intBitsToFloat((int) f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetFDWW.class) {
+      return new RetFDWW(Float.intBitsToFloat((int) f.w[0]), Double.longBitsToDouble(f.w[1]), f.w[2], f.w[3]);
+    }
+    if (carrier == RetFDWD.class) {
+      return new RetFDWD(Float.intBitsToFloat((int) f.w[0]), Double.longBitsToDouble(f.w[1]), f.w[2], Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetFDWF.class) {
+      return new RetFDWF(Float.intBitsToFloat((int) f.w[0]), Double.longBitsToDouble(f.w[1]), f.w[2], Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetFDDW.class) {
+      return new RetFDDW(Float.intBitsToFloat((int) f.w[0]), Double.longBitsToDouble(f.w[1]), Double.longBitsToDouble(f.w[2]), f.w[3]);
+    }
+    if (carrier == RetFDDD.class) {
+      return new RetFDDD(Float.intBitsToFloat((int) f.w[0]), Double.longBitsToDouble(f.w[1]), Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetFDDF.class) {
+      return new RetFDDF(Float.intBitsToFloat((int) f.w[0]), Double.longBitsToDouble(f.w[1]), Double.longBitsToDouble(f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetFDFW.class) {
+      return new RetFDFW(Float.intBitsToFloat((int) f.w[0]), Double.longBitsToDouble(f.w[1]), Float.intBitsToFloat((int) f.w[2]), f.w[3]);
+    }
+    if (carrier == RetFDFD.class) {
+      return new RetFDFD(Float.intBitsToFloat((int) f.w[0]), Double.longBitsToDouble(f.w[1]), Float.intBitsToFloat((int) f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetFDFF.class) {
+      return new RetFDFF(Float.intBitsToFloat((int) f.w[0]), Double.longBitsToDouble(f.w[1]), Float.intBitsToFloat((int) f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetFFWW.class) {
+      return new RetFFWW(Float.intBitsToFloat((int) f.w[0]), Float.intBitsToFloat((int) f.w[1]), f.w[2], f.w[3]);
+    }
+    if (carrier == RetFFWD.class) {
+      return new RetFFWD(Float.intBitsToFloat((int) f.w[0]), Float.intBitsToFloat((int) f.w[1]), f.w[2], Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetFFWF.class) {
+      return new RetFFWF(Float.intBitsToFloat((int) f.w[0]), Float.intBitsToFloat((int) f.w[1]), f.w[2], Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetFFDW.class) {
+      return new RetFFDW(Float.intBitsToFloat((int) f.w[0]), Float.intBitsToFloat((int) f.w[1]), Double.longBitsToDouble(f.w[2]), f.w[3]);
+    }
+    if (carrier == RetFFDD.class) {
+      return new RetFFDD(Float.intBitsToFloat((int) f.w[0]), Float.intBitsToFloat((int) f.w[1]), Double.longBitsToDouble(f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetFFDF.class) {
+      return new RetFFDF(Float.intBitsToFloat((int) f.w[0]), Float.intBitsToFloat((int) f.w[1]), Double.longBitsToDouble(f.w[2]), Float.intBitsToFloat((int) f.w[3]));
+    }
+    if (carrier == RetFFFW.class) {
+      return new RetFFFW(Float.intBitsToFloat((int) f.w[0]), Float.intBitsToFloat((int) f.w[1]), Float.intBitsToFloat((int) f.w[2]), f.w[3]);
+    }
+    if (carrier == RetFFFD.class) {
+      return new RetFFFD(Float.intBitsToFloat((int) f.w[0]), Float.intBitsToFloat((int) f.w[1]), Float.intBitsToFloat((int) f.w[2]), Double.longBitsToDouble(f.w[3]));
+    }
+    if (carrier == RetFFFF.class) {
+      return new RetFFFF(Float.intBitsToFloat((int) f.w[0]), Float.intBitsToFloat((int) f.w[1]), Float.intBitsToFloat((int) f.w[2]), Float.intBitsToFloat((int) f.w[3]));
     }
     throw refuseNoCarrier(carrier);
   }
