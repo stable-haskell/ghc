@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Goal 0037 P0-M2 (w298-g03): exe:ghc wiring triad (INV-QUAL-007/TEST-004).
-
 Regression: Suite-37/NoFib compiled only via the Java batch driver.
 Positive (+): ExeGhcDriver compiles fib/collatz kernels via stage1/ghc
 --target=jvm in-process (poisoned PATH), -Xverify:all output matches
