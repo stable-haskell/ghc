@@ -320,7 +320,9 @@ getViewPat _                 = panic "getViewPat"
 -- | Use this pattern synonym to match on a 'ViewPat'.
 --
 -- N.B.: View patterns can occur inside HsExpansions.
-pattern TcViewPat :: HsExpr GhcTc -> Pat GhcTc -> Pat GhcTc
+pattern TcViewPat :: HsExpr (GhcPass 'Typechecked)
+                  -> Pat (GhcPass 'Typechecked)
+                  -> Pat (GhcPass 'Typechecked)
 pattern TcViewPat viewExpr pat <- (getTcViewPat -> (viewExpr, pat))
 
 getTcViewPat :: Pat GhcTc -> (HsExpr GhcTc, Pat GhcTc)
