@@ -6,6 +6,16 @@ Interface: ghc_testsuite_target_wrapper.py TARGET [PROGRAM_ARG ...]
 GHC_JVM_TEST_COMPILER must name the selected installed native
 bin/jvm-unknown-java25-ghc. Its libexec/ghc-jvm/jdk-home.txt alone selects
 Java; neither PATH nor JAVA_HOME is a fallback. Extensionless -o targets work.
+Explicit ``GHC_JVM_BACKEND_DRIVER=exe-ghc`` (the Goal 0037 production
+route) selects the unified stage1 compiler instead: the test compiler
+must then name ``<root>/stage1/ghc``, ``GHC_JVM_EXE`` must resolve to
+that same binary, and ``JAVA_HOME`` alone selects Java, validated
+exactly as the runner/adapter validate it (absolute home, executable
+``bin/java``, exactly one Java-major-25 ``release`` version). The
+legacy installed layout is never consulted on that route and a
+failed production binding never falls back to it; any other driver
+word refuses fail-closed (``java-compiler``/unset keep the legacy
+record route above).
 GHC_JVM_TEST_VARIANT, when set to a native-cross key (ghc-ng-*/temurin-ncg/
 temurin-llvm), refuses here: native test executables run directly, never as
 java -jar. ways (normal/opt/O2) need no run-time switch: the compile-time
@@ -101,6 +111,13 @@ from pixel_pkg_and_banner_compat import (
 
 COMPILER_ENV = "GHC_JVM_TEST_COMPILER"
 COMPILER_NAME = "jvm-unknown-java25-ghc"
+# Explicit production route (mirrors BACKEND_DRIVER_ENV/EXE_GHC_ENV in
+# run_upstream_runtests.py and ghc_testsuite_compiler_adapter.py): only
+# the exact word below selects the stage1 exe:ghc binding; see
+# _resolve_exe_ghc_java.
+BACKEND_DRIVER_ENV = "GHC_JVM_BACKEND_DRIVER"
+BACKEND_DRIVER_EXE_GHC = "exe-ghc"
+EXE_GHC_ENV = "GHC_JVM_EXE"
 PROFILE_ENV = "GHC_JVM_TEST_RUNTIME_PROFILE"
 VARIANT_ENV = "GHC_JVM_TEST_VARIANT"
 # Caller-selected target emulator for the cross-native route: an absolute
@@ -166,49 +183,124 @@ def _executable(path: Path) -> None:
         raise Refused(f"missing executable: {path}")
 
 
-def resolve_java(env: Mapping[str, str]) -> Path:
-    """Read the selected install's JDK binding; no subprocess/version probe.
+def _validated_java(jdk: Path) -> Path:
+    """Executable ``bin/java`` under a JDK home declaring exactly Java 25.
 
-    The recorded major must read exactly 25 on this seam, mirroring the
-    compile seam (see Note [Recorded JDK major is exactly 25 on both
-    seams]).
+    Shared by both routes so the production ``JAVA_HOME`` binding gets
+    the identical fail-closed JDK gate as the legacy recorded home:
+    one ``JAVA_VERSION`` line, strict major-25 grammar (see Note
+    [Recorded JDK major is exactly 25 on both seams] in the legacy
+    body of :func:`resolve_java`). No subprocess/version probe.
     """
-    raw = env.get(COMPILER_ENV, "")
-    if not raw or "\0" in raw or not Path(raw).is_absolute():
-        raise Refused(f"{COMPILER_ENV} must be an absolute installed compiler path")
-    compiler = Path(raw).resolve(strict=True)
-    if compiler.name != COMPILER_NAME or compiler.parent.name != "bin":
-        raise Refused(f"{COMPILER_ENV} must name installed bin/{COMPILER_NAME}")
+    java = jdk / "bin/java"
+    _executable(java)
+    release = _text(jdk / "release", 65536)
+    versions = [match.group(1) for line in release.splitlines()
+                if (match := re.fullmatch(r'JAVA_VERSION="([^"\r\n]*)"', line))]
+    strict = r"25(?:\.[0-9]+)*(?:\+[0-9A-Za-z.-]+)?"
+    if len(versions) != 1 or not re.fullmatch(strict, versions[0]):
+        raise Refused("installed JDK release must name exactly Java major 25")
+    return java
+
+
+def _native_compiler_executable(compiler: Path) -> None:
+    """Require an executable native 64-bit binary (legacy magic gate)."""
     _executable(compiler)
     with compiler.open("rb") as stream:
         magic = stream.read(5)
     if not (magic[:4] in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf")
             or magic == b"\x7fELF\x02"):
         raise Refused("selected compiler is not a native 64-bit executable")
+
+
+def _resolve_exe_ghc_java(env: Mapping[str, str]) -> Path:
+    """Production ``exe-ghc`` JDK binding; legacy layout never consulted.
+
+    Mirrors the runner's ``validate_exe_ghc_route`` compiler identity
+    and the adapter's ``load_production_target`` JDK binding:
+    ``GHC_JVM_TEST_COMPILER`` must be an absolute executable native
+    ``<root>/stage1/ghc``, ``GHC_JVM_EXE`` must resolve to that same
+    binary, and ``JAVA_HOME`` must be an absolute JDK home validated
+    by :func:`_validated_java`. Every failure raises :class:`Refused`
+    (no legacy ``jdk-home.txt`` fallback is ever attempted here).
+    """
+    for key, label in ((COMPILER_ENV, "installed compiler path"),
+                       (EXE_GHC_ENV, "the same stage1/ghc as "
+                                     f"{COMPILER_ENV}")):
+        raw = env.get(key, "")
+        if (not isinstance(raw, str) or not raw
+                or any(c in raw for c in "\0\r\n")
+                or not Path(raw).is_absolute()):
+            raise Refused(f"{key} must name {label} as an absolute path")
+    raw_compiler = env.get(COMPILER_ENV, "")
+    if Path(raw_compiler).name != "ghc" or Path(raw_compiler).parent.name != "stage1":
+        raise Refused(f"{COMPILER_ENV} must name installed stage1/ghc "
+                      "on the exe-ghc production route")
+    try:
+        compiler = Path(raw_compiler).resolve(strict=True)
+        exe = Path(env.get(EXE_GHC_ENV, "")).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise Refused(f"cannot resolve the exe-ghc production compiler: {exc}") from exc
+    if exe != compiler:
+        raise Refused(f"{EXE_GHC_ENV} must resolve to the same stage1/ghc "
+                      f"as {COMPILER_ENV}")
+    _native_compiler_executable(compiler)
+    raw_home = env.get("JAVA_HOME", "")
+    if (not isinstance(raw_home, str) or not raw_home
+            or any(c in raw_home for c in "\0\r\n")
+            or not Path(raw_home).is_absolute()):
+        raise Refused("JAVA_HOME must name one absolute JDK home "
+                      "on the exe-ghc production route")
+    try:
+        jdk = Path(raw_home).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise Refused(f"cannot resolve JAVA_HOME: {exc}") from exc
+    if not jdk.is_dir():
+        raise Refused("JAVA_HOME must name one absolute JDK home "
+                      "on the exe-ghc production route")
+    return _validated_java(jdk)
+
+
+def resolve_java(env: Mapping[str, str]) -> Path:
+    """Read the selected JDK binding; no subprocess/version probe.
+
+    Legacy route (driver unset/``java-compiler``): the installed
+    record ``libexec/ghc-jvm/jdk-home.txt`` alone selects Java.
+    Production route (exact ``GHC_JVM_BACKEND_DRIVER=exe-ghc``):
+    :func:`_resolve_exe_ghc_java`. The recorded major must read
+    exactly 25 on either seam, mirroring the compile seam (see Note
+    [Recorded JDK major is exactly 25 on both seams] below). Any
+    other driver word refuses fail-closed.
+    """
+    driver = env.get(BACKEND_DRIVER_ENV, "")
+    if driver == BACKEND_DRIVER_EXE_GHC:
+        return _resolve_exe_ghc_java(env)
+    if driver not in ("", "java-compiler"):
+        raise Refused(f"unsupported {BACKEND_DRIVER_ENV}: {driver!r}")
+    raw = env.get(COMPILER_ENV, "")
+    if not raw or "\0" in raw or not Path(raw).is_absolute():
+        raise Refused(f"{COMPILER_ENV} must be an absolute installed compiler path")
+    compiler = Path(raw).resolve(strict=True)
+    if compiler.name != COMPILER_NAME or compiler.parent.name != "bin":
+        raise Refused(f"{COMPILER_ENV} must name installed bin/{COMPILER_NAME}")
+    _native_compiler_executable(compiler)
     record = compiler.parent.parent / "libexec/ghc-jvm/jdk-home.txt"
     home = _text(record, 8192).strip()
     if not home or any(c in home for c in "\0\r\n") or not Path(home).is_absolute():
         raise Refused("installed jdk-home.txt must contain one absolute JDK home")
     jdk = Path(home).resolve(strict=True)
-    java = jdk / "bin/java"
-    _executable(java)
-    release = _text(jdk / "release", 65536)
-    versions = [match.group(1) for line in release.splitlines()
-                if (match := re.fullmatch(r'JAVA_VERSION="([^"\r\n]*)"', line))]
     # Note [Recorded JDK major is exactly 25 on both seams]
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    # The version grammar below mirrors the compiler adapter's
-    # ``load_target`` check byte for byte: ``25`` with optional
-    # numeric dotted parts and an optional ``+build`` suffix.  A looser
-    # spelling here (``25`` plus any dotted suffix) accepted foreign
-    # evidence the adapter refuses -- ``25.1-ea``, ``25.0.foo`` -- so
-    # a run could launch under a JDK the compile seam never admitted.
-    # Both seams now refuse those identically; real Temurin/GraalVM 25
-    # releases (``25``, ``25.0.3``, ``25.0.3+1``) still ride.
-    strict = r"25(?:\.[0-9]+)*(?:\+[0-9A-Za-z.-]+)?"
-    if len(versions) != 1 or not re.fullmatch(strict, versions[0]):
-        raise Refused("installed JDK release must name exactly Java major 25")
-    return java
+    # The version grammar in _validated_java mirrors the compiler
+    # adapter's ``load_target`` check byte for byte: ``25`` with
+    # optional numeric dotted parts and an optional ``+build``
+    # suffix.  A looser spelling here (``25`` plus any dotted
+    # suffix) accepted foreign evidence the adapter refuses --
+    # ``25.1-ea``, ``25.0.foo`` -- so a run could launch under a JDK
+    # the compile seam never admitted.  Both seams now refuse those
+    # identically; real Temurin/GraalVM 25 releases (``25``,
+    # ``25.0.3``, ``25.0.3+1``) still ride.
+    return _validated_java(jdk)
 
 
 def jdk_variant(release_text: str) -> str:

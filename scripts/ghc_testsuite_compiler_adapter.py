@@ -99,6 +99,19 @@ MAX_PROBE_BYTES = 65536
 PROBE_TIMEOUT_SECONDS = 60
 TARGET = 'jvm-unknown-java25'
 
+# Explicit production route (Goal 0037 cutover): only the exact
+# ``GHC_JVM_BACKEND_DRIVER=exe-ghc`` value on a JVM (non-native-cross)
+# backend selects the stage1 ``exe:ghc`` binding in
+# :func:`load_production_target`; every other value (unset,
+# ``java-compiler``, unknown) preserves the legacy/native behaviour
+# byte for byte. The production compiler is ``GHC_JVM_EXE`` itself,
+# never an invented ``bin/jvm-unknown-java25-ghc`` legacy alias.
+BACKEND_DRIVER_ENV = 'GHC_JVM_BACKEND_DRIVER'
+EXE_GHC_ENV = 'GHC_JVM_EXE'
+GHC_LIBDIR_ENV = 'GHC_JVM_GHC_LIBDIR'
+PRODUCTION_BOOT_JAR_ENV = 'GHC_JVM_PRODUCTION_BOOT_JAR'
+PRODUCTION_DRIVER = 'exe-ghc'
+
 # Upstream way vocabulary for this seam: normal (-O0), opt (-O1), O2 (-O2).
 # optasm names emitted native assembly and is refused on managed/JVM routes
 # with guidance to use opt (mirrors run_upstream_runtests.check_way_for_target).
@@ -228,6 +241,12 @@ class InstalledTarget:
     jdk_variant: str = 'host-jdk'
     harness_variant: str = ''
     backend: str = 'jar'
+    # Production-only bindings (see :func:`load_production_target`):
+    # ``None`` on every legacy/native-constructed target. The boot jar
+    # is the companion ``production_argv`` translates against; the
+    # libdir is the real pinned GHC libdir ``staged_libdir`` answers.
+    production_boot_jar: Path | None = None
+    ghc_libdir: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -421,11 +440,105 @@ def _bind_boot_consumer(index: Path, raw: bytes, value: dict, frontend_sha: str)
         raise AdapterError('boot consumer producer/index/consumer/doc bindings do not match')
 
 
+def load_production_target(environ: Mapping[str, str],
+                           variant: str = '') -> InstalledTarget:
+    """Bind the explicit production ``exe:ghc`` route, or refuse.
+
+    Selected only when ``GHC_JVM_BACKEND_DRIVER=exe-ghc`` on a JVM
+    backend (see :func:`load_target`); the legacy install layout
+    (``bin/jvm-unknown-java25-ghc`` under a prefix with
+    ``bootlib.index.json``) is never consulted here. Every binding is
+    a real filesystem/env fact, never an invented default:
+
+    * ``GHC_JVM_EXE``: absolute, existing, executable, and a native
+      binary by magic (Mach-O/ELF, the same set as the legacy gate);
+      scripts and lookalikes refuse. The resolved path becomes
+      ``compiler`` exactly -- no legacy alias is substituted.
+    * ``GHC_JVM_TEST_COMPILER``, when set, resolves to that same exe
+      (a differing value refuses rather than silently rebinding).
+    * ``GHC_JVM_GHC_LIBDIR``: absolute existing directory -- the real
+      pinned libdir :func:`staged_libdir` answers for this target.
+    * ``JAVA_HOME``: absolute existing directory whose ``release``
+      declares exactly one Java-major-25 ``JAVA_VERSION`` (the legacy
+      regex), with an executable ``bin/java``; vendor/variant come
+      from :func:`jdk_vendor_variant`, and an explicit jar harness
+      variant must match it exactly as on the legacy route.
+    * ``GHC_JVM_PRODUCTION_BOOT_JAR``: absolute existing readable
+      file, hashed for real into ``index_sha256`` (the production
+      boot companion replaces the legacy boot index on this route).
+
+    Hashes are computed over the live exe/boot-jar bytes. No
+    executable is run and no probe is invented: ``ghc_version``
+    keeps the pinned-frontend literal ``9.14`` the legacy route uses.
+    """
+    exe = _absolute(environ.get(EXE_GHC_ENV, ''), EXE_GHC_ENV)
+    try:
+        resolved_exe = exe.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise AdapterError(
+            f'{EXE_GHC_ENV}: cannot resolve production exe: {error}') from error
+    if not resolved_exe.is_file() or not os.access(resolved_exe, os.X_OK):
+        raise AdapterError('production exe is not an executable file')
+    with resolved_exe.open('rb') as stream:
+        magic = stream.read(4)
+    if magic not in (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\x7fELF'):
+        raise AdapterError('production exe must be a native executable, not a script/legacy alias')
+    if COMPILER_ENV in environ:
+        bound = _absolute(environ.get(COMPILER_ENV, ''), COMPILER_ENV)
+        try:
+            bound_resolved = bound.resolve(strict=True)
+        except (OSError, RuntimeError) as error:
+            raise AdapterError(
+                f'{COMPILER_ENV}: cannot resolve against production exe') from error
+        if bound_resolved != resolved_exe:
+            raise AdapterError(
+                f'{COMPILER_ENV}: bound compiler does not match {EXE_GHC_ENV} production exe')
+    libdir = _absolute(environ.get(GHC_LIBDIR_ENV, ''), GHC_LIBDIR_ENV)
+    try:
+        libdir = libdir.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise AdapterError(f'{GHC_LIBDIR_ENV}: cannot resolve production libdir') from error
+    if not libdir.is_dir():
+        raise AdapterError(f'{GHC_LIBDIR_ENV}: production libdir is not a directory')
+    boot_jar = _absolute(environ.get(PRODUCTION_BOOT_JAR_ENV, ''), PRODUCTION_BOOT_JAR_ENV)
+    try:
+        boot_jar = boot_jar.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise AdapterError(
+            f'{PRODUCTION_BOOT_JAR_ENV}: cannot resolve production boot jar') from error
+    if not boot_jar.is_file() or not os.access(boot_jar, os.R_OK):
+        raise AdapterError('production boot jar is unavailable or unreadable')
+    java_home = _absolute(environ.get('JAVA_HOME', ''), 'JAVA_HOME')
+    if not java_home.is_dir():
+        raise AdapterError('JAVA_HOME: production JDK home is not a directory')
+    release = _read(java_home / 'release', 65536).decode('utf-8')
+    versions = re.findall(r'^JAVA_VERSION="([^"\r\n]+)"$', release, re.MULTILINE)
+    if len(versions) != 1 or not re.fullmatch(r'25(?:\.[0-9]+)*(?:\+[0-9A-Za-z.-]+)?', versions[0]):
+        raise AdapterError('production JAVA_HOME must declare Java major25')
+    java = java_home / 'bin/java'
+    if not java.is_file() or not os.access(java, os.X_OK):
+        raise AdapterError('production JAVA_HOME Java executable is unavailable')
+    vendor, jdk_variant = jdk_vendor_variant(release)
+    if variant in JAR_BACKEND_VARIANTS and jdk_variant != {'temurin-jar': 'temurin',
+                                                           'graal-jar': 'graal'}[variant]:
+        raise AdapterError('harness variant %s needs a %s JDK install, not %s'
+                           % (variant, variant.split('-')[0], jdk_variant))
+    return InstalledTarget(resolved_exe, resolved_exe.parent, java_home, '9.14',
+                           _sha_file(resolved_exe), _sha_file(boot_jar), versions[0],
+                           vendor, jdk_variant, variant or '', 'jar',
+                           production_boot_jar=boot_jar, ghc_libdir=libdir)
+
+
 def load_target(environ: Mapping[str, str]) -> InstalledTarget | NativeTarget:
     """Read-only structural/byte binding, not a runtime or install receipt."""
     variant = select_variant(environ)
     if variant in NATIVE_BACKEND_VARIANTS:
         return load_native_target(environ, variant)
+    driver = environ.get(BACKEND_DRIVER_ENV, '')
+    if driver not in ('', 'java-compiler', PRODUCTION_DRIVER):
+        raise AdapterError(f'unsupported {BACKEND_DRIVER_ENV}: {driver!r}')
+    if driver == PRODUCTION_DRIVER:
+        return load_production_target(environ, variant)
     compiler = _absolute(environ.get(COMPILER_ENV, ''), COMPILER_ENV)
     if compiler.name != COMPILER_NAME or compiler.parent.name != 'bin':
         raise AdapterError(f'{COMPILER_ENV}: need installed bin/{COMPILER_NAME}')
@@ -2341,6 +2454,10 @@ def _package_db_dirs(target) -> list[Path]:
     if isinstance(target, NativeTarget):
         if target.libdir:
             dirs.append(Path(target.libdir) / "package.conf.d")
+    elif isinstance(target, InstalledTarget) and target.ghc_libdir is not None:
+        # Production: the real pinned libdir replaces the legacy
+        # staged-prefix layout (see :func:`load_production_target`).
+        dirs.append(target.ghc_libdir / "package.conf.d")
     elif isinstance(target, InstalledTarget):
         dirs.append(target.prefix / "lib" / "package.conf.d")
         try:
@@ -5311,8 +5428,36 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             [unit for unit in _staged_package_units(forwarded, evidence)
              if pkg_compat.is_pinned_package(unit)], clean,
             installed=evidence)
-        _, prefix = compiler_exec(env, target, profile)
         restore_python_signals()
+        if isinstance(target, InstalledTarget) and target.production_boot_jar is not None:
+            # Explicit production route (see
+            # :func:`load_production_target`): translate the already
+            # validated forwarded argv for the unified ``exe:ghc``
+            # surface and run the actual production compiler under
+            # the sandbox profile. The legacy resident daemon and
+            # warm worker are never consulted on this route. The
+            # :func:`compiler_exec` result above is deliberately not
+            # honoured here: an installed lease is never automatic
+            # permission to waive the sandbox profile, so the
+            # profile always wraps the actual production exe.
+            # ``production_argv`` failures (ValueError) and a missing
+            # translator module fail closed as adapter refusals --
+            # never a traceback, never a legacy fallback.
+            try:
+                from unified_testsuite_argv import production_argv
+                translated = production_argv(forwarded, target.production_boot_jar)
+            except ImportError as error:
+                raise AdapterError(
+                    'production argv translation unavailable: %s' % (error,)) from error
+            except ValueError as error:
+                raise AdapterError(str(error)) from error
+            if not isinstance(translated, (list, tuple)) \
+                    or not all(isinstance(arg, str) for arg in translated):
+                raise AdapterError(
+                    'production argv translation returned non-string arguments')
+            sandbox_prefix = [SANDBOX, '-f', str(profile), str(target.compiler)]
+            return run_compiler_and_forward([*sandbox_prefix, *translated], clean)
+        _, prefix = compiler_exec(env, target, profile)
         # Resident daemon route (see Note [Adapter resident daemon
         # routing] below): the installed native compiler self-routes
         # through its persistent daemon when the operator opts in, so
@@ -5469,9 +5614,17 @@ def staged_libdir(target: InstalledTarget | NativeTarget) -> str:
     if isinstance(target, NativeTarget):
         raw = target.libdir
     elif isinstance(target, InstalledTarget):
-        raw = str(target.prefix / 'lib')
-        if not (Path(raw) / 'package.conf.d').is_dir():
-            return ''
+        if target.production_boot_jar is not None and target.ghc_libdir is not None:
+            # Production: the libdir is the real pinned
+            # ``GHC_JVM_GHC_LIBDIR`` bound by
+            # :func:`load_production_target` (an existing directory),
+            # not a prefix-relative guess; the tail checks below
+            # still refuse quote/NUL/relative shapes.
+            raw = str(target.ghc_libdir)
+        else:
+            raw = str(target.prefix / 'lib')
+            if not (Path(raw) / 'package.conf.d').is_dir():
+                return ''
     else:
         return ''
     if not raw or not Path(raw).is_absolute() \

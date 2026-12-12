@@ -997,6 +997,136 @@ COMPILER_ADAPTER_FILENAME = "ghc_testsuite_compiler_adapter.py"
 # (``COMPILER_ENV`` there); set only when absent.
 COMPILER_ADAPTER_ENV = "GHC_JVM_TEST_COMPILER"
 
+# Note [exe-ghc backend driver route for jar lanes]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``GHC_JVM_BACKEND_DRIVER=exe-ghc`` on a ``temurin-jar``/``graal-jar``
+# lane selects the unified stage1 ``exe:ghc`` (in-process backend)
+# instead of the legacy installed-prefix Java compiler. The route is
+# explicit-only: the driver reruns through the compiler adapter
+# (``--hc path/to/ghc_testsuite_compiler_adapter.py``) with
+# ``GHC_JVM_TEST_COMPILER`` naming the unified binary
+# (``<root>/stage1/ghc``); ``GHC_JVM_EXE`` must name that same binary
+# and ``GHC_JVM_PRODUCTION_BOOT_JAR`` the production boot archive the
+# unified compiler links against. Any missing or mismatched piece
+# refuses fail-closed before probing (never a silent legacy
+# fallback). Without the env choice every lane keeps its historical
+# route byte-identical, and the legacy resident daemon/worker are
+# disabled on this route (the unified exe serves compiles
+# in-process; a pinned legacy socket would dial the retired Java
+# compiler). Package/libdir resolution stays the standard genuine
+# chain (``resolve_ghc_pkg``/``resolve_tool``/``staged_libdir_for_hc``);
+# this route invents no package database and no libdir, and the
+# adapter's sandbox/compiler-environment dispatch is untouched.
+BACKEND_DRIVER_ENV = "GHC_JVM_BACKEND_DRIVER"
+BACKEND_DRIVER_EXE_GHC = "exe-ghc"
+EXE_GHC_ENV = "GHC_JVM_EXE"
+PRODUCTION_BOOT_JAR_ENV = "GHC_JVM_PRODUCTION_BOOT_JAR"
+
+
+def exe_ghc_route_requested(env=None) -> bool:
+    """True when the env explicitly selects the unified ``exe:ghc``."""
+    env = os.environ if env is None else env
+    raw = env.get(BACKEND_DRIVER_ENV, "")
+    return isinstance(raw, str) and raw.strip() == BACKEND_DRIVER_EXE_GHC
+
+
+def _exe_ghc_route_applies(hc, target, env=None) -> bool:
+    """Route shape only (env word, jar target, adapter ``--hc``).
+
+    Carries no filesystem checks: probing a malformed route must fail
+    with the validator's guidance, and the resident lifecycle seams
+    must recognise (and disable) the route even before/without that
+    validation having run.
+    """
+    return bool(exe_ghc_route_requested(env)
+                and str(target or "") in JAR_BACKEND_VARIANT_KEYS
+                and Path(str(hc or "")).name == COMPILER_ADAPTER_FILENAME)
+
+
+def validate_exe_ghc_route(hc, target, env=None):
+    """Validate the explicit ``exe-ghc`` route; return the exe path.
+
+    Returns ``None`` when the route is not selected (no
+    ``GHC_JVM_BACKEND_DRIVER=exe-ghc``) or when the lane is not a
+    jar-backend target -- native/legacy lanes keep their historical
+    route untouched even if a campaign exports the driver word
+    everywhere (``pixel.sh`` does).  On a jar lane with the word
+    selected, every required piece must hold or the run refuses
+    fail-closed (``SystemExit``): ``--hc`` names the compiler
+    adapter, ``GHC_JVM_TEST_COMPILER`` is an executable
+    ``<root>/stage1/ghc``, ``GHC_JVM_EXE`` names that same binary
+    (compared after resolution), and
+    ``GHC_JVM_PRODUCTION_BOOT_JAR`` names an existing non-empty
+    boot archive (the unified exe re-validates its manifest at
+    compile time; this pre-check only refuses a missing companion
+    before any probe).
+    """
+    env = os.environ if env is None else env
+    if not exe_ghc_route_requested(env):
+        return None
+    if str(target or "") not in JAR_BACKEND_VARIANT_KEYS:
+        return None
+    if Path(str(hc or "")).name != COMPILER_ADAPTER_FILENAME:
+        raise SystemExit(
+            "backend-driver=exe-ghc needs --hc path/to/%s (got %r); "
+            "the unified exe:ghc route serves jar lanes through the "
+            "compiler adapter, never a bare stage1/installed binary"
+            % (COMPILER_ADAPTER_FILENAME, hc))
+    if not Path(hc).is_file():
+        raise SystemExit(
+            "backend-driver=exe-ghc but the compiler adapter --hc "
+            "%r is not an existing file (restore %s)"
+            % (hc, COMPILER_ADAPTER_FILENAME))
+    raw_compiler = env.get(COMPILER_ADAPTER_ENV, "")
+    if not isinstance(raw_compiler, str) or not raw_compiler.strip() \
+            or any(c in raw_compiler for c in "\0\r\n") \
+            or not Path(raw_compiler).is_absolute() \
+            or Path(raw_compiler).name != "ghc" \
+            or Path(raw_compiler).parent.name != "stage1":
+        raise SystemExit(
+            "backend-driver=exe-ghc needs %s=<absolute stage1/ghc> "
+            "(got %r); set it to the unified exe:ghc binary, e.g. "
+            "<repo>/.build/goal0037/stage1/ghc"
+            % (COMPILER_ADAPTER_ENV, raw_compiler))
+    compiler = Path(raw_compiler)
+    if not _executable(str(compiler)):
+        raise SystemExit(
+            "backend-driver=exe-ghc but the unified exe %s is "
+            "missing or not executable (build stage1 exe:ghc first)"
+            % (compiler,))
+    raw_exe = env.get(EXE_GHC_ENV, "")
+    if not isinstance(raw_exe, str) or not raw_exe.strip() \
+            or any(c in raw_exe for c in "\0\r\n") \
+            or not Path(raw_exe).is_absolute():
+        raise SystemExit(
+            "backend-driver=exe-ghc needs %s set to the same "
+            "absolute stage1/ghc as %s (got %r)"
+            % (EXE_GHC_ENV, COMPILER_ADAPTER_ENV, raw_exe))
+    compiler_resolved = compiler.resolve()
+    if Path(raw_exe).resolve() != compiler_resolved:
+        raise SystemExit(
+            "backend-driver=exe-ghc needs %s to match %s: %r != %r "
+            "(point both at the one unified stage1/ghc binary)"
+            % (EXE_GHC_ENV, COMPILER_ADAPTER_ENV, raw_exe, raw_compiler))
+    raw_boot = env.get(PRODUCTION_BOOT_JAR_ENV, "")
+    if not isinstance(raw_boot, str) or not raw_boot.strip() \
+            or any(c in raw_boot for c in "\0\r\n"):
+        raise SystemExit(
+            "backend-driver=exe-ghc needs %s set to the production "
+            "boot archive (got %r); refusing without a boot companion"
+            % (PRODUCTION_BOOT_JAR_ENV, raw_boot))
+    boot = Path(raw_boot.strip()).absolute()
+    try:
+        boot_ok = boot.is_file() and boot.stat().st_size > 0
+    except OSError:
+        boot_ok = False
+    if not boot_ok:
+        raise SystemExit(
+            "backend-driver=exe-ghc but the production boot jar %s "
+            "is missing or empty (build the production boot archive "
+            "first)" % (boot,))
+    return str(compiler_resolved)
+
 
 def is_jar_target(target) -> bool:
     """True for jar-backend runs needing the adapter/TEST_HC delegation.
@@ -1375,8 +1505,15 @@ def probe_compiler_for_target(hc, target, python):
     wrapper) and the adapter guidance.  Every other target (or any
     other compiler basename) re-raises the direct probe error
     unchanged, so native/unknown targets keep their exact ``--info``
-    failure.
+    failure.  The explicit ``exe-ghc`` route (see
+    :func:`validate_exe_ghc_route`) skips the direct probe of the
+    adapter script itself and answers through
+    :func:`probe_adapter_info` directly, whose genuine package/libdir
+    derivation is unchanged.
     """
+    if _exe_ghc_route_applies(hc, target):
+        validate_exe_ghc_route(hc, target)
+        return probe_adapter_info(hc, python)
     try:
         return probe_compiler(hc)
     except SystemExit as direct:
@@ -4742,6 +4879,13 @@ def maybe_start_managed_daemon(args, env):
     disabled/inapplicable paths return the env untouched. All paths
     ensure the shared ``-Xmx4g`` runner-JVM heap default.
     """
+    if _exe_ghc_route_applies(args.hc, args.target, env):
+        # See Note [exe-ghc backend driver route for jar lanes]: the
+        # unified exe serves compiles in-process, so the legacy
+        # resident daemon is disabled on this route and its routing
+        # keys never reach child compiles.
+        return None, _with_runner_heap_default(
+            _strip_daemon_env_fallback(env))
     try:
         import ghc_daemon_lifecycle as lifecycle
     except ImportError as exc:
@@ -5204,6 +5348,12 @@ def maybe_start_resident_worker(args, env):
     from the shared runner-JVM heap default. See Note [Resident
     worker lifecycle for managed runs].
     """
+    if _exe_ghc_route_applies(args.hc, args.target, env):
+        # See Note [exe-ghc backend driver route for jar lanes]: the
+        # legacy resident worker fronts the retired Java compiler,
+        # so it stays disabled (and unpinned) on the unified route.
+        return None, _with_runner_heap_default(
+            _strip_resident_worker_env(env))
     if not is_jar_target(args.target):
         return None, _with_runner_heap_default(env)
     mode = _resident_worker_mode(env)
@@ -5304,6 +5454,15 @@ def main(argv=None) -> int:
         raise SystemExit("no compiler: pass --hc or set $TEST_HC")
     if not args.ghc_src:
         raise SystemExit("no GHC source tree: pass --ghc-src or set $GHC_SRC")
+    # See Note [exe-ghc backend driver route for jar lanes]: validate
+    # the explicit unified-exe route before any probe/staging, so a
+    # missing or mismatched stage1 exe (or boot archive) refuses
+    # fail-closed here -- including --dry-run preflights -- instead
+    # of surfacing as opaque per-test compile failures.  ``None`` on
+    # every other lane keeps the historical route byte-identical.
+    exe_ghc = validate_exe_ghc_route(args.hc, args.target)
+    if exe_ghc:
+        print("backend-driver: exe-ghc (%s)" % exe_ghc)
     validate_ghc_src(args.ghc_src,
                      require_utils=getattr(args, "use_test_mk", False),
                      config_file=args.config_file)
@@ -5419,8 +5578,12 @@ def main(argv=None) -> int:
         _multi_token_hc = len(shlex.split(test_hc)) > 1
     except ValueError:
         _multi_token_hc = True  # shim builder below refuses fail-closed
+    # Toolchain companion for the recipe shim/pre-warm: the standard
+    # native beside ghc-pkg/--hc wins; on the exe-ghc route the
+    # validated unified exe itself is the fallback native toolchain
+    # (see Note [exe-ghc backend driver route for jar lanes]).
     recipe_native_hc = (native_companion_ghc(args.hc, ghc_pkg)
-                        if _multi_token_hc else "")
+                        or exe_ghc or "") if _multi_token_hc else ""
     recipe_test_hc = test_hc_shim_for_make(test_hc, recipe_native_hc)
     if recipe_test_hc != test_hc:
         print("recipe-test-hc: %s -> %s" % (test_hc, recipe_test_hc))
@@ -5509,6 +5672,16 @@ def main(argv=None) -> int:
         hpc=tools["hpc"], runghc=runghc, test_cc=test_cc,
         always_flags=args.always_flags,
         skip_perf_tests=getattr(args, "skip_perf_tests", False))
+    if exe_ghc:
+        # Dry-run visibility for the exe-ghc route's env dispatch
+        # (the executed driver env pins the same words below).
+        bundle = bundle + [
+            (BACKEND_DRIVER_ENV, BACKEND_DRIVER_EXE_GHC),
+            (EXE_GHC_ENV, exe_ghc),
+            (COMPILER_ADAPTER_ENV, exe_ghc),
+            (PRODUCTION_BOOT_JAR_ENV,
+             str(Path(os.environ.get(PRODUCTION_BOOT_JAR_ENV, "")).absolute())),
+        ]
     argv = build_argv(args, facts, tools)
     if args.dry_run:
         for key, value in bundle:
@@ -5564,6 +5737,20 @@ def main(argv=None) -> int:
     # caller binding when --hc already names the adapter itself.
     if test_hc != args.hc:
         env.setdefault(COMPILER_ADAPTER_ENV, args.hc)
+    if exe_ghc:
+        # Pin (never default) the exe-ghc route's env dispatch: the
+        # adapter's compiler-environment/sandbox seams read the same
+        # validated words the driver child inherits, and a stale
+        # inherited value must not reroute this run to the legacy
+        # installed compiler.  The boot word is absolutized exactly
+        # as validated; every other lane keeps the inherited env
+        # untouched here.
+        env[COMPILER_ADAPTER_ENV] = exe_ghc
+        env[EXE_GHC_ENV] = exe_ghc
+        env[BACKEND_DRIVER_ENV] = BACKEND_DRIVER_EXE_GHC
+        boot_raw = env.get(PRODUCTION_BOOT_JAR_ENV, "")
+        if boot_raw:
+            env[PRODUCTION_BOOT_JAR_ENV] = str(Path(boot_raw).absolute())
     env["GHC_PKG"] = ghc_pkg
     if args.timeout_prog or os.environ.get("TIMEOUT_PROG"):
         env["TIMEOUT_PROG"] = timeout_prog
@@ -5649,7 +5836,7 @@ def main(argv=None) -> int:
     # binary, so the lane's native companion builds instead (names
     # still derive from the shim, exactly what in-run makes read).
     if recipe_test_hc != test_hc:
-        native_hc = native_companion_ghc(args.hc, ghc_pkg)
+        native_hc = native_companion_ghc(args.hc, ghc_pkg) or exe_ghc
         if native_hc:
             prewarm_ghc_config(top, recipe_test_hc, env,
                                build_hc=native_hc)
