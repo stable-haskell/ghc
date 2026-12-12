@@ -69,6 +69,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
+import Control.Monad (when)
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (SomeException, try)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper, ord)
@@ -238,12 +239,15 @@ import MstgAst (MstgBind (..), MstgItem (..), MstgModule, TargetProfile,
                 binderIdent, miName, mstgItems, mstgName, mstgUnit)
 import PkgCasHash (sha256, toHexLower)
 import JvmEmitVerify (verifyClassesAgainst)
+import JvmProductionLower (lowerProductionModule, prodClasses, productionJar)
+import JvmRtsAbi (RtsAbi (..), assertNoBridgeRt, defaultRtsAbi, parseRtsAbi)
 import MstgCodec (freezeText, utf8ToString)
 import StgMultiTargetPipeline
   ( MultiTarget (..)
   , PipelineOpts (..)
   , TargetArtifact (..)
   , compileModulesToBootClasses
+  , compileModulesWithJvm
   , compileModulesToTargets
   , decodeBootInputBytes
   , decodeJstgInputBytes
@@ -425,7 +429,7 @@ infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: " ++ intercalate " " backendNames
-  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg -ddump-stg-final --from-mstg --from-bmstg --to-target --make -c --boot-archive -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
+  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg -ddump-stg-final --from-mstg --from-bmstg --to-target --make -c --boot-archive --rts-abi=bridge|production -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -1521,14 +1525,49 @@ verifyBootClassesPar jobs (verifierName, allClasses)
       | otherwise = firstDupBoot (b : rest)
     firstDupBoot _rest = Nothing
 
+-- Note [RTS selection at emission]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Select the JVM ABI once per request. Production emission must never
+-- retry a rejected module through the bridge. The boot archive and
+-- entryless library routes still need production module tables, so
+-- refuse those requests before writing any outputs.
+extractRtsAbi :: [String] -> Either String (RtsAbi, [String])
+extractRtsAbi = go Nothing []
+  where
+    go found acc [] = Right (maybe defaultRtsAbi id found, reverse acc)
+    go found acc rest@("--" : _) = Right (maybe defaultRtsAbi id found, reverse acc ++ rest)
+    go found acc (arg : rest)
+      | Just abi <- stripPrefix "--rts-abi=" arg = case found of
+          Just _ -> Left "duplicate --rts-abi"
+          Nothing -> do
+            parsed <- parseRtsAbi abi
+            go (Just parsed) acc rest
+      | otherwise = go found (arg : acc) rest
+
+compileForAbi :: RtsAbi -> PipelineOpts -> [MstgModule] -> Either String [TargetArtifact]
+compileForAbi RtsAbiBridge = compileModulesToTargets
+compileForAbi RtsAbiProduction = \opts modules ->
+  if TargetJvmJar `elem` poTargets opts
+    then compileModulesWithJvm emitProduction opts modules
+    else Left "--rts-abi=production requires a JVM target"
+  where
+    -- See Note [RTS selection at emission].
+    emitProduction mm entry = do
+      prog <- lowerProductionModule mm entry
+      assertNoBridgeRt (prodClasses prog)
+      productionJar prog
+
 targetCompileMain :: [String] -> IO ()
-targetCompileMain args = do
+targetCompileMain raw = do
+  (abi, args) <- eitherOrRefuse (extractRtsAbi raw)
   (pref, stripped) <- eitherOrRefuse (extractPkgFlags args)
   (tname, rest) <- case targetArgRest stripped of
     Just pair -> pure pair
     Nothing -> refuseBackend "--target: missing operand" >> exitFailure
   (cfg0, inputs) <- eitherOrRefuse (parseCompileOpts rest)
   let cfg = withPkgCfg pref cfg0
+  when (abi == RtsAbiProduction && ccBootArchive cfg)
+    (refuseBackend "production RTS boot archives require module tables" >> exitFailure)
   _ <- validatePkgCfg (pkgCfgOfCfg cfg) >>= eitherOrRefuse
   targets <- eitherOrRefuse (resolveCompileTarget tname)
   prof <- case targets of
@@ -1548,7 +1587,7 @@ targetCompileMain args = do
       _other -> refuseBackend "--boot-archive needs exactly --target=jvm (boot-archive jar)" >> exitFailure
     else do
       let opts = PipelineOpts (ccEntry cfg) targets (ccOptLevel cfg >= 1) True
-      eitherOrRefuse (compileModulesToTargets opts modules)
+      eitherOrRefuse (compileForAbi abi opts modules)
   hints <- mapM hiHintOf inputs
   emitHiFiles cfg hints modules
   emitDumpStgMstg cfg modules
@@ -1969,9 +2008,12 @@ pickMakeEntry entrySet defEntry modules
 
 -- | The @--make@\/@-c@ door. See Note [W272 --make source-graph dispatch].
 makeMain :: [String] -> IO ()
-makeMain args = do
+makeMain raw = do
+  (abi, args) <- eitherOrRefuse (extractRtsAbi raw)
   (mcfg, inputs) <- eitherOrRefuse (parseMakeOpts args)
   let cfg = mkCfg mcfg
+  when (abi == RtsAbiProduction && mkCompileOnly mcfg)
+    (refuseBackend "production RTS -c requires module tables" >> exitFailure)
   _ <- validatePkgCfg (pkgCfgOfCfg cfg) >>= eitherOrRefuse
   if null inputs
     then refuseBackend "make: no input sources (want .hs/.lhs roots)" >> exitFailure
@@ -2002,7 +2044,7 @@ makeMain args = do
       modules <- captureSources cfg {ccIncludeDirs = searchDirs} (map modPath topo) >>= eitherOrRefuse
       let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
           opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
-      arts <- eitherOrRefuse (compileModulesToTargets opts modules)
+      arts <- eitherOrRefuse (compileForAbi abi opts modules)
       emitMakeHiFiles cfg (makeUnitOf modules) topo
       emitDumpStgMstg cfg modules
       emitArtifacts cfg arts
@@ -2162,7 +2204,8 @@ loadStrictBmstgFile p = do
     Right bs -> (: []) <$> decodeStrictBmstgBytes bs
 
 stagePipeMain :: [String] -> IO ()
-stagePipeMain rawArgs = do
+stagePipeMain raw = do
+  (abi, rawArgs) <- eitherOrRefuse (extractRtsAbi raw)
   let args = normaliseIrPipeArgs rawArgs
       strictBmstg = irPipeStrictBmstg rawArgs
       stgFinalDoor = dumpStgFinalPresent rawArgs
@@ -2173,6 +2216,8 @@ stagePipeMain rawArgs = do
   pipeTarget <- case spoToTarget spo of
     Nothing -> pure Nothing
     Just tname -> Just <$> eitherOrRefuse (resolvePipeTarget tname)
+  when (abi == RtsAbiProduction && pipeTarget == Nothing)
+    (refuseBackend "production RTS requires --to-target=jvm" >> exitFailure)
   let prof = targetProfile (case pipeTarget of
         Just t -> t
         Nothing -> TargetJvmJar)
@@ -2193,7 +2238,7 @@ stagePipeMain rawArgs = do
     (Just _t, True) ->
       refuseBackend "stage: --dump-bmstg/--emit-bmstg with --to-target is ambiguous" >> exitFailure
     (Just t, False) -> do
-      arts <- eitherOrRefuse (compileModulesToTargets opts {poTargets = [t]} modules)
+      arts <- eitherOrRefuse (compileForAbi abi opts {poTargets = [t]} modules)
       case arts of
         [TargetArtifact _t bytes _mod] -> writeBytesStdout bytes
         _otherwise -> refuseBackend "stage: --to-target produced no artifact" >> exitFailure

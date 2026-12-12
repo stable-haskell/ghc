@@ -2,18 +2,27 @@
 -- | Canonical production-RTS lowering: @MSTG 3.0 -> ClassFile v69@
 -- directly against @ghcjvm.rts.*@.
 --
--- This is the @--rts-abi=production@ leg. The emitted classes extend
--- the REAL production @ghcjvm.rts.Code@, carry REAL @ghcjvm.rts.Info@
--- descriptors (built with the canonical @blockWithFormal@ constructor
--- per ADR 0018 §8 R-6), execute REAL @ghcjvm.rts.Dispatcher@ \/
--- @ghcjvm.rts.Fiber@ dispatch, print through @java.io@, and reference
--- NOTHING outside @ghcjvm.rts.*@ and @java.*@ (the self-gate below
--- refuses any other owner, so a @bridge\/rt@ split leak can never be
--- emitted, only refused). The jar runs with @ghc-jvm-rts.jar@ on the
--- class path:
+-- This is the @--rts-abi=production@ leg. The emitted Haskell class
+-- extends the REAL production @ghcjvm.rts.Code@, carries a REAL
+-- @ghcjvm.rts.Info@ descriptor (built with the canonical
+-- @blockWithFormal@ constructor per ADR 0018 §8 R-6), and references
+-- only Loader-allowlisted owners (@ghcjvm.rts.Code\/Info\/Fiber@ and
+-- the @java.lang@ allowlist), so it passes the REAL
+-- @ghcjvm.rts.Loader.check@ on the default profile (see Note
+-- [Loader Compatibility of the Slice-1 Code Class]). The self-gate
+-- below additionally refuses any @bridge\/rt@ split leak. Host
+-- duties -- priming a @Fiber@, dispatching through the REAL
+-- @ghcjvm.rts.Dispatcher@, printing the @Fiber.w[0]@ result through
+-- @java.io@ -- live in a SEPARATE host launcher class
+-- (@<code-class>$Host@, superclass @java.lang.Object@, never a guest
+-- class and never passed to @Loader.check@), because the Loader
+-- allowlist rightly refuses @java\/lang\/System@,
+-- @java\/io\/PrintStream@ and @ghcjvm\/rts\/Dispatcher@ inside guest
+-- code. The jar runs with @ghc-jvm-rts.jar@ on the class path,
+-- launching the host class (the program's declared main class):
 --
 -- @
--- java -cp ghc-jvm-rts.jar:prog.jar mstg.prod.Main
+-- java -cp ghc-jvm-rts.jar:prog.jar 'mstg.prod.Main$Host'
 -- @
 --
 -- Coverage (Slice 1): straight-line 64-bit integer kernels. The entry
@@ -25,9 +34,10 @@
 -- foreign ops, double\/char\/string literals) is refused fail-closed
 -- with the offending node named: full closure-converted lowering is
 -- staged, not silently approximated. Long (64-bit) arithmetic matches
--- GHC @Int#@\/@Word#@ wrap semantics exactly; printing uses
--- @PrintStream.println(long)@ so observed stdout is identical to
--- native output for in-range kernels.
+-- GHC @Int#@\/@Word#@ wrap semantics exactly; the kernel result rides
+-- the @Fiber.w[0]@ word lane back to the host launcher, which prints
+-- it with @PrintStream.println(long)@, so observed stdout is
+-- identical to native output for in-range kernels.
 --
 -- Zero @java@ calls at compile time ('INV-COMP-006'): output is
 -- verified structurally in pure Haskell (magic, version, owner gate)
@@ -36,6 +46,8 @@ module JvmProductionLower
   ( ProductionProgram (..)
   , lowerProductionModule
   , productionMainClass
+  , productionCodeClass
+  , productionHostClass
   , productionJar
   , kernelCoverage
   , supportedKernelPrimops
@@ -185,11 +197,59 @@ supportedKernelPrimops =
   , "int2Word#", "word2Int#"
   ]
 
--- | Binary name of the emitted main class for a module. Guest code
--- lives under @mstg\/prod@, never under the RTS-owned @ghcjvm\/rts@
--- namespace (the Loader allowlist and package sealing stay intact).
+-- Note [Loader Compatibility of the Slice-1 Code Class]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The slice-1 @Code@ class previously carried its own
+-- @main(String[])@ that primed a @Fiber@, dispatched through
+-- @ghcjvm.rts.Dispatcher@, printed via @java.io.PrintStream@ and
+-- exited via @java.lang.System.exit@. HotSpot accepted that class
+-- (@-Xverify:all@ clean), but the REAL @ghcjvm.rts.Loader.check@
+-- refused it on the default profile: its constant-pool allowlist
+-- admits only the RTS guest list plus @java.lang.Object\/String\/
+-- Long\/Integer\/Double\/Float\/Math\/ArithmeticException@, so
+-- @java\/lang\/System@ (observed first), @java\/io\/PrintStream@ and
+-- @ghcjvm\/rts\/Dispatcher@ are all outside it (the @allowed@
+-- constant-pool scan over @RTS_ALLOWLIST@\/@JAVA_ALLOWLIST@ in
+-- @Loader.java@; the production Loader is unchanged by this slice).
+-- The repair keeps guest code guest-only: @run@ now deposits the
+-- 64-bit result in the @Fiber.w[0]@ word lane and returns
+-- @Abi.DONE@, referencing only allowlisted owners (@Code@, @Info@,
+-- @Fiber@ including its @w@ word-bank field, @java.lang.String@,
+-- and @java.lang.Long@ for unsigned word division); every host duty
+-- moved verbatim into the separate @<code>$Host@ launcher class,
+-- which extends
+-- @java.lang.Object@, is launched by name, and is never presented
+-- to @Loader.check@. Integrators therefore @Loader.check@ exactly
+-- the code class -- @Loader.check(code, code, bytes)@ with the
+-- module prefix equal to the class's own internal name -- and run
+-- the host class on @ghc-jvm-rts.jar@ + the program jar.
+-- See Note [Loader Compatibility of the Slice-1 Code Class].
+
+-- | Binary name of the emitted Haskell @Code@ class for a module:
+-- the class integrators pass to @ghcjvm.rts.Loader.check@ (with the
+-- prefix equal to this name). Guest code lives under @mstg\/prod@,
+-- never under the RTS-owned @ghcjvm\/rts@ namespace (the Loader
+-- allowlist and package sealing stay intact).
+productionCodeClass :: MstgModule -> String
+productionCodeClass mm = "mstg/prod/" ++ Closure.escapeBase (mstgName mm)
+
+-- | Binary name of the separate host launcher class for a module:
+-- @productionCodeClass ++ "$Host"@. It extends @java.lang.Object@,
+-- primes the @Fiber@, dispatches through @ghcjvm.rts.Dispatcher@
+-- and prints @Fiber.w[0]@. It is host code, not a guest class:
+-- never pass it to @Loader.check@ (which rightly requires every
+-- checked class to extend @ghcjvm.rts.Code@).
+productionHostClass :: MstgModule -> String
+productionHostClass mm = productionCodeClass mm ++ "$Host"
+
+-- | Binary name of the emitted main (launch) class for a module:
+-- the host launcher. Launch it by this name, e.g.
+-- @java -cp ghc-jvm-rts.jar:prog.jar mstg.prod.<Mod>$Host@ (quote
+-- the @$@ for shells). The Haskell @Code@ class is
+-- 'productionCodeClass'; 'ProductionProgram' carries the host name
+-- in its main-class field so @java -cp ... <main>@ works as before.
 productionMainClass :: MstgModule -> String
-productionMainClass mm = "mstg/prod/" ++ Closure.escapeBase (mstgName mm)
+productionMainClass = productionHostClass
 
 -- | Lower one module through the post-optimization kernel grammar to a
 -- runnable production program. The named entry (or the first
@@ -200,17 +260,22 @@ lowerProductionModule :: MstgModule -> String -> Either String ProductionProgram
 lowerProductionModule mm entry = do
   rhs <- resolveEntryRhs mm entry
   body <- unwrapRhs rhs
-  let cls = productionMainClass mm
+  let cls = productionCodeClass mm
+      hostCls = productionHostClass mm
       st0 = freshLower cls
   (ops, st1) <- lowerKernelBody body st0
   bytes <- assembleProductionClass cls (mstgName mm ++ ".main") ops (lsNext st1)
-  let prog = ProductionProgram cls [(cls, bytes)]
+  hostBytes <- assembleProductionHostClass hostCls cls
+  let prog = ProductionProgram hostCls [(cls, bytes), (hostCls, hostBytes)]
   prodGate prog >> return prog
 
 -- | Pack a production program as a deterministic @.jar@ (entries sort
 -- by path; the writer fixes timestamps). No manifest @Main-Class@:
--- launch spells the main class explicitly
--- (@java -cp ghc-jvm-rts.jar:prog.jar mstg.prod.Main@). The program
+-- launch spells the main class explicitly -- the @prodMainClass@
+-- host launcher (@java -cp ghc-jvm-rts.jar:prog.jar
+-- 'mstg.prod.Main$Host'@) -- which needs @ghc-jvm-rts.jar@ (for
+-- @Fiber@\/@Info@\/@Dispatcher@) plus this jar (guest @Code@ class
+-- and host launcher) on the class path. The program
 -- shape and the @bridge\/rt@ self-gate re-run here (see
 -- Note [W293 Production Packaging Gate]): 'ProductionProgram' is
 -- an exported constructor, so a hand-built program must never be
@@ -569,6 +634,8 @@ data Op
   | OLongNeg | OLongAnd | OLongOr | OLongXor
   | OLongShl | OLongShr | OLongShrL
   | OLongToInt
+  | OLastore
+  | OLALoad
   | OPop2
   | OGetStatic String String String
   | OGetField String String String
@@ -582,10 +649,10 @@ data Op
   deriving (Eq, Show)
 
 -- | Assemble one production class: a @Code@ subclass with the
--- canonical @Info@ field, @\<init\>@, @info@, @run@, and @main@.
--- Every referenced pool entry (including the frame verification
--- classes and the field name\/descriptor) is interned BEFORE the pool
--- freezes, so no emitted index dangles.
+-- canonical @Info@ field, @\<init\>@, @info@ and @run@ (no host
+-- @main@: see Note [Loader Compatibility of the Slice-1 Code Class]).
+-- Every referenced pool entry (including the field name\/descriptor)
+-- is interned BEFORE the pool freezes, so no emitted index dangles.
 assembleProductionClass :: String -> String -> [Op] -> Int -> Either String BS.ByteString
 assembleProductionClass cls entryName kernelOps maxLocals = do
   (methods, pool1) <- assembleMethods cls entryName kernelOps maxLocals emptyPool
@@ -595,9 +662,8 @@ assembleProductionClass cls entryName kernelOps maxLocals = do
   (fileIdx, pool5) <- internUtf8 (lastSegment cls ++ ".java") pool4
   (fieldNameIdx, pool6) <- internUtf8 "info0" pool5
   (fieldDescIdx, pool7) <- internUtf8 infoDesc pool6
-  (_, pool8) <- internClass "[Ljava/lang/String;" pool7
-  poolBytes <- freezePool pool8
-  let body = putU2 (poolCount pool8)
+  poolBytes <- freezePool pool7
+  let body = putU2 (poolCount pool7)
         ++ poolBytes
         ++ putU2 0x0031
         ++ putU2 thisIdx ++ putU2 superIdx
@@ -617,8 +683,7 @@ assembleMethods cls entryName kernelOps maxRunLocals pool0 = do
   (initBytes, pool1) <- assembleInit cls entryName pool0
   (infoBytes, pool2) <- assembleInfo cls pool1
   (runBytes, pool3) <- assembleRun cls kernelOps maxRunLocals pool2
-  (mainBytes, pool4) <- assembleMain cls pool3
-  Right ([initBytes, infoBytes, runBytes, mainBytes], pool4)
+  Right ([initBytes, infoBytes, runBytes], pool3)
 
 -- | @\<init\>@: @super()@ then @info0 =
 -- Info.blockWithFormal(this, 0, FUNCTION, name, 0, 0, 0, 0, 0)@.
@@ -656,30 +721,121 @@ assembleInfo cls pool0 = do
   (descIdx, pool3) <- internUtf8 ("(I)" ++ infoDesc) pool2
   methodBytes nameIdx descIdx 0x0001 2 2 code Nothing pool3
 
--- | @run(int, Fiber)@: evaluate the kernel (one long), print it, and
--- return @Abi.DONE@ (8, inlined: @static final@ constants are
--- compile-time constants on the JVM).
+-- | @run(int, Fiber)@: evaluate the kernel (one long), deposit it
+-- in the @Fiber.w[0]@ word lane, and return @Abi.DONE@ (8, inlined:
+-- @static final@ constants are compile-time constants on the JVM).
+-- No host references: guest code stays inside the Loader allowlist
+-- (see Note [Loader Compatibility of the Slice-1 Code Class]). The
+-- epilogue peaks at four stack words (@w@ arrayref, index, loaded
+-- long); @max_stack@ is the exact simulated kernel peak (see
+-- 'kernelStackPeak'), never a fixed guess a deep kernel could exceed.
 assembleRun :: String -> [Op] -> Int -> Pool -> Either String ([Word8], Pool)
 assembleRun _cls kernelOps maxRunLocals pool0 = do
+  peak <- kernelStackPeak kernelOps
   (code, pool1) <- encodeOps pool0
     (kernelOps ++
       [ OStoreLong 3
-      , OGetStatic "java/lang/System" "out" "Ljava/io/PrintStream;"
+      , OLoadRef 2
+      , OGetField fiberCls "w" "[J"
+      , OIConst0
       , OLoadLong 3
-      , OInvokeVirtual "java/io/PrintStream" "println" "(J)V"
+      , OLastore
       , OBipush 8
       , OIReturn
       ])
   _ <- if maxRunLocals > 65535 then Left "production-rts: locals overflow" else Right ()
   (nameIdx, pool2) <- internUtf8 "run" pool1
   (descIdx, pool3) <- internUtf8 ("(I" ++ fiberDesc ++ ")I") pool2
-  methodBytes nameIdx descIdx 0x0001 64 maxRunLocals code Nothing pool3
+  methodBytes nameIdx descIdx 0x0001 (max peak 4) maxRunLocals code Nothing pool3
 
--- | @main(String[])@: build the canonical @Info@ through @\<init\>@,
--- prime a standalone @Fiber@ (@Abi.DEFAULT_FUEL@ = 65536 inlined),
--- dispatch through the REAL @Dispatcher.run@, and exit(1) unless the
--- fiber reports @DONE@. The single forward branch carries an explicit
--- @full_frame@ (@StackMapTable@) for v69 verification.
+-- | Exact operand-stack peak (in words; a long counts two) of a
+-- kernel op list, by simulation. Kernel ops are only long pushes,
+-- loads and stores, long binary\/unary ops, @l2i@ shift-amount
+-- conversion and the unsigned word-division call, so every height
+-- is exact; any other op is refused fail-closed rather than guessed
+-- (a too-small @max_stack@ is a verifier\/Loader refusal, a
+-- too-large one is silently tolerated but hides deep kernels).
+kernelStackPeak :: [Op] -> Either String Int
+kernelStackPeak ops = go ops 0 0
+  where
+    go [] _ peak = Right peak
+    go (op : rest) height peak = do
+      next <- opHeight op height
+      go rest next (max peak next)
+    opHeight (OPushLong _) h = Right (h + 2)
+    opHeight (OLoadLong _) h = Right (h + 2)
+    opHeight (OStoreLong _) h = Right (h - 2)
+    opHeight OPop2 h = Right (h - 2)
+    opHeight OLongAdd h = Right (h - 2)
+    opHeight OLongSub h = Right (h - 2)
+    opHeight OLongMul h = Right (h - 2)
+    opHeight OLongDiv h = Right (h - 2)
+    opHeight OLongRem h = Right (h - 2)
+    opHeight OLongAnd h = Right (h - 2)
+    opHeight OLongOr h = Right (h - 2)
+    opHeight OLongXor h = Right (h - 2)
+    opHeight OLongShl h = Right (h - 1)
+    opHeight OLongShr h = Right (h - 1)
+    opHeight OLongShrL h = Right (h - 1)
+    opHeight OLongNeg h = Right h
+    opHeight OLongToInt h = Right (h - 1)
+    opHeight (OInvokeStatic _ _ _) h = Right (h - 2)
+    opHeight other _ = Left ("production-rts: internal: op "
+      ++ take 80 (show other) ++ " outside kernel stack simulation")
+
+-- | Assemble the separate host launcher class: a plain
+-- @java.lang.Object@ subclass (NOT a @Code@ guest class) whose
+-- static @main(String[])@ builds the guest @Code@ instance through
+-- its @\<init\>@, primes a standalone @Fiber@
+-- (@Abi.DEFAULT_FUEL@ = 65536 inlined) with the canonical @Info@
+-- obtained through the public @info(0)@ accessor, dispatches
+-- through the REAL @Dispatcher.run@, exits 1 unless the fiber
+-- reports @DONE@, and otherwise prints @Fiber.w[0]@ -- the exact
+-- host duties the guest class carried before the Loader split (see
+-- Note [Loader Compatibility of the Slice-1 Code Class]). The
+-- single forward branch carries an explicit @full_frame@
+-- (@StackMapTable@) for v69 verification. This class is launched
+-- by name and must never be presented to @Loader.check@.
+assembleProductionHostClass :: String -> String -> Either String BS.ByteString
+assembleProductionHostClass hostCls cls = do
+  (initBytes, pool1) <- assembleHostInit emptyPool
+  (mainBytes, pool2) <- assembleMain cls pool1
+  (thisIdx, pool3) <- internClass hostCls pool2
+  (superIdx, pool4) <- internClass "java/lang/Object" pool3
+  (srcIdx, pool5) <- internUtf8 "SourceFile" pool4
+  (fileIdx, pool6) <- internUtf8 (lastSegment hostCls ++ ".java") pool5
+  poolBytes <- freezePool pool6
+  let body = putU2 (poolCount pool6)
+        ++ poolBytes
+        ++ putU2 0x0021
+        ++ putU2 thisIdx ++ putU2 superIdx
+        ++ putU2 0
+        ++ putU2 0
+        ++ putU2 2
+        ++ concat [initBytes, mainBytes]
+        ++ putU2 1
+        ++ putU2 srcIdx ++ putU4 2 ++ putU2 fileIdx
+  Right (BS.pack (0xCA : 0xFE : 0xBA : 0xBE : 0 : 0 : 0 : 69 : body))
+  where
+    lastSegment name = reverse (takeWhile (/= '/') (reverse name))
+
+-- | Host @\<init\>@: plain @Object()@ super call.
+assembleHostInit :: Pool -> Either String ([Word8], Pool)
+assembleHostInit pool0 = do
+  (code, pool1) <- encodeOps pool0
+    [ OLoadRef 0
+    , OInvokeSpecial "java/lang/Object" "<init>" "()V"
+    , OReturn
+    ]
+  (nameIdx, pool2) <- internUtf8 "<init>" pool1
+  (descIdx, pool3) <- internUtf8 "()V" pool2
+  methodBytes nameIdx descIdx 0x0001 1 1 code Nothing pool3
+
+-- | Host @main(String[])@: the former guest @main@, verbatim except
+-- the canonical @Info@ now comes through the public @info(0)@
+-- accessor (the @info0@ field is private to the guest class) and
+-- the @DONE@ arm prints the word-lane result @Fiber.w[0]@ instead
+-- of returning silently (printing used to happen inside @run@).
 assembleMain :: String -> Pool -> Either String ([Word8], Pool)
 assembleMain cls pool0 = do
   (code, okOff, pool1) <- encodeOpsLabeled pool0
@@ -694,7 +850,8 @@ assembleMain cls pool0 = do
     , OStoreRef 2
     , OLoadRef 2
     , OLoadRef 1
-    , OGetField cls "info0" infoDesc
+    , OIConst0
+    , OInvokeVirtual cls "info" ("(I)" ++ infoDesc)
     , OPutField fiberCls "next" infoDesc
     , OLoadRef 2
     , OInvokeStatic dispatcherCls "run" ("(" ++ fiberDesc ++ ")I")
@@ -705,6 +862,12 @@ assembleMain cls pool0 = do
     , OBipush 1
     , OInvokeStatic "java/lang/System" "exit" "(I)V"
     , OLabel "ok"
+    , OGetStatic "java/lang/System" "out" "Ljava/io/PrintStream;"
+    , OLoadRef 2
+    , OGetField fiberCls "w" "[J"
+    , OIConst0
+    , OLALoad
+    , OInvokeVirtual "java/io/PrintStream" "println" "(J)V"
     , OReturn
     ]
   ok <- case okOff of
@@ -1035,6 +1198,8 @@ encodeOp pool OLongShl = Right (Emit [0x79], pool)
 encodeOp pool OLongShr = Right (Emit [0x7B], pool)
 encodeOp pool OLongShrL = Right (Emit [0x7D], pool)
 encodeOp pool OLongToInt = Right (Emit [0x88], pool)
+encodeOp pool OLastore = Right (Emit [0x50], pool)
+encodeOp pool OLALoad = Right (Emit [0x2F], pool)
 encodeOp pool OPop2 = Right (Emit [0x58], pool)
 encodeOp pool (OGetStatic owner name desc) = do
   (ref, pool1) <- fieldRef pool owner name desc

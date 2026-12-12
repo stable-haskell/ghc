@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE BangPatterns #-}
 -- | Versioned MetadataIO: canonical-JSON decoder/encoder for @.link.json@
 -- link manifests (@ghc-jvm-link@ version 2).
 --

@@ -83,7 +83,7 @@ def build_driver() -> str:
                  "-package", "bytestring", "-package", "containers", "-package", "directory",
                  "-package", "filepath", "-package", "process", "-package", "unix",
                  "-package", "array",
-                 f"-i{MSTG}", f"-i{ROOT/'native-hs/clr'}", f"-i{ROOT/'native-hs/codegen'}",
+                 f"-i{MSTG}", f"-i{ROOT/'native-hs/driver'}", f"-i{ROOT/'native-hs/clr'}", f"-i{ROOT/'native-hs/codegen'}",
                  f"-i{ROOT/'native-hs/declscc'}", f"-i{ROOT/'native-hs/jstg'}",
                  f"-i{ROOT/'native-hs/llvm'}", f"-i{ROOT/'native-hs/wasmgc'}",
                  *openssl_link_flags(),

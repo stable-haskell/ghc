@@ -147,6 +147,7 @@ prepare-src: ## Symlink the real sources into per-package staging farms.
 	@ln -s "$(ROOT)/native-hs/jstg" "$(STAGE_SRC)/jstg"
 	@ln -s "$(ROOT)/native-hs/clr" "$(STAGE_SRC)/clr"
 	@ln -s "$(ROOT)/native-hs/llvm" "$(STAGE_SRC)/llvm"
+	@ln -s "$(ROOT)/native-hs/driver" "$(STAGE_SRC)/driver"
 	@ln -s "$(ROOT)/native-hs/wasmgc" "$(STAGE_SRC)/wasmgc"
 
 stage1: check-tools prepare-src ## Stage 1: build the real packages with the pinned GHC.

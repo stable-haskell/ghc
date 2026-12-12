@@ -23,6 +23,19 @@ For direct compilation, use `"$compiler" --target=jvm -O1 -i"$work" -o
 limited target coverage. A successful stage 1 build does not establish
 self-hosting or production RTS compatibility.
 
+For the production RTS, use the existing ABI selector. This path currently
+handles straight-line integer entries. It emits separate guest code and
+a host launcher and requires the production RTS on the classpath.
+
+```sh
+"$compiler" --target=jvm --rts-abi=production -O1 -o "$work/prod.jar" "$work/Value.hs"
+java -Xverify:all -cp ".build/jvm/ghc-jvm-rts.jar:$work/prod.jar" 'mstg.prod.Value$Host'
+```
+
+Use the same selector on the receiving side of a binary MSTG pipe.
+Unsupported production requests fail without retrying through the bridge.
+The current default boot archive uses the bridge ABI.
+
 ## Goal 0022 toolchain
 
 The Goal 0022 path uses Haskell source → oracle GHC with the

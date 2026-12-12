@@ -65,6 +65,7 @@ executable ghcd
                     ../clr
                     ../llvm
                     ../wasmgc
+                    ../driver
   build-depends:
       base >= 4.18 && < 5
     , bytestring
@@ -120,6 +121,8 @@ executable ghcd
     , JvmClosureLower
     , JvmEmitVerify
     , JvmPrimopLower
+    , JvmProductionLower
+    , LinkMetadata
     , JvmPureRtsGen
     , JvmRtsAbi
     , LlvmBitcodeAst
@@ -195,6 +198,7 @@ executable ghc
                     ../clr
                     ../llvm
                     ../wasmgc
+                    ../driver
   build-depends:
       base >= 4.18 && < 5
     , bytestring
@@ -250,6 +254,8 @@ executable ghc
     , JvmClosureLower
     , JvmEmitVerify
     , JvmPrimopLower
+    , JvmProductionLower
+    , LinkMetadata
     , JvmPureRtsGen
     , JvmRtsAbi
     , LlvmBitcodeAst

@@ -65,6 +65,7 @@ module StgMultiTargetPipeline
   , pipelineOptTier
   , runMstgOptTier
   , compileModulesToTargetsTiered
+  , compileModulesWithJvm
   , prepareLinkedModule
   , TargetArtifact (..)
   , compileModulesToTargets
@@ -1720,7 +1721,24 @@ compileModulesToTargets opts = compileModulesToTargetsTiered (pipelineOptTier op
 -- must produce identical runtime behaviour: divergence between
 -- tiers is an optimizer defect, not a licence to differ.
 compileModulesToTargetsTiered :: MstgOptTier -> PipelineOpts -> [MstgModule] -> Either String [TargetArtifact]
-compileModulesToTargetsTiered tier opts mms = do
+compileModulesToTargetsTiered tier = compileWithEmitter tier emitForTarget
+
+-- | Select a JVM lowering without bypassing link, lint, optimization or
+-- artifact verification. All other targets use the ordinary emitter.
+compileModulesWithJvm :: (MstgModule -> String -> Either String BS.ByteString)
+                      -> PipelineOpts -> [MstgModule] -> Either String [TargetArtifact]
+compileModulesWithJvm emitJvm opts = compileWithEmitter (pipelineOptTier opts) emit opts
+  where
+    emit TargetJvmJar mm entry = do
+      jar <- emitJvm mm entry
+      verifyArtifactMagic TargetJvmJar jar
+      Right jar
+    emit target mm entry = emitForTarget target mm entry
+
+compileWithEmitter :: MstgOptTier
+                   -> (MultiTarget -> MstgModule -> String -> Either String BS.ByteString)
+                   -> PipelineOpts -> [MstgModule] -> Either String [TargetArtifact]
+compileWithEmitter tier emit opts mms = do
   validated <- validatePipelineInputs mms
   targets <- validateTargetRequest (poTargets opts)
   -- See Note [W297 Library Mode And Boot Archive]: per-target
@@ -1735,7 +1753,7 @@ compileModulesToTargetsTiered tier opts mms = do
   where
     compileOne base target = do
       optimized <- compileOneTarget tier opts base target
-      bytes <- emitForTarget target optimized (poEntry opts)
+      bytes <- emit target optimized (poEntry opts)
       Right (TargetArtifact target bytes optimized)
 
 -- | One target's lint \/ cleanup \/ tier-optimize boundary, shared by
