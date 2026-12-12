@@ -8,10 +8,12 @@ jvm-java-batch (separate Java batch backend variant).
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -104,6 +106,105 @@ def _exe_source_kind(p: Path) -> str | None:
     return None
 
 
+PRODUCTION_RTS_ABI = "production"
+PRODUCTION_BOOT_JAR_ENV = "GHC_JVM_PRODUCTION_BOOT_JAR"
+
+#: Long flags the production door owns; refused when they arrive via
+#: ``extra_flags`` so callers cannot override the mode the adapter built.
+_PRODUCTION_OWNED_BARE = (
+    "--rts-abi", "--boot-jar", "--boot-archive", "--target", "--backend",
+    "--to-target", "--entry", "--make", "--out-dir", "--opt-mstg",
+)
+
+
+def _absolute_boot_jar(path: str | Path) -> Path:
+    """Absolute path of an existing boot jar, else ``CompileRefused``.
+
+    Absolutized (never resolved through symlinks) against the current
+    cwd *now*, before any subprocess ``cwd=`` change can re-root it.
+    """
+    boot = Path(path).absolute()
+    if not boot.is_file():
+        raise CompileRefused(
+            "missing prerequisite for jvm-exe-ghc production boot jar: "
+            f"not an existing file: {boot}"
+        )
+    return boot
+
+
+def required_production_boot_jar(environ=None) -> Path:
+    """Resolve ``GHC_JVM_PRODUCTION_BOOT_JAR`` fail-closed (no fallback)."""
+    env = os.environ if environ is None else environ
+    raw = env.get(PRODUCTION_BOOT_JAR_ENV, "")
+    if raw is None or not str(raw).strip():
+        raise CompileRefused(
+            f"missing prerequisite for jvm-exe-ghc: "
+            f"{PRODUCTION_BOOT_JAR_ENV} is unset or empty; refusing "
+            f"(export {PRODUCTION_BOOT_JAR_ENV}=<production boot jar>)"
+        )
+    return _absolute_boot_jar(str(raw).strip())
+
+
+def _sha256_file(path: Path) -> str | None:
+    try:
+        import hashlib
+
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _refuse_production_conflicts(extra_flags: Sequence[str]) -> None:
+    for flag in extra_flags:
+        bare = flag.split("=", 1)[0]
+        owned = (
+            bare in _PRODUCTION_OWNED_BARE
+            or flag in ("-c", "--no-link", "-o", "-O")
+            or flag.startswith("-odir")
+            or (flag.startswith("-o") and not flag.startswith("-op"))
+            or (flag.startswith("-O") and flag[2:].isdigit())
+        )
+        if owned:
+            raise CompileRefused(
+                f"jvm-exe-ghc production boot jar mode owns mode flag "
+                f"{flag!r}; pass it via the production_boot_jar/entry "
+                "parameters only, never extra_flags"
+            )
+
+
+def _production_jar_refusal(path: Path) -> str | None:
+    """``None`` for a valid production jar, else a short refusal reason.
+
+    Valid: a readable zip holding the ``JarMain`` launcher class and
+    ``entry.json`` (parseable JSON) plus a manifest whose sole
+    ``Main-Class`` is ``ghcjvm.rts.JarMain`` (never a bridge verifier).
+    """
+    if not path.is_file() or not zipfile.is_zipfile(path):
+        return "missing or not a zip/jar"
+    try:
+        with zipfile.ZipFile(path) as jar:
+            names = jar.namelist()
+            required = {"ghcjvm/rts/JarMain.class", "META-INF/ghcjvm/entry.json", "META-INF/MANIFEST.MF"}
+            if not required.issubset(names) or len(names) != len(set(names)):
+                return "missing or duplicate JarMain/entry/manifest entries"
+            manifest = jar.read("META-INF/MANIFEST.MF").decode("utf-8", "replace").replace("\r\n", "\n").replace("\n ", "")
+            main_class = [ln.split(":", 1)[1].strip() for ln in manifest.splitlines() if ln.startswith("Main-Class:")]
+            if main_class != ["ghcjvm.rts.JarMain"]:
+                return "manifest Main-Class is not ghcjvm.rts.JarMain"
+            if any(n.startswith(("bridge/", "ghcjvm/compiler/")) for n in names):
+                return "unexpected bridge or compiler class"
+            root = json.loads(jar.read("META-INF/ghcjvm/entry.json"))
+            if root != {
+                "schema": 1, "declaring_module": "Main", "io": True,
+                "entry": {"entity": "binding", "module": ":Main", "name": "main",
+                          "ns": "v", "unit": "main"},
+            }:
+                return "unexpected production IO root"
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        return f"unreadable or malformed jar: {exc}"
+    return None
+
+
 def exe_ghc_argv(
     tool: str | Path,
     sources: Sequence[Path],
@@ -114,6 +215,7 @@ def exe_ghc_argv(
     include_dirs: Sequence[Path] = (),
     profile: str = "native",
     extra_flags: Sequence[str] = (),
+    production_boot_jar: str | Path | None = None,
 ) -> list[str]:
     """Argv for one in-process ``exe:ghc --target=jvm`` compile.
 
@@ -126,6 +228,18 @@ def exe_ghc_argv(
     :func:`jvm_profile_defines` surface), and empty extra flags are
     refused. Preserve the order and spelling of caller-supplied flags
     so paired arguments and search-path resets reach the frontend intact.
+
+    With ``production_boot_jar`` the compile is the production
+    executable door only: a real ``.hs`` input (never ``.jstg.json``),
+    ``--make`` (when include dirs are present; it precedes ``--target``
+    because ``GhcdMain`` selects the make door first) then
+    ``--target=jvm --rts-abi=production --boot-jar PATH`` and
+    ``--entry main`` (the compiler packages a full executable with
+    ``JarMain`` and accepts only ``main``; there is no bridge
+    fallback), then ``-i...``/``-o OUT``. A missing or non-file boot
+    jar, any entry other than ``main``, and mode/output/opt flags
+    that would override this door via ``extra_flags`` are refused
+    fail-closed. Without it the argv is exactly as before.
     """
     if opt not in ("O0", "O1", "O2"):
         raise CompileRefused(f"unsupported opt level: {opt}")
@@ -163,6 +277,36 @@ def exe_ghc_argv(
             "jvm-exe-ghc include dirs apply to .hs inputs only, "
             "not frozen .jstg.json documents"
         )
+    if production_boot_jar is not None:
+        boot = _absolute_boot_jar(production_boot_jar)
+        if is_jstg:
+            raise CompileRefused(
+                "jvm-exe-ghc production boot jar applies to real .hs "
+                "executable inputs only, not frozen .jstg.json documents"
+            )
+        if entry is not None and entry != "main":
+            raise CompileRefused(
+                "jvm-exe-ghc production executable mode accepts only "
+                f"--entry main, not {entry!r}"
+            )
+        _refuse_production_conflicts(extra_flags)
+        argv = [str(tool)]
+        if has_includes:
+            argv.append("--make")
+        argv += [
+            "--target=jvm",
+            f"--rts-abi={PRODUCTION_RTS_ABI}",
+            "--boot-jar",
+            str(boot),
+            f"-{opt}",
+            "--entry", "main",
+        ]
+        for inc in include_dirs:
+            argv.append(f"-i{inc}")
+        argv += list(extra_flags)
+        argv += ["-o", str(output)]
+        argv += [str(s) for s in srcs]
+        return argv
     argv = [str(tool), "--target=jvm"]
     if not is_jstg and has_includes:
         argv.append("--make")
@@ -179,14 +323,19 @@ def exe_ghc_argv(
     return argv
 
 
-def exe_ghc_provenance(exe_ghc: str | Path | None = None) -> dict:
+def exe_ghc_provenance(
+    exe_ghc: str | Path | None = None,
+    *,
+    production_boot_jar: str | Path | None = None,
+) -> dict:
     """Provenance for the unified-compiler path (never raises).
 
     Additive only: canonical ``input_manifest_sha256``/``runtime``
     fields owned by the campaign records are untouched (INV-TEST-004).
+    With ``production_boot_jar`` the production boot jar path, its
+    SHA-256, and the ``production`` RTS ABI are recorded alongside;
+    without it the returned shape is exactly the legacy one.
     """
-    import hashlib
-
     path: Path | None = None
     try:
         path = Path(exe_ghc) if exe_ghc else resolve_exe_ghc()
@@ -194,14 +343,27 @@ def exe_ghc_provenance(exe_ghc: str | Path | None = None) -> dict:
         path = None
     sha: str | None = None
     if path is not None and path.is_file():
-        sha = hashlib.sha256(path.read_bytes()).hexdigest()
-    return {
+        sha = _sha256_file(path)
+    provenance = {
         "compiler": "jvm-exe-ghc",
         "runtime": "jvm-exe-ghc",
         "target": "jvm",
         "exe_ghc": str(path) if path is not None else None,
         "exe_ghc_sha256": sha,
     }
+    if production_boot_jar is not None:
+        boot = Path(production_boot_jar).absolute()
+        provenance.update(
+            {
+                "production_boot_jar": str(boot),
+                "production_boot_sha256": (
+                    _sha256_file(boot) if boot.is_file() else None
+                ),
+                "rts_abi": PRODUCTION_RTS_ABI,
+                "production_rts_abi": PRODUCTION_RTS_ABI,
+            }
+        )
+    return provenance
 
 # Disjoint JAR entry categories for footprint dissection (Section 11).
 FOOTPRINT_CATEGORIES = (
@@ -1213,6 +1375,15 @@ class ExeGhcDriver:
     missing binary is a :class:`CompileRefused` at :meth:`start`; a
     nonzero exit or a jar-less success is a :class:`CompileFailed` and
     never leaves a partial jar behind.
+
+    With ``production_boot_jar`` every compile uses the production
+    executable door (see :func:`exe_ghc_argv`); a missing/non-file or
+    unreadable boot jar refuses before invocation, boot SHA-256/ABI
+    ride provenance, and the compiler writes a fresh temporary jar
+    beside the output which is validated (``JarMain`` + entry, no
+    bridge) and atomically ``os.replace``d onto the output only on
+    success, so a missing/stale/malformed result never overwrites a
+    pre-existing output file.
     """
 
     def __init__(
@@ -1221,23 +1392,43 @@ class ExeGhcDriver:
         exe_ghc: str | Path | None = None,
         build_root: Path | None = None,
         entry: str | None = None,
+        production_boot_jar: str | Path | None = None,
     ) -> None:
         self._explicit = exe_ghc
         self.build_root = build_root
         self.entry = entry
+        # Absolutize now, before any compile-time cwd change re-roots it.
+        self.production_boot_jar: Path | None = (
+            Path(production_boot_jar).absolute()
+            if production_boot_jar is not None
+            else None
+        )
         self.exe_ghc: Path | None = None
         self.info: dict = {}
 
     def start(self) -> dict:
         """Resolve the unified binary fail-closed; return driver info."""
+        if self.production_boot_jar is not None:
+            self.production_boot_jar = _absolute_boot_jar(
+                self.production_boot_jar
+            )
+            if _sha256_file(self.production_boot_jar) is None:
+                raise CompileRefused(
+                    "missing prerequisite for jvm-exe-ghc production "
+                    f"boot jar unreadable: {self.production_boot_jar}"
+                )
         self.exe_ghc = resolve_exe_ghc(
             self._explicit, build_root=self.build_root
         )
-        self.info = exe_ghc_provenance(self.exe_ghc)
+        self.info = exe_ghc_provenance(
+            self.exe_ghc, production_boot_jar=self.production_boot_jar
+        )
         return self.info
 
     def provenance(self) -> dict:
-        return exe_ghc_provenance(self.exe_ghc)
+        return exe_ghc_provenance(
+            self.exe_ghc, production_boot_jar=self.production_boot_jar
+        )
 
     def compile(
         self,
@@ -1257,12 +1448,52 @@ class ExeGhcDriver:
             self.start()
         if self.exe_ghc is None:  # start() refused above; unreachable
             raise CompileRefused("jvm-exe-ghc driver not started")
+        output = Path(output)
+        if self.production_boot_jar is not None:
+            # Fresh mkstemp jar beside the (absolute) output: a compiler
+            # that writes nothing leaves our empty placeholder, which
+            # fails validation, so stale output never masquerades as
+            # fresh and a refusal never touches a pre-existing output.
+            final = output.absolute()
+            final.parent.mkdir(parents=True, exist_ok=True)
+            fd, temp_name = tempfile.mkstemp(prefix=f".{final.name}.", suffix=".jar", dir=final.parent)
+            os.close(fd)
+            temp = Path(temp_name)
+            try:
+                argv = exe_ghc_argv(
+                    self.exe_ghc, sources, temp, opt=opt,
+                    entry=entry if entry is not None else self.entry,
+                    include_dirs=include_dirs, profile=profile, extra_flags=extra_flags,
+                    production_boot_jar=self.production_boot_jar,
+                )
+                try:
+                    proc = subprocess.run(argv, cwd=str(cwd) if cwd else None,
+                                          capture_output=True, timeout=timeout_s)
+                except FileNotFoundError as exc:
+                    raise CompileRefused(f"jvm-exe-ghc not found: {exc}") from exc
+                tail = (proc.stderr or b"").decode("utf-8", "replace")[-2000:]
+                if proc.returncode != 0:
+                    raise CompileFailed(f"jvm-exe-ghc failed (exit={proc.returncode}): {tail}")
+                if not temp.is_file() or not temp.stat().st_size:
+                    raise CompileFailed(
+                        "production compile left no fresh output (stale output refused)"
+                    )
+                refusal = _production_jar_refusal(temp)
+                if refusal:
+                    raise CompileFailed(f"invalid production jar (exit=0): {refusal}: {tail}")
+                os.replace(temp, final)
+            finally:
+                temp.unlink(missing_ok=True)
+            return {
+                "status": "ok", "compiler": "jvm-exe-ghc", "output": str(final),
+                "argv": argv,
+                "provenance": self.provenance(),
+            }
         argv = exe_ghc_argv(
             self.exe_ghc, sources, output, opt=opt,
             entry=entry if entry is not None else self.entry,
             include_dirs=include_dirs, profile=profile, extra_flags=extra_flags,
         )
-        output = Path(output)
         output.parent.mkdir(parents=True, exist_ok=True)
         try:
             proc = subprocess.run(

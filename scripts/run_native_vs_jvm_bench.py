@@ -109,24 +109,26 @@ def _run_in_process_group(
 from compile_adapters import (  # noqa: E402
     BUILD_ROOT as FULL_BACKEND_BUILD_ROOT,
     COMPILERS,
+    EXE_GHC_ENV,
     FRONTEND_COTUNE_FLAGS,
     SOURCE_REPO as FULL_BACKEND_SOURCE_REPO,
     CompileFailed,
     CompileRefused,
     ExeGhcDriver,
     FullBackendDriver,
+    PRODUCTION_BOOT_JAR_ENV,
     artifact_footprint,
     boot_archive_provenance,
     build_command,
     build_composite_steps,
     ensure_fresh_boot_archive,
-    exe_ghc_enabled,
     exe_ghc_provenance,
     frontend_cotune_enabled,
     full_backend_provenance,
     generate_exports_stub_text,
     jvm_profile_defines,
     package_self_contained_jar,
+    required_production_boot_jar,
     resolve_toolchain,
     suite_aot_state,
 )
@@ -1187,6 +1189,24 @@ def build_full_backend_program(
     return response
 
 
+def hs_exe_ghc_selected(use_exe_ghc: bool | None = None) -> bool:
+    """Production ``exe:ghc`` route for ``.hs`` JVM cells (Goal 0037).
+
+    Default-on: an unspecified choice (``None``, the normal runner path)
+    selects the unified stage1/ghc production door. Only an explicit
+    ``False`` (``--no-use-exe-ghc`` / API ``use_exe_ghc=False``) or the
+    adapter env opt-out ``GHC_JVM_USE_EXE_GHC=0`` selects the legacy
+    batch route, preserving it as an expressly chosen diagnostic.
+    Explicit compiler names (stage1-cli/ghcd/stage2/java-batch) are
+    unaffected: they never consult this switch.
+    """
+    if use_exe_ghc is not None:
+        return bool(use_exe_ghc)
+    if os.environ.get(EXE_GHC_ENV) == "0":
+        return False
+    return True
+
+
 def warm_persistent_compilers(
     *,
     out: Path,
@@ -1195,6 +1215,7 @@ def warm_persistent_compilers(
     java: str,
     want_ghcd: bool,
     compiler_java_opts: Sequence[str] | None = None,
+    use_exe_ghc: bool | None = None,
 ) -> None:
     """Best-effort pre-start of the persistent compiler JVMs (W20-6).
 
@@ -1204,16 +1225,20 @@ def warm_persistent_compilers(
     absorb the cold spawn. A tiny probe compile through the daemon client
     and a batch-driver start move both spawns out of the timed region.
     Every failure is swallowed: timed cells still report the real
-    missing-prerequisite/compile-failed status exactly as before, and the
-    default fast campaign (tier 1, no ``--compile``) only gains the warmed
-    batch driver its runtime builds would start lazily anyway.
+    missing-prerequisite/compile-failed status exactly as before.
+
+    The batch driver is warmed only when the legacy route was expressly
+    selected (``use_exe_ghc=False``): the default production ``exe:ghc``
+    route spawns no warm Java batch JVM, so starting one here would be
+    implicit legacy startup in the normal ``.hs`` runner.
     """
-    try:
-        get_full_backend_driver(
-            java, compiler_java_opts=list(compiler_java_opts or ())
-        )
-    except Exception:  # noqa: BLE001
-        pass
+    if not hs_exe_ghc_selected(use_exe_ghc):
+        try:
+            get_full_backend_driver(
+                java, compiler_java_opts=list(compiler_java_opts or ())
+            )
+        except Exception:  # noqa: BLE001
+            pass
     if not want_ghcd:
         return
     try:
@@ -1230,6 +1255,13 @@ def warm_persistent_compilers(
         _run_in_process_group(argv, timeout_s=180.0, check=False)
     except Exception:  # noqa: BLE001
         pass
+
+
+# ``PRODUCTION_BOOT_JAR_ENV`` / ``required_production_boot_jar`` are
+# imported from ``compile_adapters`` (single fail-closed definition:
+# missing, blank, or non-file refuses as a missing prerequisite; the
+# exe-ghc branch never falls back to the legacy batch route or to a
+# default boot archive).
 
 
 def compile_cell(
@@ -1385,21 +1417,44 @@ def compile_cell(
             )
             outcome = _timed(argv)
         elif compiler == "jvm-exe-ghc" or (
-            compiler == "jvm-full-backend" and exe_ghc_enabled(use_exe_ghc)
+            compiler == "jvm-full-backend" and hs_exe_ghc_selected(use_exe_ghc)
         ):
-            # Unified exe:ghc path (Goal 0037 M2): .hs -> .jar via
-            # stage1/ghc --target=jvm in-process, zero jvm/compiler
-            # subprocesses. Canonical provenance fields are untouched.
+            # Unified exe:ghc path (Goal 0037 M2; default for .hs JVM
+            # cells): .hs -> .jar via stage1/ghc --target=jvm
+            # in-process, zero jvm/compiler subprocesses. The
+            # production boot jar is a required prerequisite
+            # (fail-closed CompileRefused, never a silent fallback to
+            # the legacy batch route); real staged sources and
+            # opt/include flags ride the driver unchanged, and the
+            # packaged standalone jar runs via java -jar. Canonical
+            # provenance fields are untouched. Companion C sources
+            # have no production leg: refuse them by name instead of
+            # silently dropping them (expressly select the legacy
+            # batch route with --no-use-exe-ghc for C cells).
             start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
-            driver = ExeGhcDriver(entry="main")
-            driver.start()
-            _staging, hs_files, _c_files = _stage_full_backend_sources(
+            boot_jar = required_production_boot_jar()
+            staging, hs_files, c_files = _stage_full_backend_sources(
                 cell, build_dir
             )
+            if c_files:
+                raise CompileRefused(
+                    "jvm-exe-ghc production route does not support "
+                    f"companion C sources {[p.name for p in c_files]}; "
+                    "refusing instead of dropping them silently "
+                    "(select the legacy batch route explicitly with "
+                    "--no-use-exe-ghc for C cells)"
+                )
+            driver = ExeGhcDriver(entry="main", production_boot_jar=boot_jar)
+            driver.start()
+            # ``--make`` + ``-i`` through to GhcdMain (via the driver):
+            # the staging dir roots the sibling modules exactly as on
+            # the legacy frontend path (``-i<staging>``, cwd=staging),
+            # and harness dirs follow. Without staging on the search
+            # path, multi-module cells cannot resolve their imports.
             result = driver.compile(
                 hs_files, build_dir / "program.jar", opt=opt,
-                include_dirs=harness_include_dirs(cell),
-                timeout_s=timeout_s,
+                include_dirs=[staging, *harness_include_dirs(cell)],
+                timeout_s=timeout_s, cwd=staging,
             )
             wall_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns
             outcome = {
@@ -1408,6 +1463,13 @@ def compile_cell(
                 "status": "ok",
                 "compiler": "jvm-exe-ghc",
                 "provenance": result["provenance"],
+                "production_boot_jar": result["provenance"].get(
+                    "production_boot_jar", str(boot_jar)),
+                "production_boot_jar_sha256": result["provenance"].get(
+                    "production_boot_sha256"),
+                "exe_ghc": result["provenance"].get("exe_ghc"),
+                "exe_ghc_sha256": result["provenance"].get(
+                    "exe_ghc_sha256"),
             }
         elif compiler == "jvm-full-backend":
             start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
@@ -2645,11 +2707,19 @@ def build_parser() -> argparse.ArgumentParser:
                         "-XX:AOT* flags, or a runtime without Leyden support)")
     parser.add_argument("--compiler", default="all",
                         choices=["native", "stage1", "ghcd", "stage2", "java-batch", "exe-ghc", "all"])
-    parser.add_argument("--use-exe-ghc", action="store_true", default=False,
-                        help="compile JVM programs through unified exe:ghc "
-                        "(stage1/ghc --target=jvm, MstgToJvmClass in-process; "
-                        "zero jvm/compiler subprocesses); env mirror "
-                        "GHC_JVM_USE_EXE_GHC=1")
+    parser.add_argument("--use-exe-ghc",
+                        action=argparse.BooleanOptionalAction, default=None,
+                        help="compile JVM .hs programs through unified "
+                        "exe:ghc (stage1/ghc --target=jvm, MstgToJvmClass "
+                        "in-process; zero jvm/compiler subprocesses). "
+                        "DEFAULT ON for the normal .hs runner (Goal 0037); "
+                        "--no-use-exe-ghc expressly selects the legacy "
+                        "batch diagnostic route, as do the explicit "
+                        "--compiler stage1/ghcd/stage2/java-batch tools. "
+                        "Env opt-out GHC_JVM_USE_EXE_GHC=0; requires "
+                        "GHC_JVM_PRODUCTION_BOOT_JAR and a stage1 exe:ghc "
+                        "(fail-closed, no legacy fallback, no stale "
+                        "boot-archive/AOT cache)")
     parser.add_argument("--compile", action="store_true",
                         help="run the compile matrix (default off: the runtime "
                         "builds already compile through the warm persistent "
@@ -3509,8 +3579,10 @@ def ensure_runtime_program(
                     if rec.get("status") == "ok" and program.is_file():
                         return program, "jvm-stage1-cli", "ok", None
     # Every multi-module .hs benchmark (and any declined Stage 1/2 build)
-    # goes through the full Java backend: warm batch driver + packaging,
-    # or unified exe:ghc when --use-exe-ghc / GHC_JVM_USE_EXE_GHC=1.
+    # goes through the production exe:ghc door by default (Goal 0037):
+    # hs_exe_ghc_selected(None) is True inside compile_cell, so no warm
+    # Java batch JVM starts implicitly. The legacy batch route remains
+    # only when expressly selected (use_exe_ghc=False).
     rec = compile_cell(
         cell, compiler="jvm-full-backend", opt=opt, out_dir=out_dir,
         repo_root=repo_root, native_ghc=native_ghc, stage1=stage1,
@@ -3862,6 +3934,18 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     mode = MODE_ALIASES[args.mode]
+    # Goal 0037 default flip, resolved once from the CLI tri-state so
+    # every consumer below (boot-archive refresh, AOT cache, warm
+    # startup, compile matrix, runtime builds, summary provenance)
+    # uses the same route the cells actually compile through.
+    use_exe_ghc = hs_exe_ghc_selected(args.use_exe_ghc)
+    _selected_compilers = COMPILER_FOR_FLAG[args.compiler] if args.compile else []
+    legacy_batch_selected = (not use_exe_ghc) and (
+        not args.compile
+        or "jvm-full-backend" in _selected_compilers
+        or "jvm-java-batch" in _selected_compilers
+    )
+    production_hs = use_exe_ghc and not legacy_batch_selected
     try:
         jvm_extra_flags = parse_jvm_extra_flags(args.jvm_extra_flags)
         jvm_extra_flags = with_gc_flags(args.gc, jvm_extra_flags)
@@ -3918,20 +4002,25 @@ def main(argv: list[str] | None = None) -> int:
     ensure_supervisor_binary(out)
     prune_default = PRUNE_FOR_ARTIFACT[args.artifact][0]
 
-    # Guarantee boot-archive matches current compiler+RTS jars before building
-    # the shared Leyden AOT cache or compiling any JVM benchmark (fail-closed
-    # auto-refresh; <50ms no-op when already fresh).
-    _boot_state = ensure_fresh_boot_archive(
-        build_root=FULL_BACKEND_BUILD_ROOT,
-        source_repo=FULL_BACKEND_SOURCE_REPO,
-        auto_refresh=True,
-    )
-    if _boot_state.get("status") == "refreshed":
-        print(
-            "run_native_vs_jvm_bench: auto-refreshed stale boot-archive "
-            f"({_boot_state.get('boot_archive_compiler_rts_sha256')})",
-            flush=True,
+    # Legacy route only: guarantee boot-archive matches current
+    # compiler+RTS jars before building the shared Leyden AOT cache or
+    # compiling any JVM benchmark (fail-closed auto-refresh; <50ms no-op
+    # when already fresh). The production exe:ghc route consumes the
+    # stage1 binary + production boot jar directly (fresh Driver compile
+    # per cell, SHA stamped in provenance), so the normal .hs runner
+    # neither refreshes nor reads the legacy boot-archive at all.
+    if not production_hs:
+        _boot_state = ensure_fresh_boot_archive(
+            build_root=FULL_BACKEND_BUILD_ROOT,
+            source_repo=FULL_BACKEND_SOURCE_REPO,
+            auto_refresh=True,
         )
+        if _boot_state.get("status") == "refreshed":
+            print(
+                "run_native_vs_jvm_bench: auto-refreshed stale boot-archive "
+                f"({_boot_state.get('boot_archive_compiler_rts_sha256')})",
+                flush=True,
+            )
 
     # Shared Leyden cache: build/reuse the content-hashed -XX:AOTCache
     # ONCE at suite start (Temurin cold-e2e forks map it on the appended
@@ -3948,7 +4037,12 @@ def main(argv: list[str] | None = None) -> int:
     _aot_train_start = time.monotonic()
     _aot_helper, _aot_shared, _aot_cache = suite_aot_state(
         java=args.java, variant=_aot_variant,
-        extra_jvm_flags=jvm_extra_flags, disabled=args.no_aot_cache,
+        extra_jvm_flags=jvm_extra_flags,
+        # exe:ghc jars are standalone (RTS/boot/manifest packaged in)
+        # and launch via plain ``java -jar``; the shared Leyden cache
+        # is incompatible with that shape, so never train one for the
+        # exe route (mirrors run_nofib).
+        disabled=args.no_aot_cache or production_hs,
         training_profile=_aot_profile,
     )
     _aot_train_ms = (time.monotonic() - _aot_train_start) * 1000.0
@@ -3991,6 +4085,7 @@ def main(argv: list[str] | None = None) -> int:
         out=out, repo_root=ROOT, stage1=args.stage1, java=args.java,
         want_ghcd=bool(args.compile) and "jvm-ghcd" in COMPILER_FOR_FLAG[args.compiler],
         compiler_java_opts=effective_compiler_java_opts,
+        use_exe_ghc=use_exe_ghc,
     )
     with raw_path.open("a", encoding="utf-8") as raw:
         if args.compile:
@@ -4013,9 +4108,7 @@ def main(argv: list[str] | None = None) -> int:
                                 compiler_java_opts=(
                                     effective_compiler_java_opts
                                 ),
-                                use_exe_ghc=(
-                                    True if args.use_exe_ghc else None
-                                ),
+                                use_exe_ghc=use_exe_ghc,
                             )
                             rec["type"] = "compile"
                             raw.write(json.dumps(rec) + "\n")
@@ -4067,9 +4160,7 @@ def main(argv: list[str] | None = None) -> int:
                         profile=args.profile, prune=prune_default,
                         compile_timeout_s=DEFAULT_COMPILE_TIMEOUT_S,
                         compiler_java_opts=effective_compiler_java_opts,
-                        use_exe_ghc=(
-                            True if args.use_exe_ghc else None
-                        ),
+                        use_exe_ghc=use_exe_ghc,
                     )
                 )
                 if runtime == "native" and cell_meta[ck]["compiler"] is None:
@@ -4625,6 +4716,10 @@ def main(argv: list[str] | None = None) -> int:
         executed_cells, oracle_mismatches=oracle_mismatches,
         canary_passed=canary_passed, same_argv=bool(canary_passed),
     )
+    try:
+        _summary_boot_jar = required_production_boot_jar()
+    except CompileRefused:
+        _summary_boot_jar = None
     summary = {
         "schema": "ghcjvm-native-jvm-summary-v1",
         "materiality_threshold": 0.05,
@@ -4639,10 +4734,9 @@ def main(argv: list[str] | None = None) -> int:
             "provenance": {
                 **full_backend_provenance(),
                 **(
-                    {"exe_ghc": exe_ghc_provenance()}
-                    if exe_ghc_enabled(
-                        True if args.use_exe_ghc else None
-                    )
+                    {"exe_ghc": exe_ghc_provenance(
+                        production_boot_jar=_summary_boot_jar)}
+                    if production_hs
                     else {}
                 ),
             },

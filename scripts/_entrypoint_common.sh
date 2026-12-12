@@ -21,6 +21,48 @@ entry_fail() {
   exit 1
 }
 
+# Fail closed when <artifact> predates the last change to <srcdir>:
+# the committer time of the newest commit touching the tree, plus
+# any dirty tracked file newer than the artifact. Outside git (or
+# when no commit touches the tree) fall back to raw mtimes. Binds
+# shipped exe-ghc assets to their sources without trusting
+# checkout/clone mtimes.
+entry_check_artifact_fresh() {
+  local artifact="$1" label="$2" srcdir="$3"
+  local commit_time="" art_time="" dirty_line="" dirty_path="" newer=""
+  [[ -f "${artifact}" ]] || entry_fail "freshness: ${label} '${artifact}' is missing; refusing exe-ghc jar lane"
+  [[ -d "${srcdir}" ]] || entry_fail "freshness: cannot verify ${label} '${artifact}': source dir '${srcdir}' is missing; refusing exe-ghc jar lane"
+  if git -C "${REPO}" rev-parse --git-dir >/dev/null 2>&1; then
+    commit_time="$(git -C "${REPO}" log -1 --format=%ct -- "${srcdir}" 2>/dev/null || true)"
+    if [[ -n "${commit_time}" ]]; then
+      # GNU stat -f can print filesystem data to stdout before it
+      # rejects the BSD format. Discard the entire failed invocation.
+      if ! art_time="$(stat -c '%Y' "${artifact}" 2>/dev/null)"; then
+        art_time="$(stat -f '%m' "${artifact}" 2>/dev/null)" || art_time=""
+      fi
+      [[ "${art_time}" =~ ^[0-9]+$ && "${commit_time}" =~ ^[0-9]+$ ]] \
+        || entry_fail "freshness: invalid timestamp for ${label} '${artifact}'"
+      if [[ "${art_time}" -lt "${commit_time}" ]]; then
+        entry_fail "freshness: stale ${label} '${artifact}' predates the last commit touching '${srcdir}' (artifact ${art_time} < commit ${commit_time}); rebuild it before the exe-ghc jar lane"
+      fi
+      while IFS= read -r dirty_line; do
+        [[ -n "${dirty_line}" ]] || continue
+        case "${dirty_line}" in
+          *" -> "*) dirty_path="${dirty_line##* -> }" ;;
+          *) dirty_path="${dirty_line:3}" ;;
+        esac
+        if [[ -f "${REPO}/${dirty_path}" && "${REPO}/${dirty_path}" -nt "${artifact}" ]]; then
+          entry_fail "freshness: stale ${label} '${artifact}': dirty source '${dirty_path}' is newer than the artifact; rebuild it before the exe-ghc jar lane"
+        fi
+      done < <(git -C "${REPO}" status --porcelain --untracked-files=no -- "${srcdir}" 2>/dev/null || true)
+      return 0
+    fi
+  fi
+  newer="$(find "${srcdir}" -type f -newer "${artifact}" -print -quit 2>/dev/null || true)"
+  [[ -z "${newer}" ]] \
+    || entry_fail "freshness: stale ${label} '${artifact}': source '${newer}' is newer than the artifact; rebuild it before the exe-ghc jar lane"
+}
+
 entry_log() {
   printf '%s\n' "$*" >&2
 }

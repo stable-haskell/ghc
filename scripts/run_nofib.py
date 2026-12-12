@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""nofib differential campaign: native GHC vs ghc-jvm (``jvm-full-backend``).
+"""nofib differential campaign: native GHC vs ghc-jvm (``jvm-exe-ghc``).
 
 Discovers the upstream GHC ``nofib`` suite from the Nix store, compiles each
-selected benchmark twice (native GHC ``-O1`` and the warm
-:py:class:`FullBackendDriver` pipeline packaged with
-:py:func:`package_self_contained_jar`), runs both artifacts inside
-:py:func:`jvm_sandbox.launch`, and compares stdout byte-for-byte, including
-against the speed-appropriate golden file when one ships with the benchmark.
+selected benchmark twice (native GHC ``-O1`` and, by default, the unified
+``exe:ghc`` production door packaged against
+``GHC_JVM_PRODUCTION_BOOT_JAR``; the legacy warm
+:py:class:`FullBackendDriver` pipeline runs only when explicitly requested),
+runs both artifacts inside :py:func:`jvm_sandbox.launch`, and compares
+stdout byte-for-byte, including against the speed-appropriate golden file
+when one ships with the benchmark.
 
 Python here is repository validation/orchestration tooling (INV-COMP-006): it
 never becomes a dependency of a shipped compiler, launcher, or generated
@@ -59,6 +61,7 @@ from compile_adapters import (  # noqa: E402
     CompileRefused,
     ExeGhcDriver,
     FullBackendDriver,
+    PRODUCTION_BOOT_JAR_ENV,
     aot_program_argv,
     boot_archive_provenance,
     build_command,
@@ -69,6 +72,8 @@ from compile_adapters import (  # noqa: E402
     generate_exports_stub_text,
     jvm_profile_defines,
     package_self_contained_jar,
+    required_production_boot_jar,
+    resolve_exe_ghc,
     resolve_toolchain,
     suite_aot_state,
 )
@@ -2666,8 +2671,165 @@ def frontend_cotune_enabled(explicit: bool | None = None, opt: str = "O1") -> bo
 #: Campaign-uniform unified-compiler switch (``--use-exe-ghc`` /
 #: ``GHC_JVM_USE_EXE_GHC=1``): JVM programs compile via ``exe:ghc``
 #: (``stage1/ghc --target=jvm``) in-process instead of the warm Java
-#: batch driver, with zero ``jvm/compiler`` subprocesses.
+#: batch driver, with zero ``jvm/compiler`` subprocesses. Goal 0037
+#: production default: an unrequested JVM campaign compiles through
+#: ``exe:ghc``; the legacy warm batch driver runs only when explicitly
+#: requested (``--legacy-java-compiler`` / ``--backend-driver
+#: java-compiler`` / ``GHC_JVM_BACKEND_DRIVER=java-compiler`` /
+#: ``GHC_JVM_USE_EXE_GHC=0``). ``run_campaign`` always resolves this to
+#: an explicit bool via :func:`resolve_use_exe_ghc`; the ``None``
+#: initial value only preserves ``compile_jvm``\'s direct-call contract
+#: (unset means: honour ``GHC_JVM_USE_EXE_GHC`` alone, else legacy).
 _USE_EXE_GHC: bool | None = None
+
+BACKEND_DRIVER_ENV = "GHC_JVM_BACKEND_DRIVER"
+#: ``scripts/pixel.sh`` and the suite-37 closure builders name the
+#: unified binary ``GHC_JVM_EXE``; ``compile_adapters`` reads
+#: ``GHC_JVM_EXE_GHC``. Bridging the pixel spelling into the adapter
+#: spelling keeps one resolution story across both entrypoints.
+EXE_GHC_PIXEL_ENV = "GHC_JVM_EXE"
+
+
+def bridge_exe_ghc_env(environ=None) -> None:
+    """Mirror ``GHC_JVM_EXE`` (pixel spelling) into ``GHC_JVM_EXE_GHC``.
+
+    An already-set ``GHC_JVM_EXE_GHC`` always wins (explicit adapter
+    pin is authoritative); the pixel variable only fills the gap.
+    """
+    env = os.environ if environ is None else environ
+    if not env.get("GHC_JVM_EXE_GHC") and env.get(EXE_GHC_PIXEL_ENV):
+        env["GHC_JVM_EXE_GHC"] = env[EXE_GHC_PIXEL_ENV]
+
+
+def resolve_use_exe_ghc(args) -> bool:
+    """Resolve the JVM compile route for one campaign, fail-closed.
+
+    Precedence: ``--backend-driver`` > ``--legacy-java-compiler`` /
+    ``--no-use-exe-ghc`` > ``--use-exe-ghc`` > ``GHC_JVM_BACKEND_DRIVER``
+    > ``GHC_JVM_USE_EXE_GHC`` (``1``/``0``) > production default
+    (``exe:ghc``). Conflicting explicit requests and malformed env
+    values raise ``ValueError`` instead of silently picking a lane.
+    """
+    backend_driver = getattr(args, "backend_driver", None)
+    legacy = bool(getattr(args, "legacy_java_compiler", False))
+    use_exe = bool(getattr(args, "use_exe_ghc", False))
+    if backend_driver is not None:
+        if backend_driver == "exe-ghc":
+            chosen = True
+        elif backend_driver == "java-compiler":
+            chosen = False
+        else:
+            raise ValueError(
+                f"unknown --backend-driver {backend_driver!r} "
+                "(want exe-ghc|java-compiler)")
+        if (chosen and legacy) or (not chosen and use_exe):
+            raise ValueError(
+                "--backend-driver conflicts with "
+                "--legacy-java-compiler/--use-exe-ghc")
+        return chosen
+    if legacy and use_exe:
+        raise ValueError(
+            "--use-exe-ghc conflicts with --legacy-java-compiler")
+    if legacy:
+        return False
+    if use_exe:
+        return True
+    env_driver = os.environ.get(BACKEND_DRIVER_ENV, "").strip()
+    if env_driver:
+        if env_driver == "exe-ghc":
+            return True
+        if env_driver == "java-compiler":
+            return False
+        raise ValueError(
+            f"{BACKEND_DRIVER_ENV}={env_driver!r} is not recognised "
+            "(want exe-ghc|java-compiler)")
+    env_use = os.environ.get("GHC_JVM_USE_EXE_GHC", "").strip()
+    if env_use == "1":
+        return True
+    if env_use == "0":
+        return False
+    if env_use:
+        raise ValueError(
+            f"GHC_JVM_USE_EXE_GHC={env_use!r} must be '1' or '0'")
+    return True
+
+
+def production_boot_jar_candidates() -> list[Path]:
+    """Staged production-boot-jar locations, mirroring ``pixel.sh``.
+
+    ``pixel.sh`` discovers against the entry build root plus every
+    ancestor ``.build`` root, trying ``production-boot.jar``,
+    ``production-boot/boot.jar``,
+    ``production-boot/production-boot.jar`` and
+    ``goal0037/production-boot.jar`` under each. ``BUILD_ROOT`` here
+    already resolves a sparse worktree to the main checkout's
+    ``.build``; the ancestor roots cover the remaining layouts.
+    """
+    rels = (
+        Path("production-boot.jar"),
+        Path("production-boot") / "boot.jar",
+        Path("production-boot") / "production-boot.jar",
+        Path("goal0037") / "production-boot.jar",
+    )
+    roots: list[Path] = [BUILD_ROOT]
+    ancestor = ROOT
+    while True:
+        roots.append(ancestor / ".build")
+        parent = ancestor.parent
+        if parent == ancestor:
+            break
+        ancestor = parent
+    seen: set[Path] = set()
+    candidates: list[Path] = []
+    for root in roots:
+        for rel in rels:
+            cand = root / rel
+            if cand not in seen:
+                seen.add(cand)
+                candidates.append(cand)
+    return candidates
+
+
+def resolve_production_boot_jar(environ=None) -> Path:
+    """Resolve the production boot jar fail-closed (no legacy fallback).
+
+    A set ``GHC_JVM_PRODUCTION_BOOT_JAR`` is authoritative: it must
+    name a readable non-empty file (``pixel.sh`` absolutizes it the
+    same way). When unset, the staged candidates from
+    :func:`production_boot_jar_candidates` are tried in order and the
+    winner is exported back into the environment so every later
+    consumer (driver, provenance) sees the same path. No candidate
+    at all is a ``CompileRefused`` -- never a silent legacy lane.
+    """
+    env = os.environ if environ is None else environ
+    raw = env.get(PRODUCTION_BOOT_JAR_ENV, "")
+    if raw is not None and str(raw).strip():
+        boot = required_production_boot_jar(env)
+        if boot.stat().st_size <= 0:
+            raise CompileRefused(
+                "missing prerequisite for jvm-exe-ghc production "
+                f"boot jar: not a readable non-empty file: {boot}")
+        return boot
+    candidates = production_boot_jar_candidates()
+    for cand in candidates:
+        try:
+            if cand.is_file() and cand.stat().st_size > 0:
+                env[PRODUCTION_BOOT_JAR_ENV] = str(cand)
+                return cand
+        except OSError:
+            continue
+    raise CompileRefused(
+        f"missing prerequisite for jvm-exe-ghc: "
+        f"{PRODUCTION_BOOT_JAR_ENV} is unset and no staged production "
+        f"boot jar exists (tried {[str(c) for c in candidates]}); "
+        f"refusing (export {PRODUCTION_BOOT_JAR_ENV}=<production boot jar>)")
+
+
+# ``PRODUCTION_BOOT_JAR_ENV`` / ``required_production_boot_jar`` are
+# imported from ``compile_adapters`` (single fail-closed definition:
+# unset/blank/non-file refuses as a missing prerequisite; the exe:ghc
+# route never falls back to the legacy warm batch driver or to a
+# driver constructed without a production boot jar).
 
 
 def _compile_jvm_exe_ghc(
@@ -2688,6 +2850,14 @@ def _compile_jvm_exe_ghc(
     enabled all ride the ``exe:ghc`` invocation (the compiler refuses
     flags it cannot honour, fail-closed). The RTS/heap subset is
     withheld and recorded, never silently dropped.
+
+    The production boot jar is required: ``GHC_JVM_PRODUCTION_BOOT_JAR``
+    must name an existing file, passed to the driver as
+    ``production_boot_jar`` so the unified compiler packages the
+    standalone RTS/boot/manifest into the program jar (executed later
+    via plain ``java -jar``). A missing/invalid boot jar is a
+    ``missing-prerequisite`` refusal here -- never a fallback to the
+    legacy warm batch driver.
     """
     frontend_opt = frontend_opt_for(bench_id)
     opt = frontend_opt.lstrip("-") if frontend_opt else "O1"
@@ -2698,8 +2868,11 @@ def _compile_jvm_exe_ghc(
     )
     forwarded = [*extra_flags, *compiler_opts, *cotune_flags]
     start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
-    driver = ExeGhcDriver(entry="main")
+    production_boot_jar: Path | None = None
     try:
+        production_boot_jar = resolve_production_boot_jar()
+        driver = ExeGhcDriver(
+            entry="main", production_boot_jar=production_boot_jar)
         driver.start()
         result = driver.compile(
             jvm_sources(plan), out_jar, opt=opt,
@@ -2709,19 +2882,28 @@ def _compile_jvm_exe_ghc(
         )
     except CompileRefused as exc:
         return {"status": "missing-prerequisite", "note": str(exc),
-                "frontend_opt": frontend_opt, "withheld_rts_hc_opts": withheld}
+                "frontend_opt": frontend_opt, "withheld_rts_hc_opts": withheld,
+                "production_boot_jar": (
+                    str(production_boot_jar)
+                    if production_boot_jar is not None else None)}
     except subprocess.TimeoutExpired:
         return {"status": "compile-timeout",
                 "note": f"exe:ghc timed out after {timeout}s",
-                "frontend_opt": frontend_opt, "withheld_rts_hc_opts": withheld}
+                "frontend_opt": frontend_opt, "withheld_rts_hc_opts": withheld,
+                "production_boot_jar": str(production_boot_jar)}
     except CompileFailed as exc:
         return {"status": "compile-failed", "note": str(exc),
-                "frontend_opt": frontend_opt, "withheld_rts_hc_opts": withheld}
+                "frontend_opt": frontend_opt, "withheld_rts_hc_opts": withheld,
+                "production_boot_jar": str(production_boot_jar)}
     wall_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns
     return {"status": "ok", "wall_ns": wall_ns,
             "jar_bytes": out_jar.stat().st_size,
             "frontend_opt": frontend_opt, "compiler": "jvm-exe-ghc",
             "withheld_rts_hc_opts": withheld,
+            "production_boot_jar": result["provenance"].get(
+                "production_boot_jar", str(production_boot_jar)),
+            "production_boot_jar_sha256": result["provenance"].get(
+                "production_boot_sha256"),
             "provenance": result["provenance"]}
 
 
@@ -3929,11 +4111,17 @@ def resolve_suite_aot(
     ``-Dghcjvm.aot=false``/explicit ``-XX:AOT*`` still force the plain
     ``-jar`` fallback (INV-COMP-003: provenance records the outcome).
     """
-    _boot_state = ensure_fresh_boot_archive(
-        build_root=BUILD_ROOT,
-        source_repo=SOURCE_REPO,
-        auto_refresh=True,
-    )
+    # The legacy boot-archive refresh is a legacy-lane dependency
+    # only: the production exe:ghc lane ships its own boot jar and
+    # must never touch (or auto-refresh) the legacy archive, so a
+    # stale legacy cache can neither block nor masquerade as fresh.
+    _boot_state: dict = {}
+    if not exe_ghc_enabled(_USE_EXE_GHC):
+        _boot_state = ensure_fresh_boot_archive(
+            build_root=BUILD_ROOT,
+            source_repo=SOURCE_REPO,
+            auto_refresh=True,
+        )
     if _boot_state.get("status") == "refreshed":
         print(
             "run_nofib: auto-refreshed stale boot-archive "
@@ -4130,6 +4318,14 @@ def run_benchmark(
     # when compilation never produced a runnable program JAR).
     aot_helper, aot_shared, aot_path = (
         aot if aot is not None else (None, None, None))
+    if exe_ghc_enabled(_USE_EXE_GHC):
+        # The unified compiler packages the standalone RTS/boot/manifest
+        # into the program jar, so exe:ghc jars execute via plain
+        # ``java -jar`` only -- never the shared-cache ``-cp``/JarMain
+        # launch (which would need the boot archive back on the
+        # classpath). Nulling the triple makes every JVM fork below
+        # (warmup, timed, canary) take the plain ``-jar`` argv.
+        aot_helper, aot_shared, aot_path = (None, None, None)
     record: dict = {
         "benchmark": bench.name,
         "category": bench.category,
@@ -5146,8 +5342,22 @@ def collect_provenance(
             provenance["frontend_version"] = f"unavailable: {exc}"
     provenance["driver_info"] = dict(driver.info) if driver is not None else None
     provenance["backend_provenance"] = full_backend_provenance()
+    provenance["backend_driver"] = (
+        "exe-ghc" if exe_ghc_enabled(_USE_EXE_GHC) else "java-compiler")
     if exe_ghc_enabled(_USE_EXE_GHC):
-        provenance["exe_ghc"] = exe_ghc_provenance()
+        boot_record: dict = {"production_boot_jar": None,
+                             "production_boot_jar_sha256": None}
+        try:
+            boot_jar = resolve_production_boot_jar()
+        except CompileRefused as exc:
+            boot_record["production_boot_jar_refusal"] = str(exc)
+        else:
+            boot_prov = exe_ghc_provenance(production_boot_jar=boot_jar)
+            boot_record["production_boot_jar"] = boot_prov.get(
+                "production_boot_jar", str(boot_jar))
+            boot_record["production_boot_jar_sha256"] = boot_prov.get(
+                "production_boot_sha256")
+        provenance["exe_ghc"] = {**exe_ghc_provenance(), **boot_record}
     pins = _read_initial_profile()
     for key in ("source_profile", "jstg_abi", "rts_abi", "jdk_profile",
                 "machine_model", "platform_profile", "ghc_origin",
@@ -5446,7 +5656,25 @@ def run_campaign(args: argparse.Namespace) -> int:
         print(f"run_nofib: {exc}", file=sys.stderr)
         return 2
     global _USE_EXE_GHC
-    _USE_EXE_GHC = True if getattr(args, "use_exe_ghc", False) else None
+    try:
+        _USE_EXE_GHC = resolve_use_exe_ghc(args)
+    except ValueError as exc:
+        print(f"run_nofib: {exc}", file=sys.stderr)
+        return 2
+    bridge_exe_ghc_env()
+    if exe_ghc_enabled(_USE_EXE_GHC):
+        # Fail closed before spending campaign time: the production
+        # exe:ghc route (the default) requires both the unified
+        # stage1/ghc binary and the production boot jar, resolved
+        # exactly as scripts/pixel.sh resolves them, and never falls
+        # back to the legacy warm batch driver.
+        try:
+            resolve_exe_ghc()
+            resolve_production_boot_jar()
+        except CompileRefused as exc:
+            print(f"run_nofib: {exc}", file=sys.stderr)
+            return 2
+    legacy_lane = not exe_ghc_enabled(_USE_EXE_GHC)
     install_signal_handlers()
     try:
         nofib_root = discover_nofib_root(args.nofib_root)
@@ -5496,7 +5724,11 @@ def run_campaign(args: argparse.Namespace) -> int:
     aot_train_start = time.monotonic()
     aot_helper, aot_shared, aot_cache = resolve_suite_aot(
         java=java, variant=args.jvm,
-        extra_jvm_flags=jvm_extra_flags, disabled=args.no_aot_cache,
+        extra_jvm_flags=jvm_extra_flags,
+        # exe:ghc jars are standalone (RTS/boot/manifest packaged in),
+        # so they launch via plain ``java -jar``; do not train a shared
+        # Leyden cache the exe route must never use.
+        disabled=args.no_aot_cache or exe_ghc_enabled(_USE_EXE_GHC),
     )
     aot_train_ms = (time.monotonic() - aot_train_start) * 1000.0
     aot_block = build_suite_aot_block(
@@ -5541,31 +5773,37 @@ def run_campaign(args: argparse.Namespace) -> int:
     # packaging ("link refused"). Build it once per tree (no-op when
     # complete), mirroring run_stock_ghc_testsuite.py, so a fresh build
     # tree can never silently run the degraded lane.
-    try:
-        ensure_testsuite_closure(BUILD_ROOT)
-    except Exception as exc:  # noqa: BLE001
-        print(f"run_nofib: testsuite-closure build failed: {exc}",
-              file=sys.stderr)
-        return 2
+    # The testsuite closure and the warm FullBackendDriver are
+    # legacy-lane dependencies only: the production exe:ghc lane
+    # compiles .hs directly against the production boot jar with no
+    # Java batch startup, so neither is built or started implicitly.
+    if legacy_lane:
+        try:
+            ensure_testsuite_closure(BUILD_ROOT)
+        except Exception as exc:  # noqa: BLE001
+            print(f"run_nofib: testsuite-closure build failed: {exc}",
+                  file=sys.stderr)
+            return 2
     driver_error: str | None = None
     try:
-        candidate = FullBackendDriver(
-            java=java,
-            compiler_java_opts=list(effective_compiler_java_opts),
-        )
-        try:
-            with _sanitized_process_env():
-                candidate.start(
-                    timeout=float(getattr(args, "driver_timeout", 300.0)))
-        except (CompileRefused, CompileFailed, subprocess.TimeoutExpired) as exc:
-            driver_error = str(exc)
-            candidate = None
-        except Exception as exc:  # noqa: BLE001
-            driver_error = str(exc)
-            candidate = None
-        holder["driver"] = candidate
-        if candidate is None:
-            holder["driver_note"] = driver_error or "driver failed to start"
+        if legacy_lane:
+            candidate = FullBackendDriver(
+                java=java,
+                compiler_java_opts=list(effective_compiler_java_opts),
+            )
+            try:
+                with _sanitized_process_env():
+                    candidate.start(
+                        timeout=float(getattr(args, "driver_timeout", 300.0)))
+            except (CompileRefused, CompileFailed, subprocess.TimeoutExpired) as exc:
+                driver_error = str(exc)
+                candidate = None
+            except Exception as exc:  # noqa: BLE001
+                driver_error = str(exc)
+                candidate = None
+            holder["driver"] = candidate
+            if candidate is None:
+                holder["driver_note"] = driver_error or "driver failed to start"
 
         records: list[dict] = []
         campaign_loads: list[float] = []
@@ -5650,7 +5888,17 @@ def run_campaign(args: argparse.Namespace) -> int:
     )
     provenance_stamp["ghcjvm_sysprops"] = ghcjvm_sysprops(jvm_extra_flags)
     provenance_stamp["native_ghc_flags"] = native_flag_union
-    provenance_stamp["boot_archive_sha256"] = boot_archive_sha256()
+    # Legacy archive digest is a legacy-lane post-check only; the
+    # production lane records its boot jar identity instead so no
+    # stale legacy cache entry can masquerade as campaign provenance.
+    if exe_ghc_enabled(_USE_EXE_GHC):
+        provenance_stamp["boot_archive_sha256"] = None
+        provenance_stamp["backend_driver"] = "exe-ghc"
+        provenance_stamp["production_boot_jar_sha256"] = (
+            provenance.get("exe_ghc", {}).get("production_boot_jar_sha256"))
+    else:
+        provenance_stamp["boot_archive_sha256"] = boot_archive_sha256()
+        provenance_stamp["backend_driver"] = "java-compiler"
     provenance.update(provenance_stamp)
     # INV-TEST-004: genuine canonical-`.hs` provenance + 2-seed canary
     # claim merged in (every existing key preserved; ``run_ab_reeval``
@@ -5689,6 +5937,7 @@ def run_campaign(args: argparse.Namespace) -> int:
             **provenance_stamp,
         },
         "jvm_variant": args.jvm,
+        "backend_driver": provenance_stamp["backend_driver"],
         "jvm_extra_flags": list(jvm_extra_flags),
         "frontend_cotune": frontend_cotune_enabled(args.frontend_cotune),
         "frontend_opt_override": getattr(args, "frontend_opt", None),
@@ -5770,7 +6019,29 @@ def build_parser() -> argparse.ArgumentParser:
                         help="compile JVM programs through unified exe:ghc "
                         "(stage1/ghc --target=jvm in-process; zero "
                         "jvm/compiler subprocesses); env mirror "
-                        "GHC_JVM_USE_EXE_GHC=1")
+                        "GHC_JVM_USE_EXE_GHC=1; this is the production "
+                        "default and needs no flag: requires the stage1 "
+                        "binary ($GHC_JVM_EXE_GHC, pixel spelling "
+                        "$GHC_JVM_EXE, else .build/goal0037/stage1/ghc) "
+                        "and GHC_JVM_PRODUCTION_BOOT_JAR=<production boot "
+                        "jar> (else the staged production-boot.jar "
+                        "candidates pixel.sh searches; fail-closed, no "
+                        "fallback) and runs the resulting standalone jar "
+                        "via java -jar")
+    parser.add_argument("--backend-driver", default=None,
+                        choices=("exe-ghc", "java-compiler"),
+                        help="JVM compile route, mirroring pixel.sh: "
+                        "exe-ghc (production default) | java-compiler "
+                        "(legacy warm Java batch driver, only when "
+                        "explicitly requested); env mirror "
+                        "GHC_JVM_BACKEND_DRIVER")
+    parser.add_argument("--legacy-java-compiler", "--no-use-exe-ghc",
+                        dest="legacy_java_compiler", action="store_true",
+                        default=False,
+                        help="explicitly request the legacy warm Java "
+                        "batch driver (FullBackendDriver + testsuite "
+                        "closure + boot-archive refresh); env mirror "
+                        "GHC_JVM_USE_EXE_GHC=0")
     parser.add_argument("--ghc", default=None, help="native GHC binary")
     parser.add_argument("--java", default=None, help="java launcher for JVM runs")
     parser.add_argument("--jvm", default="temurin", choices=list(JVM_VARIANTS),
