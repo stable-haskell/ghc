@@ -3414,6 +3414,102 @@ lowerCaseTail ctx env scrut binder ty alts res = do
       | otherwise -> refuseGen "literal alternative in reference case"
     MMultiAlt arity -> lowerMultiSingleTail ctx env scrut binder arity alts res
 
+-- | Note [FP decode primops]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family (exact GHC spellings, bare 'MPrimOp' only):
+-- @decodeFloat_Int# :: Float# -> (# Int#, Int# #)@ and
+-- @decodeDouble_Int64# :: Double# -> (# Int64#, Int# #)@, confirmed
+-- on the pinned JSTG corpus (@result_reps [int,int]@ over a
+-- @float@ operand in @GHC.Internal.Float@ \/
+-- @GHC.Internal.Float.RealFracMethods@; @result_reps
+-- [int64,int]@ over a @double@ operand likewise), and the Java
+-- @Primops@ specs (@decodeFloat_Int#@: @[FLOAT] -> [INT,INT]@;
+-- @decodeDouble_Int64#@: @[DOUBLE] -> [INT64,INT]@).
+-- @decodeDouble_2Int#@ (four results) and every other spelling
+-- stay outside ('Nothing' below) for their own slice.
+--
+-- Emission delegates to the exact production RTS scalar decodes
+-- @ghcjvm.rts.RealFastOps.decodeFloatMantissa@ \/ @decodeFloatExponent@
+-- (@(I)I@) and @decodeDoubleMantissa@ \/ @decodeDoubleExponent@
+-- (@(J)J@) -- Loader-allowlisted owners whose bodies are the pinned
+-- @StgPrimFloat.c@ @__decodeFloat_Int@ \/ @__decodeDouble_Int64@
+-- decompositions (@DoubleFamily@): zero (either sign) decodes to
+-- @(0,0)@, normals gain the hidden bit, subnormals normalize,
+-- infinity\/NaN take the normal mechanical path, and the signed
+-- mantissa carries the raw sign. No reimplemented loop, no FP
+-- instruction, and no approximation: mantissa and exponent are
+-- bit-exact for every input pattern, and there is no fault path
+-- in either RTS method to preserve.
+--
+-- The single operand rides the shared 'fpOperandBits' helper
+-- ('True' for @Float#@: canonical @FloatBits@ literal or word-lane
+-- variable as zero-extended binary32 bits; 'False' for @Double#@:
+-- binary64 raw bits) and is stored into a fresh long local FIRST,
+-- so both RTS calls read the same bits after the operand stack has
+-- been drained. Results are stored into @Fiber.w[0]@ (mantissa)
+-- and @Fiber.w[1]@ (exponent), the @int@ results sign-extended
+-- @i2l@ to the 64-bit word lane exactly as the carry\/borrow flag
+-- is widened in 'lowerCarryOps', leaving the operand stack empty;
+-- exact result-lane admission and the continuation\/reload are
+-- the caller's (the integrator wiring at @MOp@, tail and multi).
+-- Declared result reps must be exactly the physical spec above
+-- (void-filtered, mirroring 'statePrimop'); any other list, or an
+-- arity other than one, refuses fail-closed. A reference-lane,
+-- wrong-width-literal or unbound operand refuses in
+-- 'fpOperandBits'.
+lowerFpDecode :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+              -> Maybe (GenM [COp])
+lowerFpDecode ctx env op args reps = case op of
+  MPrimOp name
+    | name `elem` famNames -> Just (lowerFam name)
+  _ -> Nothing
+  where
+    famNames = ["decodeFloat_Int#", "decodeDouble_Int64#"]
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    isFloatName nm = nm == "decodeFloat_Int#"
+    expectedReps nm
+      | isFloatName nm = ["int", "int"]
+      | otherwise = ["int64", "int"]
+    storeW :: Int -> [COp] -> [COp]
+    storeW ix vals =
+      [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "w" "[J", CPushInt ix ]
+        ++ vals ++ [CAStoreW]
+    lowerFam name = do
+      _ <- liftEither (if physical == expectedReps name then Right ()
+        else Left ("production-rts: " ++ name ++ " declares result reps "
+          ++ show reps ++ ", want " ++ show (expectedReps name)
+          ++ " (" ++ closureCoverage ++ ")"))
+      case args of
+        [arg] -> do
+          bitsSlot <- freshSlot SLong
+          bitsOps <- fpOperandBits ctx env "fp-decode" name (isFloatName name) arg
+          let narrow = [CLoadLong bitsSlot, CL2I]
+              mantissaOps
+                | isFloatName name =
+                    narrow ++ [ CInvokeStatic "ghcjvm/rts/RealFastOps"
+                                  "decodeFloatMantissa" "(I)I"
+                              , CI2L ]
+                | otherwise =
+                    [ CLoadLong bitsSlot
+                    , CInvokeStatic "ghcjvm/rts/RealFastOps"
+                        "decodeDoubleMantissa" "(J)J" ]
+              exponentOps
+                | isFloatName name =
+                    narrow ++ [ CInvokeStatic "ghcjvm/rts/RealFastOps"
+                                  "decodeFloatExponent" "(I)I"
+                              , CI2L ]
+                | otherwise =
+                    [ CLoadLong bitsSlot
+                    , CInvokeStatic "ghcjvm/rts/RealFastOps"
+                        "decodeDoubleExponent" "(J)J" ]
+          GenM (\st -> Right
+            ( bitsOps ++ [CStoreLong bitsSlot]
+              ++ storeW 0 mantissaOps
+              ++ storeW 1 exponentOps
+            , st))
+        _ -> refuseGen (name ++ " arity: want 1, saw "
+          ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
+
 -- | Note [Two-result word carry primops]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Family (exact GHC spellings, bare 'MPrimOp' only): @plusWord2#@,
@@ -5438,56 +5534,8 @@ lowerFpBinary ctx env name args reps
     doubleNames = ["+##", "-##", "*##", "/##"]
     isFloat = name `elem` floatNames
     resultRep = if isFloat then "float" else "double"
-    -- One operand on the raw-bits word lane: a variable (or other
-    -- word-lane argument) through 'lowerWArg', or a canonical
-    -- @FloatBits@\/@DoubleBits@ literal pushed as its exact long
-    -- pattern (binary32 zero-extended; binary64 as the signed
-    -- @long@ carrying the same bits). A literal of the wrong FP
-    -- width, or a non-canonical spelling (uppercase, shortened,
-    -- overlong, non-hex), refuses fail-closed.
     fpOperand :: MstgArg -> GenM [COp]
-    fpOperand arg = case arg of
-      MLitArg lit -> case lit of
-        FloatBits bits
-          | isFloat -> case hexBitsValueFp 8 bits of
-              Just n -> GenM (\st -> Right ([CPushLong n], st))
-              Nothing -> refuseGen
-                ("fp-binary " ++ name ++ " bad FloatBits literal " ++ bits
-                  ++ " (" ++ closureCoverage ++ ")")
-          | otherwise -> refuseGen
-              ("fp-binary " ++ name ++ " FloatBits operand in double family ("
-                ++ closureCoverage ++ ")")
-        DoubleBits bits
-          | not isFloat -> case hexBitsValueFp 16 bits of
-              Just n -> GenM (\st -> Right ([CPushLong (signed64Fp n)], st))
-              Nothing -> refuseGen
-                ("fp-binary " ++ name ++ " bad DoubleBits literal " ++ bits
-                  ++ " (" ++ closureCoverage ++ ")")
-          | otherwise -> refuseGen
-              ("fp-binary " ++ name ++ " DoubleBits operand in float family ("
-                ++ closureCoverage ++ ")")
-        _ -> lowerWArg ctx env arg
-      _ -> lowerWArg ctx env arg
-    -- Canonical lowercase zero-padded hex bit pattern ('hexBitsValue'
-    -- in @JvmProductionStatics@: exactly @width@ digits @0-9a-f@),
-    -- read as unsigned.
-    hexBitsValueFp :: Int -> String -> Maybe Integer
-    hexBitsValueFp width bits
-      | length bits == width && all isLowerHexFp bits =
-          Just (foldl step 0 bits)
-      | otherwise = Nothing
-      where
-        step acc c = acc * 16 + hexDigitValueFp c
-    isLowerHexFp :: Char -> Bool
-    isLowerHexFp c = ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')
-    hexDigitValueFp :: Char -> Integer
-    hexDigitValueFp c
-      | '0' <= c && c <= '9' = toInteger (fromEnum c - fromEnum '0')
-      | otherwise = toInteger (fromEnum c - fromEnum 'a' + 10)
-    signed64Fp :: Integer -> Integer
-    signed64Fp n
-      | n >= 9223372036854775808 = n - 18446744073709551616
-      | otherwise = n
+    fpOperand = fpOperandBits ctx env "fp-binary" name isFloat
     -- Decode, combine, re-encode: the 'EmitterSupport' shape above.
     fpDecodeOps
       | isFloat =
@@ -5512,6 +5560,311 @@ lowerFpBinary ctx env name args reps
       "/##" -> pure CDDiv
       _ -> refuseGen ("fp-binary outside family " ++ name
         ++ " (" ++ closureCoverage ++ ")")
+
+-- | One FP operand on the raw-bits word lane, shared by
+-- 'lowerFpBinary' and 'lowerFpCompare': a variable (or other
+-- word-lane argument) through 'lowerWArg', or a canonical
+-- @FloatBits@\/@DoubleBits@ literal pushed as its exact long
+-- pattern (binary32 zero-extended; binary64 as the signed @long@
+-- carrying the same bits). A literal of the wrong FP width, or a
+-- non-canonical spelling (uppercase, shortened, overlong,
+-- non-hex), refuses fail-closed under the caller's family label.
+fpOperandBits :: MCtx -> LEnv -> String -> String -> Bool -> MstgArg
+              -> GenM [COp]
+fpOperandBits ctx env family name isFloat arg = case arg of
+  MVarArg v | Just actual <- lookup (locKey v) (leFormalReps env)
+            , actual /= (if isFloat then "float" else "double") ->
+    refuseGen (family ++ " " ++ name ++ " incompatible operand " ++ actual)
+  MLitArg lit -> case lit of
+    FloatBits bits
+      | isFloat -> case hexBitsValueFp 8 bits of
+          Just n -> GenM (\st -> Right ([CPushLong n], st))
+          Nothing -> refuseGen
+            (family ++ " " ++ name ++ " bad FloatBits literal " ++ bits
+              ++ " (" ++ closureCoverage ++ ")")
+      | otherwise -> refuseGen
+          (family ++ " " ++ name ++ " FloatBits operand in double family ("
+            ++ closureCoverage ++ ")")
+    DoubleBits bits
+      | not isFloat -> case hexBitsValueFp 16 bits of
+          Just n -> GenM (\st -> Right ([CPushLong (signed64Fp n)], st))
+          Nothing -> refuseGen
+            (family ++ " " ++ name ++ " bad DoubleBits literal " ++ bits
+              ++ " (" ++ closureCoverage ++ ")")
+      | otherwise -> refuseGen
+          (family ++ " " ++ name ++ " DoubleBits operand in float family ("
+            ++ closureCoverage ++ ")")
+    _ -> lowerWArg ctx env arg
+  _ -> lowerWArg ctx env arg
+
+-- Canonical lowercase zero-padded hex bit pattern ('hexBitsValue'
+-- in @JvmProductionStatics@: exactly @width@ digits @0-9a-f@),
+-- read as unsigned.
+hexBitsValueFp :: Int -> String -> Maybe Integer
+hexBitsValueFp width bits
+  | length bits == width && all isLowerHexFp bits =
+      Just (foldl step 0 bits)
+  | otherwise = Nothing
+  where
+    step acc c = acc * 16 + hexDigitValueFp c
+
+isLowerHexFp :: Char -> Bool
+isLowerHexFp c = ('0' <= c && c <= '9') || ('a' <= c && c <= 'f')
+
+hexDigitValueFp :: Char -> Integer
+hexDigitValueFp c
+  | '0' <= c && c <= '9' = toInteger (fromEnum c - fromEnum '0')
+  | otherwise = toInteger (fromEnum c - fromEnum 'a' + 10)
+
+signed64Fp :: Integer -> Integer
+signed64Fp n
+  | n >= 9223372036854775808 = n - 18446744073709551616
+  | otherwise = n
+
+-- Note [Floating-point comparisons on the raw-bits word lane]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family, validated against the pinned JSTG corpus
+-- (@demo-bootlib\/docs@) and both Java compiler legs
+-- (@EmitterSupport.floatCompare@\/@doubleCompare@ via
+-- @FloatFamily@\/@DoubleFamily@): exactly @eqFloat#@, @neFloat#@,
+-- @ltFloat#@, @leFloat#@, @gtFloat#@, @geFloat#@ (@Float#@) and
+-- @==##@, @\/=##@, @<##@, @<=##@, @>##@, @>=##@ (@Double#@) --
+-- twelve spellings. Corpus occurrences (@ltFloat#@ 27, @<##@ 24,
+-- @eqFloat#@ 14, @==##@ 14, @leFloat#@ 9, @<=##@ 9, @gtFloat#@ 8,
+-- @>##@ 8, @geFloat#@ 4, @>=##@ 4; @neFloat#@\/@\/=##@ do not occur
+-- in the boot corpus but are in the Java @compareSpec@ table) every
+-- one carry two word-lane arguments (variables or
+-- @FloatBits@\/@DoubleBits@ literals) and @result_reps [int]@,
+-- matching the Java @compareSpec(..., 2, 1)@ guards yielding
+-- @Int#@; any other reps refuse below.
+--
+-- Emission mirrors @EmitterSupport.compare@ verbatim (through a
+-- fresh long local, so both branch labels sit at operand depth 0,
+-- as the stack-map walk requires): each operand decodes through
+-- the Loader-allowlisted bit-cast helper exactly as in
+-- 'lowerFpBinary', then @fcmpg@\/@fcmpl@ (resp. @dcmpg@\/
+-- @dcmpl@) compares against an explicit @0@ through
+-- @if_icmp*@ (the production cmp-result shape), the branch
+-- selects exactly @1@,
+-- and the fall-through yields exactly @0@; the join loads the
+-- stored long, leaving a single @long@ on the stack. The
+-- @*g@ (NaN-greater) variant serves @<@\/@<=@ and the @*l@
+-- (NaN-less) variant serves @>@\/@>=@, @==@ and @\/=@, exactly the
+-- Java @nanIsGreater@ choice, so an unordered (NaN) operand makes
+-- every ordering and equality test false and only @\/=@ true,
+-- while signed zeros compare equal (@+0.0 == -0.0@, cmp result
+-- @0@), matching IEEE\/GHC semantics.
+--
+-- | Lower one floating-point comparison primop. The name is the
+-- bare primop spelling and the last argument is the exact physical
+-- result reps with void filtered out. 'Nothing' means the name is
+-- outside the family; a malformed in-family call (arity other
+-- than two operands, declared reps other than @[int]@, or a
+-- literal of the wrong FP width \/ non-canonical hex spelling) is
+-- @Just (refuseGen ...@. On success the instructions leave a
+-- single @long@ (exactly @0@ or @1@ on the word lane).
+lowerFpCompare :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+               -> Maybe (GenM [COp])
+lowerFpCompare ctx env name args reps
+  | name `notElem` floatNames && name `notElem` doubleNames = Nothing
+  | otherwise = Just $ case (args, reps) of
+      ([aArg, bArg], ["int"]) -> do
+        aOps <- fpOperandBits ctx env "fp-compare" name isFloat aArg
+        bOps <- fpOperandBits ctx env "fp-compare" name isFloat bArg
+        resultSlot <- freshSlot SLong
+        lTrue <- freshLabel "fpcmp"
+        lDone <- freshLabel "fpcmpdone"
+        pure (aOps ++ fpCmpDecodeOps ++ bOps ++ fpCmpDecodeOps
+              ++ [ fpCmpOp, CPushInt 0, fpCmpBranch lTrue
+                 , CPushLong 0, CStoreLong resultSlot, CGoTo lDone
+                 , CLabel lTrue
+                 , CPushLong 1, CStoreLong resultSlot
+                 , CLabel lDone, CLoadLong resultSlot ])
+      _
+        | reps /= ["int"] -> refuseGen
+            ("fp-compare " ++ name ++ " declares result reps " ++ show reps
+              ++ ", want [int] (" ++ closureCoverage ++ ")")
+        | otherwise -> refuseGen
+            ("fp-compare arity " ++ name ++ ": want 2, saw "
+              ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
+  where
+    floatNames = ["eqFloat#", "neFloat#", "ltFloat#", "leFloat#"
+                 , "gtFloat#", "geFloat#"]
+    doubleNames = ["==##", "/=##", "<##", "<=##", ">##", ">=##"]
+    isFloat = name `elem` floatNames
+    fpCmpDecodeOps
+      | isFloat =
+          [ CL2I, CInvokeStatic "java/lang/Float" "intBitsToFloat" "(I)F" ]
+      | otherwise =
+          [ CInvokeStatic "java/lang/Double" "longBitsToDouble" "(J)D" ]
+    -- NaN shape mirrors @EmitterSupport.floatCompare@\/
+    -- @doubleCompare@: the greater variant (@*g@, NaN yields @+1@)
+    -- for @<@\/@<=@ so unordered fails both; the less variant
+    -- (@*l@, NaN yields @-1@) for @>@\/@>=@\/@==@\/@\/=@ so
+    -- unordered fails the first three and passes only @\/=@.
+    fpCmpOp :: COp
+    fpCmpOp = case name of
+      "ltFloat#" -> CFCmpG
+      "leFloat#" -> CFCmpG
+      "gtFloat#" -> CFCmpL
+      "geFloat#" -> CFCmpL
+      "eqFloat#" -> CFCmpL
+      "neFloat#" -> CFCmpL
+      "<##" -> CDCmpG
+      "<=##" -> CDCmpG
+      ">##" -> CDCmpL
+      ">=##" -> CDCmpL
+      "==##" -> CDCmpL
+      "/=##" -> CDCmpL
+      _ -> CFCmpL
+    fpCmpBranch :: String -> COp
+    fpCmpBranch target = case name of
+      "eqFloat#" -> CIfCmpEq target
+      "neFloat#" -> CIfCmpNe target
+      "ltFloat#" -> CIfCmpLt target
+      "leFloat#" -> CIfCmpLe target
+      "gtFloat#" -> CIfCmpGt target
+      "geFloat#" -> CIfCmpGe target
+      "==##" -> CIfCmpEq target
+      "/=##" -> CIfCmpNe target
+      "<##" -> CIfCmpLt target
+      "<=##" -> CIfCmpLe target
+      ">##" -> CIfCmpGt target
+      ">=##" -> CIfCmpGe target
+      _ -> CIfCmpEq target
+
+-- Note [Floating-point / integer conversions]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family, validated against the pinned JSTG corpus
+-- (@demo-bootlib\/docs@) and the Java compiler legs
+-- (@IntFamily@\/@FloatFamily@\/@DoubleFamily@, mirrored by
+-- @FloatLaneLowering.emitFpConv@): exactly @int2Float#@,
+-- @int2Double#@, @double2Float#@, @float2Double#@,
+-- @float2Int#@ and @double2Int#@ -- six spellings. Corpus
+-- occurrences (@int2Float#@ 11, @int2Double#@ 6,
+-- @double2Float#@ 6, @float2Double#@ 1, @float2Int#@ 8,
+-- @double2Int#@ 5) every one carry a single operand and
+-- @result_reps@ @[float]@\/@[double]@\/@[int]@ respectively,
+-- matching the Java @checked(..., 1, 1)@ guards; any other
+-- reps refuse below. The unsigned spellings
+-- (@word2Float#@\/@word2Double#@) and the 64-bit spellings
+-- (@int64ToDouble#@\/@doubleToInt64#@) are outside this
+-- family ('Nothing' below): no unsigned conversion is
+-- invented here, since the Java legs route those through
+-- @EmitterSupport.unsignedToFloating@, not a plain @l2f@\/@l2d@.
+--
+-- Values ride the word lane as raw IEEE bits (@Float#@
+-- zero-extended in the low 32 bits, @Double#@\/@Int#@ in all
+-- 64 bits), exactly as the Java legs carry them in @long@
+-- slots. Emission mirrors those legs verbatim:
+-- @int2Float#@\/@int2Double#@ take the signed 64-bit
+-- @Int#@ operand off the word lane through 'lowerWArg'
+-- (@IntFamily@: @lload@ then @l2f@\/@l2d@ -- signed, so a
+-- negative @Int#@ converts as a negative number, never as
+-- its unsigned pattern); @float2Int#@\/@double2Int#@ decode
+-- the raw bits and convert through the JVM @f2l@\/@d2l@
+-- (@FloatFamily@\/@DoubleFamily@: NaN to zero, out-of-range
+-- saturates to @Long.MIN_VALUE@\/@Long.MAX_VALUE@, finite
+-- values truncate toward zero -- the defined finite domain
+-- of GHC's @float2Int#@\/@double2Int#@ on a 64-bit @Int#@,
+-- so @f2l@\/@d2l@, never @f2i@\/@d2i@); @float2Double#@
+-- widens through @f2d@ (exact: every binary32 value is
+-- representable in binary64); @double2Float#@ narrows
+-- through @d2f@ (round-to-nearest, ties to even). Float
+-- operands decode through the shared 'fpOperandBits'
+-- (binary32 = 'True') followed by the same
+-- @l2i@\/@intBitsToFloat@ decode as
+-- @EmitterSupport.loadFloat@; double operands decode
+-- through @longBitsToDouble@. Results re-encode to the
+-- raw-bits lane exactly as the Java legs store them:
+-- @float@ through @floatToRawIntBits@, @i2l@ and a
+-- @0xFFFFFFFF@ mask (@EmitterSupport.storeFloat@),
+-- @double@ through @doubleToRawLongBits@, and @int@ is
+-- the @long@ @f2l@\/@d2l@ already leaves. Every success
+-- path leaves a single @long@ on the stack. Lane checks
+-- are fail-closed inside the operand loaders: 'lowerWArg'
+-- refuses reference\/void variables and floating literals
+-- for the @Int#@ operands, and 'fpOperandBits' refuses a
+-- literal of the wrong FP width for the floating operands.
+
+-- | Lower one floating-point\/integer conversion primop.
+-- The name is the bare primop spelling and the last
+-- argument is the exact physical result reps with void
+-- filtered out. 'Nothing' means the name is outside the
+-- family; a malformed in-family call (arity other than
+-- one operand, declared reps other than
+-- @[float]@\/@[double]@\/@[int]@, or an operand on the
+-- wrong lane) is @Just (refuseGen@. On success the
+-- instructions leave a single @long@ (the raw-bits word
+-- lane) on the stack.
+lowerFpConvert :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+               -> Maybe (GenM [COp])
+lowerFpConvert ctx env name args reps
+  | name `notElem` [ "int2Float#", "int2Double#"
+                   , "double2Float#", "float2Double#"
+                   , "float2Int#", "double2Int#" ] = Nothing
+  | otherwise = Just $ case (args, reps) of
+      ([arg], [wantRep]) | wantRep == resultRep -> do
+        operandOps <- fpConvertOperand arg
+        convOps <- fpConvertOps
+        pure (operandOps ++ convOps)
+      _
+        | reps /= [resultRep] -> refuseGen
+            ("fp-convert " ++ name ++ " declares result reps " ++ show reps
+              ++ ", want [" ++ resultRep ++ "] (" ++ closureCoverage ++ ")")
+        | otherwise -> refuseGen
+            ("fp-convert arity " ++ name ++ ": want 1, saw "
+              ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
+  where
+    floatResult = name `elem` ["int2Float#", "double2Float#"]
+    intResult = name `elem` ["float2Int#", "double2Int#"]
+    resultRep
+      | floatResult = "float"
+      | intResult = "int"
+      | otherwise = "double"
+    -- One operand, decoded to the native JVM value where the
+    -- conversion consumes one: the signed @Int#@ long off
+    -- the word lane, or the raw-bits word lane decoded
+    -- through the Loader-allowlisted bit-cast helpers.
+    fpConvertOperand :: MstgArg -> GenM [COp]
+    fpConvertOperand arg = case name of
+      "int2Float#" -> lowerWArg ctx env arg
+      "int2Double#" -> lowerWArg ctx env arg
+      "float2Double#" -> floatOperand arg
+      "float2Int#" -> floatOperand arg
+      "double2Float#" -> doubleOperand arg
+      "double2Int#" -> doubleOperand arg
+      _ -> refuseGen ("fp-convert outside family " ++ name
+        ++ " (" ++ closureCoverage ++ ")")
+    floatOperand :: MstgArg -> GenM [COp]
+    floatOperand arg = do
+      bitsOps <- fpOperandBits ctx env "fp-convert" name True arg
+      pure (bitsOps
+        ++ [ CL2I
+           , CInvokeStatic "java/lang/Float" "intBitsToFloat" "(I)F" ])
+    doubleOperand :: MstgArg -> GenM [COp]
+    doubleOperand arg = do
+      bitsOps <- fpOperandBits ctx env "fp-convert" name False arg
+      pure (bitsOps
+        ++ [ CInvokeStatic "java/lang/Double" "longBitsToDouble" "(J)D" ])
+    -- Convert, then re-encode to the raw-bits lane (the
+    -- @int@ results need no re-encode: @f2l@\/@d2l@ already
+    -- leave the signed 64-bit @long@).
+    fpConvertOps :: GenM [COp]
+    fpConvertOps = case name of
+      "int2Float#" -> pure ([CL2F] ++ fpEncodeOps)
+      "int2Double#" -> pure ([CL2D] ++ doubleEncodeOps)
+      "float2Double#" -> pure ([CF2D] ++ doubleEncodeOps)
+      "double2Float#" -> pure ([CD2F] ++ fpEncodeOps)
+      "float2Int#" -> pure [CF2L]
+      "double2Int#" -> pure [CD2L]
+      _ -> refuseGen ("fp-convert outside family " ++ name
+        ++ " (" ++ closureCoverage ++ ")")
+    fpEncodeOps =
+      [ CInvokeStatic "java/lang/Float" "floatToRawIntBits" "(F)I"
+      , CI2L, CPushLong 4294967295, CLAnd ]
+    doubleEncodeOps =
+      [ CInvokeStatic "java/lang/Double" "doubleToRawLongBits" "(D)J" ]
 
 -- Note [Pointer-identity primops]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -6057,11 +6410,16 @@ findCtor ctx con =
 -- one in a case scrutinee. Never resume from Java locals.
 primTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
 primTransfer ctx env op args reps =
-  lowerCatchTransfer ctx env op args reps
+  (case op of
+     MPrimOp name -> lowerRaiseTransfer ctx env name args
+                       (filter (not . isVoidRep) (map repSpelling reps))
+     _ -> Nothing)
+    <|> lowerCatchTransfer ctx env op args reps
     <|> lowerMaskTransfer ctx env op args reps
     <|> lowerMVarTransfer ctx env op args reps
     <|> fmap (fmap (++ [CPushInt 2, CIReturn]))
-          (lowerMultiArithmetic ctx env op args reps <|> lowerCarryOps ctx env op args reps)
+          (lowerMultiArithmetic ctx env op args reps <|> lowerCarryOps ctx env op args reps
+            <|> lowerFpDecode ctx env op args reps)
 
 statePrimop :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
 statePrimop ctx env (MPrimOp name) args reps =
@@ -6074,6 +6432,7 @@ statePrimop ctx env (MPrimOp name) args reps =
      <|> use lowerAddrStores
      <|> use lowerByteResize <|> use lowerTouchOps
      <|> use lowerNewMVar <|> use lowerFpBinary
+     <|> use lowerFpCompare <|> use lowerFpConvert <|> use lowerByteExtra
 statePrimop ctx env op args reps = lowerHeapBoxCall ctx env op args reps
 
 checkStateResult :: ResShape -> [MstgRep] -> GenM [COp] -> GenM [COp]
@@ -6629,6 +6988,134 @@ lowerAddrLoads ctx env name args reps =
       idxOps <- lowerWArg ctx env idx
       pure (carrierOps ++ [CCheckCast "ghcjvm/rts/Addr"] ++ idxOps
           ++ [CInvokeVirtual "ghcjvm/rts/Addr" meth desc] ++ post)
+
+-- Note [Extra byte-array element primops in the production tier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly the not-yet-lowered rows of the Java
+-- compiler's @ByteArrayFamily@ @INDEX_PAIRS@ \/ @WRITE_ROWS@ tables
+-- for the @Int@ \/ @Char@ \/ @Word16@ \/ @Int32@ \/ @Word32@ element
+-- widths, their @Word8ArrayAs*@ byte-offset twins at those widths,
+-- and the stateful @Word8ArrayAsWord@ pair, mirroring the typed
+-- @ghcjvm.rts.ByteArrayOps@ overloads (@ByteArrayFamily.baIndex@ \/
+-- @baWrite@: carrier, @checkcast ghcjvm\/rts\/ByteArray@, index,
+-- value, @invokestatic@; no scaling, masking, casting or bounds
+-- logic here -- the RTS entry owns all of it):
+--
+-- * Element-indexed (@elem@ scaling inside the RTS entry):
+--   @readIntArray#@ \/ @indexIntArray#@ -> @indexInt@ (delegates to
+--   the 8-byte @indexInt64@ lane, @["int"]@); @readCharArray#@ \/
+--   @indexCharArray#@ -> @indexChar@ (the 1-byte Latin-1 lane via
+--   @indexWord8@, zero-extended, @["word"]@); @readWord16Array#@ \/
+--   @indexWord16Array#@ -> @indexWord16@ (@readInt16(elem(i,2)) &
+--   0xffff@, @["word16"]@); @readInt32Array#@ \/ @indexInt32Array#@
+--   -> @indexInt32@ (@readInt32(elem(i,4))@, sign-extended by the
+--   read itself, @["int32"]@); @readWord32Array#@ \/
+--   @indexWord32Array#@ -> @indexWord32@ (@readInt32(elem(i,4)) &
+--   0xffffffff@, @["word32"]@).
+-- * Byte-offset @As*@ twins (@checkSize(off)@ inside the entry, the
+--   second operand is a byte offset, never an element index):
+--   @*Word8ArrayAsWord16#@ -> @asWord16@ \/ @writeAsWord16@
+--   (@["word16"]@), @*Word8ArrayAsInt32#@ -> @asInt32@ \/@writeAsInt32@
+--   (@["int32"]@), @*Word8ArrayAsWord32#@ -> @asWord32@ \/@writeAsWord32@
+--   (@["word32"]@), and the 8-byte @readWord8ArrayAsWord#@ ->
+--   @asWord@ (delegates to @asWord64@, @["word"]@) with
+--   @writeWord8ArrayAsWord#@ -> @writeAsWord@ (@[]@).
+-- * Writes: @writeIntArray#@ -> @writeInt@, @writeCharArray#@ ->
+--   @writeChar@, @writeWord16Array#@ -> @writeWord16@,
+--   @writeInt32Array#@ -> @writeInt32@, @writeWord32Array#@ ->
+--   @writeWord32@ (each narrowing the value inside the RTS entry).
+--
+-- Pinned-corpus occurrences (@demo-bootlib\/docs@): @readIntArray#@,
+-- @writeIntArray#@, @writeCharArray#@, @writeWord8ArrayAsWord#@ and
+-- @indexIntArray#@; the remaining rows are the identical Java
+-- @Primops@ spec \/ @ByteArrayFamily@ emitter shapes at the same
+-- widths. Deliberately absent: the pure names already owned by
+-- 'byteArrayWordLoadCall' (@indexWord8ArrayAsWord#@ above all -- no
+-- second entry is emitted for it here), the names already owned by
+-- 'lowerStateByteWrites' (@byteWriteSpecs@), and every @Int16@,
+-- @WideChar@, @Float@, @Double@, @Int64@, @Char@-as, @Int@-as or
+-- @Float@\/@Double@-as width: those names return 'Nothing' here and
+-- refuse fail-closed at the call site, never approximated. Result
+-- reps arrive already void-filtered and are checked strictly
+-- against the table below; the trailing @State#@ of a stateful form
+-- emits no lane and must be the erased token ('primStateToken');
+-- carriers must be variables (the ANF shape every pinned occurrence
+-- takes) and index\/offset\/value operands ride the word lane
+-- ('lowerWArg').
+
+-- | Lower one extra byte-array element primop. The name is the bare
+-- primop spelling; 'Nothing' means the name is outside the family
+-- above. On success the instructions leave a single @long@ for a
+-- pure\/stateful read or an empty stack for a state-only write.
+lowerByteExtra :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+               -> Maybe (GenM [COp])
+lowerByteExtra ctx env name args resReps =
+  case lookup name byteExtraSpecs of
+    Nothing -> Nothing
+    Just (meth, wantArity, wantReps) -> Just $ do
+      _ <- liftEither (if resReps == wantReps then Right ()
+        else Left ("byte-extra primop result reps " ++ name ++ ": want "
+          ++ show wantReps ++ ", saw " ++ show resReps))
+      _ <- liftEither (if length args == wantArity then Right ()
+        else Left ("byte-extra primop arity " ++ name ++ ": want "
+          ++ show wantArity ++ ", saw " ++ show (length args)))
+      let desc = if wantArity == 4
+            then "(Lghcjvm/rts/ByteArray;JJ)V"
+            else "(Lghcjvm/rts/ByteArray;J)J"
+          callOps = [CInvokeStatic "ghcjvm/rts/ByteArrayOps" meth desc]
+      case (wantArity, args) of
+        (2, [ba, idx]) -> do
+          baOps <- carrierOps ba
+          idxOps <- lowerWArg ctx env idx
+          pure (baOps ++ castOps ++ idxOps ++ callOps)
+        (3, [ba, idx, st]) | primStateToken env st -> do
+          baOps <- carrierOps ba
+          idxOps <- lowerWArg ctx env idx
+          pure (baOps ++ castOps ++ idxOps ++ callOps)
+        (4, [ba, idx, val, st]) | primStateToken env st -> do
+          baOps <- carrierOps ba
+          idxOps <- lowerWArg ctx env idx
+          valOps <- lowerWArg ctx env val
+          pure (baOps ++ castOps ++ idxOps ++ valOps ++ callOps)
+        _ -> refuseGen ("byte-extra primop " ++ name
+          ++ " arity/state: want " ++ show wantArity
+          ++ " args with the erased state token where shown, saw "
+          ++ show (length args) ++ " args")
+  where
+    -- (ByteArrayOps entry, physical arity, exact void-filtered reps).
+    byteExtraSpecs =
+      [ ("readIntArray#", ("indexInt", 3, ["int"]))
+      , ("readCharArray#", ("indexChar", 3, ["word"]))
+      , ("readWord16Array#", ("indexWord16", 3, ["word16"]))
+      , ("readInt32Array#", ("indexInt32", 3, ["int32"]))
+      , ("readWord32Array#", ("indexWord32", 3, ["word32"]))
+      , ("readWord8ArrayAsWord#", ("asWord", 3, ["word"]))
+      , ("readWord8ArrayAsWord16#", ("asWord16", 3, ["word16"]))
+      , ("readWord8ArrayAsInt32#", ("asInt32", 3, ["int32"]))
+      , ("readWord8ArrayAsWord32#", ("asWord32", 3, ["word32"]))
+      , ("writeIntArray#", ("writeInt", 4, []))
+      , ("writeCharArray#", ("writeChar", 4, []))
+      , ("writeWord16Array#", ("writeWord16", 4, []))
+      , ("writeInt32Array#", ("writeInt32", 4, []))
+      , ("writeWord32Array#", ("writeWord32", 4, []))
+      , ("writeWord8ArrayAsWord#", ("writeAsWord", 4, []))
+      , ("writeWord8ArrayAsWord16#", ("writeAsWord16", 4, []))
+      , ("writeWord8ArrayAsInt32#", ("writeAsInt32", 4, []))
+      , ("writeWord8ArrayAsWord32#", ("writeAsWord32", 4, []))
+      , ("indexIntArray#", ("indexInt", 2, ["int"]))
+      , ("indexCharArray#", ("indexChar", 2, ["word"]))
+      , ("indexWord16Array#", ("indexWord16", 2, ["word16"]))
+      , ("indexInt32Array#", ("indexInt32", 2, ["int32"]))
+      , ("indexWord32Array#", ("indexWord32", 2, ["word32"]))
+      , ("indexWord8ArrayAsWord16#", ("asWord16", 2, ["word16"]))
+      , ("indexWord8ArrayAsInt32#", ("asInt32", 2, ["int32"]))
+      , ("indexWord8ArrayAsWord32#", ("asWord32", 2, ["word32"]))
+      ]
+    castOps = [CCheckCast "ghcjvm/rts/ByteArray"]
+    carrierOps arg0 = case arg0 of
+      MVarArg _ -> lowerRArg ctx env arg0
+      _ -> refuseGen ("byte-extra primop carrier for " ++ name
+        ++ " must be a variable")
 
 -- Note [Stateful byte-array primops in the production tier]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -7777,6 +8264,99 @@ lowerStateMutVars ctx env name args resReps
     refVarOps what _ = refuseGen ("mutvar " ++ name ++ " " ++ what
       ++ " argument must be a variable")
 
+-- Note [Pure raise# and keepAlive# transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly @raise#@ and @keepAlive#@ (bare primop
+-- spellings), mirroring the Java compiler's @ExceptionFamily@ and
+-- @KeepAliveFamily@ emitters and the production RTS instruction for
+-- instruction:
+--
+-- * @raise# exc@: @aload fiber@, the payload on the reference lane,
+--   @invokevirtual ghcjvm\/rts\/Fiber.raiseUser(Object)int@,
+--   @ireturn@ (Java @raiseEmit@: the per-fiber reuse cell wraps the
+--   payload as a @USER@ @HsException@ and returns @Abi.RAISE@; see
+--   @Fiber.raiseUser@ and Note [Raise-carrier reuse identity] in
+--   @HsException@). One argument, no state token.
+-- * @keepAlive# kept s action@: @aload fiber@, kept and action on
+--   the reference lane, @invokestatic
+--   ghcjvm\/rts\/KeepAlive.apply(Fiber,Object,Object)int@,
+--   @ireturn@ (Java @KeepAliveFamily.emitKeepAlive@). The action runs
+--   only inside @KeepAlive.apply@, which installs the proper RTS
+--   root before any suspension point: @reserve@, @pushR(kept)@ on
+--   the explicit Haskell stack, @pushInfo(FRAME)@, then
+--   @Apply.applyVoid@; the fast path pops both cells and fences the
+--   retained operand, the slow path returns the bounce status and
+--   @FRAME.run@ pops them in the dispatcher. The kept object
+--   therefore lives in semantic stack state across every safe point
+--   of the action (INV-STACK-002\/003, INV-HEAP-002), never only in
+--   a Java local; the Java handler's @pushReturnFrameIfNeeded@ is
+--   this kernel's caller-installed non-tail return point (the
+--   @nestedTuple@\/@viaReturn@ wiring, exactly as for the mask and
+--   catch transfers below).
+--
+-- Both are TERMINAL transfers ending in @CIReturn@: no result lane
+-- is delivered here, so each is valid at tail and under a pushed
+-- continuation, where the dispatcher resumes the frame below with
+-- the result in the register bank. Result reps arrive already
+-- void-filtered: @raise#@'s result is polymorphic and never
+-- delivered, so it need only classify via 'resultShape' (the caller
+-- strict-checks that shape at the @MOp@); @keepAlive#@'s single
+-- result is exactly @[\"lifted\"]@ (Java @Admission.keepAliveShape@
+-- and the @Primops@ Spec row). Kept is a lifted or unlifted
+-- reference variable and action a lifted reference variable (the
+-- ANF shape of every pinned occurrence, and the Java handler's
+-- reference-local requirement); anything else, and word-lane or
+-- void variables (refused by 'lowerRArg'), fail closed. The state
+-- argument emits no lane and must be the erased token
+-- ('primStateToken'). Name outside the family is 'Nothing';
+-- malformed in-family shapes are @Just (refuseGen ...)@.
+-- @raiseIO#@, @catch#@ and @noDuplicate#@ are not this family.
+lowerRaiseTransfer :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+                    -> Maybe (GenM [COp])
+lowerRaiseTransfer ctx env name args reps
+  | name == "raise#" = Just raiseAction
+  | name == "keepAlive#" = Just keepAliveAction
+  | otherwise = Nothing
+  where
+    shapeOf = liftEither (case resultShape reps of
+      Left why -> Left ("production-rts: raise# result reps "
+        ++ show reps ++ ": " ++ why ++ " (" ++ closureCoverage ++ ")")
+      Right shape -> Right shape)
+    checkTok tok
+      | primStateToken env tok = pure ()
+      | otherwise = refuseGen ("keepAlive# state argument is not the "
+          ++ "erased State# token (" ++ closureCoverage ++ ")")
+    refVarOps _ arg@(MVarArg _) = lowerRArg ctx env arg
+    refVarOps what _ = refuseGen ("keepAlive# " ++ what
+      ++ " argument must be a reference-lane variable ("
+      ++ closureCoverage ++ ")")
+    raiseAction = do
+      _ <- shapeOf
+      case args of
+        [payloadArg] -> do
+          payloadOps <- lowerRArg ctx env payloadArg
+          pure ([CLoadRef 1] ++ payloadOps
+            ++ [ CInvokeVirtual "ghcjvm/rts/Fiber" "raiseUser"
+                   "(Ljava/lang/Object;)I"
+               , CIReturn ])
+        _ -> refuseGen ("raise# arity: want 1, saw " ++ show (length args)
+          ++ " (" ++ closureCoverage ++ ")")
+    keepAliveAction = do
+      _ <- liftEither (if reps == ["lifted"] then Right ()
+        else Left ("production-rts: keepAlive# result reps " ++ show reps
+          ++ ": want [\"lifted\"] (" ++ closureCoverage ++ ")"))
+      case args of
+        [keptArg, tok, actionArg] -> do
+          _ <- checkTok tok
+          keptOps <- refVarOps "kept" keptArg
+          actionOps <- refVarOps "action" actionArg
+          pure ([CLoadRef 1] ++ keptOps ++ actionOps
+            ++ [ CInvokeStatic "ghcjvm/rts/KeepAlive" "apply"
+                   "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+               , CIReturn ])
+        _ -> refuseGen ("keepAlive# arity: want 3, saw "
+          ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
+
 -- Note [Catch and raiseIO# transfers]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The family is exactly @catch#@ and @raiseIO#@ (bare primop
@@ -8286,9 +8866,10 @@ data COp
   | CInvokeSpecial String String String
   | CLAdd | CLSub | CLMul | CLDiv | CLRem | CLNeg
   | CLAnd | CLOr | CLXor | CLShl | CLShr | CLShrL | CLCmp
-  | CFAdd | CFSub | CFMul | CFDiv
-  | CDAdd | CDSub | CDMul | CDDiv
+  | CFAdd | CFSub | CFMul | CFDiv | CFCmpL | CFCmpG
+  | CDAdd | CDSub | CDMul | CDDiv | CDCmpL | CDCmpG
   | CL2I | CI2L
+  | CL2F | CL2D | CF2L | CD2L | CF2D | CD2F
   | CIReturn | CAReturn | CReturn
   | CLdcCondy String String String
   | CFault Int String
@@ -8415,11 +8996,21 @@ stackDelta op = case op of
   CFSub -> Right (-1)
   CFMul -> Right (-1)
   CFDiv -> Right (-1)
+  CFCmpL -> Right (-1)
+  CFCmpG -> Right (-1)
   CDAdd -> Right (-2)
   CDSub -> Right (-2)
   CDMul -> Right (-2)
   CDDiv -> Right (-2)
+  CDCmpL -> Right (-3)
+  CDCmpG -> Right (-3)
   CL2I -> Right (-1)
+  CL2F -> Right (-1)
+  CL2D -> Right 0
+  CF2L -> Right 1
+  CD2L -> Right 0
+  CF2D -> Right 1
+  CD2F -> Right (-1)
   CI2L -> Right 1
   CIReturn -> Right (-1)
   CAReturn -> Right (-1)
@@ -8514,11 +9105,21 @@ opSize off op = case op of
   CFSub -> 1
   CFMul -> 1
   CFDiv -> 1
+  CFCmpL -> 1
+  CFCmpG -> 1
   CDAdd -> 1
   CDSub -> 1
   CDMul -> 1
   CDDiv -> 1
+  CDCmpL -> 1
+  CDCmpG -> 1
   CL2I -> 1
+  CL2F -> 1
+  CL2D -> 1
+  CF2L -> 1
+  CD2L -> 1
+  CF2D -> 1
+  CD2F -> 1
   CI2L -> 1
   CIReturn -> 1
   CAReturn -> 1
@@ -8916,11 +9517,21 @@ encodeOpAt off op labelAt pool = case op of
   CFSub -> Right ([0x66], pool, [])
   CFMul -> Right ([0x6A], pool, [])
   CFDiv -> Right ([0x6E], pool, [])
+  CFCmpL -> Right ([0x95], pool, [])
+  CFCmpG -> Right ([0x96], pool, [])
   CDAdd -> Right ([0x63], pool, [])
   CDSub -> Right ([0x67], pool, [])
   CDMul -> Right ([0x6B], pool, [])
   CDDiv -> Right ([0x6F], pool, [])
+  CDCmpL -> Right ([0x97], pool, [])
+  CDCmpG -> Right ([0x98], pool, [])
   CL2I -> Right ([0x88], pool, [])
+  CL2F -> Right ([0x89], pool, [])
+  CL2D -> Right ([0x8A], pool, [])
+  CF2L -> Right ([0x8C], pool, [])
+  CD2L -> Right ([0x8F], pool, [])
+  CF2D -> Right ([0x8D], pool, [])
+  CD2F -> Right ([0x90], pool, [])
   CI2L -> Right ([0x85], pool, [])
   CIReturn -> Right ([0xAC], pool, [])
   CAReturn -> Right ([0xB0], pool, [])

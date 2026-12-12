@@ -131,10 +131,13 @@ main = do
         expectLeft prim rep 3 "arity"
   mapM_ (binary "double") ["+##", "-##", "*##", "/##"]
   mapM_ (binary "float") ["plusFloat#", "minusFloat#", "timesFloat#", "divideFloat#"]
-  mapM_ (\p -> expectLeft p "double" 2 "unsupported primop")
-    ["==##", "/=##", "<##", ">=##", "eqDouble#", "ltDouble#"]
-  mapM_ (\p -> expectLeft p "float" 2 "unsupported primop")
+  -- Comparisons return Int#, never the input's floating representation.
+  mapM_ (\p -> expectLeft p "double" 2 "want [int]")
+    ["==##", "/=##", "<##", ">=##"]
+  mapM_ (\p -> expectLeft p "float" 2 "want [int]")
     ["eqFloat#", "neFloat#", "ltFloat#", "geFloat#"]
+  mapM_ (\p -> expectLeft p "double" 2 "unsupported primop")
+    ["eqDouble#", "ltDouble#"]
   -- (-) invented spellings fail closed.
   expectLeft "negateDoubleWord64#" "double" 1 "unsupported primop"
   expectLeft "fabsInt#" "double" 1 "unsupported primop"
