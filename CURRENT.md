@@ -1,5 +1,13 @@
 # CURRENT — agent/muse/scheduling-current-20261104 (2026-11-04)
 
+## Goal 0037 production cutover on master (2026-12-12)
+
+- Finish the unified compiler before the Temurin Pixel correctness sweep. Run Graal parity after Temurin reaches 100%. Defer performance work.
+- The pinned 9.14 frontend captures source and re-enters serialized MSTG in process. Through `6c4265bc1`, direct and resumed JVM integer checks cover 64-bit boundaries. Two-module addition prints `42`. The production ABI currently runs closed integer entries only.
+- With external compiler shims blocked, `ghc --target=jvm --boot-archive -j2 -o boot.jar .build/demo-bootlib/docs/*.jstg.json` emitted all 207 modules. HotSpot verified 72,789 bridge classes. The RTS loader rejected every one. Keep the existing compiler until production code and link metadata cover whole modules and the real programs run.
+- `7616e7745` includes unified source roots in bootstrap invalidation and removes process-name kills. All 80 focused bootstrap and preflight tests passed.
+- Integration in progress covers production static data and the native Cabal compiler path. The stage 1 and stage 2 binaries left from older builds cannot demonstrate self-hosting. Verify `make -f mk/goal0037-stage12.mk stage2` with stage 1 as the compiler on macOS and Linux-9.
+
 ## WT-6 native Haskell codegen parity — fallthrough-goto elision, same_frame tables, zero-capture Thunk sharing (`perf/haskell-codegen-parity`, 2026-11-09)
 
 - **Writer** (`native-hs/classfile-writer/ClassFileWriter.hs`): `emitMethodCode` elides `goto`-to-next (3 bytes/site; pure op-stream function, validation still runs on unelided methods) and `encodeFrames` emits one-byte `same_frame` for repeated locals with empty stack and `0..63` delta (first frames stay `full_frame`; deterministic).
