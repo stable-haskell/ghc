@@ -25,7 +25,7 @@ where
 import GHC.Prelude
 import GHC.Platform
 
-import {-#SOURCE#-} GHC.HsToCore.Expr (dsExpr)
+import {-# SOURCE #-} GHC.HsToCore.Expr (dsExpr)
 
 import GHC.Types.Basic
 
