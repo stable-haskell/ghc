@@ -2,11 +2,27 @@
 package ghcjvm.compiler;
 
 import ghcjvm.compiler.Admission.Verdict;
+import ghcjvm.compiler.Jstg.Alt;
+import ghcjvm.compiler.Jstg.App;
+import ghcjvm.compiler.Jstg.Arg;
 import ghcjvm.compiler.Jstg.Bind;
 import ghcjvm.compiler.Jstg.BindGroup;
+import ghcjvm.compiler.Jstg.CaseE;
+import ghcjvm.compiler.Jstg.Closure;
+import ghcjvm.compiler.Jstg.ConE;
+import ghcjvm.compiler.Jstg.ConRhs;
 import ghcjvm.compiler.Jstg.Doc;
+import ghcjvm.compiler.Jstg.Expr;
 import ghcjvm.compiler.Jstg.Item;
+import ghcjvm.compiler.Jstg.LetE;
+import ghcjvm.compiler.Jstg.Lit;
+import ghcjvm.compiler.Jstg.LitArg;
+import ghcjvm.compiler.Jstg.LitE;
+import ghcjvm.compiler.Jstg.OpE;
+import ghcjvm.compiler.Jstg.Rhs;
 import ghcjvm.compiler.Jstg.StringItem;
+import ghcjvm.compiler.Jstg.TickE;
+import ghcjvm.compiler.Jstg.VarArg;
 import ghcjvm.compiler.cas.CasCondyEmitter;
 import ghcjvm.compiler.cas.CasStore;
 import ghcjvm.compiler.opt.JstgOpt;
@@ -2767,10 +2783,119 @@ public final class Main {
    * stats capture follow the same rule: computed when requested,
    * recorded by the caller.
    */
+  /*
+   * Note [Known static data-label normalization] (w296-p06): the five
+   * read-only bytestring RealFloat tables and the unix `nocldstop` cell are
+   * exact static C byte regions addressed by data labels (see Note [Known
+   * static data-label payloads] in Codegen). Admission refuses bare data
+   * labels, so the shared admit-and-emit core rewrites those six exact
+   * labels to string literals carrying the identical payload before any
+   * admission verdict; every other label keeps its original node and stays
+   * refused exactly as before. Binder identities, reps, and tables are
+   * untouched, so admission/agree fingerprints and emitted code keep the
+   * ordinary static-string shape. Documents with no known label keep their
+   * identity (no copy is made).
+   * See Note [Known static data-label normalization].
+   */
+  private static Doc normalizeKnownDataLabels(Doc doc) {
+    LabelRewrite rw = new LabelRewrite();
+    List<Item> items = new ArrayList<>(doc.bindings().size());
+    for (Item item : doc.bindings()) {
+      switch (item) {
+        case BindGroup g -> {
+          List<Bind> binds = new ArrayList<>(g.binds().size());
+          for (Bind b : g.binds()) {
+            binds.add(rw.bind(b));
+          }
+          items.add(new BindGroup(g.rec(), binds));
+        }
+        case StringItem s -> items.add(s);
+      }
+    }
+    if (!rw.changed) {
+      return doc;
+    }
+    return new Doc(doc.unit(), doc.module(), doc.requires(), items,
+        doc.constructors(), doc.tycons(), doc.externals(), doc.iface());
+  }
+
+  /** Total payload rewrite over the sealed expression hierarchy. */
+  private static final class LabelRewrite {
+    boolean changed;
+
+    Bind bind(Bind b) {
+      return new Bind(b.binder(), rhs(b.rhs()));
+    }
+
+    Rhs rhs(Rhs r) {
+      return switch (r) {
+        case Closure c -> new Closure(c.update(), c.ccs(), c.free(), c.args(),
+            expr(c.body()), c.typeReps(), c.deadEnd());
+        case ConRhs c -> new ConRhs(c.ccs(), c.con(), args(c.args()), c.ticks());
+      };
+    }
+
+    Expr expr(Expr e) {
+      return switch (e) {
+        case App a -> new App(a.fun(), args(a.args()));
+        case LitE le -> new LitE(lit(le.lit()));
+        case ConE c -> new ConE(c.con(), args(c.args()), c.argReps());
+        case OpE o -> new OpE(o.op(), args(o.args()), o.resultReps(), o.resultTycon());
+        case CaseE c -> new CaseE(expr(c.scrut()), c.binder(), c.altType(), alts(c.alts()));
+        case LetE l -> new LetE(l.noEscape(), l.rec(), binds(l.binds()), expr(l.body()));
+        case TickE t -> new TickE(t.tick(), expr(t.body()));
+      };
+    }
+
+    List<Bind> binds(List<Bind> bs) {
+      List<Bind> out = new ArrayList<>(bs.size());
+      for (Bind b : bs) {
+        out.add(bind(b));
+      }
+      return out;
+    }
+
+    List<Alt> alts(List<Alt> as) {
+      List<Alt> out = new ArrayList<>(as.size());
+      for (Alt a : as) {
+        out.add(new Alt(a.c(), a.con(), a.lit(), a.binders(), expr(a.rhs())));
+      }
+      return out;
+    }
+
+    List<Arg> args(List<Arg> as) {
+      List<Arg> out = new ArrayList<>(as.size());
+      for (Arg a : as) {
+        out.add(arg(a));
+      }
+      return out;
+    }
+
+    Arg arg(Arg a) {
+      return switch (a) {
+        case VarArg v -> v;
+        case LitArg la -> new LitArg(lit(la.lit()));
+      };
+    }
+
+    Lit lit(Lit l) {
+      if (!"label".equals(l.kind()) || !"data".equals(l.labelWhat())) {
+        return l;
+      }
+      byte[] payload = Codegen.knownDataLabelPayload(l.labelName());
+      if (payload == null) {
+        return l;
+      }
+      changed = true;
+      return new Lit("string", null, null, null, payload.clone(), null, null, null);
+    }
+  }
+
   private static ModuleOutcome emitModule(
       Admission admission, Doc d, Trace trace, Path docPath, byte[] docBytes,
       OptCtx optCtx, boolean collectStats, boolean collectRows, List<String> diagnostics)
       throws Codegen.Failure, Json.Refused {
+    d = normalizeKnownDataLabels(d);
     Map<String, byte[]> entries = new TreeMap<>();
     Map<String, Verdict> verdicts = new HashMap<>();
     List<Verdict> order = new ArrayList<>();

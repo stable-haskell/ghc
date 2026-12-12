@@ -66,6 +66,7 @@ import java.lang.classfile.instruction.ExceptionCatch;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.DynamicCallSiteDesc;
 import java.lang.constant.MethodTypeDesc;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28602,12 +28603,122 @@ final class Codegen {
     return table;
   }
 
+  /*
+   * Note [Known static data-label payloads] (w296-p06): the closure archive
+   * refused 11 bindings with "literal label is not supported" because five
+   * read-only bytestring C tables (RealFloat digit/pow5 tables, addressed by
+   * `foreign import ccall "&..."` and read through off-addr loads) and the
+   * unix `nocldstop` HsInt cell (peeked/poked by query/setStoppedChildFlag)
+   * had no payload row, unlike the hex table above. Each payload below is
+   * the exact upstream C byte region (bytestring-0.12.2.0
+   * cbits/aligned-static-hs-data.c; unix-2.8.8.0 HsUnix.h / GHC RTS
+   * rts/posix/Signals.c), little-endian, terminator excluded exactly as the
+   * hex table above. The pow5 tables are rebuilt from the upstream
+   * TableGenerator closed forms (finv/fnorm over 5^i, splitWord128s
+   * low-word-first) rather than transcribed, so every entry is derived, not
+   * copied. `nocldstop` is the zero-initialized 8-byte HsInt cell the C
+   * static starts as: peeks read the exact initial value, and pokes fail
+   * closed in the RTS (STATIC regions refuse writes) instead of silently
+   * corrupting a shared region. Arrays are built once and never mutated.
+   */
+  static final String DIGIT_PAIRS_LABEL = "hs_bytestring_digit_pairs_table";
+  static final String FLOAT_POW5_INV_LABEL = "hs_bytestring_float_pow5_inv_split";
+  static final String FLOAT_POW5_LABEL = "hs_bytestring_float_pow5_split";
+  static final String DOUBLE_POW5_INV_LABEL = "hs_bytestring_double_pow5_inv_split";
+  static final String DOUBLE_POW5_LABEL = "hs_bytestring_double_pow5_split";
+  static final String NOCLDSTOP_LABEL = "nocldstop";
+
+  private static final byte[] DIGIT_PAIRS_BYTES = digitPairsBytes();
+  private static final byte[] FLOAT_POW5_INV_BYTES = pow5Bytes(59, 30, false, false);
+  private static final byte[] FLOAT_POW5_BYTES = pow5Bytes(61, 46, false, true);
+  private static final byte[] DOUBLE_POW5_INV_BYTES = pow5Bytes(125, 291, true, false);
+  private static final byte[] DOUBLE_POW5_BYTES = pow5Bytes(125, 325, true, true);
+  private static final byte[] NOCLDSTOP_BYTES = new byte[8];
+
+  /** Exact static payload for a known data label, or null (stay refused). */
+  static byte[] knownDataLabelPayload(String name) {
+    if (DIGIT_PAIRS_LABEL.equals(name)) {
+      return DIGIT_PAIRS_BYTES;
+    }
+    if (FLOAT_POW5_INV_LABEL.equals(name)) {
+      return FLOAT_POW5_INV_BYTES;
+    }
+    if (FLOAT_POW5_LABEL.equals(name)) {
+      return FLOAT_POW5_BYTES;
+    }
+    if (DOUBLE_POW5_INV_LABEL.equals(name)) {
+      return DOUBLE_POW5_INV_BYTES;
+    }
+    if (DOUBLE_POW5_LABEL.equals(name)) {
+      return DOUBLE_POW5_BYTES;
+    }
+    if (NOCLDSTOP_LABEL.equals(name)) {
+      return NOCLDSTOP_BYTES;
+    }
+    return null;
+  }
+
+  private static byte[] digitPairsBytes() {
+    byte[] digits = "0123456789".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    byte[] table = new byte[200];
+    for (int i = 0; i < 100; i++) {
+      table[2 * i] = digits[i / 10];
+      table[2 * i + 1] = digits[i % 10];
+    }
+    return table;
+  }
+
+  /**
+   * Upstream {@code TableGenerator} closed forms over {@code p = 5^i}:
+   * {@code finv}: {@code (1 << (blen(p)-1+bitcount)) / p + 1}; {@code fnorm}:
+   * {@code p} shifted so its {@code blen} becomes {@code bitcount}. Double
+   * entries split 128-bit words low word first ({@code splitWord128s}).
+   */
+  private static byte[] pow5Bytes(int bitcount, int maxI, boolean split128, boolean norm) {
+    byte[] out = new byte[(maxI + 1) * (split128 ? 16 : 8)];
+    BigInteger five = BigInteger.valueOf(5);
+    BigInteger p = BigInteger.ONE;
+    for (int i = 0; i <= maxI; i++) {
+      int blen = p.bitLength();
+      BigInteger x;
+      if (norm) {
+        int s = blen - bitcount;
+        x = s < 0 ? p.shiftLeft(-s) : p.shiftRight(s);
+      } else {
+        x = BigInteger.ONE.shiftLeft(blen - 1 + bitcount).divide(p).add(BigInteger.ONE);
+      }
+      putLe64(out, i * (split128 ? 16 : 8), x.longValue());
+      if (split128) {
+        putLe64(out, i * 16 + 8, x.shiftRight(64).longValue());
+      }
+      p = p.multiply(five);
+    }
+    return out;
+  }
+
+  private static void putLe64(byte[] out, int at, long v) {
+    for (int k = 0; k < 8; k++) {
+      out[at + k] = (byte) (v >>> (8 * k));
+    }
+  }
+
   private Val loadLabelLiteral(Lit l, Method m) throws Failure {
     // W275-s1c: the pinned read-only hex table lowers to the static Addr#
     // byte region carrying the exact C table payload (string-literal path).
     if (Admission.HEX_TABLE_LABEL.equals(l.labelName())
         && "data".equals(l.labelWhat())) {
       return loadExprLiteral(HEX_TABLE_BYTES, m);
+    }
+    // w296-p06: the pinned bytestring RealFloat tables and the nocldstop
+    // cell lower to their exact static payloads (see Note [Known static
+    // data-label payloads] above); Main normalization rewrites these data
+    // labels to string literals before admission, so this branch is the
+    // direct-lane backstop with identical bytes.
+    if ("data".equals(l.labelWhat())) {
+      byte[] known = knownDataLabelPayload(l.labelName());
+      if (known != null) {
+        return loadExprLiteral(known, m);
+      }
     }
     if (Admission.ENABLED_CAPABILITIES_LABEL.equals(l.labelName())
         && "data".equals(l.labelWhat())) {
