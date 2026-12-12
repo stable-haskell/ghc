@@ -32,6 +32,17 @@ import GHC.Driver.Monad (getSession)
 import GHC.Driver.Phases (StopPhase (..))
 import GHC.Driver.Session.Units (initMake)
 import GHC.Driver.Pipeline (oneShot)
+import GHC.Iface.Load (loadUserInterface)
+import GHC.Iface.Recomp.Binary (fingerprintBinMem)
+import GHC.Settings.Constants (hiVersion)
+import GHC.Tc.Utils.Monad (initIfaceCheck)
+import GHC.Types.PkgQual (PkgQual (NoPkgQual))
+import GHC.Unit.Finder (FindResult (Found), findImportedModule)
+import GHC.Unit.Module.ModIface (mi_mod_hash)
+import GHC.Unit.Types (IsBootInterface (NotBoot))
+import GHC.Utils.Binary (openBinMem, put_)
+import GHC.Driver.Ppr (showPpr)
+import GHC.Utils.Outputable (text)
 import GHC.Types.SrcLoc (noLoc, unLoc)
 import GHC.Types.Unique.Supply (initUniqSupply)
 
@@ -95,6 +106,8 @@ nativeSession libdir args
       when (null sources && null objects) $ liftIO (failWith "no input files")
       _ <- G.setSessionDynFlags df3
       liftIO $ initUniqSupply (initialUnique df3) (uniqueIncrement df3)
+      when (exAbiHash ex && (mode /= OneShot || exCompileOnly ex || not (null objects))) $
+        liftIO (failWith "--abi-hash requires module names only")
       case mode of
         MkDepend -> doMkDependHS (map fst sources)
         CompManager -> do
@@ -103,6 +116,7 @@ nativeSession libdir args
             mapM (\(file, phase) -> G.guessTarget file Nothing phase) targets >>= G.setTargets
             res <- load LoadAllTargets
             unless (G.succeeded res) $ liftIO (failWith "compilation or linking failed")
+        OneShot | exAbiHash ex -> nativeAbiHash (map fst sources)
         OneShot -> do
           env <- getSession
           liftIO (oneShot env (exStop ex) sources)
@@ -115,14 +129,16 @@ data Extracted = Extracted
   , exDepMakefile :: Maybe FilePath
   , exMm :: Bool
   , exMake :: Bool
+  , exAbiHash :: Bool
   , exStop :: StopPhase
   }
 
 extractModeTokens :: [String] -> Either String Extracted
-extractModeTokens = go (Extracted [] False False Nothing False False NoStop)
+extractModeTokens = go (Extracted [] False False Nothing False False False NoStop)
   where
     go acc [] = Right acc {exTargets = reverse (exTargets acc)}
     go acc (t : rest)
+      | t == "--abi-hash" = go acc {exAbiHash = True} rest
       | t == "-M" = go acc {exDepend = True} rest
       | t == "-MM" = go acc {exDepend = True, exMm = True} rest
       | t == "-c" = go acc {exCompileOnly = True} rest
@@ -139,3 +155,30 @@ extractModeTokens = go (Extracted [] False False Nothing False False NoStop)
           [] -> Left "missing -x language"
       | "-" `isPrefixOf` t && t /= "-" = Left ("unsupported native flag: " ++ t)
       | otherwise = go acc {exTargets = t : exTargets acc} rest
+
+-- Note [Native package ABI fingerprints]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Cabal registers a library by asking the native driver for its ABI.
+-- GHC 9.14 ghc/Main.hs:abiHash serializes hiVersion, followed by each
+-- module ABI fingerprint in argument order. Use the session finder and
+-- interface loader, including the home unit and configured interface
+-- suffix. The separate unified --abi-hash FILE query hashes file bytes.
+-- See Note [Native package ABI fingerprints].
+nativeAbiHash :: [String] -> G.Ghc ()
+nativeAbiHash names = do
+  env <- getSession
+  flags <- G.getSessionDynFlags
+  let findModule name = do
+        result <- findImportedModule env (G.mkModuleName name) NoPkgQual
+        case result of
+          Found _ m -> pure m
+          _ -> ioError (userError ("--abi-hash: cannot find module " ++ name))
+      context = text "abiHash"
+  liftIO $ do
+    modules <- mapM findModule names
+    interfaces <- initIfaceCheck context env $
+      mapM (loadUserInterface NotBoot context) modules
+    buffer <- openBinMem 3072
+    put_ buffer hiVersion
+    mapM_ (put_ buffer . mi_mod_hash) interfaces
+    fingerprintBinMem buffer >>= putStrLn . showPpr flags

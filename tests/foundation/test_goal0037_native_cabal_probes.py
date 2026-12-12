@@ -2,6 +2,7 @@
 """Run Cabal's compiler queries and compilation probes through the real driver."""
 import ast
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -52,6 +53,28 @@ class NativeCabalProbes(unittest.TestCase):
         self.probe("--make", "-c", "-this-unit-id", "probe", "Value.hs")
         for ext in ("hi", "o"):
             self.assertGreater((self.cwd / ("Value." + ext)).stat().st_size, 0)
+
+    def test_cabal_library_registration_abi(self):
+        oracle = os.environ.get("PINNED_GHC") or shutil.which("ghc")
+        self.assertTrue(oracle and not EXE.samefile(oracle), "independent GHC required")
+        for name, value in [("Alpha", 42), ("Beta", 17)]:
+            (self.cwd / f"{name}.hs").write_text(
+                f"module {name} where\nvalue :: Int\nvalue = {value}\n")
+        unit = ["-this-unit-id", "probe-0.1", "-hidir", "interfaces"]
+        self.probe("--make", "-c", *unit, "Alpha.hs", "Beta.hs")
+        args = ["--abi-hash", *unit, "-iinterfaces"]
+        results = []
+        for names in (["Alpha"], ["Alpha", "Beta"], ["Beta", "Alpha"]):
+            expected = subprocess.run([oracle, "-package-env=-", *args, *names],
+                                      cwd=self.cwd, env=self.env, capture_output=True,
+                                      check=True, text=True, timeout=30).stdout.strip()
+            results.append(self.probe(*args, *names))
+            self.assertEqual(results[-1], expected)
+        self.assertEqual(len(set(results)), 3)
+        for bad in (["Missing"], ["Alpha", "Missing"], ["-c", "Alpha"]):
+            self.assertEqual(self.probe(*args, *bad, success=False), "")
+        (self.cwd / "interfaces/Alpha.hi").write_bytes(b"truncated")
+        self.assertEqual(self.probe(*args, "Alpha", success=False), "")
 
     def test_regression_cabal_response_file(self):
         (self.cwd / "Value.hs").write_text("module Value where\nentry :: Int\nentry = 42\n")
