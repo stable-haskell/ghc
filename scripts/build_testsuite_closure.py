@@ -943,11 +943,9 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("ghc-heap-9.14_GHC.Exts.Stack.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Stack"),
     ("ghc-heap-9.14_GHC.Exts.Stack.Constants.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Stack.Constants"),
     ("ghc-heap-9.14_GHC.Exts.Stack.Decode.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Stack.Decode"),
-    # GHC.Parser.String (ghc-9.14, plain path, w297): `lexString` provider
-    # for parser-adjacent test programs; source lives at compiler/GHC/
-    # Parser/String.hs in the pinned tree (src_rel "compiler"), its
-    # GHC.Parser.* imports resolve to the installed `.hi` interfaces.
-    ("ghc-9.14_GHC.Parser.String.jstg.json", "ghc-9.14", "compiler", "GHC.Parser.String"),
+    # Note: compiler-library (`ghc-9.14`) modules such as GHC.Parser.String
+    # require build-generated CPP includes (Unique.h, primop-*.hs-incl) absent
+    # in out-of-tree -XHaskell2010 compiles, so never spec `compiler/` modules here.
     # containers-0.8 (out-of-tree batch, src/ layout)
     ("containers-0.8_Data.Map.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Internal"),
     ("containers-0.8_Data.Set.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Set.Internal"),

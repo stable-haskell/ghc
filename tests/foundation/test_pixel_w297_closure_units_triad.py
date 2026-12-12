@@ -5,7 +5,7 @@ Regression: darwin-5 pixel logs (job-1881..1883/1899) refused rc=3 for
 want of ghc-heap ``GHC.Exts.Heap.*``, os-string ``System.OsString.*``,
 transformers ``Control.Monad.Trans.*``, TH ``Syntax/Lift/Quote`` +
 ``Boot.TH.Ppr`` (``mkName*``), vendored ``System.Mem.perform*GC`` /
-``Control.Monad.{unless,forever,replicateM_}`` and ``GHC.Parser.String``.
+``Control.Monad.{unless,forever,replicateM_}`` (without compiler-library modules).
 Positive: specs verbatim, batch/in-tree routing, vendored+TH jar
 inclusion, real javac class verifies. Negative: duplicate specs,
 non-universe TH stems, corrupt class bytes fail closed.
@@ -30,7 +30,6 @@ SPECS = {
     ("GHC.Internal.TH.Quote.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.TH.Quote"),
     ("ghc-boot-th-9.14_GHC.Boot.TH.Ppr.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.Boot.TH.Ppr"),
     ("GHC.Internal.Control.Monad.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Control.Monad"),
-    ("ghc-9.14_GHC.Parser.String.jstg.json", "ghc-9.14", "compiler", "GHC.Parser.String"),
 }
 
 
@@ -87,6 +86,10 @@ class W297Units(unittest.TestCase):
         self.assertEqual(len(pairs), len(set(pairs)))
         self.assertNotIn("GHC.Boot.TH.Bogus", jar.W297_EMITTED_TH_STEMS)
         self.assertNotIn("GHC.Parser.String", jar.W297_EMITTED_TH_STEMS)
+        # Compiler-library modules need build-generated headers (Unique.h/primop-*.hs-incl)
+        # absent in out-of-tree -XHaskell2010 closure batches (job-1916 regression).
+        self.assertFalse(any(u == "ghc-9.14" or rel == "compiler"
+                             for _fn, u, rel, _m in btc.CLOSURE_SPECS))
         # Boot isolation: no *new* spec may reuse a demo-bootlib doc name
         # (pre-existing rows overlap by design; ensure unlinks those).
         boot = Path("/Users/angerman/Projects/zw3rk/jvm-ghc/.build/demo-bootlib/docs")
