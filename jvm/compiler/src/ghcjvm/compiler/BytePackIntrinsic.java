@@ -208,8 +208,29 @@ public final class BytePackIntrinsic {
   private enum Kind {
     PACK_SPINE,
     PACK_LEN_SPINE,
-    INDEX
+    INDEX,
+    // W296 refusal lanes: count/maximum/minimum/intersperse/elemIndex/
+    // isValidUtf8 wrappers plus the cstringLength (strlen) wrapper.
+    COUNT,
+    MAXIMUM,
+    MINIMUM,
+    INTERSPERSE,
+    ELEM_INDEX,
+    IS_VALID_UTF8,
+    CSTRLEN
   }
+
+  private static final MethodTypeDesc MT_MAXMIN =
+      MethodTypeDesc.of(
+          ConstantDescs.CD_int, CD_FIBER, CD_OBJECT, CD_RTS_INFO, CD_RTS_INFO,
+          CD_RTS_INFO, ConstantDescs.CD_boolean);
+  private static final MethodTypeDesc MT_UTF8 =
+      MethodTypeDesc.of(
+          ConstantDescs.CD_int, CD_FIBER, CD_OBJECT, CD_RTS_INFO, CD_RTS_INFO,
+          CD_OBJECT, CD_OBJECT, ConstantDescs.CD_boolean);
+  private static final MethodTypeDesc MT_STRLEN =
+      MethodTypeDesc.of(ConstantDescs.CD_int, CD_FIBER, CD_OBJECT, CD_RTS_INFO);
+  private static final List<Rep> SHAPE_I = List.of(Rep.INT);
 
   /**
    * Emit the pack fast-path preamble when {@code fn} is a supported
@@ -277,10 +298,27 @@ public final class BytePackIntrinsic {
       if (!allLifted(live) || (live.size() != 2 && live.size() != 3)) {
         return false;
       }
+    } else if (kind == Kind.COUNT || kind == Kind.ELEM_INDEX || kind == Kind.INTERSPERSE) {
+      if (live.size() != 2 || !isLiftedFormal(live.get(0)) || !isLiftedFormal(live.get(1))) {
+        return false;
+      }
+    } else if (kind == Kind.MAXIMUM || kind == Kind.MINIMUM || kind == Kind.IS_VALID_UTF8) {
+      if (live.size() != 1 || !isLiftedFormal(live.get(0))) {
+        return false;
+      }
+    } else if (kind == Kind.CSTRLEN) {
+      if (live.size() != 1 || !isAddrFormal(live.get(0))) {
+        return false;
+      }
     } else {
       if (live.size() != 2 || !isLiftedFormal(live.get(0)) || !isLiftedFormal(live.get(1))) {
         return false;
       }
+    }
+    if (kind == Kind.COUNT || kind == Kind.MAXIMUM || kind == Kind.MINIMUM
+        || kind == Kind.INTERSPERSE || kind == Kind.ELEM_INDEX
+        || kind == Kind.IS_VALID_UTF8 || kind == Kind.CSTRLEN) {
+      return emitBsOpFastPath(cg, m, doc, thisClass, live, kind);
     }
     if (kind == Kind.INDEX) {
       return emitIndexFastPath(cg, m, doc, cl, thisClass, live);
@@ -445,6 +483,134 @@ public final class BytePackIntrinsic {
     return true;
   }
 
+  private static boolean isAddrFormal(Binder b) {
+    return b != null && b.reps() != null && b.reps().size() == 1
+        && b.reps().get(0) == Rep.ADDR;
+  }
+
+  /**
+   * W296: emit a refusal-lane preamble for the lifted-result wrappers
+   * {@code count}/{@code maximum}/{@code minimum}/{@code intersperse}/
+   * {@code elemIndex}/{@code isValidUtf8} and {@code cstringLength}
+   * (strlen). Unboxed {@code $w*} workers keep the lifted-result gate
+   * failing closed, so only wrappers fire; the RTS lane declines on
+   * thunks, descriptor mismatches, and out-of-span payloads to the STG
+   * body. Every constructor resolves by exact name+shape or declines.
+   */
+  private static boolean emitBsOpFastPath(
+      Codegen cg, Codegen.Method m, Jstg.Doc doc, ClassDesc thisClass,
+      List<Binder> live, Kind kind) throws Codegen.Failure {
+    CodeBuilder cb = m.cb;
+    if (kind == Kind.CSTRLEN) {
+      CtorHit idx = findCtorKey(doc, "I#", SHAPE_I);
+      if (idx == null) {
+        return false;
+      }
+      cb.aload(1);
+      cb.aload(m.local(live.get(0).id()).slot());
+      ConcSyncIntrinsic.loadConsInfo(cb, thisClass, consIndex(cg, idx.key()));
+      cb.invokestatic(CD_PACK_OPS, "strlenAddrEvaluated", MT_STRLEN);
+      return emitDoneOrFallback(cb);
+    }
+    CtorHit fptr = findCtorKey(doc, "ForeignPtr", SHAPE_FPTR);
+    CtorHit bsBoxed = findCtorKey(doc, "BS", SHAPE_BS_BOXED);
+    boolean unpacked = false;
+    CtorHit bs = bsBoxed;
+    if (bs == null) {
+      bs = findCtorKey(doc, "BS", SHAPE_BS);
+      unpacked = bs != null;
+    }
+    if (bs == null || (!unpacked && fptr == null)) {
+      return false;
+    }
+    int ciBs = consIndex(cg, bs.key());
+    int ciFptr = fptr == null ? -1 : consIndex(cg, fptr.key());
+    String method;
+    MethodTypeDesc mt;
+    // Resolve every remaining hit BEFORE emitting any bytecode: a decline
+    // after emission would strand a partial preamble ahead of the STG body.
+    CtorHit third = null;
+    CtorHit tru = null;
+    CtorHit fls = null;
+    if (kind == Kind.INTERSPERSE) {
+      third = findCtorKey(doc, "PlainPtr", SHAPE_PLAIN);
+      method = "intersperseEvaluated";
+    } else if (kind == Kind.COUNT || kind == Kind.ELEM_INDEX) {
+      third = findCtorKey(doc, "I#", SHAPE_I);
+      method = kind == Kind.COUNT ? "countEvaluated" : "elemIndexEvaluated";
+    } else if (kind == Kind.MAXIMUM || kind == Kind.MINIMUM) {
+      third = findCtorKey(doc, "W8#", SHAPE_W8_8);
+      if (third == null) {
+        third = findCtorKey(doc, "W8#", SHAPE_W8);
+      }
+      method = kind == Kind.MAXIMUM ? "maximumEvaluated" : "minimumEvaluated";
+    } else {
+      tru = findCtorKey(doc, "True", SHAPE_NIL);
+      fls = findCtorKey(doc, "False", SHAPE_NIL);
+      method = "isValidUtf8Evaluated";
+    }
+    if ((tru == null && fls == null && third == null) || (kind == Kind.IS_VALID_UTF8 && (tru == null || fls == null))) {
+      return false;
+    }
+    int siTrue = -1;
+    int siFalse = -1;
+    if (kind == Kind.IS_VALID_UTF8) {
+      siTrue = ConcSyncIntrinsic.registerNullary(cg, tru.key(), doc.constructors());
+      siFalse = ConcSyncIntrinsic.registerNullary(cg, fls.key(), doc.constructors());
+    }
+    cb.aload(1);
+    if (kind == Kind.COUNT || kind == Kind.ELEM_INDEX || kind == Kind.INTERSPERSE) {
+      cb.aload(m.local(live.get(1).id()).slot());
+      cb.aload(m.local(live.get(0).id()).slot());
+      ConcSyncIntrinsic.loadConsInfo(cb, thisClass, ciBs);
+      loadFptrOrNull(cb, thisClass, ciFptr);
+      ConcSyncIntrinsic.loadConsInfo(cb, thisClass, consIndex(cg, third.key()));
+      mt = MT_INDEX;
+    } else if (kind == Kind.MAXIMUM || kind == Kind.MINIMUM) {
+      cb.aload(m.local(live.get(0).id()).slot());
+      ConcSyncIntrinsic.loadConsInfo(cb, thisClass, ciBs);
+      loadFptrOrNull(cb, thisClass, ciFptr);
+      ConcSyncIntrinsic.loadConsInfo(cb, thisClass, consIndex(cg, third.key()));
+      mt = MT_MAXMIN;
+    } else { // IS_VALID_UTF8
+      cb.aload(m.local(live.get(0).id()).slot());
+      ConcSyncIntrinsic.loadConsInfo(cb, thisClass, ciBs);
+      loadFptrOrNull(cb, thisClass, ciFptr);
+      ConcSyncIntrinsic.loadStatic(cb, thisClass, siTrue);
+      ConcSyncIntrinsic.loadStatic(cb, thisClass, siFalse);
+      method = "isValidUtf8Evaluated";
+      mt = MT_UTF8;
+    }
+    if (unpacked) {
+      cb.iconst_1();
+    } else {
+      cb.iconst_0();
+    }
+    cb.invokestatic(CD_PACK_OPS, method, mt);
+    return emitDoneOrFallback(cb);
+  }
+
+  private static void loadFptrOrNull(CodeBuilder cb, ClassDesc thisClass, int ciFptr) {
+    if (ciFptr < 0) {
+      cb.aconst_null();
+    } else {
+      ConcSyncIntrinsic.loadConsInfo(cb, thisClass, ciFptr);
+    }
+  }
+
+  /** DONE returns with the staged value; NO_PROGRESS falls to the STG body. */
+  private static boolean emitDoneOrFallback(CodeBuilder cb) {
+    Label fallback = cb.newLabel();
+    cb.dup();
+    cb.ifeq(fallback);
+    cb.pop();
+    cb.ldc(Abi.RETURN);
+    cb.ireturn();
+    cb.labelBinding(fallback);
+    cb.pop();
+    return true;
+  }
+
   private static boolean isIndexName(String name) {
     // GHC worker-wrapper names the strict worker `$windex`; it shares the
     // index contract, so it shares the INDEX lane. The structural gates
@@ -470,10 +636,18 @@ public final class BytePackIntrinsic {
         if ("pack".equals(name) || "$wpack".equals(name)) {
           yield Kind.PACK_SPINE;
         }
-        yield isIndexName(name) ? Kind.INDEX : null;
+        if (isIndexName(name)) {
+          yield Kind.INDEX;
+        }
+        yield matchBsOp(name);
       }
-      case "Data.ByteString.Internal", "Data.ByteString.Char8" ->
-          isIndexName(name) ? Kind.INDEX : null;
+      case "GHC.Internal.CString" -> "cstringLength".equals(name) ? Kind.CSTRLEN : null;
+      case "Data.ByteString.Internal", "Data.ByteString.Char8" -> {
+        if (isIndexName(name)) {
+          yield Kind.INDEX;
+        }
+        yield matchBsOp(name);
+      }
       case "Data.ByteString.Internal.Type" -> matchInternalType(name);
       default -> null;
     };
@@ -492,7 +666,28 @@ public final class BytePackIntrinsic {
       // the wrappers, sharing their spine contracts and all gates below.
       case "packBytes", "$wpackBytes" -> Kind.PACK_SPINE;
       case "unsafePackLenBytes", "$wunsafePackLenBytes" -> Kind.PACK_LEN_SPINE;
-      default -> isIndexName(name) ? Kind.INDEX : null;
+      default -> {
+        if (isIndexName(name)) {
+          yield Kind.INDEX;
+        }
+        yield matchBsOp(name);
+      }
+    };
+  }
+
+  /** W296 wrapper names shared by the ByteString modules (never {@code $w*}). */
+  private static Kind matchBsOp(String name) {
+    if (name == null) {
+      return null;
+    }
+    return switch (name) {
+      case "count" -> Kind.COUNT;
+      case "maximum" -> Kind.MAXIMUM;
+      case "minimum" -> Kind.MINIMUM;
+      case "intersperse" -> Kind.INTERSPERSE;
+      case "elemIndex" -> Kind.ELEM_INDEX;
+      case "isValidUtf8" -> Kind.IS_VALID_UTF8;
+      default -> null;
     };
   }
 

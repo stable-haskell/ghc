@@ -689,6 +689,174 @@ final class ByteStringOps {
         || ListOps.yieldNow(f) || f.allocLimitEnabled || f.fuel <= 0;
   }
 
+  // ------------------------------------------------------- W296 refusal lanes
+
+  /** Cap for intersperse output bytes; past it the STG body runs. */
+  static final long MAX_INTERSPERSE = 1L << 20;
+
+  /** Unwrap an evaluated byte box to [0,255], or -1 on any other shape. */
+  private static long unwrapNeedle(Object needleBox) {
+    if (ListOps.unwrapIndirection(needleBox) instanceof Con.W1 w
+        && w.w0 >= 0 && w.w0 <= 0xFFL) {
+      return w.w0;
+    }
+    return -1;
+  }
+
+  private static Span fittedSpan(Object bs, Info bsInfo, Info fptrInfo, boolean unpackedBs) {
+    Span span = validatedSpan(bs, bsInfo, fptrInfo, unpackedBs);
+    return span != null && spanFitsOwner(span) ? span : null;
+  }
+
+  /**
+   * Try {@code ByteString.count} over evaluated operands via the
+   * {@link AddrCopyOps#fpsCountAddr} lane. Same fail-closed contract as
+   * {@link #tryElemIndexByte}; publishes a fresh {@code I#} box.
+   */
+  static int tryCountByte(Fiber f, Object bs, Object needleBox, Info bsInfo,
+      Info fptrInfo, Info idxInfo, boolean unpackedBs) {
+    if (declineUpFront(f, idxInfo)) {
+      return NO_PROGRESS;
+    }
+    long needle = unwrapNeedle(needleBox);
+    Span span = needle < 0 ? null : fittedSpan(bs, bsInfo, fptrInfo, unpackedBs);
+    if (span == null) {
+      return NO_PROGRESS;
+    }
+    long hit;
+    try {
+      hit = AddrCopyOps.fpsCountAddr(span.contents, span.n, needle);
+    } catch (RuntimeException e) {
+      return NO_PROGRESS;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(bs);
+    }
+    return hit < 0 ? NO_PROGRESS : publishIndex(f, idxInfo, hit);
+  }
+
+  /**
+   * Try {@code ByteString.maximum} via {@link AddrCopyOps#fpsMaximumAddr};
+   * empty payloads decline (the STG body raises the reference error).
+   */
+  static int tryMaximumByte(Fiber f, Object bs, Info bsInfo, Info fptrInfo,
+      Info w8Info, boolean unpackedBs) {
+    return tryExtremeByte(f, bs, bsInfo, fptrInfo, w8Info, unpackedBs, true);
+  }
+
+  /** Try {@code ByteString.minimum} via {@link AddrCopyOps#fpsMinimumAddr}. */
+  static int tryMinimumByte(Fiber f, Object bs, Info bsInfo, Info fptrInfo,
+      Info w8Info, boolean unpackedBs) {
+    return tryExtremeByte(f, bs, bsInfo, fptrInfo, w8Info, unpackedBs, false);
+  }
+
+  private static int tryExtremeByte(Fiber f, Object bs, Info bsInfo, Info fptrInfo,
+      Info w8Info, boolean unpackedBs, boolean max) {
+    if (declineUpFront(f, w8Info)) {
+      return NO_PROGRESS;
+    }
+    Span span = fittedSpan(bs, bsInfo, fptrInfo, unpackedBs);
+    if (span == null) {
+      return NO_PROGRESS;
+    }
+    long hit;
+    try {
+      hit = max ? AddrCopyOps.fpsMaximumAddr(span.contents, span.n)
+          : AddrCopyOps.fpsMinimumAddr(span.contents, span.n);
+    } catch (RuntimeException e) {
+      return NO_PROGRESS;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(bs);
+    }
+    return hit < 0 ? NO_PROGRESS : publishByte(f, w8Info, (byte) hit);
+  }
+
+  /**
+   * Try {@code ByteString.isValidUtf8} via
+   * {@link AddrCopyOps#isValidUtf8Addr}; publishes the caller-supplied
+   * canonical {@code True}/{@code False} constructor (no allocation).
+   * Out-of-span payloads decline; merely-invalid UTF-8 publishes False.
+   */
+  static int tryIsValidUtf8Byte(Fiber f, Object bs, Info bsInfo, Info fptrInfo,
+      Object trueCon, Object falseCon, boolean unpackedBs) {
+    if (declineUpFront(f, bsInfo) || trueCon == null || falseCon == null) {
+      return NO_PROGRESS;
+    }
+    Span span = fittedSpan(bs, bsInfo, fptrInfo, unpackedBs);
+    if (span == null) {
+      return NO_PROGRESS;
+    }
+    int valid;
+    try {
+      valid = AddrCopyOps.isValidUtf8Addr(span.contents, span.n);
+    } catch (RuntimeException e) {
+      return NO_PROGRESS;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(bs);
+    }
+    if (valid < 0) {
+      return NO_PROGRESS;
+    }
+    f.r[0] = valid == 1 ? trueCon : falseCon;
+    f.fuel--;
+    return DONE;
+  }
+
+  /**
+   * Try {@code ByteString.intersperse} ({@code fps_intersperse} shape):
+   * build {@code [b0, sep, b1, sep, ...]} capped at {@link #MAX_INTERSPERSE}
+   * output bytes into a fresh pinned array wrapped as a {@code ByteString}
+   * (same publication as {@code ByteStringPackOps.publishPacked}). Same
+   * fail-closed contract as {@link #tryCountByte}; nothing allocates on
+   * the decline path.
+   */
+  static int tryIntersperseByte(Fiber f, Object bs, Object sepBox, Info bsInfo,
+      Info fptrInfo, Info plainInfo, boolean unpackedBs) {
+    if (declineUpFront(f, bsInfo) || plainInfo == null) {
+      return NO_PROGRESS;
+    }
+    long sep = unwrapNeedle(sepBox);
+    Span span = sep < 0 ? null : fittedSpan(bs, bsInfo, fptrInfo, unpackedBs);
+    if (span == null || span.n > MAX_INTERSPERSE) {
+      return NO_PROGRESS;
+    }
+    long outLen = span.n == 0 ? 0 : 2 * span.n - 1;
+    if (outLen < 0 || outLen > MAX_INTERSPERSE) {
+      return NO_PROGRESS;
+    }
+    byte[] out = new byte[(int) outLen];
+    try {
+      for (long i = 0; i < span.n; i++) {
+        out[(int) (2 * i)] = span.contents.readInt8Off(i);
+        if (i + 1 < span.n) {
+          out[(int) (2 * i + 1)] = (byte) sep;
+        }
+      }
+    } catch (RuntimeException e) {
+      return NO_PROGRESS;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(bs);
+    }
+    ByteArray arr = ByteArrayOps.newPinnedByteArray(outLen);
+    if (outLen > 0) {
+      arr.copyFromSegment(0, java.lang.foreign.MemorySegment.ofArray(out), 0, (int) outLen);
+    }
+    Addr contents = ByteArrayOps.mutableByteArrayContents(arr);
+    Con plain = Con.make(plainInfo, null, new Object[] {arr});
+    Con result;
+    if (unpackedBs) {
+      result = Con.make(bsInfo, new long[] {outLen}, new Object[] {contents, plain});
+      AllocationCharge.chargeAfterSuccess(f, bsInfo.chargeBytes + plainInfo.chargeBytes + outLen);
+    } else {
+      Con fptr = Con.make(fptrInfo, null, new Object[] {contents, plain});
+      result = Con.make(bsInfo, new long[] {outLen}, new Object[] {fptr});
+      AllocationCharge.chargeAfterSuccess(
+          f, bsInfo.chargeBytes + fptrInfo.chargeBytes + plainInfo.chargeBytes + outLen);
+    }
+    f.r[0] = result;
+    f.fuel--;
+    return DONE;
+  }
+
   /** Success-path publication: box the byte, charge, tick fuel. */
   private static int publishByte(Fiber f, Info w8Info, byte b) {
     f.r[0] = new Con.W1(w8Info, b & 0xFFL);

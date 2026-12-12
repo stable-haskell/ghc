@@ -231,6 +231,261 @@ public final class AddrCopyOps {
     }
   }
 
+  // ------------------------------------------------------- W296 refusal lanes
+
+  /** Resolved Addr span: exactly one owner kind, exact-fit proven. */
+  private static final class AddrSpan {
+    final Addr addr;
+    final byte[] bytes; // non-null for STATIC byte[] owners
+    final NativeSegment seg; // non-null for NATIVE owners
+    final long base;
+    final long n;
+
+    AddrSpan(Addr addr, byte[] bytes, NativeSegment seg, long base, long n) {
+      this.addr = addr;
+      this.bytes = bytes;
+      this.seg = seg;
+      this.base = base;
+      this.n = n;
+    }
+
+    int byteAt(long i) {
+      return bytes != null ? bytes[(int) (base + i)] & 0xFF : seg.getByte(base + i) & 0xFF;
+    }
+  }
+
+  /**
+   * Resolve an exact-fit span over {@code addr.token} (STATIC byte[] incl.
+   * virtual terminator semantics, or open NATIVE segment), or null on any
+   * refuse: non-Addr, PURE/MANAGED, closed, negative base, base past owner
+   * end, negative/exact-overrun length. {@code toEnd} takes the remainder
+   * (strlen). Subtraction form only: no base+len sum is ever formed.
+   */
+  private static AddrSpan resolveSpan(Object addrObj, long len, boolean toEnd) {
+    if (!(addrObj instanceof Addr a) || len < 0 && !toEnd) {
+      return null;
+    }
+    try {
+      if (a.profile() == Addr.Profile.STATIC && a.owner instanceof byte[] payload) {
+        long base = a.token;
+        if (base < 0 || base > payload.length) {
+          return null;
+        }
+        long avail = payload.length - base;
+        long n = toEnd ? avail : len;
+        return n >= 0 && n <= avail ? new AddrSpan(a, payload, null, base, n) : null;
+      }
+      if (a.profile() == Addr.Profile.NATIVE && a.owner instanceof NativeSegment seg
+          && !seg.isClosed()) {
+        long base = a.token;
+        long size = seg.byteSize();
+        if (base < 0 || base > size) {
+          return null;
+        }
+        long avail = size - base;
+        long n = toEnd ? avail : len;
+        return n >= 0 && n <= avail ? new AddrSpan(a, null, seg, base, n) : null;
+      }
+      return null;
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  /**
+   * {@code strlen} over a raw {@code Addr}: bytes before the first NUL.
+   * STATIC owners answer the payload end (virtual terminator); NATIVE
+   * spans without an in-span NUL refuse. Returns -1 on any refuse (null,
+   * non-Addr, PURE/MANAGED/closed, out-of-span base).
+   */
+  public static long strlenAddr(Object addrObj) {
+    AddrSpan span = resolveSpan(addrObj, 0, true);
+    if (span == null) {
+      return -1;
+    }
+    try {
+      for (long i = 0; i < span.n; i++) {
+        if (span.byteAt(i) == 0) {
+          return i;
+        }
+      }
+      return span.bytes != null ? span.n : -1;
+    } catch (RuntimeException e) {
+      return -1;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(span.addr);
+    }
+  }
+
+  /**
+   * {@code bytestring_is_valid_utf8} over a raw {@code Addr} span: 1 valid,
+   * 0 invalid (overlong, surrogate, &gt; U+10FFFF, truncated, stray
+   * continuation), -1 refuse (span outside owner, null/non-Addr, exotic).
+   */
+  public static int isValidUtf8Addr(Object addrObj, long len) {
+    AddrSpan span = resolveSpan(addrObj, len, false);
+    if (span == null) {
+      return -1;
+    }
+    try {
+      long i = 0;
+      while (i < span.n) {
+        int b0 = span.byteAt(i);
+        if (b0 < 0x80) {
+          i++;
+          continue;
+        }
+        int need;
+        int lo = 0x80;
+        int hi = 0xBF;
+        if (b0 >= 0xC2 && b0 <= 0xDF) {
+          need = 1;
+        } else if (b0 == 0xE0) {
+          need = 2;
+          lo = 0xA0;
+        } else if ((b0 >= 0xE1 && b0 <= 0xEC) || b0 == 0xEE || b0 == 0xEF) {
+          need = 2;
+        } else if (b0 == 0xED) {
+          need = 2;
+          hi = 0x9F;
+        } else if (b0 == 0xF0) {
+          need = 3;
+          lo = 0x90;
+        } else if (b0 >= 0xF1 && b0 <= 0xF3) {
+          need = 3;
+        } else if (b0 == 0xF4) {
+          need = 3;
+          hi = 0x8F;
+        } else {
+          return 0;
+        }
+        if (need > span.n - 1 - i) {
+          return 0;
+        }
+        int b1 = span.byteAt(i + 1);
+        if (b1 < lo || b1 > hi) {
+          return 0;
+        }
+        for (int k = 2; k <= need; k++) {
+          int bk = span.byteAt(i + k);
+          if (bk < 0x80 || bk > 0xBF) {
+            return 0;
+          }
+        }
+        i += need + 1;
+      }
+      return 1;
+    } catch (RuntimeException e) {
+      return -1;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(span.addr);
+    }
+  }
+
+  private static boolean needleRefused(long needle) {
+    return needle < 0 || needle > 0xFF;
+  }
+
+  /**
+   * {@code fps_count}: occurrences of {@code needle} in the span, word-SWAR
+   * on byte[] owners; -1 on any refuse incl. needle outside [0,255].
+   */
+  public static long fpsCountAddr(Object addrObj, long len, long needle) {
+    AddrSpan span = resolveSpan(addrObj, len, false);
+    if (span == null || needleRefused(needle)) {
+      return -1;
+    }
+    try {
+      if (span.bytes != null) {
+        long repeated = (needle & 0xFFL) * 0x0101010101010101L;
+        long total = 0;
+        long i = 0;
+        int off = (int) span.base;
+        while (span.n - i >= 8) {
+          long x = 0;
+          for (int k = 0; k < 8; k++) {
+            x |= (span.bytes[off + (int) i + k] & 0xFFL) << (k << 3);
+          }
+          long hit = (x ^ repeated);
+          hit = (hit - 0x0101010101010101L) & ~hit & 0x8080808080808080L;
+          total += Long.bitCount(hit);
+          i += 8;
+        }
+        while (i < span.n) {
+          if (span.byteAt(i) == needle) {
+            total++;
+          }
+          i++;
+        }
+        return total;
+      }
+      long total = 0;
+      for (long i = 0; i < span.n; i++) {
+        if (span.byteAt(i) == needle) {
+          total++;
+        }
+      }
+      return total;
+    } catch (RuntimeException e) {
+      return -1;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(span.addr);
+    }
+  }
+
+  /** {@code fps_maximum}: largest unsigned byte; -1 refuse incl. empty. */
+  public static long fpsMaximumAddr(Object addrObj, long len) {
+    return fpsExtreme(addrObj, len, true);
+  }
+
+  /** {@code fps_minimum}: smallest unsigned byte; -1 refuse incl. empty. */
+  public static long fpsMinimumAddr(Object addrObj, long len) {
+    return fpsExtreme(addrObj, len, false);
+  }
+
+  private static long fpsExtreme(Object addrObj, long len, boolean max) {
+    AddrSpan span = resolveSpan(addrObj, len, false);
+    if (span == null || span.n == 0) {
+      return -1;
+    }
+    try {
+      int best = span.byteAt(0);
+      for (long i = 1; i < span.n; i++) {
+        int b = span.byteAt(i);
+        best = max ? Math.max(best, b) : Math.min(best, b);
+      }
+      return best;
+    } catch (RuntimeException e) {
+      return -1;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(span.addr);
+    }
+  }
+
+  /**
+   * {@code sbs_elem_index}: first index of {@code needle} in the span, or
+   * -1 when absent; {@link Long#MIN_VALUE} on any refuse (span outside
+   * owner, needle outside [0,255], null/non-Addr/exotic carrier).
+   */
+  public static long sbsElemIndexAddr(Object addrObj, long len, long needle) {
+    AddrSpan span = resolveSpan(addrObj, len, false);
+    if (span == null || needleRefused(needle)) {
+      return Long.MIN_VALUE;
+    }
+    try {
+      for (long i = 0; i < span.n; i++) {
+        if (span.byteAt(i) == needle) {
+          return i;
+        }
+      }
+      return -1;
+    } catch (RuntimeException e) {
+      return Long.MIN_VALUE;
+    } finally {
+      java.lang.ref.Reference.reachabilityFence(span.addr);
+    }
+  }
+
   // See Note [B3 Primops-CAS Inline Budget]: cold refusal builders. Each is
   // a single throw site reached only on refusal, so the hot entries above
   // carry zero invokedynamic string concatenation. Messages verbatim.
