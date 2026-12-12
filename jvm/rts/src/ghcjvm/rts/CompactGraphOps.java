@@ -20,11 +20,19 @@ import java.util.IdentityHashMap;
  * <p>Mutable/pinned refusal: a pre-session identity scan ({@link #refusedMutable})
  * deterministically faults before any placement when the evaluated graph reaches a
  * {@link MutVar}, {@link MVar}, {@link TVar}, or pinned {@link ByteArray} in a closure
- * or payload reference slot. Compact regions are immutable, so copying such a value
- * would silently share (payload slot) or detach (closure slot) mutable state; the
- * refusal charges no cursor words and roots no partial copy. Unevaluated thunks are
- * left to the session eval loop (a thunk forcing to a mutable value still faults
- * there as a non-constructor).
+ * slot (a {@code ByteArray} can never become a region member closure: the session
+ * copies constructors only). Payload slots follow the finer rule in {@link
+ * #payloadKind}: {@link MutVar}/{@link MVar}/{@link TVar} payloads refuse (the copy
+ * carries payloads as-is, so mutable state would silently alias into the immutable
+ * region), and an unfrozen pinned {@code ByteArray} payload refuses for the same
+ * reason (a later write through a retained mutable alias would mutate region
+ * contents). A frozen (immutable) {@code ByteArray} payload copies cleanly pinned
+ * or not: guest writes through a frozen alias are refused by {@link ByteArray}
+ * itself, so the carried bytes are immutable region data — the ghc-compact
+ * {@code compact_pinned} shape ({@code compact (B.pack ...)}) is exactly this case.
+ * The refusal charges no cursor words and roots no partial copy. Unevaluated thunks
+ * are left to the session eval loop (a thunk forcing to a mutable value still
+ * faults there as a non-constructor).
  *
  * <p>Elision ports the pinned {@code rts/Compact.cmm:271-280} static rule:
  * only a linker static constructor with zero GC-pointer fields (counted
@@ -218,6 +226,26 @@ public final class CompactGraphOps {
         + " (compact regions are immutable; pinned/mutable closures cannot be members)");
   }
 
+  // Note [W296 Compact Frozen ByteArray Payloads]
+  //
+  // Upstream ghc-compact compact_pinned.hs is `compact (B.pack ['a'..'c'])`:
+  // the ByteString's ByteArray payload is pinned (bytestring allocates its
+  // buffers pinned) and then frozen at publication, i.e. immutable. The
+  // pre-W296 scan refused every pinned ByteArray in every position, so the
+  // copy faulted REFUSED where native succeeds: native compaction copies an
+  // unpinned frozen byte array's bytes, and pinning is only observable here
+  // because this RTS allocates the bytestring buffer pinned. The payload
+  // rule below therefore keys on immutability, not pinning: a frozen
+  // ByteArray payload is carried as-is like every other payload (guest
+  // writes through the frozen alias are refused by ByteArray itself, so
+  // region contents cannot change after the copy). An unfrozen pinned
+  // payload still refuses with the pinned CompactionFailed raise, because
+  // a retained mutable alias could later write through it into the region.
+  // Closure/root positions keep the strict rule in mutableKind: a bare or
+  // closure-slot ByteArray would have to become a region member, and the
+  // session copies constructors only, so the pinned/mutable raise is the
+  // deterministic refusal there (frozen or not).
+
   /** The refusal kind naming {@code node} when it is mutable or pinned, else null. */
   private static String mutableKind(Object node) {
     if (node instanceof MutVar) {
@@ -231,6 +259,29 @@ public final class CompactGraphOps {
     }
     if (node instanceof ByteArray bytes && bytes.isPinned()) {
       return "pinned ByteArray closure";
+    }
+    return null;
+  }
+
+  /**
+   * The refusal kind naming a payload-slot {@code ref} (See Note [W296 Compact
+   * Frozen ByteArray Payloads]), else null. Mutable cells refuse; a {@link
+   * ByteArray} payload refuses only when pinned and unfrozen (mutable aliasing
+   * risk), while a frozen payload — pinned or not — is immutable carried data
+   * and copies cleanly.
+   */
+  private static String payloadKind(Object ref) {
+    if (ref instanceof MutVar) {
+      return "MutVar payload";
+    }
+    if (ref instanceof MVar) {
+      return "MVar payload";
+    }
+    if (ref instanceof TVar) {
+      return "TVar payload";
+    }
+    if (ref instanceof ByteArray bytes && bytes.isPinned() && !bytes.isFrozen()) {
+      return "pinned ByteArray payload";
     }
     return null;
   }
@@ -301,9 +352,9 @@ public final class CompactGraphOps {
             work.push(ref);
           }
         } else {
-          String payloadKind = mutableKind(ref);
-          if (payloadKind != null) {
-            return payloadKind;
+          String refused = payloadKind(ref);
+          if (refused != null) {
+            return refused;
           }
         }
       }
