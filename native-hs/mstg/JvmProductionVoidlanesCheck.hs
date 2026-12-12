@@ -84,6 +84,15 @@ impostors =
   , ("MkSolo# wrong namespace", glob unitName "GHC.Internal.Types" "v" "MkSolo#") ]
 bytesText :: [BS.ByteString] -> String
 bytesText = concatMap (map (toEnum . fromEnum) . BS.unpack)
+-- The erased global in a local worker needs no enclosing slot.
+localToken :: MstgIdent -> MstgModule
+localToken token = mkModule [fBind, gBind, fun "entry" [arg "a" ["int"] 5] ["int"]
+    (MLet False [worker] (MApp workerId [MVarArg aI]))]
+  where
+    workerId = loc "forM__sat" 8
+    worker = MstgBind (arg "forM__sat" ["lifted"] 8)
+      (MClosure "reentrant" "dont-care" [] [arg "x" ["int"] 1]
+        (MApp (top "g") [MVarArg token, MVarArg xI]) (Just [MstgRep "int"]) Nothing)
 main :: IO ()
 main = do
   case lowerProductionProgram [good] entryName of
@@ -113,6 +122,12 @@ main = do
   mapM_ (\(n, t) -> expectLeft n "void formal" (callGWith t)) impostors
   expectRight "wired (##) token" (callGWith unitHashGlobal)
   expectRight "wired MkSolo# token" (callGWith soloGlobal)
+  expectRight "local void# regression" (localToken voidGlobal)
+  expectRight "local tuple token" (localToken unitHashGlobal)
+  expectLeft "local foreign void#" "open local function"
+    (localToken (voidGlobal { miUnit = Just "other" }))
+  expectLeft "local ordinary call with realWorld#" "void formal"
+    (localToken (voidGlobal { miName = "realWorld#" }))
   putStrLn "JvmProductionVoidlanesCheck: ok"
   where
     expectLeft name needle mm = case lowerProductionProgram [mm] entryName of

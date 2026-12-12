@@ -3414,6 +3414,136 @@ lowerCaseTail ctx env scrut binder ty alts res = do
       | otherwise -> refuseGen "literal alternative in reference case"
     MMultiAlt arity -> lowerMultiSingleTail ctx env scrut binder arity alts res
 
+-- | Note [Two-result arithmetic primops]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family (exact GHC spellings, bare 'MPrimOp' only): @quotRemInt#@,
+-- @quotRemWord#@, @addIntC#@ and @subIntC#@. These are the
+-- two-result rows of the Java @Primops@ specs (@quotRemInt#@\/
+-- @addIntC#@\/@subIntC#@: @[INT,INT] -> [INT,INT]@; @quotRemWord#@:
+-- @[WORD,WORD] -> [WORD,WORD]@), confirmed on the pinned JSTG
+-- corpus (@result_reps [int,int]@ \/ @[word,word]@ over two word
+-- arguments in @GHC.Internal.Int@, @GHC.Internal.Word@,
+-- @GHC.Internal.Bignum.Integer@ and kin). Narrow quotRem siblings
+-- (@quotRemInt8#@ etc.), @plusWord2#@\/@timesWord2#@ and every other
+-- spelling stay outside ('Nothing' below) for their own slices.
+--
+-- Emission mirrors the eager Java families exactly, in the
+-- production tier's register discipline: both operands are lowered
+-- on the word lane ('lowerWArg') and stored into fresh locals
+-- FIRST (the @PureWorkerLowering.multiCase@ materialisation), then
+--
+-- * @quotRemInt#@: the cold @MIN_VALUE quot -1@ guard of
+--   @IntFamily.truncQuotRem@ (the pair is natively undefined there;
+--   a bare @ldiv@ would wrap silently), then one signed @ldiv@
+--   and @r = x - q*y@ by @lmul@\/@lsub@ (exact for every definable
+--   pair, as in the Java leg). A zero divisor raises inside the
+--   @ldiv@ itself, before either result store, exactly like the
+--   eager leg. The cold guard has no @athrow@ COp to raise the
+--   Java @ArithmeticException@ through in this tier, so it faults
+--   the fiber through 'CFault' with the Java leg's exact message
+--   (@"quotRemInt#: signed quotient overflow"@) at an empty stack
+--   -- fail-closed, never the wrapped @(MIN_VALUE, 0)@ pair.
+-- * @quotRemWord#@: one @Long.divideUnsigned@ (zero divisor raises
+--   there, before any store), then @r = x - q*y@ as above
+--   (@WordFamily.quotRemWord#@).
+-- * @addIntC#@ \/ @subIntC#@: the truncated @ladd@\/@lsub@ result,
+--   then the signed-overflow flag of @IntFamily.signedOverflow@:
+--   for add, @(~(x^y) & (x^r)) >>> 63@; for sub,
+--   @((x^y) & (x^r)) >>> 63@ -- exactly 0 or 1, the truncated
+--   result first and the flag second.
+--
+-- Both 64-bit results are stored into the fiber word registers
+-- @Fiber.w[0]@ \/ @Fiber.w[1]@ (the first result in lane 0, the
+-- second in lane 1) and the operand stack is left empty; exact
+-- result-lane admission and the continuation\/reload are the
+-- caller's (the integrator wiring at @MOp@, tail and multi).
+-- Declared result reps must be exactly the physical spec above
+-- (void-filtered, mirroring 'statePrimop'); any other list, or an
+-- arity other than two, refuses fail-closed. A reference-lane or
+-- unbound operand refuses in 'lowerWArg'.
+lowerMultiArithmetic :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                     -> Maybe (GenM [COp])
+lowerMultiArithmetic ctx env op args reps = case op of
+  MPrimOp name
+    | name `elem` famNames -> Just (lowerFam name)
+  _ -> Nothing
+  where
+    famNames = ["quotRemInt#", "quotRemWord#", "addIntC#", "subIntC#"]
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    expectedReps name
+      | name == "quotRemWord#" = ["word", "word"]
+      | otherwise = ["int", "int"]
+    storeW :: Int -> [COp] -> [COp]
+    storeW ix vals =
+      [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "w" "[J", CPushInt ix ]
+        ++ vals ++ [CAStoreW]
+    lowerFam name = do
+      _ <- liftEither (if physical == expectedReps name then Right ()
+        else Left ("production-rts: " ++ name ++ " declares result reps "
+          ++ show reps ++ ", want " ++ show (expectedReps name)
+          ++ " (" ++ closureCoverage ++ ")"))
+      case args of
+        [a1, a2] -> do
+          xSlot <- freshSlot SLong
+          ySlot <- freshSlot SLong
+          xOps <- lowerWArg ctx env a1
+          yOps <- lowerWArg ctx env a2
+          let operands = xOps ++ [CStoreLong xSlot]
+                ++ yOps ++ [CStoreLong ySlot]
+          case name of
+            "quotRemInt#" -> do
+              qSlot <- freshSlot SLong
+              lOk <- freshLabel "qrmin"
+              let guard =
+                    [ CLoadLong ySlot, CPushLong (-1), CLCmp, CIfNe lOk
+                    , CLoadLong xSlot, CPushLong (-9223372036854775808)
+                    , CLCmp, CIfNe lOk
+                    , CFault 1 "quotRemInt#: signed quotient overflow"
+                    , CLabel lOk ]
+              GenM (\st -> Right
+                ( operands ++ guard
+                  ++ [ CLoadLong xSlot, CLoadLong ySlot, CLDiv
+                     , CStoreLong qSlot ]
+                  ++ storeW 0 [CLoadLong qSlot]
+                  ++ storeW 1 [ CLoadLong xSlot, CLoadLong qSlot
+                              , CLoadLong ySlot, CLMul, CLSub ]
+                , st))
+            "quotRemWord#" -> do
+              qSlot <- freshSlot SLong
+              GenM (\st -> Right
+                ( operands
+                  ++ [ CLoadLong xSlot, CLoadLong ySlot
+                     , CInvokeStatic "java/lang/Long" "divideUnsigned"
+                         "(JJ)J"
+                     , CStoreLong qSlot ]
+                  ++ storeW 0 [CLoadLong qSlot]
+                  ++ storeW 1 [ CLoadLong xSlot, CLoadLong qSlot
+                              , CLoadLong ySlot, CLMul, CLSub ]
+                , st))
+            _ -> do
+              -- Only addIntC# \/ subIntC# remain (famNames guard).
+              rSlot <- freshSlot SLong
+              let isSub = name == "subIntC#"
+                  arith = if isSub then CLSub else CLAdd
+                  flagFirst =
+                    [ CLoadLong xSlot, CLoadLong ySlot, CLXor ]
+                  flagRest =
+                    [ CLoadLong xSlot, CLoadLong rSlot, CLXor, CLAnd
+                    , CPushInt 63, CLShrL ]
+                  flag
+                    | isSub = flagFirst ++ flagRest
+                    | otherwise = flagFirst
+                        ++ [CPushLong (-1), CLXor] ++ flagRest
+              GenM (\st -> Right
+                ( operands
+                  ++ [CLoadLong xSlot, CLoadLong ySlot, arith
+                    , CStoreLong rSlot]
+                  ++ storeW 0 [CLoadLong rSlot]
+                  ++ storeW 1 flag
+                , st))
+        _ -> refuseGen (name ++ " arity: want 2, saw "
+          ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
+
 -- | Multi-result unboxed-tuple case: one data alternative whose
 -- logical binder reps (see 'planBinderReps') erase void fields
 -- (@State#@\/@(# #)@, zero-width) to an ordered physical lane list.
@@ -3610,6 +3740,9 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
     MLetNoEscape {} -> nestedTuple scrut
     MTick {} -> nestedTuple scrut
     MOp op args decl _
+      | Just _ <- primTransfer ctx env op args decl -> do
+          _ <- liftEither (checkDeclResReps (map repSpelling decl) "primop")
+          nestedTuple scrut
       | Just terminal <- lowerPanicCall ctx env op args decl ->
           if null physPairs then terminal else refuseGen "panic call result lanes"
       | Just action <- statePrimop ctx env op args decl -> opState decl action
@@ -3660,6 +3793,7 @@ lowerWordCase ctx env scrut binder litAlts defBody res = do
     MApp {} -> viaReturn vals
     MCase {} -> viaReturn vals
     MOp op _ _ _ | Just _ <- tagPrimopName op -> viaReturn vals
+    MOp op args reps _ | Just _ <- primTransfer ctx env op args reps -> viaReturn vals
     MVar v -> dispatchInline vals (lowerWArg ctx env (MVarArg v))
     MLit lit@(NumberLit _ _) -> dispatchInline vals (scrutLitOps lit)
     MLit lit@(CharLit _) -> dispatchInline vals (scrutLitOps lit)
@@ -3922,6 +4056,10 @@ lowerTail ctx env expr res = case expr of
     | res == ResR -> deliverR <$> lowerConValue ctx env con args
     | otherwise -> refuseGen "constructor in word position"
   MOp op args reps tycon
+    | Just action <- primTransfer ctx env op args reps -> do
+        ops <- action
+        actual <- liftEither (resultShape (filter (not . isVoidRep) (map repSpelling reps)))
+        if actual == res then pure ops else refuseGen "transfer result reps do not match the return shape"
     | Just name <- tagPrimopName op -> lowerTagPrimop ctx env name args reps tycon res
     | Just action <- statePrimop ctx env op args reps -> do
         vals <- checkStateResult res reps action
@@ -4018,6 +4156,64 @@ lowerMaskQuery _ctx env name args resReps
       | otherwise = refuseGen ("mask-query " ++ name
           ++ " state argument is not the erased State# token")
 
+-- Note [Touch primops in the production kernel]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly @touch#@ implemented below, plus
+-- @noDuplicate#@ refused below. @touch#@ (@a_levpoly -> State# ->
+-- State#@, physical result reps @[]@ with the void token filtered)
+-- mirrors Java @TouchFamily@ instruction for instruction: the object
+-- reference is loaded onto the operand stack by 'lowerRArg' (word and
+-- void variables refuse there, as Java @Codegen@ fails closed on a
+-- word lane in this reference position), then
+-- @invokestatic ghcjvm\/rts\/Thunk.touch(Ljava\/lang\/Object;)V@ runs
+-- 'ghcjvm.rts.Thunk.touch', whose body is exactly
+-- @Reference.reachabilityFence(ref)@: the reference stays a stack
+-- root until the call executes in program order, which is the reachability
+-- fence at the safepoint, and the helper never runs user code and
+-- never throws. The call returns void, so the producer leaves an
+-- empty stack for the @[]@ physical result. The @State#@ argument
+-- emits no lane and must be the erased token ('primStateToken').
+--
+-- @noDuplicate#@ is deliberately NOT lowered here, not even as the
+-- empty body of Java @NoDuplicateFamily@: that erasure is exactly
+-- native @stg_noDuplicatezh@'s single-capability fast path
+-- (@n_capabilities == 1@ returns at once), while the multi-capability
+-- path parks the thread (@threadPaused@) until a counterpart thread
+-- proceeds -- a nonlocal scheduling transfer that no straight-line
+-- instruction producer can represent without swallowing a yield, and
+-- for which the RTS exposes no entry point. A no-op here would
+-- therefore be an approximation, so every @noDuplicate#@ shape
+-- refuses fail-closed (with the nonlocal-transfer reason named)
+-- instead of falling through to a sequencing no-op.
+
+-- | Lower @touch#@; refuse @noDuplicate#@ (see the note above).
+-- 'Nothing' means the name is outside the family; 'Just' of a
+-- refusal covers every malformed in-family shape (result reps,
+-- arity, object shape, state token). On success the instructions
+-- leave an empty stack (the @[]@ physical result).
+lowerTouchOps :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+              -> Maybe (GenM [COp])
+lowerTouchOps ctx env name args reps
+  | name == "touch#" = Just $ do
+      _ <- liftEither (if reps == [] then Right ()
+        else Left ("production-rts: touch# declares result reps "
+          ++ show reps ++ ", want [] (" ++ closureCoverage ++ ")"))
+      case args of
+        [objArg@(MVarArg _), tokArg] | primStateToken env tokArg -> do
+          objOps <- lowerRArg ctx env objArg
+          pure (objOps ++ [CInvokeStatic "ghcjvm/rts/Thunk" "touch"
+            "(Ljava/lang/Object;)V"])
+        _ -> refuseGen ("touch# arity/state: want [object, State#] with "
+          ++ "the erased state token, saw " ++ show (length args)
+          ++ " args (" ++ closureCoverage ++ ")")
+  | name == "noDuplicate#" = Just $ refuseGen
+      ("noDuplicate# requires a nonlocal multi-capability scheduling "
+        ++ "transfer (the native threadPaused path) that this straight-line "
+        ++ "producer cannot represent without swallowing a yield; refusing "
+        ++ "instead of the single-capability no-op ("
+        ++ closureCoverage ++ ")")
+  | otherwise = Nothing
+
 -- | Boot-closure panic primcalls: the exact @MPrimCall stg_paniczh@\/
 -- @stg_absentErrorzh@ operations of @GHC.Internal.Prim.Panic@,
 -- mirroring Java @Admission.panicPrimcall@ and
@@ -4098,16 +4294,104 @@ lowerPanicCall ctx env op args reps = case op of
 -- directly to stateful primops. Keep this recognition separate from
 -- erasure of ordinary application arguments.
 primStateToken :: LEnv -> MstgArg -> Bool
-primStateToken env arg = argIsStateToken env arg || isRealWorldState arg
+primStateToken env arg = argIsStateToken env arg || arg == MVarArg realWorldToken
+
+-- See Note [Erased globals in local methods].
+realWorldToken :: MstgIdent
+realWorldToken = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Prim")
+  "v" "realWorld#" Nothing Nothing
+
+voidTokens :: [MstgIdent]
+voidTokens =
+  [ MstgIdent (Just "ghc-internal") (Just m) ns name Nothing Nothing
+  | (m, ns, name) <- [ ("GHC.Internal.Prim", "v", "void#")
+                     , ("GHC.Internal.Types", "v", "(##)")
+                     , ("GHC.Internal.Types", "d", "MkSolo#") ] ]
+
+-- | Heap-box pointer-equality primcall: the exact
+-- @MPrimCall reallyUnsafePtrEqualityUpToTag@ (no @#@) of
+-- @GHC.Internal.Heap.Closures.areBoxesEqual@ (pinned JSTG:
+-- @Box a -> Box b -> Bool@ case-runs the primcall over the two
+-- @lifted@ box contents with @result_reps [int]@, then compares the
+-- @Int#@ against @0@ for @False@), mirroring Java
+-- @Admission.heapClosuresPrimcall@ + @Codegen.emitHeapClosuresPrimcall@
+-- exactly: unit @ghc-internal@, two boxed (@lifted@\/@unlifted@)
+-- operands, result exactly @[int]@. The operands ride the fiber
+-- (@CLoadRef 1@) plus the two reference lanes into the approved
+-- status wrapper @ghcjvm.rts.HeapClosureOps.areBoxesEqual@
+-- @(Fiber,Object,Object)I@ -- never the @ClosurePtrOps@ @#@ twin --
+-- which stores the @1@\/@0@ reference-identity verdict in @f.w[0]@
+-- (nothing is entered, forced, or unwrapped; Java @null@ compares
+-- identical only to itself) and returns a status. Real status fault
+-- handling is the Java dispatch verbatim: @dup@, compare against
+-- @Abi.FAULT@ (9), @ireturn@ the status on fault, else @pop@ the
+-- status and load @f.w[0]@, leaving one long on the stack. Name
+-- outside the family is 'Nothing' (in particular the @MPrimOp@
+-- @reallyUnsafePtrEqualityUpToTag#@ spelling stays with
+-- 'lowerPointerEq', and no @MPrimOp@ is invented for this primcall);
+-- every malformed in-family shape (wrong unit, arity, result reps,
+-- or operand lane) refuses fail-closed. Operands must be
+-- boxed-reference variables: literals refuse (each boxing would mint
+-- a fresh identity), word\/void\/@addr@-formal variables refuse, and
+-- closed-function operands refuse (a fresh @Pap@ per mention would
+-- forge unequal identities for one function value), mirroring
+-- 'lowerPointerEq'.
+lowerHeapBoxCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+               -> Maybe (GenM [COp])
+lowerHeapBoxCall ctx env op args reps = case op of
+  MPrimCall label unit
+    | label == "reallyUnsafePtrEqualityUpToTag" ->
+        Just (lowerHeapBox label unit)
+  _ -> Nothing
   where
-    isRealWorldState (MVarArg ident) =
-      miUnit ident == Just "ghc-internal"
-        && miModule ident == Just "GHC.Internal.Prim"
-        && miNamespace ident == "v"
-        && miName ident == "realWorld#"
-        && miParent ident == Nothing
-        && miOrdinal ident == Nothing
-    isRealWorldState _ = False
+    lowerHeapBox label unit = do
+      _ <- liftEither (if unit == "ghc-internal" then Right ()
+        else Left ("production-rts: " ++ label ++ " unit " ++ unit
+          ++ " is not ghc-internal (" ++ closureCoverage ++ ")"))
+      _ <- liftEither (if reps == [MstgRep "int"] then Right ()
+        else Left ("production-rts: " ++ label ++ " declares result reps "
+          ++ show reps ++ ", want [int] (" ++ closureCoverage ++ ")"))
+      case args of
+        [aArg, bArg] -> do
+          aOps <- heapBoxOperand aArg
+          bOps <- heapBoxOperand bArg
+          status <- freshSlot SInt
+          lOk <- freshLabel "hbok"
+          GenM (\st -> Right
+            ( [CLoadRef 1] ++ aOps ++ bOps
+              ++ [ CInvokeStatic "ghcjvm/rts/HeapClosureOps" "areBoxesEqual"
+                     "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Ljava/lang/Object;)I"
+                 , CStoreInt status, CLoadInt status, CPushInt 9, CIfCmpNe lOk
+                 , CLoadInt status, CIReturn, CLabel lOk
+                 , CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "w" "[J"
+                 , CPushInt 0, CALoadW ]
+            , st))
+        _ -> refuseGen (label ++ " arity: want 2, saw "
+          ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
+    heapBoxOperand arg = case arg of
+      MVarArg ident
+        | Just actual <- lookup (locKey ident) (leFormalReps env)
+          , actual `notElem` ["lifted", "unlifted"] -> refuseGen
+            ("reallyUnsafePtrEqualityUpToTag operand " ++ miName ident
+              ++ " is a " ++ actual ++ " lane, want lifted/unlifted ("
+              ++ closureCoverage ++ ")")
+        | Just (LFun _) <- lookup (locKey ident) (leLocs env) -> refuseGen
+            ("reallyUnsafePtrEqualityUpToTag operand " ++ miName ident
+              ++ " is a closed function value (" ++ closureCoverage ++ ")")
+        | Just _ <- lookup (locKey ident) (leLocs env) ->
+            lowerRArg ctx env arg
+        | Just slot <- lookupStaticSlot ctx ident
+          , ssKind slot == SlotAddr -> refuseGen
+            ("reallyUnsafePtrEqualityUpToTag operand " ++ miName ident
+              ++ " is an addr static, want lifted/unlifted ("
+              ++ closureCoverage ++ ")")
+        | Just _ <- lookupStaticSlot ctx ident -> lowerRArg ctx env arg
+        | otherwise -> refuseGen
+            ("reallyUnsafePtrEqualityUpToTag operand " ++ miName ident
+              ++ " is unbound (" ++ closureCoverage ++ ")")
+      _ -> refuseGen
+        ("reallyUnsafePtrEqualityUpToTag operand is not a boxed "
+          ++ "reference variable (" ++ closureCoverage ++ ")")
 
 -- | Pinned tag-conversion primop names (exact GHC spellings). Both
 -- @dataToTagSmall#@ spellings share one lowering: the JVM target has
@@ -4293,7 +4577,13 @@ enumCtorsOf ctx tc = case [pairs | MstgTyCon tid pairs <- mcTyCons ctx, tid == t
 -- import rows. Local bodies may reference these from any block.
 globalKeys :: MCtx -> [LocKey]
 globalKeys ctx =
-  Map.keys (mcTops ctx)
+  -- Note [Erased globals in local methods]
+  -- A local closure such as forM__sat can supply void# to a callee
+  -- without capturing a JVM slot. Recognize only exact wired identities
+  -- here. The use site still checks whether erasure is legal, including
+  -- the stricter rule for realWorld# at ordinary call positions.
+  map locKey (realWorldToken : voidTokens)
+  ++ Map.keys (mcTops ctx)
   ++ Map.keys (mcOthers ctx)
   ++ map (locKey . irIdent) (mcImports ctx)
   ++ map (identityLocKey . ssId) (Map.elems (mcStatics ctx))
@@ -5034,6 +5324,121 @@ loadCons ctx i =
   [ CLoadRef 0, CGetField (mcOwner ctx) "cons" "[Lghcjvm/rts/Info;"
   , CPushInt i, CALoadR ]
 
+-- Note [Stateful Addr stores]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The mutable @*OffAddr#@ stores over an @Addr#@ carrier, mirroring
+-- the Java compiler's @OffAddrFamily@ \/ @OffAddr16Family@ \/
+-- @OffAddr32ByteFamily@ \/ @OffAddr64Family@ emitters (and the
+-- @WriteWord8Family@ \/ @WriteWideCharFamily@ rows) onto the instance
+-- entries of @ghcjvm.rts.Addr@ -- never the 2-lane static
+-- @(Object,long,...)@ overloads, which take a raw owner\/base pair
+-- the production reference lane does not carry:
+--
+-- * element-indexed (the @Addr@ entry scales the index by the
+--   element width): @writeInt8OffAddr#@, @writeWord8OffAddr#@,
+--   @writeCharOffAddr#@ and @writeWord8OffAddrAsChar#@ (byte offset,
+--   width 1) -> @Addr.writeInt8Off(long,byte)void@;
+--   @writeInt16OffAddr#@, @writeWord16OffAddr#@ (x2) ->
+--   @Addr.writeInt16Off(long,long)void@; @writeInt32OffAddr#@,
+--   @writeWord32OffAddr#@, @writeFloatOffAddr#@,
+--   @writeWideCharOffAddr#@ (x4) -> @Addr.writeWideCharOff@;
+--   @writeIntOffAddr#@, @writeWordOffAddr#@, @writeInt64OffAddr#@,
+--   @writeWord64OffAddr#@, @writeDoubleOffAddr#@ (x8) ->
+--   @Addr.writeInt64Off@.
+-- * byte-offset @Word8OffAddrAs*@ twins (no scaling):
+--   @writeWord8OffAddrAsInt16#@, @writeWord8OffAddrAsWord16#@ ->
+--   @Addr.writeInt16OffAt@; @writeWord8OffAddrAsInt32#@,
+--   @writeWord8OffAddrAsWord32#@, @writeWord8OffAddrAsFloat#@,
+--   @writeWord8OffAddrAsWideChar#@ -> @Addr.writeInt32OffAt@;
+--   @writeWord8OffAddrAsInt#@, @writeWord8OffAddrAsWord#@,
+--   @writeWord8OffAddrAsInt64#@, @writeWord8OffAddrAsWord64#@,
+--   @writeWord8OffAddrAsDouble#@ -> @Addr.writeInt64OffAt@.
+--
+-- Narrowing is the @Addr@ entry's own: the 8-bit entry takes a
+-- @byte@ parameter (the value rides the word lane as a @long@ here,
+-- narrowed with @l2i@ at the call, exactly the Java emitters'
+-- @l2i\/i2b@ truncation), and the 16\/32\/64-bit entries take the
+-- @long@ as-is and store its low 16\/32\/all 64 bits themselves
+-- (the @(short)@ cast in @writeInt16Off@, the @(int)@ cast in
+-- @writeWideCharOff@ \/ @writeInt32OffAt@). Float\/Double rows pass
+-- their raw bits on the word lane unchanged. Every entry refuses
+-- pure, static, closed and lifted-cell targets and out-of-span
+-- offsets inside @Addr@; no addressing is guessed or widened here,
+-- and no FFM handle is taken. Pointer-valued stores
+-- (@writeAddrOffAddr#@, @writeWord8OffAddrAsAddr#@) and lifted-cell
+-- stores (@writeStablePtrOffAddr#@,
+-- @writeWord8OffAddrAsStablePtr#@) are deliberately absent: they
+-- return 'Nothing' here for their own families. The trailing
+-- @State#@ argument emits no lane and must be the erased token
+-- ('primStateToken'); the carrier must be a variable (the ANF
+-- shape) on the reference lane, @checkcast@ to @ghcjvm\/rts\/Addr@
+-- first exactly as the Java emitters do. Integrator-owned call
+-- sites check the result reps they pass here strictly (exactly
+-- @[]@, void filtered).
+
+-- | Lower one stateful @Addr#@ store primop. The name is the bare
+-- primop spelling and the last argument is the exact physical
+-- result reps with void filtered out. 'Nothing' means the name is
+-- outside the family above; a malformed in-family call is
+-- @Just (refuseGen ...@). On success the instructions leave an
+-- empty stack (state-only result).
+lowerAddrStores :: MCtx -> LEnv -> String -> [MstgArg] -> [String] -> Maybe (GenM [COp])
+lowerAddrStores ctx env name args resReps
+  | Just (meth, desc, narrow8) <- lookup name addrStoreSpecs = Just $ do
+      _ <- checkRes []
+      case args of
+        [addrArg, idxArg, valArg, stArg] -> do
+          _ <- checkState stArg
+          addrOps <- carrierOps addrArg
+          idxOps <- lowerWArg ctx env idxArg
+          valOps <- lowerWArg ctx env valArg
+          pure (addrOps ++ [CCheckCast "ghcjvm/rts/Addr"] ++ idxOps
+            ++ valOps ++ (if narrow8 then [CL2I] else [])
+            ++ [CInvokeVirtual "ghcjvm/rts/Addr" meth desc])
+        _ -> refuseGen ("addr-store " ++ name ++ " arity: want 4, saw "
+          ++ show (length args))
+  | otherwise = Nothing
+  where
+    addrStoreSpecs =
+      [ ("writeInt8OffAddr#", ("writeInt8Off", "(JB)V", True))
+      , ("writeWord8OffAddr#", ("writeInt8Off", "(JB)V", True))
+      , ("writeCharOffAddr#", ("writeInt8Off", "(JB)V", True))
+      , ("writeWord8OffAddrAsChar#", ("writeInt8Off", "(JB)V", True))
+      , ("writeInt16OffAddr#", ("writeInt16Off", "(JJ)V", False))
+      , ("writeWord16OffAddr#", ("writeInt16Off", "(JJ)V", False))
+      , ("writeInt32OffAddr#", ("writeWideCharOff", "(JJ)V", False))
+      , ("writeWord32OffAddr#", ("writeWideCharOff", "(JJ)V", False))
+      , ("writeFloatOffAddr#", ("writeWideCharOff", "(JJ)V", False))
+      , ("writeWideCharOffAddr#", ("writeWideCharOff", "(JJ)V", False))
+      , ("writeIntOffAddr#", ("writeInt64Off", "(JJ)V", False))
+      , ("writeWordOffAddr#", ("writeInt64Off", "(JJ)V", False))
+      , ("writeInt64OffAddr#", ("writeInt64Off", "(JJ)V", False))
+      , ("writeWord64OffAddr#", ("writeInt64Off", "(JJ)V", False))
+      , ("writeDoubleOffAddr#", ("writeInt64Off", "(JJ)V", False))
+      , ("writeWord8OffAddrAsInt16#", ("writeInt16OffAt", "(JJ)V", False))
+      , ("writeWord8OffAddrAsWord16#", ("writeInt16OffAt", "(JJ)V", False))
+      , ("writeWord8OffAddrAsInt32#", ("writeInt32OffAt", "(JJ)V", False))
+      , ("writeWord8OffAddrAsWord32#", ("writeInt32OffAt", "(JJ)V", False))
+      , ("writeWord8OffAddrAsFloat#", ("writeInt32OffAt", "(JJ)V", False))
+      , ("writeWord8OffAddrAsWideChar#", ("writeInt32OffAt", "(JJ)V", False))
+      , ("writeWord8OffAddrAsInt#", ("writeInt64OffAt", "(JJ)V", False))
+      , ("writeWord8OffAddrAsWord#", ("writeInt64OffAt", "(JJ)V", False))
+      , ("writeWord8OffAddrAsInt64#", ("writeInt64OffAt", "(JJ)V", False))
+      , ("writeWord8OffAddrAsWord64#", ("writeInt64OffAt", "(JJ)V", False))
+      , ("writeWord8OffAddrAsDouble#", ("writeInt64OffAt", "(JJ)V", False))
+      ]
+    checkRes want
+      | resReps == want = pure ()
+      | otherwise = refuseGen ("addr-store " ++ name ++ " result reps "
+          ++ show resReps ++ ": want " ++ show want)
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen ("addr-store " ++ name
+          ++ " state argument is not the erased State# token")
+    carrierOps arg0@(MVarArg _) = lowerRArg ctx env arg0
+    carrierOps _ = refuseGen ("addr-store " ++ name
+      ++ " carrier must be a variable")
+
 -- Note [Stateful HsArray primops]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The @GHC.Internal.ArrayArray@ wrappers (@newArrayArray#@ and kin)
@@ -5304,6 +5709,16 @@ findCtor ctx con =
 -- exact physical result signature before it supplies an instruction
 -- sequence. A malformed known primitive is a refusal, never a request
 -- to retry it as ordinary word arithmetic.
+-- These operations may suspend or raise, or deliver multiple results
+-- through the register bank. Install a return point before invoking
+-- one in a case scrutinee. Never resume from Java locals.
+primTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
+primTransfer ctx env op args reps =
+  lowerCatchTransfer ctx env op args reps
+    <|> lowerMaskTransfer ctx env op args reps
+    <|> lowerMVarTransfer ctx env op args reps
+    <|> fmap (fmap (++ [CPushInt 2, CIReturn])) (lowerMultiArithmetic ctx env op args reps)
+
 statePrimop :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
 statePrimop ctx env (MPrimOp name) args reps =
   let physical = filter (not . isVoidRep) (map repSpelling reps)
@@ -5312,12 +5727,15 @@ statePrimop ctx env (MPrimOp name) args reps =
      <|> use lowerStateMutVars <|> use lowerPointerEq
      <|> use lowerAddrMath <|> use lowerAddrLoads
      <|> use lowerMaskQuery <|> use lowerInt64Ops
-statePrimop _ _ _ _ _ = Nothing
+     <|> use lowerAddrStores
+     <|> use lowerByteResize <|> use lowerTouchOps
+statePrimop ctx env op args reps = lowerHeapBoxCall ctx env op args reps
 
 checkStateResult :: ResShape -> [MstgRep] -> GenM [COp] -> GenM [COp]
 checkStateResult want reps action = do
+  ops <- action
   actual <- liftEither (resultShape (filter (not . isVoidRep) (map repSpelling reps)))
-  if actual == want then action else refuseGen "state primop result shape mismatch"
+  if actual == want then pure ops else refuseGen "state primop result shape mismatch"
 
 wordPrimop :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> GenM [COp]
 wordPrimop ctx env op args decl = case statePrimop ctx env op args decl of
@@ -5504,6 +5922,112 @@ lowerAddrMath ctx env name args resReps
     addrOperand _ = refuseGen
       ("addr-math operand for " ++ name
         ++ " must be a variable (" ++ closureCoverage ++ ")")
+
+-- Note [Byte-array resize, contents and pinned flags]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly the not-yet-lowered @ByteArrayFamily@ /
+-- contents rows of the Java compiler (@ByteArrayFamily@ shrink\/resize
+-- registrations, the @FLAG_GROUPS@ pinned rows, and
+-- @ByteArrayContentsFamily@ \/ @MutableByteArrayContentsFamily@):
+--
+-- * @shrinkMutableByteArray#@
+--   (@[MutableByteArray#, Int#, State#] -> (State#)@)
+--   -> @ghcjvm.rts.ByteArrayOps.shrink(ByteArray,long)void@: the RTS
+--   refuses growth past the logical length and zeroes the dropped
+--   tail in place, so the result is the empty (void-only) stack.
+-- * @resizeMutableByteArray#@
+--   (@[MutableByteArray#, Int#, State#] -> (State#, MutableByteArray#)@)
+--   -> @ghcjvm.rts.ByteArrayOps.resize(ByteArray,long)ByteArray@: the
+--   returned reference is the RTS result verbatim (@this@ when the new
+--   logical length fits the existing capacity, a fresh grown array
+--   otherwise); no copy or conversion is emitted here.
+-- * @byteArrayContents#@ \/ @mutableByteArrayContents#@ (pure, one
+--   carrier operand, @Addr#@ result)
+--   -> the @Object@ overloads
+--   @ByteArrayOps.byteArrayContents(Object)Addr@ \/
+--   @mutableByteArrayContents(Object)Addr@, exactly the Java contents
+--   emitters' @(Object)Addr@ descriptor: no @checkcast@ is emitted, and
+--   the frozen\/pinned validation and pin-on-demand aliasing stay
+--   inside the RTS entries.
+-- * @isByteArrayPinned#@ \/ @isMutableByteArrayPinned#@ and their
+--   @Weakly@ twins (pure, one carrier operand, @Int#@ result)
+--   -> @ByteArrayOps.isPinned@ \/ @isWeaklyPinned(ByteArray)long@ behind
+--   the same @checkcast ghcjvm\/rts\/ByteArray@ as the @baFlag@ shape.
+--
+-- No @AllocationCharge@ wrapper exists for any row here (the Java
+-- @bytearray@ registrations charge only the three @new*ByteArray#@
+-- wrappers): shrink\/resize\/contents\/flags call @ByteArrayOps@
+-- directly and uncharged, exactly as registered. Result reps arrive
+-- already void-filtered, so shrink is exactly @[]@, resize exactly
+-- @["unlifted"]@, the contents exactly @["addr"]@ and the flags
+-- exactly @["int"]@; anything else refuses. State arguments emit no
+-- lane and must be the erased token ('primStateToken'); carriers must
+-- be variables (the ANF shape), sizes ride the word lane
+-- ('lowerWArg').
+
+-- | Lower one byte-array resize\/contents\/pinned-flag primop. The name
+-- is the bare primop spelling; 'Nothing' means the name is outside the
+-- family above. On success the instructions leave an empty stack
+-- (@shrink@), a single reference (@resize@ \/ contents), or a single
+-- @long@ (pinned flags).
+lowerByteResize :: MCtx -> LEnv -> String -> [MstgArg] -> [String] -> Maybe (GenM [COp])
+lowerByteResize ctx env name args resReps
+  | name == "shrinkMutableByteArray#" =
+      Just (resizeLike [] "shrink" "(Lghcjvm/rts/ByteArray;J)V")
+  | name == "resizeMutableByteArray#" =
+      Just (resizeLike ["unlifted"] "resize"
+        "(Lghcjvm/rts/ByteArray;J)Lghcjvm/rts/ByteArray;")
+  | name == "byteArrayContents#" = Just (contentsLike "byteArrayContents" "[ByteArray#]")
+  | name == "mutableByteArrayContents#" =
+      Just (contentsLike "mutableByteArrayContents" "[MutableByteArray#]")
+  | name `elem` pinnedFlagNames =
+      Just (flagLike (if name `elem` weaklyPinnedNames
+        then "isWeaklyPinned" else "isPinned"))
+  | otherwise = Nothing
+  where
+    pinnedFlagNames =
+      [ "isByteArrayPinned#", "isMutableByteArrayPinned#"
+      , "isByteArrayWeaklyPinned#", "isMutableByteArrayWeaklyPinned#" ]
+    weaklyPinnedNames =
+      ["isByteArrayWeaklyPinned#", "isMutableByteArrayWeaklyPinned#"]
+    wantRes want = liftEither (if resReps == want then Right ()
+      else Left ("byte-resize primop " ++ name ++ " result reps "
+        ++ show resReps ++ ", want " ++ show want))
+    refuseArityState wantShape =
+      refuseGen ("byte-resize primop " ++ name ++ " arity/state: want "
+        ++ wantShape ++ " with the erased state token where shown, saw "
+        ++ show (length args) ++ " args")
+    carrierOps arg@(MVarArg _) = lowerRArg ctx env arg
+    carrierOps _ =
+      refuseGen ("byte-resize primop " ++ name
+        ++ " carrier must be a variable")
+    castOps = [CCheckCast "ghcjvm/rts/ByteArray"]
+    resizeLike want meth desc = do
+      _ <- wantRes want
+      case args of
+        [carrier, sizeArg, stateArg] | primStateToken env stateArg -> do
+          ops <- carrierOps carrier
+          sizeOps <- lowerWArg ctx env sizeArg
+          pure (ops ++ castOps ++ sizeOps ++
+            [CInvokeStatic "ghcjvm/rts/ByteArrayOps" meth desc])
+        _ -> refuseArityState "[MutableByteArray#, Int#, State#]"
+    contentsLike meth wantShape = do
+      _ <- wantRes ["addr"]
+      case args of
+        [carrier] -> do
+          ops <- carrierOps carrier
+          pure (ops ++ [CInvokeStatic "ghcjvm/rts/ByteArrayOps" meth
+            "(Ljava/lang/Object;)Lghcjvm/rts/Addr;"])
+        _ -> refuseArityState wantShape
+    flagLike meth = do
+      _ <- wantRes ["int"]
+      case args of
+        [carrier] -> do
+          ops <- carrierOps carrier
+          pure (ops ++ castOps ++
+            [CInvokeStatic "ghcjvm/rts/ByteArrayOps" meth
+              "(Lghcjvm/rts/ByteArray;)J"])
+        _ -> refuseArityState "[ByteArray#/MutableByteArray#]"
 
 -- Note [Stateful byte-array primops]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -6382,6 +6906,119 @@ matchImportIdx ctx ident = go 0 (mcImports ctx)
       | irIdent row == ident = Just (i, row)
       | otherwise = go (i + 1) rest
 
+-- Note [Mask primop terminal transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly @maskAsyncExceptions#@, @maskUninterruptible#@
+-- and @unmaskAsyncExceptions#@ (bare primop spellings; logical shape
+-- @[lifted, void] -> (void, lifted)@, so the physical result reps are
+-- exactly @["lifted"]@ after void filtering). Each mirrors the Java
+-- compiler's @ExceptionFamily.emitMask@ tail leg instruction for
+-- instruction, with the new mask taken from @ghcjvm.rts.Abi@
+-- (@MASKED_INTERRUPTIBLE@ 2, @MASKED_UNINTERRUPTIBLE@ 1, @UNMASKED@ 0):
+--
+-- * Identity elision: when @f.mask@ already equals the requested
+--   mask, branch straight to the apply with signed depth @0@ (the
+--   Java tail-position leg; no probe is emitted). Otherwise push a
+--   @ghcjvm.rts.MaskFrame@ carrying the previous mask
+--   (@MaskFrame.push(Fiber,int)boolean@; exhaustion returns
+--   @Fiber.reserveFailed()int@ immediately), store the new mask into
+--   @f.mask@, and record @Fiber.stackDepthRefs()int@ as the positive
+--   signed depth.
+-- * Enter the action with @ghcjvm.rts.Apply.applyVoid(Fiber,Object)int@,
+--   the void-action entry of 'hoHeadApply', and keep its @Abi@ status
+--   in a fresh int slot.
+-- * On @Abi.RETURN@ (2) only: @MaskFrame.finishInline(Fiber,int,Info)boolean@
+--   with the signed depth and a null expected top restores the saved
+--   mask when a frame was pushed (declining, frame intact, when the
+--   frame is not at the recorded depth) and runs the RTS async\/fuel
+--   verdict, so a pending @throwTo@ still bounces the dispatcher at
+--   exactly this mask boundary (INV-RTS-002). The boolean is popped
+--   and @RETURN@ is returned: at a plain tail the dispatcher resumes
+--   the frame below, and under a continuation pushed by the caller
+--   (the multi-scrutinee wiring) it resumes that continuation with
+--   the action's @lifted@ result in @f.r[0]@.
+-- * On any other status the status is returned unchanged and the
+--   pushed @MaskFrame@ stays on the explicit stack for the
+--   dispatcher's unwind\/return handling to restore the mask
+--   (INV-STACK-002): no mask state lives only in a Java local.
+--
+-- This helper is terminal on success (every path ends in
+-- @ireturn@), never a value producer: callers wire it only where a
+-- transfer is already in progress. The action must be a reference
+-- variable (the ANF shape, lowered by 'lowerRArg', which refuses
+-- word and void variables) and the state argument must be the
+-- erased token ('primStateToken'); anything else, or any physical
+-- result other than a single lifted or word lane, refuses
+-- fail-closed. The Java compiler's direct-worker and elided-action
+-- specialisations are not reproduced: an action that is not a
+-- variable here refuses rather than being approximated.
+lowerMaskTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
+lowerMaskTransfer ctx env op args reps = case op of
+  MPrimOp name | Just newMask <- lookup name maskTable ->
+    Just (lowerMask name newMask)
+  _ -> Nothing
+  where
+    -- Abi mask values, verified against ghcjvm.rts.Abi.
+    maskTable =
+      [ ("maskAsyncExceptions#", 2)
+      , ("maskUninterruptible#", 1)
+      , ("unmaskAsyncExceptions#", 0)
+      ]
+    lowerMask name newMask = do
+      -- The pinned GHC accepts unboxed actions too. MaskFrame restores
+      -- the mask without inspecting the result bank.
+      _ <- if phys == ["lifted"] || map repLane phys == [Right WL] then pure ()
+        else refuseGen ("mask " ++ name ++ " result reps " ++ show phys
+          ++ ": want one lifted or word result")
+      case args of
+        [actionArg, stArg] -> do
+          _ <- if primStateToken env stArg then pure ()
+            else refuseGen ("mask " ++ name
+              ++ " state argument is not the erased State# token")
+          actionOps <- case actionArg of
+            arg@(MVarArg _) -> lowerRArg ctx env arg
+            _ -> refuseGen ("mask " ++ name
+              ++ " action argument must be a variable")
+          signedDepth <- freshSlot SInt
+          stSlot <- freshSlot SInt
+          lSkip <- freshLabel "maskskip"
+          lOk <- freshLabel "maskpush"
+          lAfter <- freshLabel "maskafter"
+          lNonRet <- freshLabel "masknonret"
+          let fiber = "ghcjvm/rts/Fiber"
+              setup =
+                [ CLoadRef 1, CGetField fiber "mask" "I"
+                , CPushInt newMask, CIfCmpEq lSkip
+                , CLoadRef 1, CLoadRef 1, CGetField fiber "mask" "I"
+                , CInvokeStatic "ghcjvm/rts/MaskFrame" "push"
+                    "(Lghcjvm/rts/Fiber;I)Z"
+                , CIfNe lOk
+                , CLoadRef 1
+                , CInvokeVirtual fiber "reserveFailed" "()I"
+                , CIReturn, CLabel lOk
+                , CLoadRef 1, CPushInt newMask
+                , CPutField fiber "mask" "I"
+                , CLoadRef 1
+                , CInvokeVirtual fiber "stackDepthRefs" "()I"
+                , CStoreInt signedDepth, CGoTo lAfter
+                , CLabel lSkip, CPushInt 0, CStoreInt signedDepth
+                , CLabel lAfter ]
+              applyAndReturn =
+                [ CLoadRef 1 ] ++ actionOps ++
+                [ CInvokeStatic "ghcjvm/rts/Apply" "applyVoid"
+                    "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+                , CStoreInt stSlot
+                , CLoadInt stSlot, CPushInt 2, CIfCmpNe lNonRet
+                , CLoadRef 1, CLoadInt signedDepth, CNull
+                , CInvokeStatic "ghcjvm/rts/MaskFrame" "finishInline"
+                    "(Lghcjvm/rts/Fiber;ILghcjvm/rts/Info;)Z"
+                , CPop, CPushInt 2, CIReturn
+                , CLabel lNonRet, CLoadInt stSlot, CIReturn ]
+          pure (setup ++ applyAndReturn)
+        _ -> refuseGen ("mask " ++ name ++ " arity: want 2, saw "
+          ++ show (length args))
+    phys = filter (not . isVoidRep) (map repSpelling reps)
+
 -- | Resolve lexical variables before looking for linker-supplied values.
 lowerAppTail :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
 lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) of
@@ -6486,21 +7123,148 @@ lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) 
 -- call formals. Anything else fails closed at the void formal.
 argIsStateToken :: LEnv -> MstgArg -> Bool
 argIsStateToken env (MVarArg ident)
-  | globalToken "GHC.Internal.Prim" "v" "void#" = True
-  | globalToken "GHC.Internal.Types" "v" "(##)" = True
-  | globalToken "GHC.Internal.Types" "d" "MkSolo#" = True
+  | ident `elem` voidTokens = True
   | otherwise = case lookup (locKey ident) (leLocs env) of
       Just LVoid -> True
       _ -> False
-  where
-    globalToken modName ns name =
-      miUnit ident == Just "ghc-internal"
-      && miModule ident == Just modName
-      && miNamespace ident == ns
-      && miName ident == name
-      && miParent ident == Nothing
-      && miOrdinal ident == Nothing
 argIsStateToken _ _ = False
+
+-- Note [Blocking MVar primops are terminal transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly @takeMVar#@, @readMVar#@ and @putMVar#@
+-- (bare primop spellings, full logical arity including the erased
+-- @State#@ token): @MVar# -> State# -> (# State#, a #)@, the same
+-- for @readMVar#@, and @MVar# -> a -> State# -> State#@ (pinned
+-- Java @Primops.registerMVarFamily@ specs). These primops BLOCK,
+-- so unlike the straight-line state families below they never
+-- leave a value on the operand stack: every success and failure
+-- path ends in @CIReturn@ (a terminal transfer). The caller
+-- wires that transfer at tail position and under an already
+-- pushed multi continuation; this helper installs no return
+-- frame of its own.
+--
+-- The emitted sequence mirrors the Java compiler's slow-path
+-- @MVarFamily.emitMVarBlocking@ suspension protocol exactly
+-- (the synchronous @try*SyncFast@ probe is an optimisation that
+-- duplicates the continuation and is therefore the wiring
+-- caller's business, never this terminal helper's; the slow
+-- @take@/@read@/@put@ entries carry their own lock-free claim):
+--
+-- * take\/read install @ContinueResume.frame()@ into
+--   @Fiber.next@ first (the RTS itself restages
+--   @MVarPutResume.takeFrame@\/@readFrame@ with @r[1]@ when it
+--   parks), then reload the cell, @checkcast ghcjvm\/rts\/MVar@,
+--   load the fiber and @invokevirtual MVar.take\/read@.
+-- * put first calls @Fiber.clearResultBank()@ (its live state is
+--   already explicit on the pushed continuation), installs
+--   @MVarPutResume.frame()@ into @Fiber.next@, stages the cell
+--   into @f.r[0]@ and the value into @f.r[1]@ (the bank slots
+--   @MVar.put@\/@MVarPutResume@ own), then reloads the cell,
+--   casts, loads the fiber and @invokevirtual MVar.put@.
+-- * The returned @Abi@ status is spilled to a fresh int slot
+--   (this kernel's label discipline requires an empty operand
+--   stack at every label): @CONTINUE@ (0) converts to
+--   @RETURN@ (2) and returns, delivering take\/read's payload
+--   already staged in @f.r[0]@ by the RTS (or void for put);
+--   every other status -- @BLOCK@ (3) parking, or any yield or
+--   fault status -- is reloaded and returned unchanged. Blocking
+--   is never collapsed into a fabricated success and no yield is
+--   swallowed, matching the Java @BLOCK@-propagation leg; the
+--   installed resume frame re-enters through
+--   @ContinueResume@\/@MVarPutResume@ on wake, which returns
+--   @RETURN@ to the pushed continuation (or re-parks).
+--
+-- Cell and (for put) value must be variables on the reference
+-- lane (the Java @argVal@ reference-local requirement; every
+-- pinned occurrence is a variable), the state argument must be
+-- the erased token ('primStateToken'), and the physical result
+-- reps (void filtered) must be exactly one reference rep
+-- (@lifted@\/@unlifted@\/@addr@) for take\/read or empty for
+-- put. Word-valued payloads would need a word-lane target the
+-- Java @\[VOID, LIFTED\]@\/@\[VOID\]@ specs do not admit and are
+-- refused, never approximated. @newMVar#@ and the @try*@ /
+-- @isEmptyMVar#@ lanes are outside this family: 'Nothing' here,
+-- refused or lowered by the caller's own path.
+
+-- | Lower one blocking @MVar#@ primop as a terminal transfer
+-- (see Note [Blocking MVar primops are terminal transfers]).
+-- The op is the full 'MstgOp' and the last argument the declared
+-- result reps with void included; the physical reps are derived
+-- by filtering void here. 'Nothing' means the op is outside the
+-- family; a malformed in-family call is @Just (refuseGen ...@).
+lowerMVarTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
+lowerMVarTransfer ctx env (MPrimOp name) args reps
+  | name == "takeMVar#" || name == "readMVar#" = Just $ do
+      _ <- checkValueRes
+      case args of
+        [cellArg, stArg] -> do
+          _ <- checkState stArg
+          cellOps <- refVarOps "cell" cellArg
+          let meth = if name == "readMVar#" then "read" else "take"
+          statusTail
+            (installFrame "ghcjvm/rts/ContinueResume"
+              ++ cellOps
+              ++ [ CCheckCast "ghcjvm/rts/MVar", CLoadRef 1
+                 , CInvokeVirtual "ghcjvm/rts/MVar" meth
+                     "(Lghcjvm/rts/Fiber;)I" ])
+        _ -> refuseGen ("mvar " ++ name ++ " arity: want 2, saw "
+          ++ show (length args))
+  | name == "putMVar#" = Just $ do
+      _ <- checkRes []
+      case args of
+        [cellArg, valArg, stArg] -> do
+          _ <- checkState stArg
+          cellOps <- refVarOps "cell" cellArg
+          valOps <- refVarOps "value" valArg
+          statusTail
+            ([ CLoadRef 1
+             , CInvokeVirtual "ghcjvm/rts/Fiber" "clearResultBank" "()V" ]
+              ++ installFrame "ghcjvm/rts/MVarPutResume"
+              ++ stageBank 0 cellOps ++ stageBank 1 valOps
+              ++ cellOps
+              ++ [ CCheckCast "ghcjvm/rts/MVar", CLoadRef 1
+                 , CInvokeVirtual "ghcjvm/rts/MVar" "put"
+                     "(Lghcjvm/rts/Fiber;)I" ])
+        _ -> refuseGen ("mvar " ++ name ++ " arity: want 3, saw "
+          ++ show (length args))
+  | otherwise = Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    checkRes want
+      | physical == want = pure ()
+      | otherwise = refuseGen ("mvar " ++ name ++ " result reps "
+          ++ show physical ++ ": want " ++ show want)
+    checkValueRes
+      | physical `elem` [["lifted"], ["unlifted"], ["addr"]] = pure ()
+      | otherwise = refuseGen ("mvar " ++ name ++ " result reps "
+          ++ show physical
+          ++ ": want a single lifted, unlifted or addr reference"
+          ++ " (word-valued MVar payloads are refused)")
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen ("mvar " ++ name
+          ++ " state argument is not the erased State# token")
+    refVarOps _ arg@(MVarArg _) = lowerRArg ctx env arg
+    refVarOps what _ = refuseGen ("mvar " ++ name ++ " " ++ what
+      ++ " argument must be a variable")
+    installFrame owner =
+      [ CLoadRef 1
+      , CInvokeStatic owner "frame" "()Lghcjvm/rts/Info;"
+      , CPutField "ghcjvm/rts/Fiber" "next" "Lghcjvm/rts/Info;" ]
+    stageBank ix ops =
+      [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
+      , CPushInt ix ] ++ ops ++ [CAStoreR]
+    -- Terminal status dispatch: spill the @Abi@ status, return
+    -- every non-CONTINUE status unchanged (BLOCK parks through
+    -- the installed resume frame), convert CONTINUE to RETURN.
+    statusTail callOps = do
+      slot <- freshSlot SInt
+      lCont <- freshLabel "mvc"
+      GenM (\st -> Right (callOps
+        ++ [ CStoreInt slot, CLoadInt slot, CIfEq lCont
+           , CLoadInt slot, CIReturn
+           , CLabel lCont, CPushInt 2, CIReturn ], st))
+lowerMVarTransfer _ _ _ _ _ = Nothing
 
 -- Note [Stateful MutVar primops in the production kernel]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -6600,6 +7364,135 @@ lowerStateMutVars ctx env name args resReps
     refVarOps _ arg@(MVarArg _) = lowerRArg ctx env arg
     refVarOps what _ = refuseGen ("mutvar " ++ name ++ " " ++ what
       ++ " argument must be a variable")
+
+-- Note [Catch and raiseIO# transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly @catch#@ and @raiseIO#@ (bare primop
+-- spellings), mirroring the Java compiler's @ExceptionFamily@
+-- emitters and the production RTS frame protocol instruction for
+-- instruction:
+--
+-- * @raiseIO# exc s@: @aload fiber@, the payload on the reference
+--   lane, @invokevirtual ghcjvm\/rts\/Fiber.raiseUser(Object)int@,
+--   @ireturn@ (Java @raiseEmit@: the per-fiber reuse cell wraps
+--   the payload as a @USER@ @HsException@ and returns
+--   @Abi.RAISE@).
+-- * @catch# io handler s@: the standard compiled geometry only --
+--   the fused @CatchFrame.pushCompiledWithPop(fiber,
+--   standardTrampoline(), handler, fiber.mask, popCatch)@ under
+--   @reserveFailed@ propagation, the post-push
+--   @Fiber.stackDepthRefs@ depth, and @Apply.applyVoid(fiber,
+--   io)@. On @Abi.RETURN@ (2) the inline
+--   @CatchFrame.popCompiledInline@ fast pop runs and @RETURN@
+--   returns either way (a declined pop bounces into the
+--   @\<catch-pop\>@ return point, whose body is
+--   @CatchFrame.popFromReturnPoint@ then @RETURN@ @ireturn@);
+--   every other status returns as-is, so a @RAISE@ unwinds
+--   @popCatch@ then the @COMPILED@ frame in the dispatcher and
+--   the canonical trampoline applies @handler@ to the exception
+--   in @r[0]@ with the handler in @r[1]@. The @popCatch@ return
+--   point declares the actual incoming result lanes
+--   (void-filtered @result_reps@), exactly like Java
+--   @Codegen.catchPopFrame@.
+--
+-- Both are TERMINAL transfers ending in @ireturn@: no result lane
+-- is delivered here, so the transfer is valid at tail and under a
+-- pushed continuation, where the dispatcher resumes the frame
+-- below once the catch frames pop. The lazy\/wide elided-handler
+-- geometries and folded nested masks of the Java emitter need
+-- registered @$direct$@ handler closures this kernel does not
+-- materialize: action and handler must be reference-lane
+-- variables (the ANF shape of every pinned occurrence), and
+-- anything else refuses fail-closed. The state argument emits no
+-- lane and must be the erased token ('primStateToken'). Result
+-- reps arrive raw; void spellings are filtered and the remainder
+-- must classify via 'resultShape' (the caller additionally
+-- strict-checks the shape at the @MOp@). Name outside the family
+-- is 'Nothing'; malformed in-family shapes are
+-- @Just (refuseGen ...@).
+lowerCatchTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
+lowerCatchTransfer ctx env op args reps = case op of
+  MPrimOp "catch#" -> Just catchAction
+  MPrimOp "raiseIO#" -> Just raiseAction
+  _ -> Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    shapeOf name = liftEither (case resultShape physical of
+      Left why -> Left ("production-rts: " ++ name ++ " result reps "
+        ++ show physical ++ ": " ++ why ++ " (" ++ closureCoverage ++ ")")
+      Right shape -> Right shape)
+    checkTok name tok
+      | primStateToken env tok = pure ()
+      | otherwise = refuseGen ("catch/raiseIO# " ++ name
+          ++ " state argument is not the erased State# token ("
+          ++ closureCoverage ++ ")")
+    refVarOps _ _ arg@(MVarArg _) = lowerRArg ctx env arg
+    refVarOps _ what _ = refuseGen ("catch# " ++ what
+      ++ " argument must be a reference-lane variable ("
+      ++ closureCoverage ++ ")")
+    catchAction = do
+      shape <- shapeOf "catch#"
+      case args of
+        [actionArg, handlerArg, tok] -> do
+          _ <- checkTok "catch#" tok
+          actionOps <- refVarOps "catch#" "action" actionArg
+          handlerOps <- refVarOps "catch#" "handler" handlerArg
+          let lanes = resultLanes shape
+              inw = length (filter (== WL) lanes)
+              inr = length (filter (== RL) lanes)
+          popCatch <- allocInfo 2 inw inr 0 (mcMod ctx ++ ".catchpop") 0 0
+          fillRet ctx popCatch "catchpop" env $ \_ ->
+            pure [ CLoadRef 1
+                 , CInvokeStatic "ghcjvm/rts/CatchFrame" "popFromReturnPoint"
+                     "(Lghcjvm/rts/Fiber;)V"
+                 , CPushInt 2, CIReturn ]
+          popSlot <- freshSlot SRef
+          depthSlot <- freshSlot SInt
+          stSlot <- freshSlot SInt
+          lOk <- freshLabel "cok"
+          lNonRet <- freshLabel "cnr"
+          pure
+            ( [ CLoadRef 0, CGetField (mcOwner ctx) "infos" "[Lghcjvm/rts/Info;"
+              , CPushInt popCatch, CALoadR, CStoreRef popSlot
+              , CLoadRef 1
+              , CInvokeStatic "ghcjvm/rts/CatchFrame" "standardTrampoline"
+                  "()Lghcjvm/rts/Info;" ]
+              ++ handlerOps
+              ++ [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "mask" "I"
+                 , CLoadRef popSlot
+                 , CInvokeStatic "ghcjvm/rts/CatchFrame" "pushCompiledWithPop"
+                     "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Info;Ljava/lang/Object;ILghcjvm/rts/Info;)Z"
+                 , CIfNe lOk, CLoadRef 1
+                 , CInvokeVirtual "ghcjvm/rts/Fiber" "reserveFailed" "()I"
+                 , CIReturn, CLabel lOk
+                 , CLoadRef 1
+                 , CInvokeVirtual "ghcjvm/rts/Fiber" "stackDepthRefs" "()I"
+                 , CStoreInt depthSlot
+                 , CLoadRef 1 ]
+              ++ actionOps
+              ++ [ CInvokeStatic "ghcjvm/rts/Apply" "applyVoid"
+                     "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+                 , CStoreInt stSlot
+                 , CLoadInt stSlot, CPushInt 2, CIfCmpNe lNonRet
+                 , CLoadRef 1, CLoadRef popSlot, CCheckCast "ghcjvm/rts/Info", CLoadInt depthSlot
+                 , CInvokeStatic "ghcjvm/rts/CatchFrame" "popCompiledInline"
+                     "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Info;I)Z"
+                 , CPop, CPushInt 2, CIReturn
+                 , CLabel lNonRet, CLoadInt stSlot, CIReturn ])
+        _ -> refuseGen ("catch# arity: want 3, saw " ++ show (length args)
+          ++ " (" ++ closureCoverage ++ ")")
+    raiseAction = do
+      _ <- shapeOf "raiseIO#"
+      case args of
+        [payloadArg, tok] -> do
+          _ <- checkTok "raiseIO#" tok
+          payloadOps <- lowerRArg ctx env payloadArg
+          pure ([CLoadRef 1] ++ payloadOps
+            ++ [ CInvokeVirtual "ghcjvm/rts/Fiber" "raiseUser"
+                   "(Ljava/lang/Object;)I"
+               , CIReturn ])
+        _ -> refuseGen ("raiseIO# arity: want 2, saw " ++ show (length args)
+          ++ " (" ++ closureCoverage ++ ")")
 
 -- | Tail call to a resolved callee. Arguments are matched against the
 -- callee's logical reps: word and ref arguments lower in lane order
