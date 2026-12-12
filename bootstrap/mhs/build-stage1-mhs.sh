@@ -190,7 +190,7 @@ write_if_changed() {
 build_toolchain() {
   local mhs_prefix="$TOOLCHAIN_DIR"
   local mhs_bin="$mhs_prefix/bin/mhs"
-  local stamp="$mhs_prefix/.mhs-stage1-toolchain-v2.stamp"
+  local stamp="$mhs_prefix/.mhs-stage1-toolchain-v3.stamp"
   local toolchain_key
   toolchain_key="$(
     cd "$ROOT/bootstrap/mhs"
@@ -294,7 +294,9 @@ build_toolchain() {
   # Standard pure-Haskell deps the stage build imports (mirrors CI Phase
   # 2d). They normally arrive via a prebuilt seed registry; build them
   # here when the seed is absent so a bare checkout is self-contained.
-  if ! ls "$registry/packages"/time-*.pkg >/dev/null 2>&1; then
+  if ! ls "$registry/packages"/time-*.pkg >/dev/null 2>&1 \
+      || [ ! -f "$registry/Data/Array.txt" ] \
+      || [ ! -f "$registry/Data/Time/Clock.txt" ]; then
     echo "=== [toolchain] Installing standard mcabal deps into $registry ==="
     (
       export CABALDIR="$mhs_prefix"
@@ -330,10 +332,28 @@ build_toolchain() {
       done
     )
     # Persist into the seed so later toolchain rebuilds reuse them.
+    # Copy the lookup (*.txt) files too: a seeded registry without
+    # them loses every dependency module on the next rebuild.
     if [ "$seed" != "$registry" ]; then
-      mkdir -p "$seed/packages"
-      cp -RL "$registry/packages"/*.pkg "$seed/packages/" 2>/dev/null || true
+      mkdir -p "$seed"
+      cp -RL "$registry/." "$seed/" 2>/dev/null || true
     fi
+  fi
+  # MicroHs 0.17.10.0's base provides System.FilePath, and base's
+  # System.Directory imports System.FilePath.isPathSeparator by that
+  # exact qualified name. The filepath package also provides
+  # System.FilePath, but only re-exports
+  # System.FilePath.Internal.isPathSeparator, so when its lookup file
+  # wins the final ghc link dies with "No definition found for:
+  # System.FilePath.isPathSeparator". Point System.FilePath at base
+  # (the sole provider of that module); the filepath package stays
+  # installed for System.OsPath, which base does not provide.
+  printf 'base-%s.pkg' "$MHS_VERSION" > "$registry/System/FilePath.txt"
+  fp_owner="$(cat "$registry/System/FilePath.txt")"
+  if [ "$fp_owner" != "base-$MHS_VERSION.pkg" ]; then
+    echo "ERROR: System.FilePath is provided by $fp_owner, expected base-$MHS_VERSION.pkg" >&2
+    echo "  A non-base System.FilePath breaks base's System.Directory at link time." >&2
+    exit 1
   fi
   printf '%s\n' "$toolchain_key" | write_if_changed "$stamp"
   ls -lh "$mhs_bin"
