@@ -1,14 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
--- Goal 0037 Phase A, stage 2: Hadrian-free Cabal CLEAN REBUILD of the
--- REAL unified GHC packages (same four-package closure as stage 1)
--- into a fresh build directory with the pinned GHC; see
--- mk/goal0037-stage12.mk. A green stage 2 proves the real closure
--- rebuilds deterministically from scratch (`ghcd` + `ghc` executables
--- share GhcdMain.hs: --daemon/--lsp/--dap/--mcp, --version/--info,
--- in-process --backend routing, real --target multi-target compiles
--- and .bmstg pipe stages; Hadrian-free, macOS/Linux). The compiler is
--- deliberately NOT pinned here so this file stays portable across
--- checkouts (covered by the same Hadrian-free gate).
+-- Goal 0037. The stage2 target in mk/goal0037-stage12.mk selects the
+-- stage1 executable as compiler and reuses the matching package DB.
+-- The separate stage2-deterministic-rebuild target selects pinned GHC.
 -- Entries point at the per-package symlink farms mk/goal0037-stage12.mk
 -- prepares under .build/goal0037/stage-src/ (one .cabal per directory,
 -- sources symlinked from the real native-hs/mstg + native-hs/ghcd trees):

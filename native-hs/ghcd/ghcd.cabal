@@ -159,6 +159,15 @@ executable ghcd
     , PkgCasReader
     , PkgCasWriter
     , StgMultiTargetPipeline
+    , DualWireCodec
+    , GHC.Driver.Backend
+    , GHC.Driver.Backend.CLR
+    , GHC.Driver.Backend.JVM
+    , GHC.Driver.Backend.LLVM
+    , GHC.Driver.Backend.NCG
+    , GHC.Driver.Backend.WasmGC
+    , PhaseIrs
+    , UnifiedBackendPipeline
     , UnifiedMstgPhasePipe
     , UnitSymbolResolver
     , WasmGcCallbackTable
@@ -174,6 +183,7 @@ executable ghcd
   if impl(ghc >= 9.14)
     other-modules:
         GHC.Driver.MstgCapture
+      , GHC.Driver.NativeSession
       , StgToMstg
   -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
   -- No library directory is hardcoded here (no store paths in cabal):
@@ -292,6 +302,15 @@ executable ghc
     , PkgCasReader
     , PkgCasWriter
     , StgMultiTargetPipeline
+    , DualWireCodec
+    , GHC.Driver.Backend
+    , GHC.Driver.Backend.CLR
+    , GHC.Driver.Backend.JVM
+    , GHC.Driver.Backend.LLVM
+    , GHC.Driver.Backend.NCG
+    , GHC.Driver.Backend.WasmGC
+    , PhaseIrs
+    , UnifiedBackendPipeline
     , UnifiedMstgPhasePipe
     , UnitSymbolResolver
     , WasmGcCallbackTable
@@ -307,6 +326,7 @@ executable ghc
   if impl(ghc >= 9.14)
     other-modules:
         GHC.Driver.MstgCapture
+      , GHC.Driver.NativeSession
       , StgToMstg
   -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
   -- No library directory is hardcoded here (no store paths in cabal):

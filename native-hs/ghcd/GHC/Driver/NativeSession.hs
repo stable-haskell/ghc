@@ -1,0 +1,141 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+--
+-- | In-process native compilation session over the pinned GHC 9.14
+-- @GHC.Driver.@ API: the stage1-to-stage2 self-host door for native
+-- object compilation, dependency generation and linking.
+--
+-- 'nativeSession' is deliberately a /library/ function, not a CLI: the
+-- unified-binary router (outside this module) maps its argv onto it.
+-- All flag semantics (@-c@, @--make@, @-dynamic-too@, @-hidir@,
+-- @-odir@, @-o@, @-this-unit-id@, @-package-id@, @-i@, @-M@\/@-MF@,
+-- @-package-db@, ...) are the pinned frontend's own, via
+-- 'GHC.parseDynamicFlags'; this module adds no flag vocabulary of its
+-- own and never spawns a compiler subprocess.  Native linking (when
+-- the parsed flags request it) is the frontend's own Make link node,
+-- which in turn drives the standard GHC-configured C compiler, as
+-- upstream @ghc --make@ does.
+--
+-- See Note [NativeSession mode dispatch].
+module GHC.Driver.NativeSession (nativeSession) where
+
+import Control.Exception (IOException, SomeException, fromException, throwIO, try)
+import Control.Monad.IO.Class (liftIO)
+import Control.Monad (unless, when)
+import Data.List (isPrefixOf)
+import qualified GHC as G
+import GHC.Driver.DynFlags (DynFlags (..), GhcLink (..), GhcMode (..))
+import GHC.Driver.Env (hsc_logger)
+import GHC.Driver.Make (LoadHowMuch (..), load)
+import GHC.Driver.MakeFile (doMkDependHS)
+import GHC.Driver.Monad (getSession)
+import GHC.Driver.Phases (StopPhase (..))
+import GHC.Driver.Session.Units (initMake)
+import GHC.Driver.Pipeline (oneShot)
+import GHC.Types.SrcLoc (noLoc, unLoc)
+import GHC.Types.Unique.Supply (initUniqSupply)
+
+-- Note [NativeSession mode dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Separate GHC mode switches from ordinary dynamic flags. Parse
+-- target files with the pinned driver to retain -x phase annotations
+-- and linker inputs. Cabal compiles C during configuration and links
+-- precompiled objects, neither of which are Haskell module names.
+-- The Make path handles module graphs. OneShot handles -c, -E and
+-- object-only linking without adding a dependency downsweep.
+--
+-- Failure is an 'IOError' (via 'userError'): a missing libdir,
+-- an empty argv, a refused/unknown flag rejected by the frontend,
+-- or a failed compile/link ('succeeded' = 'False') never returns
+-- normally and never calls 'exitWith' -- the embedding CLI owns the
+-- process exit code.  Diagnostics go to stderr through the session
+-- logger, as in upstream @ghc@.
+
+-- | Run one native GHC session in-process.
+--
+-- The first argument is the pinned frontend's libdir, passed
+-- explicitly to 'G.runGhc' (never probed from the executable path,
+-- so a stage1 binary can drive the pinned stage0 libdir and vice
+-- versa).  The second is a raw GHC argv, e.g.
+--
+-- > nativeSession libdir ["--make", "-c", "Foo.hs", "-odir", "od", "-hidir", "od"]
+-- > nativeSession libdir ["Main.o", "Lib.o", "-o", "prog", "-package-id", "base-..."]
+-- > nativeSession libdir ["-M", "Foo.hs", "-MF", "Foo.d"]
+--
+-- Throws 'IOError' on any refusal or failed compilation/linking.
+nativeSession :: FilePath -> [String] -> IO ()
+nativeSession libdir args
+  | null libdir = failWith "empty libdir"
+  | null args = failWith "empty argv (no targets)"
+  | otherwise = do
+      r <- try (G.runGhc (Just libdir) session) :: IO (Either SomeException ())
+      case r of
+        Left e -> case fromException e :: Maybe IOException of
+          Just ioe -> throwIO ioe
+          Nothing -> failWith (show e)
+        Right () -> pure ()
+  where
+    failWith msg = ioError (userError ("nativeSession: " ++ msg))
+
+    session = do
+      env0 <- getSession
+      df0 <- G.getSessionDynFlags
+      (df1, files, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc args)
+      ex <- either (liftIO . failWith) pure (extractModeTokens (map unLoc files))
+      when (null (exTargets ex)) $ liftIO (failWith "no target files")
+      let mode | exDepend ex = MkDepend
+               | exMake ex = CompManager
+               | otherwise = OneShot
+          df2 = df1 { ghcMode = mode
+                    , ghcLink = if exCompileOnly ex then NoLink else ghcLink df1
+                    , depMakefile = maybe (depMakefile df1) id (exDepMakefile ex)
+                    , depIncludePkgDeps = not (exMm ex) && depIncludePkgDeps df1
+                    }
+          (df3, sources, objects) = G.parseTargetFiles df2 (exTargets ex)
+      when (null sources && null objects) $ liftIO (failWith "no input files")
+      _ <- G.setSessionDynFlags df3
+      liftIO $ initUniqSupply (initialUnique df3) (uniqueIncrement df3)
+      case mode of
+        MkDepend -> doMkDependHS (map fst sources)
+        CompManager -> do
+          targets <- initMake sources
+          unless (null targets) $ do
+            mapM (\(file, phase) -> G.guessTarget file Nothing phase) targets >>= G.setTargets
+            res <- load LoadAllTargets
+            unless (G.succeeded res) $ liftIO (failWith "compilation or linking failed")
+        OneShot -> do
+          env <- getSession
+          liftIO (oneShot env (exStop ex) sources)
+
+-- See Note [NativeSession mode dispatch].
+data Extracted = Extracted
+  { exTargets :: [String]
+  , exDepend :: Bool
+  , exCompileOnly :: Bool
+  , exDepMakefile :: Maybe FilePath
+  , exMm :: Bool
+  , exMake :: Bool
+  , exStop :: StopPhase
+  }
+
+extractModeTokens :: [String] -> Either String Extracted
+extractModeTokens = go (Extracted [] False False Nothing False False NoStop)
+  where
+    go acc [] = Right acc {exTargets = reverse (exTargets acc)}
+    go acc (t : rest)
+      | t == "-M" = go acc {exDepend = True} rest
+      | t == "-MM" = go acc {exDepend = True, exMm = True} rest
+      | t == "-c" = go acc {exCompileOnly = True} rest
+      | t == "--make" = go acc {exMake = True} rest
+      | t == "-E" = go acc {exCompileOnly = True, exStop = StopPreprocess} rest
+      | t == "-S" = go acc {exCompileOnly = True, exStop = StopAs} rest
+      | t == "-MF" = case rest of
+          (f : rest') -> go acc {exDepMakefile = Just f} rest'
+          [] -> Left "dangling -MF (missing dependency file operand)"
+      | "-MF" `isPrefixOf` t && length t > 3 =
+          go acc {exDepMakefile = Just (drop 3 t)} rest
+      | t == "-x" = case rest of
+          (lang : more) -> go acc {exTargets = lang : t : exTargets acc} more
+          [] -> Left "missing -x language"
+      | "-" `isPrefixOf` t && t /= "-" = Left ("unsupported native flag: " ++ t)
+      | otherwise = go acc {exTargets = t : exTargets acc} rest

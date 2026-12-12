@@ -79,7 +79,8 @@ import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sor
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
-import System.Environment (getArgs, getExecutablePath, lookupEnv)
+import System.Environment (getExecutablePath, lookupEnv)
+import GHC.ResponseFile (getArgsWithResponseFiles)
 import System.FilePath ((</>), dropExtension, normalise, splitSearchPath, takeBaseName, takeDirectory)
 import qualified System.Info as SI
 import System.Exit (exitFailure, exitSuccess)
@@ -90,6 +91,11 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 import GHC.Version (cProjectVersion)
 #if __GLASGOW_HASKELL__ >= 914
 import GHC.Driver.MstgCapture (captureDriverSources)
+import GHC.Driver.NativeSession (nativeSession)
+import qualified GHC as Ghc
+import GHC.Driver.Session (compilerInfo, flagsForCompletion, globalPackageDatabasePath,
+                           supportedLanguagesAndExtensions, targetPlatform)
+import GHC.Platform (platformArchOS)
 #else
 import UnifiedMstgPhasePipe (HsUnit (..), lowerHsSources)
 #endif
@@ -375,13 +381,24 @@ dedupSortedMain (x : y : rest)
 -- See Note [Unified CLI dispatch].
 main :: IO ()
 main = do
-  args <- getArgs
+  -- Cabal passes its entire native --make argv as a response file.
+  -- Expand before mode selection using GHC's quoting rules.
+  args <- getArgsWithResponseFiles
   case splitTrailingTarget args of
     Just (modeArgs, flag, bs)
       | isResidentModeArgs modeArgs -> serveQualified flag bs modeArgs
     _other -> dispatchMain args
   where
     dispatchMain got = case got of
+#if __GLASGOW_HASKELL__ >= 914
+      _ | Just query <- compilerQuery got -> query
+        | nativeRequest got -> do
+            libdir <- libdirCandidates >>= pickLibdir >>= canonPath
+            r <- try (nativeSession libdir got) :: IO (Either IOError ())
+            case r of
+              Left err -> hPutStrLn stderr (show err) >> exitFailure
+              Right () -> pure ()
+#endif
       _ | isStagePipeArgs got -> stagePipeMain got
         | isMakeArgs got -> makeMain got
         | isTargetCompileArgs got -> targetCompileMain got
@@ -424,6 +441,49 @@ unifiedUsageLines =
   [ daemonUsage
   , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [--boot-archive] INPUT... | --make [--target=T]... [-c] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | -ddump-stg-final INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
   ]
+
+#if __GLASGOW_HASKELL__ >= 914
+-- Keep bare --make and -c on their existing default target. A native
+-- backend selection, unit build, or dependency request identifies the
+-- native GHC pipeline unless an explicit unified target was supplied.
+nativeRequest :: [String] -> Bool
+nativeRequest args = not (any target flags) && any native flags
+  where
+    flags = takeWhile (/= "--") args
+    target a = a `elem` ["--backend", "--target"] ||
+      any (\prefix -> prefix `isPrefixOf` a) ["--backend=", "--target=", "--to-target="]
+    native a = a `elem` ["-fasm", "-fllvm", "-M", "-this-unit-id", "-fno-code", "-package-env=-"]
+            || "-this-unit-id=" `isPrefixOf` a
+
+-- Note [Cabal compiler queries]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Cabal probes the compiler with package environments disabled. Use
+-- the linked GHC library's settings and target, including tool paths.
+-- Keep the unified-driver metadata as additional key/value pairs so
+-- the complete --info result still parses as GHC's [(String,String)].
+compilerQuery :: [String] -> Maybe (IO ())
+compilerQuery ("-package-env=-" : flag : rest)
+  | all (`elem` ["-hide-all-packages", "-O", "-O0", "-O1", "-O2"]) rest = compilerQuery [flag]
+compilerQuery [flag] = case flag of
+  "--supported-languages" -> Just languages
+  "--supported-extensions" -> Just languages
+  "--show-options" -> Just (mapM_ putStrLn (flagsForCompletion False))
+  "--print-global-package-db" -> Just (withFlags (putStrLn . globalPackageDatabasePath))
+  "--print-libdir" -> Just printLibdirMain
+  "--numeric-version" -> Just (putStrLn ghcNumericVersion)
+  "-V" -> Just (putStrLn ("The Glorious Glasgow Haskell Compilation System, version " ++ ghcNumericVersion))
+  "--info" -> Just $ withFlags $ \df ->
+    print (compilerInfo df ++ [("Unified driver", intercalate " | " infoLines)])
+  _ -> Nothing
+  where
+    -- See Note [Cabal compiler queries].
+    languages = withFlags (mapM_ putStrLn . supportedLanguagesAndExtensions . platformArchOS . targetPlatform)
+    withFlags action = do
+      libdir <- libdirCandidates >>= pickLibdir >>= canonPath
+      df <- Ghc.runGhc (Just libdir) Ghc.getSessionDynFlags
+      action df
+compilerQuery _ = Nothing
+#endif
 
 infoLines :: [String]
 infoLines =

@@ -56,11 +56,13 @@ class HadrianFreeStage12Triad(unittest.TestCase):
         # PATH toolchain wins over ghcup (ghcup used to shadow pinned PATH).
         ghc_line = next(l for l in mk.splitlines() if l.startswith("GHC ?="))
         self.assertLess(ghc_line.index("command -v ghc"), ghc_line.index(".ghcup"))
-        # Both stages pin compiler + hc-pkg, shared-lib linking disabled.
+        # Stage1 + deterministic-rebuild pin compiler + hc-pkg (2);
+        # true-selfhost stage2 uses stage1 ghc instead (see
+        # test_goal0037_stage2_true_selfhost_triad). All disable shared.
         flaglines = "\n".join(l for l in mk.splitlines() if l.startswith("CABAL_FLAGS_"))
-        for flag in ("--with-compiler=$(GHC)", "--with-hc-pkg=$(GHC_PKG)",
-                     "--disable-shared"):
+        for flag in ("--with-compiler=$(GHC)", "--with-hc-pkg=$(GHC_PKG)"):
             self.assertEqual(flaglines.count(flag), 2, flag)
+        self.assertEqual(flaglines.count("--disable-shared"), 3)
         for stage in ("cabal.project.stage1", "cabal.project.stage2"):
             self.assertIn(stage, mk)
             self.assertIn("packages:", noncomment(ROOT / stage))

@@ -14,10 +14,13 @@
 #                          share GhcdMain.hs: --daemon/--lsp/--dap/--mcp,
 #                          --version/--info, --backend routing, real
 #                          --target multi-target compiles, .bmstg pipes)
-# Stage 2 is a clean rebuild of the same four-package closure into a
-# fresh build directory with the pinned GHC (deterministic-rebuild
-# proof). Works on macOS and NixOS Linux: toolchain via PINNED_GHC /
-# ghcup / PATH, Linux OpenSSL crypto handled in ghcd.cabal.
+# Stage 2 is a TRUE self-host rebuild of the same four-package
+# closure into a fresh build directory using ONLY the produced
+# stage1 exe:ghc as compiler (see Note [Stage2 self-host] below).
+# stage2-deterministic-rebuild preserves the older two-pinned-builds
+# deterministic check under its own name/dirs; it is NOT selfhosting
+# and must never be called that. Works on macOS and NixOS Linux:
+# toolchain via PINNED_GHC / ghcup / PATH, Linux OpenSSL in ghcd.cabal.
 # Pure Cabal project files plus make, kept Hadrian-free: no separate
 # build-script layer anywhere in this file.
 #
@@ -94,6 +97,15 @@ STAGE1_BIN := $(BUILD)/stage1/ghcd
 STAGE2_BIN := $(BUILD)/stage2/ghcd
 STAGE1_GHC_BIN := $(BUILD)/stage1/ghc
 STAGE2_GHC_BIN := $(BUILD)/stage2/ghc
+# Deterministic-rebuild outputs: disjoint from stage1/selfhost dirs.
+DET_DIR := $(BUILD)/dist-stage2-deterministic
+DET_BIN := $(BUILD)/stage2-deterministic/ghcd
+DET_GHC_BIN := $(BUILD)/stage2-deterministic/ghc
+# Stage1 libdir/hc-pkg for true self-host (Note [Stage2 self-host]):
+# the pinned frontend libdir stage1 was linked against, and the
+# ghc-pkg of that same distribution (<libdir>/../../../bin/ghc-pkg).
+STAGE1_LIBDIR := $(shell timeout 20 "$(GHC)" --print-libdir 2>/dev/null)
+STAGE1_GHC_PKG := $(or $(GHC_PKG_914_ENV),$(abspath $(STAGE1_LIBDIR)/../../../bin/ghc-pkg))
 # Per-package symlink farms (one .cabal per directory): cabal refuses
 # to configure a package whose directory holds several .cabal files
 # (Cabal-5554), and native-hs/mstg + native-hs/ghcd each hold five.
@@ -101,24 +113,34 @@ STAGE2_GHC_BIN := $(BUILD)/stage2/ghc
 # the committed cabal.project.stage{1,2} entries point here.
 STAGE_SRC := $(BUILD)/stage-src
 
-# Both stages pin compiler AND hc-pkg identically (stage 1 used to omit
-# --with-hc-pkg, so it could pick a stray ghc-pkg from PATH). Both pass
-# --disable-shared: with a bare nix-store GHC (no nix-develop wrapper
-# LDFLAGS) linking the dyn libraries fails with `ld: library not found
-# for -liconv`; the single exe:ghc links the vanilla ghc libraries fine.
-# -Wno-missing-home-modules demotes only the pre-existing ghcd.cabal
-# omission of WasmGcCallbackTable from other-modules (w275-s6c; the
-# w276/w277/w278 triad farm builds use the same single demotion) --
-# every other -Wall/-Werror gate in ghcd.cabal stays in force.
-CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared $(OPENSSL_CABAL_FLAGS) --ghc-options=-Wno-missing-home-modules
-CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared $(OPENSSL_CABAL_FLAGS) --ghc-options=-Wno-missing-home-modules
+# Stage1 and the deterministic rebuild pin compiler AND hc-pkg
+# identically (stage 1 used to omit --with-hc-pkg, so it could pick a
+# stray ghc-pkg from PATH). Stage2 (true self-host) instead pins
+# --with-compiler=$(STAGE1_GHC_BIN) ONLY as compiler and the hc-pkg
+# matching stage1's libdir ($(STAGE1_GHC_PKG)); no wrapper script,
+# symlink farm, or PATH ghc is ever substituted for stage1 ghc. All
+# pass --disable-shared: with a bare nix-store GHC (no nix-develop
+# wrapper LDFLAGS) linking dyn libs fails `ld: library not found for
+# -liconv`; the single exe:ghc links the vanilla ghc libraries fine.
+#
+# Note [Stage2 self-host]
+# ~~~~~~~~~~~~~~~~~~~~~~~
+# The produced stage1 exe:ghc supplies Cabal metadata and compiles the
+# native closure in-process through GHC.Driver.NativeSession. Both stages
+# share the pinned GHC library directory and its package database tool.
+# A build of this closure does not rebuild the upstream GHC library.
+# Keep the pinned rebuild separate so it cannot satisfy the self-host test.
+CABAL_BUILD_FLAGS ?= --offline -j2
+CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared $(OPENSSL_CABAL_FLAGS)
+CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(STAGE1_GHC_BIN) --with-hc-pkg=$(STAGE1_GHC_PKG) --disable-shared $(OPENSSL_CABAL_FLAGS)
+CABAL_FLAGS_DET = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(DET_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared $(OPENSSL_CABAL_FLAGS)
 
 # The real four-package closure, built explicitly in both stages.
 REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
 
 .DEFAULT_GOAL := all
 
-.PHONY: all stage1 stage2 self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check stage2-multitarget-chain-check dump-stg-mstg-check
+.PHONY: all stage1 stage2 stage2-deterministic-rebuild stage2-config-check self-check clean check-tools prepare-src multi-module-check stage12-pkg-check stage1-multilib-check target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check stage2-multitarget-chain-check dump-stg-mstg-check
 
 all: stage1 stage2 target-dispatch-check make-multitarget-check parallel-dump-hi-check dynamic-haddock-check stage2-multitarget-chain-check dump-stg-mstg-check ## Build both stages (default).
 
@@ -131,7 +153,7 @@ check-tools: ## Fail closed when the Haskell toolchain is missing.
 	@if [ "$(UNAME_S)" = Linux ]; then if [ -n "$(OPENSSL_LIB_DIR)" ]; then test -f "$(OPENSSL_LIB_DIR)/libcrypto.so" || { echo "goal0037: OPENSSL_LIB_DIR=$(OPENSSL_LIB_DIR) has no libcrypto.so for -lcrypto (auto-resolve searched /nix/store/*openssl*/lib; fix or unset OPENSSL_LIB_DIR)" >&2; exit 1; }; else test -f /usr/lib/libcrypto.so -o -f /usr/lib64/libcrypto.so -o -f /run/current-system/sw/lib/libcrypto.so || { echo "goal0037: Linux -lcrypto not found: no /nix/store/*openssl*/lib/libcrypto.so auto-resolved and no system libcrypto.so (set OPENSSL_LIB_DIR=)" >&2; exit 1; }; fi; fi
 
 prepare-src: ## Symlink the real sources into per-package staging farms.
-	@for d in codegen declscc mstg jstg clr llvm wasmgc ghcd; do test -d "$(ROOT)/native-hs/$$d" || { echo "goal0037: missing source dir native-hs/$$d (sparse checkout? git sparse-checkout add native-hs/$$d)" >&2; exit 1; }; done
+	@for d in codegen declscc mstg jstg clr llvm wasmgc ghcd driver; do test -d "$(ROOT)/native-hs/$$d" || { echo "goal0037: missing source dir native-hs/$$d (sparse checkout? git sparse-checkout add native-hs/$$d)" >&2; exit 1; }; done
 	@for f in mstg/ghc-jvm-umbrella.cabal mstg/pkg-cas.cabal mstg/cas-ghc-lib.cabal ghcd/ghcd.cabal; do test -f "$(ROOT)/native-hs/$$f" || { echo "goal0037: missing cabal file native-hs/$$f" >&2; exit 1; }; done
 	@rm -rf "$(STAGE_SRC)"
 	@mkdir -p "$(STAGE_SRC)/umbrella" "$(STAGE_SRC)/pkg-cas" "$(STAGE_SRC)/cas-ghc-lib" "$(STAGE_SRC)/ghcd"
@@ -151,31 +173,72 @@ prepare-src: ## Symlink the real sources into per-package staging farms.
 	@ln -s "$(ROOT)/native-hs/wasmgc" "$(STAGE_SRC)/wasmgc"
 
 stage1: check-tools prepare-src ## Stage 1: build the real packages with the pinned GHC.
-	@"$(CABAL)" build $(CABAL_FLAGS_1) $(REAL_PKGS)
+	@"$(CABAL)" build $(CABAL_BUILD_FLAGS) $(CABAL_FLAGS_1) $(REAL_PKGS)
 	@mkdir -p "$(dir $(STAGE1_BIN))"
 	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_1) exe:ghcd 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE1_BIN)"
 	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_1) exe:ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE1_GHC_BIN)"
 	@"$(STAGE1_BIN)" --self-check
 	@"$(STAGE1_GHC_BIN)" --self-check
-	@"$(STAGE1_GHC_BIN)" --info
+	@GHC_JVM_GHC_LIBDIR="$(STAGE1_LIBDIR)" "$(STAGE1_GHC_BIN)" --info
 	@"$(STAGE1_GHC_BIN)" --backend jvm
 	@"$(STAGE1_GHC_BIN)" --target=bogus in.bmstg 2>/dev/null && { echo "goal0037: bogus --target accepted" >&2; exit 1; } || true
 	@printf '' | "$(STAGE1_GHC_BIN)" --from-mstg - --to-target=jvm 2>/dev/null && { echo "goal0037: empty pipe stage accepted" >&2; exit 1; } || true
 
-stage2: stage1 ## Stage 2: clean-rebuild the real packages (fresh builddir).
-	@rm -rf "$(STAGE2_DIR)"
-	@"$(CABAL)" build $(CABAL_FLAGS_2) $(REAL_PKGS)
-	@mkdir -p "$(dir $(STAGE2_BIN))"
-	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:ghcd 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE2_BIN)"
-	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE2_GHC_BIN)"
+stage2-config-check: ## Print resolved stage1-only selfhost config; fail closed on bad libdir/hc-pkg.
+	@test -n "$(STAGE1_LIBDIR)" -a -f "$(STAGE1_LIBDIR)/settings" -a -d "$(STAGE1_LIBDIR)/package.conf.d" || { echo "goal0037: stage1 libdir '$(STAGE1_LIBDIR)' missing settings/package.conf.d (pinned GHC= must resolve via --print-libdir)" >&2; exit 1; }
+	@test -x "$(STAGE1_GHC_PKG)" || { echo "goal0037: no ghc-pkg matching stage1 libdir at $(STAGE1_GHC_PKG) (stage1 produces no ghc-pkg; see Note [Stage2 self-host])" >&2; exit 1; }
+	@echo "goal0037: stage2 selfhost compiler=$(STAGE1_GHC_BIN) libdir=$(STAGE1_LIBDIR) hc-pkg=$(STAGE1_GHC_PKG) builddir=$(STAGE2_DIR)"
+
+stage2: stage1 ## Stage 2 TRUE self-host: rebuild real packages with ONLY produced stage1 exe:ghc (fresh builddir).
+	@test -x "$(STAGE1_GHC_BIN)" || { echo "goal0037: produced stage1 ghc missing at $(STAGE1_GHC_BIN)" >&2; exit 1; }
+	@test "$(STAGE1_GHC_BIN)" != "$(GHC)" || { echo "goal0037: stage1 ghc resolves to pinned GHC; refusing fake selfhost" >&2; exit 1; }
+	@test -n "$(STAGE1_LIBDIR)" -a -f "$(STAGE1_LIBDIR)/settings" -a -d "$(STAGE1_LIBDIR)/package.conf.d" || { echo "goal0037: stage1 libdir '$(STAGE1_LIBDIR)' missing settings/package.conf.d" >&2; exit 1; }
+	@test -x "$(STAGE1_GHC_PKG)" || { echo "goal0037: no ghc-pkg matching stage1 libdir at $(STAGE1_GHC_PKG) (see Note [Stage2 self-host])" >&2; exit 1; }
+	@set -eu; export GHC_JVM_GHC_LIBDIR="$(STAGE1_LIBDIR)"; \
+	S1HASH=$$(sha256sum "$(STAGE1_GHC_BIN)" 2>/dev/null || shasum -a 256 "$(STAGE1_GHC_BIN)"); S1HASH=$${S1HASH%% *}; \
+	SLIBDIR=$$("$(STAGE1_GHC_BIN)" --print-libdir); \
+	test "$$SLIBDIR" = "$(STAGE1_LIBDIR)" || { echo "goal0037: stage1 --print-libdir='$$SLIBDIR' != stage1 libdir '$(STAGE1_LIBDIR)'" >&2; exit 1; }; \
+	S1VER=$$("$(STAGE1_GHC_BIN)" --numeric-version); PINVER=$$("$(GHC)" --numeric-version); \
+	test "$$S1VER" = "$$PINVER" || { echo "goal0037: stage1 version $$S1VER != pinned $$PINVER" >&2; exit 1; }; \
+	PKGVER=$$("$(STAGE1_GHC_PKG)" --version); \
+	case "$$PKGVER" in *"$$PINVER") ;; *) echo "goal0037: hc-pkg version '$$PKGVER' != pinned $$PINVER" >&2; exit 1 ;; esac; \
+	test "$(STAGE2_DIR)" = "$(BUILD)/dist-stage2" || { echo "goal0037: unexpected stage2 build directory" >&2; exit 1; }; \
+	rm -rf "$(STAGE2_DIR)"; \
+	export PATH="$(dir $(STAGE1_GHC_BIN)):$$PATH"; \
+	"$(CABAL)" build $(CABAL_BUILD_FLAGS) $(CABAL_FLAGS_2) $(REAL_PKGS) || { echo "goal0037: stage2 build failed using $(STAGE1_GHC_BIN)" >&2; exit 1; }; \
+	mkdir -p "$(dir $(STAGE2_BIN))"; \
+	BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:ghcd)"; cp "$$BIN" "$(STAGE2_BIN)"; \
+	BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:ghc)"; cp "$$BIN" "$(STAGE2_GHC_BIN)"; \
+	S1HASH2=$$(sha256sum "$(STAGE1_GHC_BIN)" 2>/dev/null || shasum -a 256 "$(STAGE1_GHC_BIN)"); S1HASH2=$${S1HASH2%% *}; \
+	test "$$S1HASH" = "$$S1HASH2" || { echo "goal0037: stage1 ghc mutated during stage2" >&2; exit 1; }; \
+	{ echo "stage2-selfhost-provenance 1"; \
+	echo "source-head: $$(git -C "$(ROOT)" rev-parse HEAD 2>/dev/null || echo unknown)"; \
+	echo "stage1-ghc-only: $(STAGE1_GHC_BIN) sha256=$$S1HASH version=$$S1VER"; \
+	echo "stage1-libdir: $(STAGE1_LIBDIR)"; \
+	echo "stage1-ghc-pkg: $(STAGE1_GHC_PKG) version-line=$$PKGVER"; \
+	echo "pinned-ghc-stage1-builder: $(GHC) version=$$PINVER"; \
+	echo "builddir: $(STAGE2_DIR)"; } > "$(dir $(STAGE2_BIN))provenance.txt.tmp"
 	@test -x "$(STAGE2_BIN)" -a -x "$(STAGE2_GHC_BIN)" || { echo "goal0037: stage2 binaries missing/not executable" >&2; exit 1; }
 	@"$(STAGE2_BIN)" --self-check
 	@"$(STAGE2_BIN)" --version
 	@"$(STAGE2_GHC_BIN)" --version
-	@"$(STAGE2_GHC_BIN)" --info
+	@GHC_JVM_GHC_LIBDIR="$(STAGE1_LIBDIR)" "$(STAGE2_GHC_BIN)" --info
 	@"$(STAGE2_GHC_BIN)" --list-backends
 	@"$(STAGE2_GHC_BIN)" --target=llvm-bc 2>/dev/null | grep -q llvm
 	@printf '' | "$(STAGE2_GHC_BIN)" --from-mstg - --to-target=all 2>/dev/null && { echo "goal0037: --to-target=all pipe accepted" >&2; exit 1; } || true
+	@mv "$(dir $(STAGE2_BIN))provenance.txt.tmp" "$(dir $(STAGE2_BIN))provenance.txt"
+
+stage2-deterministic-rebuild: stage1 ## NOT selfhosting: preserved deterministic clean rebuild with pinned GHC (disjoint dirs).
+	@rm -rf "$(DET_DIR)"
+	@"$(CABAL)" build $(CABAL_BUILD_FLAGS) $(CABAL_FLAGS_DET) $(REAL_PKGS)
+	@mkdir -p "$(dir $(DET_BIN))"
+	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_DET) exe:ghcd 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(DET_BIN)"
+	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_DET) exe:ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(DET_GHC_BIN)"
+	@test -x "$(DET_BIN)" -a -x "$(DET_GHC_BIN)" || { echo "goal0037: deterministic-rebuild binaries missing/not executable" >&2; exit 1; }
+	@"$(DET_BIN)" --self-check
+	@"$(DET_GHC_BIN)" --version
+	@GHC_JVM_GHC_LIBDIR="$(STAGE1_LIBDIR)" "$(DET_GHC_BIN)" --info
+	@"$(DET_GHC_BIN)" --list-backends
 
 multi-module-check: stage1 ## Compile multi-module .hs -> JVM jar with exe:ghc and run it.
 	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for multi-module-check" >&2; exit 1; }

@@ -23,6 +23,18 @@ For direct compilation, use `"$compiler" --target=jvm -O1 -i"$work" -o
 limited target coverage. A successful stage 1 build does not establish
 self-hosting or production RTS compatibility.
 
+The native session accepts the linked GHC library's flags. Select it
+with `-fasm` for native compilation, for example
+`"$compiler" -fasm -c "$work/Value.hs" -odir "$work" -hidir "$work"`.
+Cabal can use the same binary with `--with-compiler` and the pinned
+distribution's `--with-hc-pkg`. Keep `GHC_JVM_GHC_LIBDIR` set when
+the compiler lives outside that distribution.
+
+`make -f mk/goal0037-stage12.mk stage2` rebuilds the four local packages
+with the stage 1 driver in a fresh build directory. Both stages link
+against the pinned GHC library. The separate
+`stage2-deterministic-rebuild` target uses pinned GHC for both builds.
+
 For the production RTS, use the existing ABI selector. This path currently
 handles straight-line integer entries. It emits separate guest code and
 a host launcher and requires the production RTS on the classpath.
