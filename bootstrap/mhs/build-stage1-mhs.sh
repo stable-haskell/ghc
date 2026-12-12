@@ -56,7 +56,7 @@ mkdir -p "$TOOLCHAIN_DIR/bin" "$CACHE_DIR" "$AUTOGEN" "$WORK_DIR" "$BIN_DIR" "$L
 
 MHS_VERSION="0.17.10.0"
 MHS_REPO_URL="${MHS_REPO_URL:-https://github.com/augustss/MicroHs.git}"
-MHS_COMMIT="${MHS_COMMIT:-d9029a6a}"
+MHS_COMMIT="${MHS_COMMIT:-d9029a6aeb4487a2e354d119e2f89c4ee7fc77f9}"
 
 # --- compiler selection -------------------------------------------------------
 # Respect an explicit caller override; otherwise prefer the toolchain we built,
@@ -225,7 +225,7 @@ build_toolchain() {
       git -C "$mhs_src" remote set-url origin "$MHS_REPO_URL"
       git -C "$mhs_src" checkout -- . 2>/dev/null || true
       git -C "$mhs_src" clean -fd 2>/dev/null || true
-      git -C "$mhs_src" fetch origin "$MHS_COMMIT" 2>/dev/null || true
+      git -C "$mhs_src" fetch origin "$MHS_COMMIT" 2>/dev/null || git -C "$mhs_src" fetch --tags origin
       git -C "$mhs_src" checkout "$MHS_COMMIT"
       for patch in "$ROOT"/bootstrap/mhs/patches/microhs/*.patch; do
         git -C "$mhs_src" apply "$patch"
@@ -250,7 +250,7 @@ build_toolchain() {
     local stage0_shim="$WORK_DIR/mhs-stage0-shim"
     rm -rf "$stage0_shim"
     mkdir -p "$stage0_shim/GHC"
-    git show d9029a6a:lib/GHC/Generics.hs > "$stage0_shim/GHC/Generics.hs"
+    git show "$MHS_COMMIT:lib/GHC/Generics.hs" > "$stage0_shim/GHC/Generics.hs"
     MHSDIR=. "$stage0" "${MHS_RTS[@]}" -C"$WORK_DIR/mhs-toolchain.mhscache" -z -i -imhs -isrc -i"$stage0_shim" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
     mkdir -p "$mhs_prefix/bin"
     local stack_ldflags=()
