@@ -351,6 +351,29 @@ class Layer2SatisfiesJobTest(unittest.TestCase):
             {"label": "sync", "cmd": "echo hi"})
         self.assertTrue(ok)
 
+    def test_regression_pixel_unittest_name_exempt_from_boot_snap(self) -> None:
+        """job-1905 regression: test_pixel_* unittest name is not a full pixel sweep."""
+        linux_caps = _caps(
+            os_arch="x86_64-linux",
+            has_ghc_914=False,
+            has_frontend=False,
+            boot_snap=None,
+            has_graal=False,
+        )
+        ok, missing = rp.host_satisfies_job(
+            linux_caps,
+            {"label": "linux9-rts-libm-libc",
+             "cmd": "python3 -m unittest tests.foundation.test_pixel_w294_linux_libc_libm_lookup_triad"},
+        )
+        self.assertTrue(ok, f"unexpected missing={missing}")
+        ok_real_pixel, missing_real = rp.host_satisfies_job(
+            linux_caps,
+            {"label": "pixel-temurin-jar-normal",
+             "cmd": "scripts/pixel_remote_bootstrap.sh"},
+        )
+        self.assertFalse(ok_real_pixel)
+        self.assertIn("boot_snap", missing_real)
+
     def test_negative_unreachable_or_broken_inputs_refuse(self) -> None:
         for caps, job in [
                 (_caps(reachable=False), {"label": "pixel", "cmd": "x"}),

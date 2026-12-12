@@ -375,6 +375,9 @@ def _is_native_oracle_bootstrap_job(job: dict) -> bool:
     return (".#native-ghc" in cmd) or ("bootstrap-native-oracle" in cmd)
 
 
+_PIXEL_UNITTEST_NAME_RE = re.compile(r"\btest_pixel_[a-z0-9_]*\b")
+
+
 def host_satisfies_job(caps: dict, job: dict | None) -> tuple[bool, list[str]]:
     """Check probed capabilities against a job's inferred requirements.
 
@@ -382,7 +385,9 @@ def host_satisfies_job(caps: dict, job: dict | None) -> tuple[bool, list[str]]:
     boot snapshot (plus Graal when ``graal`` appears); jobs mentioning
     ``native`` require the native oracle unless the job itself bootstraps
     ``.#native-ghc`` (e.g. ``job-1705`` on ``x86_64-linux-9``); ``temurin``
-    jobs require Temurin. A job naming an OS family (label or host affinity)
+    jobs require Temurin. Python unittest module names ``test_pixel_*`` in
+    ``cmd`` do not make a build/unittest job a full GHC-testsuite pixel sweep.
+    A job naming an OS family (label or host affinity)
     refuses a host of the other family (See Note [x86_64-linux-9 OS-family
     routing]). Returns ``(ok, missing)`` where ``missing`` names the unmet keys.
     """
@@ -392,8 +397,9 @@ def host_satisfies_job(caps: dict, job: dict | None) -> tuple[bool, list[str]]:
         return False, ["invalid job"]
     text = (str(job.get("label", "")) + "\n"
             + str(job.get("cmd", ""))).lower()
+    pixel_text = _PIXEL_UNITTEST_NAME_RE.sub("", text)
     missing: list[str] = []
-    if "pixel" in text:
+    if "pixel" in pixel_text:
         if not caps.get("has_ghc_914"):
             missing.append("has_ghc_914")
         if not caps.get("has_frontend"):
