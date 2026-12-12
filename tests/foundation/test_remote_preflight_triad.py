@@ -164,6 +164,8 @@ class Layer1PositiveTest(unittest.TestCase):
             ("export GHC_SRC=/tmp/ghc-9.14.1 ./configure", "build"),
             ("nix develop --offline --command scripts/pixel.sh temurin-jar",
              "pixel"),
+            ("ghc --daemon-stop --socket /tmp/ghc-daemon-501/x/ghcd.sock",
+             "daemon-stop"),
         ]
         for cmd, label in clean:
             with self.subTest(cmd=cmd):
@@ -213,6 +215,16 @@ class Layer1NegativeTest(unittest.TestCase):
         result = rp.lint_remote_command(
             "echo hi", "'; rm -rf /; '")
         self.assertEqual(result, [])
+
+    def test_negative_broad_pkill_refused_regression(self) -> None:
+        # Pre-fix entry sweep shape: broad pkill -f by cmdline pattern.
+        for cmd in ('pkill -f "ghcd.*--daemon"',
+                    "pkill -f ResidentSourceWorker",
+                    "make x; pkill ghcd"):
+            with self.subTest(cmd=cmd):
+                violations = rp.lint_remote_command(cmd, "bootstrap")
+                self.assertTrue(
+                    any("pkill" in v for v in violations), violations)
 
     def test_negative_wrapper_ssh_not_confused_with_bare_ssh(self) -> None:
         # scripts/remote_ssh.sh must never trip the bare-ssh rule, and a
@@ -476,6 +488,15 @@ class EpochInvalidationTest(unittest.TestCase):
                      "jvm/compiler",
                      "jvm/rts/Closure.c",
                      "native-hs/ghcd/Daemon.hs",
+                     "native-hs/mstg/MstgToJvmClass.hs",
+                     "native-hs/jstg/JstgToCil.hs",
+                     "native-hs/codegen/Code.hs",
+                     "native-hs/clr/JstgToCil.hs",
+                     "native-hs/llvm/LlvmBitcodeWriter.hs",
+                     "native-hs/wasmgc/WasmGcBinaryWriter.hs",
+                     "native-hs/declscc/DeclSccToMstg.hs",
+                     "native-hs/driver/D.hs",
+                     "jvm/validator/V.java",
                      "native-hs/cas/Cas.hs",
                      "native-hs/pkg-cas/Pkg.hs",
                      "driver/Main.hs",
@@ -490,6 +511,7 @@ class EpochInvalidationTest(unittest.TestCase):
                      "scripts/remote_queue.py",
                      "tests/foundation/test_x.py",
                      "native-hs/other/tool.hs",
+                     "native-hs/mstgfoo/X.hs",
                      "jvmx/compiler/Foo.hs",
                      "native-hs/ghcdfoo/Bar.hs",
                      "driver-backup/Main.hs",

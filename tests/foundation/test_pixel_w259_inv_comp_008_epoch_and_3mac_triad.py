@@ -120,6 +120,12 @@ EPOCH_FILES = {
     "native-hs/driver/D.hs": "module D where\nv :: Int\nv = 1\n",
     "native-hs/codegen/Code.hs": "module Code where\nv :: Int\nv = 1\n",
     "native-hs/ghcd/G.hs": "module G where\nv :: Int\nv = 1\n",
+    "native-hs/mstg/M.hs": "module M where\nv :: Int\nv = 1\n",
+    "native-hs/jstg/J.hs": "module J where\nv :: Int\nv = 1\n",
+    "native-hs/clr/C.hs": "module C where\nv :: Int\nv = 1\n",
+    "native-hs/llvm/L.hs": "module L where\nv :: Int\nv = 1\n",
+    "native-hs/wasmgc/W.hs": "module W where\nv :: Int\nv = 1\n",
+    "native-hs/declscc/S.hs": "module S where\nv :: Int\nv = 1\n",
 }
 
 
@@ -146,6 +152,11 @@ class BootstrapEpochBase(unittest.TestCase):
                   "System, version 9.14.1'\n")
         write_exe(self.bindir / "pkill",
                   "#!/bin/sh\necho \"pkill $*\" >> \"%s\"\nexit 0\n"
+                  % self.events)
+        write_exe(self.bindir / "pgrep", "#!/bin/sh\nexit 1\n")
+        self.killbin = self.tmp / "killstub"
+        write_exe(self.killbin,
+                  "#!/bin/sh\necho \"kill $*\" >> \"%s\"\nexit 0\n"
                   % self.events)
         self.stub_make = self.tmp / "stub-make"
         write_exe(self.stub_make,
@@ -188,6 +199,7 @@ class BootstrapEpochBase(unittest.TestCase):
             env.pop(key, None)
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_CONFIG_SYSTEM"] = os.devnull
+        env["PIXEL_BOOTSTRAP_KILL_BIN"] = str(self.killbin)
         return env
 
     def run_bootstrap(self, *argv: str,
@@ -236,24 +248,30 @@ class EpochRegressionTest(BootstrapEpochBase):
 
     def test_regression_entry_sweep_kills_ghcd_and_resident_worker(
             self) -> None:
-        self.dry_epoch()
+        # Goal 0037 cutover: no broad pkill sweep; a dry run never
+        # signals anything (owned-only shutdown is covered in
+        # test_pixel_g37_epoch_owned_shutdown_triad.py).
+        proc = self.run_bootstrap("--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("dry-run: owned-daemon shutdown skipped",
+                      proc.stderr)
         events = self.events_text()
-        self.assertIn("ghcd", events)
-        self.assertIn("ResidentSourceWorker", events)
+        self.assertNotIn("pkill", events)
+        self.assertNotIn("kill", events)
 
     def test_regression_entry_sweep_precedes_stage_makes(self) -> None:
         env = self.base_env()
         env["IN_NIX_SHELL"] = "1"
+        self.prefix.mkdir(parents=True, exist_ok=True)
+        pidfile = self.prefix / ".ghcd.pid"
+        pidfile.write_text("2147483646\n", encoding="utf-8")
         proc = self.run_bootstrap(env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         events = self.events_text().splitlines()
-        pkill_at = [i for i, l in enumerate(events)
-                    if l.startswith("pkill")]
-        make_at = [i for i, l in enumerate(events)
-                   if l.startswith("make")]
-        self.assertTrue(pkill_at, events)
-        self.assertTrue(make_at, events)
-        self.assertLess(max(pkill_at), min(make_at))
+        self.assertFalse(any(l.startswith(("pkill", "kill"))
+                             for l in events), events)
+        self.assertTrue(any(l.startswith("make") for l in events), events)
+        self.assertFalse(pidfile.exists())
 
     def test_regression_stale_jar_removed_and_epoch_restamped(
             self) -> None:
@@ -379,6 +397,7 @@ class EpochNegativeTest(BootstrapEpochBase):
         env["PIXEL_BOOTSTRAP_NO_STALE_KILL"] = "1"
         self.dry_epoch(env=env)
         self.assertNotIn("pkill", self.events_text())
+        self.assertNotIn("kill", self.events_text())
 
 
 def _shard_xml(path: Path, cases) -> Path:

@@ -91,9 +91,22 @@ BOOT_SNAP_CANDIDATES = (
 _EPOCH_PREFIXES = (
     "jvm/compiler",
     "jvm/rts",
+    "jvm/validator",
     "native-hs/ghcd",
     "native-hs/cas",
     "native-hs/pkg-cas",
+    # Live unified-compiler roots (Goal 0037): the hs-source-dirs of
+    # the locked `exe:ghc` (native-hs/ghcd/ghcd.cabal) and mstg-omni
+    # (native-hs/mstg/mstg-omni.cabal). Must stay in sync with
+    # compute_boot_epoch in scripts/pixel_remote_bootstrap.sh.
+    "native-hs/mstg",
+    "native-hs/jstg",
+    "native-hs/codegen",
+    "native-hs/clr",
+    "native-hs/llvm",
+    "native-hs/wasmgc",
+    "native-hs/declscc",
+    "native-hs/driver",
     "driver",
 )
 _EPOCH_FILES = frozenset({
@@ -172,6 +185,15 @@ def lint_remote_command(cmd: str, label: str = "") -> list[str]:
         violations.append(
             "refusing bare 'scp' without 'BatchMode=yes' or "
             "scripts/remote_ssh.sh (interactive-auth hang risk)")
+    # Broad-name process signalling (pkill by cmdline pattern) can hit
+    # unrelated processes on a shared remote Mac and cannot prove the
+    # pid still belongs to the intended daemon (recycled pid). Owned
+    # daemons stop via their socket/Popen owner, never by name pattern.
+    if re.search(r"(^|[\s;&|])pkill(\s|$)", text):
+        violations.append(
+            "refusing 'pkill' in a remote command (broad cmdline-pattern "
+            "signalling can hit unrelated/recycled-pid processes; stop "
+            "owned daemons via their socket owner, e.g. --daemon-stop)")
     # Bad bundle ref (unqualified master does not resolve on fetch).
     if ("git bundle create" in text
             and re.search(r"(?<![\w/])master(?![\w/])", text)

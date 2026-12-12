@@ -127,19 +127,63 @@ if [[ -n "${SHARD}" ]]; then
   unset _shard_k _shard_n
 fi
 
-# ---- INV-COMP-008: stop stale ghcd / ResidentSourceWorker on entry ----
+# ---- INV-COMP-008: stale-daemon refusal; bootstrap NEVER signals ----
 # A daemon/worker serving a previous compiler/RTS epoch must never
-# survive into a new bootstrap run (INV-COMP-008.1): sweep both process
-# shapes unconditionally here, before any staging or handoff. Seam:
-# PIXEL_BOOTSTRAP_NO_STALE_KILL=1 skips the sweep (hermetic tests).
+# survive into a new bootstrap run (INV-COMP-008.1). Correct owned
+# lifecycle lives with the spawners, never here: bootstrap spawns no
+# daemon -- ghcd auto-spawns socket-scoped under
+# /tmp/ghc-daemon-<uid>/<target>/<compiler-id>/ghcd.sock and stops via
+# `<compiler> --daemon-stop --socket <sock>`; Python spawners hold the
+# Popen handle and stop their own child/socket. Nothing writes
+# ${PREFIX}/.ghcd.pid or .resident-worker.pid, so a pid recorded there
+# can never prove ownership: a bare pid is recyclable and a cmdline
+# substring match (`ghcd` in an editor's argv) is not identity.
+# Bootstrap therefore sends NO signal to any process. It only fails
+# closed (abort) when a stale record or a stale-shaped daemon is
+# present, and clears records whose pid is provably dead.
+# Seam: PIXEL_BOOTSTRAP_NO_STALE_KILL=1 skips the refusal entirely.
+
+_refuse_unverifiable_pidrecord() {
+  local _pidfile="$1" _pid
+  [[ -f "${_pidfile}" ]] || return 0
+  _pid="$(awk 'NR==1{print $1}' "${_pidfile}" 2>/dev/null || true)"
+  case "${_pid}" in
+    '' | *[!0-9]*)
+      fail "owned-daemon record '${_pidfile}' has malformed pid '${_pid}'; refusing to guess which process to signal (fail-closed, INV-COMP-008)"
+      ;;
+  esac
+  if [[ "$((10#${_pid}))" -lt 2 || "$((10#${_pid}))" -eq "$$" ]]; then
+    fail "owned-daemon record '${_pidfile}' pid ${_pid} is not a verifiable daemon pid; refusing (fail-closed, INV-COMP-008)"
+  fi
+  if ! kill -0 "${_pid}" 2>/dev/null; then
+    log "removing stale owned-daemon record ${_pidfile} (pid ${_pid} not running)"
+    rm -f "${_pidfile}"
+    return 0
+  fi
+  fail "pid ${_pid} recorded in '${_pidfile}' is still running but bootstrap cannot verify it is the daemon that wrote the record (no writer, recyclable pid, cmdline is not identity); refusing to signal it based on the record alone -- stop it via its owner/socket --daemon-stop (fail-closed, INV-COMP-008)"
+}
+
 stop_stale_daemons() {
   if [[ "${PIXEL_BOOTSTRAP_NO_STALE_KILL:-0}" == "1" ]]; then
     return 0
   fi
-  command -v pkill >/dev/null 2>&1 || return 0
-  pkill -f "ghcd.*--daemon" 2>/dev/null || true
-  pkill -f "ResidentSourceWorker" 2>/dev/null || true
-  log "stopped stale ghcd/ResidentSourceWorker processes (INV-COMP-008 entry sweep)"
+  if [[ "${DRY_RUN}" == "1" ]]; then
+    log "dry-run: owned-daemon shutdown skipped; a dry run never signals any process (INV-COMP-008)"
+    return 0
+  fi
+  _refuse_unverifiable_pidrecord "${PREFIX}/.ghcd.pid"
+  _refuse_unverifiable_pidrecord "${PREFIX}/.resident-worker.pid"
+  if command -v pgrep >/dev/null 2>&1; then
+    local _stale=""
+    _stale="$(pgrep -f '^([^[:space:]]*/)?ghcd?[[:space:]]+.*--daemon([[:space:]]|$)' 2>/dev/null || true)"
+    if [[ -n "${_stale}" ]]; then
+      fail "stale ghcd daemon(s) not owned by this PREFIX are running (pids: $(printf '%s' "${_stale}" | tr '\n' ' ')); refusing to signal unowned processes -- stop them via their owner (fail-closed, INV-COMP-008)"
+    fi
+    _stale="$(pgrep -f '^([^[:space:]]*/)?java[[:space:]]+.*[.[:space:]]ResidentSourceWorker([[:space:]]|$)' 2>/dev/null || true)"
+    if [[ -n "${_stale}" ]]; then
+      fail "stale ResidentSourceWorker process(es) not owned by this PREFIX are running (pids: $(printf '%s' "${_stale}" | tr '\n' ' ')); refusing to signal unowned processes -- stop them via their owner (fail-closed, INV-COMP-008)"
+    fi
+  fi
 }
 stop_stale_daemons
 
@@ -851,8 +895,11 @@ _sha256_file() {
 # ---- INV-COMP-008: deterministic source boot epoch ----
 # SHA-256 over the sorted "<file-sha256>  <repo-relative-path>" lines of
 # every epoch source: jvm/rts/src, jvm/compiler/src, jvm/validator/src
-# (*.java) and the native-hs compiler/validator trees driver/codegen/
-# ghcd (*.hs). Missing trees (sparse checkouts) contribute nothing, so
+# (*.java) and every live unified-compiler tree (*.hs / *.cabal):
+# native-hs/mstg (Goal 0037 unified ghc + emitters), jstg, codegen,
+# clr, llvm, wasmgc, declscc (the hs-source-dirs of the locked
+# `exe:ghc` in native-hs/ghcd and mstg-omni), plus driver and ghcd.
+# Missing trees (sparse checkouts) contribute nothing, so
 # the epoch stays deterministic per checked-out source set. The epoch
 # is compared against ${PREFIX}/boot-archive/.boot-epoch.sha256 (and
 # the snapshot receipt epoch); stale cached boot-archive JARs are
@@ -864,9 +911,9 @@ compute_boot_epoch() {
     [[ -d "${_root}/${_d}" ]] || continue
     _files+="$(cd "${_root}" && find "${_d}" -type f -name '*.java' -print | LC_ALL=C sort)"$'\n'
   done
-  for _d in native-hs/driver native-hs/codegen native-hs/ghcd; do
+  for _d in native-hs/driver native-hs/codegen native-hs/ghcd native-hs/mstg native-hs/jstg native-hs/clr native-hs/llvm native-hs/wasmgc native-hs/declscc; do
     [[ -d "${_root}/${_d}" ]] || continue
-    _files+="$(cd "${_root}" && find "${_d}" -type f -name '*.hs' -print | LC_ALL=C sort)"$'\n'
+    _files+="$(cd "${_root}" && find "${_d}" -type f \( -name '*.hs' -o -name '*.cabal' \) -print | LC_ALL=C sort)"$'\n'
   done
   while IFS= read -r _line; do
     [[ -n "${_line}" ]] || continue
@@ -1260,12 +1307,8 @@ if [[ "${DAEMON_MODE}" == "on" && "${DRY_RUN}" != "1" ]]; then
       _prev_epoch="$(cat "${_epoch_file}" 2>/dev/null || true)"
     fi
     if [[ -n "${_prev_epoch}" && "${_prev_epoch}" != "${GHC_JVM_EPOCH_SHA}" ]]; then
-      log "stale ghcd epoch ${_prev_epoch} != ${GHC_JVM_EPOCH_SHA}; stopping stale ghcd"
-      if command -v pkill >/dev/null 2>&1; then
-        pkill -f "ghcd.*--daemon" 2>/dev/null || true
-        pkill -f "ResidentSourceWorker" 2>/dev/null || true
-        sleep 2
-      fi
+      log "stale ghcd epoch ${_prev_epoch} != ${GHC_JVM_EPOCH_SHA}; refusing any live stale daemon (bootstrap never signals)"
+      stop_stale_daemons
     fi
     printf '%s' "${GHC_JVM_EPOCH_SHA}" > "${_epoch_file}" 2>/dev/null || true
   fi
