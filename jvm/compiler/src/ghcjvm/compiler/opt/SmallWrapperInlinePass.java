@@ -226,6 +226,21 @@ import java.util.Set;
  * a stale free list that omits a body free key can no longer smuggle a
  * capture past the veto when a site binder rebinds that key.
  *
+ * <p>Note [Tiered wrapper inline budgets w296]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * The registration node cap tiers by body shape: a straight-line body
+ * (no {@code CaseE} and no nested closure in the census) admits
+ * {@link #MAX_BODY_NODES_STRAIGHTLINE} nodes, because a flat cascade
+ * emits flat code with no join to duplicate at each inlined site;
+ * scrutinizing or nested-closure bodies keep {@link #MAX_BODY_NODES}
+ * and the Graal-35B byte gate exactly as before. Site budgets rise
+ * proportionally ({@link #MAX_SITES_PER_WRAPPER} per wrapper,
+ * {@link #MAX_SITES_PER_DOC} per document), and the node- and
+ * byte-weighted budgets rescale automatically as products of the site
+ * caps. Alpha-renaming, computed-free-key capture vetoes, delegation,
+ * and chain guards are untouched, so {@code JstgVerify} capture safety
+ * holds by construction; over-tier bodies keep the call fail-closed.
+ *
  * <p>Note [Nested-closure monomorphic wrapper inline]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * A wrapper body holding a nested closure used to refuse registration
@@ -266,6 +281,17 @@ public final class SmallWrapperInlinePass implements JstgPass {
   static final int MAX_BODY_NODES = 48;
 
   /**
+   * Body-node cap for a straight-line wrapper (no {@code CaseE} and no
+   * nested closure anywhere in the body). A flat primop/application/
+   * constructor/tick cascade emits flat code with no join to duplicate,
+   * so it earns headroom over scrutinizing bodies, which keep
+   * {@link #MAX_BODY_NODES} plus the Graal-35B byte gate. The
+   * adversarial 81-node cascade still fails closed. See Note [Tiered
+   * wrapper inline budgets w296].
+   */
+  static final int MAX_BODY_NODES_STRAIGHTLINE = 64;
+
+  /**
    * Maximum tick layers peeled from a trivial-thunk body (see Note
    * [Tick-wrapped trivial thunk bypass]). SCC/tick wrappers carry one or
    * two layers in practice; deeper nests stay thunk calls (fail closed).
@@ -273,10 +299,10 @@ public final class SmallWrapperInlinePass implements JstgPass {
   static final int MAX_THUNK_TICKS = 8;
 
   /** Maximum inlined sites per wrapper (code-growth budget). */
-  static final int MAX_SITES_PER_WRAPPER = 64;
+  static final int MAX_SITES_PER_WRAPPER = 80;
 
   /** Maximum inlined sites per document (code-growth budget). */
-  static final int MAX_SITES_PER_DOC = 512;
+  static final int MAX_SITES_PER_DOC = 640;
 
   /**
    * Node-weighted inline budgets: site caps alone admit
@@ -636,7 +662,13 @@ public final class SmallWrapperInlinePass implements JstgPass {
       }
     }
     BodyStats stats = bodyStats(cl.body());
-    if (stats.nodes() > MAX_BODY_NODES) {
+    // See Note [Tiered wrapper inline budgets w296]: straight-line
+    // bodies (no case, no nested closure) earn the wider node cap;
+    // scrutinizing or closure-carrying bodies keep the flat cap and
+    // the Graal-35B gate below unchanged.
+    int bodyCap = (stats.hasCase() || stats.hasClosure())
+        ? MAX_BODY_NODES : MAX_BODY_NODES_STRAIGHTLINE;
+    if (stats.nodes() > bodyCap) {
       return;
     }
     // See Note [Graal-35B wrapper budget and computed free keys]: a
@@ -790,7 +822,7 @@ public final class SmallWrapperInlinePass implements JstgPass {
   }
 
   /** One linear body census: node count plus nested-closure presence. */
-  private record BodyStats(int nodes, boolean hasClosure) {}
+  private record BodyStats(int nodes, boolean hasClosure, boolean hasCase) {}
 
   /*
    * Note [Single-walk wrapper body census]
@@ -1039,13 +1071,13 @@ public final class SmallWrapperInlinePass implements JstgPass {
     }
   }
 
-  /** Expression-node count plus nested-closure presence in one walk. */
+  /** Node count plus nested-closure/case presence in one walk. */
   private static BodyStats bodyStats(Expr e) {
     if (e instanceof App) {
-      return new BodyStats(1, false);
+      return new BodyStats(1, false, false);
     }
     if (e instanceof ConE || e instanceof OpE || e instanceof LitE) {
-      return new BodyStats(1, false);
+      return new BodyStats(1, false, false);
     }
     if (e instanceof CaseE c) {
       int n = 2;
@@ -1061,12 +1093,13 @@ public final class SmallWrapperInlinePass implements JstgPass {
         n += 1 + s.nodes();
         closure |= s.hasClosure();
       }
-      return new BodyStats(n, closure);
+      return new BodyStats(n, closure, true);
     }
     if (e instanceof LetE l) {
       BodyStats body = bodyStats(l.body());
       int n = 1 + body.nodes();
       boolean closure = body.hasClosure();
+      boolean hasCase = body.hasCase();
       List<Bind> binds = l.binds();
       for (int i = 0, m = binds.size(); i < m; i++) {
         Bind b = binds.get(i);
@@ -1079,15 +1112,16 @@ public final class SmallWrapperInlinePass implements JstgPass {
           BodyStats s = bodyStats(c.body());
           n += 1 + s.nodes();
           closure = true;
+          hasCase |= s.hasCase();
         }
       }
-      return new BodyStats(n, closure);
+      return new BodyStats(n, closure, hasCase);
     }
     if (e instanceof TickE t) {
       BodyStats s = bodyStats(t.body());
-      return new BodyStats(1 + s.nodes(), s.hasClosure());
+      return new BodyStats(1 + s.nodes(), s.hasClosure(), s.hasCase());
     }
-    return new BodyStats(1, false);
+    return new BodyStats(1, false, false);
   }
 
   /** Rewrite one binding's right-hand side with scope-tracked shadowing. */

@@ -167,25 +167,56 @@ import java.util.TreeMap;
  * and walker lists are lazy prefix-copies, and the per-site callee key
  * is hoisted across the self-call gates. Every rewrite decision is
  * unchanged.
+ *
+ * <p>Note [Tiered specialization budgets w296]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Budget tiers keyed only on body size: small HOF bodies (at most
+ * {@link #SMALL_HOF_BODY_NODES} nodes) may mint
+ * {@link #MAX_CLONES_PER_SMALL_HOF} clones where large bodies stop at
+ * {@link #MAX_CLONES_PER_HOF}, the per-document cap rises to
+ * {@link #MAX_TOTAL_CLONES}, and the HOF/lambda body ceilings, the
+ * clone-body wrapper budget, and the lambda call-site budget widen to
+ * the sizes downstream passes already admit. Tiers select only how
+ * many already-sound mappings mint; clone construction, substitution,
+ * capture repair, and the mint-time allocation audit are untouched, so
+ * {@code JstgVerify} capture safety is preserved by construction and
+ * any over-tier mapping keeps the generic call fail-closed.
  */
 public final class KnownHofSpecializePass implements JstgPass {
   /** Stable pass name for specs, stats, and lint attribution. */
   public static final String NAME = "known-hof-specialize";
 
-  /** Maximum distinct clones synthesized for one HOF (task contract). */
-  static final int MAX_CLONES_PER_HOF = 4;
+  /**
+   * Maximum distinct clones synthesized for one large HOF (task
+   * contract). Small HOF bodies earn the higher tier below: a clone of a
+   * 20-node body costs a twentieth of a 500-node clone, so a flat cap
+   * starves exactly the cheap, hot combinators that specialize best.
+   * See Note [Tiered specialization budgets w296].
+   */
+  static final int MAX_CLONES_PER_HOF = 6;
+
+  /** Maximum distinct clones for a small HOF body (see {@link #cloneCapFor}). */
+  static final int MAX_CLONES_PER_SMALL_HOF = 8;
+
+  /** Body-node ceiling of the small-HOF clone tier. */
+  static final int SMALL_HOF_BODY_NODES = 150;
 
   /** Maximum clones synthesized per document (code-size guard). */
-  static final int MAX_TOTAL_CLONES = 64;
+  static final int MAX_TOTAL_CLONES = 96;
 
   /** Maximum HOF body size (AST nodes) eligible for cloning. */
-  static final int MAX_HOF_BODY_NODES = 500;
+  static final int MAX_HOF_BODY_NODES = 640;
 
-  /** Maximum wrapper body size (AST nodes) eligible for beta-reduction. */
-  static final int MAX_WRAPPER_NODES = 16;
+  /**
+   * Maximum wrapper body size (AST nodes) eligible for beta-reduction
+   * inside a clone. Aligns with the multi-step cascades
+   * {@code SmallWrapperInlinePass} admits at top level; the per-clone
+   * beta-step guard below still bounds total expansion.
+   */
+  static final int MAX_WRAPPER_NODES = 32;
 
   /** Beta-reduction steps per clone body (termination guard). */
-  static final int MAX_BETA_STEPS = 50;
+  static final int MAX_BETA_STEPS = 64;
 
   /** Fixpoint rounds over the document (termination guard). */
   static final int MAX_ROUNDS = 3;
@@ -194,13 +225,13 @@ public final class KnownHofSpecializePass implements JstgPass {
    * Maximum free call sites of one specialized formal beta-reduced per
    * clone (code-size guard; further sites keep the generic call).
    */
-  static final int MAX_LAM_CALL_SITES = 8;
+  static final int MAX_LAM_CALL_SITES = 12;
 
   /**
    * Maximum body nodes of a local lambda eligible for specialization
    * (same budget as HOF bodies).
    */
-  static final int MAX_LAM_BODY_NODES = 500;
+  static final int MAX_LAM_BODY_NODES = 640;
 
   /** Update flag of an eligible function value or HOF (never a thunk alias). */
   private static final String UPDATE_REENTRANT = "reentrant";
@@ -469,9 +500,31 @@ public final class KnownHofSpecializePass implements JstgPass {
   private Set<String> extKeys;
   private final Map<String, TopFun> tops = new LinkedHashMap<>();
   private final Map<String, Integer> clonesPerHof = new HashMap<>();
+  /** Memoized HOF body-node counts for {@link #cloneCapFor} (one walk per HOF). */
+  private final Map<String, Integer> hofBodyNodes = new HashMap<>();
   private final Map<String, String> cloneForMapping = new LinkedHashMap<>();
   private final Set<String> mintedClones = new LinkedHashSet<>();
   private int totalClones;
+
+  /**
+   * Per-HOF clone cap under Note [Tiered specialization budgets w296]:
+   * bodies at or under {@link #SMALL_HOF_BODY_NODES} may mint up to
+   * {@link #MAX_CLONES_PER_SMALL_HOF} clones (each clone is cheap);
+   * larger bodies keep {@link #MAX_CLONES_PER_HOF}. The body-node count
+   * is walked once per HOF key and memoized for the round fixpoint.
+   * Purely a budget tier: every capture, arity, and FV-closedness gate
+   * downstream of this check is unchanged, so a refused clone and an
+   * admitted clone differ only in which mapping mint order reaches.
+   */
+  private int cloneCapFor(TopFun hof) {
+    String key = hof.bind().binder().id().key();
+    Integer cached = hofBodyNodes.get(key);
+    int nodes = cached == null ? countNodes(hof.closure().body()) : cached;
+    if (cached == null) {
+      hofBodyNodes.put(key, nodes);
+    }
+    return nodes <= SMALL_HOF_BODY_NODES ? MAX_CLONES_PER_SMALL_HOF : MAX_CLONES_PER_HOF;
+  }
 
   /** Lambda-free clone-count bump (avoids a per-clone {@code Integer::sum} capture). */
   private void bumpCloneCount(Bind hofBind) {
@@ -494,6 +547,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     totalClones = 0;
     tops.clear();
     clonesPerHof.clear();
+    hofBodyNodes.clear();
     cloneForMapping.clear();
     mintedClones.clear();
     unit = doc.unit();
@@ -2601,7 +2655,7 @@ public final class KnownHofSpecializePass implements JstgPass {
     String mapKey = hof.bind().binder().id().key() + "|" + mapping;
     String cloneKey = cloneForMapping.get(mapKey);
     if (cloneKey == null) {
-      if (clonesPerHof.getOrDefault(hof.bind().binder().id().key(), 0) >= MAX_CLONES_PER_HOF
+      if (clonesPerHof.getOrDefault(hof.bind().binder().id().key(), 0) >= cloneCapFor(hof)
           || totalClones >= MAX_TOTAL_CLONES) {
         return null;
       }

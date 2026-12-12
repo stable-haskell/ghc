@@ -72,7 +72,7 @@ import java.util.Set;
  *       Evaluation order is unchanged (X, then the taken Ei, then the
  *       taken Fj), so strictness, divergence, and tick scopes (the inner
  *       scrutinee may not be a {@code TickE}) are preserved. Size guard:
- *       at most 4 inner arms and at most 8 outer&times;inner copies.</li>
+ *       at most 6 inner arms and at most 12 outer&times;inner copies.</li>
  *   <li>{@code either-con-reduce}: {@code case (Con C args) of alts} selects
  *       the matching arm (data constructor by key, literal by value,
  *       {@code default} as fallback) and substitutes the atomic args for
@@ -97,7 +97,8 @@ import java.util.Set;
  *       original binding is kept (everything here is exported), so other
  *       sites are unaffected; in strict scrutinee position the inlined
  *       body is evaluated exactly once per site as before. Size guard: at
- *       most 64 nodes, alpha-freshened against every taken key.</li>
+ *       most 96 nodes (64 for a recursive unroll), alpha-freshened against
+ *       every taken key. See Note [Tiered callee budgets w296].</li>
  *   <li>Growth budget: each rewritten top-level closure stops iterating
  *       once its body exceeds three times (or 256 nodes more than) its
  *       initial size. This bounds the compounding a case-float cascade can
@@ -162,6 +163,22 @@ import java.util.Set;
  * {@code SmallWrapperInlinePass} and {@code KnownHofSpecializePass}
  * (See Note [Let freshening scope] in {@code SmallWrapperInlinePass}).
  *
+ * <p>Note [Tiered callee budgets w296]
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ * Scrutinee-inline and satellite budgets tier by shape instead of one
+ * flat cap: non-recursive callees admit {@code MAX_CALLEE_NODES} body
+ * nodes (they evaluate once in scrutinee position, so only code
+ * duplicates), recursive unrolls keep the tighter
+ * {@code MAX_REC_CALLEE_NODES} under the per-document unroll budget,
+ * satellite bodies admit {@code MAX_SAT_NODES}, and case-float admits
+ * wider nests ({@code MAX_INNER_ALTS} inner arms, {@code MAX_COPIES}
+ * outer&times;inner copies) under the unchanged per-binder growth cap.
+ * Self-reference resolves before the cap is charged
+ * ({@link #effectiveCalleeCap}), so a self-calling worker in a
+ * non-recursive group never earns the non-recursive tier. Freshening,
+ * substitution, FV-closedness, and tick discipline are untouched, so
+ * {@code JstgVerify} capture safety holds by construction.
+ *
  * <p>Note [B3 Opt Pass Throughput]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  * Throughput-only shapes: the sweep list and every scratch
@@ -183,13 +200,22 @@ public final class ConstructorSpecializePass implements JstgPass {
   private static final int MAX_ITERS = 25;
   private static final long GROWTH_COUNT_CAP = 1_000_000L;
   private static final long GROWTH_SLACK = 256L;
-  private static final int MAX_CALLEE_NODES = 64;
-  private static final int MAX_INNER_ALTS = 4;
-  private static final int MAX_COPIES = 8;
-  private static final int MAX_SAT_NODES = 32;
+  /**
+   * Body-node cap for a non-recursive scrutinee-inline callee. A
+   * non-recursive worker evaluated once in strict scrutinee position
+   * duplicates code, never work, so the cap tracks the sizes workers
+   * actually reach after tick wrapping; recursive callees keep the
+   * tighter tier below (see {@link #effectiveCalleeCap}).
+   */
+  private static final int MAX_CALLEE_NODES = 96;
+  /** Body-node cap for a recursive scrutinee unroll (pre-w296 flat cap). */
+  private static final int MAX_REC_CALLEE_NODES = 64;
+  private static final int MAX_INNER_ALTS = 6;
+  private static final int MAX_COPIES = 12;
+  private static final int MAX_SAT_NODES = 48;
   private static final int FRESH_BASE = 2000000;
   /** Per-document budget for recursive scrutinee unrolls (cascade guard). */
-  private static final int MAX_REC_UNROLLS = 32;
+  private static final int MAX_REC_UNROLLS = 48;
 
   @Override
   public String name() {
@@ -1530,18 +1556,23 @@ public final class ConstructorSpecializePass implements JstgPass {
     if (cl.args().size() != app.args().size()) {
       return null;
     }
-    if (nodeCount(cl.body(), MAX_CALLEE_NODES + 1) > MAX_CALLEE_NODES) {
+    // See Note [Tiered callee budgets w296]: a self-referring callee in a
+    // non-recursive group unrolls under the recursive tier exactly like
+    // a group-recursive one, so self-reference is resolved before the
+    // node cap is charged.
+    if (selfRefers(cl.body(), app.fun().key())) {
+      recursiveCallee = true;
+    }
+    if (recursiveCallee && (c.recUnrolls >= MAX_REC_UNROLLS || !containsCase(cl.body()))) {
+      return null;
+    }
+    int calleeCap = effectiveCalleeCap(recursiveCallee);
+    if (nodeCount(cl.body(), calleeCap + 1) > calleeCap) {
       return null;
     }
     // See Note [Ticked worker specialization]: a ticked callee body no
     // longer refuses here; freshenExpr renames through ticks and the
     // inlined copy evaluates each tick once in scrutinee position.
-    if (selfRefers(cl.body(), app.fun().key())) {
-      recursiveCallee = true;
-      if (c.recUnrolls >= MAX_REC_UNROLLS || !containsCase(cl.body())) {
-        return null;
-      }
-    }
     FreshClosure fresh = freshenClosure(c, cl);
     if (fresh == null || fresh.args().size() != app.args().size()) {
       return null;
@@ -1579,6 +1610,18 @@ public final class ConstructorSpecializePass implements JstgPass {
     ctx.recordMatch(NAME, SCRUT_INLINE);
     ctx.recordRewrite(NAME, SCRUT_INLINE);
     return new CaseE(inlined, ce.binder(), ce.altType(), ce.alts());
+  }
+
+  /**
+   * Scrutinee-inline body-node cap by recursion tier. See Note [Tiered
+   * callee budgets w296]: non-recursive workers (evaluated exactly once
+   * in scrutinee position, so inlining duplicates code only) earn
+   * {@link #MAX_CALLEE_NODES}; recursive unrolls keep the tighter
+   * {@link #MAX_REC_CALLEE_NODES} because each unroll re-exposes the
+   * callee's own recursive call to the next fixpoint sweep.
+   */
+  private static int effectiveCalleeCap(boolean recursiveCallee) {
+    return recursiveCallee ? MAX_REC_CALLEE_NODES : MAX_CALLEE_NODES;
   }
 
   /** True when some {@code CaseE} occurs in {@code e} (unroll progress gate). */
