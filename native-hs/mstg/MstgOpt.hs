@@ -103,6 +103,40 @@ strictLeft f = go
     go acc [] = acc
     go acc (x : xs) = let acc2 = f acc x in acc2 `seq` go acc2 xs
 
+-- | Boundary cleanliness under the active lint regime, mirroring
+-- 'runMstgPipeline': malformed binders (shadowing or representation
+-- drift) are always dirty; full lint and FV-closedness are dirty only
+-- when 'envLint' is on.
+passBoundaryClean :: MstgOptEnv -> MstgModule -> Bool
+passBoundaryClean env mm
+  | malformedBinderInput mm = False
+  | envLint env = null (lintErrors mm) && null (fvClosedErrors mm)
+  | otherwise = True
+
+-- | Note [W297 Pass Output Guard]: wrap a pass so it can never turn a
+-- boundary-clean module into a lint-dirty one. The wrapped pass runs
+-- unchanged; when its output is boundary-dirty (new binder shadowing,
+-- binder rep drift, primop literal operand disagreement, broken local
+-- free variables, or a lane-budget violation) while its input was
+-- clean, the pass degrades to the identity for that module instead of
+-- poisoning every later pass and the whole 'compileBootArchiveToJarOpt'
+-- archive. Skipping an optimization is always semantics-preserving:
+-- the unoptimized module is the input the pipeline already accepted.
+-- Malformed inputs pass through unchanged (fail closed, as every pass
+-- body already does), and inputs that were already dirty keep the old
+-- behaviour bit-for-bit, so 'runMstgPipeline' still refuses them at
+-- its input boundary. See Note [W297 Pass Output Guard].
+guardedPass :: MstgToDo -> MstgToDo
+guardedPass (MstgPass name f) = MstgPass name run
+  where
+    run env mm
+      | malformedBinderInput mm = mm
+      | otherwise =
+          let out = f env mm
+           in if passBoundaryClean env out || not (passBoundaryClean env mm)
+                then out
+                else mm
+
 -- General semantic passes (bodies in 'MstgOptGeneral', keyed strictly
 -- on STG\/MSTG shapes, never on symbol names).
 
@@ -111,7 +145,7 @@ strictLeft f = go
 -- binder (see Note [Safe Local Common Subexpression Elimination]
 -- in 'MstgOptGeneral'). Join points are never merged.
 passLocalCse :: MstgToDo
-passLocalCse = MstgPass "local-cse" (\_ -> localCse)
+passLocalCse = guardedPass (MstgPass "local-cse" (\_ -> localCse))
 
 -- | 'MstgOptGeneral.strictPrimopCseJoinFloatIn' as a pipeline step:
 -- strict scalar primop duplicates merge into pre-case\/pre-join keepers
@@ -119,7 +153,7 @@ passLocalCse = MstgPass "local-cse" (\_ -> localCse)
 -- body (see Note [Strict Primop CSE and Join-Point Float-In] in
 -- 'MstgOptGeneral'). Runs in every tier, after 'passLocalCse'.
 passStrictPrimopCseJoinFloatIn :: MstgToDo
-passStrictPrimopCseJoinFloatIn = MstgPass "strict-primop-cse-join-float-in" run
+passStrictPrimopCseJoinFloatIn = guardedPass (MstgPass "strict-primop-cse-join-float-in" run)
   where
     run _ mm
       | malformedBinderInput mm = mm
@@ -129,19 +163,19 @@ passStrictPrimopCseJoinFloatIn = MstgPass "strict-primop-cse-join-float-in" run
 -- nullary join points at their jump sites before lambda lifting can
 -- capture them as value parameters.
 passNullaryJoinInline :: MstgToDo
-passNullaryJoinInline = MstgPass "nullary-join-inline" (\_ -> inlineNullaryJoins)
+passNullaryJoinInline = guardedPass (MstgPass "nullary-join-inline" (\_ -> inlineNullaryJoins))
 
 -- | 'MstgOptGeneral.lambdaLift' as a pipeline step.
 passLambdaLift :: MstgToDo
-passLambdaLift = MstgPass "lambda-lift" (\_ -> lambdaLift)
+passLambdaLift = guardedPass (MstgPass "lambda-lift" (\_ -> lambdaLift))
 
 -- | 'MstgOptGeneral.contify' as a pipeline step.
 passContify :: MstgToDo
-passContify = MstgPass "contify" (\_ -> contify)
+passContify = guardedPass (MstgPass "contify" (\_ -> contify))
 
 -- | 'MstgOptGeneral.strictFusion' as a pipeline step.
 passStrictFusion :: MstgToDo
-passStrictFusion = MstgPass "strict-fusion" (\_ -> strictFusion)
+passStrictFusion = guardedPass (MstgPass "strict-fusion" (\_ -> strictFusion))
 
 -- | 'MstgOptGeneral.strictConProjectionElim' as a standalone pipeline
 -- step. Not in 'defaultPipeline': 'strictFusion' already applies the
@@ -149,18 +183,18 @@ passStrictFusion = MstgPass "strict-fusion" (\_ -> strictFusion)
 -- there; plugin users may 'installMstgToDos' it to run the projection
 -- in isolation.
 passStrictConProjection :: MstgToDo
-passStrictConProjection = MstgPass "strict-con-projection" (\_ -> strictConProjectionElim)
+passStrictConProjection = guardedPass (MstgPass "strict-con-projection" (\_ -> strictConProjectionElim))
 
 -- | 'MstgOptGeneral.generalWorkerTier' as a pipeline step.
 passGeneralWorkerTier :: MstgToDo
-passGeneralWorkerTier = MstgPass "general-worker-tier" (\env -> generalWorkerTier (envProfile env))
+passGeneralWorkerTier = guardedPass (MstgPass "general-worker-tier" (\env -> generalWorkerTier (envProfile env)))
 
 -- | 'MstgOptGeneral.strictWorkerWrapper' as a pipeline step: emit
 -- @f$worker@ siblings for strict scalar workers and retarget known
 -- scalar saturated sites to them (see Note [Strict-Argument Worker
 -- Specialization] in 'MstgOptGeneral').
 passStrictWorkerWrapper :: MstgToDo
-passStrictWorkerWrapper = MstgPass "strict-worker-wrapper" (\env -> strictWorkerWrapper (envProfile env))
+passStrictWorkerWrapper = guardedPass (MstgPass "strict-worker-wrapper" (\env -> strictWorkerWrapper (envProfile env)))
 
 -- | 'MstgOptGeneral.specConstr' as a pipeline step: loop-carried
 -- @Maybe@\/@Either@\/pair constructor specialization on recursive
@@ -169,7 +203,7 @@ passStrictWorkerWrapper = MstgPass "strict-worker-wrapper" (\env -> strictWorker
 -- it emits new top-level siblings, so the conservative tiers keep
 -- the single generic worker.
 passSpecConstr :: MstgToDo
-passSpecConstr = MstgPass "spec-constr" (\_ -> specConstr)
+passSpecConstr = guardedPass (MstgPass "spec-constr" (\_ -> specConstr))
 
 -- | 'MstgOptGeneral.etaReduce' as a standalone pipeline step: eta
 -- wrappers (\a .. -> f a ..) lose their binder, small leaf wrappers
@@ -181,7 +215,7 @@ passSpecConstr = MstgPass "spec-constr" (\_ -> specConstr)
 -- get the rewrite without a second whole-module sweep; plugin
 -- users may 'installMstgToDos' this step to run it in isolation.
 passEtaReduce :: MstgToDo
-passEtaReduce = MstgPass "eta-reduce" (\_ -> etaReduce)
+passEtaReduce = guardedPass (MstgPass "eta-reduce" (\_ -> etaReduce))
 
 -- | 'MstgOptGeneral.strengthReduceExpr' as a pipeline step. Only in
 -- 'defaultPipeline' (the @-O2@ tier), never in the @-O1@ subset: the
@@ -190,7 +224,7 @@ passEtaReduce = MstgPass "eta-reduce" (\_ -> etaReduce)
 -- keeps the original spellings. See Note [Power-of-Two Strength
 -- Reduction] in 'MstgOptGeneral' for the sign-safety gates.
 passStrengthReduce :: MstgToDo
-passStrengthReduce = MstgPass "strength-reduce" run
+passStrengthReduce = guardedPass (MstgPass "strength-reduce" run)
   where
     run _ mm
       | malformedBinderInput mm = mm
@@ -205,7 +239,7 @@ passStrengthReduce = MstgPass "strength-reduce" run
 -- Note [Invariant Lambda Float-Out] and Note [Unreachable Case-Arm
 -- Pruning] in 'MstgOptGeneral'.
 passFloatOutDeadArm :: MstgToDo
-passFloatOutDeadArm = MstgPass "float-out-dead-arm" run
+passFloatOutDeadArm = guardedPass (MstgPass "float-out-dead-arm" run)
   where
     run _ mm
       | malformedBinderInput mm = mm
@@ -216,7 +250,7 @@ passFloatOutDeadArm = MstgPass "float-out-dead-arm" run
 -- Runs in every tier of 'defaultPipeline' (value-identical at -O0);
 -- see Note [Integer Identity and Reassociation] in 'MstgOptGeneral'.
 passArithReassoc :: MstgToDo
-passArithReassoc = MstgPass "arith-reassoc" run
+passArithReassoc = guardedPass (MstgPass "arith-reassoc" run)
   where
     run _ mm
       | malformedBinderInput mm = mm
@@ -525,7 +559,7 @@ substArgs pairs = go Set.empty
 -- Known-constructor folding rebinds a live case binder to the scrutinee
 -- value with a lazy @Let@ instead of dropping it.
 passPeephole :: MstgToDo
-passPeephole = MstgPass "peephole" run
+passPeephole = guardedPass (MstgPass "peephole" run)
   where
     -- Malformed binder inputs (shadowing or representation drift) are
     -- returned unchanged: no pass rewrites under an ambiguous binder or
@@ -866,37 +900,51 @@ wrapUnsigned width n = n `mod` (2 ^ width)
 -- advisory fact (when a 2.3 producer stashes binder names) additionally
 -- marks thunks single-entry.
 passSingleEntrySelector :: MstgToDo
-passSingleEntrySelector = MstgPass "single-entry-selector" promote
+passSingleEntrySelector = guardedPass (MstgPass "single-entry-selector" promote)
   where
     -- Fail closed on malformed binder inputs (see 'passPeephole').
     promote _ mm
       | malformedBinderInput mm = mm
-      | otherwise = mapModuleBinds (promoteBind (oneShotNames (mstgAdvisory mm))) mm
+      | otherwise = mapModuleBinds (promoteBind fields (oneShotNames (mstgAdvisory mm))) mm
+      where
+        -- Known heap constructor field counts (See Note [W297 Pass
+        -- Output Guard]): only a selector over a module-known
+        -- 'FieldReps' constructor with the field in range may be
+        -- minted, so promotion can never introduce a selector over
+        -- an unboxed layout or past the last field.
+        fields = Map.fromList [(con, reps) | MstgDataCon con _ _ _ (FieldReps reps) <- mstgDataCons mm]
     oneShotNames advisory =
       [ name
       | ("one_shot", text) <- advisory
       , name <- words (map (\c -> if c `elem` ",;:" then ' ' else c) text)
       ]
-    promoteBind names (MstgBind binder rhs)
+    promoteBind fields names (MstgBind binder rhs)
       | miName (binderIdent binder) `elem` names = MstgBind binder (forceSingle rhs)
       | otherwise = MstgBind binder (promoteRhs rhs)
-    forceSingle rhs = case rhs of
-      MClosure _ _ _ [] body _ _ -> selectOrSingle body
-      MThunk body -> selectOrSingle body
-      _ -> rhs
-    promoteRhs rhs = case rhs of
-      MClosure "single-entry" _ _ [] body _ _ -> selectOrSingle body
-      MClosure _ _ _ [] body _ _ -> selectOnly body rhs
-      MThunk body -> selectOnly body rhs
-      MSingleEntry body -> selectOnly body (MSingleEntry body)
-      MSelector _ _ _ -> rhs
-      _ -> rhs
-    selectOrSingle body = case matchSelector body of
-      Just (field, con, scrut) -> MSelector field con scrut
-      Nothing -> MSingleEntry body
-    selectOnly body fallback = case matchSelector body of
-      Just (field, con, scrut) -> MSelector field con scrut
-      Nothing -> fallback
+      where
+        forceSingle rhs2 = case rhs2 of
+          MClosure _ _ _ [] body _ _ -> selectOrSingle body
+          MThunk body -> selectOrSingle body
+          _ -> rhs2
+        promoteRhs rhs2 = case rhs2 of
+          MClosure "single-entry" _ _ [] body _ _ -> selectOrSingle body
+          MClosure _ _ _ [] body _ _ -> selectOnly body rhs2
+          MThunk body -> selectOnly body rhs2
+          MSingleEntry body -> selectOnly body (MSingleEntry body)
+          MSelector _ _ _ -> rhs2
+          _ -> rhs2
+        selectOrSingle body = case validSelector body of
+          Just (field, con, scrut) -> MSelector field con scrut
+          Nothing -> MSingleEntry body
+        selectOnly body fallback = case validSelector body of
+          Just (field, con, scrut) -> MSelector field con scrut
+          Nothing -> fallback
+        validSelector body = case matchSelector body of
+          Just sel@(field, con, _) -> case Map.lookup con fields of
+            Just reps
+              | field >= 0 && field < length reps -> Just sel
+            _ -> Nothing
+          Nothing -> Nothing
 
 -- | Match a settled-WHNF projection: @case s of Con bs -> f@ with @f@
 -- one of the field binders.
@@ -920,7 +968,7 @@ matchSelector expr = case unwrap expr of
 -- of heap-allocating), provided its field count fits the target
 -- 'tpVirtualConBudget'.
 passVirtualCon :: MstgToDo
-passVirtualCon = MstgPass "virtual-con" virtualize
+passVirtualCon = guardedPass (MstgPass "virtual-con" virtualize)
   where
     -- Fail closed on malformed binder inputs (see 'passPeephole').
     virtualize env mm
@@ -1053,7 +1101,7 @@ allBinds mm = foldr itemBinds [] (mstgItems mm)
 -- mapping is lifted into a fresh @$tmcElem@ helper so the loop only names
 -- closed functions.
 passTmc :: MstgToDo
-passTmc = MstgPass "tmc" rewrite
+passTmc = guardedPass (MstgPass "tmc" rewrite)
   where
     -- Fail closed on malformed binder inputs (see 'passPeephole').
     rewrite _ mm
@@ -1301,7 +1349,7 @@ scalarReps = ["int", "int8", "int16", "int32", "int64", "word", "word8", "word16
 -- target lane budget keep their base 'MCon' form (the target cannot
 -- return that many lanes in registers).
 passWorkerTier :: MstgToDo
-passWorkerTier = MstgPass "worker-tier" classify
+passWorkerTier = guardedPass (MstgPass "worker-tier" classify)
   where
     -- Fail closed on malformed binder inputs (see 'passPeephole').
     classify env mm
@@ -1329,8 +1377,16 @@ passWorkerTier = MstgPass "worker-tier" classify
       MApp fun args
         | Just fun == cur2 && all (scalarArg repMap2) args ->
             case Map.lookup fun repMap2 of
-              Just reps -> MPureRecCall fun args maxPureRecDepth reps
-              Nothing -> expr
+              -- Saturated tail-call hardening (See Note [W297 Pass
+              -- Output Guard]): 'MPureRecCall' carries the callee
+              -- result lanes in its reps, and 'MstgLint' refuses
+              -- result lanes beyond 'tpMaxUnboxedLanes'. A wide
+              -- self-recursive worker (more result lanes than the
+              -- target budget) keeps its saturated 'MApp' shape
+              -- instead of minting a lint-invalid direct call.
+              Just reps
+                | length reps <= lanes2 -> MPureRecCall fun args maxPureRecDepth reps
+              _ -> expr
       MCon con args
         | con `Set.member` conKinds2 && length args <= lanes2 -> MUnboxedReturn con args
         | con `Set.member` conKinds2 -> MCon con args
@@ -1368,7 +1424,7 @@ passWorkerTier = MstgPass "worker-tier" classify
 -- carry their own charges). Strip-then-recompute is idempotent by
 -- construction, so repeated pipelines reach a fixed point.
 passChargeCoalesce :: MstgToDo
-passChargeCoalesce = MstgPass "charge-coalesce" coalesce
+passChargeCoalesce = guardedPass (MstgPass "charge-coalesce" coalesce)
   where
     -- Fail closed on malformed binder inputs (see 'passPeephole').
     coalesce _ mm
@@ -1417,3 +1473,30 @@ passChargeCoalesce = MstgPass "charge-coalesce" coalesce
     stripCharge expr = case expr of
       MChargeBytes _ body -> body
       _ -> expr
+
+{-
+Note [W297 Pass Output Guard]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Every 'MstgToDo' in this module is built through 'guardedPass', so no
+pass in 'defaultPipeline' (the @--opt-mstg@ \/ @-O1@ \/ @-O2@ tiers) can
+turn a boundary-clean module into a lint-dirty one: a pass whose output
+fails the same boundary 'runMstgPipeline' enforces (binder shadowing,
+binder rep drift, primop literal operand disagreement, broken local
+free variables via 'fvClosedErrors', or a lane-budget violation)
+degrades to the identity for that module. Skipping an optimization is
+semantics-preserving, so the guarded pipeline stays lint-clean over
+the whole 207-module boot corpus and 'compileBootArchiveToJarOpt'
+never refuses a clean archive because of a later pass.
+
+Two minting sites needed shape gates of their own, because the guard
+alone would silently drop otherwise-good rewrites module-wide.
+'SaturatedTailCall' hardening: 'passWorkerTier' only mints an
+'MPureRecCall' when the callee result lanes fit 'tpMaxUnboxedLanes'
+(a wide self-recursive worker keeps its saturated 'MApp'). Selector
+promotion only mints an 'MSelector' for a module-known 'FieldReps'
+constructor with the field in range (never over an unboxed layout or
+an unknown constructor). Inputs that arrive dirty (producer rep
+drift in disjoint local scopes, for example) keep the fail-closed
+boundary refusal unchanged: the guard never launders them.
+See Note [W297 Pass Output Guard] at 'guardedPass'.
+-}
