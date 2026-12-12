@@ -11,10 +11,16 @@ Even more importantly, stock build-cabal-mhs.sh runs every checkpoint
 stage with `-c -o "$MHS_WORK_DIR/${name}.c"` and then deletes the .c
 file, which forces mhs to load ~190MB of combinators into RAM on every
 stage reload. Switching the MicroHs checkout to our patched d9029a6a
-(v0.17.10.0) series (0001..0041, including the split combinator sidecar)
+(v0.17.10.0) series (0001..0042, including the split combinator sidecar)
 and running intermediate checkpoints with `-fno-code` keeps combinators
 on disk until the final link, eliminating both swap-stalls and
 `ERR: heap exhausted` on Darwin. Linux does not run this script.
+
+cabal's base-compat.patch was written against MicroHs 0.17.3.0 and no
+longer applies to v0.17.10.0 (upstream absorbed the System.Directory /
+System.Environment.Blank changes). The rewrite below points the apply
+at bootstrap/mhs/base-compat-v01710.patch, regenerated against the
+patched v0.17.10.0 tree.
 """
 
 import sys
@@ -36,6 +42,8 @@ OLD_SELF_CMD = 'MHSDIR=. ./bin/mhs -z -i -imhs -isrc -i"$stage0_shim" -ilib -ili
 NEW_SELF_CMD = 'MHSDIR=. ./bin/mhs +RTS -H150M -RTS -z -i -imhs -isrc -i"$stage0_shim" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c'
 OLD_STEP_CMD = '"$MHS_BIN" +RTS -H600M -K64M -RTS "${flags[@]}" -c -o "$MHS_WORK_DIR/${name}.c" "$mod"'
 NEW_STEP_CMD = '"$MHS_BIN" +RTS -H400M -K8M -g240M -RTS "${flags[@]}" -fno-code "$mod"'
+OLD_BASE_COMPAT = '"$REPO_ROOT/bootstrap/mhs/base-compat.patch"'
+NEW_BASE_COMPAT = '"$GITHUB_WORKSPACE/bootstrap/mhs/base-compat-v01710.patch"'
 
 # Must stay live. Commenting these out folds their modules into the link.
 STAGES = (
@@ -68,10 +76,20 @@ def rewrite(text: str) -> str:
         die(f"expected one step_mhs compile command, found {text.count(OLD_STEP_CMD)}")
     if text.count(OLD_SELF_CMD) != 1:
         die(f"expected one self-compile command, found {text.count(OLD_SELF_CMD)}")
+    old_apply_check = f'git -C "$MHS_SRC_DIR" apply --directory=lib --check {OLD_BASE_COMPAT}'
+    new_apply_check = f'git -C "$MHS_SRC_DIR" apply --directory=lib --check {NEW_BASE_COMPAT}'
+    old_apply = f'git -C "$MHS_SRC_DIR" apply --directory=lib {OLD_BASE_COMPAT}'
+    new_apply = f'git -C "$MHS_SRC_DIR" apply --directory=lib {NEW_BASE_COMPAT}'
+    if text.count(old_apply_check) != 1:
+        die(f"expected one base-compat --check, found {text.count(old_apply_check)}")
+    if text.count(old_apply) != 1:
+        die(f"expected one base-compat apply, found {text.count(old_apply)}")
     text = text.replace(OLD_COMMIT, NEW_COMMIT, 1)
     text = text.replace(CHECKOUT, APPLY_PATCHES, 1)
     text = text.replace(OLD_SELF_CMD, NEW_SELF_CMD, 1)
     text = text.replace(OLD_STEP_CMD, NEW_STEP_CMD, 1)
+    text = text.replace(old_apply_check, new_apply_check, 1)
+    text = text.replace(old_apply, new_apply, 1)
     n = text.count(OLD)
     if n != 3:
         die(f"expected 3 remaining {OLD} sites, found {n}")

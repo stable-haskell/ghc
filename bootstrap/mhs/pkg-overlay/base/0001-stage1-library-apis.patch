@@ -1,6 +1,8 @@
+diff --git a/AllOfLib.hs b/AllOfLib.hs
+index bf83e82..da78231 100644
 --- a/AllOfLib.hs
 +++ b/AllOfLib.hs
-@@ -14,7 +14,7 @@
+@@ -14,7 +14,7 @@ import Control.DeepSeq.Class
  import Control.Error
  import Control.Exception
  import Control.Exception.Internal
@@ -9,7 +11,7 @@
  import Control.Monad.Fail
  import Control.Monad.IO.Class
  import Control.Monad.ST
-@@ -81,7 +81,7 @@
+@@ -81,7 +81,7 @@ import Data.Integer_Type
  import Data.Integral
  import Data.Ix
  import Data.Kind
@@ -18,9 +20,11 @@
  import Data.List_Type
  import Data.Maybe
  import Data.Maybe_Type
+diff --git a/Control/Arrow.hs b/Control/Arrow.hs
+index 2f46d29..4d9f5ab 100644
 --- a/Control/Arrow.hs
 +++ b/Control/Arrow.hs
-@@ -33,7 +33,7 @@
+@@ -33,7 +33,7 @@ module Control.Arrow
  import Prelude hiding ((.), id)
  import Control.Applicative
  import Control.Category
@@ -29,9 +33,27 @@
  import Control.Monad.Fix
  
  infixr 5 <+>
+diff --git a/Control/Concurrent.hs b/Control/Concurrent.hs
+index 67f744d..33c1174 100644
+--- a/Control/Concurrent.hs
++++ b/Control/Concurrent.hs
+@@ -81,11 +81,6 @@ forkIOWithUnmask io = mask_ (forkIO (io unsafeUnmask))
+ killThread :: ThreadId -> IO ()
+ killThread tid = throwTo tid ThreadKilled
+ 
+-primThrowTo :: ThreadId -> SomeException -> IO ()
+-primThrowTo = _primitive "IO.throwto"
+-
+-throwTo :: Exception e => ThreadId -> e -> IO ()
+-throwTo thid ex = primThrowTo thid (toException ex)
+ 
+ yield :: IO ()
+ yield = primYield
+diff --git a/Control/Concurrent/QSemN.hs b/Control/Concurrent/QSemN.hs
+index ef362ff..b411ea0 100644
 --- a/Control/Concurrent/QSemN.hs
 +++ b/Control/Concurrent/QSemN.hs
-@@ -27,7 +27,7 @@
+@@ -27,7 +27,7 @@ module Control.Concurrent.QSemN
  import Control.Concurrent.MVar ( MVar, newEmptyMVar, takeMVar
                            , tryPutMVar, isEmptyMVar)
  import Control.Exception
@@ -40,31 +62,11 @@
  import Data.IORef (IORef, newIORef, atomicModifyIORef)
  import System.IO.Unsafe (unsafePerformIO)
  
---- a/Control/Concurrent/STM/Internal/Set.hs
-+++ b/Control/Concurrent/STM/Internal/Set.hs
-@@ -9,7 +9,7 @@
-   (\\),
-   ) where
- import Prelude hiding(union)
--import qualified Data.List
-+import qualified Data.List.Internal as Data.List
- 
- newtype Set a = Set [a]
- 
---- a/Control/Concurrent/STM/Internal/TVar.hs
-+++ b/Control/Concurrent/STM/Internal/TVar.hs
-@@ -27,7 +27,7 @@
- import Prelude hiding(catch)
- import System.IO.Unsafe
- import Data.IORef
--import qualified Data.List
-+import qualified Data.List.Internal
- import Control.Concurrent.STM.Internal.Map as Map
- import Control.Concurrent.STM.Internal.Set as Set
- import Control.Concurrent
+diff --git a/Control/Concurrent/STM/Internal.hs b/Control/Concurrent/STM/Internal.hs
+index 4e3227f..cdcf027 100644
 --- a/Control/Concurrent/STM/Internal.hs
 +++ b/Control/Concurrent/STM/Internal.hs
-@@ -32,7 +32,7 @@
+@@ -33,7 +33,7 @@ import Control.Concurrent.STM.Internal.TVar
  import Control.Concurrent.STM.Internal.TransactionLog
  import qualified Control.Concurrent.STM.Internal.Map as Map
  import qualified Control.Concurrent.STM.Internal.Set as Set
@@ -73,9 +75,37 @@
  import Data.IORef
  import Data.Maybe
  import Data.Typeable     
+diff --git a/Control/Concurrent/STM/Internal/Set.hs b/Control/Concurrent/STM/Internal/Set.hs
+index a973e5d..67f4177 100644
+--- a/Control/Concurrent/STM/Internal/Set.hs
++++ b/Control/Concurrent/STM/Internal/Set.hs
+@@ -9,7 +9,7 @@ module Control.Concurrent.STM.Internal.Set(
+   (\\),
+   ) where
+ import Prelude hiding(union)
+-import qualified Data.List
++import qualified Data.List.Internal as Data.List
+ 
+ newtype Set a = Set [a]
+ 
+diff --git a/Control/Concurrent/STM/Internal/TVar.hs b/Control/Concurrent/STM/Internal/TVar.hs
+index 656a731..f1b7e75 100644
+--- a/Control/Concurrent/STM/Internal/TVar.hs
++++ b/Control/Concurrent/STM/Internal/TVar.hs
+@@ -27,7 +27,7 @@ module Control.Concurrent.STM.Internal.TVar (
+ import Prelude hiding(catch)
+ import System.IO.Unsafe
+ import Data.IORef
+-import qualified Data.List
++import qualified Data.List.Internal
+ import Control.Concurrent.STM.Internal.Map as Map
+ import Control.Concurrent.STM.Internal.Set as Set
+ import Control.Concurrent
+diff --git a/Control/Concurrent/STM/STMMonad.hs b/Control/Concurrent/STM/STMMonad.hs
+index dda056f..fd56e13 100644
 --- a/Control/Concurrent/STM/STMMonad.hs
 +++ b/Control/Concurrent/STM/STMMonad.hs
-@@ -34,12 +34,12 @@
+@@ -34,12 +34,12 @@ module Control.Concurrent.STM.STMMonad (
  import Prelude hiding(catch)
  import System.IO.Unsafe
  import Data.IORef
@@ -90,9 +120,11 @@
  import Data.Maybe
  import Data.Typeable
  import Control.Concurrent.STM.Internal
+diff --git a/Control/Concurrent/STM/TBQueue.hs b/Control/Concurrent/STM/TBQueue.hs
+index 716bdbb..f628be5 100644
 --- a/Control/Concurrent/STM/TBQueue.hs
 +++ b/Control/Concurrent/STM/TBQueue.hs
-@@ -37,7 +37,7 @@
+@@ -37,7 +37,7 @@ module Control.Concurrent.STM.TBQueue (
      capacityTBQueue,
    ) where
  import Control.Concurrent.STM.STMMonad
@@ -101,9 +133,11 @@
  import Numeric.Natural (Natural)
  import Prelude         hiding (read)
  
+diff --git a/Control/Concurrent/STM/TQueue.hs b/Control/Concurrent/STM/TQueue.hs
+index 29b17f3..751b44b 100644
 --- a/Control/Concurrent/STM/TQueue.hs
 +++ b/Control/Concurrent/STM/TQueue.hs
-@@ -39,7 +39,7 @@
+@@ -39,7 +39,7 @@ module Control.Concurrent.STM.TQueue (
          isEmptyTQueue,
    ) where
  import Control.Concurrent.STM.STMMonad
@@ -112,23 +146,11 @@
  
  -- | 'TQueue' is an abstract type representing an unbounded FIFO channel.
  --
---- a/Control/Concurrent.hs
-+++ b/Control/Concurrent.hs
-@@ -83,11 +83,6 @@
- killThread :: ThreadId -> IO ()
- killThread tid = throwTo tid ThreadKilled
- 
--primThrowTo :: ThreadId -> SomeException -> IO ()
--primThrowTo = _primitive "IO.throwto"
--
--throwTo :: Exception e => ThreadId -> e -> IO ()
--throwTo thid ex = primThrowTo thid (toException ex)
- 
- yield :: IO ()
- yield = primYield
+diff --git a/Control/DeepSeq.hs b/Control/DeepSeq.hs
+index f3292f5..01e91be 100644
 --- a/Control/DeepSeq.hs
 +++ b/Control/DeepSeq.hs
-@@ -11,7 +11,7 @@
+@@ -11,7 +11,7 @@ module Control.DeepSeq (
  import qualified Prelude()
  import Control.Applicative
  import Control.DeepSeq.Class
@@ -137,7 +159,7 @@
  import Data.Bool
  import Data.Char
  import Data.Complex
-@@ -22,7 +22,7 @@
+@@ -22,7 +22,7 @@ import Data.Float
  import Data.Function
  import Data.Int
  import Data.Integer
@@ -146,9 +168,11 @@
  import Data.List.NonEmpty
  import Data.Maybe
  import Data.Ord
+diff --git a/Control/Exception.hs b/Control/Exception.hs
+index c1cbac7..6fe1994 100644
 --- a/Control/Exception.hs
 +++ b/Control/Exception.hs
-@@ -15,7 +15,7 @@
+@@ -15,7 +15,7 @@ module Control.Exception(
  
    try,
    tryJust,
@@ -157,7 +181,7 @@
    onException,
    displaySomeException,
    evaluate,
-@@ -47,9 +47,10 @@
+@@ -47,9 +47,10 @@ module Control.Exception(
    --
    ioError, IOException,
    --
@@ -169,7 +193,7 @@
  import Control.Exception.Internal
  import {-# SOURCE #-} Data.Typeable
  import System.IO.Error(ioError, IOException)
-@@ -176,3 +177,16 @@
+@@ -176,3 +177,16 @@ instance Exception AssertionFailed
  
  instance Show AssertionFailed where
    showsPrec _ (AssertionFailed err) = showString err
@@ -186,9 +210,11 @@
 +
 +instance Show FixIOException where
 +  showsPrec _ FixIOException = showString "cyclic evaluation in fixIO"
+diff --git a/Control/Monad/Fail.hs b/Control/Monad/Fail.hs
+index cc75321..7eb1f95 100644
 --- a/Control/Monad/Fail.hs
 +++ b/Control/Monad/Fail.hs
-@@ -3,7 +3,7 @@
+@@ -3,7 +3,7 @@ import qualified Prelude()              -- do not import Prelude
  import Primitives
  import Control.Applicative
  import Control.Error
@@ -197,9 +223,11 @@
  import Data.Char
  import Data.List_Type
  import {-# SOURCE #-} Data.Typeable
+diff --git a/Control/Monad/Fix.hs b/Control/Monad/Fix.hs
+index 126fd2d..4f67e4e 100644
 --- a/Control/Monad/Fix.hs
 +++ b/Control/Monad/Fix.hs
-@@ -5,7 +5,7 @@
+@@ -5,7 +5,7 @@ module Control.Monad.Fix(
    ) where
  import qualified Prelude()
  import MiniPrelude
@@ -208,9 +236,11 @@
  import Data.Function(fix)
  import Data.Functor.Identity
  import Data.List.NonEmpty(NonEmpty(..))
+diff --git a/Control/Monad/IO/Class.hs b/Control/Monad/IO/Class.hs
+index 95ab9a8..c4a4792 100644
 --- a/Control/Monad/IO/Class.hs
 +++ b/Control/Monad/IO/Class.hs
-@@ -2,7 +2,7 @@
+@@ -2,7 +2,7 @@ module Control.Monad.IO.Class (MonadIO(..)) where
  import qualified Prelude()
  import Data.Char
  import Control.Applicative
@@ -219,6 +249,8 @@
  import System.IO
  import {-# SOURCE #-} Data.Typeable
  
+diff --git a/Control/Monad/Internal.hs b/Control/Monad/Internal.hs
+index 686bd8f..972c257 100644
 --- a/Control/Monad/Internal.hs
 +++ b/Control/Monad/Internal.hs
 @@ -1,6 +1,6 @@
@@ -229,7 +261,7 @@
    Functor(..),
    Monad(..),
    MonadPlus(..),
-@@ -44,7 +44,7 @@
+@@ -44,7 +44,7 @@ import Data.Bool
  import Data.Char_Type
  import Data.Function
  import Data.Functor hiding(unzip)
@@ -238,9 +270,11 @@
  import Data.Monoid.Internal
  import Data.Ord
  import Data.Tuple (Solo(..))
+diff --git a/Data/Bits.hs b/Data/Bits.hs
+index 4141fad..236bd0d 100644
 --- a/Data/Bits.hs
 +++ b/Data/Bits.hs
-@@ -14,7 +14,7 @@
+@@ -14,7 +14,7 @@ import qualified Prelude()              -- do not import Prelude
  import MiniPrelude
  import Data.Bits.Base
  import Data.Bounded
@@ -249,93 +283,11 @@
  import Mhs.Builtin
  
  oneBits :: (FiniteBits a) => a
---- a/Data/ByteString/Builder.hs
-+++ b/Data/ByteString/Builder.hs
-@@ -53,7 +53,7 @@
- import Data.ByteString.Lazy as L
- import Data.ByteString.Short.Internal (ShortByteString, fromShort)
- import Data.Char (ord)
--import qualified Data.List as List
-+import qualified Data.List.Internal as List
- import Data.Int
- import Data.Word
- import Data.Word.Word8 (intToWord8)
---- a/Data/ByteString/Char8.hs
-+++ b/Data/ByteString/Char8.hs
-@@ -181,7 +181,7 @@
-         B.sort,
- 
-         -- * Reading from ByteStrings
--        --readInt,
-+        readInt,
-         --readInt64,
-         --readInt32,
-         --readInt16,
-@@ -248,6 +248,8 @@
- import qualified Data.ByteString as B
- import qualified Data.ByteString.Unsafe as B
- import Data.ByteString.Internal (c2w, w2c)
-+import Data.Bounded (minBound, maxBound)
-+import Data.Integer (Integer)
- import Data.Word.Word8 (Word8)
- import System.IO.Base (Handle, stdout)
- 
-@@ -489,3 +491,19 @@
- 
- putStrLn :: ByteString -> IO ()
- putStrLn = hPutStrLn stdout
-+
-+readInt :: ByteString -> Maybe (Int, ByteString)
-+readInt input = case B.uncons input of
-+  Just (45, rest) -> decimal negate rest
-+  Just (43, rest) -> decimal id rest
-+  _ -> decimal id input
-+  where
-+    decimal sign bytes
-+      | B.null digits = Nothing
-+      | n < fromIntegral (minBound :: Int) = Nothing
-+      | n > fromIntegral (maxBound :: Int) = Nothing
-+      | otherwise = Just (fromIntegral n, rest)
-+      where
-+        (digits, rest) = B.span (\c -> c >= 48 && c <= 57) bytes
-+        n = sign (B.foldl' step (0 :: Integer) digits)
-+        step acc c = acc * 10 + fromIntegral c - 48
---- a/Data/ByteString/Internal.hs
-+++ b/Data/ByteString/Internal.hs
-@@ -8,7 +8,7 @@
- import Data.Eq
- import Data.Function
- import Data.Int.Int
--import Data.List (map)
-+import Data.List.Internal (map)
- import Data.List_Type
- import Data.Monoid.Internal
- import Data.Num
---- a/Data/ByteString/Lazy/Char8.hs
-+++ b/Data/ByteString/Lazy/Char8.hs
-@@ -237,7 +237,7 @@
- import Data.ByteString.Internal (c2w, w2c)
- 
- import Data.Int (Int64)
--import qualified Data.List as List
-+import qualified Data.List.Internal as List
- 
- import System.IO.Base (Handle, stdout)
- 
---- a/Data/ByteString/Lazy.hs
-+++ b/Data/ByteString/Lazy.hs
-@@ -225,7 +225,7 @@
- import qualified Data.ByteString as S
- import qualified Data.ByteString.Unsafe as S
- import Data.ByteString.Lazy.Internal
--import qualified Data.List as List
-+import qualified Data.List.Internal as List
- import Data.List.NonEmpty (NonEmpty(..))
- import qualified Data.List.NonEmpty as NE
- import Data.Int.Int64 (Int64)
+diff --git a/Data/ByteString.hs b/Data/ByteString.hs
+index 943dd7b..e19d73d 100644
 --- a/Data/ByteString.hs
 +++ b/Data/ByteString.hs
-@@ -155,7 +155,7 @@
+@@ -155,7 +155,7 @@ module Data.ByteString(
  
  import qualified Prelude()
  import MiniPrelude as P hiding(null, length)
@@ -344,7 +296,7 @@
  
  import Control.Exception (evaluate)
  import Control.Monad.Fail
-@@ -176,6 +176,8 @@
+@@ -176,6 +176,8 @@ import Foreign.Ptr (Ptr, castPtr)
  import Foreign.Storable (pokeByteOff)
  import System.IO.Base(Handle, IOMode(..), hClose, openBinaryFile, stdin, stdout)
  import qualified System.IO.Base as P
@@ -353,7 +305,7 @@
  import System.IO.Internal(BFILE, withHandleRd, withHandleWr)
  import qualified Text.Read.Lex as L
  import Text.Read
-@@ -590,7 +592,19 @@
+@@ -590,7 +592,19 @@ hGetNonBlocking :: Handle -> Int -> IO ByteString
  hGetNonBlocking h i = bsUnimp "hGetNonBlocking"
  
  hGetSome :: Handle -> Int -> IO ByteString
@@ -373,10 +325,106 @@
 +foreign import ccall "filesizeb" c_filesizeb :: Ptr BFILE -> IO Int64
  
  hGetContents :: Handle -> IO ByteString
- hGetContents h =
+ hGetContents h = do
+diff --git a/Data/ByteString/Builder.hs b/Data/ByteString/Builder.hs
+index b4c94aa..83a9d49 100644
+--- a/Data/ByteString/Builder.hs
++++ b/Data/ByteString/Builder.hs
+@@ -53,7 +53,7 @@ import Data.ByteString.Builder.Internal
+ import Data.ByteString.Lazy as L
+ import Data.ByteString.Short.Internal (ShortByteString, fromShort)
+ import Data.Char (ord)
+-import qualified Data.List as List
++import qualified Data.List.Internal as List
+ import Data.Int
+ import Data.Word
+ import Data.Word.Word8 (intToWord8)
+diff --git a/Data/ByteString/Char8.hs b/Data/ByteString/Char8.hs
+index 912204d..86bef4a 100644
+--- a/Data/ByteString/Char8.hs
++++ b/Data/ByteString/Char8.hs
+@@ -181,7 +181,7 @@ module Data.ByteString.Char8 (
+         B.sort,
+ 
+         -- * Reading from ByteStrings
+-        --readInt,
++        readInt,
+         --readInt64,
+         --readInt32,
+         --readInt16,
+@@ -248,6 +248,8 @@ import Data.ByteString (ByteString)
+ import qualified Data.ByteString as B
+ import qualified Data.ByteString.Unsafe as B
+ import Data.ByteString.Internal (c2w, w2c)
++import Data.Bounded (minBound, maxBound)
++import Data.Integer (Integer)
+ import Data.Word.Word8 (Word8)
+ import System.IO.Base (Handle, stdout)
+ 
+@@ -489,3 +491,19 @@ hPutStrLn h ps
+ 
+ putStrLn :: ByteString -> IO ()
+ putStrLn = hPutStrLn stdout
++
++readInt :: ByteString -> Maybe (Int, ByteString)
++readInt input = case B.uncons input of
++  Just (45, rest) -> decimal negate rest
++  Just (43, rest) -> decimal id rest
++  _ -> decimal id input
++  where
++    decimal sign bytes
++      | B.null digits = Nothing
++      | n < fromIntegral (minBound :: Int) = Nothing
++      | n > fromIntegral (maxBound :: Int) = Nothing
++      | otherwise = Just (fromIntegral n, rest)
++      where
++        (digits, rest) = B.span (\c -> c >= 48 && c <= 57) bytes
++        n = sign (B.foldl' step (0 :: Integer) digits)
++        step acc c = acc * 10 + fromIntegral c - 48
+diff --git a/Data/ByteString/Internal.hs b/Data/ByteString/Internal.hs
+index 7a08099..78643f7 100644
+--- a/Data/ByteString/Internal.hs
++++ b/Data/ByteString/Internal.hs
+@@ -8,7 +8,7 @@ import Data.Enum
+ import Data.Eq
+ import Data.Function
+ import Data.Int.Int
+-import Data.List (map)
++import Data.List.Internal (map)
+ import Data.List_Type
+ import Data.Monoid.Internal
+ import Data.Num
+diff --git a/Data/ByteString/Lazy.hs b/Data/ByteString/Lazy.hs
+index c89e9f7..9da0363 100644
+--- a/Data/ByteString/Lazy.hs
++++ b/Data/ByteString/Lazy.hs
+@@ -225,7 +225,7 @@ import Data.Bifunctor (first)
+ import qualified Data.ByteString as S
+ import qualified Data.ByteString.Unsafe as S
+ import Data.ByteString.Lazy.Internal
+-import qualified Data.List as List
++import qualified Data.List.Internal as List
+ import Data.List.NonEmpty (NonEmpty(..))
+ import qualified Data.List.NonEmpty as NE
+ import Data.Int.Int64 (Int64)
+diff --git a/Data/ByteString/Lazy/Char8.hs b/Data/ByteString/Lazy/Char8.hs
+index 0d92d6d..10baa72 100644
+--- a/Data/ByteString/Lazy/Char8.hs
++++ b/Data/ByteString/Lazy/Char8.hs
+@@ -237,7 +237,7 @@ import Data.List.NonEmpty (NonEmpty(..))
+ import Data.ByteString.Internal (c2w, w2c)
+ 
+ import Data.Int (Int64)
+-import qualified Data.List as List
++import qualified Data.List.Internal as List
+ 
+ import System.IO.Base (Handle, stdout)
+ 
+diff --git a/Data/Data.hs b/Data/Data.hs
+index 8cc35de..d1cc278 100644
 --- a/Data/Data.hs
 +++ b/Data/Data.hs
-@@ -20,6 +20,7 @@
+@@ -20,6 +20,7 @@ module Data.Data (
    ConIndex,
    Fixity(..),
    mkConstr,
@@ -384,7 +432,7 @@
    mkConstrTag,
    mkIntegralConstr,
    mkRealConstr,
-@@ -44,7 +45,7 @@
+@@ -44,7 +45,7 @@ import Data.Functor.Const(Const(..))
  import Data.Functor.Identity(Identity(..))
  import Data.Int(Int8, Int16, Int32, Int64)
  import Data.Ix(Ix)
@@ -393,13 +441,15 @@
  import Data.List.NonEmpty(NonEmpty(..))
  import Data.Monoid
  import Data.Proxy
-@@ -708,3 +709,6 @@
+@@ -708,3 +709,6 @@ deriving instance Data DecidedStrictness
  -- | @since base-4.12.0.0
  deriving instance Data a => Data (Down a)
  -}
 +
 +abstractConstr :: String -> Constr
 +abstractConstr name = error ("abstract constructor: " ++ name)
+diff --git a/Data/Data_Class.hs b/Data/Data_Class.hs
+index f6f9124..e95ce49 100644
 --- a/Data/Data_Class.hs
 +++ b/Data/Data_Class.hs
 @@ -1,7 +1,7 @@
@@ -411,7 +461,7 @@
  import Data.Bool
  import Data.Char
  import Data.Eq
-@@ -10,7 +10,7 @@
+@@ -10,7 +10,7 @@ import Data.Functor.Const(Const(..))
  import Data.Functor.Identity(Identity(..))
  import Data.Int
  import Data.Integer
@@ -420,9 +470,11 @@
  import Data.Maybe
  import Data.Num
  import Data.Ratio
+diff --git a/Data/Double.hs b/Data/Double.hs
+index 5e2efe7..df12090 100644
 --- a/Data/Double.hs
 +++ b/Data/Double.hs
-@@ -15,7 +15,7 @@
+@@ -15,7 +15,7 @@ import Data.Function
  import Data.Integer
  import Data.Integer.Internal(_integerToDouble, _wordToInteger)
  import Data.Integral
@@ -431,9 +483,11 @@
  import Data.Ord
  import Data.Ratio
  import Data.Real
+diff --git a/Data/Either.hs b/Data/Either.hs
+index 836c68b..7c18e9d 100644
 --- a/Data/Either.hs
 +++ b/Data/Either.hs
-@@ -4,13 +4,13 @@
+@@ -4,13 +4,13 @@ module Data.Either(module Data.Either) where
  import qualified Prelude()              -- do not import Prelude
  import Primitives
  import Control.Applicative
@@ -449,9 +503,11 @@
  import Data.Ord
  import {-# SOURCE #-} Data.Typeable
  import Text.Show
+diff --git a/Data/Enum.hs b/Data/Enum.hs
+index 96c0eec..33b2fb9 100644
 --- a/Data/Enum.hs
 +++ b/Data/Enum.hs
-@@ -22,7 +22,7 @@
+@@ -22,7 +22,7 @@ import Data.Fractional
  import Data.Function
  import Data.Functor
  import Data.Int.Int
@@ -460,9 +516,11 @@
  import Data.Num
  import Data.Ord
  import Data.Tuple
+diff --git a/Data/Float.hs b/Data/Float.hs
+index 395cedd..f27dd98 100644
 --- a/Data/Float.hs
 +++ b/Data/Float.hs
-@@ -16,7 +16,7 @@
+@@ -16,7 +16,7 @@ import Data.Function
  import Data.Integer
  import Data.Integer.Internal(_integerToFloat, _wordToInteger)
  import Data.Integral
@@ -471,6 +529,30 @@
  import Data.Ord
  import Data.Ratio
  import Data.Real
+diff --git a/Data/Foldable.hs b/Data/Foldable.hs
+index 9ce39bb..15f6b25 100644
+--- a/Data/Foldable.hs
++++ b/Data/Foldable.hs
+@@ -45,7 +45,7 @@ import qualified Prelude()              -- do not import Prelude
+ import Primitives
+ import Control.Applicative(Applicative(..), Alternative(..))
+ import Control.Error
+-import Control.Monad
++import Control.Monad.Internal
+ import Data.Bool
+ import Data.Coerce
+ import Data.Either
+@@ -55,7 +55,7 @@ import Data.Function
+ import Data.Functor.Const
+ import Data.Functor.Identity
+ import Data.List_Type hiding (concatMap)
+-import qualified Data.List as List
++import qualified Data.List.Internal as List
+ import Data.Maybe
+ import Data.Monoid
+ import Data.Monoid.Internal hiding (Max(..), Min(..))
+diff --git a/Data/Foldable/Internal.hs b/Data/Foldable/Internal.hs
+index d8c81ae..2637a1d 100644
 --- a/Data/Foldable/Internal.hs
 +++ b/Data/Foldable/Internal.hs
 @@ -1,13 +1,13 @@
@@ -489,29 +571,12 @@
  import Data.Ord
  import {-# SOURCE #-} Data.Typeable
  
---- a/Data/Foldable.hs
-+++ b/Data/Foldable.hs
-@@ -45,7 +45,7 @@
- import Primitives
- import Control.Applicative(Applicative(..), Alternative(..))
- import Control.Error
--import Control.Monad
-+import Control.Monad.Internal
- import Data.Bool
- import Data.Coerce
- import Data.Either
-@@ -55,7 +55,7 @@
- import Data.Functor.Const
- import Data.Functor.Identity
- import Data.List_Type hiding (concatMap)
--import qualified Data.List as List
-+import qualified Data.List.Internal as List
- import Data.Maybe
- import Data.Monoid
- import Data.Monoid.Internal hiding (Max(..), Min(..))
+diff --git a/Data/Foldable1.hs b/Data/Foldable1.hs
+index 60cce2f..818469c 100644
 --- a/Data/Foldable1.hs
 +++ b/Data/Foldable1.hs
-@@ -28,7 +28,7 @@
+@@ -27,8 +27,8 @@ module Data.Foldable1 (
+     maximumBy,
      minimumBy,
      ) where
 -import Data.Foldable      (Foldable, foldlM, foldr)
@@ -521,9 +586,11 @@
  import Data.List.NonEmpty (NonEmpty (..))
  import Data.Maybe
  import Data.Semigroup
+diff --git a/Data/Functor/Const.hs b/Data/Functor/Const.hs
+index 4733a94..b9ddd73 100644
 --- a/Data/Functor/Const.hs
 +++ b/Data/Functor/Const.hs
-@@ -4,7 +4,7 @@
+@@ -4,7 +4,7 @@ module Data.Functor.Const(Const(..), getConst) where
  import qualified Prelude()              -- do not import Prelude
  import Primitives
  import Control.Applicative
@@ -532,9 +599,11 @@
  import Data.Bool
  import Data.Coerce
  import Data.Enum
+diff --git a/Data/Functor/Contravariant.hs b/Data/Functor/Contravariant.hs
+index 71372c4..746efdd 100644
 --- a/Data/Functor/Contravariant.hs
 +++ b/Data/Functor/Contravariant.hs
-@@ -42,7 +42,7 @@
+@@ -42,7 +42,7 @@ import Prelude hiding ((.), id)
  
  import Control.Applicative
  import Control.Category
@@ -543,9 +612,11 @@
  import Data.Function (on)
  import Data.Functor
  import Data.Functor.Product
+diff --git a/Data/Functor/Identity.hs b/Data/Functor/Identity.hs
+index c80bc18..76d915b 100644
 --- a/Data/Functor/Identity.hs
 +++ b/Data/Functor/Identity.hs
-@@ -4,7 +4,7 @@
+@@ -4,7 +4,7 @@ module Data.Functor.Identity(Identity(..)) where
  import qualified Prelude()              -- do not import Prelude
  import Primitives
  import Control.Applicative
@@ -554,9 +625,11 @@
  import Data.Bool
  import Data.Coerce
  import Data.Enum
+diff --git a/Data/Int/Int16.hs b/Data/Int/Int16.hs
+index 7e2456e..85c7703 100644
 --- a/Data/Int/Int16.hs
 +++ b/Data/Int/Int16.hs
-@@ -12,7 +12,7 @@
+@@ -12,7 +12,7 @@ import Data.Function
  import Data.Int.Int
  import Data.Integer_Type
  import Data.Integral
@@ -565,9 +638,11 @@
  import Data.Maybe_Type
  import Data.Num
  import Data.Ord
+diff --git a/Data/Int/Int32.hs b/Data/Int/Int32.hs
+index 2023f08..5090dfd 100644
 --- a/Data/Int/Int32.hs
 +++ b/Data/Int/Int32.hs
-@@ -12,7 +12,7 @@
+@@ -12,7 +12,7 @@ import Data.Function
  import Data.Int.Int
  import Data.Integer_Type
  import Data.Integral
@@ -576,9 +651,11 @@
  import Data.Maybe_Type
  import Data.Num
  import Data.Ord
+diff --git a/Data/Int/Int64.hs b/Data/Int/Int64.hs
+index d9634f2..68c741d 100644
 --- a/Data/Int/Int64.hs
 +++ b/Data/Int/Int64.hs
-@@ -12,7 +12,7 @@
+@@ -12,7 +12,7 @@ import Data.Function
  import Data.Int.Int
  import Data.Integer_Type
  import Data.Integral
@@ -587,9 +664,11 @@
  import Data.Maybe_Type
  import Data.Num
  import Data.Ord
+diff --git a/Data/Int/Int8.hs b/Data/Int/Int8.hs
+index 93fca4f..3e9df0b 100644
 --- a/Data/Int/Int8.hs
 +++ b/Data/Int/Int8.hs
-@@ -12,7 +12,7 @@
+@@ -12,7 +12,7 @@ import Data.Function
  import Data.Int.Int
  import Data.Integer_Type
  import Data.Integral
@@ -598,20 +677,11 @@
  import Data.Maybe_Type
  import Data.Num
  import Data.Ord
---- a/Data/Integer/Internal.hs
-+++ b/Data/Integer/Internal.hs
-@@ -18,7 +18,7 @@
-   ) where
- import qualified Prelude()
- import Primitives
--import Control.Monad
-+import Control.Monad.Internal
- import Data.Bool
- import Data.Eq
- import Data.Function
+diff --git a/Data/Integer.hs b/Data/Integer.hs
+index 1ee8570..2062b2f 100644
 --- a/Data/Integer.hs
 +++ b/Data/Integer.hs
-@@ -15,7 +15,7 @@
+@@ -15,7 +15,7 @@ import Data.Eq
  import Data.Int.Int
  import Data.Integer.Internal
  import Data.Integral
@@ -620,9 +690,24 @@
  import Data.Maybe_Type
  import Data.Num
  import Data.Ord
+diff --git a/Data/Integer/Internal.hs b/Data/Integer/Internal.hs
+index 1572eb2..34cd82f 100644
+--- a/Data/Integer/Internal.hs
++++ b/Data/Integer/Internal.hs
+@@ -18,7 +18,7 @@ module Data.Integer.Internal(
+   ) where
+ import qualified Prelude()
+ import Primitives
+-import Control.Monad
++import Control.Monad.Internal
+ import Data.Bool
+ import Data.Eq
+ import Data.Function
+diff --git a/Data/Ix.hs b/Data/Ix.hs
+index 039bd5e..74740f2 100644
 --- a/Data/Ix.hs
 +++ b/Data/Ix.hs
-@@ -8,7 +8,7 @@
+@@ -8,7 +8,7 @@ import Data.Eq
  import Data.Int
  import Data.Integer
  import Data.Integral
@@ -631,6 +716,8 @@
  import Data.Num
  import Data.Ord
  import Data.Tuple
+diff --git a/Data/List/Internal.hs b/Data/List/Internal.hs
+index 966f01d..da58c82 100644
 --- a/Data/List/Internal.hs
 +++ b/Data/List/Internal.hs
 @@ -1,6 +1,6 @@
@@ -639,11 +726,13 @@
 -module Data.List(
 +module Data.List.Internal(
    module Data.List_Type,
-   (++), head, last, tail, init, uncons, unsnoc, singleton, null, length,
+   {-(++),-} head, last, tail, init, uncons, unsnoc, singleton, null, length,
    map, reverse, intersperse, intercalate, transpose, subsequences, permutations,
+diff --git a/Data/List/NonEmpty.hs b/Data/List/NonEmpty.hs
+index 1bba058..8ee1822 100644
 --- a/Data/List/NonEmpty.hs
 +++ b/Data/List/NonEmpty.hs
-@@ -102,7 +102,7 @@
+@@ -102,7 +102,7 @@ import qualified Prelude()
  
  import Control.Applicative
  import Control.Error
@@ -652,7 +741,7 @@
  import Data.Bool
  import Data.Eq
  import Data.Foldable hiding (length, toList)
-@@ -110,7 +110,7 @@
+@@ -110,7 +110,7 @@ import qualified Data.Foldable as Foldable
  import Data.Function
  import Data.Functor hiding(unzip)
  import Data.Int.Int
@@ -661,9 +750,11 @@
  import Data.List_Type
  import Data.List.NonEmpty_Type
  import Data.Num
+diff --git a/Data/Maybe.hs b/Data/Maybe.hs
+index 9e0d766..69995d2 100644
 --- a/Data/Maybe.hs
 +++ b/Data/Maybe.hs
-@@ -5,7 +5,7 @@
+@@ -5,7 +5,7 @@ import qualified Prelude()              -- do not import Prelude
  import Primitives
  import Control.Applicative
  import Control.Error
@@ -672,7 +763,7 @@
  import Control.Monad.Fail
  import Data.Bool
  import Data.Char
-@@ -13,7 +13,7 @@
+@@ -13,7 +13,7 @@ import Data.Eq
  import Data.Function
  import Data.Functor
  import Data.Int.Int
@@ -681,6 +772,8 @@
  import Data.Maybe_Type
  import Data.Monoid.Internal
  import Data.Ord
+diff --git a/Data/Monoid.hs b/Data/Monoid.hs
+index b3e09e7..c97d955 100644
 --- a/Data/Monoid.hs
 +++ b/Data/Monoid.hs
 @@ -1,5 +1,6 @@
@@ -690,7 +783,7 @@
    Endo(..),
    Dual(..),
    Sum(..),
-@@ -13,7 +14,7 @@
+@@ -13,7 +14,7 @@ module Data.Monoid(
    ) where
  import qualified Prelude()
  import Control.Applicative
@@ -699,18 +792,22 @@
  import Control.Monad.Fail
  import Data.Bounded
  import Data.Coerce -- needed for deriving
+diff --git a/Data/Orphans.hs b/Data/Orphans.hs
+index da87cad..437c2c6 100644
 --- a/Data/Orphans.hs
 +++ b/Data/Orphans.hs
-@@ -38,3 +38,6 @@
+@@ -38,3 +38,6 @@ instance Num (f a) => Num (Alt f a) where
      abs (Alt x) = Alt (abs x)
      negate (Alt x) = Alt (negate x)
      signum (Alt x) = Alt (signum x)
 +
 +instance Ord (Proxy a) where
 +  compare _ _ = EQ
+diff --git a/Data/STRef.hs b/Data/STRef.hs
+index f98121d..af3a56e 100644
 --- a/Data/STRef.hs
 +++ b/Data/STRef.hs
-@@ -10,6 +10,9 @@
+@@ -10,6 +10,9 @@ import {-# SOURCE #-} Data.Typeable
  newtype STRef s a = R (IORef a)
    deriving (Typeable)
  
@@ -720,20 +817,11 @@
  newSTRef :: forall s a . a -> ST s (STRef s a)
  newSTRef a = ST (R <$> newIORef a)
  
---- a/Data/String/Interpolate.hs
-+++ b/Data/String/Interpolate.hs
-@@ -21,7 +21,7 @@
- import Data.Function
- import Data.Int
- import Data.Integer
--import Data.List
-+import Data.List.Internal
- import Data.Num
- import Data.Maybe
- import Data.Monoid
+diff --git a/Data/String.hs b/Data/String.hs
+index e9b3489..f98dbc1 100644
 --- a/Data/String.hs
 +++ b/Data/String.hs
-@@ -9,7 +9,7 @@
+@@ -9,7 +9,7 @@ import Data.Bool
  import Data.Char
  import Data.Eq
  import Data.Function
@@ -742,20 +830,24 @@
  import {-# SOURCE #-} Data.Typeable
  
  class IsString a where
---- a/Data/Text/Lazy.hs
-+++ b/Data/Text/Lazy.hs
-@@ -115,7 +115,7 @@
- import qualified Data.ByteString.Unsafe as BS
- import Data.Data
- import Data.Int.Int64
--import qualified Data.List as L
-+import qualified Data.List.Internal as L
- import Data.String
- import qualified Data.Text as T
- import Data.Text.Internal
+diff --git a/Data/String/Interpolate.hs b/Data/String/Interpolate.hs
+index 848b464..42981d0 100644
+--- a/Data/String/Interpolate.hs
++++ b/Data/String/Interpolate.hs
+@@ -21,7 +21,7 @@ import Data.Float
+ import Data.Function
+ import Data.Int
+ import Data.Integer
+-import Data.List
++import Data.List.Internal
+ import Data.Num
+ import Data.Maybe
+ import Data.Monoid
+diff --git a/Data/Text.hs b/Data/Text.hs
+index 1caea08..bb78ecd 100644
 --- a/Data/Text.hs
 +++ b/Data/Text.hs
-@@ -106,7 +106,7 @@
+@@ -106,7 +106,7 @@ import qualified Prelude(); import MiniPrelude hiding(head, tail, null, length,
  import Control.DeepSeq.Class
  import qualified Data.Char as C
  import qualified Data.Char.Unicode as U
@@ -764,9 +856,24 @@
  import Data.List.NonEmpty_Type(NonEmpty(..))
  import Data.String
  import qualified Data.ByteString.Internal as BS
+diff --git a/Data/Text/Lazy.hs b/Data/Text/Lazy.hs
+index 410c035..05c49df 100644
+--- a/Data/Text/Lazy.hs
++++ b/Data/Text/Lazy.hs
+@@ -115,7 +115,7 @@ import qualified Data.ByteString.Internal as BS
+ import qualified Data.ByteString.Unsafe as BS
+ import Data.Data
+ import Data.Int.Int64
+-import qualified Data.List as L
++import qualified Data.List.Internal as L
+ import Data.String
+ import qualified Data.Text as T
+ import Data.Text.Internal
+diff --git a/Data/Traversable.hs b/Data/Traversable.hs
+index a74e90e..30d40f3 100644
 --- a/Data/Traversable.hs
 +++ b/Data/Traversable.hs
-@@ -31,7 +31,7 @@
+@@ -31,7 +31,7 @@ import qualified Prelude()              -- do not import Prelude
  import Primitives
  import Control.Applicative
  import Control.Error
@@ -775,7 +882,7 @@
  --import Data.Coerce
  import Data.Either
  import Data.Foldable
-@@ -41,8 +41,9 @@
+@@ -41,8 +41,9 @@ import Data.Functor
  import Data.Functor.Const
  import Data.Functor.Identity
  import Data.List_Type
@@ -786,13 +893,15 @@
  import Data.Monoid.Internal
  import Data.Ord (Down(..))
  import Data.Proxy
-@@ -239,3 +240,6 @@
+@@ -239,3 +240,6 @@ foldMapDefault f = getConst . traverse (Const . f)
  
  -----------------------
  
 +
 +instance Traversable Last where
 +  traverse f (Last a) = Last <$> traverse f a
+diff --git a/Data/Type/Equality.hs b/Data/Type/Equality.hs
+index 4e39e79..ce933e0 100644
 --- a/Data/Type/Equality.hs
 +++ b/Data/Type/Equality.hs
 @@ -1,5 +1,5 @@
@@ -802,7 +911,7 @@
    (:~:)(..),
    (:~~:)(..),
    sym, trans, castWith, gcastWith, apply, inner, outer,
-@@ -10,6 +10,7 @@
+@@ -10,6 +10,7 @@ import Data.Bounded
  import {-# SOURCE #-} Data.Typeable
  import Text.Read(Read)
  import Mhs.Builtin
@@ -810,9 +919,11 @@
  
  infix 4 :~:, :~~:
  
+diff --git a/Data/Version.hs b/Data/Version.hs
+index 38dfbe7..8ba7cb0 100644
 --- a/Data/Version.hs
 +++ b/Data/Version.hs
-@@ -6,7 +6,7 @@
+@@ -6,7 +6,7 @@ module Data.Version(
    ) where
  import qualified Prelude(); import MiniPrelude
  import Control.DeepSeq.Class
@@ -821,9 +932,11 @@
  import Text.ParserCombinators.ReadP
  import Text.Read
  
+diff --git a/Data/Word/Word.hs b/Data/Word/Word.hs
+index d2c8f8d..a4ba63a 100644
 --- a/Data/Word/Word.hs
 +++ b/Data/Word/Word.hs
-@@ -15,7 +15,7 @@
+@@ -15,7 +15,7 @@ import Data.Function
  --import Data.Int()  -- instances only
  import Data.Integer_Type
  import Data.Integral
@@ -832,9 +945,11 @@
  import Data.Maybe_Type
  import Data.Num
  import Data.Ord
+diff --git a/Data/Word/Word16.hs b/Data/Word/Word16.hs
+index c490fb2..5049c1e 100644
 --- a/Data/Word/Word16.hs
 +++ b/Data/Word/Word16.hs
-@@ -15,7 +15,7 @@
+@@ -15,7 +15,7 @@ import Data.Function
  --import Data.Int()  -- instances only
  import Data.Integer_Type
  import Data.Integral
@@ -843,9 +958,11 @@
  import Data.Maybe_Type
  import Data.Num
  import Data.Ord
+diff --git a/Data/Word/Word32.hs b/Data/Word/Word32.hs
+index 091feee..ee93afb 100644
 --- a/Data/Word/Word32.hs
 +++ b/Data/Word/Word32.hs
-@@ -15,7 +15,7 @@
+@@ -15,7 +15,7 @@ import Data.Function
  --import Data.Int()  -- instances only
  import Data.Integer_Type
  import Data.Integral
@@ -854,9 +971,11 @@
  import Data.Maybe_Type
  import Data.Num
  import Data.Ord
+diff --git a/Data/Word/Word8.hs b/Data/Word/Word8.hs
+index d7ec1b6..e52d54b 100644
 --- a/Data/Word/Word8.hs
 +++ b/Data/Word/Word8.hs
-@@ -15,7 +15,7 @@
+@@ -15,7 +15,7 @@ import Data.Function
  --import Data.Int()  -- instances only
  import Data.Integer_Type
  import Data.Integral
@@ -865,9 +984,11 @@
  import Data.Maybe_Type
  import Data.Num
  import Data.Ord
+diff --git a/Debug/Trace.hs b/Debug/Trace.hs
+index c1a957b..8eda79e 100644
 --- a/Debug/Trace.hs
 +++ b/Debug/Trace.hs
-@@ -16,3 +16,11 @@
+@@ -16,3 +16,11 @@ traceM s = trace s (return ())
  
  traceShow :: forall a r. Show a => a -> r -> r
  traceShow a = trace (show a)
@@ -879,9 +1000,11 @@
 +
 +traceShowM :: (Applicative f, Show a) => a -> f ()
 +traceShowM x = traceShow x (pure ())
+diff --git a/Foreign/C/String.hs b/Foreign/C/String.hs
+index ad4e89f..4c56ccb 100644
 --- a/Foreign/C/String.hs
 +++ b/Foreign/C/String.hs
-@@ -9,7 +9,7 @@
+@@ -9,7 +9,7 @@ module Foreign.C.String(
    ) where
  import qualified Prelude()              -- do not import Prelude
  import Primitives
@@ -890,9 +1013,11 @@
  import Data.ByteString.Internal as BS
  import Data.Char_Type
  import Data.Coerce(coerce)
+diff --git a/Foreign/Marshal/Utils.hs b/Foreign/Marshal/Utils.hs
+index 3edea91..8a7055b 100644
 --- a/Foreign/Marshal/Utils.hs
 +++ b/Foreign/Marshal/Utils.hs
-@@ -8,17 +8,21 @@
+@@ -8,17 +8,21 @@ module Foreign.Marshal.Utils (
    maybePeek,
    withMany,
    copyBytes,
@@ -915,7 +1040,7 @@
  import Foreign.Marshal.Alloc
  import Foreign.C.Types
  import Foreign.Ptr
-@@ -75,3 +79,9 @@
+@@ -75,3 +79,9 @@ copyBytes p q i = c_memcpy (castPtr p) (castPtr q) (intToCSize i)
  
  moveBytes :: forall a b . Ptr a -> Ptr a -> Int -> IO ()
  moveBytes p q i = c_memmove (castPtr p) (castPtr q) (intToCSize i)
@@ -925,9 +1050,11 @@
 +fillBytes :: Ptr a -> Word8 -> Int -> IO ()
 +fillBytes ptr byte count =
 +  void (c_memset (castPtr ptr) (fromIntegral byte) (intToCSize count))
+diff --git a/GHC/Generics.hs b/GHC/Generics.hs
+index 8b9646b..58dbf4e 100644
 --- a/GHC/Generics.hs
 +++ b/GHC/Generics.hs
-@@ -29,7 +29,7 @@
+@@ -28,7 +28,7 @@ module GHC.Generics(
    ) where
  
  import Control.Applicative(Alternative(..))
@@ -936,9 +1063,11 @@
  import Control.Monad.Fix
  import Data.Coerce(coerce)
  import Data.Traversable
+diff --git a/Mhs/Array.hs b/Mhs/Array.hs
+index dcd4f56..711936f 100644
 --- a/Mhs/Array.hs
 +++ b/Mhs/Array.hs
-@@ -25,7 +25,7 @@
+@@ -25,7 +25,7 @@ module Mhs.Array(
  import qualified Prelude()
  import Primitives(primPerformIO, primArrCopy, primArrEQ)
  import Control.Error
@@ -947,7 +1076,7 @@
  import Data.Bool
  import Data.Char
  import Data.Enum
-@@ -35,7 +35,7 @@
+@@ -35,7 +35,7 @@ import Data.Function
  import Data.Functor
  import Data.Int.Int
  import Data.Ix
@@ -956,6 +1085,8 @@
  import Data.Num
  import Data.Ord
  import Data.Traversable(Traversable(traverse))
+diff --git a/Mhs/Builtin.hs b/Mhs/Builtin.hs
+index a7c7b70..7c2ab12 100644
 --- a/Mhs/Builtin.hs
 +++ b/Mhs/Builtin.hs
 @@ -3,7 +3,7 @@
@@ -967,7 +1098,7 @@
    module Control.Monad.Fail,
    module Control.Monad.Fix,
    module Data.Bool,
-@@ -43,7 +43,7 @@
+@@ -45,7 +45,7 @@ module Mhs.Builtin(
  import qualified Prelude()  -- no Prelude
  import Control.Applicative(Applicative(pure, (<*>)))
  import Control.Error(error)
@@ -976,9 +1107,11 @@
  import Control.Monad.Fail(MonadFail(..))
  import {-# SOURCE #-} Control.Monad.Fix(_mfix)
  import Data.Bool((&&), Bool(..))
+diff --git a/Mhs/Reflect.hs b/Mhs/Reflect.hs
+index 482bad4..7578edc 100644
 --- a/Mhs/Reflect.hs
 +++ b/Mhs/Reflect.hs
-@@ -20,7 +20,7 @@
+@@ -20,7 +20,7 @@ import Control.Monad
  import Data.ByteString.Char8(unpack, pack, ByteString, hGetContents)
  import Data.Char(isAlphaNum, isDigit, isSpace, chr, ord)
  import Data.Int(Int64)
@@ -987,6 +1120,8 @@
  import qualified Data.Text as T
  import Data.Text.Encoding(decodeUtf8)
  import Foreign.Ptr(Ptr)
+diff --git a/MiniPrelude.hs b/MiniPrelude.hs
+index 77444ae..060652d 100644
 --- a/MiniPrelude.hs
 +++ b/MiniPrelude.hs
 @@ -1,7 +1,7 @@
@@ -998,7 +1133,7 @@
    module Data.Bool,
    module Data.Char,
    module Data.Enum,
-@@ -12,7 +12,7 @@
+@@ -12,7 +12,7 @@ module MiniPrelude(
    module Data.Ord,
    module Data.Int.Int,
    module Data.Integral,
@@ -1007,7 +1142,7 @@
    module Data.Maybe,
    module Data.Monoid.Internal,
    module Data.Num,
-@@ -27,7 +27,7 @@
+@@ -28,7 +28,7 @@ module MiniPrelude(
  import qualified Prelude()
  import Control.Applicative(Applicative(..))
  import Control.Error
@@ -1016,7 +1151,7 @@
  import Data.Bool
  import Data.Char
  import Data.Enum
-@@ -38,7 +38,7 @@
+@@ -39,7 +39,7 @@ import Data.Functor
  import Data.Ord
  import Data.Int.Int
  import Data.Integral
@@ -1025,9 +1160,11 @@
                   reverse, foldl, foldl1, foldr, foldr1, and, or, any, all,
                   sum, product, concat, concatMap, maximum, minimum,
                   scanl, scanl1, scanr, scanr1, iterate, repeat, replicate, cycle,
+diff --git a/Numeric/FormatFloat.hs b/Numeric/FormatFloat.hs
+index 78db0b2..ab599d5 100644
 --- a/Numeric/FormatFloat.hs
 +++ b/Numeric/FormatFloat.hs
-@@ -24,7 +24,7 @@
+@@ -24,7 +24,7 @@ import Data.Function
  import Data.Int
  import Data.Integer
  import Data.Integral
@@ -1036,9 +1173,11 @@
  import Data.Maybe
  import Data.Num
  import Data.Ord
+diff --git a/Numeric/Read.hs b/Numeric/Read.hs
+index 43863de..0f3ff17 100644
 --- a/Numeric/Read.hs
 +++ b/Numeric/Read.hs
-@@ -18,7 +18,7 @@
+@@ -18,7 +18,7 @@ import Data.Eq
  import Data.Enum
  import Data.Function
  import Data.Integral
@@ -1047,9 +1186,11 @@
  import Data.Maybe_Type
  import Data.Num
  import Data.Ord
+diff --git a/Numeric/Show.hs b/Numeric/Show.hs
+index 1f538c3..b38fb0e 100644
 --- a/Numeric/Show.hs
 +++ b/Numeric/Show.hs
-@@ -17,7 +17,7 @@
+@@ -17,7 +17,7 @@ import Data.Char
  import Data.Eq
  import Data.Function
  import Data.Integral
@@ -1058,608 +1199,6 @@
  import Data.Num
  import Data.Ord
  import Data.Real
---- a/System/Directory.hs
-+++ b/System/Directory.hs
-@@ -1,9 +1,9 @@
- module System.Directory(
-     createDirectory
-   , createDirectoryIfMissing
----  , removeDirectory
----  , removeDirectoryRecursive
----  , removePathForcibly
-+  , removeDirectory
-+  , removeDirectoryRecursive
-+  , removePathForcibly
- --  , renameDirectory
-   , listDirectory
-   , getDirectoryContents
-@@ -12,11 +12,11 @@
-   , withCurrentDirectory
- 
-   , getHomeDirectory
----  , XdgDirectory(..)
----  , getXdgDirectory
-+  , XdgDirectory(..)
-+  , getXdgDirectory
- --  , XdgDirectoryList(..)
- --  , getXdgDirectoryList
----  , getAppUserDataDirectory
-+  , getAppUserDataDirectory
- --  , getUserDocumentsDirectory
-   , getTemporaryDirectory
- 
-@@ -29,15 +29,15 @@
- --  , copyFileWithMetadata
-   , getFileSize
- 
----  , canonicalizePath
----  , makeAbsolute
----  , makeRelativeToCurrentDirectory
--
----  , doesPathExist
-+  , canonicalizePath
-+  , makeAbsolute
-+  , makeRelativeToCurrentDirectory
-+
-+  , doesPathExist
-   , doesFileExist
-   , doesDirectoryExist
- 
----  , findExecutable
-+  , findExecutable
- --  , findExecutables
- --  , findExecutablesInDirectories
- --  , findFile
-@@ -73,15 +73,18 @@
- import qualified Prelude(); import MiniPrelude
- import Data.Int.Int64
- import Control.Exception(bracket)
--import Control.Monad(when)
-+import Control.Monad.Internal(when)
- import Data.Bits
- import Data.Integer
- import Foreign.C.Error
- import Foreign.C.String
-+import Foreign.C.Types (CInt(..), CSize(..))
-+import Data.List.Internal (intercalate, stripPrefix)
- import Foreign.Marshal.Alloc
- import Foreign.Ptr
-+import Mhs.Builtin
- import System.IO
--import System.IO.Error(catchIOError, ioError)
-+import System.IO.Error (catchIOError, ioError, mkIOError, isDoesNotExistError, IOErrorType(InappropriateType))
- import System.Environment
- 
- data DIR
-@@ -301,3 +304,125 @@
- 
- getFileSize :: FilePath -> IO Integer
- getFileSize fp = toInteger <$> withCAString fp (throwErrnoIfMinus1 "getFileSize" . c_getFileSize)
-+
-+data XdgDirectory = XdgData | XdgConfig | XdgCache | XdgState
-+  deriving (Eq, Ord, Read, Show, Bounded, Enum)
-+
-+getXdgDirectory :: XdgDirectory -> FilePath -> IO FilePath
-+getXdgDirectory kind relative = do
-+  let (variable, fallback) = case kind of
-+        XdgData -> ("XDG_DATA_HOME", ".local/share")
-+        XdgConfig -> ("XDG_CONFIG_HOME", ".config")
-+        XdgCache -> ("XDG_CACHE_HOME", ".cache")
-+        XdgState -> ("XDG_STATE_HOME", ".local/state")
-+  path <- lookupEnv variable
-+  directory <- case path of
-+    Just p | isAbsolute p -> return p
-+    _ -> (`joinPath` fallback) <$> getHomeDirectory
-+  return (joinPath directory relative)
-+
-+getAppUserDataDirectory :: FilePath -> IO FilePath
-+getAppUserDataDirectory app = (`joinPath` ('.' : app)) <$> getHomeDirectory
-+
-+joinPath :: FilePath -> FilePath -> FilePath
-+joinPath "" path = path
-+joinPath base "" = base
-+joinPath base path
-+  | isAbsolute path = path
-+  | isPathSeparator (last base) = base ++ path
-+  | otherwise = base ++ "/" ++ path
-+
-+isAbsolute :: FilePath -> Bool
-+isAbsolute (c : _) = isPathSeparator c
-+isAbsolute [] = False
-+
-+pathComponents :: FilePath -> [FilePath]
-+pathComponents path = case break isPathSeparator (dropWhile isPathSeparator path) of
-+  ("", _) -> []
-+  (part, rest) -> part : pathComponents rest
-+
-+makeAbsolute :: FilePath -> IO FilePath
-+makeAbsolute path = do
-+  absolute <- if isAbsolute path then pure path else (`joinPath` path) <$> getCurrentDirectory
-+  return ('/' : intercalate "/" (filter (/= ".") (pathComponents absolute)))
-+
-+makeRelativeToCurrentDirectory :: FilePath -> IO FilePath
-+makeRelativeToCurrentDirectory path
-+  | not (isAbsolute path) = pure path
-+  | otherwise = do
-+      current <- pathComponents <$> getCurrentDirectory
-+      return $ case stripPrefix current (pathComponents path) of
-+        Just [] -> "."
-+        Just parts -> intercalate "/" parts
-+        Nothing -> path
-+
-+foreign import ccall "realpath" c_realpath :: CString -> CString -> IO CString
-+foreign import ccall "access" c_access :: CString -> CInt -> IO CInt
-+foreign import ccall "rmdir" c_rmdir :: CString -> IO CInt
-+foreign import ccall "unlink" c_unlink :: CString -> IO CInt
-+foreign import ccall "readlink" c_readlink :: CString -> CString -> CSize -> IO Int
-+
-+canonicalizePath :: FilePath -> IO FilePath
-+canonicalizePath path = makeAbsolute path >>= resolve
-+  where
-+    resolve path' =
-+      (withCAString path' $ \cp ->
-+        bracket (throwErrnoIfNull "canonicalizePath" (c_realpath cp nullPtr))
-+          free peekCAString) `catchIOError` \err ->
-+            if isDoesNotExistError err && path' /= "/"
-+              then do
-+                let parent = parentDirectory path'
-+                    leaf = reverse (takeWhile (not . isPathSeparator) (reverse path'))
-+                base <- resolve (if null parent then "/" else parent)
-+                return (if leaf == ".." then parentOf base else joinPath base leaf)
-+              else ioError err
-+    parentOf p = case parentDirectory p of
-+      "" -> "/"
-+      dir -> dir
-+
-+doesPathExist :: FilePath -> IO Bool
-+doesPathExist path = withCAString path $ \cp -> (== 0) <$> c_access cp 0
-+
-+findExecutable :: String -> IO (Maybe FilePath)
-+findExecutable name
-+  | any isPathSeparator name = search [name]
-+  | otherwise = do
-+      paths <- maybe "/usr/bin:/bin" id <$> lookupEnv "PATH"
-+      search (map (`joinPath` name) (splitSearchPath paths))
-+  where
-+    search [] = return Nothing
-+    search (path : rest) = do
-+      permitted <- withCAString path $ \cp -> (== 0) <$> c_access cp 1
-+      directory <- doesDirectoryExist path
-+      if permitted && not directory then return (Just path) else search rest
-+    splitSearchPath paths = case break (== ':') paths of
-+      (p, ':' : rest) -> p : splitSearchPath rest
-+      (p, _) -> [p]
-+
-+isSymbolicLink :: FilePath -> IO Bool
-+isSymbolicLink path = allocaBytes 1 $ \byte ->
-+  withCAString path $ \cp -> (> 0) <$> c_readlink cp byte 1
-+
-+removeDirectoryRecursive :: FilePath -> IO ()
-+removeDirectoryRecursive path = do
-+  link <- isSymbolicLink path
-+  when link $
-+    ioError (mkIOError InappropriateType "removeDirectoryRecursive" Nothing (Just path))
-+  names <- listDirectory path
-+  mapM_ (removeTree . joinPath path) names
-+  removeDirectory path
-+
-+removeDirectory :: FilePath -> IO ()
-+removeDirectory path = throwErrnoIfMinus1_ "removeDirectory" (withCAString path c_rmdir)
-+
-+removeTree :: FilePath -> IO ()
-+removeTree path = do
-+  link <- isSymbolicLink path
-+  directory <- if link then pure False else doesDirectoryExist path
-+  if directory
-+    then removeDirectoryRecursive path
-+    else throwErrnoIfMinus1_ "removeTree" (withCAString path c_unlink)
-+
-+removePathForcibly :: FilePath -> IO ()
-+removePathForcibly path = removeTree path `catchIOError` \err ->
-+  unless (isDoesNotExistError err) (ioError err)
---- /dev/null
-+++ b/System/Environment/Blank.hs
-@@ -0,0 +1,15 @@
-+module System.Environment.Blank (getEnv, setEnv, unsetEnv) where
-+
-+import qualified Prelude ()
-+import MiniPrelude
-+import System.Environment (lookupEnv, setEnv', unsetEnv)
-+
-+getEnv :: String -> IO (Maybe String)
-+getEnv = lookupEnv
-+
-+setEnv :: String -> String -> Bool -> IO ()
-+setEnv name value overwrite = do
-+  old <- lookupEnv name
-+  case old of
-+    Just _ | not overwrite -> return ()
-+    _ -> setEnv' name value
---- a/System/Environment.hs
-+++ b/System/Environment.hs
-@@ -9,13 +9,14 @@
-   getEnvironment,
-   setEnv,
-   unsetEnv,
--  getExecutablePath,
-+  getExecutablePath, executablePath,
-+  setEnv',
-   ) where
- import qualified Prelude(); import MiniPrelude
- import Primitives
- import Control.Exception(throwIO)
- import Data.Bifunctor(second)
--import Data.List(span)
-+import Data.List.Internal(span)
- import Foreign.C.Error
- import Foreign.C.String
- import Foreign.Marshal.Alloc
-@@ -106,3 +107,7 @@
-   s <- peekCAString p
-   free p
-   return s
-+
-+executablePath :: Maybe (IO (Maybe FilePath))
-+executablePath = Just $
-+  (Just <$> getExecutablePath) `catchIOError` \_ -> return Nothing
---- a/System/IO/Base.hs
-+++ b/System/IO/Base.hs
-@@ -39,7 +39,7 @@
- import Control.Applicative
- import Control.Error
- import Control.Exception.Internal(bracket)
--import Control.Monad
-+import Control.Monad.Internal
- import Control.Monad.Fail
- import Data.Bool
- import Data.Char
-@@ -50,7 +50,7 @@
- import Data.Int.Int64
- import Data.Integer_Type
- import Data.Integral
--import Data.List
-+import Data.List.Internal
- import Data.Maybe
- import Data.Num
- import Data.Ord
---- a/System/IO/Error.hs
-+++ b/System/IO/Error.hs
-@@ -71,7 +71,7 @@
- import qualified Prelude()
- import Primitives(IO)
- import Control.Exception.Internal
--import Control.Monad
-+import Control.Monad.Internal
- import Data.Bool
- import Data.Char_Type
- import Data.Either
-@@ -79,7 +79,7 @@
- import Data.Function
- import Data.Functor
- import Data.Int.Int
--import Data.List
-+import Data.List.Internal
- import Data.Maybe
- import Data.Records   -- needed since we don't import Mhs.Builtin
- import Data.String
---- a/System/IO/Internal.hs
-+++ b/System/IO/Internal.hs
-@@ -12,7 +12,7 @@
- import Primitives
- import Control.Applicative
- import Control.Error
--import Control.Monad
-+import Control.Monad.Internal
- import Control.Monad.Fail
- import Data.Bool
- import Data.Char
-@@ -20,7 +20,7 @@
- import Data.Eq
- import Data.Function
- import Data.IORef
--import Data.List
-+import Data.List.Internal
- import Data.Ord
- import {-# SOURCE #-} Data.Typeable
- --import Foreign.ForeignPtr  causes import cycle
---- a/System/IO/Open.hs
-+++ b/System/IO/Open.hs
-@@ -2,10 +2,11 @@
-   stdin, stdout, stderr,
-   openFileM,
-   openBinaryFileM,
-+  openExclusiveBinaryFile,
-   ) where
- import qualified Prelude()              -- do not import Prelude
- import Primitives(ForeignPtr, IO)
--import Control.Monad
-+import Control.Monad.Internal
- import Data.Char
- import Data.Function
- import Data.Functor
-@@ -68,3 +69,13 @@
-   case mf of
-     Nothing -> return Nothing
-     Just p -> do { q <- c_add_FILE p; Just <$> mkHandle fn q (ioModeToHMode m) }
-+
-+openExclusiveBinaryFile :: FilePath -> IO (Maybe Handle)
-+openExclusiveBinaryFile path =
-+  withCAString path $ \cp -> withCAString "w+bx" $ \cm -> do
-+    file <- c_fopen cp cm
-+    if file == nullPtr
-+      then return Nothing
-+      else do
-+        bfile <- c_add_FILE file
-+        Just <$> mkHandle path bfile HReadWrite
---- a/System/IO/Serialize/TypeDescr.hs
-+++ b/System/IO/Serialize/TypeDescr.hs
-@@ -6,7 +6,7 @@
- import Data.Data
- import Data.Data_Class
- import Data.Function((&))
--import Data.List
-+import Data.List.Internal
- import Data.Ord
- import Data.Typeable(typeRepFingerprint)
- import System.IO.MD5
---- a/System/IO.hs
-+++ b/System/IO.hs
-@@ -3,8 +3,9 @@
- module System.IO(
-   module System.IO.Base,
-   readIO,
-+  openBinaryTempFileWithDefaultPermissions,
-   readLn,
--  fixIO, FixIOException,
-+  fixIO, FixIOException(..),
-   Newline(..),
-   NewlineMode(..),
- 
-@@ -25,16 +26,19 @@
-   ) where
- import qualified Prelude()              -- do not import Prelude
- import MiniPrelude
-+import Control.Applicative (Alternative(..))
- import Control.Concurrent.MVar
- import Control.Exception
- import Control.Monad.Fix
- import Data.Bounded
- import Data.IORef
-+import Foreign.C.Error
- import Mhs.Builtin
- import System.IO.Base
- import System.IO.Error
- import System.IO.Unsafe(unsafeInterleaveIO)
- import System.IO_Handle
-+import System.IO.Open (openExclusiveBinaryFile)
- import Text.Read
- 
- readLn :: Read a => IO a
-@@ -50,13 +54,6 @@
-     _      -> ioError (userError "Prelude.readIO: ambiguous parse")
- 
- ------------------------------------------------
--
--data FixIOException = FixIOException
--
--instance Exception FixIOException
--
--instance Show FixIOException where
--  showsPrec _ FixIOException = showString "cyclic evaluation in fixIO"
- 
- fixIO :: (a -> IO a) -> IO a
- fixIO k = do
-@@ -173,3 +170,26 @@
- -- XXX This currently does nothing.
- hReady :: Handle -> IO Bool
- hReady _ = return False
-+
-+instance Alternative IO where
-+  empty = ioError (userError "mzero")
-+  a <|> b = a `catchIOError` \_ -> b
-+
-+-- Exclusive creation applies the process umask and avoids a separate
-+-- existence check before opening the new file.
-+openBinaryTempFileWithDefaultPermissions :: FilePath -> String -> IO (FilePath, Handle)
-+openBinaryTempFileWithDefaultPermissions directory template
-+  | any (== '/') template = ioError (userError "openBinaryTempFile: invalid template")
-+  | otherwise = create 0
-+  where
-+    create :: Int -> IO (FilePath, Handle)
-+    create n = do
-+      let path = directory ++ "/" ++ template ++ "." ++ show n
-+      opened <- openExclusiveBinaryFile path
-+      case opened of
-+        Just handle -> return (path, handle)
-+        Nothing -> do
-+          errno <- getErrno
-+          if errno == eEXIST
-+            then create (n + 1)
-+            else ioError (errnoToIOError "openBinaryTempFile" errno Nothing (Just path))
---- a/System/Process.hs
-+++ b/System/Process.hs
-@@ -6,7 +6,7 @@
-   ) where
- import qualified Prelude(); import MiniPrelude
- import Control.Exception(bracket_)
--import Control.Monad(when)
-+import Control.Monad.Internal(when)
- import Foreign.C.String
- import System.Directory
- import System.Exit
---- a/Text/ParserCombinators/ReadP.hs
-+++ b/Text/ParserCombinators/ReadP.hs
-@@ -69,7 +69,7 @@
- import Primitives
- import Control.Applicative hiding (optional, many)
- import Control.Error
--import Control.Monad
-+import Control.Monad.Internal
- import Control.Monad.Fail
- import Data.Bool
- import Data.Char
-@@ -78,7 +78,7 @@
- import Data.Functor
- import Data.Int.Int
- import Data.Num
--import Data.List
-+import Data.List.Internal
- import Data.List.NonEmpty
- import Data.Monoid.Internal
- import {-# SOURCE #-} Data.Typeable
---- a/Text/ParserCombinators/ReadPrec.hs
-+++ b/Text/ParserCombinators/ReadPrec.hs
-@@ -47,13 +47,13 @@
-  where
- import qualified Prelude()
- import Control.Applicative
--import Control.Monad
-+import Control.Monad.Internal
- import Control.Monad.Fail
- import Data.Char
- import Data.Function
- import Data.Int.Int
- import Data.Num
--import Data.List
-+import Data.List.Internal
- import Data.Ord
- import {-# SOURCE #-} Data.Typeable
- import Text.ParserCombinators.ReadP(ReadP, ReadS, readP_to_S, readS_to_P)
---- a/Text/Printf.hs
-+++ b/Text/Printf.hs
-@@ -94,7 +94,7 @@
- 
- import Data.Char
- import Data.Int
--import Data.List (stripPrefix)
-+import Data.List.Internal (stripPrefix)
- import Data.Maybe
- import qualified Data.Text as T
- import qualified Data.Text.Lazy as TL
---- a/Text/Read/Internal.hs
-+++ b/Text/Read/Internal.hs
-@@ -45,7 +45,7 @@
- 
- import Control.Applicative
- import Control.Error
--import Control.Monad
-+import Control.Monad.Internal
- import Control.Monad.Fail
- import Data.Bool
- import Data.Char
-@@ -64,7 +64,7 @@
- import Data.Integer
- import Data.Integral
- import Data.Ix
--import Data.List
-+import Data.List.Internal
- import Data.List.NonEmpty_Type
- import Data.Num
- import Data.Ord
---- a/Text/Read/Lex.hs
-+++ b/Text/Read/Lex.hs
-@@ -37,7 +37,7 @@
-  where
- import qualified Prelude()
- import Control.Error
--import Control.Monad
-+import Control.Monad.Internal
- import Data.Char
- import Data.Bool
- import Data.Bounded
-@@ -46,7 +46,7 @@
- import Data.Int.Int
- import Data.Integer
- import Data.Integral
--import Data.List
-+import Data.List.Internal
- import Data.Maybe
- import Data.Num
- import Data.Ord
-@@ -56,9 +56,9 @@
- import Text.Show
- import Text.ParserCombinators.ReadP
- {-
--import Control.Monad
-+import Control.Monad.Internal
- import Data.Enum
--import Data.List
-+import Data.List.Internal
- import Data.Maybe
- import Data.Real
- -}
---- a/Text/Read.hs
-+++ b/Text/Read.hs
-@@ -41,13 +41,13 @@
-      ) where
- import qualified Prelude()
- import Control.Error
--import Control.Monad
-+import Control.Monad.Internal
- import Data.Bool
- import Data.Char
- import Data.Either
- import Data.Eq
- import Data.Function
--import Data.List
-+import Data.List.Internal
- import Data.Maybe
- import Data.String
- import Text.Read.Internal
---- a/base.cabal
-+++ b/base.cabal
-@@ -35,12 +35,12 @@
-         Control.Concurrent.STM.TChan
-         Control.Concurrent.STM.TQueue
-         Control.Concurrent.STM.TBQueue
--        Control.DeepSeq
-         Control.DeepSeq.Class
-         Control.Error
-         Control.Exception
-         Control.Exception.Base
-         Control.Monad
-+        Control.Monad.Internal
-         Control.Monad.Fail
-         Control.Monad.Fix
-         Control.Monad.IO.Class
-@@ -114,6 +114,7 @@
-         Data.Ix
-         Data.Kind
-         Data.List
-+        Data.List.Internal
-         Data.List.NonEmpty
-         Data.Maybe
-         Data.Monoid
-@@ -199,6 +200,7 @@
-         System.CPUTime
-         System.Directory
-         System.Environment
-+        System.Environment.Blank
-         System.Exit
-         System.IO
-         System.IO.FD
---- a/libmhs/Mhs/Text/ParserComb.hs
-+++ b/libmhs/Mhs/Text/ParserComb.hs
-@@ -20,7 +20,7 @@
- import qualified Prelude(); import MiniPrelude hiding (fail)
- import Control.Applicative
- import Control.Monad.Fail as F
--import Control.Monad
-+import Control.Monad.Internal
- 
- data LastFail t
-   = LastFail Int [t] [String]
---- a/no-gmp/Data/Integer/Internal.hs
-+++ b/no-gmp/Data/Integer/Internal.hs
-@@ -27,7 +27,7 @@
- import Data.Function
- import Data.Int.Int
- import Data.Integral
--import Data.List
-+import Data.List.Internal
- import Data.Maybe_Type
- import Data.Num
- import Data.Ord
 diff --git a/Prelude.hs b/Prelude.hs
 index 8ec6909..fbf96fd 100644
 --- a/Prelude.hs
@@ -1712,6 +1251,282 @@ index 8ec6909..fbf96fd 100644
  import Data.Tuple(fst, snd, curry, uncurry)
  import Data.Word.Word(Word)
  import System.IO(IO, putChar, putStr, putStrLn, print, getChar, getLine, getContents, interact,
+diff --git a/System/Directory.hs b/System/Directory.hs
+index e33d49b..8e41223 100644
+--- a/System/Directory.hs
++++ b/System/Directory.hs
+@@ -12,11 +12,11 @@ module System.Directory(
+   , withCurrentDirectory
+ 
+   , getHomeDirectory
+---  , XdgDirectory(..)
+---  , getXdgDirectory
++  , XdgDirectory(..)
++  , getXdgDirectory
+ --  , XdgDirectoryList(..)
+ --  , getXdgDirectoryList
+---  , getAppUserDataDirectory
++  , getAppUserDataDirectory
+ --  , getUserDocumentsDirectory
+   , getTemporaryDirectory
+ 
+@@ -74,7 +74,7 @@ module System.Directory(
+ import qualified Prelude(); import MiniPrelude
+ import Data.Int.Int64
+ import Control.Exception(bracket, catch, IOException)
+-import Control.Monad(when, filterM)
++import Control.Monad.Internal(when, filterM)
+ import Data.Bits
+ import System.FilePath(isPathSeparator, splitSearchPath, takeExtension, normalise, makeRelative, isAbsolute, (</>))
+ import Data.Integer
+@@ -431,3 +431,22 @@ exeExtension = return exeExt
+ exeExt :: String
+ exeExt = if _isWindows then "exe" else ""
+ 
++data XdgDirectory = XdgData | XdgConfig | XdgCache | XdgState
++  deriving (Eq, Ord, Read, Show, Bounded, Enum)
++
++getXdgDirectory :: XdgDirectory -> FilePath -> IO FilePath
++getXdgDirectory kind relative = do
++  let (variable, fallback) = case kind of
++        XdgData -> ("XDG_DATA_HOME", ".local/share")
++        XdgConfig -> ("XDG_CONFIG_HOME", ".config")
++        XdgCache -> ("XDG_CACHE_HOME", ".cache")
++        XdgState -> ("XDG_STATE_HOME", ".local/state")
++  path <- lookupEnv variable
++  directory <- case path of
++    Just p | isAbsolute p -> return p
++    _ -> (</> fallback) <$> getHomeDirectory
++  return (directory </> relative)
++
++getAppUserDataDirectory :: FilePath -> IO FilePath
++getAppUserDataDirectory app = (</> ('.' : app)) <$> getHomeDirectory
++
+diff --git a/System/Environment.hs b/System/Environment.hs
+index f126bb0..2091ff3 100644
+--- a/System/Environment.hs
++++ b/System/Environment.hs
+@@ -9,13 +9,14 @@ module System.Environment(
+   getEnvironment,
+   setEnv,
+   unsetEnv,
+-  getExecutablePath,
++  getExecutablePath, executablePath,
++  setEnv',
+   ) where
+ import qualified Prelude(); import MiniPrelude
+ import Primitives
+ import Control.Exception(throwIO)
+ import Data.Bifunctor(second)
+-import Data.List(span)
++import Data.List.Internal(span)
+ import Foreign.C.Error
+ import Foreign.C.String
+ import Foreign.Marshal.Alloc
+@@ -106,3 +107,7 @@ getExecutablePath = do
+   s <- peekCAString p
+   free p
+   return s
++
++executablePath :: Maybe (IO (Maybe FilePath))
++executablePath = Just $
++  (Just <$> getExecutablePath) `catchIOError` \_ -> return Nothing
+diff --git a/System/IO.hs b/System/IO.hs
+index d2c7de1..69e866b 100644
+--- a/System/IO.hs
++++ b/System/IO.hs
+@@ -3,8 +3,9 @@
+ module System.IO(
+   module System.IO.Base,
+   readIO,
++  openBinaryTempFileWithDefaultPermissions,
+   readLn,
+-  fixIO, FixIOException,
++  fixIO, FixIOException(..),
+   Newline(..),
+   NewlineMode(..),
+ 
+@@ -25,14 +26,17 @@ module System.IO(
+   ) where
+ import qualified Prelude()              -- do not import Prelude
+ import MiniPrelude
++import Control.Applicative (Alternative(..))
+ import Control.Concurrent.MVar
+ import Control.Exception
+ import Control.Monad.Fix
+ import Data.Bounded
++import Foreign.C.Error
+ import Mhs.Builtin
+ import System.IO.Base
+ import System.IO.Error
+ import System.IO.Internal(HandleState(..), getHandleState)
++import System.IO.Open (openExclusiveBinaryFile)
+ import System.IO.Unsafe(unsafeInterleaveIO)
+ import Text.Read
+ 
+@@ -50,13 +54,6 @@ readIO s =
+ 
+ ------------------------------------------------
+ 
+-data FixIOException = FixIOException
+-
+-instance Exception FixIOException
+-
+-instance Show FixIOException where
+-  showsPrec _ FixIOException = showString "cyclic evaluation in fixIO"
+-
+ fixIO :: (a -> IO a) -> IO a
+ fixIO k = do
+     m <- newEmptyMVar
+@@ -172,3 +169,26 @@ hSetEcho _ _ = return ()
+ -- XXX This currently does nothing.
+ hReady :: Handle -> IO Bool
+ hReady _ = return False
++
++instance Alternative IO where
++  empty = ioError (userError "mzero")
++  a <|> b = a `catchIOError` \_ -> b
++
++-- Exclusive creation applies the process umask and avoids a separate
++-- existence check before opening the new file.
++openBinaryTempFileWithDefaultPermissions :: FilePath -> String -> IO (FilePath, Handle)
++openBinaryTempFileWithDefaultPermissions directory template
++  | any (== '/') template = ioError (userError "openBinaryTempFile: invalid template")
++  | otherwise = create 0
++  where
++    create :: Int -> IO (FilePath, Handle)
++    create n = do
++      let path = directory ++ "/" ++ template ++ "." ++ show n
++      opened <- openExclusiveBinaryFile path
++      case opened of
++        Just handle -> return (path, handle)
++        Nothing -> do
++          errno <- getErrno
++          if errno == eEXIST
++            then create (n + 1)
++            else ioError (errnoToIOError "openBinaryTempFile" errno Nothing (Just path))
+diff --git a/System/IO/Base.hs b/System/IO/Base.hs
+index 81ec479..d4c9923 100644
+--- a/System/IO/Base.hs
++++ b/System/IO/Base.hs
+@@ -39,7 +39,7 @@ import Primitives
+ import Control.Applicative
+ import Control.Error
+ import Control.Exception.Internal(bracket)
+-import Control.Monad
++import Control.Monad.Internal
+ import Control.Monad.Fail
+ import Data.Bool
+ import Data.Char
+@@ -50,7 +50,7 @@ import Data.Int.Int
+ import Data.Int.Int64
+ import Data.Integer_Type
+ import Data.Integral
+-import Data.List
++import Data.List.Internal
+ import Data.Maybe
+ import Data.Num
+ import Data.Ord
+diff --git a/System/IO/Error.hs b/System/IO/Error.hs
+index f3bc12c..2127700 100644
+--- a/System/IO/Error.hs
++++ b/System/IO/Error.hs
+@@ -71,7 +71,7 @@ module System.IO.Error (
+ import qualified Prelude()
+ import Primitives(IO)
+ import Control.Exception.Internal
+-import Control.Monad
++import Control.Monad.Internal
+ import Data.Bool
+ import Data.Char_Type
+ import Data.Either
+@@ -79,7 +79,7 @@ import Data.Eq
+ import Data.Function
+ import Data.Functor
+ import Data.Int.Int
+-import Data.List
++import Data.List.Internal
+ import Data.Maybe
+ import Data.Records   -- needed since we don't import Mhs.Builtin
+ import Data.String
+diff --git a/System/IO/Internal.hs b/System/IO/Internal.hs
+index 2ec7e73..911f36f 100644
+--- a/System/IO/Internal.hs
++++ b/System/IO/Internal.hs
+@@ -13,14 +13,14 @@ import Primitives
+ import Control.Applicative
+ import Control.Error
+ import Control.Exception.Internal(mask, onException)
+-import Control.Monad
++import Control.Monad.Internal
+ import Control.Monad.Fail
+ import Data.Bool
+ import Data.Char
+ import Data.Enum
+ import Data.Eq
+ import Data.Function
+-import Data.List
++import Data.List.Internal
+ import Data.Ord
+ import Data.Tuple
+ import {-# SOURCE #-} Data.Typeable
+diff --git a/System/IO/Open.hs b/System/IO/Open.hs
+index 196ab0a..c16b74e 100644
+--- a/System/IO/Open.hs
++++ b/System/IO/Open.hs
+@@ -2,10 +2,11 @@ module System.IO.Open(
+   stdin, stdout, stderr,
+   openFileM,
+   openBinaryFileM,
++  openExclusiveBinaryFile,
+   ) where
+ import qualified Prelude()              -- do not import Prelude
+ import Primitives(ForeignPtr, IO)
+-import Control.Monad
++import Control.Monad.Internal
+ import Data.Char
+ import Data.Function
+ import Data.Functor
+@@ -68,3 +69,13 @@ openBinaryFileM fn m = do
+   case mf of
+     Nothing -> return Nothing
+     Just p -> do { q <- c_add_FILE p; Just <$> mkHandle fn q (ioModeToHMode m) }
++
++openExclusiveBinaryFile :: FilePath -> IO (Maybe Handle)
++openExclusiveBinaryFile path =
++  withCAString path $ \cp -> withCAString "w+bx" $ \cm -> do
++    file <- c_fopen cp cm
++    if file == nullPtr
++      then return Nothing
++      else do
++        bfile <- c_add_FILE file
++        Just <$> mkHandle path bfile HReadWrite
+diff --git a/System/IO/Serialize/TypeDescr.hs b/System/IO/Serialize/TypeDescr.hs
+index ef4e495..b73b176 100644
+--- a/System/IO/Serialize/TypeDescr.hs
++++ b/System/IO/Serialize/TypeDescr.hs
+@@ -6,7 +6,7 @@ import qualified Prelude(); import MiniPrelude
+ import Data.Data
+ import Data.Data_Class
+ import Data.Function((&))
+-import Data.List
++import Data.List.Internal
+ import Data.Ord
+ import Data.Typeable(typeRepFingerprint)
+ import System.IO.MD5
+diff --git a/System/Process.hs b/System/Process.hs
+index bcdd840..a6413d5 100644
+--- a/System/Process.hs
++++ b/System/Process.hs
+@@ -6,7 +6,7 @@ module System.Process(
+   ) where
+ import qualified Prelude(); import MiniPrelude
+ import Control.Exception(bracket_)
+-import Control.Monad(when)
++import Control.Monad.Internal(when)
+ import Foreign.C.String
+ import System.Directory
+ import System.Exit
 diff --git a/System/Semaphore.hs b/System/Semaphore.hs
 new file mode 100644
 index 0000000..1418de3
@@ -1799,11 +1614,164 @@ index 0000000..1418de3
 +-- | Run an action while holding the semaphore.
 +withAbstractSem :: AbstractSem -> IO a -> IO a
 +withAbstractSem sem = bracket_ (acquireSem sem) (releaseSem sem)
+diff --git a/Text/ParserCombinators/ReadP.hs b/Text/ParserCombinators/ReadP.hs
+index 0a5cbaa..371ad93 100644
+--- a/Text/ParserCombinators/ReadP.hs
++++ b/Text/ParserCombinators/ReadP.hs
+@@ -69,7 +69,7 @@ import qualified Prelude()
+ import Primitives
+ import Control.Applicative hiding (optional, many)
+ import Control.Error
+-import Control.Monad
++import Control.Monad.Internal
+ import Control.Monad.Fail
+ import Data.Bool
+ import Data.Char
+@@ -78,7 +78,7 @@ import Data.Function
+ import Data.Functor
+ import Data.Int.Int
+ import Data.Num
+-import Data.List
++import Data.List.Internal
+ import Data.List.NonEmpty
+ import Data.Monoid.Internal
+ import {-# SOURCE #-} Data.Typeable
+diff --git a/Text/ParserCombinators/ReadPrec.hs b/Text/ParserCombinators/ReadPrec.hs
+index e1864c2..ca5319a 100644
+--- a/Text/ParserCombinators/ReadPrec.hs
++++ b/Text/ParserCombinators/ReadPrec.hs
+@@ -47,13 +47,13 @@ module Text.ParserCombinators.ReadPrec
+  where
+ import qualified Prelude()
+ import Control.Applicative
+-import Control.Monad
++import Control.Monad.Internal
+ import Control.Monad.Fail
+ import Data.Char
+ import Data.Function
+ import Data.Int.Int
+ import Data.Num
+-import Data.List
++import Data.List.Internal
+ import Data.Ord
+ import {-# SOURCE #-} Data.Typeable
+ import Text.ParserCombinators.ReadP(ReadP, ReadS, readP_to_S, readS_to_P)
+diff --git a/Text/Printf.hs b/Text/Printf.hs
+index 80d260a..b5e2bac 100644
+--- a/Text/Printf.hs
++++ b/Text/Printf.hs
+@@ -94,7 +94,7 @@ module Text.Printf(
+ 
+ import Data.Char
+ import Data.Int
+-import Data.List (stripPrefix)
++import Data.List.Internal (stripPrefix)
+ import Data.Maybe
+ import qualified Data.Text as T
+ import qualified Data.Text.Lazy as TL
+diff --git a/Text/Read.hs b/Text/Read.hs
+index ed24c16..bfeee9a 100644
+--- a/Text/Read.hs
++++ b/Text/Read.hs
+@@ -41,13 +41,13 @@ module Text.Read
+      ) where
+ import qualified Prelude()
+ import Control.Error
+-import Control.Monad
++import Control.Monad.Internal
+ import Data.Bool
+ import Data.Char
+ import Data.Either
+ import Data.Eq
+ import Data.Function
+-import Data.List
++import Data.List.Internal
+ import Data.Maybe
+ import Data.String
+ import Text.Read.Internal
+diff --git a/Text/Read/Internal.hs b/Text/Read/Internal.hs
+index 4afc1e6..363efaf 100644
+--- a/Text/Read/Internal.hs
++++ b/Text/Read/Internal.hs
+@@ -45,7 +45,7 @@ import qualified Prelude()
+ 
+ import Control.Applicative
+ import Control.Error
+-import Control.Monad
++import Control.Monad.Internal
+ import Control.Monad.Fail
+ import Data.Bool
+ import Data.Char
+@@ -64,7 +64,7 @@ import Data.Int
+ import Data.Integer
+ import Data.Integral
+ import Data.Ix
+-import Data.List
++import Data.List.Internal
+ import Data.List.NonEmpty_Type
+ import Data.Num
+ import Data.Ord
+diff --git a/Text/Read/Lex.hs b/Text/Read/Lex.hs
+index c8821af..a4a24e7 100644
+--- a/Text/Read/Lex.hs
++++ b/Text/Read/Lex.hs
+@@ -37,7 +37,7 @@ module Text.Read.Lex
+  where
+ import qualified Prelude()
+ import Control.Error
+-import Control.Monad
++import Control.Monad.Internal
+ import Data.Char
+ import Data.Bool
+ import Data.Bounded
+@@ -46,7 +46,7 @@ import Data.Function
+ import Data.Int.Int
+ import Data.Integer
+ import Data.Integral
+-import Data.List
++import Data.List.Internal
+ import Data.Maybe
+ import Data.Num
+ import Data.Ord
+@@ -56,9 +56,9 @@ import {-# SOURCE #-} Data.Typeable
+ import Text.Show
+ import Text.ParserCombinators.ReadP
+ {-
+-import Control.Monad
++import Control.Monad.Internal
+ import Data.Enum
+-import Data.List
++import Data.List.Internal
+ import Data.Maybe
+ import Data.Real
+ -}
 diff --git a/base.cabal b/base.cabal
-index 83a5279..2896bba 100644
+index 5d6c6fa..07d0aab 100644
 --- a/base.cabal
 +++ b/base.cabal
-@@ -216,6 +216,7 @@ library base
+@@ -35,12 +35,12 @@ library base
+         Control.Concurrent.STM.TChan
+         Control.Concurrent.STM.TQueue
+         Control.Concurrent.STM.TBQueue
+-        Control.DeepSeq
+         Control.DeepSeq.Class
+         Control.Error
+         Control.Exception
+         Control.Exception.Base
+         Control.Monad
++        Control.Monad.Internal
+         Control.Monad.Fail
+         Control.Monad.Fix
+         Control.Monad.IO.Class
+@@ -114,6 +114,7 @@ library base
+         Data.Ix
+         Data.Kind
+         Data.List
++        Data.List.Internal
+         Data.List.NonEmpty
+         Data.Maybe
+         Data.Monoid
+@@ -220,6 +221,7 @@ library base
          System.Mem.Weak
          System.Posix.Types
          System.Process
@@ -1811,3 +1779,29 @@ index 83a5279..2896bba 100644
          System.RTS
          System.Timeout
          Text.Printf
+diff --git a/libmhs/Mhs/Text/ParserComb.hs b/libmhs/Mhs/Text/ParserComb.hs
+index 0cfab36..7009325 100644
+--- a/libmhs/Mhs/Text/ParserComb.hs
++++ b/libmhs/Mhs/Text/ParserComb.hs
+@@ -20,7 +20,7 @@ module Mhs.Text.ParserComb(
+ import qualified Prelude(); import MiniPrelude hiding (fail)
+ import Control.Applicative
+ import Control.Monad.Fail as F
+-import Control.Monad
++import Control.Monad.Internal
+ 
+ data LastFail t
+   = LastFail Int [t] [String]
+diff --git a/no-gmp/Data/Integer/Internal.hs b/no-gmp/Data/Integer/Internal.hs
+index fe48f1c..3830f23 100644
+--- a/no-gmp/Data/Integer/Internal.hs
++++ b/no-gmp/Data/Integer/Internal.hs
+@@ -27,7 +27,7 @@ import Data.Eq
+ import Data.Function
+ import Data.Int.Int
+ import Data.Integral
+-import Data.List
++import Data.List.Internal
+ import Data.Maybe_Type
+ import Data.Num
+ import Data.Ord

@@ -1,0 +1,443 @@
+diff --git a/Data/ByteString.hs b/Data/ByteString.hs
+index 943dd7be..adfc15fb 100644
+--- a/Data/ByteString.hs
++++ b/Data/ByteString.hs
+@@ -117,6 +117,9 @@ module Data.ByteString(
+   -- * Ordered ByteStrings
+   sort,
+ 
++  -- * Reading from ByteStrings
++  readInt,
++
+   -- * Low level conversions
+   -- ** Copying ByteStrings
+   copy,
+@@ -160,6 +163,7 @@ import qualified Data.List as P
+ import Control.Exception (evaluate)
+ import Control.Monad.Fail
+ import Data.Bits.Base
++import Data.Bounded(Bounded(..))
+ import Data.ByteString.Internal
+ import Data.Function (($!))
+ import Data.List.NonEmpty (NonEmpty, fromList)
+@@ -176,6 +180,8 @@ import Foreign.Ptr (Ptr, castPtr)
+ import Foreign.Storable (pokeByteOff)
+ import System.IO.Base(Handle, IOMode(..), hClose, openBinaryFile, stdin, stdout)
+ import qualified System.IO.Base as P
++import System.IO.Error (ioError, userError)
++import Data.Int.Int64 (Int64)
+ import System.IO.Internal(BFILE, withHandleRd, withHandleWr)
+ import qualified Text.Read.Lex as L
+ import Text.Read
+@@ -590,7 +596,19 @@ hGetNonBlocking :: Handle -> Int -> IO ByteString
+ hGetNonBlocking h i = bsUnimp "hGetNonBlocking"
+ 
+ hGetSome :: Handle -> Int -> IO ByteString
+-hGetSome h i = bsUnimp "hGetSome"
++hGetSome _ 0 = return empty
++hGetSome h n
++  | n < 0 = ioError (userError "Data.ByteString.hGetSome: negative size")
++  | otherwise = withHandleRd h $ \bfile -> do
++      size <- c_filesizeb bfile
++      -- fread waits for the requested size on a pipe. A one-byte read
++      -- returns as soon as a byte is available when the size is unknown.
++      let count = if size > 0 then n else 1
++      fp <- mallocForeignPtrBytes count
++      bytesRead <- withForeignPtr fp $ \buf -> c_readb buf count bfile
++      return $! primFPtr2BS fp bytesRead
++
++foreign import ccall "filesizeb" c_filesizeb :: Ptr BFILE -> IO Int64
+ 
+ hGetContents :: Handle -> IO ByteString
+ hGetContents h = do
+@@ -637,3 +655,36 @@ instance Read ByteString where
+     ( do L.String s <- lexP     -- Looks for "foo"
+          return (fromString s)
+     )
++
++-- | Read an 'Int' from the beginning of a 'ByteString', mirroring
++-- 'Data.ByteString.readInt' from @bytestring@: an optional leading
++-- @\'-\'@ or @\'+\'@ sign may precede ASCII decimal digits. Returns
++-- 'Nothing' when there are no digits, or when the value is out of
++-- range for 'Int'.
++readInt :: ByteString -> Maybe (Int, ByteString)
++readInt bs =
++  case uncons bs of
++    Just (43, rest) -> readNat rest
++    Just (45, rest) ->
++      case readDigits rest of
++        Just (n, rest')
++          | n <= negate (toInteger (minBound :: Int)) ->
++              Just (fromInteger (negate n), rest')
++        _ -> Nothing
++    _ -> readNat bs
++  where
++    readNat b =
++      case readDigits b of
++        Just (n, rest)
++          | n <= toInteger (maxBound :: Int) -> Just (fromInteger n, rest)
++        _ -> Nothing
++    readDigits b =
++      case uncons b of
++        Just (w, rest)
++          | 48 <= w && w <= 57 -> Just (go (toInteger (w - 48)) rest)
++        _ -> Nothing
++    go acc b =
++      case uncons b of
++        Just (w, rest)
++          | 48 <= w && w <= 57 -> go (acc * 10 + toInteger (w - 48)) rest
++        _ -> (acc, b)
+diff --git a/Data/ByteString/Char8.hs b/Data/ByteString/Char8.hs
+index 912204d4..7a9fffc9 100644
+--- a/Data/ByteString/Char8.hs
++++ b/Data/ByteString/Char8.hs
+@@ -181,7 +181,7 @@ module Data.ByteString.Char8 (
+         B.sort,
+ 
+         -- * Reading from ByteStrings
+-        --readInt,
++        readInt,
+         --readInt64,
+         --readInt32,
+         --readInt16,
+@@ -489,3 +489,7 @@ hPutStrLn h ps
+ 
+ putStrLn :: ByteString -> IO ()
+ putStrLn = hPutStrLn stdout
++
++-- | 'Data.ByteString.readInt' on 'Char' 'ByteString's (same representation).
++readInt :: ByteString -> Maybe (Int, ByteString)
++readInt = B.readInt
+diff --git a/Data/Foldable1.hs b/Data/Foldable1.hs
+index 60cce2f4..818469cc 100644
+--- a/Data/Foldable1.hs
++++ b/Data/Foldable1.hs
+@@ -27,8 +27,8 @@ module Data.Foldable1 (
+     maximumBy,
+     minimumBy,
+     ) where
+-import Data.Foldable      (Foldable, foldlM, foldr)
+-import Data.List          ([](..), foldl, foldl')
++import Data.Foldable      (Foldable, foldl, foldlM, foldr)
++import Data.List.Internal ([](..), foldl')
+ import Data.List.NonEmpty (NonEmpty (..))
+ import Data.Maybe
+ import Data.Semigroup
+diff --git a/Data/Ord.hs b/Data/Ord.hs
+index e66913d3..0a6ffbf1 100644
+--- a/Data/Ord.hs
++++ b/Data/Ord.hs
+@@ -9,6 +9,7 @@ import Data.Bounded
+ import Data.Eq
+ import Data.Functor
+ import Data.Ordering_Type
++import Data.Proxy
+ import Data.Records
+ import {-# SOURCE #-} Data.Typeable
+ import Text.Show
+@@ -81,3 +82,8 @@ instance Bounded a => Bounded (Down a) where
+ 
+ instance Functor Down where
+   fmap f (Down a) = Down (f a)
++
++-- `Ord (Proxy a)` lives here rather than in Data.Proxy: Data.Records
++-- imports Data.Proxy and Data.Ord imports Data.Records.
++instance Ord (Proxy a) where
++  compare _ _ = EQ
+diff --git a/Data/Proxy.hs b/Data/Proxy.hs
+index ff3f3d7d..f087a5df 100644
+--- a/Data/Proxy.hs
++++ b/Data/Proxy.hs
+@@ -2,6 +2,7 @@ module Data.Proxy(module Data.Proxy) where
+ import qualified Prelude()              -- do not import Prelude
+ import Primitives
+ import Data.Bool_Type
++import Data.Bounded
+ import Data.Eq
+ import Data.Functor
+ import {-# SOURCE #-} Data.Typeable
+@@ -16,5 +17,9 @@ instance Show (Proxy a) where
+ instance Eq (Proxy a) where
+   _ == _  =  True
+ 
++instance Bounded (Proxy a) where
++  minBound = Proxy
++  maxBound = Proxy
++
+ instance Functor Proxy where
+   fmap _ Proxy = Proxy
+diff --git a/Data/STRef.hs b/Data/STRef.hs
+index f98121dd..af3a56e1 100644
+--- a/Data/STRef.hs
++++ b/Data/STRef.hs
+@@ -10,6 +10,9 @@ import {-# SOURCE #-} Data.Typeable
+ newtype STRef s a = R (IORef a)
+   deriving (Typeable)
+ 
++instance Eq (STRef s a) where
++  R a == R b = a == b
++
+ newSTRef :: forall s a . a -> ST s (STRef s a)
+ newSTRef a = ST (R <$> newIORef a)
+ 
+diff --git a/Data/Typeable.hs b/Data/Typeable.hs
+index 40dd1c36..5e1e349f 100644
+--- a/Data/Typeable.hs
++++ b/Data/Typeable.hs
+@@ -226,6 +226,8 @@ instance Typeable (,)         where typeRep = _mkTyCon "Data.Tuple"          ","
+ instance Typeable (,,)        where typeRep = _mkTyCon "Data.Tuple"          ",,"
+ instance Typeable (,,,)       where typeRep = _mkTyCon "Data.Tuple"          ",,,"
+ instance Typeable (,,,,)      where typeRep = _mkTyCon "Data.Tuple"          ",,,,"
++instance Typeable (,,,,,)     where typeRep = _mkTyCon "Data.Tuple"          ",,,,,"
++instance Typeable (,,,,,,)    where typeRep = _mkTyCon "Data.Tuple"          ",,,,,,"
+ 
+ -- Type application
+ instance (Typeable f, Typeable a) => Typeable (f a) where
+diff --git a/Prelude.hs b/Prelude.hs
+index 8ec69091..fbf96fd6 100644
+--- a/Prelude.hs
++++ b/Prelude.hs
+@@ -45,7 +45,7 @@ module Prelude(
+ import qualified Prelude()              -- do not import Prelude
+ import Control.Applicative(Applicative(..))
+ import Control.Error(error, undefined, errorWithoutStackTrace)
+-import Control.Monad(Monad(..), mapM, mapM_, sequence, sequence_, (=<<))
++import Control.Monad.Internal as Control.Monad (Monad(..), (=<<))
+ import Control.Monad.Fail(MonadFail(..))
+ import Data.Bool(Bool(..), (&&), (||), not, otherwise)
+ import Data.Bounded(Bounded(..))
+@@ -57,7 +57,7 @@ import Data.Enum(Enum(..))
+ import Data.Eq(Eq(..))
+ import Data.Float(Float)
+ import Data.Floating(Floating(..))
+-import Data.Foldable(Foldable(foldMap))
++import Data.Foldable (Foldable (foldMap, foldr, foldl, foldr1, foldl1, null, length, elem, maximum, minimum, sum, product), and, or, any, all, concat, concatMap, notElem, mapM_, sequence_)
+ import Data.Fractional(Fractional(..), (^^), realToFrac)
+ import Data.Function(id, const, (.), flip, ($), seq, ($!), until, asTypeOf)
+ import Data.Functor(Functor(..), (<$>))
+@@ -65,13 +65,13 @@ import Data.Int.Int(Int)
+ import Data.Integer(Integer)
+ import Data.Integral(Integral(quot, rem, div, mod, quotRem, divMod, toInteger),
+                      fromIntegral, gcd, lcm, even, odd, (^))
+-import Data.List([](..), map, (++), filter, head, last, tail, init, null, length, (!!),
+-                 reverse, foldl, foldl1, foldr, foldr1, and, or, any, all,
+-                 sum, product, concat, concatMap, maximum, minimum,
+-                 scanl, scanl1, scanr, scanr1, iterate, repeat, replicate, cycle,
+-                 take, drop, splitAt, takeWhile, dropWhile, span, break,
+-                 elem, notElem, lookup, zip, zip3, zipWith, zipWith3, unzip, unzip3,
+-                 lines, words, unlines, unwords)
++import Data.List.Internal as Data.List
++  ( [] (..), map, (++), filter, head, last, tail, init, (!!), reverse
++  , scanl, scanl1, scanr, scanr1, iterate, repeat, replicate, cycle
++  , take, drop, splitAt, takeWhile, dropWhile, span, break
++  , lookup, zip, zip3, zipWith, zipWith3, unzip, unzip3
++  , lines, words, unlines, unwords
++  )
+ import Data.Maybe(Maybe(..), maybe)
+ import Data.Monoid.Internal(Monoid(..), Semigroup((<>)))
+ import Data.Num(Num((+), (-), (*), negate, abs, signum, fromInteger), subtract)
+@@ -81,7 +81,7 @@ import Data.Real(Real(..))
+ import Data.RealFloat(RealFloat(..))
+ import Data.RealFrac(RealFrac(..))
+ import Data.String(IsString(..), lines, unlines, words, unwords)
+-import Data.Traversable(Traversable(traverse, sequenceA))
++import Data.Traversable(Traversable(..))
+ import Data.Tuple(fst, snd, curry, uncurry)
+ import Data.Word.Word(Word)
+ import System.IO(IO, putChar, putStr, putStrLn, print, getChar, getLine, getContents, interact,
+diff --git a/System/Directory.hs b/System/Directory.hs
+index e33d49b7..877648e7 100644
+--- a/System/Directory.hs
++++ b/System/Directory.hs
+@@ -12,11 +12,11 @@ module System.Directory(
+   , withCurrentDirectory
+ 
+   , getHomeDirectory
+---  , XdgDirectory(..)
+---  , getXdgDirectory
++  , XdgDirectory(..)
++  , getXdgDirectory
+ --  , XdgDirectoryList(..)
+ --  , getXdgDirectoryList
+---  , getAppUserDataDirectory
++  , getAppUserDataDirectory
+ --  , getUserDocumentsDirectory
+   , getTemporaryDirectory
+ 
+@@ -47,11 +47,11 @@ module System.Directory(
+   , findFilesWith
+   , exeExtension
+ 
+---  , createFileLink
++  , createFileLink
+ --  , createDirectoryLink
+ --  , removeDirectoryLink
+---  , pathIsSymbolicLink
+---  , getSymbolicLinkTarget
++  , pathIsSymbolicLink
++  , getSymbolicLinkTarget
+ 
+   , Permissions(..)
+   , emptyPermissions
+@@ -81,11 +81,11 @@ import Data.Integer
+ import Data.Maybe(listToMaybe)
+ import Foreign.C.Error
+ import Foreign.C.String
+-import Foreign.C.Types(CTime)
++import Foreign.C.Types(CTime, CInt, CSize)
+ import Foreign.Marshal.Alloc
+ import Foreign.Ptr
+ import System.IO
+-import System.IO.Error(ioError)
++import System.IO.Error(ioError, catchIOError, isDoesNotExistError)
+ import System.Environment
+ 
+ data DIR
+@@ -431,3 +431,44 @@ exeExtension = return exeExt
+ exeExt :: String
+ exeExt = if _isWindows then "exe" else ""
+ 
++data XdgDirectory = XdgData | XdgConfig | XdgCache | XdgState
++  deriving (Eq, Ord, Read, Show, Bounded, Enum)
++
++getXdgDirectory :: XdgDirectory -> FilePath -> IO FilePath
++getXdgDirectory kind relative = do
++  let (variable, fallback) = case kind of
++        XdgData -> ("XDG_DATA_HOME", ".local/share")
++        XdgConfig -> ("XDG_CONFIG_HOME", ".config")
++        XdgCache -> ("XDG_CACHE_HOME", ".cache")
++        XdgState -> ("XDG_STATE_HOME", ".local/state")
++  path <- lookupEnv variable
++  directory <- case path of
++    Just p | isAbsolute p -> return p
++    _ -> (</> fallback) <$> getHomeDirectory
++  return (directory </> relative)
++
++getAppUserDataDirectory :: FilePath -> IO FilePath
++getAppUserDataDirectory app = (</> ('.' : app)) <$> getHomeDirectory
++
++foreign import ccall "readlink" c_readlink :: CString -> CString -> CSize -> IO Int
++foreign import ccall "symlink" c_symlink :: CString -> CString -> IO CInt
++
++pathIsSymbolicLink :: FilePath -> IO Bool
++pathIsSymbolicLink path =
++  withCAString path $ \cp -> allocaBytes 1 $ \byte ->
++    (throwErrnoIfMinus1 "pathIsSymbolicLink" (c_readlink cp byte 1) >> return True)
++      `catchIOError` \err ->
++        if isDoesNotExistError err then ioError err else return False
++
++getSymbolicLinkTarget :: FilePath -> IO FilePath
++getSymbolicLinkTarget path =
++  withCAString path $ \cp -> allocaBytes 4096 $ \buf -> do
++    len <- throwErrnoIfMinus1 "getSymbolicLinkTarget" (c_readlink cp buf 4096)
++    peekCAStringLen (buf, len)
++
++createFileLink :: FilePath -> FilePath -> IO ()
++createFileLink target link =
++  withCAString target $ \c_target ->
++    withCAString link $ \c_link ->
++      throwErrnoIfMinus1_ "createFileLink" (c_symlink c_target c_link)
++
+diff --git a/System/IO.hs b/System/IO.hs
+index d2c7de13..5a663e51 100644
+--- a/System/IO.hs
++++ b/System/IO.hs
+@@ -3,6 +3,7 @@
+ module System.IO(
+   module System.IO.Base,
+   readIO,
++  openBinaryTempFileWithDefaultPermissions,
+   readLn,
+   fixIO, FixIOException,
+   Newline(..),
+@@ -25,14 +26,17 @@ module System.IO(
+   ) where
+ import qualified Prelude()              -- do not import Prelude
+ import MiniPrelude
++import Control.Applicative (Alternative(..))
+ import Control.Concurrent.MVar
+ import Control.Exception
+ import Control.Monad.Fix
+ import Data.Bounded
++import Foreign.C.Error
+ import Mhs.Builtin
+ import System.IO.Base
+ import System.IO.Error
+ import System.IO.Internal(HandleState(..), getHandleState)
++import System.IO.Open (openExclusiveBinaryFile)
+ import System.IO.Unsafe(unsafeInterleaveIO)
+ import Text.Read
+ 
+@@ -172,3 +176,26 @@ hSetEcho _ _ = return ()
+ -- XXX This currently does nothing.
+ hReady :: Handle -> IO Bool
+ hReady _ = return False
++
++instance Alternative IO where
++  empty = ioError (userError "mzero")
++  a <|> b = a `catchIOError` \_ -> b
++
++-- Exclusive creation applies the process umask and avoids a separate
++-- existence check before opening the new file.
++openBinaryTempFileWithDefaultPermissions :: FilePath -> String -> IO (FilePath, Handle)
++openBinaryTempFileWithDefaultPermissions directory template
++  | any (== '/') template = ioError (userError "openBinaryTempFile: invalid template")
++  | otherwise = create 0
++  where
++    create :: Int -> IO (FilePath, Handle)
++    create n = do
++      let path = directory ++ "/" ++ template ++ "." ++ show n
++      opened <- openExclusiveBinaryFile path
++      case opened of
++        Just handle -> return (path, handle)
++        Nothing -> do
++          errno <- getErrno
++          if errno == eEXIST
++            then create (n + 1)
++            else ioError (errnoToIOError "openBinaryTempFile" errno Nothing (Just path))
+diff --git a/System/IO/Open.hs b/System/IO/Open.hs
+index 196ab0a5..285cac86 100644
+--- a/System/IO/Open.hs
++++ b/System/IO/Open.hs
+@@ -2,6 +2,7 @@ module System.IO.Open(
+   stdin, stdout, stderr,
+   openFileM,
+   openBinaryFileM,
++  openExclusiveBinaryFile,
+   ) where
+ import qualified Prelude()              -- do not import Prelude
+ import Primitives(ForeignPtr, IO)
+@@ -68,3 +69,13 @@ openBinaryFileM fn m = do
+   case mf of
+     Nothing -> return Nothing
+     Just p -> do { q <- c_add_FILE p; Just <$> mkHandle fn q (ioModeToHMode m) }
++
++openExclusiveBinaryFile :: FilePath -> IO (Maybe Handle)
++openExclusiveBinaryFile path =
++  withCAString path $ \cp -> withCAString "w+bx" $ \cm -> do
++    file <- c_fopen cp cm
++    if file == nullPtr
++      then return Nothing
++      else do
++        bfile <- c_add_FILE file
++        Just <$> mkHandle path bfile HReadWrite
+diff --git a/base.cabal b/base.cabal
+index 5d6c6fae..2e7b3eff 100644
+--- a/base.cabal
++++ b/base.cabal
+@@ -41,6 +41,7 @@ library base
+         Control.Exception
+         Control.Exception.Base
+         Control.Monad
++        Control.Monad.Internal
+         Control.Monad.Fail
+         Control.Monad.Fix
+         Control.Monad.IO.Class
+@@ -114,6 +115,7 @@ library base
+         Data.Ix
+         Data.Kind
+         Data.List
++        Data.List.Internal
+         Data.List.NonEmpty
+         Data.Maybe
+         Data.Monoid
