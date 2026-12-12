@@ -195,6 +195,43 @@ check x = tag (case x of { 0# -> A; _ -> B })
         path.write_text(src.replace("andI# x 1#", "andI# A 1#"), encoding="utf-8")
         self.compile("WordCases.hs", ok=False)
 
+    def test_vendored_panic_primcalls(self):
+        doc = ROOT / "tests/boot-closure-services/closure/GHC.Internal.Prim.Panic.jstg.json"
+        shutil.copyfile(doc, self.cwd / doc.name)
+        self.compile(doc.name)
+        owner = "hs/ghc-internal/GHC/Internal/Prim/Panic"
+        self.assertIn("LOADER-OK " + owner, self.java("LoaderProbe", "two.jar", owner))
+        with zipfile.ZipFile(self.cwd / "two.jar") as jar:
+            rows = json.loads(jar.read(owner + ".link.json"))["bindings"]
+        labels = {r["id"]["name"]: r["label"] for r in rows if r["kind"] == "function"}
+        probe = """
+import ghcjvm.rts.*;
+public class PanicProbe {
+  public static void main(String[] a) throws Exception {
+    Class<?> cls = Class.forName(a[0]);
+    if (!cls.getProtectionDomain().getCodeSource().getLocation().getPath().endsWith("/two.jar"))
+      throw new AssertionError("stale class");
+    Code code = cls.asSubclass(Code.class)
+      .getConstructor(Info[].class, Object[].class, Info[].class)
+      .newInstance(new Info[0], new Object[2], new Info[0]);
+    Fiber f = new Fiber(65536L, 1024, true);
+    if (!f.reserve(2, 2)) throw new AssertionError("reserve");
+    f.r[0] = Addr.staticBytes(new byte[]{65,66,0,67});
+    f.pushInfo(Stop.frame(0, 1));
+    f.next = code.info(Integer.parseInt(a[1]));
+    int status = Dispatcher.run(f);
+    if (status != Abi.FAULT) throw new AssertionError("panic returned " + status);
+    System.out.println(f.faultMessage());
+  }
+}
+"""
+        (self.cwd / "PanicProbe.java").write_text(probe, encoding="utf-8")
+        subprocess.run([str(self.jdk / "javac"), "-cp", "rts.jar", "PanicProbe.java"],
+                       cwd=self.cwd, timeout=60, check=True)
+        for key, message in [("panicError", "AB"), ("absentError", "Oops!  Entered absent arg AB")]:
+            self.assertEqual(self.java("PanicProbe", owner.replace("/", "."), str(labels[key])).strip(),
+                             message)
+
     def test_negative_duplicate_and_unresolved_refused(self):
         self.compile("ULib.hs", "ULib.hs", ok=False)
         # Hide the dependency. The pinned frontend resolves home

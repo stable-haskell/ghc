@@ -60,6 +60,7 @@ module JvmProductionLower
   , closureCoverage
   ) where
 
+import Control.Applicative ((<|>))
 import qualified Data.Bifunctor as Bifunctor
 import Data.Bits (shiftR, (.&.))
 import Data.Char (ord)
@@ -3520,6 +3521,22 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
           pure (concatMap snd pairs ++ bodyOps)
         transfer <- lowerAppTail ctx env callee args shape
         pure (prelude ++ transfer)
+      -- A state-only result has no carrier. A single reference is
+      -- kept in a typed JVM local, exactly like the word path below.
+      opState decl action = do
+        _ <- liftEither (checkDeclResReps (map repSpelling decl) "primop")
+        vals <- action
+        (binds, stores) <- case physPairs of
+          [] -> pure ([], [])
+          [(b, _, RL)] -> do
+            slot <- freshSlot SRef
+            pure ([(binderIdent b, LRJava slot)], [CStoreRef slot])
+          [(b, _, WL)] -> do
+            slot <- freshSlot SLong
+            pure ([(binderIdent b, LWParam slot)], [CStoreLong slot])
+          _ -> refuseGen "state primop result width"
+        bodyOps <- lowerTail ctx (armEnvFrom binds env) body res
+        pure (vals ++ stores ++ bodyOps)
       opSingle op args decl = do
         _ <- liftEither (checkDeclResReps (map repSpelling decl) "primop")
         slot <- freshSlot SLong
@@ -3533,8 +3550,12 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
     MVar v -> inlineVar v
     MApp callee args -> appTuple callee args
     MOp op args decl _
+      | Just terminal <- lowerPanicCall ctx env op args decl ->
+          if null physPairs then terminal else refuseGen "panic call result lanes"
+      | Just action <- statePrimop ctx env op args decl -> opState decl action
       | lanes == [WL] -> opSingle op args decl
-      | otherwise -> refuseGen "multi primop scrutinee staged (production-rts: unsupported multi scrutinee)"
+      | otherwise -> refuseGen ("multi primop scrutinee staged " ++ show op ++ " " ++ show (map repSpelling decl)
+          ++ " (production-rts: unsupported multi scrutinee)")
     _ -> refuseGen "multi scrutinee shape staged (production-rts: unsupported multi scrutinee)"
   where
     physOne (b, r) = case repLane r of
@@ -3582,7 +3603,7 @@ lowerWordCase ctx env scrut binder litAlts defBody res = do
     MVar v -> dispatchInline vals (lowerWArg ctx env (MVarArg v))
     MLit lit@(NumberLit _ _) -> dispatchInline vals (scrutLitOps lit)
     MLit lit@(CharLit _) -> dispatchInline vals (scrutLitOps lit)
-    MOp op args _ _ -> dispatchInline vals (lowerClosurePrimop ctx env op args)
+    MOp op args reps _ -> dispatchInline vals (wordPrimop ctx env op args reps)
     _ -> refuseGen "word scrutinee shape"
   where
     -- A nested case or dataToTag# may evaluate a thunk, resume,
@@ -3842,8 +3863,21 @@ lowerTail ctx env expr res = case expr of
     | otherwise -> refuseGen "constructor in word position"
   MOp op args reps tycon
     | Just name <- tagPrimopName op -> lowerTagPrimop ctx env name args reps tycon res
+    | Just action <- statePrimop ctx env op args reps -> do
+        vals <- checkStateResult res reps action
+        case res of
+          -- The producer may branch. Labels require an empty operand
+          -- stack, so load the destination array only after the join.
+          ResW -> do
+            slot <- freshSlot SLong
+            pure (vals ++ [CStoreLong slot] ++ deliverW [CLoadLong slot])
+          ResR -> do
+            slot <- freshSlot SRef
+            pure (vals ++ [CStoreRef slot] ++ deliverR [CLoadRef slot])
+          ResTuple [] -> pure (vals ++ [CPushInt 2, CIReturn])
+          _ -> refuseGen "unsupported state primop return"
     | res == ResW -> deliverW <$> lowerClosurePrimop ctx env op args
-    | otherwise -> refuseGen "primop in reference position"
+    | otherwise -> refuseGen ("primop in reference position " ++ show op ++ " " ++ show (map repSpelling reps))
   MApp callee args -> lowerAppTail ctx env callee args res
   MCase scrut binder ty alts -> lowerCaseTail ctx env scrut (binderIdent binder) ty alts res
   MLet isRec binds body -> lowerLetTail ctx env isRec binds body res
@@ -3851,6 +3885,97 @@ lowerTail ctx env expr res = case expr of
   MTick _ inner -> lowerTail ctx env inner res
   MChargeBytes _ inner -> lowerTail ctx env inner res
   _ -> refuseGen "expression shape"
+
+-- | Boot-closure panic primcalls: the exact @MPrimCall stg_paniczh@\/
+-- @stg_absentErrorzh@ operations of @GHC.Internal.Prim.Panic@,
+-- mirroring Java @Admission.panicPrimcall@ and
+-- @Codegen.emitPanicPrimcall@ exactly: unit @ghc-internal@, two
+-- arguments (an @addr@-lane message plus the zero-width void state
+-- token), and an empty result-rep list. The message value is loaded
+-- on the fiber, cast to @ghcjvm.rts.Addr@, and passed with the fiber
+-- itself to the synchronous @CStringOps.panic@\/
+-- @absentError@ leg @([Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;)I@, which
+-- decodes the NUL-terminated message from the address, faults the
+-- fiber with it, and returns @Abi.FAULT@ (9). This helper is
+-- terminal, never a value: the FAULT status returns immediately
+-- (@dup@, compare against 9, @ireturn@, the Java
+-- @emitPanicPrimcall@ dispatch), so in an @MMultiAlt@ scrutinee the
+-- single data alternative's body is dead and no result lane is ever
+-- delivered. Propagate the RTS status directly to the dispatcher. Name outside the
+-- family is 'Nothing'; every malformed in-family shape (wrong unit,
+-- arity, result reps, message lane, or state token) refuses
+-- fail-closed. The message lane is admitted only on exact @addr@
+-- evidence -- a formal recorded @addr@ in 'leFormalReps' or a planned
+-- @SlotAddr@ static (the pinned @errmsg@ formal and @lvl@ static
+-- shapes) -- and the token lane only on zero-width evidence (an
+-- erased local 'LVoid', the pinned @void#@\/@(# #)@\/@MkSolo#@
+-- globals, the pinned @realWorld#@ external, or an external row
+-- with empty\/void reps, mirroring Java @zeroWidthArg@): anything
+-- else refuses rather than guessing a lane.
+lowerPanicCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+               -> Maybe (GenM [COp])
+lowerPanicCall ctx env op args reps = case op of
+  MPrimCall label unit
+    | label `elem` ["stg_paniczh", "stg_absentErrorzh"] ->
+        Just (lowerPanic label unit)
+  _ -> Nothing
+  where
+    lowerPanic label unit = do
+      _ <- liftEither (if unit == "ghc-internal" then Right ()
+        else Left ("production-rts: " ++ label ++ " unit " ++ unit
+          ++ " is not ghc-internal (" ++ closureCoverage ++ ")"))
+      _ <- liftEither (if reps == [] then Right ()
+        else Left ("production-rts: " ++ label ++ " declares result reps "
+          ++ show reps ++ ", want [] (" ++ closureCoverage ++ ")"))
+      case args of
+        [msgArg, tokArg] -> do
+          _ <- liftEither (if addrEvidenced msgArg then Right ()
+            else Left ("production-rts: " ++ label
+              ++ " message argument is not an addr lane ("
+              ++ closureCoverage ++ ")"))
+          _ <- liftEither (if tokenEvidenced tokArg then Right ()
+            else Left ("production-rts: " ++ label
+              ++ " second argument is not the zero-width state token ("
+              ++ closureCoverage ++ ")"))
+          msgOps <- lowerRArg ctx env msgArg
+          let meth = if label == "stg_paniczh" then "panic" else "absentError"
+          GenM (\st -> Right
+            ( [CLoadRef 1] ++ msgOps
+              ++ [ CCheckCast "ghcjvm/rts/Addr"
+                 , CInvokeStatic "ghcjvm/rts/CStringOps" meth
+                     "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;)I"
+                 , CIReturn ]
+            , st))
+        _ -> refuseGen (label ++ " arity: want 2, saw "
+          ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
+    addrEvidenced (MVarArg ident)
+      | lookup (locKey ident) (leFormalReps env) == Just "addr" = True
+      | Just slot <- lookupStaticSlot ctx ident = ssKind slot == SlotAddr
+      | otherwise = False
+    addrEvidenced _ = False
+    tokenEvidenced arg
+      | primStateToken env arg = True
+      | otherwise = case arg of
+          MVarArg ident -> any (extTokenMatches ident) (mcExts ctx)
+          _ -> False
+    extTokenMatches ident (MstgExternal eid _ _ _ ereps _) =
+      eid == ident
+        && (ereps == Just [] || ereps == Just [MstgRep "void"])
+
+-- GHC.Internal.Bignum.BigNat and other pinned modules pass realWorld#
+-- directly to stateful primops. Keep this recognition separate from
+-- erasure of ordinary application arguments.
+primStateToken :: LEnv -> MstgArg -> Bool
+primStateToken env arg = argIsStateToken env arg || isRealWorldState arg
+  where
+    isRealWorldState (MVarArg ident) =
+      miUnit ident == Just "ghc-internal"
+        && miModule ident == Just "GHC.Internal.Prim"
+        && miNamespace ident == "v"
+        && miName ident == "realWorld#"
+        && miParent ident == Nothing
+        && miOrdinal ident == Nothing
+    isRealWorldState _ = False
 
 -- | Pinned tag-conversion primop names (exact GHC spellings). Both
 -- @dataToTagSmall#@ spellings share one lowering: the JVM target has
@@ -4556,6 +4681,101 @@ lowerWArg ctx env arg = case arg of
       MOp op args _ _ -> lowerClosurePrimop ctx env op args
       _ -> refuseGen "word argument shape"
 
+-- Note [Pointer-identity primops]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family, validated against the pinned JSTG corpus and both Java
+-- compiler legs: exactly @reallyUnsafePtrEquality#@ (34 corpus
+-- occurrences, every one @result_reps [int]@ over two reference
+-- operands) and its primcall twin
+-- @reallyUnsafePtrEqualityUpToTag#@. The @sameMutableArray#@ \/
+-- @sameMutableByteArray#@ \/ @sameMutablePrimArray#@ \/ @sameMutVar#@
+-- Haskell wrappers in the corpus (@GHC.Internal.Prim.PtrEq@,
+-- @GHC.Internal.ArrayArray@, @GHC.Internal.Arr@) all desugar to
+-- @reallyUnsafePtrEquality#@ in JSTG, and the Java @Primops@ table
+-- carries no @sameMutable*@ primop spec, so those spellings are
+-- outside this family ('Nothing' below) and keep the caller's
+-- fail-closed refusal -- no unvalidated leg is invented for them.
+--
+-- @reallyUnsafePtrEquality#@ mirrors the eager Java @MutVarFamily@
+-- leg (XS-OD-3\/4): each operand first resolves a published link
+-- holder through @ghcjvm.rts.Thunk.derefLinkHolder@ (allowlisted;
+-- ordinary thunks pass through untouched and are never entered, so
+-- nothing is forced), then raw reference identity decides via
+-- @if_acmpeq@ -- never @equals@\/@hashCode@. The join stores through
+-- a fresh long local (the @tagToEnum#@ pattern), so both branch
+-- labels sit at operand depth 0, as the stack-map walk requires.
+-- @reallyUnsafePtrEqualityUpToTag#@ mirrors the worker legs: both
+-- validated legs route the raw operands (no holder resolve) through
+-- @ghcjvm.rts.ClosurePtrOps.reallyUnsafePtrEqualityUpToTag@
+-- (allowlisted), whose masking is the identity on the JVM
+-- (@HeapClosureOps.pointerEqualityUpToTag@: plain @a == b@), widened
+-- @i2l@ to the word lane. The declared result must be exactly
+-- @[int]@ (@Primops@ Spec @[INT]@); any other physical reps refuse.
+-- Operands must be reference-lane variables (@LIFTED@\/@UNLIFTED@,
+-- the Java @ptrEqOp@ gate): literals refuse (each boxing would mint
+-- a fresh identity), word\/void variables refuse in 'lowerRArg', and
+-- closed-function operands refuse (a fresh @Pap@ per mention would
+-- forge unequal identities for one function value).
+lowerPointerEq :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+               -> Maybe (GenM [COp])
+lowerPointerEq ctx env name args reps
+  | name `notElem` [ "reallyUnsafePtrEquality#"
+                   , "reallyUnsafePtrEqualityUpToTag#" ] = Nothing
+  | otherwise = Just $ case (args, reps) of
+      ([aArg, bArg], ["int"]) -> do
+        aOps <- pointerEqOperand ctx env name aArg
+        bOps <- pointerEqOperand ctx env name bArg
+        if name == "reallyUnsafePtrEqualityUpToTag#"
+          then GenM (\st -> Right
+            ( aOps ++ bOps
+              ++ [ CInvokeStatic "ghcjvm/rts/ClosurePtrOps"
+                     "reallyUnsafePtrEqualityUpToTag"
+                     "(Ljava/lang/Object;Ljava/lang/Object;)I"
+                 , CI2L ]
+            , st))
+          else do
+            resultSlot <- freshSlot SLong
+            lTrue <- freshLabel "ptreq"
+            lDone <- freshLabel "ptreqdone"
+            let deref =
+                  [ CInvokeStatic "ghcjvm/rts/Thunk" "derefLinkHolder"
+                      "(Ljava/lang/Object;)Ljava/lang/Object;" ]
+            GenM (\st -> Right
+              ( aOps ++ deref ++ bOps ++ deref
+                ++ [ CIfAcmpEq lTrue
+                   , CPushLong 0, CStoreLong resultSlot, CGoTo lDone
+                   , CLabel lTrue
+                   , CPushLong 1, CStoreLong resultSlot
+                   , CLabel lDone, CLoadLong resultSlot ]
+              , st))
+      _
+        | reps /= ["int"] -> refuseGen
+            ("pointer-equality " ++ name ++ " declares a non-int result ("
+              ++ closureCoverage ++ ")")
+        | otherwise -> refuseGen
+            ("pointer-equality arity " ++ name ++ ": want 2, saw "
+              ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
+  where
+    -- One reference operand: a variable on a reference lane, or a
+    -- statics-slot variable. 'lowerRArg' itself refuses word and
+    -- void variables; literals and closed functions refuse here
+    -- before any fresh identity can be minted for them.
+    pointerEqOperand :: MCtx -> LEnv -> String -> MstgArg -> GenM [COp]
+    pointerEqOperand c e prim arg = case arg of
+      MVarArg ident -> case lookup (locKey ident) (leLocs e) of
+        Just (LFun _) -> refuseGen
+          ("pointer-equality operand for " ++ prim
+            ++ " is a closed function value (" ++ closureCoverage ++ ")")
+        Just _ -> lowerRArg c e arg
+        Nothing -> case lookupStaticSlot c ident of
+          Just _ -> lowerRArg c e arg
+          Nothing -> refuseGen
+            ("pointer-equality operand for " ++ prim ++ " is unbound "
+              ++ miName ident ++ " (" ++ closureCoverage ++ ")")
+      MLitArg _ -> refuseGen
+        ("pointer-equality operand for " ++ prim
+          ++ " is a literal (" ++ closureCoverage ++ ")")
+
 -- | Reference argument (trivial by ANF): variable as-is, numeric
 -- literal boxed through the pinned @I#@ row.
 lowerRArg :: MCtx -> LEnv -> MstgArg -> GenM [COp]
@@ -4614,6 +4834,147 @@ loadCons :: MCtx -> Int -> [COp]
 loadCons ctx i =
   [ CLoadRef 0, CGetField (mcOwner ctx) "cons" "[Lghcjvm/rts/Info;"
   , CPushInt i, CALoadR ]
+
+-- Note [Stateful HsArray primops]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The @GHC.Internal.ArrayArray@ wrappers (@newArrayArray#@ and kin)
+-- are ordinary bindings whose bodies are the bare primops below
+-- (@newArrayArray#@ itself case-runs @newArray# sz ipv1 s@), so the
+-- family is keyed on the bare primop spellings only; wrapper names
+-- stay outside and refuse at the dispatcher. Corpus sites (pinned
+-- JSTG: @GHC.Internal.ArrayArray@, @GHC.Internal.Arr@,
+-- @GHC.Internal.Event.Arr@, @GHC.Internal.Exts@) use @newArray#@,
+-- @readArray#@, @writeArray#@, @unsafeFreezeArray#@, @indexArray#@,
+-- @sizeofArray#@, @sizeofMutableArray#@, @newSmallArray#@ and
+-- @getSizeofSmallMutableArray#@; the remaining @Small@ twins are
+-- the Java compiler's registered @ArrayFamily@ rows over the same
+-- single @ghcjvm.rts.HsArray@ carrier (@ArrayFamily@ emitters +
+-- @Primops@ specs), admitted on exactly those registered shapes.
+--
+-- One emitter shape per stem, mirroring @ArrayFamily@ exactly and
+-- delegating every semantic step to the RTS so no barrier or fence
+-- is reimplemented here: @newFilled(int,Object)@ bulk-fills (plain
+-- stores published by the freeze release fence), @write@ stores
+-- through the array-element @VarHandle@, @read@ loads through the
+-- @VarHandle@ (plain load only once the volatile @frozen@ flag is
+-- observed), @unsafeFreeze@ returns the same closure after a
+-- release fence (later writes through the mutable name stay legal,
+-- as in native GHC), and @length@ reads the logical length. The
+-- @Int#@ lanes narrow with @java\/lang\/Math.toIntExact(J)I@ (the
+-- @EmitterSupport.emitExactInt@ lane), so out-of-int sizes and
+-- indices raise @ArithmeticException@ and negative\/overrun indices
+-- raise the RTS @IndexOutOfBoundsException@ -- never a truncating
+-- @l2i@. The @checkcast@ to @HsArray@ is the carrier authority:
+-- a @ByteArray@ or foreign object in an array lane refuses there.
+-- Stateful rows require the erased state token at the @State#@
+-- position ('argIsStateToken'); results are the exact physical
+-- reps (void filtered): one reference for @new@\/@read@\/@index@\/
+-- @unsafeFreeze@, one long (@\(i2l\)@ of @length()@) for the
+-- @sizeof@ rows, and the empty stack for @write@. Element lanes
+-- are reference lanes (the Java specs pin the @read@\/@index@\/
+-- @new@ element positions to the lifted\/unlifted carrier), so a
+-- word result rep on those rows is malformed here, not a box.
+
+-- | Lower one stateful (or pure index\/sizeof) @HsArray@ primop:
+-- 'Nothing' outside the family, a fail-closed refusal for a
+-- malformed in-family shape, else the instruction sequence leaving
+-- exactly the physical result described above.
+lowerStateArrays :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+                 -> Maybe (GenM [COp])
+lowerStateArrays ctx env name args resReps
+  | name `elem` newNames = Just $ case args of
+      [szArg, initArg, stArg] -> do
+        _ <- checkRefReps
+        _ <- checkState stArg
+        szOps <- lowerWArg ctx env szArg
+        initOps <- lowerRArg ctx env initArg
+        pure (szOps ++ exactIntOps ++ initOps ++
+          [ CInvokeStatic "ghcjvm/rts/HsArray" "newFilled"
+              "(ILjava/lang/Object;)Lghcjvm/rts/HsArray;" ])
+      _ -> refuseArity 3
+  | name `elem` readNames = Just $ case args of
+      [arrArg, idxArg, stArg] -> do
+        _ <- checkRefReps
+        _ <- checkState stArg
+        emitRead arrArg idxArg
+      _ -> refuseArity 3
+  | name `elem` indexNames = Just $ case args of
+      [arrArg, idxArg] -> do
+        _ <- checkRefReps
+        emitRead arrArg idxArg
+      _ -> refuseArity 2
+  | name `elem` writeNames = Just $ case args of
+      [arrArg, idxArg, valArg, stArg] -> do
+        _ <- checkReps []
+        _ <- checkState stArg
+        arrOps <- carrierOps arrArg
+        idxOps <- lowerWArg ctx env idxArg
+        valOps <- lowerRArg ctx env valArg
+        pure (arrOps ++ castOps ++ idxOps ++ exactIntOps ++ valOps ++
+          [ CInvokeVirtual "ghcjvm/rts/HsArray" "write"
+              "(ILjava/lang/Object;)V" ])
+      _ -> refuseArity 4
+  | name `elem` freezeNames = Just $ case args of
+      [arrArg, stArg] -> do
+        _ <- checkRefReps
+        _ <- checkState stArg
+        arrOps <- carrierOps arrArg
+        pure (arrOps ++ castOps ++
+          [ CInvokeVirtual "ghcjvm/rts/HsArray" "unsafeFreeze"
+              "()Lghcjvm/rts/HsArray;" ])
+      _ -> refuseArity 2
+  | name `elem` sizeofNames = Just $ case args of
+      [arrArg] -> do
+        _ <- checkReps ["int"]
+        emitLength arrArg
+      _ -> refuseArity 1
+  | name `elem` getSizeofNames = Just $ case args of
+      [arrArg, stArg] -> do
+        _ <- checkReps ["int"]
+        _ <- checkState stArg
+        emitLength arrArg
+      _ -> refuseArity 2
+  | otherwise = Nothing
+  where
+    newNames = ["newArray#", "newSmallArray#"]
+    readNames = ["readArray#", "readSmallArray#"]
+    writeNames = ["writeArray#", "writeSmallArray#"]
+    freezeNames = ["unsafeFreezeArray#", "unsafeFreezeSmallArray#"]
+    indexNames = ["indexArray#", "indexSmallArray#"]
+    sizeofNames = ["sizeofArray#", "sizeofMutableArray#"
+                  , "sizeofSmallArray#", "sizeofSmallMutableArray#"]
+    getSizeofNames = ["getSizeofSmallMutableArray#"]
+    castOps = [CCheckCast "ghcjvm/rts/HsArray"]
+    exactIntOps =
+      [CInvokeStatic "java/lang/Math" "toIntExact" "(J)I"]
+    refuseArity :: Int -> GenM [COp]
+    refuseArity want = refuseGen ("state-array HsArray primop " ++ name
+      ++ " arity: want " ++ show want ++ ", saw " ++ show (length args))
+    checkReps want = liftEither
+      (if resReps == want then Right ()
+       else Left ("production-rts: state-array HsArray primop " ++ name
+         ++ " result reps: want " ++ show want ++ ", saw " ++ show resReps))
+    checkRefReps = case resReps of
+      [rep] | rep `elem` ["lifted", "unlifted", "addr"] ->
+        liftEither (Right ())
+      _ -> checkReps ["<reference>"]
+    checkState stArg = liftEither
+      (if primStateToken env stArg then Right ()
+       else Left ("production-rts: state-array HsArray primop " ++ name
+         ++ " requires the erased state token at its State# position"))
+    carrierOps arg@(MVarArg _) = lowerRArg ctx env arg
+    carrierOps _ = refuseGen ("state-array HsArray primop " ++ name
+      ++ " carrier must be a variable")
+    emitRead arrArg idxArg = do
+      arrOps <- carrierOps arrArg
+      idxOps <- lowerWArg ctx env idxArg
+      pure (arrOps ++ castOps ++ idxOps ++ exactIntOps ++
+        [ CInvokeVirtual "ghcjvm/rts/HsArray" "read"
+            "(I)Ljava/lang/Object;" ])
+    emitLength arrArg = do
+      arrOps <- carrierOps arrArg
+      pure (arrOps ++ castOps ++
+        [ CInvokeVirtual "ghcjvm/rts/HsArray" "length" "()I", CI2L ])
 
 -- | Construct a value on the stack: shape-selected canonical
 -- factories (@new Con$C0\/W1\/R1\/W2\/R2@, @boxIntW1@\/@boxCharW1@ for
@@ -4739,6 +5100,29 @@ findCtor ctx con =
     [] -> Left ("production-rts: unknown constructor " ++ miName con
       ++ " (" ++ closureCoverage ++ ")")
 
+-- Note [State-token and primitive result lanes]
+-- State# sequences effects but occupies no register. Check each family's
+-- exact physical result signature before it supplies an instruction
+-- sequence. A malformed known primitive is a refusal, never a request
+-- to retry it as ordinary word arithmetic.
+statePrimop :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
+statePrimop ctx env (MPrimOp name) args reps =
+  let physical = filter (not . isVoidRep) (map repSpelling reps)
+      use family = family ctx env name args physical
+  in use lowerStateBytes <|> use lowerStateArrays <|> use lowerStateByteWrites
+     <|> use lowerStateMutVars <|> use lowerPointerEq
+statePrimop _ _ _ _ _ = Nothing
+
+checkStateResult :: ResShape -> [MstgRep] -> GenM [COp] -> GenM [COp]
+checkStateResult want reps action = do
+  actual <- liftEither (resultShape (filter (not . isVoidRep) (map repSpelling reps)))
+  if actual == want then action else refuseGen "state primop result shape mismatch"
+
+wordPrimop :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> GenM [COp]
+wordPrimop ctx env op args decl = case statePrimop ctx env op args decl of
+  Just action -> checkStateResult ResW decl action
+  Nothing -> lowerClosurePrimop ctx env op args
+
 -- | Word primop on the stack. Total kernels only: division faults
 -- loudly through the JVM (matching native traps), and comparisons use
 -- unsigned helpers where the spelling demands it.
@@ -4755,7 +5139,7 @@ lowerClosurePrimop ctx env op args = case op of
       | otherwise -> do
           argOps <- mapM (lowerWArg ctx env) args
           primopOps name (concat (zipWith (operandPostfix name) [0 ..] argOps))
-  _ -> refuseGen "primop shape"
+  _ -> refuseGen ("primop shape " ++ show op)
 
 -- Note [Byte-array word loads in multi scrutinees]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -4795,6 +5179,103 @@ byteArrayWordLoadCall name = lookup name
   , ("indexWord8ArrayAsWord#", "asWord")
   ]
 
+-- Note [Stateful byte-array primops]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly the state\/size primops of the Java
+-- compiler's @ByteArrayFamily@ registry (@Primops.registerByteArrayFamily@,
+-- physical specs with the erased @State#@ shown):
+--
+-- * @newByteArray#@ (@[Int#, State#] -> (State#, MutableByteArray#)@)
+--   -> @AllocationCharge.newByteArrayCharged(Fiber,long)ByteArray@.
+-- * @newPinnedByteArray#@ (same shape)
+--   -> @AllocationCharge.newPinnedByteArrayCharged(Fiber,long)ByteArray@.
+-- * @unsafeFreezeByteArray#@
+--   (@[MutableByteArray#, State#] -> (State#, ByteArray#)@)
+--   -> @ghcjvm.rts.ByteArrayOps.freeze(ByteArray)ByteArray@, whose
+--   @ByteArray.freeze@ result aliases the mutable storage and logical
+--   length (a later @shrink@ is visible through the frozen view); no
+--   copy is made, so the returned reference is that alias itself.
+-- * @sizeofByteArray#@,
+--   @sizeofMutableByteArray#@ (pure, one carrier operand)
+--   and @getSizeofMutableByteArray#@
+--   (@[MutableByteArray#, State#] -> (State#, Int#)@)
+--   -> @ghcjvm.rts.ByteArrayOps.sizeof(ByteArray)long@, the logical
+--   length (alias-aware).
+--
+-- Result reps arrive already void-filtered, so the state-threaded
+-- results are exactly @["unlifted"]@ and the sizes exactly @["int"]@;
+-- anything else refuses. State arguments emit no lane and must be
+-- the erased token ('primStateToken'); a non-token there refuses
+-- rather than being dropped or read as a value. The size operand
+-- rides the word lane ('lowerWArg'), so a negative or oversize byte
+-- count faults inside @ByteArrayOps.checkSize@ exactly as in the
+-- Java compiler, never by truncation. Carriers ride the reference
+-- lane with the same @checkcast ghcjvm/rts/ByteArray@ the typed
+-- @ByteArrayOps@ overloads take in 'lowerByteArrayWordLoad', and
+-- must be variables (the ANF shape). The RTS charges the actual
+-- allocation only on success, before exposing the new reference,
+-- and accounts for buffering and the two-word header itself.
+
+-- | Lower one stateful\/size byte-array primop. The name is the bare
+-- primop spelling; 'Nothing' means the name is outside the family
+-- above. On success the instructions leave a single reference
+-- (@new*\/freeze@) or a single @long@ (sizes) on the stack.
+lowerStateBytes :: MCtx -> LEnv -> String -> [MstgArg] -> [String] -> Maybe (GenM [COp])
+lowerStateBytes ctx env name args resReps
+  | name == "newByteArray#" = Just (lowerNew "newByteArrayCharged" 1)
+  | name == "newPinnedByteArray#" = Just (lowerNew "newPinnedByteArrayCharged" 1)
+  | name == "newAlignedPinnedByteArray#" =
+      Just (lowerNew "newAlignedPinnedByteArrayCharged" 2)
+  | name == "unsafeFreezeByteArray#" = Just $ do
+      _ <- wantRes ["unlifted"]
+      case args of
+        [carrier, stateArg] | primStateToken env stateArg -> do
+          ops <- carrierOps carrier
+          pure (ops ++ [CCheckCast "ghcjvm/rts/ByteArray"
+            , CInvokeStatic "ghcjvm/rts/ByteArrayOps" "freeze"
+                "(Lghcjvm/rts/ByteArray;)Lghcjvm/rts/ByteArray;"])
+        _ -> refuseArityState "[MutableByteArray#, State#]"
+  | name `elem` ["sizeofByteArray#", "sizeofMutableByteArray#"] = Just $ do
+      _ <- wantRes ["int"]
+      case args of
+        [carrier] -> do
+          ops <- carrierOps carrier
+          pure (ops ++ [CCheckCast "ghcjvm/rts/ByteArray"
+            , CInvokeStatic "ghcjvm/rts/ByteArrayOps" "sizeof"
+                "(Lghcjvm/rts/ByteArray;)J"])
+        _ -> refuseArityState "[ByteArray#]"
+  | name == "getSizeofMutableByteArray#" = Just $ do
+      _ <- wantRes ["int"]
+      case args of
+        [carrier, stateArg] | primStateToken env stateArg -> do
+          ops <- carrierOps carrier
+          pure (ops ++ [CCheckCast "ghcjvm/rts/ByteArray"
+            , CInvokeStatic "ghcjvm/rts/ByteArrayOps" "sizeof"
+                "(Lghcjvm/rts/ByteArray;)J"])
+        _ -> refuseArityState "[MutableByteArray#, State#]"
+  | otherwise = Nothing
+  where
+    wantRes want = liftEither (if resReps == want then Right ()
+      else Left ("byte-array state primop " ++ name ++ " result reps "
+        ++ show resReps ++ ", want " ++ show want))
+    refuseArityState wantShape =
+      refuseGen ("byte-array state primop " ++ name ++ " arity/state: want "
+        ++ wantShape ++ " with the erased state token, saw "
+        ++ show (length args) ++ " args")
+    carrierOps arg@(MVarArg _) = lowerRArg ctx env arg
+    carrierOps _ =
+      refuseGen ("byte-array state primop " ++ name
+        ++ " carrier must be a variable")
+    lowerNew meth arity = do
+      _ <- wantRes ["unlifted"]
+      case splitAt arity args of
+        (sizes, [st]) | length sizes == arity && primStateToken env st -> do
+          operands <- mapM (lowerWArg ctx env) sizes
+          let desc = "(Lghcjvm/rts/Fiber;" ++ replicate arity 'J' ++ ")Lghcjvm/rts/ByteArray;"
+          pure ([CLoadRef 1] ++ concat operands ++
+                [CInvokeStatic "ghcjvm/rts/AllocationCharge" meth desc])
+        _ -> refuseArityState (if arity == 1 then "[Int#, State#]" else "[Int#, Int#, State#]")
+
 -- | Lower one byte-array word load onto the word lane: carrier in
 -- the reference lane, index in the word lane, one typed
 -- @ByteArrayOps@ call. The carrier must be a variable (the ANF
@@ -4819,6 +5300,159 @@ lowerByteArrayWordLoad ctx env name args =
     byteArrayCarrierOps _ _ _ =
       refuseGen ("byte-array load carrier for " ++ name
         ++ " must be a variable")
+
+-- Note [Stateful byte-array primops in the production tier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly the stateful 'ByteArrayOps' primops assigned
+-- here, mirroring @ByteArrayFamily@ in @jvm\/compiler@ (the @baIndex@
+-- and @baWrite@ shared shapes plus the @copy@ / @set@ bulk shapes)
+-- onto the typed @ByteArray@ overloads in
+-- @ghcjvm.rts.ByteArrayOps@ (every carrier @checkcast
+-- ghcjvm\/rts\/ByteArray@ first, exactly as
+-- 'lowerByteArrayWordLoad' does for the pure forms):
+--
+-- * @readWordArray#@ -> @indexWord(ByteArray,long)long@,
+--   @readWord8Array#@ -> @indexWord8(ByteArray,long)long@ and
+--   @readInt8Array#@ -> @indexInt8(ByteArray,long)long@: the narrow
+--   8-bit signedness split lives in the RTS entry, never here
+--   (@indexWord8@ masks @& 0xff@ after the unsigned read;
+--   @indexInt8@ sign-extends the signed byte), so the three names
+--   must never share one entry.
+-- * @writeWordArray#@ -> @writeWord(ByteArray,long,long)void@,
+--   @writeWord8Array#@ -> @writeWord8(ByteArray,long,long)void@ and
+--   @writeInt8Array#@ -> @writeInt8(ByteArray,long,long)void@ (the
+--   RTS entries narrow the value to a byte themselves).
+-- * @copyByteArray#@ \/ @copyMutableByteArray#@ ->
+--   @copy(ByteArray,long,ByteArray,long,long)void@ (one memmove
+--   entry; overlap handling is the RTS method's own).
+-- * @setByteArray#@ ->
+--   @set(ByteArray,long,long,long)void@.
+--
+-- @copy@ \/ @set@ replicate @ByteArrayFamily@'s W191-03 zero-length
+-- skip exactly: the length is tested against zero first and the
+-- call is bypassed for an empty range, so an empty range never
+-- traps in the RTS validators; a non-empty range reaches the RTS
+-- entry unchanged, which owns every bounds refusal.
+--
+-- Pure @index*#@ forms are deliberately absent (see
+-- 'lowerByteArrayWordLoad'), as are @copyMutableByteArrayNonOverlapping#@,
+-- the @readIntArray#@ \/ @writeIntArray#@ twins, and every wider or
+-- @As*@ form: those names return 'Nothing' here and refuse
+-- fail-closed at the call site, never approximated. The trailing
+-- @State#@ argument emits no lane and must be the erased state
+-- token ('primStateToken'); carriers must be variables (the ANF
+-- shape every pinned occurrence takes). Integrator-owned call
+-- sites check the result reps they pass here strictly.
+
+-- | Stateful byte-array primop lowering. 'Nothing' for a name
+-- outside the family above; 'Just' of a refusal for a malformed
+-- in-family call (arity, result reps, carrier shape, state token);
+-- otherwise 'Just' an action leaving one @long@ for a read or an
+-- empty stack for a state-only write\/copy\/set.
+lowerStateByteWrites :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+                     -> Maybe (GenM [COp])
+lowerStateByteWrites ctx env name args reps =
+  case lookup name byteWriteSpecs of
+    Nothing -> Nothing
+    Just (_, _, want, wantReps) -> Just $ do
+      _ <- liftEither (if repsOk then Right ()
+        else Left ("state byte-array result reps " ++ name ++ ": want "
+          ++ show wantReps ++ ", saw " ++ show reps))
+      _ <- liftEither (if length args == want then Right ()
+        else Left ("state byte-array arity " ++ name ++ ": want "
+          ++ show want ++ ", saw " ++ show (length args)))
+      case name of
+        "setByteArray#" -> case args of
+          [ba, off, lenArg, val, st] -> do
+            _ <- stateToken st
+            lenOps <- lowerWArg ctx env lenArg
+            lenSlot <- freshSlot SLong
+            lDone <- freshLabel "baset"
+            baOps <- carrierOps ba
+            offOps <- lowerWArg ctx env off
+            valOps <- lowerWArg ctx env val
+            pure (lenOps ++ [CStoreLong lenSlot, CLoadLong lenSlot,
+                    CPushLong 0, CLCmp, CIfEq lDone]
+                  ++ baOps ++ castOps ++ offOps ++ [CLoadLong lenSlot]
+                  ++ valOps ++ callOps ++ [CLabel lDone])
+          _ -> arityRefusal
+        "copyByteArray#" -> copyCall args
+        "copyMutableByteArray#" -> copyCall args
+        "readWordArray#" -> readCall args
+        "readWord8Array#" -> readCall args
+        "readInt8Array#" -> readCall args
+        "writeWordArray#" -> writeCall args
+        "writeWord8Array#" -> writeCall args
+        "writeInt8Array#" -> writeCall args
+        _ -> refuseGen ("state byte-array primop outside family " ++ name)
+  where
+    byteWriteSpecs =
+      [ ("setByteArray#", ("set", "(Lghcjvm/rts/ByteArray;JJJ)V", 5, []))
+      , ("readWordArray#", ("indexWord", "(Lghcjvm/rts/ByteArray;J)J", 3, ["word"]))
+      , ("readWord8Array#", ("indexWord8", "(Lghcjvm/rts/ByteArray;J)J", 3, ["word8"]))
+      , ("readInt8Array#", ("indexInt8", "(Lghcjvm/rts/ByteArray;J)J", 3, ["int8"]))
+      , ("writeWordArray#", ("writeWord", "(Lghcjvm/rts/ByteArray;JJ)V", 4, []))
+      , ("writeWord8Array#", ("writeWord8", "(Lghcjvm/rts/ByteArray;JJ)V", 4, []))
+      , ("writeInt8Array#", ("writeInt8", "(Lghcjvm/rts/ByteArray;JJ)V", 4, []))
+      , ("copyByteArray#", ("copy", "(Lghcjvm/rts/ByteArray;JLghcjvm/rts/ByteArray;JJ)V", 6, []))
+      , ("copyMutableByteArray#", ("copy", "(Lghcjvm/rts/ByteArray;JLghcjvm/rts/ByteArray;JJ)V", 6, []))
+      ]
+    repsOk = reps == wantRepsOf name
+    wantRepsOf n = case lookup n byteWriteSpecs of
+      Just (_, _, _, wr) -> wr
+      Nothing -> []
+    arityRefusal = refuseGen ("state byte-array arity " ++ name
+      ++ ": want " ++ show (wantOf name) ++ ", saw " ++ show (length args))
+    wantOf n = case lookup n byteWriteSpecs of
+      Just (_, _, w, _) -> w
+      Nothing -> length args
+    castOps = [CCheckCast "ghcjvm/rts/ByteArray"]
+    callOps = [CInvokeStatic "ghcjvm/rts/ByteArrayOps" methOf descOf]
+    methOf = case lookup name byteWriteSpecs of
+      Just (m, _, _, _) -> m
+      Nothing -> ""
+    descOf = case lookup name byteWriteSpecs of
+      Just (_, d, _, _) -> d
+      Nothing -> ""
+    carrierOps arg0 = case arg0 of
+      MVarArg _ -> lowerRArg ctx env arg0
+      _ -> refuseGen ("state byte-array carrier for " ++ name
+        ++ " must be a variable")
+    stateToken arg0
+      | primStateToken env arg0 = pure ()
+      | otherwise = refuseGen ("state byte-array state token for "
+          ++ name ++ " is not the erased State# token")
+    readCall actual = case actual of
+      [ba, idx, st] -> do
+        _ <- stateToken st
+        baOps <- carrierOps ba
+        idxOps <- lowerWArg ctx env idx
+        pure (baOps ++ castOps ++ idxOps ++ callOps)
+      _ -> arityRefusal
+    writeCall actual = case actual of
+      [ba, idx, val, st] -> do
+        _ <- stateToken st
+        baOps <- carrierOps ba
+        idxOps <- lowerWArg ctx env idx
+        valOps <- lowerWArg ctx env val
+        pure (baOps ++ castOps ++ idxOps ++ valOps ++ callOps)
+      _ -> arityRefusal
+    copyCall actual = case actual of
+      [src, srcOff, dst, dstOff, lenArg, st] -> do
+        _ <- stateToken st
+        lenOps <- lowerWArg ctx env lenArg
+        lenSlot <- freshSlot SLong
+        lDone <- freshLabel "bacopy"
+        srcOps <- carrierOps src
+        srcOffOps <- lowerWArg ctx env srcOff
+        dstOps <- carrierOps dst
+        dstOffOps <- lowerWArg ctx env dstOff
+        pure (lenOps ++ [CStoreLong lenSlot, CLoadLong lenSlot,
+                CPushLong 0, CLCmp, CIfEq lDone]
+              ++ srcOps ++ castOps ++ srcOffOps
+              ++ dstOps ++ castOps ++ dstOffOps ++ [CLoadLong lenSlot]
+              ++ callOps ++ [CLabel lDone])
+      _ -> arityRefusal
 
 -- | One primop's instruction sequence from evaluated lane values.
 primopOps :: String -> [COp] -> GenM [COp]
@@ -5401,10 +6035,109 @@ argIsStateToken env (MVarArg ident)
       && miOrdinal ident == Nothing
 argIsStateToken _ _ = False
 
+-- Note [Stateful MutVar primops in the production kernel]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly @newMutVar#@, @readMutVar#@ and
+-- @writeMutVar#@ (bare primop spellings, full logical arity
+-- including the erased @State#@ token): @a -> State# ->
+-- (# State#, MutVar# #)@, @MutVar# -> State# -> (# State#, a #)@,
+-- and @MutVar# -> a -> State# -> State#@. Each sequence mirrors
+-- the Java compiler's @MutVarFamily@ emitters (and the direct
+-- worker shapes) instruction for instruction: @newMutVar#@ is
+-- @new@/@dup@, the value on the reference lane, then
+-- @invokespecial ghcjvm\/rts\/MutVar.<init>(Object)V@, leaving the
+-- single @unlifted@ cell reference; @readMutVar#@ is the cell,
+-- @checkcast ghcjvm\/rts\/MutVar@, then
+-- @invokevirtual ...MutVar.read()Object@, leaving the single
+-- reference value; @writeMutVar#@ is cell, @checkcast@, value,
+-- then @invokevirtual ...MutVar.write(Object)V@, leaving an
+-- empty stack. Ordering is the RTS's own and is neither
+-- strengthened nor weakened here: @read@ is a VarHandle acquire
+-- get, @write@ a release set, and the constructor's plain field
+-- store is published only by the caller's own store of the cell
+-- reference (INV-RTS-004). The value and cell travel the
+-- reference lane as raw @Object@s exactly as in the Java
+-- emitters (the pinned corpus carries all 374 occurrences with
+-- variable arguments and @readMutVar#@ @lifted@ results), so a
+-- word-lane cell or value, a literal, a non-token state
+-- argument, a mismatched physical result rep, or any other
+-- arity refuses fail-closed below; word-valued cells would
+-- need an unboxing target the Java family does not admit and
+-- are refused, never approximated. @casMutVar#@,
+-- @atomicSwapMutVar#@, @atomicModifyMutVar2#@,
+-- @atomicModifyMutVar_#@ and pointer identity are outside this
+-- family: 'Nothing' here, refused by the caller's own path.
+
+-- | Lower one stateful @MutVar#@ primop. The name is the bare
+-- primop spelling and the last argument is the exact physical
+-- result reps with void filtered out. 'Nothing' means the name
+-- is outside the family; a malformed in-family call is
+-- @Just (refuseGen ...@).
+lowerStateMutVars :: MCtx -> LEnv -> String -> [MstgArg] -> [String] -> Maybe (GenM [COp])
+lowerStateMutVars ctx env name args resReps
+  | name == "newMutVar#" = Just $ do
+      _ <- checkRes ["unlifted"]
+      case args of
+        [valArg, stArg] -> do
+          _ <- checkState stArg
+          valOps <- refVarOps "value" valArg
+          pure ([CNew "ghcjvm/rts/MutVar", CDup] ++ valOps
+            ++ [CInvokeSpecial "ghcjvm/rts/MutVar" "<init>"
+                  "(Ljava/lang/Object;)V"])
+        _ -> refuseGen ("mutvar " ++ name ++ " arity: want 2, saw "
+          ++ show (length args))
+  | name == "readMutVar#" = Just $ do
+      _ <- checkResRef
+      case args of
+        [cellArg, stArg] -> do
+          _ <- checkState stArg
+          cellOps <- refVarOps "cell" cellArg
+          pure (cellOps ++ [CCheckCast "ghcjvm/rts/MutVar"
+            , CInvokeVirtual "ghcjvm/rts/MutVar" "read"
+                "()Ljava/lang/Object;"])
+        _ -> refuseGen ("mutvar " ++ name ++ " arity: want 2, saw "
+          ++ show (length args))
+  | name == "writeMutVar#" = Just $ do
+      _ <- checkRes []
+      case args of
+        [cellArg, valArg, stArg] -> do
+          _ <- checkState stArg
+          cellOps <- refVarOps "cell" cellArg
+          valOps <- refVarOps "value" valArg
+          pure (cellOps ++ [CCheckCast "ghcjvm/rts/MutVar"] ++ valOps
+            ++ [CInvokeVirtual "ghcjvm/rts/MutVar" "write"
+                  "(Ljava/lang/Object;)V"])
+        _ -> refuseGen ("mutvar " ++ name ++ " arity: want 3, saw "
+          ++ show (length args))
+  | otherwise = Nothing
+  where
+    checkRes want
+      | resReps == want = pure ()
+      | otherwise = refuseGen ("mutvar " ++ name ++ " result reps "
+          ++ show resReps ++ ": want " ++ show want)
+    checkResRef
+      | resReps == ["lifted"] || resReps == ["unlifted"]
+          || resReps == ["addr"] = pure ()
+      | otherwise = refuseGen ("mutvar " ++ name ++ " result reps "
+          ++ show resReps
+          ++ ": want a single lifted, unlifted or addr reference"
+          ++ " (word-valued cells are refused)")
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen ("mutvar " ++ name
+          ++ " state argument is not the erased State# token")
+    -- Cell and value are variables on the reference lane (the
+    -- ANF shape of every pinned occurrence); anything else, and
+    -- word-lane or void variables (refused by 'lowerRArg'),
+    -- fail closed.
+    refVarOps _ arg@(MVarArg _) = lowerRArg ctx env arg
+    refVarOps what _ = refuseGen ("mutvar " ++ name ++ " " ++ what
+      ++ " argument must be a variable")
+
 -- | Tail call to a resolved callee. Arguments are matched against the
 -- callee's logical reps: word and ref arguments lower in lane order
 -- (virtual\/physical registers), void arguments must be the erased
--- state token (see 'argIsStateToken') and emit no lane at all. A
+-- state token (see 'primStateToken') and emit no lane at all. A
 -- non-token argument at a void formal, or a token at a value formal
 -- (refused by the lane lowerers), fails closed.
 lowerCallTail :: MCtx -> LEnv -> Callee -> [MstgArg] -> ResShape -> GenM [COp]

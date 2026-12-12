@@ -12,8 +12,8 @@
 --   pinned @GHC.Internal.*@) emit a typed
 --   @ghcjvm.rts.ByteArrayOps@ call in the produced class bytes.
 -- * Negative: wrong arity, a non-variable carrier, a word-lane
---   carrier, and loads outside the narrow
---   family (@indexWord16Array#@, stateful @readWord8Array#@) refuse
+--   carrier, malformed state tokens and loads outside the narrow
+--   family (@indexWord16Array#@) refuse
 --   fail-closed; no fallback emits a word-lane misread.
 --
 -- Integration note: positives require the one-line hookup in
@@ -108,7 +108,12 @@ main = do
   -- (-) loads outside the narrow family fail closed, no fallback.
   expectLeft "word16-load" (run "indexWord16Array#" "word16"
     [MVarArg baId, MVarArg iId] stdArgs) "unsupported primop"
-  expectLeft "stateful-read" (run "readWord8Array#" "word8"
-    [MVarArg baId, MVarArg iId, MVarArg sId]
-    [b "ba" ["unlifted"] 1, b "i" ["int"] 2, b "s" ["void"] 4]) ""
+  -- Stateful reads are now supported, only with a genuine erased token.
+  case run "readWord8Array#" "word8" [MVarArg baId, MVarArg iId, MVarArg sId]
+      [b "ba" ["unlifted"] 1, b "i" ["int"] 2, b "s" ["void"] 4] of
+    Right prog | hasUtf8 "ghcjvm/rts/ByteArrayOps" prog && hasUtf8 "indexWord8" prog -> pure ()
+    Right _ -> failCheck "stateful read missing typed ByteArrayOps.indexWord8"
+    Left why -> failCheck ("stateful read refused: " ++ why)
+  expectLeft "stateful-read-value-token" (run "readWord8Array#" "word8"
+    [MVarArg baId, MVarArg iId, MVarArg iId] stdArgs) "state token"
   putStrLn "JvmProductionBytearraySubscriptCheck: ok"
