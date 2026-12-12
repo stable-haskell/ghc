@@ -2505,6 +2505,7 @@ data Loc
   = LWParam Int
   | LRParam Int
   | LWExpr MstgExpr
+  | LJoin ResShape MstgExpr (Set.Set LocKey)
   | LWField Int Int
   | LRJava Int
   | LFun Callee
@@ -5716,6 +5717,16 @@ lowerThunk ctx env binder rhs found = do
           env1 = extendEnv [(binderIdent binder, LRJava s)] env
       GenM (\st -> Right ((env1, cellOps ++ [CStoreRef s]), st))
     ResForward -> refuseGen "unknown local thunk result"
+    -- Note [Nullary join points]
+    -- A non-recursive jumped-to binding returns directly to the
+    -- enclosing continuation. It cannot be memoized in a single
+    -- Thunk payload. Expand the body only on a tail edge. Remember
+    -- the lexical keys, not their slots: a case continuation may
+    -- restore the same captures into different JVM locals. Each
+    -- expansion drops the join itself and every younger binding.
+    shape@(ResTuple _) | MClosure "jumped-to" _ _ [] _ (Just _) _ <- rhs ->
+      let scope = Set.fromList (map fst (leLocs env))
+      in pure (extendEnv [(binderIdent binder, LJoin shape found scope)] env, [])
     ResTuple _ -> refuseGen ("multi-result local thunk staged ("
       ++ closureCoverage ++ ")")
 
@@ -6036,6 +6047,13 @@ lowerVarTail ctx env ident res =
       (Nothing, _) -> refuseGen ("unbound variable " ++ miName ident)
     Just loc -> case (loc, res) of
       (LWParam slot, ResW) -> GenM (\st -> Right (deliverW [CLoadLong slot], st))
+      (LJoin expected body scope, actual)
+        | expected == actual ->
+            let visible (key, _) = Set.member key scope
+            in lowerTail ctx (env { leLocs = filter visible (leLocs env)
+                                  , leFormalReps = filter visible (leFormalReps env) })
+                 body actual
+        | otherwise -> refuseGen "join result shape mismatch"
       (LWExpr sub, ResW) -> deliverW <$> lowerWStraight ctx env sub
       (LWField con idx, ResW) ->
         deliverW <$> lowerWField con idx
@@ -6975,6 +6993,7 @@ lowerRArg ctx env arg = case arg of
       LRParam slot -> GenM (\st -> Right ([CLoadRef slot], st))
       LRJava slot -> GenM (\st -> Right ([CLoadRef slot], st))
       LFun callee -> papOf callee
+      LJoin {} -> refuseGen ("join escapes as a reference " ++ miName ident)
       LWParam _ -> refuseGen ("reference argument is a word " ++ miName ident)
       LWExpr _ -> refuseGen ("reference argument is a word " ++ miName ident)
       LWField _ _ -> refuseGen ("reference argument is a word field " ++ miName ident)
@@ -9884,6 +9903,9 @@ lowerMaskTransfer ctx env op args reps = case op of
 -- | Resolve lexical variables before looking for linker-supplied values.
 lowerAppTail :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
 lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) of
+  Just (LJoin _ _ _)
+    | null args -> lowerVarTail ctx env callee res
+    | otherwise -> refuseGen "nullary join applied to arguments"
   Just _ -> callIt
   -- A statics-slot value (@addr@\/@static@) in callee position is
   -- not a function: refuse fail-closed instead of falling through
@@ -11249,6 +11271,7 @@ hoLaneOfArg ctx env arg
         Just (LRParam _) -> GenM (\st -> Right (HoR, st))
         Just (LRJava _) -> GenM (\st -> Right (HoR, st))
         Just (LFun _) -> GenM (\st -> Right (HoR, st))
+        Just (LJoin {}) -> refuseGen "join escapes as an argument"
         Just LVoid -> GenM (\st -> Right (HoV, st))
         -- No lexical location: a planned statics slot carries a
         -- reference object (addr\/static\/caf kinds only, loaded by
