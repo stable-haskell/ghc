@@ -141,8 +141,8 @@ main = do
     (mkMod [b "e" ["int"] 3, b "s" ["void"] 2] ["lifted"]
       (raiseE [eA, sA] ["lifted"])) "reference argument is a word"
   -- (-) outside the family fails closed, no fallback.
-  expectLeft "catchRetry"
-    (mkMod stdCatch ["lifted"] (op "catchRetry#" [ioA, hA, sA] ["lifted"])) ""
+  expectLeft "catchRetry-missing-right"
+    (mkMod stdCatch ["lifted"] (op "catchRetry#" [ioA, sA] ["lifted"])) "arity"
   expectLeft "primcall-spelling"
     (mkMod stdCatch ["lifted"]
       (MOp (MPrimCall "catch#" "ghc-internal") [ioA, hA, sA]
