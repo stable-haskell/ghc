@@ -34,7 +34,8 @@ import Control.Concurrent.MVar (MVar, modifyMVar, newMVar, readMVar, withMVar)
 import Data.List (sort)
 import qualified Data.Map.Strict as Map
 import GhcdDapEngine (DapRequest (..), DapResponse (..), ModelFiber (..),
-                      Session, ThreadId, WaitReason, attachAtGeneration, atSafePointIn, dispatch,
+                      Session, ThreadId, WaitReason, attachAtGeneration, atSafePointIn, dapUtf8ByteLength, dispatch,
+                      sourceRefusal,
                       waitReasonOf,
                       maxBpLine, maxCondLen,
                       sessBreakpoints, sessEffects, sessExcFilters, sessGotTrapped,
@@ -258,22 +259,23 @@ runAction g act = case act of
       modifyMVar (gateConds g)
         (\m -> return (Map.delete (file, line) m, RespOk (JBool True)))
   GHitCondBp tid file line ->
-    if null file
-      then return (RespError "missing source")
-      else if line < 1 || line > maxBpLine
-        then return (RespError ("bad breakpoint line " ++ show line))
-        else do
-          s <- readMVar (gateSession g)
-          case lookup tid (sessThreads s) of
-            Nothing -> return (RespError ("unknown thread " ++ show tid))
-            Just live
-              | not (atSafePointIn s tid live) ->
-                  return (RespOk (JBool False))
-              | otherwise -> do
-                  m <- readMVar (gateConds g)
-                  case Map.lookup (file, line) m of
-                    Nothing -> return (RespOk (JBool False))
-                    Just expr -> pauseWhenValue g tid expr
+    case sourceRefusal file of
+      Just msg -> return (RespError msg)
+      Nothing ->
+        if line < 1 || line > maxBpLine
+          then return (RespError ("bad breakpoint line " ++ show line))
+          else do
+            s <- readMVar (gateSession g)
+            case lookup tid (sessThreads s) of
+              Nothing -> return (RespError ("unknown thread " ++ show tid))
+              Just live
+                | not (atSafePointIn s tid live) ->
+                    return (RespOk (JBool False))
+                | otherwise -> do
+                    m <- readMVar (gateConds g)
+                    case Map.lookup (file, line) m of
+                      Nothing -> return (RespOk (JBool False))
+                      Just expr -> pauseWhenValue g tid expr
   GPauseCond tid expr -> pauseWhenValue g tid expr
   -- | Slice 17 debug operations delegate to 'dispatch' on the live
   -- session, so engine and gate agree verbatim on every refusal.
@@ -321,7 +323,7 @@ runAction g act = case act of
 -- in GhcdDapEngine.
 pauseWhenValue :: Gate -> ThreadId -> String -> IO DapResponse
 pauseWhenValue _g _tid expr
-  | length expr > maxCondLen =
+  | dapUtf8ByteLength expr > maxCondLen =
       return (RespError "bad condition: condition too long")
 pauseWhenValue g tid expr = case validateThreadId tid of
   Left msg -> return (RespError msg)
@@ -364,11 +366,11 @@ runStep g tid req = withMVar (gatePaused g) (\p ->
 -- (in GhcdDapEngine).
 condInsertError :: String -> Int -> String -> Maybe String
 condInsertError file line expr
-  | null file = Just "missing source"
+  | Just srcMsg <- sourceRefusal file = Just srcMsg
   | line < 1 || line > maxBpLine =
       Just ("bad breakpoint line " ++ show line)
   | null expr = Just "bad condition: empty condition"
-  | length expr > maxCondLen = Just "bad condition: condition too long"
+  | dapUtf8ByteLength expr > maxCondLen = Just "bad condition: condition too long"
   | otherwise = Nothing
 
 -- | Fail-closed validation for 'GClearCondBp', mirroring
@@ -376,7 +378,7 @@ condInsertError file line expr
 -- and Note [DAP wire limits] (in GhcdDapEngine).
 condClearError :: String -> Int -> Maybe String
 condClearError file line
-  | null file = Just "missing source"
+  | Just srcMsg <- sourceRefusal file = Just srcMsg
   | line < 1 || line > maxBpLine =
       Just ("bad breakpoint line " ++ show line)
   | otherwise = Nothing

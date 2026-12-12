@@ -2458,7 +2458,7 @@ validateSpeculateArgs edits
             ++ " for start_line " ++ show s)
       | otherwise = Right e2
     checkRep rep =
-      let total = sum (map length rep) + length rep
+      let total = sum (map utf8ByteLength rep) + length rep
       in if total > maxToolTextBytes
          then Left ("replacement: oversized replacement (limit "
            ++ show maxToolTextBytes ++ " chars)")
@@ -3044,9 +3044,20 @@ validateMcpRequest req@(JObject kvs)
       Just p@(JObject _ps) -> p
       _other -> JObject []
     dupParamKeys = hasDupKeysDeep parms
-    shapeErr = firstErr [ epochShape, fpShape, textShape, rangeShape
-                        , depthShape, countShape, editsShape, runPropsShape
-                        , cancelShape, toolCallShape, directToolShape ]
+    shapeErr = firstErr (shapesFor parms ++ toolArgsShapes
+                        ++ [cancelShape, toolCallShape, directToolShape])
+    shapesFor p = [epochShape p, fpShape p, textShape p, rangeShape p
+                  , depthShape p, countShape p, editsShape p, runPropsShape p]
+    -- @tools/call@ carries its tool params one level down, in
+    -- @params.arguments@; the same shapes must run there or a nested
+    -- bad epoch/depth/count/text sails past the schema gate while
+    -- the direct @ghcd.*@ spelling refuses (W295-g02). See Note
+    -- [W295 unified DAP/MCP bounds] in GhcdDapEngine.
+    toolArgsShapes = case lookup "method" kvs of
+      Just (JString "tools/call") -> case lookupField "arguments" parms of
+        Just args@(JObject _aks) -> shapesFor args
+        _other -> []
+      _other -> []
     -- See Note [W288-g09 MCP tool effects and bounded framing].
     toolCallShape = case lookup "method" kvs of
       Just (JString "tools/call") -> case validateMcpToolCall req of
@@ -3065,45 +3076,45 @@ validateMcpRequest req@(JObject kvs)
           Just t | validRpcId t && t /= JNull -> Nothing
           _badTarget -> Just "invalid params: bad cancel requestId"
       _nonCancel -> Nothing
-    epochShape = firstErr (map epochOne ["epoch", "base_epoch", "old_epoch", "new_epoch"])
-    epochOne name = case lookupField name parms of
+    epochShape p = firstErr (map (epochOne p) ["epoch", "base_epoch", "old_epoch", "new_epoch"])
+    epochOne p name = case lookupField name p of
       Nothing -> Nothing
       Just (JNumber n) | 0 <= n && n <= maxWord64Int -> Nothing
       Just (JNumber n) -> Just ("invalid params: " ++ name ++ " out of range: " ++ show n)
       Just _type -> Just ("invalid params: " ++ name ++ " must be a number")
-    fpShape = case lookupField "daemon_epoch" parms of
+    fpShape p = case lookupField "daemon_epoch" p of
       Nothing -> Nothing
       Just (JString fp) | validMcpEpochFp fp -> Nothing
       Just (JString fp) -> Just ("daemon epoch refused: malformed fingerprint: " ++ fp)
       Just _type -> Just "invalid params: daemon_epoch must be a string"
-    textShape = firstErr (map textOne ["symbol", "decl", "hole", "candidate", "file"])
-    textOne name = case lookupField name parms of
+    textShape p = firstErr (map (textOne p) ["symbol", "decl", "hole", "candidate", "file"])
+    textOne p name = case lookupField name p of
       Nothing -> Nothing
       Just (JString sval) -> case checkToolText name sval of
         Left msg -> Just ("invalid params: " ++ msg)
         Right _ok | any isControl sval -> Just ("invalid params: " ++ name ++ ": control characters refused")
         Right _ok -> Nothing
       Just _type -> Just ("invalid params: " ++ name ++ " must be a string")
-    rangeShape = firstErr [ rangeOne "budget" 0 2147483647
-                          , rangeOne "seed" 0 maxWord64Int
-                          , rangeOne "line" 1 2147483647
-                          , rangeOne "col" 0 2147483647 ]
-    rangeOne name lo hi = case lookupField name parms of
+    rangeShape p = firstErr [ rangeOne p "budget" 0 2147483647
+                            , rangeOne p "seed" 0 maxWord64Int
+                            , rangeOne p "line" 1 2147483647
+                            , rangeOne p "col" 0 2147483647 ]
+    rangeOne p name lo hi = case lookupField name p of
       Nothing -> Nothing
       Just (JNumber n) | lo <= n && n <= hi -> Nothing
       Just (JNumber n) -> Just ("invalid params: " ++ name ++ " out of range: " ++ show n)
       Just _type -> Just ("invalid params: " ++ name ++ " must be a number")
-    depthShape = case lookupField "depth" parms of
+    depthShape p = case lookupField "depth" p of
       Nothing -> Nothing
       Just (JNumber n) | 0 <= n && n <= 32 -> Nothing
       Just (JNumber n) -> Just ("invalid params: bad depth " ++ show n ++ ": depth must be 0..32")
       Just _type -> Just "invalid params: depth must be a number"
-    countShape = case lookupField "num_tests" parms of
+    countShape p = case lookupField "num_tests" p of
       Nothing -> Nothing
       Just (JNumber n) | 1 <= n && n <= 100000 -> Nothing
       Just (JNumber n) -> Just ("invalid params: bad num_tests " ++ show n ++ ": num_tests must be 1..100000")
       Just _type -> Just "invalid params: num_tests must be a number"
-    editsShape = case lookupField "edits" parms of
+    editsShape p = case lookupField "edits" p of
       Nothing -> Nothing
       Just (JArray es) -> case parseEdits es of
         Nothing -> Just "invalid params: bad edit in edits array"
@@ -3111,7 +3122,7 @@ validateMcpRequest req@(JObject kvs)
           Left msg -> Just ("invalid params: " ++ msg)
           Right _ok -> Nothing
       Just _type -> Just "invalid params: edits must be an array"
-    runPropsShape = case lookupField "run_props" parms of
+    runPropsShape p = case lookupField "run_props" p of
       Nothing -> Nothing
       Just (JObject _rps) -> Nothing
       Just _type -> Just "invalid params: run_props must be an object"
@@ -3144,8 +3155,12 @@ checkMcpRequestEpoch mv req = do
       rid = case req of
         JObject kvs -> rpcIdOf kvs
         _nonObject -> JNull
-      epochs = [n | name <- ["epoch", "base_epoch", "old_epoch", "new_epoch"]
-                  , Just (JNumber n) <- [lookupField name parms]]
+      argParms = case lookupField "arguments" parms of
+        Just ap@(JObject _ps) -> ap
+        _other -> JObject []
+      epochs = [n | src <- [parms, argParms]
+                  , name <- ["epoch", "base_epoch", "old_epoch", "new_epoch"]
+                  , Just (JNumber n) <- [lookupField name src]]
       fp = case lookupField "daemon_epoch" parms of
         Just (JString s) -> Just s
         _other -> Nothing
@@ -3170,12 +3185,20 @@ checkMcpRequestEpoch mv req = do
     -- (e.g. @new_epoch@ beside a live @old_epoch@) slip through.
     -- See Note [W282-s7c MCP artifact edits and epoch check].
     goBound _rid _presented [] = pure (Right ())
+    goBound rid _presented (n : _rest)
+      | n < 0 || n > maxWord64Int =
+          pure (Left (McpRpcError rid (-32000)
+            ("daemon epoch refused: epoch token out of range: " ++ show n)))
     goBound rid presented (n : rest) = do
       r <- validateEpochTokenBoundIO mv presented (fromInteger n)
       case r of
         Left tokErr -> pure (Left (McpRpcError rid (-32000) (renderEpochTokenError tokErr)))
         Right _ep -> goBound rid presented rest
     go _rid [] = pure (Right ())
+    go rid (n : _rest)
+      | n < 0 || n > maxWord64Int =
+          pure (Left (McpRpcError rid (-32000)
+            ("daemon epoch refused: epoch token out of range: " ++ show n)))
     go rid (n : rest) = do
       r <- requireEpochForTool mv (fromInteger n)
       case r of

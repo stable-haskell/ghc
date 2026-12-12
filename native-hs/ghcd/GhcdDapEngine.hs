@@ -89,6 +89,9 @@ module GhcdDapEngine
   , dispatch
   , maxScopedFrame
   , maxCondLen
+  , dapUtf8ByteLength
+  , maxSourceBytes
+  , sourceRefusal
   , maxBpLine
   , maxBpCount
   , maxDapFrameBytes
@@ -124,7 +127,7 @@ import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, sort, sortBy)
-import Data.Char (isAlpha, isAlphaNum, isDigit, isUpper, toLower)
+import Data.Char (isAlpha, isAlphaNum, isDigit, isUpper, ord, toLower)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Word (Word8)
@@ -622,9 +625,13 @@ splitLastColon s = case break (== ':') (reverse s) of
   (afterRev, _sep : beforeRev) -> Just (reverse beforeRev, reverse afterRev)
   _missing -> Nothing
 
--- | Parse a non-empty digit string (total).
+-- | Parse a non-empty digit string (total). Runs longer than nine
+-- digits refuse: source lines/columns past @999999999@ name no span,
+-- and an unbounded digit fold would wrap 'Int' into a bogus accepted
+-- value (W295-g02). See Note [W295 unified DAP/MCP bounds].
 parseNat :: String -> Maybe Int
 parseNat s
+  | length s > 9 = Nothing
   | null s = Nothing
   | all isDigit s =
       Just (foldl (\n d -> n * 10 + (fromEnum d - fromEnum '0')) 0 s)
@@ -1576,7 +1583,7 @@ setBreakpointsAtGeneration s file ls known
   | known /= sessGeneration s =
       (s, RespError ("stale generation " ++ show known
                      ++ " (current " ++ show (sessGeneration s) ++ ")"))
-  | null file = (s, RespError "missing source")
+  | Just msg <- sourceRefusal file = (s, RespError msg)
   | otherwise = case checkBpCount ls of
       Left msg -> (s, RespError msg)
       Right ok -> case badBpLine ok of
@@ -1810,6 +1817,52 @@ checkBpCount ls
 -- See Note [DAP pause and conditional breakpoints].
 maxCondLen :: Int
 maxCondLen = 1024
+
+-- Note [W295 unified DAP/MCP bounds]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Wire budgets measure UTF-8 bytes, never 'Char's: the MCP surface
+-- moved to 'GhcdMcpEpoch.utf8ByteLength' in W292-g07 because a
+-- multibyte string undercounts its wire size by up to 4x, and the
+-- DAP condition gates ('ReqEvaluate', 'ReqSetCondBp', and the
+-- 'DapRuntimeGate' mirrors) now measure the same way via
+-- 'dapUtf8ByteLength' (ASCII counts are unchanged, so every pinned
+-- refusal string below stays byte-identical). Breakpoint source
+-- paths likewise bound at 'maxSourceBytes' UTF-8 bytes through the
+-- one 'sourceRefusal' gate shared by the three breakpoint installers
+-- and the conditional-breakpoint pair, so an over-long path refuses
+-- fail-closed instead of entering the session table unbounded.
+--
+-- See Note [W295 unified DAP/MCP bounds] at 'dapUtf8ByteLength',
+-- 'maxSourceBytes', 'sourceRefusal' and 'parseNat'.
+
+-- | UTF-8 byte length of a wire string (total, strict fold). Mirrors
+-- 'GhcdMcpEpoch.utf8ByteLength' field-for-field.
+-- See Note [W295 unified DAP/MCP bounds].
+dapUtf8ByteLength :: String -> Int
+dapUtf8ByteLength = foldl' (\acc c -> acc + charBytes c) 0
+  where
+    charBytes c
+      | ord c < 128 = 1
+      | ord c < 2048 = 2
+      | ord c < 65536 = 3
+      | otherwise = 4
+
+-- | Longest accepted breakpoint source path, in UTF-8 bytes: longer
+-- paths name no workspace file and refuse fail-closed.
+-- See Note [W295 unified DAP/MCP bounds].
+maxSourceBytes :: Int
+maxSourceBytes = 4096
+
+-- | The one source-path gate: empty refuses @missing source@ and a
+-- path over 'maxSourceBytes' UTF-8 bytes refuses
+-- @source path too long (max N)@. See Note [W295 unified DAP/MCP
+-- bounds].
+sourceRefusal :: String -> Maybe String
+sourceRefusal file
+  | null file = Just "missing source"
+  | dapUtf8ByteLength file > maxSourceBytes =
+      Just ("source path too long (max " ++ show maxSourceBytes ++ ")")
+  | otherwise = Nothing
 
 -- | Replace the pause set (total construction).
 -- See Note [DAP pause and conditional breakpoints].
@@ -2212,7 +2265,7 @@ hoverBindingOf s f expr =
 
 dispatch :: Session -> DapRequest -> (Session, DapResponse)
 dispatch s (ReqSetBreakpoints file ls)
-  | null file = (s, RespError "missing source")
+  | Just msg <- sourceRefusal file = (s, RespError msg)
   | otherwise = case checkBpCount ls of
       Left msg -> (s, RespError msg)
       Right ok -> case badBpLine ok of
@@ -2291,7 +2344,7 @@ dispatch s (ReqVariables ref) = case resolveVariables s ref of
 -- 'PureFenceAbort'-style message.
 dispatch s (ReqEvaluate tid expr forceInPlace)
   | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
-  | length expr > maxCondLen =
+  | dapUtf8ByteLength expr > maxCondLen =
       (s, RespError ("bad evaluate expression: too long (max "
                      ++ show maxCondLen ++ ")"))
   | otherwise = case lookupThread s tid of
@@ -2523,12 +2576,12 @@ dispatch s (ReqPause tid)
 -- | 'ReqSetCondBp': validate and record one breakpoint gate.
 -- See Note [DAP pause and conditional breakpoints].
 dispatch s (ReqSetCondBp file line expr hit)
-  | null file = (s, RespError "missing source")
+  | Just msg <- sourceRefusal file = (s, RespError msg)
   | line < 1 || line > maxBpLine =
       (s, RespError ("bad breakpoint line " ++ show line))
   | null expr && hit == Nothing =
       (s, RespError "bad condition: empty condition")
-  | length expr > maxCondLen =
+  | dapUtf8ByteLength expr > maxCondLen =
       (s, RespError "bad condition: condition too long")
   | otherwise = case hit of
       Just h | h < 1 ->
@@ -2545,7 +2598,7 @@ dispatch s (ReqSetCondBp file line expr hit)
 -- | 'ReqClearCondBp': drop one breakpoint gate (idempotent).
 -- See Note [DAP pause and conditional breakpoints].
 dispatch s (ReqClearCondBp file line)
-  | null file = (s, RespError "missing source")
+  | Just msg <- sourceRefusal file = (s, RespError msg)
   | line < 1 || line > maxBpLine =
       (s, RespError ("bad breakpoint line " ++ show line))
   | otherwise =
@@ -2559,7 +2612,7 @@ dispatch s (ReqClearCondBp file line)
 -- See Note [DAP pause and conditional breakpoints].
 dispatch s (ReqCheckCond tid file line)
   | tid < 1 = (s, RespError ("unknown thread " ++ show tid))
-  | null file = (s, RespError "missing source")
+  | Just msg <- sourceRefusal file = (s, RespError msg)
   | line < 1 || line > maxBpLine =
       (s, RespError ("bad breakpoint line " ++ show line))
   | otherwise = case lookupThread s tid of
@@ -2637,7 +2690,7 @@ dispatch s (ReqSyncBreakpoints file ls known)
   | known /= sessGeneration s =
       (s, RespError ("stale generation " ++ show known
                      ++ " (current " ++ show (sessGeneration s) ++ ")"))
-  | null file = (s, RespError "missing source")
+  | Just msg <- sourceRefusal file = (s, RespError msg)
   | otherwise = case checkBpCount ls of
       Left msg -> (s, RespError msg)
       Right ok -> case badBpLine ok of
@@ -2717,7 +2770,7 @@ dispatch s (ReqSetDataBreakpoints pairs) = case findBadWatch s pairs of
 -- filters, watchpoints and logpoints].
 dispatch s (ReqSetLogpoint file line msg cond hit)
   | line < 1 = (s, RespError ("bad breakpoint line " ++ show line))
-  | null file = (s, RespError "missing source")
+  | Just srcMsg <- sourceRefusal file = (s, RespError srcMsg)
   | otherwise = case validateLogpoint msg cond hit of
       Left err -> (s, RespError err)
       Right lp ->

@@ -259,6 +259,13 @@ tokenize = go . dropWhile isSpace
 maxExprDepth :: Int
 maxExprDepth = 256
 
+-- | Largest accepted integer-literal digit count (sign excluded):
+-- longer digit runs refuse before 'reads' builds an unbounded
+-- 'Integer' from a frame-sized digit flood (W295-g02). Nineteen
+-- digits covers the full signed64 literal range.
+maxLitDigits :: Int
+maxLitDigits = 19
+
 -- | Deepest @(@ nesting over a token stream (a @)@ at depth 0
 -- stays at 0, so unbalanced closers keep their parse refusal).
 maxNesting :: [String] -> Int
@@ -291,7 +298,8 @@ parseOne (tok : rest)
   | tok == "_" = Just (Hole Nothing, rest)
   | otherwise = case tok of
       ('?' : name) -> Just (Hole (Just name), rest)
-      _ | all isNumChar tok && any isDigit tok -> case reads tok of
+      _ | all isNumChar tok && any isDigit tok
+          && length (filter isDigit tok) <= maxLitDigits -> case reads tok of
               ([(n, "")]) -> Just (Lit n, rest)
               _rest -> Nothing
         | isIdent tok -> Just (Var tok, rest)

@@ -74,16 +74,22 @@ ep = fromInteger
 -- digits only, within the target word range. Mirrors the diagnostics
 -- decoder in "GhcDiagnosticsJson". See Note [W292-g07 strict MCP
 -- framing].
+--
+-- The fold refuses the moment the accumulator passes @maxV@ instead
+-- of building an unbounded 'Integer' first: a frame-sized digit
+-- flood (tens of thousands of digits) otherwise costs quadratic
+-- big-integer time before the range check can refuse it (W295-g02).
+-- The accumulator stays below @10 * maxV@ throughout, so every step
+-- is bounded-width arithmetic.
 wordField :: Integer -> String -> Maybe Integer
 wordField maxV s
   | null s || any (\c -> c < '0' || c > '9') s = Nothing
-  | otherwise =
-      let n = goDigits 0 s
-          goDigits acc [] = acc
-          goDigits acc (c : cs) =
-            let acc' = acc * 10 + toInteger (fromEnum c - fromEnum '0')
-            in acc' `seq` goDigits acc' cs
-      in if n <= maxV then Just n else Nothing
+  | otherwise = goDigits 0 s
+  where
+    goDigits acc [] = Just acc
+    goDigits acc (c : cs) =
+      let acc' = acc * 10 + toInteger (fromEnum c - fromEnum '0')
+      in acc' `seq` if acc' > maxV then Nothing else goDigits acc' cs
 
 -- | Parse the canonical @unit.mod.ns.occ@ 'SymId' rendering; any
 -- other shape (signs, hex, spaces, overflow, namespace outside
