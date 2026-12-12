@@ -7764,9 +7764,11 @@ staticSlotLoad ctx ident = case lookupStaticSlot ctx ident of
 --   application arity. A visited set of declaration keys makes
 --   cyclic or self-referential chains unproven (fail closed).
 --
--- Every other shape -- cases, variables, constructors, wrong
--- arities, non-@lifted@ results, unlinked or arbitrary imported
--- names, and cycles -- is unproven. The proof keys on the linked
+-- For a separately compiled function the body is unavailable. Accept
+-- a saturated call only with matching import and GHC dead-end evidence.
+-- The latter is a hint: install a return guard before entering the CAF
+-- so even a forged claim cannot deliver a reference as an unboxed value.
+-- Other shapes, wrong arities and cycles refuse. The proof keys on the linked
 -- declaration's full identity and body, never on @miName@ alone
 -- (per-module @lvl*@ names collide across modules).
 isBottomCaf :: MCtx -> MstgIdent -> Bool
@@ -7796,8 +7798,16 @@ isBottomCaf ctx ident = case linkedBind ident of
             declBottom (Set.insert (locKey fun) visited) cb
           Just cb | cbArity cb > 0 && cbArity cb == length args ->
             declBottom (Set.insert (locKey fun) visited) cb
+          Nothing -> importedBottom fun (length args)
           _ -> False
     exprBottom _ _ = False
+    importedBottom fun n = case matchImportIdx ctx fun of
+      Just (_, row) | n > 0, irArity row == n, length (irArgReps row) == n
+                    , irResReps row == Just ["lifted"] ->
+        [ext | ext@(MstgExternal key _ _ _ _ _) <- mcExts ctx, key == fun] ==
+          [MstgExternal fun (toInteger n) "function" "other"
+            (Just [MstgRep "lifted"]) (Just True)]
+      _ -> False
     declBottom visited cb = case rhsBodyOf (cbRhs cb) of
       Just body -> exprBottom visited body
       Nothing -> False
@@ -7841,10 +7851,14 @@ lowerVarTail ctx env ident res
       (Just _slot, ResR) -> deliverR <$> staticSlotLoad ctx ident
       (Just slot, _)
         | ssKind slot == SlotCaf && isBottomCaf ctx ident -> do
+            -- See Note [Guarding dead-end tail calls]. An imported
+            -- dead-end marker must not be trusted across an IR boundary.
+            (guardOps, _) <- nonTailPrelude ctx ResR "bottomCafReturn" emptyEnv
+              (const (pure [CFault 1 "dead-end CAF returned unexpectedly"]))
             ops <- staticSlotLoad ctx ident
             sSlot <- freshSlot SRef
             forceOps <- forceEnter sSlot
-            GenM (\st -> Right (ops ++ [CStoreRef sSlot] ++ forceOps, st))
+            pure (guardOps ++ ops ++ [CStoreRef sSlot] ++ forceOps)
       (Just _, _) -> refuseGen ("static slot in word position "
         ++ miName ident ++ " (" ++ closureCoverage ++ ")")
       (Nothing, ResR) -> deliverR <$> lowerRArg ctx env (MVarArg ident)

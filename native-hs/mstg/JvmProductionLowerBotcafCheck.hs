@@ -25,7 +25,8 @@ import Control.Monad (unless)
 import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
 import MstgAst
-import JvmProductionLower (lowerProductionArchive)
+import JvmProductionLower (lowerProductionArchive, lowerProductionArchiveWith)
+import JvmProductionBootIndex (readProductionBootIndex)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -122,14 +123,40 @@ detail :: Either String String -> String
 detail (Left why) = "actual refusal: " ++ why
 detail (Right _) = "actual: accepted"
 
+-- A lifted CAF whose body is a saturated separately compiled call.
+-- The return guard must be present even when the imported function
+-- actually returns, contrary to the serialized dead-end annotation.
+archiveUse :: Maybe Bool -> Integer -> [String] -> Either String String
+archiveUse dead n result = do
+  let lib = "BotcafLib"
+      fun = top lib "v" "thrower"
+      ext = MstgExternal fun n "function" "other" (Just [MstgRep "lifted"]) dead
+      args = [binder (loc "x" 0) ["lifted"], binder (loc "y" 1) ["lifted"]]
+      provider = mkMod lib [funBind lib "thrower" args (MVar (loc "x" 0)) ["lifted"]]
+      client = (mkMod m [excBind m,
+          cafBind m "botApp" (MApp fun [MVarArg excI, MVarArg excI]),
+          wordUse m botAppI result]) { mstgExternals = [ext] }
+  (_, jar) <- lowerProductionArchive [provider]
+  boot <- readProductionBootIndex jar
+  (classes, _) <- lowerProductionArchiveWith boot [client]
+  pure (concatMap (map (toEnum . fromEnum) . BS.unpack . snd) classes)
+
 checks :: [(String, Bool, String)]
 checks =
   let rRaise = run [posRaise]; rTrio = run [posTrio]
       rApp = run [posApp]; rTuple = run [posTuple]
       nCon = run [negCon]; nCycle = run [negCycle]
       nGhost = run [negGhost]; nImp = run negImpostor
+      fromBoot = archiveUse (Just True) 2 ["int"]
+      guarded (Right bytes) = "dead-end CAF returned unexpectedly" `isInfixOf` bytes
+      guarded (Left _) = False
   in
-  [ ("R-raise-caf-word", entered rRaise, detail rRaise)
+  [ ("R-saturated-import-caf", entered fromBoot && guarded fromBoot, detail fromBoot)
+  , ("+import-caf-multi", guarded (archiveUse (Just True) 2 ["int","word"]), "missing guard")
+  , ("-missing-import-proof", refusedSlot (archiveUse Nothing 2 ["int"]), "missing marker")
+  , ("-false-import-proof", refusedSlot (archiveUse (Just False) 2 ["int"]), "false marker")
+  , ("-wrong-import-arity", refusedSlot (archiveUse (Just True) 1 ["int"]), "wrong arity")
+  , ("R-raise-caf-word", entered rRaise, detail rRaise)
   , ("+-trio-caf-word", entered rTrio, detail rTrio)
   , ("+-app-thrower-caf-word", entered rApp, detail rApp)
   , ("+-raise-caf-tuple", entered rTuple, detail rTuple)
