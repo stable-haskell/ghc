@@ -451,7 +451,7 @@ def _th_inventory_stems() -> list[str]:
 # --ref-doc and TH programs compiled past missing units. The pinned
 # universe below is the ghc-boot-th-9.14 exposed-module list (its
 # TH.* modules, dependency order) plus the always-required
-# ghc-internal Syntax/Lift pair; stems join the inventory stems
+# ghc-internal support modules; stems join the inventory stems
 # deduplicated, in order, and docs are located bare or unit-prefixed
 # (``ghc-boot-th-9.14_GHC.Boot.TH.Syntax.jstg.json``).
 BOOT_TH_STEMS = (
@@ -464,7 +464,8 @@ BOOT_TH_STEMS = (
     "GHC.Boot.TH.Ppr",
 )
 ALWAYS_TH_STEMS = ("GHC.Internal.TH.Syntax", "GHC.Internal.TH.Lift",
-                   "GHC.Internal.TH.Quote", "GHC.Internal.TH.Lib")
+                   "GHC.Internal.TH.Quote", "GHC.Internal.TH.Lib",
+                   "GHC.Internal.Lexeme")
 # ghc-boot-th-9.14 also exposes the TH-adjacent peer modules
 # GHC.Boot.TH.Syntax/Quote bodies reference (language-extension and
 # foreign-source declarations); pin them in the same universe so a
@@ -531,7 +532,7 @@ def th_doc_stem(name: str) -> str:
 
 
 def _th_stems() -> list[str]:
-    """TH ref-doc stem universe: inventory + ghc-boot-th + always pair."""
+    """TH ref-doc stem universe: inventory + ghc-boot-th + internal support."""
     seen: list[str] = []
     for stem in (*_th_inventory_stems(), *BOOT_TH_STEMS, *ALWAYS_TH_STEMS,
                  *BOOT_TH_PEER_STEMS):

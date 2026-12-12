@@ -1077,6 +1077,8 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("GHC.Internal.Data.Unique.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Data.Unique"),
     ("GHC.Internal.Desugar.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Desugar"),
     ("GHC.Internal.Foreign.Concurrent.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Foreign.Concurrent"),
+    # GHC.Boot.TH.Ppr calls isVarSymChar and okSymChar in this defining module.
+    ("GHC.Internal.Lexeme.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Lexeme"),
     ("GHC.Internal.OverloadedLabels.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.OverloadedLabels"),
     ("GHC.Internal.Records.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Records"),
     ("GHC.Internal.StaticPtr.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.StaticPtr"),
