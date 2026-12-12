@@ -187,12 +187,8 @@ write_if_changed() {
 # --- toolchain ----------------------------------------------------------------
 # Self-compile the pinned MicroHs, then install the package overlay in
 # its local registry. MHS_SRC can point to a separately patched checkout.
-build_toolchain() {
-  local mhs_prefix="$TOOLCHAIN_DIR"
-  local mhs_bin="$mhs_prefix/bin/mhs"
-  local stamp="$mhs_prefix/.mhs-stage1-toolchain-v3.stamp"
-  local toolchain_key
-  toolchain_key="$(
+toolchain_key() {
+  (
     cd "$ROOT/bootstrap/mhs"
     {
       printf '%s\n' "$MHS_COMMIT"
@@ -201,9 +197,45 @@ build_toolchain() {
         find pkg-overlay -type f -print0
       } | LC_ALL=C sort -z | xargs -0 shasum -a 256
     } | shasum -a 256
-  )"
+  )
+}
+
+# The staged -fno-code caches bake in the package interfaces that were
+# current when each stage ran. Changing the toolchain (MicroHs patches,
+# pkg-overlay, or the package registry it builds, e.g. which package
+# owns System.FilePath) must therefore invalidate every checkpoint:
+# reusing a cache built against the old registry typechecks fine but
+# fails at the final link ("No definition found for:
+# System.FilePath.isPathSeparator" when the cache recorded filepath's
+# re-export instead of base's own definition).
+invalidate_stale_stage_caches() {
+  # Not a dotfile: the whole cache dir travels between CI jobs in a
+  # tarball, and a visible name also shows up in casual listings.
+  local keyfile="$CACHE_DIR/toolchain-key.txt" current stale=0
+  current="$(toolchain_key)"
+  if [ -f "$keyfile" ]; then
+    [ "$(cat "$keyfile")" != "$current" ] && stale=1
+  elif [ -f "$CACHE_DIR/last-good.mhscache" ]; then
+    # Caches left by a script version without this guard carry no key
+    # and may bake in interfaces from an older toolchain registry.
+    stale=1
+  fi
+  if [ "$stale" = 1 ]; then
+    echo "=== [cache] Toolchain changed; invalidating staged compiler caches ==="
+    rm -f "$CACHE_DIR"/*.mhscache "$CACHE_DIR"/*.done "$WORK_DIR/ghc-link.mhscache"
+  fi
+  printf '%s\n' "$current" | write_if_changed "$keyfile"
+}
+
+build_toolchain() {
+  local mhs_prefix="$TOOLCHAIN_DIR"
+  local mhs_bin="$mhs_prefix/bin/mhs"
+  local stamp="$mhs_prefix/.mhs-stage1-toolchain-v4.stamp"
+  local toolchain_key
+  toolchain_key="$(toolchain_key)"
   if [ -x "$mhs_bin" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$toolchain_key" ] \
       && ls "$TOOLCHAIN_DIR/mhs-$MHS_VERSION/packages"/time-*.pkg >/dev/null 2>&1 \
+      && [ "$(cat "$TOOLCHAIN_DIR/mhs-$MHS_VERSION/System/FilePath.txt" 2>/dev/null)" = "base-$MHS_VERSION.pkg" ] \
       && [ "${MHS_FORCE_REBUILD:-0}" != "1" ]; then
     echo "=== [toolchain] Reusing MicroHs $MHS_VERSION in $mhs_prefix ==="
     "$mhs_bin" --version
@@ -331,13 +363,6 @@ build_toolchain() {
         "$mcabal" -r install "$pkg"
       done
     )
-    # Persist into the seed so later toolchain rebuilds reuse them.
-    # Copy the lookup (*.txt) files too: a seeded registry without
-    # them loses every dependency module on the next rebuild.
-    if [ "$seed" != "$registry" ]; then
-      mkdir -p "$seed"
-      cp -RL "$registry/." "$seed/" 2>/dev/null || true
-    fi
   fi
   # MicroHs 0.17.10.0's base provides System.FilePath, and base's
   # System.Directory imports System.FilePath.isPathSeparator by that
@@ -354,6 +379,18 @@ build_toolchain() {
     echo "ERROR: System.FilePath is provided by $fp_owner, expected base-$MHS_VERSION.pkg" >&2
     echo "  A non-base System.FilePath breaks base's System.Directory at link time." >&2
     exit 1
+  fi
+  # Persist into the seed so later toolchain rebuilds reuse the deps.
+  # This must run after the System.FilePath fix above: copying first
+  # would seed filepath's lookup file, and the next rebuild would
+  # start from a registry whose System.FilePath is filepath's again.
+  # Copy the lookup (*.txt) files too: a seeded registry without
+  # them loses every dependency module on the next rebuild.
+  if [ "$seed" != "$registry" ]; then
+    mkdir -p "$seed"
+    cp -RL "$registry/." "$seed/" 2>/dev/null || true
+    mkdir -p "$seed/System"
+    printf 'base-%s.pkg' "$MHS_VERSION" > "$seed/System/FilePath.txt"
   fi
   printf '%s\n' "$toolchain_key" | write_if_changed "$stamp"
   ls -lh "$mhs_bin"
@@ -1161,6 +1198,7 @@ stage_index() {
 }
 
 step_mhs() {
+  invalidate_stale_stage_caches
   # CI runs each stage as its own process (`ghc-boot`, then `stage-02a`,
   # ...). The -i added in one process does not survive into the next, and
   # ghc-boot's ShortText plus later compiler modules import Data.Binary.
@@ -1412,6 +1450,7 @@ stage_08_compiler() {
 
 # --- ghc driver -----------------------------------------------------------------
 build_ghc() {
+  invalidate_stale_stage_caches
   # Separate CI invocation from the stages. The link reloads compiler
   # modules that import Data.Binary, so the shim has to be on the path.
   use_binary_shim
@@ -1609,6 +1648,16 @@ EOF
 
 # --- smoke tests ------------------------------------------------------------------
 run_tests() {
+  # Regression: System.FilePath must be base's own module, not the
+  # filepath package's re-export (see build_toolchain). With filepath
+  # owning it, the ghc link dies with "No definition found for:
+  # System.FilePath.isPathSeparator".
+  fp_owner="$(cat "$TOOLCHAIN_DIR/mhs-$MHS_VERSION/System/FilePath.txt" 2>/dev/null || true)"
+  if [ "$fp_owner" != "base-$MHS_VERSION.pkg" ]; then
+    echo "ERROR: System.FilePath is provided by ${fp_owner:-<missing>}, expected base-$MHS_VERSION.pkg" >&2
+    exit 1
+  fi
+  echo "System.FilePath owner OK ($fp_owner)"
   echo "=== [test] stage1 tools ==="
   # Phase 6 is a fresh job. The tools artifact does not include $WORK_DIR,
   # so the probes written while building the tools are not here.
