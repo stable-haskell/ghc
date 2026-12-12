@@ -172,11 +172,22 @@ prepare-src: ## Symlink the real sources into per-package staging farms.
 	@ln -s "$(ROOT)/native-hs/driver" "$(STAGE_SRC)/driver"
 	@ln -s "$(ROOT)/native-hs/wasmgc" "$(STAGE_SRC)/wasmgc"
 
+# Cabal 3.17 can print a BuildResult before the absolute list-bin
+# path even at -v0. Keep the command status separate from the pipeline
+# so a failed query cannot publish a stale executable it happened to name.
+define copy-stage-exe
+RAW="$$("$(CABAL)" list-bin $(1) exe:$(2))" || exit 1; \
+BIN="$$(printf '%s\n' "$$RAW" | tail -n 1)"; \
+case "$$BIN" in /*) ;; *) echo "goal0037: invalid list-bin path for $(2)" >&2; exit 1;; esac; \
+test -f "$$BIN" && test -x "$$BIN" || { echo "goal0037: unavailable executable $$BIN" >&2; exit 1; }; \
+cp "$$BIN" "$(3)"
+endef
+
 stage1: check-tools prepare-src ## Stage 1: build the real packages with the pinned GHC.
 	@"$(CABAL)" build $(CABAL_BUILD_FLAGS) $(CABAL_FLAGS_1) $(REAL_PKGS)
 	@mkdir -p "$(dir $(STAGE1_BIN))"
-	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_1) exe:ghcd 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE1_BIN)"
-	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_1) exe:ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(STAGE1_GHC_BIN)"
+	@$(call copy-stage-exe,$(CABAL_FLAGS_1),ghcd,$(STAGE1_BIN))
+	@$(call copy-stage-exe,$(CABAL_FLAGS_1),ghc,$(STAGE1_GHC_BIN))
 	@"$(STAGE1_BIN)" --self-check
 	@"$(STAGE1_GHC_BIN)" --self-check
 	@GHC_JVM_GHC_LIBDIR="$(STAGE1_LIBDIR)" "$(STAGE1_GHC_BIN)" --info
@@ -207,8 +218,8 @@ stage2: stage1 ## Stage 2 TRUE self-host: rebuild real packages with ONLY produc
 	export PATH="$(dir $(STAGE1_GHC_BIN)):$$PATH"; \
 	"$(CABAL)" build $(CABAL_BUILD_FLAGS) $(CABAL_FLAGS_2) $(REAL_PKGS) || { echo "goal0037: stage2 build failed using $(STAGE1_GHC_BIN)" >&2; exit 1; }; \
 	mkdir -p "$(dir $(STAGE2_BIN))"; \
-	BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:ghcd)"; cp "$$BIN" "$(STAGE2_BIN)"; \
-	BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_2) exe:ghc)"; cp "$$BIN" "$(STAGE2_GHC_BIN)"; \
+	$(call copy-stage-exe,$(CABAL_FLAGS_2),ghcd,$(STAGE2_BIN)); \
+	$(call copy-stage-exe,$(CABAL_FLAGS_2),ghc,$(STAGE2_GHC_BIN)); \
 	S1HASH2=$$(sha256sum "$(STAGE1_GHC_BIN)" 2>/dev/null || shasum -a 256 "$(STAGE1_GHC_BIN)"); S1HASH2=$${S1HASH2%% *}; \
 	test "$$S1HASH" = "$$S1HASH2" || { echo "goal0037: stage1 ghc mutated during stage2" >&2; exit 1; }; \
 	{ echo "stage2-selfhost-provenance 1"; \
@@ -221,6 +232,7 @@ stage2: stage1 ## Stage 2 TRUE self-host: rebuild real packages with ONLY produc
 	@test -x "$(STAGE2_BIN)" -a -x "$(STAGE2_GHC_BIN)" || { echo "goal0037: stage2 binaries missing/not executable" >&2; exit 1; }
 	@"$(STAGE2_BIN)" --self-check
 	@"$(STAGE2_BIN)" --version
+	@GHC_JVM_GHC_LIBDIR="$(STAGE1_LIBDIR)" "$(STAGE2_GHC_BIN)" --self-check
 	@"$(STAGE2_GHC_BIN)" --version
 	@GHC_JVM_GHC_LIBDIR="$(STAGE1_LIBDIR)" "$(STAGE2_GHC_BIN)" --info
 	@"$(STAGE2_GHC_BIN)" --list-backends
@@ -232,8 +244,8 @@ stage2-deterministic-rebuild: stage1 ## NOT selfhosting: preserved deterministic
 	@rm -rf "$(DET_DIR)"
 	@"$(CABAL)" build $(CABAL_BUILD_FLAGS) $(CABAL_FLAGS_DET) $(REAL_PKGS)
 	@mkdir -p "$(dir $(DET_BIN))"
-	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_DET) exe:ghcd 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(DET_BIN)"
-	@BIN="$$("$(CABAL)" list-bin $(CABAL_FLAGS_DET) exe:ghc 2>/dev/null | tail -n 1)"; cp "$$BIN" "$(DET_GHC_BIN)"
+	@$(call copy-stage-exe,$(CABAL_FLAGS_DET),ghcd,$(DET_BIN))
+	@$(call copy-stage-exe,$(CABAL_FLAGS_DET),ghc,$(DET_GHC_BIN))
 	@test -x "$(DET_BIN)" -a -x "$(DET_GHC_BIN)" || { echo "goal0037: deterministic-rebuild binaries missing/not executable" >&2; exit 1; }
 	@"$(DET_BIN)" --self-check
 	@"$(DET_GHC_BIN)" --version
