@@ -1208,6 +1208,37 @@ def _adapter_yes(info, key) -> bool:
     return info.get(key, "NO").strip().upper() == "YES"
 
 
+def staged_libdir_for_hc(hc, libdir):
+    """Validate or derive the staged driver ``config.libdir`` word.
+
+    Note [W297 staged libdir (runner channel)]
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    Mirrors the adapter's ``staged_libdir`` (see Note [W297 staged
+    libdir, only when validly staged] there): a probed ``libdir`` rides
+    only when absolute and free of NUL/CR/LF/quote (malformed words
+    fail closed here, never forwarded as an empty/relative run
+    argument); an empty word derives ``<prefix>/lib`` from a
+    ``<prefix>/bin/<compiler>`` ``--hc`` (or the env-bound prefix
+    compiler when ``--hc`` names the adapter itself). Underivable
+    layouts keep ``""`` -- the target wrapper's refusal then stays
+    the honest fail-closed outcome for genuinely unstaged setups.
+    """
+    if libdir:
+        if not Path(libdir).is_absolute() \
+                or any(c in libdir for c in "\0\r\n\""):
+            raise SystemExit(
+                "compiler %s reports invalid LibDir %r; refusing "
+                "unstaged run setup" % (hc, libdir))
+        return libdir
+    cand = os.environ.get(COMPILER_ADAPTER_ENV, "") \
+        if Path(str(hc)).name == COMPILER_ADAPTER_FILENAME else str(hc)
+    path = Path(cand) if cand else Path()
+    if path.is_absolute() and path.parent.name == "bin" \
+            and not any(c in str(path) for c in "\0\r\n\""):
+        return str(path.parent.parent / "lib")
+    return ""
+
+
 def probe_adapter_info(hc, python):
     """Derive driver facts from the compiler adapter's ``--info``.
 
@@ -1220,9 +1251,13 @@ def probe_adapter_info(hc, python):
     path answers and the env key must already point at the installed
     prefix compiler (never defaulted to the adapter path).  Returns
     the same facts dict as :func:`probe_compiler` (booleans read
-    from the adapter fields; ``libdir`` stays ``""`` and ``stage``
-    stays ``"0"``, matching ``configure_harness`` there: no invented
-    package db or build stage).  Raises ``SystemExit`` with
+    from the adapter fields; a probed ``LibDir`` field rides when
+    the adapter answers one -- native-cross route -- validated by
+    :func:`staged_libdir_for_hc`, while the JVM ``--info`` keeps
+    omitting it so ``libdir`` stays ``""`` there exactly as
+    ``configure_harness`` stages it via the adapter's own
+    ``staged_libdir``; ``stage`` stays ``"0"``).  Raises
+    ``SystemExit`` with
     actionable guidance (adapter path, env key, underlying failure)
     when the adapter cannot answer either.
     """
@@ -1313,7 +1348,11 @@ def probe_adapter_info(hc, python):
         "target_has_smp": False,
         "tables_next_to_code": _adapter_yes(info, "Tables next to code"),
         "leading_underscore": _adapter_yes(info, "Leading underscore"),
-        "libdir": "",
+        # W297: ride a probed LibDir (native-cross adapter route)
+        # through the same validator; absent (JVM --info) stays ""
+        # here -- build_argv derives the staged word for the driver.
+        "libdir": (staged_libdir_for_hc(hc, info["LibDir"].strip())
+                   if info.get("LibDir", "").strip() else ""),
         "stage": "0",
         # Pinned-frontend version identity (the adapter has no
         # package-db commit of its own: project_commit stays "").
@@ -3795,7 +3834,10 @@ def build_argv(args, facts, tools):
              "-e", "config.platform=%s" % repr(facts["platform"]),
              "-e", "config.stage=%s" % facts["stage"],
              "-e", "config.in_tree_compiler=False",
-             "-e", "config.libdir=r%s" % repr(facts["libdir"]),
+             # W297: never emit the empty word ghc-api rows refuse on
+             # (see staged_libdir_for_hc); underivable layouts keep "".
+             "-e", "config.libdir=r%s" % repr(staged_libdir_for_hc(
+                 getattr(args, "hc", ""), facts["libdir"])),
              "-e", "config.have_gdb=%s" % tools["have_gdb"],
              "-e", "config.have_readelf=%s" % tools["have_readelf"]]
     if is_jar_target(getattr(args, "target", "")):

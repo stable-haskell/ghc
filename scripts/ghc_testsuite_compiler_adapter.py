@@ -632,8 +632,9 @@ def query(option: str, target: InstalledTarget | NativeTarget) -> str:
     if option == '--info':
         # GHC-style string pairs, deliberately not host ghc-config.hs output.
         # Capitalized facts mirror the keys run_upstream_runtests.probe_compiler
-        # reads, so --info stays parseable by that reader; LibDir and host
-        # package-db queries still refuse (no invented GHC package database).
+        # reads, so --info stays parseable by that reader; LibDir answers
+        # only when validly staged (see staged_libdir) and host
+        # package-db queries still refuse (no invented GHC package db).
         fields = [('Project version', target.ghc_version), ('target platform string', TARGET),
                   ('Target platform', TARGET),
                   ('target os string', 'java'), ('target arch string', 'jvm'),
@@ -652,6 +653,12 @@ def query(option: str, target: InstalledTarget | NativeTarget) -> str:
                   ('Compiler SHA256', target.compiler_sha256),
                   ('Boot index SHA256', target.index_sha256),
                   ('Testsuite recipe', 'initial JVM normal -O0; not native lint recipe')]
+        # W297: answer LibDir only from a validly staged libdir (see
+        # staged_libdir); unstaged prefixes keep omitting it exactly
+        # as before, and --print-libdir below keeps refusing.
+        staged = staged_libdir(target)
+        if staged:
+            fields.append(('LibDir', staged))
         return '[' + ','.join('(' + json.dumps(k) + ',' + json.dumps(v) + ')'
                               for k, v in fields) + ']\n'
     raise AdapterError(f'unsupported target query {option!r}; no host package/libdir fallback')
@@ -2742,15 +2749,16 @@ def compile_arguments(argv: list[str],
     lane (see Note [Adapter unique-seed value flags])
     (``-frefinement-level-hole-fits=2``, ``-rtsopts=all``),
     non-``.hs`` inputs
-    (``.lhs``, ``.hs-boot``, ``.cmm``: literate tests run under the
-    ``literate`` way, never selected on this seam, and the JVM
-    frontend tree ships no ``unlit`` binary; ``.hs-boot`` files only
-    ever arrive as ``extra_files``, never as source positionals; Cmm
-    has no JVM lane; ``.c`` C companions refuse with a lane-naming
-    message -- there is no C toolchain lane on this JVM target, so a
+    (``.hs-boot``, ``.cmm``: ``.hs-boot`` files only ever arrive as
+    ``extra_files``, never as source positionals; Cmm has no JVM
+    lane; ``.c`` C companions refuse with a lane-naming message --
+    there is no C toolchain lane on this JVM target, so a
     ``foreign import ccall`` companion can never link into the
-    packaged JAR -- and every other non-``.hs`` positional keeps the
-    generic link-profile refusal), unblessed ``-package`` /
+    packaged JAR -- and every other non-source positional keeps the
+    generic link-profile refusal; ``.lhs`` rides like ``.hs`` (see
+    Note [W297 deterministic .lhs unlit lane]) since the installed
+    CLI unlits it in-process, deterministically, with no external
+    ``unlit`` binary), unblessed ``-package`` /
     ``-package=`` values (``foo``, ``boguspkg``, ``base``, ...; the
     pinned w254 trio ``stm`` / ``containers`` / ``text`` rides both
     spellings and stages, see Note [W254 pinned boot-package and
@@ -3695,6 +3703,29 @@ def compile_arguments(argv: list[str],
         elif arg.endswith('.hs') and not any(c in arg for c in '\0\r\n'):
             sources.append(arg)
             forwarded.append(arg)
+        elif arg.endswith('.lhs') and not any(c in arg for c in '\0\r\n'):
+            # Note [W297 deterministic .lhs unlit lane]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Literate rows (``read041.lhs``) refused here as
+            # ``unsupported source/input ...; initial .hs link
+            # profile only`` even though the installed CLI already
+            # owns the lane: ``PureSourceToJar.isHsInput`` admits
+            # ``.lhs`` and stages ``unlitForLhs True`` output under
+            # an owned ``.hs`` name, so the frontend always compiles
+            # plain Haskell with no external ``unlit`` binary and
+            # the same deterministic bytes on every run. The word
+            # therefore rides verbatim exactly like ``.hs`` (same
+            # profile accounting) -- but only through the strict
+            # gate in :func:`_lhs_source_ok` (file exists, strict
+            # UTF-8, deterministic unlit mirror succeeds): missing
+            # or malformed literate inputs keep failing closed
+            # here, and ``.c``/``.cmm``/``.o`` neighbors keep their
+            # refusals below.
+            if not _lhs_source_ok(arg):
+                raise AdapterError(
+                    f'unsupported source/input {arg!r}; initial .hs link profile only')
+            sources.append(arg)
+            forwarded.append(arg)
         elif _is_target_name(arg) and ('-' not in arg or unit_at_seen):
             # See Note [W294 hyphenated multiunit dummy targets]: a
             # hyphenated target word rides only on the multiunit lane
@@ -3710,8 +3741,9 @@ def compile_arguments(argv: list[str],
             # alongside .hs inputs. A grammar-valid target word rides
             # exactly like a .hs source; the pinned CLI resolves it
             # loudly. File positionals that merely look source-ish
-            # ('Main.hi', 'Main.lhs', 'Main.o') still refuse below:
-            # they match neither suffix nor grammar.
+            # ('Main.hi', 'Main.o') still refuse below: they match
+            # neither suffix nor grammar ('Main.lhs' rides via the
+            # .lhs lane above).
             sources.append(arg)
             forwarded.append(arg)
         elif arg.endswith('.c') and not any(c in arg for c in '\0\r\n'):
@@ -5275,6 +5307,98 @@ def common_flags(namespace: dict, environ: Mapping[str, str], way: str = 'normal
     return [HARNESS_WAYS[parse_way(way)], *(shlex.split(channels[0]) if channels else [])]
 
 
+def unlit_literate(content: str) -> str:
+    """Strip literate markup, keeping line numbers stable.
+
+    Exact mirror of ``PureSourceToJar.unlitLiterate`` (bird tracks lose
+    their ``>`` marker; ``\\begin{code}`` blocks pass verbatim with
+    blank delimiter lines; everything else blank; one output line per
+    input line). Pure and deterministic: no I/O, no locale.
+    """
+    def _is_delim(tag: str, line: str) -> bool:
+        stripped = line.lstrip()
+        if not stripped.startswith(tag):
+            return False
+        rest = stripped[len(tag):].lstrip()
+        return rest == '' or rest.startswith('%')
+
+    out: list[str] = []
+    inside = False
+    for line in content.splitlines():
+        if not inside and _is_delim('\\begin{code}', line):
+            out.append('')
+            inside = True
+        elif inside and _is_delim('\\end{code}', line):
+            out.append('')
+            inside = False
+        elif inside:
+            out.append(line)
+        elif line.startswith('> '):
+            out.append(line[2:])
+        elif line.startswith('>'):
+            out.append(line[1:])
+        else:
+            out.append('')
+    return ''.join(line + '\n' for line in out)
+
+
+def unlit_for_lhs(is_lhs: bool, content: str) -> str:
+    """Mirror of ``PureSourceToJar.unlitForLhs``: unlit iff literate."""
+    return unlit_literate(content) if is_lhs else content
+
+
+def _lhs_source_ok(path: str) -> bool:
+    """True iff ``path`` exists as strict UTF-8 and unlits deterministically.
+
+    Fail-closed gate for the ``.lhs`` lane (see Note [W297 deterministic
+    .lhs unlit lane]): missing, unreadable, or non-UTF-8 inputs refuse
+    in the adapter instead of riding to the frontend. The downstream
+    CLI re-applies the identical unlit in-process.
+    """
+    try:
+        text = Path(path).read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False
+    unlit_for_lhs(True, text)
+    return True
+
+
+def staged_libdir(target: InstalledTarget | NativeTarget) -> str:
+    """The one valid staged ``config.libdir`` word for a bound target.
+
+    Note [W297 staged libdir, only when validly staged]
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    Upstream ``all.T`` rows pass ``'"' + config.libdir + '"'`` as the
+    sole run argument (ghc-api ``T6145``/``T9595``/``T11579``, hiefile
+    ``T24544``, ...). ``configure_harness`` historically set ``''``
+    unconditionally, so the target wrapper refused every such row
+    with ``program arguments cannot contain an empty argument``
+    (rc=2, ~33 tests in job-1881..1883) even on correctly installed
+    staged prefixes. Populate the word only from a valid staged
+    libdir: the probed ``LibDir`` for a native-cross target, or
+    ``<prefix>/lib`` for an installed JVM target when its
+    ``package.conf.d`` actually exists (the same roots
+    :func:`_package_db_dirs` scans). Anything else -- empty,
+    relative, quote/NUL-carrying, or unstaged -- stays ``''`` here,
+    so the wrapper's empty-argument refusal remains the honest
+    fail-closed outcome for genuinely unstaged setups. This invents
+    no package database beyond the staged one: ``--print-libdir``
+    keeps refusing on the JVM route.
+    """
+    if isinstance(target, NativeTarget):
+        raw = target.libdir
+    elif isinstance(target, InstalledTarget):
+        raw = str(target.prefix / 'lib')
+        if not (Path(raw) / 'package.conf.d').is_dir():
+            return ''
+    else:
+        return ''
+    if not raw or not Path(raw).is_absolute() \
+            or any(c in raw for c in '\0\r\n"'):
+        return ''
+    return raw
+
+
 def configure_harness(namespace: dict, adapter: Path, environ: Mapping[str, str],
                       argv: list[str]) -> None:
     """Configure official runtests.py; no compiler/SMP/way capability probes."""
@@ -5319,7 +5443,7 @@ def configure_harness(namespace: dict, adapter: Path, environ: Mapping[str, str]
         config.tables_next_to_code = target.tables_next_to_code
         config.leading_underscore = target.leading_underscore
     config.have_vanilla = True  # unprofiled JVM mode; not native vanilla .a libraries
-    config.libdir = ''  # no invented GHC target package database/libdir
+    config.libdir = staged_libdir(target)  # see Note [W297 staged libdir, only when validly staged]
     namespace.update(ghc_compiler_always_flags=shlex.join(flags),
                      ghc_with_native_codegen=config.have_ncg,
                      ghc_with_dynamic_rts=False,
