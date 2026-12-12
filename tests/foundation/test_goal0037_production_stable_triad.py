@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Goal 0037 stable43: StableName closure specs + TH spec presence.
+
+Regression: GHC.Internal.StableName (defining module for
+makeStableName/hashStableName/eqStableName) had no CLOSURE_SPECS row,
+so System.Mem.StableName/GHC.StableName importers refused at link.
+Positive (+): defining module and its three pinned re-export facades
+present exactly once, in dependency order, with pinned sources;
+TH.Syntax/Lift/Lib/Quote specs present with Syntax first.
+Negative (-): duplicate filename/module rows refuse (driver duplicate
+refusal); a facade without its defining module earlier in the table
+refuses; legacy discovery stays a no-op without a frontend. Production
+requires the missing frontend when regeneration is needed.
+Behavioural only: public CLOSURE_SPECS / ensure / agree APIs.
+"""
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import build_testsuite_closure as closure  # noqa: E402
+
+SPECS = closure.CLOSURE_SPECS
+CHAIN = [
+    ("GHC.Internal.StableName.jstg.json", "ghc-internal",
+     "libraries/ghc-internal/src", "GHC.Internal.StableName"),
+    ("GHC.Internal.System.Mem.StableName.jstg.json", "ghc-internal",
+     "libraries/ghc-internal/src", "GHC.Internal.System.Mem.StableName"),
+    ("GHC.StableName.jstg.json", "base-4.22.0.0",
+     "libraries/base/src", "GHC.StableName"),
+    ("System.Mem.StableName.jstg.json", "base-4.22.0.0",
+     "libraries/base/src", "System.Mem.StableName"),
+]
+TH = [
+    ("GHC.Internal.TH.Syntax.jstg.json", "ghc-internal",
+     "libraries/ghc-internal/src", "GHC.Internal.TH.Syntax"),
+    ("GHC.Internal.TH.Lift.jstg.json", "ghc-internal",
+     "libraries/ghc-internal/src", "GHC.Internal.TH.Lift"),
+    ("GHC.Internal.TH.Quote.jstg.json", "ghc-internal",
+     "libraries/ghc-internal/src", "GHC.Internal.TH.Quote"),
+    ("GHC.Internal.TH.Lib.jstg.json", "ghc-internal",
+     "libraries/ghc-internal/src", "GHC.Internal.TH.Lib"),
+]
+
+
+def pos(module: str) -> int:
+    return next(i for i, s in enumerate(SPECS) if s[3] == module)
+
+
+def pinned_source(spec) -> Path:
+    rel = spec[2] + "/" + spec[3].replace(".", "/") + ".hs"
+    return closure.PINNED_SOURCE / rel
+
+
+class Stable43TriadTest(unittest.TestCase):
+    def test_regression_stable_name_chain_present_once(self):
+        for spec in CHAIN:
+            self.assertEqual(SPECS.count(spec), 1, spec)
+
+    def test_positive_dependency_order(self):
+        # Defining module first; each facade after the module it
+        # re-exports (pinned import edges).
+        idx = [pos(s[3]) for s in CHAIN]
+        self.assertEqual(idx, sorted(idx))
+        self.assertLess(pos("GHC.Internal.StableName"),
+                        pos("GHC.Internal.System.Mem.StableName"))
+        self.assertLess(pos("GHC.Internal.System.Mem.StableName"),
+                        pos("System.Mem.StableName"))
+
+    def test_positive_pinned_sources_exist(self):
+        for spec in CHAIN + TH:
+            self.assertTrue(pinned_source(spec).is_file(), spec)
+
+    def test_positive_th_specs_present_syntax_first(self):
+        for spec in TH:
+            self.assertEqual(SPECS.count(spec), 1, spec)
+        # Lift imports Syntax (+Lib.litE), Lib/Quote import Syntax.
+        self.assertLess(pos("GHC.Internal.TH.Syntax"),
+                        pos("GHC.Internal.TH.Lift"))
+        self.assertLess(pos("GHC.Internal.TH.Syntax"),
+                        pos("GHC.Internal.TH.Lib"))
+        self.assertLess(pos("GHC.Internal.TH.Syntax"),
+                        pos("GHC.Internal.TH.Quote"))
+
+    def test_positive_canary_covers_defining_binders(self):
+        markers = closure.OOT_REQUIRED_CONTENT["ghc-internal"]
+        for binder in ("makeStableName", "hashStableName", "eqStableName"):
+            self.assertIn(
+                ("GHC.Internal.StableName.jstg.json",
+                 f'"name":"{binder}"'), markers)
+
+    def test_negative_no_duplicate_filenames_or_modules(self):
+        files = [s[0] for s in SPECS]
+        modules = [s[3] for s in SPECS]
+        self.assertEqual(len(files), len(set(files)))
+        self.assertEqual(len(modules), len(set(modules)))
+
+    def test_negative_facade_without_defining_module_refuses(self):
+        # The invariant the chain encodes: no StableName facade may
+        # precede its defining module in the table.
+        defining = pos("GHC.Internal.StableName")
+        for facade in ("GHC.Internal.System.Mem.StableName",
+                       "GHC.StableName", "System.Mem.StableName"):
+            self.assertGreater(pos(facade), defining)
+
+    def test_negative_ensure_noops_without_frontend_no_mocked_docs(self):
+        with tempfile.TemporaryDirectory(prefix="stable43-") as tmp:
+            build = Path(tmp)
+            out = closure.ensure_testsuite_closure(build=build, backend_driver="java-compiler")
+            # Pin each lane so the checkout's ambient stage1 cannot change
+            # the expected behavior of this empty build directory.
+            exe = build / "ghc"
+            exe.write_bytes(b"stage1")
+            with self.assertRaisesRegex(ValueError, "bootstrap ghc-jvm-frontend"):
+                closure.ensure_testsuite_closure(
+                    build=build, backend_driver="exe-ghc", exe_ghc=exe)
+            self.assertEqual(out, build / "testsuite-closure")
+            self.assertFalse(
+                (out / "GHC.Internal.StableName.jstg.json").exists())
+            self.assertEqual(closure.check_closure_agrees(build), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

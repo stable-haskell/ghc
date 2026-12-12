@@ -172,6 +172,11 @@ OOT_TARBALLS: dict[str, str] = {
     "deepseq-1.5.1.0": "deepseq-1.5.1.0.tar.gz",
     "exceptions-0.10.11": "exceptions-0.10.11.tar.gz",
     "directory-1.3.10.0": "directory-1.3.10.0.tar.gz",
+    # file-io-0.1.5 (g37-fileio45): pinned offline tarball backs
+    # System.File.OsPath.* / System.File.Platform*, which directory's
+    # Common/Posix modules import at runtime (missing45:
+    # System.File.OsPath.Internal.openFileWithCloseOnExec1 refusals).
+    "file-io-0.1.5": "file-io-0.1.5.tar.gz",
     "filepath-1.5.4.0": "filepath-1.5.4.0.tar.gz",
     "mtl-2.3.1": "mtl-2.3.1.tar.gz",
     # os-string-2.0.8 (w297): pinned offline tarball backs System.OsString.*;
@@ -198,6 +203,25 @@ OOT_SRC_SUBDIR: dict[str, str] = {
     # time keeps its library under `lib/` (cabal `hs-source-dirs: lib`).
     "time-1.15": "lib",
 }
+
+# Units whose cabal `hs-source-dirs` lists the package root *plus* a
+# platform subdirectory (file-io: `.` for System.File.OsPath[.Internal]
+# and System.File.PlatformPath[.Internal], `posix/` for the other-module
+# System.File.Platform on this platform). Such units probe/cache every
+# listed base and the batch passes one `-i` per holding directory, so
+# same-unit imports across the split resolve in one frontend batch.
+OOT_EXTRA_SRC_SUBDIRS: dict[str, list[str]] = {
+    "file-io-0.1.5": ["posix"],
+}
+
+# Units whose `.hs` sources are CPP over `MIN_VERSION_<dep>` macros from
+# the package's own generated `cabal_macros.h` (file-io gates its
+# os-string import on `MIN_VERSION_filepath(1,5,0)`). Their batches
+# force-include that header (`-optP-include`, as the ghc-internal recipe
+# does) and fail closed when the pinned oracle does not provide it.
+OOT_CABAL_MACROS_UNITS: frozenset[str] = frozenset({
+    "file-io-0.1.5",
+})
 
 # In-tree units whose closure modules share same-unit imports: they compile
 # as one frontend batch per unit (self-consistent interface hashes), not
@@ -356,6 +380,19 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         # a stale Syntax document without it must trip the internal
         # whole-unit rebuild instead of refusing at link (rc=3, ~71x).
         ("GHC.Internal.TH.Syntax.jstg.json", "mkName"),
+        # StableName (stable43): `makeStableName` importers reach
+        # `GHC.Internal.StableName.{makeStableName,hashStableName,
+        # eqStableName}` through the GHC.StableName /
+        # System.Mem.StableName re-exports (references resolve to the
+        # defining module). A stale defining document lacking the
+        # wrapper binders (only `makeStableName#` primop references
+        # present) passes mere existence forever and refuses every
+        # such Main at link as "not in the program". Fresh documents
+        # define all three wrappers (pinned source); quoted-binder
+        # markers cannot be met by primop references.
+        ("GHC.Internal.StableName.jstg.json", '"name":"makeStableName"'),
+        ("GHC.Internal.StableName.jstg.json", '"name":"hashStableName"'),
+        ("GHC.Internal.StableName.jstg.json", '"name":"eqStableName"'),
     ],
     "pretty-1.1.3.6": [
         (
@@ -391,9 +428,42 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         ("directory-1.3.10.0_System.Directory.jstg.json", '"name":"createDirectory"'),
         ("directory-1.3.10.0_System.Directory.jstg.json", '"name":"getDirectoryContents"'),
     ],
+    # `file-io-0.1.5`: directory's Common references the `-O1` worker
+    # `System.File.OsPath.Internal.openFileWithCloseOnExec1` (missing45);
+    # the source-defined wrapper below proves a fresh full batch (a stale
+    # document predating the batch lacks it and would refuse at link).
+    "file-io-0.1.5": [
+        ("file-io-0.1.5_System.File.OsPath.Internal.jstg.json", '"name":"openFileWithCloseOnExec"'),
+        ("file-io-0.1.5_System.File.OsPath.Internal.jstg.json", '"name":"openBinaryFile"'),
+    ],
     "process-1.6.29.0": [
         ("process-1.6.29.0_System.Process.jstg.json", '"name":"readProcess"'),
         ("process-1.6.29.0_System.Process.Posix.jstg.json", '"name":"createProcess"'),
+    ],
+    # `filepath-1.5.4.0` / `os-string-2.0.8` (ospath45): directory's
+    # `System.Directory.Internal.Common`/`System.OsPath` importers
+    # refused `System.OsPath.*`/`System.OsString.*` as "not in the
+    # program" (missing45: `System.OsPath.joinPath`,
+    # `System.OsPath.Posix.Internal.$waddTrailingPathSeparator`,
+    # `System.OsString.Posix.decodeUtf`, Encoding.Internal, …). The
+    # legacy-only filepath batch predates the os-string specs below it
+    # in `CLOSURE_SPECS` and carried no canary, so present-but-legacy
+    # documents suppressed the whole-unit rebuild forever. Quoted-
+    # binder markers name wrappers defined in the pinned templates
+    # (`OsPath/Common.hs` `joinPath`, `FilePath/Internal.hs`
+    # `addTrailingPathSeparator` via `OsPath/Posix/Internal.hs`,
+    # `OsString/Common.hs` `encodeUtf`, `OsString/Internal.hs` `pack`);
+    # fresh full-batch documents define them, healthy trees stay no-op.
+    "filepath-1.5.4.0": [
+        ("filepath-1.5.4.0_System.OsPath.jstg.json", '"name":"joinPath"'),
+        (
+            "filepath-1.5.4.0_System.OsPath.Posix.Internal.jstg.json",
+            '"name":"addTrailingPathSeparator"',
+        ),
+    ],
+    "os-string-2.0.8": [
+        ("os-string-2.0.8_System.OsString.Posix.jstg.json", '"name":"encodeUtf"'),
+        ("os-string-2.0.8_System.OsString.Internal.jstg.json", '"name":"pack"'),
     ],
 }
 
@@ -454,6 +524,10 @@ OOT_EXTRA_FLAGS: dict[str, list[str]] = {
     # CPP templates (like filepath above); ghc-heap's Heap.hs carries
     # `#include "ghcconfig.h"` + PROFILING/WORDS_BIGENDIAN CPP (w297).
     "os-string-2.0.8": ["-cpp"],
+    # file-io's OsPath.Internal/Platform carry `MIN_VERSION_filepath`
+    # CPP (see OOT_CABAL_MACROS_UNITS); without `-cpp` the frontend
+    # refuses on the `#if` lines.
+    "file-io-0.1.5": ["-cpp"],
     "ghc-heap-9.14": ["-cpp"],
     # time's cabal uses `default-language: GHC2021` plus PatternSynonyms/
     # LambdaCase/ViewPatterns default-extensions. The builder's
@@ -476,23 +550,47 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def frontend_fingerprint(frontend: Path) -> str | None:
-    """Frontend+recipe identity for the closure documents (INV-COMP-008).
+def frontend_fingerprint(frontend: Path, exe: Path | None = None) -> str | None:
+    """Frontend(+exe)+recipe identity for the closure documents (INV-COMP-008).
 
     Hashes the frontend bytes plus this builder's own bytes (specs,
     flags, recipes live here), so a frontend ABI bump or a recipe
     change invalidates every present-but-stale document instead of
     letting mere presence suppress the rebuild forever. Returns
     ``None`` when no frontend file exists (legacy no-op path).
+
+    When ``exe`` is given (the ``exe-ghc`` route) BOTH providers bind:
+    the documents are emitted by the bootstrap ``ghc-jvm-frontend``
+    while the downstream archive step runs under the stage1 ``exe:ghc``,
+    so stamping either binary alone lets documents emitted by a stale
+    provider survive the other provider's fix (duplicate-OsPath-binder
+    documents outlived the frontend fix that removed them). Returns
+    ``None`` when either required provider is absent -- never a
+    single-provider fallback digest in that case.
     """
     path = Path(frontend)
     if not path.is_file():
         return None
+    recipe = _sha256_file(Path(__file__).resolve()).encode("ascii")
     digest = hashlib.sha256()
-    digest.update(b"closure-frontend-1\0")
+    if exe is None:
+        digest.update(b"closure-frontend-1\0")
+        digest.update(_sha256_file(path).encode("ascii"))
+        digest.update(b"\0")
+        digest.update(recipe)
+        return digest.hexdigest()
+    exe_path = Path(exe)
+    if not exe_path.is_file():
+        return None
+    digest.update(b"closure-frontend-exe-1\0")
+    digest.update(b"frontend\0")
     digest.update(_sha256_file(path).encode("ascii"))
     digest.update(b"\0")
-    digest.update(_sha256_file(Path(__file__).resolve()).encode("ascii"))
+    digest.update(b"exe\0")
+    digest.update(_sha256_file(exe_path).encode("ascii"))
+    digest.update(b"\0")
+    digest.update(b"recipe\0")
+    digest.update(recipe)
     return digest.hexdigest()
 
 
@@ -506,6 +604,24 @@ def frontend_stamp_matches(closure_dir: Path, fingerprint: str | None) -> bool:
     except OSError:
         return False
     return stamped == fingerprint
+
+
+def _resolve_bootstrap_frontend(build_dir: Path) -> Path:
+    """Bootstrap ``ghc-jvm-frontend`` for ``build_dir`` (first present wins).
+
+    The fingerprint and the rebuild invocation resolve through this one
+    helper so the stamped provider is always the provider that emits.
+    Falls back to the canonical boot-archive path (absent) so callers
+    can fail closed on ``is_file()``.
+    """
+    candidates = [
+        build_dir / "boot-archive/frontend/bin/ghc-jvm-frontend",
+        build_dir / "frontend/bin/ghc-jvm-frontend",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return candidates[0]
 
 
 def _is_batch_unit(unit_id: str) -> bool:
@@ -589,6 +705,23 @@ def _oot_tarball_root(unit_id: str, cache_dir: Path) -> Path | None:
     return None
 
 
+def _oot_bases(pkg_root: Path, unit_id: str) -> list[Path]:
+    """Candidate source bases for `unit_id` under `pkg_root`, in order.
+
+    The single `OOT_SRC_SUBDIR` (if any) first, then any
+    `OOT_EXTRA_SRC_SUBDIRS` platform dirs, then the package root itself
+    (file-io keeps most modules at the root, its platform module under
+    `posix/`). Units with neither mapping keep the historical
+    single-root behaviour exactly.
+    """
+    subs: list[str] = []
+    sub = OOT_SRC_SUBDIR.get(unit_id, "")
+    if sub:
+        subs.append(sub)
+    subs.extend(OOT_EXTRA_SRC_SUBDIRS.get(unit_id, []))
+    return [pkg_root / s for s in subs] + [pkg_root]
+
+
 def _oot_module_source(pkg_root: Path, unit_id: str, mod_name: str) -> Path | None:
     """Source file for `mod_name` under `pkg_root`, `.hs` preferred.
 
@@ -599,9 +732,7 @@ def _oot_module_source(pkg_root: Path, unit_id: str, mod_name: str) -> Path | No
     subdir, where one applies).
     """
     stem = mod_name.replace(".", "/")
-    sub = OOT_SRC_SUBDIR.get(unit_id, "")
-    bases = [pkg_root / sub, pkg_root] if sub else [pkg_root]
-    for base in bases:
+    for base in _oot_bases(pkg_root, unit_id):
         for ext in (".hs", ".hsc"):
             cand = base / (stem + ext)
             if cand.is_file():
@@ -643,11 +774,10 @@ def _oot_module_dir(pkg_root: Path, unit_id: str, mod_name: str) -> Path:
     Most out-of-tree packages keep modules at the root; containers, binary
     and text nest them under `src/` (checked by `_oot_src_root` first).
     """
-    sub = OOT_SRC_SUBDIR.get(unit_id, "")
     stem = mod_name.replace(".", "/")
-    if sub and any((pkg_root / sub / (stem + ext)).is_file()
-                   for ext in (".hs", ".hsc")):
-        return pkg_root / sub
+    for base in _oot_bases(pkg_root, unit_id)[:-1]:
+        if any((base / (stem + ext)).is_file() for ext in (".hs", ".hsc")):
+            return base
     return pkg_root
 
 
@@ -658,12 +788,30 @@ def _oot_module_dir(pkg_root: Path, unit_id: str, mod_name: str) -> Path:
 #: `_oot_generated_includes` and a fail-soft per-module retry (loudly
 #: reported) so one unpreprocessable module cannot crash the whole
 #: closure build; every other unit keeps the raise-on-failure batch.
+#: `time-1.15` joins for its `Clock.POSIX` chain only: `CTimespec.hsc`
+#: needs hsc2hs plus the configure-generated `HsTimeConfig.h` (oracle
+#: installed `include/`), and `SystemTime.hs` `#include`s that header.
 OOT_HSC_UNITS: frozenset[str] = frozenset({
+    "base-4.22.0.0",  # System.CPUTime and the platform-specific clock
     "unix-2.8.8.0",
     "directory-1.3.10.0",
     "process-1.6.29.0",
+    "time-1.15",
 })
 
+
+# Out-of-tree units whose `.hs` sources `#include <ghcautoconf.h>`
+# (angle-bracket CPP, not a package-local header): os-string's
+# `System.OsString.Data.ByteString.Short.Internal` does (`WORDS_BIGENDIAN`
+# probe), and filepath's `System.OsPath.Posix.Internal` reaches the same
+# Short/ByteString stack through `System/FilePath/Internal.hs`. Their
+# batches ride the same `_oot_generated_includes` dirs as the `.hsc`
+# units above, whose `rts-*/include` glob holds `ghcautoconf.h`; without
+# one those `-I` dirs the `-cpp` batch refuses on the missing header.
+OOT_CPP_INCLUDE_UNITS: frozenset[str] = frozenset({
+    "filepath-1.5.4.0",
+    "os-string-2.0.8",
+})
 
 def _oot_generated_includes(unit_id: str) -> list[str]:
     """Generated-config include dirs for `unit_id` under the pinned oracle.
@@ -675,7 +823,9 @@ def _oot_generated_includes(unit_id: str) -> list[str]:
     the only two places those headers exist. Missing dirs are omitted;
     the batch then fails loudly for that unit alone (see dispatch).
     """
-    if unit_id not in OOT_HSC_UNITS and unit_id not in IN_TREE_BATCH_UNITS:
+    if (unit_id not in OOT_HSC_UNITS and unit_id not in IN_TREE_BATCH_UNITS
+            and unit_id not in OOT_CABAL_MACROS_UNITS
+            and unit_id not in OOT_CPP_INCLUDE_UNITS):
         return []
     oracle = PINNED_GHC.parent.parent
     out: list[str] = []
@@ -688,6 +838,12 @@ def _oot_generated_includes(unit_id: str) -> list[str]:
     for lib in sorted((oracle / "lib").glob("*")):
         for cand in sorted(lib.glob(unit_id + "*")):
             _add(cand / "include")
+        # CPUTime.hsc is in base, but since the ghc-internal split
+        # HsBaseConfig.h is installed with ghc-internal.
+        if unit_id == "base-4.22.0.0":
+            for cand in sorted(lib.glob("ghc-internal-*")):
+                if (cand / "include" / "HsBaseConfig.h").is_file():
+                    _add(cand / "include")
         # HsFFI.h (rts include) is required by HsUnix.h/HsDirectoryConfig.h
         # consumers under hsc2hs; without it preprocessing dies outright.
         for cand in sorted(lib.glob("rts-*")):
@@ -851,6 +1007,32 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # in the program". Compiles on the internal (generated-first,
     # -DBIGNUM_NATIVE) recipe path like the other ghc-internal specs.
     ("GHC.Internal.System.Mem.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.System.Mem"),
+    # StableName chain (stable43), dependency order: the defining
+    # module `GHC.Internal.StableName` (data StableName;
+    # makeStableName/hashStableName/eqStableName over makeStableName#,
+    # stableNameToInt#, eqStableName# from GHC.Internal.Base) had no
+    # spec at all, so every `System.Mem.StableName`/`GHC.StableName`
+    # importer refused at link as "not in the program" (the defining
+    # module is boot-excluded: the 207-document boot archive carries
+    # GHC.Internal.Stable/StablePtr but no StableName document).
+    # Compiled references resolve to the defining module, exactly like
+    # System.Mem above; the three re-export facades are kept beside
+    # it as the imported modules themselves: GHC.Internal.System.Mem.
+    # StableName -> GHC.Internal.StableName, GHC.StableName ->
+    # GHC.Internal.StableName, System.Mem.StableName ->
+    # GHC.Internal.System.Mem.StableName (pinned sources, in that
+    # order). ghc-internal rows ride the generated-first internal
+    # recipe; base facades ride the plain base recipe.
+    ("GHC.Internal.StableName.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.StableName"),
+    ("GHC.Internal.System.Mem.StableName.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.System.Mem.StableName"),
+    ("GHC.StableName.jstg.json", "base-4.22.0.0", "libraries/base/src", "GHC.StableName"),
+    ("System.Mem.StableName.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.Mem.StableName"),
+    # System.File.Platform references the clock selected by the pinned
+    # base build. Supply its matching .hsc implementation and shared utils.
+    ("base-4.22.0.0_System.CPUTime.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.CPUTime"),
+    ("base-4.22.0.0_System.CPUTime.Utils.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.CPUTime.Utils"),
+    ("base-4.22.0.0_System.CPUTime.Posix.RUsage.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.CPUTime.Posix.RUsage"),
+    ("base-4.22.0.0_System.CPUTime.Posix.ClockGetTime.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.CPUTime.Posix.ClockGetTime"),
     # base-4.22.0.0 (prefixed filenames)
     ("base-4.22.0.0_Control.Applicative.jstg.json", "base-4.22.0.0", "libraries/base/src", "Control.Applicative"),
     ("base-4.22.0.0_Data.Array.Byte.jstg.json", "base-4.22.0.0", "libraries/base/src", "Data.Array.Byte"),
@@ -1166,6 +1348,36 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("mtl-2.3.1_Control.Monad.Reader.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Reader.Class"),
     ("mtl-2.3.1_Control.Monad.State.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.State.Class"),
     ("mtl-2.3.1_Control.Monad.Writer.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Writer.Class"),
+    # trans45: the remaining mtl-2.3.1 `.cabal` exposed modules (measured
+    # from the pinned tarball). Only the five `*Class` modules above were
+    # spec'd, so `Control.Monad.RWS.Class` (`$p1MonadRWS`, imported by
+    # `Control.Monad.Catch.Pure` clients via the RWS umbrellas) and every
+    # other `Control.Monad.{RWS,State,Writer,Reader,Except,Cont,Identity,
+    # Trans,Accum,Select}` importer refused rc=3 ("not in the program").
+    # Same single tarball-backed batch as the rows above (root layout, no
+    # `src/` subdir), so same-unit interface hashes stay self-consistent:
+    # `RWS.{Lazy,Strict,CPS}` import `RWS.Class` + `Control.Monad.Trans`,
+    # the umbrellas import their `Lazy`/Class siblings, and `RWS.Class`
+    # itself imports the `Reader`/`State`/`Writer` classes above.
+    ("mtl-2.3.1_Control.Monad.Cont.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Cont"),
+    ("mtl-2.3.1_Control.Monad.Except.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Except"),
+    ("mtl-2.3.1_Control.Monad.Identity.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Identity"),
+    ("mtl-2.3.1_Control.Monad.RWS.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.RWS"),
+    ("mtl-2.3.1_Control.Monad.RWS.Class.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.RWS.Class"),
+    ("mtl-2.3.1_Control.Monad.RWS.CPS.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.RWS.CPS"),
+    ("mtl-2.3.1_Control.Monad.RWS.Lazy.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.RWS.Lazy"),
+    ("mtl-2.3.1_Control.Monad.RWS.Strict.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.RWS.Strict"),
+    ("mtl-2.3.1_Control.Monad.Reader.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Reader"),
+    ("mtl-2.3.1_Control.Monad.State.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.State"),
+    ("mtl-2.3.1_Control.Monad.State.Lazy.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.State.Lazy"),
+    ("mtl-2.3.1_Control.Monad.State.Strict.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.State.Strict"),
+    ("mtl-2.3.1_Control.Monad.Trans.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Trans"),
+    ("mtl-2.3.1_Control.Monad.Writer.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Writer"),
+    ("mtl-2.3.1_Control.Monad.Writer.CPS.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Writer.CPS"),
+    ("mtl-2.3.1_Control.Monad.Writer.Lazy.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Writer.Lazy"),
+    ("mtl-2.3.1_Control.Monad.Writer.Strict.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Writer.Strict"),
+    ("mtl-2.3.1_Control.Monad.Accum.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Accum"),
+    ("mtl-2.3.1_Control.Monad.Select.jstg.json", "mtl-2.3.1", "libraries/mtl", "Control.Monad.Select"),
     # pretty-1.1.3.6 (out-of-tree batch, src/ layout): the 207-document
     # boot snapshot is Hello-closure derived and ships no pretty support,
     # so any test program importing Text.PrettyPrint (ado:ado001 and
@@ -1211,21 +1423,47 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # under `src/` (OOT_SRC_SUBDIR) in the pinned hackage tarball.
     ("exceptions-0.10.11_Control.Monad.Catch.jstg.json", "exceptions-0.10.11", "libraries/exceptions", "Control.Monad.Catch"),
     ("exceptions-0.10.11_Control.Monad.Catch.Pure.jstg.json", "exceptions-0.10.11", "libraries/exceptions", "Control.Monad.Catch.Pure"),
-    # filepath-1.5.4.0 (out-of-tree batch, `-cpp`): pure legacy String
-    # modules only. `System.FilePath` re-exports Posix on this platform
+    # filepath-1.5.4.0 (out-of-tree batch, `-cpp`): legacy String modules
+    # plus the POSIX OsPath set from the pinned tarball's `.cabal`
+    # (ospath45). `System.FilePath` re-exports Posix on this platform
     # and compiled references resolve to the defining Posix/Windows
-    # binders. The OsPath modules are excluded: they need the
-    # `os-string` unit, which no spec registers. Every module below
-    # was measured to emit through the pinned frontend as one batch.
+    # binders. The OsPath modules were originally excluded for want of
+    # an `os-string` spec; that unit is registered directly below, and
+    # directory's Common/OsPath importers reach `System.OsPath.*` and
+    # `System.OsPath.Posix.Internal` through it (missing45). Same-unit
+    # closure, traced in the pinned sources: `System.OsPath` is
+    # `OsPath/Common.hs` (platform branch `System.OsPath.Internal` +
+    # `System.OsPath.Posix`, the latter `OsPath/Common.hs` POSIX branch
+    # over `System.OsPath.Posix.Internal`, i.e.
+    # `../../FilePath/Internal.hs` with `OS_PATH`), plus
+    # `System.OsPath.Types`/`System.OsPath.Encoding` (the latter over
+    # `System.OsString.Encoding.Internal`); `System.OsPath.Internal`
+    # SOURCE-imports `System.OsPath` (`isValid`, `OsPath.hs-boot` beside
+    # it) and imports the Posix/types/encoding siblings above, all in
+    # this one batch. Cross-unit os-string imports resolve inside the
+    # os-string batch below / installed `.hi` files.
+    # `System.OsPath.Windows`/`System.OsPath.Windows.Internal` are the
+    # mingw-conditional siblings (Common.hs WINDOWS branch over
+    # `System.OsString.Windows`, excluded from the os-string POSIX set
+    # below) and are excluded on this platform, like directory's.
     ("filepath-1.5.4.0_System.FilePath.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.FilePath"),
     ("filepath-1.5.4.0_System.FilePath.Posix.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.FilePath.Posix"),
     ("filepath-1.5.4.0_System.FilePath.Windows.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.FilePath.Windows"),
+    ("filepath-1.5.4.0_System.OsPath.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.OsPath"),
+    ("filepath-1.5.4.0_System.OsPath.Encoding.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.OsPath.Encoding"),
+    ("filepath-1.5.4.0_System.OsPath.Internal.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.OsPath.Internal"),
+    ("filepath-1.5.4.0_System.OsPath.Posix.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.OsPath.Posix"),
+    ("filepath-1.5.4.0_System.OsPath.Posix.Internal.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.OsPath.Posix.Internal"),
+    ("filepath-1.5.4.0_System.OsPath.Types.jstg.json", "filepath-1.5.4.0", "libraries/filepath", "System.OsPath.Types"),
     # os-string-2.0.8 (out-of-tree batch, tarball-backed, `-cpp`; w297):
     # the POSIX exposed modules from the pinned tarball's `.cabal`.
     # System.OsString.Windows is the platform-conditional sibling of
     # Posix (IS_WINDOWS template) and is excluded on this platform, like
     # directory's Windows module; Posix/Internal carry the live refs.
     # Common.hs is an included template, not an exposed module.
+    # `Data.ByteString.Short.Internal` `#include <ghcautoconf.h>` rides
+    # `OOT_CPP_INCLUDE_UNITS` (ospath45), so the batch's `-I` dirs hold
+    # the oracle RTS include that header lives in.
     ("os-string-2.0.8_System.OsString.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString"),
     ("os-string-2.0.8_System.OsString.Posix.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString.Posix"),
     ("os-string-2.0.8_System.OsString.Internal.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString.Internal"),
@@ -1238,13 +1476,20 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("os-string-2.0.8_System.OsString.Data.ByteString.Short.Word16.jstg.json", "os-string-2.0.8", "libraries/os-string", "System.OsString.Data.ByteString.Short.Word16"),
     # time-1.15 (out-of-tree batch, `lib/` layout): the pure core --
     # Calendar/Day, Clock.Internal UTCTime/DiffTime, Format class and
-    # LocalTime internals -- whose transitive same-unit imports avoid
-    # foreign imports, generated-config includes and `.hsc` sources
-    # (measured: the whole 26-module batch emits). Excluded, and
-    # transitively excluded: Clock.System/Clock.POSIX/Clock.TAI,
-    # LocalTime.Internal.Foreign/ZonedTime, the Data.Time/Data.Time.Clock/
-    # Data.Time.Format umbrellas (they pull `HsTimeConfig.h`/C stubs
-    # such as `clock_gettime` via HsTime.c, which no spec may fake).
+    # LocalTime internals -- plus the Clock.POSIX chain
+    # (Clock.System -> Internal.SystemTime -> Internal.CTimespec/
+    # CTimeval) that `System.Directory.OsPath` references via
+    # `utcTimeToPOSIXSeconds`. The POSIX chain rides the HSC recipe
+    # (`OOT_HSC_UNITS`): `CTimespec.hsc` preprocesses via hsc2hs with
+    # the oracle's generated `HsTimeConfig.h`, exactly as the pinned
+    # tarball's cabal `other-modules` list it; no C stub is faked --
+    # the `clock_gettime`/`clock_getres` foreign imports stay foreign
+    # calls in the emitted JSTG. `CTimeval` is SystemTime's
+    # no-`clock_gettime` CPP sibling, specced for the full unit
+    # closure. Still excluded, and transitively excluded:
+    # Clock.TAI, LocalTime.Internal.Foreign/ZonedTime, the
+    # Data.Time/Data.Time.Clock/Data.Time.Format umbrellas (they pull
+    # every excluded module above).
     ("time-1.15_Data.Format.jstg.json", "time-1.15", "libraries/time", "Data.Format"),
     ("time-1.15_Data.Time.Calendar.CalendarDiffDays.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.CalendarDiffDays"),
     ("time-1.15_Data.Time.Calendar.Days.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.Days"),
@@ -1260,10 +1505,15 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("time-1.15_Data.Time.Calendar.Week.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.Week"),
     ("time-1.15_Data.Time.Calendar.WeekDate.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.WeekDate"),
     ("time-1.15_Data.Time.Clock.Internal.AbsoluteTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.AbsoluteTime"),
+    ("time-1.15_Data.Time.Clock.Internal.CTimeval.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.CTimeval"),
+    ("time-1.15_Data.Time.Clock.Internal.CTimespec.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.CTimespec"),
     ("time-1.15_Data.Time.Clock.Internal.DiffTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.DiffTime"),
     ("time-1.15_Data.Time.Clock.Internal.NominalDiffTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.NominalDiffTime"),
     ("time-1.15_Data.Time.Clock.Internal.POSIXTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.POSIXTime"),
+    ("time-1.15_Data.Time.Clock.Internal.SystemTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.SystemTime"),
     ("time-1.15_Data.Time.Clock.Internal.UTCTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.UTCTime"),
+    ("time-1.15_Data.Time.Clock.POSIX.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.POSIX"),
+    ("time-1.15_Data.Time.Clock.System.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.System"),
     ("time-1.15_Data.Time.Clock.Internal.UniversalTime.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.UniversalTime"),
     ("time-1.15_Data.Time.Format.Format.Class.jstg.json", "time-1.15", "libraries/time", "Data.Time.Format.Format.Class"),
     ("time-1.15_Data.Time.Format.Internal.jstg.json", "time-1.15", "libraries/time", "Data.Time.Format.Internal"),
@@ -1287,6 +1537,22 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("directory-1.3.10.0_System.Directory.Internal.Config.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory.Internal.Config"),
     ("directory-1.3.10.0_System.Directory.Internal.Posix.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory.Internal.Posix"),
     ("directory-1.3.10.0_System.Directory.Internal.Prelude.jstg.json", "directory-1.3.10.0", "libraries/directory", "System.Directory.Internal.Prelude"),
+    # file-io-0.1.5 (out-of-tree batch, tarball-backed, `-cpp` +
+    # cabal_macros.h; g37-fileio45): exactly the pinned tarball's cabal
+    # module set on this platform — the four exposed modules plus the
+    # other-module System.File.Platform (posix/ source dir; its windows/
+    # sibling is excluded here). directory's Common/Posix runtime-import
+    # System.File.OsPath.Internal (missing45: `openFileWithCloseOnExec1`
+    # refusals), PlatformPath.Internal same-unit-imports OsPath.Internal
+    # and OsPath.Internal imports System.File.Platform, so all five ride
+    # the single batch (root + posix/ `-i` dirs, OOT_EXTRA_SRC_SUBDIRS).
+    # Cross-unit deps (unix, filepath/os-string>=1.5/2.0 per the oracle's
+    # cabal_macros, bytestring, deepseq, base) resolve to installed `.hi`s.
+    ("file-io-0.1.5_System.File.OsPath.jstg.json", "file-io-0.1.5", "libraries/file-io", "System.File.OsPath"),
+    ("file-io-0.1.5_System.File.OsPath.Internal.jstg.json", "file-io-0.1.5", "libraries/file-io", "System.File.OsPath.Internal"),
+    ("file-io-0.1.5_System.File.PlatformPath.jstg.json", "file-io-0.1.5", "libraries/file-io", "System.File.PlatformPath"),
+    ("file-io-0.1.5_System.File.PlatformPath.Internal.jstg.json", "file-io-0.1.5", "libraries/file-io", "System.File.PlatformPath.Internal"),
+    ("file-io-0.1.5_System.File.Platform.jstg.json", "file-io-0.1.5", "libraries/file-io", "System.File.Platform"),
     # unix-2.8.8.0 (out-of-tree batch, W268-03 completed): every library
     # module in the pinned tarball (53, mostly `.hsc`). Generated
     # HsUnixConfig.h/HsUnix.h resolve via `_oot_generated_includes`
@@ -1474,10 +1740,14 @@ def ensure_testsuite_closure(build: Path | None = None,
     """Ensure all closure `.jstg.json` files exist in `<build>/testsuite-closure`.
 
     ``backend_driver`` (see Note [w298 backend driver]) binds the
-    INV-COMP-008 stamp to the stage1 binary under ``exe-ghc``; document
-    emission still rides ``ghc-jvm-frontend`` (the unified ``exe:ghc``
-    has no ``--jstg-out`` door), while the downstream archive step runs
-    fully in-process under ``exe-ghc``.
+    INV-COMP-008 stamp under ``exe-ghc`` to BOTH the stage1 binary and
+    the bootstrap ``ghc-jvm-frontend`` that emits the documents (the
+    unified ``exe:ghc`` has no ``--jstg-out`` door), plus this file's
+    recipe; the downstream archive step runs fully in-process under
+    ``exe-ghc``. A rebuild that needs an unavailable bootstrap provider
+    fails closed under ``exe-ghc``; a valid prebuilt tree (stamp
+    matches, nothing to rebuild) stays a no-op without either provider
+    being invoked.
     """
     driver = resolve_backend_driver(backend_driver, exe=exe_ghc)
     build_dir = (build if build is not None else (ROOT / ".build")).resolve()
@@ -1595,17 +1865,15 @@ def ensure_testsuite_closure(build: Path | None = None,
     # suppress the rebuild. Unstamped legacy trees rebuild once and
     # are stamped after the build below. No frontend file -> legacy
     # no-op behaviour is preserved exactly.
-    _fe_candidates = [
-        build_dir / "boot-archive/frontend/bin/ghc-jvm-frontend",
-        build_dir / "frontend/bin/ghc-jvm-frontend",
-    ]
-    # exe-ghc: stamp identity binds the stage1 binary bytes (INV-COMP-008)
-    # so an exe rebuild invalidates present documents exactly once.
+    _frontend_cand = _resolve_bootstrap_frontend(build_dir)
+    # exe-ghc: stamp identity binds BOTH provider bytes (INV-COMP-008):
+    # the bootstrap frontend emits the documents and the stage1 exe
+    # consumes them downstream, so either provider's rebuild must
+    # invalidate present documents exactly once. No single-provider
+    # fallback digest is ever stamped or accepted on this route.
     _exe_fp = require_exe_ghc(driver, explicit=str(exe_ghc) if exe_ghc else None) \
         if driver == "exe-ghc" else None
-    built_fingerprint = frontend_fingerprint(
-        _exe_fp if _exe_fp is not None
-        else next((p for p in _fe_candidates if p.is_file()), _fe_candidates[0]))
+    built_fingerprint = frontend_fingerprint(_frontend_cand, exe=_exe_fp)
     if built_fingerprint is not None and not frontend_stamp_matches(
             closure_dir, built_fingerprint):
         rebuild_specs = [
@@ -1617,10 +1885,23 @@ def ensure_testsuite_closure(build: Path | None = None,
     if not work and not rebuild_specs:
         return closure_dir
 
-    frontend = build_dir / "boot-archive/frontend/bin/ghc-jvm-frontend"
-    if not frontend.is_file():
-        frontend = build_dir / "frontend/bin/ghc-jvm-frontend"
+    frontend = _frontend_cand
     if not frontend.is_file() or not PINNED_SOURCE.is_dir():
+        # A rebuild is required (work/rebuild_specs non-empty above) but
+        # its bootstrap provider is unavailable. Fail closed on the
+        # exe-ghc route instead of silently returning a stale/missing
+        # tree as ready; the legacy java-compiler clean-checkout no-op
+        # (and any valid prebuilt tree, which returned above) is kept.
+        if driver == "exe-ghc":
+            _unavail = []
+            if not frontend.is_file():
+                _unavail.append(
+                    "bootstrap ghc-jvm-frontend (looked at %s)" % frontend)
+            if not PINNED_SOURCE.is_dir():
+                _unavail.append("pinned GHC source tree (%s)" % PINNED_SOURCE)
+            raise ValueError(
+                "backend-driver=exe-ghc rebuild required but required "
+                "bootstrap provider unavailable: " + "; ".join(_unavail))
         return closure_dir
 
     with tempfile.TemporaryDirectory(prefix="ghc-jvm-closure-") as tmp:
@@ -1662,6 +1943,10 @@ def ensure_testsuite_closure(build: Path | None = None,
             emitted = stage_out / f"{mod_name}.jstg.json"
             if emitted.is_file():
                 shutil.move(str(emitted), str(closure_dir / out_name))
+            else:
+                skipped.append(
+                    "%s (%s): frontend emitted no document"
+                    % (out_name, unit_id))
 
         def _build_oot_batch(
             unit_id: str, batch: list[tuple[str, str, Path, str]],
@@ -1677,7 +1962,27 @@ def ensure_testsuite_closure(build: Path | None = None,
             # workers and specializations `-O1` clients reference.
             # Batch tuples carry the package root; the module tree may live
             # under `src/` (see OOT_SRC_SUBDIR).
-            mod_dir = _oot_module_dir(batch[0][2], unit_id, batch[0][3])
+            # One `-i` per distinct holding directory: split-layout units
+            # (file-io root + `posix/`) need every base on the search path
+            # or same-unit imports across the split refuse; single-dir
+            # units dedup to exactly the historical one `-i`.
+            mod_dirs: list[str] = []
+            seen_dirs: set[str] = set()
+            for _o, _u, _root, _mod in batch:
+                _d = str(_oot_module_dir(_root, unit_id, _mod))
+                if _d not in seen_dirs:
+                    seen_dirs.add(_d); mod_dirs.append(_d)
+            # `MIN_VERSION_<dep>` CPP units (OOT_CABAL_MACROS_UNITS):
+            # force-include the package's generated cabal_macros.h.
+            macros_flags: list[str] = []
+            if unit_id in OOT_CABAL_MACROS_UNITS:
+                _macros = _unit_cabal_macros(unit_id)
+                if _macros is None:
+                    raise ValueError(
+                        "build_testsuite_closure: %s needs cabal_macros.h "
+                        "from the pinned oracle (MIN_VERSION CPP); none "
+                        "resolves under _oot_generated_includes" % unit_id)
+                macros_flags = ["-optP-include", "-optP" + str(_macros)]
             # See Note [B3 Python Tooling Perf]: O(1) ``seen`` set backs
             # the ordered dedup (was ``inc not in <list>`` per candidate).
             inc_dirs: list[str] = []
@@ -1741,7 +2046,8 @@ def ensure_testsuite_closure(build: Path | None = None,
                 *_plain_flags(unit_id),
                 *OOT_EXTRA_FLAGS.get(unit_id, []),
                 f"-i{gen_root}",
-                f"-i{mod_dir}",
+                *[f"-i{d}" for d in mod_dirs],
+                *macros_flags,
                 *[f"-I{inc}" for inc in inc_dirs],
                 "-outputdir", str(obj_dir),
                 *targets,
@@ -1758,6 +2064,10 @@ def ensure_testsuite_closure(build: Path | None = None,
                 emitted = stage_out / f"{mod_name}.jstg.json"
                 if emitted.is_file():
                     shutil.move(str(emitted), str(closure_dir / out_name))
+                else:
+                    skipped.append(
+                        "%s (%s): frontend emitted no document"
+                        % (out_name, _unit))
 
         def _build_in_tree_batch(
             unit_id: str, batch: list[tuple[str, str, Path, str]]
@@ -1791,6 +2101,10 @@ def ensure_testsuite_closure(build: Path | None = None,
                 emitted = stage_out / f"{mod_name}.jstg.json"
                 if emitted.is_file():
                     shutil.move(str(emitted), str(closure_dir / out_name))
+                else:
+                    skipped.append(
+                        "%s (%s): frontend emitted no document"
+                        % (out_name, _unit))
 
         # In-tree units whose modules share same-unit imports must compile
         # as one batch (recorded same-unit hashes are then self-consistent
@@ -1809,7 +2123,12 @@ def ensure_testsuite_closure(build: Path | None = None,
         # `_oot_src_root`; these fill the gap only when they are absent.
         # Resolved once per unit (extraction is marker-guarded), keyed by
         # unit so both dispatch loops below share one root per unit.
-        need_units = {spec[1] for spec in missing} | set(rebuild_units)
+        # Stamp-mismatch rebuilds put every spec in rebuild_specs, so
+        # their units need tarball roots too -- otherwise a present-but-
+        # stale out-of-tree unit is skipped here and (pre-stamp-gate)
+        # stamped valid without ever regenerating.
+        need_units = ({spec[1] for spec in missing} | set(rebuild_units)
+                      | {spec[1] for spec in rebuild_specs})
         fallback_roots: dict[str, Path] = {}
         tarball_cache = build_dir / "testsuite-closure-sources"
         for unit_id in sorted(need_units):
@@ -1887,6 +2206,9 @@ def ensure_testsuite_closure(build: Path | None = None,
                     try:
                         _build_oot_batch(unit_id, [spec], gen_specs=batch)
                     except subprocess.CalledProcessError:
+                        skipped.append(
+                            "%s (%s): frontend refused %s"
+                            % (spec[0], unit_id, spec[3]))
                         print("build_testsuite_closure: skipped %s (%s): "
                               "frontend refused %s"
                               % (spec[0], unit_id, spec[3]),
@@ -1904,6 +2226,9 @@ def ensure_testsuite_closure(build: Path | None = None,
                     try:
                         _build_in_tree_batch(unit_id, [spec])
                     except subprocess.CalledProcessError:
+                        skipped.append(
+                            "%s (%s): frontend refused %s"
+                            % (spec[0], unit_id, spec[3]))
                         print("build_testsuite_closure: skipped %s (%s): "
                               "frontend refused %s"
                               % (spec[0], unit_id, spec[3]),
@@ -1927,12 +2252,19 @@ def ensure_testsuite_closure(build: Path | None = None,
                 gen_build_dir / (mod_name.replace(".", "/") + ".hs")
             ).is_file():
                 internal_targets.append((out_name, mod_name, src_root, None))
+            else:
+                skipped.append(
+                    "%s (ghc-internal): no source for %s"
+                    % (out_name, mod_name))
         if internal_targets:
             recipe = _ghc_internal_recipe()
             if recipe is None:
                 for out_name, mod_name, src_root, hs_path in internal_targets:
                     if hs_path is None:
                         # Generated-only module with no recipe: no source.
+                        skipped.append(
+                            "%s (ghc-internal): generated-only module "
+                            "%s has no source" % (out_name, mod_name))
                         continue
                     _build_plain(out_name, "ghc-internal", src_root, hs_path, mod_name)
             else:
@@ -1975,11 +2307,27 @@ def ensure_testsuite_closure(build: Path | None = None,
                     emitted = stage_out / f"{mod_name}.jstg.json"
                     if emitted.is_file():
                         shutil.move(str(emitted), str(closure_dir / out_name))
+                    else:
+                        skipped.append(
+                            "%s (ghc-internal): frontend emitted no document"
+                            % out_name)
     # Newly compiled documents stand as emitted: every module is compiled
     # at -O1 against the installed -O1 `.hi` interfaces, so the recorded
     # dependency hashes already agree with the boot documents (Main.agree).
     # Stale documents are rebuilt from source, never hash-edited.
-    if built_fingerprint is not None:
+    # Partial generation is never a valid stamp: any skipped/refused/
+    # unemitted spec (or still-missing expected document) withholds the
+    # stamp so the next run rebuilds, while emitted partial documents
+    # are retained on disk untouched.
+    _expected = [spec[0] for spec in work + rebuild_specs]
+    _complete = not skipped and all(
+        (closure_dir / name).is_file() for name in _expected)
+    if built_fingerprint is not None and not _complete:
+        print("build_testsuite_closure: incomplete generation "
+              "(%d skipped/refused/unemitted); frontend stamp withheld, "
+              "partial documents retained" % len(skipped),
+              file=sys.stderr)
+    if built_fingerprint is not None and _complete:
         try:
             (closure_dir / FRONTEND_STAMP_NAME).write_text(
                 built_fingerprint + "\n", encoding="utf-8")
