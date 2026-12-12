@@ -14922,8 +14922,9 @@ concatDiffB3 xss rest = foldr (++) rest xss
 --
 -- Failing closed: 'renderIl' runs 'checkIlAssembly' first and
 -- refuses (@Left@) on an empty assembly name, an unquotable
--- identifier, an empty method body, an unknown or duplicate branch
--- label, a stack underflow, an unbalanced merge (two predecessors
+-- identifier, a duplicate field name or method signature within
+-- one type (W296), an empty method body, an unknown or duplicate
+-- branch label, a stack underflow, an unbalanced merge (two predecessors
 -- joining with different depths), a @ret@ carrying the wrong
 -- height, a pinned @.maxstack@ disagreeing with the computed peak,
 -- a peak above @0xFFFF@, an out-of-range local or argument index,
@@ -14977,6 +14978,37 @@ checkIlDupTypes = go Set.empty
           ++ "." ++ tdName td)
         else go (Set.insert key seen) rest
 
+-- | Member uniqueness within one type (W296): two fields may not
+-- share a name and two methods may not share a signature -- the
+-- name plus parameter types, with staticness (the calling
+-- convention) distinguishing otherwise-identical signatures and
+-- the return type never distinguishing them (ECMA-335 overloads
+-- differ in parameters, not in return type alone). Pre-W296 the
+-- gate checked duplicate /types/ but let duplicate members render
+-- as two same-named /same-signature ilasm definitions, which no
+-- assembler accepts. Overloads differing in parameter types (or
+-- staticness) stay legal. First repeat fails closed, naming the
+-- type and the repeated member.
+checkIlDupMembers :: CilTypeDef -> Either String ()
+checkIlDupMembers td = do
+  checkIlDupFieldNames Set.empty (tdFields td)
+  checkIlDupMethodSigs Set.empty (tdMethods td)
+  where
+    holder = tdNamespace td ++ "." ++ tdName td
+    checkIlDupFieldNames _ [] = return ()
+    checkIlDupFieldNames seen (f : rest)
+      | Set.member (fldName f) seen =
+          Left ("il: duplicate field name: " ++ fldName f ++ " in " ++ holder)
+      | otherwise = checkIlDupFieldNames (Set.insert (fldName f) seen) rest
+    checkIlDupMethodSigs _ [] = return ()
+    checkIlDupMethodSigs seen (m : rest)
+      | Set.member sig seen =
+          Left ("il: duplicate method signature: " ++ metName m
+            ++ " in " ++ holder)
+      | otherwise = checkIlDupMethodSigs (Set.insert sig seen) rest
+      where
+        sig = (metName m, metStatic m, map snd (metParams m))
+
 -- | The entry method lives in the named type definition.
 ilTypeHasEntry :: CilEntryPoint -> CilTypeDef -> Bool
 ilTypeHasEntry ep td =
@@ -14994,6 +15026,7 @@ checkIlTypeDef asm td = do
     Left err -> Left ("il: type name: " ++ err)
     Right _ -> return ()
   _ <- ilTypeRefText (tdExtends td)
+  checkIlDupMembers td
   mapM_ checkIlField (tdFields td)
   mapM_ (checkIlMethod asm td) (tdMethods td)
 

@@ -225,6 +225,7 @@ import MstgToLlvm
   , stackLimitGlobalName
   , auditFloatHeapClosureCc
   , auditGepPhiInst
+  , auditSymbolUniqueness
   , byteArrayPrimopByName
   , directWorkerTyOk
   , lowerDirectWorkerSeq
@@ -20531,7 +20532,15 @@ lowerDocWithLayoutTarget layout mainOverride (triple, datalayout) extraProtos si
             Just e -> lowerFail ("MstgToLlvmBitcode: " ++ e)
             Nothing -> case auditGepPhiShapes canon of
               Just e -> lowerFail ("MstgToLlvmBitcode: " ++ e)
-              Nothing -> pure canon
+              -- W296 symbol seal (See Note [W296 Symbol Uniqueness]
+              -- in 'MstgToLlvm'): canonicalization merges duplicate
+              -- declarations, but two same-named definitions the
+              -- lowering emitted (a binding and a foreign/RTS
+              -- declaration) must refuse here rather than reach
+              -- the writer as a duplicate symbol table entry.
+              Nothing -> case auditSymbolUniqueness canon of
+                Just e -> lowerFail ("MstgToLlvmBitcode: " ++ e)
+                Nothing -> pure canon
 -- | Emit one shared global per field-less constructor (@[]@, 'True',
 -- 'False', ...), so uses lower as ordinary global references. The
 -- object is a zero-payload 'objType' (@{ i64 tag }@); sharing is

@@ -35,7 +35,9 @@
 -- @CCOther@ calling-convention ids on a
 -- function or call (mirroring the writer's emission bound), which
 -- fail closed as 'LintMalformed' instead of passing silent garbage
--- downstream, and operand-type lanes (W293, See Note [W293
+-- downstream, duplicate module-level symbol names across functions,
+-- globals and aliases (W296, See Note [W296 Symbol Uniqueness] in
+-- 'MstgToLlvm'), and operand-type lanes (W293, See Note [W293
 -- Operand-Type Lanes]): @ret@ vs the function's return lane, call
 -- arity/argument types vs its own prototype, phi incoming types,
 -- @condbr@ @i1@ conditions, and @binop@\/@icmp@\/@fcmp@ operand types.
@@ -59,6 +61,7 @@ module BitcodeLinter
 
 import LlvmBitcodeAst
 import LlvmCastEliminator (constTypeOf, instResultTypeOf, producesResult)
+import MstgToLlvm (duplicateModuleSymbols)
 
 import Data.Array (Array, accumArray, bounds, inRange, listArray, (//), (!))
 import Data.Bits ((.&.))
@@ -101,6 +104,7 @@ lintModule m =
   concatMap (lintFunc fnMap syms funcNames) (modFuncs m)
     ++ concatMap (lintGlobal syms) (modGlobals m)
     ++ nameIssues
+    ++ dupSymbolIssues
   where
     fnMap :: Map String LlvmFunc
     fnMap = Map.fromList [(funName f, f) | f <- modFuncs m]
@@ -131,6 +135,17 @@ lintModule m =
       | null n        = ["empty symbol name"]
       | '\0' `elem` n = ["null byte in symbol name: " ++ show n]
       | otherwise     = []
+    -- One name, one definition (See Note [W296 Symbol Uniqueness]
+    -- in 'MstgToLlvm'): functions, globals and aliases share the
+    -- module symbol table, so a name bound twice -- in any mixture
+    -- of kinds, declaration or definition -- fails closed here
+    -- instead of collapsing silently in 'fnMap'/'syms' above and
+    -- reaching the writer as a duplicate definition.
+    dupSymbolIssues :: [LintIssue]
+    dupSymbolIssues =
+      [ LintMalformed ("@symbol:" ++ n)
+          ("W296 linter: duplicate module symbol: " ++ show n)
+      | n <- duplicateModuleSymbols m ]
 
 -- ---------------------------------------------------------------------------
 -- * Per-function lint

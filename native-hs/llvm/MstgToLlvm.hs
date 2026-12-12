@@ -214,6 +214,9 @@ module MstgToLlvm
   , lowerSimd128Negate
   , lowerSimd128Broadcast
   , auditSimd128
+  , moduleSymbolNames
+  , duplicateModuleSymbols
+  , auditSymbolUniqueness
   ) where
 
 import LlvmBitcodeAst
@@ -222,6 +225,8 @@ import LlvmCastEliminator (producesResult)
 import qualified Data.ByteString as BS
 import Data.List (isPrefixOf, isSuffixOf, sortBy)
 import Data.Ord (comparing)
+import Data.Set (Set)
+import qualified Data.Set as Set
 
 -- Note [Tier-3 FFI Parity]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1074,6 +1079,53 @@ auditStackBounds m =
     isStoreTo _ _ = False
     isSgeCheck (ICmp ICmpSge (TyInt 64) _ _) = True
     isSgeCheck _ = False
+
+-- Note [W296 Symbol Uniqueness]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Functions, globals and aliases share one module-level symbol
+-- table in LLVM: two definitions (or a definition and a declaration)
+-- under one name are a verifier error the writer would otherwise
+-- encode faithfully, and name-keyed lookups elsewhere in the
+-- pipeline silently keep only one of them. Pre-W296 the linter
+-- built its function map and symbol set through collapsing
+-- containers, so a module spelling one name twice linted clean.
+-- 'duplicateModuleSymbols' is the one total classifier shared by
+-- the linter ('BitcodeLinter', as 'LintMalformed' issues) and the
+-- lowering seal ('MstgToLlvmBitcode', via 'auditSymbolUniqueness'):
+-- each repeated name is reported once, in first-repeat order, and
+-- empty names are reported like any other (the linter additionally
+-- refuses them as malformed names).
+
+-- | Every module-level symbol name, in emission order: globals,
+-- then aliases, then functions (the writer's table order).
+moduleSymbolNames :: LlvmModule -> [String]
+moduleSymbolNames m =
+  map globName (modGlobals m)
+    ++ map aliasName (modAliases m)
+    ++ map funName (modFuncs m)
+
+-- | Names bound more than once in one module, each reported once
+-- in the order its first repeat occurs. Total: the empty module
+-- and the duplicate-free module both return @[]@.
+duplicateModuleSymbols :: LlvmModule -> [String]
+duplicateModuleSymbols m = go Set.empty Set.empty (moduleSymbolNames m)
+  where
+    go :: Set String -> Set String -> [String] -> [String]
+    go _ _ [] = []
+    go seen reported (n : rest)
+      | Set.member n reported = go seen reported rest
+      | Set.member n seen =
+          n : go (Set.insert n seen) (Set.insert n reported) rest
+      | otherwise = go (Set.insert n seen) reported rest
+
+-- | Fail-closed audit (See Note [W296 Symbol Uniqueness]):
+-- 'Nothing' when every module-level name is bound at most once,
+-- otherwise the refusal naming the first duplicated symbol.
+auditSymbolUniqueness :: LlvmModule -> Maybe String
+auditSymbolUniqueness m = case duplicateModuleSymbols m of
+  [] -> Nothing
+  (n : _) ->
+    Just ("MstgToLlvm: duplicate module symbol: " ++ show n)
 
 -- Note [GEP/PHI Shape Gate]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~
