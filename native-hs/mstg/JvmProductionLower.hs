@@ -3616,7 +3616,7 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
     dispatch (MVar v) = do
       vOps <- lowerRArg ctx env (MVarArg v)
       sSlot <- freshSlot SRef
-      (prelude, _aLabel) <- nonTailPrelude ctx ResR "caseA" env $ \envA ->
+      (prelude, _aLabel) <- continuationPrelude ctx DemandWHNF "caseA" env $ \envA ->
         analyzeRefForced ctx envA binder dataAlts defBody res
       forceOps <- forceEnter sSlot
       GenM (\st -> Right (vOps ++ [CStoreRef sSlot] ++ prelude ++ forceOps, st))
@@ -3637,7 +3637,7 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
     defaultOnly (MVar v) body = do
       vOps <- lowerRArg ctx env (MVarArg v)
       sSlot <- freshSlot SRef
-      (prelude, _aLabel) <- nonTailPrelude ctx ResR "caseA" env $ \envA ->
+      (prelude, _aLabel) <- continuationPrelude ctx DemandWHNF "caseA" env $ \envA ->
         bindForced envA body
       forceOps <- forceEnter sSlot
       GenM (\st -> Right (vOps ++ [CStoreRef sSlot] ++ prelude ++ forceOps, st))
@@ -3664,7 +3664,7 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
         _ -> pure ()
       (prelude, _) <- nonTailPrelude ctx ResR "caseR" env $ \envR -> do
         sSlot <- freshSlot SRef
-        (cont, _) <- nonTailPrelude ctx ResR "caseA" envR contGen
+        (cont, _) <- continuationPrelude ctx DemandWHNF "caseA" envR contGen
         forceOps <- forceEnter sSlot
         pure (takeR0Store sSlot ++ cont ++ forceOps)
       transfer <- lowerTail ctx env scrutE ResR
@@ -4855,8 +4855,25 @@ fillRet ctx label name env gen = do
 -- push saves and the continuation. Returns the prelude ops; the
 -- caller fills the label afterwards.
 nonTailPrelude :: MCtx -> ResShape -> String -> LEnv -> (LEnv -> GenM [COp]) -> GenM ([COp], Int)
-nonTailPrelude ctx incoming name env gen = do
-  let saves = planSaves env
+nonTailPrelude ctx incoming = continuationPrelude ctx (Receive incoming)
+
+-- Note [Demand a value before popping the case frame]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A thunk body can return another thunk, for example when selecting a
+-- lazy field from the locale encoding. The update frame publishes that
+-- indirection. A strict case (also dataToTag#) still needs WHNF. Keep
+-- the frame and its saved environment intact while the dispatcher enters
+-- each new thunk. Only consume them once, when the value arrives. A plain
+-- return, in particular an IO tuple with a lifted field, stays lazy.
+data ReturnDemand = Receive ResShape | DemandWHNF
+
+continuationPrelude :: MCtx -> ReturnDemand -> String -> LEnv -> (LEnv -> GenM [COp])
+                    -> GenM ([COp], Int)
+continuationPrelude ctx demand name env gen = do
+  let incoming = case demand of
+        Receive shape -> shape
+        DemandWHNF -> ResR
+      saves = planSaves env
       nw = length (saveWords saves)
       nr = length (saveRefs saves)
       -- Note [Live return registers]
@@ -4870,9 +4887,18 @@ nonTailPrelude ctx incoming name env gen = do
   pushOps <- emitPushSaves ctx env saves
   contOps <- emitPushCont ctx label
   fillRet ctx label name env $ \envA -> do
+    -- See Note [Demand a value before popping the case frame].
+    demandOps <- case demand of
+      Receive _ -> pure []
+      DemandWHNF -> do
+        ready <- freshLabel "whnf"
+        pure [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
+             , CPushInt 0, CALoadR, CInstanceOf "ghcjvm/rts/Thunk", CIfEq ready
+             , CPushInt 1, CIReturn  -- Abi.ENTER, target already in r[0]
+             , CLabel ready ]
     (popOps, envA1) <- emitPopRestores saves envA
     restOps <- gen envA1
-    GenM (\st -> Right (popOps ++ restOps, st))
+    GenM (\st -> Right (demandOps ++ popOps ++ restOps, st))
   GenM (\st -> Right ((resOps ++ pushOps ++ contOps, label), st))
 
 -- ---------------------------------------------------------------------------
@@ -6633,7 +6659,7 @@ lowerDataToTag ctx env name args reps tycon res = do
     [] -> refuseGen ("production-rts: " ++ name ++ " arity ("
       ++ closureCoverage ++ ")")
   sSlot <- freshSlot SRef
-  (prelude, _label) <- nonTailPrelude ctx ResW "dtag" env $ \_envA -> do
+  (prelude, _label) <- continuationPrelude ctx DemandWHNF "dtag" env $ \_envA -> do
     vSlot <- freshSlot SRef
     lOk <- freshLabel "dtc"
     let check =

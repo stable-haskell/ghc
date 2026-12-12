@@ -967,7 +967,7 @@ public final class Linker {
   private String ingestManifest(String name, byte[] bytes) throws Refused, Json.Refused {
     Object parsed;
     try {
-      parsed = Json.parse(bytes, Json.MAX_MANIFEST_DEPTH);
+      parsed = Json.parseManifest(bytes);
     } catch (Json.Refused r) {
       throw jsonRefused(name, ": ", r.getMessage());
     }

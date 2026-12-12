@@ -91,6 +91,16 @@ public final class Json {
 
   /** Parse the first {@code length} bytes, refusing nesting deeper than {@code maxDepth}. */
   public static Object parse(byte[] bytes, int length, int maxDepth) throws Refused {
+    return parse(bytes, length, maxDepth, null);
+  }
+
+  /** Only the linker retains the whole graph. See Note [Resident manifests]. */
+  static Object parseManifest(byte[] bytes) throws Refused {
+    return parse(bytes, bytes.length, MAX_MANIFEST_DEPTH, new ManifestStorage());
+  }
+
+  private static Object parse(byte[] bytes, int length, int maxDepth, ManifestStorage storage)
+      throws Refused {
     if (length < 0 || length > bytes.length) {
       throw new Refused("V1.1: not valid UTF-8");
     }
@@ -98,7 +108,7 @@ public final class Json {
     if (!text.isEmpty() && text.charAt(0) == '﻿') {
       throw new Refused("V1.1: byte-order mark");
     }
-    Parser p = new Parser(text, maxDepth);
+    Parser p = new Parser(text, maxDepth, storage);
     Object v = p.value();
     if (p.pos != text.length()) {
       throw coldTrailing(p.pos);
@@ -414,7 +424,10 @@ public final class Json {
     int pos;
     private int depth;
 
-    Parser(String s, int limit) {
+    private final ManifestStorage storage;
+
+    Parser(String s, int limit, ManifestStorage storage) {
+      this.storage = storage;
       this.s = s;
       this.n = s.length();
       this.limit = limit;
@@ -432,7 +445,7 @@ public final class Json {
       return switch (c) {
         case '{' -> object();
         case '[' -> array();
-        case '"' -> string();
+        case '"' -> storedString();
         case 't' -> literal("true", Boolean.TRUE);
         case 'f' -> literal("false", Boolean.FALSE);
         default -> {
@@ -610,6 +623,11 @@ public final class Json {
       }
     }
 
+    private String storedString() throws Refused {
+      String value = string();
+      return storage == null ? value : storage.share(value);
+    }
+
     private Map<String, Object> object() throws Refused {
       enter();
       pos++;
@@ -617,14 +635,14 @@ public final class Json {
       if (peek('}')) {
         pos++;
         depth--;
-        return Collections.unmodifiableMap(m);
+        return storage == null ? Collections.unmodifiableMap(m) : storage.freeze(m);
       }
       String previous = null;
       while (true) {
         if (!peek('"')) {
           throw refuse("expected a key");
         }
-        String key = string();
+        String key = storedString();
         if (previous != null && compareCodePoints(previous, key) >= 0) {
           if (previous.equals(key)) {
             throw coldDuplicateKey(key);
@@ -648,7 +666,7 @@ public final class Json {
         } else if (sep == '}') {
           pos++;
           depth--;
-          return Collections.unmodifiableMap(m);
+          return storage == null ? Collections.unmodifiableMap(m) : storage.freeze(m);
         } else {
           throw refuse("expected ',' or '}'");
         }
