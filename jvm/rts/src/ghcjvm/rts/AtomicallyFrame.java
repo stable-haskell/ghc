@@ -24,8 +24,12 @@ public final class AtomicallyFrame extends Code {
   private static final boolean FAST_RUNTIME = true;
 
   private static final AtomicallyFrame CODE = new AtomicallyFrame();
+  // Note [Boxed STM return extent]
+  // The result of atomically# is levity-polymorphic but always boxed.
+  // Both frame variants receive r[0] across a dispatcher bounce. Its
+  // lifetime extends through commit and the return to the caller.
   private static final Info FRAME =
-      Info.block(CODE, 0, Abi.RETURN_POINT, "<atomically>", 0, 0, 0, 2);
+      Info.block(CODE, 0, Abi.RETURN_POINT, "<atomically>", 0, 1, 0, 2);
 
   /*
    * Note [Slice-B Pap-Free Lazy Atomically Frame]
@@ -68,7 +72,7 @@ public final class AtomicallyFrame extends Code {
    * rewire those two sites to {@link #isFrame}.
    */
   private static final Info LAZY2_FRAME =
-      Info.block(CODE, 0, Abi.RETURN_POINT, "<atomically-lazy2>", 0, 0, 1, 4);
+      Info.block(CODE, 0, Abi.RETURN_POINT, "<atomically-lazy2>", 0, 1, 1, 4);
 
   public static Info frame() {
     return FRAME;

@@ -20,8 +20,9 @@ public final class CatchRetryFrame extends Code {
 
   private static final CatchRetryFrame CODE = new CatchRetryFrame();
   /** Stack: leftChild, right, outer, phase(w), Info. */
+  // Both alternatives return one boxed value. See Note [Boxed STM return extent] in AtomicallyFrame.
   private static final Info FRAME =
-      Info.block(CODE, 0, Abi.RETURN_POINT, "<catchRetry>", 0, 0, 1, 3);
+      Info.block(CODE, 0, Abi.RETURN_POINT, "<catchRetry>", 0, 1, 1, 3);
 
   public static Info frame() {
     return FRAME;
