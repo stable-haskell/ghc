@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused triad for @touch#@ (and the refused @noDuplicate#@) as
+-- | Focused triad for @touch#@ and @noDuplicate#@ as
 -- @MMultiAlt@ scrutinees through the public emitter only
 -- ('lowerProductionArchive'), Goal 0037 slot touchops:
 --
@@ -13,11 +13,7 @@
 --   with a void formal state token.
 -- * Negative: wrong arity, non-empty result reps, a non-token
 --   state argument, a word-lane or void-lane object, a literal
---   object, and well-formed or malformed @noDuplicate#@ all refuse
---   fail-closed -- in particular @noDuplicate#@ never falls through
---   to a sequencing no-op.
---
--- Run with make -f mk/goal0037-stage12.mk library-checks CHECKS=JvmProductionTouchopsCheck
+--   object, and malformed @noDuplicate#@ refuse before emission.
 module Main (main) where
 import Control.Monad (unless)
 import Data.Char (ord)
@@ -117,11 +113,14 @@ main = do
     (MLit (NumberLit "int" "41")) "int")) "erased state token"
   expectLeft "touch-literal-object" (runMod (touchMod
     [MLitArg (NumberLit "int" "1"), rwArg] [liftedObj])) "touch#"
-  -- (-) noDuplicate#: well-formed and malformed shapes refuse; the
-  -- refusal must name the op (never a silent sequencing no-op).
-  expectLeft "nodup-wellformed" (runMod (mkMod "noDuplicate#" []
-    [rwArg] [stForm] (b "st" ["void"] 4) (MLit (NumberLit "int" "41")) "int"))
-    "noDuplicate#"
+  let nodup args = runMod (mkMod "noDuplicate#" [] args [stForm, liftedObj]
+        (b "st" ["void"] 4) (MLit (NumberLit "int" "41")) "int")
+      accepted args = either failCheck (const (pure ())) (nodup args)
+  accepted [rwArg]
+  accepted [MVarArg sId]
+  expectLeft "nodup-value" (nodup [MVarArg objId]) "noDuplicate#"
+  expectLeft "nodup-arity" (nodup []) "noDuplicate#"
+  expectLeft "nodup-extra" (nodup [rwArg, rwArg]) "noDuplicate#"
   expectLeft "nodup-malformed" (runMod (mkMod "noDuplicate#" ["int"]
     [rwArg, rwArg] [stForm] (b "x" ["int"] 4) (MVar (loc "x" 4)) "int"))
     "noDuplicate#"
