@@ -123,8 +123,8 @@ class ExeGhcWiringTest(unittest.TestCase):
         out = self.work / "trunc.jar"
         with self.assertRaises(ca.CompileFailed): drv.compile([hs], out, entry="entry")
         self.assertFalse(out.exists())
-        # Real tier1 harness cells: exe:ghc either compiles or refuses
-        # cleanly (never a partial jar, never a silent success).
+        # Real tier1 cells (Main + BenchmarkHarness as staged by runners):
+        # compile, or refuse with exact stage1 cause in note and no jar.
         for cell in ("fib", "collatz"):
             cout = self.work / f"cell-{cell}.jar"
             try:
@@ -132,8 +132,10 @@ class ExeGhcWiringTest(unittest.TestCase):
                              ROOT / "benchmarks/harness/BenchmarkHarness.hs"],
                             cout, entry="main", include_dirs=[ROOT / "benchmarks/harness"])
                 self.assertTrue(cout.is_file(), f"{cell}: ok claimed without jar")
-            except ca.CompileFailed:
+            except ca.CompileFailed as exc:
                 self.assertFalse(cout.exists(), f"{cell}: partial jar left on refusal")
+                self.assertIn("jvm-exe-ghc failed", str(exc))
+                self.assertTrue(any(m in str(exc) for m in ("refusing", "unknown identifier", "expected")), f"{cell}: {exc}")
 
 if __name__ == "__main__":
     unittest.main()
