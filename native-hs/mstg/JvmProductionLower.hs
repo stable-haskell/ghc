@@ -4638,6 +4638,130 @@ lowerThreadMulti ctx env op args reps = case op of
         _ -> refuseGen (name ++ " arity: want 2, saw "
             ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
 
+-- Note [Thread label and census primops are terminal transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly @labelThread#@, @threadLabel#@ and
+-- @listThreads#@ (bare spellings, full logical arity including the
+-- erased @State#@ token), mirroring the Java compiler's
+-- @ThreadFamily@ label rows and @ThreadObserveFamily@ instruction
+-- for instruction against the production RTS entries
+-- @ThreadLabelOps.setLabel@ \\/ @label@ and
+-- @ThreadObserveOps.listThreads(Fiber)@ (pinned @Primops@ specs and
+-- probe16 corpus shapes: @labelThread#@ @[UNLIFTED,UNLIFTED,VOID] ->
+-- [VOID]@, @threadLabel#@ @[UNLIFTED,VOID] -> [VOID,INT,UNLIFTED]@,
+-- @listThreads#@ @[VOID] -> [VOID,UNLIFTED]@):
+--
+-- * @labelThread# tid bytes s@: the thread and bytes carriers on the
+--   reference lane, each @checkcast@, then
+--   @ThreadLabelOps.setLabel(ThreadId,ByteArray)void@. A plain op: no
+--   result-bank clearing (the Java @ThreadFamily@ precedent; clearing
+--   belongs only to the killThread# block handshake), no delivery.
+-- * @listThreads# s@: the running fiber (@CLoadRef 1@) into
+--   @ThreadObserveOps.listThreads(Fiber)HsArray@, the fresh frozen
+--   holder array staged into @f.r[0]@ exactly like the @fork#@ holder
+--   (array and index below the value, then @CAStoreR@).
+-- * @threadLabel# tid s@: one @ThreadLabelOps.label(ThreadId)
+--   ByteArray@ call is the atomic snapshot (a single volatile acquire
+--   read in the RTS); the @1#@-Just\\/@0#@-Nothing tag derives from
+--   that one reference, never a torn two-call read. The snapshot is
+--   spilled to a fresh reference slot first (branch targets need an
+--   empty operand stack): the Just arm stages the carrier into
+--   @f.r[0]@ and @1@ into @f.w[0]@; the Nothing arm stages null
+--   (native @R2 = 0@) into @f.r[0]@ and @0@ into @f.w[0]@. Word and
+--   reference lanes are numbered independently (@w[0]@\\/@r[0]@), as
+--   in 'lowerThreadMulti'.
+--
+-- Resume semantics: none of the three RTS entries returns an @Abi@
+-- status, parks, or bounces -- @setLabel@ returns void (refusing a
+-- null carrier or a DONE fiber inside the RTS), @label@ returns the
+-- carrier or null, and @listThreads@ returns the census array
+-- (refusing a scheduler-less fiber inside the RTS). There is no
+-- suspension point to re-enter and nothing to reissue on resume, so
+-- no @Fiber.next@ frame is installed here: every path ends in the
+-- full return @CPushInt 2, CIReturn@ (@Abi.RETURN@), which resumes
+-- the caller's already-pushed continuation exactly once -- the
+-- @fork#@ precedent. Thread-id and bytes arguments must be variables
+-- on the reference lane (the Java @aload@ slot requirement; a literal
+-- or word\\/void variable refuses via 'lowerRArg'), the state argument
+-- must be the erased token ('primStateToken'), arity must be exact,
+-- and the physical result reps (void filtered) must be exactly @[]@,
+-- @["int","unlifted"]@ or @["unlifted"]@ respectively.
+
+-- | Lower one thread-label\\/census primop as a terminal transfer
+-- (see Note [Thread label and census primops are terminal
+-- transfers]). The op is the full 'MstgOp' and the last argument the
+-- declared result reps with void included; the physical reps are
+-- derived by filtering void here. 'Nothing' means the op is outside
+-- the family; a malformed in-family call is @Just (refuseGen ...@).
+lowerThreadMeta :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
+lowerThreadMeta ctx env (MPrimOp name) args reps
+  | name == "labelThread#" = Just $ do
+      _ <- checkRes []
+      case args of
+        [tidArg, bytesArg, stArg] -> do
+          _ <- checkState stArg
+          tidOps <- refVarOps "ThreadId#" tidArg
+          bytesOps <- refVarOps "ByteArray#" bytesArg
+          pure (tidOps ++ [CCheckCast "ghcjvm/rts/ThreadId"]
+            ++ bytesOps ++ [CCheckCast "ghcjvm/rts/ByteArray"
+            , CInvokeStatic "ghcjvm/rts/ThreadLabelOps" "setLabel"
+                "(Lghcjvm/rts/ThreadId;Lghcjvm/rts/ByteArray;)V"
+            , CPushInt 2, CIReturn])
+        _ -> refuseArity "want 3 ([ThreadId#, ByteArray#, State#])"
+  | name == "threadLabel#" = Just $ do
+      _ <- checkRes ["int", "unlifted"]
+      case args of
+        [tidArg, stArg] -> do
+          _ <- checkState stArg
+          tidOps <- refVarOps "ThreadId#" tidArg
+          refSlot <- freshSlot SRef
+          lNothing <- freshLabel "thlabnothing"
+          lDone <- freshLabel "thlabdone"
+          pure (tidOps ++ [CCheckCast "ghcjvm/rts/ThreadId"
+            , CInvokeStatic "ghcjvm/rts/ThreadLabelOps" "label"
+                "(Lghcjvm/rts/ThreadId;)Lghcjvm/rts/ByteArray;"
+            , CStoreRef refSlot, CLoadRef refSlot, CIfNull lNothing]
+            ++ storeRef0 [CLoadRef refSlot] ++ storeWord0 1
+            ++ [CGoTo lDone, CLabel lNothing]
+            ++ storeRef0 [CNull] ++ storeWord0 0
+            ++ [CLabel lDone, CPushInt 2, CIReturn])
+        _ -> refuseArity "want 2 ([ThreadId#, State#])"
+  | name == "listThreads#" = Just $ do
+      _ <- checkRes ["unlifted"]
+      case args of
+        [stArg] -> do
+          _ <- checkState stArg
+          pure [ CLoadRef 1
+               , CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
+               , CPushInt 0, CLoadRef 1
+               , CInvokeStatic "ghcjvm/rts/ThreadObserveOps" "listThreads"
+                   "(Lghcjvm/rts/Fiber;)Lghcjvm/rts/HsArray;"
+               , CAStoreR, CPushInt 2, CIReturn ]
+        _ -> refuseArity "want 1 ([State#])"
+  | otherwise = Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    checkRes want
+      | physical == want = pure ()
+      | otherwise = refuseGen ("thread-meta " ++ name ++ " result reps "
+          ++ show physical ++ ": want " ++ show want)
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen ("thread-meta " ++ name
+          ++ " state argument is not the erased State# token")
+    refVarOps _ arg@(MVarArg _) = lowerRArg ctx env arg
+    refVarOps what _ = refuseGen ("thread-meta " ++ name ++ " " ++ what
+      ++ " argument must be a variable")
+    refuseArity want = refuseGen ("thread-meta " ++ name ++ " arity: "
+      ++ want ++ ", saw " ++ show (length args) ++ " args")
+    storeRef0 vals =
+      [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
+      , CPushInt 0 ] ++ vals ++ [CAStoreR]
+    storeWord0 tag =
+      [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "w" "[J"
+      , CPushInt 0, CPushLong tag, CAStoreW ]
+lowerThreadMeta _ _ _ _ _ = Nothing
+
 -- | Masking-state query and current-thread identity primops, mirroring
 -- the Java @ExceptionFamily@ \/ @ThreadFamily@ emitters exactly:
 --
@@ -7382,6 +7506,114 @@ lowerStateArrays ctx env name args resReps
       pure (arrOps ++ castOps ++
         [ CInvokeVirtual "ghcjvm/rts/HsArray" "length" "()I", CI2L ])
 
+-- Note [Boxed-array transfers in the production tier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly the four bare primops below (pinned JSTG:
+-- @GHC.Internal.ArrayArray.copyArrayArray#@ \/ @copyMutableArrayArray#@,
+-- @GHC.Internal.Arr.unsafeThawSTArray@, @GHC.Internal.Exts.resizeSmallMutableArray#@),
+-- mirroring the Java compiler's @ArrayFamily@ emitters over the single
+-- @ghcjvm.rts.HsArray@ carrier. The @Small@ copy\\/thaw twins are
+-- deliberately absent (a separate family owns them), and no byte-array
+-- name is admitted here: the @checkcast ghcjvm\\/rts\\/HsArray@ is the
+-- carrier authority, so a @ByteArray@ in an array lane refuses there.
+--
+-- * @copyMutableArray#@ \/ @copyArray#@
+--   (@[Array#\\/MutableArray#, Int#, MutableArray#, Int#, Int#, State#]
+--   -> (State#)@) -> @HsArray.copyTo(HsArray,int,int,int)void@ on the
+--   source receiver: both carriers first (each behind its @checkcast@),
+--   then the three @Int#@ lanes narrowed with
+--   @java\\/lang\\/Math.toIntExact@ (the @EmitterSupport.emitExactInt@
+--   lane). @copyTo@ validates every range itself (negative or overrun
+--   offsets and lengths raise @IndexOutOfBoundsException@) and copies
+--   through @System.arraycopy@, so same-array overlapping regions copy
+--   with memmove semantics in either direction and the destination is
+--   mutated in place; the Java emitter's @n == 0@ shortcut is not
+--   reproduced, because @copyTo@'s production-lane contract validates
+--   even an empty range (an out-of-range empty copy refuses here,
+--   never silently accepted). The frozen flag is informational and
+--   does not guard the copy, matching native GHC.
+-- * @unsafeThawArray#@ (@[Array#, State#] -> (State#, MutableArray#)@)
+--   -> @HsArray.unsafeThaw()HsArray@: the same closure is returned
+--   (identity, no copy) with only the informational frozen flag
+--   cleared.
+-- * @shrinkSmallMutableArray#@
+--   (@[SmallMutableArray#, Int#, State#] -> (State#)@)
+--   -> @HsArray.shrink(int)void@: the same closure's logical length
+--   drops in place and the dropped tail is nulled through capacity;
+--   a negative size or one above the current logical length raises
+--   @IndexOutOfBoundsException@ inside the RTS entry (no resurrect).
+--
+-- Result reps arrive already void-filtered, so the copies and the
+-- shrink are exactly @[]@ (empty stack, state-only) and the thaw is
+-- exactly one reference rep. Carriers must be variables (the ANF
+-- shape); the @State#@ position emits no lane and must be the erased
+-- token ('primStateToken').
+
+-- | Lower one boxed-array transfer primop: 'Nothing' outside the
+-- family above, a fail-closed refusal for a malformed in-family
+-- shape, else the instruction sequence leaving an empty stack
+-- (copies\\/shrink, state-only) or a single reference (thaw).
+lowerBoxedTransfers :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+                    -> Maybe (GenM [COp])
+lowerBoxedTransfers ctx env name args resReps
+  | name `elem` copyNames = Just $ case args of
+      [srcArg, srcOffArg, destArg, destOffArg, nArg, stArg] -> do
+        _ <- checkReps []
+        _ <- checkState stArg
+        srcOps <- carrierOps srcArg
+        destOps <- carrierOps destArg
+        srcOffOps <- lowerWArg ctx env srcOffArg
+        destOffOps <- lowerWArg ctx env destOffArg
+        nOps <- lowerWArg ctx env nArg
+        pure (srcOps ++ castOps ++ destOps ++ castOps
+          ++ srcOffOps ++ exactIntOps ++ destOffOps ++ exactIntOps
+          ++ nOps ++ exactIntOps
+          ++ [ CInvokeVirtual "ghcjvm/rts/HsArray" "copyTo"
+                 "(Lghcjvm/rts/HsArray;III)V" ])
+      _ -> refuseArity 6
+  | name == "unsafeThawArray#" = Just $ case args of
+      [arrArg, stArg] -> do
+        _ <- checkRefReps
+        _ <- checkState stArg
+        arrOps <- carrierOps arrArg
+        pure (arrOps ++ castOps ++
+          [ CInvokeVirtual "ghcjvm/rts/HsArray" "unsafeThaw"
+              "()Lghcjvm/rts/HsArray;" ])
+      _ -> refuseArity 2
+  | name == "shrinkSmallMutableArray#" = Just $ case args of
+      [arrArg, sizeArg, stArg] -> do
+        _ <- checkReps []
+        _ <- checkState stArg
+        arrOps <- carrierOps arrArg
+        sizeOps <- lowerWArg ctx env sizeArg
+        pure (arrOps ++ castOps ++ sizeOps ++ exactIntOps ++
+          [ CInvokeVirtual "ghcjvm/rts/HsArray" "shrink" "(I)V" ])
+      _ -> refuseArity 3
+  | otherwise = Nothing
+  where
+    copyNames = ["copyMutableArray#", "copyArray#"]
+    castOps = [CCheckCast "ghcjvm/rts/HsArray"]
+    exactIntOps =
+      [CInvokeStatic "java/lang/Math" "toIntExact" "(J)I"]
+    refuseArity :: Int -> GenM [COp]
+    refuseArity want = refuseGen ("boxed-transfer HsArray primop " ++ name
+      ++ " arity: want " ++ show want ++ ", saw " ++ show (length args))
+    checkReps want = liftEither
+      (if resReps == want then Right ()
+       else Left ("production-rts: boxed-transfer HsArray primop " ++ name
+         ++ " result reps: want " ++ show want ++ ", saw " ++ show resReps))
+    checkRefReps = case resReps of
+      [rep] | rep `elem` ["lifted", "unlifted", "addr"] ->
+        liftEither (Right ())
+      _ -> checkReps ["<reference>"]
+    checkState stArg = liftEither
+      (if primStateToken env stArg then Right ()
+       else Left ("production-rts: boxed-transfer HsArray primop " ++ name
+         ++ " requires the erased state token at its State# position"))
+    carrierOps arg@(MVarArg _) = lowerRArg ctx env arg
+    carrierOps _ = refuseGen ("boxed-transfer HsArray primop " ++ name
+      ++ " carrier must be a variable")
+
 -- | Construct a value on the stack: shape-selected canonical
 -- factories (@new Con$C0\/W1\/R1\/W2\/R2@, @boxIntW1@\/@boxCharW1@ for
 -- the canonical @I#@\/@C#@ boxes, general @make@).
@@ -7527,6 +7759,7 @@ primTransfer ctx env op args reps =
     <|> lowerCatchTransfer ctx env op args reps
     <|> lowerMaskTransfer ctx env op args reps
     <|> lowerStmTransfer ctx env op args reps
+    <|> lowerThreadMeta ctx env op args reps
     <|> lowerForkTransfer ctx env op args reps
     <|> lowerForeignWait ctx env op args reps
     <|> lowerAtomicMutVar ctx env op args reps
@@ -7980,6 +8213,7 @@ statePrimop ctx env (MPrimOp name) args reps =
   let physical = filter (not . isVoidRep) (map repSpelling reps)
       use family = family ctx env name args physical
   in use lowerStateBytes <|> use lowerStateArrays <|> use lowerStateByteWrites
+     <|> use lowerBoxedTransfers <|> use lowerByteTransfers
      <|> use lowerStateTVars <|> use lowerStateMutVars <|> use lowerPointerEq
      <|> use lowerAddrMath <|> use lowerAddrLoads
      <|> use lowerMaskQuery <|> use lowerInt64Ops
@@ -9151,6 +9385,163 @@ lowerStateByteWrites ctx env name args reps =
               ++ callOps ++ [CLabel lDone])
       _ -> arityRefusal
 
+-- Note [Bulk addr\\/byte-array copies in the production tier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The family is exactly the not-yet-lowered bulk @copy@ rows of the
+-- Java compiler (@AddrCopyFamily@, @ByteArrayAddrCopyFamily@ and the
+-- @copy@ triple of @ByteArrayFamily@ in @jvm\\/compiler@), onto their
+-- frozen RTS entries (no new RTS entry, no allocation charge):
+--
+-- * @copyAddrToAddr#@ (@[Addr#, Addr#, Int#, State#] -> (State#)@)
+--   -> @ghcjvm.rts.AddrCopyOps.copy(Object,Object,long)void@ and
+--   @copyAddrToAddrNonOverlapping#@ (same shape)
+--   -> @AddrCopyOps.copyNonOverlapping(Object,Object,long)void@:
+--   both rows share @copyImpl@ in the RTS, which validates both
+--   spans before any write and transfers with @MemorySegment.copy@
+--   memmove semantics, so overlapping same-or-aliased-owner copies
+--   land correctly on both rows; the non-overlapping row's
+--   disjoint-spans promise stays an unchecked caller-side contract
+--   exactly as in @AddrCopyFamily@. STATIC sources (incl. the NUL
+--   terminator) are lawful, PURE sources and destinations and
+--   closed\\/overrun spans refuse inside the RTS entry.
+-- * @copyAddrToByteArray#
+--   (@[Addr#, MutableByteArray#, Int#, Int#, State#] -> (State#)@)
+--   -> @ghcjvm.rts.ByteArrayAddrCopyOps.fromAddr(Object,Object,long,long)void@.
+-- * @copyByteArrayToAddr#@ \\/ @copyMutableByteArrayToAddr#
+--   (@[ByteArray#\\/MutableByteArray#, Int#, Addr#, Int#, State#]
+--   -> (State#)@)
+--   -> @ByteArrayAddrCopyOps.toAddr(Object,long,Object,long)void@:
+--   both spans are validated before any mutation in the RTS entry
+--   (destination-bounds and frozen-mutability refusals included);
+--   no copy or conversion is emitted here.
+-- * @copyMutableByteArrayNonOverlapping#
+--   (@[ByteArray#\\/MutableByteArray#, Int#, MutableByteArray#,
+--   Int#, Int#, State#] -> (State#)@)
+--   -> @ghcjvm.rts.ByteArrayOps.copy(ByteArray,long,ByteArray,long,long)void@,
+--   the one memmove entry the @ByteArrayFamily@ copy triple shares.
+--
+-- @copyByteArray#@ \\/ @copyMutableByteArray#@ are deliberately
+-- absent: 'lowerStateByteWrites' already owns them with the identical
+-- call and zero-length skip, and this helper must not shadow it.
+--
+-- Zero length: the @ByteArrayFamily@ copy emitter (and
+-- 'lowerStateByteWrites' for its two rows) tests the length against
+-- zero first and bypasses the call for an empty range, so an empty
+-- range never traps in the RTS validators; the non-overlapping row
+-- above replicates that skip exactly (length staged in a fresh long
+-- slot, @lcmp@\\/branch over the call). The 'AddrCopyFamily' and
+-- @ByteArrayAddrCopyFamily@ emitters deliberately do the opposite
+-- (D-141): their entries validate carrier profiles and spans even
+-- for zero length (end-exact accepted, past-end refused), so those
+-- rows emit the direct call with no skip, exactly as registered.
+--
+-- Reference lanes pass as @Object@ locals with no @checkcast@ on
+-- the 'AddrCopyOps' \\/ @ByteArrayAddrCopyOps@ rows (the callee takes
+-- @Object@), while the @ByteArrayOps.copy@ row keeps the
+-- @checkcast ghcjvm\\/rts\\/ByteArray@ pair of the Java copy emitter.
+-- Every row is state-only: result reps arrive already void-filtered
+-- and must be exactly @[]@ (the empty stack), the trailing @State#@
+-- emits no lane and must be the erased token ('primStateToken'),
+-- reference operands must be variables (the ANF shape), and
+-- offset\\/length operands ride the word lane ('lowerWArg'). PURE
+-- and native-profile decisions stay inside the RTS entries; these
+-- primops carry no STM or control effect in any emitter.
+--
+-- Pinned-corpus occurrences (@demo-bootlib\\/docs@, probe16):
+-- @copyAddrToAddrNonOverlapping#@ (@Foreign.Marshal.Array@,
+-- @Foreign.Marshal.Utils@), @copyAddrToAddr#@
+-- (@Foreign.Marshal.Array@, @Foreign.Marshal.Utils@) and
+-- @copyAddrToByteArray#@ (@Show@, @Unicode.Bits@), every one declared
+-- @result_reps []@ over the shapes above.
+
+-- | Lower one bulk addr\\/byte-array copy primop. The name is the bare
+-- primop spelling; 'Nothing' means the name is outside the family
+-- above. On success the instructions leave an empty stack.
+lowerByteTransfers :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+                   -> Maybe (GenM [COp])
+lowerByteTransfers ctx env name args resReps
+  | name `elem` addrAddrNames = Just $ do
+      _ <- wantRes
+      _ <- wantArity 4 "[Addr#, Addr#, Int#, State#]"
+      case args of
+        [src, dst, lenArg, st] | primStateToken env st -> do
+          srcOps <- refOps src
+          dstOps <- refOps dst
+          lenOps <- lowerWArg ctx env lenArg
+          pure (srcOps ++ dstOps ++ lenOps ++
+            [CInvokeStatic "ghcjvm/rts/AddrCopyOps" methOf
+              "(Ljava/lang/Object;Ljava/lang/Object;J)V"])
+        _ -> refuseArityState "[Addr#, Addr#, Int#, State#]"
+  | name == "copyAddrToByteArray#" = Just $ do
+      _ <- wantRes
+      _ <- wantArity 5 "[Addr#, MutableByteArray#, Int#, Int#, State#]"
+      case args of
+        [src, dst, dstOff, lenArg, st] | primStateToken env st -> do
+          srcOps <- refOps src
+          dstOps <- refOps dst
+          offOps <- lowerWArg ctx env dstOff
+          lenOps <- lowerWArg ctx env lenArg
+          pure (srcOps ++ dstOps ++ offOps ++ lenOps ++
+            [CInvokeStatic "ghcjvm/rts/ByteArrayAddrCopyOps" "fromAddr"
+              "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"])
+        _ -> refuseArityState "[Addr#, MutableByteArray#, Int#, Int#, State#]"
+  | name `elem` toAddrNames = Just $ do
+      _ <- wantRes
+      _ <- wantArity 5 "[ByteArray#, Int#, Addr#, Int#, State#]"
+      case args of
+        [src, srcOff, dst, lenArg, st] | primStateToken env st -> do
+          srcOps <- refOps src
+          offOps <- lowerWArg ctx env srcOff
+          dstOps <- refOps dst
+          lenOps <- lowerWArg ctx env lenArg
+          pure (srcOps ++ offOps ++ dstOps ++ lenOps ++
+            [CInvokeStatic "ghcjvm/rts/ByteArrayAddrCopyOps" "toAddr"
+              "(Ljava/lang/Object;JLjava/lang/Object;J)V"])
+        _ -> refuseArityState "[ByteArray#/MutableByteArray#, Int#, Addr#, Int#, State#]"
+  | name == "copyMutableByteArrayNonOverlapping#" = Just $ do
+      _ <- wantRes
+      _ <- wantArity 6
+        "[ByteArray#\\/MutableByteArray#, Int#, MutableByteArray#, Int#, Int#, State#]"
+      case args of
+        [src, srcOff, dst, dstOff, lenArg, st] | primStateToken env st -> do
+          lenOps <- lowerWArg ctx env lenArg
+          lenSlot <- freshSlot SLong
+          lDone <- freshLabel "bacopy"
+          srcOps <- refOps src
+          srcOffOps <- lowerWArg ctx env srcOff
+          dstOps <- refOps dst
+          dstOffOps <- lowerWArg ctx env dstOff
+          pure (lenOps ++ [CStoreLong lenSlot, CLoadLong lenSlot,
+                  CPushLong 0, CLCmp, CIfEq lDone]
+                ++ srcOps ++ castOps ++ srcOffOps
+                ++ dstOps ++ castOps ++ dstOffOps ++ [CLoadLong lenSlot]
+                ++ [CInvokeStatic "ghcjvm/rts/ByteArrayOps" "copy"
+                      "(Lghcjvm/rts/ByteArray;JLghcjvm/rts/ByteArray;JJ)V"
+                   , CLabel lDone])
+        _ -> refuseArityState
+          "[ByteArray#/MutableByteArray#, Int#, MutableByteArray#, Int#, Int#, State#]"
+  | otherwise = Nothing
+  where
+    addrAddrNames = ["copyAddrToAddr#", "copyAddrToAddrNonOverlapping#"]
+    toAddrNames = ["copyByteArrayToAddr#", "copyMutableByteArrayToAddr#"]
+    methOf
+      | name == "copyAddrToAddrNonOverlapping#" = "copyNonOverlapping"
+      | otherwise = "copy"
+    castOps = [CCheckCast "ghcjvm/rts/ByteArray"]
+    wantRes = liftEither (if resReps == [] then Right ()
+      else Left ("byte-transfer primop " ++ name ++ " result reps "
+        ++ show resReps ++ ", want [] (state-only)"))
+    wantArity want shape = liftEither (if length args == want then Right ()
+      else Left ("byte-transfer primop " ++ name ++ " arity: want "
+        ++ show want ++ " " ++ shape ++ ", saw " ++ show (length args)))
+    refuseArityState wantShape =
+      refuseGen ("byte-transfer primop " ++ name ++ " arity/state: want "
+        ++ wantShape ++ " with the erased state token last, saw "
+        ++ show (length args) ++ " args")
+    refOps arg@(MVarArg _) = lowerRArg ctx env arg
+    refOps _ = refuseGen ("byte-transfer primop " ++ name
+      ++ " reference operand must be a variable")
+
 -- | One primop's instruction sequence from evaluated lane values.
 primopOps :: String -> [COp] -> GenM [COp]
 primopOps name vals = case name of
@@ -9673,7 +10064,7 @@ matchImportIdx ctx ident = go 0 (mcImports ctx)
 -- reference-lane variables (the ANF shape; 'lowerRArg' refuses word
 -- and literal operands), the state argument must be the erased token
 -- ('primStateToken'), and the physical result reps must be a single
--- lifted reference, matching the pinned transaction result.
+-- boxed reference (the levity-polymorphic transaction result).
 -- The TVar primops (@newTVar#@ etc.) are outside this family and
 -- return 'Nothing' here. Name outside the family is 'Nothing';
 -- malformed in-family shapes are @Just (refuseGen ...@).
@@ -9687,9 +10078,9 @@ lowerStmTransfer ctx env op args reps = case op of
   where
     phys = filter (not . isVoidRep) (map repSpelling reps)
     checkRes name
-      | phys == ["lifted"] = pure ()
+      | phys `elem` [["lifted"], ["unlifted"]] = pure ()
       | otherwise = refuseGen ("stm " ++ name ++ " result reps "
-          ++ show phys ++ ": want a single lifted result (" ++ closureCoverage ++ ")")
+          ++ show phys ++ ": want a single boxed result (" ++ closureCoverage ++ ")")
     checkTok name tok
       | primStateToken env tok = pure ()
       | otherwise = refuseGen ("stm " ++ name
@@ -10284,7 +10675,11 @@ lowerForkTransfer ctx env (MPrimOp name) args reps
       case args of
         [cpuArg, actArg, stArg] -> do
           _ <- checkState stArg
-          cpuOps <- lowerWArg ctx env cpuArg
+          cpuOps <- case cpuArg of
+            MLitArg (NumberLit "int" _) -> lowerWArg ctx env cpuArg
+            MVarArg v | maybe True (== "int") (lookup (locKey v) (leFormalReps env)) ->
+              lowerWArg ctx env cpuArg
+            _ -> refuseGen "forkOn# CPU requires Int#"
           actOps <- refVarOps "action" actArg
           pure ([ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
                 , CPushInt 0, CLoadRef 1 ] ++ cpuOps ++ actOps

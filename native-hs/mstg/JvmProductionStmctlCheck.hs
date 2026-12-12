@@ -7,7 +7,7 @@
 --   shapes in the pinned 207 corpus (@GHC.Internal.Conc.Sync@,
 --   @GHC.Internal.Conc.IO@, @GHC.Internal.Event.Thread@).
 -- * Positive: each emits its exact RTS frame protocol at tail, under
---   a pushed multi continuation, and in single-word scrutinee
+--   a pushed multi continuation in scrutinee
 --   position (@finishInline@ around @Apply.applyVoid@, push +
 --   applyVoid with no mask for catchSTM#, @Stm.retry@ for retry#).
 -- * Negative: arity, state-token, operand-lane, result-rep, TVar and
@@ -92,6 +92,10 @@ main = do
   -- (+) regression/positive: tail position, all four primops.
   expectOk "tail-atomically"
     (mkMod std2 ["lifted"] (op "atomically#" [actA, sA] ["lifted"])) atomNeedles
+  expectOk "tail-atomically-unlifted"
+    (mkMod std2 ["unlifted"] (op "atomically#" [actA, sA] ["unlifted"])) atomNeedles
+  expectLeft "tail-atomically-addr"
+    (mkMod std2 ["addr"] (op "atomically#" [actA, sA] ["addr"])) "result reps"
   expectLeft "tail-atomically-word"
     (mkMod std2 ["int"] (op "atomically#" [actA, sA] ["int"])) "result reps"
   expectOk "tail-catchRetry"

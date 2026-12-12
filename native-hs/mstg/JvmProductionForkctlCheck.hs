@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused triad for fork/kill/yield terminal transfers (slot
--- forkctl, Goal 0037), through the public emitter only
+-- | Focused triad for fork/kill/yield terminal transfers
 -- ('lowerProductionArchive'): @fork#@, @forkOn#@, @killThread#@
 -- and @yield#@.
 --
@@ -40,7 +39,7 @@ excId = loc "exc" 4; sId = loc "s" 5
 b :: String -> [String] -> Integer -> MstgBinder
 b n rs o = MstgBinder (loc n o) (map MstgRep rs) Nothing
 actB, cpuB, tidB, excB, stB :: MstgBinder
-actB = b "act" ["lifted"] 1; cpuB = b "cpu" ["word"] 2
+actB = b "act" ["lifted"] 1; cpuB = b "cpu" ["int"] 2
 tidB = b "tid" ["unlifted"] 3; excB = b "exc" ["lifted"] 4
 stB = b "s" ["void"] 5
 forkArgs, forkOnArgs, killArgs, yieldArgs :: [MstgArg]
@@ -140,7 +139,9 @@ main = do
       ["unlifted"]) "reference argument is a word"
   expectLeft "ref-cpu"
     (tailMod "forkOn#" forkOnArgs ["unlifted"] [b "cpu" ["lifted"] 2, actB, stB]
-      ["unlifted"]) "word argument is a reference"
+      ["unlifted"]) "forkOn# CPU requires Int#"
+  expectLeft "float-cpu" (tailMod "forkOn#" [MLitArg (FloatBits "3f800000"), MVarArg actId, MVarArg sId]
+    ["unlifted"] [actB, stB] ["unlifted"]) "forkOn# CPU requires Int#"
   expectLeft "literal-exc"
     (tailMod "killThread#" [MVarArg tidId, MLitArg (NumberLit "int" "1"),
       MVarArg sId] [] [tidB, excB, stB] []) "exception argument must be a variable"
