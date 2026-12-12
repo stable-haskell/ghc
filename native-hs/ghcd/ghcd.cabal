@@ -215,6 +215,8 @@ executable ghcd
 -- @--target=@ compiles and .bmstg pipe stages on both binaries.
 executable ghc
   import:           warnings
+  -- production_boot_jar.sh supplies the heap budget and GC statistics.
+  ghc-options:      -rtsopts
   main-is:          GhcdMain.hs
   hs-source-dirs:   .
                     ../codegen
