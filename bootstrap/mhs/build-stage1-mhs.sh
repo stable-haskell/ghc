@@ -191,7 +191,7 @@ toolchain_key() {
   (
     cd "$ROOT/bootstrap/mhs"
     {
-      printf '%s\n' "$MHS_COMMIT"
+      printf '%s\n' "$MHS_COMMIT" "v5-no-dup-filepath"
       {
         find patches/microhs -maxdepth 1 -type f -name '*.patch' -print0
         find pkg-overlay -type f -print0
@@ -359,10 +359,50 @@ build_toolchain() {
       patch -d "$pretty_dir" -p1 \
         < "$ROOT/bootstrap/mhs/patches/pretty/0001-build-with-microhs.patch"
       (cd "$pretty_dir" && "$mcabal" install)
-      for pkg in containers parsec filepath time async random; do
+      for pkg in containers parsec time async random; do
         "$mcabal" -r install "$pkg"
       done
     )
+  fi
+  # MicroHs 0.17.10.0's base provides System.FilePath, and base's
+  # System.Directory imports System.FilePath.isPathSeparator by that
+  # exact qualified name. Stock filepath-*.pkg also exposes
+  # System.FilePath (re-exporting from System.FilePath.Internal),
+  # which shadows base's System.FilePath whenever System.OsPath loads
+  # filepath-*.pkg at link time. Always rebuild filepath without
+  # System.FilePath if this registry has not been patched yet (covers
+  # both fresh builds and registries seeded from CI Phase 2d).
+  if [ ! -f "$registry/.filepath-no-dup-v1" ]; then
+    echo "=== [toolchain] Rebuilding filepath without duplicate System.FilePath ==="
+    (
+      export CABALDIR="$mhs_prefix"
+      export PATH="$(dirname "$mhs_bin"):$mhs_src/libexec:$PATH"
+      unset MHSDIR || true
+      [ -d "$mhs_prefix/packages" ] || "$mcabal" update
+      rm -rf "$mhs_prefix"/packages/filepath-*
+      "$mcabal" update
+      "$mcabal" fetch filepath
+      fp_dir=
+      for d in "$mhs_prefix"/packages/filepath-*; do
+        if [ -f "$d/filepath.cabal" ]; then
+          [ -z "$fp_dir" ] || { echo "more than one filepath package dir" >&2; exit 1; }
+          fp_dir="$d"
+        fi
+      done
+      [ -n "$fp_dir" ] || { echo "filepath package dir not found" >&2; exit 1; }
+      fp_name="$(basename "$fp_dir")"
+      (
+        cd "$fp_dir"
+        "$mhs_bin" -a -a"$registry" -P"$fp_name" -i -i. -XCPP \
+          System.FilePath.Posix System.FilePath.Windows \
+          System.OsPath System.OsPath.Encoding System.OsPath.Internal \
+          System.OsPath.Posix System.OsPath.Posix.Internal System.OsPath.Types \
+          System.OsPath.Windows System.OsPath.Windows.Internal \
+          -o "$fp_name.pkg"
+        "$mhs_bin" -Q "$fp_name.pkg" "$registry"
+      )
+    )
+    touch "$registry/.filepath-no-dup-v1"
   fi
   # MicroHs 0.17.10.0's base provides System.FilePath, and base's
   # System.Directory imports System.FilePath.isPathSeparator by that
