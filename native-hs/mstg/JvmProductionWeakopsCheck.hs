@@ -1,17 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused triad for the single-lane weak\\/stable primops
--- (@mkWeak#@, @mkWeakNoFinalizer#@, @addCFinalizerToWeak#@,
--- @makeStablePtr#@, @deRefStablePtr#@, @eqStablePtr#@,
--- @makeStableName@#, @stableNameToInt@#) as @MMultiAlt@ scrutinees
--- and in tail position, through the public emitter only
--- ('lowerProductionArchive'), Goal 0037:
--- * Regression: probe16 weak/stable scrutinees were refused.
--- * Positive: each emits its exact RTS wrapper (WeakResume+Weak,
---   StablePtrOps, StableTable) with the void# token.
--- * Negative: arity, reps, token, object lane, multi-return
---   readers, and out-of-family primops refuse fail-closed.
--- Integration note: positives require the integrator hookup of
--- 'lowerWeakOps' at the MOp callsites in JvmProductionLower
+-- Weak and stable pointer transfers in case expressions and tail calls.
+-- Check the runtime methods, token and lane constraints and invalid tails.
 module Main (main) where
 import Control.Monad (unless)
 import Data.Char (ord)
@@ -145,10 +134,10 @@ main = do
   expectLeft "addC-flag-ref" (runMod (mkMod "addCFinalizerToWeak#" ["int"]
     addCArgl [b "fp" ["addr"] 1, b "p" ["addr"] 2, b "fl" ["lifted"] 3
       , b "ep" ["addr"] 4, b "w" ["unlifted"] 5] "int")) "word argument is a reference"
-  expectLeft "deRefWeak-multi" (runMod (mkMod "deRefWeak#" ["int", "lifted"]
-    [va "w" 1, voidArg] [b "w" ["unlifted"] 1] "lifted")) "multi-return"
-  expectLeft "finalizeWeak-multi" (runMod (mkMod "finalizeWeak#" ["int", "lifted"]
-    [va "w" 1, voidArg] [b "w" ["unlifted"] 1] "lifted")) "multi-return"
+  expectLeft "deRefWeak-mismatched-tail" (runMod (mkModTail "deRefWeak#" ["int", "lifted"]
+    [va "w" 1, voidArg] [b "w" ["unlifted"] 1])) "transfer result reps"
+  expectLeft "finalizeWeak-mismatched-tail" (runMod (mkModTail "finalizeWeak#" ["int", "lifted"]
+    [va "w" 1, voidArg] [b "w" ["unlifted"] 1])) "transfer result reps"
   expectLeft "outside-family" (runMod (mkMod "noSuchWeakPrimop#" ["int"]
     [va "w" 1] [b "w" ["unlifted"] 1] "int")) "unsupported"
   putStrLn "JvmProductionWeakopsCheck: ok"

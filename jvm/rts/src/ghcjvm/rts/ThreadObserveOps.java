@@ -41,6 +41,11 @@ import java.util.List;
  * binding or unbinding carriers cannot change the result.
  */
 public final class ThreadObserveOps {
+  /** Processor availability is independent of the configured capability count. */
+  public static long availableProcessors() {
+    return Runtime.getRuntime().availableProcessors();
+  }
+
   private ThreadObserveOps() {}
 
   /**

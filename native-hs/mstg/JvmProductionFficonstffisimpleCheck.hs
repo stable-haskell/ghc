@@ -4,7 +4,7 @@
 -- emitter ('lowerProductionArchive'): regression (bufsiz\/f_setfd\
 -- \/fd_cloexec\/sizeof_siginfo_t\/SEEK_* refused before), positive
 -- exact owner\/method\/descriptor, negative wrong rep\/safety\
--- \/conv\/token and field-only o_excl. Positives need integrator
+-- \/conv\/token and invalid calling convention for o_excl. Positives need integrator
 -- 'RtsCall' dispatch.
 module Main (main) where
 import Control.Monad (unless)
@@ -142,7 +142,7 @@ main = do
   expectLeft "seek_set-ccall"
     (runMod (mkMod (foreignOp "ccall" "unsafe" (seekLabel "C1ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCSEEKzuSET"))
       [voidArg] "int32" [b "s" ["void"] 2]))
-  -- (-) __hscore_o_excl is field-only (no public RTS method): refused.
-  expectLeft "o_excl-excluded"
-    (runMod (mkMod (foreignOp "ccall" "unsafe" "__hscore_o_excl")
+  -- (-) The open flag is a ccall constant. A capi call is malformed.
+  expectLeft "o_excl-capi"
+    (runMod (mkMod (foreignOp "capi" "unsafe" "__hscore_o_excl")
       [voidArg] "int32" [b "s" ["void"] 2]))

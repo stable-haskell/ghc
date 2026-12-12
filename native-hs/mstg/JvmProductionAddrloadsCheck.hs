@@ -1,18 +1,12 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused triad for Addr load primops as @MOp@ nodes (slot
--- addrloads, Goal 0037), through the public emitter only
--- ('lowerProductionArchive'):
---
--- * Regression: @readWideCharOffAddr#@ \/ @readInt32OffAddr#@ \/
---   @readInt8OffAddr#@ \/ @indexCharOffAddr#@ \/ @indexWord8OffAddr#@
---   refused as unsupported primops.
--- * Positive: the assigned loads emit the exact
---   @ghcjvm\/rts\/Addr@ instance call with the family's extension.
--- * Negative: arity, reps, carrier, and state token refuse
---   fail-closed; out-of-family names (@writeInt8OffAddr#@,
---   @indexStablePtrOffAddr#@) refuse.
--- Integration note: positives require the integrator-owned wiring
--- of 'lowerAddrLoads' at @MOp@ (tail and multi). Not run this wave.
+-- | Focused triad for Addr load primops as @MOp@ nodes (slot addrloads,
+-- Goal 0037), through the public emitter only ('lowerProductionArchive'):
+-- * Regression: @readWideCharOffAddr#@ etc. refused as unsupported.
+-- * Positive: assigned loads emit the exact @ghcjvm\/rts\/Addr@ call;
+--   now-supported @indexWord16OffAddr#@, @writeInt8OffAddr#@ store and
+--   @indexStablePtrOffAddr#@ (@[addr]@) likewise.
+-- * Negative: arity, reps, carrier, state token refuse fail-closed.
+-- Integration note: positives require integrator-owned @MOp@ wiring.
 module Main (main) where
 import Control.Monad (unless)
 import Data.Char (ord)
@@ -65,6 +59,12 @@ tailMod prim rep = mkMod
   (MOp (MPrimOp prim) [MVarArg aId, MVarArg iId, MVarArg voidGlobal]
     [MstgRep rep] Nothing)
   [rep] stdArgs
+-- | @entry a i -> case prim a i ... of s2 -> 7@ (state-only sequencing).
+seqMod :: String -> [MstgArg] -> MstgModule
+seqMod prim args = mkMod body ["int"] stdArgs where
+  scrut = MOp (MPrimOp prim) args [] Nothing
+  unit = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "(##)" Nothing Nothing
+  body = MCase scrut (b "s2" [] 9) (MMultiAlt 0) [MstgAlt (MDataAlt unit) [] (MLit (NumberLit "int" "7"))]
 stdArgs :: [MstgBinder]
 stdArgs = [b "a" ["addr"] 1, b "i" ["int"] 3]
 runMod :: MstgModule -> Either String ProductionProgram
@@ -119,11 +119,8 @@ main = do
     (runMod (readMod "indexInt32OffAddr#" "int32" pureArgs stdArgs)) "readWideCharOff"
   expectCall "indexWordOffAddr#" "(J)J"
     (runMod (tailModLit "indexWordOffAddr#" "word")) "readInt64Off"
-  let invalidCase = MCase (MOp (MPrimOp "plusAddr#") pureArgs [MstgRep "addr"] Nothing)
-        (b "ds" ["addr"] 9) (MPrimAlt (MstgRep "addr"))
-        [MstgAlt (MLitAlt (NumberLit "int" "1")) [] (MVar aId)]
-  expectLeft "address-literal-alt" (runMod (mkMod invalidCase ["addr"] stdArgs))
-    "address case requires one default alternative"
+  let invalidCase = MCase (MOp (MPrimOp "plusAddr#") pureArgs [MstgRep "addr"] Nothing) (b "ds" ["addr"] 9) (MPrimAlt (MstgRep "addr")) [MstgAlt (MLitAlt (NumberLit "int" "1")) [] (MVar aId)]
+  expectLeft "address-literal-alt" (runMod (mkMod invalidCase ["addr"] stdArgs)) "address case requires one default alternative"
   -- (-) malformed in-family calls refuse fail-closed.
   expectLeft "read-arity-2" (runMod (readMod "readWideCharOffAddr#" "word"
     pureArgs stdArgs)) "addr load arity"
@@ -135,11 +132,14 @@ main = do
     pureArgs [b "a" ["word"] 1, b "i" ["int"] 3])) "reference argument is a word"
   expectLeft "bad-state-token" (runMod (readMod "readInt8OffAddr#" "int8"
     [MVarArg aId, MVarArg iId, MVarArg iId] stdArgs)) "addr load state token"
-  -- (-) names outside the assigned family refuse fail-closed.
-  expectLeft "writeInt8OffAddr#-outside" (runMod (readMod "writeInt8OffAddr#" "word"
-    [MVarArg aId, MVarArg iId, MVarArg iId, MVarArg voidGlobal] stdArgs)) ""
-  expectLeft "indexStablePtrOffAddr#-outside" (runMod (readMod "indexStablePtrOffAddr#" "addr"
-    pureArgs stdArgs)) ""
+  -- (+) Word16 addr load: readInt16Off entry, word16 result rep.
+  expectCall "indexWord16OffAddr#" "(J)J" (runMod (readMod "indexWord16OffAddr#" "word16" pureArgs stdArgs)) "readInt16Off"
+  expectLeft "word16load-reps" (runMod (readMod "indexWord16OffAddr#" "int16" pureArgs stdArgs)) "addr load result reps"
+  -- (+) store (lowerAddrStores) and stable load (lowerAddressExtra).
+  expectCall "writeInt8OffAddr#" "(JB)V" (runMod (seqMod "writeInt8OffAddr#" [MVarArg aId, MVarArg iId, intL "65", MVarArg voidGlobal])) "writeInt8Off"
+  expectLeft "writeInt8-arity" (runMod (seqMod "writeInt8OffAddr#" pureArgs)) "arity"
+  expectCall "indexStablePtrOffAddr#" "(Lghcjvm/rts/Addr;J)Ljava/lang/Object;" (runMod (readMod "indexStablePtrOffAddr#" "addr" pureArgs stdArgs)) "indexStablePtrOffAddr"
+  expectLeft "stablePtr-reps" (runMod (readMod "indexStablePtrOffAddr#" "word" pureArgs stdArgs)) "result reps"
   putStrLn "JvmProductionAddrloadsCheck: ok"
 -- | Pure index load at tail position with a literal index operand.
 tailModLit :: String -> String -> MstgModule

@@ -1,16 +1,6 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused triad for the stat foreign family ('foreignStat' rows in
--- 'JvmProductionLower') through the public emitter only
--- ('lowerProductionArchive'):
---
--- * Regression: @__hscore_fstat@\/@__hscore_st_mode@ refused
---   fail-closed before the family was wired.
--- * Positive: admitted rows emit the exact RTS owner, method, and
---   JVM descriptor. (-) missing token, wrong rep, wrong safety,
---   and an excluded label all refuse with 'Left'.
--- Integration note: positives require integrator 'RtsCall' dispatch.
+-- Exercise production foreign-call lowering and reject malformed variants.
 module Main (main) where
-
 import Control.Monad (unless)
 import Data.Char (ord)
 import Data.List (isInfixOf)
@@ -21,7 +11,6 @@ import JvmProductionLower
   ( ProductionProgram (..), lowerProductionArchive )
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
-
 unitName, moduleName :: String
 unitName = "main"; moduleName = "FfistatCheck"
 
@@ -148,8 +137,14 @@ main = do
     (runMod (mkMod (foreignOp "ccall" "safe" "__hscore_fstat")
       [MVarArg iId, MVarArg aId, voidArg] "int32"
       [b "i" ["int32"] 3, b "a" ["addr"] 1]))
-  -- (-) excluded label: __hscore_stat is refused by Admission.
-  expectLeft "stat-excluded"
+  -- (+) stat: (addr, addr, void#) -> int32 via PosixFdOps.stat.
+  expectCall "stat"
     (runMod (mkMod (foreignOp "ccall" "unsafe" "__hscore_stat")
       [MVarArg aId, MVarArg aId, voidArg] "int32"
+      [b "a" ["addr"] 1]))
+    "ghcjvm/rts/PosixFdOps" "stat" "(Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;)I"
+  -- (-) stat without the trailing state token.
+  expectLeft "stat-no-token"
+    (runMod (mkMod (foreignOp "ccall" "unsafe" "__hscore_stat")
+      [MVarArg aId, MVarArg aId] "int32"
       [b "a" ["addr"] 1]))

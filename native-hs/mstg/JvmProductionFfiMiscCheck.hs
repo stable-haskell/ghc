@@ -122,17 +122,17 @@ main = do
     [MVarArg uId, MVarArg sId] [] [uBind, stBind])
   expectLeft "flushEventLog-no-leg" (mod1 "safe" "flushEventLog"
     [MVarArg aId, MVarArg sId] [] [aBind, stBind])
-  expectLeft "no-processors-no-leg" (mkMod (fs "ccall" "unsafe" "getNumberOfProcessors")
+  expectLeft "processors-wrong-safety" (mkMod (fs "ccall" "safe" "getNumberOfProcessors")
     [MVarArg sId] ["word32"] [stBind] "lifted" "a")
   expectLeft "getProgArgv-no-leg" (mod1 "unsafe" "getProgArgv"
     [MVarArg aId, MVarArg aId, MVarArg sId] [] [aBind, stBind])
   expectLeft "lookupIPE-no-leg" (mkMod (fs "ccall" "safe" "lookupIPE")
     [MVarArg aId, MVarArg aId, MVarArg sId] ["word8"] [aBind, stBind] "lifted" "a")
-  expectLeft "setMainThread-no-leg" (mod1 "unsafe" "rts_setMainThread"
+  expectLeft "setMainThread-wrong-safety" (mod1 "safe" "rts_setMainThread"
     [MVarArg uId, MVarArg sId] [] [uBind, stBind])
-  expectLeft "enableAllocLimit-no-leg" (mod1 "unsafe" "rts_enableThreadAllocationLimit"
+  expectLeft "enableAllocLimit-wrong-safety" (mod1 "safe" "rts_enableThreadAllocationLimit"
     [MVarArg uId, MVarArg sId] [] [uBind, stBind])
-  expectLeft "disableAllocLimit-no-leg" (mod1 "unsafe" "rts_disableThreadAllocationLimit"
+  expectLeft "disableAllocLimit-wrong-safety" (mod1 "safe" "rts_disableThreadAllocationLimit"
     [MVarArg uId, MVarArg sId] [] [uBind, stBind])
   expectLeft "setNumCapabilities-no-leg" (mod1 "safe" "setNumCapabilities"
     [MVarArg wId, MVarArg sId] [] [wBind, stBind])

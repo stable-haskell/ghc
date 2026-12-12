@@ -127,6 +127,6 @@ main = do
   -- (-) safe twin and unsupported label stay refused.
   expectLeft "safe-twin" (mkMod (fs "safe" "__hscore_get_errno")
     [MVarArg sId] ["int32"] [stBind] "int32" "x")
-  expectLeft "no-processors" (mkMod (fs "unsafe" "getNumberOfProcessors")
+  expectLeft "processors-wrong-safety" (mkMod (fs "safe" "getNumberOfProcessors")
     [MVarArg sId] ["word32"] [stBind] "word32" "x")
   putStrLn "JvmProductionFfisysCheck: ok"

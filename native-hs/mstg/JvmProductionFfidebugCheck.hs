@@ -123,6 +123,6 @@ main = do
     [MVarArg aId, MVarArg aId, MVarArg sId] [] [aBind, stBind] "lifted" "a")
   expectLeft "flushEventLog-no-leg" (mkMod (fs "ccall" "safe" "flushEventLog")
     [MVarArg aId, MVarArg sId] [] [aBind, stBind] "lifted" "a")
-  expectLeft "no-processors" (mkMod (fs "ccall" "unsafe" "getNumberOfProcessors")
+  expectLeft "processors-wrong-safety" (mkMod (fs "ccall" "safe" "getNumberOfProcessors")
     [MVarArg sId] ["word32"] [stBind] "lifted" "a")
   putStrLn "JvmProductionFfidebugCheck: ok"

@@ -1,15 +1,10 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused triad for stateful byte-array primops as @MOp@ nodes
--- (slot byteeffects, Goal 0037), through the public emitter only
--- ('lowerProductionArchive'):
---
--- * Regression: @readWordArray#@ \/ @writeWordArray#@ \/
---   @writeWord8Array#@ \/ @copyByteArray#@ (the pinned-corpus forms)
---   refused as unsupported primops.
--- * Positive: the nine assigned primops (incl. the narrow-8
---   signedness split) emit the exact typed @ByteArrayOps@ call.
--- * Negative: arity, reps, carrier, state token, and out-of-family
---   names (@readIntArray#@, @...NonOverlapping#@) refuse fail-closed.
+-- | Focused triad for stateful byte-array primops as @MOp@ nodes (slot
+-- byteeffects, Goal 0037), through the public emitter only:
+-- * Regression: @readWordArray#@ etc. refused as unsupported primops.
+-- * Positive: assigned primops emit the exact typed @ByteArrayOps@ call;
+--   now-supported @readIntArray#@ and @...NonOverlapping#@ copy likewise.
+-- * Negative: arity, reps, carrier and state token refuse fail-closed.
 -- Run with make -f mk/goal0037-stage12.mk library-checks CHECKS=JvmProductionByteEffectsCheck
 module Main (main) where
 import Control.Monad (unless)
@@ -143,9 +138,11 @@ main = do
     [b "ba" ["word"] 1, b "i" ["int"] 3, b "v" ["word"] 4])) "reference argument is a word"
   expectLeft "bad-state-token" (runMod (seqMod "writeWordArray#"
     [MVarArg baId, MVarArg iId, MVarArg vId, MVarArg iId] wBinders)) "state token"
-  -- (-) names outside the assigned family refuse fail-closed.
-  expectLeft "readIntArray#-outside" (runMod (readMod "readIntArray#" "int"
-    readArgs stdBaArgs)) ""
-  expectLeft "copyNonOverlapping-outside" (runMod (seqMod
-    "copyMutableByteArrayNonOverlapping#" copyArgs copyBinders)) ""
+  -- (+) now-supported twins: readIntArray# (indexInt) and the
+  -- NonOverlapping copy (ByteArrayOps.copy, same memmove entry).
+  expectCall "readIntArray#" "(Lghcjvm/rts/ByteArray;J)J" (runMod (readMod "readIntArray#" "int" readArgs stdBaArgs)) "indexInt"
+  expectCall "copyNonOverlapping" copyDesc (runMod (seqMod "copyMutableByteArrayNonOverlapping#" copyArgs copyBinders)) "copy"
+  -- (-) malformed twins for the same two primops refuse.
+  expectLeft "readIntArray#-reps" (runMod (readMod "readIntArray#" "word" readArgs stdBaArgs)) "result reps"
+  expectLeft "copyNonOverlapping-arity" (runMod (seqMod "copyMutableByteArrayNonOverlapping#" [MVarArg baId, intL "0", MVarArg dstId, intL "0", intL "8"] copyBinders)) "arity"
   putStrLn "JvmProductionByteEffectsCheck: ok"

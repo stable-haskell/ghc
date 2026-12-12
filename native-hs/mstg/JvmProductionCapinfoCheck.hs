@@ -1,15 +1,9 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Triad for the thunk info flag (@Info.captureWordsFullWidth@) in
--- 'JvmProductionLower' @lowerThunk@\/@partitionCaps@: (R) float\/narrow
--- pack flag 0 (Java @Codegen.captureWordsFullWidth@ proves only
--- INT\/INT64\/WORD\/WORD64\/DOUBLE). (+) int\/double, ref-only, and
--- exactly 64 word (case field, flag 0) \/ 64 ref (flag 1) captures
--- admit. (-) 65 in either lane refuses. 64\/65 modules use 63\/64
--- valid formals + a case-bound extra, so the 65th capture reaches
--- @thunkCaptures@ (65 formals die in @planBind@ first). Behavioral
--- via public 'lowerProductionArchive' + packed info rows in bytes.
+-- Check the full-width capture bit and the per-lane limit. Use 63 or 64
+-- formals plus a case-bound capture to test 64 or 65 slots without
+-- exceeding the limit on function arguments first. Floating fields must
+-- match the source representation, even when packed into a word.
 module Main (main) where
-
 import Control.Monad (unless)
 import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
@@ -39,32 +33,36 @@ mkT :: MstgIdent
 mkT = top m "d" "MkT"
 cI :: Int -> MstgIdent
 cI i = loc ("c" ++ show i) (100 + fromIntegral i)
-
-mkMod :: [MstgBind] -> MstgModule
-mkMod binds = MstgModule
+mkMod :: String -> [MstgBind] -> MstgModule
+mkMod firstRep binds = MstgModule
   { mstgUnit = u, mstgName = m, mstgTarget = "jvm25", mstgJstgVersion = "3.0"
   , mstgHeader = [], mstgAdvisory = [], mstgTyCons = [], mstgExternals = []
-  , mstgDataCons = [MstgDataCon mkT (top m "t" "T") 1 2 (FieldReps [MstgRep "word", MstgRep "lifted"])]
+  , mstgDataCons = [MstgDataCon mkT (top m "t" "T") 1 2 (FieldReps [MstgRep firstRep, MstgRep "lifted"])]
   , mstgItems = [MBindGroup False binds] }
-
+letBodyFor :: String -> MstgExpr
+letBodyFor firstRep = MCase (MVar tI) (binder scrI ["lifted"]) MPolyAlt
+  [MstgAlt (MDataAlt mkT) [binder fI [firstRep], binder gI ["lifted"]] (MVar fI)]
 letBody :: MstgExpr
-letBody = MCase (MVar tI) (binder scrI ["lifted"]) MPolyAlt
-  [MstgAlt (MDataAlt mkT) [binder fI ["word"], binder gI ["lifted"]] (MVar fI)]
-
-entryFun :: MstgRhs -> [MstgBinder] -> MstgBind
-entryFun rhs args = MstgBind (binder (top m "v" "entry") ["int"])
-  (MClosure "reentrant" "" [] args (MLet False [MstgBind (binder tI ["lifted"]) rhs] letBody)
+letBody = letBodyFor "word"
+entryFunFor :: String -> MstgRhs -> [MstgBinder] -> MstgBind
+entryFunFor firstRep rhs args = MstgBind (binder (top m "v" "entry") ["int"])
+  (MClosure "reentrant" "" [] args (MLet False [MstgBind (binder tI ["lifted"]) rhs] (letBodyFor firstRep))
     (Just [MstgRep "int"]) Nothing)
+entryFun :: MstgRhs -> [MstgBinder] -> MstgBind
+entryFun = entryFunFor "word"
 
 -- One word formal of the given rep plus one lifted formal, thunk-captured.
-oneWord :: String -> MstgModule
-oneWord rep = mkMod [entryFun
+-- A float\/double formal goes to the matching float\/double field (the
+-- pinned @F#@\/@D#@ shape); int\/narrow formals keep the @word@ field.
+oneWordField :: String -> String -> MstgModule
+oneWordField fieldRep rep = mkMod fieldRep [entryFunFor fieldRep
   (MClosure "updatable" "" [wI, pI] []
     (MCon mkT [MVarArg wI, MVarArg pI]) (Just [MstgRep "lifted"]) Nothing)
   [binder wI [rep], binder pI ["lifted"]]]
-
+oneWord :: String -> MstgModule
+oneWord rep = oneWordField (if rep `elem` ["float", "double"] then rep else "word") rep
 refOnly :: MstgModule
-refOnly = mkMod [entryFun
+refOnly = mkMod "word" [entryFun
   (MSingleEntry (MCon mkT [MLitArg (NumberLit "word" "7"), MVarArg pI]))
   [binder pI ["lifted"]]]
 
@@ -72,7 +70,7 @@ refOnly = mkMod [entryFun
 -- lifted formal (arm binds @f@ word\/@g@ ref); arm thunk declares
 -- formals + case extra, so 65th capture hits @thunkCaptures@.
 capMod :: [MstgBinder] -> MstgIdent -> [MstgIdent] -> MstgExpr -> MstgModule
-capMod args scrut caps body = mkMod [MstgBind (binder (top m "v" "entry") ["int"])
+capMod args scrut caps body = mkMod "word" [MstgBind (binder (top m "v" "entry") ["int"])
   (MClosure "reentrant" "" [] args
     (MCase (MVar scrut) (binder scrI ["lifted"]) MPolyAlt
       [MstgAlt (MDataAlt mkT) [binder fI ["word"], binder gI ["lifted"]]
@@ -90,7 +88,6 @@ capRefs :: Int -> MstgModule
 capRefs n = capMod (map (\c -> binder c ["lifted"]) cs) (cI 1)
   (cs ++ [gI]) (MCon mkT [MLitArg (NumberLit "word" "7"), MVarArg gI])
   where cs = map cI [1 .. n]
-
 run :: MstgModule -> Either String String
 run mm = case lowerProductionArchive [mm] of
   Left why -> Left why
@@ -98,7 +95,6 @@ run mm = case lowerProductionArchive [mm] of
 has :: String -> Either String String -> Bool
 has frag (Right bytes) = frag `isInfixOf` bytes
 has _ (Left _) = False
-
 refusedWith :: String -> Either String String -> Bool
 refusedWith frag (Left why) = frag `isInfixOf` why
 refusedWith _ (Right _) = False
@@ -130,6 +126,8 @@ checks =
       resW65 = run (capWords 64)
       resR64 = run (capRefs 63)
       resR65 = run (capRefs 64)
+      resBadFloat = run (oneWordField "word" "float")
+      resBadDouble = run (oneWordField "word" "double")
   in
   [ ("R-float-thunk-flag0", has "1,6,1,1,0,0,0,0;" resFloat, detail resFloat)
   , ("R-narrow-thunk-flag0", has "1,6,1,1,0,0,0,0;" resNarrow, detail resNarrow)
@@ -140,6 +138,8 @@ checks =
   , ("-words65-refused", refusedWith "captures 65w/1r lanes, more than 64 registers per lane" resW65, detail resW65)
   , ("+refs64-case-flag1", has "2,6,0,64,0,0,0,1;" resR64, detail resR64)
   , ("-refs65-refused", refusedWith "captures 0w/65r lanes, more than 64 registers per lane" resR65, detail resR65)
+  , ("-float-in-word-field-refused", refusedWith "floating constructor argument rep mismatch" resBadFloat, detail resBadFloat)
+  , ("-double-in-word-field-refused", refusedWith "floating constructor argument rep mismatch" resBadDouble, detail resBadDouble)
   ]
 
 main :: IO ()

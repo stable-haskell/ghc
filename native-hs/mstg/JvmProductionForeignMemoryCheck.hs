@@ -8,10 +8,11 @@
 --   void#) -> []@ were refused as unsupported foreign statics, so
 --   the bootlib alloc\/copy\/Fingerprint bodies could not lower.
 -- * Positive: each admitted label emits its synchronous RTS leg
---   (owner, method and descriptor present in the class bytes).
+--   (owner, method and descriptor present in the class bytes);
+--   this includes @hs_free_stable_ptr@ via @StablePtrOps.free@.
 -- * Negative: malformed state tokens, wrong signatures, wrong
---   safety, non-function statics and unsupported labels all refuse
---   fail-closed with 'Left'.
+--   safety (incl. the @hs_free_stable_ptr@ safe twin) and
+--   non-function statics all refuse fail-closed with 'Left'.
 --
 -- Run with make -f mk/goal0037-stage12.mk library-checks CHECKS=JvmProductionForeignMemoryCheck
 module Main (main) where
@@ -126,7 +127,7 @@ main = do
   expectLeft "free-state-addr" (mkVoid (unsafe "free" True) [pArg, pArg] [pBind])
   expectLeft "md5-missing-token" (mkVoid (unsafe "__hsbase_MD5Update" True)
     [pArg, qArg, mArg] [pBind, qBind, b "m" ["int32"] 3])
-  -- (-) wrong signatures, safety, function flag and labels refuse.
+  -- (-) wrong signatures, safety and function flag refuse.
   expectLeft "malloc-wrong-result" (mkTail (unsafe "malloc" True) [nArg, rwArg] ["int"]
     [b "n" ["word64"] 2])
   expectLeft "strlen-wrong-result" (mkTail (unsafe "strlen" True) [pArg, rwArg] ["addr"]
@@ -139,6 +140,10 @@ main = do
     ["addr"] [b "n" ["word64"] 2])
   expectLeft "non-function-malloc" (mkTail (unsafe "malloc" False) [nArg, rwArg]
     ["addr"] [b "n" ["word64"] 2])
-  expectLeft "unsupported-label" (mkVoid (unsafe "hs_free_stable_ptr" True)
+  -- (+) hs_free_stable_ptr: (addr, void#) -> [] via StablePtrOps.free.
+  expectCall "hs_free_stable_ptr" (mkVoid (unsafe "hs_free_stable_ptr" True)
+    [pArg, rwArg] [pBind]) "StablePtrOps" "free" "(Ljava/lang/Object;)V"
+  -- (-) the safe hs_free_stable_ptr twin stays refused.
+  expectLeft "hs-free-safe" (mkVoid (fs "ccall" "safe" "hs_free_stable_ptr" True)
     [pArg, rwArg] [pBind])
   putStrLn "JvmProductionForeignMemoryCheck: ok"

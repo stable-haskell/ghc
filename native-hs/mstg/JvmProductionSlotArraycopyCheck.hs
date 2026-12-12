@@ -124,7 +124,7 @@ main = do
     [MVarArg srcId, MVarArg sId] thawEntry) "result reps"
   expectLeft "shrink-arity" (voidMod "shrinkSmallMutableArray#" []
     [MVarArg srcId, MVarArg sId] shrinkEntry) "arity"
-  -- (-) out-of-family primop: helper returns Nothing, dispatcher refuses.
-  expectLeft "copySmall-outside-family" (voidMod "copySmallArray#" []
-    copyArgs copyEntry) ""
+  expectCall "copySmall" (voidMod "copySmallArray#" [] copyArgs copyEntry) "copyTo"
+  expectLeft "copySmall-arity" (voidMod "copySmallArray#" []
+    (drop 1 copyArgs) copyEntry) "arity"
   putStrLn "JvmProductionSlotArraycopyCheck: ok"

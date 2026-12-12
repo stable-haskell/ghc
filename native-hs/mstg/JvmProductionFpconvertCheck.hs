@@ -1,19 +1,10 @@
--- | Focused triad for JVM Int#\/Float#\/Double# conversions in
--- 'JvmProductionLower' (slot fpconvert, Goal 0037), through the
--- public emitter only: 'lowerProductionArchive' over a one-bind
--- closure module whose body is a single @MPrimOp@, no helper
--- exports used. Regression: the six conversions refused as
--- \"unsupported primop\" (no conversion opcode beyond @l2i@\/@i2l@).
--- Positive: exact JVM opcode (@l2f@\/@l2d@\/@f2d@\/@d2f@\/@f2l@\/
--- @d2l@, signed 64-bit, never @f2i@\/@d2i@) and raw-bits helper
--- in the class bytes; literal operands emit too. Negative:
--- unsigned\/64-bit spellings, malformed arity, mismatched reps,
--- and wrong-width\/wrong-lane literals fail closed.
--- Standalone: ghc --make -inative-hs/mstg -inative-hs/driver
--- -inative-hs/jstg JvmProductionFpconvertCheck.hs
+-- SPDX-License-Identifier: Apache-2.0
+-- Signed conversions use JVM long opcodes. Unsigned conversions must
+-- preserve the low sticky bit across halving and doubling.
 module Main (main) where
 
 import Control.Monad (unless)
+import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
 import MstgAst
 import JvmProductionLower
@@ -57,13 +48,7 @@ classBytes prog =
   concatMap (map fromIntegral . BS.unpack . snd) (prodClasses prog)
 
 hasBytes :: [Int] -> [Int] -> Bool
-hasBytes needle haystack = any (needle `isPrefixOf`) (tails haystack)
-  where
-    isPrefixOf [] _ = True
-    isPrefixOf (n : ns) (h : hs) = n == h && isPrefixOf ns hs
-    isPrefixOf _ [] = False
-    tails [] = [[]]
-    tails xs@(_ : rest) = xs : tails rest
+hasBytes = isInfixOf
 
 failCheck :: String -> IO ()
 failCheck msg = do
@@ -81,6 +66,17 @@ expectOp prim inRep outRep opcode helper =
         (failCheck (prim ++ " emitted without opcode " ++ show opcode))
       unless (hasBytes (map fromEnum helper) (classBytes prog))
         (failCheck (prim ++ " emitted without helper " ++ helper))
+    Left why -> failCheck (prim ++ " refused: " ++ why)
+
+-- The high branch halves with a sticky bit before converting.
+expectUnsigned :: String -> String -> [Int] -> Int -> Int -> String -> String -> IO ()
+expectUnsigned prim outRep sticky conv mul factor encode =
+  case run (mkMod prim "word" outRep var1) of
+    Right prog -> do
+      let bytes = classBytes prog
+      mapM_ (\part -> unless (hasBytes part bytes)
+             (failCheck (prim ++ " missing " ++ show part)))
+        [sticky, [0x7D], [conv], [mul], map fromEnum factor, map fromEnum encode]
     Left why -> failCheck (prim ++ " refused: " ++ why)
 
 expectRight :: String -> MstgModule -> IO ()
@@ -115,11 +111,18 @@ main = do
     , ("double2Int# DoubleBits",
         mkMod "double2Int#" "double" "int"
           [MLitArg (DoubleBits "3ff0000000000000")]) ]
-  -- (-) unsigned / 64-bit spellings stay outside the family.
+  expectUnsigned "word2Float#" "float" [0x7F, 0x81, 0x89] 0x89 0x6A
+    "intBitsToFloat" "floatToRawIntBits"
+  expectUnsigned "word2Double#" "double" [0x7F, 0x81, 0x8A] 0x8A 0x6B
+    "longBitsToDouble" "doubleToRawLongBits"
+  -- (-) 64-bit spellings stay outside every family.
   mapM_ (\(p, i, o) -> expectLeft p (mkMod p i o var1))
-    [ ("word2Float#", "int", "float"), ("word2Double#", "int", "double")
-    , ("int64ToDouble#", "int", "double")
+    [ ("int64ToDouble#", "int", "double")
     , ("doubleToInt64#", "double", "int") ]
+  let badUnsigned (p, out, wrong) = mapM_ (expectLeft p)
+        [mkMod p "word" out [], mkMod p "word" out (replicate 2 (MVarArg xIdent)),
+         mkMod p "word" wrong var1, mkMod p "lifted" out var1]
+  mapM_ badUnsigned [("word2Float#", "float", "double"), ("word2Double#", "double", "float")]
   -- (-) malformed arity / result reps fail closed.
   mapM_ (\(label, m) -> expectLeft label m)
     [ ("float2Int# arity 0", mkMod "float2Int#" "float" "int" [])

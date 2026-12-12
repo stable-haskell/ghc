@@ -406,6 +406,21 @@ public final class PosixOpenFlags {
     return flags & O_ACCMODE;
   }
 
+  /** {@code __hscore_o_excl}: the host-resolved {@code O_EXCL} bit. */
+  public static int oExcl() {
+    return O_EXCL;
+  }
+
+  /** {@code __hscore_o_trunc}: the host-resolved {@code O_TRUNC} bit. */
+  public static int oTrunc() {
+    return O_TRUNC;
+  }
+
+  /** {@code __hscore_o_binary}: {@code O_BINARY} (0 on every Unix profile). */
+  public static int oBinary() {
+    return O_BINARY;
+  }
+
   private static int linuxOnly(boolean darwin, int linuxValue, String name) {
     if (darwin) {
       throw new IllegalArgumentException("constant absent on Darwin: " + name);

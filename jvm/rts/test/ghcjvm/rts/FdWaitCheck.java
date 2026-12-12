@@ -853,8 +853,47 @@ public final class FdWaitCheck {
     }
   }
 
+  private static void keventRefuses(String name, Runnable action) {
+    try {
+      action.run();
+      check(name, false, "unexpected success");
+    } catch (IllegalStateException expected) {
+      check(name, expected.getMessage().startsWith("REFUSED:"), expected.toString());
+    }
+  }
+
+  private static void keventCounts() throws Throwable {
+    if (!PosixOpenFlags.isDarwin(System.getProperty("os.name"))) {
+      return;
+    }
+    int fd = FdWaitOps.nativeKqueue();
+    check("kqueue open", fd >= 0, "fd=" + fd);
+    if (fd < 0) {
+      return;
+    }
+    try (NativeSegment buf = new NativeSegment(32);
+         NativeSegment zero = new NativeSegment(16)) {
+      Addr nil = Addr.nullAddr();
+      Addr ev = buf.addr(0);
+      Addr ts = zero.addr(0);
+      // A zero timeout polls an empty queue. The former binding skipped
+      // nevents, using the timeout pointer as that integer instead.
+      int rc = FdWaitOps.nativeKevent(fd, nil, 0, ev, 1, ts);
+      check("kevent empty poll", rc == 0, "rc=" + rc);
+      keventRefuses("kevent missing count", () -> FdWaitOps.nativeKevent(fd, nil, 0, ev, ts));
+      keventRefuses("kevent short output", () -> FdWaitOps.nativeKevent(fd, nil, 0, ev, 2, ts));
+      keventRefuses("kevent short changes", () -> FdWaitOps.nativeKevent(fd, ev, 2, ev, 1, ts));
+      keventRefuses("kevent short timeout", () -> FdWaitOps.nativeKevent(fd, nil, 0, ev, 1, zero.addr(1)));
+      keventRefuses("kevent null output", () -> FdWaitOps.nativeKevent(fd, nil, 0, nil, 1, ts));
+      keventRefuses("kevent raw address", () -> FdWaitOps.nativeKevent(fd, nil, 0, Addr.pure(1L), 1, ts));
+    } finally {
+      closeFd(fd);
+    }
+  }
+
   public static void main(String[] args) throws Throwable {
     bindTestCalls();
+    keventCounts();
     inlineFast();
     badFdSync();
     parkWakeRead();

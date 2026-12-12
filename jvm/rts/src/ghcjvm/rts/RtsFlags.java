@@ -97,6 +97,7 @@ public final class RtsFlags {
   static final int DEFAULT_GENERATIONS = 2;
 
   private static volatile int generations = DEFAULT_GENERATIONS;
+  private static volatile boolean traceUser;
   private static volatile String eventlogStyles = "";
 
   /**
@@ -482,7 +483,9 @@ public final class RtsFlags {
     } else if (tok.startsWith("-l")) {
       String styles = tok.substring(2);
       for (int k = 0; k < styles.length(); k++) {
-        if (!Character.isLetter(styles.charAt(k))) {
+        if (!Character.isLetter(styles.charAt(k))
+            && !(styles.charAt(k) == '-' && k + 1 < styles.length()
+                && Character.isLetter(styles.charAt(k + 1)))) {
           throw refuse("bad eventlog styles in " + tok);
         }
       }
@@ -594,14 +597,26 @@ public final class RtsFlags {
     return n;
   }
 
+  static boolean userTraceFlag() {
+    return traceUser;
+  }
+
   private static void enableEventlog(String styles) {
-    eventlogStyles = styles;
-    // W286-e15: arm the TraceSink gate only on the false->true transition;
-    // repeated -l tokens update the styles without a redundant re-arm.
-    if ((flags & FLAG_EVENTLOG) == 0) {
-      setFlag(FLAG_EVENTLOG, true);
-      StartupEvents.initEventLogging(true);
+    // Pinned read_trace_flags resets the user class on each -l.
+    // A minus negates only the next class. 'a' includes user events.
+    boolean user = true;
+    boolean on = true;
+    for (int i = 0; i < styles.length(); ++i) {
+      char c = styles.charAt(i);
+      if (c == 'a' || c == 'u') {
+        user = on;
+      }
+      on = c != '-';
     }
+    eventlogStyles = styles;
+    traceUser = user;
+    setFlag(FLAG_EVENTLOG, true);
+    StartupEvents.initEventLogging(user);
   }
 
   private static int parseGenerations(String digits, String tok) {
@@ -683,6 +698,7 @@ public final class RtsFlags {
     launchPropertiesApplied = false;
     envApplied = false;
     eventlogStyles = "";
+    traceUser = false;
     StartupEvents.initEventLogging(false);
     ProfReportEmitter.apply(new ProfReportEmitter.RtsProfOptions(false, false, false, null));
   }

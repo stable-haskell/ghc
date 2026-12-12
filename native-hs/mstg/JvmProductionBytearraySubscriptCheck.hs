@@ -11,9 +11,10 @@
 --   @indexWord8ArrayAsWord#@ (the word-lane loads encountered in
 --   pinned @GHC.Internal.*@) emit a typed
 --   @ghcjvm.rts.ByteArrayOps@ call in the produced class bytes.
+-- * Positive (now supported): @indexWord16Array#@ via
+--   @lowerByteExtra@ (@indexWord16@, @[word16]@).
 -- * Negative: wrong arity, a non-variable carrier, a word-lane
---   carrier, malformed state tokens and loads outside the narrow
---   family (@indexWord16Array#@) refuse
+--   carrier and malformed state tokens refuse
 --   fail-closed; no fallback emits a word-lane misread.
 --
 -- Integration note: positives require the one-line hookup in
@@ -105,9 +106,11 @@ main = do
   expectLeft "word-carrier" (run "indexWord8Array#" "word8"
     [MVarArg baId, MVarArg iId] [b "ba" ["word"] 1, b "i" ["int"] 2])
     "reference argument is a word"
-  -- (-) loads outside the narrow family fail closed, no fallback.
-  expectLeft "word16-load" (run "indexWord16Array#" "word16"
-    [MVarArg baId, MVarArg iId] stdArgs) "unsupported primop"
+  -- (+) Word16 load now supported via lowerByteExtra (indexWord16).
+  expectCall "indexWord16Array#" "word16" "indexWord16"
+  -- (-) malformed twin: same load, wrong physical result rep.
+  expectLeft "word16-wrong-reps" (run "indexWord16Array#" "word"
+    [MVarArg baId, MVarArg iId] stdArgs) "result reps"
   -- Stateful reads are now supported, only with a genuine erased token.
   case run "readWord8Array#" "word8" [MVarArg baId, MVarArg iId, MVarArg sId]
       [b "ba" ["unlifted"] 1, b "i" ["int"] 2, b "s" ["void"] 4] of

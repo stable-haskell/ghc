@@ -4,14 +4,14 @@
 -- ('lowerProductionArchive', entryless):
 --
 -- * Regression: @close@, @dup@, @dup2@, @__hscore_open@,
---   @isatty@, @pipe@, @lockFile@ and @unlockFile@ were refused
---   as unsupported foreign ops in the production kernel.
+--   @isatty@, @pipe@, @lockFile@, @unlockFile@ and @access@ were
+--   refused as unsupported foreign ops in the production kernel.
 -- * Positive: exact @MForeignStatic "ccall" "unsafe" label True@
 --   (and the CAPI read/write wrappers) shapes emit the approved
 --   RTS legs (owner and descriptor in the produced class bytes).
 -- * Negative: malformed state token, wrong result signature,
---   missing trailing token, safe twins, and the unsupported
---   @access@ label refuse fail-closed.
+--   missing trailing token and the safe twins (incl. @access@)
+--   refuse fail-closed.
 --
 -- Integration note: positives require the integrator hookup of
 -- 'foreignFiles' dispatch in 'JvmProductionLower' (not run
@@ -112,6 +112,10 @@ main = do
     ["ghcjvm/rts/PosixFdOps", "pipe", "(Lghcjvm/rts/Addr;)I"]
   expectCall "read" readM
     ["ghcjvm/rts/PosixFdOps", "read", "(JLghcjvm/rts/Addr;J)J"]
+  expectCall "access" (mkMod (fs "ccall" "unsafe" "access")
+    [MVarArg aId, zero32, MVarArg sId]
+    ["int32"] [aBind, fBind, stBind] "int32" "x")
+    ["ghcjvm/rts/PosixFdOps", "access", "(Lghcjvm/rts/Addr;J)I"]
   -- (-) malformed state: a word formal where the void token belongs.
   expectLeft "state-not-token" (mkMod (fs "ccall" "unsafe" "close")
     [zero32, zero32] ["int32"] [fBind, stBind] "int32" "x")
@@ -121,11 +125,11 @@ main = do
   -- (-) missing trailing state token.
   expectLeft "missing-token" (mkMod (fs "ccall" "unsafe" "close")
     [MVarArg fId] ["int32"] [fBind, stBind] "int32" "x")
-  -- (-) safe open twin and unsupported access label stay refused.
+  -- (-) safe open twin and safe access twin stay refused.
   expectLeft "safe-open" (mkMod (fs "ccall" "safe" "__hscore_open")
     [MVarArg aId, MVarArg fId, MVarArg mId, MVarArg sId]
     ["int32"] [aBind, fBind, mBind, stBind] "int32" "x")
-  expectLeft "access-unsupported" (mkMod (fs "ccall" "unsafe" "access")
+  expectLeft "access-safe" (mkMod (fs "ccall" "safe" "access")
     [MVarArg aId, zero32, MVarArg sId]
     ["int32"] [aBind, fBind, stBind] "int32" "x")
   putStrLn "JvmProductionFfifileCheck: ok"

@@ -67,12 +67,39 @@ public final class TraceSinkCheck {
     return seg;
   }
 
+  // The boot libraries consult TraceFlags.user before building user messages.
+  // Disabling just this class must leave event logging itself enabled.
+  private static void traceUserFlag() {
+    RtsFlags.resetForTest();
+    check("no -l", !TraceSink.userTraceFlag(), "default user flag");
+    RtsFlags.parse(List.of("+RTS", "-l-u", "-RTS"));
+    check("disabled user class", RtsFlags.eventlogEnabled() &&
+        !TraceSink.userTraceFlag() && !TraceSink.isEnabled(), "-l-u");
+    RtsFlags.parse(List.of("+RTS", "-l-au", "-RTS"));
+    check("re-enable after all", TraceSink.userTraceFlag() &&
+        TraceSink.isEnabled(), "-l-au");
+    RtsFlags.parse(List.of("+RTS", "-l-a", "-RTS"));
+    check("all classes disabled", !TraceSink.userTraceFlag(), "-l-a");
+    RtsFlags.parse(List.of("+RTS", "-l", "-RTS"));
+    check("fresh defaults", TraceSink.userTraceFlag(), "repeated -l");
+    try {
+      RtsFlags.parse(List.of("+RTS", "-l-", "-RTS"));
+      check("invalid negation", false, "accepted trailing '-'");
+    } catch (IllegalStateException expected) {
+      check("invalid negation", TraceSink.userTraceFlag(), "flag mutated");
+    }
+    RtsFlags.resetForTest();
+    check("reset user class", !TraceSink.userTraceFlag() &&
+        !TraceSink.isEnabled(), "stale trace flags");
+  }
+
   public static void main(String[] args) {
     if (args.length != 0) {
       System.err.println("usage: TraceSinkCheck");
       System.exit(2);
     }
     defaultDisabled();
+    traceUserFlag();
     disabledTrioSilent();
     enabledTrioPosts();
     pairedNegatives();

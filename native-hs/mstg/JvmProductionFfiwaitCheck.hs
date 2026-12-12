@@ -1,24 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused triad for suspending foreign waits (slot ffiwait,
--- Goal 0037), through the public emitter only
--- ('lowerProductionArchive', entryless):
---
--- * Regression: safe @fdReady@ and the safe capi @read@\\/ @write@
---   wrappers (wrapper22\\/20) were refused as unsupported foreign
---   statics in the pinned probe (Event.Poll\\/IO.FD\\/Posix.Internals
---   rows) before this family.
--- * Positive: safe @fdReady@ emits @FdWaitOps.fdReadySafe@, safe
---   wrapper22\\/20 emit @SafeIoOps.readSafe@\\/ @writeSafe@, each
---   behind a @ContinueResume@ install and @clearResultBank@, in
---   the class bytes.
--- * Negative: a wrong result rep, a non-token state argument, a
---   short arity and a word-lane buffer refuse fail-closed
---   (@Left@), as do the synchronous siblings @poll@ and unsafe
---   @fdReady@, which are outside the terminal family.
---
--- The helper is wired into @primTransfer@ by the integrator;
--- this check exercises the integrated public path.
--- Run with make -f mk/goal0037-stage12.mk library-checks CHECKS=JvmProductionFfiwaitCheck
+-- Exercise production foreign-call lowering and reject malformed variants.
 module Main (main) where
 import Control.Monad (unless)
 import Data.Char (ord)
@@ -139,11 +120,18 @@ main = do
   expectLeft "word-buffer"
     (mkMod "capi" "safe" writeSafeLabel [v fdId, v fdId, v countId, rwA]
       ["int64"] ioFormals)
-  -- (-) poll is a synchronous sibling, outside the terminal family.
-  expectLeft "poll-outside"
+  -- (+) synchronous safe poll emits the direct nativePoll leg.
+  expectCall "poll-safe"
     (mkMod "ccall" "safe" "poll" [v bufId, v nfdsId, lit "int32" "-1", rwA]
       ["int32"] [bufB, nfdsB, fdB])
-  -- (-) unsafe fdReady is a synchronous sibling, never the safe leg.
-  expectLeft "fdReady-unsafe-outside"
+    ["ghcjvm/rts/FdWaitOps", "nativePoll", "(Ljava/lang/Object;JJ)I"]
+  -- (-) poll with a word64 nfds lane (only word32/int32 admit).
+  expectLeft "poll-nfds-word64"
+    (mkMod "ccall" "safe" "poll" [v bufId, v nfdsId, lit "int32" "-1", rwA]
+      ["int32"] [bufB, b "nf" ["word64"] 6, fdB])
+  expectCall "fdReady-unsafe"
     (mkMod "ccall" "unsafe" "fdReady" fdReadyArgs ["int32"] fdReadyFormals)
+    ["ghcjvm/rts/FdWaitOps", "pollReady", "(JJJ)I"]
+  expectLeft "fdReady-unknown-mode"
+    (mkMod "ccall" "interruptible" "fdReady" fdReadyArgs ["int32"] fdReadyFormals)
   putStrLn "JvmProductionFfiwaitCheck: ok"

@@ -10,10 +10,11 @@
 --   @ghcjvm.rts.Addr@ entry (owner, method and descriptor) in the
 --   produced class bytes: @plus@, @minus@, @rem@, @eqCarrier@ for
 --   eq\/ne, and the unsigned @lt@\/@le@\/@gt@\/@ge@ order row.
+-- * Conversions @int2Addr#@ \/ @addr2Int#@ (via @lowerAddressExtra@:
+--   @Addr.pure@ \/ the @token@ field) emit their exact entries.
 -- * Negative: wrong arity, wrong physical result reps, a literal
 --   address operand, a word-lane address operand and a
---   reference-lane modulus refuse fail-closed; @int2Addr#@\/
---   @addr2Int#@ stay outside the family (UNRESOLVED in the RTS).
+--   reference-lane modulus refuse fail-closed.
 --
 -- Integration note: positives require the integrator's @MOp@
 -- wiring of 'lowerAddrMath' (tail, multi and single-word) in
@@ -121,7 +122,17 @@ main = do
     "reference argument is a word"
   expectLeft "rem-ref-modulus" (run "remAddr#" "int"
     [MVarArg aId, MVarArg bId] addrArgs) "word argument is a reference"
-  -- (-) UNRESOLVED conversions stay outside the family.
-  expectLeft "int2addr-outside" (run "int2Addr#" "addr" [MVarArg iId] addrIntArgs) ""
-  expectLeft "addr2int-outside" (run "addr2Int#" "int" [MVarArg aId] addrArgs) ""
+  -- (+) conversions via lowerAddressExtra: pure(J)Addr / token field J.
+  expectCall "int2Addr#" "addr"
+    ["ghcjvm/rts/Addr", "pure", "(J)Lghcjvm/rts/Addr;"]
+    [MVarArg iId] addrIntArgs
+  expectCall "addr2Int#" "int"
+    ["ghcjvm/rts/Addr", "token", "J"] [MVarArg aId] addrArgs
+  -- (-) malformed twins for the same two conversions refuse.
+  expectLeft "int2addr-reps" (run "int2Addr#" "int" [MVarArg iId] addrIntArgs)
+    "result reps"
+  expectLeft "addr2int-arity" (run "addr2Int#" "int"
+    [MVarArg aId, MVarArg bId] addrArgs) "arity"
+  expectLeft "addr2int-literal" (run "addr2Int#" "int" [intL "1"] addrArgs)
+    "must be a variable"
   putStrLn "JvmProductionAddrmathCheck: ok"

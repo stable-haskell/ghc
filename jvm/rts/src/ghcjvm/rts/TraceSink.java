@@ -109,7 +109,8 @@ import java.util.Optional;
  * <p>Guest visibility: the {@link Loader} allowlist is class-only, so
  * allowlisting this class exposes every {@code public} member to guest
  * bytecode. Only the three primop facades ({@link #traceEvent}, {@link
- * #traceBinaryEvent}, {@link #traceMarker}) are public. Every sink
+ * #traceBinaryEvent}, {@link #traceMarker}) and the guest flag read
+ * {@link #userTraceFlag} are public. Every sink
  * control (enable, drain, counters, caps) is package-private: trusted
  * same-package code ({@code ghcjvm.rts.Main}, the RTS checks) keeps
  * direct access, while a guest-packaged reference to a control fails
@@ -199,6 +200,11 @@ public final class TraceSink {
    */
   static void setEnabled(boolean on) {
     enabled = on;
+  }
+
+  /** The guest TraceFlags.user byte. Host-only sink state remains private. */
+  public static boolean userTraceFlag() {
+    return RtsFlags.userTraceFlag();
   }
 
   /** Whether the sink currently posts. Package-private: see {@link #setEnabled}. */

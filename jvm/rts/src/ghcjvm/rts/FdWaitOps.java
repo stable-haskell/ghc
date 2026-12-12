@@ -584,7 +584,7 @@ public final class FdWaitOps {
       FunctionDescriptor kqDesc = FunctionDescriptor.of(ValueLayout.JAVA_INT);
       FunctionDescriptor keventDesc = FunctionDescriptor.of(ValueLayout.JAVA_INT,
           ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
-          ValueLayout.ADDRESS, ValueLayout.ADDRESS);
+          ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.ADDRESS);
       FunctionDescriptor closeDesc = FunctionDescriptor.of(
           ValueLayout.JAVA_INT, ValueLayout.JAVA_INT);
       outer:
@@ -652,12 +652,42 @@ public final class FdWaitOps {
     }
   }
 
-  /** w264: pinned {@code kevent()} leg; -1 (ENOSYS) where libc lacks it. */
+  // Note [Darwin kevent spans]
+  // On LP64 Darwin sys/event.h packs struct kevent to 4-byte alignment,
+  // with field widths 8,2,2,4,8,8. A timespec is two 64-bit fields.
+  // These sizes do not describe other BSDs. Only accept bounded native
+  // spans, never a raw numeric address. No Haskell references may lie
+  // in storage exposed to libc. The event list is an output buffer.
+  private static MemorySegment keventSpan(Object arg, long bytes, boolean output, String leg) {
+    if (bytes == 0L) {
+      return MemorySegment.NULL;
+    }
+    if (!(arg instanceof Addr a) || a.profile() != Addr.Profile.NATIVE
+        || !(a.owner instanceof NativeSegment owner) || owner.isClosed()) {
+      throw new IllegalStateException("REFUSED: kevent invalid " + leg);
+    }
+    long offset = a.token;
+    if (offset < 0 || offset > owner.byteSize() || bytes > owner.byteSize() - offset
+        || (output && owner.segment().isReadOnly())) {
+      throw new IllegalStateException("REFUSED: kevent invalid span for " + leg);
+    }
+    if (owner.hasLiftedCells()) {
+      a.refuseIfLiftedIntersect(leg, offset, bytes);
+    }
+    return segmentFor(a, bytes, leg).asSlice(0, bytes);
+  }
+
+  /** Pass all six kevent arguments, preserving nevents independently of the timeout. */
   public static int nativeKevent(long kqfd, Object changelist, long nchanges,
-      Object eventlist, Object timespec) {
+      Object eventlist, long nevents, Object timespec) {
     if (kqfd < Integer.MIN_VALUE || kqfd > Integer.MAX_VALUE
-        || nchanges < 0L || nchanges > MAX_NFDS) {
+        || nchanges < 0L || nchanges > MAX_NFDS
+        || nevents < 0L || nevents > MAX_NFDS) {
       DeviceErrno.set(EBADF);
+      return -1;
+    }
+    if (!PosixOpenFlags.isDarwin(System.getProperty("os.name"))) {
+      DeviceErrno.set(ENOSYS);
       return -1;
     }
     KqueueBinding b = kqueueBound();
@@ -665,13 +695,14 @@ public final class FdWaitOps {
       DeviceErrno.set(ENOSYS);
       return -1;
     }
-    MemorySegment changeSeg = segmentFor(changelist, 0L, "nativeKevent changelist");
-    MemorySegment eventSeg = segmentFor(eventlist, 0L, "nativeKevent eventlist");
-    MemorySegment tsSeg = segmentFor(timespec, 0L, "nativeKevent timespec");
+    MemorySegment changeSeg = keventSpan(changelist, nchanges * 32L, false, "changelist");
+    MemorySegment eventSeg = keventSpan(eventlist, nevents * 32L, true, "eventlist");
+    MemorySegment tsSeg = timespec == null || timespec == Addr.nullAddr()
+        ? MemorySegment.NULL : keventSpan(timespec, 16L, false, "timespec");
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment state = arena.allocate(Linker.Option.captureStateLayout());
       int rc = (int) b.kevent().invokeExact(state, (int) kqfd, changeSeg,
-          (int) nchanges, eventSeg, tsSeg);
+          (int) nchanges, eventSeg, (int) nevents, tsSeg);
       if (rc < 0) {
         DeviceErrno.set(capturedErrno(state));
       }
@@ -681,6 +712,19 @@ public final class FdWaitOps {
     } catch (Throwable t) {
       throw new IllegalStateException("FdWaitOps: nativeKevent call failed", t);
     }
+  }
+
+  /**
+   * Legacy five-argument leg: it dropped {@code nevents} (passing the
+   * timespec pointer truncated as the event count), so it cannot
+   * preserve kevent semantics and must never fabricate a result.
+   * Retained only so retired callers still link; every call fails
+   * closed. Use the six-argument leg above.
+   */
+  public static int nativeKevent(long kqfd, Object changelist, long nchanges,
+      Object eventlist, Object timespec) {
+    throw new IllegalStateException(
+        "REFUSED: nativeKevent 5-arg leg drops nevents; use the 6-arg leg");
   }
 
   /**

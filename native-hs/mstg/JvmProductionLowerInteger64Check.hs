@@ -11,11 +11,15 @@
 -- * Positive: all eight inventory spellings emit (Right) with their
 --   exact long-lane opcode (@ladd@\/@lsub@\/@lmul@\/@ldiv@\/@lrem@;
 --   shifts as @l2i@ + @lshl@\/@lshr@\/@lushr@), mirroring
---   @Primops.sizedSpecs@ (64-bit signed) and @SizedFamily@.
+--   @Primops.sizedSpecs@ (64-bit signed) and @SizedFamily@; the
+--   unary @negateInt64#@ (separate extra-word family) emits its
+--   raw @lneg@ at width 64, mirroring @SizedFamily@'s
+--   @narrowed(lneg, 64, signed)@ identity at 64 bits.
 -- * Negative: wrong arity, a non-@int64@ declared result, a
---   reference-lane operand, and out-of-family spellings
---   (@quotRemInt64#@ exists below 64 bits only; @negateInt64#@ is not
---   in this family) all refuse (Left), never a zero fallback.
+--   reference-lane operand, and the out-of-family spelling
+--   (@quotRemInt64#@ exists below 64 bits only) all refuse (Left),
+--   never a zero fallback; malformed @negateInt64#@ twins refuse
+--   with the extra-word diagnostic.
 --
 -- Standalone: ghc --make -inative-hs/mstg -inative-hs/driver
 -- -inative-hs/jstg JvmProductionLowerInteger64Check.hs
@@ -84,6 +88,12 @@ expectOp prim opBytes = case runI64 prim 2 of
     (failCheck (prim ++ " emitted without opcode sequence "
       ++ show opBytes))
   Left why -> failCheck (prim ++ " refused: " ++ why)
+expectOp1 :: String -> [Word8] -> IO ()
+expectOp1 prim opBytes = case runI64 prim 1 of
+  Right prog -> unless (hasSeq opBytes (classBytes prog))
+    (failCheck (prim ++ " emitted without opcode sequence "
+      ++ show opBytes))
+  Left why -> failCheck (prim ++ " refused: " ++ why)
 expectLeft :: String -> Int -> [String] -> String -> String -> IO ()
 expectLeft prim arity decl xRep needle = case run prim arity decl xRep of
   Right _ -> failCheck (prim ++ " unexpectedly accepted")
@@ -102,6 +112,9 @@ main = do
   expectOp "uncheckedIShiftL64#" [0x88, 0x79]
   expectOp "uncheckedIShiftRA64#" [0x88, 0x7b]
   expectOp "uncheckedIShiftRL64#" [0x88, 0x7d]
+  -- (R/+) unary negateInt64# emits its raw lneg (75): regression
+  -- for its former unsupported-primop refusal, positive here.
+  expectOp1 "negateInt64#" [0x75]
   -- (-) malformed in-family shapes refuse with the int64 diagnostic.
   expectLeft "plusInt64#" 1 ["int64"] "int64" "int64 primop arity"
   expectLeft "quotInt64#" 3 ["int64"] "int64" "int64 primop arity"
@@ -110,7 +123,14 @@ main = do
   expectLeft "timesInt64#" 2 ["word64"] "int64" "non-int64 result"
   expectLeft "plusInt64#" 2 ["int64"] "lifted"
     "word argument is a reference"
+  -- (-) malformed negateInt64# twins refuse with the extra-word
+  -- diagnostic: binary arity, a non-int64 result, a word64 result,
+  -- and a reference-lane operand.
+  expectLeft "negateInt64#" 2 ["int64"] "int64" "extra word primop arity"
+  expectLeft "negateInt64#" 1 ["int"] "int64" "non-int64 result"
+  expectLeft "negateInt64#" 1 ["word64"] "int64" "non-int64 result"
+  expectLeft "negateInt64#" 1 ["int64"] "lifted"
+    "word argument is a reference"
   -- (-) out-of-family spellings stay fail-closed, never approximated.
   expectLeft "quotRemInt64#" 2 ["int64"] "int64" "unsupported primop"
-  expectLeft "negateInt64#" 1 ["int64"] "int64" "unsupported primop"
   putStrLn "JvmProductionLowerInteger64Check: ok"

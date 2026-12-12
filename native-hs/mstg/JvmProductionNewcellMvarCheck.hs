@@ -121,8 +121,7 @@ main = do
     "cell argument must be a variable"
   expectLeft "empty-word-cell" (runMod (mkMod "isEmptyMVar#" ["int"]
     emptyArgs [b "mv" ["word"] 2, stBind] "int")) "reference argument is a word"
-  -- (-) try* lanes are outside this family: no emission, fail closed.
-  expectLeft "try-outside-family" (runMod (mkMod "tryPutMVar#" ["int"]
-    [MVarArg mvId, MVarArg vId, MVarArg sId] [cellBind, valBind, stBind]
-    "int")) "unsupported"
+  let tryPut args = mkMod "tryPutMVar#" ["int"] args [cellBind, valBind, stBind] "int"
+  expectCalls "try-put" (tryPut [MVarArg mvId, MVarArg vId, MVarArg sId]) ["tryPutDirect"]
+  expectLeft "try-put-arity" (runMod (tryPut [MVarArg mvId, MVarArg sId])) "arity"
   putStrLn "JvmProductionNewcellMvarCheck: ok"
