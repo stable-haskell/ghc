@@ -987,7 +987,7 @@ public final class Admission {
    * hs_spt_key_count(void#) -> word64}, the table-size read). Both lower
    * through the generic {@code MallocOps.invokeForeign} bridge, whose
    * pre-plan switch already intercepts exactly these labels (no native
-   * downcall). {@code hs_spt_keys} stays refused in this slice. Every
+   * downcall). {@code hs_spt_keys} admitted by the W298 row below. Every
    * other conv/safety/target/label/arity/rep stays refused.
    */
   static final String SPT_LOOKUP_LABEL = "hs_spt_lookup";
@@ -1007,6 +1007,36 @@ public final class Admission {
    * the refusal is named, never a silent fall-through to a downcall.
    */
   static final String SPT_INSERT_LABEL = "hs_spt_insert";
+
+  /**
+   * W298 rc=3 StaticPtr-keys row: exact {@code foreign ccall unsafe
+   * static} function {@code hs_spt_keys(addr, int32, void#) -> int32}
+   * ({@code GHC.Internal.StaticPtr} / {@code GcStaticPointers} /
+   * {@code ListStaticPointers} census shape; the RTS
+   * {@code MallocOps} pre-plan intercept already fills the key array).
+   */
+  static final String SPT_KEYS_LABEL = "hs_spt_keys";
+
+  /**
+   * W298 rc=3 rows (see predicates in {@link Check}): exact static
+   * shapes whose RTS legs already exist — {@code hs_try_putmvar}
+   * ({@code stm046}/{@code conc031} census; {@code MallocOps}
+   * intercept), {@code openat} / {@code mkfifo} /
+   * {@code _NSGetExecutablePath} (generic FFM downcall lane),
+   * bare {@code write} ({@code PosixFdOps.write} leg), fixed-arg
+   * {@code printf} (generic lane), and {@code sqrt}/{@code sqrtf}
+   * (pure-JDK bytecode lowering in Codegen; no {@code NativeMath}
+   * leg exists). Every other conv/safety/target/label/arity/rep
+   * stays refused.
+   */
+  static final String TRY_PUTMVAR_LABEL = "hs_try_putmvar";
+  static final String OPENAT_LABEL = "openat";
+  static final String MKFIFO_LABEL = "mkfifo";
+  static final String NS_GET_EXECUTABLE_PATH_LABEL = "_NSGetExecutablePath";
+  static final String BARE_WRITE_LABEL = "write";
+  static final String PRINTF_LABEL = "printf";
+  static final String SQRT_LABEL = "sqrt";
+  static final String SQRTF_LABEL = "sqrtf";
 
   /**
    * HELLO-FFI store rows: exact labels for the pinned RTS global
@@ -1562,6 +1592,20 @@ public final class Admission {
       return stem + "Double";
     }
     return stem.substring(0, stem.length() - 1) + "Float";
+  }
+
+  /** W298 sqrt stem: bare {@code sqrt}/{@code sqrtf} or capi wrapper. */
+  static String sqrtStem(String label) {
+    if (SQRT_LABEL.equals(label) || SQRTF_LABEL.equals(label)) {
+      return label;
+    }
+    if (label != null && label.startsWith("ghczuwrapperZC")) {
+      String stem = label.substring(label.lastIndexOf("ZC") + 2);
+      if (SQRT_LABEL.equals(stem) || SQRTF_LABEL.equals(stem)) {
+        return stem;
+      }
+    }
+    return null;
   }
 
   /**
@@ -3574,7 +3618,7 @@ public final class Admission {
               if (h1Write(op) || md5Foreign(op) || libdwDisabled(op) || ipeForeign(op) || iconvLocaleEncoding(op) || iconvOpen(op) || iconvClose(op) || iconvConvert(op) || fdGetErrno(op) || fdSetErrno(op) || timerManagerControlFd(op) || ioManagerWakeupFd(op) || ioManagerControlFd(op) || fdStrerror(op) || fdBoundThreads(op) || fdReadUnsafe(op) || fdWriteUnsafe(op) || fdReadSafe(op) || fdWriteSafe(op) || fdReady(op) || hsFreeStablePtr(op) || sptForeign(op) || eventManagerStore(op) || termiosField(op) || termiosConst(op) || termiosSize(op) || tcgetattrWrapper(op) || sigemptysetWrapper(op) || sigaddsetWrapper(op) || sigprocmaskWrapper(op) || tcsetattrWrapper(op) || savedTermios(op) || mallocFree(op) || callocForeign(op) || reallocForeign(op)
           || freeHaskellFunPtrForeign(op) || createAdjustorForeign(op) || memmoveCopy(op) || strlenCString(op) || floatNaN(op) || floatInfinite(op) || floatDenormal(op) || floatNegZero(op) || floatFinite(op) || doubleNaN(op) || doubleInfinite(op) || doubleDenormal(op) || doubleNegZero(op) || doubleFinite(op) || hscoreFstat(op) || statFields(op) || modeTests(op) || fdDup(op) || fdUnlock(op) || fdClose(op) || stdioPutchar(op) || fdIsatty(op) || fdLseek(op) || fdLseek64(op) || fdSeekConsts(op) || fdFtruncate(op) || fdDup2(op) || fcntlFlagConst(op) || fcntlRead(op) || fcntlWrite(op) || fcntlOfdLock(op) || fdOpen(op) || fdLock(op) || rtsIsThreaded(op) || setMainThread(op) || threadIdQueryForeign(op) || allocLimitForeign(op) || sigInstall(op) || reportStackOverflow(op) || errorBelch(op) || debugBelch(op) || reportHeapOverflow(op) || progArgv(op)
           || shutdownExit(op) || shutdownSignal(op) || primFloat(op)
-      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || dirPathForeign(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op) || pipe2Foreign(op) || pipeForeign(op) || processForeign(op) || runInteractiveProcessForeign(op) || setNumCapabilitiesForeign(op) || sleepForeign(op) || asciiForeign(op) || textForeign(op)) {
+      || clockMonotonicNsec(op) || ioManagerThreadStore(op) || s0ManagedSnapshotForeign(op) || performGcForeign(op) || rintForeign(op) || userForeign(op) || memcmpForeign(op) || memchrForeign(op) || memcpyCopy(op) || getenvForeign(op) || setenvForeign(op) || unsetenvForeign(op) || libmForeign(op) || openDirConst(op) || dirUnlink(op) || dirRealpath(op) || dirPathForeign(op) || debugErrLn(op) || debugLn(op) || getpidForeign(op) || pollFdWait(op) || kqueueFdWait(op) || keventFdWait(op) || pipe2Foreign(op) || pipeForeign(op) || processForeign(op) || runInteractiveProcessForeign(op) || setNumCapabilitiesForeign(op) || sleepForeign(op) || asciiForeign(op) || textForeign(op) || tryPutMvarForeign(op) || openatForeign(op) || mkfifoForeign(op) || nsGetExecutablePathForeign(op) || bareWriteForeign(op) || printfForeign(op) || sqrtForeign(op)) {
                 boolean adjustor = createAdjustorForeign(op);
                 for (int ai = 0; ai < op.args().size(); ai++) {
                   Arg a = op.args().get(ai);
@@ -5436,13 +5480,18 @@ public final class Admission {
      */
     boolean strlenCString(OpE op) {
       Op o = op.op();
+      // W298: boot c_strlen returns CSize (word64 on LP64); admit the
+      // int/int64/word64 result lanes over the same CStringOps leg.
+      boolean resultOk = ONE_INT.equals(op.resultReps())
+          || ONE_INT64.equals(op.resultReps())
+          || ONE_WORD64.equals(op.resultReps());
       if (!STRLEN_LABEL.equals(o.name())
           || !"ccall".equals(o.conv())
           || !"unsafe".equals(o.safety())
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 2
-          || !ONE_INT.equals(op.resultReps())) {
+          || !resultOk) {
         return false;
       }
       if (!ONE_ADDR.equals(argReps(op.args().get(0)))) {
@@ -6281,18 +6330,20 @@ public final class Admission {
     }
 
     /**
-     * W250 open row: exact {@code foreign ccall safe} or {@code
-     * interruptible static} function {@code __hscore_open(addr,
-     * int32, word32, void#) -> int32} (the path, flags, and mode lanes).
-     * The unsafe shape stays refused (unreached by the admitted call
-     * sites). Any other label, conv, safety, target, function flag,
-     * arity, or rep stays refused.
+     * W250 open row: exact {@code foreign ccall safe}, {@code
+     * unsafe}, or {@code interruptible static} function
+     * {@code __hscore_open(addr, int32, word32, void#) -> int32}
+     * (the path, flags, and mode lanes). W298 widens safety to the
+     * pinned unsafe shape ({@code GHC.Internal.System.IO}) that the
+     * rc=3 census refuses; all three lower to the existing
+     * synchronous {@code PosixFdOps.open} leg. Any other label, conv,
+     * target, function flag, arity, or rep stays refused.
      */
     boolean fdOpen(OpE op) {
       Op o = op.op();
       if (!FD_OPEN_LABEL.equals(o.name())
           || !"ccall".equals(o.conv())
-          || !("safe".equals(o.safety()) || "interruptible".equals(o.safety()))
+          || !("safe".equals(o.safety()) || "unsafe".equals(o.safety()) || "interruptible".equals(o.safety()))
           || !"static".equals(o.target())
           || !Boolean.TRUE.equals(o.isFunction())
           || op.args().size() != 4
@@ -6837,7 +6888,122 @@ public final class Admission {
             && ONE_WORD64.equals(op.resultReps())
             && foreignToken(argReps(op.args().get(0)));
       }
+      // W298: hs_spt_keys(addr, int32, void#) -> int32 (GcStaticPointers
+      // census shape); MallocOps pre-plan intercept fills the array.
+      if (SPT_KEYS_LABEL.equals(o.name())) {
+        return op.args().size() == 3
+            && ONE_INT32.equals(op.resultReps())
+            && ONE_ADDR.equals(argReps(op.args().get(0)))
+            && ONE_INT32.equals(argReps(op.args().get(1)))
+            && foreignToken(argReps(op.args().get(2)));
+      }
       return false;
+    }
+
+    /** W298: exact {@code hs_try_putmvar(int32, addr, void#) -> []}. */
+    boolean tryPutMvarForeign(OpE op) {
+      Op o = op.op();
+      return TRY_PUTMVAR_LABEL.equals(o.name())
+          && "ccall".equals(o.conv()) && "unsafe".equals(o.safety())
+          && "static".equals(o.target()) && Boolean.TRUE.equals(o.isFunction())
+          && op.args().size() == 3 && op.resultReps().isEmpty()
+          && ONE_INT32.equals(argReps(op.args().get(0)))
+          && ONE_ADDR.equals(argReps(op.args().get(1)))
+          && foreignToken(argReps(op.args().get(2)));
+    }
+
+    /** W298: exact {@code openat(int32, addr, int32, mode, void#) -> int32}. */
+    boolean openatForeign(OpE op) {
+      Op o = op.op();
+      if (!OPENAT_LABEL.equals(o.name()) || !"ccall".equals(o.conv())
+          || !("unsafe".equals(o.safety()) || "safe".equals(o.safety()))
+          || !"static".equals(o.target()) || !Boolean.TRUE.equals(o.isFunction())
+          || op.args().size() != 5 || !ONE_INT32.equals(op.resultReps())
+          || !ONE_INT32.equals(argReps(op.args().get(0)))
+          || !ONE_ADDR.equals(argReps(op.args().get(1)))
+          || !ONE_INT32.equals(argReps(op.args().get(2)))) {
+        return false;
+      }
+      List<Rep> mode = argReps(op.args().get(3));
+      return (ONE_WORD32.equals(mode) || ONE_WORD16.equals(mode))
+          && foreignToken(argReps(op.args().get(4)));
+    }
+
+    /** W298: exact {@code mkfifo(addr, mode, void#) -> int32}. */
+    boolean mkfifoForeign(OpE op) {
+      Op o = op.op();
+      if (!MKFIFO_LABEL.equals(o.name()) || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety()) || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction()) || op.args().size() != 3
+          || !ONE_INT32.equals(op.resultReps())
+          || !ONE_ADDR.equals(argReps(op.args().get(0)))) {
+        return false;
+      }
+      List<Rep> mode = argReps(op.args().get(1));
+      return (ONE_WORD32.equals(mode) || ONE_WORD16.equals(mode))
+          && foreignToken(argReps(op.args().get(2)));
+    }
+
+    /** W298: exact {@code _NSGetExecutablePath(addr, addr, void#) -> int32}. */
+    boolean nsGetExecutablePathForeign(OpE op) {
+      Op o = op.op();
+      return NS_GET_EXECUTABLE_PATH_LABEL.equals(o.name())
+          && "ccall".equals(o.conv()) && "unsafe".equals(o.safety())
+          && "static".equals(o.target()) && Boolean.TRUE.equals(o.isFunction())
+          && op.args().size() == 3 && ONE_INT32.equals(op.resultReps())
+          && ONE_ADDR.equals(argReps(op.args().get(0)))
+          && ONE_ADDR.equals(argReps(op.args().get(1)))
+          && foreignToken(argReps(op.args().get(2)));
+    }
+
+    /** W298: exact bare {@code write(int32, addr, word64, void#) -> int64}. */
+    boolean bareWriteForeign(OpE op) {
+      Op o = op.op();
+      return BARE_WRITE_LABEL.equals(o.name())
+          && "ccall".equals(o.conv()) && "unsafe".equals(o.safety())
+          && "static".equals(o.target()) && Boolean.TRUE.equals(o.isFunction())
+          && op.args().size() == 4 && ONE_INT64.equals(op.resultReps())
+          && ONE_INT32.equals(argReps(op.args().get(0)))
+          && ONE_ADDR.equals(argReps(op.args().get(1)))
+          && ONE_WORD64.equals(argReps(op.args().get(2)))
+          && foreignToken(argReps(op.args().get(3)));
+    }
+
+    /** W298: exact {@code printf(addr, value*, void#) -> int32}, 0..6 varargs. */
+    boolean printfForeign(OpE op) {
+      Op o = op.op();
+      int n = op.args().size();
+      if (!PRINTF_LABEL.equals(o.name()) || !"ccall".equals(o.conv())
+          || !"unsafe".equals(o.safety()) || !"static".equals(o.target())
+          || !Boolean.TRUE.equals(o.isFunction()) || n < 2 || n > 8
+          || !ONE_INT32.equals(op.resultReps())
+          || !ONE_ADDR.equals(argReps(op.args().get(0)))
+          || !foreignToken(argReps(op.args().get(n - 1)))) {
+        return false;
+      }
+      for (int i = 1; i < n - 1; i++) {
+        List<Rep> r = argReps(op.args().get(i));
+        if (r == null || r.size() != 1 || userFfiRepName(r.get(0)) == null) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    /** W298: exact {@code sqrt/sqrtf(value, void#) -> value} shapes. */
+    boolean sqrtForeign(OpE op) {
+      Op o = op.op();
+      String stem = sqrtStem(o.name());
+      if (stem == null || !"unsafe".equals(o.safety())
+          || !"static".equals(o.target()) || !Boolean.TRUE.equals(o.isFunction())) {
+        return false;
+      }
+      boolean carrierOk = ("ccall".equals(o.conv()) && stem.equals(o.name()))
+          || ("capi".equals(o.conv()) && !stem.equals(o.name()));
+      List<Rep> lane = SQRT_LABEL.equals(stem) ? ONE_DOUBLE : ONE_FLOAT;
+      return carrierOk && op.args().size() == 2
+          && lane.equals(op.resultReps()) && lane.equals(argReps(op.args().get(0)))
+          && foreignToken(argReps(op.args().get(1)));
     }
 
     /**

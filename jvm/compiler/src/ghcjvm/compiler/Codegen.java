@@ -30456,6 +30456,20 @@ final class Codegen {
       emitTextForeign(op, k, m);
     } else if (Admission.isLibmLabel(label)) {
       emitLibmForeign(op, k, m);
+    } else if (Admission.sqrtStem(label) != null) {
+      // W298: sqrt/sqrtf onto the pure-JDK Math.sqrt bytecode lane.
+      emitSqrtForeign(op, k, m);
+    } else if (Admission.BARE_WRITE_LABEL.equals(label)) {
+      emitBareWriteForeign(op, k, m);
+    } else if (Admission.TRY_PUTMVAR_LABEL.equals(label)
+        || Admission.OPENAT_LABEL.equals(label)
+        || Admission.MKFIFO_LABEL.equals(label)
+        || Admission.NS_GET_EXECUTABLE_PATH_LABEL.equals(label)
+        || Admission.PRINTF_LABEL.equals(label)
+        || Admission.SPT_KEYS_LABEL.equals(label)) {
+      // W298: static rows onto the generic MallocOps lane (pre-plan
+      // intercepts for hs_try_putmvar/hs_spt_keys, FFM downcall else).
+      emitStaticFfiBridge(op, k, m);
     } else if (Admission.STRLEN_LABEL.equals(label)) {
       emitStrlenCString(op, k, m);
     } else if (Admission.FLOAT_NAN_LABEL.equals(label)
@@ -32574,7 +32588,7 @@ final class Codegen {
     String label = op.op().name();
     if (!Admission.FD_OPEN_LABEL.equals(label)
         || !"ccall".equals(op.op().conv())
-        || !("safe".equals(op.op().safety()) || "interruptible".equals(op.op().safety()))
+        || !("safe".equals(op.op().safety()) || "unsafe".equals(op.op().safety()) || "interruptible".equals(op.op().safety()))
         || !"static".equals(op.op().target())
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 4
@@ -34679,13 +34693,16 @@ final class Codegen {
    */
   private void emitStrlenCString(OpE op, Cont k, Method m) throws Failure {
     String label = op.op().name();
+    boolean strlenResultOk = List.of(Rep.INT).equals(op.resultReps())
+        || List.of(Rep.INT64).equals(op.resultReps())
+        || List.of(Rep.WORD64).equals(op.resultReps());
     if (!Admission.STRLEN_LABEL.equals(label)
         || !"ccall".equals(op.op().conv())
         || !"unsafe".equals(op.op().safety())
         || !"static".equals(op.op().target())
         || !Boolean.TRUE.equals(op.op().isFunction())
         || op.args().size() != 2
-        || !List.of(Rep.INT).equals(op.resultReps())) {
+        || !strlenResultOk) {
       throw refuseForeignReached(label);
     }
     Val p = argVal(op.args().get(0), m);
@@ -35186,6 +35203,104 @@ final class Codegen {
       throw refuseStateToken(label);
     }
     emitUserForeign(op, k, m);
+  }
+
+  /** W298 bridge: backstop-mirroring {@link Admission} rows onto the generic lane. */
+  private void emitStaticFfiBridge(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    boolean shapeOk;
+    if (Admission.TRY_PUTMVAR_LABEL.equals(label)) {
+      shapeOk = op.args().size() == 3 && op.resultReps().isEmpty();
+    } else if (Admission.SPT_KEYS_LABEL.equals(label)) {
+      shapeOk = op.args().size() == 3 && List.of(Rep.INT32).equals(op.resultReps());
+    } else if (Admission.OPENAT_LABEL.equals(label)) {
+      shapeOk = op.args().size() == 5 && List.of(Rep.INT32).equals(op.resultReps());
+    } else if (Admission.MKFIFO_LABEL.equals(label)
+        || Admission.NS_GET_EXECUTABLE_PATH_LABEL.equals(label)) {
+      shapeOk = op.args().size() == 3 && List.of(Rep.INT32).equals(op.resultReps());
+    } else if (Admission.PRINTF_LABEL.equals(label)) {
+      shapeOk = op.args().size() >= 2 && op.args().size() <= 8
+          && List.of(Rep.INT32).equals(op.resultReps());
+    } else {
+      shapeOk = false;
+    }
+    if (!shapeOk || !"ccall".equals(op.op().conv())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || !zeroWidthArg(op.args().get(op.args().size() - 1), m)) {
+      throw refuseForeignReached(label);
+    }
+    emitUserForeign(op, k, m);
+  }
+
+  /** W298: bare ccall {@code write(int32, addr, word64, void#) -> int64}. */
+  private void emitBareWriteForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    if (!Admission.BARE_WRITE_LABEL.equals(label)
+        || !"ccall".equals(op.op().conv())
+        || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 4
+        || !List.of(Rep.INT64).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val fd = argVal(op.args().get(0), m);
+    Val buf = argVal(op.args().get(1), m);
+    Val count = argVal(op.args().get(2), m);
+    if (fd.ref() || !buf.ref() || count.ref() || !zeroWidthArg(op.args().get(3), m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(fd, cb);
+    load(buf, cb);
+    cb.checkcast(CD_ADDR);
+    load(count, cb);
+    cb.invokestatic(CD_POSIXFDOPS, "write", MT_POSIXFDOPS_WRITE);
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
+  }
+
+  /** W298: sqrt/sqrtf via pure-JDK {@code Math.sqrt} (no NativeMath leg). */
+  private void emitSqrtForeign(OpE op, Cont k, Method m) throws Failure {
+    String label = op.op().name();
+    String stem = Admission.sqrtStem(label);
+    boolean wantDouble = Admission.SQRT_LABEL.equals(stem);
+    boolean carrierOk = stem != null
+        && (("ccall".equals(op.op().conv()) && stem.equals(label))
+            || ("capi".equals(op.op().conv()) && !stem.equals(label)));
+    if (!carrierOk || !"unsafe".equals(op.op().safety())
+        || !"static".equals(op.op().target())
+        || !Boolean.TRUE.equals(op.op().isFunction())
+        || op.args().size() != 2
+        || !List.of(wantDouble ? Rep.DOUBLE : Rep.FLOAT).equals(op.resultReps())) {
+      throw refuseForeignReached(label);
+    }
+    Val x = argVal(op.args().get(0), m);
+    if (x.ref() || !zeroWidthArg(op.args().get(1), m)) {
+      throw new Failure(label + " argument lanes");
+    }
+    ClassLimits.requireMethodCode(owner == null ? label : owner.pretty(), 96);
+    CodeBuilder cb = m.cb;
+    load(x, cb);
+    if (wantDouble) {
+      cb.invokestatic(java.lang.constant.ConstantDescs.CD_Double, "longBitsToDouble", FloatLaneLowering.J_D);
+      cb.invokestatic(FloatLaneLowering.CD_MATH, "sqrt", FloatLaneLowering.D_D);
+      cb.invokestatic(java.lang.constant.ConstantDescs.CD_Double, "doubleToRawLongBits", MT_J_L_D);
+    } else {
+      cb.l2i();
+      cb.invokestatic(java.lang.constant.ConstantDescs.CD_Float, "intBitsToFloat", MT_J_F_I);
+      cb.f2d();
+      cb.invokestatic(FloatLaneLowering.CD_MATH, "sqrt", FloatLaneLowering.D_D);
+      cb.d2f();
+      cb.invokestatic(java.lang.constant.ConstantDescs.CD_Float, "floatToRawIntBits", MT_J_I_F);
+      cb.i2l();
+    }
+    Local result = m.alloc(false);
+    cb.lstore(result.slot());
+    deliver(List.of(new Val(result, null)), k, m);
   }
 
   /**
