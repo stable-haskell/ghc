@@ -180,7 +180,8 @@ data ProductionProgram = ProductionProgram
 kernelCoverage :: String
 kernelCoverage =
   "production slice 1: straight-line Int#/Word# kernels "
-    ++ "(MLet/MVar/MLit/MOp/MCase-1alt/MCon-1field/MTick/MChargeBytes); "
+    ++ "(MLet/MVar/MLit/MOp/MApp-Int-class-op/MCase-1alt/MCon-1field/MTick/MChargeBytes, "
+    ++ "top-level satellite binders inlined); "
     ++ "closures, recursion, multi-case, and heap constructors are staged"
 
 -- | Allowlisted kernel primops (GHC @MPrimOp@ spellings, matching the
@@ -262,7 +263,7 @@ lowerProductionModule mm entry = do
   body <- unwrapRhs rhs
   let cls = productionCodeClass mm
       hostCls = productionHostClass mm
-      st0 = freshLower cls
+      st0 = freshLower cls (topKernelTable mm entry)
   (ops, st1) <- lowerKernelBody body st0
   bytes <- assembleProductionClass cls (mstgName mm ++ ".main") ops (lsNext st1)
   hostBytes <- assembleProductionHostClass hostCls cls
@@ -371,6 +372,53 @@ unwrapRhs (MConRhs _ _ args _) =
 unwrapRhs (MSelector _ _ _) =
   Left ("production-rts: selector entry (" ++ kernelCoverage ++ ")")
 
+-- | Simple top-level kernel bodies addressable by name, for the
+-- satellite binders GHC's StgToMstg lift generates at @-O0@ (e.g.
+-- @entry_sat__v_..._u0 = I# 65536@ referenced from a boxed @Num@
+-- class-op application; see Note [GHC-Generated Boxed Int Entries]).
+-- Only bodies 'unwrapRhs' accepts enter the table, and the entry
+-- itself is excluded so resolution can never cycle back into the
+-- entry point. Anything else stays a free-variable refusal.
+topKernelTable :: MstgModule -> String -> [(MstgIdent, MstgExpr)]
+topKernelTable mm entry =
+  [ (ident, body)
+  | MBindGroup _ binds <- mstgItems mm
+  , MstgBind b rhs <- binds
+  , let ident = binderIdent b
+  , miName ident /= entry
+  , Right body <- [unwrapRhs rhs]
+  ]
+
+-- Note [GHC-Generated Boxed Int Entries]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Real pinned-GHC capture (--dump-bmstg) of a boxed @Int@ entry at
+-- @-O0@ is NOT a bare primop: @entry = 65536 * 65536@ lowers to an
+-- updatable CAF whose body is the @Num@ class-op application
+-- @MApp (*) [$fNumInt, entry_sat_u1, entry_sat_u0]@, with each
+-- satellite a top-level @I#@ constructor binder. At @-O1@ the same
+-- source folds to a bare literal, which is why hand-built primop
+-- kernels passed while real @-O0@ capture refused. The repair is
+-- the general boxed-@Int@ shape, not a per-source shortcut: an
+-- @MApp@ whose head is the @GHC.Internal.Num@ @+@\\/@-@\\/@*@ class
+-- op applied to the @$fNumInt@ dictionary and two operands lowers
+-- through the corresponding @Int#@ primop (64-bit wrap identical),
+-- and a free variable naming a simple top-level satellite binder
+-- ('topKernelTable') inlines that binder's kernel body under a
+-- cycle guard. Any other dictionary, head, or free variable still
+-- refuses fail-closed.
+-- See Note [GHC-Generated Boxed Int Entries].
+
+-- | The @Int#@ primop spelling for a boxed @Num@ class-op
+-- application @f $fNumInt a b@, when @f@ is @+@\\/@-@\\/@*@.
+intClassOpPrimop :: MstgIdent -> [MstgArg] -> Maybe (String, MstgArg, MstgArg)
+intClassOpPrimop f [MVarArg d, a, b]
+  | f == numName (miName f), d == numName "$fNumInt" = do
+      prim <- lookup (miName f) [("+", "+#"), ("-", "-#"), ("*", "*#")]
+      pure (prim, a, b)
+  where
+    numName n = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Num") "v" n Nothing Nothing
+intClassOpPrimop _ _ = Nothing
+
 argExpr :: MstgArg -> MstgExpr
 argExpr (MVarArg ident) = MVar ident
 argExpr (MLitArg lit) = MLit lit
@@ -385,10 +433,13 @@ argExpr (MLitArg lit) = MLit lit
 data LowerState = LowerState
   { lsOwner :: String
   , lsNext :: Int
+  , lsTop :: Map.Map MstgIdent MstgExpr
+  , lsActive :: Set.Set MstgIdent
+  , lsComputed :: Map.Map MstgIdent Int
   } deriving (Eq, Show)
 
-freshLower :: String -> LowerState
-freshLower cls = LowerState cls 5
+freshLower :: String -> [(MstgIdent, MstgExpr)] -> LowerState
+freshLower cls tops = LowerState cls 5 (Map.fromList tops) Set.empty Map.empty
 
 type Env = [(MstgIdent, Int)]
 
@@ -404,7 +455,24 @@ lowerExpr _ (MLit lit) st = do
   Right ([OPushLong value], st)
 lowerExpr env (MVar ident) st = case lookup ident env of
   Just slot -> Right ([OLoadLong slot], st)
-  Nothing -> Left ("production-rts: free variable " ++ miName ident
+  Nothing
+    | Just slot <- Map.lookup ident (lsComputed st) -> Right ([OLoadLong slot], st)
+    | Set.member ident (lsActive st) ->
+        Left ("production-rts: recursive top-level variable " ++ miName ident)
+    | Just body <- Map.lookup ident (lsTop st) -> do
+        -- Top-level RHSs are closed over other tops, never the caller's
+        -- local scope. This tier is straight-line, so a slot written at
+        -- first use dominates all later uses, including shared DAGs.
+        (ops, st1) <- lowerExpr [] body st {lsActive = Set.insert ident (lsActive st)}
+        let slot = lsNext st1
+            st2 = st1 {lsActive = lsActive st, lsNext = slot + 2,
+                       lsComputed = Map.insert ident slot (lsComputed st1)}
+        Right (ops ++ [OStoreLong slot, OLoadLong slot], st2)
+    | otherwise -> Left ("production-rts: free variable " ++ miName ident
+                         ++ " (" ++ kernelCoverage ++ ")")
+lowerExpr env (MApp f args) st = case intClassOpPrimop f args of
+  Just (prim, a, b) -> lowerPrimop env (MPrimOp prim) [a, b] st
+  Nothing -> Left ("production-rts: unsupported application " ++ miName f
     ++ " (" ++ kernelCoverage ++ ")")
 lowerExpr env (MOp op args _ _) st = lowerPrimop env op args st
 lowerExpr env (MLet False binds body) st = lowerLets env binds body st

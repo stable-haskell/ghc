@@ -12,6 +12,10 @@ duplicate modules. Positive (+): allowed refs pass, (+# 40 2) kernel
 prints 42 under HotSpot -Xverify:all against the cached_javac RTS,
 boot jar is deterministic, epoch-shaped, and BootVerifier-clean.
 Negative (-): refused carriers/Evil refs, empty programs, and malformed/mismatched jar epochs all fail closed.
+Guest/host split: the kernel's runnable main is the separate
+``$Host`` launcher (Dispatcher + print); the guest ``Code`` class
+passes the real ``Loader.check``, runs directly and via
+``Dispatcher``, and the host class is refused as a guest.
 """
 from __future__ import annotations
 import glob, hashlib, os, re, shutil, subprocess, sys, tempfile, unittest
@@ -77,6 +81,35 @@ main = getArgs >>= \args -> case args of
     ["epochbad"] -> mapM_ putStrLn [showRes (verifyJarEpoch "not-hex" BS.empty), showRes (verifyJarEpoch (replicate 64 '0') BS.empty)]
     _ -> failWith "usage"
 """
+PROBES = r"""
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Code;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Loader;
+import java.util.zip.ZipFile;
+class LoaderProbe {
+  public static void main(String[] a) throws Exception {
+    try (ZipFile zf = new ZipFile(a[0])) {
+      var e = zf.getEntry(a[1] + ".class");
+      if (e == null) { System.out.println("LOADER-MISSING " + a[1]); System.exit(2); }
+      try { Loader.check(a[1], a[1], zf.getInputStream(e).readAllBytes()); System.out.println("LOADER-OK " + a[1]); }
+      catch (Loader.Rejected r) { System.out.println("LOADER-REJECT " + a[1] + ": " + r.getMessage()); System.exit(3); }
+    }
+  }
+}
+class GuestProbe {
+  public static void main(String[] a) throws Exception {
+    Code code = (Code) Class.forName(a[0]).getDeclaredConstructor().newInstance();
+    Fiber f1 = new Fiber(Abi.DEFAULT_FUEL, 64, false); f1.next = code.info(0);
+    int direct = code.run(0, f1);
+    Fiber f2 = new Fiber(Abi.DEFAULT_FUEL, 64, false); f2.next = code.info(0);
+    int disp = Dispatcher.run(f2);
+    System.out.println("DIRECT " + direct + " " + f1.w[0]);
+    System.out.println("DISPATCH " + disp + " " + f2.w[0]);
+  }
+}
+"""
 DIRS = "mstg clr codegen declscc ghcd jstg llvm wasmgc driver frontend-tools".split()
 PKGS = [x for p in "base bytestring containers directory filepath process unix ghc ghc-boot time".split() for x in ("-package", p)]
 def run(cmd, cwd, timeout=300):
@@ -99,6 +132,8 @@ def build_harness() -> Path:
     assert proc.returncode == 0, (proc.stdout + proc.stderr)[-3000:]
     (BUILD / "harness.sha256").write_text(stamp + "\n", encoding="utf-8"); return BIN
 def rts_cp(jdk: Path) -> str:
+    env = os.environ.get("GHC_JVM_RTS_JAR")
+    if env and Path(env).is_file(): return env
     jar = ROOT / ".build/jvm/ghc-jvm-rts.jar"
     if jar.is_file(): return str(jar)
     srcs = sorted(glob.glob(str(ROOT / "jvm/rts/src/ghcjvm/rts/*.java")))
@@ -109,6 +144,10 @@ class ProdBootLowerTriadTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tmp = tempfile.TemporaryDirectory(prefix="w293-g01-"); cls.addClassCleanup(cls.tmp.cleanup); cls.work = Path(cls.tmp.name)
         cls.bin = build_harness(); cls.jdk = find_jdk(); assert (cls.jdk / "java").is_file(), "temurin java not found"
+        cls.rts = rts_cp(cls.jdk)
+        (cls.work / "Probes.java").write_text(PROBES, encoding="utf-8")
+        p = run([str(cls.jdk / "javac"), "-cp", cls.rts, "-d", str(cls.work / "probe"), str(cls.work / "Probes.java")], cls.work, timeout=120)
+        assert p.returncode == 0, (p.stdout + p.stderr)[-2000:]
     def h(self, *args: str) -> str:
         p = run([str(self.bin), *args], self.work, timeout=300); self.assertEqual(p.returncode, 0, p.stderr[-1000:]); return p.stdout.strip()
     def left(self, out: str, needle: str) -> None:
@@ -121,8 +160,16 @@ class ProdBootLowerTriadTest(unittest.TestCase):
     def test_positive_kernel_and_boot_jar(self) -> None:
         self.assertEqual(self.h("syn", "hs/main/M", "java/lang/String"), "RIGHT")
         jar = self.work / "kernel.jar"; self.assertEqual(self.h("kernel", str(jar)), "KERNEL-OK")
-        out = run([str(self.jdk / "java"), "-Xverify:all", "-cp", f"{rts_cp(self.jdk)}:{jar}", "mstg.prod.W293q"], self.work, timeout=120)
+        guest, host = "mstg/prod/W293q", "mstg/prod/W293q$Host"
+        chk = run([str(self.jdk / "java"), "-Xverify:all", "-cp", f"{self.rts}:{self.work / 'probe'}", "LoaderProbe", str(jar), guest], self.work, timeout=120)
+        self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr); self.assertIn("LOADER-OK " + guest, chk.stdout)
+        rej = run([str(self.jdk / "java"), "-Xverify:all", "-cp", f"{self.rts}:{self.work / 'probe'}", "LoaderProbe", str(jar), host], self.work, timeout=120)
+        self.assertEqual(rej.returncode, 3, rej.stdout + rej.stderr)
+        out = run([str(self.jdk / "java"), "-Xverify:all", "-cp", f"{self.rts}:{jar}", "mstg.prod.W293q$Host"], self.work, timeout=120)
         self.assertEqual(out.returncode, 0, out.stderr[-1000:]); self.assertEqual(out.stdout.strip(), "42")
+        probe = run([str(self.jdk / "java"), "-Xverify:all", "-cp", f"{self.rts}:{self.work / 'probe'}:{jar}", "GuestProbe", "mstg.prod.W293q"], self.work, timeout=120)
+        self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
+        self.assertEqual(probe.stdout.strip(), "DIRECT 8 42\nDISPATCH 8 42")
         boot = self.work / "boot.jar"; epoch = self.h("bootok", str(boot))
         self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", epoch), epoch)
         boot2 = self.work / "boot2.jar"; self.assertEqual(self.h("bootok", str(boot2)), epoch)

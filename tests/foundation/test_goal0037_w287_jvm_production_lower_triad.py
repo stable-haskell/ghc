@@ -13,7 +13,11 @@ quot64 print unsigned results under ``-Xverify:all`` against the real
 production RTS jar, signed ``quotInt#``(-1,7)=0 unchanged, 32767 NULs
 (65534 bytes) accepted, jars deterministic. Negative (-): 65535 NULs
 refused, unknown primop and wrong-arity ``quotWord#`` refused,
-``unsignedDivRemCall`` never resolves signed ``quotInt#``.
+``unsignedDivRemCall`` never resolves signed ``quotInt#``. Guest/host
+split: the runnable main class is the separate ``$Host`` launcher;
+the guest ``Code`` class is checked with the real ``Loader.check``,
+run directly and via ``Dispatcher``, and refused as a guest when the
+host class is presented instead.
 """
 from __future__ import annotations
 import glob, hashlib, os, shutil, subprocess, sys, tempfile, unittest
@@ -57,6 +61,35 @@ main :: IO (); main = getArgs >>= \\args -> case args of
   ["limits"] -> mapM_ putStrLn [showRes (C.checkUtf8Limit "t" (replicate 32767 '\\0')), showRes (C.checkUtf8Limit "t" (replicate 65535 '\\0')), show (P.unsignedDivRemCall "quotWord64#"), show (P.unsignedDivRemCall "quotInt#"), show (P.isUnsignedDivRemOp "remWord64#"), show P.unsignedDivRemOps]
   _ -> failWith "usage"
 """.replace("MAXW", MAXW)
+PROBES = r"""
+import ghcjvm.rts.Abi;
+import ghcjvm.rts.Code;
+import ghcjvm.rts.Dispatcher;
+import ghcjvm.rts.Fiber;
+import ghcjvm.rts.Loader;
+import java.util.zip.ZipFile;
+class LoaderProbe {
+  public static void main(String[] a) throws Exception {
+    try (ZipFile zf = new ZipFile(a[0])) {
+      var e = zf.getEntry(a[1] + ".class");
+      if (e == null) { System.out.println("LOADER-MISSING " + a[1]); System.exit(2); }
+      try { Loader.check(a[1], a[1], zf.getInputStream(e).readAllBytes()); System.out.println("LOADER-OK " + a[1]); }
+      catch (Loader.Rejected r) { System.out.println("LOADER-REJECT " + a[1] + ": " + r.getMessage()); System.exit(3); }
+    }
+  }
+}
+class GuestProbe {
+  public static void main(String[] a) throws Exception {
+    Code code = (Code) Class.forName(a[0]).getDeclaredConstructor().newInstance();
+    Fiber f1 = new Fiber(Abi.DEFAULT_FUEL, 64, false); f1.next = code.info(0);
+    int direct = code.run(0, f1);
+    Fiber f2 = new Fiber(Abi.DEFAULT_FUEL, 64, false); f2.next = code.info(0);
+    int disp = Dispatcher.run(f2);
+    System.out.println("DIRECT " + direct + " " + f1.w[0]);
+    System.out.println("DISPATCH " + disp + " " + f2.w[0]);
+  }
+}
+"""
 DIRS = ["native-hs/mstg", "native-hs/codegen", "native-hs/driver", "native-hs/jstg"]
 PKGS = [x for p in "base bytestring containers directory filepath process unix".split() for x in ("-package", p)]
 def run(cmd, cwd, timeout=300):
@@ -79,6 +112,8 @@ def build_harness() -> Path:
     assert proc.returncode == 0, (proc.stdout + proc.stderr)[-3000:]
     (BUILD / "harness.sha256").write_text(stamp + "\n", encoding="utf-8"); return BIN
 def rts_cp(jdk: Path) -> str:
+    env = os.environ.get("GHC_JVM_RTS_JAR")
+    if env and Path(env).is_file(): return env
     jar = ROOT / ".build/jvm/ghc-jvm-rts.jar"
     if jar.is_file(): return str(jar)
     srcs = sorted(glob.glob(str(ROOT / "jvm/rts/src/ghcjvm/rts/*.java")))
@@ -89,13 +124,26 @@ class ProductionLowerTriadTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tmp = tempfile.TemporaryDirectory(prefix="w287-g03-"); cls.addClassCleanup(cls.tmp.cleanup); cls.work = Path(cls.tmp.name)
         cls.bin = build_harness(); cls.jdk = find_jdk(); assert (cls.jdk / "java").is_file(), "temurin java not found"
+        cls.rts = rts_cp(cls.jdk)
+        (cls.work / "Probes.java").write_text(PROBES, encoding="utf-8")
+        p = run([str(cls.jdk / "javac"), "-cp", cls.rts, "-d", str(cls.work / "probe"), str(cls.work / "Probes.java")], cls.work, timeout=120)
+        assert p.returncode == 0, (p.stdout + p.stderr)[-2000:]
     def harness(self, *args: str):
         return run([str(self.bin), *args], self.work, timeout=300)
     def run_kernel(self, mode: str) -> str:
         jar = self.work / f"{mode}.jar"
         p = self.harness("kernel", mode, str(jar)); self.assertEqual(p.returncode, 0, p.stderr[-1000:]); self.assertIn("KERNEL-OK", p.stdout)
-        out = run([str(self.jdk / "java"), "-Xverify:all", "-cp", f"{rts_cp(self.jdk)}:{jar}", "mstg.prod.W287q"], self.work, timeout=120)
-        self.assertEqual(out.returncode, 0, out.stderr[-1000:]); return out.stdout.strip()
+        guest, host = "mstg/prod/W287q", "mstg/prod/W287q$Host"
+        chk = run([str(self.jdk / "java"), "-Xverify:all", "-cp", f"{self.rts}:{self.work / 'probe'}", "LoaderProbe", str(jar), guest], self.work, timeout=120)
+        self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr); self.assertIn("LOADER-OK " + guest, chk.stdout)
+        rej = run([str(self.jdk / "java"), "-Xverify:all", "-cp", f"{self.rts}:{self.work / 'probe'}", "LoaderProbe", str(jar), host], self.work, timeout=120)
+        self.assertEqual(rej.returncode, 3, rej.stdout + rej.stderr)
+        out = run([str(self.jdk / "java"), "-Xverify:all", "-cp", f"{self.rts}:{jar}", "mstg.prod.W287q$Host"], self.work, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr[-1000:]); want = out.stdout.strip()
+        probe = run([str(self.jdk / "java"), "-Xverify:all", "-cp", f"{self.rts}:{self.work / 'probe'}:{jar}", "GuestProbe", "mstg.prod.W287q"], self.work, timeout=120)
+        self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
+        self.assertEqual(probe.stdout.strip(), f"DIRECT 8 {want}\nDISPATCH 8 {want}")
+        return want
     def test_regression_unsigned_word_div_rem_slice1(self) -> None:
         self.assertEqual(self.run_kernel("quot"), "2635249153387078802")
         self.assertEqual(self.run_kernel("rem"), "1")

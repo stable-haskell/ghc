@@ -64,6 +64,8 @@ import JarWriter (ZipEntryRaw (..), readZipEntriesRaw)
 import JvmProductionLower
   ( ProductionProgram (..)
   , lowerProductionModule
+  , productionCodeClass
+  , productionHostClass
   , productionMainClass
   , productionJar
   )
@@ -401,21 +403,34 @@ compileKernel ctx toolchain tag expr = do
             check ref ("kernel:lower:" ++ tag ++ ": " ++ take 300 why) False
             return Nothing
           Right prog -> do
-            let cls = productionMainClass post
-            checkEq ref ("kernel:main-class:" ++ tag) ("mstg/prod/K") cls
-            checkEq ref ("kernel:one-class:" ++ tag) 1 (length (prodClasses prog))
-            case prodClasses prog of
-              [(_, bytes)] -> do
+            -- Guest and host are separate classes (see Note
+            -- [Loader Compatibility of the Slice-1 Code Class] in
+            -- JvmProductionLower): the guest Code class is
+            -- Loader-checkable and references no Dispatcher/host
+            -- owners; the $Host launcher (the main class) carries
+            -- Dispatcher dispatch and the StackMapTable.
+            let guestCls = productionCodeClass post
+                hostCls = productionHostClass post
+            checkEq ref ("kernel:guest-class:" ++ tag) "mstg/prod/K" guestCls
+            checkEq ref ("kernel:host-class:" ++ tag) "mstg/prod/K$Host" hostCls
+            checkEq ref ("kernel:main-class:" ++ tag) hostCls (productionMainClass post)
+            checkEq ref ("kernel:prod-main:" ++ tag) hostCls (prodMainClass prog)
+            checkEq ref ("kernel:two-class:" ++ tag) 2 (length (prodClasses prog))
+            case (lookup guestCls (prodClasses prog), lookup hostCls (prodClasses prog)) of
+              (Just bytes, Just hostBytes) -> do
                 let magic = BS.take 4 bytes
                 checkEq ref ("kernel:magic:" ++ tag) (BS.pack [0xCA, 0xFE, 0xBA, 0xBE]) magic
                 let ver = BS.take 4 (BS.drop 4 bytes)
                 checkEq ref ("kernel:version-v69:" ++ tag) (BS.pack [0, 0, 0, 69]) ver
-                check ref ("kernel:no-bridge-rt:" ++ tag) (not (hasBridge bytes))
-                check ref ("kernel:refs-code:" ++ tag) (hasSub bytes "ghcjvm/rts/Code")
-                check ref ("kernel:refs-info:" ++ tag) (hasSub bytes "ghcjvm/rts/Info")
-                check ref ("kernel:refs-fiber:" ++ tag) (hasSub bytes "ghcjvm/rts/Fiber")
-                check ref ("kernel:refs-dispatcher:" ++ tag) (hasSub bytes "ghcjvm/rts/Dispatcher")
-                check ref ("kernel:has-smt:" ++ tag) (hasSub bytes "StackMapTable")
+                check ref ("kernel:guest-no-bridge-rt:" ++ tag) (not (hasBridge bytes))
+                check ref ("kernel:host-no-bridge-rt:" ++ tag) (not (hasBridge hostBytes))
+                check ref ("kernel:guest-refs-code:" ++ tag) (hasSub bytes "ghcjvm/rts/Code")
+                check ref ("kernel:guest-refs-info:" ++ tag) (hasSub bytes "ghcjvm/rts/Info")
+                check ref ("kernel:guest-refs-fiber:" ++ tag) (hasSub bytes "ghcjvm/rts/Fiber")
+                check ref ("kernel:guest-no-dispatcher:" ++ tag) (not (hasSub bytes "ghcjvm/rts/Dispatcher"))
+                check ref ("kernel:guest-no-system:" ++ tag) (not (hasSub bytes "java/lang/System"))
+                check ref ("kernel:host-refs-dispatcher:" ++ tag) (hasSub hostBytes "ghcjvm/rts/Dispatcher")
+                check ref ("kernel:host-has-smt:" ++ tag) (hasSub hostBytes "StackMapTable")
                 check ref ("kernel:prod-gate:" ++ tag) (assertNoBridgeRt (prodClasses prog) == Right ())
                 case productionJar prog of
                   Left why -> do
@@ -427,7 +442,7 @@ compileKernel ctx toolchain tag expr = do
                     check ref ("kernel:jar-nonempty:" ++ tag) (not (BS.null jar))
                     return (Just (prog, jarPath))
               _ -> do
-                check ref ("kernel:one-class:" ++ tag) False
+                check ref ("kernel:guest-host-pair:" ++ tag) False
                 return Nothing
   where
     hasBridge bytes = hasSub bytes "bridge/rt/"
@@ -435,18 +450,29 @@ compileKernel ctx toolchain tag expr = do
       let text = map (toEnum . fromEnum) (BS.unpack bytes) :: String
       in needle `isInfixOf` text
 
--- | @javap -v -c@ structural proof: the class extends the production
--- @Code@ hierarchy and references no toy runtime.
-javapLeg :: Ctx -> String -> FilePath -> String -> IO ()
-javapLeg ctx tag jarPath mainDot = do
+-- | @javap -v -c@ structural proof, guest and host separately: the
+-- guest extends the production @Code@ hierarchy, runs on a @Fiber@,
+-- and references no toy runtime and no host owners; the host
+-- launcher carries @main@ and the @Dispatcher@ call.
+javapLeg :: Ctx -> String -> FilePath -> String -> String -> IO ()
+javapLeg ctx tag jarPath guestDot hostDot = do
   let ref = cxRef ctx
-  out <- runBounded ref ("javap:" ++ tag) 60 (cxJavap ctx) ["-v", "-c", "-cp", jarPath, mainDot]
-  case out of
+  guest <- runBounded ref ("javap-guest:" ++ tag) 60 (cxJavap ctx) ["-v", "-c", "-cp", jarPath, guestDot]
+  case guest of
     Just (ExitSuccess, text, _) -> do
-      check ref ("javap:code:" ++ tag) ("ghcjvm/rts/Code" `isInfixOf` text)
-      check ref ("javap:run-fiber:" ++ tag) ("run(int, ghcjvm.rts.Fiber)" `isInfixOf` text)
-      check ref ("javap:no-bridge:" ++ tag) (not ("bridge/rt" `isInfixOf` text))
-    Just (code, _, err) -> check ref ("javap:exit:" ++ tag ++ " (" ++ show code ++ "): " ++ take 200 err) False
+      check ref ("javap:guest-code:" ++ tag) ("ghcjvm/rts/Code" `isInfixOf` text)
+      check ref ("javap:guest-run-fiber:" ++ tag) ("run(int, ghcjvm.rts.Fiber)" `isInfixOf` text)
+      check ref ("javap:guest-no-bridge:" ++ tag) (not ("bridge/rt" `isInfixOf` text))
+      check ref ("javap:guest-no-dispatcher:" ++ tag) (not ("ghcjvm/rts/Dispatcher" `isInfixOf` text))
+    Just (code, _, err) -> check ref ("javap:guest-exit:" ++ tag ++ " (" ++ show code ++ "): " ++ take 200 err) False
+    Nothing -> return ()
+  host <- runBounded ref ("javap-host:" ++ tag) 60 (cxJavap ctx) ["-v", "-c", "-cp", jarPath, hostDot]
+  case host of
+    Just (ExitSuccess, text, _) -> do
+      check ref ("javap:host-main:" ++ tag) ("main(java.lang.String[])" `isInfixOf` text)
+      check ref ("javap:host-dispatcher:" ++ tag) ("ghcjvm/rts/Dispatcher" `isInfixOf` text)
+      check ref ("javap:host-no-bridge:" ++ tag) (not ("bridge/rt" `isInfixOf` text))
+    Just (code, _, err) -> check ref ("javap:host-exit:" ++ tag ++ " (" ++ show code ++ "): " ++ take 200 err) False
     Nothing -> return ()
 
 -- | Live leg: run the production jar on the production RTS classes
@@ -514,13 +540,18 @@ linkLegs ctx prog = do
           Left why -> check ref ("drvlink:jar-list:" ++ tag ++ ": " ++ take 200 why) False
           Right entries -> do
             let paths = sort (map zerPath entries)
-            check ref ("drvlink:jar-one-class:" ++ tag) (length paths == 1)
-            case paths of
-              [clsPath] -> do
+                hosts = [p | p <- paths, "$Host.class" `isSuffixOf` p]
+                guests = [p | p <- paths, not ("$Host.class" `isSuffixOf` p)]
+            check ref ("drvlink:jar-guest-host-pair:" ++ tag)
+              (length paths == 2 && length hosts == 1 && length guests == 1)
+            case (guests, hosts) of
+              ([clsPath], [hostPath]) -> do
                 check ref ("drvlink:jar-canonical:" ++ tag)
-                  ("mstg/prod/" `isPrefixOf` clsPath && ".class" `isSuffixOf` clsPath)
-                check ref ("drvlink:jar-no-bridge:" ++ tag) (not ("bridge/rt" `isInfixOf` clsPath))
-                let mainDot = map dotForSlash (take (length clsPath - length ".class") clsPath)
+                  ("mstg/prod/" `isPrefixOf` clsPath && ".class" `isSuffixOf` clsPath
+                   && dropHostSuffix (take (length hostPath - length ".class") hostPath)
+                      == take (length clsPath - length ".class") clsPath)
+                check ref ("drvlink:jar-no-bridge:" ++ tag) (not (any ("bridge/rt" `isInfixOf`) paths))
+                let mainDot = map dotForSlash (take (length hostPath - length ".class") hostPath)
                 want <- nativeOracle ctx ("drv-" ++ tag) expr
                 case want of
                   Nothing -> return ()
@@ -533,7 +564,7 @@ linkLegs ctx prog = do
                       Just (code, _, err) ->
                         check ref ("drvlink:live-exit:" ++ tag ++ " (" ++ show code ++ "): " ++ take 300 err) False
                       Nothing -> return ()
-              _ -> check ref ("drvlink:jar-one-class:" ++ tag) False
+              _ -> check ref ("drvlink:jar-guest-host-pair:" ++ tag) False
       Just (code, _, err) ->
         check ref ("drvlink:exit:" ++ tag ++ " (" ++ show code ++ "): " ++ take 300 err) False
       Nothing -> return ()
@@ -578,6 +609,13 @@ linkLegs ctx prog = do
         in case mains of
           [clsPath] -> Right (map dotForSlash clsPath)
           _ -> Left ("want one bridge main, got: " ++ show (take 5 mains))
+
+-- | Guest binary name for a production program: its host main
+-- class (@<guest>$Host@) without the @$Host@ suffix.
+dropHostSuffix :: String -> String
+dropHostSuffix name
+  | "$Host" `isSuffixOf` name = take (length name - length "$Host") name
+  | otherwise = name
 
 -- | Binary-name separator to dotted class name.
 dotForSlash :: Char -> Char
@@ -835,9 +873,10 @@ main = do
               case mProg of
                 Nothing -> return ()
                 Just (prog, jarPath) -> do
-                  let mainDot = map dotForSlash (prodMainClass prog)
-                  javapLeg ctx tag jarPath mainDot
-                  liveLeg ctx tag expr jarPath mainDot
+                  let hostDot = map dotForSlash (prodMainClass prog)
+                      guestDot = map dotForSlash (dropHostSuffix (prodMainClass prog))
+                  javapLeg ctx tag jarPath guestDot hostDot
+                  liveLeg ctx tag expr jarPath hostDot
             putStrLn "-- unified driver --"
             prog <- stageBindist ctx
             linkLegs ctx prog

@@ -69,9 +69,22 @@ class ProductionDriver(unittest.TestCase):
             f"module Value where\nentry :: Int\nentry = {expr}\n")
 
     def test_regression_real_source_64bit(self):
-        self.source("65536 * 65536")
-        self.compile("--target=jvm", ABI, "-O1", "-o", "program.jar", "Value.hs")
-        self.check_jar(4294967296)
+        for expr, expected in (("2147483647", 2147483647), ("2147483647 + 1", 2147483648),
+                               ("4294967295", 4294967295), ("65536 * 65536", 4294967296)):
+            self.source(expr)
+            for opt in ("-O0", "-O1"):
+                with self.subTest(expr=expr, opt=opt):
+                    self.compile("--target=jvm", ABI, opt, "-o", "program.jar", "Value.hs")
+                    self.check_jar(expected)
+
+    def test_negative_forged_dictionary_owner(self):
+        self.source("2147483647 + 1")
+        ir = self.compile("--dump-mstg", "-", "-O0", "Value.hs").stdout
+        self.assertIn(b"GHC.Internal.Num", ir)
+        forged = ir.replace(b"GHC.Internal.Num", b"Foo.Internal.Num")
+        bad = self.compile("--from-mstg", "-", "--to-target=jvm", ABI, stdin=forged, ok=False)
+        self.assertIn(b"unsupported application", bad.stderr)
+        self.assertEqual(b"", bad.stdout)
 
     def test_positive_pipe_and_make(self):
         self.source("4294967295")
