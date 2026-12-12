@@ -3576,7 +3576,19 @@ lowerWordCase :: MCtx -> LEnv -> MstgExpr -> MstgIdent
 lowerWordCase ctx env scrut binder litAlts defBody res = do
   vals <- litVals
   case scrut of
-    MApp callee args -> do
+    MApp {} -> viaReturn vals
+    MCase {} -> viaReturn vals
+    MOp op _ _ _ | Just _ <- tagPrimopName op -> viaReturn vals
+    MVar v -> dispatchInline vals (lowerWArg ctx env (MVarArg v))
+    MLit lit@(NumberLit _ _) -> dispatchInline vals (scrutLitOps lit)
+    MLit lit@(CharLit _) -> dispatchInline vals (scrutLitOps lit)
+    MOp op args _ _ -> dispatchInline vals (lowerClosurePrimop ctx env op args)
+    _ -> refuseGen "word scrutinee shape"
+  where
+    -- A nested case or dataToTag# may evaluate a thunk, resume,
+    -- or raise. Its result travels through the same return point
+    -- as an application, never on the JVM operand stack.
+    viaReturn vals = do
       (prelude, _rLabel) <- nonTailPrelude ctx ResW "wcase" env $ \envA -> do
         slot <- freshSlot SLong
         let envB = extendEnv [(binder, LWParam slot)] envA
@@ -3584,15 +3596,8 @@ lowerWordCase ctx env scrut binder litAlts defBody res = do
                     , CPushInt 0, CALoadW, CStoreLong slot ]
         ops <- dispatchWord slot envB vals
         GenM (\st -> Right (loadW ++ ops, st))
-      transfer <- lowerAppTail ctx env callee args ResW
+      transfer <- lowerTail ctx env scrut ResW
       GenM (\st -> Right (prelude ++ transfer, st))
-    MVar v -> dispatchInline vals (lowerWArg ctx env (MVarArg v))
-    MLit lit@(NumberLit _ _) -> dispatchInline vals (scrutLitOps lit)
-    MLit lit@(CharLit _) -> dispatchInline vals (scrutLitOps lit)
-    MOp op args _ _ -> dispatchInline vals (lowerClosurePrimop ctx env op args)
-    MCase {} -> refuseGen "nested word case"
-    _ -> refuseGen "word scrutinee shape"
-  where
     scrutLitOps lit = do
       n <- liftEither (litWord64 lit)
       GenM (\st -> Right ([CPushLong n], st))
@@ -4824,6 +4829,10 @@ primopOps name vals = case name of
   "negateInt#" -> straight [CLNeg]
   "quotInt#" -> straight [CLDiv]
   "remInt#" -> straight [CLRem]
+  "andI#" -> straight [CLAnd]
+  "orI#" -> straight [CLOr]
+  "xorI#" -> straight [CLXor]
+  "notI#" -> straight [CPushLong (-1), CLXor]
   "and#" -> straight [CLAnd]
   "or#" -> straight [CLOr]
   "xor#" -> straight [CLXor]
@@ -4918,6 +4927,7 @@ primopArity name
   where
     binaryNames =
       [ "+#", "-#", "*#", "quotInt#", "remInt#", "and#", "or#", "xor#"
+      , "andI#", "orI#", "xorI#"
       , "plusWord#", "subWord#", "timesWord#", "andWord#", "orWord#"
       , "xorWord#", "minusWord#", "mulWord#", "plusWord64#", "subWord64#"
       , "timesWord64#", "and64#", "or64#", "xor64#"
@@ -4925,7 +4935,7 @@ primopArity name
       , "uncheckedShiftRA#", "uncheckedShiftRA64#", "uncheckedShiftL64#"
       , "uncheckedShiftRL64#", "uncheckedShiftL#", "uncheckedShiftRL#" ]
     unaryNames =
-      [ "negateInt#", "not#", "notWord#", "not64#"
+      [ "negateInt#", "notI#", "not#", "notWord#", "not64#"
       , "int2Word#", "word2Int#", "ord#", "chr#"
       , "negateDouble#", "fabsDouble#", "negateFloat#", "fabsFloat#"
       , "castDoubleToWord64#", "castWord64ToDouble#"
@@ -5324,8 +5334,33 @@ lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) 
     callIt = do
       resolved <- resolveCallee ctx env callee
       case resolved of
-        Left cal -> lowerCallTail ctx env cal args res
+        Left cal -> case liftedResultArity of
+          Just arity | arity > 0 && length args > arity -> do
+            -- See Note [Oversaturated known calls].
+            let (direct, surplus) = splitAt arity args
+            lanes <- mapM (hoLaneOfArg ctx env) surplus
+            frames <- mapM (hoFrameOps ctx env) (reverse (zip surplus lanes))
+            transfer <- lowerCallTail ctx env cal direct ResR
+            pure (concat frames ++ transfer)
+          _ -> lowerCallTail ctx env cal args res
         Right loc -> lowerHigherOrderTail ctx env loc args res
+
+    -- Note [Oversaturated known calls]
+    -- A dictionary selector often takes just its dictionary and
+    -- returns the selected function, e.g. Ix.rangeSize. Keep its own
+    -- argument stores and fuel check. The extra arguments apply to the
+    -- returned *value*, with the leftmost argument on top of the
+    -- explicit stack. A reference register alone is insufficient
+    -- evidence: Addr# and unlifted objects also use reference lanes.
+    -- Local shadowing must not inherit the global signature.
+    liftedResultArity
+      | Just _ <- lookup key (leLocs env) = Nothing
+      | Just cb <- Map.lookup key (mcTops ctx)
+      , cbResReps cb == Just ["lifted"] = Just (cbArity cb)
+      | Just (_, row) <- matchImportIdx ctx callee
+      , irResReps row == Just ["lifted"] = Just (irArity row)
+      | otherwise = Nothing
+      where key = locKey callee
 
 -- | Whether an argument is the erased state token: a variable bound
 -- to a void formal ('LVoid'), or a global whose FULL identity matches

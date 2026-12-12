@@ -132,6 +132,69 @@ class LinkabiProductionTriadTest(unittest.TestCase):
         for given, want in (("41", "42"), ("4294967295", "4294967296"), ("9223372036854775807", "-9223372036854775808")):
             self.assertEqual(self.java("ghcjvm.rts.Main", "two.jar", "UMain.entry", given).strip(), want)
 
+    def test_oversaturated_selector(self):
+        # The first argument chooses a function. The remaining two
+        # arguments apply to that function, in order. A swap changes
+        # the sign and omitting the apply frames returns a closure.
+        src = """{-# LANGUAGE MagicHash, NoImplicitPrelude #-}
+module Select where
+import GHC.Prim
+data Op = Op (Int# -> Int# -> Int#)
+{-# NOINLINE select #-}
+select :: Op -> Int# -> Int# -> Int#
+select (Op f) = f
+minus :: Int# -> Int# -> Int#
+minus a b = a -# b
+entry :: Int# -> Int#
+entry x = select (Op minus) x 3#
+"""
+        path = self.cwd / "Select.hs"
+        path.write_text(src, encoding="utf-8")
+        self.compile("Select.hs")
+        with zipfile.ZipFile(self.cwd / "two.jar") as jar:
+            manifest = json.loads(jar.read("hs/main/Select.link.json"))
+            selector = next(b for b in manifest["bindings"] if b["id"]["name"] == "select")
+            self.assertEqual(selector["arity"], 1)
+            self.assertIn(b"ghcjvm/rts/ApplyFrame", jar.read("hs/main/Select.class"))
+        self.assertIn("LOADER-OK hs/main/Select",
+                      self.java("LoaderProbe", "two.jar", "hs/main/Select"))
+        for x, want in [(45, 42), (-1, -4), (-(1 << 63), (1 << 63) - 3)]:
+            actual = self.java("ghcjvm.rts.Main", "two.jar", "Select.entry", str(x))
+            self.assertEqual(actual.strip(), str(want))
+        path.write_text(src.replace("x 3#", "x 3# 4#"), encoding="utf-8")
+        self.compile("Select.hs", ok=False)
+
+    def test_signed_bitops_and_nested_cases(self):
+        src = """{-# LANGUAGE MagicHash, NoImplicitPrelude #-}
+module WordCases where
+import GHC.Prim
+data T = A | B
+entry :: Int# -> Int#
+entry x = case andI# x 1# of
+  0# -> xorI# (orI# x 1#) 3#
+  _ -> notI# x
+tag :: T -> Int#
+tag t = case dataToTagSmall# t of
+  0# -> 44#
+  _ -> 88#
+check :: Int# -> Int#
+check x = tag (case x of { 0# -> A; _ -> B })
+"""
+        path = self.cwd / "WordCases.hs"
+        path.write_text(src, encoding="utf-8")
+        self.compile("WordCases.hs")
+        self.assertIn("LOADER-OK hs/main/WordCases",
+                      self.java("LoaderProbe", "two.jar", "hs/main/WordCases"))
+        for x in [-(1 << 63), -1, 0, 1, (1 << 62), (1 << 63) - 1]:
+            expected = ~x if x & 1 else (x | 1) ^ 3
+            self.assertEqual(self.java("ghcjvm.rts.Main", "two.jar", "WordCases.entry",
+                                       str(x)).strip(), str(expected))
+        for x, expected in [(0, 44), (1, 88)]:
+            self.assertEqual(self.java("ghcjvm.rts.Main", "two.jar", "WordCases.check",
+                                       str(x)).strip(), str(expected))
+        path.write_text(src.replace("andI# x 1#", "andI# A 1#"), encoding="utf-8")
+        self.compile("WordCases.hs", ok=False)
+
     def test_negative_duplicate_and_unresolved_refused(self):
         self.compile("ULib.hs", "ULib.hs", ok=False)
         # Hide the dependency. The pinned frontend resolves home
