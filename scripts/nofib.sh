@@ -3,7 +3,7 @@
 # Thin nofib entrypoint (INV-QUAL-008): one wrapper, zero dropped flags.
 #
 # Usage: nofib.sh <variant>@<gitrev> [fast|norm|slow] [--dry-run] [--out FILE]
-#          [--allow-dirty] [--allow-no-git] [-- <extra runner args...>]
+#          [--allow-dirty] [--allow-no-git] [--use-exe-ghc] [-- <extra ...>]
 #
 # JVM variants (temurin, temurin-jar, graal, graal-jar) run through
 # scripts/run_nofib.py --speed <speed> --jvm {temurin|graal}.
@@ -19,14 +19,14 @@ source "${ENTRYPOINT_SCRIPT_DIR}/_entrypoint_common.sh"
 
 nofib_usage() {
   cat >&2 <<'EOF'
-usage: nofib.sh <variant>@<gitrev> [fast|norm|slow] [--dry-run] [--out FILE] [--allow-dirty] [--allow-no-git] [-- <extra runner args...>]
+usage: nofib.sh <variant>@<gitrev> [fast|norm|slow] [--dry-run] [--out FILE] [--allow-dirty] [--allow-no-git] [--use-exe-ghc] [-- <extra runner args...>]
   variant: temurin | temurin-jar | graal | graal-jar | llvm | llvm-pb | wasmgc | clr | clr-net10
   speed:   fast (default) | norm | slow
 EOF
   exit 2
 }
 
-SPEC="" SPEED="fast" DRY_RUN=0 OUT_FILE="" ALLOW_DIRTY=0 ALLOW_NO_GIT=0 SEEN_DASHDASH=0
+SPEC="" SPEED="fast" DRY_RUN=0 OUT_FILE="" ALLOW_DIRTY=0 ALLOW_NO_GIT=0 SEEN_DASHDASH=0 USE_EXE_GHC=0
 EXTRA=()
 for arg in "$@"; do
   if [[ "${SEEN_DASHDASH}" == "1" ]]; then
@@ -38,6 +38,7 @@ for arg in "$@"; do
     --out) OUT_FILE="__want_value__" ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
     --allow-no-git) ALLOW_NO_GIT=1 ;;
+    --use-exe-ghc) USE_EXE_GHC=1 ;;
     --) SEEN_DASHDASH=1 ;;
     --help | -h) nofib_usage ;;
     --*)
@@ -100,6 +101,25 @@ if [[ -z "${OUT_FILE}" ]]; then
   OUT_FILE="${REPO}/nofib-out/nofib-${VARIANT}-${SPEED}.json"
 fi
 
+# Unified exe:ghc leg (Goal 0037 M2): fail closed when stage1/ghc absent.
+if [[ "${USE_EXE_GHC}" == "1" ]]; then
+  export GHC_JVM_USE_EXE_GHC=1
+  EXE_GHC_BIN=""
+  for cand in "${GHC_JVM_EXE_GHC:-}" "${REPO}/.build/goal0037/stage1/ghc"; do
+    if [[ -n "${cand}" && -x "${cand}" ]]; then EXE_GHC_BIN="${cand}"; break; fi
+  done
+  if [[ -z "${EXE_GHC_BIN}" ]]; then
+    common="$(git -C "${REPO}" rev-parse --git-common-dir 2>/dev/null || true)"
+    [[ -n "${common}" ]] || entry_fail "--use-exe-ghc: cannot locate git common dir for stage1/ghc"
+    case "${common}" in /*) ;; *) common="${REPO}/${common}" ;; esac
+    main_repo="$(cd "${common}/.." && pwd)"
+    cand="${main_repo}/.build/goal0037/stage1/ghc"
+    [[ -x "${cand}" ]] && EXE_GHC_BIN="${cand}"
+  fi
+  [[ -n "${EXE_GHC_BIN}" ]] || entry_fail "--use-exe-ghc: stage1/ghc not found (set GHC_JVM_EXE_GHC or build stage1)"
+  export GHC_JVM_EXE_GHC="${EXE_GHC_BIN}"
+fi
+
 CMD=()
 if [[ -n "${JVM_FLAVOR}" ]]; then
   JAVA_HOME_RESOLVED="$(entry_resolve_jdk "${JVM_FLAVOR}")"
@@ -107,6 +127,7 @@ if [[ -n "${JVM_FLAVOR}" ]]; then
   entry_check_jvm_build_fresh >/dev/null
   CMD=(python3 "${RUN_NOFIB}" --speed "${SPEED}" --jvm "${JVM_FLAVOR}"
     --java "${JAVA_HOME_RESOLVED}/bin/java" --out "${OUT_FILE}")
+  [[ "${USE_EXE_GHC}" == "1" ]] && CMD+=(--use-exe-ghc)
 else
   COMPILER_BIN="$(entry_check_native_cli_fresh)"
   CMD=(python3 "${RUN_MULTI}" --backend "${BACKEND}" --speed "${SPEED}"
@@ -137,6 +158,7 @@ variant: ${VARIANT}
 speed: ${SPEED}
 PIN_SHA: $(git rev-parse HEAD 2>/dev/null || printf 'no-git')
 JAVA_HOME=${JAVA_HOME:-}
+GHC_JVM_USE_EXE_GHC=${GHC_JVM_USE_EXE_GHC:-} GHC_JVM_EXE_GHC=${GHC_JVM_EXE_GHC:-}
 CMD: ${CMD[*]}
 EOF
   exit 0

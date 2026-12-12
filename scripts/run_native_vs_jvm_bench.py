@@ -113,12 +113,15 @@ from compile_adapters import (  # noqa: E402
     SOURCE_REPO as FULL_BACKEND_SOURCE_REPO,
     CompileFailed,
     CompileRefused,
+    ExeGhcDriver,
     FullBackendDriver,
     artifact_footprint,
     boot_archive_provenance,
     build_command,
     build_composite_steps,
     ensure_fresh_boot_archive,
+    exe_ghc_enabled,
+    exe_ghc_provenance,
     frontend_cotune_enabled,
     full_backend_provenance,
     generate_exports_stub_text,
@@ -1246,6 +1249,7 @@ def compile_cell(
     scope: str = "backend",
     prune: str = "host-assisted",
     compiler_java_opts: Sequence[str] | None = None,
+    use_exe_ghc: bool | None = None,
 ) -> dict:
     """Time one compilation through the selected category (Section 10).
 
@@ -1380,6 +1384,31 @@ def compile_cell(
                 scope="backend", prune=prune, profile=profile,
             )
             outcome = _timed(argv)
+        elif compiler == "jvm-exe-ghc" or (
+            compiler == "jvm-full-backend" and exe_ghc_enabled(use_exe_ghc)
+        ):
+            # Unified exe:ghc path (Goal 0037 M2): .hs -> .jar via
+            # stage1/ghc --target=jvm in-process, zero jvm/compiler
+            # subprocesses. Canonical provenance fields are untouched.
+            start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+            driver = ExeGhcDriver(entry="main")
+            driver.start()
+            _staging, hs_files, _c_files = _stage_full_backend_sources(
+                cell, build_dir
+            )
+            result = driver.compile(
+                hs_files, build_dir / "program.jar", opt=opt,
+                include_dirs=harness_include_dirs(cell),
+                timeout_s=timeout_s,
+            )
+            wall_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns
+            outcome = {
+                "wall_ns": wall_ns,
+                "exit_code": 0,
+                "status": "ok",
+                "compiler": "jvm-exe-ghc",
+                "provenance": result["provenance"],
+            }
         elif compiler == "jvm-full-backend":
             start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
             try:
@@ -2615,7 +2644,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "GHC_JVM_NO_AOT=1, -Dghcjvm.aot=false, explicit "
                         "-XX:AOT* flags, or a runtime without Leyden support)")
     parser.add_argument("--compiler", default="all",
-                        choices=["native", "stage1", "ghcd", "stage2", "java-batch", "all"])
+                        choices=["native", "stage1", "ghcd", "stage2", "java-batch", "exe-ghc", "all"])
+    parser.add_argument("--use-exe-ghc", action="store_true", default=False,
+                        help="compile JVM programs through unified exe:ghc "
+                        "(stage1/ghc --target=jvm, MstgToJvmClass in-process; "
+                        "zero jvm/compiler subprocesses); env mirror "
+                        "GHC_JVM_USE_EXE_GHC=1")
     parser.add_argument("--compile", action="store_true",
                         help="run the compile matrix (default off: the runtime "
                         "builds already compile through the warm persistent "
@@ -2674,6 +2708,7 @@ COMPILER_FOR_FLAG = {
     "ghcd": ["jvm-ghcd"],
     "stage2": ["jvm-stage2"],
     "java-batch": ["jvm-java-batch"],
+    "exe-ghc": ["jvm-exe-ghc"],
     "all": list(COMPILERS),
 }
 
@@ -3403,6 +3438,7 @@ def ensure_runtime_program(
     prune: str,
     compile_timeout_s: float,
     compiler_java_opts: Sequence[str] | None = None,
+    use_exe_ghc: bool | None = None,
 ) -> tuple[Path | None, str, str | None, str | None]:
     """Build (or reuse) the executable program for one runtime.
 
@@ -3473,13 +3509,14 @@ def ensure_runtime_program(
                     if rec.get("status") == "ok" and program.is_file():
                         return program, "jvm-stage1-cli", "ok", None
     # Every multi-module .hs benchmark (and any declined Stage 1/2 build)
-    # goes through the full Java backend: warm batch driver + packaging.
+    # goes through the full Java backend: warm batch driver + packaging,
+    # or unified exe:ghc when --use-exe-ghc / GHC_JVM_USE_EXE_GHC=1.
     rec = compile_cell(
         cell, compiler="jvm-full-backend", opt=opt, out_dir=out_dir,
         repo_root=repo_root, native_ghc=native_ghc, stage1=stage1,
         stage2_jar=stage2_jar, java=java, artifact="pruned",
         profile=profile, timeout_s=compile_timeout_s,
-        compiler_java_opts=compiler_java_opts,
+        compiler_java_opts=compiler_java_opts, use_exe_ghc=use_exe_ghc,
     )
     program = (
         out_dir / "build" / cell["id"] / cell["variant"]
@@ -3976,6 +4013,9 @@ def main(argv: list[str] | None = None) -> int:
                                 compiler_java_opts=(
                                     effective_compiler_java_opts
                                 ),
+                                use_exe_ghc=(
+                                    True if args.use_exe_ghc else None
+                                ),
                             )
                             rec["type"] = "compile"
                             raw.write(json.dumps(rec) + "\n")
@@ -4027,6 +4067,9 @@ def main(argv: list[str] | None = None) -> int:
                         profile=args.profile, prune=prune_default,
                         compile_timeout_s=DEFAULT_COMPILE_TIMEOUT_S,
                         compiler_java_opts=effective_compiler_java_opts,
+                        use_exe_ghc=(
+                            True if args.use_exe_ghc else None
+                        ),
                     )
                 )
                 if runtime == "native" and cell_meta[ck]["compiler"] is None:
@@ -4593,7 +4636,16 @@ def main(argv: list[str] | None = None) -> int:
             "jdk_version": jdk_version,
             "platform": plat,
             "host": host,
-            "provenance": full_backend_provenance(),
+            "provenance": {
+                **full_backend_provenance(),
+                **(
+                    {"exe_ghc": exe_ghc_provenance()}
+                    if exe_ghc_enabled(
+                        True if args.use_exe_ghc else None
+                    )
+                    else {}
+                ),
+            },
             "jvm_flags": effective_jvm_flags(
                 args.java, args.profile, jvm_extra_flags=jvm_extra_flags
             ),

@@ -4,7 +4,7 @@
 # dropped flags.
 #
 # Usage: perf-wave.sh <target>@<gitrev> [warm|cold|all] [--dry-run] [--out-dir DIR]
-#          [--allow-dirty] [--allow-no-git] [--budget-seconds N]
+#          [--allow-dirty] [--allow-no-git] [--budget-seconds N] [--use-exe-ghc]
 #
 # Targets: temurin, graal, clr (alias clr_net10), wasmgc, llvm (alias
 # llvm_phaseb), all.
@@ -28,14 +28,14 @@ source "${ENTRYPOINT_SCRIPT_DIR}/_entrypoint_common.sh"
 
 perf_usage() {
   cat >&2 <<'EOF'
-usage: perf-wave.sh <target>@<gitrev> [warm|cold|all] [--dry-run] [--out-dir DIR] [--allow-dirty] [--allow-no-git] [--budget-seconds N]
+usage: perf-wave.sh <target>@<gitrev> [warm|cold|all] [--dry-run] [--out-dir DIR] [--allow-dirty] [--allow-no-git] [--budget-seconds N] [--use-exe-ghc]
   target: temurin | graal | clr | clr_net10 | wasmgc | llvm | llvm_phaseb | all
   mode:   warm | cold | all (default all)
 EOF
   exit 2
 }
 
-SPEC="" MODE="" DRY_RUN=0 OUT_DIR="" ALLOW_DIRTY=0 ALLOW_NO_GIT=0 BUDGET_SECONDS="7200"
+SPEC="" MODE="" DRY_RUN=0 OUT_DIR="" ALLOW_DIRTY=0 ALLOW_NO_GIT=0 BUDGET_SECONDS="7200" USE_EXE_GHC=0
 for arg in "$@"; do
   case "${arg}" in
     --dry-run) DRY_RUN=1 ;;
@@ -43,6 +43,7 @@ for arg in "$@"; do
     --out-dir=*) OUT_DIR="${arg#--out-dir=}" ;;
     --allow-dirty) ALLOW_DIRTY=1 ;;
     --allow-no-git) ALLOW_NO_GIT=1 ;;
+    --use-exe-ghc) USE_EXE_GHC=1 ;;
     --budget-seconds) BUDGET_SECONDS="__want_value__" ;;
     --budget-seconds=*) BUDGET_SECONDS="${arg#--budget-seconds=}" ;;
     --help | -h) perf_usage ;;
@@ -155,6 +156,25 @@ done
 if [[ "${needs_jvm}" == "1" ]]; then
   entry_check_jvm_build_fresh >/dev/null
 fi
+# Unified exe:ghc leg (Goal 0037 M2): fail closed before any campaign
+# minutes when stage1/ghc is absent; never fall back to jvm/compiler.
+EXE_GHC_BIN=""
+if [[ "${USE_EXE_GHC}" == "1" ]]; then
+  export GHC_JVM_USE_EXE_GHC=1
+  for cand in "${GHC_JVM_EXE_GHC:-}" "${REPO}/.build/goal0037/stage1/ghc"; do
+    if [[ -n "${cand}" && -x "${cand}" ]]; then EXE_GHC_BIN="${cand}"; break; fi
+  done
+  if [[ -z "${EXE_GHC_BIN}" ]]; then
+    common="$(git -C "${REPO}" rev-parse --git-common-dir 2>/dev/null || true)"
+    [[ -n "${common}" ]] || entry_fail "--use-exe-ghc: cannot locate git common dir for stage1/ghc"
+    case "${common}" in /*) ;; *) common="${REPO}/${common}" ;; esac
+    main_repo="$(cd "${common}/.." && pwd)"
+    cand="${main_repo}/.build/goal0037/stage1/ghc"
+    [[ -x "${cand}" ]] && EXE_GHC_BIN="${cand}"
+  fi
+  [[ -n "${EXE_GHC_BIN}" ]] || entry_fail "--use-exe-ghc: stage1/ghc not found (set GHC_JVM_EXE_GHC or build stage1)"
+  export GHC_JVM_EXE_GHC="${EXE_GHC_BIN}"
+fi
 if [[ " ${TARGETS[*]} " == *" clr "* || " ${TARGETS[*]} " == *" wasmgc "* || " ${TARGETS[*]} " == *" llvm "* ]]; then
   COMPILER_BIN="$(entry_check_native_cli_fresh)"
 fi
@@ -175,6 +195,7 @@ print_wave_plan() {
   printf 'PIN_SHA: %s\n' "${PIN_SHA}"
   printf 'budget-seconds: %s\n' "${BUDGET_SECONDS}"
   printf 'PYTHON=%s\n' "${PERF_PYTHON}"
+  printf 'GHC_JVM_USE_EXE_GHC=%s GHC_JVM_EXE_GHC=%s\n' "${GHC_JVM_USE_EXE_GHC:-}" "${EXE_GHC_BIN}"
   printf 'JAVA_HOME=%s\n' "${JAVA_HOME:-}"
   if [[ -n "${TEMURIN_JAVA_HOME}" ]]; then
     printf 'JAVA_HOME (temurin)=%s\n' "${TEMURIN_JAVA_HOME}"
@@ -190,8 +211,9 @@ print_wave_plan() {
           *) jh="${GRAAL_JAVA_HOME}" ;;
         esac
         for m in "${MODES[@]}"; do
-          printf 'CMD: %s %s --tier all --mode %s --jvm %s --java %s/bin/java --budget-seconds %s --out %s/bench-%s-%s --json %s/bench-%s-%s.json\n' \
-            "${PERF_PYTHON}" "${RUN_BENCH}" "${m}" "${leg}" "${jh}" "${BUDGET_SECONDS}" "${OUT_DIR}" "${leg}" "${m}" "${OUT_DIR}" "${leg}" "${m}"
+          exe_flag=""; [[ "${USE_EXE_GHC}" == "1" ]] && exe_flag=" --use-exe-ghc"
+          printf 'CMD: %s %s --tier all --mode %s --jvm %s --java %s/bin/java --budget-seconds %s%s --out %s/bench-%s-%s --json %s/bench-%s-%s.json\n' \
+            "${PERF_PYTHON}" "${RUN_BENCH}" "${m}" "${leg}" "${jh}" "${BUDGET_SECONDS}" "${exe_flag}" "${OUT_DIR}" "${leg}" "${m}" "${OUT_DIR}" "${leg}" "${m}"
         done
         ;;
       clr | wasmgc | llvm)
@@ -224,6 +246,7 @@ run_wave_plan() {
             --java "${jh}/bin/java" --budget-seconds "${BUDGET_SECONDS}"
             --out "${OUT_DIR}/bench-${leg}-${m}"
             --json "${OUT_DIR}/bench-${leg}-${m}.json")
+          [[ "${USE_EXE_GHC}" == "1" ]] && args+=(--use-exe-ghc)
           entry_log "wave: ${args[*]}"
           JAVA_HOME="${jh}" "${args[@]}"
         done

@@ -57,11 +57,14 @@ from compile_adapters import (  # noqa: E402
     SOURCE_REPO,
     CompileFailed,
     CompileRefused,
+    ExeGhcDriver,
     FullBackendDriver,
     aot_program_argv,
     boot_archive_provenance,
     build_command,
     ensure_fresh_boot_archive,
+    exe_ghc_enabled,
+    exe_ghc_provenance,
     full_backend_provenance,
     generate_exports_stub_text,
     jvm_profile_defines,
@@ -2660,6 +2663,50 @@ def frontend_cotune_enabled(explicit: bool | None = None, opt: str = "O1") -> bo
     return opt.lstrip("-") in ("O1", "O2")
 
 
+#: Campaign-uniform unified-compiler switch (``--use-exe-ghc`` /
+#: ``GHC_JVM_USE_EXE_GHC=1``): JVM programs compile via ``exe:ghc``
+#: (``stage1/ghc --target=jvm``) in-process instead of the warm Java
+#: batch driver, with zero ``jvm/compiler`` subprocesses.
+_USE_EXE_GHC: bool | None = None
+
+
+def _compile_jvm_exe_ghc(
+    bench_id: str,
+    plan: dict,
+    build_dir: Path,
+    out_jar: Path,
+    timeout: float,
+    hc_opts: list[str] | None = None,
+) -> dict:
+    """Compile one nofib program through :class:`ExeGhcDriver`."""
+    frontend_opt = frontend_opt_for(bench_id)
+    opt = frontend_opt.lstrip("-") if frontend_opt else "O1"
+    start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+    driver = ExeGhcDriver(entry="main")
+    try:
+        driver.start()
+        result = driver.compile(
+            jvm_sources(plan), out_jar, opt=opt,
+            include_dirs=[Path(r) for r in plan["roots"]],
+            timeout_s=timeout, cwd=plan["main"].parent,
+        )
+    except CompileRefused as exc:
+        return {"status": "missing-prerequisite", "note": str(exc),
+                "frontend_opt": frontend_opt}
+    except subprocess.TimeoutExpired:
+        return {"status": "compile-timeout",
+                "note": f"exe:ghc timed out after {timeout}s",
+                "frontend_opt": frontend_opt}
+    except CompileFailed as exc:
+        return {"status": "compile-failed", "note": str(exc),
+                "frontend_opt": frontend_opt}
+    wall_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns
+    return {"status": "ok", "wall_ns": wall_ns,
+            "jar_bytes": out_jar.stat().st_size,
+            "frontend_opt": frontend_opt, "compiler": "jvm-exe-ghc",
+            "provenance": result["provenance"]}
+
+
 def compile_jvm(
     driver: FullBackendDriver | dict | None,
     bench_id: str,
@@ -2692,6 +2739,10 @@ def compile_jvm(
     if module != "Main":
         return {"status": "compile-failed",
                 "note": f"non-Main entry module {module!r}; jar entry is Main.main"}
+    if exe_ghc_enabled(_USE_EXE_GHC):
+        return _compile_jvm_exe_ghc(
+            bench_id, plan, build_dir, out_jar, timeout, hc_opts
+        )
     if instance is None:
         if holder is not None:
             note = holder.get("driver_note") or "full-backend driver unavailable"
@@ -5076,6 +5127,8 @@ def collect_provenance(
             provenance["frontend_version"] = f"unavailable: {exc}"
     provenance["driver_info"] = dict(driver.info) if driver is not None else None
     provenance["backend_provenance"] = full_backend_provenance()
+    if exe_ghc_enabled(_USE_EXE_GHC):
+        provenance["exe_ghc"] = exe_ghc_provenance()
     pins = _read_initial_profile()
     for key in ("source_profile", "jstg_abi", "rts_abi", "jdk_profile",
                 "machine_model", "platform_profile", "ghc_origin",
@@ -5373,6 +5426,8 @@ def run_campaign(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"run_nofib: {exc}", file=sys.stderr)
         return 2
+    global _USE_EXE_GHC
+    _USE_EXE_GHC = True if getattr(args, "use_exe_ghc", False) else None
     install_signal_handlers()
     try:
         nofib_root = discover_nofib_root(args.nofib_root)
@@ -5692,6 +5747,11 @@ def build_parser() -> argparse.ArgumentParser:
                         action="store_const", const=False, default=None,
                         help="withhold the selective frontend passes "
                         "(or GHC_JVM_FRONTEND_COTUNE=0)")
+    parser.add_argument("--use-exe-ghc", action="store_true", default=False,
+                        help="compile JVM programs through unified exe:ghc "
+                        "(stage1/ghc --target=jvm in-process; zero "
+                        "jvm/compiler subprocesses); env mirror "
+                        "GHC_JVM_USE_EXE_GHC=1")
     parser.add_argument("--ghc", default=None, help="native GHC binary")
     parser.add_argument("--java", default=None, help="java launcher for JVM runs")
     parser.add_argument("--jvm", default="temurin", choices=list(JVM_VARIANTS),

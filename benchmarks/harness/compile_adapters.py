@@ -24,7 +24,137 @@ COMPILERS = (
     "jvm-stage2",
     "jvm-java-batch",
     "jvm-full-backend",
+    "jvm-exe-ghc",
 )
+
+#: Unified ``exe:ghc`` (Goal 0037 MstgToJvmClass) switch: ``=1`` enables,
+#: ``=0`` disables; an explicit argument or ``--use-exe-ghc`` wins.
+EXE_GHC_ENV = "GHC_JVM_USE_EXE_GHC"
+EXE_GHC_PATH_ENV = "GHC_JVM_EXE_GHC"
+EXE_GHC_REL = Path(".build/goal0037/stage1/ghc")
+
+
+def exe_ghc_enabled(explicit: bool | None = None) -> bool:
+    """Whether benchmarks compile through unified ``exe:ghc`` in-process."""
+    if explicit is not None:
+        return bool(explicit)
+    return os.environ.get(EXE_GHC_ENV) == "1"
+
+
+def resolve_exe_ghc(
+    explicit: str | Path | None = None,
+    *,
+    build_root: Path | None = None,
+) -> Path:
+    """Resolve ``.build/goal0037/stage1/ghc`` or refuse fail-closed.
+
+    Order: explicit path, ``GHC_JVM_EXE_GHC``, ``<build_root>/goal0037/
+    stage1/ghc`` (``BUILD_ROOT`` by default, which already resolves a
+    sparse worktree to the main checkout's ``.build``), then the source
+    repo's own ``.build``. Never falls back to the retired Java batch
+    compiler: a missing unified binary is a missing prerequisite.
+    """
+    # An explicit (or env-pinned) path is authoritative: a stale pin
+    # refuses instead of silently substituting a different binary.
+    pinned = explicit or os.environ.get(EXE_GHC_PATH_ENV)
+    if pinned:
+        pin = Path(pinned)
+        if pin.is_file() and os.access(pin, os.X_OK):
+            return pin
+        raise CompileRefused(
+            f"missing prerequisite for jvm-exe-ghc: pinned path not "
+            f"executable: {pin}"
+        )
+    candidates: list[Path] = []
+    root = Path(build_root) if build_root is not None else BUILD_ROOT
+    candidates.append(root / "goal0037" / "stage1" / "ghc")
+    candidates.append(SOURCE_REPO / EXE_GHC_REL)
+    # Sparse fleet worktrees: BUILD_ROOT can resolve to the worktree's
+    # own (stage1-less) .build once caches land there; the unified
+    # binary lives in the main checkout recorded by the .git file.
+    git_file = REPO_ROOT / ".git"
+    if git_file.is_file():
+        try:
+            text = git_file.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        if text.startswith("gitdir:"):
+            main = Path(text.split("gitdir:", 1)[1].strip()).parent.parent.parent
+            candidates.append(main / EXE_GHC_REL)
+    for cand in candidates:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
+    raise CompileRefused(
+        "missing prerequisite for jvm-exe-ghc: unified exe:ghc not found "
+        f"(tried {[str(c) for c in candidates]}); build it with "
+        "`make -f mk/goal0037-stage12.mk stage1` before benchmarking"
+    )
+
+
+def exe_ghc_argv(
+    tool: str | Path,
+    sources: Sequence[Path],
+    output: Path,
+    *,
+    opt: str = "O1",
+    entry: str | None = None,
+    include_dirs: Sequence[Path] = (),
+    profile: str = "native",
+) -> list[str]:
+    """Argv for one in-process ``exe:ghc --target=jvm`` compile.
+
+    ``.hs`` sources compile directly (``MstgToJvmClass`` in-process);
+    frozen ``.jstg.json`` documents ride ``--boot-archive``. Any other
+    suffix, an unknown opt level, or an unknown profile is refused.
+    """
+    if opt not in ("O0", "O1", "O2"):
+        raise CompileRefused(f"unsupported opt level: {opt}")
+    if profile not in PROFILES:
+        raise CompileRefused(f"unknown profile: {profile}")
+    srcs = [Path(s) for s in sources]
+    if not srcs:
+        raise CompileRefused("jvm-exe-ghc requires at least one source")
+    for s in srcs:
+        if s.suffix not in (".hs", ".jstg.json"):
+            raise CompileRefused(
+                f"jvm-exe-ghc accepts .hs or .jstg.json only, not {s.suffix}"
+            )
+    argv = [str(tool), "--target=jvm"]
+    if any(s.suffix == ".jstg.json" for s in srcs):
+        argv.append("--boot-archive")
+    argv.append(f"-{opt}")
+    if entry:
+        argv += ["--entry", entry]
+    for inc in include_dirs:
+        argv.append(f"-i{inc}")
+    argv += ["-o", str(output)]
+    argv += [str(s) for s in srcs]
+    return argv
+
+
+def exe_ghc_provenance(exe_ghc: str | Path | None = None) -> dict:
+    """Provenance for the unified-compiler path (never raises).
+
+    Additive only: canonical ``input_manifest_sha256``/``runtime``
+    fields owned by the campaign records are untouched (INV-TEST-004).
+    """
+    import hashlib
+
+    path: Path | None = None
+    try:
+        path = Path(exe_ghc) if exe_ghc else resolve_exe_ghc()
+    except CompileRefused:
+        path = None
+    sha: str | None = None
+    if path is not None and path.is_file():
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    return {
+        "compiler": "jvm-exe-ghc",
+        "runtime": "jvm-exe-ghc",
+        "target": "jvm",
+        "exe_ghc": str(path) if path is not None else None,
+        "exe_ghc_sha256": sha,
+    }
 
 # Disjoint JAR entry categories for footprint dissection (Section 11).
 FOOTPRINT_CATEGORIES = (
@@ -223,6 +353,11 @@ def build_command(
         if repo_root is not None:
             argv += ["--repo-root", str(repo_root)]
         return argv + ["-o", str(output), str(source)]
+    if compiler == "jvm-exe-ghc":
+        return exe_ghc_argv(
+            tool, [source], output, opt=opt, include_dirs=include_dirs,
+            profile=profile,
+        )
     if compiler == "jvm-full-backend":
         raise CompileRefused(
             "jvm-full-backend is a multi-step pipeline "
@@ -1012,6 +1147,87 @@ def validate_compiler_java_opts(flags: Sequence[str]) -> list[str]:
         if tok not in clean:
             clean.append(tok)
     return clean
+
+
+class ExeGhcDriver:
+    """Unified ``exe:ghc`` driver: ``.hs -> .jar`` in-process, zero Java batch.
+
+    Each compile invokes the resolved ``stage1/ghc --target=jvm`` binary
+    directly (``MstgToJvmClass`` in-process); no ``jvm/compiler`` classes
+    and no warm batch JVM ever participate. A
+    missing binary is a :class:`CompileRefused` at :meth:`start`; a
+    nonzero exit or a jar-less success is a :class:`CompileFailed` and
+    never leaves a partial jar behind.
+    """
+
+    def __init__(
+        self,
+        *,
+        exe_ghc: str | Path | None = None,
+        build_root: Path | None = None,
+        entry: str | None = None,
+    ) -> None:
+        self._explicit = exe_ghc
+        self.build_root = build_root
+        self.entry = entry
+        self.exe_ghc: Path | None = None
+        self.info: dict = {}
+
+    def start(self) -> dict:
+        """Resolve the unified binary fail-closed; return driver info."""
+        self.exe_ghc = resolve_exe_ghc(
+            self._explicit, build_root=self.build_root
+        )
+        self.info = exe_ghc_provenance(self.exe_ghc)
+        return self.info
+
+    def provenance(self) -> dict:
+        return exe_ghc_provenance(self.exe_ghc)
+
+    def compile(
+        self,
+        sources: Sequence[Path],
+        output: Path,
+        *,
+        opt: str = "O1",
+        entry: str | None = None,
+        include_dirs: Sequence[Path] = (),
+        profile: str = "native",
+        timeout_s: float = 600.0,
+        cwd: Path | None = None,
+    ) -> dict:
+        """Compile ``sources`` to ``output`` jar; return status+provenance."""
+        if self.exe_ghc is None:
+            self.start()
+        if self.exe_ghc is None:  # start() refused above; unreachable
+            raise CompileRefused("jvm-exe-ghc driver not started")
+        argv = exe_ghc_argv(
+            self.exe_ghc, sources, output, opt=opt,
+            entry=entry if entry is not None else self.entry,
+            include_dirs=include_dirs, profile=profile,
+        )
+        output = Path(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            proc = subprocess.run(
+                argv, cwd=str(cwd) if cwd else None,
+                capture_output=True, timeout=timeout_s,
+            )
+        except FileNotFoundError as exc:
+            raise CompileRefused(f"jvm-exe-ghc not found: {exc}") from exc
+        if proc.returncode != 0 or not output.is_file():
+            if output.is_file():
+                output.unlink()
+            tail = (proc.stderr or b"").decode("utf-8", "replace")[-2000:]
+            raise CompileFailed(
+                f"jvm-exe-ghc failed (exit={proc.returncode}): {tail}"
+            )
+        return {
+            "status": "ok",
+            "compiler": "jvm-exe-ghc",
+            "argv": argv,
+            "provenance": self.provenance(),
+        }
 
 
 class FullBackendDriver:
