@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE CPP #-}
 -- | Unified single-binary CLI entrypoint for @ghcd@.
 --
 -- One executable exposes all three resident surfaces plus machine-readable
@@ -86,6 +87,11 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   isEOF, stdin, stdout, stderr, hPutStr)
 
 import GHC.Version (cProjectVersion)
+#if __GLASGOW_HASKELL__ >= 914
+import GHC.Driver.MstgCapture (captureDriverSources)
+#else
+import UnifiedMstgPhasePipe (HsUnit (..), lowerHsSources)
+#endif
 import GHC.Driver.Daemon
   ( DaemonEpochInputs (..)
   , DaemonMode (..)
@@ -251,11 +257,10 @@ import StgMultiTargetPipeline
   , verifyArtifactMagic
   )
 import UnifiedMstgPhasePipe
-  ( HsUnit (..)
-  , InputLang (..)
+  ( InputLang (..)
   , StagePipeOpts (..)
   , decodeBmstgStreamChecked
-  , lowerHsSources
+
   , maxBmstgInputBytes
   , parseStagePipeArgs
   , readBmstgStdinChecked
@@ -688,7 +693,7 @@ refuseBackend msg = do
 -- @--target=@ with input or output operands is a real compile, not the
 -- bare registry probe: inputs decode through 'UnifiedMstgPhasePipe'
 -- ('decodeBmstgStreamChecked' for every serialized form, 'decodeInputBytes'
--- for @.jstg@, 'lowerHsSources' for @.hs@\/@.lhs@) and emit through
+-- for @.jstg@, 'captureSources' for @.hs@\/@.lhs@) and emit through
 -- 'StgMultiTargetPipeline.compileModulesToTargets' in-process (no
 -- @jvm\/compiler@ subprocess, INV-COMP-007). A bare @--target B@ with no
 -- compile operand keeps the legacy registry-row probe, and @all@ there
@@ -932,10 +937,8 @@ dropPkgTokens (a : rest) = case pkgFlagOf a of
 -- keeps the sequential default @1@, last flag wins) and the boolean
 -- @-ddump-hi@. Scheduling is real but order-preserving: the @--make@
 -- graph is validated into dependency waves by 'scheduleWaves' and
--- module source reads run concurrently inside a wave bounded by the
--- job count ('mapParJobs'); lowering and emission always consume
--- modules in the original topological order, so artifacts are
--- byte-identical for every @N@. @-ddump-hi@ writes each module's
+-- source loading is delegated to the pinned GHC session. Class
+-- verification uses 'mapParJobs' without changing emission order. @-ddump-hi@ writes each module's
 -- @GHCD-HI 1@ text to stderr (never stdout: that channel carries
 -- artifact bytes on the @--target@ door) whether or not @-hidir@
 -- also records the files. The stage-pipe doors stay single-stream
@@ -1000,11 +1003,13 @@ data CompileCfg = CompileCfg
   , ccDumpStgFinal :: Bool
   , ccDynamicToo :: Bool
   , ccHaddockOpts :: [String]
+  , ccIncludeDirs :: [FilePath]
+  , ccFrontendFlags :: [String]
   , ccBootArchive :: Bool
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False [] False
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False [] [] [] False
 
 -- | First ill-formed @-haddock-opts@ operand, if any.
 -- See Note [W278 -dynamic-too/-haddock-opts parity].
@@ -1024,6 +1029,16 @@ dynamicTooArgRefusal a
 
 -- | Compile-mode options plus inputs; @-@ and bare operands are inputs,
 -- empty operands and unknown flags refuse fail-closed.
+-- Only forward options owned by GHC's source frontend. In particular,
+-- driver output paths and plugin options must not escape the scratch tree.
+frontendFlag :: String -> Bool
+#if __GLASGOW_HASKELL__ >= 914
+frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
+              || a `elem` ["-fdicts-strict", "-fspec-constr", "-flate-dmd-anal", "-funbox-small-strict-fields"]
+#else
+frontendFlag _ = False
+#endif
+
 parseCompileOpts :: [String] -> Either String (CompileCfg, [FilePath])
 parseCompileOpts = go defaultCompileCfg []
   where
@@ -1038,6 +1053,7 @@ parseCompileOpts = go defaultCompileCfg []
       Nothing -> case checkHaddockOpts (ccHaddockOpts cfg) of
         Just badOpt -> Left ("invalid argument to flag -haddock-opts: " ++ badOpt)
         Nothing -> Right (cfg, reverse inputs ++ rest)
+    go cfg inputs ("-i" : rest) = needOpt cfg inputs "-i" rest (\v c -> c {ccIncludeDirs = ccIncludeDirs c ++ [v]})
     go cfg inputs ("-package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {ccPkgDbs = ccPkgDbs c ++ [v]})
     go cfg inputs ("--package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {ccPkgDbs = ccPkgDbs c ++ [v]})
     go cfg inputs ("-package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {ccPackages = ccPackages c ++ [v]})
@@ -1085,6 +1101,9 @@ parseCompileOpts = go defaultCompileCfg []
       | "-odir" `isPrefixOf` a && length a > 5 =
           go (cfg {ccObjDir = Just (drop 5 a)}) inputs rest
       | a == "-" || not ("-" `isPrefixOf` a) = go cfg (a : inputs) rest
+      | Just dir <- stripPrefix "-i" a, not (null dir) =
+          go (cfg {ccIncludeDirs = ccIncludeDirs cfg ++ [dir]}) inputs rest
+      | frontendFlag a = go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ [a]}) inputs rest
       | otherwise = Left ("unknown compile flag: " ++ a)
     needOpt _cfg _inputs flag [] _k = Left ("missing argument to flag " ++ flag)
     needOpt cfg inputs flag (v : rest) k
@@ -1154,80 +1173,60 @@ mapParJobs jobs f xs
                     pure mv) items
       mapM takeMVar mvs
 
--- | Read one source file as text. See Note [W277 -j scheduling].
-readSourceText :: FilePath -> IO (Either String (FilePath, String))
-readSourceText p = do
-  r <- try (B.readFile p) :: IO (Either SomeException B.ByteString)
-  pure $ case r of
-    Left e -> Left ("cannot read " ++ p ++ ": " ++ show e)
-    Right bs -> case utf8ToString bs of
-      Left e -> Left (p ++ ": " ++ e)
-      Right txt -> Right (p, txt)
-
--- | @--make@ link-mode loading over dependency waves: reads inside
--- one wave run concurrently bounded by @jobs@, pairs are reassembled
--- in topological order, then lowered as one unit.
--- See Note [W277 -j parallel scheduling / -ddump-hi].
-loadMakeInputs :: Int -> [[String]] -> [ModInfo] -> IO (Either String [MstgModule])
-loadMakeInputs jobs waves topo = do
-  waveTexts <- mapM (\wave -> mapParJobs jobs readSourceText
-                          [modPath i | i <- topo, modName i `elem` wave]) waves
-  case sequence (concat waveTexts) of
+-- Note [Source capture in the unified driver]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned GHC owns parsing, typechecking and import resolution. Preserve
+-- each home module returned by its STG hook, including modules discovered
+-- through -i. A diagnostic must end the compilation: trying the bootstrap
+-- frontend after a GHC error could change the meaning of the same source.
+-- Older bootstrap compilers lack the pinned STG API.
+captureSources :: CompileCfg -> [FilePath] -> IO (Either String [MstgModule])
+#if __GLASGOW_HASKELL__ >= 914
+captureSources cfg paths = do
+  libdir <- libdirCandidates >>= pickLibdir >>= canonPath
+  let dirs = dedupDirs (ccIncludeDirs cfg ++ map takeDirectory paths ++ ["."])
+      pkgFlags = concatMap (\db -> ["-package-db", db]) (ccPkgDbs cfg)
+              ++ ["-hide-all-packages" | ccHideAll cfg]
+              ++ concatMap (\pkg -> ["-package", pkg]) (ccPackages cfg)
+  jobs <- resolveJobs cfg
+  let flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg
+  captureDriverSources libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
+#else
+captureSources cfg paths = do
+  jobs <- resolveJobs cfg
+  texts <- mapParJobs jobs readSourceText paths
+  case sequence texts of
     Left e -> pure (Left e)
-    Right pairs -> do
-      let byPath = Map.fromList pairs
-          ordered = [(modPath i, txt) | i <- topo, Just txt <- [Map.lookup (modPath i) byPath]]
-      if length ordered /= length topo
-        then pure (Left "make: scheduled module text missing after wave reads")
-        else do
-          r <- lowerHsSources 1 ordered
-          pure (case r of
-            Left e -> Left e
-            Right unit -> Right [huModule unit])
+    Right pairs -> fmap (fmap ((: []) . huModule)) (lowerHsSources 1 pairs)
+  where
+    readSourceText p = do
+      r <- try (B.readFile p) :: IO (Either SomeException B.ByteString)
+      pure $ case r of
+        Left e -> Left ("cannot read " ++ p ++ ": " ++ show e)
+        Right bs -> case utf8ToString bs of
+          Left e -> Left (p ++ ": " ++ e)
+          Right txt -> Right (p, txt)
+#endif
 
--- | Load inputs in order: contiguous @.hs@ runs lower as one DeclSCC unit,
--- @-@ reads the checked stdin stream, serialized files decode checked.
--- The boot flag selects the boot-archive decode (alpha-rename, no
--- lint gate; see 'decodeBootInputBytes').
-loadInputs :: Bool -> Int -> [FilePath] -> TargetProfile -> IO (Either String [MstgModule])
-loadInputs _boot _jobs [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
-loadInputs boot jobs paths prof = go [] paths
+-- | Preserve the order of serialized inputs and contiguous source groups.
+-- See Note [Source capture in the unified driver].
+loadInputs :: CompileCfg -> [FilePath] -> TargetProfile -> IO (Either String [MstgModule])
+loadInputs _cfg [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
+loadInputs cfg paths prof = go [] paths
   where
     go acc [] = pure (Right (reverse acc))
     go acc (p : rest)
-      | p == "-" = do
-          r <- readBmstgStdinChecked
-          case r of
-            Left e -> pure (Left e)
-            Right mm -> go (mm : acc) rest
-      | isHsInput p =
+      | isHsInput p = do
           let (run, more) = span isHsInput (p : rest)
-          in do r <- lowerRun run
-                case r of
-                  Left e -> pure (Left e)
-                  Right mm -> go (mm : acc) more
+          result <- captureSources cfg run
+          case result of
+            Left e -> pure (Left e)
+            Right modules -> go (reverse modules ++ acc) more
       | otherwise = do
-          r <- loadOne p
-          case r of
+          result <- if p == "-" then readBmstgStdinChecked else loadOne p
+          case result of
             Left e -> pure (Left e)
             Right mm -> go (mm : acc) rest
-    lowerRun run = do
-      texts <- mapParJobs jobs readText run
-      case sequence texts of
-        Left e -> pure (Left e)
-        Right pairs -> do
-          r <- lowerHsSources 1 pairs
-          pure (case r of
-            Left e -> Left e
-            Right unit -> Right (huModule unit))
-      where
-        readText p = do
-          r <- try (B.readFile p) :: IO (Either SomeException B.ByteString)
-          pure $ case r of
-            Left e -> Left ("cannot read " ++ p ++ ": " ++ show e)
-            Right bs -> case utf8ToString bs of
-              Left e -> Left (p ++ ": " ++ e)
-              Right txt -> Right (p, txt)
     loadOne p = do
       r <- try (B.readFile p) :: IO (Either SomeException B.ByteString)
       pure $ case r of
@@ -1240,7 +1239,7 @@ loadInputs boot jobs paths prof = go [] paths
           -- refuses boot docs as binder rep drift); the boot door
           -- decodes alpha-renamed with no lint gate at all.
           Right lang
-            | boot -> decodeBootInputBytes prof lang bs
+            | ccBootArchive cfg -> decodeBootInputBytes prof lang bs
             | lang == LangJstg -> decodeJstgInputBytes prof bs
             | otherwise -> decodeBmstgStreamChecked bs
 
@@ -1536,7 +1535,7 @@ targetCompileMain args = do
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "--target: no targets selected" >> exitFailure
   jobs <- resolveJobs cfg
-  modules <- loadInputs (ccBootArchive cfg) jobs inputs prof >>= eitherOrRefuse
+  modules <- loadInputs cfg inputs prof >>= eitherOrRefuse
   arts <- if ccBootArchive cfg
     then case targets of
       [TargetJvmJar] -> case modules of
@@ -1763,6 +1762,7 @@ parseMakeOpts = go defaultMakeCfg []
       | "-i" `isPrefixOf` a && length a > 2 =
           go (cfg {mkDirsRev = drop 2 a : mkDirsRev cfg}) inputs rest
       | a == "-" || not ("-" `isPrefixOf` a) = go cfg (a : inputs) rest
+      | frontendFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
       | otherwise = Left ("unknown make flag: " ++ a)
     needOpt _cfg _inputs flag [] _k = Left ("missing argument to flag " ++ flag)
     needOpt cfg inputs flag (v : rest) k
@@ -1998,8 +1998,8 @@ makeMain args = do
       jobs <- resolveJobs cfg
       let localNames = map modName topo
           waveInput = [(modName i, [d | d <- modImports i, d `elem` localNames]) | i <- topo]
-      waves <- eitherOrRefuse (scheduleWaves jobs waveInput)
-      modules <- loadMakeInputs jobs waves topo >>= eitherOrRefuse
+      _ <- eitherOrRefuse (scheduleWaves jobs waveInput)
+      modules <- captureSources cfg {ccIncludeDirs = searchDirs} (map modPath topo) >>= eitherOrRefuse
       let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
           opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
       arts <- eitherOrRefuse (compileModulesToTargets opts modules)
@@ -2072,7 +2072,7 @@ compileRoot mcfg cfg targets prof topo byName rootName = do
         Just s -> s
         Nothing -> takeBaseName (dropExtension rootPath)
   jobs <- resolveJobs cfg
-  modules <- loadInputs False jobs [modPath i | i <- closure] prof >>= eitherOrRefuse
+  modules <- loadInputs cfg {ccIncludeDirs = mkDirsRev mcfg} (map modPath closure) prof >>= eitherOrRefuse
   -- See Note [W297 Library Mode And Boot Archive]: a library root
   -- with no --entry and no entry/main binder compiles whole (no
   -- prune to a fabricated first-binder entry) as a JVM boot jar;
@@ -2181,13 +2181,13 @@ stagePipeMain rawArgs = do
     else if strictBmstg && not (spoFromMstgStdout spo)
     then case paths of
            [p] -> loadStrictBmstgFile p >>= eitherOrRefuse
-           [] -> loadInputs False 1 paths prof >>= eitherOrRefuse
+           [] -> loadInputs (withPkgCfg pkgCfg defaultCompileCfg {ccOptLevel = optLvl}) paths prof >>= eitherOrRefuse
            _many -> refuseBackend "stage: --from-bmstg takes exactly one input" >> exitFailure
     else if spoFromMstgStdout spo
     then if null paths
          then readBmstgStdinChecked >>= eitherOrRefuse >>= pure . (: [])
          else refuseBackend "stage: --from-mstg/--from-bmstg - refuses file inputs" >> exitFailure
-    else loadInputs False 1 paths prof >>= eitherOrRefuse
+    else loadInputs (withPkgCfg pkgCfg defaultCompileCfg {ccOptLevel = optLvl}) paths prof >>= eitherOrRefuse
   let opts = PipelineOpts entry [TargetJvmJar] (optLvl >= 1) True
   case (pipeTarget, spoDumpStdout spo) of
     (Just _t, True) ->
@@ -2514,7 +2514,7 @@ warmCompile mtarget files cache = do
               -- the reported sets stay the planner's cached/compiled.
               compileMods = if hasEntry compileMods0 || not (hasEntry topo)
                             then compileMods0 else topo
-          loaded <- loadInputs False 1 [modPath i | i <- compileMods] (targetProfile TargetJvmJar)
+          loaded <- loadInputs defaultCompileCfg (map modPath compileMods) (targetProfile TargetJvmJar)
           case loaded of
             Left e -> pure ([singleLine ("error: compile failed: " ++ e)], oldCache)
             Right modules -> do

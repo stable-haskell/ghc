@@ -666,6 +666,14 @@ unboxIntEntry entry mm = case entryBinders of
           MClosure u c free [] body _ dd -> case unboxBody body of
             Just body' -> MstgBind (binder {binderReps = [MstgRep "int"]}) (MClosure u c free [] body' (Just [MstgRep "int"]) dd)
             Nothing -> b
+          -- GHC also emits a static I# for a literal or folded entry.
+          -- Turn just this constructor into a nullary worker before
+          -- pruning. A user-defined I# must remain an ordinary value.
+          MConRhs c con [MLitArg lit@(NumberLit "int" _)] _
+            | con == MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "I#" Nothing Nothing ->
+                let reps = [MstgRep "int"]
+                in MstgBind (binder {binderReps = reps})
+                     (MClosure "reentrant" c [] [] (MLit lit) (Just reps) Nothing)
           _ -> b
       | otherwise = b
     unboxBody = unboxResult

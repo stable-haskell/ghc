@@ -1,7 +1,31 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Usage
 
-How to build and run the Goal 0022 path: Haskell source → oracle GHC with the
+## Goal 0037 development compiler
+
+Use the pinned GHC 9.14.1 environment with Cabal and a JDK 25. The stage 1
+driver captures STG in process. For example, compile a typed integer entry
+through the binary MSTG pipe.
+
+```sh
+make -f mk/goal0037-stage12.mk stage1
+export GHC_JVM_GHC_LIBDIR="$(ghc --print-libdir)"
+compiler=.build/goal0037/stage1/ghc
+work=$(mktemp -d)
+printf 'module Value where\nentry :: Int\nentry = 42\n' > "$work/Value.hs"
+"$compiler" --dump-bmstg - "$work/Value.hs" |
+  "$compiler" --from-bmstg - --to-target=jvm > "$work/value.jar"
+java -Xverify:all -jar "$work/value.jar"
+```
+
+For direct compilation, use `"$compiler" --target=jvm -O1 -i"$work" -o
+"$work/direct.jar" "$work/Value.hs"`. This development path still has
+limited target coverage. A successful stage 1 build does not establish
+self-hosting or production RTS compatibility.
+
+## Goal 0022 toolchain
+
+The Goal 0022 path uses Haskell source → oracle GHC with the
 JSTG v2 export hook → validator → JVM compiler → linked, running program.
 Everything runs inside the pinned dev shell: `nix develop`.
 

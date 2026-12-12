@@ -70,50 +70,14 @@ module UnifiedInTreePipeline
   ) where
 
 import qualified Data.ByteString as BS
-import Control.Exception (IOException, SomeException, try)
-import Control.Monad (forM_, unless)
-import Control.Monad.IO.Class (liftIO)
-import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Control.Exception (IOException, try)
+import Control.Monad (forM_)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort, sortBy)
-
-import qualified Data.Set as Set
 import Data.Maybe (fromMaybe)
 import System.Directory (createDirectoryIfMissing, doesFileExist)
-import System.FilePath ((</>), takeBaseName, takeFileName)
-
-import qualified GHC as G
-import GHC.Driver.Env (hsc_all_home_unit_ids, hsc_hooks, hsc_logger)
-import qualified GHC.Driver.Make as Make
-import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
-import GHC.Driver.Hooks (Hooks (..))
-import GHC.Driver.Monad (getSession, modifySession)
-import GHC.Driver.Pipeline (runPhase)
-import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
-import GHC.Driver.Session
-  ( DynFlags (..)
-  , GeneralFlag (..)
-  , gopt_set
-  )
-import GHC.Platform (Platform)
-import GHC.StgToCmm.Config (stgToCmmOmitIfPragmas, stgToCmmPlatform, stgToCmmThisModule)
-import GHC.StgToCmm.Closure (mkConLFInfo, mkLFReEntrant, mkLFStringLit, mkLFThunk)
-import GHC.StgToCmm.Layout (mkArgDescr)
-import GHC.StgToCmm.Types (LambdaFormInfo (..), ModuleLFInfos)
-import GHC.Types.Basic (TopLevelFlag (TopLevel))
-import GHC.Types.Id (Id, idName, idType)
-import GHC.Types.Name.Env (mkNameEnv)
-import GHC.Types.SrcLoc (noLoc)
-import GHC.Types.Unique.Supply (initUniqSupply)
-import GHC.Types.Var.Set (isEmptyDVarSet)
-import GHC.Unit.Module (moduleName, moduleNameString)
-import GHC.Stg.Syntax (CgStgRhs, CgStgTopBinding, GenStgBinding (..), GenStgRhs (..), GenStgTopBinding (..))
-import GHC.Utils.Outputable (ppr, text, (<+>))
-import GHC.Utils.Panic (assertPpr)
+import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
+import GHC.Driver.MstgCapture (runCapture)
 import GHC.Version (cProjectVersion)
-import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
-import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
-import GHC.Types.SourceError (throwErrors)
-
 import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 import MstgAst (MstgModule (..), jvm25Profile)
 import MstgBridge (toJstgDoc)
@@ -133,7 +97,6 @@ import PkgCasWriter
   , mkCasFingerprint
   , storeCasModule
   )
-import StgToMstg (StgInput (..), exportMstgModule)
 import UnifiedMstgPhasePipe
   ( InputLang (..)
   , decodeInputBytes
@@ -503,125 +466,34 @@ resolveInTreeInputs target langOpt = fmap concat . mapM decodeOne
 -- object\/assembler phases (zero external @clang@\/@as@\/@ld@
 -- spawns). Returns @(module-name, 'MstgModule')@ pairs, failing
 -- closed on any GHC, lint, or missing-module error.
+--
+-- Compatibility door: caller-supplied @(relative-path, content)@ pairs
+-- are materialised under the caller-owned @tmpRoot@ (the caller cleans
+-- it, and the @obj@\/@hi@ scratch stays there as before). Relative
+-- paths are confined to @tmpRoot@: absolute paths and @..@ components
+-- are refused instead of escaping through the @\<\/\>@ join. Module
+-- completeness is judged by the real module names from the dependency
+-- graph (see Note [Capture driver sources]), not by file basenames.
 compileInTreeModules
   :: InTreeToolchain -> FilePath -> [(FilePath, String)] -> IO (Either String [(String, MstgModule)])
 compileInTreeModules tc tmpRoot sources = do
   createDirectoryIfMissing True tmpRoot
-  let objDir = tmpRoot </> "obj"
-      hiDir = tmpRoot </> "hi"
-  createDirectoryIfMissing True objDir
-  createDirectoryIfMissing True hiDir
-  forM_ sources $ \(rel, content) -> writeFile (tmpRoot </> rel) content
-  let files = [tmpRoot </> rel | (rel, _) <- sources]
-      wanted = [takeBaseName rel | (rel, _) <- sources]
-  outcome <- try (G.runGhc (Just (ittLibdir tc)) $ do
-    env0 <- getSession
-    df0 <- G.getSessionDynFlags
-    (df1, _leftover, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc [ittOpt tc, "-no-link", "-i" ++ tmpRoot])
-    liftIO (initUniqSupply (initialUnique df1) (uniqueIncrement df1))
-    let df2 = df1 { objectDir = Just objDir, hiDir = Just hiDir }
-    _ <- G.setSessionDynFlags (gopt_set df2 Opt_ForceRecomp)
-    targets <- mapM (\f -> G.guessTarget f Nothing Nothing) files
-    G.setTargets targets
-    installNoAsmPhaseHook
-    pending <- liftIO (newIORef [])
-    failures <- liftIO (newIORef [])
-    installCaptureHook pending failures
-    messager <- batchMessager
-    (depErrs, graph) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
-    res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just messager) graph
-    unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
-    held <- liftIO (readIORef pending)
-    failed <- liftIO (readIORef failures)
-    pure (res, held, failed)
-    ) :: IO (Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])]))
-  pure (finishLoad wanted outcome)
-
--- | Neutralize downstream native object\/assembler phases since STG was
--- already captured in memory (zero external @clang@\/@as@\/@ld@ spawns).
-installNoAsmPhaseHook :: G.Ghc ()
-installNoAsmPhaseHook = do
-  env <- getSession
-  let prior = runPhaseHook (hsc_hooks env)
-      runPrior :: TPhase a -> IO a
-      runPrior tp = case prior of
-        Nothing -> runPhase tp
-        Just (PhaseHook h) -> h tp
-      hooked :: TPhase a -> IO a
-      hooked tp = case tp of
-        T_LlvmOpt _ _ f -> pure f
-        T_LlvmLlc _ _ f -> pure f
-        T_LlvmMangle _ _ f -> pure f
-        T_LlvmAs _ _ _ _ f -> pure f
-        T_As _ _ _ _ f -> pure f
-        T_MergeForeign _ _ f _ -> pure f
-        _ -> runPrior tp
-  modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {runPhaseHook = Just (PhaseHook hooked)}})
-
--- | Interpret one 'G.runGhc' outcome fail-closed.
-finishLoad :: [String] -> Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])]) -> Either String [(String, MstgModule)]
-finishLoad _ (Left ex) = Left ("in-tree ghc: " ++ show ex)
-finishLoad wanted (Right (res, held, failed))
-  | not (G.succeeded res) = Left "in-tree ghc: load failed"
-  | not (null failed) = Left ("in-tree ghc: module failures: " ++ unwords (map fst failed))
-  | not (null missing) = Left ("in-tree ghc: no MSTG module for: " ++ unwords missing)
-  | otherwise = Right held
+  case mapM safeSource sources of
+    Left err -> pure (Left err)
+    Right files -> do
+      forM_ sources $ \(rel, content) -> do
+        createDirectoryIfMissing True (takeDirectory (tmpRoot </> rel))
+        writeFile (tmpRoot </> rel) content
+      outcome <- runCapture (ittLibdir tc) (ittOpt tc) [] [tmpRoot] files tmpRoot
+      pure (fmap (\mods -> [(mstgName mm, mm) | mm <- mods]) outcome)
   where
-    -- See Note [B3 Mstg Omni Perf]: one 'Set' of held names plus a
-    -- single 'filter' (was @w `notElem` map fst held@ per wanted
-    -- module: O(W*H)).
-    heldNames = Set.fromList (map fst held)
-    missing = filter (`Set.notMember` heldNames) wanted
-
--- | Install the capture 'stgToCmmHook': direct lowering plus
--- 'lintModule', recording successes and failures.
-installCaptureHook :: IORef [(String, MstgModule)] -> IORef [(String, [String])] -> G.Ghc ()
-installCaptureHook pending failures =
-  modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {stgToCmmHook = Just hook}})
-  where
-    hook cfg _ipm tycons _ccs binds = do
-      let this = stgToCmmThisModule cfg
-          name = moduleNameString (moduleName this)
-          sinput = StgInput
-            { siModule = this
-            , siOpt = "-O1"
-            , siOptFlags = []
-            , siGhcVersion = cProjectVersion
-            , siFrontendVersion = "unified-intree-wo"
-            , siTyCons = tycons
-            , siBinds = binds
-            }
-      liftIO (case exportMstgModule jvm25Profile sinput of
-        Left msgs -> modifyIORef' failures ((name, msgs) :)
-        Right mm -> case enforceLintBoundary "capture" True mm of
-          Left errs -> modifyIORef' failures ((name, map lintText errs) :)
-          Right checked -> modifyIORef' pending ((name, checked) :))
-      pure (if stgToCmmOmitIfPragmas cfg then mkNameEnv [] else stgLFInfos (stgToCmmPlatform cfg) binds)
-
--- | The batch progress messager 'G.load' uses.
-batchMessager :: G.Ghc Messager
-batchMessager = do
-  env <- getSession
-  pure (if Set.size (hsc_all_home_unit_ids env) > 1 then batchMultiMsg else batchMsg)
-
--- | The module's LFInfo from the actual post-STG bindings.
-stgLFInfos :: Platform -> [CgStgTopBinding] -> ModuleLFInfos
-stgLFInfos platform = mkNameEnv . concatMap lfInfos
-  where
-    lfInfos (StgTopLifted (StgNonRec binder rhs)) = [(idName binder, stgRhsLFInfo platform binder rhs)]
-    lfInfos (StgTopLifted (StgRec pairs)) =
-      [(idName binder, stgRhsLFInfo platform binder rhs) | (binder, rhs) <- pairs]
-    lfInfos (StgTopStringLit binder _) = [(idName binder, mkLFStringLit)]
-
--- | LFInfo for one right-hand side.
-stgRhsLFInfo :: Platform -> Id -> CgStgRhs -> LambdaFormInfo
-stgRhsLFInfo platform binder rhs = case rhs of
-  StgRhsClosure fvs _ update args _ _ ->
-    assertPpr (isEmptyDVarSet fvs) (text "fvs:" <+> ppr fvs) $
-      if null args
-        then mkLFThunk (idType binder) TopLevel [] update
-        else mkLFReEntrant TopLevel [] args (mkArgDescr platform args)
-  StgRhsCon _ con _ _ _ _ -> mkConLFInfo con
+    safeSource (rel, _)
+      | null rel = Left "in-tree ghc: empty source path"
+      | isAbsolute rel =
+          Left ("in-tree ghc: refusing absolute source path " ++ rel)
+      | ".." `elem` splitDirectories rel =
+          Left ("in-tree ghc: refusing source path escaping tmpRoot: " ++ rel)
+      | otherwise = Right (tmpRoot </> rel)
 
 -- ---------------------------------------------------------------------------
 -- Optimize: MstgLint + MstgOpt under the flag selection
@@ -959,7 +831,7 @@ Note [B3 Mstg Omni Perf]
 B3 linearizes the in-tree capture bookkeeping with identical
 diagnostics and zero new flags (INV-QUAL-006):
 
-* 'finishLoad' builds one 'Set' of held module names and filters
+* 'finishCapture' builds one 'Set' of held module names and filters
   the wanted list once (was @w `notElem` map fst held@ per wanted
   module: O(W*H)).
 * The 'ReuseReport' accumulation is strict left accumulation with a

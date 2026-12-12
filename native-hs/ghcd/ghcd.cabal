@@ -158,6 +158,7 @@ executable ghcd
     , StgMultiTargetPipeline
     , UnifiedMstgPhasePipe
     , UnitSymbolResolver
+    , WasmGcCallbackTable
     , WasmGcAst
     , WasmGcBinaryWriter
     , WasmGcHeapLowering
@@ -167,6 +168,10 @@ executable ghcd
     , WasmGcVerifier
     , X86_64BinaryEncode
     , X86_64ImageEmit
+  if impl(ghc >= 9.14)
+    other-modules:
+        GHC.Driver.MstgCapture
+      , StgToMstg
   -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
   -- No library directory is hardcoded here (no store paths in cabal):
   -- mk/goal0037-stage12.mk + the linux9 driver auto-resolve
@@ -283,6 +288,7 @@ executable ghc
     , StgMultiTargetPipeline
     , UnifiedMstgPhasePipe
     , UnitSymbolResolver
+    , WasmGcCallbackTable
     , WasmGcAst
     , WasmGcBinaryWriter
     , WasmGcHeapLowering
@@ -292,6 +298,10 @@ executable ghc
     , WasmGcVerifier
     , X86_64BinaryEncode
     , X86_64ImageEmit
+  if impl(ghc >= 9.14)
+    other-modules:
+        GHC.Driver.MstgCapture
+      , StgToMstg
   -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
   -- No library directory is hardcoded here (no store paths in cabal):
   -- mk/goal0037-stage12.mk + the linux9 driver auto-resolve
