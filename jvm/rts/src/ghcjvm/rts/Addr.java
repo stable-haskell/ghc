@@ -1703,6 +1703,11 @@ public final class Addr {
       }
       long size = seg.byteSize();
       if (i < 0 || i > size) {
+        // See Note [W294 Envelope-Pad Byte Read]: pad bytes read as the
+        // same synthesized zero as the terminator at size.
+        if (i > size && isEnvelopePadByte(seg, i)) {
+          return '\0';
+        }
         throw coldRefusedSpan2("REFUSED: indexCharOffAddr# at ", i,
             " over a read-only NATIVE span of ", size, " bytes");
       }
@@ -2833,6 +2838,9 @@ public final class Addr {
       }
       long size = seg.byteSize();
       if (i < 0 || i > size) {
+        if (i > size && isEnvelopePadByte(seg, i)) {
+          return '\0';
+        }
         throw coldRefusedSpan2("REFUSED: indexCharOffAddr# at ", i,
             " over a read-only NATIVE span of ", size, " bytes");
       }
@@ -3223,6 +3231,14 @@ public final class Addr {
       // second comparison) inverted ranges with one branch each.
       if (Long.compareUnsigned(baseOffset, end) > 0
           || Long.compareUnsigned(end, size) > 0) {
+        // See Note [W294 Envelope-Pad Byte Read]: a sole 1-byte READ of
+        // an envelope-pad byte (fannkuch-redux carry read at offset ==
+        // size) validates, so the direct lanes behind this span check
+        // read the synthesized zero; every wider/past-pad span refuses.
+        if (!write && byteLen == 1 && isEnvelopePadByte(seg, baseOffset)) {
+          refuseLiftedOn(seg, "validateSpan", baseOffset, byteLen);
+          return;
+        }
         throw coldOobSpan3("validateSpan [", baseOffset, ",", end,
             ") over a NATIVE span of ", size, " bytes");
       }
@@ -3280,6 +3296,11 @@ public final class Addr {
       }
     }
     if (owner instanceof NativeSegment seg) {
+      // See Note [W294 Envelope-Pad Byte Read]: the STATIC arm below
+      // serves the terminator end; the native pad end reads zero too.
+      if (isEnvelopePadByte(seg, byteOffset)) {
+        return (byte) 0;
+      }
       checkFastSpan(byteOffset, 1, seg.byteSize(), "fastReadWord8");
       return seg.getByteOpen(byteOffset);
     }

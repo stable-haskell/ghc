@@ -270,9 +270,144 @@ public final class CompactCopySession {
   private void execute(Frame frame) {
     if (frame instanceof Visit visit) {
       executeVisit(visit);
+    } else if (frame instanceof ArrayBuild arrayBuild) {
+      executeBuildArray(arrayBuild);
     } else {
       executeBuild((Build) frame);
     }
+  }
+
+  /** Assemble one finished HsArray copy from the value stack (W297). */
+  private static final class ArrayBuild implements Frame {
+    final HsArray src;
+    /** Staged holder to publish, or null without sharing. */
+    final Thunk holder;
+    final int childCount;
+
+    ArrayBuild(HsArray src, Thunk holder, int childCount) {
+      this.src = src;
+      this.holder = holder;
+      this.childCount = childCount;
+    }
+  }
+
+  // Pinned CompactionFailed display payloads (same CP-2 placeholder shape
+  // as CompactGraphOps): recorded via evalRaised so faultSessionFault
+  // delivers the rc=1 uncaught rendering, exactly like the function arm.
+  private static final Con MUTABLE_PLACEHOLDER = new Con.C0(Info.constructor(
+      "ghc-internal:GHC.Internal.IO.Exception.CompactionFailed:\n\n"
+          + "compaction failed: cannot compact mutable objects", 1, new byte[0]));
+  private static final Con PINNED_PLACEHOLDER = new Con.C0(Info.constructor(
+      "ghc-internal:GHC.Internal.IO.Exception.CompactionFailed:\n\n"
+          + "compaction failed: cannot compact pinned objects", 1, new byte[0]));
+
+  /** Copy one frozen unpinned ByteArray (ARR_WORDS); refuse pinned/mutable. */
+  private void visitByteArray(ByteArray bytes) {
+    if (sharing && memo.containsKey(bytes)) {
+      values.push(memo.get(bytes));
+      return;
+    }
+    if (bytes.isPinned()) {
+      faultPinnedCarrier(bytes);
+      return;
+    }
+    if (!bytes.isFrozen()) {
+      faultMutableCarrier(bytes);
+      return;
+    }
+    storage.place(2L + (bytes.length() + 7L) / 8L);
+    final ByteArray copy;
+    try {
+      copy = bytes.freezeCopy();
+    } catch (RuntimeException refused) {
+      faultByteArrayCopy(bytes, refused);
+      return;
+    }
+    if (sharing) {
+      memo.put(bytes, copy);
+    }
+    values.push(copy);
+  }
+
+  /** Stage one frozen HsArray copy; elements rejoin as ordinary Visits. */
+  private void visitArray(HsArray array) {
+    if (sharing && memo.containsKey(array)) {
+      values.push(memo.get(array));
+      return;
+    }
+    if (!array.isFrozen()) {
+      faultMutableCarrier(array);
+      return;
+    }
+    int n = array.length();
+    Object[] elems = new Object[n];
+    for (int i = 0; i < n; i++) {
+      elems[i] = array.read(i);
+      if (elems[i] == null) {
+        faultArrayNull(array, i);
+        return;
+      }
+    }
+    storage.place(3L + n);
+    Thunk holder = null;
+    if (sharing) {
+      holder = Thunk.linkHolder();
+      holders.add(holder);
+      memo.put(array, holder);
+    }
+    work.push(new ArrayBuild(array, holder, n));
+    for (int j = n - 1; j >= 0; j--) {
+      work.push(new Visit(elems[j]));
+    }
+  }
+
+  private void executeBuildArray(ArrayBuild build) {
+    if (values.size() < build.childCount) {
+      faultArrayBuildUnderflow(build);
+      return;
+    }
+    Object[] copied = new Object[build.childCount];
+    for (int j = build.childCount - 1; j >= 0; j--) {
+      copied[j] = values.pop();
+    }
+    HsArray copy = new HsArray(build.childCount);
+    for (int j = 0; j < copied.length; j++) {
+      copy.write(j, copied[j]);
+    }
+    copy.unsafeFreeze();
+    if (build.holder != null) {
+      build.holder.publish(copy);
+      memo.put(build.src, copy);
+    }
+    values.push(copy);
+  }
+
+  private void faultMutableCarrier(Object node) {
+    evalRaised = new HsException(HsException.USER, MUTABLE_PLACEHOLDER);
+    fault("REFUSED: compact graph copy of a mutable "
+        + node.getClass().getSimpleName()
+        + " closure (compact regions are immutable; pinned/mutable closures cannot be members)");
+  }
+
+  private void faultPinnedCarrier(ByteArray bytes) {
+    evalRaised = new HsException(HsException.USER, PINNED_PLACEHOLDER);
+    fault("REFUSED: compact graph copy of a pinned ByteArray closure"
+        + " (compact regions are immutable; pinned/mutable closures cannot be members)");
+  }
+
+  private void faultByteArrayCopy(ByteArray bytes, RuntimeException refused) {
+    fault("REFUSED: compact graph copy of ByteArray " + bytes.length()
+        + " bytes: " + refused.getMessage());
+  }
+
+  private void faultArrayNull(HsArray array, int index) {
+    fault("REFUSED: compact graph copy of HsArray length " + array.length()
+        + ": null element at index " + index);
+  }
+
+  private void faultArrayBuildUnderflow(ArrayBuild build) {
+    fault("REFUSED: compact graph copy internal error: value stack underflow at HsArray length "
+        + build.src.length());
   }
 
   private void executeVisit(Visit visit) {
@@ -301,6 +436,26 @@ public final class CompactCopySession {
     }
     if (isFunctionValue(node)) {
       faultFunction();
+      return;
+    }
+    // Note [W297 Compact Array/ByteArray Carriers]: pinned rts/Compact.cmm
+    // copies ARR_WORDS (unpinned) and MUT_ARR_PTRS_FROZEN_* closures, and
+    // refuses pinned ARR_WORDS / every mutable carrier (MVAR, TVAR,
+    // MUT_VAR, mutable arrays, WEAK) with the pinned CompactionFailed
+    // raises. Frozen ByteArray/HsArray carriers therefore copy here;
+    // mutable/pinned/unsupported carriers fail closed the same way.
+    if (node instanceof ByteArray bytes) {
+      visitByteArray(bytes);
+      return;
+    }
+    if (node instanceof HsArray array) {
+      visitArray(array);
+      return;
+    }
+    if (node instanceof MutVar || node instanceof MVar || node instanceof TVar
+        || node instanceof Weak || node instanceof NativeSegment
+        || node instanceof java.lang.foreign.MemorySegment) {
+      faultMutableCarrier(node);
       return;
     }
     if (!(node instanceof Con con)) {

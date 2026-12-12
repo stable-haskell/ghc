@@ -249,6 +249,36 @@ public final class HeapClosureOps {
       clearStaleRefs(f);
       return Abi.RETURN;
     }
+    // Note [W297 closureSize# Mutable Cell Admission]
+    //
+    // Pinned native layouts (rts/include/rts/storage/Closures.h, 64-bit
+    // nonprofiling): StgMutVar is header + var (2 words); StgMVar is
+    // header + head + tail + value (4); StgTVar is header +
+    // current_value + first_watch_queue_entry + num_updates (4);
+    // StgWeak is header + cfinalizers + key + value + finalizer + link
+    // (6). ghc-heap traversal (getClosureData over MVar/MutVar/TVar/Weak
+    // closures) measures these carriers through this primop; refusing
+    // them exited rc=3. Measurement only: no state is read or entered.
+    if (closure instanceof MutVar) {
+      f.w[0] = HEADER_WORDS + 1L;
+      clearStaleRefs(f);
+      return Abi.RETURN;
+    }
+    if (closure instanceof MVar) {
+      f.w[0] = HEADER_WORDS + 3L;
+      clearStaleRefs(f);
+      return Abi.RETURN;
+    }
+    if (closure instanceof TVar) {
+      f.w[0] = HEADER_WORDS + 3L;
+      clearStaleRefs(f);
+      return Abi.RETURN;
+    }
+    if (closure instanceof Weak) {
+      f.w[0] = HEADER_WORDS + 5L;
+      clearStaleRefs(f);
+      return Abi.RETURN;
+    }
     // Note [W296 bare FUNCTION entry size]
     //
     // A function value reaches this primop either as Pap.ofFunction (size 1

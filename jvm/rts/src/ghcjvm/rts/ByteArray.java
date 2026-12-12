@@ -3971,7 +3971,14 @@ public final class ByteArray {
    */
   Addr immutableContents() {
     Pin p0 = lengthOwner.pin;
-    if (!frozen && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+    // See Note [W297 Pinned Mutable Contents]: a PINNED mutable array is
+    // admitted here exactly like a frozen one (its storage is already the
+    // canonical native view the returned Addr aliases, and the monitor
+    // re-check below fails closed against a racing unpin); an UNPINNED
+    // mutable array stays refused, as before, so pin-on-demand remains
+    // the frozen-only transition.
+    boolean pinned0 = p0 != null && p0.pinned;
+    if (!frozen && !pinned0 && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
       throw new IllegalStateException("REFUSED: byteArrayContents# on mutable ByteArray");
     }
     if (p0 == null || !p0.pinned) {
