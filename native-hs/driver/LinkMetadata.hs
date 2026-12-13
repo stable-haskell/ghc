@@ -67,6 +67,7 @@ module LinkMetadata
     -- * Codec
   , decodeManifest
   , encodeManifest
+  , forwardingEvidence
   , identityKey
   , prettyIdentity
   , manifestSummary
@@ -983,6 +984,27 @@ manifestToJVal m =
 -- followed by @encodeManifest@ is byte-exact on canonical input.
 encodeManifest :: Manifest -> String
 encodeManifest = renderCanonical . manifestToJVal
+
+-- | Only marked manifests need class-bound evidence. Bind the whole
+-- canonical document: the bytecode indexes the ordered import table,
+-- so even a correct forwarding row is unsound after import substitution.
+-- See Note [Class-Bound Forwarding Evidence] in JvmEmitVerify.
+forwardingEvidence :: Manifest -> Either String (Maybe String)
+forwardingEvidence mf = case filter ((== KindForwardFunction) . bindingKind) (manifestBindings mf) of
+  [] -> Right Nothing
+  marked -> do
+    checkDuplicates (map (identityKey . bindingId) marked)
+    mapM_ validate marked
+    Right (Just (encodeManifest mf))
+  where
+    validate b
+      | bindingResultReps b /= Nothing || bindingBytes b /= Nothing || bindingRefusal b /= Nothing =
+          Left "forwardingEvidence: conflicting fields on marked binding"
+      | any (maybe False (> 2147483647)) [bindingLabel b, bindingArity b] =
+          Left "forwardingEvidence: label or arity out of range"
+      | otherwise = do
+          _ <- checkForwarded (bindingLabel b) (bindingArity b) (bindingArgReps b) []
+          Right ()
 
 -- | One printable line per summary fact, for the CLI.
 manifestSummary :: Manifest -> [String]

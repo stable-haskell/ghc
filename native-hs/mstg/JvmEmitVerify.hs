@@ -150,6 +150,22 @@
 -- bytecode verifiability, @StackMapTable@, @\<clinit\>@, or
 -- bootstrap validation.
 -- See Note [Production ABI Preflight].
+--
+-- Note [Class-Bound Forwarding Evidence]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'checkClassForwardingEvidence' is the narrow archive-consumption
+-- check: a producer stamps a class-level @GhcForwarders@ attribute
+-- iff its manifest carries a marked forwarding binding, with the
+-- attribute body the SHA-256 digest of the entire canonical manifest.
+-- Validating the marked rows alone would allow changing a tail-call
+-- target via the import table. This check assumes trusted class bytes,
+-- and does not authenticate a replacement of both files.
+-- The check reads that attribute through
+-- the one structural 'scanClass'\/'scanAttrs' walk (never a
+-- substring scan) and refuses missing, extra, duplicate,
+-- truncated, stale or forged payloads; legacy classes and
+-- manifests with both sides absent pass unchanged.
+-- See Note [Class-Bound Forwarding Evidence].
 module JvmEmitVerify
   ( EmitVerifyReport (..)
   , emitClassMinor
@@ -175,6 +191,7 @@ module JvmEmitVerify
   , classFileDeclaredName
   , classFileSuperclassName
   , loaderAllowsGuestRef
+  , checkClassForwardingEvidence
   ) where
 
 import Data.Char (ord)
@@ -767,7 +784,18 @@ type MethodScan = ([Int], Int, [[Int]])
 -- method. 'Nothing' on any truncation or unknown pool tag.
 -- See Note [W293 Exact Class-Set Shape].
 scanClass :: BS.ByteString -> Maybe ([BS.ByteString], Maybe String, [MethodScan])
-scanClass bytes = do
+scanClass bytes = case scanClassFull bytes of
+  Just (utf8s, declared, methods, _) -> Just (utf8s, declared, methods)
+  Nothing -> Nothing
+
+-- | 'scanClass' plus the class-level attributes (name bytes, body
+-- bytes) in file order, from the same 'scanAttrs' walk. The
+-- narrow forwarding-evidence check below reads only this tail;
+-- every pre-existing caller keeps the three-field 'scanClass'.
+-- See Note [Class-Bound Forwarding Evidence].
+scanClassFull :: BS.ByteString
+              -> Maybe ([BS.ByteString], Maybe String, [MethodScan], [(BS.ByteString, BS.ByteString)])
+scanClassFull bytes = do
   poolN <- word16beOpt (BS.take 2 (BS.drop 8 bytes))
   (utf8s, classes, _, _, _, rest0) <- walkPoolFull poolN 1 (BS.drop 10 bytes) [] [] [] [] []
   let utf8Map = Map.fromList utf8s
@@ -777,8 +805,8 @@ scanClass bytes = do
   rest2 <- skipBytes (2 + 2 * ifaceN) rest1
   (_, rest3) <- scanMembers utf8Of rest2 False
   (methods, rest4) <- scanMembers utf8Of rest3 True
-  (_, _, _) <- scanAttrs utf8Of rest4 False
-  Just (map snd utf8s, declaredName utf8Map (Map.fromList classes) rest0, methods)
+  (_, _, classAttrs, _) <- scanAttrs utf8Of rest4 False
+  Just (map snd utf8s, declaredName utf8Map (Map.fromList classes) rest0, methods, classAttrs)
   where
     declaredName us cs rest = do
       thisIdx <- rdU2 (BS.drop 2 rest)
@@ -865,20 +893,24 @@ scanMembers utf8Of rest isMethod = do
     go 0 more acc = Just (reverse acc, more)
     go k more acc = do
       afterHead <- skipBytes 6 more
-      (found, direct, more2) <- scanAttrs utf8Of afterHead isMethod
+      (found, direct, _, more2) <- scanAttrs utf8Of afterHead isMethod
       go (k - 1) more2 (reverse (map (\(c, e, ss) -> (c, e, ss ++ direct)) found) ++ acc)
 
 -- | Walk attributes; in a method, descend into @Code@ bodies.
 -- Returns the scans found (@Code@ attributes), any direct
--- @StackMapTable@ bodies at this level, and the remaining bytes.
+-- @StackMapTable@ bodies at this level, every attribute at this
+-- level as (name, body) pairs in file order, and the remaining
+-- bytes. The pairs tail is what the class-level caller reads;
+-- member-level callers ignore it, so verdicts are unchanged.
+-- See Note [Class-Bound Forwarding Evidence].
 scanAttrs :: (Int -> BS.ByteString) -> BS.ByteString -> Bool
-          -> Maybe ([MethodScan], [[Int]], BS.ByteString)
+          -> Maybe ([MethodScan], [[Int]], [(BS.ByteString, BS.ByteString)], BS.ByteString)
 scanAttrs utf8Of rest isMethod = do
   count <- rdU2 rest
-  go count (BS.drop 2 rest) [] []
+  go count (BS.drop 2 rest) [] [] []
   where
-    go 0 more found direct = Just (reverse found, reverse direct, more)
-    go k more found direct = do
+    go 0 more found direct attrs = Just (reverse found, reverse direct, reverse attrs, more)
+    go k more found direct attrs = do
       nameIdx <- rdU2 more
       len <- rdU4 (BS.drop 2 more)
       (body, more2) <- splitBytes len (BS.drop 6 more)
@@ -887,12 +919,12 @@ scanAttrs utf8Of rest isMethod = do
       (found2, direct2) <- case nm of
         _ | isMethod && nm == asciiBytes "Code" -> do
               (code, excN, nestedRest) <- splitCodeBody body
-              (_, nestedSmt, _) <- scanAttrs utf8Of nestedRest False
+              (_, nestedSmt, _, _) <- scanAttrs utf8Of nestedRest False
               Just ([(code, excN, nestedSmt)], [])
           | nm == asciiBytes "StackMapTable" ->
               Just ([], [bytesOf])
           | otherwise -> Just ([], [])
-      go (k - 1) more2 (reverse found2 ++ found) (reverse direct2 ++ direct)
+      go (k - 1) more2 (reverse found2 ++ found) (reverse direct2 ++ direct) ((nm, body) : attrs)
 
 -- | Split a @Code@ body: code bytes, exception-table count, and
 -- the nested-attribute bytes that follow the exception table.
@@ -903,6 +935,36 @@ splitCodeBody body = do
   excN <- rdU2 after
   nested <- skipBytes (2 + 8 * excN) after
   Just (map fromEnum (BS.unpack code), excN, nested)
+
+-- | Class-level attribute name carrying forwarding evidence.
+-- See Note [Class-Bound Forwarding Evidence].
+ghcForwardersAttrName :: BS.ByteString
+ghcForwardersAttrName = asciiBytes "GhcForwarders"
+
+-- | Narrow archive-consumption check (see the Note): the named
+-- class must carry exactly the expected @GhcForwarders@ payload.
+-- @Nothing@ expected admits only no such attribute (the legacy
+-- both-absent shape); @Just payload@ admits exactly one attribute
+-- whose body is byte-identical to @payload@ (the caller binds it
+-- with SHA-256 of the exact manifest bytes).
+-- Missing, extra, duplicate, truncated (no structural scan),
+-- stale and forged payloads all refuse, naming the class.
+checkClassForwardingEvidence :: String -> BS.ByteString -> Maybe BS.ByteString -> Either String ()
+checkClassForwardingEvidence name bytes expected = case scanClassFull bytes of
+  Nothing -> Left ("emit-verify: class " ++ name
+    ++ " is not structurally complete (truncated or corrupt GhcForwarders evidence)")
+  Just (_, _, _, classAttrs) -> case (expected, [b | (n, b) <- classAttrs, n == ghcForwardersAttrName]) of
+    (Nothing, []) -> Right ()
+    (Nothing, _) -> Left ("emit-verify: class " ++ name
+      ++ " carries unexpected GhcForwarders attribute (extra forwarding evidence)")
+    (Just _, []) -> Left ("emit-verify: class " ++ name
+      ++ " is missing required GhcForwarders attribute (forwarding evidence)")
+    (Just payload, [body])
+      | body == payload -> Right ()
+      | otherwise -> Left ("emit-verify: class " ++ name
+          ++ " GhcForwarders payload does not match paired manifest (stale or forged forwarding evidence)")
+    (Just _, _ : _ : _) -> Left ("emit-verify: class " ++ name
+      ++ " carries duplicate GhcForwarders attributes")
 
 -- | Exact @StackMapTable@ defect of a class, if any (see the
 -- Note): malformed frame bytes, a frame off an instruction

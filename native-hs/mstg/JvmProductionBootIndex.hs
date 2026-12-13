@@ -34,8 +34,10 @@
 -- binding's unit (and module, modulo the root-main exception)
 -- must equal its manifest header -- constructor rows are shared
 -- boot rows and are deliberately not unit-checked or cross-
--- manifest deduplicated; and no binding identity may repeat
--- across manifests.
+-- manifest deduplicated; no binding identity may repeat
+-- across manifests; and a marked manifest's SHA-256 must match its paired
+-- class's @GhcForwarders@ attribute payload (both absent on
+-- legacy archives passes unchanged).
 --
 -- Note [Workers-bearing Java manifests]: the pinned Java
 -- boot-archive manifests carry a top-level @workers@ section that
@@ -49,12 +51,14 @@ module JvmProductionBootIndex
   , validateProductionBootEntries
   ) where
 
-import JvmEmitVerify (verifyProductionAbiClasses)
+import JvmEmitVerify (checkClassForwardingEvidence, verifyProductionAbiClasses)
 import JvmProductionStatics (moduleOwner)
 import Data.List (isPrefixOf, isSuffixOf, sort, sortOn)
 import qualified Data.ByteString as BS
+import qualified Data.Map.Strict as Map
 import JarWriter (ZipEntryRaw (..), decodeNameBytes, readZipEntriesRaw)
 import qualified LinkMetadata as LM
+import PkgCasHash (sha256Checked)
 
 -- | Read a production boot jar's manifests, sorted by entry path.
 -- Refuses (with no partial result) on any malformed, corrupt,
@@ -96,6 +100,13 @@ validateProductionBootEntries entries = do
   case firstDuplicate [LM.identityKey (LM.bindingId b) | m <- manifests, b <- LM.manifestBindings m] of
     Just dup -> refuse ("duplicate binding identity across boot manifests: " ++ dup)
     Nothing -> Right ()
+  -- Class-bound forwarding evidence: one owner map built once,
+  -- so pairing each manifest with its class sibling is a
+  -- logarithmic lookup per manifest, never a quadratic join.
+  let classByOwner = Map.fromList
+        [ (dropSuffixOf classSuffix (zerPath e), zerPayload e)
+        | e <- entries, isClassPath (zerPath e) ]
+  mapM_ (checkPairForwarding classByOwner) (zip links manifests)
   Right manifests
 
 refuse :: String -> Either String a
@@ -264,3 +275,21 @@ isRootMainBinding m ident =
     && LM.identName ident == "main"
     && LM.identNs ident == "v"
     && LM.identOrd ident == Nothing
+
+-- | The canonicality and owner checks above have already paired the
+-- decoded manifest with this entry. Hash the original bytes exactly.
+-- See Note [Class-Bound Forwarding Evidence] in JvmEmitVerify.
+checkPairForwarding :: Map.Map String BS.ByteString -> (ZipEntryRaw, LM.Manifest) -> Either String ()
+checkPairForwarding classByOwner (entry, m) = do
+  let owner = LM.manifestClass m
+  expected <- if any ((== LM.KindForwardFunction) . LM.bindingKind) (LM.manifestBindings m)
+    then case sha256Checked (zerPayload entry) of
+      Just digest -> Right (Just digest)
+      Nothing -> refuse ("cannot hash forwarding manifest for " ++ owner)
+    else Right Nothing
+  classBytes <- case Map.lookup owner classByOwner of
+    Just bytes -> Right bytes
+    Nothing -> refuse ("no matching class sibling for " ++ owner)
+  case checkClassForwardingEvidence owner classBytes expected of
+    Left why -> refuse why
+    Right () -> Right ()

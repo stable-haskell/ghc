@@ -83,6 +83,7 @@ import qualified JvmPrimopLower as Primop (unsignedDivRemCall)
 import qualified LinkMetadata as LM
 import JvmProductionStatics (pinnedDataLoad, heapConstructors, pinnedReadOnlyData, staticTables)
 import PkgCasFormat (utf8Encode)
+import PkgCasHash (sha256Checked)
 import MstgAst
   ( MstgAlt (..)
   , MstgAltCon (..)
@@ -1483,7 +1484,9 @@ lowerProductionProgram mods entry = do
     [] -> Left ("production-rts: entry binding not linked: " ++ entry)
     (b : _) -> Right b
   _ <- checkEntryShape entry entryBind
-  classes <- mapM (lowerModuleClass plans) plans
+  -- Ordinary (standalone) programs carry no class-level forwarding
+  -- evidence: only the archive path threads its produced manifests.
+  classes <- mapM (\plan -> lowerModuleClass plans plan Nothing) plans
   let prog = ProductionProgram (mpOwner entryPlan) classes
   manifests <- mapM planManifest plans
   let texts = map LM.encodeManifest manifests
@@ -1655,20 +1658,26 @@ lowerProductionArchiveWithTimed timer archive modules = do
           case roundtripR of
             Left e -> pure (Left e)
             Right () -> do
-              classesR <- lowerArchiveClassesTimed timer plans plans
-              case classesR of
+              -- Thread the already-produced manifests, in plan order,
+              -- as per-class forwarding evidence; a malformed forwarder
+              -- row refuses the archive instead of stamping it.
+              case mapM LM.forwardingEvidence manifests of
                 Left e -> pure (Left e)
-                Right classes -> do
-                  let docs = [(mpOwner plan ++ ".link.json", utf8Encode t) | (plan, t) <- zip plans texts]
-                  jarR <- timedArchivePhase timer "assembly" "" classifyJar $ do
-                    let packed = productionJarWith
-                          (docs ++ [(n ++ ".class", bytes) | (n, bytes) <- classes]) Nothing
-                    case packed of
-                      Left _ -> pure packed
-                      Right jarBytes -> seq (BS.length jarBytes) (pure packed)
-                  case jarR of
+                Right evidences -> do
+                  classesR <- lowerArchiveClassesTimed timer plans evidences
+                  case classesR of
                     Left e -> pure (Left e)
-                    Right jar -> pure (Right (classes, jar))
+                    Right classes -> do
+                      let docs = [(mpOwner plan ++ ".link.json", utf8Encode t) | (plan, t) <- zip plans texts]
+                      jarR <- timedArchivePhase timer "assembly" "" classifyJar $ do
+                        let packed = productionJarWith
+                              (docs ++ [(n ++ ".class", bytes) | (n, bytes) <- classes]) Nothing
+                        case packed of
+                          Left _ -> pure packed
+                          Right jarBytes -> seq (BS.length jarBytes) (pure packed)
+                      case jarR of
+                        Left e -> pure (Left e)
+                        Right jar -> pure (Right (classes, jar))
   where
     classifyJar (Right jarBytes) = strictByteCount jarBytes
     classifyJar (Left _) = Nothing
@@ -1676,13 +1685,13 @@ lowerProductionArchiveWithTimed timer archive modules = do
 -- | Per-module @classes@ phase: one bracketed
 -- @lowerModuleClass@ per plan, in plan order, stopping at the
 -- first refusal exactly as the pure @mapM@ did.
-lowerArchiveClassesTimed :: Monad m => ArchiveTimer m -> [ModulePlan] -> [ModulePlan] -> m (Either String [(String, BS.ByteString)])
-lowerArchiveClassesTimed timer allPlans = go []
+lowerArchiveClassesTimed :: Monad m => ArchiveTimer m -> [ModulePlan] -> [Maybe String] -> m (Either String [(String, BS.ByteString)])
+lowerArchiveClassesTimed timer allPlans evidences = go [] (zip allPlans evidences)
   where
     go acc [] = pure (Right (reverse acc))
-    go acc (plan : rest) = do
+    go acc ((plan, evidence) : rest) = do
       one <- timedArchivePhase timer "classes" (mpOwner plan) classifyClass $ do
-        let lowered = lowerModuleClass allPlans plan
+        let lowered = lowerModuleClass allPlans plan evidence
         case lowered of
           Left _ -> pure lowered
           Right row -> seq (BS.length (snd row)) (pure lowered)
@@ -3698,8 +3707,8 @@ mkCtx allPlans plan = ctx
 
 -- | Lower one analyzed module to its class bytes, given every linked
 -- plan (for cross-module callee resolution).
-lowerModuleClass :: [ModulePlan] -> ModulePlan -> Either String (String, BS.ByteString)
-lowerModuleClass allPlans plan = do
+lowerModuleClass :: [ModulePlan] -> ModulePlan -> Maybe String -> Either String (String, BS.ByteString)
+lowerModuleClass allPlans plan evidence = do
   let ctx = mkCtx allPlans plan
       tops = mpBinds plan
       seedSpecs =
@@ -3729,7 +3738,7 @@ lowerModuleClass allPlans plan = do
   infoMethod <- emitInfo ctx
   directMethods <- mapM (emitRunDirect ctx) (usedDirectShapes allBlocks)
   bytes <- assembleClosureClass (mcOwner ctx) fields
-    (initMethod : runMethods ++ infoMethod : directMethods ++ allMethods) bsm
+    (initMethod : runMethods ++ infoMethod : directMethods ++ allMethods) bsm evidence
   Right (mcOwner ctx, bytes)
 
 -- ---------------------------------------------------------------------------
@@ -22395,8 +22404,8 @@ assembleMethod owner pool cm = do
 -- | Assemble a full closure-tier class: @Code@ subclass with fields,
 -- methods and the single condy bootstrap table.
 assembleClosureClass :: String -> [(String, String)] -> [CMethod] -> BsmKey
-                     -> Either String BS.ByteString
-assembleClosureClass owner fields methods bsm = do
+                     -> Maybe String -> Either String BS.ByteString
+assembleClosureClass owner fields methods bsm evidence = do
   Closure.checkU2Limit "production-rts: field count" (length fields)
   Closure.checkU2Limit "production-rts: method count" (length methods)
   (methodBytesList, pool1, bsms) <- assembleAll emptyPool methods
@@ -22415,15 +22424,17 @@ assembleClosureClass owner fields methods bsm = do
   (superIdx, pool3) <- internClass "ghcjvm/rts/Code" pool2
   (fieldBytesList, pool4) <- assembleFields pool3 fields
   (bsmAttr, pool5) <- assembleBsm pool4 bsm (not (null bsms))
-  poolBytes <- freezePool pool5
+  (fwdAttr, pool6) <- assembleForwarders pool5 evidence
+  poolBytes <- freezePool pool6
   let header = [0xCA, 0xFE, 0xBA, 0xBE, 0x00, 0x00, 0x00, 0x45]
-      body = header ++ putU2 (poolCount pool5)
+      attrCount = (if null bsmAttr then 0 else 1) + (if null fwdAttr then 0 else 1)
+      body = header ++ putU2 (poolCount pool6)
         ++ poolBytes
         ++ putU2 0x0031 ++ putU2 thisIdx ++ putU2 superIdx
         ++ putU2 0
         ++ putU2 (length fields) ++ concat fieldBytesList
         ++ putU2 (length methods) ++ concat methodBytesList
-        ++ putU2 (if null bsmAttr then 0 else 1) ++ bsmAttr
+        ++ putU2 attrCount ++ bsmAttr ++ fwdAttr
   Right (BS.pack body)
   where
     assembleAll pool [] = Right ([], pool, [])
@@ -22459,3 +22470,14 @@ assembleBsm pool (BsmKey unit modName symbol) True = do
         ++ putU2 unitIdx ++ putU2 modIdx ++ putU2 symIdx
       body = putU2 1 ++ entry
   Right (putU2 nameIdx ++ putU4 (length body) ++ body, pool6)
+
+-- | See Note [Class-Bound Forwarding Evidence] in JvmEmitVerify.
+-- The digest binds the same UTF-8 bytes written as the sibling entry.
+assembleForwarders :: Pool -> Maybe String -> Either String ([Word8], Pool)
+assembleForwarders pool Nothing = Right ([], pool)
+assembleForwarders pool (Just text) = do
+  digest <- case sha256Checked (utf8Encode text) of
+    Nothing -> Left "production-rts: cannot hash forwarding manifest"
+    Just bytes -> Right bytes
+  (nameIdx, pool1) <- internUtf8 "GhcForwarders" pool
+  Right (putU2 nameIdx ++ putU4 (BS.length digest) ++ BS.unpack digest, pool1)

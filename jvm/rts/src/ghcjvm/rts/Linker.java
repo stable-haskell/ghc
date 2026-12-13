@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.classfile.Attribute;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.attribute.UnknownAttribute;
 import java.lang.invoke.CallSite;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
@@ -434,6 +438,13 @@ public final class Linker {
    * Shared-Boot Parent-Byte Reuse]).
    */
   private final Map<String, byte[]> verifiedParentBytes = new HashMap<>(256);
+  /**
+   * Memoized expected {@code GhcForwarders} payload per module (null value
+   * = module declares no marked definition; key present = computed).
+   * Manifests are immutable after ingest, so one computation per module
+   * serves both the lazy trusted-boot gate and the attribute check.
+   */
+  private final Map<String, byte[]> forwardedPayloads = new HashMap<>(256);
   /**
    * Wave 35D v2: manifest entry path by module (e.g. {@code
    * hs/main/Main.link.json}), recorded at ingest for the wired-image
@@ -1142,6 +1153,114 @@ public final class Linker {
     }
     if (bm.containsKey("dead_end") || bm.containsKey("bytes") || bm.containsKey("refusal")) {
       throw refused("binding ", who, ": \"forwarded\" forbids \"dead_end\", \"bytes\" and \"refusal\"");
+    }
+  }
+
+  /*
+   * Note [Checked Forwarding Evidence]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The producer emits exactly one class-level {@code GhcForwarders}
+   * attribute on a module class iff that module's manifest declares any
+   * binding with {@code "forwarded":true}. The payload is the SHA-256
+   * digest of the entire paired manifest. Bytecode calls through ordered
+   * import slots. Checking only the marked rows would allow redirecting
+   * those slots without invalidating evidence. We force an exact match
+   * against the {@link UnknownAttribute} contents read through the JDK 25
+   * ClassFile API ({@code ClassFile.parse(...).attributes()}) from the
+   * exact class bytes that already passed the wired-digest checks (when
+   * wired) and {@link Loader#check}: no duplicate attribute, no missing
+   * attribute, no stray attribute on an unmarked module, and never a
+   * substring scan of arbitrary class bytes. Unmarked modules with no
+   * attribute keep legacy handling byte-identically (including the
+   * missing-class refusals, which still fire in the loader before this
+   * check). The check runs only where {@link #verifyClassBytes} runs --
+   * the validating normal and lazy paths, and only on modules the link
+   * actually plans, so lazily undemanded classes are never looked up.
+   * The wired fast-plan replay trusts the authenticated image digests
+   * (class + manifest SHAs pinned at emission from a validating link
+   * that ran this check), so it neither parses manifests nor re-reads
+   * attributes. If the ClassFile API cannot read the attribute of a
+   * marked module's verified bytes, the refusal names that exact
+   * blocker; there is no fallback byte parser.
+   */
+
+  /**
+   * Expected {@code GhcForwarders} payload bytes for {@code module}, or
+   * null when the module declares no marked definition (or its manifest
+   * has not been ingested on this path — the wired fast-plan replay,
+   * covered by the authenticated image digests above).
+   */
+  private byte[] forwardedExpected(String module) throws Refused, Json.Refused {
+    if (forwardedPayloads.containsKey(module)) {
+      return forwardedPayloads.get(module);
+    }
+    byte[] expected = null;
+    Map<String, Object> manifest = manifests.get(module);
+    if (manifest != null) {
+      for (Object b : Json.arr(manifest.get("bindings"), "bindings")) {
+        if (Boolean.TRUE.equals(Json.obj(b, "binding").get("forwarded"))) {
+          byte[] bytes = linkJsonByModule.get(module);
+          if (bytes == null) {
+            throw refused(module, ": missing manifest bytes for GhcForwarders");
+          }
+          expected = WiredImage.sha256(bytes);
+          break;
+        }
+      }
+      // Cache only from an ingested manifest: an absent manifest (wired
+      // fast-plan replay) must not poison a later validating link on this
+      // same instance once the manifest is parsed.
+      forwardedPayloads.put(module, expected);
+    }
+    return expected;
+  }
+
+  /**
+   * Force the exact {@code GhcForwarders} contract between {@code module}'s
+   * manifest and the class-level attributes of its already-verified class
+   * {@code bytes}: exactly one attribute with the expected payload iff the
+   * manifest marks any definition, none otherwise.
+   */
+  private void checkForwardedAttribute(String module, String internalName, byte[] bytes)
+      throws Refused, Json.Refused {
+    if (!manifests.containsKey(module)) {
+      // Wired fast-plan replay (no manifest ingested on this path): the
+      // authenticated image digests pin these exact bytes to the emission
+      // of a validating link that ran this check.
+      return;
+    }
+    byte[] expected = forwardedExpected(module);
+    int found = 0;
+    byte[] actual = null;
+    try {
+      ClassModel model = ClassFile.of().parse(bytes);
+      for (Attribute<?> attr : model.attributes()) {
+        if (attr instanceof UnknownAttribute ua
+            && "GhcForwarders".equals(ua.attributeName().stringValue())) {
+          found++;
+          actual = ua.contents();
+        }
+      }
+    } catch (RuntimeException e) {
+      throw refused(module, ": GhcForwarders attribute unavailable on class ", internalName,
+          ": ", e.getMessage());
+    }
+    if (expected == null) {
+      if (found > 0) {
+        throw refused(module, ": class ", internalName,
+            " carries GhcForwarders but its manifest declares no forwarded binding");
+      }
+      return;
+    }
+    if (found == 0) {
+      throw refused(module, ": class ", internalName,
+          " is missing GhcForwarders for its forwarded definitions");
+    }
+    if (found > 1) {
+      throw refused(module, ": class ", internalName, " carries duplicate GhcForwarders attributes");
+    }
+    if (!java.security.MessageDigest.isEqual(expected, actual)) {
+      throw refused(module, ": GhcForwarders payload mismatch for class ", internalName);
     }
   }
 
@@ -4419,12 +4538,16 @@ public final class Linker {
    * the pre-verified parent without inflating program bytes at all.
    */
   private void verifyClassBytes(String module, String internalName, String modulePrefix)
-      throws Loader.Rejected, Refused {
+      throws Loader.Rejected, Refused, Json.Refused {
     if (lazyJar == null) {
       if (wired != null) {
         verifyWiredRow(module, classBytesOf(module, internalName), linkJsonByModule.get(module));
       }
       loader.verify(internalName, modulePrefix);
+      byte[] verified = classBytesOf(module, internalName);
+      if (verified != null) {
+        checkForwardedAttribute(module, internalName, verified);
+      }
       verifiedShards.add(module);
       return;
     }
@@ -4447,7 +4570,11 @@ public final class Linker {
       // and the class, manifest, and all companions match this wired row's SHA-256,
       // resolve straight from AppClassLoader's Leyden AOTCache with zero bytecode
       // inflation and zero Loader.check re-parsing.
-      if (bootParentForTests == null && matchesTrustedSharedBoot(module, row)) {
+      // A module declaring forwarded definitions never takes the
+      // zero-inflation shortcut: its evidence is checked against actual
+      // bytes below (parent or program bytes, both digest-verified).
+      if (bootParentForTests == null && matchesTrustedSharedBoot(module, row)
+          && forwardedExpected(module) == null) {
         verifiedShards.add(module);
         bootVerified.add(module);
         trustedSharedBoot.add(module);
@@ -4466,6 +4593,7 @@ public final class Linker {
               "wired-image: shared boot class mismatch for module ", module);
         }
         Loader.check(internalName, modulePrefix, parentBytes);
+        checkForwardedAttribute(module, internalName, parentBytes);
         verifiedParentBytes.put(internalName, parentBytes);
         verifiedShards.add(module);
         bootVerified.add(module);
@@ -4477,6 +4605,7 @@ public final class Linker {
       verifyWiredRow(module, bytes, linkJson);
     }
     Loader.check(internalName, modulePrefix, bytes);
+    checkForwardedAttribute(module, internalName, bytes);
     checkedBytes.put(internalName, bytes);
     verifiedShards.add(module);
   }
