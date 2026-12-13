@@ -14,7 +14,7 @@ import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (group, intercalate, nub, sort, sortOn)
 import qualified Data.Set as Set
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getTemporaryDirectory, removePathForcibly)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getTemporaryDirectory, removePathForcibly)
 import System.FilePath ((</>), takeDirectory)
 import System.Posix.Temp (mkdtemp)
 import MstgAst (MstgModule, jvm25Profile)
@@ -33,7 +33,9 @@ import GHC.Driver.Session
   ( DynFlags (..)
   , GeneralFlag (..)
   , gopt_set
+  , pgm_L
   )
+import GHC.Settings (ToolSettings (toolSettings_pgm_L))
 import GHC.Platform (Platform)
 import GHC.StgToCmm.Config (stgToCmmOmitIfPragmas, stgToCmmPlatform, stgToCmmThisModule)
 import GHC.StgToCmm.Closure (mkConLFInfo, mkLFReEntrant, mkLFStringLit, mkLFThunk)
@@ -151,7 +153,9 @@ runCaptureWith mode libdir optArg flags includes sources scratch = do
     (df1, leftover, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc dynFlags)
     unless (null leftover) (liftIO (ioError (userError ("unexpected GHC flags: " ++ show (map G.unLoc leftover)))))
     liftIO (initUniqSupply (initialUnique df1) (uniqueIncrement df1))
-    let df2 = df1
+    -- See Note [Pinned executable unlit].
+    literate <- liftIO (resolveCaptureUnlit libdir (pgm_L df0) df1)
+    let df2 = literate
           -- See Note [GHC owns IO startup].
           { mainModuleNameIs = case mode of
               Library -> mkModuleName ":Main"
@@ -188,6 +192,26 @@ runCaptureWith mode libdir optArg flags includes sources scratch = do
     pure (res, held, failed, required)
     ) :: IO (Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])], [String]))
   pure (finishCapture outcome)
+
+-- Note [Pinned executable unlit]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The split GHC 9.14 oracle puts unlit in e4-host-ghc/bin, while
+-- settings names $topdir/../bin/unlit. The installed libdir can itself
+-- be a symlink. Resolve the tool from the same canonical toolchain,
+-- never from the source directory or a PATH search. Preserve a working
+-- default, explicit GHC overrides and the normal missing-tool error.
+resolveCaptureUnlit :: FilePath -> String -> DynFlags -> IO DynFlags
+resolveCaptureUnlit libdir configured df
+  | pgm_L df /= configured = pure df
+  | otherwise = do
+      present <- doesFileExist configured
+      if present then pure df else do
+        root <- takeDirectory <$> canonicalizePath libdir
+        let sibling = root </> "e4-host-ghc" </> "bin" </> "unlit"
+        available <- doesFileExist sibling
+        pure $ if available
+          then df {toolSettings = (toolSettings df) {toolSettings_pgm_L = sibling}}
+          else df
 
 -- | Neutralize downstream native object\/assembler phases since STG was
 -- already captured in memory (zero external @clang@\/@as@\/@ld@ spawns).

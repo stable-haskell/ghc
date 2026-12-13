@@ -15,7 +15,7 @@ lib symlink is refused before any output, asset named, no jar/hit.
 Temp writes only; missing opt-in artifacts skip, never fake a pass.
 """
 from __future__ import annotations
-import json, os, shutil, subprocess, sys, tempfile, unittest, zipfile
+import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest, zipfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 EXE = Path(os.environ.get("GHC_JVM_EXE_GHC", ROOT / ".build/goal0037/stage1/ghc"))
@@ -28,7 +28,7 @@ POISON = ("python", "python3", "ghc", "ghc-jvm-frontend", "java", "javac", "make
 def find_jdk_bin():
     jh = Path(os.environ.get("JAVA_HOME", "")); found = shutil.which("java")
     return jh / "bin" if (jh / "bin/java").is_file() else (Path(found).parent if found else Path(""))
-class InstalledCold78Triad(unittest.TestCase):
+class InstalledCompilerFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         for path, tag in ((EXE, "GHC_JVM_EXE_GHC"), (BOOT, "boot jar"), (LIBDIR, "GHC_JVM_GHC_LIBDIR")):
@@ -66,9 +66,11 @@ class InstalledCold78Triad(unittest.TestCase):
         if ok: self.assertTrue(target.is_file() and target.stat().st_size > 0)
         else: self.assertEqual(list(land.rglob("*.jar")), [], "refused compile left a jar")
         return res
-    def run_jar(self, jar):
+    def run_jar(self, jar, *args):
         cmd = [str(self.jdk / "java"), "-Xverify:all", "-Xmx256m", "--enable-native-access=ALL-UNNAMED",
-               f"-Djava.io.tmpdir={self.cwd}", "-XX:ActiveProcessorCount=2", "-XX:-UsePerfData", "-jar", str(jar)]
+               f"-Djava.io.tmpdir={self.cwd}", "-XX:ActiveProcessorCount=2", "-XX:-UsePerfData", "-jar", str(jar), *args]
+        return self.run_program(cmd)
+    def run_program(self, cmd):
         if sys.platform == "darwin":
             policy = ('(version 1)(allow default)(deny network*)(deny file-write*)'
                       f'(allow file-write* (subpath "{self.cwd}") (literal "/dev/null"))(deny file-read* (subpath "/Users"))')
@@ -90,6 +92,8 @@ class InstalledCold78Triad(unittest.TestCase):
         try: src.relative_to(ROOT.resolve()); inside = True
         except ValueError: pass
         self.assertFalse(inside, f"source inside source tree: {src}")
+
+class InstalledCold78Triad(InstalledCompilerFixture):
     def test_regression_cold_single_file_outside_tree(self):
         self.assertTrue(self.ghc.is_file() and not self.ghc.is_symlink())
         self.assertEqual(self.ghc.read_bytes(), EXE.read_bytes())
@@ -119,11 +123,27 @@ class InstalledCold78Triad(unittest.TestCase):
                  ("class-magic", corrupt_class, b"class header"), ("class-missing", missing_class, b"jarmain"),
                  ("native-missing", missing_native, b"native"), ("licenses-empty", empty_licenses, b"licenses"),
                  ("lib-empty", empty_lib, b"settings")]
+        # Never accumulate full prefixes across tamper cases. On APFS use
+        # file clones so even an in-place corruption has a private inode.
+        def snapshot():
+            return [(str(p.relative_to(self.prefix)), os.readlink(p) if p.is_symlink()
+                     else hashlib.sha256(p.read_bytes()).digest())
+                    for p in sorted(self.prefix.rglob("*")) if p.is_symlink() or p.is_file()]
+        clean = snapshot()
         for tag, tamper, needle in cases:
-            with self.subTest(tag=tag):
-                bad = self.cwd / f"{tag} prefix"; shutil.copytree(self.prefix, bad, symlinks=True)
+            with tempfile.TemporaryDirectory(dir=self.cwd) as scratch, self.subTest(tag=tag):
+                bad = Path(scratch) / f"{tag} prefix"
+                if sys.platform == "darwin":
+                    clone = subprocess.run(["/bin/cp", "-Rc", self.prefix, bad], timeout=120,
+                                           capture_output=True)
+                    if clone.returncode and bad.exists():
+                        shutil.rmtree(bad)
+                if not bad.exists():
+                    shutil.copytree(self.prefix, bad, symlinks=True)
                 tamper(bad / "libexec/ghc-jvm"); land = self.workdir(tag)
                 res = self.compile(bad / "bin/ghc", ["--target=jvm", "Hello.hs", "-o", "Bad.jar"], "Bad.jar", land, ok=False)
                 self.assertIn(needle, res.stderr.lower(), res.stderr[-1000:])
+            self.assertFalse(Path(scratch).exists())
+        self.assertEqual(clean, snapshot())
 if __name__ == "__main__":
     unittest.main()
