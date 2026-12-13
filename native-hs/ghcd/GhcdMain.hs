@@ -561,7 +561,7 @@ noCodeDispatch args = case args of
 backpackDispatch :: [String] -> Maybe (IO ())
 backpackDispatch args = case args of
   "--backpack" : "--target=jvm" : "--rts-abi=production" : "--boot-jar" : boot : recipe : rest
-    | ".bkp" `isSuffixOf` recipe && "/" `notElem` recipe
+    | ".bkp" `isSuffixOf` recipe && '/' `notElem` recipe
       && "-fno-code" `elem` rest -> Just $ do
         case validateBackpackRest recipe rest of
           Left why -> hPutStrLn stderr why >> exitFailure

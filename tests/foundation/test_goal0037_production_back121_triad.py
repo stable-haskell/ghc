@@ -130,6 +130,11 @@ class Back121LiveTest(unittest.TestCase):
         r, objects = self.run_live(self.pristine(),
                                    self.direct(["-package", "base", "-O1"]))
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout); self.assertEqual(objects, [])
+    def test_live_negative_path_to_existing_recipe(self):
+        argv = ["./bkpreex02.bkp" if x == "bkpreex02.bkp" else x for x in self.direct([])]
+        r, objects = self.run_live(self.pristine(), argv)
+        self.assertNotEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(objects, [])
     def test_live_negative_direct_bad_flags_refuse(self):
         # Direct production argv (no Python layers): the Haskell
         # dispatch itself must refuse every tool/mode flag.
