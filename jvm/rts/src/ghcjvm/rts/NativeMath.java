@@ -307,6 +307,16 @@ public final class NativeMath {
   }
 
   /**
+   * Winning provider path recorded by the successful bind, or {@code null}
+   * in the pure profile. Package-private diagnostic: trusted in-package
+   * callers only; never a public field.
+   */
+  static String boundLibraryPath() {
+    Binding binding = nativeBinding;
+    return binding == null ? null : binding.libraryPath;
+  }
+
+  /**
    * Fail-closed native-access gate. Requires JVM native access for this
    * module and throws {@code IllegalStateException} with a {@code REFUSED}
    * prefix without the grant — never warning-only, never a partial bind.

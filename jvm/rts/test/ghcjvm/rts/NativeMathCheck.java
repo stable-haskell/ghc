@@ -344,6 +344,8 @@ public final class NativeMathCheck {
         "atanhDouble ran without selection");
     check("pure.addr-refuses", refuses(() -> NativeMath.symbolAddress("exp")),
         "symbolAddress ran without selection");
+    check("pure.library-unbound", NativeMath.boundLibraryPath() == null,
+        "pure profile reported a bound library: " + NativeMath.boundLibraryPath());
     check("pure.table", NativeMath.symbolTable().equals(FROZEN_TABLE),
         "frozen table drifted: " + NativeMath.symbolTable());
     boolean frozen = false;
@@ -358,7 +360,7 @@ public final class NativeMathCheck {
 
   /**
    * Pins the visibility contract: selector, gate, metadata, flag, address,
-   * and path stay package-private (invisible to reflective public lookup,
+   * and library diagnostic stay package-private (invisible to reflective public lookup,
    * hence to guest bytecode linking against public members), while a
    * sample operand lane stays public.
    */
@@ -374,6 +376,7 @@ public final class NativeMathCheck {
       publicLookup("method", "isNativeProfile"),
       publicLookup("method", "symbolAddress", String.class),
       publicLookup("field", "LIBRARY_PATH"),
+      publicLookup("method", "boundLibraryPath"),
     };
     StringBuilder sb = new StringBuilder();
     for (String leak : leaked) {
@@ -425,7 +428,11 @@ public final class NativeMathCheck {
     System.out.println("info os.version=" + System.getProperty("os.version"));
     System.out.println("info os.arch=" + System.getProperty("os.arch"));
     System.out.println("info java.version=" + System.getProperty("java.version"));
-    System.out.println("info library=" + NativeMath.LIBRARY_PATH);
+    String library = NativeMath.boundLibraryPath();
+    check("select.library-provenance", library != null && !library.isEmpty()
+        && PosixLibcLookup.libmCandidates().contains(library),
+        "bound library=" + library);
+    System.out.println("info library=" + library);
   }
 
   /** Phase 2: all 34 frozen symbols resolve to nonzero addresses. */
