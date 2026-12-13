@@ -32,6 +32,7 @@ from pathlib import Path
 _FRONTEND_F = frozenset({
     "-fdicts-strict", "-fspec-constr", "-flate-dmd-anal",
     "-funbox-small-strict-fields",
+    "-haddock", "-Winvalid-haddock", "-ddump-parsed",
     # T23492: GHC writes real .hie files (Opt_WriteHie) in-session.
     "-fwrite-ide-info", "-fno-write-ide-info",
 })

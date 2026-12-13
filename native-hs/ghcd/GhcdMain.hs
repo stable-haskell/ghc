@@ -1184,6 +1184,7 @@ frontendFlag :: String -> Bool
 frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
               || a `elem` [ "-fdicts-strict", "-fspec-constr", "-flate-dmd-anal"
                           , "-funbox-small-strict-fields"
+                          , "-haddock", "-Winvalid-haddock", "-ddump-parsed"
                           , "-fwrite-ide-info", "-fno-write-ide-info"
                           , "-dcore-lint", "-dstg-lint", "-dcmm-lint"
                           , "-fno-dump-with-ways", "-no-user-package-db"
