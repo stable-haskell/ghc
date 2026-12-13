@@ -38,6 +38,8 @@
 -- >                         Note [W280 -ddump-stg-final / -ddump-mstg parity])
 -- > ghc  --from-mstg - --to-target=T  stdin .bmstg/.mstg stage (UnifiedMstgPhasePipe) to one artifact
 -- > ghc  --from-bmstg - --to-target=T  strict stdin .bmstg stage (BMSTG magic required)
+-- >                         production JVM form may add --boot-jar PATH (full
+-- >                         runnable app, as on the direct --target=jvm door)
 -- > ghc  --make [--target=T]... [-c] [-j[N]] [-dynamic-too]
 -- >                         [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg]
 -- >                         [-ddump-stg-final] [-iDIR]...
@@ -263,7 +265,7 @@ import ExecutableJarAssembler (ExecutableJarSpec (..))
 import JvmProductionJarInputs (ProductionJarSnapshot (..), loadPinnedProductionJarSnapshot)
 import qualified LinkMetadata as LM
 import JvmRtsAbi (RtsAbi (..), assertNoBridgeRt, defaultRtsAbi, parseRtsAbi)
-import MstgCodec (freezeText, utf8ToString)
+import MstgCodec (freezeBinary, freezeText, utf8ToString)
 import StgMultiTargetPipeline
   ( MultiTarget (..)
   , PipelineOpts (..)
@@ -271,6 +273,8 @@ import StgMultiTargetPipeline
   , compileModulesToBootClasses
   , compileModulesWithJvm
   , compileModulesToTargets
+  , pipelineOptTier
+  , runMstgOptTier
   , decodeBootInputBytes
   , decodeJstgInputBytes
   , packBootJar
@@ -286,7 +290,6 @@ import UnifiedMstgPhasePipe
   ( InputLang (..)
   , StagePipeOpts (..)
   , decodeBmstgStreamChecked
-
   , maxBmstgInputBytes
   , parseStagePipeArgs
   , readBmstgStdinChecked
@@ -464,7 +467,7 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [--boot-archive] [--boot-jar PATH] INPUT... | --make [--target=T]... [-c] [--boot-jar PATH] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | -ddump-stg-final INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | [--ghc-libdir DIR] --jstg-out DIR RAW... | [--ghc-libdir DIR] --discover-sources PATH RAW...)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [--boot-archive] [--boot-jar PATH] INPUT... | --make [--target=T]... [-c] [--boot-jar PATH] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | -ddump-stg-final INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] [--boot-jar PATH] --to-target=T | --from-bmstg=FILE [-O0|-O1|-O2|--opt-mstg] [--boot-jar PATH] --to-target=T | [--ghc-libdir DIR] --jstg-out DIR RAW... | [--ghc-libdir DIR] --discover-sources PATH RAW...)"
   ]
 
 #if __GLASGOW_HASKELL__ >= 914
@@ -1341,24 +1344,24 @@ parseCompileOpts = go defaultCompileCfg []
 -- unknown flags) sees the argv. Extraction stops at the first @--@:
 -- everything after it is an input path, never an opt flag.
 -- See Note [W271 -O / --opt-mstg parity].
-extractEntryOpt :: [String] -> Either String (String, Int, [String])
-extractEntryOpt = go "entry" 0 []
+extractEntryOpt :: [String] -> Either String (String, Bool, Int, [String])
+extractEntryOpt = go "entry" False 0 []
   where
-    go entry lvl acc [] = Right (entry, lvl, reverse acc)
-    go entry lvl acc ("--" : rest) = Right (entry, lvl, reverse acc ++ "--" : rest)
-    go _entry lvl acc ("--entry" : rest) = case rest of
+    go entry entrySet lvl acc [] = Right (entry, entrySet, lvl, reverse acc)
+    go entry entrySet lvl acc ("--" : rest) = Right (entry, entrySet, lvl, reverse acc ++ "--" : rest)
+    go _entry _entrySet lvl acc ("--entry" : rest) = case rest of
       [] -> Left "missing argument to flag --entry"
       (v : more)
         | null v -> Left "empty argument to flag --entry"
-        | otherwise -> go v lvl acc more
-    go entry _lvl acc (a : rest)
+        | otherwise -> go v True lvl acc more
+    go entry entrySet _lvl acc (a : rest)
       | isOptFlagLike a = case optFlagLevel a of
           Left why -> Left why
-          Right lvl' -> go entry lvl' acc rest
+          Right lvl' -> go entry entrySet lvl' acc rest
       | "--entry=" `isPrefixOf` a =
           let v = drop (length "--entry=") a
-          in if null v then Left "empty argument to flag --entry" else go v _lvl acc rest
-      | otherwise = go entry _lvl (a : acc) rest
+          in if null v then Left "empty argument to flag --entry" else go v True _lvl acc rest
+      | otherwise = go entry entrySet _lvl (a : acc) rest
 
 isHsInput :: FilePath -> Bool
 isHsInput p = ".hs" `isSuffixOf` p || ".lhs" `isSuffixOf` p
@@ -2728,47 +2731,106 @@ loadStrictBmstgFile p = do
     Left e -> Left ("cannot read " ++ p ++ ": " ++ show e)
     Right bs -> (: []) <$> decodeStrictBmstgBytes bs
 
+-- Note [Executable MSTG pipes]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- An explicit production --boot-jar selects the same executable capture
+-- as --target=jvm. Preserve the complete module here. Pruning to the
+-- user's main would discard GHC's synthetic :Main.main and its IO
+-- wrapper. A pipe carries one module. Check the frozen bytes with the
+-- receiving stage's decoder before writing anything. As in the direct
+-- path, a single boot snapshot supplies the index and packaging inputs.
+-- Without this option the stage still emits a linked kernel.
+
+-- | Extract the stage-owned @--boot-jar@ (pair or @=@, at most once),
+-- stopping at @--@. Mirrors the direct door's operand refusals.
+extractPipeBootJar :: [String] -> Either String (Maybe FilePath, [String])
+extractPipeBootJar = go Nothing []
+  where
+    go found acc [] = Right (found, reverse acc)
+    go found acc rest@("--" : _) = Right (found, reverse acc ++ rest)
+    go found acc (arg : rest)
+      | arg == "--boot-jar" = case rest of
+          [] -> Left "missing argument to flag --boot-jar"
+          (v : more)
+            | null v -> Left "empty argument to flag --boot-jar"
+            | "-" `isPrefixOf` v -> Left "missing argument to flag --boot-jar"
+            | found /= Nothing -> Left "duplicate --boot-jar"
+            | otherwise -> go (Just v) acc more
+      | "--boot-jar=" `isPrefixOf` arg = case drop (length "--boot-jar=") arg of
+          v | null v -> Left "empty argument to flag --boot-jar"
+            | found /= Nothing -> Left "duplicate --boot-jar"
+            | otherwise -> go (Just v) acc rest
+      | otherwise = go found (arg : acc) rest
+
 stagePipeMain :: [String] -> IO ()
 stagePipeMain raw = do
   (abi, rawArgs) <- eitherOrRefuse (extractRtsAbi raw)
   let args = normaliseIrPipeArgs rawArgs
       strictBmstg = irPipeStrictBmstg rawArgs
       stgFinalDoor = dumpStgFinalPresent rawArgs
-  (pkgCfg, noPkgs) <- eitherOrRefuse (extractPkgFlags args)
+  (pkgCfg, noPkgs0) <- eitherOrRefuse (extractPkgFlags args)
   _ <- validatePkgCfg pkgCfg >>= eitherOrRefuse
-  (entry, optLvl, rest) <- eitherOrRefuse (extractEntryOpt noPkgs)
+  (mBootJar, noPkgs) <- eitherOrRefuse (extractPipeBootJar noPkgs0)
+  (entry, entrySet, optLvl, rest) <- eitherOrRefuse (extractEntryOpt noPkgs)
   (spo, paths) <- eitherOrRefuse (parseStagePipeArgs rest)
   pipeTarget <- case spoToTarget spo of
     Nothing -> pure Nothing
     Just tname -> Just <$> eitherOrRefuse (resolvePipeTarget tname)
-  when (abi == RtsAbiProduction && pipeTarget == Nothing)
+  -- See Note [Executable MSTG pipes].
+  when (abi == RtsAbiProduction && pipeTarget == Nothing &&
+        (mBootJar == Nothing || not (spoDumpStdout spo)))
     (refuseBackend "production RTS requires --to-target=jvm" >> exitFailure)
+  when (mBootJar /= Nothing && abi /= RtsAbiProduction)
+    (refuseBackend "--boot-jar needs --rts-abi=production" >> exitFailure)
+  when (mBootJar /= Nothing && pipeTarget /= Nothing && pipeTarget /= Just TargetJvmJar)
+    (refuseBackend "--boot-jar needs --to-target=jvm" >> exitFailure)
+  when (mBootJar /= Nothing && entrySet && entry /= "main")
+    (refuseBackend "--boot-jar pipe mode needs --entry main" >> exitFailure)
+  when (pipeTarget /= Nothing && spoDumpStdout spo)
+    (refuseBackend "stage: --dump-bmstg/--emit-bmstg with --to-target is ambiguous" >> exitFailure)
+  mSnap <- case mBootJar of
+    Nothing -> pure Nothing
+    Just bootPath -> Just <$> (loadPinnedProductionJarSnapshot bootPath >>= eitherOrRefuse)
   let prof = targetProfile (case pipeTarget of
         Just t -> t
         Nothing -> TargetJvmJar)
+      inputCfg = withPkgCfg pkgCfg defaultCompileCfg
+        {ccOptLevel = optLvl, ccBootJar = mBootJar}
   modules <- if strictBmstg && spoFromMstgStdout spo && null paths
     then readStrictBmstgStdin >>= eitherOrRefuse >>= pure . (: [])
     else if strictBmstg && not (spoFromMstgStdout spo)
     then case paths of
            [p] -> loadStrictBmstgFile p >>= eitherOrRefuse
-           [] -> loadInputs (withPkgCfg pkgCfg defaultCompileCfg {ccOptLevel = optLvl}) paths prof >>= eitherOrRefuse
+           [] -> loadInputs inputCfg paths prof >>= eitherOrRefuse
            _many -> refuseBackend "stage: --from-bmstg takes exactly one input" >> exitFailure
     else if spoFromMstgStdout spo
     then if null paths
          then readBmstgStdinChecked >>= eitherOrRefuse >>= pure . (: [])
          else refuseBackend "stage: --from-mstg/--from-bmstg - refuses file inputs" >> exitFailure
-    else loadInputs (withPkgCfg pkgCfg defaultCompileCfg {ccOptLevel = optLvl}) paths prof >>= eitherOrRefuse
+    else loadInputs inputCfg paths prof >>= eitherOrRefuse
   let opts = PipelineOpts entry [TargetJvmJar] (optLvl >= 1) True
   case (pipeTarget, spoDumpStdout spo) of
-    (Just _t, True) ->
-      refuseBackend "stage: --dump-bmstg/--emit-bmstg with --to-target is ambiguous" >> exitFailure
-    (Just t, False) -> do
-      arts <- eitherOrRefuse (compileForAbi abi opts {poTargets = [t]} modules)
-      case arts of
-        [TargetArtifact _t bytes _mod] -> writeBytesStdout bytes
-        _otherwise -> refuseBackend "stage: --to-target produced no artifact" >> exitFailure
+    (Just t, _) -> case mSnap of
+      Nothing -> do
+        arts <- eitherOrRefuse (compileForAbi abi opts {poTargets = [t]} modules)
+        case arts of
+          [TargetArtifact _t bytes _mod] -> writeBytesStdout bytes
+          _otherwise -> refuseBackend "stage: --to-target produced no artifact" >> exitFailure
+      Just snap -> do
+        optModules <- if optLvl >= 1
+          then eitherOrRefuse (mapM (runMstgOptTier (pipelineOptTier opts) prof) modules)
+          else pure modules
+        appJar <- compileJvmArchiveWith (pjsManifests snap) optModules >>= eitherOrRefuse
+        packaged <- eitherOrRefuse (packageProductionExecutableSnapshot snap optModules appJar)
+        writeBytesStdout packaged
     (Nothing, True) -> do
-      bytes <- eitherOrRefuse (dumpBmstgStdout opts modules)
+      bytes <- case (mSnap, modules) of
+        (Nothing, _) -> eitherOrRefuse (dumpBmstgStdout opts modules)
+        (Just _, [mm]) -> do
+          let rawModule = freezeBinary mm
+          _ <- eitherOrRefuse (decodeBmstgStreamChecked rawModule)
+          pure rawModule
+        (Just _, _) -> refuseBackend "stage: executable dump requires exactly one module" >> exitFailure
       if spoDumpBinary spo
         then writeBmstgStdoutBytes bytes
         else case decodeBmstgStreamChecked bytes of

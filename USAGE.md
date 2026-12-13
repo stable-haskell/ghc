@@ -77,6 +77,28 @@ production ABI with `--rts-abi=production` and supply the boot library
 with `--boot-jar`. Unsupported production requests fail without retrying
 through the bridge.
 
+### Resume a single-module JVM executable
+
+Use the same production boot JAR for capture and re-entry. This keeps
+GHC's IO startup wrapper in the serialized module. The installed driver
+also accepts literate Haskell input with a `.lhs` suffix.
+
+```sh
+(
+  set -eo pipefail
+  cd "$example"
+  ghc="$prefix/bin/ghc"
+  boot="$prefix/libexec/ghc-jvm/boot.jar"
+  "$ghc" --rts-abi=production --boot-jar "$boot" --dump-bmstg - Hello.hs |
+    "$ghc" --rts-abi=production --boot-jar "$boot" --from-bmstg - --to-target=jvm > resumed.jar
+  cmp Hello.jar resumed.jar
+)
+```
+
+To inspect the text form, use `--dump-mstg -` and `--from-mstg -`
+instead. Use a file path in place of the input dash to replay a saved
+module. Executable pipes support the default `main` entry.
+
 ## Goal 0022 toolchain
 
 The Goal 0022 path uses Haskell source → oracle GHC with the
