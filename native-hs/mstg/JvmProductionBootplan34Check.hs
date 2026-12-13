@@ -11,7 +11,13 @@
 -- (-) an archive miss, a duplicate archive definition, an
 -- archive/linked class overlap, a conflicting sibling signature,
 -- and a missing boot constructor all refuse fail-closed.
--- Standalone (not run this wave): ghc --make -inative-hs/mstg
+-- (tail226) a same-run sibling defining the wired @patError@
+-- identity (archive signature agreed, returning @lifted@ body with
+-- no dead-end proof) shadows the absent-LF archive row, so the
+-- @int@-returning caller's tail call refuses with
+-- @result shape mismatch in tail call@; caller and sibling each
+-- lower alone.
+-- Standalone: ghc --make -O0 -inative-hs/codegen -inative-hs/mstg
 -- -inative-hs/driver -inative-hs/jstg JvmProductionBootplan34Check.hs
 module Main (main) where
 
@@ -102,6 +108,41 @@ libSigManifest = manifest "tu" "Lib" "hs/tu/Lib"
   [funB (ident "tu" "Lib" "f") 1 ["lifted"] (Just ["lifted"])] []
 libBadManifest = manifest "tu" "Lib" "hs/tu/Lib"
   [funB (ident "tu" "Lib" "f") 1 ["int"] (Just ["int"])] []
+-- tail226: wired patError caller/sibling pair (see header). The
+-- caller carries the singleton absent/other/lifted external the
+-- -O0 frontend emits; the sibling's module is named for the
+-- binding under a distinct unit (owner class disjoint from the
+-- archive class, manifest module match preserved) while its
+-- binder identity stays the exact canonical patError identity.
+patErrId, patArgId :: MstgIdent
+patErrId = top "ghc-internal" "GHC.Internal.Control.Exception.Base" "v" "patError"
+patArgId = localIdent "a" 0
+patArg :: MstgBinder
+patArg = MstgBinder patArgId [MstgRep "addr"] Nothing
+mkModX :: String -> String -> [MstgExternal] -> MstgBind -> MstgModule
+mkModX u m exts bd = MstgModule
+  { mstgUnit = u, mstgName = m, mstgTarget = "jvm25", mstgJstgVersion = "3.0"
+  , mstgHeader = [], mstgAdvisory = [], mstgDataCons = [], mstgTyCons = []
+  , mstgExternals = exts, mstgItems = [MBindGroup False [bd]] }
+patErrManifest :: LM.Manifest
+patErrManifest = manifest "ghc-internal" "GHC.Internal.Control.Exception.Base"
+  "hs/ghc-internal/GHC/Internal/Control/Exception/Base"
+  [funB (ident "ghc-internal" "GHC.Internal.Control.Exception.Base" "patError") 1 ["addr"] (Just ["lifted"])]
+  [ctorB "GHC.Internal.Types" "I#" 1 ["int"]]
+patCaller, patSibling :: MstgModule
+patCaller = mkModX "main" "Main"
+  [MstgExternal patErrId 1 "absent" "other" (Just [MstgRep "lifted"]) Nothing]
+  (MstgBind (binder "main" "Main" "v" "f" [])
+    (MClosure "reentrant" "" [] [patArg] (MApp patErrId [MVarArg patArgId]) (Just [MstgRep "int"]) Nothing))
+patSibling = mkModX "tu" "GHC.Internal.Control.Exception.Base" []
+  (MstgBind (MstgBinder patErrId [MstgRep "lifted"] Nothing)
+    (MClosure "reentrant" "" [] [patArg] (MCon intCtor [MLitArg (NumberLit "int" "3")]) (Just [MstgRep "lifted"]) Nothing))
+tail226Neg :: Bool
+tail226Neg = case lowerProductionArchiveWith [patErrManifest] [patCaller, patSibling] of
+  Left why -> "result shape mismatch in tail call" `isInfixOf` why
+    && not ("conflicts with precompiled archive" `isInfixOf` why)
+    && not ("overlaps linked module" `isInfixOf` why)
+  Right _ -> False
 type Out = Either String ([(String, BS.ByteString)], BS.ByteString)
 ok :: Out -> Bool
 ok (Right (classes, jar)) = not (null classes) && "\x50\x4b" `isInfixOf` bs jar
@@ -139,6 +180,9 @@ checks =
           [] [ctorB "GHC.Internal.Types" "I#" 1 ["int"]]] [mainCtor]))
   , ("-no-archive-unknown", errHas "unknown import"
       (lowerProductionArchive [mainCall (top "tu" "Lib" "v" "f")]))
+  , ("+tail226-caller-alone", ok (lowerProductionArchiveWith [patErrManifest] [patCaller]))
+  , ("+tail226-sibling-alone", ok (lowerProductionArchiveWith [patErrManifest] [patSibling]))
+  , ("-tail226-linked-sibling-shadows-row", tail226Neg)
   ]
 main :: IO ()
 main = do

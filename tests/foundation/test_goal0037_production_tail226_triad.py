@@ -4,24 +4,38 @@
 """Goal 0037 tail226 triad: linked patError sibling shadows absent-LF row.
 
 Regression: unmolested T9783 MSTG text (patError absent/other/lifted,
-no linked bind) resumes through --from-mstg --to-target=jvm and runs
-42/44. Positive: three-arm variant runs 46/42 over the same branch.
-Negative: forge a same-run top bind with the exact wired patError
-identity and canonical arity/reps (passes the archive-signature
-sibling check) but a returning body -- var of its Addr# formal, no
-dead_end proof. Linked-definition precedence forbids inheriting
-bottom status from the absent-LF archive row, so the Int# worker's
-tail call refuses with "result shape mismatch in tail call" and no
-jar bytes are emitted. Removing the notLinked guard makes the
-forged input compile, so this test catches that removal.
+no linked bind) resumes through the supported production pipe
+(--from-mstg --dump-bmstg, then --from-bmstg --to-target=jvm, the
+pipeboot87 route) and runs 42/44. Positive: three-arm variant runs
+46/42 over the same branch. Negative: the real multi-module fixture
+in JvmProductionBootplan34Check (host ghc, -i codegen/mstg/driver/
+jstg) links an int-returning caller carrying the singleton absent
+external to a same-run sibling binding the exact wired patError
+identity (archive signature agreed, returning lifted constructor
+body, no dead-end proof, sibling module class disjoint from the
+archive class). Linked-definition precedence forbids inheriting
+bottom status from the absent-LF archive row, so the tail call
+refuses with "result shape mismatch in tail call" and neither an
+archive-conflict nor a class-overlap diagnostic fires. Removing
+the notLinked guard makes that fixture compile, so the built
+Check (caller-alone and sibling-alone pass) catches its removal.
 Fixture inherited from installedcold78.
 """
+import os
+import shutil
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from tests.foundation.test_goal0037_production_installedcold78_triad import (
     InstalledCompilerFixture,
 )
+
+ROOT = Path(__file__).resolve().parents[2]
+HS = ROOT / "native-hs"
+HOST_GHC = os.environ.get("GHC_JVM_HOST_GHC") or shutil.which("ghc")
+CHECK = HS / "mstg" / "JvmProductionBootplan34Check.hs"
 
 REGRESSION_SOURCE = """{-# LANGUAGE PatternSynonyms, MagicHash #-}
 module Main where
@@ -59,29 +73,6 @@ main = do
     print $ I# (f 0)
 """
 
-FORGED_BIND = b"""    (bind-group
-      patError
-      (binds
-        (bind
-          (binder
-            (ident "ghc-internal" "GHC.Internal.Control.Exception.Base" "v" "patError" - -)
-            (reps "lifted")
-            t)
-          (closure
-            "reentrant"
-            "dont-care"
-            (free)
-            (args
-              (binder
-                (ident - - "v" "pe_arg" - 0)
-                (reps "addr")
-                -))
-            (var
-              (ident - - "v" "pe_arg" - 0))
-            (reps "lifted")
-            -))))
-"""
-
 
 class Tail226(InstalledCompilerFixture):
     def flags(self):
@@ -105,13 +96,14 @@ class Tail226(InstalledCompilerFixture):
         self.assertIn(b'"patError"', result.stdout)
         return land, result.stdout
 
-    def resume(self, land, text, ok=True):
-        result = self.pipe(["--from-mstg", "-", *self.flags(), "--to-target=jvm"],
+    def resume(self, land, text):
+        binary = self.pipe(["--from-mstg", "-", "--dump-bmstg", "-", *self.flags()],
                            text, land)
-        self.assertEqual(result.returncode == 0, ok, result.stderr[-2000:])
-        if not ok:
-            self.assertEqual(result.stdout, b"")
-            return result
+        self.assertEqual(binary.returncode, 0, binary.stderr[-2000:])
+        self.assertTrue(binary.stdout.startswith(b"BMSTG\x03"), binary.stdout[:8])
+        result = self.pipe(["--from-bmstg", "-", *self.flags(), "--to-target=jvm"],
+                           binary.stdout, land)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         self.assertTrue(result.stdout.startswith(b"PK\x03\x04"), result.stdout[:16])
         jar = land / "Resumed.jar"
         jar.write_bytes(result.stdout)
@@ -129,13 +121,27 @@ class Tail226(InstalledCompilerFixture):
         self.assertEqual((result.returncode, result.stderr), (0, b""), result.stderr)
         self.assertEqual(result.stdout, b"46\n42\n")
 
+    @unittest.skipUnless(HOST_GHC, "requires host GHC")
     def test_negative_linked_sibling_shadows_absent_row(self):
-        land, text = self.emit("linked-sibling", REGRESSION_SOURCE)
-        self.assertEqual(text.count(b"(items\n"), 1)
-        forged = text.replace(b"(items\n", b"(items\n" + FORGED_BIND, 1)
-        result = self.resume(land, forged, ok=False)
-        self.assertIn(b"result shape mismatch in tail call", result.stderr)
-        self.assertNotIn(b"conflicts with precompiled archive", result.stderr)
+        source = CHECK.read_text(encoding="utf-8")
+        for needle in ('"GHC.Internal.Control.Exception.Base" "v" "patError"',
+                       'MstgExternal patErrId 1 "absent" "other" (Just [MstgRep "lifted"]) Nothing',
+                       'lowerProductionArchiveWith [patErrManifest] [patCaller, patSibling]',
+                       '"result shape mismatch in tail call"',
+                       'mkModX "tu" "GHC.Internal.Control.Exception.Base"'):
+            self.assertIn(needle, source)
+        with tempfile.TemporaryDirectory(prefix="tail226-", dir=self.cwd) as td:
+            binary = Path(td) / "check"
+            includes = [f"-i{HS / part}" for part in ("codegen", "mstg", "driver", "jstg")]
+            build = subprocess.run(
+                [HOST_GHC, "--make", "-O0", "-outputdir", td, "-o", str(binary),
+                 *includes, str(CHECK)],
+                cwd=ROOT, capture_output=True, text=True, timeout=900)
+            self.assertEqual(build.returncode, 0, build.stderr[-4000:])
+            run = subprocess.run([str(binary)], cwd=td, capture_output=True,
+                                 text=True, timeout=300)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(run.stdout, "JvmProductionBootplan34Check ok=17\n")
 
 
 if __name__ == "__main__":
