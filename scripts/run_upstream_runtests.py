@@ -3474,7 +3474,11 @@ def apply_hpc_host_tool_gate_to_staged_driver(staged_top):
 # ``$(RM)`` lines, GNU Make ``@``/``-`` recipe prefixes (``-``
 # reproduces the upstream ignore-errors semantics exactly), inert
 # empty/comment recipe lines (no ``$``, no ``\`` continuation), and
-# a spaced literal header ``<target> :``.  The make178 census over
+# a spaced literal header ``<target> :``.  Blank/whitespace and
+# column-0 comment lines between tab lines do not end a recipe:
+# the tt181 scan validates every tab block to the next header whole
+# (first block must still carry a compile, so no rule is newly
+# admitted).  The make178 census over
 # the 663 ``makefile_test`` rows of classifications8860 counts 46
 # pinned rules under this subset (1 under the f1aa11891 subset);
 # every other pinned shape -- C sources, pipes/redirections,
@@ -3798,7 +3802,12 @@ def _mkc_rule_ok(opts, target):
     exact ``"$(TEST_HC)"``/``'$(TEST_HC)' $(TEST_HC_OPTS)``
     compiles (see :func:`_mkc_compile_ok`), plus inert empty or
     comment lines carrying no ``$`` expansion and no ``\\``
-    continuation.  Tool-variable reassignment, a non-upstream
+    continuation.  Blank/whitespace-only lines and column-0
+    comment lines between tab lines do not end a GNU Make recipe,
+    so every tab block up to the next header is validated whole
+    (a recipe whose first block is empty of compiles stays refused,
+    exactly as before this multi-block scan).  Tool-variable
+    reassignment, a non-upstream
     include, or a recipe-prefix redefinition anywhere in the
     file refuses.  See Note [Exe-ghc pure compile-only
     makefile_test gate] in the staged-driver patch that inserted
@@ -3851,27 +3860,56 @@ def _mkc_rule_ok(opts, target):
         if len(like) != 1 or not hdr_re.match(lines[like[0]]):
             return False
         body = []
-        for line in lines[like[0] + 1:]:
+        first = []
+        sep = False
+        hdr_like_re = re.compile(r'[^\s:=#][^:=#]*:(?!=)')
+        dir_re = re.compile(
+            r'[ \t]*(?:ifeq|ifneq|ifdef|ifndef|else|endif'
+            r'|define|endef|undefine|export|override)\b')
+        idx = like[0] + 1
+        while idx < len(lines):
+            line = lines[idx]
             if line.startswith('\t'):
                 body.append(line[1:])
+                if not sep:
+                    first.append(line[1:])
+            elif not line.strip():
+                sep = True
+            elif line.lstrip(' \t').startswith('#'):
+                if line.rstrip().endswith('\\'):
+                    return False
+                sep = True
             else:
+                if not hdr_like_re.match(line):
+                    nxt = idx + 1
+                    while nxt < len(lines) and (
+                            not lines[nxt].strip()
+                            or lines[nxt].lstrip(' \t').startswith('#')
+                            or dir_re.match(lines[nxt])):
+                        nxt += 1
+                    if nxt < len(lines) \
+                            and lines[nxt].startswith('\t'):
+                        return False
                 break
+            idx += 1
         if not (1 <= len(body) <= 16):
             return False
-        compiles = 0
-        for cmd in body:
-            if not cmd.strip():
-                continue
-            if cmd.startswith('#') and '$' not in cmd \
-                    and not cmd.rstrip().endswith('\\'):
-                continue
-            if _mkc_rm_ok(cmd):
-                continue
-            if _mkc_compile_ok(cmd):
-                compiles += 1
-                continue
-            return False
-        return compiles >= 1
+        def _count(cmds):
+            n = 0
+            for cmd in cmds:
+                if not cmd.strip():
+                    continue
+                if cmd.startswith('#') and '$' not in cmd \
+                        and not cmd.rstrip().endswith('\\'):
+                    continue
+                if _mkc_rm_ok(cmd):
+                    continue
+                if _mkc_compile_ok(cmd):
+                    n += 1
+                    continue
+                return -1
+            return n
+        return _count(body) >= 1 and _count(first) >= 1
     except Exception:
         return False
 
