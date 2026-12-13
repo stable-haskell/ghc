@@ -769,58 +769,17 @@ PINNED_GHC ?= $(or $(wildcard /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jv
 FIXTURE ?= hello
 OPT ?= O1
 MAIN_IS ?=
+JARHELLO_FIXTURE_DIR ?= tests/e2e/fixtures/jarhello/$(FIXTURE)
 include $(dir $(firstword $(MAKEFILE_LIST)))mk/goal0037-boot.mk
 
-jar-hello: rts-build-fast compiler-build-fast ## Assemble executable Hello.jar (JAR_OUT=<path> required; FIXTURE/OPT/MAIN_IS select variants; run: java -jar <path>)
-	@if [ -z "$(JAR_OUT)" ]; then echo "jar-hello: JAR_OUT=<path> is required" >&2; exit 2; fi
-	@if [ -z "$${JAVA_HOME:-}" ] || [ ! -x "$$JAVA_HOME/bin/java" ]; then echo "jar-hello: JAVA_HOME must name a JDK with bin/java" >&2; exit 2; fi
-	@if [ "$(OPT)" != "O0" ] && [ "$(OPT)" != "O1" ]; then echo "jar-hello: OPT must be O0|O1" >&2; exit 2; fi
-	@if [ -n "$(MAIN_IS)" ] && [ "$(FIXTURE)" != "othermain" ]; then echo "jar-hello: MAIN_IS is only valid with FIXTURE=othermain" >&2; exit 2; fi
-	@if [ -n "$(MAIN_IS)" ] && [ "$(MAIN_IS)" != "Other.start" ]; then echo "jar-hello: MAIN_IS must be Other.start" >&2; exit 2; fi
-	@if [ ! -f "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" ]; then echo "jar-hello: missing $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" >&2; exit 2; fi
-	@set -eu; \
-	STAGE="$(BUILD_ROOT)/jar-hello-stage"; rm -rf "$$STAGE"; mkdir -p "$$STAGE"; \
-	DOCS_LIST="$(HELLO_DOCS_LIST)"; \
-	if [ "$(FIXTURE)" != "hello" ] || [ "$(OPT)" != "O1" ] || [ -n "$(MAIN_IS)" ]; then \
-	  if [ ! -f scripts/jarhello_case_export.py ]; then echo "jar-hello: variant $(FIXTURE)/$(OPT)/$(MAIN_IS) needs scripts/jarhello_case_export.py" >&2; exit 2; fi; \
-	  if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "jar-hello: variant needs make frontend first" >&2; exit 2; fi; \
-	  if [ ! -d "$(HELLO_BASE_DOCS_DIR)" ]; then echo "jar-hello: missing base docs $(HELLO_BASE_DOCS_DIR)" >&2; exit 2; fi; \
-	  MAIN_IS_FLAG=""; if [ -n "$(MAIN_IS)" ]; then MAIN_IS_FLAG="--main-is $(MAIN_IS)"; fi; \
-	  EXTRA_FLAGS="--extra-opt $(HELLO_BASE_OPT)"; for m in $(HELLO_EXTRA_MODULES); do EXTRA_FLAGS="$$EXTRA_FLAGS --extra-module $$m"; done; \
-	  if [ -n "$(HELLO_EXTRA_DOCS_LIST)" ]; then \
-	    [ -f "$(HELLO_EXTRA_DOCS_LIST)" ] || { echo "jar-hello: HELLO_EXTRA_DOCS_LIST=$(HELLO_EXTRA_DOCS_LIST) not found" >&2; exit 1; }; \
-	    $(PYTHON) scripts/jarhello_case_export.py --fixture "$(FIXTURE)" --opt "$(OPT)" $$MAIN_IS_FLAG --base-docs "$(HELLO_BASE_DOCS_DIR)" --frontend "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" --ghc "$(PINNED_GHC)" --out "$$STAGE/case" --docs-list "$$STAGE/case-docs.txt"; \
-	    LC_ALL=C sort -u "$$STAGE/case-docs.txt" "$(HELLO_EXTRA_DOCS_LIST)" > "$$STAGE/variant-docs.txt"; DOCS_LIST="$$STAGE/variant-docs.txt"; \
-	  else \
-	    $(PYTHON) scripts/jarhello_case_export.py --fixture "$(FIXTURE)" --opt "$(OPT)" $$MAIN_IS_FLAG --base-docs "$(HELLO_BASE_DOCS_DIR)" --frontend "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" --ghc "$(PINNED_GHC)" --out "$$STAGE/case" --docs-list "$$STAGE/case-docs.txt" $$EXTRA_FLAGS; \
-	    DOCS_LIST="$$STAGE/case-docs.txt"; \
-	  fi; \
-	fi; \
-	if [ ! -f "$$DOCS_LIST" ]; then echo "jar-hello: missing docs list $$DOCS_LIST" >&2; exit 2; fi; \
-	JAVA="$$JAVA_HOME/bin/java"; \
-	CP="$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar"; \
-	"$$JAVA" --enable-native-access=ALL-UNNAMED -Xmx1g -cp "$$CP" ghcjvm.compiler.Main --require-entry --jar "$$STAGE/hello205.jar" $$(cat "$$DOCS_LIST"); \
-	ASSET_LINE=$$(sh scripts/build_native_assets.sh --out "$$STAGE/native-build" | grep '^ASSET '); \
-	ASSET_PATH=$$(echo "$$ASSET_LINE" | sed 's/.*path=\([^ ]*\).*/\1/'); \
-	ASSET_SHA=$$(echo "$$ASSET_LINE" | sed 's/.*sha256=\([0-9a-f]*\).*/\1/'); \
-	ASSET_KEY=$$(basename $$(dirname "$$ASSET_PATH")); \
-	ASSET_FILE=$$(basename "$$ASSET_PATH"); \
-	mkdir -p "$$STAGE/nativedir/native/$$ASSET_KEY"; \
-	cp "$$ASSET_PATH" "$$STAGE/nativedir/native/$$ASSET_KEY/$$ASSET_FILE"; \
-	printf '{"schema":1,"assets":[{"path":"native/%s/%s","sha256":"%s","role":"signal"}]}' "$$ASSET_KEY" "$$ASSET_FILE" "$$ASSET_SHA" > "$$STAGE/nativedir/native.json"; \
-	mkdir -p "$$STAGE/licenses/ghcjvm" "$$STAGE/licenses/bcprov-jdk18on-1.83" "$$STAGE/licenses/ghc-9.14"; \
-	cp LICENSE "$$STAGE/licenses/ghcjvm/LICENSE"; \
-	cp nix/bcprov-1.83.LICENSE.txt "$$STAGE/licenses/bcprov-jdk18on-1.83/LICENSE.txt"; \
-	for f in LICENSE libraries/base/LICENSE libraries/ghc-internal/LICENSE libraries/ghc-prim/LICENSE libraries/ghc-bignum/LICENSE; do \
-	  d="$$STAGE/licenses/ghc-9.14/$$(dirname $$f)"; mkdir -p "$$d"; cp "$(GHC_PINNED_SRC)/$$f" "$$d/"; \
-	done; \
-	{ echo "# Bundled license texts (build-time copies; the runtime jar needs no store path)"; \
-	  echo "# ghcjvm/LICENSE: Apache-2.0 (this repository)"; \
-	  echo "# bcprov-jdk18on-1.83/LICENSE.txt: Bouncy Castle MIT-style (see text)"; \
-	  echo "# ghc-9.14/*: GHC libraries BSD-3-Clause (see texts)"; \
-	  echo "# Pinned GHC source: $(GHC_PINNED_SRC)"; \
-	  (cd "$$STAGE/licenses" && shasum -a 256 $$(find . -type f ! -name 'README.md' | sort)); } > "$$STAGE/licenses/README.md"; \
-	"$$JAVA" --enable-native-access=ALL-UNNAMED -Xmx1g -cp "$$CP" ghcjvm.compiler.AssembleExecutable --program "$$STAGE/hello205.jar" --rts "$(BUILD_ROOT)/jvm/rts" --dep "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" --native "$$STAGE/nativedir" --licenses "$$STAGE/licenses" --out "$(JAR_OUT)"
+jar-hello: export FIXTURE := $(FIXTURE)
+jar-hello: export JARHELLO_FIXTURE_DIR := $(JARHELLO_FIXTURE_DIR)
+jar-hello: export JAR_OUT := $(JAR_OUT)
+jar-hello: export OPT := $(OPT)
+jar-hello: export MAIN_IS := $(MAIN_IS)
+jar-hello: export BUILD_ROOT := $(BUILD_ROOT)
+jar-hello: ## Assemble a standalone production JAR (JAR_OUT=<path>, FIXTURE, OPT, MAIN_IS)
+	@bash scripts/production_jar_hello.sh
 
 DEMO_BOOTLIB_SEED_LIST ?= /tmp/hello-keepalive1-docs.txt
 DEMO_JSTG_ABI ?= jstg-2.2-draft
@@ -1202,25 +1161,22 @@ install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jv
 	"$$P/bin/jvm-unknown-java25-ghc-java" --version; \
 	echo "install-demo-java: installed to $$P"
 
-install-ghcd-hls: ## Build ghcd (-Wall -Werror) and install bin/ghcd + haskell-language-server-wrapper/haskell-language-server/hls shims into PREFIX (zero Python)
+install-ghcd-hls: ## Build unified ghcd via mk/goal0037-stage12.mk stage1 (full Cabal closure, -Wall -Werror) and install bin/ghcd + haskell-language-server-wrapper/haskell-language-server/hls shims into PREFIX (zero Python)
 	@if [ -z "$(PREFIX)" ]; then echo "install-ghcd-hls: PREFIX=<dir> is required" >&2; exit 2; fi
 	@set -eu; \
 	P="$(PREFIX)"; GHC_BIN="$(or $(GHCD_GHC_BIN),$(PINNED_GHC))"; \
 	case "$$GHC_BIN" in /*) ;; *) echo "install-ghcd-hls: GHC binary path must be absolute: $$GHC_BIN" >&2; exit 2;; esac; \
 	if [ ! -x "$$GHC_BIN" ]; then echo "install-ghcd-hls: GHC not executable: $$GHC_BIN" >&2; exit 2; fi; \
-	mkdir -p "$$P/bin" "$(BUILD_ROOT)/native-cli/ghcd-hls-obj"; \
-	"$$GHC_BIN" --make -O1 -Wall -Werror -Wcompat -Wincomplete-uni-patterns \
-	  -Wincomplete-record-updates -Widentities -Wredundant-constraints -Wmissing-export-lists \
-	  -threaded -rtsopts -hide-all-packages \
-	  -package base -package bytestring -package containers -package directory \
-	  -package filepath -package unix -package ghc -package ghc-boot \
-	  native-hs/ghcd/GhcdMain.hs \
-	  -inative-hs/ghcd -inative-hs/declscc -inative-hs/codegen \
-	  -outputdir "$(BUILD_ROOT)/native-cli/ghcd-hls-obj" \
-	  -o "$$P/bin/ghcd"; \
+	mkdir -p "$$P/bin"; \
+	echo "install-ghcd-hls: building unified ghcd via mk/goal0037-stage12.mk stage1 (PINNED_GHC=$$GHC_BIN)"; \
+	$(MAKE) -f mk/goal0037-stage12.mk stage1 PINNED_GHC="$$GHC_BIN"; \
+	STAGE1_BIN="$(CURDIR)/.build/goal0037/stage1/ghcd"; \
+	test -x "$$STAGE1_BIN" || { echo "install-ghcd-hls: stage1 ghcd not executable at $$STAGE1_BIN after stage1 build" >&2; exit 2; }; \
+	install -m 755 "$$STAGE1_BIN" "$$P/bin/ghcd"; \
 	install -m 755 native-hs/ghcd/bin/haskell-language-server-wrapper "$$P/bin/haskell-language-server-wrapper"; \
 	ln -sf haskell-language-server-wrapper "$$P/bin/haskell-language-server"; \
 	ln -sf haskell-language-server-wrapper "$$P/bin/hls"; \
+	"$$P/bin/ghcd" --self-check; \
 	"$$P/bin/haskell-language-server-wrapper" --test; \
 	"$$P/bin/hls" --numeric-version; \
 	echo "install-ghcd-hls: installed to $$P"
