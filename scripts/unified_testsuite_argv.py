@@ -115,6 +115,18 @@ _FRONTEND_F = frozenset({
     # code-mode selector: beside -fno-code they stay on the
     # typecheck-only lane and bake no marker there.
     "-fcheck-prim-bounds", "-fno-check-prim-bounds",
+    # Front205: exact pinned-frontend no-operand spellings the adapter
+    # already forwards (Session.hs flagSpec / make_ord_flag in GHC
+    # 9.14.1). -cpp is LangExt.Cpp via the frontend's own Cpp phase;
+    # -funoptimized-core-for-interpreter rides beside
+    # -fcheck-prim-bounds on CheckBoundsOK. Exact spellings only, in
+    # argv order; unevidenced polarities/payloads refuse below.
+    "-cpp", "-funoptimized-core-for-interpreter",
+    "-dlint", "-dlinear-core-lint", "-dkeep-comments",
+    "-dsuppress-ticks", "-dsuppress-idinfo",
+    "-funbox-strict-fields", "-fspecialise-aggressively",
+    "-fno-full-laziness", "-fexpose-all-unfoldings",
+    "-fno-worker-wrapper", "-fpedantic-bottoms", "-floopification",
 })
 # -frefinement-level-hole-fits=<decimal> (typecheck refinement rows):
 # the adapter _REFINEMENT_LEVEL_RE grammar (GHC intSuffix
