@@ -380,9 +380,12 @@ public final class NioWait implements AutoCloseable {
   }
 
   /**
-   * Owner discipline for the park path (P1-4, O2T-2). A bound carrier that
-   * does not own the fiber's capability is refused loudly with no mutation.
-   * The bound owner and the unbound/schedulerless legacy path park as before.
+   * Owner discipline for the park path (P1-4, O2T-2). A carrier that is
+   * neither the capability owner nor the fiber's registered bound carrier
+   * (See Note [Bound carrier park admission] in {@link Scheduler}) is
+   * refused loudly with no mutation. The bound owner, the fiber's own
+   * bound carrier, and the unbound/schedulerless legacy path park as
+   * before.
    * RUNNING/ResumePoint preconditions are enforced by {@link Fiber#park}
    * (Goal 0024 NIO Blocker migration); O2T-2-era no-ResumePoint NIO parks now
    * observe the refusal.
@@ -400,7 +403,8 @@ public final class NioWait implements AutoCloseable {
       throw coldNoCap(cap);
     }
     Thread owner = s.caps.get(cap).carrier;
-    if (owner == null || owner == Thread.currentThread()) {
+    Thread self = Thread.currentThread();
+    if (owner == null || owner == self || s.isBoundCarrierFor(fiber, self)) {
       return;
     }
     refuseForeign(fiber);

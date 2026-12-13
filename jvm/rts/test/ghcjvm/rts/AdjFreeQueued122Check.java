@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
-/** Accepted-then-freed adjustor calls finish (queued/running); freed-before-acceptance, stale and double-free refuse. Latches, never sleeps, gate the queued window; worker count is read from SafeIoOps at runtime. */
+/** Accepted-then-freed adjustor calls finish (READY-queued before dispatch/running); freed-before-acceptance, stale and double-free refuse. The caller parks, the callback child is READY on the same Scheduler, and the single test thread drives it only after the free: no SafeIo exhaustion window, no sleeps. */
 public final class AdjFreeQueued122Check {
   private AdjFreeQueued122Check() {}
   private static int passed, failed;
@@ -16,17 +15,10 @@ public final class AdjFreeQueued122Check {
     private final Info self = Info.blockWithFormal(this, 0, Abi.FUNCTION, "adjfree122-cb", 0, 1, 1, 0, 1);
     final AtomicInteger runs = new AtomicInteger();
     final CountDownLatch ran = new CountDownLatch(1);
-    CountDownLatch entered, release;
     volatile Addr stub;
     @Override public int run(int label, Fiber f) {
       callThread = Thread.currentThread().getName();
       runs.incrementAndGet();
-      if (entered != null) {
-        entered.countDown();
-        try {
-          if (!release.await(30L, TimeUnit.SECONDS)) throw new IllegalStateException("blocker never released");
-        } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException("blocker interrupted", e); }
-      }
       if (stub != null) MallocOps.freeHaskellFunPtr(stub);
       f.r[0] = new Con.W1(WORD_INFO, (f.r[0] instanceof Con.W1 w ? w.w0 : 0L) * 2L);
       ran.countDown();
@@ -68,13 +60,12 @@ public final class AdjFreeQueued122Check {
     while (f.state == FiberState.BLOCKED) {
       req(System.nanoTime() - deadline < 0L, "never applied, state=" + f.state);
       s.caps.get(0).drainInbox();
+      s.stepCapability(0);
       if (f.state == FiberState.BLOCKED) LockSupport.parkNanos(5_000_000L);
     }
-    SafeIoOps.detach(s);
-    synchronized (RtsLock.LOCK) { s.caps.get(0).inbox.removeIf(m -> m instanceof MessageSafeIoComplete); }
     req(f.faultMessage() == null, "fault=" + f.faultMessage());
     req(f.readHandoffWord0() == expect, "w0=" + f.readHandoffWord0());
-    req(callThread != null && callThread.startsWith("safeio-"), "ran on " + callThread);
+    req(callThread != null && !callThread.startsWith("safeio-"), "ran on native-lane thread " + callThread);
   }
   private static void faulted(Fiber f) {
     req(f.state != FiberState.BLOCKED, "parked on refusal");
@@ -82,29 +73,26 @@ public final class AdjFreeQueued122Check {
   }
   private static void stale(Addr stub) { Fiber f = parkable(); req(call(f, stub, 42L) == Abi.FAULT, "stale rc fault=" + f.faultMessage()); faulted(f); }
   private static void freeWhileQueued() throws Throwable {
-    int baseline = live(), n = SafeIoOps.workersForTest().length;
-    Cb blocker = new Cb(); blocker.entered = new CountDownLatch(n); blocker.release = new CountDownLatch(1);
-    Addr blockerStub = adjustor(blocker);
+    // Predispatch window, independent of any worker pool: acceptance parks
+    // the caller and queues the callback child READY, but this thread has
+    // not stepped the Scheduler yet, so the child provably has not run.
+    // Freeing the FunPtr in exactly that window must not refuse the call:
+    // the accepted job's own root carries it to settlement, released once.
+    int baseline = live();
     Cb target = new Cb();
     Addr targetStub = adjustor(target);
     try {
-      Fiber[] blockers = new Fiber[n];
-      for (int i = 0; i < n; i++) {
-        blockers[i] = parkable();
-        req(call(blockers[i], blockerStub, i + 1L) == Abi.BLOCK, "blocker rc fault=" + blockers[i].faultMessage());
-      }
-      req(blocker.entered.await(10L, TimeUnit.SECONDS), "workers never occupied");
       Fiber f = parkable();
+      callThread = null;
       req(call(f, targetStub, 42L) == Abi.BLOCK && f.state == FiberState.BLOCKED, "target state=" + f.state);
-      req(target.runs.get() == 0 && target.ran.getCount() == 1, "target ran while workers blocked");
+      req(target.runs.get() == 0 && target.ran.getCount() == 1 && callThread == null,
+          "target ran before dispatch instead of sitting READY");
       MallocOps.freeHaskellFunPtr(targetStub);
-      blocker.release.countDown();
-      req(target.ran.await(10L, TimeUnit.SECONDS), "queued-then-freed target never ran");
+      req(target.runs.get() == 0, "target ran during free, before dispatch");
       applied(f, 84L);
-      for (int i = 0; i < n; i++) applied(blockers[i], 2L * (i + 1));
       req(target.runs.get() == 1, "runs=" + target.runs.get());
-      req(live() == baseline + 1, "job root leak/double-release: " + live() + "/" + baseline);
-    } finally { blocker.release.countDown(); freeQuietly(blockerStub); freeQuietly(targetStub); }
+      req(live() == baseline, "job root leak/double-release: " + live() + "/" + baseline);
+    } finally { freeQuietly(targetStub); }
     req(live() == baseline, "stub roots leaked: " + live());
     stale(targetStub);
     req(target.runs.get() == 1, "stale call re-ran callback");
@@ -115,6 +103,7 @@ public final class AdjFreeQueued122Check {
     Addr stub = adjustor(code); code.stub = stub;
     try {
       Fiber f = parkable();
+      callThread = null;
       req(call(f, stub, 21L) == Abi.BLOCK, "rc fault=" + f.faultMessage());
       applied(f, 42L);
       req(code.runs.get() == 1 && live() == baseline, "runs/roots: " + code.runs.get() + "/" + live() + "/" + baseline);

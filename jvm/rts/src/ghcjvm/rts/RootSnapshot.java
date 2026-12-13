@@ -932,6 +932,7 @@ public final class RootSnapshot {
           || tokenKind == WaitEdge.Kind.BOUND_ENTRY
           || tokenKind == WaitEdge.Kind.SIGNAL_WAIT
           || tokenKind == WaitEdge.Kind.SEMAPHORE_WAIT
+          || tokenKind == WaitEdge.Kind.SAFE_ADJUSTOR
           || tokenKind == WaitEdge.Kind.SAFE_STRERROR) {
         throw fiberFail(f.id, "unpaired ingress token (blockedOn/waitToken disagree)");
       }
@@ -1007,6 +1008,10 @@ public final class RootSnapshot {
         return lane;
       }
       lane = classifySafeIoPark(f, tokenKind);
+      if (lane != null) {
+        return lane;
+      }
+      lane = classifyAdjustorPark(f, tokenKind);
       if (lane != null) {
         return lane;
       }
@@ -1108,6 +1113,36 @@ public final class RootSnapshot {
         }
         return ParkClass.ALWAYS_LIVE;
       }
+
+    /**
+     * Safe-adjustor arm of {@link #classify}: the caller parked on a
+     * {@code dynamic} callback child fiber. Typed verification mirrors
+     * the safe-io arm: the token must be this fiber's SAFE_ADJUSTOR edge
+     * on the admitted adjustor lane with a live linked settle record;
+     * anything else fails the snapshot loudly.
+     */
+    private static ParkClass classifyAdjustorPark(Fiber f, WaitEdge.Kind tokenKind)
+        throws SnapshotFailedException {
+      if (!(f.blockedOn instanceof MallocOps.AdjustorLane)) {
+        return null;
+      }
+      if (tokenKind != WaitEdge.Kind.SAFE_ADJUSTOR
+          || !(f.waitToken instanceof WaitEdge e)
+          || e.waiter != f
+          || e.resource != f.blockedOn) {
+        throw fiberFail(f.id, "unpaired adjustor park (blockedOn/waitToken disagree)");
+      }
+      MallocOps.AdjustorLane lane = (MallocOps.AdjustorLane) f.blockedOn;
+      boolean active;
+      synchronized (RtsLock.LOCK) {
+        active = MallocOps.hasAdjustorWait(lane, f, e);
+      }
+      if (!active) {
+        throw fiberFail(f.id, "adjustor park without an active request");
+      }
+      return ParkClass.ALWAYS_LIVE;
+    }
+
     /**
      * B3 outlined bound-task arm of {@link #classify} (same typed
      * verification, same failures). Returns {@code null} when the park is

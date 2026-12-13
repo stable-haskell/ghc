@@ -62,7 +62,9 @@ public final class WaitEdge {
     /** Signal delivery awaited by sigsuspend. */
     SIGNAL_WAIT,
     /** Calling fiber awaiting completion of a stable IO action on a bound carrier. */
-    BOUND_ENTRY
+    BOUND_ENTRY,
+    /** Safe {@code dynamic} adjustor park: caller waits on a child fiber on its own scheduler. */
+    SAFE_ADJUSTOR
   }
 
   public enum EdgeClass {

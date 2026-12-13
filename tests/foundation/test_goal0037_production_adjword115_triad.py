@@ -8,8 +8,9 @@ unsigned reps; the narrowed leg refuses every shape except a live
 registered adjustor with descriptor ``'L'`` per signed 64-bit ``Int``
 spelled ``int,int,...->int`` (any arity).
 
-Positive (+): ``MallocOps.requestAdjustor`` parks on the safe-io lane
-and evaluates the registered closure on a ``safeio-*`` worker:
+Positive (+): ``MallocOps.requestAdjustor`` parks the caller, schedules
+the callback READY on the caller's real Scheduler (never inline, never
+on a ``safeio-*`` worker), and settles its normal ``W1`` result:
 1-arg ``LL`` doubling (42 -> 84), negative result (-21 -> -42) with
 the caller's errno preserved, 2-arg wide adder, and 0-arg constant.
 

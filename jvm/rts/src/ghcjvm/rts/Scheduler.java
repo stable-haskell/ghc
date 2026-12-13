@@ -477,6 +477,25 @@ public final class Scheduler implements Waker {
   private final Map<Fiber, BoundTask> boundTasks = new IdentityHashMap<>();
 
   /**
+   * Note [Safe adjustor child settlement]: a safe {@code dynamic} call
+   * (see {@code MallocOps#requestAdjustor}) runs its callback as a child
+   * fiber on the caller's own scheduler instead of a safe-io worker, so
+   * nesting recurses in heap scheduler space with constant Java depth.
+   * {@link #adjustorSettles} maps a live child to its settle-once record
+   * (guarded by {@link RtsLock#LOCK}); {@link #publishDoneLocked}
+   * captures and settles the record in that same lock section
+   * ({@code AdjustorSettle#settleLocked}): a W1/fault outcome posts
+   * the existing safe-io completion to the caller's inbox (every
+   * driver drains the inbox before its empty-queue verdict, so no
+   * path can strand it), a raised payload forks a terminal fiber
+   * that publishes the ordered exit request as scheduled work.
+   * Exactly once: the map removal at capture is the single winner,
+   * racing shutdown's {@link #detachAdjustorLocked} under the same
+   * lock.
+   */
+  private final Map<Fiber, MallocOps.AdjustorSettle> adjustorSettles = new IdentityHashMap<>();
+
+  /**
    * Total budget for the shutdown bound-carrier quiescence phase
    * ({@link #quiesceBoundCarriers(long)}): one deadline for every pass
    * and carrier, never a per-carrier budget that sums. Parked or
@@ -1095,6 +1114,22 @@ public final class Scheduler implements Waker {
       maybeRequestDoneCensusLocked();
     }
     bumpThreadCensusLocked();
+    // Note [Safe adjustor child settlement] capture+settle: snapshot
+    // the outcome and post/fork in this same lock section, before any
+    // caller releaseDoneStorage() can clear the parked handoff slot.
+    // Map removal under the lock is the exactly-once lifecycle claim;
+    // posting is a pure inbox append and the raised fork only
+    // allocates/enqueues a fiber — no guest code, exit, or recursive
+    // drive runs under the lock.
+    MallocOps.AdjustorSettle adj = adjustorSettles.remove(f);
+    if (adj != null) {
+      // Terminal publication detach: the child's distinct bound
+      // task is detached/unregistered in this same lock section,
+      // before the settle posts or forks the terminal fiber, so
+      // no outcome leaves the DONE child bound or registered.
+      detachAdjustorBoundLocked(f);
+      adj.settleLocked(this);
+    }
   }
 
   /** Wave 34K test seam: unclassified DONE backlog (caller holds no lock). */
@@ -1420,6 +1455,405 @@ public final class Scheduler implements Waker {
     // lock, so no new lock order is introduced: matching runOne's
     // DONE + ackThrowers sequence.
     ackThrowers(f, "dead");
+  }
+
+  /**
+   * Note [Safe adjustor child settlement]: configure a safe-adjustor
+   * callback child on {@code caller}'s capability WITHOUT publishing it
+   * (no registry, queue, or settle-map entry yet), so the caller can
+   * park atomically before the child becomes visible. The heap-stack
+   * shape mirrors the synchronous upcall application exactly:
+   * {@code Stop(0,1)}, the adjustor finish frame, one
+   * {@link ApplyFrame#ref()} per surplus argument, and the adjustor
+   * enter frame over {@code boxedArgs[0]}; the closure rides {@code r[0]}
+   * (refArgs 1 on every frame, so checking live-extent admits it).
+   * Returns null on stack-reserve refusal (nothing published, no root
+   * taken). Reserve covers the complete checked push count: Stop and
+   * finish frames (1 ref each) plus two slots (ref + Info) per
+   * argument frame = {@code 2n + 2} refs for n &ge; 1 (2 for n = 0),
+   * so unchecked {@code pushRefFrame} stores can never pass the bank
+   * end inside the caller's stack limit.
+   *
+   * <p>Masking/binding follow pinned {@code rts_inCall} /
+   * {@code scheduleWaitThread}: the callback is a fresh initially
+   * UNMASKED TSO (the suspended safe-call parent stays
+   * uninterruptible on its lane edge, so async delivery to the
+   * parent lands only after the call returns), never a copy of the
+   * caller's mask, bound to its incall task. Binding here attaches
+   * a DISTINCT fresh {@link BoundTask} per child to the CURRENT
+   * carrier (the thread dispatching the caller, which is the
+   * caller's bound carrier when the caller is bound and the
+   * capability carrier otherwise) and registers it before the
+   * child is ever enqueued ({@link #publishAdjustorChild}), so
+   * exact dequeue eligibility (see
+   * {@link #eligibleOnCurrentCarrierLocked} and
+   * {@link #driveAdjustorChildInline}) admits the child only on
+   * that carrier and {@code isCurrentThreadBound} inside the
+   * callback is truly bound. No second carrier, thread, or
+   * recursive step is created: nested children each get their own
+   * task on the same carrier thread, and the outermost waiting
+   * task is woken through the settle chain (see
+   * {@link #enqueueLocked(Capability, Fiber)}). The task is
+   * detached and unregistered at terminal publication
+   * ({@link #publishDoneLocked}), on preparation/publication
+   * rollback ({@link #rollbackAdjustorChildLocked}), and at
+   * shutdown ({@link #detachAdjustorLocked}). A virtual-thread
+   * current carrier refuses (null, nothing bound or registered):
+   * a bound carrier must be a platform thread, as at startup.
+   */
+  Fiber prepareAdjustorChild(Fiber caller, Object closure, Object[] boxedArgs) {
+    int cap = caller.capId;
+    if (cap < 0 || cap >= caps.size()) {
+      return null;
+    }
+    Fiber f =
+        Fiber.newPooledScheduledFiber(this, cap, Abi.DEFAULT_FUEL, caller.stackLimit(), caller.checking);
+    f.capId = cap;
+    f.mask = Abi.UNMASKED;
+    f.osBound = false;
+    f.scheduler = this;
+    f.asyncHarness = caps.get(cap).async;
+    f.yieldToScheduler = true;
+    f.state = FiberState.RUNNING;
+    if (!f.reserve(0, Math.max(2, 2 * boxedArgs.length + 2))) {
+      return null;
+    }
+    f.pushInfo(Stop.frame(0, 1));
+    if (boxedArgs.length == 0) {
+      f.pushInfo(MallocOps.adjustorFinishFrame());
+      f.writeHandoffRef0(closure);
+      f.next = MallocOps.adjustorFinishFrame();
+    } else {
+      f.pushInfo(MallocOps.adjustorFinishFrame());
+      for (int i = boxedArgs.length - 1; i >= 1; i--) {
+        f.pushRefFrame(boxedArgs[i], ApplyFrame.ref());
+      }
+      f.pushRefFrame(boxedArgs[0], MallocOps.adjustorEnterFrame());
+      f.writeHandoffRef0(closure);
+      f.next = MallocOps.adjustorEnterFrame();
+    }
+    // Bind LAST, after every fallible stack step: attach a distinct
+    // task to the current carrier and register it (under RtsLock)
+    // before the child can be published/enqueued by anyone.
+    Thread carrier = Thread.currentThread();
+    if (carrier.isVirtual()) {
+      return null;
+    }
+    BoundTask task = new BoundTask();
+    f.osBound = true;
+    try {
+      task.attach(f, carrier);
+      synchronized (RtsLock.LOCK) {
+        registerBoundTaskLocked(f, task);
+      }
+    } catch (RuntimeException | Error bindFailed) {
+      task.detach(carrier);
+      task.detachIfCarrierDead();
+      f.osBound = false;
+      throw bindFailed;
+    }
+    return f;
+  }
+
+  /**
+   * Detach and unregister a prepared/published adjustor child's
+   * distinct bound task (caller holds {@link RtsLock#LOCK}; lock
+   * order RtsLock -&gt; task monitor, as in
+   * {@link #signalBoundCarrierLocked}). The attached carrier
+   * detaches itself in the normal case (bound dispatch publishes
+   * DONE on that carrier); a foreign publisher falls back to
+   * dead-carrier detach and then clears {@code osBound} under the
+   * lock, so no outcome leaves the child bound or registered.
+   * Only ever called for adjustor children, whose registered
+   * task is the distinct task attached in
+   * {@link #prepareAdjustorChild}.
+   */
+  private void detachAdjustorBoundLocked(Fiber child) {
+    BoundTask task = boundTasks.get(child);
+    if (task == null) {
+      return;
+    }
+    boundTasks.remove(child);
+    if (!task.detach(Thread.currentThread())) {
+      task.detachIfCarrierDead();
+    }
+    if (task.boundFiber() == child) {
+      // Detach refused (foreign live carrier / outstanding work
+      // this per-child task never acquires): drop the flag under
+      // the lock so dequeue eligibility and
+      // BoundTask#isCurrentThreadBound both fail closed. The task
+      // itself is discarded with the settle.
+      child.osBound = false;
+    }
+  }
+
+  /**
+   * Roll back a prepared-but-unpublished (or partially published)
+   * adjustor child whose park/publish failed: dequeue it (incl. a
+   * stashed direct handoff), abandon any settle-map entry without
+   * posting (the caller's refusal path owns the completion and
+   * the root release), detach/unregister its bound task, and
+   * publish it DONE — all in the caller's {@link RtsLock#LOCK}
+   * section. A never-published child is absent from registry/
+   * census, so DONE publication is latch-only for it. Caller
+   * holds {@link RtsLock#LOCK}.
+   */
+  void rollbackAdjustorChildLocked(Fiber child) {
+    if (child == null) {
+      return;
+    }
+    dequeueLocked(child);
+    MallocOps.AdjustorSettle adj = adjustorSettles.remove(child);
+    if (adj != null) {
+      adj.abandonLocked();
+    }
+    detachAdjustorBoundLocked(child);
+    publishDoneLocked(child);
+  }
+
+  /** Locking wrapper for {@link #rollbackAdjustorChildLocked}. */
+  void rollbackAdjustorChild(Fiber child) {
+    synchronized (RtsLock.LOCK) {
+      rollbackAdjustorChildLocked(child);
+    }
+  }
+
+  /** Wave 129 test seam: the registered bound task for {@code f}, or null. */
+  BoundTask boundTaskForTest(Fiber f) {
+    synchronized (RtsLock.LOCK) {
+      return boundTasks.get(f);
+    }
+  }
+
+  /**
+   * Note [Bound carrier park admission]: a fiber dispatched on its
+   * registered bound task runs on that task's carrier, which is not the
+   * capability owner (safe-adjustor children are bound to the dispatching
+   * carrier, nested children included). Park lanes whose owner discipline
+   * admits only the capability carrier must therefore also admit the
+   * fiber's own registered bound carrier — the same carrier dispatch
+   * eligibility admits (see {@code eligibleOnCurrentCarrierLocked}) —
+   * while every stranger thread still refuses. The registry lookup runs
+   * under {@link RtsLock#LOCK} (its guard); the task-monitor probe inside
+   * {@link BoundTask#isCurrentThreadBound} preserves the
+   * {@code RtsLock -> task monitor} order.
+   */
+  boolean isBoundCarrierFor(Fiber f, Thread self) {
+    synchronized (RtsLock.LOCK) {
+      BoundTask task = boundTasks.get(f);
+      return task != null && task.isCurrentThreadBound(f, self);
+    }
+  }
+
+  /**
+   * Publish a {@link #prepareAdjustorChild} fiber: id, canonical handle,
+   * registry/census, settle-map registration, and run-queue enqueue in
+   * one {@link RtsLock#LOCK} section (the caller already holds it across
+   * park + publish, so no carrier can observe the child before the
+   * caller is parked). The child's distinct bound task was
+   * attached and registered before enqueue in
+   * {@link #prepareAdjustorChild}; enqueue also signals the
+   * outermost waiting task through the settle chain.
+   */
+  void publishAdjustorChild(Fiber child, MallocOps.AdjustorSettle settle) {
+    RtsSwitchPoints.noteFiberSpawned();
+    synchronized (RtsLock.LOCK) {
+      child.id = allocId();
+      child.threadId = ThreadId.forFiber(child);
+      registry.add(child);
+      censusEligible.add(child);
+      child.inCensusEligible = true;
+      bumpThreadCensusLocked();
+      adjustorSettles.put(child, settle);
+      settle.child = child;
+      enqueueLocked(child);
+      if (recordTrace) {
+        trace.add("spawn " + child.id + " cap=" + child.capId);
+      }
+    }
+  }
+
+  /**
+   * Note [Safe adjustor child settlement]: fork the scheduler-owned
+   * terminal fiber for a raised callback settle. Caller holds
+   * {@link RtsLock#LOCK} (from {@code publishDoneLocked}); this only
+   * allocates a pooled fiber, stacks the payload above its terminal
+   * frame (the semantic root transfer), registers it, and enqueues
+   * it on the caller's capability — allocation takes only the bank
+   * pool's leaf lock, which never acquires RtsLock, so the lock
+   * order cannot invert. No guest code, exit, or scheduler pumping
+   * runs here. If the terminal fiber cannot be prepared, publish
+   * the tag-derived exit request directly (volatile store, overtake
+   * semantics) so a raised callback never strands silently.
+   */
+  void forkAdjustorTerminalLocked(MallocOps.AdjustorSettle settle) {
+    Fiber caller = settle.caller;
+    int cap = caller.capId;
+    Fiber term = null;
+    if (!stopped && cap >= 0 && cap < caps.size()) {
+      MallocOps.AdjustorTerminalCode code =
+          MallocOps.newAdjustorTerminalCode(settle.raisedTag());
+      term =
+          Fiber.newPooledScheduledFiber(
+              this, cap, Abi.DEFAULT_FUEL, caller.stackLimit(), caller.checking);
+      term.capId = cap;
+      term.mask = Abi.UNMASKED;
+      term.osBound = false;
+      term.scheduler = this;
+      term.asyncHarness = caps.get(cap).async;
+      term.yieldToScheduler = true;
+      term.state = FiberState.RUNNING;
+      if (term.reserve(0, 2)) {
+        term.pushInfo(Stop.frame(0, 1));
+        term.pushInfo(code.frame());
+        Object payload = settle.raisedPayload();
+        term.writeHandoffRef0(payload);
+        term.next =
+            (payload instanceof Thunk || payload instanceof ApStack)
+                ? ReEnter.frame()
+                : code.frame();
+      } else {
+        term = null;
+      }
+    }
+    if (term == null) {
+      if (!stopped) {
+        int code =
+            HsException.STACK_OVERFLOW.equals(settle.raisedTag()) ? 2 : 1;
+        exitRequest = new RuntimeExitControl.Request(code, false, RuntimeExitControl.Kind.EXIT);
+      }
+      return;
+    }
+    RtsSwitchPoints.noteFiberSpawned();
+    term.id = allocId();
+    term.threadId = ThreadId.forFiber(term);
+    registry.add(term);
+    censusEligible.add(term);
+    term.inCensusEligible = true;
+    bumpThreadCensusLocked();
+    enqueueLocked(term);
+    if (recordTrace) {
+      trace.add("spawn " + term.id + " cap=" + term.capId);
+    }
+  }
+
+  /**
+   * Scheduler-scoped adjustor detach at shutdown (caller holds
+   * {@link RtsLock#LOCK}): every live settle of this scheduler is
+   * abandoned — root released exactly once, lane entry unlinked —
+   * with no completion posted and no terminal fiber forked. Runs
+   * in the shutdown sweep's lock section (and on the wedged-carrier
+   * early return), so it is atomic against
+   * {@code publishDoneLocked} capture under the same lock: a settle
+   * is either captured-and-posted before detach (its lane entry is
+   * unlinked here, its root already released at post) or abandoned
+   * here and never posted afterward.
+   */
+  private void detachAdjustorLocked() {
+    if (adjustorSettles.isEmpty() && MallocOps.ADJUSTOR_LANE.pending.isEmpty()) {
+      return;
+    }
+    for (MallocOps.AdjustorSettle settle : adjustorSettles.values()) {
+      settle.abandonLocked();
+      if (settle.child != null) {
+        detachAdjustorBoundLocked(settle.child);
+      }
+    }
+    adjustorSettles.clear();
+    MallocOps.ADJUSTOR_LANE.pending.removeIf(
+        settle -> settle.caller.scheduler == this);
+  }
+
+  /**
+   * Exact inline eligibility of a queued adjustor child on
+   * {@code self}: its distinct task must be registered here and
+   * {@link BoundTaskEligibility#queueBoundEligible} must hold
+   * (osBound, attached fiber identity, attached carrier == self).
+   * Caller holds {@link RtsLock#LOCK}.
+   */
+  private boolean adjustorChildEligibleLocked(Fiber child, Thread self) {
+    BoundTask task = boundTasks.get(child);
+    return task != null && BoundTaskEligibility.queueBoundEligible(child, task, self);
+  }
+
+  /**
+   * Bound-carrier leg of Note [Safe adjustor child settlement]: when
+   * the bound fiber is parked on a safe adjustor call and its child
+   * waits on the capability run queue, this carrier — idle while it
+   * waits — drives that one child inline. It claims the child under
+   * {@link RtsLock#LOCK} by the ordinary dispatch marker (never by
+   * binding the capability: the live cap owner keeps its binding, so
+   * no second-carrier fault is possible, and the owner may equally
+   * win the same dequeue on its next step). Dispatch and finish
+   * reuse the bound-carrier machinery ({@link #dispatchBoundOnce}),
+   * whose publication settles the child under the lock exactly as
+   * on the owner path. Returns whether a child ran; a child that
+   * blocks itself leaves the queue, so the next probe refuses and
+   * the carrier waits on its own signal generation (no spin, no
+   * recursive step).
+   *
+   * <p>Exact eligibility: only a child whose distinct bound task
+   * is registered, still attached, and bound to THIS carrier
+   * ({@link BoundTaskEligibility#queueBoundEligible}) may be
+   * driven inline — on the direct-handoff stash and on the run
+   * queue alike. A child bound to any other carrier is left
+   * queued for its own carrier, never driven here.
+   */
+  private boolean driveAdjustorChildInline(Fiber bound) {
+    Fiber child;
+    Capability cap;
+    synchronized (RtsLock.LOCK) {
+      if (stopped || adjustorSettles.isEmpty()) {
+        return false;
+      }
+      cap = caps.get(bound.capId);
+      if (cap.dispatchingFiber != null || boundaryPermitBlocksLocked()) {
+        return false;
+      }
+      child = null;
+      Thread self = Thread.currentThread();
+      if (directHandoff != null
+          && directHandoff.capId == bound.capId
+          && adjustorSettles.containsKey(directHandoff)
+          && adjustorChildEligibleLocked(directHandoff, self)) {
+        child = directHandoff;
+        directHandoff = null;
+      } else {
+        for (java.util.Iterator<Fiber> it = cap.runq.iterator(); it.hasNext(); ) {
+          Fiber queued = it.next();
+          if (adjustorSettles.containsKey(queued)
+              && adjustorChildEligibleLocked(queued, self)) {
+            it.remove();
+            child = queued;
+            break;
+          }
+        }
+      }
+      if (child == null) {
+        return false;
+      }
+      cap.dispatchingFiber = child;
+      child.runQueueCap = -1;
+    }
+    try {
+      dispatchBoundOnce(child);
+    } catch (Throwable failure) {
+      boundDispatchFaultSlow(child, failure);
+    } finally {
+      markDispatchEnd(cap, child);
+    }
+    // Note [Safe adjustor child settlement]: a callback that returned
+    // BLOCK may strand a pending throwTo that the owner deferred while
+    // the dispatch marker was held (an arrival after the final BLOCK
+    // poll but before marker release is queued pending and the bound
+    // callback is absent from the run queue, so the outer loop's own
+    // pending check cannot see it). The marker is released now, so
+    // apply the blocked-bound delivery protocol to the child itself:
+    // delivery is atomic against the owner's enqueue-then-check under
+    // RtsLock, and a requeued child is driven inline on the next outer
+    // loop turn. A linked pending wake stays parked for its wake.
+    deliverPendingToBlockedBound(child);
+    return true;
   }
 
   /**
@@ -2109,6 +2543,33 @@ public final class Scheduler implements Waker {
     c.runq.addLast(f);
     f.runQueueCap = c.id;
     signalBoundCarrierLocked(f);
+    // Note [Safe adjustor child settlement]: wake propagation for
+    // nested callbacks. Signalling only f's own fresh task is
+    // insufficient — no loop awaits it, and stopping at the first
+    // bound ancestor strands the wake when that ancestor is itself
+    // an adjustor child driven inline by an outer carrier loop
+    // (outer -> callback A -> callback B: B's timer wake signalled
+    // B and A, leaving the outer task asleep). Walk the complete
+    // scheduler-owned settle chain (child -> caller -> caller's
+    // settle -> ...) and signal EVERY distinct bound task on it,
+    // including the outermost task actually awaited by runBoundTask,
+    // whose loop then drives the queued nested child inline.
+    // Caller holds RtsLock (order RtsLock -> task monitor preserved).
+    if (!adjustorSettles.isEmpty() && adjustorSettles.containsKey(f)) {
+      java.util.Set<Fiber> seenFibers =
+          java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+      java.util.Set<BoundTask> seenTasks =
+          java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+      Fiber cur = adjustorSettles.get(f).caller;
+      while (cur != null && seenFibers.add(cur)) {
+        BoundTask task = boundTasks.get(cur);
+        if (task != null && seenTasks.add(task)) {
+          task.signalCarrier();
+        }
+        MallocOps.AdjustorSettle parent = adjustorSettles.get(cur);
+        cur = parent == null ? null : parent.caller;
+      }
+    }
     return true;
   }
 
@@ -4160,6 +4621,17 @@ public final class Scheduler implements Waker {
           runOneDispatchFaultSlow(c, f, e);
           runNormal = true;
           return;
+        } catch (Throwable t) {
+          // Note [Safe adjustor child settlement]: an escaping host
+          // Error still captures+posts an adjustor child exactly
+          // once before the abort propagates (root released at post).
+          synchronized (RtsLock.LOCK) {
+            if (adjustorSettles.containsKey(f)) {
+              f.fault("REFUSED: requestAdjustor callback host error: " + t);
+              publishDoneLocked(f);
+            }
+          }
+          throw t;
         }
       } finally {
         markDispatchEnd(c, f);
@@ -4369,6 +4841,8 @@ public final class Scheduler implements Waker {
         }
       }
     }
+    // Note [Safe adjustor child settlement]: settlement already
+    // happened under the lock in publishDoneLocked above.
   }
 
   /**
@@ -4431,6 +4905,22 @@ public final class Scheduler implements Waker {
         // if the dispatch then returned BLOCK, nobody is queued to
         // deliver it. Deliver it here, on the carrier, before waiting.
         if (deliverPendingToBlockedBound(f)) {
+          continue;
+        }
+        // Note [Safe adjustor child settlement]: a queued callback
+        // child of the parked bound fiber must run on some carrier;
+        // this carrier is idle while it waits, so drive that child
+        // inline under the dispatch marker (never a second bind).
+        if (driveAdjustorChildInline(f)) {
+          continue;
+        }
+        // A blocked callback child of this carrier may hold a pending
+        // throwTo that could not be delivered at its BLOCK turn (e.g.
+        // a boundary permit blocked the marker claim then); retry the
+        // blocked-bound protocol here before waiting, since the permit
+        // release signals this carrier and nobody else is queued to
+        // deliver to the absent-from-runq child.
+        if (deliverPendingToBlockedAdjustorChild()) {
           continue;
         }
         task.awaitCarrierSignal(generation);
@@ -4508,6 +4998,42 @@ public final class Scheduler implements Waker {
         }
       }
     }
+  }
+
+  /**
+   * Blocked-callback pending retry for {@link #runBoundTask} (see the
+   * post-BLOCK delivery in {@link #driveAdjustorChildInline}): scan this
+   * scheduler's adjustor settles for a BLOCKED child bound to the calling
+   * carrier with a deliverable pending request, and run the
+   * blocked-bound protocol ({@link #deliverPendingToBlockedBound}) on it.
+   * Returns true iff a child was requeued (the loop then drives it
+   * inline). The scan snapshots under {@link RtsLock#LOCK} and delivers
+   * outside it (the protocol re-acquires, RtsLock -&gt; task monitor order
+   * preserved); a child whose marker claim is permit-blocked simply
+   * stays pending for the next signalled retry.
+   */
+  private boolean deliverPendingToBlockedAdjustorChild() {
+    java.util.List<Fiber> blockedChildren;
+    synchronized (RtsLock.LOCK) {
+      if (stopped || adjustorSettles.isEmpty()) {
+        return false;
+      }
+      blockedChildren = new java.util.ArrayList<>();
+      Thread self = Thread.currentThread();
+      for (Fiber child : adjustorSettles.keySet()) {
+        if (child.state == FiberState.BLOCKED
+            && adjustorChildEligibleLocked(child, self)
+            && AsyncHarness.deliverable(child)) {
+          blockedChildren.add(child);
+        }
+      }
+    }
+    for (Fiber child : blockedChildren) {
+      if (deliverPendingToBlockedBound(child)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Caller holds {@link RtsLock#LOCK}. Removes ONLY the bound fiber, or null. */
@@ -4667,6 +5193,8 @@ public final class Scheduler implements Waker {
         }
       }
     }
+    // Note [Safe adjustor child settlement]: settlement already
+    // happened under the lock in publishDoneLocked above.
   }
 
   /**
@@ -5312,6 +5840,12 @@ public final class Scheduler implements Waker {
   private void abortFastDispatch(Capability c, Fiber f, OwnerActivity act) {
     markDispatchEnd(c, f);
     synchronized (RtsLock.LOCK) {
+      // Note [Safe adjustor child settlement]: capture+post an
+      // adjustor child on the Error abort path too (see runOne).
+      if (adjustorSettles.containsKey(f)) {
+        f.fault("REFUSED: requestAdjustor callback host error");
+        publishDoneLocked(f);
+      }
       act.close();
     }
   }
@@ -5682,6 +6216,10 @@ public final class Scheduler implements Waker {
     if (stopped) {
       return false;
     }
+    // Note [Safe adjustor child settlement]: captures settle under
+    // the publication lock on every dispatch path and post to the
+    // caller's inbox, which the owner drains below before any
+    // empty-queue verdict — no entry drain is needed here.
     // w291-e03: capture the carrier once for the D-014 probe and the
     // ring loop below (was two currentThread captures per step).
     Thread self = Thread.currentThread();
@@ -6651,6 +7189,9 @@ public final class Scheduler implements Waker {
       // reentrant mid-dispatch caller (quiescence refuses
       // self-dispatch even when no other carrier is live).
       synchronized (RtsLock.LOCK) {
+        // Note [Safe adjustor child settlement]: no settle of this
+        // scheduler outlives shutdown even on the wedged path.
+        detachAdjustorLocked();
         signalBoundCarriersLocked();
       }
       return;
@@ -6692,6 +7233,11 @@ public final class Scheduler implements Waker {
       }
       // W21-3: batch termination invalidates the cached census once.
       bumpThreadCensusLocked();
+      // Note [Safe adjustor child settlement]: the sweep above marks
+      // fibers DONE directly, bypassing capture — detach every live
+      // settle of this scheduler in this same lock section (roots
+      // released, lane unlinked, nothing posted or forked after stop).
+      detachAdjustorLocked();
       // All waits settle at once; no edge may outlive the waits it mirrors.
       throwToWaitIndex.clear();
       for (Capability c : caps) {

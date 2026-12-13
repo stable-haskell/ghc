@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Goal 0037 (live122) triad: accepted adjustor calls finish after free.
 
-Regression: queued behind busy safe-io workers, freed, still runs once
-(data checked, job root released exactly once). Positive (+): freed from
-inside the running callback. Negative (-): freed-before-submit, stale
-re-call and double-free refuse loudly, callback never re-runs. Latches
-(not sleeps) bracket every window; real AdjFreeQueued122Check, empty cwd.
+Regression: accepted (caller parked, callback READY on the same
+Scheduler) but freed before dispatch, still runs once (data checked,
+job root released exactly once) -- independent of any safe-io worker
+exhaustion. Positive (+): freed from inside the running callback.
+Negative (-): freed-before-submit, stale re-call and double-free refuse
+loudly, callback never re-runs. Deterministic predispatch bracket (no
+sleeps, no worker count); real AdjFreeQueued122Check, empty cwd.
 """
 from __future__ import annotations
 import glob, os, shutil, subprocess, sys, tempfile, unittest

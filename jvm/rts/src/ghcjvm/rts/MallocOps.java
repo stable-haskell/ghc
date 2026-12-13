@@ -377,20 +377,60 @@ public final class MallocOps {
   // Note [Safe adjustor request]
   // Only a live Haskell adjustor with signed 64-bit Int arguments and
   // result may use this path. Its address is a lookup key. No native
-  // instructions or pointer payloads are invoked by the worker.
+  // instructions or pointer payloads are invoked by the callback leg.
   //
   // Validate the segment owner as well as the raw address to reject a
   // stale handle after address reuse. Pin the closure as a semantic RTS
   // root before the final identity check. If free wins before that check
   // the request fails. Once the final identity check passes the request
-  // is accepted: the job carries its own independent root and never
-  // re-resolves the address, so a worker may finish even if the caller
-  // releases (and the address is later reused for) the original FunPtr
-  // while the job is queued or running. SafeIoOps owns the independent
-  // root through settlement or refusal, released exactly once there;
-  // the job's release guard makes a second release a no-op.
-  // The callback uses the normal unmasked upcall fiber. Exceptions on
-  // that fiber fault the request, and a blocked upcall occupies a worker.
+  // is accepted: the settle record carries its own independent root and
+  // never re-resolves the address, so the callback may finish even if
+  // the caller releases (and the address is later reused for) the
+  // original FunPtr while the child is queued or running. The settle
+  // record owns the independent root through settlement or refusal,
+  // released exactly once there; its release guard makes a second
+  // release a no-op.
+  //
+  // The callback leg executes zero native instructions, so it must not
+  // consume a safe-io worker at all: it runs as a child fiber on the
+  // caller's own scheduler (Scheduler#prepareAdjustorChild), the caller
+  // parks BLOCK on the adjustor lane, and nesting recurses in heap
+  // scheduler space with constant Java depth instead of exhausting the
+  // four native workers. True unsafe/native calls from inside the
+  // callback still ride the real safe-io lane.
+  //
+  // Settlement happens inside Scheduler#publishDoneLocked under
+  // RtsLock (the only point before done-storage release on every
+  // dispatch path): capture reads the parked handoff slot
+  // (readHandoffRef0 — saveAndUnmount has already moved r[0] to
+  // parkR0), then a W1/fault outcome posts the existing
+  // MessageSafeIoComplete to the caller's inbox in the same lock
+  // section via postToOwnerLocked (a pure inbox append; guest code
+  // and exits never run under the lock, and every driver drains the
+  // inbox before its empty-queue verdict, so no path can strand a
+  // captured completion). Value lands in w[0] at apply; the
+  // pre-request errno restored exactly when the result is negative,
+  // success preserves the cell.
+  //
+  // A raised Haskell payload NEVER faults or raises into the caller
+  // and NEVER exits synchronously: pinned GHC runs the generated
+  // wrapper under runIO/runNonIO, so an uncaught callback exception
+  // reaches only the top handler. Capture forks a scheduler-owned
+  // terminal fiber (Scheduler#forkAdjustorTerminalLocked) whose
+  // stack roots the payload (a semantic GC root from capture
+  // onward); that fiber settles the payload to WHNF as ordinary
+  // scheduled Haskell work — nested dynamic calls during forcing
+  // settle through the same lock-held post, with no recursive
+  // drive — under a retained terminal handler (its frame unwind
+  // catches second throws across forcing/reporting and re-handles
+  // them, bounded) which also forces a lazy ExitFailure field as
+  // scheduled work before reading its code. It then publishes the
+  // ordered RuntimeExitControl request
+  // (ExitCode silent with its code, other USER reported + 1,
+  // STACK_OVERFLOW reported + 2) and returns EXIT_REQUEST for
+  // Main's ordered shutdown. A host fault or a non-W1 result
+  // (forged shapes only; genuine compiled callbacks cannot produce
+  // them) faults the caller deterministically.
 
   private static IllegalStateException coldAdjustorRefused(String detail) {
     return new IllegalStateException("REFUSED: requestAdjustor " + detail);
@@ -405,16 +445,102 @@ public final class MallocOps {
     if (f == null) {
       throw new NullPointerException("MallocOps fiber");
     }
-    final AdjustorJob job;
+    final ParsedAdjustor parsed;
     try {
-      job = parseAdjustorRequest(ptr, sig, args, f.deviceErrno);
+      parsed = parseAdjustorRequest(ptr, sig, args, f.deviceErrno);
     } catch (IllegalStateException refused) {
       return f.fault(refused.getMessage());
     }
-    return SafeIoOps.submitNative(f, job);
+    Scheduler sched = f.scheduler;
+    if (sched == null) {
+      parsed.release();
+      return f.fault("REFUSED: requestAdjustor requires a scheduler for completion post");
+    }
+    Object closure = StablePtrOps.deRef(parsed.root);
+    Object[] boxed = new Object[parsed.values.length];
+    for (int i = 0; i < boxed.length; i++) {
+      boxed[i] = new Con.W1(BOXED_WORD_INFO, parsed.values[i]);
+    }
+    // Bracket every post-pin preparation failure with root release
+    // (Note [Safe adjustor request]): a stack-reserve refusal returns
+    // null, and any throwing push faults deterministically here —
+    // neither leaks the accepted root.
+    Fiber child = null;
+    try {
+      child = sched.prepareAdjustorChild(f, closure, boxed);
+    } catch (RuntimeException | Error preparationFailed) {
+      // A bound child attached+registered before a late bind
+      // failure is rolled back (detach/unregister/DONE) here.
+      if (child != null) {
+        sched.rollbackAdjustorChild(child);
+      }
+      parsed.release();
+      return f.fault(
+          "REFUSED: requestAdjustor could not spawn callback fiber: "
+              + preparationFailed.getMessage());
+    }
+    if (child == null) {
+      parsed.release();
+      return f.fault("REFUSED: requestAdjustor could not spawn callback fiber");
+    }
+    WaitEdge edge =
+        new WaitEdge(
+            WaitEdge.Kind.SAFE_ADJUSTOR,
+            WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+            ADJUSTOR_LANE,
+            f,
+            0L);
+    AdjustorSettle settle = new AdjustorSettle(f, edge, parsed);
+    // Park and publish atomically under RtsLock (Note [Safe adjustor
+    // request]): no carrier can dequeue the child before the caller is
+    // BLOCKED on the settle edge, and a park refusal here has published
+    // nothing (the prepared child is dropped unpublished).
+    synchronized (RtsLock.LOCK) {
+      ADJUSTOR_LANE.linking = settle;
+      try {
+        Fiber.park(f, ADJUSTOR_LANE, edge);
+      } catch (RuntimeException parkFailed) {
+        ADJUSTOR_LANE.linking = null;
+        ADJUSTOR_LANE.pending.remove(settle);
+        sched.rollbackAdjustorChildLocked(child);
+        settle.releaseRootQuietly();
+        String msg = parkFailed.getMessage();
+        return f.fault(
+            msg != null ? msg : "REFUSED: requestAdjustor could not park the fiber");
+      }
+      ADJUSTOR_LANE.linking = null;
+      if (f.state != FiberState.BLOCKED) {
+        ADJUSTOR_LANE.pending.remove(settle);
+        sched.rollbackAdjustorChildLocked(child);
+        settle.releaseRootQuietly();
+        return f.fault("REFUSED: requestAdjustor park must BLOCK without wakeCredits");
+      }
+      try {
+        sched.publishAdjustorChild(child, settle);
+      } catch (RuntimeException publishFailed) {
+        // The caller is parked and linked with no child behind it: wake
+        // it with a failure completion (owner apply faults it and its
+        // afterWake unlinks the settle) and release the root once here.
+        // Rollback detaches/unregisters the child's bound task and
+        // abandons its settle-map entry without posting ours.
+        sched.rollbackAdjustorChildLocked(child);
+        settle.releaseRootQuietly();
+        sched.postToOwner(
+            f,
+            new MessageSafeIoComplete(
+                f,
+                edge,
+                0L,
+                0,
+                "REFUSED: requestAdjustor could not publish callback fiber: "
+                    + publishFailed.getMessage()));
+        return Abi.BLOCK;
+      }
+      return Abi.BLOCK;
+    }
   }
 
-  private static AdjustorJob parseAdjustorRequest(
+  private static ParsedAdjustor parseAdjustorRequest(
       Addr ptr, String sig, Object[] args, int savedErrno) {
     if (ptr == null) {
       throw coldAdjustorRefused("of null FunPtr");
@@ -474,64 +600,653 @@ public final class MallocOps {
                 + " descriptor (only 'L' per signed 64-bit int)");
       }
     }
-    final AdjustorJob job;
+    final ParsedAdjustor parsed;
     try {
-      job = new AdjustorJob(entry, values, savedErrno);
+      parsed =
+          new ParsedAdjustor(
+              StablePtrOps.make(StablePtrOps.deRef(entry.hptr())), values, savedErrno);
     } catch (IllegalStateException stale) {
       // freeHaskellFunPtr freed the entry stable pointer after the
       // lookup above but before the root pin: still pre-acceptance.
       throw coldAdjustorRefused("target is not a live registered adjustor");
     }
     if (ADJUSTOR_MAP.get(rawAddr) != entry) {
-      job.release();
+      parsed.release();
       throw coldAdjustorRefused("target is not a live registered adjustor");
     }
-    return job;
+    return parsed;
   }
 
-  /** See Note [Safe adjustor request]. */
-  private static final class AdjustorJob implements SafeIoOps.NativeJob {
-    private final long[] values;
-    private final int savedErrno;
-    private final Object root;
+  /**
+   * An accepted adjustor request (See Note [Safe adjustor request]): the
+   * copied signed-64 arguments, the errno cell at request time, and the
+   * independent stable root pinning the closure until settlement. The
+   * release guard makes a second release a no-op, so every refusal and
+   * settlement path releases exactly once.
+   */
+  private static final class ParsedAdjustor {
+    final Object root;
+    final long[] values;
+    final int savedErrno;
     private final java.util.concurrent.atomic.AtomicBoolean released =
         new java.util.concurrent.atomic.AtomicBoolean();
 
-    AdjustorJob(AdjustorEntry entry, long[] values, int savedErrno) {
+    ParsedAdjustor(Object root, long[] values, int savedErrno) {
+      this.root = root;
       this.values = values;
       this.savedErrno = savedErrno;
-      this.root = StablePtrOps.make(StablePtrOps.deRef(entry.hptr()));
     }
 
-    @Override
-    public void release() {
+    void release() {
       if (released.compareAndSet(false, true)) {
         StablePtrOps.free(root);
       }
     }
+  }
+
+  /**
+   * Settle-once record for one parked adjustor caller (See Note [Safe
+   * adjustor request]). {@link #settleLocked} runs inside
+   * {@code Scheduler#publishDoneLocked} under {@link RtsLock#LOCK}:
+   * it captures the DONE child's outcome from the parked handoff
+   * slot, then either posts the safe-io completion to the caller's
+   * inbox in the same lock section (a pure append — no guest code,
+   * no exit, no recursive drive under the lock) or, for a raised
+   * payload, forks the scheduler-owned terminal fiber that roots
+   * the payload and publishes the ordered exit request as scheduled
+   * Haskell work. The stable root is released exactly once in that
+   * same section on every path; the settle-map removal at capture
+   * is the exactly-once lifecycle claim, racing shutdown's detach
+   * under the same lock.
+   */
+  static final class AdjustorSettle {
+    final Fiber caller;
+    final WaitEdge edge;
+    private final ParsedAdjustor parsed;
+    private final java.util.concurrent.atomic.AtomicBoolean settled =
+        new java.util.concurrent.atomic.AtomicBoolean();
+    volatile Fiber child;
+    // Captured fields: written and read only inside settleLocked's
+    // single RtsLock section.
+    private Object result;
+    private HsException raised;
+    private String fault;
+
+    AdjustorSettle(Fiber caller, WaitEdge edge, ParsedAdjustor parsed) {
+      this.caller = caller;
+      this.edge = edge;
+      this.parsed = parsed;
+    }
+
+    void releaseRootQuietly() {
+      parsed.release();
+    }
+
+    boolean isSettled() {
+      return settled.get();
+    }
+
+    Object raisedPayload() {
+      return raised == null ? null : raised.payload();
+    }
+
+    String raisedTag() {
+      return raised == null ? null : raised.tag();
+    }
+
+    /**
+     * Capture and settle a DONE child. Caller holds
+     * {@link RtsLock#LOCK} (from {@code publishDoneLocked}, before
+     * any done-storage release on every dispatch path — slow, fast,
+     * fused batch, and bound finishes alike). The result is read
+     * through {@link Fiber#readHandoffRef0}: by publication the
+     * dispatcher has {@code saveAndUnmount()}ed the child, so the
+     * result lives in {@code parkR0} and {@code r[0]} is the empty
+     * unmounted lane.
+     */
+    void settleLocked(Scheduler sched) {
+      if (!settled.compareAndSet(false, true)) {
+        return;
+      }
+      Fiber done = child;
+      if (done != null) {
+        result = done.readHandoffRef0();
+        raised = done.raised;
+        fault = done.faultMessage();
+      }
+      try {
+        if (raised != null) {
+          // Forks the terminal fiber and transfers payload rooting
+          // to its stack in this same lock section; the caller is
+          // never woken (the process is exiting via Main).
+          sched.forkAdjustorTerminalLocked(this);
+        } else if (fault != null) {
+          postCompleteLocked(
+              sched,
+              0L,
+              0,
+              "REFUSED: requestAdjustor callback faulted: " + fault);
+        } else if (result instanceof Con.W1 w) {
+          long value = w.w0;
+          postCompleteLocked(sched, value, value < 0L ? parsed.savedErrno : 0, null);
+        } else {
+          postCompleteLocked(
+              sched,
+              0L,
+              0,
+              "REFUSED: requestAdjustor callback result is not a boxed signed 64-bit int");
+        }
+      } finally {
+        releaseRootQuietly();
+        // Payload ownership moved to the terminal fiber's stack (or
+        // the outcome was posted as a bare long/fault string): drop
+        // the settle's Java references so no non-semantic root lingers.
+        result = null;
+        fault = null;
+      }
+    }
+
+    /**
+     * Abandon this settle at scheduler shutdown (caller holds
+     * {@link RtsLock#LOCK}): no completion is posted and no terminal
+     * fiber is forked; the root is released exactly once here.
+     */
+    void abandonLocked() {
+      if (settled.compareAndSet(false, true)) {
+        releaseRootQuietly();
+      }
+      result = null;
+      raised = null;
+      fault = null;
+    }
+
+    private void postCompleteLocked(Scheduler sched, long value, int errno, String failure) {
+      sched.postToOwnerLocked(
+          caller, new MessageSafeIoComplete(caller, edge, value, errno, failure));
+    }
+  }
+
+  /**
+   * Row-specific adjustor lane and {@link Blocker} (See Note [Safe
+   * adjustor request]). Safe adjustor calls are uninterruptible: cancel
+   * of a live settle reports {@code NOT_INTERRUPTIBLE} (the async stays
+   * queued for post-completion delivery) and settled or absent reports
+   * {@code LOST}; {@link #afterWake} unlinks exactly at owner
+   * wake-apply. The settle record (which roots the callback through its
+   * stable pin) rides the lane until that unlink.
+   */
+  static final class AdjustorLane implements Blocker {
+    final java.util.ArrayDeque<AdjustorSettle> pending = new java.util.ArrayDeque<>();
+    /** Submit handoff; guarded by {@link RtsLock#LOCK}. */
+    AdjustorSettle linking;
 
     @Override
-    public long run() {
-      // Accepted at parse time (See Note [Safe adjustor request]): the
-      // independent root pins the closure until SafeIoOps releases it at
-      // settlement, so the registry and stub arena are never consulted
-      // here. Freeing the original FunPtr while queued must not
-      // refuse a call whose arguments are already copied.
-      Object closure = StablePtrOps.deRef(root);
-      Object[] boxed = new Object[values.length];
-      for (int i = 0; i < values.length; i++) {
-        boxed[i] = new Con.W1(BOXED_WORD_INFO, values[i]);
-      }
-      Object res = evalUpcallClosure(closure, boxed);
-      if (!(res instanceof Con.W1 w)) {
-        throw coldAdjustorRefused("callback result is not a boxed signed 64-bit int");
-      }
-      long value = w.w0;
-      if (value < 0L) {
-        DeviceErrno.set(savedErrno);
-      }
-      return value;
+    public Interruptibility interruptibility() {
+      return Interruptibility.UNINTERRUPTIBLE;
     }
+
+    @Override
+    public void link(Fiber fiber, WaitEdge edge) {
+      AdjustorSettle s = linking;
+      if (s == null || s.caller != fiber || s.edge != edge) {
+        throw new IllegalStateException("AdjustorLane.link without a submitted request");
+      }
+      pending.addLast(s);
+    }
+
+    @Override
+    public CancelResult cancel(Fiber fiber, Object token) {
+      synchronized (RtsLock.LOCK) {
+        for (AdjustorSettle s : pending) {
+          if (s.caller == fiber && s.edge == token) {
+            return s.isSettled() ? CancelResult.LOST : CancelResult.NOT_INTERRUPTIBLE;
+          }
+        }
+        return CancelResult.LOST;
+      }
+    }
+
+    @Override
+    public void afterWake(Fiber fiber, Object token) {
+      for (java.util.Iterator<AdjustorSettle> it = pending.iterator(); it.hasNext(); ) {
+        AdjustorSettle s = it.next();
+        if (s.caller == fiber && s.edge == token) {
+          it.remove();
+        }
+      }
+    }
+  }
+
+  static final AdjustorLane ADJUSTOR_LANE = new AdjustorLane();
+
+  /**
+   * True while exactly this lane links exactly this settle (caller
+   * holds {@link RtsLock#LOCK}). The lane must be the admitted
+   * singleton: a forged sibling lane never consults this registry.
+   * Typed active-request check for the snapshot park classifier.
+   */
+  static boolean hasAdjustorWait(AdjustorLane lane, Fiber f, WaitEdge e) {
+    if (lane != ADJUSTOR_LANE) {
+      return false;
+    }
+    for (AdjustorSettle s : ADJUSTOR_LANE.pending) {
+      if (s.caller == f && s.edge == e) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Heap-entry frame for an adjustor child with at least one argument:
+   * pops itself and the first boxed argument, then applies the closure
+   * in {@code r[0]} exactly as the synchronous upcall application does
+   * (bare FUNCTION infos become PAPs; thunks are forced by the apply
+   * path). Surplus arguments ride {@link ApplyFrame#ref()} frames below
+   * it and the adjustor finish frame below those.
+   */
+  private static final class AdjustorEnterCode extends Code {
+    @Override
+    public int run(int label, Fiber f) {
+      Object val = f.r[0];
+      f.popR();
+      Object arg0 = f.popR();
+      if (val instanceof Info info && info.kind == Abi.FUNCTION) {
+        val = Pap.ofFunction(info);
+      }
+      return Apply.applyRef(f, val, arg0);
+    }
+
+    @Override
+    public Info info(int label) {
+      return AdjustorEnterFrame.FRAME;
+    }
+  }
+
+  private static final class AdjustorEnterFrame {
+    // refSlots 1: the first-argument slot pushed below this Info.
+    static final Info FRAME =
+        Info.block(
+            new AdjustorEnterCode(), 0, Abi.RETURN_POINT, "<adjustor-enter>", 0, 1, 0, 1);
+  }
+
+  static Info adjustorEnterFrame() {
+    return AdjustorEnterFrame.FRAME;
+  }
+
+  /**
+   * Result tail for an adjustor child, mirroring
+   * {@code finishUpcallValue}: force a thunk result (re-entering this
+   * frame after the force), wrap a bare function, and apply the
+   * trailing void formal when the result is still unsaturated. A
+   * constructor result returns straight to the Stop frame below.
+   */
+  private static final class AdjustorFinishCode extends Code {
+    @Override
+    public int run(int label, Fiber f) {
+      Object val = f.r[0];
+      f.popR();
+      if (val instanceof Con) {
+        return Abi.RETURN;
+      }
+      if (val instanceof Thunk || val instanceof ApStack) {
+        f.pushInfo(AdjustorFinishFrame.FRAME);
+        f.r[0] = val;
+        return Abi.ENTER;
+      }
+      if (val instanceof Info info && info.kind == Abi.FUNCTION) {
+        val = Pap.ofFunction(info);
+      }
+      if (val instanceof Pap pap) {
+        f.pushInfo(AdjustorFinishFrame.FRAME);
+        return Apply.applyVoid(f, pap);
+      }
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return AdjustorFinishFrame.FRAME;
+    }
+  }
+
+  private static final class AdjustorFinishFrame {
+    static final Info FRAME =
+        Info.block(
+            new AdjustorFinishCode(), 0, Abi.RETURN_POINT, "<adjustor-finish>", 0, 1, 0, 0);
+  }
+
+  static Info adjustorFinishFrame() {
+    return AdjustorFinishFrame.FRAME;
+  }
+
+  /**
+   * Scheduler-owned terminal fiber for a raised adjustor callback
+   * (See Note [Safe adjustor request]): the payload rides r[0] above
+   * this frame (refArgs 1, so census live-extent roots it from
+   * capture until the exit request publishes). Each run settles one
+   * layer as ordinary scheduled Haskell work — an unevaluated thunk
+   * is ENTERed under this frame (a nested dynamic during forcing
+   * parks this fiber and settles through the same lock-held post;
+   * no recursive drive, no suppress flag, no spin), indirections
+   * are chased locally, and SomeException layers are unwrapped
+   * purely. The settled value then publishes the ordered
+   * {@link RuntimeExitControl.Request} on the owning scheduler and
+   * returns {@link Abi#EXIT_REQUEST}; Main performs the flush and
+   * ordered shutdown exactly as for a requesting fiber. Runs
+   * unlocked (fiber code), never under RtsLock.
+   *
+   * <p>Terminal exception handler (pinned {@code TopHandler}:
+   * exceptions from {@code real_handler} are handled again): this
+   * frame's {@link #unwind} is retained across every ENTER below
+   * it — payload forcing, the lazy {@code ExitFailure} field
+   * forcing, and reporting — so a second throw (e.g.
+   * {@code throwIO (throw (ExitFailure 9))}) is caught here,
+   * becomes the new settled payload/tag, and is handled again
+   * instead of unwinding to {@code Stop.uncaught()} and stranding
+   * the caller BLOCKED with no exit request. Re-handling is
+   * bounded: after two catches the next run publishes the
+   * tag-derived fallback request without further forcing, and
+   * reporting failures never suppress publication. One Code
+   * instance serves exactly one terminal fiber, so the catch
+   * count / pending-field state below is per-fiber state.
+   *
+   * <p>Lazy exit code: pinned {@code ExitFailure Int} has a lazy
+   * field, so reaching the constructor at WHNF does not evaluate
+   * the code. When the settled value is {@code ExitFailure} with
+   * an unevaluated field, that field is ENTERed as scheduled
+   * Haskell work under this same handler (nested dynamic calls
+   * during its evaluation settle through the lock-held post, as
+   * for the payload), and the forced boxed word is the exit code.
+   * A field (or SomeException payload) thunk already updated with
+   * a cached raise is ENTERed, never chased past, so entry
+   * re-delivers the RaiseClosure here; a blackholed payload thunk
+   * is likewise ENTERed and waits for its evaluator to publish.
+   */
+  static final class AdjustorTerminalCode extends Code {
+    private String tag;
+    private final Info self;
+    /** Re-handles taken in {@link #unwind}; bounded (see fallback). */
+    private int catches;
+    /** After the catch bound: publish tag-derived fallback, no forcing. */
+    private boolean fallback;
+    /** ExitFailure con whose lazy field is being forced, or null. */
+    private Object pendingFailure;
+
+    AdjustorTerminalCode(String tag) {
+      this.tag = tag;
+      this.self =
+          Info.block(
+              this, 0, Abi.RETURN_POINT, "<adjustor-terminal>", 0, 1, 0, 0);
+    }
+
+    Info frame() {
+      return self;
+    }
+
+    /**
+     * Terminal handler install (see class doc): a raise unwinding
+     * into this frame is caught, never propagated to Stop. Pops
+     * this frame, adopts the raised payload/tag as the new
+     * payload to settle, clears the raise state (handler-install
+     * discipline), reinstalls this frame for the reporting phase,
+     * and continues into {@link #run} with the payload in r[0].
+     * Bounded: the third catch arms {@link #fallback}, whose run
+     * publishes without forcing again, so repeated throws during
+     * forcing/reporting always terminate in a published request.
+     */
+    @Override
+    public int unwind(Fiber f) {
+      HsException raised = f.raised;
+      if (raised == null) {
+        return super.unwind(f);
+      }
+      f.popFrame(self);
+      catches++;
+      tag = raised.tag();
+      pendingFailure = null;
+      if (catches > 2 || HsException.STM_RETRY.equals(tag)) {
+        fallback = true;
+      }
+      f.raised = null;
+      f.deliveringAsync = false;
+      f.skipAsyncPoll = true;
+      f.refreshPollFlags();
+      f.clearStackOverflowFault();
+      f.r[0] = raised.payload();
+      f.pushInfo(self);
+      f.next = self;
+      return Abi.CONTINUE;
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      Object cur = f.r[0];
+      f.popR();
+      if (fallback) {
+        return publishFallback(f, cur);
+      }
+      if (pendingFailure != null) {
+        // Return from forcing the lazy ExitFailure field: cur is
+        // the field's WHNF (a boxed word in genuine shapes).
+        pendingFailure = null;
+        return publishRequest(f, boxedWordCode(cur), false, cur);
+      }
+      for (int layer = 0; layer < 4; layer++) {
+        if (cur instanceof Thunk.RaiseClosure rc) {
+          // Cached raise held directly (no thunk left to enter):
+          // re-deliver it as scheduled raising into this retained
+          // handler, exactly as thunk entry delivers it.
+          return f.raise(rc.exception());
+        }
+        if (cur instanceof Thunk t) {
+          int state = t.stateAcquire();
+          if (state == Thunk.INDIRECTION) {
+            Object next = t.payload();
+            if (next == null) {
+              break;
+            }
+            if (next instanceof Thunk.RaiseClosure) {
+              // Already-raised thunk: ENTER the thunk itself so entry
+              // re-delivers the cached RaiseClosure under this handler.
+              // Chasing past it would expose the closure object and
+              // bypass delivery, silently publishing exit 1.
+              f.pushInfo(self);
+              f.r[0] = cur;
+              return Abi.ENTER;
+            }
+            cur = next;
+            continue;
+          }
+          // UNEVALUATED or BLACKHOLE: ENTER as scheduled work. A
+          // blackhole (this payload thunk included when it arrived
+          // through a SomeException layer) waits for its evaluator to
+          // publish; a self-owned hole raises <<loop>> in thunk
+          // entry rather than hanging.
+          f.pushInfo(self);
+          f.r[0] = cur;
+          return Abi.ENTER;
+        }
+        if (cur instanceof ApStack) {
+          f.pushInfo(self);
+          f.r[0] = cur;
+          return Abi.ENTER;
+        }
+        Object unwrapped = unwrapSomeException(cur);
+        if (unwrapped == cur) {
+          break;
+        }
+        cur = unwrapped;
+      }
+      // Lazy ExitFailure field: evaluate it through normal ENTER
+      // semantics under this handler before reading the code (see
+      // class doc). An already-evaluated field (possibly behind
+      // indirection thunks) publishes from the CHASED value below —
+      // pre-fix the chased result was discarded and publishExit
+      // reread the raw thunk field, silently publishing 1. A field
+      // still unevaluated, blackholed by a concurrent evaluator, or
+      // behind a longer indirection chain is ENTERed as scheduled
+      // work (blackhole waits park here until the owner publishes);
+      // a torn null-payload indirection fails closed via publishExit.
+      if (HsException.USER.equals(tag) && isExitFailure(cur)) {
+        Object rawField = exitFailureField((Con) cur);
+        Object field = chaseIndirection(rawField);
+        if (field instanceof Thunk.RaiseClosure rc) {
+          // The lazy field thunk already raised (e.g. the same shared
+          // thunk forced earlier): ENTER the raw thunk so scheduled
+          // entry re-delivers the cached RaiseClosure under this
+          // handler (throw ExitFailure 9 publishes silent 9). Chasing
+          // stripped the thunk and fell through to exitFailureCode,
+          // silently publishing 1 pre-fix. A directly held closure
+          // has no thunk to enter and is re-delivered by raising.
+          if (rawField instanceof Thunk) {
+            pendingFailure = cur;
+            f.pushInfo(self);
+            f.r[0] = rawField;
+            return Abi.ENTER;
+          }
+          return f.raise(rc.exception());
+        }
+        boolean tornIndirection = field instanceof Thunk t
+            && t.stateAcquire() == Thunk.INDIRECTION && t.payload() == null;
+        if (!tornIndirection && (field instanceof Thunk || field instanceof ApStack)) {
+          pendingFailure = cur;
+          f.pushInfo(self);
+          f.r[0] = field;
+          return Abi.ENTER;
+        }
+        if (field instanceof Con.W1 || field instanceof Number) {
+          return publishRequest(f, boxedWordCode(field), false, cur);
+        }
+      }
+      return publishExit(f, cur);
+    }
+
+    /** Pure indirection chase (bounded); anything else passes through. */
+    private static Object chaseIndirection(Object value) {
+      Object cur = value;
+      for (int layer = 0; layer < 4 && cur instanceof Thunk t
+          && t.stateAcquire() == Thunk.INDIRECTION; layer++) {
+        Object next = t.payload();
+        if (next == null) {
+          break;
+        }
+        cur = next;
+      }
+      return cur;
+    }
+
+    /** ExitFailure match on a settled WHNF value. */
+    private static boolean isExitFailure(Object value) {
+      return value instanceof Con con && con.info != null && con.info.name != null
+          && ("GHC.Internal.IO.Exception.ExitFailure".equals(con.info.name)
+              || con.info.name.endsWith(":GHC.Internal.IO.Exception.ExitFailure"));
+    }
+
+    /** The first reference field of an ExitFailure con (its Int field). */
+    private static Object exitFailureField(Con con) {
+      return switch (con) {
+        case Con.R1 r1 -> r1.r0;
+        case Con.R2 r2 -> r2.r0;
+        case Con.W1R1 w1r1 -> w1r1.r0;
+        default -> null;
+      };
+    }
+
+    /** Code from an already-forced boxed Int field; unreadable shapes fail closed to 1. */
+    private static int boxedWordCode(Object field) {
+      Object chased = chaseIndirection(field);
+      if (chased instanceof Con.W1 w1) {
+        return (int) w1.w0;
+      }
+      if (chased instanceof Number n) {
+        return n.intValue();
+      }
+      return 1;
+    }
+
+    /**
+     * Bounded fallback after repeated second throws: publish the
+     * tag-derived request with no further forcing. Reporting is
+     * best-effort (see {@link #publishRequest}).
+     */
+    private int publishFallback(Fiber f, Object settled) {
+      int code = HsException.STACK_OVERFLOW.equals(tag) ? 2 : 1;
+      return publishRequest(f, code, true, settled);
+    }
+
+    /** Publish the ordered request; a reporting failure never suppresses it. */
+    private int publishRequest(Fiber f, int code, boolean report, Object settled) {
+      if (report) {
+        try {
+          Scheduler sched = f.scheduler;
+          String prog = sched != null ? sched.programName : null;
+          if (prog == null || prog.isEmpty()) {
+            prog = Main.activeProgramName != null ? Main.activeProgramName : "ghc-jvm";
+          }
+          System.err.print(TopHandler.report(prog, settled));
+          System.err.flush();
+        } catch (Throwable reportingFailed) {
+          // TopHandler re-handling is bounded above; a reporting
+          // throw must never strand the ordered publication.
+        }
+      }
+      Scheduler sched = f.scheduler;
+      if (sched != null) {
+        sched.exitRequest =
+            new RuntimeExitControl.Request(code, false, RuntimeExitControl.Kind.EXIT);
+      }
+      return Abi.EXIT_REQUEST;
+    }
+
+    private int publishExit(Fiber f, Object settled) {
+      int code;
+      boolean report;
+      if (HsException.USER.equals(tag)) {
+        Integer exitCode = pureExitCode(settled);
+        if (exitCode != null) {
+          code = exitCode;
+          report = false;
+        } else {
+          code = 1;
+          report = true;
+        }
+      } else if (HsException.STACK_OVERFLOW.equals(tag)) {
+        code = 2;
+        report = true;
+      } else {
+        code = 1;
+        report = true;
+      }
+      return publishRequest(f, code, report, settled);
+    }
+
+    /** ExitCode match on an already-settled WHNF value (no forcing). */
+    private static Integer pureExitCode(Object value) {
+      if (!(value instanceof Con con) || con.info == null || con.info.name == null) {
+        return null;
+      }
+      String name = con.info.name;
+      if ("GHC.Internal.IO.Exception.ExitSuccess".equals(name)
+          || name.endsWith(":GHC.Internal.IO.Exception.ExitSuccess")) {
+        return 0;
+      }
+      if ("GHC.Internal.IO.Exception.ExitFailure".equals(name)
+          || name.endsWith(":GHC.Internal.IO.Exception.ExitFailure")) {
+        return exitFailureCode(con);
+      }
+      return null;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /** Per-terminal code+frame pair (the tag rides the Code instance). */
+  static AdjustorTerminalCode newAdjustorTerminalCode(String tag) {
+    return new AdjustorTerminalCode(tag);
   }
 
   private static final java.util.List<java.lang.foreign.SymbolLookup> EMBEDDED_LOOKUPS =
@@ -9412,13 +10127,7 @@ public final class MallocOps {
    * to 1: an exit code was demanded, but no code could be read.
    */
   static int exitFailureCode(Con con) {
-    Object field =
-        switch (con) {
-          case Con.R1 r1 -> r1.r0;
-          case Con.R2 r2 -> r2.r0;
-          case Con.W1R1 w1r1 -> w1r1.r0;
-          default -> null;
-        };
+    Object field = AdjustorTerminalCode.exitFailureField(con);
     if (field instanceof Con.W1 w1) {
       return (int) w1.w0;
     }

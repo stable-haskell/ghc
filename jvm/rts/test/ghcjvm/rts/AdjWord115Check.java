@@ -8,8 +8,10 @@ import java.util.concurrent.locks.LockSupport;
  * {@code MallocOps.requestAdjustor} checks (adjword115), narrowed: only a
  * live registered adjustor whose descriptor is exactly {@code 'L'} per
  * signed 64-bit {@code Int} (result plus arguments), spelled
- * {@code int,int,...->int}, queues on the safe-io lane and evaluates on a
- * {@code safeio-*} worker. The previous safebridge111 shape accepted a
+ * {@code int,int,...->int}, parks the caller while the callback runs as a
+ * READY child on the caller's own {@code Scheduler} and settles its normal
+ * {@code W1} result; no safe-I/O worker is consumed. The previous
+ * safebridge111 shape accepted a
  * {@code "WW"} descriptor for {@code int->int}; that acceptance is the
  * regression case here (now refused), as are pointer, float, unsigned,
  * void, and tag/width-mismatched requests.
@@ -160,17 +162,17 @@ public final class AdjWord115Check {
   }
 
   private static void awaitApplied(Fiber f) {
+    // Drive the caller's real Scheduler: the READY callback child runs on
+    // cap 0 when stepped, and its settle wakes the parked caller. No
+    // safe-I/O lane is involved; truly native calls keep that lane.
     long deadline = System.nanoTime() + 5_000_000_000L;
     while (f.state == FiberState.BLOCKED) {
       req(System.nanoTime() - deadline < 0L, "scheduler never applied, state=" + f.state);
       s.caps.get(0).drainInbox();
+      s.stepCapability(0);
       if (f.state == FiberState.BLOCKED) {
         LockSupport.parkNanos(5_000_000L);
       }
-    }
-    SafeIoOps.detach(s);
-    synchronized (RtsLock.LOCK) {
-      s.caps.get(0).inbox.removeIf(m -> m instanceof MessageSafeIoComplete);
     }
   }
 
@@ -181,12 +183,12 @@ public final class AdjWord115Check {
         "fault=" + f.faultMessage());
   }
 
-  private static void applied(Fiber f, long expect, String threadNeedle) {
+  private static void applied(Fiber f, long expect) {
     awaitApplied(f);
     req(f.faultMessage() == null, "fault=" + f.faultMessage());
     req(f.readHandoffWord0() == expect, "w0=" + f.readHandoffWord0());
-    req(callThread != null && callThread.startsWith(threadNeedle),
-        "callback ran on " + callThread);
+    req(callThread != null && !callThread.startsWith("safeio-"),
+        "callback ran on native-lane thread " + callThread);
   }
 
   private static void positiveApply() {
@@ -197,9 +199,10 @@ public final class AdjWord115Check {
       f.deviceErrno = 777;
       callThread = null;
       int rc = MallocOps.requestAdjustor(f, stub, "int->int", new Object[] {42L});
-      req(rc == Abi.BLOCK && f.state == FiberState.BLOCKED && f.blockedOn == SafeIoOps.LANE,
+      req(rc == Abi.BLOCK && f.state == FiberState.BLOCKED,
           "rc=" + rc + " fault=" + f.faultMessage());
-      applied(f, 84L, "safeio-");
+      req(callThread == null, "callback ran inline instead of READY on Scheduler");
+      applied(f, 84L);
       req(StableTable.RUNTIME.livePtrs().size() == before, "leaked callback root");
       req(f.deviceErrno == 777, "errno clobbered: " + f.deviceErrno);
     } finally {
@@ -212,9 +215,10 @@ public final class AdjWord115Check {
     try {
       Fiber f = parkable();
       f.deviceErrno = 777;
+      callThread = null;
       int rc = MallocOps.requestAdjustor(f, stub, "int->int", new Object[] {-21L});
       req(rc == Abi.BLOCK, "rc=" + rc + " fault=" + f.faultMessage());
-      applied(f, -42L, "safeio-");
+      applied(f, -42L);
       req(f.deviceErrno == 777, "negative result clobbered errno: " + f.deviceErrno);
     } finally {
       freeAdjustor(stub);
@@ -225,10 +229,11 @@ public final class AdjWord115Check {
     Addr stub = adjustor(new AdderCode(), "LLL");
     try {
       Fiber f = parkable();
+      callThread = null;
       int rc = MallocOps.requestAdjustor(
           f, stub, "int,int->int", new Object[] {4_000_000_000L, 2_000_000_000L});
       req(rc == Abi.BLOCK, "rc=" + rc + " fault=" + f.faultMessage());
-      applied(f, 6_000_000_000L, "safeio-");
+      applied(f, 6_000_000_000L);
     } finally {
       freeAdjustor(stub);
     }
@@ -238,9 +243,10 @@ public final class AdjWord115Check {
     Addr stub = adjustor(new ConstCode(), "L");
     try {
       Fiber f = parkable();
+      callThread = null;
       int rc = MallocOps.requestAdjustor(f, stub, "->int", new Object[0]);
       req(rc == Abi.BLOCK, "rc=" + rc + " fault=" + f.faultMessage());
-      applied(f, 7L, "safeio-");
+      applied(f, 7L);
     } finally {
       freeAdjustor(stub);
     }
