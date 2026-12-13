@@ -10,13 +10,14 @@ module GHC.Driver.MstgCapture
   , runCapture
   ) where
 
-import Control.Exception (SomeException, bracket, try)
+import Control.Exception (SomeException, bracket, fromException, try)
 import Control.Monad (filterM, forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.List (group, intercalate, nub, sort, sortOn)
 import qualified Data.Set as Set
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getTemporaryDirectory, removePathForcibly)
+import System.Environment (getProgName)
 import System.FilePath ((</>), takeDirectory)
 import System.Posix.Temp (mkdtemp)
 import MstgAst (MstgModule, jvm25Profile)
@@ -69,7 +70,7 @@ import GHC.Tc.Utils.Monad (TcM, addErrTc, setSrcSpanA)
 import GHC.Tc.Utils.TcType (tcSplitIOType_maybe)
 import GHC.Utils.Outputable (ppr, text, (<+>))
 import GHC.Utils.TmpFs (TempDir (..))
-import GHC.Utils.Panic (assertPpr)
+import GHC.Utils.Panic (GhcException (..), assertPpr)
 import GHC.Version (cProjectVersion)
 import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
 import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
@@ -84,7 +85,7 @@ import GHC.Types.SourceError (throwErrors)
 -- before returning so scheduling cannot affect link order.
 captureDriverSources
   :: FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> IO (Either String [MstgModule])
-captureDriverSources = captureWith Library (pure ())
+captureDriverSources = captureWith Library (const (pure ()))
 
 -- Note [GHC owns IO startup]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -94,10 +95,24 @@ captureDriverSources = captureWith Library (pure ())
 -- native objects: the target backend consumes the captured STG.
 captureExecutableSources
   :: FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> IO (Either String [MstgModule])
-captureExecutableSources = captureWith Executable (pure ())
+captureExecutableSources = captureWith Executable (const (pure ()))
 
 data CaptureMode = Library | Executable
 
+-- Note [Flag-parse GhcExceptions are reported, not refused]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'GHC.Driver.Session.parseDynamicFlagsFull' reports flag errors
+-- (including incompatible Safe Haskell modes combined from LANGUAGE
+-- pragmas) by throwing a 'GhcException' -- 'UsageError' via
+-- 'errorsToGhcException', 'CmdLineError' for unsupported way
+-- combinations -- not a 'SourceError', so 'handleSourceError' in
+-- 'runCaptureWith' cannot see them. Upstream @ghc@ renders exactly these
+-- in its 'defaultErrorHandler' (@handleGhcException@ branch) as
+-- @progName: show ge@ (resp. @<command line>: show ge@) on stderr and
+-- exits 1; 'show' on 'UsageError' already appends GHC's short usage
+-- line. Supply any unreported message to the CLI callback. Library
+-- callers still receive the original exception through finishCapture.
+--
 -- Note [Already reported load failures]
 -- The batch messager has printed GHC's diagnostics when load' returns
 -- Failed. The command line should exit with failure at that point.
@@ -106,7 +121,7 @@ data CaptureMode = Library | Executable
 -- so an ExitCode is not mistaken for an internal capture exception.
 -- Neither preflight errors nor failures in the STG hook use this path.
 captureWith
-  :: CaptureMode -> IO () -> FilePath -> String -> [String] -> [FilePath] -> [FilePath]
+  :: CaptureMode -> (Maybe String -> IO ()) -> FilePath -> String -> [String] -> [FilePath] -> [FilePath]
   -> IO (Either String [MstgModule])
 captureWith mode onLoadFailure libdir optArg flags includes sources
   | optArg `notElem` ["-O0", "-O1", "-O2"] =
@@ -140,10 +155,10 @@ captureWith mode onLoadFailure libdir optArg flags includes sources
 runCapture
   :: FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> FilePath
   -> IO (Either String [MstgModule])
-runCapture = runCaptureWith Library (pure ())
+runCapture = runCaptureWith Library (const (pure ()))
 
 runCaptureWith
-  :: CaptureMode -> IO () -> FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> FilePath
+  :: CaptureMode -> (Maybe String -> IO ()) -> FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> FilePath
   -> IO (Either String [MstgModule])
 runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch = do
   let objDir = scratch </> "obj"
@@ -212,10 +227,18 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           ]
     pure (res, held, failed, required)
     ) :: IO (Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])], [String]))
-  -- See Note [Already reported load failures].
+  -- See Note [Flag-parse GhcExceptions are reported, not refused].
   case outcome of
-    Right (G.Failed, _, [], _) -> onLoadFailure
-    _ -> pure ()
+    Left ex -> case fromException ex of
+      Just ge@(UsageError _) -> do
+        prog <- getProgName
+        onLoadFailure (Just (prog ++ ": " ++ show ge))
+      Just ge@(CmdLineError _) ->
+        onLoadFailure (Just ("<command line>: " ++ show ge))
+      _ -> pure ()
+    -- See Note [Already reported load failures].
+    Right (G.Failed, _, [], _) -> onLoadFailure Nothing
+    Right _ -> pure ()
   pure (finishCapture outcome)
 
 -- Note [Pinned executable unlit]

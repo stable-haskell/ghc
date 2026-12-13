@@ -1538,7 +1538,8 @@ captureSources cfg paths = do
       mode = if ccBootJar cfg /= Nothing && not (ccBootArchive cfg)
                then Executable else Library
   -- See Note [Already reported load failures] in GHC.Driver.MstgCapture.
-  captureWith mode exitFailure libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
+  let abort message = mapM_ (hPutStrLn stderr) message >> hFlush stderr >> exitFailure
+  captureWith mode abort libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
 #else
 captureSources cfg paths
   | ccMainIs cfg /= Nothing =
