@@ -135,11 +135,11 @@ class Flags121Compiler(InstalledCompilerFixture):
                     self.assertNotIn(b"Simplifier", plain + withflag)
                     # -dsuppress-unfoldings (Core/Ppr pp_tmpl): the
                     # StableUser unfolding template "Tmpl=" vanishes,
-                    # while the Unf={...Guidance=} record remains.
+                    # while the Unf=Unf{...Guidance=} record remains.
                     # Golden T22375 (-dsuppress-unfoldings): no Tmpl=.
                     self.assertIn(b"Tmpl=", plain)
                     self.assertNotIn(b"Tmpl=", withflag)
-                    self.assertIn(b"Unf={", withflag)
+                    self.assertIn(b"Unf=Unf{", withflag)
                     self.assertIn(b"Guidance=", withflag)
                 self.assertIn(b"idk" if name == "kinds" else b"x" if name == "elab" else b"inc", withflag)
 
