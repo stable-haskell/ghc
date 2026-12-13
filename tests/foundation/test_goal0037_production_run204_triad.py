@@ -14,7 +14,9 @@ Positive (+): compiler response files before the boundary still
 expand, raw tokens after a response-file boundary stay literal
 (existing file unexpanded, missing file not an error), and
 ``--run`` supplied entirely by a leading ``@rsp`` (first expanded
-token) gets the same boundary. Negative (-): a response-file
+token) gets the same boundary. The regression additionally shields
+its literal guest ``+RTS`` from the *host* RTS with a raw ``--RTS``
+(see the test body). Negative (-): a response-file
 ``--`` plus any later raw ``--`` still refuses early as ambiguous
 (run203 unchanged), on both the raw and response-supplied door.
 Harness reused from the run188 module by delegation. Temp writes only.
@@ -47,10 +49,22 @@ class Run204TriadTest(run188.InstalledCompilerFixture):
 
     def test_regression_second_token_literal_after_rsp_boundary(self):
         # Before the fix @guestfile expanded to INJECTED guest argv.
+        # Raw --RTS shields the guest tail from the HOST RTS: real
+        # GHC (rts/RtsFlags.c parseRtsFlags) consumes a bare +RTS
+        # (and its options) before main/getArgs ever runs, whereas
+        # --RTS disables all further +RTS processing, is itself
+        # consumed (arg++ break), and passes every later token to
+        # the program verbatim -- so the host program argv, the
+        # repro tokens and the stdout oracle below are unchanged.
+        # (A raw -- cannot shield here: the host passes -- through,
+        # and a second -- beside the rsp boundary is the ambiguous
+        # case refused by the negative tests.) The guest --run path
+        # already inserts its own --RTS sentinel (runGuestJava), so
+        # no production change is due; this was a fixture omission.
         d = self.land("second", {"Main.hs": OPAQUE, "args.rsp": ARGS_RSP,
                                  "guestfile": "INJECTED\n"})
-        r = self.run_ghc(["--run", "@args.rsp", "@guestfile", "--literal",
-                          "+RTS"], d)
+        r = self.run_ghc(["--run", "@args.rsp", "--RTS", "@guestfile",
+                          "--literal", "+RTS"], d)
         self.assertEqual(r.returncode, 0, r.stderr[-1500:])
         self.assertEqual(r.stdout, b'["@guestfile","--literal","+RTS"]\n')
 
