@@ -1219,6 +1219,16 @@ dynamicTooArgRefusal a
 -- (@GHC.Driver.MstgCapture@), so a forwarded @-v0@ restates the
 -- same level through the ordinary flag path rather than being
 -- dropped or special-cased.
+--
+-- @-w@ (exact spelling only; @-ww@, @-w\<payload\>@, ... refuse as
+-- unknown flags) likewise forwards through 'ccFrontendFlags' into
+-- the pinned session's @parseDynamicFlags@, where GHC itself
+-- suppresses all warnings from that point in the forwarded flag
+-- sequence: earlier warnings are suppressed, later @-W@\/
+-- @-Werror@ spellings re-enable theirs (upstream
+-- @WarningCategory4@\/@WarningCategory7@ goldens).  The flag order
+-- is preserved verbatim and no diagnostic is ever filtered or
+-- rewritten locally.
 -- Warning spellings validated by ghc_testsuite_compiler_adapter
 -- (@_WARNING_GROUPS@\/@_WARNING_NAMES@\/@_is_warning_*@ there) and by
 -- this session's @parseDynamicFlags@: pinned groups\/names and exact
@@ -1324,7 +1334,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-fno-diagnostics-show-caret"
                           , "-fprint-error-index-links=never"
                           , "-Werror=compat", "-dno-debug-output"
-                          , "-v0" ]
+                          , "-v0", "-w" ]
               || isWarningFlag a
 #else
 frontendFlag _ = False

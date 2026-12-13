@@ -700,6 +700,16 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             # pinned session's parseDynamicFlags (verbosity 0:
             # errors and warnings only, never other levels).
             preserved.append(token)
+        elif token == "-w":
+            # Exact spelling only: forwarded verbatim in argv order
+            # to GhcdMain's frontendFlag whitelist, whose
+            # ccFrontendFlags reach the pinned session's
+            # parseDynamicFlags, where GHC itself suppresses all
+            # warnings from that point in the flag sequence (later
+            # -W/-Werror spellings re-enable theirs, exactly as
+            # upstream WarningCategory4/7 record).  Never filtered
+            # or reordered locally; every other -w spelling refuses.
+            preserved.append(token)
         elif token.startswith(("-W", "-fwarn-", "-fno-warn-")):
             # Keep the allowed GHC warning names in one place. Forward
             # only the adapter's grammar, never linker options like -Wl,.

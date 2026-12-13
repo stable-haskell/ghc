@@ -14,7 +14,7 @@ forwards those flags, and ``MstgCapture`` parses them (after its
 own ``-v0`` default) with ``parseDynamicFlags`` -- GHC verbosity 0
 is errors and warnings only, so warnings survive.  Negative (-):
 every other verbosity spelling (``-v``, ``-v1``, ``-v00``, ...),
-attached/glued forms, warning-suppression ``-w`` and ``-v0``
+attached/glued forms, malformed warning-suppression ``-w0`` and ``-v0``
 without a source all fail closed.  Behavioural via public
 ``production_argv`` plus read-only source-chain assertions."""
 from __future__ import annotations
@@ -65,9 +65,13 @@ class ProductionQuiet108Test(unittest.TestCase):
         dyn = capture.index('"-v0"')
         self.assertLess(dyn, capture.index("++ flags", dyn))
         self.assertIn("G.parseDynamicFlags", capture)
+    def test_positive_explicit_warning_suppression(self):
+        flags = ["-c", "-v0", "-Wunused-imports", "-w", "Main.hs"]
+        self.assertEqual(self.translate(flags)[5:], flags)
+
     def test_negative_other_verbosity_spellings_refuse(self):
         for bad in ("-v", "-v1", "-v2", "-v3", "-v00", "-v0x", "-verbose",
-                    "--verbose", "-v-0", "-v0Main.hs", "-w"):
+                    "--verbose", "-v-0", "-v0Main.hs", "-w0"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.translate(["-c", bad, "Main.hs"])
     def test_negative_v0_without_source_or_with_bad_flag_refuses(self):
