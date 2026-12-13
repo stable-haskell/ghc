@@ -1849,8 +1849,21 @@ stripDeadOps handlers0 ops0 = prune []
       OReturn -> []
 
 -- | Assemble one method into a @method_info@: access, name, descriptor,
--- and one @Code@ attribute with max stack, max locals, code, and a
--- compact @StackMapTable@ entries (see 'encodeFrames').
+-- and one @Code@ attribute with max stack, max locals, code, and
+-- compact @StackMapTable@ entries (see 'encodeFrames'). Every
+-- non-constructor method carries an explicit table: methods with
+-- no branch\/handler frames get a single @same_frame@ at
+-- offset @0@, so the class structurally carries a table even when
+-- all of its methods are straight-line (the constant-only scalar
+-- program). The @same_frame@ restates no locals: it inherits the
+-- initial descriptor locals exactly, keeping precise reference
+-- parameter types instead of widening them to @java\/lang\/Object@.
+-- A zero-entry table would be
+-- refused as dead weight by the emission gate
+-- ('JvmEmitVerify.verifyEmittedClasses'), and @<init>@ keeps the
+-- no-table form because its entry local @0@ is
+-- @uninitializedThis@, which the tracked verification types cannot
+-- state; a branching constructor keeps its real frames.
 assembleMethod :: AsmMethod -> Pool -> Either String ([Word8], Pool)
 assembleMethod method pool = do
   let (nameIdx, pool0) = intern (CpUtf8 (amName method)) pool
@@ -1881,17 +1894,29 @@ assembleMethod method pool = do
     ("jvm-bridge: exception handlers for " ++ amName method)
     (length liveHandlers)
   _ <- mapM (resolveHandler labelOff) liveHandlers
-  frameBytes <- case encodeFrames objCls frames of
-    Left why -> Left (amName method ++ ": " ++ why)
-    Right bytes -> Right bytes
+  -- Straight-line methods (no layout frames) carry a single
+  -- @same_frame@ at offset 0 -- payload @[0, 1, 0]@ (entry count 1,
+  -- frame tag 0 = delta 0) -- except @<init>@ (see the
+  -- 'assembleMethod' note above). A restated @full_frame@ over
+  -- 'entryLive' would encode every reference parameter as
+  -- @java\/lang\/Object@ ('VRef'), widening precise types such as
+  -- @String[]@ at offset 0, which the verifier rejects; the
+  -- @same_frame@ inherits the descriptor locals exactly. Real
+  -- branch\/handler frames pass through 'encodeFrames' untouched.
+  let straightLineEntry = null frames && amName method /= "<init>"
+  frameBytes <- if straightLineEntry
+    then Right [0, 1, 0]
+    else case encodeFrames objCls frames of
+      Left why -> Left (amName method ++ ": " ++ why)
+      Right bytes -> Right bytes
   (handlerBytes, pool7) <- encodeHandlers labelOff liveHandlers pool6
   let localsCount = amMaxLocals method + castExtra
       attrBody = putU2 maxStack ++ putU2 localsCount
         ++ putU4 (length code) ++ code
         ++ putU2 (length liveHandlers) ++ handlerBytes
-        ++ putU2 (if null frames then 0 else 1)
-        ++ (if null frames then []
-            else putU2 smtIdx ++ putU4 (length frameBytes) ++ frameBytes)
+        ++ (if null frameBytes
+            then putU2 0
+            else putU2 1 ++ putU2 smtIdx ++ putU4 (length frameBytes) ++ frameBytes)
   Right (putU2 (amAccess method)
     ++ putU2 nameIdx ++ putU2 descIdx
     ++ putU2 1
