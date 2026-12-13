@@ -2229,7 +2229,7 @@ def settings_unlit_path(libdir):
     return os.path.normpath(os.path.join(libdir, "..", "bin", "unlit"))
 
 
-def unlit_pgm_flag(libdir, resolved_unlit):
+def unlit_pgm_flag(libdir, resolved_unlit, *, exe_ghc=None):
     """``-pgmL`` override closing the settings-baked ``unlit`` gap (or ``""``).
 
     Returns the attached-form flag (``-pgmL<path>``) when GHC's
@@ -2243,7 +2243,9 @@ def unlit_pgm_flag(libdir, resolved_unlit):
     reports it), or an untransportable path (fail open with a warning
     rather than emitting a flag that splits mid-path).
     """
-    if not libdir or not resolved_unlit:
+    # The unified compiler resolves its own pinned companion. Its
+    # adapter must keep refusing arbitrary preprocessor commands.
+    if exe_ghc or not libdir or not resolved_unlit:
         return ""
     if _executable(settings_unlit_path(libdir)):
         return ""
@@ -5648,23 +5650,22 @@ def main(argv=None) -> int:
         args.rootdir = _redirect_rootdirs_into_staged(
             args.rootdir, args.ghc_src, src_top, staged)
         print("staged-top: %s -> %s" % (src_top, staged))
-    elif args.target == STABLE_GHC_PATH_NORMALIZE_TARGET:
-        _warn("stock-stable-ghc without a staged copy: the Cabal "
-              "source-prefix normalisation is skipped (a writable tree "
-              "is never mutated), so HasCallStack backtrace goldens "
-              "fail as before")
         if not os.access(os.getcwd(), os.W_OK):
             # Relative outputs would land in a read-only cwd: keep
             # them beside the staged top instead of crashing (beside
             # the source top when there is no staged copy).
-            staged_root = (str(Path(staged).parent) if staged is not None
-                           else src_top)
+            staged_root = str(Path(staged).parent)
             if args.junit and not os.path.isabs(args.junit):
                 args.junit = str(Path(staged_root) / Path(args.junit).name)
             if args.summary_file and not os.path.isabs(args.summary_file):
                 args.summary_file = str(
                     Path(staged_root) / Path(args.summary_file).name)
         print("staged-top: %s -> %s" % (src_top, staged))
+    elif args.target == STABLE_GHC_PATH_NORMALIZE_TARGET:
+        _warn("stock-stable-ghc without a staged copy: the Cabal "
+              "source-prefix normalisation is skipped (a writable tree "
+              "is never mutated), so HasCallStack backtrace goldens "
+              "fail as before")
     if staged is None and is_jar_target(args.target):
         _warn("jar lane without a staged copy: config.have_th=True "
               "is inert on a pristine driver (a writable tree is "
@@ -5767,10 +5768,10 @@ def main(argv=None) -> int:
     # ``$MAKE`` recipes (``cabal01``/``Setup.lhs`` et al.) share the
     # same override.  Never fail closed, never skip: without a
     # companion the tests still run and fail loudly.
-    unlit_flag = unlit_pgm_flag(facts["libdir"], tools["unlit"])
-    if not unlit_flag:
+    unlit_flag = unlit_pgm_flag(facts["libdir"], tools["unlit"], exe_ghc=exe_ghc)
+    if not unlit_flag and not exe_ghc:
         maybe_warn_unlit_gap(args.hc, facts["libdir"], tools["unlit"])
-    else:
+    if unlit_flag:
         print("run_upstream_runtests: closing settings-baked unlit gap "
               "with %s" % unlit_flag)
         args.always_flags = (args.always_flags + " " + unlit_flag).strip()

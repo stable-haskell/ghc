@@ -118,6 +118,14 @@ _TOOLS = {"ghc_pkg": "/tmp/fake-ghc-pkg", "timeout_prog": "/tmp/fake-timeout",
           "have_readelf": False, "have_fast_bignum": False}
 
 
+def _write_driver_outputs(argv):
+    """A successful mocked upstream invocation produces both reports."""
+    if "--junit" in argv and "--summary-file" in argv:
+        Path(argv[argv.index("--junit") + 1]).write_text("<testsuite/>", encoding="utf-8")
+        Path(argv[argv.index("--summary-file") + 1]).write_text(
+            "0 unexpected failures\n", encoding="utf-8")
+
+
 def _fake_tree(root, name="ghc-src"):
     """Minimal ``--ghc-src`` tree (driver + config + one test dir)."""
     src = root / name
@@ -125,7 +133,7 @@ def _fake_tree(root, name="ghc-src"):
     # (stock 9.14.1, matching _FACTS above).
     (src / "configure.ac").parent.mkdir(parents=True, exist_ok=True)
     (src / "configure.ac").write_text(
-        "AC_INIT([The Glorious Haskell Compilation System], [9.14.1],\n"
+        "AC_INIT([The Glorious Glasgow Haskell Compilation System], [9.14.1],\n"
         "        [glasgow-haskell-bugs@haskell.org], [ghc])\n",
         encoding="utf-8")
     (src / "testsuite" / "driver").mkdir(parents=True)
@@ -964,6 +972,7 @@ class UnlitPgmLRegressionTest(unittest.TestCase):
             def _fake_run(argv, env=None, check=False, preexec_fn=None,
                             cwd=None, capture_output=False, text=False,
                             timeout=None):
+                _write_driver_outputs(argv)
                 seen["env"] = dict(env or {})
                 seen["argv"] = list(argv)
 
@@ -1040,6 +1049,7 @@ class UnlitPgmLPositiveTest(unittest.TestCase):
             def _fake_run(argv, env=None, check=False, preexec_fn=None,
                             cwd=None, capture_output=False, text=False,
                             timeout=None):
+                _write_driver_outputs(argv)
                 seen["env"] = dict(env or {})
 
                 class _Proc:
@@ -1114,6 +1124,7 @@ class UnlitPgmLNegativeTest(unittest.TestCase):
             def _fake_run(argv, env=None, check=False, preexec_fn=None,
                             cwd=None, capture_output=False, text=False,
                             timeout=None):
+                _write_driver_outputs(argv)
                 seen["env"] = dict(env or {})
                 seen["argv"] = list(argv)
 
@@ -1178,6 +1189,7 @@ class UnlitPgmLNegativeTest(unittest.TestCase):
             def _fake_run(argv, env=None, check=False, preexec_fn=None,
                             cwd=None, capture_output=False, text=False,
                             timeout=None):
+                _write_driver_outputs(argv)
                 seen["env"] = dict(env or {})
                 seen["argv"] = list(argv)
 
@@ -1400,6 +1412,7 @@ class RunghcRootdirNegativeTest(unittest.TestCase):
             def _fake_run(argv, env=None, check=False, preexec_fn=None,
                             cwd=None, capture_output=False, text=False,
                             timeout=None):
+                _write_driver_outputs(argv)
                 seen["env"] = dict(env or {})
 
                 class _Proc:
