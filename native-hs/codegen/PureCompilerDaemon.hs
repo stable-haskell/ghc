@@ -97,7 +97,7 @@ import GHC.Fingerprint
   , fingerprintString
   , getFileHash
   )
-import System.Directory (createDirectoryIfMissing, doesFileExist, getCurrentDirectory, getFileSize, getModificationTime, removeFile, renameFile)
+import System.Directory (createDirectoryIfMissing, doesFileExist, getCurrentDirectory, removeFile, renameFile)
 import System.Environment (getExecutablePath, getProgName, lookupEnv, setEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), isRelative, takeDirectory)
@@ -505,16 +505,47 @@ defaultCompilerIdForExe exePath =
     Right bs | not (BS.null bs) -> fnv1aHex12 bs
     _ -> defaultDaemonCompilerId
 
--- | Resolve the default compiler id: @GHC_DAEMON_COMPILER_ID@ is
--- handled by the caller; here hash the resolved executable path.
+-- | Link-schema leg bound into every content-derived compiler id,
+-- so a v2-era socket directory never collides with a v3 one.
+daemonLinkSchemaTag :: String
+daemonLinkSchemaTag = "ghc-jvm-link/3"
+
+-- | Content-derived default compiler id (daemon239): FNV-1a over
+-- the link-schema tag plus the running executable's BYTES and the
+-- bytes of every present companion jar (the compiler and RTS jars
+-- 'companionJarCandidates' discovers). Hashing the path string
+-- alone meant a replaced binary at the same pathname kept the old
+-- socket, status identity, and jar-cache domain. An unreadable
+-- executable keeps the legacy @default@ fallback; present
+-- companions fold in by content, absent ones contribute nothing
+-- (their appearance changes the id). @GHC_DAEMON_COMPILER_ID@ is
+-- handled by the caller for the socket path component only; the
+-- status handshake always compares this content identity.
 resolveDefaultCompilerId :: IO String
 resolveDefaultCompilerId = do
   exeResult <- try getExecutablePath :: IO (Either IOException FilePath)
   case exeResult of
     Left _ -> return defaultDaemonCompilerId
-    Right exePath ->
-      let cid = defaultCompilerIdForExe exePath
-      in return (if null cid then defaultDaemonCompilerId else cid)
+    Right exePath -> do
+      exeBytes <- try (BS.readFile exePath) :: IO (Either IOException BS.ByteString)
+      case exeBytes of
+        Left _ -> return defaultDaemonCompilerId
+        Right bs | BS.null bs -> return defaultDaemonCompilerId
+        Right bs -> do
+          -- Anchor candidates at the executable, not the process cwd,
+          -- so client and server derive the identical id regardless
+          -- of where each was launched from.
+          let candidates = companionJarCandidates exePath (takeDirectory exePath)
+          present <- mapM readCandidate candidates
+          let tagBytes = case encodeUtf8 daemonLinkSchemaTag of
+                Right t -> t
+                Left _ -> BS.empty
+              cid = fnv1aHex12 (BS.concat (tagBytes : bs : present))
+          return (if null cid then defaultDaemonCompilerId else cid)
+  where
+    readCandidate path = do
+      r <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
+      pure (either (const BS.empty) id r)
 
 -- | The default daemon target for the current bindist: vanilla keeps
 -- 'defaultDaemonTarget', while a @jvm-unknown-java25-graal-ghc@ or
@@ -549,7 +580,8 @@ ensureSecureDir dir = withCString dir (\cs -> (== 0) <$> c_ghcd_ensure_secure_di
 -- @\<target\>@ from @GHC_DAEMON_TARGET@ (default
 -- 'defaultDaemonTarget') and @\<compiler-id\>@ from
 -- @GHC_DAEMON_COMPILER_ID@ (default: 12-char FNV-1a hash of the
--- resolved executable path). Both components are sanitized and bounded
+-- executable and companion-jar CONTENTS plus the link-schema tag;
+-- see 'resolveDefaultCompilerId'). Both components are sanitized and bounded
 -- so @\<socket\>.daemon.lock@ is always at most 96 bytes long.
 resolveDaemonSocketPath :: Maybe FilePath -> IO FilePath
 resolveDaemonSocketPath (Just path) = return path
@@ -745,10 +777,9 @@ jarCacheMaxBytes = 128 * 1024 * 1024
 --   * the content ('getFileHash') of every @.jstg@ input file named in
 --     @argv@, resolved against @clientCwd@.
 --
--- Toolchain binaries fold in as @(mtime, size)@ stats rather than full
--- content hashes so warm cache hits stay cheap: any in-place rebuild
--- changes both, producing a new key without a daemon restart (identical
--- rebuilt bytes would be cache-correct anyway). Request inputs are
+-- Toolchain binaries fold in as full CONTENT hashes ('hashToolchainFile',
+-- daemon239): a same-stat rebuild or replacement changes the key.
+-- Request inputs are
 -- small, so they fold in as full content hashes: editing a @.jstg@
 -- file at the same path immediately produces a new key even if its
 -- stat were preserved. Missing\/unreadable files fold in as stable
@@ -791,20 +822,18 @@ hashJstgInput path = do
     Right fp -> return fp
     Left _ -> return (fingerprintString ("w18-missing-input:" ++ path))
 
--- | A toolchain binary contributes its @(mtime, size)@ stat; a missing
--- or unreadable path contributes a stable marker instead. Both @""@
+-- | A toolchain binary contributes its CONTENT hash (daemon239):
+-- an @(mtime, size)@ stat lets a replaced binary forged to the
+-- same stat keep hitting stale jar-cache entries. A missing or
+-- unreadable path contributes a stable marker instead. Both @""@
 -- and absent files map to markers, so this never throws.
 hashToolchainFile :: FilePath -> IO Fingerprint
 hashToolchainFile path
   | null path = return (fingerprintString "w18-missing-toolchain:")
   | otherwise = do
-      statResult <- try (do
-        mtime <- getModificationTime path
-        size <- getFileSize path
-        return ("w18-toolchain:" ++ path ++ "\x00" ++ show mtime ++ "\x00" ++ show size))
-        :: IO (Either IOException String)
-      case statResult of
-        Right tag -> return (fingerprintString tag)
+      contentResult <- try (getFileHash path) :: IO (Either IOException Fingerprint)
+      case contentResult of
+        Right fp -> return fp
         Left _ -> return (fingerprintString ("w18-missing-toolchain:" ++ path))
 
 -- | Candidate companion jars, most client-local first: every entry
@@ -1247,14 +1276,23 @@ readFrame fd =
 
 -- ------------------------------------------------------------ daemon server
 
-formatStatusJson :: Int -> Int -> Int -> Int -> Int -> DaemonState -> BS.ByteString
-formatStatusJson pid maxJobs warmEntries cacheEntries cacheBytes st =
+-- | Status JSON carrying the startup-retained content identity
+-- (daemon239): @compiler_id@ is the server's content-derived id
+-- captured at startup and @link_schema@ names the format epoch, so
+-- a client can refuse a stale or replaced-pathname daemon before
+-- sending any compile. Both fields are plain JSON scalars here
+-- because the id is hex from 'fnv1aHex12' (or the literal
+-- @default@ fallback).
+formatStatusJson :: String -> Int -> Int -> Int -> Int -> Int -> DaemonState -> BS.ByteString
+formatStatusJson compilerId pid maxJobs warmEntries cacheEntries cacheBytes st =
   let json =
         "{\"active_jobs\":" ++ show (dsActiveJobs st)
           ++ ",\"cache_hits\":" ++ show (dsCacheHits st)
           ++ ",\"completed_jobs\":" ++ show (dsCompletedJobs st)
+          ++ ",\"compiler_id\":\"" ++ compilerId ++ "\""
           ++ ",\"jar_cache_bytes\":" ++ show cacheBytes
           ++ ",\"jar_cache_entries\":" ++ show cacheEntries
+          ++ ",\"link_schema\":3"
           ++ ",\"max_jobs\":" ++ show maxJobs
           ++ ",\"peak_active_jobs\":" ++ show (dsPeakActiveJobs st)
           ++ ",\"pid\":" ++ show pid
@@ -1293,9 +1331,13 @@ runDaemonServe locateRepo runner cfg = do
     Right r -> return r
   let lockPath = sockPath ++ ".daemon.lock"
   lockFd <- withCString lockPath c_ghcd_flock_try_acquire
-  when (lockFd < 0) $
-    -- Another daemon instance already holds the lifetime lock for this socket.
-    exitWith ExitSuccess
+  when (lockFd < 0) $ do
+    -- Another daemon instance already holds the lifetime lock for this
+    -- socket: this process is NOT the daemon for it, so exiting
+    -- success would silently leave the incumbent (possibly stale)
+    -- daemon serving. Fail loudly instead (daemon239).
+    hPutStrLn stderr ("jvm-unknown-java25-ghc: daemon socket already served by another process: " ++ sockPath)
+    exitWith (ExitFailure 1)
   (`finally` c_ghcd_flock_release lockFd) $ do
     sem <- newQSem maxJobs
     -- Wave 18 warm layers: the content-addressed artifact cache plus
@@ -1483,7 +1525,7 @@ handleClient runner clientFd pid maxJobs warmRef repo bootCacheVar sem stateVar 
           st <- readMVar stateVar
           (entries, bytes, _) <- jarCacheStats jarCache
           warmEntries <- readIORef warmRef
-          _ <- writeFrame clientFd tagStatusResp (formatStatusJson pid maxJobs warmEntries entries bytes st)
+          _ <- writeFrame clientFd tagStatusResp (formatStatusJson compilerId pid maxJobs warmEntries entries bytes st)
           return ()
       | tag == tagStopReq -> do
           now <- getMonotonicTimeNSec
@@ -1747,6 +1789,42 @@ hasStdinSource ("--repo-root" : _ : rest) = hasStdinSource rest
 hasStdinSource ("-" : _) = True
 hasStdinSource (_ : rest) = hasStdinSource rest
 
+-- | Verify the serving daemon's startup-retained identity
+-- (daemon239) over a dedicated status connection (the server
+-- answers one frame per connection): its status must carry this
+-- client's content-derived compiler id and link schema 3. Any
+-- mismatch, unreadable status, or absent identity refuses BEFORE
+-- a compile is sent, so a stale daemon left behind by a replaced
+-- executable never compiles under the new toolchain's name.
+verifyDaemonToolchain :: FilePath -> IO (Either String ())
+verifyDaemonToolchain sockPath = do
+  expected <- resolveDefaultCompilerId
+  fd <- withCString sockPath c_ghcd_unix_connect
+  if fd < 0
+    then return (Left ("daemon is not running on socket: " ++ sockPath))
+    else (`finally` c_ghcd_close_fd fd) $ do
+      wResult <- writeFrame fd tagStatusReq BS.empty
+      case wResult of
+        Left why -> return (Left why)
+        Right () -> do
+          rResult <- readFrame fd
+          case rResult of
+            Right (tag, payload) | tag == tagStatusResp ->
+              case decodeNameBytes payload of
+                Left _ -> return (Left "daemon status is not valid UTF-8; refusing to compile")
+                Right txt
+                  | ("\"compiler_id\":\"" ++ expected ++ "\"") `isInfixOf` txt
+                      && "\"link_schema\":3" `isInfixOf` txt -> return (Right ())
+                  | otherwise -> return (Left "daemon toolchain identity mismatch (stale daemon or replaced toolchain); restart the daemon")
+            Right (tag, _) -> return (Left ("unexpected daemon status tag: " ++ show tag))
+            Left why -> return (Left why)
+  where
+    isInfixOf :: String -> String -> Bool
+    isInfixOf needle haystack = any (needle `isPrefixOf`) (tails haystack)
+    tails :: [a] -> [[a]]
+    tails [] = [[]]
+    tails s@(_ : rest) = s : tails rest
+
 -- | Execute a compilation via the persistent @ghcd@ daemon (thin
 -- client mode, @--daemon@ or @GHC_JVM_USE_DAEMON=1@), auto-spawning
 -- the daemon under an exclusive @flock@ lock when the socket is cold.
@@ -1786,11 +1864,21 @@ runDaemonClientCompile locateRepo cfg = do
       exitWith (ExitFailure 1)
     Right p -> return p
   connResult <- connectOrSpawnDaemon locateRepo cfg sockPath
-  case connResult of
+  -- daemon239: refuse a stale-identity daemon before compiling.
+  verified <- case connResult of
     Left why -> do
       hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ why)
       exitWith (ExitFailure 1)
-    Right fd -> (`finally` c_ghcd_close_fd fd) $ do
+    Right fd0 -> do
+      v <- verifyDaemonToolchain sockPath
+      case v of
+        Left why -> do
+          _ <- try (c_ghcd_close_fd fd0) :: IO (Either IOException ())
+          hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ why)
+          exitWith (ExitFailure 1)
+        Right () -> return fd0
+  case verified of
+    fd -> (`finally` c_ghcd_close_fd fd) $ do
       wResult <- writeFrame fd tagCompileReq reqPayload
       case wResult of
         Left why -> do

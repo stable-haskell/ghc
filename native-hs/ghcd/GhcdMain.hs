@@ -248,7 +248,7 @@ import GhcdDapEngine (DapFrame (..), DapRequest (..),
                       validHoverIdent, validWatchAccess)
 import DaemonWarmCache (WarmCache, checkWarmCacheEpochQ, newWarmCache,
                         planWarmRecompile, planWarmRecompileForEpochQ,
-                        planWarmRecompileForEpochQG, rebindWarmCacheEpoch,
+                        planWarmRecompileForEpochQG,
                         validQuerySeal, warmCacheGeneration, warmCacheQuery)
 import IncrementalChecker (Decl (..), SigStatus (..), abiFingerprint,
                                buildModGraph, contentFingerprint,
@@ -4184,9 +4184,11 @@ serveDaemon = serveDaemonWith Nothing
 -- triple). The cache is seeded bound at startup; every @compile@
 -- re-derives the live epoch and handshakes ('checkWarmCacheEpochQ')
 -- before planning generation-guarded ('planWarmRecompileForEpochQG').
--- A stale epoch refuses that compile fail-closed and reseals cold
--- ('rebindWarmCacheEpoch'), so no bytecode entry survives an epoch
--- change. The @epoch@ command reports the live fingerprint. See Note
+-- A drifted epoch refuses that compile fail-closed and retains
+-- the old cache (never resealed under a new identity; see Note
+-- [daemon239 startup toolchain identity]), so no bytecode entry
+-- survives an epoch change. The @epoch@ command reports the
+-- retained startup fingerprint. See Note
 -- [W286-g07 daemon live epoch binding].
 
 -- | Optimisation tier baked into this build (cabal @ghc-options@).
@@ -4202,9 +4204,9 @@ daemonOptTier = "-O1"
 -- @ghc-jvm-link/v3@ (not the retired v2) into 'deiRtsAbi', ahead of
 -- the running executable's live SHA-256 digest. A cache sealed
 -- under any v2-era epoch consequently never handshakes under the
--- v3 epoch ('checkWarmCacheEpochQ' refuses, 'rebindWarmCacheEpoch'
--- reseals cold), while a pinned-binary SHA change still changes
--- the epoch through the traced @exe-sha256:@ tail (see Note
+-- v3 epoch ('checkWarmCacheEpochQ' refuses fail-closed), while a
+-- pinned-binary SHA change still changes the epoch through the
+-- traced @toolchain-sha256:@ tail (see Note
 -- [W286-g07 daemon live epoch binding] and Note
 -- [W289-g08 unreadable binary fails closed]). No protocol field
 -- is added; the version rides the existing length-prefixed epoch
@@ -4217,7 +4219,7 @@ daemonOptTier = "-O1"
 liveDaemonEpochInputs :: Maybe String -> String -> DaemonEpochInputs
 liveDaemonEpochInputs mtarget exeHex = DaemonEpochInputs
   { deiCompiler = "ghc-" ++ ghcNumericVersion
-  , deiRtsAbi = "ghc-jvm-link/v3+jvm-rts/v1+exe-sha256:" ++ exeHex
+  , deiRtsAbi = "ghc-jvm-link/v3+jvm-rts/v1+toolchain-sha256:" ++ exeHex
   , deiOptTier = daemonOptTier
   , deiTargetTriple = maybe ncgTriple id mtarget
   }
@@ -4230,7 +4232,7 @@ liveDaemonEpochInputs mtarget exeHex = DaemonEpochInputs
 -- binary, so a replaced/corrupted compiler or RTS binary that
 -- could no longer be read silently kept the sealed warm cache.
 -- 'daemonEpochForExeHex' accepts only a well-formed SHA-256 hex
--- digest of the executable bytes, and 'liveDaemonEpoch' refuses
+-- digest of the toolchain bytes, and 'liveDaemonEpochFor' refuses
 -- fail-closed ('Left') when the executable cannot be read; every
 -- caller then refuses the compile/startup and retains the old
 -- cache instead of planning or seeding under a placeholder epoch.
@@ -4248,19 +4250,78 @@ daemonEpochForExeHex mtarget exeHex
         (liveDaemonEpochInputs mtarget exeHex))
   | otherwise = Nothing
 
--- | Live epoch fingerprint: SHA-256 over the running executable's
--- bytes plus version, tier, and target. An unreadable executable
--- refuses fail-closed. See Note [W289-g08 unreadable binary fails
--- closed].
-liveDaemonEpoch :: Maybe String -> IO (Either String String)
-liveDaemonEpoch mtarget = do
-  exe <- getExecutablePath
-  bytes <- try (B.readFile exe) :: IO (Either SomeException B.ByteString)
-  pure $ case bytes of
-    Left _e -> Left "daemon epoch refused: unreadable executable (binary SHA unavailable)"
-    Right bs -> case daemonEpochForExeHex mtarget (toHexLower (sha256 bs)) of
+-- Note [daemon239 startup toolchain identity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: the epoch must identify the toolchain this resident
+-- process actually loaded, not whatever currently sits at the
+-- executable pathname. At startup the daemon captures (a) the
+-- executable path and (b) every externally discovered artifact the
+-- installed layout bound into the environment
+-- ('configureInstalledLayoutRoot': the production boot jar carrying
+-- the RTS companions, the RTS classes entry @JarMain.class@, and
+-- the bcprov validator dependency). 'daemonToolchainHex' hashes
+-- each artifact's bytes; an unreadable artifact refuses
+-- fail-closed, exactly like an unreadable executable. The startup
+-- fingerprint is retained for the life of the loop: every
+-- @compile@/@epoch@ recomputes over the SAME captured artifact
+-- list and refuses on any drift instead of resealing the warm
+-- cache under the new identity while still running the old loaded
+-- code. Recovery is a daemon restart, which loads the new code
+-- under its own startup identity. See Note [W289-g08 unreadable
+-- binary fails closed] and Note [W291-g09 startup epoch refusal
+-- exits nonzero].
+--
+-- | The loaded toolchain artifacts captured once at startup:
+-- the running executable plus each non-empty installed-layout env
+-- binding, in deterministic label order. See Note [daemon239
+-- startup toolchain identity].
+daemonToolchainArtifacts :: IO (Either String [(String, FilePath)])
+daemonToolchainArtifacts = do
+  exeResult <- try getExecutablePath :: IO (Either SomeException FilePath)
+  case exeResult of
+    Left _e -> pure (Left "daemon epoch refused: unreadable executable (binary SHA unavailable)")
+    Right exe -> do
+      extras <- mapM envArtifact
+        [ ("boot-jar", "GHC_JVM_PRODUCTION_BOOT_JAR", id)
+        , ("rts", "GHC_JVM_RTS_CLASSES", (</> "ghcjvm/rts/JarMain.class"))
+        , ("bcprov", "GHC_JVM_BCPROV_JAR", id)
+        ]
+      pure (Right (("exe", exe) : concat extras))
+  where
+    envArtifact (label, name, adapt) = do
+      mvalue <- lookupEnv name
+      pure $ case mvalue of
+        Just value | not (null value) -> [(label, adapt value)]
+        _other -> []
+
+-- | Combined SHA-256 (lowercase hex) over the captured artifacts'
+-- bytes, each folded in as a length-prefixed @(label, digest)@
+-- pair in capture order. Any unreadable artifact refuses
+-- fail-closed. See Note [daemon239 startup toolchain identity].
+daemonToolchainHex :: [(String, FilePath)] -> IO (Either String String)
+daemonToolchainHex = go []
+  where
+    go acc [] = pure (Right (toHexLower (sha256 (B8.pack (concatMap fold (reverse acc))))))
+      where
+        fold (label, hex) = show (length label) ++ ":" ++ label ++ "=" ++ hex ++ "\n"
+    go acc ((label, path) : rest) = do
+      bytes <- try (B.readFile path) :: IO (Either SomeException B.ByteString)
+      case bytes of
+        Left _e -> pure (Left ("daemon epoch refused: unreadable toolchain artifact " ++ label ++ " (binary SHA unavailable)"))
+        Right bs -> go ((label, toHexLower (sha256 bs)) : acc) rest
+
+-- | Live epoch fingerprint over a captured artifact list: the
+-- combined toolchain digest through the pure well-formed-digest
+-- gate, plus version, tier, and target. See Note [daemon239
+-- startup toolchain identity].
+liveDaemonEpochFor :: [(String, FilePath)] -> Maybe String -> IO (Either String String)
+liveDaemonEpochFor artifacts mtarget = do
+  hexE <- daemonToolchainHex artifacts
+  pure $ case hexE of
+    Left e -> Left e
+    Right hex -> case daemonEpochForExeHex mtarget hex of
       Just fp -> Right fp
-      Nothing -> Left "daemon epoch refused: malformed executable digest"
+      Nothing -> Left "daemon epoch refused: malformed toolchain digest"
 
 -- Note [W291-g09 startup epoch refusal exits nonzero]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -4297,11 +4358,21 @@ serveDaemonWith mtarget = do
     go = do
       hSetBuffering stdin LineBuffering
       hSetBuffering stdout LineBuffering
-      liveFp <- liveDaemonEpoch mtarget
-      case liveFp >>= newWarmCache of
+      -- daemon239: capture the loaded toolchain once and retain
+      -- its fingerprint for the loop's life; never re-derive the
+      -- serving identity from a possibly replaced pathname. See
+      -- Note [daemon239 startup toolchain identity].
+      artifactsE <- daemonToolchainArtifacts
+      case artifactsE of
         Left e -> hPutStrLn stderr ("error: " ++ singleLine e) >> pure False
-        Right seeded -> loop seeded
-    loop cache = do
+        Right artifacts -> do
+          startupFpE <- liveDaemonEpochFor artifacts mtarget
+          case startupFpE >>= newWarmCache of
+            Left e -> hPutStrLn stderr ("error: " ++ singleLine e) >> pure False
+            Right seeded -> case startupFpE of
+              Left _e -> pure False
+              Right startupFp -> loop artifacts startupFp seeded
+    loop artifacts startupFp cache = do
       done <- isEOF
       if done
         then pure True
@@ -4310,32 +4381,37 @@ serveDaemonWith mtarget = do
           case line of
             "quit" -> pure True
             "exit" -> pure True
-            "version" -> putStrLn ghcdVersion >> loop cache
-            "health" -> putStrLn ghcdHealth >> loop cache
-            "ping" -> putStrLn "pong" >> loop cache
+            "version" -> putStrLn ghcdVersion >> loop artifacts startupFp cache
+            "health" -> putStrLn ghcdHealth >> loop artifacts startupFp cache
+            "ping" -> putStrLn "pong" >> loop artifacts startupFp cache
             "epoch" -> do
-              liveFp <- liveDaemonEpoch mtarget
+              -- Report the retained startup identity, but refuse
+              -- to claim it if the captured toolchain drifted.
+              liveFp <- liveDaemonEpochFor artifacts mtarget
               case liveFp of
-                Right fp -> putStrLn ("epoch: " ++ fp) >> loop cache
-                Left e -> putStrLn (singleLine ("error: " ++ e)) >> loop cache
-            "info" -> mapM_ putStrLn daemonInfoLines >> loop cache
-            "" -> loop cache
+                Right fp | fp == startupFp ->
+                  putStrLn ("epoch: " ++ startupFp) >> loop artifacts startupFp cache
+                Right _fp ->
+                  putStrLn (singleLine "error: daemon epoch refused: toolchain drift since startup; restart the daemon") >> loop artifacts startupFp cache
+                Left e -> putStrLn (singleLine ("error: " ++ e)) >> loop artifacts startupFp cache
+            "info" -> mapM_ putStrLn daemonInfoLines >> loop artifacts startupFp cache
+            "" -> loop artifacts startupFp cache
             _other -> case words line of
               ("compile" : files) -> do
                 -- See Note [Warm daemon capture stays in-process].
                 -- Scratch setup and cleanup can fail outside runGhc.
                 -- Keep the last cache on I/O failure. Stream errors
                 -- and asynchronous exceptions remain loop-level.
-                result <- try (warmCompile mtarget files cache)
+                result <- try (warmCompile artifacts startupFp mtarget files cache)
                   :: IO (Either IOException ([String], WarmCache))
                 case result of
                   Left _ -> do
                     putStrLn "error: compile failed: compiler I/O error"
-                    loop cache
+                    loop artifacts startupFp cache
                   Right (replies, cache') -> do
                     mapM_ putStrLn replies
-                    loop cache'
-              _bad -> putStrLn "error: unknown command" >> loop cache
+                    loop artifacts startupFp cache'
+              _bad -> putStrLn "error: unknown command" >> loop artifacts startupFp cache
 
 -- Note [W293-g06 refusal echo hygiene]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -4422,10 +4498,10 @@ ifaceRowsOf src = sigRows ++ binderRows
 -- closure in-process (JVM jar) and only then advance the cache. Any
 -- failure replies one @error:@ line and retains the old cache.
 -- See Note [Warm recompile cache] in 'DaemonWarmCache'.
-warmCompile :: Maybe String -> [FilePath] -> WarmCache -> IO ([String], WarmCache)
-warmCompile _mtarget [] cache =
+warmCompile :: [(String, FilePath)] -> String -> Maybe String -> [FilePath] -> WarmCache -> IO ([String], WarmCache)
+warmCompile _artifacts _startupFp _mtarget [] cache =
   pure (["error: compile needs at least one input file"], cache)
-warmCompile mtarget files cache = do
+warmCompile artifacts startupFp mtarget files cache = do
   let searchDirs = dedupDirs (map takeDirectory files ++ ["."])
   discovered <- discoverMakeGraph searchDirs files
   case discovered of
@@ -4453,20 +4529,23 @@ warmCompile mtarget files cache = do
             | i <- topo
             ]
           seal = warmCacheQuery oldCache
-      -- W286-g07: handshake the live SHA-256 epoch before planning.
-      -- A stale epoch refuses this compile and reseals cold; a
-      -- duplicate-entry or stale-generation plan refuses and retains
-      -- the old cache. See Note [W286-g07 daemon live epoch binding].
-      liveFpE <- liveDaemonEpoch mtarget
+      -- daemon239: recompute over the startup-captured artifact
+      -- list and refuse on any drift. The resident process keeps
+      -- running the code it loaded at startup, so it must never
+      -- reseal its cache under a replaced pathname's identity;
+      -- recovery is a restart. A duplicate-entry or
+      -- stale-generation plan likewise refuses and retains the
+      -- old cache. See Note [daemon239 startup toolchain identity].
+      liveFpE <- liveDaemonEpochFor artifacts mtarget
       case liveFpE of
-        -- Unreadable binary (W289-g08): refuse this compile and
+        -- Unreadable artifact (W289-g08): refuse this compile and
         -- retain the old cache; never plan under a placeholder epoch.
         Left e -> pure ([singleLine ("error: " ++ e)], oldCache)
+        Right liveFp | liveFp /= startupFp ->
+          pure ([singleLine "error: daemon epoch refused: toolchain drift since startup; restart the daemon"], oldCache)
         Right liveFp ->
           case checkWarmCacheEpochQ oldCache liveFp seal of
-            Left e -> pure ([singleLine ("error: " ++ e)],
-                            either (const oldCache) id
-                              (rebindWarmCacheEpoch oldCache liveFp seal))
+            Left e -> pure ([singleLine ("error: " ++ e)], oldCache)
             Right () ->
               case planWarmRecompileForEpochQG (warmCacheGeneration oldCache)
                        False liveFp seal graph oldCache entries of

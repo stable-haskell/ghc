@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-"""daemon239: warm daemon epochs explicitly bind ghc-jvm-link/v3 (INV-COMP-008).
+"""daemon239: daemon epochs bind ghc-jvm-link/v3 and the LOADED toolchain.
 
-Regression: pre-fix liveDaemonEpochInputs carried no link-format version, so a
-v2-era warm cache and a v3-era cache shared one epoch for the same pinned exe
-SHA and handshook. Positive: the fresh v3 epoch is deterministic, well-formed,
-and still traced to the live executable SHA. Negative: stale v2 fingerprints
-never equal the fresh epoch, and malformed exe digests refuse (no placeholder).
-The Haskell payload format is replicated from GHC/Driver/Daemon.hs source.
+Regression: pre-fix the warm epoch carried no link version and hashed only
+getExecutablePath per compile, so a replaced binary resealed the resident cache
+under the new identity while running old code; the socket daemon keyed on path.
+Positive: startup captures exe + discovered boot-jar/RTS/bcprov artifacts and
+the combined content digest mints the epoch; the socket status carries that
+identity. Negative: drift/unreadable artifacts refuse fail-closed (no reseal,
+no placeholder), stale v2 fingerprints never handshake, and the socket client
+verifies the serving daemon before compiling. Payload replicated from
+GHC/Driver/Daemon.hs; toolchain fold mirrors daemonToolchainHex in GhcdMain.hs.
 """
 import hashlib
 import re
@@ -16,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = (ROOT / "native-hs/ghcd/GhcdMain.hs").read_text()
 DAEMON = (ROOT / "native-hs/ghcd/GHC/Driver/Daemon.hs").read_text()
+PURE = (ROOT / "native-hs/codegen/PureCompilerDaemon.hs").read_text()
 
 EXE_A = "a" * 64
 EXE_B = "b" * 64
@@ -67,6 +71,12 @@ def epoch_for_exe_hex(exe_hex):
     return fresh(exe_hex) if valid_fp(exe_hex) else None
 
 
+def toolchain_hex(artifacts):
+    # Mirrors daemonToolchainHex: sha256 over length-prefixed label=digest folds.
+    folded = "".join(f"{len(l)}:{l}={hashlib.sha256(d).hexdigest()}\n" for l, d in artifacts)
+    return hashlib.sha256(folded.encode()).hexdigest()
+
+
 class Daemon239LinkV3Epoch(unittest.TestCase):
     def test_regression_stale_v2_never_handshakes_fresh_v3(self):
         self.assertIn("ghc-jvm-link/v3", rts_abi_template())
@@ -82,8 +92,8 @@ class Daemon239LinkV3Epoch(unittest.TestCase):
         # Live pinned SHA trace: a replaced binary changes the epoch.
         self.assertNotEqual(fresh(EXE_A), fresh(EXE_B))
         self.assertNotEqual(fresh(target="x86_64-pc-linux-gnu"), fresh())
-        # The exe digest tail is preserved verbatim in the source binding.
-        self.assertTrue(rts_abi_template().endswith("+exe-sha256:"))
+        # The toolchain digest tail is preserved verbatim in the source binding.
+        self.assertTrue(rts_abi_template().endswith("+toolchain-sha256:"))
         self.assertIn("toHexLower (sha256 bs)", MAIN)
         self.assertIn("getExecutablePath", MAIN)
 
@@ -94,6 +104,46 @@ class Daemon239LinkV3Epoch(unittest.TestCase):
         # Guard remains fail-closed in production source.
         self.assertIn("validDaemonEpochFingerprint exeHex", MAIN)
         self.assertIn("daemon epoch refused: unreadable executable", MAIN)
+
+    def test_regression_startup_identity_never_reseals_on_drift(self):
+        # Resident replacement: startup fingerprint retained, drift refuses,
+        # and the compile path never reseals loaded code under a new path.
+        self.assertIn("daemonToolchainArtifacts", MAIN)
+        self.assertIn("liveFp /= startupFp", MAIN)
+        self.assertIn("toolchain drift since startup; restart the daemon", MAIN)
+        self.assertNotIn("rebindWarmCacheEpoch oldCache", MAIN)
+        self.assertNotIn("rebindWarmCacheEpoch,", MAIN)
+        self.assertNotIn("liveDaemonEpoch mtarget", MAIN)
+
+    def test_positive_discovered_artifacts_bind_the_epoch(self):
+        for env in ("GHC_JVM_PRODUCTION_BOOT_JAR", "GHC_JVM_RTS_CLASSES",
+                    "GHC_JVM_BCPROV_JAR", "ghcjvm/rts/JarMain.class"):
+            self.assertIn(env, MAIN)
+        base = [("exe", b"compiler-v1"), ("boot-jar", b"boot-v1"),
+                ("rts", b"rts-v1"), ("bcprov", b"prov-v1")]
+        base_fp = fresh(toolchain_hex(base))
+        self.assertEqual(base_fp, fresh(toolchain_hex(base)))
+        # Each discovered artifact alone moving changes the epoch.
+        for i in range(1, 4):
+            moved = list(base)
+            moved[i] = (moved[i][0], moved[i][1] + b"-v2")
+            self.assertNotEqual(base_fp, fresh(toolchain_hex(moved)))
+        # Dropping a discovered artifact (env unset at capture) differs too.
+        self.assertNotEqual(base_fp, fresh(toolchain_hex(base[:1])))
+
+    def test_negative_socket_daemon_binds_content_and_verifies(self):
+        # Socket daemon: content id (not path string), content cache keys,
+        # identity in status, client verification, loud lock contention.
+        self.assertIn("daemonLinkSchemaTag", PURE)
+        self.assertIn("BS.readFile exePath", PURE)
+        self.assertIn("companionJarCandidates exePath (takeDirectory exePath)", PURE)
+        self.assertNotIn("getModificationTime path", PURE)
+        self.assertIn('"compiler_id":"', PURE)
+        self.assertIn('"link_schema":3', PURE)
+        self.assertIn("verifyDaemonToolchain", PURE)
+        self.assertIn("daemon toolchain identity mismatch", PURE)
+        self.assertIn("already served by another process", PURE)
+        self.assertIn("unreadable toolchain artifact", MAIN)
 
 
 if __name__ == "__main__":
