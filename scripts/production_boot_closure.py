@@ -264,12 +264,55 @@ def _validate_forwarded_binding(row: dict, where: str) -> bool:
     return True
 
 
+def _decode_modified_utf8(raw: bytes) -> str:
+    """Decode JVM modified UTF-8 (JVMS 4.4.7), raising ValueError on
+    any malformed sequence.  Unlike ordinary UTF-8, NUL is the two-byte
+    ``C0 80`` (the production emitter uses it in packed name tables),
+    a bare ``00`` byte is invalid, overlong forms other than ``C0 80``
+    are invalid, four-byte forms never occur, and supplementary
+    characters arrive as a surrogate pair of three-byte units."""
+    units: list[int] = []
+    i = 0
+    while i < len(raw):
+        b0 = raw[i]
+        if 1 <= b0 <= 0x7F:
+            units.append(b0); i += 1
+        elif b0 == 0xC0 and i + 1 < len(raw) and raw[i + 1] == 0x80:
+            units.append(0); i += 2
+        elif 0xC2 <= b0 <= 0xDF and i + 1 < len(raw) \
+                and 0x80 <= raw[i + 1] <= 0xBF:
+            units.append(((b0 & 0x1F) << 6) | (raw[i + 1] & 0x3F)); i += 2
+        elif 0xE0 <= b0 <= 0xEF and i + 2 < len(raw) \
+                and 0x80 <= raw[i + 1] <= 0xBF and 0x80 <= raw[i + 2] <= 0xBF:
+            cp = ((b0 & 0x0F) << 12) | ((raw[i + 1] & 0x3F) << 6) \
+                | (raw[i + 2] & 0x3F)
+            if cp < 0x800:
+                raise ValueError("overlong modified UTF-8 sequence")
+            units.append(cp); i += 3
+        else:
+            raise ValueError(f"malformed modified UTF-8 byte {b0:#04x}")
+    out: list[str] = []
+    j = 0
+    while j < len(units):
+        cp = units[j]
+        if 0xD800 <= cp <= 0xDBFF and j + 1 < len(units) \
+                and 0xDC00 <= units[j + 1] <= 0xDFFF:
+            out.append(chr(0x10000 + ((cp - 0xD800) << 10)
+                       + (units[j + 1] - 0xDC00)))
+            j += 2
+        else:
+            out.append(chr(cp)); j += 1
+    return "".join(out)
+
+
 def _class_ghc_forwarders(data: bytes):
     """Class-level ``GhcForwarders`` attribute payloads of a class
     file, or None when ``data`` does not parse as a structurally
-    complete class file (truncated pool, unknown tag, bad sizes).
-    Mirrors the JDK ClassFile walk of Linker.checkForwardedAttribute:
-    constant pool, this/super/interfaces, fields, methods, then the
+    complete class file (truncated pool, unknown tag, bad sizes,
+    malformed modified UTF-8, or trailing bytes after the class
+    attributes).  Mirrors the JDK ClassFile walk of
+    Linker.checkForwardedAttribute: constant pool (modified UTF-8,
+    JVMS 4.4.7), this/super/interfaces, fields, methods, then the
     class attributes. Never a substring scan."""
     pos = 0
 
@@ -309,7 +352,7 @@ def _class_ghc_forwarders(data: bytes):
             tag = take(1)[0]
             if tag == 1:  # Utf8
                 size = u2()
-                utf8[index] = take(size).decode("utf-8")
+                utf8[index] = _decode_modified_utf8(take(size))
             elif tag in (3, 4):
                 take(4)
             elif tag in (5, 6):
@@ -331,8 +374,12 @@ def _class_ghc_forwarders(data: bytes):
             for _ in range(members):
                 take(6)
                 attributes(False)
-        return attributes(True)
-    except (ValueError, UnicodeDecodeError, IndexError):
+        found = attributes(True)
+        # Complete structure: the walk must consume every byte.  Any
+        # trailing garbage means this is not the class file it claims
+        # to be, so no forwarding evidence can be trusted from it.
+        return found if pos == len(data) else None
+    except (ValueError, IndexError):
         return None
 
 
@@ -371,11 +418,17 @@ def validate_link_manifests(entries: dict[str, bytes], context: str,
     with integer label/arity covering valid physical ``arg_reps``
     and no ``result_reps``/``dead_end``/``bytes``/``refusal`` key, and
     imports never carry the key.  Under ``require_current_schema``
-    the paired-class evidence is enforced too: exactly one
-    ``GhcForwarders`` class attribute holding the SHA-256 of the
-    exact manifest bytes iff the manifest declares a forwarded
-    binding, and none otherwise (a structurally unparseable class
-    beside an unmarked manifest keeps the pure-fixture contract).
+    the paired-class evidence is enforced too, with no leniency: the
+    paired class must be present and structurally complete (a full
+    class-file walk, modified-UTF-8 constant pool, consuming every
+    byte), exactly one ``GhcForwarders`` class attribute holding the
+    SHA-256 of the exact manifest bytes iff the manifest declares a
+    forwarded binding, and none otherwise.  A missing, truncated or
+    otherwise unparseable paired class refuses in strict mode
+    regardless of ``forwarded`` marking, so a warm production cache
+    hit can never reuse classes whose evidence was never read.  The
+    default non-strict door never inspects class bytes, keeping the
+    pure-fixture contract intact.
     """
     modules: dict[str, str] = {}
     identities: dict[tuple, str] = {}
@@ -460,20 +513,30 @@ def validate_link_manifests(entries: dict[str, bytes], context: str,
                 identities[key] = name
             if require_current_schema:
                 # Paired GhcForwarders evidence (BootIndex
-                # checkPairForwarding / LinkMetadata): a manifest
-                # declaring any forwarded binding must pair with a
-                # class carrying exactly one GhcForwarders attribute
-                # whose payload is the SHA-256 of these exact manifest
-                # bytes; an unmarked manifest must carry none. An
-                # unparseable class with no forwarded binding keeps
-                # the legacy pure-fixture contract (no attribute can
-                # be shown, and none is claimed); a forwarded binding
-                # never gets that leniency.
+                # checkPairForwarding / LinkMetadata): the paired
+                # class must be present and structurally complete --
+                # missing/truncated/unparseable refuses here whether
+                # or not the manifest declares a forwarded binding,
+                # so strict selection and warm cache hits never reuse
+                # a class whose evidence was never actually read.  A
+                # manifest declaring any forwarded binding must then
+                # pair with exactly one GhcForwarders attribute whose
+                # payload is the SHA-256 of these exact manifest
+                # bytes; an unmarked manifest must carry none.  Pure
+                # fixtures keep their leniency only outside this door:
+                # non-strict callers never reach this block.
                 class_bytes = entries.get(owner + _CLASS)
                 payloads = None if class_bytes is None else \
                     _class_ghc_forwarders(class_bytes)
+                if payloads is None:
+                    raise ValueError(
+                        f"{where}: paired class {owner + _CLASS!r} is "
+                        f"missing or not a structurally complete class "
+                        f"file; strict production selection requires a "
+                        f"complete class walk (no truncated, header-only "
+                        f"or otherwise unparseable paired class)")
                 if any_forwarded:
-                    if payloads is None or len(payloads) != 1:
+                    if len(payloads) != 1:
                         raise ValueError(
                             f"{where}: forwarded bindings require "
                             f"exactly one GhcForwarders attribute on "

@@ -363,14 +363,17 @@ def _production_emitted_modules(jar_path) -> set[str] | None:
 
     Every entry must be an ``hs/**`` ``.class`` or ``.link.json``
     entry, entry paths unique, class and link stems identical sets
-    (no unpaired entry), CRCs intact, and every class a CAFEBABE
-    header of major >= 45; manifest modules come from the shared
-    ``validate_link_manifests`` rules under
+    (no unpaired entry), CRCs intact, and every class passes a
+    CAFEBABE header prefilter (major >= 45) plus the complete
+    class-file walk (modified-UTF-8 constant pool, consuming every
+    byte) inside the shared validator; manifest modules come from
+    the shared ``validate_link_manifests`` rules under
     ``require_current_schema=True`` -- a warm hit never reuses a
-    legacy ``{}`` placeholder or a malformed v3 manifest: genuine
-    pinned schema-3 manifests only, with well-formed forwarded
-    bindings and their paired ``GhcForwarders`` class-attribute
-    SHA-256 evidence enforced. None on any refusal.
+    legacy ``{}`` placeholder, a malformed v3 manifest, or a
+    truncated/header-only paired class: genuine pinned schema-3
+    manifests only, with well-formed forwarded bindings and their
+    paired ``GhcForwarders`` class-attribute SHA-256 evidence
+    enforced. None on any refusal.
     """
     path = Path(jar_path)
     if not path.is_file() or not zipfile.is_zipfile(path):
@@ -393,6 +396,9 @@ def _production_emitted_modules(jar_path) -> set[str] | None:
                  if n.endswith(".link.json")}
         if not classes or classes != links:
             return None
+        # Cheap header prefilter only; completeness (full walk, no
+        # truncation/trailing bytes, paired GhcForwarders evidence)
+        # is enforced by validate_link_manifests below.
         for stem in classes:
             head = entries[stem + ".class"][:8]
             if len(head) < 8 or head[:4] != b"\xca\xfe\xba\xbe" \
