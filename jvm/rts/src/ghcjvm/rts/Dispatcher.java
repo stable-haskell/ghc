@@ -904,6 +904,57 @@ public final class Dispatcher {
     return s.caps.get(id).inboxPending;
   }
 
+  /*
+   * Note [Owner-Only Inbox Drain at Safe Points]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Only the capability's bound carrier may drain its inbox: the drain
+   * opens an OwnerActivity, so a bound carrier dispatching a safe
+   * adjustor child on that capability must never reach it while the
+   * owner holds its step activity (the java163 "owner activity owned by
+   * another thread" fault, suppressed in tests only by latches that
+   * hold the owner out of its step). The bound carrier instead polls
+   * the running fiber's own pending async work at the same safe point;
+   * the owner applies inbox messages (including throwTo enqueue) on
+   * its own step cadence. Initially-unbound capability: carrier ==
+   * null is not ownership for every thread -- the fiber's registered
+   * bound carrier is still excluded; any other thread keeps the legacy
+   * standalone-driver drain. Lock order: the carrier read is volatile;
+   * the unbound probe takes RtsLock -> BoundTask monitor, the frozen
+   * order. The dispatched fiber is mounted on its carrier throughout,
+   * so polling its own pending queue touches no foreign stack
+   * (INV-STACK-003, INV-RTS-001/002).
+   */
+
+  /** True when the current thread may drain {@code cap}'s inbox (See Note above). */
+  private static boolean isInboxOwner(Fiber f, Capability cap) {
+    Thread self = Thread.currentThread();
+    Thread carrier = cap.carrier;
+    if (carrier != null) {
+      return carrier == self;
+    }
+    Scheduler s = f.scheduler;
+    return s == null || !s.isBoundCarrierFor(f, self);
+  }
+
+  /**
+   * Non-owner safe point (See Note [Owner-Only Inbox Drain at Safe
+   * Points]): poll the running fiber's own pending async work, then the
+   * debug gate, exactly at the point the owner drain would have run.
+   * Arms that poll again afterwards observe the committed deliveringAsync
+   * gate and return RAISE without re-delivering. The pollAsync result
+   * is intentionally ignored here and only here: every drain arm
+   * re-checks deliveringAsync or re-polls (yield, block-wait, the
+   * dispatch-entry and fast-loop checks) before executing fiber code,
+   * so a commit made by this poll is honoured by the arm that owns the
+   * safe point — never executed past. A LOST/NOT_INTERRUPTIBLE outcome
+   * returns -1 with the request retained (deferred or re-queued), which
+   * is exactly the owner-drain verdict at this point.
+   */
+  private static void pollOwnPendingAtSafePoint(Fiber f) {
+    pollAsync(f, "safe-point");
+    DapRuntimeGate.onSafePointPoll(f);
+  }
+
   /**
    * Cap-direct safe-point drain (w289-e04): the dispatch loop already
    * holds the mounted capability, so the drain skips the
@@ -924,6 +975,10 @@ public final class Dispatcher {
   static void drainAtSafePoint(Fiber f, Capability cap) {
     if (cap == null) {
       drainAtSafePoint(f);
+      return;
+    }
+    if (!isInboxOwner(f, cap)) {
+      pollOwnPendingAtSafePoint(f);
       return;
     }
     if (FAST_RUNTIME && !cap.inboxPending && !DapRuntimeGate.isArmedFast()) {
@@ -958,7 +1013,12 @@ public final class Dispatcher {
       drainStandalone(f);
       return;
     }
-    s.caps.get(id).drainInbox();
+    Capability cap = s.caps.get(id);
+    if (!isInboxOwner(f, cap)) {
+      pollOwnPendingAtSafePoint(f);
+      return;
+    }
+    cap.drainInbox();
     // Wave 19 Track 4: the drain may have cleared the inbox bit and applied
     // messages that queue async work; re-sync the summary word here so the
     // hot check observes the post-drain state without a second walk.

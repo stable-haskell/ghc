@@ -4627,22 +4627,32 @@ public final class Fiber implements Stack {
     // W13-0: queueing the first AsyncReq ends no-async-throw speculation at
     // a global safepoint (idempotent; every throwTo path funnels here).
     RtsSwitchPoints.invalidateNoAsyncThrow();
-    // Wave 29W: lazy allocation — the deque only exists once a request
-    // is actually queued.
-    if (pending == null) {
-      pending = new ArrayDeque<>(4);
+    // Owner enqueue and bound-carrier poll race on this deque: every
+    // mutation serializes under RtsLock.LOCK (reentrant for callers
+    // already holding it), so an addFirst can never interleave with a
+    // pollFirst head advance and strand the newer request unreachable.
+    synchronized (RtsLock.LOCK) {
+      // Wave 29W: lazy allocation — the deque only exists once a request
+      // is actually queued.
+      if (pending == null) {
+        pending = new ArrayDeque<>(4);
+      }
+      pending.addFirst(req);
+      // Wave 19 Track 4: the queued leg of the poll word changes here.
+      refreshPollFlags();
     }
-    pending.addFirst(req);
-    // Wave 19 Track 4: the queued leg of the poll word changes here.
-    refreshPollFlags();
   }
 
   boolean hasPendingAsync() {
-    return (pending != null && !pending.isEmpty()) || maskedSlot != null;
+    synchronized (RtsLock.LOCK) {
+      return (pending != null && !pending.isEmpty()) || maskedSlot != null;
+    }
   }
 
   int pendingAsyncCount() {
-    return (pending == null ? 0 : pending.size()) + (maskedSlot == null ? 0 : 1);
+    synchronized (RtsLock.LOCK) {
+      return (pending == null ? 0 : pending.size()) + (maskedSlot == null ? 0 : 1);
+    }
   }
 
   /**
@@ -4651,10 +4661,12 @@ public final class Fiber implements Stack {
    * allocation; caller holds {@link RtsLock#LOCK}.
    */
   void dropSettledMaskedSlot() {
-    AsyncReq s = maskedSlot;
-    // B3: unboxed int comparison (no STATES enum projection on this path).
-    if (s != null && !s.isPending()) {
-      maskedSlot = null;
+    synchronized (RtsLock.LOCK) {
+      AsyncReq s = maskedSlot;
+      // B3: unboxed int comparison (no STATES enum projection on this path).
+      if (s != null && !s.isPending()) {
+        maskedSlot = null;
+      }
     }
   }
 
@@ -4667,18 +4679,22 @@ public final class Fiber implements Stack {
    * [Slice G masked throwTo slot]).
    */
   AsyncReq pollAsync() {
-    if (pending != null) {
-      AsyncReq head = pending.pollFirst();
-      if (head != null) {
-        return head;
+    // Serialized with enqueueAsync under RtsLock.LOCK: the head advance
+    // and a concurrent owner addFirst can no longer interleave.
+    synchronized (RtsLock.LOCK) {
+      if (pending != null) {
+        AsyncReq head = pending.pollFirst();
+        if (head != null) {
+          return head;
+        }
       }
+      if (maskedSlot != null) {
+        AsyncReq s = maskedSlot;
+        maskedSlot = null;
+        return s;
+      }
+      return null;
     }
-    if (maskedSlot != null) {
-      AsyncReq s = maskedSlot;
-      maskedSlot = null;
-      return s;
-    }
-    return null;
   }
 
   /**
@@ -4713,25 +4729,29 @@ public final class Fiber implements Stack {
    * queue (oldest last) and is scrubbed to {@code null} likewise.
    */
   java.util.List<AsyncReq> drainPendingAsync() {
-    AsyncReq slot = maskedSlot;
-    maskedSlot = null;
-    if (pending == null || pending.isEmpty()) {
-      pending = null;
-      if (slot == null) {
-        return List.of();
+    // Whole drain under RtsLock.LOCK: no enqueue/poll may interleave
+    // with the slot take, the deque emptying, or the field scrub.
+    synchronized (RtsLock.LOCK) {
+      AsyncReq slot = maskedSlot;
+      maskedSlot = null;
+      if (pending == null || pending.isEmpty()) {
+        pending = null;
+        if (slot == null) {
+          return List.of();
+        }
+        return new java.util.ArrayList<>(List.of(slot));
       }
-      return new java.util.ArrayList<>(List.of(slot));
+      java.util.ArrayList<AsyncReq> out = new java.util.ArrayList<>(pending.size() + 1);
+      AsyncReq req;
+      while ((req = pending.pollFirst()) != null) {
+        out.add(req);
+      }
+      pending = null;
+      if (slot != null) {
+        out.add(slot);
+      }
+      return out;
     }
-    java.util.ArrayList<AsyncReq> out = new java.util.ArrayList<>(pending.size() + 1);
-    AsyncReq req;
-    while ((req = pending.pollFirst()) != null) {
-      out.add(req);
-    }
-    pending = null;
-    if (slot != null) {
-      out.add(slot);
-    }
-    return out;
   }
 
   /**

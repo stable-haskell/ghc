@@ -52,12 +52,26 @@ public final class AsyncHarness {
   }
 
   public List<String> events() {
-    return List.copyOf(events);
+    // Leaf monitor on the events list itself: record() callers run under
+    // RtsLock (enqueue/deliver sections) or lock-free, and the unsynced
+    // ArrayList add raced carrier polls against owner enqueues. The
+    // monitor is only ever held for the add/copy (RtsLock -> events is
+    // the sole order; nothing acquires RtsLock under it), so the frozen
+    // RtsLock -> BoundTask monitor / harness-bookkeeping order holds and
+    // no BoundTask-monitor -> RtsLock or harness -> RtsLock cycle opens:
+    // BoundTask monitor bodies stay leaf-only and enqueuePrepared's
+    // {@code all} deque monitor wraps deque ops only, released before
+    // any record() call.
+    synchronized (events) {
+      return List.copyOf(events);
+    }
   }
 
   public void record(String event) {
     if (!FAST_RUNTIME) {
-      events.add(event);
+      synchronized (events) {
+        events.add(event);
+      }
     }
   }
 

@@ -3270,67 +3270,64 @@ public final class Scheduler implements Waker {
       prepared = tb.request();
     }
     AsyncHarness h = harnessOf(target);
-    if (prepared != null) {
-      if (prepared.state() == AsyncReq.State.REVOKED) {
-        if (recordTrace) {
-          synchronized (RtsLock.LOCK) {
+    // Enqueue, dispatch-marker check, and the delivery/ready decision are
+    // ONE RtsLock section: marker claims also take this lock, so the
+    // carrier cannot claim the target between the check and tryDeliver
+    // and have its running stack unwound from this thread. Pending
+    // mutation inside enqueuePrepared serializes on the same lock
+    // (Fiber.enqueueAsync; reentrant here). Lock order stays
+    // RtsLock -> BoundTask monitor / harness bookkeeping.
+    synchronized (RtsLock.LOCK) {
+      if (prepared != null) {
+        if (prepared.state() == AsyncReq.State.REVOKED) {
+          if (recordTrace) {
             trace.add("throwto-msg-revoked " + sender.id + " → " + target.id);
           }
+          return;
         }
-        return;
+        h.enqueuePrepared(target, prepared);
+      } else {
+        h.throwTo(target, msg.exception(), "postToOwner", sender);
       }
-      h.enqueuePrepared(target, prepared);
-    } else {
-      h.throwTo(target, msg.exception(), "postToOwner", sender);
-    }
-    // Only the carrier may unwind a bound stack while it is running.
-    if (target.osBound && isDispatchingFiber(target)) return;
-    if (target.raised != null) {
-      // Already raised by a foreign sync path — owner only enqueues.
-      // D-014: never requeue the fiber that is currently dispatching;
-      // its wakeup is the dispatch itself. Pending enqueue, raise
-      // commit, and sender ack proceed untouched.
-      if (isDispatchingFiber(target)) {
-        if (recordTrace) {
-          synchronized (RtsLock.LOCK) {
-            trace.add("throwto-msg-skip-ready-dispatching " + target.id);
-          }
-        }
-      } else if (!ready(target)) {
-        if (recordTrace) {
-          synchronized (RtsLock.LOCK) {
-            trace.add("ready-refuse-after-throwto-msg " + target.id);
-          }
-        }
-      }
-    } else if (AsyncHarness.deliverable(target)) {
-      boolean wasBlocked = target.blockedOn != null;
-      int st = h.tryDeliver(target, "throwto-msg");
-      if (st == Abi.RAISE && (wasBlocked || target.blockedOn == null)) {
-        // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
-        // D-014: same dispatching-fiber guard as above; no
-        // reject-all-RUNNING — queued fibers and YIELD need that state.
+      // Only the carrier may unwind a bound stack while it is running.
+      if (target.osBound && isDispatchingFiber(target)) return;
+      if (target.raised != null) {
+        // Already raised by a foreign sync path — owner only enqueues.
+        // D-014: never requeue the fiber that is currently dispatching;
+        // its wakeup is the dispatch itself. Pending enqueue, raise
+        // commit, and sender ack proceed untouched.
         if (isDispatchingFiber(target)) {
           if (recordTrace) {
-            synchronized (RtsLock.LOCK) {
-              trace.add("throwto-msg-skip-ready-dispatching " + target.id);
-            }
+            trace.add("throwto-msg-skip-ready-dispatching " + target.id);
           }
         } else if (!ready(target)) {
           if (recordTrace) {
-            synchronized (RtsLock.LOCK) {
+            trace.add("ready-refuse-after-throwto-msg " + target.id);
+          }
+        }
+      } else if (AsyncHarness.deliverable(target)) {
+        boolean wasBlocked = target.blockedOn != null;
+        int st = h.tryDeliver(target, "throwto-msg");
+        if (st == Abi.RAISE && (wasBlocked || target.blockedOn == null)) {
+          // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
+          // D-014: same dispatching-fiber guard as above; no
+          // reject-all-RUNNING — queued fibers and YIELD need that state.
+          if (isDispatchingFiber(target)) {
+            if (recordTrace) {
+              trace.add("throwto-msg-skip-ready-dispatching " + target.id);
+            }
+          } else if (!ready(target)) {
+            if (recordTrace) {
               trace.add("ready-refuse-after-throwto-msg " + target.id);
             }
           }
         }
+        // Wave 19 Track 4: tryDeliver may have committed a raise on the target;
+        // refresh its poll word (no-op when the target is queued for dispatch,
+        // which re-syncs at mount).
+        target.refreshPollFlags();
       }
-      // Wave 19 Track 4: tryDeliver may have committed a raise on the target;
-      // refresh its poll word (no-op when the target is queued for dispatch,
-      // which re-syncs at mount).
-      target.refreshPollFlags();
-    }
-    if (recordTrace) {
-      synchronized (RtsLock.LOCK) {
+      if (recordTrace) {
         trace.add("throwto-msg " + sender.id + " → " + target.id);
       }
     }
@@ -6399,9 +6396,25 @@ public final class Scheduler implements Waker {
       // Slice G masked slot: the request is already queued inline on the
       // target (mask-hidden, so no synchronous delivery is possible — the
       // slow path would park here too); publish the sender park exactly
-      // like the slow owner path's blocked arm.
-      ThrowToBlocker.arrangePark(sender, fastBlocker);
+      // like the slow owner path's blocked arm. The delivered check and
+      // the park share one RtsLock section (See Note [ThrowTo Sender
+      // Park-vs-Delivery Atomicity] in throwToOwnerSlow): the target may
+      // unmask and a carrier may deliver between the probe above and
+      // this arm, and that release must not race ahead of the park and
+      // strand the sender. Already delivered: never park, report the
+      // synchronous delivery instead.
+      boolean parked;
+      synchronized (RtsLock.LOCK) {
+        parked = !fastBlocker.request().delivered();
+        if (parked) {
+          ThrowToBlocker.arrangePark(sender, fastBlocker);
+        }
+      }
       RtsCounters.bumpThrowToMaskedSlot();
+      if (!parked) {
+        releaseThrowToSender(sender, target, "delivered");
+        return "delivered";
+      }
       return "blocked";
     }
     if (!slow.onOwner) {
@@ -6517,42 +6530,68 @@ public final class Scheduler implements Waker {
     String result;
     boolean throwNormal = false;
     try {
-      AsyncReq mine = h.throwTo(target, ex, throwToSource(sender), sender);
+      // Direct-owner path: enqueue, marker check, and delivery decision
+      // in ONE RtsLock section (marker claims take the same lock), so a
+      // bound carrier claiming the target in between can never have its
+      // running stack unwound from here. The undelivered sender park
+      // is arranged inside this same section (see Note below); the
+      // carrier's own safe-point poll then delivers and releases it.
+      AsyncReq mine;
       boolean deliveredNow = false;
-      // Bound dispatching target: pending stays on the fiber and the
-      // carrier delivers it at its safe point or BLOCK transition,
-      // releasing the sender there (TD-1) -- never unwind its stack
-      // from this owner thread while the carrier runs it unlocked.
-      boolean dispatchingBound = target.osBound && isDispatchingFiber(target);
-      if (!dispatchingBound && AsyncHarness.deliverable(target)) {
-        boolean wasBlocked = target.blockedOn != null;
-        int st = h.tryDeliver(target, "throwto");
-        if (st == Abi.RAISE) {
-          // Deferred LOST leaves the fiber linked (BLOCKED + waitToken) while a
-          // hand-off/wake is in flight — do not call ready(); the owner drain
-          // enqueues. Throw only when ready refuses a truly stranded state
-          // (unbound / foreign / DONE), not the linked pending-wake case (OU-2).
-          boolean linkedPendingWake =
-              target.state == FiberState.BLOCKED || target.waitToken != null;
-          if ((wasBlocked || target.blockedOn == null) && !linkedPendingWake) {
-            if (!ready(target)) {
-              throw new IllegalStateException(
-                  "ready refused after throwTo deliver fiber=" + target.id);
+      synchronized (RtsLock.LOCK) {
+        mine = h.throwTo(target, ex, throwToSource(sender), sender);
+        // Bound dispatching target: pending stays on the fiber and the
+        // carrier delivers it at its safe point or BLOCK transition,
+        // releasing the sender there (TD-1) -- never unwind its stack
+        // from this owner thread while the carrier runs it unlocked.
+        boolean dispatchingBound = target.osBound && isDispatchingFiber(target);
+        if (!dispatchingBound && AsyncHarness.deliverable(target)) {
+          boolean wasBlocked = target.blockedOn != null;
+          int st = h.tryDeliver(target, "throwto");
+          if (st == Abi.RAISE) {
+            // Deferred LOST leaves the fiber linked (BLOCKED + waitToken) while a
+            // hand-off/wake is in flight — do not call ready(); the owner drain
+            // enqueues. Throw only when ready refuses a truly stranded state
+            // (unbound / foreign / DONE), not the linked pending-wake case (OU-2).
+            boolean linkedPendingWake =
+                target.state == FiberState.BLOCKED || target.waitToken != null;
+            if ((wasBlocked || target.blockedOn == null) && !linkedPendingWake) {
+              if (!ready(target)) {
+                throw new IllegalStateException(
+                    "ready refused after throwTo deliver fiber=" + target.id);
+              }
             }
+            // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
+            deliveredNow = mine.delivered();
           }
-          // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
-          deliveredNow = mine.delivered();
+        }
+        // Wave 19 Track 4: tryDeliver may have committed a raise on a RUNNING
+        // target on another capability; refresh its poll word promptly.
+        target.refreshPollFlags();
+        // Note [ThrowTo Sender Park-vs-Delivery Atomicity]
+        // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        // The undelivered sender park is arranged INSIDE this same
+        // RtsLock section, not after it. Carrier delivery (pollAsync /
+        // tryDeliver) also takes RtsLock, so no delivery can commit and
+        // release the sender between the deliveredNow decision above and
+        // the park: a release that raced ahead of arrangePark would find
+        // sender.blockedOn still null, degrade to a trace-only no-op in
+        // releaseThrowToSender, and strand the sender BLOCKED on a
+        // blocker whose request already delivered. Parking inside the
+        // section orders park-before-release on every interleaving;
+        // arrangePark only mutates wait-index/blockedOn state under the
+        // same (reentrant) lock and never waits or posts here
+        // (postOnLink=false), so the frozen lock order is unchanged.
+        if (!deliveredNow) {
+          ThrowToBlocker blocker = new ThrowToBlocker(this, msg, mine, false);
+          ThrowToBlocker.arrangePark(sender, blocker);
         }
       }
-      // Wave 19 Track 4: tryDeliver may have committed a raise on a RUNNING
-      // target on another capability; refresh its poll word promptly.
-      target.refreshPollFlags();
       if (deliveredNow) {
         result = "delivered";
       } else {
-        // Still pending: park on throwTo Blocker (owner already enqueued; no post).
-        ThrowToBlocker blocker = new ThrowToBlocker(this, msg, mine, false);
-        ThrowToBlocker.arrangePark(sender, blocker);
+        // Still pending and already parked above, inside the lock section
+        // (owner already enqueued; no post).
         if (recordTrace) {
           synchronized (RtsLock.LOCK) {
             trace.add("throwto-block " + sender.id + " target=" + target.id);
@@ -6845,12 +6884,16 @@ public final class Scheduler implements Waker {
     // performs zero allocation here.
     if (target.deferredAsync != null || target.hasPendingAsync()) {
       java.util.ArrayList<AsyncReq> drained = new java.util.ArrayList<>();
-      if (target.deferredAsync != null) {
-        drained.add(target.deferredAsync);
-        target.deferredAsync = null;
+      // Death drain of deferred + pending under RtsLock: serialized
+      // against carrier poll/enqueue on the same pending state.
+      synchronized (RtsLock.LOCK) {
+        if (target.deferredAsync != null) {
+          drained.add(target.deferredAsync);
+          target.deferredAsync = null;
+        }
+        target.deferredLostToken = null;
+        drained.addAll(target.drainPendingAsync());
       }
-      target.deferredLostToken = null;
-      drained.addAll(target.drainPendingAsync());
       for (AsyncReq req : drained) {
         if (req.state() == AsyncReq.State.PENDING) {
           req.claimReleased();
