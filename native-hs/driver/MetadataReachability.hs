@@ -46,27 +46,31 @@ analyzeReachability entry links = do
   let forwarded = forwardedModulesOf bindings
       byModule = bindingsByModule bindings
       staticByModule = staticKeysByModule manifests
-  reached0 <- reach roots bindings constructors (staticDefinitions manifests)
-                 forwarded byModule
-  -- Note [Class-bound forwarding evidence]: a module declaring any
-  -- binding with a "forwarded" key carries class-level GhcForwarders
-  -- evidence whose payload is the SHA-256 of its ENTIRE manifest
-  -- (Linker Note [Checked Forwarding Evidence]), so removing even one
-  -- unreachable binding/static row from a still-reachable forwarded
-  -- module breaks the verified pair. 'reach' therefore expands to
-  -- every binding of a forwarded module once any binding of it is
-  -- visited (their refs/static dependencies are traversed as required
-  -- dependencies), and the module's static_defs row keys join the kept
-  -- set here. The manifest bytes are preserved exactly: no digest is
-  -- recomputed and nothing is re-signed by this driver. Presence of
-  -- the key with any value triggers preservation (fail closed);
-  -- malformed forwarded rows are refused by the original Linker
-  -- validation and are never laundered into an altered pair.
-  let preserved = Set.intersection forwarded
-        (Set.fromList [owner | (key, (owner, _)) <- Map.toList bindings
-                             , Set.member key reached0])
-      reached = Set.union reached0
-        (Set.fromList [k | m <- Set.toList preserved
+      -- Note [Class-bound forwarding evidence]: a module declaring any
+      -- binding with a "forwarded" key carries class-level GhcForwarders
+      -- evidence whose payload is the SHA-256 of its ENTIRE manifest
+      -- (Linker Note [Checked Forwarding Evidence]). Pruning filters
+      -- manifests, never the retained class set, so EVERY forwarded
+      -- module's class may survive even when no binding of it is entry
+      -- reachable; removing any of its binding/static rows would leave
+      -- the retained class bound to a manifest its digest no longer
+      -- matches. Every binding of every forwarded module is therefore
+      -- seeded into the traversal exactly once here (never re-expanded
+      -- per visited row): their refs and static dependencies are
+      -- traversed as required dependencies, so rows the retained
+      -- manifest references in other modules are kept too. The
+      -- module's static_defs row keys then join the kept set below.
+      -- The manifest bytes are preserved exactly: no digest is
+      -- recomputed and nothing is re-signed by this driver. Presence
+      -- of the key with any value triggers preservation (fail
+      -- closed); malformed forwarded rows are refused by the original
+      -- Linker validation and are never laundered into an altered pair.
+      seeds = [k | m <- Set.toList forwarded
+                 , k <- Map.findWithDefault [] m byModule]
+  reached0 <- reach (Set.toList roots ++ seeds) bindings constructors
+                (staticDefinitions manifests)
+  let reached = Set.union reached0
+        (Set.fromList [k | m <- Set.toList forwarded
                          , k <- Map.findWithDefault [] m staticByModule])
       !forcedRoots = forceKeyStrings (Set.toAscList roots)
       !forcedReached = forceKeyStrings (Set.toAscList reached)
@@ -237,11 +241,12 @@ staticDefinitions = Map.map definitions
       Left _ -> defs
     add defs _ = defs
 
-reach :: Set.Set String -> Bindings -> Set.Set String -> Definitions
-      -> Set.Set String -> Map.Map String [String]
+-- | The initial pending list carries roots plus the one-time forwarded
+-- seeds; the traversal itself never expands a module per visited row.
+reach :: [String] -> Bindings -> Set.Set String -> Definitions
       -> Either String (Set.Set String)
-reach roots bindings constructors definitions forwarded byModule =
-  go Set.empty (Set.toList roots)
+reach pending0 bindings constructors definitions =
+  go Set.empty pending0
   where
     go !reached [] = Right reached
     go !reached (key : pending)
@@ -260,14 +265,7 @@ reach roots bindings constructors definitions forwarded byModule =
             work' <- if kindField == Just (JStr "static")
               then staticEdges key owner work
               else Right work
-            -- Note [Class-bound forwarding evidence]: visiting one
-            -- binding of a forwarded module makes the whole module
-            -- required, so enqueue every binding it declares; their
-            -- own refs/static edges are then traversed normally.
-            let work'' = if Set.member owner forwarded
-                         then Map.findWithDefault [] owner byModule ++ work'
-                         else work'
-            go (Set.insert key reached) work''
+            go (Set.insert key reached) work'
 
     reference key work (JObj fields) = case lookup "entity" fields of
       Just (JStr "binding") -> do

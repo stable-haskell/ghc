@@ -352,19 +352,19 @@ analyzeCompactLinks entry links = do
   roots <- rootsForCompact declaring entryKey bindings
   let forwarded = forwardedModulesCompact bindings
       byModule = moduleBindingsCompact bindings
-  reached0 <- reachCompact roots bindings constructors
-                (staticDefinitionsCompact manifests) forwarded byModule
-  -- Note [Class-bound forwarding evidence]: see 'MetadataReachability'.
-  -- A still-reachable forwarded module is preserved whole (every
-  -- binding traversed as a required dependency through 'reachCompact',
-  -- every static_defs row key kept here); no digest is recomputed and
-  -- nothing is re-signed. Presence of the "forwarded" key with any
-  -- value triggers preservation (fail closed).
-  let preserved = Set.intersection forwarded
-        (Set.fromList [owner | (key, (owner, _)) <- Map.toList bindings
-                             , Set.member key reached0])
-      reached = Set.union reached0
-        (Set.fromList [k | m <- Set.toList preserved
+      -- Note [Class-bound forwarding evidence]: see
+      -- 'MetadataReachability'. Every forwarded module is seeded once
+      -- (reachable or not, never re-expanded per row) and every
+      -- static_defs row key of every forwarded module is kept, so the
+      -- retained class keeps its exact original manifest bytes; no
+      -- digest is recomputed and nothing is re-signed. Presence of
+      -- the "forwarded" key with any value triggers preservation.
+      seeds = [k | m <- Set.toList forwarded
+                 , k <- Map.findWithDefault [] m byModule]
+  reached0 <- reachCompact (Set.toList roots ++ seeds) bindings constructors
+                (staticDefinitionsCompact manifests)
+  let reached = Set.union reached0
+        (Set.fromList [k | m <- Set.toList forwarded
                          , k <- Map.findWithDefault [] m (staticKeysCompact manifests)])
       !forcedRoots = forceKeyList (Set.toAscList roots)
       !forcedReached = forceKeyList (Set.toAscList reached)
@@ -519,11 +519,12 @@ staticDefinitionsCompact = Map.map definitions
         Left _ -> defs
     add defs _ = defs
 
-reachCompact :: Set.Set Text.Text -> CBindings -> Set.Set Text.Text -> CDefinitions
-           -> Set.Set Text.Text -> Map.Map Text.Text [Text.Text]
-           -> Either String (Set.Set Text.Text)
-reachCompact roots bindings constructors definitions forwarded byModule =
-  go Set.empty (Set.toList roots)
+-- | The initial pending list carries roots plus the one-time forwarded
+-- seeds; the traversal itself never expands a module per visited row.
+reachCompact :: [Text.Text] -> CBindings -> Set.Set Text.Text -> CDefinitions
+             -> Either String (Set.Set Text.Text)
+reachCompact pending0 bindings constructors definitions =
+  go Set.empty pending0
   where
     go !reached [] = Right reached
     go !reached (key : pending)
@@ -539,12 +540,7 @@ reachCompact roots bindings constructors definitions forwarded byModule =
             work' <- if lookup "kind" fields == Just (CStr "static")
               then staticEdgesCompact key owner work
               else Right work
-            -- Note [Class-bound forwarding evidence]: expand to every
-            -- binding of a forwarded module once one is visited.
-            let work'' = if Set.member owner forwarded
-                         then Map.findWithDefault [] owner byModule ++ work'
-                         else work'
-            go (Set.insert key reached) work''
+            go (Set.insert key reached) work'
 
     referenceCompact key work (CObj fields) = case lookup "entity" fields of
       Just (CStr "binding") -> do
@@ -1414,13 +1410,15 @@ analyzeProjectedDeferred entry items = do
       byModule = Map.fromListWith (++)
                    [(owner, [key]) | (key, (owner, _)) <- Map.toList bindings]
       staticByModule = Map.map Map.keys statics
-  reached0 <- reachProjected roots bindings constructors statics forwarded byModule
-  -- Note [Class-bound forwarding evidence]: see 'MetadataReachability'.
-  let preserved = Set.intersection forwarded
-        (Set.fromList [owner | (key, (owner, _)) <- Map.toList bindings
-                             , Set.member key reached0])
-      reached = Set.union reached0
-        (Set.fromList [k | m <- Set.toList preserved
+      -- Note [Class-bound forwarding evidence]: see
+      -- 'MetadataReachability'. Every forwarded module is seeded once
+      -- (reachable or not, never re-expanded per row) and every static
+      -- row key of every forwarded module is kept.
+      seeds = [k | m <- Set.toList forwarded
+                 , k <- Map.findWithDefault [] m byModule]
+  reached0 <- reachProjected (Set.toList roots ++ seeds) bindings constructors statics
+  let reached = Set.union reached0
+        (Set.fromList [k | m <- Set.toList forwarded
                          , k <- Map.findWithDefault [] m staticByModule])
       !forcedRoots = forceKeyList (Set.toAscList roots)
       !forcedReached = forceKeyList (Set.toAscList reached)
@@ -1449,11 +1447,12 @@ rootsForProjected declaring entryKey bindings = do
     [key] -> Right (Set.fromList [entryKey, key])
     _ -> Left "ambiguous GHC.Internal.TopHandler.flushStdHandles root"
 
-reachProjected :: Set.Set Text.Text -> ProjBindings -> Set.Set Text.Text -> ProjStatDefs
-               -> Set.Set Text.Text -> Map.Map Text.Text [Text.Text]
+-- | The initial pending list carries roots plus the one-time forwarded
+-- seeds; the traversal itself never expands a module per visited row.
+reachProjected :: [Text.Text] -> ProjBindings -> Set.Set Text.Text -> ProjStatDefs
                -> Either String (Set.Set Text.Text)
-reachProjected roots bindings constructors definitions forwarded byModule =
-  go Set.empty (Set.toList roots)
+reachProjected pending0 bindings constructors definitions =
+  go Set.empty pending0
   where
     go !reached [] = Right reached
     go !reached (key : pending)
@@ -1469,12 +1468,7 @@ reachProjected roots bindings constructors definitions forwarded byModule =
             workNext <- if pbKind binding == ProjStaticKind
               then staticEdgesCompact key owner work
               else Right work
-            -- Note [Class-bound forwarding evidence]: expand to every
-            -- binding of a forwarded module once one is visited.
-            let work' = if Set.member owner forwarded
-                        then Map.findWithDefault [] owner byModule ++ workNext
-                        else workNext
-            go (Set.insert key reached) work'
+            go (Set.insert key reached) workNext
 
     referenceCompact key work ref = case ref of
       ProjRefBinding dep -> Right (dep : work)
