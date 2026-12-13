@@ -149,6 +149,72 @@ _FRONTEND_F = frozenset({
 # -frefinement-level-hole-fits=2); bare, glued, signed and
 # non-decimal forms refuse here.
 _REFINEMENT_LEVEL_RE = re.compile(r"-frefinement-level-hole-fits=[0-9]+\Z")
+# Note [lflags205 numeric frontend operands]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The pinned Session.hs registers -dppr-cols and -dunique-increment
+# as IntSuffix (CmdLine parseInt/reads) and -dinitial-unique as
+# Word64Suffix (parseWord64). The production door mirrors the
+# adapter dialect for -dppr-cols in = or joined spelling,
+# both unique seeds = only, decimal payloads -- and rides each
+# admitted token verbatim, in argv order, so GHC's own last-wins
+# parse applies it. Sign follows the downstream type: signed
+# decimal for the two Int operands, unsigned decimal only for the
+# Word64 seed (a sign there is not a Word64 reads spelling GHC can
+# own). Payloads must also fit the type: GHC's reads wraps on
+# overflow, so an out-of-range or very-long-digit payload refuses
+# here fail-closed instead of riding to a wrapped DynFlags value.
+# Bound comparison is on the zero-stripped magnitude, so leading
+# zeros never decide it and no huge int is ever constructed.
+_INT64_MAX_DIGITS = "9223372036854775807"
+_INT64_MIN_MAGNITUDE_DIGITS = "9223372036854775808"
+_WORD64_MAX_DIGITS = "18446744073709551615"
+_SIGNED_DECIMAL_RE = re.compile(r"[+-]?[0-9]+\Z")
+_UNSIGNED_DECIMAL_RE = re.compile(r"[0-9]+\Z")
+
+
+def _magnitude_in_range(digits: str, bound_digits: str) -> bool:
+    magnitude = digits.lstrip("0")
+    if not magnitude:
+        return True
+    return len(magnitude) < len(bound_digits) or (
+        len(magnitude) == len(bound_digits) and magnitude <= bound_digits)
+
+
+def _signed_int64_payload(payload: str) -> bool:
+    if _SIGNED_DECIMAL_RE.fullmatch(payload) is None:
+        return False
+    if payload.startswith("-"):
+        return _magnitude_in_range(payload[1:], _INT64_MIN_MAGNITUDE_DIGITS)
+    return _magnitude_in_range(payload.lstrip("+"), _INT64_MAX_DIGITS)
+
+
+def _word64_payload(payload: str) -> bool:
+    return (not payload.startswith(("+", "-"))
+            and _UNSIGNED_DECIMAL_RE.fullmatch(payload) is not None
+            and _magnitude_in_range(payload, _WORD64_MAX_DIGITS))
+
+
+def _full_period_increment(payload: str) -> bool:
+    # GHC genSym masks the counter to a power-of-two range. An odd
+    # step preserves the full period, including reverse traversal.
+    return _signed_int64_payload(payload) and payload[-1] in "13579"
+
+
+_NUMERIC_OPERAND_PREFIXES = (
+    ("-dppr-cols=", _signed_int64_payload),
+    ("-dppr-cols", _signed_int64_payload),
+    ("-dunique-increment=", _full_period_increment),
+    ("-dinitial-unique=", _word64_payload),
+)
+
+
+def _numeric_operand_flag(token: str) -> bool:
+    for prefix, payload_ok in _NUMERIC_OPERAND_PREFIXES:
+        if token.startswith(prefix):
+            return payload_ok(token[len(prefix):])
+    return False
+
+
 _PACKAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
 # Adapter package-renaming grammar (_PACKAGE_SUFFIX_RE in
 # ghc_testsuite_compiler_adapter.py), mirrored exactly for the
@@ -713,7 +779,8 @@ def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
             preserved.append(token)
         elif token in _FRONTEND_F or token in _ALWAYS_FLAGS \
                 or _EXTENSION_RE.fullmatch(token) \
-                or _REFINEMENT_LEVEL_RE.fullmatch(token):
+                or _REFINEMENT_LEVEL_RE.fullmatch(token) \
+                or _numeric_operand_flag(token):
             preserved.append(token)
         elif token.startswith(("-W", "-fwarn-", "-fno-warn-")):
             # Same shared warning grammar as the --make door below.
@@ -1063,7 +1130,8 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         elif token in ("-ddump-hi", "-ddump-mstg", "-ddump-stg-final"):
             preserved.append(token)
         elif token in _FRONTEND_F or _EXTENSION_RE.fullmatch(token) \
-                or _REFINEMENT_LEVEL_RE.fullmatch(token):
+                or _REFINEMENT_LEVEL_RE.fullmatch(token) \
+                or _numeric_operand_flag(token):
             preserved.append(token)
         elif token in _ALWAYS_FLAGS:
             preserved.append(token)

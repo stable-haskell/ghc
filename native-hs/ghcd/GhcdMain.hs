@@ -1944,6 +1944,70 @@ refinementLevelFlag :: String -> Bool
 refinementLevelFlag a = case stripPrefix "-frefinement-level-hole-fits=" a of
   Just p -> not (null p) && all (\c -> '0' <= c && c <= '9') p
   Nothing -> False
+
+-- Note [lflags205 numeric frontend operands]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned @Session.hs@ registers @-dppr-cols@ and
+-- @-dunique-increment@ as @IntSuffix@ (@CmdLine@ @parseInt@\/
+-- @reads@) and @-dinitial-unique@ as @Word64Suffix@
+-- (@parseWord64@). This predicate starts with the testsuite adapter
+-- dialect -- @-dppr-cols@ in @=@ or joined spelling, both
+-- unique seeds @=@-only, decimal payloads -- and rides admitted
+-- tokens verbatim, in argv order, into 'ccFrontendFlags', so the
+-- pinned session's own last-wins @parseDynamicFlags@ applies them
+-- (the seeds reach @initUniqSupply@ there). Sign follows the
+-- downstream type: signed decimal for the two @Int@ operands,
+-- unsigned decimal only for the @Word64@ seed (a sign there is not
+-- a @Word64@ @reads@ spelling GHC can own). Payloads must also fit
+-- the type: @reads@ wraps on overflow, so out-of-range and
+-- very-long-digit payloads refuse here fail-closed instead of
+-- riding to a wrapped @DynFlags@ value. Bounds compare the
+-- zero-stripped magnitude (64-bit @Int@\/@Word64@ machine model),
+-- so leading zeros never decide the verdict and no unbounded
+-- numeric conversion is ever performed. Never on the @--run@ door
+-- ('runFrontendFlag').
+decimalMagnitudeInRange :: String -> String -> Bool
+decimalMagnitudeInRange boundDigits digits =
+  case dropWhile (== '0') digits of
+    [] -> True
+    magnitude -> length magnitude < length boundDigits
+              || (length magnitude == length boundDigits
+                  && magnitude <= boundDigits)
+
+isDecimalDigit :: Char -> Bool
+isDecimalDigit c = '0' <= c && c <= '9'
+
+signedInt64Payload :: String -> Bool
+signedInt64Payload payload =
+  case payload of
+    '-' : ds -> not (null ds) && all isDecimalDigit ds
+             && decimalMagnitudeInRange "9223372036854775808" ds
+    '+' : ds -> not (null ds) && all isDecimalDigit ds
+             && decimalMagnitudeInRange "9223372036854775807" ds
+    ds -> not (null ds) && all isDecimalDigit ds
+       && decimalMagnitudeInRange "9223372036854775807" ds
+
+word64Payload :: String -> Bool
+word64Payload payload =
+  not (null payload) && all isDecimalDigit payload
+  && decimalMagnitudeInRange "18446744073709551615" payload
+
+-- The pinned genSym masks the global counter to uNIQUE_BITS. Only
+-- odd increments traverse every value before repeating. In particular,
+-- zero and multiples of the modulus repeat on the very next request.
+-- Check the decimal units digit after validating the signed operand.
+fullPeriodIncrement :: String -> Bool
+fullPeriodIncrement p = signedInt64Payload p && case reverse p of
+  d : _rest -> d `elem` ("13579" :: String)
+  [] -> False
+
+numericOperandFlag :: String -> Bool
+numericOperandFlag a
+  | Just p <- stripPrefix "-dppr-cols=" a = signedInt64Payload p
+  | Just p <- stripPrefix "-dppr-cols" a = signedInt64Payload p
+  | Just p <- stripPrefix "-dunique-increment=" a = fullPeriodIncrement p
+  | Just p <- stripPrefix "-dinitial-unique=" a = word64Payload p
+  | otherwise = False
 #endif
 
 frontendFlag :: String -> Bool
@@ -1996,6 +2060,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-Werror=compat", "-dno-debug-output"
                           , "-v0", "-v", "-v1", "-v2", "-v3", "-w" ]
               || refinementLevelFlag a
+              || numericOperandFlag a
               || isWarningFlag a
 #else
 frontendFlag _ = False
