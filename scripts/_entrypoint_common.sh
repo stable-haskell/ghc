@@ -507,17 +507,17 @@ entry_find_boot_receipt() {
 # digest boot_archive_stamp.py computes over the current unified
 # toolchain sources (INV-COMP-008). Cached per shell; empty on failure.
 entry_live_boot_epoch() {
-  local repo helper out live
+  local boot_repo helper out live
   if [[ "${ENTRY_LIVE_BOOT_EPOCH_TRIED:-}" == "1" ]]; then
     printf '%s\n' "${ENTRY_LIVE_BOOT_EPOCH:-}"
     return 0
   fi
   ENTRY_LIVE_BOOT_EPOCH_TRIED=1
   ENTRY_LIVE_BOOT_EPOCH=""
-  repo="$(entry_repo_root)" || return 0
-  helper="${repo}/scripts/boot_archive_stamp.py"
+  boot_repo="$(entry_repo_root)" || return 0
+  helper="${boot_repo}/scripts/boot_archive_stamp.py"
   [[ -f "${helper}" ]] || return 0
-  out="$(python3 "${helper}" compute --root "${repo}" 2>/dev/null)" || return 0
+  out="$(python3 "${helper}" compute --root "${boot_repo}" 2>/dev/null)" || return 0
   live="$(printf '%s\n' "${out}" \
     | grep -o -E '"compiler_rts_source_sha256"[[:space:]]*:[[:space:]]*"[0-9a-f]{64}"' \
     | grep -o -E '[0-9a-f]{64}' | head -n 1)" || live=""
@@ -545,7 +545,7 @@ entry_stamp_token() {
 # the jvm/ mtime check in entry_check_jvm_build_fresh. Returns 0
 # iff acceptable.
 entry_boot_receipt_legit() {
-  local receipt="$1" name token live commit head repo
+  local receipt="$1" name token live commit head boot_repo
   name="$(basename "${receipt}")"
   case "${name}" in
     .boot-epoch.sha256)
@@ -560,8 +560,8 @@ entry_boot_receipt_legit() {
     *.json)
       commit="$(grep -o -E '"commit"[[:space:]]*:[[:space:]]*"[0-9a-f]{40}"' "${receipt}" 2>/dev/null | grep -o -E '[0-9a-f]{40}' | head -n 1)" || commit=""
       if [[ -n "${commit}" ]]; then
-        repo="$(entry_repo_root)" || return 1
-        head="$(git -C "${repo}" rev-parse HEAD 2>/dev/null || true)"
+        boot_repo="$(entry_repo_root)" || return 1
+        head="$(git -C "${boot_repo}" rev-parse HEAD 2>/dev/null || true)"
         [[ -z "${head}" || "${commit}" == "${head}" ]]
       else
         return 0
