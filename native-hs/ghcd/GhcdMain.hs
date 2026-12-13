@@ -486,7 +486,15 @@ main = do
 -- door, expand only the compiler portion (before the first @--@);
 -- the guest argv after it is appended byte-for-byte. A @--@ that
 -- arrives from an expanded compiler response file becomes the
--- separator, with the raw guest tail following it verbatim.
+-- separator only when the raw argv carries no explicit @--@ of its
+-- own: with both present the boundary is ambiguous (response-file
+-- tokens after its @--@ would silently become guest argv and the
+-- explicit separator vanish), so expansion refuses early with no
+-- stdout instead of guessing which boundary starts the guest argv.
+-- Pinned @GHC.Internal.ResponseFile.expandResponse@ is
+-- single-level (file contents are unescaped, never re-scanned for
+-- @\@file@ tokens), so a response-file-supplied boundary's tail
+-- stays literal guest argv, exactly like the raw tail.
 -- See Note [Goal 0037 --run production door].
 expandModeArgs :: [String] -> IO [String]
 expandModeArgs raw@("--run" : _rest) = do
@@ -497,7 +505,16 @@ expandModeArgs raw@("--run" : _rest) = do
   expanded <- expandResponse pre
   case break (== "--") expanded of
     (ePre, []) -> pure (ePre ++ rest)
-    (ePre, _sep : after) -> pure (ePre ++ "--" : after ++ progArgs)
+    (ePre, _sep : after)
+      | null rest -> pure (ePre ++ "--" : after ++ progArgs)
+      | otherwise -> do
+          hPutStrLn stderr
+            ("--run: ambiguous '--' boundary: response-file expansion "
+             ++ "introduced a '--' token before the explicit '--' "
+             ++ "separator; refusing to guess which boundary starts "
+             ++ "the guest argv (drop the '--' from the response "
+             ++ "file or from the command line)")
+          exitFailure
 expandModeArgs raw = expandResponse raw
 
 -- | Whether argv names the explicit @--run@ door (first token).
