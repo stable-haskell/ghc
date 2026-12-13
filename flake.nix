@@ -76,9 +76,7 @@
           jdk = pkgs.temurin-bin-25;
           bcprov-jdk18on-1-83 = bcprovJdk18on183;
           ghc-jvm-rts = jvmModules.ghc-jvm-rts;
-          ghc-jvm-compiler = jvmModules.ghc-jvm-compiler;
           ghc-jvm-rts-test = jvmModules.ghc-jvm-rts-test;
-          ghc-jvm-compiler-test = jvmModules.ghc-jvm-compiler-test;
           bootstrap-ghc = pkgs.haskell.compiler.ghc984;
           native-ghc = nativeGhc;
           ghc-hackage-offline-tarballs = (pkgs.callPackage ./nix/native-ghc.nix {

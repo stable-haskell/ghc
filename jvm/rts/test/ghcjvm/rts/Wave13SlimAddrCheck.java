@@ -562,7 +562,48 @@ public final class Wave13SlimAddrCheck {
     Weak.resetForTest();
   }
 
-  /** 2-lane trampolines + Fiber unboxed return + AddrAbiLowering presence. */
+  /**
+   * Behavioral contract of the calls the production emitter emits.
+   * Regression: {@code lane.lowering} previously passed on a reflective
+   * method probe or a CWD-relative source-file existence check for the
+   * removed {@code ghcjvm.compiler.AddrAbiLowering}, guaranteeing nothing
+   * about emitted code. Positive: {@code int2Addr#}/{@code addr2Int#}
+   * bit-exactness and {@code box} round-trips for every profile.
+   * Negative: closed native and unknown owners fail closed.
+   */
+  private static boolean productionAddrContract(NativeSegment seg) throws Exception {
+    Addr pure = Addr.pure(0x1122334455667788L);
+    boolean int2Addr = pure.token == 0x1122334455667788L && pure.owner == null
+        && pure.profile() == Addr.Profile.PURE && Addr.pure(0L) == Addr.nullAddr()
+        && Addr.box(null, 0x1122334455667788L).token == 0x1122334455667788L;
+    check("prod.int2addr-addr2int", int2Addr, "pure/token/singleton drift");
+    byte[] bytes = {1, 2, 3};
+    Addr statik = Addr.staticBytes(bytes);
+    Object closure = new Con.C0(Info.constructor("Slim.Prod", 1, new byte[] {Abi.REP_WORD}));
+    Addr managed = HeapAddrOps.fromValue(closure);
+    Addr[] samples = {pure, Addr.nativeAddr(seg, 8L), statik, managed};
+    boolean roundTrip = true;
+    for (Addr a : samples) {
+      Addr b = Addr.box(a.owner, a.token);
+      roundTrip &= b.owner == a.owner && b.token == a.token && b.eq(a)
+          && b.profile() == a.profile();
+    }
+    roundTrip &= Addr.box(bytes, 3L).owner == bytes;
+    check("prod.box-roundtrip", roundTrip, "box round-trip drift");
+    boolean addr2Int = Addr.nativeAddr(seg, 8L).token == 8L && statik.token == 0L
+        && Addr.box(bytes, 3L).token == 3L && managed.token == 0L;
+    check("prod.addr2int", addr2Int, "token is not the addr2Int# value");
+    NativeSegment closed = new NativeSegment(8);
+    closed.close();
+    boolean closedRefused = refusedOf(() -> Addr.box(closed, 0L)).startsWith("REFUSED");
+    check("prod.box-closed-refused", closedRefused, "closed owner admitted by box");
+    boolean unknownRefused =
+        refusedOf(() -> Addr.box(new Object(), 1L).profile()).startsWith("REFUSED");
+    check("prod.box-unknown-refused", unknownRefused, "unknown owner admitted by box");
+    return int2Addr && roundTrip && addr2Int && closedRefused && unknownRefused;
+  }
+
+  /** 2-lane trampolines + Fiber unboxed return + production Addr# contract. */
   private static void twoLaneTrampolines() throws Exception {
     try (NativeSegment seg = new NativeSegment(64)) {
       Fiber f = freshFiber();
@@ -649,16 +690,12 @@ public final class Wave13SlimAddrCheck {
       check("lane.box", boxed.profile() == Addr.Profile.NATIVE && boxed.owner == seg
           && boxed.token == 12L, "box");
       check("lane.box-null", Addr.box(null, 0L) == Addr.nullAddr(), "box null");
-      // AddrAbiLowering presence: loadable when the compiler is on the
-      // classpath; otherwise the source file must exist (integration wires it).
-      boolean loweringOk;
-      try {
-        Class<?> lowering = Class.forName("ghcjvm.compiler.AddrAbiLowering");
-        loweringOk = lowering.getMethod("addr2WorkerName", int.class) != null;
-      } catch (ClassNotFoundException e) {
-        loweringOk = new java.io.File("jvm/compiler/src/ghcjvm/compiler/AddrAbiLowering.java").exists();
-      }
-      check("lane.lowering", loweringOk, "AddrAbiLowering missing");
+      // Production Addr# lowering contract (the retired Java emitter's
+      // AddrAbiLowering only supplied names/fragments; the production
+      // Haskell emitter now emits exactly these RTS calls: int2Addr# ->
+      // Addr.pure, addr2Int# -> getfield Addr.token, and the 2-lane
+      // trampolines rebox via Addr.box). Pin that behavior, not presence.
+      check("lane.lowering", productionAddrContract(seg), "production Addr# contract");
     }
   }
 

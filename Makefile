@@ -12,8 +12,8 @@ export BUILD_ROOT
 LOCAL_CHECK_TIMEOUT ?= timeout -k 10 300
 
 .PHONY: oracle-gcroot frontend frontend-build frontend-test jvm jvm-fast protect-gcroots \
-  rts-build rts-build-fast rts-test compiler-build compiler-build-fast compiler-test \
-  compiler-test-build compiler-test-build-fast rts-iface-check rts-xsfill-check rts-mutation-check \
+  rts-build rts-build-fast rts-test compiler-test \
+  rts-iface-check rts-xsfill-check rts-mutation-check \
   conformance-mutation-check \
   array-mutation-check \
   rts-wait-litmus check-rts-conc w1.1-r3-evidence jar-hello prepare-demo prepare-demo-stage prepare-demo-tools install-demo-resources install-demo install-demo-java install-demo-native install-native-cli install-native-envelope install-native-command supervisor-build native-jar-build native-jar-check-build native-jar-prunecheck-build native-jar-cliprunecheck-build native-word64-cast-check-build native-int64-word64-cast-check-build native-int64-arithmetic-literal-check-build native-int64-chain-check-build native-int64-equalitycase-check-build native-int64-predicate-literal-check-build native-int64-shift-check-build native-int64-shift-literal-check-build native-word64-arithmetic-literal-check-build native-word64-bit-literal-check-build native-word64-equalitycase-check-build native-word64-predicate-literal-check-build native-word64-shift-check-build native-word64-shift-literal-check-build native-int64-ordercase-check-build native-word64-ordercase-check-build native-sized-word-cast-check-build native-sized-int-cast-check-build native-sized-int-negate-check-build native-sized-word-bit-check-build native-sized-int-negate-route-check-build native-sized-word-bit-route-check-build native-int-case-tree-check-build native-word-case-tree-check-build native-int64-case-tree-check-build native-word64-case-tree-check-build native-sized-int-case-tree-check-build native-int-bit-case-tree-check-build native-word-bit-case-tree-check-build native-word64-bit-case-tree-check-build native-sized-word-case-tree-check-build native-sized-word-bit-case-tree-check-build native-sized-word-complement-check-build native-sized-word-shift-check-build native-sized-int-shift-check-build native-int-narrow-check-build native-word-narrow-check-build native-word-chain-check-build native-int8-arithmetic-check-build native-word8-arithmetic-check-build native-int16-32-arithmetic-check-build native-word16-32-arithmetic-check-build native-float-add-check-build native-double-add-check-build native-float-mul-check-build native-double-mul-check-build native-float-div-check-build native-double-div-check-build native-fp-compare-check-build native-fp-compare-emit-check-build native-fp-compare-case-check-build native-fp-compare-case-route-check-build native-int-nontail-call-shape-check-build native-int-nontail-frame-check-build native-int-nontail-codec-check-build native-fp-negate-check-build native-fp-negate-route-check-build native-fp-bitcast-check-build native-fp-bitcast-route-check-build native-fp-abs-check-build native-fp-abs-route-check-build native-fp-subtract-check-build native-fp-subtract-route-check-build native-word-byte-swap-check-build native-word-byte-swap-route-check-build native-word-bit-reverse-check-build native-word-bit-reverse-native-check-build native-word-bit-reverse-native-route-check-build native-word-bit-reverse-wide-check-build native-word-bit-reverse-wide-route-check-build native-word-bit-reverse-route-check-build native-char-predicate-check-build native-char-ord-check-build native-char-chr-check-build native-char-chr-route-check-build native-float-add-literal-check-build native-float-add-literal-route-check-build native-double-add-literal-check-build native-double-add-literal-route-check-build native-float-mul-literal-check-build native-float-mul-literal-route-check-build native-double-mul-literal-check-build native-double-mul-literal-route-check-build native-float-div-literal-check-build native-float-div-literal-route-check-build native-double-div-literal-check-build native-double-div-literal-route-check-build native-word-quot-rem-check-build native-int-quot-rem-check-build native-int-quot-rem-route-check-build native-sized-word-arithmetic-literal-check-build native-char-predicate-literal-check-build native-sized-int-arithmetic-literal-check-build native-boot-validation-check-build native-boot-validator-cli-check-build native-boot-validator-run-check-build native-boot-validator-sandbox-check-build native-boot-validator-policy-check-build native-word-pop-count-check-build native-word-pop-count-route-check-build native-word-ctz-check-build native-word-ctz-route-check-build native-word-clz-check-build native-word-clz-route-check-build native-word-clz8-check-build native-word-clz8-route-check-build native-word8-predicate-check-build native-int8-predicate-check-build native-word16-32-predicate-check-build native-int16-32-predicate-check-build native-int64-arithmetic-check-build native-word64-arithmetic-check-build native-word-ordercase-check-build native-word64-bit-check-build native-int64-predicate-check-build native-word64-predicate-check-build native-int64-negate-check-build native-word64-not-check-build native-resource-digest-batch-check-build native-pipeline-timing-check-build native-canonical-depth-check-build native-prune-stage-java-check-build native-jar-autoplancheck-build native-jar-outcomecheck-build native-jar-localmodulecheck-build native-jar-clioutcomecheck-build native-plan-targetaccept-check-build native-plan-encoder-build native-plan-route-check-build native-plan-auto-check-build native-plan-auto-ast-check-build native-plan-target-lookup-check-build native-full-validation-check-build native-int-arithmetic-check-build native-int-predicate-check-build native-int-chain-check-build native-int-chain-three-check-build native-int-ordercase-check-build native-int-negate-check-build native-word-check-build native-word-complement-check-build native-word-literal-check-build native-word-cast-check-build native-schema-probe-build native-schema-probecheck-build native-schema-workcheck-build native-word-bit-check-build native-word-bit-literal-check-build native-int-bit-check-build native-int-bit-literal-check-build native-int64-to-int-check-build native-int-shift-literal-check-build native-int-shift-check-build native-word-shift-literal-check-build native-word-shift-check-build native-word-equality-check-build native-word-order-check-build native-int-arithmetic-literal-check-build native-int-complement-check-build native-int-predicate-literal-check-build native-word-predicate-literal-check-build native-int-to-int64-check-build \
@@ -708,9 +708,6 @@ native-s0-oracle-probe-check: native-s0-oracle-probe-check-build ## Run the nati
 # Each target writes only its own subtree under $(BUILD_ROOT)/jvm/ via atomic rename.
 rts-build-fast: ## Host-javac RTS into $(BUILD_ROOT)/jvm/rts (atomic; no sibling wipe)
 	@$(PYTHON) scripts/jvm_module_build_fast.py rts
-
-compiler-build-fast: validator-build-fast ## Host-javac compiler into $(BUILD_ROOT)/jvm/compiler (requires rts-build-fast)
-	@$(PYTHON) scripts/jvm_module_build_fast.py compiler
 
 .PHONY: compiler-envelope-long-check
 compiler-envelope-long-check: compiler-build-fast ## Check signed-int64 method transport; METHOD_ENVELOPE_JSON=<native-produced Float envelope>
@@ -3142,7 +3139,7 @@ native-classfile-writer-check: native-classfile-writer-check-build rts-build ## 
 	timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" </dev/null; \
 	OUT="$(BUILD_ROOT)/tmp/native-classfile-writer-jvm"; rm -rf "$$OUT"; mkdir -p "$$OUT/classes" "$$OUT/emit"; \
 	$(LOCAL_CHECK_TIMEOUT) "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" --emit-arithmetic-dir "$$OUT/emit" </dev/null; \
-	timeout -k 60 600 javac --release 25 -Xlint:all -Werror -cp "$(BUILD_ROOT)/jvm/rts" -d "$$OUT/classes" jvm/compiler/test/ghcjvm/compiler/finished/NativeClassFileWriterJvmCheck.java; \
+	timeout -k 60 600 javac --release 25 -Xlint:all -Werror -cp "$(BUILD_ROOT)/jvm/rts" -d "$$OUT/classes" jvm/rts/test/ghcjvm/compiler/finished/NativeClassFileWriterJvmCheck.java; \
 	timeout -k 10 300 java -Xmx1g -Xverify:all -XX:ActiveProcessorCount=4 -cp "$$OUT/classes:$(BUILD_ROOT)/jvm/rts:$$OUT/emit" ghcjvm.compiler.finished.NativeClassFileWriterJvmCheck "$$OUT/emit" </dev/null
 
 .PHONY: check-cli-help
@@ -5615,17 +5612,8 @@ rts-test-build-fast: ## Host-javac RTS tests into $(BUILD_ROOT)/jvm/rts-test
 rts-build: ## Nix-pinned RTS (temurin-bin-25) installed under $(BUILD_ROOT)/jvm/rts
 	@$(PYTHON) scripts/jvm_module_install_nix.py rts
 
-compiler-build: rts-build ## Nix-pinned compiler installed under $(BUILD_ROOT)/jvm/compiler
-	@$(PYTHON) scripts/jvm_module_install_nix.py compiler
-
 rts-test-build: rts-build ## Nix-pinned RTS test classes under $(BUILD_ROOT)/jvm/rts-test
 	@$(PYTHON) scripts/jvm_module_install_nix.py rts-test
-
-compiler-test-build-fast: ## Host-javac compiler tests into $(BUILD_ROOT)/jvm/compiler-test
-	@$(PYTHON) scripts/jvm_module_build_fast.py compiler-test
-
-compiler-test-build: compiler-build ## Nix-pinned compiler tests under $(BUILD_ROOT)/jvm/compiler-test
-	@$(PYTHON) scripts/jvm_module_install_nix.py compiler-test
 
 rts-test: rts-test-build ## Run RTS Java harnesses (SelfCheck when present)
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.SelfCheck
@@ -5733,7 +5721,7 @@ rts-wo-w42-hotspot-fastpath-check: rts-build-fast rts-test-build-fast ## WO-W42 
 	@ulimit -t 60 && timeout -k 5 120 java -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave42O1CatchUnwindCheck </dev/null
 
 .PHONY: rts-wave-perf-check
-rts-wave-perf-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run Perf Wave 4..11 and Defects RTS regression suites
+rts-wave-perf-check: rts-build-fast rts-test-build-fast ## Run Perf Wave 4..11 and Defects RTS regression suites
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.BigNatBridgePerfCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave4ByteArrayConcurrencyCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave5RtsPerfCheck </dev/null
@@ -5763,8 +5751,6 @@ rts-wave-perf-check: rts-build-fast compiler-build-fast rts-test-build-fast ## R
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10PapApplyCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10IntegerPathsCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10ForeignBoundaryCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10MVarFastPathCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10MVarFastPathCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave11BigNatPerfCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave11FfiCriticalCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave11ContinuationSliceCheck </dev/null
@@ -5787,15 +5773,20 @@ rts-wave-perf-check: rts-build-fast compiler-build-fast rts-test-build-fast ## R
 	@mkdir -p "$(BUILD_ROOT)/tmp/w15-leyden"
 	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15LeydenShardsValhallaTruffleCheck "$(BUILD_ROOT)/tmp/w15-leyden" </dev/null
 
+.PHONY: rts-wave-perf-compiler-pending-retirement-check
+rts-wave-perf-compiler-pending-retirement-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Pending retirement (Goal 0037): Wave10 MVar fast-path legs reflectively drive ghcjvm.compiler.* classes; isolated from rts-wave-perf-check, delete with jvm/compiler
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10MVarFastPathCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10MVarFastPathCheck </dev/null
+
 .PHONY: rts-wave15-check
-rts-wave15-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run Wave 15 RTS checks (hidden-class Pap spec, CoW prompt stacks, Leyden/valhalla/Truffle)
+rts-wave15-check: rts-build-fast rts-test-build-fast ## Run Wave 15 RTS checks (hidden-class Pap spec, CoW prompt stacks, Leyden/valhalla/Truffle)
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15HiddenClassPapSpecCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15CowPromptStackCheck </dev/null
 	@mkdir -p "$(BUILD_ROOT)/tmp/w15-leyden"
 	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15LeydenShardsValhallaTruffleCheck "$(BUILD_ROOT)/tmp/w15-leyden" </dev/null
 
 .PHONY: rts-wave16-check
-rts-wave16-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run Wave 16 RTS checks (FFI leaf verifier+indy, Pap direct+clone, ByteArray litmus/simd, BigNat+Ratio, intrusive Weak)
+rts-wave16-check: rts-build-fast rts-test-build-fast ## Run Wave 16 RTS checks (FFI leaf verifier+indy, Pap direct+clone, ByteArray litmus/simd, BigNat+Ratio, intrusive Weak)
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave16FfiLeafVerifierAndIndyCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave16PapDirectAndCombinatorCloneCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave16PapDirectAndCombinatorCloneCheck </dev/null
@@ -5805,7 +5796,7 @@ rts-wave16-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run 
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave16IntrusiveWeakCheck </dev/null
 
 .PHONY: rts-wave17-check
-rts-wave17-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Run Wave 17 RTS checks (CatchFrame range-unwind skips, lock-free MVar, pooled StmTxn)
+rts-wave17-check: rts-build-fast rts-test-build-fast ## Run Wave 17 RTS checks (CatchFrame range-unwind skips, lock-free MVar, pooled StmTxn)
 	@ulimit -t 120 && timeout -k 5 240 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave17CatchMVarStmCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20PapCoalesceAndCombinatorWidenCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20PapCoalesceAndCombinatorWidenCheck </dev/null
@@ -5815,10 +5806,13 @@ rts-wave19-inline-con-tag-check: rts-build-fast rts-test-build-fast ## Run Wave 
 	@ulimit -t 120 && timeout -k 5 300 java --enable-native-access=ALL-UNNAMED -XX:+UseCompactObjectHeaders -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave19InlineConTagAndThunkCheck </dev/null
 
 .PHONY: rts-wave20-check
-rts-wave20-check: rts-build-fast compiler-build-fast rts-test-build-fast compiler-test-build-fast ## Run Wave 20 RTS checks (Pap coalescing extension + widened CombinatorSpecializer; lock-free Thunk.publish, guarded quot/rem, unwind snapshot cache, Fiber stack pool, fast timeout)
+rts-wave20-check: rts-build-fast rts-test-build-fast ## Run Wave 20 RTS checks (Pap coalescing extension + widened CombinatorSpecializer; lock-free Thunk.publish, guarded quot/rem, unwind snapshot cache, Fiber stack pool, fast timeout)
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20PapCoalesceAndCombinatorWidenCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20PapCoalesceAndCombinatorWidenCheck </dev/null
 	@ulimit -t 120 && timeout -k 5 240 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20ThunkOptimisticAndUnwindCheck </dev/null
+
+.PHONY: rts-wave20-compiler-pending-retirement-check
+rts-wave20-compiler-pending-retirement-check: rts-build-fast compiler-build-fast rts-test-build-fast compiler-test-build-fast ## Pending retirement (Goal 0037): Wave20 compiler leg isolated from rts-wave20-check, delete with jvm/compiler
 	@mkdir -p "$(BUILD_ROOT)/tmp"
 	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20ThunkOptimisticAndUnwindCheck </dev/null
 
@@ -5883,11 +5877,15 @@ compiler-wave17-check: rts-build-fast compiler-build-fast compiler-test-build-fa
 	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave17SccSupermethodCheck </dev/null
 
 .PHONY: rts-wave18-check
-rts-wave18-check: rts-build-fast compiler-build-fast rts-test-build-fast compiler-test-build-fast ## Run Wave 18 checks (frontend co-tuning + memchr, Truffle PE + Valhalla multi-return, native-hs parity and warm daemon)
+rts-wave18-check: rts-build-fast rts-test-build-fast ## Run Wave 18 checks (frontend co-tuning + memchr, Truffle PE + Valhalla multi-return, native-hs parity and warm daemon)
 	@mkdir -p "$(BUILD_ROOT)/tmp/w18-tv"
 	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave18TrufflePeAndValhallaMultiReturnCheck "$(BUILD_ROOT)/tmp/w18-tv" </dev/null
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave18FrontendCoTuningAndMemchrCheck </dev/null
 	@timeout -k 60 1800 $(PYTHON) -B -u -m unittest tests/e2e/test_wave18_native_hs_parity_and_warm_daemon.py -v </dev/null
+
+.PHONY: rts-wave18-compiler-pending-retirement-check
+rts-wave18-compiler-pending-retirement-check: rts-build-fast compiler-build-fast rts-test-build-fast compiler-test-build-fast ## Pending retirement (Goal 0037): Wave18 compiler leg isolated from rts-wave18-check, delete with jvm/compiler
+	@mkdir -p "$(BUILD_ROOT)/tmp/w18-tv"
+	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave18FrontendCoTuningAndMemchrCheck </dev/null
 
 .PHONY: compiler-wave18-check
 compiler-wave18-check: rts-build-fast compiler-build-fast compiler-test-build-fast rts-test-build-fast ## Run Wave 18 checks (frontend co-tuning + memchr, Truffle PE + Valhalla multi-return, native-hs parity and warm daemon)
@@ -6330,11 +6328,11 @@ jstg-build: ## JSTG validator is pure Python; nothing to build
 
 jstg-test: jstg2-tests ## Alias
 
-jvm-fast: rts-build-fast compiler-build-fast rts-test-build-fast ## Fast host-javac path into $(BUILD_ROOT)/jvm/
-	@echo "jvm-fast: $(BUILD_ROOT)/jvm/ghc-jvm-rts.jar $(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar"
+jvm-fast: rts-build-fast rts-test-build-fast ## Fast host-javac path into $(BUILD_ROOT)/jvm/
+	@echo "jvm-fast: $(BUILD_ROOT)/jvm/ghc-jvm-rts.jar"
 
-jvm: rts-build compiler-build rts-test-build ## Nix-pinned JVM modules under $(BUILD_ROOT)/jvm/ (no shared wipe)
-	@echo "jvm: $(BUILD_ROOT)/jvm/ghc-jvm-rts.jar $(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar"
+jvm: rts-build rts-test-build ## Nix-pinned JVM modules under $(BUILD_ROOT)/jvm/ (no shared wipe)
+	@echo "jvm: $(BUILD_ROOT)/jvm/ghc-jvm-rts.jar"
 
 jstg2-tests: ## Goal 0022 AC4: the independent JSTG v2 validator's tests and rule fixtures (run inside nix develop)
 	@$(PYTHON) -m unittest discover -s jstg2 -t . -p "test_*.py" -v

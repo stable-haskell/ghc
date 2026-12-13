@@ -5,6 +5,8 @@
 # Usage: pixel.sh <variant>@<gitrev> <way> [--dry-run] [--out-dir DIR]
 #          [--allow-dirty] [--allow-no-git] [--ghc-pkg PATH]
 #          [--backend-driver exe-ghc|java-compiler] [-- <extra runtests args...>]
+#          (jar lanes: only exe-ghc; explicit java-compiler is retired
+#          and refused immediately -- see the backend-driver block)
 #
 # Variants: stock, stock-stable-ghc, temurin-jar, graal-jar,
 # ghc-ng-ncg, ghc-ng-llvm. Each maps 1:1 onto
@@ -28,7 +30,7 @@ pixel_usage() {
 usage: pixel.sh <variant>@<gitrev> <way> [--dry-run] [--out-dir DIR] [--allow-dirty] [--allow-no-git] [--ghc-pkg PATH] [--backend-driver exe-ghc|java-compiler] [-- <extra runtests args...>]
   variant: stock | stock-stable-ghc | temurin-jar | graal-jar | ghc-ng-ncg | ghc-ng-llvm
   way:     normal | optasm | optllvm | opt | O1 | O2 | prof | profasm | profthreaded | threaded1 | threaded2 | threaded2_O2 | ghci | ghci-opt
-  backend-driver: exe-ghc (stage1 exe:ghc in-process; temurin-jar/graal-jar default to it unless java-compiler is explicitly requested) | java-compiler (legacy jvm/compiler, only when requested); env GHC_JVM_BACKEND_DRIVER / GHC_JVM_USE_EXE_GHC=1, exe at $GHC_JVM_EXE (fallback $GHC_JVM_EXE_GHC)
+  backend-driver: exe-ghc (stage1 exe:ghc in-process; temurin-jar/graal-jar default to it and refuse any explicit legacy java-compiler selection immediately) | java-compiler (legacy jvm/compiler, retired on jar lanes, preserved only outside jar lanes when explicitly requested); env GHC_JVM_BACKEND_DRIVER / GHC_JVM_USE_EXE_GHC=1, exe at $GHC_JVM_EXE (fallback $GHC_JVM_EXE_GHC)
 EOF
   exit 2
 }
@@ -181,13 +183,43 @@ pixel_nix_ghc_pkg_candidates() {
   done
 }
 
-# Backend driver (w298 cutover): flag > $GHC_JVM_BACKEND_DRIVER >
-# $GHC_JVM_USE_EXE_GHC=1 > default (exe-ghc when stage1 resolves, else
-# legacy java-compiler). Validate the requested value fail-closed,
-# before any disk/git/toolchain preflight spends minutes.
+# Backend driver (w298 cutover; Goal 0037 closeboot88 retirement):
+# flag > $GHC_JVM_BACKEND_DRIVER > $GHC_JVM_USE_EXE_GHC=1 > default
+# exe-ghc. The closure builders (scripts/build_testsuite_closure*.py)
+# support only exe-ghc now, so on jar lanes (temurin-jar/graal-jar) an
+# explicit legacy java-compiler selection -- flag or
+# $GHC_JVM_BACKEND_DRIVER naming "java" (including legacy-prefixed
+# spellings, case-insensitively), or the $GHC_JVM_USE_EXE_GHC=0/false/
+# no/off opt-out when no driver was selected -- fails closed HERE,
+# before disk/git/toolchain preflight or any closure/runner work, with
+# the exe-ghc remedy. Jar lanes never default-fallback to java.
+# Outside jar lanes an explicit java-compiler selection keeps its
+# existing semantics (validated below, honoured by the lane logic).
 BACKEND_DRIVER="${backend_driver_flag}"
 if [[ -z "${BACKEND_DRIVER}" ]]; then BACKEND_DRIVER="${GHC_JVM_BACKEND_DRIVER:-}"; fi
 if [[ -z "${BACKEND_DRIVER}" && "${GHC_JVM_USE_EXE_GHC:-}" == "1" ]]; then BACKEND_DRIVER="exe-ghc"; fi
+
+PIXEL_IS_JAR_LANE=0
+case "${VARIANT}" in
+  temurin-jar | graal-jar) PIXEL_IS_JAR_LANE=1 ;;
+esac
+if [[ "${PIXEL_IS_JAR_LANE}" == "1" ]]; then
+  pixel_driver_norm="$(printf '%s' "${BACKEND_DRIVER}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  pixel_legacy_norm="$(printf '%s' "${GHC_JVM_USE_EXE_GHC:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  pixel_retired_source=""
+  if [[ -n "${BACKEND_DRIVER}" ]]; then
+    case "${pixel_driver_norm}" in
+      *java* | legacy*) pixel_retired_source="backend-driver '${BACKEND_DRIVER}' (--backend-driver / GHC_JVM_BACKEND_DRIVER)" ;;
+    esac
+  else
+    case "${pixel_legacy_norm}" in
+      0 | false | no | off | *java*) pixel_retired_source="GHC_JVM_USE_EXE_GHC='${GHC_JVM_USE_EXE_GHC:-}' (legacy java-compiler opt-out)" ;;
+    esac
+  fi
+  if [[ -n "${pixel_retired_source}" ]]; then
+    entry_fail "backend-driver '${BACKEND_DRIVER:-java-compiler}' is retired on jar variant '${VARIANT}': ${pixel_retired_source} selects the legacy jvm/compiler Java compiler, deleted in Goal 0037 (closeboot88); use --backend-driver exe-ghc (stage1 exe:ghc in-process, or GHC_JVM_USE_EXE_GHC=1) instead -- refusing immediately, before preflight, with no Java fallback"
+  fi
+fi
 if [[ -n "${BACKEND_DRIVER}" ]]; then
   case "${BACKEND_DRIVER}" in
     exe-ghc | java-compiler) ;;
@@ -195,11 +227,10 @@ if [[ -n "${BACKEND_DRIVER}" ]]; then
   esac
 fi
 
-# Newly explicit exe-ghc JVM variants: temurin-jar/graal-jar run on the
-# stage1 exe:ghc driver unless a legacy java-compiler driver was
-# explicitly requested (--backend-driver or $GHC_JVM_BACKEND_DRIVER);
-# the explicit legacy lane below is unchanged.
-if [[ ( "${VARIANT}" == "temurin-jar" || "${VARIANT}" == "graal-jar" ) && -z "${BACKEND_DRIVER}" ]]; then
+# Jar lanes always run on the stage1 exe:ghc driver (the only driver
+# the closure builders support now); they never fall back to the
+# retired legacy java-compiler lane.
+if [[ "${PIXEL_IS_JAR_LANE}" == "1" && -z "${BACKEND_DRIVER}" ]]; then
   BACKEND_DRIVER="exe-ghc"
 fi
 
@@ -269,10 +300,12 @@ MAKE_BIN="$(entry_resolve_make)"
 
 # Finalize the backend driver against the stage1 binary: an explicitly
 # requested exe-ghc with no resolvable binary fails closed here (never
-# a silent legacy fallback); the unrequested default picks exe-ghc only
-# when the binary is present, else the legacy java-compiler lane.
+# a silent legacy fallback). Jar lanes default to exe-ghc
+# unconditionally (above) and never fall back to java; only outside
+# jar lanes does the unrequested default pick exe-ghc when the binary
+# is present, else the legacy java-compiler lane (unchanged).
 if [[ -z "${BACKEND_DRIVER}" ]]; then
-  if [[ -x "${GHC_JVM_EXE_RESOLVED}" ]]; then BACKEND_DRIVER="exe-ghc"; else BACKEND_DRIVER="java-compiler"; fi
+  if [[ "${PIXEL_IS_JAR_LANE}" == "1" || -x "${GHC_JVM_EXE_RESOLVED}" ]]; then BACKEND_DRIVER="exe-ghc"; else BACKEND_DRIVER="java-compiler"; fi
 fi
 if [[ "${BACKEND_DRIVER}" == "exe-ghc" ]]; then
   [[ -x "${GHC_JVM_EXE_RESOLVED}" ]] || entry_fail "backend-driver=exe-ghc but stage1 exe:ghc is not executable: ${GHC_JVM_EXE_RESOLVED} (set GHC_JVM_EXE or GHC_JVM_EXE_GHC or build .build/goal0037/stage1/ghc)"

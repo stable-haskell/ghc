@@ -10,7 +10,6 @@ import java.lang.classfile.MethodModel;
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -22,39 +21,27 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>B3 slice (INV-QUAL-006: 100% general, zero benchmark/symbol/width/value
  * special-casing, zero new flags; INV-RTS-004: {@code VarHandle}
  * acquire/release/volatile ordering untouched, exact
- * {@code IndexOutOfBoundsException}/null checks untouched):
- * <ul>
- * <li>{@code ArrayFamily.casArr}: the raw-identity fast path (same shape as
- * {@code MutVarFamily}'s {@code casMutVar#} Wave 29AE lane) — a raw
- * {@code prev == expect} hit proves the holder-transparent match with zero
- * {@code derefLinkHolder} static calls; only a raw miss pays the two
- * resolves. Same verdict either way (purity), no new slots.</li>
- * <li>{@code ArrayFamily.indexArr}: aliased to {@code readArr}
- * (byte-identical bodies: checkcast carrier plus exact-int lane plus
- * {@code HsArray.read} plus one ref store; {@code State#} is zero-width on
- * both rows) — one fewer lambda body in the compiler class.</li>
- * <li>{@code MutVarFamily} modify emitters: both rows share
- * {@code emitModifyCall} (identical bodies apart from the callee name).</li>
- * <li>{@code MutVar} (RTS): inspected, already minimal — the Wave
- * 29AE/29Y/34AX shapes stand (raw-identity CAS fast path, flat R2/R1
- * captures, install-only modify, single-volley strict attempt). Pinned by
- * the inspection, budget, and behavior legs below, intentionally unchanged.
- * </li>
- * </ul>
+ * {@code IndexOutOfBoundsException}/null checks untouched). The RTS half
+ * stands: {@code MutVar} raw-identity CAS fast path, flat R2/R1 captures,
+ * install-only modify, single-volley strict attempt, pinned by the budget
+ * and behavior legs below. The legacy Java emitter half
+ * ({@code ArrayFamily}/{@code MutVarFamily} emitter keys, the
+ * {@code indexArr} alias and the shared {@code emitModifyCall}) was
+ * retired with {@code jvm/compiler}; its behavioral contract — every named
+ * MutVar/Array primop row lowering end-to-end — is covered through the
+ * production Haskell compiler by
+ * {@code tests/foundation/test_goal0037_production_oldmix88_triad.py}.
  *
  * <p>INV-QUAL-007 triad mapping (markers asserted by
  * {@code tests/bench/test_perf_mutvar_array_b3_triad.py}):
  * <ul>
- * <li>regression (fails pre-slice): the B3 source markers (raw-identity
- * comment plus {@code emitModifyCall} plus the {@code indexArr} alias) exist
- * only with the slice (asserted absent at the fix's parent commit), plus the
- * live {@code b3-} legs below.</li>
+ * <li>regression (fails pre-slice): the live {@code b3-} legs below.</li>
  * <li>positive (+): MutVar read/write/CAS/status/swap/modify install laws,
  * HsArray new/read/write/index/copy/clone/freeze/thaw/size/shrink sweeps
- * with boundary values, emitter-key presence for every named primop row,
- * contended convergence, zero-allocation fast-path evidence (default mode),
- * {@code ClassFile.verify} over all four owned classes, and the C2
- * {@code <= 325B} budget on every hot owned method.</li>
+ * with boundary values, contended convergence, zero-allocation fast-path
+ * evidence (default mode), {@code ClassFile.verify} over the owned RTS
+ * classes ({@code MutVar}, {@code HsArray}), and the C2 {@code <= 325B}
+ * budget on every hot owned RTS method.</li>
  * <li>negative (-): null carriers, negative/past-end/overflowing indices,
  * negative/resurrecting shrinks, out-of-range copies/clones, strict-enter
  * shape doubts and lost races (registers untouched), plus product hygiene
@@ -68,9 +55,8 @@ import java.util.concurrent.atomic.AtomicReference;
  *
  * <p>Run (both modes):
  * {@code java -Xmx384m -Xverify:all --enable-native-access=ALL-UNNAMED -cp
- * <rts>:<rts-test>[:<compiler>] ghcjvm.rts.PerfMutVarArrayB3Check} (the
- * compiler output dir is needed only for the family verify/emitter-key
- * legs), plus the {@code -Xint} variant.
+ * <rts>:<rts-test> ghcjvm.rts.PerfMutVarArrayB3Check} (RTS only; no compiler
+ * classes on either classpath), plus the {@code -Xint} variant.
  */
 public final class PerfMutVarArrayB3Check {
   private PerfMutVarArrayB3Check() {}
@@ -249,8 +235,8 @@ public final class PerfMutVarArrayB3Check {
       exact &= Long.valueOf((long) i * 10).equals(a.read(i));
     }
     check("array-rw-exact", exact, "roundtrip mismatch");
-    // indexArray# rides the same HsArray.read body as readArray# (the B3
-    // emitter alias): parity across the full range including boundaries.
+    // indexArray# rides the same HsArray.read body as readArray#:
+    // parity across the full range including boundaries.
     boolean parity = true;
     for (int i = 0; i < 8; i++) {
       parity &= a.read(i).equals(Long.valueOf((long) i * 10));
@@ -531,37 +517,7 @@ public final class PerfMutVarArrayB3Check {
         "cell=" + mv.read());
   }
 
-  // --- emitter keys, budgets, and ClassFile.verify ---
-
-  private static Map<?, ?> familyEmitters(String className) throws Exception {
-    Class<?> cls = Class.forName(className);
-    Object family = cls.getDeclaredConstructor().newInstance();
-    Object map = cls.getMethod("emitters").invoke(family);
-    check("seam-" + cls.getSimpleName() + "-has-emitters", map instanceof Map,
-        "emitters=" + map);
-    return (Map<?, ?>) map;
-  }
-
-  private static void emitterKeys() throws Exception {
-    Map<?, ?> array = familyEmitters("ghcjvm.compiler.ArrayFamily");
-    for (String primop : new String[] {
-        "newArray#", "readArray#", "writeArray#", "indexArray#",
-        "copyArray#", "casArray#", "cloneArray#", "unsafeThawArray#",
-        "newSmallArray#", "readSmallArray#", "writeSmallArray#",
-        "indexSmallArray#", "copySmallArray#", "casSmallArray#",
-        "cloneSmallArray#", "unsafeThawSmallArray#",
-        "freezeArray#", "thawArray#", "sizeofArray#",
-        "shrinkSmallMutableArray#", "copyMutableArray#"}) {
-      check("emitter-array-" + primop, array.containsKey(primop), "missing " + primop);
-    }
-    Map<?, ?> mutvar = familyEmitters("ghcjvm.compiler.MutVarFamily");
-    for (String primop : new String[] {
-        "newMutVar#", "readMutVar#", "writeMutVar#", "casMutVar#",
-        "reallyUnsafePtrEquality#", "atomicSwapMutVar#",
-        "atomicModifyMutVar2#", "atomicModifyMutVar_#"}) {
-      check("emitter-mutvar-" + primop, mutvar.containsKey(primop), "missing " + primop);
-    }
-  }
+  // --- budgets and ClassFile.verify (RTS classes only) ---
 
   private static byte[] classBytes(Class<?> c) throws Exception {
     String res = c.getSimpleName() + ".class";
@@ -630,14 +586,6 @@ public final class PerfMutVarArrayB3Check {
       check("verify-" + c.getSimpleName(),
           ClassFile.of().verify(classBytes(c)).isEmpty(), "verify failed");
     }
-    // Compiler families load reflectively (rts-test compiles against RTS
-    // only); the triad puts the compiler output dir on the run classpath.
-    for (String name : new String[] {
-        "ghcjvm.compiler.MutVarFamily", "ghcjvm.compiler.ArrayFamily"}) {
-      Class<?> c = Class.forName(name);
-      check("verify-" + c.getSimpleName(),
-          ClassFile.of().verify(classBytes(c)).isEmpty(), "verify failed");
-    }
   }
 
   public static void main(String[] args) throws Exception {
@@ -655,7 +603,6 @@ public final class PerfMutVarArrayB3Check {
     zeroAllocArray();
     strictEnterFallbacks();
     arrayRefusals();
-    emitterKeys();
     budgets();
     verifyClasses();
     if (!FAILURES.isEmpty()) {

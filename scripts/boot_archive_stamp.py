@@ -2,17 +2,43 @@
 # SPDX-License-Identifier: Apache-2.0
 """Deterministic compiler+RTS digest stamping for `boot-archive.jar`.
 
-Computes two deterministic SHA-256 digests over the JVM-hosted Haskell
-compiler (`jvm/compiler/src/`) and runtime (`jvm/rts/src/`):
+Computes two deterministic SHA-256 digests over the compiler and the
+runtime (`jvm/rts/src/`), in one of two toolchain modes:
 
-- ``compiler_rts_source_sha256``: over the sorted relative paths plus
-  contents of every ``jvm/compiler/src/**/*.java`` and
-  ``jvm/rts/src/**/*.java`` file. Usable before and after ``javac``.
-- ``compiler_rts_bytecode_sha256``: over compiled ``.class`` entries
-  under ``.build/jvm/compiler`` and ``.build/jvm/rts`` when present
-  (falling back to ``ghc-jvm-compiler.jar`` / ``ghc-jvm-rts.jar``
-  entries, and finally to the source digest when no build output
-  exists yet so staleness stays checkable pre-``javac``).
+- Legacy split mode (while ``jvm/compiler/src/**/*.java`` exists):
+  over the sorted relative paths plus contents of every
+  ``jvm/compiler/src/**/*.java`` and ``jvm/rts/src/**/*.java`` file.
+- Unified mode (whenever any unified compiler source is present,
+  even if the legacy ``jvm/compiler/src`` tree also still exists --
+  a legacy secondary tree must never make unified sources be
+  ignored): over ``*.hs``/``*.cabal`` under every unified root
+  ``pixel_remote_bootstrap.sh``'s ``compute_boot_epoch`` hashes
+  (``native-hs/{driver,codegen,ghcd,mstg,jstg,clr,llvm,wasmgc,declscc}``;
+  missing sparse trees contribute nothing) plus
+  ``jvm/rts/src/**/*.java`` and ``jvm/validator/src/**/*.java``,
+  framed with a ``unified-toolchain-v2`` sentinel entry. The
+  sentinel (and the disjoint source set) domain-separates unified
+  digests from every legacy digest, so a stamp recorded by the old
+  split pipeline -- or by the narrower pre-v2 unified coverage --
+  can never validate as fresh against a unified tree, and vice
+  versa. A tree with only one half of either mode (e.g. RTS sources
+  alone, or unified ``.cabal`` files with no ``.hs``) fails closed
+  instead of silently stamping a partial digest. Pure legacy trees
+  (legacy sources, no unified sources) keep historical digests
+  byte-for-byte.
+
+The bytecode digest covers compiled ``.class`` entries under
+``.build/jvm/compiler`` and ``.build/jvm/rts`` in legacy mode, and
+only the RTS entries in unified mode (stale split-compiler classes
+or ``ghc-jvm-compiler.jar`` caches are not part of the unified
+toolchain and never enter its digest), falling back to
+``ghc-jvm-compiler.jar`` / ``ghc-jvm-rts.jar`` entries, and finally
+to the source digest when no build output exists yet so staleness
+stays checkable pre-``javac``. In unified mode the compiled stage-1
+executables ``.build/goal0037/stage1/{ghc,ghcd}`` (fixed
+repo-relative paths, no ambient environment) join the bytecode
+digest whenever present, so a rebuilt/stale active exe invalidates
+even when sources are unchanged; absence contributes nothing.
 
 Subcommands:
 
@@ -45,11 +71,38 @@ BYTECODE_SHA_KEY = "compiler_rts_bytecode_sha256"
 STAMP_KEYS = (SOURCE_SHA_KEY, BYTECODE_SHA_KEY)
 CLOSURE_FILENAME = ".producer-compiler-rts.sha256"
 
-SOURCE_DIRS = (Path("jvm/compiler/src"), Path("jvm/rts/src"))
+LEGACY_COMPILER_SOURCE_DIR = Path("jvm/compiler/src")
+RTS_SOURCE_DIR = Path("jvm/rts/src")
+VALIDATOR_SOURCE_DIR = Path("jvm/validator/src")
+UNIFIED_COMPILER_SOURCE_DIR = Path("native-hs/mstg")
+# Unified compiler roots, exactly as in pixel_remote_bootstrap.sh
+# compute_boot_epoch (hs-source-dirs of exe:ghc plus driver/ghcd).
+UNIFIED_COMPILER_SOURCE_DIRS = (
+    Path("native-hs/driver"), Path("native-hs/codegen"),
+    Path("native-hs/ghcd"), Path("native-hs/mstg"),
+    Path("native-hs/jstg"), Path("native-hs/clr"),
+    Path("native-hs/llvm"), Path("native-hs/wasmgc"),
+    Path("native-hs/declscc"),
+)
+SOURCE_DIRS = (LEGACY_COMPILER_SOURCE_DIR, RTS_SOURCE_DIR)
+# Domain-separation sentinel for unified-mode digests: legacy entries are
+# always ``jvm/...`` ``.java`` paths, so this relpath can never collide
+# with (or be produced by) a legacy digest. v2 (never v1) so stamps
+# recorded under the former mstg-only coverage cannot validate fresh.
+UNIFIED_SENTINEL = (
+    "unified-toolchain-v2:native-hs/*+jvm/rts/src+jvm/validator/src",
+    b"unified-toolchain-v2\n",
+)
 BUILD_COMPILER_DIR = Path(".build/jvm/compiler")
 BUILD_RTS_DIR = Path(".build/jvm/rts")
 BUILD_COMPILER_JAR = Path(".build/jvm/ghc-jvm-compiler.jar")
 BUILD_RTS_JAR = Path(".build/jvm/ghc-jvm-rts.jar")
+# Compiled stage-1 executables (mk/goal0037-stage12.mk STAGE1_GHC_BIN /
+# STAGE1_BIN under .build/goal0037); fixed paths, no environment lookup.
+STAGE1_EXE_PATHS = (
+    Path(".build/goal0037/stage1/ghc"),
+    Path(".build/goal0037/stage1/ghcd"),
+)
 
 STATUS_FRESH = "fresh"
 STATUS_STALE = "stale"
@@ -89,6 +142,32 @@ def _collect_files(base: Path, rel_dir: Path, suffix: str) -> list[tuple[str, by
     return out
 
 
+def _collect_unified_sources(root: Path) -> tuple[list[tuple[str, bytes]], bool]:
+    """(entries, has_hs) over unified roots: *.hs/*.cabal, missing = []."""
+    entries: list[tuple[str, bytes]] = []
+    has_hs = False
+    for rel_dir in UNIFIED_COMPILER_SOURCE_DIRS:
+        hs = _collect_files(root, rel_dir, ".hs")
+        has_hs = has_hs or bool(hs)
+        entries.extend(hs)
+        entries.extend(_collect_files(root, rel_dir, ".cabal"))
+    return entries, has_hs
+
+
+def _collect_stage1_exes(root: Path) -> list[tuple[str, bytes]]:
+    """Stage-1 exe entries actually present at the fixed canonical paths."""
+    entries: list[tuple[str, bytes]] = []
+    for rel in STAGE1_EXE_PATHS:
+        path = root / rel
+        if not path.is_file():
+            continue
+        try:
+            entries.append((rel.as_posix(), path.read_bytes()))
+        except OSError as exc:
+            raise StampError(f"cannot read stage1 exe {path}: {exc}")
+    return entries
+
+
 def collect_java_sources(root: Path) -> list[tuple[str, bytes]]:
     """Sorted ``(relpath, bytes)`` pairs for compiler+RTS ``.java`` sources."""
     files: list[tuple[str, bytes]] = []
@@ -109,19 +188,35 @@ def digest_entries(entries: list[tuple[str, bytes]]) -> str:
     return digest.hexdigest()
 
 
-def _collect_class_files(root: Path) -> list[tuple[str, bytes]]:
-    """Sorted ``.class`` entries under ``.build/jvm/{compiler,rts}``."""
+def _collect_class_files(
+    root: Path, include_compiler: bool = True
+) -> list[tuple[str, bytes]]:
+    """Sorted ``.class`` entries under ``.build/jvm/{compiler,rts}``.
+
+    With ``include_compiler=False`` (unified mode) only the RTS build
+    dir is read; stale split-compiler classes never enter the digest.
+    """
     files: list[tuple[str, bytes]] = []
-    for rel_dir in (BUILD_COMPILER_DIR, BUILD_RTS_DIR):
+    rel_dirs = (BUILD_RTS_DIR,) if not include_compiler else (
+        BUILD_COMPILER_DIR, BUILD_RTS_DIR)
+    for rel_dir in rel_dirs:
         files.extend(_collect_files(root, rel_dir, ".class"))
     files.sort(key=lambda item: item[0])
     return files
 
 
-def _collect_jar_entries(root: Path) -> list[tuple[str, bytes]]:
-    """Sorted ``(entry-name, bytes)`` pairs from the built compiler/RTS jars."""
+def _collect_jar_entries(
+    root: Path, include_compiler: bool = True
+) -> list[tuple[str, bytes]]:
+    """Sorted ``(entry-name, bytes)`` pairs from the built compiler/RTS jars.
+
+    With ``include_compiler=False`` (unified mode) only the RTS jar is
+    read; a stale ``ghc-jvm-compiler.jar`` cache is ignored.
+    """
     entries: list[tuple[str, bytes]] = []
-    for rel_jar in (BUILD_COMPILER_JAR, BUILD_RTS_JAR):
+    rel_jars = (BUILD_RTS_JAR,) if not include_compiler else (
+        BUILD_COMPILER_JAR, BUILD_RTS_JAR)
+    for rel_jar in rel_jars:
         jar_path = root / rel_jar
         if not jar_path.is_file():
             continue
@@ -144,16 +239,56 @@ def _collect_jar_entries(root: Path) -> list[tuple[str, bytes]]:
 
 
 def compute_digests(root: Path) -> dict[str, str]:
-    """Compute ``{source_sha_key: hex, bytecode_sha_key: hex}`` for ``root``."""
-    sources = collect_java_sources(root)
-    if not sources:
-        missing = ", ".join(d.as_posix() for d in SOURCE_DIRS)
+    """Compute ``{source_sha_key: hex, bytecode_sha_key: hex}`` for ``root``.
+
+    Pure legacy mode (split ``jvm/compiler/src`` present with
+    ``.java`` sources, plus ``jvm/rts/src``, and no unified ``.hs``)
+    keeps the historical digests byte-for-byte. Unified mode
+    (any unified ``.hs`` under the compute_boot_epoch roots, plus
+    ``jvm/rts/src``) wins even when the legacy tree is also present,
+    so a legacy secondary tree can never hide unified changes; it
+    uses v2-sentinel-framed digests over the disjoint source set.
+    Any other shape -- in particular RTS sources alone, which
+    previously stamped a silent RTS-only digest -- fails closed.
+    """
+    legacy = _collect_files(root, LEGACY_COMPILER_SOURCE_DIR, ".java")
+    rts = _collect_files(root, RTS_SOURCE_DIR, ".java")
+    compiler, has_hs = _collect_unified_sources(root)
+    unified = has_hs
+    if unified and rts:
+        validator = _collect_files(root, VALIDATOR_SOURCE_DIR, ".java")
+        sources = compiler + rts + validator + [UNIFIED_SENTINEL]
+        sources.sort(key=lambda item: item[0])
+    elif legacy and rts and not unified:
+        # Pure legacy only: not reachable with unified .hs present.
+        sources = legacy + rts
+        sources.sort(key=lambda item: item[0])
+    elif rts:
         raise StampError(
-            f"no .java sources under {root} (looked for {missing})"
+            f"refusing partial toolchain stamp under {root}: "
+            f"jvm/rts/src has .java sources but neither the legacy "
+            f"split compiler ({LEGACY_COMPILER_SOURCE_DIR.as_posix()}/**/*.java) "
+            f"nor the unified compiler "
+            f"({', '.join(d.as_posix() for d in UNIFIED_COMPILER_SOURCE_DIRS)}/**/*.hs) is present"
+        )
+    else:
+        looked = ", ".join(
+            d.as_posix() for d in SOURCE_DIRS + UNIFIED_COMPILER_SOURCE_DIRS
+        )
+        raise StampError(
+            f"no complete compiler+RTS sources under {root} "
+            f"(looked for {looked})"
         )
     source_sha = digest_entries(sources)
-    bytecode_entries = _collect_class_files(root) or _collect_jar_entries(root)
+    bytecode_entries = (
+        _collect_class_files(root, include_compiler=not unified)
+        or _collect_jar_entries(root, include_compiler=not unified)
+    )
+    if unified:
+        bytecode_entries = bytecode_entries + _collect_stage1_exes(root)
     if bytecode_entries:
+        if unified:
+            bytecode_entries = bytecode_entries + [UNIFIED_SENTINEL]
         bytecode_sha = digest_entries(bytecode_entries)
     else:
         # No compiled output yet (pre-javac): the source digest doubles as
@@ -343,7 +478,8 @@ def _add_root_argument(parser: argparse.ArgumentParser) -> None:
         "--root",
         type=Path,
         default=default_root(),
-        help="repository root holding jvm/compiler/src and jvm/rts/src",
+        help="repository root holding the compiler sources "
+        "(legacy jvm/compiler/src or unified native-hs/*) and jvm/rts/src",
     )
 
 
