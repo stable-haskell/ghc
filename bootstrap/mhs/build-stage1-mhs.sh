@@ -222,7 +222,7 @@ invalidate_stale_stage_caches() {
   fi
   if [ "$stale" = 1 ]; then
     echo "=== [cache] Toolchain changed; invalidating staged compiler caches ==="
-    rm -f "$CACHE_DIR"/*.mhscache "$CACHE_DIR"/*.done "$WORK_DIR/ghc-link.mhscache"
+    rm -f "$CACHE_DIR"/*.mhscache "$CACHE_DIR"/*.mhscache.code "$CACHE_DIR"/*.done "$WORK_DIR/ghc-link.mhscache" "$WORK_DIR/ghc-link.mhscache.code"
   fi
   printf '%s\n' "$current" | write_if_changed "$keyfile"
 }
@@ -279,7 +279,7 @@ build_toolchain() {
     cd "$mhs_src"
     # Set MHSDIR=. so stage-0 mhs compiles patched src/ and lib/ from source
     # instead of picking up an installed MicroHs package from ~/.mcabal.
-    rm -f "$WORK_DIR/mhs-toolchain.mhscache"
+    rm -f "$WORK_DIR/mhs-toolchain.mhscache" "$WORK_DIR/mhs-toolchain.mhscache.code"
     local stage0_shim="$WORK_DIR/mhs-stage0-shim"
     rm -rf "$stage0_shim"
     mkdir -p "$stage0_shim/GHC"
@@ -927,7 +927,7 @@ EOF
   if [ "$MHS_OS" = OSDarwin ]; then
     pkg_rts=(+RTS -H300M -K8M -RTS)
   fi
-  rm -f "$WORK_DIR/ghc-pkg.mhscache"
+  rm -f "$WORK_DIR/ghc-pkg.mhscache" "$WORK_DIR/ghc-pkg.mhscache.code"
   cat > "$WORK_DIR/GhcPkgSeed1.hs" <<'EOF'
 module GhcPkgSeed1 where
 import qualified Distribution.PackageDescription.Parsec
@@ -1265,13 +1265,15 @@ step_mhs() {
       && [ "${MHS_FORCE_REBUILD:-0}" != "1" ]; then
     echo "=== [$name] Reusing checkpoint ($* ($(date '+%H:%M:%S'))) ==="
     cp "$active_cache" "$last_good"
+    if [ -f "${active_cache}.code" ]; then cp "${active_cache}.code" "${last_good}.code"; else rm -f "${last_good}.code"; fi
     return 0
   fi
 
   echo "=== [$name] Compiling $* ($(date '+%H:%M:%S')) ==="
-  rm -f "$active_cache" "$done_stamp"
+  rm -f "$active_cache" "${active_cache}.code" "$done_stamp"
   if [ -s "$last_good" ]; then
     cp "$last_good" "$active_cache"
+    if [ -f "${last_good}.code" ]; then cp "${last_good}.code" "${active_cache}.code"; else rm -f "${active_cache}.code"; fi
   fi
   local rc=0
   # set +u: bash 3.2 errors on an empty "${NIP_FLAG[@]}".
@@ -1320,6 +1322,7 @@ step_mhs() {
   fi
   if [ -s "$active_cache" ]; then
     cp "$active_cache" "$last_good"
+    if [ -f "${active_cache}.code" ]; then cp "${active_cache}.code" "${last_good}.code"; else rm -f "${last_good}.code"; fi
     touch "$done_stamp"
     if [ -n "${KEEP_STAGE_C:-}" ]; then
       cp "$WORK_DIR/MhsStage_${name}.c" "$KEEP_STAGE_C"
@@ -1501,10 +1504,12 @@ build_ghc() {
     return 1
   fi
   cp "$stage08" "$last_good"
+  if [ -f "${stage08}.code" ]; then cp "${stage08}.code" "${last_good}.code"; else rm -f "${last_good}.code"; fi
   echo "=== [ghc] Linking $BIN_DIR/ghc ($(date '+%H:%M:%S')) ==="
   local active="$WORK_DIR/ghc-link.mhscache"
-  rm -f "$active"
+  rm -f "$active" "${active}.code"
   cp "$last_good" "$active"
+  if [ -f "${last_good}.code" ]; then cp "${last_good}.code" "${active}.code"; else rm -f "${active}.code"; fi
   local ghc_stack_optc=()
   case "$(uname -s)" in
     Darwin) ghc_stack_optc=(-optc "-Wl,-stack_size,0x20000000") ;;
@@ -1521,7 +1526,7 @@ build_ghc() {
     "$ROOT/bootstrap/mhs/cbits/mhs_rts_stubs.c" \
     -o "$BIN_DIR/ghc" ghc/Main.hs
   set -u
-  rm -f "$active"
+  rm -f "$active" "${active}.code"
 
   # Populate $OUT/lib so `ghc -B$OUT/lib --info` and driver invocations work out of the box.
   local cc_cmd cxx_cmd ar_cmd ranlib_cmd ld_cmd otool_cmd install_name_cmd

@@ -11,7 +11,7 @@ Even more importantly, stock build-cabal-mhs.sh runs every checkpoint
 stage with `-c -o "$MHS_WORK_DIR/${name}.c"` and then deletes the .c
 file, which forces mhs to load ~190MB of combinators into RAM on every
 stage reload. Switching the MicroHs checkout to our patched d9029a6a
-(v0.17.10.0) series (0001..0042, including the split combinator sidecar)
+(v0.17.10.0) series (0001..0044, including the append-only combinator sidecar)
 and running intermediate checkpoints with `-fno-code` keeps combinators
 on disk until the final link, eliminating both swap-stalls and
 `ERR: heap exhausted` on Darwin. Linux does not run this script.
@@ -23,6 +23,7 @@ at bootstrap/mhs/base-compat-v01710.patch, regenerated against the
 patched v0.17.10.0 tree.
 """
 
+import re
 import sys
 from pathlib import Path
 
@@ -108,6 +109,40 @@ def die(msg: str) -> None:
     sys.exit(1)
 
 
+def add_sidecar_copies(text: str) -> str:
+    """Every cp/mv/rm of a .mhscache in build-cabal-mhs.sh must also
+    handle its append-only <cache>.code sidecar (cacheFormat 5):
+    linking a cache whose sidecar was not copied fails loudly, and a
+    stale sidecar left behind by an rm would resurrect old records.
+    Line-based, so it does not depend on surrounding context."""
+    text, n_cp = re.subn(
+        r'^([ \t]*)cp "\$last_good" "\$active_cache"$',
+        r'\1cp "$last_good" "$active_cache"\n'
+        r'\1if [ -f "${last_good}.code" ]; then cp "${last_good}.code" "${active_cache}.code"; '
+        r'else rm -f "${active_cache}.code"; fi',
+        text, flags=re.M)
+    text, n_mv = re.subn(
+        r'^([ \t]*)mv "\$active_cache" "\$last_good"$',
+        r'\1mv "$active_cache" "$last_good"\n'
+        r'\1if [ -f "${active_cache}.code" ]; then mv "${active_cache}.code" "${last_good}.code"; '
+        r'else rm -f "${last_good}.code"; fi',
+        text, flags=re.M)
+
+    def rm_repl(m: re.Match) -> str:
+        line = m.group(0)
+        if '"${active_cache}.code"' in line:
+            return line
+        line = line.replace('"$active_cache"', '"$active_cache" "${active_cache}.code"', 1)
+        if '"$last_good"' in line:
+            line = line.replace('"$last_good"', '"$last_good" "${last_good}.code"', 1)
+        return line
+
+    text, n_rm = re.subn(r'^[ \t]*rm -f [^\n]*"\$active_cache"[^\n]*$', rm_repl, text, flags=re.M)
+    if n_cp == 0 or n_mv == 0 or n_rm == 0:
+        die(f"sidecar rewrite found no sites: cp={n_cp} mv={n_mv} rm={n_rm}")
+    return text
+
+
 def rewrite(text: str) -> str:
     if OLD_COMMIT not in text:
         die(f"expected {OLD_COMMIT.strip()}")
@@ -162,6 +197,7 @@ def rewrite(text: str) -> str:
             die(f"missing stage call {stage.strip()}")
         if f"# darwin-oneshot:   {stage}" in text:
             die(f"stage was commented out: {stage.strip()}")
+    text = add_sidecar_copies(text)
     return text
 
 

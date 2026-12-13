@@ -1,0 +1,30 @@
+From e4207c8941e07226245473f009c27962730bd8a2 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Sun, 13 Dec 2026 19:30:50 +0900
+Subject: [PATCH 43/44] eval.c: honour the -g soft GC limit in ev_constr_alloc
+
+ev_alloc1/2/3 all check (!gc_depth && num_free < gc_free_floor) so a
+soft -g limit triggers GC before the heap is actually full, but
+ev_constr_alloc only checked hard exhaustion.  Constructor-heavy
+allocation could therefore run the heap to the hard limit (and RSS
+spike) without ever honouring the soft floor.  Add the same guard.
+---
+ src/runtime/eval.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/runtime/eval.c b/src/runtime/eval.c
+index 9704a4d0..0972a61b 100644
+--- a/src/runtime/eval.c
++++ b/src/runtime/eval.c
+@@ -8393,7 +8393,7 @@ ev_alloc3(NODEPTR *sp, struct node *bp, struct node *be)
+ static NOINLINE NODEPTR
+ ev_constr_alloc(NODEPTR *sp, struct node *bp, struct node *be, int fidx, int nn)
+ {
+-  if (UNLIKELY((size_t)(nn - 1) >= num_free + (counter_t)(be - bp))) {
++  if (UNLIKELY((size_t)(nn - 1) >= num_free + (counter_t)(be - bp) || (!gc_depth && num_free < gc_free_floor))) {
+     stack_ptr = sp;
+     bump_ptr = bp;
+     bump_end = be;
+-- 
+2.56.1
+
