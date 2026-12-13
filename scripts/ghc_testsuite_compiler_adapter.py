@@ -1092,6 +1092,10 @@ _ORACLE_DUMP_FLAGS = ("-ddump-splices", "-ddump-deriv", "-ddump-tc")
 # beside the riding positive) and
 # ``-fsort-by-subsumption-hole-fits`` (a ``typecheck`` hole-fit
 # golden, beside the riding hole-fit display toggles).
+# ``-fabstract-refinement-hole-fits`` (the ``typecheck``
+# ``abstract_refinement_hole_fits`` row, beside the riding
+# refinement-level width) is the remaining ``fHoleFlags`` spelling
+# those rows carry; exact spelling only, no polarity escape.
 # Pure diagnostic behavior: no codegen,
 # no execution model, no package surface. The
 # execution-model toggle ``-fexternal-interpreter`` stays refused
@@ -1105,6 +1109,7 @@ _DIAGNOSTIC_TOGGLES = (
     "-w",
     "-fdefer-out-of-scope-variables", "-fdefer-diagnostics",
     "-fno-defer-typed-holes", "-fsort-by-subsumption-hole-fits",
+    "-fabstract-refinement-hole-fits",
 )
 
 # Type-printing toggles the cluster's ``compile`` / ``compile_fail``

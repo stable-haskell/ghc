@@ -1414,6 +1414,17 @@ malformedRtsoptsFlag a = case stripPrefix "-rtsopts=" a of
          && all (\c -> ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')) p
   Nothing -> False
 
+-- The testsuite adapter accepts only the unsigned decimal argument
+-- with an explicit equals sign. The pinned frontend also accepts glued
+-- and signed values. Keep both production entry points on the same
+-- grammar and let parseDynamicFlags apply the options in argv order.
+#if __GLASGOW_HASKELL__ >= 914
+refinementLevelFlag :: String -> Bool
+refinementLevelFlag a = case stripPrefix "-frefinement-level-hole-fits=" a of
+  Just p -> not (null p) && all (\c -> '0' <= c && c <= '9') p
+  Nothing -> False
+#endif
+
 frontendFlag :: String -> Bool
 #if __GLASGOW_HASKELL__ >= 914
 frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
@@ -1441,6 +1452,12 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-fprint-typechecker-elaboration", "-fdefer-type-errors"
                           , "-fno-max-valid-hole-fits", "-fno-show-error-context"
                           , "-dsuppress-unfoldings"
+                          , "-funclutter-valid-hole-fits", "-fsort-by-subsumption-hole-fits"
+                          , "-fno-max-refinement-hole-fits", "-fabstract-refinement-hole-fits"
+                          , "-fdefer-typed-holes", "-fno-defer-typed-holes"
+                          , "-fdefer-out-of-scope-variables", "-fdefer-diagnostics"
+                          , "-fenable-th-splice-warnings", "-fprint-explicit-runtime-reps"
+                          , "-fprint-expanded-synonyms", "-fprint-equality-relations"
                           , "-dcore-lint", "-dstg-lint", "-dcmm-lint"
                           , "-fno-dump-with-ways", "-no-user-package-db"
                           , "-rtsopts", "-fno-warn-missed-specialisations"
@@ -1450,6 +1467,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-fprint-error-index-links=never"
                           , "-Werror=compat", "-dno-debug-output"
                           , "-v0", "-v", "-v1", "-v2", "-v3", "-w" ]
+              || refinementLevelFlag a
               || isWarningFlag a
 #else
 frontendFlag _ = False

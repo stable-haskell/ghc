@@ -86,7 +86,20 @@ _FRONTEND_F = frozenset({
     "-fprint-typechecker-elaboration", "-fdefer-type-errors",
     "-fno-max-valid-hole-fits", "-fno-show-error-context",
     "-dsuppress-unfoldings",
+    # Exact diagnostic and type-printing toggles. Preserve command-line
+    # order since later options can override typed-hole deferral.
+    "-funclutter-valid-hole-fits", "-fsort-by-subsumption-hole-fits",
+    "-fno-max-refinement-hole-fits", "-fabstract-refinement-hole-fits",
+    "-fdefer-typed-holes", "-fno-defer-typed-holes",
+    "-fdefer-out-of-scope-variables", "-fdefer-diagnostics",
+    "-fenable-th-splice-warnings", "-fprint-explicit-runtime-reps",
+    "-fprint-expanded-synonyms", "-fprint-equality-relations",
 })
+# -frefinement-level-hole-fits=<decimal> (typecheck refinement rows):
+# the adapter _REFINEMENT_LEVEL_RE grammar (GHC intSuffix
+# -frefinement-level-hole-fits=2); bare, glued, signed and
+# non-decimal forms refuse here.
+_REFINEMENT_LEVEL_RE = re.compile(r"-frefinement-level-hole-fits=[0-9]+\Z")
 _PACKAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
 # Home-unit identity grammar shared with GhcdMain validThisUnitId:
 # the adapter unit-id grammar minus the @-file lead (see Note
@@ -603,7 +616,8 @@ def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
                        "-hide-all-packages", "-v0", "-w"):
             preserved.append(token)
         elif token in _FRONTEND_F or token in _ALWAYS_FLAGS \
-                or _EXTENSION_RE.fullmatch(token):
+                or _EXTENSION_RE.fullmatch(token) \
+                or _REFINEMENT_LEVEL_RE.fullmatch(token):
             preserved.append(token)
         elif token.startswith(("-W", "-fwarn-", "-fno-warn-")):
             # Same shared warning grammar as the --make door below.
@@ -885,7 +899,8 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             preserved.append(token)
         elif token in ("-ddump-hi", "-ddump-mstg", "-ddump-stg-final"):
             preserved.append(token)
-        elif token in _FRONTEND_F or _EXTENSION_RE.fullmatch(token):
+        elif token in _FRONTEND_F or _EXTENSION_RE.fullmatch(token) \
+                or _REFINEMENT_LEVEL_RE.fullmatch(token):
             preserved.append(token)
         elif token in _ALWAYS_FLAGS:
             preserved.append(token)
