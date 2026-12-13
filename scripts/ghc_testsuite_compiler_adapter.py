@@ -176,7 +176,13 @@ _KNOWN_FLAG_SPELLINGS_CACHE: frozenset[str] | None = None
 
 
 def _known_flag_spellings() -> frozenset[str]:
-    """Adapter-known flag spellings: table strings plus ``-fno-`` pairs."""
+    """Adapter-known flag spellings: table strings plus ``-fno-`` pairs.
+
+    The pair derivation runs both ways for the spellings below: every
+    ``-fno-`` table spelling also registers its ``-f`` pair, and the
+    info-table toggle registers its ``-fno-`` reverse polarity (a
+    real-but-refused flag; see the derivation comment in the body).
+    """
     global _KNOWN_FLAG_SPELLINGS_CACHE
     if _KNOWN_FLAG_SPELLINGS_CACHE is not None:
         return _KNOWN_FLAG_SPELLINGS_CACHE
@@ -196,6 +202,19 @@ def _known_flag_spellings() -> frozenset[str]:
     for value in globals().values():
         visit(value)
     found.update('-f' + s[5:] for s in tuple(found) if s.startswith('-fno-'))
+    # Note [Adapter info-table reverse polarity is known-refused]
+    # GHC registers both polarities for every ordinary ``flagSpec``
+    # toggle, so the unevidenced reverse polarity of the info-table
+    # codegen toggle is a real-but-refused flag: it must keep the
+    # exit-2 refusal (see Note [W265 GHC-native banner for misspelt
+    # -f toggles]), never GHC's ``unrecognised flag`` banner. Derive
+    # ``-fno-`` pairs only from ``_INFO_TABLE_TOGGLES`` -- a blanket
+    # ``-f``-to-``-fno-`` derivation would wrongly swallow spellings
+    # GHC never defines (they keep their banner), and no other lane
+    # gains a polarity here.
+    for spelling in _INFO_TABLE_TOGGLES:
+        if spelling.startswith('-f') and not spelling.startswith('-fno-'):
+            found.add('-fno-' + spelling[2:])
     _KNOWN_FLAG_SPELLINGS_CACHE = frozenset(found)
     return _KNOWN_FLAG_SPELLINGS_CACHE
 
