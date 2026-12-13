@@ -11733,6 +11733,12 @@ lowerStateArrays ctx env name args resReps
 -- still lowered (and so typed-validated: arity, result reps, carrier
 -- shape, state token, lane reps) before the sequence is assembled;
 -- only execution of the operand loads and the call is skipped.
+-- Both branch targets (the 'CLabel' join points below) must be
+-- reached with an empty stack: the encoder requires it
+-- ('enterLabel'). So @zeroOps@ and @bodyOf@ are stack-neutral
+-- here, and a caller whose verdict is a value stages it in a fresh
+-- slot on both branches and loads it after the join (see
+-- 'lowerByteCompare').
 -- A negative length is not zero, so it reaches the RTS entry
 -- unchanged and faults there exactly as before, as does every
 -- positive-length fault (overrun, and overlap where the RTS entry
@@ -18076,9 +18082,10 @@ lowerStateByteWrites ctx env name args reps =
 -- offset, @checkSize@ size; @ByteArray.compare@ then range-checks
 -- both spans before its @n == 0@ verdict), so no bounds logic,
 -- scaling or conversion is emitted here. An empty range bypasses
--- the entry via 'zeroLenSkip' with the zero verdict pushed instead
--- (upstream @doCompareByteArraysOp@ bounds-checks only under
--- @ifNonZero@, and @memcmp@ of length zero is @0@): out-of-range
+-- the entry via 'zeroLenSkip', staging the zero verdict in a fresh
+-- result slot instead (upstream @doCompareByteArraysOp@
+-- bounds-checks only under @ifNonZero@, and @memcmp@ of length zero
+-- is @0@): out-of-range
 -- empty offsets never reach the entry, while a negative size still
 -- reaches @checkSize@ and faults exactly as before.
 --
@@ -18106,11 +18113,14 @@ lowerByteCompare ctx env name args resReps
           bOps <- refOps b
           bOffOps <- lowerWArg ctx env bOff
           nOps <- lowerWArg ctx env n
-          zeroLenSkip nOps [CPushLong 0]
+          resultSlot <- freshSlot SLong
+          joined <- zeroLenSkip nOps [CPushLong 0, CStoreLong resultSlot]
             (\lenSlot -> aOps ++ castOps ++ aOffOps ++ bOps ++ castOps
                 ++ bOffOps ++ [CLoadLong lenSlot]
                 ++ [CInvokeStatic "ghcjvm/rts/ByteArrayOps" "compare"
-                      "(Lghcjvm/rts/ByteArray;JLghcjvm/rts/ByteArray;JJ)J"])
+                      "(Lghcjvm/rts/ByteArray;JLghcjvm/rts/ByteArray;JJ)J",
+                    CStoreLong resultSlot])
+          pure (joined ++ [CLoadLong resultSlot])
         _ -> refuseGen ("byte-compare primop " ++ name
           ++ " arity: want 5 [ByteArray#, Int#, ByteArray#, Int#, Int#], saw "
           ++ show (length args) ++ " args")
