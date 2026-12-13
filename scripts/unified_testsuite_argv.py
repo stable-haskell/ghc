@@ -28,7 +28,21 @@ in-process (``noBackend``/``NoLink``: typecheck and interface
 diagnostics only, no bytecode or object output).  Exact
 ``-fwrite-interface`` rides only on that lane; every other
 ``-fno-code`` spelling, and ``-fwrite-interface`` without
-``-fno-code``, refuses here.
+``-fno-code``, refuses here.  Exact ``-fobject-code`` is the compiled
+production mode selector on the executable link lane only: it rides
+verbatim, in argv order, to GhcdMain's --make parser (JVM
+JAR/classes -- never the pinned session's native backend, never
+dropped, never a native object path).  On ``-c`` (explicit or
+synthesized compile-only) it refuses here: ``-c`` does not emit the
+conventional native ``.o`` the testsuite harness associates with
+object code (the ``nocode109`` contract), so honouring it there
+would need a compile-only lane that honestly names that output.
+Exact ``-fbyte-code`` / ``-fbyte-code-and-object-code`` ride only
+provisionally: a later ``-fobject-code`` restores compiled mode on
+the link lane exactly as upstream last-selector-wins, while a final
+byte-code mode refuses here (no JVM bytecode interpreter lane).
+Either selector beside ``-fno-code`` refuses, as on the NativeSession
+lane.
 
 ``-this-unit-id UNIT`` (pair or ``=`` spelling, one surrounding
 quote pair canonicalized away) rides only on compile-only argv:
@@ -698,6 +712,8 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     output = None
     compile_only = False
     no_code = False
+    code_mode = None  # last of "-fobject-code" / byte-code selectors
+    byte_token = None
     seen_make = False
     seen_main_is = False
     seen_this_unit_id = False
@@ -752,6 +768,24 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             if not no_code:
                 preserved.append(token)
             no_code = True
+        elif token == "-fobject-code":
+            # Exact compiled-mode selector (see module docstring):
+            # preserved verbatim and in order for GhcdMain's make
+            # parser; never forwarded as a frontend flag, never
+            # dropped.  Post-scan gates refuse it beside ``-fno-code``
+            # (any order, as in NativeSession) and off the executable
+            # link lane (bare ``-c`` / synthesized compile-only).
+            code_mode = "object"
+            preserved.append(token)
+        elif token in ("-fbyte-code", "-fbyte-code-and-object-code"):
+            # Provisional, gated post-scan on the final mode being
+            # object (a later -fobject-code), exactly as upstream
+            # last-selector-wins; a final byte-code mode refuses.
+            # GhcdMain's parser re-checks the same order installed.
+            if byte_token is None:
+                byte_token = token
+            code_mode = "byte"
+            preserved.append(token)
         elif token == "-fwrite-interface":
             # Provisional: gated after the scan on -fno-code having
             # been seen anywhere (it may precede -fno-code, as in
@@ -988,6 +1022,13 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     if "-fwrite-interface" in preserved and not no_code:
         raise _fail("-fwrite-interface",
                     "-fwrite-interface needs the -fno-code lane")
+    if no_code and "-fobject-code" in preserved:
+        raise _fail("-fobject-code", "-fno-code lane refuses "
+                    "-fobject-code (typecheck-only lane)")
+    if byte_token is not None and code_mode != "object":
+        raise _fail(byte_token, "final byte-code mode has no JVM "
+                    "bytecode interpreter lane (a later -fobject-code "
+                    "selects production JAR/classes)")
     if no_code and output is not None:
         raise _fail(output, "-fno-code compile-only lane refuses "
                     "-o link output")
@@ -996,6 +1037,17 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
                     "executable entry")
     link = (output is not None or explicit_main) \
         and not compile_only and not no_code
+    if "-fobject-code" in preserved and not link:
+        # Executable link mode only (see module docstring): bare -c
+        # emits no conventional native .o, and the synthesized -c
+        # below is the same compile-only lane, so the selector
+        # refuses in either spelling (nocode109 contract).  A
+        # preceding byte-code selector does not rescue the -c lane:
+        # last-selector-wins ordering is honoured only on the link
+        # lane this slice supports.
+        raise _fail("-fobject-code", "-c compile-only lane refuses "
+                    "-fobject-code (no conventional native .o; "
+                    "executable link mode only)")
     if seen_this_unit_id and link:
         raise _fail(forwarded, "-this-unit-id needs compile-only -c "
                     "(link/entry argv takes no home-unit identity)")

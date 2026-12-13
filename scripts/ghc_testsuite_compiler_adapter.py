@@ -1099,8 +1099,9 @@ _ORACLE_DUMP_FLAGS = ("-ddump-splices", "-ddump-deriv", "-ddump-tc")
 # Pure diagnostic behavior: no codegen,
 # no execution model, no package surface. The
 # execution-model toggle ``-fexternal-interpreter`` stays refused
-# (no interpreter on this lane); ``-fobject-code`` rides below as an
-# exact codegen spelling.
+# (no interpreter on this lane); ``-fobject-code`` rides below as
+# the exact compiled-mode selector (see Note [Adapter
+# -fobject-code production mode]).
 _DIAGNOSTIC_TOGGLES = (
     "-fdefer-type-errors", "-fdiagnostics-show-caret",
     "-fenable-th-splice-warnings", "-fno-max-valid-hole-fits",
@@ -1200,17 +1201,38 @@ _KEEP_FILES_FLAGS = (
 
 # Exact codegen spellings evidenced by live upstream ``all.T`` rows:
 # ``-fcheck-prim-bounds`` (a ``codeGen`` should_fail row plus its
-# should_run bounds-check row), ``-funoptimized-core-for-interpreter``
-# (the same bounds-check row), ``-fobject-code`` (``codeGen``,
-# ``deSugar``, ``deriving``, ``driver`` and ``ffi`` should_run rows).
-# Pure pipeline options on this lane (the compile-only shape already
-# emits object code, so ``-fobject-code`` is a no-op the pinned
-# frontend honors); the pinned CLI validates each loudly. Neighboring
-# ``-f`` toggles and ``-fexternal-interpreter`` stay refused.
+# should_run bounds-check row) and
+# ``-funoptimized-core-for-interpreter`` (the same bounds-check
+# row). Pure pipeline options validated loudly by the pinned
+# frontend. Neighboring ``-f`` toggles and
+# ``-fexternal-interpreter`` stay refused.
 _CODEGEN_TOGGLES = (
     "-fcheck-prim-bounds", "-funoptimized-core-for-interpreter",
-    "-fobject-code",
 )
+
+# Note [Adapter -fobject-code production mode]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``-fobject-code`` selects the object-code backend over
+# the bytecode interpreter backend, last selector winning
+# (``Session.hs``). On the JVM production lane the compiled product
+# is JAR/classes, so the exact token rides verbatim and in order to
+# GhcdMain's --make parser, which consumes it as the compiled-mode
+# selector (never forwarded to the pinned session's native
+# backend, never dropped, never a native object path -- no native
+# ``.o`` is named or sought). This first slice supports the
+# executable link lane only (explicit ``-o``, no ``-c``): beside
+# ``-c`` (or a no-link ``--make``/Backpack lane with no ``-o``) the
+# token refuses here and at ``production_argv``, because ``-c``
+# does not emit the conventional native ``.o`` (the ``nocode109``
+# contract). Byte-code selectors keep their make-lane ride below;
+# the production argv and GhcdMain layers refuse a final byte-code
+# mode (no JVM interpreter lane) while a later ``-fobject-code``
+# restores compiled mode on the link lane. Beside ``-fno-code``
+# (any order) the token refuses here, exactly as NativeSession's
+# typecheck-only lane already refuses it. The pinned rows are the
+# ``numeric/should_run`` compile_and_run rows
+# (``add2``/``mul2``/``mul2int``/``quotRem2``/``quotRem2Large``).
+_OBJECT_CODE_FLAG = "-fobject-code"
 
 # Note [Adapter force-recomp flag]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3074,6 +3096,7 @@ def compile_arguments(argv: list[str],
     backpack_stem = None
     backpack_outputdir_seen = False
     fno_code_seen = False
+    object_code_seen = False
     index = 0
     while index < len(argv):
         arg = argv[index]
@@ -3186,6 +3209,14 @@ def compile_arguments(argv: list[str],
             forwarded.append(arg)  # exact type-printing toggle
         elif arg in _DIAGNOSTIC_TOGGLES:
             forwarded.append(arg)  # exact diagnostic-behavior toggle
+        elif arg == _OBJECT_CODE_FLAG:
+            # See Note [Adapter -fobject-code production mode]:
+            # exact compiled-mode selector rides verbatim, in order;
+            # GhcdMain's make parser consumes it. The post-scan gates
+            # refuse it beside -fno-code (any order) and off the
+            # executable link lane (-c / no explicit -o link).
+            object_code_seen = True
+            forwarded.append(arg)
         elif arg in _CODEGEN_TOGGLES:
             forwarded.append(arg)  # exact codegen spelling; real GHC validates
         elif arg in _FORCE_RECOMP_FLAGS:
@@ -4191,6 +4222,23 @@ def compile_arguments(argv: list[str],
         raise AdapterError('initial link profile needs exactly one .hs source and explicit -o output')
     if deferred_trust_error is not None:
         raise AdapterError(deferred_trust_error)
+    if object_code_seen and fno_code_seen:
+        # See Note [Adapter -fobject-code production mode]: the
+        # typecheck-only lane refuses the compiled-mode selector in
+        # either order (NativeSession validateNoCodeArgs contract).
+        raise AdapterError('-fobject-code conflicts with -fno-code '
+                           '(typecheck-only lane; no JVM interpreter lane)')
+    if object_code_seen and (compile_only or backpack_seen
+                             or output is None):
+        # See Note [Adapter -fobject-code production mode]: first
+        # slice is executable link mode only. Bare -c emits no
+        # conventional native .o (nocode109 contract), and a no-link
+        # --make/Backpack invocation (no explicit -o) is the same
+        # compile-only lane downstream, so the selector refuses here
+        # exactly as production_argv refuses it.
+        raise AdapterError('-fobject-code needs executable link mode '
+                           '(explicit -o, no -c; -c emits no '
+                           'conventional native .o)')
     if checked_c_seen and (compile_only or fno_code_seen or backpack_seen
                            or unit_at_seen or output is None
                            or len(sources) != 1):

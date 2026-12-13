@@ -2688,16 +2688,41 @@ emitArtifacts cfg arts
 isMakeArgs :: [String] -> Bool
 isMakeArgs args = any (`elem` ["--make", "-c"]) (takeWhile (/= "--") args)
 
+-- Note [Make-door code-mode selection (-fobject-code)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Upstream GHC @-fobject-code@ selects the platform object-code
+-- backend and @-fbyte-code@ (and the both-forms) select the bytecode
+-- interpreter backend, last selector winning (@Session.hs@
+-- @fobject-code@\/@fbyte-code@). On this door the compiled product is
+-- JVM JAR\/classes: @-fobject-code@ records 'MkObjectCode' here and is
+-- consumed by this parser -- never forwarded to the pinned session
+-- (whose platform default backend is native, not JVM) and never
+-- dropped. A final byte-code mode refuses at parse end: there is no
+-- JVM bytecode interpreter lane on this door, so silently compiling
+-- it as object code would be a fake flag. This first slice supports
+-- the executable link lane only: @-fobject-code@ beside @-c@ refuses
+-- at parse end too, because @-c@ does not emit the conventional
+-- native @.o@ associated with object code -- a compile-only lane
+-- honouring it would have to name its output honestly first (the
+-- adapter and @production_argv@ layers refuse the same shape).
+-- The typecheck-only (@-fno-code@) parser keeps refusing both
+-- spellings, exactly like
+-- 'GHC.Driver.NativeSession.validateNoCodeArgs'.
+
+data MakeCodeMode = MkDefaultCode | MkObjectCode | MkByteCode
+  deriving (Eq, Show)
+
 data MakeCfg = MakeCfg
   { mkCfg :: CompileCfg
   , mkTargetsRev :: [String]
   , mkCompileOnly :: Bool
   , mkDirsRev :: [FilePath]
   , mkEntrySet :: Bool
+  , mkCodeMode :: MakeCodeMode
   }
 
 defaultMakeCfg :: MakeCfg
-defaultMakeCfg = MakeCfg defaultCompileCfg [] False [] False
+defaultMakeCfg = MakeCfg defaultCompileCfg [] False [] False MkDefaultCode
 
 -- | Parser for the make door: the compile flags of 'parseCompileOpts'
 -- plus @--make@, @-c@, @--target@\/@--backend@ and @-i@ search dirs.
@@ -2712,16 +2737,29 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       Nothing -> case checkHaddockOpts (ccHaddockOpts (mkCfg cfg)) of
         Just badOpt -> Just ("invalid argument to flag -haddock-opts: " ++ badOpt)
         Nothing -> Nothing
-    go cfg inputs [] = case pkgBad cfg of
+    finish cfg inputs rest = case pkgBad cfg of
       Just e -> Left e
-      Nothing -> Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs)
+      Nothing
+        | mkCodeMode cfg == MkByteCode ->
+            Left "byte-code mode has no JVM bytecode interpreter lane (use -fobject-code)"
+        | mkCodeMode cfg == MkObjectCode && mkCompileOnly cfg ->
+            Left "-fobject-code refuses compile-only output (executable link mode only)"
+        | otherwise ->
+            Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs ++ rest)
+    go cfg inputs [] = finish cfg inputs []
     -- See Note [Typecheck-only option operands].
     go cfg inputs (arg : rest)
       | typecheckOnly && arg `elem` ["-fno-code", "-fwrite-interface"] = go cfg inputs rest
       | typecheckOnly && arg `elem` ["--", "-i"] = Left ("unexpected argument: " ++ arg)
-    go cfg inputs ("--" : rest) = case pkgBad cfg of
-      Just e -> Left e
-      Nothing -> Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs ++ rest)
+    -- See Note [Make-door code-mode selection (-fobject-code)]:
+    -- last selector wins; the typecheck-only parser above/below
+    -- keeps refusing both spellings as unknown flags.
+    go cfg inputs (arg : rest)
+      | not typecheckOnly && arg == "-fobject-code" =
+          go (cfg {mkCodeMode = MkObjectCode}) inputs rest
+      | not typecheckOnly && arg `elem` ["-fbyte-code", "-fbyte-code-and-object-code"] =
+          go (cfg {mkCodeMode = MkByteCode}) inputs rest
+    go cfg inputs ("--" : rest) = finish cfg inputs rest
     go cfg inputs ("-package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {mkCfg = (mkCfg c) {ccPkgDbs = ccPkgDbs (mkCfg c) ++ [v]}})
     go cfg inputs ("--package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {mkCfg = (mkCfg c) {ccPkgDbs = ccPkgDbs (mkCfg c) ++ [v]}})
     go cfg inputs ("-package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {mkCfg = (mkCfg c) {ccPackages = ccPackages (mkCfg c) ++ [v]}})
@@ -3099,6 +3137,8 @@ makeMain mroot raw = do
                     && ccBootJar cfg /= Nothing && targets == [TargetJvmJar]
   when (ccBootJar cfg /= Nothing && not (bootAppMode || bootLibMode))
     (refuseBackend "--boot-jar needs --make -c --target=jvm --rts-abi=production (library), --make --target=jvm --rts-abi=production with a main entry (runnable app), or --target=jvm --rts-abi=production --boot-archive equivalents" >> exitFailure)
+  when (mkCodeMode mcfg == MkObjectCode && (not bootAppMode || not (mkEntrySet mcfg)))
+    (refuseBackend "-fobject-code requires a production JVM executable with --entry main" >> exitFailure)
   -- See Note [Checked C companion binding door]: an explicit .c is
   -- accepted only on the production boot-jar app door -- --make with
   -- .hs inputs, --entry and --boot-jar; no -c, no --boot-archive, no
