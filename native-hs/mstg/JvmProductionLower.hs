@@ -14574,7 +14574,21 @@ lowerDynamicCall ctx env op args reps = case op of
 -- 'JvmProductionStatics.exprStringLitBytes', case scrutinees
 -- included) or an @addr@ variable checked to @Addr@; the RTS
 -- leg reads the descriptor from it and refuses malformed
--- descriptors itself. Every malformed in-family shape
+-- descriptors itself. Carrier and type-string variables must
+-- prove the @addr@ lane exactly as 'checkFunPtr' does for the
+-- @<dynamic>@ FunPtr: a recorded @addr@ formal rep (the
+-- @makeStablePtr#@ result binder for @sp#@, the descriptor
+-- case binder for the type string), or a planned @SlotAddr@
+-- static with no formal rep. An unrecorded variable refuses
+-- here instead of reaching 'lowerRArg', whose word-lane or
+-- callee loads would otherwise emit unverifiable bytecode --
+-- no @VerifyError@ at class load for a malformed re-entered
+-- @.mstg@. A null carrier already refuses (must be a
+-- variable; the runtime refuses a null stable pointer), and
+-- a @nullAddr#@ type string refuses here (the runtime
+-- refuses a null type string; the pinned shape always
+-- carries the descriptor literal or its @addr@ binder).
+-- Every malformed in-family shape
 -- (convention, safety, static flag, result reps, arity,
 -- non-token state, carrier or type-string lane, wrapper
 -- operand kind) refuses fail-closed here. The @<dynamic>@
@@ -14621,11 +14635,7 @@ adjustorCreateCall ctx env op args reps = do
       | otherwise = refuseGen
           "adjustor createAdjustor state argument is not the erased State# token"
     adjustorCarrierOps arg@(MVarArg v) = do
-      _ <- case lookup (locKey v) (leFormalReps env) of
-        Just "addr" -> pure ()
-        Just actual -> refuseGen
-          ("adjustor createAdjustor carrier lane " ++ actual ++ ": want addr")
-        Nothing -> pure ()
+      _ <- adjustorCheckAddrVar "carrier" v
       lowerRArg ctx env arg
     adjustorCarrierOps _ = refuseGen
       "adjustor createAdjustor carrier argument must be a variable"
@@ -14638,11 +14648,7 @@ adjustorCreateCall ctx env op args reps = do
     adjustorWrapperOps _ = refuseGen
       "adjustor createAdjustor wrapper argument must be a function label or nullAddr#"
     adjustorTypeStrOps arg@(MVarArg v) = do
-      _ <- case lookup (locKey v) (leFormalReps env) of
-        Just "addr" -> pure ()
-        Just actual -> refuseGen
-          ("adjustor createAdjustor type-string lane " ++ actual ++ ": want addr")
-        Nothing -> pure ()
+      _ <- adjustorCheckAddrVar "type-string" v
       ops <- lowerRArg ctx env arg
       pure (ops ++ [CCheckCast "ghcjvm/rts/Addr"])
     adjustorTypeStrOps (MLitArg (StringLit bytes)) =
@@ -14651,8 +14657,19 @@ adjustorCreateCall ctx env op args reps = do
           staticSlotLoad ctx (stringLitIdent ctx bytes)
         _ -> refuseGen ("adjustor createAdjustor type string literal has no"
           ++ " planned $lit addr slot (" ++ closureCoverage ++ ")")
-    adjustorTypeStrOps (MLitArg NullAddrLit) =
-      lowerRArg ctx env (MLitArg NullAddrLit)
+    adjustorTypeStrOps (MLitArg NullAddrLit) = refuseGen
+      "adjustor createAdjustor type string is nullAddr#: want an addr variable or a string literal (the runtime refuses a null type string)"
+    adjustorCheckAddrVar what v = case lookup (locKey v) (leFormalReps env) of
+      Just "addr" -> pure ()
+      Just actual -> refuseGen
+        ("adjustor createAdjustor " ++ what ++ " lane " ++ actual
+          ++ ": want addr")
+      Nothing -> case lookupStaticSlot ctx v of
+        Just slot | ssKind slot == SlotAddr -> pure ()
+        _ -> refuseGen ("adjustor createAdjustor " ++ what ++ " " ++ miName v
+          ++ " has no addr formal rep or planned SlotAddr static: want addr"
+          ++ " (carrier is the enabled makeStablePtr# StablePtr# on the"
+          ++ " addr lane; type string is the pinned $lit/descriptor addr)")
     adjustorTypeStrOps _ = refuseGen
       "adjustor createAdjustor type string must be an addr variable or a string literal"
 
