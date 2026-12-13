@@ -114,6 +114,11 @@ public final class AsyncReq {
     return state == ST_RAISED;
   }
 
+  /** True when this request has been claimed as RELEASED (target death drain). */
+  boolean released() {
+    return state == ST_RELEASED;
+  }
+
   /**
    * Claim PENDING→RAISED (target owner). Returns false if already claimed.
    * Preferred name for W1.6; {@link #markDelivered()} delegates here.

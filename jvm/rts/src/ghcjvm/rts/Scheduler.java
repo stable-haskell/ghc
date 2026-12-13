@@ -6321,6 +6321,24 @@ public final class Scheduler implements Waker {
    */
   private volatile boolean throwToEverUsed;
 
+  /**
+   * Test seam (mirrors {@code TraceSink.gateHookForTest}): when non-null,
+   * fired on the throwTo caller thread with no lock held at the two
+   * park-decision pause points — the masked-slot arm before its park
+   * section, and the slow-owner arm before its enqueue section — so a
+   * schedule check can interpose a target death drain deterministically
+   * between the probe/enqueue decision and the sender park. Production
+   * never sets it; checks must clear it afterwards.
+   */
+  volatile Runnable throwToParkPauseHookForTest;
+
+  private void fireThrowToParkPauseHookForTest() {
+    Runnable hook = throwToParkPauseHookForTest;
+    if (hook != null) {
+      hook.run();
+    }
+  }
+
   public String throwTo(Fiber sender, Fiber target, HsException ex) {
     // W13-0: any throwTo# (including self-throw, which never enqueues) ends
     // no-async-throw speculation at a global safepoint; idempotent.
@@ -6404,13 +6422,29 @@ public final class Scheduler implements Waker {
       // strand the sender. Already delivered: never park, report the
       // synchronous delivery instead.
       boolean parked;
+      boolean deadReleased = false;
+      fireThrowToParkPauseHookForTest();
       synchronized (RtsLock.LOCK) {
-        parked = !fastBlocker.request().delivered();
+        AsyncReq request = fastBlocker.request();
+        // Death-released completion: the carrier may have finished and
+        // ackThrowers claimed RELEASED (its sender release a no-op — no
+        // park existed yet) between the probe above and this section.
+        // A RAISED request still reports delivered; a RELEASED or DONE
+        // target completes as "dead" and must never park after the
+        // final acknowledgement.
+        deadReleased =
+            !request.delivered() && (request.released() || targetDone(target));
+        parked = !deadReleased && !request.delivered();
         if (parked) {
           ThrowToBlocker.arrangePark(sender, fastBlocker);
         }
       }
       RtsCounters.bumpThrowToMaskedSlot();
+      if (deadReleased) {
+        releaseThrowToSender(sender, target, "dead");
+        RtsCounters.bumpThrowToDead();
+        return "dead";
+      }
       if (!parked) {
         releaseThrowToSender(sender, target, "delivered");
         return "delivered";
@@ -6536,58 +6570,74 @@ public final class Scheduler implements Waker {
       // running stack unwound from here. The undelivered sender park
       // is arranged inside this same section (see Note below); the
       // carrier's own safe-point poll then delivers and releases it.
-      AsyncReq mine;
       boolean deliveredNow = false;
+      boolean deadNow = false;
+      fireThrowToParkPauseHookForTest();
       synchronized (RtsLock.LOCK) {
-        mine = h.throwTo(target, ex, throwToSource(sender), sender);
-        // Bound dispatching target: pending stays on the fiber and the
-        // carrier delivers it at its safe point or BLOCK transition,
-        // releasing the sender there (TD-1) -- never unwind its stack
-        // from this owner thread while the carrier runs it unlocked.
-        boolean dispatchingBound = target.osBound && isDispatchingFiber(target);
-        if (!dispatchingBound && AsyncHarness.deliverable(target)) {
-          boolean wasBlocked = target.blockedOn != null;
-          int st = h.tryDeliver(target, "throwto");
-          if (st == Abi.RAISE) {
-            // Deferred LOST leaves the fiber linked (BLOCKED + waitToken) while a
-            // hand-off/wake is in flight — do not call ready(); the owner drain
-            // enqueues. Throw only when ready refuses a truly stranded state
-            // (unbound / foreign / DONE), not the linked pending-wake case (OU-2).
-            boolean linkedPendingWake =
-                target.state == FiberState.BLOCKED || target.waitToken != null;
-            if ((wasBlocked || target.blockedOn == null) && !linkedPendingWake) {
-              if (!ready(target)) {
-                throw new IllegalStateException(
-                    "ready refused after throwTo deliver fiber=" + target.id);
+        // Fresh dead-target check inside this section: the carrier may
+        // have finished (DONE + ackThrowers) between the probe section
+        // and this one. Enqueueing or parking now would strand the
+        // sender after the final acknowledgement; complete as "dead".
+        if (targetDone(target)) {
+          deadNow = true;
+        } else {
+          AsyncReq mine = h.throwTo(target, ex, throwToSource(sender), sender);
+          // Bound dispatching target: pending stays on the fiber and the
+          // carrier delivers it at its safe point or BLOCK transition,
+          // releasing the sender there (TD-1) -- never unwind its stack
+          // from this owner thread while the carrier runs it unlocked.
+          boolean dispatchingBound = target.osBound && isDispatchingFiber(target);
+          if (!dispatchingBound && AsyncHarness.deliverable(target)) {
+            boolean wasBlocked = target.blockedOn != null;
+            int st = h.tryDeliver(target, "throwto");
+            if (st == Abi.RAISE) {
+              // Deferred LOST leaves the fiber linked (BLOCKED + waitToken) while a
+              // hand-off/wake is in flight — do not call ready(); the owner drain
+              // enqueues. Throw only when ready refuses a truly stranded state
+              // (unbound / foreign / DONE), not the linked pending-wake case (OU-2).
+              boolean linkedPendingWake =
+                  target.state == FiberState.BLOCKED || target.waitToken != null;
+              if ((wasBlocked || target.blockedOn == null) && !linkedPendingWake) {
+                if (!ready(target)) {
+                  throw new IllegalStateException(
+                      "ready refused after throwTo deliver fiber=" + target.id);
+                }
               }
+              // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
+              deliveredNow = mine.delivered();
             }
-            // Raise-site release is inside tryDeliver / applyCancelResult (TD-1).
-            deliveredNow = mine.delivered();
+          }
+          // Wave 19 Track 4: tryDeliver may have committed a raise on a RUNNING
+          // target on another capability; refresh its poll word promptly.
+          target.refreshPollFlags();
+          // Note [ThrowTo Sender Park-vs-Delivery Atomicity]
+          // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+          // The undelivered sender park is arranged INSIDE this same
+          // RtsLock section, not after it. Carrier delivery (pollAsync /
+          // tryDeliver) also takes RtsLock, so no delivery can commit and
+          // release the sender between the deliveredNow decision above and
+          // the park: a release that raced ahead of arrangePark would find
+          // sender.blockedOn still null, degrade to a trace-only no-op in
+          // releaseThrowToSender, and strand the sender BLOCKED on a
+          // blocker whose request already delivered. Parking inside the
+          // section orders park-before-release on every interleaving;
+          // arrangePark only mutates wait-index/blockedOn state under the
+          // same (reentrant) lock and never waits or posts here
+          // (postOnLink=false), so the frozen lock order is unchanged.
+          // Death-released completion (same rule as the masked arm): a
+          // RELEASED or DONE target at the park decision completes as
+          // "dead" — the final ack already ran, so parking would strand.
+          if (!deliveredNow && (mine.released() || targetDone(target))) {
+            deadNow = true;
+          } else if (!deliveredNow) {
+            ThrowToBlocker blocker = new ThrowToBlocker(this, msg, mine, false);
+            ThrowToBlocker.arrangePark(sender, blocker);
           }
         }
-        // Wave 19 Track 4: tryDeliver may have committed a raise on a RUNNING
-        // target on another capability; refresh its poll word promptly.
-        target.refreshPollFlags();
-        // Note [ThrowTo Sender Park-vs-Delivery Atomicity]
-        // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        // The undelivered sender park is arranged INSIDE this same
-        // RtsLock section, not after it. Carrier delivery (pollAsync /
-        // tryDeliver) also takes RtsLock, so no delivery can commit and
-        // release the sender between the deliveredNow decision above and
-        // the park: a release that raced ahead of arrangePark would find
-        // sender.blockedOn still null, degrade to a trace-only no-op in
-        // releaseThrowToSender, and strand the sender BLOCKED on a
-        // blocker whose request already delivered. Parking inside the
-        // section orders park-before-release on every interleaving;
-        // arrangePark only mutates wait-index/blockedOn state under the
-        // same (reentrant) lock and never waits or posts here
-        // (postOnLink=false), so the frozen lock order is unchanged.
-        if (!deliveredNow) {
-          ThrowToBlocker blocker = new ThrowToBlocker(this, msg, mine, false);
-          ThrowToBlocker.arrangePark(sender, blocker);
-        }
       }
-      if (deliveredNow) {
+      if (deadNow) {
+        result = "dead";
+      } else if (deliveredNow) {
         result = "delivered";
       } else {
         // Still pending and already parked above, inside the lock section
@@ -6615,6 +6665,8 @@ public final class Scheduler implements Waker {
         RtsCounters.bumpThrowToSlowBlocked();
       } else if ("delivered".equals(result)) {
         RtsCounters.bumpThrowToSlowDelivered();
+      } else if ("dead".equals(result)) {
+        RtsCounters.bumpThrowToDead();
       }
     }
     return result;
