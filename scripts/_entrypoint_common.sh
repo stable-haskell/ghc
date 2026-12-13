@@ -549,3 +549,173 @@ entry_require_tool() {
   fi
   printf '%s\n' "${path}"
 }
+
+# Absolute form of $1 (relative paths stay relative to $PWD, never
+# canonicalised: a pinned path must be reported back exactly).
+entry_absolute_path() {
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s/%s\n' "${PWD}" "$1" ;;
+  esac
+}
+
+entry_first_file() {
+  local cand
+  for cand in "$@"; do
+    if [[ -f "${cand}" ]]; then printf '%s\n' "${cand}"; return 0; fi
+  done
+  return 1
+}
+
+entry_first_dir_with_file() {
+  local marker="$1" cand; shift
+  for cand in "$@"; do
+    if [[ -f "${cand}/${marker}" ]]; then printf '%s\n' "${cand}"; return 0; fi
+  done
+  return 1
+}
+
+entry_first_existing_dir() {
+  local cand
+  for cand in "$@"; do
+    if [[ -d "${cand}" ]]; then printf '%s\n' "${cand}"; return 0; fi
+  done
+  return 1
+}
+
+# Resolve the unified exe:ghc production stage for $1 (the repo root):
+# the stage1 binary, the production boot jar, and the four
+# JvmProductionJarInputs vars. Discovery only -- no validation and no
+# dry-run gating here; callers keep their own fail-closed diagnostics
+# (which differ) on top of the resolved values.
+#
+# Return channel is globals (exports would be lost to a caller using
+# command substitution): ENTRY_PROD_EXE_GHC, ENTRY_PROD_BOOT_JAR,
+# ENTRY_PROD_STAGE, ENTRY_PROD_RTS_CLASSES, ENTRY_PROD_BCPROV_JAR,
+# ENTRY_PROD_NATIVE_DIR, ENTRY_PROD_LICENSES_DIR ("" when unresolved)
+# and ENTRY_PROD_BUILD_ROOTS (space-joined search roots, for caller
+# diagnostics). Found values are also exported as GHC_JVM_EXE_GHC /
+# GHC_JVM_EXE, GHC_JVM_PRODUCTION_BOOT_JAR and the four GHC_JVM_*
+# production vars, exactly as the wrappers exported them before.
+#
+# Search order (unchanged): env pins win verbatim (absolutised via
+# entry_absolute_path; a pinned exe path is authoritative and never
+# silently substituted), then .build/goal0037/stage1/ghc here and in
+# the main checkout behind a sparse worktree; the boot jar and the
+# packager inputs come from the entry build root and ancestors'
+# .build roots, preferring a complete production-stage/ tree
+# (rts-classes/, deps/bcprov-jdk18on-1.83.jar, nativedir/, licenses/)
+# and then the per-var staged fallbacks.
+entry_resolve_production_assets() {
+  local project_dir="$1" cand common main_repo anc parent root stage rel
+  # roots/cands are only ever expanded after at least one element has
+  # been appended (the entry build root, resp. one entry per root),
+  # so "${arr[@]}" is safe under bash 3.2 `set -u` (no empty arrays).
+  local roots=() cands=()
+  ENTRY_PROD_EXE_GHC="" ENTRY_PROD_BOOT_JAR="" ENTRY_PROD_STAGE=""
+  ENTRY_PROD_RTS_CLASSES="" ENTRY_PROD_BCPROV_JAR=""
+  ENTRY_PROD_NATIVE_DIR="" ENTRY_PROD_LICENSES_DIR=""
+  ENTRY_PROD_BUILD_ROOTS=""
+  for cand in "${GHC_JVM_EXE_GHC:-}" "${GHC_JVM_EXE:-}"; do
+    if [[ -n "${cand}" ]]; then ENTRY_PROD_EXE_GHC="$(entry_absolute_path "${cand}")"; break; fi
+  done
+  if [[ -z "${ENTRY_PROD_EXE_GHC}" && -x "${project_dir}/.build/goal0037/stage1/ghc" ]]; then
+    ENTRY_PROD_EXE_GHC="$(entry_absolute_path "${project_dir}/.build/goal0037/stage1/ghc")"
+  fi
+  if [[ -z "${ENTRY_PROD_EXE_GHC}" ]]; then
+    common="$(git -C "${project_dir}" rev-parse --git-common-dir 2>/dev/null || true)"
+    if [[ -n "${common}" ]]; then
+      case "${common}" in /*) ;; *) common="${project_dir}/${common}" ;; esac
+      main_repo="$(cd "${common}/.." && pwd)"
+      cand="${main_repo}/.build/goal0037/stage1/ghc"
+      [[ -x "${cand}" ]] && ENTRY_PROD_EXE_GHC="$(entry_absolute_path "${cand}")"
+    fi
+  fi
+  if [[ -n "${ENTRY_PROD_EXE_GHC}" ]]; then
+    export GHC_JVM_EXE_GHC="${ENTRY_PROD_EXE_GHC}"
+    export GHC_JVM_EXE="${ENTRY_PROD_EXE_GHC}"
+  fi
+  roots=("$(entry_build_root)")
+  anc="${project_dir}"
+  while [[ "${anc}" != "/" ]]; do
+    roots+=("${anc}/.build")
+    parent="$(dirname "${anc}")"
+    [[ "${parent}" != "${anc}" ]] || break
+    anc="${parent}"
+  done
+  ENTRY_PROD_BUILD_ROOTS="${roots[*]}"
+  if [[ -n "${GHC_JVM_PRODUCTION_BOOT_JAR:-}" ]]; then
+    ENTRY_PROD_BOOT_JAR="$(entry_absolute_path "${GHC_JVM_PRODUCTION_BOOT_JAR}")"
+  else
+    for root in "${roots[@]}"; do
+      for rel in production-boot.jar production-boot/boot.jar production-boot/production-boot.jar goal0037/production-boot.jar; do
+        if [[ -s "${root}/${rel}" ]]; then ENTRY_PROD_BOOT_JAR="${root}/${rel}"; break 2; fi
+      done
+    done
+  fi
+  if [[ -n "${ENTRY_PROD_BOOT_JAR}" ]]; then
+    export GHC_JVM_PRODUCTION_BOOT_JAR="${ENTRY_PROD_BOOT_JAR}"
+  fi
+  for root in "${roots[@]}"; do
+    stage="${root}/production-stage"
+    if [[ -s "${stage}/rts-classes/ghcjvm/rts/JarMain.class" \
+       && -s "${stage}/deps/bcprov-jdk18on-1.83.jar" \
+       && -f "${stage}/nativedir/native.json" \
+       && -d "${stage}/licenses" \
+       && -n "$(find "${stage}/licenses" -type f -print 2>/dev/null | head -n 1)" ]]; then
+      ENTRY_PROD_STAGE="${stage}"
+      break
+    fi
+  done
+  if [[ -n "${GHC_JVM_RTS_CLASSES:-}" ]]; then
+    ENTRY_PROD_RTS_CLASSES="$(entry_absolute_path "${GHC_JVM_RTS_CLASSES}")"
+  elif [[ -n "${ENTRY_PROD_STAGE}" ]]; then
+    ENTRY_PROD_RTS_CLASSES="${ENTRY_PROD_STAGE}/rts-classes"
+  else
+    cands=()
+    for root in "${roots[@]}"; do
+      cands+=("${root}/production-stage/rts-classes" "${root}/jvm/rts" "${root}/jvm/rts-classes")
+    done
+    ENTRY_PROD_RTS_CLASSES="$(entry_first_dir_with_file "ghcjvm/rts/JarMain.class" "${cands[@]}" || true)"
+  fi
+  if [[ -n "${GHC_JVM_BCPROV_JAR:-}" ]]; then
+    ENTRY_PROD_BCPROV_JAR="$(entry_absolute_path "${GHC_JVM_BCPROV_JAR}")"
+  elif [[ -n "${ENTRY_PROD_STAGE}" ]]; then
+    ENTRY_PROD_BCPROV_JAR="${ENTRY_PROD_STAGE}/deps/bcprov-jdk18on-1.83.jar"
+  else
+    cands=("${project_dir}/deps/bcprov-jdk18on-1.83.jar")
+    for root in "${roots[@]}"; do
+      cands+=("${root}/production-stage/deps/bcprov-jdk18on-1.83.jar" "${root}/deps/bcprov-jdk18on-1.83.jar")
+    done
+    ENTRY_PROD_BCPROV_JAR="$(entry_first_file "${cands[@]}" || true)"
+  fi
+  if [[ -n "${GHC_JVM_NATIVE_DIR:-}" ]]; then
+    ENTRY_PROD_NATIVE_DIR="$(entry_absolute_path "${GHC_JVM_NATIVE_DIR}")"
+  elif [[ -n "${ENTRY_PROD_STAGE}" ]]; then
+    ENTRY_PROD_NATIVE_DIR="${ENTRY_PROD_STAGE}/nativedir"
+  else
+    cands=()
+    for root in "${roots[@]}"; do
+      cands+=("${root}/production-stage/nativedir" "${root}/demo-stage/nativedir" "${root}/jar-hello-stage/nativedir")
+    done
+    ENTRY_PROD_NATIVE_DIR="$(entry_first_dir_with_file "native.json" "${cands[@]}" || true)"
+  fi
+  if [[ -n "${GHC_JVM_LICENSES_DIR:-}" ]]; then
+    ENTRY_PROD_LICENSES_DIR="$(entry_absolute_path "${GHC_JVM_LICENSES_DIR}")"
+  elif [[ -n "${ENTRY_PROD_STAGE}" ]]; then
+    ENTRY_PROD_LICENSES_DIR="${ENTRY_PROD_STAGE}/licenses"
+  else
+    cands=()
+    for root in "${roots[@]}"; do
+      cands+=("${root}/production-stage/licenses" "${root}/demo-stage/licenses" "${root}/jar-hello-stage/licenses")
+    done
+    ENTRY_PROD_LICENSES_DIR="$(entry_first_existing_dir "${cands[@]}" || true)"
+  fi
+  if [[ -n "${ENTRY_PROD_RTS_CLASSES}" ]]; then export GHC_JVM_RTS_CLASSES="${ENTRY_PROD_RTS_CLASSES}"; fi
+  if [[ -n "${ENTRY_PROD_BCPROV_JAR}" ]]; then export GHC_JVM_BCPROV_JAR="${ENTRY_PROD_BCPROV_JAR}"; fi
+  if [[ -n "${ENTRY_PROD_NATIVE_DIR}" ]]; then export GHC_JVM_NATIVE_DIR="${ENTRY_PROD_NATIVE_DIR}"; fi
+  if [[ -n "${ENTRY_PROD_LICENSES_DIR}" ]]; then export GHC_JVM_LICENSES_DIR="${ENTRY_PROD_LICENSES_DIR}"; fi
+  # ENTRY_PROD_* globals are the return channel read by callers.
+  : "${ENTRY_PROD_BUILD_ROOTS}" "${ENTRY_PROD_STAGE}"
+  return 0
+}

@@ -153,159 +153,30 @@ if [[ -z "${BACKEND_DRIVER}" ]]; then
   fi
 fi
 
-# Unified exe:ghc leg (Goal 0037 production default): resolve stage1/ghc
-# and the production boot jar exactly as pixel.sh does, fail-closed
-# before any runner work. $GHC_JVM_EXE_GHC wins, then pixel's
-# $GHC_JVM_EXE, then .build/goal0037/stage1/ghc (incl. the main
-# checkout behind a sparse worktree). No legacy fallback.
+# Unified exe:ghc leg (Goal 0037 production default): discovery is the
+# shared entry_resolve_production_assets (stage1/ghc + production boot
+# jar + the four JvmProductionJarInputs vars, as in perf-wave.sh);
+# fail-closed validation stays wrapper-local below. No legacy fallback.
 if [[ -n "${JVM_FLAVOR}" && "${BACKEND_DRIVER}" == "exe-ghc" ]]; then
   export GHC_JVM_USE_EXE_GHC=1
   export GHC_JVM_BACKEND_DRIVER="exe-ghc"
-  nofib_absolute_path() {
-    case "$1" in
-      /*) printf '%s\n' "$1" ;;
-      *) printf '%s/%s\n' "${PWD}" "$1" ;;
-    esac
-  }
-  EXE_GHC_BIN=""
-  # A pinned path ($GHC_JVM_EXE_GHC, then pixel's $GHC_JVM_EXE) is
-  # authoritative, mirroring compile_adapters.resolve_exe_ghc: a stale
-  # pin refuses below instead of silently substituting another binary.
-  for cand in "${GHC_JVM_EXE_GHC:-}" "${GHC_JVM_EXE:-}"; do
-    if [[ -n "${cand}" ]]; then EXE_GHC_BIN="$(nofib_absolute_path "${cand}")"; break; fi
-  done
-  if [[ -z "${EXE_GHC_BIN}" && -x "${REPO}/.build/goal0037/stage1/ghc" ]]; then
-    EXE_GHC_BIN="$(nofib_absolute_path "${REPO}/.build/goal0037/stage1/ghc")"
-  fi
-  if [[ -z "${EXE_GHC_BIN}" ]]; then
-    common="$(git -C "${REPO}" rev-parse --git-common-dir 2>/dev/null || true)"
-    if [[ -n "${common}" ]]; then
-      case "${common}" in /*) ;; *) common="${REPO}/${common}" ;; esac
-      main_repo="$(cd "${common}/.." && pwd)"
-      cand="${main_repo}/.build/goal0037/stage1/ghc"
-      [[ -x "${cand}" ]] && EXE_GHC_BIN="$(nofib_absolute_path "${cand}")"
-    fi
-  fi
+  entry_resolve_production_assets "${REPO}"
+  EXE_GHC_BIN="${ENTRY_PROD_EXE_GHC}"
+  BOOT_JAR_RESOLVED="${ENTRY_PROD_BOOT_JAR}"
+  NOFIB_RTS_RESOLVED="${ENTRY_PROD_RTS_CLASSES}"
+  NOFIB_BC_RESOLVED="${ENTRY_PROD_BCPROV_JAR}"
+  NOFIB_NATIVE_RESOLVED="${ENTRY_PROD_NATIVE_DIR}"
+  NOFIB_LICENSES_RESOLVED="${ENTRY_PROD_LICENSES_DIR}"
   [[ -n "${EXE_GHC_BIN}" && -x "${EXE_GHC_BIN}" ]] \
     || entry_fail "backend-driver=exe-ghc but stage1 exe:ghc is not executable (set GHC_JVM_EXE_GHC/GHC_JVM_EXE or build .build/goal0037/stage1/ghc); refusing JVM production lane"
-  export GHC_JVM_EXE_GHC="${EXE_GHC_BIN}"
-  export GHC_JVM_EXE="${EXE_GHC_BIN}"
-  # Production boot jar: env wins (absolutized, readable non-empty),
-  # else staged candidates under the entry build root and ancestors'
-  # .build roots -- the pixel.sh search order.
-  NOFIB_BUILD_ROOTS=("$(entry_build_root)")
-  nofib_anc="${REPO}"
-  while [[ "${nofib_anc}" != "/" ]]; do
-    NOFIB_BUILD_ROOTS+=("${nofib_anc}/.build")
-    nofib_parent="$(dirname "${nofib_anc}")"
-    [[ "${nofib_parent}" != "${nofib_anc}" ]] || break
-    nofib_anc="${nofib_parent}"
-  done
-  BOOT_JAR_RESOLVED=""
-  if [[ -n "${GHC_JVM_PRODUCTION_BOOT_JAR:-}" ]]; then
-    BOOT_JAR_RESOLVED="$(nofib_absolute_path "${GHC_JVM_PRODUCTION_BOOT_JAR}")"
-  else
-    for nofib_root in "${NOFIB_BUILD_ROOTS[@]}"; do
-      for rel in production-boot.jar production-boot/boot.jar production-boot/production-boot.jar goal0037/production-boot.jar; do
-        if [[ -s "${nofib_root}/${rel}" ]]; then BOOT_JAR_RESOLVED="${nofib_root}/${rel}"; break 2; fi
-      done
-    done
-  fi
-  [[ -n "${BOOT_JAR_RESOLVED}" && -s "${BOOT_JAR_RESOLVED}" && -r "${BOOT_JAR_RESOLVED}" ]] \
-    || entry_fail "GHC_JVM_PRODUCTION_BOOT_JAR='${BOOT_JAR_RESOLVED:-}' is not a readable non-empty file and no staged production boot jar exists under ${NOFIB_BUILD_ROOTS[*]}; refusing exe-ghc production lane (export GHC_JVM_PRODUCTION_BOOT_JAR=<production boot jar>)"
   export GHC_JVM_PRODUCTION_BOOT_JAR="${BOOT_JAR_RESOLVED}"
-  # Production packager inputs (JvmProductionJarInputs): exe:ghc needs
-  # all four below or every compile fails late; preflight the complete
-  # set here, before JDK/runner work, exactly as pixel.sh does.
-  # Explicit env wins (absolutized, validated as-is, never substituted);
-  # unset vars are discovered from a complete production-stage/ tree
-  # (scripts/prepare_production_assets.sh layout: rts-classes/,
-  # deps/bcprov-jdk18on-1.83.jar, nativedir/, licenses/) under the
-  # build roots above, then pixel's per-var staged fallbacks.
-  # Dry-run prints the resolved set and never refuses on it (preserved);
-  # actual runs refuse incomplete/invalid sets and stale artifacts.
-  nofib_first_file() {
-    local cand
-    for cand in "$@"; do
-      if [[ -f "${cand}" ]]; then printf '%s\n' "${cand}"; return 0; fi
-    done
-    return 1
-  }
-  nofib_first_dir_with_file() {
-    local marker="$1" cand; shift
-    for cand in "$@"; do
-      if [[ -f "${cand}/${marker}" ]]; then printf '%s\n' "${cand}"; return 0; fi
-    done
-    return 1
-  }
-  nofib_first_existing_dir() {
-    local cand
-    for cand in "$@"; do
-      if [[ -d "${cand}" ]]; then printf '%s\n' "${cand}"; return 0; fi
-    done
-    return 1
-  }
-  NOFIB_PROD_STAGE=""
-  for nofib_root in "${NOFIB_BUILD_ROOTS[@]}"; do
-    nofib_stage="${nofib_root}/production-stage"
-    if [[ -s "${nofib_stage}/rts-classes/ghcjvm/rts/JarMain.class" \
-       && -s "${nofib_stage}/deps/bcprov-jdk18on-1.83.jar" \
-       && -f "${nofib_stage}/nativedir/native.json" \
-       && -d "${nofib_stage}/licenses" \
-       && -n "$(find "${nofib_stage}/licenses" -type f -print 2>/dev/null | head -n 1)" ]]; then
-      NOFIB_PROD_STAGE="${nofib_stage}"
-      break
-    fi
-  done
-  NOFIB_RTS_RESOLVED="" NOFIB_BC_RESOLVED="" NOFIB_NATIVE_RESOLVED="" NOFIB_LICENSES_RESOLVED=""
-  if [[ -n "${GHC_JVM_RTS_CLASSES:-}" ]]; then
-    NOFIB_RTS_RESOLVED="$(nofib_absolute_path "${GHC_JVM_RTS_CLASSES}")"
-  elif [[ -n "${NOFIB_PROD_STAGE}" ]]; then
-    NOFIB_RTS_RESOLVED="${NOFIB_PROD_STAGE}/rts-classes"
-  else
-    nofib_cands=()
-    for nofib_root in "${NOFIB_BUILD_ROOTS[@]}"; do
-      nofib_cands+=("${nofib_root}/production-stage/rts-classes" "${nofib_root}/jvm/rts" "${nofib_root}/jvm/rts-classes")
-    done
-    NOFIB_RTS_RESOLVED="$(nofib_first_dir_with_file "ghcjvm/rts/JarMain.class" "${nofib_cands[@]}" || true)"
-  fi
-  if [[ -n "${GHC_JVM_BCPROV_JAR:-}" ]]; then
-    NOFIB_BC_RESOLVED="$(nofib_absolute_path "${GHC_JVM_BCPROV_JAR}")"
-  elif [[ -n "${NOFIB_PROD_STAGE}" ]]; then
-    NOFIB_BC_RESOLVED="${NOFIB_PROD_STAGE}/deps/bcprov-jdk18on-1.83.jar"
-  else
-    nofib_cands=("${REPO}/deps/bcprov-jdk18on-1.83.jar")
-    for nofib_root in "${NOFIB_BUILD_ROOTS[@]}"; do
-      nofib_cands+=("${nofib_root}/production-stage/deps/bcprov-jdk18on-1.83.jar" "${nofib_root}/deps/bcprov-jdk18on-1.83.jar")
-    done
-    NOFIB_BC_RESOLVED="$(nofib_first_file "${nofib_cands[@]}" || true)"
-  fi
-  if [[ -n "${GHC_JVM_NATIVE_DIR:-}" ]]; then
-    NOFIB_NATIVE_RESOLVED="$(nofib_absolute_path "${GHC_JVM_NATIVE_DIR}")"
-  elif [[ -n "${NOFIB_PROD_STAGE}" ]]; then
-    NOFIB_NATIVE_RESOLVED="${NOFIB_PROD_STAGE}/nativedir"
-  else
-    nofib_cands=()
-    for nofib_root in "${NOFIB_BUILD_ROOTS[@]}"; do
-      nofib_cands+=("${nofib_root}/production-stage/nativedir" "${nofib_root}/demo-stage/nativedir" "${nofib_root}/jar-hello-stage/nativedir")
-    done
-    NOFIB_NATIVE_RESOLVED="$(nofib_first_dir_with_file "native.json" "${nofib_cands[@]}" || true)"
-  fi
-  if [[ -n "${GHC_JVM_LICENSES_DIR:-}" ]]; then
-    NOFIB_LICENSES_RESOLVED="$(nofib_absolute_path "${GHC_JVM_LICENSES_DIR}")"
-  elif [[ -n "${NOFIB_PROD_STAGE}" ]]; then
-    NOFIB_LICENSES_RESOLVED="${NOFIB_PROD_STAGE}/licenses"
-  else
-    nofib_cands=()
-    for nofib_root in "${NOFIB_BUILD_ROOTS[@]}"; do
-      nofib_cands+=("${nofib_root}/production-stage/licenses" "${nofib_root}/demo-stage/licenses" "${nofib_root}/jar-hello-stage/licenses")
-    done
-    NOFIB_LICENSES_RESOLVED="$(nofib_first_existing_dir "${nofib_cands[@]}" || true)"
-  fi
-  if [[ -n "${NOFIB_RTS_RESOLVED}" ]]; then export GHC_JVM_RTS_CLASSES="${NOFIB_RTS_RESOLVED}"; fi
-  if [[ -n "${NOFIB_BC_RESOLVED}" ]]; then export GHC_JVM_BCPROV_JAR="${NOFIB_BC_RESOLVED}"; fi
-  if [[ -n "${NOFIB_NATIVE_RESOLVED}" ]]; then export GHC_JVM_NATIVE_DIR="${NOFIB_NATIVE_RESOLVED}"; fi
-  if [[ -n "${NOFIB_LICENSES_RESOLVED}" ]]; then export GHC_JVM_LICENSES_DIR="${NOFIB_LICENSES_RESOLVED}"; fi
+  [[ -n "${BOOT_JAR_RESOLVED}" && -s "${BOOT_JAR_RESOLVED}" && -r "${BOOT_JAR_RESOLVED}" ]] \
+    || entry_fail "GHC_JVM_PRODUCTION_BOOT_JAR='${BOOT_JAR_RESOLVED:-}' is not a readable non-empty file and no staged production boot jar exists under ${ENTRY_PROD_BUILD_ROOTS}; refusing exe-ghc production lane (export GHC_JVM_PRODUCTION_BOOT_JAR=<production boot jar>)"
+  # Production packager inputs (the four JvmProductionJarInputs vars)
+  # were resolved and exported by entry_resolve_production_assets
+  # above. Dry-run prints the resolved set and never refuses on it
+  # (preserved); actual runs refuse incomplete/invalid sets and
+  # stale artifacts here, before JDK/runner work.
   if [[ "${DRY_RUN}" != "1" ]]; then
     NOFIB_MISSING=""
     if ! [[ -s "${NOFIB_RTS_RESOLVED}/ghcjvm/rts/JarMain.class" ]]; then NOFIB_MISSING="${NOFIB_MISSING} GHC_JVM_RTS_CLASSES"; fi
