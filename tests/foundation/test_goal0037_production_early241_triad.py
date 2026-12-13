@@ -13,7 +13,7 @@ asserted at the entrypoints: validation before closure generation (after
 pixel --dry-run exit; nofib non-dry block) + LinkMetadata.hs freshness.
 """
 from __future__ import annotations
-import copy, json, subprocess, sys, tempfile, unittest, warnings, zipfile
+import copy, hashlib, json, os, subprocess, sys, tempfile, time, unittest, warnings, zipfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -104,5 +104,36 @@ class Early241Triad(unittest.TestCase):
         ncall = 'entry_validate_installed_boot_jar "${BOOT_JAR_RESOLVED}"'
         self.assertLess(nofib.index('if [[ "${DRY_RUN}" != "1" ]]'), nofib.index(ncall))
         self.assertLess(nofib.index('"production boot jar" "${REPO}/jvm/rts/src"'), nofib.index(ncall))
+    def _fresh_rc(self, build_root):
+        env = dict(os.environ, ENTRYPOINT_BUILD_ROOT=str(build_root), ENTRYPOINT_BOOT_SNAPSHOTS=str(self.dir / "no-snap"))
+        return subprocess.run(["bash", "-c", 'source "$1/_entrypoint_common.sh"; entry_check_jvm_build_fresh', "_", str(ROOT / "scripts")], cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=180)
+    def _receipt(self, rel, data):
+        p = self.dir / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(data if isinstance(data, bytes) else data.encode()); t = time.time() + 60; os.utime(p, (t, t)); return p
+    def _head(self):
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT), capture_output=True, text=True, timeout=30).stdout.strip()
+    def test_regression_stale_epoch_snapshot_refused_despite_fresh_mtime(self):
+        # Failing-first: mtime-only discovery accepted any .boot-epoch.sha256.
+        self._receipt("b1/.boot-epoch.sha256", "0" * 64 + "\n"); r = self._fresh_rc(self.dir / "b1")
+        self.assertNotEqual(r.returncode, 0, r.stderr); self.assertIn("stale/unverifiable", r.stderr)
+    def test_positive_legitimate_receipts_preserved(self):
+        import boot_archive_stamp as bs
+        self._receipt("b2/.boot-epoch.sha256", bs.compute_digests(ROOT)[bs.SOURCE_SHA_KEY] + "\n"); self.assertEqual(self._fresh_rc(self.dir / "b2").returncode, 0)
+        self._receipt("b3/boot-archive/validation-receipt.json", json.dumps({"commit": self._head()})); self.assertEqual(self._fresh_rc(self.dir / "b3").returncode, 0)
+        ev = self._receipt("b4/boot-archive/producer-evidence.txt", "producer x\n"); self._receipt("b4/boot-archive/boot-archive-producer-receipt.sha256", hashlib.sha256(ev.read_bytes()).hexdigest() + "\n"); self.assertEqual(self._fresh_rc(self.dir / "b4").returncode, 0)
+        idx = self._receipt("b5/boot-archive/bootlib.index.json", "{}\n"); self._receipt("b5/boot-archive/validation-receipt.json", json.dumps({"index_sha256": hashlib.sha256(idx.read_bytes()).hexdigest()})); self.assertEqual(self._fresh_rc(self.dir / "b5").returncode, 0)
+    def test_negative_receipt_refusals(self):
+        cases = [("n1/.boot-epoch.sha256", "xyz\n"), ("n2/boot-archive/boot-archive-producer-receipt.sha256", "xyz\n"), ("n4/boot-archive/validation-receipt.json", json.dumps({"commit": "0" * 40})), ("n7/boot-archive/.boot-epoch.sha256", "A" * 64 + "\n")]
+        for rel, data in cases: self._receipt(rel, data)
+        for n in ("n1", "n2", "n4", "n7"):
+            with self.subTest(case=n): self.assertNotEqual(self._fresh_rc(self.dir / n).returncode, 0)
+    def test_perf_wave_schema3_and_receipt_wiring(self):
+        common = (ROOT / "scripts/_entrypoint_common.sh").read_text()
+        perf = (ROOT / "scripts/perf-wave.sh").read_text()
+        self.assertIn("entry_boot_receipt_legit()", common); self.assertIn("boot_archive_stamp.py", common)
+        self.assertIn("entry_live_boot_epoch()", common); self.assertIn("stale/unverifiable snapshot receipt", common)
+        guard = perf.index('if [[ "${DRY_RUN}" != "1" ]]')
+        self.assertLess(guard, perf.index('entry_check_link_schema_fresh "${BOOT_JAR_RESOLVED}"'))
+        self.assertLess(perf.index('"production boot jar" "${REPO}/jvm/rts/src"'), perf.index('entry_validate_installed_boot_jar "${BOOT_JAR_RESOLVED}"'))
+        self.assertLess(perf.index('entry_validate_installed_boot_jar "${BOOT_JAR_RESOLVED}"'), perf.index("run_wave_plan()"))
 if __name__ == "__main__":
     unittest.main()

@@ -227,7 +227,14 @@ if [[ "${needs_jvm}" == "1" ]]; then
       fi
       entry_check_stage1_exe_fresh "${EXE_GHC_BIN}"
       entry_check_artifact_fresh "${BOOT_JAR_RESOLVED}" "production boot jar" "${REPO}/jvm/rts/src"
+      entry_check_link_schema_fresh "${BOOT_JAR_RESOLVED}"
       entry_check_artifact_fresh "${PERF_RTS_RESOLVED}/ghcjvm/rts/JarMain.class" "RTS classes" "${REPO}/jvm/rts/src"
+      # Installed harness boot-jar preflight (INV-COMP-008), as in
+      # nofib.sh: after the freshness refusals above, refuse a stale
+      # v2-era boot jar before any runner work, with every .link.json
+      # pinned to ghc-jvm-link schema 3. Non-dry only (this block),
+      # so dry-run semantics are unchanged.
+      entry_validate_installed_boot_jar "${BOOT_JAR_RESOLVED}"
     fi
   fi
 fi
