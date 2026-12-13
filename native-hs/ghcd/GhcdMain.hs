@@ -510,12 +510,13 @@ noCodeDispatch :: [String] -> Maybe (IO ())
 noCodeDispatch args = case args of
   "--make" : "--target=jvm" : "--rts-abi=production" : "--boot-jar" : boot : rest
     | "-fno-code" `elem` rest -> Just $ do
-        let raw = "--make" : rest
-            makeFlags = filter (`notElem` ["-fno-code", "-fwrite-interface"]) raw
-        (opts, roots) <- eitherOrRefuse (parseMakeOpts makeFlags)
+        -- See Note [Typecheck-only option operands].
+        let raw = "--make" : joinIncludeDirs rest
+        (opts, roots) <- eitherOrRefuse (parseMakeOptsFor True raw)
         let cfg = mkCfg opts
         when (not (mkCompileOnly opts) || mkEntrySet opts || ccOut cfg /= Nothing
               || ccBootJar cfg /= Nothing || ccBootArchive cfg
+              || ccMainIs cfg /= Nothing || ccOutDir cfg /= Nothing || ccStem cfg /= Nothing
               || not (null (mkTargetsRev opts)) || ccDumpMstg cfg
               || null roots || any (not . isHsInput) roots)
           (refuseBackend "-fno-code needs -c and Haskell inputs without a link output")
@@ -527,6 +528,16 @@ noCodeDispatch args = case args of
           Left err -> hPutStrLn stderr (show err) >> exitFailure
           Right () -> pure ()
   _ -> Nothing
+
+  where
+    -- Note [Typecheck-only option operands]
+    -- The driver's -i DIR is GHC's -iDIR (bare -i clears imports).
+    -- Validate and run the very same argv. In particular, removing
+    -- -fno-code before parsing can change which operand -hidir sees.
+    joinIncludeDirs ("-i" : dir : more)
+      | not (null dir || "-" `isPrefixOf` dir) = ("-i" ++ dir) : joinIncludeDirs more
+    joinIncludeDirs (a : more) = a : joinIncludeDirs more
+    joinIncludeDirs [] = []
 
 -- Note [Cabal compiler queries]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2351,7 +2362,10 @@ defaultMakeCfg = MakeCfg defaultCompileCfg [] False [] False
 -- | Parser for the make door: the compile flags of 'parseCompileOpts'
 -- plus @--make@, @-c@, @--target@\/@--backend@ and @-i@ search dirs.
 parseMakeOpts :: [String] -> Either String (MakeCfg, [FilePath])
-parseMakeOpts = go defaultMakeCfg []
+parseMakeOpts = parseMakeOptsFor False
+
+parseMakeOptsFor :: Bool -> [String] -> Either String (MakeCfg, [FilePath])
+parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
   where
     pkgBad cfg = case invalidPkgName (ccPackages (mkCfg cfg)) of
       Just bad -> Just ("invalid package name for flag -package: " ++ bad)
@@ -2361,6 +2375,10 @@ parseMakeOpts = go defaultMakeCfg []
     go cfg inputs [] = case pkgBad cfg of
       Just e -> Left e
       Nothing -> Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs)
+    -- See Note [Typecheck-only option operands].
+    go cfg inputs (arg : rest)
+      | typecheckOnly && arg `elem` ["-fno-code", "-fwrite-interface"] = go cfg inputs rest
+      | typecheckOnly && arg `elem` ["--", "-i"] = Left ("unexpected argument: " ++ arg)
     go cfg inputs ("--" : rest) = case pkgBad cfg of
       Just e -> Left e
       Nothing -> Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs ++ rest)
@@ -2446,6 +2464,7 @@ parseMakeOpts = go defaultMakeCfg []
     needOpt _cfg _inputs flag [] _k = Left ("missing argument to flag " ++ flag)
     needOpt cfg inputs flag (v : rest) k
       | null v = Left ("empty argument to flag " ++ flag)
+      | typecheckOnly && "-" `isPrefixOf` v = Left ("missing argument to flag " ++ flag)
       | otherwise = go (k v cfg) inputs rest
     optEq cfg inputs flag v rest k
       | null v = Left ("empty argument to flag " ++ flag)
