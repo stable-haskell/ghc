@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import java.io.*;
 import java.lang.classfile.*;
+import java.lang.classfile.constantpool.MethodHandleEntry;
 import java.lang.classfile.instruction.*;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.*;
@@ -8,7 +9,7 @@ import java.net.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.zip.*;
-/** Merged boot+closure link check (Goal 0037): scans only hs/ classes in the scan jars and resolves each hs/* or ghcjvm/rts/* invoke or field reference against the explicitly supplied jars (scan jars plus --resolve-only jars; java.class.path is never consulted, so a stale class there cannot satisfy a ref) via Class.forName(name,false,loader) (no initialization). Exact name, descriptor incl. return type, staticness by opcode, and JVMS 5.4.4 access from the recorded caller class (private = same nest host, so generated private self-calls pass and private cross-class access fails; package = same package and loader; protected = same package or subclass; public = public declaring-class chain, nestmate, or same package), incl. inherited members (visited-bounded hierarchy walk, first exact match decides); constructors only in their owner (protected only for super()); duplicate hs/ classes across scan jars fail closed. Exit 1 mismatch, 2 usage. [--self-test] [--resolve-only=<jar>]... <scan.jar> [scan.jar ...] */
+/** Merged boot+closure link check (Goal 0037): scans only hs/ classes in the scan jars and resolves each hs/* or ghcjvm/rts/* invoke or field reference against the explicitly supplied jars (scan jars plus --resolve-only jars; java.class.path is never consulted, so a stale class there cannot satisfy a ref) via Class.forName(name,false,loader) (no initialization). Exact name, descriptor incl. return type, staticness by opcode, and JVMS 5.4.4 access from the recorded caller class (private = same nest host, so generated private self-calls pass and private cross-class access fails; package = same package and loader; protected = same package or subclass; public = public declaring-class chain, nestmate, or same package), incl. inherited members (superclass chain first, then superinterfaces, first exact match decides; static interface methods only via their own interface); constructors only in their owner (protected = same package, or super() from a subclass); BootstrapMethods entries (CONSTANT_Dynamic/invokedynamic bootstrap handles, e.g. ghcjvm/rts/LinkerCondyBootstrap.bootstrap, and owned method-handle arguments) are also collected and resolved as method/field refs by handle kind; duplicate hs/ classes across scan jars fail closed. Limits: this checker never executes a bootstrap and never performs a settled-immutable/condy lookup, and it is NOT full bytecode verification; a separate Goal0037VerifyLibrary pass (ghcjvm.rts.Loader.check plus -Xverify:all linkage) is a required companion and a BootLinks78 pass alone must not be reported as Loader.check verification. Exit 1 mismatch, 2 usage. [--self-test] [--resolve-only=<jar>]... <scan.jar> [scan.jar ...] */
 public final class Goal0037BootLinks78 {
     private static final int MAX_REPORTED = 25;
     private record Ref(String owner, String name, String desc, Opcode op, boolean method, boolean superInit, String caller) implements Comparable<Ref> {
@@ -30,7 +31,7 @@ public final class Goal0037BootLinks78 {
         boolean ok = !self || selfTest(); if (!jars.isEmpty()) ok = scan(jars, resolveOnly) && ok;
         System.exit(ok ? 0 : 1);
     }
-    private static void usage() { System.err.println("usage: Goal0037BootLinks78 [--self-test] [--resolve-only=<jar>]... <scan.jar> [scan.jar ...] (scan jars: hs/ classes only; resolve-only jars never scanned; wildcard and directory arguments refused)"); }
+    private static void usage() { System.err.println("usage: Goal0037BootLinks78 [--self-test] [--resolve-only=<jar>]... <scan.jar> [scan.jar ...] (scan jars: hs/ classes only; resolve-only jars never scanned; wildcard and directory arguments refused; link resolution only -- a separate Goal0037VerifyLibrary/Loader.check pass is required for verification)"); }
     private static boolean scan(List<Path> jars, List<Path> resolveOnly) {
         List<Path> explicit = new ArrayList<>(jars); explicit.addAll(resolveOnly);
         List<String> failures = new ArrayList<>(); Set<Ref> refs = new TreeSet<>(); Set<String> seen = new HashSet<>(); int classes = 0;
@@ -68,6 +69,13 @@ public final class Goal0037BootLinks78 {
                 refs.add(new Ref(ii.owner().asInternalName(), ii.name().stringValue(), ii.type().stringValue(), ii.opcode(), true, ii.name().equalsString("<init>") && m.methodName().equalsString("<init>") && ii.owner().asInternalName().equals(parent), caller));
             else if (el instanceof FieldInstruction fi && owned(fi.owner().asInternalName())) refs.add(new Ref(fi.owner().asInternalName(), fi.name().stringValue(), fi.type().stringValue(), fi.opcode(), false, caller));
         }));
+        cls.findAttribute(Attributes.bootstrapMethods()).ifPresent(attr -> { for (BootstrapMethodEntry bsm : attr.bootstrapMethods()) { addHandle(bsm.bootstrapMethod(), caller, refs); for (var arg : bsm.arguments()) if (arg instanceof MethodHandleEntry mh) addHandle(mh, caller, refs); } });
+    }
+    private static void addHandle(MethodHandleEntry mh, String caller, Set<Ref> refs) {
+        var ref = mh.reference(); String owner = ref.owner().asInternalName(); if (!owned(owner)) return;
+        int kind = mh.kind(); boolean method = kind >= 5;
+        Opcode op = switch (kind) { case 1 -> Opcode.GETFIELD; case 2 -> Opcode.GETSTATIC; case 3 -> Opcode.PUTFIELD; case 4 -> Opcode.PUTSTATIC; case 5 -> Opcode.INVOKEVIRTUAL; case 6 -> Opcode.INVOKESTATIC; case 7, 8 -> Opcode.INVOKESPECIAL; case 9 -> Opcode.INVOKEINTERFACE; default -> Opcode.INVOKESTATIC; };
+        refs.add(new Ref(owner, ref.name().stringValue(), ref.type().stringValue(), op, method, caller));
     }
     private static String resolve(Ref r, ClassLoader loader, Set<URL> allowed) {
         try {
@@ -93,7 +101,7 @@ public final class Goal0037BootLinks78 {
     }
     private static boolean ctorAccessible(int mods, Class<?> owner, Class<?> caller, boolean superInit) {
         if (Modifier.isPrivate(mods)) return caller != null && sameNest(caller, owner);
-        if (Modifier.isProtected(mods)) return superInit && caller != null && owner.isAssignableFrom(caller);
+        if (Modifier.isProtected(mods)) return caller != null && (samePackage(caller, owner) || (superInit && owner.isAssignableFrom(caller)));
         return accessible(mods, owner, caller);
     }
     private static String resolveMethod(Class<?> owner, Class<?> caller, Ref r, ClassLoader loader) {
@@ -111,12 +119,14 @@ public final class Goal0037BootLinks78 {
             }
             return r + (inaccessible ? ": constructor with exact descriptor is inaccessible from caller " + callerName(caller) : ": no accessible constructor with exact descriptor in " + owner.getName());
         }
+        if (r.op() == Opcode.INVOKEVIRTUAL && owner.isInterface()) return r + ": invokevirtual owner is an interface";
         if (r.op() == Opcode.INVOKEINTERFACE && !owner.isInterface()) return r + ": invokeinterface owner is not an interface";
         if (!wantStatic && r.op() != Opcode.INVOKEVIRTUAL && r.op() != Opcode.INVOKEINTERFACE && r.op() != Opcode.INVOKESPECIAL) return r + ": unexpected opcode for method reference";
         boolean wrongStatic = false;
         for (Class<?> c : hierarchy(owner)) for (Method m : c.getDeclaredMethods()) {
             if (!m.getName().equals(r.name()) || !Arrays.equals(m.getParameterTypes(), params) || !descriptor(m).equals(r.desc())) continue;
             if (Modifier.isStatic(m.getModifiers()) != wantStatic) { wrongStatic = true; continue; }
+            if (Modifier.isStatic(m.getModifiers()) && c.isInterface() && c != owner) continue;
             return accessible(m.getModifiers(), c, caller) ? null : r + ": method with exact descriptor is inaccessible from caller " + callerName(caller);
         }
         return r + (wrongStatic ? ": exact-descriptor method exists but static/instance disagrees with opcode" : ": no accessible method with exact descriptor (incl. return type) in hierarchy of " + owner.getName());
@@ -134,8 +144,10 @@ public final class Goal0037BootLinks78 {
     }
     private static String callerName(Class<?> caller) { return caller == null ? "<none>" : caller.getName(); }
     private static List<Class<?>> hierarchy(Class<?> start) {
-        List<Class<?>> out = new ArrayList<>(); Set<Class<?>> seen = new HashSet<>(); Deque<Class<?>> work = new ArrayDeque<>(); work.add(start);
-        while (!work.isEmpty()) { Class<?> c = work.poll(); if (c == null || !seen.add(c)) continue; out.add(c); if (c.getSuperclass() != null) work.add(c.getSuperclass()); work.addAll(Arrays.asList(c.getInterfaces())); } return out; }
+        List<Class<?>> out = new ArrayList<>(); Set<Class<?>> seen = new HashSet<>();
+        for (Class<?> c = start; c != null; c = c.getSuperclass()) if (seen.add(c)) out.add(c);
+        Deque<Class<?>> work = new ArrayDeque<>(); for (Class<?> c : out) work.addAll(Arrays.asList(c.getInterfaces()));
+        while (!work.isEmpty()) { Class<?> c = work.poll(); if (c == null || !seen.add(c)) continue; out.add(c); work.addAll(Arrays.asList(c.getInterfaces())); } return out; }
     private static boolean publicClass(Class<?> c) { for (Class<?> x = c; x != null; x = x.getEnclosingClass()) if (!Modifier.isPublic(x.getModifiers())) return false; return true; }
     private static Class<?> load(String internal, ClassLoader loader) {
         if (internal.startsWith("[")) throw new IllegalArgumentException("array owner not a class: " + internal);
@@ -156,7 +168,9 @@ public final class Goal0037BootLinks78 {
     }
     private static String msg(Throwable ex) { return ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getClass().getSimpleName() + ": " + ex.getMessage(); }
     public static final class InitProbe { public static boolean boomed; }
-    public static class FixtureBase {
+    public static class FixtureGrand { private int greet() { return 9; } }
+    public interface FixtureIface { default int greet() { return 8; } static int ifaceOnly() { return 5; } int inst(String s); }
+    public static class FixtureBase extends FixtureGrand implements FixtureIface {
         static { InitProbe.boomed = true; }
         public static long stat(long x) { return x; } public int inst(String s) { return s.length(); } public String name() { return "n"; }
         public static int counter; public long field;
@@ -166,11 +180,13 @@ public final class Goal0037BootLinks78 {
     }
     public static final class Fixture extends FixtureBase { public Fixture(long x) { } protected Fixture() { } }
     private static boolean selfTest() {
-        Class<?> f = Fixture.class, base = FixtureBase.class, other = String.class; int checks = 0, failures = 0;
+        Class<?> f = Fixture.class, base = FixtureBase.class, other = String.class, iface = FixtureIface.class; int checks = 0, failures = 0;
         for (boolean viaSuper : new boolean[] {false, true}) {
             checks++; Ref init = new Ref(f.getName().replace('.', '/'), "<init>", "()V", Opcode.INVOKESPECIAL, true, viaSuper, f.getName().replace('.', '/'));
-            if ((resolveLoaded(f, f, init, f.getClassLoader()) == null) != viaSuper) { failures++; System.err.println("SELF-TEST FAIL protected constructor viaSuper=" + viaSuper); }
+            if (resolveLoaded(f, f, init, f.getClassLoader()) != null) { failures++; System.err.println("SELF-TEST FAIL protected constructor same-package viaSuper=" + viaSuper); }
         }
+        checks++; Ref badInit = new Ref(f.getName().replace('.', '/'), "<init>", "()V", Opcode.INVOKESPECIAL, true, true, other.getName().replace('.', '/'));
+        if (resolveLoaded(f, other, badInit, f.getClassLoader()) == null) { failures++; System.err.println("SELF-TEST FAIL protected constructor cross-package non-subclass must refuse"); }
         // Row shape: {owner, caller, name, desc, opcode, method, expectedPass}. Unrelated caller = String (other package/loader/nest).
         Object[][] rows = {
             {f, f, "stat", "(J)J", Opcode.INVOKESTATIC, true, true}, {f, f, "inst", "(Ljava/lang/String;)I", Opcode.INVOKEVIRTUAL, true, true}, {f, f, "name", "()Ljava/lang/String;", Opcode.INVOKEVIRTUAL, true, true}, {f, f, "<init>", "(J)V", Opcode.INVOKESPECIAL, true, true}, {f, f, "field", "J", Opcode.GETFIELD, false, true}, {f, f, "counter", "I", Opcode.GETSTATIC, false, true}, {f, f, "stat", "(J)I", Opcode.INVOKESTATIC, true, false},
@@ -180,6 +196,9 @@ public final class Goal0037BootLinks78 {
             {base, other, "pkg", "()I", Opcode.INVOKEVIRTUAL, true, false}, {base, f, "pkgField", "J", Opcode.GETFIELD, false, true},
             {base, f, "prot", "()I", Opcode.INVOKEVIRTUAL, true, true}, {base, other, "prot", "()I", Opcode.INVOKEVIRTUAL, true, false},
             {base, other, "protField", "J", Opcode.GETFIELD, false, false},
+            {f, other, "<init>", "()V", Opcode.INVOKESPECIAL, true, false},
+            {base, other, "greet", "()I", Opcode.INVOKEVIRTUAL, true, false}, {iface, other, "greet", "()I", Opcode.INVOKEVIRTUAL, true, false},
+            {base, other, "ifaceOnly", "()I", Opcode.INVOKESTATIC, true, false}, {iface, other, "ifaceOnly", "()I", Opcode.INVOKESTATIC, true, true},
         };
         for (Object[] row : rows) {
             checks++; Class<?> owner = (Class<?>) row[0], caller = (Class<?>) row[1];
