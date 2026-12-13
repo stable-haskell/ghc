@@ -45,7 +45,8 @@ a clean boot output directory.
 
 ```sh
 export GHC_JVM_EXE_GHC="$PWD/.build/goal0037/stage1/ghc"
-make production-boot-jar
+inputs="$(mktemp -d)/inputs"
+make production-boot-jar PRODUCTION_BOOT_CAPTURE="$inputs"
 export GHC_JVM_PRODUCTION_BOOT_JAR="$PWD/.build/production-boot/boot.jar"
 prefix="$(mktemp -d)/toolchain"
 make -f mk/goal0037-install.mk install-unified PREFIX="$prefix"
@@ -54,9 +55,16 @@ make -f mk/goal0037-install.mk install-unified PREFIX="$prefix"
 The boot target captures the 207 pinned modules plus
 `GHC.Internal.Prim.Panic`. It produces a library with a code class and
 a link table per module. It refuses to replace an existing output.
+The optional `PRODUCTION_BOOT_CAPTURE` keeps the exact documents used
+to build this library for the Pixel tests below. Omit it for a compiler-only
+installation with temporary documents.
 The installer stages the JVM runtime classes, pinned bcprov, licenses
 and the signal library for the current host. Keep the matching GHC
 library directory available to the installed compiler.
+
+Alternatively, `make install-demo PREFIX="$prefix"` installs the same
+compiler and adds a `bin/jvm-unknown-java25-ghc` symlink to `bin/ghc`.
+Choose one installation target per fresh prefix.
 
 Compile a program outside the source tree with the installed driver.
 
@@ -99,43 +107,33 @@ To inspect the text form, use `--dump-mstg -` and `--from-mstg -`
 instead. Use a file path in place of the input dash to replay a saved
 module. Executable pipes support the default `main` entry.
 
-## Goal 0022 toolchain
+### Run an upstream Pixel case
 
-The Goal 0022 path uses Haskell source → oracle GHC with the
-JSTG v2 export hook → validator → JVM compiler → linked, running program.
-Everything runs inside the pinned dev shell: `nix develop`.
-
-## Installed native-driver command
-
-The current native-driver installation target is
-`make install-native-command PREFIX=/absolute/new/install`. It consumes the
-prepared, matching toolchain and boot-library resources and installs the
-native Haskell driver under the normal `jvm-unknown-java25-ghc` name. After
-adding that installation's `bin` directory to `PATH`, the user commands are:
+On macOS, use the matching upstream testsuite source and `ghc-pkg` in
+the pinned environment. Set `GHC_JVM_TEST_COMPILER_PROFILE` and
+`GHC_JVM_TEST_RUNTIME_PROFILE` to the absolute paths of the two owned,
+restricted Seatbelt profiles. Use the installed compiler and matching boot
+library from the same clean revision.
 
 ```sh
-jvm-unknown-java25-ghc --version
-jvm-unknown-java25-ghc Main.hs
-java -jar Main.jar
+export GHC_JVM_BOOT_DOCS_DIR="$inputs/docs"
+export GHC_JVM_PANIC_DOC="$inputs/GHC.Internal.Prim.Panic.jstg.json"
+export GHC_JVM_EXE_GHC="$prefix/bin/ghc"
+export GHC_JVM_PRODUCTION_BOOT_JAR="$prefix/libexec/ghc-jvm/boot.jar"
+scripts/pixel.sh "temurin-jar@$(git rev-parse HEAD)" normal -- --only arith001
 ```
 
-This is the pinned GHC 9.14 / Java 25 prototype; compatibility remains scoped
-to the demonstrated programs and platform. See the
-[native-driver status and resource setup](#native-driver-retirement-gaps-provisional-bound-results-only)
-for the qualified results and remaining gaps. `install-demo` and
-`install-demo-native` install the Java-owned `jvm-unknown-java25-ghc` normal
-command (no Python on that path) and keep the legacy Python wrapper as
-`jvm-unknown-java25-ghc-legacy-py`; they do not select the native normal
-command.
+The Python test harness builds the testsuite library, combines it with
+the boot library and runs the upstream test driver. The installed compiler
+itself needs no Python interpreter. A single passing case only covers that
+case and way.
 
-Preparation still needs a matching validated boot-library snapshot or seed
-list. `prepare-demo-stage` accepts `DEMO_SNAPSHOT_FROM` or
-`DEMO_BOOTLIB_SEED_LIST`; the latter currently defaults to the historical
-`/tmp/hello-keepalive1-docs.txt`. A clean setup that acquires these inputs
-automatically remains unfinished. The installed compiler discovers its
-copied resources, and qualified standalone JARs need neither that seed list
-nor the installation. The Python commands below describe the retained
-development/reference route.
+## Goal 0022 toolchain (historical reference)
+
+Older sections below describe the previous split driver and its development
+checks. Commands that require `ghc-jvm-compiler.jar`, the legacy Python
+installer or Java compiler entry points are obsolete. Use the unified
+installation above for new builds. The retained JVM module is the runtime.
 
 ## Build the tools
 
@@ -143,7 +141,7 @@ development/reference route.
 |---|---|
 | `make oracle-gcroot` | `.gcroots/native-ghc-oracle`, a GC root for the Goal 0020 oracle |
 | `make frontend` | `.build/frontend/bin/ghc-jvm-frontend` (needs `nix build --impure`, only for `builtins.storePath`) |
-| `make jvm` | `.build/jvm/ghc-jvm-rts.jar`, `.build/jvm/ghc-jvm-compiler.jar` |
+| `make jvm` | Production RTS and its test classes under `.build/jvm/` |
 
 ## Compile and run a program
 
