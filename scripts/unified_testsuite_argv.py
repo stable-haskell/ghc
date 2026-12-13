@@ -55,6 +55,19 @@ _FRONTEND_F = frozenset({
     "-dno-typeable-binds",
     # T23492: GHC writes real .hie files (Opt_WriteHie) in-session.
     "-fwrite-ide-info", "-fno-write-ide-info",
+    # Pinned-GHC boolean DynFlags (Session flagSpec, -f/-fno- forms):
+    # hie005 validates the .hie Opt_WriteHie just wrote
+    # (Opt_ValidateHie); T15592b/T20363_show_co print explicit
+    # foralls/coercions; T24625 keeps ASSERTs (-fno-ignore-asserts);
+    # T22611 polymorphic specialisation; T14815 -fforce-recomp;
+    # multipleHomeUnits -fhide-source-paths.
+    "-fvalidate-ide-info", "-fno-validate-ide-info",
+    "-fprint-explicit-foralls", "-fno-print-explicit-foralls",
+    "-fprint-explicit-coercions", "-fno-print-explicit-coercions",
+    "-fignore-asserts", "-fno-ignore-asserts",
+    "-fpolymorphic-specialisation", "-fno-polymorphic-specialisation",
+    "-fforce-recomp", "-fno-force-recomp",
+    "-fhide-source-paths", "-fno-hide-source-paths",
 })
 _PACKAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
 _EXTENSION_RE = re.compile(r"-X(No)?[A-Z][A-Za-z0-9_]*\Z")
