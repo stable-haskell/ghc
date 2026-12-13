@@ -3054,6 +3054,144 @@ def apply_checked_c_copy_gate_to_staged_driver(staged_top):
     return 1
 
 
+# Note [Exe-ghc JAR-lane unobservable target sizes (staged rewrite)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``perf/size`` ``_dir``/``_so``/``libdir`` metrics ask for the size
+# of native library dirs/objects (``collect_size_ghc_pkg`` via bare
+# ``ghc-pkg field <pkg> library-dirs``, ``collect_object_size`` via
+# ``dynamic-library-dirs``/``.so`` lookup, ``collect_size_dir`` on
+# ``config.libdir``): none is observable for the JVM target, whose
+# libraries are bytecode in a jar, not host ``.a``/``.so`` dirs.
+# Upstream ``path_from_ghcPkg`` swallows a failed field query and
+# returns ``None``; ``get_dir_size(None)`` then scans the working
+# directory (``os.scandir(None)``), recording a false PASS
+# (``array_dir(normal)`` 813,537,477 NEW on the temurin-jar lane).
+# Pinning the split-oracle ``ghc-pkg`` for incidental Makefile
+# queries (``test.mk`` parse-time ``field ghc-bignum``, T2182) must
+# not resurrect that channel against the host/frontend db either.
+# On the validated exe-ghc JAR route only
+# (:func:`target_size_gate_applies`), this gate rewrites the three
+# anchors in the *staged* driver copy: the ghc-pkg/object collectors
+# refuse via ``StatsException`` -- which ``report_stats`` turns into
+# an explicit per-test failure, keeping the metric in the
+# denominator as unsupported (no skip, remap or fake size) --
+# *before* any host ``ghc-pkg`` lookup, and the dir collector refuses
+# empty paths and any path at/under the frontend ``config.libdir``
+# before measuring, while a legitimate dir outside that libdir
+# keeps the upstream measurement.  ``collect_size`` (generated
+# artifacts), ``collect_stats`` and ``static_stats`` itself are
+# untouched, as are native lanes (no staged rewrite there) and the
+# ``ghc-pkg`` db pin.  If the gate cannot be installed on this lane
+# (missing/duplicated anchor, missing staged driver) ``main``
+# aborts rather than risk the false PASS; a pristine tree is never
+# mutated.
+_TARGET_SIZE_DIR_PRISTINE_ANCHOR = (
+    "def collect_size_dir_func( deviation, path_func ):\n"
+    "    return collect_generic_stat ( 'size', deviation, "
+    "lambda way: get_dir_size(path_func()) )\n")
+_TARGET_SIZE_DIR_GATED_ANCHOR = (
+    "def _refuse_unobservable_target_size(what):\n"
+    "    raise StatsException('unobservable target size on exe-ghc "
+    "JAR lane: %s (no native library dirs; refusing before host "
+    "ghc-pkg lookup)' % (what,))\n"
+    "\n"
+    "def _guarded_target_dir_size(path):\n"
+    "    if path is None or path == '':\n"
+    "        _refuse_unobservable_target_size('empty size path')\n"
+    "    libdir = getattr(config, 'libdir', '')\n"
+    "    if libdir:\n"
+    "        _p = os.path.realpath(str(path))\n"
+    "        _l = os.path.realpath(str(libdir))\n"
+    "        if _p == _l or os.path.commonpath([_p, _l]) == _l:\n"
+    "            _refuse_unobservable_target_size(path)\n"
+    "    return get_dir_size(path)\n"
+    "\n"
+    "def collect_size_dir_func( deviation, path_func ):\n"
+    "    return collect_generic_stat ( 'size', deviation, "
+    "lambda way: _guarded_target_dir_size(path_func()) )\n")
+_TARGET_SIZE_PKG_PRISTINE_ANCHOR = (
+    "def collect_size_ghc_pkg (deviation, library):\n"
+    "    return collect_size_dir_func(deviation, "
+    "lambda: path_from_ghcPkg(library, \"library-dirs\"))\n")
+_TARGET_SIZE_PKG_GATED_ANCHOR = (
+    "def collect_size_ghc_pkg (deviation, library):\n"
+    "    return collect_generic_stat('size', deviation, "
+    "lambda way: _refuse_unobservable_target_size(library))\n")
+_TARGET_SIZE_OBJ_PRISTINE_ANCHOR = (
+    "def collect_object_size (deviation, library, use_non_inplace=False):\n"
+    "    if use_non_inplace:\n"
+    "        return collect_size_func(deviation, "
+    "lambda: find_non_inplace_so(library))\n"
+    "    else:\n"
+    "        return collect_size_func(deviation, "
+    "lambda: find_so(library))\n")
+_TARGET_SIZE_OBJ_GATED_ANCHOR = (
+    "def collect_object_size (deviation, library, use_non_inplace=False):\n"
+    "    return collect_generic_stat('size', deviation, "
+    "lambda way: _refuse_unobservable_target_size(library))\n")
+_TARGET_SIZE_GATE_MARKER = "_refuse_unobservable_target_size"
+
+
+def target_size_gate_applies(exe_ghc_value, target) -> bool:
+    """True only on the validated exe-ghc JAR route.
+
+    ``exe_ghc_value`` is the non-empty validated route word from
+    :func:`validate_exe_ghc_route` (``""``/``None`` on native and
+    legacy lanes); the target must additionally be a jar backend.
+    Every other lane keeps the pristine collectors untouched.
+    """
+    return bool(exe_ghc_value and is_jar_target(target))
+
+
+def apply_target_size_gate_to_staged_driver(staged_top):
+    """Refuse unobservable host-library sizes in the staged driver.
+
+    Returns 1 when the gate is present in the staged
+    ``driver/testlib.py`` afterwards (newly installed or already
+    gated), 0 when it cannot be installed (missing driver, or any
+    pristine anchor absent/duplicated -- warned, staged copy left
+    byte-identical so the caller can fail closed instead of
+    risking a false PASS).  See Note [Exe-ghc JAR-lane unobservable
+    target sizes (staged rewrite)].
+    """
+    path = Path(staged_top) / "driver" / "testlib.py"
+    if not path.is_file():
+        _warn("target-size gate: no staged driver at %s; refusing "
+              "to risk a false-PASS size metric on this lane" % path)
+        return 0
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        _warn("target-size gate: cannot read %s: %s" % (path, exc))
+        return 0
+    if _TARGET_SIZE_GATE_MARKER in text:
+        return int(all(text.count(chunk) == 1 for chunk in (
+            _TARGET_SIZE_DIR_GATED_ANCHOR, _TARGET_SIZE_PKG_GATED_ANCHOR,
+            _TARGET_SIZE_OBJ_GATED_ANCHOR)))
+    anchors = (_TARGET_SIZE_DIR_PRISTINE_ANCHOR,
+               _TARGET_SIZE_PKG_PRISTINE_ANCHOR,
+               _TARGET_SIZE_OBJ_PRISTINE_ANCHOR)
+    if any(text.count(a) != 1 for a in anchors):
+        _warn("target-size gate: pristine size anchors not found "
+              "exactly once in %s; leaving the staged driver "
+              "unchanged (fail closed)" % path)
+        return 0
+    gated = text.replace(anchors[0], _TARGET_SIZE_DIR_GATED_ANCHOR, 1)
+    gated = gated.replace(anchors[1], _TARGET_SIZE_PKG_GATED_ANCHOR, 1)
+    gated = gated.replace(anchors[2], _TARGET_SIZE_OBJ_GATED_ANCHOR, 1)
+    # The staged driver may still point at the immutable original.
+    # Replace that directory entry without mutating its target.
+    try:
+        with tempfile.TemporaryDirectory(dir=path.parent) as scratch:
+            replacement = Path(scratch) / path.name
+            replacement.write_text(gated, encoding="utf-8")
+            replacement.replace(path)
+    except OSError as exc:
+        _warn("target-size gate: cannot rewrite %s: %s" % (path, exc))
+        return 0
+    return 1
+
+
 _HPC_ORACLE_GHC_PKG_RE = re.compile(
     r"/nix/store/[a-z0-9]{32}-[A-Za-z0-9._+\-]+"
     r"/e4-host-ghc/bin/ghc-pkg")
@@ -6661,6 +6799,20 @@ def main(argv=None) -> int:
         if is_jar_target(args.target) and \
                 apply_have_th_gate_to_staged_driver(staged):
             print("have-th-gate: staged req_th consults config.have_th")
+        # See Note [Exe-ghc JAR-lane unobservable target sizes]:
+        # only on the validated exe-ghc JAR route; cannot install
+        # the gate there aborts (fail closed) rather than letting a
+        # host/cwd size false-PASS.  The T2182 ghc-pkg db pin below
+        # stays for incidental Makefile queries only.
+        if target_size_gate_applies(exe_ghc, args.target):
+            if apply_target_size_gate_to_staged_driver(staged):
+                print("target-size-gate: staged host-library size "
+                      "metrics refuse before any ghc-pkg lookup")
+            else:
+                raise RuntimeError(
+                    "target-size gate could not be installed on the "
+                    "exe-ghc JAR lane; refusing to run rather than "
+                    "risk a false-PASS host/cwd size metric")
         # See Note [Checked-C .c/.h copies into .run]: only on the
         # validated exe-ghc JAR route with the checked-C index set.
         if checked_c_copy_gate_applies(exe_ghc) and \
@@ -6723,6 +6875,11 @@ def main(argv=None) -> int:
               ".c/.h copy gate is inert on a pristine driver (a "
               "writable tree is never mutated), so .c/.h inputs keep "
               "outward symlinks the adapter refuses")
+    if staged is None and target_size_gate_applies(exe_ghc, args.target):
+        raise RuntimeError(
+            "exe-ghc JAR lane without a staged copy: the target-size "
+            "gate cannot be installed on a pristine driver; refusing "
+            "to run rather than risk a false-PASS host/cwd size metric")
     if staged is None and is_jar_target(args.target):
         _warn("jar lane without a staged copy: config.have_th=True "
               "is inert on a pristine driver (a writable tree is "
