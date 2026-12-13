@@ -29,12 +29,18 @@ class ProductionOwners(unittest.TestCase):
         self.assertIn("ByteStringPrimitives", self.loader)
         self.assertIn("ByteStringPrimitives", self.compiler)
 
+    def test_regression_shared_caf_owner(self):
+        # HsVarsReal was lowered, then refused by production ABI preflight
+        # because only the JVM loader recognized this exact store owner.
+        self.assertIn("HsVarsStore", self.loader)
+        self.assertIn("HsVarsStore", self.compiler)
+
     def test_positive_exact_mirror_and_real_ffi_entries(self):
         self.assertCountEqual(self.loader, self.compiler)
         self.assertEqual(len(self.loader), len(set(self.loader)))
         lower = (MSTG / "JvmProductionLower.hs").read_text()
         for owner in ("PosixIdentityOps", "TextPrimitives", "StaticPtrOps", "PosixExecOps",
-                      "ProcessWaitOps", "BoundEntryOps", "PosixSignalOps", "PosixDlOps"):
+                      "ProcessWaitOps", "BoundEntryOps", "PosixSignalOps", "PosixDlOps", "HsVarsStore"):
             with self.subTest(owner=owner):
                 self.assertIn(owner, self.loader)
                 self.assertIn(owner, lower)
@@ -42,7 +48,7 @@ class ProductionOwners(unittest.TestCase):
 
     def test_negative_runtime_controls_and_lookalikes(self):
         for owner in ("Main", "JarMain", "Dispatcher", "Loader", "Linker", "RtsFlags",
-                      "PosixSignalOps$Lease", "ByteStringPrimitivesExtra", "SignalIngressDrain"):
+                      "HsVarsStoreExtra", "HsVarsStore$Slot", "PosixSignalOps$Lease", "ByteStringPrimitivesExtra", "SignalIngressDrain"):
             self.assertNotIn(owner, self.compiler)
             self.assertNotIn(owner, self.loader)
         self.assertNotIn("PosixSignalOps", self.general)

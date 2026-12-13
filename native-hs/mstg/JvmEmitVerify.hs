@@ -277,6 +277,7 @@ loaderRtsAllowlist =
   , "ghcjvm/rts/OfdWaitOps", "ghcjvm/rts/OpenRequestOps", "ghcjvm/rts/NandResume"
   , "ghcjvm/rts/PosixFdOps", "ghcjvm/rts/PosixFdTable", "ghcjvm/rts/LibcStdioOps"
   , "ghcjvm/rts/DeviceTty", "ghcjvm/rts/SafeIoOps", "ghcjvm/rts/EventManagerStore"
+  , "ghcjvm/rts/HsVarsStore"
   , "ghcjvm/rts/IOManagerThreadStore", "ghcjvm/rts/SavedTermiosStore", "ghcjvm/rts/MallocOps"
   , "ghcjvm/rts/PosixStatFieldsOps", "ghcjvm/rts/PosixTermOps", "ghcjvm/rts/VecByteArrayOps"
   , "ghcjvm/rts/VecIntegralOps", "ghcjvm/rts/VecArithOps", "ghcjvm/rts/VecFmaOps"
