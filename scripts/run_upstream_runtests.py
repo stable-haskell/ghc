@@ -1432,10 +1432,29 @@ def native_companion_ghc(hc, ghc_pkg):
     ``ghc-config`` binary + config ``mk`` in a fresh staged top (see
     Note [Jar-lane make recipes need a single-token TEST_HC]): the
     shimmed adapter command cannot produce a runnable native binary.
-    Precedence is ``ghc`` beside ``ghc-pkg`` (the companion bindist
-    ships both) then beside ``--hc``; ``""`` when neither exists
-    (pre-warm stays skipped, exactly as before).
+    The split oracle's e4-host-ghc/bin/ghc is a Cabal staging
+    wrapper. Its package manager belongs to the native compiler
+    at the oracle root. Keep the standard sibling lookup for
+    ordinary bindists and in-tree compilers.
     """
+    if ghc_pkg:
+        host = Path(ghc_pkg).parent
+        if host.name == "bin" and host.parent.name == "e4-host-ghc":
+            root = host.parent.parent
+            native = root / "bin" / "ghc"
+            if not (_executable(str(native)) and (root / "lib/settings").is_file()
+                    and (root / "lib/package.conf.d").is_dir()):
+                return ""
+            # Do not re-enter the host wrapper through a symlink.
+            try:
+                with native.open("rb") as handle:
+                    magic = handle.read(4)
+            except OSError:
+                return ""
+            if magic not in (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf",
+                             b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+                return ""
+            return str(native)
     for base in (ghc_pkg, hc):
         if not base:
             continue
@@ -3057,6 +3076,25 @@ def _mtime_or_missing(path):
         return -1.0
 
 
+def _prewarm_iconv_flags(builder):
+    """Find the Darwin oracle's own Nix iconv for the native helper link."""
+    if sys.platform != "darwin" or not str(builder).startswith("/nix/store/"):
+        return []
+    try:
+        deps = subprocess.check_output(
+            ["/usr/bin/otool", "-L", str(builder)], text=True,
+            stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    for line in deps.splitlines()[1:]:
+        lib = Path(line.strip().split(" (", 1)[0])
+        if (lib.name.startswith("libiconv.") and lib.name.endswith(".dylib")
+                and lib.parent.parent.parent == Path("/nix/store")
+                and (lib.parent / "libiconv.dylib").is_file()):
+            return ["-L" + str(lib.parent)]
+    return []
+
+
 def prewarm_ghc_config(top, test_hc, env, build_hc=None):
     """Serially warm ``ghc-config`` + config mk; True when warm.
 
@@ -3121,8 +3159,10 @@ def prewarm_ghc_config(top, test_hc, env, build_hc=None):
     try:
         if (not binary.is_file()
                 or _mtime_or_missing(hs) > _mtime_or_missing(binary)):
+            # Keep the host library path out of TEST_HC and guest flags.
+            link = _prewarm_iconv_flags(builder) if build_hc else []
             build = subprocess.run(
-                [builder] + extra + ["--make", "-o", str(binary),
+                [builder] + extra + link + ["--make", "-o", str(binary),
                                      str(hs)],
                 cwd=str(cfg_dir), env=child, capture_output=True,
                 text=True, timeout=PREWARM_BUILD_TIMEOUT, check=False)
@@ -5660,7 +5700,6 @@ def main(argv=None) -> int:
             if args.summary_file and not os.path.isabs(args.summary_file):
                 args.summary_file = str(
                     Path(staged_root) / Path(args.summary_file).name)
-        print("staged-top: %s -> %s" % (src_top, staged))
     elif args.target == STABLE_GHC_PATH_NORMALIZE_TARGET:
         _warn("stock-stable-ghc without a staged copy: the Cabal "
               "source-prefix normalisation is skipped (a writable tree "
@@ -5696,8 +5735,10 @@ def main(argv=None) -> int:
     # native beside ghc-pkg/--hc wins; on the exe-ghc route the
     # validated unified exe itself is the fallback native toolchain
     # (see Note [exe-ghc backend driver route for jar lanes]).
-    recipe_native_hc = (native_companion_ghc(args.hc, ghc_pkg)
-                        or exe_ghc or "") if _multi_token_hc else ""
+    # Resolve before ghc_pkg_wrapper moves the tool into a temporary
+    # directory. Only a native compiler can build ghc-config.
+    prewarm_hc = native_companion_ghc(args.hc, ghc_pkg) if _multi_token_hc else ""
+    recipe_native_hc = (prewarm_hc or exe_ghc or "") if _multi_token_hc else ""
     recipe_test_hc = test_hc_shim_for_make(test_hc, recipe_native_hc)
     if recipe_test_hc != test_hc:
         print("recipe-test-hc: %s -> %s" % (test_hc, recipe_test_hc))
@@ -5967,7 +6008,7 @@ def main(argv=None) -> int:
     # binary, so the lane's native companion builds instead (names
     # still derive from the shim, exactly what in-run makes read).
     if recipe_test_hc != test_hc:
-        native_hc = native_companion_ghc(args.hc, ghc_pkg) or exe_ghc
+        native_hc = prewarm_hc
         if native_hc:
             prewarm_ghc_config(top, recipe_test_hc, env,
                                build_hc=native_hc)
