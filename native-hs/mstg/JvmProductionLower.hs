@@ -8866,6 +8866,25 @@ staticSlotLoad ctx ident = case lookupStaticSlot ctx ident of
     slotCastOps SlotStatic = [CCheckCast "ghcjvm/rts/Con"]
     slotCastOps SlotCaf = []
 
+-- Note [Wired runtime errors with no LF info]
+-- GHC.Core.Make.mkRuntimeErrorId gives these wired-in Ids a
+-- diverging signature at one Addr# argument. A wired-in reference
+-- can have no LF info in the importing module, so deadEndFieldExt
+-- emits no advisory flag. Require its exact pinned identity, an
+-- unambiguous matching import and the canonical archive signature.
+-- A linked definition always takes precedence over this archive
+-- row. The return guard at each consuming call site also applies
+-- if an archive violates the contract.
+wiredRuntimeErrorRow :: ImportRow -> Bool
+wiredRuntimeErrorRow row =
+  irArity row == 1 && irArgReps row == ["addr"]
+  && irResReps row == Just ["lifted"]
+  && irIdent row `elem`
+       [ MstgIdent (Just "ghc-internal")
+           (Just "GHC.Internal.Control.Exception.Base") "v" name Nothing Nothing
+       | name <- ["recSelError", "recConError", "patError", "typeError",
+                  "noMethodBindingError", "nonExhaustiveGuardsError"] ]
+
 -- Note [Statically proven bottom CAFs]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- A lifted CAF is a proven bottom when its linked declaration
@@ -8969,24 +8988,8 @@ isBottomCaf ctx ident = case linkedBind ident of
                 expected lf dead = [MstgExternal fun (toInteger n) lf "other"
                                       (Just [MstgRep "lifted"]) dead]
             in evidence == expected "function" (Just True)
-               || (evidence == expected "absent" Nothing && wiredRuntimeError row)
+               || (evidence == expected "absent" Nothing && wiredRuntimeErrorRow row)
       _ -> False
-    -- Note [Wired runtime errors with no LF info]
-    -- GHC.Core.Make.mkRuntimeErrorId gives these wired-in Ids a
-    -- diverging signature at one Addr# argument. A wired-in reference
-    -- can have no LF info in the importing module, so deadEndFieldExt
-    -- emits no advisory flag. Require its exact pinned identity, an
-    -- unambiguous matching import and the canonical archive signature.
-    -- A linked definition always takes precedence above. The return
-    -- guard below also applies if an archive violates the contract.
-    wiredRuntimeError row =
-      irArity row == 1 && irArgReps row == ["addr"]
-      && irResReps row == Just ["lifted"]
-      && irIdent row `elem`
-           [ MstgIdent (Just "ghc-internal")
-               (Just "GHC.Internal.Control.Exception.Base") "v" name Nothing Nothing
-           | name <- ["recSelError", "recConError", "patError", "typeError",
-                      "noMethodBindingError", "nonExhaustiveGuardsError"] ]
     declBottom owner visited cb = case rhsBodyOf (cbRhs cb) of
       Just body -> exprBottom owner visited body
       Nothing -> False
@@ -21280,6 +21283,13 @@ lowerCallTail ctx env callee args res = do
     -- bindings, so even a forged external that satisfies these
     -- syntactic checks cannot deliver a wrong-shaped value: a normal
     -- return faults. Fail closed on every mismatch.
+    --
+    -- Wired runtime errors (See Note [Wired runtime errors with no
+    -- LF info]) carry no dead-end flag: the importing module sees
+    -- @lf = "absent"@, @dead_end = Nothing@. Accept that exact
+    -- singleton external shape only for a 'wiredRuntimeErrorRow'
+    -- row, under the same saturation, agreement, singleton-row and
+    -- unshadowed conjunction, and the same fault continuation.
     importedDeadEnd = case callee of
       CalImport idx _ _ _ _ _ -> case indexList (mcImports ctx) idx of
         Just row ->
@@ -21300,6 +21310,15 @@ lowerCallTail ctx env callee args res = do
                  , length calleeArgReps == length args
                  , resultRepsAgree extReps
                  , notShadowed -> True
+               [MstgExternal _ extArity "absent" "other" extReps Nothing]
+                 | not (null args)
+                 , extArity == toInteger (length args)
+                 , irArity row == length args
+                 , length calleeArgReps == length args
+                 , resultRepsAgree extReps
+                 , notShadowed
+                 , wiredRuntimeErrorRow row
+                 , length [r | r <- mcImports ctx, irIdent r == irIdent row] == 1 -> True
                _ -> False
         _ -> False
       _ -> False
