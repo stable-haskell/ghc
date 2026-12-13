@@ -268,6 +268,70 @@ def installed_prefix_layout(resolved_exe: Path) -> dict[str, Path]:
     }
 
 
+def _validate_merged_boot(prefix_boot: Path, merged_raw: object,
+                          closure_raw: object) -> None:
+    """Exact merged-boot exception for the installed prefix (fail closed).
+
+    Accepts ``merged_raw`` alongside a validated installed prefix only
+    when ``GHC_JVM_EXTRA_CLOSURE_JAR`` (``closure_raw``) is set and the
+    merged archive's entries are byte-for-byte the exact nonoverlapping
+    union of the prefix ``boot.jar`` and that closure archive.  Both
+    inputs are read with ``production_boot_closure._read_archive`` and
+    checked with ``validate_link_manifests`` (each input and the union);
+    the merged candidate itself must pass ``_verify_candidate`` against
+    the union, so entry names, STORED shape and bytes all match the
+    deterministic combined archive pixel's closure lane produces.
+    Raises ``ValueError`` on every refusal.
+    """
+    import zipfile
+    if not isinstance(closure_raw, str) or not closure_raw.strip() \
+            or any(c in closure_raw for c in "\0\r\n") \
+            or not Path(closure_raw).is_absolute():
+        raise ValueError("GHC_JVM_EXTRA_CLOSURE_JAR is not set to an "
+                         "absolute jar path")
+    if not isinstance(merged_raw, str) or not merged_raw.strip() \
+            or any(c in merged_raw for c in "\0\r\n") \
+            or not Path(merged_raw).is_absolute():
+        raise ValueError(f"merged boot jar is not an absolute path: "
+                         f"{merged_raw!r}")
+    try:
+        import production_boot_closure as pbc
+    except ImportError:
+        import sys
+        sibling = str(Path(__file__).resolve().parent)
+        if sibling not in sys.path:
+            sys.path.insert(0, sibling)
+        import production_boot_closure as pbc
+    boot_path, merged_path = Path(prefix_boot), Path(merged_raw)
+    closure_path = Path(closure_raw)
+    keys = (boot_path.resolve(), closure_path.resolve(),
+            merged_path.resolve())
+    if len(set(keys)) != 3:
+        raise ValueError("boot, closure and merged archives must be "
+                         "three distinct files")
+    boot_entries = pbc._read_archive("boot", boot_path)
+    closure_entries = pbc._read_archive("closure", closure_path)
+    overlap = sorted(set(boot_entries) & set(closure_entries))
+    if overlap:
+        raise ValueError(f"boot/closure entries overlap at "
+                         f"{overlap[0]!r} ({len(overlap)} paths)")
+    pbc.validate_link_manifests(boot_entries, "installed boot archive")
+    pbc.validate_link_manifests(closure_entries, "extra closure archive")
+    union = {**boot_entries, **closure_entries}
+    pbc.validate_link_manifests(union, "merged boot/closure archive")
+    merged_entries = pbc._read_archive("merged boot", merged_path)
+    if merged_entries != union:
+        raise ValueError("merged boot entries are not the exact "
+                         "byte-for-byte union of installed boot.jar "
+                         "and the extra closure jar")
+    try:
+        pbc._verify_candidate(merged_path, union)
+    except (ValueError, OSError, zipfile.BadZipFile,
+            zipfile.LargeZipFile, RuntimeError) as exc:
+        raise ValueError(f"merged boot candidate does not verify "
+                         f"against the exact union: {exc}") from exc
+
+
 def classify_exe_ghc(resolved_exe: Path) -> str:
     """``stage1``/``installed`` for a resolved exe, else ``ValueError``."""
     exe = Path(resolved_exe)
@@ -290,7 +354,9 @@ def validated_exe_ghc(resolved_exe: Path, lexical_kind: str,
     caller's spelling (``stage1``/``installed``) the resolved location
     must agree with.  An installed exe's layout (and its pinned
     digests) is hashed exactly once.  Any set companion in ``env``
-    must canonicalize to the validated prefix asset.  Returns
+    must canonicalize to the validated prefix asset, except the sole
+    merged-boot lane in ``_validate_merged_boot`` (boot jar only,
+    closure env set, exact nonoverlapping union verified).  Returns
     ``(kind, assets)`` with ``assets`` ``None`` on the stage1 route;
     raises ``ValueError`` on every refusal.  Callers that may run
     without this module keep only their stage1-only missing-module
@@ -324,6 +390,21 @@ def validated_exe_ghc(resolved_exe: Path, lexical_kind: str,
             except (OSError, RuntimeError):
                 matches = False
             if not matches:
+                # Sole exception: the production boot jar may name the
+                # exact merged (installed boot + extra closure) archive
+                # pixel's closure lane publishes, iff the closure env
+                # is set and the union verifies byte-for-byte.  Every
+                # other key, and every unverified merged jar, keeps the
+                # mixed-roots refusal below.
+                if key == "GHC_JVM_PRODUCTION_BOOT_JAR":
+                    try:
+                        _validate_merged_boot(
+                            assets[key], raw_value,
+                            env.get("GHC_JVM_EXTRA_CLOSURE_JAR", ""))
+                    except ValueError:
+                        pass
+                    else:
+                        continue
                 raise ValueError(f"{key}={raw_value!r} must match the "
                                  f"installed prefix asset {assets[key]} "
                                  "(mixed roots refuse)")

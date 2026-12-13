@@ -1092,6 +1092,33 @@ def _exe_ghc_installed_env(exe_ghc):
     return {key: str(value) for key, value in assets.items()}
 
 
+def exe_ghc_boot_jar_word(installed_env, env):
+    """Boot-jar word for the exe-ghc dry-run and real dispatch.
+
+    Precondition (both call sites): ``env`` has just passed
+    ``validate_exe_ghc_route`` in this run, whose shared validator
+    accepts only the installed prefix boot jar or a merged archive
+    derived exactly from it.  A caller-set word therefore wins over
+    the prefix asset in ``installed_env`` -- pinning the prefix jar
+    over it would silently drop the merged closure modules.  An
+    unset or whitespace-only word fills from the prefix asset (the
+    historical installed-route default).  The result is absolute
+    whenever a word exists (``Path.absolute()``; spelling preserved,
+    never resolved).  ``""`` only when neither source sets a word,
+    which post-validation dispatch cannot reach (installed routes
+    always derive a prefix boot; stage1 validation requires the
+    caller word).
+    """
+    raw = env.get(PRODUCTION_BOOT_JAR_ENV, "") if env else ""
+    if isinstance(raw, str) and raw.strip():
+        return str(Path(raw.strip()).absolute())
+    prefix_boot = (installed_env.get(PRODUCTION_BOOT_JAR_ENV, "")
+                   if installed_env else "")
+    if isinstance(prefix_boot, str) and prefix_boot.strip():
+        return str(Path(prefix_boot.strip()).absolute())
+    return ""
+
+
 def validate_exe_ghc_route(hc, target, env=None):
     """Validate the explicit ``exe-ghc`` route; return the exe path.
 
@@ -5764,9 +5791,10 @@ def main(argv=None) -> int:
         # the installed route the companions are the validated
         # prefix paths, derived here when the caller set none.
         installed_env = _exe_ghc_installed_env(exe_ghc)
-        boot_word = installed_env.get(
-            PRODUCTION_BOOT_JAR_ENV,
-            str(Path(os.environ.get(PRODUCTION_BOOT_JAR_ENV, "")).absolute()))
+        # Keep the validated caller word (prefix or merged boot jar)
+        # over the prefix asset; unset fills from the prefix.  The
+        # real dispatch below resolves the identical word.
+        boot_word = exe_ghc_boot_jar_word(installed_env, os.environ)
         bundle = bundle + [
             (BACKEND_DRIVER_ENV, BACKEND_DRIVER_EXE_GHC),
             (EXE_GHC_ENV, exe_ghc),
@@ -5840,13 +5868,19 @@ def main(argv=None) -> int:
         env[COMPILER_ADAPTER_ENV] = exe_ghc
         env[EXE_GHC_ENV] = exe_ghc
         env[BACKEND_DRIVER_ENV] = BACKEND_DRIVER_EXE_GHC
-        # Installed route: pin every derived companion (boot/RTS/
-        # native/bcprov/licenses/libdir) so a stale inherited word
-        # from another root cannot mix into this prefix's compile.
-        env.update(_exe_ghc_installed_env(exe_ghc))
-        boot_raw = env.get(PRODUCTION_BOOT_JAR_ENV, "")
-        if boot_raw:
-            env[PRODUCTION_BOOT_JAR_ENV] = str(Path(boot_raw).absolute())
+        # Installed route: pin every derived companion (RTS/native/
+        # bcprov/licenses/libdir) so a stale inherited word from
+        # another root cannot mix into this prefix's compile.  The
+        # boot jar is the one exception: pinning the prefix asset
+        # over the validated caller word would silently drop the
+        # merged closure modules, so resolve it against the
+        # pre-update env (unset fills from the prefix asset).
+        installed_env = _exe_ghc_installed_env(exe_ghc)
+        boot_word = exe_ghc_boot_jar_word(installed_env, env)
+        env.update({key: value for key, value in installed_env.items()
+                    if key != PRODUCTION_BOOT_JAR_ENV})
+        if boot_word:
+            env[PRODUCTION_BOOT_JAR_ENV] = boot_word
     env["GHC_PKG"] = ghc_pkg
     if args.timeout_prog or os.environ.get("TIMEOUT_PROG"):
         env["TIMEOUT_PROG"] = timeout_prog
