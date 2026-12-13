@@ -270,6 +270,7 @@ import MstgLibraryTargets (compileLibraryTargets)
 import MstgAst (MstgBind (..), MstgItem (..), MstgModule, TargetProfile,
                 binderIdent, miName, mstgItems, mstgName, mstgUnit)
 import PkgCasHash (sha256, toHexLower)
+import PkgCasWriter (discoverJvmArtifacts)
 import JvmEmitVerify (verifyClassesAgainst, verifyProductionAbiClasses)
 import JvmProductionLower (ArchiveTimer (..), CheckedCBinding, archiveTimingEvent, lowerProductionArchive, lowerProductionArchiveWith, lowerProductionArchiveWithCheckedC, lowerProductionArchiveWithTimed, lowerProductionArchiveWithTimedCheckedC, parseCheckedCBinding, productionHostClass, lowerProductionModule, prodClasses, productionJar)
 import JvmProductionBootIndex (readProductionBootIndex)
@@ -4255,14 +4256,16 @@ daemonEpochForExeHex mtarget exeHex
 -- INV-COMP-008: the epoch must identify the toolchain this resident
 -- process actually loaded, not whatever currently sits at the
 -- executable pathname. At startup the daemon captures (a) the
--- executable path and (b) every externally discovered artifact the
--- installed layout bound into the environment
--- ('configureInstalledLayoutRoot': the production boot jar carrying
--- the RTS companions, the RTS classes entry @JarMain.class@, and
--- the bcprov validator dependency). 'daemonToolchainHex' hashes
--- each artifact's bytes; an unreadable artifact refuses
--- fail-closed, exactly like an unreadable executable. The startup
--- fingerprint is retained for the life of the loop: every
+-- executable path and (b) the full set of JVM artifacts that path
+-- resolves to, as discovered by 'discoverJvmArtifacts' from
+-- 'PkgCasWriter': every file of the consumed RTS tree (not one
+-- representative class), the production boot jar, the bcprov
+-- validator dependency, and the validator artifacts, each under a
+-- unique role-prefixed label and excluding the compiler itself,
+-- which item (a) already binds. 'daemonToolchainHex' hashes each
+-- artifact's bytes; a discovery failure or an unreadable artifact
+-- refuses fail-closed, exactly like an unreadable executable. The
+-- startup fingerprint is retained for the life of the loop: every
 -- @compile@/@epoch@ recomputes over the SAME captured artifact
 -- list and refuses on any drift instead of resealing the warm
 -- cache under the new identity while still running the old loaded
@@ -4272,27 +4275,21 @@ daemonEpochForExeHex mtarget exeHex
 -- exits nonzero].
 --
 -- | The loaded toolchain artifacts captured once at startup:
--- the running executable plus each non-empty installed-layout env
--- binding, in deterministic label order. See Note [daemon239
--- startup toolchain identity].
+-- the running executable plus every JVM artifact
+-- 'discoverJvmArtifacts' resolves from its path, in the
+-- discovery's deterministic label order. A discovery failure is
+-- a refusal, never an empty or partial artifact set. See Note
+-- [daemon239 startup toolchain identity].
 daemonToolchainArtifacts :: IO (Either String [(String, FilePath)])
 daemonToolchainArtifacts = do
   exeResult <- try getExecutablePath :: IO (Either SomeException FilePath)
   case exeResult of
     Left _e -> pure (Left "daemon epoch refused: unreadable executable (binary SHA unavailable)")
     Right exe -> do
-      extras <- mapM envArtifact
-        [ ("boot-jar", "GHC_JVM_PRODUCTION_BOOT_JAR", id)
-        , ("rts", "GHC_JVM_RTS_CLASSES", (</> "ghcjvm/rts/JarMain.class"))
-        , ("bcprov", "GHC_JVM_BCPROV_JAR", id)
-        ]
-      pure (Right (("exe", exe) : concat extras))
-  where
-    envArtifact (label, name, adapt) = do
-      mvalue <- lookupEnv name
-      pure $ case mvalue of
-        Just value | not (null value) -> [(label, adapt value)]
-        _other -> []
+      discoveredE <- discoverJvmArtifacts exe
+      pure $ case discoveredE of
+        Left e -> Left e
+        Right extras -> Right (("exe", exe) : extras)
 
 -- | Combined SHA-256 (lowercase hex) over the captured artifacts'
 -- bytes, each folded in as a length-prefixed @(label, digest)@
