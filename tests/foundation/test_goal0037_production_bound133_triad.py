@@ -3,30 +3,24 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Installed signed Int adjustor callbacks run as fresh bound incalls.
 
-Regression (astra131 item 4): a copied parent mask / unbound callback
-fiber reports the caller's masking and ``bound=False``. Pinned GHC
-9.14.1 instead creates the incall TSO fresh: ``createThread`` zeroes
-``tso->flags`` (``rts/Threads.c``), so ``rts_inCall`` starts
-``Unmasked`` (``rts/RtsAPI.c``), and ``scheduleWaitThread`` binds it
-(``tso->bound = task->incall``, ``rts/Schedule.c``), so
-``isCurrentThreadBound`` is ``True`` -- while the suspended safe-call
-parent retains its own mask. The callback encodes
-``10*x + maskCode + (bound ? 100 : 0)`` in its ``Int`` result
-(``Unmasked=0``, ``MaskedInterruptible=1``, ``MaskedUninterruptible=2``).
+Regression: a copied parent mask / unbound callback reports the
+caller's masking and ``bound=False``. GHC 9.14.1 creates the incall
+TSO fresh (``createThread`` zeroes flags, ``rts/Threads.c``; binds
+it in ``scheduleWaitThread``, ``rts/Schedule.c``), starting
+``Unmasked``/bound while the parent keeps its mask. Callback:
+``10*x + maskCode + (bound ? 100 : 0)`` (Unmasked=0, MI=1, MUI=2).
 
-Positive (+): repeated independent invocations under
-``uninterruptibleMask_`` each start fresh, and the parent still
-reports ``MaskedUninterruptible`` afterwards.
+Positive (+): repeated ``uninterruptibleMask_`` invocations fresh.
+Negative (-): ``exitWith (ExitFailure 7)`` exits 7, uncatchable.
 
-Negative (-): a callback raising ``exitWith (ExitFailure 7)`` exits
-the program with code 7; the caller's ``try`` cannot catch it and no
-result/``after`` output is produced.
+Bare ``isCurrentThreadBound`` needs archive proof (``baiFuns``);
+ordinary 207 jar lacks ``GHC.Internal.Conc.Bound``: combined jar
+via ``GHC_JVM_PRODUCTION_BOOT_JAR`` required. Unset skips;
+set-but-incomplete fails preflight naming Bound. Negatives: cap175.
 """
-import subprocess
-import zipfile
-from tests.foundation.test_goal0037_production_dynword115_triad import (
-    DynWord115TriadTest,
-)
+import json, os, subprocess, unittest, zipfile
+from pathlib import Path
+from tests.foundation.test_goal0037_production_installedcold78_triad import InstalledCompilerFixture
 from tests.foundation.test_goal0037_production_createcheck115_triad import PROBE
 
 HEADER = """{-# LANGUAGE ForeignFunctionInterface #-}
@@ -70,40 +64,65 @@ main = do
 """
 HOSTILE = HEADER + """boom :: Cb
 boom _ = exitWith (ExitFailure 7)
-main :: IO ()
 main = do
   fp <- wrap_cb boom
   r <- (try (dyn_cb fp 1) :: IO (Either SomeException Int))
-  case r of
-    Left _ -> putStrLn "caught"
-    Right v -> print v
+  case r of { Left _ -> putStrLn "caught"; Right v -> print v }
   putStrLn "after"
 """
+BOOT_ENV = "GHC_JVM_PRODUCTION_BOOT_JAR"
+BOUND_MODULE = "GHC.Internal.Conc.Bound"
+BOUND_STEM = "hs/ghc-internal/GHC/Internal/Conc/Bound"
+BOUND_NAME = "isCurrentThreadBound"
 
 
-class Bound133TriadTest(DynWord115TriadTest):
-    def build(self, name, src):
-        land = self.workdir(name)
-        (land / "Main.hs").write_text(src)
-        args = ["--make", "--target=jvm", "--rts-abi=production", "--boot-jar",
-                self.libexec / "boot.jar", "--entry", "main", "-o", "app.jar",
-                "Main.hs"]
-        self.compile(self.ghc, args, "app.jar", land)
+def require_bound_boot_jar(path):
+    """One zip open proves Bound.class plus its function row, else fail."""
+    path = Path(path)
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = z.namelist()
+            if BOUND_STEM + ".class" not in names or BOUND_STEM + ".link.json" not in names:
+                raise AssertionError(f"{path} ordinary/incomplete boot jar missing {BOUND_MODULE}; use combined production boot jar via {BOOT_ENV}")
+            link = json.loads(z.read(BOUND_STEM + ".link.json"))
+    except (OSError, zipfile.BadZipFile, ValueError) as e:
+        raise AssertionError(f"{path} not a readable boot jar naming {BOUND_MODULE}: {e}; use combined production boot jar via {BOOT_ENV}") from e
+    row = {"unit": "ghc-internal", "module": BOUND_MODULE, "ns": "v", "name": BOUND_NAME}
+    if not any(b.get("kind") == "function" and all(b.get("id", {}).get(k) == v for k, v in row.items()) for b in link.get("bindings", [])):
+        raise AssertionError(f"{path} lacks the {BOUND_MODULE}.{BOUND_NAME} function row; use combined production boot jar via {BOOT_ENV}")
+    return path
+
+
+class BoundHelpers:
+    """Shared build/run helpers; not a TestCase, carries no tests."""
+    @classmethod
+    def setUpClass(cls):
+        if not os.environ.get(BOOT_ENV, "").strip():
+            raise unittest.SkipTest(f"{BOOT_ENV} unset: requires combined production boot jar containing {BOUND_MODULE}")
+        super().setUpClass()  # fixture install already used the BOOT_ENV jar
+        require_bound_boot_jar(cls.libexec / "boot.jar")  # one check, no copies/re-reads
+    def build(self, name, src, boot=None):
+        land = self.workdir(name); (land / "Main.hs").write_text(src)
+        args = ["--make", "--target=jvm", "--rts-abi=production", "--boot-jar", str(boot or self.libexec / "boot.jar"), "--entry", "main", "-o", "app.jar", "Main.hs"]
+        res = self.compile(self.ghc, args, "app.jar", land)
+        self.assertNotIn(b"unknown import", res.stderr); self.assertNotIn(b"captures unknown", res.stderr)
         jar = land / "app.jar"
         with zipfile.ZipFile(jar) as z:
-            self.assertIn("hs/main/Main.class", z.namelist())
-            self.assertIn(b"requestAdjustor", z.read("hs/main/Main.class"))
-        (land / "LoaderProbe.java").write_text(PROBE)
-        rts = self.libexec / "rts-classes"
-        subprocess.run([self.jdk / "javac", "-cp", rts, "LoaderProbe.java"],
-                       cwd=land, timeout=120, check=True)
-        probe = self.run_program([self.jdk / "java", "-Xmx256m",
-                                  "-XX:-UsePerfData", "-cp", f"{rts}:{land}:{jar}",
-                                  "LoaderProbe", jar, "hs/main/Main"])
-        self.assertEqual(probe.returncode, 0, probe.stderr)
-        self.assertIn(b"LOADER-OK hs/main/Main", probe.stdout)
+            self.assertIn("hs/main/Main.class", z.namelist()); self.assertIn(b"requestAdjustor", z.read("hs/main/Main.class"))
+        (land / "LoaderProbe.java").write_text(PROBE); rts = self.libexec / "rts-classes"
+        subprocess.run([self.jdk / "javac", "-cp", rts, "LoaderProbe.java"], cwd=land, timeout=120, check=True)
+        probe = self.run_program([self.jdk / "java", "-Xmx256m", "-XX:-UsePerfData", "-cp", f"{rts}:{land}:{jar}", "LoaderProbe", jar, "hs/main/Main"])
+        self.assertEqual(probe.returncode, 0, probe.stderr); self.assertIn(b"LOADER-OK hs/main/Main", probe.stdout)
         return jar
+    def app(self, name, src):
+        result = self.run_jar(self.build(name, src)); self.assertEqual(result.returncode, 0, result.stderr[-1500:]); return result.stdout
+    def refused(self, name, src, boot):
+        land = self.workdir(name); (land / "Main.hs").write_text(src)
+        args = ["--make", "--target=jvm", "--rts-abi=production", "--boot-jar", str(boot), "--entry", "main", "-o", "app.jar", "Main.hs"]
+        return self.compile(self.ghc, args, "app.jar", land, ok=False)
 
+
+class Bound133TriadTest(BoundHelpers, InstalledCompilerFixture):
     def test_regression_masked_parent_callback_unmasked_bound(self):
         # 4*10 + Unmasked(0) + bound(100) = 140; parent keeps its mask.
         self.assertEqual(self.app("regression", REGRESSION),
