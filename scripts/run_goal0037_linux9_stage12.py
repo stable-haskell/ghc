@@ -18,6 +18,15 @@ or any unpinned host leaks into the offload path. The remote shell
 auto-resolves the Linux-9 toolchain (``GHC_PKG_914`` and the OpenSSL
 ``-L`` dir for ``-lcrypto``) before invoking make, so callers need no
 ad-hoc environment wrapper (w294-g02; the makefile mirrors the rules).
+``--clean`` (linuxfresh75, linuxclean79) keeps the default incremental
+behaviour untouched and instead exposes clean evidence through this
+same runner: a fresh run targets a new scoped remote checkout +
+receipt (never the incremental ones, never deleting old contents or
+shared caches), exclusively reserves that checkout with a bounded
+remote ``mkdir`` (no ``-p``: an already-existing path fails closed
+before any rsync), and fails closed unless every fresh source path --
+both flake files and the actual frontend ``Driver.hs`` included -- is
+present locally as a real file/dir.
 The pinned local toolchain (``/build/linux9-914/bin/ghc`` + plain
 ``ghc-pkg``) wins first, sibling tools derive from it so the package
 db matches the compiler, and cabal/make/cc-wrapper/gmp/libffi are
@@ -73,6 +82,33 @@ REAL_STAGE_PACKAGES = (
 UNIFIED_STAGE_PACKAGES = REAL_STAGE_PACKAGES
 RECEIPT_SCHEMA = "ghcjvm-goal0037-linux9-stage12-receipt-v1"
 RECEIPT_DEFAULT = ".build/goal0037/linux9-stage12-receipt.json"
+# Note [Clean fresh75 scoping]: --clean evidence lives in NEW scoped
+# paths only. The incremental remote checkout/receipt are never reused
+# (and never deleted) by a fresh run, so clean evidence cannot hide or
+# overwrite incremental evidence and vice versa.
+REMOTE_DIR_CLEAN_DEFAULT = "/build/jvm-ghc-linux9-clean-fresh75"
+RECEIPT_CLEAN_DEFAULT = ".build/goal0037/linux9-stage12-clean-receipt.json"
+# Sources a fresh (--clean) sync must carry. Additive rsync into an
+# empty dir is only a clean source if the local tree actually has the
+# full stage closure (both frontend trees included); a sparse local
+# checkout must fail closed here instead of leaving stale remote
+# sources (or missing ones) to be masked by prepare-src on the far side.
+FRESH_REQUIRED_FILES = (
+    "cabal.project.stage1", "cabal.project.stage2", STAGE_MAKEFILE,
+    "scripts/remote_ssh.sh", "flake.nix", "flake.lock",
+    "frontend/app/GhcJvm/Frontend/Driver.hs",
+)
+FRESH_REQUIRED_PATHS = (
+    *FRESH_REQUIRED_FILES,
+    "frontend/src", "frontend/app",
+    *(f"native-hs/{d}" for d in (
+        "codegen", "plan", "declscc", "mstg", "jstg", "clr", "llvm",
+        "wasmgc", "ghcd", "driver")),
+)
+# Note [Clean79 bounded checkout]: a --clean remote dir must stay under
+# /build/ with plain alnum-led components only, so no traversal segment,
+# whitespace, or shell metacharacter can reach the reservation mkdir.
+_CLEAN_REMOTE_RE = re.compile(r"^/build(/[A-Za-z0-9][A-Za-z0-9._-]*)+$")
 
 MAX_REMOTE_TIMEOUT_SECS = 1800
 DEFAULT_REMOTE_TIMEOUT_SECS = 1500
@@ -147,6 +183,65 @@ def check_remote_dir(remote_dir: str) -> str:
         )
     refuse_raw_ip(candidate, "remote dir")
     return candidate
+
+
+def check_clean_remote_dir(remote_dir: str) -> str:
+    """Validate a --clean remote dir: bounded under /build/, fail closed.
+
+    The incremental checkout (``REMOTE_DIR_DEFAULT``) is refused so a
+    fresh run can never reuse/overwrite its sources or build dirs.
+    Bounded means: under ``/build/`` only, plain alnum-led components
+    (no ``.``/``..`` segment, empty component, whitespace, or shell
+    metacharacter), so the reservation ``mkdir`` can never be steered
+    to an arbitrary path or interpolated command.
+    """
+    candidate = check_remote_dir(remote_dir)
+    if candidate == REMOTE_DIR_DEFAULT:
+        raise OffloadError(
+            f"clean remote dir {remote_dir!r} reuses the incremental "
+            f"checkout {REMOTE_DIR_DEFAULT!r}; fresh runs need a new "
+            f"scoped path (default {REMOTE_DIR_CLEAN_DEFAULT!r})"
+        )
+    if not _CLEAN_REMOTE_RE.match(candidate) or ".." in candidate.split("/"):
+        raise OffloadError(
+            f"clean remote dir {remote_dir!r} is outside the bounded "
+            f"/build/ checkout shape (default "
+            f"{REMOTE_DIR_CLEAN_DEFAULT!r}); traversals, empty/dot "
+            "segments, whitespace and shell metacharacters are refused"
+        )
+    return candidate
+
+
+def resolve_remote_dir(remote_dir: str | None, clean: bool) -> str:
+    """Effective remote dir: explicit wins, else clean/incremental default."""
+    if (remote_dir or "").strip():
+        return remote_dir
+    return REMOTE_DIR_CLEAN_DEFAULT if clean else REMOTE_DIR_DEFAULT
+
+
+def resolve_receipt_path(out: str | None, clean: bool,
+                         repo_root: Path = REPO) -> Path:
+    """Effective receipt path: explicit wins, else clean/incremental default."""
+    chosen = out or (RECEIPT_CLEAN_DEFAULT if clean else RECEIPT_DEFAULT)
+    path = Path(chosen)
+    return path if path.is_absolute() else repo_root / path
+
+
+def find_missing_fresh_paths(repo_root: Path) -> list[str]:
+    """Required fresh-run sources absent under *repo_root* (empty = ready).
+
+    File entries (both flake files, the actual frontend ``Driver.hs``,
+    the stage project files, the makefile, ``remote_ssh.sh``) must be
+    real files and tree entries real directories; a same-named
+    directory/file of the wrong kind does not satisfy the closure.
+    """
+    missing: list[str] = []
+    for rel in FRESH_REQUIRED_PATHS:
+        path = repo_root / rel
+        ok = path.is_file() if rel in FRESH_REQUIRED_FILES else path.is_dir()
+        if not ok:
+            missing.append(rel)
+    return missing
 
 
 def find_forbidden_spans(text: str) -> list[str]:
@@ -414,9 +509,22 @@ def derive_ghc_from_pkg(ghc_pkg_914: str) -> str:
     return str(plain) if plain.is_file() else str(mapped)
 
 
-def build_remote_shell(remote_dir: str) -> str:
-    """Remote build + smoke shell (single ssh payload, Hadrian-free)."""
+def build_remote_shell(remote_dir: str, clean: bool = False) -> str:
+    """Remote build + smoke shell (single ssh payload, Hadrian-free).
+
+    Clean runs additionally fail closed when the scoped checkout already
+    carries stage build output (reused fresh dir): stale dist/stage
+    state is refused outright, never deleted, so a second clean run
+    cannot silently become an incremental one.
+    """
     quoted = shlex.quote(remote_dir)
+    fresh_guard = (
+        'for d in .build/goal0037/dist-stage1 .build/goal0037/dist-stage2 '
+        '.build/goal0037/stage1 .build/goal0037/stage2; do '
+        'test ! -e "$d" || { echo "goal0037-stage12: clean dir $d exists '
+        '(fresh dir already used; pick a new --remote-dir)" >&2; exit 1; }; '
+        'done\n' if clean else ""
+    )
     wiring_probes = "".join(
         f"grep -q '{pkg}$' cabal.project.stage1 || "
         f'{{ echo "goal0037-stage12: cabal.project.stage1 misses {pkg}"'
@@ -429,6 +537,7 @@ def build_remote_shell(remote_dir: str) -> str:
     return (
         "set -euo pipefail\n"
         f"cd {quoted}\n"
+        + fresh_guard
         + wiring_probes +
         LINUX9_RESOLVE_SHELL +
         # Note [NixOS bare-PATH make]: bare SSH on x86_64-linux-9 lacks
@@ -547,6 +656,21 @@ def run_remote(host: str, remote_shell: str,
     )
 
 
+def reserve_clean_remote_dir(host: str, remote_dir: str,
+                             timeout_s: float) -> subprocess.CompletedProcess:
+    """Exclusively reserve a fresh checkout via bounded remote ``mkdir``.
+
+    No ``-p``: ``mkdir`` fails when the path (or a symlink/file there)
+    already exists or the ``/build`` parent is absent, so success
+    proves this run created the empty checkout. The path is validated
+    by ``check_clean_remote_dir`` before this call and still
+    ``shlex.quote``d here; the command runs through ``run_remote``
+    under the caller's bounded timeout and fails closed on any
+    nonzero exit (the caller refuses before rsync).
+    """
+    return run_remote(host, f"mkdir -- {shlex.quote(remote_dir)}\n", timeout_s)
+
+
 def git_rev(repo_root: Path) -> str:
     """Best-effort HEAD sha (``unknown`` when git is unavailable)."""
     try:
@@ -603,12 +727,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--host", default=CANONICAL_HOST,
                         help=f"builder alias (pinned to {CANONICAL_HOST!r})")
-    parser.add_argument("--remote-dir", default=REMOTE_DIR_DEFAULT,
-                        help="remote checkout dir "
-                             f"(default {REMOTE_DIR_DEFAULT!r})")
-    parser.add_argument("--out", default=RECEIPT_DEFAULT,
+    parser.add_argument("--remote-dir", default=None,
+                        help="remote checkout dir (default "
+                             f"{REMOTE_DIR_DEFAULT!r}, or "
+                             f"{REMOTE_DIR_CLEAN_DEFAULT!r} with --clean)")
+    parser.add_argument("--out", default=None,
                         help="receipt path, repo-relative or absolute "
-                             f"(default {RECEIPT_DEFAULT!r})")
+                             f"(default {RECEIPT_DEFAULT!r}, or "
+                             f"{RECEIPT_CLEAN_DEFAULT!r} with --clean)")
+    parser.add_argument("--clean", action="store_true",
+                        help="fresh scoped run: exclusively reserve a new "
+                             "remote checkout under /build via bounded "
+                             "mkdir (no -p, existing path fails closed "
+                             "before rsync) + new receipt, full local "
+                             "source closure required, --skip-sync "
+                             "refused; nothing is deleted")
     parser.add_argument("--timeout", type=float,
                         default=DEFAULT_REMOTE_TIMEOUT_SECS,
                         help="remote command bound in seconds "
@@ -628,18 +761,36 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def execute(args: argparse.Namespace) -> int:
     """Run the offload; always returns an exit code (never raises)."""
     started = utc_now()
+    clean = bool(getattr(args, "clean", False))
+    raw_remote = resolve_remote_dir(getattr(args, "remote_dir", None), clean)
     receipt: dict = {
         "schema": RECEIPT_SCHEMA,
         "driver": "scripts/run_goal0037_linux9_stage12.py",
         "host": args.host,
-        "remote_dir": args.remote_dir,
+        "remote_dir": raw_remote,
+        "mode": "clean-fresh" if clean else "incremental",
         "git_rev": git_rev(REPO),
         "started_at": started,
         "status": "fail",
     }
     try:
         host = normalize_host(args.host)
-        remote_dir = check_remote_dir(args.remote_dir)
+        remote_dir = (check_clean_remote_dir(raw_remote) if clean
+                      else check_remote_dir(raw_remote))
+        if clean and args.skip_sync:
+            raise OffloadError(
+                "--clean refuses --skip-sync: a fresh checkout has no "
+                "verified source to reuse (sync the full local closure "
+                "into the new scoped dir instead)"
+            )
+        if clean:
+            missing = find_missing_fresh_paths(REPO)
+            if missing:
+                raise OffloadError(
+                    "--clean requires the full local stage closure; "
+                    f"missing: {', '.join(missing)} (sparse checkout "
+                    "would sync stale/partial sources into the fresh dir)"
+                )
         if not 0 < args.timeout <= MAX_REMOTE_TIMEOUT_SECS:
             raise OffloadError(
                 f"--timeout must be in (0, {MAX_REMOTE_TIMEOUT_SECS}] "
@@ -660,7 +811,7 @@ def execute(args: argparse.Namespace) -> int:
                 "local preflight violations: " + "; ".join(notes["violations"])
             )
 
-        remote_shell = build_remote_shell(remote_dir)
+        remote_shell = build_remote_shell(remote_dir, clean=clean)
         assert_text_clean(remote_shell, "remote build shell")
 
         if args.check_only:
@@ -671,6 +822,27 @@ def execute(args: argparse.Namespace) -> int:
                 flush=True,
             )
             return 0
+
+        if clean:
+            # Reserve BEFORE rsync: mkdir without -p atomically proves
+            # the checkout is new/empty; an existing path (reused dir,
+            # stale sync) fails closed here instead of masquerading
+            # as clean evidence. A reserved-but-unbuilt dir is left
+            # in place (never deleted); pick a new --remote-dir.
+            reserve_proc = reserve_clean_remote_dir(
+                host, remote_dir, args.sync_timeout)
+            receipt["clean_reserve"] = {
+                "returncode": reserve_proc.returncode,
+                "stdout_tail": tail_text(reserve_proc.stdout),
+                "stderr_tail": tail_text(reserve_proc.stderr),
+            }
+            if reserve_proc.returncode != 0:
+                raise OffloadError(
+                    "clean checkout reservation failed "
+                    f"({host}:{remote_dir} exists or /build parent "
+                    f"absent; exit {reserve_proc.returncode}): "
+                    + tail_text(reserve_proc.stderr, 500)
+                )
 
         if not args.skip_sync:
             sync_proc = sync_tree(host, REPO, remote_dir, args.sync_timeout)
@@ -704,9 +876,7 @@ def execute(args: argparse.Namespace) -> int:
 
         receipt["status"] = "pass"
         receipt["ended_at"] = utc_now()
-        out_path = Path(args.out)
-        if not out_path.is_absolute():
-            out_path = REPO / out_path
+        out_path = resolve_receipt_path(getattr(args, "out", None), clean, REPO)
         write_receipt_atomic(out_path, receipt)
         print(f"offload: pass receipt={out_path}", flush=True)
         return 0
@@ -714,9 +884,7 @@ def execute(args: argparse.Namespace) -> int:
         receipt["ended_at"] = utc_now()
         receipt["error"] = f"{type(exc).__name__}: {exc}"
         try:
-            out_path = Path(args.out)
-            if not out_path.is_absolute():
-                out_path = REPO / out_path
+            out_path = resolve_receipt_path(getattr(args, "out", None), clean, REPO)
             if not args.check_only:
                 write_receipt_atomic(out_path, receipt)
         except OSError as write_exc:

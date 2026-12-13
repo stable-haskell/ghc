@@ -95,7 +95,11 @@ class Positive(unittest.TestCase):
         lines = shell.splitlines()
         start = next(i for i, l in enumerate(lines)
                      if l.startswith("if command -v make"))
-        end = next(i for i in range(start, len(lines)) if lines[i] == "fi")
+        # The quoted devshell payload includes its own if/fi blocks.
+        # Take the entire outer branch immediately before the smoke tests.
+        end = next(i for i in range(start, len(lines))
+                   if lines[i].startswith('echo "goal0037-stage12 smoke:')) - 1
+        self.assertEqual(lines[end], "fi")
         block = "\n".join(lines[start:end + 1])
         bash = shutil.which("bash") or "/bin/bash"
         with tempfile.TemporaryDirectory() as td:
