@@ -24,14 +24,13 @@ def actual_class(owner, payloads=(), this_i=2, super_i=4, attr_name=10, method_n
     method = b"\x00\x01" + _u2(method_name) + _u2(6) + b"\x00\x01" + _u2(9) + len(code).to_bytes(4, "big") + code
     attrs = b"".join(_u2(attr_name) + len(p).to_bytes(4, "big") + p for p in payloads)
     return b"\xca\xfe\xba\xbe\x00\x00\x00\x41" + _u2(len(cp) + (2 if long_hole else 1)) + b"".join(cp) + b"\x00\x21" + _u2(this_i) + _u2(super_i) + b"\x00\x00\x00\x00\x00\x01" + method + _u2(len(payloads)) + attrs
-def good(owner): return actual_class(owner)
 ABI = "ghc-jvm-rts-0.4-draft"
 BASE = ("base", "GHC.Internal.Base"); PANIC = ("ghc-internal", "GHC.Internal.Prim.Panic")
 ROOT_ID = {"entity": "binding", "module": ":Main", "name": "main", "ns": "v", "unit": "main"}
 def canon(doc): return json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()
 def owner(unit, module): return f"hs/{unit}/" + module.replace(".", "/")
 def manifest(unit, module, version=3, abi=ABI, bindings=()): return {"format": "ghc-jvm-link", "version": version, "rts_abi": abi, "unit": unit, "module": module, "class": owner(unit, module), "bindings": list(bindings), "imports": [], "statics": [], "constructors": [], "static_defs": []}
-def entries(unit, module, **kw): stem = owner(unit, module); return {stem + ".class": good(stem), stem + ".link.json": canon(manifest(unit, module, **kw))}
+def entries(unit, module, **kw): stem = owner(unit, module); return {stem + ".class": actual_class(stem), stem + ".link.json": canon(manifest(unit, module, **kw))}
 def write_pair(path, unit, module, **kw):
     with zipfile.ZipFile(path, "w") as zf:
         for name, data in sorted(entries(unit, module, **kw).items()): zf.writestr(name, data)
@@ -40,7 +39,7 @@ def write_program(path, version):
     main = manifest("main", ":Main", version=version, bindings=[{"id": ROOT_ID, "kind": "call", "refs": []}])
     with zipfile.ZipFile(path, "w") as zf:
         zf.writestr("META-INF/ghcjvm/entry.json", canon({"declaring_module": ":Main", "entry": ROOT_ID, "io": True, "schema": 1}))
-        zf.writestr("hs/main/:Main.class", good("hs/main/:Main")); zf.writestr("hs/main/:Main.link.json", canon(main))
+        zf.writestr("hs/main/:Main.class", actual_class("hs/main/:Main")); zf.writestr("hs/main/:Main.link.json", canon(main))
     return path
 def fwd(**over):
     row = {"id": {"entity": "binding", "unit": BASE[0], "module": BASE[1], "name": "f", "ns": "v"}, "kind": "function",
@@ -54,7 +53,7 @@ def fwd_jar(path, bindings, payloads="good"):
     elif isinstance(payloads, bytes): payloads = [payloads]
     stem = owner(*BASE)
     with zipfile.ZipFile(path, "w") as zf:
-        zf.writestr(stem + ".class", good(stem) if payloads is None else fwd_class(payloads))
+        zf.writestr(stem + ".class", actual_class(stem) if payloads is None else fwd_class(payloads))
         zf.writestr(stem + ".link.json", body)
     return path
 class PyEpoch239Triad(unittest.TestCase):
@@ -104,7 +103,7 @@ class PyEpoch239Triad(unittest.TestCase):
             row = fwd(); del row[drop]
             with self.subTest(drop=drop), self.assertRaises(ValueError): comp.validate_link_manifests(entries(*BASE, bindings=[row]), "t")
         doc = manifest(*BASE, bindings=[fwd()]); doc["imports"] = [{"id": ROOT_ID, "forwarded": True}]; stem = owner(*BASE)
-        with self.assertRaises(ValueError): comp.validate_link_manifests({stem + ".class": good(stem), stem + ".link.json": canon(doc)}, "t")  # imports never carry forwarded
+        with self.assertRaises(ValueError): comp.validate_link_manifests({stem + ".class": actual_class(stem), stem + ".link.json": canon(doc)}, "t")  # imports never carry forwarded
     def test_forwarded_pairing_preflight_and_warm_hit(self):
         fp, audit, _exe, _doc = self._warm(); good = fwd_jar(self.dir / "fwd.jar", [fwd()])
         self.assertEqual(comp.validate_installed_link_archive(good), {BASE[1]}); self.assertTrue(self._hit(fp, audit, good, {BASE[1]}))
@@ -118,7 +117,7 @@ class PyEpoch239Triad(unittest.TestCase):
             self.assertFalse(closurejar.production_emitted_set_matches(jar, {BASE[1]})); self.assertFalse(self._hit(fp, audit, jar, {BASE[1]}))
         ph = self.dir / "placeholder.jar"; stem = owner(*BASE)
         with zipfile.ZipFile(ph, "w") as zf:
-            zf.writestr(stem + ".class", good(stem)); zf.writestr(stem + ".link.json", b"{}")
+            zf.writestr(stem + ".class", actual_class(stem)); zf.writestr(stem + ".link.json", b"{}")
         with self.assertRaises(ValueError): comp.validate_installed_link_archive(ph)
         self.assertFalse(self._hit(fp, audit, ph, {BASE[1]}))  # no placeholder cache hit
     def test_mutf8_and_class_structure_refused_strict(self):
@@ -128,9 +127,9 @@ class PyEpoch239Triad(unittest.TestCase):
         with zipfile.ZipFile(mutfjar, "w") as zf:
             zf.writestr(stem + ".class", mutf_class(hashlib.sha256(body).digest())); zf.writestr(stem + ".link.json", body)
         self.assertEqual(comp.validate_installed_link_archive(mutfjar), {BASE[1]}); self.assertTrue(self._hit(fp, audit, mutfjar, {BASE[1]}))
-        plain = canon(manifest(*BASE)); self.assertEqual(comp.validate_link_manifests({stem + ".class": good(stem), stem + ".link.json": plain}, "t", require_current_schema=True), {BASE[1]})
+        plain = canon(manifest(*BASE)); self.assertEqual(comp.validate_link_manifests({stem + ".class": actual_class(stem), stem + ".link.json": plain}, "t", require_current_schema=True), {BASE[1]})
         empty_cp = bytes.fromhex("cafebabe000000450001") + bytes(14); self.assertIsNone(comp._class_ghc_forwarders(empty_cp, stem))
-        bads = {"header-only": b"\xca\xfe\xba\xbe\x00\x00\x00\x41", "truncated": good(stem)[:-1], "trailing": good(stem) + b"\x00", "bad-mutf8": good(stem).replace(b"\x01\x00\x04a\xc0\x80b", b"\x01\x00\x04a\xffb\x00"), "not-a-class": b"class-bytes",
+        bads = {"header-only": b"\xca\xfe\xba\xbe\x00\x00\x00\x41", "truncated": actual_class(stem)[:-1], "trailing": actual_class(stem) + b"\x00", "bad-mutf8": actual_class(stem).replace(b"\x01\x00\x04a\xc0\x80b", b"\x01\x00\x04a\xffb\x00"), "not-a-class": b"class-bytes",
                 "len-lies": mutf_class(b"\x00" * 32).replace(b"\x01\x00\x04a\xc0\x80b", b"\x01\x00\x03a\xc0\x80b"), "empty-cp": empty_cp, "count0": bytes.fromhex("cafebabe000000450000") + bytes(14), "this0": actual_class(stem, this_i=0), "this-utf8": actual_class(stem, this_i=1),
                 "wrong-owner": actual_class(owner(*PANIC)), "super0": actual_class(stem, super_i=0), "super-self": actual_class(stem, super_i=2), "super-utf8": actual_class(stem, super_i=3),
                 "hole": actual_class(stem, this_i=13, long_hole=True), "trunc-tag": actual_class(stem)[:12], "bad-attr": actual_class(stem, [b"\x00" * 32], attr_name=2), "bad-method": actual_class(stem, method_name=2)}
