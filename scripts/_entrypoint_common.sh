@@ -21,17 +21,19 @@ entry_fail() {
   exit 1
 }
 
-# Fail closed when <artifact> predates the last change to <srcdir>:
-# the committer time of the newest commit touching the tree, plus
-# any dirty tracked file newer than the artifact. Outside git (or
-# when no commit touches the tree) fall back to raw mtimes. Binds
+# Fail closed when <artifact> predates the last change to <srcdir>
+# (a directory or a single linked source file): the committer time
+# of the newest commit touching it, plus any dirty tracked file
+# under it newer than the artifact. Paths outside <srcdir> (e.g.
+# unrelated oracle files) never invalidate the artifact. Outside
+# git (or when no commit touches it) fall back to raw mtimes. Binds
 # shipped exe-ghc assets to their sources without trusting
 # checkout/clone mtimes.
 entry_check_artifact_fresh() {
   local artifact="$1" label="$2" srcdir="$3"
   local commit_time="" art_time="" dirty_line="" dirty_path="" newer=""
   [[ -f "${artifact}" ]] || entry_fail "freshness: ${label} '${artifact}' is missing; refusing exe-ghc jar lane"
-  [[ -d "${srcdir}" ]] || entry_fail "freshness: cannot verify ${label} '${artifact}': source dir '${srcdir}' is missing; refusing exe-ghc jar lane"
+  [[ -e "${srcdir}" ]] || entry_fail "freshness: cannot verify ${label} '${artifact}': source '${srcdir}' is missing; refusing exe-ghc jar lane"
   if git -C "${REPO}" rev-parse --git-dir >/dev/null 2>&1; then
     commit_time="$(git -C "${REPO}" log -1 --format=%ct -- "${srcdir}" 2>/dev/null || true)"
     if [[ -n "${commit_time}" ]]; then
@@ -61,6 +63,23 @@ entry_check_artifact_fresh() {
   newer="$(find "${srcdir}" -type f -newer "${artifact}" -print -quit 2>/dev/null || true)"
   [[ -z "${newer}" ]] \
     || entry_fail "freshness: stale ${label} '${artifact}': source '${newer}' is newer than the artifact; rebuild it before the exe-ghc jar lane"
+}
+
+# The unified driver also links four modules outside native-hs.
+# Check them individually so unrelated oracle edits do not invalidate it.
+entry_check_stage1_exe_fresh() {
+  local artifact="$1" base f
+  entry_check_artifact_fresh "${artifact}" "stage1 exe:ghc" "${REPO}/native-hs"
+  for base in Driver Json Export GhcCompatAdapter; do
+    if [[ "$base" == Driver ]]; then
+      f="${REPO}/frontend/app/GhcJvm/Frontend/Driver.hs"
+    else
+      f="${REPO}/frontend/src/GhcJvm/Frontend/${base}.hs"
+    fi
+    [[ -f "${f}" ]] \
+      || entry_fail "freshness: linked stage1 source '${f}' is missing; refusing exe-ghc jar lane (rebuild stage1 from a complete tree)"
+    entry_check_artifact_fresh "${artifact}" "stage1 exe:ghc frontend/${base}.hs" "${f}"
+  done
 }
 
 entry_log() {

@@ -315,7 +315,7 @@ if [[ -n "${JVM_FLAVOR}" && "${BACKEND_DRIVER}" == "exe-ghc" ]]; then
     if [[ -n "${NOFIB_MISSING}" ]]; then
       entry_fail "incomplete exe-ghc production asset set (missing/invalid:${NOFIB_MISSING}); resolved RTS_CLASSES='${NOFIB_RTS_RESOLVED}' BCPROV_JAR='${NOFIB_BC_RESOLVED}' NATIVE_DIR='${NOFIB_NATIVE_RESOLVED}' LICENSES_DIR='${NOFIB_LICENSES_RESOLVED}'; run scripts/prepare_production_assets.sh or export the four GHC_JVM_* production vars; refusing exe-ghc production lane"
     fi
-    entry_check_artifact_fresh "${EXE_GHC_BIN}" "stage1 exe:ghc" "${REPO}/native-hs"
+    entry_check_stage1_exe_fresh "${EXE_GHC_BIN}"
     entry_check_artifact_fresh "${BOOT_JAR_RESOLVED}" "production boot jar" "${REPO}/jvm/rts/src"
     entry_check_artifact_fresh "${NOFIB_RTS_RESOLVED}/ghcjvm/rts/JarMain.class" "RTS classes" "${REPO}/jvm/rts/src"
   fi

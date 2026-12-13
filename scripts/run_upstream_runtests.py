@@ -86,6 +86,33 @@ CANONICAL_VARIANT_KEYS = (
     or frozenset({"stock", "stock-stable-ghc", "ghc-ng-ncg", "ghc-ng-llvm",
                   "temurin-jar", "temurin-ncg", "temurin-llvm", "graal-jar"}))
 
+# Shared strict exe-ghc layout validator (scripts/unified_testsuite_argv.py,
+# sibling file loaded by path so exec_module'd copies keep working).
+# ``None`` only when the sibling is absent: the historical stage1
+# route then stands alone and any installed ``bin/ghc`` refuses.
+_unified_argv_mod = None
+try:
+    from unified_testsuite_argv import (
+        validated_exe_ghc as _shared_validated_exe_ghc)
+    _unified_argv_mod = sys.modules.get("unified_testsuite_argv")
+except ImportError:
+    try:
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location(
+            "_g37_unified_testsuite_argv",
+            HERE / "unified_testsuite_argv.py")
+        if _spec is not None and _spec.loader is not None:
+            _unified_argv_mod = _ilu.module_from_spec(_spec)
+            _spec.loader.exec_module(_unified_argv_mod)
+            _shared_validated_exe_ghc = _unified_argv_mod.validated_exe_ghc
+    except Exception:  # pragma: no cover - stage1-only fallback
+        _unified_argv_mod = None
+if _unified_argv_mod is None:
+    _shared_validated_exe_ghc = None  # type: ignore[assignment]
+# Assets from the one validation in validate_exe_ghc_route, keyed by
+# resolved exe, so dispatch env derivation never re-hashes the prefix.
+_EXE_GHC_INSTALLED_CACHE: dict = {}
+
 # Profiling ways (CCS Slice 7+1): accepted by ``--way`` and passed
 # straight through to the upstream driver, which owns their
 # ``-prof``/``-fprof-auto`` compile flags and ``+RTS -p`` run lane.
@@ -1043,6 +1070,28 @@ def _exe_ghc_route_applies(hc, target, env=None) -> bool:
                 and Path(str(hc or "")).name == COMPILER_ADAPTER_FILENAME)
 
 
+def _exe_ghc_installed_env(exe_ghc):
+    """Installed-prefix asset env for a validated exe, else ``{}``.
+
+    Stage1 exes keep the historical env dispatch byte-identical.
+    Reuses the assets validated once by ``validate_exe_ghc_route``
+    (keyed by resolved exe); a standalone call validates exactly once
+    through the shared helper with an empty env (no companion match).
+    """
+    if not exe_ghc:
+        return {}
+    resolved = Path(str(exe_ghc)).resolve()
+    if resolved.parent.name != "bin":
+        return {}
+    assets = _EXE_GHC_INSTALLED_CACHE.get(str(resolved))
+    if assets is None:
+        if _shared_validated_exe_ghc is None:
+            return {}
+        _kind, assets = _shared_validated_exe_ghc(resolved, "installed", {})
+        _EXE_GHC_INSTALLED_CACHE[str(resolved)] = assets
+    return {key: str(value) for key, value in assets.items()}
+
+
 def validate_exe_ghc_route(hc, target, env=None):
     """Validate the explicit ``exe-ghc`` route; return the exe path.
 
@@ -1054,12 +1103,15 @@ def validate_exe_ghc_route(hc, target, env=None):
     selected, every required piece must hold or the run refuses
     fail-closed (``SystemExit``): ``--hc`` names the compiler
     adapter, ``GHC_JVM_TEST_COMPILER`` is an executable
-    ``<root>/stage1/ghc``, ``GHC_JVM_EXE`` names that same binary
-    (compared after resolution), and
+    ``<root>/stage1/ghc`` or a complete installed
+    ``PREFIX/bin/ghc`` (shared strict validator in
+    ``unified_testsuite_argv.py``), ``GHC_JVM_EXE`` names that same
+    binary (compared after resolution), and on the stage1 route
     ``GHC_JVM_PRODUCTION_BOOT_JAR`` names an existing non-empty
-    boot archive (the unified exe re-validates its manifest at
-    compile time; this pre-check only refuses a missing companion
-    before any probe).
+    boot archive; on the installed route the boot/RTS/native/lib
+    companions are derived from the validated prefix and any set
+    companion env must match it (the unified exe re-validates
+    manifests/digests at compile time).
     """
     env = os.environ if env is None else env
     if not exe_ghc_route_requested(env):
@@ -1082,17 +1134,20 @@ def validate_exe_ghc_route(hc, target, env=None):
             or any(c in raw_compiler for c in "\0\r\n") \
             or not Path(raw_compiler).is_absolute() \
             or Path(raw_compiler).name != "ghc" \
-            or Path(raw_compiler).parent.name != "stage1":
+            or Path(raw_compiler).parent.name not in ("stage1", "bin"):
         raise SystemExit(
-            "backend-driver=exe-ghc needs %s=<absolute stage1/ghc> "
-            "(got %r); set it to the unified exe:ghc binary, e.g. "
-            "<repo>/.build/goal0037/stage1/ghc"
+            "backend-driver=exe-ghc needs %s=<absolute stage1/ghc or "
+            "installed PREFIX/bin/ghc> (got %r); set it to the unified "
+            "exe:ghc binary, e.g. <repo>/.build/goal0037/stage1/ghc or "
+            "<prefix>/bin/ghc with a complete libexec/ghc-jvm layout"
             % (COMPILER_ADAPTER_ENV, raw_compiler))
     compiler = Path(raw_compiler)
+    lexical_kind = "stage1" if compiler.parent.name == "stage1" else "installed"
     if not _executable(str(compiler)):
         raise SystemExit(
             "backend-driver=exe-ghc but the unified exe %s is "
-            "missing or not executable (build stage1 exe:ghc first)"
+            "missing or not executable (build stage1 exe:ghc first, or "
+            "install it under a complete PREFIX/bin/ghc layout)"
             % (compiler,))
     raw_exe = env.get(EXE_GHC_ENV, "")
     if not isinstance(raw_exe, str) or not raw_exe.strip() \
@@ -1100,31 +1155,61 @@ def validate_exe_ghc_route(hc, target, env=None):
             or not Path(raw_exe).is_absolute():
         raise SystemExit(
             "backend-driver=exe-ghc needs %s set to the same "
-            "absolute stage1/ghc as %s (got %r)"
-            % (EXE_GHC_ENV, COMPILER_ADAPTER_ENV, raw_exe))
+            "absolute stage1/ghc (or installed PREFIX/bin/ghc) as %s "
+            "(got %r)" % (EXE_GHC_ENV, COMPILER_ADAPTER_ENV, raw_exe))
     compiler_resolved = compiler.resolve()
     if Path(raw_exe).resolve() != compiler_resolved:
         raise SystemExit(
             "backend-driver=exe-ghc needs %s to match %s: %r != %r "
-            "(point both at the one unified stage1/ghc binary)"
+            "(point both at the one unified stage1/ghc binary, or the "
+            "one installed PREFIX/bin/ghc)"
             % (EXE_GHC_ENV, COMPILER_ADAPTER_ENV, raw_exe, raw_compiler))
+    # Shared strict validation (one helper, one layout hash): a
+    # bin/ghc is accepted only as a complete installed prefix, the
+    # resolved location must agree with the lexical spelling, and any
+    # set companion env must match the validated prefix.  Without the
+    # shared module only a stage1 spelling resolving to stage1 stands;
+    # an installed spelling always refuses (never a missing-module
+    # allowance).
+    if _shared_validated_exe_ghc is None:
+        if lexical_kind != "stage1" or compiler_resolved.parent.name != "stage1":
+            raise SystemExit(
+                "backend-driver=exe-ghc: installed PREFIX/bin/ghc "
+                "needs the shared layout validator "
+                "(unified_testsuite_argv.py beside the runner); "
+                "refusing unverified %s" % (compiler,))
+        installed_assets = None
+    else:
+        try:
+            _resolved_kind, installed_assets = _shared_validated_exe_ghc(
+                compiler_resolved, lexical_kind, env)
+        except ValueError as exc:
+            raise SystemExit("backend-driver=exe-ghc: %s" % (exc,)) from exc
+        if installed_assets is not None:
+            _EXE_GHC_INSTALLED_CACHE[str(compiler_resolved)] = installed_assets
     raw_boot = env.get(PRODUCTION_BOOT_JAR_ENV, "")
-    if not isinstance(raw_boot, str) or not raw_boot.strip() \
-            or any(c in raw_boot for c in "\0\r\n"):
-        raise SystemExit(
-            "backend-driver=exe-ghc needs %s set to the production "
-            "boot archive (got %r); refusing without a boot companion"
-            % (PRODUCTION_BOOT_JAR_ENV, raw_boot))
-    boot = Path(raw_boot.strip()).absolute()
-    try:
-        boot_ok = boot.is_file() and boot.stat().st_size > 0
-    except OSError:
-        boot_ok = False
-    if not boot_ok:
-        raise SystemExit(
-            "backend-driver=exe-ghc but the production boot jar %s "
-            "is missing or empty (build the production boot archive "
-            "first)" % (boot,))
+    if installed_assets is not None:
+        # Installed route: companions are derived from the validated
+        # prefix by _exe_ghc_installed_env; unset companions fill from
+        # the prefix, set ones were matched by the shared helper.
+        pass
+    else:
+        if not isinstance(raw_boot, str) or not raw_boot.strip() \
+                or any(c in raw_boot for c in "\0\r\n"):
+            raise SystemExit(
+                "backend-driver=exe-ghc needs %s set to the production "
+                "boot archive (got %r); refusing without a boot companion"
+                % (PRODUCTION_BOOT_JAR_ENV, raw_boot))
+        boot = Path(raw_boot.strip()).absolute()
+        try:
+            boot_ok = boot.is_file() and boot.stat().st_size > 0
+        except OSError:
+            boot_ok = False
+        if not boot_ok:
+            raise SystemExit(
+                "backend-driver=exe-ghc but the production boot jar %s "
+                "is missing or empty (build the production boot archive "
+                "first)" % (boot,))
     return str(compiler_resolved)
 
 
@@ -5675,14 +5760,20 @@ def main(argv=None) -> int:
         skip_perf_tests=getattr(args, "skip_perf_tests", False))
     if exe_ghc:
         # Dry-run visibility for the exe-ghc route's env dispatch
-        # (the executed driver env pins the same words below).
+        # (the executed driver env pins the same words below).  On
+        # the installed route the companions are the validated
+        # prefix paths, derived here when the caller set none.
+        installed_env = _exe_ghc_installed_env(exe_ghc)
+        boot_word = installed_env.get(
+            PRODUCTION_BOOT_JAR_ENV,
+            str(Path(os.environ.get(PRODUCTION_BOOT_JAR_ENV, "")).absolute()))
         bundle = bundle + [
             (BACKEND_DRIVER_ENV, BACKEND_DRIVER_EXE_GHC),
             (EXE_GHC_ENV, exe_ghc),
             (COMPILER_ADAPTER_ENV, exe_ghc),
-            (PRODUCTION_BOOT_JAR_ENV,
-             str(Path(os.environ.get(PRODUCTION_BOOT_JAR_ENV, "")).absolute())),
-        ]
+            (PRODUCTION_BOOT_JAR_ENV, boot_word),
+        ] + [(key, value) for key, value in sorted(installed_env.items())
+             if key != PRODUCTION_BOOT_JAR_ENV]
     argv = build_argv(args, facts, tools)
     if args.dry_run:
         for key, value in bundle:
@@ -5749,6 +5840,10 @@ def main(argv=None) -> int:
         env[COMPILER_ADAPTER_ENV] = exe_ghc
         env[EXE_GHC_ENV] = exe_ghc
         env[BACKEND_DRIVER_ENV] = BACKEND_DRIVER_EXE_GHC
+        # Installed route: pin every derived companion (boot/RTS/
+        # native/bcprov/licenses/libdir) so a stale inherited word
+        # from another root cannot mix into this prefix's compile.
+        env.update(_exe_ghc_installed_env(exe_ghc))
         boot_raw = env.get(PRODUCTION_BOOT_JAR_ENV, "")
         if boot_raw:
             env[PRODUCTION_BOOT_JAR_ENV] = str(Path(boot_raw).absolute())

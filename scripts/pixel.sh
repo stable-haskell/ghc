@@ -219,6 +219,10 @@ PIXEL_EXE_GHC_JAR=0
 # $GHC_JVM_EXE wins; $GHC_JVM_EXE_GHC is the fallback name other
 # production seams use for the same stage1 binary; then the staged
 # default. Both names are exported as the resolved path below.
+# Capture the explicitly selected exe before the exports below
+# overwrite $GHC_JVM_EXE with the resolved path: only an explicit
+# absolute PREFIX/bin/ghc may trigger installed-prefix discovery.
+PIXEL_EXE_EXPLICIT="${GHC_JVM_EXE:-${GHC_JVM_EXE_GHC:-}}"
 GHC_JVM_EXE_RESOLVED="$(pixel_absolute_path "${GHC_JVM_EXE:-${GHC_JVM_EXE_GHC:-${REPO}/.build/goal0037/stage1/ghc}}")"
 if [[ ( "${VARIANT}" == "temurin-jar" || "${VARIANT}" == "graal-jar" ) && "${BACKEND_DRIVER}" == "exe-ghc" ]]; then
   PIXEL_EXE_GHC_JAR=1
@@ -317,7 +321,7 @@ fi
 # roots, and discovery failure refuses instead of inventing a path.
 # GHC_JVM_TEST_COMPILER_PROFILE is required by the seatbelt block below.
 if [[ "${PIXEL_EXE_GHC_JAR}" == "1" ]]; then
-  entry_check_artifact_fresh "${GHC_JVM_EXE_RESOLVED}" "stage1 exe:ghc" "${REPO}/native-hs"
+  entry_check_stage1_exe_fresh "${GHC_JVM_EXE_RESOLVED}"
   PIXEL_BUILD_ROOTS=("$(entry_build_root)")
   pixel_anc="${REPO}"
   while [[ "${pixel_anc}" != "/" ]]; do
@@ -326,6 +330,56 @@ if [[ "${PIXEL_EXE_GHC_JAR}" == "1" ]]; then
     [[ "${pixel_parent}" != "${pixel_anc}" ]] || break
     pixel_anc="${pixel_parent}"
   done
+
+  # Installed-prefix layout (scripts/install_unified.sh): only an
+  # explicitly selected absolute PREFIX/bin/ghc can trigger it, and
+  # only when PREFIX/libexec/ghc-jvm is actually present. An absent
+  # root is a development/stage1 or bindist layout and keeps the
+  # discovery below unchanged; a present root must be complete
+  # (mirroring GHC.Driver.InstalledLayout) -- a missing component
+  # fails closed here instead of mixing prefix and staged assets.
+  # An explicitly exported asset env excuses only its own component,
+  # exactly as in the production-stage check below. @lib@ may be a
+  # symlink (the installer links the pinned libdir there); the root
+  # itself must be a real directory. Freshness guards below still
+  # judge every selected asset exactly as before.
+  PIXEL_PREFIX_ROOT=""
+  if [[ "${PIXEL_EXE_EXPLICIT}" == /* \
+        && "$(basename "${PIXEL_EXE_EXPLICIT}")" == "ghc" \
+        && "$(basename "$(dirname "${PIXEL_EXE_EXPLICIT}")")" == "bin" ]]; then
+    pixel_prefix="$(dirname "$(dirname "${PIXEL_EXE_EXPLICIT}")")"
+    pixel_installed_root="${pixel_prefix}/libexec/ghc-jvm"
+    if [[ -e "${pixel_installed_root}" || -L "${pixel_installed_root}" ]]; then
+      [[ -d "${pixel_installed_root}" && ! -L "${pixel_installed_root}" ]] \
+        || entry_fail "installed prefix root '${pixel_installed_root}' is not a real directory; refusing exe-ghc jar lane (repair the install_unified.sh layout or select a stage1 exe)"
+      [[ "${pixel_prefix}" != "/" ]] \
+        || entry_fail "installed prefix root '${pixel_installed_root}' has no PREFIX; refusing exe-ghc jar lane"
+      pixel_prefix_missing=""
+      [[ -f "${pixel_prefix}/bin/ghc" && ! -L "${pixel_prefix}/bin/ghc" ]] \
+        || pixel_prefix_missing="${pixel_prefix_missing} bin/ghc(regular file)"
+      if [[ -z "${GHC_JVM_GHC_LIBDIR:-}" ]]; then
+        [[ -d "${pixel_installed_root}/lib" && -s "${pixel_installed_root}/lib/settings" \
+           && -d "${pixel_installed_root}/lib/package.conf.d" ]] \
+          || pixel_prefix_missing="${pixel_prefix_missing} lib(settings+package.conf.d)"
+      fi
+      [[ -n "${GHC_JVM_PRODUCTION_BOOT_JAR:-}" || -s "${pixel_installed_root}/boot.jar" ]] \
+        || pixel_prefix_missing="${pixel_prefix_missing} boot.jar"
+      [[ -n "${GHC_JVM_RTS_CLASSES:-}" || -s "${pixel_installed_root}/rts-classes/ghcjvm/rts/JarMain.class" ]] \
+        || pixel_prefix_missing="${pixel_prefix_missing} rts-classes(ghcjvm/rts/JarMain.class)"
+      [[ -n "${GHC_JVM_BCPROV_JAR:-}" || -s "${pixel_installed_root}/deps/bcprov-jdk18on-1.83.jar" ]] \
+        || pixel_prefix_missing="${pixel_prefix_missing} deps/bcprov-jdk18on-1.83.jar"
+      [[ -n "${GHC_JVM_NATIVE_DIR:-}" || -s "${pixel_installed_root}/nativedir/native.json" ]] \
+        || pixel_prefix_missing="${pixel_prefix_missing} nativedir(native.json)"
+      [[ -n "${GHC_JVM_LICENSES_DIR:-}" ]] || pixel_dir_nonempty "${pixel_installed_root}/licenses" \
+        || pixel_prefix_missing="${pixel_prefix_missing} licenses(non-empty dir)"
+      [[ -z "${pixel_prefix_missing}" ]] \
+        || entry_fail "incomplete installed prefix '${pixel_installed_root}' missing:${pixel_prefix_missing}; refusing exe-ghc jar lane instead of mixing prefix and staged assets (repair the install_unified.sh layout or select a stage1 exe)"
+      PIXEL_PREFIX_ROOT="${pixel_installed_root}"
+    elif [[ -e "${pixel_prefix}/libexec" || -L "${pixel_prefix}/libexec" ]]; then
+      [[ -d "${pixel_prefix}/libexec" ]] \
+        || entry_fail "installed prefix parent '${pixel_prefix}/libexec' exists and is not a directory; refusing exe-ghc jar lane"
+    fi
+  fi
 
   # Coherent production stage (scripts/prepare_production_assets.sh):
   # the first <root>/production-stage in the search roots is the
@@ -337,6 +391,9 @@ if [[ "${PIXEL_EXE_GHC_JAR}" == "1" ]]; then
   PIXEL_PRODUCTION_STAGE=""
   pixel_stage_rts=""; pixel_stage_bcprov=""; pixel_stage_native=""; pixel_stage_licenses=""
   for pixel_root in "${PIXEL_BUILD_ROOTS[@]}"; do
+    # A complete installed prefix is the coherent set on this lane;
+    # never let a staged tree override or be mixed into it.
+    [[ -z "${PIXEL_PREFIX_ROOT}" ]] || break
     pixel_stage_cand="${pixel_root}/production-stage"
     [[ -e "${pixel_stage_cand}" || -L "${pixel_stage_cand}" ]] || continue
     [[ -d "${pixel_stage_cand}" && ! -L "${pixel_stage_cand}" ]] \
@@ -386,6 +443,11 @@ if [[ "${PIXEL_EXE_GHC_JAR}" == "1" ]]; then
 
   if [[ -n "${GHC_JVM_GHC_LIBDIR:-}" ]]; then
     GHC_JVM_GHC_LIBDIR="$(pixel_absolute_path "${GHC_JVM_GHC_LIBDIR}")"
+  elif [[ -n "${PIXEL_PREFIX_ROOT}" ]]; then
+    # Installed layout: libexec/ghc-jvm/lib is the pinned libdir
+    # (the one permitted symlink; settings validation below follows
+    # it, and the exe binds this same path itself).
+    GHC_JVM_GHC_LIBDIR="${PIXEL_PREFIX_ROOT}/lib"
   else
     # Derive the pinned GHC libdir from on-disk layout only:
     # preflight never executes the stage1 compiler (no
@@ -426,6 +488,7 @@ if [[ "${PIXEL_EXE_GHC_JAR}" == "1" ]]; then
   export GHC_JVM_GHC_LIBDIR
 
   pixel_cands=()
+  if [[ -n "${PIXEL_PREFIX_ROOT}" ]]; then pixel_cands+=("${PIXEL_PREFIX_ROOT}/rts-classes"); fi
   if [[ -n "${pixel_stage_rts}" ]]; then pixel_cands+=("${pixel_stage_rts}"); fi
   for pixel_root in "${PIXEL_BUILD_ROOTS[@]}"; do
     pixel_cands+=("${pixel_root}/jvm/rts" "${pixel_root}/jvm/rts-classes")
@@ -442,6 +505,7 @@ if [[ "${PIXEL_EXE_GHC_JAR}" == "1" ]]; then
   export GHC_JVM_RTS_CLASSES
 
   pixel_cands=()
+  if [[ -n "${PIXEL_PREFIX_ROOT}" ]]; then pixel_cands+=("${PIXEL_PREFIX_ROOT}/deps/bcprov-jdk18on-1.83.jar"); fi
   if [[ -n "${pixel_stage_bcprov}" ]]; then pixel_cands+=("${pixel_stage_bcprov}"); fi
   pixel_cands+=("${REPO}/deps/bcprov-jdk18on-1.83.jar")
   for pixel_root in "${PIXEL_BUILD_ROOTS[@]}"; do
@@ -458,6 +522,7 @@ if [[ "${PIXEL_EXE_GHC_JAR}" == "1" ]]; then
   export GHC_JVM_BCPROV_JAR
 
   pixel_cands=()
+  if [[ -n "${PIXEL_PREFIX_ROOT}" ]]; then pixel_cands+=("${PIXEL_PREFIX_ROOT}/nativedir"); fi
   if [[ -n "${pixel_stage_native}" ]]; then pixel_cands+=("${pixel_stage_native}"); fi
   for pixel_root in "${PIXEL_BUILD_ROOTS[@]}"; do
     pixel_cands+=("${pixel_root}/demo-stage/nativedir" "${pixel_root}/jar-hello-stage/nativedir")
@@ -473,6 +538,7 @@ if [[ "${PIXEL_EXE_GHC_JAR}" == "1" ]]; then
   export GHC_JVM_NATIVE_DIR
 
   pixel_cands=()
+  if [[ -n "${PIXEL_PREFIX_ROOT}" ]]; then pixel_cands+=("${PIXEL_PREFIX_ROOT}/licenses"); fi
   if [[ -n "${pixel_stage_licenses}" ]]; then pixel_cands+=("${pixel_stage_licenses}"); fi
   for pixel_root in "${PIXEL_BUILD_ROOTS[@]}"; do
     pixel_cands+=("${pixel_root}/demo-stage/licenses" "${pixel_root}/jar-hello-stage/licenses")
@@ -492,6 +558,7 @@ if [[ "${PIXEL_EXE_GHC_JAR}" == "1" ]]; then
   # production closure only; the combined jar for the runner is built
   # after closure success (below) and re-exported then.
   pixel_cands=()
+  if [[ -n "${PIXEL_PREFIX_ROOT}" ]]; then pixel_cands+=("${PIXEL_PREFIX_ROOT}/boot.jar"); fi
   for pixel_root in "${PIXEL_BUILD_ROOTS[@]}"; do
     pixel_cands+=("${pixel_root}/production-boot.jar" "${pixel_root}/production-boot/boot.jar" "${pixel_root}/production-boot/production-boot.jar" "${pixel_root}/goal0037/production-boot.jar")
   done

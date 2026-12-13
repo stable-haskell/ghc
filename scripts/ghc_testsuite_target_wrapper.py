@@ -7,9 +7,10 @@ GHC_JVM_TEST_COMPILER must name the selected installed native
 bin/jvm-unknown-java25-ghc. Its libexec/ghc-jvm/jdk-home.txt alone selects
 Java; neither PATH nor JAVA_HOME is a fallback. Extensionless -o targets work.
 Explicit ``GHC_JVM_BACKEND_DRIVER=exe-ghc`` (the Goal 0037 production
-route) selects the unified stage1 compiler instead: the test compiler
-must then name ``<root>/stage1/ghc``, ``GHC_JVM_EXE`` must resolve to
-that same binary, and ``JAVA_HOME`` alone selects Java, validated
+route) selects the unified compiler instead: the test compiler
+must then name ``<root>/stage1/ghc`` or a complete installed
+``PREFIX/bin/ghc`` (shared strict validator), ``GHC_JVM_EXE`` must
+resolve to that same binary, and ``JAVA_HOME`` alone selects Java, validated
 exactly as the runner/adapter validate it (absolute home, executable
 ``bin/java``, exactly one Java-major-25 ``release`` version). The
 legacy installed layout is never consulted on that route and a
@@ -108,6 +109,27 @@ from pixel_pkg_and_banner_compat import (
     format_wrapper_refusal,
     wrapper_refusal_suffix,
 )
+
+# Shared strict exe-ghc layout validator (sibling file loaded by
+# path; ``None`` only when absent, leaving the stage1 route alone
+# and refusing every installed ``bin/ghc`` -- a copied standalone
+# stage1 wrapper therefore stays usable without the sibling).
+_shared_validated_exe_ghc = None
+try:
+    from unified_testsuite_argv import (
+        validated_exe_ghc as _shared_validated_exe_ghc)
+except ImportError:
+    try:
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location(
+            "_g37_unified_testsuite_argv_w",
+            Path(__file__).resolve().parent / "unified_testsuite_argv.py")
+        if _spec is not None and _spec.loader is not None:
+            _mod = _ilu.module_from_spec(_spec)
+            _spec.loader.exec_module(_mod)
+            _shared_validated_exe_ghc = _mod.validated_exe_ghc
+    except Exception:  # pragma: no cover - stage1-only fallback
+        _shared_validated_exe_ghc = None
 
 COMPILER_ENV = "GHC_JVM_TEST_COMPILER"
 COMPILER_NAME = "jvm-unknown-java25-ghc"
@@ -219,13 +241,17 @@ def _resolve_exe_ghc_java(env: Mapping[str, str]) -> Path:
     Mirrors the runner's ``validate_exe_ghc_route`` compiler identity
     and the adapter's ``load_production_target`` JDK binding:
     ``GHC_JVM_TEST_COMPILER`` must be an absolute executable native
-    ``<root>/stage1/ghc``, ``GHC_JVM_EXE`` must resolve to that same
-    binary, and ``JAVA_HOME`` must be an absolute JDK home validated
-    by :func:`_validated_java`. Every failure raises :class:`Refused`
-    (no legacy ``jdk-home.txt`` fallback is ever attempted here).
+    ``<root>/stage1/ghc`` or a complete installed
+    ``PREFIX/bin/ghc`` (shared strict validator), ``GHC_JVM_EXE``
+    must resolve to that same binary, any set installed companion
+    env must match the prefix, and ``JAVA_HOME`` must be an
+    absolute JDK home validated by :func:`_validated_java`. Every
+    failure raises :class:`Refused` (no legacy ``jdk-home.txt``
+    fallback is ever attempted here).
     """
     for key, label in ((COMPILER_ENV, "installed compiler path"),
-                       (EXE_GHC_ENV, "the same stage1/ghc as "
+                       (EXE_GHC_ENV, "the same stage1/ghc (or "
+                                     "installed PREFIX/bin/ghc) as "
                                      f"{COMPILER_ENV}")):
         raw = env.get(key, "")
         if (not isinstance(raw, str) or not raw
@@ -233,9 +259,12 @@ def _resolve_exe_ghc_java(env: Mapping[str, str]) -> Path:
                 or not Path(raw).is_absolute()):
             raise Refused(f"{key} must name {label} as an absolute path")
     raw_compiler = env.get(COMPILER_ENV, "")
-    if Path(raw_compiler).name != "ghc" or Path(raw_compiler).parent.name != "stage1":
+    if Path(raw_compiler).name != "ghc" \
+            or Path(raw_compiler).parent.name not in ("stage1", "bin"):
         raise Refused(f"{COMPILER_ENV} must name installed stage1/ghc "
-                      "on the exe-ghc production route")
+                      "or PREFIX/bin/ghc on the exe-ghc production route")
+    lexical_kind = "stage1" if Path(raw_compiler).parent.name == "stage1" \
+        else "installed"
     try:
         compiler = Path(raw_compiler).resolve(strict=True)
         exe = Path(env.get(EXE_GHC_ENV, "")).resolve(strict=True)
@@ -243,8 +272,23 @@ def _resolve_exe_ghc_java(env: Mapping[str, str]) -> Path:
         raise Refused(f"cannot resolve the exe-ghc production compiler: {exc}") from exc
     if exe != compiler:
         raise Refused(f"{EXE_GHC_ENV} must resolve to the same stage1/ghc "
-                      f"as {COMPILER_ENV}")
+                      f"(or installed PREFIX/bin/ghc) as {COMPILER_ENV}")
     _native_compiler_executable(compiler)
+    # Shared strict validation (one helper, one layout hash): stage1
+    # keeps its historical binding; PREFIX/bin/ghc only with the
+    # complete validated layout, resolved kind agreeing with the
+    # spelling, and set companions matching the prefix.  Without the
+    # shared module only stage1 stands; installed always refuses.
+    if _shared_validated_exe_ghc is None:
+        if lexical_kind != "stage1" or compiler.parent.name != "stage1":
+            raise Refused("installed PREFIX/bin/ghc needs the shared "
+                          "layout validator (unified_testsuite_argv.py "
+                          "beside the wrapper); refusing unverified exe")
+    else:
+        try:
+            _shared_validated_exe_ghc(compiler, lexical_kind, env)
+        except ValueError as exc:
+            raise Refused(str(exc)) from exc
     raw_home = env.get("JAVA_HOME", "")
     if (not isinstance(raw_home, str) or not raw_home
             or any(c in raw_home for c in "\0\r\n")

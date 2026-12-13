@@ -20,7 +20,11 @@ keep their GhcdMain pair, ``=`` and attached spellings, with the
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import re
+import stat
 from pathlib import Path
 
 # GhcdMain frontendFlag whitelist beyond -X<Name> (parseMakeOpts).
@@ -46,6 +50,284 @@ _ALWAYS_FLAGS = frozenset({
 
 def _fail(token: object, why: str) -> ValueError:
     return ValueError(f"production_argv: {why}: {token!r}")
+
+
+# Note [Shared strict exe-ghc layout validator]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The Python runner/wrapper boundaries accept exactly two unified
+# exe locations: the development ``<root>/stage1/ghc`` and a real
+# installed ``PREFIX/bin/ghc`` whose adjacent
+# ``PREFIX/libexec/ghc-jvm`` tree is complete (mirroring
+# ``GHC.Driver.InstalledLayout`` + ``scripts/install_unified.sh``).
+# Any other ``.../bin/ghc`` (``/bin/ghc``, a custom tree) is an
+# unverified executable and refuses.  The only permitted symlink
+# below the prefix is ``lib`` itself (the pinned libdir link);
+# every other checked component must be a real file/directory, so
+# a symlinked ``libexec``/``boot.jar``/``rts-classes``/``deps``/
+# ``nativedir``/``licenses`` escaping the prefix refuses.  Pinned
+# digests are enforced as available: bcprov against the frozen
+# 1.83 SHA-256 and every native asset against ``native.json``.
+BCPROV_PINNED_SHA256 = (
+    "82cf3a2af766c3bc874f6d36b9f20a8b99a8f09762dc776e8a227a45d8daaafb")
+INSTALLED_ENV_KEYS = (
+    "GHC_JVM_GHC_LIBDIR", "GHC_JVM_PRODUCTION_BOOT_JAR",
+    "GHC_JVM_RTS_CLASSES", "GHC_JVM_BCPROV_JAR",
+    "GHC_JVM_NATIVE_DIR", "GHC_JVM_LICENSES_DIR")
+_NATIVE_PLATFORMS = frozenset({"darwin64", "linux-aarch64", "linux-x86_64"})
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _lstat(path: Path, label: str) -> os.stat_result:
+    try:
+        return path.lstat()
+    except OSError as exc:
+        raise ValueError(
+            f"installed-layout: {label} cannot inspect {path}: {exc}") from exc
+
+
+def _require_real_dir(path: Path, label: str) -> None:
+    info = _lstat(path, label)
+    if stat.S_ISLNK(info.st_mode):
+        raise ValueError(f"installed-layout: {label} is a symbolic "
+                         f"link: {path}")
+    if not stat.S_ISDIR(info.st_mode):
+        raise ValueError(f"installed-layout: {label} is not a "
+                         f"directory: {path}")
+
+
+def _require_real_nonempty_file(path: Path, label: str) -> None:
+    info = _lstat(path, label)
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) \
+            or info.st_size <= 0:
+        raise ValueError(f"installed-layout: {label} missing, not a "
+                         f"non-empty regular file, or a symbolic "
+                         f"link: {path}")
+
+
+def _walk_files(root: Path, label: str) -> list[str]:
+    """Relative regular files below ``root``; any symlink refuses."""
+    _require_real_dir(root, label)
+    found: list[str] = []
+
+    def visit(directory: Path, rel: str) -> None:
+        try:
+            entries = sorted(os.scandir(directory), key=lambda e: e.name)
+        except OSError as exc:
+            raise ValueError(f"installed-layout: {label} cannot list "
+                             f"{directory}: {exc}") from exc
+        for entry in entries:
+            child_rel = f"{rel}/{entry.name}" if rel else entry.name
+            try:
+                if entry.is_symlink():
+                    raise ValueError(
+                        f"installed-layout: {label} contains a symbolic "
+                        f"link: {entry.path}")
+                if entry.is_dir(follow_symlinks=False):
+                    visit(Path(entry.path), child_rel)
+                elif entry.is_file(follow_symlinks=False):
+                    found.append(child_rel)
+                else:
+                    raise ValueError(
+                        f"installed-layout: {label} contains a "
+                        f"non-regular file: {entry.path}")
+            except OSError as exc:
+                raise ValueError(f"installed-layout: {label} cannot "
+                                 f"inspect {entry.path}: {exc}") from exc
+
+    visit(root, "")
+    return found
+
+
+def _check_native_dir(root: Path) -> None:
+    rows = _walk_files(root, "GHC_JVM_NATIVE_DIR")
+    try:
+        parsed = json.loads((root / "native.json").read_text(
+            encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"installed-layout: native.json unreadable: "
+                         f"{exc}") from exc
+    if not isinstance(parsed, dict) or set(parsed) != {"schema", "assets"} \
+            or parsed.get("schema") != 1 \
+            or not isinstance(parsed.get("assets"), list) \
+            or not parsed["assets"]:
+        raise ValueError("installed-layout: native.json must be schema "
+                         "1 with a non-empty assets array")
+    paths: list[str] = []
+    platforms: set[str] = set()
+    for asset in parsed["assets"]:
+        if not isinstance(asset, dict) \
+                or set(asset) != {"path", "role", "sha256"} \
+                or asset.get("role") != "signal" \
+                or not isinstance(asset.get("sha256"), str) \
+                or re.fullmatch(r"[0-9a-f]{64}", asset["sha256"]) is None \
+                or not isinstance(asset.get("path"), str):
+            raise ValueError(f"installed-layout: invalid native asset "
+                             f"row: {asset!r}")
+        parts = asset["path"].split("/")
+        if len(parts) != 3 or parts[0] != "native" \
+                or parts[1] not in _NATIVE_PLATFORMS \
+                or parts[2] in ("", ".", "..") \
+                or ".." in parts[2] \
+                or re.fullmatch(r"[A-Za-z0-9._-]+", parts[2]) is None:
+            raise ValueError(f"installed-layout: invalid native asset "
+                             f"path: {asset['path']!r}")
+        if parts[1] in platforms or asset["path"] in paths:
+            raise ValueError("installed-layout: duplicate native asset "
+                             "for platform/path")
+        platforms.add(parts[1])
+        paths.append(asset["path"])
+        target = root / asset["path"]
+        _require_real_nonempty_file(target, "native asset")
+        if _sha256(target) != asset["sha256"]:
+            raise ValueError(f"installed-layout: native asset sha256 "
+                             f"mismatch: {asset['path']}")
+    if sorted(rows) != sorted(["native.json", *paths]):
+        raise ValueError("installed-layout: GHC_JVM_NATIVE_DIR contains "
+                         "files outside native.json")
+
+
+def installed_prefix_layout(resolved_exe: Path) -> dict[str, Path]:
+    """Validate a resolved ``PREFIX/bin/ghc``; return its env paths.
+
+    ``resolved_exe`` must already be canonical (symlinks resolved):
+    the prefix is judged at the real executable, never through a
+    link.  Raises ``ValueError`` on any incomplete/mismatched pin.
+    """
+    exe = Path(resolved_exe)
+    if exe.name != "ghc" or exe.parent.name != "bin" or exe.parent.parent == exe.parent:
+        raise ValueError(f"installed-layout: not PREFIX/bin/ghc: {exe}")
+    prefix = exe.parent.parent
+    if str(prefix) in ("", ".") or prefix == Path(prefix.anchor):
+        raise ValueError(f"installed-layout: unverified executable "
+                         f"at filesystem root: {exe}")
+    _require_real_nonempty_file(exe, "installed-ghc")
+    if not os.access(exe, os.X_OK):
+        raise ValueError(f"installed-layout: installed-ghc is not "
+                         f"executable: {exe}")
+    _require_real_dir(prefix / "bin", "bin")
+    _require_real_dir(prefix / "libexec", "libexec")
+    root = prefix / "libexec" / "ghc-jvm"
+    _require_real_dir(root, "installation root")
+    _require_real_dir(root / "deps", "deps")
+    # lib is the one permitted link (pinned libdir); its target must
+    # carry a non-empty settings file and a real package database.
+    lib = root / "lib"
+    lib_info = _lstat(lib, "GHC_JVM_GHC_LIBDIR")
+    if not stat.S_ISLNK(lib_info.st_mode) and not stat.S_ISDIR(lib_info.st_mode):
+        raise ValueError(f"installed-layout: GHC_JVM_GHC_LIBDIR is not "
+                         f"a directory: {lib}")
+    if not lib.is_dir():
+        raise ValueError(f"installed-layout: GHC_JVM_GHC_LIBDIR does "
+                         f"not resolve to a directory: {lib}")
+    _require_real_nonempty_file(lib / "settings", "GHC_JVM_GHC_LIBDIR")
+    pkgdb = lib / "package.conf.d"
+    if not pkgdb.is_dir():
+        raise ValueError(f"installed-layout: package.conf.d missing: "
+                         f"{pkgdb}")
+    if not any(p.is_file() for p in pkgdb.rglob("*")):
+        raise ValueError(f"installed-layout: package.conf.d is empty: "
+                         f"{pkgdb}")
+    boot = root / "boot.jar"
+    _require_real_nonempty_file(boot, "GHC_JVM_PRODUCTION_BOOT_JAR")
+    rts_files = _walk_files(root / "rts-classes", "GHC_JVM_RTS_CLASSES")
+    if not rts_files:
+        raise ValueError("installed-layout: GHC_JVM_RTS_CLASSES is empty")
+    for rel in rts_files:
+        path = root / "rts-classes" / rel
+        _require_real_nonempty_file(path, "RTS class")
+        with path.open("rb") as stream:
+            if stream.read(4) != b"\xca\xfe\xba\xbe":
+                raise ValueError(f"installed-layout: GHC_JVM_RTS_CLASSES "
+                                 f"missing class header in {rel}")
+    if "ghcjvm/rts/JarMain.class" not in rts_files:
+        raise ValueError("installed-layout: GHC_JVM_RTS_CLASSES lacks "
+                         "JarMain.class")
+    bcprov = root / "deps" / "bcprov-jdk18on-1.83.jar"
+    _require_real_nonempty_file(bcprov, "GHC_JVM_BCPROV_JAR")
+    if _sha256(bcprov) != BCPROV_PINNED_SHA256:
+        raise ValueError("installed-layout: GHC_JVM_BCPROV_JAR SHA-256 "
+                         "does not match pinned bcprov 1.83")
+    _check_native_dir(root / "nativedir")
+    if not _walk_files(root / "licenses", "GHC_JVM_LICENSES_DIR"):
+        raise ValueError("installed-layout: GHC_JVM_LICENSES_DIR "
+                         "contributes no files")
+    return {
+        "GHC_JVM_GHC_LIBDIR": lib,
+        "GHC_JVM_PRODUCTION_BOOT_JAR": boot,
+        "GHC_JVM_RTS_CLASSES": root / "rts-classes",
+        "GHC_JVM_BCPROV_JAR": bcprov,
+        "GHC_JVM_NATIVE_DIR": root / "nativedir",
+        "GHC_JVM_LICENSES_DIR": root / "licenses",
+    }
+
+
+def classify_exe_ghc(resolved_exe: Path) -> str:
+    """``stage1``/``installed`` for a resolved exe, else ``ValueError``."""
+    exe = Path(resolved_exe)
+    if exe.name != "ghc":
+        raise ValueError(f"exe-ghc: executable must be named ghc: {exe}")
+    if exe.parent.name == "stage1":
+        return "stage1"
+    if exe.parent.name == "bin":
+        installed_prefix_layout(exe)
+        return "installed"
+    raise ValueError(f"exe-ghc: unverified executable location "
+                     f"(want <root>/stage1/ghc or PREFIX/bin/ghc): {exe}")
+
+
+def validated_exe_ghc(resolved_exe: Path, lexical_kind: str,
+                      env) -> tuple[str, dict[str, Path] | None]:
+    """One strict exe-ghc validation: classify + layout + env match.
+
+    ``resolved_exe`` must already be canonical; ``lexical_kind`` is the
+    caller's spelling (``stage1``/``installed``) the resolved location
+    must agree with.  An installed exe's layout (and its pinned
+    digests) is hashed exactly once.  Any set companion in ``env``
+    must canonicalize to the validated prefix asset.  Returns
+    ``(kind, assets)`` with ``assets`` ``None`` on the stage1 route;
+    raises ``ValueError`` on every refusal.  Callers that may run
+    without this module keep only their stage1-only missing-module
+    guard and must never call this for an installed exe.
+    """
+    exe = Path(resolved_exe)
+    if exe.name != "ghc":
+        raise ValueError(f"exe-ghc: executable must be named ghc: {exe}")
+    if exe.parent.name == "stage1":
+        kind, assets = "stage1", None
+    elif exe.parent.name == "bin":
+        kind, assets = "installed", installed_prefix_layout(exe)
+    else:
+        raise ValueError(f"exe-ghc: unverified executable location "
+                         f"(want <root>/stage1/ghc or PREFIX/bin/ghc): {exe}")
+    if kind != lexical_kind:
+        raise ValueError(f"{exe} resolves to a {kind} exe; symlink "
+                         f"escape from the {lexical_kind} spelling refuses")
+    if assets is not None:
+        for key in INSTALLED_ENV_KEYS:
+            raw_value = env.get(key, "")
+            if raw_value is None or (isinstance(raw_value, str)
+                                     and not raw_value.strip()):
+                continue
+            try:
+                matches = isinstance(raw_value, str) \
+                    and "\0" not in raw_value and "\r" not in raw_value \
+                    and "\n" not in raw_value \
+                    and Path(raw_value).is_absolute() \
+                    and Path(raw_value).resolve() == assets[key].resolve()
+            except (OSError, RuntimeError):
+                matches = False
+            if not matches:
+                raise ValueError(f"{key}={raw_value!r} must match the "
+                                 f"installed prefix asset {assets[key]} "
+                                 "(mixed roots refuse)")
+    return kind, assets
 
 
 def _check_word(token: str) -> None:
@@ -103,6 +385,33 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         raise _fail(boot_jar, "--boot-jar needs an absolute path")
     if not boot.is_file():
         raise _fail(boot, "missing production boot archive")
+    # An installed-prefix boot jar (lexically or after resolution,
+    # ``PREFIX/libexec/ghc-jvm/boot.jar``) must ride with the full
+    # validated installed layout beside its ``PREFIX/bin/ghc``; a
+    # lexical installed spelling resolving elsewhere is a symlink
+    # escape.  Any other boot path keeps the historical existence
+    # gate (the exe snapshot re-validates its manifest downstream).
+    lexical_installed = boot.parent.name == "ghc-jvm" \
+        and boot.parent.parent.name == "libexec" and boot.name == "boot.jar"
+    try:
+        resolved_boot = boot.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise _fail(boot, f"cannot resolve boot archive: {exc}") from exc
+    resolved_installed = resolved_boot.parent.name == "ghc-jvm" \
+        and resolved_boot.parent.parent.name == "libexec" \
+        and resolved_boot.name == "boot.jar"
+    if lexical_installed and not resolved_installed:
+        raise _fail(boot, "installed boot.jar spelling resolves "
+                    "outside its prefix (symlink escape)")
+    if resolved_installed:
+        prefix = resolved_boot.parent.parent.parent
+        try:
+            assets = installed_prefix_layout(prefix / "bin" / "ghc")
+        except ValueError as exc:
+            raise _fail(boot, str(exc)) from exc
+        if assets["GHC_JVM_PRODUCTION_BOOT_JAR"].resolve() != resolved_boot:
+            raise _fail(boot, "installed boot.jar does not match the "
+                        "validated prefix layout")
     argv = list(forwarded)
     preserved: list[str] = []
     sources: list[str] = []

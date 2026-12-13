@@ -56,6 +56,8 @@ assert os.environ['GHC_JVM_TEST_COMPILER'] == os.environ['GHC_JVM_EXE']
 assert os.path.isfile(os.path.join(os.environ['GHC_JVM_GHC_LIBDIR'], 'settings'))
 """)
         _w(cls.repo / "README", "harness\n"); _w(cls.repo / "native-hs/Main.hs", "module Main where\nmain = pure ()\n")
+        for module in ("Driver", "Json", "Export", "GhcCompatAdapter"):
+            _w(cls.repo / f"frontend/{'app' if module == 'Driver' else 'src'}/GhcJvm/Frontend/{module}.hs", f"module GhcJvm.Frontend.{module} where\n")
         _w(cls.repo / "jvm/rts/src/ghcjvm/rts/JarMain.java", "package ghcjvm.rts;\n")
         genv = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
                     GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
