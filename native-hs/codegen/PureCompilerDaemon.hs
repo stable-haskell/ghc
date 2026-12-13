@@ -77,10 +77,10 @@ import Control.Concurrent.QSem (QSem, newQSem, signalQSem, waitQSem)
 import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Control.Exception (IOException, bracket_, catch, finally, try)
 import Control.Monad (when)
-import Data.Bits (shiftL, shiftR, xor, (.&.))
+import Data.Bits (shiftL, shiftR, (.&.))
 import qualified Data.ByteString as BS
 import Data.Char (isDigit, isSpace, toLower)
-import Data.List (intercalate, isPrefixOf, isSuffixOf)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, sort)
 import qualified Data.Set as Set
 import qualified Data.Map.Strict as Map
 import Data.Word (Word32, Word64, Word8)
@@ -90,14 +90,7 @@ import Foreign.Marshal.Alloc (alloca, allocaBytes)
 import Foreign.Ptr (Ptr, castPtr, nullPtr)
 import Foreign.Storable (peek)
 import GHC.Clock (getMonotonicTimeNSec)
-import GHC.Fingerprint
-  ( Fingerprint
-  , fingerprintData
-  , fingerprintFingerprints
-  , fingerprintString
-  , getFileHash
-  )
-import System.Directory (createDirectoryIfMissing, doesFileExist, getCurrentDirectory, removeFile, renameFile)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, listDirectory, removeFile, renameFile)
 import System.Environment (getExecutablePath, getProgName, lookupEnv, setEnv)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath ((</>), isRelative, takeDirectory)
@@ -110,6 +103,12 @@ import ExecutableJarAssembler
   , preloadBootCache
   )
 import JarWriter (decodeNameBytes, encodeUtf8)
+-- SHA-256 via the established OS-library wrapper (CommonCrypto on
+-- Darwin, OpenSSL elsewhere); no hand-written cryptography. Every
+-- build route compiling this module already puts
+-- @-inative-hs\/mstg@ on the include path (see the concrete wiring
+-- note in the Daemon245 Note below).
+import PkgCasHash (sha256, sha256Checked, toHexLower)
 
 -- Note [B3 Codegen Atoms Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -438,8 +437,9 @@ defaultDaemonCompilerId = "default"
 maxDaemonTargetLen :: Int
 maxDaemonTargetLen = 24
 
--- | Maximum sanitized @\<compiler-id\>@ length (the default hash is 12
--- chars, leaving headroom for explicit ids).
+-- | Maximum sanitized @\<compiler-id\>@ length (the default socket
+-- routing component is 16 hex chars, leaving headroom for explicit
+-- ids; it is a directory name only, never a trust identity).
 maxDaemonCompilerIdLen :: Int
 maxDaemonCompilerIdLen = 16
 
@@ -468,41 +468,55 @@ sanitizeSocketComponent maxLen raw
         || c == '_'
         || c == '.'
 
--- | 64-bit FNV-1a over the UTF-8 bytes, rendered as 12 lowercase hex
--- digits (the low 48 bits): deterministic, path-safe and bounded.
-fnv1aHex12 :: BS.ByteString -> String
-fnv1aHex12 bs =
-  let h = goFnv 14695981039346656037 bs
-      step :: Word64 -> Word8 -> Word64
-      step acc b = (acc `xor` fromIntegral b) * 1099511628211
-      -- Total strict tail recursion over the input bytes (INV-QUAL-004):
-      -- both 'BS.uncons' outcomes are named, the accumulator is
-      -- 'seq'-forced, and no partial fold remains.
-      goFnv :: Word64 -> BS.ByteString -> Word64
-      goFnv acc rest =
-        case BS.uncons rest of
-          Nothing -> acc
-          Just (b, rest') ->
-            let acc' = step acc b
-            in acc' `seq` goFnv acc' rest'
-      masked :: Word64
-      masked = h .&. 0xffffffffffff
-  in [hexDigit ((masked `shiftR` s) .&. 0xf) | s <- [44,40 .. 0]]
+-- | One lowercase hex digit for a nibble value (total: values past
+-- 15 fold through the @. \&. 0xf@ mask in the @where@ clause).
+hexDigit :: Word64 -> Char
+hexDigit n
+  | d < 10 = toEnum (fromEnum '0' + fromIntegral d)
+  | otherwise = toEnum (fromEnum 'a' + fromIntegral d - 10)
   where
-    hexDigit :: Word64 -> Char
-    hexDigit n
-      | d < 10 = toEnum (fromEnum '0' + fromIntegral d)
-      | otherwise = toEnum (fromEnum 'a' + fromIntegral d - 10)
-      where
-        d = n .&. 0xf
+    d = n .&. 0xf
 
--- | Default compiler id for an executable path: the 12-char FNV-1a
--- hash of its UTF-8 bytes, or 'defaultDaemonCompilerId' when the path
--- is empty or unencodable.
+-- | First 16 lowercase hex chars of a digest: the bounded SOCKET
+-- ROUTING component only (see Note [Daemon245 SHA-256
+-- loaded-artifact identity]). Rendering the head of a full SHA-256
+-- digest keeps the 96-byte socket-lock bound; trusting this prefix
+-- as an identity would be truncated trust and is never done: the
+-- status handshake and the compile-boundary recheck below always
+-- compare the full 64-char digest.
+boundedHex16 :: BS.ByteString -> String
+boundedHex16 digest =
+  concatMap (\b -> [hexDigit (fromIntegral b `shiftR` 4), hexDigit (fromIntegral b)])
+    (BS.unpack (BS.take 8 digest))
+
+-- | SHA-256 of a byte string as 64 lowercase hex chars, refusing
+-- inputs past the C length domain instead of wrapping.
+sha256HexChecked :: BS.ByteString -> Maybe String
+sha256HexChecked bs = toHexLower <$> sha256Checked bs
+
+-- | One identity fold line: @\<len\>:\<label\>=\<hex\>@ plus newline,
+-- the length-prefixed shape the GhcdMain toolchain fold uses.
+shaFoldLine :: String -> String -> Either String BS.ByteString
+shaFoldLine label hex =
+  case encodeUtf8 (show (length label) ++ ":" ++ label ++ "=" ++ hex ++ "\n") of
+    Right bs -> Right bs
+    Left _ -> Left "daemon identity refused: unencodable artifact label"
+
+-- | Fold @(label, per-artifact hex digest)@ rows, in the given
+-- order, into one full SHA-256 identity (64 lowercase hex chars).
+foldShaIdentity :: [(String, String)] -> Either String String
+foldShaIdentity rows = do
+  lines <- mapM (uncurry shaFoldLine) rows
+  Right (toHexLower (sha256 (BS.concat lines)))
+
+-- | Default compiler id for an executable path: the bounded socket
+-- routing component (first 16 hex chars of the SHA-256 of its UTF-8
+-- bytes), or 'defaultDaemonCompilerId' when the path is empty or
+-- unencodable. Routing only; never a trust identity.
 defaultCompilerIdForExe :: FilePath -> String
 defaultCompilerIdForExe exePath =
   case encodeUtf8 exePath of
-    Right bs | not (BS.null bs) -> fnv1aHex12 bs
+    Right bs | not (BS.null bs) -> boundedHex16 (sha256 bs)
     _ -> defaultDaemonCompilerId
 
 -- | Link-schema leg bound into every content-derived compiler id,
@@ -510,17 +524,19 @@ defaultCompilerIdForExe exePath =
 daemonLinkSchemaTag :: String
 daemonLinkSchemaTag = "ghc-jvm-link/3"
 
--- | Content-derived default compiler id (daemon239): FNV-1a over
--- the link-schema tag plus the running executable's BYTES and the
--- bytes of every present companion jar (the compiler and RTS jars
--- 'companionJarCandidates' discovers). Hashing the path string
--- alone meant a replaced binary at the same pathname kept the old
--- socket, status identity, and jar-cache domain. An unreadable
--- executable keeps the legacy @default@ fallback; present
--- companions fold in by content, absent ones contribute nothing
--- (their appearance changes the id). @GHC_DAEMON_COMPILER_ID@ is
--- handled by the caller for the socket path component only; the
--- status handshake always compares this content identity.
+-- | Bounded socket-routing component (daemon245): the first 16 hex
+-- chars of the SHA-256 over the link-schema tag plus the running
+-- executable's BYTES and the bytes of every present companion jar
+-- (the compiler and RTS jars 'companionJarCandidates' discovers).
+-- This names the socket DIRECTORY only, so the 96-byte socket-lock
+-- bound ('maxDaemonCompilerIdLen') still holds; it is never compared
+-- as a trust identity. Trust uses the full 64-char identity from
+-- 'daemonArtifactIdentity' (status handshake + compile recheck).
+-- An unreadable executable keeps the legacy @default@ routing
+-- fallback; present companions fold in by content digest and absent
+-- ones as a missing marker, so appearance changes the component.
+-- @GHC_DAEMON_COMPILER_ID@ is handled by the caller for the socket
+-- path component only.
 resolveDefaultCompilerId :: IO String
 resolveDefaultCompilerId = do
   exeResult <- try getExecutablePath :: IO (Either IOException FilePath)
@@ -531,21 +547,191 @@ resolveDefaultCompilerId = do
       case exeBytes of
         Left _ -> return defaultDaemonCompilerId
         Right bs | BS.null bs -> return defaultDaemonCompilerId
-        Right bs -> do
-          -- Anchor candidates at the executable, not the process cwd,
-          -- so client and server derive the identical id regardless
-          -- of where each was launched from.
-          let candidates = companionJarCandidates exePath (takeDirectory exePath)
-          present <- mapM readCandidate candidates
-          let tagBytes = case encodeUtf8 daemonLinkSchemaTag of
-                Right t -> t
-                Left _ -> BS.empty
-              cid = fnv1aHex12 (BS.concat (tagBytes : bs : present))
-          return (if null cid then defaultDaemonCompilerId else cid)
+        Right bs -> case sha256HexChecked bs of
+          Nothing -> return defaultDaemonCompilerId
+          Just exeHex -> do
+            -- Anchor candidates at the executable, not the process cwd,
+            -- so client and server derive the identical component
+            -- regardless of where each was launched from.
+            let candidates = companionJarCandidates exePath (takeDirectory exePath)
+            present <- mapM readCandidate candidates
+            let rows = case encodeUtf8 daemonLinkSchemaTag of
+                  Right t -> case sha256HexChecked t of
+                    Just tagHex -> Just (("link-schema", tagHex) : ("exe", exeHex) : present)
+                    Nothing -> Nothing
+                  Left _ -> Nothing
+            case rows of
+              Nothing -> return defaultDaemonCompilerId
+              Just rs -> case mapM (uncurry shaFoldLine) rs of
+                Left _ -> return defaultDaemonCompilerId
+                Right foldLines -> return (boundedHex16 (sha256 (BS.concat foldLines)))
   where
     readCandidate path = do
       r <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
-      pure (either (const BS.empty) id r)
+      pure (case r of
+        Right b -> case sha256HexChecked b of
+          Just hex -> ("companion", hex)
+          Nothing -> ("companion", "oversized")
+        Left _ -> ("companion", "missing"))
+
+{- Note [Daemon245 SHA-256 loaded-artifact identity]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The daemon's ONE trust identity is the full 64-char SHA-256 hex
+returned by 'daemonArtifactIdentity' over the exact artifact set
+this server actually loads:
+
+* the running executable @getExecutablePath@ bytes;
+* the boot archive, stored boot links and bcprov jars and the
+  loose RTS / native / licenses directory trees that
+  @preloadBootCache@ (in @runDaemonServe@) reads from the located
+  repo root, in that fixed label order, with directory trees
+  expanded to every regular file by ascending unix-relative path
+  (so adding, removing, renaming or editing any loose RTS or
+  validator class changes the identity; the bcprov jar bytes cover
+  the validator classes packaged inside it).
+
+Each artifact folds in as a length-prefixed @(label, sha256hex)@
+line ('shaFoldLine'); the outer fold is again SHA-256. Hashing goes
+through 'PkgCasHash.sha256'/'sha256Checked' (OS CommonCrypto on
+Darwin, OpenSSL @SHA256@ elsewhere): established library crypto, no
+hand-written implementation, and no truncated digest is ever
+compared for trust (the 16-char socket directory component from
+'resolveDefaultCompilerId' is routing only).
+
+Lifecycle (INV-COMP-008): 'runDaemonServe' captures the identity
+ONCE at startup (synchronously, before listen, so status can answer
+with the retained value during preload) and retains it in an
+@IORef@ for the process life. Every compile request recomputes the
+identity over the SAME captured repo artifact set and refuses
+(rc 1 frame, no jar-cache lookup, no runner call) on any drift or
+unreadable artifact; the retained value is NEVER rewritten, so a
+replaced binary or edited class on disk can never reseal the
+resident cache under the new identity while the old process keeps
+serving old loaded code. Recovery is a daemon restart. The thin
+client recomputes the same identity from its located repo root and
+refuses before compiling when the serving daemon's status
+@compiler_id@ differs in any character. An unreadable startup
+artifact retains @Left@, which status reports as @unavailable@ and
+every compile refuses.
+
+Concrete wiring need: 'PkgCasHash' lives in @native-hs\/mstg@, so
+every @ghc --make@ invocation that compiles this module must carry
+@-inative-hs\/mstg@ (both current routes -- the
+@jvm-unknown-java25-ghc@ build via @PureCompilerMain.hs@ and the
+@classfile-writer-check@ build, Makefile @native-classfile-writer-check-build@,
+plus the w180 probe -- already do). @PkgCasFormat@ (its only
+in-tree dependency) needs only @base@\/@bytestring@. No Makefile
+change is needed for those routes; any NEW route compiling
+@PureCompilerDaemon.hs@ must add the include or the import fails.
+See Note [Daemon245 SHA-256 loaded-artifact identity].
+-}
+
+-- | File artifacts this daemon preloads, in identity fold order.
+-- The executable is folded first by 'daemonArtifactIdentity'; these
+-- follow it. Paths mirror the @preloadBootCache@ call in
+-- 'runDaemonServe' exactly, so the identity covers what is loaded,
+-- not guessed companion locations.
+daemonPreloadFiles :: FilePath -> [(String, FilePath)]
+daemonPreloadFiles repo =
+  [ ("boot-archive", repo </> ".build/boot-archive/boot-archive.jar")
+  , ("boot-links-stored", repo </> ".build/boot-archive/boot-links-stored.jar")
+  , ("bcprov", repo </> ".build/deps/bcprov-jdk18on-1.83.jar")
+  ]
+
+-- | Directory artifacts this daemon preloads, in identity fold
+-- order, expanded by 'walkRelFiles'.
+daemonPreloadDirs :: FilePath -> [(String, FilePath)]
+daemonPreloadDirs repo =
+  [ ("rts", repo </> ".build/jvm/rts")
+  , ("native", repo </> ".build/boot-archive/native")
+  , ("licenses", repo </> ".build/boot-archive/licenses")
+  ]
+
+refuseIdentity :: String -> Either String a
+refuseIdentity why = Left ("daemon identity refused: " ++ why)
+
+-- | Read one artifact file to its SHA-256 hex digest. Unreadable or
+-- oversized artifacts refuse fail-closed; there is no placeholder
+-- digest.
+readArtifactHex :: String -> FilePath -> IO (Either String (String, String))
+readArtifactHex label path = do
+  r <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
+  case r of
+    Left _ -> return (refuseIdentity ("unreadable toolchain artifact " ++ label ++ " (" ++ path ++ ")"))
+    Right bs -> case sha256HexChecked bs of
+      Nothing -> return (refuseIdentity ("toolchain artifact exceeds SHA-256 length domain " ++ label))
+      Just hex -> return (Right (label, hex))
+
+-- | Every regular file under a directory as ascending
+-- unix-relative paths ('/'-separated), mirroring the ordering
+-- contract of @ExecutableJarAssembler.walkDir@. A missing directory,
+-- an unlistable level, or a non-regular entry refuses fail-closed.
+walkRelFiles :: FilePath -> FilePath -> IO (Either String [FilePath])
+walkRelFiles root rel = do
+  let dir = if null rel then root else root </> rel
+  namesResult <- try (listDirectory dir) :: IO (Either IOException [FilePath])
+  case namesResult of
+    Left err -> return (refuseIdentity ("cannot list toolchain directory " ++ dir ++ ": " ++ show err))
+    Right names -> go (sort names) []
+  where
+    go [] acc = return (Right (sort acc))
+    go (name : rest) acc = do
+      let relPath = if null rel then name else rel </> name
+          full = root </> relPath
+      isDir <- doesDirectoryExist full
+      isFile <- doesFileExist full
+      case (isDir, isFile) of
+        (True, _) -> do
+          sub <- walkRelFiles root relPath
+          case sub of
+            Left why -> return (Left why)
+            Right rows -> go rest (rows ++ acc)
+        (_, True) -> go rest (relPath : acc)
+        _ -> return (refuseIdentity ("non-regular toolchain entry " ++ full))
+
+-- | Expand one directory artifact to @(label\/relative-path, hex)@
+-- rows in ascending relative-path order. Directory MEMBERSHIP is
+-- part of the identity: an added or removed file changes the rows
+-- even when every surviving file is byte-identical.
+readDirArtifactHex :: String -> FilePath -> IO (Either String [(String, String)])
+readDirArtifactHex label dir = do
+  exists <- doesDirectoryExist dir
+  if not exists
+    then return (refuseIdentity ("unreadable toolchain artifact " ++ label ++ " directory (" ++ dir ++ ")"))
+    else do
+      relsResult <- walkRelFiles dir ""
+      case relsResult of
+        Left why -> return (Left why)
+        Right rels -> mapM readOne rels
+  where
+    readOne rel = readArtifactHex (label ++ "/" ++ rel) (dir </> rel)
+
+-- | The daemon's one SHA-256 trust identity over the actual loaded
+-- artifact set for a located repo root (see Note [Daemon245
+-- SHA-256 loaded-artifact identity]). Pure file reading plus
+-- 'PkgCasHash' digests; any unreadable artifact is @Left@.
+daemonArtifactIdentity :: FilePath -> IO (Either String String)
+daemonArtifactIdentity repo = do
+  exeResult <- try getExecutablePath :: IO (Either IOException FilePath)
+  case exeResult of
+    Left _ -> return (refuseIdentity "unreadable executable (SHA-256 unavailable)")
+    Right exePath -> do
+      exeBytes <- try (BS.readFile exePath) :: IO (Either IOException BS.ByteString)
+      case exeBytes of
+        Left _ -> return (refuseIdentity "unreadable executable (SHA-256 unavailable)")
+        Right bs | BS.null bs -> return (refuseIdentity "empty executable (SHA-256 unavailable)")
+        Right bs -> case sha256HexChecked bs of
+          Nothing -> return (refuseIdentity "executable exceeds SHA-256 length domain")
+          Just exeHex -> do
+            filesResult <- mapM (uncurry readArtifactHex) (daemonPreloadFiles repo)
+            case sequence filesResult of
+              Left why -> return (Left why)
+              Right fileRows -> do
+                dirsResult <- mapM (uncurry readDirArtifactHex) (daemonPreloadDirs repo)
+                case sequence dirsResult of
+                  Left why -> return (Left why)
+                  Right dirRows ->
+                    return (foldShaIdentity (("exe", exeHex) : fileRows ++ concat dirRows))
 
 -- | The default daemon target for the current bindist: vanilla keeps
 -- 'defaultDaemonTarget', while a @jvm-unknown-java25-graal-ghc@ or
@@ -579,10 +765,14 @@ ensureSecureDir dir = withCString dir (\cs -> (== 0) <$> c_ghcd_ensure_secure_di
 -- the target-scoped default 'defaultTargetDaemonSocketPath' with
 -- @\<target\>@ from @GHC_DAEMON_TARGET@ (default
 -- 'defaultDaemonTarget') and @\<compiler-id\>@ from
--- @GHC_DAEMON_COMPILER_ID@ (default: 12-char FNV-1a hash of the
--- executable and companion-jar CONTENTS plus the link-schema tag;
--- see 'resolveDefaultCompilerId'). Both components are sanitized and bounded
--- so @\<socket\>.daemon.lock@ is always at most 96 bytes long.
+-- @GHC_DAEMON_COMPILER_ID@ (default: bounded 16-hex routing
+-- component of the SHA-256 over the executable and companion-jar
+-- CONTENTS plus the link-schema tag; see
+-- 'resolveDefaultCompilerId'). Both components are sanitized and bounded
+-- so @\<socket\>.daemon.lock@ is always at most 96 bytes long. The
+-- routing component is a directory name only; the trust identity
+-- compared at status and compile time is the full SHA-256 from
+-- 'daemonArtifactIdentity'.
 resolveDaemonSocketPath :: Maybe FilePath -> IO FilePath
 resolveDaemonSocketPath (Just path) = return path
 resolveDaemonSocketPath Nothing = do
@@ -740,9 +930,9 @@ decodeCompileResp bs0 = do
 --
 -- Wave 18 Track W18-2a: a bounded, content-addressed in-memory + disk
 -- @.jstg -> .jar@ module artifact cache across @ghcd@ requests. Keys
--- are 128-bit MD5 'Fingerprint' digests (GHC's built-in content digest
--- in @base@: no hand-written crypto, rendered as 32 lowercase hex
--- digits) of @(compilerId, clientCwd, normalized argv, stdin bytes)@
+-- are full SHA-256 digests (64 lowercase hex chars, via the
+-- established 'PkgCasHash' OS-library wrapper) folded over
+-- @(compilerId, clientCwd, normalized argv, stdin bytes)@
 -- plus the toolchain and input file state (see 'jarCacheKey'): a hit
 -- fires only when the effective codegen-relevant flags and input bytes
 -- match identically, and per-request @cwd@ is part of the key so strict
@@ -762,10 +952,14 @@ jarCacheMaxEntries = 256
 jarCacheMaxBytes :: Int
 jarCacheMaxBytes = 128 * 1024 * 1024
 
--- | Content key for one compile request: 128-bit MD5 'Fingerprint'
--- over the request identity @(compilerId, clientCwd, normalized argv,
--- stdin bytes)@ plus the toolchain and input file state, rendered as 32
--- lowercase hex digits ('show' of the combined 'Fingerprint').
+-- | Content key for one compile request: a full SHA-256 digest
+-- (64 lowercase hex chars) over the request identity
+-- @(compilerId, clientCwd, normalized argv, stdin bytes)@ plus the
+-- toolchain and input file state, each leg folded as a
+-- length-prefixed @(label, sha256hex)@ line ('shaFoldLine'). In the
+-- daemon the @compilerId@ leg is the retained full loaded-artifact
+-- identity, and the compile boundary rechecks that identity before
+-- any lookup, so a stale entry can never be served after drift.
 --
 -- Beyond the request identity, the key folds in:
 --
@@ -774,67 +968,94 @@ jarCacheMaxBytes = 128 * 1024 * 1024
 --   * the companion @.build\/jvm\/ghc-jvm-compiler.jar@ and
 --     @.build\/jvm\/ghc-jvm-rts.jar@ files (when present relative to
 --     the compiler executable or the client working directory),
---   * the content ('getFileHash') of every @.jstg@ input file named in
+--   * the SHA-256 content digest of every @.jstg@ input file named in
 --     @argv@, resolved against @clientCwd@.
 --
--- Toolchain binaries fold in as full CONTENT hashes ('hashToolchainFile',
--- daemon239): a same-stat rebuild or replacement changes the key.
--- Request inputs are
--- small, so they fold in as full content hashes: editing a @.jstg@
--- file at the same path immediately produces a new key even if its
--- stat were preserved. Missing\/unreadable files fold in as stable
--- path markers, so the key stays total and never throws.
+-- Toolchain binaries fold in as full CONTENT digests
+-- ('hashToolchainFileSha', daemon239): a same-stat rebuild or
+-- replacement changes the key. Request inputs are small, so they
+-- fold in as full content digests: editing a @.jstg@ file at the
+-- same path immediately produces a new key even if its stat were
+-- preserved. Missing\/unreadable files fold in as stable markers,
+-- so the key stays total and never throws.
 jarCacheKey :: String -> FilePath -> [String] -> BS.ByteString -> IO String
 jarCacheKey compilerId clientCwd argv stdinBytes = do
   exeResult <- try getExecutablePath :: IO (Either IOException FilePath)
   jarCacheKeyWithExe (either (const "") id exeResult) compilerId clientCwd argv stdinBytes
+
+-- | One text leg of a cache key: present values fold as their
+-- SHA-256 hex; unencodable or oversized values fold as a marker
+-- carrying only their character length.
+textKeyFold :: String -> String -> (String, String)
+textKeyFold label raw =
+  case encodeUtf8 raw of
+    Right bs -> case sha256HexChecked bs of
+      Just hex -> (label, hex)
+      Nothing -> (label, "oversized:" ++ show (length raw))
+    Left _ -> (label, "unencodable:" ++ show (length raw))
 
 -- | 'jarCacheKey' with an explicit compiler executable path: the
 -- daemon passes its resolved 'getExecutablePath', while tests pass a
 -- scratch file to prove same-path toolchain edits change the key.
 jarCacheKeyWithExe :: FilePath -> String -> FilePath -> [String] -> BS.ByteString -> IO String
 jarCacheKeyWithExe exePath compilerId clientCwd argv stdinBytes = do
-  exeFp <- hashToolchainFile exePath
-  workerFp <- do
+  exeFold <- hashToolchainFileSha "exe" exePath
+  workerFold <- do
     mWorker <- lookupEnv "GHC_JVM_STAGE2_WORKER_EXE"
     case mWorker of
-      Just p | not (null (trim p)) -> hashToolchainFile (trim p)
-      _ -> return (fingerprintString "w18-no-stage2-worker")
-  jarFps <- mapM hashToolchainFile (companionJarCandidates exePath clientCwd)
-  inputFps <- mapM hashJstgInput [resolveClientPath clientCwd a | a <- argv, isJstgInput a]
-  stdinFp <- BS.useAsCStringLen stdinBytes
-    (\(ptr, len) -> fingerprintData (castPtr ptr) len)
-  return (show (fingerprintFingerprints
-    ([ fingerprintString compilerId
-     , fingerprintString clientCwd
-     , fingerprintString (unlines argv)
-     , stdinFp
-     , exeFp
-     , workerFp
-     ] ++ jarFps ++ inputFps)))
+      Just p | not (null (trim p)) -> hashToolchainFileSha "stage2-worker" (trim p)
+      _ -> return ("stage2-worker", "missing")
+  jarFolds <- mapM (hashToolchainFileSha "companion") (companionJarCandidates exePath clientCwd)
+  inputFolds <- mapM hashJstgInputSha [resolveClientPath clientCwd a | a <- argv, isJstgInput a]
+  let stdinFold = case sha256HexChecked stdinBytes of
+        Just hex -> ("stdin", hex)
+        Nothing -> ("stdin", "oversized")
+      folds = [ textKeyFold "compiler-id" compilerId
+              , textKeyFold "cwd" clientCwd
+              , textKeyFold "argv" (unlines argv)
+              , stdinFold
+              , exeFold
+              , workerFold
+              ] ++ jarFolds ++ inputFolds
+      foldsText = concatMap (\(label, hex) -> label ++ "=" ++ hex ++ "\n") folds
+  case foldShaIdentity folds of
+    Right key -> return key
+    -- Fold labels and hex legs are ASCII by construction; this
+    -- fallback is unreachable in practice and stays total: the
+    -- digest of the concatenated fold text (markers included)
+    -- still keys the cache deterministically.
+    Left _ -> return (toHexLower (sha256 (case encodeUtf8 foldsText of
+      Right b -> b
+      Left _ -> BS.empty)))
 
--- | A @.jstg@ document contributes its content hash; a missing or
--- unreadable input contributes a stable path marker instead.
-hashJstgInput :: FilePath -> IO Fingerprint
-hashJstgInput path = do
-  contentResult <- try (getFileHash path) :: IO (Either IOException Fingerprint)
+-- | A @.jstg@ document contributes its SHA-256 content digest; a
+-- missing or unreadable input contributes a stable missing marker
+-- instead (position in @argv@ order distinguishes inputs).
+hashJstgInputSha :: FilePath -> IO (String, String)
+hashJstgInputSha path = do
+  contentResult <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
   case contentResult of
-    Right fp -> return fp
-    Left _ -> return (fingerprintString ("w18-missing-input:" ++ path))
+    Right bs -> case sha256HexChecked bs of
+      Just hex -> return ("input", hex)
+      Nothing -> return ("input", "oversized")
+    Left _ -> return ("input", "missing")
 
--- | A toolchain binary contributes its CONTENT hash (daemon239):
--- an @(mtime, size)@ stat lets a replaced binary forged to the
--- same stat keep hitting stale jar-cache entries. A missing or
--- unreadable path contributes a stable marker instead. Both @""@
--- and absent files map to markers, so this never throws.
-hashToolchainFile :: FilePath -> IO Fingerprint
-hashToolchainFile path
-  | null path = return (fingerprintString "w18-missing-toolchain:")
+-- | A toolchain binary contributes its SHA-256 CONTENT digest
+-- (daemon239): an @(mtime, size)@ stat lets a replaced binary
+-- forged to the same stat keep hitting stale jar-cache entries. A
+-- missing or unreadable path contributes a stable missing marker
+-- instead. Both @""@ and absent files map to markers, so this
+-- never throws.
+hashToolchainFileSha :: String -> FilePath -> IO (String, String)
+hashToolchainFileSha label path
+  | null path = return (label, "missing")
   | otherwise = do
-      contentResult <- try (getFileHash path) :: IO (Either IOException Fingerprint)
+      contentResult <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
       case contentResult of
-        Right fp -> return fp
-        Left _ -> return (fingerprintString ("w18-missing-toolchain:" ++ path))
+        Right bs -> case sha256HexChecked bs of
+          Just hex -> return (label, hex)
+          Nothing -> return (label, "oversized")
+        Left _ -> return (label, "missing")
 
 -- | Candidate companion jars, most client-local first: every entry
 -- folds into the key (present as a stat, absent as a marker), so a jar
@@ -886,7 +1107,7 @@ jarCacheStats cacheVar = do
   cache <- readMVar cacheVar
   return (Map.size (jcEntries cache), jcBytes cache, jcHits cache)
 
--- | Disk path for one key. Keys are 32 hex digits, so the name is
+-- | Disk path for one key. Keys are 64 hex digits, so the name is
 -- path-safe by construction.
 jarCacheDiskPath :: FilePath -> String -> FilePath
 jarCacheDiskPath dir key = dir </> ("w18-" ++ key ++ ".jarresp")
@@ -1277,12 +1498,13 @@ readFrame fd =
 -- ------------------------------------------------------------ daemon server
 
 -- | Status JSON carrying the startup-retained content identity
--- (daemon239): @compiler_id@ is the server's content-derived id
--- captured at startup and @link_schema@ names the format epoch, so
--- a client can refuse a stale or replaced-pathname daemon before
--- sending any compile. Both fields are plain JSON scalars here
--- because the id is hex from 'fnv1aHex12' (or the literal
--- @default@ fallback).
+-- (daemon245): @compiler_id@ is the server's full 64-char SHA-256
+-- loaded-artifact identity captured at startup (or the literal
+-- @unavailable@ when that capture refused) and @link_schema@ names
+-- the format epoch, so a client can refuse a stale or
+-- replaced-pathname daemon before sending any compile. Both fields
+-- are plain JSON scalars here because the id is lowercase hex (or
+-- the fixed @unavailable@ literal).
 formatStatusJson :: String -> Int -> Int -> Int -> Int -> Int -> DaemonState -> BS.ByteString
 formatStatusJson compilerId pid maxJobs warmEntries cacheEntries cacheBytes st =
   let json =
@@ -1344,7 +1566,15 @@ runDaemonServe locateRepo runner cfg = do
     -- an optional persistent Stage-2 worker pool (only when
     -- @GHC_JVM_STAGE2_WORKER_EXE@ names a @--worker@ binary; unset
     -- keeps the one-shot runner path with zero behavior change).
-    compilerId <- resolveDefaultCompilerId
+    -- Daemon245: capture the ONE SHA-256 loaded-artifact identity
+    -- once, synchronously before listen (status must answer with
+    -- the retained value while the forked preload below is still
+    -- running), and retain it for the process life. It is never
+    -- rewritten: compile handlers recompute and refuse on drift
+    -- instead of resealing. See Note [Daemon245 SHA-256
+    -- loaded-artifact identity].
+    startupIdentity <- daemonArtifactIdentity repo
+    identityRef <- newIORef startupIdentity
     jarCache <- newJarCache (Just (takeDirectory sockPath </> "jar-cache"))
     mWorkerExe <- resolveStage2WorkerExe
     stage2Pool <- case mWorkerExe of
@@ -1415,7 +1645,7 @@ runDaemonServe locateRepo runner cfg = do
           maybe (return ()) closeWorkerPool stage2Pool
           return ()
     (`finally` cleanupSocket) $ do
-      acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCacheVar sem stateVar jarCache compilerId stage2Pool
+      acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCacheVar sem stateVar jarCache identityRef stage2Pool
       waitForActiveJobs stateVar
 
 waitForActiveJobs :: MVar DaemonState -> IO ()
@@ -1438,10 +1668,10 @@ acceptLoop
   -> QSem
   -> MVar DaemonState
   -> MVar JarCache
-  -> String
+  -> IORef (Either String String)
   -> Maybe WorkerPool
   -> IO ()
-acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCacheVar sem stateVar jarCache compilerId stage2Pool = do
+acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCacheVar sem stateVar jarCache identityRef stage2Pool = do
   st0 <- readMVar stateVar
   bootDone <- readIORef bootDoneRef
   -- Explicit stop (or preload-failure stop) exits promptly even
@@ -1461,16 +1691,16 @@ acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCache
                   || (bootDone && dsActiveJobs st == 0 && idleElapsedMs >= idleMs)
           if shouldExit
             then return ()
-            else acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCacheVar sem stateVar jarCache compilerId stage2Pool
+            else acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCacheVar sem stateVar jarCache identityRef stage2Pool
         else if clientFd < 0
           then return ()
           else do
             now <- getMonotonicTimeNSec
             modifyMVar_ stateVar (\st -> return (if dsStopping st then st else st { dsLastActivityNs = now }))
             _ <- forkIO $
-              handleClient runner clientFd pid maxJobs warmRef repo bootCacheVar sem stateVar jarCache compilerId stage2Pool
+              handleClient runner clientFd pid maxJobs warmRef repo bootCacheVar sem stateVar jarCache identityRef stage2Pool
                 `finally` c_ghcd_close_fd clientFd
-            acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCacheVar sem stateVar jarCache compilerId stage2Pool
+            acceptLoop runner listenFd pid maxJobs idleMs warmRef bootDoneRef repo bootCacheVar sem stateVar jarCache identityRef stage2Pool
 
 -- | Serve one Stage-2-shaped request through the warm worker pool.
 -- 'Nothing' means the pool is absent, the request is not
@@ -1513,10 +1743,10 @@ handleClient
   -> QSem
   -> MVar DaemonState
   -> MVar JarCache
-  -> String
+  -> IORef (Either String String)
   -> Maybe WorkerPool
   -> IO ()
-handleClient runner clientFd pid maxJobs warmRef repo bootCacheVar sem stateVar jarCache compilerId stage2Pool = do
+handleClient runner clientFd pid maxJobs warmRef repo bootCacheVar sem stateVar jarCache identityRef stage2Pool = do
   frameResult <- readFrame clientFd
   case frameResult of
     Left _ -> return ()
@@ -1525,7 +1755,9 @@ handleClient runner clientFd pid maxJobs warmRef repo bootCacheVar sem stateVar 
           st <- readMVar stateVar
           (entries, bytes, _) <- jarCacheStats jarCache
           warmEntries <- readIORef warmRef
-          _ <- writeFrame clientFd tagStatusResp (formatStatusJson compilerId pid maxJobs warmEntries entries bytes st)
+          retained <- readIORef identityRef
+          let statusCompilerId = either (const "unavailable") id retained
+          _ <- writeFrame clientFd tagStatusResp (formatStatusJson statusCompilerId pid maxJobs warmEntries entries bytes st)
           return ()
       | tag == tagStopReq -> do
           now <- getMonotonicTimeNSec
@@ -1541,34 +1773,59 @@ handleClient runner clientFd pid maxJobs warmRef repo bootCacheVar sem stateVar 
                     Left _ -> BS.empty
               _ <- writeFrame clientFd tagCompileResp (encodeCompileResp 1 BS.empty errBs)
               return ()
-            Right bootCache ->
-              case decodeCompileReq payload of
-                Left why -> do
-                  let errBs = case encodeUtf8 ("jvm-unknown-java25-ghc: daemon protocol error: " ++ why ++ "\n") of
+            Right bootCache -> do
+              -- Daemon245 compile boundary: recheck the full SHA-256
+              -- loaded-artifact identity against the startup-retained
+              -- value BEFORE any cache lookup or runner call. Drift
+              -- or an unreadable artifact refuses rc 1 and never
+              -- reseals: the retained identity is not rewritten, so
+              -- this old process cannot serve new on-disk code or
+              -- stale cache entries under a replaced toolchain.
+              retained <- readIORef identityRef
+              live <- daemonArtifactIdentity repo
+              case (retained, live) of
+                (Right retainedHex, Right liveHex)
+                  | retainedHex == liveHex && length retainedHex == 64 ->
+                      serveCompile retainedHex bootCache
+                _ -> do
+                  let errBs = case encodeUtf8 "jvm-unknown-java25-ghc: daemon toolchain identity drift since startup or unreadable toolchain artifact; refusing compile (restart the daemon)\n" of
                         Right bs -> bs
                         Left _ -> BS.empty
                   _ <- writeFrame clientFd tagCompileResp (encodeCompileResp 1 BS.empty errBs)
                   return ()
-                Right (clientCwd, rawArgv, stdinBytes) -> do
-                  let normArgv = normalizeDaemonArgv rawArgv
-                  key <- jarCacheKey compilerId clientCwd normArgv stdinBytes
-                  cached <- lookupJarCache jarCache key
-                  case cached of
-                    Just triple -> completeRequest triple True
-                    Nothing -> do
-                      staged <- withActiveJob
-                        (tryStage2Worker stage2Pool clientCwd normArgv stdinBytes)
-                      case staged of
-                        Just triple@(c, o, e) -> do
-                          when (c == 0) (insertJarCache jarCache key c o e)
-                          completeRequest triple False
-                        Nothing -> do
-                          (code, outBs, errBs) <- runOneShot bootCache clientCwd normArgv stdinBytes
-                          when (code == 0) (insertJarCache jarCache key code outBs errBs)
-                          _ <- writeFrame clientFd tagCompileResp (encodeCompileResp code outBs errBs)
-                          return ()
       | otherwise -> return ()
   where
+    -- | Serve one compile payload whose loaded-artifact identity
+    -- the compile boundary just rechecked. The jar-cache key leg
+    -- is that retained full identity, so entries minted under a
+    -- previous toolchain can never be served here.
+    serveCompile :: String -> PreloadedBootCache -> IO ()
+    serveCompile compilerId bootCache =
+      case decodeCompileReq payload of
+        Left why -> do
+          let errBs = case encodeUtf8 ("jvm-unknown-java25-ghc: daemon protocol error: " ++ why ++ "\n") of
+                Right bs -> bs
+                Left _ -> BS.empty
+          _ <- writeFrame clientFd tagCompileResp (encodeCompileResp 1 BS.empty errBs)
+          return ()
+        Right (clientCwd, rawArgv, stdinBytes) -> do
+          let normArgv = normalizeDaemonArgv rawArgv
+          key <- jarCacheKey compilerId clientCwd normArgv stdinBytes
+          cached <- lookupJarCache jarCache key
+          case cached of
+            Just triple -> completeRequest triple True
+            Nothing -> do
+              staged <- withActiveJob
+                (tryStage2Worker stage2Pool clientCwd normArgv stdinBytes)
+              case staged of
+                Just triple@(c, o, e) -> do
+                  when (c == 0) (insertJarCache jarCache key c o e)
+                  completeRequest triple False
+                Nothing -> do
+                  (code, outBs, errBs) <- runOneShot bootCache clientCwd normArgv stdinBytes
+                  when (code == 0) (insertJarCache jarCache key code outBs errBs)
+                  _ <- writeFrame clientFd tagCompileResp (encodeCompileResp code outBs errBs)
+                  return ()
     -- | Record a finished request (cache hit or warm-worker
     -- result) that never became an active runner job.
     completeRequest (c, o, e) hitCache = do
@@ -1790,35 +2047,50 @@ hasStdinSource ("-" : _) = True
 hasStdinSource (_ : rest) = hasStdinSource rest
 
 -- | Verify the serving daemon's startup-retained identity
--- (daemon239) over a dedicated status connection (the server
+-- (daemon245) over a dedicated status connection (the server
 -- answers one frame per connection): its status must carry this
--- client's content-derived compiler id and link schema 3. Any
--- mismatch, unreadable status, or absent identity refuses BEFORE
--- a compile is sent, so a stale daemon left behind by a replaced
--- executable never compiles under the new toolchain's name.
-verifyDaemonToolchain :: FilePath -> IO (Either String ())
-verifyDaemonToolchain sockPath = do
-  expected <- resolveDefaultCompilerId
-  fd <- withCString sockPath c_ghcd_unix_connect
-  if fd < 0
-    then return (Left ("daemon is not running on socket: " ++ sockPath))
-    else (`finally` c_ghcd_close_fd fd) $ do
-      wResult <- writeFrame fd tagStatusReq BS.empty
-      case wResult of
+-- client's full SHA-256 loaded-artifact identity, recomputed here
+-- from the located repo root over the same artifact set the server
+-- preloads, plus link schema 3. Any mismatch, unreadable status,
+-- unlocatable repo, or absent identity refuses BEFORE a compile is
+-- sent, so a stale daemon left behind by a replaced executable --
+-- or by edited boot, RTS, native, license or bcprov artifacts --
+-- never compiles under the new toolchain's name.
+verifyDaemonToolchain
+  :: (Maybe FilePath -> IO (Either String FilePath))
+  -> DaemonConfig
+  -> FilePath
+  -> IO (Either String ())
+verifyDaemonToolchain locateRepo cfg sockPath = do
+  repoResult <- locateRepo (dcRepoRoot cfg)
+  case repoResult of
+    Left why -> return (Left ("daemon toolchain identity unavailable: cannot locate repo root: " ++ why))
+    Right repo -> do
+      expectedResult <- daemonArtifactIdentity repo
+      case expectedResult of
         Left why -> return (Left why)
-        Right () -> do
-          rResult <- readFrame fd
-          case rResult of
-            Right (tag, payload) | tag == tagStatusResp ->
-              case decodeNameBytes payload of
-                Left _ -> return (Left "daemon status is not valid UTF-8; refusing to compile")
-                Right txt
-                  | ("\"compiler_id\":\"" ++ expected ++ "\"") `isInfixOf` txt
-                      && "\"link_schema\":3" `isInfixOf` txt -> return (Right ())
-                  | otherwise -> return (Left "daemon toolchain identity mismatch (stale daemon or replaced toolchain); restart the daemon")
-            Right (tag, _) -> return (Left ("unexpected daemon status tag: " ++ show tag))
-            Left why -> return (Left why)
+        Right expected -> verifyAgainst expected
   where
+    verifyAgainst expected = do
+      fd <- withCString sockPath c_ghcd_unix_connect
+      if fd < 0
+        then return (Left ("daemon is not running on socket: " ++ sockPath))
+        else (`finally` c_ghcd_close_fd fd) $ do
+          wResult <- writeFrame fd tagStatusReq BS.empty
+          case wResult of
+            Left why -> return (Left why)
+            Right () -> do
+              rResult <- readFrame fd
+              case rResult of
+                Right (tag, payload) | tag == tagStatusResp ->
+                  case decodeNameBytes payload of
+                    Left _ -> return (Left "daemon status is not valid UTF-8; refusing to compile")
+                    Right txt
+                      | ("\"compiler_id\":\"" ++ expected ++ "\"") `isInfixOf` txt
+                          && "\"link_schema\":3" `isInfixOf` txt -> return (Right ())
+                      | otherwise -> return (Left "daemon toolchain identity mismatch (stale daemon or replaced toolchain); restart the daemon")
+                Right (tag, _) -> return (Left ("unexpected daemon status tag: " ++ show tag))
+                Left why -> return (Left why)
     isInfixOf :: String -> String -> Bool
     isInfixOf needle haystack = any (needle `isPrefixOf`) (tails haystack)
     tails :: [a] -> [[a]]
@@ -1864,13 +2136,13 @@ runDaemonClientCompile locateRepo cfg = do
       exitWith (ExitFailure 1)
     Right p -> return p
   connResult <- connectOrSpawnDaemon locateRepo cfg sockPath
-  -- daemon239: refuse a stale-identity daemon before compiling.
+  -- daemon245: refuse a stale-identity daemon before compiling.
   verified <- case connResult of
     Left why -> do
       hPutStrLn stderr ("jvm-unknown-java25-ghc: " ++ why)
       exitWith (ExitFailure 1)
     Right fd0 -> do
-      v <- verifyDaemonToolchain sockPath
+      v <- verifyDaemonToolchain locateRepo cfg sockPath
       case v of
         Left why -> do
           _ <- try (c_ghcd_close_fd fd0) :: IO (Either IOException ())
