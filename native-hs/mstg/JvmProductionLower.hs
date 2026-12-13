@@ -12015,6 +12015,24 @@ lowerMoreCopies ctx env name args resReps
 -- | Construct a value on the stack: shape-selected canonical
 -- factories (@new Con$C0\/W1\/R1\/W2\/R2@, @boxIntW1@\/@boxCharW1@ for
 -- the canonical @I#@\/@C#@ boxes, general @make@).
+--
+-- Note [Ordinary constructor allocation charging]
+-- Every dynamically allocated constructor (all arms except nullary
+-- @C0@, the native static-closure shape) is charged exactly once,
+-- after its factory returns successfully, through
+-- @AllocationCharge.chargeAfterSuccess@ (@charge215@): the produced
+-- ref is spilled to a fresh ref slot, the running fiber (slot 1) and
+-- the descriptor's canonical @Info.chargeBytes@ are loaded, the
+-- charge is issued, and the ref is reloaded, so the stack effect is
+-- identity and a factory failure never charges. Reading the byte
+-- count from the descriptor reuses the one pinned formula
+-- (@8 * (1 + max(1, packed payload words))@: @(:)@ 24B, @I#@\/@C#@
+-- 16B even on a cached-box seam hit, @T3@-style 32B) instead of
+-- duplicating packing arithmetic here. Thunk\/PAP\/function-value
+-- and static\/synthetic allocations stay uncharged, matching the
+-- historical Java compiler, and RTS-internal constructors charge
+-- themselves in Java and never pass through here, so nothing is
+-- charged twice.
 lowerConValue :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> GenM [COp]
 lowerConValue ctx env con args = do
   row <- liftEither (findCtor ctx con)
@@ -12037,56 +12055,76 @@ lowerConValue ctx env con args = do
   refOps <- mapM (lowerRArg ctx env) [arg | (arg, RL) <- zip args lanes]
   let nw = length wordOps
       nr = length refOps
+  let rawOps = case (nw, nr) of
+        -- Nullary: a fresh @C0@ carrying the canonical @cons[]@ info,
+        -- exactly the named-descriptor arm of @Con.make@ (and the Java
+        -- compiler's legacy @C0@ path). Never @Con.of0(tag)@: that factory
+        -- installs an ANONYMOUS descriptor (null name, no heap info) and
+        -- silently drops this constructor's canonical identity. Nullary
+        -- constructors are native static closures: no charge (see Note
+        -- [Ordinary constructor allocation charging]).
+        (0, 0) -> GenM (\st -> Right
+          ([CNew "ghcjvm/rts/Con$C0", CDup] ++ loadCons ctx idx
+            ++ [CInvokeSpecial "ghcjvm/rts/Con$C0" "<init>"
+                  "(Lghcjvm/rts/Info;)V"], st))
+        -- Canonical @I#@\/@C#@ single-word boxes share the per-descriptor
+        -- static cache through @boxIntW1@\/@boxCharW1@ (the Java compiler's
+        -- @canonicalBoxSeam@ legs; out-of-range payloads allocate a fresh
+        -- @W1@ inside the seam). Every other single-word shape keeps the
+        -- direct @W1@ allocation below.
+        (1, 0) | Just seam <- boxSeam reps -> GenM (\st -> Right
+          (loadCons ctx idx ++ concat wordOps
+            ++ [CInvokeStatic "ghcjvm/rts/Con" seam
+                  "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Con$W1;"], st))
+        (1, 0) -> GenM (\st -> Right
+          ([CNew "ghcjvm/rts/Con$W1", CDup] ++ loadCons ctx idx
+            ++ concat wordOps
+            ++ [CInvokeSpecial "ghcjvm/rts/Con$W1" "<init>"
+                  "(Lghcjvm/rts/Info;J)V"], st))
+        (0, 1) -> GenM (\st -> Right
+          ([CNew "ghcjvm/rts/Con$R1", CDup] ++ loadCons ctx idx
+            ++ concat refOps
+            ++ [CInvokeSpecial "ghcjvm/rts/Con$R1" "<init>"
+                  "(Lghcjvm/rts/Info;Ljava/lang/Object;)V"], st))
+        -- Direct @W2@ for ordinary two-word shapes. The canonical
+        -- @StaticPtr@ constructor is excluded: its two-word fingerprint
+        -- must register through @Con.make@'s post-construction tail
+        -- (the Java compiler's @registerStaticPtr@ site), so it falls
+        -- through to the general @make@ arm below.
+        (2, 0) | not isStaticPtrSite -> GenM (\st -> Right
+          ([CNew "ghcjvm/rts/Con$W2", CDup] ++ loadCons ctx idx
+            ++ concat wordOps
+            ++ [CInvokeSpecial "ghcjvm/rts/Con$W2" "<init>"
+                  "(Lghcjvm/rts/Info;JJ)V"], st))
+        (0, 2) -> GenM (\st -> Right
+          ([CNew "ghcjvm/rts/Con$R2", CDup] ++ loadCons ctx idx
+            ++ concat refOps
+            ++ [CInvokeSpecial "ghcjvm/rts/Con$R2" "<init>"
+                  "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V"], st))
+        _ -> do
+          wordsArr <- buildArray wordOps True
+          refsArr <- buildArray refOps False
+          pure (loadCons ctx idx ++ wordsArr ++ refsArr
+            ++ [CInvokeStatic "ghcjvm/rts/Con" "make"
+                  "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)Lghcjvm/rts/Con;"])
   case (nw, nr) of
-    -- Nullary: a fresh @C0@ carrying the canonical @cons[]@ info,
-    -- exactly the named-descriptor arm of @Con.make@ (and the Java
-    -- compiler's legacy @C0@ path). Never @Con.of0(tag)@: that factory
-    -- installs an ANONYMOUS descriptor (null name, no heap info) and
-    -- silently drops this constructor's canonical identity.
-    (0, 0) -> GenM (\st -> Right
-      ([CNew "ghcjvm/rts/Con$C0", CDup] ++ loadCons ctx idx
-        ++ [CInvokeSpecial "ghcjvm/rts/Con$C0" "<init>"
-              "(Lghcjvm/rts/Info;)V"], st))
-    -- Canonical @I#@\/@C#@ single-word boxes share the per-descriptor
-    -- static cache through @boxIntW1@\/@boxCharW1@ (the Java compiler's
-    -- @canonicalBoxSeam@ legs; out-of-range payloads allocate a fresh
-    -- @W1@ inside the seam). Every other single-word shape keeps the
-    -- direct @W1@ allocation below.
-    (1, 0) | Just seam <- boxSeam reps -> GenM (\st -> Right
-      (loadCons ctx idx ++ concat wordOps
-        ++ [CInvokeStatic "ghcjvm/rts/Con" seam
-              "(Lghcjvm/rts/Info;J)Lghcjvm/rts/Con$W1;"], st))
-    (1, 0) -> GenM (\st -> Right
-      ([CNew "ghcjvm/rts/Con$W1", CDup] ++ loadCons ctx idx
-        ++ concat wordOps
-        ++ [CInvokeSpecial "ghcjvm/rts/Con$W1" "<init>"
-              "(Lghcjvm/rts/Info;J)V"], st))
-    (0, 1) -> GenM (\st -> Right
-      ([CNew "ghcjvm/rts/Con$R1", CDup] ++ loadCons ctx idx
-        ++ concat refOps
-        ++ [CInvokeSpecial "ghcjvm/rts/Con$R1" "<init>"
-              "(Lghcjvm/rts/Info;Ljava/lang/Object;)V"], st))
-    -- Direct @W2@ for ordinary two-word shapes. The canonical
-    -- @StaticPtr@ constructor is excluded: its two-word fingerprint
-    -- must register through @Con.make@'s post-construction tail
-    -- (the Java compiler's @registerStaticPtr@ site), so it falls
-    -- through to the general @make@ arm below.
-    (2, 0) | not isStaticPtrSite -> GenM (\st -> Right
-      ([CNew "ghcjvm/rts/Con$W2", CDup] ++ loadCons ctx idx
-        ++ concat wordOps
-        ++ [CInvokeSpecial "ghcjvm/rts/Con$W2" "<init>"
-              "(Lghcjvm/rts/Info;JJ)V"], st))
-    (0, 2) -> GenM (\st -> Right
-      ([CNew "ghcjvm/rts/Con$R2", CDup] ++ loadCons ctx idx
-        ++ concat refOps
-        ++ [CInvokeSpecial "ghcjvm/rts/Con$R2" "<init>"
-              "(Lghcjvm/rts/Info;Ljava/lang/Object;Ljava/lang/Object;)V"], st))
+    (0, 0) -> rawOps
     _ -> do
-      wordsArr <- buildArray wordOps True
-      refsArr <- buildArray refOps False
-      GenM (\st -> Right (loadCons ctx idx ++ wordsArr ++ refsArr
-        ++ [CInvokeStatic "ghcjvm/rts/Con" "make"
-              "(Lghcjvm/rts/Info;[J[Ljava/lang/Object;)Lghcjvm/rts/Con;"], st))
+      slot <- freshSlot SRef
+      ops <- rawOps
+      -- Charge only after the factory above has returned the ref:
+      -- spill it, charge its descriptor's canonical byte count
+      -- against the running fiber (slot 1), reload it. Net stack
+      -- effect is identity; a factory failure throws before the
+      -- charge and leaves the counter untouched.
+      pure (ops ++
+        [ CStoreRef slot
+        , CLoadRef 1, CLoadRef slot, CCheckCast "ghcjvm/rts/Con"
+        , CGetField "ghcjvm/rts/Con" "info" "Lghcjvm/rts/Info;"
+        , CGetField "ghcjvm/rts/Info" "chargeBytes" "J"
+        , CInvokeStatic "ghcjvm/rts/AllocationCharge" "chargeAfterSuccess"
+            "(Lghcjvm/rts/Fiber;J)V"
+        , CLoadRef slot ])
   where
     -- Build a @long[]@ (or @Object[]@) holding evaluated elements:
     -- the array and each index sit below the element value.
