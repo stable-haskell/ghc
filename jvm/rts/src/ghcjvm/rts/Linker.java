@@ -1018,6 +1018,7 @@ public final class Linker {
         // while the manifest module is Main (or whatever -main-is
         // names). Same exception as validator V3.2.
         boolean home = module.equals(idObj.get("module")) || rootMain(manifest, idObj);
+        validateForwardedBinding(bm, idRaw);
         Binding prior = bindings.get(bk);
         if (home) {
           if (prior != null && isHomeBinding(prior, idObj)) {
@@ -1083,6 +1084,64 @@ public final class Linker {
           constructorIpeByKey.put(k, ipeTriple(cm));
         }
       }
+    }
+  }
+
+  /**
+   * Strict ingest validation of the optional {@code "forwarded":true} link
+   * metadata marker, mirrored from the producer binding contract. A row
+   * carrying the key is a forwarded function definition whose result
+   * convention is deliberately absent: it must be a {@code function} (never
+   * an import — imports never carry the key), the value must be Boolean
+   * {@code true}, {@code label} an int {@code >= 0}, {@code arity} a
+   * positive int at least the physical {@code arg_reps} length (an array of
+   * valid physical ABI representation strings, per {@link #repCode}), and
+   * {@code result_reps} key-absent (a present key refuses, including a
+   * present {@code null} from a caller-built map — never a guessed result
+   * convention). {@code dead_end}, {@code bytes} and {@code refusal} keys
+   * must likewise be absent. Runs for every row before duplicate/fallback
+   * resolution, so a hostile duplicate copy refuses instead of being
+   * silently dropped. Rows without the key are legacy rows and keep their
+   * exact previous handling.
+   */
+  private static void validateForwardedBinding(Map<String, Object> bm, Object idRaw) throws Refused {
+    if (!bm.containsKey("forwarded")) {
+      return;
+    }
+    String who = pretty(idRaw);
+    if (!Boolean.TRUE.equals(bm.get("forwarded"))) {
+      throw refused("binding ", who, ": \"forwarded\" must be Boolean true");
+    }
+    if (!"function".equals(bm.get("kind"))) {
+      throw refused("binding ", who, ": \"forwarded\" is only permitted on a \"function\" binding");
+    }
+    if (!(bm.get("label") instanceof Integer label) || label < 0) {
+      throw refused("binding ", who, ": \"forwarded\" requires an integer \"label\" >= 0");
+    }
+    if (!(bm.get("arity") instanceof Integer arity) || arity < 1) {
+      throw refused("binding ", who, ": \"forwarded\" requires a positive integer \"arity\"");
+    }
+    if (!(bm.get("arg_reps") instanceof List<?> reps)) {
+      throw refused("binding ", who, ": \"forwarded\" requires \"arg_reps\" to be an array of physical representations");
+    }
+    for (Object rep : reps) {
+      if (!(rep instanceof String repName)) {
+        throw refused("binding ", who, ": \"forwarded\" requires \"arg_reps\" entries to be physical representation strings");
+      }
+      try {
+        repCode(repName);
+      } catch (Refused bad) {
+        throw refused("binding ", who, ": \"forwarded\" requires valid physical \"arg_reps\", got \"", repName, "\"");
+      }
+    }
+    if (arity < reps.size()) {
+      throw refused("binding ", who, ": \"forwarded\" requires \"arity\" >= \"arg_reps\" length");
+    }
+    if (bm.containsKey("result_reps")) {
+      throw refused("binding ", who, ": \"forwarded\" forbids \"result_reps\" (absent result convention, never guessed)");
+    }
+    if (bm.containsKey("dead_end") || bm.containsKey("bytes") || bm.containsKey("refusal")) {
+      throw refused("binding ", who, ": \"forwarded\" forbids \"dead_end\", \"bytes\" and \"refusal\"");
     }
   }
 
@@ -3208,6 +3267,9 @@ public final class Linker {
     int[] importLabels = new int[imp.size()];
     for (int j = 0; j < importModules.length; j++) {
       Map<String, Object> im = Json.obj(imp.get(j), "import");
+      if (im.containsKey("forwarded")) {
+        throw refused(module, " import ", pretty(im.get("id")), " carries \"forwarded\", which is only permitted on a function definition");
+      }
       String k = key(im.get("id"));
       if (!reachable.contains(k)) {
         continue;
@@ -3227,9 +3289,15 @@ public final class Linker {
 , imArgs, ", but it has arity ", target.entry().get("arity"), " and representations ", target.entry().get("arg_reps"));
       }
       // C8: result reps must agree (tampered JARs from separate builds).
+      // A "forwarded" target has an absent result convention by contract:
+      // the import must then carry no "result_reps" key at all (a concrete
+      // lane, or a present null from a caller-built map, refuses) — never a
+      // guessed convention. Unmarked targets keep the exact C8 comparison.
       Object imResult = im.get("result_reps");
       Object targetResult = target.entry().get("result_reps");
-      if (!java.util.Objects.equals(imResult, targetResult)) {
+      boolean forwardedTarget = Boolean.TRUE.equals(target.entry().get("forwarded"));
+      if (forwardedTarget ? im.containsKey("result_reps")
+          : !java.util.Objects.equals(imResult, targetResult)) {
         throw refused(module, " imports ", pretty(im.get("id")), " with result representations "
 , imResult, ", but it returns ", targetResult);
       }

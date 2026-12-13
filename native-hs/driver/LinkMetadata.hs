@@ -29,9 +29,14 @@
 -- @id@\/@con@\/@args@. Per-kind binding extras (@label@, @arity@,
 -- @arg_reps@, @result_reps@, @bytes@, @refusal@) are optional but
 -- type-checked when present, because the real @Pruner@ reference manifest
--- carries kind-only bindings with no extras. The one exception is
+-- carries kind-only bindings with no extras. The first exception is
 -- @dead_end@: on a @caf@ binding it must be @true@ with a @label@ present
 -- (decoding as 'KindBottomCaf'), and it is refused on every other kind.
+-- @forwarded@: on a @function@ binding it must be @true@ with a numeric
+-- @label@, a positive logical @arity@ covering every physical argument,
+-- an @arg_reps@ array, and no @result_reps@ key at all (decoding as
+-- 'KindForwardFunction', still @kind:function@ on the wire); it is
+-- refused on every other kind and on imports.
 --
 -- Hashes are supplied data, never computed here: no ZIP parsing, no CRC,
 -- no SHA, no filesystem, no FFI. Only @base@ imports.
@@ -44,6 +49,7 @@ module LinkMetadata
   , linkVersion
   , rtsAbi
   , maxManifestDepth
+  , physicalReps
     -- * Canonical JSON
   , JVal (..)
   , parseCanonical
@@ -333,12 +339,16 @@ data Identity = Identity
 -- | The binding kinds @Codegen.manifest@ emits, plus 'KindBottomCaf',
 -- which shares the ordinary @caf@ wire kind and is distinguished only
 -- by the optional @dead_end@:true binding key (immediately after
--- @label@ in the encoder field order, canonical-sorted on the wire).
--- A plain @caf@ with no @dead_end@ decodes to 'KindCaf' exactly as
--- before.
+-- @label@ in the encoder field order, canonical-sorted on the wire),
+-- and 'KindForwardFunction', which shares the ordinary @function@
+-- wire kind and is distinguished only by the optional
+-- @forwarded@:true binding key. A plain @caf@ with no @dead_end@
+-- decodes to 'KindCaf' exactly as before, and a plain @function@
+-- with no @forwarded@ decodes to 'KindFunction' exactly as before.
 data BindingKind
   = KindRefused
   | KindFunction
+  | KindForwardFunction
   | KindCaf
   | KindBottomCaf
   | KindAddr
@@ -567,7 +577,8 @@ bindingKeys kind =
   where
     extra =
       case kind of
-        KindFunction -> ["label", "arity", "arg_reps", "result_reps"]
+        KindFunction -> ["label", "arity", "arg_reps", "result_reps", "forwarded"]
+        KindForwardFunction -> ["label", "arity", "arg_reps", "result_reps", "forwarded"]
         KindCaf -> ["label", "dead_end"]
         KindBottomCaf -> ["label", "dead_end"]
         KindAddr -> ["bytes"]
@@ -581,6 +592,35 @@ checkHexBytes bytesStr =
   if all isHexDigit bytesStr && even (length bytesStr)
     then Right bytesStr
     else Left "binding: \"bytes\" must be even-length hexadecimal"
+
+-- | Strict metadata for a @forwarded@:true @function@ binding: numeric
+-- nonnegative @label@ present, positive logical @arity@ covering every
+-- physical argument, @arg_reps@ present (void formals vanish), and the
+-- @result_reps@ key absent (including as @null@, already parser-refused).
+-- Conflicting extras (@dead_end@, @bytes@, @refusal@) never reach here:
+-- they are not admitted @function@ keys and fail as unknown keys.
+checkForwarded :: Maybe Int -> Maybe Int -> Maybe [String]
+               -> [(String, JVal)] -> Either String BindingKind
+checkForwarded labelVal arityVal argRepsVal kvs =
+  case (labelVal, arityVal, argRepsVal) of
+    (Just label, Just arity, Just reps)
+      | label < 0 -> invalid "requires a nonnegative label"
+      | arity <= 0 -> invalid "requires a positive logical arity"
+      | arity < length reps -> invalid "arity below the physical argument count"
+      | Just _ <- lookup "result_reps" kvs -> invalid "forbids result_reps"
+      | not (all (`elem` physicalReps) reps) -> invalid "unknown physical argument representation"
+      | otherwise -> Right KindForwardFunction
+    _ -> invalid "requires label, arity and arg_reps"
+  where
+    invalid why = Left ("binding: forwarded " ++ why)
+
+-- The physical register vocabulary shared with the production planner
+-- and Linker.repCode. Erased state tokens count only towards logical arity.
+physicalReps :: [String]
+physicalReps =
+  ["lifted", "unlifted", "boxed", "addr", "int", "int64"
+  , "word", "word64", "int8", "int16", "int32"
+  , "word8", "word16", "word32", "double", "float"]
 
 decodeBinding :: String -> String -> JVal -> Either String Binding
 decodeBinding modName docUnit val = do
@@ -626,11 +666,23 @@ decodeBinding modName docUnit val = do
                  (KindCaf, Nothing) ->
                    Left "binding: \"dead_end\" requires \"label\""
                  _ -> Left "binding: \"dead_end\" is only permitted on \"caf\""
+  -- Only function definitions admit a forwarding marker. A chain
+  -- may have only void formals, leaving no physical arguments.
+  fwdKind <-
+    case lookup "forwarded" kvs of
+      Nothing -> Right deadKind
+      Just rawFwd -> do
+        flag <- asBool "binding \"forwarded\"" rawFwd
+        if not flag
+          then Left "binding: \"forwarded\" must be true when present"
+          else case deadKind of
+                 KindFunction -> checkForwarded labelVal arityVal argRepsVal kvs
+                 _ -> Left "binding: \"forwarded\" is only permitted on \"function\""
   Right
     Binding
       { bindingId = ident
       , bindingRefs = refs
-      , bindingKind = deadKind
+      , bindingKind = fwdKind
       , bindingLabel = labelVal
       , bindingArity = arityVal
       , bindingArgReps = argRepsVal
@@ -825,6 +877,7 @@ bindingKindText kind =
   case kind of
     KindRefused -> "refused"
     KindFunction -> "function"
+    KindForwardFunction -> "function"
     KindCaf -> "caf"
     KindBottomCaf -> "caf"
     KindAddr -> "addr"
@@ -843,6 +896,15 @@ deadEndField b =
     KindBottomCaf -> Just (JBool True)
     _ -> Nothing
 
+-- | The @forwarded@ marker: present (as @true@) only for
+-- 'KindForwardFunction'; every other kind, 'KindFunction' included,
+-- encodes exactly as before with no such key.
+forwardedField :: Binding -> Maybe JVal
+forwardedField b =
+  case bindingKind b of
+    KindForwardFunction -> Just (JBool True)
+    _ -> Nothing
+
 bindingToJVal :: Binding -> JVal
 bindingToJVal b =
   JObj
@@ -852,6 +914,7 @@ bindingToJVal b =
       ]
         ++ maybeField "label" (fmap JNum (bindingLabel b))
         ++ maybeField "dead_end" (deadEndField b)
+        ++ maybeField "forwarded" (forwardedField b)
         ++ maybeField "arity" (fmap JNum (bindingArity b))
         ++ maybeField "arg_reps" (fmap (JArr . map JStr) (bindingArgReps b))
         ++ maybeField "result_reps" (fmap (JArr . map JStr) (bindingResultReps b))

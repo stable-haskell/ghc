@@ -139,10 +139,7 @@ refLaneReps = Set.fromList ["lifted", "addr", "unlifted", "boxed"]
 
 -- Linker-vocabulary representation spellings (see 'repValid').
 validReps :: Set.Set String
-validReps = Set.fromList
-  ["lifted", "unlifted", "boxed", "addr", "int", "int64"
-  , "word", "word64", "int8", "int16", "int32"
-  , "word8", "word16", "word32", "double", "float"]
+validReps = Set.fromList LM.physicalReps
 
 -- Kernel binary primops over 64-bit lanes (see 'lowerPrimop').
 -- Unsigned word division\/remainder are deliberately absent: they
@@ -1634,7 +1631,7 @@ lowerProductionArchiveWithTimed :: Monad m => ArchiveTimer m -> [LM.Manifest] ->
 lowerProductionArchiveWithTimed _timer _archive [] = pure (Left "production-rts: no boot modules")
 lowerProductionArchiveWithTimed timer archive modules = do
   plansR <- timedArchivePhase timer "plans" "" (const Nothing) $ do
-    let planned = planProgramWith archive modules >>= \plans0 ->
+    let planned = planProgramWith True archive modules >>= \plans0 ->
           mapM_ archiveCheckExecutable [cb | plan <- plans0, cb <- mpBinds plan]
             >> Right plans0
     case planned of
@@ -1824,6 +1821,18 @@ data ModulePlan = ModulePlan
   -- carried into this plan (see Note [Statically proven bottom
   -- CAFs]); slot identity itself stays 'SlotCaf' in 'mpStatics'.
   , mpBottomCafs :: Set.Set String
+  -- Canonical identity keys of archive 'LM.KindForwardFunction'
+  -- rows carried into this plan (mirroring 'mpBottomCafs'); the
+  -- definition-side structural forwarder proof, consumed only for
+  -- exact saturated imports with no linked binding (see Note
+  -- [Strict saturated return forwarding]).
+  , mpForwardFunctions :: Set.Set String
+  -- Canonical identity keys of this plan's own binds re-proven as
+  -- forwarders at planning time (see 'provenForwardBind'). Only
+  -- populated on the boot\/library emission path
+  -- ('lowerProductionArchiveWithTimed'); standalone program
+  -- emission leaves it empty so its rows stay 'LM.KindFunction'.
+  , mpProvenForwarders :: Set.Set String
   -- Top binds refused in library mode (see Note [ForkProcess
   -- library-mode refusal]): @(identity, precise refusal,
   -- refused-dependency identities)@. Refused binds carry no
@@ -1933,6 +1942,11 @@ data BootArchiveIndex = BootArchiveIndex
   -- @kind:"caf"@ plus @dead_end:true@): the definition-side
   -- structural bottom proof, carried beside the 'SlotCaf' slot.
   , baiBottomCafs :: Set.Set String
+  -- Canonical identity keys of 'LM.KindForwardFunction' rows
+  -- (wire @kind:"function"@ plus @forwarded:true@): the
+  -- definition-side structural forwarder proof, carried beside
+  -- the 'baiFuns' signature (whose result reps are absent).
+  , baiForwardFunctions :: Set.Set String
   -- 'LM.KindRefused' archive rows by canonical identity key:
   -- @(identity, precise refusal text)@. A consumer referencing
   -- one is itself refused with that text (library mode) instead
@@ -1942,7 +1956,7 @@ data BootArchiveIndex = BootArchiveIndex
 
 emptyBootArchiveIndex :: BootArchiveIndex
 emptyBootArchiveIndex =
-  BootArchiveIndex False [] Map.empty Map.empty Map.empty Set.empty Set.empty Map.empty
+  BootArchiveIndex False [] Map.empty Map.empty Map.empty Set.empty Set.empty Set.empty Map.empty
 
 -- | Validate and index archive manifests. Duplicate classes and
 -- duplicate binding identities are ambiguous definitions and refuse;
@@ -1998,6 +2012,18 @@ addArchiveBinding idx b = do
         then dup key
         else Right idx { baiSeen = Set.insert key (baiSeen idx)
                        , baiFuns = Map.insert key (arity, argReps, LM.bindingResultReps b) (baiFuns idx) }
+    LM.KindForwardFunction -> do
+      -- Hand-built manifests need the same checks as decoded ones.
+      -- Reuse the normal function path for argument lanes and uniqueness.
+      case (LM.bindingLabel b, LM.bindingArity b) of
+        (Just label, Just arity)
+          | label >= 0, arity > 0
+          , LM.bindingResultReps b == Nothing
+          , LM.bindingBytes b == Nothing
+          , LM.bindingRefusal b == Nothing -> do
+              indexed <- addArchiveBinding idx (b { LM.bindingKind = LM.KindFunction })
+              Right indexed { baiForwardFunctions = Set.insert key (baiForwardFunctions idx) }
+        _ -> Left ("production-rts: malformed forward function binding in precompiled archive: " ++ key)
     LM.KindBottomCaf -> do
       -- A bottom-CAF row is a label-only caf row (wire @caf@ plus
       -- @dead_end:true@); any function/static payload is malformed
@@ -2093,8 +2119,8 @@ checkCtorAgainstArchive idx row
 -- Imports stay empty until 'planProgram' sees every linked
 -- module. Local (let-bound) closures get labels during body
 -- lowering; only top-level binds appear here.
-planModuleWith :: BootArchiveIndex -> Forwarders -> MstgModule -> Either String ModulePlan
-planModuleWith idx known mm = do
+planModuleWith :: BootArchiveIndex -> Forwarders -> Bool -> MstgModule -> Either String ModulePlan
+planModuleWith idx known emitForwarders mm = do
   tables <- staticTables manifestIdent mm
   let owner = LM.manifestClass tables
       binds = planTopBinds mm
@@ -2115,6 +2141,15 @@ planModuleWith idx known mm = do
     , mpImports = []
     , mpStatics = []
     , mpBottomCafs = baiBottomCafs idx
+    , mpForwardFunctions = baiForwardFunctions idx
+    -- Producer stamps exist only on the boot\/library emission
+    -- path; standalone program emission never populates this set.
+    , mpProvenForwarders =
+        if emitForwarders
+          then Set.fromList
+            [ LM.identityKey (manifestIdent (cbIdent cb))
+            | cb <- codeBinds, provenForwardBind known cb ]
+          else Set.empty
     , mpRefused = []
     }
   where
@@ -2274,6 +2309,23 @@ forwardsResult outer args = go (foldr parameter outer args)
                 Map.insert ident (Just (length params)) scope
           add _ scope = scope
       in go withLocals e
+
+-- | Structural forwarder proof for one planned bind, re-verified at
+-- emission from the bind itself (no weak assumptions: the planned
+-- @ResForward@ shape and absent result reps must agree with a
+-- least-fixed-point 'forwardsResult' proof of the actual closure
+-- body under the whole-program 'Forwarders' group, at positive
+-- arity matching the closure formals). This is the sole producer
+-- side of the 'LM.KindForwardFunction' stamp.
+provenForwardBind :: Forwarders -> CodeBind -> Bool
+provenForwardBind known cb = case cbRhs cb of
+  MClosure _ _ _ cargs body Nothing _
+    | cbRes cb == ResForward && cbResReps cb == Nothing
+    , cbArity cb > 0
+    , length cargs == cbArity cb
+    , cbArity cb == length (cbArgReps cb) ->
+        forwardsResult known cargs body
+  _ -> False
 
 -- | Analyze one top-level bind.
 planBind :: Forwarders -> String -> String -> Int -> MstgIdent -> MstgRhs
@@ -2482,7 +2534,7 @@ planLocalCtors mm = do
 -- linked alongside (same lowering run), else from the pinned boot
 -- import table ('bootPinnedImports').
 planProgram :: [MstgModule] -> Either String [ModulePlan]
-planProgram = planProgramWith []
+planProgram = planProgramWith False []
 
 -- | Whole-program planning with an optional precompiled archive:
 -- same-run siblings keep their analyzed signatures (cross-checked
@@ -2490,12 +2542,12 @@ planProgram = planProgramWith []
 -- functions\/constructors\/slots otherwise resolve from the exact
 -- archive identities, and an archive class overlapping a linked
 -- module's emitted class refuses.
-planProgramWith :: [LM.Manifest] -> [MstgModule] -> Either String [ModulePlan]
-planProgramWith archive modules = do
+planProgramWith :: Bool -> [LM.Manifest] -> [MstgModule] -> Either String [ModulePlan]
+planProgramWith emitForwarders archive modules = do
   -- See Note [Whole-module link planning].
   idx <- buildBootArchiveIndex archive
   let known = forwardingGroup Map.empty (concatMap planTopBinds modules)
-  cores <- mapM (planModuleWith idx known) modules
+  cores <- mapM (planModuleWith idx known emitForwarders) modules
   case firstDuplicate (map mpOwner cores) of
     Just name -> Left ("production-rts: duplicate boot module " ++ name)
     Nothing -> Right ()
@@ -3049,6 +3101,15 @@ checkSiblingAgainstArchive idx cb = do
   _ <- if Map.member key (baiRefused idx)
          then conflict "linked function"
          else Right ()
+  -- An archive forwarder stamp is a definition-side proof: a
+  -- same-run sibling of the same identity must itself plan as a
+  -- forwarder (absent result reps). A concrete sibling result
+  -- disagrees with the stamp and refuses here, at planning time,
+  -- rather than being silently overridden by either side.
+  _ <- if Set.member key (baiForwardFunctions idx)
+          && not (cbRes cb == ResForward && cbResReps cb == Nothing)
+         then conflict "linked signature"
+         else Right ()
   case Map.lookup key (baiFuns idx) of
     Nothing -> Right ()
     Just (arity, argReps, resReps) -> do
@@ -3165,7 +3226,16 @@ manifestBinding ctx plan cb
   | otherwise = LM.Binding
       { LM.bindingId = manifestIdent (cbIdent cb)
       , LM.bindingRefs = map manifestIdent (bindRefs plan cb)
-      , LM.bindingKind = LM.KindFunction
+      -- 'LM.KindForwardFunction' (wire @kind:"function"@ plus
+      -- @forwarded:true@) is stamped only for binds re-proven at
+      -- planning time on the boot\/library emission path
+      -- ('mpProvenForwarders', populated solely by
+      -- 'lowerProductionArchiveWithTimed' via 'provenForwardBind');
+      -- standalone program emission keeps 'LM.KindFunction'.
+      , LM.bindingKind =
+          if Set.member (LM.identityKey (manifestIdent (cbIdent cb)))
+                (mpProvenForwarders plan)
+            then LM.KindForwardFunction else LM.KindFunction
       , LM.bindingLabel = Just (cbLabel cb)
       , LM.bindingArity = Just (cbArity cb)
       , LM.bindingArgReps = Just (filter (not . isVoidRep) (cbArgReps cb))
@@ -3586,6 +3656,7 @@ data MCtx = MCtx
   , mcExts :: [MstgExternal]
   , mcProofRows :: Map.Map String ([ImportRow], [MstgExternal])
   , mcBottomCafs :: Set.Set String
+  , mcForwardFunctions :: Set.Set String
   , globalKeySet :: Set.Set LocKey  -- See Note [Shared module globals]
   } deriving (Eq, Show)
 
@@ -3621,6 +3692,7 @@ mkCtx allPlans plan = ctx
       , mcProofRows = Map.fromList
           [(mpOwner p, (mpImports p, mstgExternals (mpModule p))) | p <- allPlans]
       , mcBottomCafs = mpBottomCafs plan
+      , mcForwardFunctions = mpForwardFunctions plan
       , globalKeySet = Set.fromList (globalKeys ctx)
       }
 
@@ -21027,12 +21099,53 @@ lowerCallTail ctx env callee args res = do
     -- callee fills the caller's registers directly; the lifted
     -- formal it applies may yield a reference, a word, or a tuple
     -- at a given instantiation, so no single lane is assumed from
-    -- the formal. An unlinked or unknown external import has no
-    -- linked binding and refuses. Guarded dead ends are handled
-    -- separately. A transparent caller (@res == ResForward@) keeps
-    -- the exact @res == want@ rule unchanged.
+    -- the formal. An unlinked external import is admitted only
+    -- through the archive stamp branch below; an unknown import
+    -- has neither a linked binding nor a stamp and refuses.
+    -- Guarded dead ends are handled separately. A transparent
+    -- caller (@res == ResForward@) keeps the exact @res == want@
+    -- rule unchanged.
+    --
+    -- Archive branch ('archiveForwardCallee'): only when no linked
+    -- binding exists for this callee (a linked bind is governed
+    -- solely by the structural proof above, never bypassed by a
+    -- stamp), and only for an exact saturated import: the import
+    -- row at the callee index is unshadowed in the environment,
+    -- its full canonical identity key is in 'mcForwardFunctions',
+    -- its result reps are absent (never a guessed @lifted@), its
+    -- logical arity is positive and equals both the supplied
+    -- argument count and the logical rep count, its physical
+    -- (void-erased) argument reps equal the callee's, no same-run
+    -- sibling bind carries that canonical key (no sibling
+    -- disagreement; a concrete sibling already refuses at planning
+    -- time in 'checkSiblingAgainstArchive'), and no statics slot
+    -- carries that key. Partial (PAP) and overapplied calls never
+    -- reach this branch as exact calls, and dead-end callees keep
+    -- their separate guarded handling.
     provenForwardCallee = case linkedBind callee of
       Just cb -> forwardBind cb
+      Nothing -> archiveForwardCallee
+    archiveForwardCallee = case callee of
+      CalImport idx _ _ _ _ _ -> case indexList (mcImports ctx) idx of
+        Just row ->
+          let key = LM.identityKey (manifestIdent (irIdent row))
+              notShadowed = case lookup (locKey (irIdent row)) (leLocs env) of
+                Nothing -> True
+                Just (LFun (CalImport idx2 _ _ _ _ _)) -> idx2 == idx
+                Just _ -> False
+              noSiblingByKey = all
+                (\cb -> LM.identityKey (manifestIdent (cbIdent cb)) /= key)
+                (Map.elems (mcTops ctx) ++ map snd (Map.elems (mcOthers ctx)))
+              noSlot = not (Map.member key (mcStatics ctx))
+          in Set.member key (mcForwardFunctions ctx)
+             && irResReps row == Nothing
+             && irArity row > 0
+             && irArity row == length args
+             && irArity row == length calleeArgReps
+             && filter (not . isVoidRep) (irArgReps row)
+                  == filter (not . isVoidRep) calleeArgReps
+             && notShadowed && noSiblingByKey && noSlot
+        _ -> False
       _ -> False
     forwardBind cb = case cbRhs cb of
       MClosure _ _ _ cargs body Nothing _
