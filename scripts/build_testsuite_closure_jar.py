@@ -12,18 +12,18 @@ opt-in through `GHC_JVM_EXTRA_CLOSURE_DOCS_DIR` (documents, riding as
 further `--program` at assembly).
 
 This helper compiles exactly the closure documents into one library JAR
-with the selected backend driver (``--backend-driver`` /
-``GHC_JVM_BACKEND_DRIVER``, ``GHC_JVM_USE_EXE_GHC=1``; see Note
-[w298 backend driver]): by default stage1 ``exe:ghc``
+on the sole backend driver, ``exe-ghc`` (``--backend-driver`` /
+``GHC_JVM_BACKEND_DRIVER``, legacy ``GHC_JVM_USE_EXE_GHC=1``; see Note
+[w298 backend driver]): stage1 ``exe:ghc``
 (``$GHC_JVM_EXE``, ``ghc --target=jvm --rts-abi=production
---boot-archive``) in-process with
-zero ``jvm/compiler/`` Java subprocesses, or -- only when explicitly
-requested -- the legacy installed compiler ``ghcjvm.compiler.Main
---ref-doc <boot-docs> --jar closure-archive.jar <closure-docs>`` (never
-`--require-entry`: a library set, exactly like the driver's library
-link lane) -- and records a digest binding the compiler+RTS jars, the
-boot index bytes, and every closure document. A matching digest with a
-present archive is a zero-cost no-op; any drift rebuilds once.
+--boot-archive``) in-process with zero ``jvm/compiler/`` Java
+subprocesses (never `--require-entry`: a library set, exactly like the
+driver's library link lane). It records a digest binding the exe, the
+RTS tree, the boot index bytes, and every closure document. A matching
+bound digest with a present, artifact-verified archive is a zero-cost
+no-op; any drift rebuilds once. There is no Java-compiler route and no
+fallback: an explicit ``java-compiler`` request is refused (exit 2)
+before anything runs.
 
 # Note [closeboot88 jvm/compiler retirement]: the legacy
 # ``java-compiler`` lane (installed ``ghcjvm.compiler.Main`` Java
@@ -55,16 +55,16 @@ present archive is a zero-cost no-op; any drift rebuilds once.
 # missing, empty, corrupt, or lacks the Panic module fails closed
 # (exit 1) instead of falling back to boot-doc inputs. Unconfigured,
 # the exe lane keeps compiling the boot documents as inputs exactly
-# as before; the java-compiler lane is unchanged (the env var is
-# noted and ignored there) until the backend-driver flip.
+# as before.
 
-No network, no downloads, no silent skips: absent inputs (no closure
-documents, no installed toolchain jars, no boot index) no-op with a
-stderr note and exit 0 so clean checkouts keep the driver's legacy
-behaviour; present-but-broken inputs rebuild-fail loudly (exit 1).
+No network, no downloads, no silent skips on the exe-ghc lane (the sole
+production lane): absent inputs (no closure documents, no boot index)
+refuse with a stderr note instead of succeeding without inputs, and
+present-but-broken inputs rebuild-fail loudly (exit 1). A retired
+``java-compiler`` request or a stage1 exe missing at the real compiler
+need exits 2; neither falls back to a Java lane or a silent no-op.
 
-# Note [closure44 exe-lane hardening]: the exe-ghc lane alone departs
-# from that legacy no-op contract. On this lane an empty input set
+# Note [closure44 exe-lane hardening]: on the exe-ghc lane an empty input set
 # (no closure/boot documents, nothing beyond the companion) or a
 # missing/empty output archive is a failure (exit 1), never a silent
 # success; an explicitly set-but-invalid GHC_JVM_BOOT_DOCS_DIR refuses
@@ -76,8 +76,7 @@ behaviour; present-but-broken inputs rebuild-fail loudly (exit 1).
 # remaining compile inputs (bare vs unit-prefixed spellings) refuse;
 # the one legitimate duplicate -- a closure/TH document the companion
 # already provides, notably the vendored Panic doc -- is excluded
-# with a note before that check, never compiled twice. The
-# java-compiler lane keeps every legacy behaviour above unchanged.
+# with a note before that check, never compiled twice.
 
 # Note [jarstamp70 production companion gate]: on the real companion
 # exe lane (this driver + an explicitly configured production boot
@@ -88,7 +87,7 @@ behaviour; present-but-broken inputs rebuild-fail loudly (exit 1).
 # companion). Absent/stale/missing/unreadable inputs and duplicate
 # modules fail closed naming the exact missing items; no count is
 # asserted and no fallback lane exists. Reduced fixtures that never
-# configure a companion, and the java-compiler lane, are unchanged.
+# configure a companion do not enter this gate.
 #
 # Note [climit79 production compile bounds]: the production
 # (``exe-ghc``) closure compile is one bounded subprocess invocation:
@@ -113,7 +112,10 @@ behaviour; present-but-broken inputs rebuild-fail loudly (exit 1).
 # intact and the old single-token digest still matches the inputs.
 # Publication verifies the staged jar's SHA-256 before the pair is
 # replaced, so no partial or mismatched pair is ever published. The
-# java-compiler lane keeps its legacy single-token digest unchanged.
+# legacy single-token digest form survives only in the preserved
+# ``_publish_jar_and_digest``/``_parse_production_digest`` helpers for
+# existing independent unit-test callers; production always publishes
+# and requires the bound two-token pair.
 """
 from __future__ import annotations
 
@@ -292,7 +294,9 @@ def _publish_jar_and_digest(tmp_jar, jar_path, digest_path, fingerprint: str,
     staged over the published pair, and the digest binds both tokens
     (``<fingerprint> <artifact SHA-256>``); a mismatch refuses with
     ``ValueError`` and leaves the prior pair intact. Without it the
-    legacy single-token digest is written unchanged (java lane).
+    legacy single-token digest is written unchanged; that form is
+    preserved for existing independent unit-test callers -- the
+    production exe-ghc lane always passes ``artifact_sha256``.
     """
     tmp_jar = Path(tmp_jar)
     if artifact_sha256 is not None:
@@ -1397,11 +1401,10 @@ def main() -> int:
 
     prefix = _resolve_prefix(args.prefix, args.compiler_env)
     compiler_jar = rts_jar = bcprov_jar = None
-    # exe-ghc only (closeboot88): no Java compiler subprocess and no
-    # toolchain jars; boot documents come from the installed index
-    # when present, else the staged boot-archive/demo-bootlib trees
-    # (resolve_boot_docs_exe).
-    boot_docs = _boot_doc_paths(prefix) if prefix is not None else None
+    # Capture and packaging must agree on which modules the boot jar
+    # supplies. A retained capture supersedes any older install index.
+    use_index = prefix is not None and not os.environ.get("GHC_JVM_BOOT_DOCS_DIR")
+    boot_docs = _boot_doc_paths(prefix) if use_index else None
     if boot_docs is None:
         try:
             boot_docs = resolve_boot_docs_exe(build_dir)
@@ -1475,8 +1478,9 @@ def main() -> int:
     # companion takes over boot provision on the exe lane -- validate
     # it fail-closed, drop the boot documents (and any closure doc the
     # companion already provides, e.g. Panic) from the inputs so no
-    # class is emitted twice, and never fall back silently. The
-    # java-compiler lane keeps its legacy argv/fingerprint untouched.
+    # class is emitted twice, and never fall back silently. (The
+    # driver here is always exe-ghc; java-compiler was refused in
+    # main's driver resolution above.)
     effective_boot_docs = boot_docs
     companion_modules: set[str] | None = None
     if driver == "exe-ghc" and production_boot_jar is not None:
@@ -1516,7 +1520,7 @@ def main() -> int:
             # docs by module, vendored docs and duplicates gate both
             # digest reuse and any rebuild (Note in
             # production_companion_refusals). Reduced fixtures without
-            # a companion never enter here; the java lane is unchanged.
+            # a companion never enter here.
             gate_problems = production_companion_refusals(
                 closure_dir=closure_dir, exe_path=exe_path,
                 boot_docs=boot_docs,
@@ -1587,7 +1591,7 @@ def main() -> int:
 
     if driver == "exe-ghc":
         # Unique temp name: parallel fleet slots must not collide on
-        # the fixed legacy temp path the java lane keeps.
+        # one fixed temp path.
         fd, tmp_name = tempfile.mkstemp(
             prefix=CLOSURE_JAR_NAME + ".", suffix=".tmp", dir=jar_path.parent)
         os.close(fd)
@@ -1623,10 +1627,10 @@ def main() -> int:
                   if driver == "exe-ghc" else closure_docs)
     audit_path = closure_dir / REFUSAL_AUDIT_NAME
     try:
-        # Note [climit79 production compile bounds]: the production
-        # lane is the single bounded invocation in run_exe_compile
-        # (CPU 1260, wall min(existing, 1290), RTS -M9600m in argv);
-        # the legacy java lane keeps its unchanged 1800 s timeout.
+        # Note [climit79 production compile bounds]: the sole
+        # production lane is the single bounded invocation in
+        # run_exe_compile (CPU 1260, wall min(existing, 1290), RTS
+        # -M9600m in argv); no other lane runs here.
         proc = run_exe_compile(argv)
     except subprocess.TimeoutExpired as exc:
         print(f"closure-archive: compiler timed out after "

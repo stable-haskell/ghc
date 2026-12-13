@@ -7,13 +7,21 @@ bytestring/binary/text/transformers/mtl/ghc-boot/ghc-boot-th/ghc-internal/
 os-string/ghc-heap (w297 burn-down units)
 JSTG closure modules used by `UpstreamTestsuiteBatchDriver` during the
 stock GHC 9.14 testsuite campaign exist under `<build>/testsuite-closure/`.
-When all documents are already present on disk, `ensure_testsuite_closure`
-checks the existing documents without invoking the compiler. When any are missing (e.g., on a clean `.build/` tree),
-they are compiled deterministically from the pinned GHC 9.14 source tree
-(plus fixed-output out-of-tree package sources) using the pinned
-`ghc-jvm-frontend`. When an out-of-tree store source is absent, the pinned
-offline hackage tarball backs the unit instead; a spec with no source
-anywhere is reported on stderr, never silently skipped.
+
+The only backend driver is `exe-ghc`: the stage1 `exe:ghc` is both the
+document producer (``--ghc-libdir <pinned> --jstg-out <stage>``) and the
+downstream jar backend, with no `jvm/compiler/` Java subprocess and no
+fallback lane. `ensure_testsuite_closure` semantics: when every expected
+document is present, manifest-verified and covered by a matching unified
+producer stamp, it returns the closure directory without invoking the
+producer. Any missing, stale or unmanifested document (e.g., on a clean
+`.build/` tree) forces a deterministic rebuild from the pinned GHC 9.14
+source tree (plus fixed-output out-of-tree package sources) by that same
+`exe:ghc`; a rebuild whose producer, pinned libdir or pinned sources are
+unavailable fails closed instead of returning a stale tree as ready.
+When an out-of-tree store source is absent, the pinned offline hackage
+tarball backs the unit instead; a spec with no source anywhere is
+reported on stderr, never silently skipped.
 """
 from __future__ import annotations
 
@@ -41,8 +49,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # Note [w298 backend driver]: ``--backend-driver`` (env
-# ``GHC_JVM_BACKEND_DRIVER``, legacy ``GHC_JVM_USE_EXE_GHC=1``) selects
-# how closure documents become ``closure-archive.jar``.
+# ``GHC_JVM_BACKEND_DRIVER``, legacy ``GHC_JVM_USE_EXE_GHC=1``) resolves
+# to the sole driver, ``exe-ghc``; it never routes closure documents to
+# a Java compiler lane.
 #
 # Note [closeboot88 jvm/compiler retirement]: the legacy Java compiler
 # lane is retired. There is no auto fallback to Java: the default is
@@ -67,9 +76,10 @@ ROOT = Path(__file__).resolve().parents[1]
 # ``settings``/``package.conf.d`` contents, the argv recipe tag and
 # this file's bytes, so an old dual-provider
 # (``closure-frontend-exe-1``), path-only unified-2 or missing stamp
-# never matches. The legacy ``frontend_fingerprint`` two-provider contract
-# is preserved verbatim for its other callers, and the
-# ``java-compiler`` lane still emits via the bootstrap frontend.
+# never matches. The legacy ``frontend_fingerprint`` two-provider helper
+# is preserved verbatim for its existing independent unit-test callers;
+# no production path uses it as the stamp identity (that is
+# :func:`unified_producer_fingerprint`).
 # Kept as the historically recognised driver names; ``java-compiler``
 # is recognised only to refuse it clearly (see
 # :func:`resolve_backend_driver`).
@@ -154,7 +164,8 @@ PINNED_GHC = Path("/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-or
 # Out-of-tree package sources: `array` and `deepseq` ship outside the
 # pinned GHC source tree (`PINNED_SOURCE/libraries` has no `array/` or
 # `deepseq/`). These fixed-output nix sources provide their `.hs` files;
-# every module is compiled by `ghc-jvm-frontend` at its unit's
+# every module is compiled by the stage1 `exe:ghc`
+# (`--ghc-libdir <pinned> --jstg-out <stage>`) at its unit's
 # `OOT_OPT_FLAGS` level against the installed `.hi` interfaces, exactly
 # like in-tree specs.
 OOT_SOURCES: dict[str, list[Path]] = {
@@ -641,14 +652,17 @@ def frontend_fingerprint(frontend: Path, exe: Path | None = None) -> str | None:
     letting mere presence suppress the rebuild forever. Returns
     ``None`` when no frontend file exists (legacy no-op path).
 
-    When ``exe`` is given (the ``exe-ghc`` route) BOTH providers bind:
-    the documents are emitted by the bootstrap ``ghc-jvm-frontend``
-    while the downstream archive step runs under the stage1 ``exe:ghc``,
-    so stamping either binary alone lets documents emitted by a stale
-    provider survive the other provider's fix (duplicate-OsPath-binder
-    documents outlived the frontend fix that removed them). Returns
-    ``None`` when either required provider is absent -- never a
-    single-provider fallback digest in that case.
+    When ``exe`` is given, this historical helper binds BOTH providers
+    (the former bootstrap ``ghc-jvm-frontend`` emitter and the stage1
+    ``exe:ghc``): stamping either binary alone let documents emitted by
+    a stale provider survive the other provider's fix
+    (duplicate-OsPath-binder documents outlived the frontend fix that
+    removed them). It is preserved verbatim for its existing independent
+    unit-test callers; production stamping uses
+    :func:`unified_producer_fingerprint` on the ``exe-ghc`` route, where
+    ``exe:ghc`` alone is both producer and jar backend. Returns
+    ``None`` when either provider named by this helper is absent --
+    never a single-provider fallback digest in that case.
     """
     path = Path(frontend)
     if not path.is_file():
@@ -791,8 +805,10 @@ def _resolve_bootstrap_frontend(build_dir: Path) -> Path:
 
     The fingerprint and the rebuild invocation resolve through this one
     helper so the stamped provider is always the provider that emits.
-    Falls back to the canonical boot-archive path (absent) so callers
-    can fail closed on ``is_file()``.
+    Returns the canonical boot-archive path (absent) when no candidate
+    exists so callers can fail closed on ``is_file()``. Preserved for
+    existing independent unit-test callers; the production exe-ghc
+    route never resolves a bootstrap frontend.
     """
     candidates = [
         build_dir / "boot-archive/frontend/bin/ghc-jvm-frontend",
@@ -1980,7 +1996,30 @@ def _boot_doc_dirs(build_dir: Path) -> tuple[Path, ...]:
     boot-shipped modules from the closure) and ``check_closure_agrees``
     (which indexes boot documents for the hash-agreement pass), so a
     boot tree under ``demo-bootlib`` is never invisible to either.
+
+    An explicitly nonempty ``$GHC_JVM_BOOT_DOCS_DIR`` (the production
+    boot capture exported by the bootstrap) is the ONLY boot-docs
+    directory, exactly as ``resolve_boot_docs_exe`` in
+    ``build_testsuite_closure_jar.py`` treats it: stale legacy trees
+    and indexes under ``build_dir`` are never borrowed. A set-but-
+    missing/empty override raises ``ValueError`` naming it instead of
+    silently borrowing another tree's documents. Unset/empty keeps
+    the legacy ``build_dir`` search unchanged.
     """
+    override = os.environ.get("GHC_JVM_BOOT_DOCS_DIR", "")
+    if override:
+        docs_dir = Path(override)
+        try:
+            has_docs = docs_dir.is_dir() and any(
+                docs_dir.glob("*.jstg.json"))
+        except OSError:
+            has_docs = False
+        if not has_docs:
+            raise ValueError(
+                f"GHC_JVM_BOOT_DOCS_DIR={override} holds no *.jstg.json "
+                "documents; refusing to borrow boot documents from "
+                "another tree")
+        return (docs_dir,)
     return (
         build_dir / "boot-archive" / "docs",
         build_dir / "demo-bootlib" / "docs",
@@ -2072,17 +2111,26 @@ def check_closure_agrees(build: Path | None = None) -> list[str]:
     deliberate "compiled against another version" refusal). Read-only:
     documents are never rewritten — a stale closure document is rebuilt
     from source, never hash-edited. Returns the mismatch descriptions
-    (empty when the program agrees).
+    (empty when the program agrees). A refused explicit
+    ``$GHC_JVM_BOOT_DOCS_DIR`` (see :func:`_boot_doc_dirs`) is returned
+    as the single mismatch description naming it, not raised.
     """
     build_dir = (build if build is not None else (ROOT / ".build")).resolve()
     closure = build_dir / "testsuite-closure"
+    try:
+        boot_dirs = _boot_doc_dirs(build_dir)
+    except ValueError as exc:
+        # This seam returns mismatch descriptions, never raises: a
+        # refused explicit boot-docs dir is reported as its one
+        # explicit mismatch so callers keep the list contract.
+        return [str(exc)]
     # See Note [B3 Python Tooling Perf]: single pass over both document
     # trees. Each file is read and parsed once; the parsed
     # (name, unit, digest, imports) rows feed the hash index and then the
     # agreement check, instead of walking and re-parsing every file twice.
     parsed: list[tuple[str | None, str | None, str | None, object]] = []
     hashes: dict[str, tuple[str | None, str]] = {}
-    for directory in (*_boot_doc_dirs(build_dir), closure):
+    for directory in (*boot_dirs, closure):
         if not directory.is_dir():
             continue
         for path in sorted(directory.glob("*.jstg.json")):
@@ -2144,8 +2192,11 @@ def ensure_testsuite_closure(build: Path | None = None,
     libdir or pinned source is unavailable fails closed under
     ``exe-ghc``; a valid prebuilt tree (fresh unified stamp matches,
     nothing to rebuild) stays a no-op without the producer being
-    invoked. The ``java-compiler`` lane keeps the legacy
-    bootstrap-frontend recipe and stamp.
+    invoked. ``java-compiler`` never reaches this body:
+    :func:`resolve_backend_driver` refuses it (retired) and otherwise
+    returns only ``exe-ghc``, defaulting to ``exe-ghc`` even when no
+    stage1 binary resolves -- a missing exe then fails closed only at
+    the rebuild preflight below, never by falling back to a Java lane.
     """
     driver = resolve_backend_driver(backend_driver, exe=exe_ghc)
     build_dir = (build if build is not None else (ROOT / ".build")).resolve()
@@ -2156,7 +2207,12 @@ def ensure_testsuite_closure(build: Path | None = None,
     # of walking (and re-parsing) the boot-docs tree twice.
     boot_doc_names: set[str] = set()
     boot_modules: set[str] = set()
-    for docs_cand in _boot_doc_dirs(build_dir):
+    # Resolved once: a bad explicit override raises ValueError here
+    # (this seam's refusal contract), and the legacy indexes below are
+    # consulted only on the no-override lane.
+    boot_dirs = _boot_doc_dirs(build_dir)
+    _explicit_boot_docs = bool(os.environ.get("GHC_JVM_BOOT_DOCS_DIR", ""))
+    for docs_cand in boot_dirs:
         if docs_cand.is_dir():
             for p in docs_cand.iterdir():
                 if not p.name.endswith(".jstg.json"):
@@ -2177,11 +2233,16 @@ def ensure_testsuite_closure(build: Path | None = None,
                 # of permanently missing from `expected_unified_docs`.
                 boot_modules.add(name if isinstance(name, str) and name
                                  else p.name[:-len(".jstg.json")])
-    for idx_cand in (
+    # Stale legacy indexes name boot modules the explicit capture may
+    # not ship; honouring them here would exclude (and unlink) modules
+    # the explicit docs never provided, so they are ignored entirely
+    # whenever GHC_JVM_BOOT_DOCS_DIR is explicitly set.
+    _legacy_boot_indexes = () if _explicit_boot_docs else (
         build_dir / "boot-archive" / "bootlib.index.json",
         build_dir / "demo-bootlib" / "bootlib.index.json",
         build_dir / "boot-receipt-prefix" / "share" / "ghc-jvm" / "bootlib.index.json",
-    ):
+    )
+    for idx_cand in _legacy_boot_indexes:
         if not idx_cand.is_file():
             continue
         try:
@@ -2279,8 +2340,7 @@ def ensure_testsuite_closure(build: Path | None = None,
     # INV-COMP-008: a frontend ABI bump (or recipe change in this file)
     # invalidates present-but-stale documents; mere presence must not
     # suppress the rebuild. Unstamped legacy trees rebuild once and
-    # are stamped after the build below. No frontend file -> legacy
-    # no-op behaviour is preserved exactly.
+    # are stamped after the build below.
     _unified_libdir = _pinned_ghc_libdir()
     # Defer the missing-exe refusal to the real compiler need below
     # (closeboot88): resolve without requiring, so a warm
@@ -2296,8 +2356,9 @@ def ensure_testsuite_closure(build: Path | None = None,
     # stamp, or an uncomputable fingerprint (absent exe/libdir) never
     # matches and forces a whole-tree rebuild, which then fails closed
     # in the preflight below when the producer is unavailable.
-    # java-compiler: legacy bootstrap identity; no frontend file keeps
-    # the documented clean-checkout no-op exactly.
+    # The non-exe-ghc branch below is unreachable from production
+    # (resolve_backend_driver returns only ``exe-ghc`` or refuses);
+    # it is preserved verbatim for existing independent test callers.
     if driver == "exe-ghc":
         built_fingerprint = unified_producer_fingerprint(
             _exe_fp, _unified_libdir)
@@ -2327,8 +2388,8 @@ def ensure_testsuite_closure(build: Path | None = None,
         return closure_dir
 
     # Document producer: exe:ghc itself on the unified route (never
-    # the legacy bootstrap frontend), the bootstrap frontend on the
-    # java-compiler lane.
+    # the legacy bootstrap frontend). The non-exe-ghc branch below is
+    # unreachable from production (see the stamp gate above).
     if driver == "exe-ghc":
         frontend = _exe_fp
         # Missing/stale preflight: a rebuild is required (the stamp
@@ -2350,8 +2411,9 @@ def ensure_testsuite_closure(build: Path | None = None,
                 "backend-driver=exe-ghc rebuild required but unified "
                 "document producer unavailable: " + "; ".join(_unavail))
     elif not frontend.is_file() or not PINNED_SOURCE.is_dir():
-        # Legacy java-compiler clean-checkout no-op, preserved exactly
-        # (a valid prebuilt tree already returned above).
+        # Unreachable from production (driver is always exe-ghc, whose
+        # unavailable-producer preflight above fails closed instead);
+        # preserved verbatim for existing independent test callers.
         return closure_dir
 
     if driver == "exe-ghc":
@@ -2384,18 +2446,18 @@ def ensure_testsuite_closure(build: Path | None = None,
 
         # Unified producer argv prefix (Note [closure68 unified
         # producer]): ``exe:ghc --ghc-libdir <pinned> --jstg-out
-        # <stage>`` for every recipe; the java-compiler lane keeps
-        # ``ghc-jvm-frontend --jstg-out <stage>`` (its ghc-internal
-        # recipe adds its own ``--ghc-libdir`` below, as before).
+        # <stage>`` for every recipe on the exe-ghc route (the only
+        # production route; a non-exe-ghc driver is refused above, so
+        # the empty prefix here is unreachable in production).
         _producer_libdir = (["--ghc-libdir", str(_unified_libdir)]
                             if driver == "exe-ghc" else [])
 
         def _run_producer(argv: list[str], timeout: int) -> None:
             # Unified lane: a producer refusal is an incomplete
             # generation and fails closed as ValueError (partial
-            # documents retained, stamp already removed above).
-            # Java-compiler lane: CalledProcessError propagates
-            # exactly as before.
+            # documents retained, stamp already removed above). The
+            # non-exe-ghc propagation below is unreachable in
+            # production (driver is always exe-ghc).
             try:
                 subprocess.run(argv, check=True, capture_output=True,
                                text=True, timeout=timeout)
@@ -2420,15 +2482,15 @@ def ensure_testsuite_closure(build: Path | None = None,
                 raise
 
         # Batch-retry refusal types: unified refusals arrive as
-        # ValueError from _run_producer; the java lane keeps raising
-        # CalledProcessError exactly as before.
+        # ValueError from _run_producer (the non-exe-ghc tuple below
+        # is unreachable in production: driver is always exe-ghc).
         _producer_refusals = ((subprocess.CalledProcessError, ValueError,
                                 subprocess.TimeoutExpired)
                               if driver == "exe-ghc"
                               else (subprocess.CalledProcessError,))
         # Refusals converted to per-spec `skipped` diagnostics (never
-        # aborting the remaining recipes) on the unified lane only;
-        # the java lane keeps propagating exactly as before.
+        # aborting the remaining recipes) on the unified lane (the
+        # only production lane).
         _skip_refusals = _producer_refusals if driver == "exe-ghc" else ()
 
         # A whole-unit rebuild may leave valid siblings on disk from a
@@ -2899,8 +2961,8 @@ def ensure_testsuite_closure(build: Path | None = None,
                 argv = [
                     str(frontend),
                     # Unified route: the single --ghc-libdir from
-                    # _producer_libdir; java lane: the recipe libdir
-                    # exactly as before (never both).
+                    # _producer_libdir (the only production route;
+                    # the recipe-libdir branch is unreachable).
                     *(_producer_libdir if driver == "exe-ghc"
                       else ["--ghc-libdir", recipe["ghc_libdir"]]),
                     "--jstg-out", str(stage_dir),
