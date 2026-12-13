@@ -305,7 +305,7 @@ def _decode_modified_utf8(raw: bytes) -> str:
     return "".join(out)
 
 
-def _class_ghc_forwarders(data: bytes):
+def _class_ghc_forwarders(data: bytes, owner: str | None = None):
     """Class-level ``GhcForwarders`` attribute payloads of a class
     file, or None when ``data`` does not parse as a structurally
     complete class file (truncated pool, unknown tag, bad sizes,
@@ -313,7 +313,23 @@ def _class_ghc_forwarders(data: bytes):
     attributes).  Mirrors the JDK ClassFile walk of
     Linker.checkForwardedAttribute: constant pool (modified UTF-8,
     JVMS 4.4.7), this/super/interfaces, fields, methods, then the
-    class attributes. Never a substring scan."""
+    class attributes. Never a substring scan.
+
+    Strict structural references (JVMS 4.1/4.4, not a bytecode
+    verifier -- type/stack verification stays with the external
+    Loader.check/HotSpot lane, and no JDK subprocess runs here):
+    the constant pool must be non-empty, long/double second slots
+    are holes that no index may reference, every constant-pool
+    entry reference must resolve to a present entry of the right
+    tag, ``this_class`` must resolve to a Class entry, super and
+    interfaces must resolve to distinct valid Class entries
+    (super ``0`` only for ``java/lang/Object``), and every field/
+    method/attribute name and descriptor index must resolve to a
+    Utf8 entry.  When ``owner`` is given (the strict production
+    door, where ``owner`` is the manifest/entry stem) the
+    ``this_class`` internal name must equal it exactly, so a
+    fabricated or foreign class paired with a manifest refuses.
+    """
     pos = 0
 
     def take(n):
@@ -334,8 +350,10 @@ def _class_ghc_forwarders(data: bytes):
         found = []
         for _ in range(u2()):
             name_idx = u2()
+            if name_idx not in utf8:
+                raise ValueError("attribute name is not a Utf8 entry")
             payload = take(u4())
-            if collect and utf8.get(name_idx) == "GhcForwarders":
+            if collect and utf8[name_idx] == "GhcForwarders":
                 found.append(payload)
         return found
 
@@ -344,35 +362,108 @@ def _class_ghc_forwarders(data: bytes):
             return None
         take(4)  # minor, major
         count = u2()
-        if count == 0:
-            return None
-        utf8 = {}
+        if count < 2:
+            return None  # empty pool: no entry can satisfy this/super
+        utf8: dict[int, str] = {}
+        cp: dict[int, tuple] = {}
         index = 1
         while index < count:
             tag = take(1)[0]
             if tag == 1:  # Utf8
                 size = u2()
-                utf8[index] = _decode_modified_utf8(take(size))
+                text = _decode_modified_utf8(take(size))
+                utf8[index] = text
+                cp[index] = (tag, text)
             elif tag in (3, 4):
                 take(4)
+                cp[index] = (tag,)
             elif tag in (5, 6):
+                if index + 1 >= count:
+                    return None  # second slot would fall outside pool
                 take(8)
-                index += 1  # long/double consume a second slot
+                cp[index] = (tag,)
+                index += 1  # long/double consume a second (hole) slot
             elif tag in (7, 8, 16, 19, 20):
-                take(2)
+                cp[index] = (tag, u2())
             elif tag == 15:
-                take(3)
+                kind = take(1)[0]
+                cp[index] = (tag, kind, u2())
             elif tag in (9, 10, 11, 12, 17, 18):
-                take(4)
+                cp[index] = (tag, u2(), u2())
             else:
                 return None
             index += 1
-        take(6)  # access, this, super
-        take(2 * u2())  # interfaces
+
+        def is_entry(idx, tags):
+            entry = cp.get(idx)
+            return entry is not None and entry[0] in tags
+
+        # Every intra-pool reference must resolve (present, not a
+        # hole, right tag); forward references are permitted.
+        for tag, *vals in cp.values():
+            if tag in (7, 8, 16, 19, 20):
+                if not is_entry(vals[0], (1,)):
+                    return None
+            elif tag in (9, 10, 11):
+                if not is_entry(vals[0], (7,)) \
+                        or not is_entry(vals[1], (12,)):
+                    return None
+            elif tag == 12:
+                if not is_entry(vals[0], (1,)) \
+                        or not is_entry(vals[1], (1,)):
+                    return None
+            elif tag == 15:
+                kind, ref = vals
+                want = {1: (9,), 2: (9,), 3: (9,), 4: (9,), 5: (10,),
+                        6: (10, 11), 7: (10, 11), 8: (10,), 9: (11,)}.get(kind)
+                if want is None or not is_entry(ref, want):
+                    return None
+            elif tag in (17, 18):  # bootstrap index is not a CP index
+                if not is_entry(vals[1], (12,)):
+                    return None
+
+        def class_name(idx):
+            entry = cp.get(idx)
+            if entry is None or entry[0] != 7:
+                return None
+            return utf8.get(entry[1])
+
+        def valid_internal(name):
+            return bool(name) and "." not in name and ";" not in name \
+                and "[" not in name and not name.startswith("/") \
+                and not name.endswith("/") and "//" not in name
+
+        u2()  # access flags
+        this_name = class_name(u2())
+        super_idx = u2()
+        if owner is not None:
+            if this_name != owner:
+                return None
+            if owner == "java/lang/Object":
+                if super_idx != 0:
+                    return None
+            else:
+                super_name = class_name(super_idx)
+                if super_name is None or super_name == owner \
+                        or not valid_internal(super_name):
+                    return None
+        else:
+            if this_name is None or not valid_internal(this_name):
+                return None
+            if super_idx != 0:
+                super_name = class_name(super_idx)
+                if super_name is None or super_name == this_name \
+                        or not valid_internal(super_name):
+                    return None
+        for _ in range(u2()):  # interfaces must be valid Class entries
+            iface = class_name(u2())
+            if iface is None or not valid_internal(iface):
+                return None
         for _ in range(2):  # fields, then methods
-            members = u2()
-            for _ in range(members):
-                take(6)
+            for _ in range(u2()):
+                u2()  # member access flags
+                if u2() not in utf8 or u2() not in utf8:
+                    return None  # name/descriptor are not Utf8 entries
                 attributes(False)
         found = attributes(True)
         # Complete structure: the walk must consume every byte.  Any
@@ -421,7 +512,12 @@ def validate_link_manifests(entries: dict[str, bytes], context: str,
     the paired-class evidence is enforced too, with no leniency: the
     paired class must be present and structurally complete (a full
     class-file walk, modified-UTF-8 constant pool, consuming every
-    byte), exactly one ``GhcForwarders`` class attribute holding the
+    byte, non-empty pool with no referenced holes, ``this_class``
+    internal name equal to the manifest/entry owner, valid
+    superclass/interface/member/attribute constant-pool references;
+    structural checks only -- no JDK verifier or subprocess here,
+    full verification stays with the external Loader/HotSpot lane),
+    exactly one ``GhcForwarders`` class attribute holding the
     SHA-256 of the exact manifest bytes iff the manifest declares a
     forwarded binding, and none otherwise.  A missing, truncated or
     otherwise unparseable paired class refuses in strict mode
@@ -527,7 +623,7 @@ def validate_link_manifests(entries: dict[str, bytes], context: str,
                 # non-strict callers never reach this block.
                 class_bytes = entries.get(owner + _CLASS)
                 payloads = None if class_bytes is None else \
-                    _class_ghc_forwarders(class_bytes)
+                    _class_ghc_forwarders(class_bytes, owner)
                 if payloads is None:
                     raise ValueError(
                         f"{where}: paired class {owner + _CLASS!r} is "

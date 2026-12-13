@@ -366,7 +366,12 @@ def _production_emitted_modules(jar_path) -> set[str] | None:
     (no unpaired entry), CRCs intact, and every class passes a
     CAFEBABE header prefilter (major >= 45) plus the complete
     class-file walk (modified-UTF-8 constant pool, consuming every
-    byte) inside the shared validator; manifest modules come from
+    byte, non-empty pool/no referenced holes, this_class internal
+    name equal to the manifest owner, valid superclass and other
+    required constant-pool references -- structural checks inside
+    the shared validator only, never a JDK subprocess here; full
+    bytecode verification remains the external Loader/HotSpot lane)
+    inside the shared validator; manifest modules come from
     the shared ``validate_link_manifests`` rules under
     ``require_current_schema=True`` -- a warm hit never reuses a
     legacy ``{}`` placeholder, a malformed v3 manifest, or a
