@@ -31,6 +31,12 @@
 # $(BUILD_ROOT)/production-boot/boot.jar by default. No parse-time shell
 # runs, so `make -n` writes nothing.
 #
+# production_boot_jar.sh publishes a detached '<jar>.producer-sha256'
+# sidecar by default. PRODUCTION_BOOT_NO_PRODUCER_SIDECAR=1 (empty or 1
+# only) forwards its --no-producer-sha256 opt-out; the root Makefile's
+# prepare-boot-archive-data CAND route sets it because that route emits
+# producer-evidence.txt under a strict output allowlist instead.
+#
 # User-supplied paths are never interpolated into shell commands. Every
 # path variable is bound only as a target-specific export for
 # production-boot-jar (the repo `target: export VAR := $(VAR)` idiom) and
@@ -92,6 +98,7 @@ _GOAL0037_BOOT_SANDBOX := $(value GHC_JVM_SANDBOX_PROFILE)
 # tempdir, unchanged). Captured literally like the paths above so spaces
 # and shell metacharacters survive byte-for-byte.
 _GOAL0037_BOOT_CAPTURE := $(value PRODUCTION_BOOT_CAPTURE)
+_GOAL0037_BOOT_NO_SIDECAR := $(value PRODUCTION_BOOT_NO_PRODUCER_SIDECAR)
 
 production-boot-jar: override export GHC_JVM_EXE_GHC := $(_GOAL0037_BOOT_EXE)
 production-boot-jar: override export GHC_JVM_GHC_LIBDIR := $(_GOAL0037_BOOT_LIBDIR)
@@ -101,6 +108,7 @@ production-boot-jar: override export PRODUCTION_BOOT_OUT := $(_GOAL0037_BOOT_OUT
 production-boot-jar: override export PRODUCTION_BOOT_DOCS_SH := $(_GOAL0037_BOOT_DOCS_SH)
 production-boot-jar: override export PRODUCTION_BOOT_JAR_SH := $(_GOAL0037_BOOT_JAR_SH)
 production-boot-jar: override export PRODUCTION_BOOT_CAPTURE := $(_GOAL0037_BOOT_CAPTURE)
+production-boot-jar: override export PRODUCTION_BOOT_NO_PRODUCER_SIDECAR := $(_GOAL0037_BOOT_NO_SIDECAR)
 
 .PHONY: production-boot-jar
 production-boot-jar: ## Build the production boot jar from the already-built stage1 exe:ghc (GHC_JVM_EXE_GHC required; fresh docs in a tempdir cleaned up after, or retained at PRODUCTION_BOOT_CAPTURE when set).
@@ -120,6 +128,7 @@ production-boot-jar: ## Build the production boot jar from the already-built sta
 	test -x "$$PRODUCTION_BOOT_DOCS_SH" || { echo "production-boot-jar: PRODUCTION_BOOT_DOCS_SH is missing or not executable:" >&2; printf '%s\n' "$$PRODUCTION_BOOT_DOCS_SH" >&2; exit 1; }; \
 	test -x "$$PRODUCTION_BOOT_JAR_SH" || { echo "production-boot-jar: PRODUCTION_BOOT_JAR_SH is missing or not executable:" >&2; printf '%s\n' "$$PRODUCTION_BOOT_JAR_SH" >&2; exit 1; }; \
 	test -n "$$PRODUCTION_BOOT_OUT" || { echo "production-boot-jar: PRODUCTION_BOOT_OUT is empty" >&2; exit 1; }; \
+	case "$$PRODUCTION_BOOT_NO_PRODUCER_SIDECAR" in "") SIDECAR_ARG= ;; 1) SIDECAR_ARG="--no-producer-sha256" ;; *) echo "production-boot-jar: PRODUCTION_BOOT_NO_PRODUCER_SIDECAR must be empty or 1, got: $$PRODUCTION_BOOT_NO_PRODUCER_SIDECAR" >&2; exit 1 ;; esac; \
 	test ! -e "$$PRODUCTION_BOOT_OUT" -a ! -L "$$PRODUCTION_BOOT_OUT" || { echo "production-boot-jar: output already exists; refusing to overwrite stale jar:" >&2; printf '%s\n' "$$PRODUCTION_BOOT_OUT" >&2; exit 1; }; \
 	if [ -n "$$PRODUCTION_BOOT_CAPTURE" ]; then \
 		DOCS_OUT="$$PRODUCTION_BOOT_CAPTURE"; \
@@ -135,6 +144,6 @@ production-boot-jar: ## Build the production boot jar from the already-built sta
 	test -f "$$DOCS_OUT/GHC.Internal.Prim.Panic.jstg.json" || { echo "production-boot-jar: docs script left no sibling Panic doc" >&2; exit 1; }; \
 	OUT_DIR=$$(dirname "$$PRODUCTION_BOOT_OUT"); \
 	mkdir -p "$$OUT_DIR"; \
-	GHC_JVM_BOOT_DOCS_DIR="$$DOCS_OUT/docs" GHC_JVM_PANIC_DOC="$$DOCS_OUT/GHC.Internal.Prim.Panic.jstg.json" "$$PRODUCTION_BOOT_JAR_SH" --out "$$PRODUCTION_BOOT_OUT" || { echo "production-boot-jar: production_boot_jar.sh failed" >&2; exit 1; }; \
+	GHC_JVM_BOOT_DOCS_DIR="$$DOCS_OUT/docs" GHC_JVM_PANIC_DOC="$$DOCS_OUT/GHC.Internal.Prim.Panic.jstg.json" "$$PRODUCTION_BOOT_JAR_SH" --out "$$PRODUCTION_BOOT_OUT" $$SIDECAR_ARG || { echo "production-boot-jar: production_boot_jar.sh failed" >&2; exit 1; }; \
 	test -s "$$PRODUCTION_BOOT_OUT" || { echo "production-boot-jar: jar script left no output at:" >&2; printf '%s\n' "$$PRODUCTION_BOOT_OUT" >&2; exit 1; }; \
 	printf 'production-boot-jar: %s\n' "$$PRODUCTION_BOOT_OUT"

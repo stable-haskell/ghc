@@ -13,19 +13,45 @@ source "${SCRIPT_DIR}/_entrypoint_common.sh"
 
 usage() {
   cat >&2 <<'EOF'
-usage: production_boot_jar.sh --out <boot.jar>
+usage: production_boot_jar.sh --out <boot.jar> [--no-producer-sha256]
   env: GHC_JVM_EXE_GHC (required), GHC_JVM_BOOT_DOCS_DIR,
        GHC_JVM_PANIC_DOC, GHC_JVM_SANDBOX_PROFILE,
        PRODUCTION_BOOT_TIMEOUT
+  Direct runs also publish a detached '<boot.jar>.producer-sha256'
+  sidecar (ghc-jvm-link=3 / exe_sha256 / jar_sha256) beside the jar.
+  --no-producer-sha256 opts out explicitly; only the Makefile
+  prepare-boot-archive-data CAND route uses it (that route emits
+  producer-evidence.txt under a strict output allowlist instead).
 EOF
   exit 2
 }
 
+# Existing SHA-256 tool selection (sha256sum, else shasum), validated.
+sha256_of() {
+  local v=""
+  if command -v sha256sum >/dev/null 2>&1; then
+    v="$(sha256sum "$1" | awk '{print $1}')"
+  else
+    v="$(shasum -a 256 "$1" | awk '{print $1}')"
+  fi
+  [[ "$v" =~ ^[0-9a-f]{64}$ ]] || entry_fail "sha256 tool gave invalid digest for '$1': '${v}'"
+  printf '%s\n' "$v"
+}
+# device:inode:size identity (GNU stat, else BSD stat).
+file_id_of() {
+  local v=""
+  v="$(stat -c '%d:%i:%s' "$1" 2>/dev/null)" || v="$(stat -f '%d:%i:%z' "$1" 2>/dev/null)" || return 1
+  [[ -n "$v" ]] || return 1
+  printf '%s\n' "$v"
+}
+
 OUT=""
+PRODUCER_SIDECAR=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) [[ $# -ge 2 ]] || usage; OUT="$2"; shift 2 ;;
     --out=*) OUT="${1#--out=}"; shift ;;
+    --no-producer-sha256) PRODUCER_SIDECAR=0; shift ;;
     --help | -h) usage ;;
     *) printf 'error: unexpected argument %s\n' "$1" >&2; usage ;;
   esac
@@ -109,6 +135,11 @@ if [[ "${actual_sorted}" != "${pinned_sorted}" ]]; then
 fi
 
 [[ ! -e "${OUT}" && ! -L "${OUT}" ]] || entry_fail "output '${OUT}' already exists (stale output); refusing to overwrite"
+SIDECAR="${OUT}.producer-sha256"
+if [[ "${PRODUCER_SIDECAR}" -eq 1 ]]; then
+  [[ ! -e "${SIDECAR}" && ! -L "${SIDECAR}" ]] \
+    || entry_fail "producer sidecar '${SIDECAR}' already exists (symlink or stale evidence); refusing to overwrite"
+fi
 OUT_DIR="$(dirname "${OUT}")"
 [[ -d "${OUT_DIR}" ]] || entry_fail "output directory '${OUT_DIR}' does not exist"
 
@@ -138,6 +169,10 @@ TIMEOUT_SECS="${PRODUCTION_BOOT_TIMEOUT:-1320}"
 [[ "$TIMEOUT_SECS" =~ ^[1-9][0-9]{0,3}$ && "$TIMEOUT_SECS" -le 1320 ]] \
   || entry_fail "PRODUCTION_BOOT_TIMEOUT must be in 1..1320 seconds"
 
+EXE_SHA_PRE="$(sha256_of "${EXE}")"
+EXE_ID_PRE="$(file_id_of "${EXE}")" \
+  || entry_fail "cannot record producer exe identity for '${EXE}'; refusing"
+
 printf 'production-boot: compiling %s docs + Panic via %s\n' "${#DOCS[@]}" "${EXE}" >&2
 # ${arr[@]+"${arr[@]}"} expands to nothing for an empty array even under
 # `set -u` on bash 3.2 (macOS), unlike a bare "${arr[@]}".
@@ -156,14 +191,47 @@ for doc in "${DOCS[@]}" "$PANIC"; do
 done | sort > "$CANDIDATE/expected"
 timeout 60 "$JAR" -J-XX:ActiveProcessorCount=2 -J-Xmx256m tf "$CAND_OUT" | sort > "$CANDIDATE/actual"
 cmp -s "$CANDIDATE/expected" "$CANDIDATE/actual" || entry_fail "incomplete production boot archive in $CANDIDATE"
+# The producer exe must be byte- and identity-identical to the one
+# recorded before the build; a change mid-build fails closed with
+# nothing published.
+EXE_SHA_POST="$(sha256_of "${EXE}")"
+EXE_ID_POST="$(file_id_of "${EXE}")" \
+  || entry_fail "cannot re-record producer exe identity for '${EXE}'; refusing to publish"
+[[ "${EXE_SHA_POST}" == "${EXE_SHA_PRE}" && "${EXE_ID_POST}" == "${EXE_ID_PRE}" ]] \
+  || entry_fail "producer exe '${EXE}' changed during the build (sha256 ${EXE_SHA_PRE} -> ${EXE_SHA_POST}); refusing to publish jar or producer sidecar"
+SHA="$(sha256_of "${CAND_OUT}")"
+CAND_SIDECAR=""
+if [[ "${PRODUCER_SIDECAR}" -eq 1 ]]; then
+  CAND_SIDECAR="${CANDIDATE}/boot.jar.producer-sha256"
+  printf 'ghc-jvm-link=3\nexe_sha256=%s\njar_sha256=%s\n' \
+    "${EXE_SHA_PRE}" "${SHA}" > "${CAND_SIDECAR}"
+  [[ -f "${CAND_SIDECAR}" && ! -L "${CAND_SIDECAR}" && -s "${CAND_SIDECAR}" ]] \
+    || entry_fail "producer sidecar candidate '${CAND_SIDECAR}' is not a regular non-empty file; refusing"
+  if grep -q $'\r' "${CAND_SIDECAR}"; then
+    entry_fail "producer sidecar candidate '${CAND_SIDECAR}' contains CR; refusing"
+  fi
+  printf 'ghc-jvm-link=3\nexe_sha256=%s\njar_sha256=%s\n' \
+    "${EXE_SHA_PRE}" "${SHA}" > "${CANDIDATE}/sidecar.expected"
+  cmp -s "${CANDIDATE}/sidecar.expected" "${CAND_SIDECAR}" \
+    || entry_fail "producer sidecar candidate '${CAND_SIDECAR}' does not match the exact ghc-jvm-link=3 format; refusing"
+fi
 # Hard-link creation refuses an existing file even if a second builder
 # published it between preflight and this point.
-ln "$CAND_OUT" "$OUT"
-rm -f "$CAND_OUT" "$CANDIDATE/expected" "$CANDIDATE/actual" "$LOG"
-rmdir "$CANDIDATE"
-if command -v sha256sum >/dev/null 2>&1; then
-  SHA="$(sha256sum "${OUT}" | awk '{print $1}')"
-else
-  SHA="$(shasum -a 256 "${OUT}" | awk '{print $1}')"
+if ! ln "$CAND_OUT" "$OUT"; then
+  entry_fail "failed to publish output '${OUT}' (already exists?); producer sidecar not published"
 fi
+OUT_ID="$(file_id_of "${OUT}" || true)"
+if [[ "${PRODUCER_SIDECAR}" -eq 1 ]]; then
+  if ! ln "${CAND_SIDECAR}" "${SIDECAR}"; then
+    # Roll back only the jar this run just linked (identity match),
+    # so a failed run leaves neither jar nor sidecar behind.
+    if [[ -n "${OUT_ID}" && "$(file_id_of "${OUT}" 2>/dev/null || true)" == "${OUT_ID}" ]]; then
+      rm -f "${OUT}"
+    fi
+    entry_fail "failed to publish producer sidecar '${SIDECAR}'; rolled back '${OUT}'"
+  fi
+fi
+rm -f "$CAND_OUT" "$CANDIDATE/expected" "$CANDIDATE/actual" "$LOG"
+[[ -z "${CAND_SIDECAR}" ]] || rm -f "${CAND_SIDECAR}" "${CANDIDATE}/sidecar.expected"
+rmdir "$CANDIDATE"
 printf 'production-boot: %s %s\n' "${SHA}" "${OUT}"

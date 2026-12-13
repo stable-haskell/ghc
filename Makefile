@@ -964,7 +964,10 @@ prepare-boot-archive: prepare-boot-archive-data ## OBSOLETE legacy receipt mint 
 # The obsolete legacy format (boot-archive-manifest/2 manifest, legacy
 # producer receipt, demo-bootlib index) is separate and NOT emitted: OUT
 # carries boot-archive.jar plus producer-evidence.txt and
-# production-boot-producer-receipt.sha256 over it
+# production-boot-producer-receipt.sha256 over it (this CAND route is the
+# explicit opt-out from production_boot_jar.sh's detached
+# '<jar>.producer-sha256' sidecar: PRODUCTION_BOOT_NO_PRODUCER_SIDECAR=1
+# below, so no such file joins the strict allowlist in validate_out)
 # (producer=production-boot-jar), and neither boot-archive-manifest.json
 # nor boot-archive-producer-receipt.sha256. No demo-bootlib, compiler/rts/
 # bcprov jars, native.json/licenses or JAVA_HOME are required here (the
@@ -1003,7 +1006,7 @@ prepare-boot-archive-data: ## SETUP ONLY (heavy, Root window): build the product
 	case "$${CAND##*/}" in .boot-archive.*) ;; *) echo "prepare-boot-archive-data: mktemp returned a non-candidate path; refusing" >&2; exit 2 ;; esac; \
 	trap 'rc=$$?; if [ -z "$$PUBLISHED" ]; then if [ -n "$$BACKUP" ] && [ -e "$$BACKUP/boot-archive" ] && [ ! -e "$$OUT" ]; then mv "$$BACKUP/boot-archive" "$$OUT" || true; fi; [ -n "$$BACKUP" ] && rmdir "$$BACKUP" 2>/dev/null || true; case "$${CAND##*/}" in .boot-archive.*) [ -n "$$CAND" ] && rm -rf "$$CAND" ;; esac; fi' 0; \
 	trap 'exit 2' INT TERM HUP; \
-	$(MAKE) --no-print-directory -f "$(CURDIR)/mk/goal0037-boot.mk" production-boot-jar PRODUCTION_BOOT_OUT="$$CAND/boot-archive.jar" BUILD_ROOT="$$BR" || { echo "prepare-boot-archive-data: production-boot-jar failed; refusing" >&2; exit 2; }; \
+	$(MAKE) --no-print-directory -f "$(CURDIR)/mk/goal0037-boot.mk" production-boot-jar PRODUCTION_BOOT_OUT="$$CAND/boot-archive.jar" BUILD_ROOT="$$BR" PRODUCTION_BOOT_NO_PRODUCER_SIDECAR=1 || { echo "prepare-boot-archive-data: production-boot-jar failed; refusing" >&2; exit 2; }; \
 	if [ ! -s "$$CAND/boot-archive.jar" ]; then echo "prepare-boot-archive-data: production-boot-jar left no jar; refusing" >&2; exit 2; fi; \
 	ARCH_SHA=$$(shasum -a 256 "$$CAND/boot-archive.jar" | cut -d' ' -f1); \
 	EXE_SHA=$$(shasum -a 256 "$$EXE" | cut -d' ' -f1); \

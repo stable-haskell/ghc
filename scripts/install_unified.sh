@@ -33,6 +33,11 @@
 #   PREFIX/bin/ghc  (byte copy of the real exe; never symlink/wrapper)
 #   PREFIX/libexec/ghc-jvm/lib -> pinned libdir (symlink allowed)
 #   PREFIX/libexec/ghc-jvm/boot.jar
+#   PREFIX/libexec/ghc-jvm/boot.jar.producer-sha256 (only when a
+#                                   producer sidecar accompanies the
+#                                   boot jar; validated then carried
+#                                   byte-identical, never fabricated
+#                                   for legacy supplied boot jars)
 #   PREFIX/libexec/ghc-jvm/rts-classes/
 #   PREFIX/libexec/ghc-jvm/deps/bcprov-jdk18on-1.83.jar
 #   PREFIX/libexec/ghc-jvm/nativedir/
@@ -76,6 +81,38 @@ ino_of() {
   v=$(stat -c '%d:%i' "$1" 2>/dev/null) || v=$(stat -f '%d:%i' "$1" 2>/dev/null) || return 1
   [ -n "$v" ] || return 1
   printf '%s\n' "$v"
+}
+
+# Detached producer sidecar for a boot jar: exactly three
+# LF-terminated ASCII lines (ghc-jvm-link=3 / exe_sha256=<64 lowercase
+# hex> / jar_sha256=<64 lowercase hex>) over the exact exe and jar
+# bytes. $1 = sidecar, $2 = exe, $3 = jar. Fail closed on deviation.
+validate_producer_sidecar() {
+  local side=$1 exe=$2 jar=$3 line="" n=0 want_e="" want_j=""
+  local -a lines=()
+  [ -f "$side" ] && [ ! -L "$side" ] && [ -s "$side" ] \
+    || fail "producer sidecar '$side' is not a regular non-empty file (symlink refused)"
+  if grep -q $'\r' "$side"; then fail "producer sidecar '$side' contains CR line endings; refusing"; fi
+  [ -z "$(tail -c 1 "$side")" ] \
+    || fail "producer sidecar '$side' does not end with LF; refusing"
+  while IFS= read -r line || [ -n "$line" ]; do
+    lines+=("$line"); n=$((n + 1))
+    [ "$n" -le 3 ] || fail "producer sidecar '$side' has more than 3 lines; refusing"
+  done < "$side"
+  [ "$n" -eq 3 ] \
+    || fail "producer sidecar '$side' must have exactly 3 lines, found $n; refusing"
+  [ "${lines[0]}" = "ghc-jvm-link=3" ] \
+    || fail "producer sidecar '$side' first line must be exactly ghc-jvm-link=3; refusing"
+  [[ "${lines[1]}" =~ ^exe_sha256=([0-9a-f]{64})$ ]] \
+    || fail "producer sidecar '$side' second line must be exe_sha256=<64 lowercase hex>; refusing"
+  want_e="${BASH_REMATCH[1]}"
+  [[ "${lines[2]}" =~ ^jar_sha256=([0-9a-f]{64})$ ]] \
+    || fail "producer sidecar '$side' third line must be jar_sha256=<64 lowercase hex>; refusing"
+  want_j="${BASH_REMATCH[1]}"
+  [ "$(sha256_of "$exe")" = "$want_e" ] \
+    || fail "producer sidecar '$side' exe_sha256 does not match exe '$exe'; refusing"
+  [ "$(sha256_of "$jar")" = "$want_j" ] \
+    || fail "producer sidecar '$side' jar_sha256 does not match jar '$jar'; refusing"
 }
 
 # Resolve a path's directory physically, then follow a final symlink
@@ -320,6 +357,19 @@ BOOT="${GHC_JVM_PRODUCTION_BOOT_JAR:-}" BOOT_GENERATED=0
 if [ -n "$BOOT" ]; then
   [ -s "$BOOT" ] || fail "GHC_JVM_PRODUCTION_BOOT_JAR='$BOOT' is not a non-empty file"
 else BOOT_GENERATED=1; fi
+# Producer sidecar accompanying an externally supplied boot jar: if
+# present it must validate against this exe and jar, and is carried
+# unchanged. If absent the legacy/trusted supplied jar installs with
+# no sidecar fabricated (the installed harness preflight refuses
+# absent producer evidence where that proof is required).
+BOOT_SIDECAR=""; BOOT_SIDECAR_SHIP=0
+if [ "$BOOT_GENERATED" -eq 0 ]; then
+  CAND_SIDE="${BOOT}.producer-sha256"
+  if [ -e "$CAND_SIDE" ] || [ -L "$CAND_SIDE" ]; then
+    BOOT_SIDECAR="$CAND_SIDE"; BOOT_SIDECAR_SHIP=1
+    validate_producer_sidecar "$BOOT_SIDECAR" "$EXE_ABS" "$BOOT"
+  fi
+fi
 
 # --- collision preflight: never overwrite, preserve every byte ---
 LIBEXEC="$PREFIX/libexec/ghc-jvm"
@@ -333,6 +383,10 @@ check_prefix_components() {
            "$LIBEXEC/deps/bcprov-jdk18on-1.83.jar" "$LIBEXEC/nativedir" "$LIBEXEC/licenses"; do
     if [ -e "$p" ] || [ -L "$p" ]; then fail "collision: '$p' already exists; refusing to overwrite (original retained)"; fi
   done
+  if [ "$BOOT_SIDECAR_SHIP" -eq 1 ] \
+     && { [ -e "$LIBEXEC/boot.jar.producer-sha256" ] || [ -L "$LIBEXEC/boot.jar.producer-sha256" ]; }; then
+    fail "collision: '$LIBEXEC/boot.jar.producer-sha256' already exists; refusing to overwrite (original retained)"
+  fi
 }
 if [ -d "$PREFIX" ]; then check_prefix_components; fi
 
@@ -348,6 +402,8 @@ if [ "$BOOT_GENERATED" -eq 1 ]; then
     bash "$ROOT/scripts/production_boot_jar.sh" --out "$STAGE/.incoming/boot.jar" >/dev/null \
     || fail "scripts/production_boot_jar.sh failed to build the production boot jar; refusing to install"
   BOOT="$STAGE/.incoming/boot.jar"
+  BOOT_SIDECAR="$BOOT.producer-sha256"; BOOT_SIDECAR_SHIP=1
+  validate_producer_sidecar "$BOOT_SIDECAR" "$EXE_ABS" "$BOOT"
 fi
 [ -s "$BOOT" ] || fail "production boot jar '$BOOT' is missing or empty"
 
@@ -361,6 +417,12 @@ cmp -s "$EXE_ABS" "$STAGE/bin/ghc" || fail "staged bin/ghc is not byte-identical
 ln -s "$LIBDIR_ABS" "$STAGE/libexec/ghc-jvm/lib" || fail "cannot link pinned libdir into staging"
 copy_file "$BOOT" "$STAGE/libexec/ghc-jvm/boot.jar" || fail "cannot copy production boot jar into staging"
 cmp -s "$BOOT" "$STAGE/libexec/ghc-jvm/boot.jar" || fail "staged boot.jar differs from the production boot jar"
+if [ "$BOOT_SIDECAR_SHIP" -eq 1 ]; then
+  copy_file "$BOOT_SIDECAR" "$STAGE/libexec/ghc-jvm/boot.jar.producer-sha256" \
+    || fail "cannot copy producer sidecar into staging"
+  cmp -s "$BOOT_SIDECAR" "$STAGE/libexec/ghc-jvm/boot.jar.producer-sha256" \
+    || fail "staged producer sidecar differs from the supplied producer sidecar"
+fi
 rm -rf -- "$STAGE/.incoming"
 copy_tree "$RTS" "$STAGE/libexec/ghc-jvm/rts-classes" || fail "cannot copy RTS classes into staging"
 copy_file "$BCPROV" "$STAGE/libexec/ghc-jvm/deps/bcprov-jdk18on-1.83.jar" || fail "cannot copy bcprov jar into staging"
@@ -370,6 +432,10 @@ copy_tree "$LICENSES" "$STAGE/libexec/ghc-jvm/licenses" || fail "cannot copy lic
 if [ -x "$STAGE/bin/ghc" ] && cmp -s "$EXE_ABS" "$STAGE/bin/ghc"; then :; else fail "staged bin/ghc failed verification"; fi
 [ -s "$STAGE/libexec/ghc-jvm/lib/settings" ] || fail "staged lib does not resolve to the pinned libdir"
 [ -s "$STAGE/libexec/ghc-jvm/boot.jar" ] || fail "staged boot.jar is missing or empty"
+if [ "$BOOT_SIDECAR_SHIP" -eq 1 ]; then
+  validate_producer_sidecar "$STAGE/libexec/ghc-jvm/boot.jar.producer-sha256" \
+    "$STAGE/bin/ghc" "$STAGE/libexec/ghc-jvm/boot.jar"
+fi
 [ -s "$STAGE/libexec/ghc-jvm/rts-classes/ghcjvm/rts/JarMain.class" ] || fail "staged rts-classes lacks JarMain.class"
 [ -s "$STAGE/libexec/ghc-jvm/deps/bcprov-jdk18on-1.83.jar" ] || fail "staged bcprov jar is missing or empty"
 [ "$(sha256_of "$STAGE/libexec/ghc-jvm/deps/bcprov-jdk18on-1.83.jar")" = "$BCPROV_PINNED_SHA256" ] \
@@ -430,6 +496,9 @@ else
   publish_one "$STAGE/bin/ghc" "$PREFIX/bin/ghc"
   publish_one "$STAGE/libexec/ghc-jvm/lib" "$LIBEXEC/lib"
   publish_one "$STAGE/libexec/ghc-jvm/boot.jar" "$LIBEXEC/boot.jar"
+  if [ "$BOOT_SIDECAR_SHIP" -eq 1 ]; then
+    publish_one "$STAGE/libexec/ghc-jvm/boot.jar.producer-sha256" "$LIBEXEC/boot.jar.producer-sha256"
+  fi
   publish_one "$STAGE/libexec/ghc-jvm/rts-classes" "$LIBEXEC/rts-classes"
   publish_one "$STAGE/libexec/ghc-jvm/deps/bcprov-jdk18on-1.83.jar" "$LIBEXEC/deps/bcprov-jdk18on-1.83.jar"
   publish_one "$STAGE/libexec/ghc-jvm/nativedir" "$LIBEXEC/nativedir"
@@ -441,6 +510,9 @@ if [ -s "$LIBEXEC/lib/settings" ] && [ -s "$LIBEXEC/boot.jar" ] \
   && [ -s "$LIBEXEC/rts-classes/ghcjvm/rts/JarMain.class" ] \
   && [ -s "$LIBEXEC/deps/bcprov-jdk18on-1.83.jar" ] \
   && [ -s "$LIBEXEC/nativedir/native.json" ]; then :; else fail "installed layout failed post-publish verification"; fi
+if [ "$BOOT_SIDECAR_SHIP" -eq 1 ]; then
+  validate_producer_sidecar "$LIBEXEC/boot.jar.producer-sha256" "$PREFIX/bin/ghc" "$LIBEXEC/boot.jar"
+fi
 
 # Published and verified: disarm rollback, drop the staging skeleton.
 PUBLISHED=(); PUBLISHED_INO=(); CREATED_DIRS=(); FRESH_PUBLISHED=0; FRESH_INO=""; trap - EXIT INT TERM
