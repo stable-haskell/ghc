@@ -1520,9 +1520,31 @@ mapParJobs jobs f xs
 -- through -i. A diagnostic must end the compilation: trying the bootstrap
 -- frontend after a GHC error could change the meaning of the same source.
 -- Older bootstrap compilers lack the pinned STG API.
+-- Note [Warm daemon capture stays in-process]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The one-shot CLI door renders an already-reported GHC failure once
+-- and exits ('cliCaptureAbort' below; see Note [Already reported load
+-- failures] in GHC.Driver.MstgCapture). The resident @--daemon@ warm
+-- loop must never inherit that callback: 'finishPlanned' loads through
+-- 'loadInputsWith' with the library callback (@const (pure ())@, as in
+-- 'captureDriverSources'), so a failed capture returns 'Left', the
+-- daemon replies one @error:@ line, and the sealed warm cache is
+-- retained untouched. Wrapping the warm load in a catch-all @try@
+-- instead would also swallow unrelated faults; threading the callback
+-- isolates exactly the reported-failure path. Every other
+-- 'loadInputs'\/'captureSources' caller is a one-shot CLI process
+-- ending in 'eitherOrRefuse' and keeps the CLI callback unchanged.
+cliCaptureAbort :: Maybe String -> IO ()
+cliCaptureAbort message =
+  mapM_ (hPutStrLn stderr) message >> hFlush stderr >> exitFailure
+
 captureSources :: CompileCfg -> [FilePath] -> IO (Either String [MstgModule])
+captureSources = captureSourcesWith cliCaptureAbort
+
+captureSourcesWith :: (Maybe String -> IO ()) -> CompileCfg -> [FilePath]
+                   -> IO (Either String [MstgModule])
 #if __GLASGOW_HASKELL__ >= 914
-captureSources cfg paths = do
+captureSourcesWith onLoadFailure cfg paths = do
   libdir <- libdirCandidates >>= pickLibdir >>= canonPath
   let dirs = dedupDirs (ccIncludeDirs cfg ++ map takeDirectory paths ++ ["."])
       pkgFlags = concatMap (\db -> ["-package-db", db]) (ccPkgDbs cfg)
@@ -1538,11 +1560,11 @@ captureSources cfg paths = do
       flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags
       mode = if ccCheckMain cfg || (ccBootJar cfg /= Nothing && not (ccBootArchive cfg))
                then Executable else Library
-  -- See Note [Already reported load failures] in GHC.Driver.MstgCapture.
-  let abort message = mapM_ (hPutStrLn stderr) message >> hFlush stderr >> exitFailure
-  captureWith mode abort libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
+  -- See Note [Already reported load failures] in GHC.Driver.MstgCapture
+  -- and Note [Warm daemon capture stays in-process] above.
+  captureWith mode onLoadFailure libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
 #else
-captureSources cfg paths
+captureSourcesWith _onLoadFailure cfg paths
   | ccMainIs cfg /= Nothing =
       pure (Left "-main-is needs the pinned GHC 9.14 frontend (capture unavailable)")
   | otherwise = do
@@ -1564,14 +1586,18 @@ captureSources cfg paths
 -- | Preserve the order of serialized inputs and contiguous source groups.
 -- See Note [Source capture in the unified driver].
 loadInputs :: CompileCfg -> [FilePath] -> TargetProfile -> IO (Either String [MstgModule])
-loadInputs _cfg [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
-loadInputs cfg paths prof = go [] paths
+loadInputs = loadInputsWith cliCaptureAbort
+
+loadInputsWith :: (Maybe String -> IO ()) -> CompileCfg -> [FilePath] -> TargetProfile
+               -> IO (Either String [MstgModule])
+loadInputsWith _onLoadFailure _cfg [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
+loadInputsWith onLoadFailure cfg paths prof = go [] paths
   where
     go acc [] = pure (Right (reverse acc))
     go acc (p : rest)
       | isHsInput p = do
           let (run, more) = span isHsInput (p : rest)
-          result <- captureSources cfg run
+          result <- captureSourcesWith onLoadFailure cfg run
           case result of
             Left e -> pure (Left e)
             Right modules -> go (reverse modules ++ acc) more
@@ -3276,7 +3302,10 @@ warmCompile mtarget files cache = do
               -- the reported sets stay the planner's cached/compiled.
               compileMods = if hasEntry compileMods0 || not (hasEntry topo)
                             then compileMods0 else topo
-          loaded <- loadInputs defaultCompileCfg (map modPath compileMods) (targetProfile TargetJvmJar)
+          -- Library failure callback only (see Note [Warm daemon
+          -- capture stays in-process]): a reported GHC failure returns
+          -- 'Left' below instead of exiting this resident daemon.
+          loaded <- loadInputsWith (const (pure ())) defaultCompileCfg (map modPath compileMods) (targetProfile TargetJvmJar)
           case loaded of
             Left e -> pure ([singleLine ("error: compile failed: " ++ e)], oldCache)
             Right modules -> do
