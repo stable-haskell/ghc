@@ -12,10 +12,12 @@ and the source chain really applies it: GhcdMain ``frontendFlag``
 admits ``"-v0"`` into ``ccFrontendFlags``, ``captureSources``
 forwards those flags, and ``MstgCapture`` parses them (after its
 own ``-v0`` default) with ``parseDynamicFlags`` -- GHC verbosity 0
-is errors and warnings only, so warnings survive.  Negative (-):
-every other verbosity spelling (``-v``, ``-v1``, ``-v00``, ...),
-attached/glued forms, malformed warning-suppression ``-w0`` and ``-v0``
-without a source all fail closed.  Behavioural via public
+is errors and warnings only, so warnings survive.  The levels
+``-v``/``-v1``/``-v2``/``-v3`` are now forwarded verbatim too
+(flags128 owns that lane; converted here to preservation).
+Negative (-): every other verbosity spelling (``-v4``, ``-v5``,
+``-v00``, ...), attached/glued forms, malformed warning-suppression
+``-w0`` and ``-v0`` without a source all fail closed.  Behavioural via public
 ``production_argv`` plus read-only source-chain assertions."""
 from __future__ import annotations
 import os, sys, tempfile, unittest
@@ -69,13 +71,21 @@ class ProductionQuiet108Test(unittest.TestCase):
         flags = ["-c", "-v0", "-Wunused-imports", "-w", "Main.hs"]
         self.assertEqual(self.translate(flags)[5:], flags)
 
+    def test_positive_levels_preserved_verbatim(self):
+        # -v/-v1/-v2/-v3 forwarded since flags128; exact verbatim.
+        for flag in ("-v", "-v1", "-v2", "-v3"):
+            with self.subTest(flag=flag):
+                self.assertEqual(self.translate(["-c", "Main.hs", flag])[5:],
+                                 ["-c", "Main.hs", flag])
     def test_negative_other_verbosity_spellings_refuse(self):
-        for bad in ("-v", "-v1", "-v2", "-v3", "-v00", "-v0x", "-verbose",
+        for bad in ("-v4", "-v5", "-v00", "-v0x", "-verbose",
                     "--verbose", "-v-0", "-v0Main.hs", "-w0"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.translate(["-c", bad, "Main.hs"])
     def test_negative_v0_without_source_or_with_bad_flag_refuses(self):
-        for args in (["-v0", "-c"], ["-v0", "-c", "Missing.hs", "-v1"],
+        # MissingModule (not .hs): root resolution fails on the
+        # missing source itself; -v1 is supported, not the refusal.
+        for args in (["-v0", "-c"], ["-v0", "-c", "MissingModule", "-v1"],
                      ["-v0", "-c", "Main.hs", "--bogus"]):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.translate(args)

@@ -599,6 +599,10 @@ validateBackpackRest recipe = go
       | a `elem` ["-O", "-O0", "-O1", "-O2", "-hide-all-packages"] = go rest
       | Just v <- stripPrefix "-package=" a
       , validPkgName v = go rest
+      -- Verbosity levels above 0 ride the --make door only; the
+      -- Backpack door keeps its previous grammar (mirrors the
+      -- Python lane, which refuses them there).
+      | a `elem` ["-v", "-v1", "-v2", "-v3"] = refuse a
       | frontendFlag a = go rest
       | otherwise = refuse a
 
@@ -1273,16 +1277,23 @@ dynamicTooArgRefusal a
 -- claimed to lint anything here. Core\/STG linting above is the real,
 -- in-session effect.
 --
--- @-v0@ (exact spelling only; @-v@, @-v1@, ... refuse as unknown
--- flags) likewise forwards through 'ccFrontendFlags' into the
--- pinned session's @parseDynamicFlags@, where GHC's @-v@ flag
--- (@OptIntSuffix setVerbosity@) sets verbosity 0: errors and
--- warnings only (upstream Note [Verbosity levels]), so warning
--- diagnostics are preserved while progress chatter is suppressed.
+-- @-v0@ and the bare @-v@ \/ @-v1@ \/ @-v2@ \/ @-v3@ spellings
+-- (exact spellings only; @-v4@, @-v5@, @-v00@, @-v=1@, ... refuse
+-- as unknown flags) likewise forward through 'ccFrontendFlags'
+-- into the pinned session's @parseDynamicFlags@, where GHC's
+-- @-v@ flag (@OptIntSuffix setVerbosity@) sets the verbosity
+-- level: 0 is errors and warnings only, 1 prints the compiling
+-- herald per module, 2 is @-dshow-passes@, and bare @-v@ is 3
+-- (upstream Note [Verbosity levels] in @GHC.Driver.Session@,
+-- whose @setVerbosity@ defaults the bare form to 3).  Levels 4
+-- and 5 mean @-v -ddump-most@ \/ @-ddump-all@, whose Cmm\/asm
+-- dumps have no phase in source capture, so they stay refused
+-- rather than being accepted vacuously.  @T20030_test6@
+-- evidences @-v1@ (its golden is the twelve @Compiling@ lines).
 -- Capture already defaults to @-v0@ ahead of the forwarded flags
--- (@GHC.Driver.MstgCapture@), so a forwarded @-v0@ restates the
--- same level through the ordinary flag path rather than being
--- dropped or special-cased.
+-- (@GHC.Driver.MstgCapture@), so a forwarded level restates or
+-- overrides that default through the ordinary flag path, in argv
+-- order, rather than being dropped or special-cased.
 --
 -- @-w@ (exact spelling only; @-ww@, @-w\<payload\>@, ... refuse as
 -- unknown flags) likewise forwards through 'ccFrontendFlags' into
@@ -1402,7 +1413,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-fno-diagnostics-show-caret"
                           , "-fprint-error-index-links=never"
                           , "-Werror=compat", "-dno-debug-output"
-                          , "-v0", "-w" ]
+                          , "-v0", "-v", "-v1", "-v2", "-v3", "-w" ]
               || isWarningFlag a
 #else
 frontendFlag _ = False

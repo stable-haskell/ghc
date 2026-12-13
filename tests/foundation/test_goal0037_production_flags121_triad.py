@@ -110,9 +110,16 @@ class Flags121Compiler(InstalledCompilerFixture):
             ("kinds", "Kinds.hs", "{-# LANGUAGE PolyKinds #-}\nmodule Kinds where\nimport Data.Proxy\nidk :: Proxy a -> Proxy a\nidk x = x\n",
              "-ddump-types", "-fprint-explicit-kinds", b"TYPE SIGNATURES"),
             ("elab", "Elab.hs", "module Elab where\nx :: String\nx = show (1 :: Int)\n",
-             "-ddump-tc", "-fprint-typechecker-elaboration", None),
+             "-ddump-tc", "-fprint-typechecker-elaboration",
+             b"==================== Typechecker ===================="),
+            # Pinned GHC 9.14: Opt_D_dump_simpl dumps only CoreTidy
+            # (Config/Core/Lint coreDumpFlag), titled "Tidy Core"
+            # (Core/Opt/Pipeline/Types ppr CoreTidy).  The "Simplifier"
+            # pass (CoreDoSimplify) requires -dverbose-core2core.
+            # Upstream goldens T22375/ExposeOverloaded/T18052a confirm.
             ("supp", "Supp.hs", "module Supp where\n{-# INLINE inc #-}\ninc :: Int -> Int\ninc x = x + 1\nuse :: Int\nuse = inc 41\n",
-             "-ddump-simpl", "-dsuppress-unfoldings", b"Simplifier")]
+             "-ddump-simpl", "-dsuppress-unfoldings",
+             b"==================== Tidy Core ====================")]
         for name, fn, src, dump, flag, needle in cases:
             with self.subTest(flag=flag):
                 base = ["-c", fn, "-O", "-dsuppress-uniques", dump, "-o", "Out.jar"]
@@ -122,6 +129,18 @@ class Flags121Compiler(InstalledCompilerFixture):
                      "-o", "Out.jar"], "Out.jar")
                 if needle: self.assertIn(needle, plain + withflag)
                 self.assertNotEqual(plain, withflag)
+                if name == "supp":
+                    # Regression: -ddump-simpl never titles a pass
+                    # "Simplifier" (that pass needs -dverbose-core2core).
+                    self.assertNotIn(b"Simplifier", plain + withflag)
+                    # -dsuppress-unfoldings (Core/Ppr pp_tmpl): the
+                    # StableUser unfolding template "Tmpl=" vanishes,
+                    # while the Unf={...Guidance=} record remains.
+                    # Golden T22375 (-dsuppress-unfoldings): no Tmpl=.
+                    self.assertIn(b"Tmpl=", plain)
+                    self.assertNotIn(b"Tmpl=", withflag)
+                    self.assertIn(b"Unf={", withflag)
+                    self.assertIn(b"Guidance=", withflag)
                 self.assertIn(b"idk" if name == "kinds" else b"x" if name == "elab" else b"inc", withflag)
 
 if __name__ == "__main__":

@@ -835,11 +835,17 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             preserved.append(token)
         elif token in ("-O", "-O0", "-O1", "-O2"):
             preserved.append(token)
-        elif token == "-v0":
-            # Exact spelling only: forwarded verbatim to GhcdMain's
+        elif token in ("-v0", "-v", "-v1", "-v2", "-v3"):
+            # Exact spellings only: forwarded verbatim to GhcdMain's
             # frontendFlag whitelist, whose ccFrontendFlags reach the
-            # pinned session's parseDynamicFlags (verbosity 0:
-            # errors and warnings only, never other levels).
+            # pinned session's parseDynamicFlags in argv order after
+            # capture's own -v0 default, so the last level wins exactly
+            # as GHC parses it (bare -v is level 3).  Levels 0-3 are
+            # the pinned Session.hs Note [Verbosity levels] frontend
+            # levels; -v1 is evidenced by T20030_test6's Compiling
+            # golden.  -v4/-v5 mean -ddump-most/-ddump-all (Cmm/asm
+            # dumps with no capture phase here) and stay refused, as
+            # do glued forms (-v00, -v=1, -v1x).
             preserved.append(token)
         elif token == "-w":
             # Exact spelling only: forwarded verbatim in argv order
