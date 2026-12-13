@@ -268,7 +268,8 @@ import PkgCasHash (sha256, toHexLower)
 import JvmEmitVerify (verifyClassesAgainst, verifyProductionAbiClasses)
 import JvmProductionLower (ArchiveTimer (..), CheckedCBinding, archiveTimingEvent, lowerProductionArchive, lowerProductionArchiveWith, lowerProductionArchiveWithCheckedC, lowerProductionArchiveWithTimed, lowerProductionArchiveWithTimedCheckedC, parseCheckedCBinding, productionHostClass, lowerProductionModule, prodClasses, productionJar)
 import JvmProductionBootIndex (readProductionBootIndex)
-import JvmProductionExecutable (packageProductionExecutableSnapshot)
+import JvmProductionExecutable (packageProductionExecutableSnapshot,
+                               packageProductionExecutableSnapshotWithPrimBounds)
 import ExecutableJarAssembler (ExecutableJarSpec (..))
 import JvmProductionJarInputs (ProductionJarSnapshot (..), loadPinnedProductionJarSnapshot)
 import qualified LinkMetadata as LM
@@ -818,6 +819,34 @@ jdkVersionMajor txt = case [v | line <- lines txt
                    ds -> Just ds
   [] -> Nothing
 
+-- Note [Prim-bounds marker verdict]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Both spellings ride 'frontendFlag' (and, on the @--run@ door,
+-- 'runFrontendFlag') verbatim and in argv order into
+-- @ccFrontendFlags@, so the pinned frontend's own parse validates
+-- them and applies them last-wins exactly as upstream. The
+-- executable-packaging verdict is the same last-wins fold over
+-- that recorded list -- never an @elem@ probe, which would arm
+-- the marker after a later @-fno-check-prim-bounds@. Only the
+-- boot-app executable doors (single-file and @--make@, the latter
+-- being what @--run@ synthesizes) consume the verdict, baking
+-- the existing @JarMain@ marker row through
+-- 'JvmProductionExecutable' (See Note [In-JAR prim-bounds marker
+-- row] there); library\/compile-only doors and the serialized
+-- pipe door package nothing executable and stay marker-free, so
+-- the typecheck-only @-fno-code@ lane never contradicts an
+-- executable marker -- the flag there is GHC-validated frontend
+-- state only, exactly like every other 'frontendFlag' toggle.
+-- Per-source @OPTIONS_GHC@ pragmas are not folded (the retired
+-- split lane read argv only, alike here); the argv verdict is
+-- the contract.
+primBoundsVerdict :: [String] -> Bool
+primBoundsVerdict = foldl step False
+  where
+    step _ "-fcheck-prim-bounds" = True
+    step _ "-fno-check-prim-bounds" = False
+    step acc _other = acc
+
 -- | Narrow frontend allowlist for the @--run@ door: language
 -- extensions, warning controls, and the diagnostic-shaping flags
 -- from 'frontendFlag' that neither dump, write output files, nor
@@ -837,6 +866,7 @@ runFrontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                              , "-fpolymorphic-specialisation", "-fno-polymorphic-specialisation"
                              , "-fforce-recomp", "-fno-force-recomp"
                              , "-fhide-source-paths", "-fno-hide-source-paths"
+                             , "-fcheck-prim-bounds", "-fno-check-prim-bounds"
                              , "-fdiagnostics-show-caret", "-fprint-explicit-kinds"
                              , "-fprint-typechecker-elaboration", "-fdefer-type-errors"
                              , "-fno-max-valid-hole-fits", "-fno-show-error-context"
@@ -1797,6 +1827,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-fpolymorphic-specialisation", "-fno-polymorphic-specialisation"
                           , "-fforce-recomp", "-fno-force-recomp"
                           , "-fhide-source-paths", "-fno-hide-source-paths"
+                          , "-fcheck-prim-bounds", "-fno-check-prim-bounds"
                           , "-fdiagnostics-show-caret", "-fprint-explicit-kinds"
                           , "-fprint-typechecker-elaboration", "-fdefer-type-errors"
                           , "-fno-max-valid-hole-fits", "-fno-show-error-context"
@@ -2857,7 +2888,9 @@ targetCompileMain mroot raw = do
             -- for -main-is (default Main), never a renamed module.
             let snap' = snap {pjsSpec = (pjsSpec snap)
                   {ejsEntryModuleName = mainIsDeclaringModule (ccMainIs cfg)}}
-            packaged <- eitherOrRefuse (packageProductionExecutableSnapshot snap' modules appJar)
+            -- See Note [Prim-bounds marker verdict].
+            packaged <- eitherOrRefuse (packageProductionExecutableSnapshotWithPrimBounds
+                                          (primBoundsVerdict (ccFrontendFlags cfg)) snap' modules appJar)
             pure [TargetArtifact TargetJvmJar packaged m0]
           [] -> refuseBackend "--boot-jar: no input modules" >> exitFailure
         _other -> refuseBackend "--boot-jar app mode: missing boot index or executable spec" >> exitFailure
@@ -3519,7 +3552,9 @@ makeMain mroot raw = do
               -- See Note [Goal 0037 -main-is production entry].
               let snap' = snap {pjsSpec = (pjsSpec snap)
                     {ejsEntryModuleName = mainIsDeclaringModule (ccMainIs cfg)}}
-              packaged <- eitherOrRefuse (packageProductionExecutableSnapshot snap' modules appJar)
+              -- See Note [Prim-bounds marker verdict].
+              packaged <- eitherOrRefuse (packageProductionExecutableSnapshotWithPrimBounds
+                                            (primBoundsVerdict (ccFrontendFlags cfg)) snap' modules appJar)
               pure [TargetArtifact TargetJvmJar packaged m0]
             [] -> refuseBackend "--boot-jar: no input modules" >> exitFailure
           _other -> refuseBackend "--boot-jar app mode: missing boot index or executable spec" >> exitFailure

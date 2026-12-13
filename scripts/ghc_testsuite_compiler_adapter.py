@@ -1226,7 +1226,8 @@ _KEEP_FILES_FLAGS = (
 # frontend. Neighboring ``-f`` toggles and
 # ``-fexternal-interpreter`` stay refused.
 _CODEGEN_TOGGLES = (
-    "-fcheck-prim-bounds", "-funoptimized-core-for-interpreter",
+    "-fcheck-prim-bounds", "-fno-check-prim-bounds",
+    "-funoptimized-core-for-interpreter",
 )
 
 # Note [Adapter -fobject-code production mode]

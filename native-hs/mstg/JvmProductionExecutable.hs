@@ -33,6 +33,7 @@
 module JvmProductionExecutable
   ( packageProductionExecutable
   , packageProductionExecutableSnapshot
+  , packageProductionExecutableSnapshotWithPrimBounds
   , productionEntryRows
   ) where
 
@@ -55,6 +56,26 @@ refuse why = Left ("production-executable: " ++ why)
 -- @JarMain@ pin it.
 entryRecordPath :: FilePath
 entryRecordPath = "META-INF/ghcjvm/entry.json"
+
+-- Note [In-JAR prim-bounds marker row]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The existing @JarMain@ marker contract: a compile whose
+-- last-wins @-fcheck-prim-bounds@ verdict (see GhcdMain Note
+-- [Prim-bounds marker verdict]) is on bakes exactly one marker
+-- row, path and bytes pinned by @JarMain.PRIM_BOUNDS_MARKER@
+-- \/ @PRIM_BOUNDS_MARKER_BYTES@ and by the testsuite wrapper, so
+-- @java -jar@ arms @ghcjvm.checkPrimBounds@ and the RTS maps a
+-- bounds fault to exit 134 instead of the unchecked fault exit.
+-- No new entry kind is introduced: the row rides the ordinary
+-- user-rows assembly beside @entry.json@, and duplicates refuse
+-- here before assembly (the assembler and @JarMain@ refuse
+-- duplicates downstream as well). Off verdicts bake nothing, so
+-- library and unchecked JARs are byte-unchanged.
+primBoundsMarkerPath :: FilePath
+primBoundsMarkerPath = "META-INF/ghc-jvm-check-prim-bounds"
+
+primBoundsMarkerText :: String
+primBoundsMarkerText = "check-prim-bounds\n"
 
 -- | The exact synthetic root identity (mirrors the Java
 -- @JarMain.checkEntryRecord@ \/ @Linker.rootMain@ rule).
@@ -85,12 +106,22 @@ packageProductionExecutable spec modules archive
 -- 'JvmProductionJarInputs'). Pure and total.
 packageProductionExecutableSnapshot
   :: ProductionJarSnapshot -> [MstgModule] -> BS.ByteString -> Either String BS.ByteString
-packageProductionExecutableSnapshot snap modules archive
+packageProductionExecutableSnapshot snap modules archive =
+  packageProductionExecutableSnapshotWithPrimBounds False snap modules archive
+
+-- | Snapshot packaging with the prim-bounds verdict threaded in:
+-- 'True' bakes the @JarMain@ marker row (See Note [In-JAR
+-- prim-bounds marker row]); 'False' is exactly the historical
+-- 'packageProductionExecutableSnapshot'. Pure and total.
+packageProductionExecutableSnapshotWithPrimBounds
+  :: Bool -> ProductionJarSnapshot -> [MstgModule] -> BS.ByteString -> Either String BS.ByteString
+packageProductionExecutableSnapshotWithPrimBounds primBounds snap modules archive
   | ejsEntrySymbol (pjsSpec snap) /= "main" =
       refuse ("entry symbol \"" ++ ejsEntrySymbol (pjsSpec snap)
         ++ "\" is not the recorded synthetic main (a raw user action is never substituted)")
   | otherwise = do
-      rows <- productionEntryRows modules (ejsEntryModuleName (pjsSpec snap)) archive
+      rows <- productionEntryRowsWithPrimBounds primBounds modules
+                (ejsEntryModuleName (pjsSpec snap)) archive
       assembleUserRowsJarCachedBytes (pjsCache snap) True rows
 
 -- | Validate a production user archive for the requested declaring
@@ -98,7 +129,16 @@ packageProductionExecutableSnapshot snap modules archive
 -- Pure and total: every malformed, legacy, unpaired, duplicate or
 -- root-less input refuses with 'Left'.
 productionEntryRows :: [MstgModule] -> String -> BS.ByteString -> Either String [(FilePath, BS.ByteString)]
-productionEntryRows modules requestedModule archive
+productionEntryRows modules requestedModule archive =
+  productionEntryRowsWithPrimBounds False modules requestedModule archive
+
+-- | 'productionEntryRows' with the prim-bounds verdict threaded
+-- in (See Note [In-JAR prim-bounds marker row]): 'True' appends
+-- exactly one marker row after the entry record and refuses if
+-- the rows already carry that path; 'False' adds nothing. Pure
+-- and total.
+productionEntryRowsWithPrimBounds :: Bool -> [MstgModule] -> String -> BS.ByteString -> Either String [(FilePath, BS.ByteString)]
+productionEntryRowsWithPrimBounds primBounds modules requestedModule archive
   | null requestedModule = refuse "empty requested main module"
   | otherwise = do
       manifests <- readProductionBootIndex archive
@@ -107,8 +147,18 @@ productionEntryRows modules requestedModule archive
       entryBytes <- entryText root >>= encodeUtf8
       rows <- archiveRows archive
       case [path | (path, _) <- rows, path == entryRecordPath] of
-        [] -> Right (sortOn fst rows ++ [(entryRecordPath, entryBytes)])
+        [] -> do
+          extra <- markerRows rows
+          Right (sortOn fst rows ++ [(entryRecordPath, entryBytes)] ++ extra)
         (bad : _) -> refuse ("archive already carries an entry record at \"" ++ bad ++ "\"")
+  where
+    markerRows rows =
+      case [path | (path, _) <- rows, path == primBoundsMarkerPath] of
+          [] | not primBounds -> Right []
+          [] -> do
+            bytes <- encodeUtf8 primBoundsMarkerText
+            Right [(primBoundsMarkerPath, bytes)]
+          (bad : _) -> refuse ("archive already carries a prim-bounds marker at \"" ++ bad ++ "\"")
 
 -- | The archive's own rows, in path order. The boot index has
 -- already refused every non-STORED, unpaired or unsupported entry,

@@ -108,6 +108,13 @@ _FRONTEND_F = frozenset({
     "-fdefer-out-of-scope-variables", "-fdefer-diagnostics",
     "-fenable-th-splice-warnings", "-fprint-explicit-runtime-reps",
     "-fprint-expanded-synonyms", "-fprint-equality-relations",
+    # Exact prim-bounds toggles (CheckBounds rows): both spellings
+    # ride verbatim and in order; GhcdMain's last-wins fold over
+    # ccFrontendFlags decides the in-JAR marker (see GhcdMain
+    # Note [Prim-bounds marker verdict]). Neither spelling is a
+    # code-mode selector: beside -fno-code they stay on the
+    # typecheck-only lane and bake no marker there.
+    "-fcheck-prim-bounds", "-fno-check-prim-bounds",
 })
 # -frefinement-level-hole-fits=<decimal> (typecheck refinement rows):
 # the adapter _REFINEMENT_LEVEL_RE grammar (GHC intSuffix
