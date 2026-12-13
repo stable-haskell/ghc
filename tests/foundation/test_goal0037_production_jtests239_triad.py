@@ -18,7 +18,12 @@ public class JTests239Probe {
   public static void main(String[] a) throws Exception {
     var files = new HashMap<String, byte[]>();
     files.put("hs/main/A.link.json", a[0].getBytes(StandardCharsets.UTF_8));
-    try { new Linker(files); System.out.println("accepted"); }
+    // Linker(Map) declares only Refused/Json.Refused, so a Loader.Rejected
+    // catch around it alone is a javac error (JDK 25). materializeAuxiliary
+    // and Loader.check declare Rejected; only then is the catch reachable.
+    try { new Linker(files).materializeAuxiliary();
+      if (a.length > 1) Loader.check("hs/main/A", "hs/main", a[1].getBytes(StandardCharsets.UTF_8));
+      System.out.println("accepted"); }
     catch (Linker.Refused e) { System.out.println("link: " + e.getMessage()); }
     catch (Loader.Rejected e) { System.out.println("loader: " + e.getMessage()); }
     catch (Json.Refused e) { System.out.println("json: " + e.getMessage()); }
@@ -76,10 +81,11 @@ class ProbeTest(unittest.TestCase):
         subprocess.run([javac, "-sourcepath", ROOT / "jvm/rts/src", "-d", cls.root, probe],
                        check=True, cwd=cls.root, timeout=300)
 
-    def probe(self, raw):
-        got = subprocess.run([self.java, "-Xverify:all", "-Xmx256m",
-                              "-XX:ActiveProcessorCount=2", "-cp", self.root,
-                              "JTests239Probe", raw],
+    def probe(self, raw, extra=None):
+        argv = [self.java, "-Xverify:all", "-Xmx256m",
+                "-XX:ActiveProcessorCount=2", "-cp", self.root,
+                "JTests239Probe", raw] + ([extra] if extra is not None else [])
+        got = subprocess.run(argv,
                              cwd=self.root, capture_output=True, text=True, timeout=60)
         self.assertEqual(got.returncode, 0, got.stderr)
         return got.stdout.strip()
@@ -87,6 +93,17 @@ class ProbeTest(unittest.TestCase):
     def test_regression_v3_builder_accepted_stale_v2_refused(self):
         self.assertEqual(self.probe(manifest(3)), "accepted")
         self.assertRegex(self.probe(manifest(2)), r"link: .*not a version 3 link manifest")
+
+    # Regression (hs240): setUpClass javac failed with "exception Rejected
+    # is never thrown" because the ctor-only try declared no Rejected.
+    # + valid v3 (no class bytes) accepted; - garbage class bytes refused
+    # by Loader alone, while a stale manifest still refuses as link first.
+    def test_regression_loader_distinguished(self):
+        self.assertEqual(self.probe(manifest(3)), "accepted")
+        self.assertRegex(self.probe(manifest(3), "not-a-class"),
+                         r"^loader: hs/main/A: does not parse: ")
+        self.assertRegex(self.probe(manifest(2), "not-a-class"),
+                         r"^link: .*not a version 3 link manifest")
 
     def test_positive_valid_v3_with_constructor(self):
         con = dict(id=dict(entity="constructor", unit="main", module="A", name="Pair", ns="d"),
