@@ -1,5 +1,12 @@
 # CURRENT — agent/muse/scheduling-current-20261104 (2026-11-04)
 
+## Pixel correctness after the cutover (2026-12-13)
+
+- Temurin first. Keep all 8,860 passing IDs in the stock normal run at `4a4557d83` in the denominator. Skips and missing cases stay open. Graal parity follows Temurin conformance. Performance tuning remains deferred.
+- `85d197944` fixes the staged recipe shim. It routed ordinary Haskell `-c` tests to the native companion, so the earlier 73 passes on this sample cannot establish JVM conformance. The production shim now executes the sandboxed compiler adapter for every test invocation.
+- The corrected baseline on the same 96 IDs yielded 25 expected passes, 63 unexpected failures, eight IDs without a normal-way result and zero framework failures. For this sample sort stock-passing `dir:test` IDs by SHA-256 of UTF-8 `pixel-normal-stock-4a4557d83/<ID>` and take the first 96. The newline-terminated list hashes to `ac91a7e86b35716430589658dacac52821166216b01c1a4fc38517c7e04f9140`. Run `scripts/pixel.sh temurin-jar@<revision> normal` with `-- --threads 2` and one `--only <test>` per ID. An eight-thread run hit sustained swapping on the 32 GiB Mac and was stopped.
+- Of 63 failures, 32 stopped at unsupported flags, 20 included GHC load failure messages and three rejected extensionless roots. Rebuild and retest before assigning fixes credit. The remaining cases include frontend diagnostics, capture, foreign calls and return-shape checks. Do not infer a safe forwarding signature from absent archive result metadata alone.
+
 ## Goal 0037 production cutover on master (2026-12-13)
 
 - Finish the unified compiler before the Temurin Pixel correctness sweep. Run Graal parity after Temurin reaches 100%. Defer performance work.
