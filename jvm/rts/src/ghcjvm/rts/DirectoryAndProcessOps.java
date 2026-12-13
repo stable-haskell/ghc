@@ -861,8 +861,10 @@ public final class DirectoryAndProcessOps {
   /*
    * Note [Process env and cwd edges]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-   * A null env inherits the parent environment (the historic legs);
-   * a non-null env REPLACES it (the System.Process CreateProcess
+   * A null env inherits the guest environment, including setenv and
+   * unsetenv. Materialize it explicitly. Passing a null envp to
+   * posix_spawnp on Linux can give the child an empty environment.
+   * A non-null env REPLACES it (the System.Process CreateProcess
    * `env = Just [...]` shape), validated whole before any spawn so a
    * malformed entry (null/empty key, '=' or NUL in a key, null or NUL
    * in a value) refuses closed with no partial child. A relative cwd
@@ -913,7 +915,7 @@ public final class DirectoryAndProcessOps {
         return null;
       }
     }
-    return new SpawnSpec(argv.clone(), dir, env);
+    return new SpawnSpec(argv.clone(), dir, env == null ? EnvOps.snapshotForChild() : env);
   }
 
   private static ProcessBuilder builderOrNull(
@@ -923,10 +925,8 @@ public final class DirectoryAndProcessOps {
       return null;
     }
     ProcessBuilder pb = new ProcessBuilder(spec.argv);
-    if (spec.env != null) {
-      pb.environment().clear();
-      pb.environment().putAll(spec.env);
-    }
+    pb.environment().clear();
+    pb.environment().putAll(spec.env);
     if (spec.cwdDir != null) {
       pb.directory(spec.cwdDir.toFile());
     }
@@ -1218,15 +1218,12 @@ public final class DirectoryAndProcessOps {
         throw new IllegalStateException("spawnattr sig setup");
       }
       java.lang.foreign.MemorySegment argvSeg = stringArray(arena, spec.argv);
-      java.lang.foreign.MemorySegment envSeg = java.lang.foreign.MemorySegment.NULL;
-      if (spec.env != null) {
-        String[] pairs = new String[spec.env.size()];
-        int i = 0;
-        for (Map.Entry<String, String> e : spec.env.entrySet()) {
-          pairs[i++] = e.getKey() + "=" + e.getValue();
-        }
-        envSeg = stringArray(arena, pairs);
+      String[] pairs = new String[spec.env.size()];
+      int i = 0;
+      for (Map.Entry<String, String> e : spec.env.entrySet()) {
+        pairs[i++] = e.getKey() + "=" + e.getValue();
       }
+      java.lang.foreign.MemorySegment envSeg = stringArray(arena, pairs);
       // posix_spawnp searches PATH for this file argument (argv[0] is
       // what the new program sees); a slash-less "/dev/null" here
       // would try to exec /dev/null and fail EACCES.

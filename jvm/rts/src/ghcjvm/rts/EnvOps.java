@@ -232,6 +232,24 @@ public final class EnvOps {
     }
   }
 
+  // Snapshot the same guest-visible environment for environ and child
+  // processes. The caller owns the copy and never holds the overlay
+  // lock while encoding strings or launching the child.
+  static Map<String, String> snapshotForChild() {
+    Map<String, String> merged = new TreeMap<>(System.getenv());
+    synchronized (OVERLAY_LOCK) {
+      for (String dead : TOMBSTONES) {
+        merged.remove(dead);
+      }
+      merged.putAll(OVERLAY);
+    }
+    if (merged.size() > MAX_ENV_ENTRIES) {
+      throw new IllegalStateException(
+          "REFUSED: environ with " + merged.size() + " entries over cap");
+    }
+    return merged;
+  }
+
   /**
    * Answers the {@code __hscore_environ} {@code char**} table: a fresh
    * FFM table of NUL-terminated {@code "name=value"} strings (host
@@ -248,17 +266,7 @@ public final class EnvOps {
    *     the entry or byte cap (fail closed, never truncated)
    */
   public static Addr environ() {
-    Map<String, String> merged = new TreeMap<>(System.getenv());
-    synchronized (OVERLAY_LOCK) {
-      for (String dead : TOMBSTONES) {
-        merged.remove(dead);
-      }
-      merged.putAll(OVERLAY);
-    }
-    if (merged.size() > MAX_ENV_ENTRIES) {
-      throw new IllegalStateException(
-          "REFUSED: environ with " + merged.size() + " entries over cap");
-    }
+    Map<String, String> merged = snapshotForChild();
     List<byte[]> entries = new ArrayList<>(merged.size());
     long total = 0;
     for (Map.Entry<String, String> e : merged.entrySet()) {
