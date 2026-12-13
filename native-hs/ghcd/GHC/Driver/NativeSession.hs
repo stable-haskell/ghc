@@ -1,6 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 --
+{-# LANGUAGE PackageImports #-}
+
 -- | In-process native compilation session over the pinned GHC 9.14
 -- @GHC.Driver.@ API: the stage1-to-stage2 self-host door for native
 -- object compilation, dependency generation and linking.
@@ -25,7 +27,9 @@ import Control.Monad (unless, when)
 import System.Exit (ExitCode, exitFailure)
 import Data.List (isPrefixOf)
 import qualified GHC as G
-import GHC.Driver.Backend (noBackend)
+-- The home GHC.Driver.Backend is the target registry. DynFlags
+-- needs the Backend value from the linked compiler library.
+import "ghc" GHC.Driver.Backend (noBackend)
 import GHC.Driver.DynFlags (DynFlags (..), GhcLink (..), GhcMode (..))
 import GHC.Driver.Env (hsc_logger)
 import GHC.Driver.Make (LoadHowMuch (..), load)

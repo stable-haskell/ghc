@@ -65,6 +65,7 @@ class ProductionNocode109Test(unittest.TestCase):
     def test_positive_haskell_chain_in_sources(self):
         session = (ROOT / "native-hs/ghcd/GHC/Driver/NativeSession.hs").read_text(encoding="utf-8")
         self.assertIn("(nativeSession, noCodeSession)", session)
+        self.assertIn('import "ghc" GHC.Driver.Backend (noBackend)', session)
         self.assertIn("validateNoCodeArgs", session)
         self.assertIn("backend = if forceNoCode then noBackend", session)
         self.assertIn("ghcLink = if exCompileOnly ex || forceNoCode then NoLink", session)
