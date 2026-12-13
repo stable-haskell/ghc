@@ -15,6 +15,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,7 +47,12 @@ class ClosureBootDedupTriadTests(unittest.TestCase):
             (cdir / "GHC.Internal.Types.jstg.json").write_text("{}", encoding="utf-8")
             (cdir / "Data.Extra.NonBoot.jstg.json").write_text('{"module":"Data.Extra.NonBoot"}', encoding="utf-8")
 
-            btc.ensure_testsuite_closure(bdir)
+            # This index-only fixture has no package source or compiler.
+            # Use just the two boot rows to avoid building unrelated packages.
+            boot = ("GHC.Internal.CString", "GHC.Internal.Types")
+            rows = [(name + ".jstg.json", "ghc-internal", "", name) for name in boot]
+            with patch.object(btc, "CLOSURE_SPECS", rows), patch.object(btc, "OOT_REQUIRED_CONTENT", {}):
+                btc.ensure_testsuite_closure(bdir)
 
             self.assertFalse((cdir / "GHC.Internal.CString.jstg.json").exists())
             self.assertFalse((cdir / "GHC.Internal.Types.jstg.json").exists())

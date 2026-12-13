@@ -51,19 +51,19 @@ class Closure40ProductionBootTest(unittest.TestCase):
 
     def test_regression_plain_argv_production_on_boot_archive(self):
         self.assertEqual(self.argv(), [
-            str(self.exe), "--target=jvm", "--rts-abi=production",
+            str(self.exe), "+RTS", "-M9600m", "-RTS", "--target=jvm", "--rts-abi=production",
             "--boot-archive", "-o", str(self.out), str(self.boot_doc),
             str(self.th_doc), str(self.closure_doc)])
         self.assertNotIn("--boot-jar", self.argv())
 
     def test_positive_companion_via_boot_jar_boot_docs_excluded(self):
         argv = self.argv(production_boot_jar=self.companion)
-        self.assertEqual(argv[:6], [str(self.exe), "--target=jvm",
+        self.assertEqual(argv[:9], [str(self.exe), "+RTS", "-M9600m", "-RTS", "--target=jvm",
                                     "--rts-abi=production", "--boot-archive",
                                     "--boot-jar", str(self.companion)])
         self.assertEqual(argv.count(str(self.companion)), 1)
         self.assertNotIn(str(self.boot_doc), argv)          # no duplicate boot classes
-        self.assertEqual(argv[6:], ["-o", str(self.out), str(self.th_doc),
+        self.assertEqual(argv[9:], ["-o", str(self.out), str(self.th_doc),
                                     str(self.closure_doc)])
         self.assertEqual(jar.production_boot_modules(self.companion), {PANIC, BASE})
 

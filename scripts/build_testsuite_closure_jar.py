@@ -76,6 +76,19 @@ behaviour; present-but-broken inputs rebuild-fail loudly (exit 1).
 # modules fail closed naming the exact missing items; no count is
 # asserted and no fallback lane exists. Reduced fixtures that never
 # configure a companion, and the java-compiler lane, are unchanged.
+#
+# Note [climit79 production compile bounds]: the production
+# (``exe-ghc``) closure compile is one bounded subprocess invocation:
+# CPU 1260 s via ``RLIMIT_CPU`` in the child, wall min(existing
+# timeout, 1290 s), and RTS heap ``+RTS -M9600m -RTS`` in its argv.
+# No limit is ever raised: a stricter inherited CPU rlimit or a
+# stricter existing wall timeout is retained (see
+# ``effective_exe_wall_timeout_secs`` / ``_effective_cpu_limit``), and
+# any outer sandbox wrapping this script is untouched. Publication
+# is fail-closed: the jar and its digest are published as a pair
+# only after a successful, verified compile, staged via same-
+# directory temps; any failure leaves no partial published jar or
+# digest (a failed jar replace leaves the prior pair intact).
 """
 from __future__ import annotations
 
@@ -89,6 +102,11 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+
+try:
+    import resource
+except ImportError:  # non-POSIX hosts: exe CPU bound unavailable
+    resource = None  # type: ignore[assignment]
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -106,6 +124,14 @@ CLOSURE_JAR_NAME = "closure-archive.jar"
 CLOSURE_DIGEST_NAME = "closure-archive.digest"
 REFUSAL_AUDIT_NAME = "closure-archive.refusals.json"
 BUILD_TIMEOUT_SECS = 1800
+# Note [climit79 production compile bounds]: caps for the single
+# production (exe-ghc) compile subprocess. The 1800 s legacy wall
+# timeout alone overruns the CPU cap; the exe lane therefore uses
+# min(BUILD_TIMEOUT_SECS, EXE_WALL_LIMIT_SECS), retaining any
+# stricter existing timeout, and never raises a limit.
+EXE_CPU_LIMIT_SECS = 1260
+EXE_WALL_LIMIT_SECS = 1290
+EXE_RTS_HEAP_LIMIT = "-M9600m"
 
 # Note [Closure refusal audit]: the compiler diagnoses one
 # ``ghc-jvm-compiler: <module>: refused <binding>: <reason>`` line per
@@ -143,6 +169,122 @@ def resolve_production_boot_jar(explicit=None, env=None) -> Path | None:
         PRODUCTION_BOOT_JAR_ENV, "")
     raw = str(raw).strip()
     return Path(raw) if raw else None
+
+
+def effective_exe_wall_timeout_secs(existing_timeout_secs=BUILD_TIMEOUT_SECS) -> int:
+    """Wall timeout for the production compile: min(existing, 1290).
+
+    A stricter existing timeout is retained; a looser one (the
+    legacy 1800 s ``BUILD_TIMEOUT_SECS``) is capped at
+    ``EXE_WALL_LIMIT_SECS``. Non-positive existing timeouts refuse
+    (``ValueError``) rather than disabling the bound.
+    """
+    if existing_timeout_secs <= 0:
+        raise ValueError(
+            f"existing wall timeout must be positive: {existing_timeout_secs!r}")
+    return min(int(existing_timeout_secs), EXE_WALL_LIMIT_SECS)
+
+
+def _effective_cpu_limit(soft, hard) -> tuple[int, int]:
+    """(soft, hard) CPU rlimit: min(1260, any finite inherited limit)."""
+    infinity = resource.RLIM_INFINITY if resource is not None else -1
+    effective = EXE_CPU_LIMIT_SECS
+    for value in (soft, hard):
+        if value != infinity and 0 <= value < effective:
+            effective = value
+    return (effective, effective)
+
+
+def _apply_exe_cpu_limit() -> None:
+    """Child ``preexec_fn``: cap CPU by RLIMIT_CPU, never raising it.
+
+    Runs in the forked compiler child before exec. An inherited
+    stricter soft/hard limit is retained via ``_effective_cpu_limit``;
+    failure to read or set the limit propagates and fails the spawn
+    closed instead of running unbounded.
+    """
+    if resource is None or not hasattr(resource, "RLIMIT_CPU"):
+        return
+    soft, hard = resource.getrlimit(resource.RLIMIT_CPU)
+    resource.setrlimit(resource.RLIMIT_CPU, _effective_cpu_limit(soft, hard))
+
+
+def run_exe_compile(argv, *, wall_timeout_secs=BUILD_TIMEOUT_SECS):
+    """Run the single production compile with CPU + wall bounds.
+
+    One ``subprocess.run`` of the exact ``exe_closure_argv``: wall
+    ``effective_exe_wall_timeout_secs(wall_timeout_secs)``, CPU
+    ``EXE_CPU_LIMIT_SECS`` (retaining stricter inherited rlimits).
+    The RTS heap cap rides the argv itself (see ``exe_closure_argv``).
+    """
+    timeout = effective_exe_wall_timeout_secs(wall_timeout_secs)
+    preexec = (_apply_exe_cpu_limit
+               if resource is not None and hasattr(resource, "RLIMIT_CPU")
+               else None)
+    return subprocess.run(argv, capture_output=True, text=True,
+                          timeout=timeout, preexec_fn=preexec)
+
+
+def _remove_quietly(path) -> None:
+    try:
+        Path(path).unlink()
+    except OSError:
+        pass
+
+
+def _write_text_atomic(path, text: str) -> None:
+    """Write ``text`` to ``path`` via a same-directory temp + rename.
+
+    On any failure the temp is removed and ``path`` is untouched
+    (no partial/truncated file is ever published).
+    """
+    path = Path(path)
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp",
+                                     dir=path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.replace(tmp_path, path)
+    except BaseException:
+        _remove_quietly(tmp_path)
+        raise
+
+
+def _publish_jar_and_digest(tmp_jar, jar_path, digest_path, fingerprint: str) -> None:
+    """Publish the jar+digest pair, or leave no partial pair.
+
+    The digest is staged to a same-directory temp first. If the jar
+    replace fails, the staged digest is dropped and any prior
+    jar+digest pair remains intact. If the digest replace fails
+    after the jar landed, both published paths are withdrawn so a
+    jar without its matching digest (or vice versa) is never left
+    behind; the next run simply rebuilds.
+    """
+    jar_path, digest_path = Path(jar_path), Path(digest_path)
+    fd, tmp_name = tempfile.mkstemp(prefix=digest_path.name + ".",
+                                     suffix=".tmp", dir=digest_path.parent)
+    digest_tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(fingerprint + "\n")
+    except BaseException:
+        _remove_quietly(digest_tmp)
+        _remove_quietly(tmp_jar)
+        raise
+    try:
+        os.replace(tmp_jar, jar_path)
+    except BaseException:
+        _remove_quietly(digest_tmp)
+        _remove_quietly(tmp_jar)
+        raise
+    try:
+        os.replace(digest_tmp, digest_path)
+    except BaseException:
+        _remove_quietly(digest_tmp)
+        _remove_quietly(jar_path)
+        _remove_quietly(digest_path)
+        raise
 
 
 # Note [shared link-manifest rules]: the pinned v2 schema, entry-owner
@@ -784,7 +926,12 @@ def exe_closure_argv(exe, out_jar, boot_docs, closure_docs, th_only=(),
     docs = [str(p) for p in sorted(boot_docs, key=lambda p: Path(p).name)]
     docs += [str(p) for p in th_only]
     docs += [str(p) for p in sorted(closure_docs, key=lambda p: Path(p).name)]
-    argv = [str(exe), "--target=jvm", f"--rts-abi={PRODUCTION_RTS_ABI}", "--boot-archive"]
+    # Note [climit79 production compile bounds]: the RTS heap cap
+    # rides the single exe invocation (+RTS ... -RTS, mirroring
+    # production_boot_jar.sh); CPU/wall bounds are applied by
+    # run_exe_compile at spawn time.
+    argv = [str(exe), "+RTS", EXE_RTS_HEAP_LIMIT, "-RTS",
+            "--target=jvm", f"--rts-abi={PRODUCTION_RTS_ABI}", "--boot-archive"]
     if production_boot_jar is not None:
         boot = Path(production_boot_jar)
         if not boot.is_file():
@@ -821,12 +968,19 @@ def _exe_fingerprint(exe, boot_docs, closure_docs, extra_docs=(), th_missing=(),
     where the ``--boot-jar`` companion route is used -- the companion
     jar's SHA-256 (``boot_docs`` then contributes no entries because
     the boot documents are not inputs; the jar bytes cover them).
-    Schema 2: digests stamped under the bridge-ABI schema never
-    match, so existing archives rebuild exactly once.
+    Schema 3: digests stamped unbounded (schema 2) never match, so
+    existing archives rebuild exactly once under the climit79
+    CPU/wall/heap bounds, which are also fingerprint entries.
     """
     entries: list[tuple[str, str, str]] = [
         ("exe_ghc", Path(exe).name, _sha_file(Path(exe))),
-        ("rts_abi", PRODUCTION_RTS_ABI, "")]
+        ("rts_abi", PRODUCTION_RTS_ABI, ""),
+        # Note [climit79 production compile bounds]: archives built
+        # unbounded (legacy 1800 s wall, no CPU/heap cap) never digest-
+        # match a bounded compile; schema 3 rebuilds exactly once.
+        ("compile_cpu_secs", str(EXE_CPU_LIMIT_SECS), ""),
+        ("compile_wall_secs", str(EXE_WALL_LIMIT_SECS), ""),
+        ("rts_heap", EXE_RTS_HEAP_LIMIT, "")]
     if production_boot_jar is not None:
         boot = Path(production_boot_jar)
         entries.append(("production_boot_jar", boot.name, _sha_file(boot)))
@@ -837,7 +991,7 @@ def _exe_fingerprint(exe, boot_docs, closure_docs, extra_docs=(), th_missing=(),
             entries.append((role, path.name, _sha_file(path)))
     entries.extend(("th_missing", str(stem), "") for stem in th_missing)
     digest = hashlib.sha256()
-    digest.update(b"closure-fingerprint-exe-2\0")
+    digest.update(b"closure-fingerprint-exe-3\0")
     for role, name, file_sha in sorted(entries):
         digest.update(f"{role}\0{name}\0{file_sha}\n".encode("utf-8"))
     return digest.hexdigest()
@@ -1278,57 +1432,75 @@ def main() -> int:
     else:
         argv = java_closure_argv(java, cp_jars, tmp_jar, boot_docs,
                                  closure_docs, th_only)
-    try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=BUILD_TIMEOUT_SECS)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        print(f"closure-archive: compiler spawn failed: {exc}", file=sys.stderr)
-        try:
-            tmp_jar.unlink()
-        except OSError:
-            pass
-        return 1
     # Deterministic refusal audit over every compiled document (see Note
     # [Closure refusal audit]); recorded even on compiler failure so the
     # classification survives the rc!=0 tail below. The exe lane audits
     # its whole input set (boot + th_only + closure), not closure alone.
     audit_docs = ([*effective_boot_docs, *th_only, *closure_docs]
                   if driver == "exe-ghc" else closure_docs)
-    audit = audit_refusals(proc.stderr or "", audit_docs)
     audit_path = closure_dir / REFUSAL_AUDIT_NAME
     try:
-        audit_path.write_text(audit_json(audit), encoding="utf-8")
+        # Note [climit79 production compile bounds]: the production
+        # lane is the single bounded invocation in run_exe_compile
+        # (CPU 1260, wall min(existing, 1290), RTS -M9600m in argv);
+        # the legacy java lane keeps its unchanged 1800 s timeout.
+        if driver == "exe-ghc":
+            proc = run_exe_compile(argv)
+        else:
+            proc = subprocess.run(argv, capture_output=True, text=True,
+                                  timeout=BUILD_TIMEOUT_SECS)
+    except subprocess.TimeoutExpired as exc:
+        print(f"closure-archive: compiler timed out after "
+              f"{exc.timeout}s; refusing (no partial artifact published)",
+              file=sys.stderr)
+        if driver == "exe-ghc":
+            partial = exc.stderr
+            if isinstance(partial, (bytes, bytearray)):
+                partial = bytes(partial).decode("utf-8", "replace")
+            try:
+                _write_text_atomic(
+                    audit_path,
+                    audit_json(audit_refusals(partial or "", audit_docs)))
+            except OSError as audit_exc:
+                print(f"closure-archive: refusal audit write failed: {audit_exc}",
+                      file=sys.stderr)
+        _remove_quietly(tmp_jar)
+        return 1
+    except OSError as exc:
+        print(f"closure-archive: compiler spawn failed: {exc}", file=sys.stderr)
+        _remove_quietly(tmp_jar)
+        return 1
+    audit = audit_refusals(proc.stderr or "", audit_docs)
+    try:
+        _write_text_atomic(audit_path, audit_json(audit))
     except OSError as exc:
         print(f"closure-archive: refusal audit write failed: {exc}", file=sys.stderr)
+        _remove_quietly(tmp_jar)
         return 1
     print(f"closure-archive: {refusal_audit_summary(audit)}; recorded in {audit_path}",
           file=sys.stderr)
     if zero_refusal_refuses(audit, strict=strict_zero):
         print("closure-archive: watched-package refusals present; refusing "
               "(--require-zero-refusals)", file=sys.stderr)
-        try:
-            tmp_jar.unlink()
-        except OSError:
-            pass
+        _remove_quietly(tmp_jar)
         return 1
     if proc.returncode != 0 or not tmp_jar.is_file():
         tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip().splitlines()
         detail = "; ".join(line.strip() for line in tail[-4:] if line.strip())[:400]
         print(f"closure-archive: compiler failed (rc={proc.returncode}): {detail}", file=sys.stderr)
-        try:
-            tmp_jar.unlink()
-        except OSError:
-            pass
+        _remove_quietly(tmp_jar)
         return 1
     if (verify or driver == "exe-ghc") \
             and not verify_loader(java, cp_jars, tmp_jar):
         print("closure-archive: rebuilt archive failed LoaderCheck; refusing", file=sys.stderr)
-        try:
-            tmp_jar.unlink()
-        except OSError:
-            pass
+        _remove_quietly(tmp_jar)
         return 1
-    os.replace(tmp_jar, jar_path)
-    digest_path.write_text(fingerprint + "\n", encoding="utf-8")
+    try:
+        _publish_jar_and_digest(tmp_jar, jar_path, digest_path, fingerprint)
+    except OSError as exc:
+        print(f"closure-archive: publish failed: {exc}; "
+              "no partial artifact published", file=sys.stderr)
+        return 1
     print(f"closure-archive: ready: {len(closure_docs)} modules in {jar_path} (rebuilt)")
     return 0
 
