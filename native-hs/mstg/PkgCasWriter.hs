@@ -17,6 +17,7 @@ module PkgCasWriter
   , liveArtifactDigests
   , liveCasFingerprint
   , discoverRtsJar
+  , discoverJvmArtifacts
   , withCasKeyProfile
   , validCasFingerprint
   , validCasDepKeys
@@ -58,7 +59,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Bits ((.&.), (.|.), shiftL)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.Char (isHexDigit, toLower)
-import Data.List (intercalate, sort, sortBy)
+import Data.List (intercalate, sort, sortBy, sortOn)
 import qualified Data.Set as Set
 
 import Data.Map.Strict (Map)
@@ -71,10 +72,11 @@ import Foreign.C.Types (CInt (..))
 import PkgCasFormat
 import PkgCasHash (h2Of, posHash, sha256, symDigest, toHexLower, xxh3_64)
 import PkgCasReader (CasKeyProfile (..), MmapMode (ForcePRead), casRtsAbiHash, casTripleHash, checkBmstgMagic, checkCasMetaDag, checkCasMetaProfile, closePack, openPkgCas, packIface, validCasKeyProfile, verifyPackFull)
-import System.Directory (createDirectoryIfMissing, doesFileExist, doesDirectoryExist, listDirectory, removeFile, renameFile)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesFileExist, doesDirectoryExist, listDirectory, makeAbsolute, removeFile, renameFile)
+import System.Environment (lookupEnv)
 import System.IO.Error (isDoesNotExistError)
-import System.Posix.Files (FileStatus, getFileStatus, modificationTime)
-import System.FilePath ((</>), takeDirectory)
+import System.Posix.Files (FileStatus, fileSize, getFileStatus, getSymbolicLinkStatus, isDirectory, isRegularFile, isSymbolicLink, modificationTime)
+import System.FilePath ((</>), normalise, takeDirectory, takeFileName)
 import System.IO.Unsafe (unsafePerformIO)
 import System.Posix.IO (closeFd, defaultFileFlags, openFd, OpenMode (ReadOnly, ReadWrite))
 import System.Posix.Process (getProcessID)
@@ -1549,6 +1551,300 @@ discoverRtsJar exePath = go candidates
     go (c : rest) = do
       have <- doesFileExist c
       if have then pure (Just c) else go rest
+
+-- Note [Resolved JVM Artifact Discovery]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The automatic CAS doors must key on the artifact set actually
+-- consumed, resolved from the running executable and the
+-- @GHC_JVM_*@ production bindings, never on labels or a lone jar
+-- probe: 'discoverJvmArtifacts' resolves the RTS classes tree
+-- (@GHC_JVM_RTS_CLASSES@ when configured, else
+-- @PREFIX\/libexec\/ghc-jvm\/rts-classes@ for an installed
+-- @PREFIX\/bin@ executable), the production boot archive
+-- (@GHC_JVM_PRODUCTION_BOOT_JAR@, else @ROOT\/boot.jar@), the
+-- bcprov dependency (@GHC_JVM_BCPROV_JAR@, else
+-- @ROOT\/deps\/bcprov-jdk18on-1.83.jar@), the validator jar
+-- (@GHC_JVM_VALIDATOR_JAR@ when configured, else
+-- @ROOT\/jvm\/ghc-jvm-validator.jar@ when present), and the
+-- conventional RTS jar ('discoverRtsJar'). Every returned path
+-- is absolute and canonicalised, so symlink cycles refuse
+-- through canonicalisation; inside the RTS tree, symbolic links
+-- (the cycle vector) refuse before they are followed. A
+-- configured binding that is missing, of the wrong kind, or
+-- empty refuses fail-closed, as does a tree entry that is not a
+-- non-empty regular file, and an installed root that is present
+-- but unreadable or not a directory. Tree files are returned
+-- sorted by relative path under @rts\/\<relative>@ names, so
+-- 'bindLiveArtifacts' folds their bytes in a deterministic
+-- order and any tree mutation drifts every derived key.
+-- Absent optional artifacts (no installed root, no configured
+-- binding, no validator or RTS jar) contribute no rows: a
+-- development build keys on the compiler alone, exactly as
+-- before. The compiler executable is excluded; callers bind it
+-- as @compiler\/executable@. See Note [Live Artifact Cas Epoch].
+
+-- | The resolved JVM artifacts consumed alongside @exePath@: the
+-- RTS classes tree (one @rts\/\<relative>@ row per file, sorted
+-- by relative path), the boot archive, bcprov, the validator
+-- jar when present, and the conventional RTS jar, under
+-- @rts\/\<name>@ names matching 'bindLiveArtifacts'. See Note
+-- [Resolved JVM Artifact Discovery].
+discoverJvmArtifacts :: FilePath -> IO (Either String [(String, FilePath)])
+discoverJvmArtifacts exePath
+  | null exePath =
+      pure (Left "cas-refuse: discoverJvmArtifacts: empty executable path")
+  | '\0' `elem` exePath =
+      pure (Left "cas-refuse: discoverJvmArtifacts: NUL in executable path")
+  | otherwise = do
+      absolute <- try (makeAbsolute exePath) :: IO (Either IOException FilePath)
+      case absolute of
+        Left err ->
+          pure (Left ("cas-refuse: discoverJvmArtifacts: cannot absolutise executable " ++ show err))
+        Right absExe -> do
+          resolved <- resolveJvmExe absExe
+          case resolved of
+            Left err -> pure (Left err)
+            Right exe -> discoverJvmFrom exe
+
+-- | Stat result for artifact resolution: provably absent,
+-- present with its unfollowed status, or uninspectable for a
+-- reason other than absence. Only the first is "not there".
+data JvmProbe = JvmAbsent | JvmStatus FileStatus | JvmFail String
+
+probeJvm :: FilePath -> IO JvmProbe
+probeJvm path = do
+  probed <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
+  pure (case probed of
+          Left err | isDoesNotExistError err -> JvmAbsent
+                   | otherwise -> JvmFail (show err)
+          Right st -> JvmStatus st)
+
+canonJvmPath :: String -> FilePath -> IO (Either String FilePath)
+canonJvmPath label path = do
+  resolved <- try (canonicalizePath path) :: IO (Either IOException FilePath)
+  pure (either
+          (\err -> Left ("cas-refuse: " ++ label ++ ": cannot resolve " ++ path ++ ": " ++ show err))
+          Right resolved)
+
+resolveJvmExe :: FilePath -> IO (Either String FilePath)
+resolveJvmExe absExe = do
+  probe <- probeJvm absExe
+  case probe of
+    JvmFail msg ->
+      pure (Left ("cas-refuse: cannot inspect executable " ++ absExe ++ ": " ++ msg))
+    JvmAbsent -> pure (Right (normalise absExe))
+    JvmStatus _ -> canonJvmPath "executable" absExe
+
+-- | The validated installed root for a @PREFIX\/bin@ executable:
+-- @PREFIX\/libexec\/ghc-jvm@ canonicalised, or 'Nothing' for a
+-- development build (non-@bin@ executable or absent root).
+jvmInstalledRoot :: FilePath -> IO (Either String (Maybe FilePath))
+jvmInstalledRoot exe
+  | takeFileName (takeDirectory exe) /= "bin" = pure (Right Nothing)
+  | otherwise = do
+      let root = takeDirectory (takeDirectory exe) </> "libexec" </> "ghc-jvm"
+      probe <- probeJvm root
+      case probe of
+        JvmFail msg ->
+          pure (Left ("cas-refuse: cannot inspect installed root " ++ root ++ ": " ++ msg))
+        JvmAbsent -> pure (Right Nothing)
+        JvmStatus st
+          | isSymbolicLink st -> canonInstalledRoot root
+          | not (isDirectory st) ->
+              pure (Left ("cas-refuse: installed root is not a directory: " ++ root))
+          | otherwise -> canonInstalledRoot root
+  where
+    canonInstalledRoot root = do
+      canon <- canonJvmPath "installed root" root
+      case canon of
+        Left err -> pure (Left err)
+        Right dir -> do
+          probed <- try (getFileStatus dir) :: IO (Either IOException FileStatus)
+          pure (case probed of
+                  Left err -> Left ("cas-refuse: cannot inspect installed root " ++ dir ++ ": " ++ show err)
+                  Right st
+                    | isDirectory st -> Right (Just dir)
+                    | otherwise -> Left ("cas-refuse: installed root is not a directory: " ++ root))
+
+-- | A configured environment binding: non-empty and NUL-free,
+-- or absent (unset or empty counts as unset).
+jvmEnvBinding :: String -> IO (Either String (Maybe FilePath))
+jvmEnvBinding name = do
+  mvalue <- lookupEnv name
+  pure (case mvalue of
+          Just value
+            | '\0' `elem` value ->
+                Left ("cas-refuse: " ++ name ++ " contains NUL")
+            | null value -> Right Nothing
+            | otherwise -> Right (Just value)
+          Nothing -> Right Nothing)
+
+requireJvmDir :: String -> FilePath -> IO (Either String FilePath)
+requireJvmDir label path = do
+  canon <- canonJvmPath label path
+  case canon of
+    Left err -> pure (Left err)
+    Right dir -> do
+      probed <- try (getFileStatus dir) :: IO (Either IOException FileStatus)
+      pure (case probed of
+              Left err -> Left ("cas-refuse: " ++ label ++ ": cannot inspect " ++ dir ++ ": " ++ show err)
+              Right st
+                | isDirectory st -> Right dir
+                | otherwise -> Left ("cas-refuse: " ++ label ++ " is not a directory: " ++ path))
+
+requireJvmFile :: String -> FilePath -> IO (Either String FilePath)
+requireJvmFile label path = do
+  canon <- canonJvmPath label path
+  case canon of
+    Left err -> pure (Left err)
+    Right file -> do
+      probed <- try (getFileStatus file) :: IO (Either IOException FileStatus)
+      pure (case probed of
+              Left err -> Left ("cas-refuse: " ++ label ++ ": cannot inspect " ++ file ++ ": " ++ show err)
+              Right st
+                | isRegularFile st && fileSize st > 0 -> Right file
+                | otherwise -> Left ("cas-refuse: " ++ label ++ " is missing, not a regular file, or empty: " ++ path))
+
+-- | An optional installed file: present artifacts must be
+-- non-empty regular files, absent ones contribute no row.
+optionalJvmFile :: String -> FilePath -> IO (Either String (Maybe FilePath))
+optionalJvmFile label path = do
+  probe <- probeJvm path
+  case probe of
+    JvmAbsent -> pure (Right Nothing)
+    JvmFail msg -> pure (Left ("cas-refuse: cannot inspect " ++ label ++ " " ++ path ++ ": " ++ msg))
+    JvmStatus _ -> fmap Just <$> requireJvmFile label path
+
+-- | Every file of a classes tree as @(relative, absolute)@ rows
+-- sorted by relative path. Symbolic links below the root are
+-- refused unfollowed, so directory cycles cannot loop the walk.
+jvmTreeRows :: FilePath -> IO (Either String [(String, FilePath)])
+jvmTreeRows root = do
+  rows <- walk "" root
+  case rows of
+    Left err -> pure (Left err)
+    Right rs
+      | null rs ->
+          pure (Left ("cas-refuse: rts classes tree contributes no files: " ++ root))
+      | otherwise -> pure (Right (sortOn fst rs))
+  where
+    walk rel dir = do
+      listed <- try (listDirectory dir) :: IO (Either IOException [String])
+      case listed of
+        Left err ->
+          pure (Left ("cas-refuse: cannot list rts classes directory " ++ dir ++ ": " ++ show err))
+        Right names -> do
+          visited <- mapM visit (sort names)
+          pure (concatJvmRows visited)
+      where
+        visit name = do
+          let relPath = if null rel then name else rel ++ "/" ++ name
+              path = dir </> name
+          link <- probeJvm path
+          case link of
+            JvmFail msg ->
+              pure (Left ("cas-refuse: cannot inspect rts classes entry " ++ path ++ ": " ++ msg))
+            JvmAbsent ->
+              pure (Left ("cas-refuse: rts classes entry vanished: " ++ path))
+            JvmStatus st
+              | isSymbolicLink st ->
+                  pure (Left ("cas-refuse: rts classes tree contains a symbolic link: " ++ path))
+              | isDirectory st -> walk relPath path
+              | isRegularFile st && fileSize st > 0 -> pure (Right [(relPath, path)])
+              | otherwise ->
+                  pure (Left ("cas-refuse: rts classes entry is not a non-empty regular file: " ++ path))
+    concatJvmRows = go []
+      where
+        go acc [] = Right (concat (reverse acc))
+        go _ (Left err : _) = Left err
+        go acc (Right rs : rest) = go (rs : acc) rest
+
+-- | Resolve a directory artifact: the configured binding when
+-- set, else the installed-root path when a root is present,
+-- else absent. Configured and installed paths must validate.
+resolveJvmDir :: String -> Maybe FilePath -> Maybe FilePath -> FilePath -> IO (Either String (Maybe FilePath))
+resolveJvmDir label menv mroot rel = case menv of
+  Just configured -> fmap Just <$> requireJvmDir label configured
+  Nothing -> case mroot of
+    Nothing -> pure (Right Nothing)
+    Just root -> fmap Just <$> requireJvmDir label (root </> rel)
+
+-- | Resolve a required file artifact like 'resolveJvmDir'.
+resolveJvmFile :: String -> Maybe FilePath -> Maybe FilePath -> FilePath -> IO (Either String (Maybe FilePath))
+resolveJvmFile label menv mroot rel = case menv of
+  Just configured -> fmap Just <$> requireJvmFile label configured
+  Nothing -> case mroot of
+    Nothing -> pure (Right Nothing)
+    Just root -> fmap Just <$> requireJvmFile label (root </> rel)
+
+-- | The validator jar: configured when bound, else the
+-- installed candidate when present, else absent.
+resolveJvmValidator :: Maybe FilePath -> Maybe FilePath -> IO (Either String (Maybe FilePath))
+resolveJvmValidator menv mroot = case menv of
+  Just configured -> fmap Just <$> requireJvmFile "GHC_JVM_VALIDATOR_JAR" configured
+  Nothing -> case mroot of
+    Nothing -> pure (Right Nothing)
+    Just root -> optionalJvmFile "validator jar" (root </> "jvm" </> "ghc-jvm-validator.jar")
+
+-- | Fold rows dropping exact duplicates (same name, same
+-- canonical path); a name reused for a different path refuses.
+dedupeJvmRows :: [(String, FilePath)] -> Either String [(String, FilePath)]
+dedupeJvmRows rows = go [] rows
+  where
+    go acc [] = Right (reverse acc)
+    go acc ((name, path) : rest) = case lookup name acc of
+      Just seen
+        | seen == path -> go acc rest
+        | otherwise ->
+            Left ("cas-refuse: duplicate jvm artifact name " ++ show name
+                  ++ " for " ++ path ++ " and " ++ seen)
+      Nothing -> go ((name, path) : acc) rest
+
+discoverJvmFrom :: FilePath -> IO (Either String [(String, FilePath)])
+discoverJvmFrom exe = do
+  rootE <- jvmInstalledRoot exe
+  case rootE of
+    Left err -> pure (Left err)
+    Right mroot -> do
+      envRtsE <- jvmEnvBinding "GHC_JVM_RTS_CLASSES"
+      envBootE <- jvmEnvBinding "GHC_JVM_PRODUCTION_BOOT_JAR"
+      envBcE <- jvmEnvBinding "GHC_JVM_BCPROV_JAR"
+      envValE <- jvmEnvBinding "GHC_JVM_VALIDATOR_JAR"
+      rtsDirE <- case envRtsE of
+        Left err -> pure (Left err)
+        Right menv -> resolveJvmDir "GHC_JVM_RTS_CLASSES" menv mroot "rts-classes"
+      bootE <- case envBootE of
+        Left err -> pure (Left err)
+        Right menv -> resolveJvmFile "GHC_JVM_PRODUCTION_BOOT_JAR" menv mroot "boot.jar"
+      bcE <- case envBcE of
+        Left err -> pure (Left err)
+        Right menv -> resolveJvmFile "GHC_JVM_BCPROV_JAR" menv mroot ("deps" </> "bcprov-jdk18on-1.83.jar")
+      valE <- case envValE of
+        Left err -> pure (Left err)
+        Right menv -> resolveJvmValidator menv mroot
+      jarE <- do
+        mjar <- discoverRtsJar exe
+        case mjar of
+          Nothing -> pure (Right Nothing)
+          Just path -> fmap Just <$> requireJvmFile "rts jar" path
+      treeE <- case rtsDirE of
+        Left err -> pure (Left err)
+        Right Nothing -> pure (Right [])
+        Right (Just dir) ->
+          fmap (map (\(rel, p) -> ("rts/" ++ rel, p))) <$> jvmTreeRows dir
+      pure (case (treeE, bootE, bcE, valE, jarE) of
+              (Left err, _, _, _, _) -> Left err
+              (_, Left err, _, _, _) -> Left err
+              (_, _, Left err, _, _) -> Left err
+              (_, _, _, Left err, _) -> Left err
+              (_, _, _, _, Left err) -> Left err
+              (Right treeRows, Right mboot, Right mbc, Right mval, Right mjar) ->
+                dedupeJvmRows
+                  (treeRows
+                   ++ [("rts/boot-archive", p) | Just p <- [mboot]]
+                   ++ [("rts/bcprov-archive", p) | Just p <- [mbc]]
+                   ++ [("rts/validator-archive", p) | Just p <- [mval]]
+                   ++ [("rts/ghc-jvm-rts.jar", p) | Just p <- [mjar]]))
 
 -- | The fingerprint prefix of every store key: each component
 -- u64le-length-prefixed (compiler, RTS, codegen, target-triple

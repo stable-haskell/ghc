@@ -94,7 +94,7 @@ import PkgCasWriter
   ( CasFingerprint (..)
   , CasLoaded (..)
   , CasStoreResult (..)
-  , discoverRtsJar
+  , discoverJvmArtifacts
   , liveCasFingerprint
   , loadCasModule
   , mkCasFingerprint
@@ -853,8 +853,9 @@ diagnostics and zero new flags (INV-QUAL-006):
 -- keys derived by the live fingerprint ('liveUnifiedCasFingerprint':
 -- 'unifiedCasFingerprint' labels -- pinned GHC version plus the
 -- @--cas-epoch@ stamp, the RTS ABI selection, and the MSTG JVM
--- codegen identity -- with the running compiler executable and any
--- installed RTS jar digested in; see Note [Live Artifact Cas Epoch])
+-- codegen identity -- with the running compiler executable and the
+-- resolved JVM artifacts digested in; see Note [Live Artifact Cas
+-- Epoch] and Note [Resolved JVM Artifact Discovery])
 -- over the canonical text IR of each module:
 -- because the key content is the IR itself, any upstream module
 -- edit rekeys its dependents through their own IR change, while a
@@ -881,16 +882,21 @@ unifiedCasFingerprint opts = mkCasFingerprint
 
 -- | The live fingerprint for automatic lookup\/write: the label
 -- fingerprint plus SHA-256 digests of the running compiler executable
--- and, when an RTS jar is installed alongside it, that jar. A changed
--- compiler or RTS artifact drifts every derived key, so entries
--- stored under an older artifact set miss instead of being served.
+-- and every resolved JVM artifact from 'discoverJvmArtifacts' (the
+-- RTS classes tree by sorted relative path, the boot archive,
+-- bcprov, the validator jar when present, and any conventional RTS
+-- jar). A changed compiler or JVM artifact drifts every derived
+-- key, so entries stored under an older artifact set miss instead
+-- of being served; a configured-but-missing\/invalid JVM artifact
+-- refuses fail-closed through 'discoverJvmArtifacts'.
 liveUnifiedCasFingerprint :: InTreeOptions -> IO (Either String CasFingerprint)
 liveUnifiedCasFingerprint opts = do
   exe <- getExecutablePath
-  rtsJar <- discoverRtsJar exe
-  let arts = ("compiler/executable", exe)
-        : [("rts/ghc-jvm-rts.jar", path) | Just path <- [rtsJar]]
-  liveCasFingerprint (unifiedCasFingerprint opts) arts
+  jvmArts <- discoverJvmArtifacts exe
+  case jvmArts of
+    Left err -> pure (Left err)
+    Right disc ->
+      liveCasFingerprint (unifiedCasFingerprint opts) (("compiler/executable", exe) : disc)
 
 -- | Validate the optional epoch stamp fail-closed (malformed
 -- stamps never derive a key).

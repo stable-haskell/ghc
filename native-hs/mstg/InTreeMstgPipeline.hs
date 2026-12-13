@@ -202,7 +202,7 @@ import PkgCasWriter
   , CasStoreResult (..)
   , casSourceKey
   , casKeyHex
-  , discoverRtsJar
+  , discoverJvmArtifacts
   , liveCasFingerprint
   , loadCasModule
   , mkCasFingerprint
@@ -2294,20 +2294,26 @@ inTreeCasFingerprint cfg epoch = mkCasFingerprint
 -- fingerprint plus SHA-256 digests of the running compiler
 -- executable, the explicit GHC libdir @settings@ file when a libdir
 -- override is configured (the toolchain artifact the session reads),
--- and -- for the JVM leg, where the RTS jar is the linked runtime --
--- the installed RTS jar when one sits alongside the executable. A
--- changed compiler, toolchain, or RTS artifact drifts every derived
--- key, so entries stored under an older artifact set miss instead of
--- being served. A configured-but-missing @settings@ file refuses
--- fail-closed through 'liveCasFingerprint'.
+-- and -- for the JVM leg, where the RTS tree is the linked runtime --
+-- every resolved JVM artifact from 'discoverJvmArtifacts' (the RTS
+-- classes tree by sorted relative path, the boot archive, bcprov,
+-- the validator jar when present, and any conventional RTS jar).
+-- A changed compiler, toolchain, or JVM artifact drifts every
+-- derived key, so entries stored under an older artifact set miss
+-- instead of being served. A configured-but-missing @settings@
+-- file, or a configured-but-missing\/invalid JVM artifact, refuses
+-- fail-closed through 'liveCasFingerprint' \/ 'discoverJvmArtifacts'.
 liveInTreeCasFingerprint :: InTreeConfig -> String -> IO (Either String CasFingerprint)
 liveInTreeCasFingerprint cfg epoch = do
   exe <- getExecutablePath
-  rtsJar <- if itcTarget cfg == TargetJvm25 then discoverRtsJar exe else pure Nothing
-  let arts = ("compiler/executable", exe)
-        : [("toolchain/ghc-settings", dir </> "settings") | Just dir <- [itcLibdir cfg]]
-        ++ [("rts/ghc-jvm-rts.jar", path) | Just path <- [rtsJar]]
-  liveCasFingerprint (inTreeCasFingerprint cfg epoch) arts
+  jvmArts <- if itcTarget cfg == TargetJvm25 then discoverJvmArtifacts exe else pure (Right [])
+  case jvmArts of
+    Left err -> pure (Left err)
+    Right disc ->
+      liveCasFingerprint (inTreeCasFingerprint cfg epoch)
+        (("compiler/executable", exe)
+         : [("toolchain/ghc-settings", dir </> "settings") | Just dir <- [itcLibdir cfg]]
+         ++ disc)
 
 -- | The deterministic '@.pkg-cas@' unit for one compiled module: one
 -- SCC per top-level binder over the exact '@.bmstg@' bytes, header
