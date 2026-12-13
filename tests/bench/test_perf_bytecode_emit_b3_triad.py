@@ -278,7 +278,7 @@ class JavaTriadChecks(unittest.TestCase):
         # rebuild identity, opaque passthrough).
         if _java() is None or _build_roots() is None:
             self.skipTest("no JDK build available")
-        fixtures = ROOT / "jvm/compiler/test/ghcjvm/compiler/fixtures/jarasm"
+        fixtures = ROOT / "tests/fixtures/ghcjvm/compiler/jarasm"
         out = _run_java("ghcjvm.compiler.JarAsmCheck", str(fixtures))
         self.assertIn("JarAsmCheck PASS", out)
         self.assertNotIn("FAILURES", out)

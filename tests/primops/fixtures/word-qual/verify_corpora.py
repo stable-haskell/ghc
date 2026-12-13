@@ -20,7 +20,7 @@ import sys
 M64 = (1 << 64) - 1
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
-CHECKS = ROOT / "jvm/compiler/test/ghcjvm/compiler"
+CHECKS = ROOT / "tests/fixtures/ghcjvm/compiler"
 FIX = ROOT / "tests/primops/fixtures"
 
 

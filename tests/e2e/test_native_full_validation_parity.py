@@ -105,7 +105,7 @@ CASES = (
             "5ad53f5d92f3b3f074bc5581d9e9a2372356a6045097c3d7572cfb5d53850558"),
     fixture("C3-closure", "jstg2/fixtures/pos.C3Clos-O1.json",
             "094775e4785b82c8039bdef5d84472640b5c4e605030001c8c86524adec58e06"),
-    fixture("IO-refusal", "jvm/compiler/test/ghcjvm/compiler/fixtures/sched-io-startup/SchedIoMain.jstg.json",
+    fixture("IO-refusal", "tests/fixtures/ghcjvm/compiler/sched-io-startup/SchedIoMain.jstg.json",
             "ed44ef1c5f311a50fcfbc360296c5ea31b0f5a7c720456cd28110b81c07b1a44",
             ("V5.1",), "fail", "composed"),
     fixture("canonical-space", "native-hs/jstg/fixtures/canonical-native/neg-whitespace-00.json",

@@ -213,8 +213,8 @@ public final class Wave34RTmcR2HofSpecAndFfiSub2xCheck {
     // and keep the verifier green.
     try {
       Path json = Paths.get(firstExisting(
-          "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Jstg.Json.jstg.json",
-          "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Jstg.Json.jstg.json"));
+          "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Jstg.Json.jstg.json",
+          "../../tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Jstg.Json.jstg.json"));
       Doc doc = Reader.read(Files.readAllBytes(json));
       OptCtx hofOnly = new OptCtx(false, 4);
       Doc hofOut = JstgOpt.runPasses(doc,

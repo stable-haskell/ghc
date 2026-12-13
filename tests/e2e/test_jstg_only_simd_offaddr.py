@@ -65,7 +65,7 @@ FIXTURES_EXACT = ROOT / "tests/primops/fixtures/vecoffaddr-exact"
 SHAPES = FIXTURES_VEC / "concrete-shapes.json"
 BYTE_MODEL = FIXTURES_EXACT / "VecOffAddrByteModel.py"
 LANE_SOURCES = ("VecOffAddrLaneEntry.hs", "VecOffAddrLaneNativeMain.hs")
-LANE_CHECK = ROOT / "jvm/compiler/test/ghcjvm/compiler/VecOffAddrLaneCheck.java"
+LANE_CHECK = ROOT / "tests/fixtures/ghcjvm/compiler/VecOffAddrLaneCheck.java"
 GHC_REVISION = "2c2ebfa8a18a017f023d3681efc98e6731281abd"
 TEMPLATES = ("VecIndexOffAddrOp", "VecReadOffAddrOp", "VecWriteOffAddrOp",
              "VecIndexScalarOffAddrOp", "VecReadScalarOffAddrOp",
@@ -79,15 +79,15 @@ LANE_VALID_ROWS = 924
 LANE_ROWS = 925
 LANE_DEFAULT_SEL = 924
 SIBLING_CHECKS = (
-    "jvm/compiler/test/ghcjvm/compiler/VecOffAddrByteCheck.java",
-    "jvm/compiler/test/ghcjvm/compiler/VecOffAddrEmitCheck.java",
-    "jvm/compiler/test/ghcjvm/compiler/VecOffAddrHaskellCheck.java",
-    "jvm/compiler/test/ghcjvm/compiler/VecOffAddrLaneCheck.java",
-    "jvm/compiler/test/ghcjvm/compiler/OffAddrCheck.java",
-    "jvm/compiler/test/ghcjvm/compiler/OffAddr16Check.java",
-    "jvm/compiler/test/ghcjvm/compiler/OffAddr32ByteCheck.java",
-    "jvm/compiler/test/ghcjvm/compiler/OffAddr64Check.java",
-    "jvm/compiler/test/ghcjvm/compiler/OffAddrAtomicCheck.java",
+    "tests/fixtures/ghcjvm/compiler/VecOffAddrByteCheck.java",
+    "tests/fixtures/ghcjvm/compiler/VecOffAddrEmitCheck.java",
+    "tests/fixtures/ghcjvm/compiler/VecOffAddrHaskellCheck.java",
+    "tests/fixtures/ghcjvm/compiler/VecOffAddrLaneCheck.java",
+    "tests/fixtures/ghcjvm/compiler/OffAddrCheck.java",
+    "tests/fixtures/ghcjvm/compiler/OffAddr16Check.java",
+    "tests/fixtures/ghcjvm/compiler/OffAddr32ByteCheck.java",
+    "tests/fixtures/ghcjvm/compiler/OffAddr64Check.java",
+    "tests/fixtures/ghcjvm/compiler/OffAddrAtomicCheck.java",
 )
 WIRING_PIECE = ("integrator-owned OffAddr vector/shared wiring: "
                 "Primops.spec registration of the 180 vec-offaddr specs via "
@@ -171,7 +171,7 @@ class JstgOnlySimdOffaddr(unittest.TestCase):
         for relative in SIBLING_CHECKS:
             self.assertTrue((ROOT / relative).is_file(),
                             f"maintained check missing (never duplicate): {relative}")
-        emit = (ROOT / "jvm/compiler/test/ghcjvm/compiler/VecOffAddrEmitCheck.java").read_text()
+        emit = (ROOT / "tests/fixtures/ghcjvm/compiler/VecOffAddrEmitCheck.java").read_text()
         self.assertIn("180 concrete names", emit)
 
     def test_address_lifetime_bounds_coverage(self):

@@ -608,8 +608,8 @@ public final class Wave34TTmcSlabJsonSub2xCheck {
     // Pass-level totality on the real json-parse-render fixture.
     try {
       Path json = Paths.get(firstExisting(
-          "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Jstg.Json.jstg.json",
-          "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Jstg.Json.jstg.json"));
+          "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Jstg.Json.jstg.json",
+          "../../tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Jstg.Json.jstg.json"));
       Doc doc = Reader.read(Files.readAllBytes(json));
       OptCtx both = new OptCtx(false, 4);
       Doc out = JstgOpt.run(doc, "result-wrapped-tmc,known-hof-specialize", both);

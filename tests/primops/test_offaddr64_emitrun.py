@@ -27,7 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FAMILY = ROOT / "jvm/compiler/src/ghcjvm/compiler/OffAddr64Family.java"
-CHECK = ROOT / "jvm/compiler/test/ghcjvm/compiler/OffAddr64Check.java"
+CHECK = ROOT / "tests/fixtures/ghcjvm/compiler/OffAddr64Check.java"
 CLAIM = ROOT / "primops/families/offaddr64.json"
 REF_ADDR = ROOT / "jvm/rts/src/ghcjvm/rts/Addr.java"
 REF_SEG = ROOT / "jvm/rts/src/ghcjvm/rts/NativeSegment.java"

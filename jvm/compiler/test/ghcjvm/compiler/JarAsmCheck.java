@@ -811,7 +811,7 @@ final class JarAsmCheck {
     }
     Path fixtures = args.length >= 1
         ? Path.of(args[0])
-        : Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/jarasm");
+        : Path.of("tests/fixtures/ghcjvm/compiler/jarasm");
     if (!Files.isDirectory(fixtures)) {
       throw new IllegalArgumentException("jarasm fixtures missing: " + fixtures);
     }

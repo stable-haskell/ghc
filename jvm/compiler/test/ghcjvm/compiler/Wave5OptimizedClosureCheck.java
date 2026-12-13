@@ -83,7 +83,7 @@ import java.util.concurrent.TimeUnit;
 public final class Wave5OptimizedClosureCheck {
   private Wave5OptimizedClosureCheck() {}
 
-  private static final String FIXTURES = "jvm/compiler/test/ghcjvm/compiler/fixtures/wave5-closure";
+  private static final String FIXTURES = "tests/fixtures/ghcjvm/compiler/wave5-closure";
 
   public static void main(String[] args) throws Exception {
     int failures = run();

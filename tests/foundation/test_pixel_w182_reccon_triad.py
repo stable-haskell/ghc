@@ -55,12 +55,10 @@ COMPILER_SRC = ROOT / "jvm" / "compiler" / "src" / "ghcjvm" / "compiler"
 RTS_SRC = ROOT / "jvm" / "rts" / "src" / "ghcjvm" / "rts"
 FIXTURE = (
     ROOT
-    / "jvm"
-    / "compiler"
-    / "test"
+    / "tests"
+    / "fixtures"
     / "ghcjvm"
     / "compiler"
-    / "fixtures"
     / "overflow"
     / "DebugBelchOk.jstg.json"
 )

@@ -51,7 +51,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKS = ROOT / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler"
-FIXTURES = CHECKS / "fixtures" / "wave5-closure"
+FIXTURES = ROOT / "tests/fixtures/ghcjvm/compiler" / "wave5-closure"
 COMPILER_SRC = ROOT / "jvm" / "compiler" / "src" / "ghcjvm" / "compiler"
 
 

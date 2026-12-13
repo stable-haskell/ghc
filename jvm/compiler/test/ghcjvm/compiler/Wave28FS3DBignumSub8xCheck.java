@@ -145,12 +145,12 @@ public final class Wave28FS3DBignumSub8xCheck {
   }
 
   private static final List<String> FIXTURE_CANDIDATES = List.of(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/Main.jstg.json",
-      "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/Main.jstg.json");
+      "tests/fixtures/ghcjvm/compiler/w28-real/bignum-arith-show/Main.jstg.json",
+      "../../tests/fixtures/ghcjvm/compiler/w28-real/bignum-arith-show/Main.jstg.json");
 
   private static final List<String> HARNESS_CANDIDATES = List.of(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/BenchmarkHarness.jstg.json",
-      "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/BenchmarkHarness.jstg.json");
+      "tests/fixtures/ghcjvm/compiler/w28-real/bignum-arith-show/BenchmarkHarness.jstg.json",
+      "../../tests/fixtures/ghcjvm/compiler/w28-real/bignum-arith-show/BenchmarkHarness.jstg.json");
 
   private static final List<String> BOOT_DOCS_CANDIDATES = List.of(
       ".build/boot-archive/docs",

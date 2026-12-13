@@ -75,7 +75,7 @@ timeout 300 javac --release 25 -Xlint:all -Werror \
   -cp "$OUTROOT/diff-classes-rts" -sourcepath "$ROOT/jvm/compiler/src" \
   -d "$OUTROOT/diff-classes-compiler" \
   "$ROOT/jvm/compiler/src/ghcjvm/compiler/ThreadObserveFamily.java" \
-  "$ROOT/jvm/compiler/test/ghcjvm/compiler/ThreadObserveEmitCheck.java" \
+  "$ROOT/tests/fixtures/ghcjvm/compiler/ThreadObserveEmitCheck.java" \
   || fail "narrow compiler build"
 timeout 120 java -Xmx1g -Xverify:all -cp "$OUTROOT/diff-classes-rts" \
   ghcjvm.rts.ThreadObserveCheck >"$OUTROOT/diff-rts.log" 2>&1 \

@@ -25,8 +25,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FAMILY = ROOT / "jvm/compiler/src/ghcjvm/compiler/CcsFamily.java"
-CHECK_OF = ROOT / "jvm/compiler/test/ghcjvm/compiler/CcsOfCheck.java"
-CHECK_CLEAR = ROOT / "jvm/compiler/test/ghcjvm/compiler/CcsClearCheck.java"
+CHECK_OF = ROOT / "tests/fixtures/ghcjvm/compiler/CcsOfCheck.java"
+CHECK_CLEAR = ROOT / "tests/fixtures/ghcjvm/compiler/CcsClearCheck.java"
 CLAIM = ROOT / "primops/families/ccs.json"
 
 PARENT_DIR = Path("/tmp/w3-parent-jars")

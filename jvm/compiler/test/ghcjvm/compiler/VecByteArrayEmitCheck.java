@@ -366,7 +366,7 @@ public final class VecByteArrayEmitCheck {
   }
 
   private static Path fixture(Path root, String name) {
-    Path relative = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/vec-bytearray", name);
+    Path relative = Path.of("tests/fixtures/ghcjvm/compiler/vec-bytearray", name);
     return root.resolve(relative);
   }
 

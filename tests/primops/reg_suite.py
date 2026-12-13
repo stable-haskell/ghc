@@ -63,7 +63,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
 FIXTURES = ROOT / "tests" / "primops" / "fixtures"
 CASES_DIR = ROOT / "tests" / "primops" / "reg_cases"
-FAILCLOSED = ROOT / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler" / "fixtures" / "failclosed"
+FAILCLOSED = ROOT / "tests" / "fixtures" / "ghcjvm" / "compiler" / "failclosed"
 
 FAMILIES = ("word", "int", "sized", "float", "double", "app", "md5", "startup",
             "mutvar", "offaddr", "prefetch", "raise", "wordarithmetic", "ccs", "array", "bulk",

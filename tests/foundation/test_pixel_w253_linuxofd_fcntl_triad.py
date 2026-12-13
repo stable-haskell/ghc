@@ -92,7 +92,7 @@ LOWERING = COMP / "JvmDirectWorkerLowering.java"
 FDOPS = RTS / "PosixFdOps.java"
 TEMPLATE = (
     ROOT
-    / "jvm/compiler/test/ghcjvm/compiler/fixtures/clock-monotonic/ClockMonotonicOk.jstg.json"
+    / "tests/fixtures/ghcjvm/compiler/clock-monotonic/ClockMonotonicOk.jstg.json"
 )
 
 OFD_LABEL = (

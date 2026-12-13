@@ -148,13 +148,13 @@ public final class DriverBootPublishSpeedCheck {
     Path root = repoRoot();
     List<Path> corpus = new ArrayList<>(List.of(
         root.resolve(
-            "jvm/compiler/test/ghcjvm/compiler/fixtures/stable/StableFreeOk.jstg.json"),
+            "tests/fixtures/ghcjvm/compiler/stable/StableFreeOk.jstg.json"),
         root.resolve(
-            "jvm/compiler/test/ghcjvm/compiler/fixtures/memmove-copy/MemmoveCopyOk.jstg.json"),
+            "tests/fixtures/ghcjvm/compiler/memmove-copy/MemmoveCopyOk.jstg.json"),
         root.resolve(
-            "jvm/compiler/test/ghcjvm/compiler/fixtures/annotatereg/AnnotateRegOk.jstg.json"),
+            "tests/fixtures/ghcjvm/compiler/annotatereg/AnnotateRegOk.jstg.json"),
         root.resolve(
-            "jvm/compiler/test/ghcjvm/compiler/fixtures/vecintdiv/IntDivInt64Ok.jstg.json")));
+            "tests/fixtures/ghcjvm/compiler/vecintdiv/IntDivInt64Ok.jstg.json")));
     for (Path fixture : corpus) {
       assertTrue(Files.isRegularFile(fixture), "committed fixture present: " + fixture);
     }

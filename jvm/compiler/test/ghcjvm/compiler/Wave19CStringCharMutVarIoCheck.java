@@ -1092,9 +1092,9 @@ public final class Wave19CStringCharMutVarIoCheck {
   // ---------------------------------------------------------- compiler hook
 
   static Path fixture(String name) {
-    Path p = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/wave19-cstring/" + name);
+    Path p = Path.of("tests/fixtures/ghcjvm/compiler/wave19-cstring/" + name);
     if (!Files.exists(p)) {
-      p = Path.of("/private/tmp/wt-w19-2/jvm/compiler/test/ghcjvm/compiler/fixtures/wave19-cstring/" + name);
+      p = Path.of("/private/tmp/wt-w19-2/tests/fixtures/ghcjvm/compiler/wave19-cstring/" + name);
     }
     return p;
   }

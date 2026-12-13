@@ -203,7 +203,7 @@ class JstgOnlySimdFmaMinMax(unittest.TestCase):
             "oracle_sha256": ORACLE_SHA256, "checker_classes": class_hashes,
             "files": {str(p): sha(p) for p in [driver_path, native, candidate, java,
                 tools["frontend"], tools["compiler_jar"], tools["rts_jar"], tools["bcprov_jar"],
-                ROOT / "jvm/compiler/test/ghcjvm/compiler/VecFmaMinMaxHaskellCheck.java",
+                ROOT / "tests/fixtures/ghcjvm/compiler/VecFmaMinMaxHaskellCheck.java",
                 ROOT / "jvm/compiler/test/ghcjvm/rts/VecFmaMinMaxHaskellBridge.java"]}}
         (logdir / "bindings.json").write_text(json.dumps(binding, indent=2, sort_keys=True) + "\n")
         # FIRST execution: compile/run independent scalar sources only. The

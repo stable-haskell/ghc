@@ -227,7 +227,7 @@ class JstgOnlySimdBytearray(unittest.TestCase):
         for directory in (modeldir, simddir, checkdir):
             directory.mkdir()
         protected = [*[FIXTURES / name for name in (*MODEL, *SIMD)], SHAPES,
-            ROOT / "jvm/compiler/test/ghcjvm/compiler/VecByteArrayEmitCheck.java"]
+            ROOT / "tests/fixtures/ghcjvm/compiler/VecByteArrayEmitCheck.java"]
         protected_hashes = {str(path): sha(path) for path in protected}
         # LIFO cleanup: verify/copy before fresh_work removes any owned directory.
         self._protected_hashes = protected_hashes
@@ -260,7 +260,7 @@ class JstgOnlySimdBytearray(unittest.TestCase):
                 tools["frontend"], tools["compiler_jar"], tools["rts_jar"], tools["bcprov_jar"],
                 tools["validator_schema"], tools["validator_pythonpath"],
                 tools["frontend_tools"], tools["jdk_home"],
-                ROOT / "jvm/compiler/test/ghcjvm/compiler/VecByteArrayEmitCheck.java"]}}
+                ROOT / "tests/fixtures/ghcjvm/compiler/VecByteArrayEmitCheck.java"]}}
         (logdir / "bindings.json").write_text(json.dumps(binding, indent=2, sort_keys=True) + "\n")
         # FIRST execution: compile/run independent scalar sources only. The
         # optional link path changes dependency lookup, never oracle semantics.

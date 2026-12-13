@@ -1296,7 +1296,7 @@ public final class Wave29GFfiShowAndThreadCheck {
 
   static void slice4SyntheticThreadOps() throws Exception {
     Path teMain = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/thread-enumerate/Main.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/thread-enumerate/Main.jstg.json");
     Doc teDoc = Reader.read(Files.readAllBytes(teMain));
     String mod = "W29GT";
     Ident tidCon = teDoc.constructors().values().stream()
@@ -1588,17 +1588,17 @@ public final class Wave29GFfiShowAndThreadCheck {
 
   public static void main(String[] args) throws Exception {
     Path teMain = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/thread-enumerate/Main.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/thread-enumerate/Main.jstg.json");
     Path teHarness = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/thread-enumerate/BenchmarkHarness.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/thread-enumerate/BenchmarkHarness.jstg.json");
     Path ffiMain = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/ffi-downcall-upcall/Main.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/ffi-downcall-upcall/Main.jstg.json");
     Path ffiHarness = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/ffi-downcall-upcall/BenchmarkHarness.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/ffi-downcall-upcall/BenchmarkHarness.jstg.json");
     Path bsMain = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/Main.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/bignum-arith-show/Main.jstg.json");
     Path bsHarness = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/BenchmarkHarness.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/bignum-arith-show/BenchmarkHarness.jstg.json");
     BOOT_DOCS = firstExisting(
         ".build/boot-archive/docs",
         "../../.build/boot-archive/docs").toString();

@@ -202,12 +202,12 @@ public final class Wave34BRbTreeOptCheck {
     check(bootDocsDir != null && Files.isDirectory(bootDocsDir),
         "w34b-rbtree.boot-docs-present");
     Path fixtureMain = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/rb-tree-map/Main.jstg.json",
-        "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/rb-tree-map"
+        "tests/fixtures/ghcjvm/compiler/w28-real/rb-tree-map/Main.jstg.json",
+        "../../tests/fixtures/ghcjvm/compiler/w28-real/rb-tree-map"
             + "/Main.jstg.json");
     Path harnessPath = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/rb-tree-map/BenchmarkHarness.jstg.json",
-        "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/rb-tree-map"
+        "tests/fixtures/ghcjvm/compiler/w28-real/rb-tree-map/BenchmarkHarness.jstg.json",
+        "../../tests/fixtures/ghcjvm/compiler/w28-real/rb-tree-map"
             + "/BenchmarkHarness.jstg.json");
     check(fixtureMain != null, "w34b-rbtree.fixture-present");
     check(harnessPath != null, "w34b-rbtree.harness-present");

@@ -48,7 +48,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 JAVA_HOME_DEFAULT = "/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3"
 
-BS_MAIN = ROOT / "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytestring-builder-binary/Main.jstg.json"
+BS_MAIN = ROOT / "tests/fixtures/ghcjvm/compiler/w28-real/bytestring-builder-binary/Main.jstg.json"
 
 PLUS = {"entity": "binding", "module": "GHC.Internal.Base", "name": "++",
         "ns": "v", "unit": "ghc-internal"}

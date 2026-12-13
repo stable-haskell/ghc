@@ -158,11 +158,11 @@ public final class Wave28FS3EBignumArithSub8xCheck {
 
   private static void resolveInputs() {
     fixturePath = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/Main.jstg.json",
-        "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/Main.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/bignum-arith-show/Main.jstg.json",
+        "../../tests/fixtures/ghcjvm/compiler/w28-real/bignum-arith-show/Main.jstg.json");
     harnessPath = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/BenchmarkHarness.jstg.json",
-        "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/BenchmarkHarness.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/bignum-arith-show/BenchmarkHarness.jstg.json",
+        "../../tests/fixtures/ghcjvm/compiler/w28-real/bignum-arith-show/BenchmarkHarness.jstg.json");
     check(fixturePath != null, "w28f-s3e.fixture-present");
     check(harnessPath != null, "w28f-s3e.harness-present");
     bootDocsDir = firstExisting(".build/boot-archive/docs", "../../.build/boot-archive/docs");

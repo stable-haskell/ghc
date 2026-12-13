@@ -722,7 +722,7 @@ public final class VecFmaMinMaxEmitCheck {
   }
 
   private static Path fixture(Path root, String name) {
-    Path relative = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/vecfmaminmax", name);
+    Path relative = Path.of("tests/fixtures/ghcjvm/compiler/vecfmaminmax", name);
     return root.resolve(relative);
   }
 

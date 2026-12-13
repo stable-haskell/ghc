@@ -180,7 +180,7 @@ public final class Wave34DBoundedSieveFusionCheck {
 
   private static Path fixtureDir() {
     Path rel = Paths.get(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/thunk-sieve");
+        "tests/fixtures/ghcjvm/compiler/w28-real/thunk-sieve");
     if (Files.isDirectory(rel)) {
       return rel;
     }

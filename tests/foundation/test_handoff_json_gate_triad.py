@@ -80,7 +80,7 @@ class FixtureExcuseNegativeTest(unittest.TestCase):
         # errors. entry.bad.schema.json is byte-valid JSON with one
         # violated rule (its owning JarAsmCheck refuses it semantically).
         bad_but_parseable = (
-            ROOT / "jvm/compiler/test/ghcjvm/compiler/fixtures/jarasm"
+            ROOT / "tests/fixtures/ghcjvm/compiler/jarasm"
             / "entry.bad.schema.json")
         self.assertTrue(bad_but_parseable.is_file(),
                         f"fixture moved: {bad_but_parseable}")
@@ -109,7 +109,7 @@ class GateRegressionTest(unittest.TestCase):
             ROOT / ("native-hs/jstg/fixtures/canonical-native/"
                     "depth-malformed-129.json"),
             ROOT / "native-hs/driver/fixtures-boot/malformed-doc.json",
-            ROOT / ("jvm/compiler/test/ghcjvm/compiler/fixtures/jarasm/"
+            ROOT / ("tests/fixtures/ghcjvm/compiler/jarasm/"
                     "entry.bad.corrupt.json"),
         ]
         for path in invalid_marked:

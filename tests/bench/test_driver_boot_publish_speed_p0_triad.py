@@ -101,10 +101,10 @@ CRASH_MARKERS = (
 
 # Real committed fixture documents, hashed as opaque bytes (never compiled).
 REAL_DOCS = (
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/stable/StableFreeOk.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/memmove-copy/MemmoveCopyOk.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/annotatereg/AnnotateRegOk.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/vecintdiv/IntDivInt64Ok.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/stable/StableFreeOk.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/memmove-copy/MemmoveCopyOk.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/annotatereg/AnnotateRegOk.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/vecintdiv/IntDivInt64Ok.jstg.json",
 )
 
 CHECK_TIMEOUT = 300

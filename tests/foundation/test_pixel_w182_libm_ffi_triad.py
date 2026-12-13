@@ -44,7 +44,7 @@ COMPILER = ROOT / "jvm/compiler/src/ghcjvm/compiler"
 COMPILER_TEST = ROOT / "jvm/compiler/test/ghcjvm/compiler"
 RTS = ROOT / "jvm/rts/src/ghcjvm/rts"
 DOCS = ROOT / ".build/boot-archive/docs"
-FIXTURES = COMPILER_TEST / "fixtures/w182-libm-memcpy-getenv"
+FIXTURES = ROOT / "tests/fixtures/ghcjvm/compiler/w182-libm-memcpy-getenv"
 
 ADMISSION = (COMPILER / "Admission.java").read_text()
 CODEGEN = (COMPILER / "Codegen.java").read_text()

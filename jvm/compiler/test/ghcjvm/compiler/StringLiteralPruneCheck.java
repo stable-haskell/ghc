@@ -25,8 +25,8 @@ import java.util.Map;
 public final class StringLiteralPruneCheck {
   private StringLiteralPruneCheck() {}
 
-  private static final String FIXTURES = "jvm/compiler/test/ghcjvm/compiler/fixtures/string-prune";
-  private static final String W5_FIXTURES = "jvm/compiler/test/ghcjvm/compiler/fixtures/wave5-closure";
+  private static final String FIXTURES = "tests/fixtures/ghcjvm/compiler/string-prune";
+  private static final String W5_FIXTURES = "tests/fixtures/ghcjvm/compiler/wave5-closure";
 
   public static void main(String[] args) throws Exception {
     int failures = run();

@@ -179,11 +179,11 @@ public final class ThreadEmitCheck {
   }
 
   private static Path fixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/thread/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/thread/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/thread/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/thread/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 

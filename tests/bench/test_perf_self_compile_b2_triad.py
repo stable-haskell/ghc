@@ -89,25 +89,25 @@ MARKERS = (
 # Real committed fixture documents, first doc per module name (unique
 # module namespaces so the whole batch links into one program jar).
 GRAPH_DOCS = (
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/vecintdiv/IntDivInt64Ok.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/vecintdiv/IntDivWord64Ok.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/vecintdiv/IntDivWord32Ok.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/vecintdiv/IntDivWord16Ok.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/memmove-copy/MemmoveCopyOk.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/stable/StableFreeOk.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/h0-string-addr/H0Str.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/annotatereg/AnnotateRegOk.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/clock-monotonic/ClockMonotonicOk.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/clone/CloneOk.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/overflow/HeapOverflowOk.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/term/TermEchoOk.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/vecintdiv/IntDivInt64Ok.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/vecintdiv/IntDivWord64Ok.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/vecintdiv/IntDivWord32Ok.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/vecintdiv/IntDivWord16Ok.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/memmove-copy/MemmoveCopyOk.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/stable/StableFreeOk.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/h0-string-addr/H0Str.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/annotatereg/AnnotateRegOk.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/clock-monotonic/ClockMonotonicOk.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/clone/CloneOk.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/overflow/HeapOverflowOk.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/term/TermEchoOk.jstg.json",
 )
 
 # Real program for the assembly leg (carries Main/main entry).
 PROGRAM_DOCS = (
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/BenchmarkHarness.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Jstg.Json.jstg.json",
-    "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Main.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/BenchmarkHarness.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Jstg.Json.jstg.json",
+    "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Main.jstg.json",
 )
 
 CRASH_MARKERS = (

@@ -199,11 +199,11 @@ public final class SchedIoExampleCheck {
   }
 
   private static Path schedFixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/sched-io-startup/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/sched-io-startup/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/sched-io-startup/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/sched-io-startup/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 }

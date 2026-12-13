@@ -122,9 +122,9 @@ public final class Wave34FIntegerModPow2RingCheck {
    */
   private static void realRbTreeMapFixture() throws Exception {
     Path fixtureMain = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/rb-tree-map/Main.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/rb-tree-map/Main.jstg.json");
     Path harnessPath = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/rb-tree-map/BenchmarkHarness.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/rb-tree-map/BenchmarkHarness.jstg.json");
     check("w34f-rbtree.fixture-present", fixtureMain != null && harnessPath != null,
         "Main=" + fixtureMain + " Harness=" + harnessPath);
     Doc doc = Reader.read(Files.readAllBytes(fixtureMain));

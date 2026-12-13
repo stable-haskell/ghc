@@ -72,7 +72,7 @@ public final class Wave28ES2AJsonCbsCheck {
   private Wave28ES2AJsonCbsCheck() {}
 
   private static final Path FIXTURE_DIR = Paths.get(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render");
+      "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render");
   private static final Path MAIN_JSON = FIXTURE_DIR.resolve("Main.jstg.json");
   private static final Path JSON_JSON = FIXTURE_DIR.resolve("Jstg.Json.jstg.json");
   private static final Path HARNESS_JSON = FIXTURE_DIR.resolve("BenchmarkHarness.jstg.json");

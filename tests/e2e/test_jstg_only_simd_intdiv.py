@@ -231,7 +231,7 @@ class JstgOnlySimdIntDiv(unittest.TestCase):
             "oracle_sha256": ORACLE_SHA256, "checker_classes": class_hashes,
             "files": {str(p): sha(p) for p in [driver_path, native, candidate, java,
                 tools["frontend"], tools["compiler_jar"], tools["rts_jar"], tools["bcprov_jar"],
-                ROOT / "jvm/compiler/test/ghcjvm/compiler/VecIntDivDenseHaskellCheck.java",
+                ROOT / "tests/fixtures/ghcjvm/compiler/VecIntDivDenseHaskellCheck.java",
                 ROOT / "jvm/compiler/test/ghcjvm/rts/VecIntDivSelectBridge.java"]}}
         (logdir / "bindings.json").write_text(json.dumps(binding, indent=2, sort_keys=True) + "\n")
         # FIRST execution: compile/run independent scalar sources only. The

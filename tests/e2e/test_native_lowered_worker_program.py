@@ -126,7 +126,7 @@ BRIDGE_SOURCES = [
     "native-hs/jstg/Lowerer.hs",
     "native-hs/jstg/EncoderMain.hs",
     "native-hs/jstg/T1Encoder.hs",
-    "jvm/compiler/test/ghcjvm/compiler/ir/T1Program.java",
+    "tests/fixtures/ghcjvm/compiler/ir/T1Program.java",
     "jvm/compiler/src/ghcjvm/compiler/ir/IrV0.java",
     "jvm/compiler/src/ghcjvm/compiler/ir/IrTransport.java",
     "jvm/compiler/src/ghcjvm/compiler/ir/IrBodyEmitter.java",

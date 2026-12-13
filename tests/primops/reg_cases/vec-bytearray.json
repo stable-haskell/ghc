@@ -46,7 +46,7 @@
         "{repo}"
       ],
       "inputs": [
-        "{repo}/jvm/compiler/test/ghcjvm/compiler/fixtures/vec-bytearray"
+        "{repo}/tests/fixtures/ghcjvm/compiler/vec-bytearray"
       ],
       "heap_mb": 256,
       "expect_stdout_has": "vec-bytearray-refusals 1610"
@@ -60,7 +60,7 @@
         "{repo}"
       ],
       "inputs": [
-        "{repo}/jvm/compiler/test/ghcjvm/compiler/fixtures/vec-bytearray"
+        "{repo}/tests/fixtures/ghcjvm/compiler/vec-bytearray"
       ],
       "heap_mb": 256,
       "expect_stdout_has": "vec-bytearray-registered 180"

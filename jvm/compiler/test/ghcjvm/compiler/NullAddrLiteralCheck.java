@@ -38,7 +38,7 @@ public final class NullAddrLiteralCheck {
   private NullAddrLiteralCheck() {}
 
   private static final Path FIXTURES =
-      Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/nulladdr");
+      Path.of("tests/fixtures/ghcjvm/compiler/nulladdr");
   private static int checks;
 
   private static void check(String name, boolean ok, Object detail) {

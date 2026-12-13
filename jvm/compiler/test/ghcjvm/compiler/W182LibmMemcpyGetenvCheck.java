@@ -67,7 +67,7 @@ public final class W182LibmMemcpyGetenvCheck {
 
   static Path fixture(String name) {
     return Paths.get(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w182-libm-memcpy-getenv/" + name);
+        "tests/fixtures/ghcjvm/compiler/w182-libm-memcpy-getenv/" + name);
   }
 
   static Map<String, byte[]> compileJar(Path src, String prefix) throws Exception {

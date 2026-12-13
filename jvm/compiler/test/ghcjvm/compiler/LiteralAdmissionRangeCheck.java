@@ -22,7 +22,7 @@ public final class LiteralAdmissionRangeCheck {
   private LiteralAdmissionRangeCheck() {}
 
   private static final Path STATIC_FIXTURE =
-      Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/nulladdr/NullAddrMixed.jstg.json");
+      Path.of("tests/fixtures/ghcjvm/compiler/nulladdr/NullAddrMixed.jstg.json");
   private static final List<String> FAILURES = new ArrayList<>();
   private static int checks;
 

@@ -163,8 +163,8 @@ public final class Wave28ES2BJvmDirectBigNatCheck {
       "../../.build/boot-archive/boot-archive.jar");
 
   private static final List<String> JSON_DIR_CANDIDATES = List.of(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render",
-      "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render");
+      "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render",
+      "../../tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render");
 
   private static Path bootDocsDir;
   private static Path bootJarPath;

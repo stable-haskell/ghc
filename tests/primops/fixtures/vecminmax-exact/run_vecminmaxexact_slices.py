@@ -48,7 +48,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[3]
 ORACLE_JAVA = (
-    REPO_ROOT / "jvm/compiler/test/ghcjvm/compiler/VecMinMaxExactCheck.java"
+    REPO_ROOT / "tests/fixtures/ghcjvm/compiler/VecMinMaxExactCheck.java"
 )
 SCRIPTS = REPO_ROOT / "scripts"
 

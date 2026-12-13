@@ -179,11 +179,11 @@ public final class FoldCaseStringArmCheck {
   }
 
   private static Path h1Fixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/h1-expr-write/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/h1-expr-write/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/h1-expr-write/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/h1-expr-write/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 

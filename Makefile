@@ -6256,7 +6256,7 @@ class-size-mutation-check: ## Batch-5b LOW: replay tests/class-size/mutants/*.pa
 	@$(PYTHON) scripts/jvm_patch_mutation_check.py tests/class-size/mutants
 
 sdr-mutation-check: ## SHOW-A1 SDRA-5: replay fixtures/mutants/sdr-*.patch in scratch worktrees; require rc=1 + FAIL row each (ready-only; not check)
-	@$(PYTHON) scripts/jvm_patch_mutation_check.py jvm/compiler/test/ghcjvm/compiler/fixtures/mutants
+	@$(PYTHON) scripts/jvm_patch_mutation_check.py tests/fixtures/ghcjvm/compiler/mutants
 
 # B3R-4: compile jvm/compiler/test and run W0.8 CompilerAbiCheck (not test -f).
 compiler-test: ## W0.8 CompilerAbiCheck (compiles jvm/compiler/test)

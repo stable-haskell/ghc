@@ -333,9 +333,9 @@ public final class Word64BitOpsCheck {
   }
 
   private static String admitFixture(String file) throws Exception {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/word64/" + file);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/word64/" + file);
     if (!Files.isRegularFile(src)) {
-      src = Path.of("test/ghcjvm/compiler/fixtures/word64/" + file);
+      src = Path.of("../../tests/fixtures/ghcjvm/compiler/word64/" + file);
     }
     if (!Files.isRegularFile(src)) {
       throw new IllegalStateException("missing fixture: " + file);

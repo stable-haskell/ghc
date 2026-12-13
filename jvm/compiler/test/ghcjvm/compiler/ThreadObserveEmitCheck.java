@@ -166,8 +166,8 @@ public final class ThreadObserveEmitCheck {
   private static Path fixture(String name) {
     Path[] candidates = {
       repoRoot.resolve("tests/primops/fixtures/threadobserve/jstg/" + name),
-      repoRoot.resolve("jvm/compiler/test/ghcjvm/compiler/fixtures/threadobserve/" + name),
-      repoRoot.resolve("test/ghcjvm/compiler/fixtures/threadobserve/" + name),
+      repoRoot.resolve("tests/fixtures/ghcjvm/compiler/threadobserve/" + name),
+      repoRoot.resolve("../../tests/fixtures/ghcjvm/compiler/threadobserve/" + name),
     };
     for (Path candidate : candidates) {
       if (Files.isRegularFile(candidate)) {

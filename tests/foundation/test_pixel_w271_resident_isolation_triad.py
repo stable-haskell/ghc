@@ -26,7 +26,7 @@ REPO = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUILD_ROOT", str(REPO / ".build"))) / "jvm"
 CP = [BUILD / n for n in ("compiler", "rts", "validator")]
 CP.append(REPO / ".build" / "deps" / "bcprov-jdk18on-1.83.jar")
-DOC = REPO / "jvm/compiler/test/ghcjvm/compiler/fixtures/h0-string-addr/H0Pass.jstg.json"
+DOC = REPO / "tests/fixtures/ghcjvm/compiler/h0-string-addr/H0Pass.jstg.json"
 PROBE = r'''
 import ghcjvm.compiler.Main;
 import ghcjvm.compiler.SourceDriver;

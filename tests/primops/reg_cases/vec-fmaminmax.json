@@ -59,7 +59,7 @@
         "{repo}"
       ],
       "inputs": [
-        "{repo}/jvm/compiler/test/ghcjvm/compiler/fixtures/vecfmaminmax"
+        "{repo}/tests/fixtures/ghcjvm/compiler/vecfmaminmax"
       ],
       "heap_mb": 256,
       "expect_stdout_has": "vec-fmaminmax-refusals 2427"
@@ -73,7 +73,7 @@
         "{repo}"
       ],
       "inputs": [
-        "{repo}/jvm/compiler/test/ghcjvm/compiler/fixtures/vecfmaminmax"
+        "{repo}/tests/fixtures/ghcjvm/compiler/vecfmaminmax"
       ],
       "heap_mb": 256,
       "expect_stdout_has": "vec-fmaminmax-registered 84"

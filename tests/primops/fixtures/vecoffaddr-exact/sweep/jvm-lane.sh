@@ -3,7 +3,7 @@
 # STAGED HEAVY (BLOCKED): JVM sweep run for the OffAddr lane-exact corpus.
 # DO NOT RUN during prep. Blocked until the Main-owned consumer
 # ghcjvm.compiler.VecOffAddrLaneCheck lands (no lane consumer exists today;
-# cf. jvm/compiler/test/ghcjvm/compiler/VecOffAddrByteCheck.java). When it
+# cf. tests/fixtures/ghcjvm/compiler/VecOffAddrByteCheck.java). When it
 # lands with the same CLI shape (direct mode:
 #   --haskell O0.jstg.json O1.jstg.json native.out
 # linking VecOffAddrLaneEntry.entry over 925 rows via the owned checking

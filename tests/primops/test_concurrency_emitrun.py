@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FAMILY = ROOT / "jvm/compiler/src/ghcjvm/compiler/ConcurrencyFamily.java"
-CHECK = ROOT / "jvm/compiler/test/ghcjvm/compiler/ConcurrencyCheck.java"
+CHECK = ROOT / "tests/fixtures/ghcjvm/compiler/ConcurrencyCheck.java"
 CLAIM = ROOT / "primops/families/concurrency.json"
 
 PARENT_DIR = Path("/tmp/w3-parent-jars")

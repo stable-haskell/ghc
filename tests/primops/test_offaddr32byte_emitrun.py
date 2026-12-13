@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FAMILY = ROOT / "jvm/compiler/src/ghcjvm/compiler/OffAddr32ByteFamily.java"
-CHECK = ROOT / "jvm/compiler/test/ghcjvm/compiler/OffAddr32ByteCheck.java"
+CHECK = ROOT / "tests/fixtures/ghcjvm/compiler/OffAddr32ByteCheck.java"
 CLAIM = ROOT / "primops/families/offaddr32byte.json"
 RTS_ADDR = ROOT / "jvm/rts/src/ghcjvm/rts/Addr.java"
 RTS_SEG = ROOT / "jvm/rts/src/ghcjvm/rts/NativeSegment.java"

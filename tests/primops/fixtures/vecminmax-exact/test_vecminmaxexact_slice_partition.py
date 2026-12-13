@@ -5,7 +5,7 @@ Runnable NOW: pure stdlib Python, no GHC/java/nix/network. Proves the 30
 per-shape slices (VecMinMaxExactSl00..Sl29) partition the full 8064-row
 minmax-exact corpus with no gap and no overlap, cross-checked three ways:
 
-1. Oracle table: SHAPES in jvm/compiler/test/ghcjvm/compiler/
+1. Oracle table: SHAPES in tests/fixtures/ghcjvm/compiler/
    VecMinMaxExactCheck.java (suffix/lanes/cases per shape, read-only).
 2. Full entry: worker case comments + caseCount in
    VecMinMaxSelected.hs (committed, read-only).
@@ -85,7 +85,7 @@ REPO_ROOT = HERE.parents[3]
 ORACLE_JAVA = (
     Path(_ORACLE_OVERRIDE)
     if _ORACLE_OVERRIDE
-    else REPO_ROOT / "jvm/compiler/test/ghcjvm/compiler/VecMinMaxExactCheck.java"
+    else REPO_ROOT / "tests/fixtures/ghcjvm/compiler/VecMinMaxExactCheck.java"
 ).resolve()
 SELECTED = FIXTURES_DIR / "VecMinMaxSelected.hs"
 

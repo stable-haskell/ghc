@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>Foreign-row reference (the actual compiled-Haskell row this proves the
  * shape of): {@code SigInstallOk.jstg.json} ({@code
- * jvm/compiler/test/ghcjvm/compiler/fixtures/posix-signal/}) carries
+ * tests/fixtures/ghcjvm/compiler/posix-signal/}) carries
  * {@code ccall unsafe static is_function
  * stg_sig_install(int32,int32,addr,void)->int32} applied to {@code (sig,
  * spi, null-addr, void#)}, pinned at the observed site {@code

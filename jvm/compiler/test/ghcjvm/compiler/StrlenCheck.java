@@ -54,7 +54,7 @@ public final class StrlenCheck {
   }
 
   static Path strlenFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/strlen-cstring/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/strlen-cstring/" + name);
   }
 
   static Map<String, byte[]> compileJar(Path src, String prefix) throws Exception {

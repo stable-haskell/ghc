@@ -49,7 +49,7 @@ public final class WorkerBridgeCheck {
   }
 
   static Path workerFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/worker-bridge/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/worker-bridge/" + name);
   }
 
   static String sha256Hex(byte[] bytes) throws Exception {

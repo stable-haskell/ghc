@@ -660,11 +660,11 @@ public final class ByteArrayPointerEmitCheck {
   }
 
   private static Path fixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/bytearraypointer/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/bytearraypointer/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/bytearraypointer/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/bytearraypointer/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 

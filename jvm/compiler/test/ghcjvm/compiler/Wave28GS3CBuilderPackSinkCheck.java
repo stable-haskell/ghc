@@ -77,8 +77,8 @@ public final class Wave28GS3CBuilderPackSinkCheck {
   private static final List<Rep> ADDR1 = List.of(Rep.ADDR);
 
   private static final List<String> FIXTURE_CANDIDATES = List.of(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytestring-builder-binary/Main.jstg.json",
-      "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytestring-builder-binary/Main.jstg.json");
+      "tests/fixtures/ghcjvm/compiler/w28-real/bytestring-builder-binary/Main.jstg.json",
+      "../../tests/fixtures/ghcjvm/compiler/w28-real/bytestring-builder-binary/Main.jstg.json");
 
   private static final List<String> BOOT_DOCS_CANDIDATES = List.of(
       ".build/boot-archive/docs",

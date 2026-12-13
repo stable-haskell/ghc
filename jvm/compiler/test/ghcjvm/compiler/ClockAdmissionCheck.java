@@ -45,7 +45,7 @@ public final class ClockAdmissionCheck {
   }
 
   static Path clockFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/clock-monotonic/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/clock-monotonic/" + name);
   }
 
   static Map<String, byte[]> compileJar(Path src, String prefix) throws Exception {

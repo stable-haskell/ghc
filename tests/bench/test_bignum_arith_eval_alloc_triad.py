@@ -395,7 +395,7 @@ class JavaRemediationChecks(unittest.TestCase):
         rts = ROOT / ".build/jvm/rts"
         compiler = ROOT / ".build/jvm/compiler"
         compiler_test = ROOT / ".build/jvm/compiler-test"
-        fixture = ROOT / ("jvm/compiler/test/ghcjvm/compiler/fixtures/"
+        fixture = ROOT / ("tests/fixtures/ghcjvm/compiler/"
                           "w28-real/bignum-arith-show/Main.jstg.json")
         if not (rts.is_dir() and compiler.is_dir()
                 and compiler_test.is_dir() and fixture.is_file()):

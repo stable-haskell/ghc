@@ -31,7 +31,7 @@ ACTUAL_SHA = "ae55452f2c9376f21a24ec166ce9cc10bfc5458bec077ed737473bf4a69e248c"
 REAL = [
     ("jstg2/fixtures/pos.C4Rec-O0.json", "cfebe25c9f69e380cba2c0b1306654f05bc09ef9b3c1a68d5ed76351c3f3bf61"),
     ("tests/primops/fixtures/touch-O0.jstg.json", "5ad53f5d92f3b3f074bc5581d9e9a2372356a6045097c3d7572cfb5d53850558"),
-    ("jvm/compiler/test/ghcjvm/compiler/fixtures/sched-io-startup/SchedIoMain.jstg.json", "ed44ef1c5f311a50fcfbc360296c5ea31b0f5a7c720456cd28110b81c07b1a44"),
+    ("tests/fixtures/ghcjvm/compiler/sched-io-startup/SchedIoMain.jstg.json", "ed44ef1c5f311a50fcfbc360296c5ea31b0f5a7c720456cd28110b81c07b1a44"),
 ]
 
 

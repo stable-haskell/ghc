@@ -84,7 +84,7 @@ FDTABLE = RTS / "PosixFdTable.java"
 THREADLABEL = RTS / "ThreadLabelOps.java"
 TEMPLATE = (
     ROOT
-    / "jvm/compiler/test/ghcjvm/compiler/fixtures/clock-monotonic/ClockMonotonicOk.jstg.json"
+    / "tests/fixtures/ghcjvm/compiler/clock-monotonic/ClockMonotonicOk.jstg.json"
 )
 
 F_GETFL_LABEL = "__hscore_f_getfl"

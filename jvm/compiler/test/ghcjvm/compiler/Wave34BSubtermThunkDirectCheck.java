@@ -747,12 +747,12 @@ public final class Wave34BSubtermThunkDirectCheck {
     check(bootDocsDir != null && Files.isDirectory(bootDocsDir),
         "w34b.boot-docs-present");
     Path fixtureMain = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/rb-tree-map/Main.jstg.json",
-        "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/rb-tree-map"
+        "tests/fixtures/ghcjvm/compiler/w28-real/rb-tree-map/Main.jstg.json",
+        "../../tests/fixtures/ghcjvm/compiler/w28-real/rb-tree-map"
             + "/Main.jstg.json");
     Path harnessPath = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/rb-tree-map/BenchmarkHarness.jstg.json",
-        "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/rb-tree-map"
+        "tests/fixtures/ghcjvm/compiler/w28-real/rb-tree-map/BenchmarkHarness.jstg.json",
+        "../../tests/fixtures/ghcjvm/compiler/w28-real/rb-tree-map"
             + "/BenchmarkHarness.jstg.json");
     if (fixtureMain == null || harnessPath == null) {
       System.out.println("info w34b.rb-tree-map-fixture-absent: skipping");

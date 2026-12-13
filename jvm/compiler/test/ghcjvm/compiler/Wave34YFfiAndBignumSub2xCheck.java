@@ -220,8 +220,8 @@ public final class Wave34YFfiAndBignumSub2xCheck {
 
   private static Doc loadFixture(String name) throws Exception {
     Path p = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/" + name,
-        "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/" + name);
+        "tests/fixtures/ghcjvm/compiler/w28-real/" + name,
+        "../../tests/fixtures/ghcjvm/compiler/w28-real/" + name);
     return Reader.read(Files.readAllBytes(p));
   }
 

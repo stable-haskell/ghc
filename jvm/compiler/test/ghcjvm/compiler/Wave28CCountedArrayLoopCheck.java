@@ -72,13 +72,13 @@ public final class Wave28CCountedArrayLoopCheck {
   private Wave28CCountedArrayLoopCheck() {}
 
   private static final Path REAL_BA_MAIN = Paths.get(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytearray-compare-copy/Main.jstg.json");
+      "tests/fixtures/ghcjvm/compiler/w28-real/bytearray-compare-copy/Main.jstg.json");
   private static final Path REAL_BA_HARNESS = Paths.get(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytearray-compare-copy/BenchmarkHarness.jstg.json");
+      "tests/fixtures/ghcjvm/compiler/w28-real/bytearray-compare-copy/BenchmarkHarness.jstg.json");
   private static final Path REAL_ADDR_MAIN = Paths.get(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/addr-scan-copy/Main.jstg.json");
+      "tests/fixtures/ghcjvm/compiler/w28-real/addr-scan-copy/Main.jstg.json");
   private static final Path REAL_ADDR_HARNESS = Paths.get(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/addr-scan-copy/BenchmarkHarness.jstg.json");
+      "tests/fixtures/ghcjvm/compiler/w28-real/addr-scan-copy/BenchmarkHarness.jstg.json");
 
   private static int passed;
   private static int total;

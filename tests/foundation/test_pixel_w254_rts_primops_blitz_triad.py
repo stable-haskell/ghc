@@ -144,7 +144,7 @@ EVTSTORE = RTS / "EventManagerStore.java"
 PRIMOPS = COMP / "Primops.java"
 TEMPLATE = (
     ROOT
-    / "jvm/compiler/test/ghcjvm/compiler/fixtures/clock-monotonic/ClockMonotonicOk.jstg.json"
+    / "tests/fixtures/ghcjvm/compiler/clock-monotonic/ClockMonotonicOk.jstg.json"
 )
 
 # New-per-fix markers: (path, marker). Present now, absent pre-fix.

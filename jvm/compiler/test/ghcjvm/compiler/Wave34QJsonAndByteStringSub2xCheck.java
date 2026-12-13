@@ -98,20 +98,20 @@ public final class Wave34QJsonAndByteStringSub2xCheck {
   }
 
   private static final Path JSON_MAIN = Paths.get(firstExisting(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Main.jstg.json",
-      "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Main.jstg.json"));
+      "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Main.jstg.json",
+      "../../tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Main.jstg.json"));
   private static final Path JSON_JSON = Paths.get(firstExisting(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Jstg.Json.jstg.json",
-      "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Jstg.Json.jstg.json"));
+      "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Jstg.Json.jstg.json",
+      "../../tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Jstg.Json.jstg.json"));
   private static final Path JSON_HARNESS = Paths.get(firstExisting(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/BenchmarkHarness.jstg.json",
-      "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/BenchmarkHarness.jstg.json"));
+      "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/BenchmarkHarness.jstg.json",
+      "../../tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/BenchmarkHarness.jstg.json"));
   private static final Path BS_MAIN = Paths.get(firstExisting(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytestring-builder-binary/Main.jstg.json",
-      "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytestring-builder-binary/Main.jstg.json"));
+      "tests/fixtures/ghcjvm/compiler/w28-real/bytestring-builder-binary/Main.jstg.json",
+      "../../tests/fixtures/ghcjvm/compiler/w28-real/bytestring-builder-binary/Main.jstg.json"));
   private static final Path BS_HARNESS = Paths.get(firstExisting(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytestring-builder-binary/BenchmarkHarness.jstg.json",
-      "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytestring-builder-binary/BenchmarkHarness.jstg.json"));
+      "tests/fixtures/ghcjvm/compiler/w28-real/bytestring-builder-binary/BenchmarkHarness.jstg.json",
+      "../../tests/fixtures/ghcjvm/compiler/w28-real/bytestring-builder-binary/BenchmarkHarness.jstg.json"));
   private static final Path FIXTURE_JSON = Paths.get(firstExisting(
       "benchmarks/suite/fixtures/jstg-sample.json",
       "../../benchmarks/suite/fixtures/jstg-sample.json"));

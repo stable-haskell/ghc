@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FAMILY = ROOT / "jvm/compiler/src/ghcjvm/compiler/OffAddrFamily.java"
-CHECK = ROOT / "jvm/compiler/test/ghcjvm/compiler/OffAddrCheck.java"
+CHECK = ROOT / "tests/fixtures/ghcjvm/compiler/OffAddrCheck.java"
 CLAIM = ROOT / "primops/families/offaddr.json"
 
 PARENT_DIR = Path("/tmp/w3-parent-jars")

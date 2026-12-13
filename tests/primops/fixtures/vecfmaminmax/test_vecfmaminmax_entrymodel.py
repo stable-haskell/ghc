@@ -30,7 +30,7 @@ MODEL = HERE / "VecFmaMinMaxModel.hs"
 MAIN = HERE / "VecFmaMinMaxModelMain.hs"
 REPO = HERE.parents[3]
 REG = REPO / "tests" / "primops" / "reg_cases" / "vec-fmaminmax.json"
-CHECK = (REPO / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler"
+CHECK = (REPO / "tests" / "fixtures" / "ghcjvm" / "compiler"
          / "VecFmaMinMaxHaskellCheck.java")
 
 CASE_COUNT = 600

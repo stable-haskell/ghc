@@ -214,7 +214,7 @@ final class PerfCompilerDriverBB3Check {
             && version.output().contains("contract schema=jstg-v2.schema.json@"),
         "version changed: " + oneLine(version.output()));
     Path doc = repoRoot()
-        .resolve("jvm/compiler/test/ghcjvm/compiler/fixtures/stable/StableFreeOk.jstg.json")
+        .resolve("tests/fixtures/ghcjvm/compiler/stable/StableFreeOk.jstg.json")
         .toAbsolutePath();
     Child valid = runValidatorCli(List.of("--deadline-ms", "60000", doc.toString()));
     String validLine = "VALID\t" + doc;

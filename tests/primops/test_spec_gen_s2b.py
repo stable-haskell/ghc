@@ -40,7 +40,7 @@ FAMILIES = ROOT / "primops" / "families"
 TABLE = ROOT / "primops" / "generated" / "table.jsonl"
 SRC_ROOT = ROOT / "jvm" / "compiler" / "src"
 RTS_ROOT = ROOT / "jvm" / "rts" / "src"
-FIXTURES = ROOT / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler" / "fixtures"
+FIXTURES = ROOT / "tests" / "fixtures" / "ghcjvm" / "compiler"
 GOLDEN = Path(__file__).resolve().parent / "s2b_golden.json"
 
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -567,8 +567,8 @@ def generate_corpus(root: Path, outdir: Path) -> list[str]:
     results. Returns the sorted filenames.
     """
     skeleton = json.loads(
-        (root / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler"
-         / "fixtures" / "mvar-block-cont" / "BcTake.jstg.json").read_text(
+        (root / "tests" / "fixtures" / "ghcjvm" / "compiler"
+         / "mvar-block-cont" / "BcTake.jstg.json").read_text(
              encoding="utf-8"))
     names: list[str] = []
     for key, (args, op_args, res, ty) in TAILS.items():
@@ -654,8 +654,8 @@ def generate_corpus(root: Path, outdir: Path) -> list[str]:
 
 def _coverage_skeleton(root: Path) -> dict:
     return json.loads(
-        (root / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler"
-         / "fixtures" / "mvar-block-cont" / "BcTake.jstg.json").read_text(
+        (root / "tests" / "fixtures" / "ghcjvm" / "compiler"
+         / "mvar-block-cont" / "BcTake.jstg.json").read_text(
              encoding="utf-8"))
 
 
@@ -2423,8 +2423,7 @@ def build_golden(root: Path) -> dict:
     """Compile the probe against root's tree; collect emitter+compile goldens."""
     compiler_src = root / "jvm" / "compiler" / "src"
     rts_src = root / "jvm" / "rts" / "src"
-    fixtures = (root / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler"
-                / "fixtures")
+    fixtures = (root / "tests" / "fixtures" / "ghcjvm" / "compiler")
     classes = build_probe(compiler_src, rts_src, {}, "regen")
     emitters = parse_emitters(run_probe(classes, "emitters"))
     fixture_compiles = parse_compiles(run_probe(classes, "compile", str(fixtures)))

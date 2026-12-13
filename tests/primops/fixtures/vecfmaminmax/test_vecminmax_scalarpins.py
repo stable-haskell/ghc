@@ -54,7 +54,7 @@ SLICE = HERE / "VecFmaMinMaxSlice.hs"
 MODEL = HERE / "VecFmaMinMaxModel.hs"
 EXPECTED = HERE / "VecFmaMinMaxProbe128Expected.out"
 REPO = HERE.parents[3]
-CHECK = (REPO / "jvm" / "compiler" / "test" / "ghcjvm" / "compiler"
+CHECK = (REPO / "tests" / "fixtures" / "ghcjvm" / "compiler"
          / "VecFmaMinMaxHaskellCheck.java")
 
 M64 = (1 << 64) - 1

@@ -56,7 +56,7 @@ public final class MemmoveCopyCheck {
   }
 
   static Path memmoveFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/memmove-copy/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/memmove-copy/" + name);
   }
 
   static Map<String, byte[]> compileJar(Path src, String prefix) throws Exception {

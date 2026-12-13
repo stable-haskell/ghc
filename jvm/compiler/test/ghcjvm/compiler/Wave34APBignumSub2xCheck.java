@@ -869,9 +869,9 @@ public final class Wave34APBignumSub2xCheck {
 
   private static void realFixtureLeg() throws Exception {
     Path fixture =
-        Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/Main.jstg.json");
+        Paths.get("tests/fixtures/ghcjvm/compiler/w28-real/bignum-arith-show/Main.jstg.json");
     Path harness = Paths.get(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bignum-arith-show/BenchmarkHarness.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/bignum-arith-show/BenchmarkHarness.jstg.json");
     Path bootDocs = Paths.get(".build/boot-archive/docs");
     if (!Files.isRegularFile(fixture) || !Files.isRegularFile(harness)
         || !Files.isDirectory(bootDocs)) {

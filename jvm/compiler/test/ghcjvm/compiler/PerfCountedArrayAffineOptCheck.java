@@ -78,11 +78,11 @@ public final class PerfCountedArrayAffineOptCheck {
   private PerfCountedArrayAffineOptCheck() {}
 
   private static final Path REAL_BS_MAIN = Paths.get(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytestring-builder-binary/Main.jstg.json");
+      "tests/fixtures/ghcjvm/compiler/w28-real/bytestring-builder-binary/Main.jstg.json");
   private static final Path REAL_BS_HARNESS = Paths.get(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytestring-builder-binary/BenchmarkHarness.jstg.json");
+      "tests/fixtures/ghcjvm/compiler/w28-real/bytestring-builder-binary/BenchmarkHarness.jstg.json");
   private static final Path REAL_JSON_MAIN = Paths.get(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Main.jstg.json");
+      "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Main.jstg.json");
 
   private static int passed;
   private static int total;

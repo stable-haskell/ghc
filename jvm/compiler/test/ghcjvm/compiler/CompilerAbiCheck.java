@@ -2405,11 +2405,11 @@ public final class CompilerAbiCheck {
     String tag = module;
     try {
       Path src = Path.of(
-          "jvm/compiler/test/ghcjvm/compiler/fixtures/mvar-block-cont/"
+          "tests/fixtures/ghcjvm/compiler/mvar-block-cont/"
               + module + ".jstg.json");
       if (!Files.isRegularFile(src)) {
         // compiler-test cwd may be jvm/compiler
-        Path alt = Path.of("test/ghcjvm/compiler/fixtures/mvar-block-cont/"
+        Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/mvar-block-cont/"
             + module + ".jstg.json");
         if (Files.isRegularFile(alt)) {
           src = alt;
@@ -2481,9 +2481,9 @@ public final class CompilerAbiCheck {
   private static void stmRetryParkWake() {
     try {
       Path src = Path.of(
-          "jvm/compiler/test/ghcjvm/compiler/fixtures/stm-retry-park/SfRetryPark.jstg.json");
+          "tests/fixtures/ghcjvm/compiler/stm-retry-park/SfRetryPark.jstg.json");
       if (!Files.isRegularFile(src)) {
-        Path alt = Path.of("test/ghcjvm/compiler/fixtures/stm-retry-park/SfRetryPark.jstg.json");
+        Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/stm-retry-park/SfRetryPark.jstg.json");
         if (Files.isRegularFile(alt)) {
           src = alt;
         } else {
@@ -3724,11 +3724,11 @@ public final class CompilerAbiCheck {
   }
 
   private static Path eaFixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/empty-alts/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/empty-alts/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/empty-alts/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/empty-alts/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 
@@ -4159,38 +4159,38 @@ public final class CompilerAbiCheck {
   }
 
   private static Path h1Fixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/h1-expr-write/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/h1-expr-write/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/h1-expr-write/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/h1-expr-write/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 
   private static Path md5Fixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/md5-foreign/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/md5-foreign/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/md5-foreign/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/md5-foreign/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 
   private static Path ipeFixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/ipe-foreign/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/ipe-foreign/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/ipe-foreign/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/ipe-foreign/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 
   private static Path libdwFixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/libdw-disabled/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/libdw-disabled/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/libdw-disabled/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/libdw-disabled/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 
@@ -4216,38 +4216,38 @@ public final class CompilerAbiCheck {
   }
 
   private static Path cloneFixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/clone/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/clone/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/clone/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/clone/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 
   private static Path decodeFixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/decode/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/decode/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/decode/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/decode/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 
   private static Path h0Fixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/h0-string-addr/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/h0-string-addr/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/h0-string-addr/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/h0-string-addr/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 
   private static Path fcFixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/failclosed/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/failclosed/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/failclosed/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/failclosed/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 
@@ -4329,11 +4329,11 @@ public final class CompilerAbiCheck {
   // ------------------------------------------------------------------
 
   private static Path sdrFixture(String name) {
-    Path src = Path.of("jvm/compiler/test/ghcjvm/compiler/fixtures/sdr/" + name);
+    Path src = Path.of("tests/fixtures/ghcjvm/compiler/sdr/" + name);
     if (Files.isRegularFile(src)) {
       return src;
     }
-    Path alt = Path.of("test/ghcjvm/compiler/fixtures/sdr/" + name);
+    Path alt = Path.of("../../tests/fixtures/ghcjvm/compiler/sdr/" + name);
     return Files.isRegularFile(alt) ? alt : null;
   }
 

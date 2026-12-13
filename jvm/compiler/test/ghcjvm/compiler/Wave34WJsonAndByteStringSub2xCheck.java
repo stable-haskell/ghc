@@ -44,11 +44,11 @@ public final class Wave34WJsonAndByteStringSub2xCheck {
   private Wave34WJsonAndByteStringSub2xCheck() {}
 
   private static final String JSON_MAIN =
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Main.jstg.json";
+      "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Main.jstg.json";
   private static final String JSON_JSON =
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/Jstg.Json.jstg.json";
+      "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/Jstg.Json.jstg.json";
   private static final String BS_MAIN =
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytestring-builder-binary/Main.jstg.json";
+      "tests/fixtures/ghcjvm/compiler/w28-real/bytestring-builder-binary/Main.jstg.json";
 
   private static int passed;
   private static int total;

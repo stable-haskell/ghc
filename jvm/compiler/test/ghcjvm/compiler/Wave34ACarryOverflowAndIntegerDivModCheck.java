@@ -751,11 +751,11 @@ public final class Wave34ACarryOverflowAndIntegerDivModCheck {
   private static byte[] compileFixture(String name) throws Exception {
     fixtureName = name;
     fixtureMain = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/" + name + "/Main.jstg.json",
-        "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/" + name + "/Main.jstg.json");
+        "tests/fixtures/ghcjvm/compiler/w28-real/" + name + "/Main.jstg.json",
+        "../../tests/fixtures/ghcjvm/compiler/w28-real/" + name + "/Main.jstg.json");
     harnessPath = firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/" + name + "/BenchmarkHarness.jstg.json",
-        "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/" + name
+        "tests/fixtures/ghcjvm/compiler/w28-real/" + name + "/BenchmarkHarness.jstg.json",
+        "../../tests/fixtures/ghcjvm/compiler/w28-real/" + name
             + "/BenchmarkHarness.jstg.json");
     check(fixtureMain != null, "w34a." + name + ".fixture-present");
     check(harnessPath != null, "w34a." + name + ".harness-present");

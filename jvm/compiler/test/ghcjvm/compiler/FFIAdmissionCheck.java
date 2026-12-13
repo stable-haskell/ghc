@@ -40,39 +40,39 @@ public final class FFIAdmissionCheck {
   }
 
   static Path iconvFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/iconv/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/iconv/" + name);
   }
 
   static Path posixFdFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/posix-fd/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/posix-fd/" + name);
   }
 
   static Path posixTermFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/posix-term/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/posix-term/" + name);
   }
 
   static Path stdioFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/stdio-putchar/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/stdio-putchar/" + name);
   }
 
   static Path posixSignalFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/posix-signal/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/posix-signal/" + name);
   }
 
   static Path overflowFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/overflow/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/overflow/" + name);
   }
 
   static Path stableFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/stable/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/stable/" + name);
   }
 
   static Path storeFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/store/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/store/" + name);
   }
 
   static Path termFixture(String name) {
-    return Paths.get("jvm/compiler/test/ghcjvm/compiler/fixtures/term/" + name);
+    return Paths.get("tests/fixtures/ghcjvm/compiler/term/" + name);
   }
 
   static Map<String, byte[]> compileJar(Path src, String prefix) throws Exception {

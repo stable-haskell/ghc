@@ -109,8 +109,8 @@ public final class Wave34AFCsdAndJsonCheck {
 
   private static String fixture(String name) {
     return firstExisting(
-        "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/" + name,
-        "../../jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/json-parse-render/" + name);
+        "tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/" + name,
+        "../../tests/fixtures/ghcjvm/compiler/w28-real/json-parse-render/" + name);
   }
 
   /** Local ident (module {@code null}, like GHC-emitted locals). */

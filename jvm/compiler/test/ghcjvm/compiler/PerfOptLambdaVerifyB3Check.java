@@ -112,7 +112,7 @@ public final class PerfOptLambdaVerifyB3Check {
   private PerfOptLambdaVerifyB3Check() {}
 
   private static final Path REAL_BA_MAIN = Paths.get(
-      "jvm/compiler/test/ghcjvm/compiler/fixtures/w28-real/bytearray-compare-copy/Main.jstg.json");
+      "tests/fixtures/ghcjvm/compiler/w28-real/bytearray-compare-copy/Main.jstg.json");
 
   private static int passed;
   private static int total;

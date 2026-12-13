@@ -60,7 +60,7 @@ No timing assertions: wall-clock lines are recorded for evidence only
 Excluded neighbors (pre-existing environmental gaps in this sparse
 worktree, unrelated to the slice: the slice touches no fixtures and no
 native code): ``ThreadObserveEmitCheck`` aborts on a missing committed
-fixture (``fixtures/threadobserve/LPositive.jstg.json`` exists nowhere in
+fixture (``tests/fixtures/ghcjvm/compiler/threadobserve/LPositive.jstg.json`` exists nowhere in
 the repo), and ``WeakQualSourceCheck`` fails its ``native signal lib
 present`` leg with no built native signal library here.
 """

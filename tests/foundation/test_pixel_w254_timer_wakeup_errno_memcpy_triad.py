@@ -106,11 +106,11 @@ CODEGEN = COMP / "Codegen.java"
 FDOPS = RTS / "PosixFdOps.java"
 VOID_TEMPLATE = (
     ROOT
-    / "jvm/compiler/test/ghcjvm/compiler/fixtures/stable/StableFreeOk.jstg.json"
+    / "tests/fixtures/ghcjvm/compiler/stable/StableFreeOk.jstg.json"
 )
 MEMCPY_TEMPLATE = (
     ROOT
-    / "jvm/compiler/test/ghcjvm/compiler/fixtures/w182-libm-memcpy-getenv/MemcpyOk.jstg.json"
+    / "tests/fixtures/ghcjvm/compiler/w182-libm-memcpy-getenv/MemcpyOk.jstg.json"
 )
 
 TIMER_LABEL = "setTimerManagerControlFd"
