@@ -63,6 +63,10 @@ public final class ThreadOpsCheck {
       case THROWTO_SENDER -> new ThrowToBlocker(s,
           new MessageThrowTo(f, f, new HsException(HsException.USER, "x"), true), null, false);
       case SAFE_STRERROR -> StrerrorOps.LANE;
+      case PROCESS_WAIT -> ProcessWaitOps.LANE;
+      case SEMAPHORE_WAIT -> SemaphoreWaitOps.SAFE_LANE;
+      case SIGNAL_WAIT -> SignalWaitOps.LANE;
+      case BOUND_ENTRY -> new BoundEntryOps.Lane();
       case OFD_LOCK -> OfdWaitOps.LANE;
       case SAFE_OPEN -> OpenRequestOps.SAFE_LANE;
       case FD_READ, FD_WRITE -> FdWaitOps.LANE;
@@ -114,6 +118,10 @@ public final class ThreadOpsCheck {
       {WaitEdge.Kind.STM_RETRY, 6},
       {WaitEdge.Kind.THROWTO_SENDER, 12},
       {WaitEdge.Kind.SAFE_STRERROR, 10},
+      {WaitEdge.Kind.PROCESS_WAIT, 10},
+      {WaitEdge.Kind.SEMAPHORE_WAIT, 10},
+      {WaitEdge.Kind.SIGNAL_WAIT, 10},
+      {WaitEdge.Kind.BOUND_ENTRY, 10},
       {WaitEdge.Kind.FD_READ, 3},
       {WaitEdge.Kind.FD_WRITE, 4},
       {WaitEdge.Kind.SAFE_OPEN, 10},
@@ -140,6 +148,10 @@ public final class ThreadOpsCheck {
       {WaitEdge.Kind.STM_RETRY, 6},
       {WaitEdge.Kind.THROWTO_SENDER, 12},
       {WaitEdge.Kind.SAFE_STRERROR, 10},
+      {WaitEdge.Kind.PROCESS_WAIT, 10},
+      {WaitEdge.Kind.SEMAPHORE_WAIT, 10},
+      {WaitEdge.Kind.SIGNAL_WAIT, 10},
+      {WaitEdge.Kind.BOUND_ENTRY, 10},
       // Unlinked fiber on the fd lane: wake in flight, settled
       // direction reads NOT_BLOCKED (detached convention).
       {WaitEdge.Kind.FD_READ, 0},

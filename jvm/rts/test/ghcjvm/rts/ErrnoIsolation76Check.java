@@ -20,6 +20,7 @@ public final class ErrnoIsolation76Check {
   private static final List<String> FAILURES = new ArrayList<>();
   private static final MethodHandle LOC = initLoc();
   private static final AtomicReference<String> VT_RESULT = new AtomicReference<>();
+  @SuppressWarnings("restricted")
   private static MethodHandle initLoc() {
     Linker link = Linker.nativeLinker();
     for (String sym : new String[] {"__error", "__errno_location"}) {
@@ -56,6 +57,7 @@ public final class ErrnoIsolation76Check {
     check("errnodiag76-refuse-keeps-errno", DeviceErrno.get() == 1777, "errno=" + DeviceErrno.get());
     DeviceErrno.set(0);
   }
+  @SuppressWarnings("restricted")
   private static MemorySegment nativeCell() throws Throwable { return ((MemorySegment) LOC.invokeExact()).reinterpret(ValueLayout.JAVA_INT.byteSize()); }
   private static int directRead() throws Throwable { return nativeCell().get(ValueLayout.JAVA_INT_UNALIGNED, 0L); }
   private static void directPublish(int v) throws Throwable { nativeCell().set(ValueLayout.JAVA_INT_UNALIGNED, 0L, v); }
@@ -110,6 +112,7 @@ public final class ErrnoIsolation76Check {
     DeviceErrno.set(0);
   }
   /** Success controls: direct publish/read and own captureCallState handles, platform + virtual. */
+  @SuppressWarnings("restricted")
   private static void controls() throws Exception {
     check("errnodiag76-direct-oracle", LOC != null, "no __errno_location handle");
     String d = directOnce(); check("errnodiag76-direct-platform", d == null, "" + d);
