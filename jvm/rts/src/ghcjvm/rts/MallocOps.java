@@ -1002,10 +1002,15 @@ public final class MallocOps {
      * discipline), reinstalls this frame for the reporting phase,
      * and continues into {@link #run} with the payload in r[0].
      * No catch count limits this: a finite chain of throws during
-     * forcing is re-handled until its final payload settles (each
-     * step re-enters scheduled dispatch, fuel-bounded per quantum).
-     * Only an STM_RETRY signal arms {@link #fallback}, whose run
-     * publishes without forcing again.
+     * forcing is re-handled until its final payload settles. Each
+     * re-handling charges one unit of scheduler fuel (below), so a
+     * cached-raise chain — whose ENTER/re-deliver steps through
+     * thunk entry charge none — yields at quantum exhaustion
+     * instead of monopolizing the capability; an unbounded
+     * self-rethrow cycle yields forever without publishing, and
+     * every finite chain still settles. Only an STM_RETRY signal
+     * arms {@link #fallback}, whose run publishes without forcing
+     * again.
      */
     @Override
     public int unwind(Fiber f) {
@@ -1029,7 +1034,11 @@ public final class MallocOps {
       f.r[0] = raised.payload();
       f.pushInfo(self);
       f.next = self;
-      return Abi.CONTINUE;
+      // Charge this re-handling one fuel unit with the resume state
+      // complete (payload in r[0], retained frame pushed, f.next set):
+      // unwindRaise returns the result directly, bypassing the normal
+      // Code.run fuel check. Yield explicitly at the quantum boundary.
+      return --f.fuel <= 0 ? Abi.YIELD : Abi.CONTINUE;
     }
 
     @Override
