@@ -1,15 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Goal 0037 casescope109 triad: MCase-scrutinee binders in the fresh supply.
+"""Keep fresh ordinals unique across non-recursive let scopes.
 
-Regression: exact upstream tcrun041.hs through the real compiler
-``--emit-mstg --entry main`` refused after alpha-renaming because
-``binderIdentsModule`` (the ``renameShadowedLocals`` fresh-ordinal
-supply in MstgBridge) dropped binders occurring only in an ``MCase``
-scrutinee, so a fresh mint reused a scrutinee binder's ordinal and
-the module failed shadow / representation-drift lint. The supply now
-uses the complete ``collectMstgBinders`` traversal.
+Regression: upstream tcrun041.hs through --emit-mstg --entry main
+reported shadowing and representation drift for v:main_sat:22. The
+non-recursive RHS must share the supply but not see the binder.
 Positive (+): many binds whose case scrutinees are themselves
 nested unboxed-tuple cases, plus same-named nested case/let temps,
 emit clean MSTG (no shadow/drift refusal, non-empty stdout).
@@ -107,6 +103,13 @@ class CaseScope109TriadTest(unittest.TestCase):
     def test_positive_nested_scrutinee_cases_and_shadowed_temps(self):
         self.emit_mstg("Pos", many_binds(), entry="entry")
         self.emit_mstg("Main", TCRUN041, entry="main")
+    def test_positive_nonrecursive_let_case_scopes(self):
+        self.emit_mstg("Main", """module Main where
+f :: Maybe Int -> Int -> Int
+f v x = let y = case v of Just y -> y + x; Nothing -> x
+        in case v of Just x -> y * x; Nothing -> y
+main = print (f (Just 3) 4, f Nothing 5)
+""")
     def test_negative_unbound_illtyped_truncated_refused_empty(self):
         self.emit_mstg("Main", BAD_UNKNOWN, ok=False)
         self.emit_mstg("Main", BAD_TYPE, ok=False)

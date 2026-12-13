@@ -240,14 +240,8 @@ renameShadowedLocals :: MstgModule -> MstgModule
 renameShadowedLocals mm = mm {mstgItems = items'}
   where
     (items', _) = renBItems (freshStart, Map.empty, Map.empty) (mstgItems mm)
-    -- Fresh ordinals start above every ordinal a binder in the
-    -- module used, so a renamed local can never collide with an
-    -- existing one. The supply must come from the complete
-    -- 'collectMstgBinders' traversal: the former local
-    -- @binderIdentsModule@ dropped the @MCase@ scrutinee, so a
-    -- binder occurring only there (tcrun041's nested-case temps)
-    -- was missing from the count and a fresh mint could reuse its
-    -- ordinal, refusing the module with rep drift.
+    -- Include binders inside case scrutinees when reserving ordinals.
+    -- See Note [Fresh names in non-recursive bindings].
     freshStart = succ (foldl max 0 [o | b <- collectMstgBinders mm, Just o <- [miOrdinal (bstIdent b)]])
 
 -- | Rename state: next fresh ordinal, in-scope local map, and the
@@ -414,6 +408,13 @@ renBExpr st (MMakeHaskellWeak k v fin) =
 renBExpr st (MChargeBytes n e) =
   let (e', st') = renBExpr st e in (MChargeBytes n e', renBRestore st st')
 
+-- Note [Fresh names in non-recursive bindings]
+-- Only the lexical environment is scoped. After naming a non-recursive
+-- binder its RHS still sees the outer environment, but the new ordinal
+-- is already taken and the representation is recorded module-wide.
+-- Reverting the whole state allows a case in the body to reuse the
+-- enclosing let's ordinal (tcrun041). Carry the same supply and table
+-- through binder, RHS and body, restoring only the visible names.
 -- | Let renaming: recursive binders scope over rhs and body;
 -- non-recursive binders scope over the body only.
 renBLet :: RenBSt -> Bool -> [MstgBind] -> MstgExpr
@@ -421,20 +422,11 @@ renBLet :: RenBSt -> Bool -> [MstgBind] -> MstgExpr
        -> (MstgExpr, RenBSt)
 renBLet st rec binds body mk =
   let (bs', stB) = renBBinders st [b | MstgBind b _ <- binds]
-      rhsSt0 = if rec then stB else st
+      -- See Note [Fresh names in non-recursive bindings].
+      rhsSt0 = if rec then stB else renBRestore st stB
       (rhs', stR) = renBList rhsSt0 [r | MstgBind _ r <- binds] renBRhs
       binds' = zipWith MstgBind bs' rhs'
-      -- The first-seen reps table (and fresh supply) must thread
-      -- through the right-hand sides into the body and beyond:
-      -- discarding the rhs state lets a later disjoint binder
-      -- with the same identity but different reps slip past the
-      -- drift check unrenamed (w297-g01).
-      (nR, _, repsR) = stR
-      (_, envB, repsB) = stB
-      -- Non-recursive right-hand sides start from the outer
-      -- state, so their reps table lacks the let binders' own
-      -- first-seen entries; the binders win on shared keys.
-      (body', stEnd) = renBExpr (nR, envB, Map.union repsB repsR) body
+      (body', stEnd) = renBExpr (renBRestore stB stR) body
    in (mk rec binds' body', renBRestore st stEnd)
 
 -- Lowering: MSTG -> JSTG (valid legacy AstDoc).
