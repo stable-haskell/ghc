@@ -374,6 +374,153 @@ public final class MallocOps {
     }
   }
 
+  // Note [Safe adjustor request]
+  // Only a live Haskell adjustor with signed 64-bit Int arguments and
+  // result may use this path. Its address is a lookup key. No native
+  // instructions or pointer payloads are invoked by the worker.
+  //
+  // Validate the segment owner as well as the raw address to reject a
+  // stale handle after address reuse. Pin the closure as a semantic RTS
+  // root before the final identity check. If free wins before that check
+  // the request fails. A worker that has acquired the same entry may
+  // finish even if the caller releases the original FunPtr afterward.
+  // SafeIoOps owns the independent root through settlement or refusal.
+  // The callback uses the normal unmasked upcall fiber. Exceptions on
+  // that fiber fault the request, and a blocked upcall occupies a worker.
+
+  private static IllegalStateException coldAdjustorRefused(String detail) {
+    return new IllegalStateException("REFUSED: requestAdjustor " + detail);
+  }
+
+  /**
+   * Safe {@code ccall "dynamic"} to a live registered adjustor, `Int`
+   * arguments and result only (See Note [Safe adjustor request]). Returns {@link Abi#BLOCK} (parked; the answer lands
+   * in {@code w[0]} at apply) or {@link Abi#FAULT} (refusal before park).
+   */
+  public static int requestAdjustor(Fiber f, Addr ptr, String sig, Object[] args) {
+    if (f == null) {
+      throw new NullPointerException("MallocOps fiber");
+    }
+    final AdjustorJob job;
+    try {
+      job = parseAdjustorRequest(ptr, sig, args, f.deviceErrno);
+    } catch (IllegalStateException refused) {
+      return f.fault(refused.getMessage());
+    }
+    return SafeIoOps.submitNative(f, job);
+  }
+
+  private static AdjustorJob parseAdjustorRequest(
+      Addr ptr, String sig, Object[] args, int savedErrno) {
+    if (ptr == null) {
+      throw coldAdjustorRefused("of null FunPtr");
+    }
+    if (sig == null) {
+      throw coldAdjustorRefused("with null signature");
+    }
+    int arrow = sig.indexOf("->");
+    if (arrow < 0 || sig.indexOf("->", arrow + 2) >= 0) {
+      throw coldAdjustorRefused("malformed signature \"" + sig + "\"");
+    }
+    if (!"int".equals(sig.substring(arrow + 2).trim())) {
+      throw coldAdjustorRefused("unsupported result rep in \"" + sig + "\" (only int->int)");
+    }
+    String argPart = sig.substring(0, arrow).trim();
+    String[] argReps = argPart.isEmpty() ? new String[0] : argPart.split(",", -1);
+    for (String rep : argReps) {
+      if (!"int".equals(rep.trim())) {
+        throw coldAdjustorRefused("unsupported argument rep in \"" + sig + "\" (only int)");
+      }
+    }
+    Object[] callArgs = args == null ? new Object[0] : args;
+    if (callArgs.length != argReps.length) {
+      throw coldAdjustorRefused(
+          "signature \"" + sig + "\" takes " + argReps.length
+              + " argument(s) but " + callArgs.length + " were passed (FunPtr excluded)");
+    }
+    long[] values = new long[callArgs.length];
+    for (int i = 0; i < callArgs.length; i++) {
+      if (!(callArgs[i] instanceof Long word)) {
+        throw coldAdjustorRefused("argument " + i + " in \"" + sig + "\" is not a Long");
+      }
+      values[i] = word;
+    }
+    final long rawAddr;
+    try {
+      rawAddr = toNativeAddress(ptr).address();
+    } catch (RuntimeException badCarrier) {
+      throw coldAdjustorRefused("FunPtr is not a native address");
+    }
+    if (rawAddr == 0L) {
+      throw coldAdjustorRefused("of null FunPtr");
+    }
+    AdjustorEntry entry = ADJUSTOR_MAP.get(rawAddr);
+    if (entry == null || ptr.owner != entry.stubAddr().owner) {
+      throw coldAdjustorRefused("target is not a live registered adjustor");
+    }
+    String desc = entry.typeDesc();
+    if (desc == null || desc.length() != argReps.length + 1) {
+      throw coldAdjustorRefused(
+          "signature \"" + sig + "\" is incompatible with the registered adjustor descriptor");
+    }
+    for (int i = 0; i < desc.length(); i++) {
+      if (desc.charAt(i) != 'L') {
+        throw coldAdjustorRefused(
+            "signature \"" + sig + "\" is incompatible with the registered adjustor"
+                + " descriptor (only 'L' per signed 64-bit int)");
+      }
+    }
+    AdjustorJob job = new AdjustorJob(entry, rawAddr, values, savedErrno);
+    if (ADJUSTOR_MAP.get(rawAddr) != entry) {
+      job.release();
+      throw coldAdjustorRefused("target is not a live registered adjustor");
+    }
+    return job;
+  }
+
+  /** See Note [Safe adjustor request]. */
+  private static final class AdjustorJob implements SafeIoOps.NativeJob {
+    private final AdjustorEntry entry;
+    private final long rawAddr;
+    private final long[] values;
+    private final int savedErrno;
+    private final Object root;
+
+    AdjustorJob(AdjustorEntry entry, long rawAddr, long[] values, int savedErrno) {
+      this.entry = entry;
+      this.rawAddr = rawAddr;
+      this.values = values;
+      this.savedErrno = savedErrno;
+      this.root = StablePtrOps.make(StablePtrOps.deRef(entry.hptr()));
+    }
+
+    @Override
+    public void release() {
+      StablePtrOps.free(root);
+    }
+
+    @Override
+    public long run() {
+      if (ADJUSTOR_MAP.get(rawAddr) != entry) {
+        throw coldAdjustorRefused("target was released before the safe call ran");
+      }
+      Object closure = StablePtrOps.deRef(root);
+      Object[] boxed = new Object[values.length];
+      for (int i = 0; i < values.length; i++) {
+        boxed[i] = new Con.W1(BOXED_WORD_INFO, values[i]);
+      }
+      Object res = evalUpcallClosure(closure, boxed);
+      if (!(res instanceof Con.W1 w)) {
+        throw coldAdjustorRefused("callback result is not a boxed signed 64-bit int");
+      }
+      long value = w.w0;
+      if (value < 0L) {
+        DeviceErrno.set(savedErrno);
+      }
+      return value;
+    }
+  }
+
   private static final java.util.List<java.lang.foreign.SymbolLookup> EMBEDDED_LOOKUPS =
       new java.util.concurrent.CopyOnWriteArrayList<>();
   private static volatile java.util.List<java.lang.foreign.SymbolLookup> cachedUserLookups;
