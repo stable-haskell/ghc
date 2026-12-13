@@ -536,59 +536,45 @@ entry_stamp_token() {
 }
 
 # Acceptability of one discovered boot receipt (INV-COMP-008):
-# .boot-epoch.sha256 stamps must cryptographically equal the live
-# ghc-jvm-link schema 3 source digest (a stale snapshot copy with a
-# fresh mtime is refused, never accepted on mtime alone); other
-# .sha256 receipts must at least carry a single 64-hex token; a
-# JSON receipt with a 40-hex "commit" pin must pin HEAD. All other
-# legacy receipts keep their prior behaviour and remain bound by
-# the jvm/ mtime check in entry_check_jvm_build_fresh. Returns 0
-# iff acceptable.
+# delegated to boot_archive_stamp.py verify-receipt, which rechecks
+# the receipt's full binding chain against the live toolchain --
+# producer receipts must hash the sibling producer-evidence.txt,
+# which must stamp BOTH the live source and bytecode digests and
+# bind the exact sibling boot-archive.jar (and the emitted legacy
+# manifest when present/required); .boot-epoch.sha256 must equal
+# the live source digest backed by that evidence pair; native and
+# validation receipts must carry their exact producer shapes with
+# referenced hashes rechecked. Unknown, unparseable, or merely
+# 64-hex receipts never establish freshness. Returns 0 iff the
+# selected receipt verifies; a missing helper fails closed.
 entry_boot_receipt_legit() {
-  local receipt="$1" name token live commit head boot_repo
-  name="$(basename "${receipt}")"
-  case "${name}" in
-    .boot-epoch.sha256)
-      token="$(entry_stamp_token "${receipt}")" || return 1
-      live="$(entry_live_boot_epoch)" || return 1
-      [[ -n "${live}" && "${token}" == "${live}" ]]
-      ;;
-    *.sha256)
-      token="$(entry_stamp_token "${receipt}")" || return 1
-      [[ -n "${token}" ]]
-      ;;
-    *.json)
-      commit="$(grep -o -E '"commit"[[:space:]]*:[[:space:]]*"[0-9a-f]{40}"' "${receipt}" 2>/dev/null | grep -o -E '[0-9a-f]{40}' | head -n 1)" || commit=""
-      if [[ -n "${commit}" ]]; then
-        boot_repo="$(entry_repo_root)" || return 1
-        head="$(git -C "${boot_repo}" rev-parse HEAD 2>/dev/null || true)"
-        [[ -z "${head}" || "${commit}" == "${head}" ]]
-      else
-        return 0
-      fi
-      ;;
-    *)
-      return 0
-      ;;
-  esac
+  local receipt="$1" boot_repo helper
+  boot_repo="$(entry_repo_root)" || return 1
+  helper="${boot_repo}/scripts/boot_archive_stamp.py"
+  [[ -f "${helper}" ]] || return 1
+  python3 "${helper}" verify-receipt --receipt "${receipt}" --root "${boot_repo}" >/dev/null 2>&1
 }
 
 # Freshness for JVM lanes. Receipts are discovered in the build
 # root, its fleet golden-build snapshot, and the remote
 # boot-snapshots (ENTRYPOINT_BOOT_SNAPSHOTS, colon-separated,
-# defaults to the d3/d4/d5 snapshot dirs), in priority order, and
-# the first cryptographically legitimate receipt wins (see
-# entry_boot_receipt_legit); a stale snapshot copy whose digest no
-# longer binds the live toolchain is refused, never accepted on a
-# fresh mtime. Nothing under jvm/ may be newer than the chosen
-# receipt. Stale/missing/unverifiable fail closed before any
-# build minute is spent.
+# defaults to the d3/d4/d5 snapshot dirs), in priority order. The
+# first root carrying any candidate is the selected root and its
+# first candidate is the selected receipt: it must verify
+# cryptographically (see entry_boot_receipt_legit and
+# boot_archive_stamp.py verify-receipt) or the lane refuses at
+# once -- no other receipt substitutes after a binding fails, and
+# a stale sibling .boot-epoch.sha256 in the selected root cannot
+# hide behind a valid producer receipt (or vice versa). Nothing
+# under jvm/ may be newer than the selected receipt.
+# Stale/missing/unverifiable fail closed before any build minute
+# is spent.
 entry_check_jvm_build_fresh() {
-  local build_root receipt="" root rest snaps newer cand seen_any=0 first_bad=""
+  local build_root receipt="" root rest snaps newer cand epoch token live
   build_root="$(entry_build_root)"
   snaps="${ENTRYPOINT_BOOT_SNAPSHOTS:-/private/tmp/d3-boot-snap:/private/tmp/d4-boot-snap:/private/tmp/d5-boot-snap:/tmp/d3-boot-snap:/tmp/d4-boot-snap:/tmp/d5-boot-snap}"
   rest="${build_root}:${build_root}/fleet/golden-build:${snaps}"
-  while [[ -n "${rest}" ]]; do
+  while [[ -n "${rest}" && -z "${receipt}" ]]; do
     case "${rest}" in
       *:*)
         root="${rest%%:*}"
@@ -602,21 +588,24 @@ entry_check_jvm_build_fresh() {
     [[ -n "${root}" ]] || continue
     while IFS= read -r cand; do
       [[ -n "${cand}" ]] || continue
-      seen_any=1
-      if entry_boot_receipt_legit "${cand}"; then
-        receipt="${cand}"
-        break
-      fi
-      [[ -n "${first_bad}" ]] || first_bad="${cand}"
+      receipt="${cand}"
+      break
     done < <(entry_boot_receipt_candidates "${root}")
-    [[ -n "${receipt}" ]] && break
   done
   if [[ -z "${receipt}" ]]; then
-    if [[ "${seen_any}" == "1" ]]; then
-      entry_fail "stale build: no legitimate boot-archive receipt under ${build_root}/boot-archive, ${build_root}/fleet/golden-build or the boot-snapshots; refusing stale/unverifiable snapshot receipt '${first_bad}' (want .boot-epoch.sha256 matching the live ghc-jvm-link schema 3 compiler_rts_source_sha256, a 64-hex producer receipt, or a commit-pinned receipt for HEAD; run make prepare-boot-archive first)"
-    fi
     entry_fail "stale build: no boot-archive receipt under ${build_root}/boot-archive, ${build_root}/fleet/golden-build or the boot-snapshots (run make prepare-boot-archive first)"
   fi
+  if ! entry_boot_receipt_legit "${receipt}"; then
+    entry_fail "stale build: selected snapshot receipt '${receipt}' is stale/unverifiable (want a producer receipt hashing producer-evidence.txt stamped with both live ghc-jvm-link schema 3 compiler_rts_source_sha256 and compiler_rts_bytecode_sha256 over the exact boot-archive.jar, a boot epoch backed by that evidence pair, or a known-shape native/validation receipt rechecking its referenced hashes -- no other receipt substitutes after this binding fails; run make prepare-boot-archive first)"
+  fi
+  for epoch in "${root}/.boot-epoch.sha256" "${root}/boot-archive/.boot-epoch.sha256"; do
+    [[ -f "${epoch}" && "${epoch}" != "${receipt}" ]] || continue
+    token="$(entry_stamp_token "${epoch}")" || token=""
+    live="$(entry_live_boot_epoch)" || live=""
+    if [[ -z "${live}" || "${token}" != "${live}" ]]; then
+      entry_fail "stale build: sibling epoch '${epoch}' in the selected snapshot root does not match the live ghc-jvm-link schema 3 compiler_rts_source_sha256; refusing stale/unverifiable snapshot receipt '${receipt}' (rebuild the boot archive first)"
+    fi
+  done
   if [[ -d "$(entry_repo_root)/jvm" ]]; then
     newer="$(find "$(entry_repo_root)/jvm" -newer "${receipt}" -print -quit 2>/dev/null)" || newer=""
     if [[ -n "${newer}" ]]; then

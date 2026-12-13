@@ -10,22 +10,20 @@ duplicate modules, ``{}`` placeholders, malformed/non-zip/compressed/
 unpaired inputs refuse fail-closed, while the legacy ``{}`` helper
 contract of ``validate_link_manifests`` is unchanged. Shell wiring is
 asserted at the entrypoints: validation before closure generation (after
-pixel --dry-run exit; nofib non-dry block) + LinkMetadata.hs freshness.
+pixel --dry-run exit; nofib non-dry block) + LinkMetadata.hs freshness. Receipt freshness: only the selected receipt in the first candidate root counts, binding both live digests over the exact artifact; no substitution.
 """
 from __future__ import annotations
 import copy, hashlib, json, os, subprocess, sys, tempfile, time, unittest, warnings, zipfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+import boot_archive_stamp as bs  # noqa: E402
 import production_boot_closure as comp  # noqa: E402
 SCRIPT = ROOT / "scripts/production_boot_closure.py"
 MAIN = "hs/main/Main"; BASE = "hs/base/GHC/Base"
 def manifest(unit, module, owner, name):
     ident = {"entity": "binding", "unit": unit, "module": module, "name": name, "ns": "v"}
-    return {"format": "ghc-jvm-link", "version": 3, "rts_abi": "ghc-jvm-rts-0.4-draft",
-            "unit": unit, "module": module, "class": owner,
-            "bindings": [{"id": ident}], "imports": [], "statics": [],
-            "constructors": [], "static_defs": []}
+    return {"format": "ghc-jvm-link", "version": 3, "rts_abi": "ghc-jvm-rts-0.4-draft", "unit": unit, "module": module, "class": owner, "bindings": [{"id": ident}], "imports": [], "statics": [], "constructors": [], "static_defs": []}
 def pair(stem, doc, ctype=zipfile.ZIP_STORED):
     body = doc if isinstance(doc, bytes) else json.dumps(doc).encode()
     return [(stem + ".class", b"class-bytes", ctype), (stem + ".link.json", body, ctype)]
@@ -42,7 +40,7 @@ class Early241Triad(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="early241-"); self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name); self.good = manifest("main", "Main", MAIN, "main")
         self.good2 = manifest("base", "GHC.Base", BASE, "map")
-        self.jar = write_jar(self.dir / "boot.jar", pair(MAIN, self.good) + pair(BASE, self.good2))
+        self.jar = write_jar(self.dir / "boot.jar", pair(MAIN, self.good) + pair(BASE, self.good2)); self.dig = bs.compute_digests(ROOT)
     def cli(self, *args):
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, timeout=60)
     def test_regression_v2_boot_jar_refused(self):
@@ -54,8 +52,7 @@ class Early241Triad(unittest.TestCase):
         self.assertIn("ghc-jvm-link", str(cm.exception))
     def test_positive_schema3_api_and_cli(self):
         self.assertEqual(comp.validate_installed_link_archive(self.jar), {"Main", "GHC.Base"})
-        res = self.cli("--validate", str(self.jar))
-        self.assertEqual(res.returncode, 0, res.stderr)
+        res = self.cli("--validate", str(self.jar)); self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("ghc-jvm-link schema 3", res.stdout)
         self.assertNotEqual(self.cli("--validate", str(self.jar), "extra").returncode, 0)
     def test_negative_schema_and_shape_refusals(self):
@@ -82,8 +79,7 @@ class Early241Triad(unittest.TestCase):
         unpaired = write_jar(self.dir / "half.jar", pair(MAIN, self.good)[:1])
         for bad in (text, empty, deflated, unpaired, self.dir / "nope.jar"):
             with self.assertRaises(ValueError, msg=str(bad)): comp.validate_installed_link_archive(bad)
-        res = self.cli("--validate", str(text))
-        self.assertEqual(res.returncode, 1); self.assertIn("installed harness boot", res.stderr)
+        res = self.cli("--validate", str(text)); self.assertEqual(res.returncode, 1); self.assertIn("installed harness boot", res.stderr)
     def test_legacy_placeholder_contract_preserved(self):
         legacy = {MAIN + ".link.json": b"{}", MAIN + ".class": b"c"}
         self.assertEqual(comp.validate_link_manifests(legacy, "legacy"), {"Main"})
@@ -92,18 +88,10 @@ class Early241Triad(unittest.TestCase):
     def test_shell_wiring_before_closure_generation(self):
         common = (ROOT / "scripts/_entrypoint_common.sh").read_text()
         pixel = (ROOT / "scripts/pixel.sh").read_text(); nofib = (ROOT / "scripts/nofib.sh").read_text()
-        self.assertIn("entry_validate_installed_boot_jar()", common)
-        self.assertIn('production_boot_closure.py"', common)
-        self.assertIn('"${helper}" --validate "${jar}"', common)
-        self.assertIn("native-hs/driver/LinkMetadata.hs", common)
-        self.assertIn("entry_check_link_schema_fresh()", common)
-        call = 'entry_validate_installed_boot_jar "${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}"'
-        self.assertLess(pixel.index("=== pixel.sh dry-run"), pixel.index(call))
-        self.assertLess(pixel.index(call), pixel.index('build_testsuite_closure.py" --backend-driver'))
-        self.assertIn('entry_check_link_schema_fresh "${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}"', pixel)
-        ncall = 'entry_validate_installed_boot_jar "${BOOT_JAR_RESOLVED}"'
-        self.assertLess(nofib.index('if [[ "${DRY_RUN}" != "1" ]]'), nofib.index(ncall))
-        self.assertLess(nofib.index('"production boot jar" "${REPO}/jvm/rts/src"'), nofib.index(ncall))
+        self.assertIn("entry_validate_installed_boot_jar()", common); self.assertIn('production_boot_closure.py"', common); self.assertIn('"${helper}" --validate "${jar}"', common)
+        self.assertIn("native-hs/driver/LinkMetadata.hs", common); self.assertIn("entry_check_link_schema_fresh()", common)
+        call = 'entry_validate_installed_boot_jar "${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}"'; self.assertLess(pixel.index("=== pixel.sh dry-run"), pixel.index(call)); self.assertLess(pixel.index(call), pixel.index('build_testsuite_closure.py" --backend-driver')); self.assertIn('entry_check_link_schema_fresh "${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}"', pixel)
+        ncall = 'entry_validate_installed_boot_jar "${BOOT_JAR_RESOLVED}"'; self.assertLess(nofib.index('if [[ "${DRY_RUN}" != "1" ]]'), nofib.index(ncall)); self.assertLess(nofib.index('"production boot jar" "${REPO}/jvm/rts/src"'), nofib.index(ncall))
     def _fresh_rc(self, build_root):
         env = dict(os.environ, ENTRYPOINT_BUILD_ROOT=str(build_root), ENTRYPOINT_BOOT_SNAPSHOTS=str(self.dir / "no-snap"))
         return subprocess.run(["bash", "-c", 'source "$1/_entrypoint_common.sh"; entry_check_jvm_build_fresh', "_", str(ROOT / "scripts")], cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=180)
@@ -111,20 +99,39 @@ class Early241Triad(unittest.TestCase):
         p = self.dir / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(data if isinstance(data, bytes) else data.encode()); t = time.time() + 60; os.utime(p, (t, t)); return p
     def _head(self):
         return subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT), capture_output=True, text=True, timeout=30).stdout.strip()
-    def test_regression_stale_epoch_snapshot_refused_despite_fresh_mtime(self):
-        # Failing-first: mtime-only discovery accepted any .boot-epoch.sha256.
-        self._receipt("b1/.boot-epoch.sha256", "0" * 64 + "\n"); r = self._fresh_rc(self.dir / "b1")
+    def _auth_dir(self, rel, kind):
+        d = self.dir / rel / "boot-archive"; d.mkdir(parents=True, exist_ok=True)
+        jar_bytes = self.jar.read_bytes(); (d / "boot-archive.jar").write_bytes(jar_bytes)
+        arch = hashlib.sha256(jar_bytes).hexdigest()
+        ev = bs.stamp_evidence_text(f"producer test\narchive_sha256: {arch}\noutput_bytes: {len(jar_bytes)}\n", self.dig)
+        (d / "producer-evidence.txt").write_text(ev); rcpt = hashlib.sha256(ev.encode()).hexdigest()
+        if kind in ("production", "legacy", "epoch"): (d / ".boot-epoch.sha256").write_text(self.dig[bs.SOURCE_SHA_KEY] + "\n")
+        if kind == "production": (d / "production-boot-producer-receipt.sha256").write_text(rcpt + "\n")
+        if kind == "legacy":
+            (d / "boot-archive-producer-receipt.sha256").write_text(rcpt + "\n"); idx = d / "bootlib.index.json"; idx.write_text(json.dumps({"docs": [{"path": "Main.jstg.json", "sha256": "0" * 64}]}) + "\n")
+            emit = [sys.executable, str(ROOT / "scripts/emit_boot_archive_manifest.py"), "--index-index-json", idx.name, "--archive", "boot-archive.jar", "--archive-sha256", arch, "--index-sha256", hashlib.sha256(idx.read_bytes()).hexdigest(), "--frontend-sha256", "1" * 64, "--ghc-version", "9.14.1", "--jdk-profile", "test", "--writer-version", "test", "--producer", "reference-java-bootstrap", "--producer-receipt-sha256", rcpt, "--feature-sha256", "2" * 64, "--producer-input", "compiler.jar=" + "3" * 64, "--producer-input", "rts.jar=" + "4" * 64, "--producer-input", "bcprov.jar=" + "5" * 64, "--profile-key", "k=v", "--out", str(d / "boot-archive-manifest.json")]
+            r = subprocess.run(emit, cwd=str(d), capture_output=True, text=True, timeout=60); self.assertEqual(r.returncode, 0, r.stderr)
+        if kind == "validation":
+            prof = {"ghc_version": "9.14.1", "ghc_src": "/x", "frontend": "/f", "frontend_sha256": "6" * 64, "jstg_abi": "abi"}; idx = d / "bootlib.index.json"; idx.write_text(json.dumps({"profile": prof, "docs": [{"path": "Main.jstg.json", "sha256": "0" * 64}]}) + "\n")
+            doc = {"schema": 1, "index_sha256": hashlib.sha256(idx.read_bytes()).hexdigest(), "profile": prof, "frontend": {"path": "/f", "sha256": "6" * 64}, "docs": [{"path": "Main.jstg.json", "sha256": "0" * 64}], "validator": {"files": {"jstg2/__init__.py": "7" * 64}}, "interpreter": {"executable": "/py"}, "jsonschema": {"version": "1"}}; (d / "validation-receipt.json").write_text(json.dumps(doc) + "\n")
+        t = time.time() + 60; [os.utime(p, (t, t)) for p in d.iterdir()]
+        return d
+    def test_regression_permissive_receipt_hides_stale_epoch_refused(self):
+        # Failing-first: any 64-hex producer receipt won discovery, hiding the stale epoch (mtime-only accepted any epoch).
+        self._receipt("r1/boot-archive/boot-archive-producer-receipt.sha256", "0" * 64 + "\n"); self._receipt("r1/boot-archive/.boot-epoch.sha256", "0" * 64 + "\n"); r = self._fresh_rc(self.dir / "r1")
         self.assertNotEqual(r.returncode, 0, r.stderr); self.assertIn("stale/unverifiable", r.stderr)
-    def test_positive_legitimate_receipts_preserved(self):
-        import boot_archive_stamp as bs
-        self._receipt("b2/.boot-epoch.sha256", bs.compute_digests(ROOT)[bs.SOURCE_SHA_KEY] + "\n"); self.assertEqual(self._fresh_rc(self.dir / "b2").returncode, 0)
-        self._receipt("b3/boot-archive/validation-receipt.json", json.dumps({"commit": self._head()})); self.assertEqual(self._fresh_rc(self.dir / "b3").returncode, 0)
-        ev = self._receipt("b4/boot-archive/producer-evidence.txt", "producer x\n"); self._receipt("b4/boot-archive/boot-archive-producer-receipt.sha256", hashlib.sha256(ev.read_bytes()).hexdigest() + "\n"); self.assertEqual(self._fresh_rc(self.dir / "b4").returncode, 0)
-        idx = self._receipt("b5/boot-archive/bootlib.index.json", "{}\n"); self._receipt("b5/boot-archive/validation-receipt.json", json.dumps({"index_sha256": hashlib.sha256(idx.read_bytes()).hexdigest()})); self.assertEqual(self._fresh_rc(self.dir / "b5").returncode, 0)
+    def test_positive_authentic_receipts_preserved(self):
+        for kind in ("production", "legacy", "epoch", "validation"):
+            with self.subTest(kind=kind): self._auth_dir(f"p-{kind}", kind); self.assertEqual(self._fresh_rc(self.dir / f"p-{kind}").returncode, 0)
     def test_negative_receipt_refusals(self):
-        cases = [("n1/.boot-epoch.sha256", "xyz\n"), ("n2/boot-archive/boot-archive-producer-receipt.sha256", "xyz\n"), ("n4/boot-archive/validation-receipt.json", json.dumps({"commit": "0" * 40})), ("n7/boot-archive/.boot-epoch.sha256", "A" * 64 + "\n")]
-        for rel, data in cases: self._receipt(rel, data)
-        for n in ("n1", "n2", "n4", "n7"):
+        def tamper_jar(d): (d / "boot-archive.jar").write_bytes((d / "boot-archive.jar").read_bytes() + b"x")
+        def drift_bytecode(d):
+            ev = (d / "producer-evidence.txt").read_text().replace(self.dig[bs.BYTECODE_SHA_KEY], "0" * 64); (d / "producer-evidence.txt").write_text(ev); (d / "production-boot-producer-receipt.sha256").write_text(hashlib.sha256(ev.encode()).hexdigest() + "\n")
+        def stale_epoch(d): (d / ".boot-epoch.sha256").write_text("0" * 64 + "\n")
+        for name, mut in (("n3", tamper_jar), ("n4", drift_bytecode), ("n8", stale_epoch)): mut(self._auth_dir(name, "production"))
+        self._receipt("b1/.boot-epoch.sha256", "0" * 64 + "\n"); self._receipt("n1/.boot-epoch.sha256", "xyz\n"); self._receipt("n2/boot-archive/boot-archive-producer-receipt.sha256", "0" * 64 + "\n"); self._receipt("n7/boot-archive/.boot-epoch.sha256", "A" * 64 + "\n")
+        self._receipt("n6a/boot-archive/validation-receipt.json", json.dumps({"commit": self._head()})); self._receipt("n6b/boot-archive/validation-receipt.json", "{nope"); self._receipt("nb/boot-archive/boot-archive-producer-receipt.sha256", "0" * 64 + "\n"); self._auth_dir("nb/fleet/golden-build", "production")
+        for n in ("b1", "n1", "n2", "n3", "n4", "n6a", "n6b", "n7", "n8", "nb"):
             with self.subTest(case=n): self.assertNotEqual(self._fresh_rc(self.dir / n).returncode, 0)
     def test_perf_wave_schema3_and_receipt_wiring(self):
         common = (ROOT / "scripts/_entrypoint_common.sh").read_text()

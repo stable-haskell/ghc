@@ -61,6 +61,11 @@ Subcommands:
   match the current digests, else exits ``2`` (or ``0`` with
   ``--warn-only``) with ``"status": "stale"`` or ``"unstamped"`` and
   a diagnostic naming recorded vs current digests.
+- ``verify-receipt --receipt <path>`` exits ``0`` only when one
+  discovered boot receipt's full binding chain rechecks against the
+  live digests and the exact sibling artifact (see
+  ``verify_boot_receipt``); unknown, unparseable, or merely 64-hex
+  receipts are ``"stale"`` with exit ``2``.
 
 Only the standard library is used: stamping and checking never need a
 JVM, a network, or a built tree.
@@ -70,6 +75,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -495,6 +501,339 @@ def check(
     }
 
 
+PRODUCER_RECEIPT_NAMES = (
+    "boot-archive-producer-receipt.sha256",
+    "production-boot-producer-receipt.sha256",
+)
+LEGACY_PRODUCER_RECEIPT = "boot-archive-producer-receipt.sha256"
+BOOT_EPOCH_NAME = ".boot-epoch.sha256"
+BOOT_ARCHIVE_MANIFEST_NAME = "boot-archive-manifest.json"
+BOOT_NATIVE_RECEIPT_NAME = "boot-native-receipt.json"
+BOOT_NATIVE_RECEIPT_SHA_NAME = "boot-native-receipt.json.sha256"
+BOOT_NATIVE_VALIDATOR_ID = (
+    "validateBootTexts:FullValidation:barrier-order:Uncovered-fail-closed"
+)
+BOOT_NATIVE_RECEIPT_KEYS = frozenset({
+    "manifest", "cap", "validator", "tool", "profile", "schema_sha256",
+    "index_sha256", "frontend_sha256", "schema_text", "dependencies",
+    "docs",
+})
+DEMO_RECEIPT_KEYS = frozenset({
+    "schema", "index_sha256", "profile", "frontend", "docs", "validator",
+    "interpreter", "jsonschema",
+})
+RELOCATABLE_RECEIPT_KEYS = frozenset({
+    "dbroot", "docs", "index_sha256", "schema", "target", "version",
+})
+PROFILE_KEYS = (
+    "ghc_version", "ghc_src", "frontend", "frontend_sha256", "jstg_abi",
+)
+_LOWER_HEX = frozenset("0123456789abcdef")
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _is_lower_hex64(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(char in _LOWER_HEX for char in value)
+    )
+
+
+def _receipt_token(path: Path) -> str | None:
+    """Single lowercase 64-hex token in ``path`` (whitespace ignored)."""
+    try:
+        token = path.read_bytes().decode("ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if any(char.isspace() for char in token):
+        return None
+    return token if _is_lower_hex64(token) else None
+
+
+def _evidence_field(text: str, key: str) -> list[str]:
+    return re.findall(
+        rf"^{re.escape(key)}[:=][ \t]*(\S+)[ \t]*$", text, re.MULTILINE
+    )
+
+
+def _verify_evidence_pair(
+    directory: Path, live: dict[str, str]
+) -> tuple[str | None, str | None]:
+    """Bind sibling evidence+jar to both live digests and exact bytes.
+
+    Returns ``(archive_sha256, None)`` on success, else ``(None, why)``.
+    """
+    evidence = directory / "producer-evidence.txt"
+    jar = directory / "boot-archive.jar"
+    if not evidence.is_file() or not jar.is_file():
+        return None, (
+            f"missing producer-evidence.txt/boot-archive.jar pair under "
+            f"{directory}; cannot bind exact artifact"
+        )
+    try:
+        text = evidence.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, f"producer evidence unreadable {evidence}: {exc}"
+    recorded = parse_recorded_stamps(text)
+    if any(recorded[key] is None for key in STAMP_KEYS):
+        return None, f"producer evidence lacks both stamp digests: {evidence}"
+    mismatched = [
+        key for key in STAMP_KEYS if recorded[key] != live[key]
+    ]
+    if mismatched:
+        return None, (
+            "producer evidence stamp(s) stale vs live toolchain: "
+            + ", ".join(mismatched)
+        )
+    archive_values = _evidence_field(text, "archive_sha256")
+    if len(archive_values) != 1 or not _is_lower_hex64(archive_values[0]):
+        return None, "producer evidence must carry exactly one archive_sha256"
+    size_values = _evidence_field(text, "output_bytes")
+    if len(size_values) != 1 or not size_values[0].isdigit():
+        return None, "producer evidence must carry exactly one output_bytes"
+    if archive_values[0] != _sha256_file(jar):
+        return None, f"boot-archive.jar bytes do not match archive_sha256 in {evidence}"
+    if int(size_values[0]) != jar.stat().st_size:
+        return None, f"boot-archive.jar size does not match output_bytes in {evidence}"
+    return archive_values[0], None
+
+
+def _verify_emitted_manifest(
+    directory: Path, archive_sha: str, receipt_token: str
+) -> str | None:
+    """Bind a present legacy emitted manifest to archive and receipt."""
+    path = directory / BOOT_ARCHIVE_MANIFEST_NAME
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return f"emitted manifest unparseable {path}: {exc}"
+    if not isinstance(doc, dict) or doc.get("manifest") != "boot-archive-manifest/2":
+        return f"emitted manifest {path} is not boot-archive-manifest/2"
+    archive = doc.get("archive")
+    if not isinstance(archive, dict) or archive.get("sha256") != archive_sha:
+        return f"emitted manifest {path} archive_sha256 does not bind boot-archive.jar"
+    if doc.get("producer_receipt_sha256") != receipt_token:
+        return f"emitted manifest {path} producer_receipt_sha256 does not bind the receipt"
+    return None
+
+
+def _is_sha_row(row: object) -> bool:
+    return (
+        isinstance(row, dict)
+        and set(row.keys()) == {"path", "sha256"}
+        and isinstance(row["path"], str)
+        and _is_lower_hex64(row["sha256"])
+    )
+
+
+def _verify_native_receipt(receipt: Path) -> str | None:
+    """Strict shape + sibling .sha256 + referenced index recheck."""
+    token = _receipt_token(receipt.parent / BOOT_NATIVE_RECEIPT_SHA_NAME)
+    if token is None or token != _sha256_file(receipt):
+        return "boot-native-receipt.json.sha256 does not bind the receipt bytes"
+    try:
+        doc = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return f"boot-native receipt unparseable {receipt}: {exc}"
+    if not isinstance(doc, dict) or set(doc.keys()) != BOOT_NATIVE_RECEIPT_KEYS:
+        return "boot-native receipt does not carry the exact receipt/1 keys"
+    if doc["manifest"] != "boot-native-receipt/1":
+        return "boot-native receipt manifest tag is not boot-native-receipt/1"
+    cap = doc["cap"]
+    if isinstance(cap, bool) or not isinstance(cap, int) or not 0 <= cap <= 16777216:
+        return "boot-native receipt cap is outside 0..16777216"
+    if doc["validator"] != BOOT_NATIVE_VALIDATOR_ID:
+        return "boot-native receipt validator is not the pinned native validator"
+    for key in ("tool", "profile", "schema_text"):
+        if not isinstance(doc[key], str) or not doc[key]:
+            return f"boot-native receipt {key} binding is empty or not a string"
+    try:
+        json.loads(doc["schema_text"])
+    except ValueError:
+        return "boot-native receipt schema_text is unparseable JSON"
+    for key in ("schema_sha256", "index_sha256", "frontend_sha256"):
+        if not _is_lower_hex64(doc[key]):
+            return f"boot-native receipt {key} is not a lowercase SHA-256"
+    deps = doc["dependencies"]
+    if (
+        not isinstance(deps, list) or not deps
+        or not all(_is_lower_hex64(dep) for dep in deps)
+        or len(set(deps)) != len(deps)
+    ):
+        return "boot-native receipt dependencies are empty, malformed, or duplicated"
+    docs = doc["docs"]
+    if not isinstance(docs, list) or not docs or not all(map(_is_sha_row, docs)):
+        return "boot-native receipt docs are empty or malformed"
+    paths = [row["path"] for row in docs]
+    for rel in paths:
+        parts = Path(rel).parts
+        if not rel or Path(rel).is_absolute() or ".." in parts:
+            return "boot-native receipt doc path is empty, absolute, or escaping"
+    if len(set(paths)) != len(paths):
+        return "boot-native receipt doc paths are duplicated"
+    index = receipt.parent / "bootlib.index.json"
+    if not index.is_file():
+        return "boot-native receipt has no sibling bootlib.index.json to recheck"
+    if doc["index_sha256"] != _sha256_file(index):
+        return "boot-native receipt index_sha256 does not bind bootlib.index.json"
+    return None
+
+
+def _verify_validation_receipt(receipt: Path) -> str | None:
+    """Known schema-1 shapes only, with the sibling index rechecked."""
+    try:
+        doc = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return f"validation receipt unparseable {receipt}: {exc}"
+    if not isinstance(doc, dict):
+        return "validation receipt is not a JSON object"
+    keys = set(doc.keys())
+    if keys not in (DEMO_RECEIPT_KEYS, RELOCATABLE_RECEIPT_KEYS):
+        return "validation receipt shape is unknown (no committed producer emits it)"
+    if doc["schema"] != 1 or isinstance(doc["schema"], bool):
+        return "validation receipt schema is not 1"
+    if not _is_lower_hex64(doc["index_sha256"]):
+        return "validation receipt index_sha256 is not a lowercase SHA-256"
+    index = receipt.parent / "bootlib.index.json"
+    if not index.is_file():
+        return "validation receipt has no sibling bootlib.index.json to recheck"
+    if doc["index_sha256"] != _sha256_file(index):
+        return "validation receipt index_sha256 does not bind bootlib.index.json"
+    if keys == RELOCATABLE_RECEIPT_KEYS:
+        if not isinstance(doc["docs"], int) or isinstance(doc["docs"], bool) or doc["docs"] <= 0:
+            return "validation receipt docs count is not a positive integer"
+        for key in ("dbroot", "target", "version"):
+            if not isinstance(doc[key], str) or not doc[key]:
+                return f"validation receipt {key} binding is empty"
+        return None
+    profile = doc["profile"]
+    if not isinstance(profile, dict) or set(profile.keys()) != set(PROFILE_KEYS):
+        return "validation receipt profile does not carry the exact profile keys"
+    if not _is_lower_hex64(profile["frontend_sha256"]):
+        return "validation receipt profile frontend_sha256 is malformed"
+    try:
+        index_doc = json.loads(index.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return f"bootlib index unparseable {index}: {exc}"
+    if isinstance(index_doc, dict) and index_doc.get("profile") != profile:
+        return "validation receipt profile does not match bootlib.index.json"
+    frontend = doc["frontend"]
+    if not isinstance(frontend, dict) or not _is_lower_hex64(frontend.get("sha256")):
+        return "validation receipt frontend binding is malformed"
+    docs = doc["docs"]
+    if not isinstance(docs, list) or not docs or not all(map(_is_sha_row, docs)):
+        return "validation receipt docs are empty or malformed"
+    if len({row["path"] for row in docs}) != len(docs):
+        return "validation receipt doc paths are duplicated"
+    for row in docs:
+        for cand in (receipt.parent / row["path"], Path(row["path"])):
+            if cand.is_file() and _sha256_file(cand) != row["sha256"]:
+                return f"validation receipt doc {row['path']} bytes drifted"
+    validator = doc["validator"]
+    files = validator.get("files") if isinstance(validator, dict) else None
+    if (
+        not isinstance(files, dict) or not files
+        or not all(_is_lower_hex64(v) for v in files.values())
+    ):
+        return "validation receipt validator.files binding is malformed"
+    if not isinstance(doc["interpreter"], dict) or not isinstance(doc["jsonschema"], dict):
+        return "validation receipt interpreter/jsonschema binding is malformed"
+    return None
+
+
+def verify_boot_receipt(receipt_path: Path, root: Path) -> dict[str, object]:
+    """Verify one discovered boot receipt against the live toolchain.
+
+    Fresh only when the receipt's own binding chain rechecks: producer
+    receipts hash the sibling producer-evidence manifest, which must
+    stamp BOTH live digests and bind the exact sibling boot-archive.jar
+    bytes/size (and the emitted legacy manifest when present/required);
+    a boot epoch must equal the live source digest and be backed by
+    that same evidence pair; native and validation receipts must carry
+    their exact producer shapes with referenced hashes rechecked.
+    Unknown, unparseable, or merely 64-hex receipts are stale. Live
+    digest computation failures raise ``StampError`` (fail closed).
+    """
+    live = compute_digests(root)
+    name = receipt_path.name
+    directory = receipt_path.parent
+
+    def stale(diagnostic: str) -> dict[str, object]:
+        return {
+            "status": STATUS_STALE,
+            "receipt": str(receipt_path),
+            "current": live,
+            "diagnostic": diagnostic,
+        }
+
+    if name in PRODUCER_RECEIPT_NAMES:
+        token = _receipt_token(receipt_path)
+        if token is None:
+            return stale(f"{name} is not a single lowercase 64-hex token")
+        evidence = directory / "producer-evidence.txt"
+        if not evidence.is_file():
+            return stale(f"{name} has no sibling producer-evidence.txt to bind")
+        if token != _sha256_file(evidence):
+            return stale(f"{name} does not hash producer-evidence.txt bytes")
+        archive_sha, why = _verify_evidence_pair(directory, live)
+        if why is not None:
+            return stale(why)
+        assert archive_sha is not None
+        manifest = directory / BOOT_ARCHIVE_MANIFEST_NAME
+        if name == LEGACY_PRODUCER_RECEIPT and not manifest.is_file():
+            return stale(
+                "legacy producer receipt lacks the emitted "
+                f"{BOOT_ARCHIVE_MANIFEST_NAME} binding"
+            )
+        if manifest.is_file():
+            why = _verify_emitted_manifest(directory, archive_sha, token)
+            if why is not None:
+                return stale(why)
+    elif name == BOOT_EPOCH_NAME:
+        token = _receipt_token(receipt_path)
+        if token is None:
+            return stale(f"{name} is not a single lowercase 64-hex token")
+        if token != live[SOURCE_SHA_KEY]:
+            return stale(f"{name} does not equal the live compiler_rts_source_sha256")
+        for cand_dir in (directory, directory / "boot-archive"):
+            if (cand_dir / "producer-evidence.txt").is_file() and (
+                cand_dir / "boot-archive.jar"
+            ).is_file():
+                _, why = _verify_evidence_pair(cand_dir, live)
+                if why is not None:
+                    return stale(why)
+                break
+        else:
+            return stale(
+                f"{name} has no producer-evidence.txt/boot-archive.jar pair "
+                "binding both live digests; unverifiable"
+            )
+    elif name == BOOT_NATIVE_RECEIPT_NAME:
+        why = _verify_native_receipt(receipt_path)
+        if why is not None:
+            return stale(why)
+    elif name == "validation-receipt.json":
+        why = _verify_validation_receipt(receipt_path)
+        if why is not None:
+            return stale(why)
+    else:
+        return stale(f"unknown boot receipt kind '{name}'; cannot establish freshness")
+    return {
+        "status": STATUS_FRESH,
+        "receipt": str(receipt_path),
+        "current": live,
+        "diagnostic": f"boot receipt binds live digests and exact artifact: {receipt_path}",
+    }
+
+
 def _add_root_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--root",
@@ -532,6 +871,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="exit 0 even when stale or unstamped",
     )
     _add_root_argument(check_cmd)
+
+    verify_cmd = sub.add_parser(
+        "verify-receipt",
+        help="verify one discovered boot receipt against live digests",
+    )
+    verify_cmd.add_argument("--receipt", type=Path, required=True)
+    _add_root_argument(verify_cmd)
     return parser
 
 
@@ -564,6 +910,10 @@ def main(argv: list[str] | None = None) -> int:
             if getattr(args, "warn_only", False):
                 return 0
             return 2
+        if args.command == "verify-receipt":
+            report = verify_boot_receipt(args.receipt, args.root)
+            print(json.dumps(report, indent=2, sort_keys=True))
+            return 0 if report["status"] == STATUS_FRESH else 2
     except StampError as exc:
         print(json.dumps({"status": "error", "diagnostic": str(exc)}, indent=2))
         print(f"boot_archive_stamp: error: {exc}", file=sys.stderr)
