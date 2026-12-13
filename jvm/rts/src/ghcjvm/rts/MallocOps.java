@@ -382,9 +382,13 @@ public final class MallocOps {
   // Validate the segment owner as well as the raw address to reject a
   // stale handle after address reuse. Pin the closure as a semantic RTS
   // root before the final identity check. If free wins before that check
-  // the request fails. A worker that has acquired the same entry may
-  // finish even if the caller releases the original FunPtr afterward.
-  // SafeIoOps owns the independent root through settlement or refusal.
+  // the request fails. Once the final identity check passes the request
+  // is accepted: the job carries its own independent root and never
+  // re-resolves the address, so a worker may finish even if the caller
+  // releases (and the address is later reused for) the original FunPtr
+  // while the job is queued or running. SafeIoOps owns the independent
+  // root through settlement or refusal, released exactly once there;
+  // the job's release guard makes a second release a no-op.
   // The callback uses the normal unmasked upcall fiber. Exceptions on
   // that fiber fault the request, and a blocked upcall occupies a worker.
 
@@ -470,7 +474,14 @@ public final class MallocOps {
                 + " descriptor (only 'L' per signed 64-bit int)");
       }
     }
-    AdjustorJob job = new AdjustorJob(entry, rawAddr, values, savedErrno);
+    final AdjustorJob job;
+    try {
+      job = new AdjustorJob(entry, values, savedErrno);
+    } catch (IllegalStateException stale) {
+      // freeHaskellFunPtr freed the entry stable pointer after the
+      // lookup above but before the root pin: still pre-acceptance.
+      throw coldAdjustorRefused("target is not a live registered adjustor");
+    }
     if (ADJUSTOR_MAP.get(rawAddr) != entry) {
       job.release();
       throw coldAdjustorRefused("target is not a live registered adjustor");
@@ -480,15 +491,13 @@ public final class MallocOps {
 
   /** See Note [Safe adjustor request]. */
   private static final class AdjustorJob implements SafeIoOps.NativeJob {
-    private final AdjustorEntry entry;
-    private final long rawAddr;
     private final long[] values;
     private final int savedErrno;
     private final Object root;
+    private final java.util.concurrent.atomic.AtomicBoolean released =
+        new java.util.concurrent.atomic.AtomicBoolean();
 
-    AdjustorJob(AdjustorEntry entry, long rawAddr, long[] values, int savedErrno) {
-      this.entry = entry;
-      this.rawAddr = rawAddr;
+    AdjustorJob(AdjustorEntry entry, long[] values, int savedErrno) {
       this.values = values;
       this.savedErrno = savedErrno;
       this.root = StablePtrOps.make(StablePtrOps.deRef(entry.hptr()));
@@ -496,14 +505,18 @@ public final class MallocOps {
 
     @Override
     public void release() {
-      StablePtrOps.free(root);
+      if (released.compareAndSet(false, true)) {
+        StablePtrOps.free(root);
+      }
     }
 
     @Override
     public long run() {
-      if (ADJUSTOR_MAP.get(rawAddr) != entry) {
-        throw coldAdjustorRefused("target was released before the safe call ran");
-      }
+      // Accepted at parse time (See Note [Safe adjustor request]): the
+      // independent root pins the closure until SafeIoOps releases it at
+      // settlement, so the registry and stub arena are never consulted
+      // here. Freeing the original FunPtr while queued must not
+      // refuse a call whose arguments are already copied.
       Object closure = StablePtrOps.deRef(root);
       Object[] boxed = new Object[values.length];
       for (int i = 0; i < values.length; i++) {
