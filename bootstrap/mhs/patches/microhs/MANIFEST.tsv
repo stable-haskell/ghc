@@ -42,3 +42,4 @@
 0042-tests-update-Error81.ref-for-parser-expected-set-ord.patch	tests	Update Error81.ref for parser expected-set order
 0043-eval.c-honour-the-g-soft-GC-limit-in-ev_constr_alloc.patch	eval.c	Honour the -g soft GC limit (gc_free_floor) in ev_constr_alloc, like ev_alloc1/2/3
 0044-cache-append-only-.code-sidecar-with-immediate-fno-c.patch	cache	Append-only .code sidecar (cacheFormat 6, committed sidecarLen) with immediate -fno-code eviction; saveCache never decodes old code
+0045-lib-preserve-existing-file-contents-in-ReadWriteMode.patch	lib	Preserve existing file contents in ReadWriteMode (try r+ before w+; fixes Cabal Ar.wipeMetadata)
