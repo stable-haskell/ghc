@@ -14659,6 +14659,8 @@ adjustorCreateCall ctx env op args reps = do
           ++ " planned $lit addr slot (" ++ closureCoverage ++ ")")
     adjustorTypeStrOps (MLitArg NullAddrLit) = refuseGen
       "adjustor createAdjustor type string is nullAddr#: want an addr variable or a string literal (the runtime refuses a null type string)"
+    adjustorTypeStrOps _ = refuseGen
+      "adjustor createAdjustor type string must be an addr variable or a string literal"
     adjustorCheckAddrVar what v = case lookup (locKey v) (leFormalReps env) of
       Just "addr" -> pure ()
       Just actual -> refuseGen
@@ -14670,8 +14672,6 @@ adjustorCreateCall ctx env op args reps = do
           ++ " has no addr formal rep or planned SlotAddr static: want addr"
           ++ " (carrier is the enabled makeStablePtr# StablePtr# on the"
           ++ " addr lane; type string is the pinned $lit/descriptor addr)")
-    adjustorTypeStrOps _ = refuseGen
-      "adjustor createAdjustor type string must be an addr variable or a string literal"
 
 -- See Note [Static foreign calls to RTS methods].
 lowerRtsCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
