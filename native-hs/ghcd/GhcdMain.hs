@@ -84,20 +84,20 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Monad (when)
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, SomeException, bracket, fromException, try)
+import Control.Exception (IOException, SomeException, try)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper, ord)
 import Data.Bits (xor)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sort, stripPrefix)
 
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
-import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getTemporaryDirectory, removePathForcibly)
-import System.Environment (getArgs, getEnvironment, getExecutablePath, lookupEnv)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
+import System.Environment (getArgs, getExecutablePath, lookupEnv)
 import GHC.ResponseFile (expandResponse)
 import GHC.Clock (getMonotonicTimeNSec)
-import System.FilePath ((</>), dropExtension, isAbsolute, normalise, splitSearchPath, takeBaseName, takeDirectory, takeFileName)
+import System.FilePath ((</>), dropExtension, normalise, splitSearchPath, takeBaseName, takeDirectory, takeFileName)
 import qualified System.Info as SI
-import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
+import System.Exit (exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   hGetLine, hPutStrLn, hSetBinaryMode, hSetBuffering,
                   isEOF, stdin, stdout, stderr, hPutStr)
@@ -107,6 +107,11 @@ import GHC.Version (cProjectVersion)
 import qualified GHC.Driver.CheckedCompanion as Companion
 import GHC.Driver.MstgCapture (CaptureMode (..), captureWith)
 import GHC.Driver.NativeSession (nativeBackpackTypecheck, nativeSession, noCodeSession)
+import Control.Exception (bracket, fromException)
+import System.Directory (getTemporaryDirectory, removePathForcibly)
+import System.Environment (getEnvironment)
+import System.Exit (ExitCode (..), exitWith)
+import System.FilePath (isAbsolute)
 import System.Posix.Temp (mkdtemp)
 import qualified System.Process as Process
 import qualified GhcJvm.Frontend.Driver as FrontendDriver
@@ -482,8 +487,8 @@ main = do
 -- operand refuses with no stdout bytes. See Note [Unified CLI dispatch].
 
 -- | Response-file expansion for mode selection. Non-@--run@ argv
--- keeps the Cabal whole-argv expansion. On the explicit @--run@
--- door, expand only the compiler portion (before the first @--@);
+-- keeps the Cabal whole-argv expansion. On the @--run@ door,
+-- expand only the compiler portion (before the first @--@);
 -- the guest argv after it is appended byte-for-byte. A @--@ that
 -- arrives from an expanded compiler response file becomes the
 -- separator only when the raw argv carries no explicit @--@ of its
@@ -492,30 +497,55 @@ main = do
 -- explicit separator vanish), so expansion refuses early with no
 -- stdout instead of guessing which boundary starts the guest argv.
 -- Pinned @GHC.Internal.ResponseFile.expandResponse@ is
--- single-level (file contents are unescaped, never re-scanned for
--- @\@file@ tokens), so a response-file-supplied boundary's tail
--- stays literal guest argv, exactly like the raw tail.
+-- @concat . mapM expand@ per token and single-level (file
+-- contents are unescaped, never re-scanned for @\@file@ tokens),
+-- so expanding compiler tokens one at a time is exactly the
+-- whole-argv splice, a response-file-supplied boundary's own
+-- tail stays literal guest argv -- and expanding stops there:
+-- every following raw token (never yet expanded) is preserved
+-- verbatim, even a @\@file@ one, instead of being spliced in as
+-- compiler tokens before the boundary is recognised. The door
+-- is likewise recognised from the first expanded token, so
+-- @--run@ supplied entirely by a leading response file gets the
+-- same boundary; any other leading door keeps the whole-argv
+-- expansion of the remaining arguments.
 -- See Note [Goal 0037 --run production door].
 expandModeArgs :: [String] -> IO [String]
-expandModeArgs raw@("--run" : _rest) = do
-  let (pre, rest) = break (== "--") raw
-      progArgs = case rest of
-                   [] -> []
-                   (_sep : ars) -> ars
-  expanded <- expandResponse pre
-  case break (== "--") expanded of
-    (ePre, []) -> pure (ePre ++ rest)
-    (ePre, _sep : after)
-      | null rest -> pure (ePre ++ "--" : after ++ progArgs)
-      | otherwise -> do
-          hPutStrLn stderr
-            ("--run: ambiguous '--' boundary: response-file expansion "
-             ++ "introduced a '--' token before the explicit '--' "
-             ++ "separator; refusing to guess which boundary starts "
-             ++ "the guest argv (drop the '--' from the response "
-             ++ "file or from the command line)")
-          exitFailure
-expandModeArgs raw = expandResponse raw
+expandModeArgs [] = pure []
+expandModeArgs (tok : more) = do
+  front <- expandResponse [tok]
+  case front of
+    [] -> expandModeArgs more
+    "--run" : _args -> expandRunArgs front more
+    _other -> (front ++) <$> expandResponse more
+
+-- Expand one compiler argument at a time. The rest of the input
+-- stays opaque as soon as a separator is seen, even if the next
+-- literal argument would name a readable response file.
+expandRunArgs :: [String] -> [String] -> IO [String]
+expandRunArgs front more
+  | "--" `elem` front =
+      if "--" `elem` more
+        then refuseAmbiguousRunBoundary
+        else pure (front ++ more)
+  | otherwise = case more of
+      [] -> pure front
+      "--" : _args -> pure (front ++ more)
+      tok : rest -> do
+        expanded <- expandResponse [tok]
+        (front ++) <$> expandRunArgs expanded rest
+
+-- | Early refusal, no stdout: both a response-file @--@ and a
+-- raw @--@ claim to start the guest argv.
+refuseAmbiguousRunBoundary :: IO a
+refuseAmbiguousRunBoundary = do
+  hPutStrLn stderr
+    ("--run: ambiguous '--' boundary: response-file expansion "
+     ++ "introduced a '--' token before the explicit '--' "
+     ++ "separator; refusing to guess which boundary starts "
+     ++ "the guest argv (drop the '--' from the response "
+     ++ "file or from the command line)")
+  exitFailure
 
 -- | Whether argv names the explicit @--run@ door (first token).
 -- Guards the trailing-target peel and the dispatch order so no
@@ -715,8 +745,10 @@ validateBackpackRest recipe = go
 -- consumed as an RTS bracket, including @\@file@ tokens,
 -- compiler-looking switches and empty tokens: 'expandModeArgs'
 -- expands response files only in the compiler portion before that
--- @--@, and only when the raw argv explicitly starts with @--run@,
--- so a guest @\@missing@ can neither inject tokens nor fail here.
+-- @--@, and only once the argv is known to be the @--run@ door
+-- (raw first token, or first expanded token from a leading
+-- response file), so a guest @\@missing@ can neither inject
+-- tokens nor fail here.
 -- @--info@ retains the host frontend capabilities. The JVM target
 -- still has no interactive evaluator.
 
@@ -835,34 +867,6 @@ jdkVersionMajor txt = case [v | line <- lines txt
                    [] -> Nothing
                    ds -> Just ds
   [] -> Nothing
-
--- Note [Prim-bounds marker verdict]
--- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- Both spellings ride 'frontendFlag' (and, on the @--run@ door,
--- 'runFrontendFlag') verbatim and in argv order into
--- @ccFrontendFlags@, so the pinned frontend's own parse validates
--- them and applies them last-wins exactly as upstream. The
--- executable-packaging verdict is the same last-wins fold over
--- that recorded list -- never an @elem@ probe, which would arm
--- the marker after a later @-fno-check-prim-bounds@. Only the
--- boot-app executable doors (single-file and @--make@, the latter
--- being what @--run@ synthesizes) consume the verdict, baking
--- the existing @JarMain@ marker row through
--- 'JvmProductionExecutable' (See Note [In-JAR prim-bounds marker
--- row] there); library\/compile-only doors and the serialized
--- pipe door package nothing executable and stay marker-free, so
--- the typecheck-only @-fno-code@ lane never contradicts an
--- executable marker -- the flag there is GHC-validated frontend
--- state only, exactly like every other 'frontendFlag' toggle.
--- Per-source @OPTIONS_GHC@ pragmas are not folded (the retired
--- split lane read argv only, alike here); the argv verdict is
--- the contract.
-primBoundsVerdict :: [String] -> Bool
-primBoundsVerdict = foldl step False
-  where
-    step _ "-fcheck-prim-bounds" = True
-    step _ "-fno-check-prim-bounds" = False
-    step acc _other = acc
 
 -- | Narrow frontend allowlist for the @--run@ door: language
 -- extensions, warning controls, and the diagnostic-shaping flags
@@ -994,6 +998,35 @@ compilerQuery [flag] = case flag of
       action df
 compilerQuery _ = Nothing
 #endif
+
+-- Note [Prim-bounds marker verdict]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Both spellings ride 'frontendFlag' (and, on the @--run@ door,
+-- 'runFrontendFlag') verbatim and in argv order into
+-- @ccFrontendFlags@, so the pinned frontend's own parse validates
+-- them and applies them last-wins exactly as upstream. The
+-- executable-packaging verdict is the same last-wins fold over
+-- that recorded list -- never an @elem@ probe, which would arm
+-- the marker after a later @-fno-check-prim-bounds@. Only the
+-- boot-app executable doors (single-file and @--make@, the latter
+-- being what @--run@ synthesizes) consume the verdict, baking
+-- the existing @JarMain@ marker row through
+-- 'JvmProductionExecutable' (See Note [In-JAR prim-bounds marker
+-- row] there); library\/compile-only doors and the serialized
+-- pipe door package nothing executable and stay marker-free, so
+-- the typecheck-only @-fno-code@ lane never contradicts an
+-- executable marker -- the flag there is GHC-validated frontend
+-- state only, exactly like every other 'frontendFlag' toggle.
+-- Per-source @OPTIONS_GHC@ pragmas are not folded (the retired
+-- split lane read argv only, alike here); the argv verdict is
+-- the contract. The fold is unconditional (its call sites are):
+-- it has no >= 9.14 dependency, so < 9.14 builds keep it in scope.
+primBoundsVerdict :: [String] -> Bool
+primBoundsVerdict = foldl step False
+  where
+    step _ "-fcheck-prim-bounds" = True
+    step _ "-fno-check-prim-bounds" = False
+    step acc _other = acc
 
 infoLines :: [String]
 infoLines =
