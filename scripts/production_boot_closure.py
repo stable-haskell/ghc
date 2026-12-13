@@ -273,7 +273,10 @@ def validate_link_manifests(entries: dict[str, bytes], context: str,
             if doc["format"] != _LINK_FORMAT or type(doc["version"]) is not int \
                     or doc["version"] != _LINK_VERSION \
                     or doc["rts_abi"] != _LINK_RTS_ABI:
-                raise ValueError(f"{where}: not a pinned production link manifest")
+                raise ValueError(
+                    f"{where}: not a pinned production link manifest "
+                    f"(expected {_LINK_FORMAT} version {_LINK_VERSION}, "
+                    f"rts_abi={_LINK_RTS_ABI!r})")
             unit, module, klass = doc["unit"], doc["module"], doc["class"]
             if klass != owner:
                 raise ValueError(
