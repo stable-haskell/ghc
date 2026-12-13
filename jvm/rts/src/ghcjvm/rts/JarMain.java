@@ -19,7 +19,9 @@ import java.util.concurrent.Callable;
  * explicit stack, Loader/Linker validation, normal shutdown — never a
  * bypass, never numbered-inference, never user entry selection.
  *
- * <p>Strict order: (1) {@link Reexec#ensureGrants} FIRST (genuine exec
+ * <p>Strict order: (0) packaged stack-limit/grace validation (checked
+ * values explicitly set are carried through the re-exec, unset stays
+ * unset); (1) {@link Reexec#ensureGrants} (genuine exec
  * for {@code -Xrs} when the marker is absent; precedes ANY native
  * selection or process-lifetime pipe creation); (2) the single
  * central-directory scan ({@code Main.LazyJar.scan}); (3) {@link
@@ -451,9 +453,44 @@ public final class JarMain {
     // (execArgv copies into its own ArrayList); the view shares the
     // launcher-owned argv array for the launcher's lifetime.
     List<String> args = Arrays.asList(argv);
-    // (1) -Xrs grant FIRST, before any native selection or pipe creation.
+    // (0) Packaged stack limit (+RTS -K lane) and allocation-limit grace
+    // (+RTS -xq lane) validate BEFORE the re-exec: the replacement JVM
+    // command does not inherit arbitrary -D properties, so a checked
+    // value explicitly set here is carried through Reexec (null when
+    // unset, or blank for the stack limit whose blank lane keeps the
+    // default, leaving the unset argv shape unchanged). A malformed
+    // set value refuses EXIT_LOAD in this pre-exec image instead of
+    // being silently dropped by the exec or surfacing only on the
+    // first allocation-limit trip.
+    int stackLimit;
     try {
-      int grant = Reexec.ensureGrants(selfJar, args);
+      stackLimit = resolveStackLimit();
+    } catch (IllegalStateException e) {
+      System.err.println("ghc-jvm: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
+    long allocLimitGrace;
+    try {
+      allocLimitGrace = resolveAllocLimitGrace();
+    } catch (IllegalStateException e) {
+      System.err.println("ghc-jvm: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
+    Integer carryStackLimit = null;
+    String rawStackLimit = System.getProperty(STACK_LIMIT_PROPERTY);
+    if (rawStackLimit != null) {
+      for (int i = 0; i < rawStackLimit.length(); i++) {
+        if (rawStackLimit.charAt(i) > ' ') {
+          carryStackLimit = stackLimit;
+          break;
+        }
+      }
+    }
+    Long carryAllocLimitGrace =
+        System.getProperty(ALLOC_LIMIT_GRACE_PROPERTY) != null ? allocLimitGrace : null;
+    // (1) -Xrs grant next, before any native selection or pipe creation.
+    try {
+      int grant = Reexec.ensureGrants(selfJar, args, carryAllocLimitGrace, carryStackLimit);
       if (grant != Reexec.CONTINUE_IN_PROCESS) {
         System.err.println("ghc-jvm: re-exec protocol violation: " + grant);
         return Abi.EXIT_LOAD;
@@ -484,30 +521,8 @@ public final class JarMain {
       System.err.println("ghc-jvm: " + e.getMessage());
       return Abi.EXIT_LOAD;
     }
-    // (1c) Packaged stack limit (the +RTS -K<size> lane): unset keeps
-    // the default; malformed/non-positive values refuse fail-closed
-    // before any scan, bind, or link work.
-    int stackLimit;
-    try {
-      stackLimit = resolveStackLimit();
-    } catch (IllegalStateException e) {
-      System.err.println("ghc-jvm: " + e.getMessage());
-      return Abi.EXIT_LOAD;
-    }
-    // (1c) Packaged allocation-limit grace (the +RTS -xq<size> lane,
-    // beside the stack limit above): validate eagerly so a malformed
-    // -Dghcjvm.rts.allocLimitGrace property refuses fail-closed here
-    // (EXIT_LOAD, before scan/bind/dispatch) instead of surfacing
-    // late inside the dispatcher on the first allocation-limit trip.
-    // The resolved value flows into runPackaged beside the stack
-    // limit and is retained immutably by the owning scheduler.
-    long allocLimitGrace;
-    try {
-      allocLimitGrace = resolveAllocLimitGrace();
-    } catch (IllegalStateException e) {
-      System.err.println("ghc-jvm: " + e.getMessage());
-      return Abi.EXIT_LOAD;
-    }
+    // (1c) stackLimit/allocLimitGrace were resolved in step (0) above,
+    // before the re-exec, and flow into runPackaged below.
     // (1d) RTS flags in pinned source order (w274-s3d): baked launch
     // properties (-Dghcjvm.rts.*, the -with-rtsopts tier) first, then
     // GHCRTS, then bracket-parse argv so only program args reach

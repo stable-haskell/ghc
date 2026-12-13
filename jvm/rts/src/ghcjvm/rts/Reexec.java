@@ -124,6 +124,15 @@ public final class Reexec {
   static final String FAST_RUNTIME_FLAG_PREFIX = "-Dghcjvm.fastRuntime=";
 
   /**
+   * Packaged stack-limit/grace properties ({@link JarMain} resolves and
+   * validates them pre-exec; {@code -K} slots / {@code -xq} bytes). Only
+   * the already-checked numerics handed to the package-private overload
+   * are carried, never the raw property string.
+   */
+  static final String STACK_LIMIT_FLAG_PREFIX = "-Dghcjvm.rts.stackLimit=";
+  static final String ALLOC_LIMIT_GRACE_FLAG_PREFIX = "-Dghcjvm.rts.allocLimitGrace=";
+
+  /**
    * Exact CLI native-access grant, forwarded into the exec argv ONLY when
    * an {@code -XX:AOTCache=} flag rides along (see {@link #execArgv}).
    * Package-private for the checks; never public (the surface pin keeps
@@ -332,6 +341,28 @@ public final class Reexec {
    *     failure with errno) — always naming the exact argv once argv exists
    */
   public static int ensureGrants(Path selfJar, List<String> args) {
+    return ensureGrants(selfJar, args, null, null);
+  }
+
+  /**
+   * Package-private carry overload (no new public API): {@code JarMain}
+   * hands over its already-resolved stack limit / allocation grace, or
+   * {@code null} per dimension when that property was not explicitly
+   * set, so only a checked numeric rides into the exec'd image and the
+   * unset argv shape is unchanged. Out-of-range numerics refuse before
+   * the marker check, so even a marked image cannot smuggle one past.
+   */
+  static int ensureGrants(
+      Path selfJar, List<String> args, Long allocLimitGrace, Integer stackLimit) {
+    if (allocLimitGrace != null && allocLimitGrace < JarMain.ALLOC_LIMIT_GRACE_BLOCK_BYTES) {
+      throw new IllegalStateException(
+          "REFUSED: -Dghcjvm.rts.allocLimitGrace must be at least one block (4096 bytes): "
+              + allocLimitGrace);
+    }
+    if (stackLimit != null && stackLimit <= 0) {
+      throw new IllegalStateException(
+          "REFUSED: -Dghcjvm.rts.stackLimit must be positive: " + stackLimit);
+    }
     if (System.getProperty(MARKER_PROPERTY) != null && hasXrs()) {
       if (!Reexec.class.getModule().isNativeAccessEnabled()) {
         throw new IllegalStateException(
@@ -359,7 +390,7 @@ public final class Reexec {
     List<String> argv = execArgv(javaBin, selfJar, args,
         selectedResourceFlags(), trace,
         orOwnedTmpDir(selectedPathProperty("java.io.tmpdir"), System.getenv("TMPDIR")),
-        selectedPathProperty("user.home"));
+        selectedPathProperty("user.home"), allocLimitGrace, stackLimit);
     System.out.flush();
     System.err.flush();
     // exec replaces this image and never returns. Persist its local timing
@@ -570,6 +601,20 @@ public final class Reexec {
   static List<String> execArgv(
       String javaBin, Path selfJar, List<String> args,
       List<String> resourceFlags, String tracePath, String javaTmpDir, String userHome) {
+    return execArgv(javaBin, selfJar, args, resourceFlags, tracePath, javaTmpDir, userHome,
+        null, null);
+  }
+
+  /**
+   * Terminal exec-argv builder: like the overload above, plus the
+   * checked packaged stack-limit/grace numerics as {@code -D} flags
+   * when non-null (explicitly set and pre-validated by {@code JarMain});
+   * null contributes no flag, so the pinned unset shape is unchanged.
+   */
+  static List<String> execArgv(
+      String javaBin, Path selfJar, List<String> args,
+      List<String> resourceFlags, String tracePath, String javaTmpDir, String userHome,
+      Long allocLimitGrace, Integer stackLimit) {
     List<String> argv = new ArrayList<>(9 + resourceFlags.size() + args.size());
     argv.add(javaBin);
     argv.add("-Xrs");
@@ -625,6 +670,15 @@ public final class Reexec {
     String rtsProfOutput = selectedSingleToken("ghcjvm.rts.profOutput");
     if (rtsProfOutput != null) {
       argv.add("-Dghcjvm.rts.profOutput=" + rtsProfOutput);
+    }
+    // Packaged -K/-xq lane: carry only the checked numerics JarMain
+    // resolved pre-exec (never the raw property, never when unset), or
+    // the exec'd image would silently fall back to the defaults.
+    if (allocLimitGrace != null) {
+      argv.add(ALLOC_LIMIT_GRACE_FLAG_PREFIX + allocLimitGrace.longValue());
+    }
+    if (stackLimit != null) {
+      argv.add(STACK_LIMIT_FLAG_PREFIX + stackLimit.intValue());
     }
     argv.add("-jar");
     argv.add(selfJar.toAbsolutePath().toString());
