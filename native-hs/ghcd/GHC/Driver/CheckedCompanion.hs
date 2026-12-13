@@ -29,12 +29,34 @@
 -- never the path).  Traversal, specials (FIFO/device/directory),
 -- oversize inputs, and tampered content all refuse deterministically.
 --
+-- The manifest and the selected image are not cwd sources: they are
+-- read only through the pinned immutable store, and before any use
+-- they must match the trust the RTS loader enforces on the same
+-- entries -- the shared store directory, the manifest, and the image
+-- are each a non-symbolic-link directory/regular file, owned by
+-- UID 0, with no write permission bit for anyone.  Identity is pinned
+-- around the open: a pre-open @lstat@ (which never blocks on a FIFO)
+-- must pass that predicate, the descriptor is then opened
+-- @O_NONBLOCK@, and @fstat@ on the actual descriptor must pass the
+-- same predicate with device/inode, mode, owner, and size identical
+-- to the pre-open @lstat@ (and the parent directory re-@lstat@ed with
+-- unchanged identity), so a swap between check and open refuses
+-- instead of being followed or hashed into acceptance.  The
+-- post-open half of that pinning is factored into the unexported
+-- 'trustedOpenVerdict' (pure pre/post status comparison) and
+-- 'inspectTrustedFd' (descriptor @fstat@ plus capped read), both
+-- reached only through 'readTrustedBoundedRegular' with the fixed
+-- trusted predicate; neither is exported, so no caller can supply
+-- its own predicate or pre-open status.  Staged
+-- @.c@/@.h@ sources keep their existing bounded-regular handling.
+--
 -- Hashing uses the OS library via 'PkgCasHash.sha256Checked' (never a
 -- hand-written digest) and the index is decoded with
 -- 'LinkMetadata.parseCanonical' (never a hand-written JSON parser).
 module GHC.Driver.CheckedCompanion
   ( loadBinding
   , validSignature
+  , verifyTrustedEntry
   ) where
 
 import Control.Exception (IOException, bracket, try)
@@ -49,7 +71,25 @@ import PkgCasHash (sha256Checked, toHexLower)
 import System.Environment (lookupEnv)
 import System.FilePath ((</>), takeDirectory)
 import System.IO.Error (ioeGetErrorType)
-import System.Posix.Files (fileSize, getFdStatus, isRegularFile)
+import System.Posix.Files
+  ( FileStatus
+  , deviceID
+  , fileID
+  , fileMode
+  , fileOwner
+  , fileSize
+  , getFdStatus
+  , getSymbolicLinkStatus
+  , groupWriteMode
+  , intersectFileModes
+  , isDirectory
+  , isRegularFile
+  , isSymbolicLink
+  , nullFileMode
+  , otherWriteMode
+  , ownerWriteMode
+  , unionFileModes
+  )
 import System.Posix.IO
   ( OpenFileFlags (..)
   , OpenMode (..)
@@ -58,7 +98,7 @@ import System.Posix.IO
   , fdReadBuf
   , openFd
   )
-import System.Posix.Types (Fd)
+import System.Posix.Types (Fd, FileMode)
 
 -- | The only accepted result shape: @\"<64 lower sha>:<symbol>:<sig>\"@.
 loadBinding :: FilePath -> IO (Either String String)
@@ -99,7 +139,7 @@ loadBindingChecked supplied = do
 
 resolveBinding :: FilePath -> FilePath -> IO (Either String String)
 resolveBinding supplied indexPath = do
-  manifestBytes <- readBoundedRegular indexPath maxManifestBytes "index"
+  manifestBytes <- readTrustedBoundedRegular indexPath maxManifestBytes "index"
   case manifestBytes of
     Left err -> pure (Left err)
     Right bytes ->
@@ -116,7 +156,7 @@ verifyLibrary lib indexPath = do
   case sourcesOk of
     Left err -> pure (Left err)
     Right () -> do
-      imageBytes <- readBoundedRegular
+      imageBytes <- readTrustedBoundedRegular
                       (takeDirectory indexPath </> libImage lib)
                       maxImageBytes "image"
       case imageBytes of
@@ -186,6 +226,142 @@ readBoundedRegular path bound label =
               if B.length payload /= expected
                 then pure (Left ("checked-companion: " ++ label ++ " size changed during read"))
                 else pure (Right payload)
+
+-- ------------------------------------------------------------ trusted store
+--
+-- The RTS loader refuses a pinned store entry that is a symlink, is
+-- writable by anyone, or is not root-owned.  The manifest and image
+-- reads below enforce exactly that predicate in Haskell before use,
+-- with identity pinned around the open as described in the module
+-- header.  Cwd sources never go through here: their authority is the
+-- pinned hash over the staged symlink target, unchanged.
+
+-- | Any write permission bit (owner, group, or other).
+writeModes :: FileMode
+writeModes = unionFileModes ownerWriteMode
+               (unionFileModes groupWriteMode otherWriteMode)
+
+-- | The trusted-store predicate on one already-obtained status:
+-- non-symlink, directory or regular file as required, UID 0, and no
+-- write bit for anyone.  @what@ names the entry in refusals.
+trustedStatus :: String -> Bool -> FileStatus -> Either String ()
+trustedStatus what expectDirectory status
+  | isSymbolicLink status =
+      Left ("checked-companion: " ++ what ++ " is a symbolic link")
+  | expectDirectory && not (isDirectory status) =
+      Left ("checked-companion: " ++ what ++ " is not a directory")
+  | not expectDirectory && not (isRegularFile status) =
+      Left ("checked-companion: " ++ what ++ " is not a regular file")
+  | (fileMode status `intersectFileModes` writeModes) /= nullFileMode =
+      Left ("checked-companion: " ++ what ++ " is writable and therefore not immutable")
+  | fileOwner status /= 0 =
+      Left ("checked-companion: " ++ what ++ " is not owned by UID 0")
+  | otherwise = Right ()
+
+-- | The trusted-store predicate shape: @what@ names the entry, the
+-- boolean selects the directory shape, and the status is one entry
+-- already obtained by @lstat@ or @fstat@.  Internal only:
+-- 'readTrustedBoundedRegular' always passes 'trustedStatus'.
+type TrustedPredicate = String -> Bool -> FileStatus -> Either String ()
+
+-- | Stable file identity: same device and inode.
+sameIdentity :: FileStatus -> FileStatus -> Bool
+sameIdentity before after =
+  deviceID before == deviceID after && fileID before == fileID after
+
+-- | Verify one pinned store entry by @lstat@ alone (never opens, so
+-- a FIFO cannot block): the second argument selects the directory
+-- shape (@True@) or the regular-file shape (@False@).  IO failures
+-- (e.g. a missing path) propagate as exceptions for the caller to
+-- refuse, exactly as the descriptor reads below behave inside
+-- 'loadBinding'.
+verifyTrustedEntry :: FilePath -> Bool -> IO (Either String ())
+verifyTrustedEntry path expectDirectory = do
+  status <- getSymbolicLinkStatus path
+  pure (trustedStatus what expectDirectory status)
+  where
+    what = if expectDirectory then "trusted directory" else "trusted file"
+
+-- | Read one bounded trusted regular file (the manifest or the
+-- selected image) with identity pinned around the open.  The parent
+-- directory is @lstat@ed and must pass the trusted predicate before
+-- the file is touched; the file itself is @lstat@ed pre-open (which
+-- cannot block on a FIFO), opened @ReadOnly@ with @O_NONBLOCK@, and
+-- @fstat@ on that actual descriptor must pass the same predicate
+-- with device/inode, mode, owner, and size identical to the
+-- pre-open @lstat@, and the parent directory re-@lstat@ed with
+-- unchanged identity.  Any swap refuses deterministically; size
+-- bound, capped read, and exception behaviour then match
+-- 'readBoundedRegular'.
+readTrustedBoundedRegular :: FilePath -> Int -> String -> IO (Either String B.ByteString)
+readTrustedBoundedRegular = readTrustedWith trustedStatus
+
+-- | 'readTrustedBoundedRegular' with the status predicate explicit.
+-- Unexported: the only production caller passes 'trustedStatus'
+-- above, so the predicate cannot be substituted by any installed
+-- caller.  The parent directory is checked before the file is
+-- touched and the file is @lstat@ed pre-open; only a passing pre
+-- status reaches the @O_NONBLOCK@ open whose descriptor is then
+-- inspected (and always closed) by 'inspectTrustedFd'.
+readTrustedWith :: TrustedPredicate -> FilePath -> Int -> String -> IO (Either String B.ByteString)
+readTrustedWith predicate path bound label = do
+  dirBefore <- getSymbolicLinkStatus (takeDirectory path)
+  case predicate (label ++ " directory") True dirBefore of
+    Left err -> pure (Left err)
+    Right () -> do
+      pre <- getSymbolicLinkStatus path
+      case predicate label False pre of
+        Left err -> pure (Left err)
+        Right () ->
+          bracket
+            (openFd path ReadOnly defaultFileFlags { nonBlock = True, cloexec = True })
+            closeQuietly
+            (inspectTrustedFd predicate path bound label dirBefore pre)
+
+-- | Pure post-open verdict: the descriptor status and the
+-- re-@lstat@ed parent directory must both pass the predicate, the
+-- descriptor identity (device/inode, mode, owner, size) must match
+-- the pre-open status exactly, the parent identity must be
+-- unchanged, and the size must be within @bound@.  Unexported; the
+-- only production caller is 'inspectTrustedFd'.
+trustedOpenVerdict :: TrustedPredicate -> String -> FileStatus -> FileStatus -> FileStatus -> FileStatus -> Int -> Either String ()
+trustedOpenVerdict predicate label dirBefore pre status dirAfter bound =
+  case predicate label False status of
+    Left err -> Left err
+    Right () ->
+      case predicate (label ++ " directory") True dirAfter of
+        Left err -> Left err
+        Right () ->
+          if not (sameIdentity pre status)
+               || fileMode pre /= fileMode status
+               || fileOwner pre /= fileOwner status
+               || fileSize pre /= fileSize status
+            then Left ("checked-companion: " ++ label ++ " changed identity during open")
+            else
+              if not (sameIdentity dirBefore dirAfter)
+                then Left ("checked-companion: " ++ label ++ " directory changed identity during open")
+                else
+                  if fileSize status > fromIntegral bound
+                    then Left ("checked-companion: " ++ label ++ " exceeds size bound")
+                    else Right ()
+
+-- | Inspect one already-open descriptor: @fstat@ it, re-@lstat@
+-- its parent directory, apply 'trustedOpenVerdict', then read
+-- capped at the descriptor size.  Unexported and never closes the
+-- descriptor: the production caller ('readTrustedWith') owns it
+-- through 'bracket', so every refusal above still closes it.
+inspectTrustedFd :: TrustedPredicate -> FilePath -> Int -> String -> FileStatus -> FileStatus -> Fd -> IO (Either String B.ByteString)
+inspectTrustedFd predicate path bound label dirBefore pre fd = do
+  status <- getFdStatus fd
+  dirAfter <- getSymbolicLinkStatus (takeDirectory path)
+  case trustedOpenVerdict predicate label dirBefore pre status dirAfter bound of
+    Left err -> pure (Left err)
+    Right () -> do
+      let expected = fromIntegral (fileSize status)
+      payload <- readCapped fd (expected + 1)
+      if B.length payload /= expected
+        then pure (Left ("checked-companion: " ++ label ++ " size changed during read"))
+        else pure (Right payload)
 
 closeQuietly :: Fd -> IO ()
 closeQuietly fd = do
