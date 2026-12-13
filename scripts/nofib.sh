@@ -196,6 +196,7 @@ if [[ -n "${JVM_FLAVOR}" && "${BACKEND_DRIVER}" == "exe-ghc" ]]; then
     # .link.json pinned to ghc-jvm-link schema 3. Non-dry only, as
     # the block above (dry-run semantics unchanged).
     entry_validate_installed_boot_jar "${BOOT_JAR_RESOLVED}"
+    entry_validate_production_boot_receipt "${BOOT_JAR_RESOLVED}" "${EXE_GHC_BIN}"
   fi
 elif [[ -n "${JVM_FLAVOR}" ]]; then
   export GHC_JVM_USE_EXE_GHC=0

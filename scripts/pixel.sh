@@ -753,6 +753,7 @@ if [[ "${VARIANT}" == *-jar ]]; then
   # semantics are unchanged (dry-run never generated a closure).
   if [[ "${PIXEL_EXE_GHC_JAR}" == "1" ]]; then
     entry_validate_installed_boot_jar "${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}"
+    entry_validate_production_boot_receipt "${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}" "${GHC_JVM_EXE_RESOLVED}"
   fi
   entry_log "closure: python3 scripts/build_testsuite_closure.py --backend-driver ${BACKEND_DRIVER}"
   python3 "${REPO}/scripts/build_testsuite_closure.py" --backend-driver "${BACKEND_DRIVER}"

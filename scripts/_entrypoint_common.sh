@@ -116,6 +116,118 @@ entry_validate_installed_boot_jar() {
   entry_log "preflight: ${out}"
 }
 
+# SHA-256 hex of a file via shasum/sha256sum ("" when neither exists).
+entry_sha256_file() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" 2>/dev/null | cut -d' ' -f1
+  else
+    printf ''
+  fi
+}
+
+# Print the single 64-hex KEY[:=] value in evidence file $1, else fail.
+entry_evidence_single_value() {
+  local hits n
+  hits="$(grep -E "^$2[:=][[:space:]]*[0-9a-f]{64}$" "$1" 2>/dev/null || true)"
+  n="$(printf '%s\n' "${hits}" | grep -c . || true)"
+  [[ "${n}" == "1" ]] || return 1
+  printf '%s' "${hits}" | grep -o -E '[0-9a-f]{64}$'
+}
+
+# Shared production boot-jar receipt binding (INV-COMP-008) for every
+# exe-ghc entrypoint: ONE validator, no per-wrapper copies. JAR must
+# bind to the selected EXE and to the live compiler+RTS digests.
+# Selection is preferential and fail-closed (first selection binds,
+# any drift refuses, never a fallback search):
+#   1. <jar>.producer-sha256 beside the chosen jar wins when present
+#      (the direct production_boot_jar.sh --out / install-demo path,
+#      which has no producer-evidence.txt): a regular non-symlink
+#      ASCII file of exactly three LF lines -- ghc-jvm-link=3,
+#      exe_sha256=<64 lowercase hex>, jar_sha256=<64 lowercase hex> --
+#      rehashed against the actual selected exe/jar bytes. Pure
+#      shell; no Python in the installation path.
+#   2. Otherwise the .build/boot-archive producer receipt binds: the
+#      first existing producer receipt (production, then legacy) must
+#      pass boot_archive_stamp.py verify-receipt (token hashes the
+#      sibling evidence, both live digests, exact sibling jar), and
+#      the evidence exe_ghc_sha256/archive_sha256 must equal the
+#      selected exe/jar bytes. Present sibling epoch/archive stamps
+#      must agree with the evidence.
+# RTS freshness is anchored by the existing timestamp guards plus
+# verify-receipt's closure fingerprinting of live digests.
+entry_validate_production_boot_receipt() {
+  local jar="$1" exe="$2" sidecar="" bootdir="" receipt="" ev="" tok="" side=""
+  local exe_want="" jar_want="" line="" n=0 l1="" l2="" l3=""
+  [[ -f "${jar}" && -f "${exe}" ]] \
+    || entry_fail "stale production boot jar: selected jar '${jar}' or exe '${exe}' is missing; refusing before closure/runner work"
+  if [[ -d "${REPO}/jvm/rts/src" ]]; then
+    entry_check_artifact_fresh "${jar}" "production boot jar" "${REPO}/jvm/rts/src"
+  fi
+  entry_check_link_schema_fresh "${jar}"
+  sidecar="${jar}.producer-sha256"
+  if [[ -e "${sidecar}" || -L "${sidecar}" ]]; then
+    [[ -f "${sidecar}" && ! -L "${sidecar}" ]] \
+      || entry_fail "stale production boot jar '${jar}': producer sidecar '${sidecar}' must be a regular file (no symlinks); refusing before closure/runner work"
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+      n=$((n + 1))
+      case "${n}" in
+        1) l1="${line}" ;; 2) l2="${line}" ;; 3) l3="${line}" ;;
+      esac
+    done < "${sidecar}"
+    [[ "${n}" == "3" && -z "$(tail -c 1 "${sidecar}" 2>/dev/null)" \
+       && "${l1}" == "ghc-jvm-link=3" \
+       && "${l2}" =~ ^exe_sha256=[0-9a-f]{64}$ \
+       && "${l3}" =~ ^jar_sha256=[0-9a-f]{64}$ ]] \
+      || entry_fail "stale production boot jar '${jar}': producer sidecar '${sidecar}' must be exactly three LF lines (ghc-jvm-link=3, exe_sha256=<64 lowercase hex>, jar_sha256=<64 lowercase hex>); refusing before closure/runner work"
+    [[ "${l2#exe_sha256=}" == "$(entry_sha256_file "${exe}")" ]] \
+      || entry_fail "stale production boot jar '${jar}': producer sidecar exe_sha256 does not match selected exe '${exe}'; refusing before closure/runner work"
+    [[ "${l3#jar_sha256=}" == "$(entry_sha256_file "${jar}")" ]] \
+      || entry_fail "stale production boot jar '${jar}': producer sidecar jar_sha256 does not match selected jar bytes; refusing before closure/runner work"
+    entry_log "preflight: producer sidecar '${sidecar}' binds '${jar}' to the selected exe"
+    return 0
+  fi
+  bootdir="$(entry_build_root)/boot-archive"
+  if [[ -e "${bootdir}/production-boot-producer-receipt.sha256" ]]; then
+    receipt="${bootdir}/production-boot-producer-receipt.sha256"
+  elif [[ -e "${bootdir}/boot-archive-producer-receipt.sha256" ]]; then
+    receipt="${bootdir}/boot-archive-producer-receipt.sha256"
+  elif [[ -e "${bootdir}/producer-evidence.txt" ]]; then
+    receipt="${bootdir}/production-boot-producer-receipt.sha256"
+  else
+    entry_fail "stale production boot jar '${jar}': no producer sidecar '${sidecar}' beside the chosen jar and no .build/boot-archive producer receipt under '${bootdir}'; refusing before closure/runner work (run make prepare-boot-archive-data or produce the jar via scripts/production_boot_jar.sh --out with its sidecar)"
+  fi
+  ev="${bootdir}/producer-evidence.txt"
+  [[ -f "${ev}" && ! -L "${ev}" && -f "${receipt}" && ! -L "${receipt}" ]] \
+    || entry_fail "stale production boot jar '${jar}': incomplete production receipt in '${bootdir}' (regular producer-evidence.txt and producer receipt required); refusing before closure/runner work"
+  entry_boot_receipt_legit "${receipt}" \
+    || entry_fail "stale production boot jar '${jar}': selected production receipt '${receipt}' fails verify-receipt against live compiler+RTS digests and its evidence pair; refusing before closure/runner work (rebuild with make prepare-boot-archive-data)"
+  exe_want="$(entry_evidence_single_value "${ev}" exe_ghc_sha256)" \
+    || entry_fail "stale production boot jar '${jar}': producer evidence '${ev}' lacks a single exe_ghc_sha256 stamp; refusing before closure/runner work"
+  jar_want="$(entry_evidence_single_value "${ev}" archive_sha256)" \
+    || entry_fail "stale production boot jar '${jar}': producer evidence '${ev}' lacks a single archive_sha256 stamp; refusing before closure/runner work"
+  [[ "$(entry_sha256_file "${exe}")" == "${exe_want}" ]] \
+    || entry_fail "stale production boot jar '${jar}': selected exe '${exe}' does not hash to the receipt exe_ghc_sha256; refusing before closure/runner work (rebuild the production boot archive with make prepare-boot-archive-data)"
+  [[ "$(entry_sha256_file "${jar}")" == "${jar_want}" ]] \
+    || entry_fail "stale production boot jar '${jar}': selected jar does not hash to the receipt archive_sha256 in '${ev}'; refusing before closure/runner work (rebuild the production boot archive with make prepare-boot-archive-data)"
+  if [[ -e "${bootdir}/.boot-epoch.sha256" ]]; then
+    side="${bootdir}/.boot-epoch.sha256"
+    tok="$(entry_stamp_token "${side}")" \
+      || entry_fail "stale production boot jar '${jar}': boot epoch '${side}' is not a single 64-hex token; refusing before closure/runner work"
+    [[ "${tok}" == "$(entry_evidence_single_value "${ev}" compiler_rts_source_sha256)" ]] \
+      || entry_fail "stale production boot jar '${jar}': boot epoch '${side}' disagrees with receipt compiler_rts_source_sha256; refusing before closure/runner work"
+  fi
+  if [[ -e "${bootdir}/boot-archive.jar.sha256" ]]; then
+    side="${bootdir}/boot-archive.jar.sha256"
+    tok="$(entry_stamp_token "${side}")" \
+      || entry_fail "stale production boot jar '${jar}': archive stamp '${side}' is not a single 64-hex token; refusing before closure/runner work"
+    [[ "${tok}" == "${jar_want}" ]] \
+      || entry_fail "stale production boot jar '${jar}': archive stamp '${side}' != receipt archive_sha256; refusing before closure/runner work"
+  fi
+  entry_log "preflight: production boot receipt '${receipt}' binds '${jar}' to the selected exe and live compiler+RTS source+bytecode digests"
+}
+
 # Repository root: git toplevel when inside a checkout, else the parent
 # of the directory holding the sourcing wrapper script.
 entry_repo_root() {

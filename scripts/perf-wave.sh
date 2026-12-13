@@ -235,6 +235,7 @@ if [[ "${needs_jvm}" == "1" ]]; then
       # pinned to ghc-jvm-link schema 3. Non-dry only (this block),
       # so dry-run semantics are unchanged.
       entry_validate_installed_boot_jar "${BOOT_JAR_RESOLVED}"
+      entry_validate_production_boot_receipt "${BOOT_JAR_RESOLVED}" "${EXE_GHC_BIN}"
     fi
   fi
 fi
