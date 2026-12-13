@@ -91,9 +91,9 @@ class Casepoch240TriadTest(unittest.TestCase):
         (work / "Probe.hs").write_text(PROBE_HS, encoding="utf-8")
         cmd = [ghc, "--make", "-outputdir", ".", "-O1", "-Wall", "-Werror", "-Wcompat", "-Wincomplete-uni-patterns", "-Wincomplete-record-updates", "-Wmissing-export-lists", "-Wno-name-shadowing", "-cpp", f"-i{ROOT}/native-hs/mstg", "-package", "base", "-package", "bytestring", "-package", "containers", "-package", "directory", "-package", "filepath", "-package", "unix", "Probe.hs", "-o", "probe"]
         if sys.platform.startswith("linux"): cmd += ["-lcrypto"]
-        res = subprocess.run(cmd, cwd=work, timeout=600, capture_output=True)
+        res = subprocess.run(cmd, cwd=work, timeout=600, capture_output=True, env={k: v for k, v in os.environ.items() if k not in ENV4})
         if res.returncode != 0: raise AssertionError("probe build refused:\n" + res.stderr.decode("utf-8", "replace"))
-        out = subprocess.run([str(work / "probe"), "prefix/bin/ghc", "prefix/libexec/ghc-jvm/rts-classes/ghcjvm/rts/Linker.class", "override", "linktree", "devbin/ghc"], cwd=work, timeout=60, capture_output=True, text=True)
+        out = subprocess.run([str(work / "probe"), "prefix/bin/ghc", "prefix/libexec/ghc-jvm/rts-classes/ghcjvm/rts/Linker.class", "override", "linktree", "devbin/ghc"], cwd=work, timeout=60, capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k not in ENV4})
         assert out.returncode == 0, f"probe crashed:\n{out.stdout}\n{out.stderr}"
         cls.work = work; cls.vals = dict(line.split(" ", 1) for line in out.stdout.splitlines() if " " in line)
     def test_regression_installed_tree_mutation_drifts_key(self):

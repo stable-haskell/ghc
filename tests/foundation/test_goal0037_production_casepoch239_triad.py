@@ -21,7 +21,7 @@ from __future__ import annotations
 import hashlib, os, re, shutil, struct, subprocess, sys, tempfile, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
-LINK = b"ghc-jvm-link/3"; SCHEMA_TAG = b"pkg-cas-schema-v1:GHCPKGC1:way1:128:64:64:128"
+LINK = b"ghc-jvm-link/3"; SCHEMA_TAG = b"pkg-cas-schema-v1:GHCPKGC1:v1:way1:128:64:64:128"
 SRC = b"module Main where\nmain = 1\n"; DEPS = [bytes([0x22]) * 32, bytes([0x11]) * 32]  # deliberately unsorted
 PROBE_HS = """module Main (main) where
 import qualified Data.ByteString as B
@@ -91,10 +91,10 @@ class Casepoch239TriadTest(unittest.TestCase):
         work = Path(cls.tmp.name); (work / "Probe.hs").write_text(PROBE_HS, encoding="utf-8"); (work / "linktree/ghcjvm/rts").mkdir(parents=True); (work / "linktree/ghcjvm/rts/JarMain.class").write_text("jarmain-link\n", encoding="utf-8"); os.symlink("JarMain.class", work / "linktree/ghcjvm/rts/Evil.class")
         cmd = [ghc, "--make", "-outputdir", ".", "-O1", "-Wall", "-Werror", "-Wcompat", "-Wincomplete-uni-patterns", "-Wincomplete-record-updates", "-Wmissing-export-lists", "-Wno-name-shadowing", "-cpp", f"-i{ROOT}/native-hs/mstg", "-package", "base", "-package", "bytestring", "-package", "containers", "-package", "directory", "-package", "filepath", "-package", "unix", "Probe.hs", "-o", "probe"]
         if sys.platform.startswith("linux"): cmd += ["-lcrypto"]
-        res = subprocess.run(cmd, cwd=work, timeout=600, capture_output=True)
+        res = subprocess.run(cmd, cwd=work, timeout=600, capture_output=True, env={k: v for k, v in os.environ.items() if k not in ("GHC_JVM_RTS_CLASSES", "GHC_JVM_PRODUCTION_BOOT_JAR", "GHC_JVM_BCPROV_JAR", "GHC_JVM_VALIDATOR_JAR")})
         if res.returncode != 0:
             raise AssertionError("probe build refused:\n" + res.stderr.decode("utf-8", "replace"))
-        out = subprocess.run([str(work / "probe")], cwd=work, timeout=60, capture_output=True, text=True)
+        out = subprocess.run([str(work / "probe")], cwd=work, timeout=60, capture_output=True, text=True, env={k: v for k, v in os.environ.items() if k not in ("GHC_JVM_RTS_CLASSES", "GHC_JVM_PRODUCTION_BOOT_JAR", "GHC_JVM_BCPROV_JAR", "GHC_JVM_VALIDATOR_JAR")})
         assert out.returncode == 0, f"probe crashed:\n{out.stdout}\n{out.stderr}"
         cls.vals = dict(line.split(" ", 1) for line in out.stdout.splitlines() if " " in line)
     def test_regression_pre_v3_keys_invalidated(self):
@@ -105,7 +105,7 @@ class Casepoch239TriadTest(unittest.TestCase):
         self.assertEqual(v["PROFILE"], profile(True)); self.assertNotEqual(v["PROFILE"], profile(False))
     def test_regression_source_contract_link3_present_old_domains_absent(self):
         fmt = (ROOT / "native-hs/mstg/PkgCasFormat.hs").read_text(encoding="utf-8")
-        self.assertIn("pkgCasLinkSchemaVersion = 3", fmt); self.assertIn('"ghc-jvm-link/3"', fmt)
+        self.assertIn("pkgCasLinkSchemaVersion = 3", fmt); self.assertIn('"ghc-jvm-link/3"', fmt); self.assertEqual(SCHEMA_TAG, bytes(int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]+", re.search(r"pkgCasSchemaTag = B\.pack\s*\[(.*?)\]", fmt, re.S).group(1))))
         for name, old, new in [("PkgCasHash.hs", '"pkg-cas-epoch/1"', '"pkg-cas-epoch/2"'), ("PkgCasWriter.hs", '"pkg-cas-key/2"', '"pkg-cas-key/3"'), ("PkgCasWriter.hs", '"pkg-cas-bundle/2"', '"pkg-cas-bundle/3"'), ("PkgCasReader.hs", '"pkg-cas-profile/1"', '"pkg-cas-profile/2"')]:
             src = (ROOT / "native-hs/mstg" / name).read_text(encoding="utf-8")
             with self.subTest(file=name, domain=old):
