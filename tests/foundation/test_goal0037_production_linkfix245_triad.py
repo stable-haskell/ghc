@@ -14,7 +14,8 @@ pin references them in-tree).
 Positive (+): all three fixtures parse canonically, carry the
 production format/version/RTS ABI read live from LinkMetadata.hs,
 round-trip byte-exactly under canonical re-encoding, keep their
-identity shapes (Main :Main root, Ord ord=0, Parent parent=Const),
+identity shapes (Main root id module=:Main name=main, Ord ord=0,
+Parent parent=Const),
 and Main byte-equals the embedded fixtureBytes copy.
 Negative (-): the exact pre-fix v2 bytes, a future v4, wrong format,
 wrong RTS ABI, truncated and non-canonical mutants are refused by
@@ -87,7 +88,16 @@ class LinkFix245TriadTest(unittest.TestCase):
             self.assertEqual(canonical(json.loads(raw)), raw, name)
         main = json.loads(self.raw("Main.link.json"))
         ids = [b["id"] for b in main["bindings"]]
-        self.assertIn(":Main", [i["name"] for i in ids])
+        # Root-main identity: ":Main" is id.module and "main" is id.name
+        # of the first binding; the top-level module is bare "Main" and
+        # no id.name (main/leaf/static/dead) is ever ":Main".
+        self.assertEqual(ids[0], {"entity": "binding", "module": ":Main",
+                                  "name": "main", "ns": "v", "unit": "main"})
+        self.assertEqual([i["name"] for i in ids],
+                         ["main", "leaf", "static", "dead"])
+        self.assertNotIn(":Main", [i["name"] for i in ids])
+        self.assertEqual([i["module"] for i in ids],
+                         [":Main", "Main", "Main", "Main"])
         self.assertEqual(main["module"], "Main")
         ord_doc = json.loads(self.raw("Ord.link.json"))
         self.assertEqual(ord_doc["bindings"][0]["id"]["ord"], 0)
