@@ -5149,6 +5149,17 @@ def maybe_run_via_resident_worker(argv: list[str], clean: dict[str, str],
     if not isinstance(target, InstalledTarget):
         raise AdapterError(
             'resident worker misconfigured: jar routes only')
+    # Direct callers also need the guard used by main. The Java worker
+    # cannot serve a production archive, even with a pinned socket.
+    driver = clean.get(BACKEND_DRIVER_ENV, "")
+    if (target.production_boot_jar is not None
+            or (isinstance(driver, str) and driver.strip() == PRODUCTION_DRIVER)):
+        _emit_daemon_fallback_diag(
+            clean,
+            'ghc-testsuite compiler adapter: production exe-ghc '
+            'compile takes the in-process path (legacy resident '
+            'worker never serves the unified route)')
+        return None
     # Note [W271 closure-backed packages never take the resident worker]
     # (see the set definition): a closure-backed ``-package`` compile
     # falls back cold quietly -- the worker program is boot docs plus

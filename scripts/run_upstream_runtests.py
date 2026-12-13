@@ -5348,10 +5348,11 @@ def maybe_start_resident_worker(args, env):
     from the shared runner-JVM heap default. See Note [Resident
     worker lifecycle for managed runs].
     """
-    if _exe_ghc_route_applies(args.hc, args.target, env):
+    if exe_ghc_route_requested(env) and is_jar_target(args.target):
         # See Note [exe-ghc backend driver route for jar lanes]: the
         # legacy resident worker fronts the retired Java compiler,
         # so it stays disabled (and unpinned) on the unified route.
+        # This guard also runs before validation of the adapter path.
         return None, _with_runner_heap_default(
             _strip_resident_worker_env(env))
     if not is_jar_target(args.target):
