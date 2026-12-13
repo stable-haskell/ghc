@@ -30,6 +30,17 @@ OLD = "+RTS -H600M -K64M -RTS"
 DARWIN = "+RTS -H400M -K8M -g240M -RTS"
 OLD_COMMIT = 'MHS_COMMIT="${MHS_COMMIT:-4be0a3cd}"\n'
 NEW_COMMIT = 'MHS_COMMIT="${MHS_COMMIT:-d9029a6a}"\n'
+OLD_VERSION = 'MHS_VERSION="0.17.3.0"\n'
+NEW_VERSION = 'MHS_VERSION="0.17.10.0"\n'
+OLD_CLONE = '    git clone https://github.com/stable-haskell/MicroHs.git "$MHS_SRC_DIR"\n'
+NEW_CLONE = '    git clone https://github.com/augustss/MicroHs.git "$MHS_SRC_DIR"\n'
+OLD_STAGE0_GEN = 'git show b8f17c8b:lib/GHC/Generics.hs'
+NEW_STAGE0_GEN = 'git show d9029a6a:lib/GHC/Generics.hs'
+OLD_INSTALL = '    make -C "$MHS_SRC_DIR" MCABAL="$MHS_PREFIX" install\n'
+NEW_INSTALL = (
+    '    make -C "$MHS_SRC_DIR" MCABAL="$MHS_PREFIX" install\n'
+    '    [ -x "$MHS_PREFIX/libexec/cpphs" ] && ln -sfn "$MHS_PREFIX/libexec/cpphs" "$MHS_PREFIX/bin/cpphs"\n'
+)
 CHECKOUT = '    git -C "$MHS_SRC_DIR" checkout "$MHS_COMMIT"\n'
 APPLY_PATCHES = (
     '    git -C "$MHS_SRC_DIR" checkout "$MHS_COMMIT"\n'
@@ -70,6 +81,14 @@ def die(msg: str) -> None:
 def rewrite(text: str) -> str:
     if OLD_COMMIT not in text:
         die(f"expected {OLD_COMMIT.strip()}")
+    if OLD_VERSION not in text:
+        die(f"expected {OLD_VERSION.strip()}")
+    if OLD_CLONE not in text:
+        die(f"expected {OLD_CLONE.strip()}")
+    if OLD_STAGE0_GEN not in text:
+        die(f"expected {OLD_STAGE0_GEN}")
+    if OLD_INSTALL not in text:
+        die(f"expected {OLD_INSTALL.strip()}")
     if text.count(CHECKOUT) != 1:
         die(f"expected one MicroHs checkout, found {text.count(CHECKOUT)}")
     if text.count(OLD_STEP_CMD) != 1:
@@ -85,6 +104,10 @@ def rewrite(text: str) -> str:
     if text.count(old_apply) != 1:
         die(f"expected one base-compat apply, found {text.count(old_apply)}")
     text = text.replace(OLD_COMMIT, NEW_COMMIT, 1)
+    text = text.replace(OLD_VERSION, NEW_VERSION, 1)
+    text = text.replace(OLD_CLONE, NEW_CLONE, 1)
+    text = text.replace(OLD_INSTALL, NEW_INSTALL, 1)
+    text = text.replace(OLD_STAGE0_GEN, NEW_STAGE0_GEN, 1)
     text = text.replace(CHECKOUT, APPLY_PATCHES, 1)
     text = text.replace(OLD_SELF_CMD, NEW_SELF_CMD, 1)
     text = text.replace(OLD_STEP_CMD, NEW_STEP_CMD, 1)
