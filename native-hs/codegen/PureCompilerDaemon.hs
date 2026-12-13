@@ -506,8 +506,8 @@ shaFoldLine label hex =
 -- order, into one full SHA-256 identity (64 lowercase hex chars).
 foldShaIdentity :: [(String, String)] -> Either String String
 foldShaIdentity rows = do
-  lines <- mapM (uncurry shaFoldLine) rows
-  Right (toHexLower (sha256 (BS.concat lines)))
+  frames <- mapM (uncurry shaFoldLine) rows
+  Right (toHexLower (sha256 (BS.concat frames)))
 
 -- | Default compiler id for an executable path: the bounded socket
 -- routing component (first 16 hex chars of the SHA-256 of its UTF-8
