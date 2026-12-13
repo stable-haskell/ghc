@@ -45,7 +45,7 @@ class InstallExe72Triad(unittest.TestCase):
         cls.addClassCleanup(shutil.rmtree, str(cls.tmp), True)
         t = cls.tmp
         cls.libdir = t / "pinned libdir"
-        _w(cls.libdir / "settings", "[]\n"); (cls.libdir / "package.conf.d").mkdir(parents=True)
+        _w(cls.libdir / "settings", "[]\n"); _w(cls.libdir / "package.conf.d/base.conf", "name: base\n")
         cls.exe = _w(t / "built/ghc",
             "#!/bin/sh\ncase \"$1\" in"
             " --numeric-version) echo '9.14.1';;"
@@ -124,7 +124,7 @@ class InstallExe72Triad(unittest.TestCase):
         self.assertFalse((prefix / "libexec").exists())
     def test_negative_bad_inputs_fail_closed(self):
         other = self.tmp / "other libdir"
-        _w(other / "settings", "[]\n"); (other / "package.conf.d").mkdir(parents=True)
+        _w(other / "settings", "[]\n"); _w(other / "package.conf.d/base.conf", "name: base\n")
         prefix = self.fresh_prefix("mismatch")
         res = self.run_install(prefix, {"GHC_LIBDIR": str(other)})
         self.assertNotEqual(res.returncode, 0)

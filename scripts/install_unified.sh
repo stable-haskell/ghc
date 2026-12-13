@@ -262,6 +262,9 @@ case "$LIBDIR" in /*) ;; *) LIBDIR="$PWD/$LIBDIR" ;; esac
 LIBDIR_ABS="$(canon_dir "$LIBDIR")" || fail "libdir '$LIBDIR' cannot be resolved"
 [ -s "$LIBDIR_ABS/settings" ] || fail "libdir '$LIBDIR_ABS' has no non-empty settings file; not a pinned GHC libdir"
 [ -d "$LIBDIR_ABS/package.conf.d" ] || fail "libdir '$LIBDIR_ABS' has no package.conf.d directory; not a pinned GHC libdir"
+# Match InstalledLayout's startup check before copying anything into PREFIX.
+pkg_entries="$(ls -A "$LIBDIR_ABS/package.conf.d")" || fail "cannot list $LIBDIR_ABS/package.conf.d"
+[ -n "$pkg_entries" ] || fail "libdir '$LIBDIR_ABS' has an empty package.conf.d directory"
 
 # --- production assets: explicit complete set, or staged+validated ---
 RTS="${GHC_JVM_RTS_CLASSES:-}" BCPROV="${GHC_JVM_BCPROV_JAR:-}"

@@ -26,6 +26,7 @@ def make_assets(base: Path) -> dict:
     exe = base / "fake-ghc"
     exe.write_bytes(b"#!/bin/sh\necho fake-ghc\n"); exe.chmod(0o755)
     libdir = base / "libdir"; (libdir / "package.conf.d").mkdir(parents=True)
+    (libdir / "package.conf.d/base.conf").write_text("name: base\n")
     (libdir / "settings").write_text("fake settings\n")
     rts = base / "rts"; (rts / "ghcjvm/rts").mkdir(parents=True)
     (rts / "ghcjvm/rts/JarMain.class").write_bytes(b"fake-class\n")
@@ -70,6 +71,20 @@ class InstallGuard75(unittest.TestCase):
                          BCPROV_PINNED.read_bytes())
         self.assertTrue((libexec / "nativedir/native.json").is_file())
         self.assertTrue((libexec / "licenses/LICENSE.txt").is_file())
+    def test_regression_empty_db_must_not_publish_unusable_compiler(self):
+        db = Path(self.assets["GHC_LIBDIR"]) / "package.conf.d"
+        (db / "base.conf").unlink()
+        prefix = self.tmp / "empty-db"
+        refused = self.run_install(prefix)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("package.conf.d", refused.stderr)
+        self.assertFalse(prefix.exists())
+        db.rmdir()
+        missing = self.run_install(prefix)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("package.conf.d", missing.stderr)
+        self.assertFalse(prefix.exists())
+
     def test_positive_fresh_and_existing_prefix(self):
         fresh = self.tmp / "fresh prefix"
         res = self.run_install(fresh)

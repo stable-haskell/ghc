@@ -27,6 +27,7 @@ def make_assets(base: Path, bcprov_bytes: bytes) -> dict:
     exe = base / "fake-ghc"
     exe.write_bytes(b"#!/bin/sh\necho fake-ghc\n"); exe.chmod(0o755)
     libdir = base / "libdir"; (libdir / "package.conf.d").mkdir(parents=True)
+    (libdir / "package.conf.d/base.conf").write_text("name: base\n")
     (libdir / "settings").write_text("fake settings\n")
     rts = base / "rts"; (rts / "ghcjvm/rts").mkdir(parents=True)
     (rts / "ghcjvm/rts/JarMain.class").write_bytes(b"fake-class\n")
