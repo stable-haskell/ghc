@@ -771,9 +771,9 @@ guestEnvAllowlist =
   , "JAVA_HOME" ]
 
 runBootJar :: Maybe FilePath -> IO (Either String FilePath)
-runBootJar Nothing = pure (Left "--run needs an installed unified ghc "
+runBootJar Nothing = pure (Left ("--run needs an installed unified ghc "
   ++ "layout: no sibling boot.jar (the boot jar is discovered at the "
-  ++ "installed ROOT/boot.jar beside libexec/ghc-jvm)")
+  ++ "installed ROOT/boot.jar beside libexec/ghc-jvm)"))
 runBootJar (Just root) = do
   let boot = root </> "boot.jar"
   ok <- doesFileExist boot
@@ -784,11 +784,11 @@ runJavaTool :: IO (Either String FilePath)
 runJavaTool = do
   mjh <- lookupEnv "JAVA_HOME"
   case mjh of
-    Nothing -> pure (Left "--run: JAVA_HOME is not set "
-                ++ "(want the configured JDK 25 home)")
+    Nothing -> pure (Left ("--run: JAVA_HOME is not set "
+                ++ "(want the configured JDK 25 home)"))
     Just home
-      | null home -> pure (Left "--run: JAVA_HOME is empty "
-                      ++ "(want the configured JDK 25 home)")
+      | null home -> pure (Left ("--run: JAVA_HOME is empty "
+                      ++ "(want the configured JDK 25 home)"))
       | not (isAbsolute home) -> pure (Left ("--run: JAVA_HOME must be an "
                       ++ "absolute JDK home: " ++ home))
       | otherwise -> do
