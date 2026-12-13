@@ -40,6 +40,8 @@ import PkgCasFormat
   ( NsTag
   , nsTagCode
   , pkgCasOptLevelTag
+  , pkgCasLinkFormatTag
+  , pkgCasLinkSchemaVersion
   , pkgCasSchemaTag
   , pkgCasSchemaVersion
   , putU32le
@@ -533,7 +535,9 @@ symDigest unitId modName occ ns =
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'casEpochHash' binds every epoch component a cache key must never
 -- alias across: the caller components (wire\/call\/RTS digests, in
--- order), the canonical CAS-schema tag and schema version, and the
+-- order), the canonical CAS-schema tag and schema version, the
+-- explicit @ghc-jvm-link@ v3 format tag and schema version
+-- ('pkgCasLinkFormatTag' \/ 'pkgCasLinkSchemaVersion'), and the
 -- optimization-level tag. Each component is length-prefixed under a
 -- fixed domain string, so distinct component lists can never collide
 -- by concatenation ambiguity. An empty list or any empty component
@@ -551,9 +555,11 @@ casEpochHash lvl components
       Just
         ( sha256
             ( B.concat
-                [ utf8Encode "pkg-cas-epoch/1"
+                [ utf8Encode "pkg-cas-epoch/2"
                 , lenPrefixed32 pkgCasSchemaTag
                 , BL.toStrict (BB.toLazyByteString (putU32le pkgCasSchemaVersion))
+                , lenPrefixed32 pkgCasLinkFormatTag
+                , BL.toStrict (BB.toLazyByteString (putU32le pkgCasLinkSchemaVersion))
                 , lenPrefixed32 (pkgCasOptLevelTag lvl)
                 , B.concat (map lenPrefixed32 components)
                 ]

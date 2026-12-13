@@ -21,7 +21,7 @@ module MetadataReachability
 import Control.Monad (foldM)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import LinkMetadata (JVal (..), renderCanonical)
+import LinkMetadata (JVal (..), linkFormat, linkVersion, renderCanonical)
 
 -- | Sorted, duplicate-free full canonical identities, never short names.
 data Reachability = Reachability
@@ -116,9 +116,9 @@ indexLinks links = foldM add (Map.empty, Map.empty, Set.empty) links
       if Map.member name manifests
         then Left ("duplicate manifest for module " ++ name)
         else pure ()
-      if lookup "format" fields /= Just (JStr "ghc-jvm-link")
-          || lookup "version" fields /= Just (JNum 2)
-        then Left (name ++ ": expected ghc-jvm-link version 2")
+      if lookup "format" fields /= Just (JStr linkFormat)
+          || lookup "version" fields /= Just (JNum linkVersion)
+        then Left (name ++ ": expected " ++ linkFormat ++ " version " ++ show linkVersion)
         else pure ()
       _ <- nonemptyString (name ++ ": missing RTS ABI") (lookup "rts_abi" fields)
       rows <- array (name ++ ": bindings must be an array") (lookup "bindings" fields)

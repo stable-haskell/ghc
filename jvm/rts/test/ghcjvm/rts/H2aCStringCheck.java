@@ -478,7 +478,7 @@ public final class H2aCStringCheck {
 
   private static byte[] manifest(String unit, String module, String cls, List<Object> bindings, List<Object> imports,
       List<Object> statics) {
-    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", unit), Map.entry("module", module), Map.entry("class", cls),
         Map.entry("bindings", bindings), Map.entry("imports", imports), Map.entry("statics", statics),
         Map.entry("constructors", List.of()), Map.entry("static_defs", List.of()))).getBytes(StandardCharsets.UTF_8);

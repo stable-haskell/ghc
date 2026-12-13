@@ -535,7 +535,7 @@ public final class DefectsRtsIoLinkWaveCheck {
   private static Map<String, Object> baseManifest(List<Object> constructors) {
     Map<String, Object> manifest = new HashMap<>();
     manifest.put("format", "ghc-jvm-link");
-    manifest.put("version", 2);
+    manifest.put("version", 3);
     manifest.put("rts_abi", Abi.RTS_ABI);
     manifest.put("unit", "main");
     manifest.put("module", "A");
@@ -566,7 +566,7 @@ public final class DefectsRtsIoLinkWaveCheck {
     // Explicit JSON null ids are refused at the canonical-JSON layer (the
     // parser has no null literal); either checked refusal is fine, but an
     // unchecked IllegalArgumentException from key(Json.render(null)) is not.
-    String nullJson = "{\"format\":\"ghc-jvm-link\",\"version\":2,\"rts_abi\":\""
+    String nullJson = "{\"format\":\"ghc-jvm-link\",\"version\":3,\"rts_abi\":\""
         + Abi.RTS_ABI
         + "\",\"unit\":\"main\",\"module\":\"A\",\"class\":\"hs/main/A\",\"bindings\":[],"
         + "\"imports\":[],\"constructors\":[{\"id\":null,\"tag\":1,\"field_reps\":[]}],"
@@ -652,7 +652,7 @@ public final class DefectsRtsIoLinkWaveCheck {
           "kind", "static", "label", 0));
     }
     byte[] manifest = Json.render(Map.ofEntries(
-        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"),
         Map.entry("module", "A"), Map.entry("class", "hs/main/A"),
         Map.entry("bindings", bindings), Map.entry("imports", imports),

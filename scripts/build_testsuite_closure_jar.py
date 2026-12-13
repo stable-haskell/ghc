@@ -143,6 +143,7 @@ from build_testsuite_closure import (BACKEND_DRIVERS, FRONTEND_STAMP_NAME,
                                      frontend_stamp_matches, require_exe_ghc,
                                      resolve_backend_driver, resolve_exe_ghc,
                                      unified_producer_fingerprint)
+from production_boot_closure import LINK_EPOCH
 from production_boot_closure import _read_archive as _read_stored_archive
 from production_boot_closure import validate_link_manifests
 
@@ -179,6 +180,11 @@ _EXE_REFUSAL_RE = re.compile(r"^ghc: refusing: (.*)$")
 _REFUSAL_SUFFIX = ".jstg.json"
 WATCHED_PACKAGES = ("text", "bytestring", "containers", "unix", "process", "directory")
 
+# Note [pyepoch239 link epoch]: explicit ghc-jvm-link schema epoch bound
+# into _exe_fingerprint below. Bumping the link schema (v2 -> v3) changes
+# this value, so every closure-archive stamp minted in the v2 era misses
+# and rebuilds exactly once; a v2 jar also fails the emitted-set gate.
+CLOSURE_LINK_EPOCH = LINK_EPOCH
 PRODUCTION_RTS_ABI = "production"
 PRODUCTION_BOOT_JAR_ENV = "GHC_JVM_PRODUCTION_BOOT_JAR"
 PRODUCTION_BOOT_PANIC_MODULE = "GHC.Internal.Prim.Panic"
@@ -453,7 +459,7 @@ def production_cache_hit(digest_text, fingerprint, jar_path,
     return production_emitted_set_matches(jar_path, expected_modules)
 
 
-# Note [shared link-manifest rules]: the pinned v2 schema, entry-owner
+# Note [shared link-manifest rules]: the pinned v3 schema, entry-owner
 # derivation and binding-identity validation live in
 # ``production_boot_closure.validate_link_manifests`` so the single-jar
 # door below and the merged boot+closure door apply identical rules
@@ -1138,14 +1144,18 @@ def _exe_fingerprint(exe, boot_docs, closure_docs, extra_docs=(), th_missing=(),
     where the ``--boot-jar`` companion route is used -- the companion
     jar's SHA-256 (``boot_docs`` then contributes no entries because
     the boot documents are not inputs; the jar bytes cover them).
-    Schema 4 binds the archive recipe and the staged RTS tree. Standalone
-    document-to-library builds without a runtime use a separate namespace,
+    Schema 5 binds the archive recipe, the staged RTS tree, and the
+    explicit ``link_epoch`` entry (CLOSURE_LINK_EPOCH, currently
+    ``ghc-jvm-link-3``): a v2-era stamp or archive can never match.
+    Standalone document-to-library builds without a runtime use a
+    separate namespace,
     so they cannot populate a Pixel cache for a specific runtime.
     """
     entries: list[tuple[str, str, str]] = [
         ("exe_ghc", Path(exe).name, _sha_file(Path(exe))),
         ("builder", "closure", _sha_file(Path(__file__))),
         ("rts_abi", PRODUCTION_RTS_ABI, ""),
+        ("link_epoch", CLOSURE_LINK_EPOCH, ""),
         # Note [climit79 production compile bounds]: archives built
         # unbounded (legacy 1800 s wall, no CPU/heap cap) never digest-
         # match a bounded compile.
@@ -1176,7 +1186,7 @@ def _exe_fingerprint(exe, boot_docs, closure_docs, extra_docs=(), th_missing=(),
             entries.append((role, path.name, _sha_file(path)))
     entries.extend(("th_missing", str(stem), "") for stem in th_missing)
     digest = hashlib.sha256()
-    digest.update(b"closure-fingerprint-exe-4\0")
+    digest.update(b"closure-fingerprint-exe-5\0")
     for role, name, file_sha in sorted(entries):
         digest.update(f"{role}\0{name}\0{file_sha}\n".encode("utf-8"))
     return digest.hexdigest()

@@ -32,7 +32,7 @@ def brow(unit, module, name, **kw):
     return {"id": ident(unit, module, name, **kw), "kind": "function",
             "refs": [], "label": 0, "arity": 0, "arg_reps": []}
 def manifest(unit, module, bindings=(), ctors=(), klass=None):
-    doc = {"format": "ghc-jvm-link", "version": 2, "rts_abi": ABI, "unit": unit,
+    doc = {"format": "ghc-jvm-link", "version": 3, "rts_abi": ABI, "unit": unit,
            "module": module, "class": klass or owner_of(unit, module),
            "bindings": list(bindings), "imports": [], "statics": [],
            "constructors": list(ctors), "static_defs": []}

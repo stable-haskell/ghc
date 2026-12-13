@@ -31,7 +31,7 @@ doc binding =
   "{\"bindings\":[" ++ binding ++ "],\"class\":\"c\",\"constructors\":[],"
     ++ "\"format\":\"ghc-jvm-link\",\"imports\":[],\"module\":\"M\","
     ++ "\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":[],"
-    ++ "\"statics\":[],\"unit\":\"u\",\"version\":2}"
+    ++ "\"statics\":[],\"unit\":\"u\",\"version\":3}"
 
 identJson :: String
 identJson =

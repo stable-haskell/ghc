@@ -61,6 +61,8 @@ module PkgCasFormat
   , wayAbiVersion
   , pkgCasSchemaVersion
   , pkgCasSchemaTag
+  , pkgCasLinkSchemaVersion
+  , pkgCasLinkFormatTag
   , pkgCasOptLevelTag
   , pkgCasKnownFlags
   , minPkgCasSectionCount
@@ -335,7 +337,14 @@ wayAbiVersion = 1
 -- format version, @WAY@ ABI version, header\/auth\/TOC\/record
 -- geometry). 'PkgCasUnitLoader' stamps the tag into every opened
 -- pack's 'UnitAbi', so a future schema revision changes the key
--- and fails closed instead of aliasing old bytes. Unknown header
+-- and fails closed instead of aliasing old bytes. The external
+-- @ghc-jvm-link@ metadata schema is a second, explicit cache-key
+-- leg: 'pkgCasLinkSchemaVersion' (currently @3@, superseding the
+-- v2 link metadata) and 'pkgCasLinkFormatTag' are folded into
+-- every production cache-key derivation in 'PkgCasHash',
+-- 'PkgCasWriter', and 'PkgCasReader', so every pre-v3 @.pkg-cas@
+-- entry (bytecode pack and metadata sidecars alike) derives a
+-- different, missing key and can never be served stale. Unknown header
 -- flag bits ('pkgCasKnownFlags' mask) and the reserved target byte
 -- at @0x6F@ are refused at open: silently accepting them would let
 -- a corrupt header smuggle a key change past the fingerprint check.
@@ -358,6 +367,21 @@ pkgCasSchemaTag = B.pack
   , 0x31, 0x3A, 0x31, 0x32, 0x38, 0x3A, 0x36, 0x34, 0x3A, 0x36, 0x34
   , 0x3A, 0x31, 0x32, 0x38
   ]
+
+-- | External @ghc-jvm-link@ metadata schema version component of
+-- the INV-COMP-008 cache key: @3@, superseding the v2 link
+-- metadata. Every production cache-key derivation folds this
+-- version in explicitly, so pre-v3 entries miss by construction.
+-- See Note [PkgCas INV-COMP-008 Fingerprint Inclusion].
+pkgCasLinkSchemaVersion :: Word32
+pkgCasLinkSchemaVersion = 3
+
+-- | Canonical @ghc-jvm-link@ format tag for the INV-COMP-008 cache
+-- key: @ghc-jvm-link\/3@ as UTF-8 bytes, length-prefixed by every
+-- caller alongside 'pkgCasLinkSchemaVersion'.
+-- See Note [PkgCas INV-COMP-008 Fingerprint Inclusion].
+pkgCasLinkFormatTag :: B.ByteString
+pkgCasLinkFormatTag = utf8Encode "ghc-jvm-link/3"
 
 -- | Canonical optimization-level component of the INV-COMP-008 cache
 -- key: @pkg-cas-opt\/1:<level>@ as UTF-8 bytes. Total over every

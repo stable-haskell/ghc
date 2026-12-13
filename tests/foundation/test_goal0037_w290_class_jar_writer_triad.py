@@ -45,7 +45,7 @@ main = do
       putStrLn (unlines ["NEG-MANIFEST-RESERVED " ++ show (neg "Main-Class" "evil"), "NEG-MANIFEST-VERSION " ++ show (neg "Manifest-Version" "9"), "NEG-MANIFEST-DUPCASE " ++ show (isLeft (writeJarWithManifestRaw (Just "com.example.Main") [("X-A", "1"), ("x-a", "2")] raws)), "NEG-MANIFEST-BADNAME " ++ show (neg "Bad Name" "v"), "NEG-FBAD " ++ show (isLeft (writeCodeClass "hs/main/Probe" [badBranch]))])
     ["pruned", dir] -> do
       createDirectoryIfMissing True (dir ++ "/rts"); BS.writeFile (dir ++ "/rts/A.class") (BS.pack [1])
-      let txt m = BS.pack (map (fromIntegral . ord) ("{\"bindings\":[],\"constructors\":[],\"format\":\"ghc-jvm-link\",\"module\":\"" ++ m ++ "\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":[],\"version\":2}"))
+      let txt m = BS.pack (map (fromIntegral . ord) ("{\"bindings\":[],\"constructors\":[],\"format\":\"ghc-jvm-link\",\"module\":\"" ++ m ++ "\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":[],\"version\":3}"))
           linkEs = [("b/.link.json", txt "BootA"), ("a/.link.json", txt "BootB")]
           bootEs = linkEs ++ [("hs/X.class", BS.pack [9])]
           depEs = [("org/bouncycastle/X.class", BS.pack [3])]

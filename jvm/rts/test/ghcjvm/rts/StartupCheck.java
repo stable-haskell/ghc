@@ -388,7 +388,7 @@ public final class StartupCheck {
         Map.of("entity", "binding", "module", module, "name", "entry", "ns", "v", "unit", "main");
     Map<String, Object> fn = Map.of("id", id, "refs", List.of(), "kind", "function", "label", 0,
         "arity", 1, "arg_reps", List.of("int"), "result_reps", List.of("int"));
-    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"), Map.entry("module", module),
         Map.entry("class", klass), Map.entry("bindings", List.of(fn)),
         Map.entry("imports", List.of()), Map.entry("statics", List.of()),
@@ -802,7 +802,7 @@ public final class StartupCheck {
         Map.of("entity", "binding", "module", module, "name", "main", "ns", "v", "unit", "main");
     Map<String, Object> fn = Map.of("id", id, "refs", List.of(), "kind", "function", "label", 0,
         "arity", 1, "arg_reps", List.of(), "result_reps", List.of("lifted"));
-    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"), Map.entry("module", module),
         Map.entry("class", klass), Map.entry("bindings", List.of(fn)),
         Map.entry("imports", List.of()), Map.entry("statics", List.of()),

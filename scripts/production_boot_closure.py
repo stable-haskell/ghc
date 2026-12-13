@@ -18,7 +18,7 @@ manifests``, shared with ``production_boot_modules``): manifest module
 names unique across the union, no binding identity repeated across
 manifests, ``class`` equals the entry owner and the unit/module-derived
 owner, and every genuine (non-placeholder) manifest pinned to the
-``ghc-jvm-link`` v2 / ``ghc-jvm-rts-0.4-draft`` schema.  A legacy
+``ghc-jvm-link`` v3 / ``ghc-jvm-rts-0.4-draft`` schema.  A legacy
 headerless ``{}`` placeholder manifest contributes only its
 path-derived module (see ``validate_link_manifests``); the Panic-module
 requirement stays ``production_boot_modules``-only, so merging is not
@@ -136,7 +136,13 @@ def _read_archive(label: str, path: Path) -> dict[str, bytes]:
 
 
 _LINK_FORMAT = "ghc-jvm-link"
-_LINK_VERSION = 2
+_LINK_VERSION = 3
+# Note [pyepoch239 link epoch]: the explicit epoch string bound into the
+# closure-archive fingerprint (build_testsuite_closure_jar) so a warm
+# v2-era stamp/archive can never hit under v3. Derived from the pinned
+# format+version so the epoch cannot drift from the schema it pins.
+_LINK_EPOCH = f"{_LINK_FORMAT}-{_LINK_VERSION}"
+LINK_EPOCH = _LINK_EPOCH
 _LINK_RTS_ABI = "ghc-jvm-rts-0.4-draft"
 _LINK_TOP_KEYS = frozenset(("format", "version", "rts_abi", "unit", "module",
                             "class", "bindings", "imports", "statics",
@@ -211,7 +217,7 @@ def validate_link_manifests(entries: dict[str, bytes], context: str) -> set[str]
     merged union): every manifest carrying a header (all genuine
     production manifests) is checked against the exe boot-index
     reader's actual rules (``JvmProductionBootIndex`` /
-    ``LinkMetadata``) -- pinned format/version/RTS ABI and exact v2 top
+    ``LinkMetadata``) -- pinned format/version/RTS ABI and exact v3 top
     keys, ``class`` equals the entry owner and the unit/module-derived
     owner, manifest module names unique across the set, every binding's
     unit (and module, modulo the root-main exception) equals its
@@ -245,7 +251,7 @@ def validate_link_manifests(entries: dict[str, bytes], context: str) -> set[str]
         else:
             if set(doc) - _LINK_TOP_KEYS or not _LINK_TOP_KEYS <= set(doc):
                 raise ValueError(
-                    f"{where}: manifest keys are not the pinned v2 link schema")
+                    f"{where}: manifest keys are not the pinned v3 link schema")
             if doc["format"] != _LINK_FORMAT or type(doc["version"]) is not int \
                     or doc["version"] != _LINK_VERSION \
                     or doc["rts_abi"] != _LINK_RTS_ABI:

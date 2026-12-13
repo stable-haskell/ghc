@@ -48,6 +48,7 @@ import qualified Data.Text as Text
 import qualified Data.Text.Encoding as Encoding
 import qualified Data.Text.Lazy as LazyText
 import qualified Data.Text.Lazy.Builder as Builder
+import LinkMetadata (linkFormat, linkVersion)
 import MetadataPrunePlan (PruneCounts (..), addCounts)
 
 -- ------------------------------------------------------------ JSON values
@@ -424,9 +425,9 @@ indexCompactLinks links = foldM add (Map.empty, Map.empty, Set.empty) links
       if Map.member name manifests
         then Left ("duplicate manifest for module " ++ Text.unpack name)
         else pure ()
-      if lookup "format" fields /= Just (CStr "ghc-jvm-link")
-          || lookup "version" fields /= Just (CNum "2")
-        then Left (Text.unpack name ++ ": expected ghc-jvm-link version 2")
+      if lookup "format" fields /= Just (CStr (Text.pack linkFormat))
+          || lookup "version" fields /= Just (CNum (Text.pack (show linkVersion)))
+        then Left (Text.unpack name ++ ": expected " ++ linkFormat ++ " version " ++ show linkVersion)
         else pure ()
       _ <- cNonempty (Text.unpack name ++ ": missing RTS ABI") (lookup "rts_abi" fields)
       rows <- cArray (Text.unpack name ++ ": bindings must be an array") (lookup "bindings" fields)
@@ -1052,8 +1053,8 @@ finishManifest collect = do
   name <- case lcModule collect of
     Just text | not (Text.null text) -> Right text
     _ -> Left "link manifest: missing module name"
-  unless (lcFormat collect == Just "ghc-jvm-link" && lcVersion collect == Just "2")
-    (Left (Text.unpack name ++ ": expected ghc-jvm-link version 2"))
+  unless (lcFormat collect == Just (Text.pack linkFormat) && lcVersion collect == Just (Text.pack (show linkVersion)))
+    (Left (Text.unpack name ++ ": expected " ++ linkFormat ++ " version " ++ show linkVersion))
   case lcRtsAbi collect of
     Just text | not (Text.null text) -> pure ()
     _ -> Left (Text.unpack name ++ ": missing RTS ABI")

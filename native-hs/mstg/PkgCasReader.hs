@@ -1937,15 +1937,19 @@ casRtsAbiHash s = sha256 (utf8Encode "rts-abi/" `B.append` profileLenPrefixed (u
 
 -- | The cryptographic profile digest bound into every store key:
 -- SHA-256 over the len-prefixed triple hash, the len-prefixed RTS
--- ABI hash, and the single optimization-level byte. Distinct
--- triples, ABIs, or levels always derive distinct digests.
+-- ABI hash, the single optimization-level byte, and the explicit
+-- @ghc-jvm-link@ v3 format tag and schema version. Distinct
+-- triples, ABIs, or levels always derive distinct digests, and
+-- every pre-v3 profile digest derives a different (missing) key.
 casKeyProfileHash :: CasKeyProfile -> B.ByteString
 casKeyProfileHash p =
   sha256
-    ( utf8Encode "pkg-cas-profile/1"
+    ( utf8Encode "pkg-cas-profile/2"
         `B.append` profileLenPrefixed (casTripleHash (ckpTriple p))
         `B.append` profileLenPrefixed (casRtsAbiHash (ckpRtsAbi p))
         `B.append` B.pack [ckpOptLevel p]
+        `B.append` profileLenPrefixed pkgCasLinkFormatTag
+        `B.append` BL.toStrict (BB.toLazyByteString (putU32le pkgCasLinkSchemaVersion))
     )
 
 -- | Fail closed unless the @.meta@ marker carries exactly one

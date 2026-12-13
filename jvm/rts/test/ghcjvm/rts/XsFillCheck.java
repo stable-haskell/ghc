@@ -69,7 +69,7 @@ public final class XsFillCheck {
 
   private static byte[] xmanifest(String module, List<Object> bindings, List<Object> statics,
       List<Object> constructors, List<Object> staticDefs, String className) {
-    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"), Map.entry("module", module),
         Map.entry("class", className), Map.entry("bindings", bindings), Map.entry("imports", List.of()),
         Map.entry("statics", statics), Map.entry("constructors", constructors),

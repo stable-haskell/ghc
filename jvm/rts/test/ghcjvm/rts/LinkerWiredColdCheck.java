@@ -305,7 +305,7 @@ public final class LinkerWiredColdCheck {
     Map<String, Object> binding = Map.of("id", bindingId(module, "main"), "refs", List.of(),
         "kind", "function", "label", 0, "arity", 1, "arg_reps", List.of(), "result_reps",
         List.of("lifted"));
-    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"),
         Map.entry("module", module), Map.entry("class", klass),
         Map.entry("bindings", bindings.isEmpty() ? List.of(binding) : bindings),

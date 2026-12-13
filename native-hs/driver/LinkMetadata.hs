@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 {-# LANGUAGE BangPatterns #-}
 -- | Versioned MetadataIO: canonical-JSON decoder/encoder for @.link.json@
--- link manifests (@ghc-jvm-link@ version 2).
+-- link manifests (@ghc-jvm-link@ version 3).
 --
 -- Read-only reference behavior (never edited by this slice):
 -- 'ghcjvm.rts.Json' (canonical JSON: sorted keys, no whitespace, numbers
@@ -84,7 +84,7 @@ linkFormat = "ghc-jvm-link"
 
 -- | Manifest @version@, pinned by @Codegen.manifest@ and @Linker@.
 linkVersion :: Int
-linkVersion = 2
+linkVersion = 3
 
 -- | RTS ABI this reader accepts, mirroring @Abi.RTS_ABI@ (read-only).
 rtsAbi :: String
@@ -410,7 +410,7 @@ data StaticDef = StaticDef
   , staticDefArgs :: [StaticArg]
   } deriving (Eq, Show)
 
--- | A validated version-2 link manifest. @format@\/@version@\/@rts_abi@
+-- | A validated version-3 link manifest. @format@\/@version@\/@rts_abi@
 -- are checked at decode and re-emitted as the pinned constants.
 data Manifest = Manifest
   { manifestUnit :: String
@@ -831,7 +831,7 @@ decodeManifest text = do
   versionVal <- required "link manifest" kvs "version"
   versionNum <- asNum "link manifest \"version\"" versionVal
   if formatStr /= linkFormat || versionNum /= linkVersion
-    then Left "link manifest: not a version 2 link manifest"
+    then Left ("link manifest: not a version " ++ show linkVersion ++ " link manifest")
     else Right ()
   abiVal <- required "link manifest" kvs "rts_abi"
   abiStr <- asStr "link manifest \"rts_abi\"" abiVal

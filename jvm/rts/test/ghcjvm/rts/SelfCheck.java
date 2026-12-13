@@ -485,7 +485,7 @@ public final class SelfCheck {
   }
 
   private static byte[] manifest(String module, List<Object> bindings, List<Object> imports) {
-    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2), Map.entry("rts_abi", Abi.RTS_ABI),
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3), Map.entry("rts_abi", Abi.RTS_ABI),
         Map.entry("unit", "main"), Map.entry("module", module), Map.entry("class", "hs/main/" + module), Map.entry("bindings", bindings),
         Map.entry("imports", imports), Map.entry("statics", List.of()), Map.entry("constructors", List.of()),
         Map.entry("static_defs", List.of()))).getBytes(StandardCharsets.UTF_8);
@@ -558,7 +558,7 @@ public final class SelfCheck {
     Map<String, byte[]> jar = new HashMap<>();
     jar.put(classInternal + ".class", classBytes);
     jar.put("hs/main/A.link.json", Json.render(Map.ofEntries(
-        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2), Map.entry("rts_abi", Abi.RTS_ABI),
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3), Map.entry("rts_abi", Abi.RTS_ABI),
         Map.entry("unit", "main"), Map.entry("module", "A"), Map.entry("class", manifestClass),
         Map.entry("bindings", bindings), Map.entry("imports", List.of()), Map.entry("statics", statics),
         Map.entry("constructors", constructors), Map.entry("static_defs", staticDefs))).getBytes(StandardCharsets.UTF_8));
@@ -722,7 +722,7 @@ public final class SelfCheck {
 
   private static byte[] xmanifest(String module, List<Object> bindings, List<Object> statics, List<Object> constructors,
       List<Object> staticDefs) {
-    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2), Map.entry("rts_abi", Abi.RTS_ABI),
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3), Map.entry("rts_abi", Abi.RTS_ABI),
         Map.entry("unit", "main"), Map.entry("module", module), Map.entry("class", "hs/main/" + module),
         Map.entry("bindings", bindings), Map.entry("imports", List.of()), Map.entry("statics", statics),
         Map.entry("constructors", constructors), Map.entry("static_defs", staticDefs))).getBytes(StandardCharsets.UTF_8);
@@ -956,7 +956,7 @@ public final class SelfCheck {
   private static byte[] fullManifest(String module, List<Object> cons, List<Object> statics, List<Object> defs,
       List<Object> bindings, List<Object> imports) {
     return Json.render(Map.ofEntries(
-        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2), Map.entry("rts_abi", Abi.RTS_ABI),
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3), Map.entry("rts_abi", Abi.RTS_ABI),
         Map.entry("unit", "main"), Map.entry("module", module), Map.entry("class", "hs/main/" + module),
         Map.entry("bindings", bindings), Map.entry("imports", imports), Map.entry("statics", statics),
         Map.entry("constructors", cons), Map.entry("static_defs", defs))).getBytes(StandardCharsets.UTF_8);
@@ -1071,7 +1071,7 @@ public final class SelfCheck {
     v1.put("hs/main/A.link.json", v1Manifest);
     String v1Out = linkerCaught(v1, "A", "entry");
     check("R-9 LR-2: version 1 manifest refused",
-        v1Out.startsWith("refused: ") && v1Out.contains("not a version 2 link manifest"), v1Out);
+        v1Out.startsWith("refused: ") && v1Out.contains("not a version 3 link manifest"), v1Out);
 
     Map<String, byte[]> fe08 = new HashMap<>();
     fe08.put("hs/main/A.class", module("hs/main/A", false));
@@ -2075,7 +2075,7 @@ public final class SelfCheck {
    * slot that the generated constructor fills.
    */
   private static byte[] cafLinkManifest(String module) {
-    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"), Map.entry("module", module),
         Map.entry("class", "hs/main/" + module),
         Map.entry("bindings", List.of(function(module, "entry", 1, List.of(id(module, "k"))),

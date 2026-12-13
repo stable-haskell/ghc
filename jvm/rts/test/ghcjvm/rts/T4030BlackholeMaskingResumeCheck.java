@@ -575,7 +575,7 @@ public final class T4030BlackholeMaskingResumeCheck {
     entry.put("result_reps", List.of("lifted"));
     Map<String, Object> manifest = new HashMap<>();
     manifest.put("format", "ghc-jvm-link");
-    manifest.put("version", 2);
+    manifest.put("version", 3);
     manifest.put("rts_abi", Abi.RTS_ABI);
     manifest.put("unit", "main");
     manifest.put("module", "A");
@@ -600,7 +600,7 @@ public final class T4030BlackholeMaskingResumeCheck {
     caf.put("label", 1);
     Map<String, Object> manifest = new HashMap<>();
     manifest.put("format", "ghc-jvm-link");
-    manifest.put("version", 2);
+    manifest.put("version", 3);
     manifest.put("rts_abi", Abi.RTS_ABI);
     manifest.put("unit", "ghc-internal");
     manifest.put("module", "GHC.Internal.Control.Exception.Base");

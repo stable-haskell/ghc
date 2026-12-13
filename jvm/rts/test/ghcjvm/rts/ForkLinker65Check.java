@@ -50,7 +50,7 @@ public final class ForkLinker65Check {
         + "],\"class\":\"hs/main/" + MOD + "\",\"constructors\":[],"
         + "\"format\":\"ghc-jvm-link\",\"imports\":[],\"module\":\"" + MOD
         + "\",\"rts_abi\":\"" + abi
-        + "\",\"static_defs\":[],\"statics\":[],\"unit\":\"main\",\"version\":2}";
+        + "\",\"static_defs\":[],\"statics\":[],\"unit\":\"main\",\"version\":3}";
   }
   private static Linker linker(String json) throws Throwable {
     Map<String, byte[]> files = new HashMap<>();

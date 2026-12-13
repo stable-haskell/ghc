@@ -362,7 +362,7 @@ deferredIndexInterleaveOrder = do
     "metadata plan refused: duplicate manifest for module Main"
   checkPair "single schema refusal keeps the legacy plan prefix"
     [("hs/main/Bad.link.json", renderCanonical badVersionLink)]
-    "metadata plan refused: Main: expected ghc-jvm-link version 2"
+    "metadata plan refused: Main: expected ghc-jvm-link version 3"
   where
     checkPair label pairs expected = do
       let bytes = encode (validExport defaultEntry pairs)
@@ -371,10 +371,10 @@ deferredIndexInterleaveOrder = do
       assert (label ++ ": new route matches legacy staged refusal")
         (planMetadataTransport bytes == legacy)
     -- Canonical (validates cleanly) but schema-invalid: the manifest
-    -- declares version 3, which the legacy route refuses only at the
+    -- declares stale version 2, which the legacy route refuses only at the
     -- schema/index stage.
     badVersionLink = case mainLink of
-      JObj fields -> JObj [(key, if key == "version" then JNum 3 else value) | (key, value) <- fields]
+      JObj fields -> JObj [(key, if key == "version" then JNum 2 else value) | (key, value) <- fields]
       other -> other
     -- Same declaring module (duplicate manifest) and schema-invalid:
     -- legacy reports the duplicate before this link's own version check.
@@ -385,7 +385,7 @@ deferredIndexInterleaveOrder = do
       , ("format", JStr "ghc-jvm-link")
       , ("module", JStr "Other")
       , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
-      , ("version", JNum 2)
+      , ("version", JNum 3)
       ]
 
 -- | Escape-density and scale regression for the bounded-flush envelope
@@ -453,7 +453,7 @@ largeDocumentDecodeScale = do
       , ("format", JStr "ghc-jvm-link")
       , ("module", JStr ("SynthM" ++ show i))
       , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
-      , ("version", JNum 2)
+      , ("version", JNum 3)
       , ("zz_padding", JStr (replicate 2097152 'x'))
       ])
 
@@ -530,7 +530,7 @@ compactTransientBounds = do
             , ("format", JStr "ghc-jvm-link")
             , ("module", JStr "SynthDense")
             , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
-            , ("version", JNum 2)
+            , ("version", JNum 3)
             , ("zz_dense", JStr (replicate 60000 '"' ++ "\x00\x1f" ++ replicate 60000 '\\'))
             ])
           bytes = encode (validExport defaultEntry
@@ -1110,7 +1110,7 @@ projectedReachParity = do
       , ("module", JStr "Main")
       , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
       , ("static_defs", JArr [])
-      , ("version", JNum 2)
+      , ("version", JNum 3)
       ]
     refsLessLink = JObj
       [ ("bindings", JArr [JObj [("id", rootId), ("kind", JStr "function")]])
@@ -1119,7 +1119,7 @@ projectedReachParity = do
       , ("module", JStr "Main")
       , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
       , ("static_defs", JArr [])
-      , ("version", JNum 2)
+      , ("version", JNum 3)
       ]
     ambiguousFlushLink = JObj
       [ ("bindings", JArr [flushBinding, flushBindingW])
@@ -1128,7 +1128,7 @@ projectedReachParity = do
       , ("module", JStr "GHC.Internal.TopHandler")
       , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
       , ("static_defs", JArr [])
-      , ("version", JNum 2)
+      , ("version", JNum 3)
       ]
     -- Same flush shape under a distinct identity (different namespace), so
     -- the index admits both rows and the root set is genuinely ambiguous.
@@ -1154,7 +1154,7 @@ projectedReachParity = do
       , ("format", JStr "ghc-jvm-link")
       , ("module", JStr "GHC.Internal.TopHandler")
       , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
-      , ("version", JNum 2)
+      , ("version", JNum 3)
       ]
     staticEdgeLink = JObj
       [ ("bindings", JArr
@@ -1167,7 +1167,7 @@ projectedReachParity = do
       , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
       , ("static_defs", JArr
         [JObj [("args", JArr [JObj [("static", helperId)]]), ("id", rootId)]])
-      , ("version", JNum 2)
+      , ("version", JNum 3)
       ]
     helperId = JObj
       [ ("entity", JStr "binding"), ("module", JStr "Main")
@@ -1180,7 +1180,7 @@ projectedReachParity = do
       , ("module", JStr "Main")
       , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
       , ("static_defs", JArr [])
-      , ("version", JNum 2)
+      , ("version", JNum 3)
       ]
     agreeOn entry label pairs = do
       (entryC, links) <- projectLinksOf label entry pairs
@@ -1346,7 +1346,7 @@ scaleExport nLinks helpers dead =
       , ("module", JStr (scaleModule i))
       , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
       , ("static_defs", JArr (scaleStatics i))
-      , ("version", JNum 2)
+      , ("version", JNum 3)
       , ("zz_note", JStr ("quote-dense \"\\\\\" tail \x00 astral \x10000 end"))
       ]
     scaleBindings 0 =
@@ -1692,7 +1692,7 @@ mainLink = JObj
   , ("module", JStr "Main")
   , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
   , ("static_defs", JArr [rootStatic, deadStatic, unkeyableStatic, nonObjectStatic])
-  , ("version", JNum 2)
+  , ("version", JNum 3)
   ]
   where
     deadStatic = JObj [("args", JArr []), ("id", deadId)]
@@ -1702,5 +1702,5 @@ unusedLink = JObj
   , ("format", JStr "ghc-jvm-link")
   , ("module", JStr "Unused")
   , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
-  , ("version", JNum 2)
+  , ("version", JNum 3)
   ]

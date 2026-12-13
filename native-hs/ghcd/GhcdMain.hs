@@ -4194,12 +4194,30 @@ serveDaemon = serveDaemonWith Nothing
 daemonOptTier :: String
 daemonOptTier = "-O1"
 
+-- Note [daemon239 ghc-jvm-link/v3 warm epoch binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: the warm-cache epoch must explicitly name the
+-- @ghc-jvm-link@ format version its sealed bytecode was minted
+-- against. 'liveDaemonEpochInputs' therefore binds
+-- @ghc-jvm-link/v3@ (not the retired v2) into 'deiRtsAbi', ahead of
+-- the running executable's live SHA-256 digest. A cache sealed
+-- under any v2-era epoch consequently never handshakes under the
+-- v3 epoch ('checkWarmCacheEpochQ' refuses, 'rebindWarmCacheEpoch'
+-- reseals cold), while a pinned-binary SHA change still changes
+-- the epoch through the traced @exe-sha256:@ tail (see Note
+-- [W286-g07 daemon live epoch binding] and Note
+-- [W289-g08 unreadable binary fails closed]). No protocol field
+-- is added; the version rides the existing length-prefixed epoch
+-- payload. See Note [daemon239 ghc-jvm-link/v3 warm epoch binding]
+-- at 'liveDaemonEpochInputs'.
+
 -- | Pure epoch inputs for a target qualifier and executable digest.
--- See Note [W286-g07 daemon live epoch binding].
+-- See Note [W286-g07 daemon live epoch binding] and Note
+-- [daemon239 ghc-jvm-link/v3 warm epoch binding].
 liveDaemonEpochInputs :: Maybe String -> String -> DaemonEpochInputs
 liveDaemonEpochInputs mtarget exeHex = DaemonEpochInputs
   { deiCompiler = "ghc-" ++ ghcNumericVersion
-  , deiRtsAbi = "jvm-rts/v1+exe-sha256:" ++ exeHex
+  , deiRtsAbi = "ghc-jvm-link/v3+jvm-rts/v1+exe-sha256:" ++ exeHex
   , deiOptTier = daemonOptTier
   , deiTargetTriple = maybe ncgTriple id mtarget
   }

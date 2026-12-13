@@ -24,7 +24,7 @@ refuse label = hPutStrLn stderr ("FAIL " ++ label) >> return 1
 mkDoc :: String -> String -> String
 mkDoc binds imps =
   "{\"bindings\":[" ++ binds ++ "],\"class\":\"c\",\"constructors\":[],\"format\":\"ghc-jvm-link\",\"imports\":[" ++ imps
-    ++ "],\"module\":\"M\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":[],\"statics\":[],\"unit\":\"u\",\"version\":2}"
+    ++ "],\"module\":\"M\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":[],\"statics\":[],\"unit\":\"u\",\"version\":3}"
 
 identJson :: String
 identJson = "{\"entity\":\"binding\",\"module\":\"M\",\"name\":\"x\",\"ns\":\"v\",\"unit\":\"u\"}"

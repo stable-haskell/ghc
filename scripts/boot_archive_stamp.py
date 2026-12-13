@@ -16,12 +16,14 @@ runtime (`jvm/rts/src/`), in one of two toolchain modes:
   (``native-hs/{driver,codegen,ghcd,mstg,jstg,clr,llvm,wasmgc,declscc}``;
   missing sparse trees contribute nothing) plus
   ``jvm/rts/src/**/*.java`` and ``jvm/validator/src/**/*.java``,
-  framed with a ``unified-toolchain-v2`` sentinel entry. The
+  framed with a ``unified-toolchain-v3`` sentinel entry that also
+  carries the ``ghc-jvm-link/3`` cache epoch (INV-COMP-008). The
   sentinel (and the disjoint source set) domain-separates unified
   digests from every legacy digest, so a stamp recorded by the old
-  split pipeline -- or by the narrower pre-v2 unified coverage --
-  can never validate as fresh against a unified tree, and vice
-  versa. A tree with only one half of either mode (e.g. RTS sources
+  split pipeline -- or by the narrower pre-v2 unified coverage, or
+  under the retired ``ghc-jvm-link`` v2 epoch -- can never validate
+  as fresh against a unified tree, and vice versa. A tree with only
+  one half of either mode (e.g. RTS sources
   alone, or unified ``.cabal`` files with no ``.hs``) fails closed
   instead of silently stamping a partial digest. Pure legacy trees
   (legacy sources, no unified sources) keep historical digests
@@ -85,13 +87,21 @@ UNIFIED_COMPILER_SOURCE_DIRS = (
     Path("native-hs/declscc"),
 )
 SOURCE_DIRS = (LEGACY_COMPILER_SOURCE_DIR, RTS_SOURCE_DIR)
+# INV-COMP-008 cache epoch: the ghc-jvm-link format version every
+# stamp/manifest under the unified toolchain is bound to. Bump here
+# (in the existing sentinel, hence in both existing stamp keys)
+# whenever the link schema changes; never add a parallel stamp file.
+LINK_FORMAT = "ghc-jvm-link"
+LINK_SCHEMA_VERSION = 3
 # Domain-separation sentinel for unified-mode digests: legacy entries are
 # always ``jvm/...`` ``.java`` paths, so this relpath can never collide
-# with (or be produced by) a legacy digest. v2 (never v1) so stamps
-# recorded under the former mstg-only coverage cannot validate fresh.
+# with (or be produced by) a legacy digest. v3 (never v1/v2) so stamps
+# recorded under the former mstg-only coverage, the wider v2 coverage,
+# or the retired ghc-jvm-link v2 epoch cannot validate fresh; the
+# ghc-jvm-link/3 token makes that epoch explicit in every digest.
 UNIFIED_SENTINEL = (
-    "unified-toolchain-v2:native-hs/*+jvm/rts/src+jvm/validator/src",
-    b"unified-toolchain-v2\n",
+    "unified-toolchain-v3:ghc-jvm-link/3:native-hs/*+jvm/rts/src+jvm/validator/src",
+    b"unified-toolchain-v3:ghc-jvm-link/3\n",
 )
 BUILD_COMPILER_DIR = Path(".build/jvm/compiler")
 BUILD_RTS_DIR = Path(".build/jvm/rts")
@@ -247,7 +257,8 @@ def compute_digests(root: Path) -> dict[str, str]:
     (any unified ``.hs`` under the compute_boot_epoch roots, plus
     ``jvm/rts/src``) wins even when the legacy tree is also present,
     so a legacy secondary tree can never hide unified changes; it
-    uses v2-sentinel-framed digests over the disjoint source set.
+    uses v3-sentinel-framed digests (carrying the ghc-jvm-link/3
+    epoch) over the disjoint source set.
     Any other shape -- in particular RTS sources alone, which
     previously stamped a silent RTS-only digest -- fails closed.
     """

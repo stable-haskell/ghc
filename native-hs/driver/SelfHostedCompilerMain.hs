@@ -283,11 +283,11 @@ verifySelfHostedGraph = do
             , LM.JObj [("id", unusedId), ("kind", LM.JStr "function"), ("refs", LM.JArr [])]
             ])
         , ("constructors", LM.JArr [])
-        , ("format", LM.JStr "ghc-jvm-link")
+        , ("format", LM.JStr LM.linkFormat)
         , ("module", LM.JStr "Main")
         , ("rts_abi", LM.JStr "ghc-jvm-rts-v1")
         , ("unit", LM.JStr "main")
-        , ("version", LM.JNum 2)
+        , ("version", LM.JNum LM.linkVersion)
         ]
   plan <- Prune.planMetadataPrune entryVal [linkVal]
   let counts = Prune.pruneCounts plan

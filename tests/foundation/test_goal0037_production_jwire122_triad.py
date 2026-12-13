@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check forwarding metadata through the RTS linker with canonical v2 manifests."""
+"""Check forwarding metadata through the RTS linker with canonical v3 manifests."""
 import json
 import os
 from pathlib import Path
@@ -35,7 +35,7 @@ def ident(module, name):
 
 
 def manifest(module, bindings, imports=()):
-    doc = dict(format="ghc-jvm-link", version=2, rts_abi="ghc-jvm-rts-0.4-draft",
+    doc = dict(format="ghc-jvm-link", version=3, rts_abi="ghc-jvm-rts-0.4-draft",
                module=module, unit="main", bindings=bindings, imports=imports,
                statics=[], constructors=[], static_defs=[])
     doc["class"] = "hs/main/" + module

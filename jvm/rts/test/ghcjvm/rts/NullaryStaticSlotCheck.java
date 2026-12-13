@@ -139,7 +139,7 @@ public final class NullaryStaticSlotCheck {
   private static byte[] manifest(String module, String cls, List<Object> bindings,
       List<Object> statics, List<Object> cons, List<Object> defs) {
     return Json.render(Map.ofEntries(
-        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"), Map.entry("module", module),
         Map.entry("class", cls), Map.entry("bindings", bindings),
         Map.entry("imports", List.of()), Map.entry("statics", statics),

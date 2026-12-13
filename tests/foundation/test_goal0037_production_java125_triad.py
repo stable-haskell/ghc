@@ -42,7 +42,7 @@ public class Lib extends ghcjvm.rts.Code {
 def ident(name):
     return dict(entity="binding", unit="main", module="Lib", name=name, ns="v")
 def manifest(rows):
-    doc = dict(format="ghc-jvm-link", version=2, rts_abi="ghc-jvm-rts-0.4-draft",
+    doc = dict(format="ghc-jvm-link", version=3, rts_abi="ghc-jvm-rts-0.4-draft",
                module="Lib", unit="main", bindings=rows, imports=[], statics=[],
                constructors=[], static_defs=[])
     doc["class"] = "hs/main/Lib"

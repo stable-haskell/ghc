@@ -8,7 +8,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "56c626ca706ad391d7a59660586c95d45c7ff903de31d5db7781fa5d829402fb",
+      "sha256": "1703c96ace1aa90521c0a05cb366453379326bf6a0c4ccd08c13f8aab25a7d98",
       "status": "ok"
     },
     {
@@ -22,7 +22,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "6646bee3dd3117711db8ca1dbc3b4707e24b0793db7d309592723f7273e263f0",
+      "sha256": "2458543be3990285f3c0677d48d23f29bc444ca5b69dfc7dff7d777ac4aa53c6",
       "status": "ok"
     },
     {
@@ -33,7 +33,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "c31b69c64f3a96026a5ac362179e5eaccf89da4f8200fe8f57244b46ff4f71c5",
+      "sha256": "adbc023b039ba6dbb32ed437135777e6cb5b1eabf759808501f500a6e4fc9b6a",
       "status": "ok"
     },
     {
@@ -46,7 +46,7 @@
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
         "{\"entity\":\"binding\",\"module\":\"GHC.Internal.TopHandler\",\"name\":\"flushStdHandles\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}"
       ],
-      "sha256": "c3d7f1d16bf5c7247b27d5105256f9414afe8b0e6b785aa746df121b8b2156f1",
+      "sha256": "d1a3c37d352ccf241c7880fb7b437637303c536412cfc9cf4aee5c3c7c586126",
       "status": "ok"
     },
     {
@@ -59,7 +59,7 @@
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}",
         "{\"entity\":\"binding\",\"module\":\"GHC.Internal.TopHandler\",\"name\":\"flushStdHandles\",\"ns\":\"x\",\"unit\":\"alternate-unit\"}"
       ],
-      "sha256": "5ffcc38a0cbeeeb46eb50ada2b8f2e9a189eb81efddba7bf0b4d7e4eef06dfd0",
+      "sha256": "1f50c6b3fd9e06e903c6a4a0ba69cdf89ca19812cc73c7ba6cd0c1bba92de16c",
       "status": "ok"
     },
     {
@@ -70,7 +70,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "2467b8e48190d4197eb0f5a63211f3c549e19fe28a9008a2f64c5c7108432bf7",
+      "sha256": "510721f5d827f1c121ca4ff7fa4d3dc025cf9077007a86ff2c3e75fd65edb34c",
       "status": "ok"
     },
     {
@@ -81,7 +81,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "c2876e5d70dd565a6c9dba73e96b9bbd72edb94b3b7b5a29e32fec0a024f73ed",
+      "sha256": "9c348c2abd4bd04b48b26b6266819a486d441cdbf3ef7f070ae2e4ad8d621e57",
       "status": "ok"
     },
     {
@@ -92,49 +92,49 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "8c19edbf5f46a5cd5976036a527c7968a39b9753db465398ef19f9738245a0f9",
+      "sha256": "b7b404480088c9e1c8465caaf34a444c57fdb0c4fd1e7fec3bd3f9b23cc35043",
       "status": "ok"
     },
     {
       "error_contains": "ambiguous GHC.Internal.TopHandler.flushStdHandles root",
       "file": "optional-flush-ambiguous.json",
-      "sha256": "b88e722140c3ab0c0619711de828d6dbfeff399c46408177da83c1a0e66311d6",
+      "sha256": "a3ada27ba20f75be2fc2f402cd7cbf5d904311b1b6982de3c54d08cbb6f80a63",
       "status": "refused"
     },
     {
       "error_contains": "recorded entry root is not declared",
       "file": "entry-wrong-declaring-module.json",
-      "sha256": "82785a2d8dd11940aa52223c00aea56b3f2e94fa1ed9bd53098e33cc69bf0d99",
+      "sha256": "36bacd8785480e3962eee496d28880b5ce6287a9ea2e47f38b19ec961bbf7d1f",
       "status": "refused"
     },
     {
       "error_contains": "recorded entry root is absent",
       "file": "entry-root-absent.json",
-      "sha256": "473650f7b1057a43fce0b75f711559e0d7aac4ac87c5a1193e3be347f1649120",
+      "sha256": "6e70013c2912a048d89cdca40d1b9618feafca46eedb89d3bc2f0ce6c463c596",
       "status": "refused"
     },
     {
       "error_contains": "only the recorded unnumbered :Main.main root is supported",
       "file": "entry-numbered-root-refused.json",
-      "sha256": "7d95463e84e8197f82cd550c3939b2b855847649057e74f4589934c9d96a389e",
+      "sha256": "04aaa9359a91579125b0bac9f3295099c41a463e5e7eae3b25264595300ced54",
       "status": "refused"
     },
     {
       "error_contains": "only the recorded unnumbered :Main.main root is supported",
       "file": "entry-wrong-namespace-refused.json",
-      "sha256": "ac00781290c1af80ab532141ec069aed51a5db95ee422ef4586c0ef1def44bad",
+      "sha256": "6c840c9768031b3f3306a83f54593ca4845800287f11ee2f07a4eda470efe64b",
       "status": "refused"
     },
     {
       "error_contains": "unsupported executable-entry record",
       "file": "entry-unknown-field-refused.json",
-      "sha256": "93f8e97d721446f4ae91f5c8a53635c80d4abb06d144161ab3282a79929206c1",
+      "sha256": "7e1800df50cc87bcbaaf860fd3aaa0019bf014396e1b026d9612af853563e70f",
       "status": "refused"
     },
     {
       "error_contains": "expected schema 1 IO executable entry",
       "file": "entry-non-io-refused.json",
-      "sha256": "e66a11f45d5196daabe643a03d422cdd553b08580db571f4fcc6f4964a6cb89f",
+      "sha256": "42bde754ab43344961ae1ca2c01ceb55d1eb7688c953f0e2dd526c07d1916ed3",
       "status": "refused"
     },
     {
@@ -145,7 +145,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "184098a7f66276114f697795fb8dc60a8dbfea76c3132f4f2e01bf2b9d493b71",
+      "sha256": "2052b3436e0ea4af8bfadb140e28ff3a6db723cd4fc656c59e8b538e92f2f9ca",
       "status": "ok"
     },
     {
@@ -157,73 +157,73 @@
     {
       "error_contains": "duplicate manifest for module Main",
       "file": "duplicate-module-global.json",
-      "sha256": "fc66e5359f81df1f7a7cb4e61b6251a5ce2379c343e72673119faf40f00fa547",
+      "sha256": "dba51fa01dece02b6f759380c533c1f06c095f3c52335b56caa2cd04b56743b8",
       "status": "refused"
     },
     {
       "error_contains": "duplicate binding identity",
       "file": "duplicate-unreachable-binding-global.json",
-      "sha256": "4e7719b4e00e2de9512b1b35d2d84e623ca9d0cc56cac7530f55400f055a020b",
+      "sha256": "3ccee22a28258aefbed76c7e6df5b7537ca146e1710684b48414d5ae3224aa26",
       "status": "refused"
     },
     {
       "error_contains": "identity must be a non-empty object",
       "file": "malformed-unreachable-binding-id-global.json",
-      "sha256": "ad26b837df05fb1382bb0308c9eadf2ac00b84b262c49a66542fa8062ee98522",
+      "sha256": "bb56ea2e4ef2d5d7d15f7068773d8e2a3480ce0edd891573a1ba1ae98aec95ce",
       "status": "refused"
     },
     {
       "error_contains": "must be an object",
       "file": "nonobject-unreachable-binding-global.json",
-      "sha256": "4a825267ec5ec11976d8dfedd136d18fe660a107d2b4c004885e492ea0849a0a",
+      "sha256": "8f00c6c23d8b2c23965d8fc25834b1a7a9f89b0271cda1a327fde44fc631b585",
       "status": "refused"
     },
     {
       "error_contains": "must be an object",
       "file": "nonobject-unreachable-constructor-global.json",
-      "sha256": "2e19b1280f9bda6392c24793fd0b0acf900f33af2477ecadde16c9692f4338f7",
+      "sha256": "c41be381de31d0e852056700c3937e0cb0f9962469eff0f28e84348b3d6f98da",
       "status": "refused"
     },
     {
       "error_contains": "identity must be a non-empty object",
       "file": "malformed-unreachable-constructor-id-global.json",
-      "sha256": "142f697648989d7c4b989de2dfed6d8a11d9b73e80ea7334c6923410c6b99e48",
+      "sha256": "59fcb58fe601f2919b9148b92bc075497087e326a1fde09929daedb18dd1a789",
       "status": "refused"
     },
     {
       "error_contains": "constructors must be an array",
       "file": "constructor-table-required-globally.json",
-      "sha256": "21142ef80fe417f4dcdab3f4d2343943ab8018b0bb85256d202262b9c8cf33cb",
+      "sha256": "59a8774c943630990c20380e60e4cc7186618646b17eefe2b9dbdf649b5c4d7a",
       "status": "refused"
     },
     {
       "error_contains": "bindings must be an array",
       "file": "bindings-array-required-globally.json",
-      "sha256": "94a7da2953311e8a3f01a668bf699e707a29a71344cadc731131a6ac9d548b2f",
+      "sha256": "311246b5df287e6aab0e8611955fb735b5c25cf313f57b619aee7e2105428eab",
       "status": "refused"
     },
     {
       "error_contains": "missing module name",
       "file": "module-name-required.json",
-      "sha256": "d6d0e74ec3dd197c088e94f9aac992359758ab9aafe51a5d45b7de16bcdbe61e",
+      "sha256": "81805b1382f11ee6105f3285f52da44355661747e137bf1749078376dd23c09a",
       "status": "refused"
     },
     {
-      "error_contains": "expected ghc-jvm-link version 2",
+      "error_contains": "expected ghc-jvm-link version 3",
       "file": "link-version-required.json",
-      "sha256": "1703c96ace1aa90521c0a05cb366453379326bf6a0c4ccd08c13f8aab25a7d98",
+      "sha256": "56c626ca706ad391d7a59660586c95d45c7ff903de31d5db7781fa5d829402fb",
       "status": "refused"
     },
     {
-      "error_contains": "expected ghc-jvm-link version 2",
+      "error_contains": "expected ghc-jvm-link version 3",
       "file": "link-format-required.json",
-      "sha256": "3040e80197ddac772a25c333c614aac8cf22620fb3a061e6df70107f7f66e4f4",
+      "sha256": "94e7c64aa6154c7d97a56f78fd7cf32a05f3000b1654791054d5a4a3c4778a6e",
       "status": "refused"
     },
     {
       "error_contains": "missing RTS ABI",
       "file": "abi-required-globally.json",
-      "sha256": "555fd6c662fdbb822f0b2fcaa0a5d2e77b35356679cdbf864a70e8033f4e3fe3",
+      "sha256": "ace52fa65c797eca60b9d5a0cee7235f9610620143b1a0c9c4cc1d51a4eef7fb",
       "status": "refused"
     },
     {
@@ -235,7 +235,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "03c025f2116fd48ce7f9614ec549a0106f787f06992edbf45f6985128fd580ac",
+      "sha256": "ae7e873989c379d3a8b701e904824e15a12672978a5a653dad74b0083f2a8813",
       "status": "ok"
     },
     {
@@ -246,37 +246,37 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "924994ad1791f6ace6e4ecaa2a0b962a7908f407c50e88414aa56ca186938477",
+      "sha256": "2dadd1fd99372b50211f7703b6f87498faf7f06c477ef82180ae49f8061be646",
       "status": "ok"
     },
     {
       "error_contains": "names a missing constructor",
       "file": "constructor-missing.json",
-      "sha256": "6e30c33f8c32409404d7149e7c2c0fc3597876bb256d93a207fc4918b82a8f61",
+      "sha256": "1b63bfb00dc303acf338e0c94906a7731084275c83bf3bb5fc4d941263803cab",
       "status": "refused"
     },
     {
       "error_contains": "names a missing constructor",
       "file": "constructor-full-identity.json",
-      "sha256": "936f10e2207175331a9b5e050bcf003dcfd2a80dfbc586105423e8353ea97901",
+      "sha256": "59b4c19a48dbdc581398229dcc3d8fc3a30e030f9b5dc294b263a8c63a8a66cb",
       "status": "refused"
     },
     {
       "error_contains": "unsupported reference identity",
       "file": "unsupported-reference-entity.json",
-      "sha256": "da0118db8788bde4c2499d4a0ee7bcb6e30810034bd349bb1a380c955c3dc591",
+      "sha256": "440ae8e62546c5242e2835202a24ca23adcc2b2b641457312a953bc8b6e79f4c",
       "status": "refused"
     },
     {
       "error_contains": "non-object reference",
       "file": "nonobject-reference.json",
-      "sha256": "fd02684340725bd43af71c30bbfb96662c8bbacba425df1b907f1889f524fd22",
+      "sha256": "5e352b75d957a5c5cc4b0e56efe171de87a5af19c38bc705860930f03fe72b24",
       "status": "refused"
     },
     {
       "error_contains": "has no refs array",
       "file": "reachable-refs-required.json",
-      "sha256": "0403a7373267736c6ef1abd5204a81b9ff0a05a486715a10fde89e91c2aecbdc",
+      "sha256": "a4c5c6f23197fefc42fdfa44e150dbcc58df9fc673c4f73c2ec6d5cf4792641c",
       "status": "refused"
     },
     {
@@ -287,13 +287,13 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "4d91ae2eb329e9286439fac2add26b9652d1d2a01e5ea4b58dade04054aa25cd",
+      "sha256": "6ca4c3b61e489d38606e505d874c694c749cb6c0321f73fe45ff7b2a30774687",
       "status": "ok"
     },
     {
       "error_contains": "reachable binding is missing",
       "file": "missing-transitive-binding.json",
-      "sha256": "e64ba4347e40681817ed28fc9b6fc949b6122ee19ccf1b9d372601991cf21c62",
+      "sha256": "56df0ce1d7216a29a285654733b95f140b660153c60b7045bc767f1cbf4159cd",
       "status": "refused"
     },
     {
@@ -306,7 +306,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "2c8c72a4f0953e861d7da2c0679e98fa2a111c31722132696db24c329e31cb3b",
+      "sha256": "c7c59c93c264c9164564db4de16fdfb82642d8aed5a935990fa44c1ccbfd01ac",
       "status": "ok"
     },
     {
@@ -319,19 +319,19 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "c7d641a03efc1def59e13ab39e6c0812b92ae3c26bdc25b0867808db6b6c1baa",
+      "sha256": "bfc506042cee8080e4ab49918e3220fd42ee9f82bbed9b8c52e1910baee550e7",
       "status": "ok"
     },
     {
       "error_contains": "has no args array",
       "file": "static-last-invalid-args-refused.json",
-      "sha256": "69616414bc408e747814566ffb4da5ccac2612b49c1a238fc684c031186cd49d",
+      "sha256": "f1fc6cca599bfd25897db99a286cffc32dab212a7835d4cc9fafa578f10b952f",
       "status": "refused"
     },
     {
       "error_contains": "has no static definition",
       "file": "static-defining-module-only.json",
-      "sha256": "aa27f551cde7861eb59cde22fb1bf220dfb6614b89fb7b9371e630610c74707f",
+      "sha256": "152a5529a8d6bded5743e6c782d5644fc839027bd50a25fd76900c87b848ae9e",
       "status": "refused"
     },
     {
@@ -344,19 +344,19 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "0469adec5f04dd4ad32ecd9918b4fd7f46535190f808e2ad0221296d3fe63535",
+      "sha256": "e9d05d1b241c5959fcb8cd9704e5b0ee3ea78bf10a11aba0f9de6b704bcdbfd8",
       "status": "ok"
     },
     {
       "error_contains": "has no static definition",
       "file": "static-definition-required.json",
-      "sha256": "18ec28b72f18cca8c2077c4d49c49035ea833bf930b18c4392220d787ff6f95e",
+      "sha256": "084cbff0355b73569f982dfbbf6a046e736fcd9db41eaa35a64547dfbfe07ca9",
       "status": "refused"
     },
     {
       "error_contains": "has no args array",
       "file": "static-args-required.json",
-      "sha256": "8aa9e640cc9a16add78c82c87bc03e188ff7c8714e84625903404d827e7973e0",
+      "sha256": "020a955605b69a257500ea9dae15ed573498eef8aad7c3c44331da0ca370b824",
       "status": "refused"
     },
     {
@@ -367,7 +367,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "056deeb343b5d5a874b83406dc7ed7897f07a7bc380b9634d48baaa624ac127b",
+      "sha256": "5ea9016042545ecc18a24ed090a8d85bc84332db919182fc3a87fe1f520ceadd",
       "status": "ok"
     },
     {
@@ -378,7 +378,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "623105a44a4f8712f145795d2e29efdcae0a26092c6bffce1b51358add24ece6",
+      "sha256": "cc6c9ceb0f789965483c0a5966e328cf5316a36c856b271c88b06f68a192ca53",
       "status": "ok"
     },
     {
@@ -390,7 +390,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "56bed08394f64342cbbf668bb14f5998dbacc5ebcb26264ecb7aa992dcce1c90",
+      "sha256": "f3ed0fef8bc3954b555c62a09827782a5de9b254718128480669e4000e78a1b5",
       "status": "ok"
     },
     {
@@ -401,7 +401,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "ab9113d8437df5ba10c171684a98feda901849b0e1e85448596f27d0f37092a4",
+      "sha256": "00d25d289c0eac5dc2d671a74b42afd207c50f576a57c703cf36f434d9689a62",
       "status": "ok"
     },
     {
@@ -413,7 +413,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "508b2d24d13096ebfcb25731238fba5520b83eef9803aa1138fc92f4b05a25aa",
+      "sha256": "68e93c5efeadee347cb544cecc13885150b381f9b398037deb43c1d1037dbf86",
       "status": "ok"
     },
     {
@@ -425,7 +425,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "722b814365806c6e990ab01b05d7ad03d5ec384212ccae4f86b233753b75526c",
+      "sha256": "d91af53e9acd4bebbd754d6de91be768c254c331fda40d9c6786fae8e6f08b3f",
       "status": "ok"
     },
     {
@@ -438,7 +438,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "b0775137b20b36a7e6083506465e47d59e997dce8de41135ad73698fe26bd1d8",
+      "sha256": "6b0ecb6ad63012ee66969e73ee99bca8ea5afded989afed4313cebdd6a5990ff",
       "status": "ok"
     },
     {
@@ -451,7 +451,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "9e7bea607c8e6201acad26d7b9beb55636ffbb71d3b0c453490bf2235842d371",
+      "sha256": "6f015e8d49b13db3c74bdf4af5c40ba3d0f73be2a6c21b016383fe4a886cc539",
       "status": "ok"
     },
     {
@@ -464,7 +464,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "efcbcbdc054dc95a724609bdc92e6a2e074539ae196b64bdad34cd6b7e601c22",
+      "sha256": "9c0288b3bbcba817e2f73e58023a6031cd841d44c335a994675db97fb21b2f5f",
       "status": "ok"
     },
     {
@@ -476,13 +476,13 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "5a06505cf441a22726310ffee2c22b67f951317a68a984f79727b026f5ee21df",
+      "sha256": "3737e2916032873a3e0ca6c270cb60bde0b18dfc647a4b5b6bf5811d2ace312f",
       "status": "ok"
     },
     {
       "error_contains": "unsupported reference identity",
       "file": "addr-list-refs-validated.json",
-      "sha256": "d02734685ba39ca44a697fe91b0893fb0360da29f14dc2ebf82a6ee8bdba8a1a",
+      "sha256": "7e55ad139bf8d3ba2a018ef16e85fbb8a9e6a4174f320e42559f60ba118091ab",
       "status": "refused"
     },
     {
@@ -496,7 +496,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "4779b818f15ac73897f865520134f26aa6970c19cd0b843c5db1ecaf0620da84",
+      "sha256": "6f9e9cc2032ece583244b7f7c15d0c4ef42a702ee0d0d33ee018f77d29b41362",
       "status": "ok"
     },
     {
@@ -763,7 +763,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "dac7fcabd33a0de7ce1eb27d45bf7a3cd0541a05d6be190f193ca30e2d4be1e1",
+      "sha256": "9e53ae0973ef6bab21ab934be12ec22b89b6dc8f5368a6d75b3696e2954e03e1",
       "status": "ok"
     },
     {
@@ -777,7 +777,7 @@
       "roots": [
         "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"}"
       ],
-      "sha256": "939d1cd0783139a70fd273bb1e56a98715a696117b692b804da96d59ec646fc5",
+      "sha256": "7b814db4580e0cf3a515e56138fc9b2da9cabccc38a500ddd903b939ba1f6d89",
       "status": "ok"
     }
   ],

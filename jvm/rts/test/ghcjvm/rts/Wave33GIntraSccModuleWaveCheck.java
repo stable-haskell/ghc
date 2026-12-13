@@ -118,7 +118,7 @@ public final class Wave33GIntraSccModuleWaveCheck {
       List<Map<String, Object>> bindings, List<Map<String, Object>> imports,
       List<Map<String, Object>> statics, List<Map<String, Object>> constructors,
       List<Map<String, Object>> staticDefs) {
-    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"),
         Map.entry("module", module), Map.entry("class", klass),
         Map.entry("bindings", bindings), Map.entry("imports", imports),

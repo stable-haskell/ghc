@@ -495,7 +495,7 @@ manifestRow name rows cons = JObj
   , ("format", JStr "ghc-jvm-link")
   , ("module", JStr name)
   , ("rts_abi", JStr "test-abi")
-  , ("version", JNum 2)
+  , ("version", JNum 3)
   ]
 
 manifestRowStatic :: String -> [JVal] -> [JVal] -> [JVal] -> JVal
@@ -506,7 +506,7 @@ manifestRowStatic name rows cons defs = JObj
   , ("module", JStr name)
   , ("rts_abi", JStr "test-abi")
   , ("static_defs", JArr defs)
-  , ("version", JNum 2)
+  , ("version", JNum 3)
   ]
 
 staticDefRow :: JVal -> [JVal] -> JVal
@@ -543,14 +543,14 @@ bindingText =
     ++ "{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"f\",\"ns\":\"v\",\"unit\":\"main\"},"
     ++ "\"kind\":\"function\",\"label\":0,\"refs\":[],\"result_reps\":[\"v\"]}"
 
--- | Minimal canonical v2 link manifest document text exercising the
+-- | Minimal canonical v3 link manifest document text exercising the
 -- full 'decodeManifest' path (ownership, extras, empty sections).
 manifestDocText :: String
 manifestDocText =
   "{\"bindings\":[" ++ bindingText ++ "],"
     ++ "\"class\":\"Main\",\"constructors\":[],\"format\":\"ghc-jvm-link\","
     ++ "\"imports\":[],\"module\":\"Main\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\","
-    ++ "\"static_defs\":[],\"statics\":[],\"unit\":\"main\",\"version\":2}"
+    ++ "\"static_defs\":[],\"statics\":[],\"unit\":\"main\",\"version\":3}"
 
 -- | Same manifest with the binding duplicated.
 dupManifestText :: String
@@ -558,7 +558,7 @@ dupManifestText =
   "{\"bindings\":[" ++ bindingText ++ "," ++ bindingText ++ "],"
     ++ "\"class\":\"Main\",\"constructors\":[],\"format\":\"ghc-jvm-link\","
     ++ "\"imports\":[],\"module\":\"Main\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\","
-    ++ "\"static_defs\":[],\"statics\":[],\"unit\":\"main\",\"version\":2}"
+    ++ "\"static_defs\":[],\"statics\":[],\"unit\":\"main\",\"version\":3}"
 
 -- | Conflicting constructor descriptions for the merge refusal.
 conflictCtorText :: String -> String -> String
@@ -570,7 +570,7 @@ conflictCtorText tagA tagB =
     ++ "{\"entity\":\"constructor\",\"module\":\"Main\",\"name\":\"C\",\"ns\":\"v\",\"unit\":\"main\"},\"tag\":" ++ tagB ++ "}],"
     ++ "\"format\":\"ghc-jvm-link\",\"imports\":[],\"module\":\"Main\","
     ++ "\"rts_abi\":\"ghc-jvm-rts-0.4-draft\","
-    ++ "\"static_defs\":[],\"statics\":[],\"unit\":\"main\",\"version\":2}"
+    ++ "\"static_defs\":[],\"statics\":[],\"unit\":\"main\",\"version\":3}"
 
 ctorIdentKey :: String
 ctorIdentKey = renderCanonical (JObj
@@ -615,7 +615,7 @@ linkDocText =
   "{\"bindings\":[{\"id\":"
     ++ "{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"},"
     ++ "\"kind\":\"function\",\"refs\":[]}],\"constructors\":[],"
-    ++ "\"format\":\"ghc-jvm-link\",\"module\":\"Main\",\"rts_abi\":\"test\",\"version\":2}"
+    ++ "\"format\":\"ghc-jvm-link\",\"module\":\"Main\",\"rts_abi\":\"test\",\"version\":3}"
 
 -- | Transport export envelope over owned document copies.
 mkExport :: String -> [(String, String)] -> String -> String

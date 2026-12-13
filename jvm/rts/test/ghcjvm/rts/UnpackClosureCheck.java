@@ -580,7 +580,7 @@ public final class UnpackClosureCheck {
             Map.of("static", conId("A", "Nul"), "kind", "constructor"),
             Map.of("word", "11"), Map.of("word", "22"))));
     byte[] manifest = Json.render(Map.ofEntries(
-        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"), Map.entry("module", "A"),
         Map.entry("class", "hs/main/A"), Map.entry("bindings", bindings),
         Map.entry("imports", List.of()), Map.entry("statics", statics),

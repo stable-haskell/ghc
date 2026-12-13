@@ -702,10 +702,17 @@ def profile_entries(
     (space-joined) when ``recorded`` declares the doc set carries those
     flags, overriding any stale ``frontend_flags`` the old profile holds,
     plus ``inventory_classes`` (comma-joined) when staging ran.
-    Schema-2 safe: ``profile`` stays a free-form string map. Both extras
-    stay absent on the legacy path, which is byte-identical."""
+    Schema-2 safe: ``profile`` stays a free-form string map. The
+    ``frontend_flags``/``inventory_classes`` extras stay absent on the
+    legacy path; the INV-COMP-008 ``ghc_jvm_link_schema=3`` epoch (the
+    ghc-jvm-link/3 bound also carried by boot_archive_stamp's sentinel
+    and enforced by emit_boot_archive_manifest) is always bound,
+    overriding any stale epoch the old profile holds, so a refreshed
+    manifest can never validate as fresh for a retired link-v2 copy."""
     rows = [(k, v) for k, v in profile.items()
-            if k not in ("frontend_flags", "inventory_classes")]
+            if k not in ("frontend_flags", "inventory_classes",
+                         "ghc_jvm_link_schema")]
+    rows.append(("ghc_jvm_link_schema", "3"))
     if recorded is not None:
         rows.append(("frontend_flags", " ".join(recorded)))
     if inventory_classes is not None:

@@ -558,7 +558,7 @@ public final class Wave21StartupCacheAndReadJarCheck {
     String manifest =
         "{\"bindings\":[],\"constructors\":[],\"format\":\"ghc-jvm-link\",\"module\":\"A\",\"rts_abi\":\""
             + Abi.RTS_ABI
-            + "\",\"version\":2}";
+            + "\",\"version\":3}";
     List<Entry> entries = List.of(
         new Entry("hs/main/A.class", new byte[] {(byte) 0xCA, (byte) 0xFE, 1, 2}),
         new Entry("hs/main/A.link.json", manifest.getBytes(StandardCharsets.UTF_8)),

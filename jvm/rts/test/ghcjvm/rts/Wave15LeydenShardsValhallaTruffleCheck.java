@@ -301,7 +301,7 @@ public final class Wave15LeydenShardsValhallaTruffleCheck {
   private static byte[] w15Manifest(String module, String unit, String className,
       List<Object> bindings) {
     return Json.render(Map.ofEntries(
-        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", unit),
         Map.entry("module", module), Map.entry("class", className),
         Map.entry("bindings", bindings), Map.entry("imports", List.of()),
@@ -325,7 +325,7 @@ public final class Wave15LeydenShardsValhallaTruffleCheck {
       List<Object> bindings, List<Object> constructors, List<Object> statics,
       List<Object> staticDefs) {
     return Json.render(Map.ofEntries(
-        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", unit),
         Map.entry("module", module), Map.entry("class", className),
         Map.entry("bindings", bindings), Map.entry("imports", List.of()),

@@ -983,8 +983,8 @@ public final class Linker {
       throw jsonRefused(name, ": ", r.getMessage());
     }
     Map<String, Object> m = Json.obj(parsed, name);
-    if (!"ghc-jvm-link".equals(m.get("format")) || !Integer.valueOf(2).equals(m.get("version"))) {
-      throw refused(name, ": not a version 2 link manifest");
+    if (!"ghc-jvm-link".equals(m.get("format")) || !Integer.valueOf(3).equals(m.get("version"))) {
+      throw refused(name, ": not a version 3 link manifest");
     }
     if (!Abi.RTS_ABI.equals(m.get("rts_abi"))) {
       throw refused(name, ": built for RTS ABI ", m.get("rts_abi"), ", this runtime is ", Abi.RTS_ABI);

@@ -278,7 +278,7 @@ mainLinkJ = JObj
   , ("note", JStr "caf\xE9 \x2603 \x10000")
   , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
   , ("static_defs", JArr [rootStaticJ, unkeyableJ, nonObjectJ])
-  , ("version", JNum 2)
+  , ("version", JNum 3)
   ]
   where
     rootStaticJ = JObj [("args", JArr []), ("id", rootIdJ), ("opaque", JStr "keep")]
@@ -298,7 +298,7 @@ utilLinkJ = JObj
   , ("format", JStr "ghc-jvm-link")
   , ("module", JStr "Util")
   , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
-  , ("version", JNum 2)
+  , ("version", JNum 3)
   ]
 
 -- | The two-link pipeline agrees on reachable keys, roots, pruned
@@ -391,7 +391,7 @@ staticTestLink staticRows = JObj
   , ("module", JStr "Main")
   , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
   , ("static_defs", JArr staticRows)
-  , ("version", JNum 2)
+  , ("version", JNum 3)
   ]
   where
     staticRootJ = JObj [("id", rootIdJ), ("kind", JStr "static"), ("refs", JArr [])]
@@ -447,7 +447,7 @@ addrOptionalRefs = do
         , ("module", JStr "Main")
         , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
         , ("static_defs", JArr [])
-        , ("version", JNum 2)
+        , ("version", JNum 3)
         ]
   (_, reach) <- mustReach "addr" entryJ [link]
   assert "addr root resolves alone" (Set.size (compactReachableKeys reach) == 1)
@@ -463,7 +463,7 @@ flushRoots = do
         , ("format", JStr "ghc-jvm-link")
         , ("module", JStr "GHC.Internal.TopHandler")
         , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
-        , ("version", JNum 2)
+        , ("version", JNum 3)
         ]
   cEntry <- mustCompact "entry" entryJ
   cMain <- mustCompact "link" mainLinkJ

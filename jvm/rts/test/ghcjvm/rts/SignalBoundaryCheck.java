@@ -69,7 +69,7 @@ import java.util.jar.JarOutputStream;
  * {@code run} publishes {@code shutdownHaskellAndSignal(SIGTERM, safe)}; the
  * outer legs use a REAL jar whose generated {@code hs/main/Main} module entry
  * executes the same publish (ClassFile-API generator plus a {@code
- * ghc-jvm-link} v2 manifest, mirroring the {@code StartupCheck} shapes). The
+ * ghc-jvm-link} v3 manifest, mirroring the {@code StartupCheck} shapes). The
  * jar links ({@code --link-only} exits 0) and its pure-profile end-to-end run
  * maps to the loud refused route (exit 4) BEFORE any child runs, so a broken
  * entry cannot masquerade as a boundary verdict. There is no {@code
@@ -366,7 +366,7 @@ public final class SignalBoundaryCheck {
         "entity", "binding", "module", module, "name", "main", "ns", "v", "unit", "main");
     Map<String, Object> fn = Map.of("id", id, "refs", List.of(), "kind", "function", "label", 0,
         "arity", 1, "arg_reps", List.of(), "result_reps", List.of("lifted"));
-    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
             Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"), Map.entry("module", module),
             Map.entry("class", klass), Map.entry("bindings", List.of(fn)),
             Map.entry("imports", List.of()), Map.entry("statics", List.of()),

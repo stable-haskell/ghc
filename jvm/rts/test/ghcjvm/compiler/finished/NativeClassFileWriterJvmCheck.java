@@ -344,7 +344,7 @@ public final class NativeClassFileWriterJvmCheck {
       Map<String, Object> link =
           Json.obj(Json.parse(linkBytes, Json.MAX_MANIFEST_DEPTH), "hs/main/Main.link.json");
       require("ghc-jvm-link".equals(link.get("format")), "link format is " + link.get("format"));
-      require(Integer.valueOf(2).equals(link.get("version")),
+      require(Integer.valueOf(3).equals(link.get("version")),
           "link version is " + link.get("version"));
       require("Main".equals(link.get("module")), "link module is " + link.get("module"));
       require("hs/main/Main".equals(link.get("class")), "link class is " + link.get("class"));

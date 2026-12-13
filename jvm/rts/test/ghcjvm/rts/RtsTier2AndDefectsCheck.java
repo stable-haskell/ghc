@@ -375,7 +375,7 @@ public final class RtsTier2AndDefectsCheck {
     otherBinding.put("kind", "function");
     Map<String, Object> manifest = new HashMap<>();
     manifest.put("format", "ghc-jvm-link");
-    manifest.put("version", 2);
+    manifest.put("version", 3);
     manifest.put("rts_abi", Abi.RTS_ABI);
     manifest.put("unit", "u");
     manifest.put("module", "M");
@@ -1395,7 +1395,7 @@ public final class RtsTier2AndDefectsCheck {
     bPlain.put("kind", "function");
     Map<String, Object> manifest = new HashMap<>();
     manifest.put("format", "ghc-jvm-link");
-    manifest.put("version", 2);
+    manifest.put("version", 3);
     manifest.put("rts_abi", Abi.RTS_ABI);
     manifest.put("unit", "u");
     manifest.put("module", "M");

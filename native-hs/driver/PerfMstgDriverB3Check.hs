@@ -456,7 +456,7 @@ manifestRow name rows cons = JObj
   , ("format", JStr "ghc-jvm-link")
   , ("module", JStr name)
   , ("rts_abi", JStr "test-abi")
-  , ("version", JNum 2)
+  , ("version", JNum 3)
   ]
 
 entryDocRow :: String -> JVal -> JVal

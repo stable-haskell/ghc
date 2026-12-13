@@ -38,6 +38,11 @@ unique, exact both-directions stem pairing); exactly one non-class entry
 refuses; licenses are sorted by name with unique names; producer inputs must be
 exactly ``{compiler.jar, rts.jar, bcprov.jar}`` (sorted by name, unique);
 profile is a string-pair object; toolchain is ``{ghc_version, jdk_profile}``;
+the profile always binds ``ghc_jvm_link_schema=3`` (the INV-COMP-008
+``ghc-jvm-link/3`` cache epoch, inside the existing manifest/2 free-form
+profile map -- not a new manifest key): a caller-supplied different
+value refuses, an absent one is inserted, so no emitted manifest can
+validate as fresh for a retired link-v2 archive or warm copy;
 each ``--expect-module`` stem (e.g. a staged boot-inventory module) must be
 present as an index doc stem (``<Stem>.jstg.json`` basename), duplicates
 refuse. Any malformed input, empty docs, missing expected module, or
@@ -58,6 +63,12 @@ import tempfile
 import zipfile
 
 SCHEMA_TAG = "boot-archive-manifest/2"
+#: INV-COMP-008 cache epoch (mirror of boot_archive_stamp.LINK_SCHEMA_VERSION):
+#: the ghc-jvm-link format version this manifest is bound to, carried in
+#: the existing free-form profile map so no new manifest key is added.
+LINK_FORMAT = "ghc-jvm-link"
+LINK_SCHEMA_VERSION = 3
+LINK_SCHEMA_PROFILE_KEY = "ghc_jvm_link_schema"
 
 #: Exact key set from BootArchiveReuse.manifestKeys; the emit order below
 #: follows this list so output bytes are deterministic. Schema-2 appends
@@ -413,6 +424,20 @@ def main(argv: list[str] | None = None) -> int:
     if len(set(profile_keys)) != len(profile_keys):
         refuse("profile tuple holds duplicate keys")
     profile.sort(key=lambda row: row[0])
+    # INV-COMP-008 epoch binding (see module docstring): refuse any
+    # caller-supplied link epoch other than the current one; insert it
+    # when absent so the emitted profile can never silently carry a
+    # retired ghc-jvm-link/2 (or missing) epoch into a warm reuse.
+    bound = [v for k, v in profile if k == LINK_SCHEMA_PROFILE_KEY]
+    if bound and bound[0] != str(LINK_SCHEMA_VERSION):
+        refuse(
+            f"--profile-key {LINK_SCHEMA_PROFILE_KEY} must be "
+            f"{LINK_SCHEMA_VERSION} ({LINK_FORMAT}/{LINK_SCHEMA_VERSION} "
+            f"cache epoch; got {bound[0]!r})"
+        )
+    if not bound:
+        profile.append((LINK_SCHEMA_PROFILE_KEY, str(LINK_SCHEMA_VERSION)))
+        profile.sort(key=lambda row: row[0])
 
     # Canonical rendering (see canonical_dumps): every object sorts
     # keys by code point and no whitespace is emitted, exactly the

@@ -1341,7 +1341,8 @@ writePkgCas out unit
 -- RTS, and codegen fingerprints (SHA-256 digests supplied by the
 -- caller, e.g. from the pinned GHC version, the RTS ABI selection,
 -- and the target/backend profile), the CAS-schema tag and version
--- from 'PkgCasFormat', the unit id, the exact source bytes, and the
+-- from 'PkgCasFormat', the explicit @ghc-jvm-link@ v3 format tag
+-- and schema version, the unit id, the exact source bytes, and the
 -- sorted keys of the module's in-store dependencies. Any single
 -- component drift (a new compiler epoch, an RTS/codegen change, a
 -- schema revision, a source or dependency edit) derives a different
@@ -1455,8 +1456,9 @@ lenPrefixed bs =
   BL.toStrict (BB.toLazyByteString (putU64le (fromIntegral (B.length bs)) <> BB.byteString bs))
 
 -- | The deterministic SHA-256 store key for one module: fingerprint,
--- CAS schema, unit id, exact source bytes, and sorted dependency
--- keys (each dependency key must itself be 32 bytes).
+-- CAS schema, explicit @ghc-jvm-link@ v3 tag\/version, unit id,
+-- exact source bytes, and sorted dependency keys (each dependency
+-- key must itself be 32 bytes).
 casSourceKey :: CasFingerprint -> String -> B.ByteString -> [B.ByteString] -> B.ByteString
 casSourceKey fp = casSourceKeyWithFpBytes (casFingerprintBytes fp)
 
@@ -1468,10 +1470,12 @@ casSourceKey fp = casSourceKeyWithFpBytes (casFingerprintBytes fp)
 casSourceKeyWithFpBytes :: B.ByteString -> String -> B.ByteString -> [B.ByteString] -> B.ByteString
 casSourceKeyWithFpBytes fpBytes unitId source depKeys = sha256 $
   B.concat
-    [ utf8Encode "pkg-cas-key/2"
+    [ utf8Encode "pkg-cas-key/3"
     , fpBytes
     , pkgCasSchemaTag
     , BL.toStrict (BB.toLazyByteString (putU32le pkgCasSchemaVersion))
+    , lenPrefixed pkgCasLinkFormatTag
+    , BL.toStrict (BB.toLazyByteString (putU32le pkgCasLinkSchemaVersion))
     , lenPrefixed (utf8Encode unitId)
     , lenPrefixed source
     , B.concat (map lenPrefixed (sortBy compare depKeys))
@@ -1984,6 +1988,7 @@ loadCasModuleTarget dir fp target unitId source depKeys
 -- (one per backend) from the same merged modules, and the epoch
 -- must bind the whole set: 'casBundleKey' commits to the
 -- INV-COMP-008 fingerprint triple, the CAS-schema tag\/version, the
+-- explicit @ghc-jvm-link@ v3 tag\/version, the
 -- unit id, the exact source bytes, the sorted dependency keys, and
 -- the canonical four-target list (@jvm@, @llvm@, @clr@, @wasmgc@).
 -- Artifact bytes are deliberately absent from the key (a loader
@@ -2029,8 +2034,9 @@ needFingerprint32 fp
   | validCasFingerprint fp = Right ()
   | otherwise = Left "cas-refuse: fingerprint components must be bound 32-byte SHA-256 digests, opt level 0..3"
 
--- | Bundle epoch key: fingerprint + CAS schema + unit + exact
--- source + sorted dependency keys + canonical four-target set.
+-- | Bundle epoch key: fingerprint + CAS schema + explicit
+-- @ghc-jvm-link@ v3 tag\/version + unit + exact source + sorted
+-- dependency keys + canonical four-target set.
 -- Derivable before any artifact is read, hence load-side usable.
 casBundleKey
   :: CasFingerprint -> String -> B.ByteString -> [B.ByteString]
@@ -2044,10 +2050,12 @@ casBundleKey fp unitId source depKeys arts = do
   pure
     ( sha256
         ( B.concat
-            [ utf8Encode "pkg-cas-bundle/2"
+            [ utf8Encode "pkg-cas-bundle/3"
             , casFingerprintBytes fp
             , pkgCasSchemaTag
             , BL.toStrict (BB.toLazyByteString (putU32le pkgCasSchemaVersion))
+            , lenPrefixed pkgCasLinkFormatTag
+            , BL.toStrict (BB.toLazyByteString (putU32le pkgCasLinkSchemaVersion))
             , lenPrefixed (utf8Encode unitId)
             , lenPrefixed source
             , B.concat (map lenPrefixed (sortBy compare depKeys))

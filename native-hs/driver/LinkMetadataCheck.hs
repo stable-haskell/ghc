@@ -102,7 +102,7 @@ mkDoc unit modName bindings ctors defs statics =
     ++ ctors ++ "],\"format\":\"ghc-jvm-link\",\"imports\":[],\"module\":\""
     ++ modName ++ "\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":["
     ++ defs ++ "],\"statics\":[" ++ statics ++ "],\"unit\":\"" ++ unit
-    ++ "\",\"version\":2}"
+    ++ "\",\"version\":3}"
 
 -- | Canonical identity value.
 mkIdent :: String -> String -> String -> String -> String -> String
@@ -131,7 +131,7 @@ mkIdentOP entity unit modName name ns ordVal parentVal =
 -- field-for-field (provenance: @fixtures/PROVENANCE.txt@).
 fixtureBytes :: String
 fixtureBytes =
-  "{\"bindings\":[{\"id\":{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\",\"refs\":[{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"},{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"leaf\",\"ns\":\"v\",\"unit\":\"main\"},{\"entity\":\"constructor\",\"module\":\"Main\",\"name\":\"Pair\",\"ns\":\"d\",\"unit\":\"main\"}]},{\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"leaf\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\",\"refs\":[]},{\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"static\",\"refs\":[]},{\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"dead\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\",\"refs\":[]}],\"class\":\"hs/main/Main\",\"constructors\":[{\"field_reps\":[\"lifted\"],\"id\":{\"entity\":\"constructor\",\"module\":\"Main\",\"name\":\"Pair\",\"ns\":\"d\",\"unit\":\"main\"},\"tag\":1}],\"format\":\"ghc-jvm-link\",\"imports\":[{\"arg_reps\":[\"lifted\"],\"arity\":1,\"id\":{\"entity\":\"binding\",\"module\":\"Unused\",\"name\":\"slot\",\"ns\":\"v\",\"unit\":\"main\"},\"result_reps\":[\"lifted\"]}],\"module\":\"Main\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":[{\"args\":[{\"kind\":\"binding\",\"static\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"leaf\",\"ns\":\"v\",\"unit\":\"main\"}}],\"con\":{\"entity\":\"constructor\",\"module\":\"Main\",\"name\":\"Pair\",\"ns\":\"d\",\"unit\":\"main\"},\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"}},{\"args\":[{\"word\":\"7\"}],\"con\":{\"entity\":\"constructor\",\"module\":\"Main\",\"name\":\"Pair\",\"ns\":\"d\",\"unit\":\"main\"},\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"dead\",\"ns\":\"v\",\"unit\":\"main\"}}],\"statics\":[{\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"static\"}],\"unit\":\"main\",\"version\":2}"
+  "{\"bindings\":[{\"id\":{\"entity\":\"binding\",\"module\":\":Main\",\"name\":\"main\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\",\"refs\":[{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"},{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"leaf\",\"ns\":\"v\",\"unit\":\"main\"},{\"entity\":\"constructor\",\"module\":\"Main\",\"name\":\"Pair\",\"ns\":\"d\",\"unit\":\"main\"}]},{\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"leaf\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\",\"refs\":[]},{\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"static\",\"refs\":[]},{\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"dead\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"function\",\"refs\":[]}],\"class\":\"hs/main/Main\",\"constructors\":[{\"field_reps\":[\"lifted\"],\"id\":{\"entity\":\"constructor\",\"module\":\"Main\",\"name\":\"Pair\",\"ns\":\"d\",\"unit\":\"main\"},\"tag\":1}],\"format\":\"ghc-jvm-link\",\"imports\":[{\"arg_reps\":[\"lifted\"],\"arity\":1,\"id\":{\"entity\":\"binding\",\"module\":\"Unused\",\"name\":\"slot\",\"ns\":\"v\",\"unit\":\"main\"},\"result_reps\":[\"lifted\"]}],\"module\":\"Main\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":[{\"args\":[{\"kind\":\"binding\",\"static\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"leaf\",\"ns\":\"v\",\"unit\":\"main\"}}],\"con\":{\"entity\":\"constructor\",\"module\":\"Main\",\"name\":\"Pair\",\"ns\":\"d\",\"unit\":\"main\"},\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"}},{\"args\":[{\"word\":\"7\"}],\"con\":{\"entity\":\"constructor\",\"module\":\"Main\",\"name\":\"Pair\",\"ns\":\"d\",\"unit\":\"main\"},\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"dead\",\"ns\":\"v\",\"unit\":\"main\"}}],\"statics\":[{\"id\":{\"entity\":\"binding\",\"module\":\"Main\",\"name\":\"static\",\"ns\":\"v\",\"unit\":\"main\"},\"kind\":\"static\"}],\"unit\":\"main\",\"version\":3}"
 
 -- | Full shell with explicit envelope fields (for version\/format\/abi
 -- negatives); @version@ is the raw number text.
@@ -171,7 +171,7 @@ kindsBytes =
     ++ mkIdent "binding" "u2" "Kinds" "s" "v"
     ++ "}],\"statics\":[{\"id\":"
     ++ mkIdent "binding" "u2" "Kinds" "s" "v"
-    ++ ",\"kind\":\"static\"}],\"unit\":\"u2\",\"version\":2}"
+    ++ ",\"kind\":\"static\"}],\"unit\":\"u2\",\"version\":3}"
 
 -- | The H0 root-main exception: @:Main.main@ carried by a home-unit
 -- @main@ manifest must be accepted.
@@ -232,12 +232,12 @@ importMissingArity :: String
 importMissingArity =
   "{\"bindings\":[],\"class\":\"c\",\"constructors\":[],\"format\":\"ghc-jvm-link\",\"imports\":[{\"arg_reps\":[],\"id\":"
     ++ mkIdent "binding" "u" "M" "i" "v"
-    ++ "}],\"module\":\"M\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":[],\"statics\":[],\"unit\":\"u\",\"version\":2}"
+    ++ "}],\"module\":\"M\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":[],\"statics\":[],\"unit\":\"u\",\"version\":3}"
 
 -- | Manifest without the @bindings@ array.
 missingBindings :: String
 missingBindings =
-  "{\"class\":\"c\",\"constructors\":[],\"format\":\"ghc-jvm-link\",\"imports\":[],\"module\":\"M\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":[],\"statics\":[],\"unit\":\"u\",\"version\":2}"
+  "{\"class\":\"c\",\"constructors\":[],\"format\":\"ghc-jvm-link\",\"imports\":[],\"module\":\"M\",\"rts_abi\":\"ghc-jvm-rts-0.4-draft\",\"static_defs\":[],\"statics\":[],\"unit\":\"u\",\"version\":3}"
 
 -- | Total trailing-character drop for mutant vectors that splice an extra
 -- key by removing the closing brace of a builder document. On every
@@ -255,9 +255,9 @@ dropTrailing xs = take (length xs - 1) xs
 -- both legs, so a malformed vector fails loudly instead of passing.
 negDocs :: [(String, String)]
 negDocs =
-  [ ("version-3", mkDocV "ghc-jvm-link" "3" "ghc-jvm-rts-0.4-draft" "u" "M" "" "" "" "")
-  , ("bad-format", mkDocV "other" "2" "ghc-jvm-rts-0.4-draft" "u" "M" "" "" "" "")
-  , ("bad-abi", mkDocV "ghc-jvm-link" "2" "ghc-jvm-rts-0.0" "u" "M" "" "" "" "")
+  [ ("version-2-stale", mkDocV "ghc-jvm-link" "2" "ghc-jvm-rts-0.4-draft" "u" "M" "" "" "" "")
+  , ("bad-format", mkDocV "other" "3" "ghc-jvm-rts-0.4-draft" "u" "M" "" "" "" "")
+  , ("bad-abi", mkDocV "ghc-jvm-link" "3" "ghc-jvm-rts-0.0" "u" "M" "" "" "" "")
   , ("missing-bindings", missingBindings)
   , ("binding-missing-id", mkDoc "u" "M" "{\"kind\":\"static\",\"refs\":[]}" "" "" "")
   , ("binding-missing-refs", mkDoc "u" "M" ("{\"id\":" ++ sIdent ++ ",\"kind\":\"static\"}") "" "" "")

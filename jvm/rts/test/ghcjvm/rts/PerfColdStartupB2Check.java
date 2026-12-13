@@ -168,7 +168,7 @@ public final class PerfColdStartupB2Check {
       List<Map<String, Object>> bindings, List<Map<String, Object>> imports) {
     Map<String, Object> manifest = new HashMap<>();
     manifest.put("format", "ghc-jvm-link");
-    manifest.put("version", 2);
+    manifest.put("version", 3);
     manifest.put("rts_abi", Abi.RTS_ABI);
     manifest.put("unit", "main");
     manifest.put("module", module);

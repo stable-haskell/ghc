@@ -235,7 +235,7 @@ public final class LinkerStaticAdmissionCheck {
     List<Object> closureDefinitions = "static".equals(targetKind) && includeStaticDefinition
         ? List.of(definition("target", "Nul", List.of())) : List.of();
     byte[] manifest = Json.render(Map.ofEntries(
-        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"),
         Map.entry("module", "A"), Map.entry("class", "hs/main/A"),
         Map.entry("bindings", bindings), Map.entry("imports", List.of()),
@@ -323,7 +323,7 @@ public final class LinkerStaticAdmissionCheck {
 
   private static byte[] closureManifest(String module, String className,
       List<Object> bindings, List<Object> statics) {
-    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+    return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"), Map.entry("module", module),
         Map.entry("class", className), Map.entry("bindings", bindings), Map.entry("imports", List.of()),
         Map.entry("constructors", List.of()), Map.entry("statics", statics), Map.entry("static_defs", List.of())))
@@ -345,7 +345,7 @@ public final class LinkerStaticAdmissionCheck {
       bindings.add(Map.of("id", bindingId(name), "refs", List.of(), "kind", "static", "label", 0));
     }
     byte[] manifest = Json.render(Map.ofEntries(
-        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 2),
+        Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
         Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"),
         Map.entry("module", "A"), Map.entry("class", "hs/main/A"),
         Map.entry("bindings", bindings), Map.entry("imports", List.of()),

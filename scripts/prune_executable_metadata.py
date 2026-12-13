@@ -179,8 +179,8 @@ def _read_program(snapshot: bytes) -> tuple[
             raise PruneError(f"{name}: missing module name")
         if module in manifests:
             raise PruneError(f"{name}: duplicate manifest for module {module}")
-        if doc.get("format") != "ghc-jvm-link" or doc.get("version") != 2:
-            raise PruneError(f"{name}: expected ghc-jvm-link version 2")
+        if doc.get("format") != "ghc-jvm-link" or doc.get("version") != 3:
+            raise PruneError(f"{name}: expected ghc-jvm-link version 3")
         if not isinstance(doc.get("rts_abi"), str) or not doc["rts_abi"]:
             raise PruneError(f"{name}: missing RTS ABI")
         # Mirror only fields the Linker constructor validates globally. Class
