@@ -14,7 +14,7 @@ public final class Info {
    * Precomputed unwind class (W17-HF1): {@link #UNWIND_NORMAL} for ordinary
    * default-unwind frames, {@link #UNWIND_SPECIAL} for frames whose {@link
    * Code#unwind} runs an effect beyond pop-and-raise, {@link #UNWIND_CATCH}
-   * for {@code CatchFrame} handlers. Computed once in the canonical
+   * for synchronous and asynchronous exception handlers. Computed once in the canonical
    * constructor from {@code (code, kind)} so {@link Fiber#pushInfo} checks a
    * single byte with zero reflection, zero string compares, and zero virtual
    * calls on the hot call path.
@@ -52,7 +52,12 @@ public final class Info {
               || "ghcjvm.rts.Scheduler$FinalizerReturn".equals(n)) {
             return UNWIND_SPECIAL;
           }
-          if (c == CatchFrame.class || "ghcjvm.rts.CatchFrame$Compiled".equals(n)) {
+          // Note [Terminal exception delivery]
+          // Both callback terminal entries catch a fresh exception, including
+          // self-throwTo during message forcing. Classifying them as SPECIAL
+          // would let AsyncUnwind discard them and their reporting state.
+          if (c == CatchFrame.class || "ghcjvm.rts.CatchFrame$Compiled".equals(n)
+              || c == MallocOps.AdjustorTerminalCode.class) {
             return UNWIND_CATCH;
           }
           if (c == ThunkUpdate.class
