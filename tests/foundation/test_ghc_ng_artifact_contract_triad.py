@@ -219,6 +219,7 @@ class InstalledArtifacts(InstalledCompilerFixture):
                 accounted.update(modules.values())
         self.assertTrue(accounted <= verified)
         ghc_internal = by_base["ghc-internal"]["ghc-internal"]
+        self.assertEqual(len(ghc_internal), 208)
         self.assertIn("GHC.Internal.Prim.Panic", ghc_internal)
         self.assertIn("GHC.Internal.Base", ghc_internal)
         self.assertGreater(unit_members(boot, "ghc-internal")["GHC.Internal.Base"], 0)
