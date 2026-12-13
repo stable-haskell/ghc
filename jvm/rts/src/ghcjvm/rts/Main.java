@@ -1483,6 +1483,8 @@ public final class Main {
               // Stop frame below it, exactly as for a callback terminal.
               // Publish the full handoff before a carrier can dequeue it.
               tf = s.newRoot(0, fuel, stackLimit, checking, Stop.frame(0, 1), false);
+              // See Note [Terminal exception masks] in MallocOps.
+              tf.mask = MallocOps.AdjustorTerminalCode.handlerMask(f.mask);
               if (tf.reserve(0, 1)) {
                 tf.pushInfo(code.frame());
                 tf.writeHandoffRef0(o.payload);

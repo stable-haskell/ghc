@@ -1686,7 +1686,7 @@ public final class Scheduler implements Waker {
    * the tag-derived exit request directly (volatile store, overtake
    * semantics) so a raised callback never strands silently.
    */
-  void forkAdjustorTerminalLocked(MallocOps.AdjustorSettle settle) {
+  void forkAdjustorTerminalLocked(MallocOps.AdjustorSettle settle, int raiseMask) {
     Fiber caller = settle.caller;
     int cap = caller.capId;
     Fiber term = null;
@@ -1697,7 +1697,8 @@ public final class Scheduler implements Waker {
           Fiber.newPooledScheduledFiber(
               this, cap, Abi.DEFAULT_FUEL, caller.stackLimit(), caller.checking);
       term.capId = cap;
-      term.mask = Abi.UNMASKED;
+      // See Note [Terminal exception masks] in MallocOps.
+      term.mask = MallocOps.AdjustorTerminalCode.handlerMask(raiseMask);
       term.osBound = false;
       term.scheduler = this;
       term.asyncHarness = caps.get(cap).async;

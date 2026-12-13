@@ -63,7 +63,7 @@ def posi_relative():
     return f"native/linux-{arch}/libposixsignal.so"
 
 
-class LazyErrorCallTriadTest(InstalledCompilerFixture):
+class DirectIoFixture(InstalledCompilerFixture):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -111,6 +111,7 @@ class LazyErrorCallTriadTest(InstalledCompilerFixture):
                "--io", str(jar), "Main.main", *args]
         return self.run_program(cmd)
 
+class LazyErrorCallTriadTest(DirectIoFixture):
     def test_regression_throwio_computed_message_and_marker_flushed(self):
         r = self.io(self.build("computed", REGRESSION_SRC), "boom-4175")
         self.assertEqual(r.returncode, 1, r.stderr[-1500:])

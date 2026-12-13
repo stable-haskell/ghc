@@ -719,7 +719,7 @@ public final class MallocOps {
           // Forks the terminal fiber and transfers payload rooting
           // to its stack in this same lock section; the caller is
           // never woken (the process is exiting via Main).
-          sched.forkAdjustorTerminalLocked(this);
+          sched.forkAdjustorTerminalLocked(this, done.mask);
         } else if (fault != null) {
           postCompleteLocked(
               sched,
@@ -983,6 +983,15 @@ public final class MallocOps {
     /** ExitFailure con whose lazy field is being forced, or null. */
     private Object pendingFailure;
 
+    // Note [Terminal exception masks]
+    // Reporting is a Haskell catch handler. As in CatchFrame, prevent
+    // delivery during the handler except at interruptible operations,
+    // retaining any stronger mask. A terminal handler never returns to
+    // the raiser, so it has no mask restoration continuation.
+    static int handlerMask(int mask) {
+      return mask == Abi.UNMASKED ? Abi.MASKED_INTERRUPTIBLE : mask;
+    }
+
     AdjustorTerminalCode(String tag) {
       this.tag = tag;
       this.self =
@@ -1019,6 +1028,8 @@ public final class MallocOps {
         return super.unwind(f);
       }
       f.popFrame(f.topInfo() == messageReturn ? messageReturn : self);
+      // A throw while forcing the message enters the handler anew.
+      f.mask = handlerMask(f.mask);
       tag = raised.tag();
       pendingFailure = null;
       // A fresh throw while forcing an ErrorCall supersedes its message.
