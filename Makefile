@@ -769,6 +769,8 @@ PINNED_GHC ?= $(or $(wildcard /nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jv
 FIXTURE ?= hello
 OPT ?= O1
 MAIN_IS ?=
+include $(dir $(firstword $(MAKEFILE_LIST)))mk/goal0037-boot.mk
+
 jar-hello: rts-build-fast compiler-build-fast ## Assemble executable Hello.jar (JAR_OUT=<path> required; FIXTURE/OPT/MAIN_IS select variants; run: java -jar <path>)
 	@if [ -z "$(JAR_OUT)" ]; then echo "jar-hello: JAR_OUT=<path> is required" >&2; exit 2; fi
 	@if [ -z "$${JAVA_HOME:-}" ] || [ ! -x "$$JAVA_HOME/bin/java" ]; then echo "jar-hello: JAVA_HOME must name a JDK with bin/java" >&2; exit 2; fi
