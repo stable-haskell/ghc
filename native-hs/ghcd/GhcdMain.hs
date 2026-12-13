@@ -683,6 +683,13 @@ validateBackpackRest recipe = go
       | validPkgName v = go rest
       | otherwise = refuse "-package"
     go ["-package"] = refuse "-package"
+    -- See Note [diag218 SepArg check operands]: verbatim pair only.
+    go ("-dinline-check" : v : rest)
+      | validCheckOperand v = go rest
+    go ("-drule-check" : v : rest)
+      | validCheckOperand v = go rest
+    go ("-dinline-check" : _) = refuse "-dinline-check"
+    go ("-drule-check" : _) = refuse "-drule-check"
     go (a : rest)
       | a `elem` ["-O", "-O0", "-O1", "-O2", "-hide-all-packages"] = go rest
       | Just v <- stripPrefix "-package=" a
@@ -2040,6 +2047,10 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-funbox-strict-fields", "-fspecialise-aggressively"
                           , "-fno-full-laziness", "-fexpose-all-unfoldings"
                           , "-fno-worker-wrapper", "-fpedantic-bottoms", "-floopification"
+                          , "-dppr-debug", "-ddump-hie", "-fno-version-macros"
+                          , "-fomit-interface-pragmas", "-fno-omit-interface-pragmas"
+                          , "-fworker-wrapper-cbv", "-ddebug-output"
+                          , "-fprint-error-index-links=always", "-ferror-spans"
                           , "-fdiagnostics-show-caret", "-fprint-explicit-kinds"
                           , "-fprint-typechecker-elaboration", "-fdefer-type-errors"
                           , "-fno-max-valid-hole-fits", "-fno-show-error-context"
@@ -2101,6 +2112,26 @@ validMainIsFunSeg :: String -> Bool
 validMainIsFunSeg (c : cs) =
   (isLower c || c == '_') && all (\x -> isAlphaNum x || x == '_' || x == '\'') cs
 validMainIsFunSeg [] = False
+
+-- Note [diag218 SepArg check operands]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned @Session.hs@ registers @-dinline-check@ and
+-- @-drule-check@ as @SepArg@ (@CmdLine@ @processOneArg@\/@arg_ok@):
+-- only the exact bare token matches, consuming the next argv token
+-- unconditionally as its operand (a trailing bare token is GHC's
+-- missing-argument error, pinned by @driver:T9776@; glued payload
+-- spellings are not this flag at all).  Both make-door parsers
+-- claim the same proven-safe envelope as
+-- @unified_testsuite_argv._check_pair_operand@: an ASCII
+-- identifier-prefix word, never flag-led or source-shaped, and
+-- record the verbatim pair in 'ccFrontendFlags' in argv order for
+-- the pinned session's own @parseDynamicFlags@.
+validCheckOperand :: String -> Bool
+validCheckOperand (c : cs) =
+  (('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || c == '_')
+    && all (\x -> ('a' <= x && x <= 'z') || ('A' <= x && x <= 'Z')
+               || ('0' <= x && x <= '9') || x == '_' || x == '\'') cs
+validCheckOperand [] = False
 
 -- | Shape GHC's @setMainIs@ accepts: module segments capitalised,
 -- an optional trailing variable occurrence as the function; a
@@ -3367,6 +3398,22 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
         | validTrustPkgName v ->
             go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-distrust", v]}}) inputs more
         | otherwise -> Left (trustValueRefusal "-distrust" v)
+    -- See Note [diag218 SepArg check operands]: exact bare tokens
+    -- only, pair claimed on both parsers (the typecheck-only parser
+    -- shares this clause so the operand never becomes a root);
+    -- glued spellings fall through to the unknown-make-flag refusal.
+    go cfg inputs ("-dinline-check" : rest) = case rest of
+      [] -> Left "missing argument to flag -dinline-check"
+      (v : more)
+        | validCheckOperand v ->
+            go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-dinline-check", v]}}) inputs more
+        | otherwise -> Left ("unsupported -dinline-check operand: " ++ v)
+    go cfg inputs ("-drule-check" : rest) = case rest of
+      [] -> Left "missing argument to flag -drule-check"
+      (v : more)
+        | validCheckOperand v ->
+            go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-drule-check", v]}}) inputs more
+        | otherwise -> Left ("unsupported -drule-check operand: " ++ v)
     go cfg inputs ("-haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {mkCfg = (mkCfg c) {ccHaddockOpts = ccHaddockOpts (mkCfg c) ++ [v]}})
     go cfg inputs ("--haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {mkCfg = (mkCfg c) {ccHaddockOpts = ccHaddockOpts (mkCfg c) ++ [v]}})
     go cfg inputs ("--boot-jar" : rest) = case rest of

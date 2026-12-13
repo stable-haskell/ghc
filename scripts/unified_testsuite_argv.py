@@ -143,6 +143,22 @@ _FRONTEND_F = frozenset({
     "-funbox-strict-fields", "-fspecialise-aggressively",
     "-fno-full-laziness", "-fexpose-all-unfoldings",
     "-fno-worker-wrapper", "-fpedantic-bottoms", "-floopification",
+    # diag218: exact pinned-frontend spellings the adapter already
+    # forwards in args217 (Session.hs make_ord_flag/flagSpec in GHC
+    # 9.14.1).  -dppr-debug/-ddump-hie are dump flags enriching the
+    # pinned session's own output; -fomit/-fno-omit-interface-pragmas
+    # and -fworker-wrapper-cbv are Core-pipeline flagSpec toggles
+    # acting before the JSTG handoff; -fno-version-macros gates the
+    # frontend Cpp version macros; -ddebug-output is the positive
+    # polarity of the always-flag -dno-debug-output (last wins, in
+    # argv order); -fprint-error-index-links=always is the exact
+    # sibling of the always-flag =never; -ferror-spans is the
+    # Opt_ErrorSpans diagnostic-span toggle (not a -fdiagnostics*
+    # spelling).  Unevidenced polarities/payloads refuse below.
+    "-dppr-debug", "-ddump-hie", "-fno-version-macros",
+    "-fomit-interface-pragmas", "-fno-omit-interface-pragmas",
+    "-fworker-wrapper-cbv", "-ddebug-output",
+    "-fprint-error-index-links=always", "-ferror-spans",
 })
 # -frefinement-level-hole-fits=<decimal> (typecheck refinement rows):
 # the adapter _REFINEMENT_LEVEL_RE grammar (GHC intSuffix
@@ -213,6 +229,38 @@ def _numeric_operand_flag(token: str) -> bool:
         if token.startswith(prefix):
             return payload_ok(token[len(prefix):])
     return False
+
+
+# Note [diag218 SepArg check operands]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pinned Session.hs registers -dinline-check and -drule-check as
+# SepArg (CmdLine.hs processOneArg/arg_ok): only the exact bare
+# token matches, and it consumes the NEXT argv token unconditionally
+# as its operand string (a glued -dinline-check=foo/-dinline-checkfoo
+# spelling is not this flag at all; a trailing bare token is GHC's
+# "missing argument" error, pinned by driver T9776).  The adapter
+# forwards the bare token without consuming the operand, so the
+# operand word (foo in driver:inline-check, m in simplCore T22317)
+# arrives here as the following token and must be claimed as the
+# operand -- never as a source root.  Admission is the proven-safe
+# envelope only: an ASCII identifier-prefix word (the downstream
+# consumers are prefix/pattern matches over occurrence and rule
+# names), never dash-led (a following flag is never eaten as the
+# operand), never a dotted/dashed source-shaped word, never empty
+# or whitespace-carrying.  Both tokens ride verbatim, in argv order,
+# on every lane; GhcdMain's make parser claims the same pair.
+_CHECK_PAIR_FLAGS = ("-dinline-check", "-drule-check")
+_CHECK_OPERAND_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_']*\Z")
+
+
+def _check_pair_operand(value: object, token: str) -> str:
+    if not isinstance(value, str):
+        raise _fail(value, f"{token} needs a string operand")
+    _check_word(value)
+    if _CHECK_OPERAND_RE.fullmatch(value) is None:
+        raise _fail(value, f"{token} needs an identifier-prefix operand "
+                           "(never missing, flag-led, or source-shaped)")
+    return value
 
 
 _PACKAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
@@ -777,6 +825,13 @@ def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
         elif token in ("-O", "-O0", "-O1", "-O2", "-fwrite-interface",
                        "-hide-all-packages", "-v0", "-w"):
             preserved.append(token)
+        elif token in _CHECK_PAIR_FLAGS:
+            # See Note [diag218 SepArg check operands]: claim the
+            # next token as the SepArg operand, verbatim pair.
+            index += 1
+            if index >= len(argv):
+                raise _fail(token, f"{token} needs an operand value")
+            preserved.extend([token, _check_pair_operand(argv[index], token)])
         elif token in _FRONTEND_F or token in _ALWAYS_FLAGS \
                 or _EXTENSION_RE.fullmatch(token) \
                 or _REFINEMENT_LEVEL_RE.fullmatch(token) \
@@ -1127,6 +1182,16 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             if not is_frontend_warning(token):
                 raise _fail(token, "unsupported warning flag")
             preserved.append(token)
+        elif token in _CHECK_PAIR_FLAGS:
+            # See Note [diag218 SepArg check operands]: exact bare
+            # token only (glued spellings refuse below); the next
+            # token is claimed as the operand verbatim and is never
+            # a source root.  Missing/flag-led/source-shaped
+            # operands refuse fail-closed on every lane.
+            index += 1
+            if index >= len(argv):
+                raise _fail(token, f"{token} needs an operand value")
+            preserved.extend([token, _check_pair_operand(argv[index], token)])
         elif token in ("-ddump-hi", "-ddump-mstg", "-ddump-stg-final"):
             preserved.append(token)
         elif token in _FRONTEND_F or _EXTENSION_RE.fullmatch(token) \
