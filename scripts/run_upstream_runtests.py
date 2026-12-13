@@ -1801,9 +1801,11 @@ def resolve_ghc_pkg(hc, explicit, target=None, libdir=""):
     (the Slot-9 adapter refuses ``--print-libdir``/package queries
     rather than inventing one), so the target's own ``libdir`` stays
     ``""`` and no ``--global-package-db`` pinning is ever applied for
-    the target (see :func:`main`: the :func:`ghc_pkg_wrapper` pin and
-    the ``have_fast_bignum`` probe both stay off for jar runs without
-    a libdir).  The driver itself still shells out to ``ghc-pkg field
+    the target (see :func:`main`: the ``have_fast_bignum`` probe stays
+    off for jar runs without a libdir, and the only
+    :func:`ghc_pkg_wrapper` pin there is the exact immutable
+    split-oracle tool pinned to the oracle's own db — never a target
+    libdir).  The driver itself still shells out to ``ghc-pkg field
     <pkg> library-dirs`` for packages under test, so the *tool* must
     resolve to a real version-compatible companion (sibling, env,
     oracle host, or pinned Nix) exactly like a native run: resolving
@@ -1878,7 +1880,12 @@ def ghc_pkg_wrapper(ghc_pkg, libdir):
     explicitly are tolerated by ``ghc-pkg``.
     """
     db = Path(libdir) / "package.conf.d"
-    body = "#!/bin/sh\nexec %s --global-package-db %s \"$@\"\n" % (ghc_pkg, db)
+    # Quote both words: the shim is a shell string, so a tool/libdir
+    # path carrying spaces or metacharacters must stay one literal
+    # word (the digest below keys the cached shim on this exact body,
+    # so a changed quoting never reuses a stale shim).
+    body = "#!/bin/sh\nexec %s --global-package-db %s \"$@\"\n" % (
+        shlex.quote(str(ghc_pkg)), shlex.quote(str(db)))
     digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
     cached = Path(tempfile.gettempdir()) / ("jvm-ghc-runtests-ghc-pkg-"
                                             + digest)
@@ -1891,6 +1898,37 @@ def ghc_pkg_wrapper(ghc_pkg, libdir):
     return str(cached)
 
 
+def oracle_ghc_pkg_libdir(ghc_pkg):
+    """Oracle's own libdir for its split host ``ghc-pkg``, or ``""``.
+
+    Only the exact immutable host tool qualifies: ``ghc_pkg`` must
+    fullmatch :data:`_HPC_ORACLE_GHC_PKG_RE`
+    (``/nix/store/<32-char hash>-<name>/e4-host-ghc/bin/ghc-pkg`` —
+    no shell-unsafe characters, so the derived words can never
+    alter a shell string beyond naming the tool/db), and
+    :func:`native_companion_ghc` must validate the oracle root it
+    belongs to (real native ``<root>/bin/ghc`` binary plus matching
+    ``<root>/lib/settings`` and ``<root>/lib/package.conf.d``).
+    The returned libdir pins only that tool's shim (see
+    :func:`ghc_pkg_wrapper`); it is never the target compiler's
+    libdir, so jar lanes keep ``facts["libdir"] == ""`` (no native
+    libs advertised as the JVM target, no fast-bignum claim, no
+    compilation routed to the companion).  Anything else — user
+    paths, sibling Nix layouts, metacharacter-bearing strings,
+    script-wrapper roots — returns ``""``.
+    """
+    if not ghc_pkg or not _HPC_ORACLE_GHC_PKG_RE.fullmatch(ghc_pkg):
+        return ""
+    native = native_companion_ghc("", ghc_pkg)
+    if not native:
+        return ""
+    libdir = Path(native).parent.parent / "lib"
+    if not (libdir / "settings").is_file() \
+            or not (libdir / "package.conf.d").is_dir():
+        return ""
+    return str(libdir)
+
+
 def should_pin_ghc_pkg_db(explicit, hc, ghc_pkg, libdir):
     """True when the resolved package tool needs the global-db pin.
 
@@ -1901,11 +1939,23 @@ def should_pin_ghc_pkg_db(explicit, hc, ghc_pkg, libdir):
     :func:`is_oracle_host_ghc_pkg`) or a non-sibling auto-resolution
     with no explicit flag and no ``$GHC_PKG`` (provenance rule: the
     historical direct-runner case).  Explicit selections of ordinary
-    tools, standard sibling layouts, and runs without a package db
-    (jar-backend adapter runs, ``libdir == ""``) stay untouched.
+    tools and standard sibling layouts stay untouched.
+
+    Empty-``libdir`` jar-adapter runs pin only the exact immutable
+    split-oracle host tool (content rule on ``ghc_pkg`` itself via
+    :func:`oracle_ghc_pkg_libdir`): there ``--hc`` is the exe-ghc
+    prefix/adapter, never the oracle's ``bin/ghc``, so
+    :func:`is_oracle_host_ghc_pkg` misses it and the tool's default
+    db makes ``testsuite/mk/test.mk``'s parse-time
+    ``"$(GHC_PKG)" field ghc-bignum exposed-modules`` spew
+    ``ghc-pkg: cannot find package ghc-bignum`` onto recipe stderr
+    (T2182).  The pin db is then the oracle's own libdir (resolved
+    in ``main``), never a target ``libdir``.
     """
-    if not ghc_pkg or not libdir:
+    if not ghc_pkg:
         return False
+    if not libdir:
+        return bool(oracle_ghc_pkg_libdir(ghc_pkg))
     if not (Path(libdir) / "package.conf.d").is_dir():
         return False
     if is_oracle_host_ghc_pkg(hc, ghc_pkg):
@@ -6741,8 +6791,18 @@ def main(argv=None) -> int:
         # the provenance rule keeps direct-runner auto-resolution of
         # non-sibling tools pinned exactly as before.  Explicit
         # selections of ordinary tools and standard layouts keep the
-        # tool untouched.
-        ghc_pkg = ghc_pkg_wrapper(ghc_pkg, facts["libdir"])
+        # tool untouched.  On the exe-ghc jar lane facts["libdir"] is
+        # "" (the adapter carries no target package db) while the
+        # resolved tool is the explicit split-oracle ghc-pkg, so the
+        # pin db is that oracle's own libdir (see
+        # oracle_ghc_pkg_libdir) — it pins only the ghc-pkg shim used
+        # by driver field queries and make recipes (test.mk's
+        # parse-time ghc-bignum query); facts["libdir"] stays "" so
+        # no native lib is advertised as the JVM target and no
+        # compilation is routed to the companion.  hpc_source_ghc_pkg
+        # above already captured the unshimmed tool for the HPC pin.
+        ghc_pkg = ghc_pkg_wrapper(
+            ghc_pkg, facts["libdir"] or oracle_ghc_pkg_libdir(ghc_pkg))
     ghc_src = Path(args.ghc_src)
     top = Path(args.top) if args.top else ghc_src / "testsuite"
     timeout_prog = resolve_timeout_prog(args.timeout_prog, ghc_src, top,
