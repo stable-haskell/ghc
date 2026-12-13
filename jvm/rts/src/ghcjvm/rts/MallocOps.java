@@ -423,7 +423,7 @@ public final class MallocOps {
   // settle through the same lock-held post, with no recursive
   // drive — under a retained terminal handler (its frame unwind
   // catches second throws across forcing/reporting and re-handles
-  // them, bounded) which also forces a lazy ExitFailure field as
+  // them under normal scheduler fuel). It forces a lazy ExitFailure field as
   // scheduled work before reading its code. It then publishes the
   // ordered RuntimeExitControl request
   // (ExitCode silent with its code, other USER reported + 1,
@@ -944,12 +944,17 @@ public final class MallocOps {
    * {@code throwIO (throw (ExitFailure 9))}) is caught here,
    * becomes the new settled payload/tag, and is handled again
    * instead of unwinding to {@code Stop.uncaught()} and stranding
-   * the caller BLOCKED with no exit request. Re-handling is
-   * bounded: after two catches the next run publishes the
-   * tag-derived fallback request without further forcing, and
-   * reporting failures never suppress publication. One Code
-   * instance serves exactly one terminal fiber, so the catch
-   * count / pending-field state below is per-fiber state.
+   * the caller BLOCKED with no exit request. Re-handling is not
+   * count-bounded: every finite rethrow chain settles its final
+   * payload here, however many catches it takes (a fixed cap
+   * would replace that payload's meaning with fallback exit 1).
+   * Each re-handling step is scheduled work again — an ENTER of
+   * the next thunk, or a raise re-delivery returning through the
+   * Dispatcher loop — so fuel/yield accounting bounds every
+   * dispatch quantum without bounding the chain. Reporting
+   * failures never suppress publication. One Code instance
+   * serves exactly one terminal fiber, so the pending-field
+   * state below is per-fiber state.
    *
    * <p>Lazy exit code: pinned {@code ExitFailure Int} has a lazy
    * field, so reaching the constructor at WHNF does not evaluate
@@ -966,9 +971,7 @@ public final class MallocOps {
   static final class AdjustorTerminalCode extends Code {
     private String tag;
     private final Info self;
-    /** Re-handles taken in {@link #unwind}; bounded (see fallback). */
-    private int catches;
-    /** After the catch bound: publish tag-derived fallback, no forcing. */
+    /** STM_RETRY settled: publish fallback without forcing (see class doc). */
     private boolean fallback;
     /** ExitFailure con whose lazy field is being forced, or null. */
     private Object pendingFailure;
@@ -991,9 +994,11 @@ public final class MallocOps {
      * payload to settle, clears the raise state (handler-install
      * discipline), reinstalls this frame for the reporting phase,
      * and continues into {@link #run} with the payload in r[0].
-     * Bounded: the third catch arms {@link #fallback}, whose run
-     * publishes without forcing again, so repeated throws during
-     * forcing/reporting always terminate in a published request.
+     * No catch count limits this: a finite chain of throws during
+     * forcing is re-handled until its final payload settles (each
+     * step re-enters scheduled dispatch, fuel-bounded per quantum).
+     * Only an STM_RETRY signal arms {@link #fallback}, whose run
+     * publishes without forcing again.
      */
     @Override
     public int unwind(Fiber f) {
@@ -1002,10 +1007,9 @@ public final class MallocOps {
         return super.unwind(f);
       }
       f.popFrame(self);
-      catches++;
       tag = raised.tag();
       pendingFailure = null;
-      if (catches > 2 || HsException.STM_RETRY.equals(tag)) {
+      if (HsException.STM_RETRY.equals(tag)) {
         fallback = true;
       }
       f.raised = null;
@@ -1166,9 +1170,10 @@ public final class MallocOps {
     }
 
     /**
-     * Bounded fallback after repeated second throws: publish the
-     * tag-derived request with no further forcing. Reporting is
-     * best-effort (see {@link #publishRequest}).
+     * STM_RETRY fallback: publish the tag-derived request with no
+     * further forcing, so a retry signal cannot spin this fiber by
+     * re-forcing its own payload. Reporting is best-effort (see
+     * {@link #publishRequest}).
      */
     private int publishFallback(Fiber f, Object settled) {
       int code = HsException.STACK_OVERFLOW.equals(tag) ? 2 : 1;
@@ -1187,8 +1192,8 @@ public final class MallocOps {
           System.err.print(TopHandler.report(prog, settled));
           System.err.flush();
         } catch (Throwable reportingFailed) {
-          // TopHandler re-handling is bounded above; a reporting
-          // throw must never strand the ordered publication.
+          // A reporting failure must never strand the ordered
+          // publication below.
         }
       }
       Scheduler sched = f.scheduler;
