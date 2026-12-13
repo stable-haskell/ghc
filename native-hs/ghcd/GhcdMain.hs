@@ -1281,7 +1281,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-funbox-small-strict-fields"
                           , "-haddock", "-ddump-parsed"
                           , "-ddump-types"
-                          , "-ddump-simpl", "-dsuppress-all", "-dsuppress-uniques"
+                          , "-ddump-to-file", "-ddump-simpl", "-dsuppress-all", "-dsuppress-uniques"
                           , "-dno-typeable-binds"
                           , "-fwrite-ide-info", "-fno-write-ide-info"
                           , "-dcore-lint", "-dstg-lint", "-dcmm-lint"

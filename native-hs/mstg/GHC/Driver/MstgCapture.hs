@@ -185,7 +185,7 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           , hieDir = if gopt Opt_WriteHie df1
                        then hieDir df1 else Just hieDirS
           , stubDir = Just stubDirS
-          , dumpDir = Just dumpDirS
+          , dumpDir = if gopt Opt_DumpToFile df1 then dumpDir df1 else Just dumpDirS
           , tmpDir = TempDir tmpDirS
           }
     _ <- G.setSessionDynFlags (gopt_set df2 Opt_ForceRecomp)
