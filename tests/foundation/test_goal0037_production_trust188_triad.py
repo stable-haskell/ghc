@@ -133,12 +133,12 @@ class RealTrustEnforcement(InstalledCompilerFixture):
         self.assertIn(b"isn't trusted", res.stdout + res.stderr)
 
     def test_check09_distrust_all_refused_by_frontend(self):
-        self.compile_flags("Check09", CHECK_SRC.format(n="Check09"),
+        self.compile_flags("Check09", CHECK_SRC.replace("{n}", "Check09"),
                            ["-fpackage-trust", "-distrust-all-packages"],
                            ok=False)
 
     def test_check10_trust_after_distrust_all_compiles(self):
-        self.compile_flags("Check10", CHECK_SRC.format(n="Check10"),
+        self.compile_flags("Check10", CHECK_SRC.replace("{n}", "Check10"),
                            CHECK10_FLAGS, ok=True)
 
 
