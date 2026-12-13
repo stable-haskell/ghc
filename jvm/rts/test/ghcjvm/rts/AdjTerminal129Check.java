@@ -96,11 +96,11 @@ public final class AdjTerminal129Check {
       sch.shutdown();
     }
   }
-
   private static void cachedRaiseField() {
     Thunk t = new Thunk(new IntThunk(9L).info(0));
     t.publishRaise(new HsException(HsException.USER, exitFailure9()));
     raised(new Con.R1(AdjWake129Codes.FAIL_INFO, t), 9, "cached-raise field");
+    raised(new Con.R1(AdjWake129Codes.FAIL_INFO, t.payload()), 9, "direct cached field");
   }
 
   private static void someBlackhole() {
@@ -134,17 +134,17 @@ public final class AdjTerminal129Check {
   private static void someUnevaluated() {
     raised(some(new Thunk(new ExitThunk().info(0))), 9, "unevaluated SomeException payload");
   }
-
   private static void cachedThroughSome() {
     Thunk t = new Thunk(new ExitThunk().info(0));
     t.publishRaise(new HsException(HsException.USER, exitFailure9()));
     raised(some(t), 9, "cached-raise through SomeException");
+    raised(some(t.payload()), 9, "direct cached exception payload");
   }
-
   private static void cachedNonExit() {
     Thunk t = new Thunk(new IntThunk(9L).info(0));
     t.publishRaise(new HsException(HsException.USER, "adjterminal129-boom"));
     raised(new Con.R1(AdjWake129Codes.FAIL_INFO, t), 1,
         "cached non-exit raise must fail closed to 1");
+    raised(t.payload(), 1, "direct cached non-exit payload");
   }
 }

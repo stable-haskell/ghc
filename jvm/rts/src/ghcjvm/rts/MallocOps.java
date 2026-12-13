@@ -971,6 +971,13 @@ public final class MallocOps {
   static final class AdjustorTerminalCode extends Code {
     private String tag;
     private final Info self;
+    // Note [ErrorCall message continuation]
+    // Keep the reporting exception and a pending cons cell in two
+    // declared reference slots while ENTER runs. Both normal return
+    // and unwind pop this entire frame once. The ordinary terminal
+    // frame has no such slots, so never reuse it as a message frame.
+    private final Info messageReturn =
+        Info.block(this, 1, Abi.RETURN_POINT, "<adjustor-message>", 0, 1, 0, 2);
     /** STM_RETRY settled: publish fallback without forcing (see class doc). */
     private boolean fallback;
     /** ExitFailure con whose lazy field is being forced, or null. */
@@ -1006,9 +1013,11 @@ public final class MallocOps {
       if (raised == null) {
         return super.unwind(f);
       }
-      f.popFrame(self);
+      f.popFrame(f.topInfo() == messageReturn ? messageReturn : self);
       tag = raised.tag();
       pendingFailure = null;
+      // A fresh throw while forcing an ErrorCall supersedes its message.
+      clearPendingMessage();
       if (HsException.STM_RETRY.equals(tag)) {
         fallback = true;
       }
@@ -1026,6 +1035,11 @@ public final class MallocOps {
     @Override
     public int run(int label, Fiber f) {
       Object cur = f.r[0];
+      if (label == 1) {
+        f.popFrame(messageReturn);
+        int result = continuePendingMessage(f, cur);
+        return result < 0 ? publishRetainedOrFallback(f, cur) : result;
+      }
       f.popR();
       if (fallback) {
         return publishFallback(f, cur);
@@ -1041,6 +1055,7 @@ public final class MallocOps {
           // Cached raise held directly (no thunk left to enter):
           // re-deliver it as scheduled raising into this retained
           // handler, exactly as thunk entry delivers it.
+          f.pushInfo(self);
           return f.raise(rc.exception());
         }
         if (cur instanceof Thunk t) {
@@ -1109,6 +1124,7 @@ public final class MallocOps {
             f.r[0] = rawField;
             return Abi.ENTER;
           }
+          f.pushInfo(self);
           return f.raise(rc.exception());
         }
         boolean tornIndirection = field instanceof Thunk t
@@ -1213,6 +1229,26 @@ public final class MallocOps {
           code = exitCode;
           report = false;
         } else {
+          Object unwrapped =
+              chaseIndirection(TopHandler.chaseEvaluatedThunk(unwrapSomeException(settled)));
+          if (unwrapped instanceof Con con && TopHandler.isErrorCallName(con.info.name)) {
+            Object field = TopHandler.errorCallField(con);
+            if (field != null && TopHandler.materializedHsString(field) == null) {
+              // Real lazy payload: force the spine as scheduled ENTER work
+              // under this retained frame (never a nested drive from the
+              // rendering helper). A raise during forcing unwinds into
+              // this handler above and is published normally.
+              pendingMessageCon = con;
+              pendingMessage = new StringBuilder();
+              pendingMessageSeen =
+                  java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+              int begun = processMessageSegment(f, field);
+              if (begun >= 0) {
+                return begun;
+              }
+              clearPendingMessage();
+            }
+          }
           code = 1;
           report = true;
         }
@@ -1224,6 +1260,169 @@ public final class MallocOps {
         report = true;
       }
       return publishRequest(f, code, report, settled);
+    }
+
+    // See Note [ErrorCall message continuation]. The seen set prevents
+    // cycles. A stream of fresh cells also needs a finite reporting limit.
+    private static final int MAX_MESSAGE_CHARS = 65536;
+    private Object pendingMessageCon;
+    private StringBuilder pendingMessage;
+    private java.util.Set<Object> pendingMessageSeen;
+    /** Cons cell whose head char is being forced, or null when a spine segment is expected. */
+    private Con pendingHeadCons;
+    private void clearPendingMessage() {
+      pendingMessageCon = null;
+      pendingMessage = null;
+      pendingMessageSeen = null;
+      pendingHeadCons = null;
+    }
+
+    /** Fail closed: publish the retained ErrorCall, or the fallback, exit 1. */
+    private int publishRetainedOrFallback(Fiber f, Object fallback) {
+      Object retained = pendingMessageCon;
+      clearPendingMessage();
+      return publishRequest(f, 1, true, retained != null ? retained : fallback);
+    }
+
+    /**
+     * Re-deliver a cached RaiseClosure under the retained frame: ENTER
+     * the owning thunk when one exists (scheduled thunk entry
+     * re-delivers it there); a directly held closure has no thunk to
+     * enter, so push frame+roots first and only then raise into it.
+     * Never raise directly from run()/publishExit, whose frame this
+     * code may already have popped.
+     */
+    private int redeliverRaise(Fiber f, Object owningThunk, Thunk.RaiseClosure rc) {
+      if (owningThunk instanceof Thunk || owningThunk instanceof ApStack) {
+        return enterPending(f, owningThunk);
+      }
+      if (!pushMessageRootsAndFrame(f)) return f.reserveFailed();
+      return f.raise(rc.exception());
+    }
+
+    /** Consume one ENTER result; -1 means malformed: publishExit fails closed to the retained ErrorCall. */
+    private int continuePendingMessage(Fiber f, Object settled) {
+      if (pendingMessage == null || pendingMessageSeen == null) {
+        return -1;
+      }
+      if (pendingHeadCons != null) {
+        Con cons = pendingHeadCons;
+        Object head = TopHandler.chaseEvaluatedThunk(settled);
+        if (head instanceof Thunk.RaiseClosure rc) {
+          // Owning thunk: the cons head field, else the settled thunk.
+          Object rawHead = ListOps.consHead(cons);
+          Object owning =
+              rawHead instanceof Thunk || rawHead instanceof ApStack ? rawHead : settled;
+          return redeliverRaise(f, owning, rc);
+        }
+        if (!TopHandler.appendHsChar(pendingMessage, head)) {
+          return -1;
+        }
+        pendingHeadCons = null;
+        return processMessageSegment(f, ListOps.consTail(cons));
+      }
+      return processMessageSegment(f, settled);
+    }
+
+    /**
+     * Walk materialized cells purely until the next unevaluated cell/head,
+     * which is ENTERed as scheduled work under this frame. Malformed
+     * segments and cap breaches fail closed to the retained ErrorCall;
+     * -1 is returned only for an unreadable head char (caller decides).
+     */
+    private int processMessageSegment(Fiber f, Object segment) {
+      Object cur = segment;
+      while (true) {
+        if (pendingMessage == null
+            || pendingMessageSeen == null
+            || pendingMessage.length() > MAX_MESSAGE_CHARS
+            || pendingMessageSeen.size() > MAX_MESSAGE_CHARS) {
+          // Malformed stash, or an infinite lazy spine (fresh cells
+          // forever, no cycle to detect): fail closed bounded.
+          return publishRetainedOrFallback(f, cur);
+        }
+        Object chased = TopHandler.chaseEvaluatedThunk(cur);
+        if (chased instanceof Thunk.RaiseClosure rc) {
+          Object owning = cur instanceof Thunk || cur instanceof ApStack ? cur : null;
+          return redeliverRaise(f, owning, rc);
+        }
+        if (chased instanceof Thunk || chased instanceof ApStack) {
+          return enterPending(f, cur instanceof Thunk || cur instanceof ApStack ? cur : chased);
+        }
+        if (chased instanceof String s) {
+          if (pendingMessage.length() + s.length() > MAX_MESSAGE_CHARS) {
+            return publishRetainedOrFallback(f, cur);
+          }
+          pendingMessage.append(s);
+          return publishForcedMessage(f);
+        }
+        if (!(chased instanceof Con con)) {
+          return publishRetainedOrFallback(f, cur);
+        }
+        if (TopHandler.isNilCell(con)) {
+          return publishForcedMessage(f);
+        }
+        if (!TopHandler.isConsCell(con)) {
+          return publishRetainedOrFallback(f, cur);
+        }
+        if (!pendingMessageSeen.add(con)) {
+          // Cyclic spine: fail closed to the report for the retained
+          // ErrorCall instead of chasing forever.
+          return publishRetainedOrFallback(f, con);
+        }
+        Object head = ListOps.consHead(con);
+        Object headChased = TopHandler.chaseEvaluatedThunk(head);
+        if (headChased instanceof Thunk.RaiseClosure rc) {
+          Object owning = head instanceof Thunk || head instanceof ApStack ? head : null;
+          return redeliverRaise(f, owning, rc);
+        }
+        if (headChased instanceof Thunk || headChased instanceof ApStack) {
+          pendingHeadCons = con;
+          return enterPending(f, head instanceof Thunk || head instanceof ApStack ? head : headChased);
+        }
+        if (!TopHandler.appendHsChar(pendingMessage, headChased)) {
+          return -1;
+        }
+        cur = ListOps.consTail(con);
+      }
+    }
+
+    private int enterPending(Fiber f, Object thunk) {
+      if (!pushMessageRootsAndFrame(f)) return f.reserveFailed();
+      f.r[0] = thunk;
+      return Abi.ENTER;
+    }
+
+    /**
+     * Push the pending closures as semantic-root stack ref slots below
+     * the retained frame, for the duration of one ENTER (see the
+     * pending-state note above). Exactly two slots, always.
+     */
+    private boolean pushMessageRootsAndFrame(Fiber f) {
+      if (!f.reserve(0, 3)) return false;
+      f.pushR(pendingMessageCon);
+      f.pushR(pendingHeadCons);
+      f.pushInfo(messageReturn);
+      return true;
+    }
+
+    /** Publish exit 1 with the fully forced message; reporting mirrors publishRequest and never suppresses it. */
+    private int publishForcedMessage(Fiber f) {
+      Object con = pendingMessageCon;
+      String message = pendingMessage.toString();
+      clearPendingMessage();
+      try {
+        Scheduler sched = f.scheduler;
+        String prog = sched != null ? sched.programName : null;
+        if (prog == null || prog.isEmpty()) {
+          prog = Main.activeProgramName != null ? Main.activeProgramName : "ghc-jvm";
+        }
+        System.err.print(TopHandler.report(prog, con, message));
+        System.err.flush();
+      } catch (Throwable reportingFailed) {
+        // As in publishRequest: a reporting throw must never strand publication.
+      }
+      return publishRequest(f, 1, false, con);
     }
 
     /** ExitCode match on an already-settled WHNF value (no forcing). */
@@ -1245,7 +1444,7 @@ public final class MallocOps {
 
     @Override
     public Info info(int label) {
-      return self;
+      return label == 1 ? messageReturn : self;
     }
   }
 

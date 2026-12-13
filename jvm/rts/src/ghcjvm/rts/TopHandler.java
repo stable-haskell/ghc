@@ -15,6 +15,22 @@ package ghcjvm.rts;
  * those closures is still reported on this path (a bare {@code raiseIO#} is
  * not a {@code SomeException}, so native GHC does not produce a message).
  *
+ * <p>Note [ErrorCall rendering]: a genuine {@code ErrorCall} constructor
+ * (upstream {@code data ErrorCall = ErrorCall String}, {@code Show} is the
+ * message verbatim) renders as {@code <typeRep>:\n\n<message>}, exactly the
+ * {@code displayExceptionWithInfo} shape the RTS placeholder closures above
+ * already use. The message is read here only when the {@code [Char]} spine
+ * is already materialized (indirection chase only, never forcing): an
+ * unevaluated/blackholed cell yields the type line alone. Scheduled forcing
+ * of a lazy message belongs to the terminal handler that owns the fiber
+ * ({@code MallocOps.AdjustorTerminalCode#run} ENTERs cells under its frame);
+ * it accumulates with {@link #appendHsChar} / {@link #isConsCell} /
+ * {@link #isNilCell} and finishes through {@link #report(String, Object,
+ * String)}. The {@code Main} outcome path cannot do that recursively
+ * without blocking dispatch, so it needs the same scheduled interface (a
+ * driver-owned cell-by-cell ENTER loop ending in that overload) before lazy
+ * messages there render in full; until then it renders materialized ones.
+ *
  * <p>Uncaught {@link HsException#STACK_OVERFLOW} stays the stack-limit fault.
  * GHC's handler would exit 2 after {@code reportStackOverflow}; this launcher
  * already uses exit 2 for usage errors.
@@ -76,6 +92,141 @@ public final class TopHandler {
     // B3: the single rendering concat lives in a cold builder so the hot
     // entry carries zero invokedynamic string concats.
     return uncaughtLine(name, display(payload));
+  }
+
+  /**
+   * Uncaught record for an {@code ErrorCall} whose message was already
+   * forced by the owning terminal handler (scheduled cell-by-cell ENTERs,
+   * never recursive dispatch from here). Any other payload renders exactly
+   * as {@link #report(String, Object)}.
+   */
+  public static String report(String prog, Object payload, String forcedMessage) {
+    if (forcedMessage != null) {
+      Con con = resolveDisplayCon(payload);
+      if (con != null && isErrorCallName(con.info.name)) {
+        String name = prog == null || prog.isEmpty() ? "ghc-jvm" : prog;
+        return uncaughtLine(name, errorCallDisplay(con.info.name, forcedMessage));
+      }
+    }
+    return report(prog, payload);
+  }
+
+  /** Display constructor behind a payload: evaluated thunks and {@code SomeException} layers looked through (bounded). */
+  private static Con resolveDisplayCon(Object payload) {
+    Object cur = chaseEvaluatedThunk(payload);
+    for (int layer = 0; layer < 4; layer++) {
+      Object next = chaseEvaluatedThunk(MallocOps.unwrapSomeException(cur));
+      if (next == cur) {
+        break;
+      }
+      cur = next;
+    }
+    return cur instanceof Con con && con.info != null && con.info.name != null ? con : null;
+  }
+
+  /** Chase evaluated thunks only (published payloads, carriers included); unevaluated/blackholed thunks pass through. */
+  static Object chaseEvaluatedThunk(Object value) {
+    Object cur = value;
+    for (int hops = 0; hops < 64 && cur instanceof Thunk t && t.isEvaluatedAcquire(); hops++) {
+      Object next = t.payload();
+      if (next == null) {
+        return cur;
+      }
+      cur = next;
+    }
+    return cur;
+  }
+
+  /** True for the plain or unit-prefixed {@code ErrorCall} constructor name (same dual form as {@code ExitFailure}). */
+  static boolean isErrorCallName(String name) {
+    return name != null
+        && ("GHC.Internal.Exception.ErrorCall".equals(name)
+            || name.endsWith(":GHC.Internal.Exception.ErrorCall"));
+  }
+
+  /** First reference field of an {@code ErrorCall} con (its {@code String} field), or null when unreadable. */
+  static Object errorCallField(Con con) {
+    try {
+      return con != null && con.refCount() >= 1 ? con.ref(0) : null;
+    } catch (RuntimeException unreadable) {
+      return null;
+    }
+  }
+
+  private static boolean nameIs(String name, String plain) {
+    return plain.equals(name) || (name != null && name.endsWith(":" + plain));
+  }
+
+  /** Upstream {@code TypeRep} line for {@code ErrorCall}: plain names lack the package, whose TyCon here is {@code ghc-internal}. */
+  static String errorCallTypeLine(String name) {
+    return name.indexOf(':') >= 0 ? name : "ghc-internal:" + name;
+  }
+
+  /** {@code displayExceptionWithInfo} shape: type line, blank line, verbatim {@code Show} text (absent when unmaterialized). */
+  static String errorCallDisplay(String name, String message) {
+    String typeLine = errorCallTypeLine(name);
+    return message == null ? typeLine : typeLine + ":\n\n" + message;
+  }
+
+  /** True exactly for the {@code []} cell (nullary {@code GHC.Internal.Types.[]} shape). */
+  static boolean isNilCell(Con con) {
+    return con != null && con.info != null && nameIs(con.info.name, "GHC.Internal.Types.[]")
+        && con.refCount() == 0;
+  }
+
+  /** True exactly for a {@code (:)} cons cell in either sealed two-reference shape. */
+  static boolean isConsCell(Con con) {
+    return con != null && con.info != null && nameIs(con.info.name, "GHC.Internal.Types.:")
+        && (con instanceof Con.R2 || con instanceof Con.TmcR2);
+  }
+
+  /** Append one already-evaluated {@code C#} head; false (nothing appended) for any other shape or invalid codepoint. */
+  static boolean appendHsChar(StringBuilder out, Object head) {
+    if (!(head instanceof Con.W1 w1) || w1.info == null
+        || !nameIs(w1.info.name, "GHC.Internal.Types.C#")) {
+      return false;
+    }
+    long cp = w1.w0;
+    if (cp < 0 || cp > 0x10FFFFL || (cp >= 0xD800L && cp <= 0xDFFFL)) {
+      return false;
+    }
+    out.appendCodePoint((int) cp);
+    return true;
+  }
+
+  /**
+   * The {@code [Char]} message when its whole spine is already materialized
+   * (indirections chased, cycle-checked); null when any cell or head still
+   * needs forcing, which is the scheduled-forcing caller's cue, never a cue
+   * to force from here.
+   */
+  static String materializedHsString(Object field) {
+    if (field instanceof String s) {
+      return s;
+    }
+    StringBuilder out = new StringBuilder();
+    java.util.Set<Object> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    Object cur = field;
+    while (true) {
+      Object cell = chaseEvaluatedThunk(cur);
+      if (cell instanceof String s) {
+        out.append(s);
+        return out.toString();
+      }
+      if (!(cell instanceof Con con)) {
+        return null;
+      }
+      if (isNilCell(con)) {
+        return out.toString();
+      }
+      if (!isConsCell(con) || !seen.add(con)) {
+        return null;
+      }
+      if (!appendHsChar(out, chaseEvaluatedThunk(ListOps.consHead(con)))) {
+        return null;
+      }
+      cur = ListOps.consTail(con);
+    }
   }
 
   /** Cold rendering of the {@code prog: Uncaught exception ...} record. */
@@ -166,7 +317,15 @@ public final class TopHandler {
       return "ghc-internal:GHC.Internal.IO.Exception.CompactionFailed:\n\n"
           + "compaction failed: cannot compact functions";
     }
-    if (payload instanceof Con con) {
+    Con displayCon = resolveDisplayCon(payload);
+    if (displayCon != null) {
+      if (isErrorCallName(displayCon.info.name)) {
+        return errorCallDisplay(
+            displayCon.info.name, materializedHsString(errorCallField(displayCon)));
+      }
+      return displayCon.info.name;
+    }
+    if (payload instanceof Con con && con.info != null && con.info.name != null) {
       return con.info.name;
     }
     if (payload == null) {
