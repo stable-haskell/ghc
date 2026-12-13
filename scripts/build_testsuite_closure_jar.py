@@ -65,6 +65,17 @@ behaviour; present-but-broken inputs rebuild-fail loudly (exit 1).
 # already provides, notably the vendored Panic doc -- is excluded
 # with a note before that check, never compiled twice. The
 # java-compiler lane keeps every legacy behaviour above unchanged.
+
+# Note [jarstamp70 production companion gate]: on the real companion
+# exe lane (this driver + an explicitly configured production boot
+# companion) reuse and build both require, before anything runs, a
+# fresh unified producer stamp matching the actual exe, the exact
+# ``expected_unified_docs`` set by module, and the contract vendored
+# documents not already provided by the companion (Panic rides the
+# companion). Absent/stale/missing/unreadable inputs and duplicate
+# modules fail closed naming the exact missing items; no count is
+# asserted and no fallback lane exists. Reduced fixtures that never
+# configure a companion, and the java-compiler lane, are unchanged.
 """
 from __future__ import annotations
 
@@ -81,9 +92,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from build_testsuite_closure import (BACKEND_DRIVERS, ensure_testsuite_closure,
-                                     require_exe_ghc, resolve_backend_driver,
-                                     resolve_exe_ghc)
+from build_testsuite_closure import (BACKEND_DRIVERS, FRONTEND_STAMP_NAME,
+                                     EXE_ACCEPTED_JSTG_VERSIONS,
+                                     ensure_testsuite_closure,
+                                     frontend_stamp_matches, require_exe_ghc,
+                                     resolve_backend_driver, resolve_exe_ghc,
+                                     unified_producer_fingerprint)
 from production_boot_closure import _read_archive as _read_stored_archive
 from production_boot_closure import validate_link_manifests
 
@@ -217,6 +231,123 @@ def exclude_companion_docs(docs, boot_modules) -> tuple[list, list]:
         else:
             kept.append(path)
     return kept, dropped
+
+
+def _filename_unit(name: str) -> str | None:
+    """Unit prefix of a ``<unit>_<Module>.jstg.json`` name, else None."""
+    head, sep, tail = _doc_stem(Path(name)).partition("_")
+    return head if sep and tail[:1].isupper() else None
+
+
+def _doc_content_problem(path: Path) -> str | None:
+    """Exact content refusal for one present document, or None.
+
+    A listed path is never trusted by filename alone on this lane:
+    the file must exist, parse as one JSTG JSON object carrying a
+    ``module`` record and a ``bindings`` list, declare the module
+    its filename names, and -- for unit-prefixed names -- declare
+    exactly that unit. Truncated, renamed-substitute and
+    wrong-unit documents therefore refuse before reuse or build.
+    """
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return f"unreadable-doc:{path.name}"
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return f"truncated-doc:{path.name}"
+    module = doc.get("module") if isinstance(doc, dict) else None
+    if not isinstance(module, dict) or not isinstance(
+            doc.get("bindings"), list):
+        return f"truncated-doc:{path.name}"
+    if module.get("name") != module_name_of(_doc_stem(path)):
+        return f"doc-module-mismatch:{path.name}"
+    unit = module.get("unit")
+    prefix = _filename_unit(path.name)
+    if not isinstance(unit, str) or not unit or (
+            prefix is not None and unit != prefix):
+        return f"doc-unit-mismatch:{path.name}"
+    return None
+
+
+def production_companion_refusals(*, closure_dir, exe_path, boot_docs,
+                                  present_docs, vendored_docs,
+                                  companion_modules, libdir=None) -> list[str]:
+    """Fail-closed problems on the real production-companion exe lane.
+
+    Empty means the lane may reuse/build: the closure tree carries a
+    fresh unified producer stamp matching the actual exe (absent,
+    stale, unreadable or uncomputable stamps refuse, each labelled),
+    every required document is present under its exact
+    ``expected_unified_docs`` filename over the raw boot module
+    names (the production 207+Panic companion plus the 422
+    expected documents and the vendored pair in the pinned corpus;
+    no count is ever asserted), every present document is a real
+    readable JSTG document declaring its filename module/unit, no
+    spurious document rides along (anything beyond the expected
+    set, the vendored documents the companion does not provide,
+    and the pinned TH subset refuses by exact name), every
+    contract vendored document not already provided by the
+    companion is present (Panic rides the companion; the remaining
+    vendored docs must be on disk), and no module is supplied
+    twice. Problems name the exact missing documents/modules;
+    there is no fallback lane.
+    """
+    problems: list[str] = []
+    fingerprint = unified_producer_fingerprint(Path(exe_path), libdir)
+    if fingerprint is None:
+        problems.append(
+            f"producer-stamp:unavailable for exe {Path(exe_path)}")
+    else:
+        stamp = Path(closure_dir) / FRONTEND_STAMP_NAME
+        try:
+            stamped = stamp.read_text(encoding="utf-8").strip()
+        except OSError:
+            problems.append(f"producer-stamp:absent-or-unreadable {stamp}")
+        else:
+            if stamped != fingerprint or not frontend_stamp_matches(
+                    closure_dir, fingerprint):
+                problems.append(f"producer-stamp:stale {stamp}")
+    try:
+        from build_testsuite_closure import (DRIVER_VENDORED_CLOSURE_MODULES,
+                                             expected_unified_docs)
+    except ImportError as exc:
+        problems.append(f"expected-docs:unavailable ({exc})")
+        return problems
+    present_paths = [Path(p) for p in present_docs]
+    present_names = {p.name for p in present_paths}
+    boot_modules = {module_name_of(_doc_stem(Path(p))) for p in boot_docs}
+    expected_names = expected_unified_docs(boot_modules)
+    expected_modules = {module_name_of(_doc_stem(Path(n)))
+                        for n in expected_names}
+    for name in sorted(expected_names):
+        if name not in present_names:
+            problems.append(f"missing-doc:{name}")
+    if PRODUCTION_BOOT_PANIC_MODULE not in companion_modules:
+        problems.append(f"missing-panic:{PRODUCTION_BOOT_PANIC_MODULE} "
+                        "not provided by the production boot companion")
+    vendored_modules = {module_name_of(_doc_stem(Path(p)))
+                        for p in vendored_docs}
+    vendored_needed = set(DRIVER_VENDORED_CLOSURE_MODULES) - set(
+        companion_modules)
+    for module in sorted(vendored_needed):
+        if module not in vendored_modules:
+            problems.append(f"missing-vendored-doc:{module}.jstg.json")
+    th_modules = set(_th_stems())
+    for path in sorted(present_paths, key=lambda p: p.name):
+        problem = _doc_content_problem(path)
+        if problem is not None:
+            problems.append(problem)
+        module = module_name_of(_doc_stem(path))
+        if module in expected_modules or module in vendored_needed \
+                or module in th_modules:
+            continue
+        problems.append(f"extra-doc:{path.name}")
+    for module, names in duplicate_doc_modules(present_docs).items():
+        problems.append(
+            f"duplicate-module:{module} ({', '.join(names)})")
+    return problems
 
 
 def watched_package(stem: str, module: str) -> str | None:
@@ -700,8 +831,6 @@ def _exe_fingerprint(exe, boot_docs, closure_docs, extra_docs=(), th_missing=(),
     return digest.hexdigest()
 
 
-EXE_ACCEPTED_JSTG_VERSIONS = ("2.2-draft", "2.3-draft")
-
 
 def exe_doc_version_refusals(docs) -> list[str]:
     """``name:version`` for docs stage1 ``exe:ghc`` refuses to read.
@@ -963,7 +1092,8 @@ def main() -> int:
     # Ship the driver-vendored documents (see VENDORED_CLOSURE_DOC_RELS):
     # deterministic name dedup, boot names stay excluded (boot isolation).
     _by_name = {p.name: p for p in closure_docs}
-    for _vendored in vendored_closure_docs():
+    vendored_present_docs = vendored_closure_docs()
+    for _vendored in vendored_present_docs:
         if _vendored.name not in boot_names and _vendored.name not in _by_name:
             _by_name[_vendored.name] = _vendored
     closure_docs = [_by_name[name] for name in sorted(_by_name)]
@@ -1022,9 +1152,11 @@ def main() -> int:
     # class is emitted twice, and never fall back silently. The
     # java-compiler lane keeps its legacy argv/fingerprint untouched.
     effective_boot_docs = boot_docs
+    companion_modules: set[str] | None = None
     if driver == "exe-ghc" and production_boot_jar is not None:
         try:
             boot_modules = production_boot_modules(production_boot_jar)
+            companion_modules = boot_modules
         except ValueError as exc:
             print(f"closure-archive: {exc}; refusing (no fallback to "
                   "boot-doc inputs)", file=sys.stderr)
@@ -1049,6 +1181,24 @@ def main() -> int:
               file=sys.stderr)
 
     if driver == "exe-ghc":
+        if production_boot_jar is not None and companion_modules is not None:
+            # Real production companion lane: stamp, exact required
+            # docs by module, vendored docs and duplicates gate both
+            # digest reuse and any rebuild (Note in
+            # production_companion_refusals). Reduced fixtures without
+            # a companion never enter here; the java lane is unchanged.
+            gate_problems = production_companion_refusals(
+                closure_dir=closure_dir, exe_path=exe_path,
+                boot_docs=boot_docs,
+                present_docs=[*th_only, *closure_docs],
+                vendored_docs=vendored_present_docs,
+                companion_modules=companion_modules)
+            if gate_problems:
+                print("closure-archive: production companion gate refused "
+                      f"({'; '.join(gate_problems)}); "
+                      "refusing (no reuse, no build, no fallback)",
+                      file=sys.stderr)
+                return 1
         duplicates = duplicate_doc_modules(
             [*effective_boot_docs, *th_only, *closure_docs])
         if duplicates:

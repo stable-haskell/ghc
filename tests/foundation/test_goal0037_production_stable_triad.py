@@ -12,7 +12,8 @@ TH.Syntax/Lift/Lib/Quote specs present with Syntax first.
 Negative (-): duplicate filename/module rows refuse (driver duplicate
 refusal); a facade without its defining module earlier in the table
 refuses; legacy discovery stays a no-op without a frontend. Production
-requires the missing frontend when regeneration is needed.
+(exe-ghc) requires the unified exe:ghc producer + pinned libdir when
+regeneration is needed, never the bootstrap frontend.
 Behavioural only: public CLOSURE_SPECS / ensure / agree APIs.
 """
 from __future__ import annotations
@@ -117,7 +118,13 @@ class Stable43TriadTest(unittest.TestCase):
             # the expected behavior of this empty build directory.
             exe = build / "ghc"
             exe.write_bytes(b"stage1")
-            with self.assertRaisesRegex(ValueError, "bootstrap ghc-jvm-frontend"):
+            # Exe lane: no bootstrap frontend exists here and none is
+            # used as fallback; the fixture oracle has no libdir, so
+            # the unified producer (--ghc-libdir) fails closed.
+            orig = closure.PINNED_GHC
+            self.addCleanup(lambda: setattr(closure, "PINNED_GHC", orig))
+            closure.PINNED_GHC = build / "oracle" / "bin" / "ghc"
+            with self.assertRaisesRegex(ValueError, "unified document producer"):
                 closure.ensure_testsuite_closure(
                     build=build, backend_driver="exe-ghc", exe_ghc=exe)
             self.assertEqual(out, build / "testsuite-closure")

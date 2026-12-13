@@ -48,6 +48,20 @@ ROOT = Path(__file__).resolve().parents[1]
 # (``exe-ghc`` when the stage1 binary resolves, else the legacy path so
 # clean checkouts keep their documented no-op behaviour). Unknown values
 # and an explicitly requested but absent ``exe:ghc`` fail closed.
+#
+# Note [closure68 unified producer]: on the ``exe-ghc`` route the stage1
+# ``exe:ghc`` is now BOTH the document producer and the jar backend:
+# every recipe invokes ``exe:ghc --ghc-libdir <pinned libdir>
+# --jstg-out <stage> ...`` and never requires or invokes the legacy
+# bootstrap ``ghc-jvm-frontend``. Its stamp is a fresh cryptographic
+# version (``closure-frontend-exe-unified-3``) hashing the exe bytes,
+# the pinned oracle identity, the pinned libdir path AND its
+# ``settings``/``package.conf.d`` contents, the argv recipe tag and
+# this file's bytes, so an old dual-provider
+# (``closure-frontend-exe-1``), path-only unified-2 or missing stamp
+# never matches. The legacy ``frontend_fingerprint`` two-provider contract
+# is preserved verbatim for its other callers, and the
+# ``java-compiler`` lane still emits via the bootstrap frontend.
 BACKEND_DRIVERS = ("exe-ghc", "java-compiler")
 DEFAULT_EXE_GHC = ROOT / ".build" / "goal0037" / "stage1" / "ghc"
 
@@ -618,6 +632,75 @@ def frontend_stamp_matches(closure_dir: Path, fingerprint: str | None) -> bool:
     except OSError:
         return False
     return stamped == fingerprint
+
+
+def _pinned_ghc_libdir() -> Path:
+    """Pinned oracle libdir passed as ``--ghc-libdir`` on the unified route.
+
+    Same directory the ghc-internal recipe has always used
+    (``<oracle>/lib`` for ``PINNED_GHC``); resolved through the module
+    global so tests can point ``PINNED_GHC`` at a fixture oracle.
+    """
+    return PINNED_GHC.parent.parent / "lib"
+
+
+def unified_producer_fingerprint(exe: Path | None,
+                                 libdir: Path | None = None) -> str | None:
+    """Fresh stamp identity for the ``exe:ghc``-as-producer route.
+
+    Hashes the stage1 exe bytes, the pinned oracle (``PINNED_GHC``)
+    path and bytes, the ``--ghc-libdir`` value plus the contents of
+    its ``settings`` file and ``package.conf.d/*.conf`` entries, the
+    ``--ghc-libdir ... --jstg-out`` argv recipe tag and this
+    builder's own bytes under the fresh
+    ``closure-frontend-exe-unified-3`` domain, so a legacy
+    dual-provider stamp (``closure-frontend-exe-1``), a path-only
+    unified-2 stamp, a single-provider stamp or a missing stamp can
+    never match, and mutated libdir contents at the same path change
+    the identity. Returns ``None`` when the exe is absent or the
+    libdir is not a directory -- never a fallback digest.
+    """
+    if exe is None:
+        return None
+    exe_path = Path(exe)
+    if not exe_path.is_file():
+        return None
+    lib = _pinned_ghc_libdir() if libdir is None else Path(libdir)
+    if not lib.is_dir():
+        return None
+    digest = hashlib.sha256()
+    digest.update(b"closure-frontend-exe-unified-3\0")
+    digest.update(b"exe\0")
+    digest.update(_sha256_file(exe_path).encode("ascii"))
+    digest.update(b"\0")
+    digest.update(b"pinned-ghc\0")
+    digest.update(str(PINNED_GHC).encode("utf-8"))
+    digest.update(b"\0")
+    digest.update(_sha256_file(PINNED_GHC).encode("ascii")
+                  if PINNED_GHC.is_file() else b"absent")
+    digest.update(b"\0")
+    digest.update(b"ghc-libdir\0")
+    digest.update(str(lib).encode("utf-8"))
+    digest.update(b"\0")
+    digest.update(b"settings\0")
+    settings = lib / "settings"
+    digest.update(_sha256_file(settings).encode("ascii")
+                  if settings.is_file() else b"absent")
+    digest.update(b"\0")
+    digest.update(b"package-conf-d\0")
+    pkgdb = lib / "package.conf.d"
+    if pkgdb.is_dir():
+        for conf in sorted(pkgdb.glob("*.conf")):
+            digest.update(conf.name.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(_sha256_file(conf).encode("ascii"))
+            digest.update(b"\0")
+    else:
+        digest.update(b"absent\0")
+    digest.update(b"producer\0--ghc-libdir\0--jstg-out\0")
+    digest.update(b"recipe\0")
+    digest.update(_sha256_file(Path(__file__).resolve()).encode("ascii"))
+    return digest.hexdigest()
 
 
 def _resolve_bootstrap_frontend(build_dir: Path) -> Path:
@@ -1769,6 +1852,101 @@ DRIVER_VENDORED_CLOSURE_MODULES: frozenset[str] = frozenset({
 })
 
 
+def expected_unified_docs(boot_names: set[str]) -> set[str]:
+    """Actual closure file names the unified (``exe-ghc``) route must produce.
+
+    ``boot_names`` are raw bootstrap module names (e.g.
+    ``GHC.Internal.Types``), not file names. Returns the
+    ``CLOSURE_SPECS`` file names whose module is neither in
+    ``boot_names`` (already shipped by the bootstrap documents) nor
+    in ``DRIVER_VENDORED_CLOSURE_MODULES`` (loaded by the driver from
+    its committed vendored documents, never emitted here).
+    """
+    excluded = set(boot_names) | set(DRIVER_VENDORED_CLOSURE_MODULES)
+    return {spec[0] for spec in CLOSURE_SPECS if spec[3] not in excluded}
+
+
+# Capture and archive admission must agree on the unified reader's ABI.
+EXE_ACCEPTED_JSTG_VERSIONS = ("2.2-draft", "2.3-draft")
+
+_SPEC_MODULE_BY_FILE: dict[str, str] = {spec[0]: spec[3] for spec in CLOSURE_SPECS}
+
+
+def _boot_doc_dirs(build_dir: Path) -> tuple[Path, ...]:
+    """Every directory that may hold bootstrap ``.jstg.json`` documents.
+
+    Single source for both ``ensure_testsuite_closure`` (which excludes
+    boot-shipped modules from the closure) and ``check_closure_agrees``
+    (which indexes boot documents for the hash-agreement pass), so a
+    boot tree under ``demo-bootlib`` is never invisible to either.
+    """
+    return (
+        build_dir / "boot-archive" / "docs",
+        build_dir / "demo-bootlib" / "docs",
+        build_dir / "boot-receipt-prefix" / "share" / "ghc-jvm" / "docs",
+    )
+
+
+def _unified_doc_header_error(doc: object,
+                              expected_name: str | None = None) -> str | None:
+    """Validate a unified-lane document header; ``None`` when admissible.
+
+    Real ``exe:ghc`` documents carry ``version``/``format`` at the top,
+    ``module`` as ``{"name": M, "unit": U}``, a ``bindings`` list and
+    ``interface.hash``. ``expected_name`` (the spec module) must match
+    ``module.name`` exactly when given; ``module.unit`` need only be a
+    nonempty string (no unit-prefix requirement).
+    """
+    if not isinstance(doc, dict):
+        return "document is not a JSON object"
+    version = doc.get("version")
+    if not isinstance(version, str) or version not in EXE_ACCEPTED_JSTG_VERSIONS:
+        return "unsupported version %r" % (version,)
+    if doc.get("format") != "jstg":
+        return "format is not 'jstg'"
+    mod = doc.get("module")
+    if not isinstance(mod, dict):
+        return "module is not an object"
+    name = mod.get("name")
+    if not isinstance(name, str) or not name:
+        return "module.name is missing"
+    if expected_name is not None and name != expected_name:
+        return "module.name %s != expected %s" % (name, expected_name)
+    unit = mod.get("unit")
+    if not isinstance(unit, str) or not unit:
+        return "module.unit is missing"
+    if not isinstance(doc.get("bindings"), list):
+        return "bindings is not a list"
+    iface = doc.get("interface")
+    if not isinstance(iface, dict):
+        return "interface is not an object"
+    digest = iface.get("hash")
+    if not isinstance(digest, str) or not digest:
+        return "interface.hash is missing"
+    return None
+
+
+def _valid_unified_doc(path: Path, expected_name: str | None = None) -> bool:
+    """True when ``path`` parses to a document with an admissible header."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return _unified_doc_header_error(doc, expected_name) is None
+
+
+def _missing_closure_docs(closure_dir: Path, names: set[str]) -> list[str]:
+    """Sorted expected documents absent or header-invalid in ``closure_dir``.
+
+    Presence alone is not enough on the unified lane: a truncated or
+    wrong-module document must count as missing so it can never hide
+    behind a matching stamp or pass the pre-stamp gate.
+    """
+    return sorted(name for name in names
+                  if not _valid_unified_doc(
+                      closure_dir / name, _SPEC_MODULE_BY_FILE.get(name)))
+
+
 def _doc_module_name(doc: object) -> str | None:
     """Extract the module name from a `.jstg.json` document.
 
@@ -1786,8 +1964,8 @@ def _doc_module_name(doc: object) -> str | None:
 def check_closure_agrees(build: Path | None = None) -> list[str]:
     """Mirror `Main.agree` over boot + testsuite-closure documents.
 
-    Indexes `interface.hash` by module name across
-    `<build>/boot-archive/docs` and `<build>/testsuite-closure`, then
+    Indexes `interface.hash` by module name across every boot-docs
+    directory in `_boot_doc_dirs(build)` and `<build>/testsuite-closure`, then
     reports every same-unit `interface.imports` entry whose recorded hash
     disagrees with the referenced module's document (the compiler's
     deliberate "compiled against another version" refusal). Read-only:
@@ -1796,7 +1974,6 @@ def check_closure_agrees(build: Path | None = None) -> list[str]:
     (empty when the program agrees).
     """
     build_dir = (build if build is not None else (ROOT / ".build")).resolve()
-    boot_docs = build_dir / "boot-archive" / "docs"
     closure = build_dir / "testsuite-closure"
     # See Note [B3 Python Tooling Perf]: single pass over both document
     # trees. Each file is read and parsed once; the parsed
@@ -1804,7 +1981,7 @@ def check_closure_agrees(build: Path | None = None) -> list[str]:
     # agreement check, instead of walking and re-parsing every file twice.
     parsed: list[tuple[str | None, str | None, str | None, object]] = []
     hashes: dict[str, tuple[str | None, str]] = {}
-    for directory in (boot_docs, closure):
+    for directory in (*_boot_doc_dirs(build_dir), closure):
         if not directory.is_dir():
             continue
         for path in sorted(directory.glob("*.jstg.json")):
@@ -1857,14 +2034,17 @@ def ensure_testsuite_closure(build: Path | None = None,
     """Ensure all closure `.jstg.json` files exist in `<build>/testsuite-closure`.
 
     ``backend_driver`` (see Note [w298 backend driver]) binds the
-    INV-COMP-008 stamp under ``exe-ghc`` to BOTH the stage1 binary and
-    the bootstrap ``ghc-jvm-frontend`` that emits the documents (the
-    unified ``exe:ghc`` has no ``--jstg-out`` door), plus this file's
-    recipe; the downstream archive step runs fully in-process under
-    ``exe-ghc``. A rebuild that needs an unavailable bootstrap provider
-    fails closed under ``exe-ghc``; a valid prebuilt tree (stamp
-    matches, nothing to rebuild) stays a no-op without either provider
-    being invoked.
+    INV-COMP-008 stamp under ``exe-ghc`` to the stage1 ``exe:ghc``
+    alone, which is both the document producer
+    (``--ghc-libdir <pinned> --jstg-out <stage>``, see
+    Note [closure68 unified producer]) and the downstream jar backend;
+    the legacy bootstrap ``ghc-jvm-frontend`` is never required or
+    invoked on this route. A rebuild whose unified producer, pinned
+    libdir or pinned source is unavailable fails closed under
+    ``exe-ghc``; a valid prebuilt tree (fresh unified stamp matches,
+    nothing to rebuild) stays a no-op without the producer being
+    invoked. The ``java-compiler`` lane keeps the legacy
+    bootstrap-frontend recipe and stamp.
     """
     driver = resolve_backend_driver(backend_driver, exe=exe_ghc)
     build_dir = (build if build is not None else (ROOT / ".build")).resolve()
@@ -1875,23 +2055,23 @@ def ensure_testsuite_closure(build: Path | None = None,
     # of walking (and re-parsing) the boot-docs tree twice.
     boot_doc_names: set[str] = set()
     boot_modules: set[str] = set()
-    for docs_cand in (
-        build_dir / "boot-archive" / "docs",
-        build_dir / "demo-bootlib" / "docs",
-        build_dir / "boot-receipt-prefix" / "share" / "ghc-jvm" / "docs",
-    ):
+    for docs_cand in _boot_doc_dirs(build_dir):
         if docs_cand.is_dir():
             for p in docs_cand.iterdir():
                 if not p.name.endswith(".jstg.json"):
                     continue
                 boot_doc_names.add(p.name)
                 try:
-                    mod = json.loads(p.read_text(encoding="utf-8")).get("module")
+                    doc = json.loads(p.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
-                    continue
-                name = mod.get("name") if isinstance(mod, dict) else mod
-                if isinstance(name, str) and name:
-                    boot_modules.add(name)
+                    doc = None
+                name = _doc_module_name(doc) if doc is not None else None
+                # An unparseable/unreadable boot document still names its
+                # module by file stem (true for every real boot doc):
+                # excluding the spec here keeps it rebuildable instead
+                # of permanently missing from `expected_unified_docs`.
+                boot_modules.add(name if isinstance(name, str) and name
+                                 else p.name[:-len(".jstg.json")])
     for idx_cand in (
         build_dir / "boot-archive" / "bootlib.index.json",
         build_dir / "demo-bootlib" / "bootlib.index.json",
@@ -1953,11 +2133,19 @@ def ensure_testsuite_closure(build: Path | None = None,
                     path.unlink()
                 except OSError:
                     pass
+    def _spec_doc_ok(spec: tuple[str, str, str, str]) -> bool:
+        # Unified lane: a present-but-invalid document is stale and
+        # must rebuild, never hide behind presence/a matching stamp.
+        # Java lane: presence only, exactly as before.
+        path = closure_dir / spec[0]
+        return (_valid_unified_doc(path, spec[3])
+                if driver == "exe-ghc" else path.is_file())
+
     missing = [
         spec for spec in CLOSURE_SPECS
         if spec[0] not in boot_doc_names
         and spec[3] not in reserved_modules
-        and not (closure_dir / spec[0]).is_file()
+        and not _spec_doc_ok(spec)
     ]
     # Batched units rebuild as a WHOLE unit when any spec is missing or
     # any required-content marker is absent: a partial batch would record
@@ -1982,17 +2170,27 @@ def ensure_testsuite_closure(build: Path | None = None,
     # suppress the rebuild. Unstamped legacy trees rebuild once and
     # are stamped after the build below. No frontend file -> legacy
     # no-op behaviour is preserved exactly.
-    _frontend_cand = _resolve_bootstrap_frontend(build_dir)
-    # exe-ghc: stamp identity binds BOTH provider bytes (INV-COMP-008):
-    # the bootstrap frontend emits the documents and the stage1 exe
-    # consumes them downstream, so either provider's rebuild must
-    # invalidate present documents exactly once. No single-provider
-    # fallback digest is ever stamped or accepted on this route.
+    _unified_libdir = _pinned_ghc_libdir()
     _exe_fp = require_exe_ghc(driver, explicit=str(exe_ghc) if exe_ghc else None) \
         if driver == "exe-ghc" else None
-    built_fingerprint = frontend_fingerprint(_frontend_cand, exe=_exe_fp)
-    if built_fingerprint is not None and not frontend_stamp_matches(
-            closure_dir, built_fingerprint):
+    # INV-COMP-008 stamp gate. exe-ghc: the fresh unified-producer
+    # fingerprint (exe bytes + libdir + recipe) is the ONLY accepted
+    # identity -- an old dual-provider/single-provider stamp, a missing
+    # stamp, or an uncomputable fingerprint (absent exe/libdir) never
+    # matches and forces a whole-tree rebuild, which then fails closed
+    # in the preflight below when the producer is unavailable.
+    # java-compiler: legacy bootstrap identity; no frontend file keeps
+    # the documented clean-checkout no-op exactly.
+    if driver == "exe-ghc":
+        built_fingerprint = unified_producer_fingerprint(
+            _exe_fp, _unified_libdir)
+        _stamp_ok = frontend_stamp_matches(closure_dir, built_fingerprint)
+    else:
+        frontend = _resolve_bootstrap_frontend(build_dir)
+        built_fingerprint = frontend_fingerprint(frontend)
+        _stamp_ok = built_fingerprint is None or frontend_stamp_matches(
+            closure_dir, built_fingerprint)
+    if not _stamp_ok:
         rebuild_specs = [
             spec for spec in CLOSURE_SPECS
             if spec[0] not in boot_doc_names
@@ -2000,33 +2198,174 @@ def ensure_testsuite_closure(build: Path | None = None,
         ]
         work = []
     if not work and not rebuild_specs:
+        if driver == "exe-ghc":
+            _missing_now = _missing_closure_docs(
+                closure_dir, expected_unified_docs(boot_modules))
+            if _missing_now:
+                raise ValueError(
+                    "incomplete unified generation in testsuite closure: "
+                    "%d expected document(s) missing (%s); frontend stamp "
+                    "withheld, partial documents retained"
+                    % (len(_missing_now), ", ".join(_missing_now[:10])))
         return closure_dir
 
-    frontend = _frontend_cand
-    if not frontend.is_file() or not PINNED_SOURCE.is_dir():
-        # A rebuild is required (work/rebuild_specs non-empty above) but
-        # its bootstrap provider is unavailable. Fail closed on the
-        # exe-ghc route instead of silently returning a stale/missing
-        # tree as ready; the legacy java-compiler clean-checkout no-op
-        # (and any valid prebuilt tree, which returned above) is kept.
-        if driver == "exe-ghc":
-            _unavail = []
-            if not frontend.is_file():
-                _unavail.append(
-                    "bootstrap ghc-jvm-frontend (looked at %s)" % frontend)
-            if not PINNED_SOURCE.is_dir():
-                _unavail.append("pinned GHC source tree (%s)" % PINNED_SOURCE)
+    # Document producer: exe:ghc itself on the unified route (never
+    # the legacy bootstrap frontend), the bootstrap frontend on the
+    # java-compiler lane.
+    if driver == "exe-ghc":
+        frontend = _exe_fp
+        # Missing/stale preflight: a rebuild is required (the stamp
+        # gate above forces one for any non-unified tree) but the
+        # unified producer, its pinned libdir or the pinned sources
+        # are unavailable. Fail closed instead of silently returning
+        # a stale/missing tree as ready.
+        _unavail = []
+        if frontend is None or not Path(frontend).is_file():
+            _unavail.append(
+                "stage1 exe:ghc unified producer (looked at %s)" % frontend)
+        if not _unified_libdir.is_dir():
+            _unavail.append(
+                "pinned GHC libdir for --ghc-libdir (%s)" % _unified_libdir)
+        if not PINNED_SOURCE.is_dir():
+            _unavail.append("pinned GHC source tree (%s)" % PINNED_SOURCE)
+        if _unavail:
             raise ValueError(
-                "backend-driver=exe-ghc rebuild required but required "
-                "bootstrap provider unavailable: " + "; ".join(_unavail))
+                "backend-driver=exe-ghc rebuild required but unified "
+                "document producer unavailable: " + "; ".join(_unavail))
+    elif not frontend.is_file() or not PINNED_SOURCE.is_dir():
+        # Legacy java-compiler clean-checkout no-op, preserved exactly
+        # (a valid prebuilt tree already returned above).
         return closure_dir
+
+    if driver == "exe-ghc":
+        # Remove the stale stamp before rebuilding so a failed or
+        # partial rebuild never leaves a valid-looking stamp over
+        # partial documents. Partial documents/evidence already on
+        # disk are preserved untouched. A stamp path that cannot be
+        # unlinked (e.g. a directory) surfaces at the stamp-write
+        # stage below as a fail-closed ValueError.
+        try:
+            (closure_dir / FRONTEND_STAMP_NAME).unlink(missing_ok=True)
+        except OSError:
+            pass
 
     with tempfile.TemporaryDirectory(prefix="ghc-jvm-closure-") as tmp:
         tmp_path = Path(tmp)
-        stage_out = tmp_path / "out"
-        stage_out.mkdir(parents=True, exist_ok=True)
+        # Fresh staging directory per producer invocation: a leftover
+        # document from a failed invocation must never be mistaken
+        # for output of a later (retry) invocation that emitted none.
+        _stage_seq = [0]
+
+        def _new_stage() -> Path:
+            _stage_seq[0] += 1
+            stage_dir = tmp_path / ("out-%d" % _stage_seq[0])
+            stage_dir.mkdir(parents=True, exist_ok=True)
+            return stage_dir
+
         obj_dir = tmp_path / "obj"
         obj_dir.mkdir(parents=True, exist_ok=True)
+
+        # Unified producer argv prefix (Note [closure68 unified
+        # producer]): ``exe:ghc --ghc-libdir <pinned> --jstg-out
+        # <stage>`` for every recipe; the java-compiler lane keeps
+        # ``ghc-jvm-frontend --jstg-out <stage>`` (its ghc-internal
+        # recipe adds its own ``--ghc-libdir`` below, as before).
+        _producer_libdir = (["--ghc-libdir", str(_unified_libdir)]
+                            if driver == "exe-ghc" else [])
+
+        def _run_producer(argv: list[str], timeout: int) -> None:
+            # Unified lane: a producer refusal is an incomplete
+            # generation and fails closed as ValueError (partial
+            # documents retained, stamp already removed above).
+            # Java-compiler lane: CalledProcessError propagates
+            # exactly as before.
+            try:
+                subprocess.run(argv, check=True, capture_output=True,
+                               text=True, timeout=timeout)
+            except subprocess.CalledProcessError as exc:
+                if driver == "exe-ghc":
+                    detail = ((exc.stderr or "") + (exc.stdout or ""))[-2000:]
+                    raise ValueError(
+                        "incomplete unified generation in testsuite "
+                        "closure: unified producer refused (%s, exit %s); "
+                        "partial documents retained, frontend stamp "
+                        "withheld%s" % (argv[0], exc.returncode,
+                                       ("; producer output: " + detail)
+                                       if detail else "")) from exc
+                raise
+            except subprocess.TimeoutExpired as exc:
+                if driver == "exe-ghc":
+                    raise ValueError(
+                        "incomplete unified generation in testsuite "
+                        "closure: unified producer timed out (%s, after "
+                        "%ss); partial documents retained, frontend stamp "
+                        "withheld" % (argv[0], exc.timeout)) from exc
+                raise
+
+        # Batch-retry refusal types: unified refusals arrive as
+        # ValueError from _run_producer; the java lane keeps raising
+        # CalledProcessError exactly as before.
+        _producer_refusals = ((subprocess.CalledProcessError, ValueError,
+                                subprocess.TimeoutExpired)
+                              if driver == "exe-ghc"
+                              else (subprocess.CalledProcessError,))
+        # Refusals converted to per-spec `skipped` diagnostics (never
+        # aborting the remaining recipes) on the unified lane only;
+        # the java lane keeps propagating exactly as before.
+        _skip_refusals = _producer_refusals if driver == "exe-ghc" else ()
+
+        # A whole-unit rebuild may leave valid siblings on disk from a
+        # previous invocation. Only fresh output can satisfy this batch.
+        accepted: set[str] = set()
+
+        def _accept_emitted(emitted: Path, out_name: str, unit_id: str,
+                            mod_name: str) -> None:
+            # Missing output is a skipped spec, never a crash; invalid
+            # unified output is likewise skipped and never moved over
+            # an existing closure document.
+            if not emitted.is_file():
+                skipped.append(
+                    "%s (%s): frontend emitted no document"
+                    % (out_name, unit_id))
+                return
+            if driver == "exe-ghc":
+                try:
+                    doc = json.loads(emitted.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    err = "unparseable JSON"
+                else:
+                    err = _unified_doc_header_error(doc, mod_name)
+                if err is not None:
+                    skipped.append(
+                        "%s (%s): frontend emitted invalid document (%s)"
+                        % (out_name, unit_id, err))
+                    return
+            shutil.move(str(emitted), str(closure_dir / out_name))
+            accepted.add(out_name)
+
+        def _retry_still_missing(items, build_one) -> None:
+            # Exit-0-partial batches: retry each still-missing/invalid
+            # spec once per module (unified lane). A successful retry
+            # clears that spec's earlier skipped entries; a refusal
+            # records an honest per-spec diagnostic.
+            if driver != "exe-ghc":
+                return
+            for out_name, unit_id, mod_name, spec in items:
+                if out_name in accepted:
+                    continue
+                try:
+                    build_one(spec)
+                except _producer_refusals:
+                    skipped.append(
+                        "%s (%s): frontend refused %s"
+                        % (out_name, unit_id, mod_name))
+                    print("build_testsuite_closure: skipped %s (%s): "
+                          "frontend refused %s"
+                          % (out_name, unit_id, mod_name), file=sys.stderr)
+                    continue
+                if out_name in accepted:
+                    skipped[:] = [s for s in skipped
+                                  if s.split(" ", 1)[0] != out_name]
 
         # Per-package default flags: module-level `_plain_flags` (base
         # and ghc-heap default to NoImplicitPrelude).
@@ -2036,9 +2375,11 @@ def ensure_testsuite_closure(build: Path | None = None,
             # documents lack the specializations (-O1 workers such as
             # GHC.TypeNats.Experimental.$s^_$spowImpl) that test programs
             # reference, failing admission with "program binding not found".
+            stage_dir = _new_stage()
             argv = [
                 str(frontend),
-                "--jstg-out", str(stage_out),
+                *_producer_libdir,
+                "--jstg-out", str(stage_dir),
                 "-O1",
                 "-no-link",
                 "-this-unit-id", unit_id,
@@ -2048,14 +2389,9 @@ def ensure_testsuite_closure(build: Path | None = None,
                 "-outputdir", str(obj_dir),
                 str(hs_path),
             ]
-            subprocess.run(argv, check=True, capture_output=True, text=True, timeout=300)
-            emitted = stage_out / f"{mod_name}.jstg.json"
-            if emitted.is_file():
-                shutil.move(str(emitted), str(closure_dir / out_name))
-            else:
-                skipped.append(
-                    "%s (%s): frontend emitted no document"
-                    % (out_name, unit_id))
+            _run_producer(argv, timeout=300)
+            _accept_emitted(stage_dir / f"{mod_name}.jstg.json",
+                            out_name, unit_id, mod_name)
 
         def _build_oot_batch(
             unit_id: str, batch: list[tuple[str, str, Path, str]],
@@ -2146,9 +2482,11 @@ def ensure_testsuite_closure(build: Path | None = None,
                     targets.append(str(src) if src is not None else str(
                         _oot_module_dir(pkg_root, unit_id, mod_name)
                         / (mod_name.replace(".", "/") + ".hs")))
+            stage_dir = _new_stage()
             argv = [
                 str(frontend),
-                "--jstg-out", str(stage_out),
+                *_producer_libdir,
+                "--jstg-out", str(stage_dir),
                 *_oot_opt_flags(unit_id),
                 "-no-link",
                 "-this-unit-id", unit_id,
@@ -2162,21 +2500,17 @@ def ensure_testsuite_closure(build: Path | None = None,
                 *targets,
             ]
             try:
-                subprocess.run(argv, check=True, capture_output=True, text=True, timeout=600)
-            except subprocess.CalledProcessError as exc:
-                detail = ((exc.stderr or "") + (exc.stdout or ""))[-2000:]
+                _run_producer(argv, timeout=600)
+            except (subprocess.CalledProcessError, ValueError) as exc:
+                detail = ((getattr(exc, "stderr", None) or "")
+                          + (getattr(exc, "stdout", None) or ""))[-2000:]
                 if detail:
                     print("build_testsuite_closure: %s frontend refusal:\n%s"
                           % (unit_id, detail), file=sys.stderr)
                 raise
             for out_name, _unit, _src_root, mod_name in batch:
-                emitted = stage_out / f"{mod_name}.jstg.json"
-                if emitted.is_file():
-                    shutil.move(str(emitted), str(closure_dir / out_name))
-                else:
-                    skipped.append(
-                        "%s (%s): frontend emitted no document"
-                        % (out_name, _unit))
+                _accept_emitted(stage_dir / f"{mod_name}.jstg.json",
+                                out_name, _unit, mod_name)
 
         def _build_in_tree_batch(
             unit_id: str, batch: list[tuple[str, str, Path, str]]
@@ -2206,9 +2540,11 @@ def ensure_testsuite_closure(build: Path | None = None,
             # five generated `.hs`), then pinned src (plain `.hs` set).
             heap_i = ([f"-i{_ghc_heap_generated_build_dir()}"]
                       if unit_id == GHC_HEAP_UNIT else [])
+            stage_dir = _new_stage()
             batch_argv = [
                 str(frontend),
-                "--jstg-out", str(stage_out),
+                *_producer_libdir,
+                "--jstg-out", str(stage_dir),
                 "-O1",
                 "-no-link",
                 "-this-unit-id", unit_id,
@@ -2223,15 +2559,10 @@ def ensure_testsuite_closure(build: Path | None = None,
                 "-outputdir", str(obj_dir),
                 *targets,
             ]
-            subprocess.run(batch_argv, check=True, capture_output=True, text=True, timeout=600)
+            _run_producer(batch_argv, timeout=600)
             for out_name, _unit, _src, mod_name in batch:
-                emitted = stage_out / f"{mod_name}.jstg.json"
-                if emitted.is_file():
-                    shutil.move(str(emitted), str(closure_dir / out_name))
-                else:
-                    skipped.append(
-                        "%s (%s): frontend emitted no document"
-                        % (out_name, _unit))
+                _accept_emitted(stage_dir / f"{mod_name}.jstg.json",
+                                out_name, _unit, mod_name)
 
         # In-tree units whose modules share same-unit imports must compile
         # as one batch (recorded same-unit hashes are then self-consistent
@@ -2311,7 +2642,15 @@ def ensure_testsuite_closure(build: Path | None = None,
                         (out_name, unit_id, src_root, mod_name)
                     )
                     continue
-                _build_plain(out_name, unit_id, src_root, hs_path, mod_name)
+                try:
+                    _build_plain(out_name, unit_id, src_root, hs_path, mod_name)
+                except _skip_refusals:
+                    skipped.append(
+                        "%s (%s): frontend refused %s"
+                        % (out_name, unit_id, mod_name))
+                    print("build_testsuite_closure: skipped %s (%s): "
+                          "frontend refused %s"
+                          % (out_name, unit_id, mod_name), file=sys.stderr)
                 continue
             # Out-of-tree package (array/deepseq): batch per unit below.
             oot_root = _oot_src_root(unit_id, src_rel, mod_name,
@@ -2332,7 +2671,7 @@ def ensure_testsuite_closure(build: Path | None = None,
                 print("build_testsuite_closure: skipped %s" % line,
                       file=sys.stderr)
         for unit_id, batch in oot_batches.items():
-            if unit_id not in OOT_HSC_UNITS:
+            if unit_id not in OOT_HSC_UNITS and driver != "exe-ghc":
                 _build_oot_batch(unit_id, batch)
                 continue
             # `.hsc` units (unix/directory/process): one batch failure
@@ -2341,13 +2680,13 @@ def ensure_testsuite_closure(build: Path | None = None,
             # every failure loudly on stderr, keep what emitted.
             try:
                 _build_oot_batch(unit_id, batch)
-            except subprocess.CalledProcessError:
+            except _producer_refusals:
                 print("build_testsuite_closure: %s batch failed; "
                       "retrying per module" % unit_id, file=sys.stderr)
                 for spec in batch:
                     try:
                         _build_oot_batch(unit_id, [spec], gen_specs=batch)
-                    except subprocess.CalledProcessError:
+                    except _producer_refusals:
                         skipped.append(
                             "%s (%s): frontend refused %s"
                             % (spec[0], unit_id, spec[3]))
@@ -2355,10 +2694,15 @@ def ensure_testsuite_closure(build: Path | None = None,
                               "frontend refused %s"
                               % (spec[0], unit_id, spec[3]),
                               file=sys.stderr)
+            else:
+                _retry_still_missing(
+                    [(s[0], unit_id, s[3], s) for s in batch],
+                    lambda spec, _u=unit_id, _b=batch:
+                        _build_oot_batch(_u, [spec], gen_specs=_b))
         for unit_id, batch in in_tree_batches.items():
             try:
                 _build_in_tree_batch(unit_id, batch)
-            except subprocess.CalledProcessError:
+            except _producer_refusals:
                 # w297 (ghc-heap): one unpreprocessable module must not
                 # crash the whole closure build nor lose its siblings;
                 # retry per module, report every refusal loudly.
@@ -2367,7 +2711,7 @@ def ensure_testsuite_closure(build: Path | None = None,
                 for spec in batch:
                     try:
                         _build_in_tree_batch(unit_id, [spec])
-                    except subprocess.CalledProcessError:
+                    except _producer_refusals:
                         skipped.append(
                             "%s (%s): frontend refused %s"
                             % (spec[0], unit_id, spec[3]))
@@ -2375,6 +2719,10 @@ def ensure_testsuite_closure(build: Path | None = None,
                               "frontend refused %s"
                               % (spec[0], unit_id, spec[3]),
                               file=sys.stderr)
+            else:
+                _retry_still_missing(
+                    [(s[0], unit_id, s[3], s) for s in batch],
+                    lambda spec, _u=unit_id: _build_in_tree_batch(_u, [spec]))
 
         internal_targets: list[tuple[str, str, Path, Path | None]] = []
         gen_build_dir: Path | None = None
@@ -2408,7 +2756,15 @@ def ensure_testsuite_closure(build: Path | None = None,
                             "%s (ghc-internal): generated-only module "
                             "%s has no source" % (out_name, mod_name))
                         continue
-                    _build_plain(out_name, "ghc-internal", src_root, hs_path, mod_name)
+                    try:
+                        _build_plain(out_name, "ghc-internal", src_root, hs_path, mod_name)
+                    except _skip_refusals:
+                        skipped.append(
+                            "%s (ghc-internal): frontend refused %s"
+                            % (out_name, mod_name))
+                        print("build_testsuite_closure: skipped %s "
+                              "(ghc-internal): frontend refused %s"
+                              % (out_name, mod_name), file=sys.stderr)
             else:
                 # Generated-first sources (a .hsc module would only exist
                 # preprocessed under the generated build dir).
@@ -2422,10 +2778,15 @@ def ensure_testsuite_closure(build: Path | None = None,
                         targets.append(str(hs_path))
                     else:  # pragma: no cover -- filtered at collection
                         raise RuntimeError(f"no source for {mod_name}")
+                stage_dir = _new_stage()
                 argv = [
                     str(frontend),
-                    "--ghc-libdir", recipe["ghc_libdir"],
-                    "--jstg-out", str(stage_out),
+                    # Unified route: the single --ghc-libdir from
+                    # _producer_libdir; java lane: the recipe libdir
+                    # exactly as before (never both).
+                    *(_producer_libdir if driver == "exe-ghc"
+                      else ["--ghc-libdir", recipe["ghc_libdir"]]),
+                    "--jstg-out", str(stage_dir),
                     # -O1 matches the .build/boot-archive/docs profile so
                     # interface hashes agree with the boot documents.
                     "-O1",
@@ -2444,15 +2805,21 @@ def ensure_testsuite_closure(build: Path | None = None,
                     "-outputdir", str(obj_dir),
                     *targets,
                 ]
-                subprocess.run(argv, check=True, capture_output=True, text=True, timeout=600)
-                for out_name, mod_name, _src_root, _hs_path in internal_targets:
-                    emitted = stage_out / f"{mod_name}.jstg.json"
-                    if emitted.is_file():
-                        shutil.move(str(emitted), str(closure_dir / out_name))
-                    else:
+                try:
+                    _run_producer(argv, timeout=600)
+                except _skip_refusals:
+                    for out_name, mod_name, _src_root, _hs_path in internal_targets:
                         skipped.append(
-                            "%s (ghc-internal): frontend emitted no document"
-                            % out_name)
+                            "%s (ghc-internal): frontend refused %s"
+                            % (out_name, mod_name))
+                        print("build_testsuite_closure: skipped %s "
+                              "(ghc-internal): frontend refused %s"
+                              % (out_name, mod_name), file=sys.stderr)
+                else:
+                    for out_name, mod_name, _src_root, _hs_path in internal_targets:
+                        _accept_emitted(
+                            stage_dir / f"{mod_name}.jstg.json",
+                            out_name, "ghc-internal", mod_name)
     # Newly compiled documents stand as emitted: every module is compiled
     # at -O1 against the installed -O1 `.hi` interfaces, so the recorded
     # dependency hashes already agree with the boot documents (Main.agree).
@@ -2461,6 +2828,39 @@ def ensure_testsuite_closure(build: Path | None = None,
     # unemitted spec (or still-missing expected document) withholds the
     # stamp so the next run rebuilds, while emitted partial documents
     # are retained on disk untouched.
+    if driver == "exe-ghc":
+        # Fail closed on incomplete unified generation: a recipe
+        # fingerprint mismatch after build (exe, pinned oracle,
+        # libdir/settings contents or this builder changed under the
+        # build), any skipped/refused/unemitted spec, or any missing
+        # expected document raises ValueError. Partial documents and
+        # producer evidence on disk are preserved; no stamp is written.
+        _fp_after = unified_producer_fingerprint(_exe_fp, _unified_libdir)
+        if built_fingerprint is None or _fp_after != built_fingerprint:
+            raise ValueError(
+                "incomplete unified generation in testsuite closure: "
+                "recipe fingerprint mismatch after build (before=%s, "
+                "after=%s); partial documents retained, frontend stamp "
+                "withheld" % (built_fingerprint, _fp_after))
+        _missing_after = _missing_closure_docs(
+            closure_dir, expected_unified_docs(boot_modules))
+        if skipped or _missing_after:
+            raise ValueError(
+                "incomplete unified generation in testsuite closure: "
+                "%d skipped/refused/unemitted spec(s), %d missing "
+                "document(s) (%s); frontend stamp withheld, partial "
+                "documents retained"
+                % (len(skipped), len(_missing_after),
+                   ", ".join(_missing_after[:10])))
+        try:
+            (closure_dir / FRONTEND_STAMP_NAME).write_text(
+                built_fingerprint + "\n", encoding="utf-8")
+        except OSError as exc:
+            raise ValueError(
+                "incomplete unified generation in testsuite closure: "
+                "frontend stamp write failed: %s; partial documents "
+                "retained" % exc) from exc
+        return closure_dir
     _expected = [spec[0] for spec in work + rebuild_specs]
     _complete = not skipped and all(
         (closure_dir / name).is_file() for name in _expected)

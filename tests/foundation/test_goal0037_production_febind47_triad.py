@@ -1,25 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Goal 0037 febind47 triad: exe-ghc stamp binds frontend+exe+recipe.
+"""Retain dual-provider fingerprint checks across the unified GHC cutover.
 
-Regression: under ``exe-ghc`` the closure stamp hashed only the stage1
-binary, although the documents are emitted by the bootstrap
-``ghc-jvm-frontend``. A frontend fix (e.g. duplicate OsPath binders)
-therefore never invalidated present-but-stale documents. Positive:
-identical providers keep a valid prebuilt tree a no-op. Negative:
-a missing required provider yields no fallback fingerprint, a rebuild
-under ``exe-ghc`` without the bootstrap frontend fails closed, and a
-partial generation never earns a stamp.
+A fixed bootstrap frontend used to leave duplicate-binder documents in a
+cache keyed only by stage1. Exercise both historical provider identities,
+then prove the new route accepts only the unified producer and recipe.
 """
 from __future__ import annotations
 
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_testsuite_closure as btc  # noqa: E402
+import closure_fixture72 as fx  # noqa: E402
 
 
 def _w(p: Path, s: str) -> Path:
@@ -76,18 +74,20 @@ class CombinedFingerprintTriad(unittest.TestCase):
 
 
 class EnsureRouteTriad(unittest.TestCase):
+    def setUp(self):
+        oracle = tempfile.TemporaryDirectory()
+        self.addCleanup(oracle.cleanup)
+        self.lib = Path(oracle.name) / "lib"
+        self.lib.mkdir()
+        self.enterContext(patch.object(btc, "PINNED_GHC", self.lib.parent / "bin/ghc"))
+
     def _prebuilt_tree(self, build: Path, fe_bytes: str):
         fe = _w(build / "boot-archive/frontend/bin/ghc-jvm-frontend", fe_bytes)
         exe = _w(build / "stage1-ghc", "stage1-v1")
-        cdir = build / "testsuite-closure"
-        cdir.mkdir(parents=True, exist_ok=True)
-        for out_name, _u, _s, _m in btc.CLOSURE_SPECS:
-            _w(cdir / out_name, "prebuilt\n")
-        for markers in btc.OOT_REQUIRED_CONTENT.values():
-            for fname, needle in markers:
-                with (cdir / fname).open("a", encoding="utf-8") as fh:
-                    fh.write(needle + "\n")
-        fp = btc.frontend_fingerprint(fe, exe=exe)
+        cdir = fx.write_closure_tree(build / "testsuite-closure",
+                                      btc.CLOSURE_SPECS,
+                                      btc.OOT_REQUIRED_CONTENT)
+        fp = btc.unified_producer_fingerprint(exe)
         (cdir / btc.FRONTEND_STAMP_NAME).write_text(fp + "\n", encoding="utf-8")
         return fe, exe, cdir, fp
 
@@ -105,39 +105,37 @@ class EnsureRouteTriad(unittest.TestCase):
                         if s[3] not in btc.DRIVER_VENDORED_CLOSURE_MODULES)
             self.assertTrue((cdir / kept).is_file())
 
-    def test_negative_rebuild_without_frontend_fails_closed(self):
+    def test_negative_missing_producer_or_libdir(self):
         with tempfile.TemporaryDirectory() as td:
             build = Path(td)
-            exe = _w(build / "stage1-ghc", "stage1-v1")
-            with self.assertRaises(ValueError):
-                btc.ensure_testsuite_closure(
-                    build=build, backend_driver="exe-ghc", exe_ghc=exe)
-            # Legacy java-compiler clean-checkout no-op is preserved.
-            out = btc.ensure_testsuite_closure(
-                build=build, backend_driver="java-compiler")
-            self.assertEqual(out, build / "testsuite-closure")
+            fe, exe, cdir, _ = self._prebuilt_tree(build, "bootstrap")
+            stamp = cdir / btc.FRONTEND_STAMP_NAME
+            stamp.write_text(btc.frontend_fingerprint(fe, exe=exe) + "\n")
+            with patch.object(btc, "PINNED_SOURCE", build / "missing"):
+                with self.assertRaisesRegex(ValueError, "source tree"):
+                    btc.ensure_testsuite_closure(build, "exe-ghc", exe)
+            self.lib.rmdir()
+            with self.assertRaisesRegex(ValueError, "libdir"):
+                btc.ensure_testsuite_closure(build, "exe-ghc", exe)
+            exe.unlink()
+            with self.assertRaisesRegex(ValueError, "stage1"):
+                btc.ensure_testsuite_closure(build, "exe-ghc", exe)
+            out = btc.ensure_testsuite_closure(build / "empty", "java-compiler")
+            self.assertEqual(out, build / "empty/testsuite-closure")
 
     def test_regression_partial_generation_earns_no_stamp(self):
         with tempfile.TemporaryDirectory() as td:
             build = Path(td)
-            fe = build / "boot-archive/frontend/bin/ghc-jvm-frontend"
-            _w(fe, "#!/bin/sh\nexit 0\n")
-            fe.chmod(0o755)
-            exe = _w(build / "stage1-ghc", "stage1-v1")
+            exe = _w(build / "stage1-ghc", "#!/bin/sh\nexit 0\n")
+            exe.chmod(0o755)
             cdir = build / "testsuite-closure"
-            cdir.mkdir(parents=True, exist_ok=True)
-            stale = cdir / "base-4.22.0.0_Data.List.jstg.json"
-            stale.write_text("stale-duplicate-binders\n", encoding="utf-8")
-            if btc.PINNED_SOURCE.is_dir():
-                btc.ensure_testsuite_closure(
-                    build=build, backend_driver="exe-ghc", exe_ghc=exe)
-                self.assertFalse((cdir / btc.FRONTEND_STAMP_NAME).exists())
-                self.assertEqual(stale.read_text(encoding="utf-8"),
-                                 "stale-duplicate-binders\n")
-            else:
-                with self.assertRaises(ValueError):
-                    btc.ensure_testsuite_closure(
-                        build=build, backend_driver="exe-ghc", exe_ghc=exe)
+            stale = _w(cdir / "base-4.22.0.0_Data.List.jstg.json", "stale-duplicate-binders\n")
+            specs = [spec for spec in btc.CLOSURE_SPECS if spec[0] == stale.name]
+            self.assertEqual(len(specs), 1)
+            with patch.object(btc, "CLOSURE_SPECS", specs), self.assertRaises(ValueError):
+                btc.ensure_testsuite_closure(build, "exe-ghc", exe)
+            self.assertFalse((cdir / btc.FRONTEND_STAMP_NAME).exists())
+            self.assertEqual(stale.read_text(encoding="utf-8"), "stale-duplicate-binders\n")
 
 
 if __name__ == "__main__":

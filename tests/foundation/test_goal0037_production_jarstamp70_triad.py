@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""jarstamp70 triad: production-companion gate in build_testsuite_closure_jar.
+
+Regression: on the real companion exe lane a cold/partial closure
+could be reused or rebuilt under a matching digest with no fresh
+unified producer stamp, missing required documents, or silently
+absent vendored documents. The gate now fails closed before any
+reuse/build, naming the exact missing items; no count is asserted.
+"""
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import build_testsuite_closure as closure  # noqa: E402
+import build_testsuite_closure_jar as jar  # noqa: E402
+
+if __package__:
+    from .test_goal0037_production_cedges71_triad import shaped_doc
+else:
+    from test_goal0037_production_cedges71_triad import shaped_doc
+
+PANIC = "GHC.Internal.Prim.Panic"
+MEM = "GHC.Internal.System.Mem"
+MONAD = "GHC.Internal.Control.Monad"
+FIRST_SPEC = "GHC.Internal.Conc.Bound.jstg.json"  # pinned corpus row 1
+
+
+class Jarstamp70Triad(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.closure_dir = self.dir / "closure"
+        self.closure_dir.mkdir()
+        self.libdir = self.dir / "libdir"
+        self.libdir.mkdir()
+        self.exe = self.dir / "ghc"
+        self.exe.write_bytes(b"fake-exe")
+        oracle = self.dir / "pinned-ghc"
+        oracle.write_bytes(b"oracle")
+        self.enterContext(patch.object(closure, "PINNED_GHC", oracle))
+        fingerprint = closure.unified_producer_fingerprint(self.exe, self.libdir)
+        self.assertIsNotNone(fingerprint)
+        (self.closure_dir / closure.FRONTEND_STAMP_NAME).write_text(
+            fingerprint + "\n", encoding="utf-8")
+        self.expected = sorted(closure.expected_unified_docs(set()))
+        self.assertIn(FIRST_SPEC, self.expected)
+        for name in self.expected:
+            shaped_doc(self.dir / name)
+        self.companion = {PANIC}
+        self.vendored = [self.dir / f"{MEM}.jstg.json",
+                         self.dir / f"{MONAD}.jstg.json", self.dir / f"{PANIC}.jstg.json"]
+
+    def gate(self, present=None, vendored=None, companion=None, exe=None):
+        return jar.production_companion_refusals(
+            closure_dir=self.closure_dir, exe_path=exe or self.exe,
+            boot_docs=[], present_docs=present if present is not None else
+            [self.dir / n for n in self.expected],
+            vendored_docs=vendored if vendored is not None else self.vendored,
+            companion_modules=companion if companion is not None else self.companion,
+            libdir=self.libdir)
+
+    def test_positive_full_set_fresh_stamp_passes(self):
+        self.assertEqual(self.gate(), [])
+
+    def test_positive_companion_provided_vendored_not_required(self):
+        # No arithmetic: a reachable vendored module provided by the
+        # companion drops out of the on-disk requirement by module.
+        only_monad = [self.vendored[1]]
+        self.assertEqual(
+            self.gate(vendored=only_monad, companion={PANIC, MEM}), [])
+
+    def test_regression_missing_doc_named_exactly(self):
+        present = [self.dir / n for n in self.expected if n != FIRST_SPEC]
+        self.assertEqual(self.gate(present=present),
+                         [f"missing-doc:{FIRST_SPEC}"])
+
+    def test_regression_absent_stamp_refuses(self):
+        (self.closure_dir / closure.FRONTEND_STAMP_NAME).unlink()
+        problems = self.gate()
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("producer-stamp:absent-or-unreadable"))
+
+    def test_negative_stale_stamp_refuses(self):
+        (self.closure_dir / closure.FRONTEND_STAMP_NAME).write_text(
+            "0" * 64 + "\n", encoding="utf-8")
+        problems = self.gate()
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("producer-stamp:stale"))
+
+    def test_negative_unreadable_stamp_refuses(self):
+        stamp = self.closure_dir / closure.FRONTEND_STAMP_NAME
+        stamp.unlink()
+        stamp.mkdir()
+        problems = self.gate()
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("producer-stamp:absent-or-unreadable"))
+
+    def test_negative_unavailable_fingerprint_refuses(self):
+        problems = self.gate(exe=self.dir / "no-such-exe")
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("producer-stamp:unavailable"))
+
+    def test_negative_missing_vendored_named_exactly(self):
+        self.assertEqual(self.gate(vendored=[self.vendored[1]]),
+                         [f"missing-vendored-doc:{MEM}.jstg.json"])
+
+    def test_negative_companion_without_panic_refuses(self):
+        problems = self.gate(companion=set())
+        self.assertIn(f"missing-panic:{PANIC} not provided by the "
+                      "production boot companion", problems)
+
+    def test_negative_duplicate_module_refuses(self):
+        present = [self.dir / n for n in self.expected]
+        present.append(shaped_doc(self.dir / f"ghc-internal-9.1401_{FIRST_SPEC}"))
+        problems = self.gate(present=present)
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith(
+            "duplicate-module:GHC.Internal.Conc.Bound"))
+
+
+if __name__ == "__main__":
+    unittest.main()
