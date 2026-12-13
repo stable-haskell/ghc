@@ -195,6 +195,9 @@ productionRtsMembers =
   , ("ghcjvm/rts/Info", "initPackedInfos",
       "(Lghcjvm/rts/Code;[Lghcjvm/rts/Info;Ljava/lang/String;Ljava/lang/String;I)V")
   , ("ghcjvm/rts/Info", "tag", "I")
+  , ("ghcjvm/rts/Info", "chargeBytes", "J")
+  , ("ghcjvm/rts/AllocationCharge", "chargeAfterSuccess",
+      "(Lghcjvm/rts/Fiber;J)V")
   , ("ghcjvm/rts/Fiber", "<init>", "(JIZ)V")
   , ("ghcjvm/rts/Fiber", "w", "[J")
   , ("ghcjvm/rts/Fiber", "r", "[Ljava/lang/Object;")

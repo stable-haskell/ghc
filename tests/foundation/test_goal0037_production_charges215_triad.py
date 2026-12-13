@@ -7,9 +7,9 @@ Regression: production lowering emitted every Con factory with no
 AllocationCharge, so the counter moved never. Positive (+): exact
 per-shape deltas -- mkCons 48 (R2 (:) x2 @24B), mkInt 16 (box seam,
 cached and fresh), mkNil 0 (C0 static), mkPair 24, mkT3 32 (make),
-mkW2 24 -- with produced refs/fields intact. Negative (-): ill-typed
-source and truncated jar refuse fail-closed, absent binding reported,
-exactly one chargeAfterSuccess site in lowerConValue."""
+mkW2 24 -- with produced refs/fields intact. Negative (-): ill-typed source
+and truncated jar refuse fail-closed, absent binding Linker-refused, exactly
+one chargeAfterSuccess site in lowerConValue."""
 from __future__ import annotations
 import json, os, shutil, subprocess, sys, tempfile, unittest, zipfile
 from pathlib import Path
@@ -80,6 +80,8 @@ public class ChargeProbe {
           Fiber f = run(i, -7L, 9L, null, null, null); Con c = (Con) f.r[0];
           ck(f.allocCounter.get() == -24, "W2 must charge 24, got " + f.allocCounter.get());
           ck(c.word(0) == -7 && c.word(1) == 9, "W2 payload"); }
+        case "absent" -> { try { linker.link("ChargeMod", "absentBinding", 0, List.of(), List.of("lifted")); throw new AssertionError("absent binding linked"); }
+          catch (Linker.Refused r) { ck("no exported binding ChargeMod.absentBinding".equals(r.getMessage()), "absent refusal: " + r.getMessage()); } }
         default -> throw new AssertionError("INFO-MISSING ChargeMod." + a[0]);
       }
       System.out.println("CHARGES-OK " + a[0]);
@@ -139,8 +141,7 @@ class Charges215TriadTest(unittest.TestCase):
         good = (self.cwd / "charges.jar").read_bytes(); (self.cwd / "trunc.jar").write_bytes(good[:len(good) // 2])
         res = self.java_raw("LoaderProbe", "trunc.jar", "hs/main/ChargeMod")
         self.assertNotEqual(res.returncode, 0, res.stdout); self.assertNotIn(b"LOADER-OK", res.stdout)
-        res = self.java_raw("ghcjvm.rts.ChargeProbe", "absent")
-        self.assertNotEqual(res.returncode, 0, res.stdout)
+        self.assertEqual(self.java("ghcjvm.rts.ChargeProbe", "absent").strip(), "CHARGES-OK absent")  # probe asserts exact Linker.Refused
         src = (ROOT / "native-hs/mstg/JvmProductionLower.hs").read_text(encoding="utf-8")
         body = src[src.index("lowerConValue ::"):src.index("lowerConValue ::") + 9000]
         self.assertEqual(body.count('"chargeAfterSuccess"'), 1, "exactly one post-success charge site")
