@@ -4516,18 +4516,100 @@ def _verbosity_level(argv: list[str]) -> int | None:
 # keeps progress for ``--make`` unless the last verbosity is ``0``,
 # and strips it in every other quiet case -- stock emission, not a
 # new normaliser (INV-TEST-003: no golden or threshold is touched).
+# Note [Back214 production Backpack progress is golden-pinned]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Stock ``ghc --backpack`` emits the same anchored ``Processing`` /
+# ``Compiling`` progress as ``--make`` (the pinned ``doBackpack``
+# lane writes it to stdout), and the backpack goldens pin those
+# bytes literally -- but the translated production argv heads
+# ``--backpack`` with neither ``--make`` nor ``-v``, so the quiet
+# strip deleted them on both streams. The keep predicate therefore
+# also recognises exactly the real production typecheck shape
+# :func:`_is_production_backpack_typecheck`: the cold production
+# argv ``main`` hands :func:`run_compiler_and_forward` is
+# ``[sandbox, -f, profile, exe, --backpack, --target=jvm,
+# --rts-abi=production, --boot-jar, <boot>, <stem>.bkp,
+# -outputdir, <stem>.out, -fno-code, ...]`` (the
+# ``unified_testsuite_argv.production_argv`` prefix), while the
+# warm/direct route hands the same translated shape unprefixed
+# (head ``--backpack``, or right after a bare compiler token).
+# The pre-translation native forwarded shape (``-O0`` ahead of
+# ``--backpack``, no production prefix tokens) and every
+# misplaced, duplicated, stem-mismatched or trailing-positional
+# variant never match and keep the default strip. This only
+# stops stripping the compiler's own bytes: it synthesises
+# nothing (:func:`_align_make_progress` still requires ``--make``,
+# so no ``Linking`` line is ever generated here), and the last
+# verbosity still wins (``-v0`` strips, ``-v>0`` keeps).
+def _is_production_backpack_typecheck(argv: list[str]) -> bool:
+    """True only for the exact translated production Backpack door.
+
+    Anchored as in Note [Back214 production Backpack progress is
+    golden-pinned]: ``--backpack`` at the head of the translated
+    argv (warm/direct), right after a bare compiler token, or
+    right after the cold sandbox prefix, followed by the exact
+    ``--target=jvm --rts-abi=production --boot-jar <boot>
+    <stem>.bkp -outputdir <stem>.out -fno-code`` sequence, with
+    no mode/duplicate token or bare positional trailing it.
+    """
+    if not all(isinstance(arg, str) for arg in argv):
+        return False
+    if argv.count('--backpack') != 1:
+        return False
+    index = argv.index('--backpack')
+    anchored = index == 0 or (
+        index == 1 and bool(argv[0]) and not argv[0].startswith('-')) or (
+        index == 4 and bool(argv[0]) and not argv[0].startswith('-')
+        and argv[1] == '-f'
+        and bool(argv[2]) and not argv[2].startswith('-')
+        and bool(argv[3]) and not argv[3].startswith('-'))
+    if not anchored or len(argv) < index + 9:
+        return False
+    if argv[index + 1:index + 4] != ['--target=jvm', '--rts-abi=production',
+                                     '--boot-jar']:
+        return False
+    boot, recipe = argv[index + 4], argv[index + 5]
+    if not boot or boot.startswith('-') \
+            or any(c in boot for c in '\0\r\n\t'):
+        return False
+    stem = recipe[:-4] if recipe.endswith('.bkp') else ''
+    if not stem or '/' in recipe or '\\' in recipe \
+            or any(c in recipe for c in '\0\r\n \t'):
+        return False
+    if argv[index + 6] != '-outputdir' or argv[index + 7] != stem + '.out' \
+            or argv[index + 8] != '-fno-code':
+        return False
+    tail = index + 9
+    while tail < len(argv):
+        token = argv[tail]
+        if token == '-package':
+            if tail + 1 >= len(argv):
+                return False
+            tail += 2
+            continue
+        if token in ('--make', '-c', '-o', '--backpack', '-fno-code',
+                     '-outputdir') or not token.startswith('-'):
+            return False
+        tail += 1
+    return True
+
+
 def _keep_make_progress(argv: list[str]) -> bool:
     """True when stock GHC would emit ``[N of M]`` progress for ``argv``.
 
     Explicit ``-v>0`` (last-wins, bare ``-v`` counts) always keeps;
-    under ``--make`` progress is kept unless the last verbosity is
-    ``0`` (absent counts as kept, matching stock ``--make``);
-    every other quiet shape (``-c``, link-only, ``-v0``) strips.
+    under ``--make``, and under the exact production ``--backpack``
+    typecheck shape (Note [Back214 production Backpack progress is
+    golden-pinned]), progress is kept unless the last verbosity is
+    ``0`` (absent counts as kept, matching stock emission);
+    every other quiet shape (``-c``, link-only, ``-v0``, native or
+    misplaced ``--backpack``) strips.
     """
     level = _verbosity_level(argv)
     if level is not None and level > 0:
         return True
-    return '--make' in argv and level != 0
+    return level != 0 and ('--make' in argv
+                            or _is_production_backpack_typecheck(argv))
 
 
 def strip_make_progress(data: bytes) -> bytes:
@@ -4794,8 +4876,11 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
     upstream driver compares against golden ``.stderr`` files (see
     Note [Adapter compile-mode make-progress stderr silence]).
     Progress is kept exactly where stock ``ghc`` emits it (``-v>0``,
-    or ``--make`` without ``-v0``; see Note [W265 multimod --make
-    progress is golden-pinned]) for the verbose/multimod goldens. The compiler's exit code is
+    ``--make`` without ``-v0``, or the exact production
+    ``--backpack`` typecheck shape without ``-v0``; see Notes
+    [W265 multimod --make progress is golden-pinned] and
+    [Back214 production Backpack progress is golden-pinned]) for the
+    verbose/multimod/backpack goldens. The compiler's exit code is
     preserved exactly; a signal death re-raises the same signal on
     this process so the caller (driver/timeout) observes it exactly
     as with ``execve``.
