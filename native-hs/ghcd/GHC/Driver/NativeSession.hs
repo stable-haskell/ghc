@@ -158,11 +158,13 @@ validateNoCodeArgs args
 -- admits only approved flag spellings before this session parses
 -- argv; pinned 'G.parseDynamicFlags' / 'G.parseTargetFiles' then
 -- validate them loudly (@.bkp@ classifies as a source there).
--- Recipe pragmas refuse via the pinned header reader
+-- Recipe pragmas are gated via the pinned header reader
 -- 'getOptionsFromFile' (the same call 'doBackpack' makes before
 -- reapplying them), checked BEFORE 'initializeSessionPlugins' so
 -- untrusted pragmas never reach host plugins: 'doBackpack' would
 -- otherwise let a recipe @OPTIONS_GHC@ re-enable a backend.
+-- Only 'backpackAllowedPragmaOptions' survive that gate.
+-- See Note [Backpack recipe pragma allowlist].
 -- Source errors: 'G.printException' in 'Ghc', exit 1.
 -- See Note [NativeSession mode dispatch].
 nativeBackpackTypecheck :: FilePath -> [String] -> IO ()
@@ -211,6 +213,81 @@ validBkpRecipe recipe
       [] -> False
   | otherwise = False
 
+-- Note [Backpack recipe pragma allowlist]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'getOptionsFromFile' (pinned @GHC.Parser.Header@) is the only
+-- header parser consulted here; no recipe text is scanned.
+-- 'checkExtension' turns each @LANGUAGE@ name into the exact token
+-- @-X\<name>@ after checking it against 'supportedLanguagePragmas',
+-- but the returned list flattens @LANGUAGE@, @OPTIONS_GHC@,
+-- @INCLUDE@ and doc-options into indistinguishable located strings,
+-- so a token's origin cannot be recovered from the list alone. The
+-- gate therefore validates that flattened list by exact token
+-- equality: every token must be one of
+-- 'backpackAllowedPragmaOptions', otherwise the whole list refuses
+-- with the pre-existing flag-bearing-pragma failure, before
+-- 'initializeSessionPlugins'. Exact equality fails closed on any
+-- @OPTIONS_GHC@ quoting or @=@ trickery that does not reproduce an
+-- admitted token byte-for-byte, and one disallowed token denies
+-- the entire mixed list.
+--
+-- Each admitted extension was reviewed against the pinned frontend
+-- source: it toggles parser, renamer or typechecker behaviour only
+-- (language editions; kind, type-class and type-family machinery;
+-- record and pattern grammar) and cannot load a plugin, run a
+-- Template Haskell or quasi-quote splice, invoke a preprocessor or
+-- other external program, or select a backend -- and
+-- 'backpackSession' has already forced @noBackend@\/@NoLink@
+-- regardless. Execution-adjacent extensions (@TemplateHaskell@,
+-- @QuasiQuotes@, @CApiFFI@, @MagicHash@, @CPP@) and every
+-- non-@-X@ token (@-f*@, @-F@, @-pgm*@, @-#include@,
+-- @-haddock-opts@) are absent from the list and refuse.
+-- 'doBackpack' re-parses the same file with the same pinned parser
+-- and reapplies only tokens that passed here.
+-- See Note [Backpack typecheck-only door].
+
+-- | Exact header-option tokens a @.bkp@ recipe may carry into
+-- 'doBackpack': reviewed parser\/typechecker-only @-X@ extensions.
+-- See Note [Backpack recipe pragma allowlist].
+backpackAllowedPragmaOptions :: [String]
+backpackAllowedPragmaOptions =
+  [ "-XAllowAmbiguousTypes"
+  , "-XConstraintKinds"
+  , "-XDataKinds"
+  , "-XDatatypeContexts"
+  , "-XDefaultSignatures"
+  , "-XDuplicateRecordFields"
+  , "-XFlexibleContexts"
+  , "-XFlexibleInstances"
+  , "-XFunctionalDependencies"
+  , "-XGADTs"
+  , "-XHaskell2010"
+  , "-XImpredicativeTypes"
+  , "-XIncoherentInstances"
+  , "-XKindSignatures"
+  , "-XMultiParamTypeClasses"
+  , "-XNoImplicitPrelude"
+  , "-XPatternSynonyms"
+  , "-XPolyKinds"
+  , "-XRank2Types"
+  , "-XRankNTypes"
+  , "-XRoleAnnotations"
+  , "-XScopedTypeVariables"
+  , "-XStandaloneKindSignatures"
+  , "-XTypeApplications"
+  , "-XTypeFamilies"
+  , "-XTypeOperators"
+  , "-XTypeSynonymInstances"
+  ]
+
+-- | Total exact-token gate over the flattened pinned-parser option
+-- list: admit only when every token is positively allowlisted
+-- (vacuously true for no pragmas, as before).
+-- See Note [Backpack recipe pragma allowlist].
+backpackPragmaOptionsAllowed :: [String] -> Bool
+backpackPragmaOptionsAllowed opts =
+  all (`elem` backpackAllowedPragmaOptions) opts
+
 backpackSession :: FilePath -> [String] -> G.Ghc ()
 backpackSession recipe rest = do
   env0 <- getSession
@@ -232,7 +309,7 @@ backpackSession recipe rest = do
     (do
       (_pw, srcOpts) <- liftIO $ getOptionsFromFile (initParserOpts df3)
                           (supportedLanguagePragmas df3) recipe
-      when (not (null srcOpts)) $
+      unless (backpackPragmaOptionsAllowed (map unLoc srcOpts)) $
         liftIO (failBkp "refuses flag-bearing pragmas in the .bkp recipe")
       initializeSessionPlugins
       doBackpack [recipe])
