@@ -115,8 +115,11 @@ main = do
     (mkMod "capi" "unsafe" fstatatL statArgs ["int32"] statFormals)
   expectLeft "fchmodat-ccall-twin"
     (mkMod "ccall" "safe" fchmodatL chmodArgs ["int32"] chmodFormals)
-  expectLeft "unix-unsafe-utimensat"
+  expectCall "unix-unsafe-utimensat"
     (mkMod "capi" "unsafe" unixUtimensatL timesArgs ["int32"] timesFormals)
+    ["ghcjvm/rts/PosixFdOps", "utimensat", "(JLghcjvm/rts/Addr;Lghcjvm/rts/Addr;J)I"]
+  expectLeft "unix-safe-utimensat"
+    (mkMod "capi" "safe" unixUtimensatL timesArgs ["int32"] timesFormals)
   -- (-) wrong result rep, short arity, non-token state.
   expectLeft "wrong-result-rep"
     (mkMod "capi" "safe" fstatatL statArgs ["int64"] statFormals)

@@ -14,14 +14,8 @@
 --   on the int lane.
 -- * Negative: malformed state token, wrong result signature,
 --   missing trailing token, missing status-cell argument, the
---   safe/capi twins, and @fork@ (no leg: this row only reaps
---   existing children) refuse fail-closed.
---
--- Integration note: positives require the integrator hookup of
--- 'foreignWaitPid' dispatch in 'JvmProductionLower' (not run
--- this wave). Standalone once wired:
--- ghc --make -inative-hs/mstg -inative-hs/driver -inative-hs/jstg
--- JvmProductionWaitpidcallCheck.hs
+--   safe/capi twins, and malformed fork calls refuse fail-closed.
+--   The exact foreign fork shape reaches only the target's ENOSYS leg.
 module Main (main) where
 import Control.Monad (unless)
 import Data.Char (ord)
@@ -116,11 +110,20 @@ main = do
   expectLeft "missing-status" (mkMod (fs "ccall" "unsafe" "waitpid")
     [MVarArg fId, MVarArg oId, MVarArg sId]
     ["int32"] [fBind, oBind, stBind] "int32" "x")
-  -- (-) safe and capi twins and fork stay refused.
+  -- (-) Safe and capi twins stay refused.
   expectLeft "safe-waitpid" (mkMod (fs "ccall" "safe" "waitpid") waitArgs
     ["int32"] waitBinds "int32" "x")
   expectLeft "capi-waitpid" (mkMod (fs "capi" "unsafe" "waitpid") waitArgs
     ["int32"] waitBinds "int32" "x")
-  expectLeft "fork-no-leg" (mkMod (fs "ccall" "unsafe" "fork")
-    [MVarArg sId] ["int32"] [stBind] "int32" "x")
+  -- The boot contract includes an unavailable-syscall response for fork.
+  -- PosixForkStatusCheck verifies -1 and ENOSYS. It must never route to
+  -- waitpid or to the Haskell thread primitive.
+  let forkM = mkMod (fs "ccall" "unsafe" "fork")
+        [MVarArg sId] ["int32"] [stBind] "int32" "x"
+  expectCall "fork-unavailable" forkM ["ghcjvm/rts/PosixPidOps", "fork", "()I"]
+  case runMod forkM of
+    Right prog | not (any (`hasUtf8` prog) ["waitpid", "ghcjvm/rts/ForkOps"]) -> pure ()
+    _ -> failCheck "foreign fork misrouted"
+  expectLeft "fork-extra-args" (mkMod (fs "ccall" "unsafe" "fork")
+    waitArgs ["int32"] waitBinds "int32" "x")
   putStrLn "JvmProductionWaitpidcallCheck: ok"

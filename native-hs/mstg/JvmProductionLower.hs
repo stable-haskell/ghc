@@ -56,6 +56,9 @@ module JvmProductionLower
   , lowerProductionProgram
   , lowerProductionArchive
   , lowerProductionArchiveWith
+  , lowerProductionArchiveWithTimed
+  , ArchiveTimer (..)
+  , archiveTimingEvent
   , productionModuleClass
   , packageProductionLink
   , closureCoverage
@@ -64,7 +67,8 @@ module JvmProductionLower
 import Control.Applicative ((<|>))
 import qualified Data.Bifunctor as Bifunctor
 import Data.Bits (shiftR, (.&.))
-import Data.Char (ord)
+import Data.Char (isAlphaNum, ord)
+import Data.Functor.Identity (Identity (..))
 import Data.Int (Int64)
 import Data.List (sort, sortOn)
 import Data.Word (Word8)
@@ -1470,6 +1474,14 @@ lowerProductionProgram mods entry = do
   entryPlan <- case filter ((== modName) . mstgName . mpModule) plans of
     [] -> Left ("production-rts: entry module not linked: " ++ modName)
     (p : _) -> Right p
+  -- A refused entry fails with its precise refusal text (see
+  -- Note [ForkProcess library-mode refusal]), never as a
+  -- missing binding and never as a stubbed entry.
+  case [reason | (ident, reason, _) <- mpRefused entryPlan
+                , miName ident == bindName] of
+    (reason : _) -> Left ("production-rts: entry " ++ entry
+      ++ " is refused: " ++ reason ++ " (" ++ closureCoverage ++ ")")
+    [] -> Right ()
   entryBind <- case filter ((== bindName) . miName . cbIdent) (mpBinds entryPlan) of
     [] -> Left ("production-rts: entry binding not linked: " ++ entry)
     (b : _) -> Right b
@@ -1514,37 +1526,196 @@ lowerProductionArchive = lowerProductionArchiveWith []
 -- identities there and pinned boot rows never mask a miss; when it
 -- is empty the same-run\/pinned behaviour is preserved exactly.
 lowerProductionArchiveWith :: [LM.Manifest] -> [MstgModule] -> Either String ([(String, BS.ByteString)], BS.ByteString)
-lowerProductionArchiveWith _archive [] = Left "production-rts: no boot modules"
-lowerProductionArchiveWith archive modules = do
-  plans <- planProgramWith archive modules
-  mapM_ checkExecutable [cb | plan <- plans, cb <- mpBinds plan]
-  manifests <- mapM planManifest plans
-  let texts = map LM.encodeManifest manifests
-  mapM_ checkManifestRoundTrip (zip3 plans manifests texts)
-  classes <- mapM (lowerModuleClass plans) plans
-  let docs = [(mpOwner plan ++ ".link.json", utf8Encode t) | (plan, t) <- zip plans texts]
-  jar <- productionJarWith (docs ++ [(n ++ ".class", bytes) | (n, bytes) <- classes]) Nothing
-  pure (classes, jar)
-  where
-    -- Executable top-level binds are reentrant functions with at
-    -- least one formal, or lifted CAFs (see Note [Top-level lifted
-    -- CAF definition]). A CAF is never encoded as a zero-arity
-    -- FUNCTION: the Linker refuses a KindCaf label that does not
-    -- name a THUNK info.
-    checkExecutable cb
-      | isLiftedCafBind cb = Right ()
-      | otherwise = case cbRhs cb of
-          -- Saturated join points lifted to top level carry their
-          -- former captures as explicit parameters. Qualified global
-          -- references remain in the free list and need no environment.
-          MClosure update _ free (_:_) _ _ _
-            | update `elem` ["reentrant", "jumped-to"]
-            , cbArity cb > 0, all qualifiedGlobal free -> Right ()
-          _ -> Left ("production-rts: unsupported top-level closure " ++ show (cbIdent cb))
+lowerProductionArchiveWith archive modules =
+  runIdentity (lowerProductionArchiveWithTimed noopArchiveTimer archive modules)
 
-    qualifiedGlobal ident = case (miUnit ident, miModule ident) of
-      (Just _, Just _) -> True
-      _ -> False
+-- Note [Archive phase timing (instrumentation only)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The 424-module production archive run
+-- (@exe:ghc --target=jvm --rts-abi=production --boot-archive
+-- --boot-jar boot.jar -j1 -o closure.jar *.jstg.json@) hit the
+-- 1260s CPU wall with no phase attribution. This slice adds
+-- opt-in timing ONLY: no algorithm, ordering, or output change.
+-- 'lowerProductionArchiveWithTimed' is the single orchestration
+-- of the original pure pipeline (@planProgramWith@ ->
+-- executable check -> @planManifest@/@encodeManifest@ ->
+-- @checkManifestRoundTrip@ -> per-module @lowerModuleClass@ ->
+-- @productionJarWith@ assembly); the pure API above is that same
+-- core run in 'Identity' with a no-op timer, so there is exactly
+-- one pipeline. The @IO@ caller (@GhcdMain.compileJvmArchiveWith@,
+-- gated by @GHC_JVM_ARCHIVE_TIMING=1@) supplies a
+-- @GHC.Clock.getMonotonicTimeNSec@ clock and a flushing stderr
+-- sink. Each phase emits one @start@ line BEFORE its work and
+-- one @end@ line after, both flushed by the sink, so start lines
+-- survive a later timeout kill. @classes@ is per module (@owner=@
+-- plus strict @BS.length@ byte count on @end@); @verification@
+-- is timed by the @IO@ caller around
+-- @assertNoBridgeRt@/@verifyProductionAbiClasses@. Event lines
+-- are built by 'archiveTimingEvent': fixed literals plus a
+-- sanitized, length-bounded owner, so user text can never inject
+-- a second line. Default (timer unused) stderr stays clean.
+-- See Note [Archive phase timing (instrumentation only)].
+
+-- | Clock (monotonic nanoseconds) and one-line sink for
+-- 'lowerProductionArchiveWithTimed'. The sink receives exactly
+-- one bounded line per event and must flush if later phases are
+-- to survive a timeout.
+data ArchiveTimer m = ArchiveTimer
+  { atNowNs :: m Integer
+  , atEmit :: String -> m ()
+  }
+
+-- | No-op timer for the pure 'Identity' path.
+noopArchiveTimer :: ArchiveTimer Identity
+noopArchiveTimer = ArchiveTimer (pure 0) (\_line -> pure ())
+
+-- | One bounded timing line: @ghc-jvm-archive-timing: event=...
+-- phase=... [owner=...] t_ns=... [elapsed_ns=...] [bytes=...]@.
+-- @end@ lines carry @elapsed_ns@ (relative to the paired
+-- @start@) and, when given, a byte count. The owner detail is
+-- sanitized to @[A-Za-z0-9_.$/@-]@ (anything else @_@) and
+-- truncated to 160 characters, guaranteeing one line per event
+-- with no user-text injection.
+archiveTimingEvent :: String -> String -> String -> Integer -> Integer -> Maybe Integer -> String
+archiveTimingEvent event phase detail tNs elapsed mBytes =
+  "ghc-jvm-archive-timing: event=" ++ event ++ " phase=" ++ phase
+    ++ detailField ++ " t_ns=" ++ show tNs ++ endField
+  where
+    detailField
+      | null detail = ""
+      | otherwise = " owner=" ++ sanitizeArchiveOwner detail
+    endField
+      | event == "end" = " elapsed_ns=" ++ show elapsed ++ bytesField
+      | otherwise = ""
+    bytesField = case mBytes of
+      Just n -> " bytes=" ++ show n
+      Nothing -> ""
+
+-- | Sanitize an owner/detail string for single-line timing
+-- output (see 'archiveTimingEvent').
+sanitizeArchiveOwner :: String -> String
+sanitizeArchiveOwner owner = take 160 (map sanitize owner)
+  where
+    sanitize c
+      | isAlphaNum c || c `elem` ("_.$/@-" :: String) = c
+      | otherwise = '_'
+
+-- | Run one phase bracketed by @start@/@end@ timing events.
+-- The classifier maps the result to an optional byte count for
+-- the @end@ line; it is applied inside the bracket so strict
+-- counts (e.g. @BS.length@) are attributed to the phase.
+timedArchivePhase :: Monad m => ArchiveTimer m -> String -> String -> (a -> Maybe Integer) -> m a -> m a
+timedArchivePhase timer phase detail classify action = do
+  t0 <- atNowNs timer
+  atEmit timer (archiveTimingEvent "start" phase detail t0 0 Nothing)
+  a <- action
+  -- In particular the round-trip check returns a lazy Either. Force
+  -- its verdict inside this phase before the next clock read.
+  t1 <- a `seq` atNowNs timer
+  atEmit timer (archiveTimingEvent "end" phase detail t1 (t1 - t0) (classify a))
+  pure a
+
+-- | Strict byte count of a class/jar body for a timing @end@
+-- line: 'BS.length' forced with 'seq' so the count is computed
+-- inside the phase bracket, never deferred past it.
+strictByteCount :: BS.ByteString -> Maybe Integer
+strictByteCount bytes =
+  let n = BS.length bytes
+   in seq n (Just (toInteger n))
+
+-- | Like 'lowerProductionArchiveWith', but each phase of the
+-- same pipeline is bracketed by 'ArchiveTimer' events (plans,
+-- manifests, roundtrip, per-module classes, assembly). Returns
+-- exactly the value 'lowerProductionArchiveWith' returns; the
+-- timer observes, it never alters results. Phase results are
+-- forced to spine/byte-length inside their bracket so lazy
+-- thunks cannot smear work across later phases.
+lowerProductionArchiveWithTimed :: Monad m => ArchiveTimer m -> [LM.Manifest] -> [MstgModule] -> m (Either String ([(String, BS.ByteString)], BS.ByteString))
+lowerProductionArchiveWithTimed _timer _archive [] = pure (Left "production-rts: no boot modules")
+lowerProductionArchiveWithTimed timer archive modules = do
+  plansR <- timedArchivePhase timer "plans" "" (const Nothing) $ do
+    let planned = planProgramWith archive modules >>= \plans0 ->
+          mapM_ archiveCheckExecutable [cb | plan <- plans0, cb <- mpBinds plan]
+            >> Right plans0
+    case planned of
+      Left _ -> pure planned
+      Right plans0 -> seq (length plans0) (pure planned)
+  case plansR of
+    Left e -> pure (Left e)
+    Right plans -> do
+      manifestsR <- timedArchivePhase timer "manifests" "" (const Nothing) $ do
+        case mapM planManifest plans of
+          Left e -> pure (Left e)
+          Right manifests0 -> do
+            let texts0 = map LM.encodeManifest manifests0
+            mapM_ (\t -> seq (length t) (pure ())) texts0
+            pure (Right (manifests0, texts0))
+      case manifestsR of
+        Left e -> pure (Left e)
+        Right (manifests, texts) -> do
+          roundtripR <- timedArchivePhase timer "roundtrip" "" (const Nothing)
+            (pure (mapM_ checkManifestRoundTrip (zip3 plans manifests texts)))
+          case roundtripR of
+            Left e -> pure (Left e)
+            Right () -> do
+              classesR <- lowerArchiveClassesTimed timer plans plans
+              case classesR of
+                Left e -> pure (Left e)
+                Right classes -> do
+                  let docs = [(mpOwner plan ++ ".link.json", utf8Encode t) | (plan, t) <- zip plans texts]
+                  jarR <- timedArchivePhase timer "assembly" "" classifyJar $ do
+                    let packed = productionJarWith
+                          (docs ++ [(n ++ ".class", bytes) | (n, bytes) <- classes]) Nothing
+                    case packed of
+                      Left _ -> pure packed
+                      Right jarBytes -> seq (BS.length jarBytes) (pure packed)
+                  case jarR of
+                    Left e -> pure (Left e)
+                    Right jar -> pure (Right (classes, jar))
+  where
+    classifyJar (Right jarBytes) = strictByteCount jarBytes
+    classifyJar (Left _) = Nothing
+
+-- | Per-module @classes@ phase: one bracketed
+-- @lowerModuleClass@ per plan, in plan order, stopping at the
+-- first refusal exactly as the pure @mapM@ did.
+lowerArchiveClassesTimed :: Monad m => ArchiveTimer m -> [ModulePlan] -> [ModulePlan] -> m (Either String [(String, BS.ByteString)])
+lowerArchiveClassesTimed timer allPlans = go []
+  where
+    go acc [] = pure (Right (reverse acc))
+    go acc (plan : rest) = do
+      one <- timedArchivePhase timer "classes" (mpOwner plan) classifyClass $ do
+        let lowered = lowerModuleClass allPlans plan
+        case lowered of
+          Left _ -> pure lowered
+          Right row -> seq (BS.length (snd row)) (pure lowered)
+      case one of
+        Left e -> pure (Left e)
+        Right row -> go (row : acc) rest
+    classifyClass (Left _) = Nothing
+    classifyClass (Right (_owner, bytes)) = strictByteCount bytes
+
+-- Executable top-level binds are reentrant functions with at
+-- least one formal, or lifted CAFs (see Note [Top-level lifted
+-- CAF definition]). A CAF is never encoded as a zero-arity
+-- FUNCTION: the Linker refuses a KindCaf label that does not
+-- name a THUNK info.
+archiveCheckExecutable :: CodeBind -> Either String ()
+archiveCheckExecutable cb
+  | isLiftedCafBind cb = Right ()
+  | otherwise = case cbRhs cb of
+      -- Saturated join points lifted to top level carry their
+      -- former captures as explicit parameters. Qualified global
+      -- references remain in the free list and need no environment.
+      MClosure update _ free (_:_) _ _ _
+        | update `elem` ["reentrant", "jumped-to"]
+        , cbArity cb > 0, all archiveQualifiedGlobal free -> Right ()
+      _ -> Left ("production-rts: unsupported top-level closure " ++ show (cbIdent cb))
+
+archiveQualifiedGlobal :: MstgIdent -> Bool
+archiveQualifiedGlobal ident = case (miUnit ident, miModule ident) of
+  (Just _, Just _) -> True
+  _ -> False
 
 -- | Pack a linked program as a deterministic @.jar@: every class plus
 -- its @.link.json@, sorted by path. The optional manifest main class
@@ -1653,6 +1824,15 @@ data ModulePlan = ModulePlan
   -- carried into this plan (see Note [Statically proven bottom
   -- CAFs]); slot identity itself stays 'SlotCaf' in 'mpStatics'.
   , mpBottomCafs :: Set.Set String
+  -- Top binds refused in library mode (see Note [ForkProcess
+  -- library-mode refusal]): @(identity, precise refusal,
+  -- refused-dependency identities)@. Refused binds carry no
+  -- executable label, body or dispatch slot and are absent from
+  -- 'mpBinds' (whose labels are re-numbered densely over the
+  -- executable remainder); each still emits one
+  -- 'LM.KindRefused' manifest row so a reachable consumer fails
+  -- at link time with this text.
+  , mpRefused :: [(MstgIdent, String, [MstgIdent])]
   } deriving (Eq, Show)
 
 -- | Pinned @boot-archive@ constructor rows referenced by generated
@@ -1753,11 +1933,16 @@ data BootArchiveIndex = BootArchiveIndex
   -- @kind:"caf"@ plus @dead_end:true@): the definition-side
   -- structural bottom proof, carried beside the 'SlotCaf' slot.
   , baiBottomCafs :: Set.Set String
+  -- 'LM.KindRefused' archive rows by canonical identity key:
+  -- @(identity, precise refusal text)@. A consumer referencing
+  -- one is itself refused with that text (library mode) instead
+  -- of resolving as an unknown import.
+  , baiRefused :: Map.Map String (LM.Identity, String)
   }
 
 emptyBootArchiveIndex :: BootArchiveIndex
 emptyBootArchiveIndex =
-  BootArchiveIndex False [] Map.empty Map.empty Map.empty Set.empty Set.empty
+  BootArchiveIndex False [] Map.empty Map.empty Map.empty Set.empty Set.empty Map.empty
 
 -- | Validate and index archive manifests. Duplicate classes and
 -- duplicate binding identities are ambiguous definitions and refuse;
@@ -1830,6 +2015,24 @@ addArchiveBinding idx b = do
         else Right idx { baiSeen = Set.insert key (baiSeen idx)
                        , baiSlots = Map.insert key (ident, SlotCaf) (baiSlots idx)
                        , baiBottomCafs = Set.insert key (baiBottomCafs idx) }
+    LM.KindRefused -> do
+      -- A refused row is refusal-only (wire @refused@): any
+      -- label\\/arity\\/reps\\/bytes payload is malformed and
+      -- refuses fail-closed rather than being partially carried.
+      reason <- case LM.bindingRefusal b of
+        Just text | not (null text) -> Right text
+        _ -> Left ("production-rts: malformed refused binding in precompiled archive: " ++ key)
+      _ <- if LM.bindingLabel b == Nothing
+              && LM.bindingArity b == Nothing
+              && LM.bindingArgReps b == Nothing
+              && LM.bindingResultReps b == Nothing
+              && LM.bindingBytes b == Nothing
+             then Right ()
+             else Left ("production-rts: malformed refused binding in precompiled archive: " ++ key)
+      if Set.member key (baiSeen idx)
+        then dup key
+        else Right idx { baiSeen = Set.insert key (baiSeen idx)
+                       , baiRefused = Map.insert key (ident, reason) (baiRefused idx) }
     kind
       | Just slotKind <- bindingSlotKind kind ->
           if Set.member key (baiSeen idx)
@@ -1912,6 +2115,7 @@ planModuleWith idx known mm = do
     , mpImports = []
     , mpStatics = []
     , mpBottomCafs = baiBottomCafs idx
+    , mpRefused = []
     }
   where
     crKey row = (miUnit (crIdent row), miModule (crIdent row), miName (crIdent row))
@@ -2298,9 +2502,13 @@ planProgramWith archive modules = do
   case [c | c <- baiClasses idx, c `elem` map mpOwner cores] of
     (c : _) -> Left ("production-rts: precompiled archive class overlaps linked module: " ++ c)
     [] -> Right ()
-  let siblings = Map.fromList [(cbIdent cb, cb) | plan <- cores, cb <- mpBinds plan]
-  targets <- slotTargetsWith idx cores
-  resolved <- mapM (resolve idx targets siblings) cores
+  -- See Note [ForkProcess library-mode refusal]: refused binds
+  -- leave the executable plan (dense re-numbering) before any
+  -- sibling, slot or import resolution sees them.
+  partitioned <- partitionForkRefused idx cores
+  let siblings = Map.fromList [(cbIdent cb, cb) | plan <- partitioned, cb <- mpBinds plan]
+  targets <- slotTargetsWith idx partitioned
+  resolved <- mapM (resolve idx targets siblings) partitioned
   -- Linker-filled statics slots (see 'planStatics'): indices are
   -- fixed here, before any class is lowered, so every emitted load
   -- and 'LM.manifestStatics' name the same slot.
@@ -2346,6 +2554,280 @@ planProgramWith archive modules = do
         , mpData = (mpData plan) { LM.manifestStatics =
             [LM.StaticEntry (ssId s) (staticSlotKindText (ssKind s)) | s <- derived] }
         }
+-- Note [ForkProcess library-mode refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned @unix-2.8.8.0:System.Posix.Process.Common@ shape is
+-- @ccall safe static "forkProcess"@ over @[StablePtr, State#]@
+-- to @[int32]@ inside @$wlvl@ (see @closure41.tsv@ row 702 and
+-- the pinned JSTG): the child runs an 'IO' action in a real
+-- forked process image, which a JVM heap cannot reproduce, and
+-- @docs\/architecture\/COMPATIBILITY-CONTRACT.md@ lists exact
+-- POSIX @forkProcess@ semantics as unsupported with a precise
+-- compile\\/link diagnostic, never a runtime stub. Library
+-- (archive) mode therefore emits a 'LM.KindRefused' manifest
+-- row (refusal text only, no label\\/body\\/dispatch slot) for
+-- the exact op and for every bind transitively referencing a
+-- refused bind -- same-run or from a precompiled archive
+-- manifest -- while independent siblings compile normally with
+-- densely re-numbered labels. 'Linker.reach' refuses any
+-- reachable refused row with this text at link time; the
+-- refusal text deliberately avoids the Linker's zero-width
+-- deferral substring so it is never deferred to a fault entry.
+-- A malformed in-family @forkProcess@ signature (wrong
+-- convention\\/safety\\/static\\/reps\\/arity\\/token) is fatal in
+-- every mode: no signature exemption. Every other refusal
+-- keeps its existing fatal behaviour. Exactness is lexical:
+-- the address operand's binder must carry exactly @[addr]@ and
+-- the token must be the qualified @void#@\/@realWorld#@ identity
+-- shadowed by no binder. Top-level constructor binds join the
+-- same propagation (their static row becomes a refused row), and
+-- an archive-only dependency contributes its reason text but no
+-- manifest ref, which would dangle in the consumer manifest.
+forkProcessRefusal :: String
+forkProcessRefusal =
+  "unsupported foreign call forkProcess: exact POSIX forkProcess semantics unsupported on JVM target (pinned ccall safe static forkProcess [StablePtr, State] -> [int32]); a JVM heap/process image cannot be forked and no stub is emitted"
+
+-- | In-family classification of a @forkProcess@ foreign static
+-- op: 'Nothing' outside the family, 'ForkExact' only for the
+-- pinned @ccall\/safe\/static@ shape (one address operand, the
+-- void\\/realWorld state token, @[int32]@ result).
+data ForkClass = ForkExact | ForkMalformed String deriving (Eq, Show)
+
+forkVoidToken :: MstgIdent
+forkVoidToken = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Prim")
+  "v" "void#" Nothing Nothing
+
+-- | 'ForkExact' only for the pinned shape: exactly
+-- @[addr-var, token]@ to @[int32]@, the first operand a variable
+-- whose lexical binder in the supplied environment carries
+-- exactly @[addr]@, and the token the qualified
+-- @ghc-internal\/GHC.Internal.Prim\/v@ @void#@\/@realWorld#@
+-- identity (no parent\/ordinal) shadowed by no lexical binder.
+forkProcessClass :: Map.Map LocKey [String] -> MstgOp -> [MstgArg]
+                 -> [MstgRep] -> Maybe ForkClass
+forkProcessClass env (MForeignStatic conv safety label isFn) args reps
+  | label /= "forkProcess" = Nothing
+  | exact = Just ForkExact
+  | otherwise = Just (ForkMalformed detail)
+  where
+    exact = conv == "ccall" && safety == "safe" && isFn
+      && map repSpelling reps == ["int32"] && addrShape && tokenOk
+    addrShape = case args of
+      [MVarArg v, _] -> Map.lookup (locKey v) env == Just ["addr"]
+      _ -> False
+    tokenOk = case args of
+      [_, MVarArg tok] -> tok `elem` [forkVoidToken, realWorldToken]
+        && not (Map.member (locKey tok) env)
+      _ -> False
+    detail = "conv=" ++ conv ++ " safety=" ++ safety
+      ++ " static=" ++ show isFn
+      ++ " reps=" ++ show (map repSpelling reps)
+      ++ " args=" ++ show (length args)
+      ++ " addrBinder=" ++ show addrShape
+      ++ " token=" ++ show tokenOk
+forkProcessClass _ _ _ _ = Nothing
+
+forkProcessRefusalFor :: ForkClass -> String
+forkProcessRefusalFor ForkExact = forkProcessRefusal
+forkProcessRefusalFor (ForkMalformed detail) =
+  forkProcessRefusal ++ "; malformed in-family signature: " ++ detail
+
+-- | Every foreign\\/prim op node in a right-hand side, in
+-- traversal order (nested lets and cases included).
+forkOpsRhs :: MstgRhs -> [(Map.Map LocKey [String], MstgOp, [MstgArg], [MstgRep])]
+forkOpsRhs = forkOpsRhsEnv Map.empty
+
+forkExtendEnv :: Map.Map LocKey [String] -> [MstgBinder]
+              -> Map.Map LocKey [String]
+forkExtendEnv env binders = foldl step env binders
+  where
+    step acc binder = Map.insert (locKey (binderIdent binder))
+      (map repSpelling (binderReps binder)) acc
+
+forkOpsExprEnv :: Map.Map LocKey [String] -> MstgExpr
+               -> [(Map.Map LocKey [String], MstgOp, [MstgArg], [MstgRep])]
+forkOpsExprEnv env expr = case expr of
+  MOp op args reps _ -> [(env, op, args, reps)]
+  MCase scrut binder _ alts ->
+    forkOpsExprEnv env scrut
+      ++ concatMap (\alt -> forkOpsExprEnv
+            (forkExtendEnv env (binder : altFieldsOf alt)) (altBodyOf alt)) alts
+  MLet rec binds body -> goLet rec binds body
+  MLetNoEscape rec binds body -> goLet rec binds body
+  MTick _ e -> forkOpsExprEnv env e
+  MChargeBytes _ e -> forkOpsExprEnv env e
+  MSpeculativeEval _ e1 e2 -> forkOpsExprEnv env e1 ++ forkOpsExprEnv env e2
+  MTmcLoop binder _ e _ _ _ -> forkOpsExprEnv (forkExtendEnv env [binder]) e
+  MSimdCountedLoop _ binder _ e -> forkOpsExprEnv (forkExtendEnv env [binder]) e
+  _ -> []
+  where
+    altBodyOf (MstgAlt _ _ body) = body
+    altFieldsOf (MstgAlt _ fields _) = fields
+    bindRhsOf (MstgBind _ rhs) = rhs
+    bindBinderOf (MstgBind binder _) = binder
+    goLet rec binds body =
+      let boundEnv = forkExtendEnv env (map bindBinderOf binds)
+          rhsEnv = if rec then boundEnv else env
+      in concatMap (forkOpsRhsEnv rhsEnv . bindRhsOf) binds
+           ++ forkOpsExprEnv boundEnv body
+forkOpsRhsEnv :: Map.Map LocKey [String] -> MstgRhs
+              -> [(Map.Map LocKey [String], MstgOp, [MstgArg], [MstgRep])]
+forkOpsRhsEnv env (MClosure _ _ _ args body _ _) =
+  forkOpsExprEnv (forkExtendEnv env args) body
+forkOpsRhsEnv env (MThunk body) = forkOpsExprEnv env body
+forkOpsRhsEnv env (MSingleEntry body) = forkOpsExprEnv env body
+forkOpsRhsEnv _ _ = []
+
+-- | Free identity occurrences in a right-hand side (callees,
+-- values and argument variables), with let\\/case\\/closure
+-- binders shadowing by 'locKey'. Used only to propagate
+-- fork-refusal to transitive users.
+rhsRefIdents :: MstgRhs -> [MstgIdent]
+rhsRefIdents rhs = nubOnKey locKey (goRhs Set.empty rhs)
+  where
+    refId bound i = [i | not (Set.member (locKey i) bound)]
+    argRef bound (MVarArg i) = refId bound i
+    argRef _ (MLitArg _) = []
+    goRhs bound (MClosure _ _ free args body _ _) =
+      concatMap (refId bound) free
+        ++ goExpr (bound <> Set.fromList (map (locKey . binderIdent) args)) body
+    goRhs bound (MThunk body) = goExpr bound body
+    goRhs bound (MSingleEntry body) = goExpr bound body
+    goRhs bound (MConRhs _ _ args _) = concatMap (argRef bound) args
+    goRhs bound (MSelector _ _ arg) = argRef bound arg
+    goExpr bound expr = case expr of
+      MApp callee args -> refId bound callee ++ concatMap (argRef bound) args
+      MVar i -> refId bound i
+      MCon _ args -> concatMap (argRef bound) args
+      MOp _ args _ mId ->
+        concatMap (argRef bound) args ++ maybe [] (refId bound) mId
+      MDirectCall callee args _ ->
+        refId bound callee ++ concatMap (argRef bound) args
+      MPureRecCall callee args _ _ ->
+        refId bound callee ++ concatMap (argRef bound) args
+      MUnboxedReturn _ args -> concatMap (argRef bound) args
+      MAllocCon _ _ args -> concatMap (argRef bound) args
+      MAllocSelector _ _ arg -> argRef bound arg
+      MRegionVirtualCon _ args -> concatMap (argRef bound) args
+      MCase scrut binder _ alts ->
+        goExpr bound scrut ++ concatMap (goAlt bound binder) alts
+      MLet rec binds body -> goLet bound rec binds body
+      MLetNoEscape rec binds body -> goLet bound rec binds body
+      MTick _ e -> goExpr bound e
+      MChargeBytes _ e -> goExpr bound e
+      MSpeculativeEval _ e1 e2 -> goExpr bound e1 ++ goExpr bound e2
+      MTmcLoop binder arg body _ _ _ ->
+        argRef bound arg
+          ++ goExpr (Set.insert (locKey (binderIdent binder)) bound) body
+      MSimdCountedLoop _ binder arg e ->
+        argRef bound arg
+          ++ goExpr (Set.insert (locKey (binderIdent binder)) bound) e
+      MMakeHaskellWeak a b mb -> argRef bound a ++ argRef bound b ++ maybe [] (argRef bound) mb
+      MLit _ -> []
+      MManagedSlice a b c -> concatMap (argRef bound) [a, b, c]
+    goAlt bound binder (MstgAlt _ fields body) =
+      goExpr (bound <> Set.fromList
+        (locKey (binderIdent binder)
+          : map (locKey . binderIdent) fields)) body
+    goLet bound rec binds body =
+      let boundHere = Set.fromList (map (locKey . binderIdent . binderOf) binds)
+          rhsBound = if rec then bound <> boundHere else bound
+      in concatMap (goRhs rhsBound . rhsOf) binds
+           ++ goExpr (bound <> boundHere) body
+      where
+        binderOf (MstgBind binder _) = binder
+        rhsOf (MstgBind _ rhs) = rhs
+
+forkRefusedPretty :: MstgIdent -> String
+forkRefusedPretty ident =
+  maybe "" (++ ":") (miUnit ident)
+    ++ maybe "" id (miModule ident) ++ "." ++ miName ident
+
+-- | Partition every planned bind into executable (densely
+-- re-numbered) and fork-refused (direct exact op or transitive
+-- user of a refused bind, same-run or precompiled). A malformed
+-- in-family @forkProcess@ anywhere fatals the whole plan.
+partitionForkRefused :: BootArchiveIndex -> [ModulePlan]
+                    -> Either String [ModulePlan]
+partitionForkRefused idx cores = do
+  mapM_ checkMalformed [(plan, cb) | plan <- cores, cb <- mpBinds plan]
+  let known0 = Map.fromList
+        [ (locKey (cbIdent cb), (cbIdent cb, forkProcessRefusal, []))
+        | plan <- cores, cb <- mpBinds plan, isDirectFork cb ]
+      withRefs = [(cbIdent cb, rhsRefIdents (cbRhs cb))
+                  | plan <- cores, cb <- mpBinds plan]
+        ++ [(ident, rhsRefIdents rhs) | plan <- cores, (ident, rhs) <- conBindsOf plan]
+      known = closeForkRefused idx withRefs known0
+  pure [rebuild plan known | plan <- cores]
+  where
+    isDirectFork cb = any isExact (forkOpsRhs (cbRhs cb))
+    isExact (env, op, args, reps) =
+      forkProcessClass env op args reps == Just ForkExact
+    checkMalformed (plan, cb) =
+      case [forkProcessRefusalFor fc
+            | (env, op, args, reps) <- forkOpsRhs (cbRhs cb)
+            , Just fc@(ForkMalformed _) <- [forkProcessClass env op args reps]] of
+        [] -> Right ()
+        (why : _) -> Left (atBinding (mstgUnit (mpModule plan))
+          (mstgName (mpModule plan)) (cbIdent cb)
+          ("production-rts: " ++ why ++ " (" ++ closureCoverage ++ ")"))
+    conBindsOf plan =
+      [ (binderIdent binder, rhs)
+      | MBindGroup _ binds <- mstgItems (mpModule plan)
+      , MstgBind binder rhs@(MConRhs _ _ _ _) <- binds ]
+    rebuild plan known =
+      let refusedHere =
+            [ entry | cb <- mpBinds plan
+                    , Just entry <- [Map.lookup (locKey (cbIdent cb)) known] ]
+          refusedCons =
+            [ entry | (ident, _) <- conBindsOf plan
+                    , Just entry <- [Map.lookup (locKey ident) known] ]
+          refusedConKeys = Set.fromList
+            [LM.identityKey (manifestIdent ident) | (ident, _, _) <- refusedCons]
+          kept = [cb | cb <- mpBinds plan
+                     , not (Map.member (locKey (cbIdent cb)) known)]
+          data' = (mpData plan) { LM.manifestBindings =
+            filter (\b -> not (Set.member (LM.identityKey (LM.bindingId b))
+              refusedConKeys)) (LM.manifestBindings (mpData plan)) }
+      in plan { mpData = data'
+              , mpBinds = zipWith (\cb lab -> cb { cbLabel = lab }) kept [0 ..]
+              , mpRefused = refusedHere ++ refusedCons }
+
+-- | Least fixed point of transitive fork-refusal over all
+-- planned binds. A bind referencing a refused bind (by
+-- 'rhsRefIdents') joins with a reason naming the first such
+-- dependency in traversal order; archive refused rows seed the
+-- same propagation across precompiled manifests.
+closeForkRefused :: BootArchiveIndex -> [(MstgIdent, [MstgIdent])]
+                 -> Map.Map LocKey (MstgIdent, String, [MstgIdent])
+                 -> Map.Map LocKey (MstgIdent, String, [MstgIdent])
+closeForkRefused idx withRefs known
+  | Map.size known' == Map.size known = known
+  | otherwise = closeForkRefused idx withRefs known'
+  where
+    known' = foldl step known withRefs
+    step acc (self, refs)
+      | Map.member (locKey self) acc = acc
+      | otherwise = case refusedDep acc self refs of
+          Nothing -> acc
+          Just entry -> Map.insert (locKey self) entry acc
+    refusedDep _ _ [] = Nothing
+    refusedDep acc self (ref : rest) =
+      case Map.lookup (locKey ref) acc of
+        Just (_, reason, _) -> Just (self, "use of refused binding "
+          ++ forkRefusedPretty ref ++ " is refused: " ++ reason, [ref])
+        Nothing -> case Map.lookup (LM.identityKey (manifestIdent ref))
+                                    (baiRefused idx) of
+          Just (archiveIdent, reason) ->
+            -- No dep ref: the archive row is not defined in this
+            -- manifest, so a ref would dangle. The reason text
+            -- names the archive binding and embeds its refusal,
+            -- and 'Linker.reach' throws on this row's own text.
+            Just (self, "use of refused binding "
+              ++ LM.identModule archiveIdent ++ "." ++ LM.identName archiveIdent
+              ++ " is refused: " ++ reason, [])
+          Nothing -> refusedDep acc self rest
+
 -- | Every @addr@\/@static@ binding planned by 'staticTables' plus
 -- every lifted CAF code bind across the linked program, keyed by
 -- canonical identity key. 'staticTables' omits executable binds,
@@ -2367,7 +2849,9 @@ slotTargetsWith idx cores = do
     [] -> Right ()
   case [k | k <- Map.keys linkedSlots, Map.member k (baiFuns idx)] of
     (k : _) -> Left ("production-rts: archive function overlaps linked slot: " ++ k)
-    [] -> Right ()
+    [] -> case [k | k <- Map.keys linkedSlots, Map.member k (baiRefused idx)] of
+      (k : _) -> Left ("production-rts: archive refused binding overlaps linked slot: " ++ k)
+      [] -> Right ()
   Right (Map.union linkedSlots (Map.union (baiSlots idx) pinnedBootSlots))
   where
     linkedSlots = Map.fromList
@@ -2562,6 +3046,9 @@ checkSiblingAgainstArchive idx cb = do
   _ <- if Map.member key (baiSlots idx)
          then conflict "linked function"
          else Right ()
+  _ <- if Map.member key (baiRefused idx)
+         then conflict "linked function"
+         else Right ()
   case Map.lookup key (baiFuns idx) of
     Nothing -> Right ()
     Just (arity, argReps, resReps) -> do
@@ -2617,6 +3104,7 @@ planManifest plan = do
       ctx = mkCtx [plan] plan
       bindings = LM.manifestBindings tables
         ++ map (manifestBinding ctx plan) (mpBinds plan)
+        ++ map refusedBindingRow (mpRefused plan)
       declared = [LM.identityKey (manifestIdent (binderIdent b))
                  | item <- mstgItems (mpModule plan), b <- boundBindersItem item]
       -- Synthetic @$lit@ addr bindings planned by
@@ -2685,6 +3173,23 @@ manifestBinding ctx plan cb
       , LM.bindingBytes = Nothing
       , LM.bindingRefusal = Nothing
       }
+
+-- | One refused manifest row (see Note [ForkProcess
+-- library-mode refusal]): refusal text only -- no label, arity,
+-- reps or bytes -- with refs naming the refused dependencies so
+-- the row chains to its root refusal.
+refusedBindingRow :: (MstgIdent, String, [MstgIdent]) -> LM.Binding
+refusedBindingRow (ident, reason, deps) = LM.Binding
+  { LM.bindingId = manifestIdent ident
+  , LM.bindingRefs = map manifestIdent deps
+  , LM.bindingKind = LM.KindRefused
+  , LM.bindingLabel = Nothing
+  , LM.bindingArity = Nothing
+  , LM.bindingArgReps = Nothing
+  , LM.bindingResultReps = Nothing
+  , LM.bindingBytes = Nothing
+  , LM.bindingRefusal = Just reason
+  }
 
 -- Note [Exact Identity Keys and Import Lookup]
 -- The Linker walks binding references by canonical identity, including
@@ -3081,39 +3586,43 @@ data MCtx = MCtx
   , mcExts :: [MstgExternal]
   , mcProofRows :: Map.Map String ([ImportRow], [MstgExternal])
   , mcBottomCafs :: Set.Set String
+  , globalKeySet :: Set.Set LocKey  -- See Note [Shared module globals]
   } deriving (Eq, Show)
 
 -- | Build the context: own top binds plus every other linked module's
 -- top binds (for statically-bound cross-module calls).
 mkCtx :: [ModulePlan] -> ModulePlan -> MCtx
-mkCtx allPlans plan = MCtx
-  { mcOwner = mpOwner plan
-  , mcUnit = mstgUnit (mpModule plan)
-  , mcMod = mstgName (mpModule plan)
-  , mcTuples = Map.fromList
-      [(con, arity) | MstgDataCon con _ _ arity (UnboxedLayout "tuple")
-                         <- mstgDataCons (mpModule plan)]
-  , mcCtors = mpCtors plan
-  , mcTyCons = mstgTyCons (mpModule plan)
-  , mcImports = mpImports plan
-  , mcStatics = Map.fromList
-      [(LM.identityKey (ssId s), s) | s <- mpStatics plan]
-  -- See Note [Lifted forwarders in nested joins].
-  , mcForwarders = Map.fromList
-      [(cbIdent cb, Just (cbArity cb)) | cb <- mpBinds plan, cbRes cb == ResForward]
-  , mcTops = Map.fromList
-      [(locKey (cbIdent cb), cb) | cb <- mpBinds plan]
-  , mcOthers = Map.fromList
-      [ (locKey (cbIdent cb), (mpOwner other, cb))
-      | other <- allPlans
-      , mpOwner other /= mpOwner plan
-      , cb <- mpBinds other
-      ]
-  , mcExts = mstgExternals (mpModule plan)
-  , mcProofRows = Map.fromList
-      [(mpOwner p, (mpImports p, mstgExternals (mpModule p))) | p <- allPlans]
-  , mcBottomCafs = mpBottomCafs plan
-  }
+mkCtx allPlans plan = ctx
+  where
+    ctx = MCtx
+      { mcOwner = mpOwner plan
+      , mcUnit = mstgUnit (mpModule plan)
+      , mcMod = mstgName (mpModule plan)
+      , mcTuples = Map.fromList
+          [(con, arity) | MstgDataCon con _ _ arity (UnboxedLayout "tuple")
+                             <- mstgDataCons (mpModule plan)]
+      , mcCtors = mpCtors plan
+      , mcTyCons = mstgTyCons (mpModule plan)
+      , mcImports = mpImports plan
+      , mcStatics = Map.fromList
+          [(LM.identityKey (ssId s), s) | s <- mpStatics plan]
+      -- See Note [Lifted forwarders in nested joins].
+      , mcForwarders = Map.fromList
+          [(cbIdent cb, Just (cbArity cb)) | cb <- mpBinds plan, cbRes cb == ResForward]
+      , mcTops = Map.fromList
+          [(locKey (cbIdent cb), cb) | cb <- mpBinds plan]
+      , mcOthers = Map.fromList
+          [ (locKey (cbIdent cb), (mpOwner other, cb))
+          | other <- allPlans
+          , mpOwner other /= mpOwner plan
+          , cb <- mpBinds other
+          ]
+      , mcExts = mstgExternals (mpModule plan)
+      , mcProofRows = Map.fromList
+          [(mpOwner p, (mpImports p, mstgExternals (mpModule p))) | p <- allPlans]
+      , mcBottomCafs = mpBottomCafs plan
+      , globalKeySet = Set.fromList (globalKeys ctx)
+      }
 
 -- | Lower one analyzed module to its class bytes, given every linked
 -- plan (for cross-module callee resolution).
@@ -7148,6 +7657,16 @@ enumCtorsOf ctx tc = case [pairs | MstgTyCon tid pairs <- mcTyCons ctx, tid == t
 
 -- | Module-external keys: top binds, intra-program binds and pinned
 -- import rows. Local bodies may reference these from any block.
+-- Note [Shared module globals]
+-- Every local function and continuation in a module sees the same
+-- wired tokens, linked definitions, imports and statics. Build their
+-- membership index once per module so local capture checks cost
+-- logarithmic time in the number of linked symbols.
+--
+-- The field is lazy. 'globalKeys' reads only independent fields of
+-- this immutable context. Never consult 'globalKeySet' while deriving
+-- its inputs. Membership checks do not change the order of captures or
+-- of refusal diagnostics.
 globalKeys :: MCtx -> [LocKey]
 globalKeys ctx =
   -- Note [Erased globals in local methods]
@@ -7175,13 +7694,6 @@ identityLocKey ident =
   where
     opt "" = Nothing
     opt s = Just s
-
--- | Module-external keys as a set: identical membership to
--- 'globalKeys', logarithmic lookup. The old check scanned the
--- concatenated list with @`notElem`@ per free variable (quadratic in
--- the body size); the reported @bad@ sequence is unchanged.
-globalKeySet :: MCtx -> Set.Set LocKey
-globalKeySet ctx = Set.fromList (globalKeys ctx)
 
 -- Note [Open local functions]
 -- The worker receives saved words and references before its ordinary
@@ -10350,6 +10862,35 @@ foreignUnixFiles =
       (Just (RtsInt "int32")) "PosixFdOps" "lstat"
   ]
 
+-- | Pinned unix-2.8.8.0 @System.Posix.DynamicLinker.Prim@ unsafe
+-- legs over @PosixDlOps@ (slot dlhs62): @c_dlerror@ @() -> CString@
+-- is @capi unsafe (@void#@) -> [addr]@ (@dlerror (Fiber)Addr@),
+-- @c_dlsym@ @(Ptr (), CString)@ is @capi unsafe (@addr@, @addr@,
+-- @void#@) -> [addr]@ (@dlsym (Addr,Addr)Addr@), and the nullary
+-- @__hsunix_rtldNext@ \/ @__hsunix_rtldDefault@ (@Ptr a@, not @IO@;
+-- the pinned operand is @realWorld#@, which 'lowerRtsCall' strips
+-- through 'primStateToken' exactly like the @void#@ token) are
+-- @ccall unsafe -> [addr]@ (@rtldNext@ \/ @rtldDefault@ ()Addr@).
+-- All operands and results ride the @Addr@ lane (@RtsAddr@): the
+-- pinned callers pass handle\/symbol\/path variables and box the
+-- returned pointer directly. The @safe@ @dlopen@ \/ @dlclose@ rows
+-- are suspending terminal transfers in 'lowerForeignWait', not
+-- synchronous rows here, and no @ccall@ twin of @dlsym@ \/
+-- @dlerror@ exists in the pinned corpus. The error and lookup legs take the current Fiber for per-thread errors.
+foreignUnixDL :: [RtsCall]
+foreignUnixDL =
+  [ RtsCall "capi" "unsafe"
+      "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziDynamicLinkerziPrimZCdlerror"
+      [RtsFiber] (Just RtsAddr) "PosixDlOps" "dlerror"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC2ZCunixzm2zi8zi8zi0ZCSystemziPosixziDynamicLinkerziPrimZCdlsym"
+      [RtsFiber, RtsAddr, RtsAddr] (Just RtsAddr) "PosixDlOps" "dlsym"
+  , RtsCall "ccall" "unsafe" "__hsunix_rtldNext"
+      [] (Just RtsAddr) "PosixDlOps" "rtldNext"
+  , RtsCall "ccall" "unsafe" "__hsunix_rtldDefault"
+      [] (Just RtsAddr) "PosixDlOps" "rtldDefault"
+  ]
+
 -- | Statically vetted non-blocking @foreign ccall unsafe static@
 -- file-descriptor calls, mirroring the exact Java @Admission@
 -- and @Codegen@ rows (synchronous @PosixFdOps@ \/ @PosixFdTable@
@@ -11327,6 +11868,7 @@ primTransfer ctx env op args reps =
     <|> lowerStmTransfer ctx env op args reps
     <|> lowerThreadMeta ctx env op args reps
     <|> lowerForeignFork ctx env op args reps
+    <|> lowerForeignForkOsEntry ctx env op args reps
     <|> lowerForkTransfer ctx env op args reps
     <|> lowerWaitTransfer ctx env op args reps
     <|> lowerWeakTransfer ctx env op args reps
@@ -11346,6 +11888,8 @@ primTransfer ctx env op args reps =
     <|> lowerForeignShutdown ctx env op args reps
     <|> lowerForeignStrerror ctx env op args reps
     <|> lowerForeignGcCalls ctx env op args reps
+    <|> lowerWaitProcess ctx env op args reps
+    <|> lowerForeignSuspend ctx env op args reps
     <|> lowerForeignWait ctx env op args reps
     <|> lowerCasTransfer ctx env op args reps
     <|> lowerCompactTransfer ctx env op args reps
@@ -11529,6 +12073,35 @@ lowerArrayMemcpy ctx env op args reps
 --   fd\\/flags @int32@ (var or literal, e.g. @-2@\/@0@), mode
 --   @word16@, path\\/stat\\/times @addr@ variables.
 --
+-- * @capi safe@ unix @*_r@ wrappers (both @System.Posix.User@ and
+--   @System.Posix.User.ByteString@ label forms) and @ccall safe@
+--   static @getpwent@\/@endpwent@\/@setpwent@\/@getgrent@\/
+--   @endgrent@\/@setgrent@ into @PosixUserDbOps@ legs named by the
+--   libc symbol plus @Safe@, each taking @Fiber@ first then every
+--   numeric arg as @long@ and every pointer as @Addr@ in original
+--   order, returning an @int@ @Abi@ status. The @*_r@ rows
+--   (name @addr@ or uid\/gid @word32@, struct @addr@, buffer @addr@,
+--   buflen @word64@, result @addr@) stage their @int32@ result in
+--   @f.w[0]@ ('statusTail'); the @getpwent@\/@getgrent@ rows stage
+--   their @addr@ result in @f.r[0]@ and the void @set@\/@end@ rows
+--   stage nothing -- all three on the no-second-clear tail, which
+--   would otherwise scrub the reference bank.
+--
+-- * @capi safe@ unix semaphore wrappers @sem_open@ (@wrapper6@,
+--   @addr,int32,word16,word32,void# -> addr@) \/
+--   @sem_close@ (@wrapper5@) \/ @sem_unlink@ (@wrapper4@) \/
+--   @sem_trywait@ (@wrapper1@) \/ @sem_post@ (@wrapper0@)
+--   (@addr,void# -> int32@) \/ @sem_getvalue@ (@wrapper7@,
+--   @addr,addr,void# -> int@) into
+--   @PosixSemaphoreOps.{sem_open,sem_close,sem_unlink,sem_getvalue,sem_trywait,sem_post}Safe(Fiber,...)I@:
+--   numeric lanes ride the long word lane, pointer lanes are
+--   checked @Addr@ variables, all in original order.
+--   @sem_wait@ (wrapper3 safe \/ wrapper2 interruptible) is
+--   deferred and stays outside the family. The @sem_open@ Addr
+--   result is staged by the RTS in @f.r[0]@, so its CONTINUE tail
+--   omits the second bank clear that would scrub the reference
+--   lane; the int results ride @f.w[0]@ via 'statusTail'.
+--
 -- Each sequence mirrors the Java emitter's suspension protocol
 -- exactly: @Fiber.clearResultBank()@, install
 -- @ContinueResume.frame()@ into @Fiber.next@ BEFORE the RTS call,
@@ -11558,6 +12131,13 @@ lowerArrayMemcpy ctx env op args reps
 -- must be an @addr@ variable, and the physical result reps
 -- (void filtered from the declared reps) must be exactly
 -- @[int32]@ for @fdReady@ or @[int64]@ for @read@\\/ @write@.
+
+--
+-- The unix @dlopen@ row (slot dlhs62) is the reference-result twin:
+-- physical reps exactly @[addr]@, the handle staged by the RTS
+-- completion in @f.r[0]@ and returned with no second
+-- @clearResultBank@ on the @CONTINUE@ arm; @dlclose@ is the plain
+-- @[int32]@ word row. See 'foreignUnixDL' for the unsafe siblings.
 
 -- | Lower one suspending foreign wait as a terminal transfer (see
 -- Note [Suspending foreign waits are terminal transfers]). The op
@@ -11642,6 +12222,25 @@ lowerForeignWait ctx env op args reps = case op of
                 ++ [ CInvokeStatic "ghcjvm/rts/SafeIoOps" meth desc ])
           _ -> refuseGen ("foreign-wait " ++ name ++ " arity: want 5, saw "
             ++ show (length args))
+  -- capi safe fsync / tcdrain (unix System.Posix.Unistd.c_fsync:
+  -- Fd -> IO CInt; System.Posix.Terminal.Common.c_tcdrain:
+  -- CInt -> IO CInt) into SafeIoOps.fsyncSafe / tcdrainSafe
+  -- (Fiber,J)I; the int32 fd rides the long word lane and the RTS
+  -- stages the int32 result in f.w[0] under statusTail, exactly as
+  -- unlinkat above. Java completion runs off-capability.
+  MForeignStatic "capi" "safe" label True
+    | Just (meth, name) <- lookup label drainSafeTable -> Just $ do
+        _ <- checkRes ["int32"]
+        case args of
+          [fdArg, stArg] -> do
+            _ <- checkState stArg
+            fdOps <- wordOps "fd" "int32" fdArg
+            statusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1] ++ fdOps
+                ++ [ CInvokeStatic "ghcjvm/rts/SafeIoOps" meth
+                       "(Lghcjvm/rts/Fiber;J)I" ])
+          _ -> refuseGen ("foreign-wait " ++ name ++ " arity: want 2, saw "
+            ++ show (length args))
   MForeignStatic conv "safe" label True
     | Just (meth, name) <- lookup (conv, label) safeIoTable -> Just $ do
         _ <- checkRes ["int64"]
@@ -11658,8 +12257,267 @@ lowerForeignWait ctx env op args reps = case op of
                        "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;J)I" ])
           _ -> refuseGen ("foreign-wait " ++ name ++ " arity: want 4, saw "
             ++ show (length args))
+  -- capi safe / interruptible sem_wait (addr, void#) -> int32 into
+  -- PosixSemaphoreOps.sem_waitSafe / sem_waitInterruptible
+  -- (Fiber,Addr)I; separate paths selected by the exact pinned
+  -- label, so a crossed safety spelling refuses here rather than
+  -- falling through or substituting legs. The semaphore must be an
+  -- addr variable and the RTS stages the int32 result in f.w[0]
+  -- under statusTail, exactly as unlinkat above.
+  MForeignStatic conv safety label isFn
+    | Just (meth, name, wantSafety) <- lookup label semWaitTable ->
+      Just $ do
+        _ <- checkSemWaitShape name conv safety isFn wantSafety
+        _ <- checkRes ["int32"]
+        case args of
+          [semArg, stArg] -> do
+            _ <- checkState stArg
+            semOps <- addrOpsNamed "sem" semArg
+            statusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1] ++ semOps
+                ++ [ CCheckCast "ghcjvm/rts/Addr" ]
+                ++ [ CInvokeStatic "ghcjvm/rts/PosixSemaphoreOps" meth
+                       "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;)I" ])
+          _ -> refuseGen ("foreign-wait " ++ name ++ " arity: want 2, saw "
+            ++ show (length args))
+  -- capi safe unix dlopen (addr, int32, void#) -> addr into
+  -- PosixDlOps.dlopenSafe(Fiber,Addr,long)int (slot dlhs62;
+  -- System.Posix.DynamicLinker.Prim.c_dlopen): the path is a checked
+  -- Addr variable, the RTLD flags ride the int32 long lane, and the
+  -- RTS completion stages the handle Addr in f.r[0], so the CONTINUE
+  -- arm returns it unchanged with no second clearBank (refStatusTail,
+  -- exactly the lowerRealpath safe tail). The exact pinned label
+  -- enters the family; any other conv/safety/function shape for that
+  -- label refuses here rather than falling through.
+  MForeignStatic conv safety label isFn
+    | label == "ghczuwrapperZC3ZCunixzm2zi8zi8zi0ZCSystemziPosixziDynamicLinkerziPrimZCdlopen" ->
+      Just $ do
+        _ <- checkDlShape "dlopen" conv safety isFn
+        _ <- checkRes ["addr"]
+        case args of
+          [pathArg, flagsArg, stArg] -> do
+            _ <- checkState stArg
+            pathOps <- addrOpsNamed "path" pathArg
+            flagsOps <- wordOps "flags" "int32" flagsArg
+            refStatusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1] ++ pathOps
+                ++ [ CCheckCast "ghcjvm/rts/Addr" ] ++ flagsOps
+                ++ [ CInvokeStatic "ghcjvm/rts/PosixDlOps" "dlopenSafe"
+                       "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;J)I" ])
+          _ -> refuseGen ("foreign-wait dlopen arity: want 3, saw "
+            ++ show (length args))
+  -- capi safe unix dlclose (addr, void#) -> int32 into
+  -- PosixDlOps.dlcloseSafe(Fiber,Addr)int (slot dlhs62;
+  -- System.Posix.DynamicLinker.Prim.c_dlclose): the handle is a
+  -- checked Addr variable and the RTS stages the int32 result in
+  -- f.w[0] under statusTail, exactly as unlinkat above.
+  MForeignStatic conv safety label isFn
+    | label == "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziDynamicLinkerziPrimZCdlclose" ->
+      Just $ do
+        _ <- checkDlShape "dlclose" conv safety isFn
+        _ <- checkRes ["int32"]
+        case args of
+          [handleArg, stArg] -> do
+            _ <- checkState stArg
+            handleOps <- addrOpsNamed "handle" handleArg
+            statusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1] ++ handleOps
+                ++ [ CCheckCast "ghcjvm/rts/Addr" ]
+                ++ [ CInvokeStatic "ghcjvm/rts/PosixDlOps" "dlcloseSafe"
+                       "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;)I" ])
+          _ -> refuseGen ("foreign-wait dlclose arity: want 2, saw "
+            ++ show (length args))
+  -- capi safe unix semaphore wrappers (slot semhs61): sem_open
+  -- (addr, int32, word16, word32, void#) -> addr, sem_close /
+  -- sem_unlink / sem_trywait / sem_post (addr, void#) -> int32 and
+  -- sem_getvalue (addr, addr, void#) -> int into
+  -- PosixSemaphoreOps.{sem_open,sem_close,sem_unlink,sem_getvalue,
+  -- sem_trywait,sem_post}Safe(Fiber,...)I. Each numeric lane rides
+  -- the long word lane and each pointer lane is a checked Addr
+  -- variable, in original order. The int results ride f.w[0] via
+  -- statusTail; sem_open stages its Addr result in f.r[0], so its
+  -- CONTINUE tail returns without the second bank clear (which
+  -- would scrub the reference lane). sem_wait (wrapper3 safe /
+  -- wrapper2 interruptible) is deferred to a later wave and stays
+  -- outside the family.
+  MForeignStatic conv safety label isFn
+    | Just (meth, name, desc, wantRes) <- lookup label semTable ->
+      Just $ do
+        _ <- checkSemShape name conv safety isFn
+        _ <- checkRes wantRes
+        semCase name meth desc
+  -- ccall safe static sleep(word32, void#) -> word32 (pinned
+  -- unix-2.8.8.0 System.Posix.Unistd c_sleep / sleep1) into
+  -- PosixDelayOps.sleepSafe(Fiber,J)I; the word32 seconds ride the
+  -- long word lane and the RTS stages the unslept word32 result in
+  -- f.w[0] (statusTail, exactly as unlinkat). Any other conv/safety/
+  -- function shape for the sleep label refuses here.
+  MForeignStatic "ccall" "safe" "sleep" True -> Just $ do
+    _ <- checkRes ["word32"]
+    case args of
+      [secsArg, stArg] -> do
+        _ <- checkState stArg
+        secsOps <- wordOps "seconds" "word32" secsArg
+        statusTail
+          (clearBank ++ installFrame ++ [CLoadRef 1] ++ secsOps
+            ++ [ CInvokeStatic "ghcjvm/rts/PosixDelayOps" "sleepSafe"
+                   "(Lghcjvm/rts/Fiber;J)I" ])
+      _ -> refuseGen ("foreign-wait sleep arity: want 2, saw "
+        ++ show (length args))
+  -- capi safe static nanosleep wrapper (addr req, addr rem, void#)
+  -- -> int32 (pinned unix-2.8.8.0 System.Posix.Unistd c_nanosleep /
+  -- $llLift) into PosixDelayOps.nanosleepSafe(Fiber,Addr,Addr)I;
+  -- req is a checked Addr variable, rem an Addr variable or the
+  -- nullAddr# literal (C NULL remainder), and the RTS stages the
+  -- int32 status result in f.w[0] (statusTail). Any other
+  -- conv/safety/function shape for the wrapper label refuses here.
+  MForeignStatic "capi" "safe"
+      "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziUnistdZCnanosleep"
+      True -> Just $ do
+    _ <- checkRes ["int32"]
+    case args of
+      [reqArg, remArg, stArg] -> do
+        _ <- checkState stArg
+        reqOps <- addrVarOps reqArg
+        remOps <- delayAddrOps "rem" remArg
+        statusTail
+          (clearBank ++ installFrame ++ [CLoadRef 1] ++ reqOps
+            ++ [ CCheckCast "ghcjvm/rts/Addr" ] ++ remOps
+            ++ [ CCheckCast "ghcjvm/rts/Addr" ]
+            ++ [ CInvokeStatic "ghcjvm/rts/PosixDelayOps" "nanosleepSafe"
+                   "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;)I" ])
+      _ -> refuseGen ("foreign-wait nanosleep arity: want 3, saw "
+        ++ show (length args))
+  MForeignStatic _ _ "sleep" _ -> Just $ refuseGen
+    "foreign-wait sleep shape: want ccall safe static function"
+  MForeignStatic _
+      _
+      "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziUnistdZCnanosleep"
+      _ -> Just $ refuseGen
+    "foreign-wait nanosleep shape: want capi safe static function"
+  -- capi safe unix *_r rows (addr|word32, addr, addr, word64, addr,
+  -- void#) -> int32 into PosixUserDbOps.{getpwnam_r,getpwuid_r,
+  -- getgrnam_r,getgrgid_r}Safe(Fiber,Addr|J,Addr,Addr,J,Addr)I; the
+  -- word32 uid/gid and the word64 buflen ride the long lane and the
+  -- RTS stages the int32 status in f.w[0] (statusTail, as unlinkat).
+  -- Exact pinned wrapper labels only (System.Posix.User and
+  -- System.Posix.User.ByteString forms); any other conv/safety/
+  -- function shape for a claimed label refuses here.
+  MForeignStatic conv safety label isFn
+    | Just (meth, name, desc, addrFirst) <- lookup label userDbRTable ->
+      Just $ do
+        _ <- checkUserShape name conv safety isFn "capi"
+        _ <- checkRes ["int32"]
+        case args of
+          [firstArg, structArg, bufArg, lenArg, resArg, stArg] -> do
+            _ <- checkState stArg
+            firstOps <- if addrFirst
+              then addrOpsNamed name firstArg
+              else wordOps (userDbIdWhat meth) "word32" firstArg
+            structOps <- addrOpsNamed "result-struct" structArg
+            bufOps <- addrOpsNamed "buffer" bufArg
+            lenOps <- wordOps "buflen" "word64" lenArg
+            resOps <- addrOpsNamed "result" resArg
+            statusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1] ++ firstOps
+                ++ [ CCheckCast "ghcjvm/rts/Addr" | addrFirst ]
+                ++ structOps ++ [ CCheckCast "ghcjvm/rts/Addr" ]
+                ++ bufOps ++ [ CCheckCast "ghcjvm/rts/Addr" ]
+                ++ lenOps
+                ++ resOps ++ [ CCheckCast "ghcjvm/rts/Addr" ]
+                ++ [ CInvokeStatic "ghcjvm/rts/PosixUserDbOps" meth desc ])
+          _ -> refuseGen ("foreign-wait " ++ name ++ " arity: want 6, saw "
+            ++ show (length args))
+  -- ccall safe static getpwent/getgrent(void#) -> addr and
+  -- setpwent/endpwent/setgrent/endgrent(void#) -> void into
+  -- PosixUserDbOps.{getpwent,setpwent,endpwent,getgrent,setgrent,
+  -- endgrent}Safe(Fiber)I. The addr rows stage the returned Addr in
+  -- f.r[0] (refStatusTail: no second clearBank, which would scrub
+  -- the reference bank); the void rows stage nothing.
+  MForeignStatic conv safety label isFn
+    | Just (meth, name, desc, wantRes) <- lookup label userDbEntTable ->
+      Just $ do
+        _ <- checkUserShape name conv safety isFn "ccall"
+        _ <- checkRes wantRes
+        case args of
+          [stArg] -> do
+            _ <- checkState stArg
+            refStatusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1]
+                ++ [ CInvokeStatic "ghcjvm/rts/PosixUserDbOps" meth desc ])
+          _ -> refuseGen ("foreign-wait " ++ name ++ " arity: want 1, saw "
+            ++ show (length args))
   _ -> Nothing
   where
+    userDbRTable =
+      [ ( "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziUserZCgetpwnamzur"
+        , ("getpwnam_rSafe", "getpwnam_r"
+          , "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;JLghcjvm/rts/Addr;)I"
+          , True) )
+      , ( "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziUserZCgetpwuidzur"
+        , ("getpwuid_rSafe", "getpwuid_r"
+          , "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;Lghcjvm/rts/Addr;JLghcjvm/rts/Addr;)I"
+          , False) )
+      , ( "ghczuwrapperZC2ZCunixzm2zi8zi8zi0ZCSystemziPosixziUserZCgetgrnamzur"
+        , ("getgrnam_rSafe", "getgrnam_r"
+          , "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;JLghcjvm/rts/Addr;)I"
+          , True) )
+      , ( "ghczuwrapperZC3ZCunixzm2zi8zi8zi0ZCSystemziPosixziUserZCgetgrgidzur"
+        , ("getgrgid_rSafe", "getgrgid_r"
+          , "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;Lghcjvm/rts/Addr;JLghcjvm/rts/Addr;)I"
+          , False) )
+      , ( "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziUserziByteStringZCgetpwnamzur"
+        , ("getpwnam_rSafe", "getpwnam_r"
+          , "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;JLghcjvm/rts/Addr;)I"
+          , True) )
+      , ( "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziUserziByteStringZCgetpwuidzur"
+        , ("getpwuid_rSafe", "getpwuid_r"
+          , "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;Lghcjvm/rts/Addr;JLghcjvm/rts/Addr;)I"
+          , False) )
+      , ( "ghczuwrapperZC2ZCunixzm2zi8zi8zi0ZCSystemziPosixziUserziByteStringZCgetgrnamzur"
+        , ("getgrnam_rSafe", "getgrnam_r"
+          , "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;JLghcjvm/rts/Addr;)I"
+          , True) )
+      , ( "ghczuwrapperZC3ZCunixzm2zi8zi8zi0ZCSystemziPosixziUserziByteStringZCgetgrgidzur"
+        , ("getgrgid_rSafe", "getgrgid_r"
+          , "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;Lghcjvm/rts/Addr;JLghcjvm/rts/Addr;)I"
+          , False) ) ]
+    userDbEntTable =
+      [ ( "getpwent", ("getpwentSafe", "getpwent", "(Lghcjvm/rts/Fiber;)I"
+          , ["addr"]) )
+      , ( "setpwent", ("setpwentSafe", "setpwent", "(Lghcjvm/rts/Fiber;)I"
+          , []) )
+      , ( "endpwent", ("endpwentSafe", "endpwent", "(Lghcjvm/rts/Fiber;)I"
+          , []) )
+      , ( "getgrent", ("getgrentSafe", "getgrent", "(Lghcjvm/rts/Fiber;)I"
+          , ["addr"]) )
+      , ( "setgrent", ("setgrentSafe", "setgrent", "(Lghcjvm/rts/Fiber;)I"
+          , []) )
+      , ( "endgrent", ("endgrentSafe", "endgrent", "(Lghcjvm/rts/Fiber;)I"
+          , []) ) ]
+    userDbIdWhat meth
+      | meth == "getpwuid_rSafe" = "uid"
+      | otherwise = "gid"
+    checkUserShape name conv safety isFn wantConv
+      | conv == wantConv && safety == "safe" && isFn = pure ()
+      | otherwise = refuseGen ("foreign-wait " ++ name ++ " shape "
+          ++ show (conv, safety, isFn)
+          ++ ": want " ++ wantConv ++ " safe static function")
+    checkDlShape name conv safety isFn
+      | conv == "capi" && safety == "safe" && isFn = pure ()
+      | otherwise = refuseGen ("foreign-wait " ++ name ++ " shape "
+          ++ show (conv, safety, isFn)
+          ++ ": want capi safe static function")
+    semWaitTable =
+      [ ( "ghczuwrapperZC3ZCunixzm2zi8zi8zi0ZCSystemziPosixziSemaphoreZCsemzuwait"
+        , ("sem_waitSafe", "sem_wait", "safe") )
+      , ( "ghczuwrapperZC2ZCunixzm2zi8zi8zi0ZCSystemziPosixziSemaphoreZCsemzuwait"
+        , ("sem_waitInterruptible", "sem_wait", "interruptible") ) ]
+    checkSemWaitShape name conv safety isFn wantSafety
+      | conv == "capi" && safety == wantSafety && isFn = pure ()
+      | otherwise = refuseGen ("foreign-wait " ++ name ++ " shape "
+          ++ show (conv, safety, isFn)
+          ++ ": want capi " ++ wantSafety ++ " static function")
     dirSafeTable =
       [ ( "ghczuwrapperZC1ZCdirectoryzm1zi3zi10zi0ZCSystemziDirectoryziInternalziPosixZCfstatat"
         , ("fstatatSafe", "fstatat"
@@ -11687,6 +12545,11 @@ lowerForeignWait ctx env op args reps = case op of
       lowerRArg ctx env arg
     addrOpsNamed what _ = refuseGen
       ("foreign-wait " ++ what ++ " argument must be a variable")
+    drainSafeTable =
+      [ ( "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziUnistdZCfsync"
+        , ("fsyncSafe", "fsync"))
+      , ( "ghczuwrapperZC2ZCunixzm2zi8zi8zi0ZCSystemziPosixziTerminalziCommonZCtcdrain"
+        , ("tcdrainSafe", "tcdrain")) ]
     safeIoTable =
       [ ( ("capi", "ghczuwrapperZC22ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCread")
         , ("readSafe", "read"))
@@ -11694,6 +12557,69 @@ lowerForeignWait ctx env op args reps = case op of
         , ("writeSafe", "write"))
       , ( ("ccall", "read"), ("readSafe", "read"))
       , ( ("ccall", "write"), ("writeSafe", "write")) ]
+    semTable =
+      [ ( "ghczuwrapperZC6ZCunixzm2zi8zi8zi0ZCSystemziPosixziSemaphoreZCsemzuopen"
+        , ("sem_openSafe", "sem_open"
+          , "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;JJJ)I", ["addr"]) )
+      , ( "ghczuwrapperZC5ZCunixzm2zi8zi8zi0ZCSystemziPosixziSemaphoreZCsemzuclose"
+        , ("sem_closeSafe", "sem_close"
+          , "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;)I", ["int32"]) )
+      , ( "ghczuwrapperZC4ZCunixzm2zi8zi8zi0ZCSystemziPosixziSemaphoreZCsemzuunlink"
+        , ("sem_unlinkSafe", "sem_unlink"
+          , "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;)I", ["int32"]) )
+      , ( "ghczuwrapperZC7ZCunixzm2zi8zi8zi0ZCSystemziPosixziSemaphoreZCsemzugetvalue"
+        , ("sem_getvalueSafe", "sem_getvalue"
+          , "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;)I"
+          , ["int"]) )
+      , ( "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziSemaphoreZCsemzutrywait"
+        , ("sem_trywaitSafe", "sem_trywait"
+          , "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;)I", ["int32"]) )
+      , ( "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziSemaphoreZCsemzupost"
+        , ("sem_postSafe", "sem_post"
+          , "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;)I", ["int32"]) ) ]
+    checkSemShape name conv safety isFn
+      | conv == "capi" && safety == "safe" && isFn = pure ()
+      | otherwise = refuseGen ("foreign-wait " ++ name ++ " shape "
+          ++ show (conv, safety, isFn)
+          ++ ": want capi safe static function")
+    semCase name meth desc
+      | name == "sem_open" = case args of
+          [nameArg, flagsArg, modeArg, valueArg, stArg] -> do
+            _ <- checkState stArg
+            nameOps <- addrOpsNamed "name" nameArg
+            flagsOps <- wordOps "flags" "int32" flagsArg
+            modeOps <- wordOps "mode" "word16" modeArg
+            valueOps <- wordOps "value" "word32" valueArg
+            refStatusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1] ++ nameOps
+                ++ [ CCheckCast "ghcjvm/rts/Addr" ] ++ flagsOps ++ modeOps
+                ++ valueOps
+                ++ [ CInvokeStatic "ghcjvm/rts/PosixSemaphoreOps" meth desc ])
+          _ -> refuseGen ("foreign-wait sem_open arity: want 5, saw "
+            ++ show (length args))
+      | name == "sem_getvalue" = case args of
+          [semArg, ptrArg, stArg] -> do
+            _ <- checkState stArg
+            semOps <- addrOpsNamed "semaphore" semArg
+            ptrOps <- addrOpsNamed "value" ptrArg
+            statusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1] ++ semOps
+                ++ [ CCheckCast "ghcjvm/rts/Addr" ] ++ ptrOps
+                ++ [ CCheckCast "ghcjvm/rts/Addr" ]
+                ++ [ CInvokeStatic "ghcjvm/rts/PosixSemaphoreOps" meth desc ])
+          _ -> refuseGen ("foreign-wait sem_getvalue arity: want 3, saw "
+            ++ show (length args))
+      | otherwise = case args of
+          [ptrArg, stArg] -> do
+            _ <- checkState stArg
+            ptrOps <- addrOpsNamed (if name == "sem_unlink" then "name"
+                                      else "semaphore") ptrArg
+            statusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1] ++ ptrOps
+                ++ [ CCheckCast "ghcjvm/rts/Addr" ]
+                ++ [ CInvokeStatic "ghcjvm/rts/PosixSemaphoreOps" meth desc ])
+          _ -> refuseGen ("foreign-wait " ++ name ++ " arity: want 2, saw "
+            ++ show (length args))
     physical = filter (not . isVoidRep) (map repSpelling reps)
     checkRes want
       | physical == want = pure ()
@@ -11726,6 +12652,21 @@ lowerForeignWait ctx env op args reps = case op of
         Nothing -> pure ()
       lowerRArg ctx env arg
     addrVarOps _ = refuseGen "foreign-wait buffer argument must be a variable"
+    -- One Addr operand that may also be the C NULL literal
+    -- (@nullAddr#@ via 'lowerRArg'): an @addr@ variable or
+    -- @NullAddrLit@; every other argument refuses.
+    delayAddrOps _ (MLitArg NullAddrLit) =
+      lowerRArg ctx env (MLitArg NullAddrLit)
+    delayAddrOps what arg@(MVarArg v) = do
+      _ <- case lookup (locKey v) (leFormalReps env) of
+        Just "addr" -> pure ()
+        Just actual -> refuseGen
+          ("foreign-wait " ++ what ++ " lane " ++ actual ++ ": want addr")
+        Nothing -> pure ()
+      lowerRArg ctx env arg
+    delayAddrOps what _ = refuseGen
+      ("foreign-wait " ++ what
+        ++ " argument must be an addr variable or nullAddr#")
     clearBank =
       [ CLoadRef 1
       , CInvokeVirtual "ghcjvm/rts/Fiber" "clearResultBank" "()V" ]
@@ -11741,6 +12682,18 @@ lowerForeignWait ctx env op args reps = case op of
         ++ [ CStoreInt slot, CLoadInt slot, CIfEq lCont
            , CLoadInt slot, CIReturn
            , CLabel lCont ] ++ clearBank ++ [CPushInt 2, CIReturn], st))
+    -- Like 'statusTail' but with no second 'clearBank' on CONTINUE:
+    -- that call scrubs the reference bank (see Note [Realpath writes
+    -- the caller buffer and returns it]), so a completion-staged
+    -- Addr in @f.r[0]@ would be erased. Void rows stage nothing and
+    -- share this tail.
+    refStatusTail callOps = do
+      slot <- freshSlot SInt
+      lCont <- freshLabel "fwaitref"
+      GenM (\st -> Right (callOps
+        ++ [ CStoreInt slot, CLoadInt slot, CIfEq lCont
+           , CLoadInt slot, CIReturn
+           , CLabel lCont, CPushInt 2, CIReturn ], st))
 
 -- Note [SAFE base_strerror_r is a blocking terminal transfer]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -12176,7 +13129,16 @@ lowerKeventTransfer _ _ _ _ _ = Nothing
 -- @[int32 code|sig, int32 fast, void#]@, declared result reps
 -- exactly @[]@ (the pinned ffi16 rows in
 -- @GHC.Internal.TopHandler.$wexitHelper@, including the literal
--- @255@ code lane). Both int32 operands ride the long lane
+-- @255@ code lane); plus pinned unix-2.8.8.0
+-- @System.Posix.Process.Common.exitImmediately@'s @c_exit@:
+-- @foreign import ccall unsafe "exit"@, args
+-- @[int32 status, void#]@, result reps exactly @[]@ (literal @0@
+-- for @ExitSuccess@, an @int32@ variable for @ExitFailure@). Its
+-- status rides the long lane unchanged and the fast flag is the
+-- literal @1@: the pinned contract is @\_exit@-equivalent
+-- (never returns, cannot be caught, immediate; a forked child
+-- must not flush inherited handles), so the request skips the
+-- safe-shutdown phases. Both int32 operands ride the long lane
 -- ('lowerWArg'; the RTS leg range-checks the signed C int before
 -- narrowing and treats any nonzero @fast@ as fast exit). The
 -- running fiber (@CLoadRef 1@) plus both operands call
@@ -12201,6 +13163,19 @@ lowerForeignShutdown :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
                      -> Maybe (GenM [COp])
 lowerForeignShutdown ctx env op args reps = case op of
   MForeignStatic conv safety label isFn
+    | label == "exit" -> Just $ do
+        _ <- checkExitShape conv safety isFn
+        _ <- checkRes label
+        case args of
+          [codeArg, stArg] -> do
+            _ <- checkState label stArg
+            codeOps <- wordOps label "code" codeArg
+            pure ([CLoadRef 1] ++ codeOps ++ [CPushLong 1]
+              ++ [ CInvokeStatic "ghcjvm/rts/RuntimeExitOps"
+                     "shutdownAndExit" "(Lghcjvm/rts/Fiber;JJ)I"
+                 , CIReturn ])
+          _ -> refuseGen ("foreign-shutdown exit arity: want 2, saw "
+            ++ show (length args) ++ " args")
     | label `elem` ["shutdownHaskellAndExit", "shutdownHaskellAndSignal"] ->
         Just $ do
           _ <- checkShape label conv safety isFn
@@ -12220,6 +13195,11 @@ lowerForeignShutdown ctx env op args reps = case op of
               ++ show (length args))
   _ -> Nothing
   where
+    checkExitShape conv safety isFn
+      | conv == "ccall" && safety == "unsafe" && isFn = pure ()
+      | otherwise = refuseGen ("foreign-shutdown exit shape " ++ conv
+          ++ " " ++ safety ++ " function=" ++ show isFn
+          ++ ": want ccall unsafe static function")
     checkShape label conv safety isFn
       | conv == "ccall" && safety == "safe" && isFn = pure ()
       | otherwise = refuseGen ("foreign-shutdown " ++ label
@@ -12250,6 +13230,101 @@ lowerForeignShutdown ctx env op args reps = case op of
               ++ typ ++ ": want int32")
       _ -> refuseGen ("foreign-shutdown " ++ label ++ " " ++ what
         ++ " argument lane")
+
+-- Note [sigsuspend is a suspending transfer, never a carrier call]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly @System.Posix.Signals.c_sigsuspend@, @ccall
+-- unsafe static sigsuspend@ (a function) with args @(addr,
+-- void#)@ and physical result reps exactly @[int32]@ (pinned
+-- @ff48.tsv@ 2 rows; @final60.tsv@ FAIL @awaitSignal1@; pinned
+-- unix-2.8.8.0 @Signals.hsc@: @awaitSignal@ ignores the result,
+-- documented @-1@/@EINTR@ only). POSIX @sigsuspend@ atomically
+-- swaps the calling thread's mask and waits unboundedly for a
+-- catchable signal, so the pinned @unsafe@ spelling must not be
+-- lowered as a straight-line carrier call: that would block a
+-- capability carrier indefinitely (scheduler ingress starves)
+-- with a guest mask installed on a shared JVM thread. This
+-- helper instead emits the suspending-wait terminal transfer
+-- (see Note [Suspending foreign waits are terminal transfers]):
+-- clear the result bank, install @ContinueResume.frame()@ into
+-- @Fiber.next@ BEFORE the call, then @PosixSuspendOps.
+-- sigsuspendSafe(Fiber,Addr)I@. The RTS snapshots the guest
+-- mask before parking the fiber. Signal ingress can complete
+-- the wait with @-1@ and @EINTR@ without changing a carrier's
+-- signal mask or occupying a native worker. On @CONTINUE@ the
+-- bank is cleared again and @RETURN@ (2) is returned. Every
+-- other status is returned unchanged under @CIReturn@.
+-- Only this entry is guest-callable. Other shapes of the
+-- same label are refused, unrelated labels yield @Nothing@.
+
+-- | Lower the @sigsuspend@ foreign call as a suspending terminal
+-- transfer (see Note [sigsuspend is a suspending transfer, never
+-- a carrier call]). The op is the full 'MstgOp' and the last
+-- argument the declared result reps with void included;
+-- physical reps are derived by filtering void here. 'Nothing'
+-- means the label is outside the family; a malformed in-family
+-- call is @Just (refuseGen ...)@. The emitted sequence ends in
+-- @CIReturn@ on every path and leaves the answer in @f.w[0]@;
+-- the wiring caller owns the strict result-rep check at @MOp@.
+lowerForeignSuspend :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                      -> Maybe (GenM [COp])
+lowerForeignSuspend ctx env op args reps = case op of
+  MForeignStatic conv safety label isFn
+    | label == "sigsuspend" -> Just $ do
+        _ <- checkShape conv safety isFn
+        _ <- checkRes
+        case args of
+          [setArg, stArg] -> do
+            _ <- checkState stArg
+            setOps <- addrOpsNamed "set" setArg
+            statusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1] ++ setOps
+                ++ [ CCheckCast "ghcjvm/rts/Addr" ]
+                ++ [ CInvokeStatic "ghcjvm/rts/PosixSuspendOps"
+                       "sigsuspendSafe"
+                       "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;)I" ])
+          _ -> refuseGen ("foreign-suspend sigsuspend arity: want 2, saw "
+            ++ show (length args) ++ " args")
+  _ -> Nothing
+  where
+    checkShape conv safety isFn
+      | conv == "ccall" && safety == "unsafe" && isFn = pure ()
+      | otherwise = refuseGen ("foreign-suspend sigsuspend shape " ++ conv
+          ++ " " ++ safety ++ " function=" ++ show isFn
+          ++ ": want ccall unsafe static function")
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    checkRes
+      | physical == ["int32"] = pure ()
+      | otherwise = refuseGen ("foreign-suspend sigsuspend result reps "
+          ++ show physical ++ ": want [\"int32\"]")
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen
+          "foreign-suspend sigsuspend state argument is not the erased State# token"
+    addrOpsNamed what arg@(MVarArg v) = do
+      _ <- case lookup (locKey v) (leFormalReps env) of
+        Just "addr" -> pure ()
+        Just actual -> refuseGen
+          ("foreign-suspend " ++ what ++ " lane " ++ actual ++ ": want addr")
+        Nothing -> pure ()
+      lowerRArg ctx env arg
+    addrOpsNamed what _ = refuseGen
+      ("foreign-suspend " ++ what ++ " argument must be a variable")
+    clearBank =
+      [ CLoadRef 1
+      , CInvokeVirtual "ghcjvm/rts/Fiber" "clearResultBank" "()V" ]
+    installFrame =
+      [ CLoadRef 1
+      , CInvokeStatic "ghcjvm/rts/ContinueResume" "frame"
+          "()Lghcjvm/rts/Info;"
+      , CPutField "ghcjvm/rts/Fiber" "next" "Lghcjvm/rts/Info;" ]
+    statusTail callOps = do
+      slot <- freshSlot SInt
+      lCont <- freshLabel "fsuspend"
+      GenM (\st -> Right (callOps
+        ++ [ CStoreInt slot, CLoadInt slot, CIfEq lCont
+           , CLoadInt slot, CIReturn
+           , CLabel lCont ] ++ clearBank ++ [CPushInt 2, CIReturn], st))
 
 -- Note [Foreign fork is an unavailable syscall, not a call]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -12318,6 +13393,113 @@ lowerForeignFork _ctx env op args reps = case op of
       | primStateToken env stArg = pure ()
       | otherwise = refuseGen
           "foreign-fork fork state argument is not the erased State# token"
+
+-- Note [Bound-thread forkOS creation and entry]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned @GHC.Internal.Conc.Bound@ (ff48\/final60 FAILs for
+-- @runInBoundThread1@ and @forkOS1@) carries exactly two safe
+-- foreign calls, each @[stablePtr, void#]@ (state token consumed
+-- by 'lowerRtsCall'):
+--
+-- * @forkOS_createThread :: StablePtr (IO ()) -> IO CInt@,
+--   result reps exactly @[int32]@. Row below over
+--   @ThreadOps.forkOSCreateThread(Fiber,Object)int@: the RTS leg
+--   deRefs the stable carrier through @StablePtrOps.deRef@,
+--   atomically publishes the bound child\/task\/carrier, starts
+--   that carrier exactly once (its dispatch loop runs the child
+--   between @forkOS_entry@\/@forkOS_exit@), and returns @0@ only
+--   on start (@22@ EINVAL \/ @11@ EAGAIN otherwise, nothing
+--   published), matching pinned @OSThreads.c@
+--   @forkOS_createThreadWrapper@\/@rts_evalStableIO@ and the
+--   Haskell @when (err /= 0) $ fail@ check. The stable carrier
+--   rides the @addr@ reference lane as @Object@ (the
+--   @makeStablePtr#@ result lane); the running fiber is the
+--   implicit 'RtsFiber' lane. No @unsafe@\/@capi@ twin occurs in
+--   the pinned corpus, so none is admitted.
+-- * @forkOS_entry :: StablePtr (IO ()) -> IO ()@ reimported in
+--   @runInBoundThread@, verified pinned operands
+--   @[addr,void#]@ (the @StablePtr#@ carrier from
+--   @makeStablePtr#@, reps @[addr]@, then the erased state
+--   token), result reps exactly @[]@: pinned JSTG passes the
+--   @newStablePtr action_plus@ carrier and then reads the
+--   result cell. @BoundEntryOps.enter(Fiber,Object)int@
+--   dereferences the stable pointer and starts the action
+--   on a bound carrier. The parent can only resume after
+--   the child has finished and left that carrier. The
+--   emitted sequence returns the transfer's @Abi@ status
+--   directly with @CIReturn@ -- no result bank, no @f.w@
+--   delivery, exactly as 'lowerForeignShutdown'. It is never
+--   the @ThreadOps.forkOS_entry(ForkOsThread)Fiber@ carrier
+--   bracket open (association argument, own carrier thread
+--   only, returns the child fiber), which the pinned site can
+--   neither supply nor consume. The carrier rides the @addr@
+--   reference lane as @Object@ ('lowerRArg'), the actual
+--   emitted stable-pointer representation: @makeStablePtr#@
+--   is @StablePtrOps.make(Object)Object@ stored in the
+--   @addr@ reference slot, and @deRefStablePtr#@ loads that
+--   same lane. Deliberately not flipped here: the
+--   @rtsSupportsBoundThreads@ row still answers the RTS @0@;
+--   enabling it is an RTS decision, since both Haskell legs
+--   branch on it.
+
+foreignBoundThreads :: [RtsCall]
+foreignBoundThreads =
+  [ RtsCall "ccall" "safe" "forkOS_createThread"
+      [RtsFiber, RtsRef "addr" "java/lang/Object"]
+      (Just (RtsInt "int32")) "ThreadOps" "forkOSCreateThread"
+  ]
+
+-- | Lower the pinned @forkOS_entry@ shape as a terminal transfer
+-- (see Note [Bound-thread forkOS creation and entry]). Signature
+-- follows 'lowerRtsCall'. This helper is dispatched beside
+-- 'lowerForeignFork' in 'primTransfer'. 'Nothing' means the label
+-- is outside the family; every malformed in-family shape is
+-- @Just (refuseGen ...)@. The emitted sequence ends in
+-- @CIReturn@ of @BoundEntryOps.enter@'s status on every path and
+-- leaves the empty stack for the @[]@ result; the wiring caller
+-- owns the strict result-rep check.
+lowerForeignForkOsEntry :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                        -> Maybe (GenM [COp])
+lowerForeignForkOsEntry ctx env op args reps = case op of
+  MForeignStatic conv safety label isFn
+    | label == "forkOS_entry" -> Just $ do
+        _ <- checkShape conv safety isFn
+        _ <- checkRes
+        case args of
+          [carrierArg, stArg] -> do
+            _ <- checkState stArg
+            carrierOps <- carrierVarOps carrierArg
+            pure ([CLoadRef 1] ++ carrierOps
+              ++ [ CInvokeStatic "ghcjvm/rts/BoundEntryOps" "enter"
+                     "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I"
+                 , CIReturn ])
+          _ -> refuseGen ("foreign-bound forkOS_entry arity: want 2"
+            ++ " ([StablePtr#, State#]), saw " ++ show (length args))
+  _ -> Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    checkShape conv safety isFn
+      | conv == "ccall" && safety == "safe" && isFn = pure ()
+      | otherwise = refuseGen ("foreign-bound forkOS_entry shape "
+          ++ show (conv, safety, isFn)
+          ++ ": want ccall safe static function")
+    checkRes
+      | physical == [] = pure ()
+      | otherwise = refuseGen ("foreign-bound forkOS_entry result reps "
+          ++ show physical ++ ": want []")
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen
+          "foreign-bound forkOS_entry state argument is not the erased State# token"
+    carrierVarOps arg@(MVarArg v) = do
+      _ <- case lookup (locKey v) (leFormalReps env) of
+        Just "addr" -> pure ()
+        Just actual -> refuseGen
+          ("foreign-bound forkOS_entry carrier lane " ++ actual ++ ": want addr")
+        Nothing -> pure ()
+      lowerRArg ctx env arg
+    carrierVarOps _ = refuseGen
+      "foreign-bound forkOS_entry carrier argument must be a variable"
 
 -- Note [Suspending foreign calls]
 -- Publish a resume point before a request can park. A synchronous
@@ -12510,6 +13692,113 @@ lowerOfdTransfer ctx env op args reps = case op of
         Nothing -> pure ()
       lowerRArg ctx env arg
     addrVarOps _ = refuseGen "ofd-transfer flock argument must be a variable"
+
+-- Note [Interruptible process waits are terminal transfers]
+-- Family: exactly the two pinned interruptible rows --
+-- @ccall interruptible "waitForProcess"@ (@process-1.6.29.0@
+-- @System.Process.waitForProcess'@: @(PHANDLE, Ptr CInt, State#) ->
+-- CInt@; PHANDLE is @CPid@ on Unix and carries the RTS spawn-handle
+-- value the synchronous @getProcessExitCode@ row already assumes)
+-- into @ProcessWaitOps.waitForProcess@ @(Fiber,long,Addr)I@, and
+-- @ccall interruptible "waitpid"@ (@unix-2.8.8.0@
+-- @System.Posix.Process.Common.c_waitpid@: @(CPid, Ptr CInt, CInt,
+-- State#) -> CPid@) into @ProcessWaitOps.waitpid@
+-- @(Fiber,long,Addr,long)I@. Mirrors 'lowerOfdTransfer' exactly:
+-- @Fiber.clearResultBank()@, @ContinueResume.frame()@ installed into
+-- @Fiber.next@ BEFORE the call, then the RTS entry; on @CONTINUE@
+-- (0) the answer is staged in @f.w[0]@ (C return: 0\/-1 for
+-- waitForProcess with the decoded code through the pointer, kernel
+-- pid\/-1\/-0-WNOHANG for waitpid with the raw status word through
+-- the pointer), the bank is cleared again and @RETURN@ (2) is
+-- returned; every other status returns unchanged. The blocking wait
+-- is never issued on the caller thread and the synchronous unsafe
+-- @waitpid@ row (@PosixPidOps.waitpid@, in 'foreignWaitPid') is
+-- neither promoted nor duplicated here: no @[RtsCall]@ row exists
+-- for this family because the synchronous table cannot park. Name
+-- outside the family is 'Nothing'; every malformed in-family shape
+-- (wrong conv\/safety, non-function, arity, lanes, state token,
+-- result reps) is @Just (refuseGen ...)@. The handle\/pid and
+-- options must sit on the @int32@ lane, the out pointer must be an
+-- @addr@ variable, the state argument must be the erased token
+-- ('primStateToken'), and physical result reps (void filtered)
+-- must be exactly @[int32]@.
+lowerWaitProcess :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                 -> Maybe (GenM [COp])
+lowerWaitProcess ctx env op args reps = case op of
+  -- The boot library imports the same symbol synchronously. Leave its
+  -- signature and state-token validation to foreignWaitPid.
+  MForeignStatic "ccall" "unsafe" "waitpid" True -> Nothing
+  MForeignStatic conv safety label isFn
+    | label `elem` ["waitForProcess", "waitpid"] -> Just $ do
+        _ <- checkShape conv safety isFn label
+        _ <- checkRes
+        if label == "waitForProcess"
+          then waitForProcessTransfer args
+          else waitpidTransfer args
+  _ -> Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    checkShape conv safety isFn label
+      | conv == "ccall" && safety == "interruptible" && isFn = pure ()
+      | otherwise = refuseGen ("wait-transfer " ++ label ++ " shape "
+          ++ show (conv, safety, isFn)
+          ++ ": want ccall interruptible static function")
+    checkRes
+      | physical == ["int32"] = pure ()
+      | otherwise = refuseGen ("wait-transfer result reps " ++ show physical
+          ++ ": want [\"int32\"]")
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen
+          "wait-transfer state argument is not the erased State# token"
+    wordOps what want arg = do
+      _ <- checkWordLane what want arg
+      lowerWArg ctx env arg
+    checkWordLane what want arg = case arg of
+      MVarArg v -> case lookup (locKey v) (leFormalReps env) of
+        Just actual | actual /= want -> refuseGen
+          ("wait-transfer " ++ what ++ " lane " ++ actual
+            ++ ": want " ++ want)
+        _ -> pure ()
+      MLitArg (NumberLit typ _)
+        | typ == want -> pure ()
+        | otherwise -> refuseGen
+            ("wait-transfer " ++ what ++ " literal lane " ++ typ
+              ++ ": want " ++ want)
+      _ -> refuseGen ("wait-transfer " ++ what ++ " argument lane")
+    addrVarOps what arg@(MVarArg v) = do
+      _ <- case lookup (locKey v) (leFormalReps env) of
+        Just "addr" -> pure ()
+        Just actual -> refuseGen
+          ("wait-transfer " ++ what ++ " lane " ++ actual ++ ": want addr")
+        Nothing -> pure ()
+      lowerRArg ctx env arg
+    addrVarOps what _ = refuseGen ("wait-transfer " ++ what ++ " argument must be a variable")
+    waitForProcessTransfer args' = case args' of
+      [handleArg, outArg, stArg] -> do
+        _ <- checkState stArg
+        handleOps <- wordOps "handle" "int32" handleArg
+        outOps <- addrVarOps "out" outArg
+        suspendingForeignCall
+          ([CLoadRef 1] ++ handleOps ++ outOps
+            ++ [ CCheckCast "ghcjvm/rts/Addr"
+               , CInvokeStatic "ghcjvm/rts/ProcessWaitOps" "waitForProcess"
+                   "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;)I" ])
+      _ -> refuseGen ("wait-transfer waitForProcess arity: want 3, saw "
+        ++ show (length args'))
+    waitpidTransfer args' = case args' of
+      [pidArg, statusArg, optionsArg, stArg] -> do
+        _ <- checkState stArg
+        pidOps <- wordOps "pid" "int32" pidArg
+        statusOps <- addrVarOps "status" statusArg
+        optionsOps <- wordOps "options" "int32" optionsArg
+        suspendingForeignCall
+          ([CLoadRef 1] ++ pidOps ++ statusOps
+            ++ [ CCheckCast "ghcjvm/rts/Addr" ] ++ optionsOps
+            ++ [ CInvokeStatic "ghcjvm/rts/ProcessWaitOps" "waitpid"
+                   "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;J)I" ])
+      _ -> refuseGen ("wait-transfer waitpid arity: want 4, saw "
+        ++ show (length args'))
 
 -- Note [Debug messages and overflow reports are terminal transfers]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -12925,6 +14214,49 @@ foreignUnixPaths =
   where
     status = Just (RtsInt "int32")
 
+-- Pinned unix-2.8.8.0 ccall unsafe legs over 'PosixCwdOps' (slot
+-- cwd60): @c_chdir@ @(CString)@ is @[addr] -> [int32]@ (@chdir
+-- (Addr)int@; the pinned @withFilePath@ caller passes a caller-owned
+-- buffer variable, so the 'RtsAddrVar' lane rejects literal addresses
+-- including NULL exactly as the @mkdir@\\/@rmdir@ rows above), and
+-- @c_fchdir@ @(CInt)@ is @[int32] -> [int32]@ (@fchdir (long)int@; the
+-- fd rides the @RtsLong "int32"@ lane as in 'foreignFiles' @close@).
+-- Both pinned callers wrap the leg in @throwErrno*IfMinus1Retry_@, so
+-- the RTS leg publishes the captured errno on -1 and preserves it on
+-- success. Not yet wired into the 'lowerRtsCall' table.
+foreignUnixCwd :: [RtsCall]
+foreignUnixCwd =
+  [ RtsCall "ccall" "unsafe" "chdir" [RtsAddrVar]
+      (Just (RtsInt "int32")) "PosixCwdOps" "chdir"
+  , RtsCall "ccall" "unsafe" "fchdir" [RtsLong "int32"]
+      (Just (RtsInt "int32")) "PosixCwdOps" "fchdir"
+  ]
+
+-- Pinned unix-2.8.8.0 capi unsafe legs over 'PosixNodeOps' (slot
+-- mknod63): @c_mknod@ @(CString,CMode,CDev)@ is
+-- @[addr,word16,int32] -> [int32]@ in all three pinned modules
+-- (@System.Posix.Files@, @...PosixString@, @...ByteString@; the
+-- caller-owned CString variable rides the 'RtsAddrVar' lane exactly
+-- as the @mkdir@ row in 'foreignUnixPaths'), each wrapped by its
+-- pinned caller in @throwErrnoPathIfMinus1_ "createDevice"@, so the
+-- RTS leg publishes the captured errno on -1 and preserves it on
+-- success. The RTS leg itself refuses every non-FIFO type, every
+-- nonzero @dev@ before the syscall. The OS sandbox confines paths.
+foreignUnixNode :: [RtsCall]
+foreignUnixNode =
+  [ RtsCall "capi" "unsafe"
+      "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziFilesZCmknod"
+      [RtsAddrVar, RtsLong "word16", RtsLong "int32"]
+      (Just (RtsInt "int32")) "PosixNodeOps" "mknod"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziFilesziPosixStringZCmknod"
+      [RtsAddrVar, RtsLong "word16", RtsLong "int32"]
+      (Just (RtsInt "int32")) "PosixNodeOps" "mknod"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziFilesziByteStringZCmknod"
+      [RtsAddrVar, RtsLong "word16", RtsLong "int32"]
+      (Just (RtsInt "int32")) "PosixNodeOps" "mknod" ]
+
 -- Note [Static foreign calls to RTS methods]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Match the full source convention and signature before emitting a call.
@@ -12954,14 +14286,30 @@ rtsLaneType lane = case lane of
 -- See Note [Static foreign calls to RTS methods].
 lowerRtsCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
              -> Maybe (GenM [COp])
+-- See Note [ForkProcess library-mode refusal]: the exact pinned
+-- @forkProcess@ op is an explicit unsupported target -- no RTS
+-- table row, no stub. Partitioned binds never reach lowering;
+-- this row keeps any residual shape (and every malformed
+-- in-family signature) a precise refusal.
+lowerRtsCall _ctx env op@(MForeignStatic _ _ label _) args reps
+  | label == "forkProcess" = Just (refuseGen (case forkProcessClass forkEnv op args reps of
+      Just fc -> forkProcessRefusalFor fc
+      Nothing -> forkProcessRefusal))
+  where
+    forkEnv = Map.fromList [(k, [r]) | (k, r) <- reverse (leFormalReps env)]
 lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
   Just $ case reverse args of
     token : rest | primStateToken env token -> select (reverse rest)
     _ -> refuseGen ("foreign call " ++ label ++ " missing state token")
   where
-    table = foreignUnixDirs ++ foreignUnixGroups ++ foreignUnixTty ++ foreignUnixChange
+    table = foreignBoundThreads ++ foreignUnixExec ++ foreignUnixDirs ++ foreignUnixGroups ++ foreignUnixTty ++ foreignUnixChange
          ++ foreignUnixSpawn ++ foreignUnixSignal ++ foreignUnixOwnership
          ++ foreignUnixTemp ++ foreignUnixTerminalName
+         ++ foreignUnixUtimes ++ foreignUnixCwd ++ foreignUnixSession
+         ++ foreignUnixShm ++ foreignUnixLimits ++ foreignUnixPending
+         ++ foreignUnixCredentials
+         ++ foreignUnixDL
+         ++ foreignUnixTicker ++ foreignUnixNode
          ++ foreignUnixPaths ++ foreignUnixEnv ++ foreignUnixFiles ++ foreignUnixLink
          ++ foreignUnixChild ++ foreignUnixConfig ++ foreignUnixPriority ++ foreignUnixPty
          ++ foreignIpe ++ foreignCaps ++ foreignWaitPid ++ foreignLogFlush ++ foreignFcntlAddr
@@ -13087,6 +14435,34 @@ foreignUnixSpawn =
       "PosixSpawnOps" "runInteractiveProcess"
   ]
 
+-- unix-2.8.8.0 (slots execjava64, execrows66): the exact pinned
+-- @ccall unsafe@ exec family over @PosixExecOps@. @__hsunix_execvpe@
+-- and @execve@ are @[addr,addr,addr] -> [int32]@; @execv@ and
+-- @execvp@ are @[addr,addr] -> [int32]@ (@CString -> Ptr CString ->
+-- IO CInt@, @executeFile@ with no replacement environment, so the
+-- RTS leg inherits the current process environment; @execve@ and
+-- @__hsunix_execvpe@ pass the guest envp as the complete
+-- environment). The RTS leg validates and copies the guest
+-- path/argv/envp bytes, then performs a real libc exec replacement
+-- (Linux @execvpe@; Darwin @execvpe@ or the pinned @execve@ PATH-search
+-- fallback from @cbits/execvpe.c@); failure answers @-1@ with errno
+-- published.
+foreignUnixExec :: [RtsCall]
+foreignUnixExec =
+  [ RtsCall "ccall" "unsafe" "__hsunix_execvpe"
+      [RtsAddr, RtsAddr, RtsAddr] (Just (RtsInt "int32"))
+      "PosixExecOps" "execvpe"
+  , RtsCall "ccall" "unsafe" "execv"
+      [RtsAddr, RtsAddr] (Just (RtsInt "int32"))
+      "PosixExecOps" "execv"
+  , RtsCall "ccall" "unsafe" "execvp"
+      [RtsAddr, RtsAddr] (Just (RtsInt "int32"))
+      "PosixExecOps" "execvp"
+  , RtsCall "ccall" "unsafe" "execve"
+      [RtsAddr, RtsAddr, RtsAddr] (Just (RtsInt "int32"))
+      "PosixExecOps" "execve"
+  ]
+
 -- process-1.6.29.0 passes its CInt handle in a long lane.
 -- The exit-code leg writes the signed status through the out pointer
 -- on success. See Note [Process exit status and poll result] in the RTS.
@@ -13132,6 +14508,28 @@ foreignUnixChange =
       "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziFilesziPosixStringZCtruncate"
       [RtsAddr, RtsLong "int64"]
       (Just (RtsInt "int32")) "PosixFileChangeOps" "truncate"
+  ]
+
+-- Pinned unix-2.8.8.0 capi unsafe hi-res timestamp legs (slot
+-- atsync60): @c_utimensat@ @(CInt,CString,Ptr CTimeSpec,CInt)@ is
+-- @[int32,addr,addr,int32] -> [int32]@ over
+-- @PosixFdOps.utimensat (long,Addr,Addr,long)int@ (dirfd and flag on
+-- the @RtsLong "int32"@ lane; the times operand may be the pinned
+-- null address), and @c_futimens@ @(CInt,Ptr CTimeSpec)@ is
+-- @[int32,addr] -> [int32]@ over
+-- @PosixFileChangeOps.futimens (long,Addr)int@ (fd on the
+-- @RtsLong "int32"@ lane as in @c_futimes@). The safe directory-1.3.10.0
+-- @c_utimensat@ spelling is deliberately absent.
+foreignUnixUtimes :: [RtsCall]
+foreignUnixUtimes =
+  [ RtsCall "capi" "unsafe"
+      "ghczuwrapperZC4ZCunixzm2zi8zi8zi0ZCSystemziPosixziFilesziCommonZCutimensat"
+      [RtsLong "int32", RtsAddr, RtsAddr, RtsLong "int32"]
+      (Just (RtsInt "int32")) "PosixFdOps" "utimensat"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC3ZCunixzm2zi8zi8zi0ZCSystemziPosixziFilesziCommonZCfutimens"
+      [RtsLong "int32", RtsAddr]
+      (Just (RtsInt "int32")) "PosixFileChangeOps" "futimens"
   ]
 
 -- Pinned unix-2.8.8.0 capi legs over 'PosixTimesOps' (slot statclock54):
@@ -13384,6 +14782,25 @@ foreignUnixSignal =
       "PosixSignalSendOps" "raise"
   ]
 
+-- | The pinned ticker rows (slot timer63): unix-2.8.8.0
+-- @System.Posix.Process.Internals@ @pPrPr_disableITimers@ is
+-- @capi unsafe "Rts.h stopTimer" :: IO ()@, i.e. @[] -> []@ behind
+-- the state token (mangled label per ff48.tsv, shared by the three
+-- @executeFile@ variants), over the saturating counter leg in
+-- 'PosixTickerOps' (no signal ticker exists in the JVM RTS, so the
+-- 0->1 transition stops nothing and touches no host timer). And
+-- @System.Posix.Signals@ @foreign import ccall safe rtsTimerSignal
+-- :: CInt@ is @[] -> [int32]@, the pinned SIGALRM constant leg.
+-- Not yet wired into the 'lowerRtsCall' table.
+foreignUnixTicker :: [RtsCall]
+foreignUnixTicker =
+  [ RtsCall "capi" "unsafe"
+      "ghczuwrapperZC7ZCunixzm2zi8zi8zi0ZCSystemziPosixziProcessziInternalsZCstopTimer"
+      [] Nothing "PosixTickerOps" "stopTimer"
+  , RtsCall "ccall" "safe" "rtsTimerSignal"
+      [] (Just (RtsInt "int32")) "PosixTickerOps" "rtsTimerSignal"
+  ]
+
 foreignSigset :: [RtsCall]
 foreignSigset =
   [ RtsCall "capi" "unsafe"
@@ -13517,6 +14934,30 @@ foreignUnixPriority =
       (Just (RtsInt "int32")) "PosixPriorityOps" "nice"
   ]
 
+-- Pinned unix-2.8.8.0 capi unsafe getrlimit/setrlimit leg over
+-- 'PosixLimitOps' (slot limit60):
+-- @foreign import capi unsafe "HsUnix.h getrlimit"@
+-- @c_getrlimit :: CInt -> Ptr RLimit -> IO CInt@ (and the @setrlimit@
+-- twin), called only into @allocaBytes (sizeof (struct rlimit))@
+-- behind @throwErrnoIfMinus1_@ (pinned JSTG: args int32/addr behind
+-- the state token, result rep int32). The Java leg binds the real
+-- libc symbols through @PosixLibcLookup.candidates@ with errno
+-- capture and a bounded native span of @struct rlimit@ (two w8
+-- @rlim_t@ fields, 16 bytes on the pinned LP64 profiles); the
+-- @resource@ CInt and the limit fields ride verbatim. Not yet wired
+-- into the 'lowerRtsCall' table (integration owner wires it).
+foreignUnixLimits :: [RtsCall]
+foreignUnixLimits =
+  [ RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziResourceZCsetrlimit"
+      [RtsInt "int32", RtsAddr] (Just (RtsInt "int32"))
+      "PosixLimitOps" "setrlimit"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziResourceZCgetrlimit"
+      [RtsInt "int32", RtsAddr] (Just (RtsInt "int32"))
+      "PosixLimitOps" "getrlimit"
+  ]
+
 -- Pinned unix-2.8.8.0 ccall unsafe getgroups leg over
 -- 'PosixGroupsOps.getgroups' (slot groups58):
 -- @foreign import ccall unsafe "getgroups"@
@@ -13564,6 +15005,72 @@ foreignUnixOwnership =
       (Just (RtsInt "int32")) "PosixOwnershipOps" "fchmod"
   ]
 
+-- Pinned unix-2.8.8.0 session legs over 'PosixSessionOps' (slot
+-- pgid60): @c_setpgid :: CPid -> CPid -> IO CInt@ (callers
+-- 'setProcessGroupIDOf' @(pid, pgid)@, 'createProcessGroupFor'
+-- @(pid, 0)@, 'joinProcessGroup' @(0, pgid)@ and
+-- 'createProcessGroup' @(0, 0)@) and @c_setsid :: IO CPid@
+-- ('createSession'), both @ccall unsafe@ with int32 results behind
+-- 'throwErrnoIfMinus1' wrappers. The RTS leg refuses any 'setpgid'
+-- target other than the calling process before any downcall (see
+-- Note [Posix Session Ops Own Process Only]); a positive pgid is
+-- the kernel's to judge. Deliberately unwired here: the
+-- integration owner adds this table to 'lowerRtsCall'.
+foreignUnixSession :: [RtsCall]
+foreignUnixSession =
+  [ RtsCall "ccall" "unsafe" "setpgid"
+      [RtsInt "int32", RtsInt "int32"] (Just (RtsInt "int32"))
+      "PosixSessionOps" "setpgid"
+  , RtsCall "ccall" "unsafe" "setsid" []
+      (Just (RtsInt "int32")) "PosixSessionOps" "setsid"
+  ]
+
+-- Pinned unix-2.8.8.0 ccall unsafe legs over 'PosixShmOps'
+-- (slot shm60), from @System.Posix.SharedMem@:
+-- @foreign import ccall unsafe "shm_open"@ with
+-- @shm_open :: CString -> CInt -> CMode -> IO CInt@ and
+-- @foreign import ccall unsafe "shm_unlink"@ with
+-- @shm_unlink :: CString -> IO CInt@ (pinned JSTG: name addr,
+-- flags int32, mode word16 behind the state token, result rep
+-- int32 for both). The Java legs bind the real libc symbols
+-- through 'PosixLibcLookup.candidates' with errno capture; the
+-- POSIX portable-name rule is judged in Java before any downcall,
+-- so a malformed name answers -1\/EINVAL without probing or
+-- creating a host shared-memory object, exactly like the kernel
+-- refusal the pinned @throwErrnoIfMinus1@ callers consume. No
+-- @safe@ shape and no @capi@ twin occurs for either label in the
+-- pinned corpus; each stays refused.
+foreignUnixShm :: [RtsCall]
+foreignUnixShm =
+  [ RtsCall "ccall" "unsafe" "shm_open"
+      [RtsAddr, RtsInt "int32", RtsLong "word16"]
+      (Just (RtsInt "int32")) "PosixShmOps" "shm_open"
+  , RtsCall "ccall" "unsafe" "shm_unlink"
+      [RtsAddr] (Just (RtsInt "int32")) "PosixShmOps" "shm_unlink"
+  ]
+
+-- Pinned unix-2.8.8.0 ccall unsafe pending/login legs over
+-- 'PosixPendingOps' (slot sigpend60):
+-- @c_sigpending :: Ptr CSigset -> IO CInt@ (args addr behind the
+-- state token, result rep int32; the sigset span is a writable
+-- output owned by the caller), @c_alarm :: CUInt -> IO CUInt@
+-- (word32 long lane both ways) and @c_getlogin :: IO CString@
+-- (no args, result rep addr; the Java leg copies the non-owned
+-- libc static string bounded into an owned segment, C NULL riding
+-- as the pure nullAddr with the captured errno published).
+foreignUnixPending :: [RtsCall]
+foreignUnixPending =
+  [ RtsCall "ccall" "unsafe" "sigpending"
+      [RtsAddr] (Just (RtsInt "int32"))
+      "PosixPendingOps" "sigpending"
+  , RtsCall "ccall" "unsafe" "alarm"
+      [RtsLong "word32"] (Just (RtsLong "word32"))
+      "PosixPendingOps" "alarm"
+  , RtsCall "ccall" "unsafe" "getlogin"
+      [] (Just RtsAddr)
+      "PosixPendingOps" "getlogin"
+  ]
+
 foreignIdentity :: [RtsCall]
 foreignIdentity =
   [ RtsCall "ccall" "unsafe" "getuid" []
@@ -13582,6 +15089,33 @@ foreignIdentity =
       (Just (RtsInt "int32")) "PosixIdentityOps" "getppid"
   , RtsCall "ccall" "unsafe" "sysconf" [RtsInt "int32"]
       (Just (RtsLong "int64")) "PosixIdentityOps" "sysconf"
+  ]
+
+-- Pinned unix-2.8.8.0 credential setters (slot credentials61) over
+-- 'PosixCredentialOps': @setuid@/@seteuid@ @(CUid)@ and
+-- @setgid@/@setegid@ @(CGid)@ are @[word32] -> [int32]@ (the id rides
+-- the long lane from its word32 physical rep, as the sibling
+-- @chown@ row does; the RTS leg bounds-checks it before binding),
+-- and @setgroups@ @CInt -> Ptr CGid -> IO CInt@ is
+-- @[int32,addr] -> [int32]@, the exact twin shape of
+-- 'PosixGroupsOps.getgroups' in the read direction. Every leg
+-- returns -1 with the captured errno published for the pinned
+-- @throwErrnoIfMinus1_@ wrappers. The read-only getters stay with
+-- 'PosixIdentityOps'; the integrator wires this table into
+-- 'lowerRtsCall'.
+foreignUnixCredentials :: [RtsCall]
+foreignUnixCredentials =
+  [ RtsCall "ccall" "unsafe" "setuid" [RtsLong "word32"]
+      (Just (RtsInt "int32")) "PosixCredentialOps" "setuid"
+  , RtsCall "ccall" "unsafe" "seteuid" [RtsLong "word32"]
+      (Just (RtsInt "int32")) "PosixCredentialOps" "seteuid"
+  , RtsCall "ccall" "unsafe" "setgid" [RtsLong "word32"]
+      (Just (RtsInt "int32")) "PosixCredentialOps" "setgid"
+  , RtsCall "ccall" "unsafe" "setegid" [RtsLong "word32"]
+      (Just (RtsInt "int32")) "PosixCredentialOps" "setegid"
+  , RtsCall "ccall" "unsafe" "setgroups"
+      [RtsInt "int32", RtsAddr] (Just (RtsInt "int32"))
+      "PosixCredentialOps" "setgroups"
   ]
 
 -- Pinned unix-2.8.8.0 Env family (slot env57): Darwin
@@ -16744,6 +18278,11 @@ matchImportIdx ctx ident = go 0 (mcImports ctx)
 -- action result on @RETURN@), still refuse fail-closed.
 stmTransferShapeOk :: MstgOp -> [String] -> ResShape -> Bool
 stmTransferShapeOk op phys res = case op of
+  -- exitImmediately has a lifted (polymorphic) return type. Its terminal
+  -- c_exit call publishes an exit request and never returns a value.
+  -- See Note [Terminal foreign shutdown is a transfer, not a call].
+  MForeignStatic "ccall" "unsafe" "exit" True ->
+    null phys && (res == ResR || res == ResTuple [])
   MPrimOp "retry#" ->
     (phys == ["lifted"] || phys == ["unlifted"])
       && (res == ResR || res == ResTuple [])

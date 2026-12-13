@@ -17,8 +17,8 @@
 --
 -- Beyond the header checks, every @CONSTANT_Class@ reference is
 -- checked against the exact @ghcjvm.rts.Loader@ allowlist
--- ('loaderJavaAllowlist' \/ 'loaderRtsAllowlist', copied verbatim
--- from @Loader.java@): a direct
+-- ('loaderJavaAllowlist' \/ 'loaderRtsAllowlist', including owners
+-- whose exact methods are checked by @PosixGuestCalls@): a direct
 -- @java\/lang\/IndexOutOfBoundsException@ or @java\/lang\/Throwable@
 -- reference, or any non-allowlisted @ghcjvm\/rts\/*@ name, fails
 -- closed before any jar byte is written. @bridge\/@ program classes
@@ -203,8 +203,10 @@ loaderJavaAllowlist =
   , "java/lang/Math", "java/lang/ArithmeticException"
   ]
 
--- | Exact copy of @Loader.RTS_ALLOWLIST@ (@jvm/rts/.../Loader.java@):
--- every entry verbatim, in source order.
+-- | Runtime class owners referenced by generated code. This is the union
+-- of @Loader.RTS_ALLOWLIST@ and the restricted owners in @PosixGuestCalls@.
+-- The latter may only be used by the exact static calls checked by Loader.
+-- This class-reference pass does not grant access to every member.
 -- See Note [Emitted-Class Verification Gate].
 loaderRtsAllowlist :: [String]
 loaderRtsAllowlist =
@@ -241,51 +243,64 @@ loaderRtsAllowlist =
   , "ghcjvm/rts/ForkOps$ChildBoot", "ghcjvm/rts/Scheduler", "ghcjvm/rts/SparkPool"
   , "ghcjvm/rts/SparkPool$Spark", "ghcjvm/rts/SparkPrimopOps", "ghcjvm/rts/Delay"
   , "ghcjvm/rts/TimeoutOps", "ghcjvm/rts/MonotonicClock", "ghcjvm/rts/CpuTimeOps"
-  , "ghcjvm/rts/FdWaitOps", "ghcjvm/rts/NandResume", "ghcjvm/rts/PosixFdOps"
-  , "ghcjvm/rts/OfdWaitOps", "ghcjvm/rts/OpenRequestOps"
-  , "ghcjvm/rts/PosixFdTable", "ghcjvm/rts/LibcStdioOps", "ghcjvm/rts/DeviceTty"
-  , "ghcjvm/rts/SafeIoOps", "ghcjvm/rts/EventManagerStore", "ghcjvm/rts/IOManagerThreadStore"
-  , "ghcjvm/rts/SavedTermiosStore", "ghcjvm/rts/MallocOps", "ghcjvm/rts/PosixStatFieldsOps"
-  , "ghcjvm/rts/PosixTermOps", "ghcjvm/rts/VecByteArrayOps", "ghcjvm/rts/VecIntegralOps"
-  , "ghcjvm/rts/VecArithOps", "ghcjvm/rts/VecFmaOps", "ghcjvm/rts/VecFmaOps$FmaOp"
-  , "ghcjvm/rts/VecMinMaxOps", "ghcjvm/rts/VecStructOps", "ghcjvm/rts/VecOffAddrOps"
-  , "ghcjvm/rts/VecCarrier", "ghcjvm/rts/VecCarrier$Kind", "ghcjvm/rts/StackClone"
-  , "ghcjvm/rts/StackClone$Snapshot", "ghcjvm/rts/StackClone$CloneFailedException", "ghcjvm/rts/StackDecodeFacade"
-  , "ghcjvm/rts/AddrCopyOps", "ghcjvm/rts/MemMoveOps", "ghcjvm/rts/CStringOps"
-  , "ghcjvm/rts/EnvOps", "ghcjvm/rts/CharPredTables", "ghcjvm/rts/FloatClassifyOps"
-  , "ghcjvm/rts/DoubleClassifyOps", "ghcjvm/rts/ByteArrayAddrCopyOps", "ghcjvm/rts/TraceSink"
-  , "ghcjvm/rts/Queue2VoidApply", "ghcjvm/rts/Weak", "ghcjvm/rts/WeakResume"
-  , "ghcjvm/rts/TopHandlerOps", "ghcjvm/rts/SubwordAddrCasOps", "ghcjvm/rts/AnnotateStackFrame"
-  , "ghcjvm/rts/ThreadObserveOps", "ghcjvm/rts/NativeMath", "ghcjvm/rts/OffAddrPointerOps"
-  , "ghcjvm/rts/ByteArrayPointerOps", "ghcjvm/rts/NarrowAddrCasOps", "ghcjvm/rts/NarrowByteArrayCasOps"
-  , "ghcjvm/rts/AddrPointerAtomicOps", "ghcjvm/rts/IpeOps", "ghcjvm/rts/LocaleIconvOwner"
-  , "ghcjvm/rts/IconvOps", "ghcjvm/rts/DeviceErrno", "ghcjvm/rts/StrerrorOps"
-  , "ghcjvm/rts/HeapClosureOps", "ghcjvm/rts/WhereFromOps", "ghcjvm/rts/UnpackClosureOps"
-  , "ghcjvm/rts/CompactRegionOps", "ghcjvm/rts/CompactBlockOps", "ghcjvm/rts/BcoOps"
-  , "ghcjvm/rts/AllocationCounterOps", "ghcjvm/rts/AllocationCharge", "ghcjvm/rts/JvmDirectSupport"
-  , "ghcjvm/rts/PrimFloatEncodeOps", "ghcjvm/rts/ApStackValOps", "ghcjvm/rts/HeapAddrOps"
-  , "ghcjvm/rts/SignalInstallOps", "ghcjvm/rts/StackOverflowReportOps", "ghcjvm/rts/ErrorBelchOps"
-  , "ghcjvm/rts/HeapOverflowReportOps", "ghcjvm/rts/RuntimeExitOps", "ghcjvm/rts/RaiseOps"
-  , "ghcjvm/rts/PosixOpenFlags", "ghcjvm/rts/PosixPidOps", "ghcjvm/rts/DirectoryAndProcessOps"
-  , "ghcjvm/rts/RtsErrorAndMonadOps", "ghcjvm/rts/ClosurePtrOps", "ghcjvm/rts/ProgramArgv"
-  , "ghcjvm/rts/S0ManagedSnapshotOps", "ghcjvm/rts/ApplyBootstrap", "ghcjvm/rts/FfiDowncallBootstrap"
-  , "ghcjvm/rts/ImportBootstrap", "ghcjvm/rts/CafBootstrap", "ghcjvm/rts/LinkerCondyBootstrap"
-  , "ghcjvm/rts/CasLinkBootstrap", "ghcjvm/rts/SpeculativeEvalBootstrap", "ghcjvm/rts/ValhallaValueCarriers"
-  , "ghcjvm/rts/BigNatOps", "ghcjvm/rts/IntegerFastOps", "ghcjvm/rts/RealFastOps"
-  , "ghcjvm/rts/ByteStringPackOps", "ghcjvm/rts/UnboxedRet", "ghcjvm/rts/UnboxedRet$RetWW"
-  , "ghcjvm/rts/UnboxedRet$RetWWW", "ghcjvm/rts/UnboxedRet$RetWWWW", "ghcjvm/rts/UnboxedRet$RetWD"
-  , "ghcjvm/rts/UnboxedRet$RetDW", "ghcjvm/rts/UnboxedRet$RetDD", "ghcjvm/rts/UnboxedRet$RetWR"
-  , "ghcjvm/rts/UnboxedRet$RetRW", "ghcjvm/rts/UnboxedRet$RetW2R1", "ghcjvm/rts/UnboxedRet$RetRWW"
-  , "ghcjvm/rts/UnboxedRet$RetWRR", "ghcjvm/rts/UnboxedRet$RetRRW", "ghcjvm/rts/UnboxedRet$RetRR"
-  , "ghcjvm/rts/UnboxedRet$RetRRR", "ghcjvm/rts/UnboxedRet$RetRRRR", "ghcjvm/rts/UnboxedRet$RetDR"
-  , "ghcjvm/rts/UnboxedRet$RetRD", "ghcjvm/rts/UnboxedRet$RetDDD", "ghcjvm/rts/UnboxedRet$RetWWD"
-  , "ghcjvm/rts/UnboxedRet$RetWDW", "ghcjvm/rts/UnboxedRet$RetDWW", "ghcjvm/rts/UnboxedRet$RetWDD"
-  , "ghcjvm/rts/UnboxedRet$RetDWD", "ghcjvm/rts/UnboxedRet$RetDDW", "ghcjvm/rts/UnboxedRet$RetDDDD"
-  , "ghcjvm/rts/UnboxedRet$RetDWWW", "ghcjvm/rts/UnboxedRet$RetWDWW", "ghcjvm/rts/UnboxedRet$RetWWDW"
-  , "ghcjvm/rts/UnboxedRet$RetWWWD", "ghcjvm/rts/UnboxedRet$RetDDWW", "ghcjvm/rts/UnboxedRet$RetDWDW"
-  , "ghcjvm/rts/UnboxedRet$RetDWWD", "ghcjvm/rts/UnboxedRet$RetWDDW", "ghcjvm/rts/UnboxedRet$RetWDWD"
-  , "ghcjvm/rts/UnboxedRet$RetWWDD", "ghcjvm/rts/UnboxedRet$RetDDDW", "ghcjvm/rts/UnboxedRet$RetDDWD"
-  , "ghcjvm/rts/UnboxedRet$RetDWDD", "ghcjvm/rts/UnboxedRet$RetWDDD"
+  , "ghcjvm/rts/TimeClockOps", "ghcjvm/rts/PosixTimesOps", "ghcjvm/rts/TermiosSpeedOps"
+  , "ghcjvm/rts/PosixSigsetOps", "ghcjvm/rts/WaitStatusOps", "ghcjvm/rts/PosixIdentityOps"
+  , "ghcjvm/rts/ByteStringPrimitives", "ghcjvm/rts/TextPrimitives", "ghcjvm/rts/Utf8Primitives"
+  , "ghcjvm/rts/StaticPtrOps", "ghcjvm/rts/BoundEntryOps", "ghcjvm/rts/PosixCredentialOps"
+  , "ghcjvm/rts/PosixCwdOps", "ghcjvm/rts/PosixDelayOps", "ghcjvm/rts/PosixDirOps"
+  , "ghcjvm/rts/PosixDlOps", "ghcjvm/rts/PosixExecOps", "ghcjvm/rts/PosixFileChangeOps"
+  , "ghcjvm/rts/PosixGroupsOps", "ghcjvm/rts/PosixLimitOps", "ghcjvm/rts/PosixNodeOps"
+  , "ghcjvm/rts/PosixOwnershipOps", "ghcjvm/rts/PosixPathConfigOps", "ghcjvm/rts/PosixPathOps"
+  , "ghcjvm/rts/PosixPendingOps", "ghcjvm/rts/PosixPriorityOps", "ghcjvm/rts/PosixReadlinkOps"
+  , "ghcjvm/rts/PosixSemaphoreOps", "ghcjvm/rts/PosixSessionOps", "ghcjvm/rts/PosixShmOps"
+  , "ghcjvm/rts/PosixSignalOps", "ghcjvm/rts/PosixSignalSendOps", "ghcjvm/rts/PosixSpawnOps"
+  , "ghcjvm/rts/PosixSuspendOps", "ghcjvm/rts/PosixTempOps", "ghcjvm/rts/PosixTerminalControlOps"
+  , "ghcjvm/rts/PosixTerminalNameOps", "ghcjvm/rts/PosixTickerOps", "ghcjvm/rts/PosixUnameOps"
+  , "ghcjvm/rts/PosixUserDbOps", "ghcjvm/rts/ProcessWaitOps", "ghcjvm/rts/FdWaitOps"
+  , "ghcjvm/rts/OfdWaitOps", "ghcjvm/rts/OpenRequestOps", "ghcjvm/rts/NandResume"
+  , "ghcjvm/rts/PosixFdOps", "ghcjvm/rts/PosixFdTable", "ghcjvm/rts/LibcStdioOps"
+  , "ghcjvm/rts/DeviceTty", "ghcjvm/rts/SafeIoOps", "ghcjvm/rts/EventManagerStore"
+  , "ghcjvm/rts/IOManagerThreadStore", "ghcjvm/rts/SavedTermiosStore", "ghcjvm/rts/MallocOps"
+  , "ghcjvm/rts/PosixStatFieldsOps", "ghcjvm/rts/PosixTermOps", "ghcjvm/rts/VecByteArrayOps"
+  , "ghcjvm/rts/VecIntegralOps", "ghcjvm/rts/VecArithOps", "ghcjvm/rts/VecFmaOps"
+  , "ghcjvm/rts/VecFmaOps$FmaOp", "ghcjvm/rts/VecMinMaxOps", "ghcjvm/rts/VecStructOps"
+  , "ghcjvm/rts/VecOffAddrOps", "ghcjvm/rts/VecCarrier", "ghcjvm/rts/VecCarrier$Kind"
+  , "ghcjvm/rts/StackClone", "ghcjvm/rts/StackClone$Snapshot", "ghcjvm/rts/StackClone$CloneFailedException"
+  , "ghcjvm/rts/StackDecodeFacade", "ghcjvm/rts/AddrCopyOps", "ghcjvm/rts/MemMoveOps"
+  , "ghcjvm/rts/CStringOps", "ghcjvm/rts/EnvOps", "ghcjvm/rts/CharPredTables"
+  , "ghcjvm/rts/FloatClassifyOps", "ghcjvm/rts/DoubleClassifyOps", "ghcjvm/rts/ByteArrayAddrCopyOps"
+  , "ghcjvm/rts/TraceSink", "ghcjvm/rts/Queue2VoidApply", "ghcjvm/rts/Weak"
+  , "ghcjvm/rts/WeakResume", "ghcjvm/rts/TopHandlerOps", "ghcjvm/rts/SubwordAddrCasOps"
+  , "ghcjvm/rts/AnnotateStackFrame", "ghcjvm/rts/ThreadObserveOps", "ghcjvm/rts/NativeMath"
+  , "ghcjvm/rts/OffAddrPointerOps", "ghcjvm/rts/ByteArrayPointerOps", "ghcjvm/rts/NarrowAddrCasOps"
+  , "ghcjvm/rts/NarrowByteArrayCasOps", "ghcjvm/rts/AddrPointerAtomicOps", "ghcjvm/rts/IpeOps"
+  , "ghcjvm/rts/LocaleIconvOwner", "ghcjvm/rts/IconvOps", "ghcjvm/rts/DeviceErrno"
+  , "ghcjvm/rts/StrerrorOps", "ghcjvm/rts/HeapClosureOps", "ghcjvm/rts/WhereFromOps"
+  , "ghcjvm/rts/UnpackClosureOps", "ghcjvm/rts/CompactRegionOps", "ghcjvm/rts/CompactBlockOps"
+  , "ghcjvm/rts/BcoOps", "ghcjvm/rts/AllocationCounterOps", "ghcjvm/rts/AllocationCharge"
+  , "ghcjvm/rts/JvmDirectSupport", "ghcjvm/rts/PrimFloatEncodeOps", "ghcjvm/rts/ApStackValOps"
+  , "ghcjvm/rts/HeapAddrOps", "ghcjvm/rts/SignalInstallOps", "ghcjvm/rts/StackOverflowReportOps"
+  , "ghcjvm/rts/ErrorBelchOps", "ghcjvm/rts/HeapOverflowReportOps", "ghcjvm/rts/RuntimeExitOps"
+  , "ghcjvm/rts/RaiseOps", "ghcjvm/rts/PosixOpenFlags", "ghcjvm/rts/PosixPidOps"
+  , "ghcjvm/rts/DirectoryAndProcessOps", "ghcjvm/rts/RtsErrorAndMonadOps", "ghcjvm/rts/ClosurePtrOps"
+  , "ghcjvm/rts/ProgramArgv", "ghcjvm/rts/S0ManagedSnapshotOps", "ghcjvm/rts/ApplyBootstrap"
+  , "ghcjvm/rts/FfiDowncallBootstrap", "ghcjvm/rts/ImportBootstrap", "ghcjvm/rts/CafBootstrap"
+  , "ghcjvm/rts/LinkerCondyBootstrap", "ghcjvm/rts/CasLinkBootstrap", "ghcjvm/rts/SpeculativeEvalBootstrap"
+  , "ghcjvm/rts/ValhallaValueCarriers", "ghcjvm/rts/BigNatOps", "ghcjvm/rts/IntegerFastOps"
+  , "ghcjvm/rts/RealFastOps", "ghcjvm/rts/ByteStringPackOps", "ghcjvm/rts/UnboxedRet"
+  , "ghcjvm/rts/UnboxedRet$RetWW", "ghcjvm/rts/UnboxedRet$RetWWW", "ghcjvm/rts/UnboxedRet$RetWWWW"
+  , "ghcjvm/rts/UnboxedRet$RetWD", "ghcjvm/rts/UnboxedRet$RetDW", "ghcjvm/rts/UnboxedRet$RetDD"
+  , "ghcjvm/rts/UnboxedRet$RetWR", "ghcjvm/rts/UnboxedRet$RetRW", "ghcjvm/rts/UnboxedRet$RetW2R1"
+  , "ghcjvm/rts/UnboxedRet$RetRWW", "ghcjvm/rts/UnboxedRet$RetWRR", "ghcjvm/rts/UnboxedRet$RetRRW"
+  , "ghcjvm/rts/UnboxedRet$RetRR", "ghcjvm/rts/UnboxedRet$RetRRR", "ghcjvm/rts/UnboxedRet$RetRRRR"
+  , "ghcjvm/rts/UnboxedRet$RetDR", "ghcjvm/rts/UnboxedRet$RetRD", "ghcjvm/rts/UnboxedRet$RetDDD"
+  , "ghcjvm/rts/UnboxedRet$RetWWD", "ghcjvm/rts/UnboxedRet$RetWDW", "ghcjvm/rts/UnboxedRet$RetDWW"
+  , "ghcjvm/rts/UnboxedRet$RetWDD", "ghcjvm/rts/UnboxedRet$RetDWD", "ghcjvm/rts/UnboxedRet$RetDDW"
+  , "ghcjvm/rts/UnboxedRet$RetDDDD", "ghcjvm/rts/UnboxedRet$RetDWWW", "ghcjvm/rts/UnboxedRet$RetWDWW"
+  , "ghcjvm/rts/UnboxedRet$RetWWDW", "ghcjvm/rts/UnboxedRet$RetWWWD", "ghcjvm/rts/UnboxedRet$RetDDWW"
+  , "ghcjvm/rts/UnboxedRet$RetDWDW", "ghcjvm/rts/UnboxedRet$RetDWWD", "ghcjvm/rts/UnboxedRet$RetWDDW"
+  , "ghcjvm/rts/UnboxedRet$RetWDWD", "ghcjvm/rts/UnboxedRet$RetWWDD", "ghcjvm/rts/UnboxedRet$RetDDDW"
+  , "ghcjvm/rts/UnboxedRet$RetDDWD", "ghcjvm/rts/UnboxedRet$RetDWDD", "ghcjvm/rts/UnboxedRet$RetWDDD"
   ]
 
 -- | Canonical production-contract owners admitted for production
