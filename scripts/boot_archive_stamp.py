@@ -29,14 +29,20 @@ runtime (`jvm/rts/src/`), in one of two toolchain modes:
   (legacy sources, no unified sources) keep historical digests
   byte-for-byte.
 
-The bytecode digest covers compiled ``.class`` entries under
+The bytecode digest binds every consumed bytecode artifact
+actually present: compiled ``.class`` entries under
 ``.build/jvm/compiler`` and ``.build/jvm/rts`` in legacy mode, and
 only the RTS entries in unified mode (stale split-compiler classes
 or ``ghc-jvm-compiler.jar`` caches are not part of the unified
-toolchain and never enter its digest), falling back to
-``ghc-jvm-compiler.jar`` / ``ghc-jvm-rts.jar`` entries, and finally
-to the source digest when no build output exists yet so staleness
-stays checkable pre-``javac``. In unified mode the compiled stage-1
+toolchain and never enter its digest), plus the ``.class`` entries
+of the shipped ``ghc-jvm-compiler.jar`` / ``ghc-jvm-rts.jar``
+whenever present. Loose classes and shipped-jar entries are both
+fingerprinted (by entry bytes, not archive-container metadata),
+so drift -- changed bytes, appearance, or removal -- in either
+form invalidates a recorded stamp, and a corrupt shipped jar
+fails closed even when loose classes exist. Only when neither
+form exists does the source digest double as the bytecode digest
+so staleness stays checkable pre-``javac``. In unified mode the compiled stage-1
 executables ``.build/goal0037/stage1/{ghc,ghcd}`` (fixed
 repo-relative paths, no ambient environment) join the bytecode
 digest whenever present, so a rebuilt/stale active exe invalidates
@@ -291,9 +297,14 @@ def compute_digests(root: Path) -> dict[str, str]:
             f"(looked for {looked})"
         )
     source_sha = digest_entries(sources)
+    # Bind both consumed forms whenever present (never loose-or-jar):
+    # a changed/appearing/removed shipped jar invalidates the stamp
+    # even with loose classes present, and vice versa. Collecting the
+    # jars unconditionally also keeps archive validation fail-closed
+    # (corrupt jar -> StampError) alongside loose classes.
     bytecode_entries = (
         _collect_class_files(root, include_compiler=not unified)
-        or _collect_jar_entries(root, include_compiler=not unified)
+        + _collect_jar_entries(root, include_compiler=not unified)
     )
     if unified:
         bytecode_entries = bytecode_entries + _collect_stage1_exes(root)

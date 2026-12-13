@@ -2,17 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """bootepoch239 triad: INV-COMP-008 ghc-jvm-link 2->3 cache epoch.
 
-Regression (fails before): a unified stamp recorded under the retired
-ghc-jvm-link v2 / unified-toolchain-v2 sentinel validated fresh, so a
-stale boot archive, validation receipt or warm copy could be reused.
-The v3 sentinel (carrying ghc-jvm-link/3) is folded into the existing
-compiler_rts_* stamp keys, and the manifest profile always binds
-ghc_jvm_link_schema=3 inside the existing boot-archive-manifest/2 keys.
-Positive: v3 round-trip fresh; legacy digest historical; epoch bound
-when absent or already 3. Negative: v2 stamps stale; emit refuses any
-other epoch (and duplicates); refresh overrides a stale carried epoch.
-239b: carried DEMO receipt (schema-1 JSON, no compiler_rts_* keys) is
-reuse-gated before cp; allowlisted .boot-epoch.sha256 written, guarded.
+Regression (fails before): a unified stamp recorded under the retired ghc-jvm-link v2 / unified-toolchain-v2 sentinel validated fresh, so a stale boot archive, validation receipt or warm copy could be reused. The v3 sentinel (carrying ghc-jvm-link/3) is folded into the existing compiler_rts_* stamp keys, and the manifest profile always binds ghc_jvm_link_schema=3 inside the existing boot-archive-manifest/2 keys.
+Positive: v3 round-trip fresh; legacy digest historical; epoch bound when absent or already 3. Negative: v2 stamps stale; emit refuses any other epoch (and duplicates); refresh overrides a stale carried epoch.
+239b: carried DEMO receipt (schema-1 JSON, no compiler_rts_* keys) is reuse-gated before cp; allowlisted .boot-epoch.sha256 written, guarded.
+239c (issue 6): loose-or-jar fallback ignored shipped ghc-jvm-rts.jar drift whenever loose classes existed; both consumed forms are now bound, corrupt jars fail closed beside loose classes, split-compiler caches stay excluded in unified mode.
 """
 from __future__ import annotations
 import json, subprocess, sys, tempfile, unittest, zipfile
@@ -48,32 +41,22 @@ class BootEpoch239Triad(unittest.TestCase):
 
     def _emit_argv(self, out: Path, extra: list[str]) -> list[str]:
         idx = self.base / "bootlib.index.json"
-        idx.write_text(json.dumps({"docs": [
-            {"path": "docs/Main.jstg.json", "sha256": HEX}]}), encoding="utf-8")
+        idx.write_text(json.dumps({"docs": [{"path": "docs/Main.jstg.json", "sha256": HEX}]}), encoding="utf-8")
         arch = self.base / "boot-archive.jar"
         with zipfile.ZipFile(arch, "w") as z:
-            z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n")
-            z.writestr("Main.class", b"\xca\xfe\xba\xbe")
-            z.writestr("Main.link.json", b'{"version":3}')
-        argv = ["--index-index-json", str(idx), "--archive", str(arch),
-            "--archive-sha256", HEX, "--index-sha256", "b" * 64,
-            "--frontend-sha256", "c" * 64, "--ghc-version", "9.14.1",
-            "--jdk-profile", "temurin-25", "--writer-version", "test",
-            "--producer", "native", "--producer-receipt-sha256", "d" * 64,
-            "--feature-sha256", "e" * 64,
-            "--producer-input", f"compiler.jar={'f' * 64}",
-            "--producer-input", f"rts.jar={'1' * 64}",
-            "--producer-input", f"bcprov.jar={'2' * 64}",
-            "--profile-key", "jdk_profile=temurin-25", *extra,
-            "--out", str(out)]
-        return argv
+            z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n"); z.writestr("Main.class", b"\xca\xfe\xba\xbe"); z.writestr("Main.link.json", b'{"version":3}')
+        return ["--index-index-json", str(idx), "--archive", str(arch), "--archive-sha256", HEX,
+            "--index-sha256", "b" * 64, "--frontend-sha256", "c" * 64, "--ghc-version", "9.14.1",
+            "--jdk-profile", "temurin-25", "--writer-version", "test", "--producer", "native",
+            "--producer-receipt-sha256", "d" * 64, "--feature-sha256", "e" * 64,
+            "--producer-input", f"compiler.jar={'f' * 64}", "--producer-input", f"rts.jar={'1' * 64}",
+            "--producer-input", f"bcprov.jar={'2' * 64}", "--profile-key", "jdk_profile=temurin-25", *extra, "--out", str(out)]
 
     def test_regression_v2_stamp_is_stale_not_fresh(self):
         v2 = _v2_source()
         self.assertNotEqual(bs.compute_digests(self.root)[bs.SOURCE_SHA_KEY], v2)
         ev = self.base / "ev.txt"
-        ev.write_text(bs.stamp_evidence_text(
-            "producer x\n", {bs.SOURCE_SHA_KEY: v2, bs.BYTECODE_SHA_KEY: v2}),
+        ev.write_text(bs.stamp_evidence_text("producer x\n", {bs.SOURCE_SHA_KEY: v2, bs.BYTECODE_SHA_KEY: v2}),
             encoding="utf-8")
         self.assertEqual(bs.check(ev, self.root)["status"], bs.STATUS_STALE)
 
@@ -81,9 +64,7 @@ class BootEpoch239Triad(unittest.TestCase):
         self.assertEqual(bs.LINK_SCHEMA_VERSION, 3)
         self.assertIn("ghc-jvm-link/3", bs.UNIFIED_SENTINEL[0])
         self.assertIn(b"ghc-jvm-link/3", bs.UNIFIED_SENTINEL[1])
-        expected = bs.digest_entries([bs.UNIFIED_SENTINEL,
-            ("native-hs/mstg/MstgToJvmClass.hs", UNI),
-            ("jvm/rts/src/ghcjvm/rts/Rts.java", RTS)])
+        expected = bs.digest_entries([bs.UNIFIED_SENTINEL, ("native-hs/mstg/MstgToJvmClass.hs", UNI), ("jvm/rts/src/ghcjvm/rts/Rts.java", RTS)])
         self.assertEqual(bs.compute_digests(self.root)[bs.SOURCE_SHA_KEY], expected)
         ev = self.base / "ev.txt"; ev.write_text("producer x\n", encoding="utf-8")
         closure = self.base / "closure"; closure.mkdir()
@@ -99,8 +80,7 @@ class BootEpoch239Triad(unittest.TestCase):
         self.assertEqual(bs.compute_digests(root)[bs.SOURCE_SHA_KEY], expected)
 
     def test_positive_emit_binds_epoch_absent_or_3_no_new_key(self):
-        for label, extra in [("absent", []),
-                             ("three", ["--profile-key", "ghc_jvm_link_schema=3"])]:
+        for label, extra in [("absent", []), ("three", ["--profile-key", "ghc_jvm_link_schema=3"])]:
             out = self.base / f"manifest-{label}.json"
             self.assertEqual(em.main(self._emit_argv(out, extra)), 0)
             doc = json.loads(out.read_text(encoding="utf-8"))
@@ -124,6 +104,25 @@ class BootEpoch239Triad(unittest.TestCase):
             {"ghc_jvm_link_schema": "2", "jdk_profile": "temurin-25"}, None)
         self.assertEqual([v for k, v in rows if k == "ghc_jvm_link_schema"], ["3"])
         self.assertNotIn("frontend_flags", [k for k, _ in rows])
+
+    def test_regression_jar_drift_binds_beside_loose_classes(self):
+        # Regression (fails before): loose-or-jar `or` never read the shipped jar.
+        _w(self.root, ".build/jvm/rts/Rts.class", b"loose-v1")
+        jar = self.root / ".build/jvm/ghc-jvm-rts.jar"; jar.parent.mkdir(parents=True, exist_ok=True)
+        def _jar(data: bytes) -> None:
+            with zipfile.ZipFile(jar, "w") as z: z.writestr("ghcjvm/rts/Rts.class", data)
+        _jar(b"jar-v1"); ev = self.base / "ev239c.txt"; ev.write_text("producer x\n", encoding="utf-8")
+        bs.stamp(ev, self.root); self.assertEqual(bs.check(ev, self.root)["status"], bs.STATUS_FRESH)
+        _jar(b"jar-v2"); self.assertEqual(bs.check(ev, self.root)["status"], bs.STATUS_STALE)
+        bs.stamp(ev, self.root); _w(self.root, ".build/jvm/rts/Rts.class", b"loose-v2")
+        self.assertEqual(bs.check(ev, self.root)["status"], bs.STATUS_STALE)
+        bs.stamp(ev, self.root); jar.unlink()
+        self.assertEqual(bs.check(ev, self.root)["status"], bs.STATUS_STALE)
+        bs.stamp(ev, self.root)
+        with zipfile.ZipFile(self.root / ".build/jvm/ghc-jvm-compiler.jar", "w") as z: z.writestr("Split.class", b"split-v1")
+        self.assertEqual(bs.check(ev, self.root)["status"], bs.STATUS_FRESH)
+        _jar(b"jar-v3"); jar.write_bytes(b"not-a-zip")
+        with self.assertRaises(bs.StampError): bs.compute_digests(self.root)
 
     def test_regression_carried_receipt_gated_and_epoch_written(self):
         # Regression (fails before): receipt cp with no reuse gate; epoch allowlisted, never written.
