@@ -227,6 +227,10 @@ class Harness:
         env["GHC_JVM_TEST_RUNTIME_PROFILE"] = str(self.runtime_sb)
         env["JAVA_HOME"] = str(self.jdk_temurin)
         env["ENTRYPOINT_BUILD_ROOT"] = str(self.build)
+        # This fixture supplies the old Java compiler and boot receipt.
+        # Exercise that explicit route, including receipt tampering, after
+        # Pixel and NoFib switched their default to the unified compiler.
+        env["GHC_JVM_BACKEND_DRIVER"] = "java-compiler"
         env.pop("GHC_JVM_DEMO_CMD", None)
         return env
 
