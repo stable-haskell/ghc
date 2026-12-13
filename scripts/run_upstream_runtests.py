@@ -1910,12 +1910,13 @@ def oracle_ghc_pkg_libdir(ghc_pkg):
     belongs to (real native ``<root>/bin/ghc`` binary plus matching
     ``<root>/lib/settings`` and ``<root>/lib/package.conf.d``).
     The returned libdir pins only that tool's shim (see
-    :func:`ghc_pkg_wrapper`); it is never the target compiler's
-    libdir, so jar lanes keep ``facts["libdir"] == ""`` (no native
-    libs advertised as the JVM target, no fast-bignum claim, no
-    compilation routed to the companion).  Anything else — user
-    paths, sibling Nix layouts, metacharacter-bearing strings,
-    script-wrapper roots — returns ``""``.
+    :func:`ghc_pkg_wrapper`, :func:`ghc_pkg_pin_libdir`); it is
+    never assigned to the target compiler's libdir, so no native
+    libs are advertised as the JVM target, no fast-bignum claim is
+    made, and no compilation is routed to the companion — whatever
+    ``facts["libdir"]`` the installed route probed.  Anything else
+    — user paths, sibling Nix layouts, metacharacter-bearing
+    strings, script-wrapper roots — returns ``""``.
     """
     if not ghc_pkg or not _HPC_ORACLE_GHC_PKG_RE.fullmatch(ghc_pkg):
         return ""
@@ -1927,6 +1928,21 @@ def oracle_ghc_pkg_libdir(ghc_pkg):
             or not (libdir / "package.conf.d").is_dir():
         return ""
     return str(libdir)
+
+
+def ghc_pkg_pin_libdir(ghc_pkg, libdir):
+    """Libdir whose ``package.conf.d`` a pinned shim must use.
+
+    The exact validated split-oracle tool (see
+    :func:`oracle_ghc_pkg_libdir`) always pins to *its own*
+    verified libdir — the matching db for that tool — never to an
+    arbitrary or merely-probed ``libdir`` that happens to be at
+    hand.  Every other tool keeps the historical probed ``libdir``
+    (the provenance-pin case in :func:`should_pin_ghc_pkg_db`).
+    This only selects the shim's ``--global-package-db`` word; it
+    never rewrites ``facts["libdir"]`` or any target fact.
+    """
+    return oracle_ghc_pkg_libdir(ghc_pkg) or libdir
 
 
 def should_pin_ghc_pkg_db(explicit, hc, ghc_pkg, libdir):
@@ -1941,21 +1957,28 @@ def should_pin_ghc_pkg_db(explicit, hc, ghc_pkg, libdir):
     historical direct-runner case).  Explicit selections of ordinary
     tools and standard sibling layouts stay untouched.
 
-    Empty-``libdir`` jar-adapter runs pin only the exact immutable
-    split-oracle host tool (content rule on ``ghc_pkg`` itself via
-    :func:`oracle_ghc_pkg_libdir`): there ``--hc`` is the exe-ghc
-    prefix/adapter, never the oracle's ``bin/ghc``, so
-    :func:`is_oracle_host_ghc_pkg` misses it and the tool's default
-    db makes ``testsuite/mk/test.mk``'s parse-time
-    ``"$(GHC_PKG)" field ghc-bignum exposed-modules`` spew
-    ``ghc-pkg: cannot find package ghc-bignum`` onto recipe stderr
-    (T2182).  The pin db is then the oracle's own libdir (resolved
-    in ``main``), never a target ``libdir``.
+    The exact immutable split-oracle host tool pins by content on
+    ``ghc_pkg`` itself via :func:`oracle_ghc_pkg_libdir`, whatever
+    ``libdir`` was probed: on the exe-ghc jar lane ``--hc`` is the
+    adapter/prefix, never the oracle's ``bin/ghc``, so
+    :func:`is_oracle_host_ghc_pkg` misses it, and the installed
+    route probes a NONEMPTY ``facts["libdir"]`` (the driver
+    ``config.libdir``), so an empty-libdir-only content rule never
+    fires there either; the explicit pixel ``--ghc-pkg`` selection
+    likewise defeats the provenance rule below.  Left unwrapped,
+    the tool's default db makes ``testsuite/mk/test.mk``'s
+    parse-time ``"$(GHC_PKG)" field ghc-bignum exposed-modules``
+    spew ``ghc-pkg: cannot find package ghc-bignum`` onto recipe
+    stderr (T2182).  The pin db is then the oracle's own verified
+    libdir (see :func:`ghc_pkg_pin_libdir`), never a target or
+    arbitrary ``libdir``.
     """
     if not ghc_pkg:
         return False
+    if oracle_ghc_pkg_libdir(ghc_pkg):
+        return True
     if not libdir:
-        return bool(oracle_ghc_pkg_libdir(ghc_pkg))
+        return False
     if not (Path(libdir) / "package.conf.d").is_dir():
         return False
     if is_oracle_host_ghc_pkg(hc, ghc_pkg):
@@ -6986,18 +7009,19 @@ def main(argv=None) -> int:
         # the provenance rule keeps direct-runner auto-resolution of
         # non-sibling tools pinned exactly as before.  Explicit
         # selections of ordinary tools and standard layouts keep the
-        # tool untouched.  On the exe-ghc jar lane facts["libdir"] is
-        # "" (the adapter carries no target package db) while the
-        # resolved tool is the explicit split-oracle ghc-pkg, so the
-        # pin db is that oracle's own libdir (see
-        # oracle_ghc_pkg_libdir) — it pins only the ghc-pkg shim used
-        # by driver field queries and make recipes (test.mk's
-        # parse-time ghc-bignum query); facts["libdir"] stays "" so
-        # no native lib is advertised as the JVM target and no
-        # compilation is routed to the companion.  hpc_source_ghc_pkg
-        # above already captured the unshimmed tool for the HPC pin.
+        # tool untouched.  On the exe-ghc jar lane the resolved
+        # tool is the explicit split-oracle ghc-pkg while the
+        # installed route probes a nonempty facts["libdir"], so
+        # the pin db is that oracle tool's own verified libdir
+        # (see ghc_pkg_pin_libdir) — it pins only the ghc-pkg shim
+        # used by driver field queries and make recipes (test.mk's
+        # parse-time ghc-bignum query); facts["libdir"] is left
+        # exactly as probed (no target fact invented or rewritten)
+        # and no compilation is routed to the companion.
+        # hpc_source_ghc_pkg above already captured the unshimmed
+        # tool for the HPC pin.
         ghc_pkg = ghc_pkg_wrapper(
-            ghc_pkg, facts["libdir"] or oracle_ghc_pkg_libdir(ghc_pkg))
+            ghc_pkg, ghc_pkg_pin_libdir(ghc_pkg, facts["libdir"]))
     ghc_src = Path(args.ghc_src)
     top = Path(args.top) if args.top else ghc_src / "testsuite"
     timeout_prog = resolve_timeout_prog(args.timeout_prog, ghc_src, top,
