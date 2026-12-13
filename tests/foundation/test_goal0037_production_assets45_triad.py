@@ -6,7 +6,7 @@ Fixture-only (fake RTS/bcprov/native/pinned-GHC trees, temp build root).
 Regression: no atomic, hash-verified staging path independent of the
 legacy Java compiler existed, so partial/stale assets could be consumed.
 (+): staging publishes the four exported dirs hash-verified; the RTS leg
-invokes exactly the existing rts-build-fast target. (-): bcprov mismatch,
+uses only javac with the pinned provider. (-): bcprov mismatch,
 missing JarMain/license, unknown flags fail closed, print no env, and
 preserve any previously published stage byte-for-byte.
 """
@@ -120,23 +120,30 @@ class TestProductionAssets45Triad(unittest.TestCase):
                       (fx.stage / "production-assets.txt").read_text())
         self.assertFalse((fx.build_root / "demo-stage").exists())
 
-    def test_positive_rts_build_fast_leg(self) -> None:
+    def test_positive_cold_rts_without_python(self) -> None:
         fx = Fixture(self)
-        fakebin = fx.tmp / "fakebin"; fakebin.mkdir()
-        log = fx.tmp / "make-argv.log"
-        (fakebin / "make").write_text(
-            "#!/bin/sh\n"
-            f"printf '%s\\n' \"$*\" >> {log}\n"
-            "for a in \"$@\"; do case \"$a\" in BUILD_ROOT=*) BR=${a#BUILD_ROOT=} ;; esac; done\n"
-            "mkdir -p \"$BR/jvm/rts/ghcjvm/rts\"\n"
-            "printf built-jar-main > \"$BR/jvm/rts/ghcjvm/rts/JarMain.class\"\n"
-            "printf built-code > \"$BR/jvm/rts/ghcjvm/rts/Code.class\"\n")
-        (fakebin / "make").chmod(0o755)
-        r = fx.run(env={"PATH": f"{fakebin}:{os.environ['PATH']}"})
+        fx.bcprov = Path(os.environ.get("G37_BCPROV_JAR", ROOT / ".build/deps/bcprov-jdk18on-1.83.jar"))
+        fx.bcprov_sha = sha256(fx.bcprov)
+        marker = fx.tmp / "forbidden"
+        for cmd in ("make", "python", "python3"):
+            tool = fx.bin / cmd
+            tool.write_text(f'#!/bin/sh\ntouch "{marker}"\nexit 41\n')
+            tool.chmod(0o755)
+        log = fx.tmp / "javac-argv.log"
+        javac = fx.bin / "javac"
+        javac.write_text(
+            '#!/bin/sh\nset -eu\nprintf "%s\\n" "$@" >> "$LOG"\n'
+            'while [ "$1" != -d ]; do shift; done\n'
+            'mkdir -p "$2/ghcjvm/rts"\n'
+            'printf built-jar-main > "$2/ghcjvm/rts/JarMain.class"\n'
+            'printf built-code > "$2/ghcjvm/rts/Code.class"\n')
+        javac.chmod(0o755)
+        r = fx.run(env={"JAVA_HOME": "", "LOG": str(log)})
         self.assertEqual(r.returncode, 0, r.stderr)
         argv = log.read_text()
-        self.assertIn("rts-build-fast", argv)
-        self.assertNotIn("compiler-build-fast", argv)
+        self.assertIn("/jvm/rts/src/ghcjvm/rts/JarMain.java", argv)
+        self.assertNotIn("/jvm/compiler/", argv)
+        self.assertFalse(marker.exists())
         staged = fx.stage / "rts-classes/ghcjvm/rts/JarMain.class"
         self.assertEqual(staged.read_bytes(), b"built-jar-main")
 

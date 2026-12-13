@@ -3,7 +3,7 @@
 # Stage pinned production assets (RTS classes, bcprov, native signal
 # asset, licenses) under <build-root>/production-stage,
 # independently of any legacy Java compiler. Builds no boot jar and no
-# compiler; the only build legs are the existing rts-build-fast target
+# compiler; the only build legs are the pinned JDK
 # (when no RTS classes are supplied) and build_native_assets.sh (when
 # no native asset is supplied). Fail closed on any missing input or
 # hash mismatch or missing required libposixsignal exported symbol
@@ -27,7 +27,7 @@ usage: prepare_production_assets.sh [--build-root DIR]
   [--ghc-pinned-src DIR]
 defaults: build-root=$BUILD_ROOT or <repo>/.build; bcprov=<build-root>/deps/bcprov-jdk18on-1.83.jar
   (pinned sha256 82cf3a2a...daaafb); ghc-pinned-src=$GHC_PINNED_SRC or the pinned Nix store source.
-  RTS is built via the existing rts-build-fast target unless --rts-classes/--skip-rts-build is given.
+  RTS is built with scripts/build_production_rts.sh unless --rts-classes/--skip-rts-build is given.
   --bcprov-sha256 overrides the expected bcprov hash (fixture seam; production default is the pin).
   Empty option values are rejected. Relative --build-root resolves against the caller's cwd.
 EOF
@@ -162,43 +162,6 @@ if [ -n "$BCPROV_JAR_ARG" ]; then
   no_newline "$BCPROV_JAR_ARG" || fail "--bcprov-jar contains a newline"
 fi
 BCPROV_JAR="${BCPROV_JAR_ARG:-${BUILD_ROOT}/deps/${BCPROV_JAR_NAME}}"
-# A missing default bcprov is materialised (Nix-only, hash-verified) by
-# the rts-build-fast leg below; every other path must pre-exist.
-BCPROV_DEFERRED=0
-if [ ! -f "$BCPROV_JAR" ]; then
-  if [ -z "$BCPROV_JAR_ARG" ] && [ -z "$RTS_CLASSES_ARG" ] && [ "$SKIP_RTS_BUILD" -eq 0 ]; then
-    BCPROV_DEFERRED=1
-  else
-    fail "bcprov jar not found: ${BCPROV_JAR} (run via rts-build-fast for Nix materialisation, or pass --bcprov-jar)"
-  fi
-fi
-
-# --- RTS classes: supplied, reused, or built via rts-build-fast ---
-RTS_SRC=""
-if [ -n "$RTS_CLASSES_ARG" ]; then
-  no_newline "$RTS_CLASSES_ARG" || fail "--rts-classes contains a newline"
-  RTS_SRC="$(abs_existing "$RTS_CLASSES_ARG")" || fail "RTS classes dir not found: ${RTS_CLASSES_ARG}"
-elif [ "$SKIP_RTS_BUILD" -eq 1 ]; then
-  RTS_SRC="${BUILD_ROOT}/jvm/rts"
-else
-  [ -d "${REPO}/jvm/rts/src" ] || fail "RTS sources missing: ${REPO}/jvm/rts/src"
-  command -v make >/dev/null 2>&1 || fail "make not found on PATH (required for rts-build-fast)"
-  printf 'prepare-production-assets: building RTS via rts-build-fast under %s\n' "$BUILD_ROOT" >&2
-  make -C "$REPO" rts-build-fast BUILD_ROOT="$BUILD_ROOT" >&2 \
-    || fail "rts-build-fast failed; refusing to stage"
-  RTS_SRC="${BUILD_ROOT}/jvm/rts"
-fi
-[ -d "$RTS_SRC" ] || fail "RTS classes dir missing after build: ${RTS_SRC}"
-[ -f "${RTS_SRC}/ghcjvm/rts/JarMain.class" ] || fail "RTS classes='${RTS_SRC}' lacks ghcjvm/rts/JarMain.class"
-[ -n "$(find "$RTS_SRC" -type f -name '*.class' -print | head -n 1)" ] || fail "RTS classes='${RTS_SRC}' contains no .class files"
-
-[ "$BCPROV_DEFERRED" -eq 0 ] || [ -f "$BCPROV_JAR" ] || fail "bcprov jar still missing after rts-build-fast: ${BCPROV_JAR}"
-[ -s "$BCPROV_JAR" ] || fail "bcprov jar missing or empty: ${BCPROV_JAR}"
-BCPROV_ABS="$(abs_existing "$BCPROV_JAR")" || fail "bcprov jar not found: ${BCPROV_JAR}"
-BCPROV_SHA256="$(sha256_of "$BCPROV_ABS")"
-[ "$BCPROV_SHA256" = "$EXPECTED_BCPROV_SHA256" ] \
-  || fail "bcprov sha256 ${BCPROV_SHA256} != expected ${EXPECTED_BCPROV_SHA256} (pinned artifact required); refusing"
-
 # --- stage in a temp tree on the same filesystem, then publish ---
 WORK="$(mktemp -d "${BUILD_ROOT}/.production-stage-work.XXXXXX")"
 TREE="${WORK}/tree"
@@ -213,6 +176,40 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# Resolve the same hash-pinned Nix input as the development build.
+# Keep the GC root in this private work directory until publication.
+if [ ! -f "$BCPROV_JAR" ]; then
+  if [ -n "$BCPROV_JAR_ARG" ] || [ -n "$RTS_CLASSES_ARG" ] || [ "$SKIP_RTS_BUILD" -eq 1 ]; then
+    fail "bcprov jar not found: ${BCPROV_JAR}"
+  fi
+  (cd "$REPO" && timeout 120 nix build .#bcprov-jdk18on-1-83 --offline --max-jobs 0 --no-write-lock-file -o "$WORK/bcprov-link") >&2 \
+    || fail "pinned bcprov is unavailable offline"
+  BCPROV_JAR="$WORK/$BCPROV_JAR_NAME"
+  cp -L "$WORK/bcprov-link" "$BCPROV_JAR" || fail "cannot stage pinned bcprov"
+fi
+[ -s "$BCPROV_JAR" ] || fail "bcprov jar missing or empty: ${BCPROV_JAR}"
+BCPROV_ABS="$(abs_existing "$BCPROV_JAR")" || fail "bcprov jar not found: ${BCPROV_JAR}"
+BCPROV_SHA256="$(sha256_of "$BCPROV_ABS")"
+[ "$BCPROV_SHA256" = "$EXPECTED_BCPROV_SHA256" ] \
+  || fail "bcprov sha256 ${BCPROV_SHA256} != expected ${EXPECTED_BCPROV_SHA256} (pinned artifact required); refusing"
+
+# The release build must work with no Python interpreter on PATH.
+RTS_SRC=""
+if [ -n "$RTS_CLASSES_ARG" ]; then
+  no_newline "$RTS_CLASSES_ARG" || fail "--rts-classes contains a newline"
+  RTS_SRC="$(abs_existing "$RTS_CLASSES_ARG")" || fail "RTS classes dir not found: ${RTS_CLASSES_ARG}"
+elif [ "$SKIP_RTS_BUILD" -eq 1 ]; then
+  RTS_SRC="${BUILD_ROOT}/jvm/rts"
+else
+  [ -d "${REPO}/jvm/rts/src" ] || fail "RTS sources missing: ${REPO}/jvm/rts/src"
+  RTS_SRC="$WORK/rts"
+  bash "$REPO/scripts/build_production_rts.sh" --out "$RTS_SRC" --bcprov-jar "$BCPROV_ABS" >&2 \
+    || fail "building production RTS classes failed; refusing to stage"
+fi
+[ -d "$RTS_SRC" ] || fail "RTS classes dir missing after build: ${RTS_SRC}"
+[ -f "${RTS_SRC}/ghcjvm/rts/JarMain.class" ] || fail "RTS classes='${RTS_SRC}' lacks ghcjvm/rts/JarMain.class"
+[ -n "$(find "$RTS_SRC" -type f -name '*.class' -print | head -n 1)" ] || fail "RTS classes='${RTS_SRC}' contains no .class files"
 
 mkdir -p "${TREE}/rts-classes" "${TREE}/deps" "${TREE}/nativedir/native/${NATIVE_KEY}" \
   "${TREE}/licenses/ghcjvm" "${TREE}/licenses/bcprov-jdk18on-1.83" "${TREE}/licenses/ghc-9.14/libraries"

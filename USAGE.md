@@ -35,30 +35,47 @@ with the stage 1 driver in a fresh build directory. Both stages link
 against the pinned GHC library. The separate
 `stage2-deterministic-rebuild` target uses pinned GHC for both builds.
 
-For the production RTS, use the existing ABI selector. This path currently
-handles straight-line integer entries. It emits separate guest code and
-a host launcher and requires the production RTS on the classpath.
+## Goal 0037 production JVM compiler
+
+Start with the matching patched 9.14 frontend, its library directory and
+source tree, the pinned JDK 25 and a completed stage 1. Set
+`GHC_JVM_GHC_LIBDIR` to that frontend's library directory and
+`GHC_PINNED_SRC` to the matching source tree. Use a new prefix and
+a clean boot output directory.
 
 ```sh
-"$compiler" --target=jvm --rts-abi=production -O1 -o "$work/prod.jar" "$work/Value.hs"
-java -Xverify:all -cp ".build/jvm/ghc-jvm-rts.jar:$work/prod.jar" 'mstg.prod.Value$Host'
+export GHC_JVM_EXE_GHC="$PWD/.build/goal0037/stage1/ghc"
+make production-boot-jar
+export GHC_JVM_PRODUCTION_BOOT_JAR="$PWD/.build/production-boot/boot.jar"
+prefix="$(mktemp -d)/toolchain"
+make -f mk/goal0037-install.mk install-unified PREFIX="$prefix"
 ```
 
-A production boot library can contain data-only modules. For example,
-with the pinned boot documents prepared, run
+The boot target captures the 207 pinned modules plus
+`GHC.Internal.Prim.Panic`. It produces a library with a code class and
+a link table per module. It refuses to replace an existing output.
+The installer stages the JVM runtime classes, pinned bcprov, licenses
+and the signal library for the current host. Keep the matching GHC
+library directory available to the installed compiler.
+
+Compile a program outside the source tree with the installed driver.
 
 ```sh
-"$compiler" --target=jvm --rts-abi=production --boot-archive \
-  -o "$work/data.jar" .build/demo-bootlib/docs/GHC.Internal.Data.Eq.jstg.json
+example=$(mktemp -d)
+(
+  cd "$example" || exit 1
+  unset GHC_JVM_PRODUCTION_BOOT_JAR GHC_JVM_EXE_GHC GHC_JVM_GHC_LIBDIR
+  printf '%s\n' 'module Main (main) where' 'main :: IO ()' 'main = putStr "Hello JVM!"' > Hello.hs
+  "$prefix/bin/ghc" --target=jvm Hello.hs -o Hello.jar &&
+    "$JAVA_HOME/bin/java" -Xverify:all --enable-native-access=ALL-UNNAMED -jar Hello.jar
+)
 ```
 
-This produces one RTS code class and a matching `.link.json` table
-per module. The archive has no main entry. A module that requires
-executable labels currently causes the entire production archive to fail.
-
-Use the same selector on the receiving side of a binary MSTG pipe.
-Unsupported production requests fail without retrying through the bridge.
-The current default boot archive uses the bridge ABI.
+The program prints `Hello JVM!`. The installed driver resolves the
+production assets from its prefix. For development builds, select the
+production ABI with `--rts-abi=production` and supply the boot library
+with `--boot-jar`. Unsupported production requests fail without retrying
+through the bridge.
 
 ## Goal 0022 toolchain
 
