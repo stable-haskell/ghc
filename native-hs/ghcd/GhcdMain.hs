@@ -1455,7 +1455,7 @@ validPkgName s = all (\c -> isAlphaNum c || c == '-' || c == '.' || c == '_' || 
 invalidPkgName :: [String] -> Maybe String
 invalidPkgName [] = Nothing
 invalidPkgName (n : ns)
-  | validPkgName n = invalidPkgName ns
+  | validPkgValue n = invalidPkgName ns
   | otherwise = Just n
 
 flagLikeOperand :: String -> Bool
@@ -1464,8 +1464,100 @@ flagLikeOperand _other = False
 
 checkPkgName :: String -> String -> Either String String
 checkPkgName flag v
-  | validPkgName v = Right v
+  | validPkgValue v = Right v
   | otherwise = Left ("invalid package name for flag " ++ flag ++ ": " ++ v)
+
+-- Note [ren205 -package renaming on the production capture doors]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The production capture doors ('parseCompileOpts' direct app,
+-- 'parseMakeOptsFor' @--make@, and the 'extractPkgFlags' prefix
+-- strip feeding them) accept the adapter's exact @-package@
+-- renaming grammar in addition to a bare unit: a boot-unit head
+-- of 'trustBootPackages' (the adapter @_W266_BOOT_PACKAGES@
+-- universe) followed by GHC's @[with] (Mod [as Alias], ...)@
+-- suffix -- ASCII-space separated, exact lowercase @with@/@as@,
+-- dotted uppercase-led module paths (primes included), balanced
+-- parens, no trailing comma; NUL/CR/LF/TAB refuse.  The full
+-- spelling is recorded verbatim as one @ccPackages@ entry and
+-- re-emitted as one @-package@ argument to the pinned frontend,
+-- whose @parseDynamicFlags@ owns semantic validation (unknown
+-- modules and duplicate aliases fail there, loudly).  Bare values
+-- keep the previous 'validPkgName' grammar on these doors.
+-- 'validateBackpackRest', 'parseRunOpts' and 'validTrustPkgName'
+-- deliberately keep calling 'validPkgName': Backpack, @--run@ and
+-- @-trust@/@-distrust@ stay bare-only.  All parsers below are
+-- total single-pass scans (each character is consumed once; the
+-- @as@ lookahead rescans only the separating spaces).
+validPkgValue :: String -> Bool
+validPkgValue s
+  | any (\c -> c == '\0' || c == '\r' || c == '\n' || c == '\t') s = False
+  | null pkgTail = validPkgName s
+  | otherwise = pkgHead `elem` trustBootPackages && validPkgSuffix pkgTail
+  where (pkgHead, pkgTail) = span (\c -> c /= ' ' && c /= '(') s
+
+validPkgSuffix :: String -> Bool
+validPkgSuffix s = case parsePkgSuffix s of
+  Just rest -> null rest
+  Nothing -> False
+
+dropPkgSpaces :: String -> String
+dropPkgSpaces = dropWhile (== ' ')
+
+isAsciiUpperC :: Char -> Bool
+isAsciiUpperC c = c >= 'A' && c <= 'Z'
+
+isPkgModChar :: Char -> Bool
+isPkgModChar c = isAsciiUpperC c
+  || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+  || c == '_' || c == '\''
+
+parsePkgSuffix :: String -> Maybe String
+parsePkgSuffix s0 =
+  let s1 = dropPkgSpaces s0
+      s2 = case stripPrefix "with" s1 of
+             Just r -> dropPkgSpaces r
+             Nothing -> s1
+  in case s2 of
+       ('(' : r) -> parsePkgItems r
+       _other -> Nothing
+
+parsePkgItems :: String -> Maybe String
+parsePkgItems s = case dropPkgSpaces s of
+  (')' : r) -> Just r
+  s1 -> do r1 <- parsePkgItem s1
+           parsePkgItemsTail r1
+
+parsePkgItemsTail :: String -> Maybe String
+parsePkgItemsTail s = case dropPkgSpaces s of
+  (',' : r) -> do r1 <- parsePkgItem (dropPkgSpaces r)
+                  parsePkgItemsTail r1
+  (')' : r) -> Just r
+  _other -> Nothing
+
+parsePkgItem :: String -> Maybe String
+parsePkgItem s = do
+  r <- parsePkgModule s
+  case pkgAsAlias r of
+    Just r2 -> parsePkgModule r2
+    Nothing -> pure r
+
+pkgAsAlias :: String -> Maybe String
+pkgAsAlias (' ' : rest) = case stripPrefix "as" (dropPkgSpaces rest) of
+  Just r -> case r of
+    (' ' : _) -> Just (dropPkgSpaces r)
+    _other -> Nothing
+  Nothing -> Nothing
+pkgAsAlias _other = Nothing
+
+parsePkgModule :: String -> Maybe String
+parsePkgModule (c : r)
+  | isAsciiUpperC c = Just (goPkgModDots (dropWhile isPkgModChar r))
+  | otherwise = Nothing
+  where
+    goPkgModDots ('.' : c2 : r2)
+      | isAsciiUpperC c2 = goPkgModDots (dropWhile isPkgModChar r2)
+    goPkgModDots rest = rest
+parsePkgModule [] = Nothing
 
 -- Note [Safe Haskell trust flags on the compile doors]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

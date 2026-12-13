@@ -150,6 +150,31 @@ _FRONTEND_F = frozenset({
 # non-decimal forms refuse here.
 _REFINEMENT_LEVEL_RE = re.compile(r"-frefinement-level-hole-fits=[0-9]+\Z")
 _PACKAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
+# Adapter package-renaming grammar (_PACKAGE_SUFFIX_RE in
+# ghc_testsuite_compiler_adapter.py), mirrored exactly for the
+# production --make door only: optional exact lowercase ``with``,
+# balanced parens, comma-separated dotted uppercase-led module
+# items (primes included) with optional exact lowercase ``as``
+# aliases, no trailing comma.  The bare head of a renaming value
+# must name a boot unit of the adapter's -package lane universe
+# (_W266_BOOT_PACKAGES / GhcdMain trustBootPackages); arbitrary or
+# versioned heads refuse at this door, never reach the pinned
+# frontend.  Semantic validation (unknown modules, duplicate
+# aliases) stays with pinned GHC's parseDynamicFlags, which
+# receives the full spelling as one -package argument.
+_PACKAGE_UNIT_PREFIX_RE = re.compile(r"[^ ()]+")
+_PACKAGE_MOD = r"[A-Z][A-Za-z0-9_']*(\.[A-Z][A-Za-z0-9_']*)*"
+_PACKAGE_ITEM = _PACKAGE_MOD + "( +as +" + _PACKAGE_MOD + ")?"
+_PACKAGE_SUFFIX_RE = re.compile(
+    r" *(with *)?\( *(" + _PACKAGE_ITEM + r"( *, *" + _PACKAGE_ITEM
+    + r")*)? *\)")
+_BOOT_PACKAGES = frozenset({
+    "jvm-boot", "template-haskell", "bytestring", "ghc-prim", "ghc",
+    "ghc-bignum", "stm", "containers", "array", "binary", "deepseq",
+    "directory", "exceptions", "filepath", "ghc-boot", "ghc-boot-th",
+    "ghc-heap", "ghc-internal", "mtl", "parsec", "pretty", "process",
+    "text", "time", "transformers", "unix", "base",
+})
 # Home-unit identity grammar shared with GhcdMain validThisUnitId:
 # the adapter unit-id grammar minus the @-file lead (see Note
 # [Goal 0037 -this-unit-id home unit identity] in GhcdMain.hs).
@@ -586,12 +611,34 @@ def _unit_id_value(value: object, token: str) -> str:
 
 
 def _package_name(value: str, token: str) -> str:
-    # GhcdMain validPkgName grammar; renaming suffixes refuse here
-    # instead of being silently stripped to the bare unit.
+    # GhcdMain validPkgName bare grammar, shared by the doors that
+    # stay bare-only: Backpack, -trust/-distrust.
     _check_word(value)
     if _PACKAGE_RE.fullmatch(value) is None:
         raise _fail(token, "unsupported package value (renaming suffixes "
-                           "have no production lane)")
+                           "are unsupported on this lane)")
+    return value
+
+
+def _renaming_package_name(value: str, token: str) -> str:
+    # Production --make door only: a bare unit (existing grammar,
+    # any head) or a boot-unit head with the adapter's exact
+    # renaming suffix.  The full spelling is preserved verbatim as
+    # one argument for the pinned frontend; a malformed suffix or
+    # an unverified/versioned head refuses here, and NUL/CR/LF/TAB
+    # smuggling refuses exactly as in the adapter.
+    _check_word(value)
+    if "\t" in value:
+        raise _fail(token, "unsupported package value")
+    prefix = _PACKAGE_UNIT_PREFIX_RE.match(value)
+    if prefix is None:
+        raise _fail(token, "unsupported package value")
+    head, tail = prefix.group(0), value[prefix.end():]
+    if not tail:
+        return _package_name(value, token)
+    if head not in _BOOT_PACKAGES \
+            or _PACKAGE_SUFFIX_RE.fullmatch(tail) is None:
+        raise _fail(token, "unsupported package value")
     return value
 
 
@@ -932,9 +979,11 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             index += 1
             if index >= len(argv):
                 raise _fail(token, "-package needs a value")
-            preserved.extend([token, _package_name(argv[index], token)])
+            preserved.extend(
+                [token, _renaming_package_name(argv[index], token)])
         elif token.startswith("-package="):
-            preserved.append(token[:9] + _package_name(token[9:], token))
+            preserved.append(
+                token[:9] + _renaming_package_name(token[9:], token))
         elif token in ("-trust", "-distrust"):
             # Bare boot-unit value only (adapter is_riding_trust_value),
             # verbatim and in order. Refusals defer alike: the
