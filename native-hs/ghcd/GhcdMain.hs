@@ -3169,9 +3169,19 @@ serveDaemonWith mtarget = do
             "" -> loop cache
             _other -> case words line of
               ("compile" : files) -> do
-                (replies, cache') <- warmCompile mtarget files cache
-                mapM_ putStrLn replies
-                loop cache'
+                -- See Note [Warm daemon capture stays in-process].
+                -- Scratch setup and cleanup can fail outside runGhc.
+                -- Keep the last cache on I/O failure. Stream errors
+                -- and asynchronous exceptions remain loop-level.
+                result <- try (warmCompile mtarget files cache)
+                  :: IO (Either IOException ([String], WarmCache))
+                case result of
+                  Left _ -> do
+                    putStrLn "error: compile failed: compiler I/O error"
+                    loop cache
+                  Right (replies, cache') -> do
+                    mapM_ putStrLn replies
+                    loop cache'
               _bad -> putStrLn "error: unknown command" >> loop cache
 
 -- Note [W293-g06 refusal echo hygiene]
