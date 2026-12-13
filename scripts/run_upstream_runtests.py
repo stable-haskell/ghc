@@ -3271,6 +3271,455 @@ def apply_hpc_host_tool_gate_to_staged_driver(staged_top):
     return 1
 
 
+# Note [Exe-ghc pure compile-only makefile_test gate (staged driver)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``makefile_test`` funnels into ``run_command`` with the
+# literal ``$MAKE -s --no-print-directory <target>`` and
+# ``test_common_work`` blanket-skips it on wrapped lanes, so a
+# compile-only recipe that never executes a guest program (only
+# ``$(RM)`` artifact cleanup plus ``"$(TEST_HC)" $(TEST_HC_OPTS)
+# --make <plain .hs files> [-v0]`` lines, optionally ``!``-negated)
+# can never run on the exe-ghc jar lane even though every compile
+# still reaches the real production shim and every exit-code /
+# stdout / stderr comparison in ``simple_run`` stays upstream.
+# This gate (applied only on the validated exe-ghc route -- see
+# the caller in ``main`` -- and only for the pinned immutable Nix
+# source tree, :func:`pinned_nix_ghc_src`) rewrites four more
+# anchors in the *staged* driver copy, after the HPC gate above
+# (its skip/wrap anchors are the HPC-gated texts): a predicate is
+# inserted after ``needsTargetWrapper``, the blanket skip is
+# narrowed with ``and not _mkc_skip_ok(...)``, ``simple_run`` omits
+# the wrapper only when a ``contextvars`` marker set exclusively
+# by the gated ``makefile_test`` is active and the predicate
+# re-validates, and ``makefile_test`` itself is wrapped to set
+# that marker around its ``run_command`` call (a direct
+# ``run_command``/``simple_run`` can never forge it).  Fail closed
+# on any drift: absent/duplicated anchors leave the staged driver
+# byte-identical to the HPC-gated copy (historical blanket skip).
+#
+# The predicate is the positive evidence, re-derived at run time
+# from the trusted immutable original: the staged ``Makefile`` in
+# the test's source directory must be byte-identical to the
+# pinned-store ``Makefile`` at the same tree-relative path, and
+# that file must carry exactly one literal ``<target>:`` rule
+# with no prerequisites whose recipe is exclusively ``$(RM)``
+# cleanup lines (plain artifact words only) and compile lines of
+# the exact shape above (one or more plain ``.hs`` files, one
+# optional trailing ``-v0``, no other token expansions, no shell
+# metacharacters, no output redirections, no interactive opts);
+# the file must not reassign ``TEST_HC``/``TEST_HC_OPTS``/``RM``/
+# ``MAKE``/``SHELL``, redefine the recipe prefix, or include
+# anything but the two upstream ``$(TOP)/mk`` files.  The lane
+# must re-prove itself at run time: the pinned exe-ghc backend
+# word plus the embedded validated ``GHC_JVM_EXE`` word in the
+# driver env, a single-token absolute executable non-symlink
+# ``TEST_HC`` (the real production recipe shim the runner
+# exports), ``MAKE`` equal to the embedded verified absolute
+# gmake path (ambient ``$MAKE`` never trusted; the runner pins
+# that same verified path into the driver env and scrubs
+# ``MAKEFLAGS``/``MFLAGS``, both of which the predicate also
+# refuses when non-empty), a clean single-token absolute
+# ``SHELL`` when set, and no ``cmd_wrapper``/per-test
+# ``target_wrapper``/``extra_run_opts``/``pre_cmd``/``stdin``/
+# ``ignore_stdout``/``ignore_stderr``/``combined_output``/
+# ``exit_code != 0`` channel armed (a skip-comparison channel
+# would make a ``!``-negated failure exit make 0 without the
+# golden comparison that gives the negation meaning).  Arming
+# additionally requires a clean configuration (no explicit
+# ``--config-file``/``$CONFIG``, ``--top``/``$TOP``, ``--rootdir``
+# or ``--allow-foreign-testsuite``; see
+# :func:`_mkc_arming_config_clean`).  Unrelated ``run_command``
+# strings, config/command overrides, and every nonconforming
+# recipe keep the wrapper and the blanket skip, unchanged.
+_PINNED_GHC_SRC_RE = re.compile(
+    r"/nix/store/[a-z0-9]{32}-[A-Za-z0-9._+\-]+")
+
+
+def pinned_nix_ghc_src(ghc_src):
+    """The pinned immutable Nix GHC source root, or ``""``.
+
+    Only the exact store shape ``/nix/store/<32-char hash>-<name>``
+    (absolute, no ``..`` spelling) carrying a real non-symlink
+    ``testsuite/driver/testlib.py`` qualifies; every writable
+    checkout, relative path, or foreign tree returns ``""`` so the
+    makefile-compile gate below can never arm outside the pinned
+    tree whose ``Makefile`` texts it treats as trusted evidence.
+    """
+    path = Path(str(ghc_src or ""))
+    if not path.is_absolute() or ".." in path.parts:
+        return ""
+    if not _PINNED_GHC_SRC_RE.fullmatch(str(path)):
+        return ""
+    driver = path / "testsuite" / "driver" / "testlib.py"
+    if driver.is_symlink() or not driver.is_file():
+        return ""
+    return str(path)
+
+
+def verified_make_path():
+    """Immutable Nix GNU Make executable, or ``""``.
+
+    Ambient ``$MAKE`` is deliberately ignored: the makefile-compile
+    gate embeds this exact path into the staged driver and the
+    runner pins it into the driver env, so an untrusted ambient
+    executable word can never be the ``$MAKE`` the gate trusts.
+    """
+    cand = _which_non_sip(("gmake", "make"))
+    if not cand:
+        return ""
+    try:
+        pinned = Path(cand).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return ""
+    if (re.fullmatch(r"/nix/store/[a-z0-9]{32}-gnumake-[0-9.]+/bin/(?:g?make)", str(pinned))
+            and pinned.is_file() and os.access(pinned, os.X_OK)):
+        return str(pinned)
+    return ""
+
+
+def _mkc_arming_config_clean(config_file, top, rootdir, allow_foreign):
+    """True only when no explicit config/top/rootdir/foreign override.
+
+    Captured in ``main`` before the defaults are filled in and
+    ``args.top`` is redirected at the staged copy: an explicit
+    ``--config-file`` (or ``$CONFIG``), ``--top`` (or ``$TOP``),
+    any ``--rootdir``, or ``--allow-foreign-testsuite`` disqualifies
+    arming, so a foreign config cannot arm skip-comparison opts
+    the predicate would otherwise have to trust.
+    """
+    return not (config_file or top or rootdir or allow_foreign)
+
+
+_MKC_INSERT_ANCHOR = _HPC_HOST_TOOL_INSERT_ANCHOR
+_MKC_HELPER = r'''
+
+import contextvars as _mkc_contextvars
+
+_mkc_compile_active = _mkc_contextvars.ContextVar(
+    'mkc_compile_active', default=False)
+_MKC_PINNED_SRC = __MKC_PINNED_SRC__
+_MKC_EXPECTED_MAKE = __MKC_EXPECTED_MAKE__
+_MKC_EXPECTED_EXE = __MKC_EXPECTED_EXE__
+_MKC_TARGET_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
+_MKC_ARTIFACT_RE = re.compile(
+    r'[A-Za-z0-9][A-Za-z0-9_.+\-]*'
+    r'(?:/[A-Za-z0-9][A-Za-z0-9_.+\-]*)*')
+_MKC_COMPILE_RE = re.compile(
+    r'(! )?"\$\(TEST_HC\)" \$\(TEST_HC_OPTS\) --make'
+    r'(?: [A-Za-z0-9][A-Za-z0-9_.+\-]*'
+    r'(?:/[A-Za-z0-9][A-Za-z0-9_.+\-]*)*\.hs)+(?: -v0)?')
+_MKC_BAD_ASSIGN_RE = re.compile(
+    r'\s*(?:override\s+|export\s+)?'
+    r'(TEST_HC|TEST_HC_OPTS|RM|MAKE|SHELL)\s*[:+?]?=')
+
+
+def _mkc_channels_clean(opts, extra_run_opts):
+    """True when no command/wrapper/skip-comparison channel is armed.
+
+    Beyond the wrapper and command-override channels, any
+    ``stdin``/``ignore_stdout``/``ignore_stderr``/
+    ``combined_output`` setter or a non-zero expected
+    ``exit_code`` disqualifies: each would let a recipe pass
+    without the upstream stdout/stderr/exit-code comparison
+    that makes a ``!``-negated compile failure meaningful.
+    """
+    try:
+        return (opts.cmd_wrapper is None
+                and opts.target_wrapper is None
+                and not extra_run_opts
+                and not getattr(opts, 'extra_run_opts', '')
+                and not getattr(opts, 'pre_cmd', None)
+                and not getattr(opts, 'stdin', None)
+                and not getattr(opts, 'ignore_stdout', False)
+                and not getattr(opts, 'ignore_stderr', False)
+                and not getattr(opts, 'combined_output', False)
+                and not getattr(opts, 'exit_code', 0))
+    except Exception:
+        return False
+
+
+def _mkc_env_ok():
+    """True only on the pinned exe-ghc lane with real recipe tools.
+
+    The backend word must be the runner-pinned ``exe-ghc``;
+    ``GHC_JVM_EXE`` must equal the embedded validated exe when
+    one is embedded; ``MAKEFLAGS``/``MFLAGS`` must be empty (a
+    crafted ``--file=`` there would redirect the sub-make);
+    ``SHELL``, when set, must be one plain absolute executable
+    token; ``TEST_HC`` must be the single-token absolute
+    executable non-symlink production shim the runner exports
+    for recipes; ``MAKE`` must be one plain token naming a
+    real executable and, when a verified path is embedded,
+    exactly that path.  Any doubt answers False, keeping the
+    wrapper/blanket skip.
+    """
+    try:
+        if os.environ.get('GHC_JVM_BACKEND_DRIVER') != 'exe-ghc':
+            return False
+        if _MKC_EXPECTED_EXE and \
+                os.environ.get('GHC_JVM_EXE') != _MKC_EXPECTED_EXE:
+            return False
+        if any(os.environ.get(k) for k in
+               ('MAKEFLAGS', 'MFLAGS', 'GNUMAKEFLAGS', 'MAKEFILES')):
+            return False
+        shell = os.environ.get('SHELL', '')
+        if shell and (shell.split() != [shell]
+                      or not os.path.isabs(shell)
+                      or not os.path.isfile(shell)
+                      or not os.access(shell, os.X_OK)):
+            return False
+        test_hc = os.environ.get('TEST_HC', '')
+        if (not test_hc or test_hc.split() != [test_hc]
+                or not os.path.isabs(test_hc)
+                or os.path.islink(test_hc)
+                or not os.path.isfile(test_hc)
+                or not os.access(test_hc, os.X_OK)):
+            return False
+        make = os.environ.get('MAKE', '')
+        if (not make or make.split() != [make]
+                or not re.fullmatch(r'[A-Za-z0-9._+\-/]+', make)
+                or '..' in make):
+            return False
+        return (bool(_MKC_EXPECTED_MAKE) and make == _MKC_EXPECTED_MAKE
+                and os.path.isfile(make) and os.access(make, os.X_OK))
+    except Exception:
+        return False
+
+
+def _mkc_rule_ok(opts, target):
+    """True only for one literal pure compile-only Makefile rule.
+
+    Positive evidence is read from the trusted immutable pinned
+    original: the staged ``Makefile`` beside the test must be
+    byte-identical to the pinned-store file at the same
+    tree-relative path, and that file must define exactly one
+    ``<target>:`` rule without prerequisites whose recipe lines
+    are exclusively plain ``$(RM)`` artifact cleanup and exact
+    ``"$(TEST_HC)" $(TEST_HC_OPTS) --make <plain .hs...> [-v0]``
+    compiles (optional leading ``!``).  Tool-variable
+    reassignment, a non-upstream include, or a recipe-prefix
+    redefinition anywhere in the file refuses.  See Note
+    [Exe-ghc pure compile-only makefile_test gate] in the
+    staged-driver patch that inserted this predicate.
+    """
+    try:
+        if (not isinstance(target, str)
+                or not _MKC_TARGET_RE.fullmatch(target)):
+            return False
+        srcdir = getattr(opts, 'srcdir', None)
+        if srcdir is None:
+            return False
+        staged_mk = Path(srcdir) / 'Makefile'
+        if staged_mk.is_symlink() or not staged_mk.is_file():
+            return False
+        if staged_mk.stat().st_size > 1048576:
+            return False
+        staged_text = staged_mk.read_text(encoding='utf-8')
+        top = Path(config.top).resolve()
+        src = Path(srcdir).resolve()
+        orig_texts = set()
+        for base in (top, top.parent):
+            try:
+                rel = src.relative_to(base)
+            except ValueError:
+                continue
+            cand = Path(_MKC_PINNED_SRC) / rel / 'Makefile'
+            if (cand.is_symlink() or not cand.is_file()
+                    or cand.stat().st_size > 1048576):
+                continue
+            orig_texts.add(cand.read_text(encoding='utf-8'))
+        if len(orig_texts) != 1 or staged_text not in orig_texts:
+            return False
+        lines = staged_text.splitlines()
+        for line in lines:
+            if '$(eval' in line or _MKC_BAD_ASSIGN_RE.match(line):
+                return False
+            if line.startswith('.RECIPEPREFIX'):
+                return False
+            for inc in ('include ', 'include\t',
+                        '-include ', '-include\t'):
+                if line.startswith(inc):
+                    arg = line[len(inc):].strip()
+                    if arg not in ('$(TOP)/mk/boilerplate.mk',
+                                   '$(TOP)/mk/test.mk'):
+                        return False
+        header = target + ':'
+        exact = [i for i, l in enumerate(lines) if l == header]
+        if len(exact) != 1:
+            return False
+        hdr_re = re.compile(re.escape(target) + r'\s*:')
+        if any(hdr_re.match(l) and l != header for l in lines):
+            return False
+        body = []
+        for line in lines[exact[0] + 1:]:
+            if line.startswith('\t'):
+                body.append(line[1:])
+            else:
+                break
+        if not (1 <= len(body) <= 16):
+            return False
+        compiles = 0
+        for cmd in body:
+            if cmd.startswith('$(RM)'):
+                rest = cmd[5:]
+                if rest and not rest.startswith(' '):
+                    return False
+                toks = rest.split()
+                if not (1 <= len(toks) <= 16):
+                    return False
+                if any(not _MKC_ARTIFACT_RE.fullmatch(t)
+                       or '..' in t for t in toks):
+                    return False
+                continue
+            if _MKC_COMPILE_RE.fullmatch(cmd):
+                compiles += 1
+                continue
+            return False
+        return compiles >= 1
+    except Exception:
+        return False
+
+
+def _mkc_skip_ok(func, args, opts, name):
+    """True only for a makefile_test whose rule is compile-only."""
+    try:
+        if func.__name__ != 'makefile_test':
+            return False
+        if not isinstance(args, (list, tuple)) or len(args) > 1:
+            return False
+        target = args[0] if args else name
+        return (_mkc_channels_clean(opts, '') and _mkc_env_ok()
+                and _mkc_rule_ok(opts, target))
+    except Exception:
+        return False
+
+
+def _mkc_ok(prog, marker, opts, extra_run_opts):
+    """True only for the literal $MAKE command of a marked test.
+
+    The marker is set exclusively by the gated ``makefile_test``
+    (never by ``run_command``/``simple_run`` directly) and carries
+    the target; ``prog`` must be the exact upstream
+    ``$MAKE -s --no-print-directory <target>`` string (the
+    verbose>=5 ``override_options`` stripped spelling alike), and
+    the rule/env/channel evidence must re-validate in full.
+    """
+    try:
+        if (not isinstance(marker, str)
+                or not _MKC_TARGET_RE.fullmatch(marker)):
+            return False
+        if not isinstance(prog, str) or len(prog) > 512:
+            return False
+        exact = '$MAKE -s --no-print-directory ' + marker
+        if prog != exact:
+            stripped = exact.replace(' -s', '', 1)
+            verbose = getattr(config, 'verbose', 0) or 0
+            if not (verbose >= 5 and prog == stripped):
+                return False
+        return (_mkc_channels_clean(opts, extra_run_opts)
+                and _mkc_env_ok() and _mkc_rule_ok(opts, marker))
+    except Exception:
+        return False
+'''
+# The skip/wrap pristine anchors below are the HPC-gated texts:
+# this gate is scripted only after the HPC gate in main, so a
+# missing HPC gate (drift) fails this gate closed as well.
+_MKC_SKIP_PRISTINE = _HPC_HOST_TOOL_SKIP_GATED
+_MKC_SKIP_GATED = (
+    "            all_ways = config.compile_ways + config.run_ways\n"
+    "            if needsTargetWrapper() and not "
+    "_hpc_host_tool_run_command(func, args, opts) "
+    "and not _mkc_skip_ok(func, args, opts, name):\n"
+    "                opts.skip = True\n")
+_MKC_WRAP_PRISTINE = _HPC_HOST_TOOL_WRAP_GATED
+_MKC_WRAP_GATED = (
+    "    args = [prog, stats_args, my_rts_flags, extra_run_opts]\n"
+    "    _hpc_host = (not stats_args and not my_rts_flags\n"
+    "                 and _hpc_host_tool_run_active.get(False)\n"
+    "                 and _hpc_host_tool_ok(prog, opts, extra_run_opts))\n"
+    "    _mkc_host = (not stats_args and not my_rts_flags\n"
+    "                 and _mkc_ok(prog, _mkc_compile_active.get(False),\n"
+    "                             opts, extra_run_opts))\n"
+    "    if _hpc_host or _mkc_host:\n"
+    "        pass\n"
+    "    elif opts.target_wrapper is not None:\n"
+    "        args = [opts.target_wrapper] + args\n"
+    "    elif config.target_wrapper is not None:\n"
+    "        args = [config.target_wrapper] + args\n")
+_MKC_MAKE_PRISTINE = (
+    "async def makefile_test( name, way, target=None ):\n"
+    "    if target is None:\n"
+    "        target = name\n"
+    "\n"
+    "    cmd = '$MAKE -s --no-print-directory {target}'.format(target=target)\n"
+    "    return await run_command(name, way, cmd)\n")
+_MKC_MAKE_GATED = (
+    "async def makefile_test( name, way, target=None ):\n"
+    "    if target is None:\n"
+    "        target = name\n"
+    "\n"
+    "    cmd = '$MAKE -s --no-print-directory {target}'.format(target=target)\n"
+    "    _mkc_tok = _mkc_compile_active.set(target)\n"
+    "    try:\n"
+    "        return await run_command(name, way, cmd)\n"
+    "    finally:\n"
+    "        _mkc_compile_active.reset(_mkc_tok)\n")
+
+
+def apply_makefile_compile_gate_to_staged_driver(staged_top, pinned_src,
+                                                  expected_exe=""):
+    """Unwrap strict pure compile-only makefile_tests (see Note).
+
+    Returns 1 when the staged ``driver/testlib.py`` was rewritten,
+    0 when left byte-identical (already gated, missing, unpinned
+    source root, or any pristine anchor absent/duplicated --
+    warned, never guessed, so drift keeps the blanket skip).
+    """
+    if not pinned_src or not _PINNED_GHC_SRC_RE.fullmatch(str(pinned_src)):
+        _warn("makefile-compile gate: source root %r is not the pinned "
+              "Nix GHC tree; makefile_test keeps the blanket wrapper "
+              "skip" % (pinned_src,))
+        return 0
+    path = Path(staged_top) / "driver" / "testlib.py"
+    if not path.is_file():
+        _warn("makefile-compile gate: no staged driver at %s; "
+              "makefile_test keeps the blanket wrapper skip" % path)
+        return 0
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        _warn("makefile-compile gate: cannot read %s: %s" % (path, exc))
+        return 0
+    if "def _mkc_ok(" in text:
+        return 0
+    for label, anchor in (("insert", _MKC_INSERT_ANCHOR),
+                          ("skip", _MKC_SKIP_PRISTINE),
+                          ("wrap", _MKC_WRAP_PRISTINE),
+                          ("makefile_test", _MKC_MAKE_PRISTINE)):
+        if text.count(anchor) != 1:
+            _warn("makefile-compile gate: pristine %s anchor not found "
+                  "exactly once in %s; leaving the staged driver "
+                  "unchanged (fail closed)" % (label, path))
+            return 0
+    helper = (_MKC_HELPER.replace("__MKC_PINNED_SRC__", repr(str(pinned_src)))
+              .replace("__MKC_EXPECTED_MAKE__", repr(verified_make_path()))
+              .replace("__MKC_EXPECTED_EXE__", repr(str(expected_exe or ""))))
+    if path.is_symlink():
+        path.unlink()
+    try:
+        path.chmod(path.stat().st_mode | stat.S_IWUSR)
+        text = text.replace(_MKC_INSERT_ANCHOR,
+                            _MKC_INSERT_ANCHOR + helper, 1)
+        text = text.replace(_MKC_SKIP_PRISTINE, _MKC_SKIP_GATED, 1)
+        text = text.replace(_MKC_WRAP_PRISTINE, _MKC_WRAP_GATED, 1)
+        text = text.replace(_MKC_MAKE_PRISTINE, _MKC_MAKE_GATED, 1)
+        path.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        _warn("makefile-compile gate: cannot rewrite %s: %s" % (path, exc))
+        return 0
+    return 1
+
+
 def have_gdb_readelf():
     """Probe gdb/readelf presence (mirrors test.mk HAVE_GDB/HAVE_READELF)."""
     return bool(shutil.which("gdb")), bool(shutil.which("readelf"))
@@ -5982,6 +6431,12 @@ def main(argv=None) -> int:
     validate_ghc_src(args.ghc_src,
                      require_utils=getattr(args, "use_test_mk", False),
                      config_file=args.config_file)
+    # Captured before the config default below and the staged
+    # ``args.top`` redirect: only the pristine configuration may
+    # arm the makefile-compile gate (see _mkc_arming_config_clean).
+    mkc_config_clean = _mkc_arming_config_clean(
+        args.config_file, args.top, args.rootdir,
+        args.allow_foreign_testsuite)
     if args.config_file is None:
         args.config_file = str(Path(args.ghc_src) / "testsuite" / "config"
                                / "ghc")
@@ -6063,6 +6518,30 @@ def main(argv=None) -> int:
             print("hpc-host-tool-gate: staged pinned {hpc} host-tool "
                   "run_command keeps normal timeout/comparisons, "
                   "no target wrapper")
+        # See Note [Exe-ghc pure compile-only makefile_test gate]:
+        # scripted after the HPC gate (its skip/wrap anchors are the
+        # HPC-gated texts), only on the validated exe-ghc route and
+        # only for the pinned immutable Nix source tree.
+        if exe_ghc and mkc_config_clean and \
+                (needs_target_wrapper(args.target)
+                 or cross_emulator_for_facts(facts)):
+            pinned_src = pinned_nix_ghc_src(args.ghc_src)
+            if pinned_src and \
+                    apply_makefile_compile_gate_to_staged_driver(
+                        staged, pinned_src, expected_exe=exe_ghc):
+                print("makefile-compile-gate: staged pure compile-only "
+                      "makefile_test keeps upstream $MAKE, timeout and "
+                      "comparisons, no target wrapper")
+            elif not pinned_src:
+                _warn("exe-ghc lane without the pinned Nix source tree: "
+                      "the makefile-compile gate is inert, so "
+                      "makefile_test keeps the blanket wrapper skip")
+        elif exe_ghc and (needs_target_wrapper(args.target)
+                          or cross_emulator_for_facts(facts)):
+            _warn("exe-ghc lane with an explicit --config-file/--top/"
+                  "--rootdir/--allow-foreign-testsuite override: the "
+                  "makefile-compile gate is inert, so makefile_test "
+                  "keeps the blanket wrapper skip")
         args.rootdir = _redirect_rootdirs_into_staged(
             args.rootdir, args.ghc_src, src_top, staged)
         print("staged-top: %s -> %s" % (src_top, staged))
@@ -6097,6 +6576,12 @@ def main(argv=None) -> int:
               "host-tool exemption is inert on a pristine driver "
               "(a writable tree is never mutated), so run_command "
               "keeps the blanket wrapper skip")
+    if staged is None and exe_ghc and (needs_target_wrapper(args.target)
+                                       or cross_emulator_for_facts(facts)):
+        _warn("exe-ghc lane without a staged copy: the pure "
+              "compile-only makefile_test gate is inert on a pristine "
+              "driver (a writable tree is never mutated), so "
+              "makefile_test keeps the blanket wrapper skip")
     # Jar-backend runs delegate TEST_HC through the compiler adapter:
     # the raw prefix wrapper answers no --info and cannot serve as
     # the driver's compiler seam (Slot-9-owned adapter; this runner
@@ -6259,6 +6744,12 @@ def main(argv=None) -> int:
     # once, keep running): the recipes then resolve exactly the
     # compiler under test, and no upstream expectation is touched.
     env = dict(os.environ)
+    # GNU Make can import settings and alternate makefiles from the
+    # environment before reading the selected rule. Keep these out of
+    # the wrapped recipe lane, leaving native test runs unchanged.
+    if exe_ghc and mkc_config_clean:
+        for key in ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEFILES"):
+            env.pop(key, None)
     # Note [w271-s4c: -Xmx4g propagation precedes every subprocess]:
     # the runner-JVM heap default must ride the driver child env from
     # its creation, not only from the resident lifecycle helpers
@@ -6364,7 +6855,11 @@ def main(argv=None) -> int:
     # or torn silently select ghcThWayFlags=-static and fail the final
     # TH link with the AnnHelper.dyn_o error on host-dynamic bindists.
     env.update(th_way_make_env(facts))
-    make_prog = resolve_make()
+    # On the gated exe-ghc lane pin the verified absolute gmake
+    # path the staged predicate embeds (ambient $MAKE ignored);
+    # every other lane keeps the historical resolve_make() word.
+    make_prog = (verified_make_path()
+                 if exe_ghc and mkc_config_clean else "") or resolve_make()
     if make_prog:
         env["MAKE"] = make_prog
     else:
