@@ -24,12 +24,12 @@ def u2(n): return n.to_bytes(2, "big")
 def class_bytes(internal, payload):
     utf8 = lambda s: b"\x01" + u2(len(s.encode())) + s.encode()  # noqa: E731
     cp = utf8(internal) + b"\x07" + u2(1) + utf8("java/lang/Object") + b"\x07" + u2(3) + utf8("<init>") \
-        + utf8("()V") + utf8("Code") + utf8("GhcForwarders") + b"\x0a" + u2(4) + u2(5) + u2(6)
+        + utf8("()V") + utf8("Code") + utf8("GhcForwarders") + b"\x0a" + u2(4) + u2(10) + b"\x0c" + u2(5) + u2(6)
     code = b"\x2a\xb7" + u2(9) + b"\xb1"  # aload_0; invokespecial Object.<init>; return
     code_attr = u2(7) + (17).to_bytes(4, "big") + u2(1) + u2(1) + (5).to_bytes(4, "big") + code + u2(0) + u2(0)
     method = u2(1) + u2(5) + u2(6) + u2(1) + code_attr
     attr = b"" if payload is None else u2(8) + len(payload).to_bytes(4, "big") + payload
-    return b"\xca\xfe\xba\xbe" + u2(0) + u2(52) + u2(10) + cp + u2(0x21) + u2(2) + u2(4) + u2(0) + u2(0) \
+    return b"\xca\xfe\xba\xbe" + u2(0) + u2(52) + u2(11) + cp + u2(0x21) + u2(2) + u2(4) + u2(0) + u2(0) \
         + u2(1) + method + u2(0 if payload is None else 1) + attr
 _SIZES = {3: 4, 4: 4, 7: 2, 8: 2, 9: 4, 10: 4, 11: 4, 12: 4, 15: 3, 16: 2, 17: 4, 18: 4, 19: 2, 20: 2}
 def payloads(data):
@@ -55,7 +55,9 @@ def payloads(data):
             elif t in _SIZES: p[0] += _SIZES[t]
             else: return None
             i += 1
-        p[0] += 6; p[0] += 2 * u2l()
+        p[0] += 6
+        interfaces = u2l()
+        p[0] += 2 * interfaces
         for _ in range(2):
             for _ in range(u2l()): p[0] += 6; attrs(False, utf8)
         return attrs(True, utf8)
