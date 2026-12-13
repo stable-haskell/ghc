@@ -166,14 +166,114 @@ def parse_index(raw: bytes) -> list[dict]:
     return libraries
 
 
+def _check_store_entry(info, directory: bool, what: str) -> None:
+    """One pinned store entry, mirroring the RTS loader: never a
+    symlink, a directory for the store dir / regular file for the
+    manifest, no write bit for anyone, and root-owned -- a
+    read-only non-symlink regular file owned by an unprivileged user
+    is a spoofable lookalike, not immutable evidence."""
+    mode = info.st_mode
+    if stat.S_ISLNK(mode):
+        raise CheckedCError('%s: pinned %s must never be a symlink' % (INDEX_ENV, what))
+    if directory and not stat.S_ISDIR(mode):
+        raise CheckedCError('%s: pinned store directory must be a directory' % INDEX_ENV)
+    if not directory and not stat.S_ISREG(mode):
+        raise CheckedCError('%s: pinned manifest must be a regular file' % INDEX_ENV)
+    if mode & 0o222:
+        raise CheckedCError('%s: pinned %s must carry no write bits' % (INDEX_ENV, what))
+    if info.st_uid != 0:
+        raise CheckedCError('%s: pinned %s must be root-owned' % (INDEX_ENV, what))
+
+
+def _read_pinned_manifest(directory: Path) -> bytes:
+    """Bounded manifest bytes read through descriptors pinned to the
+    checked store-directory inode: the directory is opened
+    non-blocking/no-follow and fstat-checked, the manifest is stat'ed
+    and opened relative to that descriptor (never by re-walking the
+    path), the opened inode must match the stat'ed identity, be a
+    bounded root-owned write-bit-free regular file, and the entry
+    must still be that same inode after the counted read. Only the
+    manifest is consumed here; the named image is deliberately not
+    opened by Python (its name/hash are data, and its root-owned
+    regular-file validation stays with the Haskell/Java loaders)."""
+    flags = os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) \
+        | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0)
+    try:
+        dir_fd = os.open(directory, flags)
+    except OSError as error:
+        raise CheckedCError('%s: cannot open pinned store directory: %s'
+                            % (INDEX_ENV, error)) from error
+    try:
+        _check_store_entry(os.fstat(dir_fd), True, 'store directory')
+        try:
+            before = os.stat('manifest.json', dir_fd=dir_fd, follow_symlinks=False)
+        except OSError as error:
+            raise CheckedCError('%s: cannot stat pinned manifest: %s'
+                                % (INDEX_ENV, error)) from error
+        _check_store_entry(before, False, 'manifest')
+        if before.st_size > MAX_INDEX_BYTES:
+            raise CheckedCError('%s: pinned manifest exceeds %d bytes'
+                                % (INDEX_ENV, MAX_INDEX_BYTES))
+        try:
+            fd = os.open('manifest.json', flags, dir_fd=dir_fd)
+        except OSError as error:
+            raise CheckedCError('%s: cannot open pinned manifest: %s'
+                                % (INDEX_ENV, error)) from error
+        try:
+            stream = os.fdopen(fd, 'rb')
+        except OSError as error:
+            os.close(fd)
+            raise CheckedCError('%s: cannot open pinned manifest: %s'
+                                % (INDEX_ENV, error)) from error
+        chunks = []
+        total = 0
+        with stream:
+            opened = os.fstat(stream.fileno())
+            _check_store_entry(opened, False, 'manifest')
+            if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino) \
+                    or opened.st_size > MAX_INDEX_BYTES:
+                raise CheckedCError('%s: pinned manifest changed on open or is '
+                                    'not bounded' % INDEX_ENV)
+            for block in iter(lambda: stream.read(262144), b''):
+                total += len(block)
+                if total > MAX_INDEX_BYTES:
+                    raise CheckedCError('%s: pinned manifest exceeds %d bytes'
+                                        % (INDEX_ENV, MAX_INDEX_BYTES))
+                chunks.append(block)
+            if total != opened.st_size:
+                raise CheckedCError('%s: pinned manifest changed during read'
+                                    % INDEX_ENV)
+        try:
+            after = os.stat('manifest.json', dir_fd=dir_fd, follow_symlinks=False)
+        except OSError as error:
+            raise CheckedCError('%s: cannot re-stat pinned manifest: %s'
+                                % (INDEX_ENV, error)) from error
+        _check_store_entry(after, False, 'manifest')
+        if (after.st_dev, after.st_ino, after.st_size) != \
+                (opened.st_dev, opened.st_ino, total):
+            raise CheckedCError('%s: pinned manifest changed during read' % INDEX_ENV)
+        return b''.join(chunks)
+    except CheckedCError:
+        raise
+    except OSError as error:
+        raise CheckedCError('%s: cannot read pinned manifest: %s'
+                            % (INDEX_ENV, error)) from error
+    finally:
+        os.close(dir_fd)
+
+
 def load_index(raw_path: object) -> list[dict]:
     """Load the pinned immutable store manifest named by the harness env.
 
     The lexical path must be exactly
-    ``/nix/store/<32 nixhash>-ghc-jvm-pixel-c-companions/manifest.json``,
-    resolve to itself (no symlink escape), carry no write bits, and be
-    a regular file. Anything else refuses before any caller file is
-    inspected.
+    ``/nix/store/<32 nixhash>-ghc-jvm-pixel-c-companions/manifest.json``
+    and resolve to itself (no symlink escape). The store directory
+    and manifest are then required root-owned, non-symlink,
+    write-bit-free, and read through the anchored bounded descriptor
+    in :func:`_read_pinned_manifest`. Anything else refuses before
+    any caller file is inspected. Staged-source symlinks in the
+    caller cwd are a separate, unchanged path (see
+    :func:`_hash_staged_source`).
     """
     if not isinstance(raw_path, str) or not raw_path \
             or any(c in raw_path for c in '\0\r\n') \
@@ -187,18 +287,6 @@ def load_index(raw_path: object) -> list[dict]:
         raise CheckedCError(
             '%s: need /nix/store/<32 nixhash>-ghc-jvm-pixel-c-companions/'
             'manifest.json' % INDEX_ENV)
-    directory = path.parent
-    for candidate in (directory, path):
-        try:
-            mode = candidate.lstat().st_mode
-        except OSError as error:
-            raise CheckedCError('%s: cannot stat pinned manifest: %s'
-                                % (INDEX_ENV, error)) from error
-        if stat.S_ISLNK(mode) or mode & 0o222:
-            raise CheckedCError('%s: pinned manifest must be immutable, '
-                                'never a symlink' % INDEX_ENV)
-    if not stat.S_ISREG(path.lstat().st_mode):
-        raise CheckedCError('%s: pinned manifest must be a regular file' % INDEX_ENV)
     try:
         resolved = path.resolve(strict=True)
     except (OSError, RuntimeError) as error:
@@ -207,13 +295,7 @@ def load_index(raw_path: object) -> list[dict]:
     if resolved != path:
         raise CheckedCError('%s: pinned manifest resolves outside its store '
                             'directory (symlink escape)' % INDEX_ENV)
-    try:
-        with path.open('rb') as stream:
-            raw = stream.read(MAX_INDEX_BYTES + 1)
-    except OSError as error:
-        raise CheckedCError('%s: cannot read pinned manifest: %s'
-                            % (INDEX_ENV, error)) from error
-    return parse_index(raw)
+    return parse_index(_read_pinned_manifest(path.parent))
 
 
 def _plain_c_arg(c_arg: object) -> str:
