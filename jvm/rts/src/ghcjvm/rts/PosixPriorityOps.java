@@ -100,7 +100,7 @@ public final class PosixPriorityOps {
         return h;
       }
       profile();
-      PosixFdOps.requireNativeAccess();
+      PosixFdOps.requireNativeProfile();
       String[] logical = {"getpriority", "setpriority", "nice"};
       java.lang.foreign.ValueLayout.OfInt intDesc =
           java.lang.foreign.ValueLayout.JAVA_INT;

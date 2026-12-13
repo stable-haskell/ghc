@@ -111,7 +111,7 @@ public final class PosixPathOps {
   /** First allowlisted candidate providing {@code symbol} wins; null when unbound. */
   @SuppressWarnings("restricted")
   private static MethodHandle bind(String symbol, FunctionDescriptor desc) {
-    PosixFdOps.requireNativeAccess();
+    PosixFdOps.requireNativeProfile();
     for (String candidate : PosixLibcLookup.candidates()) {
       SymbolLookup lookup;
       try {

@@ -71,7 +71,7 @@ public final class PosixOwnershipOps {
       if (h != null) {
         return h;
       }
-      PosixFdOps.requireNativeAccess();
+      PosixFdOps.requireNativeProfile();
       String[] logical = {"chown", "lchown", "fchown", "fchmod"};
       FunctionDescriptor[] descs = {
         // int chown(const char*, uid_t, gid_t)

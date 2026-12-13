@@ -56,7 +56,7 @@ public final class PosixSignalSendOps {
 
   @SuppressWarnings("restricted")
   private static MethodHandle bindHandle(String leg, FunctionDescriptor desc) {
-    PosixFdOps.requireNativeAccess();
+    PosixFdOps.requireNativeProfile();
     for (String candidate : PosixLibcLookup.candidates()) {
       SymbolLookup lookup;
       try {

@@ -38,6 +38,7 @@ public final class PosixGroups58Check {
     return true;
   }
   public static void main(String[] args) throws Exception {
+    PosixFdOps.selectNativeProfile();
     sizingLegs();
     bufferedLegs();
     refusalLegs();

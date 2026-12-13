@@ -46,6 +46,7 @@ public final class PosixReadlink57Check {
     return true;
   }
   public static void main(String[] args) throws Exception {
+    PosixFdOps.selectNativeProfile();
     Path dir = Files.createTempDirectory("posix-readlink57");
     Path target = dir.resolve("target.txt");
     Path link = dir.resolve("link");

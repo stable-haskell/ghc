@@ -50,6 +50,27 @@ package ghcjvm.rts;
  * {@code captureCallState("errno")}. No JDK directory cache and no
  * formatted-string emulation: the answer is the live kernel cwd
  * written by libc itself into the guest span.
+ *
+ * <p>The {@code chdir}/{@code fchdir} legs (slot cwd60) serve the
+ * pinned {@code ccall unsafe static chdir(addr) -> int32} rows
+ * ({@code System.Posix.Directory{,.ByteString,.PosixPath}}:
+ * {@code throwErrnoPathIfMinus1Retry_ "changeWorkingDirectory"}) and
+ * {@code fchdir(int32) -> int32} ({@code System.Posix.Directory.Common}:
+ * {@code throwErrnoIfMinus1Retry_ "changeWorkingDirectoryFd"}). Success
+ * (0) preserves the {@link DeviceErrno} cell exactly, like C; {@code -1}
+ * publishes the captured errno (EINVAL placeholder when the capture is
+ * empty, EINTR on Java interrupt) and returns {@code -1} -- the pinned
+ * callers read exactly that cell. The path rule is the
+ * {@link PosixPathOps} one: an input NATIVE {@link Addr} holding a
+ * NUL-terminated byte string (read-only storage is a legal source),
+ * refusing loudly BEFORE any downcall -- with errno untouched and no
+ * filesystem effect -- on null, non-NATIVE profiles, closed/missing
+ * owners, out-of-span offsets, a missing NUL inside the owner's
+ * remaining span, and any lifted-cell intersection over
+ * {@code [offset, nul]}. The fd rides the long lane and must fit the
+ * int32 C lane before any downcall, like {@code PosixFdOps.close}.
+ * The working directory is process-global kernel state: these legs
+ * change it for real, never a JVM-side cache.
  */
 public final class PosixCwdOps {
   private PosixCwdOps() {}
@@ -59,6 +80,8 @@ public final class PosixCwdOps {
       java.lang.foreign.Linker.Option.captureStateLayout();
 
   private static volatile java.lang.invoke.MethodHandle getcwdHandle;
+  private static volatile java.lang.invoke.MethodHandle chdirHandle;
+  private static volatile java.lang.invoke.MethodHandle fchdirHandle;
 
   @SuppressWarnings("restricted")
   private static java.lang.invoke.MethodHandle getcwdOp() {
@@ -83,11 +106,55 @@ public final class PosixCwdOps {
     return h;
   }
 
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle chdirOp() {
+    java.lang.invoke.MethodHandle h = chdirHandle;
+    if (h == null) {
+      synchronized (PosixCwdOps.class) {
+        h = chdirHandle;
+        if (h == null) {
+          h = bind("chdir",
+              java.lang.foreign.FunctionDescriptor.of(
+                  java.lang.foreign.ValueLayout.JAVA_INT,
+                  java.lang.foreign.ValueLayout.ADDRESS));
+          chdirHandle = h;
+        }
+      }
+    }
+    if (h == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixCwdOps.chdir has no libc chdir binding on this JVM");
+    }
+    return h;
+  }
+
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle fchdirOp() {
+    java.lang.invoke.MethodHandle h = fchdirHandle;
+    if (h == null) {
+      synchronized (PosixCwdOps.class) {
+        h = fchdirHandle;
+        if (h == null) {
+          h = bind("fchdir",
+              java.lang.foreign.FunctionDescriptor.of(
+                  java.lang.foreign.ValueLayout.JAVA_INT,
+                  java.lang.foreign.ValueLayout.JAVA_INT));
+          fchdirHandle = h;
+        }
+      }
+    }
+    if (h == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixCwdOps.fchdir has no libc fchdir binding on this JVM");
+    }
+    return h;
+  }
+
   /** First allowlisted candidate providing {@code symbol} wins; null when unbound. */
   @SuppressWarnings("restricted")
   private static java.lang.invoke.MethodHandle bind(
       String symbol, java.lang.foreign.FunctionDescriptor desc) {
-    PosixFdOps.requireNativeAccess();
+    PosixFdOps.requireNativeProfile();
     for (String candidate : PosixLibcLookup.candidates()) {
       java.lang.foreign.SymbolLookup lookup;
       try {
@@ -188,5 +255,108 @@ public final class PosixCwdOps {
     }
     buf.refuseIfLiftedIntersect("getcwd buffer", base, size);
     return seg.segment().asSlice(base, size);
+  }
+
+  @SuppressWarnings("restricted")
+  private static int finish(int rc, java.lang.foreign.MemorySegment state) {
+    if (rc == -1) {
+      int captured = state.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
+      DeviceErrno.set(captured != 0 ? captured : DeviceErrno.EINVAL);
+    }
+    return rc;
+  }
+
+  /**
+   * Bounded NUL-terminated input slice; see the class-level path rule.
+   * Refuses before any downcall with errno untouched.
+   */
+  @SuppressWarnings("restricted")
+  private static java.lang.foreign.MemorySegment pathSlice(Addr path, String what) {
+    if (path == null) {
+      throw new IllegalStateException("REFUSED: PosixCwdOps " + what + " with null Addr");
+    }
+    if (path.profile() != Addr.Profile.NATIVE) {
+      throw new IllegalStateException(
+          "REFUSED: PosixCwdOps " + what + " address is not a NATIVE Addr");
+    }
+    if (!(path.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw new IllegalStateException(
+          "REFUSED: PosixCwdOps " + what + " native Addr owner closed or missing");
+    }
+    long offset = path.token;
+    long size = seg.byteSize();
+    if (offset < 0L || Long.compareUnsigned(offset, size) > 0) {
+      throw new IllegalStateException(
+          "REFUSED: PosixCwdOps " + what + " span " + Long.toUnsignedString(offset)
+              + " over segment of " + size);
+    }
+    java.lang.foreign.MemorySegment mem = seg.segment();
+    long remaining = size - offset;
+    long len = -1L;
+    for (long i = 0L; i < remaining; i++) {
+      if (mem.get(java.lang.foreign.ValueLayout.JAVA_BYTE, offset + i) == 0) {
+        len = i;
+        break;
+      }
+    }
+    if (len < 0L) {
+      throw new IllegalStateException(
+          "REFUSED: PosixCwdOps " + what + " path has no NUL in " + remaining + " bytes");
+    }
+    path.refuseIfLiftedIntersect("PosixCwdOps " + what, offset, len + 1);
+    return mem.asSlice(offset, len + 1);
+  }
+
+  /**
+   * {@code int chdir(const char* path)} (unix {@code c_chdir}). The cwd
+   * change is real process state; a relative path resolves against the
+   * cwd in force at the downcall, exactly like C.
+   *
+   * @return 0 on success (errno preserved); -1 with errno published
+   */
+  @SuppressWarnings("restricted")
+  public static int chdir(Addr path) {
+    java.lang.foreign.MemorySegment cPath = pathSlice(path, "chdir");
+    java.lang.invoke.MethodHandle handle = chdirOp();
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = (int) handle.invokeExact(state, cPath);
+      return finish(rc, state);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      DeviceErrno.set(DeviceErrno.EINTR);
+      return -1;
+    } catch (Throwable e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixCwdOps.chdir downcall failed: " + e, e);
+    }
+  }
+
+  /**
+   * {@code int fchdir(int fd)} (unix {@code c_fchdir}): the descriptor
+   * form of {@link #chdir}; {@code fd} must name an open directory.
+   * The fd rides the long lane and must fit the int32 C lane.
+   *
+   * @return 0 on success (errno preserved); -1 with errno published
+   */
+  @SuppressWarnings("restricted")
+  public static int fchdir(long fd) {
+    if (fd != (int) fd) {
+      throw new IllegalStateException(
+          "REFUSED: PosixCwdOps.fchdir fd " + fd + " outside the int32 lane");
+    }
+    java.lang.invoke.MethodHandle handle = fchdirOp();
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = (int) handle.invokeExact(state, (int) fd);
+      return finish(rc, state);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      DeviceErrno.set(DeviceErrno.EINTR);
+      return -1;
+    } catch (Throwable e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixCwdOps.fchdir downcall failed: " + e, e);
+    }
   }
 }

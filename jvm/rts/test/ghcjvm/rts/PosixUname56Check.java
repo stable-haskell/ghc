@@ -31,6 +31,7 @@ public final class PosixUname56Check {
         String.valueOf(msg));
   }
   public static void main(String[] args) {
+    PosixFdOps.selectNativeProfile();
     System.out.println("info os.name=" + System.getProperty("os.name")
         + " os.arch=" + System.getProperty("os.arch"));
     layoutPins();

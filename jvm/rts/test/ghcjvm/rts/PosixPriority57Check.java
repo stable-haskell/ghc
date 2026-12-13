@@ -56,6 +56,7 @@ public final class PosixPriority57Check {
   }
 
   public static void main(String[] args) {
+    PosixFdOps.selectNativeProfile();
     profileRows();
     errorDisciplineRows();
     nativeRows();

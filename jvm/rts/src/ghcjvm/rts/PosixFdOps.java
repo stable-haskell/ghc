@@ -396,6 +396,15 @@ public final class PosixFdOps {
     return nativeBinding != null;
   }
 
+  // VM permission to bind FFM and the guest's selected I/O profile are
+  // independent. A pure launch may have VM permission for another library.
+  static void requireNativeProfile() {
+    if (!isNativeProfile()) {
+      throw new IllegalStateException("REFUSED: POSIX operation requires the native profile");
+    }
+    requireNativeAccess();
+  }
+
   /**
    * The bound libc path. Requires the native profile. Package-private:
    * binding provenance for checks and review records.

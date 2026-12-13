@@ -111,7 +111,7 @@ public final class PosixPathConfigOps {
         return h;
       }
       profile();
-      PosixFdOps.requireNativeAccess();
+      PosixFdOps.requireNativeProfile();
       String[] logical = {"pathconf", "fpathconf"};
       java.lang.foreign.FunctionDescriptor[] descs = {
         java.lang.foreign.FunctionDescriptor.of(

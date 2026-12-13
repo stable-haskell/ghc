@@ -138,7 +138,7 @@ public final class PosixUnameOps {
   @SuppressWarnings("restricted")
   private static java.lang.invoke.MethodHandle bind(
       String symbol, java.lang.foreign.FunctionDescriptor desc) {
-    PosixFdOps.requireNativeAccess();
+    PosixFdOps.requireNativeProfile();
     for (String candidate : PosixLibcLookup.candidates()) {
       java.lang.foreign.SymbolLookup lookup;
       try {

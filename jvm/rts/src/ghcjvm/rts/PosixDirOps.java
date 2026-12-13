@@ -221,7 +221,7 @@ public final class PosixDirOps {
   /** First allowlisted candidate providing {@code op.symbol} wins; null when unbound. */
   @SuppressWarnings("restricted")
   private static MethodHandle bind(Op op) {
-    PosixFdOps.requireNativeAccess();
+    PosixFdOps.requireNativeProfile();
     for (String candidate : PosixLibcLookup.candidates()) {
       SymbolLookup lookup;
       try {

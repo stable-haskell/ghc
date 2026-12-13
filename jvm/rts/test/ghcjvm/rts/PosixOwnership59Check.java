@@ -26,6 +26,7 @@ public final class PosixOwnership59Check {
   private static NativeSegment seg;
   private interface Case { void run() throws Throwable; }
   public static void main(String[] args) throws Throwable {
+    PosixFdOps.selectNativeProfile();
     tmp = Files.createTempDirectory("posownership59");
     seg = new NativeSegment(4096);
     try {
@@ -36,7 +37,6 @@ public final class PosixOwnership59Check {
       run("negative.missing-enoent", PosixOwnership59Check::missing);
       run("negative.bounds-refused", PosixOwnership59Check::bounds);
       run("negative.structural-refused", PosixOwnership59Check::structural);
-      PosixFdOps.selectNativeProfile();
       run("positive.all-bound", () -> req(PosixOwnershipOps.allBound(), "unbound leg"));
     } finally {
       seg.close();

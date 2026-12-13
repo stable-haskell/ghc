@@ -48,6 +48,7 @@ public final class PosixPath56Check {
   }
 
   public static void main(String[] args) throws Exception {
+    PosixFdOps.selectNativeProfile();
     Path root = Files.createTempDirectory("posixpath56-");
     try {
       run(root);
