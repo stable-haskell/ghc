@@ -2,6 +2,7 @@
 """INV-QUAL-007 triad for POSIX kill(-child, SIGKILL) in supervisor.c."""
 
 import shutil
+import os
 import subprocess
 import tempfile
 import time
@@ -9,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-SUP_C = REPO / "jvm/compiler/native/supervisor.c"
+SUP_C = REPO / "tools/supervisor/native/supervisor.c"
 
 
 class SupervisorPosixKillGroupTriad(unittest.TestCase):
@@ -43,6 +44,21 @@ class SupervisorPosixKillGroupTriad(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls._tmp.cleanup()
 
+    def setUp(self) -> None:
+        # fd 0 is the supervisor control channel. Keep its writer alive
+        # across the test, even when the test runner's own stdin is EOF.
+        self.control, writer = os.pipe()
+        self.addCleanup(os.close, self.control)
+        self.addCleanup(os.close, writer)
+
+    def test_negative_control_eof_cancels(self) -> None:
+        proc = subprocess.run(
+            [str(self.bin_path), "--timeout-ms", "2000", "--cpu-seconds", "0",
+             "--", "/bin/sleep", "10"], stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=6)
+        self.assertEqual(proc.returncode, 125, proc.stderr)
+        self.assertIn("control stdin EOF", proc.stderr)
+
     def test_regression_no_implicit_killpg_under_posix_c11(self) -> None:
         src = SUP_C.read_text(encoding="utf-8")
         self.assertNotIn("killpg(child,", src)
@@ -66,7 +82,7 @@ class SupervisorPosixKillGroupTriad(unittest.TestCase):
             ],
             capture_output=True,
             text=True,
-            check=False,
+            check=False, stdin=self.control, timeout=10,
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(res.stdout.strip(), "ok")
@@ -95,14 +111,13 @@ class SupervisorPosixKillGroupTriad(unittest.TestCase):
             ],
             capture_output=True,
             text=True,
-            check=False,
+            check=False, stdin=self.control, timeout=10,
         )
         self.assertEqual(res.returncode, 124, res.stderr)
         if pid_file.is_file():
             gpid = int(pid_file.read_text(encoding="utf-8").strip())
             time.sleep(0.05)
             with self.assertRaises(ProcessLookupError):
-                import os
                 os.kill(gpid, 0)
 
         bad = subprocess.run(
@@ -117,7 +132,7 @@ class SupervisorPosixKillGroupTriad(unittest.TestCase):
             ],
             capture_output=True,
             text=True,
-            check=False,
+            check=False, stdin=self.control, timeout=10,
         )
         self.assertEqual(bad.returncode, 126, bad.stderr)
 

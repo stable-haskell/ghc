@@ -4,7 +4,7 @@
 -- 'ProcAdapter' deliberately leaves child output capture out of scope
 -- (the tool inherits this process's fds there) and the frozen C
 -- supervisor protocol
--- (@jvm/compiler/native/supervisor.h@ AS COMMITTED) offers no output
+-- (@tools/supervisor/native/supervisor.h@ AS COMMITTED) offers no output
 -- redirection flags, so a caller that needs the tool's output bounded
 -- must own the pipes. This module is that owner and nothing else.
 --

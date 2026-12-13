@@ -5402,7 +5402,7 @@ supervisor-build: ## Build the frozen C supervisor with the recorded build-tree 
 	mkdir -p "$(BUILD_ROOT)/native-cli/bin"; \
 	TOOLS_DIR=$$(cat "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt"); \
 	"$$TOOLS_DIR/clang" --version > /dev/null 2>&1 || { echo "supervisor-build: recorded clang not runnable: $$TOOLS_DIR/clang" >&2; exit 2; }; \
-	"$$TOOLS_DIR/clang" -O2 -std=c11 -Wall -Werror -I jvm/compiler/native -o "$(SUPERVISOR_BIN_DEFAULT)" jvm/compiler/native/supervisor.c
+	"$$TOOLS_DIR/clang" -O2 -std=c11 -Wall -Werror -I tools/supervisor/native -o "$(SUPERVISOR_BIN_DEFAULT)" tools/supervisor/native/supervisor.c
 
 install-native-cli: ## Install native CLI + supervisor + tool records into an already-validated PREFIX (no boot/frontend rebuild, no install-demo rerun)
 	@if [ -z "$(PREFIX)" ]; then echo "install-native-cli: PREFIX=<dir> is required" >&2; exit 2; fi

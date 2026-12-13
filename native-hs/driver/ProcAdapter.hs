@@ -2,8 +2,8 @@
 -- | Native bounded-process adapter to the frozen C supervisor protocol.
 --
 -- Frozen seam (read-only, never edited by this slice):
--- @jvm/compiler/native/supervisor.h@ and the header comment of
--- @jvm/compiler/native/supervisor.c@ AS COMMITTED. The adapter builds
+-- @tools/supervisor/native/supervisor.h@ and the header comment of
+-- @tools/supervisor/native/supervisor.c@ AS COMMITTED. The adapter builds
 -- exactly the frozen argv:
 --
 -- @supervisor --timeout-ms N --cpu-seconds M -- ABSOLUTE_TOOL ARGS...@

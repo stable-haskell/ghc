@@ -3,10 +3,10 @@
 --
 -- Fixtures are owned executables created under /tmp at check time
 -- (@exit-0@, @exit-3@, @sleep-30@, @ignore-term@); the supervisor binary under test
--- is built from the FROZEN @jvm/compiler/native/supervisor.c@ AS
+-- is built from the FROZEN @tools/supervisor/native/supervisor.c@ AS
 -- COMMITTED:
 --
--- @cc -O2 -std=c11 -Wall -Wextra -o /tmp/proc-adapter-fixtures/supervisor jvm/compiler/native/supervisor.c@
+-- @cc -O2 -std=c11 -Wall -Wextra -o /tmp/proc-adapter-fixtures/supervisor tools/supervisor/native/supervisor.c@
 --
 -- (pass its path as argv[1] to run elsewhere). No real compiler tool
 -- is ever supervised, and nothing touches the network. Deps and
