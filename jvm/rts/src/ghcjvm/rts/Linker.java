@@ -1176,10 +1176,11 @@ public final class Linker {
    * check). The check runs only where {@link #verifyClassBytes} runs --
    * the validating normal and lazy paths, and only on modules the link
    * actually plans, so lazily undemanded classes are never looked up.
-   * The wired fast-plan replay trusts the authenticated image digests
-   * (class + manifest SHAs pinned at emission from a validating link
-   * that ran this check), so it neither parses manifests nor re-reads
-   * attributes. If the ClassFile API cannot read the attribute of a
+   * The wired fast-plan replay ingests each non-shared row's manifest
+   * through the validating ingest in {@code verifyFastRows} (after the
+   * replay-epoch gate), so this check runs there too; shared-boot rows
+   * covered by the Leyden digest table are pinned by epoch plus those
+   * digests instead. If the ClassFile API cannot read the attribute of a
    * marked module's verified bytes, the refusal names that exact
    * blocker; there is no fallback byte parser.
    */
@@ -1187,8 +1188,8 @@ public final class Linker {
   /**
    * Expected {@code GhcForwarders} payload bytes for {@code module}, or
    * null when the module declares no marked definition (or its manifest
-   * has not been ingested on this path — the wired fast-plan replay,
-   * covered by the authenticated image digests above).
+   * has not been ingested on this path — a shared-boot trusted row of
+   * the wired fast-plan replay, covered by epoch plus digests above).
    */
   private byte[] forwardedExpected(String module) throws Refused, Json.Refused {
     if (forwardedPayloads.containsKey(module)) {
@@ -1224,9 +1225,11 @@ public final class Linker {
   private void checkForwardedAttribute(String module, String internalName, byte[] bytes)
       throws Refused, Json.Refused {
     if (!manifests.containsKey(module)) {
-      // Wired fast-plan replay (no manifest ingested on this path): the
-      // authenticated image digests pin these exact bytes to the emission
-      // of a validating link that ran this check.
+      // Shared-boot trusted row on the wired fast-plan replay: the replay
+      // epoch plus the authenticated image digests pin these exact bytes
+      // to the emission of a validating link that ran this check. Every
+      // other fast-plan row has its manifest ingested by verifyFastRows
+      // before verifyClassBytes, so it reaches the check below.
       return;
     }
     byte[] expected = forwardedExpected(module);
@@ -2456,10 +2459,10 @@ public final class Linker {
    * Wave 35D v2 fast {@code linkRoot}: the wired image already carries the
    * validating link's complete execution plan, so this verifies every
    * row's digests (zero {@code .link.json} inflation for shared-boot
-   * modules, zero {@code Json.parse} anywhere), rebuilds the link state
-   * from the plan, and runs the exact same begin-lazy-scope, define,
-   * fill, extras, commit, publish, and demand-hook sequence as the
-   * validating path.
+   * modules; non-shared rows ingest their manifest in
+   * {@code verifyFastRows}), rebuilds the link state from the plan, and
+   * runs the exact same begin-lazy-scope, define, fill, extras, commit,
+   * publish, and demand-hook sequence as the validating path.
    */
   private Info[] linkRootFast(Map<String, Object> rootId, String declaringModule,
       int arity, List<String> argReps, List<String> resultReps)
@@ -2562,15 +2565,25 @@ public final class Linker {
   }
 
   /**
-   * Wave 35D v2: verify every wired row before any class is defined. A
-   * shared-boot row covered by the Leyden digest table marks its shards
-   * verified with zero inflation; every other row fetches exactly its own
-   * manifest bytes (duplicate candidates refuse, like the validating
-   * ingest) and runs the same class verification as the validating path.
-   * No manifest is ever parsed here.
+   * Wave 35D v2: verify every wired row before any class is defined. The
+   * image must carry the current replay epoch: matching digests prove a
+   * manifest/class pair is the one recorded at emission, not that the
+   * emission predates the v3 link schema, so a pre-epoch image refuses
+   * here even when every digest matches. A shared-boot row covered by
+   * the Leyden digest table marks its shards verified with zero
+   * inflation (epoch plus digest pinning is its freshness proof); every
+   * other row ingests exactly its own manifest through the validating
+   * ingest (duplicate candidates refuse, pre-v3 and malformed manifests
+   * refuse, forwarded rows are shape-checked) and then runs the same
+   * class verification as the validating path, forwarding proof
+   * included. Replay itself is unchanged for epoch-current images.
    */
   private void verifyFastRows(WiredImage.FastPlan plan)
       throws Refused, Loader.Rejected, Json.Refused {
+    if (wired.replayEpoch() != WiredImage.REPLAY_EPOCH) {
+      throw new Refused("wired-image: stale replay epoch " + wired.replayEpoch()
+          + ", this runtime requires " + WiredImage.REPLAY_EPOCH);
+    }
     List<String> table = wired.modules();
     if (plan.modules.size() != table.size()) {
       throw new Refused("wired-image: fast plan module count mismatch");
@@ -2602,12 +2615,12 @@ public final class Linker {
         if (candidates.size() > 1) {
           throw refused(candidates.get(0), ": duplicate manifest for module ", module);
         }
-        try {
-          linkJsonByModule.put(module, lazyJar.fetch(candidates.get(0)));
-        } catch (java.io.IOException e) {
-          throw jsonRefused(
-              candidates.get(0), ": cannot read manifest: ", e.getMessage());
-        }
+        // Ingest through the validating path (format/version-3/ABI gate,
+        // forwarded-row shape checks, binding indexing) rather than
+        // fetching unparsed bytes: with the manifest registered,
+        // verifyClassBytes below also forces the GhcForwarders proof
+        // against the digest-verified class bytes.
+        fetchManifest(candidates.get(0));
       }
       verifyClassBytes(module, row.className, fast.modulePrefix);
     }

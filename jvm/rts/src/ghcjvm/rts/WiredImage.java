@@ -182,12 +182,26 @@ public final class WiredImage {
    * demand-materializing cells, and stops carrying the plan static-owner
    * list (superseded by derived static-use homes). The parser still reads
    * v1 (rows only, legacy link path), v2 (no shapes: imports stay eager),
-   * and v3 (no fill shapes: static/CAF edges stay eager).
+   * v3 (no fill shapes: static/CAF edges stay eager), and v4. v5 stamps the
+   * {@link #REPLAY_EPOCH} after the version: digest agreement alone proves
+   * consistency, not freshness, so a fast-plan replay binds the emitting
+   * link-manifest schema epoch it was recorded under.
    */
-  private static final int VERSION = 4;
+  private static final int VERSION = 5;
 
   /** Oldest image version this runtime reads (v1: rows only). */
   private static final int MIN_VERSION = 1;
+
+  /**
+   * Link-schema epoch a fast-plan replay must carry (bumped from the
+   * implicit 0 absent on pre-v5 images): {@code 1} binds replay to
+   * post-v3 {@code ghc-jvm-link} manifests whose forwarding evidence the
+   * validating link checked. Pre-epoch images still parse for the
+   * validating legacy path, but {@code Linker.verifyFastRows} refuses to
+   * replay them; freshly emitted images always carry this epoch, so
+   * replay itself is unchanged.
+   */
+  static final int REPLAY_EPOCH = 1;
 
   /**
    * Exact {@code Info} descriptor snapshot for one import slot, recorded
@@ -320,6 +334,8 @@ public final class WiredImage {
     private final Map<String, String> linkJsonPaths;
     private final FastPlan fastPlan;
     private final boolean foreignExports;
+    /** Recorded replay epoch (0 on pre-v5 images, which carry none). */
+    private final int replayEpoch;
     /** Module-name to table-index map (See Note [Cold-Start Wired Module Index]). */
     private final Map<String, Integer> index;
 
@@ -329,11 +345,18 @@ public final class WiredImage {
 
     Image(List<String> modules, Map<String, Row> rows,
         Map<String, String> linkJsonPaths, FastPlan fastPlan, boolean foreignExports) {
+      this(modules, rows, linkJsonPaths, fastPlan, foreignExports, 0);
+    }
+
+    Image(List<String> modules, Map<String, Row> rows,
+        Map<String, String> linkJsonPaths, FastPlan fastPlan, boolean foreignExports,
+        int replayEpoch) {
       this.modules = parsedView(modules);
       this.rows = parsedView(rows);
       this.linkJsonPaths = parsedView(linkJsonPaths);
       this.fastPlan = fastPlan;
       this.foreignExports = foreignExports;
+      this.replayEpoch = replayEpoch;
       Map<String, Integer> at = new java.util.HashMap<>(Math.max(16, modules.size() * 2));
       for (int i = 0; i < modules.size(); i++) {
         at.putIfAbsent(modules.get(i), i);
@@ -396,6 +419,11 @@ public final class WiredImage {
     /** The pre-computed plan, or null for plan-less images. */
     public FastPlan fastPlan() {
       return fastPlan;
+    }
+
+    /** Recorded replay epoch (0 when the image predates epoch stamps). */
+    int replayEpoch() {
+      return replayEpoch;
     }
   }
 
@@ -754,6 +782,7 @@ public final class WiredImage {
     try (DataOutputStream out = new DataOutputStream(buf)) {
       out.writeLong(MAGIC);
       out.writeShort(VERSION);
+      out.writeInt(REPLAY_EPOCH);
       out.writeInt(rows.size());
       for (Row r : rows) {
         out.writeUTF(r.module);
@@ -1111,6 +1140,11 @@ public final class WiredImage {
       if (version < MIN_VERSION || version > VERSION) {
         throw new Linker.Refused("wired-image: unsupported version " + version);
       }
+      // v5 stamps the replay epoch; pre-v5 images carry the implicit 0.
+      // The epoch is recorded, not enforced here: enforcement is the
+      // fast-plan replay gate (Linker.verifyFastRows), so legacy
+      // validating links keep reading pre-epoch images exactly as before.
+      int replayEpoch = version >= 5 ? in.readInt() : 0;
       int count = in.readInt();
       if (count < 0 || count > 100_000) {
         throw new Linker.Refused("wired-image: bad module count " + count);
@@ -1254,7 +1288,7 @@ public final class WiredImage {
         throw new Linker.Refused("wired-image: fast plan module count mismatch");
       }
       modules.sort(null);
-      return new Image(modules, rows, paths, fastPlan, foreignBit == 1);
+      return new Image(modules, rows, paths, fastPlan, foreignBit == 1, replayEpoch);
     } catch (EOFException e) {
       throw new Linker.Refused("wired-image: truncated: " + e.getMessage());
     } catch (IOException e) {
