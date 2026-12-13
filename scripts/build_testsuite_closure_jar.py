@@ -89,6 +89,18 @@ behaviour; present-but-broken inputs rebuild-fail loudly (exit 1).
 # only after a successful, verified compile, staged via same-
 # directory temps; any failure leaves no partial published jar or
 # digest (a failed jar replace leaves the prior pair intact).
+#
+# Note [bindjar81 artifact bound]: on the production (``exe-ghc``)
+# lane only, the published digest binds the actual artifact bytes:
+# ``<input fingerprint> <jar SHA-256>``. Reuse requires that exact
+# pair (recomputed over the jar on disk), the full emitted set to be
+# exact class/link pairs whose manifest modules equal the compiled
+# document modules, and no watched-refusal audit evidence beside the
+# jar; a mismatched jar refuses reuse even when its zip CRCs are
+# intact and the old single-token digest still matches the inputs.
+# Publication verifies the staged jar's SHA-256 before the pair is
+# replaced, so no partial or mismatched pair is ever published. The
+# java-compiler lane keeps its legacy single-token digest unchanged.
 """
 from __future__ import annotations
 
@@ -251,7 +263,8 @@ def _write_text_atomic(path, text: str) -> None:
         raise
 
 
-def _publish_jar_and_digest(tmp_jar, jar_path, digest_path, fingerprint: str) -> None:
+def _publish_jar_and_digest(tmp_jar, jar_path, digest_path, fingerprint: str,
+                            *, artifact_sha256: str | None = None) -> None:
     """Publish the jar+digest pair, or leave no partial pair.
 
     The digest is staged to a same-directory temp first. If the jar
@@ -260,14 +273,33 @@ def _publish_jar_and_digest(tmp_jar, jar_path, digest_path, fingerprint: str) ->
     after the jar landed, both published paths are withdrawn so a
     jar without its matching digest (or vice versa) is never left
     behind; the next run simply rebuilds.
+
+    With ``artifact_sha256`` (production exe-ghc lane only) the
+    staged jar's actual SHA-256 must equal it before anything is
+    staged over the published pair, and the digest binds both tokens
+    (``<fingerprint> <artifact SHA-256>``); a mismatch refuses with
+    ``ValueError`` and leaves the prior pair intact. Without it the
+    legacy single-token digest is written unchanged (java lane).
     """
+    tmp_jar = Path(tmp_jar)
+    if artifact_sha256 is not None:
+        actual = _sha_file(tmp_jar)
+        if len(artifact_sha256) != 64 or any(
+                c not in "0123456789abcdef" for c in artifact_sha256) \
+                or actual != artifact_sha256:
+            _remove_quietly(tmp_jar)
+            raise ValueError(
+                f"artifact SHA-256 mismatch for staged jar {tmp_jar}: "
+                f"bound {artifact_sha256!r}, actual {actual}; refusing")
     jar_path, digest_path = Path(jar_path), Path(digest_path)
     fd, tmp_name = tempfile.mkstemp(prefix=digest_path.name + ".",
                                      suffix=".tmp", dir=digest_path.parent)
     digest_tmp = Path(tmp_name)
+    digest_text = fingerprint if artifact_sha256 is None else (
+        f"{fingerprint} {artifact_sha256}")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(fingerprint + "\n")
+            stream.write(digest_text + "\n")
     except BaseException:
         _remove_quietly(digest_tmp)
         _remove_quietly(tmp_jar)
@@ -285,6 +317,123 @@ def _publish_jar_and_digest(tmp_jar, jar_path, digest_path, fingerprint: str) ->
         _remove_quietly(jar_path)
         _remove_quietly(digest_path)
         raise
+
+
+def _parse_production_digest(text: str):
+    """(input fingerprint, artifact SHA-256) of a bound digest, or None.
+
+    Exactly two lowercase 64-hex tokens; the legacy single-token
+    digest (input fingerprint alone) parses to None so pre-bindjar81
+    pairs rebuild exactly once instead of hitting on inputs alone.
+    """
+    tokens = (text or "").split()
+    if len(tokens) != 2:
+        return None
+    for token in tokens:
+        if len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
+            return None
+    return (tokens[0], tokens[1])
+
+
+def _production_emitted_modules(jar_path) -> set[str] | None:
+    """Manifest modules of a production jar with exact class/link pairs.
+
+    Every entry must be an ``hs/**`` ``.class`` or ``.link.json``
+    entry, entry paths unique, class and link stems identical sets
+    (no unpaired entry), CRCs intact, and every class a CAFEBABE
+    header of major >= 45; manifest modules come from the shared
+    ``validate_link_manifests`` rules. None on any refusal.
+    """
+    path = Path(jar_path)
+    if not path.is_file() or not zipfile.is_zipfile(path):
+        return None
+    try:
+        with zipfile.ZipFile(path) as zf:
+            if zf.testzip() is not None:
+                return None
+            names = [i.filename for i in zf.infolist() if not i.is_dir()]
+            if not names or len(names) != len(set(names)):
+                return None
+            entries: dict[str, bytes] = {}
+            for name in names:
+                if "\\" in name or not name.startswith("hs/") or not (
+                        name.endswith(".class") or name.endswith(".link.json")):
+                    return None
+                entries[name] = zf.read(name)
+        classes = {n[: -len(".class")] for n in entries if n.endswith(".class")}
+        links = {n[: -len(".link.json")] for n in entries
+                 if n.endswith(".link.json")}
+        if not classes or classes != links:
+            return None
+        for stem in classes:
+            head = entries[stem + ".class"][:8]
+            if len(head) < 8 or head[:4] != b"\xca\xfe\xba\xbe" \
+                    or int.from_bytes(head[6:8], "big") < 45:
+                return None
+        return validate_link_manifests(
+            entries, f"production closure jar {path}")
+    except (OSError, ValueError, zipfile.BadZipFile, RuntimeError,
+            NotImplementedError):
+        return None
+
+
+def production_emitted_set_matches(jar_path, expected_modules) -> bool:
+    """True when the jar's exact emitted modules equal ``expected_modules``."""
+    expected = set(expected_modules)
+    if not expected:
+        return False
+    return _production_emitted_modules(jar_path) == expected
+
+
+def production_audit_blocks_cache_hit(audit_path) -> bool:
+    """True when refusal-audit evidence beside the jar blocks reuse.
+
+    An absent audit blocks nothing (legacy pairs predating the audit
+    keep their other gates); a present but unreadable/malformed audit
+    blocks (fail closed, the rebuild rewrites it), as does a parseable
+    audit recording any watched-package refusal -- the strict gate
+    that already refuses such builds must not be bypassed by a hit.
+    """
+    path = Path(audit_path)
+    if not path.is_file():
+        return False
+    try:
+        audit = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return True
+    if not isinstance(audit, dict) \
+            or not isinstance(audit.get("watched_refusals"), dict):
+        return True
+    return any(type(count) is not int or count != 0
+               for count in audit["watched_refusals"].values())
+
+
+def production_cache_hit(digest_text, fingerprint, jar_path,
+                         expected_modules, audit_path) -> bool:
+    """Production (exe-ghc) reuse gate: bound digest + exact artifact.
+
+    All must hold: the digest is a bound two-token digest whose input
+    fingerprint equals the current one, the jar's actual SHA-256
+    equals the bound artifact token (exact output bytes, regardless
+    of intact zip CRCs or a still-matching old input digest), the
+    refusal audit beside the jar does not block reuse, and the full
+    emitted set is exact class/link pairs for ``expected_modules``.
+    """
+    parsed = _parse_production_digest(digest_text)
+    if parsed is None or parsed[0] != fingerprint:
+        return False
+    jar_path = Path(jar_path)
+    if not jar_path.is_file():
+        return False
+    try:
+        actual = _sha_file(jar_path)
+    except OSError:
+        return False
+    if actual != parsed[1]:
+        return False
+    if production_audit_blocks_cache_hit(audit_path):
+        return False
+    return production_emitted_set_matches(jar_path, expected_modules)
 
 
 # Note [shared link-manifest rules]: the pinned v2 schema, entry-owner
@@ -1392,12 +1541,22 @@ def main() -> int:
         fingerprint = _fingerprint(compiler_jar, rts_jar, bcprov_jar, index, boot_docs, closure_docs, th_only, th_missing=th_missing)
     try:
         stamped = digest_path.read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeError):
         stamped = ""
     cp_jars = () if driver == "exe-ghc" else (compiler_jar, rts_jar, bcprov_jar)
+    if driver == "exe-ghc" and jar_path.is_file() and production_cache_hit(
+            stamped, fingerprint, jar_path,
+            {module_name_of(_doc_stem(Path(p)))
+             for p in (*effective_boot_docs, *th_only, *closure_docs)},
+            closure_dir / REFUSAL_AUDIT_NAME):
+        print(f"closure-archive: ready: {len(closure_docs)} modules in {jar_path} (digest match)")
+        return 0
     if stamped == fingerprint and jar_path.is_file():
-        if (verify or driver == "exe-ghc") \
-                and not verify_loader(java, cp_jars, jar_path):
+        if driver == "exe-ghc":
+            print("closure-archive: existing archive does not match the "
+                  "bound digest/artifact/emitted set; rebuilding",
+                  file=sys.stderr)
+        elif verify and not verify_loader(java, cp_jars, jar_path):
             print("closure-archive: existing archive failed LoaderCheck; rebuilding",
                   file=sys.stderr)
         else:
@@ -1466,7 +1625,7 @@ def main() -> int:
                       file=sys.stderr)
         _remove_quietly(tmp_jar)
         return 1
-    except OSError as exc:
+    except (OSError, subprocess.SubprocessError) as exc:
         print(f"closure-archive: compiler spawn failed: {exc}", file=sys.stderr)
         _remove_quietly(tmp_jar)
         return 1
@@ -1479,7 +1638,7 @@ def main() -> int:
         return 1
     print(f"closure-archive: {refusal_audit_summary(audit)}; recorded in {audit_path}",
           file=sys.stderr)
-    if zero_refusal_refuses(audit, strict=strict_zero):
+    if zero_refusal_refuses(audit, strict=strict_zero or driver == "exe-ghc"):
         print("closure-archive: watched-package refusals present; refusing "
               "(--require-zero-refusals)", file=sys.stderr)
         _remove_quietly(tmp_jar)
@@ -1495,9 +1654,21 @@ def main() -> int:
         print("closure-archive: rebuilt archive failed LoaderCheck; refusing", file=sys.stderr)
         _remove_quietly(tmp_jar)
         return 1
+    if driver == "exe-ghc" and not production_emitted_set_matches(
+            tmp_jar,
+            {module_name_of(_doc_stem(Path(p))) for p in audit_docs}):
+        print("closure-archive: rebuilt archive emitted set is not the "
+              "exact class/link pairs for the compiled documents; "
+              "refusing (no partial artifact published)", file=sys.stderr)
+        _remove_quietly(tmp_jar)
+        return 1
     try:
-        _publish_jar_and_digest(tmp_jar, jar_path, digest_path, fingerprint)
-    except OSError as exc:
+        if driver == "exe-ghc":
+            _publish_jar_and_digest(tmp_jar, jar_path, digest_path, fingerprint,
+                                    artifact_sha256=_sha_file(tmp_jar))
+        else:
+            _publish_jar_and_digest(tmp_jar, jar_path, digest_path, fingerprint)
+    except (OSError, ValueError) as exc:
         print(f"closure-archive: publish failed: {exc}; "
               "no partial artifact published", file=sys.stderr)
         return 1
