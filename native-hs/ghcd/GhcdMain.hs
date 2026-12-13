@@ -1146,10 +1146,11 @@ data CompileCfg = CompileCfg
   , ccBootJar :: Maybe FilePath
   , ccEntrySet :: Bool
   , ccMainIs :: Maybe String
+  , ccCheckMain :: Bool
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False [] [] [] False Nothing False Nothing
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False [] [] [] False Nothing False Nothing False
 
 -- | First ill-formed @-haddock-opts@ operand, if any.
 -- See Note [W278 -dynamic-too/-haddock-opts parity].
@@ -1535,7 +1536,7 @@ captureSources cfg paths = do
         Nothing -> []
         Just v -> ["-main-is", v]
       flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags
-      mode = if ccBootJar cfg /= Nothing && not (ccBootArchive cfg)
+      mode = if ccCheckMain cfg || (ccBootJar cfg /= Nothing && not (ccBootArchive cfg))
                then Executable else Library
   -- See Note [Already reported load failures] in GHC.Driver.MstgCapture.
   let abort message = mapM_ (hPutStrLn stderr) message >> hFlush stderr >> exitFailure
@@ -2749,6 +2750,13 @@ makeCompileOnlyMain abi mcfg cfg targets prof topo byName rootNames mBoot = do
         Right () -> pure ()
   mapM_ (compileRoot abi mcfg cfg targets prof topo byName mBoot) rootNames
 
+-- Note [Main in separate compilation]
+-- GHC checks Main.main against IO even with -c. Suppressing that check
+-- leaves the monad in expressions like main = pure () ambiguous.
+-- The production --make -c path emits an archive, but the choice of
+-- archive decoder must not disable that frontend check. A --boot-jar
+-- supplies imports only. The standalone --boot-archive path can still
+-- compile libraries declaring Main without a main binding.
 compileRoot :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget] -> TargetProfile
             -> [ModInfo] -> Map.Map String ModInfo -> Maybe [LM.Manifest] -> String -> IO ()
 compileRoot abi mcfg cfg targets prof topo byName mBoot rootName = do
@@ -2760,7 +2768,11 @@ compileRoot abi mcfg cfg targets prof topo byName mBoot rootName = do
         Just s -> s
         Nothing -> takeBaseName (dropExtension rootPath)
   jobs <- resolveJobs cfg
-  modules <- loadInputs cfg {ccIncludeDirs = mkDirsRev mcfg, ccBootArchive = True} (map modPath closure) prof >>= eitherOrRefuse
+  -- See Note [Main in separate compilation].
+  let rootCfg = cfg { ccIncludeDirs = mkDirsRev mcfg
+                    , ccBootArchive = True
+                    , ccCheckMain = abi == RtsAbiProduction }
+  modules <- loadInputs rootCfg (map modPath closure) prof >>= eitherOrRefuse
   -- A library has no designated entry. Keep its class and symbol
   -- tables whole when several backends are requested together.
   let topNames = [miName (binderIdent b) | mm <- modules, MBindGroup _r binds <- mstgItems mm, MstgBind b _rhs <- binds]
