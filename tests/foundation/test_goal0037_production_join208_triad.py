@@ -32,14 +32,10 @@ mk v0 v1 v2 v3 = IO $ \s0 ->
   case newByteArray# 4# s0 of
     (# s1, a #) ->
       case setByteArray# a 0# 1# v0 s1 of
-        sa ->
-        case setByteArray# a 1# 1# v1 sa of
-          sb ->
-          case setByteArray# a 2# 1# v2 sb of
-            sc ->
-            case setByteArray# a 3# 1# v3 sc of
-              sd ->
-              case unsafeFreezeByteArray# a sd of
+        sa -> case setByteArray# a 1# 1# v1 sa of
+          sb -> case setByteArray# a 2# 1# v2 sb of
+            sc -> case setByteArray# a 3# 1# v3 sc of
+              sd -> case unsafeFreezeByteArray# a sd of
                 (# s4, fa #) -> (# s4, FB fa #)
 cmpZero :: Int -> ByteArray# -> ByteArray# -> Int#
 cmpZero (I# s#) a b = compareByteArrays# a (-4#) b (s# +# 4#) (s# -# s#)
