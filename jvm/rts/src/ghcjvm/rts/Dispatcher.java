@@ -49,6 +49,41 @@ public final class Dispatcher {
   }
 
   /**
+   * Bound-carrier dispatch loop entry (slot boundrun62): run {@code f} on
+   * its attached bound carrier until DONE/FAULT/EXIT_REQUEST or scheduler
+   * stop, returning that terminal {@link Abi} status. Fails closed before
+   * any dispatch -- nulls, a calling thread that is not the task's bound
+   * carrier, a fiber that is not the task's bound fiber, an unbound
+   * fiber, or a fiber without a scheduler all refuse without mutation:
+   * there is no flag-only proof and no unbound fallback. The loop itself
+   * (exactly-once claim, bound-only dequeue, marker/fault/finish arms) is
+   * {@code Scheduler.runBoundTask}; a second entry on the same task
+   * refuses there, so the bound action runs exactly once.
+   */
+  public static int runBoundCarrier(Fiber f, BoundTask task) {
+    if (f == null) {
+      throw new NullPointerException("Dispatcher.runBoundCarrier fiber");
+    }
+    if (task == null) {
+      throw new NullPointerException("Dispatcher.runBoundCarrier task");
+    }
+    if (Thread.currentThread() != task.boundCarrier()) {
+      throw new IllegalStateException("Dispatcher.runBoundCarrier: not the bound carrier");
+    }
+    if (f != task.boundFiber()) {
+      throw new IllegalStateException("Dispatcher.runBoundCarrier: fiber is not the bound fiber");
+    }
+    if (!f.osBound) {
+      throw new IllegalStateException("Dispatcher.runBoundCarrier: fiber is not OS-bound");
+    }
+    Scheduler s = f.scheduler;
+    if (s == null) {
+      throw new IllegalStateException("Dispatcher.runBoundCarrier: fiber has no scheduler");
+    }
+    return s.runBoundTask(task);
+  }
+
+  /**
    * Bind a scheduled fiber to its capability's scratch before dispatch
    * (W14-2). Resolves the capability from the fiber's scheduler and {@code
    * capId} and restores the parked live prefix; standalone fibers (private

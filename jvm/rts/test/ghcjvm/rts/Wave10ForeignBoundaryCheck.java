@@ -14,7 +14,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>Covers the single per-carrier FFI context ({@code CarrierFfiState} in
  * {@link MallocOps}): {@link MallocOps#invokeForeignPlan1L}, {@link
  * MallocOps#invokeForeignPlan2L}, and {@link MallocOps#invokeForeignPlan}
- * (the {@code executePlan} boxed path for 0, 1, 2, 3, and 4 arguments)
+ * (the {@code executePlan} boxed path for 0, 1, 2, 3, and 4 arguments;
+ * {@code openat} instead exercises its deliberate pre-plan intercept
+ * through the null-plan fallback, beside the planned arity-4
+ * {@code utimensat})
  * across the signed/unsigned narrow rep matrix, with exact {@code errno}
  * propagation (Haskell pre visible to C, C post captured into {@link
  * DeviceErrno} and preserved in the native OS {@code errno} cell), genuine
@@ -178,6 +181,15 @@ public final class Wave10ForeignBoundaryCheck {
     return dev == expected && nat == expected;
   }
 
+  /** Counts a thread-isolation failure and retains only the first detail. */
+  private static void recordThreadFailure(
+      AtomicInteger failures,
+      java.util.concurrent.atomic.AtomicReference<String> firstFailure,
+      String detail) {
+    failures.incrementAndGet();
+    firstFailure.compareAndSet(null, detail);
+  }
+
   // ---------------------------------------------------------- executePlan arity + width matrix
 
   private static Object boxed(String symbol, String sig, Object[] args) {
@@ -249,21 +261,82 @@ public final class Wave10ForeignBoundaryCheck {
           new Object[] {-1L, 0L, 0L},
           -1L);
       check("w10fb-arity3-errno", bothErrno(EBADF), "dev=" + DeviceErrno.get());
+      // Arity 4, leg 1: pinned unix `c_openat :: CInt -> CString -> CInt ->
+      // CMode -> IO CInt` is deliberately pre-plan intercepted (libc openat
+      // is variadic): resolveDowncallPlan yields null by design and the
+      // null-plan fallback in invokeForeignPlan routes through
+      // PosixFdOps.openat. The -1/ENOENT assertions are the same as a
+      // planned call would carry, exercised through BOTH the null-plan and
+      // boxed entries so neither path can drift from the other.
       DeviceErrno.set(0);
-      Object openatPlan =
-          MallocOps.resolveDowncallPlan("openat", "int32,addr,int32,int32->int32");
-      check("w10fb-arity4-plan", openatPlan != null, "no openat plan");
-      Object openatRes =
-          MallocOps.invokeForeignPlan(
-              openatPlan,
-              "openat",
-              "int32,addr,int32,int32->int32",
-              new Object[] {-100L, missing, 0L, 0L});
+      PosixFdOps.selectNativeProfile();
+      String openatSig = "int32,addr,int32,int32->int32";
+      Object openatPlan = MallocOps.resolveDowncallPlan("openat", openatSig);
       check(
-          "w10fb-arity4-openat",
+          "w10fb-arity4-openat-intercepted",
+          openatPlan == null,
+          "openat unexpectedly planned: " + openatPlan);
+      Object[] openatArgs = new Object[] {-100L, missing, 0L, 0L};
+      DeviceErrno.set(0);
+      Object openatRes =
+          MallocOps.invokeForeignPlan(openatPlan, "openat", openatSig, openatArgs.clone());
+      check(
+          "w10fb-arity4-openat-nullplan",
           openatRes instanceof Number n && n.longValue() == -1L,
           "got " + openatRes);
-      check("w10fb-arity4-errno", bothErrno(ENOENT), "dev=" + DeviceErrno.get());
+      check(
+          "w10fb-arity4-openat-errno",
+          bothErrno(ENOENT),
+          "dev=" + DeviceErrno.get() + " nat=" + nativeErrnoDirect());
+      DeviceErrno.set(0);
+      Object openatBoxed = boxed("openat", openatSig, openatArgs);
+      check(
+          "w10fb-arity4-openat",
+          sameResult(openatBoxed, openatRes)
+              && openatBoxed instanceof Number m
+              && m.longValue() == -1L,
+          "boxed=" + openatBoxed + " plan=" + openatRes);
+      check(
+          "w10fb-arity4-openat-boxed-errno",
+          bothErrno(ENOENT),
+          "dev=" + DeviceErrno.get() + " nat=" + nativeErrnoDirect());
+      // Malformed intercepted call (path arg is a Number, not an Addr)
+      // refuses deterministically before any native call, leaving the
+      // published DeviceErrno sentinel untouched.
+      drainStdio();
+      DeviceErrno.set(77);
+      String refusal = null;
+      try {
+        MallocOps.invokeForeignPlan(
+            openatPlan, "openat", openatSig, new Object[] {-100L, 0L, 0L, 0L});
+      } catch (Throwable t) {
+        refusal = t.getClass().getSimpleName() + ": " + t.getMessage();
+      }
+      check(
+          "w10fb-arity4-openat-malformed",
+          refusal != null && refusal.startsWith("IllegalStateException: REFUSED: openat needs"),
+          "got " + refusal);
+      check(
+          "w10fb-arity4-openat-malformed-errno-untouched",
+          DeviceErrno.get() == 77,
+          "dev=" + DeviceErrno.get());
+      DeviceErrno.set(0);
+      // Arity 4, leg 2: a genuine planned 4-argument symbol. Pinned unix
+      // `c_utimensat :: CInt -> CString -> Ptr CTimeSpec -> CInt -> IO CInt`
+      // is neither intercepted nor switch-routed, so it takes the generic
+      // executePlan path; null timespec (never dereferenced for a missing
+      // path) keeps this portable across macOS and Linux ({-100 AT_FDCWD,
+      // missing, null, 0} -> -1/ENOENT on both).
+      checkBoxed(
+          "w10fb-arity4-utimensat",
+          "utimensat",
+          "int32,addr,addr,int32->int32",
+          new Object[] {-100L, missing, Addr.nullAddr(), 0L},
+          -1L);
+      check(
+          "w10fb-arity4-errno",
+          bothErrno(ENOENT),
+          "dev=" + DeviceErrno.get() + " nat=" + nativeErrnoDirect());
       DeviceErrno.set(0);
     } finally {
       closeOwner(hello);
@@ -681,6 +754,13 @@ public final class Wave10ForeignBoundaryCheck {
       return;
     }
     AtomicInteger failures = new AtomicInteger();
+    // First-failure detail per measurement lane (id, virtual-vs-platform,
+    // leg, iteration, pre-errno, both cells, result/throwable), captured
+    // atomically so a rare mismatch is diagnosable from the aggregate
+    // counter alone. Count and assertions are unchanged; this only
+    // records evidence, it never relaxes a leg.
+    java.util.concurrent.atomic.AtomicReference<String> firstFailure =
+        new java.util.concurrent.atomic.AtomicReference<>();
     java.util.List<Thread> threads = new java.util.ArrayList<>();
     // Four platform carriers plus four virtual threads hammer the three
     // paths concurrently; each thread owns a distinct pre-errno lane, so
@@ -691,6 +771,9 @@ public final class Wave10ForeignBoundaryCheck {
       final boolean virtual = (t % 2) == 1;
       Runnable work =
           () -> {
+            int curI = -1;
+            int curPre = 0;
+            String curLeg = "startup";
             try {
               for (int i = 0; i < 200; i++) {
                 if (virtual) {
@@ -701,33 +784,59 @@ public final class Wave10ForeignBoundaryCheck {
                   java.util.concurrent.locks.LockSupport.parkNanos(1_000L);
                 }
                 int pre = 1000 + id * 50 + (i % 50);
+                curI = i;
+                curPre = pre;
+                curLeg = "getpid";
                 DeviceErrno.set(pre);
                 Object pid =
                     MallocOps.invokeForeignPlan(
                         getpidPlan, "getpid", "->int32", new Object[0]);
-                if (!(pid instanceof Number)
-                    || DeviceErrno.get() != pre
-                    || nativeErrnoDirect() != pre) {
-                  failures.incrementAndGet();
+                int pidDev = DeviceErrno.get();
+                int pidNat = nativeErrnoDirect();
+                if (!(pid instanceof Number) || pidDev != pre || pidNat != pre) {
+                  recordThreadFailure(
+                      failures,
+                      firstFailure,
+                      "id=" + id + " virtual=" + virtual + " leg=" + curLeg
+                          + " i=" + i + " pre=" + pre + " dev=" + pidDev
+                          + " nat=" + pidNat + " result=" + pid);
                 }
+                curLeg = "abs-1l";
                 DeviceErrno.set(pre);
                 long av =
                     MallocOps.invokeForeignPlan1L(absPlan, "abs", "int32->int32", -7L);
-                if (av != 7L || DeviceErrno.get() != pre || nativeErrnoDirect() != pre) {
-                  failures.incrementAndGet();
+                int absDev = DeviceErrno.get();
+                int absNat = nativeErrnoDirect();
+                if (av != 7L || absDev != pre || absNat != pre) {
+                  recordThreadFailure(
+                      failures,
+                      firstFailure,
+                      "id=" + id + " virtual=" + virtual + " leg=" + curLeg
+                          + " i=" + i + " pre=" + pre + " dev=" + absDev
+                          + " nat=" + absNat + " result=" + av);
                 }
+                curLeg = "dup2-2l";
                 DeviceErrno.set(pre);
                 long dv =
                     MallocOps.invokeForeignPlan2L(
                         dupPlan, "dup2", "int32,int32->int32", 999991L, 999992L);
-                if (dv != -1L
-                    || DeviceErrno.get() != EBADF
-                    || nativeErrnoDirect() != EBADF) {
-                  failures.incrementAndGet();
+                int dupDev = DeviceErrno.get();
+                int dupNat = nativeErrnoDirect();
+                if (dv != -1L || dupDev != EBADF || dupNat != EBADF) {
+                  recordThreadFailure(
+                      failures,
+                      firstFailure,
+                      "id=" + id + " virtual=" + virtual + " leg=" + curLeg
+                          + " i=" + i + " pre=" + pre + " dev=" + dupDev
+                          + " nat=" + dupNat + " result=" + dv);
                 }
               }
             } catch (Throwable th) {
-              failures.incrementAndGet();
+              recordThreadFailure(
+                  failures,
+                  firstFailure,
+                  "id=" + id + " virtual=" + virtual + " leg=" + curLeg
+                      + " i=" + curI + " pre=" + curPre + " throwable=" + th);
             } finally {
               DeviceErrno.set(0);
             }
@@ -747,7 +856,10 @@ public final class Wave10ForeignBoundaryCheck {
       alive |= th.isAlive();
     }
     check("w10fb-threads-joined", !alive, "a worker did not finish");
-    check("w10fb-threads-isolated", failures.get() == 0, failures.get() + " mismatches");
+    check(
+        "w10fb-threads-isolated",
+        failures.get() == 0,
+        failures.get() + " mismatches; first: " + firstFailure.get());
     DeviceErrno.set(0);
   }
 

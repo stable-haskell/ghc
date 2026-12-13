@@ -2,6 +2,7 @@
 package ghcjvm.rts;
 
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
  * Fork-family ops home (ADR 0023): the {@code threadStatus#} status mapping.
@@ -59,15 +60,30 @@ import java.util.concurrent.atomic.AtomicReference;
  * pinned finished rows instead of reading wait state.
  *
  * <p>forkOS association (pixel w276, INV-FFI-002/INV-RTS-001): {@link
- * #forkOS_createThread} forks the child unbound, then binds it to a fresh
- * dedicated platform carrier (created, not started), a {@link BoundTask},
- * and a {@link BoundThread} scope -- atomically from the caller's view: any
- * failure rolls the child's {@code osBound} back and rethrows, leaving no
- * half-bound fiber. {@link #forkOS_entry} is the carrier-side bracket open
- * (carrier thread only); the scheduler dispatch loop that runs the child on
- * that carrier is the integrator's, invoked between entry and {@link
- * #forkOS_exit} (whose detach refusal keeps the scope entered rather than
- * silently unbinding under an outstanding transfer). {@link
+ * #forkOS_createThread} forks the child, flags it {@code osBound}, attaches
+ * its {@link BoundTask}, and registers the task with the scheduler inside
+ * ONE {@link RtsLock#LOCK} section -- every dequeue path holds that lock,
+ * so no carrier can observe (let alone dispatch) the child in its brief
+ * unbound window. An attach/registration failure rolls the publication
+ * back under the same lock (dequeued, unflagged, DONE; never dispatched)
+ * and rethrows. The dedicated carrier is created (not started) before the
+ * lock and named for the child once its id exists; the scheduler dequeue
+ * paths refuse the bound child on every carrier but its own (see
+ * {@code Scheduler} bound-task registry), so there is no unbound fallback.
+ * {@link #forkOS_entry} is the carrier-side bracket open (carrier thread
+ * only); the bound-carrier dispatch loop runs the child on that carrier
+ * between entry and {@link #forkOS_exit}: the two-arg association and
+ * {@link #forkOSCreateThread} install it as the carrier body by default
+ * ({@code Dispatcher.runBoundCarrier} -- bound-only dequeue, exactly-once
+ * claim, never unbound), while the three-arg form keeps an explicit
+ * integrator body. The package-private outcome form additionally
+ * reports the carrier's terminal outcome to its consumer exactly once,
+ * and only after {@link #forkOS_exit} has run: a null failure means the
+ * body completed AND the exit bracket succeeded, so a waiter woken on
+ * null observes a fully exited carrier; any non-null failure names the
+ * primary (entry, body, or exit) failure. {@code forkOS_exit}'s detach
+ * refusal keeps the scope entered rather than silently unbinding under
+ * an outstanding transfer. {@link
  * #isCurrentThreadBound(Fiber, BoundTask, BoundThread)} is the composed
  * {@code isCurrentThreadBound#} proof: the {@code osBound} flag AND the
  * task's carrier identity AND an entered bound scope on the calling
@@ -98,6 +114,15 @@ public final class ThreadOps {
   public static final int FINISHED = 16;
   /** Finished faulted ({@code PrimOps.cmm} row). */
   public static final int DIED = 17;
+
+  /**
+   * {@code pthread_create}-style refusal for {@link #forkOSCreateThread}:
+   * invalid stable carrier, action, or parent (EINVAL). The pinned
+   * Haskell leg checks only {@code err /= 0}, then fails.
+   */
+  public static final int FORKOS_EINVAL = 22;
+  /** {@code pthread_create}-style refusal: the carrier could not be started (EAGAIN). */
+  public static final int FORKOS_EAGAIN = 11;
 
   /**
    * {@code myThreadId#}: the canonical holder for the running fiber.
@@ -177,7 +202,7 @@ public final class ThreadOps {
       case SAFE_STRERROR -> BLOCKED_ON_C_CALL;
       case FD_READ -> BLOCKED_ON_READ;
       case FD_WRITE -> BLOCKED_ON_WRITE;
-      case OFD_LOCK, SAFE_OPEN -> BLOCKED_ON_C_CALL;
+      case OFD_LOCK, SAFE_OPEN, PROCESS_WAIT, SEMAPHORE_WAIT, SIGNAL_WAIT, BOUND_ENTRY -> BLOCKED_ON_C_CALL;
       case BOUND_PARK, STABLE_PTR -> throw noPinnedStatus(edge.kind);
     };
   }
@@ -210,7 +235,11 @@ public final class ThreadOps {
     if (b instanceof ThrowToBlocker) {
       return BLOCKED_ON_MSG_THROWTO;
     }
-    if (b instanceof StrerrorOps.StrerrorLane) {
+    if (b instanceof StrerrorOps.StrerrorLane
+        || b instanceof SemaphoreWaitOps.SemaphoreLane
+        || b instanceof ProcessWaitOps.ProcessLane
+        || b instanceof SignalWaitOps.SignalLane
+        || b instanceof BoundEntryOps.Lane) {
       return BLOCKED_ON_C_CALL;
     }
     if (b instanceof FdWaitOps.FdWaitLane lane) {
@@ -242,25 +271,74 @@ public final class ThreadOps {
     }
   }
 
-  /** {@code forkOS_createThread} without a carrier body (association only). */
+  /**
+   * {@code forkOS_createThread} with the bound-carrier dispatch loop as
+   * the carrier body: starting the carrier runs the child to termination
+   * on its own thread between {@link #forkOS_entry}/{@link #forkOS_exit}.
+   * The carrier is still NOT started here; the caller starts it once.
+   */
   public static ForkOsThread forkOS_createThread(Fiber parent, Object action) {
-    return forkOS_createThread(parent, action, null);
+    return forkOS_createThread(parent, action, null, true);
   }
 
   /**
-   * {@code forkOS_createThread}: fork {@code action} unbound from a live,
-   * scheduler-owned {@code parent}, then associate the child with a fresh
-   * dedicated platform carrier, {@link BoundTask}, and {@link BoundThread}
-   * scope. The carrier thread is created (its target brackets {@code
-   * carrierBody} with {@link #forkOS_entry}/{@link #forkOS_exit}) but NOT
-   * started here: the integrator starts it when its dispatch loop is ready.
+   * {@code forkOS_createThread}: fork {@code action} from a live,
+   * scheduler-owned {@code parent} and, inside ONE {@link RtsLock#LOCK}
+   * section, flag the child {@code osBound}, attach its fresh {@link
+   * BoundTask} to a fresh dedicated platform carrier, and register the
+   * task with the scheduler -- so the child is never dispatchable
+   * unbound on any carrier. The carrier thread is created (its target
+   * brackets {@code carrierBody} with {@link #forkOS_entry}/{@link
+   * #forkOS_exit}) but NOT started here: the caller starts it exactly
+   * once; until then the Scheduler dequeue paths leave the child queued
+   * for its own carrier only. A null {@code carrierBody} here is
+   * association-proof only (entry/exit, no dispatch); the two-arg form
+   * substitutes the bound-carrier dispatch loop.
    * Validation (null parent/action, DONE parent, schedulerless parent)
-   * precedes any fork or thread creation; an attach failure rolls the
-   * child's {@code osBound} back before rethrowing. Scheduling remains an
-   * RTS concept (INV-RTS-001): no Java interruption or virtual thread is
-   * involved in the carrier's lifecycle.
+   * precedes any fork or thread creation; an attach/registration failure
+   * rolls the whole publication back under the same lock
+   * ({@code Scheduler.rollbackForkLocked}) before rethrowing. Scheduling
+   * remains an RTS concept (INV-RTS-001): no Java interruption or virtual
+   * thread is involved in the carrier's lifecycle.
    */
   public static ForkOsThread forkOS_createThread(Fiber parent, Object action, Runnable carrierBody) {
+    return forkOS_createThread(parent, action, carrierBody, false, null);
+  }
+
+  /**
+   * As {@link #forkOS_createThread(Fiber, Object, Runnable)} with an
+   * explicit carrier body, plus a terminal-outcome report: {@code
+   * carrierOutcome} is invoked exactly once on the carrier thread after
+   * the entry/body/exit bracket settles (and after the entry-failure
+   * rollback, when entry itself failed) -- with null iff the body
+   * completed and {@link #forkOS_exit} succeeded, else with the primary
+   * failure (an exit failure following a body failure rides suppressed
+   * on it). A consumer failure never replaces the primary: it is
+   * suppressed onto it (or becomes it, on the success path) before the
+   * carrier rethrows. When the consumer accepts the settled primary
+   * normally, the carrier does not rethrow it: the consumer has already
+   * handled and reported that failure (the sole consumer faults the
+   * parked parent), so rethrowing would only dump a second, uncaught
+   * stack trace for the same failure. The exceptions are fatal
+   * {@link VirtualMachineError}s, which always propagate uncaught, and
+   * consumer failures, which are never consumed. Outcome-free carriers
+   * (every other form) keep the unconditional rethrow. Package-private:
+   * the synchronous-wait integrator ({@code BoundEntryOps}) is the only
+   * consumer; the scheduler API is unchanged.
+   */
+  static ForkOsThread forkOS_createThread(
+      Fiber parent, Object action, Runnable carrierBody, Consumer<Throwable> carrierOutcome) {
+    return forkOS_createThread(parent, action, carrierBody, false, carrierOutcome);
+  }
+
+  private static ForkOsThread forkOS_createThread(
+      Fiber parent, Object action, Runnable carrierBody, boolean loopWhenNull) {
+    return forkOS_createThread(parent, action, carrierBody, loopWhenNull, null);
+  }
+
+  private static ForkOsThread forkOS_createThread(
+      Fiber parent, Object action, Runnable carrierBody, boolean loopWhenNull,
+      Consumer<Throwable> carrierOutcome) {
     if (parent == null) {
       throw refuseNullForkOs("ThreadOps.forkOS_createThread parent");
     }
@@ -273,24 +351,118 @@ public final class ThreadOps {
     if (parent.scheduler == null) {
       throw refuseNoScheduler();
     }
-    Fiber child = ForkOps.fork(parent, action).fiber;
     BoundThread bound = new BoundThread(parent.scheduler.trace);
     BoundTask task = new BoundTask();
     AtomicReference<ForkOsThread> self = new AtomicReference<>();
-    Thread carrier =
-        new Thread(
-            () -> runBoundCarrier(self.get(), carrierBody), "ghcjvm-forkOS-" + child.id);
+    Runnable effectiveBody = carrierBody;
+    if (effectiveBody == null && loopWhenNull) {
+      effectiveBody = () -> Dispatcher.runBoundCarrier(self.get().fiber(), self.get().task());
+    }
+    final Runnable body = effectiveBody;
+    Thread carrier = new Thread(() -> runBoundCarrier(self.get(), body, carrierOutcome));
     carrier.setDaemon(false);
+    Scheduler scheduler = parent.scheduler;
+    Fiber child;
+    // Scheduler-atomic publication: forkConfigured enqueues under
+    // RtsLock (reentrant here); holding the lock across flag+attach+
+    // register means every dequeue path observes the child only fully
+    // bound and registered -- or not at all (rollback below).
+    synchronized (RtsLock.LOCK) {
+      child = ForkOps.fork(parent, action).fiber;
+      child.osBound = true;
+      try {
+        task.attach(child, carrier);
+        scheduler.registerBoundTaskLocked(child, task);
+      } catch (RuntimeException | Error e) {
+        // Cancel the claimed child on ANY failed registration: never
+        // leave a queued, claimed-but-unregistered fiber behind.
+        scheduler.rollbackForkLocked(child);
+        throw e;
+      }
+    }
+    carrier.setName("ghcjvm-forkOS-" + child.id);
     ForkOsThread association = new ForkOsThread(child, task, bound, carrier);
     self.set(association);
-    child.osBound = true;
-    try {
-      task.attach(child, carrier);
-    } catch (RuntimeException e) {
-      child.osBound = false;
-      throw e;
-    }
     return association;
+  }
+
+  /**
+   * C-style {@code forkOS_createThread(Fiber, Object) -> int} over a real
+   * stable-pointer carrier (pinned {@code OSThreads.c}:
+   * {@code int forkOS_createThread(HsStablePtr entry)}, {@code 0} on
+   * success, the {@code pthread_create} result otherwise; the pinned
+   * Haskell leg fails iff the result is nonzero). Resolves {@code
+   * stableCarrier} through {@link StablePtrOps#deRef} (runtime-table
+   * ownership + carrier/id identity; word-lane carriers included),
+   * atomically publishes the bound association with the dispatch-loop
+   * carrier body, and starts that carrier exactly once. Returns {@code
+   * 0} only when the carrier started. Every refusal is a nonzero errno
+   * value with nothing published and no Java exception escaping: an
+   * unresolvable carrier, dead/schedulerless parent, or failed start
+   * ({@link #FORKOS_EAGAIN}, publication rolled back unpublished) never
+   * leaves a dispatchable unbound child and never runs the action twice.
+   */
+  public static int forkOSCreateThread(Fiber parent, Object stableCarrier) {
+    Object action;
+    try {
+      action = StablePtrOps.deRef(stableCarrier);
+    } catch (RuntimeException | Error e) {
+      return FORKOS_EINVAL;
+    }
+    ForkOsThread association;
+    try {
+      association = forkOS_createThread(parent, action);
+    } catch (RuntimeException e) {
+      return FORKOS_EINVAL;
+    } catch (Error e) {
+      return FORKOS_EAGAIN;
+    }
+    try {
+      association.carrier().start();
+    } catch (RuntimeException | Error e) {
+      rollbackUnstartedCarrier(association);
+      return FORKOS_EAGAIN;
+    }
+    return 0;
+  }
+
+  /**
+   * Roll back a bound publication whose carrier never started: dequeue
+   * the child and publish it DONE under {@link RtsLock#LOCK} (never
+   * dispatched bound or unbound), then detach the task on the unstarted
+   * carrier identity. Best-effort by construction: both legs are plain
+   * field/map surgery on a never-started association.
+   */
+  private static void rollbackUnstartedCarrier(ForkOsThread association) {
+    rollbackUnstartedCarrier(association, null);
+  }
+
+  /**
+   * As {@link #rollbackUnstartedCarrier(ForkOsThread)}, suppressing any
+   * rollback failure onto {@code primary} (when non-null) so the caller's
+   * primary failure -- or the int API's errno -- is never replaced by a
+   * cleanup {@code Error}.
+   */
+  static void rollbackUnstartedCarrier(ForkOsThread association, Throwable primary) {
+    Scheduler scheduler = association.fiber().scheduler;
+    if (scheduler != null) {
+      try {
+        synchronized (RtsLock.LOCK) {
+          scheduler.rollbackForkLocked(association.fiber());
+        }
+      } catch (Throwable t) {
+        if (primary != null) {
+          primary.addSuppressed(t);
+        }
+      }
+    }
+    try {
+      association.task().detach(association.carrier());
+    } catch (Throwable t) {
+      if (primary != null) {
+        primary.addSuppressed(t);
+      }
+    }
   }
 
   /**
@@ -333,6 +505,12 @@ public final class ThreadOps {
     if (!association.task().detach(Thread.currentThread())) {
       throw refuseExitOutstanding();
     }
+    Scheduler scheduler = association.fiber().scheduler;
+    if (scheduler != null) {
+      synchronized (RtsLock.LOCK) {
+        scheduler.unregisterBoundTaskLocked(association.fiber(), association.task());
+      }
+    }
     association.bound().exit();
   }
 
@@ -363,23 +541,79 @@ public final class ThreadOps {
    * body's failure is primary; an exit failure is suppressed onto it.
    */
   private static void runBoundCarrier(ForkOsThread association, Runnable body) {
-    forkOS_entry(association);
+    runBoundCarrier(association, body, null);
+  }
+
+  /**
+   * As {@link #runBoundCarrier(ForkOsThread, Runnable)}, reporting the
+   * settled primary to {@code carrierOutcome} exactly once after the
+   * exit bracket (success is reported only once {@code forkOS_exit}
+   * has returned; see the outcome overload of {@code
+   * forkOS_createThread}). A primary the consumer accepted normally is
+   * not rethrown (fatal {@link VirtualMachineError}s and consumer
+   * failures excepted); an absent consumer rethrows it uncaught, as
+   * before.
+   */
+  private static void runBoundCarrier(
+      ForkOsThread association, Runnable body, Consumer<Throwable> carrierOutcome) {
     Throwable primary = null;
+    boolean entered = false;
     try {
-      if (body != null) {
-        body.run();
-      }
+      forkOS_entry(association);
+      entered = true;
     } catch (Throwable t) {
+      // Entry failed after the carrier started: the claimed child must
+      // never be lost registered-but-never-run. Cancel its publication
+      // (dequeue + DONE + detach) before the failure propagates; the
+      // int API already returned 0, so this rollback is the only
+      // cancellation the child will ever get.
       primary = t;
+      rollbackUnstartedCarrier(association, primary);
+    }
+    if (primary == null) {
+      try {
+        if (body != null) {
+          body.run();
+        }
+      } catch (Throwable t) {
+        primary = t;
+      }
     }
     try {
-      forkOS_exit(association);
+      if (entered) {
+        forkOS_exit(association);
+      }
     } catch (Throwable t) {
       if (primary == null) {
         primary = t;
       } else {
         primary.addSuppressed(t);
       }
+    }
+    boolean outcomeConsumed = false;
+    if (carrierOutcome != null) {
+      // Exactly-once terminal report, strictly after the exit bracket
+      // above: null only when entry, body, and exit all succeeded.
+      try {
+        carrierOutcome.accept(primary);
+        // A normal return means the consumer handled this primary (the
+        // sole consumer faults the parked parent before waking it), so
+        // rethrowing below would double-report it as an uncaught carrier
+        // trace. Fatal VM errors are never silenced this way, and a
+        // consumer that threw did not consume anything (see catch).
+        outcomeConsumed = primary != null && !(primary instanceof VirtualMachineError);
+      } catch (Throwable t) {
+        if (primary == null) {
+          primary = t;
+        } else if (t != primary) {
+          // A consumer rethrowing the primary itself did not consume it;
+          // keep the primary (self-suppression would mask it with IAE).
+          primary.addSuppressed(t);
+        }
+      }
+    }
+    if (outcomeConsumed) {
+      return;
     }
     if (primary instanceof RuntimeException re) {
       throw re;

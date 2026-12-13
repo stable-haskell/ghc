@@ -928,6 +928,10 @@ public final class RootSnapshot {
           || tokenKind == WaitEdge.Kind.FD_WRITE
           || tokenKind == WaitEdge.Kind.SAFE_OPEN
           || tokenKind == WaitEdge.Kind.OFD_LOCK
+          || tokenKind == WaitEdge.Kind.PROCESS_WAIT
+          || tokenKind == WaitEdge.Kind.BOUND_ENTRY
+          || tokenKind == WaitEdge.Kind.SIGNAL_WAIT
+          || tokenKind == WaitEdge.Kind.SEMAPHORE_WAIT
           || tokenKind == WaitEdge.Kind.SAFE_STRERROR) {
         throw fiberFail(f.id, "unpaired ingress token (blockedOn/waitToken disagree)");
       }
@@ -952,7 +956,11 @@ public final class RootSnapshot {
         return ParkClass.ALWAYS_LIVE;
       }
       if (f.blockedOn instanceof OpenRequestOps.OpenLane
-          || f.blockedOn instanceof OfdWaitOps.OfdLane) {
+          || f.blockedOn instanceof OfdWaitOps.OfdLane
+          || f.blockedOn instanceof ProcessWaitOps.ProcessLane
+          || f.blockedOn instanceof SignalWaitOps.SignalLane
+          || f.blockedOn instanceof BoundEntryOps.Lane
+          || f.blockedOn instanceof SemaphoreWaitOps.SemaphoreLane) {
         if (!(f.waitToken instanceof WaitEdge edge)
             || edge.waiter != f || edge.resource != f.blockedOn) {
           throw fiberFail(f.id, "unpaired open or file-lock request");
@@ -966,6 +974,25 @@ public final class RootSnapshot {
           if (f.blockedOn instanceof OfdWaitOps.OfdLane ofd
               && tokenKind == WaitEdge.Kind.OFD_LOCK
               && OfdWaitOps.hasRequest(ofd, f, edge)) {
+            return ParkClass.ALWAYS_LIVE;
+          }
+          if (f.blockedOn instanceof ProcessWaitOps.ProcessLane proc
+              && tokenKind == WaitEdge.Kind.PROCESS_WAIT
+              && ProcessWaitOps.hasRequest(proc, f, edge)) {
+            return ParkClass.ALWAYS_LIVE;
+          }
+          if (f.blockedOn instanceof SignalWaitOps.SignalLane signal
+              && tokenKind == WaitEdge.Kind.SIGNAL_WAIT
+              && SignalWaitOps.hasRequest(signal, f, edge)) {
+            return ParkClass.ALWAYS_LIVE;
+          }
+          if (f.blockedOn instanceof BoundEntryOps.Lane bound
+              && tokenKind == WaitEdge.Kind.BOUND_ENTRY && bound.matches(f, edge)) {
+            return ParkClass.ALWAYS_LIVE;
+          }
+          if (f.blockedOn instanceof SemaphoreWaitOps.SemaphoreLane semLane
+              && tokenKind == WaitEdge.Kind.SEMAPHORE_WAIT
+              && SemaphoreWaitOps.hasRequest(semLane, f, edge)) {
             return ParkClass.ALWAYS_LIVE;
           }
         }

@@ -2293,7 +2293,7 @@ public final class PosixFdOps {
    * exactly like open/dup, and preserves errno.
    */
 
-  /** Lazily resolved {pipe2-or-null, pipe-or-null} handles; empty until first use. */
+  /** Lazily resolved {pipe2-or-null, pipe-or-null} handles; empty until first use. Native profile only. */
   private static volatile MethodHandle[] pipeHandles;
 
   @SuppressWarnings("restricted")
@@ -2307,7 +2307,7 @@ public final class PosixFdOps {
       if (h != null) {
         return h;
       }
-      requireNativeAccess();
+      PosixFdOps.requireNativeProfile();
       MethodHandle pipe2 = null;
       MethodHandle pipe = null;
       FunctionDescriptor desc2 = FunctionDescriptor.of(
@@ -2528,7 +2528,7 @@ public final class PosixFdOps {
       if (h != null) {
         return h;
       }
-      requireNativeAccess();
+      PosixFdOps.requireNativeProfile();
       String[] logical = {
         "stat", "lstat", "access", "umask", "creat", "chmod",
         "utimensat", "lutimes", "utime", "openat", "mkfifo", "_NSGetExecutablePath",
@@ -2994,7 +2994,7 @@ public final class PosixFdOps {
       if (dlopenTried) {
         return dlopenHandle;
       }
-      requireNativeAccess();
+      PosixFdOps.requireNativeProfile();
       FunctionDescriptor desc = FunctionDescriptor.of(
           ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT);
       for (String candidate : PosixLibcLookup.dlopenCandidates()) {

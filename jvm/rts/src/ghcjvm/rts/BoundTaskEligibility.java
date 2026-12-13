@@ -229,6 +229,28 @@ public final class BoundTaskEligibility {
     return new SearchResult(Outcome.ALL_INELIGIBLE, null, -1, index);
   }
 
+  /**
+   * Queue-membership eligibility on the bound carrier: true exactly when
+   * {@code f} is OS-bound, is {@code task}'s attached bound fiber, and
+   * {@code self} is the attached carrier. Unlike {@link #boundTaskVerdict}
+   * this does not require READY: run-queue membership already encodes
+   * readiness (a freshly forked child is RUNNING-but-queued, per
+   * {@code Scheduler.forkConfigured}), so the Scheduler dequeue paths
+   * gate on identity here and keep their existing state handling.
+   */
+  public static boolean queueBoundEligible(Fiber f, BoundTask task, Thread self) {
+    if (f == null) {
+      throw failNull("BoundTaskEligibility fiber");
+    }
+    if (task == null) {
+      throw failNull("BoundTaskEligibility task");
+    }
+    if (self == null) {
+      throw failNull("BoundTaskEligibility carrier");
+    }
+    return f.osBound && f == task.boundFiber() && self == task.boundCarrier();
+  }
+
   /** Cold null-refusal builder (See Note [B3 Eligibility Cold Outlining]). */
   private static NullPointerException failNull(String message) {
     return new NullPointerException(message);

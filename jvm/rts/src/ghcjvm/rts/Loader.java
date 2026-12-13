@@ -688,6 +688,7 @@ public final class Loader extends ClassLoader {
         }
       } else if (e instanceof FieldRefEntry fre) {
         String owner = fre.owner().asInternalName();
+        PosixGuestCalls.checkNonMethod(internalName, owner);
         if (directWorkers != null && directWorkers.contains(owner)) {
           throw new Rejected(internalName + ": field reference to direct-worker owner "
               + owner + " is refused");
@@ -697,6 +698,7 @@ public final class Loader extends ClassLoader {
         }
       } else if (e instanceof InterfaceMethodRefEntry imre) {
         String owner = imre.owner().asInternalName();
+        PosixGuestCalls.checkNonMethod(internalName, owner);
         if (directWorkers != null && directWorkers.contains(owner)) {
           throw new Rejected(internalName + ": interface-method reference to direct-worker owner "
               + owner + " is refused");
@@ -706,6 +708,7 @@ public final class Loader extends ClassLoader {
         }
       } else if (e instanceof MethodRefEntry mre) {
         String owner = mre.owner().asInternalName();
+        PosixGuestCalls.checkMethod(internalName, owner, mre.name().stringValue(), mre.type().stringValue());
         if (directWorkers != null && directWorkers.contains(owner)) {
           String refName = mre.name().stringValue();
           String refDesc = mre.type().stringValue();
@@ -1862,7 +1865,8 @@ public final class Loader extends ClassLoader {
     name = core;
     // Cold-link: startsWithDollar keeps the verdict identical to a
     // prefix + "$" concatenation while allocating nothing per check.
-    if (name.equals(prefix) || startsWithDollar(name, prefix) || RTS_ALLOWLIST.contains(name) || name.startsWith("ghcjvm/rts/Con$")
+    if (name.equals(prefix) || startsWithDollar(name, prefix) || RTS_ALLOWLIST.contains(name)
+        || PosixGuestCalls.containsOwner(name) || name.startsWith("ghcjvm/rts/Con$")
         || name.startsWith("ghcjvm/rts/UnboxedRet$") || JAVA_ALLOWLIST.contains(name)) {
       return;
     }

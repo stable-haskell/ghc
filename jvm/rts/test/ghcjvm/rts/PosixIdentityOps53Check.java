@@ -103,6 +103,7 @@ public final class PosixIdentityOps53Check {
       check("native.access-granted", false, String.valueOf(e.getMessage()));
       return;
     }
+    PosixFdOps.selectNativeProfile();
     check("native.all-bound", PosixIdentityOps.allBound(), "a family symbol is unbound");
 
     // Regression/positive: agree with the independent PosixPidOps legs.

@@ -216,7 +216,7 @@ public final class PosixPidOps {
 
   /** Lazily-resolved libc {@code waitpid} downcall (FFM, this class only). */
   @SuppressWarnings("restricted")
-  private static java.lang.invoke.MethodHandle waitpidHandle() {
+  private static java.lang.invoke.MethodHandle bindWaitpid() {
     try {
       java.lang.foreign.MemorySegment sym =
           java.lang.foreign.Linker.nativeLinker().defaultLookup().find("waitpid").orElse(null);
@@ -236,11 +236,62 @@ public final class PosixPidOps {
     }
   }
 
-  private static final java.lang.invoke.MethodHandle WAITPID = waitpidHandle();
+  // Note [Lazy waitpid binding]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // The waitpid downcall binds on first native-profile use only, never
+  // in <clinit>: touching this class (e.g. reading {@link #WCONTINUED}
+  // or calling {@link #waitpidAvailable} from spawn selection) must not
+  // resolve or bind libc symbols in the pure profile, even when the VM
+  // grants this module native access for other lanes. A pure-phase
+  // refusal caches nothing, so selecting the native profile later binds
+  // lazily as usual; once tried in the native profile the outcome
+  // (bound handle or missing symbol) is cached for the VM lifetime,
+  // since the profile is one-way. Availability in the native profile
+  // is exactly the old defaultLookup outcome; in pure it is false.
+  private static java.lang.invoke.MethodHandle waitpidHandle;
+  private static volatile boolean waitpidTried;
 
-  /** True when the {@code waitpid} leg is bound on this JVM. */
+  private static java.lang.invoke.MethodHandle waitpidBinding() {
+    // Read the publication flag before the handle. Seeing true must
+    // publish the binding even on the very first concurrent lookup.
+    if (!waitpidTried) {
+      synchronized (PosixPidOps.class) {
+        if (!waitpidTried) {
+          PosixFdOps.requireNativeProfile();
+          waitpidHandle = bindWaitpid();
+          waitpidTried = true;
+        }
+      }
+    }
+    return waitpidHandle;
+  }
+
+  /**
+   * True when the {@code waitpid} leg is bound on this JVM: false in
+   * the pure profile (without binding anything), and in the native
+   * profile exactly when the libc symbol resolved. Never throws, so
+   * spawn selection may probe it in either profile.
+   */
   public static boolean waitpidAvailable() {
-    return WAITPID != null;
+    if (!PosixFdOps.isNativeProfile()) {
+      return false;
+    }
+    try {
+      return waitpidBinding() != null;
+    } catch (RuntimeException e) {
+      return false;
+    }
+  }
+
+  /**
+   * True when {@code pid} is a known legacy (JDK {@link Process})
+   * child: the JDK reaper owns it, so a raw kernel reap here would
+   * race it and starve it (the word could never be claimed back).
+   * Mirrors the interruptible twin's gate in {@code ProcessWaitOps}.
+   */
+  private static boolean isLegacyPid(long pid) {
+    Long handle = DirectoryAndProcessOps.handleForPid(pid);
+    return handle != null && DirectoryAndProcessOps.isLegacyHandle(handle);
   }
 
   /**
@@ -260,10 +311,29 @@ public final class PosixPidOps {
    * the capture is empty), so Haskell {@code throwErrnoIfMinus1} reads
    * the real cause; success and WNOHANG-still-running preserve the
    * cell, matching C. A Java interrupt publishes {@code EINTR} (flag
-   * restored) instead of a stale cell.
+   * restored) instead of a stale cell. The pure profile refuses with
+   * the native-profile message before any binding (see Note [Lazy
+   * waitpid binding]); a known legacy JDK child fails closed
+   * {@code ECHILD} with no downcall (see {@link #isLegacyPid}).
    */
+  // Note [Publish nonblocking reaps]
+  // A capability and the process worker can both attempt WNOHANG.
+  // Publish the winner's status before another poll can observe ECHILD.
+  // Never hold this monitor over a blocking wait or a scheduler action.
+  static final Object POLL_LOCK = new Object();
+
   public static int waitpidStatus(long pid, int options) {
-    if (WAITPID == null) {
+    if ((options & WNOHANG) == 0) return waitpidStatusImpl(pid, options);
+    synchronized (POLL_LOCK) {
+      return waitpidStatusImpl(pid, options);
+    }
+  }
+
+  private static int waitpidStatusImpl(long pid, int options) {
+    // Pure profile refuses here (native-profile message, errno cell
+    // untouched) before any lookup or downcall; see Note [Lazy waitpid binding].
+    java.lang.invoke.MethodHandle waitpid = waitpidBinding();
+    if (waitpid == null) {
       throw new IllegalStateException(
           "REFUSED: PosixPidOps.waitpidStatus has no libc waitpid binding on this JVM");
     }
@@ -275,10 +345,16 @@ public final class PosixPidOps {
       DeviceErrno.set(DeviceErrno.EINVAL);
       return -1;
     }
+    if (isLegacyPid(pid)) {
+      // JDK-owned child: fail closed ECHILD with no downcall, exactly
+      // as the interruptible twin in ProcessWaitOps.
+      DeviceErrno.set(DeviceErrno.ECHILD);
+      return -1;
+    }
     try (var arena = java.lang.foreign.Arena.ofConfined()) {
       java.lang.foreign.MemorySegment buf = arena.allocate(4L);
       java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
-      int rc = (int) WAITPID.invokeExact(state, (int) pid, buf, options);
+      int rc = (int) waitpid.invokeExact(state, (int) pid, buf, options);
       if (rc == 0) {
         return -2;
       }
@@ -287,7 +363,11 @@ public final class PosixPidOps {
         DeviceErrno.set(captured != 0 ? captured : DeviceErrno.ECHILD);
         return -1;
       }
-      return buf.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
+      int word = buf.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
+      synchronized (POLL_LOCK) {
+        DirectoryAndProcessOps.claimRawReaped(rc, word);
+      }
+      return word;
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       DeviceErrno.set(DeviceErrno.EINTR);
@@ -317,10 +397,28 @@ public final class PosixPidOps {
    * signed int32 C lane (never narrowed); option bits outside
    * WNOHANG|WUNTRACED|WCONTINUED publish EINVAL and answer -1 with
    * no downcall, as in {@link #waitpidStatus}. This leg only reaps
-   * existing children; it never forks.
+   * existing children; it never forks. A terminal word reaped here is
+   * claimed in the {@link DirectoryAndProcessOps} registry under the
+   * kernel-returned pid (including through a NULL status), so a later
+   * handle wait serves the cached code instead of a spurious ECHILD;
+   * stopped/continued words never claim. The pure profile refuses
+   * with the native-profile message before any binding (see Note
+   * [Lazy waitpid binding]); a known legacy JDK child fails closed
+   * {@code ECHILD} with no downcall and an untouched status cell.
    */
   public static int waitpid(long pid, Addr status, long options) {
-    if (WAITPID == null) {
+    // See Note [Publish nonblocking reaps].
+    if ((options & WNOHANG) == 0) return waitpidImpl(pid, status, options);
+    synchronized (POLL_LOCK) {
+      return waitpidImpl(pid, status, options);
+    }
+  }
+
+  private static int waitpidImpl(long pid, Addr status, long options) {
+    // Pure profile refuses here (native-profile message, errno cell
+    // untouched) before any lookup or downcall; see Note [Lazy waitpid binding].
+    java.lang.invoke.MethodHandle waitpid = waitpidBinding();
+    if (waitpid == null) {
       throw new IllegalStateException(
           "REFUSED: PosixPidOps.waitpid has no libc waitpid binding on this JVM");
     }
@@ -337,13 +435,56 @@ public final class PosixPidOps {
       return -1;
     }
     java.lang.foreign.MemorySegment buf = statusSliceOrNull(status);
+    if (isLegacyPid(pid)) {
+      // JDK-owned child: fail closed ECHILD with no downcall and the
+      // status cell untouched, exactly as the interruptible twin.
+      DeviceErrno.set(DeviceErrno.ECHILD);
+      return -1;
+    }
+    int prevErrno = DeviceErrno.get();
     try (var arena = java.lang.foreign.Arena.ofConfined()) {
       java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
-      int rc = (int) WAITPID.invokeExact(state, (int) pid, buf, (int) options);
+      // A NULL guest status discards the word in C; route it through a
+      // scratch cell here so a terminal reap of a registered child can
+      // still be claimed in the registry (never write the scratch out).
+      java.lang.foreign.MemorySegment cell =
+          buf == java.lang.foreign.MemorySegment.NULL ? arena.allocate(4L) : buf;
+      int rc = (int) waitpid.invokeExact(state, (int) pid, cell, (int) options);
       if (rc < 0) {
         int captured = state.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
-        DeviceErrno.set(captured != 0 ? captured : DeviceErrno.ECHILD);
+        int effective = captured != 0 ? captured : DeviceErrno.ECHILD;
+        // Unsafe-twin retry of a cancelled interruptible wait: consume
+        // its orphaned word exactly once (specific pids only; selector
+        // pids never match an orphan key).
+        if (effective == DeviceErrno.ECHILD && pid > 0) {
+          Integer orphan;
+          synchronized (POLL_LOCK) {
+            orphan = DirectoryAndProcessOps.consumeOrphanRaw(pid);
+          }
+          if (orphan != null) {
+            if (buf != java.lang.foreign.MemorySegment.NULL) {
+              buf.set(java.lang.foreign.ValueLayout.JAVA_INT, 0L, orphan.intValue());
+            }
+            DeviceErrno.set(prevErrno);
+            return (int) pid;
+          }
+        }
+        DeviceErrno.set(effective);
         return -1;
+      }
+      if (rc > 0) {
+        int raw = cell.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
+        if (DirectoryAndProcessOps.wifExited(raw)
+            || DirectoryAndProcessOps.wifSignaled(raw)) {
+          // Claim by the kernel-returned pid under POLL_LOCK (never
+          // across the kernel call): selector waits (any-child,
+          // process-group) reap a specific registered child behind the
+          // input pid, and the registry must learn that reap exactly once.
+          // claimRawReaped stale-clears any prior orphan for rc first.
+          synchronized (POLL_LOCK) {
+            DirectoryAndProcessOps.claimRawReaped((long) rc, raw);
+          }
+        }
       }
       return rc;
     } catch (InterruptedException e) {
@@ -446,7 +587,9 @@ public final class PosixPidOps {
       if (h != null) {
         return h;
       }
-      PosixFdOps.requireNativeAccess();
+      // Same pure-profile gate as waitpid: VM native access alone must
+      // not bind this lazy family; a pure-phase refusal caches nothing.
+      PosixFdOps.requireNativeProfile();
       String[] logical = {
         "getuid", "geteuid", "getgid", "getegid", "getpgid", "sysconf",
         "setgrent", "setpwent", "endgrent", "endpwent",

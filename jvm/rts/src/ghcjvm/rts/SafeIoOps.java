@@ -13,6 +13,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
@@ -127,6 +128,176 @@ public final class SafeIoOps {
    */
   public static int writeSafe(Fiber f, long fd, Addr buf, long count) {
     return submit(f, fd, buf, count, true);
+  }
+
+  // Note [Safe native job rides the safe-io lane]
+  // A package-private, extensible seam for safe native calls that have no
+  // dedicated lane yet: the caller preflights its pointer arguments on the
+  // capability and pins each one with `NativeOpLease.acquireSpan` BEFORE
+  // submit, then hands the job to `submitNative`, which queues it on this
+  // lane exactly like read/write (never inline on the capability) and parks
+  // the fiber on the lane edge. A worker runs `NativeJob.run()` directly
+  // (no lock held), and the lane's existing claim/lifetime/owner/stale-token
+  // machinery settles and posts `MessageSafeIoComplete` unchanged: the long
+  // result lands in `w[0]` at owner apply, and the errno lands in the
+  // fiber's device cell exactly when the result is negative (success
+  // preserves the cell, like C). Cancellation inherits the lane discipline
+  // (UNINTERRUPTIBLE while queued or in flight, LOST once settled), and
+  // pool death keeps its rules: conclusively not-started jobs fail loudly
+  // with a FAILED-shaped completion, claimed jobs settle once with their
+  // true outcome. A job captures no Fiber and no arbitrary Haskell object:
+  // only longs, the leased `Addr` spans it pinned itself, and other
+  // worker-safe state. Ownership passes at submit: every exit that does
+  // not enqueue (null fiber, dead pool, no scheduler, full lane, park
+  // failure) releases the job exactly once and never runs it; every queued
+  // exit (settle, death drain, detach drain) releases it exactly once via
+  // `releaseLeases`, guarded so no path can release twice. There is no
+  // public arbitrary-dispatch entry: this package-private submit is the
+  // only door, and workers define jobs, never dispatchers.
+
+  // Note [Safe fsync/tcdrain ride the safe-io lane]
+  // The descriptor is the entire payload. No guest storage is borrowed.
+  // Keep the worker choice closed and let the same queue handle ownership,
+  // errno and cancellation as for the other safe calls.
+  private record DrainJob(int fd, boolean terminal) implements NativeJob {
+    @Override public long run() {
+      return terminal ? PosixTerminalControlOps.tcdrain(fd) : PosixFdOps.fsync(fd);
+    }
+  }
+
+  public static int fsyncSafe(Fiber f, long fd) {
+    return submitDrain(f, fd, false);
+  }
+
+  public static int tcdrainSafe(Fiber f, long fd) {
+    return submitDrain(f, fd, true);
+  }
+
+  private static int submitDrain(Fiber f, long fd, boolean terminal) {
+    if (f == null) {
+      throw new NullPointerException("SafeIoOps fiber");
+    }
+    if (fd != (int) fd) {
+      return f.fault(coldAtLane(terminal ? "tcdrainSafe" : "fsyncSafe", "fd", fd));
+    }
+    return submitNative(f, new DrainJob((int) fd, terminal));
+  }
+
+  /**
+   * One off-capability native job for {@link #submitNative} (See Note [Safe
+   * native job rides the safe-io lane]). Implementations capture no {@link
+   * Fiber} and no arbitrary Haskell object; pointer arguments are pinned
+   * before submit via {@link NativeOpLease#acquireSpan} and released here.
+   */
+  interface NativeJob {
+    /**
+     * Run on a {@code safeio-*} worker (never the capability), with the
+     * caller-acquired span leases held. Return the C result: a non-negative
+     * value on success (the device cell is preserved), or {@code -1} on an
+     * ordinary error after {@link DeviceErrno#set(int)} on this worker
+     * thread (the lane captures it into the completion errno). Throwing any
+     * unchecked exception is the structural-refusal channel: the completion
+     * carries failure text and the owner faults, ignoring result/errno.
+     */
+    long run();
+
+    /**
+     * The {@code Addr} answer, read on the worker after {@link #run()}
+     * returns normally (not called when {@code run()} throws). The default
+     * Java {@code null} means "no {@code Addr} result" and stages no
+     * handoff. A job with an {@code Addr} result overrides this and returns
+     * a non-Java-null {@link Addr} — {@link Addr#nullAddr()} for a C NULL
+     * result — which is staged into reference handoff slot 0 at settle even
+     * when {@code run()} returned {@code -1}. Overriding and returning Java
+     * {@code null} is a structural refusal on the worker.
+     */
+    default Addr resultAddr() {
+      return null;
+    }
+
+    /**
+     * Release every lease acquired before submit. Called exactly once
+     * (attempted once) at settle — after {@link #run()} returns or throws,
+     * before the completion posts — and on every refusal, death, and detach
+     * drain exit. Throwing here on the settle path converts the completion
+     * to the lane's lease-failure text; on a pre-queue refusal the throw is
+     * absorbed into the {@code FAULT} return.
+     */
+    default void release() {}
+  }
+
+  /**
+   * Queue one {@link NativeJob} on the safe-io lane; takes ownership of
+   * {@code job} even on refusal (every non-enqueue exit releases it exactly
+   * once and never runs it). Returns {@link Abi#BLOCK} (parked), or {@link
+   * Abi#FAULT} (loud structural refusal: null job, dead pool, no scheduler,
+   * full lane, or park failure). Package-private by design: no public
+   * arbitrary dispatch.
+   */
+  static int submitNative(Fiber f, NativeJob job) {
+    if (f == null) {
+      if (job != null) {
+        releaseJobQuietly(job);
+      }
+      throw new NullPointerException("SafeIoOps fiber");
+    }
+    if (job == null) {
+      return f.fault("REFUSED: SafeIoOps submitNative with null job");
+    }
+    // Death + capacity + park + enqueue atomic under RtsLock, mirroring
+    // submit: every exit below the ownership transfer releases the job.
+    synchronized (RtsLock.LOCK) {
+      if (death != null) {
+        releaseJobQuietly(job);
+        return f.fault(coldWorkerDead());
+      }
+      if (f.scheduler == null) {
+        releaseJobQuietly(job);
+        return f.fault(
+            "REFUSED: SafeIoOps submitNative requires a scheduler for completion post");
+      }
+      if (LANE.requests.size() >= CAPACITY) {
+        releaseJobQuietly(job);
+        return f.fault(coldCapacity());
+      }
+      WaitEdge edge = new WaitEdge(
+          WaitEdge.Kind.FD_WRITE,
+          WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+          LANE,
+          f,
+          LANE.nextEdge.getAndIncrement());
+      Request req;
+      try {
+        req = new Request(BoundTask.OwnerKind.POOL, f, edge, job);
+      } catch (IllegalStateException e) {
+        releaseJobQuietly(job);
+        return f.fault(e.getMessage());
+      }
+      try {
+        return enqueueRequestLocked(f, req);
+      } catch (RuntimeException e) {
+        // enqueueRequestLocked already released on its park-failure paths;
+        // the release guard makes this second pass a no-op there and covers
+        // a throw from scheduler.block, which releases nothing itself.
+        try {
+          releaseLeases(req);
+        } catch (Throwable t) {
+          // Absorbed: the FAULT return below carries the refusal.
+        }
+        String msg = e.getMessage();
+        return f.fault(
+            msg != null ? msg : "REFUSED: SafeIoOps submitNative could not park the fiber");
+      }
+    }
+  }
+
+  /** Pre-queue refusal release: {@code FAULT} below is the primary signal. */
+  private static void releaseJobQuietly(NativeJob job) {
+    try {
+      job.release();
+    } catch (Throwable t) {
+      // Absorbed: the refusal return carries the failure.
+    }
   }
 
   // Note [Safe realpath rides the safe-io lane]
@@ -721,7 +892,8 @@ public final class SafeIoOps {
   /**
    * Release a request's buffer lease (absent on unlinkat and the other
    * {@code *at} calls) and, for the pinned-path calls, its path lease plus
-   * any auxiliary-buffer lease (fstatat stat / utimensat times).
+   * any auxiliary-buffer lease (fstatat stat / utimensat times); for native
+   * jobs, release the job itself exactly once (it owns its span leases).
    */
   private static void releaseLeases(Request r) {
     if (r.lease != null) {
@@ -734,6 +906,11 @@ public final class SafeIoOps {
       if (r.pinnedPath.auxLease() != null) {
         r.pinnedPath.auxLease().release();
       }
+    }
+    // Native jobs own their leases (acquired pre-submit); the guard makes
+    // the attempted release exactly-once across settle/death/detach drains.
+    if (r.nativeJob != null && r.jobReleased.compareAndSet(false, true)) {
+      r.nativeJob.release();
     }
   }
 
@@ -896,7 +1073,15 @@ public final class SafeIoOps {
      * {@code *at} calls: span leases, no fd lane).
      */
     final PinnedPath pinnedPath;
-    /** Worker-written Addr answer for realpath (buffer or nullAddr). */
+    /**
+     * Non-null only for {@link #submitNative} jobs (See Note [Safe native job
+     * rides the safe-io lane]): the job owns its pre-submit span leases and
+     * releases them via {@link NativeJob#release()} at settle.
+     */
+    final NativeJob nativeJob;
+    /** Exactly-once latch for {@link NativeJob#release()} (all drain paths). */
+    final AtomicBoolean jobReleased = new AtomicBoolean(false);
+    /** Worker-written Addr answer for realpath / native jobs. */
     Addr resultAddr;
     // Lifecycle, RtsLock only: QUEUED (!claimed && !settled) -> ACTIVE
     // (claimed && !settled, worker committed, C call may be in flight) ->
@@ -924,23 +1109,39 @@ public final class SafeIoOps {
 
     private Request(BoundTask.OwnerKind owner, Fiber fiber, WaitEdge edge, int fd,
         Addr buf, long count, boolean write, NativeOpLease lease, KeventWait kevent) {
-      this(owner, fiber, edge, fd, buf, count, write, lease, kevent, null);
+      this(owner, fiber, edge, fd, buf, count, write, lease, kevent, null, null);
+    }
+
+    /** Native-job request: FD_WRITE edge, no fd/buffer lane (job owns its leases). */
+    Request(BoundTask.OwnerKind owner, Fiber fiber, WaitEdge edge, NativeJob nativeJob) {
+      this(owner, fiber, edge, 0, null, 0L, true, null, null, null, nativeJob);
     }
 
     private Request(BoundTask.OwnerKind owner, Fiber fiber, WaitEdge edge, int fd,
         Addr buf, long count, boolean write, NativeOpLease lease, KeventWait kevent,
         PinnedPath pinnedPath) {
+      this(owner, fiber, edge, fd, buf, count, write, lease, kevent, pinnedPath, null);
+    }
+
+    private Request(BoundTask.OwnerKind owner, Fiber fiber, WaitEdge edge, int fd,
+        Addr buf, long count, boolean write, NativeOpLease lease, KeventWait kevent,
+        PinnedPath pinnedPath, NativeJob nativeJob) {
       this.kevent = kevent;
       this.pinnedPath = pinnedPath;
+      this.nativeJob = nativeJob;
       if (owner == null || fiber == null || edge == null
           || (pinnedPath != null && (pinnedPath.path() == null || pinnedPath.call() == null))) {
         throw new IllegalStateException("REFUSED: SafeIoOps.Request binding has a null lane");
+      }
+      if (nativeJob != null && (lease != null || pinnedPath != null || kevent != null)) {
+        throw new IllegalStateException(
+            "REFUSED: SafeIoOps.Request native job carries a foreign lane");
       }
       // The buffer lease is null exactly on the bufferless *at calls
       // (unlinkat/fstatat/fchmodat/utimensat; see Note [Safe
       // fstatat/fchmodat/utimensat ride the safe-io lane]); every other
       // lane carries one.
-      if (lease == null
+      if (lease == null && nativeJob == null
           && (pinnedPath == null || pinnedPath.call() == PathCall.REALPATH)) {
         throw new IllegalStateException("REFUSED: SafeIoOps.Request binding has a null lane");
       }
@@ -951,7 +1152,7 @@ public final class SafeIoOps {
         throw new IllegalStateException(
             "REFUSED: SafeIoOps.Request direction does not match the edge kind");
       }
-      if (pinnedPath == null) {
+      if (pinnedPath == null && nativeJob == null) {
         if (!lease.hasFd()) {
           throw new IllegalStateException(
               "REFUSED: SafeIoOps.Request fd lane carries a span-only lease");
@@ -959,7 +1160,7 @@ public final class SafeIoOps {
         if (lease.fd() != fd) {
           throw new IllegalStateException("REFUSED: SafeIoOps.Request fd does not match the lease fd");
         }
-      } else {
+      } else if (pinnedPath != null) {
         // Pinned-path calls: span leases only, never a fabricated fd
         // lane. A NATIVE path carries the lease pinning that exact
         // Addr; a STATIC path carries none (immutable bytes ride the
@@ -1346,7 +1547,10 @@ public final class SafeIoOps {
     String failure = null;
     try {
       try {
-        if (r.pinnedPath != null) {
+        if (r.nativeJob != null) {
+          // See Note [Safe native job rides the safe-io lane].
+          rc = runNativeJob(r);
+        } else if (r.pinnedPath != null) {
           // See Note [Safe realpath rides the safe-io lane], Note
           // [Safe unlinkat rides the safe-io lane] and Note
           // [Safe fstatat/fchmodat/utimensat ride the safe-io lane].
@@ -1371,9 +1575,11 @@ public final class SafeIoOps {
           errno = DeviceErrno.get();
         }
       } catch (Throwable t) {
-        failure = r.pinnedPath != null
-            ? coldWorkerPathFailed(r.pinnedPath.call(), t)
-            : coldWorkerFailed(r.write, t);
+        failure = r.nativeJob != null
+            ? coldWorkerNativeFailed(t)
+            : r.pinnedPath != null
+                ? coldWorkerPathFailed(r.pinnedPath.call(), t)
+                : coldWorkerFailed(r.write, t);
         rc = -1L;
         errno = 0;
       }
@@ -1397,6 +1603,41 @@ public final class SafeIoOps {
   /** Cold pinned-path worker-failure text, built off the leg. */
   private static String coldWorkerPathFailed(PathCall call, Throwable t) {
     return "SafeIoOps: worker " + pathLabel(call) + " failed: " + t;
+  }
+
+  /** Cold native-job worker-failure text, built off the leg. */
+  private static String coldWorkerNativeFailed(Throwable t) {
+    return "SafeIoOps: worker native job failed: " + t;
+  }
+
+  /**
+   * Worker leg of {@link #submitNative} (See Note [Safe native job rides the
+   * safe-io lane]): run the job off-capability, then read its {@link
+   * NativeJob#resultAddr()} answer (also on a {@code -1} return, so the
+   * handoff is staged even on ordinary error). An unchecked throw from
+   * either is the structural-refusal channel handled by {@link
+   * #runRequest}; an override returning Java {@code null} refuses here.
+   */
+  private static long runNativeJob(Request r) {
+    NativeJob job = r.nativeJob;
+    long rc = job.run();
+    Addr answer = job.resultAddr();
+    if (answer == null && overridesResultAddr(job)) {
+      throw new IllegalStateException(
+          "REFUSED: SafeIoOps.NativeJob resultAddr() overridden to return Java null"
+              + " (use Addr.nullAddr() for a C NULL result)");
+    }
+    r.resultAddr = answer;
+    return rc;
+  }
+
+  /** True when the job's class overrides the {@link NativeJob#resultAddr()} default. */
+  private static boolean overridesResultAddr(NativeJob job) {
+    try {
+      return job.getClass().getMethod("resultAddr").getDeclaringClass() != NativeJob.class;
+    } catch (NoSuchMethodException e) {
+      return false;
+    }
   }
 
   /**
@@ -1675,6 +1916,11 @@ public final class SafeIoOps {
           // restores it to r[0], the lane the addr result rep names.
           r.fiber.writeHandoffRef0(
               r.resultAddr != null ? r.resultAddr : Addr.nullAddr());
+        } else if (failure == null && r.nativeJob != null && r.resultAddr != null) {
+          // Native-job Addr answer (non-Java-null per the NativeJob
+          // contract, Addr.nullAddr() for C NULL): staged even when the
+          // result is -1, exactly like realpath above.
+          r.fiber.writeHandoffRef0(r.resultAddr);
         }
         post = true;
       }

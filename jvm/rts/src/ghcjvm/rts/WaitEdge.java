@@ -54,7 +54,15 @@ public final class WaitEdge {
     /** Interruptible F_OFD_SETLKW park on the OFD-wait service. */
     OFD_LOCK,
     /** An off-capability open request retains its caller until completion or cancellation. */
-    SAFE_OPEN
+    SAFE_OPEN,
+    /** Interruptible process wait (waitpid / waitForProcess) on the process-wait service. */
+    PROCESS_WAIT,
+    /** Safe/interruptible sem_wait park on the semaphore-wait service. */
+    SEMAPHORE_WAIT,
+    /** Signal delivery awaited by sigsuspend. */
+    SIGNAL_WAIT,
+    /** Calling fiber awaiting completion of a stable IO action on a bound carrier. */
+    BOUND_ENTRY
   }
 
   public enum EdgeClass {

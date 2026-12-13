@@ -10,9 +10,11 @@ import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 
 /**
- * Exact FFM legs for three pinned unix-2.8.8.0 capi unsafe statics
- * (slot times58): {@code utimes(CString, Ptr CTimeVal) -> CInt},
- * {@code futimes(CInt, Ptr CTimeVal) -> CInt} and
+ * Exact FFM legs for four pinned unix-2.8.8.0 capi unsafe statics
+ * (slot times58, plus {@code futimens} slot atsync60):
+ * {@code utimes(CString, Ptr CTimeVal) -> CInt},
+ * {@code futimes(CInt, Ptr CTimeVal) -> CInt},
+ * {@code futimens(CInt, Ptr CTimeSpec) -> CInt} and
  * {@code truncate(CString, COff) -> CInt}. These are the callees behind
  * {@code setFileTimes}/{@code touchFile} (path form),
  * {@code setFdTimesHiRes}/{@code touchFd} (fd form) and
@@ -60,6 +62,7 @@ public final class PosixFileChangeOps {
   private static final int ID_UTIMES = 0;
   private static final int ID_FUTIMES = 1;
   private static final int ID_TRUNCATE = 2;
+  private static final int ID_FUTIMENS = 3;
 
   /** First candidate providing each family symbol wins; handles built once, lazily. */
   private static volatile MethodHandle[] changeHandles;
@@ -75,8 +78,8 @@ public final class PosixFileChangeOps {
       if (h != null) {
         return h;
       }
-      PosixFdOps.requireNativeAccess();
-      String[] logical = {"utimes", "futimes", "truncate"};
+      PosixFdOps.requireNativeProfile();
+      String[] logical = {"utimes", "futimes", "truncate", "futimens"};
       FunctionDescriptor[] descs = {
         // int utimes(const char*, const struct timeval[2])
         FunctionDescriptor.of(
@@ -87,6 +90,9 @@ public final class PosixFileChangeOps {
         // int truncate(const char*, off_t)
         FunctionDescriptor.of(
             ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG),
+        // int futimens(int, const struct timespec[2])
+        FunctionDescriptor.of(
+            ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
       };
       Linker.Option capture = Linker.Option.captureCallState("errno");
       h = new MethodHandle[logical.length];
@@ -213,7 +219,7 @@ public final class PosixFileChangeOps {
     return seg.segment().asSlice(offset, TIMES_PAIR_BYTES);
   }
 
-  /** The {@code -1} errno distinction shared by all three legs (see the Note). */
+  /** The {@code -1} errno distinction shared by all family legs (see the Note). */
   private static int checkedResult(int rc, MemorySegment state) {
     if (rc == -1) {
       int captured = state.get(ValueLayout.JAVA_INT, 0L);
@@ -282,6 +288,40 @@ public final class PosixFileChangeOps {
       throw e;
     } catch (Throwable t) {
       throw failed("futimes", t);
+    }
+  }
+
+  /**
+   * {@code int futimens(int fd, const struct timespec times[2])}
+   * ({@code setFdTimesHiRes} hi-res fd leg): the descriptor form of
+   * {@code utimensat} at nanosecond precision. {@code struct timespec[2]}
+   * is two 16-byte {@code {sec i64, nsec i64}} records (32 bytes total,
+   * LP64 both profiles), so the bounded slice matches
+   * {@code timeval[2]} in size; {@code times} may be NULL (both now).
+   * The fd rides the long lane and must fit the int32 C lane. Success
+   * preserves errno; {@code -1} publishes the captured errno.
+   */
+  @SuppressWarnings("restricted")
+  public static int futimens(long fd, Addr times) {
+    MallocOps.flushCStdioIfNeeded();
+    MethodHandle h = changeOp(ID_FUTIMENS, "futimens");
+    if (fd != (int) fd) {
+      throw new IllegalStateException(
+          "REFUSED: PosixFileChangeOps.futimens fd " + fd + " outside the int32 lane");
+    }
+    MemorySegment cTimes = timesSliceOrNull(times, "futimens");
+    MemorySegment state = ERRNO_STATE.get();
+    try {
+      int rc = (int) h.invokeExact(state, (int) fd, cTimes);
+      return checkedResult(rc, state);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      DeviceErrno.set(DeviceErrno.EINTR);
+      return -1;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable t) {
+      throw failed("futimens", t);
     }
   }
 

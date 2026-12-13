@@ -2,15 +2,20 @@
 package ghcjvm.rts;
 
 /**
- * Exact FFM legs for the five pinned terminal-control foreign ops
- * that had no owning RTS leg (slot tty58, Goal 0037):
+ * Exact FFM legs for the six pinned terminal-control foreign ops
+ * that had no owning RTS leg (slot tty58, Goal 0037; {@code tcdrain}
+ * added by slot drain60):
  * {@code tcgetpgrp}/{@code tcsetpgrp} ({@code ccall unsafe static}
  * in unix-2.8.8.0 {@code System.Posix.Terminal.Common},
  * {@code CInt -> IO CPid} and {@code CInt -> CPid -> IO CInt},
  * {@code CPid = CInt}) and {@code tcflow}/{@code tcflush}/
  * {@code tcsendbreak} ({@code capi unsafe "termios.h ..."},
  * the mangled ZC0/ZC1/ZC3 wrappers, each
- * {@code CInt -> CInt -> IO CInt}).
+ * {@code CInt -> CInt -> IO CInt}), plus {@code tcdrain}
+ * ({@code capi safe "termios.h tcdrain"}, the mangled ZC2
+ * wrapper, {@code CInt -> IO CInt}; the safe spelling queues on
+ * the safe-io lane in {@link SafeIoOps#tcdrainSafe}, this leg is
+ * the worker downcall only).
  *
  * <p>Note [Posix Terminal Control Ops Narrow Family]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -29,13 +34,16 @@ package ghcjvm.rts;
  * lazy and per symbol; an unbound symbol refuses loudly at its own
  * leg. The {@code safe}/{@code unsafe} distinction and the
  * {@code ccall}/{@code capi} convention live in the caller's
- * foreign signature, never here: this class owns exactly the five
+ * foreign signature, never here: this class owns exactly the six
  * labels above, each at the one safety the pinned corpus carries,
- * and no {@code safe} twin or plain-spelling twin is offered.
+ * and no {@code safe} twin or plain-spelling twin is offered
+ * ({@code tcdrain}'s only pinned spelling is {@code safe capi};
+ * the synchronous legs here never queue, the queueing lives in
+ * {@link SafeIoOps}).
  *
  * <p>Errno discipline is uniform because every leg's {@code -1}
  * is unambiguous: {@code tcgetpgrp} returns a real process-group
- * id (never {@code -1}) on success, and the other four return
+ * id (never {@code -1}) on success, and the other five return
  * only {@code 0}/{@code -1}. So {@code -1} always publishes the
  * captured errno to {@link DeviceErrno} (EINVAL when the capture
  * is empty), success preserves the cell, and a Java interrupt
@@ -93,6 +101,7 @@ public final class PosixTerminalControlOps {
   private static final int ID_TCFLOW = 2;
   private static final int ID_TCFLUSH = 3;
   private static final int ID_TCSENDBREAK = 4;
+  private static final int ID_TCDRAIN = 5;
 
   /** First candidate providing each family symbol wins; handles built once, lazily. */
   private static volatile java.lang.invoke.MethodHandle[] controlHandles;
@@ -109,8 +118,9 @@ public final class PosixTerminalControlOps {
         return h;
       }
       profile();
-      PosixFdOps.requireNativeAccess();
-      String[] logical = {"tcgetpgrp", "tcsetpgrp", "tcflow", "tcflush", "tcsendbreak"};
+      PosixFdOps.requireNativeProfile();
+      String[] logical = {"tcgetpgrp", "tcsetpgrp", "tcflow", "tcflush", "tcsendbreak",
+          "tcdrain"};
       java.lang.foreign.FunctionDescriptor idDesc =
           java.lang.foreign.FunctionDescriptor.of(java.lang.foreign.ValueLayout.JAVA_INT,
               java.lang.foreign.ValueLayout.JAVA_INT);
@@ -124,6 +134,7 @@ public final class PosixTerminalControlOps {
             java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.JAVA_INT),
         java.lang.foreign.FunctionDescriptor.of(java.lang.foreign.ValueLayout.JAVA_INT,
             java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.JAVA_INT),
+        idDesc,
       };
       java.lang.foreign.Linker.Option capture =
           java.lang.foreign.Linker.Option.captureCallState("errno");
@@ -247,6 +258,37 @@ public final class PosixTerminalControlOps {
    */
   public static int tcsendbreak(int fd, int duration) {
     return call2(ID_TCSENDBREAK, "tcsendbreak", fd, duration);
+  }
+
+  /**
+   * {@code int tcdrain(int fd)}: block until all output written to
+   * {@code fd} has been transmitted. Returns 0 on success (errno
+   * cell preserved) or -1 with the captured errno published
+   * (EBADF for a bad fd, ENOTTY when {@code fd} is not a terminal),
+   * exactly like C. This is the synchronous worker leg only; the
+   * pinned {@code capi safe} spelling queues on the safe-io lane
+   * in {@link SafeIoOps#tcdrainSafe} and never calls here inline.
+   */
+  public static int tcdrain(int fd) {
+    return call1(ID_TCDRAIN, "tcdrain", fd);
+  }
+
+  /** Shared one-int leg: 0 on success, -1 with errno published on failure. */
+  private static int call1(int index, String facade, int a) {
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = (int) controlOp(index, facade).invokeExact(state, a);
+      return rc < 0 ? publishCaptured(state) : rc;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      DeviceErrno.set(DeviceErrno.EINTR);
+      return -1;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixTerminalControlOps." + facade + " downcall failed: " + e, e);
+    }
   }
 
   /** Shared two-int leg: 0 on success, -1 with errno published on failure. */

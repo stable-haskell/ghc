@@ -96,6 +96,14 @@ public final class Main {
     // flush libc stdio AFTER the run and any signal delivery attempt,
     // immediately before System.exit. Fast exits flush too.
     flushLibcStdioForProcessExit();
+    // Process-exit service teardown: stop the signal/semaphore wait
+    // lanes (per-scheduler waiters were already detached at scheduler
+    // shutdown; the daemon worker is the only remaining service). See
+    // Note [Lane-close failures preserve decided exit]: a lane-close
+    // failure is diagnosed on stderr but never replaces the status the
+    // Haskell turn already decided.
+    status = closeWaitLanesPreservingStatus(
+        status, SignalWaitOps::close, SemaphoreWaitOps::close);
     System.exit(hsExit(status));
   }
 
@@ -720,6 +728,56 @@ public final class Main {
       DeviceWrite.flushStdout();
       System.err.println("ghc-jvm: fault: " + t);
       return Abi.EXIT_FAULT;
+    }
+  }
+
+  /**
+   * Note [Lane-close failures preserve decided exit]: the exit status
+   * reaching this boundary was already decided by the Haskell turn
+   * (success, {@code exitWith} code, uncaught fault, usage/link/load
+   * refusal). Lane teardown is best-effort cleanup after that decision,
+   * so a lane-close exception -- e.g. {@code SemaphoreWaitOps.close}
+   * throwing {@code IllegalStateException} when its worker misses the
+   * drain deadline, or {@code SignalWaitOps.close} faulting while
+   * settling a waiter -- must neither replace the decided status with
+   * an uncaught JVM failure nor skip the other lane's close. Each lane
+   * closes independently; every failure is diagnosed on {@code
+   * System.err} with the lane name and the throwable (stack trace
+   * included, so nothing is lost) and the decided status is returned
+   * unchanged. The sole exception is a fatal {@link Error} (linkage,
+   * out-of-memory, ...): when the decided status is success there is
+   * no Haskell verdict to preserve, so the fatal close failure maps
+   * to {@link Abi#EXIT_FAULT} instead of a false success, mirroring
+   * {@link #guardTopLevel}. Package-visible for {@code
+   * ExitClose70Check}, which drives it with throwing lane stubs plus
+   * the real process path.
+   */
+  static int closeWaitLanesPreservingStatus(
+      int status, Runnable signalClose, Runnable semaphoreClose) {
+    Throwable fatal = closeOneWaitLane("signal", signalClose, null);
+    fatal = closeOneWaitLane("semaphore", semaphoreClose, fatal);
+    if (fatal != null && status == Abi.EXIT_OK) {
+      return Abi.EXIT_FAULT;
+    }
+    return status;
+  }
+
+  /** Close one lane; diagnose any failure and keep the first fatal Error. */
+  private static Throwable closeOneWaitLane(
+      String lane, Runnable close, Throwable priorFatal) {
+    try {
+      close.run();
+      return priorFatal;
+    } catch (Throwable t) {
+      System.err.println("ghc-jvm: lane close failed (" + lane + "): " + t);
+      t.printStackTrace(System.err);
+      if (priorFatal == null && t instanceof Error) {
+        return t;
+      }
+      if (priorFatal != null && priorFatal != t) {
+        priorFatal.addSuppressed(t);
+      }
+      return priorFatal;
     }
   }
 
@@ -1501,12 +1559,23 @@ public final class Main {
           } catch (Throwable t) {
             o.cleanupDiags.add("shutdown failed: " + t);
           }
+          // bound-stop68: a bound carrier that refused shutdown
+          // quiescence (wedged in native code) may still dispatch
+          // Haskell state, so the global C-finalizer drain is gated
+          // off fail-closed and the live carriers are named here.
+          if (!s.shutdownLiveBoundCarriers().isEmpty()) {
+            o.cleanupDiags.add(
+                "bound carriers still live at shutdown: " + s.shutdownLiveBoundCarriers());
+          }
           // Safe-exit C-finalizer drain (native hs_exit_ order: flush,
           // stop, active C finalizers, then status). Fast skips it.
           // Overtake-aware: a newer request abandons remaining cleanup.
+          // Bound-stop68: skipped entirely until live bound carriers
+          // quiesce (see {@link Scheduler#quiesceBoundCarriers}).
           RuntimeExitControl.Request termReq = s.exitRequest;
-          if ((termReq != null && !termReq.fast())
-              || (termReq == null && isFastRuntime())) {
+          if (s.shutdownBoundQuiesced()
+              && ((termReq != null && !termReq.fast())
+                  || (termReq == null && isFastRuntime()))) {
             drainCFinalizersOnce(s, o, termReq);
             termReq = s.exitRequest;
           }
@@ -1747,10 +1816,17 @@ public final class Main {
                       || f.blockedOn instanceof FdWaitOps.FdWaitLane
                       || f.blockedOn instanceof SafeIoOps.SafeIoLane
                       || f.blockedOn instanceof OpenRequestOps.OpenLane
+                      || f.blockedOn instanceof ProcessWaitOps.ProcessLane
+                      || f.blockedOn instanceof SignalWaitOps.SignalLane
+                      || f.blockedOn instanceof BoundEntryOps.Lane
+                      || f.blockedOn instanceof SemaphoreWaitOps.SemaphoreLane
                       || f.blockedOn instanceof OfdWaitOps.OfdLane))
               || (f.state != FiberState.DONE && FdWaitOps.hasPendingFor(s))
               || (f.state != FiberState.DONE && SafeIoOps.hasPendingFor(s))
               || (f.state != FiberState.DONE && OpenRequestOps.hasPendingFor(s))
+              || (f.state != FiberState.DONE && ProcessWaitOps.hasPendingFor(s))
+              || (f.state != FiberState.DONE && SignalWaitOps.hasPendingFor(s))
+              || (f.state != FiberState.DONE && SemaphoreWaitOps.hasPendingFor(s))
               || (f.state != FiberState.DONE && OfdWaitOps.hasPendingFor(s))
               // D-127: a sibling fiber linked on the strerror lane holds the
               // idle foreign wait too, even when the root itself is not
@@ -1762,6 +1838,7 @@ public final class Main {
       return false;
     }
     LockSupport.parkNanos(1_000_000L);
+    s.signalIngress.pollIngress();
     s.drainOwnerInbox(s.caps.get(0));
     return true;
   }

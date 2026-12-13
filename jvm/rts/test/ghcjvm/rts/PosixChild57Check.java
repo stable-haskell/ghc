@@ -67,6 +67,7 @@ public final class PosixChild57Check {
     check("terminate-zero", termZero == -1 && DeviceErrno.get() == DeviceErrno.EBADF,
         "rc=" + termZero + " errno=" + DeviceErrno.get());
 
+    PosixFdOps.selectNativeProfile();
     // Exited child: poll reports 1 and writes the code through out.
     long exited = DirectoryAndProcessOps.spawnProcess(
         new String[] {"/bin/sh", "-c", "exit 7"}, null);

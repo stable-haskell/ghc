@@ -27,7 +27,10 @@ package ghcjvm.rts;
  * an unbound symbol refuses loudly at its own leg. This class
  * deliberately does not delegate to {@link PosixPidOps}: the family
  * is owned narrowly here so the production foreign table names one
- * owner per pinned label.
+ * owner per pinned label. Binding additionally requires the
+ * selected native profile (`PosixFdOps.requireNativeProfile()`): a
+ * VM native-access grant alone never binds these symbols in a pure
+ * run, exactly like the `PosixFdOps` lazy families.
  */
 public final class PosixIdentityOps {
   private PosixIdentityOps() {}
@@ -96,7 +99,7 @@ public final class PosixIdentityOps {
         return h;
       }
       profile();
-      PosixFdOps.requireNativeAccess();
+      PosixFdOps.requireNativeProfile();
       String[] logical = {
         "getuid", "geteuid", "getgid", "getegid",
         "getpgrp", "getpgid", "getppid", "sysconf",

@@ -371,6 +371,10 @@ public final class BoundTask {
   private Thread helperCarrier;
   private boolean returnPending;
   private Slot slot;
+  /** Bound-carrier dispatch-loop claim: exactly one loop entry ever (no double action). */
+  private boolean carrierLoopClaimed;
+  /** Carrier wake generation; bumped by {@link #signalCarrier} on every signal. */
+  private long carrierSignalGeneration;
 
   /** Unattached transfer record; {@link #attach} binds it to one fiber and task. */
   public BoundTask() {}
@@ -505,6 +509,65 @@ public final class BoundTask {
     }
     synchronized (monitor) {
       return thread == boundCarrier;
+    }
+  }
+
+  /**
+   * Claim the bound-carrier dispatch loop for this task, exactly once:
+   * the first entry wins and every later entry (concurrent or sequential,
+   * on any thread) refuses without mutation, so the bound child action
+   * can never be dispatched twice. Guard: task monitor (leaf).
+   */
+  boolean tryClaimCarrierLoop() {
+    synchronized (monitor) {
+      if (carrierLoopClaimed) {
+        return false;
+      }
+      carrierLoopClaimed = true;
+      return true;
+    }
+  }
+
+  /** Current carrier-signal generation (see {@link #awaitCarrierSignal(long)}). */
+  long carrierSignalGeneration() {
+    synchronized (monitor) {
+      return carrierSignalGeneration;
+    }
+  }
+
+  /**
+   * Signal the bound carrier that runnable state may have changed (bound
+   * fiber enqueued/stashed, a capability dispatch marker freed, or
+   * scheduler shutdown). Package-internal wake only: a Java interrupt of
+   * the carrier is never Haskell delivery (INV-RTS-001); throwTo and
+   * wakes still reach the fiber exclusively through the scheduler inbox /
+   * run-queue mechanics. Caller may hold {@link RtsLock#LOCK}
+   * (RtsLock -&gt; monitor, the frozen order).
+   */
+  void signalCarrier() {
+    synchronized (monitor) {
+      carrierSignalGeneration++;
+      monitor.notifyAll();
+    }
+  }
+
+  /**
+   * Wait for a carrier signal newer than {@code generation}, returning at
+   * once when one already arrived (lost-wakeup-free against a signal
+   * racing the caller's queue check, which snapshots the generation
+   * first). A carrier interrupt is consumed here as a spurious wake --
+   * the dispatch loop re-checks all condition state under {@link
+   * RtsLock#LOCK} after every return and re-waits; it delivers nothing.
+   */
+  void awaitCarrierSignal(long generation) {
+    synchronized (monitor) {
+      if (carrierSignalGeneration == generation) {
+        try {
+          monitor.wait();
+        } catch (InterruptedException e) {
+          Thread.interrupted();
+        }
+      }
     }
   }
 

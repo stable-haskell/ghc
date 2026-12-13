@@ -147,6 +147,12 @@ public final class PosixSpawnOps {
         outSegs[s] = writableSpan(outs[s], 4L, "runInteractiveProcess pfdStd slot " + s);
       }
     }
+    // Pipe creation is native-only: refuse before any syscall in a pure
+    // run (the pipe2 binder enforces the same gate). A stream shape with
+    // no -1 fd needs no pipe and keeps the pure spawn leg untouched.
+    if ((in[0] == -1 || in[1] == -1 || in[2] == -1) && !PosixFdOps.isNativeProfile()) {
+      throw refused("runInteractiveProcess pipe creation requires the native profile");
+    }
     int[] child = in.clone();
     int[] parent = {-1, -1, -1};
     List<NativeSegment> pairs = new ArrayList<>();

@@ -10,6 +10,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -57,6 +58,9 @@ public final class DirectoryAndProcessOps {
       new ConcurrentHashMap<>();
   private static final ConcurrentMap<Long, Child> PROCS =
       new ConcurrentHashMap<>();
+  /** pid -> spawn handle for every live child (single-claim reap registry). */
+  private static final ConcurrentMap<Long, Long> PID_INDEX =
+      new ConcurrentHashMap<>();
 
   /**
    * One spawned child. Exactly one shape holds: a legacy Java
@@ -85,6 +89,21 @@ public final class DirectoryAndProcessOps {
   /** Exit status learned by a wait/poll, keyed by spawn handle. */
   private static final ConcurrentMap<Long, Integer> EXIT_CACHE =
       new ConcurrentHashMap<>();
+
+  /**
+   * Raw words orphaned by a cancelled in-flight kernel claim, keyed by
+   * pid; consumed exactly once by a later raw wait attempt. Bounded so a
+   * cancelled-and-never-retried reap cannot grow without limit.
+   */
+  // Note [Orphan generation guard]
+  // Guarded by ORPHAN_LOCK (insertion-ordered for eldest eviction).
+  // registerPid removes under the same lock, so a preserve racing a
+  // pid reuse either lands before registration (and is removed) or
+  // sees the live PID_INDEX entry (and is refused): a stale word can
+  // never shadow a newer generation of the same pid.
+  private static final Object ORPHAN_LOCK = new Object();
+  private static final LinkedHashMap<Long, Integer> ORPHAN_RAW = new LinkedHashMap<>();
+  private static final int ORPHAN_RAW_CAPACITY = 1024;
 
   /** {@link #getProcessExitCode} result while the child is still running. */
   public static final int PROCESS_RUNNING = -2;
@@ -941,6 +960,7 @@ public final class DirectoryAndProcessOps {
       Process proc = pb.start();
       long handle = NEXT_HANDLE.getAndIncrement();
       PROCS.put(handle, new Child(proc.pid(), proc, null));
+      registerPid(proc.pid(), handle);
       return handle;
     } catch (IOException | RuntimeException e) {
       DeviceErrno.set(errnoForIo(e));
@@ -1250,6 +1270,7 @@ public final class DirectoryAndProcessOps {
       }
       long handle = NEXT_HANDLE.getAndIncrement();
       PROCS.put(handle, new Child(pid, null, arena));
+      registerPid(pid, handle);
       return handle;
     } catch (Throwable e) {
       if (System.getProperty("ghcjvm.rts.spawnDebug") != null) {
@@ -1324,6 +1345,7 @@ public final class DirectoryAndProcessOps {
       }
       long handle = NEXT_HANDLE.getAndIncrement();
       PROCS.put(handle, new Child(proc.pid(), proc, null));
+      registerPid(proc.pid(), handle);
       return handle;
     } catch (IOException | RuntimeException e) {
       DeviceErrno.set(errnoForIo(e));
@@ -1563,6 +1585,9 @@ public final class DirectoryAndProcessOps {
   private static int cacheExit(long handle, int code) {
     int normalized = normalizeExitCode(code);
     Integer seen = EXIT_CACHE.putIfAbsent(handle, normalized);
+    if (seen == null) {
+      untrackPid(handle, PROCS.get(handle));
+    }
     return seen != null ? seen : normalized;
   }
 
@@ -1570,12 +1595,63 @@ public final class DirectoryAndProcessOps {
   private static int cacheDecoded(long handle, Child child, int decoded) {
     Integer seen = EXIT_CACHE.putIfAbsent(handle, decoded);
     if (seen == null) {
+      untrackPid(handle, child);
       if (child.arena != null) {
         child.arena.close();
       }
       return decoded;
     }
     return seen;
+  }
+
+  /** Cache decoded code plus its exact raw word; first writer wins the cache. */
+  // Store only a cancelled raw wait's own word. Decoded handle waits
+  // have a separate cache and must never resurrect a consumed raw wait.
+  static void preserveRawOnCancel(long pid, int rawStatus) {
+    // Terminal-only (same guard as claimRawReaped): a stopped/continued
+    // word is not a reap and must never be replayed as one.
+    if (pid <= 0 || (!wifExited(rawStatus) && !wifSignaled(rawStatus))) {
+      return;
+    }
+    synchronized (ORPHAN_LOCK) {
+      // Re-registered live generation: this word belongs to a dead one.
+      if (PID_INDEX.get(pid) != null) {
+        return;
+      }
+      ORPHAN_RAW.remove(pid);
+      while (ORPHAN_RAW.size() >= ORPHAN_RAW_CAPACITY) {
+        ORPHAN_RAW.remove(ORPHAN_RAW.keySet().iterator().next());
+      }
+      ORPHAN_RAW.put(pid, rawStatus);
+    }
+  }
+
+  private static void registerPid(long pid, long handle) {
+    synchronized (ORPHAN_LOCK) {
+      ORPHAN_RAW.remove(pid);
+      PID_INDEX.put(pid, handle);
+    }
+  }
+
+  /** Take (once) a raw word orphaned by a cancelled claim, or null. */
+  static Integer consumeOrphanRaw(long pid) {
+    synchronized (ORPHAN_LOCK) {
+      return ORPHAN_RAW.remove(pid);
+    }
+  }
+
+  /** Drop any orphan for {@code pid} (stale generation after a fresh reap). */
+  static void clearOrphanRaw(long pid) {
+    synchronized (ORPHAN_LOCK) {
+      ORPHAN_RAW.remove(pid);
+    }
+  }
+
+  /** Drop the pid-index entry at the terminal claim (exactly once). */
+  private static void untrackPid(long handle, Child child) {
+    if (child != null) {
+      PID_INDEX.remove(child.pid, handle);
+    }
   }
 
   /** {@link #tryReapPosix} failure marker (outside every decoded range). */
@@ -1596,17 +1672,30 @@ public final class DirectoryAndProcessOps {
     try {
       status = PosixPidOps.waitpidStatus(child.pid, 1);
     } catch (RuntimeException e) {
-      return REAP_FAILED;
+      Integer seen = EXIT_CACHE.get(handle);
+      return seen != null ? seen : REAP_FAILED;
     }
     if (status == -2) {
       return null;
     }
     if (status < 0) {
-      try {
-        return PosixPidOps.kill(child.pid, 0) == 0 ? null : REAP_FAILED;
-      } catch (RuntimeException e) {
-        return REAP_FAILED;
+      // Claim loser (a sibling reaped first) or a genuine failure: serve
+      // the winner's cached code when present. Never probe with signal 0:
+      // a decayed/reused pid would read as still-running forever.
+      // Bounded recheck: a blocking winner may not have claimed yet.
+      for (int i = 0; i < 20; i++) {
+        Integer seen = EXIT_CACHE.get(handle);
+        if (seen != null) {
+          return seen;
+        }
+        java.util.concurrent.locks.LockSupport.parkNanos(50_000L);
       }
+      // EINTR is retryable, never a fresh ECHILD (tryClaimHandle parity).
+      if (DeviceErrno.get() == DeviceErrno.EINTR) {
+        return null;
+      }
+      Integer seen = EXIT_CACHE.get(handle);
+      return seen != null ? seen : REAP_FAILED;
     }
     if (System.getProperty("ghcjvm.rts.spawnDebug") != null) {
       System.err.println("tryReapPosix pid=" + child.pid + " status=" + status);
@@ -1614,9 +1703,140 @@ public final class DirectoryAndProcessOps {
     // See Note [Wait status decoding]: stopped/continued words have
     // no ExitFailure decoding and must never be cached as an exit.
     if (!wifExited(status) && !wifSignaled(status)) {
-      return REAP_FAILED;
+      Integer seen = EXIT_CACHE.get(handle);
+      return seen != null ? seen : REAP_FAILED;
     }
-    return cacheDecoded(handle, child, decodeWaitStatus(status));
+    int decoded = cacheDecoded(handle, child, decodeWaitStatus(status));
+    return decoded;
+  }
+
+  // ---- single-claim registry for the interruptible process-wait lane ----
+
+  /** Spawn handle registered for {@code pid}, or null when unregistered. */
+  static Long handleForPid(long pid) {
+    return PID_INDEX.get(pid);
+  }
+
+  /** Kernel pid for a spawn handle, or -1 when unknown. */
+  static long pidForHandle(long handle) {
+    Child child = PROCS.get(handle);
+    return child == null ? -1L : child.pid;
+  }
+
+  /** True when {@code handle} is a legacy Java-Process child. */
+  static boolean isLegacyHandle(long handle) {
+    Child child = PROCS.get(handle);
+    return child != null && child.isLegacy();
+  }
+
+  /** Decoded exit code cached for {@code handle}, or null. */
+  static Integer cachedExit(long handle) {
+    return EXIT_CACHE.get(handle);
+  }
+
+  /**
+   * One WNOHANG claim attempt for a posix-spawn handle: 1 reaped
+   * (decoded code cached, pid untracked, arena closed), 0 still
+   * running (including kernel EINTR, retryable), -1 failed with a
+   * fresh ECHILD cell, -2 legacy child (kernel waitpid must never
+   * touch it; poll via {@link #pollLegacy}), -3 unknown handle
+   * (EBADF cell). The kernel reap happens at most once across all
+   * callers: losers re-read the winner's cached code and return 1,
+   * settling -1/ECHILD only when no winner cached a code.
+   */
+  static int tryClaimHandle(long handle) {
+    if (EXIT_CACHE.get(handle) != null) {
+      return 1;
+    }
+    Child child = PROCS.get(handle);
+    if (child == null) {
+      DeviceErrno.set(DeviceErrno.EBADF);
+      return -3;
+    }
+    if (child.isLegacy()) {
+      return -2;
+    }
+    int status;
+    try {
+      status = PosixPidOps.waitpidStatus(child.pid, 1);
+    } catch (RuntimeException e) {
+      if (EXIT_CACHE.get(handle) != null) {
+        return 1;
+      }
+      DeviceErrno.set(ECHILD);
+      return -1;
+    }
+    if (status == -2) {
+      return 0;
+    }
+    if (status < 0) {
+      if (DeviceErrno.get() == DeviceErrno.EINTR) {
+        return 0;
+      }
+      // Claim loser: a sibling (inline, worker, or sync poll) may have
+      // cached the winner's code after our kernel attempt failed.
+      // Recheck before settling ECHILD; never probe with signal 0.
+      if (EXIT_CACHE.get(handle) != null) {
+        return 1;
+      }
+      DeviceErrno.set(ECHILD);
+      return -1;
+    }
+    if (!wifExited(status) && !wifSignaled(status)) {
+      if (EXIT_CACHE.get(handle) != null) {
+        return 1;
+      }
+      DeviceErrno.set(ECHILD);
+      return -1;
+    }
+    cacheDecoded(handle, child, decodeWaitStatus(status));
+    return 1;
+  }
+
+  /**
+   * Claim an already-reaped raw status word for {@code pid}: caches
+   * the decoded code under the registered handle, untracks the pid
+   * and closes the spawn arena (once). Returns the handle, -1 when
+   * no live posix registration owns the pid, or -2 for a
+   * stopped/continued word (never a terminal reap).
+   */
+  static long claimRawReaped(long pid, int rawStatus) {
+    // Terminal-only: stopped and continued words are not reaps and must
+    // never cache a decoded code, untrack the pid, or close the arena.
+    if (!wifExited(rawStatus) && !wifSignaled(rawStatus)) {
+      return -2L;
+    }
+    // Every successful kernel reap stale-clears the prior generation's
+    // orphan for this pid. Only cancellation can publish a new one.
+    clearOrphanRaw(pid);
+    Long handle = PID_INDEX.get(pid);
+    if (handle == null) {
+      return -1L;
+    }
+    Child child = PROCS.get(handle);
+    if (child == null || child.isLegacy() || child.pid != pid) {
+      return -1L;
+    }
+    cacheDecoded(handle, child, decodeWaitStatus(rawStatus));
+    return handle;
+  }
+
+  /**
+   * Poll a legacy Java-Process child without any kernel wait:
+   * 1 exited ({@code decodedOut[0]} set, cached), 0 still running,
+   * -1 failed (fresh ECHILD cell).
+   */
+  static int pollLegacy(long handle, int[] decodedOut) {
+    Integer code = pollExit(handle);
+    if (code == null) {
+      return 0;
+    }
+    if (code == REAP_FAILED) {
+      DeviceErrno.set(ECHILD);
+      return -1;
+    }
+    decodedOut[0] = code;
+    return 1;
   }
 
   /**
@@ -1675,6 +1895,10 @@ public final class DirectoryAndProcessOps {
         return null;
       }
       if (r == REAP_FAILED) {
+        Integer seen = EXIT_CACHE.get(handle);
+        if (seen != null) {
+          return seen;
+        }
         DeviceErrno.set(ECHILD);
         return REAP_FAILED;
       }
@@ -1722,6 +1946,10 @@ public final class DirectoryAndProcessOps {
         Integer r = tryReapPosix(handle, child);
         if (r != null) {
           if (r == REAP_FAILED) {
+            Integer seen = EXIT_CACHE.get(handle);
+            if (seen != null) {
+              return seen;
+            }
             DeviceErrno.set(ECHILD);
             return OP_FAILED;
           }

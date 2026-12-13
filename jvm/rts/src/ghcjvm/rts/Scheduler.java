@@ -98,6 +98,7 @@ public final class Scheduler implements Waker {
   }
 
   public final List<Capability> caps = new ArrayList<>();
+  final SignalIngressService signalIngress = new SignalIngressService(this);
 
   /**
    * W35B v2 (Gate-2) / w263b-02: the fast regime is committed permanently
@@ -235,7 +236,7 @@ public final class Scheduler implements Waker {
    */
   private boolean markDispatchBegin(Capability c, Fiber f) {
     synchronized (RtsLock.LOCK) {
-      if (c.dispatchingFiber != null) {
+      if (c.dispatchingFiber != null || boundaryPermitBlocksLocked()) {
         return false;
       }
       c.dispatchingFiber = f;
@@ -251,6 +252,34 @@ public final class Scheduler implements Waker {
     synchronized (RtsLock.LOCK) {
       if (c.dispatchingFiber == f) {
         c.dispatchingFiber = null;
+        // A freed dispatch marker may admit a waiting bound carrier
+        // (bound dispatch takes the same per-capability marker); signal
+        // registered bound tasks only -- empty map on the common path.
+        signalBoundCarriersLocked();
+      }
+    }
+  }
+
+  /**
+   * Signal the bound carrier of {@code f} (if it has a registered bound
+   * task) that it may now be runnable. Caller holds {@link RtsLock#LOCK}
+   * (lock order RtsLock -&gt; task monitor, the frozen order). Enqueue and
+   * direct-handoff sites funnel here so a bound fiber woken by its
+   * capability owner (wake, throwTo delivery, STM retry-wake) promptly
+   * readmits its own carrier -- and no other carrier ever takes it.
+   */
+  private void signalBoundCarrierLocked(Fiber f) {
+    BoundTask task = boundTasks.get(f);
+    if (task != null) {
+      task.signalCarrier();
+    }
+  }
+
+  /** Signal every registered bound carrier. Caller holds {@link RtsLock#LOCK}. */
+  private void signalBoundCarriersLocked() {
+    if (!boundTasks.isEmpty()) {
+      for (BoundTask task : boundTasks.values()) {
+        task.signalCarrier();
       }
     }
   }
@@ -431,6 +460,65 @@ public final class Scheduler implements Waker {
    * detach stays open (no detach API yet).
    */
   private BoundTask mainTask;
+
+  /**
+   * forkOS bound tasks by their bound fiber (identity-keyed). Registered
+   * under {@link RtsLock#LOCK} at scheduler-atomic bound-fork publication
+   * ({@code ThreadOps.forkOS_createThread}) and at {@link #installMainTask};
+   * removed at carrier exit / rollback. The dequeue paths
+   * ({@link #takeNext}, {@link #tryBeginFastDispatch},
+   * {@link #tryChainNextLocked}) consult it so a bound fiber is never
+   * dispatched on a carrier other than its attached task carrier, and an
+   * unbound fiber is never dispatched on a bound carrier (INV-RTS-001).
+   * Guarded by {@link RtsLock#LOCK}. Administrative only: never a GC pass
+   * root beyond the fibers the run queues/registry already retain
+   * (INV-HEAP-002).
+   */
+  private final Map<Fiber, BoundTask> boundTasks = new IdentityHashMap<>();
+
+  /**
+   * Total budget for the shutdown bound-carrier quiescence phase
+   * ({@link #quiesceBoundCarriers(long)}): one deadline for every pass
+   * and carrier, never a per-carrier budget that sums. Parked or
+   * dispatching carriers observe {@link #stopped} at their next loop
+   * top and exit in milliseconds; only a carrier wedged in a native
+   * call can consume the whole budget, and it is never force-stopped.
+   */
+  static final long BOUND_CARRIER_QUIESCE_BUDGET_NANOS = 2_000_000_000L;
+
+  /**
+   * Outcome of the most recent {@link #quiesceBoundCarriers(long)}:
+   * true only when it completed with no live non-self bound carrier
+   * and the caller was not itself mid-dispatch (a self-dispatch
+   * refusal records false even though the live list, which excludes
+   * the caller, is then empty). Read by {@code Main} to gate the
+   * global C-finalizer drain (no census or global finalizers until
+   * live bound carriers quiesce). Volatile: written by whichever
+   * thread ran shutdown quiescence.
+   */
+  private volatile boolean shutdownBoundQuiesced;
+
+  /** Names of the live non-self bound carriers at the last quiescence refusal. */
+  private volatile List<String> shutdownLiveBoundCarriers = List.of();
+
+  /**
+   * Single-capability boundary-pass permit (boundlock70): holder-thread
+   * identity for the permit spanning one stopped-world snapshot through
+   * its publish. Guarded by {@link RtsLock#LOCK}; null when no pass is
+   * live. Acquired atomically with the owner and no-live-dispatch-marker
+   * check (below), so no check-then-release window exists: while held,
+   * every dispatch-marker acquisition by another thread (bound take /
+   * pending delivery / owner dispatch entry) refuses, so a bound carrier
+   * cannot start mutating dispatch during the census snapshot, whose
+   * per-fiber capture runs lock-free. The holder thread itself may still
+   * dispatch (finalizer drain reentrancy); a nested permit attempt by
+   * the holder refuses and preserves the owed pass. Multi-capability
+   * schedulers never acquire it (refused at acquisition, preserving the
+   * multi-cap handshake protocol). Release signals bound carriers, whose
+   * generation-sampled wait then retries admission (no lost wake).
+   */
+  private Thread boundaryPermitHolder;
+
   /**
    * M1 listThreads census (NON-SEMANTIC, INV-HEAP-002): per-fiber DONE
    * eligibility overrides from the last published semantic collection.
@@ -1593,10 +1681,11 @@ public final class Scheduler implements Waker {
    * One-shot: a second install refuses. Foreign scheduler/root/cap/carrier
    * refuses. Guarded by {@link RtsLock#LOCK} (lock order RtsLock -&gt; task
    * monitor via the task accessors); package-visible for {@code Main} and
-   * its checks. Partial claim: installing the main task does not wire
-   * two-way task affinity (takeNext still polls unconditionally, the
-   * shutdown flush stays unbound on the same carrier); eligibility/driver
-   * handoff and unbound child+flush ownership stay open.
+   * its checks. The installed task is registered in {@link #boundTasks},
+   * so the dequeue paths enforce two-way affinity for the root (bound
+   * fiber only on its carrier, no unbound work released onto it by a
+   * HELPER search from the bound carrier); the shutdown flush stays
+   * unbound on the same carrier and bound-carrier dispatch loops stay open.
    */
   void installMainTask(BoundTask task) {
     if (task == null) {
@@ -1627,7 +1716,77 @@ public final class Scheduler implements Waker {
         throw new IllegalStateException("installMainTask: foreign carrier");
       }
       mainTask = task;
+      boundTasks.put(bound, task);
     }
+  }
+
+  /**
+   * Register the bound task for {@code f} at bound-fork publication.
+   * Caller holds {@link RtsLock#LOCK} (the same section that forks,
+   * flags {@code osBound}, and attaches, so no dequeue can observe the
+   * child unregistered). A conflicting existing registration refuses
+   * without mutation.
+   */
+  void registerBoundTaskLocked(Fiber f, BoundTask task) {
+    BoundTask prev = boundTasks.get(f);
+    if (prev != null && prev != task) {
+      throw new IllegalStateException("registerBoundTask: fiber already has a bound task");
+    }
+    boundTasks.put(f, task);
+  }
+
+  /**
+   * Remove {@code task}'s registration for {@code f} (bound-carrier exit
+   * or publication rollback). Identity-checked: a registration naming a
+   * different task is left untouched. Caller holds {@link RtsLock#LOCK}.
+   */
+  void unregisterBoundTaskLocked(Fiber f, BoundTask task) {
+    if (boundTasks.get(f) == task) {
+      boundTasks.remove(f);
+    }
+  }
+
+  /**
+   * Roll back a bound-fork publication whose attach failed: dequeue the
+   * child (including a stashed direct handoff), drop its bound-task
+   * registration and {@code osBound} flag, and publish it DONE under the
+   * same {@link RtsLock#LOCK} section, so it is never dispatched bound or
+   * unbound. The fiber stays in the registry/census as a DONE fiber
+   * (registries are never pruned; see {@link #publishDoneLocked}).
+   * Caller holds {@link RtsLock#LOCK}.
+   */
+  void rollbackForkLocked(Fiber child) {
+    dequeueLocked(child);
+    boundTasks.remove(child);
+    child.osBound = false;
+    publishDoneLocked(child);
+    if (recordTrace) {
+      trace.add("fork-rollback " + child.id);
+    }
+  }
+
+  /**
+   * Dequeue eligibility of {@code f} on the calling carrier. Caller holds
+   * {@link RtsLock#LOCK}. An unbound fiber is eligible on any carrier. A
+   * bound fiber is eligible only on its attached task carrier
+   * ({@link BoundTaskEligibility#queueBoundEligible}); an {@code osBound}
+   * fiber with no registered task (a startup root before
+   * {@link #installMainTask}, unreachable under the lock, or a corrupt
+   * registration) fails closed on every carrier rather than falling back
+   * to unbound dispatch.
+   */
+  private boolean eligibleOnCurrentCarrierLocked(Fiber f) {
+    Thread self = Thread.currentThread();
+    BoundTask task = boundTasks.get(f);
+    if (task != null) {
+      return BoundTaskEligibility.queueBoundEligible(f, task, self);
+    }
+    // One-way gate only: the startup main carrier is simultaneously the
+    // root's bound carrier and the normal cap carrier, so an unbound
+    // fiber must stay eligible on it (its children run there when the
+    // root blocks). The symmetric release refusal is BoundTaskEligibility's
+    // HELPER-search gate, for helper searches -- not this dequeue path.
+    return !f.osBound;
   }
 
   /** The installed startup main task, or null before the startup path installs it. */
@@ -1949,6 +2108,7 @@ public final class Scheduler implements Waker {
   private boolean enqueueLocked(Capability c, Fiber f) {
     c.runq.addLast(f);
     f.runQueueCap = c.id;
+    signalBoundCarrierLocked(f);
     return true;
   }
 
@@ -1982,6 +2142,17 @@ public final class Scheduler implements Waker {
    */
   public void migrate(Fiber f, int to) {
     synchronized (RtsLock.LOCK) {
+      // Bound threads never migrate (GHC bound-thread semantics): a
+      // migration request for an OS-bound fiber is refused in place --
+      // no deferral record, no queue or cap mutation -- so the fiber
+      // stays dispatchable only by its attached carrier. Covers both a
+      // registered forkOS/main task and a not-yet-registered bound root.
+      if (f.osBound) {
+        if (recordTrace) {
+          trace.add("migrate-refuse-bound " + f.id + " cap=" + to);
+        }
+        return;
+      }
       Capability from = caps.get(f.capId);
       Capability dest = caps.get(to);
       ArrayDeque<Integer> backlog = pendingMigrations.get(f);
@@ -2023,6 +2194,16 @@ public final class Scheduler implements Waker {
    * keeps its blocker/token and stays off-queue, DONE stays off-queue.
    */
   private void commitMigrationLocked(Fiber f, Capability from, Capability dest, int to) {
+    // Bound cleanup: a request deferred before the fiber became bound
+    // (or registered) must never commit -- drop it without touching
+    // queues, inbox, or capId, so no dequeue path can ever observe the
+    // bound fiber on a foreign capability.
+    if (f.osBound) {
+      if (recordTrace) {
+        trace.add("migrate-refuse-bound " + f.id + " cap=" + to);
+      }
+      return;
+    }
     // O2-7: drain messages for this fiber from the old inbox to the new head
     // before publishing capId, preserving per-fiber FIFO.
     ArrayDequeDrain.moveFiberMessages(from.inbox, dest.inbox, f);
@@ -2349,6 +2530,7 @@ public final class Scheduler implements Waker {
       // exact run-queue tail append as before.
       if (handoffSlotArmed && c.runq.isEmpty() && directHandoff == null) {
         directHandoff = fiber;
+        signalBoundCarrierLocked(fiber);
       } else {
         enqueueLocked(c, fiber);
       }
@@ -2640,6 +2822,8 @@ public final class Scheduler implements Waker {
     } else {
       h.throwTo(target, msg.exception(), "postToOwner", sender);
     }
+    // Only the carrier may unwind a bound stack while it is running.
+    if (target.osBound && isDispatchingFiber(target)) return;
     if (target.raised != null) {
       // Already raised by a foreign sync path — owner only enqueues.
       // D-014: never requeue the fiber that is currently dispatching;
@@ -3080,6 +3264,7 @@ public final class Scheduler implements Waker {
 
   /** Poll attached timer/NIO completion ingress without dispatching fibers. */
   public void pollIngress() {
+    signalIngress.pollIngress();
     if (timers != null) {
       timers.fireDue();
     }
@@ -3111,16 +3296,37 @@ public final class Scheduler implements Waker {
     synchronized (RtsLock.LOCK) {
       // See Note [B3 Handoff Visibility]: the stashed fiber counts as
       // queued and is consumed first (it was logically enqueued first).
-      Fiber h = takeHandoffLocked();
-      if (h != null) {
+      // Bound-carrier affinity: an ineligible stash (a bound fiber whose
+      // carrier is another thread) is NOT consumed -- it stays stashed
+      // for its own carrier and the queue search below runs instead.
+      Fiber h = directHandoff;
+      if (h != null && eligibleOnCurrentCarrierLocked(h)) {
+        directHandoff = null;
         h.runQueueCap = -1;
         return h;
       }
-      Fiber f = c.runq.pollFirst();
-      if (f != null) {
-        f.runQueueCap = -1;
+      // Fast common case: queue head eligible (the overwhelmingly common
+      // shape -- no bound work queued ahead of unbound work).
+      Fiber head = c.runq.peekFirst();
+      if (head != null && eligibleOnCurrentCarrierLocked(head)) {
+        c.runq.pollFirst();
+        head.runQueueCap = -1;
+        return head;
       }
-      return f;
+      // Skip ineligible entries in place (bound fibers awaiting their own
+      // carrier): first eligible fiber in dispatch order wins; ineligible
+      // entries keep their queue positions and are never dropped here.
+      // Null means no eligible work on this carrier (empty, or bound-only
+      // work queued for another carrier -- never report it taken).
+      for (java.util.Iterator<Fiber> it = c.runq.iterator(); it.hasNext(); ) {
+        Fiber f = it.next();
+        if (eligibleOnCurrentCarrierLocked(f)) {
+          it.remove();
+          f.runQueueCap = -1;
+          return f;
+        }
+      }
+      return null;
     }
   }
 
@@ -3228,6 +3434,18 @@ public final class Scheduler implements Waker {
    * spawned fibers are then settled by the sweep like every other fiber.
    * Never throws into the shutdown sweep: a refused carrier bind simply
    * skips the drain half.
+   *
+   * <p>Bound-stop68: the only caller ({@link #shutdown()}) invokes
+   * this method exclusively after successful bound quiescence. When
+   * quiescence is refused (a live bound carrier wedged, or a
+   * reentrant mid-dispatch caller) the caller skips this method
+   * entirely: staged death records are not drained or spawned, the
+   * owed pass is not forced, and no finalizer fiber is stepped, so
+   * nothing re-enters Haskell execution concurrently with a possibly
+   * dispatching carrier. The records stay staged and the pass stays
+   * owed (fail-closed, dropped only if the process exits on the
+   * refused path); on the quiesced path the staged spawn, forced
+   * census leg, and bounded drain above run unchanged.
    */
   private void drainFinalizersAtShutdown() {
     if (caps.isEmpty()) {
@@ -3252,11 +3470,15 @@ public final class Scheduler implements Waker {
       if (!staged.isEmpty()) {
         spawnFinalizerFibers(c0, null, staged);
       }
-      if (singleCap) {
-        Weak.requestPass();
-        ThreadCensus.CollectResult result = Weak.servicePassIfOwed(this, Weak.passGate());
-        if (result != null && result.pass != null && !result.pass.deathRecords.isEmpty()) {
-          spawnFinalizerFibers(c0, null, result.pass.deathRecords);
+      if (singleCap && tryAcquireBoundaryPermit()) {
+        try {
+          Weak.requestPass();
+          ThreadCensus.CollectResult result = Weak.servicePassIfOwed(this, Weak.passGate());
+          if (result != null && result.pass != null && !result.pass.deathRecords.isEmpty()) {
+            spawnFinalizerFibers(c0, null, result.pass.deathRecords);
+          }
+        } finally {
+          releaseBoundaryPermit();
         }
       }
       drainFinalizerFibers();
@@ -3268,6 +3490,64 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Boundary-pass permit acquisition (Note [Boundary Pass Owner],
+   * boundlock70): atomically -- under the same {@link RtsLock#LOCK}
+   * section that checks them -- claims the single-capability permit
+   * when this thread owns capability 0 and no capability holds a live
+   * dispatch marker. The permit then spans the census snapshot through
+   * its publish ({@link Weak#servicePassIfOwed} / idle
+   * {@link ThreadCensus#collectRuntime} plus the caller's publish of
+   * retained/death records): while held, bound dispatch admission
+   * ({@link #takeBoundNextLocked}, {@link #deliverPendingToBlockedBound})
+   * and owner dispatch entries ({@link #markDispatchBegin}) by any
+   * other thread refuse, closing the check-then-release window in
+   * which a bound carrier could start dispatching mid-snapshot. No lock
+   * is held across the expensive census itself -- only the permit
+   * field excludes dispatch. Refuses (preserving any owed pass) on
+   * multi-capability schedulers, for non-owners, under any live marker,
+   * and on re-entry by the holder itself (finalizer-dispatch
+   * reentrancy: the outer pass owns the world; the nested boundary
+   * simply preserves its pass for a later boundary). Never blocks.
+   */
+  boolean tryAcquireBoundaryPermit() {
+    Thread self = Thread.currentThread();
+    synchronized (RtsLock.LOCK) {
+      if (!singleCap || caps.isEmpty() || caps.get(0).carrier != self
+          || boundaryPermitHolder != null) {
+        return false;
+      }
+      for (Capability cap : caps) {
+        if (cap.dispatchingFiber != null) {
+          return false;
+        }
+      }
+      boundaryPermitHolder = self;
+      return true;
+    }
+  }
+
+  /**
+   * Release the boundary permit if this thread holds it, and signal
+   * bound carriers (under the same lock, frozen RtsLock -&gt; task-monitor
+   * order) so a carrier refused during the pass retries admission.
+   * Idempotent for non-holders.
+   */
+  void releaseBoundaryPermit() {
+    synchronized (RtsLock.LOCK) {
+      if (boundaryPermitHolder == Thread.currentThread()) {
+        boundaryPermitHolder = null;
+        signalBoundCarriersLocked();
+      }
+    }
+  }
+
+  /** Caller holds {@link RtsLock#LOCK}. True while another thread holds the permit. */
+  private boolean boundaryPermitBlocksLocked() {
+    return boundaryPermitHolder != null
+        && boundaryPermitHolder != Thread.currentThread();
+  }
+
+  /**
    * M1 hook: the production BLOCK-boundary pass-service caller. Runs one
    * stopped-world collection ({@link Weak#servicePassIfOwed}, reusing {@link
    * WeakSnapshotTaker#take} / {@link WeakTrace#runPass} / {@link
@@ -3276,7 +3556,8 @@ public final class Scheduler implements Waker {
    * in {@link #pendingWeakDeaths}).
    *
    * <p>Stopped-world contract: services only single-capability schedulers
-   * (the single owner at the BLOCK boundary; the multi-cap handshake makes
+   * on their owner thread with no live dispatch marker (see
+   * {@link #tryAcquireBoundaryPermit}; the multi-cap handshake makes
    * this a real stop later), and only when {@code blocked} is a
    * well-formed boundary ({@link FiberState#BLOCKED} with a resume
    * descriptor). A multi-cap scheduler, a malformed boundary, or no owed
@@ -3293,17 +3574,22 @@ public final class Scheduler implements Waker {
     if (blocked == null) {
       throw new NullPointerException("serviceBlockBoundaryPass fiber");
     }
-    if (!singleCap) {
+    if (!singleCap || !tryAcquireBoundaryPermit()) {
       return null;
     }
-    if (blocked.state != FiberState.BLOCKED || !Dispatcher.hasResumeNext(blocked.next)) {
-      return null;
+    ThreadCensus.CollectResult result;
+    try {
+      if (blocked.state != FiberState.BLOCKED || !Dispatcher.hasResumeNext(blocked.next)) {
+        return null;
+      }
+      result = Weak.servicePassIfOwed(this, blocked);
+      if (result == null || result.pass == null || result.pass.deathRecords.isEmpty()) {
+        return result;
+      }
+      spawnFinalizerFibers(caps.get(0), null, result.pass.deathRecords);
+    } finally {
+      releaseBoundaryPermit();
     }
-    ThreadCensus.CollectResult result = Weak.servicePassIfOwed(this, blocked);
-    if (result == null || result.pass == null || result.pass.deathRecords.isEmpty()) {
-      return result;
-    }
-    spawnFinalizerFibers(caps.get(0), null, result.pass.deathRecords);
     // w275-s3b: drain synchronously so claimed finalizers cannot be
     // stranded behind the parked fiber or dropped at shutdown.
     drainFinalizerFibers();
@@ -3334,21 +3620,26 @@ public final class Scheduler implements Waker {
     if (c == null || f == null) {
       throw new NullPointerException("serviceYieldBoundaryPass");
     }
-    if (!singleCap) {
+    if (!singleCap || !tryAcquireBoundaryPermit()) {
       return null;
     }
-    if (!Weak.isPendingPass() || !Dispatcher.hasResumeNext(f.next)) {
-      return null;
+    ThreadCensus.CollectResult result;
+    try {
+      if (!Weak.isPendingPass() || !Dispatcher.hasResumeNext(f.next)) {
+        return null;
+      }
+      result = Weak.servicePassIfOwed(this, Weak.passGate());
+      if (result == null || result.pass == null) {
+        return result;
+      }
+      if (result.pass.deathRecords.isEmpty()) {
+        wakeDeadlockedFibers(result, f);
+        return result;
+      }
+      spawnFinalizerFibers(c, f, result.pass.deathRecords);
+    } finally {
+      releaseBoundaryPermit();
     }
-    ThreadCensus.CollectResult result = Weak.servicePassIfOwed(this, Weak.passGate());
-    if (result == null || result.pass == null) {
-      return result;
-    }
-    if (result.pass.deathRecords.isEmpty()) {
-      wakeDeadlockedFibers(result, f);
-      return result;
-    }
-    spawnFinalizerFibers(c, f, result.pass.deathRecords);
     // w275-s3b: run the spawned finalizers now, before the yielding
     // {@code performGC} caller resumes — the queue-ahead ordering alone
     // depended on the driver stepping again (and lost the fibers entirely
@@ -3390,7 +3681,9 @@ public final class Scheduler implements Waker {
     synchronized (RtsLock.LOCK) {
       // Note [Deadlock Raises Only At Idle]: a BLOCK/YIELD-boundary census
       // is not an idle scheduler. While any capability still holds runnable
-      // work (run queue, direct handoff, or an unapplied inbox wake) a
+      // work (run queue, direct handoff, an unapplied inbox wake, or a
+      // live dispatch marker -- a bound carrier mid-dispatch is work its
+      // owner cannot pre-empt) a
       // blocked MVar/STM waiter may yet be woken normally, so raising
       // BlockedIndefinitely here would pre-empt that wakeup (and any
       // weak finalizer the runnable work is about to run). The idle leg
@@ -3399,7 +3692,7 @@ public final class Scheduler implements Waker {
         return false;
       }
       for (Capability cap : caps) {
-        if (!cap.runq.isEmpty() || cap.inboxPending) {
+        if (!cap.runq.isEmpty() || cap.inboxPending || cap.dispatchingFiber != null) {
           return false;
         }
       }
@@ -3496,6 +3789,24 @@ public final class Scheduler implements Waker {
     // null, unpublished, SNAPSHOT_FAILED, or aborted/thrown collect leaves
     // the previous/empty set and must NOT run the raise walk. Return
     // immediately on any non-published collect or collect exception.
+    // boundlock70: the idle census takes the same boundary permit as the
+    // BLOCK/YIELD legs (atomically with owner + no-live-marker), spanning
+    // snapshot and publish below. Without it a dequeued mid-dispatch bound
+    // fiber was invisible to this collect and to the final raise walk:
+    // concurrent census plus spurious BlockedIndefinitely raises on
+    // waiters that fiber was about to wake. Refusal does no census and
+    // no raise; the idle driver retries at its next beat.
+    if (!tryAcquireBoundaryPermit()) {
+      return false;
+    }
+    try {
+      return collectIdleUnderPermit(root, idleRetained);
+    } finally {
+      releaseBoundaryPermit();
+    }
+  }
+
+  private boolean collectIdleUnderPermit(Fiber root, java.util.Set<Fiber> idleRetained) {
     ThreadCensus.CollectResult fresh;
     try {
       fresh = ThreadCensus.collectRuntime(this, root);
@@ -3515,6 +3826,8 @@ public final class Scheduler implements Waker {
       if (spawnFinalizerFibers(caps.get(0), null, fresh.pass.deathRecords) > 0) {
         // w275-s3b: drain at this safe point instead of leaving the
         // fibers for a later step that may never come (idle driver exit).
+        // The holder thread dispatches finalizers under the permit
+        // (nested boundary attempts refuse and preserve their pass).
         drainFinalizerFibers();
         return true;
       }
@@ -3537,9 +3850,18 @@ public final class Scheduler implements Waker {
     lastCensusRetained = java.util.Set.copyOf(idleRetained);
     synchronized (RtsLock.LOCK) {
       // See Note [B3 Handoff Visibility]: a stashed fiber is runnable work,
-      // never a deadlock.
+      // never a deadlock. boundlock70: same live-work legs as
+      // wakeDeadlockedFibers -- any dispatch marker (a mid-dispatch fiber
+      // is work about to wake its waiters) or unapplied inbox also
+      // refuses the raise. (The permit excludes new bound markers while
+      // held; this keeps the walk sound on its own terms.)
       if (directHandoff != null || !caps.get(0).runq.isEmpty()) {
         return true;
+      }
+      for (Capability cap : caps) {
+        if (cap.inboxPending || cap.dispatchingFiber != null) {
+          return true;
+        }
       }
       // ThrowToBlocker senders are never deadlock-raised here (see the
       // matching arm in wakeDeadlockedFibers): they park for the target's
@@ -4050,6 +4372,304 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Bound-carrier dispatch loop (slot boundrun62): run {@code task}'s bound
+   * fiber on its attached carrier until it terminates (DONE/FAULT/
+   * EXIT_REQUEST, returned) or this scheduler stops. Package-private; the
+   * public validated entry is {@code Dispatcher.runBoundCarrier}. Entry
+   * refuses (without mutation) unless {@code task} is attached to a live,
+   * {@code osBound}, scheduler-registered fiber of THIS scheduler, and
+   * claims the loop exactly once ({@link BoundTask#tryClaimCarrierLoop}):
+   * a second entry -- concurrent or sequential -- refuses, so the child
+   * action is never dispatched twice. An unbound or unregistered fiber
+   * fails closed here; there is no unbound fallback dispatch.
+   *
+   * <p>Each turn removes ONLY the bound fiber (direct-handoff stash if it
+   * names it, else its exact run-queue entry on its own capability),
+   * applies the same STM-resume arm as the owner step, then dispatches
+   * through the same per-capability dispatch marker and finish arms as
+   * {@link #runOne} -- minus the two owner-only legs this carrier must
+   * never take: it does not open an {@link OwnerActivity} on a foreign
+   * capability and does not drain that capability's inbox (WE-3; the cap
+   * owner drains at its next step, and wake/throwTo enqueue signals this
+   * carrier under {@link RtsLock#LOCK}). When the fiber is not queued
+   * (BLOCKED on a park, STM-retry, or a taken dispatch marker) the loop
+   * waits on the task signal generation -- never on a Java interrupt,
+   * which delivers nothing (INV-RTS-001). Boundary-pass service stays
+   * with the capability owner's next boundary: this carrier holds the
+   * dispatch marker and is not the owner, so an owed pass is preserved
+   * (never consumed here) and finalizer fibers are never stepped from
+   * here. A non-Error escape from resume/dispatch/finish publishes the
+   * same dispatch fault as an {@code Error} and returns
+   * {@link Abi#FAULT}; only {@code Error} propagates, after publication.
+   */
+  int runBoundTask(BoundTask task) {
+    if (task == null) {
+      throw new NullPointerException("runBoundTask task");
+    }
+    Fiber f = task.boundFiber();
+    synchronized (RtsLock.LOCK) {
+      if (f == null || f.scheduler != this || !f.osBound || boundTasks.get(f) != task) {
+        throw new IllegalStateException("runBoundTask: task is not a registered bound task of this scheduler");
+      }
+      if (!task.tryClaimCarrierLoop()) {
+        throw new IllegalStateException("runBoundTask: carrier loop already claimed");
+      }
+    }
+    int terminal = Abi.DONE;
+    for (;;) {
+      long generation = task.carrierSignalGeneration();
+      Fiber next;
+      synchronized (RtsLock.LOCK) {
+        if (stopped || f.state == FiberState.DONE) {
+          return f.faultMessage() != null ? Abi.FAULT : terminal;
+        }
+        next = takeBoundNextLocked(task);
+      }
+      if (next == null) {
+        // A throwTo enqueued while this fiber was dispatching stays
+        // pending on the fiber (owner defers, see applyThrowToMessage);
+        // if the dispatch then returned BLOCK, nobody is queued to
+        // deliver it. Deliver it here, on the carrier, before waiting.
+        if (deliverPendingToBlockedBound(f)) {
+          continue;
+        }
+        task.awaitCarrierSignal(generation);
+        continue;
+      }
+      Capability cap = caps.get(f.capId);
+      int st;
+      try {
+        StmTxn.Outcome resumed = resumeStm(f);
+        if (resumed == StmTxn.Outcome.RETRY) {
+          continue;
+        }
+        if (resumed == StmTxn.Outcome.COMMITTED
+            || resumed == StmTxn.Outcome.ABORTED
+            || resumed == StmTxn.Outcome.CONFLICT) {
+          synchronized (RtsLock.LOCK) {
+            enqueueLocked(f);
+          }
+          continue;
+        }
+        st = dispatchBoundOnce(f);
+      } catch (Error error) {
+        boundDispatchFaultSlow(f, error);
+        throw error;
+      } catch (Throwable failure) {
+        boundDispatchFaultSlow(f, failure);
+        return Abi.FAULT;
+      } finally {
+        markDispatchEnd(cap, f);
+      }
+      terminal = st;
+      if (st == Abi.DONE || st == Abi.FAULT || st == Abi.EXIT_REQUEST) {
+        return st;
+      }
+    }
+  }
+
+  /**
+   * Carrier-side pending delivery at the BLOCK transition (Note [Bound
+   * carrier handoff]): a throwTo that arrived while the bound fiber was
+   * dispatching was left pending by the owner (the carrier owns the stack
+   * -- no unlocked delivery), and the dispatch then returned BLOCK, so the
+   * fiber is off-queue BLOCKED with work pending and nothing signalled to
+   * run it. Claim the dispatch marker and deliver under
+   * {@link RtsLock#LOCK} on this carrier -- atomically against the owner's
+   * enqueue-then-dispatching-check, so the request is delivered exactly
+   * once (by the carrier here, or by the owner after the marker clears) --
+   * and requeue the fiber for this carrier when the raise cleared the
+   * wait (READY, no wait token). A linked pending wake (BLOCKED with its
+   * token) stays parked for its wake, which enqueues and signals; the
+   * raised exception is then delivered at the dispatch safe point.
+   * Returns true iff the fiber was requeued.
+   */
+  private boolean deliverPendingToBlockedBound(Fiber f) {
+    synchronized (RtsLock.LOCK) {
+      if (stopped || f.state != FiberState.BLOCKED) {
+        return false;
+      }
+      Capability cap = caps.get(f.capId);
+      if (cap.dispatchingFiber != null || boundaryPermitBlocksLocked()
+          || !AsyncHarness.deliverable(f)) {
+        return false;
+      }
+      cap.dispatchingFiber = f;
+      try {
+        int st = harnessOf(f).tryDeliver(f, "bound-block-pending");
+        if (st == Abi.RAISE && f.waitToken == null && f.state == FiberState.READY) {
+          enqueueLocked(f);
+          return true;
+        }
+        return false;
+      } finally {
+        if (cap.dispatchingFiber == f) {
+          cap.dispatchingFiber = null;
+        }
+      }
+    }
+  }
+
+  /** Caller holds {@link RtsLock#LOCK}. Removes ONLY the bound fiber, or null. */
+  private Fiber takeBoundNextLocked(BoundTask task) {
+    Fiber f = task.boundFiber();
+    // Note [Bound carrier handoff]
+    // Reserve and dequeue under one lock. If another fiber owns this
+    // capability, keep the child queued. Sampling the signal generation
+    // before the lock covers a release racing the transition to wait.
+    Capability cap = caps.get(f.capId);
+    // boundlock70: a live boundary permit (another thread's stopped-world
+    // snapshot-to-publish span) excludes new bound dispatch; the caller
+    // waits on its signal generation and release signals it to retry.
+    if (cap.dispatchingFiber != null || boundaryPermitBlocksLocked()) return null;
+    if (directHandoff == f) {
+      directHandoff = null;
+    } else if (!cap.runq.remove(f)) {
+      return null;
+    }
+    cap.dispatchingFiber = f;
+    f.runQueueCap = -1;
+    return f;
+  }
+
+  // See Note [Bound carrier handoff]. The caller holds the dispatch
+  // marker through resumption, dispatch and publication.
+  private int dispatchBoundOnce(Fiber f) {
+    Capability c = caps.get(f.capId);
+    String foreignFault = f.faultMessage();
+    if (foreignFault != null) {
+      boundForeignFaultSlow(c, f, foreignFault);
+      return Abi.FAULT;
+    }
+    f.next = f.next == null ? Stop.frame(0, 0) : f.next;
+    int st;
+    try {
+      st = Dispatcher.run(f);
+    } catch (Exception e) {
+      boundDispatchFaultSlow(f, e);
+      return Abi.FAULT;
+    }
+    boundFinishSlow(c, f, st);
+    // No boundary-pass service here: this carrier holds the dispatch
+    // marker and is not the capability owner, so servicing would run a
+    // census concurrently with the owner while the finalizer drain
+    // refuses on the live marker. The owed pass is preserved for the
+    // owner's next boundary (see tryAcquireBoundaryPermit).
+    return st;
+  }
+
+  /** Foreign-fault arm for bound dispatch: {@link #runOneForeignFaultSlow} minus the owner inbox drain. */
+  private void boundForeignFaultSlow(Capability c, Fiber f, String foreignFault) {
+    System.err.println("ghc-jvm: fault: " + foreignFault);
+    exitStatus = Abi.EXIT_FAULT;
+    recordRootStatus(f, Abi.FAULT);
+    synchronized (RtsLock.LOCK) {
+      publishDoneLocked(f);
+      if (recordTrace) {
+        trace.add("fault " + f.id);
+      }
+    }
+    f.revertOwnedBlackholes();
+    ackThrowers(f, "dead");
+  }
+
+  /** Dispatch-fault arm for bound dispatch: {@link #runOneDispatchFaultSlow} minus the owner inbox drain. */
+  private void boundDispatchFaultSlow(Fiber f, Throwable e) {
+    String msg = String.valueOf(e);
+    System.err.println("ghc-jvm: fault: " + msg);
+    f.fault(msg);
+    exitStatus = Abi.EXIT_FAULT;
+    recordRootStatus(f, Abi.FAULT);
+    synchronized (RtsLock.LOCK) {
+      publishDoneLocked(f);
+      if (recordTrace) {
+        trace.add("fault " + f.id);
+      }
+    }
+    f.revertOwnedBlackholes();
+    ackThrowers(f, "dead");
+  }
+
+  /**
+   * Post-dispatch finish for bound dispatch: {@link #runOneFinishSlow}
+   * verbatim minus the owner inbox drains and the YIELD/BLOCK boundary
+   * pass service (see {@link #runBoundTask} gap note). The YIELD arm
+   * requeues the bound fiber itself -- {@link #ready} would refuse it on
+   * this foreign carrier -- under the same state checks as the fused
+   * fast-path epilogue.
+   */
+  private void boundFinishSlow(Capability c, Fiber f, int st) {
+    recordRootStatus(f, st);
+    if (st == Abi.DONE || st == Abi.FAULT || st == Abi.EXIT_REQUEST) {
+      boolean fastRt = fastRuntimeAtInit || isFastRuntime();
+      if ((st == Abi.FAULT || st == Abi.EXIT_REQUEST) && fastRt) {
+        f.revertOwnedBlackholes();
+      }
+      synchronized (RtsLock.LOCK) {
+        publishDoneLocked(f);
+        if (fastRt) {
+          f.releaseDoneStorage();
+        }
+      }
+    }
+    if (st == Abi.YIELD) {
+      synchronized (RtsLock.LOCK) {
+        boolean refused = f.state == FiberState.DONE
+            || f.state == FiberState.BLOCKED
+            || f.waitToken != null;
+        if (!refused) {
+          enqueueLocked(f);
+        }
+        if (recordTrace) {
+          trace.add(refused ? "ready-refuse-yield " + f.id : "yield " + f.id);
+        }
+      }
+    } else if (st == Abi.BLOCK) {
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("block " + f.id);
+        }
+      }
+    } else if (st == Abi.DONE) {
+      synchronized (RtsLock.LOCK) {
+        f.state = FiberState.DONE;
+        bumpThreadCensusLocked();
+        if (recordTrace) {
+          trace.add("done " + f.id);
+        }
+      }
+      ackThrowers(f, "dead");
+      maybeRecycleCarrier(f);
+    } else if (st == Abi.FAULT) {
+      synchronized (RtsLock.LOCK) {
+        f.state = FiberState.DONE;
+        bumpThreadCensusLocked();
+        if (recordTrace) {
+          trace.add("fault " + f.id);
+        }
+      }
+      f.revertOwnedBlackholes();
+      ackThrowers(f, "dead");
+    } else if (st == Abi.EXIT_REQUEST) {
+      synchronized (RtsLock.LOCK) {
+        f.state = FiberState.DONE;
+        bumpThreadCensusLocked();
+        if (recordTrace) {
+          trace.add("exit-request " + f.id);
+        }
+      }
+      f.revertOwnedBlackholes();
+      ackThrowers(f, "dead");
+    } else {
+      if (recordTrace) {
+        synchronized (RtsLock.LOCK) {
+          trace.add("status " + st + " " + f.id);
+        }
+      }
+    }
+  }
+
+  /**
    * Take the stashed direct-handoff fiber, if any (See Note [B3 Direct
    * Handoff Slot]). The stashed fiber arrives off-queue ({@code
    * runQueueCap} already {@code -1}), exactly like a {@link
@@ -4117,7 +4737,16 @@ public final class Scheduler implements Waker {
       // owner activity). Saves one begin/close pair per inbox-pending
       // turn and one dequeue/restore per occupied-record turn on
       // wake-heavy rings.
-      if (c.inboxPending || pendingMigrationCount != 0 || c.dispatchingFiber != null) {
+      if (c.inboxPending || pendingMigrationCount != 0 || c.dispatchingFiber != null
+          || boundaryPermitBlocksLocked()) {
+        return null;
+      }
+      // Bound-carrier affinity (read-only peek under this same lock
+      // section): a bound candidate queued for another carrier declines
+      // the fast path untouched; the slow path's takeNext skips it in
+      // place and finds the first eligible fiber instead.
+      Fiber peek = directHandoff != null ? directHandoff : c.runq.peekFirst();
+      if (peek != null && !eligibleOnCurrentCarrierLocked(peek)) {
         return null;
       }
       OwnerActivity act = OwnerActivity.begin(this, c);
@@ -4248,6 +4877,7 @@ public final class Scheduler implements Waker {
       synchronized (RtsLock.LOCK) {
         if (c.dispatchingFiber == f) {
           c.dispatchingFiber = null;
+          signalBoundCarriersLocked();
         }
         recordRootStatusLocked(f, st);
         // See Note [Fused Yield Requeue]: already under RtsLock.LOCK.
@@ -4435,6 +5065,7 @@ public final class Scheduler implements Waker {
         synchronized (RtsLock.LOCK) {
           if (c.dispatchingFiber == f) {
             c.dispatchingFiber = null;
+            signalBoundCarriersLocked();
           }
           recordRootStatusLocked(f, st);
           // See Note [Fused Yield Requeue]: already under RtsLock.LOCK.
@@ -4517,6 +5148,7 @@ public final class Scheduler implements Waker {
     synchronized (RtsLock.LOCK) {
       if (c.dispatchingFiber == f) {
         c.dispatchingFiber = null;
+        signalBoundCarriersLocked();
       }
       // Goal 0024 D1: raw root status before publish, exactly as in runOne.
       recordRootStatusLocked(f, Abi.DONE);
@@ -4589,6 +5221,7 @@ public final class Scheduler implements Waker {
         // Read] in RtsSwitchPoints): self-equality only, verdict-identical.
         || c.carrierOpaque() != self
         || c.dispatchingFiber != null
+        || boundaryPermitBlocksLocked()
         || c.inboxPending
         || pendingMigrationCount != 0
         || ((c.ingressTick + 1) & 63) == 1
@@ -4602,6 +5235,13 @@ public final class Scheduler implements Waker {
     // See Note [B3 Direct Handoff Slot]: the stash is consumed before the
     // run queue (it was logically enqueued first); the existing fault/STM
     // checks below validate it uniformly.
+    // Bound-carrier affinity (read-only peek; caller holds RtsLock): a
+    // bound candidate for another carrier ends the batch untouched --
+    // never dequeued here; the next slow-path step skips it in place.
+    Fiber peek = directHandoff != null ? directHandoff : c.runq.peekFirst();
+    if (peek != null && !eligibleOnCurrentCarrierLocked(peek)) {
+      return null;
+    }
     Fiber cand = takeHandoffLocked();
     if (cand == null) {
       cand = c.runq.pollFirst();
@@ -5341,7 +5981,12 @@ public final class Scheduler implements Waker {
     try {
       AsyncReq mine = h.throwTo(target, ex, throwToSource(sender), sender);
       boolean deliveredNow = false;
-      if (AsyncHarness.deliverable(target)) {
+      // Bound dispatching target: pending stays on the fiber and the
+      // carrier delivers it at its safe point or BLOCK transition,
+      // releasing the sender there (TD-1) -- never unwind its stack
+      // from this owner thread while the carrier runs it unlocked.
+      boolean dispatchingBound = target.osBound && isDispatchingFiber(target);
+      if (!dispatchingBound && AsyncHarness.deliverable(target)) {
         boolean wasBlocked = target.blockedOn != null;
         int st = h.tryDeliver(target, "throwto");
         if (st == Abi.RAISE) {
@@ -5444,6 +6089,11 @@ public final class Scheduler implements Waker {
         || sender.scheduler != this
         || sender.blockedOn != null
         || target.deliveringAsync
+        // Bound dispatching target: the carrier owns the stack; commit
+        // no raise here (unlocked delivery). Decline to the slow path,
+        // which enqueues pending only; the carrier delivers at its
+        // safe point or BLOCK transition (see Note [Bound carrier handoff]).
+        || (target.osBound && c.dispatchingFiber == target)
         || target.raised != null
         || target.deferredAsync != null
         || target.hasPendingAsync()
@@ -5792,23 +6442,180 @@ public final class Scheduler implements Waker {
   }
 
   /**
+   * Bounded bound-carrier quiescence for shutdown (bound-stop68): wait,
+   * joins only, until no live non-self bound carrier remains registered
+   * in {@link #boundTasks} or one total {@code budgetNanos} deadline
+   * expires. A parked carrier wakes on the per-pass
+   * {@link #signalBoundCarriersLocked()} and exits at its loop top
+   * ({@code stopped} is already set by the caller); a dispatching
+   * carrier exits after its current dispatch returns. Never interrupts
+   * a carrier (an interrupt is not Haskell delivery, INV-RTS-001, and
+   * {@code awaitCarrierSignal} consumes it as a spurious wake), never
+   * joins the calling thread (the startup main carrier is registered
+   * for the whole run), and never blocks under {@link RtsLock#LOCK} or
+   * any task monitor: snapshots and signals happen in brief locked
+   * sections (frozen RtsLock -&gt; monitor order) and every join happens
+   * lock-free, so a carrier needing the lock at its loop top, finish,
+   * or exit-unregister always progresses. Refuses immediately (false,
+   * no join) when the calling thread is itself mid-dispatch, even
+   * when no other carrier is live -- an owned
+   * dispatcher never blocks: a bound fiber dispatching on this thread,
+   * or any dispatch marker on a capability this thread carries. A
+   * non-positive budget only snapshots. Re-snapshots after every pass
+   * because a dispatching carrier can fork a new bound carrier
+   * mid-quiescence. An interrupt of the joining thread restores the
+   * interrupt flag and aborts as not-quiesced; no retry loop. Records
+   * the outcome in {@link #shutdownBoundQuiesced} /
+   * {@link #shutdownLiveBoundCarriers} for {@code Main}'s finalizer
+   * gate. Package-private for {@code Main} and its checks.
+   */
+  boolean quiesceBoundCarriers(long budgetNanos) {
+    Thread self = Thread.currentThread();
+    long deadline = System.nanoTime() + Math.max(0L, budgetNanos);
+    for (;;) {
+      List<Thread> live;
+      boolean selfDispatching;
+      synchronized (RtsLock.LOCK) {
+        selfDispatching = selfDispatchingLocked(self);
+        live = liveBoundCarriersLocked(self);
+        if (!live.isEmpty() && !selfDispatching) {
+          signalBoundCarriersLocked();
+        }
+      }
+      if (selfDispatching) {
+        // Checked before the empty-live fast path: mid-dispatch refusal
+        // is immediate even when no other carrier is live (the caller
+        // itself is excluded from {@code live}), so a reentrant
+        // shutdown from dispatch never proceeds to sweep its own fiber.
+        recordBoundQuiescence(false, live);
+        return false;
+      }
+      if (live.isEmpty()) {
+        recordBoundQuiescence(true, live);
+        return true;
+      }
+      if (deadline - System.nanoTime() <= 0L) {
+        recordBoundQuiescence(false, live);
+        return false;
+      }
+      for (Thread carrier : live) {
+        long remaining = deadline - System.nanoTime();
+        if (remaining <= 0L || !carrier.isAlive()) {
+          continue;
+        }
+        try {
+          carrier.join(remaining / 1_000_000L, (int) (remaining % 1_000_000L));
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          recordBoundQuiescence(false, live);
+          return false;
+        }
+      }
+    }
+  }
+
+  /** Caller holds {@link RtsLock#LOCK}. True when this thread is mid-dispatch. */
+  private boolean selfDispatchingLocked(Thread self) {
+    for (Capability cap : caps) {
+      Fiber dispatching = cap.dispatchingFiber;
+      if (dispatching == null) {
+        continue;
+      }
+      if (cap.carrier == self) {
+        return true;
+      }
+      BoundTask task = boundTasks.get(dispatching);
+      if (task != null && task.boundCarrier() == self) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Distinct live bound carriers other than {@code self}. Caller holds
+   * {@link RtsLock#LOCK}. Dead-but-registered and created-but-unstarted
+   * ({@code !isAlive()}) associations are already quiesced.
+   */
+  private List<Thread> liveBoundCarriersLocked(Thread self) {
+    List<Thread> live = new ArrayList<>();
+    for (BoundTask task : boundTasks.values()) {
+      Thread carrier = task.boundCarrier();
+      if (carrier == null || carrier == self || !carrier.isAlive()) {
+        continue;
+      }
+      boolean seen = false;
+      for (Thread known : live) {
+        if (known == carrier) {
+          seen = true;
+          break;
+        }
+      }
+      if (!seen) {
+        live.add(carrier);
+      }
+    }
+    return live;
+  }
+
+  /** Publish the quiescence outcome; names first so readers see a coherent pair. */
+  private void recordBoundQuiescence(boolean quiesced, List<Thread> live) {
+    List<String> names = new ArrayList<>(live.size());
+    for (Thread carrier : live) {
+      names.add(carrier.getName());
+    }
+    shutdownLiveBoundCarriers = List.copyOf(names);
+    shutdownBoundQuiesced = quiesced;
+  }
+
+  /** True exactly when the last {@link #quiesceBoundCarriers(long)} found no live non-self bound carrier. */
+  boolean shutdownBoundQuiesced() {
+    return shutdownBoundQuiesced;
+  }
+
+  /**
+   * Names of the live non-self bound carriers at the last refused
+   * quiescence; empty after a self-dispatch refusal (the caller is
+   * excluded) and after a successful quiescence.
+   */
+  List<String> shutdownLiveBoundCarriers() {
+    return shutdownLiveBoundCarriers;
+  }
+
+  /**
    * Stop the scheduler. Applies every undrained inbox message (WE-3), then
    * settles every registered non-DONE fiber (O2-6). Does not drop undrained
    * messages after the final drain.
+   *
+   * <p>Bound-stop68 order: {@code stopped} + an early carrier signal,
+   * the lane detaches (they may wake a carrier in a native wait), then
+   * bounded bound-carrier quiescence -- no census or global finalizer
+   * runs while a live bound carrier may still dispatch Haskell state.
+   * Only a quiesced shutdown takes {@link #drainFinalizersAtShutdown()}
+   * at all (staged spawn, forced census leg, bounded drain); on
+   * refusal staged deaths and the owed pass are left untouched, so
+   * no finalizer re-enters while a carrier may still dispatch. A
+   * wedged carrier is left to retire at its next safe point (loop-top
+   * {@code stopped||DONE}) and is recorded for {@code Main}'s gate,
+   * never force-stopped. A second quiescence after the finalizer
+   * drain catches a bound fork spawned by a finalizer fiber.
    */
   public void shutdown() {
     // Wave 19 Track 4: shutdown (like SIGINT delivery) must break unbounded
     // loops promptly: invalidate before settling any fiber.
     RtsSwitchPoints.invalidateSingleFiberUnbounded();
     stopped = true;
-    // w275-s3b: settle weak finalizers before any detach or DONE sweep
-    // can drop them (forced pass + bounded synchronous drain; see
-    // {@link #drainFinalizersAtShutdown} for the honest limits).
-    drainFinalizersAtShutdown();
+    synchronized (RtsLock.LOCK) {
+      signalBoundCarriersLocked();
+    }
     FdWaitOps.detach(this);
     SafeIoOps.detach(this);
     OpenRequestOps.detach(this);
     OfdWaitOps.detach(this);
+    ProcessWaitOps.detach(this);
+    SemaphoreWaitOps.detach(this);
+    signalIngress.close();
+    SignalWaitOps.detach(this);
     // D-126: the strerror lane keeps no waiter past shutdown either.
     StrerrorOps.detachScheduler(this);
     if (timers != null) {
@@ -5820,6 +6627,33 @@ public final class Scheduler implements Waker {
       } catch (java.io.IOException ignored) {
         // best-effort
       }
+    }
+    // bound-stop68: live bound carriers quiesce before any census or
+    // finalizer leg (w275-s3b settlement below keeps its semantics on
+    // the quiesced path and is skipped entirely -- staged deaths and
+    // the owed pass untouched -- when a carrier is wedged in native
+    // code or the caller is itself mid-dispatch).
+    boolean boundQuiesced = quiesceBoundCarriers(BOUND_CARRIER_QUIESCE_BUDGET_NANOS);
+    if (boundQuiesced) {
+      drainFinalizersAtShutdown();
+      boundQuiesced = quiesceBoundCarriers(BOUND_CARRIER_QUIESCE_BUDGET_NANOS);
+    }
+    if (!boundQuiesced) {
+      // boundlock70: a live bound carrier refused quiescence and may
+      // still be inside dispatch/native code mutating its bound fiber.
+      // The sweep below would mark that fiber DONE and clear its
+      // waits/queues concurrently, then the carrier would resume
+      // Haskell execution after shutdown returns. Skip the teardown
+      // sweep entirely: fibers, queues, and waits stay coherent for
+      // the carrier to observe stopped at its loop top and retire on
+      // its own thread (recorded for Main's gate, never force-stopped).
+      // A refusal here implies live non-self carriers, or a
+      // reentrant mid-dispatch caller (quiescence refuses
+      // self-dispatch even when no other carrier is live).
+      synchronized (RtsLock.LOCK) {
+        signalBoundCarriersLocked();
+      }
+      return;
     }
     for (Capability c : caps) {
       drainOwnerInbox(c);
@@ -5873,6 +6707,11 @@ public final class Scheduler implements Waker {
       directHandoff = null;
       // w275-s3b: no finalizer fiber outlives the sweep either.
       weakFamily.clear();
+      // Bound cleanup: wake every suspended bound carrier; its loop
+      // re-checks under this lock, observes stopped/DONE, and returns
+      // into its forkOS_exit bracket (detach + unregister) on its own
+      // carrier thread. No carrier is interrupted or joined here.
+      signalBoundCarriersLocked();
       if (recordTrace) {
         trace.add("shutdown");
       }

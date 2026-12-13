@@ -75,7 +75,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * the bounded Hello default path; full siginfo support is OWED and no
  * sentinel-compat beyond that path is claimed. The runHandlers-table
  * bridge, the signal-store binding, and the Admission/Codegen row/leg are
- * integrator-owned and are not stubbed here: this helper stops at bytes.
+ * integrator-owned and are not stubbed here: this helper stops at bytes —
+ * plus the one sigsuspend dispatch: every delivered payload is forwarded
+ * to {@code SignalWaitOps.onDeliveredBytes} at the read site, so
+ * {@code sigsuspend} waiters wake only from genuinely
+ * drained deliveries, never from a timer or a synthetic post.
  * Every drained byte is range-gated to a plausible signo ({@code
  * 1..nsig()-1}) before delivery; a corrupt byte refuses loudly instead
  * of crossing to the bridge.
@@ -631,6 +635,12 @@ public final class SignalIngressDrain {
       // applies the payload, so timeout/Ctrl-C never hangs a loop that
       // skipped its fuel checks while the guard held.
       RtsSwitchPoints.invalidateSingleFiberUnbounded();
+      // Single ingress -> sigsuspend-waiter dispatch point: only bytes
+      // actually drained from the pipe reach SignalWaitOps, exactly once,
+      // here. The integrator's owner drain loop must NOT re-feed the
+      // payload to SignalWaitOps (settled edges would refuse the echo as
+      // stale); this call is the whole bridge.
+      SignalWaitOps.onDeliveredBytes(bytes);
       return Outcome.delivered(bytes);
     }
     if (rrc == 0) {
