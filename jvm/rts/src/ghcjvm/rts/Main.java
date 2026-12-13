@@ -1528,6 +1528,66 @@ public final class Main {
             }
           }
         }
+        // Root183: a direct-main uncaught lazy ErrorCall reaches Java with
+        // its [Char] field unevaluated, so TopHandler.report alone renders
+        // only the type line. Fork the existing adjustor terminal code,
+        // which ENTERs spine/head cells as scheduled work under its
+        // retained frame and publishes exactly once, as a fresh root on
+        // this live session after the snapshot and post-main flush above,
+        // and drive it with the shared shutdown drive. Publication
+        // initializes frame+payload under RtsLock before any dispatch; the
+        // drive runs outside the lock and honors the remaining step cap
+        // and the exit-request identity (overtake/safe-exit) exactly like
+        // the flush. A published terminal request wins the existing
+        // mapIoOutcome precedence, so the report prints once; any failure
+        // or cap exhaustion leaves o.exitRequest null and falls through to
+        // the single fallback print there, with the breach kept visible as
+        // a cleanup diagnostic and the main status preserved.
+        if (ownedBySelf(s)
+            && o.saved
+            && o.uncaught
+            && o.loopCause == null
+            && !o.guardBreach
+            && o.fault == null
+            && o.exitCode == null
+            && s.exitRequest == null
+            && d.steps < stepCap
+            && hasLazyErrorCallMessage(o.payload)) {
+          DriveState td = new DriveState();
+          td.steps = d.steps;
+          try {
+            Fiber tf;
+            synchronized (RtsLock.LOCK) {
+              MallocOps.AdjustorTerminalCode code =
+                  MallocOps.newAdjustorTerminalCode(HsException.USER);
+              tf = s.newRoot(0, fuel, stackLimit, checking, code.frame(), false);
+              if (tf.reserve(0, 2)) {
+                tf.pushInfo(code.frame());
+                tf.writeHandoffRef0(o.payload);
+                tf.next =
+                    (o.payload instanceof Thunk || o.payload instanceof ApStack)
+                        ? ReEnter.frame()
+                        : code.frame();
+              } else {
+                // No silent fallback publication: disarm to an inert Stop
+                // root so mapIoOutcome prints the type-line fallback once.
+                tf.next = Stop.frame(0, 0);
+              }
+            }
+            driveFlushLoop(s, tf, d, td, stepCap, stopOnRootDone, null);
+            if (flushBreach(td.steps >= stepCap, d, td, tf, stopOnRootDone, s)) {
+              o.cleanupDiags.add("lazy ErrorCall terminal step cap exhausted");
+            } else if (s.exitRequest != null
+                && s.exitRequest.kind() == RuntimeExitControl.Kind.EXIT
+                && s.exitRequest.value() == TopHandler.EXIT_UNCAUGHT) {
+              // The terminal printed the uncaught record; keep the -xc CCS
+              // backtrace behind it exactly as the uncaught mapping arm does.
+              ProfReportEmitter.emitUncaughtToStderr(f);
+            }
+          } catch (Throwable t) {
+            o.cleanupDiags.add("lazy ErrorCall terminal failed: " + t);
+          }
+        }
       } finally {
         boolean owned = ownedBySelf(s);
         o.owned = owned;
@@ -1888,6 +1948,40 @@ public final class Main {
     o.uncaught = TopHandler.isUncaughtHaskell(f);
     o.payload = f.raised == null ? null : f.raised.payload();
     o.exitCode = o.uncaught ? TopHandler.exitCode(o.payload, s) : null;
+  }
+
+  /**
+   * Exact lazy-payload detection for the Root183 terminal fork: the payload
+   * resolves through evaluated-thunk/{@code SomeException} layers (the same
+   * bounded chase {@code TopHandler} uses for display) to an {@code ErrorCall}
+   * whose {@code String} field is present but not yet materialized. Pure
+   * inspection only: nothing here forces a cell, so materialized messages,
+   * unreadable fields, exit codes, and every non-{@code ErrorCall} payload
+   * keep the existing single-print mapping untouched.
+   */
+  private static boolean hasLazyErrorCallMessage(Object payload) {
+    try {
+      return hasLazyErrorCallMessage0(payload);
+    } catch (RuntimeException unreadable) {
+      return false;
+    }
+  }
+
+  private static boolean hasLazyErrorCallMessage0(Object payload) {
+    Object cur = TopHandler.chaseEvaluatedThunk(payload);
+    for (int layer = 0; layer < 4; layer++) {
+      Object next = TopHandler.chaseEvaluatedThunk(MallocOps.unwrapSomeException(cur));
+      if (next == cur) {
+        break;
+      }
+      cur = next;
+    }
+    if (!(cur instanceof Con con) || con.info == null
+        || !TopHandler.isErrorCallName(con.info.name)) {
+      return false;
+    }
+    Object field = TopHandler.errorCallField(con);
+    return field != null && TopHandler.materializedHsString(field) == null;
   }
 
   /**
