@@ -1841,10 +1841,13 @@ dynamicTooArgRefusal a
 -- dumps have no phase in source capture, so they stay refused
 -- rather than being accepted vacuously.  @T20030_test6@
 -- evidences @-v1@ (its golden is the twelve @Compiling@ lines).
--- Capture already defaults to @-v0@ ahead of the forwarded flags
--- (@GHC.Driver.MstgCapture@), so a forwarded level restates or
--- overrides that default through the ordinary flag path, in argv
--- order, rather than being dropped or special-cased.
+-- Capture defaults to @-v0@ ahead of the forwarded flags
+-- (@GHC.Driver.MstgCapture@), and the @--make@ link lane in
+-- 'makeMain' prepends @-v1@ to 'ccFrontendFlags' ahead of the
+-- forwarded flags, so the prepended level overrides capture's
+-- quiet default while a forwarded level still restates or
+-- overrides it last in argv order through the ordinary flag
+-- path, rather than being dropped or special-cased.
 --
 -- @-w@ (exact spelling only; @-ww@, @-w\<payload\>@, ... refuse as
 -- unknown flags) likewise forwards through 'ccFrontendFlags' into
@@ -3850,7 +3853,16 @@ makeMain mroot raw = do
       let localNames = map modName topo
           waveInput = [(modName i, [d | d <- modImports i, d `elem` localNames]) | i <- topo]
       _ <- eitherOrRefuse (scheduleWaves jobs waveInput)
-      modules <- captureSources cfg {ccIncludeDirs = searchDirs} (map modPath topo) >>= eitherOrRefuse
+      -- Stock @ghc-bin@ @Main.main'@ sets verbosity 1 before
+      -- @parseDynamicFlags@ for make mode, so this non-compile-only
+      -- link lane prepends @-v1@ to the forwarded frontend flags:
+      -- capture's quiet @-v0@ base is parsed first, the prepended
+      -- @-v1@ next, and any explicit user @-v@ last, so the last
+      -- explicit level wins exactly as upstream parses it. The
+      -- @-no-link@ capture still loads through the batch messager,
+      -- whose @Compiling@ lines gate on verbosity >= 1, so the
+      -- real progress bytes reach stderr ahead of diagnostics.
+      modules <- captureSources cfg {ccIncludeDirs = searchDirs, ccFrontendFlags = "-v1" : ccFrontendFlags cfg} (map modPath topo) >>= eitherOrRefuse
       let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
           opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
       arts <- if bootAppMode
