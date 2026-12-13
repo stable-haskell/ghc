@@ -1117,19 +1117,34 @@ def _exe_fingerprint(exe, boot_docs, closure_docs, extra_docs=(), th_missing=(),
     where the ``--boot-jar`` companion route is used -- the companion
     jar's SHA-256 (``boot_docs`` then contributes no entries because
     the boot documents are not inputs; the jar bytes cover them).
-    Schema 3: digests stamped unbounded (schema 2) never match, so
-    existing archives rebuild exactly once under the climit79
-    CPU/wall/heap bounds, which are also fingerprint entries.
+    Schema 4 binds the archive recipe and the staged RTS tree. Standalone
+    document-to-library builds without a runtime use a separate namespace,
+    so they cannot populate a Pixel cache for a specific runtime.
     """
     entries: list[tuple[str, str, str]] = [
         ("exe_ghc", Path(exe).name, _sha_file(Path(exe))),
+        ("builder", "closure", _sha_file(Path(__file__))),
         ("rts_abi", PRODUCTION_RTS_ABI, ""),
         # Note [climit79 production compile bounds]: archives built
         # unbounded (legacy 1800 s wall, no CPU/heap cap) never digest-
-        # match a bounded compile; schema 3 rebuilds exactly once.
+        # match a bounded compile.
         ("compile_cpu_secs", str(EXE_CPU_LIMIT_SECS), ""),
         ("compile_wall_secs", str(EXE_WALL_LIMIT_SECS), ""),
         ("rts_heap", EXE_RTS_HEAP_LIMIT, "")]
+    rts = os.environ.get("GHC_JVM_RTS_CLASSES", "")
+    if not rts and Path(exe).parent.name == "bin":
+        installed = Path(exe).parent.parent / "libexec/ghc-jvm"
+        if installed.is_dir():
+            rts = str(installed / "rts-classes")
+    if rts:
+        from unified_testsuite_argv import _walk_files
+        root = Path(rts)
+        paths = _walk_files(root, "GHC_JVM_RTS_CLASSES")
+        if "ghcjvm/rts/JarMain.class" not in paths:
+            raise ValueError("GHC_JVM_RTS_CLASSES lacks ghcjvm/rts/JarMain.class")
+        entries.extend(("rts_file", name, _sha_file(root / name)) for name in paths)
+    else:
+        entries.append(("rts_unstaged", "", ""))
     if production_boot_jar is not None:
         boot = Path(production_boot_jar)
         entries.append(("production_boot_jar", boot.name, _sha_file(boot)))
@@ -1140,7 +1155,7 @@ def _exe_fingerprint(exe, boot_docs, closure_docs, extra_docs=(), th_missing=(),
             entries.append((role, path.name, _sha_file(path)))
     entries.extend(("th_missing", str(stem), "") for stem in th_missing)
     digest = hashlib.sha256()
-    digest.update(b"closure-fingerprint-exe-3\0")
+    digest.update(b"closure-fingerprint-exe-4\0")
     for role, name, file_sha in sorted(entries):
         digest.update(f"{role}\0{name}\0{file_sha}\n".encode("utf-8"))
     return digest.hexdigest()
@@ -1532,10 +1547,15 @@ def main() -> int:
                   "regenerate the documents at jstg "
                   f"{'/'.join(EXE_ACCEPTED_JSTG_VERSIONS)}; refusing", file=sys.stderr)
             return 1
-        fingerprint = _exe_fingerprint(
-            exe_path, effective_boot_docs, closure_docs, th_only,
-            th_missing=th_missing,
-            production_boot_jar=production_boot_jar)
+        try:
+            fingerprint = _exe_fingerprint(
+                exe_path, effective_boot_docs, closure_docs, th_only,
+                th_missing=th_missing,
+                production_boot_jar=production_boot_jar)
+        except (OSError, ValueError, ImportError) as exc:
+            print(f"closure-archive: cannot fingerprint production inputs: {exc}",
+                  file=sys.stderr)
+            return 1
     else:
         index = prefix / "share/ghc-jvm/bootlib.index.json"
         fingerprint = _fingerprint(compiler_jar, rts_jar, bcprov_jar, index, boot_docs, closure_docs, th_only, th_missing=th_missing)
