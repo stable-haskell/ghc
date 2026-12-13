@@ -101,11 +101,19 @@ STAGE2_GHC_BIN := $(BUILD)/stage2/ghc
 DET_DIR := $(BUILD)/dist-stage2-deterministic
 DET_BIN := $(BUILD)/stage2-deterministic/ghcd
 DET_GHC_BIN := $(BUILD)/stage2-deterministic/ghc
-# Stage1 libdir/hc-pkg for true self-host (Note [Stage2 self-host]):
-# the pinned frontend libdir stage1 was linked against, and the
-# ghc-pkg of that same distribution (<libdir>/../../../bin/ghc-pkg).
+# Note [Oracle package database]
+# The pinned Nix oracle keeps ghc-pkg with the bootstrap tools. Its
+# default global DB is empty. Let Cabal see the actual compiler DB
+# explicitly, including during list-bin and self-host builds. A regular
+# bindist already has the right global DB and needs no extra flag.
 STAGE1_LIBDIR := $(shell timeout 20 "$(GHC)" --print-libdir 2>/dev/null)
-STAGE1_GHC_PKG := $(or $(GHC_PKG_914_ENV),$(abspath $(STAGE1_LIBDIR)/../../../bin/ghc-pkg))
+ORACLE_PKG := $(if $(STAGE1_LIBDIR),$(wildcard $(abspath $(STAGE1_LIBDIR)/../e4-host-ghc/bin/ghc-pkg)))
+ifneq ($(ORACLE_PKG),)
+GHC_PKG := $(or $(GHC_PKG_914_ENV),$(ORACLE_PKG))
+ORACLE_DB := $(STAGE1_LIBDIR)/package.conf.d
+ORACLE_DB_FLAG := --package-db=$(ORACLE_DB)
+endif
+STAGE1_GHC_PKG := $(GHC_PKG)
 # Per-package symlink farms (one .cabal per directory): cabal refuses
 # to configure a package whose directory holds several .cabal files
 # (Cabal-5554), and native-hs/mstg + native-hs/ghcd each hold five.
@@ -131,9 +139,9 @@ STAGE_SRC := $(BUILD)/stage-src
 # A build of this closure does not rebuild the upstream GHC library.
 # Keep the pinned rebuild separate so it cannot satisfy the self-host test.
 CABAL_BUILD_FLAGS ?= --offline -j2
-CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared $(OPENSSL_CABAL_FLAGS)
-CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(STAGE1_GHC_BIN) --with-hc-pkg=$(STAGE1_GHC_PKG) --disable-shared $(OPENSSL_CABAL_FLAGS)
-CABAL_FLAGS_DET = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(DET_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) --disable-shared $(OPENSSL_CABAL_FLAGS)
+CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) $(ORACLE_DB_FLAG) --disable-shared $(OPENSSL_CABAL_FLAGS)
+CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(STAGE1_GHC_BIN) --with-hc-pkg=$(STAGE1_GHC_PKG) $(ORACLE_DB_FLAG) --disable-shared $(OPENSSL_CABAL_FLAGS)
+CABAL_FLAGS_DET = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(DET_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) $(ORACLE_DB_FLAG) --disable-shared $(OPENSSL_CABAL_FLAGS)
 
 # The real four-package closure, built explicitly in both stages.
 REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib
@@ -151,6 +159,17 @@ check-tools: ## Fail closed when the Haskell toolchain is missing.
 	@test -x "$(GHC_PKG)" || { echo "goal0037: no ghc-pkg found at $(GHC_PKG) (derives from GHC; GHC_PKG_914=$(strip $(GHC_PKG_914)))" >&2; exit 1; }
 	@command -v "$(CABAL)" >/dev/null 2>&1 || { echo "goal0037: no cabal found (set CABAL=)" >&2; exit 1; }
 	@if [ "$(UNAME_S)" = Linux ]; then if [ -n "$(OPENSSL_LIB_DIR)" ]; then test -f "$(OPENSSL_LIB_DIR)/libcrypto.so" || { echo "goal0037: OPENSSL_LIB_DIR=$(OPENSSL_LIB_DIR) has no libcrypto.so for -lcrypto (auto-resolve searched /nix/store/*openssl*/lib; fix or unset OPENSSL_LIB_DIR)" >&2; exit 1; }; else test -f /usr/lib/libcrypto.so -o -f /usr/lib64/libcrypto.so -o -f /run/current-system/sw/lib/libcrypto.so || { echo "goal0037: Linux -lcrypto not found: no /nix/store/*openssl*/lib/libcrypto.so auto-resolved and no system libcrypto.so (set OPENSSL_LIB_DIR=)" >&2; exit 1; }; fi; fi
+
+ifneq ($(ORACLE_PKG),)
+	@set -eu; \
+	ver=$$(timeout 10 "$(GHC)" --numeric-version); \
+	pkgver=$$(timeout 10 "$(GHC_PKG)" --version); \
+	case "$$pkgver" in *" $$ver") ;; *) echo "goal0037: hc-pkg version '$$pkgver' != pinned $$ver" >&2; exit 1 ;; esac; \
+	for pkg in base ghc ghc-boot ghc-boot-th; do \
+	  id=$$(timeout 10 "$(GHC_PKG)" --global-package-db="$(ORACLE_DB)" --global field "$$pkg" id --simple-output) || id=; \
+	  case "$$id" in "$$pkg"-?*) ;; *) echo "goal0037: package database $(ORACLE_DB) missing $$pkg" >&2; exit 1 ;; esac; \
+	done
+endif
 
 prepare-src: ## Symlink the real sources into per-package staging farms.
 	@for d in codegen plan declscc mstg jstg clr llvm wasmgc ghcd driver; do test -d "$(ROOT)/native-hs/$$d" || { echo "goal0037: missing source dir native-hs/$$d (sparse checkout? git sparse-checkout add native-hs/$$d)" >&2; exit 1; }; done
