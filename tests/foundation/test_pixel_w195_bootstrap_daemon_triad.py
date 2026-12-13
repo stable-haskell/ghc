@@ -91,6 +91,14 @@ exec'd with; ``PIXEL_GRAAL_JDK_STORE_GLOB`` points at fake
 lifecycle/adapter predicates are pure stdlib calls. Portable macOS +
 Linux (tempfile repos, ``os.devnull`` git config, no platform
 branches).
+
+Goal 0037 cutover: jar lanes stage via production ``prepare-boot-archive-data``
+then ``install-demo`` against a fresh stage1 ``exe:ghc`` + matched libdir
+(never the retired Java compiler). The shared fixture
+(``pixel_bootstrap_fixture.stage_env``/``make_stub``) supplies that matched
+stub toolchain and the production make behaviour; each hard run uses an
+independent fresh install prefix because an absolute explicit prior
+non-empty install prefix now refuses. Native (non-jar) lanes are untouched.
 """
 
 from __future__ import annotations
@@ -107,14 +115,23 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ghc_daemon_lifecycle as lifecycle
 import ghc_testsuite_compiler_adapter as adapter
+
+try:
+    from pixel_bootstrap_fixture import make_stub, stage_env
+except ImportError:  # package-style run (tests.foundation.test_...)
+    from tests.foundation.pixel_bootstrap_fixture import (
+        make_stub, stage_env)
 
 BOOTSTRAP_SH = SCRIPTS / "pixel_remote_bootstrap.sh"
 
 
 def write_exe(path: Path, body: str) -> None:
+    if path.name in ("make", "gmake"):
+        body = make_stub(body)
     path.write_text(body, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP)
 
@@ -122,7 +139,12 @@ def write_exe(path: Path, body: str) -> None:
 def make_git_repo(root: Path) -> str:
     env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_SYSTEM=os.devnull)
-    subprocess.run(["git", "init", "-q", str(root)],
+    subprocess.run(["git", "init", "-q", "-b", "master", str(root)],
+                   check=True, capture_output=True, env=env, timeout=60)
+    # The bundle reset runs git clean. A real source checkout tracks
+    # the files used for the compiler freshness check.
+    stage_env(root.parent, root, {})
+    subprocess.run(["git", "-C", str(root), "add", "native-hs", "frontend"],
                    check=True, capture_output=True, env=env, timeout=60)
     subprocess.run(["git", "-C", str(root), "-c", "user.name=t",
                     "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
@@ -151,12 +173,15 @@ class DaemonWiringBase(unittest.TestCase):
                   "System, version 9.14.1'\n")
         self.prefix = self.tmp / "prefix"
         self.install_prefix = self.tmp / "install-prefix"
+        self._run_seq = 0
 
     @staticmethod
     def _rmtree(path: Path) -> None:
         for child in sorted(path.rglob("*"), reverse=True):
             try:
-                if child.is_symlink() or child.is_file():
+                if child.is_symlink():
+                    child.unlink()
+                elif child.is_file():
                     child.chmod(0o644)
                     child.unlink()
                 elif child.is_dir():
@@ -175,6 +200,7 @@ class DaemonWiringBase(unittest.TestCase):
         env.pop("GHC_PKG", None)
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_CONFIG_SYSTEM"] = os.devnull
+        stage_env(self.tmp, self.repo, env)
         return env
 
     def _stub_handoff(self) -> dict:
@@ -210,11 +236,14 @@ class DaemonWiringBase(unittest.TestCase):
                         ) -> "subprocess.CompletedProcess[str]":
         if env is None:
             env = self._stub_handoff()
+        self._run_seq += 1
+        prefix = self.tmp / ("prefix-%d" % self._run_seq)
+        install_prefix = self.tmp / ("install-prefix-%d" % self._run_seq)
         return subprocess.run(
             ["bash", str(BOOTSTRAP_SH),
              "--variant", variant, "--way", "normal",
-             "--prefix", str(self.prefix),
-             "--install-prefix", str(self.install_prefix),
+             "--prefix", str(prefix),
+             "--install-prefix", str(install_prefix),
              "--out-dir", "pixel-out/t", *argv],
             cwd=str(self.repo), env=env,
             capture_output=True, text=True, timeout=180)
@@ -308,6 +337,26 @@ class DaemonWiringNegativeTest(DaemonWiringBase):
         self.assertEqual(seen.get("GHC_JVM_USE_DAEMON"), "0")
         self.assertFalse(lifecycle.daemon_enabled(
             {"GHC_JVM_USE_DAEMON": "0", "GHC_JVM_USE_GHCD": "1"}))
+
+    def test_reused_nonempty_install_prefix_refuses(self) -> None:
+        """Goal 0037: a prior non-empty absolute install prefix must
+        refuse (repeated positives use independent fresh prefixes);
+        the first installed ``bin/ghc`` is left untouched."""
+        self.run_handoff()
+        prior = self.tmp / "install-prefix-1"
+        installed = prior / "bin" / "ghc"
+        self.assertTrue(installed.is_file())
+        proc = subprocess.run(
+            ["bash", str(BOOTSTRAP_SH),
+             "--variant", "temurin-jar", "--way", "normal",
+             "--prefix", str(self.tmp / "prefix-reuse"),
+             "--install-prefix", str(prior),
+             "--out-dir", "pixel-out/t"],
+            cwd=str(self.repo), env=self._stub_handoff(),
+            capture_output=True, text=True, timeout=180)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("fresh --install-prefix", proc.stderr)
+        self.assertTrue(installed.is_file())
 
 
 class GraalJarBase(DaemonWiringBase):
@@ -556,18 +605,34 @@ class PythonResolutionBase(DaemonWiringBase):
                 .splitlines() if ln.strip()]
 
     def assert_all_makes_pinned(self, capture, python: str) -> list:
-        """Every stage ``make`` must carry the explicit ``PYTHON=`` pin
-        (``prepare-demo-stage``, ``prepare-boot-archive``,
-        ``install-demo``, ...)."""
+        """Every production stage ``make`` must carry the explicit
+        ``PYTHON=`` pin, in order: ``prepare-boot-archive-data``
+        then ``install-demo`` (Goal 0037; no legacy stage targets)."""
         lines = self.captured_make_lines(capture)
         self.assertGreaterEqual(
-            len(lines), 5,
-            "expected all stage makes (prepare-demo-stage, "
-            "prepare-boot-archive, install-demo, ...) to run; got %r"
+            len(lines), 2,
+            "expected both production stage makes "
+            "(prepare-boot-archive-data, install-demo) to run; got %r"
             % (lines,))
         for line in lines:
             self.assertIn("PYTHON=%s" % python, line,
                           "stage make lost the PYTHON pin: %r" % (line,))
+        tokens = {t.split("=", 1)[0] for line in lines
+                  for t in line.split()}
+        legacy = {"prepare-demo-stage", "prepare-boot-archive",
+                  "rts-build-fast", "validator-build-fast",
+                  "compiler-build-fast", "install-native-envelope",
+                  "install-native-cli", "native-jar-build",
+                  "supervisor-build",
+                  "install-native-command-mint-receipt"}
+        self.assertFalse(tokens & legacy,
+                         "legacy stage targets ran: %r" % (tokens & legacy,))
+        boot = next(i for i, ln in enumerate(lines)
+                    if "prepare-boot-archive-data" in ln.split())
+        install = next(i for i, ln in enumerate(lines)
+                       if "install-demo" in ln.split())
+        self.assertLess(boot, install,
+                        "install-demo must follow prepare-boot-archive-data")
         return lines
 
 

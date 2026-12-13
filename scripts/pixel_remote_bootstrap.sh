@@ -1352,6 +1352,22 @@ if [[ -n "${SHARD}" && "${VARIANT}" == *-jar && -z "${GHC_JVM_RESIDENT_WORKER:-}
   log "armed resident worker warm fallback for shard ${SHARD} (GHC_JVM_RESIDENT_WORKER=1, JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS})"
 fi
 
+# Resolving timeout and make can prefix another python3, even after
+# PYTHON was selected correctly. Restore the selected interpreter for
+# validator subprocesses before removing duplicates. Graal's bin directory
+# must remain first on Graal runs. Do not promote system make or timeout
+# when only the Apple interpreter was available.
+case "${PYTHON}" in
+  /usr/bin/*|/bin/*) ;;
+  *)
+    PATH="$(dirname "${PYTHON}"):${PATH}"
+    if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" ]]; then
+      PATH="${GRAAL_JDK_FOUND}/bin:${PATH}"
+    fi
+    export PATH
+    ;;
+esac
+
 # ---- PATH dedupe before handoff (job-1726 Graal -O2 RCA) ----
 # The PATH-order blocks above prepend/append toolchain bins; a re-exec or a
 # login-shell path_helper pass can leave the same bin twice, and macOS
@@ -1469,6 +1485,11 @@ export JAVA_TOOL_OPTIONS
 # Hard production validation (jar lanes): fresh stage1 exe + matched
 # libdir + absolute install prefix, before any staging mutation.
 if [[ "${VARIANT}" == *-jar ]]; then
+  # Explicit snapshots still supply epoch information. Reject an invalid
+  # request before creating a boot capture or touching an installation.
+  if [[ -n "${SNAPSHOT_FROM}" && ! -f "${SNAPSHOT_FROM}/bootlib.index.json" ]]; then
+    fail "--snapshot-from '${SNAPSHOT_FROM}' lacks bootlib.index.json"
+  fi
   resolve_production_toolchain 1
   log "staging Goal 0037 production boot jar + unified install: exe=${PROD_EXE_GHC} libdir=${PROD_GHC_LIBDIR} -> ${INSTALL_PREFIX}"
 else

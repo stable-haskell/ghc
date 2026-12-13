@@ -55,6 +55,31 @@ sys.path.insert(0, str(SCRIPTS))
 
 import pixel_auto_ingest as ingest
 
+
+def _load_pixel_bootstrap_fixture():
+    """Load the sibling fixture by path: works under module and file runs.
+
+    Deliberately avoids ``sys.path`` mutation; fails closed when the
+    fixture module is absent instead of silently staging nothing.
+    """
+    import importlib.util
+
+    fixture_path = Path(__file__).resolve().with_name(
+        "pixel_bootstrap_fixture.py")
+    spec = importlib.util.spec_from_file_location(
+        "pixel_bootstrap_fixture", fixture_path)
+    if spec is None or spec.loader is None:
+        raise ImportError(
+            "pixel_bootstrap_fixture.py missing beside %s" % fixture_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_PIXEL_FIXTURE = _load_pixel_bootstrap_fixture()
+stage_env = _PIXEL_FIXTURE.stage_env
+make_stub = _PIXEL_FIXTURE.make_stub
+
 BOOTSTRAP_SH = SCRIPTS / "pixel_remote_bootstrap.sh"
 
 SAMPLE_JUNIT = """<?xml version="1.0" encoding="UTF-8"?>
@@ -71,6 +96,8 @@ SAMPLE_JUNIT = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def write_exe(path: Path, body: str) -> None:
+    if path.name in ("make", "gmake"):
+        body = make_stub(body)
     path.write_text(body, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP)
 
@@ -78,7 +105,12 @@ def write_exe(path: Path, body: str) -> None:
 def make_git_repo(root: Path) -> str:
     env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_SYSTEM=os.devnull)
-    subprocess.run(["git", "init", "-q", str(root)],
+    subprocess.run(["git", "init", "-q", "-b", "master", str(root)],
+                   check=True, capture_output=True, env=env, timeout=60)
+    # The bundle reset runs git clean. A real source checkout tracks
+    # the files used for the compiler freshness check.
+    stage_env(root.parent, root, {})
+    subprocess.run(["git", "-C", str(root), "add", "native-hs", "frontend"],
                    check=True, capture_output=True, env=env, timeout=60)
     subprocess.run(["git", "-C", str(root), "-c", "user.name=t",
                     "-c", "user.email=t@t", "commit", "-q", "--allow-empty",
@@ -137,7 +169,11 @@ class BootstrapBase(unittest.TestCase):
     def _rmtree(path: Path) -> None:
         for child in sorted(path.rglob("*"), reverse=True):
             try:
-                if child.is_symlink() or child.is_file():
+                if child.is_symlink():
+                    # Never chmod a symlink: it would rewrite the target
+                    # (possibly a pinned store file) instead of the link.
+                    child.unlink()
+                elif child.is_file():
                     child.chmod(0o644)
                     child.unlink()
                 elif child.is_dir():
@@ -161,6 +197,7 @@ class BootstrapBase(unittest.TestCase):
         env.pop("IN_NIX_SHELL", None)
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_CONFIG_SYSTEM"] = os.devnull
+        stage_env(self.tmp, self.repo, env)
         return env
 
     def run_bootstrap(self, *argv: str, env: dict | None = None,
@@ -204,6 +241,14 @@ class BootstrapPositiveTest(BootstrapBase):
         self.assertIn("GHC_PKG=", proc.stdout)
         self.assertIn("PYTHON=", proc.stdout)
         self.assertIn("CMD:", proc.stdout)
+        # Goal 0037 jar-lane handoff facts (fixture stages a matched
+        # exe/libdir pair): the dry-run report names the resolved
+        # production toolchain and the production boot jar, never
+        # <missing> placeholders.
+        self.assertNotIn("EXE_GHC=<missing>", proc.stdout)
+        self.assertNotIn("GHC_LIBDIR=<missing>", proc.stdout)
+        self.assertIn("PRODUCTION_BOOT_JAR=", proc.stdout)
+        self.assertIn("/boot-archive/boot-archive.jar", proc.stdout)
 
     def test_dry_run_no_daemon_off(self) -> None:
         proc = self.run_bootstrap("--variant", "temurin-jar",
@@ -374,7 +419,11 @@ class BootstrapNegativeTest(BootstrapBase):
 
 
 class BootstrapStagingTest(BootstrapBase):
-    """+ non-dry-run stages receipts idempotently; bad snapshots refuse."""
+    """+ non-dry-run jar staging: production boot capture, then the
+    unified install; a prior nonempty install prefix refuses. The
+    retired legacy receipt targets and the snapshot index are no
+    longer consumed on the jar lane (production docs are built fresh).
+    """
 
     def _stub_toolchain(self, prefix: Path) -> dict:
         env = self.base_env()
@@ -387,6 +436,8 @@ class BootstrapStagingTest(BootstrapBase):
                   "#!/bin/sh\n"
                   "while [ \"$1\" != \"--command\" ]; do shift; done\n"
                   "shift\nexec \"$@\"\n")
+        write_exe(stubbin / "timeout",
+                  "#!/bin/sh\nshift\nexec \"$@\"\n")
         write_exe(self.tmp / "stub-pixel.sh",
                   "#!/bin/sh\necho \"PIXEL_SH_PYTHONPATH=${PYTHONPATH-unset}\"\n"
                   "echo \"PIXEL_SH_TEST_HC=${TEST_HC-unset}\"\n"
@@ -395,9 +446,32 @@ class BootstrapStagingTest(BootstrapBase):
         env["PIXEL_SH"] = str(self.tmp / "stub-pixel.sh")
         env["MAKE_BIN"] = str(stubbin / "make")
         env["TEST_HC"] = "/nonexistent/test-hc"
+        # Hermetic handoff: direct stub timeout/pixel exec, no real
+        # `nix develop` re-entry (the stub make is wrapped by the
+        # shared fixture to emulate the production targets).
+        env["IN_NIX_SHELL"] = "1"
+        env["TIMEOUT_BIN"] = str(stubbin / "timeout")
         self.make_log = make_log
         self.prefix = prefix
         return env
+
+    def _capture_arg(self, log: str) -> Path:
+        for line in log.splitlines():
+            if "prepare-boot-archive-data" in line:
+                for tok in line.split():
+                    if tok.startswith("PRODUCTION_BOOT_CAPTURE="):
+                        raw = tok.split("=", 1)[1]
+                        cap = Path(raw)
+                        return cap if cap.is_absolute() else self.repo / cap
+        self.fail("no PRODUCTION_BOOT_CAPTURE= arg on the "
+                  "prepare-boot-archive-data line:\n%s" % log)
+
+    def _assert_capture_docs(self, log: str) -> None:
+        cap = self._capture_arg(log)
+        for path in (cap / "docs/X.jstg.json", cap / "GHC.Internal.Prim.Panic.jstg.json"):
+            self.assertTrue(path.is_file(), path)
+            self.assertGreater(path.stat().st_size, 0, path)
+        self.assertFalse((cap / "docs/GHC.Internal.Prim.Panic.jstg.json").exists())
 
     def test_stage_runs_make_targets_and_recovers_permissions(self) -> None:
         prefix = self.tmp / "prefix"
@@ -417,10 +491,24 @@ class BootstrapStagingTest(BootstrapBase):
             env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         log = self.make_log.read_text(encoding="utf-8")
-        self.assertIn("prepare-demo-stage", log)
-        self.assertIn("prepare-boot-archive", log)
-        self.assertIn("install-demo BUILD_ROOT=%s PREFIX=%s" % (
-            prefix, install_prefix), log)
+        # Production cutover: capture first, unified install second,
+        # retired legacy receipt targets never run.
+        self.assertLess(log.index("prepare-boot-archive-data"),
+                        log.index("install-demo"), log)
+        self.assertIn("BUILD_ROOT=%s" % prefix, log)
+        self.assertIn("install-demo", log)
+        self.assertIn("PREFIX=%s" % install_prefix, log)
+        self.assertIn("EXE_GHC=", log)
+        tokens = set(log.replace("=", " ").split())
+        self.assertFalse(tokens & {"prepare-demo-stage",
+                                   "prepare-boot-archive",
+                                   "install-native-envelope"}, log)
+        self._assert_capture_docs(log)
+        # Jar lanes generate no legacy frontend link.
+        self.assertFalse(os.path.lexists(prefix / "frontend"))
+        # The read-only staged file survived; staging succeeded
+        # alongside it (recovery), and cleanup stays the base's job.
+        self.assertTrue(locked.is_file())
         self.assertIn("PIXEL_SH_TEST_HC=%s/bin/jvm-unknown-java25-ghc" % (
             install_prefix,), proc.stdout)
         self.assertIn("PIXEL_SH_PYTHONPATH=", proc.stdout)
@@ -435,14 +523,52 @@ class BootstrapStagingTest(BootstrapBase):
             "--snapshot-from", str(self.tmp), env=env)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("bootlib.index.json", proc.stderr)
+        self.assertFalse(self.make_log.exists())
+
+    def test_explicit_snapshot_does_not_replace_fresh_jar_capture(self) -> None:
+        prefix = self.tmp / "prefix2"
+        snap = self.tmp / "snapshot"
+        snap.mkdir()
+        (snap / "bootlib.index.json").write_text("{}")
+        (snap / "validation-receipt.json").write_text("{}")
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix), "--install-prefix", str(self.tmp / "install-prefix2"),
+            "--snapshot-from", str(snap), env=self._stub_toolchain(prefix))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        log = self.make_log.read_text(encoding="utf-8")
+        self.assertIn("prepare-boot-archive-data", log)
+        self.assertIn("install-demo", log)
+        self._assert_capture_docs(log)
+
+    def test_existing_install_prefix_refused_fresh_required(self) -> None:
+        prefix = self.tmp / "prefix3"
+        install_prefix = self.tmp / "install-prefix3"
+        old = install_prefix / "bin" / "ghc"
+        old.parent.mkdir(parents=True)
+        old.write_text("old\n", encoding="utf-8")
+        env = self._stub_toolchain(prefix)
+        proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "normal",
+            "--prefix", str(prefix),
+            "--install-prefix", str(install_prefix),
+            "--out-dir", "pixel-out/t3", env=env)
+        self.assertNotEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("fresh --install-prefix", proc.stderr)
+        self.assertEqual(old.read_text(encoding="utf-8"), "old\n")
+        # Refusal precedes any staging make.
+        self.assertFalse(self.make_log.exists())
 
 
 class BootstrapHostAgnosticTest(BootstrapBase):
     """S1 host-agnostic triad: no hardcoded d3/d4/d5 paths.
 
     * positive (+): the auto-probe selects the first snapshot dir carrying
-      BOTH ``validation-receipt.json`` and ``bootlib.index.json``; a missing
-      ``${PREFIX}/frontend`` is symlinked to the newest store frontend;
+      BOTH ``validation-receipt.json`` and ``bootlib.index.json``; on the
+      non-jar lane (the only lane still running ``ensure_frontend_link``)
+      a missing ``${PREFIX}/frontend`` is symlinked to the newest store
+      frontend -- jar lanes generate no frontend link (production staging
+      supersedes it, see BootstrapStagingTest);
       ``--allow-raw-src-symlink`` opts out of the raw-src refusal; a
       ``--repo-sync-bundle`` pins the probed checkout to bundled master.
     * negative (-): a snapshot dir lacking ``validation-receipt.json`` is
@@ -482,12 +608,18 @@ class BootstrapHostAgnosticTest(BootstrapBase):
                   "#!/bin/sh\n"
                   "while [ \"$1\" != \"--command\" ]; do shift; done\n"
                   "shift\nexec \"$@\"\n")
+        write_exe(stubbin / "timeout",
+                  "#!/bin/sh\nshift\nexec \"$@\"\n")
         write_exe(self.tmp / "s1-stub-pixel.sh",
                   "#!/bin/sh\necho OK args=$@\nexit 0\n")
         env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
         env["PIXEL_SH"] = str(self.tmp / "s1-stub-pixel.sh")
         env["MAKE_BIN"] = str(stubbin / "make")
         env["TEST_HC"] = "/nonexistent/test-hc"
+        # Hermetic handoff: direct stub timeout/pixel exec (no real
+        # `nix develop`); TEST_HC above is the caller's on purpose.
+        env["IN_NIX_SHELL"] = "1"
+        env["TIMEOUT_BIN"] = str(stubbin / "timeout")
         # Hermetic: never pick up a real host snapshot in staging runs.
         env["PIXEL_SNAPSHOT_CANDIDATES"] = str(self.tmp / "s1-no-snap")
         self.make_log = make_log
@@ -525,8 +657,10 @@ class BootstrapHostAgnosticTest(BootstrapBase):
         env = self._stub_toolchain(prefix)
         env["PIXEL_FRONTEND_STORE_GLOB"] = str(
             self.tmp / "s1-store" / "*-ghc-jvm-frontend-0.1")
+        # Non-jar lane: the only path still running
+        # ensure_frontend_link (jar lanes stage production instead).
         proc = self.run_bootstrap(
-            "--variant", "temurin-jar", "--way", "normal",
+            "--variant", "stock", "--way", "normal",
             "--prefix", str(prefix),
             "--out-dir", "pixel-out/s1", env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -534,6 +668,8 @@ class BootstrapHostAgnosticTest(BootstrapBase):
         self.assertTrue(link.is_symlink(),
                         "frontend must be symlinked, got %s" % link)
         self.assertEqual(os.readlink(link), str(store))
+        self.assertFalse(self.make_log.exists(),
+                         "non-jar frontend linking runs no stage make")
 
     def test_positive_allow_raw_src_symlink_flag(self) -> None:
         raw = self.tmp / "ghc-9.14-raw-src"
@@ -581,8 +717,10 @@ class BootstrapHostAgnosticTest(BootstrapBase):
             self.tmp / "s1-nothing" / "*-ghc-jvm-frontend-0.1")
         plain = self.tmp / "plain"
         plain.mkdir()
+        # Non-jar lane: bundle sync/clean precedes variant staging,
+        # so pinning is exercised without production staging.
         proc = self.run_bootstrap(
-            "--variant", "temurin-jar", "--way", "normal",
+            "--variant", "stock", "--way", "normal",
             "--prefix", str(prefix),
             "--out-dir", "pixel-out/s1b",
             "--repo-sync-bundle", str(bundle), env=env, cwd=plain)
@@ -611,8 +749,9 @@ class BootstrapHostAgnosticTest(BootstrapBase):
         env = self._stub_toolchain(prefix)
         env["PIXEL_FRONTEND_STORE_GLOB"] = str(
             self.tmp / "s1-nothing" / "*-ghc-jvm-frontend-0.1")
+        # Non-jar lane: ensure_frontend_link with an empty store glob.
         proc = self.run_bootstrap(
-            "--variant", "temurin-jar", "--way", "normal",
+            "--variant", "stock", "--way", "normal",
             "--prefix", str(prefix),
             "--out-dir", "pixel-out/s1m", env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -645,9 +784,11 @@ class BootstrapHostAgnosticTest(BootstrapBase):
         env = self._stub_toolchain(prefix)
         env["PIXEL_FRONTEND_STORE_GLOB"] = str(
             self.tmp / "s1-store-idem" / "*-ghc-jvm-frontend-0.1")
+        # Non-jar lane: repeated runs reuse the same prefix/link
+        # (jar lanes instead require a fresh install prefix per run).
         for _ in range(2):
             proc = self.run_bootstrap(
-                "--variant", "temurin-jar", "--way", "normal",
+                "--variant", "stock", "--way", "normal",
                 "--prefix", str(prefix),
                 "--out-dir", "pixel-out/s1i", env=env)
             self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -1107,6 +1248,7 @@ class BootstrapRegressionTest(BootstrapBase):
 
     def test_regression_pythonpath_sanitized_before_nix(self) -> None:
         prefix = self.tmp / "prefix-reg"
+        install_prefix = self.tmp / "inst-reg"
         stubbin = self.tmp / "stubbin-reg"
         stubbin.mkdir()
         write_exe(stubbin / "make", "#!/bin/sh\nexit 0\n")
@@ -1125,6 +1267,7 @@ class BootstrapRegressionTest(BootstrapBase):
         proc = self.run_bootstrap("--variant", "temurin-jar",
                                   "--way", "normal",
                                   "--prefix", str(prefix),
+                                  "--install-prefix", str(install_prefix),
                                   "--out-dir", "pixel-out/reg", env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("SEEN=", proc.stdout)
@@ -1167,13 +1310,41 @@ class BootstrapRegressionTest(BootstrapBase):
                                   "--out-dir", "pixel-out/inst", env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         logged = make_log.read_text(encoding="utf-8")
-        self.assertIn(f"install-demo BUILD_ROOT={prefix} PREFIX={install_prefix}",
-                      logged)
+        lines = logged.splitlines()
+        idx_prepare = next(i for i, l in enumerate(lines)
+                           if "prepare-boot-archive-data " in l)
+        idx_demo = next(i for i, l in enumerate(lines)
+                        if "install-demo " in l)
+        self.assertLess(idx_prepare, idx_demo)
+        self.assertIn(f"BUILD_ROOT={prefix}", lines[idx_prepare])
+        self.assertIn(f"EXE_GHC={Path(env['EXE_GHC']).resolve()}",
+                      lines[idx_prepare])
         self.assertIn(
-            f"native-jar-build supervisor-build install-native-cli "
-            f"BUILD_ROOT={prefix} PREFIX={install_prefix} "
-            f"NATIVE_CMD_NAME=jvm-unknown-java25-ghc",
+            f"install-demo BUILD_ROOT={prefix} PREFIX={install_prefix}",
             logged)
+        self.assertIn(f"EXE_GHC={Path(env['EXE_GHC']).resolve()}",
+                      lines[idx_demo])
+        self.assertIn(
+            f"GHC_JVM_PRODUCTION_BOOT_JAR="
+            f"{prefix}/boot-archive/boot-archive.jar", lines[idx_demo])
+        for legacy in ("native-jar-build", "supervisor-build",
+                       "install-native-cli", "install-native-envelope",
+                       "install-native-command-mint-receipt",
+                       "prepare-demo-stage", "prepare-boot-archive ",
+                       "rts-build-fast", "validator-build-fast",
+                       "compiler-build-fast"):
+            self.assertNotIn(legacy, logged)
+        # Jar lanes never generate the legacy frontend link.
+        self.assertFalse((prefix / "frontend").exists())
+        self.assertEqual(
+            (install_prefix / "bin" / "ghc").read_bytes(),
+            Path(env["EXE_GHC"]).read_bytes())
+        self.assertTrue(
+            (install_prefix / "bin" / "jvm-unknown-java25-ghc").is_file()
+            or (install_prefix / "bin" / "jvm-unknown-java25-ghc").is_symlink())
+        self.assertEqual(
+            (install_prefix / "libexec" / "ghc-jvm" / "boot.jar").read_bytes(),
+            (prefix / "boot-archive" / "boot-archive.jar").read_bytes())
         self.assertIn(
             f"TEST_HC={install_prefix}/bin/jvm-unknown-java25-ghc",
             proc.stdout)
@@ -1275,7 +1446,9 @@ class BootstrapRegressionTest(BootstrapBase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         logged = nix_log.read_text(encoding="utf-8")
         self.assertIn("develop --offline --command", logged)
-        self.assertIn("prepare-demo-stage", logged)
+        self.assertIn("prepare-boot-archive-data", logged)
+        self.assertIn("install-demo", logged)
+        self.assertNotIn("prepare-demo-stage", logged)
         self.assertIn(
             f"DEMO_CMD={install_prefix}/bin/jvm-unknown-java25-ghc",
             proc.stdout)
@@ -1313,7 +1486,9 @@ class BootstrapRegressionTest(BootstrapBase):
         env["PIXEL_SH"] = str(self.tmp / "stub-pixel-fe.sh")
         env["MAKE_BIN"] = str(stubbin / "make")
         env["PIXEL_FRONTEND_STORE_GLOB"] = str(store / "*-ghc-jvm-frontend-0.1")
-        proc = self.run_bootstrap("--variant", "temurin-jar",
+        # Frontend auto-link now exists only on the non-jar (native) path;
+        # jar lanes install the unified exe and never generate it.
+        proc = self.run_bootstrap("--variant", "stock",
                                   "--way", "opt",
                                   "--prefix", str(prefix),
                                   "--install-prefix", str(install_prefix),
@@ -1323,28 +1498,32 @@ class BootstrapRegressionTest(BootstrapBase):
         linked = (prefix / "frontend").resolve()
         self.assertEqual(linked, fe_match.resolve())
 
-    def test_regression_stage_receipt_installs_native_envelope_before_cli(self) -> None:
+    def test_regression_stage_production_prepares_then_installs_unified_exe(self) -> None:
         prefix = self.tmp / "prefix-env"
         install_prefix = self.tmp / "inst-env"
         stubbin = self.tmp / "stubbin-env"
         stubbin.mkdir()
         make_log = self.tmp / "make-env.log"
+        marker = self.tmp / "pixel-env-ran"
         write_exe(stubbin / "make",
                   f"#!/bin/sh\necho \"$@\" >> {make_log}\n"
                   # run_stage_make always passes PYTHON=... as $1, so the
                   # target must be matched anywhere in "$@" (job-1639 RCA:
-                  # matching $1 alone never fired and FAIL_ENVELOPE=1
+                  # matching $1 alone never fired and the failure flag
                   # wrongly exited 0).
                   "for _a in \"$@\"; do\n"
-                  "  if [ \"$_a\" = \"install-native-envelope\" ] && "
-                  "[ \"${FAIL_ENVELOPE:-0}\" = \"1\" ]; then exit 2; fi\n"
+                  "  if [ \"$_a\" = \"prepare-boot-archive-data\" ] && "
+                  "[ \"${FAIL_PREPARE:-0}\" = \"1\" ]; then exit 2; fi\n"
+                  "  if [ \"$_a\" = \"install-demo\" ] && "
+                  "[ \"${FAIL_INSTALL_DEMO:-0}\" = \"1\" ]; then exit 3; fi\n"
                   "done\n"
                   "exit 0\n")
         write_exe(stubbin / "nix",
                   "#!/bin/sh\n"
                   "while [ \"$1\" != \"--command\" ]; do shift; done\n"
                   "shift\nexec \"$@\"\n")
-        write_exe(self.tmp / "stub-pixel-env.sh", "#!/bin/sh\nexit 0\n")
+        write_exe(self.tmp / "stub-pixel-env.sh",
+                  f"#!/bin/sh\ntouch {marker}\nexit 0\n")
         env = self.base_env()
         env["PATH"] = str(stubbin) + os.pathsep + env["PATH"]
         env["PIXEL_SH"] = str(self.tmp / "stub-pixel-env.sh")
@@ -1355,44 +1534,73 @@ class BootstrapRegressionTest(BootstrapBase):
                                   "--install-prefix", str(install_prefix),
                                   "--out-dir", "pixel-out/env", env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(marker.exists())
         lines = make_log.read_text(encoding="utf-8").splitlines()
-        idx_demo = next(i for i, l in enumerate(lines) if "install-demo " in l)
-        idx_env = next(i for i, l in enumerate(lines) if "install-native-envelope " in l)
-        idx_cli = next(i for i, l in enumerate(lines) if "install-native-cli " in l)
-        idx_mint = next(i for i, l in enumerate(lines) if "install-native-command-mint-receipt " in l)
-        self.assertLess(idx_demo, idx_env)
-        self.assertLess(idx_env, idx_cli)
-        self.assertLess(idx_cli, idx_mint)
+        idx_prepare = next(i for i, l in enumerate(lines)
+                           if "prepare-boot-archive-data " in l)
+        idx_demo = next(i for i, l in enumerate(lines)
+                        if "install-demo " in l)
+        self.assertLess(idx_prepare, idx_demo)
+        logged = "\n".join(lines)
+        for legacy in ("install-native-envelope", "install-native-cli",
+                       "install-native-command-mint-receipt",
+                       "native-jar-build", "supervisor-build",
+                       "prepare-demo-stage", "rts-build-fast",
+                       "validator-build-fast", "compiler-build-fast"):
+            self.assertNotIn(legacy, logged)
+        self.assertIn("producer=production-boot-jar",
+                      (prefix / "boot-archive" / "producer-evidence.txt")
+                      .read_text(encoding="utf-8"))
+        self.assertEqual(
+            (install_prefix / "bin" / "ghc").read_bytes(),
+            Path(env["EXE_GHC"]).read_bytes())
+        self.assertEqual(
+            (install_prefix / "libexec" / "ghc-jvm" / "boot.jar").read_bytes(),
+            (prefix / "boot-archive" / "boot-archive.jar").read_bytes())
+        alias = install_prefix / "bin" / "jvm-unknown-java25-ghc"
+        self.assertTrue(alias.is_symlink() or os.access(alias, os.X_OK))
 
-        # Negative (-): install-native-envelope failure aborts before install-native-cli and mint-receipt.
+        # Negative (-): reusing the now-nonempty install prefix refuses
+        # before staging, leaving the installed exe byte-identical.
+        before = (install_prefix / "bin" / "ghc").read_bytes()
+        again = self.run_bootstrap("--variant", "temurin-jar",
+                                   "--way", "opt",
+                                   "--prefix", str(self.tmp / "prefix-env2"),
+                                   "--install-prefix", str(install_prefix),
+                                   "--out-dir", "pixel-out/env-again",
+                                   env=env)
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn("fresh --install-prefix", again.stderr)
+        self.assertEqual((install_prefix / "bin" / "ghc").read_bytes(), before)
+
+        # Negative (-): prepare-boot-archive-data failure aborts before
+        # install-demo and before pixel.sh (fresh prefixes per run).
+        marker.unlink()
         make_log.write_text("", encoding="utf-8")
-        bad_env = dict(env, FAIL_ENVELOPE="1")
-        bad_proc = self.run_bootstrap("--variant", "temurin-jar",
-                                      "--way", "opt",
-                                      "--prefix", str(prefix),
-                                      "--install-prefix", str(install_prefix),
-                                      "--out-dir", "pixel-out/env-bad", env=bad_env)
+        bad_env = dict(env, FAIL_PREPARE="1")
+        bad_proc = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "opt",
+            "--prefix", str(self.tmp / "prefix-env-bad"),
+            "--install-prefix", str(self.tmp / "inst-env-bad"),
+            "--out-dir", "pixel-out/env-bad", env=bad_env)
         self.assertNotEqual(bad_proc.returncode, 0)
         bad_log = make_log.read_text(encoding="utf-8")
-        self.assertNotIn("install-native-cli", bad_log)
-        self.assertNotIn("install-native-command-mint-receipt", bad_log)
+        self.assertIn("prepare-boot-archive-data", bad_log)
+        self.assertNotIn("install-demo ", bad_log)
+        self.assertFalse(marker.exists())
 
-        # Negative (-): install-native-command-mint-receipt failure fails closed before pixel.sh.
+        # Negative (-): install-demo failure fails closed before pixel.sh.
         make_log.write_text("", encoding="utf-8")
-        write_exe(stubbin / "make",
-                  f"#!/bin/sh\necho \"$@\" >> {make_log}\n"
-                  "for _a in \"$@\"; do\n"
-                  "  if [ \"$_a\" = \"install-native-command-mint-receipt\" ]; then exit 3; fi\n"
-                  "done\n"
-                  "exit 0\n")
-        bad_mint = self.run_bootstrap("--variant", "temurin-jar",
-                                      "--way", "opt",
-                                      "--prefix", str(prefix),
-                                      "--install-prefix", str(install_prefix),
-                                      "--out-dir", "pixel-out/mint-bad", env=env)
-        self.assertNotEqual(bad_mint.returncode, 0)
-        self.assertIn("install-native-command-mint-receipt",
+        bad_demo = self.run_bootstrap(
+            "--variant", "temurin-jar", "--way", "opt",
+            "--prefix", str(self.tmp / "prefix-demo-bad"),
+            "--install-prefix", str(self.tmp / "inst-demo-bad"),
+            "--out-dir", "pixel-out/demo-bad",
+            env=dict(env, FAIL_INSTALL_DEMO="1"))
+        self.assertNotEqual(bad_demo.returncode, 0)
+        self.assertIn("install-demo ",
                       make_log.read_text(encoding="utf-8"))
+        self.assertFalse(marker.exists())
 
     def test_regression_jar_lane_provisions_chmod600_seatbelt_profiles(self) -> None:
         """Regression (job-1632): jar lanes must provision & export canonical
@@ -1442,7 +1650,11 @@ class BootstrapRegressionTest(BootstrapBase):
             self.assertEqual(p.name, fname)
             self.assertEqual(p.stat().st_uid, os.geteuid())
             self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
-            self.assertIn("(version 1)", p.read_text(encoding="utf-8"))
+            body_sb = p.read_text(encoding="utf-8")
+            self.assertIn("(version 1)", body_sb)
+            self.assertIn("(deny default)", body_sb)
+            self.assertIn("(deny network*)", body_sb)
+            self.assertNotIn("(allow default)", body_sb)
             self.assertFalse(p.is_relative_to(self.repo / "pixel-out"))
 
     def test_positive_caller_supplied_seatbelt_profiles_preserved(self) -> None:
@@ -1490,6 +1702,8 @@ class BootstrapRegressionTest(BootstrapBase):
         )
         self.assertEqual(dumped["C"], str(custom_c))
         self.assertEqual(dumped["R"], str(custom_r))
+        for p in (custom_c, custom_r):
+            self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
         self.assertIn("; custom", custom_c.read_text(encoding="utf-8"))
 
     def test_negative_unwritable_seatbelt_dir_fails_closed(self) -> None:
@@ -1578,7 +1792,7 @@ class BootstrapCoreutilsAutoDiscoverTest(BootstrapBase):
 
     def test_regression_sbin_sha256sum_preempted_by_nix_coreutils(self) -> None:
         """Pre-fix `command -v sha256sum` picked the `/sbin`-shaped shim
-        and `make prepare-boot-archive` refused it; post-fix the Nix
+        and `make prepare-boot-archive-data` refused it; post-fix the Nix
         coreutils `bin/` moves ahead of `/sbin` on the handed-off PATH."""
         sbin = self.tmp / "fake-sbin-cu"
         sbin.mkdir()
@@ -1666,8 +1880,8 @@ class BootstrapCoreutilsAutoDiscoverTest(BootstrapBase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         logged = nix_log.read_text(encoding="utf-8")
         self.assertIn("develop --offline --command", logged)
-        self.assertIn("prepare-demo-stage", logged)
-        self.assertIn("prepare-boot-archive", logged)
+        self.assertIn("prepare-boot-archive-data", logged)
+        self.assertIn("install-demo", logged)
 
     # -- positive (+) ----------------------------------------------------
 
@@ -1793,15 +2007,15 @@ class BootstrapCoreutilsAutoDiscoverTest(BootstrapBase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         # Stage makes ran directly ...
         staged = make_log.read_text(encoding="utf-8")
-        self.assertIn("prepare-demo-stage", staged)
-        self.assertIn("prepare-boot-archive", staged)
+        self.assertIn("prepare-boot-archive-data", staged)
+        self.assertIn("install-demo", staged)
         # ... and never through `nix develop` (the final pixel.sh handoff
         # alone still re-enters nix outside a shell, per contract).
         nix_calls = (nix_log.read_text(encoding="utf-8")
                      if nix_log.exists() else "")
-        self.assertNotIn("prepare-demo-stage", nix_calls,
+        self.assertNotIn("prepare-boot-archive-data", nix_calls,
                          "plain staging must not route stage makes via nix")
-        self.assertNotIn("prepare-boot-archive", nix_calls,
+        self.assertNotIn("install-demo", nix_calls,
                          "plain staging must not route stage makes via nix")
 
 
@@ -1921,6 +2135,12 @@ class BootstrapResyncTimeoutTriadTest(BootstrapBase):
         copy = dest_dir / "pixel_remote_bootstrap.sh"
         copy.write_text(BOOTSTRAP_SH.read_text(encoding="utf-8"),
                         encoding="utf-8")
+        # The copy runs outside the real checkout: freshness checks in
+        # _prod_exe_fresh source the sibling _entrypoint_common.sh, so the
+        # actual checked helper must sit adjacent in both bundle commits.
+        (dest_dir / "_entrypoint_common.sh").write_text(
+            (SCRIPTS / "_entrypoint_common.sh").read_text(
+                encoding="utf-8"), encoding="utf-8")
         self._commit_all(self.repo, "v1 pre-sync script")
         anchor = 'MAKE_BIN="${MAKE_BIN:-make}"'
         text = copy.read_text(encoding="utf-8")
@@ -2155,6 +2375,7 @@ class BootstrapResyncTimeoutTriadTest(BootstrapBase):
         proc = self.run_bootstrap(
             "--variant", "temurin-jar", "--way", "normal",
             "--prefix", str(prefix),
+            "--install-prefix", str(self.tmp / "inst-noexec"),
             "--out-dir", "pixel-out/noexec", env=env)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("need 'timeout' or 'nix'", proc.stderr)
@@ -2323,7 +2544,7 @@ class BootstrapNixTimeoutPathOrderTest(BootstrapBase):
       (`*/profiles/default/bin/nix`, resolving outside `/nix/store/*`) plus
       a bare `PATH` with no `timeout` promotes the pinned
       `PIXEL_NIX_STORE_GLOB` / `PIXEL_COREUTILS_STORE_GLOB` candidates onto
-      `PATH` / `TIMEOUT_BIN`, so `stage_receipt()` runs cleanly through the
+      `PATH` / `TIMEOUT_BIN`, so `stage_production()` runs cleanly through the
       store `nix develop` instead of failing closed in
       `install-tool-runtime-roots` or dying with `exec: timeout: not found`.
     * positive (+): a store `nix` (`*-nix-*/bin/nix`, `-dev` skipped) and a
@@ -2458,7 +2679,7 @@ class BootstrapNixTimeoutPathOrderTest(BootstrapBase):
             self) -> None:
         """Exact job-1666 + job-1664 shape: a non-symlink wrapper nix plus a
         bare `PATH` with no `timeout` promotes the pinned store globs onto
-        `PATH` / `TIMEOUT_BIN`, and `stage_receipt()` runs cleanly through
+        `PATH` / `TIMEOUT_BIN`, and `stage_production()` runs cleanly through
         the store `nix develop` (outside `IN_NIX_SHELL`, bare-SSH shape)."""
         wrapper_bin = (self.tmp / "fake-nixvar-reg"
                        / "profiles" / "default" / "bin")
@@ -2484,9 +2705,7 @@ class BootstrapNixTimeoutPathOrderTest(BootstrapBase):
         pkg_bin.mkdir(parents=True)
         write_exe(pkg_bin / "ghc-pkg",
                   "#!/bin/sh\necho 'GHC package manager version 9.14.1'\n")
-        ghc_src = store / "sss-ghc-9.14.1-source"
-        ghc_src.mkdir(parents=True)
-        (ghc_src / "VERSION").write_text("9.14.1\n", encoding="utf-8")
+        ghc_src = make_store_src(store / "sss-ghc-9.14.1-source")
         env, prefix, install_prefix, seen = self._nix_timeout_handoff("nt-reg")
         env["PATH"] = os.pathsep.join([str(wrapper_bin), env["PATH"]])
         env.pop("GHC_SRC", None)
@@ -2520,8 +2739,8 @@ class BootstrapNixTimeoutPathOrderTest(BootstrapBase):
         self.assertNotIn("WRAPPER-NIX-USED", proc.stderr)
         staged = nix_log.read_text(encoding="utf-8")
         self.assertIn("develop --offline --command", staged)
-        self.assertIn("prepare-demo-stage", staged)
-        self.assertIn("prepare-boot-archive", staged)
+        self.assertIn("prepare-boot-archive-data", staged)
+        self.assertIn("install-demo", staged)
         lines = seen.read_text(encoding="utf-8").strip().splitlines()
         seen_dirs = lines[0].split(os.pathsep)
         self.assertLess(seen_dirs.index(str(nix_bin)),
@@ -2595,7 +2814,7 @@ class BootstrapMakeExportTriadTest(BootstrapBase):
 
     * regression: with only SIP `/usr/bin/make` on `PATH`, the pinned
       `PIXEL_GNUMAKE_STORE_GLOB` candidate is promoted to the front of
-      `PATH` and exported as `MAKE` BEFORE `stage_receipt()` and the
+      `PATH` and exported as `MAKE` BEFORE `stage_production()` and the
       `nix develop --offline` handoff (the exact `pixel.sh`
       `entry_resolve_make` "no make" failure shape from `job-1667`).
     * positive (+): an explicit non-SIP caller `MAKE` is preserved
