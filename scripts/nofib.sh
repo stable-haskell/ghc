@@ -188,7 +188,14 @@ if [[ -n "${JVM_FLAVOR}" && "${BACKEND_DRIVER}" == "exe-ghc" ]]; then
     fi
     entry_check_stage1_exe_fresh "${EXE_GHC_BIN}"
     entry_check_artifact_fresh "${BOOT_JAR_RESOLVED}" "production boot jar" "${REPO}/jvm/rts/src"
+    entry_check_link_schema_fresh "${BOOT_JAR_RESOLVED}"
     entry_check_artifact_fresh "${NOFIB_RTS_RESOLVED}/ghcjvm/rts/JarMain.class" "RTS classes" "${REPO}/jvm/rts/src"
+    # Installed harness boot-jar preflight (INV-COMP-008): after the
+    # freshness refusals above (unchanged messages/order), refuse a
+    # stale v2-era boot jar before JDK/runner work, with every
+    # .link.json pinned to ghc-jvm-link schema 3. Non-dry only, as
+    # the block above (dry-run semantics unchanged).
+    entry_validate_installed_boot_jar "${BOOT_JAR_RESOLVED}"
   fi
 elif [[ -n "${JVM_FLAVOR}" ]]; then
   export GHC_JVM_USE_EXE_GHC=0

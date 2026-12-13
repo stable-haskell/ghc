@@ -604,6 +604,7 @@ if [[ "${PIXEL_EXE_GHC_JAR}" == "1" ]]; then
   [[ -s "${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}" && -r "${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}" ]] \
     || entry_fail "GHC_JVM_PRODUCTION_BOOT_JAR='${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}' is not a readable non-empty file; refusing exe-ghc jar lane before closure"
   entry_check_artifact_fresh "${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}" "production boot jar" "${REPO}/jvm/rts/src"
+  entry_check_link_schema_fresh "${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}"
   export GHC_JVM_PRODUCTION_BOOT_JAR="${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}"
 fi
 
@@ -745,6 +746,14 @@ fi
 # toolchain the builder no-ops the same way. No new flags: jar lanes
 # always need the closure, stock lanes never do.
 if [[ "${VARIANT}" == *-jar ]]; then
+  # Installed harness boot-jar preflight (INV-COMP-008): a stale
+  # v2-era boot jar must refuse HERE, before the expensive closure
+  # generation below, with every .link.json pinned to ghc-jvm-link
+  # schema 3. Placed after the --dry-run exit above so dry-run
+  # semantics are unchanged (dry-run never generated a closure).
+  if [[ "${PIXEL_EXE_GHC_JAR}" == "1" ]]; then
+    entry_validate_installed_boot_jar "${PIXEL_ORIGINAL_PRODUCTION_BOOT_JAR}"
+  fi
   entry_log "closure: python3 scripts/build_testsuite_closure.py --backend-driver ${BACKEND_DRIVER}"
   python3 "${REPO}/scripts/build_testsuite_closure.py" --backend-driver "${BACKEND_DRIVER}"
   # Prebuilt library closure: compile `.build/testsuite-closure/*.jstg.json`

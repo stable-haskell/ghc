@@ -34,7 +34,9 @@ that would replace an input; or a merged manifest set violating the
 rules above.  No Java, no build, no caching layer: this is
 deterministic test-harness tooling for Pixel.
 
-CLI: ``production_boot_closure.py <boot> <closure> <output>``.
+CLI: ``production_boot_closure.py <boot> <closure> <output>``, or
+``production_boot_closure.py --validate <jar>`` for the strict
+installed-harness preflight (``validate_installed_link_archive``).
 """
 from __future__ import annotations
 
@@ -209,7 +211,8 @@ def _is_root_main_binding(unit: str, ident: dict) -> bool:
             and ident.get("ord") is None)
 
 
-def validate_link_manifests(entries: dict[str, bytes], context: str) -> set[str]:
+def validate_link_manifests(entries: dict[str, bytes], context: str,
+                            *, require_current_schema: bool = False) -> set[str]:
     """Manifest module names in an already shape-validated entry set.
 
     The shared manifest rules both doors apply (``production_boot_
@@ -229,13 +232,21 @@ def validate_link_manifests(entries: dict[str, bytes], context: str) -> set[str]
     ``hs/<unit>/<Module/path>`` for any unit, never a guessed prefix.
     Raises ``ValueError`` on any refusal; callers add their own
     archive-level requirements (e.g. the Panic module) on top.
+
+    ``require_current_schema`` (real installed-harness preflight only)
+    removes the legacy placeholder allowance: every ``.link.json``
+    must be a genuine pinned ``ghc-jvm-link`` schema 3 manifest and
+    at least one must be present.  The default keeps the old ``{}``
+    test-helper contract for ``combine_boot_closure`` unchanged.
     """
     modules: dict[str, str] = {}
     identities: dict[tuple, str] = {}
+    seen_links = 0
     for name in sorted(entries):
         if not name.endswith(_LINK):
             continue
         owner = name[: -len(_LINK)]
+        seen_links += 1
         where = f"{context}: manifest {name!r}"
         try:
             doc = json.loads(entries[name].decode("utf-8"))
@@ -244,6 +255,13 @@ def validate_link_manifests(entries: dict[str, bytes], context: str) -> set[str]
         if not isinstance(doc, dict):
             raise ValueError(f"{where}: manifest must be a JSON object")
         if not doc:
+            if require_current_schema:
+                raise ValueError(
+                    f"{where}: empty placeholder manifest; want a pinned "
+                    f"{_LINK_FORMAT} schema {_LINK_VERSION} manifest "
+                    f"(format={_LINK_FORMAT!r}, version={_LINK_VERSION}, "
+                    f"rts_abi={_LINK_RTS_ABI!r}) -- a legacy {{}} placeholder "
+                    f"is not a current installed harness boot jar")
             segments = owner.split("/")
             module = ".".join(segments[2:]) if len(segments) > 2 else ""
             if not module:
@@ -295,7 +313,29 @@ def validate_link_manifests(entries: dict[str, bytes], context: str) -> set[str]
                 f"{context}: duplicate manifest module "
                 f"{module!r} ({modules[module]} and {name})")
         modules[module] = name
+    if require_current_schema and seen_links == 0:
+        raise ValueError(
+            f"{context}: no .link.json manifests; want at least one pinned "
+            f"{_LINK_FORMAT} schema {_LINK_VERSION} manifest")
     return set(modules)
+
+
+def validate_installed_link_archive(path: Path) -> set[str]:
+    """Strict installed-harness boot-jar preflight (INV-COMP-008).
+
+    Reads one archive with the same bounded STORED/pairing rules as
+    ``combine_boot_closure`` and requires every ``.link.json`` to be a
+    genuine pinned ``ghc-jvm-link`` schema 3 manifest -- no legacy
+    ``{}`` placeholder, no v2-era manifest, no missing manifests.
+    Returns the manifest module names; raises ``ValueError`` (nothing
+    written) on any refusal, so wrappers can fail closed before any
+    expensive closure generation.
+    """
+    path = Path(path)
+    entries = _read_archive("installed harness boot", path)
+    return validate_link_manifests(
+        entries, f"installed harness archive {path}",
+        require_current_schema=True)
 
 
 def _verify_candidate(path: Path, expected: dict[str, bytes]) -> None:
@@ -372,10 +412,32 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Combine boot and closure jars into one deterministic "
                     "production companion --boot-jar.")
-    parser.add_argument("boot", type=Path, help="boot archive (STORED hs/** pairs)")
-    parser.add_argument("closure", type=Path, help="closure archive (STORED hs/** pairs)")
-    parser.add_argument("output", type=Path, help="companion jar to publish atomically")
+    parser.add_argument("boot", type=Path, nargs="?",
+                        help="boot archive (STORED hs/** pairs)")
+    parser.add_argument("closure", type=Path, nargs="?",
+                        help="closure archive (STORED hs/** pairs)")
+    parser.add_argument("output", type=Path, nargs="?",
+                        help="companion jar to publish atomically")
+    parser.add_argument("--validate", type=Path, metavar="JAR",
+                        help="validate JAR as a current installed harness "
+                             "boot jar (every .link.json pinned "
+                             "ghc-jvm-link schema 3) and exit")
     args = parser.parse_args(argv)
+    if args.validate is not None:
+        if args.boot is not None or args.closure is not None \
+                or args.output is not None:
+            parser.error("--validate JAR takes no boot/closure/output arguments")
+        try:
+            modules = validate_installed_link_archive(args.validate)
+        except (ValueError, OSError, zipfile.BadZipFile,
+                zipfile.LargeZipFile) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"ok: {args.validate}: {len(modules)} pinned "
+              f"{_LINK_FORMAT} schema {_LINK_VERSION} manifests")
+        return 0
+    if args.boot is None or args.closure is None or args.output is None:
+        parser.error("boot, closure and output are required without --validate")
     try:
         combine_boot_closure(args.boot, args.closure, args.output)
     except (ValueError, OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:

@@ -86,6 +86,36 @@ entry_log() {
   printf '%s\n' "$*" >&2
 }
 
+# Link-schema freshness for a production boot jar: the jar's
+# .link.json manifests are decoded by LinkMetadata (schema 3), so a
+# boot jar older than that source is stale even when the RTS tree
+# is unchanged. Guarded on the source existing so path-limited
+# hermetic copies without native-hs/driver keep prior behaviour.
+entry_check_link_schema_fresh() {
+  local artifact="$1" src="${REPO}/native-hs/driver/LinkMetadata.hs"
+  [[ -f "${src}" ]] || return 0
+  entry_check_artifact_fresh "${artifact}" "production boot jar link schema" "${src}"
+}
+
+# Installed harness boot-jar preflight (INV-COMP-008): refuse a
+# stale v2-era (or placeholder/non-zip) boot jar HERE, before any
+# expensive closure generation, by validating every .link.json with
+# production_boot_closure.py --validate (pinned ghc-jvm-link
+# schema 3). A missing validator fails closed -- never an empty
+# placeholder pass for a real preflight.
+entry_validate_installed_boot_jar() {
+  local jar="$1" helper out
+  helper="${REPO}/scripts/production_boot_closure.py"
+  [[ -f "${helper}" ]] \
+    || entry_fail "installed harness boot jar preflight: missing validator '${helper}'; refusing exe-ghc jar lane (want pinned ghc-jvm-link schema 3 validation; no empty placeholder)"
+  [[ -s "${jar}" ]] \
+    || entry_fail "installed harness boot jar preflight: '${jar}' is missing or empty; want a pinned ghc-jvm-link schema 3 boot jar (rebuild/reinstall it first)"
+  if ! out="$(python3 "${helper}" --validate "${jar}" 2>&1)"; then
+    entry_fail "stale installed harness boot jar '${jar}': not pinned ghc-jvm-link schema 3 -- ${out}; rebuild/reinstall the boot jar before closure generation (refusing before expensive builds)"
+  fi
+  entry_log "preflight: ${out}"
+}
+
 # Repository root: git toplevel when inside a checkout, else the parent
 # of the directory holding the sourcing wrapper script.
 entry_repo_root() {
