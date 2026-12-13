@@ -121,10 +121,10 @@ class Tail108(InstalledCompilerFixture):
         result = self.compile(
             self.ghc, ["--target=jvm", "Main.hs", "-o", "Main.jar"], "Main.jar", land, ok=False
         )
-        # Syntactically valid (MagicHash) but genuinely ill-typed: GHC
-        # refuses the missing Show Int# instance, not a parse error.
-        self.assertIn(b"No instance for", result.stderr)
-        self.assertIn(b"Show Int#", result.stderr)
+        # GHC rejects the argument kind before instance resolution.
+        self.assertIn(b"[GHC-18872]", result.stderr)
+        self.assertIn(b"Couldn't match a lifted type with an unlifted type", result.stderr)
+        self.assertIn(b"Int# :: TYPE", result.stderr)
         self.assertNotIn(b"parse error", result.stderr)
         self.assertFalse((land / "Main.jar").exists())
 
