@@ -124,6 +124,20 @@ class NoCodeCompiler(InstalledCompilerFixture):
         self.assertIn(b"Unit.hs:3:", result.stderr)
         self.assertNotIn(b"usage:", result.stderr)
 
+    def test_regression_source_error_exits_once(self):
+        # Exercise the typed ExitCode guard in nativeSessionCore.
+        land, result = self.check("exit", "x :: Bool\nx = (1 :: Int)\n",
+                                  ["-fwrite-interface"], ok=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"Unit.hs:3:", result.stderr)
+        self.assertNotIn(b"ExitFailure", result.stderr)
+        self.assertFalse((land / "Unit.hi").exists())
+
+    def test_positive_no_interface_without_explicit_write(self):
+        land, result = self.check("checkonly", "x :: Bool\nx = True\n")
+        self.assertFalse((land / "Unit.hi").exists())
+        self.assertEqual(result.returncode, 0)
+
     def test_corrupt_boot_fails_before_typechecking(self):
         land, _ = self.check("boot", "v = True\n", ["-fwrite-interface"], ok=False, corrupt=True)
         self.assertFalse((land / "Unit.hi").exists())

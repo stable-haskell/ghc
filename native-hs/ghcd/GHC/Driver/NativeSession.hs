@@ -149,7 +149,7 @@ nativeSessionCore label forceNoCode libdir args
                       else session
       r <- try (G.runGhc (Just libdir) checked) :: IO (Either SomeException ())
       case r of
-        Left e | forceNoCode, Just code <- fromException e :: Maybe ExitCode -> throwIO code
+        Left e | forceNoCode, Just code <- (fromException e :: Maybe ExitCode) -> throwIO code
         Left e -> case fromException e :: Maybe IOException of
           Just ioe -> throwIO ioe
           Nothing -> failWith (show e)
