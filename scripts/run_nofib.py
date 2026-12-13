@@ -2678,8 +2678,10 @@ def frontend_cotune_enabled(explicit: bool | None = None, opt: str = "O1") -> bo
 #: java-compiler`` / ``GHC_JVM_BACKEND_DRIVER=java-compiler`` /
 #: ``GHC_JVM_USE_EXE_GHC=0``). ``run_campaign`` always resolves this to
 #: an explicit bool via :func:`resolve_use_exe_ghc`; the ``None``
-#: initial value only preserves ``compile_jvm``\'s direct-call contract
-#: (unset means: honour ``GHC_JVM_USE_EXE_GHC`` alone, else legacy).
+#: initial value means no campaign has resolved it yet, so a direct
+#: :func:`compile_jvm` call resolves the env/default precedence itself
+#: via :func:`resolve_use_exe_ghc` (production ``exe:ghc`` default, no
+#: silent legacy fallback).
 _USE_EXE_GHC: bool | None = None
 
 BACKEND_DRIVER_ENV = "GHC_JVM_BACKEND_DRIVER"
@@ -2752,6 +2754,23 @@ def resolve_use_exe_ghc(args) -> bool:
         raise ValueError(
             f"GHC_JVM_USE_EXE_GHC={env_use!r} must be '1' or '0'")
     return True
+
+
+def _compile_jvm_use_exe_ghc() -> bool:
+    """Lane for one direct :func:`compile_jvm` call, fail-closed.
+
+    A campaign-resolved ``_USE_EXE_GHC`` (explicit bool) wins as-is.
+    While it is still ``None`` (no campaign ran), resolve env plus the
+    production default exactly like a campaign with no CLI flags:
+    ``GHC_JVM_BACKEND_DRIVER`` > ``GHC_JVM_USE_EXE_GHC`` > ``exe:ghc``.
+    Malformed env raises ``ValueError`` (via
+    :func:`resolve_use_exe_ghc`) instead of silently picking legacy.
+    """
+    if _USE_EXE_GHC is not None:
+        return bool(_USE_EXE_GHC)
+    return resolve_use_exe_ghc(argparse.Namespace(
+        backend_driver=None, legacy_java_compiler=False,
+        use_exe_ghc=False))
 
 
 def production_boot_jar_candidates() -> list[Path]:
@@ -2930,6 +2949,13 @@ def compile_jvm(
     (``-H``/``-K``/``-M``/``-A``, which has no JVM surface) is withheld
     from the frontend while the compiler subset is forwarded.
     ``.lhs`` targets are replaced by their unliterated ``.hs`` twins.
+    The compile lane is resolver-owned (see
+    :func:`_compile_jvm_use_exe_ghc`): a campaign-resolved
+    ``_USE_EXE_GHC`` wins, otherwise env plus the production
+    ``exe:ghc`` default; a malformed lane env refuses
+    ``missing-prerequisite`` instead of silently selecting legacy.
+    The ``driver`` argument serves only the legacy lane and never
+    selects it by itself.
     """
     holder = driver if isinstance(driver, dict) else None
     instance = holder.get("driver") if holder is not None else driver
@@ -2939,7 +2965,11 @@ def compile_jvm(
     if module != "Main":
         return {"status": "compile-failed",
                 "note": f"non-Main entry module {module!r}; jar entry is Main.main"}
-    if exe_ghc_enabled(_USE_EXE_GHC):
+    try:
+        use_exe_ghc = _compile_jvm_use_exe_ghc()
+    except ValueError as exc:
+        return {"status": "missing-prerequisite", "note": str(exc)}
+    if use_exe_ghc:
         return _compile_jvm_exe_ghc(
             bench_id, plan, build_dir, out_jar, timeout, hc_opts,
             extra_flags=list(extra_flags), frontend_cotune=frontend_cotune,

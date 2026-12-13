@@ -9,7 +9,8 @@ native/licenses, Temurin-25 JDK) and NO receipt -> actual run reaches
 the runner with --use-exe-ghc + production env; dry-run prints the
 resolution and invokes nothing. Negative: pinned missing exe,
 incomplete RTS set, explicit legacy without receipt, flag conflict
-all fail closed before the runner.
+and bogus GHC_JVM_USE_EXE_GHC words all fail closed before the
+runner. Precedence (documented): flag > env > default exe-ghc.
 """
 from __future__ import annotations
 import os, shutil, subprocess, tempfile, unittest
@@ -135,6 +136,12 @@ class PerfWave84Test(unittest.TestCase):
         p = h.run([f"temurin@{h.head}", "warm", "--use-exe-ghc", "--no-use-exe-ghc"])
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("conflicts", p.stderr)
+        self.assertFalse(h.log.exists())
+    def test_precedence_flag_over_env_and_bogus_refuses(self):
+        h = self.h; p = h.run([f"temurin@{h.head}", "warm", "--use-exe-ghc", "--out-dir", str(h.tmp/"out")], GHC_JVM_USE_EXE_GHC="0")
+        self.assertEqual(p.returncode, 0, p.stderr); self.assertIn("--use-exe-ghc", h.log.read_text()); self.assertIn("GHC_JVM_USE_EXE_GHC=1", h.log.read_text()); h.log.unlink()
+        p = h.run([f"temurin@{h.head}", "warm", "--no-use-exe-ghc", "--out-dir", str(h.tmp/"out")], GHC_JVM_USE_EXE_GHC="1"); self.assertNotEqual(p.returncode, 0); self.assertIn("no boot-archive receipt", p.stderr); self.assertFalse(h.log.exists())
+        for b in ("bogus", "yes", "true", "exe-ghc"): p = h.run([f"temurin@{h.head}", "warm", "--use-exe-ghc"], GHC_JVM_USE_EXE_GHC=b); self.assertNotEqual(p.returncode, 0, b); self.assertIn("must be '1' or '0'", p.stderr)
         self.assertFalse(h.log.exists())
 
 
