@@ -185,8 +185,13 @@ ifneq ($(ORACLE_PKG),)
 	done
 endif
 
+# The farm is rebuilt from scratch on every prepare-src run (rm -rf
+# below). Keep the GHC command-line driver in the app tree and
+# link it together with the frontend library into both executables.
 prepare-src: ## Symlink the real sources into per-package staging farms.
 	@for d in codegen plan declscc mstg jstg clr llvm wasmgc ghcd driver; do test -d "$(ROOT)/native-hs/$$d" || { echo "goal0037: missing source dir native-hs/$$d (sparse checkout? git sparse-checkout add native-hs/$$d)" >&2; exit 1; }; done
+	@test -d "$(ROOT)/frontend/src" || { echo "goal0037: missing source dir frontend/src (sparse checkout? git sparse-checkout add frontend/src)" >&2; exit 1; }
+	@test -d "$(ROOT)/frontend/app" || { echo "goal0037: missing source dir frontend/app (sparse checkout? git sparse-checkout add frontend/app)" >&2; exit 1; }
 	@for f in mstg/ghc-jvm-umbrella.cabal mstg/pkg-cas.cabal mstg/cas-ghc-lib.cabal ghcd/ghcd.cabal; do test -f "$(ROOT)/native-hs/$$f" || { echo "goal0037: missing cabal file native-hs/$$f" >&2; exit 1; }; done
 	@rm -rf "$(STAGE_SRC)"
 	@mkdir -p "$(STAGE_SRC)/umbrella" "$(STAGE_SRC)/pkg-cas" "$(STAGE_SRC)/cas-ghc-lib" "$(STAGE_SRC)/ghcd"
@@ -205,6 +210,8 @@ prepare-src: ## Symlink the real sources into per-package staging farms.
 	@ln -s "$(ROOT)/native-hs/llvm" "$(STAGE_SRC)/llvm"
 	@ln -s "$(ROOT)/native-hs/driver" "$(STAGE_SRC)/driver"
 	@ln -s "$(ROOT)/native-hs/wasmgc" "$(STAGE_SRC)/wasmgc"
+	@ln -s "$(ROOT)/frontend/src" "$(STAGE_SRC)/frontend"
+	@ln -s "$(ROOT)/frontend/app" "$(STAGE_SRC)/frontend-app"
 
 # Cabal 3.17 can print a BuildResult before the absolute list-bin
 # path even at -v0. Keep the command status separate from the pipeline

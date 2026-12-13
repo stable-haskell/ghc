@@ -386,9 +386,10 @@ def build_report(root: Path) -> dict:
 # GhcCompatAdapter.hs (the single-responsibility 9.14 compat shim owning the
 # Stg/StgToCmm surface), Export.hs (the normalizing JSTG serializer, reaching
 # codegen-input STG only through the adapter), MstgPlugin.hs (installs the
-# post-unarise stgToCmmHook and calls the adapter's compatStgLFInfos), and app
-# Main.hs (the driver, delegating to the codeGen fallback inside the installed
-# hook). Every other module under frontend/ and patches/ghc/ must go through
+# post-unarise stgToCmmHook and calls the adapter's compatStgLFInfos), and
+# Driver.hs (the extracted frontend driver, delegating to the codeGen
+# fallback inside the installed hook; app/Main.hs is a thin entry point).
+# Every other module under frontend/ and patches/ghc/ must go through
 # these adapters and never import codegen internals directly.
 #
 # INV-COMP-002: JSTG is not a serialized dump of unstable GHC datatypes.
@@ -411,7 +412,7 @@ ADAPTER_OWNER_MODULES = frozenset(
         "frontend/src/GhcJvm/Frontend/Export.hs",
         "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
         "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
-        "frontend/app/Main.hs",
+        "frontend/app/GhcJvm/Frontend/Driver.hs",
     }
 )
 

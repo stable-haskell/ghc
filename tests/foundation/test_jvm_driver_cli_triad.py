@@ -217,7 +217,7 @@ class FrontendSourceErrorTest(unittest.TestCase):
     closed with a clean GHC diagnostic.
     """
 
-    MAIN = REPO / "frontend" / "app" / "Main.hs"
+    MAIN = REPO / "frontend" / "app" / "GhcJvm" / "Frontend" / "Driver.hs"
 
     def test_handler_idiom_present_in_source(self):
         # Regression: the SourceError handler must stay wired --

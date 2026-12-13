@@ -10,7 +10,7 @@ Positive (+): public identity unchanged (no ``ord``), only the private
 constructor definition carries an ordinal, the forwarding reference
 resolves uniquely to it, and the genuine doc is accepted by the exe.
 Negative (-): the defaced pre-fix shape (ordinal stripped) is refused
-by the real unified exe as a duplicate. Live capture only; no overlays.
+by the real unified exe as a duplicate. Live capture only; no overlays. Capture is exe-only: exe:ghc (--ghc-libdir --jstg-out) is producer.
 """
 from __future__ import annotations
 import json, os, subprocess, sys, tempfile, unittest
@@ -43,9 +43,7 @@ class TopCollision47Test(unittest.TestCase):
     def setUpClass(cls):
         cls.exe = Path(os.environ.get("GHC_JVM_EXE_GHC",
                                       ROOT / ".build/goal0037/stage1/ghc"))
-        cls.frontend = Path(os.environ.get(
-            "GHC_JVM_TEST_FRONTEND", ROOT / ".build/frontend/bin/ghc-jvm-frontend"))
-        for label, path in (("exe", cls.exe), ("frontend", cls.frontend),
+        for label, path in (("exe", cls.exe),
                             ("tarball", Path(PINNED_DIR) / f"{UNIT}.tar.gz"),
                             ("ghc source", closure.PINNED_SOURCE)):
             if not path.exists():
@@ -53,10 +51,7 @@ class TopCollision47Test(unittest.TestCase):
         cls._tmp = tempfile.TemporaryDirectory(prefix="g37-topcollision47-")
         cls.addClassCleanup(cls._tmp.cleanup)
         cls.work = Path(cls._tmp.name).resolve()
-        build = cls.work / UNIT
-        link = build / "frontend" / "bin" / "ghc-jvm-frontend"
-        link.parent.mkdir(parents=True)
-        link.symlink_to(cls.frontend)
+        build = cls.work / UNIT  # no bootstrap frontend symlink: exe-only capture
         saved = closure.CLOSURE_SPECS
         closure.CLOSURE_SPECS = [s for s in saved if s[1] == UNIT]
         try:

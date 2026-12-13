@@ -40,7 +40,7 @@ stdenv.mkDerivation {
     # binary refuses every such argv at startup (``Most RTS options are
     # disabled``) where ghc compiles it -- e.g. testsuite rows passing
     # a harmless heap cap or a tiny-heap overflow cap.
-    ${oracle}/bin/ghc -O1 -Wall -rtsopts -package ghc -package exceptions -isrc -outputdir build \
+    ${oracle}/bin/ghc -O1 -Wall -rtsopts -package ghc -package exceptions -isrc -iapp -outputdir build \
       -o ghc-jvm-frontend app/Main.hs
     runHook postBuild
   '';

@@ -5,7 +5,7 @@
 The auditor (``scripts/audit_upstream_rebase_surface.py``) additionally
 enforces the version-adapter boundary over ``frontend/`` and ``patches/ghc/``
 (INV-COMP-001: only the hook-boundary owners ``GhcCompatAdapter.hs``,
-``Export.hs``, ``MstgPlugin.hs`` and ``app/Main.hs`` may import GHC codegen
+``Export.hs``, ``MstgPlugin.hs`` and ``Driver.hs`` may import GHC codegen
 internals; INV-COMP-002: no raw
 unstable-AST dump entry point anywhere) and scores a synthetic ``9.14 ->
 9.16`` AST/PrimOp delta dry run with deterministic risk (LOW/MED/HIGH),
@@ -56,6 +56,8 @@ def _load(name=AUDIT_REL):
 audit = _load()
 
 OWNER_EXPORT = "frontend/src/GhcJvm/Frontend/Export.hs"
+OWNER_DRIVER = "frontend/app/GhcJvm/Frontend/Driver.hs"
+THIN_MAIN = "frontend/app/Main.hs"
 
 
 def write_tree(root: Path, files: dict[str, str]) -> None:
@@ -101,7 +103,7 @@ class RegressionTest(unittest.TestCase):
         self.assertEqual(
             boundary["adapter_owners"],
             [
-                "frontend/app/Main.hs",
+                "frontend/app/GhcJvm/Frontend/Driver.hs",
                 "frontend/src/GhcJvm/Frontend/Export.hs",
                 "frontend/src/GhcJvm/Frontend/GhcCompatAdapter.hs",
                 "frontend/src/GhcJvm/Frontend/MstgPlugin.hs",
@@ -134,8 +136,95 @@ class RegressionTest(unittest.TestCase):
         self.assertEqual(violations, [])
         self.assertGreater(scanned, 0)
 
+    def test_driver_extraction_owner_regression(self):
+        # Regression (Driver extracted from app/Main.hs): the extracted
+        # Driver.hs carries the GHC.StgToCmm imports, so it must be the
+        # boundary owner; the thin Main.hs entry point must not be.
+        self.assertIn(OWNER_DRIVER, audit.ADAPTER_OWNER_MODULES)
+        self.assertNotIn(THIN_MAIN, audit.ADAPTER_OWNER_MODULES)
+        self.assertEqual(len(audit.ADAPTER_OWNER_MODULES), 4)
+        files = {
+            OWNER_DRIVER: (
+                "module GhcJvm.Frontend.Driver where\n"
+                "import GHC.StgToCmm (codeGen)\n"
+            ),
+            THIN_MAIN: (
+                "module Main where\n"
+                "import GhcJvm.Frontend.Driver (runFrontend)\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_tree(root, files)
+            violations, scanned = audit.scan_adapter_boundary(root)
+            self.assertEqual(violations, [])
+            self.assertEqual(scanned, 2)
+
     def test_canned_drills_verify(self):
         self.assertEqual(audit.verify_canned_drills(), [])
+
+    def test_install_delegates_to_real_stage1(self):
+        # Regression: the stale direct `ghc --make` install-ghcd-hls body
+        # (incomplete -i/package closure) must not return; the target must
+        # delegate to the real stage1 Cabal closure, preserving PREFIX /
+        # GHCD_GHC_BIN->PINNED_GHC overrides, install paths, and selfchecks.
+        lines = (REPO / "Makefile").read_text(encoding="utf-8").splitlines()
+        start = next(
+            i for i, ln in enumerate(lines) if ln.startswith("install-ghcd-hls:")
+        )
+        body = []
+        for ln in lines[start + 1 :]:
+            if ln.strip() == "" or not ln.startswith("\t"):
+                break
+            body.append(ln)
+        recipe = "\n".join(body)
+        self.assertIn(
+            '$(MAKE) -f mk/goal0037-stage12.mk stage1 PINNED_GHC="$$GHC_BIN"',
+            recipe,
+        )
+        self.assertIn('GHC_BIN="$(or $(GHCD_GHC_BIN),$(PINNED_GHC))"', recipe)
+        self.assertIn("GHC binary path must be absolute", recipe)
+        self.assertIn("GHC not executable", recipe)
+        self.assertIn(
+            'STAGE1_BIN="$(CURDIR)/.build/goal0037/stage1/ghcd"', recipe
+        )
+        self.assertIn("stage1 ghcd not executable", recipe)
+        self.assertIn('install -m 755 "$$STAGE1_BIN" "$$P/bin/ghcd"', recipe)
+        self.assertIn('install -m 755 native-hs/ghcd/bin/haskell-language-server-wrapper "$$P/bin/haskell-language-server-wrapper"', recipe)
+        self.assertIn('ln -sf haskell-language-server-wrapper "$$P/bin/haskell-language-server"', recipe)
+        self.assertIn('ln -sf haskell-language-server-wrapper "$$P/bin/hls"', recipe)
+        self.assertIn('"$$P/bin/ghcd" --self-check', recipe)
+        self.assertIn('"$$P/bin/haskell-language-server-wrapper" --test', recipe)
+        self.assertIn('"$$P/bin/hls" --numeric-version', recipe)
+        for stale in (
+            '"$$GHC_BIN" --make',
+            "ghcd-hls-obj",
+            "-hide-all-packages",
+            "-ifrontend/src",
+            "native-hs/ghcd/GhcdMain.hs",
+            "-package ghc-boot-th",
+        ):
+            self.assertNotIn(stale, recipe)
+        # Previous shared-driver purpose, now via the real linked closure:
+        # stage1 builds exe:ghcd from cabal.project.stage1, whose ghcd
+        # package links the shared GhcJvm.Frontend.Driver from the real
+        # frontend/app tree (not a hand-listed direct -i closure).
+        stage12 = (REPO / "mk/goal0037-stage12.mk").read_text(encoding="utf-8")
+        self.assertIn(
+            "REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib",
+            stage12,
+        )
+        self.assertTrue((REPO / "cabal.project.stage1").is_file())
+        project = (REPO / "cabal.project.stage1").read_text(encoding="utf-8")
+        self.assertIn("ghcd/ghcd.cabal", project)
+        ghcd_cabal = (REPO / "native-hs/ghcd/ghcd.cabal").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("executable ghcd", ghcd_cabal)
+        self.assertIn("GhcJvm.Frontend.Driver", ghcd_cabal)
+        self.assertTrue(
+            (REPO / "frontend/app/GhcJvm/Frontend/Driver.hs").is_file()
+        )
 
 
 class PositiveTest(unittest.TestCase):
@@ -184,6 +273,19 @@ class PositiveTest(unittest.TestCase):
             violations, scanned = audit.scan_adapter_boundary(root)
             self.assertEqual(violations, [])
             self.assertEqual(scanned, 1)
+
+    def test_makefile_ghcd_direct_build_wiring(self):
+        # The stage1 build must provide the same strict warnings,
+        # entry point, frontend source root and dependencies for ghcd.
+        stage = (REPO / "mk/goal0037-stage12.mk").read_text(encoding="utf-8")
+        self.assertIn('"$(ROOT)/frontend/src" "$(STAGE_SRC)/frontend"', stage)
+        self.assertIn('"$(ROOT)/frontend/app" "$(STAGE_SRC)/frontend-app"', stage)
+        cabal = (REPO / "native-hs/ghcd/ghcd.cabal").read_text(encoding="utf-8")
+        self.assertIn("-Wall -Werror", cabal.split("executable ghcd", 1)[0])
+        daemon = cabal.split("executable ghcd", 1)[1].split("executable ghc", 1)[0]
+        for needle in ("import:           warnings", "GhcdMain.hs", "../frontend",
+                       "ghc-boot-th", "GhcJvm.Frontend.Driver"):
+            self.assertIn(needle, daemon)
 
     def test_empty_delta_scores_low(self):
         scored = audit.score_rebase_delta(audit.parse_delta({}))
@@ -248,6 +350,23 @@ class NegativeTest(unittest.TestCase):
             proc = run_audit_root(root, "--check")
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("boundary violated", proc.stderr)
+
+    def test_thin_main_codegen_import_fails_check(self):
+        # Negative: the pre-extraction exemption for app/Main.hs is gone; a
+        # codegen import there is a boundary violation like anywhere else.
+        files = {
+            THIN_MAIN: (
+                "module Main where\n"
+                "import GHC.StgToCmm.Layout (mkArgDescr)\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_tree(root, files)
+            violations, _ = audit.scan_adapter_boundary(root)
+            self.assertEqual(len(violations), 1)
+            self.assertEqual(violations[0]["path"], THIN_MAIN)
+            self.assertEqual(violations[0]["kind"], "codegen-import")
 
     def test_dump_needle_fails_even_in_adapter_owner(self):
         # INV-COMP-002 has no allowlist: raw AST dumps are refused everywhere,

@@ -67,6 +67,8 @@ executable ghcd
                     ../wasmgc
                     ../driver
                     ../plan
+                    ../frontend
+                    ../frontend-app
   build-depends:
       base >= 4.18 && < 5
     , bytestring
@@ -98,6 +100,7 @@ executable ghcd
     , SurfaceSyntax
     , SurfaceRecords
     , GHC.Driver.Daemon
+    , GHC.Driver.InstalledLayout
     , AArch64NcgMovOpt
     , AArch64NcgPeephole
     , Arm64MstgCodegen
@@ -197,10 +200,15 @@ executable ghcd
     , X86_64BinaryEncode
     , X86_64ImageEmit
   if impl(ghc >= 9.14)
+    build-depends:    ghc-boot-th
     other-modules:
         GHC.Driver.MstgCapture
       , GHC.Driver.NativeSession
       , StgToMstg
+      , GhcJvm.Frontend.Driver
+      , GhcJvm.Frontend.Export
+      , GhcJvm.Frontend.GhcCompatAdapter
+      , GhcJvm.Frontend.Json
   -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
   -- No library directory is hardcoded here (no store paths in cabal):
   -- mk/goal0037-stage12.mk + the linux9 driver auto-resolve
@@ -228,6 +236,8 @@ executable ghc
                     ../wasmgc
                     ../driver
                     ../plan
+                    ../frontend
+                    ../frontend-app
   build-depends:
       base >= 4.18 && < 5
     , bytestring
@@ -259,6 +269,7 @@ executable ghc
     , SurfaceSyntax
     , SurfaceRecords
     , GHC.Driver.Daemon
+    , GHC.Driver.InstalledLayout
     , AArch64NcgMovOpt
     , AArch64NcgPeephole
     , Arm64MstgCodegen
@@ -358,10 +369,15 @@ executable ghc
     , X86_64BinaryEncode
     , X86_64ImageEmit
   if impl(ghc >= 9.14)
+    build-depends:    ghc-boot-th
     other-modules:
         GHC.Driver.MstgCapture
       , GHC.Driver.NativeSession
       , StgToMstg
+      , GhcJvm.Frontend.Driver
+      , GhcJvm.Frontend.Export
+      , GhcJvm.Frontend.GhcCompatAdapter
+      , GhcJvm.Frontend.Json
   -- IncrementalChecker seals HSig/HSem with OS SHA-256: OpenSSL on Linux.
   -- No library directory is hardcoded here (no store paths in cabal):
   -- mk/goal0037-stage12.mk + the linux9 driver auto-resolve

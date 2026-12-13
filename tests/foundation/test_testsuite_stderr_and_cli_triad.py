@@ -189,7 +189,7 @@ class PassthroughGapRegressionTest(unittest.TestCase):
                        '"-j1"', "isJDigits", '"+RTS"', '"-m"',
                        '"-ignore-package"'):
             self.assertIn(marker, java, marker)
-        fe = (REPO / "frontend" / "app" / "Main.hs").read_text(
+        fe = (REPO / "frontend" / "app" / "GhcJvm" / "Frontend" / "Driver.hs").read_text(
             encoding="utf-8")
         for marker in ("refuseUnknownFlags", "onGhcCommandError",
                        "printOrThrowDiagnostics", "flagSuggestions",

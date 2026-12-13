@@ -61,7 +61,7 @@ _LIBDIR_ENV = "GHC_" + "JVM_LIBDIR"
 LIBDIR = Path(__import__("os").environ.get(
     _LIBDIR_ENV,
     "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib"))
-MAIN_HS = REPO / "frontend" / "app" / "Main.hs"
+MAIN_HS = REPO / "frontend" / "app" / "GhcJvm" / "Frontend" / "Driver.hs"
 
 # Upstream golden progress lines for the T17832 union (``T17832.stderr``).
 T17832_GOLDEN = [

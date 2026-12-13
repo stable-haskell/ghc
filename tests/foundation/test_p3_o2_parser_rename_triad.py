@@ -94,7 +94,7 @@ FRONTEND = REPO / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 COMPILER_JAR = REPO / ".build" / "jvm" / "ghc-jvm-compiler.jar"
 RTS_JAR = REPO / ".build" / "jvm" / "ghc-jvm-rts.jar"
 BCPROV = REPO / ".build" / "deps" / "bcprov-jdk18on-1.83.jar"
-MAIN_HS = REPO / "frontend" / "app" / "Main.hs"
+MAIN_HS = REPO / "frontend" / "app" / "GhcJvm" / "Frontend" / "Driver.hs"
 
 # Upstream .T flag lines (kept next to the staged bytes they explain):
 # T515: literate compile ['-Wall']; read041: literate compile [''];

@@ -75,7 +75,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "scripts"
-MAIN = REPO / "frontend" / "app" / "Main.hs"
+MAIN = REPO / "frontend" / "app" / "GhcJvm" / "Frontend" / "Driver.hs"
 FRONTEND = REPO / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
 
 CRASH_MARKERS = ("Uncaught exception", "HasCallStack",

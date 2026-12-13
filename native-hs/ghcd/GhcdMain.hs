@@ -16,6 +16,12 @@
 -- > ghc  --numeric-version  print the pinned frontend version and exit 0
 -- > ghc  --print-libdir  print the linked frontend libdir and exit 0
 -- > ghc  --info        print build/backend/platform info and exit 0
+-- > ghc  [--ghc-libdir DIR] --jstg-out DIR RAW...
+-- >                         direct pinned frontend hook
+-- >                         ('GhcJvm.Frontend.Driver.runFrontend'); RAW is
+-- >                         preserved verbatim after the door flag
+-- > ghc  [--ghc-libdir DIR] --discover-sources PATH RAW...
+-- >                         same pinned hook, source-discovery door
 -- > ghc  --backend B...  in-process backend routing (canonical order)
 -- > ghc  --target=T [-o OUT | --out-dir DIR] [--entry E] INPUT...  real in-process
 -- >                         multi-target compile (StgMultiTargetPipeline): INPUT is
@@ -71,7 +77,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Monad (when)
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (SomeException, try)
+import Control.Exception (IOException, SomeException, try)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper, ord)
 import Data.Bits (xor)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sort, stripPrefix)
@@ -81,6 +87,7 @@ import Numeric (showHex)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
 import System.Environment (getExecutablePath, lookupEnv)
 import GHC.ResponseFile (getArgsWithResponseFiles)
+import GHC.Clock (getMonotonicTimeNSec)
 import System.FilePath ((</>), dropExtension, normalise, splitSearchPath, takeBaseName, takeDirectory)
 import qualified System.Info as SI
 import System.Exit (exitFailure, exitSuccess)
@@ -92,6 +99,7 @@ import GHC.Version (cProjectVersion)
 #if __GLASGOW_HASKELL__ >= 914
 import GHC.Driver.MstgCapture (captureDriverSources, captureExecutableSources)
 import GHC.Driver.NativeSession (nativeSession)
+import qualified GhcJvm.Frontend.Driver as FrontendDriver
 import qualified GHC as Ghc
 import GHC.Driver.Session (compilerInfo, flagsForCompletion, globalPackageDatabasePath,
                            supportedLanguagesAndExtensions, targetPlatform)
@@ -131,6 +139,7 @@ import GHC.Driver.Daemon
   , validHaddockOpt
   , validDaemonEpochFingerprint
   )
+import GHC.Driver.InstalledLayout (configureInstalledLayoutRoot)
 import GreenCst (chunkModule, renderGreenCst)
 import LspServer (CodeAction (..), InlayHint (..), RenameRefusal (..),
                       FolderDelta (..), WatchedDelta (..),
@@ -247,9 +256,10 @@ import MstgAst (MstgBind (..), MstgItem (..), MstgModule, TargetProfile,
                 binderIdent, miName, mstgItems, mstgName, mstgUnit)
 import PkgCasHash (sha256, toHexLower)
 import JvmEmitVerify (verifyClassesAgainst, verifyProductionAbiClasses)
-import JvmProductionLower (lowerProductionArchive, lowerProductionArchiveWith, productionHostClass, lowerProductionModule, prodClasses, productionJar)
+import JvmProductionLower (ArchiveTimer (..), archiveTimingEvent, lowerProductionArchive, lowerProductionArchiveWith, lowerProductionArchiveWithTimed, productionHostClass, lowerProductionModule, prodClasses, productionJar)
 import JvmProductionBootIndex (readProductionBootIndex)
 import JvmProductionExecutable (packageProductionExecutableSnapshot)
+import ExecutableJarAssembler (ExecutableJarSpec (..))
 import JvmProductionJarInputs (ProductionJarSnapshot (..), loadPinnedProductionJarSnapshot)
 import qualified LinkMetadata as LM
 import JvmRtsAbi (RtsAbi (..), assertNoBridgeRt, defaultRtsAbi, parseRtsAbi)
@@ -390,14 +400,23 @@ main = do
   -- Cabal passes its entire native --make argv as a response file.
   -- Expand before mode selection using GHC's quoting rules.
   args <- getArgsWithResponseFiles
+  -- See Note [Installed layout detection]: bind the production
+  -- asset defaults when this executable sits in a real installed
+  -- prefix, refuse fail-closed on a malformed one, and otherwise
+  -- (development build, no adjacent libexec/ghc-jvm root) proceed
+  -- untouched. The validated root threads to the two production
+  -- app doors, the only places an installed-only ABI/boot-jar
+  -- default is taken (See Note [Installed boot-companion default]).
+  mroot <- configureInstalledLayoutRoot >>= eitherOrRefuse
   case splitTrailingTarget args of
     Just (modeArgs, flag, bs)
       | isResidentModeArgs modeArgs -> serveQualified flag bs modeArgs
-    _other -> dispatchMain args
+    _other -> dispatchMain mroot args
   where
-    dispatchMain got = case got of
+    dispatchMain mroot got = case got of
 #if __GLASGOW_HASKELL__ >= 914
-      _ | Just query <- compilerQuery got -> query
+      _ | Just hook <- frontendHookDispatch got -> hook
+        | Just query <- compilerQuery got -> query
         | nativeRequest got -> do
             libdir <- libdirCandidates >>= pickLibdir >>= canonPath
             r <- try (nativeSession libdir got) :: IO (Either IOError ())
@@ -406,8 +425,8 @@ main = do
               Right () -> pure ()
 #endif
       _ | isStagePipeArgs got -> stagePipeMain got
-        | isMakeArgs got -> makeMain got
-        | isTargetCompileArgs got -> targetCompileMain got
+        | isMakeArgs got -> makeMain mroot got
+        | isTargetCompileArgs got -> targetCompileMain mroot got
       ["--info"] -> mapM_ putStrLn infoLines
       ["--numeric-version"] -> putStrLn ghcNumericVersion
       ["--print-libdir"] -> printLibdirMain
@@ -445,10 +464,27 @@ main = do
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [--boot-archive] [--boot-jar PATH] INPUT... | --make [--target=T]... [-c] [--boot-jar PATH] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | -ddump-stg-final INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [--boot-archive] [--boot-jar PATH] INPUT... | --make [--target=T]... [-c] [--boot-jar PATH] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | -ddump-stg-final INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | [--ghc-libdir DIR] --jstg-out DIR RAW... | [--ghc-libdir DIR] --discover-sources PATH RAW...)"
   ]
 
 #if __GLASGOW_HASKELL__ >= 914
+-- Note [Direct pinned frontend hook dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Match only the leading capture option, optionally preceded by the
+-- recipe's explicit oracle libdir. A later occurrence can be an argument
+-- to another GHC flag. The shared driver validates the remaining options
+-- and captures the same post-STG bindings as the standalone oracle.
+frontendHookDispatch :: [String] -> Maybe (IO ())
+frontendHookDispatch args = case args of
+  "--ghc-libdir" : dir : rest -> capture (canonPath dir) rest
+  _ -> capture (libdirCandidates >>= pickLibdir >>= canonPath) args
+  where
+    capture resolve raw@(flag : _)
+      | flag == "--jstg-out" || flag == "--discover-sources" = Just $ do
+          libdir <- resolve
+          FrontendDriver.runFrontend (Just libdir) raw
+    capture _ _ = Nothing
+
 -- Keep bare --make and -c on their existing default target. A native
 -- backend selection, unit build, or dependency request identifies the
 -- native GHC pipeline unless an explicit unified target was supplied.
@@ -495,7 +531,7 @@ infoLines :: [String]
 infoLines =
   [ ghcdVersion
   , "backends: " ++ intercalate " " backendNames
-  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg -ddump-stg-final --from-mstg --from-bmstg --to-target --make -c --boot-archive --boot-jar --rts-abi=bridge|production -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages -dcore-lint -dstg-lint -dcmm-lint -fno-dump-with-ways -no-user-package-db -rtsopts -fno-warn-missed-specialisations -fshow-warning-groups -fdiagnostics-color=never -fno-diagnostics-show-caret -fprint-error-index-links=never -Werror=compat -dno-debug-output --show-iface --abi-hash"
+  , "modes: --daemon --lsp --dap --mcp --version --numeric-version --print-libdir --health --info --help --self-check --backend --target --list-backends --list-targets --dump-bmstg --emit-bmstg --dump-mstg --emit-mstg -ddump-mstg -ddump-stg-final --from-mstg --from-bmstg --to-target --ghc-libdir --jstg-out --discover-sources --make -c --boot-archive --boot-jar --rts-abi=bridge|production -main-is -j -dynamic-too -haddock-opts -ddump-hi -i -O0 -O1 -O2 --opt-mstg -odir -hidir -package-db -package -hide-all-packages -dcore-lint -dstg-lint -dcmm-lint -fno-dump-with-ways -no-user-package-db -rtsopts -fno-warn-missed-specialisations -fshow-warning-groups -fdiagnostics-color=never -fno-diagnostics-show-caret -fprint-error-index-links=never -Werror=compat -dno-debug-output --show-iface --abi-hash"
   , "os: " ++ SI.os
   , "arch: " ++ SI.arch
   , "build: cabal in-process (macOS/Linux)"
@@ -803,7 +839,7 @@ isTargetCompileArgs args = case targetArgRest args of
   Nothing -> False
   where
     isCompileOperand a =
-      a `elem` ["-", "-o", "--entry", "--boot-archive", "--boot-jar", "--out-dir", "--stem", "--opt-mstg",
+      a `elem` ["-", "-o", "--entry", "-main-is", "--boot-archive", "--boot-jar", "--out-dir", "--stem", "--opt-mstg",
                 "-odir", "--odir", "-hidir", "--hidir",
                 "-package-db", "--package-db", "-package", "--package",
                 "-hide-all-packages", "--hide-all-packages"]
@@ -813,7 +849,7 @@ isTargetCompileArgs args = case targetArgRest args of
         || "-ddump-mstg=" `isPrefixOf` a || "-ddump-stg-final=" `isPrefixOf` a
         || "--ddump-mstg=" `isPrefixOf` a || "--ddump-stg-final=" `isPrefixOf` a
         || "-dynamic-too=" `isPrefixOf` a
-        || "--entry=" `isPrefixOf` a || "--boot-archive=" `isPrefixOf` a || "--boot-jar=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
+        || "--entry=" `isPrefixOf` a || "-main-is=" `isPrefixOf` a || "--boot-archive=" `isPrefixOf` a || "--boot-jar=" `isPrefixOf` a || "--out-dir=" `isPrefixOf` a
         || "--stem=" `isPrefixOf` a || "-odir=" `isPrefixOf` a
         || "--odir=" `isPrefixOf` a || "-hidir=" `isPrefixOf` a
         || "--hidir=" `isPrefixOf` a || "-hidir" `isPrefixOf` a
@@ -1078,10 +1114,11 @@ data CompileCfg = CompileCfg
   , ccBootArchive :: Bool
   , ccBootJar :: Maybe FilePath
   , ccEntrySet :: Bool
+  , ccMainIs :: Maybe String
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False [] [] [] False Nothing False
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False [] [] [] False Nothing False Nothing
 
 -- | First ill-formed @-haddock-opts@ operand, if any.
 -- See Note [W278 -dynamic-too/-haddock-opts parity].
@@ -1145,6 +1182,68 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
 frontendFlag _ = False
 #endif
 
+-- Note [Goal 0037 -main-is production entry]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC @-main-is M.f@ (pair or @=@ form, last wins exactly as GHC's
+-- @setMainIs@) names the declaring module @M@ and entry function @f@
+-- of the user action. Both compile doors record the raw operand on
+-- 'ccMainIs' and 'captureSources' forwards it verbatim into the
+-- pinned GHC session's DynFlags parse, so capture in executable
+-- mode preserves @mainModuleNameIs@\/@mainFunIs@ and GHC's own
+-- typechecker generates the canonical synthetic @:Main.main =
+-- runMainIO M.f@ binding inside module @M@. No source adapter is
+-- synthesized and no user module is renamed. @--entry main@ on the
+-- boot-jar app doors still names that canonical synthetic root;
+-- 'mainIsDeclaringModule' only reports the module GHC recorded so
+-- packaging can require the manifest's declaring module to be the
+-- real one (never a spoofed @Main@). Admitted solely on the
+-- production boot-jar runnable-app doors (single-file and @--make@
+-- link mode); library doors (@--boot-archive@, @--make -c@) and all
+-- other modes refuse @-main-is@ before capture, where no synthetic
+-- root exists. See Note [Goal 0037 --boot-jar production boot index]
+-- and Note [GHC owns IO startup] in @GHC.Driver.MstgCapture@.
+
+-- | Dot segments of a @-main-is@ operand.
+mainIsSegs :: String -> [String]
+mainIsSegs s = case break (== '.') s of
+  (a, '.' : rest) -> a : mainIsSegs rest
+  (a, _other) -> [a]
+
+validMainIsModSeg :: String -> Bool
+validMainIsModSeg (c : cs) = isUpper c && all (\x -> isAlphaNum x || x == '_') cs
+validMainIsModSeg [] = False
+
+validMainIsFunSeg :: String -> Bool
+validMainIsFunSeg (c : cs) =
+  (isLower c || c == '_') && all (\x -> isAlphaNum x || x == '_' || x == '\'') cs
+validMainIsFunSeg [] = False
+
+-- | Shape GHC's @setMainIs@ accepts: module segments capitalised,
+-- an optional trailing variable occurrence as the function; a
+-- trailing capitalised segment (or a lone capitalised segment) is
+-- a module whose entry function is the default @main@.
+validMainIs :: String -> Bool
+validMainIs arg = case reverse (mainIsSegs arg) of
+  [] -> False
+  end : parents -> all validMainIsModSeg parents
+    && (validMainIsFunSeg end || validMainIsModSeg end)
+
+-- | The module containing the binding. An unqualified function
+-- names a binding in Main. The linker always enters :Main.main.
+mainIsDeclaringModule :: Maybe String -> String
+mainIsDeclaringModule Nothing = "Main"
+mainIsDeclaringModule (Just arg) = case reverse (mainIsSegs arg) of
+  end : parents | validMainIsFunSeg end -> case parents of
+    [] -> "Main"
+    _ : _ -> intercalate "." (reverse parents)
+  _ -> arg
+
+-- | Validate and record one @-main-is@ operand (last wins, as GHC).
+setMainIsCfg :: String -> CompileCfg -> Either String CompileCfg
+setMainIsCfg v cfg
+  | validMainIs v = Right cfg {ccMainIs = Just v}
+  | otherwise = Left ("invalid argument to flag -main-is: " ++ v)
+
 parseCompileOpts :: [String] -> Either String (CompileCfg, [FilePath])
 parseCompileOpts = go defaultCompileCfg []
   where
@@ -1170,6 +1269,11 @@ parseCompileOpts = go defaultCompileCfg []
     go cfg inputs ("--haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {ccHaddockOpts = ccHaddockOpts c ++ [v]})
     go cfg inputs ("-o" : rest) = needOpt cfg inputs "-o" rest (\v c -> c {ccOut = Just v})
     go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {ccEntry = v, ccEntrySet = True})
+    go cfg inputs ("-main-is" : rest) = case rest of
+      [] -> Left "missing argument to flag -main-is"
+      (v : more) -> case setMainIsCfg v cfg of
+        Left why -> Left why
+        Right cfg' -> go cfg' inputs more
     go cfg inputs ("--boot-archive" : rest) = go (cfg {ccBootArchive = True}) inputs rest
     go cfg inputs ("--boot-jar" : rest) = case rest of
       [] -> Left "missing argument to flag --boot-jar"
@@ -1198,6 +1302,9 @@ parseCompileOpts = go defaultCompileCfg []
           Left why -> Left why
           Right lvl -> go (cfg {ccOptLevel = lvl}) inputs rest
       | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {ccEntry = v, ccEntrySet = True})
+      | Just v <- stripPrefix "-main-is=" a = case setMainIsCfg v cfg of
+          Left why -> Left why
+          Right cfg' -> go cfg' inputs rest
       | "--boot-archive=" `isPrefixOf` a = Left ("--boot-archive takes no argument: " ++ a)
       | "--boot-jar=" `isPrefixOf` a = case drop (length "--boot-jar=") a of
           v | null v -> Left "empty argument to flag --boot-jar"
@@ -1305,17 +1412,26 @@ captureSources cfg paths = do
               ++ ["-hide-all-packages" | ccHideAll cfg]
               ++ concatMap (\pkg -> ["-package", pkg]) (ccPackages cfg)
   jobs <- resolveJobs cfg
-  let flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg
+  -- See Note [Goal 0037 -main-is production entry]: forward the raw
+  -- operand so the pinned session's DynFlags parse records
+  -- mainModuleNameIs/mainFunIs and GHC generates :Main.main.
+  let mainIsFlags = case ccMainIs cfg of
+        Nothing -> []
+        Just v -> ["-main-is", v]
+      flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags
       capture = if ccBootJar cfg /= Nothing && not (ccBootArchive cfg)
                   then captureExecutableSources else captureDriverSources
   capture libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
 #else
-captureSources cfg paths = do
-  jobs <- resolveJobs cfg
-  texts <- mapParJobs jobs readSourceText paths
-  case sequence texts of
-    Left e -> pure (Left e)
-    Right pairs -> fmap (fmap ((: []) . huModule)) (lowerHsSources 1 pairs)
+captureSources cfg paths
+  | ccMainIs cfg /= Nothing =
+      pure (Left "-main-is needs the pinned GHC 9.14 frontend (capture unavailable)")
+  | otherwise = do
+      jobs <- resolveJobs cfg
+      texts <- mapParJobs jobs readSourceText paths
+      case sequence texts of
+        Left e -> pure (Left e)
+        Right pairs -> fmap (fmap ((: []) . huModule)) (lowerHsSources 1 pairs)
   where
     readSourceText p = do
       r <- try (B.readFile p) :: IO (Either SomeException B.ByteString)
@@ -1646,10 +1762,18 @@ firstDupBoot _ = Nothing
 -- retry a rejected module through the bridge. Both archive and compile-only
 -- requests preserve module boundaries, identities and linker tables.
 extractRtsAbi :: [String] -> Either String (RtsAbi, [String])
-extractRtsAbi = go Nothing []
+extractRtsAbi raw = do
+  (found, rest) <- extractRtsAbiExplicit raw
+  pure (maybe defaultRtsAbi id found, rest)
+
+-- | As 'extractRtsAbi', but also reports whether @--rts-abi@ was
+-- given at all ('Nothing' = absent). Duplicate and unparseable
+-- operands refuse identically, before any defaulting.
+extractRtsAbiExplicit :: [String] -> Either String (Maybe RtsAbi, [String])
+extractRtsAbiExplicit = go Nothing []
   where
-    go found acc [] = Right (maybe defaultRtsAbi id found, reverse acc)
-    go found acc rest@("--" : _) = Right (maybe defaultRtsAbi id found, reverse acc ++ rest)
+    go found acc [] = Right (found, reverse acc)
+    go found acc rest@("--" : _) = Right (found, reverse acc ++ rest)
     go found acc (arg : rest)
       | Just abi <- stripPrefix "--rts-abi=" arg = case found of
           Just _ -> Left "duplicate --rts-abi"
@@ -1657,6 +1781,41 @@ extractRtsAbi = go Nothing []
             parsed <- parseRtsAbi abi
             go (Just parsed) acc rest
       | otherwise = go found (arg : acc) rest
+
+-- Note [Installed boot-companion default]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- In a real installed prefix (See Note [Installed layout
+-- detection] in 'GHC.Driver.InstalledLayout'), the two runnable-app
+-- doors -- standalone @--target=jvm INPUT... -o OUT@ and the
+-- @--make@ link door -- default to the actual production boot
+-- companion: with no explicit @--rts-abi@, exactly the JVM jar
+-- target, no explicit @--boot-jar@, and no library mode
+-- (@--boot-archive@ standalone, @-c@ under @--make@), the ABI
+-- becomes 'RtsAbiProduction' and the boot jar is the
+-- @GHC_JVM_PRODUCTION_BOOT_JAR@ value 'configureInstalledLayoutRoot'
+-- bound at startup (an explicit non-empty environment value wins,
+-- an unset one already names @ROOT/boot.jar@), falling back to
+-- @ROOT/boot.jar@ only if that variable is somehow still unset or
+-- empty. Every explicit choice is preserved untouched: an explicit
+-- @--rts-abi@ (bridge or production), an explicit @--boot-jar@ flag
+-- (including its existing misplaced-flag refusals), library modes,
+-- and @-main-is@, which flows through the resulting runnable-app
+-- door exactly as with an explicit @--boot-jar@. Outside an
+-- installed tree (@Nothing@ root) nothing changes: the ABI is the
+-- explicit flag or 'defaultRtsAbi'. The stage-pipe door keeps the
+-- plain 'extractRtsAbi' default; only the two app doors below call
+-- this helper.
+installedBootDefault :: Maybe FilePath -> Maybe RtsAbi -> Bool -> [MultiTarget] -> CompileCfg -> IO (RtsAbi, CompileCfg)
+installedBootDefault mroot found appDoor targets cfg
+  | Just root <- mroot, found == Nothing, appDoor
+  , targets == [TargetJvmJar], ccBootJar cfg == Nothing
+  , not (ccBootArchive cfg) = do
+      envJar <- lookupEnv "GHC_JVM_PRODUCTION_BOOT_JAR"
+      let bootPath = case envJar of
+            Just value | not (null value) -> value
+            _unsetOrEmpty -> root </> "boot.jar"
+      pure (RtsAbiProduction, cfg {ccBootJar = Just bootPath})
+  | otherwise = pure (maybe defaultRtsAbi id found, cfg)
 
 compileForAbi :: RtsAbi -> PipelineOpts -> [MstgModule] -> Either String [TargetArtifact]
 compileForAbi RtsAbiBridge = compileModulesToTargets
@@ -1740,30 +1899,93 @@ loadBootJarIndex (Just path) = do
           Right [] -> refuseBackend ("--boot-jar: empty boot index: " ++ path) >> exitFailure
           Right ms -> pure (Just ms)
 
--- | Production archive lowering against a prebuilt boot index.
--- See Note [Goal 0037 --boot-jar production boot index].
-compileJvmArchiveWith :: [LM.Manifest] -> [MstgModule] -> IO (Either String B.ByteString)
-compileJvmArchiveWith manifests modules = pure $ do
-  (classes, jar) <- lowerProductionArchiveWith manifests (map lambdaLift modules)
-  assertNoBridgeRt classes
-  _ <- verifyProductionAbiClasses [] classes
-  pure jar
+-- Note [Archive timing integration]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @GHC_JVM_ARCHIVE_TIMING=1@ (exact value @1@; absent or any
+-- other value is off) turns on per-phase stderr timing for the
+-- with-archive production lowering in this function only. Every
+-- door that reaches 'compileJvmArchiveWith' inherits it with no
+-- further wiring: the direct door
+-- (@--target=jvm --rts-abi=production --boot-archive
+-- --boot-jar PATH -o OUT INPUT@, 'targetCompileMain') and both
+-- @--make@ doors (@--make -c@ library mode via 'compileRoot',
+-- and runnable app mode via 'makeMain'/'targetCompileMain'
+-- boot-app paths). Doors that never reach this function
+-- (@compileJvmArchive@ without @--boot-jar@, the
+-- 'lowerProductionProgram' entry door) are untimed. When off,
+-- the original pure 'lowerProductionArchiveWith' call runs and
+-- stderr stays clean; when on, the identical pipeline runs via
+-- 'lowerProductionArchiveWithTimed' in @IO@ plus a bracketed
+-- @verification@ phase here. Start lines are flushed to stderr
+-- before each phase, so they survive a later timeout kill.
+-- See Note [Archive phase timing (instrumentation only)] in
+-- 'JvmProductionLower'.
 
-targetCompileMain :: [String] -> IO ()
-targetCompileMain raw = do
-  (abi, args) <- eitherOrRefuse (extractRtsAbi raw)
+-- | Production archive lowering against a prebuilt boot index.
+-- See Note [Goal 0037 --boot-jar production boot index] and
+-- Note [Archive timing integration].
+compileJvmArchiveWith :: [LM.Manifest] -> [MstgModule] -> IO (Either String B.ByteString)
+compileJvmArchiveWith manifests modules = do
+  timingOn <- (== Just "1") <$> lookupEnv "GHC_JVM_ARCHIVE_TIMING"
+  lowered <- if timingOn
+    then lowerProductionArchiveWithTimed ioArchiveTimer manifests (map lambdaLift modules)
+    else pure (lowerProductionArchiveWith manifests (map lambdaLift modules))
+  case lowered of
+    Left e -> pure (Left e)
+    Right (classes, jar) -> do
+      verified <- if timingOn
+        then timedVerifyClasses classes
+        else pure (assertNoBridgeRt classes >> verifyProductionAbiClasses [] classes >> Right ())
+      pure (verified >> Right jar)
+
+-- | @IO@ timer for archive phase timing: monotonic nanoseconds
+-- from 'GHC.Clock.getMonotonicTimeNSec' (base only) and one
+-- flushed stderr line per event. Sink failures are swallowed:
+-- a closed diagnostic stream must never change a compile
+-- result. See Note [Archive timing integration].
+ioArchiveTimer :: ArchiveTimer IO
+ioArchiveTimer = ArchiveTimer
+  { atNowNs = toInteger <$> getMonotonicTimeNSec
+  , atEmit = \line -> do
+      _r <- try (hPutStrLn stderr line >> hFlush stderr) :: IO (Either IOException ())
+      pure ()
+  }
+
+-- | Bracket @assertNoBridgeRt@ + 'verifyProductionAbiClasses'
+-- with @verification@ timing events (the phase the pure timed
+-- core cannot see). The result is forced to its @Either@
+-- constructor inside the bracket so verification work is not
+-- deferred past the @end@ line.
+timedVerifyClasses :: [(String, B.ByteString)] -> IO (Either String ())
+timedVerifyClasses classes = do
+  t0 <- atNowNs ioArchiveTimer
+  atEmit ioArchiveTimer (archiveTimingEvent "start" "verification" "" t0 0 Nothing)
+  let verified = assertNoBridgeRt classes >> verifyProductionAbiClasses [] classes >> Right ()
+  _ <- seq verified (pure ())
+  t1 <- atNowNs ioArchiveTimer
+  atEmit ioArchiveTimer (archiveTimingEvent "end" "verification" "" t1 (t1 - t0) Nothing)
+  pure verified
+
+targetCompileMain :: Maybe FilePath -> [String] -> IO ()
+targetCompileMain mroot raw = do
+  (mExplicitAbi, args) <- eitherOrRefuse (extractRtsAbiExplicit raw)
   (pref, stripped) <- eitherOrRefuse (extractPkgFlags args)
   (tname, rest) <- case targetArgRest stripped of
     Just pair -> pure pair
     Nothing -> refuseBackend "--target: missing operand" >> exitFailure
   (cfg0, inputs) <- eitherOrRefuse (parseCompileOpts rest)
-  let cfg = withPkgCfg pref cfg0
-  _ <- validatePkgCfg (pkgCfgOfCfg cfg) >>= eitherOrRefuse
+  let requested = withPkgCfg pref cfg0
+  _ <- validatePkgCfg (pkgCfgOfCfg requested) >>= eitherOrRefuse
   targets <- eitherOrRefuse (resolveCompileTarget tname)
   prof <- case targets of
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "--target: no targets selected" >> exitFailure
-  jobs <- resolveJobs cfg
+  jobs <- resolveJobs requested
+  -- See Note [Installed boot-companion default]: in an installed
+  -- tree with no explicit --rts-abi/--boot-jar this standalone app
+  -- door (never --boot-archive library mode) defaults to the
+  -- production boot companion before any mode is classified.
+  (abi, cfg) <- installedBootDefault mroot mExplicitAbi True targets requested
   -- See Note [Goal 0037 --boot-jar production boot index]: refuse a
   -- misplaced --boot-jar, and read/index the archive, before any .hs
   -- capture (loadInputs below) and before any write. The runnable-app
@@ -1776,6 +1998,11 @@ targetCompileMain raw = do
     (refuseBackend "--boot-jar needs --target=jvm --rts-abi=production --boot-archive (library), --target=jvm --rts-abi=production with a main entry (runnable app), or --make -c/--make equivalents" >> exitFailure)
   when (bootAppMode && ccEntrySet cfg && ccEntry cfg /= "main")
     (refuseBackend "--boot-jar app mode needs --entry main (or no --entry with a main binder)" >> exitFailure)
+  -- See Note [Goal 0037 -main-is production entry]: -main-is is
+  -- admitted only on the runnable-app door, where GHC generates
+  -- the synthetic root inside the declaring module.
+  when (ccMainIs cfg /= Nothing && not bootAppMode)
+    (refuseBackend "-main-is needs --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), or --make --target=jvm --rts-abi=production --boot-jar PATH --entry main" >> exitFailure)
   -- App mode: one snapshot read supplies both the boot index and
   -- the packaging cache, so validated and packaged bytes are the
   -- same immutable read. Library/compile-only modes keep the
@@ -1810,7 +2037,12 @@ targetCompileMain raw = do
         (Just ms, Just snap) -> case modules of
           (m0 : _) -> do
             appJar <- compileJvmArchiveWith ms modules >>= eitherOrRefuse
-            packaged <- eitherOrRefuse (packageProductionExecutableSnapshot snap modules appJar)
+            -- See Note [Goal 0037 -main-is production entry]: the
+            -- requested declaring module is the one GHC recorded
+            -- for -main-is (default Main), never a renamed module.
+            let snap' = snap {pjsSpec = (pjsSpec snap)
+                  {ejsEntryModuleName = mainIsDeclaringModule (ccMainIs cfg)}}
+            packaged <- eitherOrRefuse (packageProductionExecutableSnapshot snap' modules appJar)
             pure [TargetArtifact TargetJvmJar packaged m0]
           [] -> refuseBackend "--boot-jar: no input modules" >> exitFailure
         _other -> refuseBackend "--boot-jar app mode: missing boot index or executable spec" >> exitFailure
@@ -1994,6 +2226,11 @@ parseMakeOpts = go defaultMakeCfg []
     go cfg inputs ("--backend" : rest) = needOpt cfg inputs "--backend" rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
     go cfg inputs ("-o" : rest) = needOpt cfg inputs "-o" rest (\v c -> c {mkCfg = (mkCfg c) {ccOut = Just v}})
     go cfg inputs ("-i" : rest) = needOpt cfg inputs "-i" rest (\v c -> c {mkDirsRev = v : mkDirsRev c})
+    go cfg inputs ("-main-is" : rest) = case rest of
+      [] -> Left "missing argument to flag -main-is"
+      (v : more) -> case setMainIsCfg v (mkCfg cfg) of
+        Left why -> Left why
+        Right cfg' -> go (cfg {mkCfg = cfg'}) inputs more
     go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v, ccEntrySet = True}, mkEntrySet = True})
     go cfg inputs ("--out-dir" : rest) = needOpt cfg inputs "--out-dir" rest (\v c -> c {mkCfg = (mkCfg c) {ccOutDir = Just v}})
     go cfg inputs ("--stem" : rest) = needOpt cfg inputs "--stem" rest (\v c -> c {mkCfg = (mkCfg c) {ccStem = Just v}})
@@ -2017,6 +2254,9 @@ parseMakeOpts = go defaultMakeCfg []
           Right lvl -> go (cfg {mkCfg = (mkCfg cfg) {ccOptLevel = lvl}}) inputs rest
       | "--target=" `isPrefixOf` a = optEq cfg inputs "--target" (drop 9 a) rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
       | "--backend=" `isPrefixOf` a = optEq cfg inputs "--backend" (drop 10 a) rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
+      | Just v <- stripPrefix "-main-is=" a = case setMainIsCfg v (mkCfg cfg) of
+          Left why -> Left why
+          Right cfg' -> go (cfg {mkCfg = cfg'}) inputs rest
       | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v, ccEntrySet = True}, mkEntrySet = True})
       | "--boot-jar=" `isPrefixOf` a = case drop (length "--boot-jar=") a of
           v | null v -> Left "empty argument to flag --boot-jar"
@@ -2246,12 +2486,12 @@ pickMakeEntry entrySet defEntry modules
             ]
 
 -- | The @--make@\/@-c@ door. See Note [W272 --make source-graph dispatch].
-makeMain :: [String] -> IO ()
-makeMain raw = do
-  (abi, args) <- eitherOrRefuse (extractRtsAbi raw)
+makeMain :: Maybe FilePath -> [String] -> IO ()
+makeMain mroot raw = do
+  (mExplicitAbi, args) <- eitherOrRefuse (extractRtsAbiExplicit raw)
   (mcfg, inputs) <- eitherOrRefuse (parseMakeOpts args)
-  let cfg = mkCfg mcfg
-  _ <- validatePkgCfg (pkgCfgOfCfg cfg) >>= eitherOrRefuse
+  let requested = mkCfg mcfg
+  _ <- validatePkgCfg (pkgCfgOfCfg requested) >>= eitherOrRefuse
   if null inputs
     then refuseBackend "make: no input sources (want .hs/.lhs roots)" >> exitFailure
     else pure ()
@@ -2264,6 +2504,11 @@ makeMain raw = do
   targets <- eitherOrRefuse $ case reverse (mkTargetsRev mcfg) of
     [] -> Right [TargetJvmJar]
     spellings -> resolveMakeTargets spellings
+  -- See Note [Installed boot-companion default]: in an installed
+  -- tree with no explicit --rts-abi/--boot-jar the --make link door
+  -- (never -c compile-only) defaults to the production boot
+  -- companion before any mode is classified.
+  (abi, cfg) <- installedBootDefault mroot mExplicitAbi (not (mkCompileOnly mcfg)) targets requested
   -- See Note [Goal 0037 --boot-jar production boot index]: --boot-jar
   -- is honoured by --make -c production JVM library mode (no entry)
   -- and by --make link mode as the runnable-app form (entry exactly
@@ -2279,6 +2524,9 @@ makeMain raw = do
     (refuseBackend "--boot-jar with --make -c needs library mode (no --entry)" >> exitFailure)
   when (bootAppMode && mkEntrySet mcfg && ccEntry cfg /= "main")
     (refuseBackend "--boot-jar app mode needs --entry main (or no --entry with a main binder)" >> exitFailure)
+  -- See Note [Goal 0037 -main-is production entry].
+  when (ccMainIs cfg /= Nothing && not bootAppMode)
+    (refuseBackend "-main-is needs --make --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), or --target=jvm --rts-abi=production --boot-jar PATH --entry main; library (-c/--boot-archive) modes take no -main-is" >> exitFailure)
   -- App mode: one snapshot read supplies both the boot index and
   -- the packaging cache, so validated and packaged bytes are the
   -- same immutable read. Library/compile-only modes keep the
@@ -2312,7 +2560,10 @@ makeMain raw = do
           (Just ms, Just snap) -> case modules of
             (m0 : _) -> do
               appJar <- compileJvmArchiveWith ms modules >>= eitherOrRefuse
-              packaged <- eitherOrRefuse (packageProductionExecutableSnapshot snap modules appJar)
+              -- See Note [Goal 0037 -main-is production entry].
+              let snap' = snap {pjsSpec = (pjsSpec snap)
+                    {ejsEntryModuleName = mainIsDeclaringModule (ccMainIs cfg)}}
+              packaged <- eitherOrRefuse (packageProductionExecutableSnapshot snap' modules appJar)
               pure [TargetArtifact TargetJvmJar packaged m0]
             [] -> refuseBackend "--boot-jar: no input modules" >> exitFailure
           _other -> refuseBackend "--boot-jar app mode: missing boot index or executable spec" >> exitFailure

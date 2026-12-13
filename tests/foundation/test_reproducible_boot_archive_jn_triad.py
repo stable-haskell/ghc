@@ -63,7 +63,7 @@ SCRIPTS = ROOT / "scripts"
 FIXTURES = ROOT / "jstg2" / "fixtures"
 INDEX_SCRIPT = SCRIPTS / "demo_bootlib_index.py"
 MANIFEST_SCRIPT = SCRIPTS / "emit_boot_archive_manifest.py"
-FRONTEND_MAIN = ROOT / "frontend" / "app" / "Main.hs"
+FRONTEND_MAIN = ROOT / "frontend" / "app" / "GhcJvm" / "Frontend" / "Driver.hs"
 JAR_ASM = ROOT / "jvm" / "compiler" / "src" / "ghcjvm" / "compiler" / "JarAsm.java"
 COMPILER_MAIN = ROOT / "jvm" / "compiler" / "src" / "ghcjvm" / "compiler" / "Main.java"
 

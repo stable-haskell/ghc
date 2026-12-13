@@ -55,7 +55,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 FRONTEND = REPO / ".build" / "frontend" / "bin" / "ghc-jvm-frontend"
-MAIN = REPO / "frontend" / "app" / "Main.hs"
+MAIN = REPO / "frontend" / "app" / "GhcJvm" / "Frontend" / "Driver.hs"
 
 DEFAULT_GHC = (
     "/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-"
