@@ -48,6 +48,11 @@
 -- >                         concurrent module reads, -hidir writes one
 -- >                         GHCD-HI 1 interface file per compiled module,
 -- >                         -dynamic-too also writes a .dyn companion)
+-- > ghc  --run [-ignore-dot-ghci] [-iDIR]... [-O0|-O1|-O2] INPUT.hs... [-- ARG...]
+-- >                         compile through the installed production boot-jar
+-- >                         app door into a private temp jar, then run it as a
+-- >                         guest @java -jar@ subprocess (see Note [Goal 0037
+-- >                         --run production door])
 -- > ghc  --show-iface FILE  print a GHCD-HI/.mstg interface normalized, exit 0
 -- > ghc  --abi-hash FILE    print the FNV-1a64 content digest of one file
 -- >                         source-graph compile (Note [W272 --make source-graph dispatch]):
@@ -79,20 +84,20 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Monad (when)
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, SomeException, fromException, try)
+import Control.Exception (IOException, SomeException, bracket, fromException, try)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper, ord)
 import Data.Bits (xor)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sort, stripPrefix)
 
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
-import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
-import System.Environment (getExecutablePath, lookupEnv)
-import GHC.ResponseFile (getArgsWithResponseFiles)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getTemporaryDirectory, removePathForcibly)
+import System.Environment (getArgs, getEnvironment, getExecutablePath, lookupEnv)
+import GHC.ResponseFile (expandResponse)
 import GHC.Clock (getMonotonicTimeNSec)
-import System.FilePath ((</>), dropExtension, normalise, splitSearchPath, takeBaseName, takeDirectory, takeFileName)
+import System.FilePath ((</>), dropExtension, isAbsolute, normalise, splitSearchPath, takeBaseName, takeDirectory, takeFileName)
 import qualified System.Info as SI
-import System.Exit (ExitCode (..), exitFailure, exitSuccess)
+import System.Exit (ExitCode (..), exitFailure, exitSuccess, exitWith)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   hGetLine, hPutStrLn, hSetBinaryMode, hSetBuffering,
                   isEOF, stdin, stdout, stderr, hPutStr)
@@ -102,6 +107,8 @@ import GHC.Version (cProjectVersion)
 import qualified GHC.Driver.CheckedCompanion as Companion
 import GHC.Driver.MstgCapture (CaptureMode (..), captureWith)
 import GHC.Driver.NativeSession (nativeBackpackTypecheck, nativeSession, noCodeSession)
+import System.Posix.Temp (mkdtemp)
+import qualified System.Process as Process
 import qualified GhcJvm.Frontend.Driver as FrontendDriver
 import qualified GHC as Ghc
 import GHC.Driver.Session (compilerInfo, flagsForCompletion, globalPackageDatabasePath,
@@ -402,8 +409,12 @@ dedupSortedMain (x : y : rest)
 main :: IO ()
 main = do
   -- Cabal passes its entire native --make argv as a response file.
-  -- Expand before mode selection using GHC's quoting rules.
-  args <- getArgsWithResponseFiles
+  -- Expand before mode selection using GHC's quoting rules, except
+  -- on the explicit --run door, where only the compiler portion
+  -- (before the first --) is expanded and the guest argv after --
+  -- stays literal (see 'expandModeArgs').
+  rawArgs <- getArgs
+  args <- expandModeArgs rawArgs
   -- See Note [Installed layout detection]: bind the production
   -- asset defaults when this executable sits in a real installed
   -- prefix, refuse fail-closed on a malformed one, and otherwise
@@ -414,12 +425,14 @@ main = do
   mroot <- configureInstalledLayoutRoot >>= eitherOrRefuse
   case splitTrailingTarget args of
     Just (modeArgs, flag, bs)
-      | isResidentModeArgs modeArgs -> serveQualified flag bs modeArgs
+      | not (isRunDoor args) && isResidentModeArgs modeArgs ->
+          serveQualified flag bs modeArgs
     _other -> dispatchMain mroot args
   where
     dispatchMain mroot got = case got of
 #if __GLASGOW_HASKELL__ >= 914
-      _ | Just hook <- frontendHookDispatch got -> hook
+      _ | Just act <- runDispatch mroot got -> act
+        | Just hook <- frontendHookDispatch got -> hook
         | Just query <- compilerQuery got -> query
         | Just act <- noCodeDispatch got -> act
         | Just act <- backpackDispatch got -> act
@@ -467,10 +480,36 @@ main = do
 -- all-or-nothing: a missing, empty, unknown, or canonically duplicate
 -- operand refuses with no stdout bytes. See Note [Unified CLI dispatch].
 
+-- | Response-file expansion for mode selection. Non-@--run@ argv
+-- keeps the Cabal whole-argv expansion. On the explicit @--run@
+-- door, expand only the compiler portion (before the first @--@);
+-- the guest argv after it is appended byte-for-byte. A @--@ that
+-- arrives from an expanded compiler response file becomes the
+-- separator, with the raw guest tail following it verbatim.
+-- See Note [Goal 0037 --run production door].
+expandModeArgs :: [String] -> IO [String]
+expandModeArgs raw@("--run" : _rest) = do
+  let (pre, rest) = break (== "--") raw
+      progArgs = case rest of
+                   [] -> []
+                   (_sep : ars) -> ars
+  expanded <- expandResponse pre
+  case break (== "--") expanded of
+    (ePre, []) -> pure (ePre ++ rest)
+    (ePre, _sep : after) -> pure (ePre ++ "--" : after ++ progArgs)
+expandModeArgs raw = expandResponse raw
+
+-- | Whether argv names the explicit @--run@ door (first token).
+-- Guards the trailing-target peel and the dispatch order so no
+-- alternative mode can steal a @--run@ argv.
+isRunDoor :: [String] -> Bool
+isRunDoor ("--run" : _rest) = True
+isRunDoor _other = False
+
 unifiedUsageLines :: [String]
 unifiedUsageLines =
   [ daemonUsage
-  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [--boot-archive] [--boot-jar PATH] INPUT... | --make [--target=T]... [-c] [--boot-jar PATH] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | -ddump-stg-final INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] [--boot-jar PATH] --to-target=T | --from-bmstg=FILE [-O0|-O1|-O2|--opt-mstg] [--boot-jar PATH] --to-target=T | [--ghc-libdir DIR] --jstg-out DIR RAW... | [--ghc-libdir DIR] --discover-sources PATH RAW...)"
+  , "usage: ghc (--daemon[ --target=B] | --lsp[ --target=B] | --dap[ --target=B] | --mcp [--seed FILE]... [--target=B] | --version | --numeric-version | --print-libdir | --info | --help | --backend BACKEND... | --target=B | --list-backends | --list-targets | --target=T [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-O0|-O1|-O2|--opt-mstg] [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [--boot-archive] [--boot-jar PATH] INPUT... | --make [--target=T]... [-c] [--boot-jar PATH] [-j[N]] [-dynamic-too] [-haddock-opts OPT]... [-ddump-hi] [-ddump-mstg] [-ddump-stg-final] [-iDIR]... [-o OUT|--out-dir DIR|-odir DIR] [-hidir DIR] [--entry E] [-O0|-O1|-O2|--opt-mstg] INPUT.hs... | --run [-ignore-dot-ghci] [-iDIR]... INPUT.hs... [-- ARG...] | --show-iface FILE | --abi-hash FILE | --dump-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --emit-bmstg - [-O0|-O1|-O2|--opt-mstg] INPUT... | --dump-mstg - INPUT... | --emit-mstg - INPUT... | -ddump-mstg INPUT... | -ddump-stg-final INPUT... | --from-mstg - [-O0|-O1|-O2|--opt-mstg] --to-target=T | --from-bmstg - [-O0|-O1|-O2|--opt-mstg] [--boot-jar PATH] --to-target=T | --from-bmstg=FILE [-O0|-O1|-O2|--opt-mstg] [--boot-jar PATH] --to-target=T | [--ghc-libdir DIR] --jstg-out DIR RAW... | [--ghc-libdir DIR] --discover-sources PATH RAW...)"
   ]
 
 #if __GLASGOW_HASKELL__ >= 914
@@ -611,6 +650,273 @@ validateBackpackRest recipe = go
       | Just _ <- stripPrefix "-rtsopts=" a = refuse a
       | frontendFlag a = go rest
       | otherwise = refuse a
+
+-- Note [Goal 0037 --run production door]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @ghc --run [-ignore-dot-ghci] [-iDIR]... [source options] INPUT.hs...
+-- [-- ARG...]@ is a standalone CLI mode routed before 'nativeRequest':
+-- it compiles through the exact verified production boot-jar app door
+-- ('makeMain' with @--make --target=jvm --rts-abi=production --boot-jar
+-- BOOT --entry main -o JAR@, capture in executable mode, no native
+-- code/link) and then executes the packaged jar as a guest subprocess
+-- (@$JAVA_HOME/bin/java -jar JAR ARG...@, argv form only, no shell),
+-- inheriting stdio and the enclosing sandbox, propagating the guest
+-- exit status. Guest code is never loaded or evaluated in the host
+-- process: no native compilation, no BCO\/interpreter evaluation, no
+-- @--interactive@\/@-e@ door is faked. The boot jar is the actual
+-- installed sibling @ROOT/boot.jar@ of the validated installed layout
+-- ('runBootJar'; a development build refuses). Java comes only from
+-- the configured @JAVA_HOME@ naming an absolute JDK 25 home (release
+-- @JAVA_VERSION@ major 25); @PATH@ is never consulted. The jar lives
+-- in a private @mkdtemp@ directory under the temporary directory and
+-- is removed by the 'bracket' on normal and exceptional unwind (a
+-- host killed outright cannot run the cleanup; no stronger claim
+-- is made). A temp-directory failure is a clean refusal with no
+-- stdout bytes and no fallback: the directory is never relocated
+-- into the working directory or anywhere else the caller's sandbox
+-- did not already permit. The guest runs under
+-- 'withCreateProcess' (cleanup on exceptions), inheriting stdio
+-- and the current directory (never a guest-chosen @chdir@). No new
+-- process group is created and nothing is detached: the guest
+-- stays in the host's process group, so an outer harness timeout
+-- owns host and guest alike; this door imposes no runtime limit
+-- of its own. The guest environment is the minimal allowlist in
+-- 'guestEnvAllowlist' ('allowlistedGuestEnv'), never a denylist.
+-- Only the source options 'parseRunOpts' admits are forwarded
+-- (include dirs, optimization level, the narrow 'runFrontendFlag'
+-- allowlist, package selection, @-j@); output,
+-- backend\/target and entry selection, interactive\/eval\/native
+-- modes, dumps, tool options and any non-@.hs@\/@.lhs@ positional
+-- refuse before capture with no stdout bytes. @-ignore-dot-ghci@ is
+-- honoured by never reading a dot-ghci file on this door. Everything
+-- after the first @--@ is program argv verbatim: the guest launch
+-- inserts JarMain's literal @--RTS@ stop-consuming sentinel before
+-- the guest argv ('runGuestJava'; in @RtsFlags.parse@ a @--RTS@
+-- token passes every remaining token through unadded), so guest
+-- @+RTS@\/@-RTS@\/@--RTS@\/@--@ tokens stay literal instead of being
+-- consumed as an RTS bracket, including @\@file@ tokens,
+-- compiler-looking switches and empty tokens: 'expandModeArgs'
+-- expands response files only in the compiler portion before that
+-- @--@, and only when the raw argv explicitly starts with @--run@,
+-- so a guest @\@missing@ can neither inject tokens nor fail here.
+-- @--info@ is unchanged: the linked frontend still reports
+-- host retains its native capabilities. The JVM target still has no interactive evaluator.
+
+runDispatch :: Maybe FilePath -> [String] -> Maybe (IO ())
+runDispatch mroot got@("--run" : _) = Just (runMain mroot got)
+runDispatch _mroot _got = Nothing
+
+runMain :: Maybe FilePath -> [String] -> IO ()
+runMain mroot raw = do
+  (opts, inputs, progArgs) <- eitherOrRefuse (parseRunOpts raw)
+  boot <- runBootJar mroot >>= eitherOrRefuse
+  java <- runJavaTool >>= eitherOrRefuse
+  rTmp <- try (getTemporaryDirectory >>= \root -> mkdtemp (root </> "ghc-run-"))
+            :: IO (Either IOException FilePath)
+  case rTmp of
+    Left e -> refuseBackend ("--run: cannot create private temp directory: "
+                ++ show e) >> exitFailure
+    Right tmpdir -> bracket (pure tmpdir)
+      (\dir -> (try (removePathForcibly dir) :: IO (Either IOException ())) >> pure ())
+      $ \dir -> do
+        let jar = dir </> "run.jar"
+            synth = [ "--make", "--target=jvm", "--rts-abi=production"
+                    , "--boot-jar", boot, "--entry", "main", "-o", jar ]
+                    ++ opts ++ inputs
+        makeMain mroot synth
+        r <- try (runGuestJava java jar progArgs) :: IO (Either IOException ExitCode)
+        case r of
+          Left e -> refuseBackend ("--run: cannot execute guest jar with "
+                      ++ java ++ ": " ++ show e) >> exitFailure
+          Right ExitSuccess -> pure ()
+          Right code@(ExitFailure _n) -> exitWith code
+
+runGuestJava :: FilePath -> FilePath -> [String] -> IO ExitCode
+runGuestJava java jar progArgs = do
+  environ <- allowlistedGuestEnv
+  -- The literal @--RTS@ sentinel is JarMain's stop-consuming token
+  -- (@RtsFlags.parse@ passes every token after it through verbatim),
+  -- so guest @+RTS@\/@-RTS@\/@--RTS@\/@--@ argv stays literal, as
+  -- pinned @doRun@'s @withArgs@ delivers it. No 'createGroup' and
+  -- no detach: the guest stays in this host's process group for
+  -- the outer harness timeout to own.
+  let cp = (Process.proc java ("-jar" : jar : "--RTS" : progArgs))
+             { Process.env = Just environ }
+  Process.withCreateProcess cp $ \_ _ _ ph -> Process.waitForProcess ph
+
+-- | The complete guest environment allowlist. Only these documented
+-- names cross from the host: @PATH@ (guest subprocess lookup),
+-- @HOME@, @LANG@\/@LC_ALL@\/@LC_CTYPE@ and @TZ@ (addressed user and
+-- locale state), @TMPDIR@ (the JVM temp directory), and @JAVA_HOME@
+-- (the JDK 25 home already validated by 'runJavaTool', the one JVM
+-- asset pointer the guest needs). Everything else is dropped by
+-- construction -- no denylist or substring filter: there is no
+-- @GHC_JVM_APP_JAR@ for @JarMain.resolveAppJar@ to prefer over the
+-- just-compiled jar, no @GHCRTS@ for @RtsFlags.applyEnv@ to apply,
+-- no @JAVA_TOOL_OPTIONS@-family launcher injection, no installed
+-- @GHC_JVM_*@ layout variables this host set at startup, and no
+-- credential or arbitrary host variables. Guest @lookupEnv@ of any
+-- other name returns @Nothing@; that is the documented trade of
+-- this door (a pinned compiled program would inherit the shell
+-- environment, but the @--run@ guest is a sandboxed subprocess).
+allowlistedGuestEnv :: IO [(String, String)]
+allowlistedGuestEnv = do
+  environ <- getEnvironment
+  pure [kv | kv@(name, _val) <- environ, name `elem` guestEnvAllowlist]
+
+guestEnvAllowlist :: [String]
+guestEnvAllowlist =
+  [ "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR"
+  , "JAVA_HOME" ]
+
+runBootJar :: Maybe FilePath -> IO (Either String FilePath)
+runBootJar Nothing = pure (Left "--run needs an installed unified ghc "
+  ++ "layout: no sibling boot.jar (the boot jar is discovered at the "
+  ++ "installed ROOT/boot.jar beside libexec/ghc-jvm)")
+runBootJar (Just root) = do
+  let boot = root </> "boot.jar"
+  ok <- doesFileExist boot
+  pure (if ok then Right boot
+              else Left ("--run: installed sibling boot jar not found: " ++ boot))
+
+runJavaTool :: IO (Either String FilePath)
+runJavaTool = do
+  mjh <- lookupEnv "JAVA_HOME"
+  case mjh of
+    Nothing -> pure (Left "--run: JAVA_HOME is not set "
+                ++ "(want the configured JDK 25 home)")
+    Just home
+      | null home -> pure (Left "--run: JAVA_HOME is empty "
+                      ++ "(want the configured JDK 25 home)")
+      | not (isAbsolute home) -> pure (Left ("--run: JAVA_HOME must be an "
+                      ++ "absolute JDK home: " ++ home))
+      | otherwise -> do
+          let java = home </> "bin" </> "java"
+              release = home </> "release"
+          je <- doesFileExist java
+          if not je
+            then pure (Left ("--run: JAVA_HOME java executable not found: " ++ java))
+            else do
+              r <- try (B.readFile release) :: IO (Either SomeException B.ByteString)
+              case r of
+                Left e -> pure (Left ("--run: cannot read JDK release file "
+                                ++ release ++ ": " ++ show e))
+                Right bs -> case utf8ToString bs of
+                  Left e -> pure (Left ("--run: " ++ release ++ ": " ++ e))
+                  Right txt -> case jdkVersionMajor txt of
+                    Just "25" -> pure (Right java)
+                    Just other -> pure (Left ("--run: JAVA_HOME must be JDK 25, "
+                      ++ "found JAVA_VERSION major " ++ other ++ ": " ++ home))
+                    Nothing -> pure (Left ("--run: JDK release file has no "
+                      ++ "JAVA_VERSION: " ++ release))
+
+jdkVersionMajor :: String -> Maybe String
+jdkVersionMajor txt = case [v | line <- lines txt
+                              , Just v <- [stripPrefix "JAVA_VERSION=" line]] of
+  (v : _rest) -> case takeWhile isDigit (dropWhile (== '"') v) of
+                   [] -> Nothing
+                   ds -> Just ds
+  [] -> Nothing
+
+-- | Narrow frontend allowlist for the @--run@ door: language
+-- extensions, warning controls, and the diagnostic-shaping flags
+-- from 'frontendFlag' that neither dump, write output files, nor
+-- select a mode. Deliberately NOT the broad 'frontendFlag': dump
+-- flags (@-ddump*@), @-rtsopts@ in every spelling, @-haddock@ and
+-- the ide-info writers refuse here (see 'parseRunOpts'), as do
+-- output flags (@-o@, @-odir@, @-hidir@, @-outputdir@) and every
+-- other unlisted switch via the @-@ guard before @.hs@ inputs.
+runFrontendFlag :: String -> Bool
+runFrontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
+                 || isWarningFlag a
+                 || a `elem` [ "-fdicts-strict", "-fspec-constr", "-flate-dmd-anal"
+                             , "-funbox-small-strict-fields"
+                             , "-fprint-explicit-foralls", "-fno-print-explicit-foralls"
+                             , "-fprint-explicit-coercions", "-fno-print-explicit-coercions"
+                             , "-fignore-asserts", "-fno-ignore-asserts"
+                             , "-fpolymorphic-specialisation", "-fno-polymorphic-specialisation"
+                             , "-fforce-recomp", "-fno-force-recomp"
+                             , "-fhide-source-paths", "-fno-hide-source-paths"
+                             , "-fdiagnostics-show-caret", "-fprint-explicit-kinds"
+                             , "-fprint-typechecker-elaboration", "-fdefer-type-errors"
+                             , "-fno-max-valid-hole-fits", "-fno-show-error-context"
+                             , "-dsuppress-unfoldings", "-dsuppress-all", "-dsuppress-uniques"
+                             , "-dno-typeable-binds"
+                             , "-dcore-lint", "-dstg-lint", "-dcmm-lint"
+                             , "-fno-dump-with-ways", "-no-user-package-db"
+                             , "-fno-warn-missed-specialisations"
+                             , "-fshow-warning-groups"
+                             , "-fdiagnostics-color=never"
+                             , "-fno-diagnostics-show-caret"
+                             , "-fprint-error-index-links=never"
+                             , "-Werror=compat", "-dno-debug-output"
+                             , "-v0", "-v", "-v1", "-v2", "-v3", "-w" ]
+
+-- | Parser for the @--run@ door (pure, total). Returns the forwarded
+-- source options (in argv order), the @.hs@\/@.lhs@ roots, and the
+-- program argv after the first @--@. See Note [Goal 0037 --run
+-- production door].
+parseRunOpts :: [String] -> Either String ([String], [FilePath], [String])
+parseRunOpts raw =
+  let (pre, rest) = break (== "--") raw
+      progArgs = case rest of
+                   [] -> []
+                   (_sep : ars) -> ars
+  in case pre of
+       ("--run" : tokens) -> do
+         (opts, inputs) <- go [] [] tokens
+         if null inputs
+           then Left "--run: no input sources (want at least one .hs/.lhs root)"
+           else Right (opts, inputs, progArgs)
+       _other -> Left "--run: missing --run mode flag"
+  where
+    refuse a = Left ("--run: unsupported flag: " ++ a)
+    go optsRev inputsRev [] = Right (reverse optsRev, reverse inputsRev)
+    go optsRev inputsRev ("-ignore-dot-ghci" : rest) =
+      go optsRev inputsRev rest
+    go optsRev inputsRev ("-i" : rest) = case rest of
+      (v : more)
+        | not (null v) && not ("-" `isPrefixOf` v) ->
+            go (("-i" ++ v) : optsRev) inputsRev more
+      _other -> Left "missing argument to flag -i"
+    go optsRev inputsRev ("-package-db" : rest) = pairOpt "-package-db" rest
+      (\v more -> go (v : "-package-db" : optsRev) inputsRev more)
+    go optsRev inputsRev ("--package-db" : rest) = pairOpt "-package-db" rest
+      (\v more -> go (v : "--package-db" : optsRev) inputsRev more)
+    go optsRev inputsRev ("-package" : rest) = pairOpt "-package" rest
+      (\v more -> if validPkgName v
+                    then go (v : "-package" : optsRev) inputsRev more
+                    else Left ("invalid package name for flag -package: " ++ v))
+    go optsRev inputsRev ("--package" : rest) = pairOpt "-package" rest
+      (\v more -> if validPkgName v
+                    then go (v : "--package" : optsRev) inputsRev more
+                    else Left ("invalid package name for flag -package: " ++ v))
+    go optsRev inputsRev (a : rest)
+      | null a = Left "--run: empty operand"
+      | "-ddump" `isPrefixOf` a || "--ddump" `isPrefixOf` a
+        || "-rtsopts" `isPrefixOf` a || "--rtsopts" `isPrefixOf` a = refuse a
+      | "-ignore" `isPrefixOf` a = refuse a
+      | Just (kind, mv) <- pkgFlagOf a = case (kind, mv) of
+          ("db", Just v) | not (null v) -> go (a : optsRev) inputsRev rest
+          ("pkg", Just v) | validPkgName v -> go (a : optsRev) inputsRev rest
+          ("hide", Nothing) -> go (a : optsRev) inputsRev rest
+          ("hide", Just v) -> Left ("-hide-all-packages takes no argument: " ++ v)
+          _other -> refuse a
+      | Just pv <- parallelJobsOf a = case pv of
+          Left why -> Left why
+          Right _n -> go (a : optsRev) inputsRev rest
+      | isOptFlagLike a = case optFlagLevel a of
+          Left why -> Left why
+          Right _lvl -> go (a : optsRev) inputsRev rest
+      | "-i" `isPrefixOf` a = go (a : optsRev) inputsRev rest
+      | runFrontendFlag a = go (a : optsRev) inputsRev rest
+      | "-" `isPrefixOf` a = refuse a
+      | isHsInput a = go optsRev (a : inputsRev) rest
+      | otherwise = Left ("--run: roots must be .hs/.lhs sources: " ++ a)
+    pairOpt flag rest k = case rest of
+      (v : more)
+        | not (null v) && not ("-" `isPrefixOf` v) -> k v more
+      _other -> Left ("missing argument to flag " ++ flag)
 
 -- Note [Cabal compiler queries]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

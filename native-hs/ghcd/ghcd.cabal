@@ -76,6 +76,7 @@ executable ghcd
     , directory
     , filepath
     , unix
+    , process
     , ghc
     , ghc-boot
   other-modules:
@@ -246,6 +247,7 @@ executable ghc
     , directory
     , filepath
     , unix
+    , process
     , ghc
     , ghc-boot
   other-modules:
