@@ -7,7 +7,7 @@ Regression (09615116a): production lowering emitted Info.chargeBytes:J but
 productionRtsMembers omitted it; standalone --boot-archive also lacked the
 boot index so [] in mkCons refused unknown. Via --make -c --boot-jar (installed).
 Positive (+): refs covered by JvmRtsAbi.hs contract, triples exact, counters
-exact (-48 cons with forced tail, -32 T3). Negative (-): J->I mutation named
+exact (-48 cons with discriminating xs-vs-u forceTail via linkUnion, -32 T3). Negative (-): J->I mutation named
 by contract check and refused at JVM run; absent binding Linker-refused.
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ mkCons :: Int -> Int -> [Int]
 mkCons x y = x : y : []
 {-# NOINLINE forceTail #-}
 forceTail :: [Int] -> [Int]
-forceTail (_ : ts) = case ts of { [] -> ts; (_ : _) -> ts }
+forceTail xs@(_ : ts) = case ts of { [] -> xs; u@(_ : _) -> u }
 {-# NOINLINE mkT3 #-}
 mkT3 :: Int -> Int -> Int -> T3
 mkT3 x y z = T3 x y z
@@ -44,11 +44,11 @@ public class Charge220Probe {
     try (var jars = Main.LazyJar.scan(a[1], "boot.jar")) {
       Linker linker = new Linker(jars);
       switch (a[0]) {
-        case "mkCons" -> { Info i = linker.link("ChargeMod", "mkCons", 2, List.of("lifted", "lifted"), List.of("lifted"));
-          Info ft = linker.link("ChargeMod", "forceTail", 1, List.of("lifted"), List.of("lifted"));
+        case "mkCons" -> { Info[] both = linker.linkUnion("ChargeMod", "mkCons", 2, List.of("lifted", "lifted"), List.of("lifted"), "ChargeMod", "forceTail", 1, List.of("lifted"), List.of("lifted")); Info i = both[0], ft = both[1];
           Object x = new Object(), y = new Object(); Fiber f = run(i, x, y); Con c = (Con) f.r[0];
           ck(c.ref(0) == x, "cons head identity"); Fiber f2 = run(ft, c); Object tail = Thunk.unwrapIfCon(f2.r[0]);
           ck(f.allocCounter.get() + f2.allocCounter.get() == -48, "forced cons charge 48, got " + f.allocCounter.get() + "+" + f2.allocCounter.get());
+          Fiber f3 = run(ft, tail); ck(Thunk.unwrapIfCon(f3.r[0]) == tail && f3.allocCounter.get() == 0, "empty-tail branch returns original list, no new cons");
           ck(tail instanceof Con && ((Con) tail).ref(0) == y && Thunk.unwrapIfCon(c.ref(1)) == tail, "forced tail identity"); }
         case "mkT3" -> { Info i = linker.link("ChargeMod", "mkT3", 3, List.of("lifted", "lifted", "lifted"), List.of("lifted"));
           Object x = new Object(), y = new Object(), z = new Object(); Fiber f = run(i, x, y, z); Con c = (Con) f.r[0];
