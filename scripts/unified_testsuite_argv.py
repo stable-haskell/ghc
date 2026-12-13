@@ -533,6 +533,25 @@ def _package_name(value: str, token: str) -> str:
     return value
 
 
+# Joined -rtsopts modes (adapter Note [rtsopt150 malformed joined
+# -rtsopts mode diagnostic]): the supported make-lane payloads and
+# the misspelt payloads ride verbatim so GhcdMain's make door (and
+# the pinned session behind it) owns the mode -- a misspelling can
+# never compile, it only reaches GHC's own diagnostic. The valid
+# but unsupported `all` mode and every unsafe payload (empty,
+# digit/`=`/whitespace-carrying) keep refusing here.
+_RTSOPTS_MODE_RE = re.compile(r"[A-Za-z]+\Z")
+_RTSOPTS_UNSUPPORTED = "all"
+
+
+def _rtsopts_mode_token(token: str) -> bool:
+    if not token.startswith("-rtsopts="):
+        return False
+    payload = token[len("-rtsopts="):]
+    return payload != _RTSOPTS_UNSUPPORTED \
+        and _RTSOPTS_MODE_RE.fullmatch(payload) is not None
+
+
 def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
     """Production argv for the typecheck-only Backpack door.
 
@@ -869,6 +888,11 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         elif token in _FRONTEND_F or _EXTENSION_RE.fullmatch(token):
             preserved.append(token)
         elif token in _ALWAYS_FLAGS:
+            preserved.append(token)
+        elif _rtsopts_mode_token(token):
+            # See the _rtsopts_mode_token note above: supported and
+            # misspelt joined modes preserve verbatim (the adapter
+            # already lane-gated the valid ones); `all`/unsafe refuse.
             preserved.append(token)
         elif _JOBS_RE.fullmatch(token) and token[2:] != "0":
             preserved.append(token)

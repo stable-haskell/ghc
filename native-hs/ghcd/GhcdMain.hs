@@ -604,6 +604,11 @@ validateBackpackRest recipe = go
       -- Backpack door keeps its previous grammar (mirrors the
       -- Python lane, which refuses them there).
       | a `elem` ["-v", "-v1", "-v2", "-v3"] = refuse a
+      -- See Note [rtsopt150 malformed joined -rtsopts mode
+      -- diagnostic]: joined -rtsopts modes keep refusing on the
+      -- Backpack door (bare -rtsopts still rides via frontendFlag's
+      -- exact list).
+      | Just _ <- stripPrefix "-rtsopts=" a = refuse a
       | frontendFlag a = go rest
       | otherwise = refuse a
 
@@ -1380,9 +1385,39 @@ isWarningFlag a
     errPayload p = validWarningName p || validWarningGroupName p
                 || validCustomWarningCategory p
 
+-- Note [rtsopt150 malformed joined -rtsopts mode diagnostic]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- driver:T11789b pins GHC's own diagnostic for the misspelt joined
+-- mode @-rtsopts=somw@. The valid joined modes are exactly
+-- @all\/some\/none\/ignore\/ignoreAll@ (@GHC.Driver.Session@ flagSpec);
+-- a letters-only payload outside that set names no real flag, so it
+-- forwards through 'ccFrontendFlags' into the pinned session's
+-- @parseDynamicFlags@ like every other frontend flag, where GHC's
+-- own leftover handling renders the unrecognised-flag diagnostic
+-- with its fuzzy suggestions (see 'GHC.Driver.MstgCapture'). It can
+-- never compile, so admitting it here expands no valid semantics:
+-- the supported valid modes ride only on the --make door (see
+-- 'parseMakeOptsFor'), the valid-but-unsupported @all@ mode and
+-- every unsafe payload (empty, or carrying digits, @=@ or
+-- whitespace) refuse as unknown flags as before. The Backpack
+-- door keeps
+-- refusing joined spellings entirely ('validateBackpackRest').
+validRtsoptsModes :: [String]
+validRtsoptsModes = ["all", "some", "none", "ignore", "ignoreAll"]
+
+supportedRtsoptsModes :: [String]
+supportedRtsoptsModes = ["none", "some", "ignore", "ignoreAll"]
+
+malformedRtsoptsFlag :: String -> Bool
+malformedRtsoptsFlag a = case stripPrefix "-rtsopts=" a of
+  Just p -> not (null p) && p `notElem` validRtsoptsModes
+         && all (\c -> ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')) p
+  Nothing -> False
+
 frontendFlag :: String -> Bool
 #if __GLASGOW_HASKELL__ >= 914
 frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
+              || malformedRtsoptsFlag a
               || a `elem` [ "-fdicts-strict", "-fspec-constr", "-flate-dmd-anal"
                           , "-funbox-small-strict-fields"
                           , "-haddock", "-ddump-parsed"
@@ -2683,6 +2718,12 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       | "-i" `isPrefixOf` a && length a > 2 =
           go (cfg {mkDirsRev = drop 2 a : mkDirsRev cfg}) inputs rest
       | a == "-" || not ("-" `isPrefixOf` a) = go cfg (a : inputs) rest
+      -- See Note [rtsopt150 malformed joined -rtsopts mode
+      -- diagnostic]: the supported valid joined modes ride on the
+      -- make door only (never the typecheck-only door); misspelt
+      -- modes ride via frontendFlag below to GHC's diagnostic.
+      | not typecheckOnly, Just p <- stripPrefix "-rtsopts=" a, p `elem` supportedRtsoptsModes
+          = go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
       | frontendFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
       | otherwise = Left ("unknown make flag: " ++ a)
     needOpt _cfg _inputs flag [] _k = Left ("missing argument to flag " ++ flag)

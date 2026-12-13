@@ -2198,6 +2198,44 @@ _BREAKPOINT_OFF_FLAGS = (
 )
 _RTSOPTS_MAKE_PAYLOADS = ("none", "some", "ignore", "ignoreAll")
 
+# Note [rtsopt150 malformed joined -rtsopts mode diagnostic]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# driver:T11789b pins GHC's own diagnostic for the misspelt joined
+# mode ``-rtsopts=somw`` (``ghc: unrecognised flag: -rtsopts=somw``
+# plus ``did you mean one of: -rtsopts=some / -rtsopts=none /
+# -rtsopts``, exit 1); the seam answered with its exit-2 refusal.
+# GHC's flag table knows exactly the five joined modes in
+# ``_RTSOPTS_VALID_PAYLOADS`` below (``Session.hs`` flagSpec), so a
+# joined spelling whose payload is outside that set names no real
+# flag: it rides verbatim through the diagnostic flags route
+# (production argv -> GhcdMain frontend flags -> the pinned
+# session's ``parseDynamicFlags``), where the pinned GHC API itself
+# renders the unrecognised-flag diagnostic and its fuzzy
+# suggestions -- no banner text is copied or synthesised here, and
+# no valid option gains support (``all`` keeps its refusal above;
+# the supported make-lane payloads keep theirs). Only a safe
+# payload rides: nonempty ASCII letters (character-class scan, so
+# no empty/digit/second-``=``/whitespace/NUL smuggling rides to the
+# frontend); every other joined shape keeps the generic refusal.
+_RTSOPTS_VALID_PAYLOADS = ("all", "some", "none", "ignore", "ignoreAll")
+_RTSOPTS_MODE_RE = re.compile(r"[A-Za-z]+")
+
+
+def _is_malformed_rtsopts_flag(arg: str) -> bool:
+    """Whether ``arg`` is a joined ``-rtsopts=<mode>`` misspelling.
+
+    Exactly ``-rtsopts=`` plus a nonempty ASCII-letter payload that
+    is not one of GHC's five valid joined modes (see Note
+    [rtsopt150 malformed joined -rtsopts mode diagnostic]): the
+    pinned frontend owns the diagnostic; valid modes (supported or
+    refused) and unsafe payloads never ride here.
+    """
+    if not arg.startswith("-rtsopts="):
+        return False
+    payload = arg[len("-rtsopts="):]
+    return payload not in _RTSOPTS_VALID_PAYLOADS \
+        and _RTSOPTS_MODE_RE.fullmatch(payload) is not None
+
 
 def _is_custom_warning_payload(arg: str) -> bool:
     """Whether ``arg`` is a custom-category ``=`` warning payload.
@@ -2971,7 +3009,10 @@ def compile_arguments(argv: list[str],
     (driver:T12625) and any otherwise-unknown ``--long`` flag; a
     ``-I`` with a value, joined ``-I<dir>`` spellings, bare ``--``,
     and single-dash unknowns (``-bogus-new-flag``) keep the lane
-    refusals above.
+    refusals above. The one single-dash exception is a misspelt
+    joined ``-rtsopts=<letters>`` mode, which rides to the pinned
+    frontend's own unrecognised-flag diagnostic instead (see Note
+    [rtsopt150 malformed joined -rtsopts mode diagnostic]).
     The ``+RTS ... -RTS`` word bracket rides verbatim in order (see
     Note [Adapter RTS bracket forwarding]): only a NUL/CR/LF smuggled
     inside a bracket word refuses here.
@@ -3289,6 +3330,13 @@ def compile_arguments(argv: list[str],
         elif make_seen and arg.startswith("-rtsopts=") \
                 and arg[len("-rtsopts="):] in _RTSOPTS_MAKE_PAYLOADS:
             forwarded.append(arg)  # exact payload; installed CLI owns the mode
+        elif _is_malformed_rtsopts_flag(arg):
+            # See Note [rtsopt150 malformed joined -rtsopts mode
+            # diagnostic]: a misspelt joined mode rides verbatim on
+            # every lane so the pinned frontend renders its own
+            # unrecognised-flag diagnostic (exit 1); it can never
+            # compile, so no valid semantics ride with it.
+            forwarded.append(arg)
         elif arg in _RENDERING_FLAGS:
             forwarded.append(arg)  # exact rendering spelling; real GHC validates
         elif arg in _WARNING_ERROR_FLAGS:

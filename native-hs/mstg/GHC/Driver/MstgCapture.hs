@@ -14,7 +14,7 @@ import Control.Exception (SomeException, bracket, fromException, try)
 import Control.Monad (filterM, forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
-import Data.List (group, intercalate, nub, sort, sortOn)
+import Data.List (group, intercalate, nub, sort, sortOn, stripPrefix)
 import qualified Data.Set as Set
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getTemporaryDirectory, removePathForcibly)
 import System.Environment (getProgName)
@@ -35,6 +35,8 @@ import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
 import GHC.Driver.Session
   ( DynFlags (..)
   , GeneralFlag (..)
+  , allNonDeprecatedFlags
+  , flagSuggestions
   , gopt
   , gopt_set
   , pgm_L
@@ -73,7 +75,8 @@ import GHC.Tc.Utils.Monad (TcM, addErrTc, setSrcSpanA)
 import GHC.Tc.Utils.TcType (tcSplitIOType_maybe)
 import GHC.Utils.Outputable (ppr, text, (<+>))
 import GHC.Utils.TmpFs (TempDir (..))
-import GHC.Utils.Panic (GhcException (..), assertPpr)
+import GHC.Utils.Misc (nubSort)
+import GHC.Utils.Panic (GhcException (..), assertPpr, throwGhcExceptionIO)
 import GHC.Version (cProjectVersion)
 import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
 import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
@@ -185,7 +188,12 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
     env0 <- getSession
     df0 <- G.getSessionDynFlags
     (df1, leftover, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc dynFlags)
-    unless (null leftover) (liftIO (ioError (userError ("unexpected GHC flags: " ++ show (map G.unLoc leftover)))))
+    unless (null leftover) $ do
+      let leftovers = map G.unLoc leftover
+      -- See Note [rtsopt150 malformed joined -rtsopts mode diagnostic].
+      if any isMalformedRtsoptsFlag leftovers
+        then liftIO (throwGhcExceptionIO (UsageError (concatMap unknownFlagText leftovers)))
+        else liftIO (ioError (userError ("unexpected GHC flags: " ++ show leftovers)))
     liftIO (initUniqSupply (initialUnique df1) (uniqueIncrement df1))
     -- See Note [Pinned executable unlit].
     literate <- liftIO (resolveCaptureUnlit libdir (pgm_L df0) df1)
@@ -446,6 +454,38 @@ stgRhsLFInfo platform binder rhs = case rhs of
         then mkLFThunk (idType binder) TopLevel [] update
         else mkLFReEntrant TopLevel [] args (mkArgDescr platform args)
   StgRhsCon _ con _ _ _ _ -> mkConLFInfo con
+
+-- Note [rtsopt150 malformed joined -rtsopts mode diagnostic]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A misspelt joined mode (@-rtsopts=somw@, driver:T11789b) is not in
+-- GHC's flag table, so @parseDynamicFlags@ leaves it in @leftover@
+-- beside any other unrecognised tokens. Upstream @ghc@ then renders
+-- GHC's own unrecognised-flag diagnostic for the leftover set
+-- (@GHC.Driver.Session.Lint.unknownFlagsErr@ in ghc-bin, reached
+-- from @Main.checkOptions@): per flag, the flag itself plus the
+-- fuzzy suggestions computed by the pinned library's
+-- 'flagSuggestions' over 'allNonDeprecatedFlags', thrown as a
+-- 'UsageError' whose 'show' appends GHC's short usage line (see
+-- Note [Flag-parse GhcExceptions are reported, not refused] above).
+-- Lint lives in ghc-bin and is not linkable here, so this mirrors
+-- its one-flag assembly exactly while every suggestion is computed
+-- by the pinned GHC API -- no diagnostic text is invented locally.
+-- Gated to leftovers carrying a malformed @-rtsopts=@ mode (same
+-- grammar as GhcdMain @malformedRtsoptsFlag@): every other leftover
+-- keeps the existing fail-closed refusal above.
+isMalformedRtsoptsFlag :: String -> Bool
+isMalformedRtsoptsFlag a = case stripPrefix "-rtsopts=" a of
+  Just p -> not (null p)
+         && p `notElem` ["all", "some", "none", "ignore", "ignoreAll"]
+         && all (\c -> ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')) p
+  Nothing -> False
+
+unknownFlagText :: String -> String
+unknownFlagText f =
+    "unrecognised flag: " ++ f ++ "\n" ++
+    (case flagSuggestions (nubSort allNonDeprecatedFlags) f of
+       [] -> ""
+       suggs -> "did you mean one of:\n" ++ unlines (map ("  " ++) suggs))
 
 -- | Frontend tokens forwarded to the GHC session, as opposed to the
 -- driver plumbing (@-j@, @-package@, @-package-db@,
