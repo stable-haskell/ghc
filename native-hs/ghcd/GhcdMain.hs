@@ -100,7 +100,7 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 import GHC.Version (cProjectVersion)
 #if __GLASGOW_HASKELL__ >= 914
 import GHC.Driver.MstgCapture (CaptureMode (..), captureWith)
-import GHC.Driver.NativeSession (nativeSession)
+import GHC.Driver.NativeSession (nativeSession, noCodeSession)
 import qualified GhcJvm.Frontend.Driver as FrontendDriver
 import qualified GHC as Ghc
 import GHC.Driver.Session (compilerInfo, flagsForCompletion, globalPackageDatabasePath,
@@ -420,6 +420,7 @@ main = do
 #if __GLASGOW_HASKELL__ >= 914
       _ | Just hook <- frontendHookDispatch got -> hook
         | Just query <- compilerQuery got -> query
+        | Just act <- noCodeDispatch got -> act
         | nativeRequest got -> do
             libdir <- libdirCandidates >>= pickLibdir >>= canonPath
             r <- try (nativeSession libdir got) :: IO (Either IOError ())
@@ -499,6 +500,33 @@ nativeRequest args = not (any target flags) && any native flags
       any (\prefix -> prefix `isPrefixOf` a) ["--backend=", "--target=", "--to-target="]
     native a = a `elem` ["-fasm", "-fllvm", "-M", "-this-unit-id", "-fno-code", "-package-env=-"]
             || "-this-unit-id=" `isPrefixOf` a
+
+-- Note [Typecheck-only JVM invocations]
+-- The production adapter has already chosen the JVM target, so this
+-- case cannot use nativeRequest. Validate the normal make inputs and
+-- boot archive before calling the pinned frontend with noBackend.
+-- Do not take over native Cabal queries or native -fno-code sessions.
+noCodeDispatch :: [String] -> Maybe (IO ())
+noCodeDispatch args = case args of
+  "--make" : "--target=jvm" : "--rts-abi=production" : "--boot-jar" : boot : rest
+    | "-fno-code" `elem` rest -> Just $ do
+        let raw = "--make" : rest
+            makeFlags = filter (`notElem` ["-fno-code", "-fwrite-interface"]) raw
+        (opts, roots) <- eitherOrRefuse (parseMakeOpts makeFlags)
+        let cfg = mkCfg opts
+        when (not (mkCompileOnly opts) || mkEntrySet opts || ccOut cfg /= Nothing
+              || ccBootJar cfg /= Nothing || ccBootArchive cfg
+              || not (null (mkTargetsRev opts)) || ccDumpMstg cfg
+              || null roots || any (not . isHsInput) roots)
+          (refuseBackend "-fno-code needs -c and Haskell inputs without a link output")
+        _ <- validatePkgCfg (pkgCfgOfCfg cfg) >>= eitherOrRefuse
+        _ <- loadBootJarIndex (Just boot)
+        libdir <- libdirCandidates >>= pickLibdir >>= canonPath
+        r <- try (noCodeSession libdir raw) :: IO (Either IOError ())
+        case r of
+          Left err -> hPutStrLn stderr (show err) >> exitFailure
+          Right () -> pure ()
+  _ -> Nothing
 
 -- Note [Cabal compiler queries]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

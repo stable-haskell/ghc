@@ -17,6 +17,18 @@ the ``-i`` directories then the cwd
 (GhcdMain ``resolveMakeImport`` order); ``-odir``/``-hidir``/``-o``
 keep their GhcdMain pair, ``=`` and attached spellings, with the
 ``-o``/``--out-dir``/``-odir`` exclusivity GhcdMain enforces.
+
+The exact ``-fno-code`` token is the one compile-only lane that
+does not ride the JVM ``--make`` door: it stays on the production
+prefix (so boot-archive validation above still runs and the
+emitted argv still names the validated archive, whose contents
+GhcdMain re-checks), with no ``--entry`` and no ``-o``, and
+GhcdMain's ``noCodeDispatch`` delegates it to the pinned GHC API
+in-process (``noBackend``/``NoLink``: typecheck and interface
+diagnostics only, no bytecode or object output).  Exact
+``-fwrite-interface`` rides only on that lane; every other
+``-fno-code`` spelling, and ``-fwrite-interface`` without
+``-fno-code``, refuses here.
 """
 
 from __future__ import annotations
@@ -510,6 +522,7 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     sources: list[str] = []
     output = None
     compile_only = False
+    no_code = False
     seen_make = False
     seen_main_is = False
     explicit_main = False
@@ -555,6 +568,19 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             if not compile_only:
                 preserved.append(token)
             compile_only = True
+        elif token == "-fno-code":
+            # Exact spelling only (see module docstring): the
+            # typecheck-only lane.  Deduped like -c; the link/entry
+            # refusals below treat it as compile-only even without
+            # an explicit -c/--make selector surviving translation.
+            if not no_code:
+                preserved.append(token)
+            no_code = True
+        elif token == "-fwrite-interface":
+            # Provisional: gated after the scan on -fno-code having
+            # been seen anywhere (it may precede -fno-code, as in
+            # the multimod -fwrite-interface -fno-code lanes).
+            preserved.append(token)
         elif token == "--entry" or token.startswith("--entry="):
             if token == "--entry":
                 index += 1
@@ -708,9 +734,17 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     # SourceDriver: the output must never overwrite a Haskell source.
     if output is not None and Path(output).resolve() in {Path(s).resolve() for s in sources}:
         raise _fail(output, "-o names a source file")
-    if compile_only and explicit_main:
-        raise _fail(forwarded, "-c cannot select an executable entry")
-    link = (output is not None or explicit_main) and not compile_only
+    if "-fwrite-interface" in preserved and not no_code:
+        raise _fail("-fwrite-interface",
+                    "-fwrite-interface needs the -fno-code lane")
+    if no_code and output is not None:
+        raise _fail(output, "-fno-code compile-only lane refuses "
+                    "-o link output")
+    if (compile_only or no_code) and explicit_main:
+        raise _fail(forwarded, "-c/-fno-code cannot select an "
+                    "executable entry")
+    link = (output is not None or explicit_main) \
+        and not compile_only and not no_code
     if compile_only and output is not None and len(sources) != 1:
         raise _fail(output, "-c -o needs exactly one source root")
     result = ["--make", "--target=jvm", "--rts-abi=production",

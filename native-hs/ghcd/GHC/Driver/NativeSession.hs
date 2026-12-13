@@ -17,13 +17,15 @@
 -- upstream @ghc --make@ does.
 --
 -- See Note [NativeSession mode dispatch].
-module GHC.Driver.NativeSession (nativeSession) where
+module GHC.Driver.NativeSession (nativeSession, noCodeSession) where
 
 import Control.Exception (IOException, SomeException, fromException, throwIO, try)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad (unless, when)
+import System.Exit (ExitCode, exitFailure)
 import Data.List (isPrefixOf)
 import qualified GHC as G
+import GHC.Driver.Backend (noBackend)
 import GHC.Driver.DynFlags (DynFlags (..), GhcLink (..), GhcMode (..))
 import GHC.Driver.Env (hsc_logger)
 import GHC.Driver.Make (LoadHowMuch (..), load)
@@ -75,18 +77,85 @@ import GHC.Types.Unique.Supply (initUniqSupply)
 --
 -- Throws 'IOError' on any refusal or failed compilation/linking.
 nativeSession :: FilePath -> [String] -> IO ()
-nativeSession libdir args
+nativeSession = nativeSessionCore "nativeSession" False
+
+-- Note [NativeSession -fno-code lane]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @-fno-code@ is upstream GHC's typecheck-only lane: its
+-- @parseDynamicFlags@ entry already sets @ghcLink = NoLink@ and
+-- @backend = noBackend@ (Session.hs @fno-code@), so the Make load
+-- and the one-shot pipeline write interfaces (when
+-- @-fwrite-interface@ asks) and diagnostics but never object or
+-- bytecode output. 'noCodeSession' is that lane as a dedicated
+-- door, kept strict instead of quietly inheriting the generic
+-- session: the raw argv must carry the exact @-fno-code@ token
+-- plus a compile-only selector (@--make@ or @-c@), and must not
+-- carry a link output (@-o@), a code-generating backend selector
+-- (@-fobject-code@\/@-fbyte-code@), another mode (@-S@, @-E@,
+-- @-M@, @--abi-hash@), or a unified production-door flag
+-- (@--target@\/@--backend@\/@--boot-jar@\/@--rts-abi@\/@--entry@ --
+-- the caller strips the production prefix before delegating).
+-- Validation runs before any session starts, fail-closed. The
+-- session then also forces @backend = noBackend@ and
+-- @ghcLink = NoLink@ after flag parsing, so a later codegen
+-- selector in the same argv can never re-enable emission even
+-- if the raw scan and the frontend disagree. There is no
+-- external-driver fallback: the pinned frontend library in
+-- this process is the only compiler that runs.
+-- See Note [NativeSession mode dispatch].
+
+-- | Run one @-fno-code@ compile-only session in-process.
+--
+-- The argv is a raw GHC argv carrying @-fno-code@ and @--make@
+-- or @-c@, e.g.
+--
+-- > noCodeSession libdir ["--make", "-fno-code", "-fwrite-interface", "Foo.hs"]
+-- > noCodeSession libdir ["-c", "-fno-code", "Foo.hs", "-hidir", "od"]
+--
+-- Throws 'IOError' on any refusal or failed compilation.
+noCodeSession :: FilePath -> [String] -> IO ()
+noCodeSession libdir args = case validateNoCodeArgs args of
+  Left err -> ioError (userError ("noCodeSession: " ++ err))
+  Right () -> nativeSessionCore "noCodeSession" True libdir args
+
+-- | Strict raw-argv gate for the @-fno-code@ lane (pure, total).
+-- See Note [NativeSession -fno-code lane].
+validateNoCodeArgs :: [String] -> Either String ()
+validateNoCodeArgs args
+  | null args = Left "empty argv (no targets)"
+  | "-fno-code" `notElem` args = Left "missing -fno-code"
+  | "--make" `notElem` args && "-c" `notElem` args =
+      Left "-fno-code needs --make or -c (compile-only lane)"
+  | (bad : _) <- filter isForbidden args =
+      Left ("-fno-code lane refuses " ++ bad)
+  | otherwise = Right ()
+  where
+    isForbidden t
+      | t `elem` ["-o", "-S", "-E", "-M", "-MM", "--abi-hash"
+                 , "-fobject-code", "-fbyte-code", "-fcode"] = True
+      | any (`isPrefixOf` t) ["--target", "--backend", "--to-target"
+                             , "--boot-jar", "--rts-abi", "--entry"] = True
+      | "-o" `isPrefixOf` t && not ("-odir" `isPrefixOf` t)
+          && not ("-outputdir" `isPrefixOf` t) = True
+      | otherwise = False
+
+nativeSessionCore :: String -> Bool -> FilePath -> [String] -> IO ()
+nativeSessionCore label forceNoCode libdir args
   | null libdir = failWith "empty libdir"
   | null args = failWith "empty argv (no targets)"
   | otherwise = do
-      r <- try (G.runGhc (Just libdir) session) :: IO (Either SomeException ())
+      let checked = if forceNoCode
+                      then G.handleSourceError (\e -> G.printException e >> liftIO exitFailure) session
+                      else session
+      r <- try (G.runGhc (Just libdir) checked) :: IO (Either SomeException ())
       case r of
+        Left e | forceNoCode, Just code <- fromException e :: Maybe ExitCode -> throwIO code
         Left e -> case fromException e :: Maybe IOException of
           Just ioe -> throwIO ioe
           Nothing -> failWith (show e)
         Right () -> pure ()
   where
-    failWith msg = ioError (userError ("nativeSession: " ++ msg))
+    failWith msg = ioError (userError (label ++ ": " ++ msg))
 
     session = do
       env0 <- getSession
@@ -98,7 +167,8 @@ nativeSession libdir args
                | exMake ex = CompManager
                | otherwise = OneShot
           df2 = df1 { ghcMode = mode
-                    , ghcLink = if exCompileOnly ex then NoLink else ghcLink df1
+                    , backend = if forceNoCode then noBackend else backend df1
+                    , ghcLink = if exCompileOnly ex || forceNoCode then NoLink else ghcLink df1
                     , depMakefile = maybe (depMakefile df1) id (exDepMakefile ex)
                     , depIncludePkgDeps = not (exMm ex) && depIncludePkgDeps df1
                     }
@@ -115,7 +185,8 @@ nativeSession libdir args
           unless (null targets) $ do
             mapM (\(file, phase) -> G.guessTarget file Nothing phase) targets >>= G.setTargets
             res <- load LoadAllTargets
-            unless (G.succeeded res) $ liftIO (failWith "compilation or linking failed")
+            unless (G.succeeded res) $
+              liftIO (if forceNoCode then exitFailure else failWith "compilation or linking failed")
         OneShot | exAbiHash ex -> nativeAbiHash (map fst sources)
         OneShot -> do
           env <- getSession
