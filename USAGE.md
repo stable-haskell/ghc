@@ -139,6 +139,39 @@ the boot library and runs the upstream test driver. The installed compiler
 itself needs no Python interpreter. A single passing case only covers that
 case and way.
 
+### Pixel cases with an explicit C dependency
+
+Pixel uses the JVM path by default. A test must supply a listed C source
+and declare the matching foreign import to call a companion library.
+The `pixel-runner` shell sets `GHC_JVM_TEST_C_INDEX`. To set it manually
+from the repository root, run
+
+```sh
+store=$(nix build --offline --no-write-lock-file --max-jobs 1 --cores 2 \
+  --no-link --print-out-paths .#pixel-c-companions) &&
+  export GHC_JVM_TEST_C_INDEX="$store/manifest.json"
+```
+
+The pinned manifest binds source files and library images by SHA-256.
+
+| Required files | Symbol | Signature |
+| --- | --- | --- |
+| `T23034_c.c`, `T23034.h` | `t_printf` | `int64,int32,int16,int8->void` |
+| `T22012_c.c` | `test` | `void->void` |
+
+An unlisted C source, a hash mismatch or a missing index causes the
+adapter to refuse the request. It never compiles caller-provided C files
+or falls back to a process symbol.
+
+### Allocation limit grace in Pixel
+
+The testsuite target wrapper accepts one `-xq<size>` in `+RTS ... -RTS`.
+Use an integer with an optional `B/K/M/G/T/W` suffix. The wrapper checks
+the size in bytes (4096 through 2^63 − 1), rounds down to a 4096-byte
+block and sets `-Dghcjvm.rts.allocLimitGrace=<bytes>`. It rejects missing,
+fractional, duplicate and out-of-range values. Running `java -jar`
+directly bypasses the wrapper, so `RtsFlags.parse` rejects `-xq`.
+
 ## Goal 0022 toolchain (historical reference)
 
 Older sections below describe the previous split driver and its development
