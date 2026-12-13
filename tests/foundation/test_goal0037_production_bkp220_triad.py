@@ -74,10 +74,10 @@ class Bkp220LiveTest(unittest.TestCase):
         return argv_mod.production_argv(
             adapter.compile_arguments(tc_shape("bkpreex10"), backpack_typecheck_lane=True),
             Path(live_paths()[1]))
-    def run_live(self, extra=(), rsp_text=None):
+    def run_live(self, extra=(), rsp_text=None, header=""):
         with tempfile.TemporaryDirectory(prefix="bkp220-live-") as td:
             Path(td, "bkpreex10.bkp").write_text(
-                Path(live_paths()[2], "bkpreex10.bkp").read_text())
+                header + Path(live_paths()[2], "bkpreex10.bkp").read_text())
             cli = list(extra)
             if rsp_text is not None:
                 Path(td, "cli.rsp").write_text(rsp_text)
@@ -99,6 +99,25 @@ class Bkp220LiveTest(unittest.TestCase):
         r, objects, executed = self.run_live(extra=["-XConstraintKinds"])
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
         self.assertEqual((objects, executed), ([], False))
+    def test_live_regression_type_families_implies_two_extensions(self):
+        r, objects, executed = self.run_live(header="{-# LANGUAGE TypeFamilies #-}\n")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(r.stdout, Path(live_paths()[2], "bkpreex10.stderr").read_text())
+        self.assertEqual((objects, executed), ([], False))
+
+    def test_live_positive_implied_syntax_on_cli(self):
+        r, objects, executed = self.run_live(extra=[
+            "-XGADTs", "-XTypeOperators", "-XDuplicateRecordFields"])
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual((objects, executed), ([], False))
+
+    def test_live_negative_implied_syntax_never_grants_execution(self):
+        r, objects, executed = self.run_live(
+            header="{-# LANGUAGE TypeFamilies, TemplateHaskell #-}\n")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("refus", (r.stderr + r.stdout).lower())
+        self.assertEqual((objects, executed), ([], False))
+
     def test_live_negative_cli_execution_flags_refuse_inert(self):
         # Allowed header (pristine ConstraintKinds) + execution-capable
         # CLI flag: refuse before running anything. Recipe stays inert.

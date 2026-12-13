@@ -351,7 +351,12 @@ backpackAllowedExtensions =
      , LangExt.ScopedTypeVariables
      , LangExt.StandaloneKindSignatures, LangExt.TypeApplications
      , LangExt.TypeFamilies, LangExt.TypeOperators
-     , LangExt.TypeSynonymInstances ]
+     , LangExt.TypeSynonymInstances
+       -- GHC.Driver.Flags.impliedXFlags also enables these for
+       -- TypeFamilies/GADTs, TypeOperators and DuplicateRecordFields.
+       -- They need not be accepted as independent user options.
+     , LangExt.MonoLocalBinds, LangExt.ExplicitNamespaces
+     , LangExt.DisambiguateRecordFields ]
 
 -- Note [Backpack effective session gate]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
