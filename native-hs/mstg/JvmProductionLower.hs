@@ -11946,6 +11946,7 @@ primTransfer ctx env op args reps =
     <|> lowerWaitProcess ctx env op args reps
     <|> lowerForeignSuspend ctx env op args reps
     <|> lowerForeignWait ctx env op args reps
+    <|> lowerDynamicCall ctx env op args reps
     <|> lowerCasTransfer ctx env op args reps
     <|> lowerCompactTransfer ctx env op args reps
     <|> lowerBcoTransfer ctx env op args reps
@@ -14338,6 +14339,251 @@ rtsLaneType lane = case lane of
   RtsFloat -> ("float", "F")
   RtsDouble -> ("double", "D")
 
+-- Note [Safe dynamic calls are suspended adjustor transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly @MForeignDynamic "ccall" "safe"@ whose physical
+-- result reps are exactly @["int"]@, whose first argument is a
+-- FunPtr variable on the @addr@ lane, whose remaining arguments are
+-- all on the signed @int@ lane, and whose trailing argument is the
+-- erased state token ('primStateToken' covers the @void#@ pure
+-- flavour and the @realWorld#@ IO flavour; ffi006 carries both,
+-- each with one @int@ literal payload and an @int@ result).
+--
+-- This is a suspended 'primTransfer', never a synchronous call:
+-- the explicit continuation is installed before the RTS call and
+-- the fiber stack state is saved by clearing the result bank
+-- (@Fiber.clearResultBank@) and installing
+-- @ContinueResume.frame()@ in @Fiber.next@, exactly like the
+-- suspending foreign waits. The call goes to
+-- @MallocOps.requestAdjustor(Fiber, Addr, String, Object[])int@
+-- with the FunPtr excluded from both the comma-separated signature
+-- (@int,int,...->int@, or @->int@ with no payload) and the payload
+-- array; each @int@ payload rides as a boxed @Long@ via
+-- 'lowerWArg'. The returned @Abi@ status is propagated like a
+-- @SafeIoOps@ leg: @CONTINUE@ (0) clears the bank again and returns
+-- @RETURN@ (2) with the @int@ answer staged in @f.w[0]@; every
+-- other status is returned unchanged under @CIReturn@. Because the
+-- leg is a real transfer, the case callers save the stack state
+-- around it (the word-case return path and 'nestedTuple'), and
+-- their declared-rep checks pin the @int@ case binder and its
+-- single data alternative to the same @["int"]@ reps enforced here.
+--
+-- Every lane is proven from the real op arguments, never guessed:
+-- a payload variable must carry recorded formal rep @int@, a
+-- payload literal must be a @NumberLit@ spelled @int@, and the
+-- FunPtr must be an @addr@ variable (its case-alternative binder
+-- rep in ffi006) or a planned @SlotAddr@ static with no formal
+-- rep. Pointer payloads, floating lanes, word lanes other than
+-- @int@, lifted or multi-rep results, unsafe or interruptible
+-- spellings, non-@ccall@ conventions, and missing state tokens all
+-- refuse fail-closed here, in this family's own name, with no
+-- routing to @MallocOps.invokeForeign@ and no native fallback. The
+-- RTS additionally requires a live registered adjustor and faults
+-- any other FunPtr target at run time.
+
+-- | Lower one safe dynamic foreign call as a suspended transfer
+-- (see Note [Safe dynamic calls are suspended adjustor transfers]).
+-- Signature follows the transfer families: the full 'MstgOp', the
+-- actual arguments and the declared result reps (void filtered
+-- here). 'Nothing' means the op is not dynamic; a malformed
+-- dynamic call is @Just (refuseGen ...)@. The emitted sequence
+-- ends in @CIReturn@ on every path and stages the @int@ answer in
+-- the fiber word bank.
+lowerDynamicCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                 -> Maybe (GenM [COp])
+lowerDynamicCall ctx env op args reps = case op of
+  MForeignDynamic conv safety -> Just $ do
+    _ <- liftEither (if conv == "ccall" && safety == "safe"
+        then Right ()
+        else Left ("dynamic-ffi shape " ++ show (conv, safety)
+          ++ ": want ccall safe (" ++ closureCoverage ++ ")"))
+    _ <- liftEither (if physical == ["int"] then Right ()
+        else Left ("dynamic-ffi result reps " ++ show physical
+          ++ ": want [int] (" ++ closureCoverage ++ ")"))
+    case reverse args of
+      stArg : revRest | primStateToken env stArg ->
+        case reverse revRest of
+          fpArg : cArgs -> do
+            _ <- checkFunPtr fpArg
+            _ <- mapM_ checkIntArg cArgs
+            let sig = joinComma (replicate (length cArgs) "int") ++ "->int"
+            fpOps <- lowerRArg ctx env fpArg
+            cOps <- mapM (\a -> (++ [CInvokeStatic "java/lang/Long" "valueOf"
+                      "(J)Ljava/lang/Long;"]) <$> lowerWArg ctx env a) cArgs
+            let fills = zipWith fill [0 ..] cOps
+                callOps = clearBank ++ installFrame
+                  ++ [CLoadRef 1] ++ fpOps
+                  ++ [ CCheckCast "ghcjvm/rts/Addr"
+                     , CPushString sig, CPushInt (length cArgs)
+                     , CNewRefArray "java/lang/Object" ]
+                  ++ concat fills
+                  ++ [ CInvokeStatic "ghcjvm/rts/MallocOps" "requestAdjustor"
+                         "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;Ljava/lang/String;[Ljava/lang/Object;)I" ]
+            statusTail callOps
+          [] -> refuseGen ("dynamic-ffi arity: want [FunPtr, payload, State#], "
+            ++ "saw only the state token (" ++ closureCoverage ++ ")")
+      _ -> refuseGen ("dynamic-ffi state token: want the erased State# "
+        ++ "token last, saw " ++ show (length args) ++ " args ("
+        ++ closureCoverage ++ ")")
+  _ -> Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    joinComma [] = ""
+    joinComma [r] = r
+    joinComma (r : rs) = r ++ "," ++ joinComma rs
+    fill i ops = [CDup, CPushInt i] ++ ops ++ [CAStoreR]
+    checkFunPtr (MVarArg v) = case lookup (locKey v) (leFormalReps env) of
+      Just "addr" -> pure ()
+      Just actual -> refuseGen ("dynamic-ffi FunPtr lane " ++ actual
+        ++ ": want addr (" ++ closureCoverage ++ ")")
+      Nothing -> case lookupStaticSlot ctx v of
+        Just slot | ssKind slot == SlotAddr -> pure ()
+        _ -> refuseGen ("dynamic-ffi FunPtr " ++ miName v
+          ++ " has no addr formal rep (" ++ closureCoverage ++ ")")
+    checkFunPtr _ = refuseGen ("dynamic-ffi FunPtr argument must be an "
+      ++ "addr variable (" ++ closureCoverage ++ ")")
+    checkIntArg (MVarArg v) = case lookup (locKey v) (leFormalReps env) of
+      Just "int" -> pure ()
+      Just actual -> refuseGen ("dynamic-ffi payload lane " ++ actual
+        ++ ": want int (" ++ closureCoverage ++ ")")
+      Nothing -> refuseGen ("dynamic-ffi payload " ++ miName v
+        ++ " has no recorded int formal rep (" ++ closureCoverage ++ ")")
+    checkIntArg (MLitArg (NumberLit typ _))
+      | typ == "int" = pure ()
+      | otherwise = refuseGen ("dynamic-ffi payload literal lane " ++ typ
+          ++ ": want int (" ++ closureCoverage ++ ")")
+    checkIntArg _ = refuseGen ("dynamic-ffi payload argument has no "
+      ++ "derivable int lane (" ++ closureCoverage ++ ")")
+    clearBank =
+      [ CLoadRef 1
+      , CInvokeVirtual "ghcjvm/rts/Fiber" "clearResultBank" "()V" ]
+    installFrame =
+      [ CLoadRef 1
+      , CInvokeStatic "ghcjvm/rts/ContinueResume" "frame"
+          "()Lghcjvm/rts/Info;"
+      , CPutField "ghcjvm/rts/Fiber" "next" "Lghcjvm/rts/Info;" ]
+    statusTail callOps = do
+      slot <- freshSlot SInt
+      lCont <- freshLabel "dynamic"
+      GenM (\st -> Right (callOps
+        ++ [ CStoreInt slot, CLoadInt slot, CIfEq lCont
+           , CLoadInt slot, CIReturn
+           , CLabel lCont ] ++ clearBank ++ [CPushInt 2, CIReturn], st))
+
+-- Note [Static createAdjustor in the production kernel]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The exact pinned GHC 9.14 expansion of
+-- @foreign import ccall "wrapper"@ (@dsCFExportDynamic@ in
+-- @GHC.HsToCore.Foreign.C@): a static
+-- @ccall unsafe createAdjustor(sp#, ``f_helper'', <type string>, s1#)@
+-- returning @(# s2#, a# #)@, i.e. operands
+-- @[addr, addr, addr, void#]@ and physical result @[addr]@
+-- (ffi006 @Main.wrap_f_sat@; the evidence refusal shape
+-- @("ccall","unsafe","createAdjustor",[addr])@). The production
+-- leg is the existing RTS entry
+-- @MallocOps.createAdjustor(Object,Addr,Addr)Addr@ -- the pinned
+-- W261 compiled-path leg -- which builds the FFM upcall stub:
+-- no C adjustor is entered on this target and no user library
+-- is assumed. It deliberately cannot ride the @RtsCall@ table
+-- below: the table's @RtsAddr@ lane checkcasts to @Addr@, but
+-- @sp#@ is the @makeStablePtr#@ result, a @StablePtr@ carrier
+-- riding the @addr@ reference lane as @Object@ ('lowerRArg'
+-- with no cast, the emitted stable-pointer representation;
+-- cf. 'lowerForeignForkOsEntry'). The wrapper-function label
+-- is accepted and deliberately not materialized: the RTS leg
+-- ignores @wptr@ on this target (the FFM stub binds the
+-- Haskell closure directly; null tolerated), so a
+-- @LabelLit f_helper "function"@ operand with a non-empty
+-- helper name -- the exact shape
+-- @dsCFExportDynamic@ emits -- lowers to the pinned pure-zero
+-- @Addr.nullAddr()@, mirroring the Java compiled lowering.
+-- The type string rides its planned @$lit@ @addr@ slot
+-- ('stringLitIdent', collected from module expressions by
+-- 'JvmProductionStatics.exprStringLitBytes', case scrutinees
+-- included) or an @addr@ variable checked to @Addr@; the RTS
+-- leg reads the descriptor from it and refuses malformed
+-- descriptors itself. Every malformed in-family shape
+-- (convention, safety, static flag, result reps, arity,
+-- non-token state, carrier or type-string lane, wrapper
+-- operand kind) refuses fail-closed here. The @<dynamic>@
+-- consumption side is a separate family; this leg only mints
+-- the adjustor stub @Addr@.
+
+-- | Lower the static @createAdjustor@ call onto
+-- @MallocOps.createAdjustor@ (see Note [Static createAdjustor
+-- in the production kernel]): straight-line, leaving the stub
+-- @Addr@ on the reference lane, exactly the @makeStablePtr#@
+-- result discipline. Dispatched from 'lowerRtsCall' ahead of
+-- the generic @RtsCall@ table.
+adjustorCreateCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                   -> GenM [COp]
+adjustorCreateCall ctx env op args reps = do
+  _ <- adjustorCheckShape
+  _ <- adjustorCheckRes
+  case args of
+    [carrierArg, wrapperArg, typeStrArg, stArg] -> do
+      _ <- adjustorCheckState stArg
+      carrierOps <- adjustorCarrierOps carrierArg
+      wrapperOps <- adjustorWrapperOps wrapperArg
+      typeStrOps <- adjustorTypeStrOps typeStrArg
+      pure (carrierOps ++ wrapperOps ++ typeStrOps
+        ++ [CInvokeStatic "ghcjvm/rts/MallocOps" "createAdjustor"
+              "(Ljava/lang/Object;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;)Lghcjvm/rts/Addr;"])
+    _ -> refuseGen ("adjustor createAdjustor arity: want 4"
+      ++ " ([addr, addr, addr, State#]), saw " ++ show (length args))
+  where
+    adjustorCheckShape = case op of
+      MForeignStatic "ccall" "unsafe" "createAdjustor" True -> pure ()
+      MForeignStatic conv safety label isFn -> refuseGen
+        ("adjustor createAdjustor shape "
+          ++ show (conv, safety, label, isFn)
+          ++ ": want ccall unsafe static function")
+      _ -> refuseGen "adjustor createAdjustor: not a static foreign call"
+    adjustorCheckRes
+      | physical == ["addr"] = pure ()
+      | otherwise = refuseGen ("adjustor createAdjustor result reps "
+          ++ show physical ++ ": want [addr]")
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    adjustorCheckState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen
+          "adjustor createAdjustor state argument is not the erased State# token"
+    adjustorCarrierOps arg@(MVarArg v) = do
+      _ <- case lookup (locKey v) (leFormalReps env) of
+        Just "addr" -> pure ()
+        Just actual -> refuseGen
+          ("adjustor createAdjustor carrier lane " ++ actual ++ ": want addr")
+        Nothing -> pure ()
+      lowerRArg ctx env arg
+    adjustorCarrierOps _ = refuseGen
+      "adjustor createAdjustor carrier argument must be a variable"
+    adjustorWrapperOps (MLitArg (LabelLit name "function"))
+      | not (null name) =
+      pure [CInvokeStatic "ghcjvm/rts/Addr" "nullAddr"
+            "()Lghcjvm/rts/Addr;"]
+    adjustorWrapperOps (MLitArg NullAddrLit) =
+      lowerRArg ctx env (MLitArg NullAddrLit)
+    adjustorWrapperOps _ = refuseGen
+      "adjustor createAdjustor wrapper argument must be a function label or nullAddr#"
+    adjustorTypeStrOps arg@(MVarArg v) = do
+      _ <- case lookup (locKey v) (leFormalReps env) of
+        Just "addr" -> pure ()
+        Just actual -> refuseGen
+          ("adjustor createAdjustor type-string lane " ++ actual ++ ": want addr")
+        Nothing -> pure ()
+      ops <- lowerRArg ctx env arg
+      pure (ops ++ [CCheckCast "ghcjvm/rts/Addr"])
+    adjustorTypeStrOps (MLitArg (StringLit bytes)) =
+      case lookupStaticSlot ctx (stringLitIdent ctx bytes) of
+        Just slot | ssKind slot == SlotAddr ->
+          staticSlotLoad ctx (stringLitIdent ctx bytes)
+        _ -> refuseGen ("adjustor createAdjustor type string literal has no"
+          ++ " planned $lit addr slot (" ++ closureCoverage ++ ")")
+    adjustorTypeStrOps (MLitArg NullAddrLit) =
+      lowerRArg ctx env (MLitArg NullAddrLit)
+    adjustorTypeStrOps _ = refuseGen
+      "adjustor createAdjustor type string must be an addr variable or a string literal"
+
 -- See Note [Static foreign calls to RTS methods].
 lowerRtsCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
              -> Maybe (GenM [COp])
@@ -14352,6 +14598,13 @@ lowerRtsCall _ctx env op@(MForeignStatic _ _ label _) args reps
       Nothing -> forkProcessRefusal))
   where
     forkEnv = Map.fromList [(k, [r]) | (k, r) <- reverse (leFormalReps env)]
+-- See Note [Static createAdjustor in the production kernel]: the
+-- exact static @createAdjustor@ label routes to its dedicated
+-- straight-line family ahead of the generic table (whose @Addr@
+-- lane would miscast the stable-pointer carrier). Every
+-- malformed in-family shape refuses inside the family.
+lowerRtsCall ctx env op@(MForeignStatic _ _ label _) args reps
+  | label == "createAdjustor" = Just (adjustorCreateCall ctx env op args reps)
 lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
   Just $ case reverse args of
     token : rest | primStateToken env token -> select (reverse rest)
