@@ -84,6 +84,10 @@ def write_closure_tree(cdir: Path, specs, oot_markers) -> Path:
     cdir.mkdir(parents=True, exist_ok=True)
     for spec in specs:
         write_doc(cdir / spec[0], spec, by_file.get(spec[0], ()))
+    # The synthetic producer seals its output independently of the consumer.
+    (cdir / ".frontend-documents").write_text("".join(
+        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+        for path in sorted(cdir.glob("*.jstg.json"))), encoding="utf-8")
     return cdir
 
 

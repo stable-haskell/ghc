@@ -73,6 +73,8 @@ class Cedges71Triad(unittest.TestCase):
         self.present = [shaped_doc(self.dir / n) for n in self.expected]
         self.vendored = [shaped_doc(self.dir / f"{m}.jstg.json")
                          for m in (MEM, MONAD, PANIC)]
+        (self.closure_dir / closure.FRONTEND_DOCUMENTS_NAME).write_text(
+            closure._documents_manifest_text(self.dir, set(self.expected)), encoding="utf-8")
         self.companion = {PANIC}
 
     def gate(self, present=None, vendored=None, companion=None):

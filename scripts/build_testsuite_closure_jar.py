@@ -303,7 +303,7 @@ def production_companion_refusals(*, closure_dir, exe_path, boot_docs,
         stamp = Path(closure_dir) / FRONTEND_STAMP_NAME
         try:
             stamped = stamp.read_text(encoding="utf-8").strip()
-        except OSError:
+        except (OSError, UnicodeError):
             problems.append(f"producer-stamp:absent-or-unreadable {stamp}")
         else:
             if stamped != fingerprint or not frontend_stamp_matches(
@@ -347,6 +347,18 @@ def production_companion_refusals(*, closure_dir, exe_path, boot_docs,
     for module, names in duplicate_doc_modules(present_docs).items():
         problems.append(
             f"duplicate-module:{module} ({', '.join(names)})")
+    # The packaging CLI also admits preexisting trees without first
+    # calling ensure_testsuite_closure. Check the actual inputs on this
+    # path too, before any cache hit or invocation of the compiler.
+    if not problems:
+        from build_testsuite_closure import _read_documents_manifest, _file_digest_or_none
+        manifest = _read_documents_manifest(closure_dir)
+        if manifest is None or set(manifest) != expected_names:
+            problems.append("producer-doc:invalid-manifest")
+        else:
+            for path in present_paths:
+                if path.name in expected_names and manifest[path.name] != _file_digest_or_none(path):
+                    problems.append("producer-doc:stale " + path.name)
     return problems
 
 

@@ -8,7 +8,7 @@ os-string/ghc-heap (w297 burn-down units)
 JSTG closure modules used by `UpstreamTestsuiteBatchDriver` during the
 stock GHC 9.14 testsuite campaign exist under `<build>/testsuite-closure/`.
 When all documents are already present on disk, `ensure_testsuite_closure`
-is a zero-cost no-op. When any are missing (e.g., on a clean `.build/` tree),
+checks the existing documents without invoking the compiler. When any are missing (e.g., on a clean `.build/` tree),
 they are compiled deterministically from the pinned GHC 9.14 source tree
 (plus fixed-output out-of-tree package sources) using the pinned
 `ghc-jvm-frontend`. When an out-of-tree store source is absent, the pinned
@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -568,6 +569,10 @@ OOT_EXTRA_FLAGS: dict[str, list[str]] = {
 
 
 FRONTEND_STAMP_NAME = ".frontend-fingerprint"
+# Per-document SHA-256 manifest bound beside the producer stamp at
+# stamp-write time (see `_read_documents_manifest`): the stamp alone
+# binds producer inputs, never the emitted document bytes.
+FRONTEND_DOCUMENTS_NAME = ".frontend-documents"
 
 
 def _sha256_file(path: Path) -> str:
@@ -629,9 +634,38 @@ def frontend_stamp_matches(closure_dir: Path, fingerprint: str | None) -> bool:
     try:
         stamped = (Path(closure_dir) / FRONTEND_STAMP_NAME).read_text(
             encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return False
     return stamped == fingerprint
+
+
+def _read_documents_manifest(closure_dir: Path) -> dict[str, str] | None:
+    """Read a unique SHA-256 for each filename, or refuse the manifest."""
+    try:
+        lines = (Path(closure_dir) / FRONTEND_DOCUMENTS_NAME).read_text(
+            encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return None
+    manifest: dict[str, str] = {}
+    for line in lines:
+        parts = line.split()
+        if len(parts) != 2 or not re.fullmatch("[0-9a-f]{64}", parts[0]) or parts[1] in manifest:
+            return None
+        manifest[parts[1]] = parts[0]
+    return manifest or None
+
+
+def _documents_manifest_text(closure_dir: Path, names: set[str]) -> str:
+    """Manifest text binding ``names`` to their current file bytes."""
+    return "".join("%s  %s\n" % (_sha256_file(Path(closure_dir) / name), name)
+                   for name in sorted(names))
+
+
+def _file_digest_or_none(path: Path) -> str | None:
+    try:
+        return _sha256_file(path)
+    except OSError:
+        return None
 
 
 def _pinned_ghc_libdir() -> Path:
@@ -758,7 +792,7 @@ def _stale_batch_units(closure_dir: Path) -> set[str]:
         for filename, substring in markers:
             try:
                 text = (closure_dir / filename).read_text(encoding="utf-8")
-            except OSError:
+            except (OSError, UnicodeError):
                 stale.add(unit_id)
                 break
             if substring not in text:
@@ -2133,13 +2167,19 @@ def ensure_testsuite_closure(build: Path | None = None,
                     path.unlink()
                 except OSError:
                     pass
+    # A matching producer fingerprint alone cannot detect an edited body.
+    # Treat changed bytes like a missing document so the normal batch-unit
+    # rebuild also regenerates its companions. A missing manifest invalidates
+    # the whole set, even during a partial retry.
+    manifest = _read_documents_manifest(closure_dir) if driver == "exe-ghc" else None
+
     def _spec_doc_ok(spec: tuple[str, str, str, str]) -> bool:
-        # Unified lane: a present-but-invalid document is stale and
-        # must rebuild, never hide behind presence/a matching stamp.
-        # Java lane: presence only, exactly as before.
         path = closure_dir / spec[0]
-        return (_valid_unified_doc(path, spec[3])
-                if driver == "exe-ghc" else path.is_file())
+        if driver != "exe-ghc":
+            return path.is_file()
+        return (manifest is not None and spec[0] in manifest
+                and manifest[spec[0]] == _file_digest_or_none(path)
+                and _valid_unified_doc(path, spec[3]))
 
     missing = [
         spec for spec in CLOSURE_SPECS
@@ -2184,7 +2224,7 @@ def ensure_testsuite_closure(build: Path | None = None,
     if driver == "exe-ghc":
         built_fingerprint = unified_producer_fingerprint(
             _exe_fp, _unified_libdir)
-        _stamp_ok = frontend_stamp_matches(closure_dir, built_fingerprint)
+        _stamp_ok = manifest is not None and frontend_stamp_matches(closure_dir, built_fingerprint)
     else:
         frontend = _resolve_bootstrap_frontend(build_dir)
         built_fingerprint = frontend_fingerprint(frontend)
@@ -2241,13 +2281,13 @@ def ensure_testsuite_closure(build: Path | None = None,
         # Remove the stale stamp before rebuilding so a failed or
         # partial rebuild never leaves a valid-looking stamp over
         # partial documents. Partial documents/evidence already on
-        # disk are preserved untouched. A stamp path that cannot be
-        # unlinked (e.g. a directory) surfaces at the stamp-write
-        # stage below as a fail-closed ValueError.
+        # disk are preserved untouched. Never start writing if an old
+        # receipt cannot be invalidated.
         try:
             (closure_dir / FRONTEND_STAMP_NAME).unlink(missing_ok=True)
-        except OSError:
-            pass
+            (closure_dir / FRONTEND_DOCUMENTS_NAME).unlink(missing_ok=True)
+        except OSError as exc:
+            raise ValueError(f"cannot invalidate testsuite closure stamp: {exc}") from exc
 
     with tempfile.TemporaryDirectory(prefix="ghc-jvm-closure-") as tmp:
         tmp_path = Path(tmp)
@@ -2852,6 +2892,25 @@ def ensure_testsuite_closure(build: Path | None = None,
                 "documents retained"
                 % (len(skipped), len(_missing_after),
                    ", ".join(_missing_after[:10])))
+        stale_units = _stale_batch_units(closure_dir)
+        if stale_units:
+            raise ValueError("incomplete unified generation in testsuite closure: "
+                             "missing required bindings in " + ", ".join(sorted(stale_units)))
+        disagreements = check_closure_agrees(build_dir)
+        if disagreements:
+            raise ValueError("incomplete unified generation in testsuite closure: "
+                             "interface mismatch: " + disagreements[0])
+        # Publish the producer stamp last. An interrupted manifest write
+        # leaves no valid stamp and forces a clean rebuild on retry.
+        try:
+            (closure_dir / FRONTEND_DOCUMENTS_NAME).write_text(
+                _documents_manifest_text(closure_dir, expected_unified_docs(boot_modules)),
+                encoding="utf-8")
+        except OSError as exc:
+            raise ValueError(
+                "incomplete unified generation in testsuite closure: "
+                "frontend documents manifest write failed: %s; partial "
+                "documents retained" % exc) from exc
         try:
             (closure_dir / FRONTEND_STAMP_NAME).write_text(
                 built_fingerprint + "\n", encoding="utf-8")

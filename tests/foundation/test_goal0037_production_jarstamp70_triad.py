@@ -52,6 +52,8 @@ class Jarstamp70Triad(unittest.TestCase):
         self.assertIn(FIRST_SPEC, self.expected)
         for name in self.expected:
             shaped_doc(self.dir / name)
+        (self.closure_dir / closure.FRONTEND_DOCUMENTS_NAME).write_text(
+            closure._documents_manifest_text(self.dir, set(self.expected)), encoding="utf-8")
         self.companion = {PANIC}
         self.vendored = [self.dir / f"{MEM}.jstg.json",
                          self.dir / f"{MONAD}.jstg.json", self.dir / f"{PANIC}.jstg.json"]
@@ -64,6 +66,21 @@ class Jarstamp70Triad(unittest.TestCase):
             vendored_docs=vendored if vendored is not None else self.vendored,
             companion_modules=companion if companion is not None else self.companion,
             libdir=self.libdir)
+
+    def test_regression_same_header_changed_body(self):
+        path = self.dir / FIRST_SPEC
+        body = path.read_text(encoding="utf-8")
+        changed = body.replace('"bindings": []', '"bindings": [{"unexpected":true}]')
+        self.assertNotEqual(body, changed)
+        path.write_text(changed, encoding="utf-8")
+        self.assertEqual(self.gate(), ["producer-doc:stale " + FIRST_SPEC])
+
+    def test_negative_missing_or_unreadable_manifest(self):
+        manifest = self.closure_dir / closure.FRONTEND_DOCUMENTS_NAME
+        manifest.unlink()
+        self.assertEqual(self.gate(), ["producer-doc:invalid-manifest"])
+        manifest.write_bytes(b"\xff")
+        self.assertEqual(self.gate(), ["producer-doc:invalid-manifest"])
 
     def test_positive_full_set_fresh_stamp_passes(self):
         self.assertEqual(self.gate(), [])

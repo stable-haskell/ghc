@@ -110,8 +110,12 @@ class Complete70Triad(unittest.TestCase):
         if not btc.PINNED_SOURCE.is_dir(): self.skipTest("pinned GHC source tree absent")
         with tempfile.TemporaryDirectory() as td:
             build, exe, _fp, cdir, spec = self._setup_missing_plain(td, "emit")
-            with mock.patch.object(Path, "write_text",
-                                   side_effect=OSError("simulated stamp write failure")):
+            write = Path.write_text
+            def fail_stamp(path, *args, **kwargs):
+                if path.name == btc.FRONTEND_STAMP_NAME:
+                    raise OSError("simulated stamp write failure")
+                return write(path, *args, **kwargs)
+            with mock.patch.object(Path, "write_text", fail_stamp):
                 with self.assertRaisesRegex(ValueError, "stamp write failed"):
                     btc.ensure_testsuite_closure(
                         build=build, backend_driver="exe-ghc", exe_ghc=exe)
