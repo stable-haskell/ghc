@@ -50,6 +50,22 @@ GhcdMain forwards it to the pinned session, which stamps the real
 home unit into the produced archive; link/entry argv refuses it
 here instead of defaulting the home unit.
 
+Exact ``-no-hs-main`` rides only on the compile-only ``-c`` lane
+(explicit or synthesized, never the ``-fno-code`` session lane):
+upstream ``multimod_compile{,_fail}`` shapes (``impexp``, ``Over*``,
+``THPutDoc*``, ``T6018fail``) carry it with ``-c`` and no ``-o``,
+where the pinned session's ``Opt_NoHsMain`` beside ``NoLink``
+needs no ``Main`` and creates no link node.  GhcdMain's ``--make``
+parser admits it mode-locally (never via the generic
+``frontendFlag`` whitelist, so the direct ``--target=jvm``,
+``--run`` and Backpack doors keep refusing it) and records it in
+``ccFrontendFlags`` for the capture session, which prepends
+``-no-link``.  Link/``--entry`` argv, the ``-fno-code`` lane, the
+Backpack door and foreign (``.c``/serialized) roots refuse it here;
+glued spellings (``--no-hs-main``, ``-no-hs-main=x``) refuse as
+unsupported.  The checked-C companion path is unchanged: a ``.c``
+root never reaches this lane.
+
 The one non-``--make`` production shape is the Backpack
 typecheck-only door (see ``_production_backpack_argv``): it rides
 the same production prefix (boot jar validated above and
@@ -736,6 +752,7 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     seen_make = False
     seen_main_is = False
     seen_this_unit_id = False
+    seen_no_hs_main = False
     explicit_main = False
     odir_seen = False
     hidir_seen = False
@@ -952,6 +969,15 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         elif token in ("-fpackage-trust", "-distrust-all-packages"):
             # Exact pinned toggles only; fake spellings refuse below.
             preserved.append(token)
+        elif token == "-no-hs-main":
+            # Exact spelling only (see module docstring): recorded
+            # verbatim and in order for GhcdMain's --make parser;
+            # the post-scan gate below refuses it off the
+            # compile-only -c lane (link/entry, -fno-code).  Every
+            # glued or payload spelling falls through to the
+            # generic unsupported-flag refusal.
+            seen_no_hs_main = True
+            preserved.append(token)
         elif token == "-hide-all-packages":
             preserved.append(token)
         elif token in ("-O", "-O0", "-O1", "-O2"):
@@ -1070,6 +1096,16 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     if seen_this_unit_id and link:
         raise _fail(forwarded, "-this-unit-id needs compile-only -c "
                     "(link/entry argv takes no home-unit identity)")
+    if seen_no_hs_main and (link or no_code):
+        # Mode-local gate (see module docstring): compile-only -c
+        # only, explicit or synthesized below.  ``link`` already
+        # covers -o/--entry final-executable shapes; the -fno-code
+        # lane is a separate pinned session that takes no
+        # -no-hs-main admission.  A -c --entry shape refuses at
+        # the explicit-main gate above.
+        raise _fail("-no-hs-main", "-no-hs-main needs compile-only "
+                    "-c (link/entry and -fno-code argv take no "
+                    "-no-hs-main)")
     if compile_only and output is not None and len(sources) != 1:
         raise _fail(output, "-c -o needs exactly one source root")
     result = ["--make", "--target=jvm", "--rts-abi=production",

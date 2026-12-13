@@ -3104,6 +3104,27 @@ isMakeArgs args = any (`elem` ["--make", "-c"]) (takeWhile (/= "--") args)
 -- spellings, exactly like
 -- 'GHC.Driver.NativeSession.validateNoCodeArgs'.
 
+-- Note [Goal 0037 -no-hs-main compile-only lane]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Exact @-no-hs-main@ is admitted by the @--make@ parser only
+-- (mode-local, never 'frontendFlag': the direct @--target=jvm@,
+-- @--run@ and Backpack doors keep refusing it as unknown), and
+-- recorded verbatim in 'ccFrontendFlags' in argv order, so the
+-- pinned capture session's @parseDynamicFlags@ sets
+-- @Opt_NoHsMain@.  That session ('GHC.Driver.MstgCapture')
+-- prepends @-no-link@, so @ghcLink = NoLink@ beside it: no link
+-- node, no synthesized @Main@, exactly the upstream
+-- @multimod_compile{,_fail}@ @-c@ shapes.  Admission is gated at
+-- parse finish on the final mode: @mkCompileOnly@ set, no
+-- @--entry@, and Haskell (.hs/.lhs) roots only -- link/entry
+-- doors, the typecheck-only parser (Backpack/@-fno-code@ lanes,
+-- which never admit it), serialized/foreign roots and any
+-- checked-C companion (.c root) refuse.  Glued spellings
+-- (@--no-hs-main@, @-no-hs-main=x@) are not the exact token and
+-- refuse as unknown make flags.  See Note [Goal 0037
+-- -this-unit-id home unit identity] for the same compile-only
+-- gating shape.
+
 data MakeCodeMode = MkDefaultCode | MkObjectCode | MkByteCode
   deriving (Eq, Show)
 
@@ -3135,6 +3156,14 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
     finish cfg inputs rest = case pkgBad cfg of
       Just e -> Left e
       Nothing
+        -- See Note [Goal 0037 -no-hs-main compile-only lane]: the
+        -- final mode must be compile-only library compilation
+        -- over Haskell roots only; link/entry, bare (no -c) and
+        -- foreign/checked-C (.c, serialized, stdin) roots refuse.
+        | "-no-hs-main" `elem` ccFrontendFlags (mkCfg cfg)
+          && (not (mkCompileOnly cfg) || mkEntrySet cfg
+              || any (not . isHsInput) (reverse inputs ++ rest)) ->
+            Left "-no-hs-main needs compile-only --make -c without --entry over .hs/.lhs sources only (link/entry/foreign-source doors take no -no-hs-main)"
         | mkCodeMode cfg == MkByteCode ->
             Left "byte-code mode has no JVM bytecode interpreter lane (use -fobject-code)"
         | mkCodeMode cfg == MkObjectCode && mkCompileOnly cfg ->
@@ -3150,6 +3179,12 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
     -- last selector wins; the typecheck-only parser above/below
     -- keeps refusing both spellings as unknown flags.
     go cfg inputs (arg : rest)
+      -- See Note [Goal 0037 -no-hs-main compile-only lane]: exact
+      -- token only, --make door only; the typecheck-only parser
+      -- keeps refusing it as an unknown flag.  Final-mode gating
+      -- happens at 'finish' above.
+      | not typecheckOnly && arg == "-no-hs-main" =
+          go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [arg]}}) inputs rest
       | not typecheckOnly && arg == "-fobject-code" =
           go (cfg {mkCodeMode = MkObjectCode}) inputs rest
       | not typecheckOnly && arg `elem` ["-fbyte-code", "-fbyte-code-and-object-code"] =
