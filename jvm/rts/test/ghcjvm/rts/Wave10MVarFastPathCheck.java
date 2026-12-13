@@ -1,19 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
-import java.lang.classfile.ClassBuilder;
 import java.lang.classfile.ClassFile;
-import java.lang.classfile.ClassHierarchyResolver;
-import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.Label;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Consumer;
 
 /**
  * Wave 10-6: uncontended {@code MVar} synchronous inline fast paths.
@@ -32,30 +26,33 @@ import java.util.function.Consumer;
  * clearResultBank}, no resume install, and no {@code Dispatcher} round
  * trip. Misses fall through to the exact slow path.
  *
- * <p>Shape of coverage (no static {@code ghcjvm.compiler} references: this
- * module builds against the RTS alone, so the real Codegen/MVarFamily
- * emission below is driven reflectively with the compiler classes on the
- * run classpath, alongside the pre-existing {@code MVarPutEmitCheck}):
- * uncontended loops with frame/fuel/bank accounting, tail and non-tail
- * continuation protocol blocks through {@link Dispatcher}, contended
- * ping-pong with FIFO waiter fairness and reader coexistence, async
- * {@code throwTo} while blocked (masked, unmasked, interruptible) with value
- * conservation, owner-capability inbox gating, cancellation racing fast
- * waiter handoff, real-emission stale-root probes (discarding Scrut and
- * empty-join continuations), a 10-deep non-tail read chain with linear
- * method/size bounds, fuel exhaustion yielding, and the exact emitted call
- * shapes as classfile bytes through {@link Loader#check} plus reflective
- * execution.
+ * <p>Shape of coverage (RTS-only; this module builds and runs against the
+ * RTS alone): uncontended loops with frame/fuel/bank accounting, tail and
+ * non-tail continuation protocol blocks through {@link Dispatcher},
+ * contended ping-pong with FIFO waiter fairness and reader coexistence,
+ * async {@code throwTo} while blocked (masked, unmasked, interruptible)
+ * with value conservation, owner-capability inbox gating, cancellation
+ * racing fast waiter handoff, fuel exhaustion yielding, and the exact
+ * emitted call shapes as self-built probe classfile bytes through
+ * {@link Loader#check} plus reflective execution.
  *
- * <p>Run default (slow: every fast path misses) and with
- * {@code -Dghcjvm.fastRuntime=true} (fast: uncontended ops hit).
+ * <p>Retired with {@code jvm/compiler}: the reflective {@code Codegen}/
+ * {@code MVarFamily} emission legs (discarding-Scrut and empty-join
+ * stale-root probes, 10-deep non-tail read chains and their method/size
+ * bounds). Their behavioral contract — discarded take/read results, a
+ * value-less (pop) continuation, a 10-deep non-tail read chain executing
+ * to the exact result with the cell conserved — is covered end-to-end
+ * through the production Haskell compiler by
+ * {@code tests/foundation/test_goal0037_production_oldmix88_triad.py},
+ * which compiles real {@code .hs} sources to a production jar.
+ *
+ * <p>Single default run, no system property: {@code MVar.FAST_RUNTIME} is
+ * permanently on, so non-checking fibers hit the fast path while checking
+ * fibers always miss to the exact slow path (the only real slow-mode gate).
+ * Every scenario below exercises both legs explicitly.
  */
 public final class Wave10MVarFastPathCheck {
   private Wave10MVarFastPathCheck() {}
-
-  /** Mirrors the W10-6 gate flag in {@link MVar} (and {@link Apply}). */
-  static final boolean FAST =
-      Boolean.getBoolean("ghcjvm.allowUserFfi") || Boolean.getBoolean("ghcjvm.fastRuntime");
 
   private static int checks;
 
@@ -109,8 +106,9 @@ public final class Wave10MVarFastPathCheck {
    * directly (or a boolean for put) with zero frames, exact fuel debit, an
    * untouched caller bank INCLUDING the staging lanes (P1 INV-HEAP-002: the
    * fast path never writes {@code f.r}), and an untouched bank past the
-   * staging lanes. Checking fibers and slow mode always miss and keep exact
-   * slow-path behavior.
+   * staging lanes. Checking fibers always miss and keep exact slow-path
+   * behavior (regression: the retired phantom system-flag slow mode once
+   * asserted misses on these very non-checking fibers under the default run).
    */
   private static void uncontended() {
     MVar m = new MVar();
@@ -127,57 +125,69 @@ public final class Wave10MVarFastPathCheck {
     f.r[1] = lane1;
     long fuel0 = f.fuel;
     long frames0 = f.framesPushed;
-    if (FAST) {
-      check("uncontended put hits", m.tryPutSyncFast(f, v));
-      check("put hit leaves caller lanes", f.r[0] == lane0 && f.r[1] == lane1);
-      check("put hit publishes FULL", m.isFull() && m.peekTrace() == v);
-      check("put hit pushes no frame", f.framesPushed == frames0);
-      check("put hit debits one fuel", f.fuel == fuel0 - 1);
-      check("put hit leaves bank past staging", bankIntact(f, sentinels));
-      check("uncontended take hits", m.tryTakeSyncFast(f) == v);
-      check("take hit leaves caller lanes", f.r[0] == lane0 && f.r[1] == lane1);
-      check("take hit empties", m.isEmpty() && m.peekTrace() == null);
-      check("take hit pushes no frame", f.framesPushed == frames0);
-      check("uncontended read misses when empty", m.tryReadSyncFast(f) == MVar.FAST_MISS);
-      check("read miss leaves registers", f.r[0] == lane0 && f.r[1] == lane1
-          && bankIntact(f, sentinels));
-      check("uncontended put hits again", m.tryPutSyncFast(f, w));
-      check("put hit leaves caller lanes again", f.r[0] == lane0 && f.r[1] == lane1);
-      check("uncontended read hits when full", m.tryReadSyncFast(f) == w);
-      check("read hit leaves caller lanes", f.r[0] == lane0 && f.r[1] == lane1);
-      check("read hit preserves FULL", m.isFull() && m.peekTrace() == w);
-      check("read hit pushes no frame", f.framesPushed == frames0);
-      // Tight loop: 1000 put/take pairs, every one a hit, zero frames.
-      // The cell holds w on entry, then v from the first put on.
-      for (int i = 0; i < 1000; i++) {
-        Object got = m.tryTakeSyncFast(f);
-        if (got == MVar.FAST_MISS) {
-          throw new AssertionError("uncontended loop take miss at " + i);
-        }
-        if (got != (i == 0 ? w : v)) {
-          throw new AssertionError("uncontended loop value flip at " + i);
-        }
-        if (!m.tryPutSyncFast(f, v)) {
-          throw new AssertionError("uncontended loop put miss at " + i);
-        }
+    // Non-checking fast default: FAST_RUNTIME is always on, so these hit.
+    check("uncontended put hits", m.tryPutSyncFast(f, v));
+    check("put hit leaves caller lanes", f.r[0] == lane0 && f.r[1] == lane1);
+    check("put hit publishes FULL", m.isFull() && m.peekTrace() == v);
+    check("put hit pushes no frame", f.framesPushed == frames0);
+    check("put hit debits one fuel", f.fuel == fuel0 - 1);
+    check("put hit leaves bank past staging", bankIntact(f, sentinels));
+    check("uncontended take hits", m.tryTakeSyncFast(f) == v);
+    check("take hit leaves caller lanes", f.r[0] == lane0 && f.r[1] == lane1);
+    check("take hit empties", m.isEmpty() && m.peekTrace() == null);
+    check("take hit pushes no frame", f.framesPushed == frames0);
+    check("uncontended read misses when empty", m.tryReadSyncFast(f) == MVar.FAST_MISS);
+    check("read miss leaves registers", f.r[0] == lane0 && f.r[1] == lane1
+        && bankIntact(f, sentinels));
+    check("uncontended put hits again", m.tryPutSyncFast(f, w));
+    check("put hit leaves caller lanes again", f.r[0] == lane0 && f.r[1] == lane1);
+    check("uncontended read hits when full", m.tryReadSyncFast(f) == w);
+    check("read hit leaves caller lanes", f.r[0] == lane0 && f.r[1] == lane1);
+    check("read hit preserves FULL", m.isFull() && m.peekTrace() == w);
+    check("read hit pushes no frame", f.framesPushed == frames0);
+    // Tight loop: 1000 put/take pairs, every one a hit, zero frames.
+    // The cell holds w on entry, then v from the first put on.
+    for (int i = 0; i < 1000; i++) {
+      Object got = m.tryTakeSyncFast(f);
+      if (got == MVar.FAST_MISS) {
+        throw new AssertionError("uncontended loop take miss at " + i);
       }
-      checks++;
-      check("loop hits push no frame", f.framesPushed == frames0);
-      check("loop leaves caller lanes", f.r[0] == lane0 && f.r[1] == lane1);
-      check("loop debits exact fuel", f.fuel == fuel0 - 5 - 2000);
-      check("loop leaves bank past staging", bankIntact(f, sentinels));
-      check("loop conserves value", m.tryTakeSyncFast(f) == v && m.isEmpty());
-    } else {
-      long slowFuel = f.fuel;
-      check("slow-mode put misses", !m.tryPutSyncFast(f, v));
-      check("slow-mode take misses", m.tryTakeSyncFast(f) == MVar.FAST_MISS);
-      check("slow-mode read misses", m.tryReadSyncFast(f) == MVar.FAST_MISS);
-      check("slow-mode miss consumes no fuel", f.fuel == slowFuel);
-      check("slow-mode miss touches nothing", f.r[0] == lane0 && f.r[1] == lane1 && m.isEmpty());
-      stagePut(f, m, v);
-      check("slow-mode put works", m.put(f) == Abi.CONTINUE && m.peekTrace() == v);
-      Fiber taker = valueFiber(false);
-      check("slow-mode take works", m.take(taker) == Abi.CONTINUE && taker.r[0] == v && m.isEmpty());
+      if (got != (i == 0 ? w : v)) {
+        throw new AssertionError("uncontended loop value flip at " + i);
+      }
+      if (!m.tryPutSyncFast(f, v)) {
+        throw new AssertionError("uncontended loop put miss at " + i);
+      }
+    }
+    checks++;
+    check("loop hits push no frame", f.framesPushed == frames0);
+    check("loop leaves caller lanes", f.r[0] == lane0 && f.r[1] == lane1);
+    check("loop debits exact fuel", f.fuel == fuel0 - 5 - 2000);
+    check("loop leaves bank past staging", bankIntact(f, sentinels));
+    check("loop conserves value", m.tryTakeSyncFast(f) == v && m.isEmpty());
+
+    // Checking-fiber slow path (the only real slow mode): every fast path
+    // misses without consuming fuel or touching the lanes, then the exact
+    // slow put/take complete the same transfer. Regression leg for the
+    // retired phantom-flag assertions, now on a genuinely checking fiber.
+    {
+      Fiber sf = valueFiber(true);
+      Object sLane0 = new Object();
+      Object sLane1 = new Object();
+      sf.r[0] = sLane0;
+      sf.r[1] = sLane1;
+      long slowFuel = sf.fuel;
+      check("checking-mode put misses", !m.tryPutSyncFast(sf, v));
+      check("checking-mode take misses", m.tryTakeSyncFast(sf) == MVar.FAST_MISS);
+      check("checking-mode read misses", m.tryReadSyncFast(sf) == MVar.FAST_MISS);
+      check("checking-mode miss consumes no fuel", sf.fuel == slowFuel);
+      check("checking-mode miss touches nothing",
+          sf.r[0] == sLane0 && sf.r[1] == sLane1 && m.isEmpty());
+      stagePut(sf, m, v);
+      check("checking-mode put works", m.put(sf) == Abi.CONTINUE && m.peekTrace() == v);
+      Fiber taker = valueFiber(true);
+      check("checking-mode take works",
+          m.take(taker) == Abi.CONTINUE && taker.r[0] == v && m.isEmpty());
     }
 
     // Checking fibers always miss (exact frame + extent verification path).
@@ -271,22 +281,22 @@ public final class Wave10MVarFastPathCheck {
 
   /** Tail and non-tail continuation delivery on fast-path hits. */
   private static void protocol() {
-    if (!FAST) {
-      // Slow mode: the blocks below would fault on the guaranteed miss;
-      // cover the same triple through direct slow-path calls instead.
+    // Checking-fiber slow protocol: the FastOp blocks below would fault on
+    // the guaranteed checking miss, so cover the same triple first through
+    // direct slow-path calls on checking fibers, then run the fast leg.
+    {
       MVar m = new MVar();
       Object v = new Object();
-      Fiber p = valueFiber(false);
+      Fiber p = valueFiber(true);
       stagePut(p, m, v);
-      check("slow protocol put works", m.put(p) == Abi.CONTINUE && m.peekTrace() == v);
-      Fiber t = valueFiber(false);
-      check("slow protocol take works", m.take(t) == Abi.CONTINUE && t.r[0] == v);
-      Fiber q = valueFiber(false);
+      check("checking protocol put works", m.put(p) == Abi.CONTINUE && m.peekTrace() == v);
+      Fiber t = valueFiber(true);
+      check("checking protocol take works", m.take(t) == Abi.CONTINUE && t.r[0] == v);
+      Fiber q = valueFiber(true);
       stagePut(q, m, v);
-      check("slow protocol refill works", m.put(q) == Abi.CONTINUE);
-      Fiber r = valueFiber(false);
-      check("slow protocol read works", m.read(r) == Abi.CONTINUE && r.r[0] == v);
-      return;
+      check("checking protocol refill works", m.put(q) == Abi.CONTINUE);
+      Fiber r = valueFiber(true);
+      check("checking protocol read works", m.read(r) == Abi.CONTINUE && r.r[0] == v);
     }
     for (boolean tail : List.of(false, true)) {
       for (String op : List.of("put", "take", "read")) {
@@ -373,16 +383,19 @@ public final class Wave10MVarFastPathCheck {
     MVar m = new MVar(s.trace);
     Fiber putter = bare(false);
 
-    if (!FAST) {
+    // Checking-fiber slow handoff: the slow put hands off exactly as the
+    // fast put does below, and a checking fiber's fast put still misses
+    // (leaving the cell EMPTY) where a non-checking one would hit.
+    {
       Fiber t = parkedTaker(s, m);
-      check("slow-mode handoff parks taker", m.waiters() == 1);
-      Fiber slowPutter = bare(false);
+      check("checking-mode handoff parks taker", m.waiters() == 1);
+      Fiber slowPutter = valueFiber(true);
       stagePut(slowPutter, m, "S");
-      check("slow-mode put hands off", m.put(slowPutter) == Abi.CONTINUE && m.isEmpty());
+      check("checking-mode put hands off", m.put(slowPutter) == Abi.CONTINUE && m.isEmpty());
       drain(s);
-      check("slow-mode handoff delivers", t.state == FiberState.READY && "S".equals(t.r[0]));
-      check("slow-mode fast methods miss", !m.tryPutSyncFast(putter, "X") && m.isEmpty());
-      return;
+      check("checking-mode handoff delivers", t.state == FiberState.READY && "S".equals(t.r[0]));
+      check("checking-mode fast methods miss",
+          !m.tryPutSyncFast(valueFiber(true), "X") && m.isEmpty());
     }
 
     // Ping-pong: every put wakes the parked taker without parking itself.
@@ -643,15 +656,16 @@ public final class Wave10MVarFastPathCheck {
       limited.allocLimitEnabled = true;
       check("alloc limit misses", m.tryTakeSyncFast(limited) == MVar.FAST_MISS);
 
-      // A bare mask with nothing pending still hits in fast mode: masking only
-      // matters at delivery (in slow mode every fast path misses anyway).
+      // A bare mask with nothing pending still hits for a non-checking
+      // fiber: masking only matters at delivery. A checking fiber under
+      // the same bare mask misses to the slow path, as always.
       Fiber masked = bare(false);
       masked.mask = Abi.MASKED_UNINTERRUPTIBLE;
-      if (FAST) {
-        check("bare mask still hits", "G".equals(m.tryReadSyncFast(masked)) && masked.r[0] == null);
-      } else {
-        check("slow mode misses under mask", m.tryReadSyncFast(masked) == MVar.FAST_MISS);
-      }
+      check("bare mask still hits", "G".equals(m.tryReadSyncFast(masked)) && masked.r[0] == null);
+      Fiber maskedChecking = valueFiber(true);
+      maskedChecking.mask = Abi.MASKED_UNINTERRUPTIBLE;
+      check("checking misses under mask", m.tryReadSyncFast(maskedChecking) == MVar.FAST_MISS);
+      check("checking mask miss disturbs nothing", m.isFull() && "G".equals(m.peekTrace()));
     }
   }
 
@@ -691,7 +705,7 @@ public final class Wave10MVarFastPathCheck {
       if (status == Abi.CONTINUE) {
         // The slow path stages through f.r exactly like generated code
         // observes it; capture what it staged.
-        seen = f.r[0];
+        seen = f.takeR(0); // The next block has zero live references.
         // Re-enter this probe: generated blocks always install the next
         // block before returning CONTINUE.
         f.next = self;
@@ -705,20 +719,21 @@ public final class Wave10MVarFastPathCheck {
    * path / frame boundary yields promptly on a tight uncontended loop.
    */
   private static void fuel() {
-    // Unit: fuel=1 forces a miss and leaves fuel <= 0 in fast mode.
+    // Unit: fuel=1 forces a miss and leaves fuel <= 0 for a non-checking
+    // fiber; a checking fiber misses before the fuel debit, keeping fuel.
     {
       MVar m = new MVar();
       Fiber seed = bare(false);
       seed.r[1] = "F";
       check("fuel seed", m.put(seed) == Abi.CONTINUE);
+      Fiber cf = new Fiber(1, 1024, true);
+      cf.pushInfo(Stop.frame(0, 1));
+      check("checking fuel=1 misses", m.tryTakeSyncFast(cf) == MVar.FAST_MISS);
+      check("checking miss keeps fuel", cf.fuel == 1);
       Fiber f = new Fiber(1, 1024, false);
       f.pushInfo(Stop.frame(0, 1));
       check("fuel=1 misses", m.tryTakeSyncFast(f) == MVar.FAST_MISS);
-      if (FAST) {
-        check("fuel exhausted stays <= 0", f.fuel <= 0);
-      } else {
-        check("slow mode keeps fuel", f.fuel == 1);
-      }
+      check("fuel exhausted stays <= 0", f.fuel <= 0);
       check("fuel miss disturbs nothing", m.isFull() && "F".equals(m.peekTrace()));
     }
 
@@ -736,12 +751,26 @@ public final class Wave10MVarFastPathCheck {
       int status = Dispatcher.run(f);
       check("tight loop completes", status == Abi.DONE && body.runs == 2);
       check("tight loop takes value", body.seen == payload && m.isEmpty());
-      if (FAST) {
-        check("spent fuel yields", f.yields >= 1);
-        check("fuel reset after yield", f.fuel > 0);
-      } else {
-        check("slow mode never yields", f.yields == 0);
-      }
+      check("spent fuel yields", f.yields >= 1);
+      check("fuel reset after yield", f.fuel > 0);
+    }
+
+    // Checking-fiber mirror: the gate misses before the fuel debit, so the
+    // slow take completes in the same run with no yield at all.
+    {
+      MVar m = new MVar();
+      Object payload = new Object();
+      Fiber seed = bare(false);
+      seed.r[1] = payload;
+      check("checking yield seed", m.put(seed) == Abi.CONTINUE);
+      Fiber f = new Fiber(1, 1024, true);
+      f.pushInfo(Stop.frame(0, 1));
+      YieldProbe body = new YieldProbe(m, payload);
+      f.next = body.self;
+      int status = Dispatcher.run(f);
+      check("checking tight loop completes " + f.faultMessage() + " " + status + " " + body.runs, status == Abi.DONE && body.runs == 2);
+      check("checking tight loop takes value", body.seen == payload && m.isEmpty());
+      check("checking never yields", f.yields == 0);
     }
   }
 
@@ -893,475 +922,44 @@ public final class Wave10MVarFastPathCheck {
         probe
             .getMethod("probePut", MVar.class, Fiber.class, Object.class)
             .invoke(null, m, bare(false), v);
-    if (FAST) {
-      check("probe put hits", Boolean.TRUE.equals(putResult) && m.isFull());
-    } else {
-      check("slow probe put misses", Boolean.FALSE.equals(putResult) && m.isEmpty());
-    }
+    check("probe put hits", Boolean.TRUE.equals(putResult) && m.isFull());
     Object takeResult =
         probe.getMethod("probeTake", MVar.class, Fiber.class).invoke(null, m, bare(false));
-    if (FAST) {
-      check("probe take hits with value", v.equals(takeResult) && m.isEmpty());
-      Object emptyTake =
-          probe.getMethod("probeTake", MVar.class, Fiber.class).invoke(null, m, bare(false));
-      check("probe take on EMPTY misses", emptyTake == null && m.isEmpty());
-      Object putAgain =
-          probe
-              .getMethod("probePut", MVar.class, Fiber.class, Object.class)
-              .invoke(null, m, bare(false), v);
-      check("probe put-again hits", Boolean.TRUE.equals(putAgain) && m.isFull());
-      Object seen =
-          probe.getMethod("probeRead", MVar.class, Fiber.class).invoke(null, m, bare(false));
-      check("probe read hits with value", v.equals(seen) && m.isFull());
-    } else {
-      check("slow probe take misses", takeResult == null && m.isEmpty());
-      Object readResult =
-          probe.getMethod("probeRead", MVar.class, Fiber.class).invoke(null, m, bare(false));
-      check("slow probe read misses", readResult == null && m.isEmpty());
-    }
+    check("probe take hits with value", v.equals(takeResult) && m.isEmpty());
+    Object emptyTake =
+        probe.getMethod("probeTake", MVar.class, Fiber.class).invoke(null, m, bare(false));
+    check("probe take on EMPTY misses", emptyTake == null && m.isEmpty());
+    Object putAgain =
+        probe
+            .getMethod("probePut", MVar.class, Fiber.class, Object.class)
+            .invoke(null, m, bare(false), v);
+    check("probe put-again hits", Boolean.TRUE.equals(putAgain) && m.isFull());
+    Object seen =
+        probe.getMethod("probeRead", MVar.class, Fiber.class).invoke(null, m, bare(false));
+    check("probe read hits with value", v.equals(seen) && m.isFull());
+    // Checking-fiber leg through the same emitted shapes: every probe
+    // misses (null/false on the slow branch) and conserves the cell.
+    MVar checkingCell = new MVar();
+    Object checkingPut =
+        probe
+            .getMethod("probePut", MVar.class, Fiber.class, Object.class)
+            .invoke(null, checkingCell, bare(true), v);
+    check("checking probe put misses",
+        Boolean.FALSE.equals(checkingPut) && checkingCell.isEmpty());
+    Object checkingTake =
+        probe.getMethod("probeTake", MVar.class, Fiber.class).invoke(null, m, bare(true));
+    check("checking probe take misses", checkingTake == null && m.isFull());
+    Object checkingRead =
+        probe.getMethod("probeRead", MVar.class, Fiber.class).invoke(null, m, bare(true));
+    check("checking probe read misses", checkingRead == null && m.isFull());
   }
 
-  // -------------------------------------------- reflective Codegen harness
-  //
-  // The RTS test module compiles against the RTS alone, so every
-  // ghcjvm.compiler reference below is reflective (class names as strings
-  // only); at run time the checks execute with the compiler classes on the
-  // classpath. Failures surface as AssertionError carrying the underlying
-  // Codegen.Failure message.
-
-  private static Class<?> compilerClass(String simple) throws Exception {
-    return Class.forName("ghcjvm.compiler." + simple);
-  }
-
-  private static Constructor<?> ctor(Class<?> c, Class<?>... ps) throws Exception {
-    Constructor<?> k = c.getDeclaredConstructor(ps);
-    k.setAccessible(true);
-    return k;
-  }
-
-  private static Method reflect(Class<?> c, String name, Class<?>... ps) throws Exception {
-    Method m = c.getDeclaredMethod(name, ps);
-    m.setAccessible(true);
-    return m;
-  }
-
-  private static Object construct(Constructor<?> k, Object... args) {
-    try {
-      return k.newInstance(args);
-    } catch (Exception e) {
-      throw new AssertionError("reflect construct: " + e);
-    }
-  }
-
-  private static Object call(Method m, Object recv, Object... args) {
-    try {
-      return m.invoke(recv, args);
-    } catch (java.lang.reflect.InvocationTargetException e) {
-      throw new AssertionError("reflect call failed: " + e.getCause());
-    } catch (Exception e) {
-      throw new AssertionError("reflect call failed: " + e);
-    }
-  }
-
-  private static void setInt(Object o, String field, int value) {
-    try {
-      java.lang.reflect.Field f = o.getClass().getDeclaredField(field);
-      f.setAccessible(true);
-      f.setInt(o, value);
-    } catch (Exception e) {
-      throw new AssertionError("reflect setInt: " + e);
-    }
-  }
-
-  private static void setField(Object o, String field, Object value) {
-    try {
-      java.lang.reflect.Field f = o.getClass().getDeclaredField(field);
-      f.setAccessible(true);
-      f.set(o, value);
-    } catch (Exception e) {
-      throw new AssertionError("reflect setField: " + e);
-    }
-  }
-
-  private static Object getField(Object o, String field) {
-    try {
-      java.lang.reflect.Field f = o.getClass().getDeclaredField(field);
-      f.setAccessible(true);
-      return f.get(o);
-    } catch (Exception e) {
-      throw new AssertionError("reflect get: " + e);
-    }
-  }
-
-  @SuppressWarnings("unchecked")
-  private static Map<String, Object> localsOf(Object method) {
-    try {
-      java.lang.reflect.Field f = method.getClass().getDeclaredField("locals");
-      f.setAccessible(true);
-      return (Map<String, Object>) f.get(method);
-    } catch (Exception e) {
-      throw new AssertionError("reflect locals: " + e);
-    }
-  }
-
-  private static Object rep(String name) throws Exception {
-    return compilerClass("Jstg$Rep").getField(name).get(null);
-  }
-
-  /** A local variable ident (function scope, so free-variable walks see it). */
-  private static Object newIdent(String name) throws Exception {
-    return construct(
-        ctor(compilerClass("Jstg$Ident"), String.class, String.class, String.class, String.class,
-            String.class, String.class, String.class, int.class),
-        name, "value", null, null, "var", name, null, 0);
-  }
-
-  /** A global ident: skipped by free-variable collection (used for State#). */
-  private static Object globalIdent(String name) throws Exception {
-    return construct(
-        ctor(compilerClass("Jstg$Ident"), String.class, String.class, String.class, String.class,
-            String.class, String.class, String.class, int.class),
-        name, "value", null, "w10mod", "var", name, null, 0);
-  }
-
-  private static Object intLit(String value) throws Exception {
-    return construct(
-        ctor(compilerClass("Jstg$Lit"), String.class, String.class, String.class, String.class,
-            byte[].class, List.class, String.class, String.class),
-        "number", "int", value, null, null, null, null, null);
-  }
-
-  private static Object primop(String name) throws Exception {
-    return construct(
-        ctor(compilerClass("Jstg$Op"), String.class, String.class, String.class, String.class,
-            String.class, String.class, Boolean.class),
-        "primop", name, null, null, null, null, null);
-  }
-
-  private static Object varArg(Object ident) throws Exception {
-    return construct(ctor(compilerClass("Jstg$VarArg"), compilerClass("Jstg$Ident")), ident);
-  }
-
-  private static Object localBinder(Object ident, Object rep) throws Exception {
-    return construct(ctor(compilerClass("Jstg$Binder"), compilerClass("Jstg$Ident"), List.class,
-        boolean.class), ident, List.of(rep), false);
-  }
-
-  private static Object litE(Object lit) throws Exception {
-    return construct(ctor(compilerClass("Jstg$LitE"), compilerClass("Jstg$Lit")), lit);
-  }
-
-  private static Object appE(Object fun) throws Exception {
-    return construct(
-        ctor(compilerClass("Jstg$App"), compilerClass("Jstg$Ident"), List.class), fun, List.of());
-  }
-
-  /** {@code case scrut of _ { DEFAULT -> rhs }} (poly, single default). */
-  private static Object polyDefault(Object scrut, Object binder, Object rhs) throws Exception {
-    Object alt = construct(
-        ctor(compilerClass("Jstg$Alt"), String.class, compilerClass("Jstg$Ident"),
-            compilerClass("Jstg$Lit"), List.class, compilerClass("Jstg$Expr")),
-        "default", null, null, List.of(), rhs);
-    Object altType = construct(
-        ctor(compilerClass("Jstg$AltType"), String.class, int.class, compilerClass("Jstg$Ident"),
-            compilerClass("Jstg$Rep")),
-        "poly", 0, null, null);
-    return construct(
-        ctor(compilerClass("Jstg$CaseE"), compilerClass("Jstg$Expr"), compilerClass("Jstg$Binder"),
-            compilerClass("Jstg$AltType"), List.class),
-        scrut, binder, altType, List.of(alt));
-  }
-
-  /** Blocking MVar op applied to a local cell and the (global) state token. */
-  private static Object mvarOp(String op, Object mvar, Object state) throws Exception {
-    return construct(
-        ctor(compilerClass("Jstg$OpE"), compilerClass("Jstg$Op"), List.class, List.class,
-            compilerClass("Jstg$Ident")),
-        primop(op), List.of(varArg(mvar), varArg(state)), List.of(rep("VOID"), rep("LIFTED")),
-        null);
-  }
-
-  /** Live Codegen plus cached reflective handles for one emitted module. */
-  private static final class Emission {
-    Object cg;
-    Object ctx;
-    Method newBlock;
-    Method buildClass;
-    Method classNameOf;
-    Method expr;
-    Method lower;
-    Constructor<?> methodCtor;
-    Constructor<?> localCtor;
-    Constructor<?> tailCtor;
-    Constructor<?> toBlockCtor;
-    Constructor<?> scrutCtor;
-    Object localFunctionsNone;
-    Map<?, ?> handlers;
-  }
-
-  private static Emission newEmission(String module) throws Exception {
-    Emission e = new Emission();
-    Class<?> docClass = compilerClass("Jstg$Doc");
-    Class<?> ifaceClass = compilerClass("Jstg$Interface");
-    Object doc = construct(
-        ctor(docClass, String.class, String.class, List.class, List.class, Map.class, Map.class,
-            Map.class, ifaceClass),
-        "w10-unit", module, List.of(), List.of(), Map.of(), Map.of(), Map.of(),
-        construct(ctor(ifaceClass, String.class, Map.class), "0", Map.of()));
-    Class<?> admission = compilerClass("Admission");
-    Object adm = construct(ctor(admission, Map.class), Map.of(module, doc));
-    Class<?> codegen = compilerClass("Codegen");
-    e.cg = construct(ctor(codegen, admission, docClass, Map.class), adm, doc, Map.of());
-    java.lang.reflect.Field ctxF = codegen.getDeclaredField("ctx");
-    ctxF.setAccessible(true);
-    e.ctx = ctxF.get(e.cg);
-    e.newBlock = reflect(codegen, "newBlock", int.class, String.class);
-    e.buildClass = reflect(codegen, "buildClass", ClassBuilder.class);
-    e.classNameOf = reflect(codegen, "classNameOf", String.class, String.class);
-    Class<?> methodClass = compilerClass("Codegen$Method");
-    Class<?> localFunctions = compilerClass("LocalFunctions");
-    e.methodCtor = ctor(methodClass, codegen, CodeBuilder.class, Map.class, Map.class,
-        localFunctions);
-    e.localCtor = ctor(compilerClass("Codegen$Local"), int.class, boolean.class);
-    e.tailCtor = ctor(compilerClass("Codegen$Tail"));
-    e.toBlockCtor = ctor(compilerClass("Codegen$ToBlock"), int.class, List.class, List.class);
-    e.scrutCtor = ctor(compilerClass("Codegen$Scrut"), compilerClass("Jstg$CaseE"),
-        compilerClass("Codegen$Cont"));
-    java.lang.reflect.Field noneF = localFunctions.getDeclaredField("NONE");
-    noneF.setAccessible(true);
-    e.localFunctionsNone = noneF.get(null);
-    Object family = construct(ctor(compilerClass("MVarFamily")));
-    e.handlers = (Map<?, ?>) compilerClass("MVarFamily").getMethod("handlers").invoke(family);
-    // Look lower up on the public Handler interface: the registered handler
-    // itself is a method reference (a package-private synthetic lambda class
-    // that this module cannot access directly).
-    e.lower = compilerClass("Handler").getMethod("lower", compilerClass("Jstg$OpE"),
-        compilerClass("Codegen$Cont"), methodClass, compilerClass("CodegenCtx"));
-    e.expr = reflect(codegen, "expr", compilerClass("Jstg$Expr"), compilerClass("Codegen$Cont"),
-        methodClass, compilerClass("Codegen$ChainSlot"));
-    return e;
-  }
-
-  /** A FUNCTION entry block taking one MVar# cell in {@code f.r[0]}. */
-  private static Object newEntry(Emission e, String name) {
-    Object entry = call(e.newBlock, e.cg, Abi.FUNCTION, name);
-    setInt(entry, "wordArgs", 0);
-    setInt(entry, "refArgs", 1);
-    setInt(entry, "formalArity", 1);
-    return entry;
-  }
-
-  /** Entry method state: the cell local in slot 4 (mirrors MVarPutEmitCheck). */
-  private static Object entryMethod(Emission e, CodeBuilder cb, String mvarKey) {
-    Object m = construct(e.methodCtor, e.cg, cb, Map.of(), Map.of(), e.localFunctionsNone);
-    localsOf(m).put(mvarKey, construct(e.localCtor, 4, true));
-    setInt(m, "next", 6);
-    // A function body: case dispatch may inline (as in real closures).
-    setField(m, "allowInlineCase", true);
-    return m;
-  }
-
-  /** Generated-code prologue: move {@code f.r[reg]} into a Java local (clearing it). */
-  private static void takeToSlot(CodeBuilder cb, int reg, int slot) {
-    cb.aload(1);
-    cb.ldc(reg);
-    cb.invokevirtual(ClassDesc.of("ghcjvm.rts.Fiber"), "takeR",
-        MethodTypeDesc.of(ConstantDescs.CD_Object, ConstantDescs.CD_int));
-    cb.astore(slot);
-  }
-
-  private record Built(String internalName, byte[] bytes) {}
-
-  private static Built buildBytes(Emission e, String module, String tag) throws Exception {
-    String internalName = (String) call(e.classNameOf, null, "w10-unit", module);
-    byte[] bytes = ClassFile.of().build(ClassDesc.ofInternalName(internalName), clb -> {
-      call(e.buildClass, e.cg, clb);
-    });
-    try {
-      Loader.check(internalName, internalName, bytes);
-    } catch (Loader.Rejected rejected) {
-      throw new AssertionError(tag + " Loader.check rejected: " + rejected.getMessage());
-    }
-    checks++;
-    return new Built(internalName, bytes);
-  }
-
-  private static Code loadCode(Built b, String tag) throws Exception {
-    Loader loader = new Loader(Map.of(b.internalName(), b.bytes()));
-    Class<?> generated = loader.load(b.internalName(), b.internalName());
-    check(tag + " links", generated.getName().equals(b.internalName().replace('/', '.')));
-    java.util.List<?> verifyErrors;
-    try {
-      verifyErrors = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
-          ClassHierarchyResolver.ofClassLoading(loader))).verify(b.bytes());
-    } catch (Exception ex) {
-      throw new AssertionError(tag + " verify failed: " + ex);
-    }
-    if (!verifyErrors.isEmpty()) {
-      throw new AssertionError(tag + " verify errors: " + verifyErrors);
-    }
-    checks++;
-    try {
-      return (Code) generated.getConstructor(Info[].class, Object[].class, Info[].class)
-          .newInstance(new Info[0], new Object[0], new Info[0]);
-    } catch (Exception ex) {
-      throw new AssertionError(tag + " instantiate failed: " + ex);
-    }
-  }
-
-  private static int runToDone(Fiber f) {
-    int status = Dispatcher.run(f);
-    while (status == Abi.YIELD) {
-      status = Dispatcher.run(f);
-    }
-    return status;
-  }
-
-  /**
-   * P1 (INV-HEAP-002): real MVarFamily-emitted takeMVar#/readMVar# with a
-   * non-tail case continuation that discards the taken value and returns
-   * 42. After a fast hit {@code f.r[0]}/{@code f.r[1]} must be null (no
-   * stale guest root — matching the slow path's takeR clearing); an empty
-   * cell BLOCKs. In fast mode no frame is pushed on the hit.
-   */
-  private static void emittedDiscard() throws Exception {
-    for (String op : List.of("takeMVar#", "readMVar#")) {
-      boolean take = op.equals("takeMVar#");
-      String module = "W10Discard" + (take ? "Take" : "Read");
-      Emission e = newEmission(module);
-      Object entry = newEntry(e, "w10-entry");
-      Object tail = construct(e.tailCtor);
-      Object caseE = polyDefault(appE(newIdent("wild")), localBinder(newIdent("x"), rep("LIFTED")),
-          litE(intLit("42")));
-      Object scrut = construct(e.scrutCtor, caseE, tail);
-      Object opE = mvarOp(op, newIdent("mvar"), globalIdent("s"));
-      Object handler = e.handlers.get(op);
-      check("discard " + op + " handler present", handler != null);
-      setField(entry, "body", (Consumer<CodeBuilder>) cb -> {
-        takeToSlot(cb, 0, 4);
-        call(e.lower, handler, opE, scrut, entryMethod(e, cb, "mvar"), e.ctx);
-      });
-      Code code = loadCode(buildBytes(e, module, "discard " + op), "discard " + op);
-
-      Info conInfo = Info.constructor("W10M", 1, new byte[] {Abi.REP_WORD});
-      Object payload = Con.make(conInfo, new long[] {7}, new Object[0]);
-      MVar m = new MVar();
-      Fiber seed = bare(false);
-      seed.r[1] = payload;
-      check("discard " + op + " seed put", m.put(seed) == Abi.CONTINUE);
-
-      Fiber f = new Fiber(1000, 1000, false);
-      f.pushInfo(Stop.frame(1, 0));
-      f.r[0] = m;
-      long frames0 = f.framesPushed;
-      f.next = code.info(0);
-      check("discard " + op + " completes", runToDone(f) == Abi.DONE);
-      check("discard " + op + " returns 42", f.w[0] == 42L);
-      check("discard " + op + " clears stale take root", f.r[0] == null && f.r[1] == null);
-      if (FAST) {
-        check("discard " + op + " pushes no frame", f.framesPushed == frames0);
-      }
-      if (take) {
-        check("discard take consumes", m.isEmpty());
-      } else {
-        check("discard read preserves", m.isFull());
-      }
-
-      MVar empty = new MVar();
-      Fiber g = new Fiber(1000, 1000, false);
-      g.pushInfo(Stop.frame(1, 0));
-      g.r[0] = empty;
-      g.next = code.info(0);
-      check("discard " + op + " empty blocks", Dispatcher.run(g) == Abi.BLOCK);
-      check("discard " + op + " empty parks", empty.waiters() == 1);
-    }
-  }
-
-  /**
-   * P1 (INV-HEAP-002) pop path: real MVarFamily-emitted takeMVar#/readMVar#
-   * with an empty (value-less) join continuation. The hit payload is popped,
-   * never staged in {@code f.r}; the join witnesses {@code f.r[0] == null}
-   * in {@code f.w[1]} and returns 42 in {@code f.w[0]}. The slow path keeps
-   * its exact legacy staging, so the null witness is asserted on the fast
-   * hit only.
-   */
-  private static void emittedEmptyJoin() throws Exception {
-    for (String op : List.of("takeMVar#", "readMVar#")) {
-      boolean take = op.equals("takeMVar#");
-      String module = "W10EmptyJoin" + (take ? "Take" : "Read");
-      Emission e = newEmission(module);
-      Object entry = newEntry(e, "w10-entry");
-      Object after = call(e.newBlock, e.cg, Abi.JOIN, "w10-after");
-      setInt(after, "wordArgs", 0);
-      setInt(after, "refArgs", 0);
-      setField(after, "body", (Consumer<CodeBuilder>) cb -> {
-        ClassDesc fiberDesc = ClassDesc.of("ghcjvm.rts.Fiber");
-        ClassDesc refsDesc = ConstantDescs.CD_Object.arrayType();
-        ClassDesc wordsDesc = ConstantDescs.CD_long.arrayType();
-        Label isNull = cb.newLabel();
-        Label done = cb.newLabel();
-        cb.aload(1);
-        cb.getfield(fiberDesc, "r", refsDesc);
-        cb.iconst_0();
-        cb.aaload();
-        cb.ifnull(isNull);
-        cb.aload(1);
-        cb.getfield(fiberDesc, "w", wordsDesc);
-        cb.iconst_1();
-        cb.lconst_0();
-        cb.lastore();
-        cb.goto_(done);
-        cb.labelBinding(isNull);
-        cb.aload(1);
-        cb.getfield(fiberDesc, "w", wordsDesc);
-        cb.iconst_1();
-        cb.lconst_1();
-        cb.lastore();
-        cb.labelBinding(done);
-        cb.aload(1);
-        cb.getfield(fiberDesc, "w", wordsDesc);
-        cb.iconst_0();
-        cb.ldc(42);
-        cb.i2l();
-        cb.lastore();
-        cb.ldc(Abi.RETURN);
-        cb.ireturn();
-      });
-      int afterLabel = ((Integer) getField(after, "label")).intValue();
-      Object join = construct(e.toBlockCtor, afterLabel, List.of(), List.of());
-      Object opE = mvarOp(op, newIdent("mvar"), globalIdent("s"));
-      Object handler = e.handlers.get(op);
-      check("empty-join " + op + " handler present", handler != null);
-      setField(entry, "body", (Consumer<CodeBuilder>) cb -> {
-        takeToSlot(cb, 0, 4);
-        call(e.lower, handler, opE, join, entryMethod(e, cb, "mvar"), e.ctx);
-      });
-      Code code = loadCode(buildBytes(e, module, "empty-join " + op), "empty-join " + op);
-
-      MVar m = new MVar();
-      Object payload = new Object();
-      Fiber seed = bare(false);
-      seed.r[1] = payload;
-      check("empty-join " + op + " seed put", m.put(seed) == Abi.CONTINUE);
-
-      Fiber f = new Fiber(1000, 1000, false);
-      f.pushInfo(Stop.frame(2, 0));
-      f.r[0] = m;
-      long frames0 = f.framesPushed;
-      f.next = code.info(0);
-      check("empty-join " + op + " completes", runToDone(f) == Abi.DONE);
-      check("empty-join " + op + " returns 42", f.w[0] == 42L);
-      if (FAST) {
-        check("empty-join " + op + " pops without staging", f.w[1] == 1L);
-        check("empty-join " + op + " pushes no frame", f.framesPushed == frames0);
-      }
-      if (take) {
-        check("empty-join take consumes", m.isEmpty());
-      } else {
-        check("empty-join read preserves", m.isFull());
-      }
-    }
-  }
+  // Retired: the reflective ghcjvm.compiler Codegen/MVarFamily harness
+  // (emittedDiscard/emittedEmptyJoin/chainTen/chainTenJoin) was removed with
+  // jvm/compiler. Its behavioral contract (discarded scrutinee, void/pop
+  // continuation, 10-deep non-tail read chain, stale-root clearing) is
+  // covered end-to-end through the production compiler by
+  // tests/foundation/test_goal0037_production_oldmix88_triad.py.
 
   /**
    * P2 (INV-RTS-002): a {@code MessageThrowTo} sitting in the owner
@@ -1400,16 +998,19 @@ public final class Wave10MVarFastPathCheck {
     Scheduler s = new Scheduler(1);
     MVar m = new MVar(s.trace);
     Fiber putter = bare(false);
-    if (!FAST) {
-      Fiber t = parkedTaker(s, m);
-      check("slow cancel removes", m.cancel(t));
-      check("slow cancel leaves none", m.waiters() == 0);
-      stagePut(putter, m, "S");
-      check("slow put publishes", m.put(putter) == Abi.CONTINUE && m.isFull());
+    // Slow-path cancel leg on its own cell (leaves m EMPTY for the fast
+    // sequence below): cancel removes the waiter, the slow put publishes,
+    // and no phantom wake delivers a value to the cancelled taker.
+    {
+      MVar slowCell = new MVar(s.trace);
+      Fiber t = parkedTaker(s, slowCell);
+      check("slow cancel removes", slowCell.cancel(t));
+      check("slow cancel leaves none", slowCell.waiters() == 0);
+      stagePut(putter, slowCell, "S");
+      check("slow put publishes", slowCell.put(putter) == Abi.CONTINUE && slowCell.isFull());
       drain(s);
       check("slow no phantom wake", t.state == FiberState.READY && t.r[0] == null);
-      check("slow conserves value", "S".equals(m.peekTrace()));
-      return;
+      check("slow conserves value", "S".equals(slowCell.peekTrace()));
     }
     // Cancel-then-put: every waiter is gone, so the value publishes.
     Fiber t1 = parkedTaker(s, m);
@@ -1448,117 +1049,6 @@ public final class Wave10MVarFastPathCheck {
         && v1.state == FiberState.READY && v2.state == FiberState.READY);
   }
 
-  /**
-   * P2: ten sequential non-tail {@code readMVar#} operations compiled through
-   * real Codegen/MVarFamily stay linear in methods and bytes, and execute to
-   * the exact result. Each level's continuation is a case dispatch containing
-   * the rest of the chain; without the probe bound every level duplicated
-   * its continuation twice (fast inline plus slow return block: 1,033
-   * methods / 220 KB). Outer levels exceed the bound (slow path only) while
-   * the innermost level still probes, so the total stays O(N).
-   */
-  private static void chainTen() throws Exception {
-    Emission e = newEmission("W10ChainTen");
-    Object entry = newEntry(e, "w10-entry");
-    Object mvarId = newIdent("mvar");
-    Object stateId = globalIdent("s");
-    Object body = litE(intLit("42"));
-    for (int i = 10; i >= 1; i--) {
-      body = polyDefault(
-          mvarOp("readMVar#", mvarId, stateId), localBinder(newIdent("x" + i), rep("LIFTED")),
-          body);
-    }
-    Object tail = construct(e.tailCtor);
-    final Object chain = body;
-    setField(entry, "body", (Consumer<CodeBuilder>) cb -> {
-      takeToSlot(cb, 0, 4);
-      call(e.expr, e.cg, chain, tail, entryMethod(e, cb, "mvar"), null);
-    });
-    Built b = buildBytes(e, "W10ChainTen", "chain ten");
-    int methods = ClassFile.of().parse(b.bytes()).methods().size();
-    check("chain ten stays linear in methods (" + methods + ")", methods < 40);
-    check("chain ten stays small in bytes (" + b.bytes().length + ")",
-        b.bytes().length < 15 * 1024);
-    Code code = loadCode(b, "chain ten");
-
-    MVar m = new MVar();
-    Info conInfo = Info.constructor("W10M", 1, new byte[] {Abi.REP_WORD});
-    Object payload = Con.make(conInfo, new long[] {7}, new Object[0]);
-    Fiber seed = bare(false);
-    seed.r[1] = payload;
-    check("chain ten seed put", m.put(seed) == Abi.CONTINUE);
-
-    Fiber f = new Fiber(1000, 1000, false);
-    f.pushInfo(Stop.frame(1, 0));
-    f.r[0] = m;
-    f.next = code.info(0);
-    check("chain ten completes", runToDone(f) == Abi.DONE);
-    check("chain ten exact result", f.w[0] == 42L);
-    check("chain ten clears take roots", f.r[0] == null && f.r[1] == null);
-    check("chain ten conserves cell", m.isFull() && m.peekTrace() == payload);
-  }
-
-  /**
-   * W10-6: ten-deep non-tail {@code readMVar#} chain threaded through
-   * {@code let-no-escape} joins ({@code E_0 = 42}, {@code E_n = case readMVar#
-   * m s of x -> let-no-escape j = E_{n-1} in j}) stays linear in methods and
-   * bytes and executes to the exact result. Before the Closure-body walk fix
-   * the counter skipped join bodies, every level probed, and each level
-   * duplicated its continuation twice (5,143 methods / 839 KB at depth 10).
-   */
-  private static void chainTenJoin() throws Exception {
-    Emission e = newEmission("W10ChainTenJoin");
-    Object entry = newEntry(e, "w10-entry");
-    Object mvarId = newIdent("mvar");
-    Object stateId = globalIdent("s");
-    Class<?> exprClass = compilerClass("Jstg$Expr");
-    Class<?> binderClass = compilerClass("Jstg$Binder");
-    Class<?> rhsClass = compilerClass("Jstg$Rhs");
-    Constructor<?> closureCtor = ctor(compilerClass("Jstg$Closure"), String.class, String.class,
-        List.class, List.class, exprClass, List.class, boolean.class);
-    Constructor<?> bindCtor = ctor(compilerClass("Jstg$Bind"), binderClass, rhsClass);
-    Constructor<?> letCtor =
-        ctor(compilerClass("Jstg$LetE"), boolean.class, boolean.class, List.class, exprClass);
-    Object body = litE(intLit("42"));
-    for (int i = 10; i >= 1; i--) {
-      Object j = newIdent("w10j" + i);
-      Object closure = construct(closureCtor, "single", "none", List.of(), List.of(), body,
-          List.of(rep("INT")), false);
-      Object bind = construct(bindCtor, localBinder(j, rep("INT")), closure);
-      Object joinLet = construct(letCtor, true, false, List.of(bind), appE(j));
-      body = polyDefault(mvarOp("readMVar#", mvarId, stateId),
-          localBinder(newIdent("x" + i), rep("LIFTED")), joinLet);
-    }
-    Object tail = construct(e.tailCtor);
-    final Object chain = body;
-    setField(entry, "body", (Consumer<CodeBuilder>) cb -> {
-      takeToSlot(cb, 0, 4);
-      call(e.expr, e.cg, chain, tail, entryMethod(e, cb, "mvar"), null);
-    });
-    Built b = buildBytes(e, "W10ChainTenJoin", "chain ten join");
-    int methods = ClassFile.of().parse(b.bytes()).methods().size();
-    check("chain ten join stays linear in methods (" + methods + ")", methods < 50);
-    check("chain ten join stays small in bytes (" + b.bytes().length + ")",
-        b.bytes().length < 20 * 1024);
-    Code code = loadCode(b, "chain ten join");
-
-    MVar m = new MVar();
-    Info conInfo = Info.constructor("W10M", 1, new byte[] {Abi.REP_WORD});
-    Object payload = Con.make(conInfo, new long[] {7}, new Object[0]);
-    Fiber seed = bare(false);
-    seed.r[1] = payload;
-    check("chain ten join seed put", m.put(seed) == Abi.CONTINUE);
-
-    Fiber f = new Fiber(1000, 1000, false);
-    f.pushInfo(Stop.frame(1, 0));
-    f.r[0] = m;
-    f.next = code.info(0);
-    check("chain ten join completes", runToDone(f) == Abi.DONE);
-    check("chain ten join exact result", f.w[0] == 42L);
-    check("chain ten join clears take roots", f.r[0] == null && f.r[1] == null);
-    check("chain ten join conserves cell", m.isFull() && m.peekTrace() == payload);
-  }
-
   public static void main(String[] args) throws Exception {
     uncontended();
     protocol();
@@ -1568,10 +1058,6 @@ public final class Wave10MVarFastPathCheck {
     cancelRace();
     fuel();
     bytecode();
-    emittedDiscard();
-    emittedEmptyJoin();
-    chainTen();
-    chainTenJoin();
-    System.out.println("Wave10MVarFastPathCheck PASS " + checks + (FAST ? " fast" : " slow"));
+    System.out.println("Wave10MVarFastPathCheck PASS " + checks + " fast+checking-slow");
   }
 }
