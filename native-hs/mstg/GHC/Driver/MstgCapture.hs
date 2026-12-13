@@ -55,8 +55,11 @@ import GHC.Types.SrcLoc (getLoc, noLoc, unLoc)
 import GHC.Types.Unique.Supply (initUniqSupply)
 import GHC.Types.Var.Set (isEmptyDVarSet)
 import GHC.Unit.Module (mkModuleName, moduleName, moduleNameString)
-import GHC.Unit.Module.Graph (mgModSummaries)
-import GHC.Unit.Module.ModSummary (ms_hsc_src, ms_mod_name)
+import GHC.Unit.Module.Graph
+  ( ModuleGraph, NodeKey (NodeKey_Module), mapMG, mgModSummaries, mgReachable
+  , mkNodeKey, msKey )
+import GHC.Unit.Module.ModSummary
+  ( isTemplateHaskellOrQQNonBoot, ms_hsc_src, ms_hspp_opts, ms_mod_name )
 import GHC.Core.Reduction (Reduction (..))
 import GHC.Core.Type (dropForAlls, splitFunTys)
 import GHC.Data.Bag (Bag)
@@ -203,7 +206,9 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           , dumpDir = if gopt Opt_DumpToFile df1 then dumpDir df1 else Just dumpDirS
           , tmpDir = TempDir tmpDirS
           }
-    _ <- G.setSessionDynFlags (gopt_set df2 Opt_ForceRecomp)
+    -- See Note [Bytecode for home splice dependencies].
+    _ <- G.setSessionDynFlags
+      (gopt_set (gopt_set df2 Opt_ForceRecomp) Opt_UseBytecodeRatherThanObjects)
     targets <- mapM (\f -> G.guessTarget f Nothing Nothing) sources
     G.setTargets targets
     installForeignImportHook
@@ -215,7 +220,8 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
     -- see Note [Upstream runner flags (flags43)] in GhcdMain.
     installCaptureHook optArg (filter isFrontendFlag flags) pending failures
     messager <- batchMessager
-    (depErrs, graph) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
+    (depErrs, graph0) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
+    graph <- either (liftIO . ioError . userError) pure (spliceGraph graph0)
     res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just messager) graph
     unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
     held <- liftIO (readIORef pending)
@@ -263,6 +269,35 @@ resolveCaptureUnlit libdir configured df
 
 -- | Neutralize downstream native object\/assembler phases since STG was
 -- already captured in memory (zero external @clang@\/@as@\/@ld@ spawns).
+-- Note [Bytecode for home splice dependencies]
+-- Capture stops before assembly, so a linkable pointing at the pipeline's
+-- nominal .s output cannot serve a splice. Ask GHC to use its interpreter
+-- and produce bytecode alongside the ordinary STG path for dependencies
+-- of splice modules. Downsweep can omit the extra bytecode on hosts where
+-- it expects to be able to load ordinary objects. We never have those
+-- objects. Retain the STG hook in the same load so that we neither run a
+-- splice twice nor lose the target code for a provider.
+spliceGraph :: ModuleGraph -> Either String ModuleGraph
+spliceGraph graph
+  | null consumers = Right graph
+  | any (gopt Opt_ExternalInterpreter . ms_hspp_opts) summaries =
+      Left "capture: Template Haskell requires the in-process interpreter"
+  | otherwise = do
+      providers <- Set.unions <$> mapM dependencies consumers
+      let enable ms
+            | ms_hsc_src ms == HsSrcFile && Set.member (key ms) providers =
+                ms { ms_hspp_opts = gopt_set (gopt_set (ms_hspp_opts ms)
+                       Opt_WriteIfSimplifiedCore) Opt_ByteCodeAndObjectCode }
+            | otherwise = ms
+      pure (mapMG enable graph)
+  where
+    summaries = mgModSummaries graph
+    consumers = filter isTemplateHaskellOrQQNonBoot summaries
+    key = NodeKey_Module . msKey
+    dependencies ms = case mgReachable graph (key ms) of
+      Just nodes -> Right (Set.delete (key ms) (Set.fromList (map mkNodeKey nodes)))
+      Nothing -> Left "capture: missing splice module in dependency graph"
+
 installNoAsmPhaseHook :: G.Ghc ()
 installNoAsmPhaseHook = do
   env <- getSession
