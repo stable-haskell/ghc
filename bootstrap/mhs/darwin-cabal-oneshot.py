@@ -55,6 +55,36 @@ OLD_STEP_CMD = '"$MHS_BIN" +RTS -H600M -K64M -RTS "${flags[@]}" -c -o "$MHS_WORK
 NEW_STEP_CMD = '"$MHS_BIN" +RTS -H400M -K8M -g240M -RTS "${flags[@]}" -fno-code "$mod"'
 OLD_BASE_COMPAT = '"$REPO_ROOT/bootstrap/mhs/base-compat.patch"'
 NEW_BASE_COMPAT = '"$GITHUB_WORKSPACE/bootstrap/mhs/base-compat-v01710.patch"'
+FP_BASE_PATCH = '"$GITHUB_WORKSPACE/bootstrap/mhs/pkg-overlay/base/0004-filepath-type-and-getsearchpath.patch"'
+OLD_PKG_LOOP_END = (
+    '      for pkg in containers parsec filepath time async random; do\n'
+    '        echo "--- Installing $pkg ---"\n'
+    '        CABALDIR="$MHS_PREFIX" "$MCABAL_BIN" -r install "$pkg"\n'
+    '      done\n'
+)
+NEW_PKG_LOOP_END = (
+    '      for pkg in containers parsec filepath time async random; do\n'
+    '        echo "--- Installing $pkg ---"\n'
+    '        CABALDIR="$MHS_PREFIX" "$MCABAL_BIN" -r install "$pkg"\n'
+    '      done\n'
+    '      # darwin-oneshot: rebuild filepath without duplicate System.FilePath so base owns it\n'
+    '      fp_dir=\n'
+    '      for d in "$MHS_PREFIX"/packages/filepath-*; do\n'
+    '        [ -f "$d/filepath.cabal" ] && fp_dir="$d"\n'
+    '      done\n'
+    '      if [ -n "$fp_dir" ]; then\n'
+    '        fp_name="$(basename "$fp_dir")"\n'
+    '        (cd "$fp_dir" && \\\n'
+    '          "$MHS_BIN" -a -a"$MHS_PREFIX/mhs-$MHS_VERSION" -P"$fp_name" -i -i. -XCPP \\\n'
+    '            System.FilePath.Posix System.FilePath.Windows \\\n'
+    '            System.OsPath System.OsPath.Encoding System.OsPath.Internal \\\n'
+    '            System.OsPath.Posix System.OsPath.Posix.Internal System.OsPath.Types \\\n'
+    '            System.OsPath.Windows System.OsPath.Windows.Internal \\\n'
+    '            -o "$fp_name.pkg" && \\\n'
+    '          "$MHS_BIN" -Q "$fp_name.pkg" "$MHS_PREFIX/mhs-$MHS_VERSION")\n'
+    '      fi\n'
+    '      printf \'base-%s.pkg\' "$MHS_VERSION" > "$MHS_PREFIX/mhs-$MHS_VERSION/System/FilePath.txt"\n'
+)
 
 # Must stay live. Commenting these out folds their modules into the link.
 STAGES = (
@@ -98,11 +128,16 @@ def rewrite(text: str) -> str:
     old_apply_check = f'git -C "$MHS_SRC_DIR" apply --directory=lib --check {OLD_BASE_COMPAT}'
     new_apply_check = f'git -C "$MHS_SRC_DIR" apply --directory=lib --check {NEW_BASE_COMPAT}'
     old_apply = f'git -C "$MHS_SRC_DIR" apply --directory=lib {OLD_BASE_COMPAT}'
-    new_apply = f'git -C "$MHS_SRC_DIR" apply --directory=lib {NEW_BASE_COMPAT}'
+    new_apply = (
+        f'git -C "$MHS_SRC_DIR" apply --directory=lib {NEW_BASE_COMPAT}\n'
+        f'      git -C "$MHS_SRC_DIR" apply --directory=lib {FP_BASE_PATCH}'
+    )
     if text.count(old_apply_check) != 1:
         die(f"expected one base-compat --check, found {text.count(old_apply_check)}")
     if text.count(old_apply) != 1:
         die(f"expected one base-compat apply, found {text.count(old_apply)}")
+    if text.count(OLD_PKG_LOOP_END) != 1:
+        die(f"expected one mcabal pkg loop, found {text.count(OLD_PKG_LOOP_END)}")
     text = text.replace(OLD_COMMIT, NEW_COMMIT, 1)
     text = text.replace(OLD_VERSION, NEW_VERSION, 1)
     text = text.replace(OLD_CLONE, NEW_CLONE, 1)
@@ -113,6 +148,7 @@ def rewrite(text: str) -> str:
     text = text.replace(OLD_STEP_CMD, NEW_STEP_CMD, 1)
     text = text.replace(old_apply_check, new_apply_check, 1)
     text = text.replace(old_apply, new_apply, 1)
+    text = text.replace(OLD_PKG_LOOP_END, NEW_PKG_LOOP_END, 1)
     n = text.count(OLD)
     if n != 3:
         die(f"expected 3 remaining {OLD} sites, found {n}")
