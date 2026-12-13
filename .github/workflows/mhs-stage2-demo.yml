@@ -18,7 +18,7 @@ on:
       microhs_ref:
         description: 'augustss/MicroHs upstream base commit'
         type: string
-        default: 'b8f17c8b'
+        default: 'd9029a6a'
       cabal_base_ref:
         description: 'stable-haskell/cabal dual-compiler base commit'
         type: string
@@ -34,7 +34,7 @@ on:
       - 'cabal.project.stage2.mhs'
 
 env:
-  MHS_VERSION: '0.17.3.0'
+  MHS_VERSION: '0.17.10.0'
   HAPPY_REPO_URL: 'https://github.com/stable-haskell/happy.git'
   HAPPY_COMMIT: '6d2b06467694aeebc7b36e8f4960b6b688748dd2'
   ALEX_REPO_URL: 'https://github.com/stable-haskell/alex.git'
@@ -113,7 +113,7 @@ jobs:
           set -euo pipefail
           mkdir -p _build
           : > _build/timing-phase1-3.tsv
-          MHS_REF="${{ inputs.microhs_ref || 'b8f17c8b' }}"
+          MHS_REF="${{ inputs.microhs_ref || 'd9029a6a' }}"
           bootstrap/mhs/ci-time.sh run _build/timing-phase1-3.tsv \
             phase1 "Phase 1 — Checkout upstream augustss/MicroHs ($MHS_REF)" -- \
             bash -c "set -euo pipefail
@@ -172,8 +172,8 @@ jobs:
               STAGE0_SHIM='$ROOT/_build/mhs-stage0-shim'
               rm -rf \"\$STAGE0_SHIM\"
               mkdir -p \"\$STAGE0_SHIM/GHC\"
-              git show b8f17c8b:lib/GHC/Generics.hs > \"\$STAGE0_SHIM/GHC/Generics.hs\"
-              MHSDIR=. ./bin/mhs -z -i -imhs -isrc -i\"\$STAGE0_SHIM\" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
+              git show d9029a6a:lib/GHC/Generics.hs > \"\$STAGE0_SHIM/GHC/Generics.hs\"
+              MHSDIR=. ./bin/mhs +RTS -H150M -RTS -z -i -imhs -isrc -i\"\$STAGE0_SHIM\" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c
               cc -O3 $STACK_FLAGS -DHEAP_CELLS=350000000 -DSTACK_SIZE=32000000 \
                 -Isrc/runtime -Isrc/runtime/unix \
                 src/runtime/main.c src/runtime/eval.c generated/mhs-patched.c \
@@ -185,7 +185,7 @@ jobs:
           "$TIME_SH" run "$TIMING" \
             phase2-deps "Phase 2d — Rebuild base pkg + mcabal deps" -- \
             bash -c "set -euo pipefail
-              export PATH='$OUT/bin':\"\$PATH\"
+              export PATH='$OUT/bin':'$OUT/libexec':\"\$PATH\"
               export CABALDIR='$OUT'
               '$OUT/bin/mcabal' update
               '$OUT/bin/mcabal' fetch ghc-compat
@@ -226,17 +226,36 @@ jobs:
                 patch -d \"\$pretty_dir\" -p1 \
                   < '$ROOT/bootstrap/mhs/patches/pretty/0001-build-with-microhs.patch' && \
                 (cd \"\$pretty_dir\" && CABALDIR='$OUT' '$OUT/bin/mcabal' install) && \
-                for pkg in containers parsec filepath time async random; do \
+                for pkg in containers parsec time async random; do \
                   CABALDIR='$OUT' '$OUT/bin/mcabal' -r install \"\$pkg\"; \
-                done)
-              touch '$OUT/mhs-$MHS_VERSION/packages/.cabal-mhs-toolchain-v2.stamp'"
+                done && \
+                CABALDIR='$OUT' '$OUT/bin/mcabal' fetch filepath && \
+                fp_dir= && \
+                for d in '$OUT'/packages/filepath-*; do \
+                  if [ -f \"\$d/filepath.cabal\" ]; then fp_dir=\$d; fi; \
+                done && \
+                test -n \"\$fp_dir\" && \
+                fp_name=\$(basename \"\$fp_dir\") && \
+                (cd \"\$fp_dir\" && \
+                  '$OUT/bin/mhs' -a -a'$OUT/mhs-$MHS_VERSION' -P\"\$fp_name\" -i -i. -XCPP \
+                    System.FilePath.Posix System.FilePath.Windows \
+                    System.OsPath System.OsPath.Encoding System.OsPath.Internal \
+                    System.OsPath.Posix System.OsPath.Posix.Internal System.OsPath.Types \
+                    System.OsPath.Windows System.OsPath.Windows.Internal \
+                    -o \"\$fp_name.pkg\" && \
+                  '$OUT/bin/mhs' -Q \"\$fp_name.pkg\" '$OUT/mhs-$MHS_VERSION'))
+              printf 'base-%s.pkg' '$MHS_VERSION' > '$OUT/mhs-$MHS_VERSION/System/FilePath.txt'
+              touch '$OUT/mhs-$MHS_VERSION/.filepath-no-dup-v1'
+              touch '$OUT/mhs-$MHS_VERSION/packages/.cabal-mhs-toolchain-v3.stamp'"
 
           # Wire _build/mhs-stage1/toolchain so build-stage1-mhs.sh reuses the
           # super-charged mhs directly without re-cloning MicroHs.
           TC="$ROOT/_build/mhs-stage1/toolchain"
           mkdir -p "$TC/bin" "$TC/mhs-$MHS_VERSION/src"
           cp -fp "$OUT/bin/mhs" "$TC/bin/mhs"
-          ln -sfn "$OUT/bin/cpphs" "$TC/bin/cpphs"
+          CPPHS_SRC="$OUT/libexec/cpphs"
+          [ -x "$CPPHS_SRC" ] || CPPHS_SRC="$OUT/bin/cpphs"
+          ln -sfn "$CPPHS_SRC" "$TC/bin/cpphs"
           for entry in "$OUT/mhs-$MHS_VERSION"/*; do
             [ "$(basename "$entry")" = "src" ] && continue
             ln -sfn "$entry" "$TC/mhs-$MHS_VERSION/$(basename "$entry")"
