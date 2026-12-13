@@ -226,7 +226,7 @@ class JstgOnlySimdStruct(unittest.TestCase):
             directory.mkdir()
         protected = [*[FIXTURES / name for name in (*MODEL, *SIMD)], SHAPES,
             ROOT / "tests/fixtures/ghcjvm/compiler/VecStructHaskellCheck.java",
-            ROOT / "jvm/compiler/test/ghcjvm/rts/VecStructHaskellBridge.java"]
+            ROOT / "jvm/rts/test/ghcjvm/rts/VecStructHaskellBridge.java"]
         protected_hashes = {str(path): sha(path) for path in protected}
         # LIFO cleanup: verify/copy before fresh_work removes any owned directory.
         self._protected_hashes = protected_hashes
@@ -257,7 +257,7 @@ class JstgOnlySimdStruct(unittest.TestCase):
                 tools["validator_schema"], tools["validator_pythonpath"],
                 tools["frontend_tools"], tools["jdk_home"],
                 ROOT / "tests/fixtures/ghcjvm/compiler/VecStructHaskellCheck.java",
-                ROOT / "jvm/compiler/test/ghcjvm/rts/VecStructHaskellBridge.java"]}}
+                ROOT / "jvm/rts/test/ghcjvm/rts/VecStructHaskellBridge.java"]}}
         (logdir / "bindings.json").write_text(json.dumps(binding, indent=2, sort_keys=True) + "\n")
         # FIRST execution: compile/run independent scalar sources only. The
         # optional link path changes dependency lookup, never oracle semantics.

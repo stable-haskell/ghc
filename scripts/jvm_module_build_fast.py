@@ -7,6 +7,12 @@ Compiles a whole module into a staging directory beside the destination
 process TMPDIR (never inside the tree under test). Never deletes a sibling
 module root. Used by the *-fast Makefile targets; Nix derivations are the
 gate path.
+
+Note [Retired Java modules]: only rts, validator and rts-test remain.
+The two retired Java module names are not argparse choices, so they are
+refused (exit 2) before any filesystem access, and --help needs no tree
+beyond this script and its build-root guard. Their Makefile *-fast
+targets and all dependents must be deleted or repointed at integration.
 """
 from __future__ import annotations
 
@@ -203,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "module",
-        choices=("rts", "compiler", "validator", "rts-test", "compiler-test"),
+        choices=("rts", "validator", "rts-test"),
     )
     args = p.parse_args(argv)
     if args.module == "rts":
@@ -221,20 +227,6 @@ def main(argv: list[str] | None = None) -> int:
             out_rel="jvm/validator",
             jar_name="ghc-jvm-validator.jar",
         )
-    elif args.module == "compiler":
-        rts = build_root() / "jvm" / "rts"
-        validator = build_root() / "jvm" / "validator"
-        if not rts.is_dir():
-            raise SystemExit("compiler-build-fast requires rts-build-fast first")
-        if not validator.is_dir():
-            raise SystemExit("compiler-build-fast requires validator-build-fast first")
-        compile_module(
-            name="compiler",
-            src=ROOT / "jvm" / "compiler" / "src",
-            out_rel="jvm/compiler",
-            classpath=[rts, validator],
-            jar_name="ghc-jvm-compiler.jar",
-        )
     elif args.module == "rts-test":
         rts = build_root() / "jvm" / "rts"
         if not rts.is_dir():
@@ -244,21 +236,6 @@ def main(argv: list[str] | None = None) -> int:
             src=ROOT / "jvm" / "rts" / "test",
             out_rel="jvm/rts-test",
             classpath=[rts, bcprov_jar(build_root())],
-        )
-    else:
-        rts = build_root() / "jvm" / "rts"
-        compiler = build_root() / "jvm" / "compiler"
-        if not rts.is_dir() or not compiler.is_dir():
-            raise SystemExit(
-                "compiler-test-build-fast requires rts-build-fast and "
-                "compiler-build-fast first"
-            )
-        compile_module(
-            name="compiler-test",
-            src=ROOT / "jvm" / "compiler" / "test",
-            out_rel="jvm/compiler-test",
-            classpath=[rts, compiler],
-            jar_name="ghc-jvm-compiler-test.jar",
         )
     print(f"{args.module}-build-fast: ok under {build_root()}")
     return 0

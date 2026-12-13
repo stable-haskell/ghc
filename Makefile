@@ -3142,7 +3142,7 @@ native-classfile-writer-check: native-classfile-writer-check-build rts-build ## 
 	timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" </dev/null; \
 	OUT="$(BUILD_ROOT)/tmp/native-classfile-writer-jvm"; rm -rf "$$OUT"; mkdir -p "$$OUT/classes" "$$OUT/emit"; \
 	$(LOCAL_CHECK_TIMEOUT) "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check" --emit-arithmetic-dir "$$OUT/emit" </dev/null; \
-	timeout -k 60 600 javac --release 25 -Xlint:all -Werror -cp "$(BUILD_ROOT)/jvm/rts" -d "$$OUT/classes" jvm/compiler/test/ghcjvm/compiler/finished/NativeClassFileWriterJvmCheck.java; \
+	timeout -k 60 600 javac --release 25 -Xlint:all -Werror -cp "$(BUILD_ROOT)/jvm/rts" -d "$$OUT/classes" jvm/rts/test/ghcjvm/compiler/finished/NativeClassFileWriterJvmCheck.java; \
 	timeout -k 10 300 java -Xmx1g -Xverify:all -XX:ActiveProcessorCount=4 -cp "$$OUT/classes:$(BUILD_ROOT)/jvm/rts:$$OUT/emit" ghcjvm.compiler.finished.NativeClassFileWriterJvmCheck "$$OUT/emit" </dev/null
 
 .PHONY: check-cli-help

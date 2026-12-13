@@ -179,23 +179,12 @@ def install_module(attr: str, class_rel: str, jar_name: str, module: str) -> Non
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("module", choices=("rts", "compiler", "rts-test", "compiler-test"))
+    p.add_argument("module", choices=("rts", "rts-test"))
     args = p.parse_args(argv)
     if args.module == "rts":
         install_module("ghc-jvm-rts", "jvm/rts", "ghc-jvm-rts.jar", "rts")
-    elif args.module == "compiler":
-        install_module(
-            "ghc-jvm-compiler", "jvm/compiler", "ghc-jvm-compiler.jar", "compiler"
-        )
     elif args.module == "rts-test":
         install_module("ghc-jvm-rts-test", "jvm/rts-test", "ghc-jvm-rts-test.jar", "rts-test")
-    else:
-        install_module(
-            "ghc-jvm-compiler-test",
-            "jvm/compiler-test",
-            "ghc-jvm-compiler-test.jar",
-            "compiler-test",
-        )
     return 0
 
 
