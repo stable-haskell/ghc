@@ -11,9 +11,11 @@ ghc_jvm_link_schema=3 inside the existing boot-archive-manifest/2 keys.
 Positive: v3 round-trip fresh; legacy digest historical; epoch bound
 when absent or already 3. Negative: v2 stamps stale; emit refuses any
 other epoch (and duplicates); refresh overrides a stale carried epoch.
+239b: carried DEMO receipt (schema-1 JSON, no compiler_rts_* keys) is
+reuse-gated before cp; allowlisted .boot-epoch.sha256 written, guarded.
 """
 from __future__ import annotations
-import json, sys, tempfile, unittest, zipfile
+import json, subprocess, sys, tempfile, unittest, zipfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -122,6 +124,27 @@ class BootEpoch239Triad(unittest.TestCase):
             {"ghc_jvm_link_schema": "2", "jdk_profile": "temurin-25"}, None)
         self.assertEqual([v for k, v in rows if k == "ghc_jvm_link_schema"], ["3"])
         self.assertNotIn("frontend_flags", [k for k, _ in rows])
+
+    def test_regression_carried_receipt_gated_and_epoch_written(self):
+        # Regression (fails before): receipt cp with no reuse gate; epoch allowlisted, never written.
+        r = subprocess.run(["make", "-n", "--no-print-directory", "prepare-demo-stage",
+            f"DEMO_SNAPSHOT_FROM={self.base / 'snap'}", f"BUILD_ROOT={self.base / 'build'}"],
+            cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+        out = r.stdout + r.stderr; self.assertEqual(r.returncode, 0, out)
+        gate = out.find("demo_bootlib_index.py reuse"); cp = out.find('validation-receipt.json" "$SNAP')
+        self.assertGreaterEqual(gate, 0); self.assertLess(gate, cp)
+        self.assertIn("--frontend", out[gate:cp])
+        mk = (ROOT / "Makefile").read_text(encoding="utf-8")
+        stamp_at = mk.find('stamp --evidence "$$CAND/producer-evidence.txt"')
+        self.assertTrue(0 <= stamp_at < mk.find('> "$$CAND/.boot-epoch.sha256"'))
+        self.assertIn('compiler_rts_source_sha256:', mk); self.assertIn('!= "64"', mk)
+        # (+): stamped evidence yields the source sha the epoch file carries.
+        ev = self.base / "ev.txt"; ev.write_text("producer x\n", encoding="utf-8"); bs.stamp(ev, self.root)
+        got = bs.parse_recorded_stamps(ev.read_text(encoding="utf-8"))
+        self.assertEqual(got[bs.SOURCE_SHA_KEY], bs.compute_digests(self.root)[bs.SOURCE_SHA_KEY])
+        # (-): short/missing stamp key parses None, so the shell 64-guard refuses.
+        for bad in ("compiler_rts_source_sha256: abc\n", "other: " + "a" * 64 + "\n"):
+            self.assertIsNone(bs.parse_recorded_stamps(bad)[bs.SOURCE_SHA_KEY])
 
 if __name__ == "__main__":
     unittest.main()

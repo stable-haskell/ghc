@@ -852,8 +852,9 @@ prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuil
 	  cp "$(DEMO_SNAPSHOT_FROM)/bootlib.index.json" "$$SNAP/bootlib.index.json"; \
 	  cp -R "$(DEMO_SNAPSHOT_FROM)/docs" "$$SNAP/docs"; \
 	  if [ -f "$(DEMO_SNAPSHOT_FROM)/validation-receipt.json" ]; then \
+	    $(PYTHON) scripts/demo_bootlib_index.py reuse --index "$(DEMO_SNAPSHOT_FROM)/bootlib.index.json" --receipt "$(DEMO_SNAPSHOT_FROM)/validation-receipt.json" --frontend "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" || { echo "prepare-demo: refusing carried validation receipt from $(DEMO_SNAPSHOT_FROM): not a fresh demo_bootlib_index schema-1 receipt for this frontend (INV-COMP-008)" >&2; exit 2; }; \
 	    cp "$(DEMO_SNAPSHOT_FROM)/validation-receipt.json" "$$SNAP/validation-receipt.json"; \
-	    echo "prepare-demo: carried validation receipt along (driver re-checks it per compile)"; \
+	    echo "prepare-demo: carried validation receipt along (reuse-checked fresh; driver re-checks it per compile)"; \
 	  else \
 	    echo "prepare-demo: no carried receipt; compiles will fully validate until one is minted"; \
 	  fi; \
@@ -1014,6 +1015,9 @@ prepare-boot-archive-data: ## SETUP ONLY (heavy, Root window): build the product
 	  echo "output_bytes: $$(wc -c < "$$CAND/boot-archive.jar" | tr -d ' ')"; \
 	  echo "legacy_format=boot-archive-manifest/2 obsolete: not emitted, no legacy receipt claimed"; } > "$$CAND/producer-evidence.txt"; \
 	"$(PYTHON)" "$(CURDIR)/scripts/boot_archive_stamp.py" stamp --evidence "$$CAND/producer-evidence.txt"; \
+	EPOCH_SHA=$$(sed -n 's/^compiler_rts_source_sha256: \([0-9a-f]\{64\}\)$$/\1/p' "$$CAND/producer-evidence.txt"); \
+	if [ "$${#EPOCH_SHA}" != "64" ]; then echo "prepare-boot-archive-data: refusing: stamped $$CAND/producer-evidence.txt lacks a 64-hex compiler_rts_source_sha256; cannot write .boot-epoch.sha256" >&2; exit 2; fi; \
+	printf '%s\n' "$$EPOCH_SHA" > "$$CAND/.boot-epoch.sha256"; \
 	RECEIPT_SHA=$$(shasum -a 256 "$$CAND/producer-evidence.txt" | cut -d' ' -f1); \
 	printf '%s\n' "$$ARCH_SHA" > "$$CAND/boot-archive.jar.sha256"; \
 	printf '%s\n' "$$RECEIPT_SHA" > "$$CAND/production-boot-producer-receipt.sha256"; \
@@ -1022,7 +1026,7 @@ prepare-boot-archive-data: ## SETUP ONLY (heavy, Root window): build the product
 	mv "$$CAND" "$$OUT" || { echo "prepare-boot-archive-data: publish mv failed; rolling back preserved archive" >&2; exit 2; }; \
 	PUBLISHED=1; CAND=; trap - 0; trap - INT TERM HUP; \
 	if [ -n "$$BACKUP" ]; then echo "prepare-boot-archive-data: preserved previous managed archive at $$BACKUP/boot-archive"; fi; \
-	echo "prepare-boot-archive-data: wrote $$OUT (production boot-archive.jar + production producer evidence/receipt; no legacy manifest/receipt, no native validation receipt, no testsuite-closure stamp)"
+	echo "prepare-boot-archive-data: wrote $$OUT (production boot-archive.jar + producer evidence/receipt + .boot-epoch.sha256 (stamped compiler_rts_source_sha256); no legacy manifest/receipt, no native validation receipt, no testsuite-closure stamp)"
 
 .PHONY: native-install-resource-layout-check
 native-install-resource-layout-check: ## Test public installer recipes with tiny version-only fixtures (no compiler/JVM or real runtime-root query)
