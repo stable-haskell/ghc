@@ -340,10 +340,13 @@ conformance-check: ## Conformance harness + exception/numeric/addr/array/bytearr
 	@$(PYTHON) scripts/run_conformance.py --validate --features exception,numeric,addr,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm,tag,tagtoenum,stable,touch --no-adapters
 	@$(PYTHON) scripts/run_conformance.py --census --features exception,numeric,addr,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm,tag,tagtoenum,stable,touch --no-adapters
 	@$(PYTHON) scripts/run_conformance.py --check-native --features exception,numeric,addr,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm,tag,tagtoenum,stable,touch --no-adapters --jobs 2
-	@test -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" -a -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" -a -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" || \
-	  (echo "conformance-check: missing frontend/jars under BUILD_ROOT=$(BUILD_ROOT); run make frontend jvm" >&2; exit 1)
+	@EXE="$${EXE_GHC:-$${GHC_JVM_EXE_GHC:-}}"; \
+	if [ -z "$$EXE" ]; then for c in "$(BUILD_ROOT)/goal0037/stage1/ghc" "$(BUILD_ROOT)/goal0037/stage2/ghc"; do if [ -x "$$c" ] && [ -s "$$c" ]; then EXE="$$c"; break; fi; done; fi; \
+	LIBDIR="$${GHC_JVM_GHC_LIBDIR:-$${GHC_LIBDIR:-}}"; if [ -z "$$LIBDIR" ] && [ -x "$$EXE" ]; then LIBDIR=$$(timeout 30 "$$EXE" --print-libdir); fi; \
+	test -n "$$EXE" -a -x "$$EXE" -a -s "$$EXE" -a -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" -a -d "$$LIBDIR" || \
+	  (echo "conformance-check: missing production exe:ghc/RTS/pinned libdir under BUILD_ROOT=$(BUILD_ROOT) (EXE_GHC/GHC_JVM_EXE_GHC, stage1/stage2); build stage1 first (make -f mk/goal0037-stage12.mk stage1) and the RTS jar; the retired Java compiler jar is never required" >&2; exit 1)
 	# Addr has no jvm_entry yet — check-jvm refuses addr.
-	@$(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm,tag,tagtoenum,stable,touch --no-adapters --jobs 1
+	@EXE_GHC="$(EXE_GHC)" GHC_JVM_EXE_GHC="$(GHC_JVM_EXE_GHC)" GHC_LIBDIR="$(GHC_LIBDIR)" GHC_JVM_GHC_LIBDIR="$(GHC_JVM_GHC_LIBDIR)" $(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm,tag,tagtoenum,stable,touch --no-adapters --jobs 1
 
 testsuite-exec-check: ## Upstream GHC testsuite executable-JAR route (selected T6026/T21624/cgrun003/cgrun007; needs GHC_JVM_EXEC_NATIVE_GHC + GHC_JVM_EXEC_INSTALL_HOME, otherwise loud skips)
 	@$(PYTHON) -m unittest tests.e2e.test_ghc_testsuite_exec -v
