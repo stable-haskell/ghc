@@ -3,7 +3,9 @@ package ghcjvm.rts;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Exact {@code process-1.6.29.0} {@code runInteractiveProcess} leg
@@ -22,40 +24,54 @@ import java.util.List;
  * {@code errno} published for the Haskell {@code throwErrno} readback.
  *
  * <p>Supported exactly over {@code spawnProcessFd}: a null-terminated argv
- * array of checked C-string spans, a nullable cwd C string, null environment
- * (inherit), flags {@code 0}, null child group/user pointers, {@code -1}
- * pipe streams (created here with {@code O_CLOEXEC} ends, the child end
- * dup2'd by the spawn leg and closed in the parent afterwards), and
- * {@code >= 0} dup streams passed through untouched (caller keeps ownership).
+ * array of checked C-string spans, a nullable cwd C string, flags {@code 0},
+ * null child group/user pointers, {@code -1} pipe streams (created here with
+ * {@code O_CLOEXEC} ends, the child end dup2'd by the spawn leg and closed in
+ * the parent afterwards), and {@code >= 0} dup streams passed through
+ * untouched (caller keeps ownership).
+ *
+ * <p>Environment transfer follows the pinned C contract exactly:
+ * a null {@code environment} pointer inherits the guest environment (the
+ * {@code spawnProcessFd} null-env leg), while a non-null array -- including
+ * one that is empty on entry -- REPLACES it. The array is read here as
+ * checked C-string spans and split at the first {@code '='} into the
+ * explicit map handed to
+ * {@code DirectoryAndProcessOps.spawnProcessFd(argv, cwd, in, out, err, env)};
+ * its posix path passes that map as the {@code envp} array to
+ * {@code posix_spawnp} and its fallback clears the builder environment
+ * first, so an explicit env (empty or custom) never inherits a host or
+ * guest variable. The whole array is validated before any pipe is created
+ * or child spawned: an entry with no {@code '='} or an empty name, or a
+ * repeated name (which a map cannot represent without silently dropping
+ * an entry the C caller supplied), refuses loudly with {@code REFUSED}.
  *
  * <p>Refused fail-closed with a C-style {@code -1}, never silently dropped:
  * nonzero {@code flags} (close-fds / new-group / detached / new-console /
  * new-session / reset-int-quit have no exact {@code spawnProcessFd} lever:
  * its posix path always closes fds {@code >= 3} and resets every caught
- * signal disposition, which is not the pinned flag semantics), a non-null
- * environment array ({@code spawnProcessFd} has no env parameter; null env
- * inherits exactly like C), non-null child group/user pointers (no
- * setgid/setuid lever in {@code spawnProcessFd}), and {@code -2} close
- * streams ({@code spawnProcessFd} can only inherit {@code -1} or dup
- * {@code >= 0}; closing is a concrete missing capability of that leg).
- * Malformed spans (non-native or unterminated argv array, unterminated or
- * oversized C strings, unwritable out/failed-doing cells, out-of-int32
- * lanes) refuse loudly with {@code REFUSED} before any spawn, like the
- * sibling {@code Posix*Ops} legs; the retired {@code MallocOps} intercept
- * mapped {@code -2} to {@code /dev/null} and ignored flags, both rejected
- * here as observable miscompilations.
+ * signal disposition, which is not the pinned flag semantics), non-null
+ * child group/user pointers (no setgid/setuid lever in {@code spawnProcessFd}),
+ * and {@code -2} close streams ({@code spawnProcessFd} can only inherit
+ * {@code -1} or dup {@code >= 0}; closing is a concrete missing capability
+ * of that leg). Malformed spans (non-native or unterminated argv/environment
+ * array, unterminated or oversized C strings, unwritable out/failed-doing
+ * cells, out-of-int32 lanes) refuse loudly with {@code REFUSED} before any
+ * spawn, like the sibling {@code Posix*Ops} legs; the retired
+ * {@code MallocOps} intercept mapped {@code -2} to {@code /dev/null} and
+ * ignored flags, both rejected here as observable miscompilations.
  *
  * <p>Bounds mirror the retired intercept: at most {@value #MAX_ARGV}
- * argv entries; each C string is bounded by {@link CStringOps}.
+ * argv entries and {@value #MAX_ENV_ENTRIES} environment entries; each
+ * C string is bounded by {@link CStringOps}.
  */
 public final class PosixSpawnOps {
   private PosixSpawnOps() {}
 
   private static final int MAX_ARGV = 4096;
+  private static final int MAX_ENV_ENTRIES = 4096;
 
   private static final NativeSegment MSG_FLAGS = message("runInteractiveProcess: unsupported flags");
   private static final NativeSegment MSG_GROUP = message("runInteractiveProcess: child group/user unsupported");
-  private static final NativeSegment MSG_ENV = message("runInteractiveProcess: environment unsupported");
   private static final NativeSegment MSG_CLOSE = message("runInteractiveProcess: close std handle unsupported");
   private static final NativeSegment MSG_FD = message("runInteractiveProcess: bad fd");
   private static final NativeSegment MSG_EMPTY = message("runInteractiveProcess: empty argv");
@@ -105,9 +121,6 @@ public final class PosixSpawnOps {
     if (iflags != 0) {
       return fail(failedDoing, MSG_FLAGS, DeviceErrno.EINVAL);
     }
-    if (!isCNull(environment)) {
-      return fail(failedDoing, MSG_ENV, DeviceErrno.EINVAL);
-    }
     int[] in = {
         checkedInt32(fdStdIn, "runInteractiveProcess fdStdIn"),
         checkedInt32(fdStdOut, "runInteractiveProcess fdStdOut"),
@@ -122,6 +135,10 @@ public final class PosixSpawnOps {
     if (argvList.isEmpty()) {
       return fail(failedDoing, MSG_EMPTY, DeviceErrno.EINVAL);
     }
+    // Explicit-environment transfer: null pointer inherits (null map),
+    // a non-null array -- empty included -- replaces exactly. Validated
+    // whole here, before any pipe or spawn below.
+    Map<String, String> envMap = isCNull(environment) ? null : readEnv(environment);
     String cwdText = isCNull(cwd) ? null : CStringOps.decodeCString(cwd);
     Addr[] outs = {pfdStdInput, pfdStdOutput, pfdStdError};
     NativeSegment[] outSegs = new NativeSegment[3];
@@ -159,7 +176,7 @@ public final class PosixSpawnOps {
         childEnds.add(child[s]);
       }
       handle = DirectoryAndProcessOps.spawnProcessFd(
-          argvList.toArray(new String[0]), cwdText, child[0], child[1], child[2]);
+          argvList.toArray(new String[0]), cwdText, child[0], child[1], child[2], envMap);
       spawnErrno = DeviceErrno.get();
       if (handle == DirectoryAndProcessOps.INVALID_HANDLE) {
         Integer pe;
@@ -254,5 +271,53 @@ public final class PosixSpawnOps {
       out.add(CStringOps.decodeCString(elem));
     }
     throw refused("runInteractiveProcess argv has no in-span terminator within " + MAX_ARGV + " entries");
+  }
+
+  /**
+   * Explicit environment array at {@code environment}: null-terminated
+   * checked C strings, each split at the first {@code '='} (the value may
+   * be empty or contain further {@code '='}). Pointer verification mirrors
+   * {@link #readArgv}: native profile, open owner segment, complete
+   * registered cells via {@link Addr#readAddrOff}. An entry with no
+   * {@code '='} or an empty name, or a repeated name, refuses loudly
+   * before any spawn. An array whose first cell is null answers the
+   * empty map, which the spawn leg passes on as a non-null explicit
+   * environment -- never as inheritance.
+   */
+  private static Map<String, String> readEnv(Addr environment) {
+    if (environment == null) {
+      throw refused("runInteractiveProcess environment with null Addr");
+    }
+    if (environment.profile() != Addr.Profile.NATIVE) {
+      throw refused("runInteractiveProcess environment needs a native Addr array, have "
+          + environment.profile());
+    }
+    if (!(environment.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw refused("runInteractiveProcess environment owner closed or missing");
+    }
+    if (environment.token < 0 || environment.token > seg.byteSize()) {
+      throw refused("runInteractiveProcess environment offset outside span");
+    }
+    Map<String, String> out = new LinkedHashMap<>();
+    long cells = (seg.byteSize() - environment.token) / Long.BYTES;
+    for (int i = 0; i < cells && i < MAX_ENV_ENTRIES; i++) {
+      Addr elem = environment.readAddrOff(i);
+      if (isCNull(elem)) {
+        return out;
+      }
+      String entry = CStringOps.decodeCString(elem);
+      int eq = entry.indexOf('=');
+      if (eq <= 0) {
+        throw refused("runInteractiveProcess environment entry " + i
+            + " has no '=' or has an empty name");
+      }
+      String name = entry.substring(0, eq);
+      if (out.putIfAbsent(name, entry.substring(eq + 1)) != null) {
+        throw refused("runInteractiveProcess environment entry " + i
+            + " repeats name '" + name + "'");
+      }
+    }
+    throw refused("runInteractiveProcess environment has no in-span terminator within "
+        + MAX_ENV_ENTRIES + " entries");
   }
 }

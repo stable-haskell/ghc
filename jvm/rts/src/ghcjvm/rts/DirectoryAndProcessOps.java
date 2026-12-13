@@ -1379,11 +1379,29 @@ public final class DirectoryAndProcessOps {
    */
   public static long spawnProcessFd(String[] argv, String cwd,
                                     int stdinFd, int stdoutFd, int stderrFd) {
+    return spawnProcessFd(argv, cwd, stdinFd, stdoutFd, stderrFd, null);
+  }
+
+  /**
+   * As {@link #spawnProcessFd(String[], String, int, int, int)} with an
+   * explicit child environment: {@code null} inherits the guest
+   * environment (materialized by {@code validateSpawn}), while a
+   * non-null map REPLACES it exactly -- an empty map spawns with an
+   * empty environment and inherits nothing from the host or guest.
+   * The map is validated whole by {@code validateSpawn} before any
+   * spawn (see Note [Process env and cwd edges]); the posix path
+   * passes it as the {@code envp} array to {@code posix_spawnp} and
+   * the legacy fallback clears the builder environment first, so no
+   * host variable can leak into an explicit-env child on either path.
+   */
+  public static long spawnProcessFd(String[] argv, String cwd,
+                                    int stdinFd, int stdoutFd, int stderrFd,
+                                    Map<String, String> env) {
     if (stdinFd < -1 || stdoutFd < -1 || stderrFd < -1) {
       DeviceErrno.set(DeviceErrno.EINVAL);
       return INVALID_HANDLE;
     }
-    SpawnSpec spec = validateSpawn(argv, cwd, null);
+    SpawnSpec spec = validateSpawn(argv, cwd, env);
     if (spec == null) {
       return INVALID_HANDLE;
     }
@@ -1392,7 +1410,7 @@ public final class DirectoryAndProcessOps {
       // closed in the child pre-exec and report EBADF here.
       return spawnPosix(spec, new int[] {stdinFd, stdoutFd, stderrFd});
     }
-    ProcessBuilder pb = builderOrNull(argv, cwd);
+    ProcessBuilder pb = builderOrNull(argv, cwd, env);
     if (pb == null) {
       return INVALID_HANDLE;
     }

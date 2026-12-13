@@ -13068,11 +13068,14 @@ lowerRtsCall _ _ _ _ _ = Nothing
 -- @flags@ on the @int32@ long lane (as the CInt handle lanes of
 -- 'foreignUnixChild' below), the three @Ptr FD@ out slots, the child
 -- group/user pointers, and the @Ptr CString@ failed-doing cell; the
--- result is the @int32@ process handle. Unsupported features (nonzero
--- flags, non-null environment or child group/user, @-2@ close streams)
--- refuse in the RTS with the C @-1@ / failed-doing contract, never by
--- silently dropping operands. Integrator wires this table into
--- 'lowerRtsCall'.
+-- result is the @int32@ process handle. The environment operand is the
+-- pinned explicit transfer: a null pointer inherits the guest
+-- environment and a non-null array (empty included) replaces it
+-- exactly, validated whole in the RTS before any spawn.
+-- Unsupported features (nonzero flags, child group/user, @-2@ close
+-- streams) refuse in the RTS with the C @-1@ / failed-doing contract,
+-- never by silently dropping operands. Integrator wires this table
+-- into 'lowerRtsCall'.
 foreignUnixSpawn :: [RtsCall]
 foreignUnixSpawn =
   [ RtsCall "ccall" "unsafe" "runInteractiveProcess"
