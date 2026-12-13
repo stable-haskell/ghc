@@ -1450,6 +1450,13 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # ghc-boot-9.14 (in-tree batch)
     ("ghc-boot-9.14_GHC.Utils.Encoding.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Utils.Encoding"),
     ("ghc-boot-9.14_GHC.Utils.Encoding.UTF8.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Utils.Encoding.UTF8"),
+    # GHC.Serialized (`deserializeWithData`): annrun01 refused with
+    # "unknown import (ghc-boot-9.14, GHC.Serialized, deserializeWithData)
+    # in precompiled archive" because the batch carried only Encoding.
+    # The pinned source imports only Prelude/Data.Bits/Data.Word/Data.Data
+    # (base) and Control.DeepSeq (deepseq), all already provided, so this
+    # real library module spec closes the gap with no further deps.
+    ("ghc-boot-9.14_GHC.Serialized.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Serialized"),
     # ghc-boot-th-9.14 (in-tree batch, w297): the exposed TH universe the
     # jar builder already names as ref-docs (BOOT_TH_STEMS/PEER), now with
     # closure specs so documents materialize (GHC.Boot.TH.Ppr etc. ~71x
