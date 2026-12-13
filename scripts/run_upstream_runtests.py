@@ -2922,6 +2922,273 @@ def apply_recipe_compiler_gate_to_staged_driver(staged_top):
     return 1
 
 
+_HPC_ORACLE_GHC_PKG_RE = re.compile(
+    r"/nix/store/[a-z0-9]{32}-[A-Za-z0-9._+\-]+"
+    r"/e4-host-ghc/bin/ghc-pkg")
+_HPC_ORACLE_HPC_RE = re.compile(
+    r"/nix/store/[a-z0-9]{32}-[A-Za-z0-9._+\-]+"
+    r"/cabal-store/stage2/host/[A-Za-z0-9._+\-]+/bin/hpc")
+
+
+def pinned_oracle_hpc_from_ghc_pkg(ghc_pkg):
+    """Pinned oracle ``hpc`` derived from an oracle ``ghc-pkg``, or ``""``.
+
+    Only the immutable oracle shape qualifies: ``ghc_pkg`` must be
+    exactly ``/nix/store/<32-char hash>-<name>/e4-host-ghc/bin/ghc-pkg``
+    (no shell-unsafe characters anywhere, so the path can never
+    alter the driver's ``/bin/sh -c`` string beyond naming the
+    tool), and the result is the matching root's
+    ``cabal-store/stage2/host/<triple>/bin/hpc`` -- the triple
+    segment is generic (any single safe component, selected by
+    host machine when several exist), never a hardcoded platform.
+    The candidate must be a real (non-symlink) executable file.
+    Any other input -- a user path, a sibling Nix ``bin/hpc``
+    layout, a mismatched root -- returns ``""``.
+    """
+    if not ghc_pkg or not _HPC_ORACLE_GHC_PKG_RE.fullmatch(ghc_pkg):
+        return ""
+    root = Path(ghc_pkg).parents[2]
+    host = root / "cabal-store" / "stage2" / "host"
+    if not host.is_dir():
+        return ""
+    cands = sorted(
+        p for p in host.glob("*/bin/hpc")
+        if _HPC_ORACLE_HPC_RE.fullmatch(str(p))
+        and p.is_file() and not p.is_symlink()
+        and os.access(p, os.X_OK))
+    if len(cands) == 1:
+        return str(cands[0])
+    if not cands:
+        return ""
+    machine = platform.machine().lower()
+    match = [p for p in cands
+             if machine and machine in p.parts[-3]]
+    return str(match[0]) if len(match) == 1 else ""
+
+
+# Note [Jar-lane pinned HPC host-tool run_command exemption]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``test_common_work`` blanket-skips every
+# ``makefile_test``/``run_command`` when ``needsTargetWrapper()``
+# (a target wrapper is configured), and ``simple_run`` prefixes
+# that wrapper to the whole command string.  On wrapped lanes a
+# *non-compiling* recipe whose entire command is one invocation
+# of the pinned host ``hpc`` coverage tool (``{hpc} help|report|
+# show|markup ...``) therefore never runs: the wrapper refuses a
+# native host binary by magic, and no guest program exists to
+# wrap.  This gate rewrites exactly four anchors in the
+# *staged* driver copy (same discipline as the gates above; the
+# pinned tree is never mutated): a strict-grammar predicate is
+# inserted after ``needsTargetWrapper``, the blanket skip is
+# narrowed to ``needsTargetWrapper() and not <predicate>``, and
+# ``simple_run`` omits the wrapper prefix only when the predicate
+# re-validates at run time inside a marker set by the gated
+# ``run_command``.  Fail closed on drift: any anchor
+# absent or duplicated leaves the staged driver byte-identical
+# (blanket skip + wrapper, the historical behaviour).
+#
+# The predicate is deliberately narrower than "starts with
+# {hpc}": the configured tool must be the immutable pinned
+# oracle binary itself -- one real (non-symlink) executable file
+# whose path matches :data:`_HPC_ORACLE_HPC_RE` exactly (the
+# ``cabal-store/stage2/host/<triple>/bin/hpc`` shape under a
+# ``/nix/store/<hash>-<name>`` root, no shell-unsafe characters,
+# so no user-supplied or metacharacter-bearing path can ever
+# qualify; on jar lanes the runner derives that path from the
+# resolved oracle ``ghc-pkg`` via
+# :func:`pinned_oracle_hpc_from_ghc_pkg`); the template must be
+# exactly ``{hpc}`` plus a ``help``/``report``/``show``/
+# ``markup`` subcommand and simple literal arguments (long
+# flags, ``--flag=value`` with a safe literal value of
+# slash-separated safe segments, or bare filenames/module words
+# -- single-space separated, no backslash, no ``..``, no
+# quotes, expansions, substitutions or shell operators, so the
+# later ``cmd.format(**config.__dict__)`` in ``runCmd`` can only
+# substitute the pinned tool path itself); and no bypass channel
+# may be armed (``opts.cmd_wrapper``, per-test
+# ``opts.target_wrapper``, ``extra_run_opts`` on either channel,
+# or ``opts.pre_cmd`` each disqualify).  ``makefile_test`` never
+# qualifies, and unwrapping happens only on the true
+# ``run_command`` call path: a ``contextvars`` marker set by the
+# gated ``run_command`` (fourth anchor) must be active, so a
+# direct ``simple_run`` call can never escape the wrapper
+# through this gate.  Every non-qualifying command keeps the
+# wrapper prefix (or the blanket skip).  Qualifying commands
+# still execute through the untouched ``simple_run``
+# comparisons (exit code, stdout/stderr) under the normal
+# ``runCmd`` timeout wrapper.
+_HPC_HOST_TOOL_INSERT_ANCHOR = (
+    "def needsTargetWrapper() -> bool:\n"
+    "    \"\"\" Do we need to use a target wrapper? \"\"\"\n"
+    "    return config.target_wrapper is not None\n")
+_HPC_HOST_TOOL_HELPER = '''
+
+import contextvars as _hpc_contextvars
+
+_hpc_host_tool_run_active = _hpc_contextvars.ContextVar(
+    'hpc_host_tool_run_active', default=False)
+_HPC_ORACLE_HPC_RE = re.compile(
+    r'/nix/store/[a-z0-9]{32}-[A-Za-z0-9._+\\-]+'
+    r'/cabal-store/stage2/host/[A-Za-z0-9._+\\-]+/bin/hpc')
+
+
+def _hpc_host_tool_ok(prog, opts, extra_run_opts):
+    """True only for a strict-grammar pinned-{hpc} host-tool command.
+
+    See Note [Jar-lane pinned HPC host-tool run_command exemption]
+    in the staged-driver patch that inserted this predicate: the
+    immutable pinned-oracle tool path itself (strict regex, real
+    non-symlink executable), a help/report/show/markup
+    subcommand, simple literal arguments only, and no
+    cmd_wrapper/target_wrapper/extra_run_opts/pre_cmd channel
+    armed.  Any doubt (including unexpected option shapes)
+    answers False, keeping the wrapper/blanket skip.
+    """
+    try:
+        if opts.cmd_wrapper is not None or opts.target_wrapper is not None:
+            return False
+        if extra_run_opts or getattr(opts, 'extra_run_opts', ''):
+            return False
+        if getattr(opts, 'pre_cmd', None):
+            return False
+        hpc = getattr(config, 'hpc', None)
+        if not isinstance(hpc, str) or not hpc or hpc.split() != [hpc]:
+            return False
+        if not _HPC_ORACLE_HPC_RE.fullmatch(hpc):
+            return False
+        if os.path.islink(hpc) or not os.path.isfile(hpc):
+            return False
+        if not os.access(hpc, os.X_OK):
+            return False
+        if not isinstance(prog, str) or not prog or len(prog) > 512:
+            return False
+        if '..' in prog or chr(92) in prog or ' '.join(prog.split()) != prog:
+            return False
+        toks = prog.split(' ')
+        if len(toks) < 2 or toks[0] != '{hpc}':
+            return False
+        if toks[1] not in ('help', 'report', 'show', 'markup'):
+            return False
+        rest = toks[2:]
+        if len(rest) > 16:
+            return False
+        if toks[1] == 'help':
+            return (len(rest) <= 1
+                    and all(re.fullmatch(r'[a-z]+', t) for t in rest))
+        for t in rest:
+            if (re.fullmatch(r'--[a-z][a-z0-9-]*', t)
+                    or re.fullmatch(r'--[a-z][a-z0-9-]*='
+                                    r'[A-Za-z0-9.][A-Za-z0-9_.+\\-]*'
+                                    r'(?:/[A-Za-z0-9.][A-Za-z0-9_.+\\-]*)*', t)
+                    or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.+\\-]*', t)):
+                continue
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def _hpc_host_tool_run_command(func, args, opts):
+    """True only for a run_command (never makefile_test) whose sole
+    argument satisfies :func:`_hpc_host_tool_ok`."""
+    try:
+        if func.__name__ != 'run_command':
+            return False
+        if not isinstance(args, (list, tuple)) or len(args) != 1:
+            return False
+        return _hpc_host_tool_ok(args[0], opts, '')
+    except Exception:
+        return False
+'''
+_HPC_HOST_TOOL_SKIP_PRISTINE = (
+    "            all_ways = config.compile_ways + config.run_ways\n"
+    "            if needsTargetWrapper():\n"
+    "                opts.skip = True\n")
+_HPC_HOST_TOOL_SKIP_GATED = (
+    "            all_ways = config.compile_ways + config.run_ways\n"
+    "            if needsTargetWrapper() and not "
+    "_hpc_host_tool_run_command(func, args, opts):\n"
+    "                opts.skip = True\n")
+_HPC_HOST_TOOL_WRAP_PRISTINE = (
+    "    args = [prog, stats_args, my_rts_flags, extra_run_opts]\n"
+    "    if opts.target_wrapper is not None:\n"
+    "        args = [opts.target_wrapper] + args\n"
+    "    elif config.target_wrapper is not None:\n"
+    "        args = [config.target_wrapper] + args\n")
+_HPC_HOST_TOOL_WRAP_GATED = (
+    "    args = [prog, stats_args, my_rts_flags, extra_run_opts]\n"
+    "    _hpc_host = (not stats_args and not my_rts_flags\n"
+    "                 and _hpc_host_tool_run_active.get(False)\n"
+    "                 and _hpc_host_tool_ok(prog, opts, extra_run_opts))\n"
+    "    if _hpc_host:\n"
+    "        pass\n"
+    "    elif opts.target_wrapper is not None:\n"
+    "        args = [opts.target_wrapper] + args\n"
+    "    elif config.target_wrapper is not None:\n"
+    "        args = [config.target_wrapper] + args\n")
+_HPC_HOST_TOOL_RUN_PRISTINE = (
+    "async def run_command( name, way, cmd ):\n"
+    "    return await simple_run( name, '', override_options(cmd), '' )\n")
+_HPC_HOST_TOOL_RUN_GATED = (
+    "async def run_command( name, way, cmd ):\n"
+    "    _hpc_tok = _hpc_host_tool_run_active.set(\n"
+    "        _hpc_host_tool_ok(override_options(cmd), getTestOpts(), ''))\n"
+    "    try:\n"
+    "        return await simple_run( name, '', override_options(cmd), '' )\n"
+    "    finally:\n"
+    "        _hpc_host_tool_run_active.reset(_hpc_tok)\n")
+
+
+def apply_hpc_host_tool_gate_to_staged_driver(staged_top):
+    """Exempt strict-grammar pinned-{hpc} run_commands on staged lanes.
+
+    Returns 1 when the staged ``driver/testlib.py`` was rewritten,
+    0 when left byte-identical (already gated, missing, or any
+    pristine anchor absent/duplicated -- warned, never guessed,
+    so drift keeps the blanket skip).  See Note [Jar-lane pinned
+    HPC host-tool run_command exemption].
+    """
+    path = Path(staged_top) / "driver" / "testlib.py"
+    if not path.is_file():
+        _warn("hpc-host-tool gate: no staged driver at %s; "
+              "run_command keeps the blanket wrapper skip" % path)
+        return 0
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        _warn("hpc-host-tool gate: cannot read %s: %s" % (path, exc))
+        return 0
+    if "def _hpc_host_tool_ok(" in text:
+        return 0
+    for label, anchor in (("insert", _HPC_HOST_TOOL_INSERT_ANCHOR),
+                          ("skip", _HPC_HOST_TOOL_SKIP_PRISTINE),
+                          ("wrap", _HPC_HOST_TOOL_WRAP_PRISTINE),
+                          ("run_command", _HPC_HOST_TOOL_RUN_PRISTINE)):
+        if text.count(anchor) != 1:
+            _warn("hpc-host-tool gate: pristine %s anchor not found "
+                  "exactly once in %s; leaving the staged driver "
+                  "unchanged (fail closed)" % (label, path))
+            return 0
+    if path.is_symlink():
+        path.unlink()
+    try:
+        path.chmod(path.stat().st_mode | stat.S_IWUSR)
+        text = text.replace(_HPC_HOST_TOOL_INSERT_ANCHOR,
+                            _HPC_HOST_TOOL_INSERT_ANCHOR
+                            + _HPC_HOST_TOOL_HELPER, 1)
+        text = text.replace(_HPC_HOST_TOOL_SKIP_PRISTINE,
+                            _HPC_HOST_TOOL_SKIP_GATED, 1)
+        text = text.replace(_HPC_HOST_TOOL_WRAP_PRISTINE,
+                            _HPC_HOST_TOOL_WRAP_GATED, 1)
+        text = text.replace(_HPC_HOST_TOOL_RUN_PRISTINE,
+                            _HPC_HOST_TOOL_RUN_GATED, 1)
+        path.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        _warn("hpc-host-tool gate: cannot rewrite %s: %s" % (path, exc))
+        return 0
+    return 1
+
+
 def have_gdb_readelf():
     """Probe gdb/readelf presence (mirrors test.mk HAVE_GDB/HAVE_READELF)."""
     return bool(shutil.which("gdb")), bool(shutil.which("readelf"))
@@ -5699,6 +5966,15 @@ def main(argv=None) -> int:
         if is_jar_target(args.target) and \
                 apply_have_th_gate_to_staged_driver(staged):
             print("have-th-gate: staged req_th consults config.have_th")
+        # See Note [Jar-lane pinned HPC host-tool run_command exemption]:
+        # only on lanes that configure a target wrapper (the helper
+        # itself re-checks the pinned absolute tool at run time).
+        if (needs_target_wrapper(args.target)
+                or cross_emulator_for_facts(facts)) and \
+                apply_hpc_host_tool_gate_to_staged_driver(staged):
+            print("hpc-host-tool-gate: staged pinned {hpc} host-tool "
+                  "run_command keeps normal timeout/comparisons, "
+                  "no target wrapper")
         args.rootdir = _redirect_rootdirs_into_staged(
             args.rootdir, args.ghc_src, src_top, staged)
         print("staged-top: %s -> %s" % (src_top, staged))
@@ -5722,6 +5998,12 @@ def main(argv=None) -> int:
               "is inert on a pristine driver (a writable tree is "
               "never mutated), so req_th tests keep the historical "
               "have_interp classification")
+    if staged is None and (needs_target_wrapper(args.target)
+                            or cross_emulator_for_facts(facts)):
+        _warn("wrapped lane without a staged copy: the pinned HPC "
+              "host-tool exemption is inert on a pristine driver "
+              "(a writable tree is never mutated), so run_command "
+              "keeps the blanket wrapper skip")
     # Jar-backend runs delegate TEST_HC through the compiler adapter:
     # the raw prefix wrapper answers no --info and cannot serve as
     # the driver's compiler seam (Slot-9-owned adapter; this runner
@@ -5729,6 +6011,10 @@ def main(argv=None) -> int:
     test_hc = resolve_test_hc(args.hc, args.target, python)
     ghc_pkg = resolve_ghc_pkg(args.hc, args.ghc_pkg, args.target,
                              facts["libdir"])
+    # See Note [Jar-lane pinned HPC host-tool run_command exemption]:
+    # capture the real oracle package tool before the db-pin shim
+    # below may replace it with a temporary wrapper path.
+    hpc_source_ghc_pkg = ghc_pkg
     # See Note [Jar-lane make recipes need a single-token TEST_HC]:
     # make recipes get the shim (single-token, executable) while the
     # driver channel below keeps the multi-token form byte-identical.
@@ -5792,7 +6078,12 @@ def main(argv=None) -> int:
             args.target, args.target_wrapper, python, facts),
         "haddock": resolve_tool("haddock", args.hc, ghc_pkg, args.haddock),
         "hp2ps": resolve_tool("hp2ps", args.hc, ghc_pkg, args.hp2ps),
-        "hpc": resolve_tool("hpc", args.hc, ghc_pkg, args.hpc),
+        # Production jar lanes only: the pinned oracle hpc derived
+        # from the resolved oracle ghc-pkg (never a user/explicit,
+        # sibling, or PATH executable -- see the HPC note above).
+        "hpc": (pinned_oracle_hpc_from_ghc_pkg(hpc_source_ghc_pkg)
+                if is_jar_target(args.target)
+                else resolve_tool("hpc", args.hc, ghc_pkg, args.hpc)),
         "gs": resolve_tool("gs", args.hc, ghc_pkg, args.gs),
         "unlit": resolve_tool("unlit", args.hc, ghc_pkg, args.unlit),
         "have_gdb": have_gdb,
