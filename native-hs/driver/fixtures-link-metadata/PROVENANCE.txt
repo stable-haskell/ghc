@@ -1,9 +1,13 @@
 # Provenance of Main.link.json
 # SPDX-License-Identifier: Apache-2.0
 
-The bytes in `Main.link.json` are transcribed verbatim (Java string
-escaping removed, no other change) from the `MAIN_LINK_JSON` constant in
-`jvm/compiler/test/ghcjvm/compiler/prune/PruneRegressionCheck.java`.
+The bytes in `Main.link.json` were transcribed verbatim (Java string
+escaping removed) from the `MAIN_LINK_JSON` constant in
+`jvm/compiler/test/ghcjvm/compiler/prune/PruneRegressionCheck.java`,
+after which the envelope `version` alone was migrated 2 -> 3 to match
+the production `LinkMetadata.linkVersion` (sole accepted version, and
+the version already carried by the embedded copy in
+`LinkMetadataCheck`); every other byte is the transcription.
 
 That constant is reference metadata consumed by the real in-tree Java
 `Pruner.pruneProgramJar` (and parseable by the production RTS `Linker`):
@@ -25,6 +29,7 @@ covering the two optional identity fields the real CString-O1 writer
 emits (observed in the qualified-JAR probe of 2026-10-17: 352 `parent`
 identities such as `getConst` in `Const`, and 74692 `ord` identities
 such as `lvl12` with `ord` 0; `parent` never co-occurs with `ord` and
-never appears on constructors there). Both files are canonical bytes:
+never appears on constructors there). Both files are canonical bytes
+(envelope `version` likewise migrated 2 -> 3, no other byte changed):
 `LinkMetadataCheck` file legs and the `linkmeta` CLI must accept them
 with byte-exact roundtrip.
