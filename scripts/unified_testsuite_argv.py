@@ -11,8 +11,9 @@ of being dropped, rewritten, or absorbed into a success result.
 
 Driver always-flags (``DEFAULT_COMPILER_ALWAYS_FLAGS`` in
 ``run_upstream_runtests.py``) pass through verbatim for the Haskell
-``frontendFlag`` whitelist; ``--make`` module-name roots resolve to
-real ``.hs``/``.lhs`` paths from the ``-i`` directories then the cwd
+``frontendFlag`` whitelist; ``--make`` module-name and literal
+extensionless stem roots resolve to real ``.hs``/``.lhs`` paths from
+the ``-i`` directories then the cwd
 (GhcdMain ``resolveMakeImport`` order); ``-odir``/``-hidir``/``-o``
 keep their GhcdMain pair, ``=`` and attached spellings, with the
 ``-o``/``--out-dir``/``-odir`` exclusivity GhcdMain enforces.
@@ -36,6 +37,10 @@ _PACKAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
 _EXTENSION_RE = re.compile(r"-X(No)?[A-Z][A-Za-z0-9_]*\Z")
 _JOBS_RE = re.compile(r"-j([0-9]+)?\Z")
 _MODULE_RE = re.compile(r"[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*\Z")
+# Literal extensionless source stem (e.g. rn017): one safe path
+# component only -- no dot, slash, or leading hyphen/dot -- so the
+# candidate stays literally under a cwd/-i directory.
+_STEM_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*\Z")
 _BAD_CHARS = "\0\r\n"
 # DEFAULT_COMPILER_ALWAYS_FLAGS (run_upstream_runtests.py), verbatim:
 # lint/output-stability driver flags the frontend owns, never dropped.
@@ -427,7 +432,8 @@ def _check_dir_value(value: str, token: str) -> None:
 
 def _resolve_module_root(name: str, include_dirs: list[str]) -> str | None:
     """First ``<dir>/<Mod/Path>.hs`` (then ``.lhs``) over ``-i`` dirs
-    in argv order, then the cwd -- GhcdMain ``resolveMakeImport``."""
+    in argv order, then the cwd -- GhcdMain ``resolveMakeImport``.
+    A literal stem has no dot, so it passes through unchanged."""
     rel = name.replace(".", "/")
     dirs: list[str] = []
     for d in [*include_dirs, "."]:
@@ -659,8 +665,10 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         elif token.endswith((".hs", ".lhs")):
             sources.append(token)
             preserved.append(token)
-        elif _MODULE_RE.fullmatch(token):
-            # Deferred: -i dirs may follow the root in argv.
+        elif _MODULE_RE.fullmatch(token) or _STEM_RE.fullmatch(token):
+            # Deferred: -i dirs may follow the root in argv.  Valid
+            # module names keep their dotted path mapping; a literal
+            # stem (rn017) resolves only if <stem>.hs/.lhs exists.
             module_roots.append((len(preserved), token))
             preserved.append(token)
         else:
@@ -670,7 +678,7 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     for pos, name in module_roots:
         resolved = _resolve_module_root(name, include_dirs)
         if resolved is None:
-            raise _fail(name, "module root not found under cwd/-i "
+            raise _fail(name, "root not found under cwd/-i "
                               "directories as .hs/.lhs")
         preserved[pos] = resolved
         sources.append(resolved)
