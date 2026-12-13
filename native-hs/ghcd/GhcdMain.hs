@@ -99,7 +99,7 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 
 import GHC.Version (cProjectVersion)
 #if __GLASGOW_HASKELL__ >= 914
-import GHC.Driver.MstgCapture (captureDriverSources, captureExecutableSources)
+import GHC.Driver.MstgCapture (CaptureMode (..), captureWith)
 import GHC.Driver.NativeSession (nativeSession)
 import qualified GhcJvm.Frontend.Driver as FrontendDriver
 import qualified GHC as Ghc
@@ -1435,9 +1435,10 @@ captureSources cfg paths = do
         Nothing -> []
         Just v -> ["-main-is", v]
       flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags
-      capture = if ccBootJar cfg /= Nothing && not (ccBootArchive cfg)
-                  then captureExecutableSources else captureDriverSources
-  capture libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
+      mode = if ccBootJar cfg /= Nothing && not (ccBootArchive cfg)
+               then Executable else Library
+  -- See Note [Already reported load failures] in GHC.Driver.MstgCapture.
+  captureWith mode exitFailure libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
 #else
 captureSources cfg paths
   | ccMainIs cfg /= Nothing =

@@ -5,6 +5,8 @@
 module GHC.Driver.MstgCapture
   ( captureDriverSources
   , captureExecutableSources
+  , CaptureMode (..)
+  , captureWith
   , runCapture
   ) where
 
@@ -82,7 +84,7 @@ import GHC.Types.SourceError (throwErrors)
 -- before returning so scheduling cannot affect link order.
 captureDriverSources
   :: FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> IO (Either String [MstgModule])
-captureDriverSources = captureWith Library
+captureDriverSources = captureWith Library (pure ())
 
 -- Note [GHC owns IO startup]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -92,14 +94,21 @@ captureDriverSources = captureWith Library
 -- native objects: the target backend consumes the captured STG.
 captureExecutableSources
   :: FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> IO (Either String [MstgModule])
-captureExecutableSources = captureWith Executable
+captureExecutableSources = captureWith Executable (pure ())
 
 data CaptureMode = Library | Executable
 
+-- Note [Already reported load failures]
+-- The batch messager has printed GHC's diagnostics when load' returns
+-- Failed. The command line should exit with failure at that point.
+-- Library callers still need the structured outcome and must never
+-- exit their process. Run the caller's failure action outside 'try'
+-- so an ExitCode is not mistaken for an internal capture exception.
+-- Neither preflight errors nor failures in the STG hook use this path.
 captureWith
-  :: CaptureMode -> FilePath -> String -> [String] -> [FilePath] -> [FilePath]
+  :: CaptureMode -> IO () -> FilePath -> String -> [String] -> [FilePath] -> [FilePath]
   -> IO (Either String [MstgModule])
-captureWith mode libdir optArg flags includes sources
+captureWith mode onLoadFailure libdir optArg flags includes sources
   | optArg `notElem` ["-O0", "-O1", "-O2"] =
       pure (Left ("capture: unsupported optimization flag " ++ optArg ++ " (want -O0, -O1 or -O2)"))
   | null libdir =
@@ -122,7 +131,7 @@ captureWith mode libdir optArg flags includes sources
                 [] -> do
                   tmp <- getTemporaryDirectory
                   bracket (mkdtemp (tmp </> "ghc-capture-")) removePathForcibly
-                    (runCaptureWith mode libdir optArg flags includes (nub sources))
+                    (runCaptureWith mode onLoadFailure libdir optArg flags includes (nub sources))
 
 -- | The shared capture core: one 'G.runGhc' session over actual target
 -- paths with every artifact isolated under @scratch@. The caller owns
@@ -131,12 +140,12 @@ captureWith mode libdir optArg flags includes sources
 runCapture
   :: FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> FilePath
   -> IO (Either String [MstgModule])
-runCapture = runCaptureWith Library
+runCapture = runCaptureWith Library (pure ())
 
 runCaptureWith
-  :: CaptureMode -> FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> FilePath
+  :: CaptureMode -> IO () -> FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> FilePath
   -> IO (Either String [MstgModule])
-runCaptureWith mode libdir optArg flags includes sources scratch = do
+runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch = do
   let objDir = scratch </> "obj"
       hiDirS = scratch </> "hi"
       hieDirS = scratch </> "hie"
@@ -197,6 +206,10 @@ runCaptureWith mode libdir optArg flags includes sources scratch = do
           ]
     pure (res, held, failed, required)
     ) :: IO (Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])], [String]))
+  -- See Note [Already reported load failures].
+  case outcome of
+    Right (G.Failed, _, [], _) -> onLoadFailure
+    _ -> pure ()
   pure (finishCapture outcome)
 
 -- Note [Pinned executable unlit]
