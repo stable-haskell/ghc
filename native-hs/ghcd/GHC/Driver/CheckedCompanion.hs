@@ -1,0 +1,484 @@
+-- SPDX-License-Identifier: Apache-2.0
+{-# LANGUAGE ScopedTypeVariables #-}
+-- | Independent trusted binding loader for the explicit-only C companion.
+--
+-- Note [Checked companions are provisioned data, not ambient authority]:
+-- an ambient @GHC_JVM_CHECKED_C_BINDING@ value is never authority (the
+-- leak136 review showed that env-only acceptance bypassed every check).
+-- The only authority accepted here is the immutable trusted index named
+-- by @GHC_JVM_TEST_C_INDEX@: an absolute
+-- @/nix/store/<32 nixhash>-ghc-jvm-pixel-c-companions/manifest.json@ path
+-- holding canonical (sorted-key, compact, no trailing newline) JSON of
+-- shape @{version:1,libraries:[{image,sha256,sources,symbols}]}@ where
+-- per library @sources@ maps plain basenames (exactly one @.c@, zero or
+-- more @.h@) to lowercase hex SHA-256 digests and @symbols@ maps strict
+-- C identifiers to allowed ABIs: 1..8 signed integral parameters drawn
+-- from @int8,int16,int32,int64@ and a @void@ result.  No fixture name,
+-- symbol, or signature is hardcoded: the schema is generic.
+--
+-- 'loadBinding' is called by the driver only for an explicit bare @.c@
+-- positional with a matching @.hs@ link.  It returns
+-- @Right \"<image sha256>:<symbol>:<signature>\"@ only after every check
+-- passes; every refusal is a deterministic @Left@ and no exception
+-- escapes.  Nothing is ever built on the inspected files: they are only
+-- opened read-only with @O_NONBLOCK@, status-checked on that actual
+-- descriptor, and read capped at @bound + 1@ bytes (the driver stages
+-- cwd sources as symlinks, so a staged symlink is followed only to a
+-- bounded regular file, and content authority is the pinned hash,
+-- never the path).  Traversal, specials (FIFO/device/directory),
+-- oversize inputs, and tampered content all refuse deterministically.
+--
+-- Hashing uses the OS library via 'PkgCasHash.sha256Checked' (never a
+-- hand-written digest) and the index is decoded with
+-- 'LinkMetadata.parseCanonical' (never a hand-written JSON parser).
+module GHC.Driver.CheckedCompanion
+  ( loadBinding
+  ) where
+
+import Control.Exception (IOException, bracket, try)
+import qualified Data.ByteString as B
+import qualified Data.ByteString.Char8 as BC
+import qualified Data.ByteString.Internal as BI
+import Data.List (nub)
+import Foreign.Ptr (plusPtr)
+import LinkMetadata (JVal (..))
+import qualified LinkMetadata as LM
+import PkgCasHash (sha256Checked, toHexLower)
+import System.Environment (lookupEnv)
+import System.FilePath ((</>), takeDirectory)
+import System.IO.Error (ioeGetErrorType)
+import System.Posix.Files (fileSize, getFdStatus, isRegularFile)
+import System.Posix.IO
+  ( OpenFileFlags (..)
+  , OpenMode (..)
+  , closeFd
+  , defaultFileFlags
+  , fdReadBuf
+  , openFd
+  )
+import System.Posix.Types (Fd)
+
+-- | The only accepted result shape: @\"<64 lower sha>:<symbol>:<sig>\"@.
+loadBinding :: FilePath -> IO (Either String String)
+loadBinding supplied = do
+  result <- try (loadBindingChecked supplied)
+  case result of
+    Left (ioErr :: IOException) ->
+      pure (Left ("checked-companion: io: " ++ show (ioeGetErrorType ioErr)))
+    Right verdict -> pure verdict
+
+-- ------------------------------------------------------------ bounds
+
+-- | Byte bounds for the three read classes.  Anything past the bound is
+-- refused before and after reading, so an over-large or swapped file can
+-- never be hashed into acceptance.
+maxManifestBytes, maxSourceBytes, maxImageBytes :: Int
+maxManifestBytes = 1048576
+maxSourceBytes = 1048576
+maxImageBytes = 67108864
+
+indexEnvVar :: String
+indexEnvVar = "GHC_JVM_TEST_C_INDEX"
+
+-- ------------------------------------------------------------ pipeline
+
+loadBindingChecked :: FilePath -> IO (Either String String)
+loadBindingChecked supplied = do
+  case validateSupplied supplied of
+    Left err -> pure (Left err)
+    Right () -> do
+      indexEnv <- lookupEnv indexEnvVar
+      case indexEnv of
+        Nothing -> pure (Left ("checked-companion: " ++ indexEnvVar ++ " unset"))
+        Just indexPath ->
+          case validateIndexPath indexPath of
+            Left err -> pure (Left err)
+            Right () -> resolveBinding supplied indexPath
+
+resolveBinding :: FilePath -> FilePath -> IO (Either String String)
+resolveBinding supplied indexPath = do
+  manifestBytes <- readBoundedRegular indexPath maxManifestBytes "index"
+  case manifestBytes of
+    Left err -> pure (Left err)
+    Right bytes ->
+      case decodeIndex bytes of
+        Left err -> pure (Left err)
+        Right libraries ->
+          case findLibrary supplied libraries of
+            Left err -> pure (Left err)
+            Right lib -> verifyLibrary lib indexPath
+
+verifyLibrary :: Library -> FilePath -> IO (Either String String)
+verifyLibrary lib indexPath = do
+  sourcesOk <- verifySources (libSources lib)
+  case sourcesOk of
+    Left err -> pure (Left err)
+    Right () -> do
+      imageBytes <- readBoundedRegular
+                      (takeDirectory indexPath </> libImage lib)
+                      maxImageBytes "image"
+      case imageBytes of
+        Left err -> pure (Left err)
+        Right bytes ->
+          case checkHash bytes (libSha256 lib) "image" of
+            Left err -> pure (Left err)
+            Right imageHex ->
+              case libSymbols lib of
+                [(symbol, signature)]
+                  | isStrictIdent symbol && validSignature signature ->
+                      pure (Right (imageHex ++ ":" ++ symbol ++ ":" ++ signature))
+                _ -> pure (Left "checked-companion: library must carry exactly one allowed symbol")
+
+-- | Re-verify every staged source (the @.c@ and each header, in
+-- manifest order) against its pinned digest.
+verifySources :: [(String, String)] -> IO (Either String ())
+verifySources [] = pure (Right ())
+verifySources ((name, expected) : rest) = do
+  payload <- readBoundedRegular name maxSourceBytes "source"
+  case payload of
+    Left err -> pure (Left err)
+    Right bytes ->
+      case checkHash bytes expected "source" of
+        Left err -> pure (Left err)
+        Right _ -> verifySources rest
+
+-- | Hash a just-read payload and compare against its pinned digest,
+-- returning the computed lowercase hex digest on success.
+checkHash :: B.ByteString -> String -> String -> Either String String
+checkHash payload expected label =
+  case sha256Checked payload of
+    Nothing -> Left ("checked-companion: " ++ label ++ " exceeds checked hash domain")
+    Just digest ->
+      let actual = toHexLower digest
+      in if actual == expected
+           then Right actual
+           else Left ("checked-companion: " ++ label ++ " hash mismatch")
+
+-- ------------------------------------------------------------ reading
+
+-- | Read one bounded regular file through its opened descriptor.
+-- The file is opened @ReadOnly@ with @O_NONBLOCK@ (so opening a FIFO
+-- can never stall), then @getFdStatus@ on that actual descriptor must
+-- name a regular file within the bound, then at most @bound + 1@ bytes
+-- are read from the descriptor and the count is rechecked.  No
+-- pathname status or pathname read is used, so a file swapped between
+-- check and read cannot widen the bound.  Ownership is exception-safe:
+-- 'bracket' closes the descriptor on every exit path, and a close
+-- failure on a read-only descriptor never masks the verdict.
+readBoundedRegular :: FilePath -> Int -> String -> IO (Either String B.ByteString)
+readBoundedRegular path bound label =
+  bracket acquire closeQuietly inspectFd
+  where
+    acquire =
+      openFd path ReadOnly defaultFileFlags { nonBlock = True, cloexec = True }
+    inspectFd fd = do
+      status <- getFdStatus fd
+      if not (isRegularFile status)
+        then pure (Left ("checked-companion: " ++ label ++ " is not a regular file"))
+        else
+          if fileSize status > fromIntegral bound
+            then pure (Left ("checked-companion: " ++ label ++ " exceeds size bound"))
+            else do
+              let expected = fromIntegral (fileSize status)
+              payload <- readCapped fd (expected + 1)
+              if B.length payload /= expected
+                then pure (Left ("checked-companion: " ++ label ++ " size changed during read"))
+                else pure (Right payload)
+
+closeQuietly :: Fd -> IO ()
+closeQuietly fd = do
+  closed <- try (closeFd fd)
+  case closed of
+    Left (_ :: IOException) -> pure ()
+    Right () -> pure ()
+
+-- | Read at most @limit@ bytes from @fd@ into one capped buffer,
+-- stopping at EOF.  The allocation is exactly @limit@, so a file
+-- grown after the descriptor status check still cannot force an
+-- unbounded read: the caller rechecks the length against its bound.
+readCapped :: Fd -> Int -> IO B.ByteString
+readCapped fd limit = BI.createUptoN limit fill
+  where
+    fill buf = loop 0 buf
+    loop offset buf
+      | offset >= limit = pure offset
+      | otherwise = do
+          got <- fdReadBuf fd (buf `plusPtr` offset) (fromIntegral (limit - offset))
+          let count = fromIntegral got :: Int
+          if count == 0
+            then pure offset
+            else loop (offset + count) buf
+
+-- ------------------------------------------------------------ index path
+
+-- | Pin the index location exactly:
+-- @/nix/store/<32 nixhash>-ghc-jvm-pixel-c-companions/manifest.json@.
+validateIndexPath :: FilePath -> Either String ()
+validateIndexPath path =
+  case stripPrefixStr "/nix/store/" path of
+    Nothing -> Left indexShapeErr
+    Just rest ->
+      case splitAtBounded 32 rest of
+        Nothing -> Left indexShapeErr
+        Just (hashPart, suffix) ->
+          if length hashPart == 32
+               && all isNixHashChar hashPart
+               && suffix == "-ghc-jvm-pixel-c-companions/manifest.json"
+            then Right ()
+            else Left indexShapeErr
+  where
+    indexShapeErr =
+      "checked-companion: " ++ indexEnvVar
+        ++ " is not an immutable /nix/store/<32>-ghc-jvm-pixel-c-companions/manifest.json path"
+
+isNixHashChar :: Char -> Bool
+isNixHashChar c = c `elem` "0123456789abcdfghijklmnpqrsvwxyz"
+
+stripPrefixStr :: String -> String -> Maybe String
+stripPrefixStr [] rest = Just rest
+stripPrefixStr (c : cs) (d : ds)
+  | c == d = stripPrefixStr cs ds
+stripPrefixStr _ _ = Nothing
+
+splitAtBounded :: Int -> String -> Maybe (String, String)
+splitAtBounded n s =
+  if length s >= n then Just (splitAt n s) else Nothing
+
+-- ------------------------------------------------------------ model
+
+data Library = Library
+  { libImage :: String
+  , libSha256 :: String
+  , libSources :: [(String, String)]
+  , libSymbols :: [(String, String)]
+  }
+
+findLibrary :: FilePath -> [Library] -> Either String Library
+findLibrary supplied libraries =
+  case [lib | lib <- libraries, carriesSource lib supplied] of
+    [lib] -> Right lib
+    [] -> Left "checked-companion: no trusted library for supplied source"
+    _ -> Left "checked-companion: ambiguous trusted library for supplied source"
+
+carriesSource :: Library -> String -> Bool
+carriesSource lib name = any (\(n, _) -> n == name) (libSources lib)
+
+-- ------------------------------------------------------------ decoding
+
+decodeIndex :: B.ByteString -> Either String [Library]
+decodeIndex bytes = do
+  text <- bytesToAscii bytes
+  value <- LM.parseCanonical text
+  if LM.renderCanonical value == text
+    then decodeLibraries value
+    else Left "checked-companion: index is not canonical JSON"
+
+bytesToAscii :: B.ByteString -> Either String String
+bytesToAscii bytes =
+  if B.all (< 128) bytes
+    then Right (BC.unpack bytes)
+    else Left "checked-companion: index is not ASCII canonical JSON"
+
+decodeLibraries :: JVal -> Either String [Library]
+decodeLibraries value = do
+  fields <- asObject "index" value
+  checkKeys "index" ["libraries", "version"] fields
+  version <- fieldValue "index" "version" fields
+  case version of
+    JNum 1 -> Right ()
+    _ -> Left "checked-companion: index version must be 1"
+  librariesVal <- fieldValue "index" "libraries" fields
+  entries <- asArray "libraries" librariesVal
+  if null entries
+    then Left "checked-companion: index libraries must be non-empty"
+    else do
+      libraries <- mapM decodeLibrary entries
+      case uniqueImages libraries && uniqueCSources libraries of
+        True -> Right libraries
+        False -> Left "checked-companion: index libraries must be unambiguous"
+
+uniqueImages :: [Library] -> Bool
+uniqueImages libraries =
+  let images = map libImage libraries
+  in length (nub images) == length images
+
+uniqueCSources :: [Library] -> Bool
+uniqueCSources libraries =
+  let names = [fst pair | lib <- libraries, pair <- libSources lib, isCSourceName (fst pair)]
+  in length (nub names) == length names
+
+decodeLibrary :: JVal -> Either String Library
+decodeLibrary value = do
+  fields <- asObject "library" value
+  checkKeys "library" ["image", "sha256", "sources", "symbols"] fields
+  image <- stringField "library" "image" fields
+  digest <- stringField "library" "sha256" fields
+  sourcesVal <- fieldValue "library" "sources" fields
+  symbolsVal <- fieldValue "library" "symbols" fields
+  sources <- decodeStringMap "sources" sourcesVal
+  symbols <- decodeStringMap "symbols" symbolsVal
+  if not (isImageName image)
+    then Left "checked-companion: library image is not a plain .dylib/.so basename"
+    else
+      if not (isLowerHex64 digest)
+        then Left "checked-companion: library sha256 is not 64 lowercase hex"
+        else
+          if null sources
+            then Left "checked-companion: library sources must be non-empty"
+            else
+              if not (all (validSourceName . fst) sources)
+                     || not (all (isLowerHex64 . snd) sources)
+                then Left "checked-companion: library source names/digests are malformed"
+                else
+                  if length [name | (name, _) <- sources, isCSourceName name] /= 1
+                    then Left "checked-companion: library must carry exactly one .c source"
+                    else
+                      if null symbols
+                        then Left "checked-companion: library symbols must be non-empty"
+                        else
+                          if not (all (isStrictIdent . fst) symbols)
+                                 || not (all (validSignature . snd) symbols)
+                            then Left "checked-companion: library symbol/signature is malformed"
+                            else Right Library
+                                   { libImage = image
+                                   , libSha256 = digest
+                                   , libSources = sources
+                                   , libSymbols = symbols
+                                   }
+
+decodeStringMap :: String -> JVal -> Either String [(String, String)]
+decodeStringMap label value =
+  case asObject label value of
+    Left err -> Left err
+    Right fields -> mapM checkEntry fields
+  where
+    checkEntry (name, JStr text) = Right (name, text)
+    checkEntry (name, _) =
+      Left ("checked-companion: " ++ label ++ " entry \"" ++ name ++ "\" must be a string")
+
+asObject :: String -> JVal -> Either String [(String, JVal)]
+asObject _ (JObj fields) = Right fields
+asObject label _ = Left ("checked-companion: " ++ label ++ " must be an object")
+
+asArray :: String -> JVal -> Either String [JVal]
+asArray _ (JArr entries) = Right entries
+asArray label _ = Left ("checked-companion: " ++ label ++ " must be an array")
+
+checkKeys :: String -> [String] -> [(String, JVal)] -> Either String ()
+checkKeys label expected fields =
+  if map fst fields == expected
+    then Right ()
+    else Left ("checked-companion: " ++ label ++ " keys must be exactly " ++ show expected)
+
+fieldValue :: String -> String -> [(String, JVal)] -> Either String JVal
+fieldValue label key fields =
+  case lookup key fields of
+    Just value -> Right value
+    Nothing -> Left ("checked-companion: " ++ label ++ " is missing \"" ++ key ++ "\"")
+
+stringField :: String -> String -> [(String, JVal)] -> Either String String
+stringField label key fields = do
+  value <- fieldValue label key fields
+  case value of
+    JStr text -> Right text
+    _ -> Left ("checked-companion: " ++ label ++ " \"" ++ key ++ "\" must be a string")
+
+-- ------------------------------------------------------------ names
+
+-- | The supplied @.c@ path must be a plain name in the current
+-- directory: no separators, no traversal, a single @.c@ extension.
+validateSupplied :: FilePath -> Either String ()
+validateSupplied supplied
+  | isCSourceName supplied = Right ()
+  | otherwise = Left "checked-companion: supplied source must be a plain .c basename in the current directory"
+
+isCSourceName :: String -> Bool
+isCSourceName name = isPlainName name && hasSuffixStr ".c" name && length name > 2
+
+isHeaderName :: String -> Bool
+isHeaderName name = isPlainName name && hasSuffixStr ".h" name && length name > 2
+
+isImageName :: String -> Bool
+isImageName name =
+  isPlainName name
+    && ((hasSuffixStr ".dylib" name && length name > 6)
+          || (hasSuffixStr ".so" name && length name > 3))
+
+validSourceName :: String -> Bool
+validSourceName name = isCSourceName name || isHeaderName name
+
+-- | Plain basename: bounded length, basename charset only (no path
+-- separator can occur), alphanumeric first character, never @.@/@..@.
+isPlainName :: String -> Bool
+isPlainName [] = False
+isPlainName name@(first : _)
+  | name == "." || name == ".." = False
+  | length name > 255 = False
+  | not (isAlphaNumChar first) = False
+  | otherwise = all (\c -> isAlphaNumChar c || c == '_' || c == '-' || c == '.') name
+
+isAlphaNumChar :: Char -> Bool
+isAlphaNumChar c =
+  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+
+isLowerHex64 :: String -> Bool
+isLowerHex64 text =
+  length text == 64 && all (\c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) text
+
+hasSuffixStr :: String -> String -> Bool
+hasSuffixStr suffix text = suffix == drop (length text - length suffix) text
+
+-- ------------------------------------------------------------ symbols
+
+-- | Strict C identifier: @[A-Za-z_][A-Za-z0-9_]*@, bounded length.
+isStrictIdent :: String -> Bool
+isStrictIdent [] = False
+isStrictIdent (first : rest) =
+  length (first : rest) <= 255
+    && (isAlphaNumChar first || first == '_')
+    && first `notElem` "0123456789"
+    && all (\c -> isAlphaNumChar c || c == '_') rest
+
+-- | Allowed ABI: 1..8 parameters from @int8,int16,int32,int64@ (exact
+-- tokens, no spaces) and a @void@ result, e.g. @int64,int32->void@.
+validSignature :: String -> Bool
+validSignature signature =
+  case splitOnce "->" signature of
+    Nothing -> False
+    Just (paramsPart, resultPart) ->
+      let params = splitOnChar ',' paramsPart
+      in resultPart == "void"
+           && length params >= 1
+           && length params <= 8
+           && all (`elem` allowedParams) params
+  where
+    allowedParams = ["int8", "int16", "int32", "int64"]
+
+splitOnce :: String -> String -> Maybe (String, String)
+splitOnce pat = go []
+  where
+    go acc input
+      | pat `isPrefixStr` input = Just (reverse acc, drop (length pat) input)
+      | otherwise =
+          case input of
+            [] -> Nothing
+            (c : rest) -> go (c : acc) rest
+
+isPrefixStr :: String -> String -> Bool
+isPrefixStr [] _ = True
+isPrefixStr _ [] = False
+isPrefixStr (c : cs) (d : ds) = c == d && isPrefixStr cs ds
+
+splitOnChar :: Char -> String -> [String]
+splitOnChar sep text =
+  case breakOnChar sep text of
+    (chunk, []) -> [chunk]
+    (chunk, _ : rest) -> chunk : splitOnChar sep rest
+
+breakOnChar :: Char -> String -> (String, String)
+breakOnChar sep = go []
+  where
+    go acc [] = (reverse acc, [])
+    go acc (c : rest)
+      | c == sep = (reverse acc, c : rest)
+      | otherwise = go (c : acc) rest

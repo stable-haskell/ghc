@@ -90,7 +90,7 @@ import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirecto
 import System.Environment (getExecutablePath, lookupEnv)
 import GHC.ResponseFile (getArgsWithResponseFiles)
 import GHC.Clock (getMonotonicTimeNSec)
-import System.FilePath ((</>), dropExtension, normalise, splitSearchPath, takeBaseName, takeDirectory)
+import System.FilePath ((</>), dropExtension, normalise, splitSearchPath, takeBaseName, takeDirectory, takeFileName)
 import qualified System.Info as SI
 import System.Exit (ExitCode (..), exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
@@ -99,6 +99,7 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 
 import GHC.Version (cProjectVersion)
 #if __GLASGOW_HASKELL__ >= 914
+import qualified GHC.Driver.CheckedCompanion as Companion
 import GHC.Driver.MstgCapture (CaptureMode (..), captureWith)
 import GHC.Driver.NativeSession (nativeBackpackTypecheck, nativeSession, noCodeSession)
 import qualified GhcJvm.Frontend.Driver as FrontendDriver
@@ -258,7 +259,7 @@ import MstgAst (MstgBind (..), MstgItem (..), MstgModule, TargetProfile,
                 binderIdent, miName, mstgItems, mstgName, mstgUnit)
 import PkgCasHash (sha256, toHexLower)
 import JvmEmitVerify (verifyClassesAgainst, verifyProductionAbiClasses)
-import JvmProductionLower (ArchiveTimer (..), archiveTimingEvent, lowerProductionArchive, lowerProductionArchiveWith, lowerProductionArchiveWithTimed, productionHostClass, lowerProductionModule, prodClasses, productionJar)
+import JvmProductionLower (ArchiveTimer (..), CheckedCBinding, archiveTimingEvent, lowerProductionArchive, lowerProductionArchiveWith, lowerProductionArchiveWithCheckedC, lowerProductionArchiveWithTimed, lowerProductionArchiveWithTimedCheckedC, parseCheckedCBinding, productionHostClass, lowerProductionModule, prodClasses, productionJar)
 import JvmProductionBootIndex (readProductionBootIndex)
 import JvmProductionExecutable (packageProductionExecutableSnapshot)
 import ExecutableJarAssembler (ExecutableJarSpec (..))
@@ -1638,6 +1639,29 @@ extractEntryOpt = go "entry" False 0 []
 isHsInput :: FilePath -> Bool
 isHsInput p = ".hs" `isSuffixOf` p || ".lhs" `isSuffixOf` p
 
+-- | Shape gate for the one explicit checked-C @.c@ positional (see
+-- Note [Checked C companion binding door]): the path must be a bare
+-- plain filename (no directory component) whose stem matches a
+-- @.hs@/@.lhs@ root in the same directory -- @Foo.c@ beside
+-- @Foo.hs@, or the grouped-sources spelling @Foo_c.c@ beside
+-- @Foo.hs@. Content verification itself is the companion lane's
+-- ('GHC.Driver.CheckedCompanion.loadBinding'); this gate only
+-- shapes the explicit positional.
+checkedCAlongside :: [FilePath] -> FilePath -> Either String ()
+checkedCAlongside hsInputs cPath
+  | cPath /= takeFileName cPath || null cStem || "." `isPrefixOf` cStem =
+      Left ("checked C: explicit .c must be a bare plain positional filename: " ++ cPath)
+  | not (any alongside hsInputs) =
+      Left ("checked C: explicit .c must sit alongside its .hs root (Foo.c beside Foo.hs): " ++ cPath)
+  | otherwise = Right ()
+  where
+    cStem = takeBaseName (dropExtension cPath)
+    alongside hs
+      | takeDirectory hs /= takeDirectory cPath = False
+      | otherwise =
+          let hsStem = takeBaseName (dropExtension hs)
+          in cStem == hsStem || cStem == hsStem ++ "_c"
+
 -- | Effective job count: the @0@ auto sentinel (bare @-j@) resolves
 -- to the capability count capped at 'maxParallelJobs'; any recorded
 -- positive count is used verbatim. See Note [W277 -j scheduling].
@@ -2248,6 +2272,43 @@ compileJvmArchiveWith manifests modules = do
   lowered <- if timingOn
     then lowerProductionArchiveWithTimed ioArchiveTimer manifests (map lambdaLift modules)
     else pure (lowerProductionArchiveWith manifests (map lambdaLift modules))
+  finishCompileJvmArchive timingOn lowered
+
+-- Note [Checked C companion binding door]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- No ambient authority: the environment is never consulted for a
+-- checked-C binding (any ambient checked-C binding variable present
+-- in the environment is ignored entirely). The sole authority is
+-- an explicit bare plain positional @Foo.c@ input on the installed
+-- @--make@ production
+-- boot-jar app door in 'makeMain' below -- alongside its @Foo.hs@,
+-- with @.hs@ inputs, @--entry@ and @--boot-jar@, never @-c@,
+-- @--boot-archive@, stdin, serialized IR, multiple @.c@ inputs or
+-- other targets. When (and only when) such a @.c@ is explicit, the
+-- door validates it once via
+-- @GHC.Driver.CheckedCompanion.loadBinding@, whose verified
+-- @<64 lowercase hex image sha256>:<C identifier>:<signature>@
+-- string (see Note [Checked C companion binding] in
+-- @JvmProductionLower@) is parsed strictly by 'parseCheckedCBinding'
+-- and threaded as a pure 'CheckedCBinding' argument through this
+-- sibling into 'lowerProductionArchiveWithTimedCheckedC'; every
+-- other door keeps the plain 'compileJvmArchiveWith' above with no
+-- binding. Timing semantics are unchanged: the
+-- @GHC_JVM_ARCHIVE_TIMING@ branch selects the timed sibling exactly
+-- as before, with or without a binding.
+
+-- | 'compileJvmArchiveWith' carrying the optional checked-C binding.
+compileJvmArchiveWithCheckedC :: Maybe CheckedCBinding -> [LM.Manifest] -> [MstgModule] -> IO (Either String B.ByteString)
+compileJvmArchiveWithCheckedC binding manifests modules = do
+  timingOn <- (== Just "1") <$> lookupEnv "GHC_JVM_ARCHIVE_TIMING"
+  lowered <- if timingOn
+    then lowerProductionArchiveWithTimedCheckedC binding ioArchiveTimer manifests (map lambdaLift modules)
+    else pure (lowerProductionArchiveWithCheckedC binding manifests (map lambdaLift modules))
+  finishCompileJvmArchive timingOn lowered
+
+-- | Shared verification tail of the two archive doors above.
+finishCompileJvmArchive :: Bool -> Either String ([(String, B.ByteString)], B.ByteString) -> IO (Either String B.ByteString)
+finishCompileJvmArchive timingOn lowered =
   case lowered of
     Left e -> pure (Left e)
     Right (classes, jar) -> do
@@ -2838,7 +2899,22 @@ makeMain mroot raw = do
   if null inputs
     then refuseBackend "make: no input sources (want .hs/.lhs roots)" >> exitFailure
     else pure ()
-  case [p | p <- inputs, not (isHsInput p)] of
+  -- See Note [Checked C companion binding door]: one explicit bare
+  -- plain .c positional may accompany the .hs roots on this door
+  -- only; it is stripped from the Haskell inputs here and validated
+  -- below once the app-door shape is known. Everything else that is
+  -- not .hs/.lhs (stdin '-', serialized IR, ...) keeps the refusal.
+  let cInputs = [p | p <- inputs, ".c" `isSuffixOf` p]
+      hsInputs = [p | p <- inputs, isHsInput p]
+  case cInputs of
+    (_ : _ : _) ->
+      refuseBackend "checked C: at most one explicit .c positional is accepted"
+        >> exitFailure
+    [cPath] -> case checkedCAlongside hsInputs cPath of
+      Right () -> pure ()
+      Left why -> refuseBackend why >> exitFailure
+    [] -> pure ()
+  case [p | p <- inputs, not (isHsInput p), not (".c" `isSuffixOf` p)] of
     (bad : _bad) ->
       refuseBackend ("make: roots must be .hs/.lhs sources: " ++ bad
         ++ " (use --target=/--from-mstg for serialized inputs)")
@@ -2863,6 +2939,18 @@ makeMain mroot raw = do
                     && ccBootJar cfg /= Nothing && targets == [TargetJvmJar]
   when (ccBootJar cfg /= Nothing && not (bootAppMode || bootLibMode))
     (refuseBackend "--boot-jar needs --make -c --target=jvm --rts-abi=production (library), --make --target=jvm --rts-abi=production with a main entry (runnable app), or --target=jvm --rts-abi=production --boot-archive equivalents" >> exitFailure)
+  -- See Note [Checked C companion binding door]: an explicit .c is
+  -- accepted only on the production boot-jar app door -- --make with
+  -- .hs inputs, --entry and --boot-jar; no -c, no --boot-archive, no
+  -- other targets (bootAppMode already pins the latter three).
+  when (not (null cInputs) && not bootAppMode)
+    (refuseBackend "checked C: explicit .c needs the --make production boot-jar app door (--target=jvm --rts-abi=production --boot-jar, no -c, no other targets)" >> exitFailure)
+  when (not (null cInputs) && ccBootArchive cfg)
+    (refuseBackend "checked C: explicit .c refuses --boot-archive (production boot-jar app door only)" >> exitFailure)
+  when (not (null cInputs) && not (mkEntrySet mcfg))
+    (refuseBackend "checked C: explicit .c needs --entry on the --make production boot-jar app door" >> exitFailure)
+  when (not (null cInputs) && ccBootJar requested == Nothing)
+    (refuseBackend "checked C: explicit .c needs an explicit --boot-jar on the --make production app door" >> exitFailure)
   when (bootLibMode && mkEntrySet mcfg)
     (refuseBackend "--boot-jar with --make -c needs library mode (no --entry)" >> exitFailure)
   when (bootAppMode && mkEntrySet mcfg && ccEntry cfg /= "main")
@@ -2875,6 +2963,17 @@ makeMain mroot raw = do
   -- defaulted on link doors.
   when (ccThisUnitId cfg /= Nothing && (not (mkCompileOnly mcfg) || mkEntrySet mcfg))
     (refuseBackend "-this-unit-id needs compile-only mode (--make -c without --entry, or --target=jvm --boot-archive library); link/entry doors take no -this-unit-id" >> exitFailure)
+  -- See Note [Checked C companion binding door]: validate the one
+  -- explicit .c (if any) exactly once here, before any discovery or
+  -- write; the environment never supplies a binding.
+  mCheckedC <- case cInputs of
+    [] -> pure Nothing
+    [cPath] -> do
+      verified <- Companion.loadBinding cPath >>= eitherOrRefuse
+      eitherOrRefuse (Just <$> parseCheckedCBinding verified)
+    (_ : _ : _) ->
+      refuseBackend "checked C: at most one explicit .c positional is accepted"
+        >> exitFailure
   -- App mode: one snapshot read supplies both the boot index and
   -- the packaging cache, so validated and packaged bytes are the
   -- same immutable read. Library/compile-only modes keep the
@@ -2886,10 +2985,10 @@ makeMain mroot raw = do
     _other -> do
       ms <- loadBootJarIndex (ccBootJar cfg)
       pure (ms, Nothing)
-  let searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory inputs ++ ["."])
-  discovered <- discoverMakeGraph searchDirs inputs
+  let searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory hsInputs ++ ["."])
+  discovered <- discoverMakeGraph searchDirs hsInputs
   (topo, byName) <- eitherOrRefuse discovered
-  rootNames <- rootModuleNames inputs
+  rootNames <- rootModuleNames hsInputs
   prof <- case targets of
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "make: no targets selected" >> exitFailure
@@ -2907,7 +3006,10 @@ makeMain mroot raw = do
         then case (mBoot, mSnap) of
           (Just ms, Just snap) -> case modules of
             (m0 : _) -> do
-              appJar <- compileJvmArchiveWith ms modules >>= eitherOrRefuse
+              -- See Note [Checked C companion binding door]: mCheckedC
+              -- was validated above from the one explicit .c positional
+              -- (or is Nothing); the environment is never consulted.
+              appJar <- compileJvmArchiveWithCheckedC mCheckedC ms modules >>= eitherOrRefuse
               -- See Note [Goal 0037 -main-is production entry].
               let snap' = snap {pjsSpec = (pjsSpec snap)
                     {ejsEntryModuleName = mainIsDeclaringModule (ccMainIs cfg)}}

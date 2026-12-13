@@ -84,6 +84,14 @@
             ghcSrcRev = ghc-src.rev;
             bootstrapGhc = pkgs.haskell.compiler.ghc984;
           }).passthru.hackageTarballs;
+          # Explicit-only signed C companions for approved upstream
+          # testsuite fixtures, built from flake-pinned ghc-src with
+          # nixpkgs stdenv.cc (see nix/pixel-c-companions.nix).  The
+          # store path is /nix/store/<hash>-ghc-jvm-pixel-c-companions
+          # and carries manifest.json plus the post-fixup-signed image.
+          pixel-c-companions = pkgs.callPackage ./nix/pixel-c-companions.nix {
+            inherit ghc-src;
+          };
           cabal-install-317 = cabalInstall317;
           cabal-317-bootstrap-sources = cabalInstall317.passthru.bootstrapSources;
           d9c-attribution-probe-stimulus = pkgs.callPackage ./nix/d9c-attribution-probe-stimulus.nix { };
@@ -122,6 +130,9 @@
           pkgs = import nixpkgs { inherit system; };
           flagshipNative = pkgs.callPackage ./nix/flagship-native-deps.nix {
             iohkNix = null;
+          };
+          pixelCCompanions = pkgs.callPackage ./nix/pixel-c-companions.nix {
+            inherit ghc-src;
           };
         in
         {
@@ -175,6 +186,11 @@
             GHC0 = "${pkgs.haskell.compiler.ghc984}/bin/ghc";
             GHC_JVM_PROFILE = "stable-ghc-9.14";
             GHC_JVM_SRC = "${ghc-src}";
+            # Pinned C-companion index (manifest.json in the immutable
+            # pixel-c-companions store path) for Pixel runs only.  This
+            # is an explicit index path, never an arbitrary compiler:
+            # no CC is exported here or anywhere else.
+            GHC_JVM_TEST_C_INDEX = "${pixelCCompanions}/manifest.json";
           };
           default = pkgs.mkShell {
             name = "ghc-jvm";

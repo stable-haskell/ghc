@@ -9511,4 +9511,15 @@ public final class MallocOps {
       }
     }
   }
+
+  /**
+   * Checked C companion entry: validate the pinned manifest/image and
+   * invoke the single allowlisted signed-integral export. Always-void
+   * result. Delegates to {@link CheckedCompanion}; no library is loaded
+   * unless this method is called. See {@link CheckedCompanion} for the
+   * full contract and refusal rules.
+   */
+  public static void invokeCheckedC(String sha256, String symbol, String signature, long[] args) {
+    CheckedCompanion.invoke(sha256, symbol, signature, args);
+  }
 }

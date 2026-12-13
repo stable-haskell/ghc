@@ -101,6 +101,7 @@ executable ghcd
     , SurfaceRecords
     , GHC.Driver.Daemon
     , GHC.Driver.InstalledLayout
+    , GHC.Driver.CheckedCompanion
     , AArch64NcgMovOpt
     , AArch64NcgPeephole
     , Arm64MstgCodegen
@@ -270,6 +271,7 @@ executable ghc
     , SurfaceRecords
     , GHC.Driver.Daemon
     , GHC.Driver.InstalledLayout
+    , GHC.Driver.CheckedCompanion
     , AArch64NcgMovOpt
     , AArch64NcgPeephole
     , Arm64MstgCodegen

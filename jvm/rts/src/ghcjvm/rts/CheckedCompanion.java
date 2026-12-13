@@ -1,0 +1,617 @@
+// SPDX-License-Identifier: Apache-2.0
+package ghcjvm.rts;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributes;
+import java.nio.file.attribute.PosixFilePermission;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Explicit C-only checked companion invocation (user-approved path): at
+ * invocation only, validate an independently pinned immutable Nix manifest
+ * and its sibling image, then downcall one allowlisted signed-integral
+ * export through a strict matching FFM descriptor.
+ *
+ * <p>The manifest is named solely by the {@code GHC_JVM_TEST_C_INDEX}
+ * environment variable and must have the exact pinned form {@code
+ * /nix/store/<32 nixhash>-ghc-jvm-pixel-c-companions/manifest.json}. The
+ * requested image SHA-256 selects exactly one manifest library; that
+ * library's sole symbol and signature must match the requested symbol and
+ * signature exactly, the sibling image must be a regular read-only
+ * non-symlink file whose digest equals the selected SHA-256, and every
+ * argument must fit its signed width. The export is then resolved only
+ * from that exact image: there is no process/default lookup, no embedded
+ * library registration and no fallback of any kind. Manifest, its
+ * directory and the image must additionally be root-owned: a lookalike
+ * pinned-form path owned by an unprivileged user is an unowned spoof and
+ * refuses. The manifest bytes are canonical JSON only (see {@link
+ * #parseManifest}): sorted keys at every level, compact, no trailing
+ * bytes, integer {@code version} 1.
+ *
+ * <p>Loading this class does not read the environment, the manifest or the
+ * image and loads no library; all validation and loading happen inside
+ * {@link #invoke}. Every refusal is a deterministic {@link
+ * IllegalStateException} whose message starts {@code REFUSED:}. The errno
+ * discipline mirrors the generic downcall session: the pre-call {@link
+ * DeviceErrno} value is published into the capture segment, the captured
+ * post-call errno becomes the Haskell errno on success, and a failed
+ * downcall restores the pre-call value. C stdio is marked dirty before and
+ * after the call, exactly as for every other downcall.
+ *
+ * <p>Supported signature grammar (the whole contract): 1..8 parameters,
+ * each one of {@code int8}, {@code int16}, {@code int32}, {@code int64},
+ * and a {@code void} result; the text is {@code p1,...,pn->void} with no
+ * spaces. Nothing else is ever accepted.
+ */
+@SuppressWarnings("restricted")
+final class CheckedCompanion {
+
+  private CheckedCompanion() {}
+
+  private static final String INDEX_ENV = "GHC_JVM_TEST_C_INDEX";
+  private static final String STORE_DIR_NAME_SUFFIX = "-ghc-jvm-pixel-c-companions";
+  private static final String MANIFEST_NAME = "manifest.json";
+  private static final String NIX_BASE32 = "0123456789abcdfghijklmnpqrsvwxyz";
+  private static final long MAX_MANIFEST_BYTES = 1L << 20;
+  private static final int MAX_LIBRARIES = 128;
+  private static final int MAX_SOURCES = 64;
+  private static final int MAX_JSON_DEPTH = 16;
+
+  private static final java.lang.foreign.StructLayout CAPTURE_STATE_LAYOUT =
+      java.lang.foreign.Linker.Option.captureStateLayout();
+  private static final java.lang.invoke.VarHandle CAPTURED_ERRNO =
+      CAPTURE_STATE_LAYOUT.varHandle(
+          java.lang.foreign.MemoryLayout.PathElement.groupElement("errno"));
+
+  record SelectedLibrary(String image, String sha256, String symbol, List<String> reps) {}
+
+  /**
+   * Validate the request and the pinned manifest/image, then invoke the
+   * single allowlisted export. {@code args[i]} is carried in a {@code long}
+   * and must lie in the signed range of parameter {@code i}.
+   */
+  static void invoke(String sha256, String symbol, String signature, long[] args) {
+    requireSha256(sha256, "requested image sha256");
+    requireCIdentifier(symbol, "symbol");
+    List<String> reps = parseSignature(signature);
+    if (args == null) {
+      throw refuse("null argument array for checked companion call");
+    }
+    if (args.length != reps.size()) {
+      throw refuse(
+          "argument count " + args.length + " does not match signature arity " + reps.size());
+    }
+    for (int i = 0; i < reps.size(); i++) {
+      requireInRange(reps.get(i), args[i], i);
+    }
+
+    Path manifest = pinnedManifestPath();
+    requireRegularReadOnly(manifest, "pinned manifest", false);
+    requireRegularReadOnly(manifest.getParent(), "manifest directory", true);
+    SelectedLibrary selected =
+        parseManifest(readManifestBytes(manifest), sha256, symbol, signature);
+    Path image = manifest.getParent().resolve(selected.image());
+    requireRegularReadOnly(image, "companion image", false);
+    requireImageDigest(image, selected.sha256());
+
+    downcall(image, selected, args);
+  }
+
+  private static IllegalStateException refuse(String detail) {
+    return new IllegalStateException("REFUSED: checked companion: " + detail);
+  }
+
+  private static IllegalStateException refuse(String detail, Throwable cause) {
+    IllegalStateException e = refuse(detail);
+    e.initCause(cause);
+    return e;
+  }
+
+  private static boolean isLowerHex64(String s) {
+    if (s == null || s.length() != 64) {
+      return false;
+    }
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static void requireSha256(String sha256, String what) {
+    if (!isLowerHex64(sha256)) {
+      throw refuse(what + " is not 64 lowercase hex characters");
+    }
+  }
+
+  private static void requireCIdentifier(String symbol, String what) {
+    if (symbol == null || symbol.isEmpty() || symbol.length() > 255) {
+      throw refuse(what + " is not a non-empty ASCII C identifier");
+    }
+    char first = symbol.charAt(0);
+    if (!isAsciiLetter(first) && first != '_') {
+      throw refuse(what + " is not an ASCII C identifier: " + symbol);
+    }
+    for (int i = 1; i < symbol.length(); i++) {
+      char c = symbol.charAt(i);
+      if (!isAsciiLetter(c) && !(c >= '0' && c <= '9') && c != '_') {
+        throw refuse(what + " is not an ASCII C identifier: " + symbol);
+      }
+    }
+  }
+
+  private static boolean isAsciiLetter(char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+  }
+
+  /**
+   * The whole supported grammar: {@code int8|int16|int32|int64} repeated
+   * 1..8 times comma-separated, then {@code ->void}; no spaces anywhere.
+   * Parsed independently for the request and for every manifest symbol.
+   */
+  private static List<String> parseSignature(String signature) {
+    if (signature == null || signature.isEmpty()) {
+      throw refuse("signature is empty");
+    }
+    for (int i = 0; i < signature.length(); i++) {
+      if (signature.charAt(i) <= ' ') {
+        throw refuse("signature contains whitespace: " + signature);
+      }
+    }
+    int arrow = signature.indexOf("->");
+    if (arrow < 0 || arrow != signature.lastIndexOf("->")) {
+      throw refuse("signature has no single '->' separator: " + signature);
+    }
+    if (!signature.substring(arrow + 2).equals("void")) {
+      throw refuse("signature result is not void: " + signature);
+    }
+    String params = signature.substring(0, arrow);
+    if (params.isEmpty()) {
+      throw refuse("signature declares no parameters: " + signature);
+    }
+    String[] parts = params.split(",", -1);
+    if (parts.length < 1 || parts.length > 8) {
+      throw refuse("signature arity " + parts.length + " is outside 1..8: " + signature);
+    }
+    List<String> reps = new ArrayList<>(parts.length);
+    for (String part : parts) {
+      switch (part) {
+        case "int8", "int16", "int32", "int64" -> reps.add(part);
+        default ->
+            throw refuse(
+                "unsupported parameter type '" + part + "' in signature: " + signature);
+      }
+    }
+    return List.copyOf(reps);
+  }
+
+  private static void requireInRange(String rep, long value, int index) {
+    boolean ok =
+        switch (rep) {
+          case "int8" -> value >= Byte.MIN_VALUE && value <= Byte.MAX_VALUE;
+          case "int16" -> value >= Short.MIN_VALUE && value <= Short.MAX_VALUE;
+          case "int32" -> value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE;
+          case "int64" -> true;
+          default -> throw refuse("unsupported parameter type '" + rep + "'");
+        };
+    if (!ok) {
+      throw refuse("argument " + index + " value " + value + " is outside the " + rep + " range");
+    }
+  }
+
+  /**
+   * The one pinned index form: {@code
+   * /nix/store/<32 nixhash>-ghc-jvm-pixel-c-companions/manifest.json}, an
+   * already-normalized absolute path with exactly those components. Any
+   * other value (relative, temp, user-writable tree, extra components)
+   * refuses before anything is read.
+   */
+  private static Path pinnedManifestPath() {
+    String raw = System.getenv(INDEX_ENV);
+    if (raw == null || raw.isEmpty()) {
+      throw refuse(INDEX_ENV + " is not set");
+    }
+    Path path = Path.of(raw);
+    if (!path.isAbsolute() || !path.normalize().equals(path)) {
+      throw refuse(INDEX_ENV + " is not a normalized absolute path: " + raw);
+    }
+    List<Path> parts = new ArrayList<>();
+    for (Path part : path) {
+      parts.add(part);
+    }
+    if (parts.size() != 4
+        || !parts.get(0).toString().equals("nix")
+        || !parts.get(1).toString().equals("store")
+        || !parts.get(3).toString().equals(MANIFEST_NAME)) {
+      throw refuse(
+          INDEX_ENV
+              + " is not the pinned /nix/store/<hash>"
+              + STORE_DIR_NAME_SUFFIX
+              + "/manifest.json form: "
+              + raw);
+    }
+    String dirName = parts.get(2).toString();
+    if (!dirName.endsWith(STORE_DIR_NAME_SUFFIX)) {
+      throw refuse("store directory name lacks the pinned suffix: " + dirName);
+    }
+    String hash = dirName.substring(0, dirName.length() - STORE_DIR_NAME_SUFFIX.length());
+    if (hash.length() != 32) {
+      throw refuse("store directory hash is not 32 characters: " + dirName);
+    }
+    for (int i = 0; i < hash.length(); i++) {
+      if (NIX_BASE32.indexOf(hash.charAt(i)) < 0) {
+        throw refuse("store directory hash is not Nix base32: " + dirName);
+      }
+    }
+    return path;
+  }
+
+  /**
+   * A pinned store entry must be a root-owned non-symlink with no write
+   * permission bit for anyone: a regular file for manifest/image, a
+   * directory for their shared parent. Checked with {@code
+   * NOFOLLOW_LINKS} so a substituted symlink refuses instead of being
+   * followed; the root-owner requirement refuses a lookalike pinned-form
+   * tree created by an unprivileged user.
+   */
+  private static void requireRegularReadOnly(Path path, String what, boolean directory) {
+    if (Files.isSymbolicLink(path)) {
+      throw refuse(what + " is a symbolic link: " + path);
+    }
+    boolean ok =
+        directory
+            ? Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
+            : Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS);
+    if (!ok) {
+      throw refuse(
+          what + " is not a regular " + (directory ? "directory" : "file") + ": " + path);
+    }
+    Set<PosixFilePermission> perms;
+    try {
+      perms = Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS);
+    } catch (IOException | UnsupportedOperationException e) {
+      throw refuse(what + " permissions cannot be inspected: " + path, e);
+    }
+    if (perms.contains(PosixFilePermission.OWNER_WRITE)
+        || perms.contains(PosixFilePermission.GROUP_WRITE)
+        || perms.contains(PosixFilePermission.OTHERS_WRITE)) {
+      throw refuse(what + " is writable and therefore not immutable/read-only: " + path);
+    }
+    String owner;
+    try {
+      owner =
+          Files.readAttributes(path, PosixFileAttributes.class, LinkOption.NOFOLLOW_LINKS)
+              .owner()
+              .getName();
+    } catch (IOException | UnsupportedOperationException | SecurityException e) {
+      throw refuse(what + " owner cannot be inspected: " + path, e);
+    }
+    if (!owner.equals("root")) {
+      throw refuse(
+          what + " is owned by '" + owner + "', not root, so it may be an unowned spoof: " + path);
+    }
+  }
+
+  private static void requireImageDigest(Path image, String expectedSha256) {
+    MessageDigest digest;
+    try {
+      digest = MessageDigest.getInstance("SHA-256");
+    } catch (NoSuchAlgorithmException e) {
+      throw refuse("SHA-256 is unavailable", e);
+    }
+    try (InputStream in = Files.newInputStream(image, LinkOption.NOFOLLOW_LINKS)) {
+      byte[] buffer = new byte[8192];
+      int n;
+      while ((n = in.read(buffer)) >= 0) {
+        if (n > 0) {
+          digest.update(buffer, 0, n);
+        }
+      }
+    } catch (IOException e) {
+      throw refuse("companion image cannot be read: " + image, e);
+    }
+    String actual = HexFormat.of().formatHex(digest.digest());
+    if (!actual.equals(expectedSha256)) {
+      throw refuse(
+          "companion image digest "
+              + actual
+              + " does not match pinned sha256 "
+              + expectedSha256);
+    }
+  }
+
+  /**
+   * Read the pinned manifest with the 1 MiB bound applied twice: the
+   * advertised size before allocating, and the actual length after
+   * {@code readAllBytes} (which loops to EOF, so no short read can hide
+   * truncated input; a file that grows or shrinks mid-read is caught by
+   * the post-read bound or by the strict parse below).
+   */
+  private static byte[] readManifestBytes(Path manifest) {
+    long size;
+    try {
+      size = Files.size(manifest);
+    } catch (IOException e) {
+      throw refuse("pinned manifest cannot be inspected: " + manifest, e);
+    }
+    if (size < 0 || size > MAX_MANIFEST_BYTES) {
+      throw refuse("pinned manifest size " + size + " exceeds the 1 MiB bound: " + manifest);
+    }
+    byte[] bytes;
+    try {
+      bytes = Files.readAllBytes(manifest);
+    } catch (IOException e) {
+      throw refuse("pinned manifest cannot be read: " + manifest, e);
+    }
+    if (bytes.length > MAX_MANIFEST_BYTES) {
+      throw refuse("pinned manifest exceeds the 1 MiB bound: " + manifest);
+    }
+    return bytes;
+  }
+
+  /**
+   * Parse canonical manifest bytes and select the one library they name.
+   * Delegates tokenising to the RTS canonical parser ({@link
+   * Json#parse(byte[], int)} at depth {@value #MAX_JSON_DEPTH}): sorted
+   * keys are required at every level, so duplicate and unsorted keys
+   * refuse; whitespace, trailing bytes (including a final newline),
+   * fractions/negative numbers, non-canonical escapes and truncation all
+   * refuse there. The schema walk in {@link #selectLibrary} then applies
+   * the exact key sets and the integer {@code version} 1.
+   */
+  static SelectedLibrary parseManifest(
+      byte[] bytes, String sha256, String symbol, String signature) {
+    if (bytes == null) {
+      throw refuse("pinned manifest bytes are null");
+    }
+    if (bytes.length > MAX_MANIFEST_BYTES) {
+      throw refuse("pinned manifest exceeds the 1 MiB bound");
+    }
+    Object document;
+    try {
+      document = Json.parse(bytes, MAX_JSON_DEPTH);
+    } catch (Json.Refused e) {
+      throw refuse("pinned manifest is not canonical JSON: " + e.getMessage(), e);
+    }
+    return selectLibrary(document, sha256, symbol, signature);
+  }
+
+  /**
+   * Strict schema walk: exact key sets at every level, {@code version}
+   * exactly the integer {@code 1}, one {@code .c} plus zero or more {@code
+   * .h} sources with lowercase-hex digests, a plain-basename platform image
+   * name, exactly one symbol whose signature parses under the same grammar
+   * as the request, and no duplicate library SHA-256 (which would make
+   * selection by digest ambiguous). Returns the single library the
+   * requested digest/symbol/signature select, or refuses.
+   */
+  private static SelectedLibrary selectLibrary(
+      Object document, String sha256, String symbol, String signature) {
+    Map<String, Object> top = asObject(document, "manifest top level");
+    requireExactKeys(top, Set.of("version", "libraries"), "manifest top level");
+    Object version = top.get("version");
+    if (!(version instanceof Integer n) || n.intValue() != 1) {
+      throw refuse("manifest version is not the integer 1");
+    }
+    List<Object> libraries = asArray(top.get("libraries"), "manifest libraries");
+    if (libraries.isEmpty() || libraries.size() > MAX_LIBRARIES) {
+      throw refuse(
+          "manifest library count " + libraries.size() + " is outside 1.." + MAX_LIBRARIES);
+    }
+    SelectedLibrary selected = null;
+    boolean shaSeen = false;
+    for (Object entry : libraries) {
+      SelectedLibrary lib = validateLibrary(asObject(entry, "manifest library"));
+      if (lib.sha256().equals(sha256)) {
+        if (shaSeen) {
+          throw refuse("manifest lists the requested sha256 more than once: " + sha256);
+        }
+        shaSeen = true;
+        selected = lib;
+      }
+    }
+    if (selected == null) {
+      throw refuse("no manifest library has sha256 " + sha256);
+    }
+    if (!selected.symbol().equals(symbol)) {
+      throw refuse(
+          "manifest library for sha256 "
+              + sha256
+              + " exports '"
+              + selected.symbol()
+              + "', not the requested symbol '"
+              + symbol
+              + "'");
+    }
+    // Both signatures already parsed under the identical grammar, so the
+    // parsed repetitions and the canonical texts must agree exactly.
+    List<String> requested = parseSignature(signature);
+    if (!requested.equals(selected.reps())) {
+      throw refuse(
+          "requested signature "
+              + signature
+              + " does not match the manifest signature for '"
+              + symbol
+              + "'");
+    }
+    return selected;
+  }
+
+  private static SelectedLibrary validateLibrary(Map<String, Object> lib) {
+    requireExactKeys(lib, Set.of("sources", "image", "sha256", "symbols"), "manifest library");
+    validateSources(asObject(lib.get("sources"), "library sources"));
+    String image = asString(lib.get("image"), "library image");
+    requirePlainBasename(image, "library image");
+    String suffix = platformImageSuffix();
+    if (!image.endsWith(suffix) || image.length() <= suffix.length()) {
+      throw refuse("library image is not a plain *." + suffix + " basename: " + image);
+    }
+    String sha = asString(lib.get("sha256"), "library sha256");
+    requireSha256(sha, "library sha256");
+    Map<String, Object> symbols = asObject(lib.get("symbols"), "library symbols");
+    if (symbols.size() != 1) {
+      throw refuse("library must declare exactly one symbol, found " + symbols.size());
+    }
+    Map.Entry<String, Object> only = symbols.entrySet().iterator().next();
+    requireCIdentifier(only.getKey(), "manifest symbol");
+    String sigText = asString(only.getValue(), "manifest symbol signature");
+    List<String> reps = parseSignature(sigText);
+    return new SelectedLibrary(image, sha, only.getKey(), reps);
+  }
+
+  private static void validateSources(Map<String, Object> sources) {
+    if (sources.isEmpty() || sources.size() > MAX_SOURCES) {
+      throw refuse("library source count " + sources.size() + " is outside 1.." + MAX_SOURCES);
+    }
+    int cCount = 0;
+    for (Map.Entry<String, Object> e : sources.entrySet()) {
+      requirePlainBasename(e.getKey(), "source name");
+      if (e.getKey().endsWith(".c")) {
+        cCount++;
+      } else if (!e.getKey().endsWith(".h")) {
+        throw refuse("source is neither a .c nor a .h name: " + e.getKey());
+      }
+      requireSha256(asString(e.getValue(), "source sha256"), "source sha256 for " + e.getKey());
+    }
+    if (cCount != 1) {
+      throw refuse("library must declare exactly one .c source, found " + cCount);
+    }
+  }
+
+  private static void requirePlainBasename(String name, String what) {
+    if (name == null
+        || name.isEmpty()
+        || name.equals(".")
+        || name.equals("..")
+        || name.indexOf('/') >= 0
+        || name.indexOf('\\') >= 0
+        || name.indexOf('\0') >= 0) {
+      throw refuse(what + " is not a plain basename: " + name);
+    }
+  }
+
+  private static String platformImageSuffix() {
+    String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+    return (os.contains("mac") || os.contains("darwin")) ? ".dylib" : ".so";
+  }
+
+  private static void requireExactKeys(Map<String, Object> obj, Set<String> expected, String what) {
+    if (!obj.keySet().equals(expected)) {
+      throw refuse(what + " keys " + obj.keySet() + " are not exactly " + expected);
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> asObject(Object value, String what) {
+    if (!(value instanceof Map)) {
+      throw refuse(what + " is not a JSON object");
+    }
+    return (Map<String, Object>) value;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static List<Object> asArray(Object value, String what) {
+    if (!(value instanceof List)) {
+      throw refuse(what + " is not a JSON array");
+    }
+    return (List<Object>) value;
+  }
+
+  private static String asString(Object value, String what) {
+    if (!(value instanceof String s)) {
+      throw refuse(what + " is not a JSON string");
+    }
+    return s;
+  }
+
+  /**
+   * Resolve the symbol only from the exact pinned image (never the process
+   * or default lookup), build the strict descriptor the validated
+   * signature denotes, and invoke it under the errno-capture session.
+   */
+  private static void downcall(Path image, SelectedLibrary selected, long[] args) {
+    java.lang.foreign.SymbolLookup lookup;
+    try {
+      lookup =
+          java.lang.foreign.SymbolLookup.libraryLookup(
+              image, java.lang.foreign.Arena.global());
+    } catch (RuntimeException | LinkageError e) {
+      throw refuse("pinned companion image cannot be loaded: " + image, e);
+    }
+    java.lang.foreign.MemorySegment target =
+        lookup
+            .find(selected.symbol())
+            .orElseThrow(
+                () ->
+                    refuse(
+                        "pinned companion image exports no '"
+                            + selected.symbol()
+                            + "': "
+                            + image));
+    java.lang.foreign.MemoryLayout[] layouts =
+        new java.lang.foreign.MemoryLayout[selected.reps().size()];
+    for (int i = 0; i < layouts.length; i++) {
+      layouts[i] =
+          switch (selected.reps().get(i)) {
+            case "int8" -> java.lang.foreign.ValueLayout.JAVA_BYTE;
+            case "int16" -> java.lang.foreign.ValueLayout.JAVA_SHORT;
+            case "int32" -> java.lang.foreign.ValueLayout.JAVA_INT;
+            case "int64" -> java.lang.foreign.ValueLayout.JAVA_LONG;
+            default -> throw refuse("unsupported parameter type '" + selected.reps().get(i) + "'");
+          };
+    }
+    java.lang.foreign.FunctionDescriptor descriptor =
+        java.lang.foreign.FunctionDescriptor.ofVoid(layouts);
+    java.lang.invoke.MethodHandle handle;
+    try {
+      handle =
+          java.lang.foreign.Linker.nativeLinker()
+              .downcallHandle(
+                  target,
+                  descriptor,
+                  java.lang.foreign.Linker.Option.captureCallState("errno"));
+    } catch (RuntimeException | LinkageError e) {
+      throw refuse("cannot link checked companion downcall for '" + selected.symbol() + "'", e);
+    }
+    Object[] callArgs = new Object[args.length + 1];
+    java.lang.foreign.MemorySegment capture =
+        java.lang.foreign.Arena.ofAuto().allocate(CAPTURE_STATE_LAYOUT);
+    int preErrno = DeviceErrno.get();
+    CAPTURED_ERRNO.set(capture, 0L, preErrno);
+    callArgs[0] = capture;
+    for (int i = 0; i < args.length; i++) {
+      callArgs[i + 1] =
+          switch (selected.reps().get(i)) {
+            case "int8" -> Byte.valueOf((byte) args[i]);
+            case "int16" -> Short.valueOf((short) args[i]);
+            case "int32" -> Integer.valueOf((int) args[i]);
+            case "int64" -> Long.valueOf(args[i]);
+            default -> throw refuse("unsupported parameter type '" + selected.reps().get(i) + "'");
+          };
+    }
+    MallocOps.markCStdioDirty();
+    try {
+      handle.invokeWithArguments(callArgs);
+    } catch (Throwable t) {
+      DeviceErrno.set(preErrno);
+      MallocOps.markCStdioDirty();
+      throw refuse("checked companion downcall to '" + selected.symbol() + "' failed", t);
+    }
+    int postErrno = (int) CAPTURED_ERRNO.get(capture, 0L);
+    DeviceErrno.set(postErrno);
+    MallocOps.markCStdioDirty();
+    java.lang.ref.Reference.reachabilityFence(args);
+  }
+}

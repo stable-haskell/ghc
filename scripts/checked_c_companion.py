@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""Checked-C companion index for the production testsuite harness.
+
+The production ``exe:ghc`` lane links an approved C companion without
+ever invoking a C compiler on caller files: the harness env
+``GHC_JVM_TEST_C_INDEX`` names one pinned, immutable Nix store
+manifest (``/nix/store/<32 nixhash>-ghc-jvm-pixel-c-companions/
+manifest.json``, canonical compact sorted JSON with no trailing
+newline) whose entries bind, by exact plain basename and SHA-256 of
+the manifest-declared staged files for that basename, the prebuilt
+native image
+and its single signed-integral unsafe ``ccall`` symbol. A validated
+recipe hands the compiler the explicit plain ``.c`` basename plus
+this index path (``GHC_JVM_TEST_C_INDEX``) for its own independent
+revalidation of the hashed sources and image; the binding value
+``<image-sha256>:<symbol>:<signature>`` is never accepted or emitted
+as an environment authority at any step, and any ambient
+``GHC_JVM_CHECKED_C_BINDING`` is stripped. No fixture name or
+symbol is hardcoded here:
+approved fixtures arrive only as provisioned index data.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import stat
+from collections.abc import Mapping
+from pathlib import Path
+
+INDEX_ENV = 'GHC_JVM_TEST_C_INDEX'
+BINDING_ENV = 'GHC_JVM_CHECKED_C_BINDING'
+MAX_INDEX_BYTES = 1048576
+MAX_SOURCE_BYTES = 16777216
+MAX_DECLARED_SOURCES = 64
+MAX_CANDIDATE_READS = 256
+
+_SHA256_RE = re.compile(r'[0-9a-f]{64}')
+_SYMBOL_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+_SIGNATURE_RE = re.compile(
+    r'(int8|int16|int32|int64)'
+    r'(,(?:int8|int16|int32|int64)){0,7}->void')
+_STORE_DIR_RE = re.compile(r'[0-9a-z]{32}-ghc-jvm-pixel-c-companions')
+_PLAIN_NAME_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*')
+
+
+class CheckedCError(ValueError):
+    """Unapproved/missing checked-C evidence; never a pass."""
+
+
+def validate_signature(signature: object) -> str:
+    """One signed-integral unsafe shape: 1..8 of int8/int16/int32/int64
+    parameters and a void result, comma-joined with no spaces."""
+    if not isinstance(signature, str) \
+            or _SIGNATURE_RE.fullmatch(signature) is None:
+        raise CheckedCError(
+            'checked-C signature must be 1..8 of '
+            'int8,int16,int32,int64 -> void without spaces: %r' % (signature,))
+    return signature
+
+
+def validate_binding(value: object) -> tuple[str, str, str]:
+    """Independently validate ``<sha256>:<symbol>:<signature>``."""
+    if not isinstance(value, str) or not value or len(value) > 256 \
+            or any(c in value for c in ' \t\r\n\0'):
+        raise CheckedCError('checked-C binding is malformed')
+    parts = value.split(':')
+    if len(parts) != 3:
+        raise CheckedCError('checked-C binding must be sha256:symbol:signature')
+    digest, symbol, signature = parts
+    if _SHA256_RE.fullmatch(digest) is None:
+        raise CheckedCError('checked-C binding image hash must be lower hex sha256')
+    if _SYMBOL_RE.fullmatch(symbol) is None:
+        raise CheckedCError('checked-C binding symbol must be an ASCII C identifier')
+    return digest, symbol, validate_signature(signature)
+
+
+def _unique(pairs):
+    out = {}
+    for key, item in pairs:
+        if key in out:
+            raise CheckedCError('duplicate JSON key: %s' % (key,))
+        out[key] = item
+    return out
+
+
+def _constant(value):
+    raise CheckedCError('non-JSON metadata constant: %s' % (value,))
+
+
+def _plain_source_name(name: object) -> str:
+    if not isinstance(name, str) or '/' in name or '\\' in name \
+            or name in ('', '.', '..') or _PLAIN_NAME_RE.fullmatch(name) is None \
+            or name != Path(name).name \
+            or not (name.endswith('.c') or name.endswith('.h')):
+        raise CheckedCError('checked-C source names must be plain .c/.h basenames: %r' % (name,))
+    return name
+
+
+def parse_index(raw: bytes) -> list[dict]:
+    """Validate manifest bytes against the pinned v1 schema (pure)."""
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) > MAX_INDEX_BYTES:
+        raise CheckedCError('checked-C index exceeds %d bytes' % MAX_INDEX_BYTES)
+    try:
+        value = json.loads(bytes(raw).decode('utf-8'), object_pairs_hook=_unique,
+                           parse_constant=_constant)
+    except CheckedCError:
+        raise
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise CheckedCError('checked-C index is not strict JSON: %s' % (error,)) from error
+    if not isinstance(value, dict) or set(value) != {'version', 'libraries'}:
+        raise CheckedCError('checked-C index must have exactly version/libraries')
+    if type(value['version']) is not int or value['version'] != 1:
+        raise CheckedCError('unsupported checked-C index version: %r' % (value['version'],))
+    rows = value['libraries']
+    if not isinstance(rows, list) or not rows:
+        raise CheckedCError('checked-C index has no libraries')
+    libraries = []
+    for row in rows:
+        if not isinstance(row, dict) \
+                or set(row) != {'sources', 'image', 'sha256', 'symbols'}:
+            raise CheckedCError('checked-C library must have exactly '
+                                'sources/image/sha256/symbols')
+        sources = row['sources']
+        if not isinstance(sources, dict) or not sources:
+            raise CheckedCError('checked-C library sources must be a nonempty object')
+        checked_sources = {}
+        for name, digest in sources.items():
+            _plain_source_name(name)
+            if not isinstance(digest, str) or _SHA256_RE.fullmatch(digest) is None:
+                raise CheckedCError('checked-C source hash must be lower hex sha256')
+            checked_sources[name] = digest
+        if sum(name.endswith('.c') for name in checked_sources) != 1:
+            raise CheckedCError('checked-C library must carry exactly one .c source')
+        image = row['image']
+        if not isinstance(image, str) or '/' in image or '\\' in image \
+                or image != Path(image).name \
+                or _PLAIN_NAME_RE.fullmatch(image) is None \
+                or not (image.endswith('.dylib') or image.endswith('.so')):
+            raise CheckedCError('checked-C image must be a plain .dylib/.so basename')
+        if not isinstance(row['sha256'], str) \
+                or _SHA256_RE.fullmatch(row['sha256']) is None:
+            raise CheckedCError('checked-C image hash must be lower hex sha256')
+        symbols = row['symbols']
+        if not isinstance(symbols, dict) or len(symbols) != 1:
+            raise CheckedCError('checked-C library must carry exactly one symbol')
+        (symbol, signature), = symbols.items()
+        if _SYMBOL_RE.fullmatch(symbol) is None:
+            raise CheckedCError('checked-C symbol must be an ASCII C identifier')
+        validate_signature(signature)
+        libraries.append({'sources': checked_sources, 'image': image,
+                          'sha256': row['sha256'],
+                          'symbols': {symbol: signature}})
+    canonical = json.dumps({'version': 1, 'libraries': libraries},
+                           sort_keys=True, separators=(',', ':'),
+                           ensure_ascii=True).encode('utf-8')
+    if bytes(raw) != canonical:
+        raise CheckedCError('checked-C index must be canonical compact '
+                            'sorted JSON with no trailing newline')
+    return libraries
+
+
+def load_index(raw_path: object) -> list[dict]:
+    """Load the pinned immutable store manifest named by the harness env.
+
+    The lexical path must be exactly
+    ``/nix/store/<32 nixhash>-ghc-jvm-pixel-c-companions/manifest.json``,
+    resolve to itself (no symlink escape), carry no write bits, and be
+    a regular file. Anything else refuses before any caller file is
+    inspected.
+    """
+    if not isinstance(raw_path, str) or not raw_path \
+            or any(c in raw_path for c in '\0\r\n') \
+            or not Path(raw_path).is_absolute():
+        raise CheckedCError('%s: need an absolute pinned store manifest path' % INDEX_ENV)
+    path = Path(raw_path)
+    parts = path.parts
+    if len(parts) != 5 or parts[1:3] != ('nix', 'store') \
+            or _STORE_DIR_RE.fullmatch(parts[3]) is None \
+            or path.name != 'manifest.json':
+        raise CheckedCError(
+            '%s: need /nix/store/<32 nixhash>-ghc-jvm-pixel-c-companions/'
+            'manifest.json' % INDEX_ENV)
+    directory = path.parent
+    for candidate in (directory, path):
+        try:
+            mode = candidate.lstat().st_mode
+        except OSError as error:
+            raise CheckedCError('%s: cannot stat pinned manifest: %s'
+                                % (INDEX_ENV, error)) from error
+        if stat.S_ISLNK(mode) or mode & 0o222:
+            raise CheckedCError('%s: pinned manifest must be immutable, '
+                                'never a symlink' % INDEX_ENV)
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise CheckedCError('%s: pinned manifest must be a regular file' % INDEX_ENV)
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise CheckedCError('%s: cannot resolve pinned manifest: %s'
+                            % (INDEX_ENV, error)) from error
+    if resolved != path:
+        raise CheckedCError('%s: pinned manifest resolves outside its store '
+                            'directory (symlink escape)' % INDEX_ENV)
+    try:
+        with path.open('rb') as stream:
+            raw = stream.read(MAX_INDEX_BYTES + 1)
+    except OSError as error:
+        raise CheckedCError('%s: cannot read pinned manifest: %s'
+                            % (INDEX_ENV, error)) from error
+    return parse_index(raw)
+
+
+def _plain_c_arg(c_arg: object) -> str:
+    """The supplied ``.c`` token itself: one plain basename, nothing else.
+
+    Absolute paths, ``./``/``sub/`` prefixes, parent traversal and any
+    other separator refuse here, before any index or file is touched:
+    only an explicit plain ``.c`` positional in the staging cwd rides.
+    """
+    if not isinstance(c_arg, str) or not c_arg \
+            or any(c in c_arg for c in '\0\r\n'):
+        raise CheckedCError('checked-C source must be a plain .c positional: %r' % (c_arg,))
+    _plain_source_name(c_arg)
+    if not c_arg.endswith('.c'):
+        raise CheckedCError('checked-C source must be a plain .c positional: %r' % (c_arg,))
+    return c_arg
+
+
+def _hash_staged_source(name: str) -> str:
+    """SHA-256 of one manifest-declared staged file in the cwd.
+
+    Regular files read directly. A staged symlink (actual upstream
+    staging preserves links) rides only when its fully resolved target
+    stays inside the resolved cwd tree and is a bounded regular file;
+    dangling/looping/escaping links, directories, FIFOs and other
+    special files refuse before any content is read. The stream is
+    opened non-blocking/no-follow and capped at MAX_SOURCE_BYTES
+    counted bytes, with the opened inode rechecked against the stat.
+    """
+    root = Path.cwd()
+    try:
+        root_resolved = root.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise CheckedCError('checked-C staging directory unreadable: %s' % (error,)) from error
+    entry = root / name
+    try:
+        info = entry.lstat()
+    except OSError as error:
+        raise CheckedCError('checked-C staged source unreadable: %s' % (error,)) from error
+    open_path = entry
+    if stat.S_ISLNK(info.st_mode):
+        try:
+            target = entry.resolve(strict=True)
+            target.relative_to(root_resolved)
+            info = target.stat()
+        except (OSError, RuntimeError, ValueError) as error:
+            raise CheckedCError('checked-C staged symlink escapes the staging '
+                                'tree or dangles: %s' % (name,)) from error
+        open_path = target
+    elif not stat.S_ISREG(info.st_mode):
+        raise CheckedCError('checked-C staged source is not a bounded '
+                            'regular file: %s' % (name,))
+    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_SOURCE_BYTES:
+        raise CheckedCError('checked-C staged source is not a bounded '
+                            'regular file: %s' % (name,))
+    flags = os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) \
+        | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0)
+    try:
+        fd = os.open(open_path, flags)
+    except OSError as error:
+        raise CheckedCError('checked-C staged source unreadable: %s' % (error,)) from error
+    digest = hashlib.sha256()
+    total = 0
+    try:
+        with os.fdopen(fd, 'rb') as stream:
+            opened = os.fstat(stream.fileno())
+            if not stat.S_ISREG(opened.st_mode) or opened.st_size > MAX_SOURCE_BYTES \
+                    or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino):
+                raise CheckedCError('checked-C staged source changed or is not '
+                                    'a bounded regular file: %s' % (name,))
+            for block in iter(lambda: stream.read(262144), b''):
+                total += len(block)
+                if total > MAX_SOURCE_BYTES:
+                    raise CheckedCError('checked-C staged source exceeds %d '
+                                        'bytes: %s' % (MAX_SOURCE_BYTES, name))
+                digest.update(block)
+            if total != opened.st_size:
+                raise CheckedCError('checked-C staged source changed during '
+                                    'read: %s' % (name,))
+    except CheckedCError:
+        raise
+    except OSError as error:
+        raise CheckedCError('checked-C staged source unreadable: %s' % (error,)) from error
+    return digest.hexdigest()
+
+
+def staging_sources(c_arg: str, declared_names) -> dict[str, str]:
+    """Exact plain name -> SHA-256 for the manifest-declared sources of
+    the supplied plain ``.c`` only. Names are never discovered by
+    scanning the staging directory: unrelated ``.c``/``.h`` files in
+    the cwd are not read, listed or matched. The declared set must
+    carry exactly the supplied ``.c`` as its sole ``.c``."""
+    plain = _plain_c_arg(c_arg)
+    if isinstance(declared_names, (str, bytes)):
+        raise CheckedCError('checked-C declared sources must be a name collection')
+    try:
+        names = tuple(dict.fromkeys(declared_names))
+    except TypeError as error:
+        raise CheckedCError('checked-C declared sources must be a name collection') from error
+    if not names or len(names) > MAX_DECLARED_SOURCES:
+        raise CheckedCError('checked-C declared sources out of bounds: %d' % len(names))
+    for name in names:
+        _plain_source_name(name)
+    if [name for name in names if name.endswith('.c')] != [plain]:
+        raise CheckedCError('checked-C declared sources must carry exactly '
+                            'the supplied .c: %r' % (c_arg,))
+    return {name: _hash_staged_source(name) for name in names}
+
+
+def _binding_of(row: dict) -> str:
+    (symbol, signature), = row['symbols'].items()
+    binding = '%s:%s:%s' % (row['sha256'], symbol, signature)
+    validate_binding(binding)
+    return binding
+
+
+def select_binding(libraries: list[dict], staged: Mapping[str, str]) -> str:
+    """The one fixture whose sources equal the staged set exactly."""
+    matches = [row for row in libraries if row['sources'] == dict(staged)]
+    if len(matches) != 1:
+        raise CheckedCError(
+            'checked-C staging matches %d approved fixtures; exactly one required'
+            % len(matches))
+    return _binding_of(matches[0])
+
+
+def binding_for_libraries(libraries: list[dict], c_arg: str) -> str:
+    """Validated binding for one supplied plain ``.c`` against parsed
+    libraries. Only fixtures declaring that exact ``.c`` are
+    candidates, and only their declared filenames are ever read;
+    exactly one candidate must match by strict name+SHA-256."""
+    plain = _plain_c_arg(c_arg)
+    candidates = [row for row in libraries if plain in row['sources']]
+    if not candidates:
+        raise CheckedCError('checked-C supplied .c is not a manifest-declared '
+                            'companion: %r' % (c_arg,))
+    matches = []
+    reads = 0
+    for row in candidates:
+        reads += len(row['sources'])
+        if reads > MAX_CANDIDATE_READS:
+            raise CheckedCError('checked-C candidate set is unbounded')
+        try:
+            staged = staging_sources(plain, row['sources'])
+        except CheckedCError:
+            continue
+        if staged == row['sources']:
+            matches.append(row)
+    if len(matches) != 1:
+        raise CheckedCError(
+            'checked-C staging matches %d approved fixtures; exactly one required'
+            % len(matches))
+    return _binding_of(matches[0])
+
+
+def binding_for(c_arg: str, environ: Mapping[str, str]) -> str:
+    """Validated binding for one supplied ``.c`` against the pinned index.
+    The plain-token check runs first; a missing index env refuses
+    (legacy rejection preserved)."""
+    plain = _plain_c_arg(c_arg)
+    raw = environ.get(INDEX_ENV, '') if isinstance(environ, Mapping) else ''
+    if not raw:
+        raise CheckedCError('%s is not set; no checked-C lane without the '
+                            'pinned companion index' % INDEX_ENV)
+    return binding_for_libraries(load_index(raw), plain)

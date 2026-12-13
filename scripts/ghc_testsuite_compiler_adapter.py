@@ -84,6 +84,12 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import pixel_pkg_and_banner_compat as pkg_compat
 
+try:
+    import checked_c_companion as checked_c
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import checked_c_companion as checked_c
+
 PINNED_SOURCE = Path('/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source')
 PINNED_REV = '2c2ebfa8a18a017f023d3681efc98e6731281abd'
 GHC_CONFIG_SHA256 = 'ebcd7e709f6efe0cf149d7fd36fa8a99f4aa3763fd3b28a4015b391c6582ed08'
@@ -2739,7 +2745,9 @@ def _expand_response_args(argv: list[str], _stack: tuple = (),
 def compile_arguments(argv: list[str],
                       installed: object = None,
                       backpack_lane: bool = False,
-                      backpack_typecheck_lane: bool = False) -> list[str]:
+                      backpack_typecheck_lane: bool = False,
+                      checked_c_environ: Mapping[str, str] | None = None,
+                      checked_c_out: dict | None = None) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
 
     Sole exception: the exact ``-static`` / ``-fPIC`` native-linkage
@@ -2759,6 +2767,17 @@ def compile_arguments(argv: list[str],
     :func:`main` on a bound production boot jar) enables only the
     typecheck-only sub-shape (see Note [Back121 Backpack
     typecheck-only lane]); compile-mode rows are never rewritten.
+    ``checked_c_environ`` (production target only, gated in
+    :func:`main`) enables the checked-C companion lane: one explicitly
+    supplied ``.c`` positional in a real ``-o`` link recipe is validated
+    against the pinned index in :mod:`checked_c_companion` (exact
+    staged names+hashes), stripped from the forwarded Haskell argv,
+    and its plain basename plus the exact validated index path are
+    recorded in ``checked_c_out`` (``c_source``/``index``) for
+    :func:`main` to hand to the compiler after production-argv
+    translation; the compiler revalidates independently and no
+    binding env value is accepted or emitted. Without
+    ``checked_c_environ``, ``.c`` keeps the legacy refusal.
 
     Exact spelling allowlist only: the four hiefile-cluster spellings
     (the typecheck-only spelling, the two IDE-info spellings, and the
@@ -2931,7 +2950,8 @@ def compile_arguments(argv: list[str],
     lane; ``.c`` C companions refuse with a lane-naming message --
     there is no C toolchain lane on this JVM target, so a
     ``foreign import ccall`` companion can never link into the
-    packaged JAR -- and every other non-source positional keeps the
+    packaged JAR (the validated production checked-C lane above is
+    the sole exception) -- and every other non-source positional keeps the
     generic link-profile refusal; ``.lhs`` rides like ``.hs`` (see
     Note [W297 deterministic .lhs unlit lane]) since the installed
     CLI unlits it in-process, deterministically, with no external
@@ -2966,6 +2986,8 @@ def compile_arguments(argv: list[str],
     # the whole argv instead of the already-seen prefix.
     make_anywhere = '--make' in argv
     forwarded, sources = [], []
+    checked_c_seen, checked_c_binding = False, None
+    checked_c_source, checked_c_index = None, None
     output, make_seen, opt_seen = None, False, False
     compile_only = False
     unit_at_seen = False
@@ -3985,10 +4007,48 @@ def compile_arguments(argv: list[str],
             # and ``-no-hs-main`` still ride their own lanes; the
             # companion file itself never does. Fail closed, never
             # silently dropped.
-            raise AdapterError(
-                f'unsupported C companion source {arg!r}; no C toolchain '
-                'lane on this JVM target (foreign companions cannot link '
-                'into the packaged JAR)')
+            # Note [Adapter checked-C companion lane (production)]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # On the production ``exe:ghc`` route only
+            # (``checked_c_environ`` gated in :func:`main`), exactly
+            # one explicitly supplied ``.c`` positional rides instead:
+            # :mod:`checked_c_companion` validates it against the
+            # pinned immutable index (exact staged names+hashes, one
+            # signed-integral unsafe symbol), the token is stripped
+            # from the forwarded Haskell argv (no ``cc`` is ever
+            # invoked on the staging directory), and the plain
+            # basename plus exact validated index path are recorded
+            # for :func:`main` to append after ``production_argv``
+            # translation and set as ``GHC_JVM_TEST_C_INDEX`` so the
+            # compiler revalidates hashed .c+headers+image itself;
+            # no binding env value is accepted or emitted. Missing
+            # index, tampered staging, a second ``.c``, or any
+            # non-link profile refuses below/above; the legacy route
+            # keeps the refusal above byte for byte.
+            if checked_c_environ is None:
+                raise AdapterError(
+                    f'unsupported C companion source {arg!r}; no C toolchain '
+                    'lane on this JVM target (foreign companions cannot link '
+                    'into the packaged JAR)')
+            if checked_c_seen:
+                raise AdapterError(
+                    'checked-C companion lane takes exactly one .c source')
+            checked_c_seen = True
+            try:
+                # Explicit content comparison, exactly as before:
+                # binding_for load-validates the pinned index and
+                # requires staged name+SHA-256 equality. The returned
+                # binding is validation evidence only here; it is
+                # never recorded for emission (see Note above).
+                checked_c_binding = checked_c.binding_for(arg, checked_c_environ)
+                checked_c.validate_binding(checked_c_binding)
+            except checked_c.CheckedCError as error:
+                raise AdapterError(str(error)) from error
+            checked_c_source = arg
+            checked_c_index = checked_c_environ.get(checked_c.INDEX_ENV, '') \
+                if isinstance(checked_c_environ, Mapping) else ''
+            if not checked_c_index:
+                raise AdapterError('checked-C validated index path is missing')
         elif arg.endswith('.o') and (make_seen or unit_at_seen) \
                 and not compile_only and _is_working_dir_value(arg) \
                 and not any(c in arg for c in '\0\r\n'):
@@ -4047,8 +4107,22 @@ def compile_arguments(argv: list[str],
         pass
     elif len(sources) != 1 or output is None:
         raise AdapterError('initial link profile needs exactly one .hs source and explicit -o output')
+    if checked_c_seen and (compile_only or fno_code_seen or backpack_seen
+                           or unit_at_seen or output is None
+                           or len(sources) != 1):
+        # See Note [Adapter checked-C companion lane (production)]:
+        # the companion rides only a real link of exactly one Haskell
+        # source -- never -c, no-link --make, unit or Backpack lanes.
+        raise AdapterError(
+            'checked-C companion lane needs exactly one Haskell source '
+            'and an explicit -o link output')
     if output is not None and any(c in output for c in '\0\r\n'):
         raise AdapterError('invalid output path')
+    if checked_c_seen and checked_c_out is not None:
+        # No binding is recorded: only the validated plain .c
+        # basename and exact index path ride to :func:`main`.
+        checked_c_out['c_source'] = checked_c_source
+        checked_c_out['index'] = checked_c_index
     return forwarded if opt_seen else ['-O0', *forwarded]
 
 
@@ -4095,7 +4169,8 @@ def compiler_environment(environ: Mapping[str, str],
     excluded = {'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'JAVA_OPTIONS',
                 'JDK_ALTERNATE_VM', 'JRE_HOME', '_JAVA_SR_SIGNUM', '_JAVA_LAUNCHER_DEBUG', 'CLASSPATH',
                 'GHCRTS', 'GHC_PACKAGE_PATH', 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD',
-                'LD_LIBRARY_PATH', 'GHC_JVM_PROFILE', 'GHC_JVM_HOME', 'JAVA_HOME'}
+                'LD_LIBRARY_PATH', 'GHC_JVM_PROFILE', 'GHC_JVM_HOME', 'JAVA_HOME',
+                checked_c.BINDING_ENV, checked_c.INDEX_ENV}
     credentials = {'NIX_CONFIG', 'NIX_REMOTE', 'NPM_TOKEN', 'CARGO_REGISTRY_TOKEN'}
     result = {k: v for k, v in environ.items()
               if not matches_deny(k, DEFAULT_DENY_PATTERNS) and not deliberately_excluded(k.upper())
@@ -5442,12 +5517,19 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         # native GHC target (the real ``ghc`` binary, whose top level
         # owns Backpack elaboration) enables the gated shape; the
         # jar lane keeps the default lane refusal.
+        production = isinstance(target, InstalledTarget) \
+            and target.production_boot_jar is not None
+        checked_c_out: dict = {}
         forwarded = restore_no_link_make(
             args, compile_arguments(
                 args, installed=evidence,
                 backpack_lane=isinstance(target, NativeTarget),
-                backpack_typecheck_lane=isinstance(target, InstalledTarget)
-                and target.production_boot_jar is not None))
+                backpack_typecheck_lane=production,
+                # See Note [Adapter checked-C companion lane
+                # (production)]: only the production route may validate
+                # a .c companion; legacy/native keep its refusal.
+                checked_c_environ=env if production else None,
+                checked_c_out=checked_c_out))
         profile = _absolute(env.get(PROFILE_ENV, ''), PROFILE_ENV)
         if not profile.is_file():
             raise AdapterError('compiler sandbox profile is unavailable')
@@ -5498,6 +5580,25 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
                     or not all(isinstance(arg, str) for arg in translated):
                 raise AdapterError(
                     'production argv translation returned non-string arguments')
+            # Checked-C handoff (see Note [Adapter checked-C
+            # companion lane (production)]): never emit a binding env
+            # value. Only a validated companion appends its bare
+            # basename once at the end of the translated argv and
+            # sets the exact validated index path; the compiler
+            # revalidates hashed .c+headers+image from that index
+            # independently of this adapter. Ambient binding/index
+            # were stripped in compiler_environment above and stay
+            # stripped on every other recipe.
+            clean.pop(checked_c.BINDING_ENV, None)
+            if checked_c_out.get('c_source') is not None:
+                c_source, c_index = checked_c_out.get('c_source'), checked_c_out.get('index')
+                if not isinstance(c_source, str) or not c_source \
+                        or '/' in c_source or '\\' in c_source \
+                        or not c_source.endswith('.c') \
+                        or not isinstance(c_index, str) or not c_index:
+                    raise AdapterError('checked-C companion handoff is malformed')
+                translated = [*translated, c_source]
+                clean[checked_c.INDEX_ENV] = c_index
             sandbox_prefix = [SANDBOX, '-f', str(profile), str(target.compiler)]
             return run_compiler_and_forward([*sandbox_prefix, *translated], clean)
         _, prefix = compiler_exec(env, target, profile)

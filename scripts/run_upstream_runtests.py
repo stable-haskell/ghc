@@ -2922,6 +2922,88 @@ def apply_recipe_compiler_gate_to_staged_driver(staged_top):
     return 1
 
 
+# Note [Checked-C .c/.h copies into .run (staged driver rewrite)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream staging (``do_test`` in ``testlib.py``) links each fixture
+# file from its (here writable staged) source directory into the
+# per-test ``.run`` directory via ``link_or_copy_file(src, dst,
+# force_copy)`` with ``force_copy = opts.copy_files or
+# arch("wasm32")``, so by default the ``.run`` entries are symlinks
+# whose targets sit outside the ``.run`` cwd.  The checked-C adapter
+# correctly rejects such outward symlinks, so an approved ``.c``
+# companion (and the ``.h`` its ``.hs`` declaration includes, staged
+# by upstream's prefix collection) can never reach the compiler.
+# On the validated exe-ghc JAR route with ``GHC_JVM_TEST_C_INDEX``
+# set (:func:`checked_c_copy_gate_applies`), this gate rewrites that
+# single ``force_copy`` anchor in the *staged* driver copy only (same
+# discipline as the gates above: already-gated/absent/duplicated
+# anchor leaves the staged driver byte-identical, warned -- anchor
+# drift fails closed to the historical symlink behaviour, which the
+# adapter then refuses rather than silently accepting) to also force
+# copies for plain ``.c``/``.h`` regular input files.  Upstream
+# ``opts.copy_files`` and the ``wasm32`` arm are retained verbatim as
+# the leading terms, the index env is rechecked at staging time in
+# the driver, and every other source keeps the default symlink
+# behaviour; no fixture name is special-cased.
+TEST_C_INDEX_ENV = "GHC_JVM_TEST_C_INDEX"
+_CHECKED_C_COPY_PRISTINE_ANCHOR = (
+    '        force_copy = opts.copy_files or arch("wasm32")\n')
+_CHECKED_C_COPY_GATED_ANCHOR = (
+    '        force_copy = opts.copy_files or arch("wasm32") or '
+    '(bool(os.environ.get("GHC_JVM_TEST_C_INDEX")) and src.is_file() '
+    'and os.path.splitext(str(extra_file))[1] in (".c", ".h"))\n')
+
+
+def checked_c_copy_gate_applies(exe_ghc_value, env=None) -> bool:
+    """True only on the validated exe-ghc JAR route with a C index set.
+
+    ``exe_ghc_value`` is the non-empty validated route word from
+    :func:`validate_exe_ghc_route` (``""``/``None`` on every other
+    lane, including legacy jar lanes); the index env must carry a
+    non-blank word.  Any other shape keeps upstream staging untouched.
+    """
+    env = os.environ if env is None else env
+    raw = env.get(TEST_C_INDEX_ENV, "")
+    return bool(exe_ghc_value and isinstance(raw, str) and raw.strip())
+
+
+def apply_checked_c_copy_gate_to_staged_driver(staged_top):
+    """Force-copy ``.c``/``.h`` inputs in the staged driver (see Note).
+
+    Returns 1 when the staged ``driver/testlib.py`` was rewritten, 0
+    when left byte-identical (already gated, missing, or the pristine
+    anchor is absent/duplicated -- warned, never guessed).
+    """
+    path = Path(staged_top) / "driver" / "testlib.py"
+    if not path.is_file():
+        _warn("checked-c-copy gate: no staged driver at %s; .c/.h "
+              "inputs keep the historical symlink staging" % path)
+        return 0
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        _warn("checked-c-copy gate: cannot read %s: %s" % (path, exc))
+        return 0
+    if _CHECKED_C_COPY_GATED_ANCHOR in text:
+        return 0
+    if text.count(_CHECKED_C_COPY_PRISTINE_ANCHOR) != 1:
+        _warn("checked-c-copy gate: pristine force_copy anchor not "
+              "found exactly once in %s; leaving the staged driver "
+              "unchanged (fail closed)" % path)
+        return 0
+    if path.is_symlink():
+        path.unlink()
+    try:
+        path.chmod(path.stat().st_mode | stat.S_IWUSR)
+        path.write_text(text.replace(_CHECKED_C_COPY_PRISTINE_ANCHOR,
+                                     _CHECKED_C_COPY_GATED_ANCHOR, 1),
+                        encoding="utf-8")
+    except OSError as exc:
+        _warn("checked-c-copy gate: cannot rewrite %s: %s" % (path, exc))
+        return 0
+    return 1
+
+
 _HPC_ORACLE_GHC_PKG_RE = re.compile(
     r"/nix/store/[a-z0-9]{32}-[A-Za-z0-9._+\-]+"
     r"/e4-host-ghc/bin/ghc-pkg")
@@ -5966,6 +6048,12 @@ def main(argv=None) -> int:
         if is_jar_target(args.target) and \
                 apply_have_th_gate_to_staged_driver(staged):
             print("have-th-gate: staged req_th consults config.have_th")
+        # See Note [Checked-C .c/.h copies into .run]: only on the
+        # validated exe-ghc JAR route with the checked-C index set.
+        if checked_c_copy_gate_applies(exe_ghc) and \
+                apply_checked_c_copy_gate_to_staged_driver(staged):
+            print("checked-c-copy-gate: staged .c/.h inputs are copied "
+                  "into .run (opts.copy_files/wasm32 retained)")
         # See Note [Jar-lane pinned HPC host-tool run_command exemption]:
         # only on lanes that configure a target wrapper (the helper
         # itself re-checks the pinned absolute tool at run time).
@@ -5993,6 +6081,11 @@ def main(argv=None) -> int:
               "source-prefix normalisation is skipped (a writable tree "
               "is never mutated), so HasCallStack backtrace goldens "
               "fail as before")
+    if staged is None and checked_c_copy_gate_applies(exe_ghc):
+        _warn("checked-C exe-ghc lane without a staged copy: the "
+              ".c/.h copy gate is inert on a pristine driver (a "
+              "writable tree is never mutated), so .c/.h inputs keep "
+              "outward symlinks the adapter refuses")
     if staged is None and is_jar_target(args.target):
         _warn("jar lane without a staged copy: config.have_th=True "
               "is inert on a pristine driver (a writable tree is "

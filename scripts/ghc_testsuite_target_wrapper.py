@@ -983,16 +983,45 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
 # recipes and the test itself (TEST_HC_OPTS, TEST_HC, GHCRTS channel,
 # GHC_JVM_TEST_COMPILER/RUNTIME_PROFILE/VARIANT harness records, ...)
 # forward unchanged per the pinned shared-helper contract.
-HARNESS_ONLY_NAMES = frozenset({EMULATOR_ENV, TARGET_JVM_HEAP_ENV})
+#
+# Note [Checked-C env never reaches the guest as a binding]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``GHC_JVM_CHECKED_C_BINDING`` is compiler-only: the production
+# adapter derives it from the validated pinned index for exactly one
+# compile (see commit 80373f509) and no guest -- production JAR,
+# legacy JAR, or emulated ELF/PE -- may ever observe it, whatever
+# ambient/hostile spelling (any case) arrived in the wrapper env.
+# It therefore rides :data:`HARNESS_ONLY_NAMES` on every route.
+# ``GHC_JVM_TEST_C_INDEX`` is different: it is the Nix-provisioned
+# companions index the production RTS reads only when the guest
+# program explicitly compiled a checked ``ccall``, so it must reach
+# the validated production JAR guest (and only that guest). Every
+# other route -- legacy JAR, native-cross variant, emulator -- takes
+# the default, which strips it; :func:`main` opts in only after the
+# exe-ghc production binding validated. No argv flag is added and no
+# library is loaded by either variable here.
+CHECKED_C_BINDING_ENV = "GHC_JVM_CHECKED_C_BINDING"
+TEST_C_INDEX_ENV = "GHC_JVM_TEST_C_INDEX"
+HARNESS_ONLY_NAMES = frozenset({EMULATOR_ENV, TARGET_JVM_HEAP_ENV,
+                                CHECKED_C_BINDING_ENV})
 
 
-def child_environment(env: Mapping[str, str]) -> dict[str, str]:
-    """Preserve benign per-test variables; strip credentials and VM injection."""
+def child_environment(env: Mapping[str, str],
+                      *, production_jar: bool = False) -> dict[str, str]:
+    """Preserve benign per-test variables; strip credentials and VM injection.
+
+    The compiler-only checked-C binding is stripped on every route
+    (any case spelling). The checked-C index is forwarded only when
+    ``production_jar`` is set by :func:`main` for the validated
+    exe-ghc JAR route; the default (every other caller and route,
+    including the emulator lane) strips it fail-closed.
+    """
     return {key: value for key, value in env.items()
             if not matches_deny(key, DEFAULT_DENY_PATTERNS)
             and key.upper() not in INJECTION_NAMES
             and key.upper() not in CREDENTIAL_NAMES
             and key.upper() not in HARNESS_ONLY_NAMES
+            and (production_jar or key.upper() != TEST_C_INDEX_ENV)
             and not re.fullmatch(r"CARGO_REGISTRIES_.+_TOKEN", key.upper())
             and not key.upper().startswith(("DYLD_", "LD_"))}
 
@@ -1031,7 +1060,19 @@ def main(argv: Sequence[str] | None = None,
             _text, _state, marker_opts = _jar_scan(
                 target, want_manifest=True, want_marker=True)
             _require_manifest(_text, _state)
-            clean = child_environment(env)
+            # See Note [Checked-C env never reaches the guest as a
+            # binding]: only this validated production JAR route may
+            # forward the checked-C index value (exact env spelling
+            # preserved; the binding is stripped inside regardless).
+            # resolve_java above already proved this exact driver
+            # word, and check_variant_route already refused every
+            # native-cross variant, so a hostile ambient driver word
+            # cannot reach this opt-in without the real binding.
+            clean = child_environment(
+                env,
+                production_jar=(
+                    env.get(BACKEND_DRIVER_ENV, "") == BACKEND_DRIVER_EXE_GHC
+                    and env.get(VARIANT_ENV, "") not in NATIVE_BACKEND_VARIANTS))
             restore_python_signals()
             # Inherit fd 0/1/2, cwd and process group. Never spawn, pipe,
             # wait, normalize a status, select an entry, or add program
@@ -1055,6 +1096,8 @@ def main(argv: Sequence[str] | None = None,
             # the guest exit code and streams propagate exactly.
             check_native_arguments(program_args)
             emulator = resolve_emulator(target, kind, env)
+            # Default child_environment: neither checked-C variable
+            # reaches an emulated guest, whatever the ambient env says.
             clean = child_environment(env)
             restore_python_signals()
             exec_path = emulator
