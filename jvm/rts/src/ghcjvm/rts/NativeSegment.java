@@ -59,6 +59,21 @@ public final class NativeSegment implements AutoCloseable {
    * outside the single-capability guest contract.
    */
   private boolean closedPlain;
+  /**
+   * Owner-local wrapper provenance (weak234/237): an opaque token stamped
+   * by {@code MallocOps} exactly once when this owner is created for a
+   * registered Haskell adjustor stub (or borrows a live registered
+   * address), and never changed afterwards. Null for every ordinary
+   * owner. The token is lightweight -- registration generation id plus
+   * type descriptor only, never the registration entry or its callback
+   * payload -- and lives on the {@code Addr} owner itself, so after
+   * {@code freeHaskellFunPtr} removes the {@code ADJUSTOR_MAP} entry the
+   * stale handle is still recognisable as a (released) wrapper by
+   * registration identity, with no global tombstone, no root beyond the
+   * caller's own {@code Addr}, and no raw-address ABA: a reused address
+   * carries a different owner and a different generation id.
+   */
+  private volatile Object wrapperProvenance;
   private static final VarHandle VH_CLOSED;
   static {
     try {
@@ -201,6 +216,16 @@ public final class NativeSegment implements AutoCloseable {
 
   boolean isExternalBorrow() {
     return externalBorrow;
+  }
+
+  /** Stamp wrapper provenance once, before the stub {@code Addr} escapes (weak234). */
+  void stampWrapperProvenance(Object provenance) {
+    this.wrapperProvenance = provenance;
+  }
+
+  /** Owner-local wrapper provenance token, or null for ordinary owners (weak234). */
+  Object wrapperProvenance() {
+    return wrapperProvenance;
   }
 
   boolean isLibcHeapBorrow() {

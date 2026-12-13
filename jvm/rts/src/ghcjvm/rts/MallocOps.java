@@ -308,7 +308,7 @@ public final class MallocOps {
       // the mark is bookkeeping only; the fresh borrow below still owns.
     }
     java.lang.foreign.MemorySegment wide = grown.reinterpret(newSize);
-    return NativeSegment.borrowLibcHeap(wide).addr(0);
+    return borrowStampedLibcHeap(wide);
   }
 
   /**
@@ -358,9 +358,26 @@ public final class MallocOps {
     if (rawAddr == 0L) {
       return;
     }
-    AdjustorEntry entry = ADJUSTOR_MAP.remove(rawAddr);
+    // Weak237 identity-checked removal: a stale handle (stamped with a
+    // different registration id, or an unstamped owner that is not the
+    // registered stub owner) whose raw address was reused by a new
+    // registration must refuse here, never remove/free the new entry.
+    // The conditional remove then claims exactly the entry validated
+    // above, so a racing free/re-register between lookup and removal
+    // cannot be stolen either; the winning remover owns the frees below.
+    WrapperProvenance stamped = wrapperProvenanceOf(fp);
+    AdjustorEntry entry = ADJUSTOR_MAP.get(rawAddr);
     if (entry == null) {
       throw new IllegalStateException("REFUSED: freeHaskellFunPtr of unknown FunPtr");
+    }
+    if ((stamped != null && stamped.registrationId() != entry.registrationId())
+        || (stamped == null && fp.owner != entry.stubAddr().owner)) {
+      throw new IllegalStateException(
+          "REFUSED: freeHaskellFunPtr of stale FunPtr (registration identity mismatch)");
+    }
+    if (!ADJUSTOR_MAP.remove(rawAddr, entry)) {
+      throw new IllegalStateException(
+          "REFUSED: freeHaskellFunPtr of stale FunPtr (registration identity mismatch)");
     }
     try {
       StablePtrOps.free(entry.hptr());
@@ -372,6 +389,252 @@ public final class MallocOps {
     } catch (RuntimeException ignored) {
       // Arena already closed: the release above is the observable effect.
     }
+  }
+
+  /**
+   * Note [C finalizer Haskell wrapper prohibition]
+   *
+   * <p>GHC forbids a C finalizer from calling back into Haskell
+   * ({@code rts_lock} in the native RTS: {@code errorBelch} plus
+   * {@code stg_exit(EXIT_FAILURE)} when a task running finalizers
+   * re-enters). A registered Haskell {@code wrapper} adjustor used as a
+   * {@code Foreign.newForeignPtr} C finalizer (ffi020) would re-enter by
+   * construction, so {@link Weak} classifies it at attach time through
+   * {@link #wrapperCFinalizer}: a live registered adjustor whose descriptor
+   * is exactly the canonical C-finalizer form {@code vp} (flag 0) or
+   * {@code vpp} (env form) -- void return included -- is admitted for
+   * registration: registration is not the offence, and the prohibition
+   * fires only when the weak is
+   * actually finalized, through {@link #fatalCFinalizerCalledBack}, the
+   * same fatal path the upcall entry guard already used. The wrapper is
+   * never invoked: no native stub is called and no Haskell closure is
+   * entered on either path. Unknown, stale (released), and
+   * signature-incompatible wrapper addresses keep their existing
+   * fail-closed refusals.
+   *
+   * <p>The classification snapshot holds only the lightweight
+   * {@link WrapperProvenance} (registration id plus descriptor), never
+   * the {@link AdjustorEntry}: the registration entry itself stays held
+   * by {@link #ADJUSTOR_MAP} until release, and the snapshot neither
+   * pins the stable pointer nor retains the callback graph after it.
+   * Liveness is rechecked by registration-id identity against the map
+   * at attach (under the weak monitor), at pre-claim validation, and at
+   * the fatal arm, so a {@code freeHaskellFunPtr} racing registration or
+   * finalization linearizes either before the refusal or after a fatal
+   * arm that touches no native stub and derefs no stable pointer.
+   *
+   * <p>Weak234/237 owner-local provenance: {@link #createAdjustorStubDesc}
+   * stamps a lightweight {@link WrapperProvenance} token -- registration
+   * id plus type descriptor only, never the {@link AdjustorEntry}, its
+   * {@code hptr} or arena -- on the stub_addr's own {@link NativeSegment}
+   * owner before the {@code Addr} escapes. Release removes only the map
+   * entry (and closes the arena); the stamp stays with the owner, so
+   * {@link #wrapperCFinalizer} still recognises a released handle as a
+   * wrapper -- live or stale -- by registration id, without retaining the
+   * released callback graph. Native borrows of a live registered address
+   * (see {@code Addr.readAddrOffAddr#} and the borrow ingresses here) are
+   * stamped with that same lightweight identity, so aliases keep the
+   * signature and stale status of the original registration; and a known
+   * registered raw address classifies as a wrapper even when its owner is
+   * unstamped, never falling through to a generic native leg. A stale
+   * handle reused at the same raw address for a new registration (new
+   * owner, new id, new entry) never revives, and identity-checked removal
+   * in {@code freeHaskellFunPtr}/{@code freeAdjustorRawAddr} refuses to
+   * release the new registration. The stamp is retained only as long as
+   * some {@code Addr} retains the owner: no tombstone table, no
+   * additional root, no global growth.
+   */
+  static void fatalCFinalizerCalledBack(String prog) {
+    // P2-5: C may have run immediately before; mark then drain.
+    markCStdioDirty();
+    flushCStdioIfNeeded();
+    System.out.flush();
+    System.err.println(
+        prog
+            + ": error: a C finalizer called back into Haskell.\n"
+            + "   This was previously allowed, but is disallowed in GHC 6.10.2 and later.\n"
+            + "   To create finalizers that may call back into Haskell, use\n"
+            + "   Foreign.Concurrent.newForeignPtr instead of Foreign.newForeignPtr.");
+    System.err.flush();
+    System.exit(1);
+  }
+
+  /** Monotonic registration generations: same raw address, new id (weak237). */
+  private static final java.util.concurrent.atomic.AtomicLong NEXT_REGISTRATION_ID =
+      new java.util.concurrent.atomic.AtomicLong(1L);
+
+  /**
+   * Owner-local provenance token (weak234/237): stamped on the stub_addr's
+   * {@link NativeSegment} owner at registration and retained there after
+   * release, so a stale handle still resolves to its exact registration
+   * identity. Lightweight by construction -- a primitive generation id
+   * and the immutable descriptor string only, never the entry, its
+   * stable-pointer carrier, arena, or stub Addr -- so retaining a fence
+   * cannot retain the released callback graph. Held opaquely by the
+   * owner; only {@code MallocOps} reads it.
+   */
+  private record WrapperProvenance(long registrationId, String typeDesc) {}
+
+  /**
+   * Snapshot of a registered adjustor seen as a C finalizer (see Note
+   * above). Only the lightweight {@link WrapperProvenance} stays
+   * encapsulated in this package-private snapshot: {@link Weak} retains
+   * the snapshot and asks it the signature/liveness questions, never an
+   * untyped entry handle and never the callback payload.
+   */
+  static final class WrapperCFinalizer {
+    private final WrapperProvenance provenance;
+    private final boolean signatureOk;
+
+    WrapperCFinalizer(WrapperProvenance provenance, boolean signatureOk) {
+      this.provenance = provenance;
+      this.signatureOk = signatureOk;
+    }
+
+    boolean signatureOk() {
+      return signatureOk;
+    }
+
+    /** Registration-id liveness recheck against {@link #ADJUSTOR_MAP}. */
+    boolean isLiveFor(Addr fp) {
+      return isWrapperLiveFor(fp, provenance);
+    }
+  }
+
+  /**
+   * Classify {@code fp} as a Haskell wrapper C finalizer: a live registered
+   * adjustor, or a stamped-but-released one (weak234/237 owner-local
+   * provenance, whose snapshot {@code Weak} refuses as stale at attach).
+   * A known registered raw address classifies from its live entry even
+   * when the owner's stamp is absent, and the borrow is then stamped with
+   * that entry's lightweight identity -- a known wrapper address never
+   * answers null, so it can never fall through to the caller's generic
+   * native leg. Only ordinary unstamped unknown addresses answer null
+   * (they keep the caller's existing legs). Registration-id identity
+   * checks mirror {@link #parseAdjustorRequest} so a stale handle reused
+   * at the same raw address for a different stub never classifies as live.
+   * {@code signatureOk} holds only for the canonical
+   * C-finalizer descriptors, return lane included: exactly {@code vp}
+   * (flag 0: {@code void (void*)}) or {@code vpp} (env form:
+   * {@code void (void*, void*)}). A non-void return ({@code pp},
+   * {@code lp}) or any other lane/arity shape is incompatible.
+   */
+  static WrapperCFinalizer wrapperCFinalizer(Addr fp, long flag) {
+    if (fp == null || fp.profile() != Addr.Profile.NATIVE) {
+      return null;
+    }
+    // Weak234/237: consult the owner-local stamp first (no native deref,
+    // so a released handle whose arena is already closed still
+    // classifies). A stamped owner was a wrapper registration; the
+    // snapshot below carries its lightweight identity whether or not
+    // release has since removed it from ADJUSTOR_MAP, and Weak's attach
+    // recheck refuses it as stale before any generic allowUserFfi native
+    // admission. An unstamped owner at a known registered raw address
+    // derives the live entry's identity (and is stamped with it), while
+    // ordinary unstamped unknown addresses keep their existing legs.
+    WrapperProvenance stamped = wrapperProvenanceOf(fp);
+    final long rawAddr;
+    try {
+      rawAddr = toNativeAddress(fp).address();
+    } catch (RuntimeException badCarrier) {
+      return stamped == null
+          ? null
+          : new WrapperCFinalizer(stamped, wrapperSignatureOk(stamped.typeDesc(), flag));
+    }
+    if (rawAddr == 0L) {
+      return stamped == null
+          ? null
+          : new WrapperCFinalizer(stamped, wrapperSignatureOk(stamped.typeDesc(), flag));
+    }
+    AdjustorEntry entry = ADJUSTOR_MAP.get(rawAddr);
+    if (entry == null) {
+      // Released (entry gone): only the stamped registration counts.
+      return stamped == null
+          ? null
+          : new WrapperCFinalizer(stamped, wrapperSignatureOk(stamped.typeDesc(), flag));
+    }
+    if (stamped != null) {
+      // Stamped handle at a live raw address: its own registration id
+      // decides -- a mismatch is the ABA old generation, refused stale.
+      return new WrapperCFinalizer(stamped, wrapperSignatureOk(stamped.typeDesc(), flag));
+    }
+    WrapperProvenance live = provenanceOf(entry);
+    stampKnownWrapper(fp.owner, rawAddr);
+    return new WrapperCFinalizer(live, wrapperSignatureOk(live.typeDesc(), flag));
+  }
+
+  /** Canonical C-finalizer descriptor check, return lane included (see Note above). */
+  private static boolean wrapperSignatureOk(String desc, long flag) {
+    return desc != null && desc.equals(flag == 0L ? "vp" : "vpp");
+  }
+
+  /** Lightweight provenance of a registered entry (id + descriptor only). */
+  private static WrapperProvenance provenanceOf(AdjustorEntry entry) {
+    return new WrapperProvenance(entry.registrationId(), entry.typeDesc());
+  }
+
+  /** Registration identity stamped on {@code fp}'s owner, or null for ordinary owners. */
+  private static WrapperProvenance wrapperProvenanceOf(Addr fp) {
+    if (fp == null || !(fp.owner instanceof NativeSegment seg)) {
+      return null;
+    }
+    Object prov = seg.wrapperProvenance();
+    return prov instanceof WrapperProvenance wp ? wp : null;
+  }
+
+  /**
+   * Stamp a fresh native borrow of a live registered wrapper address
+   * with that registration's lightweight identity (weak237), so the
+   * alias keeps the original signature and stale status. No-op for
+   * ordinary owners, already-stamped owners, and unknown addresses.
+   * Package-private for the {@code Addr.readAddrOffAddr#} ingress.
+   */
+  static void stampKnownWrapper(Object owner, long rawAddr) {
+    if (rawAddr == 0L || !(owner instanceof NativeSegment seg) || seg.wrapperProvenance() != null) {
+      return;
+    }
+    AdjustorEntry entry = ADJUSTOR_MAP.get(rawAddr);
+    if (entry != null) {
+      seg.stampWrapperProvenance(provenanceOf(entry));
+    }
+  }
+
+  /** Borrow an external segment as an Addr, stamped when it names a live wrapper. */
+  private static Addr borrowStampedExternal(java.lang.foreign.MemorySegment seg) {
+    NativeSegment ns = NativeSegment.borrowExternal(seg);
+    stampKnownWrapper(ns, seg.address());
+    return ns.addr(0);
+  }
+
+  /** Borrow a libc-heap segment as an Addr, stamped when it names a live wrapper. */
+  private static Addr borrowStampedLibcHeap(java.lang.foreign.MemorySegment seg) {
+    NativeSegment ns = NativeSegment.borrowLibcHeap(seg);
+    stampKnownWrapper(ns, seg.address());
+    return ns.addr(0);
+  }
+
+  /** Registration-id liveness recheck for a {@link WrapperCFinalizer} snapshot. */
+  private static boolean isWrapperLiveFor(Addr fp, WrapperProvenance provenance) {
+    if (fp == null || provenance == null) {
+      return false;
+    }
+    // Owner stamp identity first: the handle must be the very registration
+    // it claims, so a released or address-reused twin never reads live.
+    WrapperProvenance stamped = wrapperProvenanceOf(fp);
+    if (stamped == null || stamped.registrationId() != provenance.registrationId()) {
+      return false;
+    }
+    final long rawAddr;
+    try {
+      rawAddr = toNativeAddress(fp).address();
+    } catch (RuntimeException badCarrier) {
+      return false;
+    }
+    if (rawAddr == 0L) {
+      return false;
+    }
+    AdjustorEntry entry = ADJUSTOR_MAP.get(rawAddr);
+    return entry != null && entry.registrationId() == provenance.registrationId();
   }
 
   // Note [Safe adjustor request]
@@ -2451,7 +2714,7 @@ public final class MallocOps {
     long known = knownLibcHeapSize(cleanSym, args, startIdx);
     java.lang.foreign.MemorySegment wide =
         seg.reinterpret(known < 0L ? Long.MAX_VALUE : known);
-    Addr out = NativeSegment.borrowLibcHeap(wide).addr(0);
+    Addr out = borrowStampedLibcHeap(wide);
     if ("realloc".equals(cleanSym) && args != null && startIdx < args.length) {
       Object oldArg = args[startIdx];
       if (oldArg instanceof Addr oldAddr && oldAddr.owner instanceof NativeSegment oldSeg) {
@@ -4771,7 +5034,11 @@ public final class MallocOps {
       new java.util.concurrent.ConcurrentHashMap<>();
 
   private record AdjustorEntry(
-      Object hptr, String typeDesc, java.lang.foreign.Arena arena, Addr stubAddr) {}
+      Object hptr,
+      String typeDesc,
+      java.lang.foreign.Arena arena,
+      Addr stubAddr,
+      long registrationId) {}
 
   private static final java.util.concurrent.ConcurrentHashMap<Long, AdjustorEntry> ADJUSTOR_MAP =
       new java.util.concurrent.ConcurrentHashMap<>();
@@ -5812,7 +6079,7 @@ public final class MallocOps {
         if (provenance != null) {
           yield provenance;
         }
-        yield NativeSegment.borrowExternal(seg.reinterpret(Long.MAX_VALUE)).addr(0);
+        yield borrowStampedExternal(seg.reinterpret(Long.MAX_VALUE));
       }
       default -> throw new IllegalStateException("REFUSED: unsupported FFI result rep " + rep);
     };
@@ -7785,8 +8052,23 @@ public final class MallocOps {
       }
       AdjustorEntry adj = ADJUSTOR_MAP.get(targetSeg.address());
       if (adj != null) {
+        // Weak237: a stamped handle of an older generation at this reused
+        // raw address must not invoke the new registration's closure.
+        WrapperProvenance stamped =
+            args[0] instanceof Addr target ? wrapperProvenanceOf(target) : null;
+        if (stamped != null && stamped.registrationId() != adj.registrationId()) {
+          throw new IllegalStateException(
+              "REFUSED: <dynamic> call through a stale wrapper FunPtr"
+                  + " (registration identity mismatch)");
+        }
         return invokeForeignExport(
             StablePtrOps.deRef(adj.hptr()), rawArgReps, startIdx, resRep, args);
+      }
+      if (args[0] instanceof Addr target && wrapperProvenanceOf(target) != null) {
+        // Stamped-but-released wrapper: never a generic downcall fallback.
+        throw new IllegalStateException(
+            "REFUSED: <dynamic> call through a stale wrapper FunPtr"
+                + " (released before call)");
       }
       java.lang.foreign.MemoryLayout[] paramLayouts = new java.lang.foreign.MemoryLayout[arity];
       for (int i = 0; i < arity; i++) {
@@ -8438,7 +8720,18 @@ public final class MallocOps {
     Addr stubAddr = allocateUpcallStubInArena(hptr, true, typeDesc, arena);
     long rawAddr = toNativeAddress(stubAddr).address();
     if (rawAddr != 0L) {
-      ADJUSTOR_MAP.put(rawAddr, new AdjustorEntry(hptr, typeDesc, arena, stubAddr));
+      AdjustorEntry entry =
+          new AdjustorEntry(
+              hptr, typeDesc, arena, stubAddr, NEXT_REGISTRATION_ID.getAndIncrement());
+      // Weak234/237: stamp lightweight owner-local provenance (generation
+      // id + descriptor, never the entry) before the Addr escapes, so
+      // release (map removal in freeHaskellFunPtr) cannot erase the
+      // registration identity from the handle itself, and retaining the
+      // stamp cannot retain the callback graph.
+      if (stubAddr.owner instanceof NativeSegment seg) {
+        seg.stampWrapperProvenance(provenanceOf(entry));
+      }
+      ADJUSTOR_MAP.put(rawAddr, entry);
     }
     return stubAddr;
   }
@@ -8519,7 +8812,7 @@ public final class MallocOps {
   }
 
   private static void freeAdjustorStub(Addr fp) {
-    freeAdjustorRawAddr(toNativeAddress(fp).address());
+    freeAdjustorRawAddr(toNativeAddress(fp).address(), wrapperProvenanceOf(fp));
   }
 
   /**
@@ -8748,10 +9041,29 @@ public final class MallocOps {
 
   @SuppressWarnings("unused")
   private static void freeAdjustorRawAddr(long rawAddr) {
+    freeAdjustorRawAddr(rawAddr, null);
+  }
+
+  /**
+   * Identity-checked raw release (weak237): when {@code expected} is known
+   * (the {@code Addr}-carrying leg), only the entry with that registration
+   * id may be removed -- a stale generation at a reused raw address stays
+   * registered. The raw C-stub leg knows no generation, so it claims
+   * exactly the entry it looked up via conditional remove; a racing
+   * free/re-register between lookup and removal then loses here instead
+   * of releasing the new registration, and the winning remover owns the
+   * frees. Unknown addresses keep the exact prior silent no-op.
+   */
+  private static void freeAdjustorRawAddr(long rawAddr, WrapperProvenance expected) {
     if (rawAddr == 0L) {
       return;
     }
-    AdjustorEntry entry = ADJUSTOR_MAP.remove(rawAddr);
+    AdjustorEntry entry = ADJUSTOR_MAP.get(rawAddr);
+    if (entry == null
+        || (expected != null && expected.registrationId() != entry.registrationId())
+        || !ADJUSTOR_MAP.remove(rawAddr, entry)) {
+      return;
+    }
     if (entry != null) {
       try {
         StablePtrOps.free(entry.hptr());
@@ -8879,10 +9191,9 @@ public final class MallocOps {
         Addr ptrAddr =
             addrBits == 0L
                 ? Addr.nullAddr()
-                : NativeSegment.borrowExternal(
-                        java.lang.foreign.MemorySegment.ofAddress(addrBits)
-                            .reinterpret(Long.MAX_VALUE))
-                    .addr(0);
+                : borrowStampedExternal(
+                    java.lang.foreign.MemorySegment.ofAddress(addrBits)
+                        .reinterpret(Long.MAX_VALUE));
         boxedArgs[i] = new Con.R1(BOXED_PTR_INFO, ptrAddr);
       } else {
         long wordBits =
@@ -9076,10 +9387,9 @@ public final class MallocOps {
             ptrPayload = Addr.nullAddr();
           } else {
             ptrPayload =
-                NativeSegment.borrowExternal(
-                        java.lang.foreign.MemorySegment.ofAddress(n.longValue())
-                            .reinterpret(Long.MAX_VALUE))
-                    .addr(0);
+                borrowStampedExternal(
+                    java.lang.foreign.MemorySegment.ofAddress(n.longValue())
+                        .reinterpret(Long.MAX_VALUE));
           }
         } else {
           ptrPayload = Addr.nullAddr();
@@ -9108,9 +9418,8 @@ public final class MallocOps {
       long bits = unboxUpcallWord(resClosure);
       return bits == 0L
           ? Addr.nullAddr()
-          : NativeSegment.borrowExternal(
-                  java.lang.foreign.MemorySegment.ofAddress(bits).reinterpret(Long.MAX_VALUE))
-              .addr(0);
+          : borrowStampedExternal(
+              java.lang.foreign.MemorySegment.ofAddress(bits).reinterpret(Long.MAX_VALUE));
     }
     return Long.valueOf(unboxUpcallWord(resClosure));
   }
@@ -9812,19 +10121,7 @@ public final class MallocOps {
     // W29M: the static depth probe skips the ThreadLocal lookup on the
     // steady path (zero while no C finalizer is in flight anywhere).
     if (C_FINALIZER_DEPTH.get() != 0 && Boolean.TRUE.equals(IN_C_FINALIZER.get())) {
-      String prog = subSched.programName != null ? subSched.programName : "ghc-jvm";
-      // P2-5: a C finalizer ran immediately before; mark then drain.
-      markCStdioDirty();
-      flushCStdioIfNeeded();
-      System.out.flush();
-      System.err.println(
-          prog
-              + ": error: a C finalizer called back into Haskell.\n"
-              + "   This was previously allowed, but is disallowed in GHC 6.10.2 and later.\n"
-              + "   To create finalizers that may call back into Haskell, use\n"
-              + "   Foreign.Concurrent.newForeignPtr instead of Foreign.newForeignPtr.");
-      System.err.flush();
-      System.exit(1);
+      fatalCFinalizerCalledBack(subSched.programName != null ? subSched.programName : "ghc-jvm");
     }
     // W21-4: outermost callback reuses the carrier pool fiber; a nested
     // re-entrant callback observes inUse and takes the exact legacy path.

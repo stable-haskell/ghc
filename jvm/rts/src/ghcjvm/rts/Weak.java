@@ -67,7 +67,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@code &backtraceFree}), the pinned libc {@code &free} address
  * ({@link MallocOps#finalizerFreeAddress}, materialized unconditionally for
  * {@code newForeignPtr free p}), or — under {@code ghcjvm.allowUserFfi} — any
- * {@code NATIVE} function address; every other unknown, data, or malformed
+ * unstamped {@code NATIVE} function address (stamped released wrappers are
+ * refused stale first, weak234); every other unknown, data, or malformed
  * function address is refused. Flag 0 (one-pointer call {@code fptr(ptr)})
  * is admitted for every admitted shape; a nonzero flag (two-pointer call
  * {@code fptr(env, ptr)}, the {@code addForeignPtrFinalizerEnv} form) is
@@ -75,6 +76,16 @@ import java.util.concurrent.atomic.AtomicInteger;
  * for the no-libdw tokens, as is a malformed {@code ptr} or {@code env}.
  * Synchronous C calls preserve both errno channels by construction (the
  * callees never touch errno) and are covered by {@code WeakCheck}.
+ *
+ * <p>A live registered Haskell {@code wrapper} adjustor whose descriptor
+ * is exactly {@code vp} or {@code vpp} (void return included) is admitted
+ * at attach
+ * (registration is lawful) with its entry snapshot frozen on the
+ * {@link CFinalizer}; actually finalizing it never invokes the stub and
+ * instead takes the fatal GHC prohibition path (see Note [C finalizer
+ * Haskell wrapper prohibition] in {@code MallocOps}). Unknown, stale, and
+ * signature-incompatible wrapper addresses keep their fail-closed
+ * refusals at attach, validation, and run.
  *
  * <p>Registry: strong administrative retention of every created wrapper until
  * it is swept after death. Retention here is explicitly {@code NON-semantic}:
@@ -271,12 +282,35 @@ public final class Weak {
     public final Addr ptr;
     public final long flag;
     public final Addr env;
+    /**
+     * Registered-adjustor snapshot when {@code fp} is a live Haskell
+     * {@code wrapper} (see Note [C finalizer Haskell wrapper prohibition]
+     * in {@code MallocOps}), else null. Administrative retention only: the
+     * snapshot keeps that registration reachable until this finalizer is
+     * dropped at its claim; it is never a semantic root and no stable pin
+     * is taken or leaked. The entry identity stays encapsulated in the
+     * snapshot, so this field is private with package-private accessors.
+     */
+    private final MallocOps.WrapperCFinalizer wrapper;
 
     CFinalizer(Addr fp, Addr ptr, long flag, Addr env) {
+      this(fp, ptr, flag, env, null);
+    }
+
+    CFinalizer(Addr fp, Addr ptr, long flag, Addr env, MallocOps.WrapperCFinalizer wrapper) {
       this.fp = fp;
       this.ptr = ptr;
       this.flag = flag;
       this.env = env;
+      this.wrapper = wrapper;
+    }
+
+    boolean hasWrapper() {
+      return wrapper != null;
+    }
+
+    MallocOps.WrapperCFinalizer wrapper() {
+      return wrapper;
     }
   }
 
@@ -938,6 +972,23 @@ public final class Weak {
         + " call (no general FFI)");
   }
 
+  /** Cold refusal arm for {@link #addC}: a live registered wrapper whose descriptor
+   * is not exactly {@code vp}/{@code vpp} (void return included) is refused at
+   * attach, preserving the signature refusal (see Note [C finalizer Haskell
+   * wrapper prohibition] in {@code MallocOps}). */
+  private static int faultAddCWrapperSignature(Fiber f) {
+    return f.fault("REFUSED: addCFinalizerToWeak# Haskell wrapper FunPtr signature"
+        + " is incompatible with a C finalizer call");
+  }
+
+  /** Cold refusal arm for {@link #addC}: the wrapper registration was released
+   * between classification and the attach recheck under the instance
+   * monitor (its {@code freeHaskellFunPtr} linearized first). */
+  private static int faultAddCWrapperStale(Fiber f) {
+    return f.fault("REFUSED: addCFinalizerToWeak# Haskell wrapper FunPtr is stale"
+        + " (released before registration)");
+  }
+
   /**
    * Cold attach staging for {@link #addC} (B3): the newest-first prepend plus
    * the lone-scalar spill, out of line so the hot claim body stays small
@@ -946,11 +997,12 @@ public final class Weak {
    * surgery with no interleaving attach. Behavior-identical newest-first
    * order on every shape.
    */
-  private static void attachLocked(Weak w, Addr fn, Addr parg, long flag, Addr earg) {
+  private static void attachLocked(
+      Weak w, Addr fn, Addr parg, long flag, Addr earg, MallocOps.WrapperCFinalizer wrapper) {
     // W29AN: a lone finalizer stays scalar (no deque, no table); the
     // second attach spills the older scalar behind the new head, keeping
     // newest-first order.
-    CFinalizer c = new CFinalizer(fn, parg, flag, earg);
+    CFinalizer c = new CFinalizer(fn, parg, flag, earg, wrapper);
     if (w.cFinalizers != null) {
       w.cFinalizers.addFirst(c);
     } else if (w.singleC != null) {
@@ -967,9 +1019,11 @@ public final class Weak {
   /**
    * {@code addCFinalizerToWeak#}: serialize against the death claim. Dead
    * reports {@code w[0]=0} without prepending; live prepends newest-first and
-   * reports {@code w[0]=1}. Only the two no-libdw one-pointer finalizers with
-   * flag 0 are admitted; everything else fails closed. Success paths clear
-   * stale {@code r[]} lanes (M1 owner duty); pass service stays
+   * reports {@code w[0]=1}. The two no-libdw one-pointer finalizers with
+   * flag 0, the pinned {@code &free} forms, allowUserFfi native forms, and
+   * live registered Haskell wrappers with a C-finalizer-compatible
+   * signature are admitted; everything else fails closed. Success paths
+   * clear stale {@code r[]} lanes (M1 owner duty); pass service stays
    * coordinator-owned.
    */
   public static int addC(Fiber f, Object fp, Object ptr, long flag, Object env, Object weak) {
@@ -999,19 +1053,47 @@ public final class Weak {
     boolean pinnedFree =
         !isPoolRelease(fn) && !isBacktraceFree(fn) && !userNativeCFin
             && MallocOps.isPinnedFreeAddress(fn);
-    if (!isPoolRelease(fn) && !isBacktraceFree(fn) && !pinnedFree && !userNativeCFin) {
+    // Registered Haskell wrapper (ffi020): registration itself is lawful;
+    // only actual finalization re-enters Haskell and is prohibited there
+    // (see Note [C finalizer Haskell wrapper prohibition] in MallocOps).
+    // A signature-incompatible live wrapper is refused here instead.
+    // Weak234: a stamped-but-released wrapper also classifies here (owner-
+    // local provenance survives map removal), so the stale recheck below
+    // refuses it before the generic userNativeCFin leg can admit it.
+    MallocOps.WrapperCFinalizer wrapperFin = MallocOps.wrapperCFinalizer(fn, flag);
+    if (wrapperFin != null && !wrapperFin.signatureOk()) {
+      return faultAddCWrapperSignature(f);
+    }
+    boolean wrapperOk = wrapperFin != null;
+    if (!isPoolRelease(fn)
+        && !isBacktraceFree(fn)
+        && !pinnedFree
+        && !userNativeCFin
+        && !wrapperOk) {
       return faultAddCUnknown(f);
     }
-    if (flag != 0 && !userNativeCFin && !pinnedFree) {
+    if (flag != 0 && !userNativeCFin && !pinnedFree && !wrapperOk) {
       return faultAddCFlag(f);
     }
+    boolean wrapperStale = false;
     synchronized (w) {
       if (w.stateAcquire() == DEAD) {
         f.w[0] = 0;
         clearStaleRefs(f);
         return Abi.RETURN;
       }
-      attachLocked(w, fn, parg, flag, earg);
+      // Registration/release race: a freeHaskellFunPtr that linearized
+      // after classification but before this attach wins; the entry
+      // identity recheck under the instance monitor refuses the stale
+      // snapshot instead of attaching a dead registration.
+      if (wrapperOk && !wrapperFin.isLiveFor(fn)) {
+        wrapperStale = true;
+      } else {
+        attachLocked(w, fn, parg, flag, earg, wrapperOk ? wrapperFin : null);
+      }
+    }
+    if (wrapperStale) {
+      return faultAddCWrapperStale(f);
     }
     f.w[0] = 1;
     clearStaleRefs(f);
@@ -1259,6 +1341,24 @@ public final class Weak {
   static void runCFinalizers(List<CFinalizer> due) {
     for (CFinalizer c : due) {
       try {
+        // Registered Haskell wrapper: actually finalizing it would call
+        // back into Haskell from a C finalizer, which GHC prohibits.
+        // Never invoke the stub; take the existing fatal path (exact
+        // diagnostic, process status 1) instead. A registration released
+        // since attach is stale and refuses without invocation. This arm
+        // precedes the user-native leg so an adjustor stub is never
+        // downcalled even under ghcjvm.allowUserFfi.
+        if (c.hasWrapper()) {
+          if (!c.wrapper().isLiveFor(c.fp)) {
+            throw new IllegalStateException(
+                "REFUSED: Weak C finalizer Haskell wrapper FunPtr is stale"
+                    + " (released before finalization)");
+          }
+          String prog = Main.activeProgramName;
+          MallocOps.fatalCFinalizerCalledBack(
+              prog == null || prog.isEmpty() ? "ghc-jvm" : prog);
+          continue;
+        }
         // W34AD: pure field read first (see addC).
         if (c.fp.profile() == Addr.Profile.NATIVE
             && Boolean.getBoolean("ghcjvm.allowUserFfi")) {
@@ -1298,6 +1398,18 @@ public final class Weak {
    */
   static void validateCFinalizers(List<CFinalizer> due) {
     for (CFinalizer c : due) {
+      // Registered Haskell wrapper: admitted (the prohibition fires at
+      // run time, never here), unless its registration was released
+      // since attach -- a stale snapshot refuses pre-claim exactly like
+      // any other invalid finalizer, leaving the weak LIVE.
+      if (c.hasWrapper()) {
+        if (!c.wrapper().isLiveFor(c.fp)) {
+          throw new IllegalStateException(
+              "REFUSED: Weak C finalizer Haskell wrapper FunPtr is stale"
+                  + " (released before finalization)");
+        }
+        continue;
+      }
       // W34AD: pure field read first (see addC).
       if (c.fp.profile() == Addr.Profile.NATIVE
           && Boolean.getBoolean("ghcjvm.allowUserFfi")) {

@@ -564,9 +564,15 @@ public final class Addr {
       // allowUserFfi as NATIVE external borrows (never pure); pure-only
       // owners still refuse even under allowUserFfi.
       if (Boolean.getBoolean("ghcjvm.allowUserFfi") && src.isNativeTouched()) {
-        return NativeSegment.borrowExternal(
-                MemorySegment.ofAddress(bits).reinterpret(Long.MAX_VALUE))
-            .addr(0);
+        // Weak237: a live registered wrapper address borrowed here keeps
+        // that registration's lightweight identity (id + descriptor), so
+        // the alias classifies with the original signature and stale
+        // status -- never as an ordinary unstamped native address.
+        NativeSegment borrowed =
+            NativeSegment.borrowExternal(
+                MemorySegment.ofAddress(bits).reinterpret(Long.MAX_VALUE));
+        MallocOps.stampKnownWrapper(borrowed, bits);
+        return borrowed.addr(0);
       }
       throw coldRefusedAt("REFUSED: readAddrOffAddr# unregistered pointer cell at ", at);
     }
