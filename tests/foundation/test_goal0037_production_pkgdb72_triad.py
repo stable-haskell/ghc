@@ -63,3 +63,35 @@ class OracleDb(unittest.TestCase):
         result = self.make("check-tools")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("package database", result.stderr)
+
+    def linker(self, install_name, *args):
+        # ghc-internal's package registration names iconv without a
+        # library directory. The compiler itself carries the pinned path.
+        self.script(self.top / "bin/otool",
+                    f'test "$1" = -L && test "$2" = "{self.g}" || exit 1\n'
+                    f'echo "    {install_name} (compatibility version 7.0.0)"')
+        mk = self.top / "probe.mk"
+        mk.write_text('probe:\n\t@printf "%s\\n" "$$NIX_LDFLAGS"\n')
+        return self.make("-f", str(mk), "probe", *args)
+
+    def test_regression_split_oracle_supplies_missing_iconv_dir(self):
+        folder = self.top / "pinned-libiconv/lib"
+        folder.mkdir(parents=True)
+        (folder / "libiconv.dylib").touch()
+        result = self.linker(folder / "libiconv.2.dylib")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"-L{folder}", result.stdout.split())
+
+    def test_positive_iconv_retains_caller_flags(self):
+        folder = self.top / "iconv"
+        folder.mkdir()
+        (folder / "libiconv.dylib").touch()
+        result = self.linker(folder / "libiconv.dylib", "NIX_LDFLAGS=-L/other")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.split(), [f"-L{folder}", "-L/other"])
+
+    def test_negative_never_guess_iconv_from_another_library(self):
+        for name in ("libcharset.dylib", "libiconv.dylib.bak", "libiconv.2.dylib"):
+            result = self.linker(self.top / name, "NIX_LDFLAGS=-L/other")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.split(), ["-L/other"])

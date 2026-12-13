@@ -112,6 +112,21 @@ ifneq ($(ORACLE_PKG),)
 GHC_PKG := $(or $(GHC_PKG_914_ENV),$(ORACLE_PKG))
 ORACLE_DB := $(STAGE1_LIBDIR)/package.conf.d
 ORACLE_DB_FLAG := --package-db=$(ORACLE_DB)
+# Note [Darwin oracle iconv]
+# The split oracle registers ghc-internal with -liconv but no search
+# directory. Reuse the library already linked into that exact GHC.
+# A different store generation (or the host SDK) can have another ABI.
+# Leave ordinary bindists, system libraries and other platforms alone.
+ifeq ($(UNAME_S),Darwin)
+ORACLE_ICONV_DYLIB := $(shell timeout 10 otool -L "$(GHC)" 2>/dev/null | awk '$$1 ~ /^\/.*\/libiconv(\.[0-9]+)*\.dylib$$/ { print $$1; exit }')
+ifneq ($(ORACLE_ICONV_DYLIB),)
+ORACLE_ICONV_DIR := $(patsubst %/,%,$(dir $(ORACLE_ICONV_DYLIB)))
+ifneq ($(wildcard $(ORACLE_ICONV_DIR)/libiconv.dylib),)
+override NIX_LDFLAGS := $(strip -L$(ORACLE_ICONV_DIR) $(NIX_LDFLAGS))
+export NIX_LDFLAGS
+endif
+endif
+endif
 endif
 STAGE1_GHC_PKG := $(GHC_PKG)
 # Per-package symlink farms (one .cabal per directory): cabal refuses
@@ -129,7 +144,7 @@ STAGE_SRC := $(BUILD)/stage-src
 # symlink farm, or PATH ghc is ever substituted for stage1 ghc. All
 # pass --disable-shared: with a bare nix-store GHC (no nix-develop
 # wrapper LDFLAGS) linking dyn libs fails `ld: library not found for
-# -liconv`; the single exe:ghc links the vanilla ghc libraries fine.
+# -liconv`. See also Note [Darwin oracle iconv] for static Haskell builds.
 #
 # Note [Stage2 self-host]
 # ~~~~~~~~~~~~~~~~~~~~~~~
