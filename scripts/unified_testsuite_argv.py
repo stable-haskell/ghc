@@ -46,6 +46,11 @@ _FRONTEND_F = frozenset({
     "-funbox-small-strict-fields",
     "-haddock", "-ddump-parsed",
     "-ddump-types",
+    "-ddump-deriv", "-ddump-dmdanal", "-ddump-ds",
+    "-ddump-exitify", "-ddump-parsed-ast", "-ddump-prep",
+    "-ddump-rn", "-ddump-rn-ast", "-ddump-rule-firings",
+    "-ddump-rule-rewrites", "-ddump-rules", "-ddump-spec",
+    "-ddump-splices", "-ddump-tc", "-ddump-tc-ast",
     "-ddump-to-file", "-ddump-simpl", "-dsuppress-all", "-dsuppress-uniques",
     "-dno-typeable-binds",
     # T23492: GHC writes real .hie files (Opt_WriteHie) in-session.
