@@ -68,6 +68,12 @@ _FRONTEND_F = frozenset({
     "-fpolymorphic-specialisation", "-fno-polymorphic-specialisation",
     "-fforce-recomp", "-fno-force-recomp",
     "-fhide-source-paths", "-fno-hide-source-paths",
+    # The no-argument hole-fit switch removes the display limit.
+    # Its numeric counterpart takes an operand and is parsed separately by GHC.
+    "-fdiagnostics-show-caret", "-fprint-explicit-kinds",
+    "-fprint-typechecker-elaboration", "-fdefer-type-errors",
+    "-fno-max-valid-hole-fits", "-fno-show-error-context",
+    "-dsuppress-unfoldings",
 })
 _PACKAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
 _EXTENSION_RE = re.compile(r"-X(No)?[A-Z][A-Za-z0-9_]*\Z")
