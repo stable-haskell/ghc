@@ -32,8 +32,8 @@ from pathlib import Path
 _FRONTEND_F = frozenset({
     "-fdicts-strict", "-fspec-constr", "-flate-dmd-anal",
     "-funbox-small-strict-fields",
-    "-haddock", "-Winvalid-haddock", "-ddump-parsed",
-    "-ddump-types", "-fno-warn-partial-type-signatures",
+    "-haddock", "-ddump-parsed",
+    "-ddump-types",
     "-ddump-simpl", "-dsuppress-all", "-dsuppress-uniques",
     "-dno-typeable-binds",
     # T23492: GHC writes real .hie files (Opt_WriteHie) in-session.
@@ -605,6 +605,8 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             _check_dir_value(token[6:], token)
             claim_dir("hidir", token)
             preserved.append(token)
+        elif token.startswith("-opt"):
+            raise _fail(token, "tool option cannot name an output")
         elif token.startswith("-o") and len(token) > 2:
             if token[2] == "=":
                 raise _fail(token, "attached -o= spelling unsupported")
@@ -653,6 +655,13 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             # frontendFlag whitelist, whose ccFrontendFlags reach the
             # pinned session's parseDynamicFlags (verbosity 0:
             # errors and warnings only, never other levels).
+            preserved.append(token)
+        elif token.startswith(("-W", "-fwarn-", "-fno-warn-")):
+            # Keep the allowed GHC warning names in one place. Forward
+            # only the adapter's grammar, never linker options like -Wl,.
+            from ghc_testsuite_compiler_adapter import is_frontend_warning
+            if not is_frontend_warning(token):
+                raise _fail(token, "unsupported warning flag")
             preserved.append(token)
         elif token in ("-ddump-hi", "-ddump-mstg", "-ddump-stg-final"):
             preserved.append(token)

@@ -1179,13 +1179,80 @@ dynamicTooArgRefusal a
 -- (@GHC.Driver.MstgCapture@), so a forwarded @-v0@ restates the
 -- same level through the ordinary flag path rather than being
 -- dropped or special-cased.
+-- Warning spellings validated by ghc_testsuite_compiler_adapter
+-- (@_WARNING_GROUPS@\/@_WARNING_NAMES@\/@_is_warning_*@ there) and by
+-- this session's @parseDynamicFlags@: pinned groups\/names and exact
+-- payloads, @x-@\/@deprecations@ custom categories, and the open
+-- @-fwarn-@ grammar. Anything else (@-Wl,...@ tool injection,
+-- @-Wfoo@, empty\/bogus payloads) is not a frontend flag here and
+-- refuses as an unknown compile\/make flag, never silently dropped.
+validWarningName :: String -> Bool
+validWarningName n = n `elem`
+  [ "all-missed-specialisations", "compat-unqualified-imports", "cpp-undef"
+  , "defaulted-exception-context", "deprecated-flags", "deriving-typeable"
+  , "dodgy-exports", "dodgy-imports", "duplicate-exports"
+  , "gadt-mono-local-binds", "implicit-lift", "incomplete-export-warnings"
+  , "incomplete-patterns", "incomplete-record-selectors"
+  , "incomplete-record-updates", "incomplete-uni-patterns", "invalid-haddock"
+  , "missing-home-modules", "missing-methods", "missing-signatures"
+  , "missed-specialisations", "name-shadowing", "overlapping-patterns"
+  , "overflowed-literals", "partial-type-signatures"
+  , "prepositive-qualified-module", "redundant-bang-patterns"
+  , "redundant-constraints", "redundant-record-wildcards"
+  , "redundant-strictness-flags", "safe", "simplifiable-class-constraints"
+  , "tabs", "term-variable-capture", "type-defaults"
+  , "unicode-bidirectional-format-characters"
+  , "unrecognised-warning-flags", "unsupported-llvm-version"
+  , "unused-foralls", "unused-imports", "unused-matches", "unused-packages"
+  , "unused-record-wildcards", "unused-top-binds", "unused-type-patterns" ]
+
+validWarningGroupName :: String -> Bool
+validWarningGroupName n = n `elem`
+  [ "all", "compat", "default", "everything", "extra"
+  , "extended-warnings", "unused-binds", "warnings-deprecations" ]
+
+validCustomWarningCategory :: String -> Bool
+validCustomWarningCategory v
+  | v == "deprecations" = True
+  | Just cs <- stripPrefix "x-" v =
+      not (null cs) && all (\c -> isAlphaNum c || c == '\'' || c == '-') cs
+  | otherwise = False
+
+validWarningControlName :: String -> Bool
+validWarningControlName (c : cs) =
+  isLower c && all (\x -> isLower x || isDigit x || x == '-') cs
+validWarningControlName [] = False
+
+isWarningFlag :: String -> Bool
+isWarningFlag a
+  | a `elem` [ "-W", "-Wall", "-Werror"
+             , "-Wdefault", "-Wno-default", "-Weverything", "-Wno-everything"
+             , "-Wcompat", "-Wno-compat", "-Wextra", "-Wno-extra"
+             , "-Wextended-warnings", "-Wno-extended-warnings"
+             , "-Wwarnings-deprecations", "-Wno-warnings-deprecations"
+             , "-Wunused-binds", "-Wno-unused-binds", "-Wno-all" ] = True
+  | Just p <- stripPrefix "-Wno-error=" a = errPayload p
+  | Just p <- stripPrefix "-Werror=" a = errPayload p
+  | Just p <- stripPrefix "-Wwarn=" a =
+      validWarningGroupName p || validCustomWarningCategory p
+  | Just n <- stripPrefix "-Wno-" a =
+      validWarningName n || validCustomWarningCategory n
+  | Just n <- stripPrefix "-W" a =
+      validWarningName n || validCustomWarningCategory n
+  | Just n <- stripPrefix "-fwarn-" a = validWarningControlName n
+  | Just n <- stripPrefix "-fno-warn-" a = validWarningControlName n
+  | otherwise = False
+  where
+    errPayload p = validWarningName p || validWarningGroupName p
+                || validCustomWarningCategory p
+
 frontendFlag :: String -> Bool
 #if __GLASGOW_HASKELL__ >= 914
 frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
               || a `elem` [ "-fdicts-strict", "-fspec-constr", "-flate-dmd-anal"
                           , "-funbox-small-strict-fields"
-                          , "-haddock", "-Winvalid-haddock", "-ddump-parsed"
-                          , "-ddump-types", "-fno-warn-partial-type-signatures"
+                          , "-haddock", "-ddump-parsed"
+                          , "-ddump-types"
                           , "-ddump-simpl", "-dsuppress-all", "-dsuppress-uniques"
                           , "-dno-typeable-binds"
                           , "-fwrite-ide-info", "-fno-write-ide-info"
@@ -1198,6 +1265,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-fprint-error-index-links=never"
                           , "-Werror=compat", "-dno-debug-output"
                           , "-v0" ]
+              || isWarningFlag a
 #else
 frontendFlag _ = False
 #endif
@@ -2296,6 +2364,9 @@ parseMakeOpts = go defaultMakeCfg []
           go (cfg {mkCfg = (mkCfg cfg) {ccHiDir = Just (drop 6 a)}}) inputs rest
       | "-odir" `isPrefixOf` a && length a > 5 =
           go (cfg {mkCfg = (mkCfg cfg) {ccObjDir = Just (drop 5 a)}}) inputs rest
+      -- Reserve tool options before parsing attached -oFILE. Otherwise
+      -- "-optc-Wall" silently creates a file named "ptc-Wall".
+      | "-opt" `isPrefixOf` a = Left ("make: unsupported tool option " ++ a)
       | "-o" `isPrefixOf` a && length a > 2 =
           go (cfg {mkCfg = (mkCfg cfg) {ccOut = Just (drop 2 a)}}) inputs rest
       | "-i" `isPrefixOf` a && length a > 2 =

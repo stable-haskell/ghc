@@ -2028,6 +2028,17 @@ _SOURCE_PATH_FLAGS = (
 )
 
 
+def is_frontend_warning(arg: str) -> bool:
+    """Warning vocabulary shared with the production argv translator.
+
+    The adapter also enforces positional rules, including make-only
+    custom payloads. The translator receives those validated tokens.
+    """
+    return (_is_warning_flag(arg) or _is_custom_warning_flag(arg)
+            or _is_warning_error_payload(arg) or _is_warning_group_payload(arg)
+            or _is_custom_warning_payload(arg) or _is_warning_control(arg))
+
+
 def _is_warning_flag(arg: str) -> bool:
     """Whether ``arg`` is a pinned GHC warning spelling this lane forwards.
 
