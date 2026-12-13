@@ -128,10 +128,12 @@ class Ren205Installed(InstalledCompilerFixture):
             self.libexec / "boot.jar")
         return self.compile(self.ghc, args, "Out.jar", land, ok=ok)
 
-    def test_positive_package01_and_package10_compile(self):
+    def test_positive_package01_compile(self):
         self.compile_flags("Package01", PKG01_SRC,
                            ["-hide-all-packages", "-XNoImplicitPrelude",
                             "-package", INCR_CONTAINERS], ok=True)
+
+    def test_positive_package10_compile(self):
         self.compile_flags("Package10", PKG10_SRC,
                            ["-hide-all-packages", "-package", PKG10_FLAG],
                            ok=True)
