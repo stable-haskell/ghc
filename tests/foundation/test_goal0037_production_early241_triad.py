@@ -3,8 +3,7 @@
 """Goal 0037 early241 triad: installed harness boot-jar schema-3 preflight.
 Regression: a stale v2-era installed boot.jar passed pixel.sh existence/
 freshness checks and was only refused (if at all) after expensive closure
-generation; no strict validator existed. Positive (+): a genuine pinned
-ghc-jvm-link schema 3 jar validates via API and ``--validate`` CLI.
+generation; no strict validator existed. Regression (unit245): the ``b"class-bytes"`` positive fixture fails the strict complete-class walk. Positive (+): a genuine schema 3 jar with complete exact-owner paired classes validates via API/CLI; garbage/truncated paired classes refuse (-).
 Negative (-): v2, wrong types/ABI/format/keys, owner/binding mismatches,
 duplicate modules, ``{}`` placeholders, malformed/non-zip/compressed/
 unpaired inputs refuse fail-closed, while the legacy ``{}`` helper
@@ -24,9 +23,13 @@ MAIN = "hs/main/Main"; BASE = "hs/base/GHC/Base"
 def manifest(unit, module, owner, name):
     ident = {"entity": "binding", "unit": unit, "module": module, "name": name, "ns": "v"}
     return {"format": "ghc-jvm-link", "version": 3, "rts_abi": "ghc-jvm-rts-0.4-draft", "unit": unit, "module": module, "class": owner, "bindings": [{"id": ident}], "imports": [], "statics": [], "constructors": [], "static_defs": []}
+def klass(stem):
+    # Complete minimal class (pyepoch239 GOOD shape): pool Utf8 = exact owner stem, no attributes/GhcForwarders.
+    name = stem.encode()
+    return b"\xca\xfe\xba\xbe\x00\x00\x00\x41\x00\x03\x01" + len(name).to_bytes(2, "big") + name + b"\x07\x00\x01\x00\x21\x00\x02\x00\x00" + b"\x00" * 8
 def pair(stem, doc, ctype=zipfile.ZIP_STORED):
     body = doc if isinstance(doc, bytes) else json.dumps(doc).encode()
-    return [(stem + ".class", b"class-bytes", ctype), (stem + ".link.json", body, ctype)]
+    return [(stem + ".class", klass(stem), ctype), (stem + ".link.json", body, ctype)]
 def write_jar(path, entries):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -77,7 +80,8 @@ class Early241Triad(unittest.TestCase):
         empty = self.dir / "empty.jar"; empty.write_bytes(b"")
         deflated = write_jar(self.dir / "deflated.jar", pair(MAIN, self.good, zipfile.ZIP_DEFLATED))
         unpaired = write_jar(self.dir / "half.jar", pair(MAIN, self.good)[:1])
-        for bad in (text, empty, deflated, unpaired, self.dir / "nope.jar"):
+        body = json.dumps(self.good).encode(); badclass = [write_jar(self.dir / n, [(MAIN + ".class", c, zipfile.ZIP_STORED), (MAIN + ".link.json", body, zipfile.ZIP_STORED)]) for n, c in (("gc.jar", b"class-bytes"), ("tc.jar", klass(MAIN)[:-1]))]
+        for bad in (text, empty, deflated, unpaired, *badclass, self.dir / "nope.jar"):
             with self.assertRaises(ValueError, msg=str(bad)): comp.validate_installed_link_archive(bad)
         res = self.cli("--validate", str(text)); self.assertEqual(res.returncode, 1); self.assertIn("installed harness boot", res.stderr)
     def test_legacy_placeholder_contract_preserved(self):
