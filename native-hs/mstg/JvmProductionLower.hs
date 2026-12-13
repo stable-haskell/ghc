@@ -21288,8 +21288,11 @@ lowerCallTail ctx env callee args res = do
     -- LF info]) carry no dead-end flag: the importing module sees
     -- @lf = "absent"@, @dead_end = Nothing@. Accept that exact
     -- singleton external shape only for a 'wiredRuntimeErrorRow'
-    -- row, under the same saturation, agreement, singleton-row and
-    -- unshadowed conjunction, and the same fault continuation.
+    -- row, with no linked bind for the callee (a same-run sibling's
+    -- own proof, 'linkedDeadEnd', governs it -- never this
+    -- archive row), under the same saturation, agreement,
+    -- singleton-row and unshadowed conjunction, and the same fault
+    -- continuation.
     importedDeadEnd = case callee of
       CalImport idx _ _ _ _ _ -> case indexList (mcImports ctx) idx of
         Just row ->
@@ -21300,6 +21303,9 @@ lowerCallTail ctx env callee args res = do
               notShadowed = case lookup (locKey (irIdent row)) (leLocs env) of
                 Nothing -> True
                 Just (LFun (CalImport idx2 _ _ _ _ _)) -> idx2 == idx
+                Just _ -> False
+              notLinked = case linkedBind callee of
+                Nothing -> True
                 Just _ -> False
           in case [ext | ext@(MstgExternal eid _ _ _ _ _)
                         <- mcExts ctx, eid == irIdent row] of
@@ -21317,6 +21323,7 @@ lowerCallTail ctx env callee args res = do
                  , length calleeArgReps == length args
                  , resultRepsAgree extReps
                  , notShadowed
+                 , notLinked
                  , wiredRuntimeErrorRow row
                  , length [r | r <- mcImports ctx, irIdent r == irIdent row] == 1 -> True
                _ -> False

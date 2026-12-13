@@ -72,7 +72,10 @@ f P2 = 44#
 main = print $ I# (f 7)
 """
 
-ILL_TYPED_SOURCE = """module Main where
+ILL_TYPED_SOURCE = """{-# LANGUAGE MagicHash #-}
+module Main where
+
+import GHC.Exts (Int#)
 
 main :: IO ()
 main = print (1 :: Int#)
@@ -118,7 +121,11 @@ class Tail108(InstalledCompilerFixture):
         result = self.compile(
             self.ghc, ["--target=jvm", "Main.hs", "-o", "Main.jar"], "Main.jar", land, ok=False
         )
-        self.assertTrue(result.stderr.strip(), result.stderr)
+        # Syntactically valid (MagicHash) but genuinely ill-typed: GHC
+        # refuses the missing Show Int# instance, not a parse error.
+        self.assertIn(b"No instance for", result.stderr)
+        self.assertIn(b"Show Int#", result.stderr)
+        self.assertNotIn(b"parse error", result.stderr)
         self.assertFalse((land / "Main.jar").exists())
 
 
