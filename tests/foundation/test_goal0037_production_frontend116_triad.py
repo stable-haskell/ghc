@@ -18,7 +18,7 @@ link modes, and the source chain forwards them via GhcdMain
 non-GHC spellings refuse closed at the argv door.  Behavioural via
 public ``production_argv``; flag-specific output is checked on the
 real installed compiler (validate-ide-info messages, explicit
-foralls in the types dump)."""
+foralls in the types dump's family-instance section)."""
 from __future__ import annotations
 import os, subprocess, sys, tempfile, unittest
 from pathlib import Path
@@ -117,21 +117,31 @@ class FrontendCompiler(InstalledCompilerFixture):
         self.assertIn(b"Got valid scopes", out)
         self.assertIn(b"Got no roundtrip errors", out)
     def test_print_explicit_foralls_in_types_dump(self):
-        src = "module Poly where\npoly :: a -> a\npoly x = x\n"
+        # Regression (cold118): TYPE SIGNATURES is not flag-sensitive --
+        # ppr_ty prints a top-level sigma type via ShowForAllMust, so
+        # `poly :: forall a. a -> a` appears under both spellings.  The
+        # FAMILY INSTANCES section uses pprUserForAll, which prints the
+        # forall only when the flag is on (binder kind is Type here).
+        src = ("{-# LANGUAGE TypeFamilies #-}\nmodule FamPoly where\n"
+               "type family F a\ntype instance F a = [a]\npoly :: F Int\npoly = [1]\n")
+        native = os.environ.get("PINNED_GHC", "")
+        if not Path(native).is_file(): self.skipTest("missing PINNED_GHC native oracle")
         for flag, want, unwanted in (
-                ("-fprint-explicit-foralls", b"forall a. a -> a", None),
-                ("-fno-print-explicit-foralls", b"poly :: a -> a", b"forall a. a -> a")):
-            land = self.workdir("foralls" + flag)
-            (land / "Poly.hs").write_text(src)
+                ("-fprint-explicit-foralls", b"type instance forall a. F a", b"type instance F a"),
+                ("-fno-print-explicit-foralls", b"type instance F a", b"type instance forall a. F a")):
+            land = self.workdir("foralls" + flag); (land / "FamPoly.hs").write_text(src)
+            nat = subprocess.run([native, "-c", "-fno-code", "FamPoly.hs", "-ddump-types", flag],
+                                 cwd=land, capture_output=True, timeout=300)
+            self.assertEqual(nat.returncode, 0, nat.stderr[-1000:])
+            ndump = nat.stdout + nat.stderr
+            self.assertIn(want, ndump); self.assertNotIn(unwanted, ndump)
             cmd = argv_mod.production_argv(
-                ["-c", "Poly.hs", "-ddump-types", flag, "-o", "Out.jar"],
+                ["-c", "FamPoly.hs", "-ddump-types", flag, "-o", "Out.jar"],
                 self.libexec / "boot.jar")
             result = self.compile(self.ghc, cmd, "Out.jar", land)
             dump = result.stdout + result.stderr
-            self.assertIn(b"TYPE SIGNATURES", dump)
-            self.assertIn(want, dump)
-            if unwanted:
-                self.assertNotIn(unwanted, dump)
+            self.assertIn(b"FAMILY INSTANCES", dump)
+            self.assertIn(want, dump); self.assertNotIn(unwanted, dump)
 
 
 if __name__ == "__main__":

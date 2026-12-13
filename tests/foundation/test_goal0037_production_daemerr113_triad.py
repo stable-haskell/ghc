@@ -13,7 +13,14 @@ import time
 
 from tests.foundation.test_goal0037_production_installedcold78_triad import InstalledCompilerFixture
 
-VALID = "module WarmSafe where\nentry :: Int -> Int\nentry x = x\n"
+# The daemon links the picked entry with no baked arguments, so the
+# entry must be arity 0 returning Int; I# 1# is the bridge-supported
+# boxed-once unlifted kernel shape (cf. StgMultiTargetCheck).
+VALID = ("{-# LANGUAGE MagicHash #-}\nmodule WarmSafe where\n"
+         "import GHC.Exts (Int(I#))\n"
+         "{-# NOINLINE entry #-}\n"
+         "entry :: Int\nentry = I# 1#\n")
+CHANGED = VALID.replace("I# 1#", "I# 2#")
 # SafeFlags13.hs pragma lines (GHC 9.14.1 testsuite), module renamed.
 FLAGGED = ("{-# LANGUAGE Trustworthy #-}\n{-# LANGUAGE Unsafe #-}\n"
            "-- | Basic test to see if Safe flags compiles\n"
@@ -100,7 +107,6 @@ class WarmDaemonIsolation(InstalledCompilerFixture):
     def test_negative_reversed_safe_modes_isolated(self):
         self.flagged_sequence("warmneg", FLAGGED_REV)
 
-
     def test_negative_type_error_does_not_exit_daemon(self):
         self.flagged_sequence("warmtype", "module WarmSafe where\nx :: Bool\nx = (1 :: Int)\n")
 
@@ -114,7 +120,7 @@ class WarmDaemonIsolation(InstalledCompilerFixture):
         self.assertEqual(self.compile(proc), ["compiled: WarmSafe", "cached: -"])
         scratch.rename(land / "oldtmp")
         scratch.write_text("not a directory")
-        src.write_text(VALID.replace("x = x", "x = x + 1"))
+        src.write_text(CHANGED)
         self.assertEqual(self.ask(proc, "compile WarmSafe.hs", 1),
                          ["error: compile failed: compiler I/O error"])
         self.assertEqual(self.ask(proc, "ping", 1), ["pong"])
@@ -123,5 +129,5 @@ class WarmDaemonIsolation(InstalledCompilerFixture):
         scratch.mkdir()
         src.write_text(VALID)
         self.assertEqual(self.compile(proc), ["compiled: -", "cached: WarmSafe"])
-        src.write_text(VALID.replace("x = x", "x = x + 1"))
+        src.write_text(CHANGED)
         self.assertEqual(self.compile(proc), ["compiled: WarmSafe", "cached: -"])

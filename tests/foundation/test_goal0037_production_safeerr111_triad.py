@@ -48,6 +48,10 @@ x = 1
     def test_negative_reversed_safe_modes(self):
         # Same GhcException path, opposite pragma order: refusal must
         # come from the constructor, never from matching expected text.
+        # Upstream combineSafeFlags (GHC/Driver/Session.hs) reports
+        # (existing, new) at the new pragma's span: Trustworthy is
+        # 11 cols at 2:14-24 (cf. SafeFlags30 Trustworthy at 28-38),
+        # not Unsafe's 14-19 copied from SafeFlags13 above.
         result = self.build("SafeFlags13Rev", """{-# LANGUAGE Unsafe #-}
 {-# LANGUAGE Trustworthy #-}
 module SafeFlags13Rev where
@@ -56,4 +60,4 @@ f = 1
 """)
         self.assert_rendered_once(
             result,
-            b"ghc: SafeFlags13Rev.hs:2:14-19: Incompatible Safe Haskell flags! (Unsafe, Trustworthy)")
+            b"ghc: SafeFlags13Rev.hs:2:14-24: Incompatible Safe Haskell flags! (Unsafe, Trustworthy)")
