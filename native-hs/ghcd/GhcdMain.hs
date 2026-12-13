@@ -1215,6 +1215,9 @@ dynamicTooArgRefusal a
 -- @-fwarn-@ grammar. Anything else (@-Wl,...@ tool injection,
 -- @-Wfoo@, empty\/bogus payloads) is not a frontend flag here and
 -- refuses as an unknown compile\/make flag, never silently dropped.
+-- Both open grammars are ASCII-only, matching the adapter regexes:
+-- a Unicode letter\/digit (e.g. @-fwarn-α@, @-Wx-café@) refuses here
+-- rather than forwarding a spelling the frontend silently ignores.
 validWarningName :: String -> Bool
 validWarningName n = n `elem`
   [ "all-missed-specialisations", "compat-unqualified-imports", "cpp-undef"
@@ -1244,12 +1247,17 @@ validCustomWarningCategory :: String -> Bool
 validCustomWarningCategory v
   | v == "deprecations" = True
   | Just cs <- stripPrefix "x-" v =
-      not (null cs) && all (\c -> isAlphaNum c || c == '\'' || c == '-') cs
+      not (null cs) && all (\c -> ('a' <= c && c <= 'z')
+                              || ('A' <= c && c <= 'Z')
+                              || ('0' <= c && c <= '9')
+                              || c == '\'' || c == '-') cs
   | otherwise = False
 
 validWarningControlName :: String -> Bool
 validWarningControlName (c : cs) =
-  isLower c && all (\x -> isLower x || isDigit x || x == '-') cs
+  ('a' <= c && c <= 'z')
+    && all (\x -> ('a' <= x && x <= 'z') || ('0' <= x && x <= '9')
+                  || x == '-') cs
 validWarningControlName [] = False
 
 isWarningFlag :: String -> Bool
