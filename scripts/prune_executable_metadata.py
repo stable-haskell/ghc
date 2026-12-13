@@ -14,18 +14,20 @@ native data, licenses and all other ZIP payloads stay intact.  This utility
 accepts only the compiler's fixed `entry.json` executable shape; it is not a
 library-JAR or arbitrary-entry pruning tool.
 
-One exception preserves a verified pair instead of rewriting it: a reached
-module whose manifest declares a `forwarded` binding carries a class-level
+One exception preserves a verified pair instead of rewriting it: a module
+whose manifest declares a `forwarded` binding carries a class-level
 `GhcForwarders` payload holding the SHA-256 of the WHOLE original manifest
 bytes (Linker Note [Checked Forwarding Evidence]).  Dropping any row from
 such a manifest would leave the class digest stale and the production
-Linker would refuse the pruned program.  For those modules only, every
-binding and static definition is retained byte-identically and seeded into
-the same closure traversal, so dependencies of the retained rows are kept
-too.  The forwarded rows are strictly re-validated here (mirroring the
-Linker's ingest contract); a malformed marker refuses the prune rather
-than preserving or re-signing an unverified pair.  Unreached forwarded
-modules are pruned normally: their classes are never planned or verified.
+Linker would refuse the pruned program.  Every retained forwarded class
+is preserved this way -- including modules no binding reaches, whose
+classes stay in the JAR while their manifests would otherwise empty --
+so for those modules every binding and static definition is retained
+byte-identically and seeded into the same closure traversal, keeping
+dependencies of the retained rows too.  The forwarded rows are strictly
+re-validated here (mirroring the Linker's ingest contract), reached or
+not; a malformed marker refuses the prune rather than preserving or
+re-signing an unverified pair.
 """
 from __future__ import annotations
 
@@ -360,20 +362,21 @@ def _validate_forwarded_binding(module: str, binding: dict[str, Any]) -> None:
 
 
 def _preserved_forwarded_modules(
-    reached: set[str],
     manifests: dict[str, dict[str, Any]],
-    bindings: dict[str, tuple[str, dict[str, Any]]],
 ) -> set[str]:
-    """Reached modules whose whole manifest is bound into their class.
+    """Modules whose whole manifest is bound into their retained class.
 
-    A module qualifies iff at least one of its bindings was reached by the
-    closure and its manifest declares any ``forwarded`` row (the class
-    attribute exists iff the manifest declares one, reached or not).
+    A module qualifies iff its manifest declares any ``forwarded`` row
+    (the class ``GhcForwarders`` attribute exists iff the manifest
+    declares one).  Entry reachability is irrelevant: the class entry
+    is retained either way, so an entirely unreachable forwarded
+    module's manifest must still keep its exact original bytes or the
+    retained pair fails whole-class-set forwarding validation.  One
+    pass over the manifests; every marked row is validated here.
     """
-    reached_modules = {bindings[key][0] for key in reached}
     preserved: set[str] = set()
-    for module in reached_modules:
-        marked = [binding for binding in manifests[module]["bindings"]
+    for module, doc in manifests.items():
+        marked = [binding for binding in doc["bindings"]
                   if "forwarded" in binding]
         for binding in marked:
             _validate_forwarded_binding(module, binding)
@@ -405,19 +408,15 @@ def prune_program_jar(
     (infos, contents, manifests, bindings, root_key, modules_by_path,
      constructor_keys, entry_doc, archive_comment) = _read_program(snapshot)
     roots = _roots(root_key, entry_doc, bindings)
-    reached = _reachable(roots, manifests, bindings, constructor_keys)
-    # Fixpoint: preserving a reached forwarded module retains ALL its rows,
-    # so those rows become closure seeds; their dependencies (including in
-    # further forwarded modules, which then also preserve whole) are kept
-    # by the same traversal.  Terminates: each round either reaches a
-    # fixpoint or strictly grows the finite reached set.
-    while True:
-        preserved_modules = _preserved_forwarded_modules(reached, manifests, bindings)
-        seeds = {key for key, (module, _binding) in bindings.items()
-                 if module in preserved_modules}
-        if seeds <= reached:
-            break
-        reached = _reachable(roots | seeds, manifests, bindings, constructor_keys)
+    # Preservation no longer depends on reachability, so there is no
+    # fixpoint: compute the forwarded modules once, seed ALL their rows
+    # (reached or not) in the same single bindings pass, and run one
+    # closure traversal.  Dependencies of retained rows -- including
+    # rows of further forwarded modules -- are kept by that traversal.
+    preserved_modules = _preserved_forwarded_modules(manifests)
+    seeds = {key for key, (module, _binding) in bindings.items()
+             if module in preserved_modules}
+    reached = _reachable(roots | seeds, manifests, bindings, constructor_keys)
 
     output_payloads = dict(contents)
     original_binding_count = 0
