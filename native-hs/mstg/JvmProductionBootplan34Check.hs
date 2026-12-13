@@ -134,11 +134,13 @@ patCaller = mkModX "main" "Main"
   [MstgExternal patErrId 1 "absent" "other" (Just [MstgRep "lifted"]) Nothing]
   (MstgBind (binder "main" "Main" "v" "f" [])
     (MClosure "reentrant" "" [] [patArg] (MApp patErrId [MVarArg patArgId]) (Just [MstgRep "int"]) Nothing))
+-- The returning sibling constructs I#. Supply the same constructor rows
+-- as the positive archive constructor case in both standalone and linked checks.
 patSibling = mkModX "tu" "GHC.Internal.Control.Exception.Base" []
   (MstgBind (MstgBinder patErrId [MstgRep "lifted"] Nothing)
     (MClosure "reentrant" "" [] [patArg] (MCon intCtor [MLitArg (NumberLit "int" "3")]) (Just [MstgRep "lifted"]) Nothing))
 tail226Neg :: Bool
-tail226Neg = case lowerProductionArchiveWith [patErrManifest] [patCaller, patSibling] of
+tail226Neg = case lowerProductionArchiveWith [patErrManifest, cafManifest] [patCaller, patSibling] of
   Left why -> "result shape mismatch in tail call" `isInfixOf` why
     && not ("conflicts with precompiled archive" `isInfixOf` why)
     && not ("overlaps linked module" `isInfixOf` why)
@@ -180,8 +182,8 @@ checks =
           [] [ctorB "GHC.Internal.Types" "I#" 1 ["int"]]] [mainCtor]))
   , ("-no-archive-unknown", errHas "unknown import"
       (lowerProductionArchive [mainCall (top "tu" "Lib" "v" "f")]))
-  , ("+tail226-caller-alone", ok (lowerProductionArchiveWith [patErrManifest] [patCaller]))
-  , ("+tail226-sibling-alone", ok (lowerProductionArchiveWith [patErrManifest] [patSibling]))
+  , ("+tail226-caller-alone", ok (lowerProductionArchiveWith [patErrManifest, cafManifest] [patCaller]))
+  , ("+tail226-sibling-alone", ok (lowerProductionArchiveWith [patErrManifest, cafManifest] [patSibling]))
   , ("-tail226-linked-sibling-shadows-row", tail226Neg)
   ]
 main :: IO ()
