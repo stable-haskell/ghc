@@ -787,6 +787,33 @@ synthManifest mc = do
   let j = manifestIdent mc
   pure (MBindGroup False [MstgBind (MstgBinder j reps (Just False)) (MConRhs "caf" cid as Nothing)])
 
+-- Note [Flattened constructor fields (arity108)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'dataConRepArity' counts representation-argument slots of the
+-- declared constructor (plus erased coercion variables), but the
+-- codegen-input STG this translation consumes is post-unarise: a
+-- slot whose type has more than one 'PrimRep' reaches the emitted
+-- application as that many flattened arguments. That is an unboxed
+-- tuple field (its lanes) and an unboxed sum field (the tag slot
+-- plus the merged alternative slots of 'ubxSumRepType', which is
+-- what 'typePrimRep_maybe' returns for a sum type). 'FieldReps'
+-- already lists the flattened physical fields, so the descriptor
+-- arity must count the same expansion: each known slot contributes
+-- @max 0 (length primReps - 1)@ beyond its single pre-unarise slot.
+-- A void slot (zero primreps) still counts one logical field with
+-- no physical rep, and coercion variables keep counting through
+-- the 'dataConRepArity' base, so erased-field descriptors are
+-- unchanged; single-rep slots contribute nothing, so the
+-- 207-module corpus descriptors are byte-identical. Before this
+-- expansion, @BoxS@ of @unpack_sums_8@ (one unpacked
+-- @(# Int | Char #)@ field: rep arity 1, flattened reps
+-- @[int, lifted]@) was refused by the capture lint for having
+-- more field reps than its declared arity. An unknown slot
+-- representation keeps the fail-closed diagnostic and contributes
+-- no expansion; the recorded error refuses the module regardless.
+-- The @length fieldReps <= repArity@ invariant in "MstgLint"
+-- (Note [Zero-Width Constructor Fields (w297-g01)]) is satisfied
+-- by this producer by construction.
 conRef :: DataCon -> Ex MstgIdent
 conRef dc = do
   cid <- globalId "constructor" (dataConName dc)
@@ -796,19 +823,21 @@ conRef dc = do
     -- Insert first, so a type that refers back to this constructor terminates.
     modifySt $ \s -> s {stCons = M.insert k (MstgDataCon cid errorIdent 0 0 (FieldReps [])) (stCons s)}
     tc <- tyConRef (dataConTyCon dc)
-    shape <-
+    (shape, extraArity) <-
       if isUnboxedTupleDataCon dc
-        then pure (UnboxedLayout "tuple")
+        then pure (UnboxedLayout "tuple", 0)
         else
           if isUnboxedSumDataCon dc
-            then pure (UnboxedLayout "sum")
+            then pure (UnboxedLayout "sum", 0)
             else do
               fields <- forM (dataConRepArgTys dc) $ \st ->
                 case typePrimRep_maybe (scaledThing st) of
-                  Just rs -> mapM repJ rs
-                  Nothing -> failWith ("constructor field representation not known: " ++ k) >> pure []
-              pure (FieldReps (concat fields))
-    let entry = MstgDataCon cid tc (fromIntegral (dataConTag dc)) (fromIntegral (dataConRepArity dc)) shape
+                  Just rs -> do
+                    fs <- mapM repJ rs
+                    pure (fs, max 0 (length rs - 1))
+                  Nothing -> failWith ("constructor field representation not known: " ++ k) >> pure ([], 0)
+              pure (FieldReps (concatMap fst fields), sum (map snd fields))
+    let entry = MstgDataCon cid tc (fromIntegral (dataConTag dc)) (fromIntegral (dataConRepArity dc) + fromIntegral extraArity) shape
     modifySt $ \s -> s {stCons = M.insert k entry (stCons s)}
   pure cid
 
