@@ -42,12 +42,13 @@ def fwd(**over):
            "forwarded": True, "label": 3, "arity": 2, "arg_reps": ["lifted", "int"], "refs": []}
     row.update(over); return row
 def fwd_class(payloads):
-    name = b"GhcForwarders"; cp = b"\x01" + len(name).to_bytes(2, "big") + name
-    attrs = b"".join(b"\x00\x01" + len(p).to_bytes(4, "big") + p for p in payloads)
-    return b"\xca\xfe\xba\xbe\x00\x00\x00\x41\x00\x02" + cp + b"\x00\x21\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00" + len(payloads).to_bytes(2, "big") + attrs
+    name = b"GhcForwarders"; cp = b"\x01" + len(name).to_bytes(2, "big") + name + b"\x07\x00\x01"
+    attrs = b"".join(b"\x00\x02" + len(p).to_bytes(4, "big") + p for p in payloads)
+    return b"\xca\xfe\xba\xbe\x00\x00\x00\x41\x00\x03" + cp + b"\x00\x21\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00" + len(payloads).to_bytes(2, "big") + attrs
 def mutf_class(payload):
-    nul = b"\x01\x00\x03a\xc0\x80b"; name = b"GhcForwarders"; cp = nul + b"\x01" + len(name).to_bytes(2, "big") + name
-    return b"\xca\xfe\xba\xbe\x00\x00\x00\x41\x00\x03" + cp + b"\x00\x21\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01" + b"\x00\x02" + len(payload).to_bytes(4, "big") + payload
+    nul = b"a\xc0\x80b"; name = b"GhcForwarders"
+    cp = b"\x01" + len(nul).to_bytes(2, "big") + nul + b"\x07\x00\x01" + b"\x01" + len(name).to_bytes(2, "big") + name
+    return b"\xca\xfe\xba\xbe\x00\x00\x00\x41\x00\x04" + cp + b"\x00\x21\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01" + b"\x00\x03" + len(payload).to_bytes(4, "big") + payload
 def fwd_jar(path, bindings, payloads="good"):
     body = canon(manifest(*BASE, bindings=bindings))
     if payloads == "good": payloads = [hashlib.sha256(body).digest()]
@@ -129,7 +130,7 @@ class PyEpoch239Triad(unittest.TestCase):
         with zipfile.ZipFile(good, "w") as zf:
             zf.writestr(stem + ".class", mutf_class(hashlib.sha256(body).digest())); zf.writestr(stem + ".link.json", body)
         self.assertEqual(comp.validate_installed_link_archive(good), {BASE[1]}); self.assertTrue(self._hit(fp, audit, good, {BASE[1]}))
-        plain = canon(manifest(*BASE)); bads = {"header-only": b"\xca\xfe\xba\xbe\x00\x00\x00\x41", "truncated": GOOD[:-1], "trailing": GOOD + b"\x00", "bad-mutf8": GOOD.replace(b"X", b"\xff"), "not-a-class": b"class-bytes"}
+        plain = canon(manifest(*BASE)); bads = {"header-only": b"\xca\xfe\xba\xbe\x00\x00\x00\x41", "truncated": GOOD[:-1], "trailing": GOOD + b"\x00", "bad-mutf8": GOOD.replace(b"X", b"\xff"), "not-a-class": b"class-bytes", "len-lies": mutf_class(b"\x00" * 32).replace(b"\x01\x00\x04a\xc0\x80b", b"\x01\x00\x03a\xc0\x80b")}
         for label, klass in bads.items():
             with self.subTest(label=label):
                 jar = self.dir / f"bad-{label}.jar"
