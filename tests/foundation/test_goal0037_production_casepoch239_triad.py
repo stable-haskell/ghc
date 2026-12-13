@@ -28,7 +28,10 @@ import qualified Data.ByteString as B
 import PkgCasFormat (ModuleSpec (..), NsTag (NsValue), PkgCasUnit (..), SccKind (KindValue), SccSpec (..), utf8Encode, visExported)
 import PkgCasHash (casEpochHash, sha256, toHexLower)
 import PkgCasReader (CasKeyProfile (..), casKeyProfileHash)
-import PkgCasWriter (CasFingerprint (..), CasLoaded (..), CasStoreResult (..), bindLiveArtifacts, casBundleKey, casSourceKey, liveArtifactDigests, liveCasFingerprint, loadCasModule, mkCasFingerprintWithProfile, storeCasModule)
+import Data.List (intercalate)
+import PkgCasWriter (CasFingerprint (..), CasLoaded (..), CasStoreResult (..), bindLiveArtifacts, casBundleKey, casSourceKey, discoverJvmArtifacts, liveArtifactDigests, liveCasFingerprint, loadCasModule, mkCasFingerprintWithProfile, storeCasModule)
+import System.Directory (createDirectoryIfMissing)
+import System.Environment (setEnv, unsetEnv)
 main :: IO ()
 main = do
   let { prof = CasKeyProfile "aarch64-apple-darwin" "ghc-jvm-rts-0.4-draft" 2; comps = [B.replicate 32 0xAA, B.replicate 32 0xBB, B.replicate 32 0xCC]; src = utf8Encode "module Main where\\nmain = 1\\n"; depA = B.replicate 32 0x11; depB = B.replicate 32 0x22; shown = maybe "NOTHING" toHexLower; arts = [("jvm", B.empty), ("llvm", B.empty), ("clr", B.empty), ("wasmgc", B.empty)] }
@@ -53,6 +56,18 @@ main = do
           stored <- storeCasModule "store" g1 "Main" src [] bmstg (utf8Encode "hi") (unitFor g1); putStrLn ("STORED " ++ either (const "LEFT") csrKeyHex stored)
           hit <- loadCasModule "store" g1 "Main" src []; putStrLn ("HIT " ++ either id (\\cl -> if clBmstg cl == bmstg then "OK" else "BAD") hit)
           stale <- loadWith f2; putStrLn ("STALE " ++ either id (const "HITBAD") stale); staleR <- loadWith fRts; putStrLn ("STALERTS " ++ either id (const "HITBAD") staleR)
+      mapM_ unsetEnv ["GHC_JVM_RTS_CLASSES", "GHC_JVM_PRODUCTION_BOOT_JAR", "GHC_JVM_BCPROV_JAR", "GHC_JVM_VALIDATOR_JAR"]
+      mapM_ (createDirectoryIfMissing True) ["prefix/bin", "prefix/libexec/ghc-jvm/rts-classes/ghcjvm/rts", "prefix/libexec/ghc-jvm/deps", "prefix/libexec/ghc-jvm/jvm", "override/ghcjvm/rts"]
+      B.writeFile "prefix/bin/ghc" (utf8Encode "exe-v1"); B.writeFile "prefix/bin/ghc-jvm-rts.jar" (utf8Encode "rts-jar-v1"); B.writeFile "prefix/libexec/ghc-jvm/boot.jar" (utf8Encode "boot-v1"); B.writeFile "prefix/libexec/ghc-jvm/deps/bcprov-jdk18on-1.83.jar" (utf8Encode "bcprov-v1"); B.writeFile "prefix/libexec/ghc-jvm/jvm/ghc-jvm-validator.jar" (utf8Encode "validator-v1"); B.writeFile "prefix/libexec/ghc-jvm/rts-classes/ghcjvm/rts/JarMain.class" (utf8Encode "jarmain-v1"); B.writeFile "prefix/libexec/ghc-jvm/rts-classes/ghcjvm/rts/Linker.class" (utf8Encode "linker-v1"); B.writeFile "prefix/libexec/ghc-jvm/rts-classes/ghcjvm/rts/Loader.class" (utf8Encode "loader-v1"); B.writeFile "override/ghcjvm/rts/JarMain.class" (utf8Encode "jarmain-ovr"); B.writeFile "override/ghcjvm/rts/Linker.class" (utf8Encode "linker-ovr")
+      let discKey rowsE = case rowsE of { Left e -> pure ("LEFT " ++ e); Right rs -> do { fE <- liveCasFingerprint fp (("compiler/executable", "prefix/bin/ghc") : rs); pure (either ("LEFT " ++) (\\f -> toHexLower (casSourceKey f "Main" src [])) fE) } }
+      disc1 <- discoverJvmArtifacts "prefix/bin/ghc"; putStrLn ("DISC1 " ++ either id (intercalate "," . map fst) disc1); putStrLn ("DISCPATHS " ++ either id (intercalate "," . map snd) disc1); dk1 <- discKey disc1; putStrLn ("DISCKEY1 " ++ dk1)
+      B.writeFile "prefix/libexec/ghc-jvm/rts-classes/ghcjvm/rts/Linker.class" (utf8Encode "linker-v2-mutated")
+      disc2 <- discoverJvmArtifacts "prefix/bin/ghc"; dk2 <- discKey disc2; putStrLn ("DISCKEY2 " ++ dk2)
+      setEnv "GHC_JVM_RTS_CLASSES" "override"; disc3 <- discoverJvmArtifacts "prefix/bin/ghc"; putStrLn ("DISC3PATHS " ++ either id (intercalate "," . map snd) disc3); dk3 <- discKey disc3; putStrLn ("DISCKEY3 " ++ dk3)
+      setEnv "GHC_JVM_RTS_CLASSES" "definitely-missing-rts-dir"; dn1 <- discoverJvmArtifacts "prefix/bin/ghc"; putStrLn ("DNEGMISSING " ++ either id (const "OKBAD") dn1)
+      setEnv "GHC_JVM_RTS_CLASSES" "prefix/bin/ghc"; dn2 <- discoverJvmArtifacts "prefix/bin/ghc"; putStrLn ("DNEGFILE " ++ either id (const "OKBAD") dn2)
+      setEnv "GHC_JVM_RTS_CLASSES" "linktree"; dn3 <- discoverJvmArtifacts "prefix/bin/ghc"; putStrLn ("DNEGLINK " ++ either id (const "OKBAD") dn3)
+      unsetEnv "GHC_JVM_RTS_CLASSES"; setEnv "GHC_JVM_PRODUCTION_BOOT_JAR" "missing-boot.jar"; dn4 <- discoverJvmArtifacts "prefix/bin/ghc"; putStrLn ("DNEGBOOT " ++ either id (const "OKBAD") dn4); unsetEnv "GHC_JVM_PRODUCTION_BOOT_JAR"
 """
 def lp(b): return struct.pack("<Q", len(b)) + b
 def u32(n): return struct.pack("<I", n)
@@ -73,7 +88,7 @@ class Casepoch239TriadTest(unittest.TestCase):
         ghc = os.environ.get("GHC_JVM_STANDALONE_GHC") or shutil.which("ghc")
         if not ghc: raise unittest.SkipTest("no standalone ghc (set GHC_JVM_STANDALONE_GHC)")
         cls.tmp = tempfile.TemporaryDirectory(prefix="g37-casepoch239-"); cls.addClassCleanup(cls.tmp.cleanup)
-        work = Path(cls.tmp.name); (work / "Probe.hs").write_text(PROBE_HS, encoding="utf-8")
+        work = Path(cls.tmp.name); (work / "Probe.hs").write_text(PROBE_HS, encoding="utf-8"); (work / "linktree/ghcjvm/rts").mkdir(parents=True); (work / "linktree/ghcjvm/rts/JarMain.class").write_text("jarmain-link\n", encoding="utf-8"); os.symlink("JarMain.class", work / "linktree/ghcjvm/rts/Evil.class")
         cmd = [ghc, "--make", "-outputdir", ".", "-O1", "-Wall", "-Werror", "-Wcompat", "-Wincomplete-uni-patterns", "-Wincomplete-record-updates", "-Wmissing-export-lists", "-Wno-name-shadowing", "-cpp", f"-i{ROOT}/native-hs/mstg", "-package", "base", "-package", "bytestring", "-package", "containers", "-package", "directory", "-package", "filepath", "-package", "unix", "Probe.hs", "-o", "probe"]
         if sys.platform.startswith("linux"): cmd += ["-lcrypto"]
         res = subprocess.run(cmd, cwd=work, timeout=600, capture_output=True)
@@ -116,6 +131,18 @@ class Casepoch239TriadTest(unittest.TestCase):
             src = (ROOT / "native-hs/mstg" / name).read_text(encoding="utf-8")
             self.assertIn("liveCasFingerprint", src); self.assertIn("getExecutablePath", src)
         self.assertIn("lookupUnifiedModule", (ROOT / "native-hs/mstg/UnifiedInTreePipeline.hs").read_text(encoding="utf-8"))
+    def test_regression_installed_rts_mutation_drifts_discovery_key(self):
+        v = self.vals; names = v["DISC1"].split(",")
+        self.assertEqual(set(names), {"rts/ghcjvm/rts/JarMain.class", "rts/ghcjvm/rts/Linker.class", "rts/ghcjvm/rts/Loader.class", "rts/boot-archive", "rts/bcprov-archive", "rts/validator-archive", "rts/ghc-jvm-rts.jar"})
+        self.assertFalse(any(n.startswith("compiler/") for n in names)); self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", v["DISCKEY1"])); self.assertNotEqual(v["DISCKEY2"], v["DISCKEY1"])  # only Linker.class changed; pre-fix jar probing left keys equal
+        for name in ("UnifiedInTreePipeline.hs", "InTreeMstgPipeline.hs"):
+            pipe = (ROOT / "native-hs/mstg" / name).read_text(encoding="utf-8"); self.assertIn("discoverJvmArtifacts exe", pipe); self.assertNotIn("discoverRtsJar exe", pipe)
+    def test_positive_overridden_rts_tree_resolved(self):
+        v = self.vals; self.assertNotEqual(v["DISCKEY3"], v["DISCKEY1"]); self.assertIn("override", v["DISC3PATHS"]); self.assertIn("rts-classes", v["DISCPATHS"])
+    def test_negative_discovery_refusals(self):
+        v = self.vals
+        for k in ("DNEGMISSING", "DNEGFILE", "DNEGLINK", "DNEGBOOT"): self.assertTrue(v[k].startswith("cas-refuse:"), f"{k}={v[k]!r}")
+        self.assertIn("Evil.class", v["DNEGLINK"]); self.assertIn("definitely-missing-rts-dir", v["DNEGMISSING"])
     def test_negative_live_artifact_refusals(self):
         v = self.vals
         for k in ("NEGDIG", "NEGBIND", "NEGROLE", "NEGDUP", "NEGEMPTYDIG", "NEGLIVE"):
