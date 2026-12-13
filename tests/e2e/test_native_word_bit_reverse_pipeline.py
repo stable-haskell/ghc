@@ -327,7 +327,7 @@ def _check_receipt(test, case, jar, source):
         link = _json(archive.read(link_path))
         test.assertIsInstance(link, dict)
         test.assertEqual((link.get("format"), link.get("version"), link.get("rts_abi")),
-                         ("ghc-jvm-link", 2, "ghc-jvm-rts-0.4-draft"))
+                         ("ghc-jvm-link", 3, "ghc-jvm-rts-0.4-draft"))
         test.assertIs(type(link.get("version")), int)
         test.assertEqual((link.get("unit"), link.get("module"), link.get("class")), ("main", "Main", owner))
         bindings = link.get("bindings")

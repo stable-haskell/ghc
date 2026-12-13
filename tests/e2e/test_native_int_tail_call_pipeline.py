@@ -239,7 +239,7 @@ def _check_receipt(test: unittest.TestCase, jar, source: bytes) -> dict:
         link = _json(link_bytes)
         test.assertEqual(link.get("format"), "ghc-jvm-link")
         test.assertIs(type(link.get("version")), int)
-        test.assertEqual(link["version"], 2)
+        test.assertEqual(link["version"], 3)
         test.assertEqual(link.get("rts_abi"), "ghc-jvm-rts-0.4-draft")
         test.assertEqual((link.get("unit"), link.get("module"), link.get("class")), ("main", "Main", owner))
         bound = []

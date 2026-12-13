@@ -148,7 +148,7 @@ def _check_installed_capture(test: unittest.TestCase, capture: Path, jar: Path,
         test.assertIn(link_path, archive.namelist())
         link = json.loads(archive.read(link_path))
         test.assertEqual((link.get('format'), link.get('version'), link.get('unit'), link.get('module')),
-                         ('ghc-jvm-link', 2, 'main', 'Main'))
+                         ('ghc-jvm-link', 3, 'main', 'Main'))
         local_identity = {'entity': 'binding', 'name': 'main_sat', 'ns': 'v', 'ord': 0}
         test.assertNotIn(local_identity, [row.get('id') for row in link.get('bindings', [])],
                          'private nested local thunk leaked into module link inventory')

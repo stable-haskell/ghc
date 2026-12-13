@@ -438,7 +438,7 @@ def _check_receipt(test, case: CompareCase, jar: Path, source: bytes):
         test.assertTrue(class_bytes.startswith(b"\xca\xfe\xba\xbe"))
         link = _json(archive.read(link_path))
         test.assertEqual((link.get("format"), link.get("version"), link.get("rts_abi")),
-                         ("ghc-jvm-link", 2, "ghc-jvm-rts-0.4-draft"))
+                         ("ghc-jvm-link", 3, "ghc-jvm-rts-0.4-draft"))
         test.assertIs(type(link.get("version")), int)
         test.assertEqual((link.get("unit"), link.get("module"), link.get("class")), ("main", "Main", owner))
         linked = [item for item in link.get("bindings", []) if isinstance(item, dict)

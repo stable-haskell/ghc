@@ -161,7 +161,7 @@ def _check_installed_capture(test: unittest.TestCase, capture: Path, jar: Path, 
         test.assertIn(LINK_NAME, names)
         link = json.loads(archive.read(LINK_NAME))
         test.assertEqual((link.get("format"), link.get("version"), link.get("unit"), link.get("module")),
-                         ("ghc-jvm-link", 2, "main", "Main"))
+                         ("ghc-jvm-link", 3, "main", "Main"))
         rows = link.get("bindings")
         test.assertIsInstance(rows, list)
         local_rows = [row for row in rows if row.get("id", {}).get("name") == "main_sat"

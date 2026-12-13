@@ -178,7 +178,7 @@ def _check_pair(test: unittest.TestCase, jar: Path, source: bytes) -> dict:
         class_hash = _sha(class_bytes)
         link = json.loads(archive.read(link_path))
         test.assertEqual((link.get("format"), link.get("version"), link.get("unit"), link.get("module"), link.get("class")),
-                         ("ghc-jvm-link", 2, "main", "Main", owner))
+                         ("ghc-jvm-link", 3, "main", "Main", owner))
         links = link.get("bindings")
         test.assertIsInstance(links, list)
         selected, method_names = [], []
