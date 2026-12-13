@@ -1081,6 +1081,49 @@ checkPkgName flag v
   | validPkgName v = Right v
   | otherwise = Left ("invalid package name for flag " ++ flag ++ ": " ++ v)
 
+-- Note [Safe Haskell trust flags on the compile doors]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned GHC @Session.hs@ defines exactly four Safe Haskell
+-- trust spellings: @-trust@ \\/ @-distrust@ as @HasArg@ package
+-- flags (@trustPackage@ \\/ @distrustPackage@ -- each also *exposes*
+-- its package) and @-fpackage-trust@ \\/ @-distrust-all-packages@ as
+-- @NoArg@ flags. The compile and @--make@ doors accept those exact
+-- spellings here: the pair forms consume one bare boot-package
+-- operand, the @=@ forms ride whole, and every accepted token is
+-- appended to 'ccFrontendFlags' in argv order, so the pinned
+-- session's @parseDynamicFlags@ applies the sequence verbatim (a
+-- later @-trust@ re-trusts after @-distrust-all-packages@, repeats
+-- are never deduplicated). Values must name a bare unit of
+-- 'trustBootPackages' -- the adapter's @-package@ lane universe
+-- (@_W266_BOOT_PACKAGES@ in @ghc_testsuite_compiler_adapter.py@,
+-- mirrored here like the warning-name lists above): an untargeted
+-- value would widen the package surface through the expose half of
+-- @trustPackage@, so it refuses deterministically at the door.
+-- Fake or polarity spellings naming no @flagSpec@ entry
+-- (@-trust-all-packages@, @-package-trust@, @-fno-package-trust@)
+-- likewise refuse as unknown flags.
+-- The Backpack door keeps refusing trust tokens (no live Backpack
+-- trust row; its grammar admits no package-trust surface).
+trustBootPackages :: [String]
+trustBootPackages =
+  [ "jvm-boot", "template-haskell", "bytestring", "ghc-prim", "ghc"
+  , "ghc-bignum", "stm", "containers", "array", "binary", "deepseq"
+  , "directory", "exceptions", "filepath", "ghc-boot", "ghc-boot-th"
+  , "ghc-heap", "ghc-internal", "mtl", "parsec", "pretty", "process"
+  , "text", "time", "transformers", "unix", "base" ]
+
+-- | One validated @-trust@ \\/ @-distrust@ operand: a bare boot
+-- package name on this lane (grammar of 'validPkgName' plus the
+-- 'trustBootPackages' universe; renaming suffixes and
+-- version-qualified shapes refuse -- bare units only).
+validTrustPkgName :: String -> Bool
+validTrustPkgName v = validPkgName v && v `elem` trustBootPackages
+
+trustValueRefusal :: String -> String -> String
+trustValueRefusal flag v =
+  "unsupported " ++ flag ++ " value " ++ v
+  ++ "; only bare boot packages on the -package lane ride"
+
 mergePkgCfg :: PkgCfg -> PkgCfg -> PkgCfg
 mergePkgCfg a b = PkgCfg (pkgDbs a ++ pkgDbs b) (pkgNames a ++ pkgNames b)
   (pkgHideAll a || pkgHideAll b)
@@ -1586,6 +1629,20 @@ parseCompileOpts = go defaultCompileCfg []
     go cfg inputs ("--package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {ccPackages = ccPackages c ++ [v]})
     go cfg inputs ("-hide-all-packages" : rest) = go (cfg {ccHideAll = True}) inputs rest
     go cfg inputs ("--hide-all-packages" : rest) = go (cfg {ccHideAll = True}) inputs rest
+    -- See Note [Safe Haskell trust flags on the compile doors]:
+    -- pair forms record both tokens in ccFrontendFlags, in order.
+    go cfg inputs ("-trust" : rest) = case rest of
+      [] -> Left "missing argument to flag -trust"
+      (v : more)
+        | validTrustPkgName v ->
+            go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ ["-trust", v]}) inputs more
+        | otherwise -> Left (trustValueRefusal "-trust" v)
+    go cfg inputs ("-distrust" : rest) = case rest of
+      [] -> Left "missing argument to flag -distrust"
+      (v : more)
+        | validTrustPkgName v ->
+            go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ ["-distrust", v]}) inputs more
+        | otherwise -> Left (trustValueRefusal "-distrust" v)
     go cfg inputs ("-haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {ccHaddockOpts = ccHaddockOpts c ++ [v]})
     go cfg inputs ("--haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {ccHaddockOpts = ccHaddockOpts c ++ [v]})
     go cfg inputs ("-o" : rest) = needOpt cfg inputs "-o" rest (\v c -> c {ccOut = Just v})
@@ -1648,6 +1705,20 @@ parseCompileOpts = go defaultCompileCfg []
       | Just ("db", Just v) <- pkgFlagOf a = optEq cfg inputs "-package-db" v rest (\v c -> c {ccPkgDbs = ccPkgDbs c ++ [v]})
       | Just ("pkg", Just v) <- pkgFlagOf a = optEq cfg inputs "-package" v rest (\v c -> c {ccPackages = ccPackages c ++ [v]})
       | Just ("hide", Just v) <- pkgFlagOf a = Left ("-hide-all-packages takes no argument: " ++ v)
+      -- See Note [Safe Haskell trust flags on the compile doors]:
+      -- exact =-joined trust values and the two NoArg toggles ride
+      -- in ccFrontendFlags order; every other trust-shaped token
+      -- refuses below as an unknown compile flag.
+      | Just v <- stripPrefix "-trust=" a
+          = if validTrustPkgName v
+              then go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ [a]}) inputs rest
+              else Left (trustValueRefusal "-trust=" v)
+      | Just v <- stripPrefix "-distrust=" a
+          = if validTrustPkgName v
+              then go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ [a]}) inputs rest
+              else Left (trustValueRefusal "-distrust=" v)
+      | a == "-fpackage-trust" || a == "-distrust-all-packages"
+          = go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ [a]}) inputs rest
       | "-hidir" `isPrefixOf` a && length a > 6 =
           go (cfg {ccHiDir = Just (drop 6 a)}) inputs rest
       | "-odir" `isPrefixOf` a && length a > 5 =
@@ -2657,6 +2728,20 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
     go cfg inputs ("--package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {mkCfg = (mkCfg c) {ccPackages = ccPackages (mkCfg c) ++ [v]}})
     go cfg inputs ("-hide-all-packages" : rest) = go (cfg {mkCfg = (mkCfg cfg) {ccHideAll = True}}) inputs rest
     go cfg inputs ("--hide-all-packages" : rest) = go (cfg {mkCfg = (mkCfg cfg) {ccHideAll = True}}) inputs rest
+    -- See Note [Safe Haskell trust flags on the compile doors]:
+    -- pair forms record both tokens in ccFrontendFlags, in order.
+    go cfg inputs ("-trust" : rest) = case rest of
+      [] -> Left "missing argument to flag -trust"
+      (v : more)
+        | validTrustPkgName v ->
+            go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-trust", v]}}) inputs more
+        | otherwise -> Left (trustValueRefusal "-trust" v)
+    go cfg inputs ("-distrust" : rest) = case rest of
+      [] -> Left "missing argument to flag -distrust"
+      (v : more)
+        | validTrustPkgName v ->
+            go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-distrust", v]}}) inputs more
+        | otherwise -> Left (trustValueRefusal "-distrust" v)
     go cfg inputs ("-haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {mkCfg = (mkCfg c) {ccHaddockOpts = ccHaddockOpts (mkCfg c) ++ [v]}})
     go cfg inputs ("--haddock-opts" : rest) = needOpt cfg inputs "-haddock-opts" rest (\v c -> c {mkCfg = (mkCfg c) {ccHaddockOpts = ccHaddockOpts (mkCfg c) ++ [v]}})
     go cfg inputs ("--boot-jar" : rest) = case rest of
@@ -2724,6 +2809,22 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       | Just ("db", Just v) <- pkgFlagOf a = optEq cfg inputs "-package-db" v rest (\v c -> c {mkCfg = (mkCfg c) {ccPkgDbs = ccPkgDbs (mkCfg c) ++ [v]}})
       | Just ("pkg", Just v) <- pkgFlagOf a = optEq cfg inputs "-package" v rest (\v c -> c {mkCfg = (mkCfg c) {ccPackages = ccPackages (mkCfg c) ++ [v]}})
       | Just ("hide", Just v) <- pkgFlagOf a = Left ("-hide-all-packages takes no argument: " ++ v)
+      -- See Note [Safe Haskell trust flags on the compile doors]:
+      -- exact =-joined trust values and the two NoArg toggles ride
+      -- in ccFrontendFlags order; every other trust-shaped token
+      -- refuses below as an unknown make flag. The typecheck-only
+      -- door shares this parser but never sees trust tokens: the
+      -- Python backpack door refuses them before this door.
+      | Just v <- stripPrefix "-trust=" a
+          = if validTrustPkgName v
+              then go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
+              else Left (trustValueRefusal "-trust=" v)
+      | Just v <- stripPrefix "-distrust=" a
+          = if validTrustPkgName v
+              then go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
+              else Left (trustValueRefusal "-distrust=" v)
+      | a == "-fpackage-trust" || a == "-distrust-all-packages"
+          = go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
       | "-hidir" `isPrefixOf` a && length a > 6 =
           go (cfg {mkCfg = (mkCfg cfg) {ccHiDir = Just (drop 6 a)}}) inputs rest
       | "-odir" `isPrefixOf` a && length a > 5 =

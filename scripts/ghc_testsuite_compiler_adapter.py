@@ -1285,23 +1285,30 @@ _HPC_FLAGS = (
 # like ``-unit`` / ``-this-unit-id`` -- a real package argument never
 # starts with ``-``), the ``=``-joined form rides whole under the same
 # payload hygiene as ``-with-rtsopts=``, and the pinned real-GHC
-# frontend validates every value loudly (``parsePackageFlag`` accepts
-# the same ``with`` / module-renaming suffixes as ``-package``).
-# Exact spellings only: ``-fno-package-trust`` has no live command-line
+# frontend validates every value loudly. Values ride only when they
+# name a bare unit of the same boot-package universe as the
+# ``-package`` lane (``_W266_BOOT_PACKAGES`` plus ``installed``
+# evidence; see :func:`is_riding_trust_value`): ``trustPackage``
+# also *exposes* its package (``Session.hs``), so an untargeted
+# value would widen the package surface exactly like an untargeted
+# ``-package`` -- it refuses here instead, deterministically.
+# Renaming suffixes and version qualifiers refuse on this lane
+# (bare units only, like the production door's ``-package`` grammar).
+# Exact spellings only, and only spellings the pinned ``Session.hs``
+# actually defines: ``-fno-package-trust`` has no live command-line
 # row (``SafeFlags19`` fails inside its own pragma, never through this
-# seam) and stays refused -- no polarity guessing. ``-package-db`` /
+# seam) and stays refused -- no polarity guessing; the w267 spellings
+# ``-trust-all-packages`` / ``-package-trust`` name no ``flagSpec``
+# entry at all (fake flags) and likewise refuse here rather than
+# riding to a downstream leftover. ``-package-db`` /
 # ``-hide-package`` / ``-package-id`` neighbors stay refused (no
-# package database on this lane). See Note [Adapter Safe Haskell trust
-# flags] at the branches in :func:`compile_arguments`.
+# package database on this lane; the ``safeHaskell/check/pkg01``
+# ``ImpSafeOnly*`` rows that need one stay refused with it). See
+# Note [Adapter Safe Haskell trust flags] at the branches in
+# :func:`compile_arguments`.
 _SAFE_HASKELL_TOGGLES = (
     "-fpackage-trust",
     "-distrust-all-packages",
-    # w267: the Check*/ExportWarnings pixel rows also arrive spelled
-    # ``-trust-all-packages`` / ``-package-trust``; ride them verbatim
-    # like their real-GHC siblings above -- the pinned frontend
-    # validates each loudly (no generic toggle escape).
-    "-trust-all-packages",
-    "-package-trust",
 )
 
 # Note [Adapter dropped native-linkage selectors]
@@ -1615,8 +1622,9 @@ _NO_HS_MAIN_FLAGS = (
 # ``-no-user-package-db``. This lane has no package database at all
 # (``--print-libdir`` refuses; see ``query``), so the flag is a
 # hermetic no-op the pinned frontend accepts natively. Neighboring
-# database spellings (``-package-db``, ``-hide-package``,
-# ``-trust``) stay refused.
+# database spellings (``-package-db``, ``-hide-package``) stay
+# refused; the Safe Haskell trust flags ride their own boot-lane
+# surface (see Note [Adapter Safe Haskell trust flags]).
 _PACKAGE_DB_SUPPRESSION_FLAGS = (
     "-no-user-package-db",
 )
@@ -2606,6 +2614,30 @@ def _is_riding_package_value(value: object,
     return True
 
 
+def is_riding_trust_value(value: object,
+                          installed: object = None) -> bool:
+    """Whether ``value`` names a boot unit on the ``-package`` lane.
+
+    The ``-trust`` / ``-distrust`` value gate (see Note [Adapter Safe
+    Haskell trust flags]): a bare unit of ``_W266_BOOT_PACKAGES`` --
+    the same universe the ``-package`` lane rides, ``base`` included
+    (its trust state is exactly what the ``safeHaskell`` rows set) --
+    or of the ``installed`` evidence (intersected with the
+    discoverable universe by :func:`_evidence_package_units`, so
+    evidence only ever expands). Missing, flag-led, blank,
+    whitespace/NUL-carrying, version-qualified, renaming-suffixed,
+    and untargeted values all refuse: ``trustPackage`` exposes its
+    package in GHC, so admitting an arbitrary name here would widen
+    the package surface beyond this lane.
+    """
+    if not isinstance(value, str) or not value \
+            or value.startswith('-') \
+            or any(c in value for c in '\0\r\n\t '):
+        return False
+    return value in _W266_BOOT_PACKAGES \
+        or value in _evidence_package_units(installed)
+
+
 def validated_package_units(argv: list[str],
                             installed: object = None) -> list[str]:
     """Bare units of every ``-package`` word in validated ``argv``.
@@ -3032,6 +3064,7 @@ def compile_arguments(argv: list[str],
     # the whole argv instead of the already-seen prefix.
     make_anywhere = '--make' in argv
     forwarded, sources = [], []
+    deferred_trust_error = None
     checked_c_seen, checked_c_binding = False, None
     checked_c_source, checked_c_index = None, None
     output, make_seen, opt_seen = None, False, False
@@ -3482,8 +3515,8 @@ def compile_arguments(argv: list[str],
             # whitespace/NUL-carrying values refuse here, exactly like
             # the ``-unit`` / ``-main-is`` pair lane. This names only
             # the home unit: it needs no package database, and the
-            # package-database/trust surface (``-package-db``,
-            # ``-hide-all-packages``, ``-trust``) stays refused.
+            # package-database surface (``-package-db``) stays
+            # refused (the trust flags ride their own lane above).
             index += 1
             if index >= len(argv) or not argv[index] \
                     or argv[index].startswith('-') \
@@ -3884,36 +3917,32 @@ def compile_arguments(argv: list[str],
                                    '(no absolute/traversal/blank/whitespace/NUL input)')
             forwarded.append(arg)  # exact value spelling; real GHC validates
         elif arg in ("-trust", "-distrust"):
-            # See Note [Adapter Safe Haskell trust flags]: the space
-            # form consumes the next token literally -- but never a
-            # flag, a blank, or a NUL/CR/LF-carrying word (a real
-            # package argument never starts with ``-``, exactly like
-            # the ``-unit`` / ``-this-unit-id`` pair lane). GHC
-            # ``HasArg`` would consume even a source-looking token as
-            # the value, and so does this lane: a following source
-            # positional rides as the value (the pinned frontend
-            # validates it loudly), and the profile check below then
-            # fails the sourceless invocation closed.
+            # Value must name a bare boot unit (is_riding_trust_value).
+            # Record a refusal and keep scanning: the profile checks
+            # below fire first for empty roots, so sourceless
+            # `-c -trust M.hs` reports the missing source, while a
+            # sourced invocation still refuses before forwarding.
             index += 1
-            if index >= len(argv) or not argv[index] \
-                    or argv[index].startswith('-') \
-                    or any(c in argv[index] for c in '\0\r\n'):
-                raise AdapterError(f'{arg} needs one nonempty package value, '
-                                   'not a flag, blank, or NUL/CR/LF input')
-            forwarded.extend([arg, argv[index]])
+            value = argv[index] if index < len(argv) else None
+            if is_riding_trust_value(value, installed):
+                forwarded.extend([arg, value])
+            elif deferred_trust_error is None:
+                deferred_trust_error = (
+                    'unsupported %s value %r; only bare boot packages '
+                    'on the -package lane (%s) ride'
+                    % (arg, value,
+                       ', '.join(sorted(_W266_BOOT_PACKAGES))))
         elif arg.startswith("-trust=") or arg.startswith("-distrust="):
-            # The ``=``-joined spellings ride whole under the same
-            # payload hygiene as ``-with-rtsopts=`` (GHC ``HasArg``
-            # accepts both spellings as single tokens): an empty or
-            # NUL/CR/LF-carrying payload refuses. Exact prefixes only:
-            # no generic ``=`` escape, and ``-distrust-all-packages``
-            # rides its own exact lane below, never here.
+            # Same boot-lane gate as the space form, deferred alike.
             name, _, payload = arg.partition("=")
-            if not payload or any(c in payload for c in '\0\r\n'):
-                raise AdapterError(
-                    f'{name}= needs a nonempty package payload '
-                    '(no blank/NUL/CR/LF input)')
-            forwarded.append(arg)  # exact value spelling; real GHC validates
+            if is_riding_trust_value(payload, installed):
+                forwarded.append(arg)
+            elif deferred_trust_error is None:
+                deferred_trust_error = (
+                    'unsupported %s= value %r; only bare boot packages '
+                    'on the -package lane (%s) ride'
+                    % (name, payload,
+                       ', '.join(sorted(_W266_BOOT_PACKAGES))))
         elif arg == '-optc':
             # Note [Adapter C-compiler warning value flag]
             # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -4160,6 +4189,8 @@ def compile_arguments(argv: list[str],
         pass
     elif len(sources) != 1 or output is None:
         raise AdapterError('initial link profile needs exactly one .hs source and explicit -o output')
+    if deferred_trust_error is not None:
+        raise AdapterError(deferred_trust_error)
     if checked_c_seen and (compile_only or fno_code_seen or backpack_seen
                            or unit_at_seen or output is None
                            or len(sources) != 1):

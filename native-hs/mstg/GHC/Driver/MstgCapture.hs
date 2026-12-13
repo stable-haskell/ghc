@@ -495,6 +495,15 @@ unknownFlagText f =
 -- @siOptFlags@.
 isFrontendFlag :: String -> Bool
 isFrontendFlag f
+  -- Safe Haskell trust spellings (GhcdMain Note [Safe Haskell trust
+  -- flags on the compile doors]): exact pair starts, =-joined forms
+  -- and the two NoArg toggles record in siOptFlags like every other
+  -- forwarded token; the bare operand token itself drops exactly
+  -- like other pair operands. Without these, -trust/-trust= forms
+  -- (neither -X/-f/-d/-W-led) vanished from the recorded options.
+  | f `elem` ["-trust", "-distrust", "-fpackage-trust"
+             , "-distrust-all-packages"] = True
+  | take 7 f == "-trust=" || take 10 f == "-distrust=" = True
   | take 2 f `elem` ["-X", "-f", "-d", "-W"] = True
   | otherwise = f `elem` ["-no-user-package-db", "-rtsopts"]
 

@@ -694,6 +694,7 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         return _production_backpack_argv(argv, boot)
     preserved: list[str] = []
     sources: list[str] = []
+    deferred_trust_error = None
     output = None
     compile_only = False
     no_code = False
@@ -864,6 +865,40 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             preserved.extend([token, _package_name(argv[index], token)])
         elif token.startswith("-package="):
             preserved.append(token[:9] + _package_name(token[9:], token))
+        elif token in ("-trust", "-distrust"):
+            # Bare boot-unit value only (adapter is_riding_trust_value),
+            # verbatim and in order. Refusals defer alike: the
+            # no-source check below fires first for empty roots.
+            index += 1
+            from ghc_testsuite_compiler_adapter import is_riding_trust_value
+            try:
+                if index >= len(argv):
+                    raise _fail(token, token + " needs a value")
+                value = _package_name(argv[index], token)
+                if not is_riding_trust_value(value):
+                    raise _fail(token, "trust value must name a boot "
+                                       "package on the -package lane")
+            except ValueError as exc:
+                if deferred_trust_error is None:
+                    deferred_trust_error = str(exc)
+            else:
+                preserved.extend([token, value])
+        elif token.startswith(("-trust=", "-distrust=")):
+            flag, _, payload = token.partition("=")
+            from ghc_testsuite_compiler_adapter import is_riding_trust_value
+            try:
+                value = _package_name(payload, token)
+                if not is_riding_trust_value(value):
+                    raise _fail(token, "trust value must name a boot "
+                                       "package on the -package lane")
+            except ValueError as exc:
+                if deferred_trust_error is None:
+                    deferred_trust_error = str(exc)
+            else:
+                preserved.append(flag + "=" + value)
+        elif token in ("-fpackage-trust", "-distrust-all-packages"):
+            # Exact pinned toggles only; fake spellings refuse below.
+            preserved.append(token)
         elif token == "-hide-all-packages":
             preserved.append(token)
         elif token in ("-O", "-O0", "-O1", "-O2"):
@@ -945,6 +980,8 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         sources.append(resolved)
     if not sources:
         raise _fail(forwarded, "needs at least one .hs/.lhs source")
+    if deferred_trust_error is not None:
+        raise ValueError(deferred_trust_error)
     # SourceDriver: the output must never overwrite a Haskell source.
     if output is not None and Path(output).resolve() in {Path(s).resolve() for s in sources}:
         raise _fail(output, "-o names a source file")
