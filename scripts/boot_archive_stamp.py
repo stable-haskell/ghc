@@ -528,6 +528,14 @@ RELOCATABLE_RECEIPT_KEYS = frozenset({
 PROFILE_KEYS = (
     "ghc_version", "ghc_src", "frontend", "frontend_sha256", "jstg_abi",
 )
+# Pinned validator-owned files of the demo receipt producer
+# (demo_bootlib_index VALIDATOR_MODULES + SCHEMA_REL), resolved under
+# the caller-trusted root -- never paths taken from receipt JSON keys.
+DEMO_VALIDATOR_FILES = frozenset({
+    "jstg2/__init__.py", "jstg2/__main__.py", "jstg2/validate.py",
+    "jstg2/canonical.py", "jstg2/header.py", "jstg2/finding.py",
+    "schemas/jstg-v2.schema.json",
+})
 _LOWER_HEX = frozenset("0123456789abcdef")
 
 
@@ -634,6 +642,53 @@ def _is_sha_row(row: object) -> bool:
     )
 
 
+def _verify_live_rows(base: Path, rows: list, label: str) -> str | None:
+    """Rehash every referenced doc under ``base``; missing/drifted is stale.
+
+    Row paths come from untrusted JSON: only non-empty relative,
+    non-escaping paths under the receipt's own directory are ever
+    opened -- never an absolute or ``..`` path, never a bare
+    JSON-supplied path resolved against the caller cwd.
+    """
+    for row in rows:
+        rel = row["path"]
+        if (
+            not rel or "\x00" in rel or "\\" in rel
+            or Path(rel).is_absolute() or ".." in Path(rel).parts
+        ):
+            return f"{label} path is empty, absolute, or escaping: {rel!r}"
+        cand = base / rel
+        try:
+            cand.resolve().relative_to(base.resolve())
+        except (OSError, ValueError):
+            return f"{label} path escapes {base} through a symlink: {rel!r}"
+        if not cand.is_file():
+            return f"{label} {rel} is missing under {base}; cannot recheck bytes"
+        if _sha256_file(cand) != row["sha256"]:
+            return f"{label} {rel} bytes do not match its recorded sha256"
+    return None
+
+
+def _verify_sibling_evidence(directory: Path, live: dict[str, str]) -> str | None:
+    """Bind a JSON receipt to both live digests via its evidence pair.
+
+    JSON receipts carry no toolchain digest of their own, so freshness
+    is only establishable beside the producer evidence pair (in the
+    receipt directory or its ``boot-archive`` child) stamping both
+    live digests over the exact sibling jar. Absent pair is stale.
+    """
+    for cand_dir in (directory, directory / "boot-archive"):
+        if (cand_dir / "producer-evidence.txt").is_file() and (
+            cand_dir / "boot-archive.jar"
+        ).is_file():
+            _, why = _verify_evidence_pair(cand_dir, live)
+            return why
+    return (
+        f"no producer-evidence.txt/boot-archive.jar pair under {directory} "
+        "binding both live toolchain digests; unverifiable"
+    )
+
+
 def _verify_native_receipt(receipt: Path) -> str | None:
     """Strict shape + sibling .sha256 + referenced index recheck."""
     token = _receipt_token(receipt.parent / BOOT_NATIVE_RECEIPT_SHA_NAME)
@@ -659,6 +714,8 @@ def _verify_native_receipt(receipt: Path) -> str | None:
         json.loads(doc["schema_text"])
     except ValueError:
         return "boot-native receipt schema_text is unparseable JSON"
+    if hashlib.sha256(doc["schema_text"].encode("utf-8")).hexdigest() != doc["schema_sha256"]:
+        return "boot-native receipt schema_sha256 does not bind its schema_text bytes"
     for key in ("schema_sha256", "index_sha256", "frontend_sha256"):
         if not _is_lower_hex64(doc[key]):
             return f"boot-native receipt {key} is not a lowercase SHA-256"
@@ -679,16 +736,39 @@ def _verify_native_receipt(receipt: Path) -> str | None:
             return "boot-native receipt doc path is empty, absolute, or escaping"
     if len(set(paths)) != len(paths):
         return "boot-native receipt doc paths are duplicated"
+    # Producer shape (mkBootNativeContext): ordered dependency snapshots
+    # followed by the bound document digests in doc order. A receipt
+    # whose dependencies do not carry the docs/frontend/index digests
+    # cannot establish that ordered binding.
+    if len(deps) <= len(docs) or deps[-len(docs):] != [row["sha256"] for row in docs]:
+        return "boot-native receipt dependencies do not carry the ordered doc digests"
+    if doc["frontend_sha256"] not in deps or doc["index_sha256"] not in deps:
+        return "boot-native receipt dependencies omit the frontend/index snapshots"
+    why = _verify_live_rows(receipt.parent, docs, "boot-native receipt doc")
+    if why is not None:
+        return why
     index = receipt.parent / "bootlib.index.json"
     if not index.is_file():
         return "boot-native receipt has no sibling bootlib.index.json to recheck"
     if doc["index_sha256"] != _sha256_file(index):
         return "boot-native receipt index_sha256 does not bind bootlib.index.json"
+    try:
+        index_doc = json.loads(index.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return f"bootlib index unparseable {index}: {exc}"
+    index_docs = index_doc.get("docs") if isinstance(index_doc, dict) else None
+    if (
+        not isinstance(index_docs, list) or not index_docs
+        or not all(map(_is_sha_row, index_docs))
+        or {r["path"]: r["sha256"] for r in index_docs}
+        != {row["path"]: row["sha256"] for row in docs}
+    ):
+        return "boot-native receipt docs do not match bootlib.index.json docs"
     return None
 
 
-def _verify_validation_receipt(receipt: Path) -> str | None:
-    """Known schema-1 shapes only, with the sibling index rechecked."""
+def _verify_validation_receipt(receipt: Path, root: Path) -> str | None:
+    """Known schema-1 shapes only, with live index/docs/validator recheck."""
     try:
         doc = json.loads(receipt.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as exc:
@@ -713,7 +793,24 @@ def _verify_validation_receipt(receipt: Path) -> str | None:
         for key in ("dbroot", "target", "version"):
             if not isinstance(doc[key], str) or not doc[key]:
                 return f"validation receipt {key} binding is empty"
-        return None
+        try:
+            reloc_index = json.loads(index.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            return f"bootlib index unparseable {index}: {exc}"
+        if not isinstance(reloc_index, dict) or reloc_index.get("schema") != 1:
+            return "relocatable bootlib index is not schema 1"
+        reloc_profile = reloc_index.get("profile")
+        if not isinstance(reloc_profile, dict) or set(reloc_profile) != {"dbroot", "target", "version"}:
+            return "relocatable bootlib index profile is malformed"
+        for key in ("dbroot", "target", "version"):
+            if reloc_profile.get(key) != doc[key]:
+                return f"validation receipt {key} does not match bootlib.index.json"
+        reloc_docs = reloc_index.get("docs")
+        if not isinstance(reloc_docs, list) or not reloc_docs or not all(map(_is_sha_row, reloc_docs)):
+            return "relocatable bootlib index docs are empty or malformed"
+        if doc["docs"] != len(reloc_docs):
+            return "validation receipt docs count does not match bootlib.index.json"
+        return _verify_live_rows(receipt.parent, reloc_docs, "validation receipt doc")
     profile = doc["profile"]
     if not isinstance(profile, dict) or set(profile.keys()) != set(PROFILE_KEYS):
         return "validation receipt profile does not carry the exact profile keys"
@@ -723,29 +820,70 @@ def _verify_validation_receipt(receipt: Path) -> str | None:
         index_doc = json.loads(index.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         return f"bootlib index unparseable {index}: {exc}"
-    if isinstance(index_doc, dict) and index_doc.get("profile") != profile:
+    if not isinstance(index_doc, dict) or index_doc.get("schema") != 1:
+        return "bootlib index is not a schema-1 object"
+    if index_doc.get("profile") != profile:
         return "validation receipt profile does not match bootlib.index.json"
-    frontend = doc["frontend"]
-    if not isinstance(frontend, dict) or not _is_lower_hex64(frontend.get("sha256")):
-        return "validation receipt frontend binding is malformed"
     docs = doc["docs"]
     if not isinstance(docs, list) or not docs or not all(map(_is_sha_row, docs)):
         return "validation receipt docs are empty or malformed"
+    if index_doc.get("docs") != docs:
+        return "validation receipt docs do not match bootlib.index.json"
     if len({row["path"] for row in docs}) != len(docs):
         return "validation receipt doc paths are duplicated"
-    for row in docs:
-        for cand in (receipt.parent / row["path"], Path(row["path"])):
-            if cand.is_file() and _sha256_file(cand) != row["sha256"]:
-                return f"validation receipt doc {row['path']} bytes drifted"
+    # Missing referenced docs are stale, never silently accepted; doc
+    # paths are opened only under the receipt directory.
+    why = _verify_live_rows(receipt.parent, docs, "validation receipt doc")
+    if why is not None:
+        return why
+    frontend = doc["frontend"]
+    if (
+        not isinstance(frontend, dict) or set(frontend) != {"path", "sha256"}
+        or not isinstance(frontend["path"], str) or not frontend["path"]
+        or not _is_lower_hex64(frontend["sha256"])
+        or frontend["path"] != profile["frontend"]
+        or frontend["sha256"] != profile["frontend_sha256"]
+    ):
+        return "validation receipt frontend binding is malformed or differs from profile"
     validator = doc["validator"]
     files = validator.get("files") if isinstance(validator, dict) else None
     if (
-        not isinstance(files, dict) or not files
+        not isinstance(validator, dict) or set(validator) != {"files"}
+        or not isinstance(files, dict) or set(files) != DEMO_VALIDATOR_FILES
         or not all(_is_lower_hex64(v) for v in files.values())
     ):
         return "validation receipt validator.files binding is malformed"
-    if not isinstance(doc["interpreter"], dict) or not isinstance(doc["jsonschema"], dict):
-        return "validation receipt interpreter/jsonschema binding is malformed"
+    # Live validator bytes under the trusted root, by pinned relative
+    # names only; receipt JSON keys never choose filesystem paths.
+    for rel in sorted(DEMO_VALIDATOR_FILES):
+        cand = root / rel
+        if not cand.is_file():
+            return f"validation receipt validator file {rel} is missing under {root}"
+        if _sha256_file(cand) != files[rel]:
+            return f"validation receipt validator file {rel} bytes drifted"
+    interp = doc["interpreter"]
+    if (
+        not isinstance(interp, dict) or set(interp) != {"executable", "version"}
+        or not all(isinstance(interp[k], str) and interp[k] for k in interp)
+    ):
+        return "validation receipt interpreter binding is malformed"
+    binding = doc["jsonschema"]
+    closure = binding.get("closure") if isinstance(binding, dict) else None
+    if (
+        not isinstance(binding, dict)
+        or set(binding) != {"version", "module", "closure", "uninstalled"}
+        or not isinstance(binding["version"], str) or not binding["version"]
+        or not isinstance(binding["module"], str) or not binding["module"]
+        or not isinstance(closure, list)
+        or not all(
+            isinstance(e, dict) and set(e) == {"name", "version", "origin"}
+            and all(isinstance(e[k], str) and e[k] for k in e)
+            for e in closure
+        )
+        or not isinstance(binding["uninstalled"], list)
+        or not all(isinstance(n, str) and n for n in binding["uninstalled"])
+    ):
+        return "validation receipt jsonschema binding is malformed"
     return None
 
 
@@ -758,7 +896,9 @@ def verify_boot_receipt(receipt_path: Path, root: Path) -> dict[str, object]:
     bytes/size (and the emitted legacy manifest when present/required);
     a boot epoch must equal the live source digest and be backed by
     that same evidence pair; native and validation receipts must carry
-    their exact producer shapes with referenced hashes rechecked.
+    their exact producer shapes, rehash every referenced doc (and, for
+    demo receipts, every pinned validator file under ``root``) from
+    trusted bases only, and be backed by that same live evidence pair.
     Unknown, unparseable, or merely 64-hex receipts are stale. Live
     digest computation failures raise ``StampError`` (fail closed).
     """
@@ -803,25 +943,21 @@ def verify_boot_receipt(receipt_path: Path, root: Path) -> dict[str, object]:
             return stale(f"{name} is not a single lowercase 64-hex token")
         if token != live[SOURCE_SHA_KEY]:
             return stale(f"{name} does not equal the live compiler_rts_source_sha256")
-        for cand_dir in (directory, directory / "boot-archive"):
-            if (cand_dir / "producer-evidence.txt").is_file() and (
-                cand_dir / "boot-archive.jar"
-            ).is_file():
-                _, why = _verify_evidence_pair(cand_dir, live)
-                if why is not None:
-                    return stale(why)
-                break
-        else:
-            return stale(
-                f"{name} has no producer-evidence.txt/boot-archive.jar pair "
-                "binding both live digests; unverifiable"
-            )
+        why = _verify_sibling_evidence(directory, live)
+        if why is not None:
+            return stale(why)
     elif name == BOOT_NATIVE_RECEIPT_NAME:
         why = _verify_native_receipt(receipt_path)
         if why is not None:
             return stale(why)
+        why = _verify_sibling_evidence(directory, live)
+        if why is not None:
+            return stale(why)
     elif name == "validation-receipt.json":
-        why = _verify_validation_receipt(receipt_path)
+        why = _verify_validation_receipt(receipt_path, root)
+        if why is not None:
+            return stale(why)
+        why = _verify_sibling_evidence(directory, live)
         if why is not None:
             return stale(why)
     else:
