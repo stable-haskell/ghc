@@ -3,80 +3,70 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Triad for the production INV-COMP-008 cache epoch (casepoch239).
 
-Regression: before this slice every .pkg-cas key derivation omitted
-the external ghc-jvm-link schema, so entries keyed at link v2 stayed
-reachable after the v2->v3 bump. The probe below derives the real
-PkgCasHash/PkgCasWriter/PkgCasReader keys; Python recomputes both
-the exact pre-fix (old-domain, no link leg) and the new formulas.
-Pre-fix the probe equals the old values (regression fails); post-fix
-it must equal only the new ghc-jvm-link/3 formulas.
-Positive (+): derivation is deterministic, dependency-order free,
-and source edits still drift the key (under the new formula).
-Negative (-): empty epoch inputs refuse (NOTHING) and a bundle key
-over an unbound fingerprint refuses (LEFT); old domains are absent
-from the production sources. No build beyond the standalone probe.
+Regression: .pkg-cas keys omitted the ghc-jvm-link schema (link v2
+entries stayed reachable after v3), and the automatic store doors
+keyed on version labels plus an optional caller epoch only, so
+entries stored under an older compiler/RTS/toolchain artifact set
+stayed reachable within schema v3. The probe derives the real
+PkgCasHash/PkgCasWriter/PkgCasReader keys and exercises a real
+storeCasModule/loadCasModule stale-store path over live artifact
+files; Python recomputes the exact pre-fix and new formulas.
+Pre-fix the probe equals the old values / lacks the live binding.
+Positive (+): deterministic, dependency- and artifact-order free,
+source-sensitive. Negative (-): empty epoch, unbound fingerprint,
+and empty/duplicate/malformed/unreadable live-artifact sets refuse;
+old domains absent from sources. Standalone probe build only.
 """
 from __future__ import annotations
 import hashlib, os, re, shutil, struct, subprocess, sys, tempfile, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
-LINK = b"ghc-jvm-link/3"
-SCHEMA_TAG = b"pkg-cas-schema-v1:GHCPKGC1:way1:128:64:64:128"
-SRC = b"module Main where\nmain = 1\n"
-DEPS = [bytes([0x22]) * 32, bytes([0x11]) * 32]  # deliberately unsorted
+LINK = b"ghc-jvm-link/3"; SCHEMA_TAG = b"pkg-cas-schema-v1:GHCPKGC1:way1:128:64:64:128"
+SRC = b"module Main where\nmain = 1\n"; DEPS = [bytes([0x22]) * 32, bytes([0x11]) * 32]  # deliberately unsorted
 PROBE_HS = """module Main (main) where
 import qualified Data.ByteString as B
-import PkgCasFormat (utf8Encode)
-import PkgCasHash (casEpochHash, toHexLower)
+import PkgCasFormat (ModuleSpec (..), NsTag (NsValue), PkgCasUnit (..), SccKind (KindValue), SccSpec (..), utf8Encode, visExported)
+import PkgCasHash (casEpochHash, sha256, toHexLower)
 import PkgCasReader (CasKeyProfile (..), casKeyProfileHash)
-import PkgCasWriter (CasFingerprint (..), casBundleKey, casSourceKey, mkCasFingerprintWithProfile)
+import PkgCasWriter (CasFingerprint (..), CasLoaded (..), CasStoreResult (..), bindLiveArtifacts, casBundleKey, casSourceKey, liveArtifactDigests, liveCasFingerprint, loadCasModule, mkCasFingerprintWithProfile, storeCasModule)
 main :: IO ()
 main = do
-  let prof = CasKeyProfile "aarch64-apple-darwin" "ghc-jvm-rts-0.4-draft" 2
-      comps = [B.replicate 32 0xAA, B.replicate 32 0xBB, B.replicate 32 0xCC]
-      src = utf8Encode "module Main where\\nmain = 1\\n"
-      depA = B.replicate 32 0x11
-      depB = B.replicate 32 0x22
-      shown = maybe "NOTHING" toHexLower
-      arts = [("jvm", B.empty), ("llvm", B.empty), ("clr", B.empty), ("wasmgc", B.empty)]
+  let { prof = CasKeyProfile "aarch64-apple-darwin" "ghc-jvm-rts-0.4-draft" 2; comps = [B.replicate 32 0xAA, B.replicate 32 0xBB, B.replicate 32 0xCC]; src = utf8Encode "module Main where\\nmain = 1\\n"; depA = B.replicate 32 0x11; depB = B.replicate 32 0x22; shown = maybe "NOTHING" toHexLower; arts = [("jvm", B.empty), ("llvm", B.empty), ("clr", B.empty), ("wasmgc", B.empty)] }
   case mkCasFingerprintWithProfile "compiler-x" "rts-x" "codegen-x" prof of
     Left e -> putStrLn ("FATAL " ++ e)
     Right fp -> do
-      putStrLn ("EPOCH " ++ shown (casEpochHash 2 comps))
-      putStrLn ("EPOCHEMPTY " ++ shown (casEpochHash 2 []))
-      putStrLn ("EPOCHEMPTYCOMP " ++ shown (casEpochHash 2 [B.empty]))
-      putStrLn ("KEY " ++ toHexLower (casSourceKey fp "Main" src [depB, depA]))
-      putStrLn ("KEYREV " ++ toHexLower (casSourceKey fp "Main" src [depA, depB]))
-      putStrLn ("KEYDRIFT " ++ toHexLower (casSourceKey fp "Main" (src `B.append` utf8Encode "x") [depB, depA]))
-      putStrLn ("PROFILE " ++ toHexLower (casKeyProfileHash prof))
-      putStrLn ("BUNDLE " ++ either ("LEFT " ++) toHexLower (casBundleKey fp "Main" src [depB, depA] arts))
-      putStrLn ("BUNDLEBAD " ++ either ("LEFT " ++) toHexLower (casBundleKey fp { cfCompiler = B.replicate 32 0 } "Main" src [depB, depA] arts))
+      putStrLn ("EPOCH " ++ shown (casEpochHash 2 comps)); putStrLn ("EPOCHEMPTY " ++ shown (casEpochHash 2 [])); putStrLn ("EPOCHEMPTYCOMP " ++ shown (casEpochHash 2 [B.empty]))
+      putStrLn ("KEY " ++ toHexLower (casSourceKey fp "Main" src [depB, depA])); putStrLn ("KEYREV " ++ toHexLower (casSourceKey fp "Main" src [depA, depB])); putStrLn ("KEYDRIFT " ++ toHexLower (casSourceKey fp "Main" (src `B.append` utf8Encode "x") [depB, depA]))
+      putStrLn ("PROFILE " ++ toHexLower (casKeyProfileHash prof)); putStrLn ("BUNDLE " ++ either ("LEFT " ++) toHexLower (casBundleKey fp "Main" src [depB, depA] arts)); putStrLn ("BUNDLEBAD " ++ either ("LEFT " ++) toHexLower (casBundleKey fp { cfCompiler = B.replicate 32 0 } "Main" src [depB, depA] arts))
+      B.writeFile "compiler-v1.bin" (utf8Encode "compiler-v1"); B.writeFile "compiler-v2.bin" (utf8Encode "compiler-v2"); B.writeFile "rts-v1.jar" (utf8Encode "rts-v1")
+      let { live1 = liveCasFingerprint fp [("compiler/executable", "compiler-v1.bin"), ("rts/ghc-jvm-rts.jar", "rts-v1.jar")]; live2 = liveCasFingerprint fp [("compiler/executable", "compiler-v2.bin"), ("rts/ghc-jvm-rts.jar", "rts-v1.jar")]; liveRev = liveCasFingerprint fp [("rts/ghc-jvm-rts.jar", "rts-v1.jar"), ("compiler/executable", "compiler-v1.bin")]; liveRts = liveCasFingerprint fp [("compiler/executable", "compiler-v1.bin"), ("rts/ghc-jvm-rts.jar", "compiler-v2.bin")]
+      ; bmstg = B.pack [0x42, 0x4D, 0x53, 0x54, 0x47, 0x03, 0x00, 0x00] `B.append` utf8Encode "payload"; scc = SccSpec { sccModPkg = "main", sccModName = "Main", sccOcc = "main", sccNs = NsValue, sccKind = KindValue, sccVis = visExported, sccHole = False, sccArity = 0, sccInline = 0, sccFixity = 0, sccSafe = 0, sccDemand = 0, sccCprTag = 0, sccRoles = [], sccBangs = [], sccPragFlags = 0, sccPragRefs = [], sccTypePayload = bmstg, sccUnfolding = bmstg, sccSem = sha256 (utf8Encode "main"), sccMstg = sha256 bmstg, sccDoc = Nothing }
+      ; unitFor f = PkgCasUnit { puUnitId = "Main", puWireHash = cfCompiler f, puCallHash = cfCodegen f, puRtsHash = cfRts f, puIfaceHash = sha256 bmstg, puBackend = 1, puBits = 8, puPurity = 1, puPureProfile = False, puIndefinite = False, puModules = [ModuleSpec "main" "Main" 0 0 0], puSccs = [scc], puReexports = [], puCoh = [], puFixities = [], puCodes = [], puHeaders = [], puLibs = [], puHoles = [] }; loadWith mfp = case mfp of { Left e -> pure (Left e); Right f -> loadCasModule "store" f "Main" src [] } }
+      f1 <- live1; f2 <- live2; fR <- liveRev; fRts <- liveRts
+      putStrLn ("LIVEKEY " ++ either ("LEFT " ++) (\\f -> toHexLower (casSourceKey f "Main" src [])) f1); putStrLn ("LIVEREV " ++ either ("LEFT " ++) (\\f -> toHexLower (casSourceKey f "Main" src [])) fR)
+      negDig <- liveArtifactDigests [("compiler/executable", "no-such-file.bin")]; putStrLn ("NEGDIG " ++ either id (const "OKBAD") negDig); putStrLn ("NEGBIND " ++ either id (const "OKBAD") (bindLiveArtifacts fp []))
+      putStrLn ("NEGROLE " ++ either id (const "OKBAD") (bindLiveArtifacts fp [("bogus/x", B.replicate 32 7)])); putStrLn ("NEGDUP " ++ either id (const "OKBAD") (bindLiveArtifacts fp [("compiler/x", B.replicate 32 7), ("compiler/x", B.replicate 32 9)])); putStrLn ("NEGEMPTYDIG " ++ either id (const "OKBAD") (bindLiveArtifacts fp [("compiler/x", B.empty)]))
+      negLive <- liveCasFingerprint fp []; putStrLn ("NEGLIVE " ++ either id (const "OKBAD") negLive)
+      case f1 of
+        Left e -> putStrLn ("LIVEFATAL " ++ e)
+        Right g1 -> do
+          stored <- storeCasModule "store" g1 "Main" src [] bmstg (utf8Encode "hi") (unitFor g1); putStrLn ("STORED " ++ either (const "LEFT") csrKeyHex stored)
+          hit <- loadCasModule "store" g1 "Main" src []; putStrLn ("HIT " ++ either id (\\cl -> if clBmstg cl == bmstg then "OK" else "BAD") hit)
+          stale <- loadWith f2; putStrLn ("STALE " ++ either id (const "HITBAD") stale); staleR <- loadWith fRts; putStrLn ("STALERTS " ++ either id (const "HITBAD") staleR)
 """
 def lp(b): return struct.pack("<Q", len(b)) + b
 def u32(n): return struct.pack("<I", n)
 def H(b): return hashlib.sha256(b).digest()
-TRIPLE = H(b"target-triple/" + lp(b"aarch64-apple-darwin"))
-RTSABI = H(b"rts-abi/" + lp(b"ghc-jvm-rts-0.4-draft"))
-FPB = b"".join(lp(x) for x in [H(b"compiler-x"), H(b"rts-x"), H(b"codegen-x"), TRIPLE, RTSABI, bytes([2])])
-COMPS = [bytes([0xAA]) * 32, bytes([0xBB]) * 32, bytes([0xCC]) * 32]
+TRIPLE = H(b"target-triple/" + lp(b"aarch64-apple-darwin")); RTSABI = H(b"rts-abi/" + lp(b"ghc-jvm-rts-0.4-draft"))
+FPB = b"".join(lp(x) for x in [H(b"compiler-x"), H(b"rts-x"), H(b"codegen-x"), TRIPLE, RTSABI, bytes([2])]); COMPS = [bytes([0xAA]) * 32, bytes([0xBB]) * 32, bytes([0xCC]) * 32]
 def epoch(link_leg):
-    body = b"pkg-cas-epoch/2" if link_leg else b"pkg-cas-epoch/1"
-    mid = (lp(LINK) + u32(3)) if link_leg else b""
-    return H(body + lp(SCHEMA_TAG) + u32(1) + mid + lp(b"pkg-cas-opt/1:2")
-             + b"".join(lp(c) for c in COMPS)).hex()
+    return H((b"pkg-cas-epoch/2" if link_leg else b"pkg-cas-epoch/1") + lp(SCHEMA_TAG) + u32(1) + ((lp(LINK) + u32(3)) if link_leg else b"") + lp(b"pkg-cas-opt/1:2") + b"".join(lp(c) for c in COMPS)).hex()
 def source_key(domain, link_leg, src=SRC):
-    mid = (lp(LINK) + u32(3)) if link_leg else b""
-    return H(domain + FPB + SCHEMA_TAG + u32(1) + mid + lp(b"Main") + lp(src)
-             + b"".join(lp(d) for d in sorted(DEPS))).hex()
+    return H(domain + FPB + SCHEMA_TAG + u32(1) + ((lp(LINK) + u32(3)) if link_leg else b"") + lp(b"Main") + lp(src) + b"".join(lp(d) for d in sorted(DEPS))).hex()
 def bundle_key(domain, link_leg):
-    mid = (lp(LINK) + u32(3)) if link_leg else b""
-    tgts = b"".join(lp(t) for t in [b"jvm", b"llvm", b"clr", b"wasmgc"])
-    return H(domain + FPB + SCHEMA_TAG + u32(1) + mid + lp(b"Main") + lp(SRC)
-             + b"".join(lp(d) for d in sorted(DEPS)) + tgts).hex()
+    return H(domain + FPB + SCHEMA_TAG + u32(1) + ((lp(LINK) + u32(3)) if link_leg else b"") + lp(b"Main") + lp(SRC) + b"".join(lp(d) for d in sorted(DEPS)) + b"".join(lp(t) for t in [b"jvm", b"llvm", b"clr", b"wasmgc"])).hex()
 def profile(link_leg):
-    if link_leg:
-        return H(b"pkg-cas-profile/2" + lp(TRIPLE) + lp(RTSABI) + bytes([2]) + lp(LINK) + u32(3)).hex()
-    return H(b"pkg-cas-profile/1" + lp(TRIPLE) + lp(RTSABI) + bytes([2])).hex()
+    return H((b"pkg-cas-profile/2" + lp(TRIPLE) + lp(RTSABI) + bytes([2]) + lp(LINK) + u32(3)) if link_leg else (b"pkg-cas-profile/1" + lp(TRIPLE) + lp(RTSABI) + bytes([2]))).hex()
 class Casepoch239TriadTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -84,12 +74,7 @@ class Casepoch239TriadTest(unittest.TestCase):
         if not ghc: raise unittest.SkipTest("no standalone ghc (set GHC_JVM_STANDALONE_GHC)")
         cls.tmp = tempfile.TemporaryDirectory(prefix="g37-casepoch239-"); cls.addClassCleanup(cls.tmp.cleanup)
         work = Path(cls.tmp.name); (work / "Probe.hs").write_text(PROBE_HS, encoding="utf-8")
-        cmd = [ghc, "--make", "-outputdir", ".", "-O1", "-Wall", "-Werror", "-Wcompat",
-               "-Wincomplete-uni-patterns", "-Wincomplete-record-updates", "-Wmissing-export-lists",
-               "-Wno-name-shadowing", "-cpp", f"-i{ROOT}/native-hs/mstg",
-               "-package", "base", "-package", "bytestring", "-package", "containers",
-               "-package", "directory", "-package", "filepath", "-package", "unix",
-               "Probe.hs", "-o", "probe"]
+        cmd = [ghc, "--make", "-outputdir", ".", "-O1", "-Wall", "-Werror", "-Wcompat", "-Wincomplete-uni-patterns", "-Wincomplete-record-updates", "-Wmissing-export-lists", "-Wno-name-shadowing", "-cpp", f"-i{ROOT}/native-hs/mstg", "-package", "base", "-package", "bytestring", "-package", "containers", "-package", "directory", "-package", "filepath", "-package", "unix", "Probe.hs", "-o", "probe"]
         if sys.platform.startswith("linux"): cmd += ["-lcrypto"]
         res = subprocess.run(cmd, cwd=work, timeout=600, capture_output=True)
         if res.returncode != 0:
@@ -100,33 +85,39 @@ class Casepoch239TriadTest(unittest.TestCase):
     def test_regression_pre_v3_keys_invalidated(self):
         v = self.vals
         self.assertEqual(v["EPOCH"], epoch(True)); self.assertNotEqual(v["EPOCH"], epoch(False))
-        self.assertEqual(v["KEY"], source_key(b"pkg-cas-key/3", True))
-        self.assertNotEqual(v["KEY"], source_key(b"pkg-cas-key/2", False))
-        self.assertEqual(v["BUNDLE"], bundle_key(b"pkg-cas-bundle/3", True))
-        self.assertNotEqual(v["BUNDLE"], bundle_key(b"pkg-cas-bundle/2", False))
+        self.assertEqual(v["KEY"], source_key(b"pkg-cas-key/3", True)); self.assertNotEqual(v["KEY"], source_key(b"pkg-cas-key/2", False))
+        self.assertEqual(v["BUNDLE"], bundle_key(b"pkg-cas-bundle/3", True)); self.assertNotEqual(v["BUNDLE"], bundle_key(b"pkg-cas-bundle/2", False))
         self.assertEqual(v["PROFILE"], profile(True)); self.assertNotEqual(v["PROFILE"], profile(False))
     def test_regression_source_contract_link3_present_old_domains_absent(self):
         fmt = (ROOT / "native-hs/mstg/PkgCasFormat.hs").read_text(encoding="utf-8")
-        self.assertIn("pkgCasLinkSchemaVersion = 3", fmt)
-        self.assertIn('"ghc-jvm-link/3"', fmt)
-        for name, old, new in [("PkgCasHash.hs", '"pkg-cas-epoch/1"', '"pkg-cas-epoch/2"'),
-                               ("PkgCasWriter.hs", '"pkg-cas-key/2"', '"pkg-cas-key/3"'),
-                               ("PkgCasWriter.hs", '"pkg-cas-bundle/2"', '"pkg-cas-bundle/3"'),
-                               ("PkgCasReader.hs", '"pkg-cas-profile/1"', '"pkg-cas-profile/2"')]:
+        self.assertIn("pkgCasLinkSchemaVersion = 3", fmt); self.assertIn('"ghc-jvm-link/3"', fmt)
+        for name, old, new in [("PkgCasHash.hs", '"pkg-cas-epoch/1"', '"pkg-cas-epoch/2"'), ("PkgCasWriter.hs", '"pkg-cas-key/2"', '"pkg-cas-key/3"'), ("PkgCasWriter.hs", '"pkg-cas-bundle/2"', '"pkg-cas-bundle/3"'), ("PkgCasReader.hs", '"pkg-cas-profile/1"', '"pkg-cas-profile/2"')]:
             src = (ROOT / "native-hs/mstg" / name).read_text(encoding="utf-8")
             with self.subTest(file=name, domain=old):
-                self.assertNotIn(old, src); self.assertIn(new, src)
-                self.assertIn("pkgCasLinkFormatTag", src); self.assertIn("pkgCasLinkSchemaVersion", src)
+                self.assertNotIn(old, src); self.assertIn(new, src); self.assertIn("pkgCasLinkFormatTag", src); self.assertIn("pkgCasLinkSchemaVersion", src)
     def test_positive_deterministic_and_source_sensitive(self):
         v = self.vals
         self.assertEqual(v["KEY"], v["KEYREV"])  # dep order is canonicalised away
-        self.assertEqual(v["KEYDRIFT"], source_key(b"pkg-cas-key/3", True, SRC + b"x"))
-        self.assertNotEqual(v["KEY"], v["KEYDRIFT"])
+        self.assertEqual(v["KEYDRIFT"], source_key(b"pkg-cas-key/3", True, SRC + b"x")); self.assertNotEqual(v["KEY"], v["KEYDRIFT"])
         for k in ("EPOCH", "KEY", "PROFILE", "BUNDLE"):
             self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", v[k]), f"{k} not a sha256 hex key: {v[k]!r}")
     def test_negative_empty_epoch_and_unbound_fingerprint_refused(self):
         v = self.vals
-        self.assertEqual(v["EPOCHEMPTY"], "NOTHING")
-        self.assertEqual(v["EPOCHEMPTYCOMP"], "NOTHING")
-        self.assertTrue(v["BUNDLEBAD"].startswith("LEFT "), v["BUNDLEBAD"])
+        self.assertEqual(v["EPOCHEMPTY"], "NOTHING"); self.assertEqual(v["EPOCHEMPTYCOMP"], "NOTHING"); self.assertTrue(v["BUNDLEBAD"].startswith("LEFT "), v["BUNDLEBAD"])
+    def test_regression_stale_store_unreachable_after_artifact_change(self):
+        v = self.vals  # stored under live compiler-v1+rts-v1 artifacts
+        self.assertTrue(re.fullmatch(r"[0-9a-f]{64}", v["STORED"]), v["STORED"]); self.assertEqual(v["HIT"], "OK")  # same live artifacts still hit
+        self.assertTrue(v["STALE"].startswith("cas-miss:"), v["STALE"]); self.assertTrue(v["STALERTS"].startswith("cas-miss:"), v["STALERTS"])  # drift misses, never serves
+    def test_positive_live_binding_order_free_and_wired(self):
+        v = self.vals
+        self.assertEqual(v["LIVEKEY"], v["LIVEREV"])  # artifact list order is canonicalised away
+        self.assertNotEqual(v["LIVEKEY"], v["KEY"])  # live digests move the key off the label-only derivation
+        for name in ("UnifiedInTreePipeline.hs", "InTreeMstgPipeline.hs"):
+            src = (ROOT / "native-hs/mstg" / name).read_text(encoding="utf-8")
+            self.assertIn("liveCasFingerprint", src); self.assertIn("getExecutablePath", src)
+        self.assertIn("lookupUnifiedModule", (ROOT / "native-hs/mstg/UnifiedInTreePipeline.hs").read_text(encoding="utf-8"))
+    def test_negative_live_artifact_refusals(self):
+        v = self.vals
+        for k in ("NEGDIG", "NEGBIND", "NEGROLE", "NEGDUP", "NEGEMPTYDIG", "NEGLIVE"):
+            self.assertTrue(v[k].startswith("cas-refuse:"), f"{k}={v[k]!r}")
 if __name__ == "__main__": unittest.main()

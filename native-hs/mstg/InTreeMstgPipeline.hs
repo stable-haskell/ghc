@@ -95,6 +95,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BSC
 import UnifiedTargetSettings (BackendLeg (..), checkEpochAgreement, parseCompilerEpoch)
 import System.Directory (createDirectoryIfMissing, doesFileExist, renameFile)
+import System.Environment (getExecutablePath)
 import System.FilePath ((</>), dropExtension, takeFileName)
 import System.IO (hPutStrLn, stderr)
 
@@ -201,6 +202,8 @@ import PkgCasWriter
   , CasStoreResult (..)
   , casSourceKey
   , casKeyHex
+  , discoverRtsJar
+  , liveCasFingerprint
   , loadCasModule
   , mkCasFingerprint
   , storeCasModule
@@ -2241,8 +2244,12 @@ writeMstgOutputs mstgOut bmstgOut dump mods = do
 -- Note [W265 Multi-Module PkgCas Persistence]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- 'compileModulesWithCas' is the multi-module CAS front door: every
--- home module's key binds the INV-COMP-008 fingerprint triple
--- (compiler epoch stamp, RTS identity, codegen identity), the
+-- home module's key binds the live INV-COMP-008 fingerprint (the
+-- label triple -- compiler epoch stamp, RTS identity, codegen
+-- identity -- with the running compiler executable, any configured
+-- GHC libdir settings, and for the JVM leg any installed RTS jar
+-- digested in; see Note [Live Artifact Cas Epoch] in 'PkgCasWriter'
+-- and 'liveInTreeCasFingerprint'), the
 -- CAS-schema tag/version, the exact source bytes, and the sorted
 -- keys of its in-store dependencies, so an unchanged dependency
 -- chain hits byte-identically while any source, dependency, or epoch
@@ -2268,16 +2275,39 @@ data CasModuleReport = CasModuleReport
   , cmrHit :: Bool
   } deriving (Eq, Show)
 
--- | The INV-COMP-008 fingerprint for an in-tree configuration: the
--- compiler component binds the pinned target, the GHC argument set
--- (optimization and @-i@ selection reach the STG producer), and the
--- caller epoch stamp; the RTS and codegen components bind the
--- target profile. Deterministic within one toolchain bundle.
+-- | The INV-COMP-008 label fingerprint for an in-tree configuration:
+-- the compiler component binds the pinned target, the GHC argument
+-- set (optimization and @-i@ selection reach the STG producer), and
+-- the caller epoch stamp; the RTS and codegen components bind the
+-- target profile. Labels alone do not identify the live artifact
+-- set, so the automatic store doors never key on this value directly:
+-- they bind live artifact digests onto it through
+-- 'liveInTreeCasFingerprint' (Note [Live Artifact Cas Epoch] in
+-- 'PkgCasWriter'), keeping this pure derivation for compatibility.
 inTreeCasFingerprint :: InTreeConfig -> String -> CasFingerprint
 inTreeCasFingerprint cfg epoch = mkCasFingerprint
   ("ghc-intree:" ++ show (itcTarget cfg) ++ ":" ++ unwords (itcGhcArgs cfg) ++ ":" ++ epoch)
   ("rts-jvm:" ++ show (itcTarget cfg))
   ("codegen-mstg-class69:" ++ show (itcTarget cfg))
+
+-- | The live fingerprint for automatic lookup\/write: the label
+-- fingerprint plus SHA-256 digests of the running compiler
+-- executable, the explicit GHC libdir @settings@ file when a libdir
+-- override is configured (the toolchain artifact the session reads),
+-- and -- for the JVM leg, where the RTS jar is the linked runtime --
+-- the installed RTS jar when one sits alongside the executable. A
+-- changed compiler, toolchain, or RTS artifact drifts every derived
+-- key, so entries stored under an older artifact set miss instead of
+-- being served. A configured-but-missing @settings@ file refuses
+-- fail-closed through 'liveCasFingerprint'.
+liveInTreeCasFingerprint :: InTreeConfig -> String -> IO (Either String CasFingerprint)
+liveInTreeCasFingerprint cfg epoch = do
+  exe <- getExecutablePath
+  rtsJar <- if itcTarget cfg == TargetJvm25 then discoverRtsJar exe else pure Nothing
+  let arts = ("compiler/executable", exe)
+        : [("toolchain/ghc-settings", dir </> "settings") | Just dir <- [itcLibdir cfg]]
+        ++ [("rts/ghc-jvm-rts.jar", path) | Just path <- [rtsJar]]
+  liveCasFingerprint (inTreeCasFingerprint cfg epoch) arts
 
 -- | The deterministic '@.pkg-cas@' unit for one compiled module: one
 -- SCC per top-level binder over the exact '@.bmstg@' bytes, header
@@ -2418,20 +2448,23 @@ persistCompiledModules
 persistCompiledModules cfg casDir epoch sources mods =
   case parseCompilerEpoch epoch of
     Left err -> pure (Left ("pkg-cas: " ++ err))
-    Right _ -> case casKeysForSources fp sources of
-      Left err -> pure (Left err)
-      Right keys -> fmap sequence (mapM (storeOne keys) mods)
+    Right _ -> do
+      live <- liveInTreeCasFingerprint cfg epoch
+      case live of
+        Left err -> pure (Left ("pkg-cas: " ++ err))
+        Right fp -> case casKeysForSources fp sources of
+          Left err -> pure (Left err)
+          Right keys -> fmap sequence (mapM (storeOne fp keys) mods)
   where
-    fp = inTreeCasFingerprint cfg epoch
     -- Cas-store boundary (Note [W290 Tightened Lint Boundaries]):
     -- a module the configured switch would refuse at @pre-opt@ is
     -- never written into the store, so an all-hit resume can never
     -- thaw back a unit this binary itself would have refused. The
     -- malformed-binder precondition holds even with lint off.
-    storeOne keys cm = case enforceLintBoundary "cas-store" (itcLint cfg) (cmOptimized cm) of
+    storeOne fp keys cm = case enforceLintBoundary "cas-store" (itcLint cfg) (cmOptimized cm) of
       Left errs -> pure (Left ("pkg-cas: store " ++ cmName cm ++ " refused: " ++ unlines (map fmtLint errs)))
-      Right _ -> storeChecked keys cm
-    storeChecked keys cm = case lookup (cmName cm) keys of
+      Right _ -> storeChecked fp keys cm
+    storeChecked fp keys cm = case lookup (cmName cm) keys of
       Nothing -> pure (Left ("pkg-cas: no source for compiled module " ++ cmName cm))
       Just _key -> case [(s, ds) | (n, s, ds) <- sources, n == cmName cm] of
         [] -> pure (Left ("pkg-cas: missing source bytes for " ++ cmName cm))
@@ -2460,13 +2493,19 @@ compileModulesWithCas cfg casDir epoch files =
   case parseCompilerEpoch epoch of
     Left err -> pure (Left ("pkg-cas: " ++ err))
     Right _ -> do
+      live <- liveInTreeCasFingerprint cfg epoch
+      case live of
+        Left err -> pure (Left ("pkg-cas: " ++ err))
+        Right fp -> compileLive fp
+  where
+    compileLive fp = do
       srcs <- fmap sequence (mapM readSource files)
       case srcs of
         Left err -> pure (Left err)
         Right sources -> case casKeysForSources fp sources of
           Left err -> pure (Left err)
           Right keys -> do
-            loads <- mapM (loadOne keys) sources
+            loads <- mapM (loadOne fp keys) sources
             case firstRefusal loads of
               Just err -> pure (Left err)
               Nothing
@@ -2478,8 +2517,6 @@ compileModulesWithCas cfg casDir epoch files =
                       Right mods -> do
                         persisted <- persistCompiledModules cfg casDir epoch sources mods
                         pure (fmap (\reps -> (orderedMods sources mods, reps)) persisted)
-  where
-    fp = inTreeCasFingerprint cfg epoch
     readSource path = do
       exists <- doesFileExist path
       if not exists
@@ -2487,7 +2524,7 @@ compileModulesWithCas cfg casDir epoch files =
         else do
           bytes <- BS.readFile path
           pure (Right (casModuleOfFile path, bytes, casSourceImports bytes))
-    loadOne keys (name, sourceBytes, depNames) = do
+    loadOne fp keys (name, sourceBytes, depNames) = do
       let depKeys = [k | dn <- depNames, Just k <- [lookup dn keys]]
       loaded <- loadCasModule casDir fp name sourceBytes depKeys
       pure (name, loaded)

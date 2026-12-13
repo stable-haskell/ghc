@@ -13,6 +13,10 @@ module PkgCasWriter
   , CasFingerprint (..)
   , mkCasFingerprint
   , mkCasFingerprintWithProfile
+  , bindLiveArtifacts
+  , liveArtifactDigests
+  , liveCasFingerprint
+  , discoverRtsJar
   , withCasKeyProfile
   , validCasFingerprint
   , validCasDepKeys
@@ -1432,6 +1436,119 @@ validCasDepKeys ks = length ks <= maxCasDepKeys && all isBoundEpochDigest ks
 mkCasFingerprintWithProfile :: String -> String -> String -> CasKeyProfile -> Either String CasFingerprint
 mkCasFingerprintWithProfile compiler rts codegen =
   withCasKeyProfile (mkCasFingerprint compiler rts codegen)
+
+-- Note [Live Artifact Cas Epoch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Version labels and a caller-supplied epoch stamp do not identify the
+-- artifact set that produced a store entry: within one schema version
+-- the compiler binary, the GHC toolchain settings, and (for the JVM
+-- leg) the RTS jar can all change while every label stays equal, and a
+-- label-only key would then serve the stale entry. The automatic
+-- store doors therefore bind verified SHA-256 digests of the live
+-- artifacts actually in use onto the label fingerprint before any
+-- lookup or write, via 'bindLiveArtifacts' \/ 'liveCasFingerprint':
+-- @compiler\/<name>@ folds into the compiler component, @rts\/<name>@
+-- into the RTS component, and @codegen\/<name>@ \/ @toolchain\/<name>@
+-- into the codegen component, each as
+-- @sha256(old <> lenPrefixed(name) <> digest)@ in name-sorted order.
+-- Any live-artifact drift derives a different (missing) key, so the
+-- stale entry is unreachable by construction -- never served, never
+-- refused as corrupt. Empty sets, duplicate or malformed names,
+-- unknown roles, and unbound digests refuse fail-closed: there is no
+-- passthrough path that stores or loads under labels alone.
+-- See Note [PkgCas CAS Key Fingerprint].
+
+-- | Fold live-artifact digests into a label fingerprint (pure core of
+-- 'liveCasFingerprint'). Names are @role\/artifact@ with role in
+-- @compiler@, @rts@, @codegen@, @toolchain@; the fold is name-sorted,
+-- so input order never changes the result.
+bindLiveArtifacts :: CasFingerprint -> [(String, B.ByteString)] -> Either String CasFingerprint
+bindLiveArtifacts fp arts
+  | null arts =
+      Left "cas-refuse: live artifact set is empty (want at least the live compiler artifact)"
+  | dupName =
+      Left "cas-refuse: live artifact names must be unique"
+  | otherwise = foldlChecked fp (sortBy (\a b -> compare (fst a) (fst b)) arts)
+  where
+    names = sort (map fst arts)
+    dupName = any (uncurry (==)) (zip names (drop 1 names))
+    foldlChecked acc [] = Right acc
+    foldlChecked acc ((name, digest) : rest) = case foldOne acc name digest of
+      Left err -> Left err
+      Right acc' -> foldlChecked acc' rest
+    roleOf name = case break (== '/') name of
+      (role, '/' : suffix)
+        | not (null suffix) && role `elem` ["compiler", "rts", "codegen", "toolchain"] ->
+            Just role
+      _ -> Nothing
+    foldOne acc name digest = case roleOf name of
+      Nothing ->
+        Left ("cas-refuse: live artifact " ++ show name
+          ++ " wants role compiler|rts|codegen|toolchain and a non-empty artifact name")
+      Just role
+        | not (isBoundEpochDigest digest) ->
+            Left ("cas-refuse: live artifact " ++ show name ++ " digest is not a bound 32-byte SHA-256")
+        | otherwise -> Right (bindRole role)
+        where
+          mixed old = sha256 (old `B.append` lenPrefixed (utf8Encode name) `B.append` digest)
+          bindRole "compiler" = acc {cfCompiler = mixed (cfCompiler acc)}
+          bindRole "rts" = acc {cfRts = mixed (cfRts acc)}
+          bindRole _ = acc {cfCodegen = mixed (cfCodegen acc)}
+
+-- | Digests of live artifact files: each named file is read and
+-- SHA-256-hashed here, at the consumer boundary, so a changed
+-- compiler\/toolchain file drifts every key derived from the result.
+-- A missing, unreadable, or empty artifact, an empty set, or a
+-- duplicate name refuses fail-closed.
+liveArtifactDigests :: [(String, FilePath)] -> IO (Either String [(String, B.ByteString)])
+liveArtifactDigests arts
+  | null arts =
+      pure (Left "cas-refuse: live artifact set is empty (want at least the live compiler artifact)")
+  | dupName =
+      pure (Left "cas-refuse: live artifact names must be unique")
+  | any (null . fst) arts =
+      pure (Left "cas-refuse: live artifact name is empty")
+  | otherwise = fmap sequence (mapM readOne arts)
+  where
+    names = sort (map fst arts)
+    dupName = any (uncurry (==)) (zip names (drop 1 names))
+    readOne (name, path) = do
+      result <- try (B.readFile path) :: IO (Either IOException B.ByteString)
+      pure (case result of
+        Left err ->
+          Left ("cas-refuse: cannot read live artifact " ++ name ++ " at " ++ path ++ ": " ++ show err)
+        Right bytes
+          | B.null bytes ->
+              Left ("cas-refuse: live artifact " ++ name ++ " at " ++ path ++ " is empty")
+          | otherwise -> Right (name, sha256 bytes))
+
+-- | Bind the digests of the live artifact files in use onto a label
+-- fingerprint: the automatic-door fingerprint (INV-COMP-008). Store
+-- and load must both derive through here so artifact drift misses
+-- instead of serving entries keyed by an older artifact set.
+liveCasFingerprint :: CasFingerprint -> [(String, FilePath)] -> IO (Either String CasFingerprint)
+liveCasFingerprint fp arts = do
+  digests <- liveArtifactDigests arts
+  pure (digests >>= bindLiveArtifacts fp)
+
+-- | The RTS jar installed alongside a running executable, when one is
+-- present in a conventional layout location. Absence is not an error:
+-- the IR stores bind the RTS jar only when the leg emits against it
+-- (see Note [Live Artifact Cas Epoch]).
+discoverRtsJar :: FilePath -> IO (Maybe FilePath)
+discoverRtsJar exePath = go candidates
+  where
+    exeDir = takeDirectory exePath
+    candidates =
+      [ exeDir </> "ghc-jvm-rts.jar"
+      , exeDir </> "../libexec/ghc-jvm/jvm/ghc-jvm-rts.jar"
+      , exeDir </> "../lib/ghc-jvm/jvm/ghc-jvm-rts.jar"
+      , exeDir </> "../../jvm/ghc-jvm-rts.jar"
+      ]
+    go [] = pure Nothing
+    go (c : rest) = do
+      have <- doesFileExist c
+      if have then pure (Just c) else go rest
 
 -- | The fingerprint prefix of every store key: each component
 -- u64le-length-prefixed (compiler, RTS, codegen, target-triple

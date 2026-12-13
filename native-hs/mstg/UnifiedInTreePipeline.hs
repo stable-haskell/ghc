@@ -75,6 +75,7 @@ import Control.Monad (forM_)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, nub, sort, sortBy)
 import Data.Maybe (fromMaybe)
 import System.Directory (createDirectoryIfMissing, doesFileExist)
+import System.Environment (getExecutablePath)
 import System.FilePath ((</>), isAbsolute, splitDirectories, takeDirectory, takeFileName)
 import GHC.Driver.MstgCapture (runCapture)
 import GHC.Version (cProjectVersion)
@@ -93,6 +94,8 @@ import PkgCasWriter
   ( CasFingerprint (..)
   , CasLoaded (..)
   , CasStoreResult (..)
+  , discoverRtsJar
+  , liveCasFingerprint
   , loadCasModule
   , mkCasFingerprint
   , storeCasModule
@@ -847,9 +850,12 @@ diagnostics and zero new flags (INV-QUAL-006):
 -- Note [W265 Unified PkgCas Persistence]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The unified stage persists captured modules under INV-COMP-008
--- keys derived by 'unifiedCasFingerprint' (pinned GHC version plus
--- the @--cas-epoch@ stamp, the RTS ABI selection, and the MSTG JVM
--- codegen identity) over the canonical text IR of each module:
+-- keys derived by the live fingerprint ('liveUnifiedCasFingerprint':
+-- 'unifiedCasFingerprint' labels -- pinned GHC version plus the
+-- @--cas-epoch@ stamp, the RTS ABI selection, and the MSTG JVM
+-- codegen identity -- with the running compiler executable and any
+-- installed RTS jar digested in; see Note [Live Artifact Cas Epoch])
+-- over the canonical text IR of each module:
 -- because the key content is the IR itself, any upstream module
 -- edit rekeys its dependents through their own IR change, while a
 -- fingerprint drift derives unreachable keys (miss, never stale
@@ -860,12 +866,31 @@ diagnostics and zero new flags (INV-QUAL-006):
 -- same entry shape (deterministic pack plus @.bmstg@\/.hi@
 -- sidecars) through 'PkgCasWriter.storeCasModule'.
 
--- | The INV-COMP-008 fingerprint for the unified stage.
+-- | The INV-COMP-008 label fingerprint for the unified stage (pinned
+-- GHC version, optional caller epoch stamp, RTS ABI selection,
+-- codegen identity). Labels alone do not identify the live artifact
+-- set, so the automatic store doors never key on this value directly:
+-- they bind the digests of the live artifacts in use onto it through
+-- 'liveUnifiedCasFingerprint' (Note [Live Artifact Cas Epoch] in
+-- 'PkgCasWriter'), keeping this pure derivation for compatibility.
 unifiedCasFingerprint :: InTreeOptions -> CasFingerprint
 unifiedCasFingerprint opts = mkCasFingerprint
   ("ghc-unified:" ++ cProjectVersion ++ ":" ++ fromMaybe "" (itoCasEpoch opts))
   ("rts-" ++ show (itoRtsAbi opts))
   "codegen-unified-mstg-jvm25"
+
+-- | The live fingerprint for automatic lookup\/write: the label
+-- fingerprint plus SHA-256 digests of the running compiler executable
+-- and, when an RTS jar is installed alongside it, that jar. A changed
+-- compiler or RTS artifact drifts every derived key, so entries
+-- stored under an older artifact set miss instead of being served.
+liveUnifiedCasFingerprint :: InTreeOptions -> IO (Either String CasFingerprint)
+liveUnifiedCasFingerprint opts = do
+  exe <- getExecutablePath
+  rtsJar <- discoverRtsJar exe
+  let arts = ("compiler/executable", exe)
+        : [("rts/ghc-jvm-rts.jar", path) | Just path <- [rtsJar]]
+  liveCasFingerprint (unifiedCasFingerprint opts) arts
 
 -- | Validate the optional epoch stamp fail-closed (malformed
 -- stamps never derive a key).
@@ -888,17 +913,20 @@ persistUnifiedModules opts hiDir mods = case itoPkgCasDir opts of
   Nothing -> pure (Left "pkg-cas: --pkg-cas DIR not set (refusing unkeyed persistence)")
   Just casDir -> case unifiedEpochOk opts of
     Left err -> pure (Left err)
-    Right () -> fmap sequence (mapM (storeOne casDir) mods)
+    Right () -> do
+      live <- liveUnifiedCasFingerprint opts
+      case live of
+        Left err -> pure (Left ("pkg-cas: " ++ err))
+        Right fp -> fmap sequence (mapM (storeOne fp casDir) mods)
   where
-    fp = unifiedCasFingerprint opts
     -- Cas-store boundary (Note [W290 Tightened Lint Boundaries]):
     -- lint before any store IO, under the configured switch, so a
     -- violating module never enters the store this binary writes
     -- (the malformed-binder precondition holds even with lint off).
-    storeOne casDir (name, mm) = case enforceLintBoundary "cas-store" (itoLint opts) mm of
+    storeOne fp casDir (name, mm) = case enforceLintBoundary "cas-store" (itoLint opts) mm of
       Left errs -> pure (Left ("pkg-cas: store " ++ name ++ " refused: " ++ unlines (map lintText errs)))
-      Right _ -> storeChecked casDir (name, mm)
-    storeChecked casDir (name, mm) = do
+      Right _ -> storeChecked fp casDir (name, mm)
+    storeChecked fp casDir (name, mm) = do
       let nested = inTreeHiPath name
           hiPath = hiDir </> nested ++ ".hi"
       exists <- doesFileExist hiPath
@@ -939,7 +967,13 @@ lookupUnifiedModule opts name mm = case itoPkgCasDir opts of
   Just casDir -> case unifiedEpochOk opts of
     Left err -> pure (Left err)
     Right () -> do
-      loaded <- loadCasModule casDir (unifiedCasFingerprint opts) name (freezeText mm) []
+      live <- liveUnifiedCasFingerprint opts
+      case live of
+        Left err -> pure (Left ("pkg-cas: " ++ err))
+        Right fp -> lookupLive casDir fp
+  where
+    lookupLive casDir fp = do
+      loaded <- loadCasModule casDir fp name (freezeText mm) []
       -- Cas-resume boundary (Note [W290 Tightened Lint Boundaries]):
       -- a verified hit returns the stored @.bmstg@ bytes verbatim, but
       -- only after the thawed unit passes the unconditional lint
