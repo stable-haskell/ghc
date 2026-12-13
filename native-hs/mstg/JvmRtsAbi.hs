@@ -207,6 +207,9 @@ productionRtsMembers =
   , ("ghcjvm/rts/Fiber", "reserve", "(II)Z")
   , ("ghcjvm/rts/Fiber", "reserveFailed", "()I")
   , ("ghcjvm/rts/Fiber", "pushContinuation", "(Lghcjvm/rts/Info;)V")
+  , ("ghcjvm/rts/Fiber", "fault", "(Ljava/lang/String;)I")
+  , ("ghcjvm/rts/Fiber", "popR", "()Ljava/lang/Object;")
+  , ("ghcjvm/rts/Fiber", "pushR", "(Ljava/lang/Object;)V")
   , ("ghcjvm/rts/Thunk", "of0", "(Lghcjvm/rts/Info;)Lghcjvm/rts/Thunk;")
   , ("ghcjvm/rts/Thunk", "enterForCaseReturn",
       "(Lghcjvm/rts/Fiber;Ljava/lang/Object;)I")
