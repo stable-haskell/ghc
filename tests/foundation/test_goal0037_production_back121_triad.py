@@ -104,8 +104,11 @@ class Back121LiveTest(unittest.TestCase):
     def test_live_regression_bkpreex02_typechecks(self):
         r, objects = self.run_live(self.pristine(), self.production())
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertIn("[1 of 5] Processing p", r.stderr)
-        self.assertIn("[5 of 5] Processing r", r.stderr)
+        # Upstream combines the two compiler streams in .stderr. Direct
+        # ghc --backpack writes MCOutput progress to stdout, including
+        # the two endpoints and every intermediate compilation step.
+        self.assertEqual(r.stdout, (live_paths()[2] / "bkpreex02.stderr").read_text())
+        self.assertEqual(r.stderr, "")
         self.assertEqual(objects, [])
     def test_live_positive_comment_mention_and_x_toggle(self):
         text = "-- OPTIONS_GHC -fobject-code in a comment\n" + self.pristine()
