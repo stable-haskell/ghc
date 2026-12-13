@@ -1344,7 +1344,7 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
     token (a shim that could not exec would trade the loud parse
     error for a later opaque failure).
 
-    With ``native_hc`` (the lane's native companion ``ghc`` beside
+    On legacy lanes with ``native_hc`` (the lane's native companion ``ghc`` beside
     ``ghc-pkg``/``--hc``, see :func:`native_companion_ghc`) the shim
     additionally dispatches the native-shaped invocations the adapter
     deliberately refuses -- a ``.c``/``.o``/``.a``/``.so``-only argv
@@ -1378,7 +1378,9 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
             "cannot shim multi-token TEST_HC %r for make recipes: %r "
             "is not executable nor on PATH (pass a working compiler "
             "command)" % (text, prog))
-    native = str(native_hc or "")
+    # See Note [Production test compiler identity]. Drop the companion
+    # before keying the shim cache so legacy dispatch cannot leak in.
+    native = "" if exe_ghc_route_requested() else str(native_hc or "")
     if native and not _executable(native):
         raise SystemExit(
             "cannot shim TEST_HC with native companion %r for make "
@@ -2834,9 +2836,19 @@ def apply_have_th_gate_to_staged_driver(staged_top):
     return 1
 
 
+# Note [Production test compiler identity]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream simple_build also formats {compiler} through runCmd. A
+# compile-only test and a setup command can both say "-c Foo.hs".
+# Dispatching on the suffix or -c therefore counts native GHC results
+# as JVM conformance. Even apparently C-only argv may contain a bare
+# module or response file. In exe-ghc mode every test invocation goes
+# to the adapter, including refusals. The separate native tool that
+# builds ghc-config below is never a compiler for tests.
+#
 # Note [Recipe compiler dispatch for native-shaped pre_cmds]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# The remaining ``[pre_cmd failed: 2]`` cluster (``T2615``,
+# On legacy lanes the ``[pre_cmd failed: 2]`` cluster (``T2615``,
 # ``multipleHomeUnits_o-files``, ``process007`` via ``$MAKE`` recipes;
 # ``T4198``, ``process011`` via ``{compiler}`` -- seven rows) plus
 # ``size_hello_obj``'s stats ``FileNotFoundError`` shares one shape:
@@ -5722,7 +5734,7 @@ def main(argv=None) -> int:
     # driver channel below keeps the multi-token form byte-identical.
     # Native lanes shim to themselves (no output, no behavior change).
     # See Note [Recipe compiler dispatch for native-shaped pre_cmds]:
-    # on jar lanes the shim also routes native-shaped invocations
+    # on legacy jar lanes the shim also routes native-shaped invocations
     # (pure C/object helpers, compile-only -c) to the native
     # companion beside ghc-pkg/--hc, and the staged driver's
     # {compiler} formatting routes through the same shim (env key
