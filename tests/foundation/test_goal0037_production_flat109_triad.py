@@ -10,13 +10,18 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 EXE = Path(os.environ.get("GHC_JVM_EXE_GHC", ROOT / ".build/goal0037/stage1/ghc"))
+BOOT = Path(os.environ.get("GHC_JVM_PRODUCTION_BOOT_JAR", ROOT / ".build/production-boot/boot.jar"))
+# The application-only dump prunes bv and bs, which are not reachable
+# from main in the upstream fixture. The production pipe freezes the
+# complete module before entry selection and preserves both descriptors.
+FLAGS = ["--rts-abi=production", f"--boot-jar={BOOT}", "--entry", "main"]
 SRC = Path(os.environ.get("GHC_SRC", "")) / "testsuite/tests/unboxedsums/unpack_sums_8.hs"
 
 
 class Flat109Test(unittest.TestCase):
     def setUp(self):
-        if not EXE.is_file():
-            self.skipTest("missing unified ghc")
+        if not EXE.is_file() or not BOOT.is_file():
+            self.skipTest("missing unified ghc or production boot jar")
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.work = Path(tmp.name)
@@ -35,10 +40,10 @@ class Flat109Test(unittest.TestCase):
 
     def emit(self, src):
         (self.work / "Main.hs").write_bytes(src)
-        return self.invoke(["--emit-mstg", "--entry", "main", "Main.hs"]).stdout
+        return self.invoke(["--dump-mstg", "-", *FLAGS, "Main.hs"]).stdout
 
     def resume(self, text, ok=True):
-        return self.invoke(["--from-mstg", "-", "--dump-bmstg", "-", "--entry", "main"], text, ok)
+        return self.invoke(["--from-mstg", "-", "--dump-bmstg", "-", *FLAGS], text, ok)
 
     def descriptor(self, text, name, arity, fields):
         # In canonical MSTG a datacon has two identities, then tag,
