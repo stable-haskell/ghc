@@ -3278,7 +3278,21 @@ def apply_hpc_host_tool_gate_to_staged_driver(staged_top):
 # ``test_common_work`` blanket-skips it on wrapped lanes, so a
 # compile-only recipe that never executes a guest program (only
 # ``$(RM)`` artifact cleanup plus ``"$(TEST_HC)" $(TEST_HC_OPTS)
-# --make <plain .hs files> [-v0]`` lines, optionally ``!``-negated)
+# --make <plain .hs files> [-v0]`` lines, optionally ``!``-negated;
+# make178 widens that literal subset token-wise: either quote
+# spelling for ``$(TEST_HC)``, the ``-c`` mode beside ``--make``,
+# argument-free ``-v0``/``-O*`` flags in any position, plain
+# ``.hs-boot`` sources beside ``.hs``, one redundant ``-f`` on
+# ``$(RM)`` lines, GNU Make ``@``/``-`` recipe prefixes (``-``
+# reproduces the upstream ignore-errors semantics exactly), inert
+# empty/comment recipe lines (no ``$``, no ``\`` continuation), and
+# a spaced literal header ``<target> :``.  The make178 census over
+# the 663 ``makefile_test`` rows of classifications8860 counts 46
+# pinned rules under this subset (1 under the f1aa11891 subset);
+# every other pinned shape -- C sources, pipes/redirections,
+# ``$(GHC_PKG)``/``$(SETUP)``/plugin/package flags, ``-e`` programs,
+# prerequisite or double-colon headers, guest execution -- stays
+# refused)
 # can never run on the exe-ghc jar lane even though every compile
 # still reaches the real production shim and every exit-code /
 # stdout / stderr comparison in ``simple_run`` stays upstream.
@@ -3404,13 +3418,109 @@ _MKC_TARGET_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
 _MKC_ARTIFACT_RE = re.compile(
     r'[A-Za-z0-9][A-Za-z0-9_.+\-]*'
     r'(?:/[A-Za-z0-9][A-Za-z0-9_.+\-]*)*')
-_MKC_COMPILE_RE = re.compile(
-    r'(! )?"\$\(TEST_HC\)" \$\(TEST_HC_OPTS\) --make'
-    r'(?: [A-Za-z0-9][A-Za-z0-9_.+\-]*'
-    r'(?:/[A-Za-z0-9][A-Za-z0-9_.+\-]*)*\.hs)+(?: -v0)?')
+_MKC_HS_RE = re.compile(
+    r'[A-Za-z0-9][A-Za-z0-9_.+\-]*'
+    r'(?:/[A-Za-z0-9][A-Za-z0-9_.+\-]*)*\.(?:hs|hs-boot)')
+_MKC_COMPILE_FLAGS = frozenset(['-v0', '-O', '-O0', '-O1', '-O2'])
+_MKC_COMPILE_MODES = frozenset(['-c', '--make'])
 _MKC_BAD_ASSIGN_RE = re.compile(
     r'\s*(?:override\s+|export\s+)?'
     r'(TEST_HC|TEST_HC_OPTS|RM|MAKE|SHELL)\s*[:+?]?=')
+
+
+def _mkc_strip_recipe_prefixes(cmd):
+    """Strip GNU Make recipe prefixes, or None on any repetition.
+
+    Only `@` (silent) and `-` (ignore-errors), each at most once
+    and in either order, directly before the command word; `+`
+    (force under `-n`) and every other leading character are left
+    for the caller's exact-shape checks to refuse.
+    """
+    seen = ''
+    while cmd[:1] in ('@', '-'):
+        if cmd[0] in seen:
+            return None
+        seen += cmd[0]
+        cmd = cmd[1:]
+    return cmd
+
+
+def _mkc_compile_ok(cmd):
+    """True only for one literal TEST_HC compile-only command.
+
+    Exact token shape after optional Make `@`/`-` prefixes and an
+    optional shell `!` negation: a quoted `$(TEST_HC)` (single or
+    double quotes -- _mkc_env_ok pins TEST_HC to one plain absolute
+    path token with no quote or shell-special characters, so both
+    spellings expand to that same word), the literal
+    `$(TEST_HC_OPTS)`, exactly one mode token (`-c` or `--make`),
+    one or more plain `.hs`/`.hs-boot` sources (never C or other
+    inputs), and any number of the argument-free pure compile flags
+    in _MKC_COMPILE_FLAGS.  Any other token -- redirections, pipes,
+    other variables, argument-taking or program-naming flags, or
+    external commands -- refuses.
+    """
+    try:
+        rest = _mkc_strip_recipe_prefixes(cmd)
+        if rest is None:
+            return False
+        if rest.startswith('! '):
+            rest = rest[2:]
+        elif rest.startswith('!'):
+            return False
+        for quoted in ('"$(TEST_HC)"', "'$(TEST_HC)'"):
+            if rest.startswith(quoted):
+                rest = rest[len(quoted):]
+                break
+        else:
+            return False
+        if not rest.startswith(' $(TEST_HC_OPTS)'):
+            return False
+        toks = rest[len(' $(TEST_HC_OPTS)'):].split()
+        if not toks:
+            return False
+        modes = 0
+        sources = 0
+        for tok in toks:
+            if tok in _MKC_COMPILE_MODES:
+                modes += 1
+            elif tok in _MKC_COMPILE_FLAGS:
+                continue
+            elif _MKC_HS_RE.fullmatch(tok):
+                sources += 1
+            else:
+                return False
+        return modes == 1 and sources >= 1
+    except Exception:
+        return False
+
+
+def _mkc_rm_ok(cmd):
+    """True only for literal $(RM) cleanup of plain artifacts.
+
+    Optional Make `@`/`-` prefixes, the literal `$(RM)`, one
+    optional redundant `-f` (GNU Make's $(RM) is already `rm -f`),
+    and 1..16 plain relative artifact words -- no globs, absolute
+    paths, or `..` escapes.  `-rf` is deliberately not admitted:
+    recursive deletion is never needed to prove a compile-only
+    rule under this subset.
+    """
+    try:
+        rest = _mkc_strip_recipe_prefixes(cmd)
+        if rest is None or not rest.startswith('$(RM)'):
+            return False
+        tail = rest[5:]
+        if tail and not tail.startswith((' ', '\t')):
+            return False
+        toks = tail.split()
+        if toks and toks[0] == '-f':
+            toks = toks[1:]
+        if not (1 <= len(toks) <= 16):
+            return False
+        return all(_MKC_ARTIFACT_RE.fullmatch(t) and '..' not in t
+                   for t in toks)
+    except Exception:
+        return False
 
 
 def _mkc_channels_clean(opts, extra_run_opts):
@@ -3470,6 +3580,7 @@ def _mkc_env_ok():
             return False
         test_hc = os.environ.get('TEST_HC', '')
         if (not test_hc or test_hc.split() != [test_hc]
+                or not re.fullmatch(r'[A-Za-z0-9._+\-/]+', test_hc)
                 or not os.path.isabs(test_hc)
                 or os.path.islink(test_hc)
                 or not os.path.isfile(test_hc)
@@ -3493,14 +3604,17 @@ def _mkc_rule_ok(opts, target):
     original: the staged ``Makefile`` beside the test must be
     byte-identical to the pinned-store file at the same
     tree-relative path, and that file must define exactly one
-    ``<target>:`` rule without prerequisites whose recipe lines
-    are exclusively plain ``$(RM)`` artifact cleanup and exact
-    ``"$(TEST_HC)" $(TEST_HC_OPTS) --make <plain .hs...> [-v0]``
-    compiles (optional leading ``!``).  Tool-variable
-    reassignment, a non-upstream include, or a recipe-prefix
-    redefinition anywhere in the file refuses.  See Note
-    [Exe-ghc pure compile-only makefile_test gate] in the
-    staged-driver patch that inserted this predicate.
+    literal ``<target>:`` rule (optional whitespace before the
+    colon, nothing after it) without prerequisites whose recipe
+    lines are exclusively plain ``$(RM)`` artifact cleanup and
+    exact ``"$(TEST_HC)"``/``'$(TEST_HC)' $(TEST_HC_OPTS)``
+    compiles (see :func:`_mkc_compile_ok`), plus inert empty or
+    comment lines carrying no ``$`` expansion and no ``\\``
+    continuation.  Tool-variable reassignment, a non-upstream
+    include, or a recipe-prefix redefinition anywhere in the
+    file refuses.  See Note [Exe-ghc pure compile-only
+    makefile_test gate] in the staged-driver patch that inserted
+    this predicate.
     """
     try:
         if (not isinstance(target, str)
@@ -3543,15 +3657,13 @@ def _mkc_rule_ok(opts, target):
                     if arg not in ('$(TOP)/mk/boilerplate.mk',
                                    '$(TOP)/mk/test.mk'):
                         return False
-        header = target + ':'
-        exact = [i for i, l in enumerate(lines) if l == header]
-        if len(exact) != 1:
-            return False
-        hdr_re = re.compile(re.escape(target) + r'\s*:')
-        if any(hdr_re.match(l) and l != header for l in lines):
+        hdr_re = re.compile(re.escape(target) + r'[ \t]*:[ \t]*$')
+        like_re = re.compile(re.escape(target) + r'[ \t]*:')
+        like = [i for i, l in enumerate(lines) if like_re.match(l)]
+        if len(like) != 1 or not hdr_re.match(lines[like[0]]):
             return False
         body = []
-        for line in lines[exact[0] + 1:]:
+        for line in lines[like[0] + 1:]:
             if line.startswith('\t'):
                 body.append(line[1:])
             else:
@@ -3560,18 +3672,14 @@ def _mkc_rule_ok(opts, target):
             return False
         compiles = 0
         for cmd in body:
-            if cmd.startswith('$(RM)'):
-                rest = cmd[5:]
-                if rest and not rest.startswith(' '):
-                    return False
-                toks = rest.split()
-                if not (1 <= len(toks) <= 16):
-                    return False
-                if any(not _MKC_ARTIFACT_RE.fullmatch(t)
-                       or '..' in t for t in toks):
-                    return False
+            if not cmd.strip():
                 continue
-            if _MKC_COMPILE_RE.fullmatch(cmd):
+            if cmd.startswith('#') and '$' not in cmd \
+                    and not cmd.rstrip().endswith('\\'):
+                continue
+            if _mkc_rm_ok(cmd):
+                continue
+            if _mkc_compile_ok(cmd):
                 compiles += 1
                 continue
             return False
