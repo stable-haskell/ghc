@@ -104,8 +104,8 @@ class Back121LiveTest(unittest.TestCase):
     def test_live_regression_bkpreex02_typechecks(self):
         r, objects = self.run_live(self.pristine(), self.production())
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-        self.assertIn("Processing p", r.stderr + r.stdout)
-        self.assertIn("[5 of 5] Processing r", r.stderr + r.stdout)
+        self.assertIn("[1 of 5] Processing p", r.stderr)
+        self.assertIn("[5 of 5] Processing r", r.stderr)
         self.assertEqual(objects, [])
     def test_live_positive_comment_mention_and_x_toggle(self):
         text = "-- OPTIONS_GHC -fobject-code in a comment\n" + self.pristine()
@@ -127,8 +127,8 @@ class Back121LiveTest(unittest.TestCase):
                 "--boot-jar", live_paths()[1], "bkpreex02.bkp", "-fno-code",
                 "-fwrite-interface", *extra, "-outputdir", "bkpreex02.out"]
     def test_live_positive_direct_package_and_opt(self):
-        r, objects = self.run_live(self.pristine(),
-                                   self.direct(["-package", "base", "-O1"]))
+        r, objects = self.run_live(self.pristine(), self.direct(["-package", "base", "-O1", "-v0"]))
+        self.assertEqual((r.stdout, r.stderr), ("", ""))
         self.assertEqual(r.returncode, 0, r.stderr + r.stdout); self.assertEqual(objects, [])
     def test_live_negative_path_to_existing_recipe(self):
         argv = ["./bkpreex02.bkp" if x == "bkpreex02.bkp" else x for x in self.direct([])]

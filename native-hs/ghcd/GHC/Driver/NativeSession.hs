@@ -215,8 +215,10 @@ backpackSession :: FilePath -> [String] -> G.Ghc ()
 backpackSession recipe rest = do
   env0 <- getSession
   df0 <- G.getSessionDynFlags
-  (df1, files, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0
-                           (map noLoc (recipe : rest))
+  -- Match ghc/Main.hs for non-interactive compilation. Set the default
+  -- before parsing the command line so an explicit -v0 remains quiet.
+  (df1, files, _warns) <- G.parseDynamicFlags (hsc_logger env0)
+                           (df0 { verbosity = 1 }) (map noLoc (recipe : rest))
   let (df3, sources, objects) = G.parseTargetFiles df1 (map unLoc files)
   when (map fst sources /= [recipe] || not (null objects)
         || outputFile_ df3 /= Nothing || dynOutputFile_ df3 /= Nothing) $
