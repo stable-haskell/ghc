@@ -1158,10 +1158,11 @@ data CompileCfg = CompileCfg
   , ccEntrySet :: Bool
   , ccMainIs :: Maybe String
   , ccCheckMain :: Bool
+  , ccThisUnitId :: Maybe String
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False [] [] [] False Nothing False Nothing False
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False [] [] [] False Nothing False Nothing False Nothing
 
 -- | First ill-formed @-haddock-opts@ operand, if any.
 -- See Note [W278 -dynamic-too/-haddock-opts parity].
@@ -1406,6 +1407,36 @@ setMainIsCfg v cfg
   | validMainIs v = Right cfg {ccMainIs = Just v}
   | otherwise = Left ("invalid argument to flag -main-is: " ++ v)
 
+-- Note [Goal 0037 -this-unit-id home unit identity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned session must see the home unit before it creates module
+-- identities. Pass the flag through capture, keeping the unit in the
+-- interface, MSTG and class names consistent. A serialized input already
+-- owns its identity. Link mode currently expects the default home unit.
+-- The testsuite adapter handles shell quoting. Accept only a bare unit
+-- here so capture and the raw -fno-code argv agree on its spelling.
+-- See Note [Goal 0037 -main-is production entry].
+
+-- | ASCII alphanumeric test (deliberately not Unicode 'isAlphaNum').
+isAsciiAlphaNum :: Char -> Bool
+isAsciiAlphaNum c =
+  ('0' <= c && c <= '9') || ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z')
+
+-- | Home-unit identity grammar (see Note above).
+validThisUnitId :: String -> Bool
+validThisUnitId (c : cs) =
+  (isAsciiAlphaNum c || c == '_')
+    && all (\x -> isAsciiAlphaNum x || x == '-' || x == '.' || x == '_' || x == '+') cs
+validThisUnitId [] = False
+
+-- | Validate and record one @-this-unit-id@ operand; a second
+-- occurrence in either spelling refuses.
+setThisUnitIdCfg :: String -> CompileCfg -> Either String CompileCfg
+setThisUnitIdCfg v cfg
+  | ccThisUnitId cfg /= Nothing = Left "duplicate -this-unit-id"
+  | validThisUnitId v = Right cfg {ccThisUnitId = Just v}
+  | otherwise = Left ("invalid argument to flag -this-unit-id: " ++ v)
+
 parseCompileOpts :: [String] -> Either String (CompileCfg, [FilePath])
 parseCompileOpts = go defaultCompileCfg []
   where
@@ -1434,6 +1465,11 @@ parseCompileOpts = go defaultCompileCfg []
     go cfg inputs ("-main-is" : rest) = case rest of
       [] -> Left "missing argument to flag -main-is"
       (v : more) -> case setMainIsCfg v cfg of
+        Left why -> Left why
+        Right cfg' -> go cfg' inputs more
+    go cfg inputs ("-this-unit-id" : rest) = case rest of
+      [] -> Left "missing argument to flag -this-unit-id"
+      (v : more) -> case setThisUnitIdCfg v cfg of
         Left why -> Left why
         Right cfg' -> go cfg' inputs more
     go cfg inputs ("--boot-archive" : rest) = go (cfg {ccBootArchive = True}) inputs rest
@@ -1465,6 +1501,9 @@ parseCompileOpts = go defaultCompileCfg []
           Right lvl -> go (cfg {ccOptLevel = lvl}) inputs rest
       | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {ccEntry = v, ccEntrySet = True})
       | Just v <- stripPrefix "-main-is=" a = case setMainIsCfg v cfg of
+          Left why -> Left why
+          Right cfg' -> go cfg' inputs rest
+      | Just v <- stripPrefix "-this-unit-id=" a = case setThisUnitIdCfg v cfg of
           Left why -> Left why
           Right cfg' -> go cfg' inputs rest
       | "--boot-archive=" `isPrefixOf` a = Left ("--boot-archive takes no argument: " ++ a)
@@ -1602,7 +1641,13 @@ captureSourcesWith onLoadFailure cfg paths = do
   let mainIsFlags = case ccMainIs cfg of
         Nothing -> []
         Just v -> ["-main-is", v]
-      flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags
+      -- See Note [Goal 0037 -this-unit-id home unit identity]: forward
+      -- the validated operand so the pinned session's DynFlags parse
+      -- records the real homeUnitId (never a synthesized unit here).
+      thisUnitFlags = case ccThisUnitId cfg of
+        Nothing -> []
+        Just v -> ["-this-unit-id", v]
+      flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags ++ thisUnitFlags
       mode = if ccCheckMain cfg || (ccBootJar cfg /= Nothing && not (ccBootArchive cfg))
                then Executable else Library
   -- See Note [Already reported load failures] in GHC.Driver.MstgCapture
@@ -1612,6 +1657,8 @@ captureSourcesWith onLoadFailure cfg paths = do
 captureSourcesWith _onLoadFailure cfg paths
   | ccMainIs cfg /= Nothing =
       pure (Left "-main-is needs the pinned GHC 9.14 frontend (capture unavailable)")
+  | ccThisUnitId cfg /= Nothing =
+      pure (Left "-this-unit-id needs the pinned GHC 9.14 frontend (capture unavailable)")
   | otherwise = do
       jobs <- resolveJobs cfg
       texts <- mapParJobs jobs readSourceText paths
@@ -1636,7 +1683,14 @@ loadInputs = loadInputsWith cliCaptureAbort
 loadInputsWith :: (Maybe String -> IO ()) -> CompileCfg -> [FilePath] -> TargetProfile
                -> IO (Either String [MstgModule])
 loadInputsWith _onLoadFailure _cfg [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
-loadInputsWith onLoadFailure cfg paths prof = go [] paths
+loadInputsWith onLoadFailure cfg paths prof
+  -- See Note [Goal 0037 -this-unit-id home unit identity]: the home
+  -- unit is stamped only by a pinned capture of Haskell sources;
+  -- serialized inputs carry their own unit, so the flag must refuse
+  -- there instead of being silently dropped.
+  | ccThisUnitId cfg /= Nothing && any (not . isHsInput) paths =
+      pure (Left "-this-unit-id needs Haskell sources (serialized inputs carry their own home unit)")
+  | otherwise = go [] paths
   where
     go acc [] = pure (Right (reverse acc))
     go acc (p : rest)
@@ -2193,6 +2247,12 @@ targetCompileMain mroot raw = do
   -- the synthetic root inside the declaring module.
   when (ccMainIs cfg /= Nothing && not bootAppMode)
     (refuseBackend "-main-is needs --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), or --make --target=jvm --rts-abi=production --boot-jar PATH --entry main" >> exitFailure)
+  -- See Note [Goal 0037 -this-unit-id home unit identity]: the direct
+  -- door admits the home-unit identity only in --boot-archive library
+  -- (compile-only, exactly the JVM target, no entry) mode; the app
+  -- and standalone doors never default it.
+  when (ccThisUnitId cfg /= Nothing && (not (ccBootArchive cfg) || ccEntrySet cfg || targets /= [TargetJvmJar]))
+    (refuseBackend "-this-unit-id needs compile-only library mode (--target=jvm --boot-archive without --entry, or --make -c); link/entry doors take no -this-unit-id" >> exitFailure)
   -- App mode: one snapshot read supplies both the boot index and
   -- the packaging cache, so validated and packaged bytes are the
   -- same immutable read. Library/compile-only modes keep the
@@ -2428,6 +2488,11 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       (v : more) -> case setMainIsCfg v (mkCfg cfg) of
         Left why -> Left why
         Right cfg' -> go (cfg {mkCfg = cfg'}) inputs more
+    go cfg inputs ("-this-unit-id" : rest) = case rest of
+      [] -> Left "missing argument to flag -this-unit-id"
+      (v : more) -> case setThisUnitIdCfg v (mkCfg cfg) of
+        Left why -> Left why
+        Right cfg' -> go (cfg {mkCfg = cfg'}) inputs more
     go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v, ccEntrySet = True}, mkEntrySet = True})
     go cfg inputs ("--out-dir" : rest) = needOpt cfg inputs "--out-dir" rest (\v c -> c {mkCfg = (mkCfg c) {ccOutDir = Just v}})
     go cfg inputs ("--stem" : rest) = needOpt cfg inputs "--stem" rest (\v c -> c {mkCfg = (mkCfg c) {ccStem = Just v}})
@@ -2452,6 +2517,9 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       | "--target=" `isPrefixOf` a = optEq cfg inputs "--target" (drop 9 a) rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
       | "--backend=" `isPrefixOf` a = optEq cfg inputs "--backend" (drop 10 a) rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
       | Just v <- stripPrefix "-main-is=" a = case setMainIsCfg v (mkCfg cfg) of
+          Left why -> Left why
+          Right cfg' -> go (cfg {mkCfg = cfg'}) inputs rest
+      | Just v <- stripPrefix "-this-unit-id=" a = case setThisUnitIdCfg v (mkCfg cfg) of
           Left why -> Left why
           Right cfg' -> go (cfg {mkCfg = cfg'}) inputs rest
       | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v, ccEntrySet = True}, mkEntrySet = True})
@@ -2728,6 +2796,11 @@ makeMain mroot raw = do
   -- See Note [Goal 0037 -main-is production entry].
   when (ccMainIs cfg /= Nothing && not bootAppMode)
     (refuseBackend "-main-is needs --make --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), or --target=jvm --rts-abi=production --boot-jar PATH --entry main; library (-c/--boot-archive) modes take no -main-is" >> exitFailure)
+  -- See Note [Goal 0037 -this-unit-id home unit identity]: admitted
+  -- only on the compile-only (-c, no entry selection) door; never
+  -- defaulted on link doors.
+  when (ccThisUnitId cfg /= Nothing && (not (mkCompileOnly mcfg) || mkEntrySet mcfg))
+    (refuseBackend "-this-unit-id needs compile-only mode (--make -c without --entry, or --target=jvm --boot-archive library); link/entry doors take no -this-unit-id" >> exitFailure)
   -- App mode: one snapshot read supplies both the boot index and
   -- the packaging cache, so validated and packaged bytes are the
   -- same immutable read. Library/compile-only modes keep the

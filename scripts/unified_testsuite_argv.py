@@ -29,6 +29,12 @@ diagnostics only, no bytecode or object output).  Exact
 ``-fwrite-interface`` rides only on that lane; every other
 ``-fno-code`` spelling, and ``-fwrite-interface`` without
 ``-fno-code``, refuses here.
+
+``-this-unit-id UNIT`` (pair or ``=`` spelling, one surrounding
+quote pair canonicalized away) rides only on compile-only argv:
+GhcdMain forwards it to the pinned session, which stamps the real
+home unit into the produced archive; link/entry argv refuses it
+here instead of defaulting the home unit.
 """
 
 from __future__ import annotations
@@ -76,6 +82,10 @@ _FRONTEND_F = frozenset({
     "-dsuppress-unfoldings",
 })
 _PACKAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
+# Home-unit identity grammar shared with GhcdMain validThisUnitId:
+# the adapter unit-id grammar minus the @-file lead (see Note
+# [Goal 0037 -this-unit-id home unit identity] in GhcdMain.hs).
+_UNIT_ID_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*\Z")
 _EXTENSION_RE = re.compile(r"-X(No)?[A-Z][A-Za-z0-9_]*\Z")
 _JOBS_RE = re.compile(r"-j([0-9]+)?\Z")
 _MODULE_RE = re.compile(r"[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*\Z")
@@ -489,6 +499,24 @@ def _resolve_module_root(name: str, include_dirs: list[str]) -> str | None:
     return None
 
 
+def _unit_id_value(value: object, token: str) -> str:
+    # Exactly one surrounding quote pair (the literal upstream
+    # T22424 spelling ``-this-unit-id="me"`` reaching argv without
+    # shell expansion) is stripped; every other quoting, and any
+    # payload outside the ASCII unit-id grammar, refuses
+    # fail-closed.  The canonical bare value is re-emitted, never
+    # the quoted form.
+    if not isinstance(value, str):
+        raise _fail(value, "-this-unit-id needs a string value")
+    _check_word(value)
+    if len(value) >= 2 and value.startswith('"') and value.endswith('"'):
+        value = value[1:-1]
+    if _UNIT_ID_RE.fullmatch(value) is None:
+        raise _fail(token, "unsupported -this-unit-id value "
+                           "(need a unit id like main, me, or unit-1.0)")
+    return value
+
+
 def _package_name(value: str, token: str) -> str:
     # GhcdMain validPkgName grammar; renaming suffixes refuse here
     # instead of being silently stripped to the bare unit.
@@ -549,6 +577,7 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     no_code = False
     seen_make = False
     seen_main_is = False
+    seen_this_unit_id = False
     explicit_main = False
     odir_seen = False
     hidir_seen = False
@@ -689,6 +718,23 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             if value not in ("Main", "Main.main"):
                 raise _fail(value, "only -main-is Main[.main] has a "
                                    "production lane (--entry main)")
+        elif token == "-this-unit-id" or token.startswith("-this-unit-id="):
+            # Home-unit identity (T22424): preserved verbatim (one
+            # surrounding quote pair canonicalized away) for the
+            # compile-only lane only; the post-scan gate below refuses
+            # it on link/entry argv instead of defaulting the unit.
+            if seen_this_unit_id:
+                raise _fail(token, "duplicate -this-unit-id")
+            seen_this_unit_id = True
+            if token == "-this-unit-id":
+                index += 1
+                if index >= len(argv):
+                    raise _fail(token, "-this-unit-id needs a value")
+                preserved.extend(
+                    [token, _unit_id_value(argv[index], token)])
+            else:
+                value = _unit_id_value(token[len("-this-unit-id="):], token)
+                preserved.append("-this-unit-id=" + value)
         elif token == "-package":
             index += 1
             if index >= len(argv):
@@ -779,6 +825,9 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
                     "executable entry")
     link = (output is not None or explicit_main) \
         and not compile_only and not no_code
+    if seen_this_unit_id and link:
+        raise _fail(forwarded, "-this-unit-id needs compile-only -c "
+                    "(link/entry argv takes no home-unit identity)")
     if compile_only and output is not None and len(sources) != 1:
         raise _fail(output, "-c -o needs exactly one source root")
     result = ["--make", "--target=jvm", "--rts-abi=production",
