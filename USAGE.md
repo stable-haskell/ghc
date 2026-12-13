@@ -58,6 +58,21 @@ a link table per module. It refuses to replace an existing output.
 The optional `PRODUCTION_BOOT_CAPTURE` keeps the exact documents used
 to build this library for the Pixel tests below. Omit it for a compiler-only
 installation with temporary documents.
+
+The direct boot target writes `boot.jar.producer-sha256` alongside the JAR.
+Keep both files together. The installer checks the compiler and archive hashes
+and copies the receipt to `libexec/ghc-jvm/`. The separate
+`make prepare-boot-archive-data` route records the same producer identity
+in its boot archive evidence. Pixel, NoFib and the JVM wave entrypoint
+reject stale evidence before constructing a closure. Rebuild into a clean
+output directory and prefix when switching compilers or link versions.
+
+Link manifests now use `ghc-jvm-link` version 3. A function can carry
+`forwarded: true` only when the compiler established that it returns its
+callee’s result unchanged. Its class binds the exact manifest bytes in
+`GhcForwarders`. Preserve the pair when pruning. A v2 archive needs a
+fresh build. Editing the version field cannot supply forwarding evidence.
+
 The installer stages the JVM runtime classes, pinned bcprov, licenses
 and the signal library for the current host. Keep the matching GHC
 library directory available to the installed compiler.
