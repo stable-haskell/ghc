@@ -642,6 +642,12 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             preserved.append(token)
         elif token in ("-O", "-O0", "-O1", "-O2"):
             preserved.append(token)
+        elif token == "-v0":
+            # Exact spelling only: forwarded verbatim to GhcdMain's
+            # frontendFlag whitelist, whose ccFrontendFlags reach the
+            # pinned session's parseDynamicFlags (verbosity 0:
+            # errors and warnings only, never other levels).
+            preserved.append(token)
         elif token in ("-ddump-hi", "-ddump-mstg", "-ddump-stg-final"):
             preserved.append(token)
         elif token in _FRONTEND_F or _EXTENSION_RE.fullmatch(token):

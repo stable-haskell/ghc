@@ -1168,6 +1168,17 @@ dynamicTooArgRefusal a
 -- door: the flag is accepted for runner compatibility and is not
 -- claimed to lint anything here. Core\/STG linting above is the real,
 -- in-session effect.
+--
+-- @-v0@ (exact spelling only; @-v@, @-v1@, ... refuse as unknown
+-- flags) likewise forwards through 'ccFrontendFlags' into the
+-- pinned session's @parseDynamicFlags@, where GHC's @-v@ flag
+-- (@OptIntSuffix setVerbosity@) sets verbosity 0: errors and
+-- warnings only (upstream Note [Verbosity levels]), so warning
+-- diagnostics are preserved while progress chatter is suppressed.
+-- Capture already defaults to @-v0@ ahead of the forwarded flags
+-- (@GHC.Driver.MstgCapture@), so a forwarded @-v0@ restates the
+-- same level through the ordinary flag path rather than being
+-- dropped or special-cased.
 frontendFlag :: String -> Bool
 #if __GLASGOW_HASKELL__ >= 914
 frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
@@ -1180,7 +1191,8 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-fdiagnostics-color=never"
                           , "-fno-diagnostics-show-caret"
                           , "-fprint-error-index-links=never"
-                          , "-Werror=compat", "-dno-debug-output" ]
+                          , "-Werror=compat", "-dno-debug-output"
+                          , "-v0" ]
 #else
 frontendFlag _ = False
 #endif
