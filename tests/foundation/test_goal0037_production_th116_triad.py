@@ -18,9 +18,10 @@ class SpliceProviders(InstalledCompilerFixture):
         land = self.workdir(name)
         for file, text in files.items():
             (land / file).write_text(text)
-        result = self.run_program([self.ghc, "--make", "--target=jvm", "--rts-abi=production",
-                                   "--boot-jar", boot, "-c", "-O0", "-v0", target, "-o", "Test.jar"])
-        self.assertEqual(result.returncode == 0, ok, result.stderr[-1800:])
+        result = self.compile(
+            self.ghc, ["--make", "--target=jvm", "--rts-abi=production", "--boot-jar", boot,
+                       "-c", "-O0", "-v0", target, "-o", "Test.jar"],
+            "Test.jar", land, ok=ok)
         self.assertNotIn(b"loadObj", result.stderr)
         self.assertFalse(self.hits.exists())
         self.assertFalse(list(land.rglob("*.o")))
