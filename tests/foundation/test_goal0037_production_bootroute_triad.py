@@ -6,13 +6,14 @@
 Regression: a 206-doc corpus (a stale/partial pinned corpus) must refuse
 before the compiler runs and emit no jar -- exactly the silent-success
 risk of the ad-hoc full31 invocation this script replaces.
-Positive (+): 207 dummy docs + the Panic doc compile through a fake
-exe:ghc recording its argv; the script emits the jar, having invoked
---target=jvm --rts-abi=production --boot-archive -j1 -o <jar> with all
-207 docs then the Panic doc last.
+Positive (+): the exact pinned 207 docs + the Panic doc compile
+through a fake exe:ghc recording its argv; the script emits the jar,
+having invoked --target=jvm --rts-abi=production --boot-archive -j1
+-o <jar> with all 207 docs then the Panic doc last.
 Negative (-): extra doc (208), Panic missing/wrong-module/stale-version,
 pre-existing stale output, and a failing compiler all refuse with no
-success output; compiler failure retains diagnostics.
+success output; compiler failure retains diagnostics. Corpus module
+names are the real pinned set from scripts/production_boot_modules.txt.
 The fake exe stands in for GHC_JVM_EXE_GHC: no real build runs here.
 """
 from __future__ import annotations
@@ -21,6 +22,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/production_boot_jar.sh"
+MODULES = ROOT / "scripts/production_boot_modules.txt"
+PINNED = MODULES.read_text(encoding="utf-8").splitlines()
 PANIC_NAME = "GHC.Internal.Prim.Panic.jstg.json"
 PANIC_OK = '{"format":"jstg","version":"2.3-draft","module":{"name":"GHC.Internal.Prim.Panic"}}\n'
 DOC = '{"format":"jstg","version":"2.3-draft"}\n'
@@ -42,6 +45,8 @@ FAKE_FAIL = "#!/bin/sh\necho compiler-boom >&2\nexit 3\n"
 class ProductionBootRouteTriad(unittest.TestCase):
     def setUp(self):
         self.assertTrue(SCRIPT.is_file(), SCRIPT)
+        self.assertEqual(len(PINNED), 207, PINNED[:3])
+        self.assertEqual(PINNED, sorted(PINNED), "pinned list must be LC_ALL=C sorted")
         tmp = tempfile.TemporaryDirectory(prefix="bootroute37-")
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
@@ -52,8 +57,12 @@ class ProductionBootRouteTriad(unittest.TestCase):
         self.out = self.dir / "boot.jar"
 
     def corpus(self, n=207, extra_panic=False):
-        for i in range(n):
-            name = PANIC_NAME if (extra_panic and i == 0) else f"M{i:03d}.jstg.json"
+        names = [f"{m}.jstg.json" for m in PINNED]
+        if n > 207:  # 208-case: real pinned set plus one extra doc
+            names = names + ["Synthetic.Extra.jstg.json"]
+        if extra_panic:  # Panic filename displaces the last pinned doc
+            names = names[:n - 1] + [PANIC_NAME]
+        for name in names[:n]:
             (self.docs / name).write_text(DOC, encoding="utf-8")
 
     def run_script(self, fake=FAKE_OK):
@@ -85,6 +94,8 @@ class ProductionBootRouteTriad(unittest.TestCase):
             self.assertIn(flag, argv, argv)
         docs = [a for a in argv if a.endswith(".jstg.json")]
         self.assertEqual(len(docs), 208, argv)
+        self.assertEqual([Path(d).name.removesuffix(".jstg.json") for d in docs[:-1]],
+                         PINNED, "corpus docs must be the exact pinned 207 in order")
         self.assertEqual(Path(docs[-1]).name, PANIC_NAME)
         self.assertEqual(argv[argv.index("-o") + 1].endswith("/boot.jar"), True)
 

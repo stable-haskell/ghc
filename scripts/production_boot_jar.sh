@@ -15,7 +15,8 @@ usage() {
   cat >&2 <<'EOF'
 usage: production_boot_jar.sh --out <boot.jar>
   env: GHC_JVM_EXE_GHC (required), GHC_JVM_BOOT_DOCS_DIR,
-       GHC_JVM_PANIC_DOC, GHC_JVM_SANDBOX_PROFILE, PRODUCTION_BOOT_TIMEOUT
+       GHC_JVM_PANIC_DOC, GHC_JVM_SANDBOX_PROFILE,
+       PRODUCTION_BOOT_TIMEOUT
 EOF
   exit 2
 }
@@ -56,20 +57,67 @@ grep -Fq '"name":"GHC.Internal.Prim.Panic"' "${PANIC}" \
 grep -q '"version":"2\.[23]-draft"' "${PANIC}" \
   || entry_fail "Panic doc '${PANIC}' is not JSTG 2.2/2.3-draft (exe:ghc accepted versions); refusing stale doc"
 
+# --- Pinned inventory: exactly 207 sorted dotted names, no Panic. ---
+MODULES_FILE="${SCRIPT_DIR}/production_boot_modules.txt"
+[[ -f "${MODULES_FILE}" ]] \
+  || entry_fail "pinned boot modules '${MODULES_FILE}' is missing (tracked scripts/production_boot_modules.txt required)"
+if grep -q $'\r' "${MODULES_FILE}"; then
+  entry_fail "pinned boot modules '${MODULES_FILE}' contains CR line endings (want LF)"
+fi
+MODULES=()
+while IFS= read -r line || [[ -n "${line}" ]]; do
+  [[ -n "${line}" ]] \
+    || entry_fail "pinned boot modules '${MODULES_FILE}' has a blank line"
+  [[ "${line}" =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$ ]] \
+    || entry_fail "pinned boot module '${line}' is not a dotted module name"
+  [[ "${line}" != "GHC.Internal.Prim.Panic" ]] \
+    || entry_fail "pinned boot modules must exclude GHC.Internal.Prim.Panic (it is the extra sibling doc)"
+  MODULES+=("${line}")
+done < "${MODULES_FILE}"
+[[ "${#MODULES[@]}" -eq 207 ]] \
+  || entry_fail "pinned boot modules '${MODULES_FILE}': want exactly 207 modules, found ${#MODULES[@]}; refusing"
+printf '%s\n' "${MODULES[@]}" | LC_ALL=C sort -c - \
+  || entry_fail "pinned boot modules '${MODULES_FILE}' is not sorted (LC_ALL=C); refusing"
+dupes="$(printf '%s\n' "${MODULES[@]}" | LC_ALL=C sort | uniq -d)"
+[[ -z "${dupes}" ]] \
+  || entry_fail "pinned boot modules '${MODULES_FILE}' has duplicate entries: ${dupes}; refusing"
+
 shopt -s nullglob
 DOCS=("${DOCS_DIR}"/*.jstg.json)
 shopt -u nullglob
 [[ "${#DOCS[@]}" -eq 207 ]] \
   || entry_fail "boot corpus mismatch in '${DOCS_DIR}': want exactly 207 *.jstg.json docs, found ${#DOCS[@]}; refusing"
+ACTUAL_MODULES=()
 for doc in "${DOCS[@]}"; do
   [[ -f "${doc}" && -s "${doc}" ]] || entry_fail "boot doc '${doc}' is missing or empty; refusing"
   [[ "${doc##*/}" != "GHC.Internal.Prim.Panic.jstg.json" ]] \
     || entry_fail "boot corpus already contains GHC.Internal.Prim.Panic.jstg.json (duplicate provider with the extra doc); refusing"
+  ACTUAL_MODULES+=("${doc##*/}")
 done
+for i in "${!ACTUAL_MODULES[@]}"; do
+  ACTUAL_MODULES[i]="${ACTUAL_MODULES[i]%.jstg.json}"
+done
+# Exact pinned set: sorted corpus module names must equal the pinned
+# 207 before the corpus is accepted or the compiler is spawned. grep
+# without -q reads all input, so pipefail cannot trip on SIGPIPE.
+actual_sorted="$(printf '%s\n' "${ACTUAL_MODULES[@]}" | LC_ALL=C sort)"
+pinned_sorted="$(printf '%s\n' "${MODULES[@]}")"
+if [[ "${actual_sorted}" != "${pinned_sorted}" ]]; then
+  missing="$(comm -23 <(printf '%s\n' "${pinned_sorted}") <(printf '%s\n' "${actual_sorted}"))"
+  unexpected="$(comm -13 <(printf '%s\n' "${pinned_sorted}") <(printf '%s\n' "${actual_sorted}"))"
+  entry_fail "boot corpus module set mismatch in '${DOCS_DIR}': want exactly the pinned 207 modules from '${MODULES_FILE}'; missing: ${missing:-none}; unexpected: ${unexpected:-none}; refusing"
+fi
 
 [[ ! -e "${OUT}" && ! -L "${OUT}" ]] || entry_fail "output '${OUT}' already exists (stale output); refusing to overwrite"
 OUT_DIR="$(dirname "${OUT}")"
 [[ -d "${OUT_DIR}" ]] || entry_fail "output directory '${OUT_DIR}' does not exist"
+
+# Filename order differs from module order when a module has children.
+# Use the same order as the pinned source capture for compiler inputs.
+DOCS=()
+for mod in "${MODULES[@]}"; do
+  DOCS+=("${DOCS_DIR}/${mod}.jstg.json")
+done
 
 SANDBOX=()
 if [[ -n "${GHC_JVM_SANDBOX_PROFILE:-}" ]]; then
