@@ -50,6 +50,19 @@ GhcdMain forwards it to the pinned session, which stamps the real
 home unit into the produced archive; link/entry argv refuses it
 here instead of defaulting the home unit.
 
+``-main-is VALUE`` (pair or ``=`` spelling) rides only on the
+executable link lane, verbatim and in argv order: GhcdMain records
+the general operand (``validMainIs``/``ccMainIs``) and forwards it
+to the pinned session, whose ``mainModuleNameIs``/``mainFunIs``
+make GHC generate the synthetic ``:Main.main`` root inside the
+declaring module -- bare (``foo``, declared in ``Main``),
+qualified (``AltMain.alt_main``), or module-only (``Main``, entry
+``main``) alike -- behind the unchanged ``--entry main``.
+``-main-is`` alone selects link mode (no ``-c`` is synthesized);
+beside ``-c``/``-fno-code`` it refuses here, exactly as GhcdMain's
+library doors refuse it where no synthetic root exists.  The
+operand is claimed as the flag value, never as a source root.
+
 Exact ``-no-hs-main`` rides only on the compile-only ``-c`` lane
 (explicit or synthesized, never the ``-fno-code`` session lane):
 upstream ``multimod_compile{,_fail}`` shapes (``impexp``, ``Over*``,
@@ -293,6 +306,13 @@ _BOOT_PACKAGES = frozenset({
 # the adapter unit-id grammar minus the @-file lead (see Note
 # [Goal 0037 -this-unit-id home unit identity] in GhcdMain.hs).
 _UNIT_ID_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*\Z")
+# -main-is operand segments, mirroring GhcdMain validMainIsModSeg /
+# validMainIsFunSeg (ASCII envelope of the adapter's _MAIN_IS_RE):
+# module segments are upper-led alphanumerics/underscore; the final
+# segment is a lower/underscore-led variable (primes allowed) or an
+# upper-led module (whose entry function defaults to ``main``).
+_MAIN_IS_MOD_SEG_RE = re.compile(r"[A-Z][A-Za-z0-9_]*\Z")
+_MAIN_IS_FUN_SEG_RE = re.compile(r"[a-z_][A-Za-z0-9_']*\Z")
 _EXTENSION_RE = re.compile(r"-X(No)?[A-Z][A-Za-z0-9_]*\Z")
 _JOBS_RE = re.compile(r"-j([0-9]+)?\Z")
 _MODULE_RE = re.compile(r"[A-Z][A-Za-z0-9_]*(\.[A-Z][A-Za-z0-9_]*)*\Z")
@@ -724,6 +744,30 @@ def _unit_id_value(value: object, token: str) -> str:
     return value
 
 
+def _main_is_value(value: object, token: str) -> str:
+    # General -main-is operand (see module docstring): dotted
+    # segments, every parent an upper-led module segment, the final
+    # segment a variable or a module -- exactly GhcdMain's
+    # validMainIs shape, so nothing refused here could be accepted
+    # downstream and nothing admitted here is re-shaped.  Missing,
+    # empty, flag-led and whitespace-carrying values refuse
+    # explicitly; the value is claimed by the flag and is never a
+    # source/path root.
+    if not isinstance(value, str):
+        raise _fail(value, "-main-is needs a string value")
+    _check_word(value)
+    if value.startswith("-") or any(c.isspace() for c in value):
+        raise _fail(value, "-main-is value must not be flag-like or "
+                           "whitespace-carrying")
+    segments = value.split(".")
+    if not all(_MAIN_IS_MOD_SEG_RE.fullmatch(seg) for seg in segments[:-1]) \
+            or not (_MAIN_IS_FUN_SEG_RE.fullmatch(segments[-1])
+                    or _MAIN_IS_MOD_SEG_RE.fullmatch(segments[-1])):
+        raise _fail(value, "invalid -main-is value (need a module, "
+                           "a bare function, or Module.function)")
+    return value
+
+
 def _package_name(value: str, token: str) -> str:
     # GhcdMain validPkgName bare grammar, shared by the doors that
     # stay bare-only: Backpack, -trust/-distrust.
@@ -866,12 +910,13 @@ def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
 def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     """Return production-door argv (no executable) for ``forwarded``.
 
-    Link mode (an explicit ``-o`` outside ``-c``, mirroring the old
-    SourceDriver rule that ``--make`` without ``-o`` is compile-only)
-    gets ``--entry main``; compile-only gets ``-c`` and no entry, so
-    GhcdMain stays in library mode.  An explicit ``-o`` is re-emitted
-    verbatim as the exact upstream executable path; no output name
-    is invented when none was requested.
+    Link mode (an explicit ``-o``, ``--entry`` or ``-main-is``
+    outside ``-c``, mirroring the old SourceDriver rule that
+    ``--make`` without ``-o`` is compile-only) gets ``--entry main``;
+    compile-only gets ``-c`` and no entry, so GhcdMain stays in
+    library mode.  An explicit ``-o`` is re-emitted verbatim as the
+    exact upstream executable path; no output name is invented when
+    none was requested.
     """
     boot = Path(boot_jar)
     if not boot.is_absolute() or str(boot) in ("", "."):
@@ -1067,6 +1112,12 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
                  "--boot-archive=", "--rts-abi=")):
             raise _fail(token, "collides with the production door flags")
         elif token == "-main-is" or token.startswith("-main-is="):
+            # General named entry (see module docstring): the
+            # validated operand rides verbatim, in argv order, for
+            # GhcdMain's ccMainIs forward into the pinned session;
+            # the post-scan gate below refuses it beside -c/-fno-code
+            # and promotes it to the executable link lane.  The pair
+            # form claims the next token as the value -- never a root.
             if seen_main_is:
                 raise _fail(token, "duplicate -main-is")
             seen_main_is = True
@@ -1074,12 +1125,11 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
                 index += 1
                 if index >= len(argv):
                     raise _fail(token, "-main-is needs a value")
-                value = argv[index]
+                preserved.extend(
+                    [token, _main_is_value(argv[index], token)])
             else:
-                value = token[len("-main-is="):]
-            if value not in ("Main", "Main.main"):
-                raise _fail(value, "only -main-is Main[.main] has a "
-                                   "production lane (--entry main)")
+                _main_is_value(token[len("-main-is="):], token)
+                preserved.append(token)
         elif token == "-this-unit-id" or token.startswith("-this-unit-id="):
             # Home-unit identity (T22424): preserved verbatim (one
             # surrounding quote pair canonicalized away) for the
@@ -1262,7 +1312,14 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     if (compile_only or no_code) and explicit_main:
         raise _fail(forwarded, "-c/-fno-code cannot select an "
                     "executable entry")
-    link = (output is not None or explicit_main) \
+    if seen_main_is and (compile_only or no_code):
+        # Executable link lane only (see module docstring): GhcdMain's
+        # library/-c and -fno-code doors refuse -main-is because no
+        # synthetic :Main.main root is generated there.
+        raise _fail("-main-is", "-main-is needs the executable link "
+                    "lane (compile-only -c/-fno-code argv take no "
+                    "-main-is)")
+    link = (output is not None or explicit_main or seen_main_is) \
         and not compile_only and not no_code
     if "-fobject-code" in preserved and not link:
         # Executable link mode only (see module docstring): bare -c
