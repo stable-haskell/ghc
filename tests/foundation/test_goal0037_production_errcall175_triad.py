@@ -27,7 +27,9 @@ from tests.foundation.test_goal0037_production_installedcold78_triad import Inst
 HEADER = """{-# LANGUAGE ForeignFunctionInterface #-}
 module Main where
 import Foreign
-type IOF = Int -> IO Int
+"""
+IMPORTS = "import Control.Exception (SomeException, try)\n"
+DECLS = """type IOF = Int -> IO Int
 foreign import ccall "wrapper" wrap_io :: IOF -> IO (FunPtr IOF)
 foreign import ccall safe "dynamic" dyn_io :: FunPtr IOF -> IOF
 """
@@ -38,11 +40,10 @@ main = do
   case r of
     Left _ -> print "caught-errcall175"
     Right v -> print v"""
-IMPORTS = "import Control.Exception (SomeException, try)\n"
 
 
 def callback(body, extra=""):
-    return HEADER + IMPORTS + extra + TRY_MAIN.replace("BODY", body)
+    return HEADER + IMPORTS + extra + DECLS + TRY_MAIN.replace("BODY", body)
 
 
 REGRESSION = callback('error "boom-errcall175"')
