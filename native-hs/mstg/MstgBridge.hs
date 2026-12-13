@@ -242,8 +242,13 @@ renameShadowedLocals mm = mm {mstgItems = items'}
     (items', _) = renBItems (freshStart, Map.empty, Map.empty) (mstgItems mm)
     -- Fresh ordinals start above every ordinal a binder in the
     -- module used, so a renamed local can never collide with an
-    -- existing one.
-    freshStart = succ (foldl max 0 [o | i <- binderIdentsModule mm, Just o <- [miOrdinal i]])
+    -- existing one. The supply must come from the complete
+    -- 'collectMstgBinders' traversal: the former local
+    -- @binderIdentsModule@ dropped the @MCase@ scrutinee, so a
+    -- binder occurring only there (tcrun041's nested-case temps)
+    -- was missing from the count and a fresh mint could reuse its
+    -- ordinal, refusing the module with rep drift.
+    freshStart = succ (foldl max 0 [o | b <- collectMstgBinders mm, Just o <- [miOrdinal (bstIdent b)]])
 
 -- | Rename state: next fresh ordinal, in-scope local map, and the
 -- first-seen reps per local identity ('MstgLint' drift is
@@ -431,48 +436,6 @@ renBLet st rec binds body mk =
       -- first-seen entries; the binders win on shared keys.
       (body', stEnd) = renBExpr (nR, envB, Map.union repsB repsR) body
    in (mk rec binds' body', renBRestore st stEnd)
-
--- | Every binder identity declared in the module (top-level,
--- closure parameters, case binders, alternative binders, let
--- binders, TMC holes and SIMD indices); the fresh-ordinal supply
--- starts above all of these.
-binderIdentsModule :: MstgModule -> [MstgIdent]
-binderIdentsModule mm = concatMap itemIdents (mstgItems mm)
-  where
-    itemIdents (MBindGroup _ binds) = concatMap bindIdents binds
-    itemIdents (MStringItem binder _) = [bstIdent binder]
-    bindIdents (MstgBind binder rhs) = bstIdent binder : rhsIdents rhs
-    rhsIdents rhs = case rhs of
-      MClosure _ _ _ args body _ _ -> map bstIdent args ++ exprIdents body
-      MThunk body -> exprIdents body
-      MSingleEntry body -> exprIdents body
-      MConRhs _ _ _ _ -> []
-      MSelector _ _ _ -> []
-    exprIdents expr = case expr of
-      MApp _ _ -> []
-      MVar _ -> []
-      MLit _ -> []
-      MCon _ _ -> []
-      MOp _ _ _ _ -> []
-      MCase _ binder _ alts ->
-        bstIdent binder : concatMap altIdents alts
-      MLet _ binds body -> concatMap bindIdents binds ++ exprIdents body
-      MLetNoEscape _ binds body -> concatMap bindIdents binds ++ exprIdents body
-      MTick _ body -> exprIdents body
-      MDirectCall _ _ _ -> []
-      MPureRecCall _ _ _ _ -> []
-      MUnboxedReturn _ _ -> []
-      MAllocCon _ _ _ -> []
-      MAllocSelector _ _ _ -> []
-      MSpeculativeEval _ fast fallback -> exprIdents fast ++ exprIdents fallback
-      MRegionVirtualCon _ _ -> []
-      MTmcLoop hole _ nil _ _ _ -> bstIdent hole : exprIdents nil
-      MManagedSlice _ _ _ -> []
-      MSimdCountedLoop _ idx _ body -> bstIdent idx : exprIdents body
-      MMakeHaskellWeak _ _ _ -> []
-      MChargeBytes _ body -> exprIdents body
-    altIdents (MstgAlt _ binders rhs) =
-      map bstIdent binders ++ exprIdents rhs
 
 -- Lowering: MSTG -> JSTG (valid legacy AstDoc).
 
