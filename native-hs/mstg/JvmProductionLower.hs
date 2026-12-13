@@ -4386,6 +4386,29 @@ analyzeRefInline ctx env binder dataAlts defBody res vSlot = do
                 "(I)Ljava/lang/Object;"
             , CStoreRef s]), st))
 
+-- Note [Unlifted Poly Cases Bind Ready Values]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A poly case can scrutinise an unlifted reference. For example,
+-- bigNatFromWord# returns a ByteArray# on the reference lane. The
+-- scrutinee must run, but entering the array it delivers faults with
+-- "ENTER of non-closure". Use the binder representation to decide
+-- whether a second, WHNF continuation is required. This works for
+-- calls and nested cases as well as variables. Lifted results still
+-- take the normal 'lowerRefCase' path, including its thunk handling.
+--
+-- The single default arm of an unlifted case receives the returned
+-- reference directly, just like the corresponding Addr# case.
+
+lowerReadyRefCase :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> String
+                  -> MstgExpr -> ResShape -> GenM [COp]
+lowerReadyRefCase ctx env scrut binder name body res = do
+  (prelude, _) <- nonTailPrelude ctx ResR name env $ \envA -> do
+    slot <- freshSlot SRef
+    rest <- lowerTail ctx (extendEnvBinders [(binder, LRJava slot)] envA) body res
+    pure (takeR0Store slot ++ rest)
+  transfer <- lowerTail ctx env scrut ResR
+  pure (prelude ++ transfer)
+
 -- | Tail-position case. Word cases dispatch on literals; reference
 -- cases force the scrutinee then dispatch on constructor tags with a
 -- default arm. Every arm is itself tail-lowered.
@@ -4423,17 +4446,25 @@ lowerCaseTail ctx env scrut binder ty alts res = do
           let loc = LRtsFlags (offset + delta)
           lowerTail ctx (extendEnvBinders [(binder, loc)] env) body res
       | repSpelling rep == "addr" -> case alts of
-          [MstgAlt MDefaultAlt [] body] -> do
-            (prelude, _) <- nonTailPrelude ctx ResR "addrCase" env $ \envA -> do
-              slot <- freshSlot SRef
-              rest <- lowerTail ctx (extendEnvBinders [(binder, LRJava slot)] envA) body res
-              pure (takeR0Store slot ++ rest)
-            transfer <- lowerTail ctx env scrut ResR
-            pure (prelude ++ transfer)
+          [MstgAlt MDefaultAlt [] body] ->
+            lowerReadyRefCase ctx env scrut binder "addrCase" body res
           _ -> refuseGen "address case requires one default alternative"
       | null dataAlts -> lowerWordCase ctx env scrut binder litAlts defBody res
       | otherwise -> refuseGen "data alternative in primitive case"
     MPolyAlt
+      -- See Note [Unlifted Poly Cases Bind Ready Values]: an exactly
+      -- @[unlifted]@ binder binds the ready carrier as-is, with no
+      -- WHNF entry; every other alternative shape refuses.
+      | map repSpelling (binderReps binder) == ["unlifted"] -> case alts of
+          [MstgAlt MDefaultAlt [] body] ->
+            lowerReadyRefCase ctx env scrut binder "unliftedCase" body res
+          _
+            | not (null dataAlts) ->
+                refuseGen "data alternative in unlifted reference case"
+            | not (null litAlts) ->
+                refuseGen "literal alternative in unlifted reference case"
+            | otherwise ->
+                refuseGen "unlifted reference case requires one default alternative"
       | null litAlts -> lowerRefCase ctx env scrut binder dataAlts defBody res
       | otherwise -> refuseGen "literal alternative in reference case"
     MAlgAlt _
@@ -8784,6 +8815,29 @@ isBottomCaf ctx ident = case linkedBind ident of
     bottomPrimops =
       ["raise#", "raiseDivZero#", "raiseOverflow#", "raiseUnderflow#"]
 
+-- Note [Tail entry before update]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The frontend represents StgApp x [] by MVar x. When a local tail
+-- variable denotes a single-entry thunk, bounce through ENTER before
+-- the caller's update frame can publish the cell as an indirection.
+-- Otherwise two consumers can enter the same cell after its captures
+-- were cleared. For example, the last step of unpackAppendCString#
+-- returns its suffix. Measuring and then encoding a shared string
+-- traverses that suffix twice.
+--
+-- A memoizing thunk can safely be shared as an indirection. Preserve
+-- its existing demand and exception timing, as well as the laziness
+-- of constructor and unboxed tuple fields. Only the variable itself
+-- is tested. The return register and Haskell frames survive the bounce.
+deliverVarR :: Int -> GenM [COp]
+deliverVarR slot = do
+  ready <- freshLabel "varReady"
+  pure [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "r" "[Ljava/lang/Object;"
+       , CPushInt 0, CLoadRef slot, CAStoreR
+       , CLoadRef slot, CInstanceOf "ghcjvm/rts/Thunk$SingleEntry", CIfEq ready
+       , CPushInt 1, CIReturn
+       , CLabel ready, CPushInt 2, CIReturn ]
+
 -- | Variable in tail position. Lexical locations win; a variable
 -- with no lexical location falls back to its statics slot (top-level
 -- @addr@\/@static@ values and lifted CAF cells have no lexical
@@ -8846,8 +8900,9 @@ lowerVarTail ctx env ident res
       (LWExpr sub, ResW) -> deliverW <$> lowerWStraight ctx env sub
       (LWField con idx, ResW) ->
         deliverW <$> lowerWField con idx
-      (LRParam slot, ResR) -> GenM (\st -> Right (deliverR [CLoadRef slot], st))
-      (LRJava slot, ResR) -> GenM (\st -> Right (deliverR [CLoadRef slot], st))
+      -- See Note [Tail entry before update].
+      (LRParam slot, ResR) -> deliverVarR slot
+      (LRJava slot, ResR) -> deliverVarR slot
       (LFun _, ResR) -> deliverR <$> lowerRArg ctx env (MVarArg ident)
       _ -> refuseGen ("variable lane mismatch " ++ miName ident)
 
