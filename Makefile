@@ -3027,6 +3027,7 @@ native-classfile-writer-check-build: ## Strict single-job build of the pure-Hask
 	  -main-is Main \
 	  native-hs/codegen/ghcd_posix_ipc.c \
 	  native-hs/codegen/ClassFileWriterCheck.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/classfile-writer-check"; \
 	timeout -k 60 600 "$(PINNED_GHC)" --make -Wall -Werror -threaded -rtsopts -hide-all-packages \
 	  -package base -package bytestring -package containers -package directory -package filepath -package process \
@@ -3035,6 +3036,7 @@ native-classfile-writer-check-build: ## Strict single-job build of the pure-Hask
 	  -main-is Main \
 	  native-hs/codegen/ghcd_posix_ipc.c \
 	  native-hs/codegen/PureCompilerMain.hs \
+	  $(CAS_CRYPTO_LD) \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc"
 
 .PHONY: native-classfile-writer-check

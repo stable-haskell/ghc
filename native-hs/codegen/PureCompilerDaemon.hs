@@ -588,7 +588,13 @@ this server actually loads:
   expanded to every regular file by ascending unix-relative path
   (so adding, removing, renaming or editing any loose RTS or
   validator class changes the identity; the bcprov jar bytes cover
-  the validator classes packaged inside it).
+  the validator classes packaged inside it);
+* the @GHC_JVM_STAGE2_WORKER_EXE@ binary, when that variable
+  resolves to a path, folded last as @stage2-worker@. Unset folds
+  no row, so the identity is byte-identical to the workerless
+  fold (existing compatibility); a configured but unreadable
+  worker refuses the identity fail-closed, exactly like an
+  unreadable preload artifact.
 
 Each artifact folds in as a length-prefixed @(label, sha256hex)@
 line ('shaFoldLine'); the outer fold is again SHA-256. Hashing goes
@@ -607,7 +613,14 @@ identity over the SAME captured repo artifact set and refuses
 unreadable artifact; the retained value is NEVER rewritten, so a
 replaced binary or edited class on disk can never reseal the
 resident cache under the new identity while the old process keeps
-serving old loaded code. Recovery is a daemon restart. The thin
+serving old loaded code. Recovery is a daemon restart. The warm
+worker pool additionally captures the worker file's SHA-256 pin
+at pool creation ('contentPinOfFile', retained in the pool) and
+rehashes it before spawning a new worker process, refusing the
+spawn on drift, so a replacement binary on disk is never
+dispatched into the pool (resident workers are the already
+spawned pinned image, and the compile-boundary recheck
+above refuses whole compiles once the file drifts). The thin
 client recomputes the same identity from its located repo root and
 refuses before compiling when the serving daemon's status
 @compiler_id@ differs in any character. An unreadable startup
@@ -702,13 +715,30 @@ readDirArtifactHex label dir = do
       relsResult <- walkRelFiles dir ""
       case relsResult of
         Left why -> return (Left why)
-        Right rels -> mapM readOne rels
+        Right rels -> sequence <$> mapM readOne rels
   where
     readOne rel = readArtifactHex (label ++ "/" ++ rel) (dir </> rel)
 
+-- | The identity row for the configured Stage-2 worker executable
+-- (@stage2-worker@, the same label 'jarCacheKeyWithExe' folds):
+-- @Right Nothing@ when @GHC_JVM_STAGE2_WORKER_EXE@ is unset or
+-- blank, so the workerless fold is unchanged; @Right (Just row)@
+-- with the file's full SHA-256 hex when set and readable; @Left@
+-- (fail-closed, never a placeholder digest) when set but
+-- unreadable or oversized. Bare path resolution goes through
+-- 'resolveStage2WorkerExe', the one env reader the pool uses, so
+-- identity and dispatch pin the same resolved path.
+stage2WorkerIdentityRow :: IO (Either String (Maybe (String, String)))
+stage2WorkerIdentityRow = do
+  mWorker <- resolveStage2WorkerExe
+  case mWorker of
+    Nothing -> return (Right Nothing)
+    Just path -> fmap Just <$> readArtifactHex "stage2-worker" path
+
 -- | The daemon's one SHA-256 trust identity over the actual loaded
 -- artifact set for a located repo root (see Note [Daemon245
--- SHA-256 loaded-artifact identity]). Pure file reading plus
+-- SHA-256 loaded-artifact identity]), plus the configured
+-- Stage-2 worker row folded last when set. Pure file reading plus
 -- 'PkgCasHash' digests; any unreadable artifact is @Left@.
 daemonArtifactIdentity :: FilePath -> IO (Either String String)
 daemonArtifactIdentity repo = do
@@ -730,8 +760,14 @@ daemonArtifactIdentity repo = do
                 dirsResult <- mapM (uncurry readDirArtifactHex) (daemonPreloadDirs repo)
                 case sequence dirsResult of
                   Left why -> return (Left why)
-                  Right dirRows ->
-                    return (foldShaIdentity (("exe", exeHex) : fileRows ++ concat dirRows))
+                  Right dirRows -> do
+                    workerResult <- stage2WorkerIdentityRow
+                    case workerResult of
+                      Left why -> return (Left why)
+                      Right Nothing ->
+                        return (foldShaIdentity (("exe", exeHex) : fileRows ++ concat dirRows))
+                      Right (Just workerRow) ->
+                        return (foldShaIdentity (("exe", exeHex) : fileRows ++ concat dirRows ++ [workerRow]))
 
 -- | The default daemon target for the current bindist: vanilla keeps
 -- 'defaultDaemonTarget', while a @jvm-unknown-java25-graal-ghc@ or
@@ -1294,19 +1330,38 @@ data WorkerPool = WorkerPool
   , wpArgs :: ![String]
   , wpSem :: !QSem
   , wpIdle :: !(MVar [(Handle, Handle, Process.ProcessHandle)])
+  , wpContentPin :: !(Maybe String)
   }
 
+-- | Full SHA-256 hex pin of a file's current bytes, or 'Nothing'
+-- when unreadable or past the SHA-256 length domain. Total (never
+-- throws): the pool's spawn recheck compares pins, so two
+-- unreadable states compare equal and the existing spawn-failure
+-- path reports the real error.
+contentPinOfFile :: FilePath -> IO (Maybe String)
+contentPinOfFile path = do
+  r <- try (BS.readFile path) :: IO (Either IOException BS.ByteString)
+  case r of
+    Left _ -> return Nothing
+    Right bs -> return (sha256HexChecked bs)
+
 -- | Create a pool for @exe args@ with at most @size@ concurrent
--- checkouts. No process starts until the first checkout.
+-- checkouts. No process starts until the first checkout. The
+-- pool retains @exe@'s SHA-256 content pin captured here;
+-- 'spawnWorker' rehashes before every spawn and refuses on drift,
+-- so a replaced worker binary on disk is never dispatched while
+-- resident workers keep running the pinned loaded image.
 newWorkerPool :: FilePath -> [String] -> Int -> IO WorkerPool
 newWorkerPool exe args size = do
   sem <- newQSem (max 1 size)
   idle <- newMVar []
+  pin <- contentPinOfFile exe
   return WorkerPool
     { wpExe = exe
     , wpArgs = args
     , wpSem = sem
     , wpIdle = idle
+    , wpContentPin = pin
     }
 
 -- | Idle worker count (for status and tests).
@@ -1326,9 +1381,22 @@ closeWorkerPool pool = do
       _ <- try (Process.terminateProcess ph) :: IO (Either IOException ())
       return ()
 
--- | Start one worker process with line-buffered pipes.
+-- | Start one worker process with line-buffered pipes, after
+-- rechecking the retained content pin: the worker file's live
+-- SHA-256 (via 'contentPinOfFile') must still equal the pin
+-- captured at pool creation, otherwise the spawn is refused and
+-- the replacement binary is never dispatched (callers keep their
+-- existing worker-failure fallback). Resident idle workers are
+-- the already spawned pinned image and are not respawned here.
 spawnWorker :: WorkerPool -> IO (Either String (Handle, Handle, Process.ProcessHandle))
 spawnWorker pool = do
+  livePin <- contentPinOfFile (wpExe pool)
+  if livePin /= wpContentPin pool
+    then return (Left "stage2 worker executable drift since pool creation; refusing worker dispatch")
+    else spawnWorkerUnchecked pool
+
+spawnWorkerUnchecked :: WorkerPool -> IO (Either String (Handle, Handle, Process.ProcessHandle))
+spawnWorkerUnchecked pool = do
   res <- try (Process.createProcess (Process.proc (wpExe pool) (wpArgs pool))
     { Process.std_in = Process.CreatePipe
     , Process.std_out = Process.CreatePipe
@@ -1786,7 +1854,7 @@ handleClient runner clientFd pid maxJobs warmRef repo bootCacheVar sem stateVar 
               case (retained, live) of
                 (Right retainedHex, Right liveHex)
                   | retainedHex == liveHex && length retainedHex == 64 ->
-                      serveCompile retainedHex bootCache
+                      serveCompile payload retainedHex bootCache
                 _ -> do
                   let errBs = case encodeUtf8 "jvm-unknown-java25-ghc: daemon toolchain identity drift since startup or unreadable toolchain artifact; refusing compile (restart the daemon)\n" of
                         Right bs -> bs
@@ -1799,8 +1867,8 @@ handleClient runner clientFd pid maxJobs warmRef repo bootCacheVar sem stateVar 
     -- the compile boundary just rechecked. The jar-cache key leg
     -- is that retained full identity, so entries minted under a
     -- previous toolchain can never be served here.
-    serveCompile :: String -> PreloadedBootCache -> IO ()
-    serveCompile compilerId bootCache =
+    serveCompile :: BS.ByteString -> String -> PreloadedBootCache -> IO ()
+    serveCompile payload compilerId bootCache =
       case decodeCompileReq payload of
         Left why -> do
           let errBs = case encodeUtf8 ("jvm-unknown-java25-ghc: daemon protocol error: " ++ why ++ "\n") of
