@@ -32,6 +32,7 @@ import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
 import GHC.Driver.Session
   ( DynFlags (..)
   , GeneralFlag (..)
+  , gopt
   , gopt_set
   , pgm_L
   )
@@ -162,7 +163,12 @@ runCaptureWith mode libdir optArg flags includes sources scratch = do
               Executable -> mainModuleNameIs df1
           , objectDir = Just objDir
           , hiDir = Just hiDirS
-          , hieDir = Just hieDirS
+          -- T23492: with ide info requested GHC writes the real
+          -- .hie in-session (extract_renamed_stuff); honour its own
+          -- placement (user -hiedir, else beside the source) instead
+          -- of stranding it in the scratch dir this bracket removes.
+          , hieDir = if gopt Opt_WriteHie df1
+                       then hieDir df1 else Just hieDirS
           , stubDir = Just stubDirS
           , dumpDir = Just dumpDirS
           , tmpDir = TempDir tmpDirS

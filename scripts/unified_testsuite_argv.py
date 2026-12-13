@@ -32,6 +32,8 @@ from pathlib import Path
 _FRONTEND_F = frozenset({
     "-fdicts-strict", "-fspec-constr", "-flate-dmd-anal",
     "-funbox-small-strict-fields",
+    # T23492: GHC writes real .hie files (Opt_WriteHie) in-session.
+    "-fwrite-ide-info", "-fno-write-ide-info",
 })
 _PACKAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
 _EXTENSION_RE = re.compile(r"-X(No)?[A-Z][A-Za-z0-9_]*\Z")
