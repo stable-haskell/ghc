@@ -66,6 +66,17 @@ Alternatively, `make install-demo PREFIX="$prefix"` installs the same
 compiler and adds a `bin/jvm-unknown-java25-ghc` symlink to `bin/ghc`.
 Choose one installation target per fresh prefix.
 
+For a one-shot JVM run, set `JAVA_HOME` to an absolute JDK 25 home and
+run `"$prefix/bin/ghc" --run -iapp app/Main.hs -- first "second arg"`.
+The installed compiler builds a temporary production JAR and starts
+`$JAVA_HOME/bin/java` in the same working directory and process group.
+Arguments after `--` reach the program literally, including `@file` and
+`+RTS`. The command returns the guest's exit status. Standard streams
+and the enclosing sandbox are inherited. The child receives only
+`PATH`, `HOME`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `TMPDIR` and `JAVA_HOME`.
+For untrusted input, run the entire command under the same filesystem,
+network and resource restrictions as the generated program.
+
 Compile a program outside the source tree with the installed driver.
 
 ```sh

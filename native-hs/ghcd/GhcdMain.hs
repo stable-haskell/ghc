@@ -699,8 +699,8 @@ validateBackpackRest recipe = go
 -- expands response files only in the compiler portion before that
 -- @--@, and only when the raw argv explicitly starts with @--run@,
 -- so a guest @\@missing@ can neither inject tokens nor fail here.
--- @--info@ is unchanged: the linked frontend still reports
--- host retains its native capabilities. The JVM target still has no interactive evaluator.
+-- @--info@ retains the host frontend capabilities. The JVM target
+-- still has no interactive evaluator.
 
 runDispatch :: Maybe FilePath -> [String] -> Maybe (IO ())
 runDispatch mroot got@("--run" : _) = Just (runMain mroot got)
