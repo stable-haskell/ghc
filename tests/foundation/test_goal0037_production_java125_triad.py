@@ -134,7 +134,7 @@ class Java125TriadTest(unittest.TestCase):
     def test_lazy_positive_replay_engaged(self): self.assertEqual(self.lazy(self.m3, self.c3, self.wired), "accepted fast=true")
     def test_regression_lazy_pre_epoch_v2_refused(self):
         m2 = manifest(self.rows, version=2); c2 = add_forwarders(self.plain, [sha(m2)])
-        stale = self.wired[:8] + (4).to_bytes(2, "big") + self.wired[14:]
+        stale = reswap(self.wired, self.m3, self.c3, m2, c2); stale = stale[:8] + (4).to_bytes(2, "big") + stale[14:]; self.assertIn(sha(m2), stale); self.assertIn(sha(c2), stale)  # genuine v4: matching v2 digests, no epoch (pre-fix accepted)
         self.assertRegex(self.lazy(m2, c2, stale), r"link: .*stale replay epoch")
         self.assertRegex(self.lazy(m2, c2, reswap(self.wired, self.m3, self.c3, m2, c2)), r"link: .*not a version 3 link manifest")
     def test_negative_lazy_malformed_v3_refused(self):
