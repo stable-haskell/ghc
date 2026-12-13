@@ -106,7 +106,7 @@ import GHC.Version (cProjectVersion)
 #if __GLASGOW_HASKELL__ >= 914
 import qualified GHC.Driver.CheckedCompanion as Companion
 import GHC.Driver.MstgCapture (CaptureMode (..), captureWith)
-import GHC.Driver.NativeSession (nativeBackpackTypecheck, nativeSession, noCodeSession)
+import GHC.Driver.NativeSession (backpackCliExtensionFlag, nativeBackpackTypecheck, nativeSession, noCodeSession)
 import Control.Exception (bracket, fromException)
 import System.Directory (getTemporaryDirectory, removePathForcibly)
 import System.Environment (getEnvironment)
@@ -638,7 +638,10 @@ noCodeDispatch args = case args of
 -- (the @--target=jvm@ prefix already excludes it, so a malformed
 -- shape fails closed downstream, never falls back native).
 -- 'validateBackpackRest' admits only the approved spellings the
--- Python production door admits ('frontendFlag', exact @-O@ levels,
+-- Python production door admits (Backpack-narrowed
+-- 'backpackFrontendFlag': @-X@ tokens only from the reviewed
+-- positive selection in 'backpackCliExtensionFlag', @-cpp@
+-- refused, other 'frontendFlag' toggles unchanged; exact @-O@ levels,
 -- @-fwrite-interface@, @-hide-all-packages@, bounded @-package@
 -- operands, the one @-outputdir <stem>.out@ pair); every other
 -- token -- tool/program flags (@-fplugin@, @-pgmF@, @-F@, @-optP@),
@@ -703,8 +706,22 @@ validateBackpackRest recipe = go
       -- Backpack door (bare -rtsopts still rides via frontendFlag's
       -- exact list).
       | Just _ <- stripPrefix "-rtsopts=" a = refuse a
-      | frontendFlag a = go rest
+      | backpackFrontendFlag a = go rest
       | otherwise = refuse a
+
+-- | Backpack-door narrowing of 'frontendFlag': @-X@ tokens are
+-- admitted only by deny-by-default positive selection
+-- ('backpackCliExtensionFlag' from NativeSession), and @-cpp@
+-- (which would invoke the C preprocessor) refuses. All other
+-- doors keep the broad 'frontendFlag' vocabulary unchanged;
+-- 'nativeBackpackTypecheck' re-validates the effective parsed
+-- session before 'doBackpack' as a backstop.
+-- See Note [Backpack effective session gate] (NativeSession).
+backpackFrontendFlag :: String -> Bool
+backpackFrontendFlag a
+  | "-X" `isPrefixOf` a = backpackCliExtensionFlag a
+  | a == "-cpp" = False
+  | otherwise = frontendFlag a
 
 -- Note [Goal 0037 --run production door]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

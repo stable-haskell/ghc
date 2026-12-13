@@ -19,24 +19,30 @@
 -- upstream @ghc --make@ does.
 --
 -- See Note [NativeSession mode dispatch].
-module GHC.Driver.NativeSession (nativeSession, noCodeSession, nativeBackpackTypecheck) where
+module GHC.Driver.NativeSession (nativeSession, noCodeSession, nativeBackpackTypecheck, backpackCliExtensionFlag) where
 
 import Control.Exception (IOException, SomeException, fromException, throwIO, try)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad (unless, when)
 import System.Exit (ExitCode (..), exitFailure)
 import Data.Char (isAlphaNum)
-import Data.List (isPrefixOf, isSuffixOf)
+import Data.List (isPrefixOf, isSuffixOf, stripPrefix)
+import Data.Maybe (isJust)
+import qualified GHC.Data.EnumSet as EnumSet
+import qualified GHC.LanguageExtensions as LangExt
+import GHC.Driver.Flags (GeneralFlag (..))
+import GHC.Settings (ToolSettings (..))
 import qualified GHC as G
 -- The home GHC.Driver.Backend is the target registry. DynFlags
 -- needs the Backend value from the linked compiler library.
 import "ghc" GHC.Driver.Backend (noBackend)
-import GHC.Driver.DynFlags (DynFlags (..), GhcLink (..), GhcMode (..))
+import GHC.Driver.DynFlags (DynFlags (..), GhcLink (..), GhcMode (..), Language (..), gopt, languageExtensions)
 import GHC.Driver.Env (hsc_logger)
 import GHC.Driver.Make (LoadHowMuch (..), load)
 import GHC.Driver.MakeFile (doMkDependHS)
 import GHC.Driver.Monad (getSession)
 import GHC.Driver.Phases (StopPhase (..))
+import GHC.Driver.Session (parseDynamicFilePragma)
 import GHC.Driver.Session.Units (initMake)
 import GHC.Driver.Backpack (doBackpack)
 import GHC.Driver.Config.Parser (initParserOpts, supportedLanguagePragmas)
@@ -164,6 +170,12 @@ validateNoCodeArgs args
 -- untrusted pragmas never reach host plugins: 'doBackpack' would
 -- otherwise let a recipe @OPTIONS_GHC@ re-enable a backend.
 -- Only 'backpackAllowedPragmaOptions' survive that gate.
+-- Command-line flags are gated the same way: GhcdMain admits
+-- @-X@ tokens only via 'backpackCliExtensionFlag', and
+-- 'backpackSession' validates the effective parsed 'DynFlags'
+-- (extensions, plugins, preprocessor/tool settings) before
+-- 'initializeSessionPlugins' and 'doBackpack'.
+-- See Note [Backpack effective session gate].
 -- See Note [Backpack recipe pragma allowlist].
 -- Source errors: 'G.printException' in 'Ghc', exit 1.
 -- See Note [NativeSession mode dispatch].
@@ -288,6 +300,119 @@ backpackPragmaOptionsAllowed :: [String] -> Bool
 backpackPragmaOptionsAllowed opts =
   all (`elem` backpackAllowedPragmaOptions) opts
 
+-- | Execution-adjacent extension names. These names are never
+-- admitted positively; they appear here only so that an explicit
+-- @-XNo\<name>@ negation (which can only disable) is recognised
+-- as inert by 'backpackCliExtensionFlag'.
+-- See Note [Backpack effective session gate].
+backpackDeniedExtensionNames :: [String]
+backpackDeniedExtensionNames =
+  [ "CApiFFI", "Cpp", "ForeignFunctionInterface"
+  , "GHCForeignImportPrim", "InterruptibleFFI", "JavaScriptFFI"
+  , "MagicHash", "ParallelArrays", "QuasiQuotes"
+  , "TemplateHaskell", "TemplateHaskellQuotes", "UnboxedSums"
+  , "UnboxedTuples", "UnliftedFFITypes" ]
+
+-- | Deny-by-default positive selection for @-X@ tokens on the
+-- Backpack command line: exact membership in
+-- 'backpackAllowedPragmaOptions', or a @-XNo@ negation of an
+-- allowlisted or execution-adjacent name (a negation only ever
+-- disables). Every other @-X@ token -- notably
+-- @-XTemplateHaskell@, @-XQuasiQuotes@ and @-XCPP@ -- refuses.
+-- Used by GhcdMain's Backpack door; other doors keep the broad
+-- 'frontendFlag' vocabulary unchanged.
+-- See Note [Backpack effective session gate].
+backpackCliExtensionFlag :: String -> Bool
+backpackCliExtensionFlag a
+  | a `elem` backpackAllowedPragmaOptions = True
+  | Just n <- stripPrefix "-XNo" a =
+      n `elem` backpackDeniedExtensionNames
+      || n `elem` map (drop 2) backpackAllowedPragmaOptions
+  | otherwise = False
+
+-- | Extensions enabled by the reviewed positive selection at
+-- the pinned 'LangExt.Extension' level: the pinned default
+-- edition closure, the allowlisted @Haskell2010@ edition
+-- closure, and each allowlisted @-X@ extension.
+-- See Note [Backpack effective session gate].
+backpackAllowedExtensions :: [LangExt.Extension]
+backpackAllowedExtensions =
+  languageExtensions Nothing
+  ++ languageExtensions (Just Haskell2010)
+  ++ [ LangExt.AllowAmbiguousTypes, LangExt.ConstraintKinds
+     , LangExt.DataKinds, LangExt.DatatypeContexts
+     , LangExt.DefaultSignatures, LangExt.DuplicateRecordFields
+     , LangExt.FlexibleContexts, LangExt.FlexibleInstances
+     , LangExt.FunctionalDependencies, LangExt.GADTs
+     , LangExt.ImpredicativeTypes, LangExt.IncoherentInstances
+     , LangExt.KindSignatures, LangExt.MultiParamTypeClasses
+     , LangExt.PatternSynonyms, LangExt.PolyKinds
+     , LangExt.RankNTypes, LangExt.RoleAnnotations
+     , LangExt.ScopedTypeVariables
+     , LangExt.StandaloneKindSignatures, LangExt.TypeApplications
+     , LangExt.TypeFamilies, LangExt.TypeOperators
+     , LangExt.TypeSynonymInstances ]
+
+-- Note [Backpack effective session gate]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The header-token gate alone is not sufficient: the parsed
+-- command line (including any response-file expansion the
+-- pinned parser performs) reaches the same 'DynFlags' that
+-- 'doBackpack' inherits, and @-fno-code@\/'noBackend' disables
+-- code output but not Template Haskell splice execution, plugin
+-- loading, CPP or external preprocessor invocation. So
+-- 'backpackSession' validates the /effective/ session twice
+-- before 'initializeSessionPlugins' and 'doBackpack': once on
+-- the command-line-parsed 'DynFlags', and once on the result of
+-- simulating 'doBackpack''s own header application
+-- ('parseDynamicFilePragma' over the recipe options).
+-- 'backpackEffectiveDefects' refuses (deny-by-default) any
+-- enabled extension outside 'backpackAllowedExtensions', any
+-- language edition other than the default or @Haskell2010@,
+-- any plugin specification (explicit @-fplugin@\/@-ffrontend-opt@,
+-- external plugin specs, plugin packages), ghci scripts,
+-- haddock options, a package environment, the @-F@
+-- preprocessor general flag, or preprocessor/tool settings
+-- (@-optP@\/@-optF@-family, @-pgmF@\/@-pgmP@-family) that differ
+-- from the pre-parse defaults. No external program is ever
+-- spawned by this door: a defect refuses before any plugin or
+-- splice can run.
+-- See Note [Backpack recipe pragma allowlist].
+
+-- | Execution-capability defects of an effective Backpack
+-- session, relative to the pre-parse defaults @df0@.
+-- See Note [Backpack effective session gate].
+backpackEffectiveDefects :: DynFlags -> DynFlags -> [String]
+backpackEffectiveDefects df0 df = concat
+  [ [ "extension " ++ show e
+    | e <- EnumSet.toList (extensionFlags df)
+    , e `notElem` backpackAllowedExtensions ]
+  , [ "non-allowlisted language edition"
+    | Just l <- [language df], l /= Haskell2010 ]
+  , [ "plugins"
+    | not (null (pluginModNames df) && null (pluginModNameOpts df)
+           && null (frontendPluginOpts df)
+           && null (externalPluginSpecs df)
+           && null (pluginPackageFlags df)) ]
+  , [ "ghci scripts" | not (null (ghciScripts df)) ]
+  , [ "haddock options" | isJust (haddockOptions df) ]
+  , [ "package environment" | isJust (packageEnv df) ]
+  , [ "preprocessor (-F)" | gopt Opt_Pp df && not (gopt Opt_Pp df0) ]
+  , [ "preprocessor tool settings" | toolsChanged ]
+  ]
+  where
+    ts = toolSettings df
+    ts0 = toolSettings df0
+    toolsChanged =
+         toolSettings_opt_P ts /= toolSettings_opt_P ts0
+      || toolSettings_opt_F ts /= toolSettings_opt_F ts0
+      || toolSettings_opt_JSP ts /= toolSettings_opt_JSP ts0
+      || toolSettings_opt_CmmP ts /= toolSettings_opt_CmmP ts0
+      || toolSettings_pgm_F ts /= toolSettings_pgm_F ts0
+      || fst (toolSettings_pgm_P ts) /= fst (toolSettings_pgm_P ts0)
+      || fst (toolSettings_pgm_JSP ts) /= fst (toolSettings_pgm_JSP ts0)
+      || fst (toolSettings_pgm_CmmP ts) /= fst (toolSettings_pgm_CmmP ts0)
+
 backpackSession :: FilePath -> [String] -> G.Ghc ()
 backpackSession recipe rest = do
   env0 <- getSession
@@ -300,9 +425,19 @@ backpackSession recipe rest = do
   when (map fst sources /= [recipe] || not (null objects)
         || outputFile_ df3 /= Nothing || dynOutputFile_ df3 /= Nothing) $
     liftIO (failBkp "want exactly the one .bkp recipe and no -o output")
-  _ <- G.setSessionDynFlags df3 { ghcMode = CompManager
-                                , backend = noBackend
-                                , ghcLink = NoLink }
+  -- Effective-session gate on the command-line-parsed flags
+  -- (response files already expanded by the pinned parser):
+  -- refuse execution-capable settings before any plugin,
+  -- splice, preprocessor or other external program can run.
+  -- See Note [Backpack effective session gate].
+  case backpackEffectiveDefects df0 df3 of
+    (d : _) -> liftIO (failBkp ("refuses execution-capable effective "
+                                ++ "Backpack session: " ++ d))
+    [] -> pure ()
+  let dfForced = df3 { ghcMode = CompManager
+                     , backend = noBackend
+                     , ghcLink = NoLink }
+  _ <- G.setSessionDynFlags dfForced
   liftIO $ initUniqSupply (initialUnique df3) (uniqueIncrement df3)
   G.handleSourceError
     (\e -> G.printException e >> liftIO (throwIO (ExitFailure 1)))
@@ -311,6 +446,17 @@ backpackSession recipe rest = do
                           (supportedLanguagePragmas df3) recipe
       unless (backpackPragmaOptionsAllowed (map unLoc srcOpts)) $
         liftIO (failBkp "refuses flag-bearing pragmas in the .bkp recipe")
+      -- Simulate 'doBackpack''s own header application and
+      -- re-validate the resulting effective session before
+      -- loading any plugin or entering 'doBackpack'.
+      (dfEff, unhandled, _hw) <-
+        parseDynamicFilePragma (hsc_logger env0) dfForced srcOpts
+      unless (null unhandled) $
+        liftIO (failBkp "refuses flag-bearing pragmas in the .bkp recipe")
+      case backpackEffectiveDefects df0 dfEff of
+        (d : _) -> liftIO (failBkp ("refuses execution-capable effective "
+                                    ++ "Backpack session: " ++ d))
+        [] -> pure ()
       initializeSessionPlugins
       doBackpack [recipe])
   where
