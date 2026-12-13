@@ -136,10 +136,10 @@ fi
 
 [[ ! -e "${OUT}" && ! -L "${OUT}" ]] || entry_fail "output '${OUT}' already exists (stale output); refusing to overwrite"
 SIDECAR="${OUT}.producer-sha256"
-if [[ "${PRODUCER_SIDECAR}" -eq 1 ]]; then
-  [[ ! -e "${SIDECAR}" && ! -L "${SIDECAR}" ]] \
-    || entry_fail "producer sidecar '${SIDECAR}' already exists (symlink or stale evidence); refusing to overwrite"
-fi
+# The alternate Make producer owns its own receipt. It must never
+# publish underneath an older sidecar that preflight would prefer.
+[[ ! -e "${SIDECAR}" && ! -L "${SIDECAR}" ]] \
+  || entry_fail "producer sidecar '${SIDECAR}' already exists (symlink or stale evidence); refusing to overwrite"
 OUT_DIR="$(dirname "${OUT}")"
 [[ -d "${OUT_DIR}" ]] || entry_fail "output directory '${OUT_DIR}' does not exist"
 

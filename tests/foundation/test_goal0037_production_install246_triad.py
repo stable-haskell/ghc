@@ -61,6 +61,22 @@ class Prod246(unittest.TestCase):
     def test_positive_optout_no_sidecar(self):
         r = self.run_prod(("--no-producer-sha256",)); self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue(self.out.is_file()); self.assertFalse(self.side.exists())
+    def test_regression_optout_cannot_attach_stale_proof(self):
+        for kind in ("old", "dangling"):
+            with self.subTest(kind=kind):
+                if kind == "old":
+                    self.side.write_bytes(b"previous producer")
+                else:
+                    self.side.symlink_to(self.dir / "missing")
+                result = self.run_prod(("--no-producer-sha256",))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("producer sidecar", result.stderr)
+                self.assertFalse(self.out.exists())
+                if kind == "old":
+                    self.assertEqual(self.side.read_bytes(), b"previous producer")
+                else:
+                    self.assertTrue(self.side.is_symlink())
+                self.side.unlink()
     def test_negative_stale_and_symlink_sidecar_refused(self):
         self.side.write_text("stale\n"); r = self.run_prod()
         self.assertNotEqual(r.returncode, 0); self.assertEqual(self.side.read_text(), "stale\n"); self.assertFalse(self.out.exists())
