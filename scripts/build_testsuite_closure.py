@@ -40,15 +40,22 @@ from pathlib import Path
 # See Note [B3 Python Tooling Perf].
 ROOT = Path(__file__).resolve().parents[1]
 
-# Note [w298 backend driver]: ``--backend-driver {exe-ghc,java-compiler}``
-# (env ``GHC_JVM_BACKEND_DRIVER``, legacy ``GHC_JVM_USE_EXE_GHC=1``) selects
-# how closure documents become ``closure-archive.jar``: stage1 ``exe:ghc``
-# in-process (zero ``jvm/compiler/`` Java subprocesses) or the legacy Java
-# compiler, requested explicitly only until its M3 deletion. Precedence:
-# flag > ``GHC_JVM_BACKEND_DRIVER`` > ``GHC_JVM_USE_EXE_GHC=1`` > default
-# (``exe-ghc`` when the stage1 binary resolves, else the legacy path so
-# clean checkouts keep their documented no-op behaviour). Unknown values
-# and an explicitly requested but absent ``exe:ghc`` fail closed.
+# Note [w298 backend driver]: ``--backend-driver`` (env
+# ``GHC_JVM_BACKEND_DRIVER``, legacy ``GHC_JVM_USE_EXE_GHC=1``) selects
+# how closure documents become ``closure-archive.jar``.
+#
+# Note [closeboot88 jvm/compiler retirement]: the legacy Java compiler
+# lane is retired. There is no auto fallback to Java: the default is
+# ``exe-ghc`` even when the stage1 binary does not (yet) resolve, and
+# absence fails closed only at the real compiler need
+# (:func:`require_exe_ghc` / the rebuild preflight), so a warm,
+# stamp-matching tree still skips without invoking any producer.
+# Explicitly requesting ``java-compiler`` -- via flag, via
+# ``GHC_JVM_BACKEND_DRIVER``, via a legacy-prefixed spelling such as
+# ``legacy-java-compiler``, or via the legacy
+# ``GHC_JVM_USE_EXE_GHC=0`` opt-out -- is refused clearly
+# (``ValueError`` naming the retirement) instead of silently reviving
+# a ``jvm/compiler/`` Java subprocess. Unknown values also fail closed.
 #
 # Note [closure68 unified producer]: on the ``exe-ghc`` route the stage1
 # ``exe:ghc`` is now BOTH the document producer and the jar backend:
@@ -63,7 +70,25 @@ ROOT = Path(__file__).resolve().parents[1]
 # never matches. The legacy ``frontend_fingerprint`` two-provider contract
 # is preserved verbatim for its other callers, and the
 # ``java-compiler`` lane still emits via the bootstrap frontend.
+# Kept as the historically recognised driver names; ``java-compiler``
+# is recognised only to refuse it clearly (see
+# :func:`resolve_backend_driver`).
 BACKEND_DRIVERS = ("exe-ghc", "java-compiler")
+RETIRED_JAVA_COMPILER = (
+    "backend driver {!r} is retired: the legacy jvm/compiler Java "
+    "compiler lane was deleted (Goal 0037 closeboot88); use "
+    "'exe-ghc' (stage1 exe:ghc in-process, no Java subprocess)")
+
+
+def _refuse_retired_java_driver(driver: str) -> None:
+    raise ValueError(RETIRED_JAVA_COMPILER.format(driver))
+
+
+def _is_retired_java_driver(driver: str) -> bool:
+    norm = driver.strip().lower()
+    return "java" in norm or norm.startswith("legacy")
+
+
 DEFAULT_EXE_GHC = ROOT / ".build" / "goal0037" / "stage1" / "ghc"
 
 
@@ -76,18 +101,41 @@ def resolve_exe_ghc(explicit=None, env=None) -> Path | None:
 
 
 def resolve_backend_driver(explicit=None, env=None, exe=None) -> str:
-    """Resolve the backend driver (see Note [w298 backend driver])."""
+    """Resolve the backend driver (see Note [closeboot88 jvm/compiler retirement]).
+
+    Precedence: flag > ``GHC_JVM_BACKEND_DRIVER`` > legacy
+    ``GHC_JVM_USE_EXE_GHC=1`` > default ``exe-ghc``. The default is
+    ``exe-ghc`` even when no stage1 binary resolves (``exe`` is kept
+    for call-site compatibility and no longer selects a fallback):
+    a missing exe fails closed only at the real compiler need
+    (:func:`require_exe_ghc`), never by reviving the Java lane, and
+    a warm stamp-matching tree still skips. Any explicit Java
+    selection -- flag/env value naming ``java`` (including
+    legacy-prefixed spellings) or the legacy
+    ``GHC_JVM_USE_EXE_GHC=0/false/no/off`` opt-out -- is refused.
+    """
     env = os.environ if env is None else env
-    driver = explicit or env.get("GHC_JVM_BACKEND_DRIVER", "") or (
-        "exe-ghc" if env.get("GHC_JVM_USE_EXE_GHC", "") == "1" else "")
-    if driver and driver not in BACKEND_DRIVERS:
-        raise ValueError(
-            f"unknown backend driver {driver!r} (want one of: {', '.join(BACKEND_DRIVERS)})")
+    driver = str(explicit).strip() if explicit else str(
+        env.get("GHC_JVM_BACKEND_DRIVER", "")).strip()
+    if not driver:
+        legacy = str(env.get("GHC_JVM_USE_EXE_GHC", "")).strip()
+        if legacy:
+            norm = legacy.lower()
+            if norm in ("1", "true", "yes", "on"):
+                driver = "exe-ghc"
+            elif norm in ("0", "false", "no", "off") or "java" in norm:
+                _refuse_retired_java_driver(
+                    f"GHC_JVM_USE_EXE_GHC={legacy} (java-compiler opt-out)")
+            # Any other legacy value is ignored: default exe-ghc.
     if driver:
-        return driver
-    # ``exe=None`` auto-resolves; ``exe=False`` forces the absent case.
-    exe_path = resolve_exe_ghc(env=env) if exe is None else exe
-    return "exe-ghc" if exe_path else "java-compiler"
+        if _is_retired_java_driver(driver):
+            _refuse_retired_java_driver(driver)
+        if driver.strip().lower() != "exe-ghc":
+            raise ValueError(
+                f"unknown backend driver {driver!r} (want 'exe-ghc'; "
+                "the legacy 'java-compiler' lane is retired)")
+        return "exe-ghc"
+    return "exe-ghc"
 
 
 def require_exe_ghc(driver, explicit=None, env=None) -> Path:
@@ -2234,7 +2282,13 @@ def ensure_testsuite_closure(build: Path | None = None,
     # are stamped after the build below. No frontend file -> legacy
     # no-op behaviour is preserved exactly.
     _unified_libdir = _pinned_ghc_libdir()
-    _exe_fp = require_exe_ghc(driver, explicit=str(exe_ghc) if exe_ghc else None) \
+    # Defer the missing-exe refusal to the real compiler need below
+    # (closeboot88): resolve without requiring, so a warm
+    # stamp-matching tree (exe present, fingerprint computable) or a
+    # tree needing no rebuild still skips here -- while a missing exe
+    # yields no computable fingerprint, never matches the stamp, and
+    # fails closed in the rebuild preflight, never on a Java fallback.
+    _exe_fp = resolve_exe_ghc(explicit=str(exe_ghc) if exe_ghc else None) \
         if driver == "exe-ghc" else None
     # INV-COMP-008 stamp gate. exe-ghc: the fresh unified-producer
     # fingerprint (exe bytes + libdir + recipe) is the ONLY accepted
@@ -2964,9 +3018,11 @@ def ensure_testsuite_closure(build: Path | None = None,
 if __name__ == "__main__":
     import argparse
     _p = argparse.ArgumentParser(description=__doc__)
-    _p.add_argument("--backend-driver", default=None, choices=BACKEND_DRIVERS,
-                    help="closure backend driver (default: $GHC_JVM_BACKEND_DRIVER, "
-                         "$GHC_JVM_USE_EXE_GHC=1, else exe-ghc when stage1 resolves)")
+    _p.add_argument("--backend-driver", default=None,
+                    help="closure backend driver (only 'exe-ghc'; default: "
+                         "$GHC_JVM_BACKEND_DRIVER, $GHC_JVM_USE_EXE_GHC=1, "
+                         "else exe-ghc even when stage1 is absent; "
+                         "'java-compiler' is retired and refused)")
     _p.add_argument("--exe", dest="exe_ghc", default=None,
                     help="stage1 exe:ghc path (default: $GHC_JVM_EXE or "
                          ".build/goal0037/stage1/ghc)")

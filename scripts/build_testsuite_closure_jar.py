@@ -25,6 +25,19 @@ link lane) -- and records a digest binding the compiler+RTS jars, the
 boot index bytes, and every closure document. A matching digest with a
 present archive is a zero-cost no-op; any drift rebuilds once.
 
+# Note [closeboot88 jvm/compiler retirement]: the legacy
+# ``java-compiler`` lane (installed ``ghcjvm.compiler.Main`` Java
+# subprocess, toolchain-jar preconditions, single-token digest) is
+# retired and unreachable from this CLI/production route: the default
+# is ``exe-ghc`` even when the stage1 binary is absent, a missing exe
+# fails closed only at the real compiler need, and an explicit
+# ``java-compiler`` request -- flag, env, legacy-prefixed spelling, or
+# ``GHC_JVM_USE_EXE_GHC=0`` -- is refused clearly (exit 2) before
+# anything runs. Historical ``java_closure_argv``/``_fingerprint``
+# helpers are preserved for existing independent unit-test callers;
+# no production path here invokes them. All production guards
+# (pristine documents, stamp, bound digest/artifact cache) unchanged.
+
 # Note [production boot companion]: the exe lane always requests the
 # production RTS ABI on its existing ``--boot-archive`` door (the raw
 # exe accepts ``--target=jvm --rts-abi=production --boot-archive`` for
@@ -1098,7 +1111,11 @@ def exe_closure_argv(exe, out_jar, boot_docs, closure_docs, th_only=(),
 
 
 def java_closure_argv(java, cp_jars, out_jar, boot_docs, closure_docs, th_only=()) -> list[str]:
-    """Legacy (``java-compiler`` driver only) compiler argv, unchanged."""
+    """Legacy compiler argv, preserved for independent unit tests only.
+
+    Not invoked by any production path since closeboot88 retired the
+    ``java-compiler`` lane; see Note [closeboot88 jvm/compiler retirement].
+    """
     return [str(java), "-Xmx4g", "-XX:ActiveProcessorCount=4",
             "-cp", os.pathsep.join(str(p) for p in cp_jars),
             "ghcjvm.compiler.Main",
@@ -1326,11 +1343,11 @@ def main() -> int:
                              "archive, rebuilding on failure) so a stale/bad "
                              "closure-archive.jar cannot silently poison "
                              "runs (see also $GHC_JVM_VERIFY_LOADER=1)")
-    parser.add_argument("--backend-driver", default=None, choices=BACKEND_DRIVERS,
-                        help="closure archive driver (default: $GHC_JVM_BACKEND_DRIVER, "
-                             "$GHC_JVM_USE_EXE_GHC=1, else exe-ghc when stage1 "
-                             "exe:ghc resolves; java-compiler is the legacy "
-                             "fallback, only when requested)")
+    parser.add_argument("--backend-driver", default=None,
+                        help="closure archive driver (only 'exe-ghc'; default: "
+                             "$GHC_JVM_BACKEND_DRIVER, $GHC_JVM_USE_EXE_GHC=1, "
+                             "else exe-ghc even when stage1 exe:ghc is absent; "
+                             "'java-compiler' is retired and refused)")
     parser.add_argument("--exe", dest="exe_ghc", default=None,
                         help="stage1 exe:ghc path (default: $GHC_JVM_EXE or "
                              ".build/goal0037/stage1/ghc)")
@@ -1358,15 +1375,16 @@ def main() -> int:
     try:
         exe_path = Path(args.exe_ghc) if args.exe_ghc else resolve_exe_ghc()
         driver = resolve_backend_driver(args.backend_driver, exe=exe_path)
-        if driver == "exe-ghc":
-            exe_path = require_exe_ghc(driver, explicit=args.exe_ghc)
+        # closeboot88: no require_exe_ghc here -- a missing exe fails
+        # closed only at the real compiler need (fingerprint/compile
+        # below, after ensure's warm skip and before any cache-hit
+        # reuse that needs the exe-bound fingerprint).
     except ValueError as exc:
         print(f"closure-archive: {exc}", file=sys.stderr)
         return 2
     try:
         closure_dir = ensure_testsuite_closure(
-            build_dir, backend_driver=driver,
-            exe_ghc=exe_path if driver == "exe-ghc" else None)
+            build_dir, backend_driver=driver, exe_ghc=exe_path)
     except ValueError as exc:
         print(f"closure-archive: {exc}", file=sys.stderr)
         return 2
@@ -1375,48 +1393,26 @@ def main() -> int:
     digest_path = closure_dir / CLOSURE_DIGEST_NAME
     if not closure_docs:
         print("closure-archive: no closure documents; nothing to package", file=sys.stderr)
-        return 1 if driver == "exe-ghc" else 0
+        return 1
 
     prefix = _resolve_prefix(args.prefix, args.compiler_env)
     compiler_jar = rts_jar = bcprov_jar = None
-    if driver == "java-compiler":
-        # Legacy fallback, only when requested (see Note [w298 backend
-        # driver] in build_testsuite_closure.py): unchanged preconditions.
-        if prefix is None:
-            print("closure-archive: no installed prefix; leaving the closure unpackaged", file=sys.stderr)
-            return 0
-        compiler_jar = prefix / "libexec/ghc-jvm/jvm/ghc-jvm-compiler.jar"
-        rts_jar = prefix / "libexec/ghc-jvm/jvm/ghc-jvm-rts.jar"
-        bcprov_jar = prefix / "libexec/ghc-jvm/deps/bcprov-jdk18on-1.83.jar"
-        missing = [str(p) for p in (compiler_jar, rts_jar, bcprov_jar) if not p.is_file()]
-        if missing:
-            print(f"closure-archive: toolchain jars absent ({', '.join(missing)}); "
-                  "leaving the closure unpackaged", file=sys.stderr)
-            return 0
-        java = _resolve_java(args.java, prefix)
-        if java is None:
-            print("closure-archive: no java executable; leaving the closure unpackaged", file=sys.stderr)
-            return 0
-        boot_docs = _boot_doc_paths(prefix)
-        if boot_docs is None:
-            print("closure-archive: no installed boot index; leaving the closure unpackaged", file=sys.stderr)
-            return 0
-    else:
-        # exe-ghc: no Java compiler subprocess and no toolchain jars; boot
-        # documents come from the installed index when present, else the
-        # staged boot-archive/demo-bootlib trees (resolve_boot_docs_exe).
-        boot_docs = _boot_doc_paths(prefix) if prefix is not None else None
-        if boot_docs is None:
-            try:
-                boot_docs = resolve_boot_docs_exe(build_dir)
-            except ValueError as exc:
-                print(f"closure-archive: {exc}; refusing", file=sys.stderr)
-                return 1
-        if boot_docs is None:
-            print("closure-archive: no boot documents; refusing on the "
-                  "exe-ghc lane (no success without inputs)", file=sys.stderr)
+    # exe-ghc only (closeboot88): no Java compiler subprocess and no
+    # toolchain jars; boot documents come from the installed index
+    # when present, else the staged boot-archive/demo-bootlib trees
+    # (resolve_boot_docs_exe).
+    boot_docs = _boot_doc_paths(prefix) if prefix is not None else None
+    if boot_docs is None:
+        try:
+            boot_docs = resolve_boot_docs_exe(build_dir)
+        except ValueError as exc:
+            print(f"closure-archive: {exc}; refusing", file=sys.stderr)
             return 1
-        java = _resolve_java(args.java, prefix)
+    if boot_docs is None:
+        print("closure-archive: no boot documents; refusing on the "
+              "exe-ghc lane (no success without inputs)", file=sys.stderr)
+        return 1
+    java = _resolve_java(args.java, prefix)
     boot_names = {p.name for p in boot_docs}
     closure_docs = [p for p in closure_docs if p.name not in boot_names]
     # Ship the driver-vendored documents (see VENDORED_CLOSURE_DOC_RELS):
@@ -1429,7 +1425,7 @@ def main() -> int:
     closure_docs = [_by_name[name] for name in sorted(_by_name)]
     if not closure_docs:
         print("closure-archive: no extra closure documents; nothing to package", file=sys.stderr)
-        return 1 if driver == "exe-ghc" else 0
+        return 1
     absent = [str(p) for p in (*boot_docs, *closure_docs) if not p.is_file()]
     if absent:
         print(f"closure-archive: documents absent ({', '.join(absent[:4])}"
@@ -1473,7 +1469,7 @@ def main() -> int:
         closure_docs = [p for p in closure_docs if p.name not in th_names]
         if not closure_docs:
             print("closure-archive: no extra closure documents; nothing to package", file=sys.stderr)
-            return 1 if driver == "exe-ghc" else 0
+            return 1
 
     # Note [production boot companion]: an explicitly configured
     # companion takes over boot provision on the exe lane -- validate
@@ -1505,12 +1501,16 @@ def main() -> int:
                   "boot companion; refusing on the exe-ghc lane "
                   "(no success without inputs)", file=sys.stderr)
             return 1
-    elif driver == "java-compiler" and production_boot_jar is not None:
-        print(f"closure-archive: note: {PRODUCTION_BOOT_JAR_ENV} is ignored "
-              "on the java-compiler lane (legacy --ref-doc route unchanged)",
-              file=sys.stderr)
-
     if driver == "exe-ghc":
+        # Real compiler need (closeboot88): companion-stamp gate,
+        # exe-bound fingerprint and any compile require the stage1
+        # binary; ensure's warm skip already had its chance above, so
+        # a missing exe fails closed here, never via a Java fallback.
+        try:
+            exe_path = require_exe_ghc(driver, explicit=args.exe_ghc)
+        except ValueError as exc:
+            print(f"closure-archive: {exc}", file=sys.stderr)
+            return 2
         if production_boot_jar is not None and companion_modules is not None:
             # Real production companion lane: stamp, exact required
             # docs by module, vendored docs and duplicates gate both
@@ -1557,8 +1557,10 @@ def main() -> int:
                   file=sys.stderr)
             return 1
     else:
-        index = prefix / "share/ghc-jvm/bootlib.index.json"
-        fingerprint = _fingerprint(compiler_jar, rts_jar, bcprov_jar, index, boot_docs, closure_docs, th_only, th_missing=th_missing)
+        # Unreachable: resolve_backend_driver returns only exe-ghc or
+        # refuses (closeboot88). Kept fail-closed, never a Java lane.
+        print("closure-archive: unsupported backend driver; refusing", file=sys.stderr)
+        return 2
     try:
         stamped = digest_path.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError):
@@ -1609,8 +1611,10 @@ def main() -> int:
                 pass
             return 1
     else:
-        argv = java_closure_argv(java, cp_jars, tmp_jar, boot_docs,
-                                 closure_docs, th_only)
+        print("closure-archive: unsupported backend driver; refusing "
+              "(no Java subprocess lane)", file=sys.stderr)
+        _remove_quietly(tmp_jar)
+        return 2
     # Deterministic refusal audit over every compiled document (see Note
     # [Closure refusal audit]); recorded even on compiler failure so the
     # classification survives the rc!=0 tail below. The exe lane audits
@@ -1623,11 +1627,7 @@ def main() -> int:
         # lane is the single bounded invocation in run_exe_compile
         # (CPU 1260, wall min(existing, 1290), RTS -M9600m in argv);
         # the legacy java lane keeps its unchanged 1800 s timeout.
-        if driver == "exe-ghc":
-            proc = run_exe_compile(argv)
-        else:
-            proc = subprocess.run(argv, capture_output=True, text=True,
-                                  timeout=BUILD_TIMEOUT_SECS)
+        proc = run_exe_compile(argv)
     except subprocess.TimeoutExpired as exc:
         print(f"closure-archive: compiler timed out after "
               f"{exc.timeout}s; refusing (no partial artifact published)",
