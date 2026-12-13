@@ -126,7 +126,7 @@ class Tail226(InstalledCompilerFixture):
         source = CHECK.read_text(encoding="utf-8")
         for needle in ('"GHC.Internal.Control.Exception.Base" "v" "patError"',
                        'MstgExternal patErrId 1 "absent" "other" (Just [MstgRep "lifted"]) Nothing',
-                       'lowerProductionArchiveWith [patErrManifest] [patCaller, patSibling]',
+                       'lowerProductionArchiveWith [patErrManifest, cafManifest] [patCaller, patSibling]',
                        '"result shape mismatch in tail call"',
                        'mkModX "tu" "GHC.Internal.Control.Exception.Base"'):
             self.assertIn(needle, source)
