@@ -134,7 +134,7 @@ class HsVars158Triad(unittest.TestCase):
         for label in ("ok positive.globalvars-isolation",
                       "ok positive.concurrent-single-winner"):
             self.assertIn(label, self.out)
-        self.assertIn("hsvars158 passed=9 failed=0", self.out)
+        self.assertIn("hsvars158 passed=10 failed=0", self.out)
         self.assertNotIn("FAIL ", self.out)
 
     def test_negative_refusals_fail_closed(self):
