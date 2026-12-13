@@ -2738,7 +2738,8 @@ def _expand_response_args(argv: list[str], _stack: tuple = (),
 
 def compile_arguments(argv: list[str],
                       installed: object = None,
-                      backpack_lane: bool = False) -> list[str]:
+                      backpack_lane: bool = False,
+                      backpack_typecheck_lane: bool = False) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
 
     Sole exception: the exact ``-static`` / ``-fPIC`` native-linkage
@@ -2754,6 +2755,10 @@ def compile_arguments(argv: list[str],
     bound native GHC target enables it, and then only the exact
     upstream ``simple_build`` backpack shape rides (see Note
     [W294 native-target Backpack shape]).
+    ``backpack_typecheck_lane`` (production target, gated in
+    :func:`main` on a bound production boot jar) enables only the
+    typecheck-only sub-shape (see Note [Back121 Backpack
+    typecheck-only lane]); compile-mode rows are never rewritten.
 
     Exact spelling allowlist only: the four hiefile-cluster spellings
     (the typecheck-only spelling, the two IDE-info spellings, and the
@@ -2967,6 +2972,7 @@ def compile_arguments(argv: list[str],
     backpack_seen = False
     backpack_stem = None
     backpack_outputdir_seen = False
+    fno_code_seen = False
     index = 0
     while index < len(argv):
         arg = argv[index]
@@ -3034,6 +3040,8 @@ def compile_arguments(argv: list[str],
             forwarded.append(arg)  # exact lint spelling; real GHC validates
         elif arg in ('-fno-code', '-fwrite-ide-info',
                      '-fvalidate-ide-info', '-ddump-hie'):
+            if arg == '-fno-code':
+                fno_code_seen = True
             forwarded.append(arg)  # exact hiefile spellings; real GHC validates
         elif arg in _INTERFACE_SPELLINGS:
             forwarded.append(arg)  # exact interface-output spelling
@@ -3624,10 +3632,18 @@ def compile_arguments(argv: list[str],
             # lane signal. The bound GHC validates the recipe and
             # its signatures loudly; paths never escape the test
             # directory through this lane.
-            if not backpack_lane:
+            # Note [Back121 Backpack typecheck-only lane]: the
+            # production lane (InstalledTarget + boot jar, gated in
+            # main) enables only the typecheck sub-shape -- head
+            # --backpack, no -o prefix, explicit -fno-code at the
+            # profile check below. GhcdMain runs pinned doBackpack
+            # in-process, backend forced off; compile/run shapes
+            # keep the refusal, never rewritten with -fno-code.
+            if not (backpack_lane or backpack_typecheck_lane):
                 raise AdapterError('unsupported --backpack lane: Backpack elaboration '
                                    'has no JVM target lane (fail closed)')
-            _at_head = index == 0 or (index == 2 and argv[0] == '-o')
+            _at_head = index == 0 or (index == 2 and argv[0] == '-o'
+                                      and backpack_lane)
             if backpack_seen or not _at_head or make_seen or compile_only \
                     or unit_at_seen or sources:
                 raise AdapterError('unsupported --backpack lane: Backpack elaboration '
@@ -3643,7 +3659,8 @@ def compile_arguments(argv: list[str],
             backpack_stem = argv[index][:-4]
             sources.append(argv[index])
             forwarded.extend(['--backpack', argv[index]])
-        elif arg == '-outputdir' and backpack_lane and backpack_seen:
+        elif arg == '-outputdir' and (backpack_lane
+                                      or backpack_typecheck_lane) and backpack_seen:
             # See Note [W294 native-target Backpack shape]: only the
             # exact upstream pair rides -- one ``-outputdir
             # <stem>.out`` (space form, stem shared with the recipe,
@@ -3997,7 +4014,9 @@ def compile_arguments(argv: list[str],
         # arriving later, a second positional, or a missing pair
         # refuses on the lane signal instead of riding half-shaped.
         if make_seen or compile_only or not backpack_outputdir_seen \
-                or len(sources) != 1:
+                or len(sources) != 1 \
+                or (backpack_typecheck_lane and not backpack_lane
+                    and (not fno_code_seen or output is not None)):
             raise AdapterError('unsupported --backpack lane: Backpack elaboration '
                                'has no JVM target lane (fail closed)')
     elif compile_only:
@@ -5426,7 +5445,9 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         forwarded = restore_no_link_make(
             args, compile_arguments(
                 args, installed=evidence,
-                backpack_lane=isinstance(target, NativeTarget)))
+                backpack_lane=isinstance(target, NativeTarget),
+                backpack_typecheck_lane=isinstance(target, InstalledTarget)
+                and target.production_boot_jar is not None))
         profile = _absolute(env.get(PROFILE_ENV, ''), PROFILE_ENV)
         if not profile.is_file():
             raise AdapterError('compiler sandbox profile is unavailable')

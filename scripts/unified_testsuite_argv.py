@@ -35,6 +35,12 @@ quote pair canonicalized away) rides only on compile-only argv:
 GhcdMain forwards it to the pinned session, which stamps the real
 home unit into the produced archive; link/entry argv refuses it
 here instead of defaulting the home unit.
+
+The one non-``--make`` production shape is the Backpack
+typecheck-only door (see ``_production_backpack_argv``): it rides
+the same production prefix (boot jar validated above and
+re-checked in GhcdMain), with no ``--entry``/``-o``. Compile/run
+Backpack shapes refuse here; ``-fno-code`` is never injected.
 """
 
 from __future__ import annotations
@@ -527,6 +533,85 @@ def _package_name(value: str, token: str) -> str:
     return value
 
 
+def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
+    """Production argv for the typecheck-only Backpack door.
+
+    Note [Back121 Backpack typecheck-only production argv]
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    Only backpack shape with a production lane: head
+    ``--backpack``, bare ``<stem>.bkp``, one space-form
+    ``-outputdir <stem>.out``, one ``-fno-code``, no ``-o``/
+    ``--make``/``-c``/second positional. Emits the validated
+    production prefix GhcdMain strips and re-validates
+    (``loadBootJarIndex``) before the bare door -- no bare-door
+    bypass. Every remaining token must be an approved spelling
+    (``_FRONTEND_F``/``_ALWAYS_FLAGS``/``-X``/warning grammar, exact
+    ``-O`` levels, ``-fwrite-interface``, ``-hide-all-packages``,
+    bounded ``-package`` operands) -- the same grammar GhcdMain's
+    ``backpackDispatch`` re-checks directly, so a direct production
+    argv cannot smuggle tool/program/mode flags (``-fplugin``,
+    ``-pgmF``, ``-F``, ``-optP``, ``-ghci-script``, ``-package-env``,
+    ``-package-db``, ``-i``, ``-unit``/``-main-is``, ``-x``) either.
+    """
+    if argv.count("--backpack") != 1 or argv[0] != "--backpack":
+        raise _fail("--backpack", "must head the Backpack typecheck lane")
+    if len(argv) < 2:
+        raise _fail(argv, "--backpack needs one <stem>.bkp recipe")
+    recipe = argv[1]
+    _check_word(recipe)
+    if not recipe.endswith(".bkp"):
+        raise _fail(recipe, "Backpack recipe must be a bare <stem>.bkp")
+    stem = recipe[:-4]
+    preserved: list[str] = []
+    fno_code_seen = outputdir_seen = False
+    index = 2
+    while index < len(argv):
+        token = argv[index]
+        if not isinstance(token, str):
+            raise _fail(token, "non-string argv token")
+        _check_word(token)
+        if token == "-outputdir":
+            index += 1
+            if outputdir_seen or index >= len(argv) \
+                    or argv[index] != stem + ".out":
+                raise _fail(token, "-outputdir needs exactly one <stem>.out value")
+            outputdir_seen = True
+        elif token == "-fno-code":
+            if fno_code_seen:
+                raise _fail(token, "duplicate -fno-code")
+            fno_code_seen = True
+        elif token in ("-O", "-O0", "-O1", "-O2", "-fwrite-interface",
+                       "-hide-all-packages", "-v0", "-w"):
+            preserved.append(token)
+        elif token in _FRONTEND_F or token in _ALWAYS_FLAGS \
+                or _EXTENSION_RE.fullmatch(token):
+            preserved.append(token)
+        elif token.startswith(("-W", "-fwarn-", "-fno-warn-")):
+            # Same shared warning grammar as the --make door below.
+            from ghc_testsuite_compiler_adapter import is_frontend_warning
+            if not is_frontend_warning(token):
+                raise _fail(token, "unsupported flag for the production --backpack door")
+            preserved.append(token)
+        elif token == "-package":
+            index += 1
+            if index >= len(argv):
+                raise _fail(token, "-package needs a value")
+            preserved.extend([token, _package_name(argv[index], token)])
+        elif token.startswith("-package="):
+            preserved.append(token[:9] + _package_name(token[9:], token))
+        elif token.startswith("-"):
+            raise _fail(token, "unsupported flag for the production --backpack door")
+        else:
+            raise _fail(token, "second positional on the --backpack door")
+        index += 1
+    if "/" in stem or _STEM_RE.fullmatch(stem) is None:
+        raise _fail(recipe, "Backpack recipe must be a bare <stem>.bkp in the invocation directory")
+    if not fno_code_seen or not outputdir_seen:
+        raise _fail(argv, "Backpack typecheck lane needs -fno-code and -outputdir <stem>.out")
+    return ["--backpack", "--target=jvm", "--rts-abi=production", "--boot-jar", str(boot),
+            recipe, "-outputdir", stem + ".out", "-fno-code", *preserved]
+
+
 def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     """Return production-door argv (no executable) for ``forwarded``.
 
@@ -570,6 +655,10 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             raise _fail(boot, "installed boot.jar does not match the "
                         "validated prefix layout")
     argv = list(forwarded)
+    # See Note [Back121 Backpack typecheck-only production argv]: the
+    # backpack lane re-homes onto its own door, never --make.
+    if "--backpack" in argv:
+        return _production_backpack_argv(argv, boot)
     preserved: list[str] = []
     sources: list[str] = []
     output = None

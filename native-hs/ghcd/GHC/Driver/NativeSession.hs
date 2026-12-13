@@ -19,13 +19,14 @@
 -- upstream @ghc --make@ does.
 --
 -- See Note [NativeSession mode dispatch].
-module GHC.Driver.NativeSession (nativeSession, noCodeSession) where
+module GHC.Driver.NativeSession (nativeSession, noCodeSession, nativeBackpackTypecheck) where
 
 import Control.Exception (IOException, SomeException, fromException, throwIO, try)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad (unless, when)
-import System.Exit (ExitCode, exitFailure)
-import Data.List (isPrefixOf)
+import System.Exit (ExitCode (..), exitFailure)
+import Data.Char (isAlphaNum)
+import Data.List (isPrefixOf, isSuffixOf)
 import qualified GHC as G
 -- The home GHC.Driver.Backend is the target registry. DynFlags
 -- needs the Backend value from the linked compiler library.
@@ -37,7 +38,11 @@ import GHC.Driver.MakeFile (doMkDependHS)
 import GHC.Driver.Monad (getSession)
 import GHC.Driver.Phases (StopPhase (..))
 import GHC.Driver.Session.Units (initMake)
+import GHC.Driver.Backpack (doBackpack)
+import GHC.Driver.Config.Parser (initParserOpts, supportedLanguagePragmas)
 import GHC.Driver.Pipeline (oneShot)
+import GHC.Parser.Header (getOptionsFromFile)
+import GHC.Runtime.Loader (initializeSessionPlugins)
 import GHC.Iface.Load (loadUserInterface)
 import GHC.Iface.Recomp.Binary (fingerprintBinMem)
 import GHC.Settings.Constants (hiVersion)
@@ -142,6 +147,95 @@ validateNoCodeArgs args
       | "-o" `isPrefixOf` t && not ("-odir" `isPrefixOf` t)
           && not ("-outputdir" `isPrefixOf` t) = True
       | otherwise = False
+
+-- Note [Backpack typecheck-only door]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- One shape only (testlib @backpack_typecheck@; @bkpreex02@):
+-- @--backpack <stem>.bkp -fno-code -fwrite-interface -outputdir
+-- <stem>.out@ via pinned 'doBackpack' in-process, backend/link
+-- forced off, no external fallback, 'nativeSessionCore' untouched.
+-- Structure is gated here, and GhcdMain's @backpackDispatch@
+-- admits only approved flag spellings before this session parses
+-- argv; pinned 'G.parseDynamicFlags' / 'G.parseTargetFiles' then
+-- validate them loudly (@.bkp@ classifies as a source there).
+-- Recipe pragmas refuse via the pinned header reader
+-- 'getOptionsFromFile' (the same call 'doBackpack' makes before
+-- reapplying them), checked BEFORE 'initializeSessionPlugins' so
+-- untrusted pragmas never reach host plugins: 'doBackpack' would
+-- otherwise let a recipe @OPTIONS_GHC@ re-enable a backend.
+-- Source errors: 'G.printException' in 'Ghc', exit 1.
+-- See Note [NativeSession mode dispatch].
+nativeBackpackTypecheck :: FilePath -> [String] -> IO ()
+nativeBackpackTypecheck libdir args
+  | null libdir = failWith "empty libdir"
+  | otherwise = case shapeBackpackArgs args of
+      Left why -> failWith why
+      Right (recipe, rest) -> do
+        r <- try (G.runGhc (Just libdir) (backpackSession recipe rest))
+          :: IO (Either SomeException ())
+        case r of
+          Left e -> case fromException e :: Maybe ExitCode of
+            Just code -> throwIO code
+            Nothing -> case fromException e :: Maybe IOException of
+              Just ioe -> throwIO ioe
+              Nothing -> failWith (show e)
+          Right () -> pure ()
+  where
+    failWith msg = ioError (userError ("nativeBackpackTypecheck: " ++ msg))
+
+-- | Structural gate only: head token, one bare recipe, exactly
+-- one @-fno-code@, exactly one @-outputdir <stem>.out@ pair.
+shapeBackpackArgs :: [String] -> Either String (FilePath, [String])
+shapeBackpackArgs ("--backpack" : recipe : rest)
+  | not (validBkpRecipe recipe) =
+      Left ("--backpack needs one bare <stem>.bkp recipe: " ++ recipe)
+  | count "-fno-code" rest /= 1 =
+      Left "want exactly one -fno-code (typecheck-only Backpack lane)"
+  | otherwise = case pairs rest of
+      [[v]] | v == stem ++ ".out" -> Right (recipe, rest)
+      _ -> Left "-outputdir needs exactly one <stem>.out value"
+  where
+    stem = take (length recipe - 4) recipe
+    count t = length . filter (== t)
+    pairs (t : v : ts) | t == "-outputdir" = [v] : pairs ts
+    pairs (_ : ts) = pairs ts
+    pairs _ = []
+shapeBackpackArgs _ =
+  Left "want: --backpack <stem>.bkp -fno-code -outputdir <stem>.out ..."
+
+validBkpRecipe :: String -> Bool
+validBkpRecipe recipe
+  | ".bkp" `isSuffixOf` recipe = case take (length recipe - 4) recipe of
+      (c : cs) -> (isAlphaNum c || c == '_')
+                  && all (\x -> isAlphaNum x || x `elem` "_-.") cs
+      [] -> False
+  | otherwise = False
+
+backpackSession :: FilePath -> [String] -> G.Ghc ()
+backpackSession recipe rest = do
+  env0 <- getSession
+  df0 <- G.getSessionDynFlags
+  (df1, files, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0
+                           (map noLoc (recipe : rest))
+  let (df3, sources, objects) = G.parseTargetFiles df1 (map unLoc files)
+  when (map fst sources /= [recipe] || not (null objects)
+        || outputFile_ df3 /= Nothing || dynOutputFile_ df3 /= Nothing) $
+    liftIO (failBkp "want exactly the one .bkp recipe and no -o output")
+  _ <- G.setSessionDynFlags df3 { ghcMode = CompManager
+                                , backend = noBackend
+                                , ghcLink = NoLink }
+  liftIO $ initUniqSupply (initialUnique df3) (uniqueIncrement df3)
+  G.handleSourceError
+    (\e -> G.printException e >> liftIO (throwIO (ExitFailure 1)))
+    (do
+      (_pw, srcOpts) <- liftIO $ getOptionsFromFile (initParserOpts df3)
+                          (supportedLanguagePragmas df3) recipe
+      when (not (null srcOpts)) $
+        liftIO (failBkp "refuses flag-bearing pragmas in the .bkp recipe")
+      initializeSessionPlugins
+      doBackpack [recipe])
+  where
+    failBkp msg = ioError (userError ("nativeBackpackTypecheck: " ++ msg))
 
 nativeSessionCore :: String -> Bool -> FilePath -> [String] -> IO ()
 nativeSessionCore label forceNoCode libdir args

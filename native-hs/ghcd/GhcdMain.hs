@@ -79,7 +79,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Monad (when)
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, SomeException, try)
+import Control.Exception (IOException, SomeException, fromException, try)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper, ord)
 import Data.Bits (xor)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sort, stripPrefix)
@@ -92,7 +92,7 @@ import GHC.ResponseFile (getArgsWithResponseFiles)
 import GHC.Clock (getMonotonicTimeNSec)
 import System.FilePath ((</>), dropExtension, normalise, splitSearchPath, takeBaseName, takeDirectory)
 import qualified System.Info as SI
-import System.Exit (exitFailure, exitSuccess)
+import System.Exit (ExitCode (..), exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   hGetLine, hPutStrLn, hSetBinaryMode, hSetBuffering,
                   isEOF, stdin, stdout, stderr, hPutStr)
@@ -100,7 +100,7 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 import GHC.Version (cProjectVersion)
 #if __GLASGOW_HASKELL__ >= 914
 import GHC.Driver.MstgCapture (CaptureMode (..), captureWith)
-import GHC.Driver.NativeSession (nativeSession, noCodeSession)
+import GHC.Driver.NativeSession (nativeBackpackTypecheck, nativeSession, noCodeSession)
 import qualified GhcJvm.Frontend.Driver as FrontendDriver
 import qualified GHC as Ghc
 import GHC.Driver.Session (compilerInfo, flagsForCompletion, globalPackageDatabasePath,
@@ -421,6 +421,7 @@ main = do
       _ | Just hook <- frontendHookDispatch got -> hook
         | Just query <- compilerQuery got -> query
         | Just act <- noCodeDispatch got -> act
+        | Just act <- backpackDispatch got -> act
         | nativeRequest got -> do
             libdir <- libdirCandidates >>= pickLibdir >>= canonPath
             r <- try (nativeSession libdir got) :: IO (Either IOError ())
@@ -538,6 +539,68 @@ noCodeDispatch args = case args of
       | not (null dir || "-" `isPrefixOf` dir) = ("-i" ++ dir) : joinIncludeDirs more
     joinIncludeDirs (a : more) = a : joinIncludeDirs more
     joinIncludeDirs [] = []
+
+-- Note [Backpack typecheck-only dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Mirrors 'noCodeDispatch': engages only on the exact production
+-- prefix + bare recipe + @-fno-code@, re-validates the boot
+-- archive with 'loadBootJarIndex', then delegates to
+-- 'nativeBackpackTypecheck' (pinned @doBackpack@, backend forced
+-- off). No bare @--backpack@ door; routed before 'nativeRequest'
+-- (the @--target=jvm@ prefix already excludes it, so a malformed
+-- shape fails closed downstream, never falls back native).
+-- 'validateBackpackRest' admits only the approved spellings the
+-- Python production door admits ('frontendFlag', exact @-O@ levels,
+-- @-fwrite-interface@, @-hide-all-packages@, bounded @-package@
+-- operands, the one @-outputdir <stem>.out@ pair); every other
+-- token -- tool/program flags (@-fplugin@, @-pgmF@, @-F@, @-optP@),
+-- mode/bypass flags (@-ghci-script@, @-package-env@, @-package-db@,
+-- @-i@, @-unit@, @--make@, @-c@, @-o@...), and positionals -- refuses
+-- here, before any pinned session parses the argv.
+backpackDispatch :: [String] -> Maybe (IO ())
+backpackDispatch args = case args of
+  "--backpack" : "--target=jvm" : "--rts-abi=production" : "--boot-jar" : boot : recipe : rest
+    | ".bkp" `isSuffixOf` recipe && "/" `notElem` recipe
+      && "-fno-code" `elem` rest -> Just $ do
+        case validateBackpackRest recipe rest of
+          Left why -> hPutStrLn stderr why >> exitFailure
+          Right () -> do
+            let raw = "--backpack" : recipe : rest
+            _ <- loadBootJarIndex (Just boot)
+            libdir <- libdirCandidates >>= pickLibdir >>= canonPath
+            r <- try (nativeBackpackTypecheck libdir raw) :: IO (Either SomeException ())
+            case r of
+              Left e -> case fromException e :: Maybe ExitCode of
+                Just _code -> exitFailure
+                Nothing -> hPutStrLn stderr (show e) >> exitFailure
+              Right () -> pure ()
+  _ -> Nothing
+
+-- | Approved-token grammar for the Backpack door (pure, total).
+-- Mirrors @unified_testsuite_argv._production_backpack_argv@.
+validateBackpackRest :: String -> [String] -> Either String ()
+validateBackpackRest recipe = go
+  where
+    stem = take (length recipe - 4) recipe
+    refuse a = Left ("backpackDispatch: unsupported flag for the "
+                     ++ "production --backpack door: " ++ a)
+    go [] = Right ()
+    go ("-fno-code" : rest) = go rest
+    go ("-fwrite-interface" : rest) = go rest
+    go ("-outputdir" : v : rest)
+      | v == stem ++ ".out" = go rest
+      | otherwise = refuse "-outputdir"
+    go ["-outputdir"] = refuse "-outputdir"
+    go ("-package" : v : rest)
+      | validPkgName v = go rest
+      | otherwise = refuse "-package"
+    go ["-package"] = refuse "-package"
+    go (a : rest)
+      | a `elem` ["-O", "-O0", "-O1", "-O2", "-hide-all-packages"] = go rest
+      | Just v <- stripPrefix "-package=" a
+      , validPkgName v = go rest
+      | frontendFlag a = go rest
+      | otherwise = refuse a
 
 -- Note [Cabal compiler queries]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
