@@ -122,8 +122,7 @@ ORACLE_ICONV_DYLIB := $(shell timeout 10 otool -L "$(GHC)" 2>/dev/null | awk '$$
 ifneq ($(ORACLE_ICONV_DYLIB),)
 ORACLE_ICONV_DIR := $(patsubst %/,%,$(dir $(ORACLE_ICONV_DYLIB)))
 ifneq ($(wildcard $(ORACLE_ICONV_DIR)/libiconv.dylib),)
-override NIX_LDFLAGS := $(strip -L$(ORACLE_ICONV_DIR) $(NIX_LDFLAGS))
-export NIX_LDFLAGS
+ORACLE_ICONV_FLAG := --extra-lib-dirs=$(ORACLE_ICONV_DIR)
 endif
 endif
 endif
@@ -154,9 +153,9 @@ STAGE_SRC := $(BUILD)/stage-src
 # A build of this closure does not rebuild the upstream GHC library.
 # Keep the pinned rebuild separate so it cannot satisfy the self-host test.
 CABAL_BUILD_FLAGS ?= --offline -j2
-CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) $(ORACLE_DB_FLAG) --disable-shared $(OPENSSL_CABAL_FLAGS)
-CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(STAGE1_GHC_BIN) --with-hc-pkg=$(STAGE1_GHC_PKG) $(ORACLE_DB_FLAG) --disable-shared $(OPENSSL_CABAL_FLAGS)
-CABAL_FLAGS_DET = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(DET_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) $(ORACLE_DB_FLAG) --disable-shared $(OPENSSL_CABAL_FLAGS)
+CABAL_FLAGS_1 = --project-file=$(ROOT)/cabal.project.stage1 --builddir=$(STAGE1_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) $(ORACLE_DB_FLAG) --disable-shared $(ORACLE_ICONV_FLAG) $(OPENSSL_CABAL_FLAGS)
+CABAL_FLAGS_2 = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(STAGE2_DIR) --with-compiler=$(STAGE1_GHC_BIN) --with-hc-pkg=$(STAGE1_GHC_PKG) $(ORACLE_DB_FLAG) --disable-shared $(ORACLE_ICONV_FLAG) $(OPENSSL_CABAL_FLAGS)
+CABAL_FLAGS_DET = --project-file=$(ROOT)/cabal.project.stage2 --builddir=$(DET_DIR) --with-compiler=$(GHC) --with-hc-pkg=$(GHC_PKG) $(ORACLE_DB_FLAG) --disable-shared $(ORACLE_ICONV_FLAG) $(OPENSSL_CABAL_FLAGS)
 
 # The real four-package closure, built explicitly in both stages.
 REAL_PKGS = exe:ghcd exe:ghc lib:ghc-jvm-umbrella lib:pkg-cas lib:cas-ghc-lib

@@ -71,7 +71,7 @@ class OracleDb(unittest.TestCase):
                     f'test "$1" = -L && test "$2" = "{self.g}" || exit 1\n'
                     f'echo "    {install_name} (compatibility version 7.0.0)"')
         mk = self.top / "probe.mk"
-        mk.write_text('probe:\n\t@printf "%s\\n" "$$NIX_LDFLAGS"\n')
+        mk.write_text('probe:\n\t@printf "%s\\n" "$(filter-out $(OPENSSL_CABAL_FLAGS),$(filter --extra-lib-dirs=%,$(CABAL_FLAGS_1) $(CABAL_FLAGS_2) $(CABAL_FLAGS_DET)))" "$$NIX_LDFLAGS"\n')
         return self.make("-f", str(mk), "probe", *args)
 
     def test_regression_split_oracle_supplies_missing_iconv_dir(self):
@@ -80,7 +80,7 @@ class OracleDb(unittest.TestCase):
         (folder / "libiconv.dylib").touch()
         result = self.linker(folder / "libiconv.2.dylib")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"-L{folder}", result.stdout.split())
+        self.assertEqual(result.stdout.split(), [f"--extra-lib-dirs={folder}"] * 3)
 
     def test_positive_iconv_retains_caller_flags(self):
         folder = self.top / "iconv"
@@ -88,7 +88,7 @@ class OracleDb(unittest.TestCase):
         (folder / "libiconv.dylib").touch()
         result = self.linker(folder / "libiconv.dylib", "NIX_LDFLAGS=-L/other")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.split(), [f"-L{folder}", "-L/other"])
+        self.assertEqual(result.stdout.split(), [f"--extra-lib-dirs={folder}"] * 3 + ["-L/other"])
 
     def test_negative_never_guess_iconv_from_another_library(self):
         for name in ("libcharset.dylib", "libiconv.dylib.bak", "libiconv.2.dylib"):
