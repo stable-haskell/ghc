@@ -42,3 +42,33 @@ default C (Int)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"--no-such-option", result.stderr)
         self.assertIn(b"refusing:", result.stderr)
+
+    def test_regression_export_list_error(self):
+        result = self.build("T11432a", """{-
+We expect to get a suggestion to add 'type' keyword
+and enable TypeOperators extension.
+-}
+
+{-# LANGUAGE TypeOperators #-}
+module T11432a ((-.->)()) where
+
+newtype (f -.-> g) a = Fn { apFn :: f a -> g a }
+
+(-.->) = id
+""")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"T11432a.hs:7:17:", result.stderr)
+        self.assertEqual(result.stderr.count(b"[GHC-18208]"), 1)
+        self.assertIn(b"ExplicitNamespaces", result.stderr)
+        self.assertNotIn(b"ghc: refusing:", result.stderr)
+        self.assertNotIn(b"usage:", result.stderr)
+
+    def test_positive_explicit_export(self):
+        result = self.build("Export", "module Export (x) where\nx :: Int\nx = 1\n", ok=True)
+        self.assertEqual(result.stderr, b"")
+
+    def test_negative_unresolved_import(self):
+        result = self.build("BadImport", "module BadImport where\nimport NoSuchModule109\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"NoSuchModule109", result.stderr)
+        self.assertNotIn(b"usage:", result.stderr)

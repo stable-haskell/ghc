@@ -157,7 +157,13 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
   let allIncludes = nub (includes ++ map takeDirectory sources)
       dynFlags = [optArg, "-no-link", "-v0"] ++ flags
         ++ ["-i" ++ d | d <- allIncludes]
-  outcome <- try (G.runGhc (Just libdir) $ do
+      -- Dependency analysis may throw a SourceError before the batch
+      -- messager runs. Render it with the active session's language,
+      -- colour and diagnostic flags, then use the normal failure path.
+      reportSourceError err = do
+        G.printException err
+        pure (G.Failed, [], [], sources)
+  outcome <- try (G.runGhc (Just libdir) $ G.handleSourceError reportSourceError $ do
     env0 <- getSession
     df0 <- G.getSessionDynFlags
     (df1, leftover, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc dynFlags)
