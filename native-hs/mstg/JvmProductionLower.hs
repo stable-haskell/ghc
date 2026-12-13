@@ -2906,7 +2906,7 @@ rhsRefIdents rhs = nubOnKey locKey (goRhs Set.empty rhs)
            ++ goExpr (bound <> boundHere) body
       where
         binderOf (MstgBind binder _) = binder
-        rhsOf (MstgBind _ rhs) = rhs
+        rhsOf (MstgBind _ rhs') = rhs'
 
 forkRefusedPretty :: MstgIdent -> String
 forkRefusedPretty ident =
@@ -8833,8 +8833,8 @@ lowerLitTail ctx env lit res = case (lit, res) of
         deliverR <$> staticSlotLoad ctx (stringLitIdent ctx bytes)
       _ -> refuseGen ("string literal has no planned $lit addr slot "
         ++ take 32 bytes ++ " (" ++ closureCoverage ++ ")")
-  (lit, ResR) | Just _ <- pinnedDataLitIdent (mcUnit ctx) (mcMod ctx) lit ->
-    deliverR <$> pinnedDataSlotLoad ctx lit
+  (litPat, ResR) | Just _ <- pinnedDataLitIdent (mcUnit ctx) (mcMod ctx) litPat ->
+    deliverR <$> pinnedDataSlotLoad ctx litPat
   _ -> refuseGen "literal shape"
 
 -- | The planned statics slot for an identity, if any (own or
@@ -15037,8 +15037,8 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
         Nothing -> case pinnedDataLitIdent (mcUnit ctx) (mcMod ctx) lit of
           Just _ -> True
           Nothing -> False
-    compatible (MLitArg (RubbishLit reps)) rep =
-      Set.member rep refLaneReps && map repSpelling reps == [rep]
+    compatible (MLitArg (RubbishLit rubbishReps)) rep =
+      Set.member rep refLaneReps && map repSpelling rubbishReps == [rep]
     compatible (MLitArg _) _ = False
     operands [] [] = pure []
     operands (RtsFiber : more) actual =
@@ -15413,16 +15413,16 @@ foreignUnixLink =
 foreignUnixTemp :: [RtsCall]
 foreignUnixTemp = concatMap rows ["", "ziByteString", "ziPosixString"]
   where
-    lab n fun tail =
+    lab n fun suffix =
       "ghczuwrapperZC" ++ n
-        ++ "ZCunixzm2zi8zi8zi0ZCSystemziPosixziTemp" ++ tail ++ "ZC" ++ fun
-    rows tail =
-      [ RtsCall "capi" "unsafe" (lab "0" "mkdtemp" tail) [RtsAddrVar]
+        ++ "ZCunixzm2zi8zi8zi0ZCSystemziPosixziTemp" ++ suffix ++ "ZC" ++ fun
+    rows suffix =
+      [ RtsCall "capi" "unsafe" (lab "0" "mkdtemp" suffix) [RtsAddrVar]
           (Just RtsAddr) "PosixTempOps" "mkdtemp"
-      , RtsCall "capi" "unsafe" (lab "1" "mkstemps" tail)
+      , RtsCall "capi" "unsafe" (lab "1" "mkstemps" suffix)
           [RtsAddrVar, RtsLong "int32"]
           (Just (RtsInt "int32")) "PosixTempOps" "mkstemps"
-      , RtsCall "capi" "unsafe" (lab "2" "mkstemp" tail) [RtsAddrVar]
+      , RtsCall "capi" "unsafe" (lab "2" "mkstemp" suffix) [RtsAddrVar]
           (Just (RtsInt "int32")) "PosixTempOps" "mkstemp" ]
 
 foreignPaths :: [RtsCall]
@@ -16489,9 +16489,9 @@ lowerAddrAtomic ctx env name args resReps =
           aOps <- addrCarrier aArg
           eOps <- lowerWArg ctx env eArg
           uOps <- lowerWArg ctx env uArg
-          pure (aOps ++ eOps ++ maskOps ++ uOps ++ maskOps
+          pure (aOps ++ eOps ++ addrMaskOps ++ uOps ++ addrMaskOps
             ++ [CInvokeStatic "ghcjvm/rts/NarrowAddrCasOps" meth desc]
-            ++ maskOps)
+            ++ addrMaskOps)
         _ -> refuseGen ("addr-atomic primop " ++ name
           ++ " arity/state: want " ++ show wantArity
           ++ " args with the erased state token last, saw "
@@ -16531,7 +16531,7 @@ lowerAddrAtomic ctx env name args resReps =
       , ("atomicCasWord64Addr#",
           ("casn", "casWord64", "(Lghcjvm/rts/Addr;JJ)J", 4, ["word64"]))
       ]
-    maskOps = case lookup name
+    addrMaskOps = case lookup name
                 [("atomicCasWord8Addr#", 255), ("atomicCasWord16Addr#", 65535)] of
       Just mask -> [CPushLong mask, CLAnd]
       Nothing -> []
@@ -19380,7 +19380,7 @@ argIsStateToken _ _ = False
 lowerAnnotateTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
 lowerAnnotateTransfer ctx env (MPrimOp name) args reps
   | name == "annotateStack#" = Just $ do
-      (words, refs) <- liftEither (case laneCounts physical of
+      (wordCount, refs) <- liftEither (case laneCounts physical of
         Left why -> Left ("production-rts: annotateStack# result reps "
           ++ show physical ++ ": " ++ why ++ " (" ++ closureCoverage ++ ")")
         Right counts@(w, r)
@@ -19395,7 +19395,7 @@ lowerAnnotateTransfer ctx env (MPrimOp name) args reps
           actOps <- refVarOps "action" actArg
           lOk <- freshLabel "annok"
           pure ([CLoadRef 1] ++ annOps
-            ++ [ CPushInt words, CPushInt refs
+            ++ [ CPushInt wordCount, CPushInt refs
                , CInvokeStatic "ghcjvm/rts/AnnotateStackFrame" "push"
                    "(Lghcjvm/rts/Fiber;Ljava/lang/Object;II)Z"
                , CIfNe lOk, CLoadRef 1
@@ -22218,10 +22218,10 @@ widenBranches ops = go (length ops + 2) ops
     outOfRange labelAt off t = case Map.lookup t labelAt of
       Nothing -> False
       Just tgt -> let rel = tgt - off in rel < -32768 || rel > 32767
-    freshSynthetic used = go (1 :: Int)
+    freshSynthetic used = goSyn (1 :: Int)
       where
-        go n | Set.notMember ("$widen" ++ show n) used = "$widen" ++ show n
-             | otherwise = go (n + 1)
+        goSyn n | Set.notMember ("$widen" ++ show n) used = "$widen" ++ show n
+                | otherwise = goSyn (n + 1)
 
 -- | The inverse short conditional for one conditional branch (the
 -- same operands, opposite outcome), or 'Nothing' for non-conditional
