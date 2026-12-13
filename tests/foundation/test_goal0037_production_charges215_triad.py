@@ -3,12 +3,11 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Goal 0037 charges215: ordinary constructor allocation charging.
 
-Regression: production lowering emitted every Con factory with no
-AllocationCharge, so the counter moved never. Positive (+): exact
-per-shape deltas -- mkCons 48 (R2 (:) x2 @24B), mkInt 16 (box seam,
-cached and fresh), mkNil 0 (C0 static), mkPair 24, mkT3 32 (make),
-mkW2 24 -- with produced refs/fields intact. Negative (-): ill-typed source
-and truncated jar refuse fail-closed, absent binding Linker-refused, exactly
+Regression: standalone --boot-archive lacked the boot index, so [] in mkCons
+refused as an unknown callee. Via --make -c --boot-jar (installed BOOT).
+Positive (+): exact deltas mkCons 48 (2 cons @24B, tail forced via forceTail
+so a lazy tail closure is observed), mkInt 16, mkNil 0, mkPair 24, mkT3 32,
+mkW2 24. Negative (-): ill-typed/truncated refuse, absent Linker-refused,
 one chargeAfterSuccess site in lowerConValue."""
 from __future__ import annotations
 import json, os, shutil, subprocess, sys, tempfile, unittest, zipfile
@@ -26,6 +25,9 @@ data W2 = W2 Int# Int#
 {-# NOINLINE mkCons #-}
 mkCons :: Int -> Int -> [Int]
 mkCons x y = x : y : []
+{-# NOINLINE forceTail #-}
+forceTail :: [Int] -> [Int]
+forceTail (_ : ts) = case ts of { [] -> ts; (_ : _) -> ts }
 {-# NOINLINE mkInt #-}
 mkInt :: Int# -> Int
 mkInt x = I# x
@@ -58,28 +60,27 @@ public class ChargeProbe {
       Linker linker = new Linker(jars);
       switch (a[0]) {
         case "mkCons" -> { Info i = linker.link("ChargeMod", "mkCons", 2, List.of("lifted", "lifted"), List.of("lifted"));
+          Info ft = linker.link("ChargeMod", "forceTail", 1, List.of("lifted"), List.of("lifted"));
           Object x = new Object(), y = new Object(); Fiber f = run(i, 0, 0, x, y, null); Con c = (Con) f.r[0];
-          ck(f.allocCounter.get() == -48, "two cons cells must charge 48, got " + f.allocCounter.get());
-          ck(c.ref(0) == x && ((Con) c.ref(1)).ref(0) == y, "cons identity"); }
+          ck(c.ref(0) == x, "cons head identity");
+          Fiber f2 = run(ft, 0, 0, c, null, null); Object tail = Thunk.unwrapIfCon(f2.r[0]);
+          ck(f.allocCounter.get() + f2.allocCounter.get() == -48, "two forced cons cells must charge 48, got " + f.allocCounter.get() + "+" + f2.allocCounter.get());
+          ck(tail instanceof Con && ((Con) tail).ref(0) == y && Thunk.unwrapIfCon(c.ref(1)) == tail, "forced tail identity"); }
         case "mkInt" -> { Info i = linker.link("ChargeMod", "mkInt", 1, List.of("int"), List.of("lifted"));
           for (long v : new long[] {3L, 1L << 40}) { Fiber f = run(i, v, 0, null, null, null); Con c = (Con) f.r[0];
             ck(f.allocCounter.get() == -16, "I# must charge 16 (cached or fresh), got " + f.allocCounter.get());
             ck(c.word(0) == v, "I# payload"); } }
-        case "mkNil" -> { Info i = linker.link("ChargeMod", "mkNil", 0, List.of(), List.of("lifted"));
-          Fiber f = run(i, 0, 0, null, null, null);
+        case "mkNil" -> { Info i = linker.link("ChargeMod", "mkNil", 0, List.of(), List.of("lifted")); Fiber f = run(i, 0, 0, null, null, null);
           ck(f.allocCounter.get() == 0, "nullary must not charge"); ck(f.r[0] instanceof Con.C0, "nil is C0"); }
         case "mkPair" -> { Info i = linker.link("ChargeMod", "mkPair", 2, List.of("lifted", "lifted"), List.of("lifted"));
           Object x = new Object(), y = new Object(); Fiber f = run(i, 0, 0, x, y, null); Con c = (Con) f.r[0];
-          ck(f.allocCounter.get() == -24, "pair must charge 24, got " + f.allocCounter.get());
-          ck(c.ref(0) == x && c.ref(1) == y, "pair identity"); }
+          ck(f.allocCounter.get() == -24, "pair must charge 24, got " + f.allocCounter.get()); ck(c.ref(0) == x && c.ref(1) == y, "pair identity"); }
         case "mkT3" -> { Info i = linker.link("ChargeMod", "mkT3", 3, List.of("lifted", "lifted", "lifted"), List.of("lifted"));
           Object x = new Object(), y = new Object(), z = new Object(); Fiber f = run(i, 0, 0, x, y, z); Con c = (Con) f.r[0];
-          ck(f.allocCounter.get() == -32, "three-field make must charge 32, got " + f.allocCounter.get());
-          ck(c.ref(0) == x && c.ref(1) == y && c.ref(2) == z, "T3 identity"); }
+          ck(f.allocCounter.get() == -32, "T3 make must charge 32, got " + f.allocCounter.get()); ck(c.ref(0) == x && c.ref(1) == y && c.ref(2) == z, "T3 identity"); }
         case "mkW2" -> { Info i = linker.link("ChargeMod", "mkW2", 2, List.of("int", "int"), List.of("lifted"));
           Fiber f = run(i, -7L, 9L, null, null, null); Con c = (Con) f.r[0];
-          ck(f.allocCounter.get() == -24, "W2 must charge 24, got " + f.allocCounter.get());
-          ck(c.word(0) == -7 && c.word(1) == 9, "W2 payload"); }
+          ck(f.allocCounter.get() == -24, "W2 must charge 24, got " + f.allocCounter.get()); ck(c.word(0) == -7 && c.word(1) == 9, "W2 payload"); }
         case "absent" -> { try { linker.link("ChargeMod", "absentBinding", 0, List.of(), List.of("lifted")); throw new AssertionError("absent binding linked"); }
           catch (Linker.Refused r) { ck("no exported binding ChargeMod.absentBinding".equals(r.getMessage()), "absent refusal: " + r.getMessage()); } }
         default -> throw new AssertionError("INFO-MISSING ChargeMod." + a[0]);
@@ -89,14 +90,14 @@ public class ChargeProbe {
   }
 }
 """
-ENTRIES = ("mkCons", "mkInt", "mkNil", "mkPair", "mkT3", "mkW2")
+ENTRIES = ("mkCons", "forceTail", "mkInt", "mkNil", "mkPair", "mkT3", "mkW2")
 class Charges215TriadTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         for path, tag in ((EXE, "GHC_JVM_EXE_GHC"), (RTS, "GHC_JVM_RTS_JAR"), (BOOT, "BOOT_ARCHIVE_JAR")):
             if not path.is_file(): raise unittest.SkipTest(f"missing {tag} artifact: {path}")
         cls.jdk = find_jdk_bin()
-        if not (cls.jdk / "java").is_file() or not (cls.jdk / "javac").is_file(): raise unittest.SkipTest("no JDK (set JAVA_HOME)")
+        if not (cls.jdk / "java").is_file() or not (cls.jdk / "javac").is_file(): raise unittest.SkipTest("no JDK")
         tmp = tempfile.TemporaryDirectory(prefix="g37-charges215-"); cls.addClassCleanup(tmp.cleanup)
         cls.cwd = Path(tmp.name).resolve()
         for src, dst in ((RTS, "rts.jar"), (BOOT, "boot.jar")): shutil.copyfile(src, cls.cwd / dst)
@@ -112,14 +113,16 @@ class Charges215TriadTest(unittest.TestCase):
         self = cls(); self.compile("ChargeMod.hs")
         with zipfile.ZipFile(cls.cwd / "charges.jar") as jar:
             self.assertEqual(sorted(n for n in jar.namelist() if n.endswith(".class")), ["hs/main/ChargeMod.class"])
-            rows = json.loads(jar.read("hs/main/ChargeMod.link.json"))["bindings"]
+            man = json.loads(jar.read("hs/main/ChargeMod.link.json")); rows = man["bindings"]
             names = {r["id"]["name"] for r in rows if r["kind"] == "function"}
             self.assertTrue(set(ENTRIES) <= names, f"missing entries: {set(ENTRIES) - names}")
+            ids = {(r["id"]["module"], r["id"]["name"]) for sec in ("imports", "constructors", "statics") for r in man.get(sec, [])}
+            self.assertTrue({("GHC.Internal.Types", ":"), ("GHC.Internal.Types", "[]")} <= ids, f"boot constructors not in link descriptor: {sorted(ids)}")
         self.assertIn("LOADER-OK hs/main/ChargeMod", self.java("LoaderProbe", "charges.jar", "hs/main/ChargeMod"))
     def compile(self, *inputs, ok=True, out="charges.jar"):
         target = self.cwd / out
         if target.exists(): target.unlink()
-        res = subprocess.run([str(EXE), "--target=jvm", "--rts-abi=production", "--boot-archive", "-o", out, *inputs], cwd=self.cwd, timeout=300, capture_output=True, env=self.env)
+        res = subprocess.run([str(EXE), "--target=jvm", "--rts-abi=production", "--make", "-c", "--boot-jar", str(BOOT), "-o", out, *inputs], cwd=self.cwd, timeout=300, capture_output=True, env=self.env)
         self.assertFalse((self.cwd / "hits").exists(), "external tool invoked"); self.assertEqual(res.returncode == 0, ok, res.stderr[:2000])
         if not ok: self.assertEqual(b"", res.stdout); self.assertFalse(target.exists(), "refused compile wrote a jar")
         return res
@@ -131,8 +134,7 @@ class Charges215TriadTest(unittest.TestCase):
         return subprocess.run(cmd, cwd=self.cwd, timeout=120, capture_output=True)
     def java(self, who, *args):
         res = self.java_raw(who, *args); self.assertEqual(res.returncode, 0, res.stdout + res.stderr[:2000]); return res.stdout.decode()
-    def test_regression_cons_cells_charge_counter_exactly(self):
-        self.assertEqual(self.java("ghcjvm.rts.ChargeProbe", "mkCons").strip(), "CHARGES-OK mkCons")
+    def test_regression_cons_cells_charge_counter_exactly(self): self.assertEqual(self.java("ghcjvm.rts.ChargeProbe", "mkCons").strip(), "CHARGES-OK mkCons")
     def test_positive_exact_counter_per_constructor_shape(self):
         for case in ("mkInt", "mkNil", "mkPair", "mkT3", "mkW2"):
             with self.subTest(case=case): self.assertEqual(self.java("ghcjvm.rts.ChargeProbe", case).strip(), f"CHARGES-OK {case}")
@@ -142,9 +144,7 @@ class Charges215TriadTest(unittest.TestCase):
         res = self.java_raw("LoaderProbe", "trunc.jar", "hs/main/ChargeMod")
         self.assertNotEqual(res.returncode, 0, res.stdout); self.assertNotIn(b"LOADER-OK", res.stdout)
         self.assertEqual(self.java("ghcjvm.rts.ChargeProbe", "absent").strip(), "CHARGES-OK absent")  # probe asserts exact Linker.Refused
-        src = (ROOT / "native-hs/mstg/JvmProductionLower.hs").read_text(encoding="utf-8")
-        body = src[src.index("lowerConValue ::"):src.index("lowerConValue ::") + 9000]
+        src = (ROOT / "native-hs/mstg/JvmProductionLower.hs").read_text(encoding="utf-8"); body = src[src.index("lowerConValue ::"):src.index("lowerConValue ::") + 9000]
         self.assertEqual(body.count('"chargeAfterSuccess"'), 1, "exactly one post-success charge site")
-        self.assertLess(body.index("CStoreRef slot"), body.index('"chargeAfterSuccess"'), "spill before charge")
-        self.assertLess(body.index('"chargeAfterSuccess"'), body.index("CLoadRef slot ]"), "reload produced ref after charge")
+        self.assertLess(body.index("CStoreRef slot"), body.index('"chargeAfterSuccess"'), "spill before charge"); self.assertLess(body.index('"chargeAfterSuccess"'), body.index("CLoadRef slot ]"), "reload after charge")
 if __name__ == "__main__": unittest.main()

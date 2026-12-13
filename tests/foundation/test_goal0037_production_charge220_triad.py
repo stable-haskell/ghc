@@ -3,18 +3,15 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Goal 0037 charge220: ABI member contract for constructor charging.
 
-Regression (09615116a): production lowering emitted ghcjvm/rts/Info.chargeBytes:J
-(and Con.info + AllocationCharge.chargeAfterSuccess) but productionRtsMembers
-omitted chargeBytes, so productionMemberDefects flagged the emitted reference.
-Positive (+): emitted ChargeMod canonical refs are covered by the contract
-table parsed from JvmRtsAbi.hs, the three charge triples occur exactly, and
-counters stay exact (-48 cons, -32 T3).
-Negative (-): a class whose chargeBytes descriptor is mutated
-J->I is named by the same contract check and refused at JVM run;
-an absent binding is refused by Linker ("no exported binding ...").
+Regression (09615116a): production lowering emitted Info.chargeBytes:J but
+productionRtsMembers omitted it; standalone --boot-archive also lacked the
+boot index so [] in mkCons refused unknown. Via --make -c --boot-jar (installed).
+Positive (+): refs covered by JvmRtsAbi.hs contract, triples exact, counters
+exact (-48 cons with forced tail, -32 T3). Negative (-): J->I mutation named
+by contract check and refused at JVM run; absent binding Linker-refused.
 """
 from __future__ import annotations
-import os, re, shutil, struct, subprocess, sys, tempfile, unittest, zipfile
+import json, os, re, shutil, struct, subprocess, sys, tempfile, unittest, zipfile
 from pathlib import Path
 try:
     from .test_goal0037_w300_linkabi_production_triad import BOOT, EXE, LIBDIR, RTS, find_jdk_bin
@@ -26,6 +23,9 @@ data T3 = T3 Int Int Int
 {-# NOINLINE mkCons #-}
 mkCons :: Int -> Int -> [Int]
 mkCons x y = x : y : []
+{-# NOINLINE forceTail #-}
+forceTail :: [Int] -> [Int]
+forceTail (_ : ts) = case ts of { [] -> ts; (_ : _) -> ts }
 {-# NOINLINE mkT3 #-}
 mkT3 :: Int -> Int -> Int -> T3
 mkT3 x y z = T3 x y z
@@ -45,13 +45,14 @@ public class Charge220Probe {
       Linker linker = new Linker(jars);
       switch (a[0]) {
         case "mkCons" -> { Info i = linker.link("ChargeMod", "mkCons", 2, List.of("lifted", "lifted"), List.of("lifted"));
+          Info ft = linker.link("ChargeMod", "forceTail", 1, List.of("lifted"), List.of("lifted"));
           Object x = new Object(), y = new Object(); Fiber f = run(i, x, y); Con c = (Con) f.r[0];
-          ck(f.allocCounter.get() == -48, "cons charge 48, got " + f.allocCounter.get());
-          ck(c.ref(0) == x && ((Con) c.ref(1)).ref(0) == y, "cons identity"); }
+          ck(c.ref(0) == x, "cons head identity"); Fiber f2 = run(ft, c); Object tail = Thunk.unwrapIfCon(f2.r[0]);
+          ck(f.allocCounter.get() + f2.allocCounter.get() == -48, "forced cons charge 48, got " + f.allocCounter.get() + "+" + f2.allocCounter.get());
+          ck(tail instanceof Con && ((Con) tail).ref(0) == y && Thunk.unwrapIfCon(c.ref(1)) == tail, "forced tail identity"); }
         case "mkT3" -> { Info i = linker.link("ChargeMod", "mkT3", 3, List.of("lifted", "lifted", "lifted"), List.of("lifted"));
           Object x = new Object(), y = new Object(), z = new Object(); Fiber f = run(i, x, y, z); Con c = (Con) f.r[0];
-          ck(f.allocCounter.get() == -32, "T3 charge 32, got " + f.allocCounter.get());
-          ck(c.ref(0) == x && c.ref(1) == y && c.ref(2) == z, "T3 identity"); }
+          ck(f.allocCounter.get() == -32, "T3 charge 32, got " + f.allocCounter.get()); ck(c.ref(0) == x && c.ref(1) == y && c.ref(2) == z, "T3 identity"); }
         case "absent" -> { try { linker.link("ChargeMod", "absentBinding", 0, List.of(), List.of("lifted")); throw new AssertionError("absent binding linked"); }
           catch (Linker.Refused r) { ck("no exported binding ChargeMod.absentBinding".equals(r.getMessage()), "absent refusal: " + r.getMessage()); } }
         default -> throw new AssertionError("INFO-MISSING " + a[0]);
@@ -112,7 +113,7 @@ class Charge220TriadTest(unittest.TestCase):
             stub = cls.shims / name; stub.write_text("#!/bin/sh\necho hit >> hits\nexit 99\n", encoding="utf-8"); stub.chmod(0o700)
         cls.env = dict(os.environ, PATH=f"{cls.shims}:{os.environ['PATH']}", BOOT_ARCHIVE_JAR=str(BOOT))
         if LIBDIR.is_dir(): cls.env["GHC_JVM_GHC_LIBDIR"] = str(LIBDIR)
-        res = subprocess.run([str(EXE), "--target=jvm", "--rts-abi=production", "--boot-archive", "-o", "charges.jar", "ChargeMod.hs"], cwd=cls.cwd, timeout=300, capture_output=True, env=cls.env)
+        res = subprocess.run([str(EXE), "--target=jvm", "--rts-abi=production", "--make", "-c", "--boot-jar", str(BOOT), "-o", "charges.jar", "ChargeMod.hs"], cwd=cls.cwd, timeout=300, capture_output=True, env=cls.env)
         self = cls(); self.assertEqual(res.returncode, 0, res.stderr[:2000]); self.assertFalse((cls.cwd / "hits").exists(), "external tool invoked")
     def java_raw(self, case, jar="charges.jar"):
         cmd = [str(self.jdk / "java"), "-Xverify:all", "-Xmx256m", "-XX:ActiveProcessorCount=2", "-XX:-UsePerfData", "-cp", f"rts.jar:.:boot.jar:{jar}", "ghcjvm.rts.Charge220Probe", case, jar]
@@ -125,8 +126,9 @@ class Charge220TriadTest(unittest.TestCase):
     def class_bytes(self, jar="charges.jar", name="hs/main/ChargeMod.class"):
         with zipfile.ZipFile(self.cwd / jar) as z: return z.read(name)
     def test_regression_abi_contract_covers_emitted_charge_refs(self):
-        owners, members = abi_contract()
-        self.assertTrue(CHARGE_TRIPLES <= members, f"contract lacks {CHARGE_TRIPLES - members}")
+        owners, members = abi_contract(); self.assertTrue(CHARGE_TRIPLES <= members, f"contract lacks {CHARGE_TRIPLES - members}")
+        man = json.loads(self.class_bytes("charges.jar", "hs/main/ChargeMod.link.json")); ids = {(r["id"]["module"], r["id"]["name"]) for sec in ("imports", "constructors", "statics") for r in man.get(sec, [])}
+        self.assertTrue({("GHC.Internal.Types", ":"), ("GHC.Internal.Types", "[]")} <= ids, f"boot constructors not in link descriptor: {sorted(ids)}")
         refs, _, _, _ = member_refs(self.class_bytes())
         self.assertTrue(CHARGE_TRIPLES <= refs, f"emitted class lacks {CHARGE_TRIPLES - refs}")
         defects = sorted(r for r in refs if r[0] in owners and r not in members and not r[1].startswith("invokeDirect"))
@@ -136,8 +138,7 @@ class Charge220TriadTest(unittest.TestCase):
             with self.subTest(case=case): self.assertEqual(self.java(case).strip(), f"CHARGE220-OK {case}")
     def test_negative_mutated_descriptor_and_absent_binding(self):
         data = bytearray(self.class_bytes()); refs, utf8, offsets, desc_idx = member_refs(bytes(data))
-        owners, members = abi_contract()
-        target = ("ghcjvm/rts/Info", "chargeBytes", "J"); self.assertIn(target, refs)
+        owners, members = abi_contract(); target = ("ghcjvm/rts/Info", "chargeBytes", "J"); self.assertIn(target, refs)
         data[offsets[desc_idx[target]]] = ord("I")  # in-place J->I on that descriptor Utf8 only
         refs2, _, _, _ = member_refs(bytes(data))
         self.assertIn(("ghcjvm/rts/Info", "chargeBytes", "I"), [r for r in refs2 if r[0] in owners and r not in members])
