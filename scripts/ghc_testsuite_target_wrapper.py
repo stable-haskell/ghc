@@ -63,7 +63,13 @@ no user JVM options are accepted here. Profiling RTS controls are honored, not r
 headed ``.prof`` cost-centre report, ``+RTS -xc`` arms exception
 backtraces, and ``-po PATH`` routes the report (all mapped onto
 ``-Dghcjvm.rts.*`` launch properties); ``-K<size>`` maps to
-``-Dghcjvm.rts.stackLimit=<slots>`` (bytes ``// 8``); ``-N2`` is
+``-Dghcjvm.rts.stackLimit=<slots>`` (bytes ``// 8``);
+``-xq<size>`` maps to
+``-Dghcjvm.rts.allocLimitGrace=<block-rounded bytes>`` (the grace
+counter reset in the dispatcher on each allocation-limit trip;
+pinned ``decodeSize`` attached form only, bytes in
+``[BLOCK_SIZE, HS_INT_MAX]`` rounded down to a 4096-byte block);
+``-N2`` is
 acknowledged (SMP is inherent to the scheduler) and dropped, as are
 the GC tuning hints
 ``-G<n>`` (generations) and ``-A<size>`` (allocation area): HotSpot
@@ -856,6 +862,57 @@ def _k_flag_slots(flag: str) -> int:
     return slots
 
 
+# Allocation-limit grace grammar (pinned ``rts/RtsFlags.c`` case 'x'/'q':
+# ``allocLimitGrace = decodeSize(rts_argv[arg], 3, BLOCK_SIZE, HS_INT_MAX)
+# / BLOCK_SIZE``; ``rts/Schedule.c`` then resets the counter to
+# ``grace * BLOCK_SIZE`` on each trip -- attached form only, no separate
+# value token, bare ``-xq`` decodes 0 and fails the minimum). Pinned
+# ``BLOCK_SIZE`` is ``1 << BLOCK_SHIFT`` = 4096 bytes (``Constants.h``
+# ``BLOCK_SHIFT 12``) and ``HS_INT_MAX`` is ``INT64_MAX`` on the 64-bit
+# model, so the decoded byte count must lie in [4096, 2**63 - 1] and the
+# effective grace is that count rounded DOWN to a whole block. Byte
+# units plus ``w/W`` (one 8-byte word, valid here unlike ``-K``).
+# Integer spellings only: fractional native spellings (``strtod``)
+# refuse fail-closed rather than rounding silently. The packaged
+# ``JarMain`` preflight validates
+# ``-Dghcjvm.rts.allocLimitGrace=<block-rounded bytes>`` eagerly
+# (the ``-K`` lane) and passes it into the owning scheduler, whose
+# immutable grace is the counter reset on each trip; unset keeps the
+# pinned native default ((100*1024)/BLOCK_SIZE blocks = 100k) on
+# that packaged lane only (embedded schedulers keep 300k).
+# Wrapper-only lane: a direct ``java -jar ... +RTS -xq<size>`` still
+# refuses in ``RtsFlags.parse`` (no ``-x`` case), unlike this mapping.
+_XQ_SIZE_RE = re.compile(r"-xq([0-9]+)([BbKkMmGgTtWw])?")
+_XQ_MULT = {None: 1, "B": 1, "b": 1, "K": 1024, "k": 1024,
+            "M": 1024 * 1024, "m": 1024 * 1024,
+            "G": 1024 ** 3, "g": 1024 ** 3,
+            "T": 1024 ** 4, "t": 1024 ** 4, "W": 8, "w": 8}
+_XQ_BLOCK_BYTES = 4096
+_XQ_MAX_BYTES = 2 ** 63 - 1
+
+
+def _xq_flag_bytes(flag: str) -> int:
+    """Map one GHC ``-xq<size>`` flag to block-rounded grace bytes."""
+    match = _XQ_SIZE_RE.fullmatch(flag)
+    if match is None:
+        raise Refused(f"effective {flag} control is unsupported "
+                      "by the packaged runtime")
+    # Precheck length before int(): a multi-thousand-digit token
+    # would otherwise raise a bare ValueError (the interpreter digit
+    # cap) instead of this lane's Refused. Leading zeros carry no
+    # magnitude, so strip them before the length bound (2**63-1 has
+    # 19 digits; more significant digits overflow deterministically).
+    digits = match.group(1).lstrip("0")
+    if len(digits) > 19:
+        raise Refused(f"effective {flag} control is unsupported "
+                      "by the packaged runtime")
+    nbytes = int(digits or "0") * _XQ_MULT[match.group(2)]
+    if nbytes < _XQ_BLOCK_BYTES or nbytes > _XQ_MAX_BYTES:
+        raise Refused(f"effective {flag} control is unsupported "
+                      "by the packaged runtime")
+    return (nbytes // _XQ_BLOCK_BYTES) * _XQ_BLOCK_BYTES
+
+
 def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
     """Map ``+RTS ... -RTS`` profiling controls onto JVM launch options.
 
@@ -864,7 +921,12 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
     ``-po PATH``/``-poPATH`` routes ``-Dghcjvm.rts.profOutput=PATH``
     (empty paths fail closed), ``-K<size>`` maps to
     ``-Dghcjvm.rts.stackLimit=<slots>`` (``_K_SIZE_RE`` bytes ``// 8``,
-    at least one slot; at most one ``-K`` per invocation), and ``-N2``
+    at least one slot; at most one ``-K`` per invocation),
+    ``-xq<size>`` maps to ``-Dghcjvm.rts.allocLimitGrace=<bytes>``
+    (``_XQ_SIZE_RE``; decoded bytes in ``[4096, 2**63 - 1]`` rounded
+    down to a 4096-byte block, exactly the pinned
+    ``decodeSize(..., BLOCK_SIZE, HS_INT_MAX) / BLOCK_SIZE`` grace;
+    at most one ``-xq`` per invocation), and ``-N2``
     is acknowledged-and-dropped (SMP is inherent to the scheduler), as
     are the GC tuning hints ``-G<n>``/``-A<size>`` (HotSpot owns
     collection; see the ``_GC_GENERATIONS_RE``/``_GC_ALLOC_AREA_RE``
@@ -890,6 +952,7 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
     argv = list(args)
     i, n = 0, len(argv)
     seen_k = False
+    seen_xq = False
     while i < n:
         tok = argv[i]
         i += 1
@@ -938,6 +1001,13 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
                                   "invocation; refusing")
                 seen_k = True
                 jvm_opts.append("-Dghcjvm.rts.stackLimit=" + str(_k_flag_slots(r)))
+            elif _XQ_SIZE_RE.fullmatch(r) is not None:
+                if seen_xq:
+                    raise Refused("duplicate -xq allocation-limit grace "
+                                  "in one invocation; refusing")
+                seen_xq = True
+                jvm_opts.append("-Dghcjvm.rts.allocLimitGrace="
+                                + str(_xq_flag_bytes(r)))
             elif (r == "-k" or r.startswith("-k")
                     or r == "-C" or r.startswith("-C")
                     or r.startswith("-M")

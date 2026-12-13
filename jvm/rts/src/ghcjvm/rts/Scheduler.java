@@ -618,6 +618,24 @@ public final class Scheduler implements Waker {
    */
   private volatile int configuredStackLimit = Abi.DEFAULT_STACK_LIMIT;
   /**
+   * Embedded allocation-limit grace (300 KiB): the counter reset on
+   * each allocation-limit trip for schedulers constructed through the
+   * legacy constructor and for detached fibers with no owning
+   * scheduler. The packaged {@code JarMain} lane instead supplies the
+   * pinned native default (100 KiB) or the explicit block-rounded
+   * {@code +RTS -xq<size>} grace through the configured constructor.
+   */
+  static final long EMBEDDED_ALLOC_LIMIT_GRACE = 300L * 1024L;
+
+  /**
+   * This scheduler's immutable allocation-limit grace in bytes: the
+   * counter value reset on each allocation-limit trip (pinned
+   * {@code rts/Schedule.c} {@code TSO_ALLOC_LIMIT} arm). Set once at
+   * construction; the dispatcher reads it through the tripping
+   * fiber's owning scheduler and never re-reads launch configuration.
+   */
+  final long allocLimitGrace;
+  /**
    * D-075/D-076: last main-root stack limit, shared across scheduler
    * instances (upcall schedulers are per-carrier-thread instances that never
    * see Main's --stack-limit otherwise). Updated in {@link #newRoot} for
@@ -1266,10 +1284,25 @@ public final class Scheduler implements Waker {
     return f.scheduler.enabledCapabilitiesCell;
   }
 
+  /** Legacy embedded constructor: {@link #EMBEDDED_ALLOC_LIMIT_GRACE}. */
   public Scheduler(int ncaps) {
+    this(ncaps, EMBEDDED_ALLOC_LIMIT_GRACE);
+  }
+
+  /**
+   * Configured constructor (the packaged {@code JarMain} lane): the
+   * caller supplies the already-validated allocation-limit grace in
+   * bytes; it is retained immutably for the scheduler's life. A
+   * non-positive grace refuses fail-closed.
+   */
+  Scheduler(int ncaps, long allocLimitGrace) {
     if (ncaps < 1) {
       throw new IllegalArgumentException("ncaps");
     }
+    if (allocLimitGrace <= 0) {
+      throw new IllegalArgumentException("allocLimitGrace");
+    }
+    this.allocLimitGrace = allocLimitGrace;
     // w263b-02: committed fast regime — both gates always armed.
     this.fastRuntimeAtInit = true;
     this.handoffSlotArmed = true;

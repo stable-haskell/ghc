@@ -1087,18 +1087,42 @@ public final class Main {
   /**
    * Packaged entry with an explicit stack limit in slots per lane (the
    * ``+RTS -K<size>`` lane: {@code JarMain} passes the validated
-   * {@code -Dghcjvm.rts.stackLimit} value here). A non-positive limit
-   * refuses fail-closed with {@link Abi#EXIT_LOAD} before touching the
-   * jar; the limit otherwise flows to the same explicit-stack
-   * {@link #runIo} path as {@link Abi#DEFAULT_STACK_LIMIT}.
+   * {@code -Dghcjvm.rts.stackLimit} value here) and the embedded
+   * allocation-limit grace. A non-positive limit refuses fail-closed
+   * with {@link Abi#EXIT_LOAD} before touching the jar; the limit
+   * otherwise flows to the same explicit-stack {@link #runIo} path as
+   * {@link Abi#DEFAULT_STACK_LIMIT}.
    */
   static int runPackaged(
       LazyJar lazy, String jarPath, Map<String, Object> rootId, String declaringModule,
       String profile, String[] args, int stackLimit) {
+    return runPackaged(lazy, jarPath, rootId, declaringModule, profile, args, stackLimit,
+        Scheduler.EMBEDDED_ALLOC_LIMIT_GRACE);
+  }
+
+  /**
+   * Packaged entry with an explicit stack limit and an explicit
+   * allocation-limit grace in bytes (the ``+RTS -xq<size>`` lane:
+   * {@code JarMain} passes the validated block-rounded
+   * {@code -Dghcjvm.rts.allocLimitGrace} value here, beside the stack
+   * limit). A grace below one pinned block refuses fail-closed with
+   * {@link Abi#EXIT_LOAD} before touching the jar; the grace
+   * otherwise flows to {@link #runIo} and is retained immutably by
+   * the owning scheduler.
+   */
+  static int runPackaged(
+      LazyJar lazy, String jarPath, Map<String, Object> rootId, String declaringModule,
+      String profile, String[] args, int stackLimit, long allocLimitGrace) {
     signalTerminalRequest = null;
     if (stackLimit <= 0) {
       MallocOps.flushCStdioIfNeeded();
       System.err.println("ghc-jvm: stack limit must be positive: " + stackLimit);
+      return hsExit(Abi.EXIT_LOAD);
+    }
+    if (allocLimitGrace < JarMain.ALLOC_LIMIT_GRACE_BLOCK_BYTES) {
+      MallocOps.flushCStdioIfNeeded();
+      System.err.println("ghc-jvm: allocation-limit grace must be at least one block (4096 bytes): "
+          + allocLimitGrace);
       return hsExit(Abi.EXIT_LOAD);
     }
     long fuel = Abi.DEFAULT_FUEL;
@@ -1193,7 +1217,8 @@ public final class Main {
       }
     }
     int status = runIo(
-        jarPath, entryInfo, flushInfo, fuel, stackLimit, false, false, linker, programArgv);
+        jarPath, entryInfo, flushInfo, fuel, stackLimit, false, false, linker, programArgv,
+        allocLimitGrace);
     // No delivery here: see run(). SIGNAL passes through as PENDING.
     return hsExit(status);
   }
@@ -1366,12 +1391,27 @@ public final class Main {
   static int runIo(
       String jar, Info entryInfo, Info flushInfo, long fuel, int stackLimit, boolean checking,
       boolean stats, Linker linker, ProgramArgv programArgv) {
+    return runIo(jar, entryInfo, flushInfo, fuel, stackLimit, checking, stats, linker,
+        programArgv, Scheduler.EMBEDDED_ALLOC_LIMIT_GRACE);
+  }
+
+  /**
+   * Same {@code --io} bootstrap with an explicit allocation-limit
+   * grace in bytes (the packaged {@code +RTS -xq<size>} lane: the
+   * validated value arrives beside the stack limit through
+   * {@link #runPackaged}). The grace is retained immutably by the
+   * scheduler constructed here; the legacy overload above supplies
+   * the embedded 300 KiB default.
+   */
+  static int runIo(
+      String jar, Info entryInfo, Info flushInfo, long fuel, int stackLimit, boolean checking,
+      boolean stats, Linker linker, ProgramArgv programArgv, long allocLimitGrace) {
     StartupTimings.Scope rtsInitPhase = StartupTimings.begin("rts_init");
     Scheduler s;
     Fiber f;
     try {
       try {
-        s = new Scheduler(1);
+        s = new Scheduler(1, allocLimitGrace);
       } catch (RuntimeException e) {
         MallocOps.flushCStdioIfNeeded();
         System.err.println("ghc-jvm: fault: " + e);

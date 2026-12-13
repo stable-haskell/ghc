@@ -1148,11 +1148,20 @@ public final class Dispatcher {
 
   /**
    * Cold allocation-limit breach leg of {@link #pollAsyncLocked} (See Note
-   * [Poll Cold-Arm Extraction]): resets the counter and queues the
-   * {@code allocLimit} request, exactly like the replaced inline arm.
+   * [Poll Cold-Arm Extraction]): resets the counter to the owning
+   * scheduler's immutable allocation-limit grace (the pinned
+   * {@code rts/Schedule.c} {@code TSO_ALLOC_LIMIT} reset; a detached
+   * fiber with no owning scheduler takes the embedded 300 KiB
+   * default) and queues the {@code allocLimit} request, exactly like
+   * the replaced inline arm. No launch property is re-read here: the
+   * packaged lane validated its grace in the {@code JarMain}
+   * preflight and passed it into the scheduler at construction.
    */
   private static void raiseAllocLimit(Fiber f) {
-    f.allocCounter.set(300L * 1024L);
+    Scheduler owner = f.scheduler;
+    f.allocCounter.set(owner != null
+        ? owner.allocLimitGrace
+        : Scheduler.EMBEDDED_ALLOC_LIMIT_GRACE);
     f.enqueueAsync(
         new AsyncReq(
             0L,

@@ -218,6 +218,82 @@ public final class JarMain {
     return slots;
   }
 
+  /**
+   * System property naming the packaged allocation-limit grace in
+   * bytes (the ``+RTS -xq<size>`` lane: the testsuite target wrapper
+   * maps ``-xq<size>`` to this property, block-rounded exactly like
+   * pinned {@code decodeSize(..., BLOCK_SIZE, HS_INT_MAX) / BLOCK_SIZE}).
+   * Unset keeps the pinned native default; a set value must be
+   * digits alone (blank or malformed values refuse in
+   * {@link #resolveAllocLimitGrace}).
+   */
+  static final String ALLOC_LIMIT_GRACE_PROPERTY = "ghcjvm.rts.allocLimitGrace";
+
+  /** Pinned {@code BLOCK_SIZE} (``1 << BLOCK_SHIFT``, BLOCK_SHIFT 12). */
+  static final long ALLOC_LIMIT_GRACE_BLOCK_BYTES = 4096L;
+
+  /**
+   * Resolve and validate the packaged allocation-limit grace: unset
+   * means the pinned native default {@code (100*1024) / BLOCK_SIZE}
+   * blocks, i.e. {@code 100*1024} bytes; otherwise the property must
+   * be digits alone naming a byte count in {@code [BLOCK_SIZE,
+   * HS_INT_MAX]} (HS_INT_MAX is {@code Long.MAX_VALUE} on this 64-bit
+   * model, so a larger spelling fails the parse below). The
+   * effective grace is the count rounded DOWN to a whole block,
+   * mirroring pinned {@code allocLimitGrace * BLOCK_SIZE} in
+   * {@code rts/Schedule.c}. Blank, signed, or otherwise malformed
+   * values and out-of-range counts throw fail-closed (the caller
+   * maps them to {@link Abi#EXIT_LOAD}), never a silent default.
+   * The packaged preflight calls this beside {@link #resolveStackLimit}
+   * and passes the result into {@code Main.runPackaged} like the
+   * stack limit, so the value reaches the owning scheduler at
+   * construction and no launch property is re-read on a trip.
+   * Wrapper-only lane: a direct {@code java -jar ... +RTS -xq<size>}
+   * still refuses in {@code RtsFlags.parse} (no {@code -x} case).
+   */
+  static long resolveAllocLimitGrace() {
+    String raw = System.getProperty(ALLOC_LIMIT_GRACE_PROPERTY);
+    if (raw == null) {
+      return 100L * 1024L;
+    }
+    int lo = 0;
+    int hi = raw.length();
+    while (lo < hi && raw.charAt(lo) <= ' ') {
+      lo++;
+    }
+    while (hi > lo && raw.charAt(hi - 1) <= ' ') {
+      hi--;
+    }
+    if (lo == hi) {
+      throw new IllegalStateException(
+          "REFUSED: -D" + ALLOC_LIMIT_GRACE_PROPERTY + " is blank");
+    }
+    String trimmed = (lo == 0 && hi == raw.length()) ? raw : raw.substring(lo, hi);
+    // Digits alone: signs and any other characters refuse. The parse
+    // below still refuses overlong digit strings deterministically
+    // (overflow past Long.MAX_VALUE) on this lane.
+    for (int i = 0; i < trimmed.length(); i++) {
+      char c = trimmed.charAt(i);
+      if (c < '0' || c > '9') {
+        throw new IllegalStateException(
+            "REFUSED: -D" + ALLOC_LIMIT_GRACE_PROPERTY + " is not a byte count: " + trimmed);
+      }
+    }
+    long grace;
+    try {
+      grace = Long.parseLong(trimmed);
+    } catch (NumberFormatException e) {
+      throw new IllegalStateException(
+          "REFUSED: -D" + ALLOC_LIMIT_GRACE_PROPERTY + " is not a byte count: " + trimmed);
+    }
+    if (grace < ALLOC_LIMIT_GRACE_BLOCK_BYTES) {
+      throw new IllegalStateException(
+          "REFUSED: -D" + ALLOC_LIMIT_GRACE_PROPERTY
+              + " must be at least one block (4096 bytes): " + trimmed);
+    }
+    return (grace / ALLOC_LIMIT_GRACE_BLOCK_BYTES) * ALLOC_LIMIT_GRACE_BLOCK_BYTES;
+  }
+
   /** Cold invalid-path refusal (message byte-identical to the inline throw). */
   private static IllegalStateException refuseBadPath(String what, RuntimeException e) {
     return new IllegalStateException(
@@ -418,6 +494,20 @@ public final class JarMain {
       System.err.println("ghc-jvm: " + e.getMessage());
       return Abi.EXIT_LOAD;
     }
+    // (1c) Packaged allocation-limit grace (the +RTS -xq<size> lane,
+    // beside the stack limit above): validate eagerly so a malformed
+    // -Dghcjvm.rts.allocLimitGrace property refuses fail-closed here
+    // (EXIT_LOAD, before scan/bind/dispatch) instead of surfacing
+    // late inside the dispatcher on the first allocation-limit trip.
+    // The resolved value flows into runPackaged beside the stack
+    // limit and is retained immutably by the owning scheduler.
+    long allocLimitGrace;
+    try {
+      allocLimitGrace = resolveAllocLimitGrace();
+    } catch (IllegalStateException e) {
+      System.err.println("ghc-jvm: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
     // (1d) RTS flags in pinned source order (w274-s3d): baked launch
     // properties (-Dghcjvm.rts.*, the -with-rtsopts tier) first, then
     // GHCRTS, then bracket-parse argv so only program args reach
@@ -582,7 +672,7 @@ public final class JarMain {
       NativeAssets.releasePackagedAssets(ownedDir);
       status = Main.runPackaged(
           lazy, appJarPath, rootId, declaringModule, "native",
-          progArgs.toArray(new String[0]), stackLimit);
+          progArgs.toArray(new String[0]), stackLimit, allocLimitGrace);
     } finally {
       lazy.close();
     }
