@@ -91,6 +91,11 @@ int posi_abi_version(void)
 
 int posi_install(int sig, int spi, int write_fd)
 {
+    return posi_install_with_nocldstop(sig, spi, write_fd, 0);
+}
+
+int posi_install_with_nocldstop(int sig, int spi, int write_fd, int no_cld_stop)
+{
     sigset_t block;
     sigset_t old;
     struct sigaction action;
@@ -158,7 +163,11 @@ int posi_install(int sig, int spi, int write_fd)
             action.sa_flags |= SA_RESETHAND;
         }
     }
-    /* Empty mask (the NULL-mask path); never SA_RESTART; pinned nocldstop=0. */
+    /* See rts/posix/Signals.c. Use the native flag from signal.h. */
+    if (sig == SIGCHLD && no_cld_stop != 0) {
+        action.sa_flags |= SA_NOCLDSTOP;
+    }
+    /* Empty mask (the NULL-mask path), never SA_RESTART. */
     if (sigemptyset(&action.sa_mask) != 0) {
         int e = errno;
         (void)pthread_sigmask(SIG_SETMASK, &old, NULL);

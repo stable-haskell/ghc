@@ -98,6 +98,10 @@ int posi_abi_version(void);
  */
 int posi_install(int sig, int spi, int write_fd);
 
+/* Install with the Haskell nocldstop value sampled at the call site.
+ * The original symbol remains valid for callers using its default. */
+int posi_install_with_nocldstop(int sig, int spi, int write_fd, int no_cld_stop);
+
 /*
  * Restore a previously observed DFL/IGN disposition with its EXACT flags
  * (empty mask). kind must be POSI_KIND_DFL or POSI_KIND_IGN; foreign

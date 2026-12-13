@@ -10465,6 +10465,78 @@ lowerAddrStores ctx env name args resReps
     carrierOps _ = refuseGen ("addr-store " ++ name
       ++ " carrier must be a variable")
 
+-- Note [Mutable nocldstop cell (slot nocld58)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Upstream @rts/posix/Signals.c@ declares @HsInt nocldstop = 0@
+-- (@MUTABLE@ in the pinned profile); a nonzero value makes
+-- @stg_sig_install@ OR @SA_NOCLDSTOP@ into every later @SIGCHLD@
+-- install. Pinned unix @System.Posix.Signals@ (@Signals.hsc:645@)
+-- is the only writer/reader: @peek@\\/@poke@ on
+-- @foreign import ccall "&nocldstop" :: Ptr Int@, i.e. in JSTG a
+-- @readIntOffAddr#@ \\/ @writeIntOffAddr#@ whose carrier is the
+-- literal @LabelLit "nocldstop" "data"@ at element index 0 over
+-- the exact 64-bit @HsInt@ cell. The RTS owner is
+-- @ghcjvm.rts.PosixSignalOps@: a volatile @long@ (JMM release on
+-- poke, acquire on peek and on install) behind
+-- @readNoCldstop()J@ \\/ @writeNoCldstop(J)V@, plus the OS-pinned
+-- @SIGCHLD@\\/ @SA_NOCLDSTOP@ flag helper the install leg reads.
+-- This family admits exactly that literal carrier at literal
+-- index 0 with the erased state token: the read is never folded
+-- to a constant (the cell is mutable program state) and the
+-- write never targets an immutable address (no @Addr@ carrier is
+-- materialised). Every other carrier stays with
+-- 'lowerAddrLoads' \\/ 'lowerAddrStores' ('Nothing' here).
+
+-- | Lower @readIntOffAddr#@ \\/ @writeIntOffAddr#@ over the
+-- literal @nocldstop@ data cell only. 'Nothing' outside the
+-- family; @Just (refuseGen ...)@ for a malformed in-family call.
+-- On success a read leaves one @long@, a write leaves [].
+lowerNoCldstop :: MCtx -> LEnv -> String -> [MstgArg] -> [String]
+             -> Maybe (GenM [COp])
+lowerNoCldstop ctx env name args resReps
+  | name `notElem` ["readIntOffAddr#", "writeIntOffAddr#"] = Nothing
+  | not (isNoCldCarrier (headDef args)) = Nothing
+  | otherwise = Just $ do
+      _ <- checkReps
+      case args of
+        [carrier, idx, st] | name == "readIntOffAddr#" -> do
+          _ <- checkCarrier carrier
+          _ <- checkIndex idx
+          _ <- checkState st
+          pure [CInvokeStatic "ghcjvm/rts/PosixSignalOps"
+                  "readNoCldstop" "()J"]
+        [carrier, idx, val, st] | name == "writeIntOffAddr#" -> do
+          _ <- checkCarrier carrier
+          _ <- checkIndex idx
+          _ <- checkState st
+          valOps <- lowerWArg ctx env val
+          pure (valOps ++ [CInvokeStatic "ghcjvm/rts/PosixSignalOps"
+                  "writeNoCldstop" "(J)V"])
+        _ -> refuseGen ("nocldstop " ++ name ++ " arity: want "
+          ++ (if name == "readIntOffAddr#" then "3" else "4")
+          ++ ", saw " ++ show (length args))
+  where
+    headDef [] = MLitArg (NumberLit "int" "0")
+    headDef (a : _) = a
+    isNoCldCarrier (MLitArg (LabelLit "nocldstop" _)) = True
+    isNoCldCarrier _ = False
+    wantReps = if name == "readIntOffAddr#" then ["int"] else []
+    checkReps
+      | resReps == wantReps = pure ()
+      | otherwise = refuseGen ("nocldstop " ++ name ++ " result reps "
+          ++ show resReps ++ ": want " ++ show wantReps)
+    checkCarrier (MLitArg (LabelLit "nocldstop" "data")) = pure ()
+    checkCarrier _ = refuseGen ("nocldstop " ++ name
+      ++ " carrier is not the nocldstop data label")
+    checkIndex (MLitArg (NumberLit "int" raw))
+      | wordLitValue "int" raw == Right 0 = pure ()
+    checkIndex _ = refuseGen ("nocldstop " ++ name
+      ++ " index must be the literal Int# 0 (sole HsInt element)")
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen ("nocldstop " ++ name
+          ++ " state argument is not the erased State# token")
+
 -- Note [Stateful HsArray primops]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The @GHC.Internal.ArrayArray@ wrappers (@newArrayArray#@ and kin)
@@ -11508,6 +11580,27 @@ lowerForeignWait ctx env op args reps = case op of
               ++ [ CInvokeStatic "ghcjvm/rts/FdWaitOps" "fdReadySafe"
                      "(Lghcjvm/rts/Fiber;JJJ)I" ])
       _ -> refuseGen ("foreign-wait fdReady arity: want 5, saw "
+        ++ show (length args))
+  -- ccall safe static unlinkat(int32, addr, int32, void#) -> int32
+  -- (directory System.Directory.Internal.Posix.c_unlinkat /
+  -- removePathAt1) into SafeIoOps.unlinkatSafe(Fiber,J,Addr,J)I;
+  -- int32 dirfd/flags ride the long word lane, the RTS stages the
+  -- int32 result in f.w[0]. The capi safe directory utimensat /
+  -- fstatat / fchmodat wrappers are outside this family.
+  MForeignStatic "ccall" "safe" "unlinkat" True -> Just $ do
+    _ <- checkRes ["int32"]
+    case args of
+      [dirfdArg, pathArg, flagsArg, stArg] -> do
+        _ <- checkState stArg
+        dirfdOps <- wordOps "dirfd" "int32" dirfdArg
+        pathOps <- addrVarOps pathArg
+        flagsOps <- wordOps "flags" "int32" flagsArg
+        statusTail
+          (clearBank ++ installFrame ++ [CLoadRef 1] ++ dirfdOps ++ pathOps
+            ++ [ CCheckCast "ghcjvm/rts/Addr" ] ++ flagsOps
+            ++ [ CInvokeStatic "ghcjvm/rts/SafeIoOps" "unlinkatSafe"
+                   "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;J)I" ])
+      _ -> refuseGen ("foreign-wait unlinkat arity: want 4, saw "
         ++ show (length args))
   MForeignStatic conv "safe" label True
     | Just (meth, name) <- lookup (conv, label) safeIoTable -> Just $ do
@@ -12799,7 +12892,8 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
     token : rest | primStateToken env token -> select (reverse rest)
     _ -> refuseGen ("foreign call " ++ label ++ " missing state token")
   where
-    table = foreignUnixPaths ++ foreignUnixEnv ++ foreignUnixFiles ++ foreignUnixLink
+    table = foreignUnixDirs ++ foreignUnixGroups ++ foreignUnixTty ++ foreignUnixChange
+         ++ foreignUnixPaths ++ foreignUnixEnv ++ foreignUnixFiles ++ foreignUnixLink
          ++ foreignUnixChild ++ foreignUnixConfig ++ foreignUnixPriority ++ foreignUnixPty
          ++ foreignIpe ++ foreignCaps ++ foreignWaitPid ++ foreignLogFlush ++ foreignFcntlAddr
          ++ foreignFloating ++ foreignDebug ++ foreignFiles ++ foreignStat ++ foreignSystem
@@ -12907,6 +13001,40 @@ foreignUnixChild =
   , RtsCall "ccall" "unsafe" "terminateProcess"
       [RtsLong "int32"] (Just (RtsInt "int32"))
       "DirectoryAndProcessOps" "terminateProcess"
+  ]
+
+-- Pinned unix-2.8.8.0 capi unsafe legs over 'PosixFileChangeOps'
+-- (slot times58): @c_utimes@ @(CString,Ptr CTimeVal)@ is
+-- @[addr,addr] -> [int32]@ (@utimes (Addr,Addr)int@; the times operand
+-- may be the pinned null address), @c_futimes@ @(CInt,Ptr CTimeVal)@
+-- is @[int32,addr] -> [int32]@ (fd on the @RtsLong "int32"@ lane as in
+-- @__hscore_ftruncate@), and the three @c_truncate@
+-- @(CString,COff)@ spellings are @[addr,int64] -> [int32]@
+-- (@truncate (Addr,long)int@; COff is off_t, int64 on LP64).
+-- @c_lutimes@ is deliberately absent: 'foreignUnixFiles' already
+-- covers it over @PosixFdOps.lutimes@.
+foreignUnixChange :: [RtsCall]
+foreignUnixChange =
+  [ RtsCall "capi" "unsafe"
+      "ghczuwrapperZC2ZCunixzm2zi8zi8zi0ZCSystemziPosixziFilesziCommonZCutimes"
+      [RtsAddr, RtsAddr]
+      (Just (RtsInt "int32")) "PosixFileChangeOps" "utimes"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziFilesziCommonZCfutimes"
+      [RtsLong "int32", RtsAddr]
+      (Just (RtsInt "int32")) "PosixFileChangeOps" "futimes"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziFilesZCtruncate"
+      [RtsAddr, RtsLong "int64"]
+      (Just (RtsInt "int32")) "PosixFileChangeOps" "truncate"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziFilesziByteStringZCtruncate"
+      [RtsAddr, RtsLong "int64"]
+      (Just (RtsInt "int32")) "PosixFileChangeOps" "truncate"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziFilesziPosixStringZCtruncate"
+      [RtsAddr, RtsLong "int64"]
+      (Just (RtsInt "int32")) "PosixFileChangeOps" "truncate"
   ]
 
 -- Pinned unix-2.8.8.0 capi legs over 'PosixTimesOps' (slot statclock54):
@@ -13243,6 +13371,25 @@ foreignUnixPriority =
       (Just (RtsInt "int32")) "PosixPriorityOps" "nice"
   ]
 
+-- Pinned unix-2.8.8.0 ccall unsafe getgroups leg over
+-- 'PosixGroupsOps.getgroups' (slot groups58):
+-- @foreign import ccall unsafe "getgroups"@
+-- @c_getgroups :: CInt -> Ptr CGid -> IO CInt@, called only by
+-- @getGroups@ first as @(0, nullPtr)@ to size the list and then into
+-- an @allocaArray ngroups@ buffer behind @throwErrnoIfMinus1_@
+-- (pinned JSTG: args int32/addr behind the state token, result rep
+-- int32). The Java leg binds the real libc symbol through
+-- @PosixLibcLookup.candidates@ with errno capture and a bounded
+-- writable span of @size * 4@ bytes (zero-count NULL at size zero);
+-- it only reads the supplementary groups. The pinned @setgroups@
+-- setter is deliberately absent and stays refused.
+foreignUnixGroups :: [RtsCall]
+foreignUnixGroups =
+  [ RtsCall "ccall" "unsafe" "getgroups"
+      [RtsInt "int32", RtsAddr] (Just (RtsInt "int32"))
+      "PosixGroupsOps" "getgroups"
+  ]
+
 foreignIdentity :: [RtsCall]
 foreignIdentity =
   [ RtsCall "ccall" "unsafe" "getuid" []
@@ -13462,6 +13609,53 @@ lowerForeignGcCalls _ctx env op args reps
       , CIReturn
       ]
 
+-- | The unix-2.8.8.0 directory-stream legs (slot dirlower58), each
+-- pinned @unsafe@ in ff48.tsv with result reps from final54.tsv:
+-- the three @capi@ @opendir@ wrappers (@System.Posix.Directory@,
+-- @.ByteString@, @.PosixPath@) and the @System.Posix.Directory.Common@
+-- @fdopendir@ capi wrapper, each @(addr|int32,void#) -> [addr]@ via
+-- @PosixDirOps@; @closedir@ @(addr,void#) -> [int32]@;
+-- @telldir@ @(addr,void#) -> [int64]@ (CLong rides the long lane);
+-- @rewinddir@ @(addr,void#) -> []@ and @seekdir@
+-- @(addr,int64,void#) -> []@; and the @__hscore_*@ entry legs
+-- @__hscore_readdir@ @(addr,addr,void#) -> [int32]@,
+-- @__hscore_d_name@ @(addr,void#) -> [addr]@, @__hscore_d_type@
+-- @(addr,void#) -> [int8]@ (signed CChar) and @__hscore_free_dirent@
+-- @(addr,void#) -> []@. No @safe@ twins occur in the pinned corpus,
+-- so none is admitted. The integrator wires this table into
+-- 'lowerRtsCall'; this definition alone does not dispatch.
+foreignUnixDirs :: [RtsCall]
+foreignUnixDirs =
+  [ RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziDirectoryZCopendir"
+      [RtsAddr] (Just RtsAddr) "PosixDirOps" "opendir"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziDirectoryziByteStringZCopendir"
+      [RtsAddr] (Just RtsAddr) "PosixDirOps" "opendir"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziDirectoryziPosixPathZCopendir"
+      [RtsAddr] (Just RtsAddr) "PosixDirOps" "opendir"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziDirectoryziCommonZCfdopendir"
+      [RtsLong "int32"] (Just RtsAddr) "PosixDirOps" "fdopendir"
+  , RtsCall "ccall" "unsafe" "closedir" [RtsAddr]
+      (Just (RtsInt "int32")) "PosixDirOps" "closedir"
+  , RtsCall "ccall" "unsafe" "rewinddir" [RtsAddr]
+      Nothing "PosixDirOps" "rewinddir"
+  , RtsCall "ccall" "unsafe" "seekdir" [RtsAddr, RtsLong "int64"]
+      Nothing "PosixDirOps" "seekdir"
+  , RtsCall "ccall" "unsafe" "telldir" [RtsAddr]
+      (Just (RtsLong "int64")) "PosixDirOps" "telldir"
+  , RtsCall "ccall" "unsafe" "__hscore_readdir" [RtsAddr, RtsAddr]
+      (Just (RtsInt "int32")) "PosixDirOps" "readdir"
+  , RtsCall "ccall" "unsafe" "__hscore_d_name" [RtsAddr]
+      (Just RtsAddr) "PosixDirOps" "dName"
+  , RtsCall "ccall" "unsafe" "__hscore_d_type" [RtsAddr]
+      (Just (RtsInt "int8")) "PosixDirOps" "dType"
+  , RtsCall "ccall" "unsafe" "__hscore_free_dirent" [RtsAddr]
+      Nothing "PosixDirOps" "freeDirent"
+  ]
+
 foreignSeek :: [RtsCall]
 foreignSeek =
   [ RtsCall "capi" "unsafe"
@@ -13590,6 +13784,38 @@ foreignUnixPty =
       (Just (RtsInt "int32")) "PosixTermOps" "tcsetattr"
   ]
 
+-- | The unix-2.8.8.0 terminal-control legs (slot tty58):
+-- @ccall unsafe "tcgetpgrp" :: CInt -> IO CPid@ and
+-- @ccall unsafe "tcsetpgrp" :: CInt -> CPid -> IO CInt@
+-- (@CPid = CInt@) from @System.Posix.Terminal.Common@, plus the
+-- @capi unsafe "termios.h tcflow"@ (ZC0 wrapper),
+-- @capi unsafe "termios.h tcflush"@ (ZC1) and
+-- @capi unsafe "termios.h tcsendbreak"@ (ZC3), each
+-- @CInt -> CInt -> IO CInt@. Every lane rides the int32 lane
+-- (@(I)I@ / @(II)I@) of 'PosixTerminalControlOps'. No @safe@
+-- shape, no @capi@ twin of the two @ccall@ labels, and no plain
+-- (unmangled) @capi@ spelling occurs for these five in the
+-- pinned corpus; each stays refused.
+foreignUnixTty :: [RtsCall]
+foreignUnixTty =
+  [ RtsCall "ccall" "unsafe" "tcgetpgrp" [RtsInt "int32"]
+      (Just (RtsInt "int32")) "PosixTerminalControlOps" "tcgetpgrp"
+  , RtsCall "ccall" "unsafe" "tcsetpgrp" [RtsInt "int32", RtsInt "int32"]
+      (Just (RtsInt "int32")) "PosixTerminalControlOps" "tcsetpgrp"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziTerminalziCommonZCtcflow"
+      [RtsInt "int32", RtsInt "int32"]
+      (Just (RtsInt "int32")) "PosixTerminalControlOps" "tcflow"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziTerminalziCommonZCtcflush"
+      [RtsInt "int32", RtsInt "int32"]
+      (Just (RtsInt "int32")) "PosixTerminalControlOps" "tcflush"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC3ZCunixzm2zi8zi8zi0ZCSystemziPosixziTerminalziCommonZCtcsendbreak"
+      [RtsInt "int32", RtsInt "int32"]
+      (Just (RtsInt "int32")) "PosixTerminalControlOps" "tcsendbreak"
+  ]
+
 foreignTerminal :: [RtsCall]
 foreignTerminal =
   [ RtsCall "ccall" "unsafe" "__hscore_icanon" [] (Just (RtsInt "int32")) "PosixTermOps" "icanon"
@@ -13633,7 +13859,7 @@ statePrimop ctx env (MPrimOp name) args reps =
      <|> use lowerTraceOps <|> use lowerMoreCopies
      <|> use lowerBoxedTransfers <|> use lowerByteTransfers
      <|> use lowerStateTVars <|> use lowerStateMutVars <|> use lowerPointerEq
-     <|> use lowerAddrMath <|> use lowerAddrLoads
+     <|> use lowerAddrMath <|> use lowerNoCldstop <|> use lowerAddrLoads
      <|> use lowerMaskQuery <|> use lowerInt64Ops
      <|> use lowerAddrStores
      <|> use lowerUnsafeThaw <|> use lowerByteResize <|> use lowerTouchOps

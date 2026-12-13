@@ -51,9 +51,9 @@ import java.lang.invoke.MethodHandle;
  * (a full pipe reports {@code EAGAIN} loudly as a lost signal, never
  * silently).
  *
- * <p>The C library implements exactly that shape: {@code posi_install}
- * blocks, builds the action (empty mask, no {@code SA_RESTART}, pinned
- * {@code nocldstop=0} so no {@code SA_NOCLDSTOP}), installs, restores the
+ * <p>The C library implements that shape via {@code posi_install_with_nocldstop}
+ * blocks, builds the action (empty mask, no {@code SA_RESTART}, sampling
+ * {@code nocldstop} for the next {@code SIGCHLD} install), installs, restores the
  * mask, and reports {@code 0}/{@code -1} (plus the installed-but-failed
  * code when the disposition is installed but the mask restore fails).
  * {@link #install} records the SPI in {@link SignalHandlerStore} after the
@@ -224,7 +224,7 @@ public final class PosixSignalOps {
   /** Frozen libposixsignal symbols, dispatch order. */
   private static final String[] POSI_NAMES = {
     "posi_abi_version",
-    "posi_install",
+    "posi_install_with_nocldstop",
     "posi_restore",
     "posi_describe",
     "posi_mask_snapshot",
@@ -268,7 +268,7 @@ public final class PosixSignalOps {
     return new FunctionDescriptor[] {
       FunctionDescriptor.of(ValueLayout.JAVA_INT),
       FunctionDescriptor.of(
-          ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
+          ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
       FunctionDescriptor.of(
           ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT),
       FunctionDescriptor.of(
@@ -455,6 +455,31 @@ public final class PosixSignalOps {
       return 0400;
     }
     throw refuseOsFlag(os, "O_NOCTTY");
+  }
+
+  /**
+   * The mutable {@code nocldstop} cell (slot nocld58): upstream
+   * {@code HsInt nocldstop = 0} in {@code rts/posix/Signals.c}, written
+   * only by pinned unix {@code setStoppedChildFlag} via {@code poke} and
+   * read by {@code queryStoppedChildFlag} and by {@code stg_sig_install}
+   * (nonzero ORs {@code SA_NOCLDSTOP} into later {@code SIGCHLD}
+   * installs). Exactly 64-bit {@code HsInt}: every bit pattern
+   * round-trips. {@code volatile} supplies the JMM edge native plain
+   * memory lacks: the poke release-publishes, peek and install acquire,
+   * so a write on one Haskell thread is visible to the next peek/install
+   * with no lock and no stale read. Initialised to 0 (no
+   * {@code SA_NOCLDSTOP}), matching upstream.
+   */
+  private static volatile long nocldstopCell;
+
+  /** Peeks the {@code nocldstop} {@code HsInt} (acquire read). */
+  public static long readNoCldstop() {
+    return nocldstopCell;
+  }
+
+  /** Pokes the {@code nocldstop} {@code HsInt} (release write). */
+  public static void writeNoCldstop(long value) {
+    nocldstopCell = value;
   }
 
   /**
@@ -872,7 +897,7 @@ public final class PosixSignalOps {
       }
       try (Arena arena = Arena.ofConfined()) {
         MemorySegment state = arena.allocate(ERRNO_LAYOUT);
-        int rc = (int) posi(binding, POSI_INSTALL).invokeExact(state, sig, spi, writeFd);
+        int rc = (int) posi(binding, POSI_INSTALL).invokeExact(state, sig, spi, writeFd, nocldstopCell != 0L ? 1 : 0);
         if (rc == INSTALLED_RESTORE_FAILED) {
           // B3 I/O hot-path cold outlining: the installed-but-failed arm
           // rides recordRestoreFailed so install stays under C2

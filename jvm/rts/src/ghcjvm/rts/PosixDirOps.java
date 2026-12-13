@@ -8,6 +8,10 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -17,9 +21,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * JDK Foreign Function &amp; Memory API (INV-FFI-001), bound lazily per
  * symbol through {@link PosixLibcLookup#candidates()} with
  * {@code captureCallState("errno")} exactly like {@link PosixTimesOps}.
- * No {@code readdir} leg yet: this slice owns the stream handle and its
- * cursor navigation only, and retains the per-stream lock the future
- * {@code readdir} integration must synchronize on.
+ * The {@code readdir} leg (slot direntry58) holds the retained
+ * per-stream lock across the native {@code readdir_r} downcall and the
+ * bounded copy of the borrowed native entry, then publishes an owned
+ * copy through the caller's out-cell; the native {@code DIR*} and the
+ * native borrowed {@code dirent*} never escape (see below).
  *
  * <p>Pinned unix-2.8.8.0 rows served (labels and result reps verified
  * against ff48.tsv / final54.tsv; Haskell declarations in
@@ -48,7 +54,51 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>{@code ccall unsafe} {@code seekdir}: {@code (addr,int64,void#)
  *       -> []}; {@code c_seekdir :: Ptr CDir -> CLong -> IO ()}. CLong
  *       is int64 on both pinned LP64 profiles.</li>
+ *   <li>{@code ccall unsafe} {@code __hscore_readdir}:
+ *       {@code (addr,addr,void#) -> [int32]}; {@code c_readdir ::
+ *       Ptr CDir -> Ptr (Ptr CDirent) -> IO CInt} (pinned
+ *       {@code HsUnix.c}). This leg calls libc {@code readdir} under
+ *       the stream lock (the lock makes plain {@code readdir} safe on
+ *       every profile, where the C {@code readdir_r} branch exists
+ *       only to avoid that race), returns {@code 0} with a non-null
+ *       out-cell on an entry, {@code 0} with a null out-cell at
+ *       end-of-stream (the {@code readdir_r} branch of
+ *       {@code __hscore_readdir}; the pinned Haskell
+ *       {@code readDirStreamWithPtr} accepts both this and the
+ *       glibc {@code -1} branch), and {@code -1} with the captured
+ *       errno published on a native error or interruption. EOF
+ *       preserves the errno cell exactly, so after the caller's
+ *       {@code resetErrno} a {@code 0}/null result reads as EOF,
+ *       matching {@code HsUnix.c}.</li>
+ *   <li>{@code ccall unsafe} {@code __hscore_d_name}:
+ *       {@code (addr,void#) -> [addr]}; {@code d_name ::
+ *       Ptr CDirent -> IO CString} returns {@code d->d_name}.</li>
+ *   <li>{@code ccall unsafe} {@code __hscore_d_type}:
+ *       {@code (addr,void#) -> [int8]}; {@code d_type ::
+ *       Ptr CDirent -> IO CChar} returns {@code d->d_type} as a
+ *       signed {@code CChar} (sign-extended Java {@code byte}).</li>
+ *   <li>{@code ccall unsafe} {@code __hscore_free_dirent}:
+ *       {@code (addr,void#) -> []}; {@code c_freeDirEnt ::
+ *       Ptr CDirent -> IO ()}. {@code HsUnix.c} frees only on the
+ *       {@code readdir_r} branch (a no-op otherwise, and
+ *       {@code free(NULL)} on null); this leg owns the copy, so it
+ *       closes the copy, treats the null address as that no-op, and
+ *       refuses a double free loudly.</li>
  * </ul>
+ *
+ * <p>Dirent layout: {@code offsetof(struct dirent, d_name)} comes
+ * from {@link PosixLibcLookup#dNameOffsetFor} (21 Darwin, 19 Linux;
+ * unknown OS refuses, never guesses); {@code d_type} is the byte
+ * immediately before it on both pinned profiles (20 Darwin, 18
+ * Linux). The owned copy is sized for the platform maximum at {@code d_name} bytes
+ * (255-byte {@code NAME_MAX} plus NUL) with the {@code d_type} byte
+ * at its offset and the name bytes plus NUL at {@code d_name}; a
+ * native entry with no NUL inside that bound refuses fail-closed
+ * instead of scanning unbounded native storage. The native entry
+ * is copied while the stream lock is held, before any subsequent
+ * {@code readdir} can invalidate its borrowed storage, and neither
+ * the native {@code DIR*} nor the native entry pointer is ever
+ * returned or wrapped in a guest {@link Addr}.
  *
  * <p>Ownership model (opaque Addr-backed handles):
  * <ul>
@@ -124,7 +174,11 @@ public final class PosixDirOps {
         FunctionDescriptor.ofVoid(ValueLayout.ADDRESS)),
     SEEKDIR(
         "seekdir",
-        FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG));
+        FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG)),
+    READDIR(
+        "readdir_r",
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS,
+            ValueLayout.ADDRESS, ValueLayout.ADDRESS));
 
     final String symbol;
     final FunctionDescriptor descriptor;
@@ -208,13 +262,15 @@ public final class PosixDirOps {
   /**
    * One live directory stream: the guest-visible Addr-backed envelope,
    * the retained native {@code DIR*} (never exposed), the per-stream
-   * lock every operation (and the future {@code readdir}) must hold
+   * lock every operation (and {@code readdir}) must hold
    * across its downcall, and the closed flag guarded by that lock.
    */
   private static final class DirStream {
     final Object lock = new Object();
     final NativeSegment envelope;
     final MemorySegment dirPtr;
+    /** Owned dirent copies handed out by {@link #readdir}; guarded by {@link #lock}. */
+    final Set<NativeSegment> liveDirents = new HashSet<>();
     boolean closed;
 
     DirStream(NativeSegment envelope, MemorySegment dirPtr) {
@@ -230,6 +286,158 @@ public final class PosixDirOps {
   /** Live stream count (balance probe for checks; package-visible). */
   static int liveStreamCountForTest() {
     return STREAMS.size();
+  }
+
+  // The pinned Darwin dirent has a 1024-byte d_name. Linux has 256.
+  private static int maxNameBytes(int offset) {
+    return offset == 21 ? 1023 : 255;
+  }
+
+  /** One live owned dirent copy and the stream that produced it. */
+  private static final class DirEntRecord {
+    final NativeSegment segment;
+    final DirStream stream;
+
+    DirEntRecord(NativeSegment segment, DirStream stream) {
+      this.segment = segment;
+      this.stream = stream;
+    }
+  }
+
+  /** Copy identity -> live record. Entries exist only between readdir and freeDirent/closedir. */
+  private static final ConcurrentHashMap<NativeSegment, DirEntRecord> DIRENTs =
+      new ConcurrentHashMap<>();
+
+  /** Live dirent count (balance probe for checks; package-visible). */
+  static int liveDirentCountForTest() {
+    return DIRENTs.size();
+  }
+
+  /** Host {@code offsetof(struct dirent, d_name)}; refuses on an unknown OS. */
+  private static int dNameOffset(String what) {
+    String os = System.getProperty("os.name", "");
+    int offset = PosixLibcLookup.dNameOffsetFor(os);
+    if (offset < 0) {
+      throw new IllegalStateException(
+          "REFUSED: PosixDirOps " + what + " has no d_name offset for os.name=" + os);
+    }
+    return offset;
+  }
+
+  /** Strict pre-downcall resolution of a guest dirent copy (token must be 0). */
+  private static DirEntRecord resolveEntry(Addr entry, String what, int nameOff) {
+    if (entry == null) {
+      throw refuseHandle(what, "with null Addr entry");
+    }
+    if (entry.profile() != Addr.Profile.NATIVE) {
+      throw refuseHandle(what, "entry is not a NATIVE Addr");
+    }
+    if (entry.token != 0L) {
+      throw refuseHandle(what, "opaque dirent handle token must be 0, have " + entry.token);
+    }
+    if (!(entry.owner instanceof NativeSegment seg)) {
+      throw refuseHandle(what, "owner is not a NativeSegment");
+    }
+    if (seg.isClosed()) {
+      throw refuseHandle(what, "dirent owner closed");
+    }
+    long expected = (long) nameOff + maxNameBytes(nameOff) + 1L;
+    if (seg.byteSize() != expected) {
+      throw refuseHandle(what, "dirent size " + seg.byteSize() + " is not " + expected);
+    }
+    DirEntRecord record = DIRENTs.get(seg);
+    if (record == null) {
+      throw refuseHandle(what, "unknown or already-freed directory entry");
+    }
+    return record;
+  }
+
+  /** Locked re-check that a dirent copy is still live (caller holds the stream lock). */
+  private static void checkEntryLocked(DirEntRecord record, String what) {
+    if (record.stream.closed) {
+      throw refuseHandle(what, "owning directory stream already closed");
+    }
+    if (record.segment.isClosed()) {
+      throw refuseHandle(what, "dirent owner closed");
+    }
+    if (DIRENTs.get(record.segment) != record) {
+      throw refuseHandle(what, "unknown or already-freed directory entry");
+    }
+  }
+
+  /** Pre-downcall validation of the caller's out-cell: a full 8-byte writable span. */
+  private static NativeSegment validateOut(Addr out, String what) {
+    if (out == null) {
+      throw refuseHandle(what, "with null Addr output cell");
+    }
+    if (out.profile() != Addr.Profile.NATIVE) {
+      throw refuseHandle(what, "output cell is not a NATIVE Addr");
+    }
+    if (!(out.owner instanceof NativeSegment seg) || seg.isClosed()) {
+      throw refuseHandle(what, "output cell owner closed or missing");
+    }
+    long offset = out.token;
+    long size = seg.byteSize();
+    if (offset < 0L || offset > size - 8L) {
+      throw new IllegalStateException(
+          "REFUSED: PosixDirOps " + what + " output cell span "
+              + Long.toUnsignedString(offset)
+              + "+8 over segment of " + size);
+    }
+    if (seg.segment().isReadOnly()) {
+      throw refuseHandle(what, "output cell owner is read-only");
+    }
+    out.refuseIfLiftedIntersect("PosixDirOps " + what, offset, 8L);
+    return seg;
+  }
+
+  private static void publishOut(NativeSegment outSeg, long cellOff, NativeSegment copy) {
+    NativePointerStoreOps.writeAddrOffAt(outSeg.addr(cellOff), 0L,
+        copy == null ? Addr.nullAddr() : copy.addr(0L));
+  }
+
+  /**
+   * Copies one borrowed native entry into a fresh owned segment while
+   * the caller holds the stream lock. The name scan is bounded to
+   * {@code maxNameBytes(nameOff) + 1} bytes at {@code d_name}; a missing NUL
+   * inside that bound refuses fail-closed.
+   */
+  private static NativeSegment copyEntry(MemorySegment nativeEntry, int nameOff, int typeOff) {
+    byte[] name = new byte[maxNameBytes(nameOff) + 1];
+    int len = -1;
+    for (int i = 0; i <= maxNameBytes(nameOff); i++) {
+      byte b = nativeEntry.get(ValueLayout.JAVA_BYTE, (long) nameOff + i);
+      name[i] = b;
+      if (b == 0) {
+        len = i;
+        break;
+      }
+    }
+    if (len < 0) {
+      throw new IllegalStateException(
+          "REFUSED: PosixDirOps readdir native entry name has no NUL within "
+              + (maxNameBytes(nameOff) + 1) + " bytes");
+    }
+    NativeSegment copy = new NativeSegment((long) nameOff + maxNameBytes(nameOff) + 1L);
+    copy.setByte(typeOff, nativeEntry.get(ValueLayout.JAVA_BYTE, (long) typeOff));
+    for (int i = 0; i < len; i++) {
+      copy.setByte((long) nameOff + i, name[i]);
+    }
+    copy.setByte((long) nameOff + len, (byte) 0);
+    return copy;
+  }
+
+  /** Invalidates every live dirent copy of a consumed stream (caller holds its lock). */
+  private static void invalidateLiveDirentsLocked(DirStream stream) {
+    if (stream.liveDirents.isEmpty()) {
+      return;
+    }
+    List<NativeSegment> live = new ArrayList<>(stream.liveDirents);
+    stream.liveDirents.clear();
+    for (NativeSegment seg : live) {
+      DIRENTs.remove(seg);
+      closeEnvelopeQuietly(seg);
+    }
   }
 
   /**
@@ -503,6 +711,7 @@ public final class PosixDirOps {
       } catch (Throwable t) {
         throw failed("closedir", t);
       } finally {
+        invalidateLiveDirentsLocked(stream);
         closeEnvelopeQuietly(stream.envelope);
       }
     }
@@ -602,6 +811,143 @@ public final class PosixDirOps {
       } catch (Throwable t) {
         throw failed("seekdir", t);
       }
+    }
+  }
+
+  /**
+   * {@code int __hscore_readdir(DIR* dirp, struct dirent** out)}
+   * ({@code ccall unsafe}: {@code (addr,addr,void#) -> [int32]}).
+   * Holds the stream lock across the native {@code readdir_r} downcall
+   * and the bounded copy in {@link #copyEntry}, registers the owned
+   * copy, and publishes it as a pointer cell in the caller's out-cell
+   * (the cell {@code peek}/{@code readAddrOffAddr#} reads). Returns
+   * {@code 0} with a non-null cell on an entry and {@code 0} with a
+   * null cell at EOF (errno cell preserved exactly, so a caller that
+   * reset errno reads EOF as {@code 0}/null per {@code HsUnix.c});
+   * a native null with a non-zero capture publishes that errno and
+   * returns {@code -1}, as does an interrupted downcall after
+   * publishing {@code EINTR}. Null, non-NATIVE, closed, fabricated,
+   * or tampered stream handles and short/read-only/lifted output
+   * cells refuse loudly before any downcall, errno untouched. Copy
+   * failures close the fresh copy and refuse without publishing.
+   */
+  @SuppressWarnings("restricted")
+  public static int readdir(Addr dir, Addr out) {
+    int nameOff = dNameOffset("readdir");
+    int typeOff = nameOff - 1;
+    DirStream stream = resolve(dir, "readdir");
+    NativeSegment outSeg = validateOut(out, "readdir");
+    long cellOff = out.token;
+    synchronized (stream.lock) {
+      checkUsableLocked(stream, "readdir");
+      if (outSeg.isClosed()) {
+        throw refuseHandle("readdir", "output cell owner closed");
+      }
+      MethodHandle h = opHandle(Op.READDIR);
+      // Note [Bounded native directory records]
+      // On the two pinned LP64 ABIs readdir_r writes into a caller-owned
+      // dirent. Allocate its fixed size plus a complete name, as in
+      // HsUnix.c. Only this bounded allocation can be read here. The
+      // returned pointer is used solely for an identity or NULL check.
+      NativeSegment copy;
+      try (Arena arena = Arena.ofConfined()) {
+        MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+        boolean darwin = nameOff == 21;
+        long bytes = (darwin ? 1048L : 280L) + maxNameBytes(nameOff) + 1L;
+        MemorySegment entry = arena.allocate(bytes, 8L);
+        MemorySegment result = arena.allocate(ValueLayout.ADDRESS);
+        int rc = (int) h.invokeExact(state, stream.dirPtr, entry, result);
+        long returned = result.get(ValueLayout.ADDRESS, 0L).address();
+        if (rc != 0 || returned == 0L) {
+          publishOut(outSeg, cellOff, null);
+          // HsUnix uses the reentrant convention on Darwin. On glibc
+          // it returns -1 on NULL, with the caller's reset errno at EOF.
+          if (rc != 0) {
+            DeviceErrno.set(rc);
+          }
+          return darwin ? rc : -1;
+        }
+        if (returned != entry.address()) {
+          throw refuseHandle("readdir", "unexpected native record pointer");
+        }
+        copy = copyEntry(entry, nameOff, typeOff);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        DeviceErrno.set(DeviceErrno.EINTR);
+        publishOut(outSeg, cellOff, null);
+        return -1;
+      } catch (IllegalStateException e) {
+        throw e;
+      } catch (Throwable t) {
+        throw failed("readdir", t);
+      }
+      try {
+        DirEntRecord record = new DirEntRecord(copy, stream);
+        DIRENTs.put(copy, record);
+        stream.liveDirents.add(copy);
+        publishOut(outSeg, cellOff, copy);
+      } catch (RuntimeException | Error e) {
+        DIRENTs.remove(copy);
+        stream.liveDirents.remove(copy);
+        closeEnvelopeQuietly(copy);
+        throw e;
+      }
+      return 0;
+    }
+  }
+
+  /**
+   * {@code char* __hscore_d_name(struct dirent* d)} ({@code ccall
+   * unsafe}: {@code (addr,void#) -> [addr]}). Returns the owned
+   * copy's {@code d_name} address (same owner, host offset); the
+   * native borrowed name pointer never escapes. Unknown, freed,
+   * drifted, wrong-size, or stream-closed entries refuse loudly.
+   */
+  public static Addr dName(Addr entry) {
+    int nameOff = dNameOffset("dName");
+    DirEntRecord record = resolveEntry(entry, "dName", nameOff);
+    synchronized (record.stream.lock) {
+      checkEntryLocked(record, "dName");
+      return record.segment.addr((long) nameOff);
+    }
+  }
+
+  /**
+   * {@code char __hscore_d_type(struct dirent* d)} ({@code ccall
+   * unsafe}: {@code (addr,void#) -> [int8]}). Returns the owned
+   * copy's {@code d_type} byte widened from Java {@code byte}, i.e.
+   * the signed {@code CChar} value sign-extended into the int lane.
+   * Unknown, freed, drifted, wrong-size, or stream-closed entries
+   * refuse loudly.
+   */
+  public static int dType(Addr entry) {
+    int nameOff = dNameOffset("dType");
+    DirEntRecord record = resolveEntry(entry, "dType", nameOff);
+    synchronized (record.stream.lock) {
+      checkEntryLocked(record, "dType");
+      return record.segment.getByte((long) nameOff - 1L);
+    }
+  }
+
+  /**
+   * {@code void __hscore_free_dirent(struct dirent* d)}
+   * ({@code ccall unsafe}: {@code (addr,void#) -> []}). Closes the
+   * owned copy exactly once under the owning stream's lock; the
+   * null address is the {@code free(NULL)} no-op of {@code HsUnix.c}.
+   * A double free or any unknown, drifted, or stream-closed entry
+   * refuses loudly instead of closing twice.
+   */
+  public static void freeDirent(Addr entry) {
+    if (entry == Addr.nullAddr()) {
+      return;
+    }
+    int nameOff = dNameOffset("freeDirent");
+    DirEntRecord record = resolveEntry(entry, "freeDirent", nameOff);
+    synchronized (record.stream.lock) {
+      checkEntryLocked(record, "freeDirent");
+      DIRENTs.remove(record.segment, record);
+      record.stream.liveDirents.remove(record.segment);
+      closeEnvelopeQuietly(record.segment);
     }
   }
 }
