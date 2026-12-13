@@ -426,14 +426,14 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
     # (partial/older batch lacking the defining wrappers below)
     # suppressed rebuild forever and refused at link as "not in the
     # program". Quoted-binder markers name wrappers defined in the
-    # pinned sources (TVar `newTVar`/`readTVar`, Posix.Files
+    # pinned sources (TVar `modifyTVar`/`stateTVar`, Posix.Files
     # `getFileStatus`, Files.Common `fileSize`, System.Directory
     # `createDirectory`/`getDirectoryContents`, System.Process
-    # `readProcess`, System.Process.Posix `createProcess`); fresh
+    # `readProcess`/`createProcess`, Posix `createProcess_Internal`); fresh
     # full-batch documents define them, so healthy trees stay a no-op.
     "stm-2.5.3.1": [
-        ("stm-2.5.3.1_Control.Concurrent.STM.TVar.jstg.json", '"name":"newTVar"'),
-        ("stm-2.5.3.1_Control.Concurrent.STM.TVar.jstg.json", '"name":"readTVar"'),
+        ("stm-2.5.3.1_Control.Concurrent.STM.TVar.jstg.json", '"name":"modifyTVar"'),
+        ("stm-2.5.3.1_Control.Concurrent.STM.TVar.jstg.json", '"name":"stateTVar"'),
     ],
     "unix-2.8.8.0": [
         ("unix-2.8.8.0_System.Posix.Files.jstg.json", '"name":"getFileStatus"'),
@@ -453,7 +453,8 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
     ],
     "process-1.6.29.0": [
         ("process-1.6.29.0_System.Process.jstg.json", '"name":"readProcess"'),
-        ("process-1.6.29.0_System.Process.Posix.jstg.json", '"name":"createProcess"'),
+        ("process-1.6.29.0_System.Process.jstg.json", '"name":"createProcess"'),
+        ("process-1.6.29.0_System.Process.Posix.jstg.json", '"name":"createProcess_Internal"'),
     ],
     # `filepath-1.5.4.0` / `os-string-2.0.8` (ospath45): directory's
     # `System.Directory.Internal.Common`/`System.OsPath` importers
@@ -783,6 +784,24 @@ def _batch_rebuild_units(
     return set(stale) | {
         spec[1] for spec in missing if _is_batch_unit(spec[1])
     }
+
+
+def _check_sync_definitions(doc: object) -> None:
+    """STM reexports the primitive TVar wrappers from the pinned boot library."""
+    owner = "GHC.Internal.Conc.Sync"
+    missing = {"newTVar", "readTVar"}
+    try:
+        for group in doc["bindings"]:
+            if group["kind"] != "bind":
+                continue
+            for bind in group["binds"]:
+                ident = bind["binder"]["id"]
+                if ident["module"] == owner and ident["entity"] == "binding":
+                    missing.discard(ident["name"])
+    except (TypeError, KeyError) as exc:
+        raise ValueError(f"invalid boot bindings in {owner}") from exc
+    if missing:
+        raise ValueError(f"missing boot bindings in {owner}: {sorted(missing)}")
 
 
 def _stale_batch_units(closure_dir: Path) -> set[str]:
@@ -2100,6 +2119,10 @@ def ensure_testsuite_closure(build: Path | None = None,
                 except (OSError, ValueError):
                     doc = None
                 name = _doc_module_name(doc) if doc is not None else None
+                if driver == "exe-ghc" and (
+                        name == "GHC.Internal.Conc.Sync" or
+                        p.name == "GHC.Internal.Conc.Sync.jstg.json"):
+                    _check_sync_definitions(doc)
                 # An unparseable/unreadable boot document still names its
                 # module by file stem (true for every real boot doc):
                 # excluding the spec here keeps it rebuildable instead
