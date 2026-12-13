@@ -6,6 +6,10 @@ package ghcjvm.rts;
  * plus the GHC.Conc.Signal handler-table store (Goal 0028 signal CAF), plus the two
  * IO-manager-thread slots below (distinct native keys from the event-manager slots).
  *
+ * <p>Also the four libHSghc slots (FastString table and the three
+ * {@code GHC.Utils.GlobalVars} booleans), {@code LibHSghc*} keys in the same
+ * pinned {@code Globals.c} enum, reached through {@link HsVarsStore}.
+ *
  * <p>Mirrors the pinned native semantics of {@code rts/Globals.c} (rev {@code 2c2ebfa8},
  * lines 75-102): {@code getOrSet} installs the FIRST NONZERO pointer, returns the WINNER
  * identity to every caller, and does NOT free losers; {@code exitGlobalStore} (lines 61-72)
@@ -26,6 +30,10 @@ public final class RuntimeGlobalStore {
   private static final RuntimeGlobalStore SIGNAL = new RuntimeGlobalStore();
   private static final RuntimeGlobalStore EVENT_IO = new RuntimeGlobalStore();
   private static final RuntimeGlobalStore TIMER_IO = new RuntimeGlobalStore();
+  private static final RuntimeGlobalStore FAST_STRING_TABLE = new RuntimeGlobalStore();
+  private static final RuntimeGlobalStore GLOBAL_HAS_PPR_DEBUG = new RuntimeGlobalStore();
+  private static final RuntimeGlobalStore GLOBAL_HAS_NO_DEBUG_OUTPUT = new RuntimeGlobalStore();
+  private static final RuntimeGlobalStore GLOBAL_HAS_NO_STATE_HACK = new RuntimeGlobalStore();
 
   /** The system event-manager thread slot. */
   public static RuntimeGlobalStore systemEventThread() {
@@ -69,6 +77,26 @@ public final class RuntimeGlobalStore {
    */
   public static RuntimeGlobalStore systemTimerIOManagerThread() {
     return TIMER_IO;
+  }
+
+  /** The libHSghc FastString-table slot ({@code LibHSghcFastStringTable} key). */
+  public static RuntimeGlobalStore libHSghcFastStringTable() {
+    return FAST_STRING_TABLE;
+  }
+
+  /** The {@code v_unsafeHasPprDebug} slot ({@code LibHSghcGlobalHasPprDebug} key). */
+  public static RuntimeGlobalStore libHSghcGlobalHasPprDebug() {
+    return GLOBAL_HAS_PPR_DEBUG;
+  }
+
+  /** The {@code v_unsafeHasNoDebugOutput} slot ({@code LibHSghcGlobalHasNoDebugOutput} key). */
+  public static RuntimeGlobalStore libHSghcGlobalHasNoDebugOutput() {
+    return GLOBAL_HAS_NO_DEBUG_OUTPUT;
+  }
+
+  /** The {@code v_unsafeHasNoStateHack} slot ({@code LibHSghcGlobalHasNoStateHack} key). */
+  public static RuntimeGlobalStore libHSghcGlobalHasNoStateHack() {
+    return GLOBAL_HAS_NO_STATE_HACK;
   }
 
   private StableTable.StablePtr winner;

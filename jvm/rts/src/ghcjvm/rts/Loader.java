@@ -225,6 +225,7 @@ public final class Loader extends ClassLoader {
       "ghcjvm/rts/SafeIoOps",
       "ghcjvm/rts/EventManagerStore",
       "ghcjvm/rts/IOManagerThreadStore",
+      "ghcjvm/rts/HsVarsStore",
       "ghcjvm/rts/SavedTermiosStore",
       "ghcjvm/rts/MallocOps",
       "ghcjvm/rts/PosixStatFieldsOps",
