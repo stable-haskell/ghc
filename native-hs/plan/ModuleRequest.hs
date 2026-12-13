@@ -1004,6 +1004,15 @@ encodeBinding binding = PObj $ case mbKind binding of
   -- programmer error on an unvalidated request, like 'expectInfo'.
   LM.KindBottomCaf ->
     error "ModuleRequest.kind: bottom CAF kind is not a plan binding kind"
+  -- A forwarding claim is only meaningful in a class-bound link record.
+  -- Keep the marker even on an unvalidated plan, so its encoding cannot
+  -- round-trip to an ordinary function or crash on a missing body.
+  LM.KindForwardFunction ->
+    [ ("forwarded", PBool True)
+    , ("id", encodeIdentity (mbId binding))
+    , ("kind", PStr "function")
+    , ("refs", PArr (map encodeIdentity (mbRefs binding)))
+    ]
 
 -- | Partial field accessors below are total on validated requests:
 -- the decoder only builds the matching shape per kind, and
@@ -1075,6 +1084,8 @@ bindingKeys kind = case kind of
   -- marker at decode, so this arm refuses like 'expectInfo'.
   LM.KindBottomCaf ->
     error "ModuleRequest.kind: bottom CAF kind is not a plan binding kind"
+  -- A plan function never accepts the manifest-only forwarded key.
+  LM.KindForwardFunction -> bindingKeys LM.KindFunction
 
 optWord :: String -> [(String, JVal)] -> String -> Either String (Maybe Integer)
 optWord ctx kvs key = case lookup key kvs of
@@ -1281,6 +1292,7 @@ forbidRefusedKind :: String -> ModuleBinding -> Either String ()
 forbidRefusedKind ctx binding = case mbKind binding of
   LM.KindRefused -> Left (ctx ++ ": refused kind prohibited under full coverage")
   LM.KindBottomCaf -> Left (ctx ++ ": bottom CAF kind is not a plan binding kind")
+  LM.KindForwardFunction -> Left (ctx ++ ": forwarded function kind is not a plan binding kind")
   _ -> Right ()
 
 -- | Imports are external: an import must not reference the request
@@ -1443,6 +1455,12 @@ validateBinding r providedIds importIds binding = do
     -- refuses here instead of aliasing to the ordinary CAF arm.
     LM.KindBottomCaf ->
       Left (ctx ++ ": bottom CAF kind is not a plan binding kind")
+    -- 'LM.KindForwardFunction' is a manifest link kind, not a plan
+    -- input: no plan wire or producer yields it, so a hand-built
+    -- forwarded row refuses here instead of aliasing to the
+    -- ordinary function arm (which would drop the marker).
+    LM.KindForwardFunction ->
+      Left (ctx ++ ": forwarded function kind is not a plan binding kind")
   -- The full identity binds to the embedded plan: unit, module, name
   -- and namespace must agree, and the plan hashes to the request.
   case mbBody binding of
@@ -1566,6 +1584,10 @@ validateBodyAlt r providedIds importIds alt = do
         (Left (ctx ++ ": thunk alternative needs zero arity"))
       unless (null (rbaArgSpells alt))
         (Left (ctx ++ ": thunk alternative needs no formal spells"))
+    -- A forwarded row is a link-only kind, never an alternative
+    -- carrier: refuse explicitly rather than by the generic arm.
+    (LM.KindForwardFunction, _) ->
+      Left (ctx ++ ": forwarded function kind is not a plan binding kind")
     _ -> Left (ctx ++ ": alternative kind disagrees with the binding row")
   unless (rbaInfoIndex alt == fromInteger (rbaLabel alt))
     (Left (ctx ++ ": alternative infos index disagrees with its label"))

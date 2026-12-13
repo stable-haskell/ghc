@@ -505,13 +505,18 @@ data CollectionGeometry = CollectionGeometry
 -- them at the seam boundary.
 collectionPlacements :: ModuleRequest -> Either String [CollectionMethod]
 collectionPlacements req = do
-  -- 'LM.KindBottomCaf' is a manifest link kind, not a plan input: a
-  -- hand-built bottom row refuses at this seam explicitly, plan-less
-  -- or not, instead of being filtered out by 'hasCarrier' or aliased
-  -- to the ordinary CAF placement below.
-  mapM_ (\binding -> unless (mbKind binding /= LM.KindBottomCaf)
-    (Left ("collection placement (" ++ LM.prettyIdentity (mbId binding)
-      ++ "): bottom CAF kind is not a plan binding kind"))) (mrBindings req)
+  -- 'LM.KindBottomCaf' and 'LM.KindForwardFunction' are manifest
+  -- link kinds, not plan inputs: a hand-built bottom or forwarded
+  -- row refuses at this seam explicitly, plan-less or not, instead
+  -- of being filtered out by 'hasCarrier' or aliased to the
+  -- ordinary CAF\/function placements below (which would drop the
+  -- @dead_end@\/@forwarded@ marker).
+  mapM_ (\binding -> case mbKind binding of
+    LM.KindBottomCaf -> Left ("collection placement (" ++ LM.prettyIdentity (mbId binding)
+      ++ "): bottom CAF kind is not a plan binding kind")
+    LM.KindForwardFunction -> Left ("collection placement (" ++ LM.prettyIdentity (mbId binding)
+      ++ "): forwarded function kind is not a plan binding kind")
+    _ -> Right ()) (mrBindings req)
   methods <- mapM placement [binding | binding <- mrBindings req, hasCarrier binding]
   let keys = map (LM.identityKey . cmBinding) methods
   unless (hasNoDupsOnSet id keys)
@@ -540,6 +545,7 @@ collectionPlacements req = do
         LM.KindFunction -> Right Function
         LM.KindCaf -> Right Thunk
         LM.KindBottomCaf -> Left (ctx ++ ": bottom CAF kind is not a plan binding kind")
+        LM.KindForwardFunction -> Left (ctx ++ ": forwarded function kind is not a plan binding kind")
         _ -> Left (ctx ++ ": placement needs a planned function or CAF kind")
       geo <- case mbKind binding of
         LM.KindFunction -> case mbArgReps binding of
@@ -547,6 +553,7 @@ collectionPlacements req = do
           Nothing -> Left (ctx ++ ": function placement needs formal spellings")
         LM.KindCaf -> Right cafBankGeometry
         LM.KindBottomCaf -> Left (ctx ++ ": bottom CAF kind is not a plan binding kind")
+        LM.KindForwardFunction -> Left (ctx ++ ": forwarded function kind is not a plan binding kind")
         _ -> Left (ctx ++ ": placement needs a planned function or CAF kind")
       pure (CollectionMethod ident label kind geo)
 
@@ -1992,6 +1999,7 @@ routedForbidRefused :: String -> ModuleBinding -> Either String ()
 routedForbidRefused ctx binding = case mbKind binding of
   LM.KindRefused -> Left (ctx ++ ": refused kind prohibited under full coverage")
   LM.KindBottomCaf -> Left (ctx ++ ": bottom CAF kind is not a plan binding kind")
+  LM.KindForwardFunction -> Left (ctx ++ ": forwarded function kind is not a plan binding kind")
   _ -> Right ()
 
 routedValidateImport :: ModuleRequest -> LM.Import -> Either String ()
@@ -2125,6 +2133,11 @@ validateRoutedBinding doc geo placed providedIds importIds r binding = do
     -- refuse explicitly instead of aliasing to the ordinary CAF arm.
     LM.KindBottomCaf ->
       Left (ctx ++ ": bottom CAF kind is not a plan binding kind")
+    -- 'LM.KindForwardFunction' is likewise a link-only kind:
+    -- refuse explicitly instead of aliasing to the ordinary
+    -- function arm (which would drop the @forwarded@ marker).
+    LM.KindForwardFunction ->
+      Left (ctx ++ ": forwarded function kind is not a plan binding kind")
   case (mbKind binding, mbBody binding) of
     -- A plan-less REF binding still pins its module-global label
     -- against the actual placement: exactly one placed entry, and the

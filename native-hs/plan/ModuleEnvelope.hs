@@ -3520,6 +3520,23 @@ encodeBinding binding = PObj $ case LM.bindingKind binding of
     , ("label", PInt (expectNum "label" (LM.bindingLabel binding)))
     , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
     ]
+  -- A forwarded function is a produced link row: it encodes
+  -- exactly as 'LM.KindFunction' plus @forwarded@:true, mirroring
+  -- 'LM.bindingToJVal'. Plain function rows keep the legacy wire
+  -- with no such key, and the marker is never dropped by aliasing
+  -- to the ordinary function arm. (Forwarded rows are refused as
+  -- plan inputs in 'ModuleRequest'; envelopes only ever carry
+  -- produced rows.)
+  LM.KindForwardFunction ->
+    [ ("arg_reps", PArr (map PStr (expectList "arg_reps" (LM.bindingArgReps binding))))
+    , ("arity", PInt (expectNum "arity" (LM.bindingArity binding)))
+    , ("forwarded", PBool True)
+    , ("id", encodeIdentity (LM.bindingId binding))
+    , ("kind", PStr "function")
+    , ("label", PInt (expectNum "label" (LM.bindingLabel binding)))
+    , ("refs", PArr (map encodeIdentity (LM.bindingRefs binding)))
+    ]
+    ++ maybeField "result_reps" (fmap (PArr . map PStr) (LM.bindingResultReps binding))
   LM.KindStatic ->
     [ ("id", encodeIdentity (LM.bindingId binding))
     , ("kind", PStr "static")
