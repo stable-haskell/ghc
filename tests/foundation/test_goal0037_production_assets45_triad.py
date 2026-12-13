@@ -29,6 +29,14 @@ def native_key_file() -> tuple[str, str]:
          ("Linux", "arm64"): ("linux-aarch64", "libposixsignal.so")}
     if h not in m: raise unittest.SkipTest(f"unsupported host {h}")
     return m[h]
+SYMBOLS = ("posi_abi_version", "posi_install_with_nocldstop", "posi_restore",
+           "posi_describe", "posi_mask_snapshot", "posi_lost_eagain", "posi_lost_error")
+def write_fake_nm(path: Path) -> None:
+    # Test-only nm: fixture libraries are bytes, not real objects, so the
+    # production symbol gate must see the required exports via PATH.
+    pre = "_" if platform.system() == "Darwin" else ""
+    body = "".join(f'printf "0000000000000000 T {pre}{s}\\n"\n' for s in SYMBOLS)
+    path.write_text("#!/bin/sh\n" + body); path.chmod(0o755)
 def tree_snapshot(d: Path) -> dict[str, str]:
     return {str(p.relative_to(d)): sha256(p) for p in sorted(d.rglob("*")) if p.is_file()}
 class Fixture:
@@ -54,14 +62,18 @@ class Fixture:
             p = self.pinned / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(f"fixture license {rel}\n")
+        self.bin = self.tmp / "fakebin-nm"; self.bin.mkdir()
+        write_fake_nm(self.bin / "nm")
 
     def run(self, extra=(), env=None) -> subprocess.CompletedProcess:
         args = ["bash", str(SCRIPT), "--build-root", str(self.build_root),
                 "--bcprov-jar", str(self.bcprov), "--bcprov-sha256", self.bcprov_sha,
                 "--native-asset", str(self.native), "--ghc-pinned-src", str(self.pinned),
                 *extra]
+        merged = {**os.environ, **(env or {})}
+        merged["PATH"] = f"{self.bin}:{merged.get('PATH', os.environ['PATH'])}"
         return subprocess.run(args, capture_output=True, text=True,
-                              env={**os.environ, **(env or {})}, timeout=60)
+                              env=merged, timeout=60)
 
     @property
     def stage(self) -> Path:

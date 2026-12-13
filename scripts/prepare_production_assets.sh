@@ -6,7 +6,8 @@
 # compiler; the only build legs are the existing rts-build-fast target
 # (when no RTS classes are supplied) and build_native_assets.sh (when
 # no native asset is supplied). Fail closed on any missing input or
-# hash mismatch; a failed run leaves any prior stage untouched.
+# hash mismatch or missing required libposixsignal exported symbol
+# (bounded host nm, names only); a failed run leaves prior stage untouched.
 # On success prints export-ready env for the four production inputs.
 set -euo pipefail
 
@@ -104,6 +105,43 @@ case "${HOST_OS}/${HOST_ARCH}" in
   Linux/aarch64|Linux/arm64) NATIVE_KEY="linux-aarch64"; NATIVE_FILE="libposixsignal.so" ;;
   *) fail "unsupported host for native assets: ${HOST_OS}/${HOST_ARCH}" ;;
 esac
+
+# --- signal-library ABI gate (PosixSignalOps POSI_NAMES) ---
+# A stale libposixsignal can be hash-consistent with native.json yet lack
+# symbols the RTS binds eagerly (e.g. posi_install_with_nocldstop), so
+# verify exported names with the bounded host nm before staging. Names
+# only; the library is never executed. Darwin nm prefixes symbols with
+# '_' and may list undefined references ('U'); Linux may suffix '@@ver'.
+check_signal_symbols() { # FILE must define every required posi_* symbol
+  local file="$1"
+  local nm_out="" normalized="" sym=""
+  command -v nm >/dev/null 2>&1 \
+    || fail "nm not found on PATH (required to verify exported symbols of ${file}); refusing"
+  case "$HOST_OS" in
+    Darwin)
+      nm_out="$(timeout 15 nm -gU "$file" 2>/dev/null | head -n 100000)" \
+        || fail "nm -gU failed for signal library: ${file}; refusing"
+      ;;
+    Linux)
+      nm_out="$(timeout 15 nm -D --defined-only "$file" 2>/dev/null | head -n 100000)" \
+        || fail "nm -D --defined-only failed for signal library: ${file}; refusing"
+      ;;
+    *) fail "unsupported host for signal symbol check: ${HOST_OS}" ;;
+  esac
+  normalized="$(printf '%s\n' "$nm_out" | awk -v host="$HOST_OS" '
+    NF >= 3 && $(NF - 1) == "T" {
+      n = $NF
+      if (host == "Darwin") {
+        if (!sub(/^_/, "", n)) next
+      } else sub(/@@.*/, "", n)
+      if (n ~ /^posi_/) print n
+    }')"
+  for sym in posi_abi_version posi_install_with_nocldstop posi_restore \
+             posi_describe posi_mask_snapshot posi_lost_eagain posi_lost_error; do
+    printf '%s\n' "$normalized" | grep -qx "$sym" \
+      || fail "signal library ${file} missing required exported symbol ${sym} (stale or incompatible libposixsignal); refusing"
+  done
+}
 
 # --- pinned inputs (validate before any build or staging mutation) ---
 [ -n "$GHC_PINNED_SRC_ARG" ] || GHC_PINNED_SRC_ARG="$GHC_PINNED_SRC_DEFAULT"
@@ -213,6 +251,7 @@ else
   [ "$(sha256_of "$BUILT_PATH")" = "$BUILT_SHA" ] || fail "native builder sha256 mismatch for ${BUILT_PATH}"
   cp "$BUILT_PATH" "${TREE}/nativedir/native/${NATIVE_KEY}/${NATIVE_FILE}"
 fi
+check_signal_symbols "${TREE}/nativedir/native/${NATIVE_KEY}/${NATIVE_FILE}"
 NATIVE_SHA256="$(sha256_of "${TREE}/nativedir/native/${NATIVE_KEY}/${NATIVE_FILE}")"
 [ -s "${TREE}/nativedir/native/${NATIVE_KEY}/${NATIVE_FILE}" ] || fail "staged native asset is empty"
 printf '{"schema":1,"assets":[{"path":"native/%s/%s","sha256":"%s","role":"signal"}]}' \
