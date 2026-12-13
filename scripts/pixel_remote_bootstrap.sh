@@ -7,8 +7,13 @@
 # Single entrypoint for remote Mac pixel runs (darwin-3/4/5). Run this ON the
 # remote checkout (typically via `scripts/remote_ssh.sh <host> ...`), or
 # locally against any checkout: it sanitizes the environment, resolves the
-# pinned GHC 9.14 toolchain, stages the boot-archive + bound native receipt,
-# and hands off to `scripts/pixel.sh`.
+# pinned GHC 9.14 toolchain, and on jar lanes stages the Goal 0037
+# production assets (fresh stage1 exe:ghc + matched libdir, production
+# boot jar, unified install under --install-prefix) before handing off
+# to `scripts/pixel.sh`. The legacy stage_receipt workflow (Java
+# compiler/validator/RTS fast builds, prepare-demo-stage, the retired
+# prepare-boot-archive native receipt and native-cli installs) is gone:
+# those targets are retired and can only fail or mint fake receipts.
 #
 # Usage:
 #   pixel_remote_bootstrap.sh --variant <v> --way <w> [--out-dir DIR]
@@ -26,6 +31,12 @@
 #   GHC_PKG    explicit ghc-pkg (verified: must report 9.14, never 9.8.4)
 #   GHC_SRC    extracted GHC source tree (verified: configure.ac or VERSION,
 #              never a *-raw-src checkout)
+#   EXE_GHC / GHC_JVM_EXE_GHC
+#              already-built Goal 0037 stage1 exe:ghc (jar lanes; else
+#              <prefix>/goal0037/stage1/ghc, then <.build>/goal0037/stage1/ghc)
+#   GHC_LIBDIR / GHC_JVM_GHC_LIBDIR
+#              pinned GHC libdir matched against the stage1 exe (else the
+#              exe's own --print-libdir, validated)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,7 +64,7 @@ usage: pixel_remote_bootstrap.sh --variant <v> --way <w> [--out-dir DIR] [--pref
   variant: temurin-jar | graal-jar | stock | stock-stable-ghc | ghc-ng-ncg | ghc-ng-llvm
   way:     normal | opt | optasm | optllvm | O1 | O2 | prof | profasm | profthreaded | threaded1 | threaded2 | threaded2_O2 | ghci | ghci-opt
   shard:   optional K/N (1-based, 1 <= K <= N) forwarded as `-- --shard K/N` to pixel.sh for 3-Mac sharded sweeps; heap defaults to JAVA_TOOL_OPTIONS=-Xmx4g
-  defaults: --prefix .build, --install-prefix /private/tmp/ghc-jvm-install-<variant>-<way>, --timeout-s 21600 (6h cap), daemon ON (ghcd speedup)
+  defaults: --prefix .build, --install-prefix /private/tmp/ghc-jvm-install-<variant>-<way>.<unique>, --timeout-s 21600 (6h cap), daemon ON (ghcd speedup)
   host-agnostic: --snapshot-from defaults to the first /private/tmp/d{3,4,5}-boot-snap carrying validation-receipt.json + bootlib.index.json;
     the checkout defaults to the first live /private/tmp/jvm-ghc-d{3,4,5}-clean (or /tmp/...) repo; ${PREFIX}/frontend auto-links to the newest /nix/store/*-ghc-jvm-frontend-0.1
 EOF
@@ -188,12 +199,18 @@ stop_stale_daemons() {
 stop_stale_daemons
 
 [[ -n "${OUT_DIR}" ]] || OUT_DIR="pixel-out/${VARIANT}"
-[[ -n "${INSTALL_PREFIX}" ]] || INSTALL_PREFIX="/private/tmp/ghc-jvm-install-${VARIANT}-${WAY}"
+if [[ -z "${INSTALL_PREFIX}" ]]; then
+  INSTALL_PREFIX="/private/tmp/ghc-jvm-install-${VARIANT}-${WAY}"
+  if [[ "${VARIANT}" == *-jar && "${DRY_RUN}" != 1 ]]; then
+    # Never write through a previous run's installation or symlinks.
+    INSTALL_PREFIX="$(mktemp -d "${INSTALL_PREFIX}.XXXXXX")" || fail "cannot reserve fresh install prefix"
+  fi
+fi
 
 # ---- Environment sanitization: stale PYTHONPATH breaks nix python ----
 # (No module named 'rpds.rpds' / missing jsonschema from a leaked host env).
 # When already inside nix develop ($IN_NIX_SHELL), nix's own PYTHONPATH provides
-# jsonschema and friends for stage_receipt, so preserve it cleanly.
+# jsonschema and friends for the production stage makes, so preserve it cleanly.
 if [[ -z "${IN_NIX_SHELL:-}" ]]; then
   if [[ -n "${PYTHONPATH:-}" ]]; then
     log "unsetting stale PYTHONPATH before entering nix develop"
@@ -501,7 +518,7 @@ unset _nix_raw _nix_resolved
 # login `bash -lc` invokes macOS /etc/profile path_helper, moving
 # /sbin:/usr/bin ahead of /nix/store/*-coreutils-*/bin on PATH, so plain
 # `command -v sha256sum` picks /sbin/sha256sum and
-# `make prepare-boot-archive` fails closed ("not the pinned Nix coreutils").
+# `make prepare-boot-archive-data` fails closed ("not the pinned Nix coreutils").
 # When sha256sum resolves outside /nix/store/*, prefer the Nix coreutils
 # binary (PATH scan for *coreutils*, else store glob) and move its bin/ to
 # the FRONT of PATH so validator and make subprocesses inherit it.
@@ -569,7 +586,7 @@ unset _sha_default
 # import them: `prepare-demo: validator python cannot import jsonschema`.
 # Prefer the Nix python3.12 binary whenever the default is not one, pin it
 # via exported PYTHON, and pass PYTHON= explicitly to every stage make so
-# `make prepare-demo-stage` (Makefile `PYTHON ?= python3`) cannot fall back
+# the stage makes (Makefile `PYTHON ?= python3`) cannot fall back
 # to the Apple python. Seams: PIXEL_PYTHON (explicit override, wins over
 # everything), PIXEL_PYTHON_STORE_GLOB (default store glob).
 if [[ -n "${PIXEL_PYTHON:-}" ]]; then
@@ -747,7 +764,7 @@ fi
 # resolves to SIP-gated Apple /usr/bin/make: the bare-SSH handoff re-enters
 # `nix develop --offline` through a login shell where macOS path_helper moves
 # /usr/bin ahead of the devShell store bins. Resolve one explicit non-SIP
-# make here and export it BEFORE stage_receipt and the `nix develop`
+# make here and export it BEFORE the production stage makes and the `nix develop`
 # handoff (the graal-jar `bash -c` wrapper re-exports it inside the shell),
 # so every downstream `entry_resolve_make` takes the explicit path.
 # Explicit $MAKE wins when it exists, is executable, and is not SIP-gated
@@ -859,8 +876,10 @@ fi
 # When --snapshot-from is omitted, probe the per-host boot snapshots and take
 # the first carrying BOTH validation-receipt.json AND bootlib.index.json.
 # Candidates lacking the receipt are skipped, never selected; when none
-# qualifies, SNAPSHOT_FROM stays empty and `make prepare-demo-stage` falls
-# back to DEMO_BOOTLIB_SEED_LIST. Seam: PIXEL_SNAPSHOT_CANDIDATES.
+# qualifies, SNAPSHOT_FROM stays empty. The snapshot now feeds only the
+# boot-epoch comparison and the legacy frontend link; jar-lane staging
+# builds fresh production boot docs via production-boot-jar.
+# Seam: PIXEL_SNAPSHOT_CANDIDATES.
 if [[ -z "${SNAPSHOT_FROM}" ]]; then
   SNAPSHOT_CANDIDATES="${PIXEL_SNAPSHOT_CANDIDATES:-/private/tmp/d3-boot-snap:/private/tmp/d4-boot-snap:/private/tmp/d5-boot-snap}"
   IFS=':' read -ra SNAPSHOT_DIRS <<< "${SNAPSHOT_CANDIDATES}"
@@ -1006,8 +1025,8 @@ ensure_frontend_link() {
   return 0
 }
 
-# ---- Idempotent boot-archive + bound native receipt staging ----
-# Read-only receipt prefixes fail cleanup with `Permission denied`, so grant
+# ---- Goal 0037 production staging (jar lanes) ----
+# Read-only staged prefixes fail cleanup with `Permission denied`, so grant
 # owner-write before any re-staging (chmod -R u+w is a no-op when absent).
 # Bare-SSH staging (job-1639 RCA) must re-enter `nix develop`: outside a Nix
 # shell, both `--repo-sync-bundle` AND bare `PIXEL_AUTO_STORE_DISCOVER=1`
@@ -1027,46 +1046,234 @@ run_stage_make() {
   fi
 }
 
-# TH-support staging note (w271-s1a): the snapshot carries only the 207
-# boot docs, so referenced ghc-internal TH ref-docs (Syntax/Lib/Lift) are
-# absent here. Staging them via refresh_boot_archive.py --stage-th-support
-# would rewrite boot-archive.jar/manifest after prepare-boot-archive
-# minted the bound native receipt, breaking that binding; instead this
-# bootstrap warn-not-fails and build_testsuite_closure_jar.py
-# warns-and-proceeds by default (it refuses only under
-# --require-th-support / $GHC_JVM_REQUIRE_TH_SUPPORT=1, e.g. a dedicated
-# --stage-th-support validation run). Already-staged TH docs are silent.
-stage_th_support() {
-  local _idx="${PREFIX}/boot-archive/bootlib.index.json"
-  if [[ -f "${_idx}" ]] && ! grep -q "GHC.Internal.TH.Syntax" "${_idx}" 2>/dev/null; then
-    log "warning: ghc-internal TH support docs not staged (207-doc boot snapshot); closure-jar builds warn-and-proceed without TH ref-docs (stage manually via refresh_boot_archive.py --stage-th-support)"
+# Production toolchain resolution (Goal 0037 cutover): jar lanes consume
+# the already-built stage1 exe:ghc plus its matched pinned libdir, the
+# production boot jar and the install-unified assets -- never the retired
+# Java compiler toolchain or its Python launcher. Resolution mirrors
+# scripts/install_unified.sh (explicit EXE_GHC/GHC_JVM_EXE_GHC, else
+# <prefix>/goal0037/stage1/ghc, else <.build>/goal0037/stage1/ghc;
+# explicit GHC_LIBDIR/GHC_JVM_GHC_LIBDIR must agree and must match the
+# exe's --print-libdir). An explicitly named exe/libdir that is missing
+# or mismatched always fails closed. A missing default exe fails closed
+# only on a real (hard) run: --dry-run stays hermetic and merely reports
+# <missing>. Hard runs additionally freshness-check the exe against
+# native-hs (same rule pixel.sh applies via entry_check_stage1_exe_fresh)
+# and require an absolute --install-prefix (install_unified.sh refuses
+# relative PREFIX). No secret values are logged: paths only.
+PROD_EXE_GHC=""
+PROD_GHC_LIBDIR=""
+PROD_BUILD_ROOT_ABS=""
+
+_prod_repo_root() {
+  git rev-parse --show-toplevel 2>/dev/null || pwd
+}
+
+_prod_abs_path() {
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s/%s\n' "$(pwd)" "$1" ;;
+  esac
+}
+
+_prod_resolve_exe() {
+  local p="$1" t="" d="" i=0
+  [[ -f "$p" ]] || return 1
+  while [[ -L "$p" ]]; do
+    [[ "$i" -lt 40 ]] || return 1
+    i=$((i + 1))
+    t="$(readlink "$p" 2>/dev/null || true)"
+    [[ -n "$t" ]] || return 1
+    case "$t" in
+      /*) p="$t" ;;
+      *) p="$(dirname "$p")/${t}" ;;
+    esac
+  done
+  [[ -f "$p" && -x "$p" && -s "$p" ]] || return 1
+  d="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" || return 1
+  printf '%s/%s\n' "$d" "$(basename "$p")"
+}
+
+_prod_valid_libdir() {
+  local d="$1" c=""
+  [[ -d "$d" && -s "$d/settings" && -d "$d/package.conf.d" ]] || return 1
+  c="$(cd "$d" 2>/dev/null && pwd -P)" || return 1
+  [[ -n "$(find "$c/package.conf.d" -mindepth 1 -maxdepth 1 -print 2>/dev/null | head -n 1)" ]] || return 1
+  printf '%s\n' "$c"
+}
+
+# Share the exact same source and frontend checks as the final handoff.
+_prod_exe_fresh() {
+  local REPO; REPO="$(_prod_repo_root)"
+  # shellcheck source=scripts/_entrypoint_common.sh
+  source "${SCRIPT_DIR}/_entrypoint_common.sh"
+  entry_check_stage1_exe_fresh "$1"
+}
+
+resolve_production_toolchain() {
+  local hard="$1" explicit="" cand="" root=""
+  local lib_explicit="${GHC_LIBDIR:-}" lib_jvm="${GHC_JVM_GHC_LIBDIR:-}"
+  local chosen="" printed="" pc="" ca="" cb=""
+  PROD_EXE_GHC=""
+  PROD_GHC_LIBDIR=""
+  root="$(_prod_repo_root)"
+  case "${PREFIX}" in
+    /*) PROD_BUILD_ROOT_ABS="${PREFIX}" ;;
+    *) PROD_BUILD_ROOT_ABS="${root}/${PREFIX}" ;;
+  esac
+  explicit="${EXE_GHC:-${GHC_JVM_EXE_GHC:-${GHC_JVM_EXE:-}}}"
+  if [[ -n "$explicit" ]]; then
+    cand="$(_prod_abs_path "$explicit")"
+    PROD_EXE_GHC="$(_prod_resolve_exe "$cand" 2>/dev/null || true)"
+    [[ -n "$PROD_EXE_GHC" ]] \
+      || fail "explicit stage1 exe '${explicit}' is not a real non-empty executable file; build stage1 first (make -f mk/goal0037-stage12.mk stage1) or unset EXE_GHC/GHC_JVM_EXE_GHC (fail-closed, Goal 0037 production bootstrap)"
+  else
+    for cand in "${PROD_BUILD_ROOT_ABS}/goal0037/stage1/ghc" "${root}/.build/goal0037/stage1/ghc"; do
+      PROD_EXE_GHC="$(_prod_resolve_exe "$cand" 2>/dev/null || true)"
+      [[ -n "$PROD_EXE_GHC" ]] && break
+    done
+    if [[ -z "$PROD_EXE_GHC" && "$hard" == "1" ]]; then
+      fail "no fresh Goal 0037 stage1 exe:ghc found (looked for EXE_GHC/GHC_JVM_EXE_GHC, '${PROD_BUILD_ROOT_ABS}/goal0037/stage1/ghc', '${root}/.build/goal0037/stage1/ghc'); build it first in a separate heavy job (make -f mk/goal0037-stage12.mk stage1) or set EXE_GHC (fail-closed; no legacy Java/Python launcher is substituted)"
+    fi
+  fi
+  if [[ -n "$lib_explicit" && -n "$lib_jvm" ]]; then
+    ca="$(_prod_valid_libdir "$(_prod_abs_path "$lib_explicit")" 2>/dev/null || true)"
+    cb="$(_prod_valid_libdir "$(_prod_abs_path "$lib_jvm")" 2>/dev/null || true)"
+    [[ -n "$ca" && -n "$cb" ]] \
+      || fail "explicit GHC_LIBDIR/GHC_JVM_GHC_LIBDIR is not a pinned GHC libdir (needs non-empty settings + non-empty package.conf.d): GHC_LIBDIR='${lib_explicit}' GHC_JVM_GHC_LIBDIR='${lib_jvm}'"
+    [[ "$ca" == "$cb" ]] \
+      || fail "GHC_LIBDIR='${lib_explicit}' and GHC_JVM_GHC_LIBDIR='${lib_jvm}' disagree; refusing mismatched libdir"
+    chosen="$ca"
+  elif [[ -n "$lib_explicit" || -n "$lib_jvm" ]]; then
+    chosen="$(_prod_valid_libdir "$(_prod_abs_path "${lib_explicit:-$lib_jvm}")" 2>/dev/null || true)"
+    [[ -n "$chosen" ]] \
+      || fail "explicit GHC libdir '${lib_explicit:-$lib_jvm}' is not a pinned GHC libdir (needs non-empty settings + non-empty package.conf.d)"
+  fi
+  if [[ -n "$PROD_EXE_GHC" ]]; then
+    if [[ -n "${TIMEOUT_BIN:-}" ]]; then
+      printed="$("${TIMEOUT_BIN}" 60 "$PROD_EXE_GHC" --print-libdir 2>/dev/null || true)"
+    else
+      printed="$("$PROD_EXE_GHC" --print-libdir 2>/dev/null || true)"
+    fi
+    printed="$(printf '%s' "$printed" | awk 'NR==1{print $1}')"
+    if [[ -n "$chosen" ]]; then
+      pc="$(_prod_valid_libdir "$printed" 2>/dev/null || true)"
+      if [[ -n "$pc" && "$pc" != "$chosen" ]]; then
+        fail "stage1 exe/libdir mismatch: '${PROD_EXE_GHC}' --print-libdir reports '${printed}' but the explicit libdir is '${chosen}'; refusing mismatched libdir"
+      fi
+      if [[ -z "$pc" && "$hard" == "1" ]]; then
+        fail "stage1 exe '${PROD_EXE_GHC}' --print-libdir gave no valid libdir ('${printed:-<empty>}') matching the explicit libdir '${chosen}'; refusing"
+      fi
+    else
+      chosen="$(_prod_valid_libdir "$printed" 2>/dev/null || true)"
+      if [[ -z "$chosen" && "$hard" == "1" ]]; then
+        fail "no matched GHC libdir: stage1 exe '${PROD_EXE_GHC}' --print-libdir gave '${printed:-<empty>}' (not a libdir with settings + package.conf.d); set GHC_LIBDIR to the pinned 9.14 libdir"
+      fi
+    fi
+  elif [[ -n "$chosen" && "$hard" == "1" ]]; then
+    fail "explicit GHC libdir '${chosen}' has no stage1 exe to match it; set EXE_GHC to the built stage1 exe:ghc"
+  fi
+  PROD_GHC_LIBDIR="$chosen"
+  if [[ "$hard" == "1" ]]; then
+    _prod_exe_fresh "$PROD_EXE_GHC"
+    if [[ -L "$INSTALL_PREFIX" || -L "$INSTALL_PREFIX/bin" ||
+          -L "$INSTALL_PREFIX/libexec" || -L "$INSTALL_PREFIX/libexec/ghc-jvm" ||
+          -e "$INSTALL_PREFIX/bin/ghc" || -L "$INSTALL_PREFIX/bin/ghc" ||
+          -e "$INSTALL_PREFIX/bin/jvm-unknown-java25-ghc" ||
+          -L "$INSTALL_PREFIX/bin/jvm-unknown-java25-ghc" ||
+          -e "$INSTALL_PREFIX/libexec/ghc-jvm" ]]; then
+      fail "existing or unsafe install prefix '$INSTALL_PREFIX', use a fresh --install-prefix"
+    fi
+    case "${INSTALL_PREFIX}" in
+      /*) ;;
+      *) fail "--install-prefix '${INSTALL_PREFIX}' must be absolute for the Goal 0037 unified install (install_unified.sh refuses a relative PREFIX)" ;;
+    esac
   fi
 }
 
-stage_receipt() {
-  if [[ -d "${PREFIX}/demo-bootlib" ]]; then
-    chmod -R u+w "${PREFIX}/demo-bootlib" 2>/dev/null || true
+_verify_installed_layout() {
+  local boot_jar="$1" root="${INSTALL_PREFIX}/libexec/ghc-jvm" missing=""
+  if [[ ! -f "${INSTALL_PREFIX}/bin/ghc" || -L "${INSTALL_PREFIX}/bin/ghc" \
+        || ! -x "${INSTALL_PREFIX}/bin/ghc" || ! -s "${INSTALL_PREFIX}/bin/ghc" ]]; then
+    missing="${missing} bin/ghc(regular executable)"
+  elif ! cmp -s "$PROD_EXE_GHC" "${INSTALL_PREFIX}/bin/ghc"; then
+    missing="${missing} bin/ghc(byte-identical to stage1 exe)"
   fi
-  if [[ -d "${PREFIX}/boot-archive" ]]; then
-    chmod -R u+w "${PREFIX}/boot-archive" 2>/dev/null || true
+  [[ -s "${root}/lib/settings" ]] || missing="${missing} lib(settings)"
+  if [[ ! -s "${root}/boot.jar" ]]; then
+    missing="${missing} boot.jar"
+  elif ! cmp -s "$boot_jar" "${root}/boot.jar"; then
+    missing="${missing} boot.jar(byte-identical to production boot jar)"
   fi
-  if [[ -d "${INSTALL_PREFIX}" ]]; then
-    chmod -R u+w "${INSTALL_PREFIX}" 2>/dev/null || true
-  fi
-  run_stage_make rts-build-fast validator-build-fast compiler-build-fast "BUILD_ROOT=${PREFIX}"
-  if [[ -n "${SNAPSHOT_FROM}" ]]; then
-    [[ -f "${SNAPSHOT_FROM}/bootlib.index.json" ]] \
-      || fail "--snapshot-from '${SNAPSHOT_FROM}' lacks bootlib.index.json"
-    run_stage_make prepare-demo-stage "DEMO_SNAPSHOT_FROM=${SNAPSHOT_FROM}" "BUILD_ROOT=${PREFIX}"
-  else
-    run_stage_make prepare-demo-stage "BUILD_ROOT=${PREFIX}"
-  fi
-  run_stage_make prepare-boot-archive "BUILD_ROOT=${PREFIX}"
-  stage_th_support
-  run_stage_make install-demo "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}"
-  run_stage_make install-native-envelope "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}"
-  run_stage_make native-jar-build supervisor-build install-native-cli "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}" "NATIVE_CMD_NAME=jvm-unknown-java25-ghc"
-  run_stage_make install-native-command-mint-receipt "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}"
+  [[ -s "${root}/rts-classes/ghcjvm/rts/JarMain.class" ]] || missing="${missing} rts-classes(JarMain.class)"
+  [[ -s "${root}/deps/bcprov-jdk18on-1.83.jar" ]] || missing="${missing} deps/bcprov-jdk18on-1.83.jar"
+  [[ -s "${root}/nativedir/native.json" ]] || missing="${missing} nativedir(native.json)"
+  [[ -n "$(find "${root}/licenses" -type f -print 2>/dev/null | head -n 1)" ]] || missing="${missing} licenses(non-empty)"
+  [[ -x "${INSTALL_PREFIX}/bin/jvm-unknown-java25-ghc" ]] || missing="${missing} bin/jvm-unknown-java25-ghc(alias)"
+  [[ -z "$missing" ]] \
+    || fail "installed unified layout incomplete under '${INSTALL_PREFIX}' missing:${missing}; refusing pixel handoff (retry with a fresh --install-prefix)"
+}
+
+stage_production() {
+  local boot_jar="${PROD_BUILD_ROOT_ABS}/boot-archive/boot-archive.jar"
+  local capture_private="" capture="" docs_dir="" panic_doc="" capture_doc=""
+  export EXE_GHC="${PROD_EXE_GHC}" GHC_JVM_EXE_GHC="${PROD_EXE_GHC}"
+  export GHC_LIBDIR="${PROD_GHC_LIBDIR}" GHC_JVM_GHC_LIBDIR="${PROD_GHC_LIBDIR}"
+  # Production boot jar data (mk/goal0037-boot.mk production-boot-jar via
+  # prepare-boot-archive-data): fresh 207 docs -> boot-archive.jar plus
+  # producer=production-boot-jar evidence. No legacy manifest/receipt.
+  # PRODUCTION_BOOT_CAPTURE (optional, default empty in make): a new
+  # absolute absent dir that the fresh production-boot-jar invocation
+  # fills with docs/*.jstg.json + the sibling Panic doc, so the exact
+  # docs that built this jar -- not a stale/staged copy -- feed both
+  # closure builders via GHC_JVM_BOOT_DOCS_DIR/GHC_JVM_PANIC_DOC. The
+  # private mktemp parent under the build root is kept afterwards as
+  # capture evidence; its inputs path is absent until make creates it.
+  mkdir -p "${PROD_BUILD_ROOT_ABS}" \
+    || fail "cannot create production build root '${PROD_BUILD_ROOT_ABS}' for the boot capture"
+  capture_private="$(mktemp -d "${PROD_BUILD_ROOT_ABS}/.prod-boot-capture.XXXXXX")" \
+    || fail "cannot create a private production boot capture dir under '${PROD_BUILD_ROOT_ABS}'"
+  capture="${capture_private}/inputs"
+  [[ ! -e "${capture}" && ! -L "${capture}" ]] \
+    || fail "production boot capture '${capture}' already exists; refusing to overwrite (the private mktemp dir must supply an absent inputs path)"
+  # A stale caller environment must never substitute older docs for
+  # this run's fresh capture; the verified values are exported below.
+  unset GHC_JVM_BOOT_DOCS_DIR GHC_JVM_PANIC_DOC || true
+  export PRODUCTION_BOOT_CAPTURE="${capture}"
+  run_stage_make prepare-boot-archive-data "BUILD_ROOT=${PREFIX}" \
+    "EXE_GHC=${PROD_EXE_GHC}" "GHC_JVM_EXE_GHC=${PROD_EXE_GHC}" \
+    "GHC_LIBDIR=${PROD_GHC_LIBDIR}" "GHC_JVM_GHC_LIBDIR=${PROD_GHC_LIBDIR}" \
+    "PRODUCTION_BOOT_CAPTURE=${capture}"
+  docs_dir="${capture}/docs"
+  panic_doc="${capture}/GHC.Internal.Prim.Panic.jstg.json"
+  [[ -d "${docs_dir}" && ! -L "${docs_dir}" ]] \
+    || fail "production boot capture docs missing after prepare-boot-archive-data: '${docs_dir}' (PRODUCTION_BOOT_CAPTURE='${capture}'); refusing to install without the fresh production docs"
+  capture_doc=""
+  for _cap_doc in "${docs_dir}"/*.jstg.json; do
+    if [[ -f "${_cap_doc}" && -s "${_cap_doc}" ]]; then capture_doc="${_cap_doc}"; break; fi
+  done
+  unset _cap_doc
+  [[ -n "${capture_doc}" ]] \
+    || fail "production boot capture docs hold no nonempty *.jstg.json after prepare-boot-archive-data: '${docs_dir}'; refusing to install without the fresh production docs"
+  [[ ! -L "${panic_doc}" && -s "${panic_doc}" ]] \
+    || fail "production boot capture Panic doc missing or empty after prepare-boot-archive-data: '${panic_doc}'; refusing to install without it"
+  # Exact fresh-capture paths win over any stale env for install-demo
+  # (which forwards them) and for the pixel.sh handoff below.
+  export GHC_JVM_BOOT_DOCS_DIR="${docs_dir}" GHC_JVM_PANIC_DOC="${panic_doc}"
+  log "production boot capture: docs=${GHC_JVM_BOOT_DOCS_DIR} panic=${GHC_JVM_PANIC_DOC}"
+  [[ -s "$boot_jar" ]] \
+    || fail "production boot jar missing after prepare-boot-archive-data: '${boot_jar}'; refusing to install without it (producer is production-boot-jar)"
+  [[ -s "${PROD_BUILD_ROOT_ABS}/boot-archive/production-boot-producer-receipt.sha256" ]] \
+    || fail "production boot producer receipt missing under '${PROD_BUILD_ROOT_ABS}/boot-archive'; refusing to install (producer is production-boot-jar)"
+  grep -q '^producer=production-boot-jar$' "${PROD_BUILD_ROOT_ABS}/boot-archive/producer-evidence.txt" 2>/dev/null \
+    || fail "producer-evidence.txt under '${PROD_BUILD_ROOT_ABS}/boot-archive' does not record producer=production-boot-jar; refusing to install"
+  # Unified install (install-demo delegates to mk/goal0037-install.mk
+  # install-unified): validated stage1 exe + boot jar + production
+  # assets under INSTALL_PREFIX, plus the historic command-name alias.
+  run_stage_make install-demo "BUILD_ROOT=${PREFIX}" "PREFIX=${INSTALL_PREFIX}" \
+    "EXE_GHC=${PROD_EXE_GHC}" "GHC_JVM_EXE_GHC=${PROD_EXE_GHC}" \
+    "GHC_LIBDIR=${PROD_GHC_LIBDIR}" "GHC_JVM_GHC_LIBDIR=${PROD_GHC_LIBDIR}" \
+    "GHC_JVM_PRODUCTION_BOOT_JAR=${boot_jar}"
+  _verify_installed_layout "$boot_jar"
 }
 
 # ---- GraalVM 25 JDK selection for graal-jar (job-1620 RCA) ----
@@ -1222,11 +1429,23 @@ if [[ -n "${BOOT_EPOCH}" ]]; then
   export GHC_JVM_BOOT_EPOCH_SHA="${BOOT_EPOCH}"
 fi
 
+if [[ "${VARIANT}" == *-jar ]]; then
+  resolve_production_toolchain 0
+fi
+
 if [[ "${DRY_RUN}" == "1" ]]; then
+  if [[ "${VARIANT}" == *-jar ]]; then
+    _dry_boot_jar="${PROD_BUILD_ROOT_ABS}/boot-archive/boot-archive.jar"
+  else
+    _dry_boot_jar="<none>"
+  fi
   cat <<EOF
 PYTHON=${PYTHON}
 GHC_PKG=${GHC_PKG}
 GHC_SRC=${GHC_SRC_DIR}
+EXE_GHC=${PROD_EXE_GHC:-<missing>}
+GHC_LIBDIR=${PROD_GHC_LIBDIR:-<missing>}
+PRODUCTION_BOOT_JAR=${_dry_boot_jar}
 SNAPSHOT_FROM=${SNAPSHOT_FROM:-<seed>}
 REPO_SYNC_BUNDLE=${REPO_SYNC_BUNDLE:-<none>}
 DAEMON_MODE=${DAEMON_MODE}
@@ -1247,29 +1466,29 @@ EOF
 fi
 export JAVA_TOOL_OPTIONS
 
-log "staging boot-archive + bound native receipt under ${PREFIX}"
-# ---- INV-COMP-008: refuse stale cached boot-archive JARs ----
-# On epoch mismatch (or a JAR with no epoch stamp) the cached archive
-# is never reused: remove it + its manifest/stamp so the
-# `prepare-boot-archive` stage below cleanly rebuilds, then stamp the
-# freshly computed epoch. A snapshot whose receipt epoch mismatches
-# the current sources is likewise refused (cleared; seed fallback).
-if [[ "${BOOT_EPOCH_STATE}" == "stale" ]]; then
-  log "refusing stale cached boot-archive JARs under ${PREFIX}/boot-archive (epoch ${BOOT_EPOCH_CACHED:-<missing>} != current ${BOOT_EPOCH:-<unknown>}); prepare-boot-archive will rebuild + stamp .boot-epoch.sha256"
-  chmod -R u+w "${PREFIX}/boot-archive" 2>/dev/null || true
-  rm -f "${BOOT_ARCHIVE_JAR}" "${BOOT_ARCHIVE_JAR}.sha256" \
-    "${PREFIX}/boot-archive/boot-archive-manifest.json" \
-    "${BOOT_EPOCH_FILE}" 2>/dev/null || true
+# Hard production validation (jar lanes): fresh stage1 exe + matched
+# libdir + absolute install prefix, before any staging mutation.
+if [[ "${VARIANT}" == *-jar ]]; then
+  resolve_production_toolchain 1
+  log "staging Goal 0037 production boot jar + unified install: exe=${PROD_EXE_GHC} libdir=${PROD_GHC_LIBDIR} -> ${INSTALL_PREFIX}"
+else
+  log "non-jar variant '${VARIANT}': skipping Goal 0037 production JVM staging (native lane uses caller TEST_HC/GHC_PKG/GHC_SRC)"
 fi
+# ---- INV-COMP-008: refuse stale cached boot-archive JARs ----
+# The producer always stages a fresh candidate before publication. Do
+# not remove the last good archive if capture or verification fails.
 if [[ "${SNAPSHOT_BOOT_EPOCH_STATE}" == "stale" ]]; then
   log "refusing stale --snapshot-from '${SNAPSHOT_FROM}' (snapshot epoch ${SNAPSHOT_BOOT_EPOCH_VALUE} != current ${BOOT_EPOCH:-<unknown>}); falling back to seed rebuild"
   SNAPSHOT_FROM=""
 fi
-ensure_frontend_link
-stage_receipt
+if [[ "${VARIANT}" == *-jar ]]; then
+  stage_production
+else
+  ensure_frontend_link
+fi
 # Stamp the epoch the freshly rebuilt boot-archive was produced from
 # (INV-COMP-008.3): subsequent runs reuse the cache only on match.
-if [[ -n "${BOOT_EPOCH}" ]]; then
+if [[ "${VARIANT}" == *-jar && -n "${BOOT_EPOCH}" ]]; then
   mkdir -p "${PREFIX}/boot-archive" || fail "cannot create '${PREFIX}/boot-archive' for epoch stamp"
   printf '%s\n' "${BOOT_EPOCH}" > "${BOOT_EPOCH_FILE}" \
     || fail "cannot stamp boot epoch '${BOOT_EPOCH_FILE}'"
@@ -1277,14 +1496,14 @@ if [[ -n "${BOOT_EPOCH}" ]]; then
 fi
 
 # ---- INV-COMP-008 ghcd/.pkg-cas epoch (Speed S4) ----
-# Fingerprint the freshly staged compiler/RTS jars; a ghcd serving a previous
+# Fingerprint the freshly staged production exe/boot jar; a ghcd serving a previous
 # epoch must never survive a compiler/RTS edit, and .pkg-cas entries keyed to
 # the old epoch must never be reused. The epoch travels as GHC_JVM_EPOCH_SHA;
 # only a mismatching previous .ghcd-epoch stops the stale daemon (once),
 # then the new epoch is recorded.
 if [[ "${DAEMON_MODE}" == "on" && "${DRY_RUN}" != "1" ]]; then
   _epoch_hex=""
-  for _jar in "${PREFIX}/jvm/ghc-jvm-compiler.jar" "${PREFIX}/jvm/ghc-jvm-rts.jar"; do
+  for _jar in "${INSTALL_PREFIX}/bin/ghc" "${PREFIX}/boot-archive/boot-archive.jar"; do
     if [[ -f "${_jar}" ]]; then
       if command -v shasum >/dev/null 2>&1; then
         _epoch_hex+="$(shasum -a 256 "${_jar}" | awk '{print $1}')"
@@ -1319,54 +1538,164 @@ export GHC_SRC="${GHC_SRC_DIR}"
 export GHC_PKG
 export TEST_HC="${TEST_HC:-${INSTALL_PREFIX}/bin/jvm-unknown-java25-ghc}"
 export GHC_JVM_DEMO_CMD="${GHC_JVM_DEMO_CMD:-${TEST_HC}}"
-if [[ "${VARIANT}" == *-jar && -z "${GHC_JVM_WORKER_CLASSPATH:-}" ]]; then
-  _rw_base="$(cd "${INSTALL_PREFIX}/libexec/ghc-jvm" 2>/dev/null && pwd -P || true)"
-  if [[ -n "${_rw_base}" ]]; then
-    _rw_cp=""
-    for _rw_jar in "${_rw_base}"/jvm/*.jar "${_rw_base}"/deps/*.jar; do
-      if [[ -f "${_rw_jar}" ]]; then
-        _rw_cp="${_rw_cp:+${_rw_cp}:}${_rw_jar}"
-      fi
-    done
-    if [[ -n "${_rw_cp}" ]]; then
-      export GHC_JVM_WORKER_CLASSPATH="${_rw_cp}"
-      log "resolved GHC_JVM_WORKER_CLASSPATH under '${_rw_base}'"
-    fi
-    unset _rw_jar _rw_cp
-  fi
-  unset _rw_base
+# Jar-lane handoff (Goal 0037): point pixel.sh at the installed unified
+# exe (byte-identical to the resolved stage1 exe; pixel.sh keys its
+# installed-prefix layout detection off an explicit absolute
+# PREFIX/bin/ghc) and at the coherent installed asset set. Caller-set
+# asset overrides win untouched, exactly as pixel.sh expects.
+if [[ "${VARIANT}" == *-jar ]]; then
+  _prod_root="${INSTALL_PREFIX}/libexec/ghc-jvm"
+  export GHC_JVM_EXE="${INSTALL_PREFIX}/bin/ghc"
+  export GHC_JVM_EXE_GHC="${INSTALL_PREFIX}/bin/ghc"
+  export GHC_JVM_GHC_LIBDIR="${GHC_JVM_GHC_LIBDIR:-${PROD_GHC_LIBDIR}}"
+  export GHC_JVM_PRODUCTION_BOOT_JAR="${GHC_JVM_PRODUCTION_BOOT_JAR:-${_prod_root}/boot.jar}"
+  export GHC_JVM_RTS_CLASSES="${GHC_JVM_RTS_CLASSES:-${_prod_root}/rts-classes}"
+  export GHC_JVM_BCPROV_JAR="${GHC_JVM_BCPROV_JAR:-${_prod_root}/deps/bcprov-jdk18on-1.83.jar}"
+  export GHC_JVM_NATIVE_DIR="${GHC_JVM_NATIVE_DIR:-${_prod_root}/nativedir}"
+  export GHC_JVM_LICENSES_DIR="${GHC_JVM_LICENSES_DIR:-${_prod_root}/licenses}"
+  unset _prod_root
 fi
+# Legacy GHC_JVM_WORKER_CLASSPATH autodiscovery removed: the unified exe
+# handoff needs no worker classpath. An explicit caller value, if any, is
+# left untouched; bootstrap never discovers or exports one itself.
 if [[ "${DAEMON_MODE}" == "on" ]]; then
   export GHC_JVM_USE_DAEMON="${GHC_JVM_USE_DAEMON:-1}"
   export GHC_JVM_USE_GHCD="${GHC_JVM_USE_GHCD:-1}"
 fi
-# ---- Caller-owned chmod-600 seatbelt profiles for jar lanes (job-1632 RCA) ----
+# ---- Generated deny-default seatbelt profiles for jar lanes (job-1632 RCA) ----
 # pixel.sh jar lanes fail closed unless GHC_JVM_TEST_{COMPILER,RUNTIME}_PROFILE
 # point to absolute, caller-owned, mode-600 .sb files outside the writable
 # pixel-out work-root. Preserve caller-supplied paths untouched (so invalid
-# overrides still fail closed in pixel.sh); otherwise provision them under
-# ${INSTALL_PREFIX}/seatbelt/ (canonicalized via pwd -P).
-if [[ "${VARIANT}" == *-jar ]]; then
+# overrides still fail closed in pixel.sh); otherwise generate a profile
+# under ${INSTALL_PREFIX}/seatbelt/ (canonicalized via pwd -P). The old
+# autogenerated "(allow default)" file was no sandboxing at all: the
+# generated profile is deny-default, denies network* outright, and
+# limits writes to OUT_DIR, with TMPDIR confined there. Reads and
+# execution stay bounded to the install
+# prefix, the pinned libdir/JDK when known, the Nix store, and system
+# libraries. Generation never chmods and never trusts a symlink: files
+# are created under umask 077, a pre-existing regular file must already
+# be mode 600 (any other mode fails closed for manual removal), and a
+# symlink seatbelt dir or profile is refused outright. Seatbelt syntax
+# is Darwin-only and consumed only there (pixel.sh refuses jar lanes on
+# other hosts); generating the inert file here preserves every other
+# platform's flow unchanged.
+if [[ "${VARIANT}" == *-jar \
+      && ( -z "${GHC_JVM_TEST_COMPILER_PROFILE:-}" \
+        || -z "${GHC_JVM_TEST_RUNTIME_PROFILE:-}" ) ]]; then
+  _sb_require_safe_path() {
+    case "$1" in
+      *'"'* | *\\* | *$'\n'* | *$'\r'*)
+        fail "seatbelt profile path '$1' contains a quote, backslash or line break; refusing to generate a profile for it"
+        ;;
+    esac
+  }
+  _sb_profile_mode() {
+    if stat -f '%Lp' "$1" >/dev/null 2>&1; then
+      stat -f '%Lp' "$1"
+    else
+      stat -c '%a' "$1" 2>/dev/null || true
+    fi
+    return 0
+  }
+  _sb_write_default_profile() {
+    local _sb_path="$1" _sb_mode=""
+    if [[ -L "${_sb_path}" ]]; then
+      fail "generated seatbelt profile '${_sb_path}' is a symlink; refusing to trust or chmod it (remove it manually)"
+    fi
+    if [[ -e "${_sb_path}" && ! -f "${_sb_path}" ]]; then
+      fail "generated seatbelt profile '${_sb_path}' exists and is not a regular file; refusing"
+    fi
+    if [[ -f "${_sb_path}" ]]; then
+      _sb_mode="$(_sb_profile_mode "${_sb_path}")"
+      if [[ "${_sb_mode}" != "600" ]]; then
+        fail "generated seatbelt profile '${_sb_path}' has mode ${_sb_mode:-unknown}, want 600; bootstrap never chmods -- remove it manually and re-run"
+      fi
+    fi
+    (
+      umask 077
+      printf '(version 1)\n'
+      printf '(deny default)\n'
+      printf '(allow process-fork)\n'
+      printf '(allow process-exec (subpath "%s"))\n' "${_sb_install_real}"
+      printf '(allow process-exec (subpath "/nix/store"))\n'
+      printf '(allow process-exec (subpath "/usr/bin"))\n'
+      if [[ -n "${_sb_java_bin}" ]]; then
+        printf '(allow process-exec (literal "%s"))\n' "${_sb_java_bin}"
+      fi
+      printf '(allow sysctl-read)\n'
+      printf '(deny sysctl-read (sysctl-name-prefix "kern.proc"))\n'
+      printf '(allow mach*)\n'
+      printf '(allow file-read-metadata)\n'
+      printf '(allow file-read* (literal "/"))\n'
+      printf '(allow file-read* (subpath "/System/Library"))\n'
+      printf '(allow file-read* (subpath "/usr/lib"))\n'
+      printf '(allow file-read* (subpath "/usr/share"))\n'
+      printf '(allow file-read* (subpath "/etc"))\n'
+      printf '(allow file-read* (literal "/dev/null"))\n'
+      printf '(allow file-read* (literal "/dev/urandom"))\n'
+      printf '(allow file-read* (literal "/dev/random"))\n'
+      printf '(allow file-read* (subpath "/nix/store"))\n'
+      printf '(allow file-read* (subpath "%s"))\n' "${_sb_install_real}"
+      if [[ -n "${_sb_java_real}" ]]; then
+        printf '(allow file-read* (subpath "%s"))\n' "${_sb_java_real}"
+      fi
+      if [[ -n "${_sb_libdir_real}" ]]; then
+        printf '(allow file-read* (subpath "%s"))\n' "${_sb_libdir_real}"
+      fi
+      printf '(allow file-read* (subpath "%s"))\n' "${_sb_out_real}"
+      printf '(allow file-write* (subpath "%s"))\n' "${_sb_out_real}"
+      printf '(allow file-write* (literal "/dev/null"))\n'
+      printf '(deny network*)\n'
+    ) > "${_sb_path}" || fail "cannot generate seatbelt profile '${_sb_path}'"
+    _sb_mode="$(_sb_profile_mode "${_sb_path}")"
+    if [[ "${_sb_mode}" != "600" ]]; then
+      fail "generated seatbelt profile '${_sb_path}' has mode ${_sb_mode:-unknown}, want 600; bootstrap never chmods -- remove it manually and re-run"
+    fi
+  }
   _sb_dir="${INSTALL_PREFIX}/seatbelt"
+  if [[ -L "${_sb_dir}" ]]; then
+    fail "seatbelt profile dir '${_sb_dir}' is a symlink; refusing to trust it (remove it manually)"
+  fi
   mkdir -p "${_sb_dir}" || fail "cannot create seatbelt profile dir '${_sb_dir}'"
-  _sb_dir_real="$(cd "${_sb_dir}" && pwd -P)"
+  _sb_dir_real="$(cd "${_sb_dir}" && pwd -P)" || fail "cannot canonicalize seatbelt profile dir '${_sb_dir}'"
+  mkdir -p "${OUT_DIR}" || fail "cannot create seatbelt scratch out-dir '${OUT_DIR}'"
+  _sb_out_real="$(cd "${OUT_DIR}" && pwd -P)" || fail "cannot canonicalize seatbelt scratch out-dir '${OUT_DIR}'"
+  case "${_sb_out_real}" in /|/private|/tmp|/private/tmp|/Users|"${HOME:-}") fail "unsafe seatbelt output root" ;; esac
+  TMPDIR="$(mktemp -d "${_sb_out_real}/pixel-scratch.XXXXXXXX")" || fail "cannot isolate TMPDIR"
+  export TMPDIR
+  _sb_install_real="$(cd "${INSTALL_PREFIX}" && pwd -P)" || fail "cannot canonicalize install prefix '${INSTALL_PREFIX}'"
+  _sb_java_real=""
+  _sb_java_bin=""
+  if [[ -n "${JAVA_HOME:-}" && -d "${JAVA_HOME}" ]]; then
+    _sb_java_real="$(cd "${JAVA_HOME}" && pwd -P || true)"
+    if [[ -n "${_sb_java_real}" ]]; then
+      _sb_java_bin="${_sb_java_real}/bin/java"
+    fi
+  fi
+  _sb_libdir_real=""
+  if [[ -n "${PROD_GHC_LIBDIR:-}" && -d "${PROD_GHC_LIBDIR}" ]]; then
+    _sb_libdir_real="$(cd "${PROD_GHC_LIBDIR}" && pwd -P || true)"
+  fi
+  _sb_require_safe_path "${_sb_out_real}"
+  _sb_require_safe_path "${_sb_install_real}"
+  if [[ -n "${_sb_java_real}" ]]; then _sb_require_safe_path "${_sb_java_real}"; fi
+  if [[ -n "${_sb_libdir_real}" ]]; then _sb_require_safe_path "${_sb_libdir_real}"; fi
   if [[ -z "${GHC_JVM_TEST_COMPILER_PROFILE:-}" ]]; then
     _sb_c="${_sb_dir_real}/compiler.sb"
-    if [[ ! -f "${_sb_c}" ]]; then
-      printf '(version 1)\n(allow default)\n' > "${_sb_c}"
-    fi
-    chmod 600 "${_sb_c}" || fail "cannot chmod 600 '${_sb_c}'"
+    _sb_write_default_profile "${_sb_c}"
     export GHC_JVM_TEST_COMPILER_PROFILE="${_sb_c}"
+    unset _sb_c
   fi
   if [[ -z "${GHC_JVM_TEST_RUNTIME_PROFILE:-}" ]]; then
     _sb_r="${_sb_dir_real}/runtime.sb"
-    if [[ ! -f "${_sb_r}" ]]; then
-      printf '(version 1)\n(allow default)\n' > "${_sb_r}"
-    fi
-    chmod 600 "${_sb_r}" || fail "cannot chmod 600 '${_sb_r}'"
+    _sb_write_default_profile "${_sb_r}"
     export GHC_JVM_TEST_RUNTIME_PROFILE="${_sb_r}"
+    unset _sb_r
   fi
-  unset _sb_dir _sb_dir_real _sb_c _sb_r
+  unset _sb_dir _sb_dir_real _sb_out_real \
+    _sb_install_real _sb_java_real _sb_java_bin _sb_libdir_real
+  unset -f _sb_require_safe_path _sb_profile_mode _sb_write_default_profile
 fi
 mkdir -p "${OUT_DIR}"
 log "handing off: ${TIMEOUT_BIN:-timeout} ${TIMEOUT_S} ${PIXEL_CMD}"
@@ -1401,10 +1730,13 @@ if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" ]]; then
   # Guarded prepend (job-1726): a devShell already carrying the Graal bin
   # must not gain a duplicate entry from this re-export.
   if [[ "${HAVE_TIMEOUT}" == "1" ]]; then
+    # SC2016: $1/$2/$PATH expand in the inner bash -c shell, by design.
+    # shellcheck disable=SC2016
     exec "${TIMEOUT_BIN}" "${TIMEOUT_S}" nix develop --offline --command bash -c \
       'export JAVA_HOME="$1"; export MAKE="$2"; case ":$PATH:" in *":$1/bin:"*) ;; *) export PATH="$1/bin:$PATH" ;; esac; shift 2; exec "$@"' \
       _ "${GRAAL_JDK_FOUND}" "${MAKE}" "${PIXEL_ARGS[@]}"
   else
+    # shellcheck disable=SC2016
     exec nix develop --offline --command timeout "${TIMEOUT_S}" bash -c \
       'export JAVA_HOME="$1"; export MAKE="$2"; case ":$PATH:" in *":$1/bin:"*) ;; *) export PATH="$1/bin:$PATH" ;; esac; shift 2; exec "$@"' \
       _ "${GRAAL_JDK_FOUND}" "${MAKE}" "${PIXEL_ARGS[@]}"

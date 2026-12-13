@@ -14,10 +14,12 @@ Usage (inside ``nix develop``)::
 ``--check-native`` rebuilds with the pinned native GHC oracle and compares
 stdout/status to frozen expected files. It does **not** run the JVM target.
 
-``--check-jvm`` compiles each case that declares ``jvm_entry`` through
-``ghc_jvm`` (frontend → jstg2 → compiler) and compares launcher stdout to the
-same expected files. Cases without ``jvm_entry`` are refused (not silently
-skipped).
+``--check-jvm`` compiles each case's real ``jvm_hs_sources`` through the
+unified production ``exe:ghc`` (``--target=jvm --rts-abi=production
+--boot-archive`` library door, Goal 0037; never the retired Java compiler)
+and runs the declared ``jvm_entry`` through the sandboxed
+``ghcjvm.rts.Main`` launcher, comparing to the same expected files. Cases
+without ``jvm_entry`` are refused (not silently skipped).
 
 ``--check`` remains as a deprecated alias for ``--check-native``.
 
@@ -457,40 +459,147 @@ def cmd_check_native(cases: list[lib.Case], jobs: int) -> int:
     return 1 if failed else 0
 
 
-def jvm_run_record(case: lib.Case, level: str) -> jvm_sandbox.Record:
-    """Compile via ghc_jvm and run the declared ``jvm_entry``; full record.
+def _build_root() -> Path:
+    raw = os.environ.get("BUILD_ROOT", "")
+    path = Path(raw) if raw else ROOT / ".build"
+    return path if path.is_absolute() else ROOT / path
 
-    Unlike ``jvm_capture_bytes`` this keeps the exit status and both streams,
-    so gates that compare stderr (RX-3) or non-zero exits can use it.
+
+def _production_ghc(case_id: str) -> Path:
+    """Unified ``exe:ghc``: EXE_GHC, then GHC_JVM_EXE_GHC, then stage1/stage2.
+
+    Mirrors ``scripts/install_unified.sh`` / Makefile ``DEMO_COMPILER_EXE``;
+    the stage2 fallback only fires when no env binding and no stage1 exe
+    exist. Fail-closed: never fall back to the retired Java compiler.
+    """
+    chosen = os.environ.get("EXE_GHC", "") or os.environ.get("GHC_JVM_EXE_GHC", "")
+    candidates = [Path(chosen)] if chosen else [
+        _build_root() / "goal0037" / "stage1" / "ghc",
+        _build_root() / "goal0037" / "stage2" / "ghc",
+    ]
+    for cand in candidates:
+        path = cand if cand.is_absolute() else ROOT / cand
+        if path.is_file() and os.access(path, os.X_OK) and path.stat().st_size > 0:
+            return path
+    raise lib.ConformanceError(
+        f"{case_id}: production exe:ghc not found (tried {candidates}); "
+        "build stage1 first (make -f mk/goal0037-stage12.mk stage1) or set "
+        "EXE_GHC/GHC_JVM_EXE_GHC to the unified exe:ghc; refusing"
+    )
+
+
+def _production_libdir(case_id: str, exe: Path) -> Path:
+    """Pinned GHC libdir: GHC_LIBDIR/GHC_JVM_GHC_LIBDIR must agree if both set."""
+    plain = os.environ.get("GHC_LIBDIR", "")
+    jvm = os.environ.get("GHC_JVM_GHC_LIBDIR", "")
+    if plain and jvm and (ROOT / plain).resolve() != (ROOT / jvm).resolve():
+        raise lib.ConformanceError(
+            f"{case_id}: GHC_LIBDIR={plain!r} and GHC_JVM_GHC_LIBDIR={jvm!r} "
+            "disagree; refusing mismatched pinned libdir"
+        )
+    bound = plain or jvm
+    if not bound:
+        try:
+            result = procgroup.run([str(exe), "--print-libdir"], cwd=ROOT,
+                                   env=sanitize_env(), timeout=30)
+            supplied = result.stdout.removesuffix("\n")
+        except (subprocess.TimeoutExpired, UnicodeError, OSError) as exc:
+            raise lib.ConformanceError(f"{case_id}: cannot query {exe} libdir: {exc}") from None
+        if result.returncode or not Path(supplied).is_absolute() or any(
+                ch in supplied for ch in "\r\n\x00"):
+            raise lib.ConformanceError(f"{case_id}: {exe} did not report a valid absolute libdir")
+        bound = supplied
+    chosen = Path(bound)
+    path = chosen if chosen.is_absolute() else ROOT / chosen
+    if not path.is_dir():
+        raise lib.ConformanceError(
+            f"{case_id}: pinned GHC libdir {path} is not a directory; "
+            "set GHC_LIBDIR/GHC_JVM_GHC_LIBDIR to the pinned libdir; refusing"
+        )
+    return path
+
+
+def _production_build_env(libdir: Path) -> dict[str, str]:
+    env = sanitize_env()
+    env["BUILD_ROOT"] = str(_build_root())
+    env["GHC_LIBDIR"] = str(libdir)
+    env["GHC_JVM_GHC_LIBDIR"] = str(libdir)
+    return env
+
+
+_ADMITTED_OPT_LEVELS = ("-O", "-O0", "-O1", "-O2")
+
+
+def jvm_run_record(case: lib.Case, level: str) -> jvm_sandbox.Record:
+    """Compile via unified production ``exe:ghc``; run ``jvm_entry``; full record.
+
+    Goal 0037 ``--boot-archive`` door (GhcdMain ``targetCompileMain``):
+    ``--target=jvm --rts-abi=production --boot-archive`` is the library
+    form -- no ``--entry``/``-main-is`` -- producing a library jar whose
+    ``Module.entry`` the sandboxed ``ghcjvm.rts.Main`` launcher then runs
+    with the case's ``args``. Unlike ``jvm_capture_bytes`` this keeps the
+    exit status and both streams, so gates comparing stderr (RX-3) or
+    non-zero exits can use it. The retired Java compiler is never used.
     """
     lib.check_timeout_bound(case)
     if not case.jvm_entry:
         raise lib.ConformanceError(f"{case.case_id}: no jvm_entry in TEST.toml")
+    if level not in _ADMITTED_OPT_LEVELS:
+        raise lib.ConformanceError(
+            f"{case.case_id} {level}: opt level refused (want one of "
+            f"{list(_ADMITTED_OPT_LEVELS)} per GhcdMain optFlagLevel)"
+        )
     modules = case.jvm_hs_sources()
     if not modules:
         raise lib.ConformanceError(f"{case.case_id}: no JVM Haskell sources (need non-Main.hs)")
+    exe = _production_ghc(case.case_id)
+    libdir = _production_libdir(case.case_id, exe)
     work = lib.outside_tempdir(prefix="conf-jvm-")
     try:
         out = work / "out"
         out.mkdir()
-        ns = argparse.Namespace(
-            out=str(out),
-            entry=case.jvm_entry,
-            opt=level,
-            modules=[str(p) for p in modules],
-            timeout=case.timeout_s,
-            initial_unique=None,
-            unique_increment=None,
-            steps=None,
-        )
-        # Ensure ghc_jvm sees this worktree's BUILD_ROOT.
-        os.environ.setdefault("BUILD_ROOT", str(ROOT / ".build"))
-        rc = ghc_jvm.build(ns)
-        if rc != 0:
-            raise lib.ConformanceError(
-                f"{case.case_id} {level}: ghc_jvm build failed with status {rc}"
-            )
+        for src in modules:
+            shutil.copy(src, work / src.name)
         jar = out / "program.jar"
+        build_argv = [
+            str(exe),
+            "--target=jvm",
+            "--rts-abi=production",
+            "--boot-archive",
+            level,
+            "-o",
+            str(jar),
+            *[src.name for src in modules],
+        ]
+        try:
+            build = procgroup.run(
+                build_argv,
+                cwd=work,
+                timeout=case.timeout_s,
+                env=_production_build_env(libdir),
+            )
+        except subprocess.TimeoutExpired:
+            raise lib.ConformanceError(
+                f"{case.case_id} {level}: production exe:ghc build timed out "
+                f"after {case.timeout_s}s; no jar launched"
+            ) from None
+        except OSError as exc:
+            raise lib.ConformanceError(
+                f"{case.case_id} {level}: production exe:ghc cannot start: {exc}"
+            ) from None
+        if build.returncode != 0:
+            jar.unlink(missing_ok=True)
+            err = build.stderr.decode("utf-8", "replace") if isinstance(
+                build.stderr, (bytes, bytearray)) else (build.stderr or "")
+            raise lib.ConformanceError(
+                f"{case.case_id} {level}: exe:ghc --boot-archive build failed "
+                f"(rc={build.returncode}):\n{err}"
+            )
+        if not jar.is_file() or jar.stat().st_size == 0:
+            raise lib.ConformanceError(
+                f"{case.case_id} {level}: exe:ghc exited 0 but wrote no "
+                "program.jar; refusing to launch"
+            )
         n = case.args if case.args != "" else "0"
         slots = lib.stack_slots_from_runtime_flags(case.runtime_flags)
         limit = ["--stack-limit", str(slots)] if slots is not None else []
@@ -514,7 +623,7 @@ def jvm_run_record(case: lib.Case, level: str) -> jvm_sandbox.Record:
 
 
 def jvm_capture_bytes(case: lib.Case, level: str) -> bytes:
-    """Compile via ghc_jvm and run the declared ``jvm_entry`` under the sandbox."""
+    """Compile via production exe:ghc; run ``jvm_entry`` under the sandbox."""
     record = jvm_run_record(case, level)
     if case.oracle_mode == "status":
         return f"{record.status}\n".encode()
@@ -528,7 +637,7 @@ def jvm_capture_bytes(case: lib.Case, level: str) -> bytes:
 
 
 def cmd_check_jvm(cases: list[lib.Case], jobs: int) -> int:
-    """Compile through ghc_jvm and compare stdout to frozen expected files."""
+    """Compile through production exe:ghc; compare stdout to frozen expected."""
     empty = _require_cases(cases, "check-jvm")
     if empty is not None:
         return empty
@@ -593,7 +702,7 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument(
         "--check-jvm",
         action="store_true",
-        help="compile via ghc_jvm and compare expected (requires jvm_entry)",
+        help="compile via unified exe:ghc (Goal 0037) and compare expected (requires jvm_entry)",
     )
     mode.add_argument(
         "--check",

@@ -340,10 +340,13 @@ conformance-check: ## Conformance harness + exception/numeric/addr/array/bytearr
 	@$(PYTHON) scripts/run_conformance.py --validate --features exception,numeric,addr,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm,tag,tagtoenum,stable,touch --no-adapters
 	@$(PYTHON) scripts/run_conformance.py --census --features exception,numeric,addr,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm,tag,tagtoenum,stable,touch --no-adapters
 	@$(PYTHON) scripts/run_conformance.py --check-native --features exception,numeric,addr,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm,tag,tagtoenum,stable,touch --no-adapters --jobs 2
-	@test -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" -a -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" -a -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" || \
-	  (echo "conformance-check: missing frontend/jars under BUILD_ROOT=$(BUILD_ROOT); run make frontend jvm" >&2; exit 1)
+	@EXE="$${EXE_GHC:-$${GHC_JVM_EXE_GHC:-}}"; \
+	if [ -z "$$EXE" ]; then for c in "$(BUILD_ROOT)/goal0037/stage1/ghc" "$(BUILD_ROOT)/goal0037/stage2/ghc"; do if [ -x "$$c" ] && [ -s "$$c" ]; then EXE="$$c"; break; fi; done; fi; \
+	LIBDIR="$${GHC_JVM_GHC_LIBDIR:-$${GHC_LIBDIR:-}}"; if [ -z "$$LIBDIR" ] && [ -x "$$EXE" ]; then LIBDIR=$$(timeout 30 "$$EXE" --print-libdir); fi; \
+	test -n "$$EXE" -a -x "$$EXE" -a -s "$$EXE" -a -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" -a -d "$$LIBDIR" || \
+	  (echo "conformance-check: missing production exe:ghc/RTS/pinned libdir under BUILD_ROOT=$(BUILD_ROOT) (EXE_GHC/GHC_JVM_EXE_GHC, stage1/stage2); build stage1 first (make -f mk/goal0037-stage12.mk stage1) and the RTS jar; the retired Java compiler jar is never required" >&2; exit 1)
 	# Addr has no jvm_entry yet — check-jvm refuses addr.
-	@$(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm,tag,tagtoenum,stable,touch --no-adapters --jobs 1
+	@EXE_GHC="$(EXE_GHC)" GHC_JVM_EXE_GHC="$(GHC_JVM_EXE_GHC)" GHC_LIBDIR="$(GHC_LIBDIR)" GHC_JVM_GHC_LIBDIR="$(GHC_JVM_GHC_LIBDIR)" $(PYTHON) scripts/run_conformance.py --check-jvm --features exception,numeric,array,bytearray,mutvar,letrec,mvar,fork-mvar,stm,tag,tagtoenum,stable,touch --no-adapters --jobs 1
 
 testsuite-exec-check: ## Upstream GHC testsuite executable-JAR route (selected T6026/T21624/cgrun003/cgrun007; needs GHC_JVM_EXEC_NATIVE_GHC + GHC_JVM_EXEC_INSTALL_HOME, otherwise loud skips)
 	@$(PYTHON) -m unittest tests.e2e.test_ghc_testsuite_exec -v
@@ -493,11 +496,6 @@ native-frontend-producer-check-build: ## Strict single-job build of the frontend
 native-frontend-producer-check: native-frontend-producer-check-build ## Run the frontend producer seed record helper checks (pure legs, owned binary, stdin closed)
 	@timeout -k 10 300 "$(BUILD_ROOT)/native-cli/bin/frontend-producer-check" </dev/null
 
-.PHONY: compiler-assemble-loader-check
-compiler-assemble-loader-check: compiler-build-fast ## Validate generated classes before executable publication, including refused rebuild preservation
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@timeout -k 5 120 java -Xmx384m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler" ghcjvm.compiler.AssembleExecutableLoaderCheck
-
 .PHONY: ghc-testsuite-check
 ghc-testsuite-check: ## Run pinned official JVM normal/O0 cgrun003 inside the admitted controller
 	@$(PYTHON) -B scripts/ghc_testsuite_run.py --work-root "$$GHC_JVM_TEST_WORK_ROOT" \
@@ -589,7 +587,8 @@ check-infra: gate-infra ## Alias
 check-jstg: gate-jstg ## Alias
 check-frontend: frontend-build frontend-test ## Frontend module gate
 check-rts: rts-build rts-test ## RTS module gate (Nix build + RTS tests)
-check-compiler: compiler-build compiler-test ## Compiler module gate
+check-compiler: compiler-test ## Unified compiler gate and stage2 configuration check
+	@$(MAKE) --no-print-directory -f mk/goal0037-stage12.mk stage2-config-check PINNED_GHC="$(PINNED_GHC)"
 
 rts-contents-check: rts-test-build ## Run ContentsCheck pinned-contents bridge harness (Goal 0024)
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ContentsCheck
@@ -709,27 +708,6 @@ native-s0-oracle-probe-check: native-s0-oracle-probe-check-build ## Run the nati
 rts-build-fast: ## Host-javac RTS into $(BUILD_ROOT)/jvm/rts (atomic; no sibling wipe)
 	@$(PYTHON) scripts/jvm_module_build_fast.py rts
 
-.PHONY: compiler-envelope-long-check
-compiler-envelope-long-check: compiler-build-fast ## Check signed-int64 method transport; METHOD_ENVELOPE_JSON=<native-produced Float envelope>
-	@test -n "$(METHOD_ENVELOPE_JSON)" && test -f "$(METHOD_ENVELOPE_JSON)" || { echo "METHOD_ENVELOPE_JSON=<existing native-produced Float envelope> is required" >&2; exit 2; }
-	@timeout -k 5 60 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" ghcjvm.compiler.finished.ModuleEnvelopeLongCheck "$(METHOD_ENVELOPE_JSON)"
-
-.PHONY: compiler-native-local-function-envelope-check
-compiler-native-local-function-envelope-check: compiler-build-fast ## Validate a native local-function envelope through the production collector and Loader
-	@test -n "$(LOCAL_FUNCTION_ENVELOPE_JSON)" && test -f "$(LOCAL_FUNCTION_ENVELOPE_JSON)" || { echo "LOCAL_FUNCTION_ENVELOPE_JSON=<native-produced executable envelope> is required" >&2; exit 2; }
-	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" ghcjvm.compiler.finished.LocalFunctionEnvelopeCheck "$(LOCAL_FUNCTION_ENVELOPE_JSON)"
-
-.PHONY: compiler-boxed-word-call-envelope-check
-compiler-boxed-word-call-envelope-check: compiler-build-fast ## Validate captured boxed-word-call envelopes through the new consumer lane with mutation controls
-	@test -n "$(BOXED_WORD_CALL_MAIN_JSON)" && test -f "$(BOXED_WORD_CALL_MAIN_JSON)" || { echo "BOXED_WORD_CALL_MAIN_JSON=<captured Main envelope> is required" >&2; exit 2; }
-	@test -n "$(BOXED_WORD_CALL_HELPER_JSON)" && test -f "$(BOXED_WORD_CALL_HELPER_JSON)" || { echo "BOXED_WORD_CALL_HELPER_JSON=<captured helper envelope> is required" >&2; exit 2; }
-	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" ghcjvm.compiler.finished.BoxedWordCallEnvelopeCheck "$(BOXED_WORD_CALL_MAIN_JSON)" "$(BOXED_WORD_CALL_HELPER_JSON)"
-
-.PHONY: compiler-boxed-word-call-public-info-check
-compiler-boxed-word-call-public-info-check: compiler-build-fast ## Validate public Info identity (entry public, resume bN) on captured boxed-word-call envelopes
-	@test -n "$(BOXED_WORD_CALL_MAIN_JSON)" && test -f "$(BOXED_WORD_CALL_MAIN_JSON)" || { echo "BOXED_WORD_CALL_MAIN_JSON=<captured Main envelope> is required" >&2; exit 2; }
-	@test -n "$(BOXED_WORD_CALL_HELPER_JSON)" && test -f "$(BOXED_WORD_CALL_HELPER_JSON)" || { echo "BOXED_WORD_CALL_HELPER_JSON=<captured helper envelope> is required" >&2; exit 2; }
-	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" ghcjvm.compiler.finished.BoxedWordCallPublicInfoCheck "$(BOXED_WORD_CALL_HELPER_JSON)" "$(BOXED_WORD_CALL_MAIN_JSON)"
 
 validator-build-fast: ## Host-javac independent validator into $(BUILD_ROOT)/jvm/validator (pure JDK, no classpath)
 	@$(PYTHON) scripts/jvm_module_build_fast.py validator
@@ -790,7 +768,12 @@ DEMO_EXTRA_DOCS_DIR ?= $(BUILD_ROOT)/jar-hello-stage/case
 # (hash check) still runs; full JSTG validation is inherited, never
 # repeated for cosmetic/metadata-only changes. Empty = full build.
 DEMO_SNAPSHOT_FROM ?=
-prepare-demo: frontend rts-build-fast compiler-build-fast prepare-demo-stage ## Build + stage the source-to-JAR demo install inputs (bootlib snapshot+index, native assets, licenses)
+# Real unified compiler exe bound in prepare-demo evidence (Goal 0037): the
+# retired Java compiler jar (jvm/compiler) is never required or hashed here.
+# Selection mirrors scripts/install_unified.sh: EXE_GHC, then
+# GHC_JVM_EXE_GHC, then the stage1 exe under BUILD_ROOT.
+DEMO_COMPILER_EXE ?= $(if $(strip $(EXE_GHC)),$(EXE_GHC),$(if $(strip $(GHC_JVM_EXE_GHC)),$(GHC_JVM_EXE_GHC),$(BUILD_ROOT)/goal0037/stage1/ghc))
+prepare-demo: frontend rts-build-fast prepare-demo-stage ## Build + stage the source-to-JAR demo install inputs (bootlib snapshot+index, native assets, licenses)
 prepare-demo-tools: ## Record the declared frontend tool PATH (NIX_CC) into the demo snapshot
 	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" ]; then echo "prepare-demo-tools: no snapshot; run prepare-demo-stage first" >&2; exit 2; fi
 	@if [ -z "$${NIX_CC:-}" ]; then echo "prepare-demo-tools: NIX_CC is unset; run inside the pinned Nix environment" >&2; exit 2; fi
@@ -845,9 +828,13 @@ migrate-830-producer-seeds: ## Emit a producer seed record for a retained standa
 	  --out "$(OUT830)"; \
 	"$(PYTHON)" scripts/emit_frontend_producer_seeds.py --validate "$(OUT830)"; \
 	echo "migrate-830-producer-seeds: wrote $(OUT830) (actual oracle seed only, no Nix frontend output)"
+# GNU Make executes every line that mentions $(MAKE) under -n. Keep
+# dry runs from executing the compound recipe and staging real files.
+DEMO_SUBMAKE := $(MAKE)
 prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuild; caller records reuse bindings) and emit the producer record when the default frontend is present
 	@if [ ! -x "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend (explicit setup when missing: make frontend)" >&2; exit 2; fi
-	@if [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ] || [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then echo "prepare-demo: missing jars under $(BUILD_ROOT)/jvm" >&2; exit 2; fi
+	@if [ ! -f "$(DEMO_COMPILER_EXE)" ] || [ ! -x "$(DEMO_COMPILER_EXE)" ] || [ ! -s "$(DEMO_COMPILER_EXE)" ]; then echo "prepare-demo: missing compiler exe $(DEMO_COMPILER_EXE) (explicit setup when missing: build the stage1 exe:ghc or set EXE_GHC/GHC_JVM_EXE_GHC)" >&2; exit 2; fi
+	@if [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" >&2; exit 2; fi
 	@if [ ! -f "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" ]; then echo "prepare-demo: missing $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" >&2; exit 2; fi
 	@if [ -n "$(DEMO_SNAPSHOT_FROM)" ]; then \
 	  if [ ! -f "$(DEMO_SNAPSHOT_FROM)/bootlib.index.json" ] || [ ! -d "$(DEMO_SNAPSHOT_FROM)/docs" ]; then echo "prepare-demo: DEMO_SNAPSHOT_FROM=$(DEMO_SNAPSHOT_FROM) lacks bootlib.index.json/docs" >&2; exit 2; fi; \
@@ -902,7 +889,7 @@ prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuil
 	echo "$$VPP" > "$$SNAP/validator-pythonpath.txt"; \
 	PY_ABS=$$(command -v $(PYTHON)); case "$$PY_ABS" in /*) ;; *) echo "prepare-demo: cannot resolve absolute $(PYTHON)" >&2; exit 2;; esac; \
 	env -i PATH=/usr/bin:/bin PYTHONPATH="$$VPP" "$$PY_ABS" -c "import jsonschema" || { echo "prepare-demo: validator python cannot import jsonschema" >&2; exit 2; }; \
-	$(MAKE) prepare-demo-tools; \
+	$(DEMO_SUBMAKE) prepare-demo-tools; \
 	STAGE="$(BUILD_ROOT)/demo-stage"; rm -rf "$$STAGE"; mkdir -p "$$STAGE"; \
 	ASSET_LINE=$$(sh scripts/build_native_assets.sh --out "$$STAGE/native-build" | grep '^ASSET '); \
 	ASSET_PATH=$$(echo "$$ASSET_LINE" | sed 's/.*path=\([^ ]*\).*/\1/'); \
@@ -929,99 +916,113 @@ prepare-demo-stage: ## Stage demo inputs from the existing BUILD_ROOT (no rebuil
 	  echo "ghc_src=$(GHC_PINNED_SRC)"; \
 	  echo "jstg_abi=$(DEMO_JSTG_ABI)"; \
 	  echo "validator_python=$(PYTHON) jsonschema=$$JSON_VER"; \
-	  echo "compiler_jar_sha256=$$(shasum -a 256 $(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar | cut -d' ' -f1)"; \
+	  echo "compiler_exe=$(DEMO_COMPILER_EXE) sha256=$$(shasum -a 256 "$(DEMO_COMPILER_EXE)" | cut -d' ' -f1)"; \
 	  echo "rts_jar_sha256=$$(shasum -a 256 $(BUILD_ROOT)/jvm/ghc-jvm-rts.jar | cut -d' ' -f1)"; \
 	  echo "bcprov_jar_sha256=$$(shasum -a 256 $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar | cut -d' ' -f1)"; \
 	  echo "jdk_home=$$JAVA_HOME ($$JAVA_LINE)"; \
 	  cat "$$SNAP/reuse.txt"; } > "$$SNAP/provenance.txt"; \
 	echo "prepare-demo: snapshot $$SNAP + stage $$STAGE ready"; \
 	if [ -L "$(BUILD_ROOT)/frontend" ] || [ -n "$(PROD_FRONTEND_ROOT)" ]; then \
-	  $(MAKE) prepare-demo-producer-seeds BUILD_ROOT="$(BUILD_ROOT)"; \
+	  $(DEMO_SUBMAKE) prepare-demo-producer-seeds BUILD_ROOT="$(BUILD_ROOT)"; \
 	else \
 	  echo "prepare-demo-stage: no Nix frontend symlink (and no PROD_FRONTEND_ROOT override): snapshot has no producer record; emit explicitly with PROD_* overrides or migrate-830-producer-seeds" >&2; \
 	fi
 
 .PHONY: prepare-boot-archive prepare-boot-archive-data
-prepare-boot-archive: prepare-boot-archive-data ## SETUP ONLY (heavy, Root window): build boot archive data and mint its temporary setup validation receipt; ordinary compiles reuse installed artifacts.
+# Goal 0037 cutover (arch90): the legacy boot-archive-manifest/2 native
+# receipt mint is obsolete for the production boot jar. It validated the
+# retired Java-bootstrap archive (reference-java-bootstrap producer,
+# fixed compiler.jar/rts.jar/bcprov.jar producer inputs, demo-bootlib
+# index) over a legacy installed layout. Running it on production data
+# could only mint a fake Java bootstrap or claim a legacy receipt valid,
+# so prepare-boot-archive builds the production data (prerequisite) and
+# then fails closed: no legacy or native receipt is minted or claimed.
+# Production validation is production_boot_jar.sh's pinned entry-set
+# check plus the final installation's own gate; refreshing a final
+# native installation still uses install-native-command-mint-receipt
+# against that final prefix.
+prepare-boot-archive: prepare-boot-archive-data ## OBSOLETE legacy receipt mint retired (Goal 0037): builds production boot archive data, then refuses; no legacy/native receipt minted or claimed
 	@set -eu; \
 	OUT="$(BUILD_ROOT)/boot-archive"; \
-	RECEIPT_SHA=$$(cat "$$OUT/boot-archive-producer-receipt.sha256"); \
-	MINT_TMP="$(BUILD_ROOT)/boot-receipt-prefix"; if [ -d "$$MINT_TMP" ]; then chmod -R u+w "$$MINT_TMP"; rm -rf "$$MINT_TMP"; fi; \
-	$(MAKE) install-demo-resources PREFIX="$$MINT_TMP"; \
-	$(MAKE) supervisor-build; \
-	SHA_BIN=$$(command -v sha256sum); \
-	case "$$SHA_BIN" in /nix/store/*) ;; *) echo "prepare-boot-archive: sha256sum is not the pinned Nix coreutils: $$SHA_BIN" >&2; exit 2;; esac; \
-	install -m 755 "$(SUPERVISOR_BIN_DEFAULT)" "$$MINT_TMP/libexec/ghc-jvm/supervisor"; \
-	printf '%s\n' "$$MINT_TMP/libexec/ghc-jvm/supervisor" > "$$MINT_TMP/libexec/ghc-jvm/supervisor-path.txt"; \
-	printf '%s\n' "$$SHA_BIN" > "$$MINT_TMP/libexec/ghc-jvm/sha256sum-path.txt"; \
-	$(MAKE) install-tool-runtime-roots PREFIX="$$MINT_TMP"; \
-	$(MAKE) boot-native-mint-build; \
-	timeout -k 60 1800 "$(BUILD_ROOT)/native-cli/bin/boot-native-mint" +RTS -A32M -RTS --home "$$MINT_TMP" --java "$$JAVA_HOME/bin/java" --supervisor "$(SUPERVISOR_BIN_DEFAULT)" --sha256sum "$$SHA_BIN" --out "$$OUT"; \
-	if [ ! -f "$$OUT/boot-native-receipt.json" ] || [ ! -f "$$OUT/boot-native-receipt.json.sha256" ]; then echo "prepare-boot-archive: native receipt mint left no receipt; refusing" >&2; exit 2; fi; \
-	if [ -d "$$MINT_TMP" ]; then chmod -R u+w "$$MINT_TMP"; rm -rf "$$MINT_TMP"; fi; \
-	echo "prepare-boot-archive: wrote $$OUT (archive + manifest + sha records; producer receipt $$RECEIPT_SHA; native receipt + sha)"
+	if [ ! -s "$$OUT/boot-archive.jar" ] || [ ! -s "$$OUT/production-boot-producer-receipt.sha256" ]; then echo "prepare-boot-archive: production boot archive data missing under $$OUT; refusing" >&2; exit 2; fi; \
+	echo "prepare-boot-archive: refusing: legacy boot-archive-manifest/2 native-receipt mint is obsolete for the production boot jar; no legacy or native receipt minted or claimed valid. Production data is in $$OUT (producer=production-boot-jar); validation belongs to the final installation." >&2; \
+	exit 2
 
 # Refreshing a final native installation uses this data-only operation, then
 # install-native-command-mint-receipt against that final prefix. No temporary
 # prefix's validation receipt is claimed or substituted for final validation.
-prepare-boot-archive-data: ## SETUP ONLY (heavy, Root window): build the boot archive, manifest and exact producer records; leaves native validation to the final installation.
-	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" ]; then echo "prepare-boot-archive: run make prepare-demo-stage first (missing demo-bootlib/bootlib.index.json)" >&2; exit 2; fi
-	@if [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" ] || [ ! -f "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" ]; then echo "prepare-boot-archive: missing compiler/rts jars under $(BUILD_ROOT)/jvm" >&2; exit 2; fi
-	@if [ ! -f "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" ]; then echo "prepare-boot-archive: missing $(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" >&2; exit 2; fi
-	@if [ -z "$${JAVA_HOME:-}" ] || [ ! -x "$$JAVA_HOME/bin/java" ]; then echo "prepare-boot-archive: JAVA_HOME must name a JDK with bin/java" >&2; exit 2; fi
-	@if [ ! -f "$(BUILD_ROOT)/demo-stage/nativedir/native.json" ]; then echo "prepare-boot-archive: run make prepare-demo-stage first (missing demo-stage native.json)" >&2; exit 2; fi
-	@if [ ! -d "$(BUILD_ROOT)/demo-stage/licenses" ]; then echo "prepare-boot-archive: run make prepare-demo-stage first (missing demo-stage licenses)" >&2; exit 2; fi
+# Goal 0037 cutover (arch90): the data source build is the production boot
+# jar (mk/goal0037-boot.mk production-boot-jar -> scripts/production_boot_jar.sh
+# via exe:ghc --target=jvm --rts-abi=production --boot-archive), NOT the
+# retired Java bootstrap (ghcjvm.compiler.Main on ghc-jvm-compiler.jar).
+# Validated inputs are exactly that target's inputs: an already-built
+# executable exe:ghc (GHC_JVM_EXE_GHC, else EXE_GHC; build stage1 first in a
+# separate heavy job), its pinned GHC source/libdir defaults or overrides,
+# and the 207 pinned boot docs + sibling Panic captured fresh by
+# production_boot_docs.sh and entry-validated by production_boot_jar.sh.
+# The obsolete legacy format (boot-archive-manifest/2 manifest, legacy
+# producer receipt, demo-bootlib index) is separate and NOT emitted: OUT
+# carries boot-archive.jar plus producer-evidence.txt and
+# production-boot-producer-receipt.sha256 over it
+# (producer=production-boot-jar), and neither boot-archive-manifest.json
+# nor boot-archive-producer-receipt.sha256. No demo-bootlib, compiler/rts/
+# bcprov jars, native.json/licenses or JAVA_HOME are required here (the
+# production scripts validate their own JDK tool needs). The candidate is
+# staged under BUILD_ROOT and published only on full success: an existing
+# output is refused before the heavy job unless it is exactly the managed
+# regular-file layout (unknown entries/symlinks refuse untouched), then
+# preserved at a unique same-filesystem backup with rollback on failure.
+# This recipe never stamps the unrelated testsuite-closure directory
+# (testsuite-closure-stamp remains the separate explicit operation) and
+# refuses `make -n` before any mutation despite its $(MAKE) line.
+prepare-boot-archive-data: ## SETUP ONLY (heavy, Root window): build the production boot archive via production-boot-jar (exe:ghc); leaves final-installation validation to the final installation; emits no legacy manifest/receipt
 	@set -eu; \
-	SNAP="$(BUILD_ROOT)/demo-bootlib"; OUT="$(BUILD_ROOT)/boot-archive"; rm -rf "$$OUT"; mkdir -p "$$OUT"; \
-	CP="$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar:$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar:$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar"; \
-	DOCS=$$("$(PYTHON)" -c 'import json,os,sys; snap=sys.argv[1]; idx=json.load(open(snap+"/bootlib.index.json")); print(" ".join(p if os.path.isabs(p) else os.path.join(snap, p) for p, s in [(d["path"], d["sha256"]) for d in idx["docs"]]))' "$$SNAP"); \
-	if [ -z "$$DOCS" ]; then echo "prepare-boot-archive: boot index lists no docs" >&2; exit 2; fi; \
-	"$$JAVA_HOME/bin/java" -Xmx1g -cp "$$CP" ghcjvm.compiler.Main --jar "$$OUT/boot-archive.jar" $$DOCS > "$$OUT/setup-build.log" 2>&1; \
-	cp "$$SNAP/bootlib.index.json" "$$OUT/bootlib.index.json"; \
-	ARCH_SHA=$$(shasum -a 256 "$$OUT/boot-archive.jar" | cut -d' ' -f1); \
-	INDEX_SHA=$$(shasum -a 256 "$$OUT/bootlib.index.json" | cut -d' ' -f1); \
-	FRONT_SHA=$$("$(PYTHON)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["profile"]["frontend_sha256"])' "$$OUT/bootlib.index.json"); \
-	if [ -f "$$SNAP/bootlib.consumer.json" ]; then \
-	  FRONT_SHA=$$("$(PYTHON)" -c 'import json,sys; print(json.load(open(sys.argv[1]))["consumer"]["frontend_sha256"])' "$$SNAP/bootlib.consumer.json"); \
-	  echo "prepare-boot-archive: bridged setup; manifest binds the serving consumer frontend ($$FRONT_SHA), not the index producer frontend"; \
-	fi; \
-	FEATURE_SHA=$$(shasum -a 256 "$(BUILD_ROOT)/demo-stage/nativedir/native.json" | cut -d' ' -f1); \
-	GHC_VER=$$("$(PINNED_GHC)" --numeric-version); \
-	COMPILER_SHA=$$(shasum -a 256 "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" | cut -d' ' -f1); \
-	RTS_SHA=$$(shasum -a 256 "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" | cut -d' ' -f1); \
-	BCPROV_SHA=$$(shasum -a 256 "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" | cut -d' ' -f1); \
-	JAVA_VERSION=$$("$$JAVA_HOME/bin/java" -version 2>&1 | head -3 | tr '\n' ';'); \
-	{ echo "producer reference-java-bootstrap"; \
-	  echo "argv: $$JAVA_HOME/bin/java -Xmx1g -cp $$CP ghcjvm.compiler.Main --jar $$OUT/boot-archive.jar $$DOCS"; \
+	case "$${MAKEFLAGS%% *}" in --*) ;; *n*) echo "prepare-boot-archive-data: refusing dry-run (make -n): no filesystem mutation" >&2; exit 2 ;; esac; \
+	EXE="$${GHC_JVM_EXE_GHC:-}"; [ -n "$$EXE" ] || EXE="$(EXE_GHC)"; [ -n "$$EXE" ] || EXE="$(GHC_JVM_EXE_GHC)"; \
+	if [ -z "$$EXE" ]; then echo "prepare-boot-archive-data: GHC_JVM_EXE_GHC (or EXE_GHC) is required: already-built stage1 exe:ghc by path (make -f mk/goal0037-stage12.mk stage1 first); refusing" >&2; exit 2; fi; \
+	if [ ! -f "$$EXE" ] || [ ! -x "$$EXE" ]; then echo "prepare-boot-archive-data: exe:ghc is not an executable file: $$EXE" >&2; exit 2; fi; \
+	export GHC_JVM_EXE_GHC="$$EXE"; \
+	DOCS_SH="$${PRODUCTION_BOOT_DOCS_SH:-$(PRODUCTION_BOOT_DOCS_SH)}"; [ -n "$$DOCS_SH" ] && export PRODUCTION_BOOT_DOCS_SH="$$DOCS_SH" || true; \
+	JAR_SH="$${PRODUCTION_BOOT_JAR_SH:-$(PRODUCTION_BOOT_JAR_SH)}"; [ -n "$$JAR_SH" ] && export PRODUCTION_BOOT_JAR_SH="$$JAR_SH" || true; \
+	LIBDIR="$${GHC_JVM_GHC_LIBDIR:-$(GHC_JVM_GHC_LIBDIR)}"; [ -n "$$LIBDIR" ] && export GHC_JVM_GHC_LIBDIR="$$LIBDIR" || true; \
+	GSRC="$${GHC_PINNED_SRC:-$(GHC_PINNED_SRC)}"; [ -n "$$GSRC" ] && export GHC_PINNED_SRC="$$GSRC" || true; \
+	SANDBOX="$${GHC_JVM_SANDBOX_PROFILE:-$(GHC_JVM_SANDBOX_PROFILE)}"; [ -n "$$SANDBOX" ] && export GHC_JVM_SANDBOX_PROFILE="$$SANDBOX" || true; \
+	BTIMEOUT="$${PRODUCTION_BOOT_TIMEOUT:-$(PRODUCTION_BOOT_TIMEOUT)}"; [ -n "$$BTIMEOUT" ] && export PRODUCTION_BOOT_TIMEOUT="$$BTIMEOUT" || true; \
+	mkdir -p "$(BUILD_ROOT)"; \
+	BR=$$(cd "$(BUILD_ROOT)" && pwd); \
+	OUT="$$BR/boot-archive"; \
+	BACKUP=; CAND=; PUBLISHED=; \
+	validate_out() { \
+	  if [ -L "$$OUT" ] || { [ -e "$$OUT" ] && [ ! -d "$$OUT" ]; }; then echo "prepare-boot-archive-data: refusing: output $$OUT is a symlink or non-directory (colliding output); untouched" >&2; return 2; fi; \
+	  if [ -d "$$OUT" ]; then for ent in "$$OUT"/* "$$OUT"/.[!.]* "$$OUT"/..?*; do [ -e "$$ent" ] || [ -L "$$ent" ] || continue; case "$${ent##*/}" in .boot-epoch.sha256|boot-archive.jar|boot-archive.jar.sha256|producer-evidence.txt|production-boot-producer-receipt.sha256) ;; *) echo "prepare-boot-archive-data: refusing: unknown entry $$ent in existing output $$OUT; untouched" >&2; return 2 ;; esac; if [ -L "$$ent" ] || [ ! -f "$$ent" ]; then echo "prepare-boot-archive-data: refusing: entry $$ent in existing output $$OUT is a symlink or non-regular file; untouched" >&2; return 2; fi; done; fi; \
+	  return 0; \
+	}; \
+	validate_out || exit 2; \
+	CAND=$$(mktemp -d "$$BR/.boot-archive.XXXXXX") || { echo "prepare-boot-archive-data: mktemp failed" >&2; exit 2; }; \
+	case "$${CAND##*/}" in .boot-archive.*) ;; *) echo "prepare-boot-archive-data: mktemp returned a non-candidate path; refusing" >&2; exit 2 ;; esac; \
+	trap 'rc=$$?; if [ -z "$$PUBLISHED" ]; then if [ -n "$$BACKUP" ] && [ -e "$$BACKUP/boot-archive" ] && [ ! -e "$$OUT" ]; then mv "$$BACKUP/boot-archive" "$$OUT" || true; fi; [ -n "$$BACKUP" ] && rmdir "$$BACKUP" 2>/dev/null || true; case "$${CAND##*/}" in .boot-archive.*) [ -n "$$CAND" ] && rm -rf "$$CAND" ;; esac; fi' 0; \
+	trap 'exit 2' INT TERM HUP; \
+	$(MAKE) --no-print-directory -f "$(CURDIR)/mk/goal0037-boot.mk" production-boot-jar PRODUCTION_BOOT_OUT="$$CAND/boot-archive.jar" BUILD_ROOT="$$BR" || { echo "prepare-boot-archive-data: production-boot-jar failed; refusing" >&2; exit 2; }; \
+	if [ ! -s "$$CAND/boot-archive.jar" ]; then echo "prepare-boot-archive-data: production-boot-jar left no jar; refusing" >&2; exit 2; fi; \
+	ARCH_SHA=$$(shasum -a 256 "$$CAND/boot-archive.jar" | cut -d' ' -f1); \
+	EXE_SHA=$$(shasum -a 256 "$$EXE" | cut -d' ' -f1); \
+	{ echo "producer=production-boot-jar"; \
+	  echo "producer_target=mk/goal0037-boot.mk production-boot-jar (scripts/production_boot_jar.sh via exe:ghc --target=jvm --rts-abi=production --boot-archive)"; \
+	  echo "exe_ghc=$$EXE"; \
+	  echo "exe_ghc_sha256: $$EXE_SHA"; \
 	  echo "archive_sha256: $$ARCH_SHA"; \
-	  echo "output_bytes: $$(wc -c < "$$OUT/boot-archive.jar" | tr -d ' ')"; \
-	  echo "compiler_jar_sha256: $$COMPILER_SHA"; \
-	  echo "rts_jar_sha256: $$RTS_SHA"; \
-	  echo "bcprov_jar_sha256: $$BCPROV_SHA"; \
-	  echo "java_version: $$JAVA_VERSION"; } > "$$OUT/producer-evidence.txt"; \
-	RECEIPT_SHA=$$(shasum -a 256 "$$OUT/producer-evidence.txt" | cut -d' ' -f1); \
-	LIC_ARGS=""; for f in $$(cd "$(BUILD_ROOT)/demo-stage/licenses" && find . -type f | sort); do \
-	  rel=$${f#./}; sha=$$(shasum -a 256 "$(BUILD_ROOT)/demo-stage/licenses/$$rel" | cut -d' ' -f1); \
-	  LIC_ARGS="$$LIC_ARGS --license $$rel=$$sha"; \
-	done; \
-	if [ -z "$$LIC_ARGS" ]; then echo "prepare-boot-archive: license tree is empty" >&2; exit 2; fi; \
-	cd "$$OUT" && "$(PYTHON)" "$(CURDIR)/scripts/emit_boot_archive_manifest.py" \
-	  --index-index-json bootlib.index.json --archive boot-archive.jar \
-	  --archive-sha256 "$$ARCH_SHA" --index-sha256 "$$INDEX_SHA" --frontend-sha256 "$$FRONT_SHA" \
-	  --ghc-version "$$GHC_VER" --jdk-profile "jdk-25" --writer-version "boot-archiver-1" \
-	  --producer "reference-java-bootstrap" --producer-receipt-sha256 "$$RECEIPT_SHA" \
-	  --producer-input "compiler.jar=$$COMPILER_SHA" --producer-input "rts.jar=$$RTS_SHA" \
-	  --producer-input "bcprov.jar=$$BCPROV_SHA" \
-	  --feature-sha256 "$$FEATURE_SHA" $$LIC_ARGS \
-	  --profile-key "source_profile=stable-ghc-9.14" --profile-key "ghc_version=9.14" \
-	  --profile-key "base=4.22.0.0" --profile-key "jstg_abi=jstg-2.2-draft" \
-	  --profile-key "rts_abi=ghc-jvm-rts-0.4-draft" --profile-key "jdk_profile=jdk-25" \
-	  --profile-key "machine_model=jvm64" --profile-key "word_bits=64" \
-	  --out boot-archive-manifest.json; \
-	printf '%s\n' "$$ARCH_SHA" > "$$OUT/boot-archive.jar.sha256"; \
-	printf '%s\n' "$$RECEIPT_SHA" > "$$OUT/boot-archive-producer-receipt.sha256"; \
-	"$(PYTHON)" "$(CURDIR)/scripts/boot_archive_stamp.py" stamp --evidence "$$OUT/producer-evidence.txt" --closure-dir "$(BUILD_ROOT)/testsuite-closure"; \
-	echo "prepare-boot-archive-data: wrote $$OUT (archive + manifest + producer SHA records; no native validation receipt)"
+	  echo "output_bytes: $$(wc -c < "$$CAND/boot-archive.jar" | tr -d ' ')"; \
+	  echo "legacy_format=boot-archive-manifest/2 obsolete: not emitted, no legacy receipt claimed"; } > "$$CAND/producer-evidence.txt"; \
+	"$(PYTHON)" "$(CURDIR)/scripts/boot_archive_stamp.py" stamp --evidence "$$CAND/producer-evidence.txt"; \
+	RECEIPT_SHA=$$(shasum -a 256 "$$CAND/producer-evidence.txt" | cut -d' ' -f1); \
+	printf '%s\n' "$$ARCH_SHA" > "$$CAND/boot-archive.jar.sha256"; \
+	printf '%s\n' "$$RECEIPT_SHA" > "$$CAND/production-boot-producer-receipt.sha256"; \
+	validate_out || exit 2; \
+	if [ -e "$$OUT" ] || [ -L "$$OUT" ]; then BACKUP=$$(mktemp -d "$$BR/.boot-archive-backup.XXXXXX") || { echo "prepare-boot-archive-data: backup mktemp failed; refusing to publish" >&2; exit 2; }; case "$${BACKUP##*/}" in .boot-archive-backup.*) ;; *) echo "prepare-boot-archive-data: mktemp returned a non-backup path; refusing" >&2; exit 2 ;; esac; mv "$$OUT" "$$BACKUP/boot-archive" || { echo "prepare-boot-archive-data: failed to preserve existing $$OUT at $$BACKUP/boot-archive; refusing" >&2; exit 2; }; fi; \
+	mv "$$CAND" "$$OUT" || { echo "prepare-boot-archive-data: publish mv failed; rolling back preserved archive" >&2; exit 2; }; \
+	PUBLISHED=1; CAND=; trap - 0; trap - INT TERM HUP; \
+	if [ -n "$$BACKUP" ]; then echo "prepare-boot-archive-data: preserved previous managed archive at $$BACKUP/boot-archive"; fi; \
+	echo "prepare-boot-archive-data: wrote $$OUT (production boot-archive.jar + production producer evidence/receipt; no legacy manifest/receipt, no native validation receipt, no testsuite-closure stamp)"
 
 .PHONY: native-install-resource-layout-check
 native-install-resource-layout-check: ## Test public installer recipes with tiny version-only fixtures (no compiler/JVM or real runtime-root query)
@@ -1065,98 +1066,53 @@ boot-consumer-record-check: ## Strict audit of the snapshot producer/consumer br
 	@timeout -k 10 120 "$(PYTHON)" -B scripts/emit_boot_consumer_record.py --validate "$(BUILD_ROOT)/demo-bootlib/bootlib.consumer.json"
 	@timeout -k 10 300 "$(PYTHON)" -B scripts/emit_boot_consumer_record.py --audit --snapshot-dir "$(BUILD_ROOT)/demo-bootlib" --record "$(BUILD_ROOT)/demo-bootlib/bootlib.consumer.json" --producer-frontend "$(BOOT_PRODUCER_FRONTEND)" --consumer-frontend "$(BUILD_ROOT)/frontend/bin/ghc-jvm-frontend"
 
-install-demo-resources: ## Copy prepared compiler/frontend/boot/native resources to PREFIX without a driver or legacy Python assets (no builds)
-	@if [ -z "$(PREFIX)" ]; then echo "install-demo-resources: PREFIX=<dir> is required" >&2; exit 2; fi
-	@if [ ! -f "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" ]; then echo "install-demo-resources: run make prepare-demo first" >&2; exit 2; fi
-	@set -eu; \
-	P="$(PREFIX)"; mkdir -p "$$P/bin" "$$P/libexec/ghc-jvm" "$$P/share/ghc-jvm"; \
-	mkdir -p "$$P/libexec/ghc-jvm/schemas"; cp schemas/jstg-v2.schema.json "$$P/libexec/ghc-jvm/schemas/"; \
-	cp "$(BUILD_ROOT)/demo-bootlib/jdk-home.txt" "$$P/libexec/ghc-jvm/jdk-home.txt"; \
-	if [ ! -f "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt" ]; then echo "install-demo-resources: no frontend-tools record; run prepare-demo-tools" >&2; exit 2; fi; \
-	cp "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt" "$$P/libexec/ghc-jvm/frontend-tools-path.txt"; \
-	if [ ! -f "$(BUILD_ROOT)/demo-bootlib/frontend-producer-seeds.txt" ]; then echo "install-demo-resources: no frontend-producer-seeds record; run make prepare-demo-producer-seeds" >&2; exit 2; fi; \
-	cp "$(BUILD_ROOT)/demo-bootlib/frontend-producer-seeds.txt" "$$P/libexec/ghc-jvm/frontend-producer-seeds.txt"; \
-	rm -rf "$$P/libexec/ghc-jvm/frontend"; cp -RL "$(BUILD_ROOT)/frontend" "$$P/libexec/ghc-jvm/frontend"; \
-	mkdir -p "$$P/libexec/ghc-jvm/jvm" "$$P/libexec/ghc-jvm/deps"; \
-	cp "$(BUILD_ROOT)/jvm/ghc-jvm-compiler.jar" "$(BUILD_ROOT)/jvm/ghc-jvm-rts.jar" "$(BUILD_ROOT)/jvm/ghc-jvm-validator.jar" "$$P/libexec/ghc-jvm/jvm/"; \
-	rm -rf "$$P/libexec/ghc-jvm/jvm/rts"; cp -R "$(BUILD_ROOT)/jvm/rts" "$$P/libexec/ghc-jvm/jvm/rts"; \
-	cp "$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" "$$P/libexec/ghc-jvm/deps/"; \
-	rm -rf "$$P/libexec/ghc-jvm/native" "$$P/libexec/ghc-jvm/licenses"; \
-	cp -R "$(BUILD_ROOT)/demo-stage/nativedir" "$$P/libexec/ghc-jvm/native"; \
-	cp -R "$(BUILD_ROOT)/demo-stage/licenses" "$$P/libexec/ghc-jvm/licenses"; \
-	rm -rf "$$P/share/ghc-jvm/docs" "$$P/share/ghc-jvm/bootlib.index.json" "$$P/share/ghc-jvm/provenance.txt"; \
-	cp -R "$(BUILD_ROOT)/demo-bootlib/docs" "$$P/share/ghc-jvm/docs"; \
-	cp "$(BUILD_ROOT)/demo-bootlib/bootlib.index.json" "$(BUILD_ROOT)/demo-bootlib/provenance.txt" "$$P/share/ghc-jvm/"; \
-	if [ -f "$(BUILD_ROOT)/demo-bootlib/validation-receipt.json" ]; then \
-	  cp "$(BUILD_ROOT)/demo-bootlib/validation-receipt.json" "$$P/share/ghc-jvm/validation-receipt.json"; \
-	else \
-	  echo "install-demo-resources: no validation receipt; run a full prepare-demo-stage first (compiles would revalidate everything)" >&2; exit 2; \
-	fi; \
-	if [ -f "$(BUILD_ROOT)/demo-bootlib/bootlib.consumer.json" ]; then \
-	  cp "$(BUILD_ROOT)/demo-bootlib/bootlib.consumer.json" "$$P/share/ghc-jvm/bootlib.consumer.json"; \
-	  echo "install-demo-resources: installed producer/consumer bridge record"; \
-	else \
-	  echo "install-demo-resources: no producer/consumer bridge record (single-frontend snapshot)"; \
-	fi; \
-	if [ -f "$(BUILD_ROOT)/boot-archive/boot-archive.jar" ]; then \
-	  for f in boot-archive.jar boot-archive.jar.sha256 boot-archive-manifest.json boot-archive-producer-receipt.sha256; do \
-	    if [ ! -f "$(BUILD_ROOT)/boot-archive/$$f" ]; then echo "install-demo-resources: incomplete bound boot archive ($$f missing); run make prepare-boot-archive" >&2; exit 2; fi; \
-	    cp "$(BUILD_ROOT)/boot-archive/$$f" "$$P/share/ghc-jvm/"; \
-	  done; \
-	  echo "install-demo-resources: installed bound boot archive (manifest + sha records)"; \
-	else \
-	  echo "install-demo-resources: no bound boot archive (make prepare-boot-archive not run); ordinary compile owns boot docs"; \
-	fi; \
-	if [ -f "$(BUILD_ROOT)/boot-archive/boot-native-receipt.json" ]; then \
-	  for f in boot-native-receipt.json boot-native-receipt.json.sha256; do \
-	    if [ ! -f "$(BUILD_ROOT)/boot-archive/$$f" ]; then echo "install-demo-resources: incomplete bound native receipt ($$f missing); run make prepare-boot-archive" >&2; exit 2; fi; \
-	    cp "$(BUILD_ROOT)/boot-archive/$$f" "$$P/share/ghc-jvm/"; \
-	  done; \
-	  echo "install-demo-resources: installed bound native receipt (installer-owned validated reuse; missing or drifting receipts fall back to full validation)"; \
-	else \
-	  echo "install-demo-resources: no bound native receipt (make prepare-boot-archive not run); compiles will fully validate"; \
-	fi; \
-	TOOLS_DIR=$$(cat "$(BUILD_ROOT)/demo-bootlib/frontend-tools-path.txt"); \
-	"$$TOOLS_DIR/clang" --version > /dev/null 2>&1 || { echo "install-demo-resources: recorded clang not runnable: $$TOOLS_DIR/clang" >&2; exit 2; }; \
-	CLANG_VER=$$("$$TOOLS_DIR/clang" --version 2>&1 | head -1); \
-	{ echo "install_prefix=$$P"; echo "install_utc=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "frontend_tools=$$TOOLS_DIR ($$CLANG_VER)"; } >> "$$P/share/ghc-jvm/provenance.txt"; \
-	echo "install-demo-resources: installed to $$P"
+# Retired (Goal 0037, legacy90): this legacy separate setup copied
+# ghc-jvm-compiler.jar and ghc-jvm-validator.jar (built from the now-retired
+# jvm/compiler Java toolchain) into PREFIX/libexec/ghc-jvm/jvm/. Those jars
+# no longer exist, so the target can no longer produce its historic layout.
+# Fail closed with an actionable diagnostic instead of silently installing
+# a different (jar-less) layout under the same name; use install-demo,
+# which delegates to install-unified and installs the validated assets.
+install-demo-resources: ## RETIRED: legacy Java-compiler resource install; use install-demo (unified) instead
+	@echo "install-demo-resources: retired: the legacy separate setup requires ghc-jvm-compiler.jar from the retired jvm/compiler toolchain; use 'make install-demo PREFIX=<abs dir>' (install-unified) instead" >&2; exit 2
 
-install-demo: validator-build-fast ## Install jvm-unknown-java25-ghc (Java launcher) to PREFIX=<dir> (outside the checkout)
+# Retired (Goal 0037 cutover): the Java launcher (scripts/jvm_java_toolchain.sh,
+# ghc-jvm-compiler.jar on its classpath) and the Python legacy packaging
+# (jvm_unknown_java25_ghc.py + libexec Python modules) are gone from the
+# default demo installation. install-demo now delegates to the genuine
+# unified product: mk/goal0037-install.mk install-unified selects the
+# already-built stage1 native exe (EXE_GHC/GHC_JVM_EXE_GHC, else
+# .build/goal0037/stage1/ghc) and the validated production assets (all
+# four explicit, else scripts/prepare_production_assets.sh), installing
+# byte copies/validated trees under the same PREFIX with install_unified.sh's
+# hard checks (absolute PREFIX, repo containment, collision refusal with
+# rollback). No shell facade is installed: bin/ghc is the exe itself. The
+# historic command name is preserved only as a filesystem symlink in the
+# same bin directory (bin/jvm-unknown-java25-ghc -> ghc): GhcdMain.main
+# dispatches solely on getArgsWithResponseFiles (never getProgName), and
+# installed-layout detection keys off the exe's own directory, which the
+# same-directory link does not change. The separate legacy resource and
+# mixed native installers refuse obsolete layouts.
+install-demo: ## Install the unified ghc (stage1 exe + validated assets) to PREFIX=<abs dir>; legacy Java/Python launchers retired
 	@if [ -z "$(PREFIX)" ]; then echo "install-demo: PREFIX=<dir> is required" >&2; exit 2; fi
-	@if [ ! -f scripts/jvm_unknown_java25_ghc.py ]; then echo "install-demo: missing scripts/jvm_unknown_java25_ghc.py" >&2; exit 2; fi
-	@$(MAKE) install-demo-resources PREFIX="$(PREFIX)"
-	@set -eu; \
-	P="$(PREFIX)"; mkdir -p "$$P/bin" "$$P/libexec/ghc-jvm" "$$P/share/ghc-jvm"; \
-	install -m 755 scripts/jvm_unknown_java25_ghc.py "$$P/bin/jvm-unknown-java25-ghc-legacy-py"; \
-	PYBIN=$$(command -v "$(PYTHON)"); \
-	case "$$PYBIN" in /*) ;; *) echo "install-demo: cannot resolve absolute python for $(PYTHON)" >&2; exit 2;; esac; \
-	{ echo "#!$$PYBIN"; tail -n +2 "$$P/bin/jvm-unknown-java25-ghc-legacy-py"; } > "$$P/bin/jvm-unknown-java25-ghc-legacy-py.new"; \
-	mv "$$P/bin/jvm-unknown-java25-ghc-legacy-py.new" "$$P/bin/jvm-unknown-java25-ghc-legacy-py"; \
-	chmod 755 "$$P/bin/jvm-unknown-java25-ghc-legacy-py"; \
-	if [ -f scripts/jvm_java_toolchain.sh ]; then cp scripts/jvm_java_toolchain.sh "$$P/bin/jvm-unknown-java25-ghc"; chmod 755 "$$P/bin/jvm-unknown-java25-ghc"; fi; \
-	cp scripts/ghc_jvm.py scripts/procgroup.py scripts/agent_env.py scripts/demo_bootlib_index.py scripts/prune_executable_metadata.py "$$P/libexec/ghc-jvm/"; \
-	rm -rf "$$P/libexec/ghc-jvm/jstg2"; mkdir -p "$$P/libexec/ghc-jvm/jstg2"; \
-	for f in jstg2/*.py; do case "$$f" in *test_*) continue;; *) cp "$$f" "$$P/libexec/ghc-jvm/jstg2/";; esac; done; \
-	cp "$(BUILD_ROOT)/demo-bootlib/validator-pythonpath.txt" "$$P/libexec/ghc-jvm/validator-pythonpath.txt"; \
-	echo "install_python=$$PYBIN" >> "$$P/share/ghc-jvm/provenance.txt"; \
-	if [ -x "$$P/bin/jvm-unknown-java25-ghc" ]; then echo "install_main=jvm_java_toolchain.sh (Java launcher; no Python on this path)" >> "$$P/share/ghc-jvm/provenance.txt"; else echo "install_main=jvm-unknown-java25-ghc-legacy-py (Python wrapper; Java launcher source absent)" >> "$$P/share/ghc-jvm/provenance.txt"; fi; \
-	if [ -x "$$P/bin/jvm-unknown-java25-ghc" ]; then "$$P/bin/jvm-unknown-java25-ghc" --version; fi; \
-	"$$P/bin/jvm-unknown-java25-ghc-legacy-py" --version; \
-	echo "install-demo: installed to $$P"
-
-install-demo-java: install-demo ## Install experimental Java-owned CLI as bin/jvm-unknown-java25-ghc-java (same PREFIX layout; legacy Python wrapper untouched)
-	@if [ -z "$(PREFIX)" ]; then echo "install-demo-java: PREFIX=<dir> is required" >&2; exit 2; fi
+	@if [ -e "$(PREFIX)/bin/jvm-unknown-java25-ghc" ] || [ -L "$(PREFIX)/bin/jvm-unknown-java25-ghc" ]; then echo "install-demo: '$(PREFIX)/bin/jvm-unknown-java25-ghc' already exists; refusing to overwrite (original retained)" >&2; exit 2; fi
+	@EXE_GHC="$(EXE_GHC)" GHC_JVM_EXE_GHC="$(GHC_JVM_EXE_GHC)" GHC_LIBDIR="$(GHC_LIBDIR)" GHC_JVM_GHC_LIBDIR="$(GHC_JVM_GHC_LIBDIR)" GHC_JVM_PRODUCTION_BOOT_JAR="$(GHC_JVM_PRODUCTION_BOOT_JAR)" GHC_JVM_RTS_CLASSES="$(GHC_JVM_RTS_CLASSES)" GHC_JVM_BCPROV_JAR="$(GHC_JVM_BCPROV_JAR)" GHC_JVM_NATIVE_DIR="$(GHC_JVM_NATIVE_DIR)" GHC_JVM_LICENSES_DIR="$(GHC_JVM_LICENSES_DIR)" GHC_JVM_BOOT_DOCS_DIR="$(GHC_JVM_BOOT_DOCS_DIR)" GHC_JVM_PANIC_DOC="$(GHC_JVM_PANIC_DOC)" GHC_JVM_SANDBOX_PROFILE="$(GHC_JVM_SANDBOX_PROFILE)" PRODUCTION_BOOT_TIMEOUT="$(PRODUCTION_BOOT_TIMEOUT)" $(MAKE) --no-print-directory -f mk/goal0037-install.mk install-unified PREFIX="$(PREFIX)" BUILD_ROOT="$(BUILD_ROOT)"
 	@set -eu; \
 	P="$(PREFIX)"; \
-	if [ ! -f "$$P/libexec/ghc-jvm/jdk-home.txt" ]; then echo "install-demo-java: no jdk-home.txt; run make install-demo first" >&2; exit 2; fi; \
-	for j in ghc-jvm-compiler.jar ghc-jvm-rts.jar ghc-jvm-validator.jar; do \
-	  if [ ! -f "$$P/libexec/ghc-jvm/jvm/$$j" ]; then echo "install-demo-java: missing $$j; run make install-demo first" >&2; exit 2; fi; \
-	done; \
-	if [ ! -f "$$P/libexec/ghc-jvm/deps/bcprov-jdk18on-1.83.jar" ]; then echo "install-demo-java: missing bcprov; run make install-demo first" >&2; exit 2; fi; \
-	install -m 755 scripts/jvm_java_toolchain.sh "$$P/bin/jvm-unknown-java25-ghc-java"; \
-	"$$P/bin/jvm-unknown-java25-ghc-java" --version; \
-	echo "install-demo-java: installed to $$P"
+	ln -s ghc "$$P/bin/jvm-unknown-java25-ghc"; \
+	test -x "$$P/bin/jvm-unknown-java25-ghc"; \
+	"$$P/bin/jvm-unknown-java25-ghc" --version >/dev/null; \
+	echo "install-demo: installed unified ghc to $$P (bin/ghc plus symlink alias bin/jvm-unknown-java25-ghc -> ghc; no Java launcher, no Python packaging)"
+
+install-demo-java: install-demo ## Retired Java launcher replaced by the unified ghc: same PREFIX as install-demo, plus symlink alias bin/jvm-unknown-java25-ghc-java -> ghc
+	@if [ -z "$(PREFIX)" ]; then echo "install-demo-java: PREFIX=<dir> is required" >&2; exit 2; fi
+	@if [ -e "$(PREFIX)/bin/jvm-unknown-java25-ghc-java" ] || [ -L "$(PREFIX)/bin/jvm-unknown-java25-ghc-java" ]; then echo "install-demo-java: '$(PREFIX)/bin/jvm-unknown-java25-ghc-java' already exists; refusing to overwrite (original retained)" >&2; exit 2; fi
+	@set -eu; \
+	P="$(PREFIX)"; \
+	ln -s ghc "$$P/bin/jvm-unknown-java25-ghc-java"; \
+	test -x "$$P/bin/jvm-unknown-java25-ghc-java"; \
+	"$$P/bin/jvm-unknown-java25-ghc-java" --version >/dev/null; \
+	echo "install-demo-java: installed to $$P (symlink alias bin/jvm-unknown-java25-ghc-java -> ghc)"
 
 install-ghcd-hls: ## Build unified ghcd via mk/goal0037-stage12.mk stage1 (full Cabal closure, -Wall -Werror) and install bin/ghcd + haskell-language-server-wrapper/haskell-language-server/hls shims into PREFIX (zero Python)
 	@if [ -z "$(PREFIX)" ]; then echo "install-ghcd-hls: PREFIX=<dir> is required" >&2; exit 2; fi
@@ -1194,8 +1150,8 @@ NATIVE_SEAM_INCLUDES := \
 NATIVE_JAR_BIN_DEFAULT := $(BUILD_ROOT)/native-cli/bin/jvm-unknown-java25-ghc-native
 .NOTPARALLEL: install-demo-native install-native-cli install-tool-runtime-roots install-native-command supervisor-build native-jar-build native-jar-check-build native-jar-prunecheck-build native-jar-cliprunecheck-build native-word64-cast-check-build native-int64-word64-cast-check-build native-int64-arithmetic-literal-check-build native-int64-chain-check-build native-int64-equalitycase-check-build native-int64-predicate-literal-check-build native-int64-shift-check-build native-int64-shift-literal-check-build native-word64-arithmetic-literal-check-build native-word64-bit-literal-check-build native-word64-equalitycase-check-build native-word64-predicate-literal-check-build native-word64-shift-check-build native-word64-shift-literal-check-build native-int64-ordercase-check-build native-word64-ordercase-check-build native-sized-word-cast-check-build native-sized-int-cast-check-build native-int-case-tree-check-build native-word-case-tree-check-build native-int64-case-tree-check-build native-word64-case-tree-check-build native-sized-int-case-tree-check-build native-int-bit-case-tree-check-build native-word-bit-case-tree-check-build native-word64-bit-case-tree-check-build native-sized-word-case-tree-check-build native-sized-word-bit-case-tree-check-build native-sized-word-complement-check-build native-sized-word-shift-check-build native-sized-int-shift-check-build native-int-narrow-check-build native-word-narrow-check-build native-word-chain-check-build native-int8-arithmetic-check-build native-word8-arithmetic-check-build native-int16-32-arithmetic-check-build native-word16-32-arithmetic-check-build native-float-add-check-build native-double-add-check-build native-float-mul-check-build native-double-mul-check-build native-float-div-check-build native-double-div-check-build native-fp-compare-check-build native-fp-compare-emit-check-build native-fp-compare-case-check-build native-int-nontail-call-shape-check-build native-int-nontail-frame-check-build native-int-nontail-codec-check-build native-word8-predicate-check-build native-int8-predicate-check-build native-word16-32-predicate-check-build native-int16-32-predicate-check-build native-int64-arithmetic-check-build native-word64-arithmetic-check-build native-word-ordercase-check-build native-word64-bit-check-build native-int64-predicate-check-build native-word64-predicate-check-build native-int64-negate-check-build native-word64-not-check-build native-resource-digest-batch-check-build native-pipeline-timing-check-build native-canonical-depth-check-build native-prune-stage-java-check-build native-jar-autoplancheck-build native-jar-outcomecheck-build native-jar-localmodulecheck-build native-jar-clioutcomecheck-build native-plan-targetaccept-check-build native-plan-encoder-build native-plan-route-check-build native-plan-auto-check-build native-plan-auto-ast-check-build native-plan-target-lookup-check-build native-full-validation-check-build native-int-arithmetic-check-build native-int-predicate-check-build native-int-chain-check-build native-int-chain-three-check-build native-int-ordercase-check-build native-int-negate-check-build native-word-check-build native-word-complement-check-build native-word-literal-check-build native-word-cast-check-build native-schema-probe-build native-schema-probecheck-build native-schema-workcheck-build native-word-bit-check-build native-word-bit-literal-check-build native-int-bit-check-build native-int-bit-literal-check-build native-int64-to-int-check-build native-int-shift-literal-check-build native-int-shift-check-build native-word-shift-literal-check-build native-word-shift-check-build native-word-equality-check-build native-word-order-check-build native-int-arithmetic-literal-check-build native-int-complement-check-build native-int-predicate-literal-check-build native-word-predicate-literal-check-build native-int-to-int64-check-build
 
-.PHONY: native-plan-collection-check-build native-cli-plan-pair-check-build native-plan-pair-sidecar-check-build compiler-plan-collection-check
-.NOTPARALLEL: native-plan-collection-check-build native-cli-plan-pair-check-build native-plan-pair-sidecar-check-build compiler-plan-collection-check
+.PHONY: native-plan-collection-check-build native-cli-plan-pair-check-build native-plan-pair-sidecar-check-build
+.NOTPARALLEL: native-plan-collection-check-build native-cli-plan-pair-check-build native-plan-pair-sidecar-check-build
 native-plan-collection-check-build: ## Strict base-only opaque two-method collection constructor/encoding controls
 	@set -eu; \
 	OUTDIR="$(BUILD_ROOT)/native-cli/plan-collection-obj"; DUMPDIR="$(BUILD_ROOT)/native-cli/plan-collection-dumps"; mkdir -p "$$OUTDIR" "$$DUMPDIR" "$(BUILD_ROOT)/native-cli/bin"; \
@@ -1239,20 +1195,6 @@ native-plan-pair-sidecar-check-build: ## Strict pair-sidecar filesystem regressi
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/source-to-jar-pair-sidecar-check"
 
 
-compiler-plan-collection-check: ## Collection decode/replay/second-member refusal controls; owned PAIR_CHECK_OUTPUT_PARENT required
-	@test -n "$(PAIR_CHECK_OUTPUT_PARENT)" || (echo "set PAIR_CHECK_OUTPUT_PARENT to an absolute existing caller-owned directory"; exit 2)
-	@$(MAKE) --no-print-directory compiler-test-build
-	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanCollectionCheck
-	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.PlanCollectionGlueCheck "$(PAIR_CHECK_OUTPUT_PARENT)"
-
-.PHONY: compiler-module-code-writer-check
-compiler-module-code-writer-check: compiler-test-build ## Focused ModuleCodeWriterCheck over the hello-tail vectors (existing driver build; heavy, run batched under owned lease)
-	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.finished.ModuleCodeWriterCheck
-
-.PHONY: compiler-module-stm-seq-check
-compiler-module-stm-seq-check: compiler-test-build ## Focused StmSeqMethodsCheck over the STM terminal-worker vectors (existing driver build; heavy, run batched under owned lease)
-	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.finished.StmSeqMethodsCheck
-
 # Extra linker input for the CAS Slice 1 Haskell parity check: OpenSSL
 # libcrypto everywhere except Darwin (CommonCrypto lives in libSystem, so no
 # extra flag). Never via {-# OPTIONS_GHC #-} in the source: a pragma after the
@@ -1271,13 +1213,9 @@ check-cas-slice1-build: ## Strict single-job build of the MSTG CAS Slice 1 Haske
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/mstg-cas-hasher-check"
 
 .PHONY: check-cas-slice1
-check-cas-slice1: rts-build-fast compiler-build-fast compiler-test-build-fast check-cas-slice1-build ## CAS Slice 1: Java WaveCasSlice1MstgHasherCheck plus Haskell MstgCasHasherCheck live Java==Haskell parity
-	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.WaveCasSlice1MstgHasherCheck
-	@"$(BUILD_ROOT)/native-cli/bin/mstg-cas-hasher-check" --java-cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test"
+check-cas-slice1: check-cas-slice1-build ## CAS Slice 1: Haskell MstgCasHasherCheck pure-Haskell parity vectors (Java cross-check retired with jvm/compiler)
+	@"$(BUILD_ROOT)/native-cli/bin/mstg-cas-hasher-check"
 
-.PHONY: check-cas-slice2
-check-cas-slice2: rts-build-fast compiler-build-fast compiler-test-build-fast ## CAS Slice 2: ADR 0031 Loader.check, --link-mode=cas-condy parity, 5000-mutation weak hidden-class GC unloading, and AOT byte-identity
-	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.cas.WaveCasSlice2CondyHotEvalCheck
 
 .PHONY: check-cas-slice3
 check-cas-slice3: rts-build-fast rts-test-build-fast ## CAS Slice 3: Info.lexicalCostCenterId (0B/Thunk), Fiber causal JFR telemetry, and pre-claim SpaceLeakDetectedEvent (default + fastRuntime)
@@ -1289,24 +1227,6 @@ rts-nofib-fiber-stack-fast-check: rts-build-fast rts-test-build-fast ## WO-NOFIB
 	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.NofibFiberStackFastCheck
 	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -Dghcjvm.fastRuntime=true -Dghcjvm.rts.fastRuntime=true -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.NofibFiberStackFastCheck
 
-.PHONY: compiler-wave26b-check
-compiler-wave26b-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Wave 26B: allocation-free 1-2 limb BigNat div/mod differential, mega-switch cold-arm outlining, suspend/unwind (heavy, run batched under owned lease)
-	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave26BBigNatDivAndMethodSplitCheck
-
-.PHONY: compiler-hot-outliner-budget-check
-compiler-hot-outliner-budget-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## 7-5B: HotMethodOutliner FreqInlineSize / cold-arm audit across the Codegen emitter, $jvmDirect no-bloat (heavy, run batched under owned lease)
-	@java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.HotMethodOutlinerBudgetCheck
-
-.PHONY: compiler-wave28eg-check
-compiler-wave28eg-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Wave 28E/28G: char-builder-sink [Char] fusion + bytestring-builder-binary pack deforestation (heavy: links full boot archive per variant; needs 2g for the DocMemo resident-document cache, run batched under owned lease)
-	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave28ECharBuilderSinkCheck </dev/null
-	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave28GByteStringBuilderCheck </dev/null
-
-SCHEDULING_ENVELOPE ?=
-.PHONY: compiler-module-scheduling-envelope-check
-compiler-module-scheduling-envelope-check: compiler-test-build ## Actual 31-method scheduling envelope positive/refusal regression (requires SCHEDULING_ENVELOPE; heavy, run batched under owned lease)
-	@test -n "$(SCHEDULING_ENVELOPE)" || (echo "compiler-module-scheduling-envelope-check: set SCHEDULING_ENVELOPE to the actual native scheduling envelope JSON" >&2; exit 2)
-	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.finished.ModuleCodeWriterCheck --native-scheduling-envelope "$(SCHEDULING_ENVELOPE)"
 
 SCHEDULING_CAPTURED_JSTG ?=
 .PHONY: native-scheduling-captured-check-build
@@ -1629,8 +1549,8 @@ native-module-envelope-build: ## Strict single-job build of the native finished-
 	  native-hs/native-cli/EnvelopeMain.hs \
 	  -outputdir "$$OUTDIR" -o "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope"
 
-.PHONY: native-list-constructor-envelope-check compiler-native-list-constructor-check
-.NOTPARALLEL: native-list-constructor-envelope-check compiler-native-list-constructor-check
+.PHONY: native-list-constructor-envelope-check
+.NOTPARALLEL: native-list-constructor-envelope-check
 native-list-constructor-envelope-check: native-module-envelope-build ## Emit the source-bound upstream cgrun004 native envelope
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/ghc-jvm-module-envelope" +RTS -M384m -RTS \
 	  --doc tests/e2e/fixtures/upstream-cgrun004/Main.jstg.json \
@@ -1638,14 +1558,9 @@ native-list-constructor-envelope-check: native-module-envelope-build ## Emit the
 	  --out "$(BUILD_ROOT)/native-cli/list-constructor-envelope.json" \
 	  --sha256sum "$$(command -v sha256sum)"
 
-compiler-native-list-constructor-check: native-list-constructor-envelope-check compiler-build-fast ## Verify and execute native list construction against the unchanged source fixture
-	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 \
-	  -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler" \
-	  ghcjvm.compiler.finished.NativeListConstructorExecutionCheck \
-	  "$(BUILD_ROOT)/native-cli/list-constructor-envelope.json"
 
-.PHONY: native-lazy-list-take-check compiler-native-lazy-list-take-check
-.NOTPARALLEL: native-lazy-list-take-check compiler-native-lazy-list-take-check
+.PHONY: native-lazy-list-take-check
+.NOTPARALLEL: native-lazy-list-take-check
 native-lazy-list-take-check: native-module-envelope-build ## Check source-derived lazy take plans, native methods and refusal behavior
 	@mkdir -p "$(BUILD_ROOT)/native-cli/lazy-list-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; for CHECK in ModuleLazyListTakePlanCheck ModuleLazyListTakeMethodsCheck; do \
@@ -1662,11 +1577,6 @@ native-lazy-list-take-check: native-module-envelope-build ## Check source-derive
 	  --out "$(BUILD_ROOT)/native-cli/lazy-list-take-envelope.json" \
 	  --sha256sum "$$(command -v sha256sum)"
 
-compiler-native-lazy-list-take-check: native-lazy-list-take-check compiler-build-fast ## Verify and execute the native lazy-take thunk protocol from unchanged upstream source
-	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 \
-	  -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler" \
-	  ghcjvm.compiler.finished.NativeLazyListTakeExecutionCheck \
-	  "$(BUILD_ROOT)/native-cli/lazy-list-take-envelope.json"
 
 .PHONY: native-local-function-plan-check
 .NOTPARALLEL: native-local-function-plan-check
@@ -1752,8 +1662,8 @@ native-boxed-word-call-check: ## Check source-derived imported word-call CAF low
 	  -o "$(BUILD_ROOT)/native-cli/bin/boxed-word-call-check"
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/boxed-word-call-check" +RTS -M384m -RTS
 
-.PHONY: native-lexical-thunk-check compiler-native-lexical-thunk-check
-.NOTPARALLEL: native-lexical-thunk-check compiler-native-lexical-thunk-check
+.PHONY: native-lexical-thunk-check
+.NOTPARALLEL: native-lexical-thunk-check
 native-lexical-thunk-check: native-module-envelope-build ## Check source-owned captured thunks, mixed resumes and complete T7689 assembly refusals
 	@mkdir -p "$(BUILD_ROOT)/native-cli/lexical-check-obj" "$(BUILD_ROOT)/native-cli/bin"
 	@set -eu; for CHECK in ModuleLexicalThunkMethodsCheck ModuleLexicalThunkRouteCheck; do \
@@ -1770,15 +1680,6 @@ native-lexical-thunk-check: native-module-envelope-build ## Check source-owned c
 	  --out "$(BUILD_ROOT)/native-cli/lexical-thunk-envelope.json" \
 	  --sha256sum "$$(command -v sha256sum)"
 
-compiler-native-lexical-thunk-check: native-lexical-thunk-check compiler-build-fast ## Consume and verify the complete source-produced T7689 lexical class
-	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 \
-	  -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler" \
-	  ghcjvm.compiler.finished.LexicalFinishedChecksCheck --actual-envelope \
-	  "$(BUILD_ROOT)/native-cli/lexical-thunk-envelope.json"
-	@timeout -k 5 60 java -Xmx384m -XX:ActiveProcessorCount=4 \
-	  -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler" \
-	  ghcjvm.compiler.finished.NativeLexicalLoaderExecutionCheck \
-	  "$(BUILD_ROOT)/native-cli/lexical-thunk-envelope.json" tests/e2e/fixtures/upstream-T7689/T7689.hs
 
 .PHONY: rts-heap-capture-check
 .NOTPARALLEL: rts-heap-capture-check
@@ -1789,7 +1690,7 @@ rts-heap-capture-check: rts-build-fast ## Check bounded lexical capture prefixes
 	@timeout -k 5 60 java -Xmx384m -Xverify:all -XX:ActiveProcessorCount=4 \
 	  -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.HeapClosureCaptureCheck
 
-.PHONY: native-fma-worker-check-build native-fma-worker-check compiler-native-fma-worker-check
+.PHONY: native-fma-worker-check-build native-fma-worker-check
 .NOTPARALLEL: native-fma-worker-check-build
 native-fma-worker-check-build: ## Build the source-bound native FMA worker-library regression
 	@mkdir -p "$(BUILD_ROOT)/native-cli/fma-worker-check-obj" "$(BUILD_ROOT)/native-cli/bin"
@@ -1802,10 +1703,6 @@ native-fma-worker-check-build: ## Build the source-bound native FMA worker-libra
 native-fma-worker-check: native-fma-worker-check-build ## Produce the complete eight-worker envelope from maintained source-bound JSTG
 	@timeout -k 5 60 "$(BUILD_ROOT)/native-cli/bin/fma-worker-check" --all8 "$(BUILD_ROOT)/native-cli/fma-worker-library-envelope.json"
 
-compiler-native-fma-worker-check: native-fma-worker-check compiler-build-fast ## Verify/execute eight native FMA workers against the frozen native-GHC oracle
-	@timeout -k 5 60 java -Xmx512m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts" \
-	  ghcjvm.compiler.finished.NativeFmaExecutionCheck --all8 "$(BUILD_ROOT)/native-cli/fma-worker-library-envelope.json" \
-	  tests/primops/fixtures/fma-exact-oracle/native-exact385.expected tests/e2e/fixtures/native-fma-workers/NativeFma.hs
 
 .PHONY: native-stm-app-check-build
 .NOTPARALLEL: native-stm-app-check-build
@@ -5359,29 +5256,16 @@ supervisor-build: ## Build the frozen C supervisor with the recorded build-tree 
 	"$$TOOLS_DIR/clang" --version > /dev/null 2>&1 || { echo "supervisor-build: recorded clang not runnable: $$TOOLS_DIR/clang" >&2; exit 2; }; \
 	"$$TOOLS_DIR/clang" -O2 -std=c11 -Wall -Werror -I tools/supervisor/native -o "$(SUPERVISOR_BIN_DEFAULT)" tools/supervisor/native/supervisor.c
 
-install-native-cli: ## Install native CLI + supervisor + tool records into an already-validated PREFIX (no boot/frontend rebuild, no install-demo rerun)
-	@if [ -z "$(PREFIX)" ]; then echo "install-native-cli: PREFIX=<dir> is required" >&2; exit 2; fi
-	@set -eu; \
-	P="$(PREFIX)"; JAR_BIN="$(or $(NATIVE_JAR_BIN),$(NATIVE_JAR_BIN_DEFAULT))"; SUP_BIN="$(or $(SUPERVISOR_BIN),$(SUPERVISOR_BIN_DEFAULT))"; BIN_NAME="$(or $(NATIVE_CMD_NAME),jvm-unknown-java25-ghc-native)"; \
-	case "$$BIN_NAME" in jvm-unknown-java25-ghc|jvm-unknown-java25-ghc-native) ;; *) echo "install-native-cli: unsupported command name (normal or -native only): $$BIN_NAME" >&2; exit 2;; esac; \
-	if [ ! -f "$$P/libexec/ghc-jvm/jdk-home.txt" ]; then echo "install-native-cli: no jdk-home.txt ($$P is not a validated install)" >&2; exit 2; fi; \
-	if [ ! -f "$$P/libexec/ghc-jvm/schemas/jstg-v2.schema.json" ]; then echo "install-native-cli: no schema ($$P is not a validated install)" >&2; exit 2; fi; \
-	if [ ! -f "$$P/libexec/ghc-jvm/frontend-tools-path.txt" ]; then echo "install-native-cli: no frontend-tools record ($$P is not a validated install)" >&2; exit 2; fi; \
-	case "$$JAR_BIN" in /*) ;; *) echo "install-native-cli: CLI binary path must be absolute: $$JAR_BIN" >&2; exit 2;; esac; \
-	if [ ! -x "$$JAR_BIN" ]; then echo "install-native-cli: CLI binary not executable: $$JAR_BIN" >&2; exit 2; fi; \
-	case "$$SUP_BIN" in /*) ;; *) echo "install-native-cli: supervisor path must be absolute: $$SUP_BIN" >&2; exit 2;; esac; \
-	if [ ! -x "$$SUP_BIN" ]; then echo "install-native-cli: supervisor not executable: $$SUP_BIN" >&2; exit 2; fi; \
-	SHA_BIN=$$(command -v sha256sum); \
-	case "$$SHA_BIN" in /nix/store/*) ;; *) echo "install-native-cli: sha256sum is not the pinned Nix coreutils: $$SHA_BIN" >&2; exit 2;; esac; \
-	install -m 755 "$$SUP_BIN" "$$P/libexec/ghc-jvm/supervisor"; \
-	printf '%s\n' "$$P/libexec/ghc-jvm/supervisor" > "$$P/libexec/ghc-jvm/supervisor-path.txt"; \
-	printf '%s\n' "$$SHA_BIN" > "$$P/libexec/ghc-jvm/sha256sum-path.txt"; \
-	install -m 755 "$$JAR_BIN" "$$P/bin/$$BIN_NAME.new"; \
-	"$$P/bin/$$BIN_NAME.new" --version > /dev/null; \
-	mv -f "$$P/bin/$$BIN_NAME.new" "$$P/bin/$$BIN_NAME"; \
-	"$$P/bin/$$BIN_NAME" --version; \
-	$(MAKE) install-tool-runtime-roots PREFIX="$(PREFIX)"; \
-	echo "install-native-cli: installed to $$P"
+# Retired (Goal 0037, legacy90): the installed native CLI expects the
+# legacy layout under libexec/ghc-jvm/jvm/ (ghc-jvm-compiler.jar and
+# ghc-jvm-validator.jar, built from the now-retired jvm/compiler Java
+# toolchain) plus the validated-install records only the retired
+# install-demo-resources created. The unified layout provides neither, so
+# there is no PREFIX this target can validly install into. Fail closed
+# instead of silently installing a different product; the independent
+# supervisor/native-cli builds themselves are untouched. Use install-demo.
+install-native-cli: ## RETIRED: native CLI install into the legacy Java-jar layout; use install-demo (unified) instead
+	@echo "install-native-cli: retired: the installed native CLI requires ghc-jvm-compiler.jar from the retired jvm/compiler toolchain under libexec/ghc-jvm/jvm/; use 'make install-demo PREFIX=<abs dir>' (install-unified) instead" >&2; exit 2
 
 install-tool-runtime-roots: ## Record transitive Nix runtime closures of declared stage tools for the stage sandbox (read-only offline query; no fetch/build). TOOL_RUNTIME_NIX=<cmd> overrides nix for failure-harness tests only; production canonicalizes PATH nix to its /nix/store target (dev shell provides pkgs.nix).
 	@if [ -z "$(PREFIX)" ]; then echo "install-tool-runtime-roots: PREFIX=<dir> is required" >&2; exit 2; fi
@@ -5603,8 +5487,14 @@ install-native-command-supplied-envelope-provenance-check: ## Negative: a suppli
 	$(MAKE) --no-print-directory install-native-envelope-provenance-gate NATIVE_ENVELOPE_BIN="$$T/supplied-envelope" ENVELOPE_PRODUCER_ROOT=/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-accepted > "$$T/gate.txt" 2>&1; \
 	echo "install-native-command-supplied-envelope-provenance-check: PASS (supplied binary without accepted roots refuses; explicit roots pass the gate)"
 
-install-demo-native: install-demo $(if $(NATIVE_JAR_BIN),,native-jar-build) $(if $(SUPERVISOR_BIN),,supervisor-build) install-native-cli ## Full native setup: install-demo + CLI build + supervisor build + CLI install into PREFIX (legacy Python wrapper untouched)
-	echo "install-demo-native: installed to $(PREFIX)"
+# Retired (Goal 0037, legacy90): this legacy separate setup layered the
+# native CLI (via install-native-cli) onto install-demo. The native CLI's
+# installed layout requires the retired jvm/compiler Java jars under
+# libexec/ghc-jvm/jvm/, so no historic product remains to install. Fail
+# closed (no prerequisites, so no build or install work runs first) with
+# an actionable diagnostic; install-demo/install-unified is the product.
+install-demo-native: ## RETIRED: legacy native setup needing the retired Java compiler jar; use install-demo (unified) instead
+	@echo "install-demo-native: retired: the legacy separate setup requires ghc-jvm-compiler.jar from the retired jvm/compiler toolchain (via install-native-cli); use 'make install-demo PREFIX=<abs dir>' (install-unified) instead" >&2; exit 2
 
 rts-test-build-fast: ## Host-javac RTS tests into $(BUILD_ROOT)/jvm/rts-test
 	@$(PYTHON) scripts/jvm_module_build_fast.py rts-test
@@ -5686,11 +5576,6 @@ rts-opt-gc-check: rts-build-fast rts-test-build-fast ## Run Goal 0017/0018 runti
 	@mkdir -p "$(BUILD_ROOT)/tmp"
 	@( ulimit -t 120 2>/dev/null || true; exec timeout -k 10 180 java --enable-native-access=ALL-UNNAMED -Xmx384m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RuntimeOptimizationAndGcCheck ) </dev/null
 
-.PHONY: compiler-s0-managed-span-check
-compiler-s0-managed-span-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Goal 0031 S0 end-to-end compiler/codegen admission & lowering + managed-span round trip
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.S0ManagedSpanCompilerCheck </dev/null
-
 .PHONY: rts-weak-check
 rts-weak-check: rts-build-fast rts-test-build-fast ## Check Goals 0027/0012 semantic reachability: WeakCheck + accessors + snapshot taker + thread-observe census
 	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.WeakCheck </dev/null
@@ -5751,6 +5636,8 @@ rts-wave-perf-check: rts-build-fast rts-test-build-fast ## Run Perf Wave 4..11 a
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10PapApplyCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10IntegerPathsCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10ForeignBoundaryCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10MVarFastPathCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10MVarFastPathCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave11BigNatPerfCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave11FfiCriticalCheck </dev/null
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave11ContinuationSliceCheck </dev/null
@@ -5772,11 +5659,6 @@ rts-wave-perf-check: rts-build-fast rts-test-build-fast ## Run Perf Wave 4..11 a
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15CowPromptStackCheck </dev/null
 	@mkdir -p "$(BUILD_ROOT)/tmp/w15-leyden"
 	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave15LeydenShardsValhallaTruffleCheck "$(BUILD_ROOT)/tmp/w15-leyden" </dev/null
-
-.PHONY: rts-wave-perf-compiler-pending-retirement-check
-rts-wave-perf-compiler-pending-retirement-check: rts-build-fast compiler-build-fast rts-test-build-fast ## Pending retirement (Goal 0037): Wave10 MVar fast-path legs reflectively drive ghcjvm.compiler.* classes; isolated from rts-wave-perf-check, delete with jvm/compiler
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10MVarFastPathCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave10MVarFastPathCheck </dev/null
 
 .PHONY: rts-wave15-check
 rts-wave15-check: rts-build-fast rts-test-build-fast ## Run Wave 15 RTS checks (hidden-class Pap spec, CoW prompt stacks, Leyden/valhalla/Truffle)
@@ -5811,70 +5693,10 @@ rts-wave20-check: rts-build-fast rts-test-build-fast ## Run Wave 20 RTS checks (
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20PapCoalesceAndCombinatorWidenCheck </dev/null
 	@ulimit -t 120 && timeout -k 5 240 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave20ThunkOptimisticAndUnwindCheck </dev/null
 
-.PHONY: rts-wave20-compiler-pending-retirement-check
-rts-wave20-compiler-pending-retirement-check: rts-build-fast compiler-build-fast rts-test-build-fast compiler-test-build-fast ## Pending retirement (Goal 0037): Wave20 compiler leg isolated from rts-wave20-check, delete with jvm/compiler
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20ThunkOptimisticAndUnwindCheck </dev/null
-
 .PHONY: rts-wave28f-check
 rts-wave28f-check: rts-build-fast rts-test-build-fast ## Wave 28F: pure-JDK BigInteger >=32-limb crossover differential + microbenchmark
 	@ulimit -t 120 && timeout -k 5 240 java --enable-native-access=ALL-UNNAMED -Xmx2g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave28FBigIntegerCrossoverCheck </dev/null
 	@ulimit -t 120 && timeout -k 5 240 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave12BigNatPowModCheck </dev/null
-
-.PHONY: compiler-wave-perf-check
-compiler-wave-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 7..12 and Defects compiler and boot-refresh regression suites
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 180 && timeout -k 10 300 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave7BootAndConcSyncCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave7ConShapesAndCodegenCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave8ContinuationCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave9BigNatIntrinsicCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave9ListIntrinsicCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave9LoopRegionCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave9DirectWorkerCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.DefectsAdmissionWaveCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.DefectsFinishedWaveCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test:$(BUILD_ROOT)/deps/bcprov-jdk18on-1.83.jar" ghcjvm.compiler.DefectsPlanPruneWaveCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave10IntegerIntrinsicCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave10PapEmissionCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave10AddrScalarizationCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave10RegionCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave11CodegenPerfCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave12CodegenAndAllocPerfCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Dghcjvm.fastRuntime=true -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave12CodegenAndAllocPerfCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave13IndyPicAndLoaderCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave14ShadowFramesAndPureWorkerCheck </dev/null
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave15OptimisticEvalCheck </dev/null
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave17RegionEscapeCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20PapCoalesceCheck </dev/null
-
-.PHONY: wave20-addr-hoist-check
-wave20-addr-hoist-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 20 Addr hoist/lane-fusion/pack check
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20AddrHoistAndPlusFusionCheck </dev/null
-
-.PHONY: compiler-wave15-check
-compiler-wave15-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 15 compiler check (optimistic let evaluation, default enabled)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave15OptimisticEvalCheck </dev/null
-
-.PHONY: compiler-wave16-check
-compiler-wave16-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 16 compiler checks (ByteArray direct lowering, BigNat inline spec, recursive pure+bitops, Con box escape)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16ByteArrayDirectLoweringCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16BigNatInlineSpecCheck </dev/null
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16RecursivePureAndBitopsCheck </dev/null
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16ConBoxEscapeCheck </dev/null
-
-.PHONY: compiler-pruned-index-check
-compiler-pruned-index-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run pruned link-lane stored-index check (emitted-here callees skip the stale $sdirect index; T7689 Real.b167 / arith001 Bignum.b91)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 60 && timeout -k 5 120 java -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.PrunedLinkLaneStoredIndexCheck </dev/null
-
-.PHONY: compiler-wave17-check
-compiler-wave17-check: rts-build-fast compiler-build-fast compiler-test-build-fast validator-build-fast ## Run Wave 17 compiler checks (jstg-2.3-draft opt facts + ImportBootstrap $direct, region escape, SCC supermethods)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test:$(BUILD_ROOT)/jvm/validator" ghcjvm.compiler.Wave17Jstg23AndImportBootstrapCheck </dev/null
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave17RegionEscapeCheck </dev/null
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave17SccSupermethodCheck </dev/null
 
 .PHONY: rts-wave18-check
 rts-wave18-check: rts-build-fast rts-test-build-fast ## Run Wave 18 checks (frontend co-tuning + memchr, Truffle PE + Valhalla multi-return, native-hs parity and warm daemon)
@@ -5882,97 +5704,15 @@ rts-wave18-check: rts-build-fast rts-test-build-fast ## Run Wave 18 checks (fron
 	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave18TrufflePeAndValhallaMultiReturnCheck "$(BUILD_ROOT)/tmp/w18-tv" </dev/null
 	@timeout -k 60 1800 $(PYTHON) -B -u -m unittest tests/e2e/test_wave18_native_hs_parity_and_warm_daemon.py -v </dev/null
 
-.PHONY: rts-wave18-compiler-pending-retirement-check
-rts-wave18-compiler-pending-retirement-check: rts-build-fast compiler-build-fast rts-test-build-fast compiler-test-build-fast ## Pending retirement (Goal 0037): Wave18 compiler leg isolated from rts-wave18-check, delete with jvm/compiler
-	@mkdir -p "$(BUILD_ROOT)/tmp/w18-tv"
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave18FrontendCoTuningAndMemchrCheck </dev/null
+.PHONY: rts-wave24-check
+rts-wave24-check: rts-build-fast rts-test-build-fast ## Run Wave 24 RTS legs (async delivery, weak reachability, stack annotation) retained pure after Goal 0037 Java-compiler retirement
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.AsyncCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.WeakCheck </dev/null
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.AnnotateStackCheck </dev/null
 
-.PHONY: compiler-wave18-check
-compiler-wave18-check: rts-build-fast compiler-build-fast compiler-test-build-fast rts-test-build-fast ## Run Wave 18 checks (frontend co-tuning + memchr, Truffle PE + Valhalla multi-return, native-hs parity and warm daemon)
-	@mkdir -p "$(BUILD_ROOT)/tmp/w18-tv"
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave18FrontendCoTuningAndMemchrCheck </dev/null
-	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.Wave18TrufflePeAndValhallaMultiReturnCheck "$(BUILD_ROOT)/tmp/w18-tv" </dev/null
-	@timeout -k 60 1800 $(PYTHON) -B -u -m unittest tests/e2e/test_wave18_native_hs_parity_and_warm_daemon.py -v </dev/null
-
-.PHONY: compiler-wave26a-check
-compiler-wave26a-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 26A check (dispatch-observed single-cap Thunk claim, flat Pap, TMC on map/filter/++/replicate, Double/nested stream fusion)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave26AThunkPapTmcStreamCheck </dev/null
-
-.PHONY: compiler-wave20-check
-compiler-wave20-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 20 checks (indy FFI + small mem intrinsics, unpoisoned $pure/$pureRec, curried Pap coalescing) plus Wave 14/16 pure-worker gates
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20FfiIndyAndSmallMemIntrinsicCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave14ShadowFramesAndPureWorkerCheck </dev/null
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave16RecursivePureAndBitopsCheck </dev/null
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20PureWorkerUnpoisonCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave20PapCoalesceCheck </dev/null
-
-.PHONY: compiler-wave24-check
-compiler-wave24-check: rts-build-fast compiler-build-fast compiler-test-build-fast rts-test-build-fast ## Run Wave 24 checks ($jvmDirect structured recursion over strict ADTs/arrays) plus Wave14 shadow-frame, stack, async, weak, and Wave21 gates
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave24JvmDirectAdtRecursionCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave14ShadowFramesAndPureWorkerCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave21ConFlatAndInlineCaseCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.AsyncCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.WeakCheck </dev/null
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.AnnotateStackCheck </dev/null
-
-.PHONY: compiler-nofib-e-check
-compiler-nofib-e-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run NoFib Track E checks (generalized $pureRec/$jvmDirect/$unboxed admission: mutual lifted SCCs, wide multi-scalar tuples, wide constructor fields)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.NofibEGeneralizedAdmissionCheck </dev/null
-
-.PHONY: compiler-wave22a-check
-compiler-wave22a-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 22A check (promoted ISO-02a/03 winners default-on, BigNatOps AOT warmup, boot-archive --frontend-cotune recording)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave22APromotedIsoAndBootCotuneCheck </dev/null
-
-.PHONY: compiler-wave25-check
-compiler-wave25-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 25 checks (default frontend co-tuning + funbox-small-strict-fields, wide-flat Con W3R1/R5-R8)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave25UnboxStrictAndWideConCheck </dev/null
-
-.PHONY: compiler-wave27-check
-compiler-wave27-check: rts-build-fast compiler-build-fast compiler-test-build-fast rts-test-build-fast ## Run Wave 27 checks (pure <init> for C2/Graal PEA, basic-block coalesced alloc charging, compact headers + --gc profiles) plus SelfCheck green
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 300 && timeout -k 10 600 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave27PureInitAndCoalescedAllocCheck </dev/null
+.PHONY: rts-wave27-check
+rts-wave27-check: rts-build-fast rts-test-build-fast ## Run Wave 27 RTS legs (SelfCheck green) retained pure after Goal 0037 Java-compiler retirement
 	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.SelfCheck </dev/null
-
-.PHONY: compiler-wave22b-crossmodule-condy-check
-compiler-wave22b-crossmodule-condy-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Wave 22B -XX:AOTCache-clean cross-module linking + LinkerCondy/CafBootstrap check (ADR 0012 §1a/§1c, INV-RTS-003)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave22BCrossModuleAndCondyCheck </dev/null
-
-.PHONY: compiler-closedworld-crossmodule-check
-compiler-closedworld-crossmodule-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Track C closed-world link-closure cross-module resolution check (static $sdirect + condy constructors, absent-target fallback, link/run parity)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 180 && timeout -k 10 300 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.ClosedWorldCrossModuleCheck </dev/null
-
-.PHONY: compiler-wave11-codegen-perf-check
-compiler-wave11-codegen-perf-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Run Perf Wave 11-1 compiler lowering slice (Wave11CodegenPerfCheck)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xverify:all -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Wave11CodegenPerfCheck </dev/null
-
-.PHONY: compiler-weak-qual-source-check
-compiler-weak-qual-source-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Goals 0027/0012 weak end-to-end compiler/codegen admission & performGC lowering + qualification programs
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.WeakQualSourceCheck </dev/null
-
-.PHONY: compiler-boot-closure-services-check
-compiler-boot-closure-services-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Phase 21 boot-closure expansion: panic/absentError + rintDouble/rintFloat admission & lowering + Fingerprint/Typeable/Natural/UnboxedSums/RealFrac qualification programs
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.BootClosureServicesCheck </dev/null
-
-.PHONY: compiler-bco-reflection-qual-check
-compiler-bco-reflection-qual-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Phase 23 BCO/registered-mode + stack-inspection/closure-reflection/compact-region end-to-end -O0/-O1 Haskell qualification
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.BcoAndReflectionQualCheck </dev/null
-
-.PHONY: compiler-multi-unit-package-qual-check
-compiler-multi-unit-package-qual-check: rts-build-fast compiler-build-fast compiler-test-build-fast ## Check Phase 24 multi-unit package DAG (3-unit -O0/-O1), deterministic rebuild, interface/link invalidation, and hs-boot mutual recursion (Goals 0016/0026)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@ulimit -t 1200 && timeout -k 10 1500 java -Xmx2g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.MultiUnitPackageQualCheck </dev/null
 
 rts-active-inbox-throwto-check: rts-test-build ## Run ActiveInboxThrowToCheck D-014 self-dispatch repro (Goal 0023)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ActiveInboxThrowToCheck </dev/null
@@ -6045,22 +5785,14 @@ rts-device-check: ## Run DeviceCheck full parent harness (FD1 worker-death/deque
 
 # Prebuilt-only defect regressions: the admitted controller builds the assembled
 # candidate once, then invokes focused leaves without another compilation.
-.PHONY: rts-mvar-put-lifetime-check compiler-mvar-put-lifetime-check compiler-thunk-result-admission-check
-.NOTPARALLEL: rts-mvar-put-lifetime-check compiler-mvar-put-lifetime-check compiler-thunk-result-admission-check
+.PHONY: rts-mvar-put-lifetime-check
+.NOTPARALLEL: rts-mvar-put-lifetime-check
 rts-mvar-put-lifetime-check: ## Run D-041 put staging/cancellation checks on admitted prebuilt RTS/test artifacts
 	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-mvar-put-lifetime-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.MVarPutRegisterCheck </dev/null
 
-compiler-mvar-put-lifetime-check: ## Run D-041 emitted put/tryPut checked-extent regressions on admitted prebuilt artifacts
-	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "compiler-mvar-put-lifetime-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
-	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.MVarPutEmitCheck </dev/null
-
-compiler-thunk-result-admission-check: ## Run D-048 malformed heap-thunk refusal and legal result controls on admitted prebuilt artifacts
-	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "compiler-thunk-result-admission-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
-	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.ThunkResultAdmissionCheck </dev/null
-
-.PHONY: rts-revoked-async-drain-check rts-jar-duplicate-check compiler-program-jar-duplicate-check
-.NOTPARALLEL: rts-revoked-async-drain-check rts-jar-duplicate-check compiler-program-jar-duplicate-check
+.PHONY: rts-revoked-async-drain-check rts-jar-duplicate-check
+.NOTPARALLEL: rts-revoked-async-drain-check rts-jar-duplicate-check
 rts-revoked-async-drain-check: ## Run D-045 revoked-request stack-depth and delivery controls on admitted prebuilt RTS/test artifacts
 	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-revoked-async-drain-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.RevokedAsyncDrainCheck </dev/null
@@ -6069,30 +5801,14 @@ rts-jar-duplicate-check: ## Run D-034 runtime program-JAR exact-name refusal on 
 	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && test -d "$(BUILD_ROOT)/tmp" || { echo "rts-jar-duplicate-check: requires the existing admitted one-heavy controller and owned scratch directory" >&2; exit 2; }
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.JarDuplicateCheck </dev/null
 
-compiler-program-jar-duplicate-check: ## Run D-034 real extraction, failed-publication and frame-evidence controls on admitted prebuilt artifacts
-	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && test -d "$(BUILD_ROOT)/tmp" || { echo "compiler-program-jar-duplicate-check: requires the existing admitted one-heavy controller and owned scratch directory" >&2; exit 2; }
-	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.AssembleFrameEvidenceCheck </dev/null
-
-.PHONY: rts-throwto-revoke-arbitration-check compiler-literal-range-admission-check
-.NOTPARALLEL: rts-throwto-revoke-arbitration-check compiler-literal-range-admission-check
+.PHONY: rts-throwto-revoke-arbitration-check
+.NOTPARALLEL: rts-throwto-revoke-arbitration-check
 rts-throwto-revoke-arbitration-check: ## Reproduce the existing throwTo claim/revoke window on admitted prebuilt artifacts (no repaired-runtime claim)
 	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-throwto-revoke-arbitration-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThrowToRevokeArbitrationCheck </dev/null
 
-compiler-literal-range-admission-check: ## Run D-046 direct-compiler literal refusal and legal lowering controls on admitted prebuilt artifacts
-	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && test -d "$(BUILD_ROOT)/tmp" || { echo "compiler-literal-range-admission-check: requires the existing admitted one-heavy controller and owned scratch directory" >&2; exit 2; }
-	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.LiteralAdmissionRangeCheck </dev/null
-
-.PHONY: compiler-constructor-layout-check compiler-string-hex-refusal-check rts-throwto-atomic-arbitration-check
-.NOTPARALLEL: compiler-constructor-layout-check compiler-string-hex-refusal-check rts-throwto-atomic-arbitration-check
-compiler-constructor-layout-check: ## Run D-038 boxed layout admission, typed lowering backstops and positive bytecode verification on admitted prebuilt artifacts
-	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "compiler-constructor-layout-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
-	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.ConstructorLayoutAdmissionCheck </dev/null
-
-compiler-string-hex-refusal-check: ## Run D-027 Reader and compiler refusal/publication controls on admitted prebuilt artifacts
-	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 && test -d "$(BUILD_ROOT)/tmp" || { echo "compiler-string-hex-refusal-check: requires the existing admitted one-heavy controller and owned scratch directory" >&2; exit 2; }
-	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.ReaderHexRefusalCheck </dev/null
-
+.PHONY: rts-throwto-atomic-arbitration-check
+.NOTPARALLEL: rts-throwto-atomic-arbitration-check
 rts-throwto-atomic-arbitration-check: ## Run repaired throwTo arbitration schedules on admitted prebuilt RTS/test artifacts
 	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-throwto-atomic-arbitration-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ThrowToAtomicArbitrationCheck </dev/null
@@ -6115,16 +5831,12 @@ native-throwto-arbitration-pipeline-check: ## Run throwTo delivery/cancellation 
 	  { echo "native-throwto-arbitration-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_throwto_arbitration_pipeline.py NativeThrowToArbitrationPipeline.test_throwto_cancellation -v
 
-.PHONY: rts-catch-mask-restore-check compiler-case-alternative-admission-check rts-spark-accounting-check
-.NOTPARALLEL: rts-catch-mask-restore-check compiler-case-alternative-admission-check rts-spark-accounting-check
+.PHONY: rts-catch-mask-restore-check rts-spark-accounting-check
+.NOTPARALLEL: rts-catch-mask-restore-check rts-spark-accounting-check
 rts-catch-mask-restore-check: ## Check catch-mask restoration and pinned AP_STACK mask parity (prebuilt RTS/test artifacts)
 	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-catch-mask-restore-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.CatchMaskRestoreCheck </dev/null
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ApStackMaskResumeCheck </dev/null
-
-compiler-case-alternative-admission-check: ## Run D-018 case-kind refusal and positive bytecode controls on admitted prebuilt compiler artifacts
-	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "compiler-case-alternative-admission-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
-	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.CaseAlternativeAdmissionCheck </dev/null
 
 rts-spark-accounting-check: ## Run D-006 spark publication/accounting controls on admitted prebuilt RTS/test artifacts
 	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "rts-spark-accounting-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
@@ -6161,12 +5873,6 @@ native-compact-settled-indirection-pipeline-check: ## Run settled compact Haskel
 	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
 	  { echo "native-compact-settled-indirection-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_compact_settled_indirection_pipeline.py NativeCompactSettledIndirectionPipeline.test_settled_indirection -v
-
-.PHONY: compiler-plan-bridge-word-quot-rem-check
-.NOTPARALLEL: compiler-plan-bridge-word-quot-rem-check
-compiler-plan-bridge-word-quot-rem-check: ## Run v1.13 single-plan bridge selection and typed refusal controls on admitted prebuilt compiler artifacts
-	@test "$${GHC_JVM_NATIVE_PLAN_LEASED:-}" = 1 || { echo "compiler-plan-bridge-word-quot-rem-check: requires the existing admitted one-heavy controller" >&2; exit 2; }
-	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.PlanBridgeWordQuotRemCheck </dev/null
 
 .PHONY: native-checked-array-bounds-pipeline-check
 .NOTPARALLEL: native-checked-array-bounds-pipeline-check
@@ -6256,72 +5962,27 @@ class-size-mutation-check: ## Batch-5b LOW: replay tests/class-size/mutants/*.pa
 sdr-mutation-check: ## SHOW-A1 SDRA-5: replay fixtures/mutants/sdr-*.patch in scratch worktrees; require rc=1 + FAIL row each (ready-only; not check)
 	@$(PYTHON) scripts/jvm_patch_mutation_check.py tests/fixtures/ghcjvm/compiler/mutants
 
-# B3R-4: compile jvm/compiler/test and run W0.8 CompilerAbiCheck (not test -f).
-compiler-test: ## W0.8 CompilerAbiCheck (compiles jvm/compiler/test)
-	@$(MAKE) --no-print-directory compiler-test-build
-	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.CompilerAbiCheck
+# Goal 0037: the compiler gate is the genuine exe:ghc production
+# library/ABI, built and checked in-process by mk/goal0037-stage12.mk
+# (stage1 builds lib:ghc-jvm-umbrella/lib:pkg-cas/lib:cas-ghc-lib plus
+# exe:ghc/ghcd with PINNED_GHC and self-checks/bogus-target-refuses the
+# produced binaries; stage1-multilib-check compiles a LibA<-LibB<-Main
+# library chain to a JVM jar, byte-compares the --make jar, refuses a
+# bogus target, and runs the jar). The retired Java compiler
+# (jvm/compiler, its JAR and check clients) is never built or invoked
+# here. Every leg fails closed when the pinned env is missing: no
+# other compiler, stale stage1 binary, or silent pass is substituted.
+.PHONY: unified-compiler-build unified-compiler-build-fast
+unified-compiler-build-fast: ## Stage1 exe:ghc production build via mk/goal0037-stage12.mk (PINNED_GHC required)
+	@{ test -x "$(PINNED_GHC)" || command -v "$(PINNED_GHC)" >/dev/null 2>&1; } || { echo "unified-compiler-build-fast: PINNED_GHC=$(PINNED_GHC) is not an executable pinned ghc (set PINNED_GHC=<pinned ghc>); refusing to substitute another compiler" >&2; exit 2; }
+	@$(MAKE) --no-print-directory -f mk/goal0037-stage12.mk stage1 PINNED_GHC="$(PINNED_GHC)"
 
-# Queue2 void checks (Goal 0024 VV): run the existing Queue2VoidCheck then
-# the new Queue2VvCheck in one serial job through the normal
-# compiler-test-build route. Heavy Java: run under an owned lease; the
-# broader compiler-test gate stays unchanged. Actual runs UNRUN until then.
-.PHONY: queue2-void-checks
-queue2-void-checks: compiler-test-build ## Queue2VoidCheck + Queue2VvCheck, serial, one job
-	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Queue2VoidCheck
-	@java -Xmx1g -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.Queue2VvCheck
+unified-compiler-build: unified-compiler-build-fast ## Stage1 exe:ghc production build plus stage2 self-host libdir/hc-pkg ABI config check
+	@$(MAKE) --no-print-directory -f mk/goal0037-stage12.mk stage2-config-check PINNED_GHC="$(PINNED_GHC)"
 
-# Focused FFI regression (Goal 0029 stdio-putchar): run the existing
-# FFIAdmissionCheck.run() thin main through the normal compiler-test-build
-# route, without rerunning the full CompilerAbiCheck groups. Uses an owned
-# java.io.tmpdir under BUILD_ROOT (only that owned dir is created). Heavy
-# Java: run under an owned lease; the broader compiler-test gate stays
-# unchanged. Actual runs UNRUN until then.
-.PHONY: compiler-ffi-check
-compiler-ffi-check: compiler-test-build ## Focused FFIAdmissionCheck leaf (owned tmpdir, bounded wall)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@timeout -k 10 300 java -Xmx1g -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.FFIAdmissionCheck
-
-# PlanTargetRecordCheck: TEST ONLY structured target-record seam over supplied
-# REAL pinned-producer documents (default-off identity, byte-identical program
-# JARs, full row/classfile/link bindings, failure publication). Built by the
-# existing compiler-test-build driver (strict -Xlint:all -Werror); no new
-# framework. Caller supplies an absent owned dir, the entry document, and at
-# least one dependency document whose module differs from the entry's; all
-# paths absolute. Heavy Java run: schedule as a later batch under an owned
-# lease, never concurrent with another heavy job.
-# Usage: make compiler-plan-target-record-check PLAN_TARGET_ABSENT_DIR=/absent/owned ENTRY_DOC=/abs/entry.jstg.json DEP_DOCS="/abs/dep1.jstg.json [...]"
-compiler-plan-target-record-check: ## PlanTargetRecordCheck over caller-supplied real documents (existing driver build; heavy, run batched under owned lease)
-	@$(MAKE) --no-print-directory compiler-test-build
-	@test -n "$(PLAN_TARGET_ABSENT_DIR)" -a -n "$(ENTRY_DOC)" -a -n "$(DEP_DOCS)" || (echo "UNRUN: set PLAN_TARGET_ABSENT_DIR ENTRY_DOC DEP_DOCS to absolute caller-bound paths"; exit 2)
-	@test ! -e "$(PLAN_TARGET_ABSENT_DIR)" || (echo "UNRUN: PLAN_TARGET_ABSENT_DIR must be absent"; exit 2)
-	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.PlanTargetRecordCheck "$(PLAN_TARGET_ABSENT_DIR)" "$(ENTRY_DOC)" $(DEP_DOCS)
-
-plan: ## Run PlanTailCallCheck v1.5 tail-call controls over the corrected Java cohort (existing driver build; UNRUN under HOLD)
-	@$(MAKE) --no-print-directory compiler-test-build
-	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanTailCallCheck
-
-# Frame evidence checks (Goal 0029 v1.11): compile ONLY the compiler-test
-# module once via the existing compiler-test-build-fast driver (which fails
-# loud unless already-built rts/compiler classes are present -- Root runs
-# compiler-build-fast first in the same batch) and run each real main ONCE,
-# serial, over the real selection/extraction/boundary/consumer paths:
-# FrameBridgeCheck (bounded selection), AssembleFrameEvidenceCheck (real
-# extractProgram), PlanFrame111BoundaryCheck (pair fixture),
-# PlanFrame111EntryConsumerCheck (entry consumer). No core RTS/validator
-# rebuild here, no new framework, no whole-CompilerAbiCheck prerequisite.
-# Every java run carries explicit -Xmx256m -XX:ActiveProcessorCount=4 bounds
-# plus -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" (owned tmpdir; JVM ignores TMPDIR).
-# Heavy Java: Root owns the SINGLE assembled
-# new-Java/nativeCLI/install/source-native/JAR run under an owned lease,
-# never concurrent with another heavy job. Actual runs UNRUN until then.
-.PHONY: frame-evidence-checks
-frame-evidence-checks: compiler-test-build-fast ## FrameBridgeCheck + AssembleFrameEvidenceCheck + PlanFrame111BoundaryCheck + PlanFrame111EntryConsumerCheck (existing fast-driver build; heavy, run batched under owned lease)
-	@test -d "$(BUILD_ROOT)/jvm/rts" -a -d "$(BUILD_ROOT)/jvm/compiler" -a -d "$(BUILD_ROOT)/jvm/compiler-test" || (echo "frame-evidence-checks: missing built classes under $(BUILD_ROOT)/jvm (need rts, compiler, compiler-test); run make compiler-build-fast first" >&2; exit 2)
-	@mkdir -p "$(BUILD_ROOT)/tmp"
-	@java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.FrameBridgeCheck
-	@java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.AssembleFrameEvidenceCheck
-	@java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanFrame111BoundaryCheck
-	@java -Xmx256m -XX:ActiveProcessorCount=4 -Djava.io.tmpdir="$(BUILD_ROOT)/tmp" -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.plan.PlanFrame111EntryConsumerCheck
+compiler-test: ## exe:ghc production library/ABI end-to-end (stage12 stage1-multilib-check; PINNED_GHC required)
+	@{ test -x "$(PINNED_GHC)" || command -v "$(PINNED_GHC)" >/dev/null 2>&1; } || { echo "compiler-test: PINNED_GHC=$(PINNED_GHC) is not an executable pinned ghc (set PINNED_GHC=<pinned ghc>); refusing to substitute another compiler" >&2; exit 2; }
+	@$(MAKE) --no-print-directory -f mk/goal0037-stage12.mk stage1-multilib-check PINNED_GHC="$(PINNED_GHC)"
 
 jstg-build: ## JSTG validator is pure Python; nothing to build
 	@true
@@ -6716,10 +6377,6 @@ native-word-quot-rem-pipeline-check: ## Run the Word unsigned quot/rem Haskell/n
 	  test -n "$${GHC_JVM_DEMO_CMD:-}" && test -n "$${GHC_JVM_TEST_COMPILER_PROFILE:-}" || \
 	  { echo "native-word-quot-rem-pipeline-check: requires the installed candidate command, caller-bound compiler sandbox and existing admitted one-heavy controller" >&2; exit 2; }
 	@timeout -k 10 390 $(PYTHON) -B -u tests/e2e/test_native_word_quot_rem_pipeline.py NativeWordQuotRemPipeline.test_WordQuot NativeWordQuotRemPipeline.test_WordRem -v
-
-.PHONY: native-word-quot-rem-compiler-check
-native-word-quot-rem-compiler-check: ## Focused PlanWordQuotRemCheck run against prebuilt compiler/test artifacts (no rebuild here; one assembled compiler-test build elsewhere, then focused runs; compiler-test itself only runs CompilerAbiCheck)
-	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/compiler:$(BUILD_ROOT)/jvm/compiler-test" ghcjvm.compiler.PlanWordQuotRemCheck < /dev/null
 
 .PHONY: native-word-quot-rem-evidence-check
 native-word-quot-rem-evidence-check: ## Pure fixture/oracle/shape controls only (WordQuotRemEvidenceChecks class; same existing Python, no new harness/build, no compiler, no child, no lease)
