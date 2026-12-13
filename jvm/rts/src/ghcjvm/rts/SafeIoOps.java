@@ -168,16 +168,67 @@ public final class SafeIoOps {
    */
   private enum PathCall {
     REALPATH,
-    UNLINKAT
+    UNLINKAT,
+    FSTATAT,
+    FCHMODAT,
+    UTIMENSAT
+  }
+
+  /**
+   * Auxiliary-lane binding for the {@code *at} calls (see Note [Safe
+   * fstatat/fchmodat/utimensat ride the safe-io lane]): unlinkat and
+   * fchmodat carry none (fchmodat's mode is int32-laned), fstatat's stat
+   * is a NATIVE span lease on that exact Addr, and utimensat's times is
+   * either that or the unleased C-NULL sentinel.
+   */
+  private static void refuseBadAuxLane(PinnedPath pinned, String label) {
+    Addr aux = pinned.aux();
+    NativeOpLease auxLease = pinned.auxLease();
+    boolean nativeAux = aux != null
+        && aux.profile() == Addr.Profile.NATIVE
+        && auxLease != null
+        && !auxLease.hasFd()
+        && auxLease.buf() == aux;
+    boolean bad = switch (pinned.call()) {
+      case UNLINKAT -> aux != null || auxLease != null;
+      case FCHMODAT -> aux != null || auxLease != null
+          || pinned.mode() != (int) pinned.mode();
+      case FSTATAT -> !nativeAux;
+      case UTIMENSAT -> nativeAux
+          ? auxLease == null
+          : !(aux != null && aux.profile() == Addr.Profile.PURE && aux.token == 0L
+              && auxLease == null);
+      case REALPATH -> true;
+    };
+    if (bad) {
+      throw new IllegalStateException(
+          "REFUSED: SafeIoOps.Request " + label + " auxiliary buffer lacks its span lease");
+    }
+  }
+
+  /** Cold call label for refusal/failure text (built off the hot leg). */
+  private static String pathLabel(PathCall call) {
+    return switch (call) {
+      case REALPATH -> "realpath";
+      case UNLINKAT -> "unlinkat";
+      case FSTATAT -> "fstatat";
+      case FCHMODAT -> "fchmodat";
+      case UTIMENSAT -> "utimensat";
+    };
   }
 
   /**
    * Pinned path payload shared by the path calls: the path address plus the
-   * span lease pinning it (null for STATIC), and — for {@code unlinkat}
-   * only — the {@code dirfd}/{@code flags} lanes (zero for realpath).
+   * span lease pinning it (null for STATIC), the {@code dirfd}/{@code flags}
+   * lanes (zero for realpath), the auxiliary buffer lane — {@code fstatat}
+   * stat output or {@code utimensat} timespecs, with its span lease (null
+   * times crosses as the {@code Addr.nullAddr()} sentinel with no lease;
+   * null for the other calls) — and the {@code fchmodat} mode lane (zero
+   * for the other calls).
    */
   private record PinnedPath(
-      PathCall call, Addr path, NativeOpLease pathLease, long dirfd, long flags) {}
+      PathCall call, Addr path, NativeOpLease pathLease, long dirfd, long flags,
+      Addr aux, NativeOpLease auxLease, long mode) {}
 
   /**
    * Safe {@code realpath(path, buf)} leg: queue only, never inline.
@@ -247,7 +298,7 @@ public final class SafeIoOps {
           LANE.nextEdge.getAndIncrement());
       Request req = new Request(
           BoundTask.OwnerKind.POOL, f, edge, 0, buf, bufCount, true, bufLease, null,
-          new PinnedPath(PathCall.REALPATH, path, pathLease, 0L, 0L));
+          new PinnedPath(PathCall.REALPATH, path, pathLease, 0L, 0L, null, null, 0L));
       return enqueueRequestLocked(f, req);
     }
   }
@@ -347,9 +398,258 @@ public final class SafeIoOps {
           LANE.nextEdge.getAndIncrement());
       Request req = new Request(
           BoundTask.OwnerKind.POOL, f, edge, (int) dirfd, null, 0L, true, null, null,
-          new PinnedPath(PathCall.UNLINKAT, path, pathLease, dirfd, flags));
+          new PinnedPath(PathCall.UNLINKAT, path, pathLease, dirfd, flags, null, null, 0L));
       return enqueueRequestLocked(f, req);
     }
+  }
+
+  // Note [Safe fstatat/fchmodat/utimensat ride the safe-io lane]
+  // `int fstatat(int dirfd, const char *path, struct stat *buf, int flags)`,
+  // `int fchmodat(int dirfd, const char *path, mode_t mode, int flags)` and
+  // `int utimensat(int dirfd, const char *path, const struct timespec times[2],
+  // int flags)` (the directory package `c_fstatat`/`c_fchmodat` safe rows and
+  // the `c_utimensat` row, pinned JSTG labels carrying the long capi wrapper
+  // names, conv `capi`, safety `safe` on the directory side, result `int32`):
+  // all three are filesystem operations, so their safe legs queue on this
+  // lane exactly like `unlinkatSafe` — never inline on the capability, and
+  // never through an unsafe entry (this is the only entry per call). The
+  // generalized pinned-path request additionally leases the FULL
+  // remaining span of the auxiliary buffer across the queue: the
+  // `fstatat` stat output (a NATIVE, writable span of at least
+  // `sizeof(struct stat)` for this profile; the kernel writes it on the
+  // worker) or the `utimensat` timespecs (a NATIVE span of at least the
+  // 32-byte `timespec[2]`; read-only storage is a legal input source,
+  // exactly like a write source). A Java-null or `Addr.nullAddr()` times
+  // crosses as C NULL (both timestamps set to now) with no lease, the
+  // `PosixFdOps.utimensat` discipline; a null stat is a structural
+  // refusal, never a queued NULL. `fchmodat` carries no buffer lane, only
+  // the int32-laned mode. Completion rides `MessageSafeIoComplete` exactly
+  // like `readSafe`: the long result lands in `f.w[0]` at owner apply (0 on
+  // success, -1 with the captured errno in the fiber's device cell on
+  // failure; success preserves the cell; no Addr answer is staged).
+  // Structural malformations (dirfd/mode/flags outside the int32 lane,
+  // null/PURE/MANAGED/unleased path or buffer, short stat/times span,
+  // read-only stat target, closed or overrun owner, lifted-cell span)
+  // refuse on the capability with `FAULT` before any park — every lease
+  // acquired so far is released on those exits. Flag VALUES are the
+  // worker/kernel case (bad flags complete -1 + EINVAL), never a
+  // structural refusal, exactly like `unlinkat`. The worker runs the
+  // genuine libc downcall off-capability via
+  // `PosixAtOps.fstatat/fchmodat/utimensat` (zero-copy through the leased
+  // segments; errno published to the worker thread's device cell on -1,
+  // read back by `runRequest`). Roots and cancellation inherit the
+  // `unlinkat` discipline: the request and its fiber ride the park edge
+  // into lane linkage until owner `afterWake`, both leases pin their
+  // segments across the hop, and the completion message roots the fiber
+  // through owner settlement; UNINTERRUPTIBLE while queued or in flight,
+  // LOST once settled.
+
+  /** Bytes in one {@code timespec[2]} span (2 x 16B, both pinned profiles). */
+  private static final long UTIMENSAT_TIMES_BYTES = 32L;
+
+  /**
+   * Safe {@code fstatat(dirfd, path, statbuf, flags)} leg: queue only,
+   * never inline. Returns {@link Abi#BLOCK} (parked; the int32 result
+   * lands in {@code f.w[0]} at owner apply, with the errno in the fiber's
+   * device cell on -1, and the kernel stat written into the leased stat
+   * buffer), or {@link Abi#FAULT} (loud structural refusal before any
+   * park).
+   */
+  public static int fstatatSafe(Fiber f, long fd, Addr path, Addr stat, long flags) {
+    if (f == null) {
+      throw new NullPointerException("SafeIoOps fiber");
+    }
+    if (fd != (int) fd) {
+      return f.fault(coldAtLane("fstatatSafe", "dirfd", fd));
+    }
+    if (flags != (int) flags) {
+      return f.fault(coldAtLane("fstatatSafe", "flags", flags));
+    }
+    if (isReadOnlyTarget(false, stat)) {
+      return f.fault("REFUSED: SafeIoOps fstatatSafe on read-only native storage");
+    }
+    NativeOpLease pathLease = null;
+    NativeOpLease auxLease = null;
+    try {
+      long statBytes = remainingSpan(stat, "stat", "fstatatSafe");
+      if (statBytes < PosixTermOps.statStructSize()) {
+        throw coldAtShort("fstatatSafe", "stat", statBytes, PosixTermOps.statStructSize());
+      }
+      pathLease = leasePinnedPath("fstatatSafe", path);
+      auxLease = NativeOpLease.acquireSpan(stat, statBytes);
+    } catch (IllegalStateException e) {
+      releaseQuietly(pathLease);
+      releaseQuietly(auxLease);
+      return f.fault(e.getMessage());
+    }
+    return submitAtSafe(f, "fstatatSafe", PathCall.FSTATAT, fd, path, pathLease,
+        stat, auxLease, 0L, flags);
+  }
+
+  /**
+   * Safe {@code fchmodat(dirfd, path, mode, flags)} leg: queue only, never
+   * inline. Same result contract as {@link #fstatatSafe}; carries no
+   * buffer lane.
+   */
+  public static int fchmodatSafe(Fiber f, long fd, Addr path, long mode, long flags) {
+    if (f == null) {
+      throw new NullPointerException("SafeIoOps fiber");
+    }
+    if (fd != (int) fd) {
+      return f.fault(coldAtLane("fchmodatSafe", "dirfd", fd));
+    }
+    if (mode != (int) mode) {
+      return f.fault(coldAtLane("fchmodatSafe", "mode", mode));
+    }
+    if (flags != (int) flags) {
+      return f.fault(coldAtLane("fchmodatSafe", "flags", flags));
+    }
+    NativeOpLease pathLease = null;
+    try {
+      pathLease = leasePinnedPath("fchmodatSafe", path);
+    } catch (IllegalStateException e) {
+      return f.fault(e.getMessage());
+    }
+    return submitAtSafe(f, "fchmodatSafe", PathCall.FCHMODAT, fd, path, pathLease,
+        null, null, mode, flags);
+  }
+
+  /**
+   * Safe {@code utimensat(dirfd, path, times, flags)} leg: queue only,
+   * never inline. A Java-null or {@code Addr.nullAddr()} {@code times}
+   * queues with no lease (C NULL: both timestamps set to now). Same result
+   * contract as {@link #fstatatSafe}.
+   */
+  public static int utimensatSafe(Fiber f, long fd, Addr path, Addr times, long flags) {
+    if (f == null) {
+      throw new NullPointerException("SafeIoOps fiber");
+    }
+    if (fd != (int) fd) {
+      return f.fault(coldAtLane("utimensatSafe", "dirfd", fd));
+    }
+    if (flags != (int) flags) {
+      return f.fault(coldAtLane("utimensatSafe", "flags", flags));
+    }
+    Addr aux = times == null ? Addr.nullAddr() : times;
+    NativeOpLease pathLease = null;
+    NativeOpLease auxLease = null;
+    try {
+      pathLease = leasePinnedPath("utimensatSafe", path);
+      if (aux.profile() == Addr.Profile.PURE && aux.token == 0L) {
+        // C NULL times: no buffer lane, no lease (see the note above).
+      } else if (aux.profile() == Addr.Profile.NATIVE) {
+        long timesBytes = remainingSpan(aux, "times", "utimensatSafe");
+        if (timesBytes < UTIMENSAT_TIMES_BYTES) {
+          throw coldAtShort("utimensatSafe", "times", timesBytes, UTIMENSAT_TIMES_BYTES);
+        }
+        auxLease = NativeOpLease.acquireSpan(aux, timesBytes);
+      } else {
+        throw coldAtAuxProfile("utimensatSafe", aux.profile());
+      }
+    } catch (IllegalStateException e) {
+      releaseQuietly(pathLease);
+      releaseQuietly(auxLease);
+      return f.fault(e.getMessage());
+    }
+    return submitAtSafe(f, "utimensatSafe", PathCall.UTIMENSAT, fd, path, pathLease,
+        aux, auxLease, 0L, flags);
+  }
+
+  /**
+   * Path-span lease for the {@code *at} entries: a NATIVE path leases its
+   * full remaining span, a STATIC path rides the strong Addr edge with no
+   * lease, anything else (Java null included) refuses.
+   */
+  private static NativeOpLease leasePinnedPath(String facade, Addr path) {
+    if (path == null) {
+      throw coldAtNullPath(facade);
+    }
+    if (path.profile() == Addr.Profile.NATIVE) {
+      return NativeOpLease.acquireSpan(path, remainingSpan(path, "path", facade));
+    }
+    if (path.profile() != Addr.Profile.STATIC) {
+      throw coldAtPathProfile(facade, path.profile());
+    }
+    return null;
+  }
+
+  /**
+   * Death + capacity + park + enqueue tail shared by the three new
+   * {@code *at} entries, atomic under {@code RtsLock} exactly like {@link
+   * #unlinkatSafe}: every exit releases both leases (the request owns them
+   * only once enqueued).
+   */
+  private static int submitAtSafe(
+      Fiber f, String facade, PathCall call, long dirfd, Addr path,
+      NativeOpLease pathLease, Addr aux, NativeOpLease auxLease, long mode, long flags) {
+    synchronized (RtsLock.LOCK) {
+      if (death != null) {
+        releaseQuietly(pathLease);
+        releaseQuietly(auxLease);
+        return f.fault(coldWorkerDead());
+      }
+      if (f.scheduler == null) {
+        releaseQuietly(pathLease);
+        releaseQuietly(auxLease);
+        return f.fault("REFUSED: SafeIoOps " + facade
+            + " requires a scheduler for completion post");
+      }
+      if (LANE.requests.size() >= CAPACITY) {
+        releaseQuietly(pathLease);
+        releaseQuietly(auxLease);
+        return f.fault(coldCapacity());
+      }
+      WaitEdge edge = new WaitEdge(
+          WaitEdge.Kind.FD_WRITE,
+          WaitEdge.EdgeClass.RESOURCE_TO_WAITER,
+          LANE,
+          f,
+          LANE.nextEdge.getAndIncrement());
+      Request req;
+      try {
+        req = new Request(
+            BoundTask.OwnerKind.POOL, f, edge, (int) dirfd, null, 0L, true, null, null,
+            new PinnedPath(call, path, pathLease, dirfd, flags, aux, auxLease, mode));
+      } catch (IllegalStateException e) {
+        releaseQuietly(pathLease);
+        releaseQuietly(auxLease);
+        return f.fault(e.getMessage());
+      }
+      return enqueueRequestLocked(f, req);
+    }
+  }
+
+  private static void releaseQuietly(NativeOpLease lease) {
+    if (lease != null) {
+      lease.release();
+    }
+  }
+
+  private static String coldAtLane(String facade, String what, long value) {
+    return "REFUSED: SafeIoOps " + facade + " " + what + " " + value
+        + " outside the int32 lane";
+  }
+
+  private static IllegalStateException coldAtNullPath(String facade) {
+    return new IllegalStateException(
+        "REFUSED: SafeIoOps " + facade + " with null path Addr");
+  }
+
+  private static IllegalStateException coldAtPathProfile(String facade, Addr.Profile profile) {
+    return new IllegalStateException(
+        "REFUSED: SafeIoOps " + facade + " path address has unsupported profile " + profile);
+  }
+
+  private static IllegalStateException coldAtAuxProfile(String facade, Addr.Profile profile) {
+    return new IllegalStateException(
+        "REFUSED: SafeIoOps " + facade + " times address has unsupported profile " + profile);
+  }
+
+  private static IllegalStateException coldAtShort(
+      String facade, String what, long have, long want) {
+    return new IllegalStateException(
+        "REFUSED: SafeIoOps " + facade + " " + what + " span " + have
+            + " bytes shorter than the required " + want + " bytes");
   }
 
   private static IllegalStateException coldUnlinkatDirfdLane(long dirfd) {
@@ -419,15 +719,21 @@ public final class SafeIoOps {
   }
 
   /**
-   * Release a request's buffer lease (absent on unlinkat) and, for the
-   * pinned-path calls, its path lease.
+   * Release a request's buffer lease (absent on unlinkat and the other
+   * {@code *at} calls) and, for the pinned-path calls, its path lease plus
+   * any auxiliary-buffer lease (fstatat stat / utimensat times).
    */
   private static void releaseLeases(Request r) {
     if (r.lease != null) {
       r.lease.release();
     }
-    if (r.pinnedPath != null && r.pinnedPath.pathLease() != null) {
-      r.pinnedPath.pathLease().release();
+    if (r.pinnedPath != null) {
+      if (r.pinnedPath.pathLease() != null) {
+        r.pinnedPath.pathLease().release();
+      }
+      if (r.pinnedPath.auxLease() != null) {
+        r.pinnedPath.auxLease().release();
+      }
     }
   }
 
@@ -586,8 +892,8 @@ public final class SafeIoOps {
     final NativeOpLease lease;
     final KeventWait kevent;
     /**
-     * Non-null only for pinned-path requests (realpath/unlinkat: span
-     * leases, no fd lane).
+     * Non-null only for pinned-path requests (realpath/unlinkat and the
+     * {@code *at} calls: span leases, no fd lane).
      */
     final PinnedPath pinnedPath;
     /** Worker-written Addr answer for realpath (buffer or nullAddr). */
@@ -630,11 +936,12 @@ public final class SafeIoOps {
           || (pinnedPath != null && (pinnedPath.path() == null || pinnedPath.call() == null))) {
         throw new IllegalStateException("REFUSED: SafeIoOps.Request binding has a null lane");
       }
-      // The buffer lease is null exactly on unlinkat (no output buffer;
-      // see Note [Safe unlinkat rides the safe-io lane]); every other
+      // The buffer lease is null exactly on the bufferless *at calls
+      // (unlinkat/fstatat/fchmodat/utimensat; see Note [Safe
+      // fstatat/fchmodat/utimensat ride the safe-io lane]); every other
       // lane carries one.
       if (lease == null
-          && (pinnedPath == null || pinnedPath.call() != PathCall.UNLINKAT)) {
+          && (pinnedPath == null || pinnedPath.call() == PathCall.REALPATH)) {
         throw new IllegalStateException("REFUSED: SafeIoOps.Request binding has a null lane");
       }
       if (edge.waiter != fiber) {
@@ -657,26 +964,32 @@ public final class SafeIoOps {
         // lane. A NATIVE path carries the lease pinning that exact
         // Addr; a STATIC path carries none (immutable bytes ride the
         // strong Addr edge). Realpath additionally carries the span
-        // lease on its output buffer; unlinkat carries no buffer lane
-        // at all.
-        String label = pinnedPath.call() == PathCall.UNLINKAT ? "unlinkat" : "realpath";
-        if (pinnedPath.call() == PathCall.UNLINKAT) {
+        // lease on its output buffer; the *at calls carry no buffer
+        // lane at all (fstatat's stat and utimensat's times ride the
+        // auxiliary lane instead).
+        String label = pathLabel(pinnedPath.call());
+        if (pinnedPath.call() != PathCall.REALPATH) {
           if (lease != null) {
             throw new IllegalStateException(
-                "REFUSED: SafeIoOps.Request unlinkat carries a buffer lease lane");
+                "REFUSED: SafeIoOps.Request " + label + " carries a buffer lease lane");
           }
           if (buf != null) {
             throw new IllegalStateException(
-                "REFUSED: SafeIoOps.Request unlinkat carries a buffer Addr lane");
+                "REFUSED: SafeIoOps.Request " + label + " carries a buffer Addr lane");
           }
           if (pinnedPath.dirfd() != (int) pinnedPath.dirfd()
               || pinnedPath.flags() != (int) pinnedPath.flags()) {
             throw new IllegalStateException(
-                "REFUSED: SafeIoOps.Request unlinkat dirfd/flags outside the int32 lane");
+                "REFUSED: SafeIoOps.Request " + label + " dirfd/flags outside the int32 lane");
           }
+          refuseBadAuxLane(pinnedPath, label);
         } else if (lease.hasFd()) {
           throw new IllegalStateException(
               "REFUSED: SafeIoOps.Request " + label + " buffer lease carries an fd lane");
+        } else if (pinnedPath.aux() != null || pinnedPath.auxLease() != null
+            || pinnedPath.mode() != 0L) {
+          throw new IllegalStateException(
+              "REFUSED: SafeIoOps.Request " + label + " carries an auxiliary lane");
         }
         if (pinnedPath.path().profile() == Addr.Profile.NATIVE) {
           if (pinnedPath.pathLease() == null
@@ -1034,9 +1347,14 @@ public final class SafeIoOps {
     try {
       try {
         if (r.pinnedPath != null) {
-          // See Note [Safe realpath rides the safe-io lane] and Note
-          // [Safe unlinkat rides the safe-io lane].
-          rc = r.pinnedPath.call() == PathCall.UNLINKAT ? runUnlinkat(r) : runRealpath(r);
+          // See Note [Safe realpath rides the safe-io lane], Note
+          // [Safe unlinkat rides the safe-io lane] and Note
+          // [Safe fstatat/fchmodat/utimensat ride the safe-io lane].
+          rc = switch (r.pinnedPath.call()) {
+            case UNLINKAT -> runUnlinkat(r);
+            case REALPATH -> runRealpath(r);
+            case FSTATAT, FCHMODAT, UTIMENSAT -> runAtCall(r);
+          };
         } else if (r.kevent != null) {
           // See Note [A kevent wait owns its output].
           rc = FdWaitOps.nativeKevent(r.fd, Addr.nullAddr(), 0, r.buf,
@@ -1078,10 +1396,26 @@ public final class SafeIoOps {
 
   /** Cold pinned-path worker-failure text, built off the leg. */
   private static String coldWorkerPathFailed(PathCall call, Throwable t) {
-    return "SafeIoOps: worker "
-        + (call == PathCall.UNLINKAT ? "unlinkat" : "realpath")
-        + " failed: "
-        + t;
+    return "SafeIoOps: worker " + pathLabel(call) + " failed: " + t;
+  }
+
+  /**
+   * Worker leg of the three new {@code *at} safe entries (see Note [Safe
+   * fstatat/fchmodat/utimensat ride the safe-io lane]): the genuine libc
+   * downcall runs off-capability via {@link PosixAtOps}, zero-copy through
+   * the leased path/stat/times segments. {@code PosixAtOps} publishes the
+   * worker thread's device cell on -1 exactly like {@code PosixFdOps};
+   * {@code runRequest} reads it back exactly on -1, success preserves it.
+   */
+  private static long runAtCall(Request r) {
+    PinnedPath pinned = r.pinnedPath;
+    return switch (pinned.call()) {
+      case FSTATAT -> PosixAtOps.fstatat(pinned.dirfd(), pinned.path(), pinned.aux(), pinned.flags());
+      case FCHMODAT -> PosixAtOps.fchmodat(pinned.dirfd(), pinned.path(), pinned.mode(), pinned.flags());
+      case UTIMENSAT -> PosixAtOps.utimensat(pinned.dirfd(), pinned.path(), pinned.aux(), pinned.flags());
+      case REALPATH, UNLINKAT -> throw new IllegalStateException(
+          "REFUSED: SafeIoOps runAtCall on non-*at pinned path " + pathLabel(pinned.call()));
+    };
   }
 
   /**

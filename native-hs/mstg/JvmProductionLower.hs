@@ -11518,6 +11518,16 @@ lowerArrayMemcpy ctx env op args reps
 --   into the same @SafeIoOps@ legs. The bare labels admit only the
 --   @ccall@ spelling; the wrapper labels admit only the @capi@
 --   spelling, so no label crosses conventions.
+-- * @capi safe@ directory wrappers @fstatat@ (@wrapper1@) \/
+--   @fchmodat@ (@wrapper0@) \/ @utimensat@ (@wrapper0@,
+--   @System.Directory.Internal.C_utimensat@) into
+--   @SafeIoOps.fstatatSafe(Fiber,J,Addr,Addr,J)I@ \/
+--   @fchmodatSafe(Fiber,J,Addr,J,J)I@ \/
+--   @utimensatSafe(Fiber,J,Addr,Addr,J)I@. Exact pinned labels
+--   only: the @capi unsafe@ unix @utimensat@ wrapper is never
+--   rewritten onto the safe leg. Lanes per the pinned JSTG:
+--   fd\\/flags @int32@ (var or literal, e.g. @-2@\/@0@), mode
+--   @word16@, path\\/stat\\/times @addr@ variables.
 --
 -- Each sequence mirrors the Java emitter's suspension protocol
 -- exactly: @Fiber.clearResultBank()@, install
@@ -11585,8 +11595,7 @@ lowerForeignWait ctx env op args reps = case op of
   -- (directory System.Directory.Internal.Posix.c_unlinkat /
   -- removePathAt1) into SafeIoOps.unlinkatSafe(Fiber,J,Addr,J)I;
   -- int32 dirfd/flags ride the long word lane, the RTS stages the
-  -- int32 result in f.w[0]. The capi safe directory utimensat /
-  -- fstatat / fchmodat wrappers are outside this family.
+  -- int32 result in f.w[0].
   MForeignStatic "ccall" "safe" "unlinkat" True -> Just $ do
     _ <- checkRes ["int32"]
     case args of
@@ -11602,6 +11611,37 @@ lowerForeignWait ctx env op args reps = case op of
                    "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;J)I" ])
       _ -> refuseGen ("foreign-wait unlinkat arity: want 4, saw "
         ++ show (length args))
+  -- capi safe directory wrappers (int32, addr, addr|word16, int32,
+  -- void#) -> int32 into SafeIoOps.{fstatat,fchmodat,utimensat}Safe;
+  -- int32 fd/flags and word16 mode ride the long word lane, addr
+  -- path/stat/times are checked Addr variables, and the RTS stages
+  -- the int32 result in f.w[0] (statusTail, exactly as unlinkat).
+  -- The exact pinned label enters the family; any other
+  -- conv/safety/function shape for that label refuses here rather
+  -- than falling through (no unsafe rewrite onto the safe leg).
+  MForeignStatic conv safety label isFn
+    | Just (meth, name, desc, midAddr) <- lookup label dirSafeTable ->
+      Just $ do
+        _ <- checkDirShape name conv safety isFn
+        _ <- checkRes ["int32"]
+        case args of
+          [fdArg, pathArg, midArg, flagsArg, stArg] -> do
+            _ <- checkState stArg
+            fdOps <- wordOps "fd" "int32" fdArg
+            pathOps <- addrOpsNamed "path" pathArg
+            midOps <- if midAddr
+              then addrOpsNamed name midArg
+              else wordOps "mode" "word16" midArg
+            flagsOps <- wordOps "flags" "int32" flagsArg
+            statusTail
+              (clearBank ++ installFrame ++ [CLoadRef 1] ++ fdOps ++ pathOps
+                ++ [ CCheckCast "ghcjvm/rts/Addr" ] ++ midOps
+                ++ (if midAddr then [ CCheckCast "ghcjvm/rts/Addr" ]
+                                else [])
+                ++ flagsOps
+                ++ [ CInvokeStatic "ghcjvm/rts/SafeIoOps" meth desc ])
+          _ -> refuseGen ("foreign-wait " ++ name ++ " arity: want 5, saw "
+            ++ show (length args))
   MForeignStatic conv "safe" label True
     | Just (meth, name) <- lookup (conv, label) safeIoTable -> Just $ do
         _ <- checkRes ["int64"]
@@ -11620,6 +11660,33 @@ lowerForeignWait ctx env op args reps = case op of
             ++ show (length args))
   _ -> Nothing
   where
+    dirSafeTable =
+      [ ( "ghczuwrapperZC1ZCdirectoryzm1zi3zi10zi0ZCSystemziDirectoryziInternalziPosixZCfstatat"
+        , ("fstatatSafe", "fstatat"
+          , "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;Lghcjvm/rts/Addr;J)I"
+          , True) )
+      , ( "ghczuwrapperZC0ZCdirectoryzm1zi3zi10zi0ZCSystemziDirectoryziInternalziPosixZCfchmodat"
+        , ("fchmodatSafe", "fchmodat"
+          , "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;JJ)I"
+          , False) )
+      , ( "ghczuwrapperZC0ZCdirectoryzm1zi3zi10zi0ZCSystemziDirectoryziInternalziCzuutimensatZCutimensat"
+        , ("utimensatSafe", "utimensat"
+          , "(Lghcjvm/rts/Fiber;JLghcjvm/rts/Addr;Lghcjvm/rts/Addr;J)I"
+          , True) ) ]
+    checkDirShape name conv safety isFn
+      | conv == "capi" && safety == "safe" && isFn = pure ()
+      | otherwise = refuseGen ("foreign-wait " ++ name ++ " shape "
+          ++ show (conv, safety, isFn)
+          ++ ": want capi safe static function")
+    addrOpsNamed what arg@(MVarArg v) = do
+      _ <- case lookup (locKey v) (leFormalReps env) of
+        Just "addr" -> pure ()
+        Just actual -> refuseGen
+          ("foreign-wait " ++ what ++ " lane " ++ actual ++ ": want addr")
+        Nothing -> pure ()
+      lowerRArg ctx env arg
+    addrOpsNamed what _ = refuseGen
+      ("foreign-wait " ++ what ++ " argument must be a variable")
     safeIoTable =
       [ ( ("capi", "ghczuwrapperZC22ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCread")
         , ("readSafe", "read"))
@@ -12893,6 +12960,8 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
     _ -> refuseGen ("foreign call " ++ label ++ " missing state token")
   where
     table = foreignUnixDirs ++ foreignUnixGroups ++ foreignUnixTty ++ foreignUnixChange
+         ++ foreignUnixSpawn ++ foreignUnixSignal ++ foreignUnixOwnership
+         ++ foreignUnixTemp ++ foreignUnixTerminalName
          ++ foreignUnixPaths ++ foreignUnixEnv ++ foreignUnixFiles ++ foreignUnixLink
          ++ foreignUnixChild ++ foreignUnixConfig ++ foreignUnixPriority ++ foreignUnixPty
          ++ foreignIpe ++ foreignCaps ++ foreignWaitPid ++ foreignLogFlush ++ foreignFcntlAddr
@@ -12989,6 +13058,31 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
       RtsRef _ _ -> []
       RtsFiber -> []
 lowerRtsCall _ _ _ _ _ = Nothing
+
+-- process-1.6.29.0 @runInteractiveProcess@ (slot process59): the exact
+-- pinned @ccall unsafe static@ 13-operand shape (state token consumed by
+-- 'lowerRtsCall') over @PosixSpawnOps.runInteractiveProcess@, which
+-- delegates to the real @DirectoryAndProcessOps.spawnProcessFd@.
+-- Operand lanes follow @System.Process.Posix.c_runInteractiveProcess@:
+-- argv array, cwd and environment pointers, the three stream fds and
+-- @flags@ on the @int32@ long lane (as the CInt handle lanes of
+-- 'foreignUnixChild' below), the three @Ptr FD@ out slots, the child
+-- group/user pointers, and the @Ptr CString@ failed-doing cell; the
+-- result is the @int32@ process handle. Unsupported features (nonzero
+-- flags, non-null environment or child group/user, @-2@ close streams)
+-- refuse in the RTS with the C @-1@ / failed-doing contract, never by
+-- silently dropping operands. Integrator wires this table into
+-- 'lowerRtsCall'.
+foreignUnixSpawn :: [RtsCall]
+foreignUnixSpawn =
+  [ RtsCall "ccall" "unsafe" "runInteractiveProcess"
+      [ RtsAddr, RtsAddr, RtsAddr
+      , RtsLong "int32", RtsLong "int32", RtsLong "int32"
+      , RtsAddr, RtsAddr, RtsAddr, RtsAddr, RtsAddr
+      , RtsLong "int32", RtsAddr ]
+      (Just (RtsInt "int32"))
+      "PosixSpawnOps" "runInteractiveProcess"
+  ]
 
 -- process-1.6.29.0 passes its CInt handle in a long lane.
 -- The exit-code leg writes the signed status through the out pointer
@@ -13226,6 +13320,29 @@ foreignUnixLink =
       "PosixReadlinkOps" "readlink"
   ]
 
+-- | Pinned unix-2.8.8.0 capi unsafe template legs over
+-- @PosixTempOps@ (slot temp59): in each of @System.Posix.Temp@,
+-- @System.Posix.Temp.ByteString@ and @System.Posix.Temp.PosixString@
+-- the ZC0 @mkdtemp@ @(CString) -> [addr]@, ZC1 @mkstemps@
+-- @(CString,CInt) -> [int32]@ and ZC2 @mkstemp@ @(CString) -> [int32]@
+-- wrappers (ff48.tsv). The template rides the @RtsAddrVar@ lane:
+-- libc mutates the trailing @XXXXXX@ in the caller's writable span
+-- in place, which the Java leg bounds-checks before the downcall.
+foreignUnixTemp :: [RtsCall]
+foreignUnixTemp = concatMap rows ["", "ziByteString", "ziPosixString"]
+  where
+    lab n fun tail =
+      "ghczuwrapperZC" ++ n
+        ++ "ZCunixzm2zi8zi8zi0ZCSystemziPosixziTemp" ++ tail ++ "ZC" ++ fun
+    rows tail =
+      [ RtsCall "capi" "unsafe" (lab "0" "mkdtemp" tail) [RtsAddrVar]
+          (Just RtsAddr) "PosixTempOps" "mkdtemp"
+      , RtsCall "capi" "unsafe" (lab "1" "mkstemps" tail)
+          [RtsAddrVar, RtsLong "int32"]
+          (Just (RtsInt "int32")) "PosixTempOps" "mkstemps"
+      , RtsCall "capi" "unsafe" (lab "2" "mkstemp" tail) [RtsAddrVar]
+          (Just (RtsInt "int32")) "PosixTempOps" "mkstemp" ]
+
 foreignPaths :: [RtsCall]
 foreignPaths =
   [ RtsCall "capi" "unsafe"
@@ -13236,6 +13353,32 @@ foreignPaths =
       "ghczuwrapperZC16ZCghczminternalZCGHCziInternalziSystemziPosixziInternalsZCfcntl"
       [RtsLong "int32", RtsLong "int32", RtsLong "int64"]
       (Just (RtsInt "int32")) "PosixFdOps" "fcntlWrite"
+  ]
+
+-- | The pinned @ccall unsafe@ signal-send rows (unix-2.8.8.0
+-- @System.Posix.Signals@: @c_kill :: CPid -> CInt -> IO CInt@,
+-- @c_killpg :: CPid -> CInt -> IO CInt@, @c_raise :: CInt -> IO CInt@;
+-- process-1.6.29.0 @System.Process.Posix@ uses the same @killpg@ label):
+-- both pid lanes and the signo ride the long lane with a fail-closed
+-- int32 narrowing check in the RTS leg, the kernel rc returns on the
+-- int lane (@i2l@ at the call site), and the @DeviceErrno@ cell is
+-- published exactly on -1. @kill@ rides the existing
+-- @PosixPidOps.kill@ leg; @killpg@ and the plain unmasked @raise@
+-- ride @PosixSignalSendOps@ (@PosixSignalOps.raiseMasked@ is the
+-- distinct masked facility and does not reproduce @c_raise@).
+-- Operands exclude the trailing zero-width state token. Deliberately
+-- absent: any @safe@ or @capi@ twin (no such pinned shape occurs).
+foreignUnixSignal :: [RtsCall]
+foreignUnixSignal =
+  [ RtsCall "ccall" "unsafe" "kill"
+      [RtsLong "int32", RtsLong "int32"] (Just (RtsInt "int32"))
+      "PosixPidOps" "kill"
+  , RtsCall "ccall" "unsafe" "killpg"
+      [RtsLong "int32", RtsLong "int32"] (Just (RtsInt "int32"))
+      "PosixSignalSendOps" "killpg"
+  , RtsCall "ccall" "unsafe" "raise"
+      [RtsLong "int32"] (Just (RtsInt "int32"))
+      "PosixSignalSendOps" "raise"
   ]
 
 foreignSigset :: [RtsCall]
@@ -13388,6 +13531,34 @@ foreignUnixGroups =
   [ RtsCall "ccall" "unsafe" "getgroups"
       [RtsInt "int32", RtsAddr] (Just (RtsInt "int32"))
       "PosixGroupsOps" "getgroups"
+  ]
+
+-- Pinned unix-2.8.8.0 ccall unsafe legs over 'PosixOwnershipOps'
+-- (slot pathmut59): @chown@/@lchown@ @(CString,CUid,CGid) -> CInt@
+-- are @[addr,word32,word32] -> [int32]@, @fchown@ @(CInt,CUid,CGid)@
+-- is @[int32,word32,word32] -> [int32]@ and @fchmod@ @(CInt,CMode)@
+-- is @[int32,word16] -> [int32]@ (pinned JSTG: I32# fd, W32# uid/gid,
+-- W16# mode), result CInt int32 on every leg. The fd/uid/gid/mode
+-- lanes ride the long lane exactly as the sibling @futimes@/@chmod@
+-- rows do; the RTS leg narrows each to its C lane with a bounds
+-- refusal, and publishes the captured errno on -1 exactly as the
+-- pinned @throwErrno*IfMinus1@ callers consume it. The capi
+-- @fchmodat@ wrapper of directory-1.3.10.0 is a different label and
+-- stays refused.
+foreignUnixOwnership :: [RtsCall]
+foreignUnixOwnership =
+  [ RtsCall "ccall" "unsafe" "chown"
+      [RtsAddr, RtsLong "word32", RtsLong "word32"]
+      (Just (RtsInt "int32")) "PosixOwnershipOps" "chown"
+  , RtsCall "ccall" "unsafe" "lchown"
+      [RtsAddr, RtsLong "word32", RtsLong "word32"]
+      (Just (RtsInt "int32")) "PosixOwnershipOps" "lchown"
+  , RtsCall "ccall" "unsafe" "fchown"
+      [RtsLong "int32", RtsLong "word32", RtsLong "word32"]
+      (Just (RtsInt "int32")) "PosixOwnershipOps" "fchown"
+  , RtsCall "ccall" "unsafe" "fchmod"
+      [RtsLong "int32", RtsLong "word16"]
+      (Just (RtsInt "int32")) "PosixOwnershipOps" "fchmod"
   ]
 
 foreignIdentity :: [RtsCall]
@@ -13814,6 +13985,45 @@ foreignUnixTty =
       "ghczuwrapperZC3ZCunixzm2zi8zi8zi0ZCSystemziPosixziTerminalziCommonZCtcsendbreak"
       [RtsInt "int32", RtsInt "int32"]
       (Just (RtsInt "int32")) "PosixTerminalControlOps" "tcsendbreak"
+  ]
+
+-- | The unix-2.8.8.0 terminal-name legs (slot termname59):
+-- @ccall unsafe "ttyname" :: CInt -> IO CString@ from
+-- @System.Posix.Terminal[.ByteString|.PosixString]@, the
+-- @capi unsafe "HsUnix.h ptsname" :: CInt -> IO CString@ ZC0
+-- wrappers of the same three modules, and the
+-- @capi unsafe "termios.h ctermid" :: CString -> IO CString@ ZC1
+-- wrappers (pinned caller passes @nullPtr@). The fd lanes ride the
+-- int32 lane (@(I)Lghcjvm\\/rts\\/Addr;@), the ctermid buffer the
+-- addr lane (@(Lghcjvm\\/rts\\/Addr;)Lghcjvm\\/rts\\/Addr;@) of
+-- 'PosixTerminalNameOps', which copies the libc static string
+-- bounded into an owned segment (C NULL answers the null carrier
+-- with the captured errno published). No @safe@ shape, no @ccall@
+-- twin of the two capi labels, and no plain (unmangled) capi
+-- spelling occurs for these seven in the pinned corpus; each
+-- stays refused.
+foreignUnixTerminalName :: [RtsCall]
+foreignUnixTerminalName =
+  [ RtsCall "ccall" "unsafe" "ttyname" [RtsInt "int32"]
+      (Just RtsAddr) "PosixTerminalNameOps" "ttyname"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziTerminalZCptsname"
+      [RtsInt "int32"] (Just RtsAddr) "PosixTerminalNameOps" "ptsname"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziTerminalziPosixStringZCptsname"
+      [RtsInt "int32"] (Just RtsAddr) "PosixTerminalNameOps" "ptsname"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziTerminalziByteStringZCptsname"
+      [RtsInt "int32"] (Just RtsAddr) "PosixTerminalNameOps" "ptsname"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziTerminalZCctermid"
+      [RtsAddr] (Just RtsAddr) "PosixTerminalNameOps" "ctermid"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziTerminalziPosixStringZCctermid"
+      [RtsAddr] (Just RtsAddr) "PosixTerminalNameOps" "ctermid"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC1ZCunixzm2zi8zi8zi0ZCSystemziPosixziTerminalziByteStringZCctermid"
+      [RtsAddr] (Just RtsAddr) "PosixTerminalNameOps" "ctermid"
   ]
 
 foreignTerminal :: [RtsCall]

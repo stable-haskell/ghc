@@ -102,11 +102,11 @@ main = do
     (mkMod "ccall" "unsafe" "unlinkat" args ["int32"] formals)
   expectLeft "capi-twin"
     (mkMod "capi" "safe" "unlinkat" args ["int32"] formals)
-  -- (-) capi safe directory *at wrappers: reported only, not here.
+  -- (-) The safe directory wrappers reject unlinkat arguments and an int32 mode.
   expectLeft "capi-fstatat"
     (mkMod "capi" "safe"
       "ghczuwrapperZC1ZCdirectoryzm1zi3zi10zi0ZCSystemziDirectoryziInternalziPosixZCfstatat"
-      [v dirfdId, v pathId, v pathId, v flagsId, rwA] ["int32"] formals)
+      args ["int32"] formals)
   expectLeft "capi-fchmodat"
     (mkMod "capi" "safe"
       "ghczuwrapperZC0ZCdirectoryzm1zi3zi10zi0ZCSystemziDirectoryziInternalziPosixZCfchmodat"
@@ -114,7 +114,7 @@ main = do
   expectLeft "capi-utimensat"
     (mkMod "capi" "safe"
       "ghczuwrapperZC0ZCdirectoryzm1zi3zi10zi0ZCSystemziDirectoryziInternalziCzuutimensatZCutimensat"
-      [v dirfdId, v pathId, v pathId, v flagsId, rwA] ["int32"] formals)
+      args ["int32"] formals)
   -- (-) wrong result rep, short arity, non-token state.
   expectLeft "wrong-result-rep"
     (mkMod "ccall" "safe" "unlinkat" args ["int64"] formals)
