@@ -2215,6 +2215,13 @@ replaceAt n m env = case splitAt n (peMethods env) of
 
 checkEnvelopeNegatives :: PackagedEnvelope -> IO ()
 checkEnvelopeNegatives env = do
+  _ <- expectRight "ordinary finished function packages" (packageEnvelope pureHelperEnv)
+  let marked result b = b { LM.bindingKind = LM.KindForwardFunction
+                          , LM.bindingResultReps = result }
+      claim result = packageEnvelope (pureHelperEnv
+        { peBindings = map (marked result) (peBindings pureHelperEnv) })
+  expectLeft "finished envelope lacks a proof for a forwarding row" (claim Nothing)
+  expectLeft "forwarding claim cannot override a concrete result" (claim (Just ["int"]))
   expectLeft "empty envelope list refused"
     (packageEnvelopesToJar Nothing [])
   expectLeft "two entry-carrying envelopes refused"

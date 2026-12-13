@@ -287,6 +287,9 @@ checkBindingRow :: LM.Binding -> Either String ()
 checkBindingRow b = case LM.bindingKind b of
   LM.KindRefused ->
     refuse ("refused binding row: " ++ LM.prettyIdentity (LM.bindingId b))
+  -- Finished methods carry no MSTG proof or class-bound link digest.
+  -- Only the production lowering can establish a forwarding claim.
+  LM.KindForwardFunction -> refuse (ctx "forwarding evidence unavailable in a finished envelope")
   LM.KindFunction -> do
     check (isJust (LM.bindingLabel b)) (ctx "function row without label")
     check (isJust (LM.bindingArity b)) (ctx "function row without arity")

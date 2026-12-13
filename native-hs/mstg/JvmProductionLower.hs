@@ -14821,7 +14821,7 @@ lowerCheckedCCall ctx env binding actual reps = do
     else Left ("production-rts: checked C call " ++ ccbSymbol binding
       ++ " arity " ++ show (length actual) ++ ": want "
       ++ show (length (ccbParams binding))))
-  mapM_ checkOperand (zip3 [1 ..] (ccbParams binding) actual)
+  mapM_ checkOperand (zip3 [1 :: Int ..] (ccbParams binding) actual)
   argOps <- mapM (lowerWArg ctx env) actual
   markCheckedCUsed
   pure ([ CPushString (ccbSha256 binding)
