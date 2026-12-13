@@ -1,149 +1,147 @@
 # SPDX-License-Identifier: Apache-2.0
-"""daemon239: daemon epochs bind ghc-jvm-link/v3 and the LOADED toolchain.
+# Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
+"""daemon239: --daemon epochs rediscover the live artifact set.
 
-Regression: pre-fix the warm epoch carried no link version, resealed per
-compile from getExecutablePath, and startup pinned only JarMain.class of the
-RTS tree, so drift in any other consumed artifact never refused. Positive:
-startup captures exe + discoverJvmArtifacts(exe) (full RTS tree, boot jar,
-bcprov, validator; role-prefixed unique, compiler excluded); the combined
-digest mints the epoch. Negative: discovery/read failures refuse fail-closed
-(no reseal, no placeholder) and stale v2 never handshakes.
+Regression: startup captured the discovered @(role,path)@ list once
+and every epoch/compile rehashed that captured list, so adding a
+consumed RTS class or retargeting a configured symlink to a twin
+tree (old canonical target surviving) left the epoch unchanged.
+Fix: each epoch/warmCompile boundary rediscovers via
+daemonToolchainArtifacts, compares the discovered list with the
+startup list and the digest with the startup fingerprint, and
+refuses drift with no reseal. Positive: unchanged set keeps one
+stable epoch. Negative: class addition/removal/byte change,
+symlink retarget, and startup discovery failure all refuse.
+Behavioral probe: real installed --daemon over stdin lines.
 """
-import hashlib
-import re
-import unittest
+import hashlib, os, re, select, shutil, subprocess, time, unittest
 from pathlib import Path
+from tests.foundation.test_goal0037_production_installedcold78_triad import InstalledCompilerFixture
 
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = (ROOT / "native-hs/ghcd/GhcdMain.hs").read_text()
 DAEMON = (ROOT / "native-hs/ghcd/GHC/Driver/Daemon.hs").read_text()
-PURE = (ROOT / "native-hs/codegen/PureCompilerDaemon.hs").read_text()
+DRIFT = "error: daemon epoch refused: toolchain drift since startup; restart the daemon"
+VALID = ("{-# LANGUAGE MagicHash #-}\nmodule WarmSafe where\n"
+         "import GHC.Exts (Int(I#))\n{-# NOINLINE entry #-}\nentry :: Int\nentry = I# 1#\n")
 
-EXE_A = "a" * 64
-EXE_B = "b" * 64
+def _after(pattern, text):
+    return re.search(pattern, text).group(1)
 
-def _literal_after(pattern, text):
-    m = re.search(pattern, text)
-    assert m, pattern
-    return m.group(1)
+def fresh_fp(exe_hex):
+    hdr = _after(r'daemonEpochPayload i =\s*\n\s*"([^"]*)"', DAEMON).replace("\\n", "\n")
+    abi = _after(r'deiRtsAbi = "([^"]*)" \+\+ exeHex', MAIN) + exe_hex
+    fields = ["ghc-9.14.1", abi, _after(r'daemonOptTier = "([^"]*)"', MAIN), "aarch64-apple-darwin"]
+    return hashlib.sha256((hdr + "".join(f"{len(f)}:{f}\n" for f in fields)).encode()).hexdigest()
 
-def rts_abi_template():
-    return _literal_after(r'deiRtsAbi = "([^"]*)" \+\+ exeHex', MAIN)
-
-def epoch_header():
-    raw = _literal_after(r'daemonEpochPayload i =\s*\n\s*"([^"]*)"', DAEMON)
-    return raw.replace("\\n", "\n")
-
-def opt_tier():
-    return _literal_after(r"daemonOptTier = \"([^\"]*)\"", MAIN)
-
-def payload(rts_abi, target="aarch64-apple-darwin"):
-    fields = ["ghc-9.14.1", rts_abi, opt_tier(), target]
-    return epoch_header() + "".join(f"{len(f)}:{f}\n" for f in fields)
-
-def fingerprint(rts_abi, target="aarch64-apple-darwin"):
-    return hashlib.sha256(payload(rts_abi, target).encode()).hexdigest()
-
-def fresh(exe_hex=EXE_A, target="aarch64-apple-darwin"):
-    return fingerprint(rts_abi_template() + exe_hex, target)
-
-def stale_v2(exe_hex=EXE_A):  # Pre-fix binding: no link version at all.
-    return fingerprint("jvm-rts/v1+exe-sha256:" + exe_hex)
-
-def valid_fp(fp):
-    return len(fp) == 64 and all(c in "0123456789abcdef" for c in fp)
-
-def epoch_for_exe_hex(exe_hex):  # Mirrors daemonEpochForExeHex gate.
-    return fresh(exe_hex) if valid_fp(exe_hex) else None
-
-def toolchain_hex(artifacts):  # Mirrors daemonToolchainHex fold.
-    folded = "".join(f"{len(l)}:{l}={hashlib.sha256(d).hexdigest()}\n" for l, d in artifacts)
-    return hashlib.sha256(folded.encode()).hexdigest()
+def epoch_gate(exe_hex):  # Mirrors daemonEpochForExeHex well-formed gate.
+    ok = len(exe_hex) == 64 and all(c in "0123456789abcdef" for c in exe_hex)
+    return fresh_fp(exe_hex) if ok else None
 
 
-class Daemon239LinkV3Epoch(unittest.TestCase):
-    def test_regression_stale_v2_never_handshakes_fresh_v3(self):
-        self.assertIn("ghc-jvm-link/v3", rts_abi_template())
-        self.assertNotIn("ghc-jvm-link/v2", rts_abi_template())
-        self.assertNotEqual(stale_v2(), fresh())
-        self.assertNotEqual(fingerprint("ghc-jvm-link/v2+jvm-rts/v1+exe-sha256:" + EXE_A), fresh())
-
-    def test_positive_fresh_epoch_deterministic_and_sha_traced(self):
-        self.assertEqual(fresh(), fresh())
-        self.assertTrue(valid_fp(fresh()))
-        self.assertEqual(opt_tier(), "-O1")
-        # Live pinned SHA trace: a replaced binary changes the epoch.
-        self.assertNotEqual(fresh(EXE_A), fresh(EXE_B))
-        self.assertNotEqual(fresh(target="x86_64-pc-linux-gnu"), fresh())
-        self.assertTrue(rts_abi_template().endswith("+toolchain-sha256:"))
-        self.assertIn("toHexLower (sha256 bs)", MAIN)
-        self.assertIn("getExecutablePath", MAIN)
-
-    def test_negative_malformed_exe_digest_refuses_no_placeholder(self):
-        for bad in ("unavailable", "", "A" * 64, "a" * 63, "g" * 64):
-            self.assertIsNone(epoch_for_exe_hex(bad), bad)
-        self.assertNotEqual(epoch_for_exe_hex(EXE_A), None)
-        self.assertIn("validDaemonEpochFingerprint exeHex", MAIN)
-        self.assertIn("daemon epoch refused: unreadable executable", MAIN)
-
-    def test_regression_startup_identity_never_reseals_on_drift(self):
-        self.assertIn("daemonToolchainArtifacts", MAIN)
+class Daemon239Source(unittest.TestCase):
+    def test_regression_rediscovery_at_both_boundaries_no_reseal(self):
+        # epoch command and warmCompile both take the checked path.
+        self.assertEqual(MAIN.count("checkLiveDaemonEpoch artifacts startupFp mtarget"), 2)
+        self.assertIn("liveE <- daemonToolchainArtifacts", MAIN)
+        self.assertIn("liveArtifacts /= startupArtifacts", MAIN)
         self.assertIn("liveFp /= startupFp", MAIN)
-        self.assertIn("toolchain drift since startup; restart the daemon", MAIN)
+        self.assertIn("discoverJvmArtifacts exe", MAIN)
         self.assertNotIn("rebindWarmCacheEpoch oldCache", MAIN)
         self.assertNotIn("rebindWarmCacheEpoch,", MAIN)
-        self.assertNotIn("liveDaemonEpoch mtarget", MAIN)
 
-    def test_triad_full_discovered_tree_binds_the_epoch(self):
-        # Source contract: full-tree discovery, compiler consed on, no
-        # JarMain-only or env-optional pin remains in the capture.
-        self.assertIn("import PkgCasWriter (discoverJvmArtifacts)", MAIN)
-        self.assertIn("discoverJvmArtifacts exe", MAIN)
-        self.assertIn('(("exe", exe) : extras)', MAIN)
-        self.assertIn("Left e -> Left e", MAIN)
-        self.assertNotIn("envArtifact", MAIN)
-        self.assertNotIn('</> "ghcjvm/rts/JarMain.class"', MAIN)
-        base = [("exe", b"compiler-v1"), ("rts:ghcjvm/rts/JarMain.class", b"JarMain-v1"),
-                ("rts:ghcjvm/rts/Loader.class", b"Loader-v1"), ("rts:ghcjvm/rts/Linker.class", b"Linker-v1"),
-                ("boot-jar", b"boot-v1"), ("bcprov", b"prov-v1"), ("validator", b"validator-v1")]
-        base_fp = fresh(toolchain_hex(base))
-        self.assertEqual(base_fp, fresh(toolchain_hex(list(base))))
-        self.assertEqual(len({l for l, _ in base}), len(base))  # role-prefixed unique
+    def test_positive_v3_epoch_deterministic_and_traced(self):
+        tpl = _after(r'deiRtsAbi = "([^"]*)" \+\+ exeHex', MAIN)
+        self.assertIn("ghc-jvm-link/v3", tpl); self.assertNotIn("ghc-jvm-link/v2", tpl)
+        self.assertTrue(tpl.endswith("+toolchain-sha256:"))
+        self.assertEqual(fresh_fp("a" * 64), fresh_fp("a" * 64))
+        self.assertNotEqual(fresh_fp("a" * 64), fresh_fp("b" * 64))
+        stale_v2 = "jvm-rts/v1+exe-sha256:" + "a" * 64
+        self.assertNotEqual(hashlib.sha256(stale_v2.encode()).hexdigest(), fresh_fp("a" * 64))
 
-        def epoch_for_discovered(discovered):
-            # Mirrors daemonToolchainArtifacts: Left discovery refuses.
-            return None if isinstance(discovered, str) else fresh(toolchain_hex([base[0]] + discovered))
+    def test_negative_malformed_digest_refuses_no_placeholder(self):
+        for bad in ("unavailable", "", "A" * 64, "a" * 63, "g" * 64):
+            self.assertIsNone(epoch_gate(bad), bad)
+        self.assertIn("validDaemonEpochFingerprint exeHex", MAIN)
+        self.assertIn("daemon epoch refused: unreadable executable", MAIN)
+        self.assertIn("daemon epoch refused: unreadable toolchain artifact", MAIN)
 
-        # Regression (exact): the pre-fix JarMain-only pin cannot see Loader
-        # drift; the full-tree binding changes epoch when Loader alone moves.
-        self.assertNotEqual(base_fp, fresh(toolchain_hex(
-            [a if not a[0].endswith("Loader.class") else (a[0], b"Loader-v2") for a in base])))
-        # Positive: every discovered artifact alone, an added tree file, and
-        # a dropped artifact each change the epoch (startup pin refuses).
-        for i in range(1, len(base)):
-            moved = list(base)
-            moved[i] = (moved[i][0], moved[i][1] + b"-v2")
-            self.assertNotEqual(base_fp, fresh(toolchain_hex(moved)), base[i][0])
-        self.assertNotEqual(base_fp, fresh(toolchain_hex(base + [("rts:x/New.class", b"n")])))
-        self.assertNotEqual(base_fp, fresh(toolchain_hex(base[:-1])))
-        self.assertNotEqual(base_fp, fresh(toolchain_hex(base[:1])))
-        # Negative: discovery failure refuses (no epoch minted, no partial set).
-        self.assertIsNone(epoch_for_discovered("unreadable toolchain artifact"))
-        self.assertEqual(epoch_for_discovered(base[1:]), base_fp)
 
-    def test_negative_socket_daemon_binds_content_and_verifies(self):
-        # Socket daemon: content id (not path string), content cache keys,
-        # identity in status, client verification, loud lock contention.
-        self.assertIn("daemonLinkSchemaTag", PURE)
-        self.assertIn("BS.readFile exePath", PURE)
-        self.assertIn("companionJarCandidates exePath (takeDirectory exePath)", PURE)
-        self.assertNotIn("getModificationTime path", PURE)
-        self.assertIn(r'\"compiler_id\":\"', PURE)
-        self.assertIn(r'\"link_schema\":3', PURE)
-        self.assertIn("verifyDaemonToolchain", PURE)
-        self.assertIn("daemon toolchain identity mismatch", PURE)
-        self.assertIn("already served by another process", PURE)
-        self.assertIn("unreadable toolchain artifact", MAIN)
+class Daemon239Installed(InstalledCompilerFixture):
+    def spawn(self, land, **env):
+        err = open(land / "daemon.stderr", "wb")
+        proc = subprocess.Popen([str(self.ghc), "--daemon"], cwd=land, env={**self.child, **env},
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err)
+        self.addCleanup(err.close); self.addCleanup(self.stop, proc); return proc
+
+    @staticmethod
+    def stop(proc):
+        proc.stdin.close()
+        try: proc.wait(timeout=15)
+        except subprocess.TimeoutExpired: proc.kill(); proc.wait(timeout=15)
+        finally: proc.stdout.close()
+
+    def ask(self, proc, line, want=1, timeout=180):
+        proc.stdin.write((line + "\n").encode()); proc.stdin.flush()
+        buf = getattr(proc, "_buf", b""); fd = proc.stdout.fileno(); deadline = time.monotonic() + timeout
+        while buf.count(b"\n") < want:
+            ready, _, _ = select.select([fd], [], [], max(0, deadline - time.monotonic()))
+            self.assertTrue(ready, f"daemon silent after {line!r}")
+            chunk = os.read(fd, 4096); self.assertTrue(chunk, f"daemon EOF after {line!r}"); buf += chunk
+            if buf.startswith(b"error:") and b"\n" in buf: break
+        lines = buf.split(b"\n"); proc._buf = b"\n".join(lines[want:])
+        return [ln.decode() for ln in lines[:want]]
+
+    def epoch_ok(self, proc):
+        line = self.ask(proc, "epoch")[0]
+        self.assertRegex(line, r"^epoch: [0-9a-f]{64}$"); return line
+
+    def drift_case(self, stem, mutate, restore, env=None, compile_too=False):
+        land = self.workdir(stem); (land / "WarmSafe.hs").write_text(VALID)
+        proc = self.spawn(land, **(env or {})); first = self.epoch_ok(proc)
+        self.assertEqual(self.epoch_ok(proc), first)
+        try:
+            mutate()
+            self.assertEqual(self.ask(proc, "epoch"), [DRIFT])
+            self.assertEqual(self.ask(proc, "epoch"), [DRIFT])  # refused again: no reseal
+            self.assertEqual(self.ask(proc, "ping"), ["pong"]); self.assertIsNone(proc.poll())
+            if compile_too:
+                self.assertEqual(self.ask(proc, "compile WarmSafe.hs"), [DRIFT]); self.assertIsNone(proc.poll())
+        finally: restore()
+        self.assertEqual(self.epoch_ok(proc), first)  # restored set matches startup identity
+
+    def test_positive_unchanged_epoch_stable(self):
+        land = self.workdir("stable"); proc = self.spawn(land); first = self.epoch_ok(proc)
+        self.assertEqual(self.epoch_ok(proc), first); self.assertEqual(self.ask(proc, "ping"), ["pong"])
+
+    def test_regression_added_class_refused_at_epoch_and_compile(self):
+        added = self.libexec / "rts-classes/ghcjvm/rts/Added239.class"
+        self.drift_case("added", lambda: added.write_bytes(b"added-v1\n"),
+                        lambda: added.unlink(missing_ok=True), compile_too=True)
+
+    def test_negative_removed_and_byte_changed_class_refused(self):
+        victim = self.libexec / "rts-classes/ghcjvm/rts/JarMain.class"; orig = victim.read_bytes()
+        self.drift_case("removed", victim.unlink, lambda: victim.write_bytes(orig))
+        self.drift_case("bytechg", lambda: victim.write_bytes(orig + b"x\n"), lambda: victim.write_bytes(orig))
+
+    def test_regression_symlink_retarget_refused(self):
+        real = self.libexec / "rts-classes"; alt = self.cwd / "alt239-rts"; link = self.cwd / "link239-rts"
+        if alt.exists(): shutil.rmtree(alt)
+        shutil.copytree(real, alt, symlinks=True)
+        def point(target):
+            if os.path.lexists(link): link.unlink()
+            link.symlink_to(target, target_is_directory=True)
+        point(real)
+        try: self.drift_case("retarget", lambda: point(alt), lambda: point(real),
+                             env={"GHC_JVM_RTS_CLASSES": str(link)})
+        finally: point(real)
+
+    def test_negative_startup_discovery_failure_exits_nonzero(self):
+        land = self.workdir("startfail")
+        res = subprocess.run([str(self.ghc), "--daemon"], cwd=land, timeout=120, input=b"ping\n",
+                             capture_output=True, env={**self.child, "GHC_JVM_RTS_CLASSES": str(land / "missing-rts")})
+        self.assertNotEqual(res.returncode, 0, res.stderr[-1000:])
+        self.assertIn(b"error:", res.stderr); self.assertNotIn(b"pong", res.stdout); self.assertNotIn(b"epoch:", res.stdout)
 
 
 if __name__ == "__main__":

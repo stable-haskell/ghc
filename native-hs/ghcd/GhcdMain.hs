@@ -4266,20 +4266,27 @@ daemonEpochForExeHex mtarget exeHex
 -- artifact's bytes; a discovery failure or an unreadable artifact
 -- refuses fail-closed, exactly like an unreadable executable. The
 -- startup fingerprint is retained for the life of the loop: every
--- @compile@/@epoch@ recomputes over the SAME captured artifact
--- list and refuses on any drift instead of resealing the warm
--- cache under the new identity while still running the old loaded
--- code. Recovery is a daemon restart, which loads the new code
--- under its own startup identity. See Note [W289-g08 unreadable
--- binary fails closed] and Note [W291-g09 startup epoch refusal
--- exits nonzero].
+-- @compile@/@epoch@ boundary REDISCOVERS the artifact set
+-- ('daemonToolchainArtifacts' again, so added/removed tree files
+-- and retargeted configured symlinks -- whose startup canonical
+-- paths the captured list would hide -- appear), compares the
+-- discovered @(role, path)@ list exactly with the retained
+-- startup list, then digests it and compares with the retained
+-- startup fingerprint. Any list or digest drift refuses instead
+-- of resealing the warm cache under the new identity while still
+-- running the old loaded code; the startup list and fingerprint
+-- are never replaced. Recovery is a daemon restart, which loads
+-- the new code under its own startup identity. See Note
+-- [W289-g08 unreadable binary fails closed] and Note [W291-g09
+-- startup epoch refusal exits nonzero].
 --
--- | The loaded toolchain artifacts captured once at startup:
--- the running executable plus every JVM artifact
--- 'discoverJvmArtifacts' resolves from its path, in the
--- discovery's deterministic label order. A discovery failure is
--- a refusal, never an empty or partial artifact set. See Note
--- [daemon239 startup toolchain identity].
+-- | The live toolchain artifacts: the running executable plus
+-- every JVM artifact 'discoverJvmArtifacts' resolves from its
+-- path, in the discovery's deterministic label order. Captured
+-- at startup and rediscovered at each boundary (see
+-- 'checkLiveDaemonEpoch'). A discovery failure is a refusal,
+-- never an empty or partial artifact set. See Note [daemon239
+-- startup toolchain identity].
 daemonToolchainArtifacts :: IO (Either String [(String, FilePath)])
 daemonToolchainArtifacts = do
   exeResult <- try getExecutablePath :: IO (Either SomeException FilePath)
@@ -4320,6 +4327,29 @@ liveDaemonEpochFor artifacts mtarget = do
       Just fp -> Right fp
       Nothing -> Left "daemon epoch refused: malformed toolchain digest"
 
+-- | Boundary check over a REDISCOVERED artifact set: discovery
+-- failures refuse fail-closed; a discovered @(role, path)@ list
+-- differing from the retained startup list (added/removed files,
+-- retargeted symlink bindings) refuses as drift before any
+-- digest is trusted; otherwise the digest must equal the
+-- retained startup fingerprint. The startup list/fingerprint
+-- are never replaced (no reseal). See Note [daemon239 startup
+-- toolchain identity].
+checkLiveDaemonEpoch :: [(String, FilePath)] -> String -> Maybe String -> IO (Either String String)
+checkLiveDaemonEpoch startupArtifacts startupFp mtarget = do
+  liveE <- daemonToolchainArtifacts
+  case liveE of
+    Left e -> pure (Left e)
+    Right liveArtifacts
+      | liveArtifacts /= startupArtifacts ->
+          pure (Left "daemon epoch refused: toolchain drift since startup; restart the daemon")
+      | otherwise -> do
+          liveFpE <- liveDaemonEpochFor liveArtifacts mtarget
+          pure (case liveFpE of
+                  Right liveFp | liveFp /= startupFp ->
+                    Left "daemon epoch refused: toolchain drift since startup; restart the daemon"
+                  other -> other)
+
 -- Note [W291-g09 startup epoch refusal exits nonzero]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- INV-COMP-008: when the live binary-SHA epoch is refused at startup
@@ -4355,10 +4385,11 @@ serveDaemonWith mtarget = do
     go = do
       hSetBuffering stdin LineBuffering
       hSetBuffering stdout LineBuffering
-      -- daemon239: capture the loaded toolchain once and retain
-      -- its fingerprint for the loop's life; never re-derive the
-      -- serving identity from a possibly replaced pathname. See
-      -- Note [daemon239 startup toolchain identity].
+      -- daemon239: capture the loaded toolchain at startup and
+      -- retain list+fingerprint for the loop's life; each boundary
+      -- rediscovers and compares against them, never resealing
+      -- the serving identity. See Note [daemon239 startup
+      -- toolchain identity].
       artifactsE <- daemonToolchainArtifacts
       case artifactsE of
         Left e -> hPutStrLn stderr ("error: " ++ singleLine e) >> pure False
@@ -4383,9 +4414,11 @@ serveDaemonWith mtarget = do
             "ping" -> putStrLn "pong" >> loop artifacts startupFp cache
             "epoch" -> do
               -- Report the retained startup identity, but refuse
-              -- to claim it if the captured toolchain drifted.
-              liveFp <- liveDaemonEpochFor artifacts mtarget
-              case liveFp of
+              -- to claim it if the rediscovered toolchain set or
+              -- its digest drifted from startup (no reseal). See
+              -- Note [daemon239 startup toolchain identity].
+              liveFpE <- checkLiveDaemonEpoch artifacts startupFp mtarget
+              case liveFpE of
                 Right fp | fp == startupFp ->
                   putStrLn ("epoch: " ++ startupFp) >> loop artifacts startupFp cache
                 Right _fp ->
@@ -4526,14 +4559,15 @@ warmCompile artifacts startupFp mtarget files cache = do
             | i <- topo
             ]
           seal = warmCacheQuery oldCache
-      -- daemon239: recompute over the startup-captured artifact
-      -- list and refuse on any drift. The resident process keeps
-      -- running the code it loaded at startup, so it must never
-      -- reseal its cache under a replaced pathname's identity;
+      -- daemon239: rediscover the artifact set, compare its
+      -- @(role, path)@ list and digest with the retained startup
+      -- list/fingerprint, and refuse on any drift -- before
+      -- planning or compiling, and never reseal. The resident
+      -- process keeps running the code it loaded at startup;
       -- recovery is a restart. A duplicate-entry or
       -- stale-generation plan likewise refuses and retains the
       -- old cache. See Note [daemon239 startup toolchain identity].
-      liveFpE <- liveDaemonEpochFor artifacts mtarget
+      liveFpE <- checkLiveDaemonEpoch artifacts startupFp mtarget
       case liveFpE of
         -- Unreadable artifact (W289-g08): refuse this compile and
         -- retain the old cache; never plan under a placeholder epoch.
