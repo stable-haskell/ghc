@@ -13,6 +13,19 @@ bytes, labels, imports, static slots, constructor tables, entry metadata,
 native data, licenses and all other ZIP payloads stay intact.  This utility
 accepts only the compiler's fixed `entry.json` executable shape; it is not a
 library-JAR or arbitrary-entry pruning tool.
+
+One exception preserves a verified pair instead of rewriting it: a reached
+module whose manifest declares a `forwarded` binding carries a class-level
+`GhcForwarders` payload holding the SHA-256 of the WHOLE original manifest
+bytes (Linker Note [Checked Forwarding Evidence]).  Dropping any row from
+such a manifest would leave the class digest stale and the production
+Linker would refuse the pruned program.  For those modules only, every
+binding and static definition is retained byte-identically and seeded into
+the same closure traversal, so dependencies of the retained rows are kept
+too.  The forwarded rows are strictly re-validated here (mirroring the
+Linker's ingest contract); a malformed marker refuses the prune rather
+than preserving or re-signing an unverified pair.  Unreached forwarded
+modules are pruned normally: their classes are never planned or verified.
 """
 from __future__ import annotations
 
@@ -309,6 +322,66 @@ def _reachable(
     return reached
 
 
+# Linker.repCode vocabulary: physical ABI representation spellings.
+_FORWARDED_REPS = frozenset({
+    "lifted", "unlifted", "boxed", "addr", "int", "int64", "word", "word64",
+    "int8", "int16", "int32", "word8", "word16", "word32", "double", "float",
+})
+
+
+def _validate_forwarded_binding(module: str, binding: dict[str, Any]) -> None:
+    """Mirror Linker.validateForwardedBinding for one marked row.
+
+    Only a strictly valid marker may take part in verified-pair
+    preservation; anything else refuses fail-closed (no unchecked
+    preservation, no re-signing of an unverified pair).
+    """
+    who = f"{module}: forwarded binding {binding.get('id')!r}"
+    if binding.get("forwarded") is not True:
+        raise PruneError(f"{who}: \"forwarded\" must be Boolean true")
+    if binding.get("kind") != "function":
+        raise PruneError(f"{who}: \"forwarded\" is only permitted on a \"function\" binding")
+    label = binding.get("label")
+    if isinstance(label, bool) or not isinstance(label, int) or label < 0:
+        raise PruneError(f"{who}: \"forwarded\" requires an integer \"label\" >= 0")
+    arity = binding.get("arity")
+    if isinstance(arity, bool) or not isinstance(arity, int) or arity < 1:
+        raise PruneError(f"{who}: \"forwarded\" requires a positive integer \"arity\"")
+    reps = binding.get("arg_reps")
+    if not isinstance(reps, list) or any(
+            not isinstance(rep, str) or rep not in _FORWARDED_REPS for rep in reps):
+        raise PruneError(f"{who}: \"forwarded\" requires valid physical \"arg_reps\"")
+    if arity < len(reps):
+        raise PruneError(f"{who}: \"forwarded\" requires \"arity\" >= \"arg_reps\" length")
+    if "result_reps" in binding:
+        raise PruneError(f"{who}: \"forwarded\" forbids \"result_reps\"")
+    if any(key in binding for key in ("dead_end", "bytes", "refusal")):
+        raise PruneError(f"{who}: \"forwarded\" forbids \"dead_end\", \"bytes\" and \"refusal\"")
+
+
+def _preserved_forwarded_modules(
+    reached: set[str],
+    manifests: dict[str, dict[str, Any]],
+    bindings: dict[str, tuple[str, dict[str, Any]]],
+) -> set[str]:
+    """Reached modules whose whole manifest is bound into their class.
+
+    A module qualifies iff at least one of its bindings was reached by the
+    closure and its manifest declares any ``forwarded`` row (the class
+    attribute exists iff the manifest declares one, reached or not).
+    """
+    reached_modules = {bindings[key][0] for key in reached}
+    preserved: set[str] = set()
+    for module in reached_modules:
+        marked = [binding for binding in manifests[module]["bindings"]
+                  if "forwarded" in binding]
+        for binding in marked:
+            _validate_forwarded_binding(module, binding)
+        if marked:
+            preserved.add(module)
+    return preserved
+
+
 def prune_program_jar(
     source: Path,
     destination: Path,
@@ -333,6 +406,18 @@ def prune_program_jar(
      constructor_keys, entry_doc, archive_comment) = _read_program(snapshot)
     roots = _roots(root_key, entry_doc, bindings)
     reached = _reachable(roots, manifests, bindings, constructor_keys)
+    # Fixpoint: preserving a reached forwarded module retains ALL its rows,
+    # so those rows become closure seeds; their dependencies (including in
+    # further forwarded modules, which then also preserve whole) are kept
+    # by the same traversal.  Terminates: each round either reaches a
+    # fixpoint or strictly grows the finite reached set.
+    while True:
+        preserved_modules = _preserved_forwarded_modules(reached, manifests, bindings)
+        seeds = {key for key, (module, _binding) in bindings.items()
+                 if module in preserved_modules}
+        if seeds <= reached:
+            break
+        reached = _reachable(roots | seeds, manifests, bindings, constructor_keys)
 
     output_payloads = dict(contents)
     original_binding_count = 0
@@ -344,6 +429,16 @@ def prune_program_jar(
             continue
         doc = manifests[modules_by_path[name]]
         original_binding_count += len(doc["bindings"])
+        if modules_by_path[name] in preserved_modules:
+            # Verified pair: class GhcForwarders payload hashes these exact
+            # whole-manifest bytes.  Emit them unchanged (no row dropping,
+            # no re-signing); closure above already kept their dependencies.
+            kept_binding_count += len(doc["bindings"])
+            static_defs = doc.get("static_defs")
+            if isinstance(static_defs, list):
+                original_static_def_count += len(static_defs)
+                kept_static_def_count += len(static_defs)
+            continue
         static_defs = doc.get("static_defs")
         doc["bindings"] = [binding for binding in doc["bindings"]
                            if _identity_key(binding.get("id"), name) in reached]
