@@ -41,8 +41,8 @@ MAX_CANDIDATE_READS = 256
 _SHA256_RE = re.compile(r'[0-9a-f]{64}')
 _SYMBOL_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 _SIGNATURE_RE = re.compile(
-    r'(int8|int16|int32|int64)'
-    r'(,(?:int8|int16|int32|int64)){0,7}->void')
+    r'(?:void|(?:int8|int16|int32|int64)'
+    r'(?:,(?:int8|int16|int32|int64)){0,7})->void')
 _STORE_DIR_RE = re.compile(r'[0-9a-z]{32}-ghc-jvm-pixel-c-companions')
 _PLAIN_NAME_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*')
 
@@ -52,13 +52,16 @@ class CheckedCError(ValueError):
 
 
 def validate_signature(signature: object) -> str:
-    """One signed-integral unsafe shape: 1..8 of int8/int16/int32/int64
-    parameters and a void result, comma-joined with no spaces."""
+    """One signed-integral unsafe shape: the sole zero-parameter
+    spelling ``void->void`` (never ``->void``, never an inferred zero),
+    or 1..8 of int8/int16/int32/int64 parameters and a void result,
+    comma-joined with no spaces. Mixed ``void`` tokens refuse."""
     if not isinstance(signature, str) \
             or _SIGNATURE_RE.fullmatch(signature) is None:
         raise CheckedCError(
             'checked-C signature must be 1..8 of '
-            'int8,int16,int32,int64 -> void without spaces: %r' % (signature,))
+            'int8,int16,int32,int64 -> void or sole void->void '
+            'without spaces: %r' % (signature,))
     return signature
 
 

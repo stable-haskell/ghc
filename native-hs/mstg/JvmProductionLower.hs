@@ -1538,8 +1538,10 @@ lowerProductionArchiveWith archive modules =
 -- One explicitly supplied, signed C companion binding may be threaded
 -- through the production archive lowering as a pure 'CheckedCBinding'
 -- value: a lowercase SHA-256 image digest, one ASCII C identifier and
--- a canonical signature @intN,...,intN->void@ with 1..8 parameters
--- (each @int8@\/@int16@\/@int32@\/@int64@). 'parseCheckedCBinding'
+-- a canonical signature: either @void->void@ (zero parameters; the
+-- sole @void@ token is the zero-parameter spelling, never @->void@)
+-- or @intN,...,intN->void@ with 1..8 parameters (each
+-- @int8@\/@int16@\/@int32@\/@int64@). 'parseCheckedCBinding'
 -- validates that wire format strictly and independently (exact
 -- three-colon-field shape, no spaces, lowercase hex only, C identifier
 -- grammar, canonical signature reconstruction); 'lowerCheckedCCall'
@@ -1593,12 +1595,13 @@ checkedCJoin (p : ps) = p ++ case ps of
 
 checkedCSigParams :: String -> Either String [String]
 checkedCSigParams sig = case checkedCSplitOn '-' sig of
+    ["void", ">void"] -> Right []
     [paramsPart, ">void"] -> checkParams (checkedCSplitOn ',' paramsPart)
     _ -> Left "checked C binding: signature must end in ->void"
   where
     checkParams params
       | null params || length params > 8 =
-          Left "checked C binding: signature must have 1..8 parameters"
+          Left "checked C binding: signature must have 1..8 parameters (or canonical void->void)"
       | not (all (`elem` checkedCIntLanes) params) =
           Left "checked C binding: parameters must be int8/int16/int32/int64"
       | checkedCJoin params ++ "->void" /= sig =
@@ -14899,7 +14902,7 @@ lowerCheckedCCall ctx env binding actual reps = do
     else Left ("production-rts: checked C call " ++ ccbSymbol binding
       ++ " result reps " ++ show physical ++ ": want void"))
   _ <- liftEither (if length actual == length (ccbParams binding)
-      && length actual >= 1 && length actual <= 8
+      && length actual <= 8
     then Right ()
     else Left ("production-rts: checked C call " ++ ccbSymbol binding
       ++ " arity " ++ show (length actual) ++ ": want "

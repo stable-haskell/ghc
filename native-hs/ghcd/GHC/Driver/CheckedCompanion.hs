@@ -12,8 +12,9 @@
 -- shape @{version:1,libraries:[{image,sha256,sources,symbols}]}@ where
 -- per library @sources@ maps plain basenames (exactly one @.c@, zero or
 -- more @.h@) to lowercase hex SHA-256 digests and @symbols@ maps strict
--- C identifiers to allowed ABIs: 1..8 signed integral parameters drawn
--- from @int8,int16,int32,int64@ and a @void@ result.  No fixture name,
+-- C identifiers to allowed ABIs: either the canonical zero-parameter
+-- @void->void@, or 1..8 signed integral parameters drawn from
+-- @int8,int16,int32,int64@ and a @void@ result.  No fixture name,
 -- symbol, or signature is hardcoded: the schema is generic.
 --
 -- 'loadBinding' is called by the driver only for an explicit bare @.c@
@@ -33,6 +34,7 @@
 -- 'LinkMetadata.parseCanonical' (never a hand-written JSON parser).
 module GHC.Driver.CheckedCompanion
   ( loadBinding
+  , validSignature
   ) where
 
 import Control.Exception (IOException, bracket, try)
@@ -439,19 +441,23 @@ isStrictIdent (first : rest) =
     && first `notElem` "0123456789"
     && all (\c -> isAlphaNumChar c || c == '_') rest
 
--- | Allowed ABI: 1..8 parameters from @int8,int16,int32,int64@ (exact
--- tokens, no spaces) and a @void@ result, e.g. @int64,int32->void@.
+-- | Allowed ABI: the canonical zero-parameter @void->void@ (the sole
+-- @void@ parameter token denotes zero parameters; @->void@ and mixed
+-- @void@ forms refuse), or 1..8 parameters from
+-- @int8,int16,int32,int64@ (exact tokens, no spaces) and a @void@
+-- result, e.g. @int64,int32->void@.
 validSignature :: String -> Bool
 validSignature signature =
   case splitOnce "->" signature of
     Nothing -> False
     Just (paramsPart, resultPart) ->
-      let params = splitOnChar ',' paramsPart
-      in resultPart == "void"
-           && length params >= 1
-           && length params <= 8
-           && all (`elem` allowedParams) params
+      resultPart == "void"
+        && (paramsPart == "void" || validParams (splitOnChar ',' paramsPart))
   where
+    validParams params =
+      length params >= 1
+        && length params <= 8
+        && all (`elem` allowedParams) params
     allowedParams = ["int8", "int16", "int32", "int64"]
 
 splitOnce :: String -> String -> Maybe (String, String)

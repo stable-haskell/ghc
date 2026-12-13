@@ -19,8 +19,9 @@ import java.util.Set;
 /**
  * Explicit C-only checked companion invocation (user-approved path): at
  * invocation only, validate an independently pinned immutable Nix manifest
- * and its sibling image, then downcall one allowlisted signed-integral
- * export through a strict matching FFM descriptor.
+ * and its sibling image, then downcall one allowlisted export (signed
+ * integral parameters, or the canonical nullary {@code void->void})
+ * through a strict matching FFM descriptor.
  *
  * <p>The manifest is named solely by the {@code GHC_JVM_TEST_C_INDEX}
  * environment variable and must have the exact pinned form {@code
@@ -48,10 +49,13 @@ import java.util.Set;
  * downcall restores the pre-call value. C stdio is marked dirty before and
  * after the call, exactly as for every other downcall.
  *
- * <p>Supported signature grammar (the whole contract): 1..8 parameters,
- * each one of {@code int8}, {@code int16}, {@code int32}, {@code int64},
- * and a {@code void} result; the text is {@code p1,...,pn->void} with no
- * spaces. Nothing else is ever accepted.
+ * <p>Supported signature grammar (the whole contract): either the
+ * canonical nullary {@code void->void} (zero parameters), or 1..8
+ * parameters, each one of {@code int8}, {@code int16}, {@code int32},
+ * {@code int64}, and a {@code void} result; the text is {@code
+ * p1,...,pn->void} with no spaces. Nothing else is ever accepted: in
+ * particular {@code ->void}, a {@code void} token mixed with any other
+ * parameter, and any non-{@code void} result always refuse.
  */
 @SuppressWarnings("restricted")
 final class CheckedCompanion {
@@ -157,9 +161,13 @@ final class CheckedCompanion {
   }
 
   /**
-   * The whole supported grammar: {@code int8|int16|int32|int64} repeated
-   * 1..8 times comma-separated, then {@code ->void}; no spaces anywhere.
-   * Parsed independently for the request and for every manifest symbol.
+   * The whole supported grammar: the sole token {@code void} before
+   * {@code ->void} (zero parameters), or {@code
+   * int8|int16|int32|int64} repeated 1..8 times comma-separated, then
+   * {@code ->void}; no spaces anywhere. Parsed independently for the
+   * request and for every manifest symbol, so a nullary request only
+   * ever selects a manifest symbol declared nullary in exactly this
+   * canonical text, and vice versa.
    */
   private static List<String> parseSignature(String signature) {
     if (signature == null || signature.isEmpty()) {
@@ -178,6 +186,13 @@ final class CheckedCompanion {
       throw refuse("signature result is not void: " + signature);
     }
     String params = signature.substring(0, arrow);
+    if (params.equals("void")) {
+      // Canonical nullary form: the sole "void" token denotes zero
+      // parameters (empty reps, zero-layout descriptor, no call args).
+      // "->void" (empty params) and any "void" mixed into a parameter
+      // list below remain refusals.
+      return List.of();
+    }
     if (params.isEmpty()) {
       throw refuse("signature declares no parameters: " + signature);
     }
