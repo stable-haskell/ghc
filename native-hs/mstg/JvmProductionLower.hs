@@ -11721,6 +11721,41 @@ lowerStateArrays ctx env name args resReps
       pure (arrOps ++ castOps ++
         [ CInvokeVirtual "ghcjvm/rts/HsArray" "length" "()I", CI2L ])
 
+-- Note [Zero-length range skips in the production tier]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Upstream @StgToCmm.Prim@ guards every range bounds check with
+-- @ifNonZero@ on the length (and @emitCopyArray@ \/
+-- @emitCopySmallArray@ skip the whole copy when the element count is
+-- zero): an empty range is never out of bounds, whatever its offsets.
+-- The rows below replicate that at the emitter: the length lane is
+-- staged in a fresh long slot and tested against zero first, and only
+-- the runtime call is bypassed for an empty range. Every operand is
+-- still lowered (and so typed-validated: arity, result reps, carrier
+-- shape, state token, lane reps) before the sequence is assembled;
+-- only execution of the operand loads and the call is skipped.
+-- A negative length is not zero, so it reaches the RTS entry
+-- unchanged and faults there exactly as before, as does every
+-- positive-length fault (overrun, and overlap where the RTS entry
+-- checks it). The raw RTS entries themselves are unchanged and stay
+-- fail-closed for direct and non-zero calls, including the D-141
+-- validators in @AddrCopyOps@ \/ @ByteArrayAddrCopyOps@; the skip
+-- lives only here, mirroring upstream's @ifNonZero@.
+--
+-- The @Addr#@ <-> @Addr#@ rows (@copyAddrToAddr# \/
+-- @copyAddrToAddrNonOverlapping#@) deliberately keep the direct call
+-- with no skip: upstream bounds-checks neither, D-141 pins their
+-- entries validating even empty spans, and no @CheckBoundsOK@ row
+-- exercises them.
+zeroLenSkip :: [COp] -> [COp] -> (Int -> [COp]) -> GenM [COp]
+zeroLenSkip lenOps zeroOps bodyOf = do
+  lenSlot <- freshSlot SLong
+  lNz <- freshLabel "zerolennz"
+  lDone <- freshLabel "zerolendone"
+  pure (lenOps ++ [CStoreLong lenSlot, CLoadLong lenSlot,
+                  CPushLong 0, CLCmp, CIfNe lNz]
+        ++ zeroOps ++ [CGoTo lDone, CLabel lNz]
+        ++ bodyOf lenSlot ++ [CLabel lDone])
+
 -- Note [Boxed-array transfers in the production tier]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The family is exactly the four bare primops below (pinned JSTG:
@@ -11738,15 +11773,16 @@ lowerStateArrays ctx env name args resReps
 --   source receiver: both carriers first (each behind its @checkcast@),
 --   then the three @Int#@ lanes narrowed with
 --   @java\\/lang\\/Math.toIntExact@ (the @EmitterSupport.emitExactInt@
---   lane). @copyTo@ validates every range itself (negative or overrun
---   offsets and lengths raise @IndexOutOfBoundsException@) and copies
---   through @System.arraycopy@, so same-array overlapping regions copy
---   with memmove semantics in either direction and the destination is
---   mutated in place; the Java emitter's @n == 0@ shortcut is not
---   reproduced, because @copyTo@'s production-lane contract validates
---   even an empty range (an out-of-range empty copy refuses here,
---   never silently accepted). The frozen flag is informational and
---   does not guard the copy, matching native GHC.
+--   lane). @copyTo@ validates every non-empty range itself (negative
+--   or overrun offsets and lengths raise
+--   @IndexOutOfBoundsException@) and copies through
+--   @System.arraycopy@, so same-array overlapping regions copy with
+--   memmove semantics in either direction and the destination is
+--   mutated in place. An empty range bypasses the call entirely via
+--   'zeroLenSkip' (upstream @emitCopyArray@ skips at @n == 0@), so
+--   out-of-range empty offsets never reach @copyTo@; a negative
+--   length still faults inside @copyTo@. The frozen flag is
+--   informational and does not guard the copy, matching native GHC.
 -- * @unsafeThawArray#@ (@[Array#, State#] -> (State#, MutableArray#)@)
 --   -> @HsArray.unsafeThaw()HsArray@: the same closure is returned
 --   (identity, no copy) with only the informational frozen flag
@@ -11780,11 +11816,12 @@ lowerBoxedTransfers ctx env name args resReps
         srcOffOps <- lowerWArg ctx env srcOffArg
         destOffOps <- lowerWArg ctx env destOffArg
         nOps <- lowerWArg ctx env nArg
-        pure (srcOps ++ castOps ++ destOps ++ castOps
-          ++ srcOffOps ++ exactIntOps ++ destOffOps ++ exactIntOps
-          ++ nOps ++ exactIntOps
-          ++ [ CInvokeVirtual "ghcjvm/rts/HsArray" "copyTo"
-                 "(Lghcjvm/rts/HsArray;III)V" ])
+        zeroLenSkip nOps []
+          (\lenSlot -> srcOps ++ castOps ++ destOps ++ castOps
+            ++ srcOffOps ++ exactIntOps ++ destOffOps ++ exactIntOps
+            ++ [CLoadLong lenSlot] ++ exactIntOps
+            ++ [ CInvokeVirtual "ghcjvm/rts/HsArray" "copyTo"
+                   "(Lghcjvm/rts/HsArray;III)V" ])
       _ -> refuseArity 6
   | name == "unsafeThawArray#" = Just $ case args of
       [arrArg, stArg] -> do
@@ -11857,13 +11894,14 @@ lowerBoxedTransfers ctx env name args resReps
 --   informational frozen flag does not guard the copy (matching native
 --   GHC and the @copyArray#@ row), while @copySmallMutableArray#@
 --   copies between two mutable small arrays, same-array overlap
---   included. Every range is validated by @copyTo@ itself -- negative
---   or overrun offsets and lengths raise @IndexOutOfBoundsException@,
---   end-exact empty ranges pass, and there is no zero-length shortcut:
---   an out-of-range empty copy refuses here, never silently accepted,
---   exactly as the production @copyArray#@ lane and @HsArray.copyTo@
---   contract pin it. Copies run through @System.arraycopy@ (memmove,
---   both directions) and mutate the destination in place.
+--   included. Every non-empty range is validated by @copyTo@ itself
+--   -- negative or overrun offsets and lengths raise
+--   @IndexOutOfBoundsException@. An empty range bypasses the call
+--   entirely via 'zeroLenSkip' (upstream @emitCopySmallArray@ skips
+--   at @n == 0@), exactly as the production @copyArray#@ lane; a
+--   negative length still faults inside @copyTo@. Copies run through
+--   @System.arraycopy@ (memmove, both directions) and mutate the
+--   destination in place.
 -- * @atomicExchangeAddrAddr#@ (@[Addr#, Addr#, State#] -> (Addr#)@,
 --   void-filtered reps exactly @[\"addr\"]@) ->
 --   @AddrPointerAtomicOps.exchangeAddr(Addr,Addr)Addr@: each operand
@@ -11899,11 +11937,12 @@ lowerMoreCopies ctx env name args resReps
         srcOffOps <- lowerWArg ctx env srcOffArg
         destOffOps <- lowerWArg ctx env destOffArg
         nOps <- lowerWArg ctx env nArg
-        pure (srcOps ++ moreCastOps ++ destOps ++ moreCastOps
-          ++ srcOffOps ++ moreExactIntOps ++ destOffOps ++ moreExactIntOps
-          ++ nOps ++ moreExactIntOps
-          ++ [ CInvokeVirtual "ghcjvm/rts/HsArray" "copyTo"
-                 "(Lghcjvm/rts/HsArray;III)V" ])
+        zeroLenSkip nOps []
+          (\lenSlot -> srcOps ++ moreCastOps ++ destOps ++ moreCastOps
+            ++ srcOffOps ++ moreExactIntOps ++ destOffOps ++ moreExactIntOps
+            ++ [CLoadLong lenSlot] ++ moreExactIntOps
+            ++ [ CInvokeVirtual "ghcjvm/rts/HsArray" "copyTo"
+                   "(Lghcjvm/rts/HsArray;III)V" ])
       _ -> moreRefuseArity 6
   | name == "atomicExchangeAddrAddr#" = Just $ case args of
       [addrArg, newArg, stArg] -> do
@@ -17899,10 +17938,11 @@ lowerByteExtra ctx env name args resReps =
 --   @set(ByteArray,long,long,long)void@.
 --
 -- @copy@ \/ @set@ replicate @ByteArrayFamily@'s W191-03 zero-length
--- skip exactly: the length is tested against zero first and the
--- call is bypassed for an empty range, so an empty range never
--- traps in the RTS validators; a non-empty range reaches the RTS
--- entry unchanged, which owns every bounds refusal.
+-- skip exactly, via the shared 'zeroLenSkip' guard: the length is
+-- tested against zero first and the call is bypassed for an empty
+-- range, so an empty range never traps in the RTS validators; a
+-- non-empty range reaches the RTS entry unchanged, which owns every
+-- bounds refusal.
 --
 -- Pure @index*#@ forms are deliberately absent (see
 -- 'lowerByteArrayWordLoad'), as are @copyMutableByteArrayNonOverlapping#@,
@@ -17936,15 +17976,12 @@ lowerStateByteWrites ctx env name args reps =
           [ba, off, lenArg, val, st] -> do
             _ <- stateToken st
             lenOps <- lowerWArg ctx env lenArg
-            lenSlot <- freshSlot SLong
-            lDone <- freshLabel "baset"
             baOps <- carrierOps ba
             offOps <- lowerWArg ctx env off
             valOps <- lowerWArg ctx env val
-            pure (lenOps ++ [CStoreLong lenSlot, CLoadLong lenSlot,
-                    CPushLong 0, CLCmp, CIfEq lDone]
-                  ++ baOps ++ castOps ++ offOps ++ [CLoadLong lenSlot]
-                  ++ valOps ++ callOps ++ [CLabel lDone])
+            zeroLenSkip lenOps []
+              (\lenSlot -> baOps ++ castOps ++ offOps ++ [CLoadLong lenSlot]
+                  ++ valOps ++ callOps)
           _ -> arityRefusal
         "copyByteArray#" -> copyCall args
         "copyMutableByteArray#" -> copyCall args
@@ -18011,17 +18048,14 @@ lowerStateByteWrites ctx env name args reps =
       [src, srcOff, dst, dstOff, lenArg, st] -> do
         _ <- stateToken st
         lenOps <- lowerWArg ctx env lenArg
-        lenSlot <- freshSlot SLong
-        lDone <- freshLabel "bacopy"
         srcOps <- carrierOps src
         srcOffOps <- lowerWArg ctx env srcOff
         dstOps <- carrierOps dst
         dstOffOps <- lowerWArg ctx env dstOff
-        pure (lenOps ++ [CStoreLong lenSlot, CLoadLong lenSlot,
-                CPushLong 0, CLCmp, CIfEq lDone]
-              ++ srcOps ++ castOps ++ srcOffOps
+        zeroLenSkip lenOps []
+          (\lenSlot -> srcOps ++ castOps ++ srcOffOps
               ++ dstOps ++ castOps ++ dstOffOps ++ [CLoadLong lenSlot]
-              ++ callOps ++ [CLabel lDone])
+              ++ callOps)
       _ -> arityRefusal
 
 -- Note [compareByteArrays# in the production tier]
@@ -18041,11 +18075,12 @@ lowerStateByteWrites ctx env name args reps =
 -- @checkSize@ first offset, @asBA@ carrier, @checkSize@ second
 -- offset, @checkSize@ size; @ByteArray.compare@ then range-checks
 -- both spans before its @n == 0@ verdict), so no bounds logic,
--- scaling or conversion is emitted here. There is deliberately no
--- zero-length bypass (unlike @ByteArrayFamily@'s w272-s4c empty-range
--- shortcut and the @copy@ rows' skip below): an empty range still
--- reaches the entry and validates both carriers, offsets and size
--- exactly as the RTS @D-122@ checked path prescribes.
+-- scaling or conversion is emitted here. An empty range bypasses
+-- the entry via 'zeroLenSkip' with the zero verdict pushed instead
+-- (upstream @doCompareByteArraysOp@ bounds-checks only under
+-- @ifNonZero@, and @memcmp@ of length zero is @0@): out-of-range
+-- empty offsets never reach the entry, while a negative size still
+-- reaches @checkSize@ and faults exactly as before.
 --
 -- Pinned-corpus occurrences (@closure41@, every one declared
 -- @result_reps int@): @Data.Array.Byte@ (8), @Data.ByteString.Short.Internal@
@@ -18071,8 +18106,9 @@ lowerByteCompare ctx env name args resReps
           bOps <- refOps b
           bOffOps <- lowerWArg ctx env bOff
           nOps <- lowerWArg ctx env n
-          pure (aOps ++ castOps ++ aOffOps ++ bOps ++ castOps
-                ++ bOffOps ++ nOps
+          zeroLenSkip nOps [CPushLong 0]
+            (\lenSlot -> aOps ++ castOps ++ aOffOps ++ bOps ++ castOps
+                ++ bOffOps ++ [CLoadLong lenSlot]
                 ++ [CInvokeStatic "ghcjvm/rts/ByteArrayOps" "compare"
                       "(Lghcjvm/rts/ByteArray;JLghcjvm/rts/ByteArray;JJ)J"])
         _ -> refuseGen ("byte-compare primop " ++ name
@@ -18134,12 +18170,14 @@ lowerByteCompare ctx env name args resReps
 -- 'lowerStateByteWrites' for its two rows) tests the length against
 -- zero first and bypasses the call for an empty range, so an empty
 -- range never traps in the RTS validators; the non-overlapping row
--- above replicates that skip exactly (length staged in a fresh long
--- slot, @lcmp@\\/branch over the call). The 'AddrCopyFamily' and
--- @ByteArrayAddrCopyFamily@ emitters deliberately do the opposite
--- (D-141): their entries validate carrier profiles and spans even
--- for zero length (end-exact accepted, past-end refused), so those
--- rows emit the direct call with no skip, exactly as registered.
+-- above and the @ByteArrayAddrCopyFamily@ rows below replicate that
+-- skip exactly via the shared 'zeroLenSkip' guard, mirroring
+-- upstream's @ifNonZero@ range checks for those primops. The raw
+-- RTS entries are unchanged and still validate carrier profiles and
+-- spans even for zero length when called (D-141, end-exact accepted,
+-- past-end refused); the skip lives only in this emitter. The
+-- 'AddrCopyFamily' @Addr#@ <-> @Addr#@ rows keep the direct call
+-- with no skip, exactly as registered.
 --
 -- Reference lanes pass as @Object@ locals with no @checkcast@ on
 -- the 'AddrCopyOps' \\/ @ByteArrayAddrCopyOps@ rows (the callee takes
@@ -18203,9 +18241,10 @@ lowerByteTransfers ctx env name args resReps
           dstOps <- refOps dst
           offOps <- lowerWArg ctx env dstOff
           lenOps <- lowerWArg ctx env lenArg
-          pure (srcOps ++ dstOps ++ offOps ++ lenOps ++
-            [CInvokeStatic "ghcjvm/rts/ByteArrayAddrCopyOps" "fromAddr"
-              "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"])
+          zeroLenSkip lenOps []
+            (\lenSlot -> srcOps ++ dstOps ++ offOps ++ [CLoadLong lenSlot] ++
+              [CInvokeStatic "ghcjvm/rts/ByteArrayAddrCopyOps" "fromAddr"
+                "(Ljava/lang/Object;Ljava/lang/Object;JJ)V"])
         _ -> refuseArityState "[Addr#, MutableByteArray#, Int#, Int#, State#]"
   | name `elem` toAddrNames = Just $ do
       _ <- wantRes
@@ -18216,9 +18255,10 @@ lowerByteTransfers ctx env name args resReps
           offOps <- lowerWArg ctx env srcOff
           dstOps <- addrOps dst
           lenOps <- lowerWArg ctx env lenArg
-          pure (srcOps ++ offOps ++ dstOps ++ lenOps ++
-            [CInvokeStatic "ghcjvm/rts/ByteArrayAddrCopyOps" "toAddr"
-              "(Ljava/lang/Object;JLjava/lang/Object;J)V"])
+          zeroLenSkip lenOps []
+            (\lenSlot -> srcOps ++ offOps ++ dstOps ++ [CLoadLong lenSlot] ++
+              [CInvokeStatic "ghcjvm/rts/ByteArrayAddrCopyOps" "toAddr"
+                "(Ljava/lang/Object;JLjava/lang/Object;J)V"])
         _ -> refuseArityState "[ByteArray#/MutableByteArray#, Int#, Addr#, Int#, State#]"
   | name == "copyMutableByteArrayNonOverlapping#" = Just $ do
       _ <- wantRes
@@ -18227,19 +18267,15 @@ lowerByteTransfers ctx env name args resReps
       case args of
         [src, srcOff, dst, dstOff, lenArg, st] | primStateToken env st -> do
           lenOps <- lowerWArg ctx env lenArg
-          lenSlot <- freshSlot SLong
-          lDone <- freshLabel "bacopy"
           srcOps <- refOps src
           srcOffOps <- lowerWArg ctx env srcOff
           dstOps <- refOps dst
           dstOffOps <- lowerWArg ctx env dstOff
-          pure (lenOps ++ [CStoreLong lenSlot, CLoadLong lenSlot,
-                  CPushLong 0, CLCmp, CIfEq lDone]
-                ++ srcOps ++ castOps ++ srcOffOps
+          zeroLenSkip lenOps []
+            (\lenSlot -> srcOps ++ castOps ++ srcOffOps
                 ++ dstOps ++ castOps ++ dstOffOps ++ [CLoadLong lenSlot]
                 ++ [CInvokeStatic "ghcjvm/rts/ByteArrayOps" "copy"
-                      "(Lghcjvm/rts/ByteArray;JLghcjvm/rts/ByteArray;JJ)V"
-                   , CLabel lDone])
+                      "(Lghcjvm/rts/ByteArray;JLghcjvm/rts/ByteArray;JJ)V"])
         _ -> refuseArityState
           "[ByteArray#/MutableByteArray#, Int#, MutableByteArray#, Int#, Int#, State#]"
   | otherwise = Nothing
