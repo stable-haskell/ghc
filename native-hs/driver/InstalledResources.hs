@@ -133,12 +133,20 @@ isFixedShaRecord raw = case splitAt 64 raw of
   _ -> False
 
 -- | Expected profile, NOT inferred from the host or an unverified jar.
+-- The @ghc_jvm_link_schema=3@ row is exact, not optional: the real
+-- emitters (@emit_boot_archive_manifest.py@ and
+-- @refresh_boot_archive.profile_entries@) unconditionally bind that
+-- INV-COMP-008 epoch, so a consumer expectation without it (or with a
+-- stale @2@) can never equal a freshly emitted manifest. Absent, @2@,
+-- or any other value therefore refuses as stale at the exact-profile
+-- check in 'BootArchiveReuse.checkManifestBindings'.
 expectedProfile :: [(String, String)]
 expectedProfile =
   [ ("source_profile", "stable-ghc-9.14"), ("ghc_version", "9.14")
   , ("base", "4.22.0.0"), ("jstg_abi", "jstg-2.2-draft")
   , ("rts_abi", "ghc-jvm-rts-0.4-draft"), ("jdk_profile", "jdk-25")
-  , ("machine_model", "jvm64"), ("word_bits", "64") ]
+  , ("machine_model", "jvm64"), ("word_bits", "64")
+  , ("ghc_jvm_link_schema", "3") ]
 
 -- | Existing validator's immutable schema contract, not a generated golden.
 schemaSha256 :: String

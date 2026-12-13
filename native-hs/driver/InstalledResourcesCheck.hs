@@ -130,6 +130,7 @@ main = do
     check "discovery is explicitly partial" (not (null (pendingChecks resources)))
     check "expected current profile (no Java 21 alias)" (lookup "jdk_profile" expectedProfile == Just "jdk-25"
       && lookup "rts_abi" expectedProfile == Just "ghc-jvm-rts-0.4-draft"
+      && lookup "ghc_jvm_link_schema" expectedProfile == Just "3"
       && lookup "base" expectedProfile == Just "4.22.0.0")
     check "index-relative document path" (map bootPath (bootDocs resources)
       == [home </> "share/ghc-jvm/docs/library with spaces.json"])

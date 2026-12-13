@@ -75,6 +75,8 @@
 -- GHC\/JVM execution happened here.
 module BootArchiveReuse
   ( manifestSchemaVersion
+  , linkSchemaProfileKey
+  , currentLinkSchema
   , manifestFileName
   , manifestEntryName
   , ProducerKind (..)
@@ -184,6 +186,18 @@ import System.Posix.User (getEffectiveUserID)
 -- same-tag meaning change.
 manifestSchemaVersion :: String
 manifestSchemaVersion = "boot-archive-manifest/2"
+
+-- | Profile key binding the INV-COMP-008 link cache epoch inside the
+-- existing free-form profile map (no new manifest key). The real
+-- emitters unconditionally bind it; the consumer binds the same row
+-- via @InstalledResources.expectedProfile@.
+linkSchemaProfileKey :: String
+linkSchemaProfileKey = "ghc_jvm_link_schema"
+
+-- | Current link cache epoch. Exact string @3@: absent, @2@, @3.0@,
+-- or any other value is stale on either side of the binding check.
+currentLinkSchema :: String
+currentLinkSchema = "3"
 
 -- | Manifest file name inside the bootlib index directory.
 manifestFileName :: String
@@ -840,9 +854,12 @@ parseBootArchiveManifest manifestPath raw = do
 -- bindings must match the caller-bound expectation exactly
 -- ('ArchiveStale' on drift): a manifest whose claims disagree with
 -- the driver's own held digests, receipt or tool-context values is
--- stale even when it is internally consistent. Live bytes are NOT
--- hashed here; the entry verifies those through the caller provider
--- in the documented order.
+-- stale even when it is internally consistent. The
+-- @ghc_jvm_link_schema@ row must additionally be exactly
+-- 'currentLinkSchema' on both sides, so a stale-v2 pair that agrees
+-- with itself still refuses. Live bytes are NOT hashed here; the
+-- entry verifies those through the caller provider in the
+-- documented order.
 checkManifestBindings
   :: BootArchiveExpectation
   -> FilePath
@@ -897,9 +914,17 @@ checkManifestBindings expect boundIndex boundDocs manifest = do
   _ <- if manifestProducerInputs manifest /= expectProducerInputs expect
     then staleManifest path "producer inputs"
     else Right ()
-  if sort (manifestProfile manifest) /= sort (expectProfile expect)
+  -- Exact v3 epoch on BOTH sides, independent of caller equality:
+  -- a stale caller expectation (absent or @2@) must not admit a
+  -- matching stale manifest, and a fresh expectation must not admit
+  -- a stale manifest. The sorted equality below then binds every
+  -- other row (and exact key multiplicity) as before.
+  if lookup linkSchemaProfileKey (manifestProfile manifest) /= Just currentLinkSchema
+       || lookup linkSchemaProfileKey (expectProfile expect) /= Just currentLinkSchema
     then staleManifest path "profile tuple"
-    else Right ()
+    else if sort (manifestProfile manifest) /= sort (expectProfile expect)
+      then staleManifest path "profile tuple"
+      else Right ()
 
 -- | Producer-artifact byte bindings from the CALLER-derived layout and
 -- the expected digests: never manifest-controlled paths. The schema-2

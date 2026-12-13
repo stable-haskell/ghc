@@ -269,8 +269,10 @@ writeZip path entries = do
       pokeArray buf bytes
       hPutBuf handle buf count))
 
--- | Canned bound profile tuple: the eight expected installer pairs
--- plus the host OS\/architecture bindings the driver supplies.
+-- | Canned bound profile tuple: the nine expected installer pairs
+-- (including the exact @ghc_jvm_link_schema=3@ epoch the real
+-- emitters bind) plus the host OS\/architecture bindings the driver
+-- supplies.
 cannedProfile :: [(String, String)]
 cannedProfile =
   [ ("source_profile", "stable-ghc-9.14")
@@ -281,6 +283,7 @@ cannedProfile =
   , ("jdk_profile", "jdk-25")
   , ("machine_model", "jvm64")
   , ("word_bits", "64")
+  , ("ghc_jvm_link_schema", "3")
   , ("native_os", Info.os)
   , ("native_arch", Info.arch)
   ]
@@ -537,6 +540,36 @@ pureLegs = do
     "boot archive manifest is stale: profile tuple changed since the archive was built; refusing reuse"
     (checkManifestBindings baseExpect "/fixture/bootlib.index.json" baseDocs
       baseManifest { manifestProfile = [("native_os", Info.os)] })
+  check "bindings-link-schema-constants"
+    (linkSchemaProfileKey == "ghc_jvm_link_schema" && currentLinkSchema == "3")
+  expectRefusal "bindings-link-v2" ArchiveStale
+    "boot archive manifest is stale: profile tuple changed since the archive was built; refusing reuse"
+    (checkManifestBindings baseExpect "/fixture/bootlib.index.json" baseDocs
+      baseManifest { manifestProfile =
+        [ (k, if k == "ghc_jvm_link_schema" then "2" else v)
+        | (k, v) <- manifestProfile baseManifest ] })
+  expectRefusal "bindings-link-absent" ArchiveStale
+    "boot archive manifest is stale: profile tuple changed since the archive was built; refusing reuse"
+    (checkManifestBindings baseExpect "/fixture/bootlib.index.json" baseDocs
+      baseManifest { manifestProfile =
+        filter (\(k, _) -> k /= "ghc_jvm_link_schema") (manifestProfile baseManifest) })
+  expectRefusal "bindings-link-expect-v2" ArchiveStale
+    "boot archive manifest is stale: profile tuple changed since the archive was built; refusing reuse"
+    (checkManifestBindings
+      baseExpect { expectProfile =
+        [ (k, if k == "ghc_jvm_link_schema" then "2" else v)
+        | (k, v) <- expectProfile baseExpect ] }
+      "/fixture/bootlib.index.json" baseDocs baseManifest)
+  expectRefusal "bindings-link-both-v2" ArchiveStale
+    "boot archive manifest is stale: profile tuple changed since the archive was built; refusing reuse"
+    (checkManifestBindings
+      baseExpect { expectProfile =
+        [ (k, if k == "ghc_jvm_link_schema" then "2" else v)
+        | (k, v) <- expectProfile baseExpect ] }
+      "/fixture/bootlib.index.json" baseDocs
+      baseManifest { manifestProfile =
+        [ (k, if k == "ghc_jvm_link_schema" then "2" else v)
+        | (k, v) <- manifestProfile baseManifest ] })
   expectRefusal "bindings-archive-path" ArchiveStale
     "boot archive manifest is stale: archive path changed since the archive was built; refusing reuse"
     (checkManifestBindings baseExpect "/fixture/bootlib.index.json" baseDocs
