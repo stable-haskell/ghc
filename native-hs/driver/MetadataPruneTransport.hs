@@ -600,7 +600,10 @@ slimTopField _ value = value
 
 slimBindingRow :: JVal -> JVal
 slimBindingRow (JObj fields) =
-  JObj [(key, value) | (key, value) <- fields, key == "id" || key == "refs" || key == "kind"]
+  -- "forwarded" stays: reachability now reads its presence for
+  -- class-bound forwarding preservation (Note [Class-bound forwarding
+  -- evidence] in MetadataReachability), so the skeleton must not drop it.
+  JObj [(key, value) | (key, value) <- fields, key == "id" || key == "refs" || key == "kind" || key == "forwarded"]
 slimBindingRow (JArr values) = JArr values
 slimBindingRow (JStr text) = JStr text
 slimBindingRow (JNum number) = JNum number

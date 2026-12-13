@@ -350,10 +350,41 @@ analyzeCompactLinks entry links = do
   (declaring, entryKey) <- compactEntryRoot entry
   (manifests, bindings, constructors) <- indexCompactLinks links
   roots <- rootsForCompact declaring entryKey bindings
-  reached <- reachCompact roots bindings constructors (staticDefinitionsCompact manifests)
-  let !forcedRoots = forceKeyList (Set.toAscList roots)
+  let forwarded = forwardedModulesCompact bindings
+      byModule = moduleBindingsCompact bindings
+  reached0 <- reachCompact roots bindings constructors
+                (staticDefinitionsCompact manifests) forwarded byModule
+  -- Note [Class-bound forwarding evidence]: see 'MetadataReachability'.
+  -- A still-reachable forwarded module is preserved whole (every
+  -- binding traversed as a required dependency through 'reachCompact',
+  -- every static_defs row key kept here); no digest is recomputed and
+  -- nothing is re-signed. Presence of the "forwarded" key with any
+  -- value triggers preservation (fail closed).
+  let preserved = Set.intersection forwarded
+        (Set.fromList [owner | (key, (owner, _)) <- Map.toList bindings
+                             , Set.member key reached0])
+      reached = Set.union reached0
+        (Set.fromList [k | m <- Set.toList preserved
+                         , k <- Map.findWithDefault [] m (staticKeysCompact manifests)])
+      !forcedRoots = forceKeyList (Set.toAscList roots)
       !forcedReached = forceKeyList (Set.toAscList reached)
   pure (CompactReach forcedRoots forcedReached)
+
+forwardedModulesCompact :: CBindings -> Set.Set Text.Text
+forwardedModulesCompact bindings =
+  Set.fromList [owner | (_, (owner, fields)) <- Map.toList bindings
+                      , lookup "forwarded" fields /= Nothing]
+
+moduleBindingsCompact :: CBindings -> Map.Map Text.Text [Text.Text]
+moduleBindingsCompact bindings =
+  Map.fromListWith (++) [(owner, [key]) | (key, (owner, _)) <- Map.toList bindings]
+
+staticKeysCompact :: CLinkTable -> Map.Map Text.Text [Text.Text]
+staticKeysCompact = Map.map rowKeys
+  where
+    rowKeys fields = case lookup "static_defs" fields of
+      Just (CArr values) -> [key | Just key <- map compactRowKey values]
+      _ -> []
 
 -- | Fully evaluate resolved identity keys before they escape the index.
 -- The returned 'String's are evaluated deeply (list spine and every
@@ -489,8 +520,10 @@ staticDefinitionsCompact = Map.map definitions
     add defs _ = defs
 
 reachCompact :: Set.Set Text.Text -> CBindings -> Set.Set Text.Text -> CDefinitions
+           -> Set.Set Text.Text -> Map.Map Text.Text [Text.Text]
            -> Either String (Set.Set Text.Text)
-reachCompact roots bindings constructors definitions = go Set.empty (Set.toList roots)
+reachCompact roots bindings constructors definitions forwarded byModule =
+  go Set.empty (Set.toList roots)
   where
     go !reached [] = Right reached
     go !reached (key : pending)
@@ -506,7 +539,12 @@ reachCompact roots bindings constructors definitions = go Set.empty (Set.toList 
             work' <- if lookup "kind" fields == Just (CStr "static")
               then staticEdgesCompact key owner work
               else Right work
-            go (Set.insert key reached) work'
+            -- Note [Class-bound forwarding evidence]: expand to every
+            -- binding of a forwarded module once one is visited.
+            let work'' = if Set.member owner forwarded
+                         then Map.findWithDefault [] owner byModule ++ work'
+                         else work'
+            go (Set.insert key reached) work''
 
     referenceCompact key work (CObj fields) = case lookup "entity" fields of
       Just (CStr "binding") -> do
@@ -897,6 +935,7 @@ data ProjBinding = ProjBinding
   { pbRefs :: !(Maybe [ProjRef])
   , pbKind :: !ProjKind
   , pbFlush :: !Bool
+  , pbForwarded :: !Bool
   } deriving (Eq, Show)
 
 -- | One static-definition argument: either a depended-upon static identity
@@ -1129,7 +1168,8 @@ extractBindingRow topOwner name idx rowText rowOff =
           refs <- extractRefs slice 3
           kindText <- lookupStringField slice 3 "kind"
           flush <- rowFlush topOwner name key
-          pure ((key, ProjBinding refs (kindOf kindText) flush), rest, off)
+          forwarded <- hasField slice 3 "forwarded"
+          pure ((key, ProjBinding refs (kindOf kindText) flush forwarded), rest, off)
     _ -> Left (label ++ ": binding must be an object")
 
 -- | Flush-candidate shape for one binding: the declaring module is the TopHandler
@@ -1369,8 +1409,20 @@ analyzeProjectedDeferred entry items = do
   (declaring, entryKey) <- compactEntryRoot entry
   (bindings, constructors, statics) <- indexDeferredLinks items
   roots <- rootsForProjected declaring entryKey bindings
-  reached <- reachProjected roots bindings constructors statics
-  let !forcedRoots = forceKeyList (Set.toAscList roots)
+  let forwarded = Set.fromList [owner | (_, (owner, binding)) <- Map.toList bindings
+                                      , pbForwarded binding]
+      byModule = Map.fromListWith (++)
+                   [(owner, [key]) | (key, (owner, _)) <- Map.toList bindings]
+      staticByModule = Map.map Map.keys statics
+  reached0 <- reachProjected roots bindings constructors statics forwarded byModule
+  -- Note [Class-bound forwarding evidence]: see 'MetadataReachability'.
+  let preserved = Set.intersection forwarded
+        (Set.fromList [owner | (key, (owner, _)) <- Map.toList bindings
+                             , Set.member key reached0])
+      reached = Set.union reached0
+        (Set.fromList [k | m <- Set.toList preserved
+                         , k <- Map.findWithDefault [] m staticByModule])
+      !forcedRoots = forceKeyList (Set.toAscList roots)
       !forcedReached = forceKeyList (Set.toAscList reached)
   pure (CompactReach forcedRoots forcedReached)
 
@@ -1398,8 +1450,10 @@ rootsForProjected declaring entryKey bindings = do
     _ -> Left "ambiguous GHC.Internal.TopHandler.flushStdHandles root"
 
 reachProjected :: Set.Set Text.Text -> ProjBindings -> Set.Set Text.Text -> ProjStatDefs
+               -> Set.Set Text.Text -> Map.Map Text.Text [Text.Text]
                -> Either String (Set.Set Text.Text)
-reachProjected roots bindings constructors definitions = go Set.empty (Set.toList roots)
+reachProjected roots bindings constructors definitions forwarded byModule =
+  go Set.empty (Set.toList roots)
   where
     go !reached [] = Right reached
     go !reached (key : pending)
@@ -1415,7 +1469,12 @@ reachProjected roots bindings constructors definitions = go Set.empty (Set.toLis
             workNext <- if pbKind binding == ProjStaticKind
               then staticEdgesCompact key owner work
               else Right work
-            go (Set.insert key reached) workNext
+            -- Note [Class-bound forwarding evidence]: expand to every
+            -- binding of a forwarded module once one is visited.
+            let work' = if Set.member owner forwarded
+                        then Map.findWithDefault [] owner byModule ++ workNext
+                        else workNext
+            go (Set.insert key reached) work'
 
     referenceCompact key work ref = case ref of
       ProjRefBinding dep -> Right (dep : work)
@@ -1453,8 +1512,8 @@ forceProjectedLink (ProjectedLink name bindings constructors statics) =
     forceBindings [] = ()
     forceBindings ((key, binding) : rest) =
       forceText key `seq` forceBinding binding `seq` forceBindings rest
-    forceBinding (ProjBinding refs kind flush) =
-      forceRefs refs `seq` kind `seq` flush `seq` ()
+    forceBinding (ProjBinding refs kind flush forwarded) =
+      forceRefs refs `seq` kind `seq` flush `seq` forwarded `seq` ()
     forceRefs Nothing = ()
     forceRefs (Just values) = forceRefList values
     forceRefList [] = ()
