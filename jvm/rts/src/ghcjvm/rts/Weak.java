@@ -1325,6 +1325,16 @@ public final class Weak {
    * never the whole list at once. Callers publish the Haskell action
    * before calling here, so a throwing downcall drops neither the older
    * finalizers nor the action.
+   *
+   * <p>Release schedule: validation ({@link #validateCFinalizers}) and
+   * dispatch are separate checks. A wrapper released between them passes
+   * validation, then refuses here at the {@code isLiveFor} recheck; that
+   * refusal is contained per-finalizer, so remaining finalizers still run.
+   * On the claim paths the weak is already {@code DEAD} by dispatch, so this
+   * refusal is internal only: it neither surfaces nor leaves the weak
+   * {@code LIVE} (unlike a pre-claim validation refusal). A live wrapper
+   * still takes the fatal arm below, and registration-id identity keeps a
+   * reused raw address (ABA) from reviving a stale snapshot.
    */
   /*
    * See Note [B3 Gc Memory Inline Budget]: shared cold nonzero-flag
