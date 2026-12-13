@@ -365,7 +365,12 @@ def _production_emitted_modules(jar_path) -> set[str] | None:
     entry, entry paths unique, class and link stems identical sets
     (no unpaired entry), CRCs intact, and every class a CAFEBABE
     header of major >= 45; manifest modules come from the shared
-    ``validate_link_manifests`` rules. None on any refusal.
+    ``validate_link_manifests`` rules under
+    ``require_current_schema=True`` -- a warm hit never reuses a
+    legacy ``{}`` placeholder or a malformed v3 manifest: genuine
+    pinned schema-3 manifests only, with well-formed forwarded
+    bindings and their paired ``GhcForwarders`` class-attribute
+    SHA-256 evidence enforced. None on any refusal.
     """
     path = Path(jar_path)
     if not path.is_file() or not zipfile.is_zipfile(path):
@@ -394,7 +399,8 @@ def _production_emitted_modules(jar_path) -> set[str] | None:
                     or int.from_bytes(head[6:8], "big") < 45:
                 return None
         return validate_link_manifests(
-            entries, f"production closure jar {path}")
+            entries, f"production closure jar {path}",
+            require_current_schema=True)
     except (OSError, ValueError, zipfile.BadZipFile, RuntimeError,
             NotImplementedError):
         return None

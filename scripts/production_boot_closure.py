@@ -41,6 +41,7 @@ installed-harness preflight (``validate_installed_link_archive``).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import struct
@@ -211,6 +212,130 @@ def _is_root_main_binding(unit: str, ident: dict) -> bool:
             and ident.get("ord") is None)
 
 
+# Note [pyepoch239 forwarded evidence]: the physical representation
+# vocabulary of LinkMetadata.physicalReps / Linker.repCode. A binding
+# carrying "forwarded" is a forwarded function definition (producer
+# JvmProductionLower stamps only proven function forwarders): the value
+# must be Boolean true (never false/1/"true"), kind "function", a
+# nonnegative integer label, a positive integer arity covering every
+# physical arg_reps entry, and no result_reps/dead_end/bytes/refusal key
+# (present including null refuses). Rows without the key keep their
+# legacy shape handling, so pure fixture helpers stay intact.
+_PHYSICAL_REPS = frozenset((
+    "lifted", "unlifted", "boxed", "addr", "int", "int64", "word",
+    "word64", "int8", "int16", "int32", "word8", "word16", "word32",
+    "double", "float"))
+
+
+def _validate_forwarded_binding(row: dict, where: str) -> bool:
+    """True iff ``row`` is a well-formed forwarded binding (see the
+    note above); raises ValueError on any malformed forwarded shape."""
+    if "forwarded" not in row:
+        return False
+    who = row.get("id")
+    if row["forwarded"] is not True:
+        raise ValueError(f"{where}: binding {who!r}: \"forwarded\" must "
+                         f"be Boolean true")
+    if row.get("kind") != "function":
+        raise ValueError(f"{where}: binding {who!r}: \"forwarded\" is "
+                         f"only permitted on a \"function\" binding")
+    label = row.get("label")
+    if type(label) is not int or label < 0:
+        raise ValueError(f"{where}: binding {who!r}: \"forwarded\" "
+                         f"requires an integer \"label\" >= 0")
+    arity = row.get("arity")
+    if type(arity) is not int or arity < 1:
+        raise ValueError(f"{where}: binding {who!r}: \"forwarded\" "
+                         f"requires a positive integer \"arity\"")
+    reps = row.get("arg_reps")
+    if not isinstance(reps, list) \
+            or any(not isinstance(rep, str) or rep not in _PHYSICAL_REPS
+                   for rep in reps):
+        raise ValueError(f"{where}: binding {who!r}: \"forwarded\" "
+                         f"requires \"arg_reps\" to be an array of valid "
+                         f"physical representation strings")
+    if arity < len(reps):
+        raise ValueError(f"{where}: binding {who!r}: \"forwarded\" "
+                         f"requires \"arity\" >= \"arg_reps\" length")
+    for forbidden in ("result_reps", "dead_end", "bytes", "refusal"):
+        if forbidden in row:
+            raise ValueError(f"{where}: binding {who!r}: \"forwarded\" "
+                             f"forbids {forbidden!r}")
+    return True
+
+
+def _class_ghc_forwarders(data: bytes):
+    """Class-level ``GhcForwarders`` attribute payloads of a class
+    file, or None when ``data`` does not parse as a structurally
+    complete class file (truncated pool, unknown tag, bad sizes).
+    Mirrors the JDK ClassFile walk of Linker.checkForwardedAttribute:
+    constant pool, this/super/interfaces, fields, methods, then the
+    class attributes. Never a substring scan."""
+    pos = 0
+
+    def take(n):
+        nonlocal pos
+        if pos + n > len(data):
+            raise ValueError("truncated class file")
+        chunk = data[pos:pos + n]
+        pos += n
+        return chunk
+
+    def u2():
+        return int.from_bytes(take(2), "big")
+
+    def u4():
+        return int.from_bytes(take(4), "big")
+
+    def attributes(collect):
+        found = []
+        for _ in range(u2()):
+            name_idx = u2()
+            payload = take(u4())
+            if collect and utf8.get(name_idx) == "GhcForwarders":
+                found.append(payload)
+        return found
+
+    try:
+        if take(4) != b"\xca\xfe\xba\xbe":
+            return None
+        take(4)  # minor, major
+        count = u2()
+        if count == 0:
+            return None
+        utf8 = {}
+        index = 1
+        while index < count:
+            tag = take(1)[0]
+            if tag == 1:  # Utf8
+                size = u2()
+                utf8[index] = take(size).decode("utf-8")
+            elif tag in (3, 4):
+                take(4)
+            elif tag in (5, 6):
+                take(8)
+                index += 1  # long/double consume a second slot
+            elif tag in (7, 8, 16, 19, 20):
+                take(2)
+            elif tag == 15:
+                take(3)
+            elif tag in (9, 10, 11, 12, 17, 18):
+                take(4)
+            else:
+                return None
+            index += 1
+        take(6)  # access, this, super
+        take(2 * u2())  # interfaces
+        for _ in range(2):  # fields, then methods
+            members = u2()
+            for _ in range(members):
+                take(6)
+                attributes(False)
+        return attributes(True)
+    except (ValueError, UnicodeDecodeError, IndexError):
+        return None
+
+
 def validate_link_manifests(entries: dict[str, bytes], context: str,
                             *, require_current_schema: bool = False) -> set[str]:
     """Manifest module names in an already shape-validated entry set.
@@ -233,11 +358,24 @@ def validate_link_manifests(entries: dict[str, bytes], context: str,
     Raises ``ValueError`` on any refusal; callers add their own
     archive-level requirements (e.g. the Panic module) on top.
 
-    ``require_current_schema`` (real installed-harness preflight only)
-    removes the legacy placeholder allowance: every ``.link.json``
-    must be a genuine pinned ``ghc-jvm-link`` schema 3 manifest and
-    at least one must be present.  The default keeps the old ``{}``
-    test-helper contract for ``combine_boot_closure`` unchanged.
+    ``require_current_schema`` (real installed-harness preflight and
+    warm production cache hits only) removes the legacy placeholder
+    allowance: every ``.link.json`` must be a genuine pinned
+    ``ghc-jvm-link`` schema 3 manifest and at least one must be
+    present.  The default keeps the old ``{}`` test-helper contract
+    for ``combine_boot_closure`` unchanged.
+
+    Every genuine manifest also gets the boot-index reader's
+    forwarded-binding shape (``_validate_forwarded_binding``): a row
+    carrying ``forwarded`` must be Boolean true on a ``function``
+    with integer label/arity covering valid physical ``arg_reps``
+    and no ``result_reps``/``dead_end``/``bytes``/``refusal`` key, and
+    imports never carry the key.  Under ``require_current_schema``
+    the paired-class evidence is enforced too: exactly one
+    ``GhcForwarders`` class attribute holding the SHA-256 of the
+    exact manifest bytes iff the manifest declares a forwarded
+    binding, and none otherwise (a structurally unparseable class
+    beside an unmarked manifest keeps the pure-fixture contract).
     """
     modules: dict[str, str] = {}
     identities: dict[tuple, str] = {}
@@ -290,9 +428,18 @@ def validate_link_manifests(entries: dict[str, bytes], context: str,
                           "static_defs"):
                 if not isinstance(doc[field], list):
                     raise ValueError(f"{where}: {field!r} must be an array")
+            for row in doc["imports"]:
+                if isinstance(row, dict) and "forwarded" in row:
+                    raise ValueError(
+                        f"{where}: import {row.get('id')!r} carries "
+                        f"\"forwarded\", which is only permitted on a "
+                        f"function definition")
+            any_forwarded = False
             for row in doc["bindings"]:
                 if not isinstance(row, dict) or "id" not in row:
                     raise ValueError(f"{where}: binding row without an id")
+                if _validate_forwarded_binding(row, where):
+                    any_forwarded = True
                 key = _identity_key(row["id"], where)
                 ident = row["id"]
                 if ident["unit"] != unit:
@@ -311,6 +458,36 @@ def validate_link_manifests(entries: dict[str, bytes], context: str,
                         f"manifests (also in {identities[key]}): "
                         f"{ident['module']}.{ident['name']}")
                 identities[key] = name
+            if require_current_schema:
+                # Paired GhcForwarders evidence (BootIndex
+                # checkPairForwarding / LinkMetadata): a manifest
+                # declaring any forwarded binding must pair with a
+                # class carrying exactly one GhcForwarders attribute
+                # whose payload is the SHA-256 of these exact manifest
+                # bytes; an unmarked manifest must carry none. An
+                # unparseable class with no forwarded binding keeps
+                # the legacy pure-fixture contract (no attribute can
+                # be shown, and none is claimed); a forwarded binding
+                # never gets that leniency.
+                class_bytes = entries.get(owner + _CLASS)
+                payloads = None if class_bytes is None else \
+                    _class_ghc_forwarders(class_bytes)
+                if any_forwarded:
+                    if payloads is None or len(payloads) != 1:
+                        raise ValueError(
+                            f"{where}: forwarded bindings require "
+                            f"exactly one GhcForwarders attribute on "
+                            f"the paired class {owner + _CLASS!r}")
+                    if payloads[0] != hashlib.sha256(
+                            entries[name]).digest():
+                        raise ValueError(
+                            f"{where}: GhcForwarders payload mismatch "
+                            f"for paired class {owner + _CLASS!r}")
+                elif payloads:
+                    raise ValueError(
+                        f"{where}: paired class {owner + _CLASS!r} "
+                        f"carries GhcForwarders but its manifest "
+                        f"declares no forwarded binding")
         if module in modules:
             raise ValueError(
                 f"{context}: duplicate manifest module "
