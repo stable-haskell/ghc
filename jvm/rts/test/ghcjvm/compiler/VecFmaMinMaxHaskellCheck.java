@@ -78,7 +78,11 @@ import java.util.jar.JarFile;
  * <p>Refusal contract: when the shared 84-name Spec/PrimopFamily
  * registration is absent this consumer REFUSES (loud {@link AssertionError}
  * naming the missing intake). It never skips, never exits 0, and never
- * reports a pass on an unwired tree, in either CLI mode.
+ * reports a pass on an unwired tree. The legacy Java registration
+ * query was factored into the pure frozen catalog {@code
+ * VecFmaMinMaxFrozenCatalog} when {@code jvm/compiler/} retired; the
+ * removed {@code --jstg} mode refuses loudly (exit 2) and only
+ * {@code --haskell PROGRAM.jar} remains.
  */
 public final class VecFmaMinMaxHaskellCheck {
   private VecFmaMinMaxHaskellCheck() {}
@@ -126,11 +130,19 @@ public final class VecFmaMinMaxHaskellCheck {
   /**
    * Intake gate: REFUSE (never skip) unless every one of the 84 concrete
    * names is present in the shared Spec/PrimopFamily registration.
+   * The registration query is the pure frozen catalog factored out of
+   * the retired legacy Java compiler; out-of-family names must stay
+   * refused (negative coverage exercised on every run).
    */
   private static void requireSharedRegistration() {
+    require(VecFmaMinMaxFrozenCatalog.ALL84.size() == 84,
+        "frozen catalog size " + VecFmaMinMaxFrozenCatalog.ALL84.size() + " != 84");
+    require(!VecFmaMinMaxFrozenCatalog.supported84("fmaddFloatX4")
+            && !VecFmaMinMaxFrozenCatalog.supported84("fmaddInt32X4#"),
+        "frozen catalog admits out-of-family name");
     List<String> missing = new ArrayList<>();
     for (String name : allNames()) {
-      if (!Primops.supported(name)) {
+      if (!VecFmaMinMaxFrozenCatalog.supported84(name)) {
         missing.add(name);
       }
     }
@@ -208,25 +220,22 @@ public final class VecFmaMinMaxHaskellCheck {
     // Pinned native scalar-model capture from VecFmaMinMaxModelMain (see
     // sweep binding note); never native-vector Slice output (HELD).
     Path modelOracle;
-    if (args.length >= 3 && args[0].equals("--jstg")) {
-      // The entry reaches the NOINLINE Slice probes, so every module
-      // document (ENTRY plus its Slice dependency) must be compiled
-      // together; the ModelMain-capture oracle is always the last argument.
-      List<Path> docs = new ArrayList<>();
-      for (int i = 1; i < args.length - 1; i++) {
-        docs.add(Path.of(args[i]));
-      }
-      requireSharedRegistration();
-      files = Main.compile(List.copyOf(docs));
-      modelOracle = Path.of(args[args.length - 1]);
+    if (args.length >= 1 && args[0].equals("--jstg")) {
+      // Removed mode (negative refusal coverage): the legacy --jstg leg
+      // compiled JSTG documents through the retired Java compiler
+      // (jvm/compiler/, deleted). It refuses loudly here; the only
+      // supported route is the Haskell-compiler PROGRAM.jar below.
+      System.err.println("REFUSED VecFmaMinMaxHaskellCheck --jstg removed:"
+          + " legacy Java compiler retired; use --haskell PROGRAM.jar MODEL_ORACLE.out");
+      System.exit(2);
+      return;
     } else if (args.length == 3 && args[0].equals("--haskell")) {
       requireSharedRegistration();
       files = jarEntries(Path.of(args[1]));
       modelOracle = Path.of(args[2]);
     } else {
       System.err.println("usage: VecFmaMinMaxHaskellCheck"
-          + " --jstg ENTRY.jstg.json [SLICE.jstg.json ...] MODEL_ORACLE.out"
-          + " | --haskell PROGRAM.jar MODEL_ORACLE.out");
+          + " --haskell PROGRAM.jar MODEL_ORACLE.out");
       System.exit(2);
       return;
     }

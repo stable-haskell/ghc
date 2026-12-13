@@ -25,11 +25,10 @@ import java.util.jar.JarFile;
  * never pinned here: the oracle file argument is the sole authority.
  *
  * <p>Entry bindings are bound from {@code CatchStmEntry.hs} and row labels
- * from {@code CatchStmNativeMain.hs} (nothing invented). The entry module
- * has dependencies, so the JSTG mode takes the FULL document closure (every
- * home-module document, oracle last), following the VecIntDivSelectCheck
- * multi-doc pattern; there is no one-document shortcut. The JAR mode reads
- * a compiled program jar.
+ * from {@code CatchStmNativeMain.hs} (nothing invented). The {@code
+ * --haskell} mode reads a compiled program jar. The legacy {@code --jstg}
+ * document mode, which depended on the retired Java compiler, is removed
+ * and refuses through the usage path below.
  *
  * <p>Refusal, not skip: the shared {@code catchSTM#} wiring (Spec, Primops
  * registration, admission, dispatch; integrator-owned — {@code
@@ -55,8 +54,7 @@ public final class CatchStmHaskellCheck {
           + " registration for catchSTM#; CatchStmFamily is driven directly until then)";
 
   private static final String USAGE = "usage: CatchStmHaskellCheck"
-      + " --jstg ENTRY.jstg.json [DEP.jstg.json ...] ORACLE"
-      + " | --haskell PROGRAM.jar ORACLE";
+      + " --haskell PROGRAM.jar ORACLE";
 
   private static List<String> readOracle(Path file) throws Exception {
     List<String> rows = Files.readAllLines(file);
@@ -112,15 +110,6 @@ public final class CatchStmHaskellCheck {
     System.out.println("catchstm-haskell PASS rows=" + actual.size());
   }
 
-  private static Map<String, byte[]> compileDocs(List<Path> documents) {
-    try {
-      return Main.compile(List.copyOf(documents));
-    } catch (Exception e) {
-      throw new AssertionError("REFUSED catchstm-consumer: compile failed (" + e.getMessage()
-          + "); missing " + SHARED_WIRING, e);
-    }
-  }
-
   private static Map<String, byte[]> jarEntries(Path program) throws Exception {
     Map<String, byte[]> files = new HashMap<>();
     try (JarFile jar = new JarFile(program.toFile())) {
@@ -145,16 +134,8 @@ public final class CatchStmHaskellCheck {
   }
 
   public static void main(String[] args) throws Exception {
-    if (args.length >= 3 && args[0].equals("--jstg")) {
-      // Full document closure: every module document (the entry plus its
-      // dependencies) compiles together; the oracle is always last.
-      List<Path> documents = new ArrayList<>();
-      for (int i = 1; i < args.length - 1; i++) {
-        documents.add(Path.of(args[i]));
-      }
-      sweep(compileDocs(documents), Path.of(args[args.length - 1]));
-      return;
-    }
+    // Negative refusal: the removed --jstg mode (and every other shape)
+    // falls through to the usage refusal and exits nonzero, never PASS.
     if (args.length == 3 && args[0].equals("--haskell")) {
       sweep(jarEntries(Path.of(args[1])), Path.of(args[2]));
       return;

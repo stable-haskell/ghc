@@ -7,7 +7,6 @@ import ghcjvm.rts.VecFmaEdgeHaskellBridge;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +42,12 @@ import java.util.jar.JarFile;
  * exactly 193 selectors. Out of scope: the scalar-model leg ({@code
  * VecFmaEdgeModel} stays a GHC-side cross-check), and selectors above 192
  * (out of contract by entry construction).
+ *
+ * <p>CLI: only {@code --haskell PROGRAM.jar ORACLE.out} remains. The
+ * legacy {@code --jstg} leg (compiling JSTG documents through the
+ * retired Java compiler in {@code jvm/compiler/}) was removed with
+ * that tree and now refuses loudly (exit 2, {@code REFUSED} on
+ * stderr); no {@code jvm/compiler/} dependency remains.
  *
  * <p>Stdout contract: every verified row is echoed as {@code "n observed"},
  * reproducing the oracle bytes exactly (the reg-suite {@code haskell-diff}
@@ -115,23 +120,21 @@ public final class VecFmaEdgeHaskellCheck {
   public static void main(String[] args) throws Exception {
     Map<String, byte[]> files;
     Path oracle;
-    if (args.length >= 3 && args[0].equals("--jstg")) {
-      // The entry reaches the NOINLINE Slice probes, so every module
-      // document (ENTRY plus its Slice dependency) must be compiled
-      // together; the oracle is always the last argument.
-      List<Path> docs = new ArrayList<>();
-      for (int i = 1; i < args.length - 1; i++) {
-        docs.add(Path.of(args[i]));
-      }
-      files = Main.compile(List.copyOf(docs));
-      oracle = Path.of(args[args.length - 1]);
+    if (args.length >= 1 && args[0].equals("--jstg")) {
+      // Removed mode (negative refusal coverage): the legacy --jstg leg
+      // compiled JSTG documents through the retired Java compiler
+      // (jvm/compiler/, deleted). It refuses loudly here; the only
+      // supported route is the Haskell-compiler PROGRAM.jar below.
+      System.err.println("REFUSED VecFmaEdgeHaskellCheck --jstg removed:"
+          + " legacy Java compiler retired; use --haskell PROGRAM.jar ORACLE.out");
+      System.exit(2);
+      return;
     } else if (args.length == 3 && args[0].equals("--haskell")) {
       files = jarEntries(Path.of(args[1]));
       oracle = Path.of(args[2]);
     } else {
       System.err.println("usage: VecFmaEdgeHaskellCheck"
-          + " --jstg ENTRY.jstg.json [SLICE.jstg.json ...] ORACLE.out"
-          + " | --haskell PROGRAM.jar ORACLE.out");
+          + " --haskell PROGRAM.jar ORACLE.out");
       System.exit(2);
       return;
     }

@@ -43,10 +43,12 @@ import java.util.jar.JarFile;
  * reproducing the expected bytes exactly. There is deliberately no PASS
  * trailer: any mismatch fails LOUD inside the sweep instead.
  *
- * <p>Refusal contract: when the 2-name probe Spec/PrimopFamily registration
- * is absent this consumer REFUSES (loud {@link AssertionError} naming the
- * missing intake). It never skips, never exits 0, and never reports a pass
- * on an unwired tree, in either CLI mode.
+ * <p>Refusal contract: when a probe name is outside the committed 60-name
+ * set ({@link VecMinMaxExactNames}) this consumer REFUSES (loud {@link
+ * AssertionError} naming the missing name). It never skips, never exits 0,
+ * and never reports a pass on an unwired tree. The legacy {@code --jstg}
+ * Java-compiler mode is removed and REFUSED; only {@code --haskell
+ * PROGRAM.jar} is accepted.
  */
 public final class VecMinMaxExactProbeHaskellCheck {
   private VecMinMaxExactProbeHaskellCheck() {}
@@ -73,21 +75,20 @@ public final class VecMinMaxExactProbeHaskellCheck {
 
   /**
    * Intake gate: REFUSE (never skip) unless both probe names are present
-   * in the shared Spec/PrimopFamily registration.
+   * in the committed pure name set ({@link VecMinMaxExactNames}).
    */
   private static void requireSharedRegistration() {
     List<String> missing = new ArrayList<>();
     for (String name : PROBE_NAMES) {
-      if (!Primops.supported(name)) {
+      if (!VecMinMaxExactNames.supported(name)) {
         missing.add(name);
       }
     }
     if (!missing.isEmpty()) {
-      throw new AssertionError("REFUSED vecminmaxexact-probe shared registration absent: missing "
+      throw new AssertionError("REFUSED vecminmaxexact-probe committed name set absent: missing "
           + String.join(", ", missing)
-          + " -- integrator-owned Spec/PrimopFamily registration, CodegenCtx dispatch/ABI,"
-          + " VecCarrier carriers, and general64 result transport must land first;"
-          + " this consumer runs after that intake, it never skips");
+          + " -- names must be min/max over the 30 committed shapes"
+          + " (VecMinMaxExactNames); this consumer never skips");
     }
   }
 
@@ -164,22 +165,14 @@ public final class VecMinMaxExactProbeHaskellCheck {
 
   public static void main(String[] args) throws Exception {
     Map<String, byte[]> files;
-    if (args.length >= 2 && args[0].equals("--jstg")) {
-      // The probe Slice IS the entry, so every module document is
-      // compiled together (normally exactly one: PROBE.jstg.json).
-      List<Path> docs = new ArrayList<>();
-      for (int i = 1; i < args.length; i++) {
-        docs.add(Path.of(args[i]));
-      }
-      requireSharedRegistration();
-      files = Main.compile(List.copyOf(docs));
+    if (args.length >= 1 && args[0].equals("--jstg")) {
+      throw new AssertionError("REFUSED vecminmaxexact-probe legacy --jstg Java compiler"
+          + " mode removed; use --haskell PROGRAM.jar");
     } else if (args.length == 2 && args[0].equals("--haskell")) {
       requireSharedRegistration();
       files = jarEntries(Path.of(args[1]));
     } else {
-      System.err.println("usage: VecMinMaxExactProbeHaskellCheck"
-          + " --jstg PROBE.jstg.json [MORE.jstg.json ...]"
-          + " | --haskell PROGRAM.jar");
+      System.err.println("usage: VecMinMaxExactProbeHaskellCheck --haskell PROGRAM.jar");
       System.exit(2);
       return;
     }

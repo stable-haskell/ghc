@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.compiler;
 
+import ghcjvm.rts.Addr;
 import ghcjvm.rts.Info;
 import ghcjvm.rts.Linker;
+import ghcjvm.rts.NarrowAddrCasOps;
 import ghcjvm.rts.SubwordAddrCasSelectBridge;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,9 +31,9 @@ import java.util.jar.JarFile;
  * 1-byte owners, exact 2-byte owners, and size 5/6/7 remainder tails, plus
  * one cover-fits control (case 15) that passes pre-seam.
  *
- * <p>Inputs: {@code --jstg EXACT.jstg.json [...] ORACLE} compiles the exact-span
- * document(s) together (standalone entry, single-doc allowed) and {@code
- * --haskell PROGRAM.jar ORACLE} links a febuild program JAR instead. The oracle
+ * <p>Inputs: {@code --haskell PROGRAM.jar ORACLE} links a febuild program
+ * JAR. The legacy {@code --jstg} document mode (Java compiler) is retired
+ * and refused here. The oracle
  * is always the last argument: exactly 32 {@code "selector observation value"}
  * lines from {@code SubwordAddrCasExactSpanNativeMain}. This oracle is
  * mode-specific and must never be fed to the old {@code SubwordAddrCasSelect}
@@ -63,10 +64,20 @@ public final class SubwordAddrCasExactSpanHaskellCheck {
     }
   }
 
+  /** RTS presence probe for one narrow CAS op (no compiler registry exists). */
+  private static boolean casRegistered(String method) {
+    try {
+      NarrowAddrCasOps.class.getMethod(method, Addr.class, long.class, long.class);
+      return true;
+    } catch (NoSuchMethodException | SecurityException absent) {
+      return false;
+    }
+  }
+
   /** Refuse-not-skip gate: both narrow Addr CAS primops must be registered. */
   private static void requireRegistered() {
-    boolean cas8 = Primops.supported("atomicCasWord8Addr#");
-    boolean cas16 = Primops.supported("atomicCasWord16Addr#");
+    boolean cas8 = casRegistered("casWord8");
+    boolean cas16 = casRegistered("casWord16");
     if (!cas8 || !cas16) {
       throw new IllegalStateException(
           "REFUSE subwordaddrcas exact-span without registration: atomicCasWord8Addr# supported="
@@ -131,28 +142,19 @@ public final class SubwordAddrCasExactSpanHaskellCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    if (args.length > 0 && args[0].equals("--jstg")) {
+      throw new IllegalArgumentException("REFUSE --jstg legacy Java compiler mode retired"
+          + " (no JSTG compilation here); use --haskell PROGRAM.jar ORACLE");
+    }
     Map<String, byte[]> files;
     Path oracle;
-    if (args.length >= 3 && args[0].equals("--jstg")) {
-      List<Path> docs = new ArrayList<>();
-      for (int i = 1; i < args.length - 1; i++) {
-        docs.add(Path.of(args[i]));
-      }
-      if (docs.isEmpty()) {
-        throw new IllegalArgumentException(
-            "subwordaddrcas exact-span requires at least one JSTG document");
-      }
-      requireRegistered();
-      files = Main.compile(List.copyOf(docs));
-      oracle = Path.of(args[args.length - 1]);
-    } else if (args.length == 3 && args[0].equals("--haskell")) {
+    if (args.length == 3 && args[0].equals("--haskell")) {
       requireRegistered();
       files = jarEntries(Path.of(args[1]));
       oracle = Path.of(args[2]);
     } else {
       System.err.println("usage: SubwordAddrCasExactSpanHaskellCheck"
-          + " --jstg EXACT.jstg.json [...] ORACLE"
-          + " | --haskell PROGRAM.jar ORACLE");
+          + " --haskell PROGRAM.jar ORACLE");
       System.exit(2);
       return;
     }

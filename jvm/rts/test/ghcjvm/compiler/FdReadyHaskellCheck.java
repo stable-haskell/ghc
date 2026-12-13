@@ -11,21 +11,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.jar.JarFile;
 
-/** O0/O1 compiled fdReady leaf comparison against the retained native rows. */
+/**
+ * Compiled fdReady leaf comparison against the retained native rows.
+ * Only {@code --haskell program.jar native.out} remains; the legacy
+ * JSTG-document mode (the retired Java compiler) is retired
+ * and refused.
+ */
 public final class FdReadyHaskellCheck {
   private FdReadyHaskellCheck() {}
 
   private static final List<String> EXPECTED = List.of(
       "0 1", "1 0", "2 -1", "3 9", "4 1", "5 1", "6 0", "7 1",
       "8 0", "9 -1", "10 9", "11 1", "12 0", "13 1", "14 0", "15 987654321");
-
-  private static List<String> run(Path document) throws Exception {
-    Map<String, byte[]> entries = Main.compile(List.of(document));
-    Linker linker = new Linker(entries);
-    Info entry = linker.link("FdReadyEntry", "entry", 1,
-        List.of("int"), List.of("int"));
-    return FdReadyHaskellBridge.run(entry);
-  }
 
   private static List<String> runJar(Path program) throws Exception {
     Map<String, byte[]> entries = new HashMap<>();
@@ -67,19 +64,11 @@ public final class FdReadyHaskellCheck {
       actual.forEach(System.out::println);
       return;
     }
-    if (args.length != 4 || !args[0].equals("--haskell")) {
-      throw new IllegalArgumentException("usage: FdReadyHaskellCheck "
-          + "--haskell program.jar native.out | --haskell O0.jstg.json O1.jstg.json native.out");
+    if (args.length == 4 && args[0].equals("--haskell")) {
+      throw new IllegalArgumentException("REFUSE fdready JSTG-document mode: legacy"
+          + " Java compiler retired; use --haskell program.jar native.out");
     }
-    checkNativeRows(Path.of(args[3]));
-    List<String> nativeRows = Files.readAllLines(Path.of(args[3]));
-    for (Path document : List.of(Path.of(args[1]), Path.of(args[2]))) {
-      List<String> actual = run(document);
-      if (!actual.equals(nativeRows)) {
-        throw new AssertionError(document.getFileName() + " compiled JVM rows differ: " + actual);
-      }
-      actual.forEach(System.out::println);
-    }
-    System.out.println("fdready-haskell PASS 16x2");
+    throw new IllegalArgumentException("usage: FdReadyHaskellCheck "
+        + "--haskell program.jar native.out");
   }
 }

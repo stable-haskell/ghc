@@ -8,7 +8,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +45,7 @@ public final class FmaExactHaskellCheck {
   private record Probe(Shape shape, int variant, int baseRow, int lane,
       int observation, int scalarIndex) {}
 
-  private record Request(boolean jstg, List<Path> inputs, Path oracle) {}
+  private record Request(Path program, Path oracle) {}
 
   private static void require(boolean condition, String message) {
     if (!condition) {
@@ -150,14 +149,16 @@ public final class FmaExactHaskellCheck {
 
   private static IllegalArgumentException usage() {
     return new IllegalArgumentException("usage: FmaExactHaskellCheck"
-        + " --jstg FmaExactVector.jstg.json [HOME.jstg.json ...] NATIVE-SCALAR385.out"
-        + " | --haskell PROGRAM.jar NATIVE-SCALAR385.out");
+        + " --haskell PROGRAM.jar NATIVE-SCALAR385.out");
   }
 
   private static Request arguments(String[] args) {
-    if (args.length < 3
-        || !(args[0].equals("--jstg") || args[0].equals("--haskell"))
-        || (args[0].equals("--haskell") && args.length != 3)) {
+    if (args.length > 0 && args[0].equals("--jstg")) {
+      throw new IllegalArgumentException("REFUSE --jstg legacy Java compiler mode retired"
+          + " (no JSTG compilation here); use"
+          + " --haskell PROGRAM.jar NATIVE-SCALAR385.out");
+    }
+    if (args.length != 3 || !args[0].equals("--haskell")) {
       throw usage();
     }
     for (int i = 1; i < args.length; i++) {
@@ -165,12 +166,7 @@ public final class FmaExactHaskellCheck {
         throw usage();
       }
     }
-    List<Path> inputs = new ArrayList<>();
-    for (int i = 1; i < args.length - 1; i++) {
-      inputs.add(Path.of(args[i]));
-    }
-    return new Request(args[0].equals("--jstg"), List.copyOf(inputs),
-        Path.of(args[args.length - 1]));
+    return new Request(Path.of(args[1]), Path.of(args[2]));
   }
 
   private static void sweep(Info entry, long[] oracle) {
@@ -195,10 +191,9 @@ public final class FmaExactHaskellCheck {
   public static void main(String[] args) throws Exception {
     Request request = arguments(args);
     long[] oracle = readOracle(request.oracle());
-    // Compile every supplied home document together; ordinary admission/link
-    // refusal handles missing or inconsistent dependencies. No target map call.
-    Map<String, byte[]> files = request.jstg()
-        ? Main.compile(request.inputs()) : jarEntries(request.inputs().getFirst());
+    // Link the febuild program jar; ordinary link refusal handles missing
+    // or inconsistent dependencies. No target map call.
+    Map<String, byte[]> files = jarEntries(request.program());
     Info entry = new Linker(files).link("FmaExactVector", "entry", 1,
         List.of("int"), List.of("int"));
     sweep(entry, oracle);

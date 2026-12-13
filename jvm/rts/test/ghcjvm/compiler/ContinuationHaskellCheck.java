@@ -15,16 +15,17 @@ import java.util.Map;
 import java.util.jar.JarFile;
 
 /**
- * O0/O1 compiled continuation-corpus comparison against the retained native rows.
+ * Compiled continuation-corpus comparison against the retained native rows.
  *
  * <p>Consumes the committed ContinuationEntry corpus (entry :: Int# -&gt; Int#:
  * value/effects, tag discrimination, catches, abandonment, lifted masks,
  * concrete zero/mixed control0 results, defaults, T23513 action/handler/after
- * masks) through production Main.compile plus Linker and the committed
- * PromptHaskellBridge. Supply all target home documents; the native printing
- * Main is not a target dependency.
+ * masks) from a compiled program jar through Linker and the committed
+ * PromptHaskellBridge. The legacy document modes, which depended on the
+ * retired Java compiler, are removed and refuse through the usage path
+ * below.
  *
- * <p>An unregistered control0#/prompt# program refuses at compile or link and
+ * <p>An unregistered control0#/prompt# program refuses at link and
  * fails here explicitly. This consumer injects no Specs, skips nothing, and
  * edits no oracle: every row either matches or fails.
  */
@@ -75,16 +76,6 @@ public final class ContinuationHaskellCheck {
     }
   }
 
-  private static Map<String, byte[]> compile(Path document) throws Exception {
-    try {
-      return Main.compile(List.of(document));
-    } catch (Json.Refused | Codegen.Failure | Admission.Inconsistent e) {
-      throw new AssertionError("FAIL " + document.getFileName()
-          + ": continuation target refused at compile;"
-          + " control0#/prompt# registration missing: " + e.getMessage(), e);
-    }
-  }
-
   private static Info link(Map<String, byte[]> files, String origin) throws Exception {
     try {
       return new Linker(files).link("ContinuationEntry", "entry", 1,
@@ -109,11 +100,6 @@ public final class ContinuationHaskellCheck {
       }
     }
     return List.copyOf(rows);
-  }
-
-  private static List<String> run(Path document) throws Exception {
-    String origin = document.getFileName().toString();
-    return runCases(link(compile(document), origin), origin);
   }
 
   private static List<String> runJar(Path program) throws Exception {
@@ -147,19 +133,9 @@ public final class ContinuationHaskellCheck {
       actual.forEach(System.out::println);
       return;
     }
-    if (args.length != 4 || !args[0].equals("--haskell")) {
-      throw new IllegalArgumentException("usage: ContinuationHaskellCheck "
-          + "--haskell program.jar native.out | --haskell O0.jstg.json O1.jstg.json native.out");
-    }
-    checkNativeRows(Path.of(args[3]));
-    List<String> nativeRows = Files.readAllLines(Path.of(args[3]));
-    for (Path document : List.of(Path.of(args[1]), Path.of(args[2]))) {
-      List<String> actual = run(document);
-      if (!actual.equals(nativeRows)) {
-        throw new AssertionError(document.getFileName() + " compiled JVM rows differ: " + actual);
-      }
-      actual.forEach(System.out::println);
-    }
-    System.out.println("continuation-haskell PASS 27x2");
+    // Negative refusal: the removed --jstg / document modes (every shape
+    // other than --haskell PROGRAM.jar ORACLE) refuse here, never PASS.
+    throw new IllegalArgumentException("usage: ContinuationHaskellCheck "
+        + "--haskell program.jar native.out");
   }
 }

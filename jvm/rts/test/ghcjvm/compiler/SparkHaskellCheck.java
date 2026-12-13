@@ -11,20 +11,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.jar.JarFile;
 
-/** O0/O1 compiled spark-primop leaf comparison against the retained native rows. */
+/**
+ * Compiled spark-primop leaf comparison against the retained native rows.
+ * The legacy document mode, which depended on the retired Java compiler,
+ * is removed and refuses through the usage path below.
+ */
 public final class SparkHaskellCheck {
   private SparkHaskellCheck() {}
 
   private static final List<String> EXPECTED = List.of(
       "0 0", "1 0", "2 10", "3 1", "4 1", "5 42");
-
-  private static List<String> run(Path document) throws Exception {
-    Map<String, byte[]> entries = Main.compile(List.of(document));
-    Linker linker = new Linker(entries);
-    Info entry = linker.link("SparkPrimopEntry", "entry", 1,
-        List.of("int"), List.of("int"));
-    return SparkHaskellBridge.run(entry);
-  }
 
   private static List<String> runJar(Path program) throws Exception {
     Map<String, byte[]> entries = new HashMap<>();
@@ -66,19 +62,9 @@ public final class SparkHaskellCheck {
       actual.forEach(System.out::println);
       return;
     }
-    if (args.length != 4 || !args[0].equals("--haskell")) {
-      throw new IllegalArgumentException("usage: SparkHaskellCheck "
-          + "--haskell program.jar native.out | --haskell O0.jstg.json O1.jstg.json native.out");
-    }
-    checkNativeRows(Path.of(args[3]));
-    List<String> nativeRows = Files.readAllLines(Path.of(args[3]));
-    for (Path document : List.of(Path.of(args[1]), Path.of(args[2]))) {
-      List<String> actual = run(document);
-      if (!actual.equals(nativeRows)) {
-        throw new AssertionError(document.getFileName() + " compiled JVM rows differ: " + actual);
-      }
-      actual.forEach(System.out::println);
-    }
-    System.out.println("spark-haskell PASS 6x2");
+    // Negative refusal: the removed --jstg / document modes (every shape
+    // other than --haskell PROGRAM.jar ORACLE) refuse here, never PASS.
+    throw new IllegalArgumentException("usage: SparkHaskellCheck "
+        + "--haskell program.jar native.out");
   }
 }

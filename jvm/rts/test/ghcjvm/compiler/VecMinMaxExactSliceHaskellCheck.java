@@ -44,10 +44,12 @@ import java.util.jar.JarFile;
  * reproducing the expected bytes exactly. There is deliberately no PASS
  * trailer: any mismatch fails LOUD inside the sweep instead.
  *
- * <p>Refusal contract: when the slice's 2-name Spec/PrimopFamily
- * registration is absent this consumer REFUSES (loud {@link AssertionError}
- * naming the missing intake). It never skips, never exits 0, and never
- * reports a pass on an unwired tree, in either CLI mode.
+ * <p>Refusal contract: when a slice name is outside the committed 60-name
+ * set ({@link VecMinMaxExactNames}) this consumer REFUSES (loud {@link
+ * AssertionError} naming the missing name). It never skips, never exits 0,
+ * and never reports a pass on an unwired tree. The legacy {@code --jstg}
+ * Java-compiler mode is removed and REFUSED; only {@code --haskell SHAPE
+ * PROGRAM.jar} is accepted.
  */
 public final class VecMinMaxExactSliceHaskellCheck {
   private VecMinMaxExactSliceHaskellCheck() {}
@@ -61,22 +63,21 @@ public final class VecMinMaxExactSliceHaskellCheck {
 
   /**
    * Intake gate: REFUSE (never skip) unless the slice's min+max names are
-   * present in the shared Spec/PrimopFamily registration.
+   * present in the committed pure name set ({@link VecMinMaxExactNames}).
    */
   private static void requireSharedRegistration(int shape) {
     String suffix = VecMinMaxExactCheck.SHAPES.get(shape).suffix();
     List<String> missing = new ArrayList<>();
     for (String name : List.of("min" + suffix + "#", "max" + suffix + "#")) {
-      if (!Primops.supported(name)) {
+      if (!VecMinMaxExactNames.supported(name)) {
         missing.add(name);
       }
     }
     if (!missing.isEmpty()) {
       throw new AssertionError("REFUSED vecminmaxexact-slice" + shape
-          + " shared registration absent: missing " + String.join(", ", missing)
-          + " -- integrator-owned Spec/PrimopFamily registration, CodegenCtx dispatch/ABI,"
-          + " VecCarrier carriers, and general64 result transport must land first;"
-          + " this consumer runs after that intake, it never skips");
+          + " committed name set absent: missing " + String.join(", ", missing)
+          + " -- names must be min/max over the 30 committed shapes"
+          + " (VecMinMaxExactNames); this consumer never skips");
     }
   }
 
@@ -168,24 +169,16 @@ public final class VecMinMaxExactSliceHaskellCheck {
   public static void main(String[] args) throws Exception {
     Map<String, byte[]> files;
     int shape;
-    if (args.length >= 3 && args[0].equals("--jstg")) {
-      // The Slice IS the entry, so every module document is compiled
-      // together (normally exactly one: SLnn.jstg.json).
-      shape = parseShape(args[1]);
-      List<Path> docs = new ArrayList<>();
-      for (int i = 2; i < args.length; i++) {
-        docs.add(Path.of(args[i]));
-      }
-      requireSharedRegistration(shape);
-      files = Main.compile(List.copyOf(docs));
+    if (args.length >= 1 && args[0].equals("--jstg")) {
+      throw new AssertionError("REFUSED vecminmaxexact-slice legacy --jstg Java compiler"
+          + " mode removed; use --haskell SHAPE PROGRAM.jar");
     } else if (args.length == 3 && args[0].equals("--haskell")) {
       shape = parseShape(args[1]);
       requireSharedRegistration(shape);
       files = jarEntries(Path.of(args[2]));
     } else {
       System.err.println("usage: VecMinMaxExactSliceHaskellCheck"
-          + " --jstg SHAPE SLICE.jstg.json [MORE.jstg.json ...]"
-          + " | --haskell SHAPE PROGRAM.jar");
+          + " --haskell SHAPE PROGRAM.jar");
       System.exit(2);
       return;
     }

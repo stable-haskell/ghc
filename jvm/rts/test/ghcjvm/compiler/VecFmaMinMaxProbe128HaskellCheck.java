@@ -69,7 +69,11 @@ import java.util.jar.JarFile;
  * <p>Refusal contract: when the shared two-name Spec/PrimopFamily
  * registration is absent this consumer REFUSES (loud {@link AssertionError}
  * naming the missing intake). It never skips, never exits 0, and never
- * reports a pass on an unwired tree, in either CLI mode.
+ * reports a pass on an unwired tree. The legacy Java registration
+ * query was factored into the pure frozen catalog {@code
+ * VecFmaMinMaxFrozenCatalog} when {@code jvm/compiler/} retired; the
+ * removed {@code --jstg} mode refuses loudly (exit 2) and only
+ * {@code --haskell PROGRAM.jar} remains.
  */
 public final class VecFmaMinMaxProbe128HaskellCheck {
   private VecFmaMinMaxProbe128HaskellCheck() {}
@@ -87,12 +91,18 @@ public final class VecFmaMinMaxProbe128HaskellCheck {
 
   /**
    * Intake gate: REFUSE (never skip) unless both probe names are present
-   * in the shared Spec/PrimopFamily registration.
+   * in the shared Spec/PrimopFamily registration. The registration
+   * query is the pure frozen catalog factored out of the retired
+   * legacy Java compiler; names outside the two-name probe set must
+   * stay refused (negative coverage exercised on every run).
    */
   private static void requireSharedRegistration() {
+    require(!VecFmaMinMaxFrozenCatalog.supportedProbe128("fmaddFloatX8#")
+            && !VecFmaMinMaxFrozenCatalog.supportedProbe128("fmaddFloatX4"),
+        "frozen probe catalog admits out-of-family name");
     List<String> missing = new ArrayList<>();
     for (String name : PROBE_NAMES) {
-      if (!Primops.supported(name)) {
+      if (!VecFmaMinMaxFrozenCatalog.supportedProbe128(name)) {
         missing.add(name);
       }
     }
@@ -169,22 +179,22 @@ public final class VecFmaMinMaxProbe128HaskellCheck {
     // Pinned probe scalar-model capture from VecFmaMinMaxProbe128ModelMain
     // (see sweep binding note); never native-vector Slice output (HELD).
     Path probeOracle;
-    if (args.length >= 3 && args[0].equals("--jstg")) {
-      List<Path> docs = new ArrayList<>();
-      for (int i = 1; i < args.length - 1; i++) {
-        docs.add(Path.of(args[i]));
-      }
-      requireSharedRegistration();
-      files = Main.compile(List.copyOf(docs));
-      probeOracle = Path.of(args[args.length - 1]);
+    if (args.length >= 1 && args[0].equals("--jstg")) {
+      // Removed mode (negative refusal coverage): the legacy --jstg leg
+      // compiled JSTG documents through the retired Java compiler
+      // (jvm/compiler/, deleted). It refuses loudly here; the only
+      // supported route is the Haskell-compiler PROGRAM.jar below.
+      System.err.println("REFUSED VecFmaMinMaxProbe128HaskellCheck --jstg removed:"
+          + " legacy Java compiler retired; use --haskell PROGRAM.jar PROBE_ORACLE.out");
+      System.exit(2);
+      return;
     } else if (args.length == 3 && args[0].equals("--haskell")) {
       requireSharedRegistration();
       files = jarEntries(Path.of(args[1]));
       probeOracle = Path.of(args[2]);
     } else {
       System.err.println("usage: VecFmaMinMaxProbe128HaskellCheck"
-          + " --jstg ENTRY.jstg.json [SLICE.jstg.json ...] PROBE_ORACLE.out"
-          + " | --haskell PROGRAM.jar PROBE_ORACLE.out");
+          + " --haskell PROGRAM.jar PROBE_ORACLE.out");
       System.exit(2);
       return;
     }

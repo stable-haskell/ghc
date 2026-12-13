@@ -7,7 +7,6 @@ import ghcjvm.rts.Linker;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,21 +28,22 @@ import java.util.jar.JarFile;
  * address). Cases cover CAS win/loss, null-win, null-expect loss, exchange,
  * exchange to/from null, and a reversed CAS win.
  *
- * <p>Inputs: {@code --jstg ENTRY.jstg.json [...] ORACLE} compiles the entry
- * document(s) together (standalone entry, single-doc allowed) and {@code
- * --haskell PROGRAM.jar ORACLE} links a febuild program JAR instead. The oracle
- * is always the last argument: exactly 16 {@code "selector observation value"}
- * lines from {@code AddrPointerAtomicNativeMain}. A missing or unreadable
- * oracle refuses fast with a {@code PENDING-CAPTURE} signal before any compile
- * or link: captures run in the integrator's leased window, never in this
- * consumer.
+ * <p>Inputs: {@code --haskell PROGRAM.jar ORACLE} links a febuild program
+ * JAR. The oracle is always the last argument: exactly 16 {@code "selector
+ * observation value"} lines from {@code AddrPointerAtomicNativeMain}. A
+ * missing or unreadable oracle refuses fast with a {@code PENDING-CAPTURE}
+ * signal before any compile or link: captures run in the integrator's leased
+ * window, never in this consumer. The legacy {@code --jstg} Java-compiler
+ * mode is retired and refused before any input is touched.
  *
  * <p>This consumer reuses the frozen runtime helper ({@code
- * ghcjvm.rts.AddrPointerAtomicOps#casAddr}/{@code #exchangeAddr}) and the
- * frozen emitter ({@code AddrPointerAtomicFamily}) via normal compilation;
- * it adds no helper, repair, or emitter of its own. Without the {@code
- * atomicCasAddrAddr#}/{@code atomicExchangeAddrAddr#} Spec/Admission
- * registration this consumer refuses loudly (never skips).
+ * ghcjvm.rts.AddrPointerAtomicOps#casAddr}/{@code #exchangeAddr}); it adds no
+ * helper, repair, or emitter of its own. Registration of {@code
+ * atomicCasAddrAddr#}/{@code atomicExchangeAddrAddr#} is owned by the Haskell
+ * compiler that produced the program JAR (the retired Java-compiler
+ * Spec/Admission gate is gone with that compiler): an unregistered primop
+ * fails loudly at that compiler's emission or at link here, and every row is
+ * still compared byte-exact against the native oracle below.
  *
  * <p>Pinned operands are explicitly kept alive in Haskell ({@code touch#} on
  * the cell plus both targets, sequenced after the final observation; {@code
@@ -61,17 +61,6 @@ public final class AddrPointerAtomicHaskellCheck {
   private static void require(boolean ok, String message) {
     if (!ok) {
       throw new AssertionError("FAIL " + message);
-    }
-  }
-
-  /** Refuse-not-skip gate: both pointer-atomic primops must be registered. */
-  private static void requireRegistered() {
-    boolean cas = Primops.supported("atomicCasAddrAddr#");
-    boolean xchg = Primops.supported("atomicExchangeAddrAddr#");
-    if (!cas || !xchg) {
-      throw new IllegalStateException(
-          "REFUSE addrpointeratomic without registration: atomicCasAddrAddr# supported="
-              + cas + " atomicExchangeAddrAddr# supported=" + xchg);
     }
   }
 
@@ -166,33 +155,19 @@ public final class AddrPointerAtomicHaskellCheck {
   public static void main(String[] args) throws Exception {
     Map<String, byte[]> files;
     Path oracle;
-    if (args.length >= 3 && args[0].equals("--jstg")) {
-      List<Path> docs = new ArrayList<>();
-      for (int i = 1; i < args.length - 1; i++) {
-        docs.add(Path.of(args[i]));
-      }
-      if (docs.isEmpty()) {
-        throw new IllegalArgumentException(
-            "addrpointeratomic requires at least one JSTG document");
-      }
-      oracle = Path.of(args[args.length - 1]);
-      requireOracle(oracle);
-      for (Path doc : docs) {
-        requireInputFile(doc, "JSTG document");
-      }
-      requireRegistered();
-      files = Main.compile(List.copyOf(docs));
+    if (args.length >= 1 && args[0].equals("--jstg")) {
+      throw new IllegalArgumentException(
+          "REFUSE addrpointeratomic --jstg: legacy Java compiler mode retired;"
+          + " use --haskell PROGRAM.jar ORACLE");
     } else if (args.length == 3 && args[0].equals("--haskell")) {
       Path program = Path.of(args[1]);
       oracle = Path.of(args[args.length - 1]);
       requireOracle(oracle);
       requireInputFile(program, "program JAR");
-      requireRegistered();
       files = jarEntries(program);
     } else {
       System.err.println("usage: AddrPointerAtomicHaskellCheck"
-          + " --jstg ENTRY.jstg.json [...] ORACLE"
-          + " | --haskell PROGRAM.jar ORACLE");
+          + " --haskell PROGRAM.jar ORACLE");
       System.exit(2);
       return;
     }

@@ -12,7 +12,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.jar.JarFile;
 
-/** Compare the compiled Haskell iconv worker with its retained native rows. */
+/**
+ * Compare the compiled Haskell iconv worker with its retained native rows.
+ * Only {@code --haskell program.jar native.out} remains; the legacy
+ * {@code --jstg} mode (the retired Java compiler) is retired
+ * and refused.
+ */
 public final class IconvHaskellCheck {
   private IconvHaskellCheck() {}
 
@@ -68,12 +73,12 @@ public final class IconvHaskellCheck {
     if (args.length == 3 && "--haskell".equals(args[0])) {
       files = jarEntries(Path.of(args[1]));
       oracle = Path.of(args[2]);
-    } else if (args.length == 3 && "--jstg".equals(args[0])) {
-      files = Main.compile(List.of(Path.of(args[1])));
-      oracle = Path.of(args[2]);
+    } else if (args.length >= 1 && "--jstg".equals(args[0])) {
+      throw new IllegalArgumentException("REFUSE iconv --jstg: legacy Java compiler"
+          + " mode retired; use --haskell program.jar native.out");
     } else {
-      throw new IllegalArgumentException("usage: IconvHaskellCheck --jstg O1.jstg.json native.out"
-          + " | --haskell program.jar native.out");
+      throw new IllegalArgumentException("usage: IconvHaskellCheck"
+          + " --haskell program.jar native.out");
     }
 
     List<String> expected = nativeRows(oracle);

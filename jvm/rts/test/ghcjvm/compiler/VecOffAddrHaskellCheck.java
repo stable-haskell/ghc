@@ -14,14 +14,14 @@ import java.util.jar.JarFile;
 /**
  * O0/O1 compiled vec-offaddr entry comparison against the native oracle rows.
  *
- * <p>Normal-path routing only: JSTG documents go through the real {@link
- * Main#compile} and {@link Linker}, and the linked {@code Int# -> Int#}
- * entry runs arm-by-arm on an owned checking scheduler via {@link
- * VecOffAddrHaskellBridge}. The generated-JAR mode links a febuild program
- * jar instead. Every oracle row must match exactly; there are no UNDEF
- * rows. The vec-offaddr emitter/Spec/family registration is Main-owned and
+ * <p>Normal-path routing only: the linked {@code Int# -> Int#} entry runs
+ * arm-by-arm on an owned checking scheduler via {@link
+ * VecOffAddrHaskellBridge}; the generated-JAR mode links a febuild program
+ * jar. Every oracle row must match exactly; there are no UNDEF rows. The
+ * vec-offaddr emitter/Spec/family registration is integrator-owned and
  * pending, so this consumer is wired-unproven until that registration lands
- * and the native capture exists.
+ * and the native capture exists. The legacy JSTG-document mode (Java
+ * compiler) is retired and refused here.
  */
 public final class VecOffAddrHaskellCheck {
   private VecOffAddrHaskellCheck() {}
@@ -57,11 +57,6 @@ public final class VecOffAddrHaskellCheck {
     return entries;
   }
 
-  private static void checkDocument(Path document, Path nativeOutput) throws Exception {
-    Map<String, byte[]> files = Main.compile(List.of(document));
-    check(link(files), document.getFileName().toString(), nativeOutput);
-  }
-
   private static void check(Info entry, String tag, Path nativeOutput) throws Exception {
     List<String> nativeRows = Files.readAllLines(nativeOutput);
     require(nativeRows.size() == ROWS, tag + ": native row count " + nativeRows.size());
@@ -88,14 +83,13 @@ public final class VecOffAddrHaskellCheck {
           Path.of(args[2]));
       return;
     }
-    if (args.length != 4 || !args[0].equals("--haskell")) {
-      throw new IllegalArgumentException("usage: VecOffAddrHaskellCheck "
-          + "--haskell O0.jstg.json O1.jstg.json native.out | --haskell program.jar native.out");
+    if (args.length > 0 && (args[0].equals("--jstg")
+        || (args[0].equals("--haskell") && args.length != 3))) {
+      throw new IllegalArgumentException("REFUSE legacy JSTG-document mode retired"
+          + " (Java compiler gone; no JSTG compilation here); use"
+          + " --haskell program.jar native.out");
     }
-    Path nativeOutput = Path.of(args[3]);
-    for (Path document : List.of(Path.of(args[1]), Path.of(args[2]))) {
-      checkDocument(document, nativeOutput);
-    }
-    System.out.println("vecoffaddr-haskell PASS 31x2");
+    throw new IllegalArgumentException("usage: VecOffAddrHaskellCheck "
+        + "--haskell program.jar native.out");
   }
 }

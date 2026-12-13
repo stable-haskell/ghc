@@ -11,7 +11,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.jar.JarFile;
 
-/** O0/O1 compiled killThread# leaf comparison against the retained native rows. */
+/**
+ * Compiled killThread# leaf comparison against the retained native rows.
+ * The legacy document mode, which depended on the retired Java compiler,
+ * is removed and refuses through the usage path below.
+ */
 public final class KillThreadHaskellCheck {
   private KillThreadHaskellCheck() {}
 
@@ -22,14 +26,6 @@ public final class KillThreadHaskellCheck {
       "self.uninterruptible.caught=1", "self.uninterruptible.post=0",
       "blocked.sender-parked=1", "blocked.early-return=0",
       "blocked.ref=1", "blocked.word=-996", "blocked.caught=1", "blocked.post=1");
-
-  private static List<String> run(Path document) throws Exception {
-    Map<String, byte[]> entries = Main.compile(List.of(document));
-    Linker linker = new Linker(entries);
-    Info entry = linker.link("KillThreadEntry", "killThreadEntry", 5,
-        List.of("unlifted", "lifted", "lifted", "int"), List.of("lifted", "int"));
-    return KillThreadHaskellBridge.run(entry);
-  }
 
   private static List<String> runJar(Path program) throws Exception {
     Map<String, byte[]> entries = new HashMap<>();
@@ -71,19 +67,9 @@ public final class KillThreadHaskellCheck {
       actual.forEach(System.out::println);
       return;
     }
-    if (args.length != 4 || !args[0].equals("--haskell")) {
-      throw new IllegalArgumentException("usage: KillThreadHaskellCheck "
-          + "--haskell program.jar native.out | --haskell O0.jstg.json O1.jstg.json native.out");
-    }
-    checkNativeRows(Path.of(args[3]));
-    List<String> nativeRows = Files.readAllLines(Path.of(args[3]));
-    for (Path document : List.of(Path.of(args[1]), Path.of(args[2]))) {
-      List<String> actual = run(document);
-      if (!actual.equals(nativeRows)) {
-        throw new AssertionError(document.getFileName() + " compiled JVM rows differ: " + actual);
-      }
-      actual.forEach(System.out::println);
-    }
-    System.out.println("killthread-haskell PASS 14x2");
+    // Negative refusal: the removed --jstg / document modes (every shape
+    // other than --haskell PROGRAM.jar ORACLE) refuse here, never PASS.
+    throw new IllegalArgumentException("usage: KillThreadHaskellCheck "
+        + "--haskell program.jar native.out");
   }
 }

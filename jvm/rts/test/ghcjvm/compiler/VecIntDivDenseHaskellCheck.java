@@ -251,25 +251,18 @@ public final class VecIntDivDenseHaskellCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    if (args.length > 0 && args[0].equals("--jstg")) {
+      throw new IllegalArgumentException("REFUSE --jstg legacy Java compiler mode retired"
+          + " (no JSTG compilation here); use --haskell PROGRAM.jar DENSE.tsv");
+    }
     Map<String, byte[]> files;
     Path oracle;
-    if (args.length >= 3 && args[0].equals("--jstg")) {
-      // The entry reaches the NOINLINE Vector probes, so every module
-      // document (DENSESELECT plus its Vector dependency) must be compiled
-      // together; the oracle is always the last argument.
-      List<Path> docs = new ArrayList<>();
-      for (int i = 1; i < args.length - 1; i++) {
-        docs.add(Path.of(args[i]));
-      }
-      files = Main.compile(List.copyOf(docs));
-      oracle = Path.of(args[args.length - 1]);
-    } else if (args.length == 3 && args[0].equals("--haskell")) {
+    if (args.length == 3 && args[0].equals("--haskell")) {
       files = jarEntries(Path.of(args[1]));
       oracle = Path.of(args[2]);
     } else {
       System.err.println("usage: VecIntDivDenseHaskellCheck"
-          + " --jstg DENSESELECT.jstg.json [VECTOR.jstg.json ...] DENSE.tsv"
-          + " | --haskell PROGRAM.jar DENSE.tsv");
+          + " --haskell PROGRAM.jar DENSE.tsv");
       System.exit(2);
       return;
     }

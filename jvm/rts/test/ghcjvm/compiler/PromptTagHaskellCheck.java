@@ -18,7 +18,9 @@ import java.util.jar.JarFile;
 /**
  * Prepared actual-Haskell consumer. No frontend/native/JVM execution yet.
  * Requires the independently captured native five-row file to match the
- * predeclared identity meanings before compiling or running the target.
+ * predeclared identity meanings before running the target. The legacy
+ * {@code --jstg} document mode, which depended on the retired Java
+ * compiler, is removed and refuses through the usage path below.
  */
 public final class PromptTagHaskellCheck {
   private PromptTagHaskellCheck() {}
@@ -29,7 +31,7 @@ public final class PromptTagHaskellCheck {
   private static final List<Case> CASES = List.of(
       new Case(0, 1), new Case(1, 0), new Case(2, 0), new Case(3, 1), new Case(-1, 1));
 
-  private record Request(boolean jstg, List<Path> inputs, Path oracle) {}
+  private record Request(List<Path> inputs, Path oracle) {}
 
   private static void require(boolean condition, String message) {
     if (!condition) {
@@ -70,14 +72,13 @@ public final class PromptTagHaskellCheck {
 
   private static IllegalArgumentException usage() {
     return new IllegalArgumentException("usage: PromptTagHaskellCheck"
-        + " --jstg PromptTagEntry.jstg.json [HOME.jstg.json ...] NATIVE.out"
-        + " | --haskell PROGRAM.jar NATIVE.out");
+        + " --haskell PROGRAM.jar NATIVE.out");
   }
 
   private static Request arguments(String[] args) {
-    if (args.length < 3
-        || !(args[0].equals("--jstg") || args[0].equals("--haskell"))
-        || (args[0].equals("--haskell") && args.length != 3)) {
+    // Negative refusal: the removed --jstg mode (and every shape other
+    // than --haskell PROGRAM.jar ORACLE) refuses here, never PASS.
+    if (args.length != 3 || !args[0].equals("--haskell")) {
       throw usage();
     }
     for (int i = 1; i < args.length; i++) {
@@ -89,16 +90,13 @@ public final class PromptTagHaskellCheck {
     for (int i = 1; i < args.length - 1; i++) {
       inputs.add(Path.of(args[i]));
     }
-    return new Request(args[0].equals("--jstg"), List.copyOf(inputs),
-        Path.of(args[args.length - 1]));
+    return new Request(List.copyOf(inputs), Path.of(args[args.length - 1]));
   }
 
   public static void main(String[] args) throws Exception {
     Request request = arguments(args);
     nativeOracle(request.oracle());
-    // Supply all target home documents; the native printing Main is not a target dependency.
-    Map<String, byte[]> files = request.jstg()
-        ? Main.compile(request.inputs()) : jarEntries(request.inputs().getFirst());
+    Map<String, byte[]> files = jarEntries(request.inputs().getFirst());
     Info entry = new Linker(files).link("PromptTagEntry", "entry", 1,
         List.of("int"), List.of("int"));
     try (PromptTagHaskellBridge bridge = new PromptTagHaskellBridge()) {

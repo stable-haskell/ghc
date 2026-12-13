@@ -15,7 +15,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.jar.JarFile;
 
-/** Actual compiled-Haskell SAFE strerror continuation check. */
+/**
+ * Actual compiled-Haskell SAFE strerror continuation check. Only
+ * {@code --haskell program.jar native.out} remains; the legacy
+ * {@code --jstg} mode (the retired Java compiler) is retired
+ * and refused.
+ */
 public final class StrerrorHaskellCheck {
   private StrerrorHaskellCheck() {}
 
@@ -99,11 +104,11 @@ public final class StrerrorHaskellCheck {
     if (args.length == 3 && args[0].equals("--haskell")) {
       files = jarEntries(Path.of(args[1]));
       nativeOutput = Path.of(args[2]);
-    } else if (args.length == 3 && args[0].equals("--jstg")) {
-      files = Main.compile(List.of(Path.of(args[1])));
-      nativeOutput = Path.of(args[2]);
+    } else if (args.length >= 1 && args[0].equals("--jstg")) {
+      throw new IllegalArgumentException("REFUSE strerror --jstg: legacy Java compiler"
+          + " mode retired; use --haskell program.jar native.out");
     } else {
-      throw new IllegalArgumentException("usage: StrerrorHaskellCheck --jstg O1.jstg.json native.out | --haskell program.jar native.out");
+      throw new IllegalArgumentException("usage: StrerrorHaskellCheck --haskell program.jar native.out");
     }
     List<String> output = execute(link(files), readOracle(nativeOutput));
     for (String line : output) System.out.println(line);

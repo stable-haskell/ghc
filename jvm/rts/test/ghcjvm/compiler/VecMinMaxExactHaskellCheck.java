@@ -27,12 +27,10 @@ import java.util.jar.JarFile;
  * runs in a parallel window; this consumer is authored for review and for
  * capture once that intake lands. Do not claim it runnable.
  * Integrator-owned dependency (this consumer runs only after that intake):
- * the 60-name shared Spec/PrimopFamily registration is already present
- * (verified 60/60 on the overlay tree, so the intake gate below passes);
- * still pending are CodegenCtx dispatch/ABI for the min/max emitters
- * including the STRUCT pack/unpack producer route, VecCarrier carriers,
- * general64 ({@code Int#} identity) result transport, the {@code
- * VecMinMaxSelected} entry compile, and the native/model oracle capture.
+ * the 60-name set is the pure {@link VecMinMaxExactNames} set over the
+ * committed shapes (the retired Java-compiler registration is gone with
+ * {@code jvm/compiler/}); the {@code VecMinMaxSelected} entry must be
+ * produced by the real Haskell compiler as {@code PROGRAM.jar}.
  *
  * <p>Link contract (narrow Slice IS the entry, no separate Entry module):
  * the flat case index passes through to the Selected case table unchanged,
@@ -68,10 +66,13 @@ import java.util.jar.JarFile;
  * reproducing the expected bytes exactly. There is deliberately no PASS
  * trailer: any mismatch fails LOUD inside the sweep instead.
  *
- * <p>Refusal contract: when the shared 60-name Spec/PrimopFamily
- * registration is absent this consumer REFUSES (loud {@link AssertionError}
- * naming the missing intake). It never skips, never exits 0, and never
- * reports a pass on an unwired tree, in either CLI mode.
+ * <p>Refusal contract: when a name is outside the committed 60-name set
+ * ({@link VecMinMaxExactNames}) this consumer REFUSES (loud {@link
+ * AssertionError} naming the missing name). It never skips, never exits 0,
+ * and never reports a pass on an unwired tree. The legacy {@code --jstg}
+ * Java-compiler mode is removed and REFUSED; only {@code --haskell
+ * PROGRAM.jar} (real Haskell-compiler output, linked and swept against
+ * the oracle above) is accepted.
  */
 public final class VecMinMaxExactHaskellCheck {
   private VecMinMaxExactHaskellCheck() {}
@@ -95,23 +96,21 @@ public final class VecMinMaxExactHaskellCheck {
 
   /**
    * Intake gate: REFUSE (never skip) unless every one of the 60 concrete
-   * names is present in the shared Spec/PrimopFamily registration.
+   * names is present in the committed pure name set ({@link VecMinMaxExactNames}).
    */
   private static void requireSharedRegistration() {
     List<String> missing = new ArrayList<>();
     for (String name : allNames()) {
-      if (!Primops.supported(name)) {
+      if (!VecMinMaxExactNames.supported(name)) {
         missing.add(name);
       }
     }
     if (!missing.isEmpty()) {
       int shown = Math.min(5, missing.size());
-      throw new AssertionError("REFUSED vecminmax-exact shared registration absent: missing "
+      throw new AssertionError("REFUSED vecminmax-exact committed name set absent: missing "
           + missing.size() + "/60 (e.g. " + String.join(", ", missing.subList(0, shown)) + ")"
-          + " -- integrator-owned Spec/PrimopFamily registration, CodegenCtx dispatch/ABI"
-          + " (min/max emitters incl. STRUCT pack/unpack producer route),"
-          + " VecCarrier carriers, and general64 result transport must land first;"
-          + " this consumer runs after that intake, it never skips");
+          + " -- names must be min/max over the 30 committed shapes"
+          + " (VecMinMaxExactNames); this consumer never skips");
     }
   }
 
@@ -194,22 +193,14 @@ public final class VecMinMaxExactHaskellCheck {
 
   public static void main(String[] args) throws Exception {
     Map<String, byte[]> files;
-    if (args.length >= 2 && args[0].equals("--jstg")) {
-      // The Selected Slice IS the entry, so every module document is
-      // compiled together (normally exactly one: SELECTED.jstg.json).
-      List<Path> docs = new ArrayList<>();
-      for (int i = 1; i < args.length; i++) {
-        docs.add(Path.of(args[i]));
-      }
-      requireSharedRegistration();
-      files = Main.compile(List.copyOf(docs));
+    if (args.length >= 1 && args[0].equals("--jstg")) {
+      throw new AssertionError("REFUSED vecminmax-exact legacy --jstg Java compiler"
+          + " mode removed; use --haskell PROGRAM.jar");
     } else if (args.length == 2 && args[0].equals("--haskell")) {
       requireSharedRegistration();
       files = jarEntries(Path.of(args[1]));
     } else {
-      System.err.println("usage: VecMinMaxExactHaskellCheck"
-          + " --jstg SELECTED.jstg.json [MORE.jstg.json ...]"
-          + " | --haskell PROGRAM.jar");
+      System.err.println("usage: VecMinMaxExactHaskellCheck --haskell PROGRAM.jar");
       System.exit(2);
       return;
     }
