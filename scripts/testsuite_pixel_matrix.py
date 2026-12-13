@@ -7165,6 +7165,94 @@ def cmd_reconcile_catalog(args):
              new_sha[:12], args.out))
 
 
+# Note [ghc-ng artifact expectations]
+# ADR 0034 is a read-only projection. It must never feed expectation
+# classification, normalizers, ingest, raster colors or support counts.
+_EXPECTATIONS = Path(__file__).resolve().parents[1] / "docs/testing/ghc-ng-expectations.json"
+
+
+def _unique_members(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON member {key!r}")
+        result[key] = value
+    return result
+
+
+def artifact_contracts(catalog_path, overlay_path=_EXPECTATIONS):
+    """Validate the exact reviewed scope before looking at any run result."""
+    spec = json.loads(Path(overlay_path).read_bytes(), object_pairs_hook=_unique_members)
+    data = Path(catalog_path).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if (not isinstance(spec, dict) or set(spec) != {
+            "schema", "adr", "catalog_sha256", "source_sha256", "targets", "way", "contracts"}
+            or type(spec["schema"]) is not int or spec["schema"] != 1
+            or spec["adr"] != "0034" or spec["catalog_sha256"] != digest
+            or spec["targets"] != ["temurin-jar", "graal-jar"] or spec["way"] != "normal"
+            or not isinstance(spec["source_sha256"], str)
+            or not re.fullmatch("[a-f0-9]{64}", spec["source_sha256"])):
+        raise ValueError("stale catalog or invalid ADR 0034 overlay")
+    catalog = json.loads(data, object_pairs_hook=_unique_members)
+    if catalog.get("ghc_source") != "pinned-ghc-9.14":
+        raise ValueError("wrong GHC source profile")
+    eligible = {t["id"]: t for t in catalog["tests"]
+                if t.get("s") == "perf/size" and t.get("e") == "upstream_perf_stat_only"
+                and t.get("f") == "testsuite/tests/perf/size/all.T"}
+    contracts = spec["contracts"]
+    actions = {"module-jar": "compile", "executable-jar": "compile_artifact",
+               "gzip-jar": "multimod_compile", "boot-archive": "static_stats",
+               "package-archive": "static_stats"}
+    if not isinstance(contracts, dict) or contracts.keys() != actions.keys():
+        raise ValueError("unknown or missing artifact contract")
+    by_id = {}
+    for contract, ids in contracts.items():
+        if not isinstance(ids, list) or not ids:
+            raise ValueError(f"empty or malformed contract {contract}")
+        for test_id in ids:
+            if not isinstance(test_id, str) or test_id not in eligible or test_id in by_id:
+                raise ValueError(f"duplicate or out-of-scope artifact ID {test_id!r}")
+            if (eligible[test_id]["r"] != actions[contract]
+                    or (test_id == "perf/size:libdir") != (contract == "boot-archive")):
+                raise ValueError(f"wrong artifact contract for {test_id}")
+            by_id[test_id] = contract
+    if len(by_id) != 70 or by_id.keys() != eligible.keys():
+        raise ValueError("incomplete ADR 0034 coverage")
+    return spec, by_id
+
+
+def artifact_report(catalog_path, runs_path, target, way, commit):
+    spec, by_id = artifact_contracts(catalog_path)
+    if target not in spec["targets"] or way != spec["way"]:
+        raise ValueError("ADR 0034 does not cover this target and way")
+    store = json.loads(Path(runs_path).read_bytes(), object_pairs_hook=_unique_members)
+    if (not isinstance(store, dict) or type(store.get("schema")) is not int
+            or store["schema"] != 1 or store.get("catalog_sha256") != spec["catalog_sha256"]
+            or not isinstance(store.get("runs"), list)):
+        raise ValueError("invalid or stale Pixel store")
+    matches = [r for r in store["runs"] if isinstance(r, dict)
+               and (r.get("target"), r.get("way"), r.get("commit")) == (target, way, commit)]
+    if not commit or len(matches) != 1 or not isinstance(matches[0].get("outcomes"), dict):
+        raise ValueError("need one exact target, way and commit with recorded outcomes")
+    outcomes = matches[0]["outcomes"]
+    entries = []
+    for test_id, contract in sorted(by_id.items()):
+        if test_id in outcomes:
+            canonical_status(outcomes[test_id])  # Validate without dropping sub-statuses.
+        entries.append({"id": test_id, "upstream": outcomes.get(test_id),
+                        "artifact_contract": contract})
+    return {"adr": spec["adr"], "catalog_sha256": spec["catalog_sha256"],
+            "target": target, "way": way, "commit": commit, "entries": entries}
+
+
+def cmd_expectations(args):
+    try:
+        result = artifact_report(args.catalog, args.runs, args.target, args.way, args.commit)
+    except (ValueError, OSError) as exc:
+        raise SystemExit(f"expectations: {exc}") from exc
+    print(json.dumps(result, indent=2))
+
+
 def cmd_stats(args):
     catalog, runs_data = _load_both(args)
     facets = sorted({(r.get("target"), r.get("way"))
@@ -7299,6 +7387,11 @@ def main(argv=None):
                    help="re-stamped run store to write; verdicts preserved "
                         "verbatim, only catalog_sha256 changes")
     p.set_defaults(func=cmd_reconcile_catalog)
+
+    p = sub.add_parser("expectations", help="show ADR 0034 artifact contracts beside raw outcomes")
+    for option in ("catalog", "runs", "target", "way", "commit"):
+        p.add_argument("--" + option, required=True)
+    p.set_defaults(func=cmd_expectations)
 
     p = sub.add_parser("stats", help="scoreboard per facet")
     p.add_argument("--catalog", required=True)

@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "adr": "0034",
+  "catalog_sha256": "d0d616d814ba7dfecef6d15d56845f621eea9b019e4bff58a01c93e52026a72a",
+  "source_sha256": "a10dd458d4a19a821d42962a6d70f0a708e418858be7e1a67a7172782c5896b8",
+  "targets": [
+    "temurin-jar",
+    "graal-jar"
+  ],
+  "way": "normal",
+  "contracts": {
+    "package-archive": [
+      "perf/size:array_dir",
+      "perf/size:array_so",
+      "perf/size:base_dir",
+      "perf/size:base_so",
+      "perf/size:binary_dir",
+      "perf/size:binary_so",
+      "perf/size:bytestring_dir",
+      "perf/size:bytestring_so",
+      "perf/size:cabal_dir",
+      "perf/size:cabal_so",
+      "perf/size:cabal_syntax_dir",
+      "perf/size:cabal_syntax_so",
+      "perf/size:containers_dir",
+      "perf/size:containers_so",
+      "perf/size:deepseq_dir",
+      "perf/size:deepseq_so",
+      "perf/size:directory_dir",
+      "perf/size:directory_so",
+      "perf/size:exceptions_dir",
+      "perf/size:exceptions_so",
+      "perf/size:filepath_so",
+      "perf/size:ghc_boot_dir",
+      "perf/size:ghc_boot_so",
+      "perf/size:ghc_boot_th_dir",
+      "perf/size:ghc_boot_th_so",
+      "perf/size:ghc_compact_dir",
+      "perf/size:ghc_dir",
+      "perf/size:ghc_experimental_dir",
+      "perf/size:ghc_experimental_so",
+      "perf/size:ghc_heap_dir",
+      "perf/size:ghc_heap_so",
+      "perf/size:ghc_internal_dir",
+      "perf/size:ghc_platform_dir",
+      "perf/size:ghc_platform_so",
+      "perf/size:ghc_prim_dir",
+      "perf/size:ghc_prim_so",
+      "perf/size:ghc_so",
+      "perf/size:ghc_toolchain_dir",
+      "perf/size:ghc_toolchain_so",
+      "perf/size:ghci_so",
+      "perf/size:haskeline_dir",
+      "perf/size:haskeline_so",
+      "perf/size:hpc_dir",
+      "perf/size:hpc_so",
+      "perf/size:integer_gmp_dir",
+      "perf/size:mtl_dir",
+      "perf/size:mtl_so",
+      "perf/size:os_string_dir",
+      "perf/size:os_string_so",
+      "perf/size:parsec_dir",
+      "perf/size:parsec_so",
+      "perf/size:pretty_dir",
+      "perf/size:process_dir",
+      "perf/size:process_so",
+      "perf/size:template_haskell_so",
+      "perf/size:terminfo_dir",
+      "perf/size:terminfo_so",
+      "perf/size:text_so",
+      "perf/size:time_dir",
+      "perf/size:time_so",
+      "perf/size:transformers_so",
+      "perf/size:unix_dir",
+      "perf/size:xhtml_dir",
+      "perf/size:xhtml_so"
+    ],
+    "boot-archive": [
+      "perf/size:libdir"
+    ],
+    "executable-jar": [
+      "perf/size:size_hello_artifact",
+      "perf/size:size_hello_unicode"
+    ],
+    "gzip-jar": [
+      "perf/size:size_hello_artifact_gzip",
+      "perf/size:size_hello_unicode_gzip"
+    ],
+    "module-jar": [
+      "perf/size:size_hello_obj"
+    ]
+  }
+}

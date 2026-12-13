@@ -139,6 +139,30 @@ the boot library and runs the upstream test driver. The installed compiler
 itself needs no Python interpreter. A single passing case only covers that
 case and way.
 
+### Read ghc-ng artifact expectations
+
+To see the reviewed JVM artifact for each native size measurement alongside
+the recorded upstream result, select one exact run from the Pixel store.
+
+```sh
+python3 scripts/testsuite_pixel_matrix.py expectations \
+  --catalog docs/testing/testsuite-catalog.json \
+  --runs docs/reports/testsuite-pixel-normal.json \
+  --target temurin-jar --way normal --commit d0ef3d9b5
+```
+
+The [ADR 0034 overlay](docs/adr/0034-ghc-ng-expectation-overlay.md) covers
+the pinned normal runs for `temurin-jar` and `graal-jar`. A null upstream
+value means no recorded outcome. The command leaves the run store and
+scores untouched. To verify the separate artifact contracts, use the
+installed compiler test environment with `GHC_SRC` set to the raw pinned
+GHC testsuite source and run
+
+```sh
+python3 -m unittest tests.foundation.test_ghc_ng_expectations_triad \
+  tests.foundation.test_ghc_ng_artifact_contract_triad
+```
+
 ### Pixel cases with an explicit C dependency
 
 Pixel uses the JVM path by default. A test must supply a listed C source
