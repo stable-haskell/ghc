@@ -4275,7 +4275,19 @@ def compile_arguments(argv: list[str],
         # basename and exact index path ride to :func:`main`.
         checked_c_out['c_source'] = checked_c_source
         checked_c_out['index'] = checked_c_index
-    return forwarded if opt_seen else ['-O0', *forwarded]
+    if opt_seen:
+        return forwarded
+    if backpack_typecheck_lane and not backpack_lane and backpack_seen:
+        # Note [Back211 Backpack -O0 default placement]: upstream
+        # backpack_typecheck on way normal supplies no -O token, and
+        # the production Backpack door requires --backpack to head
+        # the argv. The default -O0 therefore rides right after the
+        # leading '--backpack <stem>.bkp' pair instead of ahead of
+        # it; native (--backpack_lane) and ordinary invocations keep
+        # the historical prepend. Misplaced/duplicated raw
+        # --backpack tokens still refuse above / in production_argv.
+        return forwarded[:2] + ['-O0'] + forwarded[2:]
+    return ['-O0', *forwarded]
 
 
 def restore_no_link_make(argv: list[str], forwarded: list[str]) -> list[str]:
