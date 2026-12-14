@@ -20,7 +20,19 @@ import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirecto
 import System.Environment (getProgName)
 import System.FilePath ((</>), takeDirectory)
 import System.Posix.Temp (mkdtemp)
-import MstgAst (MstgModule, jvm25Profile)
+import MstgAst
+  ( MstgAlt (..)
+  , MstgArg (..)
+  , MstgBinder (..)
+  , MstgBind (..)
+  , MstgExpr (..)
+  , MstgIdent (..)
+  , MstgItem (..)
+  , MstgModule (..)
+  , MstgOp (..)
+  , MstgRhs (..)
+  , jvm25Profile
+  )
 import MstgBridge (renameShadowedLocals)
 import MstgLint (LintError, enforceLintBoundary, lintMessage, lintScope)
 import StgToMstg (StgInput (..), exportMstgModule)
@@ -47,30 +59,48 @@ import GHC.StgToCmm.Config (stgToCmmOmitIfPragmas, stgToCmmPlatform, stgToCmmThi
 import GHC.StgToCmm.Closure (mkConLFInfo, mkLFReEntrant, mkLFStringLit, mkLFThunk)
 import GHC.StgToCmm.Layout (mkArgDescr)
 import GHC.StgToCmm.Types (LambdaFormInfo (..), ModuleLFInfos)
+import GHC.Builtin.Names (ptrTyConKey)
+import GHC.Builtin.Types (unitTy)
+import GHC.Core.TyCo.Compare (eqType)
+import GHC.Core.TyCo.Rep (Type, scaledThing)
 import GHC.Types.Basic (TopLevelFlag (TopLevel))
 import GHC.Types.Id (Id, idName, idType)
-import GHC.Types.ForeignCall (CCallTarget (..))
+import GHC.Types.ForeignCall (CCallConv (..), CCallTarget (..), CExportSpec (..), Safety (..))
+import GHC.Types.Name (isExternalName, nameModule_maybe, nameOccName)
+import GHC.Types.Name.Occurrence
+  ( OccName
+  , fieldOcc_maybe
+  , isDataConNameSpace
+  , isTcClsNameSpace
+  , isTvNameSpace
+  , isVarNameSpace
+  , occNameSpace
+  , occNameString
+  )
+import GHC.Types.Unique (getUnique, hasKey)
 import GHC.Types.Name.Env (mkNameEnv)
 import GHC.Types.Name.Reader (GlobalRdrElt)
 import GHC.Types.SourceFile (HscSource (..))
 import GHC.Types.SrcLoc (getLoc, noLoc, unLoc)
 import GHC.Types.Unique.Supply (initUniqSupply)
 import GHC.Types.Var.Set (isEmptyDVarSet)
-import GHC.Unit.Module (mkModuleName, moduleName, moduleNameString)
+import GHC.Unit.Module (HasModule (..), Module, mkModuleName, moduleName, moduleNameString, moduleUnit)
+import GHC.Unit.Types (unitString)
 import GHC.Unit.Module.Graph
   ( ModuleGraph, NodeKey (NodeKey_Module), mapMG, mgModSummaries, mgReachable
   , mkNodeKey, msKey )
 import GHC.Unit.Module.ModSummary
   ( isTemplateHaskellOrQQNonBoot, ms_hsc_src, ms_hspp_opts, ms_mod_name )
 import GHC.Core.Reduction (Reduction (..))
-import GHC.Core.Type (dropForAlls, splitFunTys)
+import GHC.Core.Type (dropForAlls, splitFunTys, splitTyConApp_maybe)
 import GHC.Data.Bag (Bag)
 import GHC.Data.FastString (unpackFS)
-import GHC.Hs.Decls (CImportSpec (..), ForeignDecl (..), ForeignImport (..), LForeignDecl)
+import GHC.Hs.Binds (LHsBinds)
+import GHC.Hs.Decls (CImportSpec (..), ForeignDecl (..), ForeignExport (..), ForeignImport (..), LForeignDecl)
 import GHC.Hs.Extension (GhcRn, GhcTc)
 import GHC.Stg.Syntax (CgStgRhs, CgStgTopBinding, GenStgBinding (..), GenStgRhs (..), GenStgTopBinding (..))
 import GHC.Tc.Errors.Types (ArgOrResult (..), IllegalForeignTypeReason (..), TcRnMessage (..))
-import GHC.Tc.Gen.Foreign (normaliseFfiType, tcForeignImports')
+import GHC.Tc.Gen.Foreign (normaliseFfiType, tcForeignExports', tcForeignImports')
 import GHC.Tc.Utils.Monad (TcM, addErrTc, setSrcSpanA)
 import GHC.Tc.Utils.TcType (tcSplitIOType_maybe)
 import GHC.Utils.Outputable (ppr, text, (<+>))
@@ -233,14 +263,16 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
       (gopt_set (gopt_set df2 Opt_ForceRecomp) Opt_UseBytecodeRatherThanObjects)
     targets <- mapM (\f -> G.guessTarget f Nothing Nothing) sources
     G.setTargets targets
-    installForeignImportHook
+    -- See Note [Same-module checked local ccall export binding].
+    foreignRows <- liftIO (newIORef [])
+    installForeignHooks foreignRows
     installNoAsmPhaseHook
     pending <- liftIO (newIORef [])
     failures <- liftIO (newIORef [])
     -- Recorded frontend options are exactly the tokens the driver
     -- forwarded for the GHC session (never -j/-package* plumbing);
     -- see Note [Upstream runner flags (flags43)] in GhcdMain.
-    installCaptureHook optArg (filter isFrontendFlag flags) pending failures
+    installCaptureHook optArg (filter isFrontendFlag flags) foreignRows pending failures
     messager <- batchMessager
     (depErrs, graph0) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
     graph <- either (liftIO . ioError . userError) pure (spliceGraph graph0)
@@ -357,20 +389,39 @@ installNoAsmPhaseHook = do
 -- normalized head is @IO@, and pure imports of every other label pass
 -- untouched. The check is scoped to these two labels: it never disables
 -- @realWorld#@ or pure FFI in general.
-installForeignImportHook :: G.Ghc ()
-installForeignImportHook =
-  modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {tcForeignImportsHook = Just checkedTcForeignImports}})
+installForeignHooks :: IORef [ForeignRow] -> G.Ghc ()
+installForeignHooks rows =
+  modifySession (\e -> e {hsc_hooks = (hsc_hooks e)
+    { tcForeignImportsHook = Just (checkedTcForeignImports rows)
+    , tcForeignExportsHook = Just (checkedTcForeignExports rows)
+    }})
 
 -- | Delegate to GHC's own foreign-import typechecking unchanged, then
 -- refuse pure declarations of the effect-only RTS labels in
 -- 'effectOnlyForeignLabels'.
 checkedTcForeignImports
-  :: [LForeignDecl GhcRn]
+  :: IORef [ForeignRow]
+  -> [LForeignDecl GhcRn]
   -> TcM ([Id], [LForeignDecl GhcTc], Bag GlobalRdrElt)
-checkedTcForeignImports decls = do
+checkedTcForeignImports rows decls = do
   (ids, tcDecls, gres) <- tcForeignImports' decls
   mapM_ checkEffectOnlyForeign tcDecls
+  mapM_ (collectForeignImportRow rows) tcDecls
   pure (ids, tcDecls, gres)
+
+-- | Delegate to GHC's own foreign-export typechecking unchanged
+-- ('tcForeignExports'': the checked @ForeignExport.fd_name@ is the
+-- true stable wrapper 'Id' minted by @mkStableIdFromName@, never a
+-- name guessed from the C label), then record one typed export row
+-- per static export in the per-capture store.
+checkedTcForeignExports
+  :: IORef [ForeignRow]
+  -> [LForeignDecl GhcRn]
+  -> TcM (LHsBinds GhcTc, [LForeignDecl GhcTc], Bag GlobalRdrElt)
+checkedTcForeignExports rows decls = do
+  (binds, tcDecls, gres) <- tcForeignExports' decls
+  mapM_ (collectForeignExportRow rows) tcDecls
+  pure (binds, tcDecls, gres)
 
 -- | The effect-only RTS entries whose production legs consume the
 -- running fiber through the erased @State#@ token.
@@ -390,6 +441,122 @@ checkEffectOnlyForeign decl = case unLoc decl of
           case tcSplitIOType_maybe resTy of
             Just _ -> pure ()
             Nothing -> addErrTc (TcRnIllegalForeignType (Just Result) IOResultExpected)
+  _ -> pure ()
+
+-- Note [Same-module checked local ccall export binding]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pure-JVM capture has no C symbol @fin@ for an ordinary
+-- @foreign import ccall safe "fin"@ whose definition is the
+-- same-module @foreign export ccall fin@ in this module: the old
+-- pruned dump kept the @foreign-static "ccall" "safe" "fin"@ site
+-- but lost the checked @$fstable@ wrapper binder, so nothing bound
+-- the call to the Haskell definition. This lane now proves the
+-- same-module link at the pinned frontend and rewrites the MSTG
+-- site to the reserved internal convention
+-- @MForeignStatic "ghcjvm-local-ccall" "safe" symbol True@ with the
+-- stable export identity as an explicit leading 'MVarArg', before
+-- any pruning, so the existing MSTG\/BMSTG codec retains the
+-- dependency with no format change. Lint, lowering and the RTS
+-- legs for the reserved convention are separate owners.
+--
+-- Rows are collected per capture (one 'IORef' created in
+-- 'runCaptureWith', threaded through both hooks; no globals) and
+-- keyed by the exact 'Module' including its unit. A row is an
+-- import or export declaration already checked by GHC itself
+-- ('tcForeignImports'' \/ 'tcForeignExports''), carrying the
+-- 'normaliseFfiType' normal form of the signature type typed by
+-- the checked @fd_name@ binder. For exports that binder is the
+-- true stable wrapper 'Id' from @tcFExport@; linking never guesses
+-- a binder name from the C label (no suffix aliasing).
+--
+-- At STG capture (after 'exportMstgModule', before lint\/pruning)
+-- a label exported and imported in the same module must prove:
+-- exactly one eligible export row and one eligible import row
+-- (export: static @ccall@; import: static function @ccall safe@),
+-- 'eqType' signatures of exactly @Ptr a -> Ptr b -> IO ()@, and a
+-- unique exact top-level STG binder whose unique is the export
+-- row's stable 'Id', with the name-derived external identity
+-- 'StgToMstg' assigns it. Each matching MSTG
+-- site must have the original payload @[addr, addr, void]@ with
+-- empty physical result reps and no result tycon. Any conflict,
+-- duplicate, unsupported shape or missing\/ambiguous binder fails
+-- the whole capture closed; there is no native fallback. Labels
+-- with no same-module export (ordinary C imports) and exports
+-- with no same-module import (ordinary C exports) pass untouched.
+
+-- | One convention used by the checked same-module binding.
+localCcallConv :: String
+localCcallConv = "ghcjvm-local-ccall"
+
+data ForeignRowKind = ImportRow | ExportRow deriving (Eq, Show)
+
+-- | A typed foreign row for the current capture, keyed by
+-- @(unit, module name)@ of the exact declaring module.
+data ForeignRow = ForeignRow
+  { frModuleKey :: (String, String)
+  , frKind :: ForeignRowKind
+  , frLabel :: String
+  , frNormTy :: Type
+  , frEligible :: Bool
+  , frStableId :: Maybe Id
+  }
+
+moduleKeyOf :: Module -> (String, String)
+moduleKeyOf m = (unitString (moduleUnit m), moduleNameString (moduleName m))
+
+-- | Record the normalised signature type of one checked foreign
+-- binder. See Note [Same-module checked local ccall export binding].
+normalisedBinderTy :: Id -> TcM Type
+normalisedBinderTy binder = do
+  (Reduction _ normTy, _) <- normaliseFfiType (idType binder)
+  pure normTy
+
+collectForeignImportRow :: IORef [ForeignRow] -> LForeignDecl GhcTc -> TcM ()
+collectForeignImportRow rows decl = case unLoc decl of
+  ForeignImport {fd_name = binder, fd_fi = spec}
+    | Just (lbl, eligible) <- importLabel spec ->
+        setSrcSpanA (getLoc decl) $ do
+          normTy <- normalisedBinderTy (unLoc binder)
+          key <- moduleKeyOf <$> getModule
+          liftIO (record rows ForeignRow
+            { frModuleKey = key
+            , frKind = ImportRow
+            , frLabel = lbl
+            , frNormTy = normTy
+            , frEligible = eligible
+            , frStableId = Nothing
+            })
+  _ -> pure ()
+
+-- | The C label and same-module eligibility of an import spec:
+-- eligible only for a static function @ccall safe@ import. A
+-- @CLabel@ import of the same label is recorded ineligible so a
+-- same-module export of that label fails closed instead of
+-- silently binding to the label address.
+importLabel :: ForeignImport GhcTc -> Maybe (String, Bool)
+importLabel (CImport _ conv safety _ spec) = case spec of
+  CFunction (StaticTarget _ lbl _ isFun) ->
+    Just (unpackFS lbl, unLoc conv == CCallConv && unLoc safety == PlaySafe && isFun)
+  CFunction DynamicTarget -> Nothing
+  CLabel lbl -> Just (unpackFS lbl, False)
+  CWrapper -> Nothing
+
+collectForeignExportRow :: IORef [ForeignRow] -> LForeignDecl GhcTc -> TcM ()
+collectForeignExportRow rows decl = case unLoc decl of
+  ForeignExport {fd_name = binder, fd_fe = CExport _ spec}
+    | CExportStatic _ lbl conv <- unLoc spec ->
+        setSrcSpanA (getLoc decl) $ do
+          let stableId = unLoc binder
+          normTy <- normalisedBinderTy stableId
+          key <- moduleKeyOf <$> getModule
+          liftIO (record rows ForeignRow
+            { frModuleKey = key
+            , frKind = ExportRow
+            , frLabel = unpackFS lbl
+            , frNormTy = normTy
+            , frEligible = conv == CCallConv
+            , frStableId = Just stableId
+            })
   _ -> pure ()
 
 -- | Interpret one 'G.runGhc' capture outcome fail-closed: load
@@ -419,8 +586,213 @@ finishCapture (Right (res, held, failed, required))
 record :: IORef [a] -> a -> IO ()
 record ref val = atomicModifyIORef' ref (\xs -> (val : xs, ()))
 
-installCaptureHook :: String -> [String] -> IORef [(String, MstgModule)] -> IORef [(String, [String])] -> G.Ghc ()
-installCaptureHook optArg opts pending failures =
+-- | True exactly for @Ptr a@ (one argument, the wired-in @Ptr@
+-- tycon by unique, never by printed name).
+isPtrTy :: Type -> Bool
+isPtrTy ty = case splitTyConApp_maybe ty of
+  Just (tc, [_]) -> hasKey tc ptrTyConKey
+  _ -> False
+
+-- | True exactly for @Ptr a -> Ptr b -> IO ()@ over normalised
+-- types. See Note [Same-module checked local ccall export binding].
+validLocalCcallTy :: Type -> Bool
+validLocalCcallTy ty =
+  let (argTys, resTy) = splitFunTys (dropForAlls ty)
+  in length argTys == 2
+       && all isPtrTy (map scaledThing argTys)
+       && case tcSplitIOType_maybe resTy of
+            Just (_, payloadTy) -> eqType payloadTy unitTy
+            Nothing -> False
+
+-- | Top-level 'Id's of one STG top binding, in document order.
+topBindingIds :: CgStgTopBinding -> [Id]
+topBindingIds (StgTopStringLit binder _) = [binder]
+topBindingIds (StgTopLifted (StgNonRec binder _)) = [binder]
+topBindingIds (StgTopLifted (StgRec pairs)) = map fst pairs
+
+-- | Namespace and field parent of an occurrence, mirroring the
+-- assignment 'StgToMstg' performs for top-level binders.
+-- 'Nothing' is an unknown namespace, refused fail-closed there too.
+nsPairOf :: OccName -> Maybe (String, Maybe String)
+nsPairOf occ = case fieldOcc_maybe occ of
+  Just parent -> Just ("f", Just (unpackFS parent))
+  Nothing
+    | isDataConNameSpace sp -> Just ("d", Nothing)
+    | isTcClsNameSpace sp -> Just ("t", Nothing)
+    | isTvNameSpace sp -> Just ("tv", Nothing)
+    | isVarNameSpace sp -> Just ("v", Nothing)
+    | otherwise -> Nothing
+  where
+    sp = occNameSpace occ
+
+-- | The name-derived MSTG identity of an external 'Id': exactly
+-- the identity 'StgToMstg' assigns an external top-level binder
+-- (declaring unit\/module, no ordinal). No ordinal system is
+-- duplicated here; the stable export id from 'tcFExport' is
+-- external, so this is its only possible top-level identity.
+globalIdentOf :: Id -> Maybe MstgIdent
+globalIdentOf i = case nameModule_maybe (idName i) of
+  Nothing -> Nothing
+  Just m -> case nsPairOf occ of
+    Nothing -> Nothing
+    Just (ns, parent) -> Just (MstgIdent (Just (unitString (moduleUnit m)))
+      (Just (moduleNameString (moduleName m))) ns (occNameString occ) parent Nothing)
+  where
+    occ = nameOccName (idName i)
+
+-- | Prove the symbol binding for one export row: the row's stable
+-- 'Id' (from the checked @ForeignExport.fd_name@) must be
+-- external, declared in this exact module (unit and name), its
+-- name-derived identity must be the unique of exactly one exact
+-- top-level STG binder of this module, and that identity must
+-- occur exactly once as a top-level binder of the translated
+-- module. Anything else refuses fail-closed.
+-- See Note [Same-module checked local ccall export binding].
+proofStableIdent :: Module -> [CgStgTopBinding] -> Id -> MstgModule -> Either String MstgIdent
+proofStableIdent this binds stableId mm = case nameModule_maybe (idName stableId) of
+  Nothing -> Left (msg "stable export id has no module")
+  Just m
+    | not (isExternalName (idName stableId)) ->
+        Left (msg "stable export id is not an external name")
+    | moduleKeyOf m /= moduleKeyOf this ->
+        Left (msg "stable export id declared in another module")
+    | otherwise -> case (matches, globalIdentOf stableId) of
+        ([topId], Just ident)
+          | getUnique topId == getUnique stableId
+          , length (filter (== ident) topIdents) == 1 -> Right ident
+        _ -> Left (msg "stable export id is not a unique exact top-level binder")
+  where
+    msg suffix = "capture: same-module ccall export in "
+      ++ moduleNameString (moduleName this) ++ ": " ++ suffix
+    tops = concatMap topBindingIds binds
+    matches = filter (\i -> getUnique i == getUnique stableId) tops
+    topIdents = concatMap itemBinders (mstgItems mm)
+    itemBinders (MBindGroup _ bs) = [binderIdent b | MstgBind b _ <- bs]
+    itemBinders (MStringItem b _) = [binderIdent b]
+
+-- | Prove every same-module export\/import link of this module and
+-- rewrite its MSTG sites. See Note [Same-module checked local
+-- ccall export binding].
+bindLocalCcallExports :: Module -> [CgStgTopBinding] -> [ForeignRow] -> MstgModule -> Either [String] MstgModule
+bindLocalCcallExports this binds rows mm = case proveLinks of
+    Left err -> Left [err]
+    Right links -> case rewriteItems links exportLabels mm of
+      Left err -> Left [err]
+      Right mm' -> Right mm'
+  where
+    key = moduleKeyOf this
+    modRows = filter (\r -> frModuleKey r == key) rows
+    exportLabels = nub [frLabel r | r <- modRows, frKind r == ExportRow]
+    proveLinks = foldl proveOne (Right []) exportLabels
+    proveOne acc label = do
+      links <- acc
+      let imps = [r | r <- modRows, frKind r == ImportRow, frLabel r == label]
+      case imps of
+        [] -> Right links
+        _ -> do
+          ident <- proveLink label
+          Right ((label, ident) : links)
+    proveLink label = do
+      let exps = [r | r <- modRows, frKind r == ExportRow, frLabel r == label]
+          imps = [r | r <- modRows, frKind r == ImportRow, frLabel r == label]
+      expRow <- exactlyOne label "export" exps
+      impRow <- exactlyOne label "import" imps
+      unless (eligible expRow) (Left (msg label "export is not a static ccall export"))
+      unless (eligible impRow) (Left (msg label "import is not a ccall safe static function import"))
+      unless (eqType (frNormTy impRow) (frNormTy expRow))
+        (Left (msg label "import and export signatures differ"))
+      unless (validLocalCcallTy (frNormTy expRow))
+        (Left (msg label "signature is not Ptr a -> Ptr b -> IO ()"))
+      stableId <- case frStableId expRow of
+        Just sid -> Right sid
+        Nothing -> Left (msg label "export row has no stable id")
+      proofStableIdent this binds stableId mm
+    eligible = frEligible
+    exactlyOne label kind rs = case rs of
+      [r] -> Right r
+      _ -> Left (msg label ("expected exactly one " ++ kind ++ " row, found " ++ show (length rs)))
+    msg label suffix = "capture: same-module ccall export " ++ label ++ " in "
+      ++ moduleNameString (moduleName this) ++ ": " ++ suffix
+
+-- | The original payload shape @[addr, addr, void]@: three var
+-- args, fixed by the Tc proof above. Binder representations of
+-- this well-formed payload are validated by lint after the
+-- rewrite, so no duplicate representation walk is kept here.
+validPayload :: [MstgArg] -> Bool
+validPayload [MVarArg _, MVarArg _, MVarArg _] = True
+validPayload _ = False
+
+rewriteItems :: [(String, MstgIdent)] -> [String] -> MstgModule -> Either String MstgModule
+rewriteItems links exportLabels mm = do
+  items <- mapM rewriteItem (mstgItems mm)
+  pure (mm {mstgItems = items})
+  where
+    rewriteItem item = case item of
+      MStringItem _ _ -> Right item
+      MBindGroup rec bs -> MBindGroup rec <$> mapM rewriteBind bs
+    rewriteBind (MstgBind b rhs) = MstgBind b <$> rewriteRhs rhs
+    rewriteRhs rhs = case rhs of
+      MClosure upd ccs free args body ty dead ->
+        (\body' -> MClosure upd ccs free args body' ty dead) <$> rewriteExpr body
+      MConRhs _ _ _ _ -> Right rhs
+      MThunk body -> MThunk <$> rewriteExpr body
+      MSingleEntry body -> MSingleEntry <$> rewriteExpr body
+      MSelector _ _ _ -> Right rhs
+    rewriteAlt (MstgAlt con bs body) = (\body' -> MstgAlt con bs body') <$> rewriteExpr body
+    rewriteExpr expr = case expr of
+      MOp op@(MForeignStatic conv safety sym _) args reps tycon
+        | sym `elem` exportLabels -> rewriteSite conv safety sym args reps tycon
+        | otherwise -> Right (MOp op args reps tycon)
+      MOp _ _ _ _ -> Right expr
+      MCase scrut binder altTy alts -> do
+        scrut' <- rewriteExpr scrut
+        alts' <- mapM rewriteAlt alts
+        pure (MCase scrut' binder altTy alts')
+      MLet rec bs body -> do
+        bs' <- mapM rewriteBind bs
+        body' <- rewriteExpr body
+        pure (MLet rec bs' body')
+      MLetNoEscape rec bs body -> do
+        bs' <- mapM rewriteBind bs
+        body' <- rewriteExpr body
+        pure (MLetNoEscape rec bs' body')
+      MTick tick body -> MTick tick <$> rewriteExpr body
+      MSpeculativeEval n a b -> do
+        a' <- rewriteExpr a
+        b' <- rewriteExpr b
+        pure (MSpeculativeEval n a' b')
+      MTmcLoop hole inp body cons elemFn tailFn ->
+        (\body' -> MTmcLoop hole inp body' cons elemFn tailFn) <$> rewriteExpr body
+      MSimdCountedLoop n idx bound body ->
+        (\body' -> MSimdCountedLoop n idx bound body') <$> rewriteExpr body
+      MChargeBytes n body -> MChargeBytes n <$> rewriteExpr body
+      MApp _ _ -> Right expr
+      MVar _ -> Right expr
+      MLit _ -> Right expr
+      MCon _ _ -> Right expr
+      MDirectCall _ _ _ -> Right expr
+      MPureRecCall _ _ _ _ -> Right expr
+      MUnboxedReturn _ _ -> Right expr
+      MAllocCon _ _ _ -> Right expr
+      MAllocSelector _ _ _ -> Right expr
+      MRegionVirtualCon _ _ -> Right expr
+      MManagedSlice _ _ _ -> Right expr
+      MMakeHaskellWeak _ _ _ -> Right expr
+    rewriteSite conv safety sym args reps tycon = case lookup sym links of
+      Nothing -> Left (siteMsg sym "exported label has no proven same-module import link")
+      Just stable
+        | conv /= "ccall" || safety /= "safe" ->
+            Left (siteMsg sym "site is not a ccall safe foreign-static call")
+        | not (null reps) || tycon /= Nothing ->
+            Left (siteMsg sym "site physical result is not empty")
+        | not (validPayload args) ->
+            Left (siteMsg sym "site payload is not [addr, addr, void]")
+        | otherwise -> Right (MOp (MForeignStatic localCcallConv "safe" sym True)
+            (MVarArg stable : args) reps tycon)
+    siteMsg sym suffix = "capture: same-module ccall export " ++ sym ++ ": " ++ suffix
+
+installCaptureHook :: String -> [String] -> IORef [ForeignRow] -> IORef [(String, MstgModule)] -> IORef [(String, [String])] -> G.Ghc ()
+installCaptureHook optArg opts foreignRows pending failures =
   modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {stgToCmmHook = Just hook}})
   where
     hook cfg _ipm tycons _ccs binds = do
@@ -435,13 +807,20 @@ installCaptureHook optArg opts pending failures =
             , siTyCons = tycons
             , siBinds = binds
             }
-      liftIO (case exportMstgModule jvm25Profile sinput of
-        Left msgs -> record failures (name, msgs)
-        -- Direct STG export uses the same per-binding ordinal supply
-        -- as JSTG. See Note [Shadowed Local Ordinals (w297-g01)].
-        Right mm -> case enforceLintBoundary "capture" True (renameShadowedLocals mm) of
-          Left errs -> record failures (name, map lintText errs)
-          Right checked -> record pending (name, checked))
+      liftIO $ do
+        rows <- readIORef foreignRows
+        case exportMstgModule jvm25Profile sinput of
+          Left msgs -> record failures (name, msgs)
+          -- See Note [Same-module checked local ccall export binding]:
+          -- prove and rewrite after STG translation, before lint.
+          Right mm -> case bindLocalCcallExports this binds rows mm of
+            Left msgs -> record failures (name, msgs)
+            Right bound ->
+              -- Direct STG export uses the same per-binding ordinal supply
+              -- as JSTG. See Note [Shadowed Local Ordinals (w297-g01)].
+              case enforceLintBoundary "capture" True (renameShadowedLocals bound) of
+                Left errs -> record failures (name, map lintText errs)
+                Right checked -> record pending (name, checked)
       pure (if stgToCmmOmitIfPragmas cfg then mkNameEnv [] else stgLFInfos (stgToCmmPlatform cfg) binds)
 
 -- | The batch progress messager 'G.load' uses.
