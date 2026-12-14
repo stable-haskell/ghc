@@ -824,10 +824,15 @@ jobs:
           set -euo pipefail
           S1="$GITHUB_WORKSPACE/_build/mhs-stage1"
           mv "$S1/bin/ghc" "$S1/bin/ghc.bin"
-          cat > "$S1/bin/ghc" <<'EOF'
+          if [ "$(uname -s)" = Darwin ]; then
+            STAGE1_RTS="+RTS -H300M -K16M -g160M -RTS"
+          else
+            STAGE1_RTS="+RTS -H400M -K64M -g200M -RTS"
+          fi
+          cat > "$S1/bin/ghc" <<EOF
           #!/usr/bin/env sh
-          DIR="$(cd "$(dirname "$0")/.." && pwd)"
-          exec "$DIR/bin/ghc.bin" -B"$DIR/lib" "$@"
+          DIR="\$(cd "\$(dirname "\$0")/.." && pwd)"
+          exec "\$DIR/bin/ghc.bin" $STAGE1_RTS -B"\$DIR/lib" "\$@"
           EOF
           chmod +x "$S1/bin/ghc"
           "$S1/bin/ghc" --version
@@ -984,6 +989,10 @@ jobs:
                 rts/include/ghcversion.h
               make libraries/ghc-boot-th-next"
 
+          CABAL_JOBS="-j2"
+          if [ "$(uname -s)" = Darwin ]; then
+            CABAL_JOBS="-j1"
+          fi
           CABAL_STAGE2=(
             env
             GENPRIMOPCODE="$S1/bin/genprimopcode"
@@ -995,6 +1004,7 @@ jobs:
             --logs-dir "$LDIR"
             --ghc
             build
+            "$CABAL_JOBS"
             --project-file cabal.project.stage2.mhs
             --builddir "$BDIR"
             --with-compiler="$S1/bin/ghc"
