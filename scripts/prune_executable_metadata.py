@@ -248,6 +248,17 @@ def _roots(
         raise PruneError("ambiguous GHC.Internal.TopHandler.flushStdHandles root")
     if flush_matches:
         roots.add(flush_matches[0])
+    display_matches = [key for key, (module, binding) in bindings.items()
+                       if module == "GHC.Internal.Exception.Type"
+                       and isinstance(binding.get("id"), dict)
+                       and binding["id"].get("module") == module
+                       and binding["id"].get("name") == "displayExceptionWithInfo"
+                       and "ord" not in binding["id"]]
+    if len(display_matches) > 1:
+        raise PruneError(
+            "ambiguous GHC.Internal.Exception.Type.displayExceptionWithInfo root")
+    if display_matches:
+        roots.add(display_matches[0])
     return roots
 
 
