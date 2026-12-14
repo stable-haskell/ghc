@@ -1,6 +1,6 @@
 # GHC-JVM Project Dashboard
 
-HEAD `7cfe8e1a4` - master - Generated 2026-12-12 05:42 UTC.
+HEAD `2ff6c0943` - master - Generated 2026-12-14 17:37 UTC.
 
 Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pixel-normal.html`, `PERF-DASHBOARD.md`, `FLAG-SPRAWL-AUDIT.md`.
 
@@ -10,11 +10,11 @@ Sibling views: `perf-dashboard.html`, `estimation-dashboard.html`, `testsuite-pi
 - Upstream testsuite: 5,729/7,776 stock-passing (73.7%) on normal (-O0)
 - Ecosystem readiness: 0/71 pkgs PASS, 0/9 apps PASS (flagship 10/10 probes pass; stackage 568 cells PENDING)
 - TODO: 147 / 196 (75.0% [x]); flags: 147 permanent, 0 slated for retirement
-- Fleet: 332 commits / 24h; 11 worktrees tracked
+- Fleet: 171 commits / 24h; 352 worktrees tracked
 
 ## Commit Velocity (Hourly)
 
-Last 24h: 332 commits; 7d: 1817; 14d: 2928; 28d: 4196; 56d: 7329; Since 2026-08-20: 10,779 commits; peak 203/hr at 2026-09-21T20.
+Last 24h: 171 commits; 7d: 1471; 14d: 2918; 28d: 4533; 56d: 6560; Since 2026-08-20: 11,186 commits; peak 203/hr at 2026-09-21T20.
 
 
 ## Tracks (Engine % | Prod ghc and Corpus %)
@@ -144,42 +144,42 @@ Capacity and priority: P0 unblockers: 12 slices (11 IN_FLIGHT, 1 READY_PARALLEL)
 
 ## Recent master Landings
 
-- `7cfe8e1a4` 2026-12-12 11:20 [RTS] rts: compact frozen array/bytearray carriers, weld closureSize cells, pinned contents, fannkuch pad lanes (w297-p03)
-- `79de23859` 2026-12-12 11:57 [CONSOLIDATION] w297-g04: qualified Foldable.foldl' for GHC 9.8.4 + 9.14 dual compat
-- `822a9e015` 2026-12-12 12:15 [STACKAGE] w297-g02: wire exe:ghc --boot-archive library door (alpha-rename jstg decode, no-entry boot jar, -c library mode)
-- `888d65fb6` 2026-12-12 11:52 [GEN] fix(mstg): bridge alpha-renames shadowed locals, accept zero-width ctor fields, scope primop lit check to uniform lanes (w297-g01)
-- `d19b2edaa` 2026-12-12 12:24 [GEN] w297-g03: boot207 JVM lowering to 207/207 HotSpot-verified jar
-- `78fd2764d` 2026-12-12 12:17 [GEN] w297-e01: harden MstgOpt pipeline over 207 boot modules
-- `a5eb34b5f` 2026-12-12 11:36 [GEN] w297-g05: harden pure JVM backend seam (entry-once, uniform target, flag refusals)
-- `b34f48aa7` 2026-12-12 11:31 [PIXEL] fix(pixel): admit rc=3 process/misc foreign rows and strip dead Throwable regions (w297-p04)
-- `29fff9ea0` 2026-12-12 11:20 [GEN] w297-p02: stage valid libdir, admit strict .lhs sources (T24544 shares libdir lane)
-- `1e93a0277` 2026-12-12 11:17 [PIXEL] pixel w297: add missing closure units to closure-archive (heap/os-string/transformers/TH/Mem/Monad/Parser.String)
-- `569a6ffa4` 2026-12-12 10:50 [GEN] fix(pureth): expand pattern splices, defer non-integer splices/custom quoters (w296-p02)
-- `2eeb30354` 2026-12-12 10:51 [RTS] fix(rts): include nix-store glibc sibling libm.so.6 and strerror rows on Linux
-- `ddc679936` 2026-12-12 10:49 [PERF] docs(AGENTS.md): lock Goal 0037 production cutover ladder (207 boot-archive -> Pixel/Perf -> delete jvm/compiler/)
-- `f79974e6c` 2026-12-12 10:44 [GEN] fix(compiler): strict resolved-target dispatch across link, pipeline, driver, ghcd (w296-g03)
-- `655794068` 2026-12-12 10:43 [PIXEL] remote-preflight: ignore test_pixel_* unittest names when inferring pixel capability
-- `f0b0c8591` 2026-12-12 10:19 [RTS] fix(rts): add nix-store sibling fallback to pty/dlopen candidates (w296-p04)
-- `0c25a230d` 2026-12-12 10:12 [RTS] fix(rts): wire top closure-archive POSIX refusals via PosixLibcLookup/FFM (w296-p04)
-- `6fcf38e4b` 2026-12-12 10:30 [MULTIBACKEND] w296-g02: refuse duplicate LLVM symbols and duplicate CIL members
-- `3fe2ea726` 2026-12-12 10:27 [GEN] w296-g01: harden JVM emission totality (access flags, special methods, primop inventories)
-- `0dc91e268` 2026-12-12 10:20 [PERF] perf(w296-e03): widen IntWord compares/shifts, stream strict bounds, counted unroll trips
-- `82fa8e433` 2026-12-12 10:20 [GEN] w296-e01: signed fast paths for unsigned worker divmod, quotRem guard merge, spine-through-let
-- `9db7f6d0f` 2026-12-12 10:19 [GEN] w296-p03: wire strlen/utf8/fps_*/sbs_elem_index refusal lanes
-- `b0cef5b67` 2026-12-12 10:15 [GEN] fix(compiler): normalize six known static data labels before admission (w296-p06)
-- `712ea14fc` 2026-12-12 10:13 [RTS] fix(rts): barrier-classify non-return frames, complete Float cube, admit heap carriers (w296-p08)
-- `77ce95247` 2026-12-12 10:13 [PERF] perf(w296-e02): tier HOF/constructor/wrapper specialization budgets
-- `5e45cf0a1` 2026-12-12 10:11 [RTS] fix(rts): copy frozen pinned ByteArray payloads into compact regions (w296-p05)
-- `bb45e9ff3` 2026-12-12 08:43 [RTS] fix(rts): chase settled lazy ForeignPtr finalizer spines in drain (w295-p02)
-- `e97301a62` 2026-12-12 08:58 [PERF] perf(w295-e01): cut Graal CAS-emit and BigNat divmod/Show overhead
-- `63074c448` 2026-12-12 07:30 [RTS] fix(rts): publish errno on Directory/Process -1 legs, strict UTF-8 decode (w294-p06)
-- `7aee828e4` 2026-12-12 07:52 [RTS] fix(rts): raise CompactionFailed on mutable/pinned compact adds; measure Pap/Array/ByteArray closureSize (w294-p05)
-- `de0f6be3a` 2026-12-12 09:10 [CONSOLIDATION] w295-g02: byte-measure DAP cond gates and source paths, cap digit folds, validate tools/call nested schema, refuse wrapped epoch tokens
-- `61b62aba2` 2026-12-12 09:08 [GEN] w294-g04: harden GreenCst commutation, cache tags, diagnostics JSONL
-- `b9d879f11` 2026-12-12 08:47 [RTS] rts: OS-aware libc/libm lookup for Linux (w294-p01)
-- `58a35d122` 2026-12-12 08:45 [CAS/IR] w295-g01: frame SCC digests, byte-frame boot epoch, unify -i epoch spellings, charge symbol rows
-- `d2d6cb688` 2026-12-12 08:42 [CAS/IR] w295-p04: fail-closed ForeignPtr speculation, unpack kind gate, case-insensitive JarAsm metadata screening
-- `853588acf` 2026-12-12 08:41 [RTS] w295-p03: pinned RtsFlags shapes, profiling arming, monad thunk carrier fix
+- `2ff6c0943` 2026-12-14 16:40 [PIXEL] Record verified Pixel integration and the three-host normal sweep scope
+- `8aa4fd078` 2026-12-14 16:40 [CAS/IR] Pin the StablePtr cast round-trip fixture to its Int payload
+- `e0ea1fcb0` 2026-12-14 16:14 [GEN] Preserve pointer bytes and require registered StablePtr identity in pure JVM code
+- `f29fe7f09` 2026-12-14 15:45 [GEN] Run checked double-colon compile recipes with the original exit-status comparison
+- `961eebcb6` 2026-12-14 15:42 [GEN] Use the installed CPP environment and require the final putStrLn byte for T4442
+- `20d8d3430` 2026-12-14 15:42 [GEN] Protect boot inputs and their hardlinks before no-link archive publication
+- `1cd2bcfca` 2026-12-14 15:35 [GEN] Load production no-link roots in one pinned GHC graph and verify each archive closure
+- `1a45c2995` 2026-12-14 15:29 [PIXEL] Record installed Pixel reruns and bounded weak-pass failure
+- `c49a8d531` 2026-12-14 15:29 [GEN] Check the implicit link request before GHC resolves the main source
+- `511f5d59f` 2026-12-14 15:28 [GEN] Lower minusAddr# through checked carriers and allow live pointers against null
+- `5709a0f99` 2026-12-14 15:06 [GEN] Match the native callback test's executable basename and require silent ExitFailure
+- `de6c60a39` 2026-12-14 14:37 [GEN] Run pinned CorePrep count recipes with checked compiler and grep exit status
+- `a65f9e2b3` 2026-12-14 14:34 [CAS/IR] Encode GHCD-HI headers in UTF-8 before hashing and rendering
+- `e3154785e` 2026-12-14 14:33 [GEN] Leave source byte validation to pinned GHC and key warm inputs by exact content
+- `736d50d00` 2026-12-14 14:04 [PIXEL] Accept inert C99 dialect options for Haskell-only Pixel compilations
+- `ea835a17b` 2026-12-14 13:52 [PIXEL] Record pinned callback failure semantics and installed Pixel results
+- `9f667aa98` 2026-12-14 13:48 [GEN] Match GHC disasterHandler for IO failures during exception reporting
+- `0f005f32c` 2026-12-14 13:10 [PIXEL] Describe renderer retention and record installed Pixel evidence for 39166dda5
+- `b85448dae` 2026-12-14 13:08 [GEN] Schedule Haskell exception rendering with rooted continuations and scoped replay
+- `01292b092` 2026-12-14 13:08 [GEN] Keep the Haskell exception renderer reachable through metadata pruning
+- `c4ce15e17` 2026-12-14 12:48 [GEN] Keep the optional Haskell exception renderer in the independent pruning reference
+- `83c3c4139` 2026-12-14 12:12 [PIXEL] Record installed replay and Pixel evidence separately from the next candidate
+- `5de7704e4` 2026-12-14 12:11 [GEN] Run pinned compile-only layout recipes after validating every target header
+- `39166dda5` 2026-12-14 12:06 [GEN] Fix dynword115 ffi019 variant and route T1679 via combined boot
+- `543186b92` 2026-12-14 12:08 [GEN] Preserve live continuation dependencies without rooting dead weak keys
+- `50b0e0bc5` 2026-12-14 12:03 [GEN] Let pinned GHC report real make roots and announce verified implicit links
+- `e94c6fbdb` 2026-12-14 11:50 [GEN] Compare canonical source identity for duplicate modules in --make discovery
+- `3f99bf0c0` 2026-12-14 11:48 [GEN] Keep weak-operation probe results separate from the unittest runner
+- `eeeb10a5f` 2026-12-14 11:46 [GEN] Select executable capture for export replay and distinguish library STG from a closed entry
+- `25e831210` 2026-12-14 11:29 [GEN] Use combined boot closure for exportcode260 ffi016 triad
+- `2b7660c1b` 2026-12-14 11:28 [GEN] Run retained capture replays on the preflighted installed ghc
+- `f29479f1d` 2026-12-14 11:29 [GEN] Select existing entries in STG replay checks and type the multi-module IO main
+- `1ad1ec518` 2026-12-14 11:25 [PIXEL] Document pinned STG output and record the installed Pixel checks
+- `f7772c250` 2026-12-14 10:56 [GEN] Keep unittest dispatch intact for both export capture suites
+- `9f7b4eadd` 2026-12-14 10:55 [CAS/IR] Use case guards on the standalone final STG path
+- `204c71fe6` 2026-12-14 10:53 [GEN] Pin signed int64 adjustor lane to production REP_INT
 
 ## Dependency Graph
 
@@ -260,37 +260,37 @@ flowchart LR
 
 ## Estimated Timeline (Gantt)
 
-Est. makespan: 35.1h (done ~2026-12-13 16:47 UTC); total work: 105.2h; effective parallelism: 3.0x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
+Est. makespan: 35.1h (done ~2026-12-16 04:42 UTC); total work: 105.2h; effective parallelism: 3.0x; model: 12 Local L/M, 1 Build Lock, 3 Remote -j8.
 
 Estimate calibration: 0.62x median actual/est over 295 samples (MAE 26.7m); calibrated ETA ~21.6h; P50 (nominal) ETA ~35.1h / P80 (conservative) ETA ~62.7h (80th-pct ratio 1.10x).
 
-- testsuite-pixel/pixel:temurin-jar: -248h42m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
+- testsuite-pixel/pixel:temurin-jar: -308h37m -> +0h05m on Local-1 [P0 M 139m (raw 240m · M 0.58x)]
 - unified-ghc-single-binary/unified:fold-ghcd-into-ghc: +0h00m -> +1h09m on Local-10 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-dotnet: -248h12m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-llvm: -248h12m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
-- mstg-multibackend/mb-wasmgc: -248h12m -> +0h05m on Local-2 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-dotnet: -308h07m -> +0h05m on Local-11 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-llvm: -308h07m -> +0h05m on Local-12 [P0 M 69m (raw 120m · M 0.58x)]
+- mstg-multibackend/mb-wasmgc: -308h07m -> +0h05m on Local-2 [P0 M 69m (raw 120m · M 0.58x)]
 - jvm-performance/perf-bisect-graal-2x: +0h00m -> +1h09m on Local-3 [P0 M 69m (raw 120m · M 0.58x)]
 - ghcd-daemon/ghcd-live-pixel-warm: +0h00m -> +0h35m on Local-4 [P0 M 35m (raw 60m · M 0.58x)]
 - toolchain-liblink-alpha1/alpha1-full-build: +0h00m -> +0h52m on Local-5 [P1 M 52m (raw 90m · M 0.58x)]
-- perf-parity-100pct/perf:nofib-118-coverage: -238h12m -> +0h05m on Local-6 [P2 M 87m (raw 150m · M 0.58x)]
-- perf-parity-100pct/perf:suite37-warm-temurin: -238h42m -> +0h05m on Local-7 [P2 M 139m (raw 240m · M 0.58x)]
-- closed-loop-remediation/rem-p2-perf-sub2x: -248h12m -> +0h05m on Local-8 [P2 M 23m (raw 40m · M 0.58x)]
-- closed-loop-remediation/rem-p3-pixel-clusters: -248h12m -> +0h05m on Local-9 [P2 M 20m (raw 35m · M 0.58x)]
-- testsuite-pixel/pixel:ghc-ng-llvm: -242h42m -> +0h05m on Remote-1 [P0 X 150m]
-- testsuite-pixel/pixel:ghc-ng-ncg: -242h42m -> +0h05m on Remote-2 [P0 X 120m]
-- testsuite-pixel/pixel:stock: -255h42m -> +0h05m on Remote-3 [P0 X 60m]
+- perf-parity-100pct/perf:nofib-118-coverage: -298h07m -> +0h05m on Local-6 [P2 M 87m (raw 150m · M 0.58x)]
+- perf-parity-100pct/perf:suite37-warm-temurin: -298h37m -> +0h05m on Local-7 [P2 M 139m (raw 240m · M 0.58x)]
+- closed-loop-remediation/rem-p2-perf-sub2x: -308h07m -> +0h05m on Local-8 [P2 M 23m (raw 40m · M 0.58x)]
+- closed-loop-remediation/rem-p3-pixel-clusters: -308h07m -> +0h05m on Local-9 [P2 M 20m (raw 35m · M 0.58x)]
+- testsuite-pixel/pixel:ghc-ng-llvm: -302h37m -> +0h05m on Remote-1 [P0 X 150m]
+- testsuite-pixel/pixel:ghc-ng-ncg: -302h37m -> +0h05m on Remote-2 [P0 X 120m]
+- testsuite-pixel/pixel:stock: -315h37m -> +0h05m on Remote-3 [P0 X 60m]
 - flagship-apps/flagship:alex: +0h20m -> +1h12m on Local-9 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:happy: +0h23m -> +1h15m on Local-8 [P1 M 52m (raw 90m · M 0.58x)]
 - flagship-apps/flagship:hscolour: +0h35m -> +1h27m on Local-4 [P1 M 52m (raw 90m · M 0.58x)]
 - release-distribution/dist-flake-nix-source-builds: +0h52m -> +1h59m on Local-5 [P2 L 67m (raw 90m · L 0.74x)]
-- testsuite-pixel/pixel:stock-stable-ghc: -255h42m -> +0h05m on Remote-3 [P0 X 60m]
+- testsuite-pixel/pixel:stock-stable-ghc: -315h37m -> +0h05m on Remote-3 [P0 X 60m]
 - perf-parity-100pct/perf:compiler-self-perf: +1h09m -> +2h01m on Local-10 [P2 M 52m (raw 90m · M 0.58x)]
 - release-distribution/dist-curl-sh-installer: +1h09m -> +1h44m on Local-11 [P2 M 35m (raw 60m · M 0.58x)]
 - release-distribution/dist-flake-nix-static-prebuilds: +1h09m -> +1h44m on Local-12 [P2 M 35m (raw 60m · M 0.58x)]
 - perf-parity-100pct/perf:nofib-118-sub2x: +1h27m -> +4h20m on Local-2 [P2 M 173m (raw 300m · M 0.58x)]
-- stackage-conformance/stackage-l0-core-71: -248h12m -> +0h05m on Remote-2 [P2 X 90m] [critical]
-- perf-parity-100pct/perf:cold-startup-aot: -238h12m -> +0h05m on Remote-3 [P2 X 120m]
-- perf-parity-100pct/perf:suite37-warm-graal: -238h12m -> +0h05m on Remote-1 [P2 X 120m]
+- stackage-conformance/stackage-l0-core-71: -308h07m -> +0h05m on Remote-2 [P2 X 90m] [critical]
+- perf-parity-100pct/perf:cold-startup-aot: -298h07m -> +0h05m on Remote-3 [P2 X 120m]
+- perf-parity-100pct/perf:suite37-warm-graal: -298h07m -> +0h05m on Remote-1 [P2 X 120m]
 - unified-ghc-single-binary/unified:haskell-jvm-backend: +3h30m -> +9h30m on Remote-2 [P0 X 360m]
 - testsuite-pixel/pixel:clr: +4h00m -> +8h00m on Remote-3 [P0 X 240m]
 - testsuite-pixel/pixel:wasmgc: +4h30m -> +8h30m on Remote-1 [P0 X 240m]
@@ -312,54 +312,51 @@ Estimate calibration: 0.62x median actual/est over 295 samples (MAE 26.7m); cali
 
 ## Recent master Landings
 
-- `7cfe8e1a4` 2026-12-12 11:20 [RTS] rts: compact frozen array/bytearray carriers, weld closureSize cells, pinned contents, fannkuch pad lanes (w297-p03)
-- `79de23859` 2026-12-12 11:57 [CONSOLIDATION] w297-g04: qualified Foldable.foldl' for GHC 9.8.4 + 9.14 dual compat
-- `822a9e015` 2026-12-12 12:15 [STACKAGE] w297-g02: wire exe:ghc --boot-archive library door (alpha-rename jstg decode, no-entry boot jar, -c library mode)
-- `888d65fb6` 2026-12-12 11:52 [GEN] fix(mstg): bridge alpha-renames shadowed locals, accept zero-width ctor fields, scope primop lit check to uniform lanes (w297-g01)
-- `d19b2edaa` 2026-12-12 12:24 [GEN] w297-g03: boot207 JVM lowering to 207/207 HotSpot-verified jar
-- `78fd2764d` 2026-12-12 12:17 [GEN] w297-e01: harden MstgOpt pipeline over 207 boot modules
-- `a5eb34b5f` 2026-12-12 11:36 [GEN] w297-g05: harden pure JVM backend seam (entry-once, uniform target, flag refusals)
-- `b34f48aa7` 2026-12-12 11:31 [PIXEL] fix(pixel): admit rc=3 process/misc foreign rows and strip dead Throwable regions (w297-p04)
-- `29fff9ea0` 2026-12-12 11:20 [GEN] w297-p02: stage valid libdir, admit strict .lhs sources (T24544 shares libdir lane)
-- `1e93a0277` 2026-12-12 11:17 [PIXEL] pixel w297: add missing closure units to closure-archive (heap/os-string/transformers/TH/Mem/Monad/Parser.String)
-- `569a6ffa4` 2026-12-12 10:50 [GEN] fix(pureth): expand pattern splices, defer non-integer splices/custom quoters (w296-p02)
-- `2eeb30354` 2026-12-12 10:51 [RTS] fix(rts): include nix-store glibc sibling libm.so.6 and strerror rows on Linux
-- `ddc679936` 2026-12-12 10:49 [PERF] docs(AGENTS.md): lock Goal 0037 production cutover ladder (207 boot-archive -> Pixel/Perf -> delete jvm/compiler/)
-- `f79974e6c` 2026-12-12 10:44 [GEN] fix(compiler): strict resolved-target dispatch across link, pipeline, driver, ghcd (w296-g03)
-- `655794068` 2026-12-12 10:43 [PIXEL] remote-preflight: ignore test_pixel_* unittest names when inferring pixel capability
-- `f0b0c8591` 2026-12-12 10:19 [RTS] fix(rts): add nix-store sibling fallback to pty/dlopen candidates (w296-p04)
-- `0c25a230d` 2026-12-12 10:12 [RTS] fix(rts): wire top closure-archive POSIX refusals via PosixLibcLookup/FFM (w296-p04)
-- `6fcf38e4b` 2026-12-12 10:30 [MULTIBACKEND] w296-g02: refuse duplicate LLVM symbols and duplicate CIL members
-- `3fe2ea726` 2026-12-12 10:27 [GEN] w296-g01: harden JVM emission totality (access flags, special methods, primop inventories)
-- `0dc91e268` 2026-12-12 10:20 [PERF] perf(w296-e03): widen IntWord compares/shifts, stream strict bounds, counted unroll trips
-- `82fa8e433` 2026-12-12 10:20 [GEN] w296-e01: signed fast paths for unsigned worker divmod, quotRem guard merge, spine-through-let
-- `9db7f6d0f` 2026-12-12 10:19 [GEN] w296-p03: wire strlen/utf8/fps_*/sbs_elem_index refusal lanes
-- `b0cef5b67` 2026-12-12 10:15 [GEN] fix(compiler): normalize six known static data labels before admission (w296-p06)
-- `712ea14fc` 2026-12-12 10:13 [RTS] fix(rts): barrier-classify non-return frames, complete Float cube, admit heap carriers (w296-p08)
-- `77ce95247` 2026-12-12 10:13 [PERF] perf(w296-e02): tier HOF/constructor/wrapper specialization budgets
-- `5e45cf0a1` 2026-12-12 10:11 [RTS] fix(rts): copy frozen pinned ByteArray payloads into compact regions (w296-p05)
-- `bb45e9ff3` 2026-12-12 08:43 [RTS] fix(rts): chase settled lazy ForeignPtr finalizer spines in drain (w295-p02)
-- `e97301a62` 2026-12-12 08:58 [PERF] perf(w295-e01): cut Graal CAS-emit and BigNat divmod/Show overhead
-- `63074c448` 2026-12-12 07:30 [RTS] fix(rts): publish errno on Directory/Process -1 legs, strict UTF-8 decode (w294-p06)
-- `7aee828e4` 2026-12-12 07:52 [RTS] fix(rts): raise CompactionFailed on mutable/pinned compact adds; measure Pap/Array/ByteArray closureSize (w294-p05)
-- `de0f6be3a` 2026-12-12 09:10 [CONSOLIDATION] w295-g02: byte-measure DAP cond gates and source paths, cap digit folds, validate tools/call nested schema, refuse wrapped epoch tokens
-- `61b62aba2` 2026-12-12 09:08 [GEN] w294-g04: harden GreenCst commutation, cache tags, diagnostics JSONL
-- `b9d879f11` 2026-12-12 08:47 [RTS] rts: OS-aware libc/libm lookup for Linux (w294-p01)
-- `58a35d122` 2026-12-12 08:45 [CAS/IR] w295-g01: frame SCC digests, byte-frame boot epoch, unify -i epoch spellings, charge symbol rows
-- `d2d6cb688` 2026-12-12 08:42 [CAS/IR] w295-p04: fail-closed ForeignPtr speculation, unpack kind gate, case-insensitive JarAsm metadata screening
-- `853588acf` 2026-12-12 08:41 [RTS] w295-p03: pinned RtsFlags shapes, profiling arming, monad thunk carrier fix
+- `2ff6c0943` 2026-12-14 16:40 [PIXEL] Record verified Pixel integration and the three-host normal sweep scope
+- `8aa4fd078` 2026-12-14 16:40 [CAS/IR] Pin the StablePtr cast round-trip fixture to its Int payload
+- `e0ea1fcb0` 2026-12-14 16:14 [GEN] Preserve pointer bytes and require registered StablePtr identity in pure JVM code
+- `f29fe7f09` 2026-12-14 15:45 [GEN] Run checked double-colon compile recipes with the original exit-status comparison
+- `961eebcb6` 2026-12-14 15:42 [GEN] Use the installed CPP environment and require the final putStrLn byte for T4442
+- `20d8d3430` 2026-12-14 15:42 [GEN] Protect boot inputs and their hardlinks before no-link archive publication
+- `1cd2bcfca` 2026-12-14 15:35 [GEN] Load production no-link roots in one pinned GHC graph and verify each archive closure
+- `1a45c2995` 2026-12-14 15:29 [PIXEL] Record installed Pixel reruns and bounded weak-pass failure
+- `c49a8d531` 2026-12-14 15:29 [GEN] Check the implicit link request before GHC resolves the main source
+- `511f5d59f` 2026-12-14 15:28 [GEN] Lower minusAddr# through checked carriers and allow live pointers against null
+- `5709a0f99` 2026-12-14 15:06 [GEN] Match the native callback test's executable basename and require silent ExitFailure
+- `de6c60a39` 2026-12-14 14:37 [GEN] Run pinned CorePrep count recipes with checked compiler and grep exit status
+- `a65f9e2b3` 2026-12-14 14:34 [CAS/IR] Encode GHCD-HI headers in UTF-8 before hashing and rendering
+- `e3154785e` 2026-12-14 14:33 [GEN] Leave source byte validation to pinned GHC and key warm inputs by exact content
+- `736d50d00` 2026-12-14 14:04 [PIXEL] Accept inert C99 dialect options for Haskell-only Pixel compilations
+- `ea835a17b` 2026-12-14 13:52 [PIXEL] Record pinned callback failure semantics and installed Pixel results
+- `9f667aa98` 2026-12-14 13:48 [GEN] Match GHC disasterHandler for IO failures during exception reporting
+- `0f005f32c` 2026-12-14 13:10 [PIXEL] Describe renderer retention and record installed Pixel evidence for 39166dda5
+- `b85448dae` 2026-12-14 13:08 [GEN] Schedule Haskell exception rendering with rooted continuations and scoped replay
+- `01292b092` 2026-12-14 13:08 [GEN] Keep the Haskell exception renderer reachable through metadata pruning
+- `c4ce15e17` 2026-12-14 12:48 [GEN] Keep the optional Haskell exception renderer in the independent pruning reference
+- `83c3c4139` 2026-12-14 12:12 [PIXEL] Record installed replay and Pixel evidence separately from the next candidate
+- `5de7704e4` 2026-12-14 12:11 [GEN] Run pinned compile-only layout recipes after validating every target header
+- `39166dda5` 2026-12-14 12:06 [GEN] Fix dynword115 ffi019 variant and route T1679 via combined boot
+- `543186b92` 2026-12-14 12:08 [GEN] Preserve live continuation dependencies without rooting dead weak keys
+- `50b0e0bc5` 2026-12-14 12:03 [GEN] Let pinned GHC report real make roots and announce verified implicit links
+- `e94c6fbdb` 2026-12-14 11:50 [GEN] Compare canonical source identity for duplicate modules in --make discovery
+- `3f99bf0c0` 2026-12-14 11:48 [GEN] Keep weak-operation probe results separate from the unittest runner
+- `eeeb10a5f` 2026-12-14 11:46 [GEN] Select executable capture for export replay and distinguish library STG from a closed entry
+- `25e831210` 2026-12-14 11:29 [GEN] Use combined boot closure for exportcode260 ffi016 triad
+- `2b7660c1b` 2026-12-14 11:28 [GEN] Run retained capture replays on the preflighted installed ghc
+- `f29479f1d` 2026-12-14 11:29 [GEN] Select existing entries in STG replay checks and type the multi-module IO main
+- `1ad1ec518` 2026-12-14 11:25 [PIXEL] Document pinned STG output and record the installed Pixel checks
+- `f7772c250` 2026-12-14 10:56 [GEN] Keep unittest dispatch intact for both export capture suites
+- `9f7b4eadd` 2026-12-14 10:55 [CAS/IR] Use case guards on the standalone final STG path
+- `204c71fe6` 2026-12-14 10:53 [GEN] Pin signed int64 adjustor lane to production REP_INT
 
 ## Remote Hosts
 
 - aarch64-darwin-1.lan: idle - reachable, queue idle
-- aarch64-darwin-3.lan: active - -c "import os,shutil,subprocess,sys\ndef _nix_ok():\n  try:\n  import shutil as _sh\n  if not (os.path.isfile('flake.nix
+- aarch64-darwin-3.lan: idle - reachable, queue idle
 - aarch64-darwin-4.lan: idle - reachable, queue idle
 - aarch64-darwin-5.lan: idle - reachable, queue idle
 
 ## Remote Build Queue
 
-Running 3, queued 0, done 4, failed 16, cancelled 0.
-- job-1915: [P1] pixel-temurin-jar-normal-shard-1-3-d19b2edaa on aarch64-darwin-5.lan: running
-- job-1916: [P1] pixel-temurin-jar-normal-shard-2-3-d19b2edaa on aarch64-darwin-4.lan: running
-- job-1917: [P1] pixel-temurin-jar-normal-shard-3-3-d19b2edaa on aarch64-darwin-3.lan: running
+Running 0, queued 0, done 1, failed 19, cancelled 0.
 
