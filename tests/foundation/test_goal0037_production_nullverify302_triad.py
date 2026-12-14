@@ -3,9 +3,9 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Goal 0037 nullverify302: minusAddr# against nullPtr.
 
-Regression: pinned primops T4442, compiled -cpp with the rts include
-that provides MachDeps.h (and ghcautoconf.h), matches the pinned stdout
-golden line for line. The pre-fix run printed Addr# mismatches and then
+Regression: pinned primops T4442, compiled using its CPP pragma and the
+installed library paths, matches the pinned stdout plus the linefeed
+from the final putStrLn. The pre-fix run printed Addr# mismatches and then
 ClassCastException, casting StablePtr to Addr.
 
 Positive (+): pinned ffi T2917a stays silent (allocaBytes/alloca
@@ -23,7 +23,6 @@ from pathlib import Path
 from tests.foundation.test_goal0037_production_installedcold78_triad import InstalledCompilerFixture
 
 RAW = Path("/nix/store/7kh082xaxd67nih90lmwzgi9xn9bikg0-ghc-9.14.1-raw-src")
-ORACLE_LIB = Path("/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib")
 LIVE = """{-# LANGUAGE ScopedTypeVariables #-}
 module Main where
 import Foreign
@@ -78,23 +77,12 @@ class NullVerify302Triad(InstalledCompilerFixture):
             self.skipTest("set GHC_SRC to the pinned GHC 9.14.1 tree")
         return root
 
-    def rts_include(self):
-        for root in ((self.libexec / "lib").resolve(), ORACLE_LIB):
-            if not root.is_dir():
-                continue
-            for hit in sorted(root.glob("*/rts-*/include/MachDeps.h")):
-                if (hit.parent / "ghcautoconf.h").is_file():
-                    return hit.parent
-        self.skipTest("rts include with MachDeps.h and ghcautoconf.h not found")
-
-    def run_hs(self, name, src, cpp=False):
+    def run_hs(self, name, src):
         land = self.cwd / name
         land.mkdir()
         (land / "Main.hs").write_text(src, encoding="utf-8")
         args = ["--make", "--target=jvm", "--rts-abi=production", "--boot-jar", str(self.boot()),
                 "--entry", "main", "-o", name + ".jar"]
-        if cpp:
-            args += ["-cpp", "-I" + str(self.rts_include())]
         args.append("Main.hs")
         self.compile(self.ghc, args, name + ".jar", land)
         return self.run_jar(land / (name + ".jar"))
@@ -104,13 +92,15 @@ class NullVerify302Triad(InstalledCompilerFixture):
         golden = src.with_suffix(".stdout")
         if not src.is_file() or not golden.is_file():
             self.skipTest("pinned T4442.hs/.stdout missing")
-        res = self.run_hs("t4442", src.read_text(encoding="utf-8"), cpp=True)
+        res = self.run_hs("t4442", src.read_text(encoding="utf-8"))
         blob = res.stdout + res.stderr
         self.assertNotIn(b"ClassCast", blob)
         self.assertNotIn(b"actual val", res.stdout)
         self.assertEqual(res.returncode, 0, blob[-2000:])
         self.assertEqual(res.stderr, b"")
-        self.assertEqual(res.stdout, golden.read_bytes())
+        # The golden stops at the final #. The source uses putStrLn.
+        self.assertTrue(golden.read_bytes().endswith(b"Double#"))
+        self.assertEqual(res.stdout, golden.read_bytes() + b"\n")
 
     def test_positive_t2917a_stable_and_signed_offsets(self):
         src = self.tree() / "testsuite/tests/ffi/should_run/T2917a.hs"
