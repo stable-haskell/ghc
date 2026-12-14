@@ -107,6 +107,7 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   isEOF, stdin, stdout, stderr, hPutStr, hClose, openBinaryTempFile)
 
 import GHC.Version (cProjectVersion)
+import GHC.Utils.Encoding (utf8DecodeByteString)
 #if __GLASGOW_HASKELL__ >= 914
 import qualified GHC.Driver.CheckedCompanion as Companion
 import GHC.Driver.MstgCapture (CaptureMode (..), captureWith)
@@ -257,8 +258,8 @@ import DaemonWarmCache (WarmCache, checkWarmCacheEpochQ, newWarmCache,
                         planWarmRecompile, planWarmRecompileForEpochQ,
                         planWarmRecompileForEpochQG,
                         validQuerySeal, warmCacheGeneration, warmCacheQuery)
-import IncrementalChecker (Decl (..), SigStatus (..), abiFingerprint,
-                               buildModGraph, contentFingerprint,
+import IncrementalChecker (Decl (..), Hash256 (..), HSig (..), SigStatus (..),
+                               abiFingerprint, buildModGraph, contentFingerprint,
                                multiDirtyModules)
 import GhcdDapJson (Json)
 import qualified GhcdDapJson as DapJson
@@ -3868,17 +3869,72 @@ topBindersOf srcLines = dedupSortedMain (sort
     isBinderWord [] = False
     isBinderChar c = isAlphaNum c || c == '_' || c == '\''
 
+-- Note [Haskell source bytes reach GHC undecoded]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'utf8ToString' is the strict @.bmstg@ string codec. 'readModInfo'
+-- and the warm-cache door use it only as a non-authoritative hint
+-- (module header, imports, binders, ABI rows). Treating an ordinary
+-- @.hs@ comment with that codec refused the file before the pinned
+-- frontend: haddockC011 carries a literal 0xF6 inside a @--@ comment,
+-- and the 4-byte lead check reports
+-- @invalid UTF-8 continuation in .bmstg, want: 4-byte-1@.
+--
+-- Hint text is that strict decoding when it succeeds. When it does
+-- not, the hint is 'utf8DecodeByteString' on a logical slice of the
+-- same bytes with three trailing NUL sentinels. 'B.take' of the
+-- original length shares the padded ForeignPtr ('bytestring' shortens
+-- the length and does not copy), which is the room 'utf8DecodeChar#'
+-- needs: it peeks up to three bytes past a truncated lead with no
+-- bounds check. Pinned 'stringBufferFromByteString' appends the same
+-- three NULs. A bad sequence becomes NUL and decoding continues,
+-- so one bad comment byte leaves a later UTF-8 module name, import,
+-- or binder as the characters in the source. A whole-buffer Latin-1
+-- view does not: it splits every later multibyte character.
+--
+-- Neither view is the program. @--make@ and the warm daemon still
+-- pass the path to pinned GHC, which alone accepts or rejects the
+-- source. The hint is not a cache key. A valid UTF-8 file keeps
+-- 'contentFingerprint' of that decoding, so its historical key is
+-- unchanged. Bytes that fail the codec hash as the raw buffer under
+-- the same @"CONTENT\0"@ domain, via the 32-byte SHA-256 digest, so
+-- they stay distinct from the UTF-8 decoding of those bytes.
+-- See Note [Haskell source bytes reach GHC undecoded].
+
+-- | Hint text for one source buffer. See Note
+-- [Haskell source bytes reach GHC undecoded].
+sourceHintText :: B.ByteString -> String
+sourceHintText bs = case utf8ToString bs of
+  Right txt -> txt
+  Left _ ->
+    let n = B.length bs
+        padded = B.append bs (B.pack [0, 0, 0])
+    in utf8DecodeByteString (B.take n padded)
+
+-- | Warm-cache content key of one source buffer. See Note
+-- [Haskell source bytes reach GHC undecoded].
+sourceContentKey :: B.ByteString -> HSig
+sourceContentKey bs = case utf8ToString bs of
+  Right txt -> contentFingerprint txt
+  Left _ ->
+    HSig (digestHash (sha256 (B.append (B8.pack "CONTENT\0") bs)))
+
+-- | Four big-endian words from a 32-byte SHA-256 digest.
+digestHash :: B.ByteString -> Hash256
+digestHash dig = Hash256 (word 0) (word 8) (word 16) (word 24)
+  where
+    word i =
+      B.foldl' (\acc b -> acc * 256 + fromIntegral b) (0 :: Word64)
+        (B.take 8 (B.drop i dig))
+
 readModInfo :: FilePath -> IO (Either String ModInfo)
 readModInfo path = do
   r <- try (B.readFile path) :: IO (Either SomeException B.ByteString)
   pure $ case r of
     Left e -> Left ("cannot read " ++ path ++ ": " ++ show e)
-    Right bs -> case utf8ToString bs of
-      Left e -> Left (path ++ ": " ++ e)
-      Right txt ->
-        let srcLines = map unBird (lines txt)
-        in Right (ModInfo (headerModuleOf srcLines path) path (importsOf srcLines)
-                    (topBindersOf srcLines))
+    Right bs ->
+      let srcLines = map unBird (lines (sourceHintText bs))
+      in Right (ModInfo (headerModuleOf srcLines path) path (importsOf srcLines)
+                  (topBindersOf srcLines))
 
 -- | First @\<dir\>/\<Mod\/Path\>.hs@ (then @.lhs@) for a module name.
 resolveMakeImport :: [FilePath] -> String -> IO (Maybe FilePath)
@@ -4909,22 +4965,21 @@ warmCompile artifacts startupFp mtarget files cache = do
   case discovered of
     Left e -> pure ([singleLine ("error: " ++ e)], cache)
     Right (topo, byName) -> do
-      texts <- mapM (\i -> (\t -> (i, t)) <$> readTextOk (modPath i)) topo
-      case [e | (_i, Left e) <- texts] of
+      -- See Note [Haskell source bytes reach GHC undecoded].
+      raws <- mapM (\i -> (\b -> (i, b)) <$> readSourceBytes (modPath i)) topo
+      case [e | (_i, Left e) <- raws] of
         (e : _es) -> pure ([singleLine ("error: " ++ e)], cache)
-        [] -> finishWarm topo byName [t | (_i, Right t) <- texts] cache
+        [] -> finishWarm topo byName [b | (_i, Right b) <- raws] cache
   where
-    readTextOk path = do
+    readSourceBytes path = do
       r <- try (B.readFile path) :: IO (Either SomeException B.ByteString)
       pure $ case r of
         Left e -> Left ("cannot read " ++ path ++ ": " ++ show e)
-        Right bs -> case utf8ToString bs of
-          Left e -> Left (path ++ ": " ++ e)
-          Right txt -> Right txt
-    finishWarm topo byName srcs oldCache = do
+        Right bs -> Right bs
+    finishWarm topo byName raws oldCache = do
       let entries =
-            [ (modName i, abiFingerprint (ifaceRowsOf txt), contentFingerprint txt)
-            | (i, txt) <- zip topo srcs
+            [ (modName i, abiFingerprint (ifaceRowsOf (sourceHintText bs)), sourceContentKey bs)
+            | (i, bs) <- zip topo raws
             ]
           graph = buildModGraph
             [ (modName i, filter (`Map.member` byName) (modImports i))
@@ -4969,7 +5024,7 @@ warmCompile artifacts startupFp mtarget files cache = do
                     Nothing -> goDep (Set.insert n seen) ns
                     Just info -> goDep (Set.insert n seen) (modImports info ++ ns)
               compileMods0 = [i | i <- topo, modName i `Set.member` depClosure]
-              srcOf = Map.fromList [(modName i, txt) | (i, txt) <- zip topo srcs]
+              srcOf = Map.fromList [(modName i, sourceHintText bs) | (i, bs) <- zip topo raws]
               hasEntry ms = any (\i -> case Map.lookup (modName i) srcOf of
                                          Just txt -> let ns = [n | (n, _s, _e) <- ifaceRowsOf txt]
                                                      in "entry" `elem` ns || "main" `elem` ns
