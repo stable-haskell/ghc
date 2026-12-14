@@ -31,6 +31,15 @@ package ghcjvm.rts;
  * driver-owned cell-by-cell ENTER loop ending in that overload) before lazy
  * messages there render in full; until then it renders materialized ones.
  *
+ * <p>Note [Haskell-rendered uncaught text]: when the terminal handler in
+ * {@code MallocOps} retains the outer {@code SomeException} and schedules
+ * the linked {@code displayExceptionWithInfo} itself, the forced
+ * {@code String} already is the full display text (type line, message,
+ * and any non-empty exception context the Haskell code chose to add).
+ * It is published verbatim through {@link #reportRendered(String,
+ * String)} under the same {@code errorBelch} prefix; this class never
+ * synthesizes, extends, or re-renders Haskell context in Java.
+ *
  * <p>Uncaught {@link HsException#STACK_OVERFLOW} stays the stack-limit fault.
  * GHC's handler would exit 2 after {@code reportStackOverflow}; this launcher
  * already uses exit 2 for usage errors.
@@ -109,6 +118,22 @@ public final class TopHandler {
       }
     }
     return report(prog, payload);
+  }
+
+  /**
+   * Uncaught record for text already rendered by Haskell itself
+   * ({@code displayExceptionWithInfo} on the retained outer
+   * {@code SomeException}, scheduled and forced by the terminal handler
+   * in {@code MallocOps}): the rendered string is published verbatim
+   * under the one existing {@code errorBelch} prefix. No type line or
+   * context is added here; synthesising either in Java would duplicate
+   * what the Haskell renderer already emitted.
+   */
+  public static String reportRendered(String prog, String rendered) {
+    String name = prog == null || prog.isEmpty() ? "ghc-jvm" : prog;
+    // B3: the single rendering concat lives in the same cold builder the
+    // payload path uses; the rendered text itself is never rebuilt.
+    return uncaughtLine(name, rendered);
   }
 
   /** Display constructor behind a payload: evaluated thunks and {@code SomeException} layers looked through (bounded). */

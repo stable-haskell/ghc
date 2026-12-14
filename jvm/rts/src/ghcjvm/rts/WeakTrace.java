@@ -64,7 +64,10 @@ import java.util.List;
  *       {@code infos}/{@code imports}/{@code cons} descriptor tables,
  *       per-slot-validated code-free {@code papDescriptors}, and
  *       {@code papRepTemplates} layout templates, with
- *       real statics rooted separately through the snapshot), JDK value types
+ *       real statics rooted separately through the snapshot; the exact
+ *       {@code AdjustorTerminalCode} shape admits only its own {@code Info}
+ *       descriptors and administrative buffers, with guest captures rooted
+ *       solely by live stack slots), JDK value types
  *       and exact no-ref shapes stay leaves, and administrative captures
  *       ({@code Fiber}, {@code WaitEdge},
  *       {@code Message}, scheduler/capability bookkeeping, stable names, and
@@ -1824,6 +1827,10 @@ public final class WeakTrace {
    */
   private static void validateCodeLeaf(Code c, Ledger ledger) {
     Class<?> klass = c.getClass();
+    if (klass == MallocOps.AdjustorTerminalCode.class) {
+      validateAdjustorTerminalCodeLeaf(c, ledger);
+      return;
+    }
     boolean generated = isGeneratedModule(klass, ledger);
     while (klass != null && klass != Object.class) {
       for (java.lang.reflect.Field field : REFLECTED_FIELDS.get(klass)) {
@@ -1881,6 +1888,130 @@ public final class WeakTrace {
       }
       klass = klass.getSuperclass();
     }
+  }
+
+  /**
+   * Exact closed classification for the per-terminal handler code (exact
+   * class only; a same-shaped impostor stays on the generic fail-closed
+   * path). The instance shape must be exactly the fourteen known fields by
+   * name and type: any addition, removal, rename, or retype aborts before
+   * deaths. Guest captures ({@code retainedOuter}, {@code pendingFailure},
+   * {@code pendingMessageCon}, {@code pendingHeadCons},
+   * {@code pendingRenderFallback}) are read for shape but NEVER offered
+   * from this {@code Code} leaf: MallocOps duplicates every one onto live
+   * stack slots below the retained frame during every terminal ENTER (the
+   * slots may alias), and only those slots confer retention, so a
+   * field-only root still dies. {@code self}/{@code messageReturn} are
+   * exempt only when they are this code's own descriptors ({@code
+   * info.code == c}); generic {@code Info} values are never safe leaves.
+   * {@code pendingMessageSeen} is an administrative identity index (its
+   * elements are never offered) and {@code pendingMessage} is a plain
+   * {@code StringBuilder} buffer. {@code tag} is a {@code String} leaf and
+   * the boolean phase flags are primitives. Superclass {@code Code} fields
+   * must stay primitive-only. Every reflected field is scan-billed.
+   */
+  private static void validateAdjustorTerminalCodeLeaf(Code c, Ledger ledger) {
+    Class<?> klass = MallocOps.AdjustorTerminalCode.class;
+    java.util.HashSet<String> seen = new java.util.HashSet<>();
+    for (java.lang.reflect.Field field : REFLECTED_FIELDS.get(klass)) {
+      ledger.beforeScan();
+      String name = field.getName();
+      Class<?> type = field.getType();
+      if (java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+        if (!type.isPrimitive()) {
+          throw new UnsupportedRootException(
+              "unclassified Code capture " + klass.getName() + "." + name + " (static)");
+        }
+        continue;
+      }
+      Class<?> expected = adjustorTerminalFieldType(name);
+      if (expected == null || expected != type) {
+        throw new UnsupportedRootException(
+            "unclassified Code capture " + klass.getName() + "." + name);
+      }
+      seen.add(name);
+      if (type.isPrimitive()) {
+        continue;
+      }
+      Object v;
+      try {
+        v = field.get(c);
+      } catch (RuntimeException | IllegalAccessException e) {
+        throw new UnsupportedRootException(
+            "unreadable Code capture " + klass.getName() + "." + name);
+      }
+      switch (name) {
+        case "tag" -> {
+          if (v != null && !isSafeLeafValue(v)) {
+            throw unclassifiedTerminalCapture(klass, name, v);
+          }
+        }
+        case "self", "messageReturn" -> {
+          if (!(v instanceof Info info) || info.code != c) {
+            throw unclassifiedTerminalCapture(klass, name, v);
+          }
+        }
+        case "pendingMessage" -> {
+          if (v != null && !(v instanceof StringBuilder)) {
+            throw unclassifiedTerminalCapture(klass, name, v);
+          }
+        }
+        case "pendingMessageSeen" -> {
+          if (v != null && !(v instanceof java.util.Set)) {
+            throw unclassifiedTerminalCapture(klass, name, v);
+          }
+        }
+        case "pendingFailure", "retainedOuter", "pendingRenderFallback",
+            "pendingMessageCon", "pendingHeadCons" -> {
+          // Guest capture: retention rides live stack slots only.
+        }
+        default -> throw unclassifiedTerminalCapture(klass, name, v);
+      }
+    }
+    if (seen.size() != 14) {
+      throw new UnsupportedRootException(
+          "unclassified Code capture " + klass.getName() + " (incomplete terminal shape)");
+    }
+    Class<?> sup = klass.getSuperclass();
+    while (sup != null && sup != Object.class) {
+      for (java.lang.reflect.Field field : REFLECTED_FIELDS.get(sup)) {
+        ledger.beforeScan();
+        if (field.getType().isPrimitive()) {
+          continue;
+        }
+        throw new UnsupportedRootException(
+            "unclassified Code capture " + sup.getName() + "." + field.getName());
+      }
+      sup = sup.getSuperclass();
+    }
+  }
+
+  private static UnsupportedRootException unclassifiedTerminalCapture(
+      Class<?> klass, String name, Object v) {
+    return new UnsupportedRootException(
+        "unclassified Code capture "
+            + klass.getName()
+            + "."
+            + name
+            + " ("
+            + (v == null ? "null" : v.getClass().getName())
+            + ")");
+  }
+
+  /** The exact closed instance shape of {@code AdjustorTerminalCode}. */
+  private static Class<?> adjustorTerminalFieldType(String name) {
+    return switch (name) {
+      case "tag" -> String.class;
+      case "self", "messageReturn" -> Info.class;
+      case "fallback", "pendingRenderMode", "pendingSettlingRooted", "renderDisabled" ->
+          boolean.class;
+      case "pendingFailure", "retainedOuter", "pendingRenderFallback", "pendingMessageCon" ->
+          Object.class;
+      case "pendingMessage" -> StringBuilder.class;
+      case "pendingMessageSeen" -> java.util.Set.class;
+      case "pendingHeadCons" -> Con.class;
+      default -> null;
+    };
   }
 
   /**

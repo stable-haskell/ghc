@@ -676,6 +676,23 @@ public final class Linker {
    */
   private Throwable auxMaterializeFailure = null;
 
+  /**
+   * Scoped exception-renderer root for this linked program (annot278 /
+   * ffi008): the exact {@code GHC.Internal.Exception.Type.displayExceptionWithInfo}
+   * binding when the jar manifest carries it, validated and reached like
+   * the {@code flushStdHandles} second root (function, arity 1, lifted ->
+   * lifted), plus its resolved same-session {@link Info} after
+   * instantiation. Instance state only — never static/global — so two
+   * linkers (two programs/sessions) can never observe each other's
+   * renderer. Absent (pruned) bindings stay null and never refuse the
+   * link; a present-but-corrupt binding refuses fail-closed during the
+   * link. Reset by {@link #clearFastContext} at every link entry.
+   */
+  private Binding exceptionRendererBinding;
+
+  /** Resolved renderer {@link Info} for this linker's session, or null. */
+  private Info exceptionRendererInfo;
+
   /** Snapshot of modules verified upfront (both modes verify every planned module). */
   public Set<String> verifiedShards() {
     return new LinkedHashSet<>(verifiedShards);
@@ -1549,6 +1566,8 @@ public final class Linker {
     lazyImportProxies.clear();
     fastCommitted = false;
     inLinkWave = false;
+    exceptionRendererBinding = null;
+    exceptionRendererInfo = null;
   }
 
   /** Link the program whose entry is {@code module.name} and return the entry Info. */
@@ -1562,10 +1581,18 @@ public final class Linker {
     String entryKey = key(entry.entry().get("id"));
     reach(entryKey);
     checkEntryShape(entry, module, name, arity, argReps, resultReps);
+    // Scoped exception-renderer root (see Note [Scoped Exception Renderer
+    // Root]): present bindings join this plan/session; absence skips.
+    List<String> starts = new ArrayList<>(List.of(module));
+    Binding renderer = reachExceptionRenderer(starts, null);
     Map<String, Object> e = entry.entry();
-    plan(module);
+    planStarts(starts);
     // W15-4: scope the eager set after planning (no-op when lazy is off).
-    beginLazyScope(List.of(module));
+    if (renderer == null) {
+      beginLazyScope(List.of(module));
+    } else {
+      beginLazyScope(List.of(module, renderer.module()));
+    }
     // W15-FIX3: drop any prior linker's demand hooks before opening
     // this link's CAF stage (mirrors the per-new-link foreign-export
     // reset), so initial export registration cannot re-enter a stale hook.
@@ -1583,6 +1610,7 @@ public final class Linker {
     checkFormalArity();
     // W15-FIX3: arm only after commit (plus validation) completes.
     armDemandHookIfDeferred();
+    resolveExceptionRenderer();
     return entryCode.info(Json.num(e.get("label"), "label"));
   }
 
@@ -1665,6 +1693,190 @@ public final class Linker {
       }
     }
     return found;
+  }
+
+  /**
+   * Note [Scoped Exception Renderer Root]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The pinned pure wrapper {@code GHC.Internal.Exception.Type.displayExceptionWithInfo
+   * :: SomeException -> String} renders type, message, and non-empty context;
+   * the arity-3 worker is never called directly. Programs that only raise
+   * (ffi008: {@code error}/{@code pushCallStack}) never reference it, so
+   * pruning drops it unless the linker roots it explicitly — exactly like
+   * {@code flushStdHandles} in {@link #linkRoot} and the exception CAFs in
+   * {@link #reachExtraExceptionRoots}: {@link #findEntry} + {@link
+   * #checkEntryShape} (function, arity 1, {@code [lifted] -> [lifted]}) +
+   * {@link #reach}, all inside this linker's session. Absence (pruned
+   * image, {@code findEntry} null) is not an error: the caller falls back
+   * to the legacy top-handler report. A present-but-corrupt binding
+   * (wrong kind/shape, refused or missing dependencies reached through
+   * it) refuses the link fail-closed, like a corrupt second root.
+   * Rooting into {@code starts} plans the renderer's module in the same
+   * plan/instantiate/fill pass; rooting into {@code extras} (root paths
+   * only) also records it in the existing extras encoding so the wired
+   * fast plan replays it with no new metadata field. Registration of the
+   * extra itself stays a no-op (only {@code $fstableZC*} names publish).
+   */
+  private static final String EXCEPTION_RENDERER_MODULE = "GHC.Internal.Exception.Type";
+
+  private static final String EXCEPTION_RENDERER_NAME = "displayExceptionWithInfo";
+
+  private Binding reachExceptionRenderer(List<String> starts, List<Binding> extras)
+      throws Refused, Json.Refused {
+    Binding b = findEntry(EXCEPTION_RENDERER_MODULE, EXCEPTION_RENDERER_NAME);
+    if (b == null) {
+      return null;
+    }
+    checkEntryShape(b, EXCEPTION_RENDERER_MODULE, EXCEPTION_RENDERER_NAME, 1,
+        List.of("lifted"), List.of("lifted"));
+    reach(key(b.entry().get("id")));
+    if (!starts.contains(b.module())) {
+      starts.add(b.module());
+    }
+    exceptionRendererBinding = b;
+    if (extras != null) {
+      extras.add(b);
+    }
+    return b;
+  }
+
+  /**
+   * Resolve the rooted renderer's same-session {@link Info} after
+   * instantiation (the {@code flushStdHandles} second-root resolution,
+   * plus kind/formal-arity validation). Absent stays null. A validating
+   * link whose renderer module is still deferred in lazy mode stays null
+   * here and resolves on demand through {@link #exceptionRenderer()};
+   * any other missing instance is a corrupt present root and refuses.
+   * The wired fast path carries no manifest {@link Binding}: the
+   * renderer rides the existing extras encoding, scanned here.
+   */
+  private void resolveExceptionRenderer() throws Refused, Json.Refused {
+    Binding b = exceptionRendererBinding;
+    if (b == null) {
+      resolveFastExceptionRenderer();
+      return;
+    }
+    Code code = instances.get(b.module());
+    if (code == null) {
+      if (lazyEager != null && deferredShards().contains(b.module())) {
+        exceptionRendererInfo = null;
+        return;
+      }
+      throw refused("exception renderer module ", b.module(), " not instantiated");
+    }
+    resolveRendererInfo(code, Json.num(b.entry().get("label"), "label"));
+  }
+
+  /** Fast-plan renderer scan over the recorded extras (see Note [Scoped Exception Renderer Root]). */
+  private void resolveFastExceptionRenderer() throws Refused {
+    if (!fastPlanActive) {
+      exceptionRendererInfo = null;
+      return;
+    }
+    for (FastExtraLink e : fastExtras) {
+      if (EXCEPTION_RENDERER_MODULE.equals(e.module())
+          && EXCEPTION_RENDERER_NAME.equals(e.name())
+          && "function".equals(e.kind())) {
+        Code code = instances.get(e.module());
+        if (code == null) {
+          exceptionRendererInfo = null;
+          return;
+        }
+        resolveRendererInfo(code, e.label());
+        return;
+      }
+    }
+    exceptionRendererInfo = null;
+  }
+
+  private void resolveRendererInfo(Code code, int label) throws Refused {
+    Info info;
+    try {
+      info = code.info(label);
+    } catch (RuntimeException e) {
+      throw refused("exception renderer ", EXCEPTION_RENDERER_MODULE, ".",
+          EXCEPTION_RENDERER_NAME, " has no Info at label ", label);
+    }
+    if (info == null) {
+      throw refused("exception renderer ", EXCEPTION_RENDERER_MODULE, ".",
+          EXCEPTION_RENDERER_NAME, " has no Info at label ", label);
+    }
+    if (info.kind != Abi.FUNCTION) {
+      throw refused("exception renderer ", EXCEPTION_RENDERER_MODULE, ".",
+          EXCEPTION_RENDERER_NAME, " is not a FUNCTION info");
+    }
+    if (info.formalArity != 1) {
+      throw refused("exception renderer ", EXCEPTION_RENDERER_MODULE, ".",
+          EXCEPTION_RENDERER_NAME, " has formal arity ", info.formalArity,
+          " but manifest arity 1");
+    }
+    // Physical lanes must agree with the [lifted] manifest shape, not
+    // just the formal count: one reference argument, no word argument.
+    if (info.wordArgs != 0 || info.refArgs != 1) {
+      throw refused("exception renderer ", EXCEPTION_RENDERER_MODULE, ".",
+          EXCEPTION_RENDERER_NAME, " has lane counts word=", info.wordArgs,
+          ",ref=", info.refArgs, " but requires word=0,ref=1");
+    }
+    exceptionRendererInfo = info;
+  }
+
+  /** Whether the wired fast plan recorded the renderer extra for this link. */
+  private boolean fastRendererExtraPresent() {
+    if (!fastPlanActive) {
+      return false;
+    }
+    for (FastExtraLink e : fastExtras) {
+      if (EXCEPTION_RENDERER_MODULE.equals(e.module())
+          && EXCEPTION_RENDERER_NAME.equals(e.name())
+          && "function".equals(e.kind())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The scoped exception renderer for this linked program, or null when
+   * the renderer binding is absent (pruned), this linker has not linked
+   * yet, or its module is not materialized and cannot be demand-
+   * materialized. Package-private: same-package RTS code reaches it
+   * through {@code Scheduler.programLinker().exceptionRenderer()} — there
+   * is no static/global renderer. A deferred lazy owner demand-
+   * materializes these shards (outside any link wave) and then resolves
+   * from this linker's own instances; every failure fails closed to
+   * null (the legacy top-handler report), never to another program's
+   * renderer.
+   */
+  Info exceptionRenderer() {
+    if (exceptionRendererInfo != null) {
+      return exceptionRendererInfo;
+    }
+    boolean present = exceptionRendererBinding != null || fastRendererExtraPresent();
+    if (!present) {
+      return null;
+    }
+    String owner = exceptionRendererBinding != null
+        ? exceptionRendererBinding.module()
+        : EXCEPTION_RENDERER_MODULE;
+    if (!instances.containsKey(owner)) {
+      if (inLinkWave || deferredShards().isEmpty()) {
+        return null;
+      }
+      try {
+        materializeAuxiliary();
+      } catch (Refused | Loader.Rejected | Json.Refused | RuntimeException e) {
+        return null;
+      }
+    }
+    if (!instances.containsKey(owner)) {
+      return null;
+    }
+    try {
+      resolveExceptionRenderer();
+    } catch (Refused | Json.Refused | RuntimeException e) {
+      return null;
+    }
+    return exceptionRendererInfo;
   }
 
   private void registerExtraExceptionRoots(List<Binding> extras)
@@ -2187,14 +2399,18 @@ public final class Linker {
       starts.add(second.module());
     }
     List<Binding> extraExc = reachExtraExceptionRoots(starts);
+    Binding renderer = reachExceptionRenderer(starts, extraExc);
     planStarts(starts);
     // W15-4: eager = entry closure plus the returned secondary root's
     // closure (no-op when lazy is off).
+    List<String> seeds = new ArrayList<>(List.of(module));
     if (second != null) {
-      beginLazyScope(List.of(module, second.module()));
-    } else {
-      beginLazyScope(List.of(module));
+      seeds.add(second.module());
     }
+    if (renderer != null && !seeds.contains(renderer.module())) {
+      seeds.add(renderer.module());
+    }
+    beginLazyScope(seeds);
     // W15-FIX3: drop any prior linker's demand hooks before opening
     // this link's CAF stage (mirrors the per-new-link foreign-export
     // reset), so initial export registration cannot re-enter a stale hook.
@@ -2213,6 +2429,7 @@ public final class Linker {
     checkFormalArity();
     // W15-FIX3: arm only after commit and export registration complete.
     armDemandHookIfDeferred();
+    resolveExceptionRenderer();
     Info first = entryCode.info(Json.num(e.get("label"), "label"));
     if (second == null) {
       return new Info[] {first, null};
@@ -2249,14 +2466,18 @@ public final class Linker {
       starts.add(second.module());
     }
     List<Binding> extraExc = reachExtraExceptionRoots(starts);
+    Binding renderer = reachExceptionRenderer(starts, extraExc);
     planStarts(starts);
     // W15-4: eager = entry closure plus the returned secondary root's
     // closure (no-op when lazy is off).
+    List<String> seeds = new ArrayList<>(List.of(entry.module()));
     if (second != null) {
-      beginLazyScope(List.of(entry.module(), second.module()));
-    } else {
-      beginLazyScope(List.of(entry.module()));
+      seeds.add(second.module());
     }
+    if (renderer != null && !seeds.contains(renderer.module())) {
+      seeds.add(renderer.module());
+    }
+    beginLazyScope(seeds);
     // W15-FIX3: drop any prior linker's demand hooks before opening
     // this link's CAF stage (mirrors the per-new-link foreign-export
     // reset), so initial export registration cannot re-enter a stale hook.
@@ -2274,6 +2495,7 @@ public final class Linker {
     checkFormalArity();
     // W15-FIX3: arm only after commit and export registration complete.
     armDemandHookIfDeferred();
+    resolveExceptionRenderer();
     int label = Json.num(entry.entry().get("label"), "label");
     Object cell = cafCell(
         "program entry " + module + "." + name, entry.module(), entryKey, label);
@@ -2376,14 +2598,18 @@ public final class Linker {
       starts.add(second.module());
     }
     List<Binding> extraExc = reachExtraExceptionRoots(starts);
+    Binding renderer = reachExceptionRenderer(starts, extraExc);
     planStarts(starts);
     // W15-4: eager = entry closure plus the returned secondary root's
     // closure (no-op when lazy is off).
+    List<String> seeds = new ArrayList<>(List.of(entry.module()));
     if (second != null) {
-      beginLazyScope(List.of(entry.module(), second.module()));
-    } else {
-      beginLazyScope(List.of(entry.module()));
+      seeds.add(second.module());
     }
+    if (renderer != null && !seeds.contains(renderer.module())) {
+      seeds.add(renderer.module());
+    }
+    beginLazyScope(seeds);
     // W15-FIX3: drop any prior linker's demand hooks before opening
     // this link's CAF stage (mirrors the per-new-link foreign-export
     // reset), so initial export registration cannot re-enter a stale hook.
@@ -2402,6 +2628,7 @@ public final class Linker {
     checkFormalArity();
     // W15-FIX3: arm only after commit and export registration complete.
     armDemandHookIfDeferred();
+    resolveExceptionRenderer();
     // Wave 35D v2: the validating link succeeded; record its root context
     // so emitWiredImage can serialize the pre-computed fast plan.
     captureFastContext(rootId, declaringModule, entry, second, extraExc,
@@ -2500,9 +2727,18 @@ public final class Linker {
     fastSecondModule = secondModule;
     fastSecondLabel = plan.secondLabel;
     fastExtras = List.copyOf(extras);
-    List<String> seeds = secondModule == null
-        ? List.of(entryModule)
-        : List.of(entryModule, secondModule);
+    List<String> seeds = new ArrayList<>();
+    seeds.add(entryModule);
+    if (secondModule != null) {
+      seeds.add(secondModule);
+    }
+    // Scoped exception-renderer root (see Note [Scoped Exception Renderer
+    // Root]): when the recorded extras carry it, its module joins the
+    // eager closure exactly like the validating path's seed.
+    if (fastRendererExtraPresent() && fastIndexOf.containsKey(EXCEPTION_RENDERER_MODULE)
+        && !seeds.contains(EXCEPTION_RENDERER_MODULE)) {
+      seeds.add(EXCEPTION_RENDERER_MODULE);
+    }
     // Wave 33D: the fast link always scopes lazy (no flag): every row
     // is already digest-verified above, and only the entry closure's
     // classes load now. Deferred modules materialize on first touch.
@@ -2533,6 +2769,7 @@ public final class Linker {
     checkFormalArity();
     // W15-FIX3: arm only after commit and export registration complete.
     armDemandHookIfDeferred();
+    resolveExceptionRenderer();
     if (plan.isCafRoot) {
       int label = plan.entryLabel;
       Object cell = cafCell(
@@ -2654,14 +2891,18 @@ public final class Linker {
       starts.add(second.module());
     }
     List<Binding> extraExc = reachExtraExceptionRoots(starts);
+    Binding renderer = reachExceptionRenderer(starts, extraExc);
     planStarts(starts);
     // W15-4: eager = entry closure plus the returned secondary root's
     // closure (no-op when lazy is off).
+    List<String> seeds = new ArrayList<>(List.of(entry.module()));
     if (second != null) {
-      beginLazyScope(List.of(entry.module(), second.module()));
-    } else {
-      beginLazyScope(List.of(entry.module()));
+      seeds.add(second.module());
     }
+    if (renderer != null && !seeds.contains(renderer.module())) {
+      seeds.add(renderer.module());
+    }
+    beginLazyScope(seeds);
     // W15-FIX3: drop any prior linker's demand hooks before opening
     // this link's CAF stage (mirrors the per-new-link foreign-export
     // reset), so initial export registration cannot re-enter a stale hook.
@@ -2679,6 +2920,7 @@ public final class Linker {
     checkFormalArity();
     // W15-FIX3: arm only after commit and export registration complete.
     armDemandHookIfDeferred();
+    resolveExceptionRenderer();
     // Wave 35D v2: record the validating CAF-root link for emitWiredImage
     // (the CAF-root call shape is fixed: arity 1, no physical args, one
     // lifted result — enforced by the caller before delegating here).
@@ -3017,11 +3259,20 @@ public final class Linker {
     }
     boolean allowFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
     List<FastExtraLink> extras = new ArrayList<>(plan.extras.size());
-    if (allowFfi) {
-      for (WiredImage.FastExtra e : plan.extras) {
-        extras.add(new FastExtraLink(
-            wired.moduleAt(e.module), e.key, e.label, e.kind, e.name));
+    for (WiredImage.FastExtra e : plan.extras) {
+      // The user-FFI gate drops foreign exports only (see Note [RTS
+      // exception placeholders resolve independently of the FFI gate]):
+      // ordinary exception CAFs and the optional scoped renderer extra
+      // are core RTS semantics, so replay preserves them (and re-emit
+      // therefore records them again) with user FFI off, while a
+      // $fstableZC* caf/function extra can never publish here.
+      boolean foreignExport = ("function".equals(e.kind) || "caf".equals(e.kind))
+          && e.name != null && e.name.startsWith("$fstableZC");
+      if (!allowFfi && foreignExport) {
+        continue;
       }
+      extras.add(new FastExtraLink(
+          wired.moduleAt(e.module), e.key, e.label, e.kind, e.name));
     }
     return extras;
   }

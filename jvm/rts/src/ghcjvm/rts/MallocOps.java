@@ -1607,21 +1607,90 @@ public final class MallocOps {
    * a cached raise is ENTERed, never chased past, so entry
    * re-delivers the RaiseClosure here; a blackholed payload thunk
    * is likewise ENTERed and waits for its evaluator to publish.
+   *
+   * <p>Note [Scheduled Haskell rendering of the outer SomeException]
+   * Settling looks through {@code SomeException} layers to classify
+   * {@code ExitCode} and find the payload, but the first (outermost)
+   * {@code SomeException} constructor is the value pinned
+   * {@code displayExceptionWithInfo} renders — type, message, and any
+   * exception context (e.g. {@code HasCallStack}) live on it, not on the
+   * unwrapped payload. So the settling loop captures that outer
+   * constructor into {@link #retainedOuter} before unwrapping, and every
+   * ENTER or cached-raise re-delivery after the capture roots it in a
+   * stack ref slot below the retained {@code messageReturn} frame.
+   * The frame carries five explicit ref slots (see
+   * {@link #pushMessageRootsAndFrame}): retained outer
+   * {@code SomeException}, settled {@code pendingRenderFallback}
+   * payload, {@code pendingMessageCon}, {@code pendingHeadCons}, and
+   * the lazy {@code ExitFailure} con {@code pendingFailure} — the last
+   * rooted even when no outer was captured, so no guest value is ever
+   * reachable solely from a Java field across an ENTER, yield, or
+   * raise window. Java fields remain mirrors for control flow only;
+   * a superseding throw ({@link #unwind}) or publication clears every
+   * mirror. {@code ExitCode}
+   * keeps precedence: a settled {@code ExitSuccess}/{@code ExitFailure}
+   * publishes its silent code and the renderer is never entered. For
+   * any other uncaught user exception with a retained outer and a
+   * linked renderer (see {@link #beginRenderedReport}), the outer is
+   * applied through a saturated {@link Pap.Saturated} enter under the
+   * {@code messageReturn} frame — ordinary scheduled Haskell work on
+   * this fiber, never a sub-scheduler or nested drive — and the
+   * returned {@code String} is forced cell-by-cell by the existing
+   * pending-message machinery and published verbatim (once) through
+   * {@link TopHandler#reportRendered}. Absent linker/renderer,
+   * wrong-shaped renderer, a non-{@code SomeException} payload, a
+   * raising renderer, or a malformed/cyclic/over-cap rendered string
+   * fails closed to the pre-existing {@code TopHandler.report}
+   * publication at the original exit status; a renderer that raises
+   * disables rendering for the rest of this terminal handling, so the
+   * attempt is bounded to one saturated enter.
    */
   static final class AdjustorTerminalCode extends Code {
     private String tag;
     private final Info self;
     // Note [ErrorCall message continuation]
-    // Keep the reporting exception and a pending cons cell in two
-    // declared reference slots while ENTER runs. Both normal return
-    // and unwind pop this entire frame once. The ordinary terminal
-    // frame has no such slots, so never reuse it as a message frame.
+    // Keep every pending guest root in a declared reference slot
+    // while ENTER or a cached-raise re-delivery runs, pushed by
+    // pushMessageRootsAndFrame in this fixed order:
+    //   [0] retainedOuter          (original outer SomeException)
+    //   [1] pendingRenderFallback  (settled inner payload)
+    //   [2] pendingMessageCon      (reporting/rendering con)
+    //   [3] pendingHeadCons        (cons whose head is being forced)
+    //   [4] pendingFailure         (ExitFailure con, lazy field forced)
+    // Both normal return and unwind pop this entire frame once. The
+    // ordinary terminal frame has no such slots, so never reuse it as
+    // a message frame. Slot nulls are skipped by tracing; Java fields
+    // are mirrors only, never sole roots, and every mirror is cleared
+    // on supersession (unwind) and on publication.
     private final Info messageReturn =
-        Info.block(this, 1, Abi.RETURN_POINT, "<adjustor-message>", 0, 1, 0, 2);
+        Info.block(this, 1, Abi.RETURN_POINT, "<adjustor-message>", 0, 1, 0, 5);
     /** STM_RETRY settled: publish fallback without forcing (see class doc). */
     private boolean fallback;
     /** ExitFailure con whose lazy field is being forced, or null. */
     private Object pendingFailure;
+
+    // Note [Scheduled Haskell rendering of the outer SomeException]
+    // retainedOuter is captured by the settling loop before the first
+    // SomeException layer is unwrapped, and is a semantic root while
+    // any post-capture ENTER or cached-raise re-delivery runs:
+    // enterSettling / raiseCached push it in messageReturn slot [0]
+    // below the retained frame for exactly that window — never solely
+    // in this Java field. pendingRenderFallback (slot [1]) is the
+    // settled inner payload the pre-existing report publishes if
+    // rendering fails; it is slotted explicitly rather than relying
+    // on reachability through the outer constructor's fields.
+    // pendingFailure (slot [4]) likewise roots the lazy ExitFailure
+    // con even when no outer was captured. pendingRenderMode covers both the saturated
+    // renderer enter and the rendered-string forcing that follows it;
+    // pendingSettlingRooted marks a rooted settling ENTER whose
+    // result resumes the settling loop at label 1 instead of the
+    // message segment walk. renderDisabled latches when the renderer
+    // itself raises, bounding this terminal handling to one attempt.
+    private Object retainedOuter;
+    private Object pendingRenderFallback;
+    private boolean pendingRenderMode;
+    private boolean pendingSettlingRooted;
+    private boolean renderDisabled;
 
     // Note [Terminal exception masks]
     // Reporting is a Haskell catch handler. As in CatchFrame, prevent
@@ -1672,6 +1741,19 @@ public final class MallocOps {
       f.mask = handlerMask(f.mask);
       tag = raised.tag();
       pendingFailure = null;
+      // A throw out of the scheduled renderer (or out of forcing its
+      // rendered string) latches rendering off for this terminal
+      // handling: the fresh payload below publishes through the
+      // pre-existing report instead of re-entering the renderer that
+      // just failed, so renderer attempts stay bounded to one.
+      if (pendingRenderMode) {
+        renderDisabled = true;
+      }
+      // A fresh throw supersedes the retained outer SomeException too:
+      // the new payload's own outer (if any) is captured afresh by the
+      // settling loop, never the stale one from the raising phase.
+      retainedOuter = null;
+      pendingRenderFallback = null;
       // A fresh throw while forcing an ErrorCall supersedes its message.
       clearPendingMessage();
       if (HsException.STM_RETRY.equals(tag)) {
@@ -1710,13 +1792,26 @@ public final class MallocOps {
         pendingFailure = null;
         return publishRequest(f, boxedWordCode(cur), false, cur);
       }
+      return settleAndPublish(f, cur);
+    }
+
+    /**
+     * Settle one payload value to its inner WHNF (thunks ENTERed as
+     * scheduled work, {@code SomeException} layers looked through,
+     * the outermost layer retained for rendering), force a lazy
+     * {@code ExitFailure} field if present, and publish. Shared by
+     * the label-0 entry and by label-1 resumes of rooted settling
+     * ENTERs ({@link #enterSettling}); the caller has already handled
+     * the STM_RETRY fallback and a completed lazy-field forcing.
+     */
+    private int settleAndPublish(Fiber f, Object cur) {
       for (int layer = 0; layer < 4; layer++) {
         if (cur instanceof Thunk.RaiseClosure rc) {
           // Cached raise held directly (no thunk left to enter):
           // re-deliver it as scheduled raising into this retained
-          // handler, exactly as thunk entry delivers it.
-          f.pushInfo(self);
-          return f.raise(rc.exception());
+          // handler, exactly as thunk entry delivers it, with any
+          // post-capture roots slotted across the raise window.
+          return raiseCached(f, rc.exception());
         }
         if (cur instanceof Thunk t) {
           int state = t.stateAcquire();
@@ -1730,9 +1825,7 @@ public final class MallocOps {
               // re-delivers the cached RaiseClosure under this handler.
               // Chasing past it would expose the closure object and
               // bypass delivery, silently publishing exit 1.
-              f.pushInfo(self);
-              f.r[0] = cur;
-              return Abi.ENTER;
+              return enterSettling(f, cur);
             }
             cur = next;
             continue;
@@ -1742,14 +1835,17 @@ public final class MallocOps {
           // through a SomeException layer) waits for its evaluator to
           // publish; a self-owned hole raises <<loop>> in thunk
           // entry rather than hanging.
-          f.pushInfo(self);
-          f.r[0] = cur;
-          return Abi.ENTER;
+          return enterSettling(f, cur);
         }
         if (cur instanceof ApStack) {
-          f.pushInfo(self);
-          f.r[0] = cur;
-          return Abi.ENTER;
+          return enterSettling(f, cur);
+        }
+        // Capture the outermost SomeException as the rendering root
+        // before unwrapping discards it (see the class note). Only
+        // the first layer is retained: displayExceptionWithInfo
+        // renders the value that was actually thrown.
+        if (retainedOuter == null && isSomeExceptionCon(cur)) {
+          retainedOuter = cur;
         }
         Object unwrapped = unwrapSomeException(cur);
         if (unwrapped == cur) {
@@ -1780,20 +1876,16 @@ public final class MallocOps {
           // has no thunk to enter and is re-delivered by raising.
           if (rawField instanceof Thunk) {
             pendingFailure = cur;
-            f.pushInfo(self);
-            f.r[0] = rawField;
-            return Abi.ENTER;
+            return enterSettling(f, rawField);
           }
-          f.pushInfo(self);
-          return f.raise(rc.exception());
+          pendingFailure = cur;
+          return raiseCached(f, rc.exception());
         }
         boolean tornIndirection = field instanceof Thunk t
             && t.stateAcquire() == Thunk.INDIRECTION && t.payload() == null;
         if (!tornIndirection && (field instanceof Thunk || field instanceof ApStack)) {
           pendingFailure = cur;
-          f.pushInfo(self);
-          f.r[0] = field;
-          return Abi.ENTER;
+          return enterSettling(f, field);
         }
         if (field instanceof Con.W1 || field instanceof Number) {
           return publishRequest(f, boxedWordCode(field), false, cur);
@@ -1858,6 +1950,14 @@ public final class MallocOps {
 
     /** Publish the ordered request; a reporting failure never suppresses it. */
     private int publishRequest(Fiber f, int code, boolean report, Object settled) {
+      // Terminal publication ends every pending phase: the retained
+      // outer, the render fallback, and any rooted ENTER state are
+      // dropped before reporting, so no stale root can be consumed by
+      // a later settling of this (single-use) terminal code.
+      retainedOuter = null;
+      pendingRenderFallback = null;
+      pendingFailure = null;
+      clearPendingMessage();
       if (report) {
         try {
           Scheduler sched = f.scheduler;
@@ -1889,6 +1989,15 @@ public final class MallocOps {
           code = exitCode;
           report = false;
         } else {
+          // Haskell rendering first (see the class note): with the
+          // outer SomeException retained and a linked renderer, the
+          // saturated enter below supersedes the Java-side ErrorCall
+          // forcing; without one, beginRenderedReport answers -1 and
+          // the pre-existing forcing/report path runs unchanged.
+          int rendered = beginRenderedReport(f, settled);
+          if (rendered >= 0) {
+            return rendered;
+          }
           Object unwrapped =
               chaseIndirection(TopHandler.chaseEvaluatedThunk(unwrapSomeException(settled)));
           if (unwrapped instanceof Con con && TopHandler.isErrorCallName(con.info.name)) {
@@ -1927,6 +2036,12 @@ public final class MallocOps {
     private static final int MAX_MESSAGE_CHARS = 65536;
     private Object pendingMessageCon;
     private StringBuilder pendingMessage;
+    // Administrative cycle index only: an identity set of cons cells
+    // already walked, used solely to fail closed on a cyclic spine.
+    // Live cells are reached through ordinary guest edges, including
+    // the current ENTER argument and slotted payloads. A consumed
+    // prefix may have no such edges. This set gives those cells no
+    // semantic liveness and is discarded on unwind or publication.
     private java.util.Set<Object> pendingMessageSeen;
     /** Cons cell whose head char is being forced, or null when a spine segment is expected. */
     private Con pendingHeadCons;
@@ -1935,11 +2050,21 @@ public final class MallocOps {
       pendingMessage = null;
       pendingMessageSeen = null;
       pendingHeadCons = null;
+      // The render and rooted-settling phases ride the same slots:
+      // clearing the message state always ends both phases. Callers
+      // that need the mode capture it before clearing.
+      pendingRenderMode = false;
+      pendingSettlingRooted = false;
     }
 
-    /** Fail closed: publish the retained ErrorCall, or the fallback, exit 1. */
+    /**
+     * Fail closed: publish the retained ErrorCall, or the fallback,
+     * exit 1. In render mode the retained payload is the settled
+     * inner exception (the pre-existing report input), never the
+     * outer SomeException kept only as the rendering root.
+     */
     private int publishRetainedOrFallback(Fiber f, Object fallback) {
-      Object retained = pendingMessageCon;
+      Object retained = pendingRenderMode ? pendingRenderFallback : pendingMessageCon;
       clearPendingMessage();
       return publishRequest(f, 1, true, retained != null ? retained : fallback);
     }
@@ -1962,6 +2087,28 @@ public final class MallocOps {
 
     /** Consume one ENTER result; -1 means malformed: publishExit fails closed to the retained ErrorCall. */
     private int continuePendingMessage(Fiber f, Object settled) {
+      if (pendingFailure != null) {
+        // Rooted lazy-ExitFailure-field ENTER completed (the plain
+        // self-frame ENTER returns at label 0 instead): ExitCode
+        // precedence is absolute, so publish the forced code silently
+        // and never reach the renderer.
+        pendingFailure = null;
+        retainedOuter = null;
+        pendingRenderFallback = null;
+        clearPendingMessage();
+        return publishRequest(f, boxedWordCode(settled), false, settled);
+      }
+      if (pendingSettlingRooted) {
+        // Rooted settling ENTER completed: resume settling the fresh
+        // WHNF. The message mirrors held only the outer root during
+        // the ENTER and are dropped here (clearPendingMessage also
+        // ends the rooted phase); retainedOuter / pendingRender-
+        // Fallback stay captured until publication or a superseding
+        // throw, and pendingFailure is null on this branch (handled
+        // above when set).
+        clearPendingMessage();
+        return settleAndPublish(f, settled);
+      }
       if (pendingMessage == null || pendingMessageSeen == null) {
         return -1;
       }
@@ -2047,6 +2194,112 @@ public final class MallocOps {
       }
     }
 
+    /**
+     * ENTER one settling thunk as scheduled work. With no pending
+     * guest root this is the plain self-frame enter. Once any root
+     * is pending — the captured outer {@code SomeException} after
+     * unwrapping, or a lazy {@code ExitFailure} con even without an
+     * outer — all five roots are slotted below the retained
+     * {@code messageReturn} frame (see the class note) and the
+     * result resumes {@link #settleAndPublish} at label 1; a lazy
+     * {@code ExitFailure} field forced this way completes through the
+     * {@code pendingFailure} branch of {@link #continuePendingMessage}
+     * instead. No nested drive either way: the dispatcher owns the
+     * evaluated work.
+     */
+    private int enterSettling(Fiber f, Object thunk) {
+      if (!hasRootedPending()) {
+        f.pushInfo(self);
+        f.r[0] = thunk;
+        return Abi.ENTER;
+      }
+      // Rooted window: slot [0] carries retainedOuter (possibly null
+      // when only pendingFailure is pending), slot [4] carries the
+      // lazy ExitFailure con even without an outer. pendingMessageCon
+      // mirrors retainedOuter for the legacy message readers; the
+      // slot, not the mirror, is the root. A pendingFailure ENTER
+      // completes through the pendingFailure branch of
+      // continuePendingMessage, ahead of the settlingRooted resume.
+      pendingMessageCon = retainedOuter;
+      pendingMessage = null;
+      pendingMessageSeen = null;
+      pendingHeadCons = null;
+      pendingSettlingRooted = true;
+      if (!pushMessageRootsAndFrame(f)) return f.reserveFailed();
+      f.r[0] = thunk;
+      return Abi.ENTER;
+    }
+
+    /**
+     * The linked {@code displayExceptionWithInfo} entry for this
+     * fiber's program, resolved and shape-checked (arity 1:
+     * lifted in, lifted out), or null when there is none. A missing
+     * scheduler, missing program linker, absent renderer, or a
+     * wrong-shaped entry all answer null: rendering is an
+     * enhancement of the terminal report, never a link or startup
+     * requirement, and every null here fails closed to the
+     * pre-existing Java-side report in {@link #publishExit}.
+     */
+    private static Info exceptionRendererInfo(Fiber f) {
+      Scheduler sched = f == null ? null : f.scheduler;
+      Linker linker = sched == null ? null : sched.programLinker();
+      if (linker == null) {
+        return null;
+      }
+      final Info renderer;
+      try {
+        renderer = linker.exceptionRenderer();
+      } catch (RuntimeException refused) {
+        return null;
+      }
+      if (renderer == null) {
+        return null;
+      }
+      Info eff = Linker.resolvedImportTarget(renderer);
+      boolean shaped =
+          eff != null
+              && eff.kind == Abi.FUNCTION
+              && eff.formalArity == 1
+              && eff.wordArgs == 0
+              && eff.refArgs == 1;
+      return shaped ? eff : null;
+    }
+
+    /**
+     * Begin scheduled Haskell rendering of the retained outer
+     * {@code SomeException}: root it below the {@code messageReturn}
+     * frame and saturated-enter the linked renderer on this fiber.
+     * The renderer returns at label 1 into
+     * {@link #continuePendingMessage}, which then forces the returned
+     * {@code String} with the same bounded segment walk as an
+     * {@code ErrorCall} message; {@link #publishForcedMessage}
+     * publishes it verbatim in render mode. Returns -1 when rendering
+     * is unavailable (disabled, no retained outer, no linked or
+     * wrong-shaped renderer) so the caller falls through to the
+     * pre-existing report unchanged.
+     */
+    private int beginRenderedReport(Fiber f, Object settled) {
+      if (renderDisabled || retainedOuter == null) {
+        return -1;
+      }
+      Info renderer = exceptionRendererInfo(f);
+      if (renderer == null) {
+        return -1;
+      }
+      Object outer = retainedOuter;
+      pendingRenderFallback = settled;
+      pendingMessageCon = outer;
+      pendingMessage = new StringBuilder();
+      pendingMessageSeen =
+          java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+      pendingHeadCons = null;
+      pendingRenderMode = true;
+      pendingSettlingRooted = false;
+      if (!pushMessageRootsAndFrame(f)) return f.reserveFailed();
+      Pap.Saturated sat = new Pap.Saturated(renderer, new long[0], new Object[] {outer});
+      return Pap.enter(f, sat);
+    }
+
     private int enterPending(Fiber f, Object thunk) {
       if (!pushMessageRootsAndFrame(f)) return f.reserveFailed();
       f.r[0] = thunk;
@@ -2054,21 +2307,63 @@ public final class MallocOps {
     }
 
     /**
-     * Push the pending closures as semantic-root stack ref slots below
-     * the retained frame, for the duration of one ENTER (see the
-     * pending-state note above). Exactly two slots, always.
+     * Push every pending guest root as a semantic-root stack ref slot
+     * below the retained frame, for the duration of one ENTER or
+     * cached-raise re-delivery (see the pending-state notes above).
+     * Exactly five slots, always, in fixed order: retainedOuter,
+     * pendingRenderFallback, pendingMessageCon, pendingHeadCons,
+     * pendingFailure. Null slots are skipped by tracing. The Java
+     * fields are mirrors read back after the window; they are never
+     * the sole root across the window.
      */
     private boolean pushMessageRootsAndFrame(Fiber f) {
-      if (!f.reserve(0, 3)) return false;
+      if (!f.reserve(0, 6)) return false;
+      f.pushR(retainedOuter);
+      f.pushR(pendingRenderFallback);
       f.pushR(pendingMessageCon);
       f.pushR(pendingHeadCons);
+      f.pushR(pendingFailure);
       f.pushInfo(messageReturn);
       return true;
     }
 
-    /** Publish exit 1 with the fully forced message; reporting mirrors publishRequest and never suppresses it. */
+    /** True when any guest mirror needs a rooted window. */
+    private boolean hasRootedPending() {
+      return retainedOuter != null
+          || pendingRenderFallback != null
+          || pendingMessageCon != null
+          || pendingHeadCons != null
+          || pendingFailure != null;
+    }
+
+    /**
+     * Re-deliver a directly held cached raise (no thunk to ENTER)
+     * into this retained handler with every pending guest root
+     * slotted below the frame, exactly as a rooted ENTER keeps them
+     * rooted across a yield inside the window. With nothing pending
+     * the plain self frame (zero slots) suffices. The raise unwinds
+     * into {@link #unwind}, which supersedes and clears all mirrors.
+     */
+    private int raiseCached(Fiber f, HsException ex) {
+      if (!hasRootedPending()) {
+        f.pushInfo(self);
+        return f.raise(ex);
+      }
+      if (!pushMessageRootsAndFrame(f)) return f.reserveFailed();
+      return f.raise(ex);
+    }
+
+    /**
+     * Publish exit 1 with the fully forced message; reporting mirrors
+     * publishRequest and never suppresses it. In render mode the
+     * forced text is the Haskell renderer's own output and publishes
+     * verbatim through {@link TopHandler#reportRendered} — the
+     * {@code ErrorCall} overload would prepend a second type line
+     * over text that already contains one.
+     */
     private int publishForcedMessage(Fiber f) {
       Object con = pendingMessageCon;
+      boolean rendered = pendingRenderMode;
       String message = pendingMessage.toString();
       clearPendingMessage();
       try {
@@ -2077,7 +2372,8 @@ public final class MallocOps {
         if (prog == null || prog.isEmpty()) {
           prog = Main.activeProgramName != null ? Main.activeProgramName : "ghc-jvm";
         }
-        System.err.print(TopHandler.report(prog, con, message));
+        System.err.print(
+            rendered ? TopHandler.reportRendered(prog, message) : TopHandler.report(prog, con, message));
         System.err.flush();
       } catch (Throwable reportingFailed) {
         // As in publishRequest: a reporting throw must never strand publication.
@@ -10947,6 +11243,21 @@ public final class MallocOps {
       }
     }
     return cur;
+  }
+
+  /**
+   * True exactly for a {@code SomeException} constructor value (the
+   * plain or unit-prefixed name {@link #unwrapSomeException} looks
+   * through). The terminal handler uses it to recognise the outermost
+   * layer worth retaining as the rendering root before unwrapping.
+   */
+  static boolean isSomeExceptionCon(Object payload) {
+    if (!(payload instanceof Con con) || con.info == null || con.info.name == null) {
+      return false;
+    }
+    String name = con.info.name;
+    return "GHC.Internal.Exception.Type.SomeException".equals(name)
+        || name.endsWith(":GHC.Internal.Exception.Type.SomeException");
   }
 
   /**

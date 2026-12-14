@@ -10,9 +10,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Wave 35C build-time pre-linked boot wiring (cold-e2e plateau breaker).
@@ -196,12 +198,16 @@ public final class WiredImage {
    * Link-schema epoch a fast-plan replay must carry (bumped from the
    * implicit 0 absent on pre-v5 images): {@code 1} binds replay to
    * post-v3 {@code ghc-jvm-link} manifests whose forwarding evidence the
-   * validating link checked. Pre-epoch images still parse for the
-   * validating legacy path, but {@code Linker.verifyFastRows} refuses to
-   * replay them; freshly emitted images always carry this epoch, so
-   * replay itself is unchanged.
+   * validating link checked; {@code 2} additionally binds replay to
+   * emissions that recorded the scoped exception-renderer root in the
+   * extras (annot280), so an epoch-1 image — whose plan may lack that
+   * extra entirely — can never fast-replay into a session without it.
+   * The on-wire formation is unchanged apart from this stamp: stale
+   * epochs still parse for the validating legacy path, but
+   * {@code Linker.verifyFastRows} refuses them before any replay, and
+   * freshly emitted images always carry this epoch.
    */
-  static final int REPLAY_EPOCH = 1;
+  static final int REPLAY_EPOCH = 2;
 
   /**
    * Exact {@code Info} descriptor snapshot for one import slot, recorded
@@ -1407,14 +1413,21 @@ public final class WiredImage {
         throw new Linker.Refused("wired-image: bad extra count " + extraCount);
       }
       List<FastExtra> extras = new ArrayList<>(extraCount);
+      // One extra per (module, name) binding identity: a second record
+      // for the same identity (exact duplicate, or a conflicting
+      // kind/label/key twin) is malformed, never a tolerated shadow —
+      // replay resolves extras by identity, so a twin must not be able
+      // to smuggle a mis-kinded or mislabelled record past the parse.
+      Set<String> extraIds = new HashSet<>(Math.max(16, extraCount * 2));
       for (int i = 0; i < extraCount; i++) {
         int module = in.readInt();
         String key = in.readUTF();
         int label = in.readInt();
         String kind = in.readUTF();
         String name = in.readUTF();
-        if (module < 0 || module >= tableSize || key.isEmpty()
-            || (!"caf".equals(kind) && !"function".equals(kind))) {
+        if (module < 0 || module >= tableSize || key.isEmpty() || name.isEmpty()
+            || label < 0 || (!"caf".equals(kind) && !"function".equals(kind))
+            || !extraIds.add(module + "\0" + name)) {
           throw new Linker.Refused("wired-image: bad fast extra");
         }
         extras.add(new FastExtra(module, key, label, kind, name));

@@ -1500,9 +1500,15 @@ public final class Main {
           }
         }
         // An uncaught Haskell raise also sets Fiber.fault. Follow the
-        // USER outcome precedence of mapIoOutcome, then force its lazy
-        // ErrorCall before flushing Haskell handles. Forcing can itself
-        // perform buffered IO or raise a replacement exception.
+        // USER outcome precedence of mapIoOutcome, then settle its
+        // payload here before flushing Haskell handles: either a lazy
+        // ErrorCall message (forced cell-by-cell by the terminal) or a
+        // genuine outer SomeException with a linked renderer (rendered
+        // by that renderer inside the same terminal). Settling can
+        // itself perform buffered IO or raise a replacement exception.
+        // ExitCode precedence is untouched above (o.exitCode gates both
+        // forks), as are the handler mask, step-cap fallback, and the
+        // flush that follows.
         if (ownedBySelf(s)
             && o.saved
             && o.uncaught
@@ -1511,7 +1517,8 @@ public final class Main {
             && o.exitCode == null
             && s.exitRequest == null
             && d.steps < stepCap
-            && hasLazyErrorCallMessage(o.payload)) {
+            && (hasLazyErrorCallMessage(o.payload)
+                || hasRenderableOuterSomeException(o.payload, linker))) {
           DriveState td = new DriveState();
           td.steps = d.steps;
           try {
@@ -2007,6 +2014,37 @@ public final class Main {
     }
     Object field = TopHandler.errorCallField(con);
     return field != null && TopHandler.materializedHsString(field) == null;
+  }
+
+  /**
+   * Direct-render fork for the same terminal: the payload's genuine
+   * outermost value (evaluated thunks chased only — pure inspection,
+   * no cell forced here) is a {@code SomeException} constructor and
+   * this program's linker has a {@code displayExceptionWithInfo}
+   * renderer. Materialized {@code ErrorCall}s and every other
+   * exception type reach the real Haskell renderer (message plus any
+   * original exception context) instead of the Java-side report,
+   * which knows only the type line and a materialized message.
+   * Materialization itself is deferred: the renderer is ENTERed as
+   * scheduled work by the terminal fiber driven below, never invoked
+   * or recursed into from this predicate, and this call site holds
+   * no scheduler lock (the main drive has ended and the snapshot is
+   * taken). Absent renderer, a non-{@code SomeException} outer
+   * (including an unevaluated thunk, which nothing here forces), or
+   * any unreadable shape fails closed to the pre-existing mapping.
+   * ExitCode payloads never reach this predicate: the caller's
+   * {@code o.exitCode == null} gate keeps their silent precedence.
+   */
+  private static boolean hasRenderableOuterSomeException(Object payload, Linker linker) {
+    try {
+      if (linker == null
+          || !MallocOps.isSomeExceptionCon(TopHandler.chaseEvaluatedThunk(payload))) {
+        return false;
+      }
+      return linker.exceptionRenderer() != null;
+    } catch (RuntimeException unreadable) {
+      return false;
+    }
   }
 
   /**
