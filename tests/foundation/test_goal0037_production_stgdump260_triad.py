@@ -12,10 +12,12 @@ else the pinned raw-src store path; never a copied golden) with
 -O -ddump-stg-final -dno-typeable-binds -dsuppress-uniques yields
 the exact pinned T24124.stderr block once on stderr; repeated
 spellings dump once per module on every door; -ddump-to-file lands
-in a .dump-stg-final file; standalone stays dump-only; and
---dump-bmstg - with -ddump-stg-final keeps stdout binary-clean
-(BMSTG magic) while Final STG rides stderr, the captured stdout
-replaying through --from-bmstg - --to-target=jvm to a jar.
+in a .dump-stg-final file; standalone stays dump-only; --dump-bmstg -
+--entry testFun (stage doors have no default entry) keeps stdout
+binary-clean (BMSTG magic) while Final STG rides stderr, the captured
+stdout replaying through --from-bmstg - --entry testFun
+--to-target=jvm to a jar. The multi-root Main fixture carries a real
+typed main beside its typed entry (pinned frontend: GHC-67120).
 Negative (-): =-forms (also combined with --dump-bmstg -),
 near-miss spellings, serialized standalone inputs, --to-target on
 the standalone door, and missing imports refuse fail-closed.
@@ -46,9 +48,9 @@ class ProductionStgDump260Triad(unittest.TestCase):
         cls.tmp = Path(tempfile.mkdtemp(prefix="stgdump260-"))
         (cls.tmp / "poison").mkdir()
         (cls.tmp / "T24124.hs").write_text(cls.src, encoding="utf-8")
-        (cls.tmp / "LibA.hs").write_text("module LibA where\nbaseVal = 40\n", encoding="utf-8")
-        (cls.tmp / "LibB.hs").write_text("module LibB where\nimport LibA\nmidVal = LibA.baseVal + 2\n", encoding="utf-8")
-        (cls.tmp / "Main.hs").write_text("module Main where\nimport LibB\nentry = LibB.midVal\n", encoding="utf-8")
+        (cls.tmp / "LibA.hs").write_text("module LibA where\nbaseVal :: Int\nbaseVal = 40\n", encoding="utf-8")
+        (cls.tmp / "LibB.hs").write_text("module LibB where\nimport LibA\nmidVal :: Int\nmidVal = LibA.baseVal + 2\n", encoding="utf-8")
+        (cls.tmp / "Main.hs").write_text("module Main where\nimport LibB\nentry :: Int\nentry = LibB.midVal\nmain :: IO ()\nmain = putStrLn (show entry)\n", encoding="utf-8")
 
     def go(self, args, inp=None):
         e = dict(os.environ); e["PATH"] = str(self.tmp / "poison")
@@ -104,13 +106,13 @@ class ProductionStgDump260Triad(unittest.TestCase):
         # Stage door: --dump-bmstg - rides stdout binary-clean while the
         # repeated -ddump-stg-final forwards (deduped) to the pinned
         # frontend; sibling ppr flags follow pinned ppr exactly.
-        p = self.ok(["--dump-bmstg", "-", "-ddump-stg-final", "--ddump-stg-final",
+        p = self.ok(["--dump-bmstg", "-", "--entry", "testFun", "-ddump-stg-final", "--ddump-stg-final",
                      "-O", "-dno-typeable-binds", "-dsuppress-uniques", "T24124.hs"])
         self.assertTrue(p.stdout.startswith(b"BMSTG"), p.stdout[:16])
         self.assertEqual(p.stderr.count(b"Final STG:"), 1); self.assertNotIn(b"STG FINAL", p.stderr)
         self.assertIn(self.golden.encode(), p.stderr)
         # Replay: the captured stdout is parseable by the next stage.
-        r = self.ok(["--from-bmstg", "-", "--to-target=jvm"], inp=p.stdout)
+        r = self.ok(["--from-bmstg", "-", "--entry", "testFun", "--to-target=jvm"], inp=p.stdout)
         self.assertTrue(r.stdout.startswith(b"PK"), r.stdout[:16])
         # Standalone repeated spellings still dump once per module.
         q = self.ok(["-ddump-stg-final", "--ddump-stg-final", "-ddump-stg-final", "LibA.hs"])
@@ -122,7 +124,7 @@ class ProductionStgDump260Triad(unittest.TestCase):
         self.refused(["-ddump-stg-final", "-ddump-stg-final=x", "LibA.hs"])
         self.refused(["--dump-bmstg", "-", "-ddump-stg-final=x", "LibA.hs"])
         self.refused(["-ddump-stg-final", "--to-target=jvm", "LibA.hs"])
-        bmstg = self.ok(["--dump-bmstg", "-", "LibA.hs"]).stdout; self.assertTrue(bmstg); (self.tmp / "LibA.bmstg").write_bytes(bmstg)
+        bmstg = self.ok(["--dump-bmstg", "-", "--entry", "baseVal", "LibA.hs"]).stdout; self.assertTrue(bmstg); (self.tmp / "LibA.bmstg").write_bytes(bmstg)
         self.refused(["-ddump-stg-final", "LibA.bmstg"])
         (self.tmp / "NoImp.hs").write_text("module NoImp where\nimport NoSuchModuleXYZ\nentry = 1\n", encoding="utf-8")
         self.refused(["--make", "-ddump-stg-final", "--target=jvm", "-o", "neg.jar", "NoImp.hs"], out="neg.jar")

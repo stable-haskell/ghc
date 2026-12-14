@@ -492,9 +492,9 @@ stage2-multitarget-chain-check: stage2 ## Smoke stage2 --make repeated --target 
 dump-stg-mstg-check: stage2 ## Smoke stage2 -ddump-stg-final/-ddump-mstg stderr dumps + --show-iface round-trip.
 	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for dump-stg-mstg-check" >&2; exit 1; }
 	@mkdir -p "$(BUILD)/dump-stg-mstg/poison-empty"
-	@printf 'module LibA where\nbaseVal = 40 + 2\n' > "$(BUILD)/dump-stg-mstg/LibA.hs"
-	@printf 'module LibB where\nimport LibA\nmidVal = LibA.baseVal\n' > "$(BUILD)/dump-stg-mstg/LibB.hs"
-	@printf 'module Main where\nimport LibB\nentry = LibB.midVal\n' > "$(BUILD)/dump-stg-mstg/Main.hs"
+	@printf 'module LibA where\nbaseVal :: Int\nbaseVal = 40\n' > "$(BUILD)/dump-stg-mstg/LibA.hs"
+	@printf 'module LibB where\nimport LibA\nmidVal :: Int\nmidVal = LibA.baseVal + 2\n' > "$(BUILD)/dump-stg-mstg/LibB.hs"
+	@printf 'module Main where\nimport LibB\nentry :: Int\nentry = LibB.midVal\nmain :: IO ()\nmain = putStrLn (show entry)\n' > "$(BUILD)/dump-stg-mstg/Main.hs"
 	@cd "$(BUILD)/dump-stg-mstg" && PATH="$(BUILD)/dump-stg-mstg/poison-empty" "$(STAGE2_GHC_BIN)" --make -j2 -ddump-stg-final -ddump-mstg --target=jvm --target=llvm -hidir hi -odir od Main.hs 2> dump.err || { echo "goal0037: stage2 --make dumps failed" >&2; exit 1; }
 	@grep -q 'Final STG:' "$(BUILD)/dump-stg-mstg/dump.err" && grep -q 'midVal' "$(BUILD)/dump-stg-mstg/dump.err" && grep -q 'entry' "$(BUILD)/dump-stg-mstg/dump.err" || { echo "goal0037: stage2 dumps lack Final STG/binders" >&2; exit 1; }
 	@test "$$(grep -c 'Final STG:' "$(BUILD)/dump-stg-mstg/dump.err")" = 3 || { echo "goal0037: stage2 Final STG count != 3 modules" >&2; exit 1; }

@@ -10,7 +10,7 @@ masqueraded MSTG as STG on the compile doors. Positive (+):
 -ddump-mstg writes canonical text .mstg to stderr on both compile
 doors (and --make -c); -ddump-stg-final forwards to the pinned
 frontend, whose Final STG lands on stderr once per module (never
-the fake header, artifacts unchanged, jar runs 42); standalone
+the fake header; Main has a real typed main beside typed entry (else GHC-67120); artifacts unchanged, jar runs 42); standalone
 -ddump-stg-final is dump-only; --show-iface round-trips -hidir
 files. Negative (-): =-forms, -ddump-stg-finalx, dangling dump
 flags, bogus targets and missing imports fail closed. build()
@@ -59,9 +59,9 @@ class UnifiedCliHiDumpTriad(unittest.TestCase):
         build()
         cls.tmp = Path(tempfile.mkdtemp(prefix="w280-s7a-"))
         (cls.tmp / "poison").mkdir()
-        (cls.tmp / "LibA.hs").write_text("module LibA where\nbaseVal = 40\n", encoding="utf-8")
-        (cls.tmp / "LibB.hs").write_text("module LibB where\nimport LibA\nmidVal = LibA.baseVal + 2\n", encoding="utf-8")
-        (cls.tmp / "Main.hs").write_text("module Main where\nimport LibB\nentry = LibB.midVal\n", encoding="utf-8")
+        (cls.tmp / "LibA.hs").write_text("module LibA where\nbaseVal :: Int\nbaseVal = 40\n", encoding="utf-8")
+        (cls.tmp / "LibB.hs").write_text("module LibB where\nimport LibA\nmidVal :: Int\nmidVal = LibA.baseVal + 2\n", encoding="utf-8")
+        (cls.tmp / "Main.hs").write_text("module Main where\nimport LibB\nentry :: Int\nentry = LibB.midVal\nmain :: IO ()\nmain = putStrLn (show entry)\n", encoding="utf-8")
 
     def go(self, args):
         e = dict(os.environ); e["PATH"] = str(self.tmp / "poison")
