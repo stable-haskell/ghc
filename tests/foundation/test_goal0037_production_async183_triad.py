@@ -67,11 +67,14 @@ class Async183TriadTest(InstalledCompilerFixture):
     def jar(self, name, src):
         land = self.workdir(name)
         (land / "Main.hs").write_text(src)
+        # The executable basename is part of GHC's diagnostic bytes.
+        # Match the filename used for the pinned native run.
+        output = name + ".jar"
         args = ["--make", "--target=jvm", "--rts-abi=production", "--boot-jar",
-                self.libexec / "boot.jar", "--entry", "main", "-o", "app.jar",
+                self.libexec / "boot.jar", "--entry", "main", "-o", output,
                 "Main.hs"]
-        self.compile(self.ghc, args, "app.jar", land)
-        jar = land / "app.jar"
+        self.compile(self.ghc, args, output, land)
+        jar = land / output
         with zipfile.ZipFile(jar) as z:
             self.assertIn("hs/main/Main.class", z.namelist())
             self.assertIn(b"requestAdjustor", z.read("hs/main/Main.class"))
@@ -90,7 +93,7 @@ class Async183TriadTest(InstalledCompilerFixture):
         r = self.jar("selfthrow9", program(self_throw("ExitFailure 9")))
         self.assertEqual(r.returncode, 9, r.stderr[-1500:])
         self.assertEqual(r.stdout, b"")
-        self.assertNotIn(b"Uncaught exception", r.stderr)
+        self.assertEqual(r.stderr, b"")
 
     def test_positive_lazy_message_forces_and_reports_exit_1(self):
         src = program('msg :: String\nmsg = "oops-" ++ "plain"\n')
