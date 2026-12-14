@@ -67,14 +67,14 @@ class ExportCapture260TriadTest(unittest.TestCase):
         cls.work = Path(tmp.name).resolve(); cls.n = 0
         cls.env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "LANG") if k in os.environ}
         if LIBDIR.is_dir(): cls.env["GHC_JVM_GHC_LIBDIR"] = str(LIBDIR)
-    def run(self, args, src=None, stream=b""):
+    def invoke(self, args, stream=b""):
         return subprocess.run([str(EXE), *args], input=stream, cwd=self.work,
                               env=self.env, capture_output=True, timeout=300)
     def emit(self, src, stage="--emit-mstg"):
         type(self).n += 1
         name = f"Foo{type(self).n}"
         (self.work / f"{name}.hs").write_text(src.replace("module Main where", f"module {name} where"), encoding="utf-8")
-        return self.run([stage, "--entry", "main", f"{name}.hs"] if stage == "--emit-mstg"
+        return self.invoke([stage, "--entry", "main", f"{name}.hs"] if stage == "--emit-mstg"
                         else [stage, "-", "--entry", "main", f"{name}.hs"])
     def texts(self, res):
         return (res.stdout + res.stderr).decode("utf-8", "replace")
@@ -96,7 +96,7 @@ class ExportCapture260TriadTest(unittest.TestCase):
         bmstg = self.emit(FFI016, "--dump-bmstg")
         self.assertEqual(bmstg.returncode, 0, self.texts(bmstg)[:2000])
         self.assertTrue(bmstg.stdout.startswith(b"BMSTG"))
-        replay = self.run(["--from-mstg", "-", "--dump-bmstg", "-", "--rts-abi=production",
+        replay = self.invoke(["--from-mstg", "-", "--dump-bmstg", "-", "--rts-abi=production",
                            f"--boot-jar={BOOT}", "--entry", "main"], stream=res.stdout)
         self.assertEqual(replay.returncode, 0, self.texts(replay)[:2000])
         self.assertTrue(replay.stdout.startswith(b"BMSTG"))
