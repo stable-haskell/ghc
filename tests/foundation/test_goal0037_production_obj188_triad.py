@@ -45,7 +45,7 @@ class ProductionObj188Test(unittest.TestCase):
         for args, want in (
             (["--make", "-fobject-code", "-fobject-code", "-o", "a.jar", "Main.hs"], ["--entry", "main", "-fobject-code", "-fobject-code", "-o", "a.jar", "Main.hs"]),
             (["--make", "-o", "a.jar", "-fobject-code", "Main.hs"], ["--entry", "main", "-o", "a.jar", "-fobject-code", "Main.hs"]),
-            (["-fobject-code", "--entry", "main", "Main.hs"], ["--entry", "main", "-fobject-code", "Main.hs"]),
+            (["-fobject-code", "--entry", "main", "Main.hs"], ["--entry", "main", "-fobject-code", "Main.hs", "-o", "Main"]),
             (["--make", "-fbyte-code", "-fobject-code", "-o", "a.jar", "Main.hs"], ["--entry", "main", "-fbyte-code", "-fobject-code", "-o", "a.jar", "Main.hs"]),
             (["--make", "-fbyte-code-and-object-code", "-O2", "-fobject-code", "-o", "a.jar", "Main.hs"], ["--entry", "main", "-fbyte-code-and-object-code", "-O2", "-fobject-code", "-o", "a.jar", "Main.hs"]),
         ):

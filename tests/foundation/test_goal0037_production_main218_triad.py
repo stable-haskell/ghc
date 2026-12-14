@@ -84,10 +84,10 @@ class Main218PureTest(unittest.TestCase):
         self.assertEqual(
             self.link(["T13704b1.hs", "T13704b2.hs",
                        "-main-is", "T13704b2.program"]),
-            ["T13704b1.hs", "T13704b2.hs", "-main-is", "T13704b2.program"])
+            ["T13704b1.hs", "T13704b2.hs", "-main-is", "T13704b2.program", "-o", "T13704b2"])
         self.assertEqual(
             self.link(["AltMain.hs", "-main-is=AltMain.alt_main"]),
-            ["AltMain.hs", "-main-is=AltMain.alt_main"])
+            ["AltMain.hs", "-main-is=AltMain.alt_main", "-o", "AltMain"])
     def test_negative_malformed_values(self):
         bad = ["", "-Main", "a b", "Main .main", "Main.main ", "other.start",
                "main.Main", "9foo", ".Main", "Main.", "Main..main",
