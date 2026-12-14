@@ -170,6 +170,9 @@ public final class Addr {
    * An inert Addr# word carrying {@code bits} verbatim (zero is the
    * canonical {@code nullAddr#}, matching the F-A2 zero rule). Package-
    * private: only the pure ByteArray reinterpretation lane mints these.
+   * Raw loads canonicalize zero here; reboxing an existing inert lane
+   * must NOT route through this method, since {@code box(inertOwner, 0)}
+   * has to keep the sentinel owner (exactly as {@code plus(-token)}).
    */
   static Addr inertWord(long bits) {
     if (bits == 0L) {
@@ -207,8 +210,13 @@ public final class Addr {
       return pure(token);
     }
     if (owner instanceof InertWords) {
-      // 2-lane reboxing preserves inertness (never a raw pure token).
-      return inertWord(token);
+      // 2-lane reboxing preserves inertness (never a raw pure token),
+      // including at zero: routing through inertWord(0) would return
+      // the ownerless NULL_ADDR and a later plus(bits) would re-mint
+      // an ordinary pure address from inert bits. Keep the passed
+      // sentinel owner verbatim, exactly as plus(-token) does. The
+      // canonical zero-to-null rule stays in inertWord for raw loads.
+      return new Addr(token, owner);
     }
     if (owner instanceof NativeSegment seg) {
       return nativeAddr(seg, token);

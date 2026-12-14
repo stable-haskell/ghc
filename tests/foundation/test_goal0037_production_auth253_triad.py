@@ -15,7 +15,8 @@ strlen/memchr/realloc/free round-trips stay exact. Negative: both
 ``toNativeAddress`` overloads, plan/generic downcalls, memcpy/memchr
 spans, C-finalizer invocation, CString descriptor reads, wrapper
 classification and Weak attach all refuse inert words (including a
-zero-token inert) deterministically with live targets untouched;
+zero-token inert and a zero-reboxed-then-restored inert) deterministically
+with live targets untouched; raw zero loads stay canonical null;
 ``ghcjvm.allowUserFfi`` is never set. All assertions are behavioral,
 in InertFfi254Check's main."""
 from __future__ import annotations
@@ -74,6 +75,12 @@ class Auth253Test(unittest.TestCase):
     def test_regression_bit_coincidence_cannot_invoke_or_free(self) -> None:
         self.assertEqual(self.proc.returncode, 0, self.out[-3000:])
         for label in ("ok regression-inert-shape", "ok regression-rebox-stays-inert",
+                      "ok regression-zero-rebox-shape", "ok regression-zero-rebox-eq-plus",
+                      "ok regression-zero-rebox-restored-shape",
+                      "ok regression-zero-restored-bits",
+                      "ok regression-zero-boxed-tonative-refused",
+                      "ok regression-zero-restored-tonative-refused",
+                      "ok regression-zero-restored-dynamic-refused",
                       "ok regression-dynamic-inert-refused",
                       "ok regression-freefn-inert-refused",
                       "ok regression-free-inert-refused",
@@ -84,7 +91,9 @@ class Auth253Test(unittest.TestCase):
 
     def test_positive_legitimate_conversions_unchanged(self) -> None:
         self.assertEqual(self.proc.returncode, 0, self.out[-3000:])
-        for label in ("ok positive-java-null-segment", "ok positive-pure-null-segment",
+        for label in ("ok positive-raw-zero-load-null", "ok positive-ordinary-zero-box-null",
+                      "ok positive-noncolliding-zero-rebox-restores",
+                      "ok positive-java-null-segment", "ok positive-pure-null-segment",
                       "ok positive-native-conversion",
                       "ok positive-pure-token-conversion",
                       "ok positive-static-conversion", "ok positive-strlen-native",
@@ -97,7 +106,10 @@ class Auth253Test(unittest.TestCase):
     def test_negative_inert_refusals_every_ingress(self) -> None:
         self.assertEqual(self.proc.returncode, 0, self.out[-3000:])
         for label in ("ok negative-tonative1-inert", "ok negative-tonative3-inert",
-                      "ok negative-tonative-zero-inert", "ok negative-free-inert",
+                      "ok negative-tonative-zero-inert", "ok negative-zero-rebox-restored-inert",
+                      "ok negative-zero-rebox-tonative-refused",
+                      "ok negative-zero-rebox-memchr-refused",
+                      "ok negative-free-inert",
                       "ok negative-realloc-inert", "ok negative-strlen-inert",
                       "ok negative-plan-strlen-inert", "ok negative-memcpy-inert",
                       "ok negative-memcpy-dst-untouched", "ok negative-memchr-inert",

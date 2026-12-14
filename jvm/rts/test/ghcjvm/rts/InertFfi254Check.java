@@ -15,7 +15,9 @@ import java.util.IdentityHashMap;
  * <p>Regression: an inert copy of a live registered wrapper stub's raw
  * address invoked the real callback through {@code <dynamic>} (and a raw
  * {@code freeHaskellFunctionPtr} downcall freed the real registration) by
- * bit coincidence. Positive: pure null, pure raw tokens, native and
+ * bit coincidence; 2-lane zero reboxing ({@code box(owner, 0)}) must keep
+ * the inert sentinel exactly as {@code plus(-token)} does, so restoring
+ * the bits by {@code plus} never re-mints a pure address. Positive: pure null, pure raw tokens, native and
  * static carriers keep their established conversions, and the real stub
  * still invokes and frees legitimately. Negative: both
  * {@code toNativeAddress} overloads, raw-word/plan lanes, memchr/memcpy
@@ -107,6 +109,35 @@ public final class InertFfi254Check {
       int rc = MallocOps.requestAdjustor(f, reboxed, "int->int", new Object[] {42L});
       check("regression-requestadjustor-inert-fault",
           rc == Abi.FAULT && f.faultMessage() != null && f.faultMessage().contains("inert"));
+      // Zero reboxing: the shape/eq checks run first, so pre-fix this
+      // fails here (ownerless null) before any conversion or invocation.
+      long zeroLane = Addr.plusAddr(inert.owner, inert.token, -stubBits);
+      Addr boxedZero = Addr.box(inert.owner, zeroLane);
+      check("regression-zero-rebox-shape",
+          zeroLane == 0L && boxedZero.isInertWord() && boxedZero.token == 0L
+              && boxedZero.owner == inert.owner);
+      check("regression-zero-rebox-eq-plus",
+          boxedZero.eq(inert.plus(-stubBits))
+              && Addr.eqAddr(boxedZero.owner, boxedZero.token, inert.owner, inert.plus(-stubBits).token)
+              && !boxedZero.eq(Addr.nullAddr())
+              && !Addr.eqAddr(boxedZero.owner, 0L, null, 0L));
+      Addr restored = boxedZero.plus(stubBits);
+      Addr laneRestored = Addr.box(inert.owner,
+          Addr.plusAddr(inert.owner, zeroLane, stubBits));
+      Addr carrierRestored = (Addr) Addr.plusCarrier(boxedZero, stubBits);
+      check("regression-zero-rebox-restored-shape",
+          restored.isInertWord() && restored.token == stubBits && restored.eq(inert)
+              && laneRestored.eq(inert) && carrierRestored.eq(inert)
+              && restored.eq(inert.plus(-stubBits).plus(stubBits)));
+      ByteArray wordOut = new ByteArray(8);
+      ByteArrayPointerOps.writeAddrArray(wordOut, 0, restored);
+      check("regression-zero-restored-bits", wordOut.readInt64(0) == stubBits);
+      expectMsg("regression-zero-boxed-tonative-refused", IllegalStateException.class, "inert",
+          () -> MallocOps.toNativeAddress(boxedZero));
+      expectMsg("regression-zero-restored-tonative-refused", IllegalStateException.class, "inert",
+          () -> MallocOps.toNativeAddress(restored));
+      expectMsg("regression-zero-restored-dynamic-refused", IllegalStateException.class, "inert",
+          () -> MallocOps.invokeForeign("<dynamic>", "addr->int64", new Object[] {restored}));
       // The real registration survived every inert attempt above.
       Object res = MallocOps.invokeForeign("<dynamic>", "addr->int64", new Object[] {stub});
       check("regression-stub-still-live",
@@ -131,6 +162,20 @@ public final class InertFfi254Check {
   }
 
   private static void positive() {
+    // Canonical raw zero load stays the ordinary null (inertWord(0));
+    // only reboxing an existing inert lane preserves the sentinel.
+    Addr rawZero = inertOfBits(0L);
+    check("positive-raw-zero-load-null",
+        rawZero == Addr.nullAddr() && !rawZero.isInertWord() && rawZero.owner == null
+            && rawZero.token == 0L && rawZero.eq(Addr.nullAddr()));
+    check("positive-ordinary-zero-box-null",
+        Addr.box(null, 0L) == Addr.nullAddr() && Addr.pure(0L) == Addr.nullAddr());
+    Addr plainInert = inertOfBits(0x1122334455667788L);
+    Addr plainRestored = Addr.box(plainInert.owner,
+        Addr.plusAddr(plainInert.owner, plainInert.token, -plainInert.token)).plus(plainInert.token);
+    check("positive-noncolliding-zero-rebox-restores",
+        plainRestored.isInertWord() && plainRestored.token == 0x1122334455667788L
+            && plainRestored.eq(plainInert));
     check("positive-java-null-segment",
         MallocOps.toNativeAddress(null).equals(java.lang.foreign.MemorySegment.NULL));
     check("positive-pure-null-segment",
@@ -195,6 +240,17 @@ public final class InertFfi254Check {
       check("negative-inert-zero-shape", inertZero.isInertWord() && inertZero.token == 0L);
       expectMsg("negative-tonative-zero-inert", IllegalStateException.class, "inert",
           () -> MallocOps.toNativeAddress(inertZero));
+      // Zero via the 2-lane (same shape check first, so a regression
+      // fails here and never reaches conversion/memchr below).
+      Addr boxedZero = Addr.box(inert.owner, Addr.plusAddr(inert.owner, inert.token, -inert.token));
+      Addr restored = boxedZero.plus(inert.token);
+      check("negative-zero-rebox-restored-inert",
+          boxedZero.isInertWord() && boxedZero.token == 0L && boxedZero.eq(inertZero)
+              && restored.isInertWord() && restored.token == inert.token && restored.eq(inert));
+      expectMsg("negative-zero-rebox-tonative-refused", IllegalStateException.class, "inert",
+          () -> MallocOps.toNativeAddress(restored));
+      expectMsg("negative-zero-rebox-memchr-refused", IllegalStateException.class, "inert",
+          () -> MallocOps.memchrOffset(restored, 0L, 'l', 5L));
       expectMsg("negative-free-inert", IllegalStateException.class, "inert",
           () -> MallocOps.free(inert));
       expectMsg("negative-realloc-inert", IllegalStateException.class, "inert",
