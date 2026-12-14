@@ -201,29 +201,40 @@ rootsFor declaring entryKey bindings = do
           Left "recorded entry root is not declared by entry.json's declaring module"
       | otherwise -> Right ()
   -- B3: single left-to-right pass over the binding table stopping
-  -- at the second flush root (linear, constant space). Zero, one, or
-  -- many decide exactly like the old whole-table comprehension,
-  -- including the ambiguity refusal.
-  case flushRoots (Map.toList bindings) of
-    [] -> Right (Set.singleton entryKey)
-    [key] -> Right (Set.fromList [entryKey, key])
-    _ -> Left "ambiguous GHC.Internal.TopHandler.flushStdHandles root"
+  -- at the second matching root (linear, constant space). Zero, one,
+  -- or many decide exactly like the old whole-table comprehension,
+  -- including the ambiguity refusals. The optional
+  -- displayExceptionWithInfo root mirrors flushStdHandles: exact
+  -- module, exact unnumbered name, absent is acceptable, ambiguous
+  -- refuses; flush ambiguity keeps precedence so older diagnostics
+  -- are unchanged when both are ambiguous.
+  let flushes = matchingRoots isFlushRoot
+      displays = matchingRoots isDisplayRoot
+  case flushes of
+    _ : _ : _ -> Left "ambiguous GHC.Internal.TopHandler.flushStdHandles root"
+    _ -> case displays of
+           _ : _ : _ ->
+             Left "ambiguous GHC.Internal.Exception.Type.displayExceptionWithInfo root"
+           _ -> Right (Set.fromList (entryKey : flushes ++ displays))
   where
-    flushRoots = go []
+    matchingRoots isRoot = go [] (Map.toList bindings)
       where
         go found [] = found
         -- B3: the two-root cap is a pattern match, not a 'length'
         -- retraversal of the accumulator per row.
         go found@(_ : _ : _) _ = found
         go found ((key, (owner, fields)) : rest)
-          | isFlushRoot owner fields = go (key : found) rest
+          | isRoot owner fields = go (key : found) rest
           | otherwise = go found rest
-    isFlushRoot owner fields = owner == "GHC.Internal.TopHandler" && case lookup "id" fields of
-      Just (JObj ident) ->
-        lookup "module" ident == Just (JStr owner)
-          && lookup "name" ident == Just (JStr "flushStdHandles")
-          && lookup "ord" ident == Nothing
-      _ -> False
+    isNamedRoot wantedModule wantedName owner fields =
+      owner == wantedModule && case lookup "id" fields of
+        Just (JObj ident) ->
+          lookup "module" ident == Just (JStr owner)
+            && lookup "name" ident == Just (JStr wantedName)
+            && lookup "ord" ident == Nothing
+        _ -> False
+    isFlushRoot = isNamedRoot "GHC.Internal.TopHandler" "flushStdHandles"
+    isDisplayRoot = isNamedRoot "GHC.Internal.Exception.Type" "displayExceptionWithInfo"
 
 -- Defining-module, last valid matching definition wins. Invalid/unkeyable
 -- rows and non-array static_defs remain opaque, as in the Python oracle.

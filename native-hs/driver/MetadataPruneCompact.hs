@@ -491,16 +491,24 @@ rootsForCompact declaring entryKey bindings = do
       | owner /= declaring ->
           Left "recorded entry root is not declared by entry.json's declaring module"
       | otherwise -> Right ()
-  let flushes = [key | (key, (owner, fields)) <- Map.toList bindings
-                    , owner == "GHC.Internal.TopHandler"
-                    , Just (CObj ident) <- [lookup "id" fields]
-                    , lookup "module" ident == Just (CStr owner)
-                    , lookup "name" ident == Just (CStr "flushStdHandles")
-                    , lookup "ord" ident == Nothing]
+  let flushes = namedRoots "GHC.Internal.TopHandler" "flushStdHandles"
+      displays = namedRoots "GHC.Internal.Exception.Type" "displayExceptionWithInfo"
   case flushes of
-    [] -> Right (Set.singleton entryKey)
-    [key] -> Right (Set.fromList [entryKey, key])
-    _ -> Left "ambiguous GHC.Internal.TopHandler.flushStdHandles root"
+    _ : _ : _ -> Left "ambiguous GHC.Internal.TopHandler.flushStdHandles root"
+    _ -> case displays of
+           _ : _ : _ ->
+             Left "ambiguous GHC.Internal.Exception.Type.displayExceptionWithInfo root"
+           _ -> Right (Set.fromList (entryKey : flushes ++ displays))
+  where
+    -- Exact module, exact unnumbered name, absent acceptable; flush
+    -- ambiguity above keeps precedence over display ambiguity.
+    namedRoots wantedModule wantedName =
+      [key | (key, (owner, fields)) <- Map.toList bindings
+           , owner == wantedModule
+           , Just (CObj ident) <- [lookup "id" fields]
+           , lookup "module" ident == Just (CStr owner)
+           , lookup "name" ident == Just (CStr wantedName)
+           , lookup "ord" ident == Nothing]
 
 -- | Defining-module, last valid matching definition wins. Invalid/unkeyable
 -- rows and non-array static_defs remain opaque, as in the Python oracle.
@@ -931,6 +939,7 @@ data ProjBinding = ProjBinding
   { pbRefs :: !(Maybe [ProjRef])
   , pbKind :: !ProjKind
   , pbFlush :: !Bool
+  , pbDisplay :: !Bool
   , pbForwarded :: !Bool
   } deriving (Eq, Show)
 
@@ -1146,12 +1155,13 @@ extractCtorRow name idx rowText rowOff =
 extractBindingRows :: Text.Text -> ValRange -> Either String [(Text.Text, ProjBinding)]
 extractBindingRows name range = do
   let topOwner = name == "GHC.Internal.TopHandler"
-  (rows, _, _) <- arrayElements (rangeText range) 0 2 (extractBindingRow topOwner name)
+      displayOwner = name == "GHC.Internal.Exception.Type"
+  (rows, _, _) <- arrayElements (rangeText range) 0 2 (extractBindingRow topOwner displayOwner name)
   pure rows
 
-extractBindingRow :: Bool -> Text.Text -> Int -> Text.Text -> Int
+extractBindingRow :: Bool -> Bool -> Text.Text -> Int -> Text.Text -> Int
                  -> Either String ((Text.Text, ProjBinding), Text.Text, Int)
-extractBindingRow topOwner name idx rowText rowOff =
+extractBindingRow topOwner displayOwner name idx rowText rowOff =
   let label = Text.unpack name ++ ": binding " ++ show idx
   in case Text.uncons rowText of
     Just ('{', _) -> do
@@ -1164,20 +1174,30 @@ extractBindingRow topOwner name idx rowText rowOff =
           refs <- extractRefs slice 3
           kindText <- lookupStringField slice 3 "kind"
           flush <- rowFlush topOwner name key
+          display <- rowDisplay displayOwner name key
           forwarded <- hasField slice 3 "forwarded"
-          pure ((key, ProjBinding refs (kindOf kindText) flush forwarded), rest, off)
+          pure ((key, ProjBinding refs (kindOf kindText) flush display forwarded), rest, off)
     _ -> Left (label ++ ": binding must be an object")
 
--- | Flush-candidate shape for one binding: the declaring module is the TopHandler
--- module and the identity object names the unnumbered flushStdHandles root.
-rowFlush :: Bool -> Text.Text -> Text.Text -> Either String Bool
-rowFlush topOwner name idSlice
-  | not topOwner = pure False
+-- | Named-root candidate shape for one binding: the declaring module is
+-- the owning module and the identity object names the unnumbered root.
+rowNamedRoot :: Bool -> Text.Text -> Text.Text -> Text.Text -> Either String Bool
+rowNamedRoot ownerFlag name wantedName idSlice
+  | not ownerFlag = pure False
   | otherwise = do
       idModule <- lookupStringField idSlice 4 "module"
       idName <- lookupStringField idSlice 4 "name"
       ordPresent <- hasField idSlice 4 "ord"
-      pure (idModule == Just name && idName == Just "flushStdHandles" && not ordPresent)
+      pure (idModule == Just name && idName == Just wantedName && not ordPresent)
+
+-- | Flush-candidate shape: the TopHandler module's unnumbered flushStdHandles.
+rowFlush :: Bool -> Text.Text -> Text.Text -> Either String Bool
+rowFlush flag name idSlice = rowNamedRoot flag name "flushStdHandles" idSlice
+
+-- | Display-candidate shape: the Exception.Type module's unnumbered
+-- displayExceptionWithInfo root, mirroring 'rowFlush'.
+rowDisplay :: Bool -> Text.Text -> Text.Text -> Either String Bool
+rowDisplay flag name idSlice = rowNamedRoot flag name "displayExceptionWithInfo" idSlice
 
 -- | Reduce a decoded kind scalar to the reachability decision.
 kindOf :: Maybe Text.Text -> ProjKind
@@ -1442,10 +1462,15 @@ rootsForProjected declaring entryKey bindings = do
   let flushes = [key | (key, (owner, binding)) <- Map.toList bindings
                     , owner == "GHC.Internal.TopHandler"
                     , pbFlush binding]
+      displays = [key | (key, (owner, binding)) <- Map.toList bindings
+                     , owner == "GHC.Internal.Exception.Type"
+                     , pbDisplay binding]
   case flushes of
-    [] -> Right (Set.singleton entryKey)
-    [key] -> Right (Set.fromList [entryKey, key])
-    _ -> Left "ambiguous GHC.Internal.TopHandler.flushStdHandles root"
+    _ : _ : _ -> Left "ambiguous GHC.Internal.TopHandler.flushStdHandles root"
+    _ -> case displays of
+           _ : _ : _ ->
+             Left "ambiguous GHC.Internal.Exception.Type.displayExceptionWithInfo root"
+           _ -> Right (Set.fromList (entryKey : flushes ++ displays))
 
 -- | The initial pending list carries roots plus the one-time forwarded
 -- seeds; the traversal itself never expands a module per visited row.
@@ -1506,8 +1531,8 @@ forceProjectedLink (ProjectedLink name bindings constructors statics) =
     forceBindings [] = ()
     forceBindings ((key, binding) : rest) =
       forceText key `seq` forceBinding binding `seq` forceBindings rest
-    forceBinding (ProjBinding refs kind flush forwarded) =
-      forceRefs refs `seq` kind `seq` flush `seq` forwarded `seq` ()
+    forceBinding (ProjBinding refs kind flush display forwarded) =
+      forceRefs refs `seq` kind `seq` flush `seq` display `seq` forwarded `seq` ()
     forceRefs Nothing = ()
     forceRefs (Just values) = forceRefList values
     forceRefList [] = ()

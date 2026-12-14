@@ -35,6 +35,7 @@ main = do
   lastValidDefinition
   addrOptionalRefs
   flushRoots
+  displayRoots
   sizeCapParity
   mapM_ runFixtureFile args
   putStrLn "MetadataPruneCompactCheck: focused checks passed"
@@ -381,6 +382,23 @@ flushIdJ = JObj
   , ("name", JStr "flushStdHandles"), ("ns", JStr "v"), ("unit", JStr "main")
   ]
 
+displayIdJ :: JVal
+displayIdJ = JObj
+  [ ("entity", JStr "binding"), ("module", JStr "GHC.Internal.Exception.Type")
+  , ("name", JStr "displayExceptionWithInfo"), ("ns", JStr "v"), ("unit", JStr "main")
+  ]
+
+-- | A one-binding link in the given module carrying the given binding id.
+namedRootLink :: String -> JVal -> JVal
+namedRootLink moduleName bindingId = JObj
+  [ ("bindings", JArr [JObj [("id", bindingId), ("kind", JStr "function"), ("refs", JArr [])]])
+  , ("constructors", JArr [])
+  , ("format", JStr "ghc-jvm-link")
+  , ("module", JStr moduleName)
+  , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+  , ("version", JNum 3)
+  ]
+
 -- | A one-module link whose root static binding carries the given
 -- static definition rows.
 staticTestLink :: [JVal] -> JVal
@@ -477,6 +495,88 @@ flushRoots = do
   assert "flush root sets agree"
     (Set.fromList (rootKeys (planReachability legacyPlan)) == Set.fromList (compactRootKeys reach))
   assert "entry and flush roots resolve" (length (compactRootKeys reach) == 2)
+
+-- | The optional displayExceptionWithInfo root mirrors flushStdHandles on
+-- every path: exact module, exact unnumbered name, absent acceptable,
+-- ambiguous refuses. The legacy plan ('planMetadataPrune') calls
+-- 'analyzeReachability', so it agrees with the compact paths here.
+displayRoots :: IO ()
+displayRoots = do
+  let displayKey = renderCanonical displayIdJ
+      flushKey = renderCanonical flushIdJ
+      typeModule = "GHC.Internal.Exception.Type"
+      displayLink = namedRootLink typeModule displayIdJ
+      flushLink = namedRootLink "GHC.Internal.TopHandler" flushIdJ
+      numberedDisplayId = JObj
+        [ ("entity", JStr "binding"), ("module", JStr "GHC.Internal.Exception.Type")
+        , ("name", JStr "displayExceptionWithInfo"), ("ns", JStr "v")
+        , ("ord", JNum 1), ("unit", JStr "main")
+        ]
+      altDisplayId = setField "ns" (JStr "w") displayIdJ
+      ambiguousLink = JObj
+        [ ("bindings", JArr
+            [ JObj [("id", displayIdJ), ("kind", JStr "function"), ("refs", JArr [])]
+            , JObj [("id", altDisplayId), ("kind", JStr "function"), ("refs", JArr [])]
+            ])
+        , ("constructors", JArr [])
+        , ("format", JStr "ghc-jvm-link")
+        , ("module", JStr typeModule)
+        , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+        , ("version", JNum 3)
+        ]
+      ambiguousMsg =
+        "ambiguous GHC.Internal.Exception.Type.displayExceptionWithInfo root"
+  cEntry <- mustCompact "entry" entryJ
+  bothPaths cEntry "display root retained" [mainLinkJ, displayLink] $ \roots reached -> do
+    assert "display root joins entry root" (length roots == 2)
+    assert "display key is a root" (displayKey `elem` roots)
+    assert "display key is reachable" (displayKey `elem` reached)
+  bothPaths cEntry "display and flush roots coexist" [mainLinkJ, displayLink, flushLink] $ \roots _ -> do
+    assert "entry, display and flush roots" (length roots == 3)
+    assert "flush key is a root" (flushKey `elem` roots)
+    assert "display key is a root with flush" (displayKey `elem` roots)
+  bothPaths cEntry "display absent acceptable" [mainLinkJ] $ \roots _ ->
+    assert "entry root alone when display absent" (length roots == 1)
+  bothPaths cEntry "numbered display not rooted"
+      [mainLinkJ, namedRootLink typeModule numberedDisplayId] $ \roots reached -> do
+    assert "numbered display leaves entry root alone" (length roots == 1)
+    assert "numbered display pruned" (renderCanonical numberedDisplayId `notElem` reached)
+  bothPaths cEntry "mismatched id module display not rooted"
+      [mainLinkJ, namedRootLink typeModule (setField "module" (JStr "Main") displayIdJ)] $ \roots _ ->
+    assert "mismatched id module leaves entry root alone" (length roots == 1)
+  bothPathsRefused cEntry "ambiguous display refuses" [mainLinkJ, ambiguousLink] ambiguousMsg
+  where
+    bothPaths entry label links check = do
+      let cEntry = entry
+      cLinks <- mapM (mustCompact "link") links
+      compact <- case analyzeCompactLinks cEntry cLinks of
+        Left err -> ioError (userError (label ++ ": compact refused: " ++ err))
+        Right resolved -> pure resolved
+      _ <- check (compactRootKeys compact) (Set.toList (compactReachableKeys compact))
+      legacy <- case planMetadataPrune entryJ links of
+        Left err -> ioError (userError (label ++ ": legacy refused: " ++ err))
+        Right plan -> pure plan
+      assert (label ++ ": legacy roots agree with compact")
+        (Set.fromList (rootKeys (planReachability legacy)) == Set.fromList (compactRootKeys compact))
+      assert (label ++ ": legacy reachable agrees with compact")
+        (Set.fromList (reachableKeys (planReachability legacy)) == compactReachableKeys compact)
+      projectedLinks <- mapM mustProject links
+      projected <- case analyzeProjectedLinks cEntry projectedLinks of
+        Left err -> ioError (userError (label ++ ": projected refused: " ++ err))
+        Right resolved -> pure resolved
+      assert (label ++ ": projected roots agree with compact")
+        (compactRootKeys projected == compactRootKeys compact)
+      assert (label ++ ": projected reachable agrees with compact")
+        (compactReachableKeys projected == compactReachableKeys compact)
+    bothPathsRefused cEntry label links expected = do
+      cLinks <- mapM (mustCompact "link") links
+      assert (label ++ ": compact refuses") (analyzeCompactLinks cEntry cLinks == Left expected)
+      projectedLinks <- mapM mustProject links
+      assert (label ++ ": projected refuses")
+        (analyzeProjectedLinks cEntry projectedLinks == Left expected)
+    mustProject link = case projectCompactDocument "link" (Text.pack (renderCanonical link)) of
+      Left err -> ioError (userError ("displayroots projected refused a fixture: " ++ err))
+      Right projected -> pure projected
 
 -- | Reported sizes agree (including multi-byte scalars) and the 32 MiB
 -- filtered-link cap is preserved exactly.
