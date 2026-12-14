@@ -52,7 +52,8 @@ mhs_tool_add_redirect(posix_spawn_file_actions_t *fa, int target,
     return posix_spawn_file_actions_addopen(fa, target, path, flags, 0600);
   }
   if (fd >= 0) {
-    return posix_spawn_file_actions_adddup2(fa, target, fd);
+    /* posix_spawn_file_actions_adddup2(fa, fildes, newfildes): duplicate fd onto target. */
+    return posix_spawn_file_actions_adddup2(fa, fd, target);
   }
   return 0;
 }
