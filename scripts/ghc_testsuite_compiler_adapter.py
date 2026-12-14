@@ -4748,20 +4748,41 @@ def forward_compiler_stderr(data: bytes, keep_progress: bool = False) -> bytes:
 # Stock ``ghc --make`` counts the link step in the ``[N of M]``
 # total whenever the root module is ``Main`` (executable target),
 # names the root object's file after its source file, and prints
-# ``[M of M] Linking <root>`` (preceded by a blank line) on a clean
-# link. The installed CLI's compile-only ``--make`` lane prints
+# ``[M of M] Linking <root>`` on a clean link. The installed CLI's
+# compile-only ``--make`` lane prints
 # module-count totals, ``Main.o`` for the root, and no link line;
 # multimod goldens pin the stock shape literally, so those rows
 # failed ``stderr mismatch`` on the totals/object bytes alone
 # while every diagnostic already matched. :func:`_align_make_progress`
-# rewrites exactly that shape on the kept-progress seam: source-stem
-# object names on every anchored ``Compiling`` line (stock names
-# every home object after its source file; boot-file ``.o-boot``
-# spellings and directory-carrying objects stay untouched), a
+# rewrites exactly that shape on the kept-progress seam: object names
+# on anchored ``Compiling`` lines are rewritten only for the two
+# shapes this seam itself generated -- a bare basename object (the
+# pre-existing rule: source basename stem, ``Main.o`` for
+# ``Main.hs``), and the capture lane's hidden temporary
+# ``.../ghc-capture-<random>/obj/<module>.o`` (``MstgCapture`` puts
+# ``objectDir`` at ``<mkdtemp ghc-capture->/obj``), which rewrites to
+# the source-derived ``<src>.o`` by suffix swap in place, directory
+# included (``src-exe/Main.hs`` -> ``src-exe/Main.o``), never leaking
+# the scratch path. Every other directory-carrying object -- a
+# genuine user ``-outputdir`` path such as ``src-exe/Main.o``, or a
+# lookalike under an arbitrary ``obj`` directory -- passes through
+# byte-identical: relabelling paths this seam did not generate would
+# falsify genuine compiler output. Residual: genuine
+# directory-carrying progress from non-capture lanes is left intact
+# even where a golden might expect it relabelled, and the capture
+# shape is recognised from stream bytes only, so a foreign directory
+# literally named ``ghc-capture-<x>`` with an ``obj`` child matches
+# the same shape; backslash-separated spellings never match. Boot-
+# file ``.o-boot`` spellings stay untouched too. A
 # ``+1`` total when a ``Compiling Main`` line is present and no
 # ``Linking`` line was emitted, and -- on exit 0 only -- the
 # ``Linking`` line itself (after the diagnostics, where stock
-# interleaves it in the merged stream). Non-``Main`` roots, the
+# interleaves it in the merged stream). The synthesised ``Linking``
+# line adds at most the line terminator it needs: a diagnostic's own
+# trailing blank line is its whitespace and already separates the
+# link step in stock (``ffi012``/``T23829_tardy`` goldens end
+# ``...\\n\\n[N of N] Linking ...``), so no extra progress newline is
+# generated there. Non-``Main`` roots, the
 # ``-c``/``-fno-code`` compile-only lanes, quiet/verbose-without-
 # ``--make`` shapes, and every non-progress byte stay identical.
 _PROGRESS_LINE_RE = re.compile(
@@ -4770,6 +4791,7 @@ _MAIN_PROGRESS_RE = re.compile(
     rb"(?m)^\[\d+ of (\d+)\] Compiling Main\b[^\r\n]*"
     rb"\(\s*([^,()\s]+),\s*([^()\s]+)\s*\)")
 _PROGRESS_PAIR_RE = re.compile(rb"\(\s*([^,()\s]+),\s*([^()\s]+)\s*\)")
+_CAPTURE_OBJ_RE = re.compile(rb"(?:^|/)ghc-capture-[^/]+/obj/[^/]+\.o$")
 
 
 def _align_make_progress(out: bytes, err: bytes, argv: list[str],
@@ -4789,14 +4811,18 @@ def _align_make_progress(out: bytes, err: bytes, argv: list[str],
 
     def _stem(match):
         src, obj = match.group(1), match.group(2)
-        if not src.endswith(b".hs") or b"/" in obj or b"\\" in obj \
-                or not obj.endswith(b".o"):
+        if not src.endswith(b".hs") or not obj.endswith(b".o"):
             return match.group(0)
-        stem = src.rsplit(b"/", 1)[-1][:-3]
+        if b"/" not in obj and b"\\" not in obj:
+            repl = src.rsplit(b"/", 1)[-1][:-3] + b".o"
+        elif b"\\" not in obj and _CAPTURE_OBJ_RE.search(obj):
+            repl = src[:-3] + b".o"
+        else:
+            return match.group(0)
         whole = match.group(0)
         lead = b" " if whole.startswith(b"( ") else b""
         trail = b" " if whole.endswith(b" )") else b""
-        return b"(" + lead + src + b", " + stem + b".o" + trail + b")"
+        return b"(" + lead + src + b", " + repl + trail + b")"
 
     def _fix(match):
         line = _PROGRESS_PAIR_RE.sub(_stem, match.group(0))
@@ -4812,15 +4838,24 @@ def _align_make_progress(out: bytes, err: bytes, argv: list[str],
         total = int(main.group(1)) + 1
         root = main.group(2).rsplit(b"/", 1)[-1][:-3]
         linking = (b"[%d of %d] Linking " % (total, total)) + root + b"\n"
+        # Generated progress adds only a missing line terminator: the
+        # diagnostic's own trailing blank (when present) is preserved
+        # whitespace and already separates the link step, exactly as
+        # in the stock ``ffi012``/``T23829_tardy`` goldens.
+        def _append(blob: bytes) -> bytes:
+            if not blob or blob.endswith(b"\n"):
+                return blob + linking
+            return blob + b"\n" + linking
+
         if _diag_first(err):
             # See Note [W277 depanal diagnostic-first merged order]:
             # the diagnostic precedes progress in the merged stream,
             # so the link step stays after progress on stdout.
-            out += linking
+            out = _append(out)
         elif err:
-            err += b"\n" + linking
+            err = _append(err)
         else:
-            out += linking
+            out = _append(out)
     return out, err
 
 
