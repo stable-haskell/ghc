@@ -73,6 +73,13 @@ callee’s result unchanged. Its class binds the exact manifest bytes in
 `GhcForwarders`. Preserve the pair when pruning. A v2 archive needs a
 fresh build. Editing the version field cannot supply forwarding evidence.
 
+Rebuild wired images with the current runtime. Fast replay requires epoch 2
+so that an older plan cannot silently drop the Haskell exception renderer.
+When the archive provides `GHC.Internal.Exception.Type.displayExceptionWithInfo`,
+the pruner keeps it and its dependencies. The RTS schedules it on a Haskell
+fiber with the original `SomeException`. This works with user FFI disabled.
+Archives without this optional function retain the fallback diagnostic.
+
 The installer stages the JVM runtime classes, pinned bcprov, licenses
 and the signal library for the current host. Keep the matching GHC
 library directory available to the installed compiler.
