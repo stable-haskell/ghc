@@ -31,7 +31,7 @@ on:
       cabal_mhs_ref:
         description: 'sh/microhs-cabal-install super-charge head'
         type: string
-        default: 'fb52837edce1c824b59a867d31afde2317344a0a'
+        default: '97c8d8be4'
   pull_request:
     paths:
       - 'bootstrap/mhs/**'
@@ -51,7 +51,7 @@ jobs:
       run_stage2: ${{ github.event_name != 'workflow_dispatch' || inputs.run_stage2 }}
       microhs_ref: ${{ inputs.microhs_ref || 'd9029a6a' }}
       cabal_base_ref: ${{ inputs.cabal_base_ref || '73d3ffda3e' }}
-      cabal_mhs_ref: ${{ inputs.cabal_mhs_ref || 'fb52837edce1c824b59a867d31afde2317344a0a' }}
+      cabal_mhs_ref: ${{ inputs.cabal_mhs_ref || '97c8d8be4' }}
 
   darwin:
     name: 'MicroHs -> Stage 1 -> Stage 2 GHC / aarch64-darwin'
@@ -62,4 +62,4 @@ jobs:
       run_stage2: ${{ github.event_name != 'workflow_dispatch' || inputs.run_stage2 }}
       microhs_ref: ${{ inputs.microhs_ref || 'd9029a6a' }}
       cabal_base_ref: ${{ inputs.cabal_base_ref || '73d3ffda3e' }}
-      cabal_mhs_ref: ${{ inputs.cabal_mhs_ref || 'fb52837edce1c824b59a867d31afde2317344a0a' }}
+      cabal_mhs_ref: ${{ inputs.cabal_mhs_ref || '97c8d8be4' }}
