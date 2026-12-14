@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise class-bound forwarding through a real installed executable and Linker."""
+import copy
 import hashlib
 import json
 import os
@@ -75,15 +76,27 @@ class InstalledPrune247(InstalledCompilerFixture):
         result = self.run_jar(self.dst)
         self.assertEqual((result.returncode, result.stdout), (0, b"6\n"), result.stderr[-800:])
 
-    def test_negative_semantically_identical_json_with_stale_proof(self):
-        # Preserve every binding and all class bytes. Only the digest should change.
-        bad = self.cwd / "tampered.jar"
-        with zipfile.ZipFile(self.dst) as src, zipfile.ZipFile(bad, "w") as target:
-            for item in src.infolist():
-                raw = src.read(item)
-                if item.filename == BASE + ".link.json":
-                    raw += b" "
-                target.writestr(item, raw)
-        result = self.validate(bad)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b"GhcForwarders payload mismatch", result.stderr)
+    def test_negative_stale_proof_and_trailing_json_refused_separately(self):
+        # Strict JSON rejects trailing space before checking the attribute.
+        # Mutate only the binary proof to reach the distinct digest check.
+        with zipfile.ZipFile(self.dst) as src:
+            digest = hashlib.sha256(src.read(BASE + ".link.json")).digest()
+            for member, diagnostic in ((".class", b"GhcForwarders payload mismatch"),
+                                       (".link.json", b"trailing input")):
+                with self.subTest(member=member):
+                    bad = self.cwd / ("tampered" + member + ".jar")
+                    with zipfile.ZipFile(bad, "w") as target:
+                        for item in src.infolist():
+                            raw = src.read(item)
+                            if item.filename == BASE + member:
+                                if member == ".class":
+                                    self.assertEqual(raw.count(digest), 1)
+                                    stale = bytes([digest[0] ^ 1]) + digest[1:]
+                                    raw = raw.replace(digest, stale)
+                                else:
+                                    raw += b" "
+                            # writestr updates offsets and CRC on the supplied ZipInfo.
+                            target.writestr(copy.copy(item), raw)
+                    result = self.validate(bad)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(diagnostic, result.stderr)
