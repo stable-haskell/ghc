@@ -3590,8 +3590,17 @@ def apply_hpc_host_tool_gate_to_staged_driver(staged_top):
 # the validated target word. The only stem substitutions are
 # $*.hs for compilation and $*.hi/$*.o for cleanup. Literal echo
 # status lines, -X extension toggles and one final 2>&1 on a compile
-# are permitted in both forms. Other shapes -- C sources, pipes,
-# other redirections,
+# are permitted in both forms. One further shape is a ``-c`` compile
+# (never ``--make``) carrying ``-ddump-prep`` exactly once and ending
+# in a single ``| grep -c`` of one quoted plain identifier (an
+# optional trailing ``#``, no options, globs, escapes, or
+# expansions). Negation, ignore-errors, and redirections stay
+# refused on that path. The pipeline status would otherwise be
+# grep's, so a positive count can come from a compiler that already
+# failed; GNU make exports a command-line ``SHELL=<absolute bash>``
+# and ``SHELLOPTS=pipefail`` for that rule only, and without that
+# bash the rule keeps the blanket skip. Other shapes -- C sources,
+# other pipes, other redirections,
 # ``$(GHC_PKG)``/``$(SETUP)``/plugin/package flags, ``-e`` programs,
 # prerequisite or double-colon headers, guest execution -- stays
 # refused)
@@ -3727,6 +3736,7 @@ _MKC_COMPILE_FLAGS = frozenset(['-v0', '-O', '-O0', '-O1', '-O2'])
 _MKC_COMPILE_MODES = frozenset(['-c', '--make'])
 _MKC_X_FLAG_RE = re.compile(r'-X[A-Za-z][A-Za-z0-9]*')
 _MKC_ECHO_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9 _.\-+]*')
+_MKC_PREP_IDENT_RE = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,127}#?')
 _MKC_STEM_TARGETS = frozenset(['$*.hi', '$*.o'])
 _MKC_BAD_ASSIGN_RE = re.compile(
     r'\s*(?:override\s+|export\s+)?'
@@ -3750,7 +3760,7 @@ def _mkc_strip_recipe_prefixes(cmd):
     return cmd
 
 
-def _mkc_compile_ok(cmd, stem_ok=False):
+def _mkc_compile_ok(cmd, stem_ok=False, *, prep=False):
     """True only for one literal TEST_HC compile-only command.
 
     Exact token shape after optional Make `@`/`-` prefixes and an
@@ -3770,7 +3780,9 @@ def _mkc_compile_ok(cmd, stem_ok=False):
     ``stem_ok`` proves the rule header is a static-pattern rule
     whose stem is exactly the requested plain target name (see
     :func:`_mkc_rule_ok`); under any other header `$*` is unproven
-    and refuses.  Any other token -- pipes, other variables,
+    and refuses. The prep-count path requires exactly one
+    `-ddump-prep` after the literal command prefix and one `-c`.
+    Its caller checks the pipe separately. Any other token -- pipes, other variables,
     argument-taking or program-naming flags, or external
     commands -- refuses.
     """
@@ -3790,8 +3802,15 @@ def _mkc_compile_ok(cmd, stem_ok=False):
             return False
         if not rest.startswith(' $(TEST_HC_OPTS)'):
             return False
-        toks = rest[len(' $(TEST_HC_OPTS)'):].split()
-        if toks and toks[-1] == '2>&1':
+        operands = rest[len(' $(TEST_HC_OPTS)'):]
+        if prep and not operands.startswith((' ', '\t')):
+            return False
+        toks = operands.split()
+        if prep:
+            if toks.count('-ddump-prep') != 1 or '-c' not in toks:
+                return False
+            toks.remove('-ddump-prep')
+        elif toks and toks[-1] == '2>&1':
             toks = toks[:-1]
         if not toks or '2>&1' in toks:
             return False
@@ -3943,8 +3962,91 @@ def _mkc_env_ok():
         return False
 
 
-def _mkc_rule_ok(opts, target):
-    """True only for one literal pure compile-only Makefile rule.
+def _mkc_prep_shell_ok():
+    """True only for one absolute bash that will honor pipefail.
+
+    ``compile | grep -c`` reports grep's status, so a positive count
+    can come from a compiler that already exited non-zero. Bash
+    enables ``pipefail`` from ``SHELLOPTS`` at startup, and GNU make
+    applies a command-line ``SHELL`` (it does not take ``SHELL`` from
+    the environment). Any other shell answers False and the prep-grep
+    rule keeps the blanket skip.
+    """
+    try:
+        shell = os.environ.get('SHELL', '')
+        if (not shell or shell.split() != [shell]
+                or not re.fullmatch(r'[A-Za-z0-9._+\-/]+', shell)
+                or '..' in shell or not os.path.isabs(shell)
+                or not os.path.isfile(shell)
+                or not os.access(shell, os.X_OK)):
+            return False
+        return os.path.basename(shell) == 'bash'
+    except Exception:
+        return False
+
+
+def _mkc_prep_make_suffix():
+    """`` SHELL=<bash> SHELLOPTS=pipefail``, or ``''`` when unproven."""
+    try:
+        if not _mkc_prep_shell_ok():
+            return ''
+        return ' SHELL=' + os.environ.get('SHELL', '') + ' SHELLOPTS=pipefail'
+    except Exception:
+        return ''
+
+
+def _mkc_quoted_grep_count_ok(tail):
+    """True for ``grep -c`` of one quoted plain identifier."""
+    try:
+        if (not isinstance(tail, str) or len(tail) > 160
+                or not tail.startswith('grep -c ')):
+            return False
+        quoted = tail[len('grep -c '):]
+        if len(quoted) < 3 or quoted[0] not in ('"', "'"):
+            return False
+        quote = quoted[0]
+        if quoted[-1] != quote or quoted.count(quote) != 2:
+            return False
+        return _MKC_PREP_IDENT_RE.fullmatch(quoted[1:-1]) is not None
+    except Exception:
+        return False
+
+
+def _mkc_prep_grep_ok(cmd, stem_ok=False):
+    """True for one ``-c -ddump-prep`` compile piped into ``grep -c``.
+
+    Optional silent ``@`` only: negation, ignore-errors, redirection,
+    a second pipe, a conjunction, a subshell, a glob, an escape, or
+    a variable other than the pinned ``$(TEST_HC)`` /
+    ``$(TEST_HC_OPTS)`` (and ``$*.hs`` when the static-pattern header
+    proved the stem) refuses. The mode is ``-c`` and ``-ddump-prep``
+    occurs exactly once. The grep is exactly ``grep -c`` plus one
+    single- or double-quoted plain identifier, optional trailing
+    ``#``, with no options or further operands. Compiler success is
+    not decided here; :func:`_mkc_prep_make_suffix` arms bash
+    ``pipefail`` or the rule stays skipped.
+    """
+    try:
+        if not isinstance(cmd, str) or not cmd or len(cmd) > 512:
+            return False
+        comp, sep, tail = cmd.partition(' | ')
+        if not sep or not _mkc_quoted_grep_count_ok(tail):
+            return False
+        # Validate the original command prefix and operand boundaries.
+        # Removing flags before parsing could turn a misplaced flag
+        # into an apparently valid TEST_HC / TEST_HC_OPTS sequence.
+        if not comp.removeprefix('@').startswith(('"$(TEST_HC)" ', "'$(TEST_HC)' ")):
+            return False
+        return _mkc_compile_ok(comp, stem_ok, prep=True)
+    except Exception:
+        return False
+
+
+def _mkc_rule_kind(opts, target):
+    """``'plain'``, ``'prep'``, or ``''`` for one compile-only rule.
+
+    ``'prep'`` is the plain shape plus at least one
+    :func:`_mkc_prep_grep_ok` line. ``''`` refuses.
 
     Positive evidence is read from the trusted immutable pinned
     original: the staged ``Makefile`` beside the test must be
@@ -3962,7 +4064,9 @@ def _mkc_rule_ok(opts, target):
     ``$(RM)`` artifact cleanup, harmless literal ``echo`` status
     lines (see :func:`_mkc_echo_ok`), and exact
     ``"$(TEST_HC)"``/``'$(TEST_HC)' $(TEST_HC_OPTS)``
-    compiles (see :func:`_mkc_compile_ok`), plus inert empty or
+    compiles (see :func:`_mkc_compile_ok`), the one prep-dump
+    ``grep -c`` shape (see :func:`_mkc_prep_grep_ok`), plus inert
+    empty or
     comment lines carrying no ``$`` expansion and no ``\\``
     continuation.  Blank/whitespace-only lines and column-0
     comment lines between tab lines do not end a GNU Make recipe,
@@ -4075,7 +4179,9 @@ def _mkc_rule_ok(opts, target):
             idx += 1
         if not (1 <= len(body) <= 16):
             return False
+        prep = False
         def _count(cmds):
+            nonlocal prep
             n = 0
             for cmd in cmds:
                 if not cmd.strip():
@@ -4090,11 +4196,44 @@ def _mkc_rule_ok(opts, target):
                 if _mkc_compile_ok(cmd, stem_ok):
                     n += 1
                     continue
+                if _mkc_prep_grep_ok(cmd, stem_ok):
+                    prep = True
+                    n += 1
+                    continue
                 return -1
             return n
-        return _count(body) >= 1 and _count(first) >= 1
+        if _count(body) < 1 or _count(first) < 1:
+            return False
+        return 'prep' if prep else 'plain'
     except Exception:
         return False
+
+
+def _mkc_rule_ok(opts, target):
+    """True when :func:`_mkc_rule_kind` admits the rule text."""
+    try:
+        return _mkc_rule_kind(opts, target) in ('plain', 'prep')
+    except Exception:
+        return False
+
+
+def _mkc_make_cmd(target):
+    """Historical ``$MAKE -s --no-print-directory`` spelling.
+
+    A prep-grep rule appends ``SHELL=<bash> SHELLOPTS=pipefail``
+    when that shell is proven. Otherwise the historical spelling
+    is kept and :func:`_mkc_ok` refuses the prep rule.
+    """
+    base = '$MAKE -s --no-print-directory ' + str(target)
+    try:
+        if _mkc_rule_kind(getTestOpts(), target) != 'prep':
+            return base
+        suffix = _mkc_prep_make_suffix()
+        if not suffix:
+            return base
+        return base + suffix
+    except Exception:
+        return base
 
 
 def _mkc_skip_ok(func, args, opts, name):
@@ -4105,8 +4244,12 @@ def _mkc_skip_ok(func, args, opts, name):
         if not isinstance(args, (list, tuple)) or len(args) > 1:
             return False
         target = args[0] if args else name
-        return (_mkc_channels_clean(opts, '') and _mkc_env_ok()
-                and _mkc_rule_ok(opts, target))
+        kind = _mkc_rule_kind(opts, target)
+        if kind not in ('plain', 'prep'):
+            return False
+        if kind == 'prep' and not _mkc_prep_make_suffix():
+            return False
+        return _mkc_channels_clean(opts, '') and _mkc_env_ok()
     except Exception:
         return False
 
@@ -4118,23 +4261,35 @@ def _mkc_ok(prog, marker, opts, extra_run_opts):
     (never by ``run_command``/``simple_run`` directly) and carries
     the target; ``prog`` must be the exact upstream
     ``$MAKE -s --no-print-directory <target>`` string (the
-    verbose>=5 ``override_options`` stripped spelling alike), and
-    the rule/env/channel evidence must re-validate in full.
+    verbose>=5 ``override_options`` stripped spelling alike). A
+    prep-grep rule additionally requires the
+    ``SHELL=<bash> SHELLOPTS=pipefail`` suffix from
+    :func:`_mkc_prep_make_suffix` so a matching count cannot pass
+    when the compiler has already failed. The rule/env/channel
+    evidence must re-validate in full.
     """
     try:
         if (not isinstance(marker, str)
                 or not _MKC_TARGET_RE.fullmatch(marker)):
             return False
-        if not isinstance(prog, str) or len(prog) > 512:
+        if not isinstance(prog, str) or len(prog) > 1024:
+            return False
+        kind = _mkc_rule_kind(opts, marker)
+        if kind not in ('plain', 'prep'):
             return False
         exact = '$MAKE -s --no-print-directory ' + marker
+        if kind == 'prep':
+            suffix = _mkc_prep_make_suffix()
+            if not suffix:
+                return False
+            exact = exact + suffix
         if prog != exact:
             stripped = exact.replace(' -s', '', 1)
             verbose = getattr(config, 'verbose', 0) or 0
             if not (verbose >= 5 and prog == stripped):
                 return False
         return (_mkc_channels_clean(opts, extra_run_opts)
-                and _mkc_env_ok() and _mkc_rule_ok(opts, marker))
+                and _mkc_env_ok())
     except Exception:
         return False
 '''
@@ -4175,7 +4330,7 @@ _MKC_MAKE_GATED = (
     "    if target is None:\n"
     "        target = name\n"
     "\n"
-    "    cmd = '$MAKE -s --no-print-directory {target}'.format(target=target)\n"
+    "    cmd = _mkc_make_cmd(target)\n"
     "    _mkc_tok = _mkc_compile_active.set(target)\n"
     "    try:\n"
     "        return await run_command(name, way, cmd)\n"
