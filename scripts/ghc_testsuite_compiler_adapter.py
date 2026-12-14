@@ -8,9 +8,9 @@ compiler_always_flags default (normal -O0, opt -O1, O2 -O2). This is a
 target-specific recipe, NOT the native mk/test.mk lint recipe. Supplied
 flags are never discarded except the exact ``-static`` / ``-fPIC``
 native-linkage selectors (see Note [Adapter dropped native-linkage
-selectors]), which this target has no lane for and drops: supported
-options are passed to the installed native CLI; all others refuse
-before exec. --make denotes that CLI's
+selectors]) and an inert GHC C dialect (see Note [Adapter inert GHC
+C dialect option]). Supported options are passed to the installed
+native CLI; all others refuse before exec. --make denotes that CLI's
 existing fresh whole-source/module load and link, not native object
 generation. Exact -O0/-O1/-O2 preserve their order and repeats, so original
 per-test options follow the explicit default flag. O2 forwarding is source
@@ -2057,11 +2057,11 @@ _WARNING_NAMES = (
 # errors without it, using the default ``pgmP``). Custom
 # preprocessors and C-toolchain companions (``-pgmP`` / ``-pgmL``,
 # ``-D`` / ``-U`` / ``-I``, ``-optP*``, ``-optl*``, and every
-# non-warning ``-optc`` payload) stay refused: arbitrary program
-# exec and C/linker surface have no lane here. Safe C warning
-# controls ride via the pinned ``-optc`` warning lane instead (see
-# ``_is_optc_warning`` / Note [Adapter C-compiler warning value
-# flag]).
+# non-warning ``-optc`` payload except Note [Adapter inert GHC C
+# dialect option]) stay refused: arbitrary program exec and C/linker
+# surface have no lane here. Safe C warning controls ride via the
+# pinned ``-optc`` warning lane (see ``_is_optc_warning`` / Note
+# [Adapter C-compiler warning value flag]).
 _CPP_FLAGS = ("-cpp",)
 
 # Exact Haddock doc-mode spelling evidenced by job-0119
@@ -2409,9 +2409,10 @@ def _is_optc_warning_value(value: str) -> bool:
     unknown names). Deliberately not a generic ``-optc`` escape:
     optimization, machine, include, define, and standard-library
     payloads (``-O2``, ``-march=native``, ``-I...``, ``-D...``,
-    ``-std=...``) and every other ``-opt<phase>`` family (``-optP``,
-    ``-optl``, ``-opta``, ...) stay refused -- there is no C
-    toolchain lane on this target beyond inert warning controls.
+    ``-std=...``) are not warning values, nor is any other
+    ``-opt<phase>`` family (``-optP``, ``-optl``, ``-opta``, ...).
+    The two inert dialects are Note [Adapter inert GHC C dialect
+    option].
     """
     if value in ("-w", "-W"):
         return True
@@ -2500,6 +2501,33 @@ def _is_optc_warning(arg: str) -> bool:
     if not rest:
         return False
     return _is_optc_warning_value(rest)
+
+
+# Note [Adapter inert GHC C dialect option]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# GHC's C99 probe is exactly ``-std=gnu99`` or ``-std=c99``. ``T2469``
+# passes ``-optc-std=gnu99`` on a Haskell-only wrapper/dynamic callback.
+# Glued, ``=``-joined, and separate-value spellings are omitted only
+# when :func:`compile_arguments` enters neither the checked-C companion
+# branch (``checked_c_seen``) nor ``_NO_HS_MAIN_FLAGS``. Otherwise the
+# command fails closed and the option is not dropped. Legacy ``.c``
+# without ``checked_c_environ`` still raises inside the scan. Membership
+# is the whole vocabulary; there is no second argv scan.
+_GHC_C_DIALECT_VALUES = frozenset({"-std=gnu99", "-std=c99"})
+_INERT_OPT_C_DIALECTS = frozenset(
+    prefix + value
+    for value in _GHC_C_DIALECT_VALUES
+    for prefix in ("-optc", "-optc="))
+
+
+def _is_ghc_c_dialect_value(value: object) -> bool:
+    """Exact ``-std=gnu99`` or ``-std=c99``. See the Note above."""
+    return isinstance(value, str) and value in _GHC_C_DIALECT_VALUES
+
+
+def _is_inert_optc_dialect(arg: object) -> bool:
+    """Glued or ``=``-joined form of :func:`_is_ghc_c_dialect_value`."""
+    return isinstance(arg, str) and arg in _INERT_OPT_C_DIALECTS
 
 
 def _evidence_package_units(installed: object) -> frozenset[str]:
@@ -2867,9 +2895,10 @@ def compile_arguments(argv: list[str],
                       checked_c_out: dict | None = None) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
 
-    Sole exception: the exact ``-static`` / ``-fPIC`` native-linkage
-    selectors drop cleanly (see Note [Adapter dropped native-linkage
-    selectors]); every surviving token keeps its order and repeats.
+    Sole exceptions: the exact ``-static`` / ``-fPIC`` native-linkage
+    selectors (see Note [Adapter dropped native-linkage selectors])
+    and an inert GHC C dialect (see Note [Adapter inert GHC C dialect
+    option]). Every surviving token keeps its order and repeats.
 
     ``installed`` is optional package evidence (see
     :func:`installed_package_units`): genuine boot units resolved
@@ -2995,7 +3024,8 @@ def compile_arguments(argv: list[str],
     (``parser:T17045b`` multimod rows), safe C-compiler warning
     controls (``-optc`` glued / ``=``-joined / value-flag spellings
     for ``-w`` / ``-W`` / ``-W<name>`` / ``-Wno-<name>``;
-    ``ffi/should_compile`` rows; see ``_is_optc_warning``), and
+    ``ffi/should_compile`` rows; see ``_is_optc_warning``; inert
+    dialects are Note [Adapter inert GHC C dialect option]), and
     module-name source positionals (``testlib.simple_build`` passes
     the runner's ``top_mod`` verbatim: ``--make -o <name> <name>``,
     ``--make <Module>``; ``extras_build`` compiles module-named
@@ -3034,7 +3064,8 @@ def compile_arguments(argv: list[str],
     clear the import path), C-toolchain companions (``-pgmP`` /
     ``-pgmL``, ``-D`` / ``-U`` / ``-I``, ``-optP*`` / ``-optl*`` /
     non-warning ``-optc`` payloads -- safe C warning controls ride
-    via ``_is_optc_warning`` / the ``-optc`` value flag instead),
+    via ``_is_optc_warning``; inert dialects are Note [Adapter inert
+    GHC C dialect option]),
     ``--backpack`` (no Backpack elaboration on the jar lane; the
     unit-identity companions ``-unit-id`` /
     ``-instantiated-with``, space and ``=`` spellings, refuse on the
@@ -3117,6 +3148,8 @@ def compile_arguments(argv: list[str],
     backpack_outputdir_seen = False
     fno_code_seen = False
     object_code_seen = False
+    c_dialect_seen = False
+    no_hs_main_seen = False
     index = 0
     while index < len(argv):
         arg = argv[index]
@@ -3400,6 +3433,7 @@ def compile_arguments(argv: list[str],
         elif arg in _UNBOUNDED_DUMP_FLAGS:
             forwarded.append(arg)  # exact simpl-dump spelling; honest golden compare
         elif arg in _NO_HS_MAIN_FLAGS:
+            no_hs_main_seen = True
             forwarded.append(arg)  # exact C-source lane marker; pinned CLI owns link
         elif arg in _PACKAGE_DB_SUPPRESSION_FLAGS:
             forwarded.append(arg)  # exact hermetic no-op; real GHC validates
@@ -4002,18 +4036,23 @@ def compile_arguments(argv: list[str],
             # GHC ``HasArg`` accepts the bare flag with a separate
             # value token too. The space form consumes the next token
             # literally -- but only when it is warning-shaped (see
-            # ``_is_optc_warning_value``): a following source
-            # positional is never eaten as the option value, and
-            # optimization/machine/include/define payloads refuse
-            # here exactly like their glued spellings. The pinned
-            # frontend validates the value loudly.
+            # ``_is_optc_warning_value``) or a member of
+            # ``_GHC_C_DIALECT_VALUES`` (see Note [Adapter inert GHC C
+            # dialect option]): a following source positional is never
+            # eaten as the option value. The pinned frontend validates
+            # a warning value loudly. A dialect value is not forwarded.
             index += 1
-            if index >= len(argv) or not _is_optc_warning_value(argv[index]):
+            if index < len(argv) and _is_ghc_c_dialect_value(argv[index]):
+                c_dialect_seen = True
+            elif index >= len(argv) or not _is_optc_warning_value(argv[index]):
                 raise AdapterError(
                     '-optc needs one warning-shaped value like '
                     '-Wno-implicit (no blank/whitespace/NUL/newline input, '
                     'never a source positional)')
-            forwarded.extend([arg, argv[index]])
+            else:
+                forwarded.extend([arg, argv[index]])
+        elif _is_inert_optc_dialect(arg):
+            c_dialect_seen = True  # See Note [Adapter inert GHC C dialect option].
         elif _is_optc_warning(arg):
             forwarded.append(arg)  # safe C warning control; real GHC validates
         elif arg == '+RTS':
@@ -4200,6 +4239,12 @@ def compile_arguments(argv: list[str],
         else:
             raise AdapterError(f'unsupported source/input {arg!r}; initial .hs link profile only')
         index += 1
+    if c_dialect_seen and (checked_c_seen or no_hs_main_seen):
+        # See Note [Adapter inert GHC C dialect option]. Raised before
+        # ``checked_c_out`` is written, so a refusal records nothing.
+        raise AdapterError(
+            'C dialect option is not dropped for a command that requests C '
+            'compilation; this target does not invoke a C compiler')
     if backpack_seen:
         # See Note [W294 native-target Backpack shape]: the gated
         # lane is complete only with its matching ``-outputdir``
