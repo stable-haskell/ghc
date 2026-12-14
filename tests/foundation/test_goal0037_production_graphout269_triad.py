@@ -73,6 +73,35 @@ class GraphOutput269(InstalledCompilerFixture):
         self.assertIn(b"different source files", result.stderr)
         self.assertFalse((work / "App").exists())
 
+    def launchv(self, work, roots, verb, main="Main.main", extra=()):
+        old = Path.cwd()
+        try: os.chdir(work); argv = production_argv([*roots, verb, "-main-is", main, *extra], self.libexec / "boot.jar")
+        finally: os.chdir(old)
+        p = subprocess.run([self.ghc, *argv], cwd=work, env=self.child, timeout=900, capture_output=True)
+        self.assertFalse(self.hits.exists()); return p
+
+    def t13727(self, tag):
+        work = self.workdir(tag); (work / "src-lib").mkdir(); (work / "src-exe").mkdir()
+        (work / "src-lib/M1.hs").write_bytes(b"module M1 where\n")
+        (work / "src-exe/Main.hs").write_bytes(b"module Main (main) where\nimport M1 ()\nmain :: IO ()\nmain = return ()\n")
+        (work / "src-exe/AltMain.hs").write_bytes(b"module AltMain (alt_main) where\nimport Main\nalt_main :: IO ()\nalt_main = Main.main\n"); return work
+
+    def test_regression_t13727g_missing_home_and_genuine_linking(self):
+        work = self.t13727("t13727g"); r = self.launchv(work, ["src-exe/AltMain.hs"], "-v1", "AltMain.alt_main", ["-isrc-exe", "-isrc-lib", "-Wmissing-home-modules"])
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-1200:]); out = r.stdout + r.stderr
+        self.assertIn(b"[GHC-32850]", out); self.assertIn(b"M1 Main", out)
+        self.assertIn(b"[1 of 4] Compiling M1", out); self.assertIn(b"[2 of 4] Compiling Main", out)
+        self.assertIn(b"[3 of 4] Compiling AltMain", out); self.assertIn(b"[4 of 4] Linking src-exe/AltMain", out)
+        ran = self.run_jar(work / "src-exe/AltMain"); self.assertEqual((ran.returncode, ran.stdout), (0, b""))
+
+    def test_positive_v0_silent_and_explicit_o_totals_preserved(self):
+        work = self.t13727("linkprog-v0")
+        r = self.launchv(work, ["src-exe/AltMain.hs"], "-v0", "AltMain.alt_main", ["-isrc-exe", "-isrc-lib", "-Wmissing-home-modules"])
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-1200:]); self.assertNotIn(b"[1 of", r.stdout + r.stderr); self.assertNotIn(b"] Linking", r.stdout + r.stderr)
+        self.assertTrue((work / "src-exe/AltMain").exists())
+        r = self.launchv(work, ["src-exe/AltMain.hs"], "-v1", "AltMain.alt_main", ["-isrc-exe", "-isrc-lib", "-Wmissing-home-modules", "-o", "chosen.jar"])
+        self.assertEqual(r.returncode, 0, (r.stdout + r.stderr)[-1200:]); self.assertIn(b"[3 of 3] Compiling AltMain", r.stdout + r.stderr); self.assertNotIn(b"] Linking", r.stdout + r.stderr)
+
     def test_positive_transitive_main_and_explicit_destination(self):
         work = self.sources("discovered")
         (work / "App.hs").rename(work / "Main.hs")

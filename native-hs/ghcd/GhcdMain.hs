@@ -2503,20 +2503,22 @@ captureSourcesWith onLoadFailure cfg paths =
 -- | As 'captureSourcesWith', but the pinned capture runs in the
 -- graph-reporting executable mode: after dependency analysis it
 -- calls the callback once with the graph's main source path (or
--- 'Nothing') and every graph Haskell source path.  Only the
+-- 'Nothing'), every graph Haskell source path, and the action
+-- reporting the final link step (see Note [Implicit-output link
+-- progress in capture] in GHC.Driver.MstgCapture).  Only the
 -- testsuite implicit-output lane ('makeMain') passes a callback,
 -- backed by its own per-call 'IORef' (no global state), and only
 -- when 'ccTestsuiteImplicitOutput' is set; the callback is never
 -- threaded through 'CompileCfg'.
 captureSourcesWithGraph :: (Maybe String -> IO ())
-                        -> (Maybe FilePath -> [FilePath] -> IO ())
+                        -> (Maybe FilePath -> [FilePath] -> IO () -> IO ())
                         -> CompileCfg -> [FilePath]
                         -> IO (Either String [MstgModule])
 captureSourcesWithGraph onLoadFailure cb cfg paths =
   captureSourcesImpl onLoadFailure (Just cb) cfg paths
 
 captureSourcesImpl :: (Maybe String -> IO ())
-                   -> Maybe (Maybe FilePath -> [FilePath] -> IO ())
+                   -> Maybe (Maybe FilePath -> [FilePath] -> IO () -> IO ())
                    -> CompileCfg -> [FilePath]
                    -> IO (Either String [MstgModule])
 captureSourcesImpl _onLoadFailure graphCb cfg _paths
@@ -2633,14 +2635,14 @@ firstSymlinkComponent base comps = go base comps
 -- | Name and guard the implicit output from the reported graph.
 -- Refuses (no writes by the caller yet) on every unsafe shape
 -- listed in Note [Goal 0037 testsuite implicit executable output].
-resolveTestsuiteImplicitOutput :: Maybe (Maybe FilePath, [FilePath]) -> IO FilePath
+resolveTestsuiteImplicitOutput :: Maybe (Maybe FilePath, [FilePath], IO ()) -> IO FilePath
 resolveTestsuiteImplicitOutput mGraph = do
   (mainSrc, graphSrcs) <- case mGraph of
     Nothing ->
       refuseBackend "--testsuite-implicit-output: module graph was never reported (fail closed)" >> exitFailure
-    Just (Nothing, _srcs) ->
+    Just (Nothing, _srcs, _announce) ->
       refuseBackend "--testsuite-implicit-output: module graph has no main source (fail closed)" >> exitFailure
-    Just (Just s, ss) -> pure (s, ss)
+    Just (Just s, ss, _announce) -> pure (s, ss)
   when (null mainSrc || mainSrc == "-" || null graphSrcs)
     (refuseBackend "--testsuite-implicit-output: invalid module graph report (fail closed)" >> exitFailure)
   let stem = dropExtension mainSrc
@@ -2692,9 +2694,11 @@ resolveTestsuiteImplicitOutput mGraph = do
             when (any (\ss -> deviceID ss == deviceID outSt && fileID ss == fileID outSt) srcSts)
               (refuseBackend "--testsuite-implicit-output: implicit output is a hardlink alias of a graph source (fail closed)" >> exitFailure)
   pure resolved
+
 #else
 resolveTestsuiteImplicitOutput _mGraph =
   refuseBackend "--testsuite-implicit-output needs the pinned GHC 9.14 frontend (capture unavailable)" >> exitFailure
+
 #endif
 
 -- | Preserve the order of serialized inputs and contiguous source groups.
@@ -4126,11 +4130,22 @@ makeMain mroot raw = do
       -- See Note [Goal 0037 testsuite implicit executable output]:
       -- per-call graph report slot (no globals); only the implicit
       -- lane captures through the graph-reporting mode.
-      graphRef <- newIORef (Nothing :: Maybe (Maybe FilePath, [FilePath]))
-      let captureGraph mainSrc graphSrcs = writeIORef graphRef (Just (mainSrc, graphSrcs))
+      graphRef <- newIORef (Nothing :: Maybe (Maybe FilePath, [FilePath], IO ()))
+      let captureGraph mainSrc graphSrcs announce = writeIORef graphRef (Just (mainSrc, graphSrcs, announce))
           captureCfg = cfg {ccIncludeDirs = searchDirs, ccFrontendFlags = "-v1" : ccFrontendFlags cfg}
+      -- The implicit lane hands pinned capture the real user roots
+      -- ('hsInputs', canonically deduplicated), never every topo
+      -- path: pinned 'depanalE' derives its missing-home-modules
+      -- warning (GHC-32850) from the explicit targets, so listing
+      -- transitive files as explicit would silence a warning stock
+      -- 'ghc --make' emits (T13727g). Transitive modules are still
+      -- captured through the same '-i' search dirs ('searchDirs' in
+      -- 'ccIncludeDirs'). The explicit-output lane keeps the whole
+      -- discovered topo exactly as before.
       modules <- if ccTestsuiteImplicitOutput cfg
-        then captureSourcesWithGraph cliCaptureAbort captureGraph captureCfg (map modPath topo) >>= eitherOrRefuse
+        then do
+          implicitRoots <- dedupCanonicalRoots hsInputs
+          captureSourcesWithGraph cliCaptureAbort captureGraph captureCfg implicitRoots >>= eitherOrRefuse
         else captureSources captureCfg (map modPath topo) >>= eitherOrRefuse
       -- Resolve (and guard) the implicit output from the reported
       -- graph now, before any hi/dump/artifact write below.
@@ -4166,6 +4181,16 @@ makeMain mroot raw = do
       emitMakeHiFiles cfg (makeUnitOf modules) topo
       emitDumpMstg cfg modules
       emitArtifacts emitCfg arts
+      -- Genuine link progress for the implicit lane only, emitted
+      -- after the artifact is actually published above (a failed
+      -- publish exits inside 'emitArtifacts' and never reaches
+      -- here). The adapter's synthesised-'Linking' alignment
+      -- disables its fake increment when it already sees a real
+      -- '] Linking' line, so totals are not counted twice.
+      publishedGraph <- readIORef graphRef
+      case publishedGraph of
+        Just (_, _, announce) -> announce
+        Nothing -> pure ()
 
 -- | Root module names in argv order, deduplicated.
 rootModuleNames :: [FilePath] -> IO [String]
@@ -4187,6 +4212,19 @@ dedupDirs = go []
     go seen (d : ds)
       | d `elem` seen = go seen ds
       | otherwise = d : go (d : seen) ds
+
+-- | Roots deduplicated by canonical source identity, first spelling
+-- kept: the implicit-output lane hands the pinned capture the real
+-- user roots (see 'makeMain'), and the same file spelled twice
+-- ('Lib.hs', './Lib.hs') must not become two pinned roots.
+dedupCanonicalRoots :: [FilePath] -> IO [FilePath]
+dedupCanonicalRoots ps = go [] ps
+  where
+    go _seen [] = pure []
+    go seen (p : rest) = do
+      canon <- canonPath p
+      more <- go (canon : seen) rest
+      pure $ if canon `elem` seen then more else p : more
 
 -- | @-c@ routing: refuse conflicting\/stdout shapes up front, create
 -- @--out-dir@ once, then compile each root over its closure.

@@ -13,7 +13,7 @@ module GHC.Driver.MstgCapture
 import Control.Exception (SomeException, bracket, fromException, try)
 import Control.Monad (filterM, forM_, unless)
 import Control.Monad.IO.Class (liftIO)
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
+import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (group, intercalate, nub, sort, sortOn, stripPrefix)
 import qualified Data.Set as Set
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getTemporaryDirectory, removePathForcibly)
@@ -41,6 +41,7 @@ import GHC.Driver.Env
   ( hsc_HUE, hsc_all_home_unit_ids, hsc_home_unit_maybe, hsc_hooks, hsc_logger, mainModIs )
 import qualified GHC.Driver.Make as Make
 import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
+import GHC.Iface.Recomp (CompileReason (MustCompile), RecompileRequired (NeedsRecompile))
 import GHC.Driver.Hooks (Hooks (..))
 import GHC.Driver.Monad (getSession, modifySession, pushLogHookM)
 import GHC.Driver.Pipeline (runPhase)
@@ -88,7 +89,7 @@ import GHC.Types.Var.Set (isEmptyDVarSet)
 import GHC.Unit.Module (HasModule (..), Module, mkModuleName, moduleName, moduleNameString, moduleUnit)
 import GHC.Unit.Types (unitString)
 import GHC.Unit.Module.Graph
-  ( ModuleGraph, NodeKey (NodeKey_Module), mapMG, mgModSummaries, mgReachable
+  ( ModuleGraph, ModuleGraphNode (LinkNode), NodeKey (NodeKey_Module), mapMG, mgModSummaries, mgReachable
   , mgLookupModule, mkNodeKey, moduleNodeInfoLocation, msKey )
 import GHC.Unit.Module.Location (ml_hs_file)
 import GHC.Unit.Module.ModSummary
@@ -140,7 +141,7 @@ captureExecutableSources = captureWith Executable (const (pure ()))
 data CaptureMode
   = Library
   | Executable
-  | ExecutableWithGraph (Maybe FilePath -> [FilePath] -> IO ())
+  | ExecutableWithGraph (Maybe FilePath -> [FilePath] -> IO () -> IO ())
 
 -- Note [Flag-parse GhcExceptions are reported, not refused]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -282,7 +283,28 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
     messager <- batchMessager
     (depErrs, graph0) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
     graph <- either (liftIO . ioError . userError) pure (spliceGraph graph0)
-    res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just messager) graph
+    -- Note [Implicit-output link progress in capture]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- Capture always runs '-no-link', so the pinned downsweep adds
+    -- no LinkNode and 'Make.load'' upsweep counts only module nodes:
+    -- its messager would print '[1 of 3]' for a three-module link.
+    -- Reserve the final progress step only when a main module was
+    -- found. The driver receives the session's real messager action
+    -- for that step. It runs only after successful JAR publication.
+    -- No native linker action is requested.
+    session0 <- getSession
+    let mainSummary = do
+          _ <- hsc_home_unit_maybe session0
+          mgLookupModule graph (mainModIs (hsc_HUE session0))
+    linkTotalRef <- liftIO (newIORef (0 :: Int))
+    let loadMessager = case mode of
+          ExecutableWithGraph _
+            | Just _ <- mainSummary ->
+                \env idx recomp node -> do
+                  writeIORef linkTotalRef (snd idx + 1)
+                  messager env (fst idx, snd idx + 1) recomp node
+          _ -> messager
+    res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just loadMessager) graph
     unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
     -- Note [Implicit output follows the pinned module graph]
     -- Match GHC.Driver.Make.guessOutputFile using the selected home
@@ -304,7 +326,16 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
               | ms <- mgModSummaries graph
               , Just path <- [ml_hs_file (ms_location ms)]
               ]
-        liftIO (report mainPath graphPaths)
+        recordedTotal <- liftIO (readIORef linkTotalRef)
+        -- Make.load' has applied guessOutputFile. The same messager
+        -- formats the LinkNode with the selected main, unit, verbosity
+        -- and output channel used for the preceding Compiling lines.
+        active <- G.getSessionDynFlags
+        let total = if recordedTotal > 0 then recordedTotal else length graphPaths + 1
+            deps = map (NodeKey_Module . msKey) (mgModSummaries graph)
+            announce = messager session (total, total) (NeedsRecompile MustCompile)
+                         (LinkNode deps (homeUnitId_ active))
+        liftIO (report mainPath graphPaths announce)
     held <- liftIO (readIORef pending)
     failed <- liftIO (readIORef failures)
     let required =
