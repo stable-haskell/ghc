@@ -96,9 +96,12 @@ import java.util.Map;
  * Addr-alias/FFI/payload-view writes outside the controlled Addr and
  * ByteArray mutation paths stay UNQUALIFIED mixed-view (frozen seam); plain
  * byte reads over a lifted cell are likewise UNQUALIFIED, never a refusal.
- * A shrink racing an in-flight array-side load/write (logical length read
- * separately from the table
- * acquire) is UNQUALIFIED, like every other cross-monitor race here.
+ * Pure ByteArray# loads/stores hold the Pin monitor ({@code
+ * synchronized(ba.pinMonitor())}) across logical-span validation, the
+ * owner snapshot, registration lookup and the cell access itself
+ * (owner-null included), then owner (Pin -&gt; owner, never reversed), so a
+ * racing unpin/resize/re-pin cannot detach the storage mid-operation:
+ * no store lands on a detached alias and no load reads stale provenance.
  */
 public final class StablePtrCells {
   private StablePtrCells() {}
@@ -337,32 +340,38 @@ public final class StablePtrCells {
    * no registration can exist, so the stored bits are inert directly.
    */
   private static Object loadByteArrayCell(ByteArray ba, long at, String op) {
-    spanLogical(ba, at, op);
-    NativeSegment owner = ba.nativeSegment();
-    if (owner == null) {
-      return new InertStablePtrWord(ba.readInt64((int) at));
-    }
-    if (owner.isClosed()) {
-      throw closedOwnerFault(op);
-    }
-    spanCell(owner, at, op);
-    Long fa2Hit = fa2OverlapAt(owner.pointerCells(), at);
-    if (fa2Hit != null) {
-      return faultFa2Overlap(op, at, fa2Hit);
-    }
-    NativeSegment.StablePtrCellTable table = owner.liftedCells();
-    NativeSegment.StablePtrCell cell = table == null ? null : table.cells().get(at);
-    if (cell != null) {
-      return loadCell(owner, at, op);
-    }
-    if (table != null) {
-      for (long other : table.cells().keySet()) {
-        if (other != at && at < other + 8 && other < at + 8) {
-          return faultUnregistered(op, at);
+    // Pin monitor held across span validation, owner snapshot, lookup and
+    // access (owner-null path included): unpin/resize/re-pin serialize on
+    // the same monitor, so the snapshot cannot go stale mid-load. Owner
+    // monitors nest inside Pin (Pin -> owner), never the reverse.
+    synchronized (ba.pinMonitor()) {
+      spanLogical(ba, at, op);
+      NativeSegment owner = ba.nativeSegment();
+      if (owner == null) {
+        return new InertStablePtrWord(ba.readInt64((int) at));
+      }
+      if (owner.isClosed()) {
+        throw closedOwnerFault(op);
+      }
+      spanCell(owner, at, op);
+      Long fa2Hit = fa2OverlapAt(owner.pointerCells(), at);
+      if (fa2Hit != null) {
+        return faultFa2Overlap(op, at, fa2Hit);
+      }
+      NativeSegment.StablePtrCellTable table = owner.liftedCells();
+      NativeSegment.StablePtrCell cell = table == null ? null : table.cells().get(at);
+      if (cell != null) {
+        return loadCell(owner, at, op);
+      }
+      if (table != null) {
+        for (long other : table.cells().keySet()) {
+          if (other != at && at < other + 8 && other < at + 8) {
+            return faultUnregistered(op, at);
+          }
         }
       }
+      return new InertStablePtrWord(owner.getLong(at));
     }
-    return new InertStablePtrWord(owner.getLong(at));
   }
 
   /**
@@ -376,40 +385,48 @@ public final class StablePtrCells {
    * validated contents path so the identical carrier registers.
    */
   private static void storeByteArrayCell(ByteArray ba, long at, Object value, String op) {
-    if (value instanceof InertStablePtrWord inert) {
-      NativeSegment owner = ba.nativeSegment();
-      if (owner == null) {
-        ba.writeInt64((int) at, inert.bits);
+    // Pin monitor held across span validation, owner snapshot/pinning,
+    // registration lookup and the store itself (owner-null path included):
+    // a racing unpin cannot copy back and detach storage between the
+    // snapshot and the owner store, so no completed store lands on a
+    // detached alias. Owner monitors nest inside Pin (Pin -> owner).
+    synchronized (ba.pinMonitor()) {
+      spanLogical(ba, at, op);
+      if (value instanceof InertStablePtrWord inert) {
+        NativeSegment owner = ba.nativeSegment();
+        if (owner == null) {
+          ba.writeInt64((int) at, inert.bits);
+          return;
+        }
+        if (owner.isClosed()) {
+          throw closedOwnerFault(op);
+        }
+        synchronized (owner) {
+          if (owner.segment().isReadOnly()) {
+            faultReadOnlyStore(op);
+          }
+          spanCell(owner, at, op);
+          refuseF2Overlap(op, owner.pointerCells(), at);
+          NativeSegment.StablePtrCellTable current = owner.liftedCells();
+          if (current != null) {
+            refuseLiftedPartialOverlap(op, current.cells(), at);
+            Map<Long, NativeSegment.StablePtrCell> next =
+                new LinkedHashMap<>(current.cells());
+            next.remove(at);
+            owner.setLong(at, inert.bits);
+            owner.setLiftedCells(new NativeSegment.StablePtrCellTable(Map.copyOf(next)));
+          } else {
+            owner.setLong(at, inert.bits);
+          }
+        }
         return;
       }
-      if (owner.isClosed()) {
-        throw closedOwnerFault(op);
+      NativeSegment owner = ba.nativeSegment();
+      if (owner == null) {
+        owner = (NativeSegment) ba.mutableContents().owner;
       }
-      synchronized (owner) {
-        if (owner.segment().isReadOnly()) {
-          faultReadOnlyStore(op);
-        }
-        spanCell(owner, at, op);
-        refuseF2Overlap(op, owner.pointerCells(), at);
-        NativeSegment.StablePtrCellTable current = owner.liftedCells();
-        if (current != null) {
-          refuseLiftedPartialOverlap(op, current.cells(), at);
-          Map<Long, NativeSegment.StablePtrCell> next =
-              new LinkedHashMap<>(current.cells());
-          next.remove(at);
-          owner.setLong(at, inert.bits);
-          owner.setLiftedCells(new NativeSegment.StablePtrCellTable(Map.copyOf(next)));
-        } else {
-          owner.setLong(at, inert.bits);
-        }
-      }
-      return;
+      storeCell(owner, at, value, op);
     }
-    NativeSegment owner = ba.nativeSegment();
-    if (owner == null) {
-      owner = (NativeSegment) ba.mutableContents().owner;
-    }
-    storeCell(owner, at, value, op);
   }
 
   /** Overflow-checked element scaling for ownerless ByteArray offsets. */

@@ -84,6 +84,11 @@ class Stable253TriadTest(unittest.TestCase):
         self.assertIn("ba.writeInt64((int) at, inert.bits)", region)
         self.assertIn("owner.setLong(at, inert.bits)", region)
         self.assertIn("return loadCell(owner, at, op);", region)
+        # Snapshot, span, lookup and access run under the Pin monitor
+        # (load + store), before the owner snapshot: Pin -> owner order.
+        self.assertEqual(region.count("synchronized (ba.pinMonitor())"), 2)
+        self.assertLess(region.index("synchronized (ba.pinMonitor())"),
+                        region.index("ba.nativeSegment()"))
         check = CHECK.read_text(encoding="utf-8")
         for needle in (
             "0x0123456789abcdefL",
@@ -116,6 +121,7 @@ class Stable253TriadTest(unittest.TestCase):
         self.assertNotIn("InertStablePtrWord", off)
         self.assertIn("return loadCell(owner, at,", off)
         self.assertIn("storeCell(owner, at, value,", off)
+        self.assertNotIn("pinMonitor", off)
         check = CHECK.read_text(encoding="utf-8")
         for needle in (
             "adversarialRefusals",
@@ -126,8 +132,12 @@ class Stable253TriadTest(unittest.TestCase):
             "adversarial-stale-refused",
             "adversarial-offaddr-load-refused",
             "adversarial-offaddr-write-refused",
+            "racingInertStoreVsUnpin",
+            "racing-inert-store-not-lost",
+            "racing-genuine-after-repin-identical",
         ):
             self.assertIn(needle, check, needle)
+        self.assertNotIn("Thread.sleep", check)
 
 
 if __name__ == "__main__":

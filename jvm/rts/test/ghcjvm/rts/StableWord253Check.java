@@ -26,6 +26,7 @@ import java.util.Map;
 public final class StableWord253Check {
   private StableWord253Check() {}
 
+
   private static int checks;
   private static final long PATTERN_7B = 0x7b7b7b7b7b7b7b7bL;
 
@@ -127,6 +128,14 @@ public final class StableWord253Check {
     Object value = StablePtrCells.readStablePtrArray(src, 1);
     StablePtrCells.writeWord8ArrayAsStablePtr(pinned, 9, value);
     check("positive-arbitrary-bits-unaligned", pinned.readInt64(9) == bits);
+
+    // Ownerless pinned-at-birth (no contents taken), unaligned offset.
+    ByteArray ownerlessPinned = new ByteArray(32, true);
+    ownerlessPinned.writeInt64(3, bits);
+    Object ownerlessWord = StablePtrCells.readWord8ArrayAsStablePtr(ownerlessPinned, 3);
+    ByteArray ownerlessDst = new ByteArray(32);
+    StablePtrCells.writeWord8ArrayAsStablePtr(ownerlessDst, 3, ownerlessWord);
+    check("positive-ownerless-unaligned", ownerlessDst.readInt64(3) == bits);
 
     Object back = StablePtrCells.readWord8ArrayAsStablePtr(pinned, 9);
     ByteArray dst = new ByteArray(32);
@@ -262,10 +271,133 @@ public final class StableWord253Check {
     }
   }
 
-  public static void main(String[] args) {
+  /** Bounded yield-poll (no sleeps) until a thread blocks on a monitor. */
+  private static void awaitBlocked(String name, Thread thread) {
+    for (int i = 0; i < 2_000_000; i++) {
+      Thread.State state = thread.getState();
+      if (state == Thread.State.BLOCKED) {
+        check(name, true);
+        return;
+      }
+      if (state == Thread.State.TERMINATED) {
+        break;
+      }
+      Thread.yield();
+    }
+    throw new AssertionError(name + ": thread never blocked, state=" + thread.getState());
+  }
+
+  /**
+   * Regression (cellrace254): while the owner monitor is held by main, a
+   * store thread blocks after the Pin monitor is taken, so a racing unpin
+   * cannot detach storage mid-store. Pre-fix the unpin completed on the
+   * free Pin monitor and the inert store landed on the detached owner.
+   */
+  private static void racingInertStoreVsUnpin() throws Exception {
+    long bits = 0x5a5a5a5a5a5a5a5aL;
+    ByteArray srcObj = new ByteArray(8);
+    srcObj.writeInt64(0, bits);
+    Object inert = StablePtrCells.readStablePtrArray(srcObj, 0);
+    ByteArray ba = new ByteArray(32, true);
+    NativeSegment owner = (NativeSegment) ba.mutableContents().owner;
+    boolean[] done = {false, false};
+    Throwable[] failure = new Throwable[2];
+    Thread store = new Thread(() -> {
+      try {
+        StablePtrCells.writeStablePtrArray(ba, 0, inert);
+      } catch (Throwable e) {
+        failure[0] = e;
+      } finally {
+        done[0] = true;
+      }
+    });
+    Thread unpin = new Thread(() -> {
+      try {
+        ba.unpin();
+      } catch (Throwable e) {
+        failure[1] = e;
+      } finally {
+        done[1] = true;
+      }
+    });
+    store.start();
+    synchronized (owner) {
+      awaitBlocked("racing-inert-store-blocked-on-owner", store);
+      unpin.start();
+      awaitBlocked("racing-unpin-blocked-on-pin", unpin);
+      check("racing-neither-completed-while-coordinated", !done[0] && !done[1]);
+    }
+    store.join(10_000);
+    unpin.join(10_000);
+    check("racing-inert-threads-finished", !store.isAlive() && !unpin.isAlive());
+    if (failure[0] != null || failure[1] != null) {
+      throw new AssertionError("racing-inert thread failure", failure[0] != null ? failure[0] : failure[1]);
+    }
+    check("racing-inert-store-not-lost", ba.readInt64(0) == bits);
+    check("racing-inert-owner-bits", owner.getLong(0) == bits);
+  }
+
+  /** Genuine carrier racing unpin: isolation, then identity and stale refusal. */
+  private static void racingGenuineStoreVsUnpin() throws Exception {
+    ByteArray ba = new ByteArray(32, true);
+    NativeSegment owner = (NativeSegment) ba.mutableContents().owner;
+    StableTable.StablePtr carrier = StableTable.RUNTIME.mkPtr("racing-payload");
+    boolean[] carrierFreed = {false};
+    boolean[] done = {false, false};
+    Throwable[] failure = new Throwable[2];
+    try {
+      Thread store = new Thread(() -> {
+        try {
+          StablePtrCells.writeStablePtrArray(ba, 1, carrier);
+        } catch (Throwable e) {
+          failure[0] = e;
+        } finally {
+          done[0] = true;
+        }
+      });
+      Thread unpin = new Thread(() -> {
+        try {
+          ba.unpin();
+        } catch (Throwable e) {
+          failure[1] = e;
+        } finally {
+          done[1] = true;
+        }
+      });
+      store.start();
+      synchronized (owner) {
+        awaitBlocked("racing-genuine-store-blocked-on-owner", store);
+        unpin.start();
+        awaitBlocked("racing-genuine-unpin-blocked-on-pin", unpin);
+        check("racing-genuine-neither-completed", !done[0] && !done[1]);
+      }
+      store.join(10_000);
+      unpin.join(10_000);
+      check("racing-genuine-threads-finished", !store.isAlive() && !unpin.isAlive());
+      if (failure[0] != null || failure[1] != null) {
+        throw new AssertionError("racing-genuine thread failure",
+            failure[0] != null ? failure[0] : failure[1]);
+      }
+      StablePtrCells.writeStablePtrArray(ba, 1, carrier);
+      check("racing-genuine-after-repin-identical",
+          StablePtrCells.readStablePtrArray(ba, 1) == carrier);
+      StableTable.RUNTIME.free(carrier.id);
+      carrierFreed[0] = true;
+      expectStale("racing-genuine-stale-after-free", "readStablePtrArray#", carrier.id, 8,
+          () -> StablePtrCells.readStablePtrArray(ba, 1));
+    } finally {
+      if (!carrierFreed[0]) {
+        StableTable.RUNTIME.free(carrier.id);
+      }
+    }
+  }
+
+  public static void main(String[] args) throws Exception {
     regressionCheckBoundsOK();
     positiveInertRoundtrips();
     adversarialRefusals();
+    racingInertStoreVsUnpin();
+    racingGenuineStoreVsUnpin();
     System.out.println("StableWord253Check PASS " + checks);
   }
 }
