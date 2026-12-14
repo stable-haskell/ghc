@@ -91,6 +91,25 @@ public final class Addr {
     }
   }
 
+  /**
+   * Singleton sentinel owner for inert Addr# words (Goal0037 addr253):
+   * 64 bits reinterpreted from a pure ByteArray word (the CheckBoundsOK
+   * {@code 0x7b}-filled arrays), carried only so guest code can copy the
+   * word back into a ByteArray. It holds no carrier, no segment, no table
+   * and no root: the token is the copied bits and nothing else. The
+   * profile stays {@link Profile#PURE} (the owner bijection gains this
+   * one sentinel shape), but every authority-bearing Addr operation —
+   * machine words, numeric compares/differences, memory access, FFI
+   * ingress — refuses an inert owner explicitly, so even bits colliding
+   * with a live native handle grant nothing. {@code eqAddr#} between two
+   * inert words compares bits; inert never equals pure/native/static.
+   */
+  static final class InertWords {
+    static final InertWords INSTANCE = new InertWords();
+
+    private InertWords() {}
+  }
+
   /** Aligned little-endian long handle: Addr word atomics (ADR 0022 D1 sibling). */
   private static final VarHandle VH_WORD_ATOMIC =
       ValueLayout.JAVA_LONG.withOrder(ByteOrder.LITTLE_ENDIAN).varHandle();
@@ -110,8 +129,12 @@ public final class Addr {
 
   /**
    * W13-3 slim {@code Addr} (32B -&gt; 16-24B): the profile is derived from the
-   * owner in exact 1-to-1 bijection (null -&gt; PURE, NativeSegment -&gt; NATIVE,
-   * byte[] -&gt; STATIC, Anchor -&gt; MANAGED). No per-instance profile field.
+   * owner in exact 1-to-1 bijection (null or {@link InertWords} -&gt; PURE,
+   * NativeSegment -&gt; NATIVE, byte[] -&gt; STATIC, Anchor -&gt; MANAGED). No
+   * per-instance profile field. The inert sentinel shares PURE (a fifth
+   * profile constant would break exhaustive profile switches in sibling
+   * RTS files); inertness is the owner shape, tested by
+   * {@link #isInertWord()} wherever a pure token would grant authority.
    */
   public Profile profile() {
     return profileOf(owner);
@@ -123,7 +146,7 @@ public final class Addr {
    * allocating an {@code Addr}. Unknown owners refuse loudly (never null).
    */
   public static Profile profileOf(Object owner) {
-    if (owner == null) {
+    if (owner == null || owner instanceof InertWords) {
       return Profile.PURE;
     }
     if (owner instanceof NativeSegment) {
@@ -136,6 +159,36 @@ public final class Addr {
       return Profile.MANAGED;
     }
     throw coldUnknownOwner(owner);
+  }
+
+  /** True when this Addr is an inert reinterpreted word (sentinel-owned, no authority). */
+  boolean isInertWord() {
+    return owner instanceof InertWords;
+  }
+
+  /**
+   * An inert Addr# word carrying {@code bits} verbatim (zero is the
+   * canonical {@code nullAddr#}, matching the F-A2 zero rule). Package-
+   * private: only the pure ByteArray reinterpretation lane mints these.
+   */
+  static Addr inertWord(long bits) {
+    if (bits == 0L) {
+      return NULL_ADDR;
+    }
+    return new Addr(bits, InertWords.INSTANCE);
+  }
+
+  /**
+   * Machine word for a ByteArray pointer-word store: inert words store
+   * their copied bits (that copy is their only purpose); every other
+   * profile keeps the exact {@link #wordBits()} contract (native absolute
+   * address, pure token, static/managed/closed refuse).
+   */
+  long byteArrayWordBits() {
+    if (isInertWord()) {
+      return token;
+    }
+    return wordBits();
   }
 
   /** Preallocated pure-zero singleton: {@code nullAddr()} and {@code pure(0L)} allocate 0 bytes. */
@@ -152,6 +205,10 @@ public final class Addr {
   public static Addr box(Object owner, long token) {
     if (owner == null) {
       return pure(token);
+    }
+    if (owner instanceof InertWords) {
+      // 2-lane reboxing preserves inertness (never a raw pure token).
+      return inertWord(token);
     }
     if (owner instanceof NativeSegment seg) {
       return nativeAddr(seg, token);
@@ -243,6 +300,9 @@ public final class Addr {
   public long asPureToken() {
     refuseIfStatic("asPureToken");
     require(Profile.PURE);
+    if (isInertWord()) {
+      throw coldInertWord("asPureToken");
+    }
     return token;
   }
 
@@ -252,6 +312,9 @@ public final class Addr {
    */
   long wordBits() {
     refuseIfStatic("wordBits");
+    if (isInertWord()) {
+      throw coldInertWord("wordBits");
+    }
     if (profile() == Profile.MANAGED) {
       // Central guard: a managed identity address has no machine word.
       // Never fall back to the token (that would fabricate native bits
@@ -295,6 +358,10 @@ public final class Addr {
       return new Addr(token + bytes, anchor);
     }
     if (profile() == Profile.STATIC) {
+      return new Addr(token + bytes, owner);
+    }
+    if (isInertWord()) {
+      // plusAddr# on an inert word stays inert (sentinel preserved).
       return new Addr(token + bytes, owner);
     }
     if (profile() == Profile.NATIVE) {
@@ -369,6 +436,9 @@ public final class Addr {
    * address without a second open check.
    */
   private long wordBitsValidated() {
+    if (isInertWord()) {
+      throw coldInertWord("wordBits");
+    }
     if (profile() == Profile.MANAGED) {
       throw new IllegalStateException(
           "REFUSED: wordBits on a MANAGED Addr (identity only, no machine word)");
@@ -452,6 +522,11 @@ public final class Addr {
   private static IllegalStateException coldManagedIdentity(String op) {
     return new IllegalStateException(
         "REFUSED: " + op + " across distinct managed originals (identity-scoped only)");
+  }
+
+  private static IllegalStateException coldInertWord(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " on an inert Addr# word (non-authoritative ByteArray reinterpretation)");
   }
 
   private static IndexOutOfBoundsException coldIndexWidthOverflow(long index, long width) {
@@ -657,6 +732,11 @@ public final class Addr {
     }
     if (profile() != other.profile()) {
       return false;
+    }
+    if (isInertWord() || other.isInertWord()) {
+      // Inert words equal only inert words with identical bits; an inert
+      // word never equals a pure token that happens to share its bits.
+      return isInertWord() == other.isInertWord() && token == other.token;
     }
     if (profile() == Profile.MANAGED) {
       // Original-object identity plus token (never a token-value
@@ -1852,6 +1932,9 @@ public final class Addr {
     if (profile() != other.profile()) {
       throw coldCrossProfile(op, profile(), other.profile());
     }
+    if (isInertWord() || other.isInertWord()) {
+      throw coldInertWord(op);
+    }
     if (profile() == Profile.NATIVE) {
       requireOpenOwner();
       if (owner != other.owner) {
@@ -1930,6 +2013,9 @@ public final class Addr {
   /** {@link #wordBits()} evaluated at an effective token (identical refusals). */
   private long wordBitsAt(long base) {
     refuseIfStatic("wordBits");
+    if (isInertWord()) {
+      throw coldInertWord("wordBits");
+    }
     if (profile() == Profile.MANAGED) {
       throw new IllegalStateException(
           "REFUSED: wordBits on a MANAGED Addr (identity only, no machine word)");
@@ -2287,6 +2373,9 @@ public final class Addr {
     if (profile() != other.profile()) {
       return false;
     }
+    if (isInertWord() || other.isInertWord()) {
+      return isInertWord() == other.isInertWord() && base == other.token;
+    }
     if (profile() == Profile.MANAGED) {
       if (!(owner instanceof Anchor anchor) || !(other.owner instanceof Anchor otherAnchor)) {
         throw new IllegalStateException("REFUSED: eqAddr# on a MANAGED Addr without an opaque anchor");
@@ -2541,7 +2630,7 @@ public final class Addr {
   // instance methods above remain the boxing adapters; codegen and the
   // AddrAbiLowering helpers call these directly so Addr# arguments and
   // results travel as (owner, offset) without allocating new Addr wrappers.
-  // Owner bijection: null <-> PURE, NativeSegment <-> NATIVE,
+  // Owner bijection: null/InertWords <-> PURE, NativeSegment <-> NATIVE,
   // byte[] <-> STATIC, Anchor <-> MANAGED (see profileOf).
 
   private static void refuseIfStaticOwner(Object owner, String op) {
@@ -2597,6 +2686,9 @@ public final class Addr {
 
   private static long wordBitsStatic(Object owner, long token) {
     refuseIfStaticOwner(owner, "wordBits");
+    if (owner instanceof InertWords) {
+      throw coldInertWord("wordBits");
+    }
     if (profileOf(owner) == Profile.MANAGED) {
       throw new IllegalStateException(
           "REFUSED: wordBits on a MANAGED Addr (identity only, no machine word)");
@@ -2631,6 +2723,9 @@ public final class Addr {
     Profile p2 = profileOf(o2);
     if (p1 != p2) {
       throw coldCrossProfile(op, p1, p2);
+    }
+    if (o1 instanceof InertWords || o2 instanceof InertWords) {
+      throw coldInertWord(op);
     }
     if (p1 == Profile.NATIVE) {
       requireOpenOwnerStatic(o1);
@@ -2722,6 +2817,12 @@ public final class Addr {
     Profile p2 = profileOf(o2);
     if (p1 != p2) {
       return false;
+    }
+    if ((o1 instanceof InertWords) != (o2 instanceof InertWords)) {
+      return false;
+    }
+    if (o1 instanceof InertWords) {
+      return t1 == t2;
     }
     if (p1 == Profile.MANAGED) {
       if (!(o1 instanceof Anchor anchor) || !(o2 instanceof Anchor otherAnchor)) {

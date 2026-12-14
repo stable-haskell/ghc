@@ -23,32 +23,41 @@ package ghcjvm.rts;
  * consult), and no address is ever fabricated for a heap
  * carrier.
  *
- * <p>There is deliberately no byte-offset load implementation here beyond an
- * alignment pre-check: duplicating the acquire/zero/stale guards would fork
- * the frozen F-A2 discipline. Instead the Word8As views delegate to the
- * element discipline exactly when the byte offset names an 8-byte cell, and
- * refuse loudly otherwise (the L2a aligned-only restriction):
+ * <p><b>Pure inert word copies (Goal0037 addr253).</b> ByteArray carriers
+ * that were never pinned carry no F-A2 table and no native domain: their
+ * logical bytes are pure JVM words, and GHC's CheckBoundsOK pattern (a
+ * {@code 0x7b}-filled {@code newByteArray#}, read unaligned and aligned,
+ * indexed frozen, written back pinned or unpinned) copies Addr# words
+ * through them as data. For such carriers only — pinnedness captured
+ * before any contents resolution, so the pure lane never pins — loads
+ * reinterpret the logical 8-byte word at an element index or an arbitrary
+ * byte offset and return it as an inert {@link Addr} (see
+ * {@code Addr.InertWords}): non-authoritative, retaining no carrier, with
+ * only its bits. A zero word still maps to {@code nullAddr#}. Stores to a
+ * mutable unpinned carrier write the value's word bits through the
+ * logical ByteArray lane without pinning. Inert values store their bits;
+ * pure and open-native values keep their existing word-bits meaning;
+ * static/managed/closed values refuse as before. No inert word can be
+ * dereferenced, compared numerically, subtracted, or presented to FFI
+ * (see {@code Addr}): even bits colliding with a live native handle
+ * grant nothing, and reading the same bits back from a pinned carrier
+ * refuses unregistered exactly as before.
  *
- * <ul>
- *   <li>Aligned byte offsets ({@code off % 8 == 0}) delegate to {@code
- *   readAddrOff(off / 8)}. The delegation is exact: {@code
- *   multiplyExact(off / 8, 8)} cannot overflow (its magnitude is at most
- *   {@code |off|}), so the element path computes the identical {@code
- *   addExact(token, off)} cell, span check, table acquire, and stale
- *   comparison as a native byte-offset F-A2 load would.</li>
- *   <li>Unaligned byte offsets refuse with {@link IllegalStateException}
- *   before any load, including before the zero rule. Shape checks precede
- *   the zero rule throughout the F-A2 paths (span checks behave the same
- *   way in {@link Addr#readAddrOff(long)}), so a zero unaligned word
- *   refuses rather than returning null. This is a loud target-defined
- *   restriction of the frozen contract, never a silent reinterpretation:
- *   there is no arbitrary {@code long} to {@code Addr} conversion on any
- *   path.</li>
- * </ul>
+ * <p>Pinned carriers keep the frozen F-A2 discipline unchanged: aligned
+ * Word8As offsets delegate to {@code readAddrOff(off / 8)} (exact — {@code
+ * multiplyExact(off / 8, 8)} cannot overflow), unaligned byte offsets
+ * refuse loudly before any load including before the zero rule,
+ * initialized registered cells return their exact native provenance, and
+ * overlap (lifted-cell intersect inside {@code readAddrOffAt}), stale
+ * words, and closed targets refuse. The {@code OffAddr} lane
+ * ({@code readAddrOffAddr#}) is untouched and stays strict for every
+ * profile, inert included. The {@code allowUserFfi} raw-word lane is
+ * likewise unchanged.</p>
  *
- * <p>Writes store the value's machine word ({@link Addr#wordBits}:
- * absolute address for native values, identity token for pure values) as a
- * raw 64-bit word. A later F-A2 load of that cell succeeds only when the
+ * <p>Writes store the value's machine word ({@code Addr.byteArrayWordBits}:
+ * absolute address for native values, identity token for pure values,
+ * copied bits for inert values) as a raw 64-bit word. A later F-A2 load
+ * of a pinned cell succeeds only when the
  * trusted producer registered the identical cell and target; otherwise it
  * stale-refuses honestly ({@code unregistered pointer cell} or {@code
  * stale or unregistered pointer word}). Writing {@code nullAddr#} stores
@@ -119,10 +128,16 @@ public final class ByteArrayPointerOps {
     boolean raw = useRawWords();
     // D-134: an unpinned carrier (newByteArray#) has no validated contents
     // path; under allowUserFfi read the raw 64-bit word directly instead of
-    // refusing on the unpinned contents. Without allowUserFfi the frozen
-    // contents path below still refuses, as before.
+    // refusing on the unpinned contents. Without allowUserFfi the pure
+    // inert lane below (addr253) reinterprets the logical word instead.
     if (!arr.isPinned() && raw) {
       return Addr.pure(ByteArrayOps.indexInt64(arr, index));
+    }
+    if (!arr.isPinned()) {
+      // Pinnedness is read before any contents call: mutableContents() /
+      // immutableContents() would pin on demand, and a pinned carrier
+      // must stay on the strict F-A2 path below. The pure lane never pins.
+      return pureElementLoad(arr, index, op, mutable);
     }
     Addr base = mutable ? arr.mutableContents() : arr.immutableContents();
     // D-110: alignment + registered F-A2 cell first; only raw-word decode
@@ -161,11 +176,16 @@ public final class ByteArrayPointerOps {
           "REFUSED: writeAddrArray# with null value Addr");
     }
     if (useRawWords()) {
-      ByteArrayOps.writeInt64(carrier, index, value.wordBits());
+      ByteArrayOps.writeInt64(carrier, index, value.byteArrayWordBits());
+      return;
+    }
+    ByteArray arr = asBA(carrier, "writeAddrArray#");
+    if (!arr.isPinned()) {
+      pureElementStore(arr, index, value, "writeAddrArray#");
       return;
     }
     Addr base = mutableBase(carrier, "writeAddrArray#");
-    base.writeInt64Off(index, value.wordBits());
+    base.writeInt64Off(index, value.byteArrayWordBits());
   }
 
   /**
@@ -175,6 +195,10 @@ public final class ByteArrayPointerOps {
   public static Addr indexWord8ArrayAsAddr(Object carrier, long byteOffset) {
     if (useRawWords()) {
       return Addr.pure(ByteArrayOps.asInt64(carrier, byteOffset));
+    }
+    ByteArray arr = asBA(carrier, "indexWord8ArrayAsAddr#");
+    if (!arr.isPinned()) {
+      return pureByteLoad(arr, byteOffset, "indexWord8ArrayAsAddr#", false);
     }
     Addr base = immutableBase(carrier, "indexWord8ArrayAsAddr#");
     return readAt(base, byteOffset, "indexWord8ArrayAsAddr#");
@@ -187,6 +211,10 @@ public final class ByteArrayPointerOps {
   public static Addr readWord8ArrayAsAddr(Object carrier, long byteOffset) {
     if (useRawWords()) {
       return Addr.pure(ByteArrayOps.asInt64(carrier, byteOffset));
+    }
+    ByteArray arr = asBA(carrier, "readWord8ArrayAsAddr#");
+    if (!arr.isPinned()) {
+      return pureByteLoad(arr, byteOffset, "readWord8ArrayAsAddr#", true);
     }
     Addr base = mutableBase(carrier, "readWord8ArrayAsAddr#");
     return readAt(base, byteOffset, "readWord8ArrayAsAddr#");
@@ -204,11 +232,16 @@ public final class ByteArrayPointerOps {
           "REFUSED: writeWord8ArrayAsAddr# with null value Addr");
     }
     if (useRawWords()) {
-      ByteArrayOps.writeAsInt64(carrier, byteOffset, value.wordBits());
+      ByteArrayOps.writeAsInt64(carrier, byteOffset, value.byteArrayWordBits());
+      return;
+    }
+    ByteArray arr = asBA(carrier, "writeWord8ArrayAsAddr#");
+    if (!arr.isPinned()) {
+      pureByteStore(arr, byteOffset, value, "writeWord8ArrayAsAddr#");
       return;
     }
     Addr base = mutableBase(carrier, "writeWord8ArrayAsAddr#");
-    base.writeInt64OffAt(byteOffset, value.wordBits());
+    base.writeInt64OffAt(byteOffset, value.byteArrayWordBits());
   }
 
   /** Aligned-only Word8As delegation; unaligned offsets refuse before any load. */
@@ -217,6 +250,44 @@ public final class ByteArrayPointerOps {
       throw refuseUnalignedByteOffset(op, byteOffset);
     }
     return base.readAddrOff(byteOffset / 8);
+  }
+
+  /**
+   * Pure inert lane (addr253): unpinned carriers only, never pinned and
+   * never through a contents Addr. Shape is checked before any load or
+   * store (frozen for the index pair, mutable for read/write), then the
+   * logical word is reinterpreted (element or arbitrary byte offset, full
+   * logical span via the ByteArrayOps lane checks) or stored. Zero loads
+   * map to {@code nullAddr#} through {@link Addr#inertWord}.
+   */
+  private static Addr pureElementLoad(ByteArray arr, long index, String op, boolean mutable) {
+    requirePureShape(arr, op, mutable);
+    return Addr.inertWord(ByteArrayOps.indexInt64(arr, index));
+  }
+
+  private static Addr pureByteLoad(ByteArray arr, long byteOffset, String op, boolean mutable) {
+    requirePureShape(arr, op, mutable);
+    return Addr.inertWord(ByteArrayOps.asInt64(arr, byteOffset));
+  }
+
+  private static void pureElementStore(ByteArray arr, long index, Addr value, String op) {
+    requirePureShape(arr, op, true);
+    ByteArrayOps.writeInt64(arr, index, value.byteArrayWordBits());
+  }
+
+  private static void pureByteStore(ByteArray arr, long byteOffset, Addr value, String op) {
+    requirePureShape(arr, op, true);
+    ByteArrayOps.writeAsInt64(arr, byteOffset, value.byteArrayWordBits());
+  }
+
+  private static void requirePureShape(ByteArray arr, String op, boolean mutable) {
+    if (mutable) {
+      if (arr.isFrozen()) {
+        throw refuseFrozenCarrier(op);
+      }
+    } else if (!arr.isFrozen()) {
+      throw refuseMutableCarrier(op);
+    }
   }
 
   /** Frozen pinned carrier only; unpinned/mutable carriers refuse here. */
@@ -266,6 +337,16 @@ public final class ByteArrayPointerOps {
   private static IllegalStateException refuseNullCarrier(String op) {
     return new IllegalStateException(
         "REFUSED: " + op + " with null carrier");
+  }
+
+  private static IllegalStateException refuseFrozenCarrier(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " on frozen ByteArray");
+  }
+
+  private static IllegalStateException refuseMutableCarrier(String op) {
+    return new IllegalStateException(
+        "REFUSED: " + op + " on mutable ByteArray");
   }
 
   private static IllegalArgumentException failNotByteArray(Object carrier) {
