@@ -3585,7 +3585,13 @@ def apply_hpc_host_tool_gate_to_staged_driver(staged_top):
 # admitted).  The make178 census over
 # the 663 ``makefile_test`` rows of classifications8860 counts 46
 # pinned rules under this subset (1 under the f1aa11891 subset);
-# every other pinned shape -- C sources, pipes/redirections,
+# the static-pattern extension also accepts a single unambiguous
+# literal target list with a %: header. In that rule $* denotes
+# the validated target word. The only stem substitutions are
+# $*.hs for compilation and $*.hi/$*.o for cleanup. Literal echo
+# status lines, -X extension toggles and one final 2>&1 on a compile
+# are permitted in both forms. Other shapes -- C sources, pipes,
+# other redirections,
 # ``$(GHC_PKG)``/``$(SETUP)``/plugin/package flags, ``-e`` programs,
 # prerequisite or double-colon headers, guest execution -- stays
 # refused)
@@ -3719,6 +3725,9 @@ _MKC_HS_RE = re.compile(
     r'(?:/[A-Za-z0-9][A-Za-z0-9_.+\-]*)*\.(?:hs|hs-boot)')
 _MKC_COMPILE_FLAGS = frozenset(['-v0', '-O', '-O0', '-O1', '-O2'])
 _MKC_COMPILE_MODES = frozenset(['-c', '--make'])
+_MKC_X_FLAG_RE = re.compile(r'-X[A-Za-z][A-Za-z0-9]*')
+_MKC_ECHO_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9 _.\-+]*')
+_MKC_STEM_TARGETS = frozenset(['$*.hi', '$*.o'])
 _MKC_BAD_ASSIGN_RE = re.compile(
     r'\s*(?:override\s+|export\s+)?'
     r'(TEST_HC|TEST_HC_OPTS|RM|MAKE|SHELL)\s*[:+?]?=')
@@ -3741,7 +3750,7 @@ def _mkc_strip_recipe_prefixes(cmd):
     return cmd
 
 
-def _mkc_compile_ok(cmd):
+def _mkc_compile_ok(cmd, stem_ok=False):
     """True only for one literal TEST_HC compile-only command.
 
     Exact token shape after optional Make `@`/`-` prefixes and an
@@ -3751,10 +3760,19 @@ def _mkc_compile_ok(cmd):
     spellings expand to that same word), the literal
     `$(TEST_HC_OPTS)`, exactly one mode token (`-c` or `--make`),
     one or more plain `.hs`/`.hs-boot` sources (never C or other
-    inputs), and any number of the argument-free pure compile flags
-    in _MKC_COMPILE_FLAGS.  Any other token -- redirections, pipes,
-    other variables, argument-taking or program-naming flags, or
-    external commands -- refuses.
+    inputs), any number of the argument-free pure compile flags
+    in _MKC_COMPILE_FLAGS or `-X<Extension>` toggles (extension
+    names are plain alphanumeric words and take no argument, file
+    or program), and one optional exact final `2>&1` token (stderr
+    merged into the compared stdout, as the pinned rule spells
+    it; the token anywhere else, or any other redirection,
+    refuses).  The literal source `$*.hs` counts only when
+    ``stem_ok`` proves the rule header is a static-pattern rule
+    whose stem is exactly the requested plain target name (see
+    :func:`_mkc_rule_ok`); under any other header `$*` is unproven
+    and refuses.  Any other token -- pipes, other variables,
+    argument-taking or program-naming flags, or external
+    commands -- refuses.
     """
     try:
         rest = _mkc_strip_recipe_prefixes(cmd)
@@ -3773,16 +3791,20 @@ def _mkc_compile_ok(cmd):
         if not rest.startswith(' $(TEST_HC_OPTS)'):
             return False
         toks = rest[len(' $(TEST_HC_OPTS)'):].split()
-        if not toks:
+        if toks and toks[-1] == '2>&1':
+            toks = toks[:-1]
+        if not toks or '2>&1' in toks:
             return False
         modes = 0
         sources = 0
         for tok in toks:
             if tok in _MKC_COMPILE_MODES:
                 modes += 1
-            elif tok in _MKC_COMPILE_FLAGS:
+            elif tok in _MKC_COMPILE_FLAGS or _MKC_X_FLAG_RE.fullmatch(tok):
                 continue
             elif _MKC_HS_RE.fullmatch(tok):
+                sources += 1
+            elif stem_ok and tok == '$*.hs':
                 sources += 1
             else:
                 return False
@@ -3791,15 +3813,42 @@ def _mkc_compile_ok(cmd):
         return False
 
 
-def _mkc_rm_ok(cmd):
+def _mkc_echo_ok(cmd):
+    """True only for a harmless literal status `echo` line.
+
+    Optional Make `@`/`-` prefixes, the literal word `echo`, one
+    space, and 1..256 characters from a shell-inert literal
+    charset (alphanumerics, space, and `_.-+`) starting with an
+    alphanumeric -- no `$`, quotes, backslash, glob, redirection,
+    pipe or separator character can occur, so the line can only
+    print its literal text to the compared stdout.  Anything
+    else (quoted text, expansion, redirection, a shell option
+    word in first position) refuses.
+    """
+    try:
+        rest = _mkc_strip_recipe_prefixes(cmd)
+        if rest is None or not rest.startswith('echo '):
+            return False
+        body = rest[5:]
+        return (1 <= len(body) <= 256
+                and _MKC_ECHO_RE.fullmatch(body) is not None)
+    except Exception:
+        return False
+
+
+def _mkc_rm_ok(cmd, stem_ok=False):
     """True only for literal $(RM) cleanup of plain artifacts.
 
     Optional Make `@`/`-` prefixes, the literal `$(RM)`, one
     optional redundant `-f` (GNU Make's $(RM) is already `rm -f`),
     and 1..16 plain relative artifact words -- no globs, absolute
-    paths, or `..` escapes.  `-rf` is deliberately not admitted:
-    recursive deletion is never needed to prove a compile-only
-    rule under this subset.
+    paths, or `..` escapes.  When ``stem_ok`` proves the static-
+    pattern header (see :func:`_mkc_compile_ok`), the literal
+    stem artifacts `$*.hi`/`$*.o` are also admitted (`$*` is
+    exactly the plain requested target name there); `$*.hs` and
+    every other `$*` form refuse.  `-rf` is deliberately not
+    admitted: recursive deletion is never needed to prove a
+    compile-only rule under this subset.
     """
     try:
         rest = _mkc_strip_recipe_prefixes(cmd)
@@ -3813,7 +3862,8 @@ def _mkc_rm_ok(cmd):
             toks = toks[1:]
         if not (1 <= len(toks) <= 16):
             return False
-        return all(_MKC_ARTIFACT_RE.fullmatch(t) and '..' not in t
+        return all((_MKC_ARTIFACT_RE.fullmatch(t) and '..' not in t)
+                   or (stem_ok and t in _MKC_STEM_TARGETS)
                    for t in toks)
     except Exception:
         return False
@@ -3901,9 +3951,17 @@ def _mkc_rule_ok(opts, target):
     byte-identical to the pinned-store file at the same
     tree-relative path, and that file must define exactly one
     literal ``<target>:`` rule (optional whitespace before the
-    colon, nothing after it) without prerequisites whose recipe
-    lines are exclusively plain ``$(RM)`` artifact cleanup and
-    exact ``"$(TEST_HC)"``/``'$(TEST_HC)' $(TEST_HC_OPTS)``
+    colon, nothing after it) without prerequisites -- or exactly
+    one literal static-pattern rule ``<targets...>: %:`` with no
+    prerequisites, the requested target among the plain listed
+    target words (GNU Make then sets ``$*`` to exactly that word,
+    which a plain-token/`..`-free check keeps one safe filename
+    segment, so only the proven `$*.hs` source and `$*.hi`/`$*.o`
+    cleanup forms of :func:`_mkc_compile_ok`/:func:`_mkc_rm_ok`
+    may use it) -- whose recipe lines are exclusively plain
+    ``$(RM)`` artifact cleanup, harmless literal ``echo`` status
+    lines (see :func:`_mkc_echo_ok`), and exact
+    ``"$(TEST_HC)"``/``'$(TEST_HC)' $(TEST_HC_OPTS)``
     compiles (see :func:`_mkc_compile_ok`), plus inert empty or
     comment lines carrying no ``$`` expansion and no ``\\``
     continuation.  Blank/whitespace-only lines and column-0
@@ -3958,11 +4016,30 @@ def _mkc_rule_ok(opts, target):
                     if arg not in ('$(TOP)/mk/boilerplate.mk',
                                    '$(TOP)/mk/test.mk'):
                         return False
-        hdr_re = re.compile(re.escape(target) + r'[ \t]*:[ \t]*$')
-        like_re = re.compile(re.escape(target) + r'[ \t]*:')
-        like = [i for i, l in enumerate(lines) if like_re.match(l)]
-        if len(like) != 1 or not hdr_re.match(lines[like[0]]):
+        # Inspect every literal header naming this target before
+        # classifying it. GNU Make can replace a plain recipe with
+        # a shared one (or vice versa), even if the target is not
+        # the first word. Validate exactly one definition.
+        headers = [i for i, line in enumerate(lines)
+                   if not line.startswith('\t') and ':' in line
+                   and target in line.partition(':')[0].split()]
+        if len(headers) != 1:
             return False
+        hdr_idx = headers[0]
+        header = lines[hdr_idx]
+        stem_ok = False
+        if not re.fullmatch(re.escape(target) + r'[ \t]*:[ \t]*', header):
+            pattern = re.fullmatch(
+                r'([A-Za-z0-9][A-Za-z0-9._-]*'
+                r'(?:[ \t]+[A-Za-z0-9][A-Za-z0-9._-]*)*)'
+                r'[ \t]*:[ \t]*%:[ \t]*', header)
+            if pattern is None:
+                return False
+            names = pattern.group(1).split()
+            if (len(names) > 32 or len(set(names)) != len(names)
+                    or any('..' in name for name in names)):
+                return False
+            stem_ok = True
         body = []
         first = []
         sep = False
@@ -3970,7 +4047,7 @@ def _mkc_rule_ok(opts, target):
         dir_re = re.compile(
             r'[ \t]*(?:ifeq|ifneq|ifdef|ifndef|else|endif'
             r'|define|endef|undefine|export|override)\b')
-        idx = like[0] + 1
+        idx = hdr_idx + 1
         while idx < len(lines):
             line = lines[idx]
             if line.startswith('\t'):
@@ -4006,9 +4083,11 @@ def _mkc_rule_ok(opts, target):
                 if cmd.startswith('#') and '$' not in cmd \
                         and not cmd.rstrip().endswith('\\'):
                     continue
-                if _mkc_rm_ok(cmd):
+                if _mkc_rm_ok(cmd, stem_ok):
                     continue
-                if _mkc_compile_ok(cmd):
+                if _mkc_echo_ok(cmd):
+                    continue
+                if _mkc_compile_ok(cmd, stem_ok):
                     n += 1
                     continue
                 return -1
