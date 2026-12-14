@@ -89,10 +89,17 @@ import qualified GHC.CmmToAsm.Wasm as Wasm32
 import GHC.CmmToAsm.Reg.Liveness
 import qualified GHC.CmmToAsm.Reg.Linear                as Linear
 
+#if !defined(__MHS__)
+-- Stage 1 (mhs bootstrap) compiles out the graph-coloring register
+-- allocator: it is off by default (-fregs-graph / -fregs-iterative),
+-- and dropping these imports keeps Reg.Graph.*, Spill* and
+-- GHC.Data.Graph.Color.* out of the bootstrap closure. Requesting
+-- them in Stage 1 panics in cmmNativeGen (below).
 import qualified GHC.Data.Graph.Color                   as Color
 import qualified GHC.CmmToAsm.Reg.Graph                 as Color
 import qualified GHC.CmmToAsm.Reg.Graph.Stats           as Color
 import qualified GHC.CmmToAsm.Reg.Graph.TrivColorable   as Color
+#endif
 
 import GHC.Utils.Asm
 import GHC.CmmToAsm.Reg.Target
@@ -191,6 +198,16 @@ nativeCodeGen logger ts config modLoc h cmms
       _             -> panic "nativeCodeGen: No NCG for this architecture"
 
 
+-- | Graph-coloring register allocator statistics. In Stage 1
+-- (__MHS__) the coloring allocator is compiled out (see the gated
+-- imports above), so this is the unit type and the stats fields
+-- below stay empty.
+#if defined(__MHS__)
+type ColorRegAllocStats _statics _instr = ()
+#else
+type ColorRegAllocStats statics instr = Color.RegAllocStats statics instr
+#endif
+
 -- | Data accumulated during code generation. Mostly about statistics,
 -- but also collects debug data for DWARF generation.
 data NativeGenAcc statics instr
@@ -200,7 +217,7 @@ data NativeGenAcc statics instr
              -- hold a lot of data, so it is important to clear this
              -- field as early as possible if it isn't actually
              -- required.
-        , ngs_colorStats  :: ![[Color.RegAllocStats statics instr]]
+        , ngs_colorStats  :: ![[ColorRegAllocStats statics instr]]
         , ngs_linearStats :: ![[Linear.RegAllocStats]]
         , ngs_labels      :: ![Label]
         , ngs_debug       :: ![DebugBlock]
@@ -273,9 +290,11 @@ finishNativeGen logger config modLoc bufh ngs
            return ((), us')
       liftIO $ do
 
+        let platform = ncgPlatform config
+#if !defined(__MHS__)
         -- dump global NCG stats for graph coloring allocator
+        -- (compiled out in Stage 1; see the gated imports above)
         let stats = concat (ngs_colorStats ngs)
-            platform = ncgPlatform config
         unless (null stats) $ do
 
           -- build the global register conflict graph
@@ -297,7 +316,7 @@ finishNativeGen logger config modLoc bufh ngs
                                   (targetRealRegSqueeze platform))
                   $ graphGlobal
 
-
+#endif
         -- dump global NCG stats for linear allocator
         let linearStats = concat (ngs_linearStats ngs)
         unless (null linearStats) $
@@ -513,7 +532,7 @@ cmmNativeGen
                 , DwarfFiles
                 , [NatCmmDecl statics instr]                -- native code
                 , [CLabel]                                  -- things imported by this cmm
-                , Maybe [Color.RegAllocStats statics instr] -- stats for the coloring register allocator
+                , Maybe [ColorRegAllocStats statics instr] -- stats for the coloring register allocator
                 , Maybe [Linear.RegAllocStats]              -- stats for the linear register allocators
                 , LabelMap [UnwindPoint]                    -- unwinding information for blocks
                 , Maybe CFG                                 -- final CFG
@@ -579,6 +598,12 @@ cmmNativeGen logger ncgImpl us fileIds dbgMap cmm count
         (alloced, usAlloc, ppr_raStatsColor, ppr_raStatsLinear, raStats, stack_updt_blks) <-
          if ( ncgRegsGraph config || ncgRegsIterative config )
           then do
+#if defined(__MHS__)
+                -- Stage 1 compiles out the graph-coloring allocator
+                -- (see the gated imports at the top of this module);
+                -- the linear allocator below is always used there.
+                panic "GHC.CmmToAsm.cmmNativeGen: graph coloring register allocator (-fregs-graph/-fregs-iterative) not supported in Stage 1; use the linear allocator"
+#else
                 -- the regs usable for allocation
                 let alloc_regs :: UniqFM RegClass (UniqSet RealReg)
                         = foldr (\r -> plusUFM_C unionUniqSets
@@ -634,7 +659,7 @@ cmmNativeGen logger ncgImpl us fileIds dbgMap cmm count
                         , mPprStats
                         , Nothing
                         , [], stack_updt_blks)
-
+#endif
           else do
                 -- do linear register allocation
                 let reg_alloc proc = do

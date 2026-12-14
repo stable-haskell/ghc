@@ -1516,9 +1516,12 @@ build_ghc() {
     Linux)  ghc_stack_optc=(-optc "-Wl,-z,stack-size=536870912") ;;
   esac
   set +u
+  # -CR: read-only cache. $active is a disposable copy of the stage-08
+  # cache, deleted right after linking; -C would re-append every
+  # module's code and re-serialize all interfaces into it for nothing.
   run_logged "$LOG_DIR/ghc-link.log" \
     "$MHS_BIN" "${MHS_RTS[@]}" -z -s -XCPP "${MHS_DEFS[@]}" "${NIP_FLAG[@]}" \
-    "${MHS_INCLUDES[@]}" -C"$active" \
+    "${MHS_INCLUDES[@]}" -CR"$active" \
     "${ghc_stack_optc[@]}" \
     -optc "-I$ROOT/bootstrap/mhs/cbits" \
     -optc "-include$ROOT/bootstrap/mhs/cbits/mhs_rts_stubs.h" \
