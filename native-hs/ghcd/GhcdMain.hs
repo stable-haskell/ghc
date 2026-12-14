@@ -3895,6 +3895,18 @@ data DiscState = DiscState
   , discTopoRev :: [ModInfo]
   }
 
+-- Note [Duplicate module source identity]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A module name seen twice is a duplicate only when the two source
+-- paths name different files. Roots keep their argv spelling while
+-- imports resolve through search dirs, so one file arrives as both
+-- @Lib.hs@ and @./Lib.hs@; comparing spellings refused that genuine
+-- graph. 'visitMod' therefore compares canonical paths ('canonPath',
+-- which falls back to the spelling only when canonicalisation fails
+-- on a file 'readModInfo' just read): equal canonical paths are the
+-- same source reached twice and deduplicate, while different
+-- canonical paths refuse with both spellings and canonical forms.
+
 -- | Discover the transitive local graph from @roots@ in post-order
 -- (dependencies first). Cycles and duplicate module names refuse.
 discoverMakeGraph :: [FilePath] -> [FilePath] -> IO (Either String ([ModInfo], Map.Map String ModInfo))
@@ -3919,11 +3931,21 @@ discoverMakeGraph searchDirs roots = do
               pure (Left ("make: import cycle: "
                 ++ joinDots (stack ++ [modName info])))
           | otherwise -> case Map.lookup (modName info) (discDone st) of
-              Just existing
-                | modPath existing /= p ->
-                    pure (Left ("make: duplicate module " ++ modName info
-                      ++ ": " ++ modPath existing ++ " and " ++ p))
-                | otherwise -> pure (Right st)
+              Just existing -> do
+                -- See Note [Duplicate module source identity]: the
+                -- same file reached by different spellings ('Lib.hs'
+                -- as a root, './Lib.hs' via a '.' search dir) is one
+                -- source, not a duplicate; two genuinely different
+                -- files claiming one module name still refuse.
+                canonExisting <- canonPath (modPath existing)
+                canonP <- canonPath p
+                pure $ if canonExisting == canonP
+                  then Right st
+                  else Left ("make: duplicate module " ++ modName info
+                    ++ ": " ++ modPath existing ++ " and " ++ p
+                    ++ " are different source files claiming module "
+                    ++ modName info ++ " (canonical " ++ canonExisting
+                    ++ " /= " ++ canonP ++ ")")
               Nothing -> do
                 r <- goImports st (stack ++ [modName info]) (modImports info)
                 pure $ case r of

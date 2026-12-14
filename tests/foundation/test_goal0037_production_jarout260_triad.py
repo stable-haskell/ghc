@@ -3,26 +3,24 @@
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Goal 0037 jarout260 triad: graph-based implicit executable output.
 
-Regression (Astra): ``Lib.hs`` declaring ``Lib`` plus ``App.hs`` declaring ``Main``
-(imports ``Lib``) under ``-main-is Main.main`` with no ``-o`` used
-to synthesize ``-o Lib`` from filenames -- clobbering ``Lib`` and
-leaving a stale ``App`` behind.  The adapter
-now synthesizes no ``-o`` and parses no Haskell: on exactly the
-no-``-o`` link lane it emits the private ``--testsuite-implicit-
-output`` trigger, and GhcdMain's boot-app door names the output
-``dropExtension`` of the pinned graph's actual main source path
-(upstream ``guessOutputFile``), guarded fail-closed (cwd
-containment, symlink/hardlink/source protection) before writes.
-Positive (+): ``T13727g``
-(``src-exe/AltMain.hs``, ``-main-is AltMain.alt_main``), transitive
-main, bare/module-only ``-main-is`` and bare ``--entry`` shapes
-all carry the trigger once and no guessed ``-o``; explicit ``-o``
-and ``-odir``/``--out-dir`` lanes ride verbatim with no trigger;
-compile-only lanes invent neither.  Negative (-): a trigger in
-forwarded argv (any lane/spelling) refuses, explicit ``-o -``
-keeps refusing, and bad lanes still fail closed; escape/symlink
-refusal moved to the driver guard asserted below.  Pure
-``production_argv`` plus GhcdMain source invariants.
+Regression (Astra): ``Lib.hs`` declaring ``Lib`` plus ``App.hs``
+declaring ``Main`` (imports ``Lib``) under ``-main-is Main.main``
+with no ``-o`` used to synthesize ``-o Lib`` -- clobbering ``Lib``
+and leaving a stale ``App``. The adapter now synthesizes no ``-o``
+and parses no Haskell: on exactly the no-``-o`` link lane it emits
+the private ``--testsuite-implicit-output`` trigger, and GhcdMain
+names the output ``dropExtension`` of the pinned graph's actual
+main source (upstream ``guessOutputFile``), guarded fail-closed
+(cwd containment, symlink/hardlink/source protection) pre-write.
+Positive (+): ``T13727g`` (``src-exe/AltMain.hs``, ``-main-is
+AltMain.alt_main``), transitive main, bare/module-only ``-main-is``
+and bare ``--entry`` shapes all carry the trigger once and no
+guessed ``-o``; explicit ``-o`` and ``-odir``/``--out-dir`` lanes
+ride verbatim with no trigger; compile-only lanes invent neither.
+Negative (-): a trigger in forwarded argv (any lane/spelling)
+refuses, explicit ``-o -`` keeps refusing, and bad lanes still fail
+closed; escape/symlink refusal moved to the driver guard below.
+Pure ``production_argv`` plus GhcdMain source invariants.
 """
 from __future__ import annotations
 import os, sys, tempfile, unittest
@@ -40,12 +38,10 @@ class Jarout260Test(unittest.TestCase):
         self.boot = self.dir / "boot-archive.jar"; self.boot.write_bytes(b"jar")
         self.old_cwd = Path.cwd(); self.addCleanup(os.chdir, self.old_cwd)
         os.chdir(self.dir)
-        for rel, mod in (("src-exe/AltMain.hs", "AltMain"), ("src-exe/Main.hs", "Main"),
-                         ("src-lib/M1.hs", "M1"), ("Main.hs", "Main"),
-                         ("Lib.hs", "Lib"), ("App.hs", "Main"),
-                         ("T13704b1.hs", "T13704b1"), ("T13704b2.hs", "T13704b2")):
-            p = self.dir / rel; p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(f"module {mod} where\n")
+        files = (("src-exe/AltMain.hs", "AltMain"), ("src-exe/Main.hs", "Main"), ("src-lib/M1.hs", "M1"),
+                 ("Main.hs", "Main"), ("Lib.hs", "Lib"), ("App.hs", "Main"), ("T13704b1.hs", "T13704b1"), ("T13704b2.hs", "T13704b2"))
+        for rel, mod in files:
+            p = self.dir / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(f"module {mod} where\n")
     def translate(self, args):
         return argv_mod.production_argv(list(args), self.boot)
     def outputs(self, out):
@@ -53,8 +49,7 @@ class Jarout260Test(unittest.TestCase):
         for i, t in enumerate(out):
             if t == "-o":
                 got.append(out[i + 1])
-            elif t.startswith("-o") and len(t) > 2 \
-                    and not t.startswith(("-odir", "-opt")):
+            elif t.startswith("-o") and len(t) > 2 and not t.startswith(("-odir", "-opt")):
                 got.append(t[2:])
         return got
     def implicit_link(self, args):
@@ -69,9 +64,7 @@ class Jarout260Test(unittest.TestCase):
         self.assertIn("Lib.hs", out); self.assertIn("App.hs", out)
         self.assertNotIn("Lib", self.outputs(out))
     def test_regression_t13727g_trigger_not_stdout(self):
-        out = self.implicit_link(["src-exe/AltMain.hs", "-main-is",
-                                  "AltMain.alt_main", "-isrc-exe",
-                                  "-isrc-lib", "-Wmissing-home-modules"])
+        out = self.implicit_link(["src-exe/AltMain.hs", "-main-is", "AltMain.alt_main", "-isrc-exe", "-isrc-lib", "-Wmissing-home-modules"])
         self.assertIn("src-exe/AltMain.hs", out)
     def test_positive_main_is_and_entry_shapes_carry_trigger(self):
         cases = [
@@ -137,13 +130,20 @@ class Jarout260Test(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.translate(args)
     def test_positive_escape_and_symlink_shapes_defer_to_driver_guard(self):
-        # Adapter guesses nothing now; GhcdMain's containment/symlink
-        # guards (asserted above) refuse these before writing.
+        # Adapter guesses nothing; GhcdMain's guards refuse pre-write.
         (self.dir / "Main").symlink_to(self.dir / "Lib.hs")
         self.implicit_link(["Main.hs", "-main-is", "Main.main"])
         work = self.dir / "work"; work.mkdir(); os.chdir(work)
         self.implicit_link(["../Main.hs", "-main-is", "Main.main"])
         os.chdir(self.dir)
+    def test_driver_canonical_duplicate_identity(self):
+        ghcd = (ROOT / "native-hs/ghcd/GhcdMain.hs").read_text(encoding="utf-8")
+        for needle in ("Note [Duplicate module source identity]",
+                       "canonExisting <- canonPath (modPath existing)",
+                       "canonExisting == canonP",
+                       "are different source files claiming module"):
+            self.assertIn(needle, ghcd)
+        self.assertNotIn("modPath existing /= p", ghcd)
 
 
 if __name__ == "__main__":

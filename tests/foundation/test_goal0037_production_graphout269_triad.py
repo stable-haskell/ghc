@@ -54,6 +54,25 @@ class GraphOutput269(InstalledCompilerFixture):
         self.assertEqual((work / "Lib").read_bytes(), b"preserve")
         self.check_jar(result, work / "App")
 
+    def test_positive_explicit_o_lib_precedes_main(self):
+        # Regression lane with explicit -o: root Lib.hs is also found
+        # as ./Lib.hs through App's import; one file, no duplicate.
+        work = self.sources("explicit-o")
+        result = self.launch(work, ["Lib.hs", "App.hs"], extra=["-o", "chosen.jar"])
+        self.check_jar(result, work / "chosen.jar")
+        self.assertFalse((work / "App").exists())
+
+    def test_negative_two_different_files_claim_lib(self):
+        work = self.sources("dup-lib")
+        (work / "sub").mkdir()
+        (work / "sub" / "Lib.hs").write_bytes(
+            b'module Lib (message) where\nmessage :: String\nmessage = "other"\n')
+        result = self.launch(work, ["Lib.hs", "sub/Lib.hs"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"duplicate module Lib", result.stderr)
+        self.assertIn(b"different source files", result.stderr)
+        self.assertFalse((work / "App").exists())
+
     def test_positive_transitive_main_and_explicit_destination(self):
         work = self.sources("discovered")
         (work / "App.hs").rename(work / "Main.hs")
