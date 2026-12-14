@@ -714,18 +714,25 @@ public final class MallocOps {
   // ordered RuntimeExitControl request
   // (ExitCode silent with its code, other USER reported + 1,
   // STACK_OVERFLOW reported + 2) and returns EXIT_REQUEST for
-  // Main's ordered shutdown. A host fault or a non-W1 result
-  // (forged shapes only; genuine compiled callbacks cannot produce
-  // them) faults the caller deterministically.
+  // Main's ordered shutdown. A host fault or a result outside the
+  // lane's exact shape (adj256: W1 for int, exact True/False for a Bool
+  // result on the erased int lane, exact I64#/W64# for the wide lanes,
+  // actual unit for void; forged shapes only — genuine compiled
+  // callbacks cannot produce them) faults the caller deterministically.
 
   private static IllegalStateException coldAdjustorRefused(String detail) {
     return new IllegalStateException("REFUSED: requestAdjustor " + detail);
   }
 
   /**
-   * Safe {@code ccall "dynamic"} to a live registered adjustor, `Int`
-   * arguments and result only (See Note [Safe adjustor request]). Returns {@link Abi#BLOCK} (parked; the answer lands
-   * in {@code w[0]} at apply) or {@link Abi#FAULT} (refusal before park).
+   * Safe {@code ccall "dynamic"} to a live registered adjustor (See Note
+   * [Safe adjustor request]). Exactly four signature shapes are admitted:
+   * {@code int,int,...->int}, {@code ->void}, {@code int64->int64} and
+   * {@code word64->word64}, each pinned to its exact registered-adjustor
+   * descriptor (result char first, pinned {@code primTyDescChar} chars:
+   * signed {@code 'L'}, unsigned {@code 'l'}, unit {@code 'v'}). Returns
+   * {@link Abi#BLOCK} (parked; the answer lands in {@code w[0]} at apply)
+   * or {@link Abi#FAULT} (refusal before park).
    */
   public static int requestAdjustor(Fiber f, Addr ptr, String sig, Object[] args) {
     if (f == null) {
@@ -745,7 +752,7 @@ public final class MallocOps {
     Object closure = StablePtrOps.deRef(parsed.root);
     Object[] boxed = new Object[parsed.values.length];
     for (int i = 0; i < boxed.length; i++) {
-      boxed[i] = new Con.W1(BOXED_WORD_INFO, parsed.values[i]);
+      boxed[i] = new Con.W1(parsed.argInfos[i], parsed.values[i]);
     }
     // Bracket every post-pin preparation failure with root release
     // (Note [Safe adjustor request]): a stack-reserve refusal returns
@@ -839,15 +846,61 @@ public final class MallocOps {
     if (arrow < 0 || sig.indexOf("->", arrow + 2) >= 0) {
       throw coldAdjustorRefused("malformed signature \"" + sig + "\"");
     }
-    if (!"int".equals(sig.substring(arrow + 2).trim())) {
-      throw coldAdjustorRefused("unsupported result rep in \"" + sig + "\" (only int->int)");
+    String resultRep = sig.substring(arrow + 2).trim();
+    if (!"int".equals(resultRep)
+        && !"int64".equals(resultRep)
+        && !"word64".equals(resultRep)
+        && !"void".equals(resultRep)) {
+      throw coldAdjustorRefused(
+          "unsupported result rep in \"" + sig + "\" (only int, int64, word64, void results)");
     }
     String argPart = sig.substring(0, arrow).trim();
     String[] argReps = argPart.isEmpty() ? new String[0] : argPart.split(",", -1);
-    for (String rep : argReps) {
-      if (!"int".equals(rep.trim())) {
-        throw coldAdjustorRefused("unsupported argument rep in \"" + sig + "\" (only int)");
+    for (int i = 0; i < argReps.length; i++) {
+      argReps[i] = argReps[i].trim();
+      if (!"int".equals(argReps[i])
+          && !"int64".equals(argReps[i])
+          && !"word64".equals(argReps[i])) {
+        throw coldAdjustorRefused(
+            "unsupported argument rep in \"" + sig + "\" (only int, int64, word64)");
       }
+    }
+    // Exactly four admitted combinations (adj256): the long-standing
+    // int lane at any arity, the nullary void lane, and the single-arg
+    // int64/word64 lanes. Every cross combination (word64->int,
+    // int64->word64, int->void, multi-arg int64, ...) refuses here as an
+    // unsupported combination, before arity or descriptor checks.
+    boolean allIntArgs = true;
+    for (String rep : argReps) {
+      allIntArgs &= "int".equals(rep);
+    }
+    boolean intLane = "int".equals(resultRep) && allIntArgs;
+    boolean voidLane = "void".equals(resultRep) && argReps.length == 0;
+    boolean int64Lane =
+        "int64".equals(resultRep) && argReps.length == 1 && "int64".equals(argReps[0]);
+    boolean word64Lane =
+        "word64".equals(resultRep) && argReps.length == 1 && "word64".equals(argReps[0]);
+    if (!intLane && !voidLane && !int64Lane && !word64Lane) {
+      throw coldAdjustorRefused(
+          "unsupported signature combination in \"" + sig
+              + "\" (only int,...->int, ->void, int64->int64, word64->word64)");
+    }
+    // Pinned descriptor (GHC primTyDescChar on the 64-bit profile,
+    // result char first as createAdjustor stores it): signed int/int64
+    // is 'L', unsigned word64 is 'l', unit result is 'v'.
+    final String expectedDesc;
+    final Info[] argInfos = new Info[argReps.length];
+    if (intLane) {
+      expectedDesc = "L".repeat(argReps.length + 1);
+      java.util.Arrays.fill(argInfos, BOXED_WORD_INFO);
+    } else if (voidLane) {
+      expectedDesc = "v";
+    } else if (int64Lane) {
+      expectedDesc = "LL";
+      argInfos[0] = BOXED_INT64_INFO;
+    } else {
+      expectedDesc = "ll";
+      argInfos[0] = BOXED_WORD64_INFO;
     }
     Object[] callArgs = args == null ? new Object[0] : args;
     if (callArgs.length != argReps.length) {
@@ -876,22 +929,20 @@ public final class MallocOps {
       throw coldAdjustorRefused("target is not a live registered adjustor");
     }
     String desc = entry.typeDesc();
-    if (desc == null || desc.length() != argReps.length + 1) {
+    if (!expectedDesc.equals(desc)) {
       throw coldAdjustorRefused(
-          "signature \"" + sig + "\" is incompatible with the registered adjustor descriptor");
-    }
-    for (int i = 0; i < desc.length(); i++) {
-      if (desc.charAt(i) != 'L') {
-        throw coldAdjustorRefused(
-            "signature \"" + sig + "\" is incompatible with the registered adjustor"
-                + " descriptor (only 'L' per signed 64-bit int)");
-      }
+          "signature \"" + sig + "\" is incompatible with the registered adjustor descriptor"
+              + " (pinned \"" + expectedDesc + "\")");
     }
     final ParsedAdjustor parsed;
     try {
       parsed =
           new ParsedAdjustor(
-              StablePtrOps.make(StablePtrOps.deRef(entry.hptr())), values, savedErrno);
+              StablePtrOps.make(StablePtrOps.deRef(entry.hptr())),
+              values,
+              savedErrno,
+              resultRep,
+              argInfos);
     } catch (IllegalStateException stale) {
       // freeHaskellFunPtr freed the entry stable pointer after the
       // lookup above but before the root pin: still pre-acceptance.
@@ -915,13 +966,17 @@ public final class MallocOps {
     final Object root;
     final long[] values;
     final int savedErrno;
+    final String resultRep;
+    final Info[] argInfos;
     private final java.util.concurrent.atomic.AtomicBoolean released =
         new java.util.concurrent.atomic.AtomicBoolean();
 
-    ParsedAdjustor(Object root, long[] values, int savedErrno) {
+    ParsedAdjustor(Object root, long[] values, int savedErrno, String resultRep, Info[] argInfos) {
       this.root = root;
       this.values = values;
       this.savedErrno = savedErrno;
+      this.resultRep = resultRep;
+      this.argInfos = argInfos;
     }
 
     void release() {
@@ -929,6 +984,55 @@ public final class MallocOps {
         StablePtrOps.free(root);
       }
     }
+  }
+
+  /**
+   * Exact-constructor identity for adjustor settlement (adj256): the
+   * descriptor must be a CONSTRUCTOR with the pinned tag whose name is
+   * exactly {@code moduleDotName} under either verified spelling — bare
+   * {@code GHC.Internal.<Module>.<Con>} or unit-qualified
+   * {@code ghc-internal:GHC.Internal.<Module>.<Con>} with the optional
+   * {@code (d)} namespace suffix the production boxing seam uses. Any
+   * other name, tag, or kind is a forged shape and refuses; no generic
+   * constructor identity is guessed.
+   */
+  private static boolean isExactConInfo(Info info, String moduleDotName, int tag) {
+    if (info == null || info.kind != Abi.CONSTRUCTOR || info.tag != tag || info.name == null) {
+      return false;
+    }
+    String name = info.name;
+    if (name.startsWith("ghc-internal:")) {
+      name = name.substring("ghc-internal:".length());
+    }
+    if (name.endsWith("(d)")) {
+      name = name.substring(0, name.length() - 3);
+    }
+    return name.equals(moduleDotName);
+  }
+
+  /** Exact {@code ()} settlement for the void lane: actual unit only. */
+  private static boolean isUnitResult(Object result) {
+    return result instanceof Con.C0 c0
+        && isExactConInfo(c0.info, "GHC.Internal.Tuple.()", 1);
+  }
+
+  /**
+   * Exact {@code Bool} settlement for the int lane (ffi011): the result
+   * rides the erased {@code Int#} lane, so only the known {@code True}
+   * (tag 2, value 1) and {@code False} (tag 1, value 0) constructors
+   * settle — never an arbitrary {@code C0}. Null when neither.
+   */
+  private static Long boolResultValue(Object result) {
+    if (!(result instanceof Con.C0 c0)) {
+      return null;
+    }
+    if (isExactConInfo(c0.info, "GHC.Internal.Types.True", 2)) {
+      return 1L;
+    }
+    if (isExactConInfo(c0.info, "GHC.Internal.Types.False", 1)) {
+      return 0L;
+    }
+    return null;
   }
 
   /**
@@ -1013,9 +1117,36 @@ public final class MallocOps {
               0L,
               0,
               "REFUSED: requestAdjustor callback faulted: " + fault);
+        } else if ("void".equals(parsed.resultRep)) {
+          if (isUnitResult(result)) {
+            postCompleteLocked(sched, 0L, 0, null);
+          } else {
+            postCompleteLocked(
+                sched,
+                0L,
+                0,
+                "REFUSED: requestAdjustor callback result is not the unit constructor");
+          }
+        } else if ("int64".equals(parsed.resultRep) || "word64".equals(parsed.resultRep)) {
+          String conName =
+              "int64".equals(parsed.resultRep)
+                  ? "GHC.Internal.Int.I64#"
+                  : "GHC.Internal.Word.W64#";
+          if (result instanceof Con.W1 w && isExactConInfo(w.info, conName, 1)) {
+            long value = w.w0;
+            postCompleteLocked(sched, value, value < 0L ? parsed.savedErrno : 0, null);
+          } else {
+            postCompleteLocked(
+                sched,
+                0L,
+                0,
+                "REFUSED: requestAdjustor callback result is not a boxed " + conName);
+          }
         } else if (result instanceof Con.W1 w) {
           long value = w.w0;
           postCompleteLocked(sched, value, value < 0L ? parsed.savedErrno : 0, null);
+        } else if (boolResultValue(result) != null) {
+          postCompleteLocked(sched, boolResultValue(result), 0, null);
         } else {
           postCompleteLocked(
               sched,
@@ -5162,6 +5293,24 @@ public final class MallocOps {
           1,
           new byte[] {Abi.REP_WORD},
           new String[] {"int"});
+
+  // Exact prim-constructor boxes for the adj256 int64/word64 lanes
+  // (pinned identities: GHC.Internal.Int.I64# and GHC.Internal.Word.W64#
+  // in unit ghc-internal, namespace d — the same spelling BOXED_WORD_INFO
+  // uses for I#).
+  private static final Info BOXED_INT64_INFO =
+      Info.constructor(
+          "ghc-internal:GHC.Internal.Int.I64#(d)",
+          1,
+          new byte[] {Abi.REP_WORD},
+          new String[] {"int64"});
+
+  private static final Info BOXED_WORD64_INFO =
+      Info.constructor(
+          "ghc-internal:GHC.Internal.Word.W64#(d)",
+          1,
+          new byte[] {Abi.REP_WORD},
+          new String[] {"word64"});
 
   private static final Info BOXED_PTR_INFO =
       Info.constructor(
