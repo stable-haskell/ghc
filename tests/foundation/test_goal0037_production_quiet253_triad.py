@@ -4,7 +4,8 @@
 """Goal 0037 quiet253 triad: ``--run`` carries no GHC progress.
 
 Regression: installed ``ghc --run Main.hs -- +RTS`` leaked the
-``--make`` link lane's ``Compiling`` progress herald on stderr.
+``--make`` link lane's ``Compiling`` progress herald on stdout
+(pinned GHC progress channel; stock oracle252 agrees).
 Pinned ``ghc/Main.hs`` ``main'`` defaults ``DoRun`` verbosity to
 0 before ``parseDynamicFlags`` (explicit ``-v`` restates it), so
 the synthesised ``--make`` argv now carries ``-v0`` ahead of the
@@ -46,7 +47,7 @@ class Quiet253TriadTest(run188.InstalledCompilerFixture):
 
     def test_regression_run_is_quiet_and_guest_rts_literal(self):
         # Before the fix the synthesised --make inherited the
-        # link lane's -v1 progress herald on stderr. The guest
+        # link lane's -v1 progress herald on stdout. The guest
         # +RTS after -- stays literal (runGuestJava --RTS
         # sentinel), exactly as pinned DoRun delivers argv.
         d = self.land("quiet", {"Main.hs": OPAQUE})
@@ -56,21 +57,24 @@ class Quiet253TriadTest(run188.InstalledCompilerFixture):
         self.assertNotIn(b"Compiling", r.stderr)
 
     def test_positive_explicit_v1_wins_over_synthesised_v0(self):
+        # Explicit -v1 wins last over the synthesised -v0; pinned
+        # GHC progress rides stdout (oracle252), guest output last.
         d = self.land("loud", {"Main.hs": OPAQUE})
         r = self.run_ghc(["--run", "-v1", "Main.hs", "--", "hello"], d)
         self.assertEqual(r.returncode, 0, r.stderr[-1500:])
-        self.assertEqual(r.stdout, b'["hello"]\n')
-        self.assertIn(b"Compiling", r.stderr)
+        self.assertTrue(r.stdout.startswith(b"[1 of 1] Compiling Main"), r.stdout)
+        self.assertEqual(r.stdout.splitlines()[-1], b'["hello"]')
+        self.assertNotIn(b"Compiling", r.stderr)
 
     def test_positive_ordinary_make_keeps_progress(self):
         # Ordinary --make synthesises no -v0: the link lane's
-        # default -v1 herald still reaches stderr.
+        # default -v1 herald still reaches stdout, not stderr.
         d = self.land("makeloud", {"Main.hs": OPAQUE})
         r = self.run_ghc(["--make", "--target=jvm", "Main.hs",
                           "-o", "out.jar"], d)
         self.assertEqual(r.returncode, 0, r.stderr[-1500:])
-        self.assertEqual(r.stdout, b"")
-        self.assertIn(b"Compiling", r.stderr)
+        self.assertIn(b"Compiling", r.stdout)
+        self.assertNotIn(b"Compiling", r.stderr)
         self.assertTrue((d / "out.jar").is_file())
 
     def test_negative_diagnostics_survive_quiet_default(self):
