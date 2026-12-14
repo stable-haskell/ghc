@@ -1691,6 +1691,8 @@ public final class MallocOps {
     private boolean pendingRenderMode;
     private boolean pendingSettlingRooted;
     private boolean renderDisabled;
+    // See Note [Secondary IOException during exception reporting].
+    private boolean failedWhileReporting;
 
     // Note [Terminal exception masks]
     // Reporting is a Haskell catch handler. As in CatchFrame, prevent
@@ -1741,6 +1743,10 @@ public final class MallocOps {
       f.mask = handlerMask(f.mask);
       tag = raised.tag();
       pendingFailure = null;
+      // Only the report itself is inside disasterHandler's catch.
+      // Remember this across ENTERs needed to settle the new exception.
+      // An exception raised by that settling work starts a fresh phase.
+      failedWhileReporting = pendingMessage != null;
       // A throw out of the scheduled renderer (or out of forcing its
       // rendered string) latches rendering off for this terminal
       // handling: the fresh payload below publishes through the
@@ -1965,7 +1971,10 @@ public final class MallocOps {
           if (prog == null || prog.isEmpty()) {
             prog = Main.activeProgramName != null ? Main.activeProgramName : "ghc-jvm";
           }
-          System.err.print(TopHandler.report(prog, settled));
+          System.err.print(failedWhileReporting && HsException.USER.equals(tag)
+                  && TopHandler.isIOException(settled)
+              ? TopHandler.reportingFailure(prog)
+              : TopHandler.report(prog, settled));
           System.err.flush();
         } catch (Throwable reportingFailed) {
           // A reporting failure must never strand the ordered
@@ -1989,6 +1998,9 @@ public final class MallocOps {
           code = exitCode;
           report = false;
         } else {
+          if (failedWhileReporting && TopHandler.isIOException(settled)) {
+            return publishRequest(f, 1, true, settled);
+          }
           // Haskell rendering first (see the class note): with the
           // outer SomeException retained and a linked renderer, the
           // saturated enter below supersedes the Java-side ErrorCall

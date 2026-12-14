@@ -1968,7 +1968,7 @@ public final class WeakTrace {
         default -> throw unclassifiedTerminalCapture(klass, name, v);
       }
     }
-    if (seen.size() != 14) {
+    if (seen.size() != 15) {
       throw new UnsupportedRootException(
           "unclassified Code capture " + klass.getName() + " (incomplete terminal shape)");
     }
@@ -2003,7 +2003,8 @@ public final class WeakTrace {
     return switch (name) {
       case "tag" -> String.class;
       case "self", "messageReturn" -> Info.class;
-      case "fallback", "pendingRenderMode", "pendingSettlingRooted", "renderDisabled" ->
+      case "fallback", "pendingRenderMode", "pendingSettlingRooted", "renderDisabled",
+          "failedWhileReporting" ->
           boolean.class;
       case "pendingFailure", "retainedOuter", "pendingRenderFallback", "pendingMessageCon" ->
           Object.class;

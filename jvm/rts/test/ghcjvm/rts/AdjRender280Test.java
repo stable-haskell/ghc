@@ -170,6 +170,7 @@ public final class AdjRender280Test {
       "negative.missing-linker-fallback",
       "negative.missing-renderer-fallback",
       "negative.renderer-raises-bounded-fallback",
+      "regression.ioerror-during-report",
       "negative.cyclic-rendered-string-bounded",
       "regression.rooted-slots-at-renderer-enter",
       "positive.pendingfailure-rooted-without-outer",
@@ -182,6 +183,7 @@ public final class AdjRender280Test {
       AdjRender280Test::missingLinkerFallback,
       AdjRender280Test::missingRendererFallback,
       AdjRender280Test::rendererRaisesBounded,
+      AdjRender280Test::ioErrorDuringReport,
       AdjRender280Test::cyclicRenderedStringBounded,
       AdjRender280Test::rootedSlotsAtRendererEnter,
       AdjRender280Test::pendingFailureRootedWithoutOuter,
@@ -257,6 +259,7 @@ public final class AdjRender280Test {
   private static String raised(Object payload, LinkMode mode, FakeRenderer fake, int expectExit)
       throws Exception {
     Scheduler sch = new Scheduler(1);
+    sch.programName = "ghc-jvm";
     try {
       if (mode != LinkMode.NO_LINKER) {
         Linker linker = emptyLinker();
@@ -369,6 +372,34 @@ public final class AdjRender280Test {
     req(renderer.calls == 1, "renderer re-entered after raising, calls=" + renderer.calls);
     req(occurrences(err, "Uncaught exception ") == 1, "prefix count in: " + err);
     req(err.contains("renderer-boom"), "raising payload not published: " + err);
+  }
+
+  private static Con ioError(String name) {
+    byte[] refs = new byte[6];
+    java.util.Arrays.fill(refs, Abi.REP_REF);
+    Info info = Info.constructor(name, 1, refs, new String[] {"r", "r", "r", "r", "r", "r"});
+    return new Con.R6(info, "handle", "type", "location", "message", "errno", "file");
+  }
+
+  private static void ioErrorDuringReport() throws Exception {
+    String name = "GHC.Internal.IO.Exception.IOError";
+    FakeRenderer renderer = new FakeRenderer();
+    renderer.raisePayload = some(ioError(name));
+    String err = raised(some(errorCall("first")), LinkMode.FAKE_LINKER, renderer, 1);
+    req(err.equals("ghc-jvm: encountered an exception while trying to report an exception.\n"
+        + "One possible reason for this is that we failed while trying to encode an error "
+        + "message. Check that your locale is configured properly.\n"), "secondary IOException: " + err);
+    req(renderer.calls == 1, "secondary IOException re-entered the renderer");
+
+    FakeRenderer direct = new FakeRenderer();
+    direct.result = hsString("ordinary IOException");
+    err = raised(some(ioError(name)), LinkMode.FAKE_LINKER, direct, 1);
+    req(err.equals("ghc-jvm: Uncaught exception ordinary IOException\n"), "primary: " + err);
+
+    FakeRenderer other = new FakeRenderer();
+    other.raisePayload = some(ioError("Other." + name));
+    err = raised(some(errorCall("first")), LinkMode.FAKE_LINKER, other, 1);
+    req(err.startsWith("ghc-jvm: Uncaught exception "), "unrelated IOError: " + err);
   }
 
   private static void cyclicRenderedStringBounded() throws Exception {

@@ -96,7 +96,10 @@ class AdjRender280Test(unittest.TestCase):
                       "ok positive.exitcode-precedence-renderer-not-entered",
                       "ok positive.pendingfailure-rooted-without-outer"):
             self.assertIn(label, self.out)
-        self.assertIn("adjrender280 passed=10 failed=0", self.out)
+        self.assertIn("adjrender280 passed=11 failed=0", self.out)
+
+    def test_secondary_ioerror_uses_disaster_handler(self):
+        self.assertIn("ok regression.ioerror-during-report", self.out)
 
     def test_negative_all_refusals_fail_closed(self) -> None:
         for label in ("ok regression.rooted-slots-at-renderer-enter",

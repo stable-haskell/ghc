@@ -17,10 +17,9 @@ Positive (+): a lazy message forced normally under ``messageReturn``
 (``"oops-" ++ "plain"``) completes reporting: exit 1, Uncaught report
 carrying the forced message, no stdout.
 
-Negative (-): the same self-throw schedule delivering a non-exit
-exception (``userError "bad-async"``) is rehandled as that payload, not
-promoted to an exit code: reported exit 1, Uncaught report, no stdout,
-the caller's ``try``/``after`` never runs.
+Negative (-): a secondary IOError raised while reporting the first
+exception goes to GHC.Internal.TopHandler.disasterHandler. Its exact
+native stderr and exit 1 are required. The caller never resumes.
 """
 import subprocess
 import zipfile
@@ -105,4 +104,8 @@ class Async183TriadTest(InstalledCompilerFixture):
         r = self.jar("selfthrowbad", program(self_throw('userError "bad-async"')))
         self.assertEqual(r.returncode, 1, r.stderr[-1500:])
         self.assertEqual(r.stdout, b"")
-        self.assertIn(b"Uncaught exception", r.stderr)
+        self.assertEqual(r.stderr, (
+            b"selfthrowbad: encountered an exception while trying to report an exception.\n"
+            b"One possible reason for this is that we failed while trying to encode an error "
+            b"message. Check that your locale is configured properly.\n"
+        ))

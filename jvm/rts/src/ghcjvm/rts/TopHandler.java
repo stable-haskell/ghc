@@ -178,6 +178,30 @@ public final class TopHandler {
     }
   }
 
+  // Note [Secondary IOException during exception reporting]
+  // GHC.Internal.TopHandler.real_handler catches IOException around
+  // reportError. Its disasterHandler prints a fixed diagnostic through
+  // errorBelch, without asking the failing renderer to format a second
+  // message. ExitCode has already been handled by the terminal. A nested
+  // ErrorCall instead goes back through the ordinary exception handler.
+  // The pinned ghc-internal constructor has tag 1 and six lifted fields.
+  // Linker.pretty omits the unit, while qualified descriptors can include it.
+  static boolean isIOException(Object settled) {
+    if (!(settled instanceof Con con) || con.info == null || con.info.tag != 1
+        || con.refCount() != 6 || con.wordCount() != 0) {
+      return false;
+    }
+    String name = con.info.name;
+    return "GHC.Internal.IO.Exception.IOError".equals(name)
+        || "ghc-internal:GHC.Internal.IO.Exception.IOError".equals(name);
+  }
+
+  static String reportingFailure(String prog) {
+    return prog + ": encountered an exception while trying to report an exception.\n"
+        + "One possible reason for this is that we failed while trying to encode an error "
+        + "message. Check that your locale is configured properly.\n";
+  }
+
   private static boolean nameIs(String name, String plain) {
     return plain.equals(name) || (name != null && name.endsWith(":" + plain));
   }
