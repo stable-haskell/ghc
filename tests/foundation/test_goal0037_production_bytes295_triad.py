@@ -7,6 +7,7 @@ Keep Unicode binders intact across an ill-encoded comment, refuse invalid
 tokens and damaged binary input, and distinguish raw bytes in the warm cache.
 """
 from __future__ import annotations
+import hashlib
 import os
 import select
 import subprocess
@@ -79,8 +80,42 @@ class CommentBytes(InstalledCompilerFixture):
         self.assertEqual((raw.count(b"\xf6"), raw[-1:]), (1, b"\xf0"))
         hi_path = land / "hi" / f"{MOD}.hi"
         self.assertTrue(hi_path.is_file(), [p.name for p in (land / "hi").iterdir()])
+        self.assert_interface(land, hi_path)
         ran = self.run_jar(land / "app.jar")
         self.assertEqual((ran.returncode, ran.stdout), (0, b"bytes295-mod"), ran.stderr[-800:])
+
+    def assert_interface(self, land, hi_path):
+        data = hi_path.read_bytes()
+        header, separator, digest = data.rpartition(b"abi-hash: ")
+        self.assertEqual(separator, b"abi-hash: ")
+        self.assertIn(f"binders: {BIND}\n".encode(), header)
+        self.assertEqual(digest, hashlib.sha256(header).hexdigest().encode() + b"\n")
+
+        def show(raw):
+            check = land / "check.hi"
+            check.write_bytes(raw)
+            return subprocess.run([str(self.ghc), "--show-iface", str(check)],
+                                  cwd=land, timeout=60, capture_output=True, env=self.child)
+
+        shown = show(data)
+        self.assertEqual((shown.returncode, shown.stdout, shown.stderr), (0, data, b""))
+        for bad in (data.replace(BIND.encode(), b"m\xf6d"),
+                    data.replace(BIND.encode(), b"mad")):
+            refused = show(bad)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertEqual(refused.stdout, b"")
+            self.assertIn(b"--show-iface", refused.stderr)
+
+    def test_regression_show_iface_unicode_roundtrip(self):
+        # Reproduce the independent failure with fully valid UTF-8.
+        land = self.workdir("roundtrip")
+        (land / f"{MOD}.hs").write_bytes(f'module {MOD} where\n{BIND} = "bytes295-mod"\n'.encode())
+        (land / "Main.hs").write_bytes(MAIN_HS)
+        self.compile(self.ghc, ["--make", "--target=jvm", "--rts-abi=production",
+                                "--boot-jar", str(self.libexec / "boot.jar"),
+                                "--entry", "main", "-hidir", "hi", "Main.hs",
+                                f"{MOD}.hs", "-o", "app.jar"], "app.jar", land)
+        self.assert_interface(land, land / "hi" / f"{MOD}.hi")
 
     def test_positive_strict_utf8_comment(self):
         land, res = self.compile_hs("utf", "Stem.hs", UTF_COMMENT)

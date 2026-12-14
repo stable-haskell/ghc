@@ -288,7 +288,7 @@ import ExecutableJarAssembler (ExecutableJarSpec (..))
 import JvmProductionJarInputs (ProductionJarSnapshot (..), loadPinnedProductionJarSnapshot)
 import qualified LinkMetadata as LM
 import JvmRtsAbi (RtsAbi (..), assertNoBridgeRt, defaultRtsAbi, parseRtsAbi)
-import MstgCodec (freezeBinary, freezeText, utf8ToString)
+import MstgCodec (freezeBinary, freezeText, stringToUtf8, utf8ToString)
 import StgMultiTargetPipeline
   ( MultiTarget (..)
   , PipelineOpts (..)
@@ -2796,12 +2796,24 @@ hiHeaderLines modN mm =
       bs -> joinCommaMain bs
   ]
 
+-- Note [GHCD-HI header encoding]
+-- 'parseGhcdHi' decodes UTF-8 strictly. Char8 packing truncates a
+-- non-ASCII binder to its low byte, which can corrupt its name or
+-- produce an interface we cannot read back. Hash exactly the bytes
+-- we write, including the newline at the end of each header field.
+hiHeaderBytes :: [String] -> B.ByteString
+hiHeaderBytes hdr = stringToUtf8 (unlines hdr)
+
 hiAbiHash :: [String] -> String
-hiAbiHash hdr = toHexLower (sha256 (B8.pack (concatMap (++ "\n") hdr)))
+hiAbiHash = toHexLower . sha256 . hiHeaderBytes
+
+renderHi :: [String] -> B.ByteString
+renderHi hdr =
+  let bytes = hiHeaderBytes hdr
+  in bytes <> B8.pack ("abi-hash: " ++ toHexLower (sha256 bytes) ++ "\n")
 
 hiTextFor :: String -> MstgModule -> B.ByteString
-hiTextFor modN mm = B8.pack (concatMap (++ "\n") (hiHeaderLines modN mm
-  ++ ["abi-hash: " ++ hiAbiHash (hiHeaderLines modN mm)]))
+hiTextFor modN mm = renderHi (hiHeaderLines modN mm)
 
 -- | Serialized modules carry their real-MstgModule name; a lowered .hs
 -- unit is named @Unit@, so the door's source-header hint wins there.
@@ -2840,7 +2852,7 @@ writeHiText dir modN txt who = do
 -- channel). See Note [W277 -j parallel scheduling / -ddump-hi].
 whenDumpHi :: CompileCfg -> B.ByteString -> IO ()
 whenDumpHi cfg txt
-  | ccDumpHi cfg = hPutStr stderr (B8.unpack txt)
+  | ccDumpHi cfg = B.hPut stderr txt
   | otherwise = pure ()
 
 -- | @-ddump-mstg@ only: canonical text @.mstg@ of each lowered
@@ -2866,7 +2878,7 @@ hiTextForBinders modN unit binders =
                 [] -> "-"
                 bs -> joinCommaMain bs
             ]
-  in B8.pack (concatMap (++ "\n") (hdr ++ ["abi-hash: " ++ hiAbiHash hdr]))
+  in renderHi hdr
 
 -- | Unit string of the combined @--make@ lowering (every module of the
 -- graph shares it). See Note [W276 --make multi-target].
@@ -2941,8 +2953,8 @@ parseGhcdHi bytes = case utf8ToString bytes of
                  then Left "malformed GHCD-HI binder list"
                  else if abi /= hiAbiHash hdr
                    then Left "malformed GHCD-HI interface (abi-hash mismatch)"
-                   else Right (B8.pack (concatMap (++ "\n")
-                        (hdr ++ ["abi-hash: " ++ hiAbiHash hdr])))
+                   -- See Note [GHCD-HI header encoding].
+                   else Right (renderHi hdr)
       | otherwise -> Left "malformed GHCD-HI interface (want 5 lines)"
     _other -> Left "malformed GHCD-HI interface (want 5 lines)"
   where
