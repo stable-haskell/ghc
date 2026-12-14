@@ -16,8 +16,8 @@ variant's own values). Negative (-): a non-``IO ()`` export, an
 unsafe export, and an import-only ``finptr`` refuse with no jar.
 
 Serialized (-/+): captured ffi016 MSTG replayed via ``--from-mstg -
---to-target=jvm`` prints ``66 55`` (including exact legacy
-``base``/``GHC.Prim`` ``void#``); forged bare ``$fstableZC`` names,
+--to-target=jvm`` prints ``66 55``; forged legacy
+``base``/``GHC.Prim`` ``void#``, bare ``$fstableZC`` names,
 a wrapper with known ``[int]`` result reps, a forged-unit ``void#``,
 a site tycon, and ``[void]`` site reps refuse, empty stdout.
 """
@@ -125,13 +125,13 @@ class ExportCode260TriadTest(InstalledCompilerFixture):
         self.assertEqual(self.pipe_ok("serok", text), b"66 55\n")
         legacy = text.replace(VOID, '(ident "base" "GHC.Prim" "v" "void#" - -)')
         self.assertNotEqual(legacy, text)
-        self.assertEqual(self.pipe_ok("serlegacy", legacy), b"66 55\n")
         site = text.index('(foreign-static "ghcjvm-local-ccall"')
         def after_site(pat, repl):
             out, n = re.subn(pat, repl, text[site:], count=1)
             assert n, pat
             return text[:site] + out
         cases = {
+            "non-pinned-void": legacy,
             "bare-stable-prefix": text.replace(stable, "$fstableZC"),
             "known-int-result": mut_int_result(text, stable),
             "forged-unit-void": text.replace(

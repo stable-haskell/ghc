@@ -5951,7 +5951,6 @@ lowerTail ctx env expr res = case expr of
     | isLocalExportConv op && tycon /= Nothing ->
         refuseGen ("local-export result tycon " ++ show tycon
           ++ ": want no result tycon (" ++ closureCoverage ++ ")")
-  MOp op args reps tycon
     | Just action <- primTransfer ctx env op args reps -> do
         ops <- action
         if stmTransferShapeOk op (filter (not . isVoidRep) (map repSpelling reps)) res
@@ -14688,8 +14687,7 @@ rtsLaneType lane = case lane of
 -- in 'lowerTail', the sole emission path, via 'isLocalExportConv');
 -- the state argument must be an exact erased-state token (full
 -- identity: the @ghc-internal@ @void#@\/@(##)@\/@MkSolo#@ or
--- @realWorld#@ tokens of 'primStateToken', the exact legacy
--- @base\/GHC.Prim\/void#@ spelling, or an in-scope void formal),
+-- @realWorld#@ tokens of 'primStateToken', or an in-scope void formal),
 -- never a name-only or module-only match;
 -- the @Abi@ status tail is the dynamic family's: @CONTINUE@ (0)
 -- clears the bank again and returns @RETURN@ (2) staging nothing for
@@ -14740,14 +14738,10 @@ lowerLocalExport ctx env op args reps = case op of
         ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
   _ -> Nothing
   where
-    -- Exact legacy @void#@ spelling (full identity, unit included):
-    -- lint admits @GHC.Prim@ alongside @GHC.Internal.Prim@, so this
-    -- family accepts that one exact token too; a @void#@ from any
-    -- other unit or module never matches.
-    legacyPrimVoid = MstgIdent (Just "base") (Just "GHC.Prim")
-      "v" "void#" Nothing Nothing
+    -- Match the pinned identity required by MstgLint. This calling
+    -- convention has no prior GHC.Prim encoding.
     checkState stArg
-      | primStateToken env stArg || stArg == MVarArg legacyPrimVoid = pure ()
+      | primStateToken env stArg = pure ()
       | otherwise = refuseGen ("local-export state argument is not the "
           ++ "exact erased State# token (" ++ closureCoverage ++ ")")
     checkStable (MVarArg ident) = do
@@ -14759,8 +14753,8 @@ lowerLocalExport ctx env op args reps = case op of
     -- lane (see Note [Checked local foreign exports are suspended
     -- transfers]); unknown reps keep the prior behaviour.
     usableResult Nothing = True
-    usableResult (Just reps) =
-      filter (not . isVoidRep) reps `elem` [[], ["lifted"]]
+    usableResult (Just resultReps) =
+      filter (not . isVoidRep) resultReps `elem` [[], ["lifted"]]
     checkStableBinder ident
       | not ("$fstableZC" `isPrefixOf` miName ident)
           || null (drop (length "$fstableZC") (miName ident)) =
