@@ -36,10 +36,10 @@ mkMod prim resReps args entryArgs entryRes = MstgModule
   , mstgItems = [MBindGroup False [bind]] }
   where
     scrut = MOp (MPrimOp prim) args (map MstgRep resReps) Nothing
-    body | resReps == ["int", "lifted"] =
+    body | length resReps == 2 =
              MCase scrut (b "ds" ["lifted"] 9) (MMultiAlt 2)
                [MstgAlt (MDataAlt (soloCon { miName = "(#,#)" }))
-                [b "flag" ["int"] 7, b "x" ["lifted"] 8] (MVar (loc "x" 8))]
+                [b "flag" ["int"] 7, b "x" (drop 1 resReps) 8] (MVar (loc "x" 8))]
          | otherwise = MCase scrut (b "ds" resReps 9) (MMultiAlt 1)
              [MstgAlt (MDataAlt soloCon) [b "x" resReps 8] (MVar (loc "x" 8))]
     bind = MstgBind (MstgBinder (top "entry") [MstgRep "lifted"] (Just False))
@@ -103,6 +103,10 @@ main = do
   expectCall "deRefStablePtr" (mkMod "deRefStablePtr#" ["lifted"]
     [va "sp" 1, voidArg] [b "sp" ["addr"] 1] "lifted")
     ["ghcjvm/rts/StablePtrOps", "deRef"]
+  expectCall "deRefStablePtrUnlifted" (mkMod "deRefStablePtr#" ["unlifted"] [va "sp" 1, voidArg] [b "sp" ["addr"] 1] "unlifted") ["ghcjvm/rts/StablePtrOps", "deRef"]
+  expectCall "deRefWeakUnlifted" (mkMod "deRefWeak#" ["int", "unlifted"] [va "w" 1, voidArg] [b "w" ["unlifted"] 1] "unlifted") ["ghcjvm/rts/Weak", "deRef"]
+  expectCall "deRefWeakLifted" (mkMod "deRefWeak#" ["int", "lifted"] [va "w" 1, voidArg] [b "w" ["unlifted"] 1] "lifted") ["ghcjvm/rts/Weak", "deRef"]
+  expectCall "finalizeWeak" (mkMod "finalizeWeak#" ["int", "lifted"] [va "w" 1, voidArg] [b "w" ["unlifted"] 1] "lifted") ["ghcjvm/rts/Weak", "finalizeExplicit"]
   expectCall "eqStablePtr" (mkMod "eqStablePtr#" ["int"]
     [va "a" 1, va "c" 2] [b "a" ["addr"] 1, b "c" ["addr"] 2] "int")
     ["ghcjvm/rts/StablePtrOps", "equal"]
@@ -127,8 +131,11 @@ main = do
   expectLeft "makeStablePtr-word" (runMod (mkMod "makeStablePtr#" ["addr"]
     [va "v" 2, voidArg] [b "v" ["int"] 2] "addr"))
     "reference argument is a word"
-  expectLeft "deRefStablePtr-reps" (runMod (mkMod "deRefStablePtr#" ["unlifted"]
-    [va "sp" 1, voidArg] [b "sp" ["addr"] 1] "unlifted")) "result reps"
+  expectLeft "deRefStablePtr-addr-reps" (runMod (mkMod "deRefStablePtr#" ["addr"] [va "sp" 1, voidArg] [b "sp" ["addr"] 1] "addr")) "weak deRefStablePtr# result reps"
+  expectLeft "deRefWeak-addr-reps" (runMod (mkMod "deRefWeak#" ["int", "addr"]
+    [va "w" 1, voidArg] [b "w" ["unlifted"] 1] "addr")) "weak deRefWeak# result reps"
+  expectLeft "finalizeWeak-unlifted-reps" (runMod (mkMod "finalizeWeak#" ["int", "unlifted"]
+    [va "w" 1, voidArg] [b "w" ["unlifted"] 1] "unlifted")) "weak finalizeWeak# result reps"
   expectLeft "eqStablePtr-arity" (runMod (mkMod "eqStablePtr#" ["int"]
     [va "a" 1] [b "a" ["addr"] 1] "int")) "weak eqStablePtr# arity"
   expectLeft "addC-flag-ref" (runMod (mkMod "addCFinalizerToWeak#" ["int"]

@@ -6467,7 +6467,8 @@ lowerMaskQuery _ctx env name args resReps
 -- @k -> v -> [finalizer ->] State# -> [unlifted]@;
 -- @addCFinalizerToWeak#@ @Addr# -> Addr# -> Int# -> Addr# -> Weak#
 -- -> State# -> [int]@; @makeStablePtr#@ @a -> State# -> [addr]@;
--- @deRefStablePtr#@ @StablePtr# -> State# -> [lifted]@;
+-- @deRefStablePtr#@ @StablePtr# -> State# -> [lifted]|[unlifted]@
+-- (by payload levity, 'a_levpoly');
 -- @eqStablePtr#@ @StablePtr# -> StablePtr# -> [int]@ (no state);
 -- @makeStableName#@ @a -> State# -> [unlifted]@;
 -- @stableNameToInt#@ @StableName# -> [int]@ (no state). Every state
@@ -6556,7 +6557,7 @@ lowerWeakOps ctx env name args reps
             "(Ljava/lang/Object;)Ljava/lang/Object;"])
         _ -> refuseArity "want [payload, State#]"
   | name == "deRefStablePtr#" = Just $ do
-      _ <- checkRes ["lifted"]
+      _ <- checkResOneOf [["lifted"], ["unlifted"]]
       case args of
         [carrierArg, stArg] -> do
           _ <- checkState stArg
@@ -6597,6 +6598,10 @@ lowerWeakOps ctx env name args reps
       | reps == want = pure ()
       | otherwise = refuseGen ("weak " ++ name ++ " result reps "
           ++ show reps ++ ": want " ++ show want)
+    checkResOneOf wants
+      | reps `elem` wants = pure ()
+      | otherwise = refuseGen ("weak " ++ name ++ " result reps "
+          ++ show reps ++ ": want " ++ show wants)
     checkState stArg
       | primStateToken env stArg = pure ()
       | otherwise = refuseGen ("weak " ++ name
@@ -6614,6 +6619,10 @@ lowerWeakOps ctx env name args reps
 -- Note [Weak operations are terminal tuple transfers]
 -- Each Weak method installs the result in w[0] and r[0] on RETURN.
 -- Propagate its status verbatim, including any exception transfer.
+-- @deRefWeak#@'s payload is levity-polymorphic ('a_levpoly'), so it
+-- admits @[int,lifted]@ and @[int,unlifted]@ on the same reference
+-- lane; @finalizeWeak#@'s second result is a function type and stays
+-- exactly @[int,lifted]@.
 lowerWeakTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
 lowerWeakTransfer ctx env (MPrimOp name) args reps
   | Just method <- lookup name [("finalizeWeak#", "finalizeExplicit"), ("deRefWeak#", "deRef")] = Just $ do
@@ -6632,9 +6641,13 @@ lowerWeakTransfer ctx env (MPrimOp name) args reps
   where
     physical = filter (not . isVoidRep) (map repSpelling reps)
     checkRes
-      | physical == ["int", "lifted"] = pure ()
+      | physical `elem` wants = pure ()
       | otherwise = refuseGen ("weak " ++ name ++ " result reps "
-          ++ show physical ++ ": want " ++ show ["int", "lifted"])
+          ++ show physical ++ ": want " ++ show wants)
+      where
+        wants
+          | name == "deRefWeak#" = [["int", "lifted"], ["int", "unlifted"]]
+          | otherwise = [["int", "lifted"]]
     checkState stArg
       | primStateToken env stArg = pure ()
       | otherwise = refuseGen ("weak " ++ name
