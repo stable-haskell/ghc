@@ -462,7 +462,7 @@ lintRhs ctx scope path _binder rhs = case rhs of
         [ LintError path ("closure free variable out of scope: " ++ showIdent ident)
         | ident <- free
         , isLocalIdent ident
-        , ident `Set.notMember` scope
+        , Map.notMember ident scope
         ]
           ++ [ LintError path ("closure free global without module: " ++ showIdent ident)
              | ident <- free
@@ -879,19 +879,25 @@ isPurePrimOp _ = False
 -- The stable argument is verified against the actual top-level
 -- binder table of this module: exact unit and module qualification,
 -- variable namespace, no parent or ordinal, the @$fstableZC@ wrapper
--- prefix the linker keys foreign exports on, and a defining
--- right-hand side that is a parameterized closure (a function), so a
--- constructor, selector, thunk or name-only forgery bound under a
--- stable-looking name is refused. The label is an opaque C symbol:
+-- prefix (with a non-empty suffix) the linker keys foreign exports
+-- on, and a defining right-hand side that is a closure with exactly
+-- two physical @lifted@ parameters -- erased (empty-rep or @void@)
+-- state formals allowed in addition -- plus, when its result reps
+-- are known, an empty or unit-shaped physical result, so a
+-- constructor, selector, thunk, one-argument or name-only forgery
+-- bound under a stable-looking name is refused. The label is an
+-- opaque C symbol:
 -- lint never derives it from (or checks it against) the wrapper name
 -- suffix, so any C alias spelling is legal and the symbol-to-stable
 -- correspondence remains capture's typed link, never a guess here.
 --
 -- Payload and state arguments resolve through the lexical scope at
 -- the site only: each @addr@ argument must be exactly the enclosing
--- binder with reps @[addr]@, and the state argument must be the exact
--- @void#@ identity of @GHC.Internal.Prim@ or @GHC.Prim@, or the
--- enclosing binder with empty reps. A same-identity binder declared
+-- binder with reps @[addr]@, and the state argument must be the
+-- exact @void#@ identity @ghc-internal\/GHC.Internal.Prim@ (the only
+-- form the production lowerer admits), or an enclosing binder with
+-- empty reps that does not claim the @void#@ name. A same-identity
+-- binder declared
 -- in an unrelated scope (even one carrying @[addr]@) is not the
 -- binder the use refers to and never admits the site. Slice
 -- confinement and join-point escape of every argument keep flowing
@@ -950,9 +956,14 @@ localCcallOpErrs ctx scope path safety _label isFn args reps tycon =
       MLitArg _ -> [LintError path "local ccall state argument must be a variable reference"]
       MVarArg vid
         | isVoidStateIdent vid -> []
+        -- A @void#@-named identity that is not the exact pinned token
+        -- is a forgery claim, never a lexical state binder: it must
+        -- not fall back through the empty-reps local path below.
+        | miName vid == "void#" -> voidErr vid
         | Map.lookup vid scope == Just (Just []) -> []
-        | otherwise ->
-            [LintError path ("local ccall state argument must be void or carry empty reps: " ++ showIdent vid)]
+        | otherwise -> voidErr vid
+    voidErr vid =
+      [LintError path ("local ccall state argument must be void or carry empty reps: " ++ showIdent vid)]
     stableIdErrs sid = moduleErrs ++ boundErrs ++ fnErrsS ++ shapeErrsL
       where
         sameModuleTop =
@@ -971,7 +982,8 @@ localCcallOpErrs ctx scope path safety _label isFn args reps tycon =
           , Map.notMember sid (ctxTopBinders ctx)
           ]
         fnErrsS = case Map.lookup sid (ctxTopBinders ctx) of
-          Just (MClosure _ _ _ fnArgs _ _ _) | not (null fnArgs) -> []
+          Just (MClosure _ _ _ fnArgs _ fnTypeReps _) ->
+            [err | sameModuleTop, err <- stableShapeErrs sid fnArgs fnTypeReps]
           Just _ ->
             [ LintError path ("local ccall stable export binder is not a top-level function: " ++ showIdent sid)
             | sameModuleTop
@@ -979,26 +991,72 @@ localCcallOpErrs ctx scope path safety _label isFn args reps tycon =
           Nothing -> []
         shapeErrsL =
           [ LintError path ("local ccall stable export name lacks the $fstableZC wrapper prefix: " ++ showIdent sid)
-          | not ("$fstableZC" `isPrefixOf` miName sid)
+          | not ("$fstableZC" `isPrefixOf` miName sid) || miName sid == "$fstableZC"
           ]
 
 isJustMay :: Maybe a -> Bool
 isJustMay (Just _) = True
 isJustMay Nothing = False
 
--- | The @void#@ state token as STG capture emits it: the exact
--- @void#@ variable identity of @GHC.Internal.Prim@ or @GHC.Prim@.
--- A @void#@ name from any other module is an unrelated binder and
--- is refused; a local binder carrying empty reps is admitted
--- separately in 'localCcallOpErrs'. See Note [Local Ccall Export
--- Import (lint260)].
+-- | The erased formal reps of a binder: no reps, or the single
+-- @void@ rep. Erased formals occupy no physical lane (see
+-- 'planBinderReps' in the production lowerer).
+isErasedBinder :: MstgBinder -> Bool
+isErasedBinder binder =
+  binderReps binder == [] || binderReps binder == [MstgRep "void"]
+
+-- | The physical (non-erased) argument reps of the stable wrapper,
+-- in formal order. See Note [Local Ccall Export Import (lint260)].
+physicalArgReps :: [MstgBinder] -> [MstgRep]
+physicalArgReps binders =
+  concatMap binderReps [binder | binder <- binders, not (isErasedBinder binder)]
+
+-- | The physical result reps when the closure's @type_reps@ are
+-- known: the declared reps with every @void@ rep dropped. See Note
+-- [Local Ccall Export Import (lint260)].
+physicalResultReps :: Maybe [MstgRep] -> Maybe [MstgRep]
+physicalResultReps = fmap (filter (/= MstgRep "void"))
+
+-- | Shape of the stable-export wrapper closure: exactly two
+-- physical @lifted@ parameters (the two @Ptr@ formals), with erased
+-- state formals allowed in addition, and -- when the result reps
+-- are known -- an empty or single-@lifted@ (unit-shaped) physical
+-- result. Unknown (@Nothing@) result reps are not guessed: capture
+-- owns the source-type proof this IR shape cannot supply. See Note
+-- [Local Ccall Export Import (lint260)].
+stableShapeErrs :: MstgIdent -> [MstgBinder] -> Maybe [MstgRep] -> [LintError]
+stableShapeErrs sid fnArgs fnTypeReps = argErrs ++ resultErrs
+  where
+    argErrs =
+      [ LintError "local-ccall" ("local ccall stable export binder must have exactly two lifted parameters: "
+          ++ showIdent sid ++ " (physical reps " ++ show physical ++ ")")
+      | physical /= [MstgRep "lifted", MstgRep "lifted"]
+      ]
+    physical = physicalArgReps fnArgs
+    resultErrs = case physicalResultReps fnTypeReps of
+      Just phys
+        | phys == [] || phys == [MstgRep "lifted"] -> []
+        | otherwise ->
+            [ LintError "local-ccall" ("local ccall stable export binder result reps must be empty or unit-shaped: "
+                ++ showIdent sid ++ " (physical result reps " ++ show phys ++ ")") ]
+      Nothing -> []
+
+-- | The @void#@ state token exactly as the production lowerer
+-- admits it (@voidTokens@ in @JvmProductionLower@; the pinned
+-- ffi256 corpus external @ghc-internal\/GHC.Internal.Prim\/v\/void#@):
+-- unit @ghc-internal@, module @GHC.Internal.Prim@, variable
+-- namespace, no parent, no ordinal. Any other unit or module --
+-- including the legacy @base\/GHC.Prim@ spelling the lowerer
+-- refuses -- is a forgery and refused by 'localCcallOpErrs'; a
+-- local binder carrying empty reps is admitted separately there
+-- only when it does not claim the @void#@ name. See Note
+-- [Local Ccall Export Import (lint260)].
+voidStateIdent :: MstgIdent
+voidStateIdent =
+  MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Prim") "v" "void#" Nothing Nothing
+
 isVoidStateIdent :: MstgIdent -> Bool
-isVoidStateIdent vid =
-  miName vid == "void#"
-    && miNamespace vid == "v"
-    && miParent vid == Nothing
-    && miOrdinal vid == Nothing
-    && miModule vid `elem` [Just "GHC.Internal.Prim", Just "GHC.Prim"]
+isVoidStateIdent vid = vid == voidStateIdent
 
 -- | Module-wide label\/wrapper agreement and shadowing for
 -- @ghcjvm-local-ccall@ sites. Repeating the identical
@@ -1083,7 +1141,7 @@ collectLocalCcallOps mm = concatMap itemE (mstgItems mm)
     isShadowedRef nested (Just sid) = sid `Set.member` nested
     isShadowedRef _ Nothing = False
     altE nested (MstgAlt _ binders rhs) =
-      rhsE (nested `Set.union` Set.fromList (map binderIdent binders)) rhs
+      exprE (nested `Set.union` Set.fromList (map binderIdent binders)) rhs
     letE nested rec binds body =
       let bound = Set.fromList [binderIdent binder | MstgBind binder _ <- binds]
           bodyNested = nested `Set.union` bound

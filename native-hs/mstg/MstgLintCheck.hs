@@ -62,17 +62,23 @@ localOp safety label isFn = MForeignStatic "ghcjvm-local-ccall" safety label isF
 stdLocalOp :: MstgOp
 stdLocalOp = localOp "safe" "fin" True
 
--- | The real $fstableZC wrapper shape: a parameterized closure.
+-- | A stable-wrapper closure with the given formals and result reps.
+fnRhs :: [MstgBinder] -> Maybe [MstgRep] -> MstgRhs
+fnRhs args ty = MClosure "reentrant" "dont-care" [] args (MVar entryId) ty Nothing
+
+-- | The real $fstableZC wrapper shape (pinned ffi016 demand fact:
+-- arity 2): exactly two physical @lifted@ @Ptr@ formals plus an
+-- erased state formal, with known empty physical result reps.
 stableFnRhs :: MstgRhs
-stableFnRhs = MClosure "reentrant" "dont-care" [] [lb "sp" ["lifted"] 7]
-  (MVar entryId) (Just [MstgRep "lifted"]) Nothing
+stableFnRhs = fnRhs [lb "sp1" ["lifted"] 7, lb "sp2" ["lifted"] 8, lb "sst" [] 9] (Just [])
 
 stable2Id :: MstgIdent
 stable2Id = topId unitName moduleName "$fstableZC0ZCmainZCMainZCother"
 
-forgedVoidId, primVoidId :: MstgIdent
+forgedVoidId, primVoidId, forgedUnitVoidId :: MstgIdent
 forgedVoidId = topId "ghc-internal" "Fake.Prim" "void#"
 primVoidId = topId "base" "GHC.Prim" "void#"
+forgedUnitVoidId = topId "evil-unit" "GHC.Internal.Prim" "void#"
 
 -- | Build a module whose entry closure body is the given operator
 -- site, optionally defining the stable binder at top level and
@@ -181,12 +187,12 @@ failCheck msg = hPutStrLn stderr ("FAIL: " ++ msg) >> exitFailure
 
 expectOk :: String -> MstgModule -> IO ()
 expectOk label m = case lintErrors m of
-  [] -> pure ()
+  [] -> putStrLn ("ok " ++ label)
   errs -> failCheck (label ++ " refused: " ++ show errs)
 
 expectRefuse :: String -> String -> MstgModule -> IO ()
 expectRefuse label needle m
-  | needle `isInfixOf` concatMap (lintScope ++ ": " ++ lintMessage) (lintErrors m) = pure ()
+  | needle `isInfixOf` concatMap (lintScope ++ ": " ++ lintMessage) (lintErrors m) = putStrLn ("ok " ++ label)
   | otherwise = failCheck (label ++ " accepted or wrong refusal: " ++ show (lintErrors m))
 
 main :: IO ()
@@ -236,13 +242,29 @@ main = do
     (mkMod (Just stableId) stdLocalOp stdOpArgs [] Nothing
       [lb "a1" ["addr"] 0, lb "a2" ["addr"] 1, lb "st" ["int"] 2] id [])
   -- Positive (+): a C alias label is opaque (never derived from the
-  -- wrapper suffix), GHC.Prim void# is the exact alternate identity,
+  -- wrapper suffix), an erased @[void]@ state formal is allowed on
+  -- the wrapper, unknown (@Nothing@) result reps are not guessed,
   -- and repeating the identical (label, wrapper) pair is legal.
   expectOk "valid-c-alias-label"
     (mkMod (Just stableId) (localOp "safe" "fin_c_alias" True) stdOpArgs [] Nothing stdArgs id [])
-  expectOk "valid-prim-void"
+  expectOk "valid-stable-void-formal"
+    (mkModS (Just stableId) (fnRhs [lb "sp1" ["lifted"] 7, lb "sp2" ["lifted"] 8, lb "sst" ["void"] 9] (Just []))
+      stdLocalOp stdOpArgs [] Nothing stdArgs id [])
+  expectOk "valid-stable-result-unknown"
+    (mkModS (Just stableId) (fnRhs [lb "sp1" ["lifted"] 7, lb "sp2" ["lifted"] 8] Nothing)
+      stdLocalOp stdOpArgs [] Nothing stdArgs id [])
+  -- Negative (-): the legacy base/GHC.Prim void# spelling and a
+  -- forged-unit void# are not the exact pinned token the lowerer
+  -- admits, and a void#-named local must not fall back as lexical.
+  expectRefuse "forged-void-legacy" "state argument must be void"
     (mkMod (Just stableId) stdLocalOp [MVarArg stableId, MVarArg a1Id, MVarArg a2Id, MVarArg primVoidId]
       [] Nothing stdArgs id [])
+  expectRefuse "forged-void-unit" "state argument must be void"
+    (mkMod (Just stableId) stdLocalOp [MVarArg stableId, MVarArg a1Id, MVarArg a2Id, MVarArg forgedUnitVoidId]
+      [] Nothing stdArgs id [])
+  expectRefuse "forged-void-lexical" "state argument must be void"
+    (mkMod (Just stableId) stdLocalOp [MVarArg stableId, MVarArg a1Id, MVarArg a2Id, MVarArg (locId "void#" 5)]
+      [] Nothing [lb "a1" ["addr"] 0, lb "a2" ["addr"] 1, lb "void#" [] 5] id [])
   expectOk "legal-repeat-use" dupMod
   -- Negative (-): conflicting label\/wrapper mappings, a stable name
   -- bound to a constructor or thunk instead of a function, a void#
@@ -254,6 +276,25 @@ main = do
     (mkModS (Just stableId) (MConRhs "reentrant" stableId [] Nothing) stdLocalOp stdOpArgs [] Nothing stdArgs id [])
   expectRefuse "forged-stable-thunk" "not a top-level function"
     (mkModS (Just stableId) (MThunk (MVar entryId)) stdLocalOp stdOpArgs [] Nothing stdArgs id [])
+  -- Regression: the one-argument wrapper shape the old check
+  -- fixture itself blessed must refuse, as must an addr formal, a
+  -- third physical formal, a known non-unit result, and the bare
+  -- $fstableZC prefix with no suffix.
+  expectRefuse "regression-one-arg-stable" "exactly two lifted parameters"
+    (mkModS (Just stableId) (fnRhs [lb "sp" ["lifted"] 7] (Just [])) stdLocalOp stdOpArgs [] Nothing stdArgs id [])
+  expectRefuse "forged-stable-addr-arg" "exactly two lifted parameters"
+    (mkModS (Just stableId) (fnRhs [lb "sp1" ["lifted"] 7, lb "sp2" ["addr"] 8, lb "sst" [] 9] (Just []))
+      stdLocalOp stdOpArgs [] Nothing stdArgs id [])
+  expectRefuse "forged-stable-three-physical" "exactly two lifted parameters"
+    (mkModS (Just stableId) (fnRhs [lb "sp1" ["lifted"] 7, lb "sp2" ["lifted"] 8, lb "sp3" ["lifted"] 9] (Just []))
+      stdLocalOp stdOpArgs [] Nothing stdArgs id [])
+  expectRefuse "forged-stable-result" "result reps must be empty or unit-shaped"
+    (mkModS (Just stableId) (fnRhs [lb "sp1" ["lifted"] 7, lb "sp2" ["lifted"] 8] (Just [MstgRep "int"]))
+      stdLocalOp stdOpArgs [] Nothing stdArgs id [])
+  expectRefuse "forged-stable-bare-prefix" "lacks the $fstableZC wrapper prefix"
+    (mkMod (Just (topId unitName moduleName "$fstableZC")) stdLocalOp
+      [MVarArg (topId unitName moduleName "$fstableZC"), MVarArg a1Id, MVarArg a2Id, MVarArg stId]
+      [] Nothing stdArgs id [])
   expectRefuse "forged-void-module" "state argument must be void"
     (mkMod (Just stableId) stdLocalOp [MVarArg stableId, MVarArg a1Id, MVarArg a2Id, MVarArg forgedVoidId]
       [] Nothing stdArgs id [])
