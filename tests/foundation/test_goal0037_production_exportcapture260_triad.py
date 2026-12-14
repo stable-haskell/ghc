@@ -16,15 +16,31 @@ label bind the same way, import-only modules stay native.
 Negative (-): signature mismatch, unsafe same-label import, and
 non-Ptr signatures refuse fail-closed with empty stdout.
 No guest code is run. Missing installed artifacts skip, never pass.
+Env: the preflighted G37_INSTALLED_GHC/G37_BOOT_JAR pair selects
+the installed ghc (no asset env forwarded; it discovers its
+libexec assets); the build-tree ghc forwards the four GHC_JVM_*
+asset vars verbatim. Sandbox/profile and JAVA_HOME vars are
+never stripped. Replay is binary stdin->stdout (BMSTG bytes).
 """
 from __future__ import annotations
 import os, re, subprocess, tempfile, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
-EXE = Path(os.environ.get("GHC_JVM_EXE_GHC", ROOT / ".build/goal0037/stage1/ghc"))
-BOOT = Path(os.environ.get("GHC_JVM_PRODUCTION_BOOT_JAR")
-            or os.environ.get("BOOT_ARCHIVE_JAR", ROOT / ".build/boot-archive/boot-archive.jar"))
+def _b(n): return os.environ.get(n, "").strip()
+INSTALLED = bool(_b("G37_INSTALLED_GHC") and _b("G37_BOOT_JAR"))
+EXE = Path(_b("G37_INSTALLED_GHC") if INSTALLED else os.environ.get("GHC_JVM_EXE_GHC", ROOT / ".build/goal0037/stage1/ghc"))
+BOOT = Path(_b("G37_BOOT_JAR") if INSTALLED else (os.environ.get("GHC_JVM_PRODUCTION_BOOT_JAR") or os.environ.get("BOOT_ARCHIVE_JAR", ROOT / ".build/boot-archive/boot-archive.jar")))
 LIBDIR = Path(os.environ.get("GHC_JVM_GHC_LIBDIR", ROOT / ".build/goal0037/stage1/lib/ghc-9.14.1/lib"))
+ASSETS = ("GHC_JVM_RTS_CLASSES", "GHC_JVM_BCPROV_JAR", "GHC_JVM_NATIVE_DIR", "GHC_JVM_LICENSES_DIR")
+KEEP = ("HOME", "PATH", "TMPDIR", "LANG", "JAVA_HOME", "GHC_JVM_SANDBOX_PROFILE",
+        "GHC_JVM_TEST_COMPILER_PROFILE", "GHC_JVM_TEST_RUNTIME_PROFILE")
+def child_env():
+    env = {k: os.environ[k] for k in KEEP if k in os.environ}
+    if not INSTALLED:
+        for k in ASSETS:
+            if os.environ.get(k): env[k] = os.environ[k]
+    if LIBDIR.is_dir(): env["GHC_JVM_GHC_LIBDIR"] = str(LIBDIR)
+    return env
 LOCAL = '(foreign-static "ghcjvm-local-ccall" "safe" "%s" t)'
 NATIVE = '(foreign-static "ccall" "safe" "%s" t)'
 MARKER = "same-module ccall export"
@@ -64,11 +80,16 @@ class ExportCapture260TriadTest(unittest.TestCase):
         for path, tag in ((EXE, "GHC_JVM_EXE_GHC"), (BOOT, "boot jar")):
             if not path.is_file(): raise unittest.SkipTest(f"missing {tag} artifact: {path}")
         tmp = tempfile.TemporaryDirectory(prefix="exportcapture260-"); cls.addClassCleanup(tmp.cleanup)
+        if bool(_b("G37_INSTALLED_GHC")) != bool(_b("G37_BOOT_JAR")):
+            raise unittest.SkipTest("G37_INSTALLED_GHC/G37_BOOT_JAR bind as a pair only")
+        if not INSTALLED:
+            for k in ASSETS:
+                if not os.environ.get(k): raise unittest.SkipTest(f"missing {k} env asset")
         cls.work = Path(tmp.name).resolve(); cls.n = 0
-        cls.env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "LANG") if k in os.environ}
-        if LIBDIR.is_dir(): cls.env["GHC_JVM_GHC_LIBDIR"] = str(LIBDIR)
+        cls.env = child_env()
     def invoke(self, args, stream=b""):
-        return subprocess.run([str(EXE), *args], input=stream, cwd=self.work,
+        if isinstance(stream, str): stream = stream.encode()
+        return subprocess.run([str(EXE), *args], input=bytes(stream), cwd=self.work,
                               env=self.env, capture_output=True, timeout=300)
     def emit(self, src, stage="--emit-mstg"):
         type(self).n += 1
