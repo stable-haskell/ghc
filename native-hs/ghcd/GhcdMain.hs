@@ -94,11 +94,12 @@ import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sor
 
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
-import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist)
+import Data.Maybe (isNothing)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory)
 import System.Environment (getArgs, getExecutablePath, lookupEnv)
 import GHC.ResponseFile (expandResponse)
 import GHC.Clock (getMonotonicTimeNSec)
-import System.FilePath ((</>), dropExtension, normalise, splitSearchPath, takeBaseName, takeDirectory, takeFileName)
+import System.FilePath ((</>), dropExtension, normalise, splitDirectories, splitSearchPath, takeBaseName, takeDirectory, takeFileName)
 import qualified System.Info as SI
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
@@ -115,6 +116,8 @@ import System.Directory (getTemporaryDirectory, removePathForcibly)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (isAbsolute)
+import Data.IORef (newIORef, readIORef, writeIORef)
+import System.Posix.Files (FileStatus, deviceID, fileID, getFileStatus, getSymbolicLinkStatus, isSymbolicLink)
 import System.Posix.Temp (mkdtemp)
 import qualified System.Process as Process
 import qualified GhcJvm.Frontend.Driver as FrontendDriver
@@ -1809,10 +1812,11 @@ data CompileCfg = CompileCfg
   , ccMainIs :: Maybe String
   , ccCheckMain :: Bool
   , ccThisUnitId :: Maybe String
+  , ccTestsuiteImplicitOutput :: Bool
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False [] [] [] False Nothing False Nothing False Nothing
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False [] [] [] False Nothing False Nothing False Nothing False
 
 -- | First ill-formed @-haddock-opts@ operand, if any.
 -- See Note [W278 -dynamic-too/-haddock-opts parity].
@@ -2492,8 +2496,33 @@ captureSources = captureSourcesWith cliCaptureAbort
 
 captureSourcesWith :: (Maybe String -> IO ()) -> CompileCfg -> [FilePath]
                    -> IO (Either String [MstgModule])
+captureSourcesWith onLoadFailure cfg paths =
+  captureSourcesImpl onLoadFailure Nothing cfg paths
+
+-- | As 'captureSourcesWith', but the pinned capture runs in the
+-- graph-reporting executable mode: after dependency analysis it
+-- calls the callback once with the graph's main source path (or
+-- 'Nothing') and every graph Haskell source path.  Only the
+-- testsuite implicit-output lane ('makeMain') passes a callback,
+-- backed by its own per-call 'IORef' (no global state), and only
+-- when 'ccTestsuiteImplicitOutput' is set; the callback is never
+-- threaded through 'CompileCfg'.
+captureSourcesWithGraph :: (Maybe String -> IO ())
+                        -> (Maybe FilePath -> [FilePath] -> IO ())
+                        -> CompileCfg -> [FilePath]
+                        -> IO (Either String [MstgModule])
+captureSourcesWithGraph onLoadFailure cb cfg paths =
+  captureSourcesImpl onLoadFailure (Just cb) cfg paths
+
+captureSourcesImpl :: (Maybe String -> IO ())
+                   -> Maybe (Maybe FilePath -> [FilePath] -> IO ())
+                   -> CompileCfg -> [FilePath]
+                   -> IO (Either String [MstgModule])
+captureSourcesImpl _onLoadFailure graphCb cfg _paths
+  | ccTestsuiteImplicitOutput cfg && isNothing graphCb =
+      pure (Left "capture: testsuite implicit output needs a graph callback (internal)")
 #if __GLASGOW_HASKELL__ >= 914
-captureSourcesWith onLoadFailure cfg paths = do
+captureSourcesImpl onLoadFailure graphCb cfg paths = do
   libdir <- libdirCandidates >>= pickLibdir >>= canonPath
   let dirs = dedupDirs (ccIncludeDirs cfg ++ map takeDirectory paths ++ ["."])
       pkgFlags = concatMap (\db -> ["-package-db", db]) (ccPkgDbs cfg)
@@ -2513,13 +2542,21 @@ captureSourcesWith onLoadFailure cfg paths = do
         Nothing -> []
         Just v -> ["-this-unit-id", v]
       flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags ++ thisUnitFlags
-      mode = if ccCheckMain cfg || (ccBootJar cfg /= Nothing && not (ccBootArchive cfg))
-               then Executable else Library
+      -- See Note [Goal 0037 testsuite implicit executable output]:
+      -- the implicit lane behaves exactly like Executable, plus
+      -- the graph callback (present here by the impl guard above).
+      mode = case (ccTestsuiteImplicitOutput cfg, graphCb) of
+               (True, Just cb) -> ExecutableWithGraph cb
+               _ | ccCheckMain cfg || (ccBootJar cfg /= Nothing && not (ccBootArchive cfg)) ->
+                   Executable
+                 | otherwise -> Library
   -- See Note [Already reported load failures] in GHC.Driver.MstgCapture
   -- and Note [Warm daemon capture stays in-process] above.
   captureWith mode onLoadFailure libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
 #else
-captureSourcesWith _onLoadFailure cfg paths
+captureSourcesImpl _onLoadFailure _graphCb cfg paths
+  | ccTestsuiteImplicitOutput cfg =
+      pure (Left "--testsuite-implicit-output needs the pinned GHC 9.14 frontend (capture unavailable)")
   | ccMainIs cfg /= Nothing =
       pure (Left "-main-is needs the pinned GHC 9.14 frontend (capture unavailable)")
   | ccThisUnitId cfg /= Nothing =
@@ -2538,6 +2575,113 @@ captureSourcesWith _onLoadFailure cfg paths
         Right bs -> case utf8ToString bs of
           Left e -> Left (p ++ ": " ++ e)
           Right txt -> Right (p, txt)
+#endif
+
+-- Note [Goal 0037 testsuite implicit executable output]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The testsuite adapter emits the private trigger
+-- @--testsuite-implicit-output@ on exactly the no-@-o@ executable
+-- link lane (no @-o@\/@-odir@\/@--out-dir@, @--entry main@), where
+-- GhcdMain's link door would otherwise stream the JAR to stdout.
+-- On that lane only, @makeMain@ captures via 'captureSourcesWithGraph'
+-- with a per-call 'IORef' callback (no globals): the pinned
+-- frontend reports, once after dependency analysis, its main
+-- source path (or 'Nothing') and every graph Haskell source path.
+-- The output is @dropExtension@ of that *actual* main source path
+-- -- upstream @guessOutputFile@ -- never a filename guess:
+-- declared modules need not match file names, and the main module
+-- may be discovered transitively.  'resolveTestsuiteImplicitOutput'
+-- fails closed (before any hi\/dump\/artifact write) when the
+-- callback never fired, the main path is missing or not among the
+-- graph sources, the resolved stem escapes the working directory,
+-- any stem component (including a dangling final link) is a
+-- symbolic link, or the stem names -- by canonical path or by
+-- device\/file identity (hardlink alias) -- any graph source.
+-- Explicit @-o@, @-odir@\/@--out-dir@ lanes and the binary pipe
+-- doors never take this path and are unchanged.
+
+-- | Canonicalize a path that must exist, refusing fail-closed.
+canonStrictPath :: FilePath -> IO FilePath
+canonStrictPath p = do
+  r <- try (canonicalizePath p) :: IO (Either SomeException FilePath)
+  case r of
+    Left e ->
+      refuseBackend ("--testsuite-implicit-output: cannot resolve " ++ p ++ ": " ++ show e) >> exitFailure
+    Right q -> pure q
+
+#if __GLASGOW_HASKELL__ >= 914
+-- | First symbolic-link component under @base@ (lstat; a dangling
+-- final link still counts), or 'Nothing' when no component links.
+firstSymlinkComponent :: FilePath -> [String] -> IO (Maybe FilePath)
+firstSymlinkComponent base comps = go base comps
+  where
+    go _prefix [] = pure Nothing
+    go prefix (c : cs) = do
+      let p = prefix </> c
+      r <- try (getSymbolicLinkStatus p) :: IO (Either SomeException FileStatus)
+      case r of
+        Left _e -> pure Nothing
+        Right st
+          | isSymbolicLink st -> pure (Just p)
+          | otherwise -> go p cs
+-- | Name and guard the implicit output from the reported graph.
+-- Refuses (no writes by the caller yet) on every unsafe shape
+-- listed in Note [Goal 0037 testsuite implicit executable output].
+resolveTestsuiteImplicitOutput :: Maybe (Maybe FilePath, [FilePath]) -> IO FilePath
+resolveTestsuiteImplicitOutput mGraph = do
+  (mainSrc, graphSrcs) <- case mGraph of
+    Nothing ->
+      refuseBackend "--testsuite-implicit-output: module graph was never reported (fail closed)" >> exitFailure
+    Just (Nothing, _srcs) ->
+      refuseBackend "--testsuite-implicit-output: module graph has no main source (fail closed)" >> exitFailure
+    Just (Just s, ss) -> pure (s, ss)
+  when (null mainSrc || mainSrc == "-" || null graphSrcs)
+    (refuseBackend "--testsuite-implicit-output: invalid module graph report (fail closed)" >> exitFailure)
+  let stem = dropExtension mainSrc
+  when (null stem || takeFileName stem `elem` ["", "-", "."])
+    (refuseBackend ("--testsuite-implicit-output: invalid implicit output stem from " ++ mainSrc) >> exitFailure)
+  cwd <- getCurrentDirectory
+  canonCwd <- canonStrictPath cwd
+  canonSrcs <- mapM canonStrictPath (dedupDirs graphSrcs)
+  canonMain <- canonStrictPath mainSrc
+  when (canonMain `notElem` canonSrcs)
+    (refuseBackend "--testsuite-implicit-output: main source is not in the module graph (fail closed)" >> exitFailure)
+  let absStem = normalise (if isAbsolute stem then stem else canonCwd </> stem)
+      parent = takeDirectory absStem
+      base = takeFileName absStem
+  canonParent <- canonStrictPath parent
+  when (not (splitDirectories canonCwd `isPrefixOf` splitDirectories canonParent))
+    (refuseBackend "--testsuite-implicit-output: implicit output escapes the working directory (fail closed)" >> exitFailure)
+  let relComps = drop (length (splitDirectories canonCwd)) (splitDirectories absStem)
+  linked <- firstSymlinkComponent canonCwd relComps
+  case linked of
+    Just p ->
+      refuseBackend ("--testsuite-implicit-output: implicit output would follow a symbolic link: " ++ p) >> exitFailure
+    Nothing -> pure ()
+  let resolved = canonParent </> base
+  when (resolved `elem` canonSrcs)
+    (refuseBackend "--testsuite-implicit-output: implicit output would overwrite a graph source (fail closed)" >> exitFailure)
+  isDir <- doesDirectoryExist resolved
+  when isDir
+    (refuseBackend ("--testsuite-implicit-output: implicit output names a directory: " ++ resolved) >> exitFailure)
+  exists <- doesFileExist resolved
+  when exists $ do
+    outR <- try (getFileStatus resolved) :: IO (Either SomeException FileStatus)
+    case outR of
+      Left e ->
+        refuseBackend ("--testsuite-implicit-output: cannot stat " ++ resolved ++ ": " ++ show e) >> exitFailure
+      Right outSt -> do
+        srcR <- try (mapM getFileStatus canonSrcs) :: IO (Either SomeException [FileStatus])
+        case srcR of
+          Left e ->
+            refuseBackend ("--testsuite-implicit-output: cannot stat graph sources: " ++ show e) >> exitFailure
+          Right srcSts ->
+            when (any (\ss -> deviceID ss == deviceID outSt && fileID ss == fileID outSt) srcSts)
+              (refuseBackend "--testsuite-implicit-output: implicit output is a hardlink alias of a graph source (fail closed)" >> exitFailure)
+  pure resolved
+#else
+resolveTestsuiteImplicitOutput _mGraph =
+  refuseBackend "--testsuite-implicit-output needs the pinned GHC 9.14 frontend (capture unavailable)" >> exitFailure
 #endif
 
 -- | Preserve the order of serialized inputs and contiguous source groups.
@@ -3407,6 +3551,23 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
           && (not (mkCompileOnly cfg) || mkEntrySet cfg
               || any (not . isHsInput) (reverse inputs ++ rest)) ->
             Left "-no-hs-main needs compile-only --make -c without --entry over .hs/.lhs sources only (link/entry/foreign-source doors take no -no-hs-main)"
+        -- See Note [Goal 0037 testsuite implicit executable output]:
+        -- the private trigger is admitted only in the adapter's
+        -- exact no-output executable lane: link mode, --entry main,
+        -- no -o/--out-dir/-odir/--stem, no library/boot-archive or
+        -- this-unit identity, Haskell sources only (never -c,
+        -- serialized, stdin or checked-C roots).
+        | ccTestsuiteImplicitOutput (mkCfg cfg)
+          && (mkCompileOnly cfg || not (mkEntrySet cfg)
+              || ccEntry (mkCfg cfg) /= "main"
+              || ccOut (mkCfg cfg) /= Nothing
+              || ccOutDir (mkCfg cfg) /= Nothing
+              || ccObjDir (mkCfg cfg) /= Nothing
+              || ccStem (mkCfg cfg) /= Nothing
+              || ccBootArchive (mkCfg cfg)
+              || ccThisUnitId (mkCfg cfg) /= Nothing
+              || any (not . isHsInput) (reverse inputs ++ rest)) ->
+            Left "--testsuite-implicit-output needs the no--o executable link lane (--make --entry main, no -o/--out-dir/-odir/--stem/--boot-archive/-this-unit-id, over .hs/.lhs sources only)"
         | mkCodeMode cfg == MkByteCode ->
             Left "byte-code mode has no JVM bytecode interpreter lane (use -fobject-code)"
         | mkCodeMode cfg == MkObjectCode && mkCompileOnly cfg ->
@@ -3428,6 +3589,15 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       -- happens at 'finish' above.
       | not typecheckOnly && arg == "-no-hs-main" =
           go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [arg]}}) inputs rest
+      -- See Note [Goal 0037 testsuite implicit executable output]:
+      -- exact token only, --make door only (never the typecheck-only
+      -- parser, never parseCompileOpts/the direct door); final-lane
+      -- gating happens at 'finish' above and boot-app gating in
+      -- 'makeMain'.  Glued/payload spellings refuse as unknown flags.
+      | not typecheckOnly && arg == "--testsuite-implicit-output" =
+          if ccTestsuiteImplicitOutput (mkCfg cfg)
+            then Left "duplicate --testsuite-implicit-output"
+            else go (cfg {mkCfg = (mkCfg cfg) {ccTestsuiteImplicitOutput = True}}) inputs rest
       | not typecheckOnly && arg == "-fobject-code" =
           go (cfg {mkCodeMode = MkObjectCode}) inputs rest
       | not typecheckOnly && arg `elem` ["-fbyte-code", "-fbyte-code-and-object-code"] =
@@ -3847,6 +4017,11 @@ makeMain mroot raw = do
   -- See Note [Goal 0037 -main-is production entry].
   when (ccMainIs cfg /= Nothing && not bootAppMode)
     (refuseBackend "-main-is needs --make --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), or --target=jvm --rts-abi=production --boot-jar PATH --entry main; library (-c/--boot-archive) modes take no -main-is" >> exitFailure)
+  -- See Note [Goal 0037 testsuite implicit executable output]: the
+  -- trigger rides only on the actual boot-app lane it was generated
+  -- for; the parser finish gate already pinned the no-output shape.
+  when (ccTestsuiteImplicitOutput cfg && not bootAppMode)
+    (refuseBackend "--testsuite-implicit-output needs --make --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app)" >> exitFailure)
   -- See Note [Goal 0037 -this-unit-id home unit identity]: admitted
   -- only on the compile-only (-c, no entry selection) door; never
   -- defaulted on link doors.
@@ -3897,8 +4072,27 @@ makeMain mroot raw = do
       -- @-no-link@ capture still loads through the batch messager,
       -- whose @Compiling@ lines gate on verbosity >= 1, so the
       -- real progress bytes reach stderr ahead of diagnostics.
-      modules <- captureSources cfg {ccIncludeDirs = searchDirs, ccFrontendFlags = "-v1" : ccFrontendFlags cfg} (map modPath topo) >>= eitherOrRefuse
-      let entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
+      -- See Note [Goal 0037 testsuite implicit executable output]:
+      -- per-call graph report slot (no globals); only the implicit
+      -- lane captures through the graph-reporting mode.
+      graphRef <- newIORef (Nothing :: Maybe (Maybe FilePath, [FilePath]))
+      let captureGraph mainSrc graphSrcs = writeIORef graphRef (Just (mainSrc, graphSrcs))
+          captureCfg = cfg {ccIncludeDirs = searchDirs, ccFrontendFlags = "-v1" : ccFrontendFlags cfg}
+      modules <- if ccTestsuiteImplicitOutput cfg
+        then captureSourcesWithGraph cliCaptureAbort captureGraph captureCfg (map modPath topo) >>= eitherOrRefuse
+        else captureSources captureCfg (map modPath topo) >>= eitherOrRefuse
+      -- Resolve (and guard) the implicit output from the reported
+      -- graph now, before any hi/dump/artifact write below.
+      implicitOut <- if ccTestsuiteImplicitOutput cfg
+        then do
+               mGraph <- readIORef graphRef
+               resolved <- resolveTestsuiteImplicitOutput mGraph
+               pure (Just resolved)
+        else pure Nothing
+      let emitCfg = case implicitOut of
+            Nothing -> cfg
+            Just out -> cfg {ccOut = Just out}
+          entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
           opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
       arts <- if bootAppMode
         then case (mBoot, mSnap) of
@@ -3920,7 +4114,7 @@ makeMain mroot raw = do
         else eitherOrRefuse (compileForAbi abi opts modules)
       emitMakeHiFiles cfg (makeUnitOf modules) topo
       emitDumpMstg cfg modules
-      emitArtifacts cfg arts
+      emitArtifacts emitCfg arts
 
 -- | Root module names in argv order, deduplicated.
 rootModuleNames :: [FilePath] -> IO [String]

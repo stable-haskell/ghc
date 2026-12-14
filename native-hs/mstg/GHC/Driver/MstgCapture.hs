@@ -37,7 +37,8 @@ import MstgBridge (renameShadowedLocals)
 import MstgLint (LintError, enforceLintBoundary, lintMessage, lintScope)
 import StgToMstg (StgInput (..), exportMstgModule)
 import qualified GHC as G
-import GHC.Driver.Env (hsc_all_home_unit_ids, hsc_hooks, hsc_logger)
+import GHC.Driver.Env
+  ( hsc_HUE, hsc_all_home_unit_ids, hsc_home_unit_maybe, hsc_hooks, hsc_logger, mainModIs )
 import qualified GHC.Driver.Make as Make
 import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
 import GHC.Driver.Hooks (Hooks (..))
@@ -88,9 +89,10 @@ import GHC.Unit.Module (HasModule (..), Module, mkModuleName, moduleName, module
 import GHC.Unit.Types (unitString)
 import GHC.Unit.Module.Graph
   ( ModuleGraph, NodeKey (NodeKey_Module), mapMG, mgModSummaries, mgReachable
-  , mkNodeKey, msKey )
+  , mgLookupModule, mkNodeKey, moduleNodeInfoLocation, msKey )
+import GHC.Unit.Module.Location (ml_hs_file)
 import GHC.Unit.Module.ModSummary
-  ( isTemplateHaskellOrQQNonBoot, ms_hsc_src, ms_hspp_opts, ms_mod_name )
+  ( isTemplateHaskellOrQQNonBoot, ms_hsc_src, ms_hspp_opts, ms_location, ms_mod_name )
 import GHC.Core.Reduction (Reduction (..))
 import GHC.Core.Type (dropForAlls, splitFunTys, splitTyConApp_maybe)
 import GHC.Data.Bag (Bag)
@@ -135,7 +137,10 @@ captureExecutableSources
   :: FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> IO (Either String [MstgModule])
 captureExecutableSources = captureWith Executable (const (pure ()))
 
-data CaptureMode = Library | Executable
+data CaptureMode
+  = Library
+  | Executable
+  | ExecutableWithGraph (Maybe FilePath -> [FilePath] -> IO ())
 
 -- Note [Flag-parse GhcExceptions are reported, not refused]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -246,6 +251,7 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           { mainModuleNameIs = case mode of
               Library -> mkModuleName ":Main"
               Executable -> mainModuleNameIs df1
+              ExecutableWithGraph _ -> mainModuleNameIs df1
           , objectDir = Just objDir
           , hiDir = Just hiDirS
           -- T23492: with ide info requested GHC writes the real
@@ -278,6 +284,27 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
     graph <- either (liftIO . ioError . userError) pure (spliceGraph graph0)
     res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just messager) graph
     unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
+    -- Note [Implicit output follows the pinned module graph]
+    -- Match GHC.Driver.Make.guessOutputFile using the selected home
+    -- unit, including -main-is. A file's basename need not name its
+    -- module and the main source need not be an explicit root. Pass
+    -- all source locations to the output guard, including dependencies
+    -- and boot files. Keep paths out of serialized, replayable MSTG.
+    case mode of
+      Library -> pure ()
+      Executable -> pure ()
+      ExecutableWithGraph report -> do
+        session <- getSession
+        let mainPath = do
+              _ <- hsc_home_unit_maybe session
+              node <- mgLookupModule graph (mainModIs (hsc_HUE session))
+              ml_hs_file (moduleNodeInfoLocation node)
+            graphPaths =
+              [ path
+              | ms <- mgModSummaries graph
+              , Just path <- [ml_hs_file (ms_location ms)]
+              ]
+        liftIO (report mainPath graphPaths)
     held <- liftIO (readIORef pending)
     failed <- liftIO (readIORef failures)
     let required =

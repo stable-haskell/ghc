@@ -68,19 +68,27 @@ link door routes a lone artifact with neither ``-o`` nor
 ``--out-dir``/``-odir`` to stdout, so an upstream ``multimod_compile``
 link shape carrying no ``-o`` (``T13727g``: ``src-exe/AltMain.hs``
 with ``-main-is AltMain.alt_main``) would stream the whole JAR into
-the testsuite driver's diagnostic capture.  Following upstream
-``guessOutputFile`` (``GHC.Driver.Make``: ``dropExtension`` of the
-main module's source path, refusing to clobber that input), a link
-lane with no ``-o``/``-odir``/``--out-dir`` here synthesizes exactly
-that ``-o``: the source root declaring the main module (the
-``-main-is`` module, else ``Main``) minus its ``.hs``/``.lhs``
-extension.  A synthesized name carrying a ``..`` component (path
-escape from the working directory) or naming a source root refuses
-fail-closed instead.  Compile-only lanes invent no output, an
-explicit ``-o`` rides verbatim, and the raw dump/emit and
-production pipe doors are untouched -- in particular no ``-o -``
-is ever synthesized (an explicit ``-o -`` keeps the pre-existing
-flag-like refusal on this adapter door).
+the testsuite driver's diagnostic capture.  The output name is the
+``dropExtension`` of the main module's *actual* source path in the
+pinned frontend's resolved module graph (upstream
+``guessOutputFile``, ``GHC.Driver.Make``) -- never a filename guess:
+explicit source filenames need not match their declared modules
+(``Lib.hs`` declaring ``Lib``, ``App.hs`` declaring ``Main``), and
+the main module may be discovered transitively via ``-i``.  This
+module therefore synthesizes no ``-o`` and parses no Haskell; on
+exactly the no-``-o`` executable link lane (no
+``-o``/``-odir``/``--out-dir``) it appends the private trigger
+``--testsuite-implicit-output``, which only this adapter may
+generate.  GhcdMain's ``--make`` boot-app door consumes the trigger,
+captures through the graph-reporting mode, and names (and guards)
+the output from the graph's main source path before writing
+anything.  Compile-only lanes invent no output and no trigger, an
+explicit ``-o`` rides verbatim with no trigger, and the raw
+dump/emit and production pipe doors are untouched -- in particular
+no ``-o -`` is ever synthesized (an explicit ``-o -`` keeps the
+pre-existing flag-like refusal on this adapter door).  A trigger
+arriving inside forwarded argv refuses here: it is generated,
+never accepted.
 
 Exact ``-no-hs-main`` rides only on the compile-only ``-c`` lane
 (explicit or synthesized, never the ``-fno-code`` session lane):
@@ -926,70 +934,6 @@ def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
             recipe, "-outputdir", stem + ".out", "-fno-code", *preserved]
 
 
-def _main_module_name(main_is_value: str | None) -> str:
-    # The module ``-main-is`` names (see module docstring): a
-    # module-only value is its own module, ``Mod.fun`` names
-    # ``Mod``, and a bare function name lives in ``Main`` -- exactly
-    # the ``mainModIs`` derivation upstream ``guessOutputFile``
-    # looks up.  No ``-main-is`` at all defaults to ``Main``.
-    if main_is_value is None:
-        return "Main"
-    segments = main_is_value.split(".")
-    if _MAIN_IS_MOD_SEG_RE.fullmatch(segments[-1]):
-        return main_is_value
-    if len(segments) > 1:
-        return ".".join(segments[:-1])
-    return "Main"
-
-
-def _implicit_exe_output(ordered_roots: list[str],
-                         resolved_by_module: dict[str, str],
-                         main_module: str,
-                         sources: list[str]) -> str:
-    # Upstream ``guessOutputFile``: ``dropExtension`` of the main
-    # module's source path.  The declaring root is the resolved
-    # module root of that exact name when one was given, else the
-    # first root whose path tail dotted-joins to the module
-    # (``src-exe/AltMain.hs`` declares ``AltMain``); with no match
-    # the first root stands in, as upstream's top-level-source
-    # fallback names it.  Fail closed on the two unsafe shapes:
-    # a ``..`` component escaping the working directory, and a
-    # stem naming a source root (upstream's #9930 clobber refusal).
-    chosen = resolved_by_module.get(main_module)
-    if chosen is None:
-        for root in ordered_roots:
-            parts = [p for p in Path(root).parts
-                     if p not in ("", ".", "/")]
-            if not parts:
-                continue
-            parts[-1] = Path(parts[-1]).with_suffix("").name
-            if any(".".join(parts[i:]) == main_module
-                   for i in range(len(parts))):
-                chosen = root
-                break
-    if chosen is None:
-        chosen = ordered_roots[0]
-    stem = str(Path(chosen).with_suffix(""))
-    _check_word(stem)
-    if stem in ("-", ".") or Path(stem).name in ("", "-"):
-        raise _fail(stem, "implicit -o would name stdout/an empty "
-                          "path (name the output with -o)")
-    path = Path(stem)
-    try:
-        path.resolve().relative_to(Path.cwd().resolve())
-    except (OSError, RuntimeError, ValueError) as error:
-        raise _fail(stem, "implicit -o escapes the working directory") from error
-    if path.is_symlink():
-        raise _fail(stem, "implicit -o would follow a symbolic link")
-    if ".." in path.parts:
-        raise _fail(stem, "implicit -o escapes the working "
-                          "directory (name the output with -o)")
-    if Path(stem).resolve() in {Path(s).resolve() for s in sources}:
-        raise _fail(stem, "implicit -o would overwrite a source "
-                          "file (name the output with -o)")
-    return stem
-
-
 def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     """Return production-door argv (no executable) for ``forwarded``.
 
@@ -999,9 +943,11 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     compile-only gets ``-c`` and no entry, so GhcdMain stays in
     library mode.  An explicit ``-o`` is re-emitted verbatim as the
     exact upstream executable path.  A link lane with no ``-o`` and
-    no ``-odir``/``--out-dir`` instead gets the implicit upstream
-    executable name (see ``_implicit_exe_output``), so the JAR is
-    written to that file rather than streamed to stdout.
+    no ``-odir``/``--out-dir`` instead gets the private
+    ``--testsuite-implicit-output`` trigger (see the module
+    docstring), so GhcdMain names the output from the resolved
+    module graph and writes it to that file rather than streaming
+    the JAR to stdout.
     """
     boot = Path(boot_jar)
     if not boot.is_absolute() or str(boot) in ("", "."):
@@ -1354,6 +1300,13 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         elif token.startswith("-i") and len(token) > 2:
             include_dirs.append(token[2:])
             preserved.append(token)
+        elif token == "--testsuite-implicit-output" \
+                or token.startswith("--testsuite-implicit-output="):
+            # Private trigger (see module docstring): generated by
+            # this adapter on the no-``-o`` link lane only, never
+            # accepted from forwarded argv in any lane or spelling.
+            raise _fail(token, "--testsuite-implicit-output is "
+                               "adapter-generated only")
         elif token == "-" or token.startswith("-"):
             raise _fail(token, "unsupported flag for the production --make door")
         elif token.endswith((".hs", ".lhs")):
@@ -1369,7 +1322,6 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             raise _fail(token, "roots must be .hs/.lhs sources or "
                                "module names resolvable under cwd/-i")
         index += 1
-    resolved_by_module: dict[str, str] = {}
     for pos, name in module_roots:
         resolved = _resolve_module_root(name, include_dirs)
         if resolved is None:
@@ -1377,7 +1329,6 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
                               "directories as .hs/.lhs")
         preserved[pos] = resolved
         sources.append(resolved)
-        resolved_by_module[name] = resolved
     if not sources:
         raise _fail(forwarded, "needs at least one .hs/.lhs source")
     if deferred_trust_error is not None:
@@ -1439,15 +1390,12 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     if link and output is None and not odir_seen and not outdir_seen:
         # Implicit executable output (see module docstring): with
         # no -o/-odir/--out-dir GhcdMain's link door would stream
-        # the JAR to stdout.  Name the upstream default file here
-        # instead; -odir/--out-dir lanes already route to files
-        # downstream and keep their exact spelling.
-        source_set = set(sources)
-        ordered_roots = [t for t in dict.fromkeys(preserved)
-                         if t in source_set]
-        preserved += ["-o", _implicit_exe_output(
-            ordered_roots, resolved_by_module,
-            _main_module_name(main_is_value), sources)]
+        # the JAR to stdout.  Emit only the private trigger here;
+        # GhcdMain derives the upstream default file from the
+        # pinned graph's actual main source path.  Explicit -o and
+        # -odir/--out-dir lanes already route to files downstream
+        # and keep their exact spelling, with no trigger.
+        preserved.append("--testsuite-implicit-output")
     result = ["--make", "--target=jvm", "--rts-abi=production",
               "--boot-jar", str(boot)]
     if link:
