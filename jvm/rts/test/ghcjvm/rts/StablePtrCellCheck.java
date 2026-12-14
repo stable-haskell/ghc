@@ -22,7 +22,8 @@ import java.util.Set;
  * lifted tables through the package-private bulk installer onto native
  * owners (including ByteArray pinned owners via the contents address),
  * exactly as the real producer will. It pins entry descriptors, carrier
- * and base profiles, bytes-untouched installs/writes, registered
+ * and base profiles, bytes-untouched bulk installs plus genuine
+ * ByteArray writes exposing the exact little-endian ptr.id token, registered
  * roundtrips on all 12 ops (element + Word8As including unaligned offsets,
  * nonzero bases, negative in-span indices, last-full cells), carrier
  * identity plus {@code eqStablePtr#} distinction, cross-kind refusals in
@@ -112,6 +113,26 @@ public final class StablePtrCellCheck {
           failure);
     }
     throw new AssertionError(name + ": expected stale refusal with context");
+  }
+
+  /** Exactly the 8 little-endian bytes of {@code id} at {@code at}. */
+  private static boolean tokenLe(ByteArray ba, long at, long id) {
+    for (int i = 0; i < 8; i++) {
+      if (ba.readInt8((int) (at + i)) != (byte) (id >>> (8 * i))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Every byte outside {@code [lo, hi)} equals {@code want}. */
+  private static boolean bytesOutside(ByteArray ba, long lo, long hi, byte want) {
+    for (int i = 0; i < ba.length(); i++) {
+      if ((i < lo || i >= hi) && ba.readInt8(i) != want) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static StableTable.StablePtr mkCarrier(Object payload) {
@@ -344,7 +365,11 @@ public final class StablePtrCellCheck {
       StablePtrCells.writeWord8ArrayAsStablePtr(heapMutable, 8, value);
       check("carrier-heap-writeAt-registers",
           StablePtrCells.readWord8ArrayAsStablePtr(heapMutable, 8) == value);
-      check("carrier-refusal-bytes-zero", heapMutable.readInt64(0) == 0L
+      // Even on the pure (unpinned) profile a genuine write exposes
+      // exactly the ptr.id token; every neighbor byte stays zero.
+      check("carrier-refusal-bytes-zero", tokenLe(heapMutable, 0, value.id)
+          && tokenLe(heapMutable, 8, value.id)
+          && bytesOutside(heapMutable, 0, 16, (byte) 0)
           && frozenPinned.length() == 32 && heapFrozen.length() == 32);
     } finally {
       freeCarrier(value);
@@ -404,9 +429,12 @@ public final class StablePtrCellCheck {
   }
 
   /**
-   * Bytes-untouched: installs and guest writes register table entries but
-   * store no payload bytes. Zero bytes under a registered cell still load
-   * (bytes are non-authoritative); zero bytes without a cell load inert
+   * Bulk installs store no payload bytes; genuine ByteArray guest writes
+   * (aligned or unaligned) expose exactly the 8 little-endian ptr.id
+   * bytes in the cell while preserving registered identity and every
+   * neighbor byte. OffAddr guest writes stay raw (no token exposure).
+   * Zero bytes under a bulk-registered cell still load (bytes are
+   * non-authoritative there); zero bytes without a cell load inert
    * (no zero rule — there is no StablePtr null word).
    */
   private static void bytesUntouched() {
@@ -431,14 +459,13 @@ public final class StablePtrCellCheck {
         clean &= carrier.readInt8(i) == (byte) 0x5a;
       }
       check("untouched-install-clean", clean);
-      // Element writes store no bytes either.
+      // Genuine ByteArray writes expose exactly the ptr.id token in
+      // their cells; every neighbor byte (incl. the bulk cells) stays 0x5a.
       StablePtrCells.writeStablePtrArray(carrier, 2, d);
       StablePtrCells.writeWord8ArrayAsStablePtr(carrier, 24, e);
-      clean = true;
-      for (int i = 0; i < 32; i++) {
-        clean &= carrier.readInt8(i) == (byte) 0x5a;
-      }
-      check("untouched-writes-clean", clean);
+      check("untouched-writes-clean", tokenLe(carrier, 16, d.id)
+          && tokenLe(carrier, 24, e.id)
+          && bytesOutside(carrier, 16, 32, (byte) 0x5a));
       // …yet every registered cell loads its identical carrier.
       check("untouched-load-0", StablePtrCells.readStablePtrArray(carrier, 0) == a);
       check("untouched-load-8", StablePtrCells.readStablePtrArray(carrier, 1) == c);
@@ -456,11 +483,8 @@ public final class StablePtrCellCheck {
       NativeSegment unalignedOwner = (NativeSegment) unaligned.mutableContents().owner;
       StablePtrCells.installStablePtrCells(unalignedOwner, Map.of(1L, (Object) b));
       StablePtrCells.writeWord8ArrayAsStablePtr(unaligned, 9, e);
-      clean = true;
-      for (int i = 0; i < 32; i++) {
-        clean &= unaligned.readInt8(i) == (byte) 0x5a;
-      }
-      check("untouched-unaligned-adjacent-clean", clean);
+      check("untouched-unaligned-adjacent-clean", tokenLe(unaligned, 9, e.id)
+          && bytesOutside(unaligned, 9, 17, (byte) 0x5a));
       check("untouched-unaligned-adjacent-loads",
           StablePtrCells.readWord8ArrayAsStablePtr(unaligned, 1) == b
               && StablePtrCells.readWord8ArrayAsStablePtr(unaligned, 9) == e);

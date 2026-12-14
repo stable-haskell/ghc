@@ -101,8 +101,14 @@ public final class Addr {
    * one sentinel shape), but every authority-bearing Addr operation —
    * machine words, numeric compares/differences, memory access, FFI
    * ingress — refuses an inert owner explicitly, so even bits colliding
-   * with a live native handle grant nothing. {@code eqAddr#} between two
-   * inert words compares bits; inert never equals pure/native/static.
+   * with a live native handle grant nothing. The strict internal
+   * {@code eqAddr#} lanes ({@link #eq}, {@link #eqPlus}, raw-owner
+   * {@code eqAddr}) compare inert words only with inert words; the
+   * Haskell carrier lane ({@link #eqCarrier} / {@link #eqPlusCarrier},
+   * see Note [Address equality after byte copies]) compares an inert word numerically with an owner-null
+   * pure word of equal token bits. Inert never equals a native, static
+   * or managed address on any lane, and numerical equality grants no
+   * provenance or authority.
    */
   static final class InertWords {
     static final InertWords INSTANCE = new InertWords();
@@ -951,17 +957,43 @@ public final class Addr {
   }
 
   /**
+   * True for the two owner shapes of a pure-profile word token: owner-null
+   * pure and the inert sentinel. Both carry only their token bits and
+   * neither grants authority; any other owner (including an unknown one,
+   * which the strict lanes refuse by profile dispatch) is false here.
+   */
+  private static boolean pureFamilyOwner(Object owner) {
+    return owner == null || owner instanceof InertWords;
+  }
+
+  /**
    * Carrier-aware {@code eqAddr#} (Goal 0028 sharedCAF): both {@code Addr}
-   * compare by {@link #eq}; both {@code StablePtr} compare carrier
-   * identity; mixed carriers answer false (cross-profile precedent);
-   * Java null refuses loudly (never a valid Addr# value). No numeric
-   * pointer is invented.
+   * compare by {@link #eq}, except the pure-family numerical lane below;
+   * both {@code StablePtr} compare carrier identity; mixed carriers
+   * answer false (cross-profile precedent); Java null refuses loudly
+   * (never a valid Addr# value). No numeric pointer is invented.
+   *
+   * <p>Note [Address equality after byte copies]
+   * Production lowering uses this entry for both {@code eqAddr#} and {@code neAddr#}. When
+   * both operands are pure-family words (owner-null pure or inert, in
+   * either combination) equality is numerical token equality, so an
+   * inert word read back from a ByteArray equals the owner-null pure
+   * {@code nullAddr#.plus(bits)} it was stored from — signed bounds
+   * included, token bits compared verbatim. This grants no provenance:
+   * the inert side still refuses every authority-bearing operation, and
+   * native/managed/static operands never enter this lane (they keep the
+   * strict {@link #eq} semantics, so inert still never equals them).
+   * The internal strict lanes ({@link #eq}, {@link #eqPlus}, raw-owner
+   * {@code eqAddr}) are unchanged.
    */
   public static boolean eqCarrier(Object a, Object b) {
     if (a == null || b == null) {
       throw new IllegalStateException("REFUSED: eqAddr# with null carrier");
     }
     if (a instanceof Addr aa && b instanceof Addr bb) {
+      if (pureFamilyOwner(aa.owner) && pureFamilyOwner(bb.owner)) {
+        return aa.token == bb.token;
+      }
       return aa.eq(bb);
     }
     if (a instanceof StableTable.StablePtr sa && b instanceof StableTable.StablePtr sb) {
@@ -2751,21 +2783,33 @@ public final class Addr {
    * eqCarrier(base.plus(delta), other)}. Unfused evaluation order runs the
    * plus half first, so the plus-side operand validates before the
    * comparison half: a non-address base refuses like {@code plusAddr#}
-   * (never a silent identity), a closed native owner refuses before the
+   * (never a silent identity), a closed native owner, a managed base
+   * without an opaque anchor, or an unknown owner refuses before the
    * other carrier is even examined, and only then does a null {@code other}
    * refuse like {@code eqAddr#}. Mixed carriers answer false exactly like
    * {@link #eqCarrier}.
+   *
+   * <p>The numerical comparison in {@link #eqCarrier}
+   * applies at the exact effective offset {@code base.token + delta}
+   * (wrapping, exactly as {@link #plus} and {@link #effToken} compute
+   * it): an inert base plus-bound compares numerically with an
+   * owner-null pure {@code other} at that effective token, and vice
+   * versa, signed bounds included. Every other profile pair keeps the
+   * strict {@link #eqPlus} semantics; no provenance is granted.
    */
   public static boolean eqPlusCarrier(Object base, long plusDelta, Object other) {
     if (!(base instanceof Addr a)) {
       throw new IllegalStateException("REFUSED: plusAddr# on a non-address carrier");
     }
     a.plusValidate();
-    a.effToken(plusDelta);
+    long eff = a.effToken(plusDelta);
     if (other == null) {
       throw new IllegalStateException("REFUSED: eqAddr# with null carrier");
     }
     if (other instanceof Addr b) {
+      if (pureFamilyOwner(a.owner) && pureFamilyOwner(b.owner)) {
+        return eff == b.token;
+      }
       return a.eqPlus(b, plusDelta);
     }
     return false;

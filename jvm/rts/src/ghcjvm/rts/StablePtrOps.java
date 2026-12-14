@@ -78,15 +78,29 @@ public final class StablePtrOps {
   /**
    * Note [Unlifted StablePtr word-lane carrier]
    *
-   * <p>{@code StablePtr#} is an AddrRep (word-lane) type: generated code may
-   * legitimately present its carrier as an {@link Addr} word (or a boxed
-   * {@link Long} id) instead of the {@link StableTable.StablePtr} object.
-   * Such a carrier resolves exactly when its word names a still-live runtime
-   * carrier ({@link StableTable#getById} hit, then the same ownership check
-   * as the object lane); unknown words keep the loud non-carrier refusal on
-   * every profile. This widens no FFI lane: a word that names no live
-   * carrier is refused identically with and without {@code allowUserFfi},
-   * and a hit returns the identical carrier object the object lane returns.
+   * <p>Provenance rule (W277 strict): in the pure JVM profile this single
+   * choke point — reached by every {@code deRef}/{@code equal}/{@code free}
+   * and by {@link #requireCarrier} for lifted-cell stores/installs —
+   * accepts ONLY the identical runtime-registered
+   * {@link StableTable.StablePtr} object with intact edges. A bare word
+   * is data, never authority: {@code Addr.pure(live id)}, a boxed
+   * {@link Long} live id, inert words, and the id bits persisted in a
+   * ByteArray backing token (T4442 genuine writes) or any other backing
+   * store never resolve in the pure profile; a registered lifted cell
+   * loads the identical carrier object, which then passes here by
+   * identity. A forged object carrying a live id (even with copied
+   * valid-looking edges) refuses as not owned, a freed genuine carrier
+   * refuses as stale, and null/unknown/inert inputs refuse as
+   * non-carrier — the same diagnostics on every caller.
+   *
+   * <p>The explicit {@code ghcjvm.allowUserFfi=true} checked FFI profile
+   * alone retains the legacy id exchange: an ownerless pure
+   * {@link Addr} word or a boxed {@link Long} resolves only on a
+   * {@link StableTable#getById} identity hit for a still-live carrier,
+   * then the same ownership check as the object lane, returning the
+   * identical carrier. Inert words (never probed through
+   * {@code wordBits}), native/static/managed {@code Addr} shapes, and
+   * unknown or stale words refuse as non-carrier there too.
    */
   private static StableTable.StablePtr requireRuntimePtr(Object carrier) {
     // B3: the cheap instanceof runs before any table probe. Every
@@ -96,14 +110,18 @@ public final class StablePtrOps {
     if (carrier instanceof StableTable.StablePtr ptr) {
       return requireOwned(ptr);
     }
-    if (carrier instanceof Addr addr) {
-      StableTable.StablePtr found = StableTable.RUNTIME.getById(addr.wordBits());
-      if (found != null) {
-        return requireOwned(found);
+    // W277: the word lane is FFI-profile only (see the note above). The
+    // property read sits behind the object lane, off the pure hot path.
+    if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
+      long word;
+      if (carrier instanceof Addr addr && addr.owner == null) {
+        word = addr.wordBits();
+      } else if (carrier instanceof Long id) {
+        word = id.longValue();
+      } else {
+        return faultNonCarrier(carrier);
       }
-    }
-    if (carrier instanceof Long id) {
-      StableTable.StablePtr found = StableTable.RUNTIME.getById(id.longValue());
+      StableTable.StablePtr found = StableTable.RUNTIME.getById(word);
       if (found != null) {
         return requireOwned(found);
       }
@@ -111,7 +129,12 @@ public final class StablePtrOps {
     return faultNonCarrier(carrier);
   }
 
-  /** Hot ownership probe: intact edges on a well-typed carrier. */
+  /**
+   * Hot ownership probe: intact edges on a well-typed carrier, then
+   * registration identity ({@code findPtr(id) == ptr}). A live id with a
+   * different registered object is a forged same-id carrier (not owned);
+   * no live entry is a freed genuine carrier (stale).
+   */
   private static StableTable.StablePtr requireOwned(StableTable.StablePtr ptr) {
     WaitEdge edge = ptr.edge;
     if (ptr.id > 0L && edge != null
@@ -120,7 +143,11 @@ public final class StablePtrOps {
         && edge.resource == StableTable.RUNTIME
         && edge.waiter == null
         && edge.cancelToken == ptr.id) {
-      return ptr;
+      StableTable.StablePtr registered = StableTable.RUNTIME.findPtr(ptr.id);
+      if (registered == ptr) {
+        return ptr;
+      }
+      return registered != null ? faultForeign(ptr) : faultStale(ptr);
     }
     return faultForeign(ptr);
   }
@@ -134,6 +161,11 @@ public final class StablePtrOps {
   /** Cold: foreign-table refusal diagnostic (never on the hot path). */
   private static StableTable.StablePtr faultForeign(StableTable.StablePtr ptr) {
     throw new IllegalStateException("REFUSED: StablePtr is not owned by the runtime table");
+  }
+
+  /** Cold: stale-carrier refusal diagnostic (never on the hot path). */
+  private static StableTable.StablePtr faultStale(StableTable.StablePtr ptr) {
+    throw new IllegalStateException("REFUSED: stale StablePtr " + ptr.id);
   }
 
   /** Cold: carrier/id mismatch refusal (never on the hot path). */

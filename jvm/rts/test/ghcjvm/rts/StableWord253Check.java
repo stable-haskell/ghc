@@ -14,8 +14,9 @@ import java.util.Map;
  * Positive (+): all 64 bits (including zero and arbitrary patterns)
  * survive element/Word8As roundtrips across pinned, unpinned and
  * frozen carriers; a live-id bit pattern stays inert (never the live
- * carrier, never dereferenced/freed, no root); registered cells still
- * return the identical carrier. Adversarial (-): frozen writes,
+ * carrier, never dereferenced/freed, no root); genuine ByteArray writes
+ * expose exactly the little-endian ptr.id token while registered cells
+ * still return the identical carrier. Adversarial (-): frozen writes,
  * wrong-kind carriers, logical-span/overflow refusals, partial
  * overlap, stale-after-free, null/impostor values, and the strict
  * OffAddr# lane refusing inert words all fail closed.
@@ -82,6 +83,26 @@ public final class StableWord253Check {
           failure);
     }
     throw new AssertionError(name + ": expected stale refusal with context");
+  }
+
+  /** Exactly the 8 little-endian bytes of {@code id} at {@code at}. */
+  private static boolean tokenLe(ByteArray ba, long at, long id) {
+    for (int i = 0; i < 8; i++) {
+      if (ba.readInt8((int) (at + i)) != (byte) (id >>> (8 * i))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Every byte outside {@code [lo, hi)} equals {@code want}. */
+  private static boolean bytesOutside(ByteArray ba, long lo, long hi, byte want) {
+    for (int i = 0; i < ba.length(); i++) {
+      if ((i < lo || i >= hi) && ba.readInt8(i) != want) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static ByteArray filled(int size, byte value, boolean pinned) {
@@ -178,7 +199,16 @@ public final class StableWord253Check {
     try {
       StablePtrCells.writeStablePtrArray(pinned, 3, registered);
       Object loaded = StablePtrCells.readStablePtrArray(pinned, 3);
-      check("positive-registered-identical", loaded == registered);
+      // Genuine write: exact ptr.id token at 24..31, neighbors unchanged
+      // (zero below the inert bits writes, bits at 9..23 as stored above).
+      boolean neighbors = true;
+      for (int i = 0; i < 24; i++) {
+        byte want = i < 9 ? (byte) 0
+            : (byte) (bits >>> (8 * (i < 16 ? i - 9 : i - 16)));
+        neighbors &= pinned.readInt8(i) == want;
+      }
+      check("positive-registered-identical", loaded == registered
+          && tokenLe(pinned, 24, registered.id) && neighbors);
       check("positive-registered-eq", StablePtrOps.equal(loaded, registered) == 1L);
       check("positive-registered-deref", StablePtrOps.deRef(loaded).equals("payload"));
 
@@ -390,7 +420,9 @@ public final class StableWord253Check {
       }
       StablePtrCells.writeStablePtrArray(ba, 1, carrier);
       check("racing-genuine-after-repin-identical",
-          StablePtrCells.readStablePtrArray(ba, 1) == carrier);
+          StablePtrCells.readStablePtrArray(ba, 1) == carrier
+              && tokenLe(ba, 8, carrier.id)
+              && bytesOutside(ba, 8, 16, (byte) 0));
       StableTable.RUNTIME.free(carrier.id);
       carrierFreed[0] = true;
       expectStale("racing-genuine-stale-after-free", "readStablePtrArray#", carrier.id, 8,

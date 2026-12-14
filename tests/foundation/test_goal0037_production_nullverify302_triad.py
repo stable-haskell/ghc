@@ -54,10 +54,42 @@ main = do
   hFlush stdout
   evaluate (p `minusPtr` nullPtr) >>= print
 """
+COPY_BITS = r"""{-# LANGUAGE MagicHash, UnboxedTuples #-}
+module Main where
+
+import Foreign.Ptr (minusPtr, nullPtr)
+import GHC.Exts
+import GHC.IO (IO(..))
+import GHC.Stable (StablePtr(..), castStablePtrToPtr, deRefStablePtr, newStablePtr)
+import GHC.Word (Word64(..))
+import System.IO (hFlush, stdout)
+
+-- Read the actual bytes of a registered cell and copy just the word into
+-- another array. Neither the new array nor this offset was registered.
+copyBits :: StablePtr Int -> IO (Word64, StablePtr Int, StablePtr Int)
+copyBits (StablePtr live) = IO $ \s0 ->
+  case newByteArray# 16# s0 of
+    (# s1, src #) -> case writeWord8ArrayAsStablePtr# src 1# live s1 of
+      s2 -> case readWord8ArrayAsStablePtr# src 1# s2 of
+        (# s3, real #) -> case readWord8ArrayAsWord64# src 1# s3 of
+          (# s4, w #) -> case newByteArray# 16# s4 of
+            (# s5, dst #) -> case writeWord8ArrayAsWord64# dst 3# w s5 of
+              s6 -> case readWord8ArrayAsStablePtr# dst 3# s6 of
+                (# s7, raw #) -> (# s7, (W64# w, StablePtr real, StablePtr raw) #)
+
+main :: IO ()
+main = do
+  sp <- newStablePtr (42 :: Int)
+  (word, real, raw) <- copyBits sp
+  print (word == fromIntegral (castStablePtrToPtr sp `minusPtr` nullPtr))
+  deRefStablePtr real >>= print
+  hFlush stdout
+  deRefStablePtr raw >>= print
+"""
 LIVE_OUT = b"SIGN True\nOFF 32\nDELTA 24\nNEG -8\nSTABLE True\n"
 
 
-class NullVerify302Triad(InstalledCompilerFixture):
+class PointerFixture(InstalledCompilerFixture):
     def setUp(self):
         clang = shutil.which("clang") or shutil.which("cc") or "/usr/bin/clang"
         if Path(clang).is_file():
@@ -87,6 +119,8 @@ class NullVerify302Triad(InstalledCompilerFixture):
         self.compile(self.ghc, args, name + ".jar", land)
         return self.run_jar(land / (name + ".jar"))
 
+
+class NullVerify302Triad(PointerFixture):
     def test_regression_pinned_t4442_golden(self):
         src = self.tree() / "testsuite/tests/primops/should_run/T4442.hs"
         golden = src.with_suffix(".stdout")
@@ -112,6 +146,13 @@ class NullVerify302Triad(InstalledCompilerFixture):
         live = self.run_hs("live302", LIVE)
         self.assertEqual((live.returncode, live.stdout, live.stderr), (0, LIVE_OUT, b""),
                          (live.stdout + live.stderr)[-2000:])
+
+    def test_negative_copying_id_bytes_cannot_authorize_dereference(self):
+        res = self.run_hs("copy314", COPY_BITS)
+        self.assertEqual(res.stdout, b"True\n42\n", res.stderr[-1600:])
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn(b"REFUSED: non-StablePtr carrier", res.stderr)
+        self.assertNotIn(b"ClassCast", res.stderr)
 
     def test_negative_freed_stable_ptr_minus_null_refused(self):
         res = self.run_hs("stale302", STALE)

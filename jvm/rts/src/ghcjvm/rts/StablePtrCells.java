@@ -32,18 +32,21 @@ import java.util.Map;
  * Loads stay lock-free (volatile acquires only): tables are immutable, so
  * a load never observes a torn table.
  *
- * <p>Bytes-untouched (frozen F-STAB policy): neither the bulk installer nor
- * the guest single-cell writes store any payload bytes. Cell bytes are
- * non-authoritative, so a registered lifted load never consults them
- * and there is no expected-bits comparison. An OffAddr exact-offset
- * lookup miss refuses as unregistered — including over all-zero bytes —
- * while a ByteArray miss yields an inert word (see Note [Inert
- * StablePtr words on ByteArray#] below); a registered carrier that fails
- * {@link StableTable#contains} refuses as stale with op + offset context.
- * Successful loads return the IDENTICAL stored carrier ({@code ==}, as
- * {@code eqStablePtr#} requires). Because bytes-untouched writes get no FFM
- * store protection, every install path refuses read-only sources
- * explicitly.
+ * <p>Bytes-untouched (frozen F-STAB policy), with one approved exception:
+ * neither the bulk installer nor the OffAddr guest writes store any payload
+ * bytes. Genuine ByteArray# writes additionally store the carrier's exact
+ * {@code ptr.id} bits (see Note [T4442 StablePtr# bytes on ByteArray#]
+ * below). Either way cell bytes are non-authoritative on load — there is
+ * NO raw id authority: a registered lifted load never consults them, and
+ * bytes naming a live id never resolve without the checked registration.
+ * An OffAddr exact-offset lookup miss refuses as unregistered — including
+ * over all-zero bytes — while a ByteArray miss yields an inert word (see
+ * Note [Inert StablePtr words on ByteArray#] below); a registered carrier
+ * that fails {@link StableTable#contains} refuses as stale with op +
+ * offset context. Successful loads return the IDENTICAL stored carrier
+ * ({@code ==}, as {@code eqStablePtr#} requires). Every install/write
+ * path refuses read-only (and closed) sources explicitly, before any
+ * byte is stored.
  *
  * <p>Addressing (F-B1 span checks, alignment vacuous): element ops scale
  * {@code index*8} overflow-checked; Word8As ops take ANY byte offset
@@ -89,6 +92,23 @@ import java.util.Map;
  * its bits and drops any exact-offset registration. Registered
  * identity, partial-overlap and stale refusals are unchanged, as are
  * the strict OffAddr# lane and the independent explicit raw-word lane.
+ *
+ * <p>Note [T4442 StablePtr# bytes on ByteArray#] (Goal 0037 stable314):
+ * upstream {@code primops/should_run/T4442.hs} fills a 24-byte array
+ * with {@code 0x34}, writes a genuine {@code StablePtr#} at every byte
+ * offset {@code 0..16} via {@code writeWord8ArrayAsStablePtr#}, then
+ * reads the cell back both as a StablePtr# (mutable, then frozen via
+ * {@code unsafeFreezeByteArray#}) and as plain Word8 bytes, expecting
+ * the exact {@code ptr.id} byte pattern amid the filler. A genuine
+ * ByteArray# write therefore stores {@code ptr.id}'s exact 64 bits
+ * AND publishes the identical checked carrier — after closed /
+ * read-only / span / F-A2 / partial-overlap refusals and strict
+ * {@code requireCarrier} validation, all before any byte mutation,
+ * under the existing Pin -&gt; owner order. Registration remains the
+ * only load authority: a fake byte copy of a live id (plain scalar
+ * store, no registration) still loads inert on ByteArray# and never
+ * dereferences. Bulk installs and OffAddr# writes are unchanged
+ * (bytes-untouched in the pure profile).
  *
  * <p>Out of scope (refused/omitted, never faked): free/cast smuggling (no
  * such primops), compact regions, StableName transport, guest-closure
@@ -256,8 +276,9 @@ public final class StablePtrCells {
 
   /**
    * Element store for {@code writeStablePtrArray#}: mutable carrier
-   * only. A genuine carrier registers a lifted cell (a later load
-   * returns the identical carrier); an inert word stores its bits.
+   * only. A genuine carrier registers a lifted cell and stores its
+   * exact {@code ptr.id} bits (a later load returns the identical
+   * carrier); an inert word stores its bits and de-registers.
    */
   public static void writeStablePtrArray(Object carrier, long index, Object value) {
     if (useRawWords()) {
@@ -302,7 +323,8 @@ public final class StablePtrCells {
   /**
    * Byte-offset store for {@code writeWord8ArrayAsStablePtr#}: mutable
    * carrier, any byte offset with the full 8-byte cell in span
-   * (unaligned-tolerant).
+   * (unaligned-tolerant); a genuine carrier also stores {@code ptr.id}
+   * bits (see Note [T4442 StablePtr# bytes on ByteArray#]).
    */
   public static void writeWord8ArrayAsStablePtr(Object carrier, long byteOffset, Object value) {
     if (useRawWords()) {
@@ -381,8 +403,9 @@ public final class StablePtrCells {
    * partial-overlap refusals as a registered store, dropping any
    * exact-offset registration — or into ownerless storage through the
    * ByteArray scalar lane. Every other value keeps the registered
-   * store exactly: an ownerless array pins on demand through the
-   * validated contents path so the identical carrier registers.
+   * store: an ownerless array pins on demand through the validated
+   * contents path, then {@code ptr.id} bytes are stored and the
+   * identical carrier publishes (T4442, see the class-level note).
    */
   private static void storeByteArrayCell(ByteArray ba, long at, Object value, String op) {
     // Pin monitor held across span validation, owner snapshot/pinning,
@@ -425,7 +448,7 @@ public final class StablePtrCells {
       if (owner == null) {
         owner = (NativeSegment) ba.mutableContents().owner;
       }
-      storeCell(owner, at, value, op);
+      storeCell(owner, at, value, op, true);
     }
   }
 
@@ -462,13 +485,14 @@ public final class StablePtrCells {
 
   /**
    * Element lifted store for {@code writeStablePtrOffAddr#}:
-   * bytes-untouched single-cell registration at {@code base + index*8}.
+   * single-cell registration at {@code base + index*8} (bytes-untouched
+   * in the pure profile; OffAddr# lanes are unchanged by T4442).
    */
   public static void writeStablePtrOffAddr(Addr base, long index, Object value) {
     NativeSegment owner = nativeOwner(base, "writeStablePtrOffAddr#");
     refuseNullValue(value, "writeStablePtrOffAddr#");
     long at = elementAddress(base.token, index);
-    storeCell(owner, at, value, "writeStablePtrOffAddr#");
+    storeCell(owner, at, value, "writeStablePtrOffAddr#", useRawWords());
   }
 
   /**
@@ -501,7 +525,7 @@ public final class StablePtrCells {
     NativeSegment owner = nativeOwner(base, "writeWord8OffAddrAsStablePtr#");
     refuseNullValue(value, "writeWord8OffAddrAsStablePtr#");
     long at = byteAddress(base.token, byteOffset);
-    storeCell(owner, at, value, "writeWord8OffAddrAsStablePtr#");
+    storeCell(owner, at, value, "writeWord8OffAddrAsStablePtr#", useRawWords());
   }
 
   /**
@@ -587,52 +611,60 @@ public final class StablePtrCells {
     return carrier;
   }
 
-  /** Cold: bytes-untouched store on a read-only owner (never on a hot load path). */
+  /** Cold: store on a read-only owner (never on a hot load path). */
   private static void faultReadOnlyStore(String op) {
     throw new IllegalStateException(
         "REFUSED: " + op + " on a read-only source owner"
-            + " (bytes-untouched stores get no FFM store protection)");
+            + " (refused before any byte store)");
   }
 
   /**
-   * Bytes-untouched single-cell registration: read-only, span, F-A2, and
-   * lifted partial-overlap checks, then carrier validation through {@link
+   * Single-cell registration: closed, read-only, span, F-A2, and lifted
+   * partial-overlap checks, then carrier validation through {@link
    * StablePtrOps#requireCarrier}, then a copy-on-write merge that
    * release-publishes the completed immutable table. Validation and
    * copy/merge/publish serialize on the owner monitor. Exact same-offset
    * replacement is allowed; partial overlap with another cell refuses.
-   * No payload bytes are stored.
+   * No byte is stored before every refusal and validation above has
+   * passed. Payload bytes are stored only when {@code storeIdBytes}:
+   * always for genuine ByteArray# writes (T4442), and for OffAddr#
+   * writes exactly under the {@code allowUserFfi} raw-word profile —
+   * the pure OffAddr# lane stays bytes-untouched.
    */
-  private static void storeCell(NativeSegment owner, long at, Object value, String op) {
+  private static void storeCell(
+      NativeSegment owner, long at, Object value, String op, boolean storeIdBytes) {
     synchronized (owner) {
+      if (owner.isClosed()) {
+        throw closedOwnerFault(op);
+      }
       if (owner.segment().isReadOnly()) {
         faultReadOnlyStore(op);
       }
       spanCell(owner, at, op);
       // D-134: the F-A2 and lifted partial-overlap refusals run on every
       // profile. A partially overlapping neighbor refuses instead of being
-      // dropped; no payload bytes are stored on any path.
-      boolean allowUserFfi = Boolean.getBoolean("ghcjvm.allowUserFfi");
+      // dropped; no payload bytes are stored before them.
       refuseF2Overlap(op, owner.pointerCells(), at);
       NativeSegment.StablePtrCellTable current = owner.liftedCells();
       if (current != null) {
         refuseLiftedPartialOverlap(op, current.cells(), at);
       }
-      // D-140/W277: a word-lane Addr/Long value resolves through
-      // requireCarrier exactly when its word names a still-live carrier
-      // (the unlifted StablePtr# shape; see Note [Unlifted StablePtr
-      // word-lane carrier] in StablePtrOps) — the identical carrier object
-      // is stored, never its address word; every other Addr refuses loudly.
+      // The pure profile requires the registered object. Only the explicit
+      // FFI profile can exchange an id for that object. In either case the
+      // cell retains its checked identity independently of the payload.
+      // See Note [Unlifted StablePtr word-lane carrier] in StablePtrOps.
       StableTable.StablePtr ptr = StablePtrOps.requireCarrier(value);
-      if (allowUserFfi) {
-        owner.setLong(at, ptr.id);
-      }
       NativeSegment.StablePtrCell merged = new NativeSegment.StablePtrCell(ptr);
       Map<Long, NativeSegment.StablePtrCell> next = current == null
           ? new LinkedHashMap<>()
           : new LinkedHashMap<>(current.cells());
       next.put(at, merged);
-      owner.setLiftedCells(new NativeSegment.StablePtrCellTable(Map.copyOf(next)));
+      NativeSegment.StablePtrCellTable table =
+          new NativeSegment.StablePtrCellTable(Map.copyOf(next));
+      if (storeIdBytes) {
+        owner.setLong(at, ptr.id);
+      }
+      owner.setLiftedCells(table);
     }
   }
 
