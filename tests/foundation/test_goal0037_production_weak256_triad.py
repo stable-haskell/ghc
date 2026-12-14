@@ -2,31 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Goal 0037 weak256 triad: levity-polymorphic weak/stable derefs.
-
-Regression: pinned UnliftedStablePtr/UnliftedWeakPtr refused in
-JvmProductionLower (deRefStablePtr# ["unlifted"]: want ["lifted"];
-deRefWeak# ["int","unlifted"]: want ["int","lifted"]) although the
-payload is a_levpoly and lifted/unlifted share the reference lane.
-Positive (+): both verbatim pinned sources run to exact .stdout; an
-ordinary lifted newStablePtr/deRefStablePtr/mkWeak/deRefWeak program
-is unchanged; direct-MSTG deRefStablePtr# ["unlifted"], deRefWeak#
-["int","unlifted"] and finalizeWeak# ["int","lifted"] are accepted.
-Negative (-): direct real MSTG mutations (JvmProductionWeakopsCheck,
-the existing weakops harness) with illicit physical results --
-deRefStablePtr# ["addr"], deRefWeak# ["int","addr"],
-finalizeWeak# ["int","unlifted"] -- refuse fail-closed naming the
-primop; no Haskell-level Addr# case is relied on. Opt-in via
-GHC_JVM_TESTSUITE_BOOT_JAR; fixture per installedcold78.
+Regression: pinned UnliftedStablePtr/UnliftedWeakPtr refused in JvmProductionLower
+(deRefStablePtr# ["unlifted"]: want ["lifted"]; deRefWeak# ["int","unlifted"]: want
+["int","lifted"]) although payload is a_levpoly and lifted/unlifted share the lane.
+Positive (+): pinned sources run exact .stdout; lifted derefs unchanged; key read
+via readMutVar# after direct unIO performGC (no keepAlive# around GC) stays live
+in continuation so deRefWeak# stays 1; MSTG accepted. Negative (-): illicit MSTG
+deRefStablePtr# ["addr"], deRefWeak# ["int","addr"], finalizeWeak# ["int","unlifted"]
+refuse fail-closed naming primop. Opt-in via GHC_JVM_TESTSUITE_BOOT_JAR.
 """
 from __future__ import annotations
-import os
-import shutil
-import subprocess
-import sys
-import tempfile
-import unittest
+import os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
-
 from tests.foundation.test_goal0037_production_installedcold78_triad import (
     InstalledCompilerFixture,
 )
@@ -49,6 +36,31 @@ main = do
   wk <- mkWeak sp v Nothing
   mv <- deRefWeak wk
   print (v, mv)
+"""
+LIVEKEPT = b"""{-# LANGUAGE BlockArguments, MagicHash, UnboxedTuples #-}
+module Main where
+import GHC.Exts
+import GHC.IO
+import System.Mem (performGC)
+main :: IO ()
+main = do
+  res <- IO \\s0 ->
+    case newMVar# s0 of
+      (# s1, mvar #) ->
+        case newMutVar# False s1 of
+          (# s2, v #) ->
+            case newByteArray# 42# s2 of
+              (# s3, ba# #) ->
+                case mkWeak# v ba# (fin mvar) s3 of
+                  (# s4, wk #) ->
+                    case unIO performGC s4 of
+                      (# s5, _ #) ->
+                        case deRefWeak# wk s5 of
+                          (# s6, i, _ #) ->
+                            case readMutVar# v s6 of
+                              (# s7, b #) -> (# s7, [show (I# i), show b] #)
+  print res
+fin mvar s0 = case putMVar# mvar "finalised!" s0 of s1 -> (# s1, () #)
 """
 
 
@@ -90,6 +102,12 @@ class Weak256Installed(InstalledCompilerFixture):
         res = self.run_jar(land / "LiftedWeak.jar")
         self.assertEqual((res.returncode, res.stderr), (0, b""), res.stderr[-2000:])
         self.assertEqual(res.stdout, b'("stable",Just "stable")\n')
+
+    def test_positive_live_key_not_finalised_after_gc(self):
+        land = self.build("LiveKept", LIVEKEPT, "LiveKept.jar")
+        res = self.run_jar(land / "LiveKept.jar")
+        self.assertEqual((res.returncode, res.stderr), (0, b""), res.stderr[-2000:])
+        self.assertEqual(res.stdout, b'["1","False"]\n')
 
 
 class Weak256MstgTest(unittest.TestCase):

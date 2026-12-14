@@ -109,6 +109,7 @@ import MstgAst
   , MstgTyCon (..)
   , miName
   , boundBindersItem
+  , freeVarsExprSet
   )
 import MstgTotal (indexList)
 
@@ -4447,12 +4448,13 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
     dispatch (MVar v) = do
       vOps <- lowerRArg ctx env (MVarArg v)
       sSlot <- freshSlot SRef
-      (prelude, _aLabel) <- continuationPrelude ctx DemandWHNF "caseA" env $ \envA ->
+      (prelude, _aLabel) <- continuationPrelude ctx DemandWHNF "caseA" env
+        (Just refLive) $ \envA ->
         analyzeRefForced ctx envA binder dataAlts defBody res
       forceOps <- forceEnter sSlot
       GenM (\st -> Right (vOps ++ [CStoreRef sSlot] ++ prelude ++ forceOps, st))
     dispatch scrutE =
-      forceScrutinee scrutE $ \envA ->
+      forceScrutinee scrutE (Just refLive) $ \envA ->
         analyzeRefForced ctx envA binder dataAlts defBody res
     -- Force to WHNF, bind the binder as-is, lower only the default.
     defaultOnly (MCon con args) body = do
@@ -4468,12 +4470,21 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
     defaultOnly (MVar v) body = do
       vOps <- lowerRArg ctx env (MVarArg v)
       sSlot <- freshSlot SRef
-      (prelude, _aLabel) <- continuationPrelude ctx DemandWHNF "caseA" env $ \envA ->
+      (prelude, _aLabel) <- continuationPrelude ctx DemandWHNF "caseA" env
+        (Just (liveKeysOfBodies [(body, [binderIdent binder])])) $ \envA ->
         bindForced envA body
       forceOps <- forceEnter sSlot
       GenM (\st -> Right (vOps ++ [CStoreRef sSlot] ++ prelude ++ forceOps, st))
     defaultOnly scrutE body =
-      forceScrutinee scrutE $ \envA -> bindForced envA body
+      forceScrutinee scrutE
+        (Just (liveKeysOfBodies [(body, [binderIdent binder])]))
+        $ \envA -> bindForced envA body
+    -- Arm bodies with the case binder and each arm's field binders
+    -- (all rebound by the continuation) removed from the live set.
+    refLive = liveKeysOfBodies
+      ([(body, binderIdent binder : map binderIdent binders)
+        | (_, binders, body) <- dataAlts]
+       ++ [(body, [binderIdent binder]) | Just body <- [defBody]])
     bindForced envA body = do
       vSlot <- freshSlot SRef
       armOps <- lowerTail ctx (extendEnvBinders [(binder, LRJava vSlot)] envA) body res
@@ -4486,16 +4497,16 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
     unboxedArm (MstgAlt _ _ (MLit (NumberLit _ _))) = True
     unboxedArm (MstgAlt _ _ (MLit (CharLit _))) = True
     unboxedArm _ = False
-    forceScrutinee scrutE contGen = do
+    forceScrutinee scrutE liveIn contGen = do
       -- A nested case returning an unboxed literal cannot be forced as
       -- a closure. Do this before any literal boxing in return position.
       case scrutE of
         MCase _ _ _ arms | any unboxedArm arms ->
           refuseGen "word-valued nested scrutinee in reference case"
         _ -> pure ()
-      (prelude, _) <- nonTailPrelude ctx ResR "caseR" env $ \envR -> do
+      (prelude, _) <- nonTailPrelude ctx ResR "caseR" env liveIn $ \envR -> do
         sSlot <- freshSlot SRef
-        (cont, _) <- continuationPrelude ctx DemandWHNF "caseA" envR contGen
+        (cont, _) <- continuationPrelude ctx DemandWHNF "caseA" envR liveIn contGen
         forceOps <- forceEnter sSlot
         pure (takeR0Store sSlot ++ cont ++ forceOps)
       transfer <- lowerTail ctx env scrutE ResR
@@ -4596,7 +4607,8 @@ analyzeRefInline ctx env binder dataAlts defBody res vSlot = do
 lowerReadyRefCase :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> String
                   -> MstgExpr -> ResShape -> GenM [COp]
 lowerReadyRefCase ctx env scrut binder name body res = do
-  (prelude, _) <- nonTailPrelude ctx ResR name env $ \envA -> do
+  (prelude, _) <- nonTailPrelude ctx ResR name env
+    (Just (liveKeysOfBodies [(body, [binderIdent binder])])) $ \envA -> do
     slot <- freshSlot SRef
     rest <- lowerTail ctx (extendEnvBinders [(binder, LRJava slot)] envA) body res
     pure (takeR0Store slot ++ rest)
@@ -5440,6 +5452,10 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
                    | (b, r) <- zip binders logical, isVoidRep r]
       armEnvFrom physBounds envA = extendEnvBinders [(caseBinder, LVoid)]
         (extendEnvReps (voidBounds ++ physBounds) envA)
+      -- The single arm body minus every binder the continuation
+      -- rebinds (case binder, physical and void arm binders).
+      multiLive = liveKeysOfBodies
+        [(body, binderIdent caseBinder : map binderIdent binders)]
       bindOne ((b, r, WL), a) = do
         slot <- freshSlot SLong
         vals <- lowerWArg ctx env a
@@ -5555,14 +5571,16 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
         pure ((binderIdent b, LRJava slot, r), takeRAt ix slot)
       appTuple callee args = do
         _ <- liftEither (checkCalleeResReps callee args)
-        (prelude, _label) <- nonTailPrelude ctx shape "mcase" env $ \envA -> do
+        (prelude, _label) <- nonTailPrelude ctx shape "mcase" env
+          (Just multiLive) $ \envA -> do
           pairs <- mapM grabOne (zip physPairs (fieldIndices lanes))
           bodyOps <- lowerTail ctx (armEnvFrom [p | (p, _) <- pairs] envA) body res
           pure (concatMap snd pairs ++ bodyOps)
         transfer <- lowerAppTail ctx env callee args shape
         pure (prelude ++ transfer)
       nestedTuple scrutE = do
-        (prelude, _label) <- nonTailPrelude ctx shape "mcaseN" env $ \envA -> do
+        (prelude, _label) <- nonTailPrelude ctx shape "mcaseN" env
+          (Just multiLive) $ \envA -> do
           pairs <- mapM grabOne (zip physPairs (fieldIndices lanes))
           bodyOps <- lowerTail ctx (armEnvFrom [p | (p, _) <- pairs] envA) body res
           pure (concatMap snd pairs ++ bodyOps)
@@ -5670,7 +5688,8 @@ lowerWordCase ctx env scrut binder litAlts defBody res = do
     -- or raise. Its result travels through the same return point
     -- as an application, never on the JVM operand stack.
     viaReturn vals = do
-      (prelude, _rLabel) <- nonTailPrelude ctx ResW "wcase" env $ \envA -> do
+      (prelude, _rLabel) <- nonTailPrelude ctx ResW "wcase" env
+        (Just wordLive) $ \envA -> do
         slot <- freshSlot SLong
         let envB = extendEnvBinders [(binder, LWParam slot)] envA
             loadW = [ CLoadRef 1, CGetField "ghcjvm/rts/Fiber" "w" "[J"
@@ -5679,6 +5698,12 @@ lowerWordCase ctx env scrut binder litAlts defBody res = do
         GenM (\st -> Right (loadW ++ ops, st))
       transfer <- lowerTail ctx env scrut ResW
       GenM (\st -> Right (prelude ++ transfer, st))
+    -- Literal/default arm bodies minus the case binder (rebound
+    -- in the continuation) and each arm's own binders.
+    wordLive = liveKeysOfBodies
+      ([(body, binderIdent binder : map binderIdent binders)
+        | (_, binders, body) <- litAlts]
+       ++ [(body, [binderIdent binder]) | Just body <- [defBody]])
     scrutLitOps lit = do
       n <- liftEither (litWord64 lit)
       GenM (\st -> Right ([CPushLong n], st))
@@ -5735,14 +5760,114 @@ data Saves = Saves
 -- bases/references are re-pointed at the restored bindings by
 -- 'emitPopRestores'.
 planSaves :: LEnv -> Saves
-planSaves env = Saves
+planSaves env = planSavesLive env (visibleKeysOf env)
+
+-- | Visible (shadowing-first) location keys of an environment.
+visibleKeysOf :: LEnv -> Set.Set LocKey
+visibleKeysOf env = Set.fromList (map fst (nubOnKey fst (leLocs env)))
+
+-- | Plan saves restricted to 'live' keys, preserving the full-plan
+-- push order (reference params, reference locals, then words) so
+-- push\/pop pairing is unchanged for the keys that remain.
+planSavesLive :: LEnv -> Set.Set LocKey -> Saves
+planSavesLive env live = Saves
   { saveRefs =
-      [(k, s) | (k, LRParam s) <- visible]
-      ++ [(k, s) | (k, LRJava s) <- visible]
-  , saveWords = [(k, s) | (k, LWParam s) <- visible]
+      [(k, s) | (k, LRParam s) <- visible, Set.member k live]
+      ++ [(k, s) | (k, LRJava s) <- visible, Set.member k live]
+  , saveWords = [(k, s) | (k, LWParam s) <- visible, Set.member k live]
   }
   where
     visible = nubOnKey fst (leLocs env)
+
+-- Note [Continuation saves respect continuation liveness]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pushed saves are semantic roots: the explicit Haskell stack is
+-- traced by the weak-pointer machinery at a 'performGC' pass, so
+-- spilling a binder the continuation never references extends its
+-- lifetime. In pinned @UnliftedWeakPtr@ the @MutVar#@ key is dead
+-- after @keepAlive#@, yet the full-environment spill kept it live
+-- across @performGC@, the finaliser never ran, and @takeMVar#@
+-- blocked indefinitely. A non-tail continuation therefore saves
+-- only the keys its arm bodies provably reference: the exact
+-- 'freeVarsExprSet' of each continuation body, minus the binders
+-- that continuation itself rebinds (case binder, alternative
+-- binders), closed under the references needed to reconstruct a
+-- retained location in the resumed environment (see
+-- 'closeLiveKeys'). The scrutinee is still lowered in the
+-- caller's full environment; only the spill is pruned. Whenever
+-- liveness is uncertain the full visible set is saved instead,
+-- exactly as before.
+--
+-- | Location keys referenced by continuation bodies, with each
+-- body's own rebound binders (exact identities) removed. Bodies
+-- are the case arms the continuation will lower; nested
+-- scrutinees, lets and closure captures inside a body are
+-- included by 'freeVarsExprSet' itself.
+liveKeysOfBodies :: [(MstgExpr, [MstgIdent])] -> Set.Set LocKey
+liveKeysOfBodies bodies = Set.unions (map liveOf bodies)
+  where
+    liveOf (body, rebound) =
+      Set.map locKey
+        (freeVarsExprSet body `Set.difference` Set.fromList rebound)
+
+-- | Close an initial live-key set under the location dependencies
+-- of its visible bindings, intersected with the visible keys:
+--
+-- * @LWExpr e@: keys referenced by @e@ (recomputed on resume
+--   through the restored environment);
+-- * @LJoin _ _ caps@: the join worker's capture keys (location
+--   keys, which need not equal any binder key in the body);
+-- * @LWField slot _@: every visible reference key occupying
+--   @slot@ -- the field loc carries a slot, not a key, and any
+--   alias at that slot saved here lets 'emitPopRestores' rewrite
+--   the field onto the restored slot.
+--
+-- Uncertain shapes fall back to the full visible set: an @LFun@
+-- descriptor (its capture reconstruction is not spelled by the
+-- loc) and a word field whose slot no visible reference occupies.
+closeLiveKeys :: LEnv -> Set.Set LocKey -> Set.Set LocKey
+closeLiveKeys env initial = case closure seed of
+  Just live -> live
+  Nothing -> allKeys
+  where
+    visible = nubOnKey fst (leLocs env)
+    visMap = Map.fromList visible
+    allKeys = Set.fromList (map fst visible)
+    seed = Set.intersection initial allKeys
+    refsAtSlot slot =
+      [k | (k, LRParam s) <- visible, s == slot]
+        ++ [k | (k, LRJava s) <- visible, s == slot]
+    depsOf loc = case loc of
+      LWParam _ -> Just []
+      LRParam _ -> Just []
+      LRJava _ -> Just []
+      LWExpr e -> Just (map locKey (Set.toList (freeVarsExprSet e)))
+      LRtsFlags _ -> Just []
+      LJoin _ _ caps -> Just (map fst caps)
+      LWField slot _ -> case refsAtSlot slot of
+        [] -> Nothing
+        ks -> Just ks
+      LFun _ -> Nothing
+      LVoid -> Just []
+    closure live0 = go live0
+      where
+        go live
+          | uncertain = Nothing
+          | next == live = Just live
+          | otherwise = go next
+          where
+            expanded = [deps
+              | k <- Set.toList live
+              , Just loc <- [Map.lookup k visMap]
+              , Just deps <- [depsOf loc]]
+            uncertain = any isUncertain
+              [loc | k <- Set.toList live
+                   , Just loc <- [Map.lookup k visMap]]
+            isUncertain loc = case depsOf loc of
+              Nothing -> True
+              Just _ -> False
+            next = live `Set.union`
+              Set.intersection (Set.fromList (concat expanded)) allKeys
 
 -- | Push saves: references then words. Fails closed if a planned save
 -- is missing (impossible by construction).
@@ -5764,8 +5889,8 @@ emitPushSaves _ctx env saves = do
 -- environment. Pops reverse pushes per stack (words first: they were
 -- pushed last). The return block restores reference and word depth to
 -- the forcer's pre-push level by construction.
-emitPopRestores :: Saves -> LEnv -> GenM ([COp], LEnv)
-emitPopRestores saves env = do
+emitPopRestores :: Saves -> Set.Set LocKey -> LEnv -> GenM ([COp], LEnv)
+emitPopRestores saves live env = do
   wordPairs <- mapM freshWord (reverse (saveWords saves))
   refPairs <- mapM freshRef (reverse (saveRefs saves))
   -- Dispatcher leaves the RETURN_POINT marker on the stack. Consume
@@ -5779,7 +5904,11 @@ emitPopRestores saves env = do
       slotMap = [(old, new)
                 | ((_, old), (_, LRJava new, _)) <-
                     zip (reverse (saveRefs saves)) refPairs]
-  retainedAll <- mapM (rewriteVisible slotMap) (nubOnKey fst (leLocs env))
+  -- Only live bindings are retained: a pruned (dead) word field
+  -- must not demand its base, and stale param\/local slots of dead
+  -- keys must not re-enter a nested continuation's save plan.
+  retainedAll <- mapM (rewriteVisible slotMap)
+    [(k, loc) | (k, loc) <- nubOnKey fst (leLocs env), Set.member k live]
   let restoredKeys = Set.fromList (map fst restored)
       retained = [(k, loc) | (k, loc) <- retainedAll
                  , not (Set.member k restoredKeys)]
@@ -5839,7 +5968,8 @@ fillRet ctx label name env gen = do
 -- | Standard non-tail prelude: allocate the continuation, reserve,
 -- push saves and the continuation. Returns the prelude ops; the
 -- caller fills the label afterwards.
-nonTailPrelude :: MCtx -> ResShape -> String -> LEnv -> (LEnv -> GenM [COp]) -> GenM ([COp], Int)
+nonTailPrelude :: MCtx -> ResShape -> String -> LEnv -> Maybe (Set.Set LocKey)
+             -> (LEnv -> GenM [COp]) -> GenM ([COp], Int)
 nonTailPrelude ctx incoming = continuationPrelude ctx (Receive incoming)
 
 -- Note [Demand a value before popping the case frame]
@@ -5852,13 +5982,21 @@ nonTailPrelude ctx incoming = continuationPrelude ctx (Receive incoming)
 -- return, in particular an IO tuple with a lifted field, stays lazy.
 data ReturnDemand = Receive ResShape | DemandWHNF
 
-continuationPrelude :: MCtx -> ReturnDemand -> String -> LEnv -> (LEnv -> GenM [COp])
+continuationPrelude :: MCtx -> ReturnDemand -> String -> LEnv
+                    -> Maybe (Set.Set LocKey) -> (LEnv -> GenM [COp])
                     -> GenM ([COp], Int)
-continuationPrelude ctx demand name env gen = do
+continuationPrelude ctx demand name env liveIn gen = do
   let incoming = case demand of
         Receive shape -> shape
         DemandWHNF -> ResR
-      saves = planSaves env
+      -- See Note [Continuation saves respect continuation liveness]:
+      -- 'Just' keys are the continuation bodies' provably-live set,
+      -- closed over location dependencies; 'Nothing' (uncertain)
+      -- saves the full visible environment exactly as before.
+      (live, saves) = case liveIn of
+        Nothing -> let ks = visibleKeysOf env in (ks, planSaves env)
+        Just ks0 -> let ks = closeLiveKeys env ks0
+                    in (ks, planSavesLive env ks)
       nw = length (saveWords saves)
       nr = length (saveRefs saves)
       -- Note [Live return registers]
@@ -5881,7 +6019,7 @@ continuationPrelude ctx demand name env gen = do
              , CPushInt 0, CALoadR, CInstanceOf "ghcjvm/rts/Thunk", CIfEq ready
              , CPushInt 1, CIReturn  -- Abi.ENTER, target already in r[0]
              , CLabel ready ]
-    (popOps, envA1) <- emitPopRestores saves envA
+    (popOps, envA1) <- emitPopRestores saves live envA
     restOps <- gen envA1
     GenM (\st -> Right (demandOps ++ popOps ++ restOps, st))
   GenM (\st -> Right ((resOps ++ pushOps ++ contOps, label), st))
@@ -7774,7 +7912,10 @@ lowerDataToTag ctx env name args reps tycon res = do
     [] -> refuseGen ("production-rts: " ++ name ++ " arity ("
       ++ closureCoverage ++ ")")
   sSlot <- freshSlot SRef
-  (prelude, _label) <- continuationPrelude ctx DemandWHNF "dtag" env $ \_envA -> do
+  -- The continuation reads only @r[0]@ and ignores the restored
+  -- environment, so no save is provably live here.
+  (prelude, _label) <- continuationPrelude ctx DemandWHNF "dtag" env
+    (Just Set.empty) $ \_envA -> do
     vSlot <- freshSlot SRef
     lOk <- freshLabel "dtc"
     let check =
@@ -9096,7 +9237,7 @@ lowerVarTail ctx env ident res
             -- See Note [Guarding dead-end tail calls]. An imported
             -- dead-end marker must not be trusted across an IR boundary.
             (guardOps, _) <- nonTailPrelude ctx ResR "bottomCafReturn" emptyEnv
-              (const (pure [CFault 1 "dead-end CAF returned unexpectedly"]))
+              Nothing (const (pure [CFault 1 "dead-end CAF returned unexpectedly"]))
             ops <- staticSlotLoad ctx ident
             sSlot <- freshSlot SRef
             forceOps <- forceEnter sSlot
@@ -21467,7 +21608,7 @@ lowerCallTail ctx env callee args res = do
       -- See Note [Guarding dead-end tail calls].
       guardOps <- if res == want || saturatedForward then pure []
         else if linkedDeadEnd || importedDeadEnd then fst <$> nonTailPrelude ctx want
-          "deadEndReturn" emptyEnv
+          "deadEndReturn" emptyEnv Nothing
           (const (pure [CFault 1 "dead-end call returned unexpectedly"]))
         else refuseGen "production-rts: result shape mismatch in tail call"
       -- See Note [Evidence for erased call arguments].
