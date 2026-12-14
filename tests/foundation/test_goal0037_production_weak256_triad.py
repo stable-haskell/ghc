@@ -112,19 +112,19 @@ class Weak256MstgTest(unittest.TestCase):
         build = subprocess.run(cmd, cwd=work, timeout=900, capture_output=True, text=True)
         if build.returncode != 0:
             raise AssertionError(f"weakopscheck build refused:\n{build.stderr[-4000:]}")
-        cls.run = subprocess.run([str(work / "weakopscheck")], cwd=work,
+        cls.check_result = subprocess.run([str(work / "weakopscheck")], cwd=work,
                                  timeout=300, capture_output=True, text=True)
 
     def test_positive_mstg_unlifted_derefs_and_finalize_accepted(self):
-        self.assertEqual((self.run.returncode, self.run.stdout),
-                         (0, "JvmProductionWeakopsCheck: ok\n"), self.run.stderr)
+        self.assertEqual((self.check_result.returncode, self.check_result.stdout),
+                         (0, "JvmProductionWeakopsCheck: ok\n"), self.check_result.stderr)
 
     def test_negative_mstg_illicit_physical_results_refused(self):
         # The check exits nonzero naming the case if any illicit
         # ["addr"] / ["int","addr"] deref or ["int","unlifted"]
         # finalizeWeak# mutation is wrongly accepted.
-        self.assertEqual((self.run.returncode, self.run.stderr),
-                         (0, ""), self.run.stdout + self.run.stderr)
+        self.assertEqual((self.check_result.returncode, self.check_result.stderr),
+                         (0, ""), self.check_result.stdout + self.check_result.stderr)
 
 
 if __name__ == "__main__":
