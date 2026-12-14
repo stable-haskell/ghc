@@ -18,7 +18,7 @@ import Data.List (group, intercalate, nub, sort, sortOn, stripPrefix)
 import qualified Data.Set as Set
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getTemporaryDirectory, removePathForcibly)
 import System.Environment (getProgName)
-import System.FilePath ((</>), takeDirectory)
+import System.FilePath ((</>), splitExtension, takeDirectory)
 import System.Posix.Temp (mkdtemp)
 import MstgAst
   ( MstgAlt (..)
@@ -37,8 +37,11 @@ import MstgBridge (renameShadowedLocals)
 import MstgLint (LintError, enforceLintBoundary, lintMessage, lintScope)
 import StgToMstg (StgInput (..), exportMstgModule)
 import qualified GHC as G
+import GHC.Data.OsPath (unsafeEncodeUtf)
+import GHC.Driver.Config.Finder (initFinderOpts)
 import GHC.Driver.Env
-  ( hsc_HUE, hsc_all_home_unit_ids, hsc_home_unit_maybe, hsc_hooks, hsc_logger, mainModIs )
+  ( hsc_HUE, hsc_all_home_unit_ids, hsc_dflags, hsc_home_unit_maybe, hsc_hooks, hsc_logger
+  , hscSetActiveUnitId, mainModIs )
 import qualified GHC.Driver.Make as Make
 import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
 import GHC.Iface.Recomp (CompileReason (MustCompile), RecompileRequired (NeedsRecompile))
@@ -88,10 +91,13 @@ import GHC.Types.Unique.Supply (initUniqSupply)
 import GHC.Types.Var.Set (isEmptyDVarSet)
 import GHC.Unit.Module (HasModule (..), Module, mkModuleName, moduleName, moduleNameString, moduleUnit)
 import GHC.Unit.Types (unitString)
+import GHC.Unit.Finder (FinderOpts (..), mkHomeModLocation)
 import GHC.Unit.Module.Graph
-  ( ModuleGraph, ModuleGraphNode (LinkNode), NodeKey (NodeKey_Module), mapMG, mgModSummaries, mgReachable
-  , mgLookupModule, mkNodeKey, moduleNodeInfoLocation, msKey )
-import GHC.Unit.Module.Location (ml_hs_file)
+  ( ModuleGraph, ModuleGraphNode (..), ModuleNodeInfo (ModuleNodeCompile, ModuleNodeFixed)
+  , NodeKey (NodeKey_Module)
+  , mapMG, mgLookupModule, mgModSummaries, mgNodeUnitId, mgReachable, mgReachableLoop
+  , mkNodeKey, moduleNodeInfoHscSource, moduleNodeInfoLocation, moduleNodeInfoModule, msKey )
+import GHC.Unit.Module.Location (ModLocation (..), ml_hs_file)
 import GHC.Unit.Module.ModSummary
   ( isTemplateHaskellOrQQNonBoot, ms_hsc_src, ms_hspp_opts, ms_location, ms_mod_name )
 import GHC.Core.Reduction (Reduction (..))
@@ -138,10 +144,29 @@ captureExecutableSources
   :: FilePath -> String -> [String] -> [FilePath] -> [FilePath] -> IO (Either String [MstgModule])
 captureExecutableSources = captureWith Executable (const (pure ()))
 
+-- Note [No-link graph report]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'NoLinkWithGraph' is the production '--make -c' session. It keeps
+-- the executable Main check ('mainModuleNameIs' from the parsed
+-- flags, the same value 'Executable' uses) and still passes '-no-link'.
+-- One 'GHC.depanalE' graph and one 'Make.load'' cover both an ordinary
+-- chain and an hs-boot cycle; upsweep already linearises the cycle, so
+-- there is no second load and no fabricated Linking step or total.
+-- On success the callback runs once. Each 'HsSrcFile' is reported
+-- from that graph, never its '.hs-boot' twin: the source path GHC
+-- recorded, the module name (the name STG capture stores), and the
+-- transitive 'HsSrcFile' dependencies. 'mgReachableLoop' is the loop
+-- graph 'getLinkDeps' uses; 'allReachable' omits the root, so the
+-- module name is added in front.
+-- Object, interface and temp paths stay in the scratch session. Only
+-- the batch messager sees locations rebuilt by 'mkHomeModLocation',
+-- with the user object directory or with none (object beside the
+-- source, '.o-boot' for a boot file).
 data CaptureMode
   = Library
   | Executable
   | ExecutableWithGraph (Maybe FilePath -> [FilePath] -> IO () -> IO ())
+  | NoLinkWithGraph (Maybe FilePath) ([(FilePath, String, [String])] -> IO ())
 
 -- Note [Flag-parse GhcExceptions are reported, not refused]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -253,6 +278,8 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
               Library -> mkModuleName ":Main"
               Executable -> mainModuleNameIs df1
               ExecutableWithGraph _ -> mainModuleNameIs df1
+              -- See Note [No-link graph report].
+              NoLinkWithGraph _ _ -> mainModuleNameIs df1
           , objectDir = Just objDir
           , hiDir = Just hiDirS
           -- T23492: with ide info requested GHC writes the real
@@ -281,7 +308,16 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
     -- see Note [Upstream runner flags (flags43)] in GhcdMain.
     installCaptureHook optArg (filter isFrontendFlag flags) foreignRows pending failures
     messager <- batchMessager
-    (depErrs, graph0) <- G.depanalE mkUnknownDiagnostic (Just messager) [] False
+    -- See Note [No-link graph report]. Depanal and the upsweep share
+    -- this messager so a boot cycle is not printed from scratch paths.
+    let logMessager = case mode of
+          NoLinkWithGraph userOdir _ ->
+            \env idx recomp node ->
+              messager env idx recomp (projectObjectPath userOdir env node)
+          Library -> messager
+          Executable -> messager
+          ExecutableWithGraph _ -> messager
+    (depErrs, graph0) <- G.depanalE mkUnknownDiagnostic (Just logMessager) [] False
     graph <- either (liftIO . ioError . userError) pure (spliceGraph graph0)
     -- Note [Implicit-output link progress in capture]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -297,13 +333,18 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           _ <- hsc_home_unit_maybe session0
           mgLookupModule graph (mainModIs (hsc_HUE session0))
     linkTotalRef <- liftIO (newIORef (0 :: Int))
+    -- NoLinkWithGraph does not reserve a link step: '-c' prints the
+    -- module total 'Make.load'' computed, including boot nodes.
     let loadMessager = case mode of
           ExecutableWithGraph _
             | Just _ <- mainSummary ->
                 \env idx recomp node -> do
                   writeIORef linkTotalRef (snd idx + 1)
                   messager env (fst idx, snd idx + 1) recomp node
-          _ -> messager
+          NoLinkWithGraph _ _ -> logMessager
+          Library -> messager
+          Executable -> messager
+          ExecutableWithGraph _ -> messager
     res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just loadMessager) graph
     unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
     -- Note [Implicit output follows the pinned module graph]
@@ -312,6 +353,14 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
     -- module and the main source need not be an explicit root. Pass
     -- all source locations to the output guard, including dependencies
     -- and boot files. Keep paths out of serialized, replayable MSTG.
+    held <- liftIO (readIORef pending)
+    failed <- liftIO (readIORef failures)
+    let required =
+          [ moduleNameString (ms_mod_name ms)
+          | ms <- mgModSummaries graph
+          , ms_hsc_src ms == HsSrcFile
+          ]
+        payload = (res, held, failed, required)
     case mode of
       Library -> pure ()
       Executable -> pure ()
@@ -336,14 +385,13 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
             announce = messager session (total, total) (NeedsRecompile MustCompile)
                          (LinkNode deps (homeUnitId_ active))
         liftIO (report mainPath graphPaths announce)
-    held <- liftIO (readIORef pending)
-    failed <- liftIO (readIORef failures)
-    let required =
-          [ moduleNameString (ms_mod_name ms)
-          | ms <- mgModSummaries graph
-          , ms_hsc_src ms == HsSrcFile
-          ]
-    pure (res, held, failed, required)
+      -- See Note [No-link graph report]. Same graph 'Make.load'' just
+      -- used; skip the callback when capture will refuse.
+      NoLinkWithGraph _ report
+        | Right _ <- finishCapture (Right payload) ->
+            liftIO (report (sourceGraphReport graph))
+      NoLinkWithGraph _ _ -> pure ()
+    pure payload
     ) :: IO (Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])], [String]))
   -- See Note [Flag-parse GhcExceptions are reported, not refused].
   case outcome of
@@ -880,6 +928,49 @@ installCaptureHook optArg opts foreignRows pending failures =
                 Left errs -> record failures (name, map lintText errs)
                 Right checked -> record pending (name, checked)
       pure (if stgToCmmOmitIfPragmas cfg then mkNameEnv [] else stgLFInfos (stgToCmmPlatform cfg) binds)
+
+-- | HsSrcFile rows of one depanal graph. See Note [No-link graph report].
+sourceGraphReport :: ModuleGraph -> [(FilePath, String, [String])]
+sourceGraphReport graph =
+  [ (path, name, name : filter (/= name) (hsSrcNames below))
+  | ms <- mgModSummaries graph
+  , ms_hsc_src ms == HsSrcFile
+  , Just path <- [ml_hs_file (ms_location ms)]
+  , let name = moduleNameString (ms_mod_name ms)
+        below = mgReachableLoop graph [NodeKey_Module (msKey ms)]
+  ]
+  where
+    hsSrcNames nodes =
+      [ moduleNameString (moduleName (moduleNodeInfoModule info))
+      | ModuleNode _ info <- nodes
+      , moduleNodeInfoHscSource info == Just HsSrcFile
+      ]
+
+-- | Object paths for the batch messager only. The 'ModSummary' stored
+-- in the graph (and therefore the files GHC writes) is not updated.
+-- 'mkHomeModLocation' is the downsweep helper: no object directory
+-- keeps the source basename, and a user directory uses the module
+-- name. A boot summary gains the '-boot' suffix there.
+projectObjectPath :: Maybe FilePath -> G.HscEnv -> ModuleGraphNode -> ModuleGraphNode
+projectObjectPath userOdir env node@(ModuleNode edges (ModuleNodeCompile ms))
+  | Just src <- ml_hs_file (ms_location ms) =
+      let env' = hscSetActiveUnitId (mgNodeUnitId node) env
+          dflags = hsc_dflags env'
+          (basename, extension) = splitExtension src
+          fopts = (initFinderOpts dflags) { finder_objectDir = fmap unsafeEncodeUtf userOdir }
+          projected = mkHomeModLocation fopts (ms_mod_name ms)
+                        (unsafeEncodeUtf basename) (unsafeEncodeUtf extension)
+                        (ms_hsc_src ms)
+          loc = (ms_location ms)
+            { ml_obj_file_ospath = ml_obj_file_ospath projected
+            , ml_dyn_obj_file_ospath = ml_dyn_obj_file_ospath projected
+            }
+      in ModuleNode edges (ModuleNodeCompile (ms { ms_location = loc }))
+  | otherwise = node
+projectObjectPath _ _ node@(ModuleNode _ ModuleNodeFixed{}) = node
+projectObjectPath _ _ node@(InstantiationNode _ _) = node
+projectObjectPath _ _ node@(LinkNode _ _) = node
+projectObjectPath _ _ node@(UnitNode _ _) = node
 
 -- | The batch progress messager 'G.load' uses.
 batchMessager :: G.Ghc Messager

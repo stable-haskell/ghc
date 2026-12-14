@@ -106,6 +106,18 @@ glued spellings (``--no-hs-main``, ``-no-hs-main=x``) refuse as
 unsupported.  The checked-C companion path is unchanged: a ``.c``
 root never reaches this lane.
 
+Explicit ``--make`` with no ``-o`` (and no ``--entry`` / ``-main-is``)
+still synthesizes ``-c`` and no entry.  Stock ``ghc --make`` is
+verbosity 1 (the ``[N of M] Compiling`` herald).  Capture starts
+at ``-v0``, so that synthesized ``-c`` would stay quiet.  When
+the input named ``--make``, the lane is not ``-fno-code``, and
+the user passed no ``-v`` / ``-v0`` / ``-v1`` / ``-v2`` / ``-v3``,
+one ``-v1`` is inserted immediately after the synthesized ``-c``
+and before forwarded flags.  A direct ``-c``, an explicit user
+level (last level wins, including ``-v0``), the link /
+``--entry`` lane, and ``-fno-code`` are unchanged: no second
+``-v1`` is added, and a user level is never overridden.
+
 The one non-``--make`` production shape is the Backpack
 typecheck-only door (see ``_production_backpack_argv``): it rides
 the same production prefix (boot jar validated above and
@@ -941,7 +953,11 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     outside ``-c``, mirroring the old SourceDriver rule that
     ``--make`` without ``-o`` is compile-only) gets ``--entry main``;
     compile-only gets ``-c`` and no entry, so GhcdMain stays in
-    library mode.  An explicit ``-o`` is re-emitted verbatim as the
+    library mode.  Explicit ``--make`` that takes this synthesized
+    ``-c`` (no user ``-c``, no ``-fno-code``, no user verbosity)
+    also gets one ``-v1`` ahead of the forwarded flags, so
+    capture's ``-v0`` does not hide stock ``--make`` progress.
+    An explicit ``-o`` is re-emitted verbatim as the
     exact upstream executable path.  A link lane with no ``-o`` and
     no ``-odir``/``--out-dir`` instead gets the private
     ``--testsuite-implicit-output`` trigger (see the module
@@ -995,6 +1011,7 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     code_mode = None  # last of "-fobject-code" / byte-code selectors
     byte_token = None
     seen_make = False
+    seen_verbosity = False
     seen_main_is = False
     main_is_value = None
     seen_this_unit_id = False
@@ -1246,7 +1263,9 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             # levels; -v1 is evidenced by T20030_test6's Compiling
             # golden.  -v4/-v5 mean -ddump-most/-ddump-all (Cmm/asm
             # dumps with no capture phase here) and stay refused, as
-            # do glued forms (-v00, -v=1, -v1x).
+            # do glued forms (-v00, -v=1, -v1x).  Any user level
+            # suppresses the synthesized default -v1 below.
+            seen_verbosity = True
             preserved.append(token)
         elif token == "-w":
             # Exact spelling only: forwarded verbatim in argv order
@@ -1401,5 +1420,15 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     if link:
         result += ["--entry", "main"]
     elif not compile_only:
+        # Explicit --make with no -o stays compile-only. Stock
+        # ghc --make is verbosity 1; capture's leading -v0 would
+        # hide the Compiling herald. One -v1, only when the user
+        # named --make, passed no -c and no -v level, and this is
+        # not -fno-code. It sits ahead of forwarded flags, so it
+        # cannot override a user level (none is present) and it
+        # is not a second copy of a level the user already gave.
+        # Direct -c and the link lane add nothing.
         result.append("-c")
+        if seen_make and not no_code and not seen_verbosity:
+            result.append("-v1")
     return result + preserved

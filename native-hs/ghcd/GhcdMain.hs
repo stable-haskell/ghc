@@ -2527,6 +2527,19 @@ captureSourcesImpl _onLoadFailure graphCb cfg _paths
       pure (Left "capture: testsuite implicit output needs a graph callback (internal)")
 #if __GLASGOW_HASKELL__ >= 914
 captureSourcesImpl onLoadFailure graphCb cfg paths = do
+  -- See Note [Goal 0037 testsuite implicit executable output]:
+  -- the implicit lane behaves exactly like Executable, plus
+  -- the graph callback (present here by the impl guard above).
+  let mode = case (ccTestsuiteImplicitOutput cfg, graphCb) of
+               (True, Just cb) -> ExecutableWithGraph cb
+               _ | ccCheckMain cfg || (ccBootJar cfg /= Nothing && not (ccBootArchive cfg)) ->
+                   Executable
+                 | otherwise -> Library
+  capturePinnedSources mode onLoadFailure cfg paths
+
+capturePinnedSources :: CaptureMode -> (Maybe String -> IO ()) -> CompileCfg
+                     -> [FilePath] -> IO (Either String [MstgModule])
+capturePinnedSources mode onLoadFailure cfg paths = do
   libdir <- libdirCandidates >>= pickLibdir >>= canonPath
   let dirs = dedupDirs (ccIncludeDirs cfg ++ map takeDirectory paths ++ ["."])
       pkgFlags = concatMap (\db -> ["-package-db", db]) (ccPkgDbs cfg)
@@ -2546,14 +2559,6 @@ captureSourcesImpl onLoadFailure graphCb cfg paths = do
         Nothing -> []
         Just v -> ["-this-unit-id", v]
       flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags ++ thisUnitFlags
-      -- See Note [Goal 0037 testsuite implicit executable output]:
-      -- the implicit lane behaves exactly like Executable, plus
-      -- the graph callback (present here by the impl guard above).
-      mode = case (ccTestsuiteImplicitOutput cfg, graphCb) of
-               (True, Just cb) -> ExecutableWithGraph cb
-               _ | ccCheckMain cfg || (ccBootJar cfg /= Nothing && not (ccBootArchive cfg)) ->
-                   Executable
-                 | otherwise -> Library
   -- See Note [Already reported load failures] in GHC.Driver.MstgCapture
   -- and Note [Warm daemon capture stays in-process] above.
   captureWith mode onLoadFailure libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
@@ -4173,6 +4178,16 @@ makeMain mroot raw = do
       ms <- loadBootJarIndex (ccBootJar cfg)
       pure (ms, Nothing)
   let searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory hsInputs ++ ["."])
+  -- See Note [Production --make -c single load].
+  if bootLibMode
+    then makeProductionNoLink abi mcfg cfg targets hsInputs mBoot
+    else makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC searchDirs
+
+-- | Link and non-production --make keep the scanned module graph.
+makeGraphMain :: Bool -> RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget] -> [FilePath]
+              -> Maybe [LM.Manifest] -> Maybe ProductionJarSnapshot -> Maybe CheckedCBinding
+              -> [FilePath] -> IO ()
+makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC searchDirs = do
   discovered <- discoverMakeGraph searchDirs hsInputs
   (topo, byName) <- eitherOrRefuse discovered
   rootNames <- rootModuleNames hsInputs
@@ -4294,13 +4309,238 @@ dedupCanonicalRoots ps = go [] ps
       more <- go (canon : seen) rest
       pure $ if canon `elem` seen then more else p : more
 
--- | @-c@ routing: refuse conflicting\/stdout shapes up front, create
--- @--out-dir@ once, then compile each root over its closure.
-makeCompileOnlyMain :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget] -> TargetProfile
-                    -> [ModInfo] -> Map.Map String ModInfo -> [String] -> Maybe [LM.Manifest] -> IO ()
-makeCompileOnlyMain abi mcfg cfg targets prof topo byName rootNames mBoot = do
+-- Note [Production --make -c single load]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @--make -c --target=jvm --rts-abi=production --boot-jar@ loads
+-- every argv Haskell root in one pinned capture. 'NoLinkWithGraph'
+-- keeps Executable's main check, does not link, and uses the user
+-- object directory only for progress text. The report lists each
+-- HsSrcFile's real path, its module name (the captured 'mstgName'),
+-- and the transitive home names from 'mgReachableLoop', including
+-- itself. Argv roots match that report by canonical file identity.
+-- Each root's archive contains exactly those modules. Hint text
+-- supplies per-module '.hi' binders only; the module name comes
+-- from the graph. Scanned imports are not the graph, and a root's
+-- filename is not its module name.
+#if __GLASGOW_HASKELL__ >= 914
+makeProductionNoLink
+  :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget]
+  -> [FilePath] -> Maybe [LM.Manifest] -> IO ()
+makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
   when (abi == RtsAbiProduction && TargetJvmJar `notElem` targets)
     (refuseBackend "--rts-abi=production requires a JVM target" >> exitFailure)
+  checkCompileOnlyShape (length hsInputs) cfg targets
+  when (null hsInputs)
+    (refuseBackend "make: no input sources (want .hs/.lhs roots)" >> exitFailure)
+  idents <- mapM canonFileIdent hsInputs >>= eitherOrRefuse . sequence
+  case firstSame sameRoot idents of
+    Just ((p1, _, _), (p2, _, _)) ->
+      refuseBackend ("make: duplicate root " ++ p1 ++ " and " ++ p2
+                     ++ " are the same file") >> exitFailure
+    Nothing -> pure ()
+  ms <- case mBoot of
+    Just manifests -> pure manifests
+    Nothing -> refuseBackend "make: --boot-jar index missing" >> exitFailure
+  reported <- newIORef (Nothing :: Maybe (Either String [(FilePath, String, [String])]))
+  let report rows = do
+        prev <- readIORef reported
+        writeIORef reported $ Just $ case prev of
+          Nothing -> Right rows
+          Just _ -> Left "make: module graph reported more than once (fail closed)"
+  let rootCfg = cfg { ccIncludeDirs = mkDirsRev mcfg }
+  modules <- capturePinnedSources (NoLinkWithGraph (ccObjDir cfg) report)
+               cliCaptureAbort rootCfg hsInputs >>= eitherOrRefuse
+  got <- readIORef reported
+  rows <- case got of
+    Just (Right rs) -> pure rs
+    Just (Left why) -> eitherOrRefuse (Left why)
+    Nothing -> eitherOrRefuse (Left "make: module graph was never reported (fail closed)")
+  matched <- matchNoLinkRoots idents rows >>= eitherOrRefuse
+  named <- eitherOrRefuse (buildNamed modules)
+  eitherOrRefuse (sameNameSet rows named)
+  plans <- eitherOrRefuse (traverse (selectNoLinkClosure named) matched)
+  eitherOrRefuse (exactRootClosures plans named)
+  guardDistinctOutputs cfg targets rows (map fst plans)
+  built <- mapM (compileNoLinkJar ms) plans
+  mapM_ (\(_, jar) -> eitherOrRefuse (verifyArtifact TargetJvmJar jar)) built
+  infos <- if ccDumpHi cfg || ccHiDir cfg /= Nothing
+    then mapM (\(p, n, _) -> ModInfo n p [] <$> (hintBinders p >>= eitherOrRefuse)) rows
+    else pure []
+  createCompileOnlyDir cfg
+  emitMakeHiFiles cfg (makeUnitOf modules) infos
+  emitDumpMstg cfg modules
+  mapM_ (writeNoLinkArtifacts cfg targets) built
+
+compileNoLinkJar :: [LM.Manifest] -> (FilePath, [MstgModule]) -> IO (FilePath, B.ByteString)
+compileNoLinkJar ms (src, mods) = do
+  jar <- compileJvmArchiveWith ms mods >>= eitherOrRefuse
+  pure (src, jar)
+
+hintBinders :: FilePath -> IO (Either String [String])
+hintBinders path = do
+  r <- try (B.readFile path) :: IO (Either SomeException B.ByteString)
+  pure $ case r of
+    Left e -> Left ("make: cannot read " ++ path ++ ": " ++ show e)
+    Right bs -> Right (topBindersOf (map unBird (lines (sourceHintText bs))))
+
+writeNoLinkArtifacts :: CompileCfg -> [MultiTarget] -> (FilePath, B.ByteString) -> IO ()
+writeNoLinkArtifacts cfg targets (src, jar) =
+  mapM_ (`writeFileChecked` jar) (plannedOutputs cfg targets src)
+
+canonFileIdent :: FilePath -> IO (Either String (FilePath, FilePath, FileStatus))
+canonFileIdent orig = do
+  r <- try (canonicalizePath orig) :: IO (Either SomeException FilePath)
+  case r of
+    Left e -> pure (Left ("make: cannot resolve " ++ orig ++ ": " ++ show e))
+    Right canon -> do
+      s <- try (getFileStatus canon) :: IO (Either SomeException FileStatus)
+      pure $ case s of
+        Left e -> Left ("make: cannot stat " ++ canon ++ ": " ++ show e)
+        Right st -> Right (orig, canon, st)
+
+sameRoot :: (FilePath, FilePath, FileStatus) -> (FilePath, FilePath, FileStatus) -> Bool
+sameRoot (_, c1, s1) (_, c2, s2) =
+  c1 == c2 || (deviceID s1 == deviceID s2 && fileID s1 == fileID s2)
+
+matchNoLinkRoots
+  :: [(FilePath, FilePath, FileStatus)]
+  -> [(FilePath, String, [String])]
+  -> IO (Either String [(FilePath, String, [String])])
+matchNoLinkRoots argv rows = do
+  tagged <- mapM tag rows
+  pure $ do
+    known <- sequence tagged
+    case firstSame sameTagged known of
+      Just ((p1, _, _, _), (p2, _, _, _)) ->
+        Left ("make: ambiguous graph source " ++ p1 ++ " and " ++ p2)
+      Nothing -> traverse (pick known) argv
+  where
+    tag (p, n, ds) = do
+      ident <- canonFileIdent p
+      pure $ case ident of
+        Left e -> Left e
+        Right (_, canon, st) -> Right (p, canon, st, (p, n, ds))
+    sameTagged (_, c1, s1, _) (_, c2, s2, _) = sameRoot ("", c1, s1) ("", c2, s2)
+    pick known (orig, canon, st) =
+      case [row | (_, c2, s2, row) <- known
+                , sameRoot (orig, canon, st) ("", c2, s2)] of
+        [row] -> Right row
+        [] -> Left ("make: root " ++ orig ++ " is not a reported source")
+        (_:_:_) -> Left ("make: ambiguous root " ++ orig)
+
+buildNamed :: [MstgModule] -> Either String (Map.Map String MstgModule)
+buildNamed = go Map.empty
+  where
+    go acc [] = Right acc
+    go acc (mm : more) =
+      let n = mstgName mm
+      in if null n
+           then Left "make: captured module has an empty mstgName"
+           else case Map.lookup n acc of
+             Just _ -> Left ("make: ambiguous captured module " ++ n)
+             Nothing -> go (Map.insert n mm acc) more
+
+sameNameSet
+  :: [(FilePath, String, [String])] -> Map.Map String MstgModule -> Either String ()
+sameNameSet rows named
+  | Just dup <- duplicateOf [name | (_, name, _) <- rows] =
+      Left ("make: ambiguous graph module " ++ dup)
+  | Map.keysSet named /= Set.fromList [name | (_, name, _) <- rows] =
+      Left "make: captured modules are not the reported home graph"
+  | otherwise = Right ()
+
+selectNoLinkClosure
+  :: Map.Map String MstgModule
+  -> (FilePath, String, [String])
+  -> Either String (FilePath, [MstgModule])
+selectNoLinkClosure named (src, modN, deps)
+  | null modN = Left "make: graph report has an empty module name"
+  | modN `notElem` deps =
+      Left ("make: graph module " ++ modN ++ " is missing from its own closure")
+  | Just dup <- duplicateOf deps =
+      Left ("make: duplicate dependency " ++ dup ++ " in closure of " ++ modN)
+  | otherwise = fmap ((,) src) (traverse resolve deps)
+  where
+    resolve name = case Map.lookup name named of
+      Just mm
+        | mstgName mm == name -> Right mm
+        | otherwise ->
+            Left ("make: graph module " ++ name ++ " does not equal mstgName " ++ mstgName mm)
+      Nothing -> Left ("make: graph module " ++ name ++ " is not a captured home module")
+
+exactRootClosures
+  :: [(FilePath, [MstgModule])] -> Map.Map String MstgModule -> Either String ()
+exactRootClosures plans named
+  | Set.fromList [mstgName mm | (_, mods) <- plans, mm <- mods] == Map.keysSet named = Right ()
+  | otherwise = Left "make: reported home modules are not the exact root closures"
+
+-- | Artifact stem is the source filename, never the module name.
+plannedOutputs :: CompileCfg -> [MultiTarget] -> FilePath -> [FilePath]
+plannedOutputs cfg targets src =
+  let stem = case ccStem cfg of
+        Just s -> s
+        Nothing -> takeBaseName src
+      mains = map (compileOnlyPath cfg stem) targets
+  in if ccDynamicToo cfg then mains ++ map (++ dynamicTooSuffix) mains else mains
+
+guardDistinctOutputs
+  :: CompileCfg -> [MultiTarget] -> [(FilePath, String, [String])] -> [FilePath] -> IO ()
+guardDistinctOutputs cfg targets rows srcs = do
+  let interfaces = case ccHiDir cfg of
+        Nothing -> []
+        Just dir -> [dir </> (map (\c -> if c == '.' then '/' else c) n ++ ".hi")
+                    | (_, n, _) <- rows]
+      paths = concatMap (plannedOutputs cfg targets) srcs ++ interfaces
+  sources <- mapM (\(p, _, _) -> canonFileIdent p >>= eitherOrRefuse) rows
+  dests <- mapM checkDest paths
+  case duplicateOf (map fst dests) of
+    Just p -> refuseBackend ("make: output collision " ++ p) >> exitFailure
+    Nothing -> pure ()
+  let existing = [(p, p, st) | (p, Just st) <- dests]
+  case firstSame sameRoot (existing ++ sources) of
+    Just ((p, _, _), (q, _, _)) ->
+      refuseBackend ("make: output collision " ++ p ++ " and " ++ q) >> exitFailure
+    Nothing -> pure ()
+  where
+    checkDest p = do
+      canon <- canonStrictPath p
+      found <- try (getSymbolicLinkStatus p) :: IO (Either IOException FileStatus)
+      case found of
+        Left e | isDoesNotExistError e -> pure (canon, Nothing)
+               | otherwise -> refuseBackend ("make: cannot inspect " ++ p ++ ": " ++ show e) >> exitFailure
+        Right st | isRegularFile st -> pure (canon, Just st)
+                 | otherwise -> refuseBackend ("make: output is not a regular file " ++ p) >> exitFailure
+
+duplicateOf :: Eq a => [a] -> Maybe a
+duplicateOf = go []
+  where
+    go _seen [] = Nothing
+    go seen (x : xs)
+      | x `elem` seen = Just x
+      | otherwise = go (x : seen) xs
+
+firstSame :: (a -> a -> Bool) -> [a] -> Maybe (a, a)
+firstSame eq = go []
+  where
+    go _seen [] = Nothing
+    go seen (y : ys) =
+      case [z | z <- seen, eq y z] of
+        (z : _) -> Just (z, y)
+        [] -> go (y : seen) ys
+#else
+makeProductionNoLink
+  :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget]
+  -> [FilePath] -> Maybe [LM.Manifest] -> IO ()
+makeProductionNoLink _abi _mcfg _cfg _targets _hsInputs _mBoot =
+  refuseBackend "production --make -c --boot-jar needs the pinned GHC 9.14 frontend (capture unavailable)"
+    >> exitFailure
+#endif
+
+-- | Output-shape refusals counted on argv roots, before any write.
+checkCompileOnlyShape :: Int -> CompileCfg -> [MultiTarget] -> IO ()
+checkCompileOnlyShape nRoots cfg targets = do
+  when (null targets)
+    (refuseBackend "make: no targets selected" >> exitFailure)
   case (ccOut cfg, ccOutDir cfg, ccObjDir cfg) of
     (Just _out, Just _dir, _od) ->
       refuseBackend "make: at most one of -o and --out-dir" >> exitFailure
@@ -4311,22 +4551,39 @@ makeCompileOnlyMain abi mcfg cfg targets prof topo byName rootNames mBoot = do
     (Just "-", _dir, _od) ->
       refuseBackend "make: -c refuses -o - (compile-only never writes stdout)" >> exitFailure
     (Just _out, Nothing, Nothing)
-      | length rootNames /= 1 || length targets /= 1 ->
+      | nRoots /= 1 || length targets /= 1 ->
           refuseBackend "make: -c -o needs exactly one root and one --target"
             >> exitFailure
-    _any -> pure ()
+    _shape -> pure ()
   case ccStem cfg of
     Just _s
-      | length rootNames > 1 ->
+      | nRoots > 1 ->
           refuseBackend "make: --stem with -c needs exactly one root" >> exitFailure
-    _any -> pure ()
-  case (case ccOutDir cfg of Just d -> Just d; Nothing -> ccObjDir cfg) of
+    _stem -> pure ()
+
+createCompileOnlyDir :: CompileCfg -> IO ()
+createCompileOnlyDir cfg = do
+  let mDir = case ccOutDir cfg of
+        Just d -> Just d
+        Nothing -> ccObjDir cfg
+  case mDir of
     Nothing -> pure ()
     Just dir -> do
       r <- try (createDirectoryIfMissing True dir) :: IO (Either SomeException ())
       case r of
-        Left e -> refuseBackend ("make: cannot create --out-dir " ++ dir ++ ": " ++ show e) >> exitFailure
+        Left e ->
+          refuseBackend ("make: cannot create --out-dir " ++ dir ++ ": " ++ show e) >> exitFailure
         Right () -> pure ()
+
+-- | @-c@ routing: refuse conflicting\/stdout shapes up front, create
+-- @--out-dir@ once, then compile each root over its closure.
+makeCompileOnlyMain :: RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget] -> TargetProfile
+                    -> [ModInfo] -> Map.Map String ModInfo -> [String] -> Maybe [LM.Manifest] -> IO ()
+makeCompileOnlyMain abi mcfg cfg targets prof topo byName rootNames mBoot = do
+  when (abi == RtsAbiProduction && TargetJvmJar `notElem` targets)
+    (refuseBackend "--rts-abi=production requires a JVM target" >> exitFailure)
+  checkCompileOnlyShape (length rootNames) cfg targets
+  createCompileOnlyDir cfg
   mapM_ (compileRoot abi mcfg cfg targets prof topo byName mBoot) rootNames
 
 -- Note [Main in separate compilation]
