@@ -82,3 +82,21 @@ class GraphOutput269(InstalledCompilerFixture):
                 self.assertEqual((work / "Lib.hs").read_bytes(), LIB)
                 self.assertEqual((work / "App.hs").read_bytes(), APP)
                 self.assertFalse((work / "missing").exists())
+
+    def test_regression_short_alias_of_absolute_working_directory(self):
+        # Model /tmp versus /private/tmp even when TMPDIR is canonical.
+        work = self.sources("nested/actual")
+        alias = self.cwd / "short"
+        alias.symlink_to(work, target_is_directory=True)
+        unrelated = self.cwd / "unrelated"
+        unrelated.write_bytes(b"unchanged")
+        dest = work / "App"
+        dest.symlink_to(unrelated)
+        arg = str(alias / "App.hs")
+        failed = self.launch(work, [arg])
+        self.assertEqual(unrelated.read_bytes(), b"unchanged")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(b"symbolic link", failed.stderr)
+        self.assertTrue(dest.is_symlink())
+        dest.unlink()
+        self.check_jar(self.launch(work, [arg]), dest)

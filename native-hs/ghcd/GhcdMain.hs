@@ -87,7 +87,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Monad (when)
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, SomeException, try)
+import Control.Exception (IOException, SomeException, bracketOnError, try)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper, ord)
 import Data.Bits (xor)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sort, stripPrefix)
@@ -95,7 +95,7 @@ import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sor
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
 import Data.Maybe (isNothing)
-import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, removeFile, renameFile)
 import System.Environment (getArgs, getExecutablePath, lookupEnv)
 import GHC.ResponseFile (expandResponse)
 import GHC.Clock (getMonotonicTimeNSec)
@@ -104,7 +104,7 @@ import qualified System.Info as SI
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
                   hGetLine, hPutStrLn, hSetBinaryMode, hSetBuffering,
-                  isEOF, stdin, stdout, stderr, hPutStr)
+                  isEOF, stdin, stdout, stderr, hPutStr, hClose, openBinaryTempFile)
 
 import GHC.Version (cProjectVersion)
 #if __GLASGOW_HASKELL__ >= 914
@@ -117,7 +117,8 @@ import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (isAbsolute)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import System.Posix.Files (FileStatus, deviceID, fileID, getFileStatus, getSymbolicLinkStatus, isSymbolicLink)
+import System.Posix.Files (FileStatus, deviceID, fileID, getFileStatus, getSymbolicLinkStatus, isRegularFile, isSymbolicLink)
+import System.IO.Error (isDoesNotExistError)
 import System.Posix.Temp (mkdtemp)
 import qualified System.Process as Process
 import qualified GhcJvm.Frontend.Driver as FrontendDriver
@@ -2618,11 +2619,16 @@ firstSymlinkComponent base comps = go base comps
     go _prefix [] = pure Nothing
     go prefix (c : cs) = do
       let p = prefix </> c
-      r <- try (getSymbolicLinkStatus p) :: IO (Either SomeException FileStatus)
+      r <- try (getSymbolicLinkStatus p) :: IO (Either IOException FileStatus)
       case r of
-        Left _e -> pure Nothing
+        Left err
+          | null cs && isDoesNotExistError err -> pure Nothing
+          | otherwise -> refuseBackend ("--testsuite-implicit-output: cannot inspect " ++ p
+                                         ++ ": " ++ show err) >> exitFailure
         Right st
           | isSymbolicLink st -> pure (Just p)
+          | null cs && not (isRegularFile st) ->
+              refuseBackend ("--testsuite-implicit-output: not a regular file: " ++ p) >> exitFailure
           | otherwise -> go p cs
 -- | Name and guard the implicit output from the reported graph.
 -- Refuses (no writes by the caller yet) on every unsafe shape
@@ -2650,10 +2656,17 @@ resolveTestsuiteImplicitOutput mGraph = do
       parent = takeDirectory absStem
       base = takeFileName absStem
   canonParent <- canonStrictPath parent
-  when (not (splitDirectories canonCwd `isPrefixOf` splitDirectories canonParent))
-    (refuseBackend "--testsuite-implicit-output: implicit output escapes the working directory (fail closed)" >> exitFailure)
-  let relComps = drop (length (splitDirectories canonCwd)) (splitDirectories absStem)
-  linked <- firstSymlinkComponent canonCwd relComps
+  -- A spelling such as /tmp/x need not have as many components as
+  -- /private/tmp/x. Strip only a proved prefix. Inspect the actual
+  -- destination leaf even when the caller used a different alias.
+  let belowCwd = stripPrefix (splitDirectories canonCwd) . splitDirectories
+  relativeParent <- case belowCwd canonParent of
+    Nothing -> refuseBackend "--testsuite-implicit-output: implicit output escapes the working directory (fail closed)" >> exitFailure
+    Just components -> pure components
+  let lexicalParent = case belowCwd parent of
+        Just components -> components
+        Nothing -> relativeParent
+  linked <- firstSymlinkComponent canonCwd (lexicalParent ++ [base])
   case linked of
     Just p ->
       refuseBackend ("--testsuite-implicit-output: implicit output would follow a symbolic link: " ++ p) >> exitFailure
@@ -3354,6 +3367,20 @@ writeFileChecked path bytes = do
     Left e -> refuseBackend ("compile: cannot write " ++ path ++ ": " ++ show e) >> exitFailure
     Right () -> pure ()
 
+-- | See Note [Goal 0037 testsuite implicit executable output].
+-- Publish a complete JAR in its checked directory. Replacing the leaf
+-- avoids following a link substituted while the module was compiled.
+publishImplicitJar :: FilePath -> B.ByteString -> IO ()
+publishImplicitJar dest bytes = do
+  let discard (tmp, h) = do
+        _ <- try (hClose h) :: IO (Either IOException ())
+        removeFile tmp
+      publish (tmp, h) = B.hPut h bytes >> hClose h >> renameFile tmp dest
+  result <- try (bracketOnError (openBinaryTempFile (takeDirectory dest) ".ghc-jar") discard publish)
+  case result of
+    Left err -> refuseBackend ("compile: cannot publish " ++ dest ++ ": " ++ show (err :: IOException)) >> exitFailure
+    Right () -> pure ()
+
 -- | Magic gate before writing artifacts. 'verifyArtifactMagic' has no
 -- PE case (its fallback demands ELF), so PE is checked here as MZ;
 -- the emitter already structurally verified it ('verifyPeWithGot').
@@ -3380,7 +3407,9 @@ emitArtifacts cfg arts
                    then refuseBackend "compile: -dynamic-too cannot write a dynamic companion to stdout (-o -)" >> exitFailure
                    else writeBytesStdout bytes
             else do
-              writeFileChecked out bytes
+              if ccTestsuiteImplicitOutput cfg
+                then publishImplicitJar out bytes
+                else writeFileChecked out bytes
               if ccDynamicToo cfg
                 then writeFileChecked (out ++ dynamicTooSuffix) bytes
                 else pure ()
@@ -3558,7 +3587,7 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
         -- this-unit identity, Haskell sources only (never -c,
         -- serialized, stdin or checked-C roots).
         | ccTestsuiteImplicitOutput (mkCfg cfg)
-          && (mkCompileOnly cfg || not (mkEntrySet cfg)
+          && (mkCompileOnly cfg || ccDynamicToo (mkCfg cfg) || not (mkEntrySet cfg)
               || ccEntry (mkCfg cfg) /= "main"
               || ccOut (mkCfg cfg) /= Nothing
               || ccOutDir (mkCfg cfg) /= Nothing
