@@ -61,14 +61,14 @@ sendMessage i m = withLock i $ callInterpProcess (instProcess i) m
 sendMessageDelayedResponse :: ExtInterpInstance d -> Message a -> IO (DelayedResponse a)
 sendMessageDelayedResponse i m = do
   lock i
-  writeInterpProcess (instProcess i) (putMessage m)
+  writeInterpProcess (instProcess i) (putMessage m) `onException` unlock i
   pure DelayedResponse
 
 -- | Expect a delayed result to be received now
 receiveDelayedResponse :: Binary a => ExtInterpInstance d -> DelayedResponse a -> IO a
 receiveDelayedResponse i DelayedResponse = do
   ensureLocked i
-  r <- readInterpProcess (instProcess i) get
+  r <- readInterpProcess (instProcess i) get `onException` unlock i
   unlock i
   pure r
 #endif
@@ -79,11 +79,11 @@ receiveDelayedResponse i DelayedResponse = do
 #if defined(HAVE_INTERPRETER)
 -- | Send any value (requires locked interpreter)
 sendAnyValue :: Binary a => ExtInterpInstance d -> a -> IO ()
-sendAnyValue i m = ensureLocked i >> writeInterpProcess (instProcess i) (put m)
+sendAnyValue i m = ensureLocked i >> writeInterpProcess (instProcess i) (put m) `onException` unlock i
 
 -- | Expect a value to be received (requires locked interpreter)
 receiveAnyValue :: ExtInterpInstance d -> Get a -> IO a
-receiveAnyValue i get = ensureLocked i >> readInterpProcess (instProcess i) get
+receiveAnyValue i get = ensureLocked i >> readInterpProcess (instProcess i) get `onException` unlock i
 
 -- | Wait for a Template Haskell message (requires locked interpreter)
 receiveTHMessage :: ExtInterpInstance d -> IO THMsg
