@@ -152,7 +152,9 @@ captureExecutableSources = captureWith Executable (const (pure ()))
 -- One 'GHC.depanalE' graph and one 'Make.load'' cover both an ordinary
 -- chain and an hs-boot cycle; upsweep already linearises the cycle, so
 -- there is no second load and no fabricated Linking step or total.
--- On success the callback runs once. Each 'HsSrcFile' is reported
+-- On success the callback runs once. Its first argument lists every
+-- source path, including boot files, for output alias checks. Only
+-- the second argument controls archive membership. Each 'HsSrcFile' is reported
 -- from that graph, never its '.hs-boot' twin: the source path GHC
 -- recorded, the module name (the name STG capture stores), and the
 -- transitive 'HsSrcFile' dependencies. 'mgReachableLoop' is the loop
@@ -166,7 +168,7 @@ data CaptureMode
   = Library
   | Executable
   | ExecutableWithGraph (Maybe FilePath -> [FilePath] -> IO () -> IO ())
-  | NoLinkWithGraph (Maybe FilePath) ([(FilePath, String, [String])] -> IO ())
+  | NoLinkWithGraph (Maybe FilePath) ([FilePath] -> [(FilePath, String, [String])] -> IO ())
 
 -- Note [Flag-parse GhcExceptions are reported, not refused]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -370,11 +372,7 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
               _ <- hsc_home_unit_maybe session
               node <- mgLookupModule graph (mainModIs (hsc_HUE session))
               ml_hs_file (moduleNodeInfoLocation node)
-            graphPaths =
-              [ path
-              | ms <- mgModSummaries graph
-              , Just path <- [ml_hs_file (ms_location ms)]
-              ]
+            graphPaths = graphSourcePaths graph
         recordedTotal <- liftIO (readIORef linkTotalRef)
         -- Make.load' has applied guessOutputFile. The same messager
         -- formats the LinkNode with the selected main, unit, verbosity
@@ -389,7 +387,7 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
       -- used; skip the callback when capture will refuse.
       NoLinkWithGraph _ report
         | Right _ <- finishCapture (Right payload) ->
-            liftIO (report (sourceGraphReport graph))
+            liftIO (report (graphSourcePaths graph) (sourceGraphReport graph))
       NoLinkWithGraph _ _ -> pure ()
     pure payload
     ) :: IO (Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])], [String]))
@@ -928,6 +926,14 @@ installCaptureHook optArg opts foreignRows pending failures =
                 Left errs -> record failures (name, map lintText errs)
                 Right checked -> record pending (name, checked)
       pure (if stgToCmmOmitIfPragmas cfg then mkNameEnv [] else stgLFInfos (stgToCmmPlatform cfg) binds)
+
+-- | Include boot sources even though they contribute no archive member.
+graphSourcePaths :: ModuleGraph -> [FilePath]
+graphSourcePaths graph =
+  [ path
+  | ms <- mgModSummaries graph
+  , Just path <- [ml_hs_file (ms_location ms)]
+  ]
 
 -- | HsSrcFile rows of one depanal graph. See Note [No-link graph report].
 sourceGraphReport :: ModuleGraph -> [(FilePath, String, [String])]

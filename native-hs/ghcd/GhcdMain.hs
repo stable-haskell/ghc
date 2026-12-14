@@ -4341,17 +4341,17 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
   ms <- case mBoot of
     Just manifests -> pure manifests
     Nothing -> refuseBackend "make: --boot-jar index missing" >> exitFailure
-  reported <- newIORef (Nothing :: Maybe (Either String [(FilePath, String, [String])]))
-  let report rows = do
+  reported <- newIORef Nothing
+  let report paths rows = do
         prev <- readIORef reported
         writeIORef reported $ Just $ case prev of
-          Nothing -> Right rows
+          Nothing -> Right (paths, rows)
           Just _ -> Left "make: module graph reported more than once (fail closed)"
   let rootCfg = cfg { ccIncludeDirs = mkDirsRev mcfg }
   modules <- capturePinnedSources (NoLinkWithGraph (ccObjDir cfg) report)
                cliCaptureAbort rootCfg hsInputs >>= eitherOrRefuse
   got <- readIORef reported
-  rows <- case got of
+  (sourcePaths, rows) <- case got of
     Just (Right rs) -> pure rs
     Just (Left why) -> eitherOrRefuse (Left why)
     Nothing -> eitherOrRefuse (Left "make: module graph was never reported (fail closed)")
@@ -4360,7 +4360,7 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
   eitherOrRefuse (sameNameSet rows named)
   plans <- eitherOrRefuse (traverse (selectNoLinkClosure named) matched)
   eitherOrRefuse (exactRootClosures plans named)
-  guardDistinctOutputs cfg targets rows (map fst plans)
+  guardDistinctOutputs cfg targets sourcePaths rows (map fst plans)
   built <- mapM (compileNoLinkJar ms) plans
   mapM_ (\(_, jar) -> eitherOrRefuse (verifyArtifact TargetJvmJar jar)) built
   infos <- if ccDumpHi cfg || ccHiDir cfg /= Nothing
@@ -4484,14 +4484,16 @@ plannedOutputs cfg targets src =
   in if ccDynamicToo cfg then mains ++ map (++ dynamicTooSuffix) mains else mains
 
 guardDistinctOutputs
-  :: CompileCfg -> [MultiTarget] -> [(FilePath, String, [String])] -> [FilePath] -> IO ()
-guardDistinctOutputs cfg targets rows srcs = do
+  :: CompileCfg -> [MultiTarget] -> [FilePath] -> [(FilePath, String, [String])] -> [FilePath] -> IO ()
+guardDistinctOutputs cfg targets sourcePaths rows srcs = do
   let interfaces = case ccHiDir cfg of
         Nothing -> []
         Just dir -> [dir </> (map (\c -> if c == '.' then '/' else c) n ++ ".hi")
                     | (_, n, _) <- rows]
       paths = concatMap (plannedOutputs cfg targets) srcs ++ interfaces
-  sources <- mapM (\(p, _, _) -> canonFileIdent p >>= eitherOrRefuse) rows
+  -- See Note [No-link graph report] in GHC.Driver.MstgCapture.
+  -- A boot file has no class, but an output must never replace it.
+  sources <- mapM (\p -> canonFileIdent p >>= eitherOrRefuse) sourcePaths
   dests <- mapM checkDest paths
   case duplicateOf (map fst dests) of
     Just p -> refuseBackend ("make: output collision " ++ p) >> exitFailure

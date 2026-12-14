@@ -79,6 +79,23 @@ class Capture303Triad(InstalledCompilerFixture):
         self.assertTrue((work / "B.jar").is_file())
         self.assertFalse((work / "Widget.jar").exists())
 
+    def test_regression_boot_input_and_hardlink_are_protected(self):
+        for alias in ("direct", "hardlink"):
+            with self.subTest(alias=alias):
+                work = self.cycle(alias)
+                boot = work / "A.hs-boot"
+                out = boot
+                if alias == "hardlink":
+                    out = work / "alias.jar"
+                    out.hardlink_to(boot)
+                before = {p: p.read_bytes() for p in work.iterdir()}
+                proc = self.compile_roots(work, ["-o", out.name, "-hidir", "hi", "B.hs"])
+                self.assertNotEqual(proc.returncode, 0, proc.stderr[-1500:])
+                self.assertIn(b"output collision", proc.stderr)
+                self.assertIn(b"A.hs-boot", proc.stderr)
+                self.assertEqual({p: p.read_bytes() for p in work.iterdir()}, before)
+                self.assert_no_objects(work)
+
     def test_negative_duplicate_file_odir_refuses(self):
         work = self.cwd / "dup"
         (work / "a").mkdir(parents=True)
