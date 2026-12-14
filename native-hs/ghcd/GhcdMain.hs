@@ -32,9 +32,12 @@
 -- > ghc  --dump-mstg - INPUT...  canonical text .mstg of the same module to stdout
 -- > ghc  --emit-mstg - INPUT...  alias of @--dump-mstg -@ (stdout text .mstg)
 -- > ghc  -ddump-mstg INPUT...    same dump-to-stdout text .mstg door
--- > ghc  -ddump-stg-final INPUT...  dump-to-stdout STG FINAL text .mstg door
+-- > ghc  -ddump-stg-final INPUT...  dump-only door: the pinned frontend's
+-- >                         Final STG goes to stderr (or a dump file with
+-- >                         -ddump-to-file); stdout stays empty, no artifact
 -- > ghc  --target=T [-ddump-mstg] [-ddump-stg-final] INPUT...  stderr dumps on
--- >                         the compile doors (like -ddump-hi; see
+-- >                         the compile doors (like -ddump-hi; -ddump-stg-final
+-- >                         rides the real frontend flags; see
 -- >                         Note [W280 -ddump-stg-final / -ddump-mstg parity])
 -- > ghc  --from-mstg - --to-target=T  stdin .bmstg/.mstg stage (UnifiedMstgPhasePipe) to one artifact
 -- > ghc  --from-bmstg - --to-target=T  strict stdin .bmstg stage (BMSTG magic required)
@@ -1750,21 +1753,37 @@ dropPkgTokens (a : rest) = case pkgFlagOf a of
 --
 -- Note [W280 -ddump-stg-final / -ddump-mstg parity]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- Both compile doors (@--target=@ and @--make@\/@-c@, vocabulary in
--- 'GHC.Driver.Daemon') accept the boolean @-ddump-mstg@ and
--- @-ddump-stg-final@: after a successful compile each lowered
--- module's canonical text @.mstg@ goes to stderr, @-ddump-stg-final@
--- under the 'stgFinalHeader' line, so its body is byte-identical to
--- the @-ddump-mstg@ dump of the same modules and neither dump can
--- corrupt the stdout artifact channel or change artifact bytes.
--- Dumps render the modules handed to the pipeline (the final
--- lowered STG\/MSTG units); optimizer passes inside the pipeline do
--- not re-emit. As a first token @-ddump-stg-final@ keeps the
--- stage-pipe dump-to-stdout door (header plus the @-ddump-mstg@
--- stdout body). @=@ forms refuse fail-closed. @--show-iface@ (pair
--- and @=@ forms) round-trips the @-hidir@ files these compiles
--- write. See Note [W280 -ddump-stg-final / -ddump-mstg
--- compile-door parity] in 'GHC.Driver.Daemon'.
+-- @-ddump-mstg@ is this driver's own post-compile dump: on both
+-- compile doors (@--target=@ and @--make@\/@-c@, vocabulary in
+-- 'GHC.Driver.Daemon') each lowered module's canonical text
+-- @.mstg@ goes to stderr after a successful compile.
+-- @-ddump-stg-final@ is NOT ours: it is a real pinned-frontend flag.
+-- Both compile doors forward the canonical single-dash spelling
+-- (once, however often repeated) in 'ccFrontendFlags' through
+-- 'captureSources' into the pinned session's
+-- @parseDynamicFlags@, so upstream @doCodeGen@ emits
+-- @putDumpFileMaybe ... "Final STG:" FormatSTG@ to stderr (or the
+-- @.dump-stg-final@ file under @-ddump-to-file@) exactly once per
+-- compiled module, honouring @-dsuppress-uniques@ and friends via
+-- @initStgPprOpts@, before the capture hook lowers those same
+-- bindings. No post-compile re-emission happens here, so the two
+-- dumps never double-print and neither can corrupt the stdout
+-- artifact channel or change artifact bytes. As a first token
+-- @-ddump-stg-final@ is a dump-only standalone door: the token (and
+-- any sibling 'frontendFlag' tokens, e.g. the @-O@ tier extracted
+-- separately) is forwarded into the capture exactly as on the
+-- compile doors and stdout stays empty -- no fake @.mstg@ body and
+-- no JAR. Serialized inputs and @--to-target@ combinations refuse
+-- fail-closed there (no pinned frontend ever sees them). @=@ forms
+-- refuse fail-closed on every door ('dumpFlagArgRefusal' runs
+-- before any bare-spelling match, and 'frontendFlag' membership is
+-- exact, so @-ddump-stg-finalx@ never aliases either dump).
+-- @--show-iface@ (pair and @=@ forms) round-trips the @-hidir@
+-- files these compiles write. The stage pipes (@--dump-mstg@,
+-- @--dump-bmstg@, @--emit-*@, @--from-mstg@\/@--from-bmstg@) keep
+-- their stdout meanings unchanged. See Note [W280
+-- -ddump-stg-final / -ddump-mstg compile-door parity] in
+-- 'GHC.Driver.Daemon'.
 
 data CompileCfg = CompileCfg
   { ccEntry :: String
@@ -1780,7 +1799,6 @@ data CompileCfg = CompileCfg
   , ccJobs :: Int
   , ccDumpHi :: Bool
   , ccDumpMstg :: Bool
-  , ccDumpStgFinal :: Bool
   , ccDynamicToo :: Bool
   , ccHaddockOpts :: [String]
   , ccIncludeDirs :: [FilePath]
@@ -1794,7 +1812,7 @@ data CompileCfg = CompileCfg
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False False [] [] [] False Nothing False Nothing False Nothing
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False [] [] [] False Nothing False Nothing False Nothing
 
 -- | First ill-formed @-haddock-opts@ operand, if any.
 -- See Note [W278 -dynamic-too/-haddock-opts parity].
@@ -2064,7 +2082,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-ddump-rn", "-ddump-rn-ast", "-ddump-rule-firings"
                           , "-ddump-rule-rewrites", "-ddump-rules", "-ddump-spec"
                           , "-ddump-splices", "-ddump-tc", "-ddump-tc-ast"
-                          , "-ddump-to-file", "-ddump-simpl", "-dsuppress-all", "-dsuppress-uniques"
+                          , "-ddump-to-file", "-ddump-stg-final", "-ddump-simpl", "-dsuppress-all", "-dsuppress-uniques"
                           , "-dno-typeable-binds"
                           , "-fwrite-ide-info", "-fno-write-ide-info"
                           , "-fvalidate-ide-info", "-fno-validate-ide-info"
@@ -2110,6 +2128,16 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
 #else
 frontendFlag _ = False
 #endif
+
+-- | Record the canonical @-ddump-stg-final@ frontend flag once:
+-- repeated spellings (@-ddump-stg-final@ \/ @--ddump-stg-final@) must
+-- not multiply the pinned frontend's per-module dump. Exact token
+-- only -- never a prefix of @-ddump-mstg@ or any sibling dump.
+-- See Note [W280 -ddump-stg-final / -ddump-mstg parity].
+withStgFinalFrontendFlag :: CompileCfg -> CompileCfg
+withStgFinalFrontendFlag cfg
+  | "-ddump-stg-final" `elem` ccFrontendFlags cfg = cfg
+  | otherwise = cfg {ccFrontendFlags = ccFrontendFlags cfg ++ ["-ddump-stg-final"]}
 
 -- Note [Goal 0037 -main-is production entry]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2292,7 +2320,7 @@ parseCompileOpts = go defaultCompileCfg []
       | isDumpHiFlag a = go (cfg {ccDumpHi = True}) inputs rest
       | Just why <- dumpFlagArgRefusal a = Left why
       | isDumpMstgFlag a = go (cfg {ccDumpMstg = True}) inputs rest
-      | isDumpStgFinalFlag a = go (cfg {ccDumpStgFinal = True}) inputs rest
+      | isDumpStgFinalFlag a = go (withStgFinalFrontendFlag cfg) inputs rest
       | Just why <- dynamicTooArgRefusal a = Left why
       | isDynamicTooFlag a = go (cfg {ccDynamicToo = True}) inputs rest
       | Just v <- haddockOptOf a = optEq cfg inputs "-haddock-opts" v rest (\v c -> c {ccHaddockOpts = ccHaddockOpts c ++ [v]})
@@ -2653,24 +2681,17 @@ whenDumpHi cfg txt
   | ccDumpHi cfg = hPutStr stderr (B8.unpack txt)
   | otherwise = pure ()
 
--- | Header line of a @-ddump-stg-final@ dump (compile doors and
--- the standalone stage door). See Note [W280 -ddump-stg-final /
--- -ddump-mstg parity].
-stgFinalHeader :: String
-stgFinalHeader = "==================== STG FINAL ===================="
-
--- | @-ddump-mstg@ / @-ddump-stg-final@: canonical text @.mstg@ of
--- each lowered module to stderr (stdout is the artifact channel);
--- the stg-final body is the mstg text under 'stgFinalHeader'.
+-- | @-ddump-mstg@ only: canonical text @.mstg@ of each lowered
+-- module to stderr (stdout is the artifact channel).
+-- @-ddump-stg-final@ never reaches here: the pinned frontend emits
+-- it during capture (see 'withStgFinalFrontendFlag').
 -- See Note [W280 -ddump-stg-final / -ddump-mstg parity].
-emitDumpStgMstg :: CompileCfg -> [MstgModule] -> IO ()
-emitDumpStgMstg cfg modules = mapM_ emitOne modules
+emitDumpMstg :: CompileCfg -> [MstgModule] -> IO ()
+emitDumpMstg cfg modules = mapM_ emitOne modules
   where
-    emitOne mm = do
-      when (ccDumpMstg cfg) (hPutStr stderr (B8.unpack (freezeText mm)))
-      when (ccDumpStgFinal cfg)
-        (hPutStr stderr (stgFinalHeader ++ "\n" ++ B8.unpack (freezeText mm)))
-    when p act = if p then act else pure ()
+    emitOne mm
+      | ccDumpMstg cfg = hPutStr stderr (B8.unpack (freezeText mm))
+      | otherwise = pure ()
 
 -- | @GHCD-HI 1@ text for one module with explicit unit and binders.
 -- See Note [W276 --make multi-target].
@@ -3177,7 +3198,7 @@ targetCompileMain mroot raw = do
         eitherOrRefuse (compileForAbi abi opts modules)
   hints <- mapM hiHintOf inputs
   emitHiFiles cfg hints modules
-  emitDumpStgMstg cfg modules
+  emitDumpMstg cfg modules
   emitArtifacts cfg arts
 
 -- | Write one artifact file, refusing fail-closed (clean message, no
@@ -3486,7 +3507,7 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       | isDumpHiFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDumpHi = True}}) inputs rest
       | Just why <- dumpFlagArgRefusal a = Left why
       | isDumpMstgFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDumpMstg = True}}) inputs rest
-      | isDumpStgFinalFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDumpStgFinal = True}}) inputs rest
+      | isDumpStgFinalFlag a = go (cfg {mkCfg = withStgFinalFrontendFlag (mkCfg cfg)}) inputs rest
       | Just why <- dynamicTooArgRefusal a = Left why
       | isDynamicTooFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDynamicToo = True}}) inputs rest
       | Just v <- haddockOptOf a = optEq cfg inputs "-haddock-opts" v rest (\v c -> c {mkCfg = (mkCfg c) {ccHaddockOpts = ccHaddockOpts (mkCfg c) ++ [v]}})
@@ -3898,7 +3919,7 @@ makeMain mroot raw = do
           _other -> refuseBackend "--boot-jar app mode: missing boot index or executable spec" >> exitFailure
         else eitherOrRefuse (compileForAbi abi opts modules)
       emitMakeHiFiles cfg (makeUnitOf modules) topo
-      emitDumpStgMstg cfg modules
+      emitDumpMstg cfg modules
       emitArtifacts cfg arts
 
 -- | Root module names in argv order, deduplicated.
@@ -3999,7 +4020,7 @@ compileRoot abi mcfg cfg targets prof topo byName mBoot rootName = do
               opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
           eitherOrRefuse (compileForAbi abi opts modules)
   emitMakeHiFiles cfg (makeUnitOf modules) closure
-  emitDumpStgMstg cfg modules
+  emitDumpMstg cfg modules
   mapM_ (\(TargetArtifact t bytes _mod) -> do
            _ <- eitherOrRefuse (verifyArtifact t bytes)
            writeFileChecked (compileOnlyPath cfg stem t) bytes
@@ -4099,12 +4120,55 @@ extractPipeBootJar = go Nothing []
             | otherwise -> go (Just v) acc rest
       | otherwise = go found (arg : acc) rest
 
+-- | Standalone @-ddump-stg-final@ extraction (before @--@): pull the
+-- canonical dump token (once) and every sibling 'frontendFlag' token
+-- out of the stage argv so they can ride 'ccFrontendFlags' into the
+-- pinned capture, exactly as on the compile doors. Operands of the
+-- pair-form stage\/pipe flags stay in place verbatim, and any
+-- @-ddump-*=@ token refuses fail-closed. Without a bare
+-- @-ddump-stg-final@ token this never runs, so every other pipe
+-- keeps its previous argv byte-for-byte. Exact matches only: no
+-- prefix of @-ddump-mstg@ (or @-ddump-stg-finalx@) is collected.
+-- See Note [W280 -ddump-stg-final / -ddump-mstg parity].
+extractStgFinalFlags :: [String] -> Either String ([String], [String])
+extractStgFinalFlags = go [] [] False
+  where
+    go fwd out _wantOperand [] = Right (fwd, reverse out)
+    go fwd out _wantOperand ("--" : rest) = Right (fwd, reverse out ++ "--" : rest)
+    go fwd out wantOperand (a : rest)
+      | wantOperand = go fwd (a : out) False rest
+      | a `elem` operandFlags = go fwd (a : out) True rest
+      | Just why <- dumpFlagArgRefusal a = Left why
+      | isDumpStgFinalFlag a = go (appendStgFinal fwd) out False rest
+      | frontendFlag a = go (fwd ++ [a]) out False rest
+      | otherwise = go fwd (a : out) False rest
+    appendStgFinal fwd
+      | "-ddump-stg-final" `elem` fwd = fwd
+      | otherwise = fwd ++ ["-ddump-stg-final"]
+    operandFlags =
+      [ "--to-target", "--target", "-fbackend", "--backend"
+      , "--entry", "--boot-jar", "--out-dir", "--stem"
+      , "-odir", "--odir", "-hidir", "--hidir"
+      , "--mstg-out", "--jstg-out", "-o", "-x"
+      , "-package-db", "--package-db", "-package", "--package"
+      , "-main-is", "-this-unit-id", "-i"
+      , "-haddock-opts", "--haddock-opts" ]
+
 stagePipeMain :: [String] -> IO ()
 stagePipeMain raw = do
   (abi, rawArgs) <- eitherOrRefuse (extractRtsAbi raw)
-  let args = normaliseIrPipeArgs rawArgs
+  let stgFinalDoor = dumpStgFinalPresent rawArgs
+  (stgFlags, strippedArgs) <- if stgFinalDoor
+      then eitherOrRefuse (extractStgFinalFlags rawArgs)
+      else pure ([], rawArgs)
+  when (stgFinalDoor && "-ddump-stg-final" `notElem` stgFlags)
+    (refuseBackend "stage: -ddump-stg-final must be a bare flag, not an operand" >> exitFailure)
+#if __GLASGOW_HASKELL__ < 914
+  when stgFinalDoor
+    (refuseBackend "stage: -ddump-stg-final needs the pinned GHC 9.14 frontend" >> exitFailure)
+#endif
+  let args = normaliseIrPipeArgs strippedArgs
       strictBmstg = irPipeStrictBmstg rawArgs
-      stgFinalDoor = dumpStgFinalPresent rawArgs
   (pkgCfg, noPkgs0) <- eitherOrRefuse (extractPkgFlags args)
   _ <- validatePkgCfg pkgCfg >>= eitherOrRefuse
   (mBootJar, noPkgs) <- eitherOrRefuse (extractPipeBootJar noPkgs0)
@@ -4115,7 +4179,7 @@ stagePipeMain raw = do
     Just tname -> Just <$> eitherOrRefuse (resolvePipeTarget tname)
   -- See Note [Executable MSTG pipes].
   when (abi == RtsAbiProduction && pipeTarget == Nothing &&
-        (mBootJar == Nothing || not (spoDumpStdout spo)))
+        (mBootJar == Nothing || not (spoDumpStdout spo || stgFinalDoor)))
     (refuseBackend "production RTS requires --to-target=jvm" >> exitFailure)
   when (mBootJar /= Nothing && abi /= RtsAbiProduction)
     (refuseBackend "--boot-jar needs --rts-abi=production" >> exitFailure)
@@ -4125,6 +4189,14 @@ stagePipeMain raw = do
     (refuseBackend "--boot-jar pipe mode needs --entry main" >> exitFailure)
   when (pipeTarget /= Nothing && spoDumpStdout spo)
     (refuseBackend "stage: --dump-bmstg/--emit-bmstg with --to-target is ambiguous" >> exitFailure)
+  -- See Note [W280 -ddump-stg-final / -ddump-mstg parity]: the
+  -- standalone door is dump-only, so a pipe target (which would put
+  -- an artifact on stdout) and serialized inputs (which no pinned
+  -- frontend session ever compiles) refuse before any capture runs.
+  when (stgFinalDoor && pipeTarget /= Nothing)
+    (refuseBackend "stage: -ddump-stg-final with --to-target is ambiguous (dump-only door; use a compile door)" >> exitFailure)
+  when (stgFinalDoor && (spoFromMstgStdout spo || any (not . isHsInput) paths))
+    (refuseBackend "stage: -ddump-stg-final needs Haskell source inputs (serialized inputs have no pinned frontend STG; use -ddump-mstg)" >> exitFailure)
   mSnap <- case mBootJar of
     Nothing -> pure Nothing
     Just bootPath -> Just <$> (loadPinnedProductionJarSnapshot bootPath >>= eitherOrRefuse)
@@ -4132,7 +4204,7 @@ stagePipeMain raw = do
         Just t -> t
         Nothing -> TargetJvmJar)
       inputCfg = withPkgCfg pkgCfg defaultCompileCfg
-        {ccOptLevel = optLvl, ccBootJar = mBootJar}
+        {ccOptLevel = optLvl, ccBootJar = mBootJar, ccFrontendFlags = stgFlags}
   modules <- if strictBmstg && spoFromMstgStdout spo && null paths
     then readStrictBmstgStdin >>= eitherOrRefuse >>= pure . (: [])
     else if strictBmstg && not (spoFromMstgStdout spo)
@@ -4172,12 +4244,16 @@ stagePipeMain raw = do
         then writeBmstgStdoutBytes bytes
         else case decodeBmstgStreamChecked bytes of
           Left e -> refuseBackend e >> exitFailure
-          Right mm -> writeBytesStdout
-            (if stgFinalDoor
-               then B.append (B8.pack (stgFinalHeader ++ "\n")) (freezeText mm)
-               else freezeText mm)
-    (Nothing, False) ->
-      refuseBackend "stage: want --emit-bmstg -/--dump-bmstg - or --from-mstg -/--from-bmstg - --to-target=T" >> exitFailure
+          Right mm -> writeBytesStdout (freezeText mm)
+    (Nothing, False)
+      -- Dump-only door: the capture above already emitted the real
+      -- Final STG through the pinned frontend (stderr, or the dump
+      -- file under -ddump-to-file). Stdout stays empty: no fake
+      -- .mstg body, no JAR. See Note [W280 -ddump-stg-final /
+      -- -ddump-mstg parity].
+      | stgFinalDoor = pure ()
+      | otherwise =
+          refuseBackend "stage: want --emit-bmstg -/--dump-bmstg - or --from-mstg -/--from-bmstg - --to-target=T" >> exitFailure
 
 -- | Line-command daemon loop for @--daemon@: @version@, @health@,
 -- @ping@, @info@ answered per line; @compile FILE...@ runs one warm-cache

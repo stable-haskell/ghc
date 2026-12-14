@@ -483,8 +483,12 @@ stage2-multitarget-chain-check: stage2 ## Smoke stage2 --make repeated --target 
 
 # W280-s7a: -ddump-stg-final/-ddump-mstg/--show-iface parity on the
 # stage2 multi-package --make door (poisoned PATH: in-process only,
-# no Python/legacy-builder/subprocess; java solely runs the jvm jar). Dumps
-# go to stderr and never change artifact bytes.
+# no Python/legacy-builder/subprocess; java solely runs the jvm jar).
+# -ddump-stg-final is the pinned frontend's own Final STG dump (real
+# frontend flags, stderr or dump file, once per module);
+# -ddump-mstg is this driver's post-compile text .mstg on stderr.
+# Neither dump changes artifact bytes; the standalone
+# -ddump-stg-final door is dump-only (empty stdout, no artifact).
 dump-stg-mstg-check: stage2 ## Smoke stage2 -ddump-stg-final/-ddump-mstg stderr dumps + --show-iface round-trip.
 	@command -v java >/dev/null 2>&1 || { echo "goal0037: no java found for dump-stg-mstg-check" >&2; exit 1; }
 	@mkdir -p "$(BUILD)/dump-stg-mstg/poison-empty"
@@ -492,17 +496,22 @@ dump-stg-mstg-check: stage2 ## Smoke stage2 -ddump-stg-final/-ddump-mstg stderr 
 	@printf 'module LibB where\nimport LibA\nmidVal = LibA.baseVal\n' > "$(BUILD)/dump-stg-mstg/LibB.hs"
 	@printf 'module Main where\nimport LibB\nentry = LibB.midVal\n' > "$(BUILD)/dump-stg-mstg/Main.hs"
 	@cd "$(BUILD)/dump-stg-mstg" && PATH="$(BUILD)/dump-stg-mstg/poison-empty" "$(STAGE2_GHC_BIN)" --make -j2 -ddump-stg-final -ddump-mstg --target=jvm --target=llvm -hidir hi -odir od Main.hs 2> dump.err || { echo "goal0037: stage2 --make dumps failed" >&2; exit 1; }
-	@grep -q 'STG FINAL' "$(BUILD)/dump-stg-mstg/dump.err" && grep -q 'midVal' "$(BUILD)/dump-stg-mstg/dump.err" && grep -q 'entry' "$(BUILD)/dump-stg-mstg/dump.err" || { echo "goal0037: stage2 dumps lack STG FINAL/binders" >&2; exit 1; }
+	@grep -q 'Final STG:' "$(BUILD)/dump-stg-mstg/dump.err" && grep -q 'midVal' "$(BUILD)/dump-stg-mstg/dump.err" && grep -q 'entry' "$(BUILD)/dump-stg-mstg/dump.err" || { echo "goal0037: stage2 dumps lack Final STG/binders" >&2; exit 1; }
+	@test "$$(grep -c 'Final STG:' "$(BUILD)/dump-stg-mstg/dump.err")" = 3 || { echo "goal0037: stage2 Final STG count != 3 modules" >&2; exit 1; }
+	@! grep -q 'STG FINAL' "$(BUILD)/dump-stg-mstg/dump.err" || { echo "goal0037: stage2 dumps carry fake STG FINAL header" >&2; exit 1; }
 	@test -s "$(BUILD)/dump-stg-mstg/od/entry.jar" -a -s "$(BUILD)/dump-stg-mstg/od/entry.bc" || { echo "goal0037: stage2 dump artifacts missing" >&2; exit 1; }
 	@test -f "$(BUILD)/dump-stg-mstg/hi/LibA.hi" -a -f "$(BUILD)/dump-stg-mstg/hi/LibB.hi" -a -f "$(BUILD)/dump-stg-mstg/hi/Main.hi" || { echo "goal0037: stage2 dump .hi files missing" >&2; exit 1; }
 	@java -jar "$(BUILD)/dump-stg-mstg/od/entry.jar" > "$(BUILD)/dump-stg-mstg/run.out" 2>/dev/null || { echo "goal0037: stage2 dump jar failed to run" >&2; exit 1; }
 	@grep -qx 42 "$(BUILD)/dump-stg-mstg/run.out" || { echo "goal0037: stage2 dump jar output != 42" >&2; exit 1; }
 	@cd "$(BUILD)/dump-stg-mstg" && PATH="$(BUILD)/dump-stg-mstg/poison-empty" "$(STAGE2_GHC_BIN)" --make --target=jvm -o plain.jar Main.hs 2>/dev/null && cmp od/entry.jar plain.jar || { echo "goal0037: dumps changed artifact bytes" >&2; exit 1; }
 	@cd "$(BUILD)/dump-stg-mstg" && PATH="$(BUILD)/dump-stg-mstg/poison-empty" "$(STAGE2_GHC_BIN)" --make -c -ddump-stg-final --target=jvm --target=llvm --target=clr --target=wasmgc -hidir hi-lib -odir od-lib LibB.hs 2> lib.err || { echo "goal0037: stage2 --make -c dumps failed" >&2; exit 1; }
-	@grep -q 'STG FINAL' "$(BUILD)/dump-stg-mstg/lib.err" && test -s "$(BUILD)/dump-stg-mstg/od-lib/LibB.jar" -a -s "$(BUILD)/dump-stg-mstg/od-lib/LibB.wasm" || { echo "goal0037: stage2 -c dump library artifacts missing" >&2; exit 1; }
+	@grep -q 'Final STG:' "$(BUILD)/dump-stg-mstg/lib.err" && test "$$(grep -c 'Final STG:' "$(BUILD)/dump-stg-mstg/lib.err")" = 2 && test -s "$(BUILD)/dump-stg-mstg/od-lib/LibB.jar" -a -s "$(BUILD)/dump-stg-mstg/od-lib/LibB.wasm" || { echo "goal0037: stage2 -c dump library artifacts missing" >&2; exit 1; }
 	@"$(STAGE2_GHC_BIN)" -ddump-mstg "$(BUILD)/dump-stg-mstg/Main.hs" "$(BUILD)/dump-stg-mstg/LibB.hs" "$(BUILD)/dump-stg-mstg/LibA.hs" > "$(BUILD)/dump-stg-mstg/mstg.out" || { echo "goal0037: -ddump-mstg standalone failed" >&2; exit 1; }
-	@"$(STAGE2_GHC_BIN)" -ddump-stg-final "$(BUILD)/dump-stg-mstg/Main.hs" "$(BUILD)/dump-stg-mstg/LibB.hs" "$(BUILD)/dump-stg-mstg/LibA.hs" > "$(BUILD)/dump-stg-mstg/stg.out" || { echo "goal0037: -ddump-stg-final standalone failed" >&2; exit 1; }
-	@head -n 1 "$(BUILD)/dump-stg-mstg/stg.out" | grep -q 'STG FINAL' && tail -n +2 "$(BUILD)/dump-stg-mstg/stg.out" > "$(BUILD)/dump-stg-mstg/stg.body" && cmp "$(BUILD)/dump-stg-mstg/stg.body" "$(BUILD)/dump-stg-mstg/mstg.out" || { echo "goal0037: -ddump-stg-final body != -ddump-mstg stdout" >&2; exit 1; }
+	@"$(STAGE2_GHC_BIN)" -ddump-stg-final "$(BUILD)/dump-stg-mstg/Main.hs" "$(BUILD)/dump-stg-mstg/LibB.hs" "$(BUILD)/dump-stg-mstg/LibA.hs" > "$(BUILD)/dump-stg-mstg/stg.out" 2> "$(BUILD)/dump-stg-mstg/stg.err" || { echo "goal0037: -ddump-stg-final standalone failed" >&2; exit 1; }
+	@test ! -s "$(BUILD)/dump-stg-mstg/stg.out" || { echo "goal0037: -ddump-stg-final standalone wrote stdout (want dump-only)" >&2; exit 1; }
+	@grep -q 'Final STG:' "$(BUILD)/dump-stg-mstg/stg.err" && grep -q 'midVal' "$(BUILD)/dump-stg-mstg/stg.err" && test "$$(grep -c 'Final STG:' "$(BUILD)/dump-stg-mstg/stg.err")" = 3 || { echo "goal0037: standalone Final STG missing/count != 3" >&2; exit 1; }
+	@! grep -q 'STG FINAL' "$(BUILD)/dump-stg-mstg/stg.err" || { echo "goal0037: standalone carries fake STG FINAL header" >&2; exit 1; }
+	@grep -s -q 'midVal' "$(BUILD)/dump-stg-mstg/mstg.out" || { echo "goal0037: -ddump-mstg standalone stdout lacks binders" >&2; exit 1; }
 	@"$(STAGE2_GHC_BIN)" --show-iface "$(BUILD)/dump-stg-mstg/hi/LibB.hi" > "$(BUILD)/dump-stg-mstg/shown.txt" && cmp "$(BUILD)/dump-stg-mstg/hi/LibB.hi" "$(BUILD)/dump-stg-mstg/shown.txt" || { echo "goal0037: --show-iface round-trip failed" >&2; exit 1; }
 	@"$(STAGE2_GHC_BIN)" --show-iface="$(BUILD)/dump-stg-mstg/hi/Main.hi" > "$(BUILD)/dump-stg-mstg/shown2.txt" && cmp "$(BUILD)/dump-stg-mstg/hi/Main.hi" "$(BUILD)/dump-stg-mstg/shown2.txt" || { echo "goal0037: --show-iface= round-trip failed" >&2; exit 1; }
 	@rm -f "$(BUILD)/dump-stg-mstg/neg.jar"
@@ -512,6 +521,10 @@ dump-stg-mstg-check: stage2 ## Smoke stage2 -ddump-stg-final/-ddump-mstg stderr 
 	@test ! -e "$(BUILD)/dump-stg-mstg/neg.jar" || { echo "goal0037: -ddump-mstg= left artifact" >&2; exit 1; }
 	@cd "$(BUILD)/dump-stg-mstg" && PATH="$(BUILD)/dump-stg-mstg/poison-empty" "$(STAGE2_GHC_BIN)" --make -ddump-stg --target=jvm -o neg.jar Main.hs 2>/dev/null && { echo "goal0037: -ddump-stg accepted" >&2; exit 1; } || true
 	@test ! -e "$(BUILD)/dump-stg-mstg/neg.jar" || { echo "goal0037: -ddump-stg left artifact" >&2; exit 1; }
+	@cd "$(BUILD)/dump-stg-mstg" && PATH="$(BUILD)/dump-stg-mstg/poison-empty" "$(STAGE2_GHC_BIN)" --make -ddump-stg-finalx --target=jvm -o neg.jar Main.hs 2>/dev/null && { echo "goal0037: -ddump-stg-finalx accepted" >&2; exit 1; } || true
+	@test ! -e "$(BUILD)/dump-stg-mstg/neg.jar" || { echo "goal0037: -ddump-stg-finalx left artifact" >&2; exit 1; }
+	@cd "$(BUILD)/dump-stg-mstg" && PATH="$(BUILD)/dump-stg-mstg/poison-empty" "$(STAGE2_GHC_BIN)" -ddump-stg-final --to-target=jvm Main.hs > neg.out 2>/dev/null && { echo "goal0037: standalone -ddump-stg-final with --to-target accepted" >&2; exit 1; } || true
+	@test ! -s "$(BUILD)/dump-stg-mstg/neg.out" || { echo "goal0037: standalone --to-target refusal wrote stdout" >&2; exit 1; }
 	@"$(STAGE2_GHC_BIN)" --show-iface "$(BUILD)/dump-stg-mstg/no-such.hi" 2>/dev/null && { echo "goal0037: --show-iface accepted missing file" >&2; exit 1; } || true
 	@printf 'module NoImp where\nimport NoSuchModuleXYZ\nentry = 1\n' > "$(BUILD)/dump-stg-mstg/NoImp.hs"
 	@cd "$(BUILD)/dump-stg-mstg" && PATH="$(BUILD)/dump-stg-mstg/poison-empty" "$(STAGE2_GHC_BIN)" --make -ddump-stg-final --target=jvm -o neg.jar NoImp.hs 2>/dev/null && { echo "goal0037: dumps missing import accepted" >&2; exit 1; } || true

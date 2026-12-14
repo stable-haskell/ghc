@@ -29,7 +29,7 @@ import GHC.Driver.Env (hsc_all_home_unit_ids, hsc_hooks, hsc_logger)
 import qualified GHC.Driver.Make as Make
 import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
 import GHC.Driver.Hooks (Hooks (..))
-import GHC.Driver.Monad (getSession, modifySession)
+import GHC.Driver.Monad (getSession, modifySession, pushLogHookM)
 import GHC.Driver.Pipeline (runPhase)
 import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
 import GHC.Driver.Session
@@ -79,7 +79,9 @@ import GHC.Utils.Misc (nubSort)
 import GHC.Utils.Panic (GhcException (..), assertPpr, throwGhcExceptionIO)
 import GHC.Version (cProjectVersion)
 import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
-import GHC.Types.Error (isEmptyMessages, mkUnknownDiagnostic)
+import GHC.Types.Error (MessageClass (MCDump), isEmptyMessages, mkUnknownDiagnostic)
+import GHC.Utils.Logger (defaultLogActionWithHandles)
+import System.IO (stderr)
 import GHC.Types.SourceError (throwErrors)
 
 -- Note [Capture driver sources]
@@ -185,6 +187,18 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
         G.printException err
         pure (G.Failed, [], [], sources)
   outcome <- try (G.runGhc (Just libdir) $ G.handleSourceError reportSourceError $ do
+    -- Note [Final STG and binary stdout]
+    -- GHC's default dump action sends a titled dump to MCDump on
+    -- stdout unless -ddump-to-file selected a file. This driver may
+    -- already be streaming an artifact there. Keep the pinned renderer
+    -- and file selection, changing only the handle for in-stream dumps
+    -- in sessions that request Final STG. Progress and diagnostics keep
+    -- their normal channels. The hook lives only in this runGhc session.
+    if "-ddump-stg-final" `elem` dynFlags
+      then pushLogHookM $ \previous opts cls -> case cls of
+        MCDump -> defaultLogActionWithHandles stderr stderr opts cls
+        _ -> previous opts cls
+      else pure ()
     env0 <- getSession
     df0 <- G.getSessionDynFlags
     (df1, leftover, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc dynFlags)

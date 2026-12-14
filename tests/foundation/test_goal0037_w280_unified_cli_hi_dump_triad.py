@@ -5,17 +5,16 @@
 
 Regression: -ddump-stg-final was refused everywhere and -ddump-mstg
 only meant the first-token dump-to-stdout stage door, so neither
-could ride the --target=/--make compile doors (where -ddump-hi
-already dumps to stderr) and stage2 multi-package --make could not
-show its final STG/MSTG. Positive (+): on both compile doors (and
---make -c) -ddump-mstg writes the canonical text .mstg of each
-lowered module to stderr and -ddump-stg-final writes the same text
-under an STG FINAL header; dumps never change artifact bytes, the
-jvm jar still runs 42, standalone -ddump-stg-final == header +
--ddump-mstg stdout, and --show-iface (pair and = forms) round-trips
--hidir files. Negative (-): =-forms, unknown -ddump-stg, dangling
-dump flags, bogus targets and missing imports fail closed with
-empty stdout and no artifacts.
+could ride the --target=/--make compile doors. A later defect then masqueraded MSTG as
+STG on the compile doors. Positive (+): -ddump-mstg writes the
+canonical text .mstg of each lowered module to stderr on both
+compile doors (and --make -c); -ddump-stg-final forwards to the
+pinned frontend, whose own Final STG dump lands on stderr once per
+module (never the fake header, never artifact bytes changed, jvm
+jar still runs 42); standalone -ddump-stg-final is dump-only
+(empty stdout, real Final STG on stderr); --show-iface round-trips
+-hidir files. Negative (-): =-forms, unknown -ddump-stg-finalx,
+dangling dump flags, bogus targets and missing imports fail closed.
 """
 from __future__ import annotations
 import os, shutil, subprocess, sys, tempfile, unittest
@@ -81,8 +80,9 @@ class UnifiedCliHiDumpTriad(unittest.TestCase):
         dtxt, text = DAEMON.read_text(encoding="utf-8"), MAIN.read_text(encoding="utf-8")
         for needle in ("isDumpMstgFlag", "isDumpStgFinalFlag", "dumpFlagArgRefusal", "Note [W280"):
             self.assertIn(needle, dtxt, needle)
-        for needle in ("ccDumpMstg", "ccDumpStgFinal", "emitDumpStgMstg", "stgFinalHeader"):
+        for needle in ("ccDumpMstg", "emitDumpMstg", "withStgFinalFrontendFlag"):
             self.assertIn(needle, text, needle)
+        self.assertNotIn("ccDumpStgFinal", text); self.assertNotIn("STG FINAL", text)
         self.assertIn("dump-stg-mstg-check", MK.read_text(encoding="utf-8"))
         for flag in ("-Wall", "-Werror", "-Wcompat", "-Wincomplete-uni-patterns", "-Wincomplete-record-updates"):
             self.assertIn(flag, CABAL.read_text(encoding="utf-8"), flag)
@@ -93,27 +93,31 @@ class UnifiedCliHiDumpTriad(unittest.TestCase):
         # --make multi-package: both dumps to stderr, jar unchanged, runs 42.
         p = self.ok(["--make", "-j2", "-ddump-stg-final", "-ddump-mstg", "--target=jvm",
                      "-hidir", "hi", "-o", "dumps.jar", "Main.hs"])
-        self.assertEqual(p.stdout, b""); self.assertIn(b"STG FINAL", p.stderr)
-        self.assertIn(b"entry", p.stderr); self.assertIn(b"midVal", p.stderr)
+        self.assertEqual(p.stdout, b""); self.assertIn(b"Final STG:", p.stderr)
+        self.assertNotIn(b"STG FINAL", p.stderr)
+        self.assertEqual(p.stderr.count(b"Final STG:"), 3); self.assertIn(b"entry", p.stderr); self.assertIn(b"midVal", p.stderr)
         self.assertTrue((self.tmp / "dumps.jar").read_bytes().startswith(b"PK"))
         self.ok(["--make", "-j1", "--target=jvm", "-o", "plain.jar", "Main.hs"])
         self.assertEqual((self.tmp / "dumps.jar").read_bytes(), (self.tmp / "plain.jar").read_bytes())
         # --make -c library root with dumps (stage2 library parity).
         p = self.ok(["--make", "-c", "-ddump-stg-final", "--target=jvm", "-odir", "odc", "LibB.hs"])
-        self.assertIn(b"STG FINAL", p.stderr); self.assertTrue((self.tmp / "odc/LibB.jar").exists())
-        # --target door: stg-final stderr == header line + -ddump-mstg stderr.
+        self.assertIn(b"Final STG:", p.stderr); self.assertEqual(p.stderr.count(b"Final STG:"), 2)
+        self.assertTrue((self.tmp / "odc/LibB.jar").exists())
+        # --target door: -ddump-mstg is our MSTG; -ddump-stg-final is the
+        # pinned frontend's Final STG. Different bodies, same artifacts.
         m = self.ok(["--target=jvm", "-ddump-mstg", "-o", "m.jar", "Main.hs", "LibB.hs", "LibA.hs"])
         s = self.ok(["--target=jvm", "-ddump-stg-final", "-o", "s.jar", "Main.hs", "LibB.hs", "LibA.hs"])
         self.assertEqual(s.stdout, b""); self.assertEqual(m.stdout, b"")
-        self.assertNotIn(b"STG FINAL", m.stderr); self.assertGreater(len(m.stderr), 100)
-        head, sep, rest = s.stderr.partition(b"\n")
-        self.assertTrue(head.startswith(b"=") and b"STG FINAL" in head and sep, s.stderr[:120])
-        self.assertEqual(rest, m.stderr)
+        self.assertNotIn(b"Final STG:", m.stderr); self.assertGreater(len(m.stderr), 100)
+        self.assertIn(b"==================== Final STG: ====================", s.stderr); self.assertNotIn(b"STG FINAL", s.stderr)
+        self.assertEqual(s.stderr.count(b"Final STG:"), 3)
+        self.assertNotEqual(s.stderr, m.stderr)
         self.assertEqual((self.tmp / "m.jar").read_bytes(), (self.tmp / "s.jar").read_bytes())
-        # Standalone door: -ddump-stg-final stdout == header + -ddump-mstg stdout.
-        dm = self.ok(["-ddump-mstg", "Main.hs", "LibB.hs", "LibA.hs"]).stdout
-        ds = self.ok(["-ddump-stg-final", "Main.hs", "LibB.hs", "LibA.hs"]).stdout
-        self.assertEqual(ds, head + b"\n" + dm)
+        # Standalone door: -ddump-mstg dumps MSTG to stdout; -ddump-stg-final
+        # is dump-only (empty stdout, real Final STG on stderr, no JAR).
+        dm = self.ok(["-ddump-mstg", "Main.hs", "LibB.hs", "LibA.hs"]).stdout; self.assertIn(b"midVal", dm)
+        ds = self.ok(["-ddump-stg-final", "Main.hs", "LibB.hs", "LibA.hs"])
+        self.assertEqual(ds.stdout, b""); self.assertEqual(ds.stderr.count(b"Final STG:"), 3); self.assertNotIn(b"STG FINAL", ds.stderr)
         # --show-iface pair and = forms round-trip -hidir files.
         for form in (["--show-iface", "hi/LibB.hi"], ["--show-iface=hi/LibB.hi"]):
             self.assertEqual(self.ok(form).stdout, (self.tmp / "hi/LibB.hi").read_bytes(), form)
@@ -128,6 +132,8 @@ class UnifiedCliHiDumpTriad(unittest.TestCase):
         self.refused(["--make", "-ddump-stg-final=x", "--target=jvm", "-o", "neg.jar", "Main.hs"], out="neg.jar")
         self.refused(["--target=jvm", "-ddump-mstg=", "-o", "neg.jar", "Main.hs"], out="neg.jar")
         self.refused(["--make", "-ddump-stg", "--target=jvm", "-o", "neg.jar", "Main.hs"], out="neg.jar")
+        self.refused(["--make", "-ddump-stg-finalx", "--target=jvm", "-o", "neg.jar", "Main.hs"], out="neg.jar")
+        self.refused(["-ddump-stg-final", "--to-target=jvm", "Main.hs"])
         self.refused(["-ddump-stg-final"])
         self.refused(["--make", "-ddump-stg-final", "--target=bogus", "-o", "neg.jar", "Main.hs"], out="neg.jar")
         self.refused(["--show-iface", "no-such.hi"])
