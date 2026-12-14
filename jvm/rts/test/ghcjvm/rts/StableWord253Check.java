@@ -292,6 +292,10 @@ public final class StableWord253Check {
    * store thread blocks after the Pin monitor is taken, so a racing unpin
    * cannot detach storage mid-store. Pre-fix the unpin completed on the
    * free Pin monitor and the inert store landed on the detached owner.
+   * Main takes {@code synchronized(owner)} BEFORE {@code store.start()}:
+   * both store lanes take Pin then owner, so the store deterministically
+   * blocks on owner while holding Pin (starting the thread first raced
+   * main's monitor entry and let the store complete -- TERMINATED).
    */
   private static void racingInertStoreVsUnpin() throws Exception {
     long bits = 0x5a5a5a5a5a5a5a5aL;
@@ -320,8 +324,8 @@ public final class StableWord253Check {
         done[1] = true;
       }
     });
-    store.start();
     synchronized (owner) {
+      store.start();
       awaitBlocked("racing-inert-store-blocked-on-owner", store);
       unpin.start();
       awaitBlocked("racing-unpin-blocked-on-pin", unpin);
@@ -337,7 +341,13 @@ public final class StableWord253Check {
     check("racing-inert-owner-bits", owner.getLong(0) == bits);
   }
 
-  /** Genuine carrier racing unpin: isolation, then identity and stale refusal. */
+  /**
+   * Genuine carrier racing unpin: isolation, then identity and stale
+   * refusal. Same ordering as the inert lane: main holds {@code
+   * synchronized(owner)} before {@code store.start()}, so the genuine
+   * store (Pin -&gt; owner via {@code storeCell}) deterministically
+   * blocks on owner while holding Pin instead of racing main's entry.
+   */
   private static void racingGenuineStoreVsUnpin() throws Exception {
     ByteArray ba = new ByteArray(32, true);
     NativeSegment owner = (NativeSegment) ba.mutableContents().owner;
@@ -364,8 +374,8 @@ public final class StableWord253Check {
           done[1] = true;
         }
       });
-      store.start();
       synchronized (owner) {
+        store.start();
         awaitBlocked("racing-genuine-store-blocked-on-owner", store);
         unpin.start();
         awaitBlocked("racing-genuine-unpin-blocked-on-pin", unpin);

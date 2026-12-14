@@ -133,11 +133,17 @@ class Stable253TriadTest(unittest.TestCase):
             "adversarial-offaddr-load-refused",
             "adversarial-offaddr-write-refused",
             "racingInertStoreVsUnpin",
+            "racing-genuine-store-blocked-on-owner",
             "racing-inert-store-not-lost",
             "racing-genuine-after-repin-identical",
         ):
             self.assertIn(needle, check, needle)
         self.assertNotIn("Thread.sleep", check)
+        # Regression: owner held before store.start() in both racing lanes,
+        # so Pin->owner stores block deterministically (no TERMINATED race).
+        for m in ("racingInertStoreVsUnpin", "racingGenuineStoreVsUnpin"):
+            b = check[check.index(m):check.index(m) + 2000]
+            self.assertLess(b.index("synchronized (owner)"), b.index("store.start()"), m)
 
 
 if __name__ == "__main__":
