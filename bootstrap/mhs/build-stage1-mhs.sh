@@ -41,6 +41,12 @@ if [ "$(uname -s)" = Linux ]; then
   ulimit -s unlimited 2>/dev/null || ulimit -s 1048576 || true
 fi
 
+# macOS defaults to RLIMIT_NOFILE=256, which causes EMFILE (reported by mhs as
+# "openFile: does not exist") when validating or linking 600+ cached modules.
+if [ "$(uname -s)" = Darwin ]; then
+  ulimit -n 4096 2>/dev/null || true
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
