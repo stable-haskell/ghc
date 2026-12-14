@@ -34,10 +34,11 @@ import java.util.Map;
  *
  * <p>Bytes-untouched (frozen F-STAB policy): neither the bulk installer nor
  * the guest single-cell writes store any payload bytes. Cell bytes are
- * non-authoritative, so a lifted load never consults them: there is no
- * zero rule (no StablePtr null word exists) and no expected-bits
- * comparison. An exact-offset lookup miss refuses as unregistered —
- * including over all-zero bytes — and a registered carrier that fails
+ * non-authoritative, so a registered lifted load never consults them
+ * and there is no expected-bits comparison. An OffAddr exact-offset
+ * lookup miss refuses as unregistered — including over all-zero bytes —
+ * while a ByteArray miss yields an inert word (see Note [Inert
+ * StablePtr words on ByteArray#] below); a registered carrier that fails
  * {@link StableTable#contains} refuses as stale with op + offset context.
  * Successful loads return the IDENTICAL stored carrier ({@code ==}, as
  * {@code eqStablePtr#} requires). Because bytes-untouched writes get no FFM
@@ -62,16 +63,32 @@ import java.util.Map;
  * range refuses cross-kind, mirroring the installer's range rule
  * (exact-miss alone is not enough — a race-built dual registration fails
  * loud instead of returning either meaning). The seam's {@code readAddrOff}
- * guard covers the other direction. ByteArray carriers route through the
- * validated contents path ({@link ByteArray#immutableContents} for the
- * {@code index} pair, {@link ByteArray#mutableContents} for the {@code
- * read}/{@code write} pairs); unpinned carriers refuse there with no
- * fabricated address. Array-side loads and writes check the ARRAY LOGICAL
+ * guard covers the other direction. ByteArray carriers keep their
+ * frozen/mutable kind discipline without pinning on demand: the {@code
+ * index} pair takes frozen carriers and the {@code read}/{@code write}
+ * pairs mutable carriers, pinned or unpinned; a genuine carrier write
+ * to an ownerless array pins through {@link ByteArray#mutableContents}
+ * to register, while inert words move as plain bits (see the inert
+ * note below). Array-side loads and writes check the ARRAY LOGICAL
  * length as well as the owner allocation span (the contents span may
  * exceed logical after shrink; cells past logical refuse). F-P1: {@code
  * index} and {@code read} issue the same load modulo sequencing (the
  * bytearray pair differs only in carrier resolution, like L2b; the offaddr
  * pair shares one implementation).
+ *
+ * <p>Note [Inert StablePtr words on ByteArray#] (Goal 0037 stable253):
+ * upstream {@code codeGen/should_run/CheckBoundsOK.hs} fills its arrays
+ * with the repeated byte {@code 0x7b} and moves the resulting {@code
+ * StablePtr#} words from a mutable unpinned array to a pinned one and
+ * from a frozen array to a mutable unpinned one, without ever
+ * dereferencing them. A ByteArray# load with no registered lifted cell
+ * therefore returns a private inert word preserving all 64 bits
+ * (including zero); bits that happen to name a live carrier id stay
+ * inert and are never resolved to that carrier, hold no referent root,
+ * and are never freed or dereferenced. Writing an inert word stores
+ * its bits and drops any exact-offset registration. Registered
+ * identity, partial-overlap and stale refusals are unchanged, as are
+ * the strict OffAddr# lane and the independent explicit raw-word lane.
  *
  * <p>Out of scope (refused/omitted, never faked): free/cast smuggling (no
  * such primops), compact regions, StableName transport, guest-closure
@@ -85,6 +102,21 @@ import java.util.Map;
  */
 public final class StablePtrCells {
   private StablePtrCells() {}
+
+  /**
+   * Private inert StablePtr# word (see Note [Inert StablePtr words on
+   * ByteArray#]): all 64 bits preserved and no referent reference, hence
+   * no GC root. Only ByteArray# StablePtr loads create it and only
+   * ByteArray# writes consume it; every other entry point refuses it as
+   * a non-carrier, so it is never freed, dereferenced, or invoked.
+   */
+  private static final class InertStablePtrWord {
+    final long bits;
+
+    private InertStablePtrWord(long bits) {
+      this.bits = bits;
+    }
+  }
 
   /** Cold: bulk-install span refusal (never on a hot load path). */
   private static void faultInstallSpan(Long cellOff) {
@@ -192,45 +224,37 @@ public final class StablePtrCells {
   }
 
   /**
-   * Element lifted load for {@code indexStablePtrArray#}: frozen pinned
-   * carrier only, resolved through the validated immutable-contents path,
-   * then the shared lifted load.
+   * Element load for {@code indexStablePtrArray#}: frozen carrier
+   * (pinned or unpinned), then the shared ByteArray load — identical
+   * carrier for a registered cell, inert word bits otherwise.
    */
   public static Object indexStablePtrArray(Object carrier, long index) {
     if (useRawWords()) {
       return decodeRawStablePtr(ByteArrayOps.indexInt64(carrier, index));
     }
     ByteArray ba = asBA(carrier, "indexStablePtrArray#");
-    Addr base = ba.immutableContents();
-    NativeSegment owner = (NativeSegment) base.owner;
-    long at = elementAddress(base.token, index);
-    spanLogical(ba, at, "indexStablePtrArray#");
-    spanCell(owner, at, "indexStablePtrArray#");
-    return loadCell(owner, at, "indexStablePtrArray#");
+    requireFrozenCarrier(ba, "indexStablePtrArray#");
+    return loadByteArrayCell(ba, elementOffset(index), "indexStablePtrArray#");
   }
 
   /**
-   * Element lifted load for {@code readStablePtrArray#}: mutable pinned
-   * carrier only, resolved through the validated mutable-contents path,
-   * then the shared lifted load (F-P1 with the index form).
+   * Element load for {@code readStablePtrArray#}: mutable carrier
+   * (pinned or unpinned), then the shared ByteArray load (F-P1 with
+   * the index form modulo carrier kind).
    */
   public static Object readStablePtrArray(Object carrier, long index) {
     if (useRawWords()) {
       return decodeRawStablePtr(ByteArrayOps.indexInt64(carrier, index));
     }
     ByteArray ba = asBA(carrier, "readStablePtrArray#");
-    Addr base = ba.mutableContents();
-    NativeSegment owner = (NativeSegment) base.owner;
-    long at = elementAddress(base.token, index);
-    spanLogical(ba, at, "readStablePtrArray#");
-    spanCell(owner, at, "readStablePtrArray#");
-    return loadCell(owner, at, "readStablePtrArray#");
+    requireMutableCarrier(ba, "readStablePtrArray#");
+    return loadByteArrayCell(ba, elementOffset(index), "readStablePtrArray#");
   }
 
   /**
-   * Element lifted store for {@code writeStablePtrArray#}: bytes-untouched
-   * single-cell registration at {@code base + index*8} (copy-on-write
-   * merge; other cells stay). A later load returns the identical carrier.
+   * Element store for {@code writeStablePtrArray#}: mutable carrier
+   * only. A genuine carrier registers a lifted cell (a later load
+   * returns the identical carrier); an inert word stores its bits.
    */
   public static void writeStablePtrArray(Object carrier, long index, Object value) {
     if (useRawWords()) {
@@ -238,52 +262,44 @@ public final class StablePtrCells {
       return;
     }
     ByteArray ba = asBA(carrier, "writeStablePtrArray#");
-    Addr base = ba.mutableContents();
+    requireMutableCarrier(ba, "writeStablePtrArray#");
     refuseNullValue(value, "writeStablePtrArray#");
-    NativeSegment owner = (NativeSegment) base.owner;
-    long at = elementAddress(base.token, index);
+    long at = elementOffset(index);
     spanLogical(ba, at, "writeStablePtrArray#");
-    storeCell(owner, at, value, "writeStablePtrArray#");
+    storeByteArrayCell(ba, at, value, "writeStablePtrArray#");
   }
 
   /**
-   * Byte-offset lifted load for {@code indexWord8ArrayAsStablePtr#}: any
-   * byte offset with the full 8-byte cell in span (unaligned-tolerant;
-   * exact-offset lookup).
+   * Byte-offset load for {@code indexWord8ArrayAsStablePtr#}: frozen
+   * carrier, any byte offset with the full 8-byte cell in span
+   * (unaligned-tolerant), then the shared ByteArray load.
    */
   public static Object indexWord8ArrayAsStablePtr(Object carrier, long byteOffset) {
     if (useRawWords()) {
       return decodeRawStablePtr(ByteArrayOps.asInt64(carrier, byteOffset));
     }
     ByteArray ba = asBA(carrier, "indexWord8ArrayAsStablePtr#");
-    Addr base = ba.immutableContents();
-    NativeSegment owner = (NativeSegment) base.owner;
-    long at = byteAddress(base.token, byteOffset);
-    spanLogical(ba, at, "indexWord8ArrayAsStablePtr#");
-    spanCell(owner, at, "indexWord8ArrayAsStablePtr#");
-    return loadCell(owner, at, "indexWord8ArrayAsStablePtr#");
+    requireFrozenCarrier(ba, "indexWord8ArrayAsStablePtr#");
+    return loadByteArrayCell(ba, byteOffset, "indexWord8ArrayAsStablePtr#");
   }
 
   /**
-   * Byte-offset lifted load for {@code readWord8ArrayAsStablePtr#} (F-P1
-   * with the index form).
+   * Byte-offset load for {@code readWord8ArrayAsStablePtr#}: mutable
+   * carrier (F-P1 with the index form modulo carrier kind).
    */
   public static Object readWord8ArrayAsStablePtr(Object carrier, long byteOffset) {
     if (useRawWords()) {
       return decodeRawStablePtr(ByteArrayOps.asInt64(carrier, byteOffset));
     }
     ByteArray ba = asBA(carrier, "readWord8ArrayAsStablePtr#");
-    Addr base = ba.mutableContents();
-    NativeSegment owner = (NativeSegment) base.owner;
-    long at = byteAddress(base.token, byteOffset);
-    spanLogical(ba, at, "readWord8ArrayAsStablePtr#");
-    spanCell(owner, at, "readWord8ArrayAsStablePtr#");
-    return loadCell(owner, at, "readWord8ArrayAsStablePtr#");
+    requireMutableCarrier(ba, "readWord8ArrayAsStablePtr#");
+    return loadByteArrayCell(ba, byteOffset, "readWord8ArrayAsStablePtr#");
   }
 
   /**
-   * Byte-offset lifted store for {@code writeWord8ArrayAsStablePtr#}: any
-   * byte offset with the full 8-byte cell in span (unaligned-tolerant).
+   * Byte-offset store for {@code writeWord8ArrayAsStablePtr#}: mutable
+   * carrier, any byte offset with the full 8-byte cell in span
+   * (unaligned-tolerant).
    */
   public static void writeWord8ArrayAsStablePtr(Object carrier, long byteOffset, Object value) {
     if (useRawWords()) {
@@ -291,12 +307,118 @@ public final class StablePtrCells {
       return;
     }
     ByteArray ba = asBA(carrier, "writeWord8ArrayAsStablePtr#");
-    Addr base = ba.mutableContents();
+    requireMutableCarrier(ba, "writeWord8ArrayAsStablePtr#");
     refuseNullValue(value, "writeWord8ArrayAsStablePtr#");
-    NativeSegment owner = (NativeSegment) base.owner;
-    long at = byteAddress(base.token, byteOffset);
-    spanLogical(ba, at, "writeWord8ArrayAsStablePtr#");
-    storeCell(owner, at, value, "writeWord8ArrayAsStablePtr#");
+    spanLogical(ba, byteOffset, "writeWord8ArrayAsStablePtr#");
+    storeByteArrayCell(ba, byteOffset, value, "writeWord8ArrayAsStablePtr#");
+  }
+
+  /** Frozen-kind discipline for the index pair (pinned or unpinned). */
+  private static void requireFrozenCarrier(ByteArray ba, String op) {
+    if (!ba.isFrozen()) {
+      throw new IllegalStateException("REFUSED: " + op + " on mutable ByteArray");
+    }
+  }
+
+  /** Mutable-kind discipline for the read/write pairs (pinned or unpinned). */
+  private static void requireMutableCarrier(ByteArray ba, String op) {
+    if (ba.isFrozen()) {
+      throw new IllegalStateException("REFUSED: " + op + " on frozen ByteArray");
+    }
+  }
+
+  /**
+   * Shared ByteArray load (see Note [Inert StablePtr words on
+   * ByteArray#]): strict logical span first; on an owner-backed array
+   * the owner span, F-A2 cross-kind refusal, exact registered-cell
+   * load (identical carrier or stale refusal) and partial-overlap
+   * refusal run exactly as for OffAddr#, and only a disjoint miss
+   * returns the stored bits as an inert word. On an ownerless array
+   * no registration can exist, so the stored bits are inert directly.
+   */
+  private static Object loadByteArrayCell(ByteArray ba, long at, String op) {
+    spanLogical(ba, at, op);
+    NativeSegment owner = ba.nativeSegment();
+    if (owner == null) {
+      return new InertStablePtrWord(ba.readInt64((int) at));
+    }
+    if (owner.isClosed()) {
+      throw closedOwnerFault(op);
+    }
+    spanCell(owner, at, op);
+    Long fa2Hit = fa2OverlapAt(owner.pointerCells(), at);
+    if (fa2Hit != null) {
+      return faultFa2Overlap(op, at, fa2Hit);
+    }
+    NativeSegment.StablePtrCellTable table = owner.liftedCells();
+    NativeSegment.StablePtrCell cell = table == null ? null : table.cells().get(at);
+    if (cell != null) {
+      return loadCell(owner, at, op);
+    }
+    if (table != null) {
+      for (long other : table.cells().keySet()) {
+        if (other != at && at < other + 8 && other < at + 8) {
+          return faultUnregistered(op, at);
+        }
+      }
+    }
+    return new InertStablePtrWord(owner.getLong(at));
+  }
+
+  /**
+   * Shared ByteArray store (see Note [Inert StablePtr words on
+   * ByteArray#]): an inert word stores its bits — into the canonical
+   * owner storage under the same read-only, span, F-A2 and
+   * partial-overlap refusals as a registered store, dropping any
+   * exact-offset registration — or into ownerless storage through the
+   * ByteArray scalar lane. Every other value keeps the registered
+   * store exactly: an ownerless array pins on demand through the
+   * validated contents path so the identical carrier registers.
+   */
+  private static void storeByteArrayCell(ByteArray ba, long at, Object value, String op) {
+    if (value instanceof InertStablePtrWord inert) {
+      NativeSegment owner = ba.nativeSegment();
+      if (owner == null) {
+        ba.writeInt64((int) at, inert.bits);
+        return;
+      }
+      if (owner.isClosed()) {
+        throw closedOwnerFault(op);
+      }
+      synchronized (owner) {
+        if (owner.segment().isReadOnly()) {
+          faultReadOnlyStore(op);
+        }
+        spanCell(owner, at, op);
+        refuseF2Overlap(op, owner.pointerCells(), at);
+        NativeSegment.StablePtrCellTable current = owner.liftedCells();
+        if (current != null) {
+          refuseLiftedPartialOverlap(op, current.cells(), at);
+          Map<Long, NativeSegment.StablePtrCell> next =
+              new LinkedHashMap<>(current.cells());
+          next.remove(at);
+          owner.setLong(at, inert.bits);
+          owner.setLiftedCells(new NativeSegment.StablePtrCellTable(Map.copyOf(next)));
+        } else {
+          owner.setLong(at, inert.bits);
+        }
+      }
+      return;
+    }
+    NativeSegment owner = ba.nativeSegment();
+    if (owner == null) {
+      owner = (NativeSegment) ba.mutableContents().owner;
+    }
+    storeCell(owner, at, value, op);
+  }
+
+  /** Overflow-checked element scaling for ownerless ByteArray offsets. */
+  private static long elementOffset(long index) {
+    try {
+      return Math.multiplyExact(index, 8L);
+    } catch (ArithmeticException e) {
+      throw scaleOverflowFault(index);
+    }
   }
 
   /**
