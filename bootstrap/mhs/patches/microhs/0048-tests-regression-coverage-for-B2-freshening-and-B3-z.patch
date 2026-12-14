@@ -1,0 +1,195 @@
+From e4f3c1a63bd41a7868c66704a531412bb313dd65 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Mon, 14 Dec 2026 10:09:11 +0900
+Subject: [PATCH 48/48] tests: regression coverage for B2 freshening and B3
+ zonking
+
+PerfCapture pins capture-avoiding substitution semantics
+(maximum-suffix fresh names in substExp/substExpMany):
+single-use lets mentioning outer a-variables, inlined under
+shadowing binders, plus the pattern-match substitution path.
+A capture bug changes the printed values.
+
+PerfZonk (with PerfFamAux, PerfFamAux2, PerfZonkMid) pins
+the incremental global-table behaviour: closed/open family
+definitions and a class from imported modules, an open-family
+instance added by an intermediate module, and qualified
+class-constructor entries with several imports.  Values
+printed must be unaffected by skipping zonk-stable entries.
+---
+ tests/PerfCapture.hs  | 29 +++++++++++++++++++++++++++++
+ tests/PerfCapture.ref |  3 +++
+ tests/PerfFamAux.hs   | 17 +++++++++++++++++
+ tests/PerfFamAux2.hs  | 14 ++++++++++++++
+ tests/PerfZonk.hs     | 24 ++++++++++++++++++++++++
+ tests/PerfZonk.ref    |  4 ++++
+ tests/PerfZonkMid.hs  | 10 ++++++++++
+ tests/all.tests       |  2 ++
+ 8 files changed, 103 insertions(+)
+ create mode 100644 tests/PerfCapture.hs
+ create mode 100644 tests/PerfCapture.ref
+ create mode 100644 tests/PerfFamAux.hs
+ create mode 100644 tests/PerfFamAux2.hs
+ create mode 100644 tests/PerfZonk.hs
+ create mode 100644 tests/PerfZonk.ref
+ create mode 100644 tests/PerfZonkMid.hs
+
+diff --git a/tests/PerfCapture.hs b/tests/PerfCapture.hs
+new file mode 100644
+index 00000000..77e34557
+--- /dev/null
++++ b/tests/PerfCapture.hs
+@@ -0,0 +1,29 @@
++-- Regression test for maximum-suffix fresh naming in
++-- capture-avoiding substitution (MicroHs.Exp.substExp and
++-- substExpMany): single-use lets inlined under shadowing
++-- binders must not capture free occurrences in the inlined
++-- expression.  Each result distinguishes correct renaming
++-- from capture (noted next to it).
++module PerfCapture(main) where
++
++main :: IO ()
++main = do
++  -- x inlines under \a0; its definition mentions a0 free.
++  -- Correct: (3 + 4) + 100 = 107.  Capture would give 204.
++  let a0 = 3
++      a1 = 4
++      x = a0 + a1
++  print ((\a0 -> x + a0) 100)
++  -- Deeper: two shadowed single-use lets, each mentioning the
++  -- outer a-vars (a0=3, a1=4, a2=20).  Correct:
++  -- (3 + 4 + 20) + 100 + 200 = 327.  Capture would change
++  -- the a0/a1 addends.
++  let a2 = 20
++      y = a0 + a1
++      z = y + a2
++  print ((\a0 -> (\a1 -> z + a0 + a1) 200) 100)
++  -- Pattern-matching path (substExpMany): the prefix variable
++  -- is substituted under a lambda binding the same name a0.
++  print (go (1, 2))
++  where
++    go (p, q) = (\a0 -> p + q + a0) 30
+diff --git a/tests/PerfCapture.ref b/tests/PerfCapture.ref
+new file mode 100644
+index 00000000..1c37fed4
+--- /dev/null
++++ b/tests/PerfCapture.ref
+@@ -0,0 +1,3 @@
++107
++327
++33
+diff --git a/tests/PerfFamAux.hs b/tests/PerfFamAux.hs
+new file mode 100644
+index 00000000..08386137
+--- /dev/null
++++ b/tests/PerfFamAux.hs
+@@ -0,0 +1,17 @@
++-- Auxiliary module for PerfZonk: closed and open families and a
++-- class exported to downstream modules.
++module PerfFamAux where
++
++type family PF a where
++  PF Int = Bool
++  PF Bool = Int
++  PF a = a
++
++type family PO a
++type instance PO Char = Int
++
++class PC a where
++  pcm :: a -> Int
++
++instance PC Bool where
++  pcm b = if b then 1 else 0
+diff --git a/tests/PerfFamAux2.hs b/tests/PerfFamAux2.hs
+new file mode 100644
+index 00000000..f829f7ee
+--- /dev/null
++++ b/tests/PerfFamAux2.hs
+@@ -0,0 +1,14 @@
++-- Second auxiliary module for PerfZonk, so the consumer imports
++-- several modules (exercising the global class-constructor
++-- entries in mkTCState) before using the families from
++-- PerfFamAux.
++module PerfFamAux2 where
++
++class QC a where
++  qcm :: a -> Int
++
++instance QC Char where
++  qcm _ = 7
++
++qv :: Int
++qv = 5
+diff --git a/tests/PerfZonk.hs b/tests/PerfZonk.hs
+new file mode 100644
+index 00000000..ed46b880
+--- /dev/null
++++ b/tests/PerfZonk.hs
+@@ -0,0 +1,24 @@
++-- Regression test for incremental family/value-table zonking
++-- and hoisted class-constructor emission: families and classes
++-- from imported modules must survive unchanged through this
++-- module's zonking phase, while this module's own family
++-- instance (via PerfZonkMid) and closed-family uses must be
++-- zonked and reduced correctly.
++module PerfZonk(main) where
++import PerfFamAux
++import PerfFamAux2
++import PerfZonkMid
++
++pf :: PF Int -> Int
++pf True = 1
++pf False = 0
++
++poChar :: PO Char -> Int
++poChar n = n + 1
++
++main :: IO ()
++main = do
++  print (pf True + pcm False + qcm 'x' + qv)
++  print (poChar 41)
++  print (poBool :: PO Bool)
++  print ((1 :: PF Bool) + 1)
+diff --git a/tests/PerfZonk.ref b/tests/PerfZonk.ref
+new file mode 100644
+index 00000000..6a6b5f28
+--- /dev/null
++++ b/tests/PerfZonk.ref
+@@ -0,0 +1,4 @@
++13
++42
++"mid"
++2
+diff --git a/tests/PerfZonkMid.hs b/tests/PerfZonkMid.hs
+new file mode 100644
+index 00000000..756d0d15
+--- /dev/null
++++ b/tests/PerfZonkMid.hs
+@@ -0,0 +1,10 @@
++-- Intermediate module for PerfZonk: adds an instance to the open
++-- family from PerfFamAux.  The equation must be zonked here and
++-- preserved unchanged (not re-zonked away) by downstream modules.
++module PerfZonkMid where
++import PerfFamAux
++
++type instance PO Bool = String
++
++poBool :: PO Bool
++poBool = "mid"
+diff --git a/tests/all.tests b/tests/all.tests
+index 5a299b32..6693142f 100644
+--- a/tests/all.tests
++++ b/tests/all.tests
+@@ -167,6 +167,8 @@ LetSCC
+ PromTypeable
+ SemiEqns
+ FamBranch
++PerfCapture
++PerfZonk
+ FamInj
+ FamInjChain
+ RecUpdType
+-- 
+2.56.1
+

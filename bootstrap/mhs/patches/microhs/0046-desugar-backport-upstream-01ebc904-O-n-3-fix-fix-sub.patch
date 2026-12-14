@@ -1,0 +1,143 @@
+From 8510b8a381452f592a30299d374c5933794f66b4 Mon Sep 17 00:00:00 2001
+From: Moritz Angermann <moritz@zw3rk.com>
+Date: Mon, 14 Dec 2026 09:33:15 +0900
+Subject: [PATCH 46/48] desugar: backport upstream 01ebc904 O(n^3) fix; fix
+ substExpMany freshening
+
+Backport of upstream MicroHs commit 01ebc904 ("Avoid O(n^3)
+behavious", #588), which was missing from this branch:
+
+- Desugar.eLet: count occurrences with allVarsExp instead of
+  freeVars.  freeVars repeatedly filters variable lists at
+  every lambda, which is cubic on deeply nested terms.
+- Exp.substExp: choose the fresh capture-avoidance name by
+  maximum a<n> suffix over the substituted variable, the
+  replacement, and the body, instead of searching a0, a1, ...
+  with repeated membership scans.  The free variables and
+  maximum suffix of the replacement are now computed once and
+  shared by the whole traversal.
+
+The same maximum-suffix freshening is applied to this
+branch's substExpMany, whose fresh-name search had the same
+linear-scan shape: the fresh name is a@(1+max) over the
+substitution domain, the replacements' free variables, the
+binder, and the body, hence distinct from every name the old
+search excluded.
+
+No semantic change: in each case the chosen name is fresh
+for exactly the sets the previous search checked (see
+aIndex in Exp.hs).
+---
+ src/MicroHs/Desugar.hs |  2 +-
+ src/MicroHs/Exp.hs     | 66 +++++++++++++++++++++++++++---------------
+ 2 files changed, 44 insertions(+), 24 deletions(-)
+
+diff --git a/src/MicroHs/Desugar.hs b/src/MicroHs/Desugar.hs
+index 2b3a4cca..f6a8587a 100644
+--- a/src/MicroHs/Desugar.hs
++++ b/src/MicroHs/Desugar.hs
+@@ -574,7 +574,7 @@ eLet i e b =
+     case b of
+       Var j | i == j -> e
+       _ ->
+-        case filter (== i) (freeVars b) of
++        case filter (== i) (allVarsExp b) of  -- allVarsExp is much faster than freeVars (upstream 01ebc904)
+           []  -> b                -- no occurences, no need to bind
+           -- The single use substitution is essential for performance.
+           [_] -> substExp i e b   -- single occurrence, substitute  XXX could be worse if under lambda,
+diff --git a/src/MicroHs/Exp.hs b/src/MicroHs/Exp.hs
+index 053fb32a..7c24cc03 100644
+--- a/src/MicroHs/Exp.hs
++++ b/src/MicroHs/Exp.hs
+@@ -60,26 +60,41 @@ ppExp ae =
+     Lam i e -> parens $ text "\\" <> ppIdent i <> text "." <+> ppExp e
+     Lit l -> text (showLit l)
+ 
++-- Index of an identifier of the form a<n>; -1 for any other name.
++-- The name a@(1 + maximum (map aIndex vs)) is therefore distinct
++-- from every name in vs: names a<n> in vs have n <= the maximum,
++-- and every other name differs from the a<n> form.  This replaces
++-- the former linear search over a0, a1, ... with repeated
++-- membership scans, which made capture-avoiding substitution
++-- cubic on terms with many a<n> variables (upstream 01ebc904).
++aIndex :: Ident -> Int
++aIndex v =
++  case unIdent v of
++    'a' : ds@(_:_) | all isDigit ds -> foldl (\ k c -> 10 * k + ord c - ord '0') 0 ds
++    _ -> -1 :: Int
++
+ substExp :: Ident -> Exp -> Exp -> Exp
+ substExp si se ae =
+-  case ae of
+-    Var i -> if i == si then se else ae
+-    App f a -> App (substExp si se f) (substExp si se a)
+-    Lam i e -> if si == i then
+-                 ae
+-               else if i `elem` freeVars se then
+-                 let
+-                   fe = allVarsExp e
+-                   ase = allVarsExp se
+-                   j = head [ v | n <- enumFrom (0::Int),
+-                              let { v = mkIdent ("a" ++ show n) },
+-                              v `notElem` ase, v `notElem` fe, v /= si ]
+-                 in
+-                   --trace ("substExp " ++ show [si, i, j]) $
+-                   Lam j (substExp si se (substExp i (Var j) e))
+-               else
+-                   Lam i (substExp si se e)
+-    Lit _ -> ae
++  go ae
++  where
++    -- Computed once and shared by the whole traversal, instead of
++    -- recomputing freeVars se and allVarsExp se at every binder.
++    fvse = freeVars se
++    seIdx = maximum (-1 : map aIndex (si : allVarsExp se))
++    go e =
++      case e of
++        Var i -> if i == si then se else e
++        App f a -> App (go f) (go a)
++        Lam i b -> if si == i then
++                     e
++                   else if i `elem` fvse then
++                     let j = mkIdent ("a" ++ show (1 + maximum (seIdx : map aIndex (allVarsExp b))))
++                     in
++                       --trace ("substExp " ++ show [si, i, j]) $
++                       Lam j (go (substExp i (Var j) b))
++                   else
++                       Lam i (go b)
++        Lit _ -> e
+ 
+ -- Capture-avoiding simultaneous substitution of many variables.
+ -- Traverses the expression once instead of once per variable.
+@@ -89,6 +104,15 @@ substExpMany mp ae
+   | otherwise = go mp ae
+   where
+     rngVars = M.fromList [ (v, ()) | e <- M.elems mp, v <- freeVars e ]
++    -- Maximum a<n> indices over the substitution domain and the
++    -- free variables of the replacements, computed once.  The
++    -- fresh name at a binder is a@(1 + max of these, the binder,
++    -- and the body), which is distinct from every domain key
++    -- (hence every key of the shrinking m'), every replacement
++    -- variable, and every body variable -- the same set the
++    -- former a0, a1, ... search scanned repeatedly.
++    rngIdx = maximum (-1 : map aIndex (M.keys rngVars))
++    domIdx = maximum (-1 : map aIndex (M.keys mp))
+     go m e =
+       case e of
+         Var i -> fromMaybe e (M.lookup i m)
+@@ -98,11 +122,7 @@ substExpMany mp ae
+           let m' = M.delete i m
+           in  if M.null m' then e
+               else if isJust (M.lookup i rngVars) then
+-                let fb = allVarsExp b
+-                    j = head [ v | n <- enumFrom (0::Int),
+-                                   let { v = mkIdent ("a" ++ show n) },
+-                                   isNothing (M.lookup v m'), isNothing (M.lookup v rngVars),
+-                                   v `notElem` fb ]
++                let j = mkIdent ("a" ++ show (1 + maximum (rngIdx : domIdx : aIndex i : map aIndex (allVarsExp b))))
+                 in  Lam j (go m' (substExp i (Var j) b))
+               else
+                 Lam i (go m' b)
+-- 
+2.56.1
+
