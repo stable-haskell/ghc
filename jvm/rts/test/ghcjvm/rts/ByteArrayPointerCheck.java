@@ -18,13 +18,15 @@ import java.util.Set;
  * pointer words and publishes cell tables through the package-private
  * install API onto the carrier's pinned segment owner (the {@code owner} of
  * the validated contents address), exactly as the real producer will. It
- * pins carrier resolution (frozen/mutable/unpinned/heap refusals),
- * span/overflow behavior on both the element (x8) and Word8As (byte) views,
- * registered roundtrips, unregistered/stale/closed refusals with exact
- * messages, the Word8As scale (aligned offsets address bytes, not elements;
- * unaligned offsets refuse loudly), pin-migration table loss, and the
- * write-then-read honesty rule (guest writes store raw words; only
- * trusted-registered cells load).
+ * pins carrier resolution shape refusals (mutable index, frozen
+ * read/write), span/overflow behavior on both the element (x8) and
+ * Word8As (byte) views, registered roundtrips, inert reinterpretation
+ * of unregistered/unpinned words (exact bits, no dereference authority;
+ * zero is the canonical null), stale/closed/overlap refusals with exact
+ * messages, the Word8As scale (aligned offsets address bytes, not
+ * elements; unaligned offsets overlapping a registered cell refuse),
+ * pin-migration table loss, and the write-then-read honesty rule
+ * (guest writes store raw words; registered cells load exactly).
  *
  * <p>Run: {@code timeout 120 java -Xmx1g --enable-native-access=ALL-UNNAMED
  * -cp <rts>:<rts-test> ghcjvm.rts.ByteArrayPointerCheck}.
@@ -80,6 +82,39 @@ public final class ByteArrayPointerCheck {
     }
     throw new AssertionError(
         name + ": expected " + type.getSimpleName() + " caused by '" + cause + "'");
+  }
+
+  /**
+   * Inert Addr# word: nonzero bits ride the inert sentinel (never the
+   * pure token sharing them) and dereference refuses; zero is the
+   * canonical nullAddr#.
+   */
+  private static void checkAddrInert(String name, Addr v, long bits) {
+    boolean ok = bits == 0L
+        ? v.eq(Addr.nullAddr()) && !v.isInertWord()
+        : v.isInertWord() && v.token == bits && !v.eq(Addr.pure(bits))
+            && !v.eq(Addr.nullAddr());
+    check(name, ok);
+    if (bits != 0L) {
+      expectMsg(name + "-deref", IllegalStateException.class, "wrong-profile",
+          () -> v.readInt8Off(0));
+    }
+  }
+
+  /** Either refusal subtype counts (shape-before-span ordering is internal). */
+  private static void expectRefusal(String name, ThrowingRunnable action) {
+    try {
+      action.run();
+    } catch (Throwable failure) {
+      if (failure instanceof IllegalStateException
+          || failure instanceof IndexOutOfBoundsException) {
+        checks++;
+        System.out.println("ok " + name);
+        return;
+      }
+      throw new AssertionError(name + ": expected refusal got " + failure, failure);
+    }
+    throw new AssertionError(name + ": expected refusal");
   }
 
   private static void descriptorShape() throws Exception {
@@ -172,10 +207,10 @@ public final class ByteArrayPointerCheck {
   }
 
   /**
-   * Carrier resolution refusals through the validated contents path: the
-   * index pair takes frozen pinned carriers only, the read/write pairs take
-   * mutable pinned carriers only, and unpinned/heap carriers refuse without
-   * any fabricated address.
+   * Carrier resolution: the index pair takes frozen carriers and the
+   * read/write pairs mutable carriers (pinned or unpinned — unpinned
+   * words load inertly and store without pinning); only the frozen-kind
+   * shape refusals remain.
    */
   private static void carrierRefusals() {
     ByteArray mutablePinned = new ByteArray(32, true);
@@ -197,19 +232,20 @@ public final class ByteArrayPointerCheck {
         () -> ByteArrayPointerOps.readWord8ArrayAsAddr(frozenPinned, 0));
     expectMsg("writeAt-frozen-carrier", IllegalStateException.class, "frozen",
         () -> ByteArrayPointerOps.writeWord8ArrayAsAddr(frozenPinned, 0, value));
-    // Heap (unpinned) carriers refuse on every op; mutable and frozen alike.
-    expectMsg("index-heap-carrier", IllegalStateException.class, "unpinned",
-        () -> ByteArrayPointerOps.indexAddrArray(heapFrozen, 0));
-    expectMsg("indexAt-heap-carrier", IllegalStateException.class, "unpinned",
-        () -> ByteArrayPointerOps.indexWord8ArrayAsAddr(heapFrozen, 0));
-    expectMsg("read-heap-carrier", IllegalStateException.class, "unpinned",
-        () -> ByteArrayPointerOps.readAddrArray(heapMutable, 0));
-    expectMsg("write-heap-carrier", IllegalStateException.class, "unpinned",
-        () -> ByteArrayPointerOps.writeAddrArray(heapMutable, 0, value));
-    expectMsg("readAt-heap-carrier", IllegalStateException.class, "unpinned",
-        () -> ByteArrayPointerOps.readWord8ArrayAsAddr(heapMutable, 0));
-    expectMsg("writeAt-heap-carrier", IllegalStateException.class, "unpinned",
-        () -> ByteArrayPointerOps.writeWord8ArrayAsAddr(heapMutable, 0, value));
+    // Heap (unpinned) carriers reinterpret inertly in-shape: zero words
+    // load as the canonical null, writes store zero without pinning.
+    checkAddrInert("index-heap-inert-null",
+        ByteArrayPointerOps.indexAddrArray(heapFrozen, 0), 0L);
+    checkAddrInert("indexAt-heap-inert-null",
+        ByteArrayPointerOps.indexWord8ArrayAsAddr(heapFrozen, 0), 0L);
+    checkAddrInert("read-heap-inert-null",
+        ByteArrayPointerOps.readAddrArray(heapMutable, 0), 0L);
+    checkAddrInert("readAt-heap-inert-null",
+        ByteArrayPointerOps.readWord8ArrayAsAddr(heapMutable, 0), 0L);
+    ByteArrayPointerOps.writeAddrArray(heapMutable, 0, value);
+    ByteArrayPointerOps.writeWord8ArrayAsAddr(heapMutable, 8, value);
+    check("write-heap-inert-bytes", heapMutable.readInt64(0) == 0L
+        && heapMutable.readInt64(8) == 0L && !heapMutable.isPinned());
     // No refused resolution materialized or mutated anything observable.
     check("carrier-refusal-bytes-zero", heapMutable.readInt64(0) == 0L
         && frozenPinned.length() == 32 && heapFrozen.length() == 32);
@@ -248,22 +284,22 @@ public final class ByteArrayPointerCheck {
 
   /**
    * Guest-written words are not trusted: nonzero words without a
-   * registration refuse, while a stored zero still maps to null.
+   * registration load inertly (exact bits, no authority), while a
+   * stored zero still maps to the canonical null.
    */
   private static void writeThenReadHonesty() {
     try (NativeSegment target = new NativeSegment(16)) {
       ByteArray carrier = new ByteArray(32, true);
       // No table installed anywhere on this carrier.
       ByteArrayPointerOps.writeAddrArray(carrier, 0, target.addr(0));
-      expectMsg("elem-written-unregistered", IllegalStateException.class,
-          "unregistered pointer cell", () -> ByteArrayPointerOps.readAddrArray(carrier, 0));
+      checkAddrInert("elem-written-unregistered-inert",
+          ByteArrayPointerOps.readAddrArray(carrier, 0), target.baseAddress());
       ByteArrayPointerOps.writeWord8ArrayAsAddr(carrier, 8, target.addr(4));
-      expectMsg("at-written-unregistered", IllegalStateException.class,
-          "unregistered pointer cell",
-          () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 8));
+      checkAddrInert("at-written-unregistered-inert",
+          ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 8), target.baseAddress() + 4);
       ByteArrayPointerOps.writeAddrArray(carrier, 2, Addr.pure(0x1234L));
-      expectMsg("pure-written-unregistered", IllegalStateException.class,
-          "unregistered pointer cell", () -> ByteArrayPointerOps.readAddrArray(carrier, 2));
+      checkAddrInert("pure-written-unregistered-inert",
+          ByteArrayPointerOps.readAddrArray(carrier, 2), 0x1234L);
       // Stored zero (via null write) loads as null on both views.
       ByteArrayPointerOps.writeAddrArray(carrier, 3, Addr.nullAddr());
       check("elem-null-roundtrip",
@@ -276,10 +312,10 @@ public final class ByteArrayPointerCheck {
       ByteArray frozen = new ByteArray(32, true);
       frozen.writeInt64(0, target.baseAddress());
       ByteArray fr = frozen.freeze();
-      expectMsg("index-written-unregistered", IllegalStateException.class,
-          "unregistered pointer cell", () -> ByteArrayPointerOps.indexAddrArray(fr, 0));
-      expectMsg("indexAt-written-unregistered", IllegalStateException.class,
-          "unregistered pointer cell", () -> ByteArrayPointerOps.indexWord8ArrayAsAddr(fr, 0));
+      checkAddrInert("index-written-unregistered-inert",
+          ByteArrayPointerOps.indexAddrArray(fr, 0), target.baseAddress());
+      checkAddrInert("indexAt-written-unregistered-inert",
+          ByteArrayPointerOps.indexWord8ArrayAsAddr(fr, 0), target.baseAddress());
       check("index-null-roundtrip",
           ByteArrayPointerOps.indexAddrArray(fr, 1).eq(Addr.nullAddr()));
     }
@@ -362,20 +398,20 @@ public final class ByteArrayPointerCheck {
       expectMsg("stale-word-at", IllegalStateException.class,
           "stale or unregistered pointer word",
           () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 8));
-      // Unregistered cell (no entry at all) keeps its own message.
+      // Disjoint cell with no entry at all loads inertly (exact bits);
+      // only registered-but-mismatched cells stale-refuse above.
       src.setLong(16, other.baseAddress());
-      expectMsg("unknown-cell-elem", IllegalStateException.class,
-          "unregistered pointer cell", () -> ByteArrayPointerOps.readAddrArray(carrier, 2));
-      expectMsg("unknown-cell-at", IllegalStateException.class,
-          "unregistered pointer cell",
-          () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 16));
+      checkAddrInert("unknown-cell-elem-inert",
+          ByteArrayPointerOps.readAddrArray(carrier, 2), other.baseAddress());
+      checkAddrInert("unknown-cell-at-inert",
+          ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 16), other.baseAddress());
     }
   }
 
   /**
    * Word8As scale probes: aligned offsets address bytes (offset 8 == cell
    * 8, where the element view would read cell 64); unaligned offsets
-   * refuse loudly even for zero words.
+   * overlapping a registered cell refuse loudly, disjoint ones inert.
    */
   private static void word8Scale() {
     try (NativeSegment target = new NativeSegment(8)) {
@@ -390,12 +426,12 @@ public final class ByteArrayPointerCheck {
       check("scale-elem1-cell8",
           ByteArrayPointerOps.readAddrArray(carrier, 1).owner == target);
       // Element index 8 names cell 64 (bytes 64..71), a different cell:
-      // a nonzero word there without its own entry refuses.
+      // a nonzero word there without its own entry loads inertly.
       src.setLong(64, target.baseAddress());
-      expectMsg("scale-elem8-cell64-distinct", IllegalStateException.class,
-          "unregistered pointer cell", () -> ByteArrayPointerOps.readAddrArray(carrier, 8));
-      // Every unaligned offset in the first two cells refuses, including
-      // over all-zero words (shape checks precede the zero rule).
+      checkAddrInert("scale-elem8-cell64-inert",
+          ByteArrayPointerOps.readAddrArray(carrier, 8), target.baseAddress());
+      // Every unaligned offset overlapping the registered cell at 8
+      // refuses (partial overlap stays guarded).
       for (long off = 1; off < 8; off++) {
         final long at = off;
         expectMsg("scale-unaligned-" + at, IllegalStateException.class,
@@ -406,11 +442,13 @@ public final class ByteArrayPointerCheck {
       expectMsg("scale-unaligned-15", IllegalStateException.class,
           "unaligned byte offset",
           () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, fifteen));
-      // A zero unaligned word still refuses (not null).
+      // A disjoint zero unaligned word loads as the canonical null.
       src.setLong(24, 0L);
-      expectMsg("scale-unaligned-zero-word", IllegalStateException.class,
-          "unaligned byte offset",
-          () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 25));
+      checkAddrInert("scale-unaligned-zero-inert-null",
+          ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 25), 0L);
+      src.setLong(24, 0x1122334455667788L);
+      checkAddrInert("scale-unaligned-disjoint-inert",
+          ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 25), 0x1122334455667788L >>> 8);
       // The frozen index view refuses unaligned offsets the same way.
       ByteArray frozen = new ByteArray(72, true).freeze();
       NativeSegment fsrc = (NativeSegment) frozen.immutableContents().owner;
@@ -455,17 +493,16 @@ public final class ByteArrayPointerCheck {
         () -> ByteArrayPointerOps.readAddrArray(carrier, Long.MAX_VALUE));
     expect("span-mul-min", IndexOutOfBoundsException.class,
         () -> ByteArrayPointerOps.readAddrArray(carrier, Long.MIN_VALUE));
-    // Word8As: Long.MAX_VALUE is unaligned (refusal), Long.MAX_VALUE - 7
-    // is aligned (span fault); Long.MIN_VALUE is aligned (span fault).
-    expectMsg("span-max-unaligned", IllegalStateException.class,
-        "unaligned byte offset",
+    // Word8As extremes refuse (unaligned-shape or span fault, either
+    // ordering): Long.MAX_VALUE - 7 is aligned (span fault);
+    // Long.MIN_VALUE is aligned (span fault).
+    expectRefusal("span-max-unaligned",
         () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, Long.MAX_VALUE));
     expect("span-max7-span", IndexOutOfBoundsException.class,
         () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, Long.MAX_VALUE - 7));
     expect("span-min-span", IndexOutOfBoundsException.class,
         () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, Long.MIN_VALUE));
-    expectMsg("span-index-max-unaligned", IllegalStateException.class,
-        "unaligned byte offset",
+    expectRefusal("span-index-max-unaligned",
         () -> ByteArrayPointerOps.indexWord8ArrayAsAddr(frozen, Long.MAX_VALUE));
     // Write-side spans and overflow (null value: zero bits, valid).
     expect("span-write-elem-past-end", IndexOutOfBoundsException.class,
@@ -553,9 +590,9 @@ public final class ByteArrayPointerCheck {
 
   /**
    * Pin migration drops the table with the old owner: after {@code unpin}
-   * the carrier refuses as unpinned; after {@code pin} the copied-back raw
-   * words survive but the new owner carries no table, so loads refuse as
-   * unregistered until the producer registers the new owner.
+   * the carrier loads inertly; after {@code pin} the copied-back raw
+   * words survive but the new owner carries no table, so loads are inert
+   * until the producer registers the new owner.
    */
   private static void pinMigration() {
     try (NativeSegment target = new NativeSegment(16)) {
@@ -566,19 +603,18 @@ public final class ByteArrayPointerCheck {
       Addr.installPointerCells(src, Map.of(8L, new Addr.PointerTarget(target, 4)));
       check("migrate-before", ByteArrayPointerOps.readAddrArray(carrier, 1).token == 4);
       carrier.unpin();
-      expectMsg("migrate-unpinned", IllegalStateException.class, "unpinned",
-          () -> ByteArrayPointerOps.readAddrArray(carrier, 1));
+      checkAddrInert("migrate-unpinned-inert",
+          ByteArrayPointerOps.readAddrArray(carrier, 1), bits);
       carrier.pin();
       // Raw words survived the round trip through the heap…
       check("migrate-words-survive", carrier.readInt64(8) == bits);
-      // …but the new owner has no table, so the load refuses honestly.
+      // …but the new owner has no table, so the load is inert (exact bits).
       NativeSegment again = (NativeSegment) carrier.mutableContents().owner;
       check("migrate-new-owner", again != src);
-      expectMsg("migrate-unregistered", IllegalStateException.class,
-          "unregistered pointer cell", () -> ByteArrayPointerOps.readAddrArray(carrier, 1));
-      expectMsg("migrate-at-unregistered", IllegalStateException.class,
-          "unregistered pointer cell",
-          () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 8));
+      checkAddrInert("migrate-unregistered-inert",
+          ByteArrayPointerOps.readAddrArray(carrier, 1), bits);
+      checkAddrInert("migrate-at-unregistered-inert",
+          ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 8), bits);
       // Re-registering the new owner restores the load.
       Addr.installPointerCells(again, Map.of(8L, new Addr.PointerTarget(target, 4)));
       check("migrate-reregistered",

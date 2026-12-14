@@ -122,6 +122,22 @@ public final class StablePtrCellCheck {
     StableTable.RUNTIME.free(carrier.id);
   }
 
+  /**
+   * Inert StablePtr# word: a private opaque object (never a carrier,
+   * never an Addr) whose bits survive a re-store onto a fresh plain
+   * array byte-for-byte, while deRef/free refuse it.
+   */
+  private static void checkStableInert(String name, Object word, long bits) {
+    ByteArray fresh = new ByteArray(8);
+    StablePtrCells.writeStablePtrArray(fresh, 0, word);
+    check(name, word != null && !(word instanceof StableTable.StablePtr)
+        && !(word instanceof Addr) && fresh.readInt64(0) == bits);
+    expectMsg(name + "-deref", IllegalStateException.class, "non-StablePtr carrier",
+        () -> StablePtrOps.deRef(word));
+    expectMsg(name + "-free", IllegalStateException.class, "non-StablePtr carrier",
+        () -> StablePtrOps.free(word));
+  }
+
   private static void descriptorShape() throws Exception {
     Set<String> want = Set.of(
         "indexStablePtrArray", "readStablePtrArray", "writeStablePtrArray",
@@ -189,7 +205,12 @@ public final class StablePtrCellCheck {
     check("shape-rest-sealed", restSealed);
     // No new storage: the helper holds no table, no registry, no fields.
     check("shape-no-fields", StablePtrCells.class.getDeclaredFields().length == 0);
-    check("shape-no-nested", StablePtrCells.class.getDeclaredClasses().length == 0);
+    Class<?>[] nested = StablePtrCells.class.getDeclaredClasses();
+    check("shape-inert-nested-only", nested.length == 1
+        && nested[0].getSimpleName().equals("InertStablePtrWord")
+        && Modifier.isPrivate(nested[0].getModifiers())
+        && Modifier.isStatic(nested[0].getModifiers())
+        && Modifier.isFinal(nested[0].getModifiers()));
     Constructor<?> ctor = StablePtrCells.class.getDeclaredConstructor();
     check("shape-private-ctor", Modifier.isPrivate(ctor.getModifiers()));
   }
@@ -285,10 +306,10 @@ public final class StablePtrCellCheck {
   }
 
   /**
-   * Carrier resolution refusals through the validated contents path: the
-   * index pair takes frozen pinned carriers only, the read/write quads take
-   * mutable pinned carriers only, and unpinned/heap carriers refuse without
-   * any fabricated address.
+   * Carrier resolution: the index pair takes frozen carriers and the
+   * read/write quads mutable carriers (pinned or unpinned — unpinned
+   * loads are inert and genuine-carrier writes register); only the
+   * frozen-kind shape refusals remain.
    */
   private static void carrierMatrix() {
     ByteArray mutablePinned = new ByteArray(32, true);
@@ -309,18 +330,20 @@ public final class StablePtrCellCheck {
           () -> StablePtrCells.readWord8ArrayAsStablePtr(frozenPinned, 0));
       expectMsg("carrier-frozen-writeAt", IllegalStateException.class, "frozen",
           () -> StablePtrCells.writeWord8ArrayAsStablePtr(frozenPinned, 0, value));
-      expectMsg("carrier-heap-index", IllegalStateException.class, "unpinned",
-          () -> StablePtrCells.indexStablePtrArray(heapFrozen, 0));
-      expectMsg("carrier-heap-indexAt", IllegalStateException.class, "unpinned",
-          () -> StablePtrCells.indexWord8ArrayAsStablePtr(heapFrozen, 0));
-      expectMsg("carrier-heap-read", IllegalStateException.class, "unpinned",
-          () -> StablePtrCells.readStablePtrArray(heapMutable, 0));
-      expectMsg("carrier-heap-write", IllegalStateException.class, "unpinned",
-          () -> StablePtrCells.writeStablePtrArray(heapMutable, 0, value));
-      expectMsg("carrier-heap-readAt", IllegalStateException.class, "unpinned",
-          () -> StablePtrCells.readWord8ArrayAsStablePtr(heapMutable, 0));
-      expectMsg("carrier-heap-writeAt", IllegalStateException.class, "unpinned",
-          () -> StablePtrCells.writeWord8ArrayAsStablePtr(heapMutable, 0, value));
+      checkStableInert("carrier-heap-index-inert",
+          StablePtrCells.indexStablePtrArray(heapFrozen, 0), 0L);
+      checkStableInert("carrier-heap-indexAt-inert",
+          StablePtrCells.indexWord8ArrayAsStablePtr(heapFrozen, 0), 0L);
+      checkStableInert("carrier-heap-read-inert",
+          StablePtrCells.readStablePtrArray(heapMutable, 0), 0L);
+      checkStableInert("carrier-heap-readAt-inert",
+          StablePtrCells.readWord8ArrayAsStablePtr(heapMutable, 0), 0L);
+      StablePtrCells.writeStablePtrArray(heapMutable, 0, value);
+      check("carrier-heap-write-registers",
+          StablePtrCells.readStablePtrArray(heapMutable, 0) == value);
+      StablePtrCells.writeWord8ArrayAsStablePtr(heapMutable, 8, value);
+      check("carrier-heap-writeAt-registers",
+          StablePtrCells.readWord8ArrayAsStablePtr(heapMutable, 8) == value);
       check("carrier-refusal-bytes-zero", heapMutable.readInt64(0) == 0L
           && frozenPinned.length() == 32 && heapFrozen.length() == 32);
     } finally {
@@ -383,8 +406,8 @@ public final class StablePtrCellCheck {
   /**
    * Bytes-untouched: installs and guest writes register table entries but
    * store no payload bytes. Zero bytes under a registered cell still load
-   * (bytes are non-authoritative); zero bytes without a cell refuse as
-   * unregistered (no zero rule — there is no StablePtr null word).
+   * (bytes are non-authoritative); zero bytes without a cell load inert
+   * (no zero rule — there is no StablePtr null word).
    */
   private static void bytesUntouched() {
     ByteArray carrier = new ByteArray(32, true);
@@ -396,11 +419,10 @@ public final class StablePtrCellCheck {
     StableTable.StablePtr d = mkCarrier("d");
     StableTable.StablePtr e = mkCarrier("e");
     try {
-      // Zero bytes with no registration refuse (never null).
+      // Zero bytes with no registration load inert (never null).
       owner.fill(0, 32, (byte) 0);
-      expectMsg("untouched-zero-unregistered", IllegalStateException.class,
-          "unregistered lifted cell",
-          () -> StablePtrCells.readStablePtrArray(carrier, 0));
+      checkStableInert("untouched-zero-inert",
+          StablePtrCells.readStablePtrArray(carrier, 0), 0L);
       carrier.setRange(0, 32, (byte) 0x5a);
       // Bulk install stores no bytes; adjacent cells are disjoint.
       StablePtrCells.installStablePtrCells(owner, Map.of(0L, (Object) a, 8L, (Object) c));
@@ -486,12 +508,13 @@ public final class StablePtrCellCheck {
       // deRef observes the payload through the loaded carrier.
       check("ba-deref",
           StablePtrOps.deRef(StablePtrCells.readStablePtrArray(carrier, 1)).equals(41));
-      // Unregistered offsets refuse on every read entry (exact messages).
-      expectMsg("ba-unregistered-elem", IllegalStateException.class,
-          "unregistered lifted cell", () -> StablePtrCells.readStablePtrArray(carrier, 4));
-      expectMsg("ba-unregistered-at", IllegalStateException.class,
-          "unregistered lifted cell",
-          () -> StablePtrCells.readWord8ArrayAsStablePtr(carrier, 32));
+      // Disjoint unregistered offsets load inertly with their exact raw
+      // bits on every read entry (partial overlap below still refuses).
+      long bits32 = carrier.readInt64(32);
+      checkStableInert("ba-unregistered-elem-inert",
+          StablePtrCells.readStablePtrArray(carrier, 4), bits32);
+      checkStableInert("ba-unregistered-at-inert",
+          StablePtrCells.readWord8ArrayAsStablePtr(carrier, 32), bits32);
       // Frozen index pair over its own installed table (F-P1 agreement
       // with the read pair is pinned in fp1Agreement; here the index
       // entries load identical carriers).
@@ -504,8 +527,9 @@ public final class StablePtrCellCheck {
       StablePtrCells.installStablePtrCells(fusrc, Map.of(3L, (Object) w));
       check("ba-indexAt-unaligned",
           StablePtrCells.indexWord8ArrayAsStablePtr(frozenUnaligned, 3) == w);
-      expectMsg("ba-index-unregistered", IllegalStateException.class,
-          "unregistered lifted cell", () -> StablePtrCells.indexStablePtrArray(frozen, 1));
+      checkStableInert("ba-index-unregistered-inert",
+          StablePtrCells.indexStablePtrArray(frozen, 1), frozen.readInt64(8));
+      // Offset 4 partially overlaps the registered cell at 0: guarded.
       expectMsg("ba-indexAt-unregistered", IllegalStateException.class,
           "unregistered lifted cell",
           () -> StablePtrCells.indexWord8ArrayAsStablePtr(frozen, 4));
@@ -633,11 +657,12 @@ public final class StablePtrCellCheck {
       check("fp1-ba-at",
           StablePtrCells.indexWord8ArrayAsStablePtr(unalignedFrozen, 7)
               == StablePtrCells.readWord8ArrayAsStablePtr(unalignedCarrier, 7));
-      // Same refusals: unregistered, then stale after free.
-      expectMsg("fp1-ba-index-unreg", IllegalStateException.class,
-          "unregistered lifted cell", () -> StablePtrCells.indexStablePtrArray(frozen, 1));
-      expectMsg("fp1-ba-read-unreg", IllegalStateException.class,
-          "unregistered lifted cell", () -> StablePtrCells.readStablePtrArray(carrier, 1));
+      // Same inert loads on the ByteArray lane (OffAddr below refuses).
+      long bits8 = carrier.readInt64(8);
+      checkStableInert("fp1-ba-index-inert",
+          StablePtrCells.indexStablePtrArray(frozen, 1), bits8);
+      checkStableInert("fp1-ba-read-inert",
+          StablePtrCells.readStablePtrArray(carrier, 1), bits8);
       try (NativeSegment seg = new NativeSegment(32)) {
         StableTable.StablePtr c = mkCarrier(3);
         try {
@@ -1236,10 +1261,10 @@ public final class StablePtrCellCheck {
 
   /**
    * Pin migration carries F-A2-BA detached-owner semantics (no guard on
-   * unpin itself): after {@code unpin} the carrier refuses as unpinned;
-   * after {@code pin} the new owner carries no table, so loads refuse as
-   * unregistered until the producer registers the new owner. {@code
-   * migrateFromPin} keeps the owner, so the table survives.
+   * unpin itself): after {@code unpin} the carrier loads inertly; after
+   * {@code pin} the new owner carries no table, so loads are inert until
+   * the producer registers the new owner. {@code migrateFromPin} keeps
+   * the owner, so the table survives.
    */
   private static void pinMigration() {
     ByteArray carrier = new ByteArray(32, true);
@@ -1255,19 +1280,18 @@ public final class StablePtrCellCheck {
           StablePtrCells.readStablePtrArray(carrier, 1) == sp
               && (NativeSegment) carrier.mutableContents().owner == src);
       carrier.unpin();
-      expectMsg("migrate-unpinned", IllegalStateException.class, "unpinned",
-          () -> StablePtrCells.readStablePtrArray(carrier, 1));
+      checkStableInert("migrate-unpinned-inert",
+          StablePtrCells.readStablePtrArray(carrier, 1), carrier.readInt64(8));
       carrier.pin();
       // Raw words survived the round trip through the heap…
       check("migrate-words-survive", carrier.readInt64(0) == 0x0A0B0C0D0E0F1011L);
-      // …but the new owner has no table, so the load refuses honestly.
+      // …but the new owner has no table, so the load is inert (exact bits).
       NativeSegment again = (NativeSegment) carrier.mutableContents().owner;
       check("migrate-new-owner", again != src);
-      expectMsg("migrate-unregistered", IllegalStateException.class,
-          "unregistered lifted cell", () -> StablePtrCells.readStablePtrArray(carrier, 1));
-      expectMsg("migrate-at-unregistered", IllegalStateException.class,
-          "unregistered lifted cell",
-          () -> StablePtrCells.readWord8ArrayAsStablePtr(carrier, 8));
+      checkStableInert("migrate-unregistered-inert",
+          StablePtrCells.readStablePtrArray(carrier, 1), carrier.readInt64(8));
+      checkStableInert("migrate-at-unregistered-inert",
+          StablePtrCells.readWord8ArrayAsStablePtr(carrier, 8), carrier.readInt64(8));
       // Re-registering the new owner restores the load.
       StablePtrCells.installStablePtrCells(again, Map.of(8L, (Object) sp));
       check("migrate-reregistered",
