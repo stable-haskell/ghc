@@ -192,7 +192,8 @@ expectOk label m = case lintErrors m of
 
 expectRefuse :: String -> String -> MstgModule -> IO ()
 expectRefuse label needle m
-  | needle `isInfixOf` concatMap (lintScope ++ ": " ++ lintMessage) (lintErrors m) = putStrLn ("ok " ++ label)
+  | any (\err -> needle `isInfixOf` (lintScope err ++ ": " ++ lintMessage err)) (lintErrors m) =
+      putStrLn ("ok " ++ label)
   | otherwise = failCheck (label ++ " accepted or wrong refusal: " ++ show (lintErrors m))
 
 main :: IO ()
