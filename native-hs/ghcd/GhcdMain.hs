@@ -776,6 +776,18 @@ backpackFrontendFlag a
 -- tokens nor fail here.
 -- @--info@ retains the host frontend capabilities. The JVM target
 -- still has no interactive evaluator.
+-- Pinned @ghc/Main.hs@ @main'@ defaults @DoRun@ verbosity to 0
+-- before @parseDynamicFlags@, so an explicit @-v@ restates it while
+-- @--make@ defaults to 1: the synthesised @--make@ argv above
+-- therefore carries @-v0@ ahead of the forwarded user options.
+-- In the @--make@ link lane that token lands in
+-- 'ccFrontendFlags', after the lane's prepended @-v1@ and before
+-- any explicit user @-v@, so @-v0@ silences the @Compiling@
+-- progress herald exactly as pinned @--run@ does, an explicit
+-- level still wins last, and ordinary user @--make@ (which
+-- synthesises nothing) keeps its @-v1@ progress. Verbosity 0 is
+-- errors and warnings only (pinned Note [Verbosity levels]), so
+-- diagnostics are never filtered here.
 
 runDispatch :: Maybe FilePath -> [String] -> Maybe (IO ())
 runDispatch mroot got@("--run" : _) = Just (runMain mroot got)
@@ -796,7 +808,8 @@ runMain mroot raw = do
       $ \dir -> do
         let jar = dir </> "run.jar"
             synth = [ "--make", "--target=jvm", "--rts-abi=production"
-                    , "--boot-jar", boot, "--entry", "main", "-o", jar ]
+                    , "--boot-jar", boot, "--entry", "main", "-o", jar
+                    , "-v0" ]
                     ++ opts ++ inputs
         makeMain mroot synth
         r <- try (runGuestJava java jar progArgs) :: IO (Either IOException ExitCode)
