@@ -672,6 +672,76 @@ public final class Addr {
     return nativeAddr(target, targetOff);
   }
 
+  /**
+   * ByteArray logical-word resolution (Goal0037 addr253, pinned lane): the
+   * caller ({@code ByteArrayPointerOps}) has already shape-checked the
+   * carrier (frozen for the index pair, mutable for read/write) and read
+   * the word through the ByteArray logical span, so {@code at} names a
+   * full 8-byte word inside the logical length at any byte offset,
+   * aligned or not. Only now is the pinned contents owner consulted
+   * ({@code null} when unpinned or contents were never taken). A lifted
+   * cell intersecting the word refuses before anything else. A registered
+   * F-A2 cell partially overlapping the word refuses, even beside an
+   * exact cell; an exact cell resolves only when its target is open and
+   * in span and the word still equals both the registered bits and the
+   * live target address — a changed word (zero included) stale-refuses,
+   * never inert and never null. With no overlapping registered cell the
+   * word is inert data ({@link #inertWord}): bits colliding with a live
+   * handle grant nothing. The {@code OffAddr} lane
+   * ({@link #readAddrOffAt}) is deliberately untouched and stays strict.
+   */
+  static Addr resolveByteArrayWord(NativeSegment src, long at, long logicalBits) {
+    if (src == null) {
+      return inertWord(logicalBits);
+    }
+    if (src.isClosed()) {
+      throw new IllegalStateException(
+          "REFUSED: readAddrOffAddr# source owner closed or missing");
+    }
+    refuseLiftedCellAt(
+        src, "REFUSED: readAddrOffAddr# intersecting a lifted StablePtr cell at ", at);
+    NativeSegment.PointerCellTable table = src.pointerCells();
+    Long overlap = table == null ? null : table.firstOverlappingOffset(at);
+    if (overlap != null) {
+      for (long other : table.cells().keySet()) {
+        if (other != at && at < other + 8 && other < at + 8) {
+          throw coldPartialOverlap(at, other);
+        }
+      }
+    }
+    long bits = src.getLongOpen(at);
+    if (overlap == null) {
+      return inertWord(bits);
+    }
+    NativeSegment.PointerCell cell = table.get(at);
+    NativeSegment target = cell.target();
+    if (target.isClosed()) {
+      throw new IllegalStateException("REFUSED: readAddrOffAddr# target closed");
+    }
+    long targetOff = cell.targetOffset();
+    if (targetOff < 0 || targetOff > target.byteSize()) {
+      throw coldRefusedAt("REFUSED: readAddrOffAddr# target offset out of span: ", targetOff);
+    }
+    long current;
+    try {
+      current = Math.addExact(target.baseAddress(), targetOff);
+    } catch (ArithmeticException e) {
+      throw new IllegalStateException("REFUSED: readAddrOffAddr# target address overflow");
+    }
+    if (bits != cell.expectedBits() || bits != current) {
+      throw coldRefusedAt("REFUSED: readAddrOffAddr# stale or unregistered pointer word at ", at);
+    }
+    return nativeAddr(target, targetOff);
+  }
+
+  private static IllegalStateException coldPartialOverlap(long at, long other) {
+    return new IllegalStateException(
+        "REFUSED: readAddrOffAddr# bytearray word at "
+            + at
+            + " partially overlaps a registered pointer cell at "
+            + other);
+  }
+
   /** Cold install-time overlap scan for installPointerCells (exact prior refusal). */
   private static void refuseInstallOverlap(
       NativeSegment.StablePtrCellTable lifted, long cellOff) {

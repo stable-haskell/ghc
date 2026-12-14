@@ -7,17 +7,19 @@ import java.util.Map;
  * Goal0037 addr253 triad: pure-JVM inert Addr# word copies through
  * {@link ByteArrayPointerOps} (upstream CheckBoundsOK pattern).
  *
- * <p>Regression: a {@code 0x7b}-filled mutable <em>unpinned</em> ByteArray
- * read with {@code readAddrArray#} at 0 (and the frozen-unpinned index
- * twin at arbitrary byte offsets) refused with
- * {@code readAddrOffAddr# unregistered pointer cell at 0} before this
- * slice. Positive: element and arbitrary-byte-offset loads over the full
- * logical span reinterpret words inertly and store them back to mutable
+ * <p>Regression: a {@code 0x7b}-filled mutable ByteArray read with {@code
+ * readAddrArray#} at 0 (and the frozen index twin at arbitrary byte
+ * offsets) refused with {@code readAddrOffAddr# unregistered pointer cell
+ * at 0} before this slice — unpinned first, then pinned. Positive:
+ * element and arbitrary-byte-offset loads over the full logical span
+ * reinterpret words inertly and store them back to mutable
  * pinned/unpinned carriers byte-exactly, while initialized registered
- * pinned cells keep their exact native provenance. Negative: inert words
- * whose bits collide with a live native handle grant no dereference,
- * numeric, FFI or OffAddr authority; pinned unregistered/stale/closed,
- * shape, span and value refusals all fail closed.
+ * pinned cells (aligned or exact unaligned) keep their exact native
+ * provenance. Negative: inert words whose bits collide with a live
+ * native handle grant no dereference, numeric, fused/two-lane, FFI or
+ * OffAddr authority; pinned stale (zero word included), closed target,
+ * lifted-cell and partial-overlap intersections, shape, span and value
+ * refusals all fail closed, and inert never replaces a registered cell.
  *
  * <p>Run: {@code timeout 120 java -Xmx1g --enable-native-access=ALL-UNNAMED
  * -cp <rts>:<rts-test> ghcjvm.rts.AddrWord253Check}.
@@ -117,6 +119,22 @@ public final class AddrWord253Check {
     ByteArray first = filled(32, false, (byte) 123);
     Addr at0 = ByteArrayPointerOps.readAddrArray(first, 0);
     check("regression-at0-0x7b", at0.token == WORD_7B && at0.isInertWord());
+    // Pinned twins of the first failure: contents never taken (no owner),
+    // contents taken with no table, and the frozen index twin unaligned.
+    // Each refused as unregistered before the pinned inert lane.
+    ByteArray pinnedFirst = filled(32, true, (byte) 123);
+    Addr pAt0 = ByteArrayPointerOps.readAddrArray(pinnedFirst, 0);
+    check("regression-pinned-at0-0x7b", pAt0.isInertWord() && pAt0.token == WORD_7B);
+    check("regression-pinned-byte-unaligned-1",
+        ByteArrayPointerOps.readWord8ArrayAsAddr(pinnedFirst, 1).isInertWord()
+            && ByteArrayPointerOps.readWord8ArrayAsAddr(pinnedFirst, 1).token == WORD_7B);
+    ByteArray pinnedTaken = filled(32, true, (byte) 123);
+    pinnedTaken.mutableContents();
+    check("regression-pinned-taken-at0",
+        ByteArrayPointerOps.readAddrArray(pinnedTaken, 0).isInertWord());
+    ByteArray frozenPinned = filled(32, true, (byte) 123).freeze();
+    check("regression-pinned-index-unaligned-3",
+        ByteArrayPointerOps.indexWord8ArrayAsAddr(frozenPinned, 3).token == WORD_7B);
   }
 
   private static long leWord(byte[] b, int off) {
@@ -158,6 +176,22 @@ public final class AddrWord253Check {
       bytesOk &= pinnedDst.readInt8(i) == pat[i] && pureDst.readInt8(i) == pat[i];
     }
     check("positive-byte-copy-exact", bytesOk && !pureDst.isPinned());
+    // Pinned unregistered source: every logical offset, unaligned too,
+    // reinterprets inertly and byte-exactly (contents never taken).
+    ByteArray pinnedSrc = new ByteArray(40, true);
+    for (int i = 0; i < pat.length; i++) {
+      pinnedSrc.writeInt8(i, pat[i]);
+    }
+    boolean pinnedOk = true;
+    for (long off = 0; off + 8 <= 40; off++) {
+      Addr pv = ByteArrayPointerOps.readWord8ArrayAsAddr(pinnedSrc, off);
+      pinnedOk &= pv.isInertWord() && pv.token == leWord(pat, (int) off);
+    }
+    check("positive-pinned-byte-copy-exact", pinnedOk);
+    check("positive-pinned-zero-null",
+        ByteArrayPointerOps.readAddrArray(new ByteArray(16, true), 1).eq(Addr.nullAddr()));
+    check("positive-pinned-zero-unaligned-null",
+        ByteArrayPointerOps.readWord8ArrayAsAddr(new ByteArray(16, true), 3).eq(Addr.nullAddr()));
     // Element view at the last full cell and byte view one past alignment.
     check("positive-last-element",
         ByteArrayPointerOps.readAddrArray(src, 4).token == leWord(pat, 32));
@@ -178,6 +212,12 @@ public final class AddrWord253Check {
         moved.isInertWord() && moved.token == inert.token + 8 && !moved.eq(inert));
     check("positive-rebox-plus-lane",
         Addr.box(moved.owner, moved.token).isInertWord());
+    // Two-lane plusAddr# keeps the inert owner lane: reboxing the moved
+    // offset under the same owner is still inert, never a pure token.
+    long movedBits = Addr.plusAddr(inert.owner, inert.token, 8L);
+    check("positive-plusaddr-lane-inert",
+        Addr.box(inert.owner, movedBits).isInertWord()
+            && Addr.box(inert.owner, movedBits).token == inert.token + 8L);
     // Pure-token and open-native values keep storing their word bits.
     ByteArray bits = new ByteArray(16);
     ByteArrayPointerOps.writeAddrArray(bits, 0, Addr.pure(0x1122334455667788L));
@@ -205,6 +245,32 @@ public final class AddrWord253Check {
       Addr inertCopy = ByteArrayPointerOps.readAddrArray(pureCopy, 0);
       ByteArrayPointerOps.writeAddrArray(pureCopy, 0, inertCopy);
       check("positive-inert-bits-rewrite", pureCopy.readInt64(0) == bitsWord);
+      // Exact coincidence at an unaligned registered cell likewise keeps
+      // its exact native provenance (not inert, not a partial overlap).
+      ByteArray uCarrier = new ByteArray(32, true);
+      NativeSegment uSrc = (NativeSegment) uCarrier.mutableContents().owner;
+      uSrc.setLong(9, bitsWord);
+      Addr.installPointerCells(uSrc, Map.of(9L, new Addr.PointerTarget(target, 4)));
+      Addr uExact = ByteArrayPointerOps.readWord8ArrayAsAddr(uCarrier, 9);
+      check("positive-registered-unaligned-exact",
+          uExact.owner == target && uExact.token == 4 && !uExact.isInertWord());
+    }
+    // Pin migration drops the table with the old owner: the copied-back
+    // word loads inertly (never the dropped registration) until the
+    // producer registers the new owner.
+    try (NativeSegment target2 = new NativeSegment(16)) {
+      ByteArray carrier = new ByteArray(16, true);
+      NativeSegment src = (NativeSegment) carrier.mutableContents().owner;
+      long bits2 = target2.baseAddress() + 4;
+      src.setLong(0, bits2);
+      Addr.installPointerCells(src, Map.of(0L, new Addr.PointerTarget(target2, 4)));
+      check("positive-remigrate-before",
+          ByteArrayPointerOps.readAddrArray(carrier, 0).owner == target2);
+      carrier.unpin();
+      carrier.pin();
+      Addr after = ByteArrayPointerOps.readAddrArray(carrier, 0);
+      check("positive-remigrate-inert",
+          after.isInertWord() && after.token == bits2 && !after.eq(target2.addr(4)));
     }
   }
 
@@ -248,30 +314,54 @@ public final class AddrWord253Check {
           () -> Addr.ltAddr(forged.owner, forged.token, forged.owner, forged.token));
       expectMsg("negative-forged-minus-lane", IllegalStateException.class, "inert",
           () -> Addr.minusAddr(forged.owner, forged.token, forged.owner, forged.token));
+      expectMsg("negative-forged-rem-lane", IllegalStateException.class, "inert",
+          () -> Addr.remAddr(forged.owner, forged.token, 8L));
+      // Fused plus-bound forms refuse the same way (no laundering via plus).
+      expectMsg("negative-forged-lt-plus", IllegalStateException.class, "inert",
+          () -> forged.ltPlus(forged, 8L));
+      expectMsg("negative-forged-minus-plus", IllegalStateException.class, "inert",
+          () -> forged.minusPlus(forged, 8L));
+      check("negative-forged-eqplus-not-target", !forged.eqPlus(target.addr(4), 0L));
       // The forged bits were never followed: target bytes unchanged.
       check("negative-forged-target-untouched", target.getLong(4) == 0L);
     }
-    // Pinned carriers stay strict: unregistered, stale, closed, overlap.
+    // Pinned carriers: unregistered words are inert data (aligned and
+    // unaligned), but a registered cell owns its word exactly — stale
+    // (zero included), forged-coincident and partial overlaps refuse.
     try (NativeSegment target = new NativeSegment(16);
         NativeSegment other = new NativeSegment(16)) {
       ByteArray carrier = new ByteArray(24, true);
       NativeSegment src = (NativeSegment) carrier.mutableContents().owner;
       long bits = target.baseAddress() + 4;
       src.setLong(0, bits);
-      expectMsg("negative-pinned-unregistered-elem", IllegalStateException.class,
-          "unregistered pointer cell", () -> ByteArrayPointerOps.readAddrArray(carrier, 0));
-      expectMsg("negative-pinned-unregistered-at", IllegalStateException.class,
-          "unregistered pointer cell", () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 0));
+      Addr unreg = ByteArrayPointerOps.readAddrArray(carrier, 0);
+      check("negative-pinned-unregistered-inert",
+          unreg.isInertWord() && unreg.token == bits);
+      check("negative-pinned-unregistered-unaligned-inert",
+          ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 1).isInertWord());
+      check("negative-pinned-forged-not-target", !unreg.eq(target.addr(4)));
       Addr.installPointerCells(src, Map.of(0L, new Addr.PointerTarget(target, 4)));
       check("negative-pinned-registered-ok", ByteArrayPointerOps.readAddrArray(carrier, 0).token == 4);
+      // Coincident bits of a different live handle against this cell stale-refuse.
+      src.setLong(0, other.baseAddress());
+      expectMsg("negative-pinned-forged-coincident-stale", IllegalStateException.class,
+          "stale or unregistered pointer word", () -> ByteArrayPointerOps.readAddrArray(carrier, 0));
+      src.setLong(0, bits);
       ByteArrayPointerOps.writeAddrArray(carrier, 0, other.addr(0));
       expectMsg("negative-pinned-stale", IllegalStateException.class,
           "stale or unregistered pointer word", () -> ByteArrayPointerOps.readAddrArray(carrier, 0));
       src.setLong(0, bits);
       check("negative-pinned-restored", ByteArrayPointerOps.readAddrArray(carrier, 0).token == 4);
-      // Unaligned pinned offset overlapping the registered cell refuses.
-      expectMsg("negative-pinned-overlap-unaligned", IllegalStateException.class,
-          "unaligned byte offset", () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 1));
+      // Zero changed word: stale-refuses, never null and never inert.
+      ByteArrayPointerOps.writeAddrArray(carrier, 0, Addr.nullAddr());
+      expectMsg("negative-pinned-stale-zero-word", IllegalStateException.class,
+          "stale or unregistered pointer word", () -> ByteArrayPointerOps.readAddrArray(carrier, 0));
+      src.setLong(0, bits);
+      check("negative-pinned-restored-after-zero",
+          ByteArrayPointerOps.readAddrArray(carrier, 0).token == 4);
+      // Unaligned word partially overlapping the registered cell refuses.
+      expectMsg("negative-pinned-partial-overlap", IllegalStateException.class,
+          "partially overlaps", () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 1));
       Addr closedValue = other.addr(0);
       other.close();
       // Closed value refuses on the pure store without mutating it.
@@ -289,6 +379,33 @@ public final class AddrWord253Check {
       expectMsg("negative-closed-target", IllegalStateException.class, "target closed",
           () -> ByteArrayPointerOps.readAddrArray(carrier, 0));
     }
+    // An aligned word partially overlapping an unaligned registered cell refuses.
+    try (NativeSegment target = new NativeSegment(8)) {
+      ByteArray carrier = new ByteArray(32, true);
+      NativeSegment src = (NativeSegment) carrier.mutableContents().owner;
+      src.setLong(17, target.baseAddress());
+      Addr.installPointerCells(src, Map.of(17L, new Addr.PointerTarget(target, 0)));
+      expectMsg("negative-pinned-partial-overlap-unaligned-cell", IllegalStateException.class,
+          "partially overlaps", () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 16));
+    }
+    // Lifted StablePtr cells own their bytes: exact and unaligned
+    // intersections refuse; disjoint words stay inert.
+    {
+      ByteArray carrier = new ByteArray(32, true);
+      NativeSegment src = (NativeSegment) carrier.mutableContents().owner;
+      StableTable.StablePtr ptr = StableTable.RUNTIME.mkPtr(new Object());
+      try {
+        StablePtrCells.installStablePtrCells(src, Map.of(16L, (Object) ptr));
+        expectMsg("negative-pinned-lifted", IllegalStateException.class,
+            "lifted StablePtr cell", () -> ByteArrayPointerOps.readAddrArray(carrier, 2));
+        expectMsg("negative-pinned-lifted-unaligned", IllegalStateException.class,
+            "lifted StablePtr cell", () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 17));
+        check("negative-pinned-lifted-disjoint-inert",
+            ByteArrayPointerOps.readAddrArray(carrier, 0).isInertWord());
+      } finally {
+        StableTable.RUNTIME.free(ptr.id);
+      }
+    }
     // Shape refusals on the pure lane.
     ByteArray mutablePure = new ByteArray(16);
     ByteArray frozenPure = new ByteArray(16).freeze();
@@ -298,6 +415,17 @@ public final class AddrWord253Check {
         () -> ByteArrayPointerOps.indexWord8ArrayAsAddr(mutablePure, 0));
     expectMsg("negative-read-on-frozen", IllegalStateException.class, "frozen",
         () -> ByteArrayPointerOps.readAddrArray(frozenPure, 0));
+    // Illegal mutability refuses on pinned carriers too, before any load.
+    ByteArray mutablePinned = new ByteArray(16, true);
+    ByteArray frozenPinned = new ByteArray(16, true).freeze();
+    expectMsg("negative-index-on-pinned-mutable", IllegalStateException.class, "on mutable",
+        () -> ByteArrayPointerOps.indexAddrArray(mutablePinned, 0));
+    expectMsg("negative-indexAt-on-pinned-mutable", IllegalStateException.class, "on mutable",
+        () -> ByteArrayPointerOps.indexWord8ArrayAsAddr(mutablePinned, 0));
+    expectMsg("negative-read-on-frozen-pinned", IllegalStateException.class, "frozen",
+        () -> ByteArrayPointerOps.readAddrArray(frozenPinned, 0));
+    expectMsg("negative-readAt-on-frozen-pinned", IllegalStateException.class, "frozen",
+        () -> ByteArrayPointerOps.readWord8ArrayAsAddr(frozenPinned, 0));
     expectMsg("negative-write-on-frozen", IllegalStateException.class, "frozen",
         () -> ByteArrayPointerOps.writeAddrArray(frozenPure, 0, Addr.nullAddr()));
     expectMsg("negative-writeAt-on-frozen", IllegalStateException.class, "frozen",
@@ -313,6 +441,10 @@ public final class AddrWord253Check {
         () -> ByteArrayPointerOps.readWord8ArrayAsAddr(mutablePure, 9));
     expect("negative-span-partial", IndexOutOfBoundsException.class,
         () -> ByteArrayPointerOps.readAddrArray(new ByteArray(12), 1));
+    expect("negative-span-pinned-partial", IndexOutOfBoundsException.class,
+        () -> ByteArrayPointerOps.readAddrArray(new ByteArray(12, true), 1));
+    expect("negative-span-pinned-unaligned-past-end", IndexOutOfBoundsException.class,
+        () -> ByteArrayPointerOps.readWord8ArrayAsAddr(new ByteArray(16, true), 9));
     expect("negative-span-negative-elem", IndexOutOfBoundsException.class,
         () -> ByteArrayPointerOps.readAddrArray(mutablePure, -1));
     expect("negative-span-negative-byte", IndexOutOfBoundsException.class,
