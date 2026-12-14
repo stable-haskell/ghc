@@ -27,7 +27,11 @@ import re
 import sys
 from pathlib import Path
 
-OLD = "+RTS -H600M -K64M -RTS"
+# Upstream build-cabal-mhs.sh heap flags drift between cabal refs
+# (-H600M -K64M in older pins, -H350M -K32M at fb52837edce1). Match any
+# -H<N>M -K<N>M pair instead of one literal string so a cabal ref bump
+# does not brittle-fail Phase 5 on Darwin.
+OLD_RE = re.compile(r"\+RTS -H\d+M -K\d+M -RTS")
 DARWIN = "+RTS -H400M -K8M -g240M -RTS"
 OLD_COMMIT = 'MHS_COMMIT="${MHS_COMMIT:-4be0a3cd}"\n'
 NEW_COMMIT = 'MHS_COMMIT="${MHS_COMMIT:-d9029a6a}"\n'
@@ -52,7 +56,7 @@ APPLY_PATCHES = (
 )
 OLD_SELF_CMD = 'MHSDIR=. ./bin/mhs -z -i -imhs -isrc -i"$stage0_shim" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c'
 NEW_SELF_CMD = 'MHSDIR=. ./bin/mhs +RTS -H150M -RTS -z -i -imhs -isrc -i"$stage0_shim" -ilib -ilib/libmhs MicroHs.Main -ogenerated/mhs-patched.c'
-OLD_STEP_CMD = '"$MHS_BIN" +RTS -H600M -K64M -RTS "${flags[@]}" -c -o "$MHS_WORK_DIR/${name}.c" "$mod"'
+STEP_CMD_RE = re.compile(r'"\$MHS_BIN" \+RTS -H\d+M -K\d+M -RTS "\$\{flags\[@\]\}" -c -o "\$MHS_WORK_DIR/\$\{name\}\.c" "\$mod"')
 NEW_STEP_CMD = '"$MHS_BIN" +RTS -H400M -K8M -g240M -RTS "${flags[@]}" -fno-code "$mod"'
 OLD_BASE_COMPAT = '"$REPO_ROOT/bootstrap/mhs/base-compat.patch"'
 NEW_BASE_COMPAT = '"$GITHUB_WORKSPACE/bootstrap/mhs/base-compat-v01710.patch"'
@@ -156,8 +160,8 @@ def rewrite(text: str) -> str:
         die(f"expected {OLD_INSTALL.strip()}")
     if text.count(CHECKOUT) != 1:
         die(f"expected one MicroHs checkout, found {text.count(CHECKOUT)}")
-    if text.count(OLD_STEP_CMD) != 1:
-        die(f"expected one step_mhs compile command, found {text.count(OLD_STEP_CMD)}")
+    if len(STEP_CMD_RE.findall(text)) != 1:
+        die(f"expected one step_mhs compile command, found {len(STEP_CMD_RE.findall(text))}")
     if text.count(OLD_SELF_CMD) != 1:
         die(f"expected one self-compile command, found {text.count(OLD_SELF_CMD)}")
     old_apply_check = f'git -C "$MHS_SRC_DIR" apply --directory=lib --check {OLD_BASE_COMPAT}'
@@ -180,15 +184,15 @@ def rewrite(text: str) -> str:
     text = text.replace(OLD_STAGE0_GEN, NEW_STAGE0_GEN, 1)
     text = text.replace(CHECKOUT, APPLY_PATCHES, 1)
     text = text.replace(OLD_SELF_CMD, NEW_SELF_CMD, 1)
-    text = text.replace(OLD_STEP_CMD, NEW_STEP_CMD, 1)
+    text = STEP_CMD_RE.sub(NEW_STEP_CMD, text, count=1)
     text = text.replace(old_apply_check, new_apply_check, 1)
     text = text.replace(old_apply, new_apply, 1)
     text = text.replace(OLD_PKG_LOOP_END, NEW_PKG_LOOP_END, 1)
-    n = text.count(OLD)
+    n = len(OLD_RE.findall(text))
     if n != 3:
-        die(f"expected 3 remaining {OLD} sites, found {n}")
-    text = text.replace(OLD, DARWIN)
-    if "H600M" in text or "K64M" in text or "H500M" in text:
+        die(f"expected 3 remaining old heap-flag sites, found {n}")
+    text = OLD_RE.sub(DARWIN, text)
+    if OLD_RE.search(text):
         die("old heap flag survived the rewrite")
     if text.count(DARWIN) != 4 or text.count("-g240M") != 4:
         die("darwin RTS flag is not on all 4 sites")

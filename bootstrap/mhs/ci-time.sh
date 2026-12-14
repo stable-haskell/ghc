@@ -12,8 +12,11 @@
 #
 # `summary` prints a GitHub-Flavored Markdown table
 # (| Phase | Duration | Status |) with `Xm Ys` durations, per-file
-# subtotals, a total wall-time line, and OK / FAIL badges, suitable for
-# appending directly to $GITHUB_STEP_SUMMARY.
+# subtotals, the sum of phase durations, the elapsed wall time from
+# the first phase start to the last phase end, and OK / FAIL badges,
+# suitable for appending directly to $GITHUB_STEP_SUMMARY. The sum and
+# the elapsed wall time differ whenever phases overlap (parallel jobs
+# feeding one summary) or the pipeline idles between phases.
 set -euo pipefail
 
 usage() {
@@ -79,6 +82,12 @@ cmd_run() {
   return "$rc"
 }
 
+iso_to_epoch() {
+  # Echo epoch seconds for an ISO-8601 UTC timestamp, or nothing.
+  local iso="$1"
+  date -d "$iso" +%s 2>/dev/null || date -j -f '%Y-%m-%dT%H:%M:%SZ' "$iso" +%s 2>/dev/null || true
+}
+
 cmd_summary() {
   if [ "$#" -lt 2 ]; then usage; fi
   local title="$1"
@@ -90,6 +99,7 @@ cmd_summary() {
   echo "|-------|----------|--------|"
 
   local total=0 f line pid label _s _e dur code
+  local first_start="" last_end="" start_epoch end_epoch
   for f in "$@"; do
     if [ ! -f "$f" ]; then
       echo "| \`$f\` | 0m 0s | FAIL |"
@@ -101,6 +111,14 @@ cmd_summary() {
       case "$pid" in \#*) continue;; esac
       dur="${dur:-0}"; code="${code:-1}"
       sub=$((sub + dur)); total=$((total + dur))
+      start_epoch="$(iso_to_epoch "${_s:-}")"
+      end_epoch="$(iso_to_epoch "${_e:-}")"
+      if [ -n "$start_epoch" ] && { [ -z "$first_start" ] || [ "$start_epoch" -lt "$first_start" ]; }; then
+        first_start="$start_epoch"
+      fi
+      if [ -n "$end_epoch" ] && { [ -z "$last_end" ] || [ "$end_epoch" -gt "$last_end" ]; }; then
+        last_end="$end_epoch"
+      fi
       if [ "$code" -eq 0 ]; then
         echo "| $label | $(fmt_dur "$dur") | OK |"
       else
@@ -112,7 +130,10 @@ cmd_summary() {
   # silence unused warning for the loop var when no files had rows
   line="${line:-}"
   echo ""
-  echo "**Total wall time:** $(fmt_dur "$total")"
+  echo "**Sum of phase durations:** $(fmt_dur "$total")"
+  if [ -n "$first_start" ] && [ -n "$last_end" ] && [ "$last_end" -ge "$first_start" ]; then
+    echo "**Elapsed wall time (first phase start to last phase end):** $(fmt_dur $((last_end - first_start)))"
+  fi
 }
 
 if [ "$#" -eq 0 ]; then usage; fi
