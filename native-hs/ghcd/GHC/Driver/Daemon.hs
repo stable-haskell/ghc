@@ -433,7 +433,6 @@ normaliseIrPipeArgs (a : rest) = aliasOf a : normaliseIrPipeArgs rest
       | x == "--emit-bmstg" = "--dump-bmstg"
       | x == "--emit-mstg" = "--dump-mstg"
       | x == "--from-bmstg" = "--from-mstg"
-      | x == "-ddump-stg-final" || x == "--ddump-stg-final" = "-ddump-mstg"
       | "--emit-bmstg=" `isPrefixOf` x =
           "--dump-bmstg=" ++ drop (length "--emit-bmstg=") x
       | "--emit-mstg=" `isPrefixOf` x =
@@ -609,18 +608,24 @@ isShowIfaceFlag a = a == "--show-iface"
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The remaining dump vocabulary the compile doors refused before
 -- w280: the boolean @-ddump-mstg@ and @-ddump-stg-final@ (also the
--- @--@ spellings this CLI accepts). On the @--target=@, @--make@
--- and @-c@ doors both dump each lowered module's canonical text
--- @.mstg@ ('freezeText' in the caller) to stderr -- never stdout,
--- which carries artifact bytes -- exactly like @-ddump-hi@;
--- @-ddump-stg-final@ additionally prefixes the @STG FINAL@ header
--- the caller renders, so its body is byte-identical to the
--- @-ddump-mstg@ dump of the same modules. As first tokens they
--- keep their stage-pipe meaning: @-ddump-mstg@ dumps to stdout and
--- @-ddump-stg-final@ dumps the same text to stdout under the
--- header ('normaliseIrPipeArgs' rewrites it onto the shared stage
--- parser; 'dumpStgFinalPresent' records the token so the caller
--- adds the header). @=@ forms take no argument and refuse through
+-- @--@ spellings this CLI accepts). @-ddump-mstg@ is this driver's
+-- own dump: on the @--target=@, @--make@ and @-c@ doors each
+-- lowered module's canonical text @.mstg@ (@freezeText@ in the
+-- caller) goes to stderr -- never stdout, which carries artifact
+-- bytes -- exactly like @-ddump-hi@. @-ddump-stg-final@ is the
+-- pinned frontend's flag, not ours: the compile doors forward its
+-- canonical spelling (once, however often repeated) in the
+-- frontend flags, so upstream @doCodeGen@ emits the real Final STG
+-- dump to stderr (or the dump file under @-ddump-to-file@) once
+-- per module, honouring sibling ppr flags such as
+-- @-dsuppress-uniques@. It is never rewritten onto @-ddump-mstg@:
+-- 'normaliseIrPipeArgs' does not alias it, and on the stage door
+-- 'GhcdMain' pulls the token (deduped, with its sibling frontend
+-- flags) out of the pipe argv before the shared stage parser
+-- runs, so a @--dump-bmstg -@ stage keeps stdout binary-clean
+-- while the Final STG dump rides stderr. As first tokens
+-- @-ddump-mstg@ keeps its stage-pipe dump-to-stdout meaning.
+-- @=@ forms take no argument and refuse through
 -- 'dumpFlagArgRefusal', matching pinned @ghc@. See Note
 -- [W280 -ddump-stg-final / -ddump-mstg parity] in 'GhcdMain'.
 

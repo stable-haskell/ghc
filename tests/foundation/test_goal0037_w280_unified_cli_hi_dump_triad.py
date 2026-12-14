@@ -5,16 +5,16 @@
 
 Regression: -ddump-stg-final was refused everywhere and -ddump-mstg
 only meant the first-token dump-to-stdout stage door, so neither
-could ride the --target=/--make compile doors. A later defect then masqueraded MSTG as
-STG on the compile doors. Positive (+): -ddump-mstg writes the
-canonical text .mstg of each lowered module to stderr on both
-compile doors (and --make -c); -ddump-stg-final forwards to the
-pinned frontend, whose own Final STG dump lands on stderr once per
-module (never the fake header, never artifact bytes changed, jvm
-jar still runs 42); standalone -ddump-stg-final is dump-only
-(empty stdout, real Final STG on stderr); --show-iface round-trips
--hidir files. Negative (-): =-forms, unknown -ddump-stg-finalx,
-dangling dump flags, bogus targets and missing imports fail closed.
+could ride the --target=/--make compile doors; a later defect then
+masqueraded MSTG as STG on the compile doors. Positive (+):
+-ddump-mstg writes canonical text .mstg to stderr on both compile
+doors (and --make -c); -ddump-stg-final forwards to the pinned
+frontend, whose Final STG lands on stderr once per module (never
+the fake header, artifacts unchanged, jar runs 42); standalone
+-ddump-stg-final is dump-only; --show-iface round-trips -hidir
+files. Negative (-): =-forms, -ddump-stg-finalx, dangling dump
+flags, bogus targets and missing imports fail closed. build()
+honours an explicit absolute G37_INSTALLED_GHC bin/ghc, else builds exe:ghc.
 """
 from __future__ import annotations
 import os, shutil, subprocess, sys, tempfile, unittest
@@ -25,30 +25,30 @@ ROOT = Path(__file__).resolve().parents[2]
 MAIN = ROOT / "native-hs/ghcd/GhcdMain.hs"; DAEMON = ROOT / "native-hs/ghcd/GHC/Driver/Daemon.hs"
 CABAL = ROOT / "native-hs/ghcd/ghcd.cabal"; MK = ROOT / "mk/goal0037-stage12.mk"
 GHCD = ROOT / "native-hs/ghcd"
-FAST_PATH = ("/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/bin:"
-             "/nix/store/cl4yyabnr48mw07ysydiq00lm7605sjk-ghc-9.14.1/bin:"
+FAST_PATH = ("/nix/store/jk6z18q3jmjwybr74w54wlavw2in3g5q-temurin-bin-25.0.3/bin:/nix/store/cl4yyabnr48mw07ysydiq00lm7605sjk-ghc-9.14.1/bin:"
              "/nix/store/psw1xriwr6fj4pf91wych1kizc75dcdj-cabal-install-3.17.0.1/bin:")
 BIN = None
 
 def env() -> dict:
-    e = dict(os.environ); e["PATH"] = FAST_PATH + e.get("PATH", "")
-    e["CABAL_JOBS"] = "2"; e["GHC_NUM_THREADS"] = "2"; return e
+    e = dict(os.environ); e["PATH"] = FAST_PATH + e.get("PATH", ""); e["CABAL_JOBS"] = "2"; e["GHC_NUM_THREADS"] = "2"; return e
 
 def build() -> None:
     global BIN
+    inst = Path(os.environ.get("G37_INSTALLED_GHC", ""))
+    if str(inst):
+        if not (inst.is_absolute() and inst.name == "ghc" and inst.parent.name == "bin" and inst.is_file() and os.access(inst, os.X_OK)):
+            raise AssertionError(f"G37_INSTALLED_GHC must be an absolute executable bin/ghc: {inst}")
+        BIN = inst; return
     cabal = shutil.which("cabal", path=env()["PATH"])
     if not cabal: raise unittest.SkipTest("no cabal available")
     farm = ROOT / ".build/w280-s7a/farm"; pkg = farm / "ghcd"; pkg.mkdir(parents=True, exist_ok=True)
     for src in GHCD.iterdir():
-        if src.suffix == ".cabal" and src.name != "ghcd.cabal": continue
         dst = pkg / src.name
-        if not dst.is_symlink() and not dst.exists(): dst.symlink_to(src)
+        if (src.suffix != ".cabal" or src.name == "ghcd.cabal") and not dst.is_symlink() and not dst.exists(): dst.symlink_to(src)
     for d in ("codegen", "declscc", "mstg", "jstg", "clr", "llvm", "wasmgc"):
-        dst = farm / d
-        if not dst.is_symlink() and not dst.exists(): dst.symlink_to(ROOT / "native-hs" / d)
+        if not (farm / d).is_symlink() and not (farm / d).exists(): (farm / d).symlink_to(ROOT / "native-hs" / d)
     (farm / "cabal.project").write_text("packages: ./ghcd/ghcd.cabal\nwrite-ghc-environment-files: never\n")
-    args = [cabal, "build", "exe:ghc", "--ghc-options=-Wno-missing-home-modules"]
-    r = subprocess.run(args, capture_output=True, timeout=2400, env=env(), cwd=str(farm))
+    r = subprocess.run([cabal, "build", "exe:ghc", "--ghc-options=-Wno-missing-home-modules"], capture_output=True, timeout=2400, env=env(), cwd=str(farm))
     assert r.returncode == 0, (r.stdout + r.stderr)[-4000:].decode("utf-8", "replace")
     q = subprocess.run([cabal, "list-bin", "exe:ghc"], capture_output=True, timeout=120, env=env(), cwd=str(farm))
     BIN = Path(q.stdout.decode().strip().splitlines()[-1])

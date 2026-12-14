@@ -5,101 +5,61 @@
 
 Regression: both compile doors intercepted -ddump-stg-final and
 synthesised it as MSTG (fake STG FINAL header + freezeText), so the
-upstream T24124 golden (Final STG from doCodeGen) could never match.
-Positive (+): T24124 with -O -ddump-stg-final -dno-typeable-binds
--dsuppress-uniques yields the exact pinned golden block once on
-stderr; repeated spellings dump once per module; -ddump-to-file
-lands in a .dump-stg-final file; the standalone door forwards its
-sibling frontend flags and stays dump-only. Negative (-): =-forms,
+upstream T24124 golden (Final STG from doCodeGen) could never match;
+the stage door also hid a STG->MSTG alias in normaliseIrPipeArgs.
+Positive (+): the exact pinned core-to-stg T24124.hs (via GHC_SRC,
+else the pinned raw-src store path; never a copied golden) with
+-O -ddump-stg-final -dno-typeable-binds -dsuppress-uniques yields
+the exact pinned T24124.stderr block once on stderr; repeated
+spellings dump once per module on every door; -ddump-to-file lands
+in a .dump-stg-final file; standalone stays dump-only; and
+--dump-bmstg - with -ddump-stg-final keeps stdout binary-clean
+(BMSTG magic) while Final STG rides stderr, the captured stdout
+replaying through --from-bmstg - --to-target=jvm to a jar.
+Negative (-): =-forms (also combined with --dump-bmstg -),
 near-miss spellings, serialized standalone inputs, --to-target on
 the standalone door, and missing imports refuse fail-closed.
 """
 from __future__ import annotations
-import os, subprocess, sys, tempfile, unittest
+import glob, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _jvm_test_cache import find_banned_git_log_s
 import test_goal0037_w280_unified_cli_hi_dump_triad as _w280
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = ROOT / "native-hs/ghcd/GhcdMain.hs"; MK = ROOT / "mk/goal0037-stage12.mk"
-T24124_SRC = """module T24124 where
+DAEMON = ROOT / "native-hs/ghcd/GHC/Driver/Daemon.hs"
 
-import Control.Exception
-
-data StrictPair a b = MkStrictPair !a !b
-
-testFun :: a -> b -> IO (StrictPair a b)
-testFun x y = do
-  x' <- evaluate x
-  evaluate (MkStrictPair x' y)
-  -- This MkStrictPair application should not result in a thunk at run-time
-"""
-GOLDEN = r"""
-==================== Final STG: ====================
-T24124.MkStrictPair [InlPrag=CONLIKE]
-  :: forall a b. a %1 -> b %1 -> T24124.StrictPair a b
-[GblId[DataCon],
- Arity=2,
- Caf=NoCafRefs,
- Str=<SL><SL>,
- Unf=OtherCon []] =
-    {} \r [eta eta]
-        case eta of eta {
-        __DEFAULT ->
-        case eta of eta { __DEFAULT -> T24124.MkStrictPair [eta eta]; };
-        };
-
-T24124.testFun1
-  :: forall a b.
-     a
-     -> b
-     -> GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld
-     -> (# GHC.Internal.Prim.State# GHC.Internal.Prim.RealWorld,
-           T24124.StrictPair a b #)
-[GblId, Arity=3, Str=<L><L><L>, Cpr=1, Unf=OtherCon []] =
-    {} \r [x y void]
-        case x of testFun1_sat {
-        __DEFAULT ->
-        case
-            case y of y [OS=OneShot] {
-            __DEFAULT -> T24124.MkStrictPair [testFun1_sat y];
-            }
-        of
-        testFun1_sat
-        {
-        __DEFAULT -> GHC.Internal.Types.MkSolo# [testFun1_sat];
-        };
-        };
-
-T24124.testFun
-  :: forall a b.
-     a -> b -> GHC.Internal.Types.IO (T24124.StrictPair a b)
-[GblId, Arity=3, Str=<L><L><L>, Cpr=1, Unf=OtherCon []] =
-    {} \r [eta eta void]
-        T24124.testFun1 eta eta GHC.Internal.Prim.void#;
-"""
+def pinned_t24124() -> tuple[str, str]:
+    roots = [Path(os.environ["GHC_SRC"])] if os.environ.get("GHC_SRC") else []
+    roots += [Path(p) for p in sorted(glob.glob("/nix/store/*ghc-9.14.1-raw-src"))]
+    for root in roots:
+        hs = root / "testsuite/tests/core-to-stg/T24124.hs"; err = root / "testsuite/tests/core-to-stg/T24124.stderr"
+        if hs.is_file() and err.is_file(): return hs.read_text(encoding="utf-8"), err.read_text(encoding="utf-8").strip()
+    raise unittest.SkipTest("pinned T24124 fixtures not found (set GHC_SRC)")
 
 class ProductionStgDump260Triad(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        cls.src, cls.golden = pinned_t24124()
         _w280.build(); cls.bin = _w280.BIN
         cls.tmp = Path(tempfile.mkdtemp(prefix="stgdump260-"))
         (cls.tmp / "poison").mkdir()
-        (cls.tmp / "T24124.hs").write_text(T24124_SRC, encoding="utf-8")
+        (cls.tmp / "T24124.hs").write_text(cls.src, encoding="utf-8")
         (cls.tmp / "LibA.hs").write_text("module LibA where\nbaseVal = 40\n", encoding="utf-8")
         (cls.tmp / "LibB.hs").write_text("module LibB where\nimport LibA\nmidVal = LibA.baseVal + 2\n", encoding="utf-8")
         (cls.tmp / "Main.hs").write_text("module Main where\nimport LibB\nentry = LibB.midVal\n", encoding="utf-8")
 
-    def go(self, args):
+    def go(self, args, inp=None):
         e = dict(os.environ); e["PATH"] = str(self.tmp / "poison")
-        return subprocess.run([str(self.bin), *args], capture_output=True, timeout=300, cwd=str(self.tmp), env=e)
+        return subprocess.run([str(self.bin), *args], input=inp, capture_output=True, timeout=300, cwd=str(self.tmp), env=e)
 
-    def ok(self, args):
-        p = self.go(args); self.assertEqual(p.returncode, 0, (args, p.stderr[-2000:])); return p
+    def ok(self, args, inp=None):
+        p = self.go(args, inp); self.assertEqual(p.returncode, 0, (args, p.stderr[-2000:])); return p
 
-    def refused(self, args, out=None) -> None:
+    def refused(self, args, out=None, inp=None) -> None:
         if out and (self.tmp / out).exists(): (self.tmp / out).unlink()
-        p = self.go(args)
+        p = self.go(args, inp)
         self.assertNotEqual(p.returncode, 0, args); self.assertEqual(p.stdout, b"", args)
         if out: self.assertFalse((self.tmp / out).exists(), args)
 
@@ -109,6 +69,10 @@ class ProductionStgDump260Triad(unittest.TestCase):
             self.assertIn(needle, text, needle)
         self.assertIn('"-ddump-stg-final"', text); self.assertNotIn("ccDumpStgFinal", text)
         self.assertNotIn("STG FINAL", text); self.assertNotIn("emitDumpStgMstg", text)
+        daemon = DAEMON.read_text(encoding="utf-8")
+        self.assertNotIn('x == "-ddump-stg-final" || x == "--ddump-stg-final" = "-ddump-mstg"', daemon)
+        self.assertNotIn("STG FINAL", daemon); self.assertIn("normaliseIrPipeArgs", daemon)
+        self.assertIn("G37_INSTALLED_GHC", Path(_w280.__file__).read_text(encoding="utf-8"))
         self.assertIn("Final STG:", MK.read_text(encoding="utf-8"))
         self.assertEqual(find_banned_git_log_s([Path(__file__)]), [])
         self.assertLessEqual(len(Path(__file__).read_text(encoding="utf-8").splitlines()), 150)
@@ -117,7 +81,7 @@ class ProductionStgDump260Triad(unittest.TestCase):
         p = self.ok(["--make", "-c", "-O", "-ddump-stg-final", "-dno-typeable-binds",
                      "-dsuppress-uniques", "--target=jvm", "-odir", "od24", "T24124.hs"])
         self.assertEqual(p.stdout, b""); self.assertEqual(p.stderr.count(b"Final STG:"), 1); self.assertNotIn(b"STG FINAL", p.stderr)
-        self.assertIn(GOLDEN.strip().encode(), p.stderr)
+        self.assertIn(self.golden.encode(), p.stderr)
         self.assertTrue((self.tmp / "od24/T24124.jar").exists())
 
     def test_plus_doors_dump_to_file_and_standalone(self) -> None:
@@ -134,12 +98,29 @@ class ProductionStgDump260Triad(unittest.TestCase):
         # Standalone door forwards sibling frontend flags, dump-only.
         p = self.ok(["-ddump-stg-final", "-O", "-dno-typeable-binds", "-dsuppress-uniques", "T24124.hs"])
         self.assertEqual(p.stdout, b""); self.assertEqual(p.stderr.count(b"Final STG:"), 1)
-        self.assertIn(GOLDEN.strip().encode(), p.stderr)
+        self.assertIn(self.golden.encode(), p.stderr)
+
+    def test_plus_bmstg_binary_stdout_and_replay(self) -> None:
+        # Stage door: --dump-bmstg - rides stdout binary-clean while the
+        # repeated -ddump-stg-final forwards (deduped) to the pinned
+        # frontend; sibling ppr flags follow pinned ppr exactly.
+        p = self.ok(["--dump-bmstg", "-", "-ddump-stg-final", "--ddump-stg-final",
+                     "-O", "-dno-typeable-binds", "-dsuppress-uniques", "T24124.hs"])
+        self.assertTrue(p.stdout.startswith(b"BMSTG"), p.stdout[:16])
+        self.assertEqual(p.stderr.count(b"Final STG:"), 1); self.assertNotIn(b"STG FINAL", p.stderr)
+        self.assertIn(self.golden.encode(), p.stderr)
+        # Replay: the captured stdout is parseable by the next stage.
+        r = self.ok(["--from-bmstg", "-", "--to-target=jvm"], inp=p.stdout)
+        self.assertTrue(r.stdout.startswith(b"PK"), r.stdout[:16])
+        # Standalone repeated spellings still dump once per module.
+        q = self.ok(["-ddump-stg-final", "--ddump-stg-final", "-ddump-stg-final", "LibA.hs"])
+        self.assertEqual(q.stdout, b""); self.assertEqual(q.stderr.count(b"Final STG:"), 1)
 
     def test_negative_fail_closed(self) -> None:
         self.refused(["--make", "-ddump-stg-final=x", "--target=jvm", "-o", "neg.jar", "LibB.hs"], out="neg.jar")
         self.refused(["--make", "-ddump-stg-finalx", "--target=jvm", "-o", "neg.jar", "LibB.hs"], out="neg.jar")
         self.refused(["-ddump-stg-final", "-ddump-stg-final=x", "LibA.hs"])
+        self.refused(["--dump-bmstg", "-", "-ddump-stg-final=x", "LibA.hs"])
         self.refused(["-ddump-stg-final", "--to-target=jvm", "LibA.hs"])
         bmstg = self.ok(["--dump-bmstg", "-", "LibA.hs"]).stdout; self.assertTrue(bmstg); (self.tmp / "LibA.bmstg").write_bytes(bmstg)
         self.refused(["-ddump-stg-final", "LibA.bmstg"])
