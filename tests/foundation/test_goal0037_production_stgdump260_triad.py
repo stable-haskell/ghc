@@ -15,8 +15,8 @@ spellings dump once per module on every door; -ddump-to-file lands
 in a .dump-stg-final file; standalone stays dump-only; --dump-bmstg -
 --entry testFun (stage doors have no default entry) keeps stdout
 binary-clean (BMSTG magic) while Final STG rides stderr, the captured
-stdout replaying through --from-bmstg - --entry testFun
---to-target=jvm to a jar. The multi-root Main fixture carries a real
+stdout replaying through --from-bmstg - as a library. A closed
+entry also replays through --to-target=jvm to a jar. The multi-root Main fixture carries a real
 typed main beside its typed entry (pinned frontend: GHC-67120).
 Negative (-): =-forms (also combined with --dump-bmstg -),
 near-miss spellings, serialized standalone inputs, --to-target on
@@ -112,7 +112,16 @@ class ProductionStgDump260Triad(unittest.TestCase):
         self.assertEqual(p.stderr.count(b"Final STG:"), 1); self.assertNotIn(b"STG FINAL", p.stderr)
         self.assertIn(self.golden.encode(), p.stderr)
         # Replay: the captured stdout is parseable by the next stage.
-        r = self.ok(["--from-bmstg", "-", "--entry", "testFun", "--to-target=jvm"], inp=p.stdout)
+        # testFun takes arguments. Re-enter it as a library, then check
+        # the JVM executable route with a real zero-argument entry.
+        lib = self.ok(["--from-bmstg", "-", "--entry", "testFun", "--dump-mstg", "-"], inp=p.stdout)
+        self.assertTrue(lib.stdout.startswith(b"(mstg"), lib.stdout[:16])
+        self.assertIn(b"testFun", lib.stdout)
+        (self.tmp / "Closed.hs").write_text("module Closed where\nentry :: Int\nentry = 42\n")
+        closed = self.ok(["--dump-bmstg", "-", "-ddump-stg-final", "Closed.hs"])
+        self.assertTrue(closed.stdout.startswith(b"BMSTG"))
+        self.assertEqual(closed.stderr.count(b"Final STG:"), 1)
+        r = self.ok(["--from-bmstg", "-", "--to-target=jvm"], inp=closed.stdout)
         self.assertTrue(r.stdout.startswith(b"PK"), r.stdout[:16])
         # Standalone repeated spellings still dump once per module.
         q = self.ok(["-ddump-stg-final", "--ddump-stg-final", "-ddump-stg-final", "LibA.hs"])
@@ -127,7 +136,7 @@ class ProductionStgDump260Triad(unittest.TestCase):
         bmstg = self.ok(["--dump-bmstg", "-", "--entry", "baseVal", "LibA.hs"]).stdout; self.assertTrue(bmstg); (self.tmp / "LibA.bmstg").write_bytes(bmstg)
         self.refused(["-ddump-stg-final", "LibA.bmstg"])
         (self.tmp / "NoImp.hs").write_text("module NoImp where\nimport NoSuchModuleXYZ\nentry = 1\n", encoding="utf-8")
-        self.refused(["--make", "-ddump-stg-final", "--target=jvm", "-o", "neg.jar", "NoImp.hs"], out="neg.jar")
+        self.refused(["--make", "-v0", "-ddump-stg-final", "--target=jvm", "-o", "neg.jar", "NoImp.hs"], out="neg.jar")
 
 if __name__ == "__main__":
     unittest.main()

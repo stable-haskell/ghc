@@ -68,12 +68,15 @@ class ExportCode260TriadTest(InstalledCompilerFixture):
         src = ffi016_source().replace("(55 :: Int)", "(41 :: Int)").replace("(66 :: Int)", "(17 :: Int)")
         self.assertEqual(self.app("ffi016v", src), b"17 41\n")
     def test_negative_export_shape_mismatch_refused(self):
-        src = ffi016_source().replace("foreign export ccall fin :: Ptr Int -> Ptr Int -> IO ()", "foreign export ccall fin :: Ptr Int -> Ptr Int -> IO Int")
+        # Both declarations must typecheck individually to reach the binding check.
+        src = ffi016_source().replace("finptr :: Ptr Int -> Ptr Int -> IO ()",
+                                      "finptr :: Ptr Int -> Ptr Int -> IO Int")
+        src = src.replace("(finptr env a)", "(finptr env a >> return ())")
         self.assertNotEqual(src, ffi016_source())
         self.assertIn(b"refusing", self.app("badexport", src, ok=False))
     def test_negative_unsafe_and_import_only_refused(self):
         unsafe = ffi016_source().replace(
-            "foreign export ccall fin", "foreign export ccall unsafe fin")
+            'foreign import ccall "fin"', 'foreign import ccall unsafe "fin"')
         self.assertNotEqual(unsafe, ffi016_source())
         self.assertIn(b"refusing", self.app("unsafeexport", unsafe, ok=False))
         import_only = ffi016_source().replace(
@@ -84,7 +87,8 @@ class ExportCode260TriadTest(InstalledCompilerFixture):
         land = self.workdir("serbase")
         if self.hits.exists(): self.hits.unlink()
         (land / "Main.hs").write_text(ffi016_source())
-        res = subprocess.run([str(self.ghc), "--emit-mstg", "--entry", "main", "Main.hs"],
+        res = subprocess.run([str(self.ghc), "--emit-mstg", "-", "--entry", "main",
+                              "--rts-abi=production", "--boot-jar", str(self.combined()), "Main.hs"],
                              cwd=land, env=self.child, capture_output=True, timeout=300)
         self.assertFalse(self.hits.exists(), "poisoned tool hit")
         self.assertEqual(res.returncode, 0, self.texts(res))
