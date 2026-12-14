@@ -119,13 +119,15 @@ jobs:
           set -euo pipefail
           v="$(cc --version 2>/dev/null | head -n 1 || echo unknown)-$(uname -s)-$(uname -m)"
           v="$(printf '%s' "$v" | tr -cs 'a-zA-Z0-9._-' '-')"
-          echo "value=$v" >> "$GITHUB_OUTPUT"
+          cabal_tip="$(git ls-remote https://github.com/stable-haskell/cabal.git refs/heads/sh/microhs-cabal-install 2>/dev/null | awk '{print substr($1,1,12)}' || echo unknown)"
+          echo "value=${v}-${cabal_tip}" >> "$GITHUB_OUTPUT"
       # C2: exact-key cache of the Phases 1-3 toolchain + Stage 1 tools.
       # No restore-keys: a partial hit could silently serve stale binaries
       # built from different MicroHs patches or tool pins. The key covers
-      # the platform, host cc identity, MicroHs ref, every patch/build
-      # script that shapes the toolchain, the in-tree tool sources, and
-      # the out-of-tree happy/alex/hsc2hs pins (workflow env).
+      # the platform, host cc identity + resolved Cabal tip (for ghc-pkg),
+      # MicroHs ref, all bootstrap/mhs inputs (patches, overlays, shims,
+      # cbits, scripts), all in-tree tool sources, the platform workflow
+      # itself, and the out-of-tree happy/alex/hsc2hs pins.
       - name: Restore Phases 1-3 toolchain cache (exact key)
         id: toolchain-cache
         uses: actions/cache@v4
@@ -134,7 +136,7 @@ jobs:
             ~/.mcabal
             _build/mhs-src
             _build/mhs-stage1
-          key: mhs-toolchain-${{ inputs.platform }}-${{ steps.ccver.outputs.value }}-${{ inputs.microhs_ref }}-${{ env.HAPPY_COMMIT }}-${{ env.ALEX_COMMIT }}-${{ env.HSC2HS_COMMIT }}-${{ hashFiles('bootstrap/mhs/patches/microhs/**', 'bootstrap/mhs/build-stage1-mhs.sh', 'bootstrap/mhs/patches/**', 'bootstrap/mhs/rebuild-mhs-packages.sh', 'utils/genprimopcode/**', 'utils/deriveConstants/**', 'utils/ghc-pkg/**') }}
+          key: mhs-toolchain-${{ inputs.platform }}-${{ steps.ccver.outputs.value }}-${{ inputs.microhs_ref }}-${{ env.HAPPY_COMMIT }}-${{ env.ALEX_COMMIT }}-${{ env.HSC2HS_COMMIT }}-${{ hashFiles('bootstrap/mhs/**', 'utils/genprimopcode/**', 'utils/deriveConstants/**', 'utils/ghc-pkg/**', 'utils/genapply/**', 'utils/unlit/**', '.github/workflows/mhs-stage2-demo-platform.yml') }}
 
       # --- Phase 1: upstream MicroHs checkout -----------------------
       - name: Phase 1 — Checkout upstream MicroHs
@@ -429,17 +431,15 @@ jobs:
           v="$(printf '%s' "$v" | tr -cs 'a-zA-Z0-9._-' '-')"
           echo "value=$v" >> "$GITHUB_OUTPUT"
       # C3: exact-key cache of the tested cabal-mhs executable. No
-      # restore-keys. The key pins the platform, host cc identity, and
-      # host compiler identity so a hit provably runs the binary that
-      # cabal_mhs_ref + the Phase 5 rewrite inputs (Darwin oneshot
-      # script, the Linux 0045 patch step in this workflow, and the
-      # MicroHs toolchain hash from C2) would produce.
+      # restore-keys. The key pins the platform, cabal_mhs_ref, host cc
+      # identity, all bootstrap/mhs inputs (patches, base-compat,
+      # pkg-overlay, darwin-cabal-oneshot.py), and this workflow file.
       - name: Restore cabal-mhs cache (exact key)
         id: cabal-cache
         uses: actions/cache@v4
         with:
           path: _build/cabal-out
-          key: cabal-mhs-${{ inputs.platform }}-${{ inputs.cabal_mhs_ref }}-${{ steps.ccver.outputs.value }}-${{ hashFiles('bootstrap/mhs/patches/microhs/**', 'bootstrap/mhs/build-stage1-mhs.sh', 'bootstrap/mhs/patches/**', 'bootstrap/mhs/rebuild-mhs-packages.sh', 'utils/genprimopcode/**', 'utils/deriveConstants/**', 'utils/ghc-pkg/**') }}-${{ hashFiles('bootstrap/mhs/darwin-cabal-oneshot.py', '.github/workflows/mhs-stage2-demo-platform.yml') }}
+          key: cabal-mhs-${{ inputs.platform }}-${{ inputs.cabal_mhs_ref }}-${{ steps.ccver.outputs.value }}-${{ hashFiles('bootstrap/mhs/**', '.github/workflows/mhs-stage2-demo-platform.yml') }}
 
       # --- Phase 4: dual-compiler cabal + MicroHs super-charge --------
       - name: Phase 4 — Checkout + super-charge stable-haskell/cabal
