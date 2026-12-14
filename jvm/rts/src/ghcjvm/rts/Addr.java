@@ -392,7 +392,9 @@ public final class Addr {
    * {@code minusAddr#}. Same profile and (for native) same owner; otherwise
    * REFUSED. On static addresses stays REFUSED (target-defined: native
    * defines it within one literal, e.g. {@code minusAddr# (plusAddr# lit 3#)
-   * lit == 3}; this runtime keeps no byte-span identity yet).
+   * lit == 3}; this runtime keeps no byte-span identity yet). An open
+   * native address minus the pure null token, either order, is the signed
+   * absolute word. See Note [Null minusAddr#].
    */
   public long minus(Addr other) {
     refuseIfStatic("minusAddr#");
@@ -401,6 +403,11 @@ public final class Addr {
     }
     if (other.profile() == Profile.STATIC) {
       throw coldStaticRegion("minusAddr#");
+    }
+    // See Note [Null minusAddr#].
+    Long vsNull = pureNullDifference(owner, token, other.owner, other.token);
+    if (vsNull != null) {
+      return vsNull;
     }
     if (this.profile() != other.profile()) {
       throw coldCrossProfile("minusAddr#", this.profile(), other.profile());
@@ -461,9 +468,14 @@ public final class Addr {
     if (left instanceof Addr a && right instanceof Addr b) {
       return a.minus(b);
     }
+    Long vsNull = pureNullStableCarrier(left, right);
+    if (vsNull != null) {
+      return vsNull;
+    }
     if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
       // D-113: known carriers subtract by machine word; unknown carriers
-      // refuse instead of contributing address zero.
+      // refuse instead of contributing address zero. A stale StablePtr is
+      // not a known carrier.
       Long lv = carrierBits(left);
       Long rv = carrierBits(right);
       if (lv == null || rv == null) {
@@ -471,16 +483,70 @@ public final class Addr {
       }
       return lv - rv;
     }
-    return ((Addr) left).minus((Addr) right);
+    throw new IllegalStateException("REFUSED: minusAddr# on a non-address carrier");
   }
 
   /** Machine-word bits for a known minusAddr# carrier, or null when unknown. */
   private static Long carrierBits(Object carrier) {
     if (carrier instanceof StableTable.StablePtr sp) {
+      // Live table identity only. A forged or released carrier must not
+      // donate its id (that would invent a pointer the table does not own).
+      if (!StableTable.RUNTIME.contains(sp)) {
+        return null;
+      }
       return sp.id;
     }
     if (carrier instanceof Addr a) {
       return a.wordBits();
+    }
+    return null;
+  }
+
+  /*
+   * Note [Null minusAddr#]
+   * ~~~~~~~~~~~~~~~~~~~~~
+   * GHC {@code p `minusPtr` nullPtr} is a signed machine-word subtraction.
+   * The pure null token is owner null and token 0: not a Java null, and
+   * not an inert sentinel ({@code box(InertWords, 0)} keeps that owner).
+   * An open native lane against that token, either order, yields the
+   * signed absolute word on the object, fused-after-plus, and 2-lane
+   * paths. A {@code StablePtr} that {@code StableTable.RUNTIME.contains}
+   * still owns yields its signed id against that same token, either
+   * order, without turning the StablePtr into an Addr. Inert words,
+   * forged or released stable pointers, managed, static, and closed
+   * owners, and nonzero pure tokens, keep the refusal they already had.
+   * D-136 external borrows and {@code allowUserFfi} known-carrier
+   * subtraction stay in their own arms and do not accept a stale id.
+   */
+  private static Long pureNullDifference(Object o1, long t1, Object o2, long t2) {
+    boolean leftNull = o1 == null && t1 == 0L;
+    boolean rightNull = o2 == null && t2 == 0L;
+    if (leftNull == rightNull) {
+      return null;
+    }
+    Object other = leftNull ? o2 : o1;
+    long otherToken = leftNull ? t2 : t1;
+    if (other instanceof NativeSegment seg && !seg.isClosed()) {
+      long word = seg.baseAddress() + otherToken;
+      return leftNull ? 0L - word : word;
+    }
+    if (otherToken == 0L
+        && other instanceof StableTable.StablePtr sp
+        && StableTable.RUNTIME.contains(sp)) {
+      return leftNull ? 0L - sp.id : sp.id;
+    }
+    return null;
+  }
+
+  /** Live StablePtr against a pure-null {@code Addr}, either order. */
+  private static Long pureNullStableCarrier(Object left, Object right) {
+    if (left instanceof Addr a && a.owner == null && a.token == 0L
+        && right instanceof StableTable.StablePtr) {
+      return pureNullDifference(null, 0L, right, 0L);
+    }
+    if (right instanceof Addr a && a.owner == null && a.token == 0L
+        && left instanceof StableTable.StablePtr) {
+      return pureNullDifference(left, 0L, null, 0L);
     }
     return null;
   }
@@ -2609,6 +2675,10 @@ public final class Addr {
     if (other.profile() == Profile.STATIC) {
       throw coldStaticRegion("minusAddr#");
     }
+    Long vsNull = pureNullDifference(owner, base, other.owner, other.token);
+    if (vsNull != null) {
+      return vsNull;
+    }
     if (this.profile() != other.profile()) {
       throw coldCrossProfile("minusAddr#", this.profile(), other.profile());
     }
@@ -2646,6 +2716,10 @@ public final class Addr {
     refuseIfStatic("minusAddr#");
     if (base.profile() == Profile.STATIC) {
       throw coldStaticRegion("minusAddr#");
+    }
+    Long vsNull = pureNullDifference(owner, token, base.owner, bEff);
+    if (vsNull != null) {
+      return vsNull;
     }
     if (this.profile() != base.profile()) {
       throw coldCrossProfile("minusAddr#", this.profile(), base.profile());
@@ -2902,6 +2976,10 @@ public final class Addr {
 
   /** 2-lane {@code minusAddr#} with identical diagnostics to {@link #minus(Addr)}. */
   public static long minusAddr(Object o1, long t1, Object o2, long t2) {
+    Long vsNull = pureNullDifference(o1, t1, o2, t2);
+    if (vsNull != null) {
+      return vsNull;
+    }
     refuseIfStaticOwner(o1, "minusAddr#");
     if (profileOf(o2) == Profile.STATIC) {
       throw coldStaticRegion("minusAddr#");

@@ -8,7 +8,7 @@
 --   path cannot load an address operand.
 -- * Positive: all nine primops emit their exact production
 --   @ghcjvm.rts.Addr@ entry (owner, method and descriptor) in the
---   produced class bytes: @plus@, @minus@, @rem@, @eqCarrier@ for
+--   produced class bytes: @plus@, @minusCarrier@, @rem@, @eqCarrier@ for
 --   eq\/ne, and the unsigned @lt@\/@le@\/@gt@\/@ge@ order row.
 -- * Conversions @int2Addr#@ \/ @addr2Int#@ (via @lowerAddressExtra@:
 --   @Addr.pure@ \/ the @token@ field) emit their exact entries.
@@ -95,7 +95,8 @@ main = do
     ["ghcjvm/rts/Addr", "plus", "(J)Lghcjvm/rts/Addr;"]
     [MVarArg aId, intL "8"] addrArgs
   expectCall "minusAddr#" "int"
-    ["ghcjvm/rts/Addr", "minus", "(Lghcjvm/rts/Addr;)J"]
+    ["ghcjvm/rts/Addr", "minusCarrier",
+     "(Ljava/lang/Object;Ljava/lang/Object;)J"]
     [MVarArg aId, MVarArg bId] addrArgs
   expectCall "remAddr#" "int"
     ["ghcjvm/rts/Addr", "rem", "(J)J"]

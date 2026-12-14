@@ -17207,9 +17207,13 @@ lowerAddressExtra ctx env name args resReps
 --   the offset within the same owner, MANAGED keeps the anchor,
 --   NATIVE requires the open owner); the offset is unchecked here
 --   and bounds-checked by the consuming read, exactly as in the RTS.
--- * @minusAddr#@ -> @Addr.minus(Lghcjvm\/rts\/Addr;)J@: REFUSED on
---   STATIC, cross-profile and distinct-native-owner pairs inside
---   the RTS; MANAGED subtraction is anchor-scoped to one referent.
+-- * @minusAddr#@ -> @Addr.minusCarrier(Ljava\/lang\/Object;Ljava\/lang\/Object;)J@:
+--   both operands are the reference-lane objects 'addrOperand'
+--   loaded ('lowerRArg' @CLoadRef@). A @StablePtr@ stays that
+--   object: no @checkcast@ to @Addr@, no machine-word extraction,
+--   and no fresh carrier. Addr pairs keep the RTS @minus@ contract
+--   (STATIC, cross-profile, distinct native owners, null; MANAGED
+--   stays anchor-scoped). A non-Addr carrier stays that object.
 -- * @remAddr#@ -> @Addr.rem(J)J@: unsigned remainder
 --   (@Long.remainderUnsigned@, GHC @mo_wordURem@) over the machine
 --   word (PURE token, or NATIVE absolute address); STATIC and
@@ -17381,10 +17385,9 @@ lowerAddrMath ctx env name args resReps
         ("minusAddr#", [aArg, bArg]) -> do
           aOps <- addrOperand aArg
           bOps <- addrOperand bArg
-          pure (aOps ++ [CCheckCast "ghcjvm/rts/Addr"]
-            ++ bOps ++ [CCheckCast "ghcjvm/rts/Addr"]
-            ++ [ CInvokeVirtual "ghcjvm/rts/Addr" "minus"
-                   "(Lghcjvm/rts/Addr;)J" ])
+          pure (aOps ++ bOps ++
+            [ CInvokeStatic "ghcjvm/rts/Addr" "minusCarrier"
+                "(Ljava/lang/Object;Ljava/lang/Object;)J" ])
         ("eqAddr#", [aArg, bArg]) -> do
           aOps <- addrOperand aArg
           bOps <- addrOperand bArg

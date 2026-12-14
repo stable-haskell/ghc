@@ -697,14 +697,20 @@ public final class RtsTier2AndDefectsCheck {
         NativeSegment ptrSeg = new NativeSegment(16);
         try {
           ByteArrayPointerOps.writeAddrArray(carrier, 0, ptrSeg.addr(0));
+          // Unregistered bytes may round-trip, but must never recover
+          // native access, even when the matching segment is still live.
+          Addr loaded = ByteArrayPointerOps.readAddrArray(carrier, 0);
+          check("d110-bounds-only-inert",
+              loaded.isInertWord() && loaded.token == ptrSeg.baseAddress()
+                  && !loaded.eq(Addr.pure(loaded.token)),
+              "unregistered pointer lost bits or acquired provenance");
           boolean threw = false;
           try {
-            ByteArrayPointerOps.readAddrArray(carrier, 0);
+            loaded.readInt8Off(0);
           } catch (IllegalStateException e) {
-            threw = e.getMessage() != null
-                && (e.getMessage().contains("unregistered") || e.getMessage().contains("REFUSED"));
+            threw = e.getMessage() != null && e.getMessage().contains("wrong-profile");
           }
-          check("d110-bounds-only-strict", threw, "checkPrimBounds read skipped F-A2");
+          check("d110-bounds-only-strict", threw, "unregistered word allowed native access");
         } finally {
           ptrSeg.close();
         }
@@ -846,8 +852,14 @@ public final class RtsTier2AndDefectsCheck {
         // D-113: unknown carriers refuse instead of contributing zero.
         expectRefused("d113-unknown-refused", () -> Addr.minusCarrier("not-an-addr", b));
         expectRefused("d113-unknown-right-refused", () -> Addr.minusCarrier(a, 42L));
-        // D-135: cross-profile subtraction refuses on every profile.
-        expectRefused("d135-cross-profile-refused", () -> a.minus(Addr.pure(0L)));
+        // D-135: a nonzero unrelated pure token still refuses. nullPtr
+        // (pure token 0) subtracts as the signed absolute word.
+        expectRefused("d135-cross-profile-refused", () -> a.minus(Addr.pure(1L)));
+        long d135Word = a.wordBits();
+        check("d135-live-minus-null", a.minus(Addr.nullAddr()) == d135Word,
+            "native-null=" + a.minus(Addr.nullAddr()));
+        check("d135-null-minus-live", Addr.nullAddr().minus(a) == -d135Word,
+            "null-native=" + Addr.nullAddr().minus(a));
       } finally {
         seg.close();
       }
@@ -1327,7 +1339,12 @@ public final class RtsTier2AndDefectsCheck {
                 java.lang.foreign.MemorySegment.ofAddress(0x200000L).reinterpret(16))
             .addr(0);
         expectRefused("d136-unrelated-external-refused", () -> e1.minus(e2));
-        expectRefused("f8-cross-profile", () -> p.minus(Addr.pure(0L)));
+        expectRefused("f8-cross-profile", () -> p.minus(Addr.pure(1L)));
+        long f8Word = p.wordBits();
+        check("f8-live-minus-null", p.minus(Addr.nullAddr()) == f8Word,
+            "native-null=" + p.minus(Addr.nullAddr()));
+        check("f8-null-minus-live", Addr.nullAddr().minus(p) == -f8Word,
+            "null-native=" + Addr.nullAddr().minus(p));
       } finally {
         seg.close();
       }
