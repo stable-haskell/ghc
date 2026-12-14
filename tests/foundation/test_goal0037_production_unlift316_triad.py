@@ -15,7 +15,7 @@ import Foreign.StablePtr
 main = do
   sp <- newStablePtr (42 :: Int)
   other <- newStablePtr (42 :: Int)
-  let same = castPtrToStablePtr (castStablePtrToPtr sp)
+  let same = castPtrToStablePtr (castStablePtrToPtr sp) :: StablePtr Int
   print (same == sp, sp /= other)
   deRefStablePtr same >>= print
   freeStablePtr other
