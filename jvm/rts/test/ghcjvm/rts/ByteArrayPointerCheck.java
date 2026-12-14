@@ -101,22 +101,6 @@ public final class ByteArrayPointerCheck {
     }
   }
 
-  /** Either refusal subtype counts (shape-before-span ordering is internal). */
-  private static void expectRefusal(String name, ThrowingRunnable action) {
-    try {
-      action.run();
-    } catch (Throwable failure) {
-      if (failure instanceof IllegalStateException
-          || failure instanceof IndexOutOfBoundsException) {
-        checks++;
-        System.out.println("ok " + name);
-        return;
-      }
-      throw new AssertionError(name + ": expected refusal got " + failure, failure);
-    }
-    throw new AssertionError(name + ": expected refusal");
-  }
-
   private static void descriptorShape() throws Exception {
     Set<String> want = Set.of(
         "indexAddrArray", "readAddrArray", "writeAddrArray",
@@ -435,12 +419,12 @@ public final class ByteArrayPointerCheck {
       for (long off = 1; off < 8; off++) {
         final long at = off;
         expectMsg("scale-unaligned-" + at, IllegalStateException.class,
-            "unaligned byte offset",
+            "partially overlaps a registered pointer cell at 8",
             () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, at));
       }
       final long fifteen = 15;
       expectMsg("scale-unaligned-15", IllegalStateException.class,
-          "unaligned byte offset",
+          "partially overlaps a registered pointer cell at 8",
           () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, fifteen));
       // A disjoint zero unaligned word loads as the canonical null.
       src.setLong(24, 0L);
@@ -457,7 +441,7 @@ public final class ByteArrayPointerCheck {
       check("scale-indexAt8-cell8",
           ByteArrayPointerOps.indexWord8ArrayAsAddr(frozen, 8).owner == target);
       expectMsg("scale-indexAt-unaligned", IllegalStateException.class,
-          "unaligned byte offset",
+          "partially overlaps a registered pointer cell at 8",
           () -> ByteArrayPointerOps.indexWord8ArrayAsAddr(frozen, 9));
     }
   }
@@ -493,16 +477,14 @@ public final class ByteArrayPointerCheck {
         () -> ByteArrayPointerOps.readAddrArray(carrier, Long.MAX_VALUE));
     expect("span-mul-min", IndexOutOfBoundsException.class,
         () -> ByteArrayPointerOps.readAddrArray(carrier, Long.MIN_VALUE));
-    // Word8As extremes refuse (unaligned-shape or span fault, either
-    // ordering): Long.MAX_VALUE - 7 is aligned (span fault);
-    // Long.MIN_VALUE is aligned (span fault).
-    expectRefusal("span-max-unaligned",
+    // Word8As accepts unaligned offsets but always checks the full span.
+    expect("span-max-unaligned", IndexOutOfBoundsException.class,
         () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, Long.MAX_VALUE));
     expect("span-max7-span", IndexOutOfBoundsException.class,
         () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, Long.MAX_VALUE - 7));
     expect("span-min-span", IndexOutOfBoundsException.class,
         () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, Long.MIN_VALUE));
-    expectRefusal("span-index-max-unaligned",
+    expect("span-index-max-unaligned", IndexOutOfBoundsException.class,
         () -> ByteArrayPointerOps.indexWord8ArrayAsAddr(frozen, Long.MAX_VALUE));
     // Write-side spans and overflow (null value: zero bits, valid).
     expect("span-write-elem-past-end", IndexOutOfBoundsException.class,

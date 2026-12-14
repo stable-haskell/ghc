@@ -260,10 +260,10 @@ public final class AddrWord253Check {
     // producer registers the new owner.
     try (NativeSegment target2 = new NativeSegment(16)) {
       ByteArray carrier = new ByteArray(16, true);
-      NativeSegment src = (NativeSegment) carrier.mutableContents().owner;
+      NativeSegment registered = (NativeSegment) carrier.mutableContents().owner;
       long bits2 = target2.baseAddress() + 4;
-      src.setLong(0, bits2);
-      Addr.installPointerCells(src, Map.of(0L, new Addr.PointerTarget(target2, 4)));
+      registered.setLong(0, bits2);
+      Addr.installPointerCells(registered, Map.of(0L, new Addr.PointerTarget(target2, 4)));
       check("positive-remigrate-before",
           ByteArrayPointerOps.readAddrArray(carrier, 0).owner == target2);
       carrier.unpin();
@@ -395,13 +395,15 @@ public final class AddrWord253Check {
       NativeSegment src = (NativeSegment) carrier.mutableContents().owner;
       StableTable.StablePtr ptr = StableTable.RUNTIME.mkPtr(new Object());
       try {
+        src.setLong(0, WORD_7B);
         StablePtrCells.installStablePtrCells(src, Map.of(16L, (Object) ptr));
         expectMsg("negative-pinned-lifted", IllegalStateException.class,
             "lifted StablePtr cell", () -> ByteArrayPointerOps.readAddrArray(carrier, 2));
         expectMsg("negative-pinned-lifted-unaligned", IllegalStateException.class,
             "lifted StablePtr cell", () -> ByteArrayPointerOps.readWord8ArrayAsAddr(carrier, 17));
+        Addr disjoint = ByteArrayPointerOps.readAddrArray(carrier, 0);
         check("negative-pinned-lifted-disjoint-inert",
-            ByteArrayPointerOps.readAddrArray(carrier, 0).isInertWord());
+            disjoint.isInertWord() && disjoint.token == WORD_7B);
       } finally {
         StableTable.RUNTIME.free(ptr.id);
       }
@@ -449,6 +451,8 @@ public final class AddrWord253Check {
         () -> ByteArrayPointerOps.readAddrArray(mutablePure, -1));
     expect("negative-span-negative-byte", IndexOutOfBoundsException.class,
         () -> ByteArrayPointerOps.readWord8ArrayAsAddr(mutablePure, -1));
+    expect("negative-byte-offset-narrowing", IndexOutOfBoundsException.class,
+        () -> ByteArrayPointerOps.readWord8ArrayAsAddr(mutablePure, 1L << 32));
     expect("negative-span-overflow", IndexOutOfBoundsException.class,
         () -> ByteArrayPointerOps.readAddrArray(mutablePure, Long.MAX_VALUE));
     expect("negative-span-write-past-end", IndexOutOfBoundsException.class,

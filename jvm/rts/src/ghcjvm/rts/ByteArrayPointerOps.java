@@ -277,6 +277,8 @@ public final class ByteArrayPointerOps {
   private static Addr logicalByteLoad(ByteArray arr, long byteOffset, String op, boolean mutable) {
     synchronized (arr.pinMonitor()) {
       requirePureShape(arr, op, mutable);
+      // Check the full long offset before the byte accessor narrows to int.
+      refuseOutsideLogicalSpan(arr, byteOffset);
       long word = ByteArrayOps.asInt64(arr, byteOffset);
       return Addr.resolveByteArrayWord(logicalOwner(arr), byteOffset, word);
     }
@@ -330,7 +332,7 @@ public final class ByteArrayPointerOps {
   }
 
   /**
-   * Actual logical-span check for the pure store lane, under the Pin
+   * Logical-span check before a byte load or pure store, under the Pin
    * monitor: {@code at} must name a full word inside the current
    * logical length, so a word past a shrunk length refuses even when
    * the physical contents allocation still covers it.

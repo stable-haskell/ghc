@@ -33,7 +33,7 @@ import java.util.Map;
  *       lifted install/write/load identity, the unsafe-fast eligibility
  *       gate (unsafe-only, exact shapes), and the indy scalar/boxed
  *       adapter classification.</li>
- *   <li>{@code -}: lifted unregistered/stale/cross-kind/read-only
+ *   <li>{@code -}: inert dereference, stale/cross-kind/read-only
  *       refusals, malformed indy sites, and every non-unsafe or
  *       non-exact fast-path shape stays on the plan path.</li>
  * </ul>
@@ -217,10 +217,11 @@ public final class RtsStableFfiAuditCheck {
   // ---------------------------------------------------------- negative
 
   private static void negativeLiftedRefusals() {
-    // Unregistered lifted load refuses (never a zero rule).
+    // Zero bytes are copyable, but even a zero word conveys no authority.
     ByteArray carrier = new ByteArray(32, true);
-    expect("audit-neg-unregistered-refuses", IllegalStateException.class,
-        () -> StablePtrCells.readStablePtrArray(carrier, 0));
+    Object inert = StablePtrCells.readStablePtrArray(carrier, 0);
+    expect("audit-neg-inert-dereference-refuses", IllegalStateException.class,
+        () -> StablePtrOps.deRef(inert));
     // Null store refuses on the lifted profile.
     expect("audit-neg-null-store-refuses", IllegalStateException.class,
         () -> StablePtrCells.writeStablePtrArray(carrier, 0, null));
