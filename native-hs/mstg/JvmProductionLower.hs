@@ -12239,6 +12239,7 @@ primTransfer ctx env op args reps =
     <|> lowerWaitProcess ctx env op args reps
     <|> lowerForeignSuspend ctx env op args reps
     <|> lowerForeignWait ctx env op args reps
+    <|> lowerLocalExport ctx env op args reps
     <|> lowerDynamicCall ctx env op args reps
     <|> lowerCasTransfer ctx env op args reps
     <|> lowerCompactTransfer ctx env op args reps
@@ -14631,6 +14632,145 @@ rtsLaneType lane = case lane of
   RtsPath -> ("addr", "Ljava/lang/String;")
   RtsFloat -> ("float", "F")
   RtsDouble -> ("double", "D")
+
+-- Note [Checked local foreign exports are suspended transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly the reserved checked-export node
+-- @MOp (MForeignStatic "ghcjvm-local-ccall" "safe" exportSymbol True)
+-- [MVarArg stableIdent, envArg, argArg, voidState] reps Nothing@ with
+-- physical result @[]@, emitted only when capture has proven a
+-- same-module @foreign export ccall@ whose wrapper binder is a
+-- top-level function of type @Ptr a -> Ptr b -> IO ()@ (ffi016). The
+-- reserved convention is this family's own: no generic foreign route
+-- may consume it, and every malformed in-family shape (convention,
+-- safety, static flag, empty symbol, result reps, arity, non-token
+-- state, unproven payload lane, or a stable argument that is not the
+-- exact planned top-level binder) refuses fail-closed here with no
+-- fall-through to 'lowerRtsCall' or any native lookup.
+--
+-- The stable binder is validated against the actual planned bind,
+-- never by name or suffix: its identity must be a qualified
+-- top-level @v@ binder of this module (unit, module, namespace, no
+-- parent, no ordinal) present verbatim in 'mcTops' with logical
+-- arity two and argument reps exactly @["lifted", "lifted"]@ (the two
+-- @Ptr@ formals). External, native, other-module, local-ordinal and
+-- absent identities refuse. The binder rides 'lowerRArg' with no
+-- @Addr@ cast (cf. the @createAdjustor@ carrier), so it reaches the
+-- RTS as the function closure value itself. Each pointer payload must
+-- prove the @addr@ lane exactly as the dynamic FunPtr does (recorded
+-- @addr@ formal rep, or a planned @SlotAddr@ static), then rides
+-- 'lowerRArg' plus a @CCheckCast Addr@.
+--
+-- This is a suspended 'primTransfer', never a synchronous call: the
+-- continuation is installed before the RTS call by clearing the
+-- result bank (@Fiber.clearResultBank@) and installing
+-- @ContinueResume.frame()@ in @Fiber.next@, exactly like
+-- 'lowerDynamicCall'. The call goes to
+-- @MallocOps.requestLocalExport(Fiber, Object, Addr, Addr)I@, which
+-- parks the caller and runs the checked binder as a scheduler child;
+-- the @Abi@ status tail is the dynamic family's: @CONTINUE@ (0)
+-- clears the bank again and returns @RETURN@ (2) staging nothing for
+-- the @[]@ result, every other status is returned unchanged under
+-- @CIReturn@. The RTS additionally faults null, inert, pure,
+-- managed, closed or out-of-span pointer payloads and any non-unit
+-- settlement before or at park; no native address is ever consulted.
+
+-- | Lower one checked local foreign export as a suspended transfer
+-- (see Note [Checked local foreign exports are suspended transfers]).
+-- 'Nothing' means the op is not in this family; a malformed
+-- in-family node is @Just (refuseGen ...)@. The emitted sequence
+-- ends in @CIReturn@ on every path and stages nothing (physical
+-- result @[]@).
+lowerLocalExport :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                 -> Maybe (GenM [COp])
+lowerLocalExport ctx env op args reps = case op of
+  MForeignStatic "ghcjvm-local-ccall" safety label isFn -> Just $ do
+    _ <- liftEither (if safety == "safe" && isFn && not (null label)
+        then Right ()
+        else Left ("local-export shape " ++ show (safety, label, isFn)
+          ++ ": want ghcjvm-local-ccall safe static function with a "
+          ++ "non-empty export symbol (" ++ closureCoverage ++ ")"))
+    _ <- liftEither (if physical == []
+        then Right ()
+        else Left ("local-export result reps " ++ show physical
+          ++ ": want [] (Ptr a -> Ptr b -> IO ()) ("
+          ++ closureCoverage ++ ")"))
+    case args of
+      [stableArg, envArg, argArg, stArg] -> do
+        _ <- checkState stArg
+        stableOps <- checkStable stableArg
+        envOps <- checkAddrPayload "env" envArg
+        argOps <- checkAddrPayload "arg" argArg
+        let callOps = clearBank ++ installFrame
+              ++ [CLoadRef 1] ++ stableOps ++ envOps ++ argOps
+              ++ [ CInvokeStatic "ghcjvm/rts/MallocOps" "requestLocalExport"
+                     "(Lghcjvm/rts/Fiber;Ljava/lang/Object;Lghcjvm/rts/Addr;Lghcjvm/rts/Addr;)I" ]
+        statusTail callOps
+      _ -> refuseGen ("local-export arity: want 4 "
+        ++ "([stable binder, Ptr env, Ptr arg, State#]), saw "
+        ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
+  _ -> Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    checkState stArg
+      | primStateToken env stArg = pure ()
+      | otherwise = refuseGen ("local-export state argument is not the "
+          ++ "erased State# token (" ++ closureCoverage ++ ")")
+    checkStable (MVarArg ident) = do
+      _ <- liftEither (checkStableBinder ident)
+      lowerRArg ctx env (MVarArg ident)
+    checkStable _ = refuseGen ("local-export stable binder argument must "
+      ++ "be a variable (" ++ closureCoverage ++ ")")
+    checkStableBinder ident
+      | miUnit ident /= Just (mcUnit ctx)
+          || miModule ident /= Just (mcMod ctx)
+          || miNamespace ident /= "v"
+          || miParent ident /= Nothing
+          || miOrdinal ident /= Nothing =
+          Left ("local-export stable binder "
+            ++ show (miUnit ident, miModule ident, miName ident)
+            ++ " is not a qualified top-level binder of this module ("
+            ++ closureCoverage ++ ")")
+      | otherwise = case Map.lookup (locKey ident) (mcTops ctx) of
+          Just cb | cbIdent cb == ident
+                    , cbArity cb == 2
+                    , cbArgReps cb == ["lifted", "lifted"] -> Right ()
+          Just cb -> Left ("local-export stable binder " ++ miName ident
+            ++ " planned shape (arity " ++ show (cbArity cb)
+            ++ ", arg reps " ++ show (cbArgReps cb)
+            ++ "): want arity 2 Ptr a -> Ptr b (" ++ closureCoverage ++ ")")
+          Nothing -> Left ("local-export stable binder " ++ miName ident
+            ++ " is not a planned top-level binder of this module: "
+            ++ "external, native and other-module binders refuse ("
+            ++ closureCoverage ++ ")")
+    checkAddrPayload what arg@(MVarArg v) = do
+      _ <- case lookup (locKey v) (leFormalReps env) of
+        Just "addr" -> pure ()
+        Just actual -> refuseGen ("local-export " ++ what ++ " lane "
+          ++ actual ++ ": want addr (" ++ closureCoverage ++ ")")
+        Nothing -> case lookupStaticSlot ctx v of
+          Just slot | ssKind slot == SlotAddr -> pure ()
+          _ -> refuseGen ("local-export " ++ what ++ " " ++ miName v
+            ++ " has no addr formal rep (" ++ closureCoverage ++ ")")
+      ops <- lowerRArg ctx env arg
+      pure (ops ++ [CCheckCast "ghcjvm/rts/Addr"])
+    checkAddrPayload what _ = refuseGen ("local-export " ++ what
+      ++ " argument must be an addr variable (" ++ closureCoverage ++ ")")
+    clearBank =
+      [ CLoadRef 1
+      , CInvokeVirtual "ghcjvm/rts/Fiber" "clearResultBank" "()V" ]
+    installFrame =
+      [ CLoadRef 1
+      , CInvokeStatic "ghcjvm/rts/ContinueResume" "frame"
+          "()Lghcjvm/rts/Info;"
+      , CPutField "ghcjvm/rts/Fiber" "next" "Lghcjvm/rts/Info;" ]
+    statusTail callOps = do
+      slot <- freshSlot SInt
+      lCont <- freshLabel "localexport"
+      GenM (\st -> Right (callOps
+        ++ [ CStoreInt slot, CLoadInt slot, CIfEq lCont
+           , CLoadInt slot, CIReturn
+           , CLabel lCont ] ++ clearBank ++ [CPushInt 2, CIReturn], st))
 
 -- Note [Safe dynamic calls are suspended adjustor transfers]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
