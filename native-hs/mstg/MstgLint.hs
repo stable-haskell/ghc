@@ -12,10 +12,13 @@
 -- in heap closures\/thunks and never live across suspending, allocating
 -- or foreign calls), @PureRecCall@ @1 <= maxDepth <= 64@, @SimdCountedLoop@
 -- width tied to the target tile, virtual-con field budgets, and
--- non-negative @ChargeBytes@.
+-- non-negative @ChargeBytes@, and the @ghcjvm-local-ccall@
+-- same-module export-import shape (explicit stable-export edge, two
+-- @addr@ payload arguments, void state, empty physical result).
 --
--- Performance: lexical scopes are 'Set.Set's (extended by union, probed
--- by membership), constructor\/tycon tables are 'Map.Map'\/'Set.Set's,
+-- Performance: lexical scopes are 'Map.Map's from identity to the
+-- enclosing binder's reps (extended by union, probed by lookup),
+-- constructor\/tycon tables are 'Map.Map'\/'Set.Set's,
 -- and duplicate detection is a single 'Set'-based pass. The naive list
 -- version was quadratic in the top-level binder count (18,508 bindings
 -- in @GHC.Internal.Classes@) and timed out the @207\/207@ boot check.
@@ -31,7 +34,7 @@ module MstgLint
   , joinPointErrors
   ) where
 
-import Data.List (isSuffixOf, stripPrefix)
+import Data.List (isPrefixOf, isSuffixOf, stripPrefix)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import MstgAst
@@ -61,6 +64,7 @@ lintErrors mm =
     ++ shadowErrs
     ++ repDriftErrs
     ++ joinPointErrors mm
+    ++ localCcallModuleErrors mm
   where
     -- Malformed binder inputs fail closed at the pre/post-pass
     -- boundary: an inner binder reusing an enclosing identity would be
@@ -77,10 +81,23 @@ lintErrors mm =
         , ctxCons = Map.fromList [(con, (tycon, layoutReps layout)) | MstgDataCon con tycon _ _ layout <- mstgDataCons mm]
         , ctxTycons = Set.fromList [tycon | MstgTyCon tycon _ <- mstgTyCons mm]
         , ctxTop = [binderIdent binder | item <- mstgItems mm, binder <- boundBindersItem item]
-        , ctxExt = [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm]
         , ctxSlice = sliceBinders mm
+        , ctxUnit = mstgUnit mm
+        , ctxModule = mstgName mm
+        , ctxTopBinders =
+            Map.fromList
+              [ (binderIdent binder, rhs)
+              | MBindGroup _ binds <- mstgItems mm
+              , MstgBind binder rhs <- binds
+              ]
         }
-    topScope = Set.fromList (ctxTop ctx ++ ctxExt ctx)
+    topScope =
+      Map.fromList
+        ( [ (binderIdent binder, Just (binderReps binder))
+          | item <- mstgItems mm, binder <- boundBindersItem item
+          ]
+            ++ [ (ident, reps) | MstgExternal ident _ _ _ reps _ <- mstgExternals mm ]
+        )
     topDupes =
       [ LintError "module" ("duplicate top-level binder: " ++ showIdent ident)
       | ident <- duplicates (ctxTop ctx)
@@ -189,9 +206,23 @@ data Ctx = Ctx
   , ctxCons :: Map.Map MstgIdent (MstgIdent, Maybe [MstgRep])
   , ctxTycons :: Set.Set MstgIdent
   , ctxTop :: [MstgIdent]
-  , ctxExt :: [MstgIdent]
   , ctxSlice :: Set.Set MstgIdent
+  , ctxUnit :: String
+  , ctxModule :: String
+  , ctxTopBinders :: Map.Map MstgIdent MstgRhs
   }
+
+-- | Lexical scope: the enclosing binder for each in-scope identity
+-- and its declared reps ('Nothing' for externals, which carry no
+-- binder declaration here). Argument validation resolves through
+-- this map only, never through a module-wide first-match table: a
+-- same-identity binder in an unrelated scope is not the binder the
+-- use refers to. See Note [Local Ccall Export Import (lint260)].
+type Scope = Map.Map MstgIdent (Maybe [MstgRep])
+
+scopeOfBinders :: [MstgBinder] -> Scope
+scopeOfBinders binders =
+  Map.fromList [(binderIdent binder, Just (binderReps binder)) | binder <- binders]
 
 -- | Duplicate elements of a list in first-duplicate order, via one
 -- @O(N log N)@ 'Set.Set' pass (replaces @nub@ + @filter (==)@, which is
@@ -370,7 +401,7 @@ sliceBinders mm = saturate Set.empty
 
 -- Top-level items.
 
-lintTopItem :: Ctx -> Set.Set MstgIdent -> MstgItem -> [LintError]
+lintTopItem :: Ctx -> Scope -> MstgItem -> [LintError]
 lintTopItem ctx topScope item = case item of
   MBindGroup rec binds -> lintGroup ctx topScope "module" rec binds
   MStringItem binder bytes ->
@@ -380,37 +411,37 @@ lintTopItem ctx topScope item = case item of
       globalErrs =
         [LintError "module" "top-level binder must be global" | isLocalIdent (binderIdent binder)]
 
-lintGroup :: Ctx -> Set.Set MstgIdent -> String -> Bool -> [MstgBind] -> [LintError]
+lintGroup :: Ctx -> Scope -> String -> Bool -> [MstgBind] -> [LintError]
 lintGroup ctx scope path rec binds =
   sizeErrs ++ dupeErrs ++ shapeErrs ++ concatMap (lintBind ctx scope path rec bound) binds
   where
-    bound = [binderIdent binder | MstgBind binder _ <- binds]
+    bound = [binder | MstgBind binder _ <- binds]
     sizeErrs
       | null binds = [LintError path "empty binding group"]
       | not rec && length binds /= 1 = [LintError path "nonrecursive group must have exactly one binding"]
       | otherwise = []
     dupeErrs =
       [ LintError path ("duplicate binder in group: " ++ showIdent ident)
-      | ident <- duplicates bound
+      | ident <- duplicates (map binderIdent bound)
       ]
     -- Top-level groups bind globals; nested groups (checked in
     -- lintGroupShape) bind locals, matching the JSTG scope contract.
     shapeErrs =
       [LintError path "top-level binder must be global" | any (isLocalIdent . binderIdent) [binder | MstgBind binder _ <- binds]]
 
-lintBind :: Ctx -> Set.Set MstgIdent -> String -> Bool -> [MstgIdent] -> MstgBind -> [LintError]
+lintBind :: Ctx -> Scope -> String -> Bool -> [MstgBinder] -> MstgBind -> [LintError]
 lintBind ctx scope path rec bound (MstgBind binder rhs) =
   lintRhs ctx rhsScope (path ++ "." ++ showIdent (binderIdent binder)) binder rhs
   where
-    rhsScope = if rec then scope `Set.union` Set.fromList bound else scope
+    rhsScope = if rec then Map.union (scopeOfBinders bound) scope else scope
 
 -- Right-hand sides.
 
-lintRhs :: Ctx -> Set.Set MstgIdent -> String -> MstgBinder -> MstgRhs -> [LintError]
+lintRhs :: Ctx -> Scope -> String -> MstgBinder -> MstgRhs -> [LintError]
 lintRhs ctx scope path _binder rhs = case rhs of
   MClosure update ccs free args body _typeReps _deadEnd ->
     updateErrs ++ ccsErrs ++ dupeErrs ++ freeErrs ++ heapErrs
-      ++ lintExpr ctx (scope `Set.union` Set.fromList (map binderIdent args)) True (path ++ ".body") body
+      ++ lintExpr ctx (Map.union (scopeOfBinders args) scope) True (path ++ ".body") body
     where
       -- Entry starts a fresh block-local region: positions are direct
       -- until a suspending, allocating or foreign node. A nullary closure
@@ -502,12 +533,12 @@ checkTycon ctx path tycon
 
 -- Arguments and expressions.
 
-lintArg :: Ctx -> Set.Set MstgIdent -> Bool -> String -> MstgArg -> [LintError]
+lintArg :: Ctx -> Scope -> Bool -> String -> MstgArg -> [LintError]
 lintArg ctx scope direct path arg = case arg of
   MVarArg ident -> checkValue ctx scope direct path ident
   MLitArg lit -> lintLit path lit
 
-checkValue :: Ctx -> Set.Set MstgIdent -> Bool -> String -> MstgIdent -> [LintError]
+checkValue :: Ctx -> Scope -> Bool -> String -> MstgIdent -> [LintError]
 checkValue ctx scope direct path ident =
   scopeErrs ++ sliceErrs
   where
@@ -516,7 +547,7 @@ checkValue ctx scope direct path ident =
     -- only identity well-formedness is enforced, never resolution.
     scopeErrs
       | isLocalIdent ident =
-          [LintError path ("unbound variable: " ++ showIdent ident) | ident `Set.notMember` scope]
+          [LintError path ("unbound variable: " ++ showIdent ident) | Map.notMember ident scope]
       | miModule ident == Nothing =
           [LintError path ("global reference without module: " ++ showIdent ident)]
       | otherwise = []
@@ -580,7 +611,7 @@ isHexN n text = go n text
 isHexChar :: Char -> Bool
 isHexChar c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
-lintExpr :: Ctx -> Set.Set MstgIdent -> Bool -> String -> MstgExpr -> [LintError]
+lintExpr :: Ctx -> Scope -> Bool -> String -> MstgExpr -> [LintError]
 lintExpr ctx scope direct path expr = case expr of
   MApp fun args ->
     checkValue ctx scope False (path ++ ".fun") fun
@@ -595,8 +626,8 @@ lintExpr ctx scope direct path expr = case expr of
           | length args /= length reps ->
               [LintError path "constructor argument count disagrees with field count"]
         _ -> []
-  MOp op args _reps tycon ->
-    opErrs ++ tyconErrs ++ primLitErrs ++ concatMap (lintArg ctx scope opDirect (path ++ ".op")) args
+  MOp op args reps tycon ->
+    opErrs ++ tyconErrs ++ primLitErrs ++ localCcallErrs ++ concatMap (lintArg ctx scope opDirect (path ++ ".op")) args
     where
       opDirect = direct && isPurePrimOp op
       -- A uniform-lane machine primop applied to two number
@@ -612,6 +643,14 @@ lintExpr ctx scope direct path expr = case expr of
                 [LintError path "primop literal operand types disagree"]
           _ -> []
         _ -> []
+      -- The reserved same-module convention is validated strictly
+      -- (see Note [Local Ccall Export Import (lint260)]); every other
+      -- static foreign operator keeps the unchanged import rule below.
+      localCcallErrs = case op of
+        MForeignStatic conv safety label isFn
+          | conv == localCcallConvention ->
+              localCcallOpErrs ctx scope path safety label isFn args reps tycon
+        _ -> []
       opErrs = case op of
         MPrimOp name | null name -> [LintError path "empty primop name"]
         MPrimCall label unit | null label || null unit -> [LintError path "primcall needs label and unit"]
@@ -625,7 +664,7 @@ lintExpr ctx scope direct path expr = case expr of
   MCase scrut binder altType alts ->
     lintExpr ctx scope False (path ++ ".scrut") scrut
       ++ altTypeErrs
-      ++ concatMap (lintAlt ctx (scope `Set.union` Set.singleton (binderIdent binder)) (path ++ ".alt")) (zip [0 :: Int ..] alts)
+      ++ concatMap (lintAlt ctx (Map.union (scopeOfBinders [binder]) scope) (path ++ ".alt")) (zip [0 :: Int ..] alts)
     where
       altTypeErrs = case altType of
         MAlgAlt tycon -> checkTycon ctx path tycon
@@ -634,16 +673,16 @@ lintExpr ctx scope direct path expr = case expr of
   MLet rec binds body ->
     groupErrs
       ++ concatMap (lintLetBind ctx scope (path ++ ".let") rec bound) binds
-      ++ lintExpr ctx (scope `Set.union` Set.fromList bound) direct (path ++ ".let-body") body
+      ++ lintExpr ctx (Map.union (scopeOfBinders bound) scope) direct (path ++ ".let-body") body
     where
-      bound = [binderIdent binder | MstgBind binder _ <- binds]
+      bound = [binder | MstgBind binder _ <- binds]
       groupErrs = lintGroupShape path rec binds
   MLetNoEscape rec binds body ->
     groupErrs
       ++ concatMap (lintLetBind ctx scope (path ++ ".lne") rec bound) binds
-      ++ lintExpr ctx (scope `Set.union` Set.fromList bound) direct (path ++ ".lne-body") body
+      ++ lintExpr ctx (Map.union (scopeOfBinders bound) scope) direct (path ++ ".lne-body") body
     where
-      bound = [binderIdent binder | MstgBind binder _ <- binds]
+      bound = [binder | MstgBind binder _ <- binds]
       groupErrs = lintGroupShape path rec binds
   MTick tick body ->
     [LintError path ("unknown tick: " ++ tick) | tick `notElem` knownTicks]
@@ -727,7 +766,7 @@ lintExpr ctx scope direct path expr = case expr of
     where
       holeErrs =
         [ LintError path "TMC hole binder is not fresh in scope"
-        | binderIdent hole `Set.member` scope
+        | Map.member (binderIdent hole) scope
         ]
           ++ [ LintError path "TMC hole escapes into nil branch"
              | binderIdent hole `Set.member` freeVarsExprSet nil
@@ -741,7 +780,7 @@ lintExpr ctx scope direct path expr = case expr of
     concatMap (lintArg ctx scope direct (path ++ ".slice")) [owner, off, len]
   MSimdCountedLoop width idx bound body ->
     widthErrs ++ lintArg ctx scope False (path ++ ".bound") bound
-      ++ lintExpr ctx (scope `Set.union` Set.singleton (binderIdent idx)) False (path ++ ".loop") body
+      ++ lintExpr ctx (Map.union (scopeOfBinders [idx]) scope) False (path ++ ".loop") body
     where
       widthErrs =
         [ LintError path "SIMD loop width must equal the target tile width"
@@ -756,10 +795,10 @@ lintExpr ctx scope direct path expr = case expr of
 -- | One case alternative: binder uniqueness, binder-shape agreement,
 -- constructor agreement, and the right-hand side under the extended
 -- scope.
-lintAlt :: Ctx -> Set.Set MstgIdent -> String -> (Int, MstgAlt) -> [LintError]
+lintAlt :: Ctx -> Scope -> String -> (Int, MstgAlt) -> [LintError]
 lintAlt ctx scope path (idx, MstgAlt altCon binders rhs) =
   dupeErrs ++ conErrs ++ repErrs ++ litErrs ++ shapeErrs
-    ++ lintExpr ctx (scope `Set.union` Set.fromList (map binderIdent binders)) False (path ++ show idx) rhs
+    ++ lintExpr ctx (Map.union (scopeOfBinders binders) scope) False (path ++ show idx) rhs
   where
     bound = map binderIdent binders
     dupeErrs =
@@ -813,15 +852,243 @@ lintGroupShape path rec binds
       | any (not . isLocalIdent) bound
       ]
 
-lintLetBind :: Ctx -> Set.Set MstgIdent -> String -> Bool -> [MstgIdent] -> MstgBind -> [LintError]
+lintLetBind :: Ctx -> Scope -> String -> Bool -> [MstgBinder] -> MstgBind -> [LintError]
 lintLetBind ctx scope path rec bound (MstgBind binder rhs) =
   lintRhs ctx rhsScope (path ++ "." ++ showIdent (binderIdent binder)) binder rhs
   where
-    rhsScope = if rec then scope `Set.union` Set.fromList bound else scope
+    rhsScope = if rec then Map.union (scopeOfBinders bound) scope else scope
 
 isPurePrimOp :: MstgOp -> Bool
 isPurePrimOp (MPrimOp _) = True
 isPurePrimOp _ = False
+
+-- Note [Local Ccall Export Import (lint260)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Capture rewrites a checked same-module @foreign import ccall@ of a
+-- @foreign export ccall@ (both @Ptr a -> Ptr b -> IO ()@, proved at the
+-- GHC frontend from @tcFExport@'s stable identifier, never from
+-- advisory facts) to @MOp (MForeignStatic "ghcjvm-local-ccall" "safe"
+-- symbol True) (MVarArg stable : [addr, addr, void]) [] Nothing@. The
+-- explicit first argument is the dependency edge that retains the
+-- stable-export top-level binder through pruning and serialized
+-- replay; the payload and the empty physical result are the original
+-- import site's. Serialized replay is untrusted, so lint re-proves
+-- everything it can: safe\/function shape, exactly four arguments,
+-- empty physical reps, no result tycon.
+--
+-- The stable argument is verified against the actual top-level
+-- binder table of this module: exact unit and module qualification,
+-- variable namespace, no parent or ordinal, the @$fstableZC@ wrapper
+-- prefix the linker keys foreign exports on, and a defining
+-- right-hand side that is a parameterized closure (a function), so a
+-- constructor, selector, thunk or name-only forgery bound under a
+-- stable-looking name is refused. The label is an opaque C symbol:
+-- lint never derives it from (or checks it against) the wrapper name
+-- suffix, so any C alias spelling is legal and the symbol-to-stable
+-- correspondence remains capture's typed link, never a guess here.
+--
+-- Payload and state arguments resolve through the lexical scope at
+-- the site only: each @addr@ argument must be exactly the enclosing
+-- binder with reps @[addr]@, and the state argument must be the exact
+-- @void#@ identity of @GHC.Internal.Prim@ or @GHC.Prim@, or the
+-- enclosing binder with empty reps. A same-identity binder declared
+-- in an unrelated scope (even one carrying @[addr]@) is not the
+-- binder the use refers to and never admits the site. Slice
+-- confinement and join-point escape of every argument keep flowing
+-- through the ordinary @lintArg@ and join-point checks (a foreign
+-- operator is not a pure primop, so its arguments are never direct
+-- positions).
+--
+-- Reusing one export is legal: two call sites may name the same
+-- label and the same stable wrapper (inlining or repeated calls).
+-- Only a conflicting mapping refuses module-wide: one label bound to
+-- two different wrappers, or one wrapper bound to two different
+-- labels. A site whose stable reference is captured by an enclosing
+-- nested binder likewise refuses. Ordinary static foreign imports
+-- (@ccall@, @capi@, ...) keep the unchanged label-only rule: this
+-- reserved convention string alone opts into the strict shape. Lint
+-- cannot prove the GHC signature (advisory facts are never trusted);
+-- capture owns it, and a forged operator that satisfies every
+-- structural clause below still needs capture's typed link to exist.
+-- See Note [Local Ccall Export Import (lint260)] at 'localCcallOpErrs'.
+
+-- | The reserved convention string for checked same-module export
+-- imports. See Note [Local Ccall Export Import (lint260)].
+localCcallConvention :: String
+localCcallConvention = "ghcjvm-local-ccall"
+
+-- | Strict per-site shape of one @ghcjvm-local-ccall@ operator.
+-- See Note [Local Ccall Export Import (lint260)].
+localCcallOpErrs :: Ctx -> Scope -> String -> String -> String -> Bool -> [MstgArg] -> [MstgRep] -> Maybe MstgIdent -> [LintError]
+localCcallOpErrs ctx scope path safety _label isFn args reps tycon =
+  safetyErrs ++ fnErrs ++ countErrs ++ repErrs ++ tyconErrsL ++ argErrsL
+  where
+    safetyErrs =
+      [LintError path "local ccall export import requires safe" | safety /= "safe"]
+    fnErrs =
+      [LintError path "local ccall export import requires a function" | not isFn]
+    countErrs =
+      [LintError path "local ccall export import needs stable, two addr and void state arguments" | length args /= 4]
+    repErrs =
+      [LintError path "local ccall export import physical reps must be empty" | not (null reps)]
+    tyconErrsL =
+      [LintError path "local ccall export import needs no result tycon" | isJustMay tycon]
+    argErrsL = case args of
+      [stableArg, addrArg1, addrArg2, voidArg] ->
+        stableArgErrs stableArg ++ addrArgErrs addrArg1 ++ addrArgErrs addrArg2 ++ voidArgErrs voidArg
+      _ -> []
+    stableArgErrs arg = case arg of
+      MLitArg _ -> [LintError path "local ccall stable export argument must be a variable reference"]
+      MVarArg sid -> stableIdErrs sid
+    addrArgErrs arg = case arg of
+      MLitArg _ -> [LintError path "local ccall addr argument must be a variable reference"]
+      MVarArg aid
+        | Map.lookup aid scope == Just (Just [MstgRep "addr"]) -> []
+        | otherwise ->
+            [LintError path ("local ccall addr argument must carry addr reps: " ++ showIdent aid)]
+    voidArgErrs arg = case arg of
+      MLitArg _ -> [LintError path "local ccall state argument must be a variable reference"]
+      MVarArg vid
+        | isVoidStateIdent vid -> []
+        | Map.lookup vid scope == Just (Just []) -> []
+        | otherwise ->
+            [LintError path ("local ccall state argument must be void or carry empty reps: " ++ showIdent vid)]
+    stableIdErrs sid = moduleErrs ++ boundErrs ++ fnErrsS ++ shapeErrsL
+      where
+        sameModuleTop =
+          miUnit sid == Just (ctxUnit ctx)
+            && miModule sid == Just (ctxModule ctx)
+            && miNamespace sid == "v"
+            && miParent sid == Nothing
+            && miOrdinal sid == Nothing
+        moduleErrs =
+          [ LintError path ("local ccall stable export must be a top-level binder of this module: " ++ showIdent sid)
+          | not sameModuleTop
+          ]
+        boundErrs =
+          [ LintError path ("local ccall stable export binder is not defined in this module: " ++ showIdent sid)
+          | sameModuleTop
+          , Map.notMember sid (ctxTopBinders ctx)
+          ]
+        fnErrsS = case Map.lookup sid (ctxTopBinders ctx) of
+          Just (MClosure _ _ _ fnArgs _ _ _) | not (null fnArgs) -> []
+          Just _ ->
+            [ LintError path ("local ccall stable export binder is not a top-level function: " ++ showIdent sid)
+            | sameModuleTop
+            ]
+          Nothing -> []
+        shapeErrsL =
+          [ LintError path ("local ccall stable export name lacks the $fstableZC wrapper prefix: " ++ showIdent sid)
+          | not ("$fstableZC" `isPrefixOf` miName sid)
+          ]
+
+isJustMay :: Maybe a -> Bool
+isJustMay (Just _) = True
+isJustMay Nothing = False
+
+-- | The @void#@ state token as STG capture emits it: the exact
+-- @void#@ variable identity of @GHC.Internal.Prim@ or @GHC.Prim@.
+-- A @void#@ name from any other module is an unrelated binder and
+-- is refused; a local binder carrying empty reps is admitted
+-- separately in 'localCcallOpErrs'. See Note [Local Ccall Export
+-- Import (lint260)].
+isVoidStateIdent :: MstgIdent -> Bool
+isVoidStateIdent vid =
+  miName vid == "void#"
+    && miNamespace vid == "v"
+    && miParent vid == Nothing
+    && miOrdinal vid == Nothing
+    && miModule vid `elem` [Just "GHC.Internal.Prim", Just "GHC.Prim"]
+
+-- | Module-wide label\/wrapper agreement and shadowing for
+-- @ghcjvm-local-ccall@ sites. Repeating the identical
+-- @(label, wrapper)@ pair is a legal second use of one export; only
+-- a conflicting mapping (one label to two wrappers, or one wrapper
+-- to two labels) or a stable reference captured by a nested binder
+-- refuses. See Note [Local Ccall Export Import (lint260)].
+localCcallModuleErrors :: MstgModule -> [LintError]
+localCcallModuleErrors mm = labelErrs ++ stableErrsL ++ shadowErrsL
+  where
+    ops = collectLocalCcallOps mm
+    pairs = [(label, sid) | (label, Just sid, _) <- ops]
+    byLabel = strictLeft insertLabel Map.empty pairs
+    byStable = strictLeft insertStable Map.empty pairs
+    insertLabel acc (label, sid) =
+      Map.insertWith Set.union label (Set.singleton sid) acc
+    insertStable acc (label, sid) =
+      Map.insertWith Set.union sid (Set.singleton label) acc
+    labelErrs =
+      [ LintError "local-ccall" ("conflicting local ccall export label mapping: " ++ label ++ " -> " ++ showIdent first ++ " vs " ++ showIdent second)
+      | (label, sids) <- Map.toList byLabel
+      , (first : second : _) <- [Set.toList sids]
+      ]
+    stableErrsL =
+      [ LintError "local-ccall" ("conflicting local ccall stable export mapping: " ++ showIdent sid ++ " -> " ++ first ++ " vs " ++ second)
+      | (sid, labels) <- Map.toList byStable
+      , (first : second : _) <- [Set.toList labels]
+      ]
+    shadowErrsL =
+      [ LintError "local-ccall" ("local ccall stable export shadowed by nested binder: " ++ showIdent sid)
+      | (_, Just sid, True) <- ops
+      ]
+
+-- | Every @ghcjvm-local-ccall@ site in the module as
+-- @(symbol, stable reference if the first argument is a variable,
+-- shadowed by an enclosing nested binder)@.
+collectLocalCcallOps :: MstgModule -> [(String, Maybe MstgIdent, Bool)]
+collectLocalCcallOps mm = concatMap itemE (mstgItems mm)
+  where
+    itemE (MBindGroup _ binds) = concatMap (bindE Set.empty) binds
+    itemE (MStringItem _ _) = []
+    bindE nested (MstgBind _ rhs) = rhsE nested rhs
+    rhsE nested rhs = case rhs of
+      MClosure _ _ _ args body _ _ ->
+        exprE (nested `Set.union` Set.fromList (map binderIdent args)) body
+      MThunk body -> exprE nested body
+      MSingleEntry body -> exprE nested body
+      MConRhs _ _ _ _ -> []
+      MSelector _ _ _ -> []
+    exprE nested expr = case expr of
+      MOp op args _ _ -> siteE nested op args
+      MCase scrut binder _ alts ->
+        exprE nested scrut
+          ++ concatMap (altE (Set.insert (binderIdent binder) nested)) alts
+      MLet rec binds body -> letE nested rec binds body
+      MLetNoEscape rec binds body -> letE nested rec binds body
+      MTick _ body -> exprE nested body
+      MSpeculativeEval _ fast fallback -> exprE nested fast ++ exprE nested fallback
+      MTmcLoop hole _ nil _ _ _ -> exprE (Set.insert (binderIdent hole) nested) nil
+      MSimdCountedLoop _ idx _ body -> exprE (Set.insert (binderIdent idx) nested) body
+      MChargeBytes _ body -> exprE nested body
+      MApp _ _ -> []
+      MVar _ -> []
+      MLit _ -> []
+      MCon _ _ -> []
+      MDirectCall _ _ _ -> []
+      MPureRecCall _ _ _ _ -> []
+      MUnboxedReturn _ _ -> []
+      MAllocCon _ _ _ -> []
+      MAllocSelector _ _ _ -> []
+      MRegionVirtualCon _ _ -> []
+      MManagedSlice _ _ _ -> []
+      MMakeHaskellWeak _ _ _ -> []
+    siteE nested op args = case op of
+      MForeignStatic conv _ label _
+        | conv == localCcallConvention ->
+            let ref = stableRefOf args
+             in [(label, ref, isShadowedRef nested ref)]
+      _ -> []
+    stableRefOf (MVarArg sid : _) = Just sid
+    stableRefOf _ = Nothing
+    isShadowedRef nested (Just sid) = sid `Set.member` nested
+    isShadowedRef _ Nothing = False
+    altE nested (MstgAlt _ binders rhs) =
+      rhsE (nested `Set.union` Set.fromList (map binderIdent binders)) rhs
+    letE nested rec binds body =
+      let bound = Set.fromList [binderIdent binder | MstgBind binder _ <- binds]
+          bodyNested = nested `Set.union` bound
+          rhsNested = if rec then bodyNested else nested
+       in concatMap (bindE rhsNested) binds ++ exprE bodyNested body
 
 -- Malformed binder inputs: shadowing and representation drift.
 --
