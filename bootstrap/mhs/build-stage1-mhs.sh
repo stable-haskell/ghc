@@ -147,6 +147,7 @@ MHS_INCLUDES=(
   -I"$AUTOGEN/include"
   -I"$ROOT/compiler"
   -I"$ROOT/rts/include"
+  -I"$ROOT/rts-headers/include"
 )
 
 # mhs has no -XNoImplicitPrelude switch; probe once and use it only if accepted.
@@ -1648,7 +1649,7 @@ EOF
 ,("JavaScript CPP command", "$cc_cmd")
 ,("JavaScript CPP flags", "-E")
 ,("C-- CPP command", "$cc_cmd")
-,("C-- CPP flags", "-E -undef -traditional")
+,("C-- CPP flags", "-E")
 ,("C-- CPP supports -g0", "NO")
 ,("ld supports compact unwind", "$ld_compact")
 ,("ld supports filelist", "$ld_filelist")
