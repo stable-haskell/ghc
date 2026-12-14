@@ -14622,12 +14622,14 @@ rtsLaneType lane = case lane of
 -- Note [Safe dynamic calls are suspended adjustor transfers]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Family: exactly @MForeignDynamic "ccall" "safe"@ whose physical
--- result reps are exactly @["int"]@, whose first argument is a
--- FunPtr variable on the @addr@ lane, whose remaining arguments are
--- all on the signed @int@ lane, and whose trailing argument is the
--- erased state token ('primStateToken' covers the @void#@ pure
--- flavour and the @realWorld#@ IO flavour; ffi006 carries both,
--- each with one @int@ literal payload and an @int@ result).
+-- result reps are exactly @["int"]@, @["int64"]@ or @["word64"]@
+-- with payloads proven on that same lane below, or exactly @[]@
+-- (void, ffi008\/T1679 @IO ()@) with no payloads at all; whose
+-- first argument is a FunPtr variable on the @addr@ lane, and
+-- whose trailing argument is the erased state token
+-- ('primStateToken' covers the @void#@ pure flavour and the
+-- @realWorld#@ IO flavour; ffi006 carries both pure and IO @int@
+-- flavours, ffi019 the @Int64@\/@Word64@ IO flavours).
 --
 -- This is a suspended 'primTransfer', never a synchronous call:
 -- the explicit continuation is installed before the RTS call and
@@ -14637,28 +14639,39 @@ rtsLaneType lane = case lane of
 -- suspending foreign waits. The call goes to
 -- @MallocOps.requestAdjustor(Fiber, Addr, String, Object[])int@
 -- with the FunPtr excluded from both the comma-separated signature
--- (@int,int,...->int@, or @->int@ with no payload) and the payload
--- array; each @int@ payload rides as a boxed @Long@ via
--- 'lowerWArg'. The returned @Abi@ status is propagated like a
--- @SafeIoOps@ leg: @CONTINUE@ (0) clears the bank again and returns
--- @RETURN@ (2) with the @int@ answer staged in @f.w[0]@; every
--- other status is returned unchanged under @CIReturn@. Because the
--- leg is a real transfer, the case callers save the stack state
--- around it (the word-case return path and 'nestedTuple'), and
--- their declared-rep checks pin the @int@ case binder and its
--- single data alternative to the same @["int"]@ reps enforced here.
+-- and the payload array. The signature spells the declared result
+-- lane exactly: @int,int,...->int@ (or @->int@ with no payload)
+-- unchanged for @["int"]@, @int64->int64@ for a single @int64@
+-- payload and result, @word64->word64@ likewise, and @->void@
+-- with no payload for @[]@; those are the only shapes emitted.
+-- Each payload rides as a boxed @Long@ via 'lowerWArg' (the
+-- @JAVA_LONG@ lane covers @int@, @int64@ and @word64@ alike). The
+-- returned @Abi@ status is propagated like a @SafeIoOps@ leg:
+-- @CONTINUE@ (0) clears the bank again and returns @RETURN@ (2)
+-- with the answer staged in @f.w[0]@ (nothing staged for @[]@);
+-- every other status is returned unchanged under @CIReturn@.
+-- Because the leg is a real transfer, the case callers save the
+-- stack state around it (the word-case return path and
+-- 'nestedTuple'), and their declared-rep checks pin each case
+-- binder and its single data alternative to the same result reps
+-- enforced here.
 --
--- Every lane is proven from the real op arguments, never guessed:
--- a payload variable must carry recorded formal rep @int@, a
--- payload literal must be a @NumberLit@ spelled @int@, and the
--- FunPtr must be an @addr@ variable (its case-alternative binder
--- rep in ffi006) or a planned @SlotAddr@ static with no formal
--- rep. Pointer payloads, floating lanes, word lanes other than
--- @int@, lifted or multi-rep results, unsafe or interruptible
--- spellings, non-@ccall@ conventions, and missing state tokens all
--- refuse fail-closed here, in this family's own name, with no
--- routing to @MallocOps.invokeForeign@ and no native fallback. The
--- RTS additionally requires a live registered adjustor and faults
+-- Every lane is proven from the real op arguments, never guessed
+-- and never inferred from the shared @long@ carrier: a payload
+-- variable must carry recorded formal rep exactly the result lane
+-- (@int@ for every payload of an @["int"]@ call, @int64@ resp.
+-- @word64@ for the sole payload of those calls), a payload
+-- literal must be a @NumberLit@ spelled exactly that lane, and
+-- the FunPtr must be an @addr@ variable (its case-alternative
+-- binder rep in ffi006) or a planned @SlotAddr@ static with no
+-- formal rep. Pointer payloads, floating lanes, mixed or
+-- mismatched @int64@\/@word64@ payloads, a void result carrying
+-- any payload, more than one @int64@\/@word64@ payload, lifted or
+-- multi-rep results, unsafe or interruptible spellings,
+-- non-@ccall@ conventions, and missing state tokens all refuse
+-- fail-closed here, in this family's own name, with no routing
+-- to @MallocOps.invokeForeign@ and no native fallback. The RTS
+-- additionally requires a live registered adjustor and faults
 -- any other FunPtr target at run time.
 
 -- | Lower one safe dynamic foreign call as a suspended transfer
@@ -14667,8 +14680,8 @@ rtsLaneType lane = case lane of
 -- actual arguments and the declared result reps (void filtered
 -- here). 'Nothing' means the op is not dynamic; a malformed
 -- dynamic call is @Just (refuseGen ...)@. The emitted sequence
--- ends in @CIReturn@ on every path and stages the @int@ answer in
--- the fiber word bank.
+-- ends in @CIReturn@ on every path and stages the answer in the
+-- fiber word bank (nothing for the void @[]@ shape).
 lowerDynamicCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
                  -> Maybe (GenM [COp])
 lowerDynamicCall ctx env op args reps = case op of
@@ -14677,16 +14690,17 @@ lowerDynamicCall ctx env op args reps = case op of
         then Right ()
         else Left ("dynamic-ffi shape " ++ show (conv, safety)
           ++ ": want ccall safe (" ++ closureCoverage ++ ")"))
-    _ <- liftEither (if physical == ["int"] then Right ()
+    _ <- liftEither (if physical `elem` [["int"], ["int64"], ["word64"], []]
+        then Right ()
         else Left ("dynamic-ffi result reps " ++ show physical
-          ++ ": want [int] (" ++ closureCoverage ++ ")"))
+          ++ ": want [int], [int64], [word64] or [] (" ++ closureCoverage ++ ")"))
     case reverse args of
       stArg : revRest | primStateToken env stArg ->
         case reverse revRest of
           fpArg : cArgs -> do
             _ <- checkFunPtr fpArg
-            _ <- mapM_ checkIntArg cArgs
-            let sig = joinComma (replicate (length cArgs) "int") ++ "->int"
+            _ <- checkPayloads cArgs
+            let sig = shapeSig cArgs
             fpOps <- lowerRArg ctx env fpArg
             cOps <- mapM (\a -> (++ [CInvokeStatic "java/lang/Long" "valueOf"
                       "(J)Ljava/lang/Long;"]) <$> lowerWArg ctx env a) cArgs
@@ -14700,7 +14714,7 @@ lowerDynamicCall ctx env op args reps = case op of
                   ++ [ CInvokeStatic "ghcjvm/rts/MallocOps" "requestAdjustor"
                          "(Lghcjvm/rts/Fiber;Lghcjvm/rts/Addr;Ljava/lang/String;[Ljava/lang/Object;)I" ]
             statusTail callOps
-          [] -> refuseGen ("dynamic-ffi arity: want [FunPtr, payload, State#], "
+          [] -> refuseGen ("dynamic-ffi arity: want [FunPtr, payload..., State#], "
             ++ "saw only the state token (" ++ closureCoverage ++ ")")
       _ -> refuseGen ("dynamic-ffi state token: want the erased State# "
         ++ "token last, saw " ++ show (length args) ++ " args ("
@@ -14722,18 +14736,46 @@ lowerDynamicCall ctx env op args reps = case op of
           ++ " has no addr formal rep (" ++ closureCoverage ++ ")")
     checkFunPtr _ = refuseGen ("dynamic-ffi FunPtr argument must be an "
       ++ "addr variable (" ++ closureCoverage ++ ")")
-    checkIntArg (MVarArg v) = case lookup (locKey v) (leFormalReps env) of
-      Just "int" -> pure ()
+    -- Exact admitted shapes (see the Note above): every payload of
+    -- an @["int"]@ call on the @int@ lane, the sole payload of an
+    -- @["int64"]@\/@["word64"]@ call on that lane, and no payload
+    -- at all for the void @[]@ call. Anything else refuses here.
+    checkPayloads cArgs = case physical of
+      ["int"] -> mapM_ (checkPayloadArg "int") cArgs
+      ["int64"] -> checkSingletonPayload "int64" cArgs
+      ["word64"] -> checkSingletonPayload "word64" cArgs
+      [] | null cArgs -> pure ()
+      [] -> refuseGen ("dynamic-ffi void shape: want ->void with no "
+        ++ "payload, saw " ++ show (length cArgs) ++ " ("
+        ++ closureCoverage ++ ")")
+      other -> refuseGen ("dynamic-ffi result reps " ++ show other
+        ++ ": want [int], [int64], [word64] or [] ("
+        ++ closureCoverage ++ ")")
+    checkSingletonPayload lane cArgs = case cArgs of
+      [arg] -> checkPayloadArg lane arg
+      _ -> refuseGen ("dynamic-ffi " ++ lane ++ " shape: want exactly one "
+        ++ lane ++ " payload (" ++ lane ++ "->" ++ lane ++ "), saw "
+        ++ show (length cArgs) ++ " (" ++ closureCoverage ++ ")")
+    -- The exact signature spelling for an admitted shape; the
+    -- trailing arm is unreachable (the result-reps check above
+    -- refuses every other @physical@) and keeps the @int@ spelling.
+    shapeSig cArgs = case physical of
+      [] -> "->void"
+      [lane] -> joinComma (replicate (length cArgs) lane) ++ "->" ++ lane
+      _other -> joinComma (replicate (length cArgs) "int") ++ "->int"
+    checkPayloadArg want (MVarArg v) = case lookup (locKey v) (leFormalReps env) of
+      Just actual | actual == want -> pure ()
       Just actual -> refuseGen ("dynamic-ffi payload lane " ++ actual
-        ++ ": want int (" ++ closureCoverage ++ ")")
+        ++ ": want " ++ want ++ " (" ++ closureCoverage ++ ")")
       Nothing -> refuseGen ("dynamic-ffi payload " ++ miName v
-        ++ " has no recorded int formal rep (" ++ closureCoverage ++ ")")
-    checkIntArg (MLitArg (NumberLit typ _))
-      | typ == "int" = pure ()
+        ++ " has no recorded " ++ want ++ " formal rep ("
+        ++ closureCoverage ++ ")")
+    checkPayloadArg want (MLitArg (NumberLit typ _))
+      | typ == want = pure ()
       | otherwise = refuseGen ("dynamic-ffi payload literal lane " ++ typ
-          ++ ": want int (" ++ closureCoverage ++ ")")
-    checkIntArg _ = refuseGen ("dynamic-ffi payload argument has no "
-      ++ "derivable int lane (" ++ closureCoverage ++ ")")
+          ++ ": want " ++ want ++ " (" ++ closureCoverage ++ ")")
+    checkPayloadArg want _ = refuseGen ("dynamic-ffi payload argument has no "
+      ++ "derivable " ++ want ++ " lane (" ++ closureCoverage ++ ")")
     clearBank =
       [ CLoadRef 1
       , CInvokeVirtual "ghcjvm/rts/Fiber" "clearResultBank" "()V" ]

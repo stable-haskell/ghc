@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Installed signed Int callbacks, through the real JVM scheduler and verifier."""
+"""Installed signed Int, Int64/Word64 and nullary IO () callbacks (dyn256), via the JVM scheduler."""
 import os
 from pathlib import Path
 import subprocess
@@ -58,6 +58,9 @@ g :: FunPtr (Double -> Double) -> Double -> Double
 g fp x = dyn_d fp x
 main :: IO ()
 main = return ()"""
+BADVOID = "module Main where\nimport Foreign\nforeign import ccall safe \"dynamic\" dyn_v :: FunPtr (Int -> IO ()) -> Int -> IO ()\ng :: FunPtr (Int -> IO ()) -> Int -> IO ()\ng fp x = dyn_v fp x\nmain :: IO ()\nmain = return ()\n"
+BADTWO = "{-# LANGUAGE ForeignFunctionInterface #-}\nmodule Main where\nimport Foreign\nimport Data.Int\nforeign import ccall safe \"dynamic\" dyn_t :: FunPtr (Int64 -> Int64 -> Int64) -> Int64 -> Int64 -> Int64\ng :: FunPtr (Int64 -> Int64 -> Int64) -> Int64 -> Int64 -> Int64\ng fp x y = dyn_t fp x y\nmain :: IO ()\nmain = return ()\n"
+BADMIX = "{-# LANGUAGE ForeignFunctionInterface #-}\nmodule Main where\nimport Foreign\nimport Data.Int\nimport Data.Word\nforeign import ccall safe \"dynamic\" dyn_m :: FunPtr (Word64 -> Int64) -> Word64 -> Int64\ng :: FunPtr (Word64 -> Int64) -> Word64 -> Int64\ng fp x = dyn_m fp x\nmain :: IO ()\nmain = return ()\n"
 PTR = """{-# LANGUAGE ForeignFunctionInterface #-}
 module Main where
 import Foreign
@@ -69,7 +72,7 @@ main = return ()"""
 
 
 class DynWord115TriadTest(InstalledCompilerFixture):
-    def app(self, name, src):
+    def app(self, name, src, ok=True):
         land = self.workdir(name)
         (land / "Main.hs").write_text(src)
         boot = self.libexec / "boot.jar"
@@ -90,8 +93,11 @@ class DynWord115TriadTest(InstalledCompilerFixture):
         self.assertEqual(probe.returncode, 0, probe.stderr)
         self.assertIn(b"LOADER-OK hs/main/Main", probe.stdout)
         result = self.run_jar(jar)
-        self.assertEqual(result.returncode, 0, result.stderr[-1500:])
-        return result.stdout
+        if ok:
+            self.assertEqual(result.returncode, 0, result.stderr[-1500:])
+            return result.stdout
+        self.assertNotEqual(result.returncode, 0, result.stdout[-500:])
+        return result.stdout + result.stderr
 
     def test_regression_exact_upstream_ffi006(self):
         src = Path(os.environ["GHC_SRC"]) / "testsuite/tests/ffi/should_run/ffi006.hs"
@@ -101,9 +107,31 @@ class DynWord115TriadTest(InstalledCompilerFixture):
         self.assertEqual(self.app("variant", VARIANT), b"126\n-21\n")
         self.assertEqual(self.app("add", ADD), b"42\n")
 
+    def test_regression_dyn256_ffi019_and_t1679_exact(self):
+        root = Path(os.environ["GHC_SRC"]) / "testsuite/tests/ffi/should_run"
+        self.assertEqual(self.app("ffi019", (root / "ffi019.hs").read_text()), b"4\n6\n")
+        self.assertEqual(self.app("t1679", (root / "T1679.hs").read_text()), b"5000050000\nok\n")
+
+    def test_regression_dyn256_ffi008_raised_exact(self):
+        root = Path(os.environ["GHC_SRC"]) / "testsuite/tests/ffi/should_run"
+        out = self.app("ffi008", (root / "ffi008.hs").read_text(), ok=False)
+        self.assertIn(b"this is an error", out)
+
+    def test_positive_dyn256_variants(self):
+        root = Path(os.environ["GHC_SRC"]) / "testsuite/tests/ffi/should_run"
+        v19 = ((root / "ffi019.hs").read_text().replace("x + 1", "x + 10")
+               .replace("x + 2", "x + 5").replace("call_w fp 4", "call_w fp 37")
+               .replace("call_i fp 3", "let v = 32 :: Int64; call_i fp v"))
+        self.assertEqual(self.app("ffi019v", v19), b"42\n42\n")
+        t = (root / "T1679.hs").read_text().replace("sum [1..100000]", "sum [1..10]")
+        self.assertEqual(self.app("t1679v", t), b"55\nok\n")
+        raised = (root / "ffi008.hs").read_text().replace("this is an error", "dyn256 boom")
+        self.assertIn(b"dyn256 boom", self.app("ffi008v", raised, ok=False))
+
     def test_negative_unsafe_float_and_pointer_payload_refused(self):
         for name, src in (("Unsafe", UNSAFE), ("Float", FLOAT), ("Ptr", PTR),
-                          ("Broken", "module Broken where\nx :: Int ->\n")):
+                          ("VoidPayload", BADVOID), ("Int64Two", BADTWO),
+                          ("Word64Mix", BADMIX), ("Broken", "module Broken where\nx :: Int ->\n")):
             with self.subTest(name=name):
                 land = self.workdir(name)
                 (land / "Main.hs").write_text(src)
