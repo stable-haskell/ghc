@@ -744,15 +744,134 @@ public final class MallocOps {
     } catch (IllegalStateException refused) {
       return f.fault(refused.getMessage());
     }
-    Scheduler sched = f.scheduler;
-    if (sched == null) {
-      parsed.release();
-      return f.fault("REFUSED: requestAdjustor requires a scheduler for completion post");
-    }
     Object closure = StablePtrOps.deRef(parsed.root);
     Object[] boxed = new Object[parsed.values.length];
     for (int i = 0; i < boxed.length; i++) {
       boxed[i] = new Con.W1(parsed.argInfos[i], parsed.values[i]);
+    }
+    return parkSchedulerChild(f, parsed, closure, boxed);
+  }
+
+  private static IllegalStateException coldLocalExportRefused(String detail) {
+    return new IllegalStateException("REFUSED: requestLocalExport " + detail);
+  }
+
+  /**
+   * Pure-JVM checked same-module {@code foreign export ccall} call: typed
+   * {@code Ptr a -> Ptr b -> IO ()} from the exact checked binder (ffi016).
+   * The lowering emits this only for that shape, with the binder closure
+   * and two validated {@code Addr#} payloads; there is no native lookup,
+   * no FFM upcall, and no safe-io worker. The caller parks on the shared
+   * adjustor lane while the export runs as a child fiber on the caller's
+   * own Scheduler (See Note [Safe adjustor request] via
+   * {@link #parkSchedulerChild}); settlement requires the real unit
+   * constructor exactly as the adjustor void lane does, and a raised
+   * payload takes the same scheduler-owned terminal path. Returns
+   * {@link Abi#BLOCK} (parked) or {@link Abi#FAULT} (refusal before park).
+   *
+   * <p>Validation fails closed before any park: a null caller throws
+   * {@link NullPointerException} (the adjustor contract); a null or
+   * non-launchable closure (a StablePtr/Addr handle, a word, or any
+   * non-closure carrier — handles never escalate to the checked binder),
+   * a null, inert (including a reboxed inert zero, which collapses to
+   * the pure null word), pure, managed-identity, closed-native, or
+   * out-of-span static pointer payload all fault deterministically with
+   * no root leak. The exact {@code Addr} instances are boxed via
+   * {@link Con.R1} under {@link #BOXED_PTR_INFO} — never copied and
+   * never resolved through a native address — and retained by the
+   * parsed record plus the child stack until settlement releases the
+   * closure root exactly once.
+   */
+  public static int requestLocalExport(Fiber caller, Object closure, Addr env, Addr arg) {
+    if (caller == null) {
+      throw new NullPointerException("MallocOps fiber");
+    }
+    final ParsedAdjustor parsed;
+    try {
+      parsed = parseLocalExportRequest(closure, env, arg, caller.deviceErrno);
+    } catch (IllegalStateException refused) {
+      return caller.fault(refused.getMessage());
+    }
+    Object[] boxed = new Object[] {
+      new Con.R1(BOXED_PTR_INFO, env),
+      new Con.R1(BOXED_PTR_INFO, arg),
+    };
+    return parkSchedulerChild(caller, parsed, closure, boxed);
+  }
+
+  private static ParsedAdjustor parseLocalExportRequest(
+      Object closure, Addr env, Addr arg, int savedErrno) {
+    if (closure == null) {
+      throw coldLocalExportRefused("of null closure");
+    }
+    if (!(closure instanceof Pap
+        || closure instanceof Thunk
+        || closure instanceof ApStack
+        || closure instanceof Con)) {
+      throw coldLocalExportRefused(
+          "closure is not a launchable Haskell closure: " + closure.getClass().getName());
+    }
+    validateLocalExportPtr(env, "env");
+    validateLocalExportPtr(arg, "arg");
+    final Object root;
+    try {
+      root = StablePtrOps.make(closure);
+    } catch (RuntimeException stale) {
+      throw coldLocalExportRefused("closure is not a live Haskell closure");
+    }
+    return new ParsedAdjustor(
+        root, new long[0], savedErrno, "void", new Info[0], "requestLocalExport", env, arg);
+  }
+
+  private static void validateLocalExportPtr(Addr ptr, String which) {
+    if (ptr == null) {
+      throw coldLocalExportRefused(which + " pointer is null");
+    }
+    if (ptr.isInertWord()) {
+      throw coldLocalExportRefused(which + " pointer is an inert Addr# word");
+    }
+    final Addr.Profile profile;
+    try {
+      profile = ptr.profile();
+    } catch (RuntimeException badOwner) {
+      throw coldLocalExportRefused(which + " pointer has an unknown Addr owner");
+    }
+    switch (profile) {
+      case PURE -> throw coldLocalExportRefused(
+          which + " pointer is a pure/null Addr# word with no storage");
+      case MANAGED -> throw coldLocalExportRefused(
+          which + " pointer is a managed identity Addr# with no machine word");
+      case NATIVE -> {
+        if (ptr.owner instanceof NativeSegment seg && seg.isClosed()) {
+          throw coldLocalExportRefused(which + " pointer owner is closed");
+        }
+      }
+      case STATIC -> {
+        long len = ((byte[]) ptr.owner).length;
+        if (ptr.token < 0L || ptr.token > len) {
+          throw coldLocalExportRefused(which + " pointer is outside its static payload");
+        }
+      }
+    }
+  }
+
+  /**
+   * Shared scheduler-child park behind {@link #requestAdjustor} and
+   * {@link #requestLocalExport} (See Note [Safe adjustor request]): the
+   * caller parks BLOCK on the adjustor lane, the closure runs as a READY
+   * child on the caller's own Scheduler, settlement posts through the
+   * one {@link AdjustorSettle} path (terminal-fork for raised payloads),
+   * and the parsed root is released exactly once on every refusal and
+   * settlement path. Refusal strings carry {@code parsed.opLabel}, so
+   * the adjustor lane's messages are unchanged.
+   */
+  private static int parkSchedulerChild(
+      Fiber f, ParsedAdjustor parsed, Object closure, Object[] boxed) {
+    Scheduler sched = f.scheduler;
+    if (sched == null) {
+      parsed.release();
+      return f.fault(
+          "REFUSED: " + parsed.opLabel + " requires a scheduler for completion post");
     }
     // Bracket every post-pin preparation failure with root release
     // (Note [Safe adjustor request]): a stack-reserve refusal returns
@@ -769,12 +888,12 @@ public final class MallocOps {
       }
       parsed.release();
       return f.fault(
-          "REFUSED: requestAdjustor could not spawn callback fiber: "
+          "REFUSED: " + parsed.opLabel + " could not spawn callback fiber: "
               + preparationFailed.getMessage());
     }
     if (child == null) {
       parsed.release();
-      return f.fault("REFUSED: requestAdjustor could not spawn callback fiber");
+      return f.fault("REFUSED: " + parsed.opLabel + " could not spawn callback fiber");
     }
     WaitEdge edge =
         new WaitEdge(
@@ -799,14 +918,15 @@ public final class MallocOps {
         settle.releaseRootQuietly();
         String msg = parkFailed.getMessage();
         return f.fault(
-            msg != null ? msg : "REFUSED: requestAdjustor could not park the fiber");
+            msg != null ? msg : "REFUSED: " + parsed.opLabel + " could not park the fiber");
       }
       ADJUSTOR_LANE.linking = null;
       if (f.state != FiberState.BLOCKED) {
         ADJUSTOR_LANE.pending.remove(settle);
         sched.rollbackAdjustorChildLocked(child);
         settle.releaseRootQuietly();
-        return f.fault("REFUSED: requestAdjustor park must BLOCK without wakeCredits");
+        return f.fault(
+            "REFUSED: " + parsed.opLabel + " park must BLOCK without wakeCredits");
       }
       try {
         sched.publishAdjustorChild(child, settle);
@@ -825,7 +945,7 @@ public final class MallocOps {
                 edge,
                 0L,
                 0,
-                "REFUSED: requestAdjustor could not publish callback fiber: "
+                "REFUSED: " + parsed.opLabel + " could not publish callback fiber: "
                     + publishFailed.getMessage()));
         return Abi.BLOCK;
       }
@@ -968,15 +1088,41 @@ public final class MallocOps {
     final int savedErrno;
     final String resultRep;
     final Info[] argInfos;
+    /** Refusal-label prefix: {@code requestAdjustor} or {@code requestLocalExport}. */
+    final String opLabel;
+    /**
+     * Physical-lifetime retention for the local-export pointer payloads
+     * (null on the adjustor lane, whose arguments ride as copied longs):
+     * the semantic root is the child-fiber stack's boxed {@code Ptr}
+     * cells; these references only keep the exact {@code Addr} instances
+     * (and their owners) alive alongside the settle until release.
+     */
+    final Object retained0;
+    final Object retained1;
     private final java.util.concurrent.atomic.AtomicBoolean released =
         new java.util.concurrent.atomic.AtomicBoolean();
 
     ParsedAdjustor(Object root, long[] values, int savedErrno, String resultRep, Info[] argInfos) {
+      this(root, values, savedErrno, resultRep, argInfos, "requestAdjustor", null, null);
+    }
+
+    ParsedAdjustor(
+        Object root,
+        long[] values,
+        int savedErrno,
+        String resultRep,
+        Info[] argInfos,
+        String opLabel,
+        Object retained0,
+        Object retained1) {
       this.root = root;
       this.values = values;
       this.savedErrno = savedErrno;
       this.resultRep = resultRep;
       this.argInfos = argInfos;
+      this.opLabel = opLabel;
+      this.retained0 = retained0;
+      this.retained1 = retained1;
     }
 
     void release() {
@@ -1116,7 +1262,7 @@ public final class MallocOps {
               sched,
               0L,
               0,
-              "REFUSED: requestAdjustor callback faulted: " + fault);
+              "REFUSED: " + parsed.opLabel + " callback faulted: " + fault);
         } else if ("void".equals(parsed.resultRep)) {
           if (isUnitResult(result)) {
             postCompleteLocked(sched, 0L, 0, null);
@@ -1125,7 +1271,7 @@ public final class MallocOps {
                 sched,
                 0L,
                 0,
-                "REFUSED: requestAdjustor callback result is not the unit constructor");
+                "REFUSED: " + parsed.opLabel + " callback result is not the unit constructor");
           }
         } else if ("int64".equals(parsed.resultRep) || "word64".equals(parsed.resultRep)) {
           String conName =
@@ -1140,7 +1286,7 @@ public final class MallocOps {
                 sched,
                 0L,
                 0,
-                "REFUSED: requestAdjustor callback result is not a boxed " + conName);
+                "REFUSED: " + parsed.opLabel + " callback result is not a boxed " + conName);
           }
         } else if (result instanceof Con.W1 w) {
           long value = w.w0;
@@ -1152,7 +1298,7 @@ public final class MallocOps {
               sched,
               0L,
               0,
-              "REFUSED: requestAdjustor callback result is not a boxed signed 64-bit int");
+              "REFUSED: " + parsed.opLabel + " callback result is not a boxed signed 64-bit int");
         }
       } finally {
         releaseRootQuietly();

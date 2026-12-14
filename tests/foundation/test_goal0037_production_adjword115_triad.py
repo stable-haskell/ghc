@@ -19,7 +19,16 @@ non-Long or wrong-count arguments, freed/unknown FunPtrs, null or
 malformed signatures, and a scheduler-less fiber all FAULT before
 any park (no inline evaluation, no raw indirect native call).
 
-Behavioural: the real AdjWord115Check runs from an empty directory.
+Local export (localexport260, ffi016): ``requestLocalExport`` runs a
+checked same-module ``Ptr a -> Ptr b -> IO ()`` binder as a scheduler
+child with the exact Addr instances boxed as Ptr, settling only on
+real unit; the shared park preserves the adjustor void lane. Null /
+wrong-launch (handle escalation) / pure incl. reboxed inert zero /
+inert / managed / closed / out-of-span static / scheduler-less calls
+and non-unit results all refuse fail-closed with no root leak.
+
+Behavioural: AdjWord115Check and LocalExport260Check run from an
+empty directory.
 """
 from __future__ import annotations
 import glob
@@ -33,6 +42,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK = ROOT / "jvm/rts/test/ghcjvm/rts/AdjWord115Check.java"
+CHECK2 = ROOT / "jvm/rts/test/ghcjvm/rts/LocalExport260Check.java"
 SRC = ROOT / "jvm/rts/src"
 TIMEOUT = 600
 
@@ -80,6 +90,14 @@ class AdjWord115Test(unittest.TestCase):
                         "-Xverify:all", "-cp", str(cls.classes),
                         "ghcjvm.rts.AdjWord115Check"], cls.empty_cwd)
         cls.out = cls.proc.stdout + cls.proc.stderr
+        proc2 = run([cls.javac, "-d", str(cls.classes), "-sourcepath", str(SRC),
+                     str(CHECK2)], cls.work)
+        assert proc2.returncode == 0, (proc2.stdout + proc2.stderr)[-3000:]
+        cls.proc2 = run([cls.java, "--enable-native-access=ALL-UNNAMED",
+                         "-XX:-UsePerfData", "-XX:ActiveProcessorCount=2", "-Xmx512m",
+                         "-Xverify:all", "-cp", str(cls.classes),
+                         "ghcjvm.rts.LocalExport260Check"], cls.empty_cwd)
+        cls.out2 = cls.proc2.stdout + cls.proc2.stderr
 
     def test_regression_ww_descriptor_refused_ll_runs(self) -> None:
         self.assertEqual(self.proc.returncode, 0, self.out[-3000:])
@@ -87,6 +105,11 @@ class AdjWord115Test(unittest.TestCase):
                       "\n" + self.out)
         self.assertIn("ok negative.ww-descriptor-refused", self.out)
         self.assertNotIn("FAIL ", self.out)
+        self.assertEqual(self.proc2.returncode, 0, self.out2[-3000:])
+        for label in ("ok regression.positive-local-export-unit",
+                      "ok regression.adjustor-void-preserved"):
+            self.assertIn(label, self.out2)
+        self.assertNotIn("FAIL ", self.out2)
 
     def test_positive_arities_and_negative_errno(self) -> None:
         for label in ("ok positive.negative-result-preserves-errno",
@@ -94,6 +117,8 @@ class AdjWord115Test(unittest.TestCase):
                       "ok positive.zero-arg"):
             self.assertIn(label, self.out)
         self.assertIn("adjword115 passed=10 failed=0", self.out)
+        self.assertIn("ok positive.static-pointers", self.out2)
+        self.assertIn("localexport260 passed=8 failed=0", self.out2)
 
     def test_negative_all_refusals_fail_closed(self) -> None:
         for label in ("ok negative.unsupported-reps-refused",
@@ -102,6 +127,12 @@ class AdjWord115Test(unittest.TestCase):
                       "ok negative.null-and-malformed-refused",
                       "ok negative.no-scheduler-fault"):
             self.assertIn(label, self.out)
+        for label in ("ok negative.malformed-result-refused",
+                      "ok negative.null-and-wrong-launch-refused",
+                      "ok negative.inert-and-reboxed-zero-refused",
+                      "ok negative.closed-refused",
+                      "ok negative.no-scheduler-fault"):
+            self.assertIn(label, self.out2)
 
 
 if __name__ == "__main__":
