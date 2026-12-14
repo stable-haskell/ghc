@@ -79,6 +79,9 @@ When the archive provides `GHC.Internal.Exception.Type.displayExceptionWithInfo`
 the pruner keeps it and its dependencies. The RTS schedules it on a Haskell
 fiber with the original `SomeException`. This works with user FFI disabled.
 Archives without this optional function retain the fallback diagnostic.
+If reporting an exception in a Haskell callback itself raises an
+`IOException`, the runtime prints GHC's fixed reporting-failure message
+and exits with status 1. An explicit `ExitCode` still takes precedence.
 
 The installer stages the JVM runtime classes, pinned bcprov, licenses
 and the signal library for the current host. Keep the matching GHC
