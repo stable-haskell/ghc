@@ -133,6 +133,21 @@ To inspect the text form, use `--dump-mstg -` and `--from-mstg -`
 instead. Use a file path in place of the input dash to replay a saved
 module. Executable pipes support the default `main` entry.
 
+### Inspect final STG
+
+Use `-ddump-stg-final` on Haskell source to inspect the pinned GHC
+frontend's final STG. The driver routes the dump to stderr so stdout
+can carry a binary artifact. Add `-ddump-to-file` to send the dump to
+GHC's dump file. For example, run the following in the example directory.
+
+```sh
+"$prefix/bin/ghc" --make -c -O -ddump-stg-final -dsuppress-uniques Hello.hs
+```
+
+Use `-ddump-mstg` to inspect the lowered module during compilation.
+For a replayable stream, use `--dump-mstg -` or `--dump-bmstg -` as
+above. A serialized MSTG input cannot reproduce the earlier STG dump.
+
 ### Run an upstream Pixel case
 
 On macOS, use the matching upstream testsuite source and `ghc-pkg` in
