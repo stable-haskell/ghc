@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
 """Goal 0037 charges215: ordinary constructor allocation charging.
-Regression: mkNil=[] is a genuine top-level CAF (kind "caf", label-only), not a function; exercised for real via forceNil->forceTail forcing the registry cell, exact zero charge and C0 result. Via --make -c --boot-jar.
+Regression: mkNil=[] is a static nullary constructor (kind "static"), not a function; exercised for real via forceNil->forceTail forcing the list spine, exact zero charge and C0 result. Via --make -c --boot-jar.
 Positive (+): exact deltas mkCons 48 (2 cons @24B, tail forced via discriminating forceTail xs-vs-u via linkUnion; lazy tail observed), mkInt 16, mkPair 24, mkT3 32, mkW2 24. Negative (-): ill-typed/truncated refuse, absent and mkNil-as-function Linker-refused, one chargeAfterSuccess site in lowerConValue."""
 from __future__ import annotations
 import json, os, shutil, subprocess, sys, tempfile, unittest, zipfile
@@ -22,6 +22,7 @@ mkCons :: Int -> Int -> [Int]
 mkCons x y = x : y : []
 {-# NOINLINE forceTail #-}
 forceTail :: [Int] -> [Int]
+forceTail xs@[] = xs
 forceTail xs@(_ : ts) = case ts of { [] -> xs; u@(_ : _) -> u }
 {-# NOINLINE mkInt #-}
 mkInt :: Int# -> Int
@@ -69,7 +70,7 @@ public class ChargeProbe {
             ck(f.allocCounter.get() == -16, "I# must charge 16 (cached or fresh), got " + f.allocCounter.get());
             ck(c.word(0) == v, "I# payload"); } }
         case "forceNil" -> { Info i = linker.link("ChargeMod", "forceNil", 1, List.of("lifted"), List.of("lifted")); Fiber f = run(i, 0, 0, new Object(), null, null);
-          ck(f.allocCounter.get() == 0, "forced nullary CAF must not charge"); ck(Thunk.unwrapIfCon(f.r[0]) instanceof Con.C0, "nil is C0"); }
+          ck(f.allocCounter.get() == 0, "forced nullary static must not charge"); ck(Thunk.unwrapIfCon(f.r[0]) instanceof Con.C0, "nil is C0"); }
         case "mkPair" -> { Info i = linker.link("ChargeMod", "mkPair", 2, List.of("lifted", "lifted"), List.of("lifted"));
           Object x = new Object(), y = new Object(); Fiber f = run(i, 0, 0, x, y, null); Con c = (Con) f.r[0];
           ck(f.allocCounter.get() == -24, "pair must charge 24, got " + f.allocCounter.get()); ck(c.ref(0) == x && c.ref(1) == y, "pair identity"); }
@@ -80,7 +81,7 @@ public class ChargeProbe {
           Fiber f = run(i, -7L, 9L, null, null, null); Con c = (Con) f.r[0];
           ck(f.allocCounter.get() == -24, "W2 must charge 24, got " + f.allocCounter.get()); ck(c.word(0) == -7 && c.word(1) == 9, "W2 payload"); }
         case "absent" -> { try { linker.link("ChargeMod", "absentBinding", 0, List.of(), List.of("lifted")); throw new AssertionError("absent binding linked"); }
-          catch (Linker.Refused r) { ck("no exported binding ChargeMod.absentBinding".equals(r.getMessage()), "absent refusal: " + r.getMessage()); } try { linker.link("ChargeMod", "mkNil", 0, List.of(), List.of("lifted")); throw new AssertionError("CAF linked as function"); } catch (Linker.Refused r2) { ck("entry ChargeMod.mkNil is not a function".equals(r2.getMessage()), "caf-as-function refusal: " + r2.getMessage()); } }
+          catch (Linker.Refused r) { ck("no exported binding ChargeMod.absentBinding".equals(r.getMessage()), "absent refusal: " + r.getMessage()); } try { linker.link("ChargeMod", "mkNil", 0, List.of(), List.of("lifted")); throw new AssertionError("static linked as function"); } catch (Linker.Refused r2) { ck("entry ChargeMod.mkNil is not a function".equals(r2.getMessage()), "static-as-function refusal: " + r2.getMessage()); } }
         default -> throw new AssertionError("INFO-MISSING ChargeMod." + a[0]);
       }
       System.out.println("CHARGES-OK " + a[0]);
@@ -113,7 +114,7 @@ class Charges215TriadTest(unittest.TestCase):
             self.assertEqual(sorted(n for n in jar.namelist() if n.endswith(".class")), ["hs/main/ChargeMod.class"])
             man = json.loads(jar.read("hs/main/ChargeMod.link.json")); rows = man["bindings"]
             kinds = {r["id"]["name"]: r["kind"] for r in rows}
-            self.assertTrue(set(FUNCTIONS) <= {n for n, k in kinds.items() if k == "function"} and kinds.get("mkNil") == "caf", f"function/caf entries: {kinds}")
+            self.assertTrue(set(FUNCTIONS) <= {n for n, k in kinds.items() if k == "function"} and kinds.get("mkNil") == "static", f"function/static entries: {kinds}")
             ids = {(r["id"]["module"], r["id"]["name"]) for sec in ("imports", "constructors", "statics") for r in man.get(sec, [])}
             self.assertTrue({("GHC.Internal.Types", ":"), ("GHC.Internal.Types", "[]")} <= ids, f"boot constructors not in link descriptor: {sorted(ids)}")
         self.assertIn("LOADER-OK hs/main/ChargeMod", self.java("LoaderProbe", "charges.jar", "hs/main/ChargeMod"))
