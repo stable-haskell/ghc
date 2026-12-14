@@ -1,4 +1,4 @@
-From b24a9e22a465575eeb426b99b292eb385e991307 Mon Sep 17 00:00:00 2001
+From ece5ceef7ee99ca8ffca8e57fc877ca6c2bc75e1 Mon Sep 17 00:00:00 2001
 From: Moritz Angermann <moritz@zw3rk.com>
 Date: Tue, 15 Dec 2026 03:31:11 +0900
 Subject: [PATCH 50/50] lib: wrap Num arithmetic/conversions and fix abs for
