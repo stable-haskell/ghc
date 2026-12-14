@@ -674,9 +674,11 @@ public final class Addr {
 
   /**
    * ByteArray logical-word resolution (Goal0037 addr253, pinned lane): the
-   * caller ({@code ByteArrayPointerOps}) has already shape-checked the
-   * carrier (frozen for the index pair, mutable for read/write) and read
-   * the word through the ByteArray logical span, so {@code at} names a
+   * caller ({@code ByteArrayPointerOps}) holds
+   * {@code synchronized (arr.pinMonitor())} across the shape check, the
+   * logical-span read, and this resolution, so the bytes, the owner, and
+   * its registration tables are one atomic Pin-ordered snapshot that a
+   * racing unpin/re-pin cannot split; {@code at} therefore names a
    * full 8-byte word inside the logical length at any byte offset,
    * aligned or not. Only now is the pinned contents owner consulted
    * ({@code null} when unpinned or contents were never taken). A lifted
@@ -740,6 +742,48 @@ public final class Addr {
             + at
             + " partially overlaps a registered pointer cell at "
             + other);
+  }
+
+  /**
+   * Pure ByteArray store overlap guard (Goal0037 addr253): the caller
+   * ({@code ByteArrayPointerOps}) has already shape-checked the carrier,
+   * validated the word against the carrier's actual logical span (after
+   * any shrink), and holds {@code synchronized (arr.pinMonitor())}, so
+   * {@code src} — the pinned contents owner sampled under that monitor —
+   * cannot be swapped by a racing unpin/re-pin before the store lands
+   * (Pin -&gt; owner ordering; this guard never acquires a Pin monitor).
+   * Lifted StablePtr intersections refuse exactly as the pinned
+   * {@code writeInt64OffAddr#} lane refused. An inert word additionally
+   * refuses any overlap with a registered F-A2 cell, exact or partial:
+   * inert data must never be written onto a registered slot, coincident
+   * bits included, because a later load would mint native provenance
+   * from data alone. Non-inert values keep their validated behaviour
+   * (the write lands and a changed word stale-refuses on load).
+   */
+  static void refuseByteArrayStoreOverlap(NativeSegment src, long at, boolean inertValue) {
+    if (src == null) {
+      return;
+    }
+    if (src.isClosed()) {
+      throw new IllegalStateException("REFUSED: native Addr owner closed or missing");
+    }
+    refuseLiftedOn(src, "writeInt64OffAddr#", at, 8);
+    if (!inertValue) {
+      return;
+    }
+    NativeSegment.PointerCellTable table = src.pointerCells();
+    Long overlap = table == null ? null : table.firstOverlappingOffset(at);
+    if (overlap != null) {
+      throw coldInertRegisteredOverwrite(at, overlap);
+    }
+  }
+
+  private static IllegalStateException coldInertRegisteredOverwrite(long at, long cell) {
+    return new IllegalStateException(
+        "REFUSED: inert ByteArray word at "
+            + at
+            + " overwrites a registered pointer cell at "
+            + cell);
   }
 
   /** Cold install-time overlap scan for installPointerCells (exact prior refusal). */

@@ -26,12 +26,17 @@ package ghcjvm.rts;
  * <p><b>Pure inert word copies (Goal0037 addr253).</b> GHC's CheckBoundsOK
  * pattern (a {@code 0x7b}-filled {@code newByteArray#}, read unaligned and
  * aligned, indexed frozen, written back pinned or unpinned) copies Addr#
- * words through ByteArrays as data. Every non-FFI load here therefore
- * shape-checks first (frozen for the index pair, mutable for read/write),
- * then reads the word through the ByteArray <em>logical span before any
- * owner is consulted</em> — pinnedness and the contents owner are only
- * sampled afterwards, so the pure lane never pins — and only then
- * resolves it through {@code Addr.resolveByteArrayWord}: lifted-cell
+ * words through ByteArrays as data. Every non-FFI pure load/store here
+ * runs atomically under {@code synchronized (arr.pinMonitor())} (the
+ * shared Pin monitor every {@code pin}/{@code unpin}/{@code shrink}
+ * transition also takes): shape check, logical-span access, owner
+ * sampling, and registered/lifted resolution are one snapshot, so a
+ * racing unpin/re-pin can neither split the bytes from the owner they
+ * are resolved against (authority resurrection) nor lose a store across
+ * a representation change. Lock order is Pin -&gt; owner only; the
+ * resolution/guard helpers never acquire a Pin monitor. The pure lane
+ * still never pins on demand. Only then does a load resolve through
+ * {@code Addr.resolveByteArrayWord}: lifted-cell
  * intersections refuse; a registered F-A2 cell partially overlapped by
  * the word refuses; an exactly registered cell returns its exact native
  * provenance only while open, in span, and bit-identical (a stale word,
@@ -40,11 +45,16 @@ package ghcjvm.rts;
  * for another target stale-refuse); every other word, pinned or
  * unpinned, aligned or unaligned, is inert data ({@code
  * Addr.InertWords}), retaining no carrier, with a zero word mapping to
- * {@code nullAddr#}. Stores to a mutable unpinned carrier write the
- * value's word bits through the logical lane without pinning; pinned
- * stores keep the contents lane. Inert values store their bits; pure and
- * open-native values keep their existing word-bits meaning;
- * static/managed/closed values refuse as before. No inert word can be
+ * {@code nullAddr#}. Stores write the value's word bits through the
+ * logical lane without pinning, pinned or unpinned alike: the actual
+ * logical span (after any shrink, not the physical contents allocation)
+ * is checked first, then lifted intersections refuse, and an inert word
+ * additionally refuses any overlap with a registered F-A2 cell — exact
+ * or partial, coincident bits included — so inert data can never be
+ * written onto a slot a later load would mint provenance from.
+ * Non-inert values (pure tokens, open-native, zero) keep their existing
+ * word-bits meaning and overwrite behaviour; static/managed/closed
+ * values refuse as before. No inert word can be
  * dereferenced, compared numerically, subtracted, or presented to FFI
  * (see {@code Addr} — fused and two-lane forms included; {@code
  * MallocOps} separately requires a {@code NativeSegment} owner, which the
@@ -53,8 +63,10 @@ package ghcjvm.rts;
  *
  * <p>The {@code OffAddr} lane ({@code readAddrOffAddr#}) is untouched and
  * stays strict for every profile, inert included, registered cell or
- * not. The {@code allowUserFfi} raw-word lane is likewise unchanged,
- * pinned carriers included.</p>
+ * not. The {@code allowUserFfi} raw-word lane is likewise unchanged for
+ * non-inert values, pinned carriers included; an inert value never
+ * takes the raw store shortcut, so the profile flag cannot bypass the
+ * registered-overwrite refusal above.</p>
  *
  * <p>Writes store the value's machine word ({@code Addr.byteArrayWordBits}:
  * absolute address for native values, identity token for pure values,
@@ -129,10 +141,10 @@ public final class ByteArrayPointerOps {
   private static Addr elementLoad(Object carrier, long index, String op, boolean mutable) {
     ByteArray arr = asBA(carrier, op);
     if (!useRawWords()) {
-      // addr253 logical lane (pinned and unpinned alike): shape, then the
-      // logical-span word, then owner resolution. Pinnedness is sampled
-      // only inside logicalElementLoad, after the span read, so this lane
-      // never pins on demand.
+      // addr253 logical lane (pinned and unpinned alike): one atomic
+      // Pin-monitor snapshot of shape, span word, owner, and resolution
+      // (see logicalElementLoad), so this lane never pins on demand and
+      // never splits bytes from the owner they resolve against.
       return logicalElementLoad(arr, index, op, mutable);
     }
     // D-134 allowUserFfi raw-word lane, unchanged: an unpinned carrier has
@@ -140,7 +152,7 @@ public final class ByteArrayPointerOps {
     if (!arr.isPinned()) {
       return Addr.pure(ByteArrayOps.indexInt64(arr, index));
     }
-    Addr base = mutable ? arr.mutableContents() : arr.immutableContents();
+    Addr base = mutable ? mutableBase(carrier, op) : immutableBase(carrier, op);
     // D-110: alignment + registered F-A2 cell first; only raw-word decode
     // when allowUserFfi and no cell is registered at the offset.
     long at;
@@ -173,17 +185,16 @@ public final class ByteArrayPointerOps {
       throw new IllegalStateException(
           "REFUSED: writeAddrArray# with null value Addr");
     }
-    if (useRawWords()) {
+    // An inert value never takes the raw shortcut: it must pass the
+    // logical span/lifted/registered-overwrite guard below even under
+    // allowUserFfi, so the profile flag cannot launder inert data onto
+    // a registered slot. Non-inert raw stores are unchanged.
+    if (useRawWords() && !value.isInertWord()) {
       ByteArrayOps.writeInt64(carrier, index, value.byteArrayWordBits());
       return;
     }
     ByteArray arr = asBA(carrier, "writeAddrArray#");
-    if (!arr.isPinned()) {
-      pureElementStore(arr, index, value, "writeAddrArray#");
-      return;
-    }
-    Addr base = mutableBase(carrier, "writeAddrArray#");
-    base.writeInt64Off(index, value.byteArrayWordBits());
+    logicalElementStore(arr, index, value, "writeAddrArray#");
   }
 
   /**
@@ -221,17 +232,13 @@ public final class ByteArrayPointerOps {
       throw new IllegalStateException(
           "REFUSED: writeWord8ArrayAsAddr# with null value Addr");
     }
-    if (useRawWords()) {
+    // As in writeAddrArray#: inert values never take the raw shortcut.
+    if (useRawWords() && !value.isInertWord()) {
       ByteArrayOps.writeAsInt64(carrier, byteOffset, value.byteArrayWordBits());
       return;
     }
     ByteArray arr = asBA(carrier, "writeWord8ArrayAsAddr#");
-    if (!arr.isPinned()) {
-      pureByteStore(arr, byteOffset, value, "writeWord8ArrayAsAddr#");
-      return;
-    }
-    Addr base = mutableBase(carrier, "writeWord8ArrayAsAddr#");
-    base.writeInt64OffAt(byteOffset, value.byteArrayWordBits());
+    logicalByteStore(arr, byteOffset, value, "writeWord8ArrayAsAddr#");
   }
 
   /** Aligned-only Word8As delegation; unaligned offsets refuse before any load. */
@@ -244,44 +251,95 @@ public final class ByteArrayPointerOps {
 
   /**
    * Logical inert lane (addr253): pinned and unpinned carriers alike,
-   * never through a contents Addr and never pinning on demand. Shape is
-   * checked first (frozen for the index pair, mutable for read/write),
-   * then the word is read through the ByteArray logical span (element or
-   * arbitrary byte offset; span, partial-cell, negative and overflow
-   * refusals come from the ByteArrayOps lanes), and only then is the
-   * pinned contents owner sampled for {@code Addr.resolveByteArrayWord}
-   * (null when unpinned or contents were never taken). Zero loads map to
-   * {@code nullAddr#} through {@link Addr#inertWord} unless a registered
-   * cell owns the word.
+   * never through a contents Addr and never pinning on demand. The
+   * whole load — shape check (frozen for the index pair, mutable for
+   * read/write), logical-span word read, owner sampling, and
+   * {@code Addr.resolveByteArrayWord} lifted/registered resolution —
+   * runs under {@code synchronized (arr.pinMonitor())}, the same Pin
+   * monitor {@code pin}/{@code unpin}/{@code shrink} mutate under, so
+   * bytes and owner are one atomic snapshot (Pin -&gt; owner ordering;
+   * resolution never acquires a Pin monitor). Span, partial-cell,
+   * negative and overflow refusals come from the ByteArrayOps lanes.
+   * Zero loads map to {@code nullAddr#} through {@link Addr#inertWord}
+   * unless a registered cell owns the word.
    */
   private static Addr logicalElementLoad(ByteArray arr, long index, String op, boolean mutable) {
-    requirePureShape(arr, op, mutable);
-    long word = ByteArrayOps.indexInt64(arr, index);
-    // The logical read succeeded, so index*8 is a non-negative in-span
-    // offset and cannot overflow.
-    long at = Math.multiplyExact(index, 8L);
-    return Addr.resolveByteArrayWord(logicalOwner(arr), at, word);
+    synchronized (arr.pinMonitor()) {
+      requirePureShape(arr, op, mutable);
+      long word = ByteArrayOps.indexInt64(arr, index);
+      // The logical read succeeded, so index*8 is a non-negative in-span
+      // offset and cannot overflow.
+      long at = Math.multiplyExact(index, 8L);
+      return Addr.resolveByteArrayWord(logicalOwner(arr), at, word);
+    }
   }
 
   private static Addr logicalByteLoad(ByteArray arr, long byteOffset, String op, boolean mutable) {
-    requirePureShape(arr, op, mutable);
-    long word = ByteArrayOps.asInt64(arr, byteOffset);
-    return Addr.resolveByteArrayWord(logicalOwner(arr), byteOffset, word);
+    synchronized (arr.pinMonitor()) {
+      requirePureShape(arr, op, mutable);
+      long word = ByteArrayOps.asInt64(arr, byteOffset);
+      return Addr.resolveByteArrayWord(logicalOwner(arr), byteOffset, word);
+    }
   }
 
-  /** Pinned contents owner sampled after the logical read; null when unpinned. */
+  /**
+   * Pinned contents owner; null when unpinned or contents were never
+   * taken. Callers MUST hold {@code synchronized (arr.pinMonitor())} so
+   * the sample cannot race a pin/unpin transition (the accessor's own
+   * synchronized block then re-enters the same monitor).
+   */
   private static NativeSegment logicalOwner(ByteArray arr) {
     return arr.isPinned() ? arr.nativeSegment() : null;
   }
 
-  private static void pureElementStore(ByteArray arr, long index, Addr value, String op) {
-    requirePureShape(arr, op, true);
-    ByteArrayOps.writeInt64(arr, index, value.byteArrayWordBits());
+  /**
+   * Logical inert store, pinned and unpinned alike, atomic under the
+   * Pin monitor exactly like the loads: shape, value bits, actual
+   * logical-span bounds (after any shrink — never the physical contents
+   * allocation), lifted overlap, and (for inert values) any registered
+   * F-A2 overlap are all checked against the same snapshot the write
+   * then lands in, so no store is lost across, or attributed to, a
+   * racing representation change. Non-inert values keep their validated
+   * overwrite behaviour (a changed registered word stale-refuses on
+   * load); inert data never overwrites a registered slot.
+   */
+  private static void logicalElementStore(ByteArray arr, long index, Addr value, String op) {
+    synchronized (arr.pinMonitor()) {
+      requirePureShape(arr, op, true);
+      long bits = value.byteArrayWordBits();
+      long at;
+      try {
+        at = Math.multiplyExact(index, 8L);
+      } catch (ArithmeticException e) {
+        throw failIndexWidthOverflow(index);
+      }
+      refuseOutsideLogicalSpan(arr, at);
+      Addr.refuseByteArrayStoreOverlap(logicalOwner(arr), at, value.isInertWord());
+      ByteArrayOps.writeInt64(arr, index, bits);
+    }
   }
 
-  private static void pureByteStore(ByteArray arr, long byteOffset, Addr value, String op) {
-    requirePureShape(arr, op, true);
-    ByteArrayOps.writeAsInt64(arr, byteOffset, value.byteArrayWordBits());
+  private static void logicalByteStore(ByteArray arr, long byteOffset, Addr value, String op) {
+    synchronized (arr.pinMonitor()) {
+      requirePureShape(arr, op, true);
+      long bits = value.byteArrayWordBits();
+      refuseOutsideLogicalSpan(arr, byteOffset);
+      Addr.refuseByteArrayStoreOverlap(logicalOwner(arr), byteOffset, value.isInertWord());
+      ByteArrayOps.writeAsInt64(arr, byteOffset, bits);
+    }
+  }
+
+  /**
+   * Actual logical-span check for the pure store lane, under the Pin
+   * monitor: {@code at} must name a full word inside the current
+   * logical length, so a word past a shrunk length refuses even when
+   * the physical contents allocation still covers it.
+   */
+  private static void refuseOutsideLogicalSpan(ByteArray arr, long at) {
+    int len = arr.length();
+    if (at < 0 || at > (long) len - 8L) {
+      throw failLogicalSpan(at, len);
+    }
   }
 
   private static void requirePureShape(ByteArray arr, String op, boolean mutable) {
@@ -323,6 +381,11 @@ public final class ByteArrayPointerOps {
    */
   private static IndexOutOfBoundsException failIndexWidthOverflow(long index) {
     return new IndexOutOfBoundsException("index*width overflow: " + index + "*8");
+  }
+
+  private static IndexOutOfBoundsException failLogicalSpan(long at, int len) {
+    return new IndexOutOfBoundsException(
+        "bytearray word at " + at + " outside logical span " + len);
   }
 
   private static IllegalStateException refuseUnalignedCell(String op, long at) {

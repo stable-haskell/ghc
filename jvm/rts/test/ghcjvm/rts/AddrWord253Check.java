@@ -463,14 +463,237 @@ public final class AddrWord253Check {
     check("negative-value-refusals-untouched", mutablePure.readInt64(0) == 0L);
   }
 
-  private static void run() {
+  private static final long BITS_A = 0x1122334455667788L;
+  private static final long BITS_B = 0x2233445566778899L;
+
+  private static Addr inertWithBits(long bits) {
+    ByteArray src = new ByteArray(8);
+    src.writeInt64(0, bits);
+    return ByteArrayPointerOps.readAddrArray(src, 0);
+  }
+
+  /** Poll until {@code t} is monitor-blocked (or fail if it finished). */
+  private static void awaitBlocked(String name, Thread t) throws Exception {
+    long deadline = System.nanoTime() + 10_000_000_000L;
+    while (System.nanoTime() < deadline) {
+      Thread.State state = t.getState();
+      if (state == Thread.State.BLOCKED) {
+        return;
+      }
+      if (state == Thread.State.TERMINATED) {
+        break;
+      }
+      Thread.sleep(5);
+    }
+    throw new AssertionError(name + ": thread not blocked, state=" + t.getState());
+  }
+
+  /**
+   * Discriminating Pin schedules. The test thread holds
+   * {@code arr.pinMonitor()} (reentrantly performing the mutation a
+   * racing {@code pin()}/{@code unpin()} would perform under that same
+   * monitor) while a loader/storer thread is provably blocked inside
+   * the pure operation. Pre-fix, the load read the heap word through
+   * the epoch fast path and blocked only when sampling the owner, and
+   * the unpinned store wrote through the epoch fast path without the
+   * monitor at all, so both operations split across the mutation.
+   * Post-fix both block at monitor entry, before touching bytes, so
+   * each observes/completes entirely after the mutation.
+   */
+  private static void pinSchedule() throws Exception {
+    // Load: word changes A -> B while the loader is blocked; the load
+    // must return B (read after the change), never the pre-change A it
+    // could previously read before sampling the owner.
+    {
+      ByteArray carrier = new ByteArray(8);
+      carrier.writeInt64(0, BITS_A);
+      Addr[] result = new Addr[1];
+      Throwable[] failure = new Throwable[1];
+      Thread loader =
+          new Thread(
+              () -> {
+                try {
+                  result[0] = ByteArrayPointerOps.readAddrArray(carrier, 0);
+                } catch (Throwable t) {
+                  failure[0] = t;
+                }
+              });
+      synchronized (carrier.pinMonitor()) {
+        loader.start();
+        awaitBlocked("regression-pin-schedule-load-atomic", loader);
+        carrier.writeInt64(0, BITS_B);
+      }
+      loader.join(10_000);
+      check(
+          "regression-pin-schedule-load-atomic",
+          !loader.isAlive()
+              && failure[0] == null
+              && result[0] != null
+              && result[0].isInertWord()
+              && result[0].token == BITS_B);
+    }
+    // Store: word changes to A while the storer is blocked; released
+    // afterwards, the store must land last (B), never be overwritten by
+    // the mutation it raced (the pre-fix lost-update shape).
+    {
+      ByteArray carrier = new ByteArray(8);
+      Addr inertB = inertWithBits(BITS_B);
+      Throwable[] failure = new Throwable[1];
+      Thread storer =
+          new Thread(
+              () -> {
+                try {
+                  ByteArrayPointerOps.writeAddrArray(carrier, 0, inertB);
+                } catch (Throwable t) {
+                  failure[0] = t;
+                }
+              });
+      synchronized (carrier.pinMonitor()) {
+        storer.start();
+        awaitBlocked("regression-pin-schedule-store-atomic", storer);
+        carrier.writeInt64(0, BITS_A);
+      }
+      storer.join(10_000);
+      check(
+          "regression-pin-schedule-store-atomic",
+          !storer.isAlive() && failure[0] == null && carrier.readInt64(0) == BITS_B);
+    }
+  }
+
+  /**
+   * Inert stores onto registered slots, shrunk pinned spans, lifted
+   * store overlaps, and the {@code allowUserFfi} raw-store bypass.
+   */
+  private static void collision() {
+    Addr inert7b = inertWithBits(WORD_7B);
+    // Registered exact/partial collisions refuse; disjoint inert lands.
+    try (NativeSegment target = new NativeSegment(16)) {
+      ByteArray carrier = new ByteArray(32, true);
+      NativeSegment src = (NativeSegment) carrier.mutableContents().owner;
+      long bits = target.baseAddress() + 4;
+      src.setLong(0, bits);
+      Addr.installPointerCells(src, Map.of(0L, new Addr.PointerTarget(target, 4)));
+      Addr inertCoincident = inertWithBits(bits);
+      expectMsg(
+          "negative-inert-coincident-overwrite-registered",
+          IllegalStateException.class,
+          "registered pointer cell",
+          () -> ByteArrayPointerOps.writeAddrArray(carrier, 0, inertCoincident));
+      check(
+          "negative-inert-coincident-word-unchanged",
+          carrier.readInt64(0) == bits
+              && ByteArrayPointerOps.readAddrArray(carrier, 0).owner == target);
+      expectMsg(
+          "negative-inert-byte-coincident-overwrite",
+          IllegalStateException.class,
+          "registered pointer cell",
+          () -> ByteArrayPointerOps.writeWord8ArrayAsAddr(carrier, 0, inertCoincident));
+      expectMsg(
+          "negative-inert-partial-overwrite-registered",
+          IllegalStateException.class,
+          "registered pointer cell",
+          () -> ByteArrayPointerOps.writeWord8ArrayAsAddr(carrier, 1, inertCoincident));
+      check(
+          "negative-inert-collision-word-unchanged",
+          carrier.readInt64(0) == bits && carrier.readInt64(8) == 0L);
+      ByteArrayPointerOps.writeWord8ArrayAsAddr(carrier, 8, inert7b);
+      Addr disjoint = ByteArrayPointerOps.readAddrArray(carrier, 1);
+      check(
+          "positive-inert-disjoint-pinned-store",
+          carrier.readInt64(8) == WORD_7B && disjoint.isInertWord() && disjoint.token == WORD_7B);
+      // The raw profile flag must not bypass the collision refusal for
+      // inert values; a disjoint inert store still lands logically.
+      try {
+        System.setProperty("ghcjvm.allowUserFfi", "true");
+        expectMsg(
+            "negative-raw-inert-coincident-refused",
+            IllegalStateException.class,
+            "registered pointer cell",
+            () -> ByteArrayPointerOps.writeAddrArray(carrier, 0, inertCoincident));
+        ByteArrayPointerOps.writeWord8ArrayAsAddr(carrier, 16, inert7b);
+        check("positive-raw-inert-disjoint-store", carrier.readInt64(16) == WORD_7B);
+      } finally {
+        System.clearProperty("ghcjvm.allowUserFfi");
+      }
+      check(
+          "negative-raw-inert-word-unchanged",
+          ByteArrayPointerOps.readAddrArray(carrier, 0).owner == target);
+    }
+    // Partial overlap with an unaligned registered cell refuses; an
+    // exactly adjacent inert word is disjoint and lands.
+    try (NativeSegment target = new NativeSegment(8)) {
+      ByteArray carrier = new ByteArray(32, true);
+      NativeSegment src = (NativeSegment) carrier.mutableContents().owner;
+      src.setLong(9, target.baseAddress());
+      Addr.installPointerCells(src, Map.of(9L, new Addr.PointerTarget(target, 0)));
+      expectMsg(
+          "negative-inert-partial-overwrite-unaligned-cell",
+          IllegalStateException.class,
+          "registered pointer cell",
+          () -> ByteArrayPointerOps.writeWord8ArrayAsAddr(carrier, 16, inert7b));
+      ByteArrayPointerOps.writeWord8ArrayAsAddr(carrier, 17, inert7b);
+      check(
+          "positive-inert-adjacent-unaligned-store",
+          carrier.readInt64(17) == WORD_7B && carrier.readInt64(9) == target.baseAddress());
+    }
+    // Pinned stores check the actual logical span after shrink, not
+    // the larger physical contents allocation.
+    {
+      ByteArray shrinking = new ByteArray(32, true);
+      shrinking.mutableContents();
+      shrinking.shrink(16);
+      expect(
+          "negative-pinned-store-after-shrink-span",
+          IndexOutOfBoundsException.class,
+          () -> ByteArrayPointerOps.writeAddrArray(shrinking, 2, inert7b));
+      expect(
+          "negative-pinned-null-store-after-shrink",
+          IndexOutOfBoundsException.class,
+          () -> ByteArrayPointerOps.writeAddrArray(shrinking, 2, Addr.nullAddr()));
+      expect(
+          "negative-pinned-byte-store-after-shrink",
+          IndexOutOfBoundsException.class,
+          () -> ByteArrayPointerOps.writeWord8ArrayAsAddr(shrinking, 16, inert7b));
+      ByteArrayPointerOps.writeAddrArray(shrinking, 1, inert7b);
+      check(
+          "positive-pinned-store-inside-shrunk",
+          shrinking.readInt64(8) == WORD_7B && shrinking.length() == 16);
+    }
+    // Lifted intersections refuse on the pinned pure store lane too,
+    // for inert and non-inert values alike, leaving bytes untouched.
+    {
+      ByteArray carrier = new ByteArray(32, true);
+      NativeSegment src = (NativeSegment) carrier.mutableContents().owner;
+      StableTable.StablePtr ptr = StableTable.RUNTIME.mkPtr(new Object());
+      try {
+        StablePtrCells.installStablePtrCells(src, Map.of(16L, (Object) ptr));
+        expectMsg(
+            "negative-pinned-store-lifted-overlap",
+            IllegalStateException.class,
+            "lifted",
+            () -> ByteArrayPointerOps.writeAddrArray(carrier, 2, inert7b));
+        expectMsg(
+            "negative-pinned-store-lifted-noninert",
+            IllegalStateException.class,
+            "lifted",
+            () -> ByteArrayPointerOps.writeAddrArray(carrier, 2, Addr.pure(0x1234L)));
+        check("negative-pinned-store-lifted-untouched", carrier.readInt64(16) == 0L);
+      } finally {
+        StableTable.RUNTIME.free(ptr.id);
+      }
+    }
+  }
+
+  private static void run() throws Exception {
     regression();
+    pinSchedule();
     positive();
     negative();
+    collision();
     System.out.println("addrword253-checks " + checks);
   }
 
-  public static void main(String[] args) {
+  public static void main(String[] args) throws Exception {
     run();
   }
 }

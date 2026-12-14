@@ -78,7 +78,9 @@ class Addr253Test(unittest.TestCase):
                       "ok regression-pinned-at0-0x7b",
                       "ok regression-pinned-byte-unaligned-1",
                       "ok regression-pinned-taken-at0",
-                      "ok regression-pinned-index-unaligned-3"):
+                      "ok regression-pinned-index-unaligned-3",
+                      "ok regression-pin-schedule-load-atomic",
+                      "ok regression-pin-schedule-store-atomic"):
             self.assertIn(label, self.out)
 
     def test_positive_inert_copies_and_registered_exact(self) -> None:
@@ -91,7 +93,11 @@ class Addr253Test(unittest.TestCase):
                       "ok positive-pinned-zero-unaligned-null",
                       "ok positive-registered-unaligned-exact",
                       "ok positive-remigrate-inert",
-                      "ok positive-plusaddr-lane-inert"):
+                      "ok positive-plusaddr-lane-inert",
+                      "ok positive-inert-disjoint-pinned-store",
+                      "ok positive-inert-adjacent-unaligned-store",
+                      "ok positive-pinned-store-inside-shrunk",
+                      "ok positive-raw-inert-disjoint-store"):
             self.assertIn(label, self.out)
         self.assertIn("addrword253-checks ", self.out)
 
@@ -112,8 +118,30 @@ class Addr253Test(unittest.TestCase):
                       "ok negative-index-on-pinned-mutable",
                       "ok negative-span-pinned-partial",
                       "ok negative-span-overflow", "ok negative-static-value-pure",
-                      "ok negative-managed-value-pure"):
+                      "ok negative-managed-value-pure",
+                      "ok negative-inert-coincident-overwrite-registered",
+                      "ok negative-inert-coincident-word-unchanged",
+                      "ok negative-inert-byte-coincident-overwrite",
+                      "ok negative-inert-partial-overwrite-registered",
+                      "ok negative-inert-collision-word-unchanged",
+                      "ok negative-inert-partial-overwrite-unaligned-cell",
+                      "ok negative-pinned-store-after-shrink-span", "ok negative-pinned-null-store-after-shrink",
+                      "ok negative-pinned-byte-store-after-shrink", "ok negative-pinned-store-lifted-overlap",
+                      "ok negative-pinned-store-lifted-noninert", "ok negative-pinned-store-lifted-untouched",
+                      "ok negative-raw-inert-coincident-refused", "ok negative-raw-inert-word-unchanged"):
             self.assertIn(label, self.out)
+
+    def test_static_pin_atomic_lane_and_store_guard(self) -> None:
+        ptr = (SRC / "ghcjvm/rts/ByteArrayPointerOps.java").read_text()
+        addr = (SRC / "ghcjvm/rts/Addr.java").read_text()
+        # Pure load/store check+access atomically under the Pin monitor
+        # (2 loads + 2 stores), owner sampled/resolved only inside it.
+        self.assertGreaterEqual(ptr.count("synchronized (arr.pinMonitor())"), 4)
+        self.assertEqual(ptr.count("refuseByteArrayStoreOverlap(logicalOwner(arr)"), 2)
+        self.assertEqual(ptr.count("useRawWords() && !value.isInertWord()"), 2)
+        self.assertNotIn("pureElementStore", ptr)
+        self.assertNotIn("pureByteStore", ptr)
+        self.assertIn("static void refuseByteArrayStoreOverlap", addr)
 
 
 if __name__ == "__main__":
