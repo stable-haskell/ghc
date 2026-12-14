@@ -2119,11 +2119,91 @@ def _oracle_stage2_tool(hc, name):
     return ""
 
 
+# Note [hptool254: oracle adjuncts derive from the ghc-pkg anchor]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# On the exe-ghc lane ``--hc`` is a staged shim outside the oracle
+# root, so :func:`_oracle_stage2_tool` (which derives its root from
+# ``--hc``) misses hp2ps/hpc/haddock and the driver dies at
+# ``boilerplate.mk`` (``Cannot find hp2ps``) or, unisolated, falls
+# back to a version-skewed ``PATH`` tool.  The one verified anchor
+# left is ``--ghc-pkg``: the pinned oracle's
+# ``<root>/e4-host-ghc/bin/ghc-pkg`` is a symlink naming exactly one
+# stage1 triple, and the matching adjuncts are the *same root +
+# same triple* files under ``cabal-store/stage2/host/<triple>/bin/``.
+# :func:`_oracle_cabal_store_stage2_tool` derives only that exact
+# path and rejects every skew: non-symlink or wrong-shape ghc-pkg,
+# a target naming another root/triple/tool, an intermediate symlink
+# escaping the root, or a symlinked/non-executable candidate.
+# No globbing, no other-triple fallback, no ``PATH`` use.
+_ORACLE_ADJUNCT_TOOLS = frozenset({"hp2ps", "hpc", "haddock"})
+_ORACLE_STAGE1_LINK_RE = re.compile(
+    r"\.\./\.\./cabal-store/stage1/host/"
+    r"([A-Za-z0-9._+\-]+)/bin/ghc-pkg")
+
+
+def _oracle_cabal_store_stage2_tool(ghc_pkg, name):
+    """Verified same-root/same-triple oracle adjunct, or ``""``.
+
+    ``ghc_pkg`` must be an absolute ``<root>/e4-host-ghc/bin/ghc-pkg``
+    symlink whose target is exactly
+    ``../../cabal-store/stage1/host/<triple>/bin/ghc-pkg``; the
+    fully resolved target must stay at that exact relative path
+    under the resolved root and be an executable file.  The
+    candidate ``<root>/cabal-store/stage2/host/<triple>/bin/<name>``
+    (``hp2ps``/``hpc``/``haddock`` only) must be a non-symlink
+    executable file resolving to that exact relative path.  Any
+    other shape -- wrong root, wrong triple, symlink skew,
+    ambiguity (no glob to fall back on), missing or non-executable
+    candidate -- returns ``""``.
+    """
+    if name not in _ORACLE_ADJUNCT_TOOLS or not ghc_pkg:
+        return ""
+    pkg = Path(ghc_pkg)
+    if not pkg.is_absolute() or pkg.name != "ghc-pkg" \
+            or pkg.parent.name != "bin" \
+            or pkg.parent.parent.name != "e4-host-ghc" \
+            or not pkg.is_symlink():
+        return ""
+    try:
+        match = _ORACLE_STAGE1_LINK_RE.fullmatch(os.readlink(pkg))
+    except OSError:
+        return ""
+    if match is None:
+        return ""
+    triple = match.group(1)
+    if triple in (".", ".."):
+        return ""
+    root = pkg.parents[2]
+    try:
+        resolved_root = root.resolve()
+        rel = pkg.resolve().relative_to(resolved_root)
+    except (OSError, ValueError):
+        return ""
+    if rel.parts != ("cabal-store", "stage1", "host", triple, "bin",
+                     "ghc-pkg") \
+            or not pkg.is_file() or not os.access(pkg, os.X_OK):
+        return ""
+    cand = root / "cabal-store" / "stage2" / "host" / triple / "bin" / name
+    if cand.is_symlink() or not cand.is_file() \
+            or not os.access(cand, os.X_OK):
+        return ""
+    try:
+        rel = cand.resolve().relative_to(resolved_root)
+    except (OSError, ValueError):
+        return ""
+    if rel.parts != ("cabal-store", "stage2", "host", triple, "bin",
+                     name):
+        return ""
+    return str(cand)
+
+
 def resolve_tool(name, hc, ghc_pkg, explicit):
     """Resolve an optional driver tool; ``""`` when honestly absent.
 
     Precedence is explicit > compiler sibling > ghc-pkg sibling >
-    oracle host bindir > oracle stage2 > ``PATH`` (the sibling steps
+    oracle host bindir > oracle stage2 > oracle cabal-store stage2
+    (from the ``ghc-pkg`` anchor; see Note [hptool254]) > ``PATH``
+    (the sibling steps
     cover ``unlit``/``hp2ps``/``hsc2hs`` beside ``--hc``: GHC's own
     ``$topdir/../bin/unlit`` wiring means the sibling is always the
     right one when present; the version-gated pinned-Nix fallback
@@ -2139,7 +2219,8 @@ def resolve_tool(name, hc, ghc_pkg, explicit):
         return explicit
     for cand in (_sibling(hc, name), _sibling(ghc_pkg, name),
                  _oracle_host_tool(hc, name),
-                 _oracle_stage2_tool(hc, name)):
+                 _oracle_stage2_tool(hc, name),
+                 _oracle_cabal_store_stage2_tool(ghc_pkg, name)):
         if cand:
             return cand
     if _isolated_tools():
@@ -7041,14 +7122,22 @@ def main(argv=None) -> int:
         "cross": bool(cross_emulator),
         "target_wrapper": resolve_target_wrapper(
             args.target, args.target_wrapper, python, facts),
-        "haddock": resolve_tool("haddock", args.hc, ghc_pkg, args.haddock),
-        "hp2ps": resolve_tool("hp2ps", args.hc, ghc_pkg, args.hp2ps),
+        # hp2ps/haddock/hpc adjuncts anchor on the pre-shim ghc-pkg
+        # (hpc_source_ghc_pkg): ghc_pkg may already be the /tmp db-pin
+        # shim, whose directory carries no oracle adjuncts, while
+        # --hc is the staged exe-ghc shim outside the oracle root
+        # (see Note [hptool254]).
+        "haddock": resolve_tool("haddock", args.hc,
+                                hpc_source_ghc_pkg, args.haddock),
+        "hp2ps": resolve_tool("hp2ps", args.hc,
+                              hpc_source_ghc_pkg, args.hp2ps),
         # Production jar lanes only: the pinned oracle hpc derived
         # from the resolved oracle ghc-pkg (never a user/explicit,
         # sibling, or PATH executable -- see the HPC note above).
         "hpc": (pinned_oracle_hpc_from_ghc_pkg(hpc_source_ghc_pkg)
                 if is_jar_target(args.target)
-                else resolve_tool("hpc", args.hc, ghc_pkg, args.hpc)),
+                else resolve_tool("hpc", args.hc,
+                                  hpc_source_ghc_pkg, args.hpc)),
         "gs": resolve_tool("gs", args.hc, ghc_pkg, args.gs),
         "unlit": resolve_tool("unlit", args.hc, ghc_pkg, args.unlit),
         "have_gdb": have_gdb,
