@@ -3599,11 +3599,23 @@ def apply_hpc_host_tool_gate_to_staged_driver(staged_top):
 # grep's, so a positive count can come from a compiler that already
 # failed; GNU make exports a command-line ``SHELL=<absolute bash>``
 # and ``SHELLOPTS=pipefail`` for that rule only, and without that
-# bash the rule keeps the blanket skip. Other shapes -- C sources,
-# other pipes, other redirections,
+# bash the rule keeps the blanket skip. One further shape is a
+# double-colon rule (exactly one ``<target>::`` header, no
+# prerequisites) whose single unbroken tab-block recipe is exactly
+# literal ``rm -f`` cleanup of plain artifacts first, then one or
+# more plain exact ``-c`` compiles (optional ``@`` only, no other
+# flags/sources/redirection), and finally exactly one ``-c``
+# compile ending in the literal tail
+# ``|| echo "exit($$?)" 1>&2`` (the pinned module shape: the first
+# compile writes the ``.hi`` the second imports, and the tail makes
+# the real compiler's exit status reach the compared stderr instead
+# of failing make; any other exit spelling, a ``--make`` head, an
+# ignored-error prefix, a ``$(RM)``/``echo``/prep line, late
+# cleanup, or a tail that is not the unbroken last command
+# refuses). Other shapes --
+# C sources, other pipes, other redirections,
 # ``$(GHC_PKG)``/``$(SETUP)``/plugin/package flags, ``-e`` programs,
-# prerequisite or double-colon headers, guest execution -- stays
-# refused)
+# prerequisites, guest execution -- stays refused)
 # can never run on the exe-ghc jar lane even though every compile
 # still reaches the real production shim and every exit-code /
 # stdout / stderr comparison in ``simple_run`` stays upstream.
@@ -3738,6 +3750,7 @@ _MKC_X_FLAG_RE = re.compile(r'-X[A-Za-z][A-Za-z0-9]*')
 _MKC_ECHO_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9 _.\-+]*')
 _MKC_PREP_IDENT_RE = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,127}#?')
 _MKC_STEM_TARGETS = frozenset(['$*.hi', '$*.o'])
+_MKC_EXIT_TAIL = ' || echo "exit($$?)" 1>&2'
 _MKC_BAD_ASSIGN_RE = re.compile(
     r'\s*(?:override\s+|export\s+)?'
     r'(TEST_HC|TEST_HC_OPTS|RM|MAKE|SHELL)\s*[:+?]?=')
@@ -3832,6 +3845,77 @@ def _mkc_compile_ok(cmd, stem_ok=False, *, prep=False):
         return False
 
 
+def _mkc_plain_c_ok(cmd):
+    """True only for one exact plain ``-c`` compile (exit shape).
+
+    Optional silent ``@`` only (no ``-`` ignore-errors, ``+``, or
+    ``!`` negation): a quoted ``$(TEST_HC)``, the literal
+    ``$(TEST_HC_OPTS)``, exactly ``-c`` (never ``--make``, no
+    extra flags, sources, or any redirection), and exactly one
+    plain ``.hs``/``.hs-boot`` source. Stricter than
+    :func:`_mkc_compile_ok`, which the legacy plain/prep shapes
+    keep using unchanged.
+    """
+    try:
+        if not isinstance(cmd, str) or not cmd or len(cmd) > 512:
+            return False
+        if cmd.startswith('@'):
+            cmd = cmd[1:]
+        if not cmd or cmd[:1] in ('@', '-', '+', '!'):
+            return False
+        toks = cmd.split()
+        if len(toks) != 4:
+            return False
+        if toks[0] not in ('"$(TEST_HC)"', "'$(TEST_HC)'"):
+            return False
+        if toks[1] != '$(TEST_HC_OPTS)' or toks[2] != '-c':
+            return False
+        return _MKC_HS_RE.fullmatch(toks[3]) is not None
+    except Exception:
+        return False
+
+
+def _mkc_exit_compile_ok(cmd):
+    """True only for one exact plain ``-c`` compile plus exit tail.
+
+    The head must satisfy :func:`_mkc_plain_c_ok` and the line
+    must end with the single literal tail
+    `` || echo "exit($$?)" 1>&2`` occurring once. Any other exit
+    spelling, fd, separator, or expansion refuses, so a faked
+    status can never substitute for the real compiler exit.
+    """
+    try:
+        if not isinstance(cmd, str) or not cmd or len(cmd) > 512:
+            return False
+        if not cmd.endswith(_MKC_EXIT_TAIL) or cmd.count('||') != 1:
+            return False
+        return _mkc_plain_c_ok(cmd[:-len(_MKC_EXIT_TAIL)])
+    except Exception:
+        return False
+
+
+def _mkc_exit_body_ok(cmds):
+    """True only for the unbroken pinned exit recipe sequence.
+
+    Single positional pass over the raw recipe commands (no
+    skipping): exactly literal ``rm -f`` cleanup first, then one
+    or more plain exact ``-c`` compiles, then exactly one final
+    ``-c`` compile with the literal exit tail as the last
+    command. Any ``$(RM)``/``echo``/prep/other command, a late
+    or repeated cleanup, a comment, or an empty line refuses.
+    """
+    try:
+        if not (3 <= len(cmds) <= 16):
+            return False
+        if not _mkc_literal_rm_ok(cmds[0]):
+            return False
+        if not _mkc_exit_compile_ok(cmds[-1]):
+            return False
+        return all(_mkc_plain_c_ok(c) for c in cmds[1:-1])
+    except Exception:
+        return False
+
+
 def _mkc_echo_ok(cmd):
     """True only for a harmless literal status `echo` line.
 
@@ -3855,19 +3939,58 @@ def _mkc_echo_ok(cmd):
         return False
 
 
+def _mkc_artifacts_ok(toks, stem_ok=False):
+    """True only for 1..16 plain relative artifact words.
+
+    Shared cleanup grammar of :func:`_mkc_rm_ok` and the exit
+    shape's literal ``rm -f``: no globs, absolute paths, or
+    ``..`` escapes, plus the proven ``$*.hi``/``$*.o`` stem
+    artifacts when ``stem_ok`` holds.
+    """
+    try:
+        return (1 <= len(toks) <= 16
+                and all((_MKC_ARTIFACT_RE.fullmatch(t) and '..' not in t)
+                        or (stem_ok and t in _MKC_STEM_TARGETS)
+                        for t in toks))
+    except Exception:
+        return False
+
+
+def _mkc_literal_rm_ok(cmd, stem_ok=False):
+    """True only for exactly literal ``rm -f`` cleanup (exit shape).
+
+    No Make prefix at all (no ``@``/``-``), the literal words
+    ``rm -f`` first, then plain artifacts per
+    :func:`_mkc_artifacts_ok`. Admitted only as the first
+    command of the double-colon exit shape; the legacy
+    :func:`_mkc_rm_ok` stays ``$(RM)``-only.
+    """
+    try:
+        if not isinstance(cmd, str) or not cmd.startswith(('rm ', 'rm\t')):
+            return False
+        toks = cmd.split()
+        if len(toks) < 2 or toks[0] != 'rm' or toks[1] != '-f':
+            return False
+        return _mkc_artifacts_ok(toks[2:], stem_ok)
+    except Exception:
+        return False
+
+
 def _mkc_rm_ok(cmd, stem_ok=False):
     """True only for literal $(RM) cleanup of plain artifacts.
 
     Optional Make `@`/`-` prefixes, the literal `$(RM)`, one
     optional redundant `-f` (GNU Make's $(RM) is already `rm -f`),
-    and 1..16 plain relative artifact words -- no globs, absolute
-    paths, or `..` escapes.  When ``stem_ok`` proves the static-
-    pattern header (see :func:`_mkc_compile_ok`), the literal
-    stem artifacts `$*.hi`/`$*.o` are also admitted (`$*` is
-    exactly the plain requested target name there); `$*.hs` and
-    every other `$*` form refuse.  `-rf` is deliberately not
-    admitted: recursive deletion is never needed to prove a
-    compile-only rule under this subset.
+    and 1..16 plain relative artifact words (see
+    :func:`_mkc_artifacts_ok`) -- no globs, absolute paths, or
+    `..` escapes.  When ``stem_ok`` proves the static-pattern
+    header (see :func:`_mkc_compile_ok`), the literal stem
+    artifacts `$*.hi`/`$*.o` are also admitted (`$*` is exactly
+    the plain requested target name there); `$*.hs` and every
+    other `$*` form refuse.  `-rf` is deliberately not admitted:
+    recursive deletion is never needed to prove a compile-only
+    rule under this subset. Literal `rm` cleanup is not admitted
+    here; only the exit shape's first command may spell it.
     """
     try:
         rest = _mkc_strip_recipe_prefixes(cmd)
@@ -3879,11 +4002,7 @@ def _mkc_rm_ok(cmd, stem_ok=False):
         toks = tail.split()
         if toks and toks[0] == '-f':
             toks = toks[1:]
-        if not (1 <= len(toks) <= 16):
-            return False
-        return all((_MKC_ARTIFACT_RE.fullmatch(t) and '..' not in t)
-                   or (stem_ok and t in _MKC_STEM_TARGETS)
-                   for t in toks)
+        return _mkc_artifacts_ok(toks, stem_ok)
     except Exception:
         return False
 
@@ -4043,10 +4162,16 @@ def _mkc_prep_grep_ok(cmd, stem_ok=False):
 
 
 def _mkc_rule_kind(opts, target):
-    """``'plain'``, ``'prep'``, or ``''`` for one compile-only rule.
+    """``'plain'``, ``'prep'``, ``'exit'``, or ``''`` for one rule.
 
     ``'prep'`` is the plain shape plus at least one
-    :func:`_mkc_prep_grep_ok` line. ``''`` refuses.
+    :func:`_mkc_prep_grep_ok` line. ``'exit'`` is the separate
+    double-colon shape matched by :func:`_mkc_exit_body_ok`:
+    exactly one ``<target>::`` header, then in one unbroken tab
+    block exactly literal ``rm -f`` cleanup first, one or more
+    plain exact ``-c`` compiles, and one final ``-c`` compile
+    with the literal exit tail last (no ``$(RM)``/``echo``/prep
+    or any other recipe line). ``''`` refuses.
 
     Positive evidence is read from the trusted immutable pinned
     original: the staged ``Makefile`` beside the test must be
@@ -4132,18 +4257,22 @@ def _mkc_rule_kind(opts, target):
         hdr_idx = headers[0]
         header = lines[hdr_idx]
         stem_ok = False
+        double_colon = False
         if not re.fullmatch(re.escape(target) + r'[ \t]*:[ \t]*', header):
-            pattern = re.fullmatch(
-                r'([A-Za-z0-9][A-Za-z0-9._-]*'
-                r'(?:[ \t]+[A-Za-z0-9][A-Za-z0-9._-]*)*)'
-                r'[ \t]*:[ \t]*%:[ \t]*', header)
-            if pattern is None:
-                return False
-            names = pattern.group(1).split()
-            if (len(names) > 32 or len(set(names)) != len(names)
-                    or any('..' in name for name in names)):
-                return False
-            stem_ok = True
+            if re.fullmatch(re.escape(target) + r'[ \t]*::[ \t]*', header):
+                double_colon = True
+            else:
+                pattern = re.fullmatch(
+                    r'([A-Za-z0-9][A-Za-z0-9._-]*'
+                    r'(?:[ \t]+[A-Za-z0-9][A-Za-z0-9._-]*)*)'
+                    r'[ \t]*:[ \t]*%:[ \t]*', header)
+                if pattern is None:
+                    return False
+                names = pattern.group(1).split()
+                if (len(names) > 32 or len(set(names)) != len(names)
+                        or any('..' in name for name in names)):
+                    return False
+                stem_ok = True
         body = []
         first = []
         sep = False
@@ -4179,6 +4308,12 @@ def _mkc_rule_kind(opts, target):
             idx += 1
         if not (1 <= len(body) <= 16):
             return False
+        if double_colon:
+            # Separate single-pass exit matcher (see
+            # _mkc_exit_body_ok): one unbroken tab block only
+            # (first == body), never the legacy counter below.
+            return 'exit' if (first == body
+                              and _mkc_exit_body_ok(body)) else False
         prep = False
         def _count(cmds):
             nonlocal prep
@@ -4212,7 +4347,7 @@ def _mkc_rule_kind(opts, target):
 def _mkc_rule_ok(opts, target):
     """True when :func:`_mkc_rule_kind` admits the rule text."""
     try:
-        return _mkc_rule_kind(opts, target) in ('plain', 'prep')
+        return _mkc_rule_kind(opts, target) in ('plain', 'prep', 'exit')
     except Exception:
         return False
 
@@ -4245,7 +4380,7 @@ def _mkc_skip_ok(func, args, opts, name):
             return False
         target = args[0] if args else name
         kind = _mkc_rule_kind(opts, target)
-        if kind not in ('plain', 'prep'):
+        if kind not in ('plain', 'prep', 'exit'):
             return False
         if kind == 'prep' and not _mkc_prep_make_suffix():
             return False
@@ -4275,7 +4410,7 @@ def _mkc_ok(prog, marker, opts, extra_run_opts):
         if not isinstance(prog, str) or len(prog) > 1024:
             return False
         kind = _mkc_rule_kind(opts, marker)
-        if kind not in ('plain', 'prep'):
+        if kind not in ('plain', 'prep', 'exit'):
             return False
         exact = '$MAKE -s --no-print-directory ' + marker
         if kind == 'prep':
