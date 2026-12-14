@@ -96,10 +96,31 @@ public final class MallocOps {
   }
 
   /**
+   * Inert-word refusal (Goal0037 auth253): an inert Addr# word (sentinel
+   * owner, PURE profile, arbitrary token bits reinterpreted from a pure
+   * ByteArray) names no storage, so no FFI ingress in this class may
+   * promote it to a native address -- not even when its bits coincide
+   * with a live handle or a registered wrapper stub. Pure null
+   * ({@code owner == null}, token 0) and every legitimate pure/native
+   * carrier keep their established conversions; the sentinel owner is
+   * what separates inert words from them, never the token value.
+   */
+  private static IllegalStateException coldInertAddr(String op) {
+    return new IllegalStateException("REFUSED: inert Addr# word has no native address in " + op);
+  }
+
+  private static void refuseInertAddr(Addr a, String op) {
+    if (a != null && a.isInertWord()) {
+      throw coldInertAddr(op);
+    }
+  }
+
+  /**
    * {@code free}: closes the owner segment of {@code ptr}; {@code null}/{@code nullAddr()}
    * is a silent no-op. See the class note for double-free and non-malloc behavior.
    */
   public static void free(Addr ptr) {
+    refuseInertAddr(ptr, "free");
     if (ptr == null || (ptr.profile() == Addr.Profile.PURE && ptr.token == 0L)) {
       return;
     }
@@ -231,6 +252,7 @@ public final class MallocOps {
     // when the size is also over-cap; validation mutates nothing, and
     // the w277-s3d over-cap refusal still lands before the old segment
     // is touched (copied from, freed, or handed to libc).
+    refuseInertAddr(ptr, "realloc");
     boolean nullPtr = ptr == null || (ptr.profile() == Addr.Profile.PURE && ptr.token == 0L);
     NativeSegment seg = null;
     if (!nullPtr) {
@@ -330,7 +352,7 @@ public final class MallocOps {
    * user-FFI grant.
    */
   static boolean isPinnedFreeAddress(Addr a) {
-    if (a == null || LIBC_FREE_ADDR == 0L) {
+    if (a == null || a.isInertWord() || LIBC_FREE_ADDR == 0L) {
       return false;
     }
     try {
@@ -345,6 +367,7 @@ public final class MallocOps {
    * See Note [W252-09 Pinned alloc family].
    */
   public static void freeHaskellFunPtr(Addr fp) {
+    refuseInertAddr(fp, "freeHaskellFunPtr");
     if (fp == null || (fp.profile() == Addr.Profile.PURE && fp.token == 0L)) {
       return;
     }
@@ -808,6 +831,7 @@ public final class MallocOps {
     if (ptr == null) {
       throw coldAdjustorRefused("of null FunPtr");
     }
+    refuseInertAddr(ptr, "requestAdjustor");
     if (sig == null) {
       throw coldAdjustorRefused("with null signature");
     }
@@ -2199,6 +2223,9 @@ public final class MallocOps {
     }
     if (arg instanceof Addr a) {
       if (a.profile() == Addr.Profile.PURE) {
+        if (a.isInertWord()) {
+          return null;
+        }
         if (a.token == 0L) {
           return n == 0L ? java.lang.foreign.MemorySegment.NULL : null;
         }
@@ -2667,7 +2694,7 @@ public final class MallocOps {
       return true;
     }
     if (arg instanceof Addr a) {
-      return a.profile() == Addr.Profile.PURE && a.token == 0L;
+      return !a.isInertWord() && a.profile() == Addr.Profile.PURE && a.token == 0L;
     }
     if (arg instanceof Number n) {
       return n.longValue() == 0L;
@@ -4682,6 +4709,7 @@ public final class MallocOps {
   }
 
   private static long memchrPure(Addr a, long baseOffset, int needle, long len) {
+    refuseInertAddr(a, "memchrOffset");
     if (a.token < 0L) {
       throw new IllegalStateException("REFUSED: memchrOffset over a negative raw address");
     }
@@ -5572,6 +5600,7 @@ public final class MallocOps {
     }
     if (arg instanceof Addr a) {
       if (a.profile() == Addr.Profile.PURE) {
+        refuseInertAddr(a, "toNativeAddress");
         return a.token == 0L
             ? java.lang.foreign.MemorySegment.NULL
             : java.lang.foreign.MemorySegment.ofAddress(a.token);
@@ -5666,6 +5695,7 @@ public final class MallocOps {
     }
     if (arg instanceof Addr a) {
       if (a.profile() == Addr.Profile.PURE) {
+        refuseInertAddr(a, "toNativeAddress");
         java.lang.foreign.MemorySegment seg =
             a.token == 0L
                 ? java.lang.foreign.MemorySegment.NULL
@@ -5802,6 +5832,7 @@ public final class MallocOps {
           "REFUSED: CString arg is not an Addr: "
               + (arg == null ? "null" : arg.getClass().getName()));
     }
+    refuseInertAddr(a, "readCStringArg");
     if (a.profile() == Addr.Profile.STATIC && a.owner instanceof byte[] bytes) {
       long token = a.token;
       if (token < 0L || token > bytes.length) {
@@ -5948,6 +5979,9 @@ public final class MallocOps {
    * thread's errno.
    */
   static void invokeCFinalizer(Addr fp, Addr ptr, long flag, Addr env) {
+    refuseInertAddr(fp, "invokeCFinalizer");
+    refuseInertAddr(ptr, "invokeCFinalizer");
+    refuseInertAddr(env, "invokeCFinalizer");
     if (fp == null || (fp.profile() == Addr.Profile.PURE && fp.token == 0L)) {
       return;
     }
@@ -8044,6 +8078,9 @@ public final class MallocOps {
         }
       }
       java.lang.foreign.Linker linker = java.lang.foreign.Linker.nativeLinker();
+      if (args[0] instanceof Addr dynTarget) {
+        refuseInertAddr(dynTarget, "<dynamic>");
+      }
       java.lang.foreign.MemorySegment targetSeg = FfiNative.targetSegment(args[0]);
       if (targetSeg.address() == 0L) {
         // Fail closed with the RTS refusal dialect, never the FFM
@@ -8597,6 +8634,7 @@ public final class MallocOps {
           // Matches toNativeAddress(null) == MemorySegment.NULL.
           w = 0L;
         } else if (arg instanceof Addr a) {
+          refuseInertAddr(a, "invokeForeignPlan");
           Object owner = a.owner;
           if (owner == null) {
             w = a.token;
@@ -8812,6 +8850,7 @@ public final class MallocOps {
   }
 
   private static void freeAdjustorStub(Addr fp) {
+    refuseInertAddr(fp, "freeHaskellFunPtr");
     freeAdjustorRawAddr(toNativeAddress(fp).address(), wrapperProvenanceOf(fp));
   }
 
