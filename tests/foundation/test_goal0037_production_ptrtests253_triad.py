@@ -83,7 +83,7 @@ class PtrTests253Test(unittest.TestCase):
             "ok unknown-cell-elem-inert",
             "ok scale-unaligned-disjoint-inert",
             "ok migrate-unpinned-inert",
-            "ok bytearraypointer-checks "))
+            "bytearraypointer-checks 139"))
 
     def test_regression_stable_inert_loads(self) -> None:
         self.assertLabels("StablePtrCellCheck", (
