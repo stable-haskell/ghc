@@ -80,14 +80,14 @@ class Main218PureTest(unittest.TestCase):
                 self.assertEqual(self.link(args), want)
     def test_positive_no_o_promotes_to_link_not_c(self):
         # T13727f/T13704b shapes: multimod_compile carries no -o;
-        # -main-is alone selects the executable link lane.
+        # -main-is alone selects the link lane. GHC resolves the main source.
         self.assertEqual(
             self.link(["T13704b1.hs", "T13704b2.hs",
                        "-main-is", "T13704b2.program"]),
-            ["T13704b1.hs", "T13704b2.hs", "-main-is", "T13704b2.program", "-o", "T13704b2"])
+            ["T13704b1.hs", "T13704b2.hs", "-main-is", "T13704b2.program", "--testsuite-implicit-output"])
         self.assertEqual(
             self.link(["AltMain.hs", "-main-is=AltMain.alt_main"]),
-            ["AltMain.hs", "-main-is=AltMain.alt_main", "-o", "AltMain"])
+            ["AltMain.hs", "-main-is=AltMain.alt_main", "--testsuite-implicit-output"])
     def test_negative_malformed_values(self):
         bad = ["", "-Main", "a b", "Main .main", "Main.main ", "other.start",
                "main.Main", "9foo", ".Main", "Main.", "Main..main",
