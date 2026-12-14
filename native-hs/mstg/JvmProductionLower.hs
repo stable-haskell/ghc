@@ -74,7 +74,7 @@ import Data.Bits (shiftR, (.&.))
 import Data.Char (isAlphaNum, ord)
 import Data.Functor.Identity (Identity (..))
 import Data.Int (Int64)
-import Data.List (sort, sortOn)
+import Data.List (isPrefixOf, sort, sortOn)
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
@@ -5947,6 +5947,10 @@ lowerTail ctx env expr res = case expr of
     | Map.member con (mcTuples ctx) -> lowerTupleReturn ctx env con args res
     | res == ResR -> deliverR <$> lowerConValue ctx env con args
     | otherwise -> refuseGen "constructor in word position"
+  MOp op args reps tycon
+    | isLocalExportConv op && tycon /= Nothing ->
+        refuseGen ("local-export result tycon " ++ show tycon
+          ++ ": want no result tycon (" ++ closureCoverage ++ ")")
   MOp op args reps tycon
     | Just action <- primTransfer ctx env op args reps -> do
         ops <- action
@@ -14648,15 +14652,26 @@ rtsLaneType lane = case lane of
 -- exact planned top-level binder) refuses fail-closed here with no
 -- fall-through to 'lowerRtsCall' or any native lookup.
 --
--- The stable binder is validated against the actual planned bind,
--- never by name or suffix: its identity must be a qualified
--- top-level @v@ binder of this module (unit, module, namespace, no
--- parent, no ordinal) present verbatim in 'mcTops' with logical
--- arity two and argument reps exactly @["lifted", "lifted"]@ (the two
--- @Ptr@ formals). External, native, other-module, local-ordinal and
--- absent identities refuse. The binder rides 'lowerRArg' with no
--- @Addr@ cast (cf. the @createAdjustor@ carrier), so it reaches the
--- RTS as the function closure value itself. Each pointer payload must
+-- The stable binder is validated against the actual planned bind:
+-- its identity must be a qualified top-level @v@ binder of this
+-- module (unit, module, namespace, no parent, no ordinal) present
+-- verbatim in 'mcTops' with logical arity two and argument reps
+-- exactly @["lifted", "lifted"]@ (the two @Ptr@ formals), and its
+-- name must carry the @$fstableZC@ wrapper prefix with a non-empty
+-- suffix (the bare prefix refuses; the suffix is never matched
+-- against the C symbol, which stays an opaque label). External,
+-- native, other-module, local-ordinal and absent identities refuse.
+-- When the planned result reps are known (@cbResReps@ is @Just@),
+-- they must be usable on the void\/unit lane: void-filtered reps
+-- exactly @[]@ (the erased @IO ()@ result) or @["lifted"]@ (the
+-- lifted @IO ()@ action); any other known shape refuses here
+-- rather than at RTS settlement. Unknown result reps (@Nothing@,
+-- a forwarding bind) keep the prior behaviour: erased reps cannot
+-- prove a source type, so no @IO ()@ claim is made from them and
+-- the RTS settlement check remains the backstop. The binder rides
+-- 'lowerRArg' with no @Addr@ cast (cf. the @createAdjustor@ carrier),
+-- so it reaches the RTS as the function closure value itself. Each
+-- pointer payload must
 -- prove the @addr@ lane exactly as the dynamic FunPtr does (recorded
 -- @addr@ formal rep, or a planned @SlotAddr@ static), then rides
 -- 'lowerRArg' plus a @CCheckCast Addr@.
@@ -14668,12 +14683,26 @@ rtsLaneType lane = case lane of
 -- 'lowerDynamicCall'. The call goes to
 -- @MallocOps.requestLocalExport(Fiber, Object, Addr, Addr)I@, which
 -- parks the caller and runs the checked binder as a scheduler child;
+-- the site reps must be exactly @[]@ (not merely void-filtered) and
+-- the @MOp@ result tycon must be absent (enforced at tail dispatch
+-- in 'lowerTail', the sole emission path, via 'isLocalExportConv');
+-- the state argument must be an exact erased-state token (full
+-- identity: the @ghc-internal@ @void#@\/@(##)@\/@MkSolo#@ or
+-- @realWorld#@ tokens of 'primStateToken', the exact legacy
+-- @base\/GHC.Prim\/void#@ spelling, or an in-scope void formal),
+-- never a name-only or module-only match;
 -- the @Abi@ status tail is the dynamic family's: @CONTINUE@ (0)
 -- clears the bank again and returns @RETURN@ (2) staging nothing for
 -- the @[]@ result, every other status is returned unchanged under
 -- @CIReturn@. The RTS additionally faults null, inert, pure,
 -- managed, closed or out-of-span pointer payloads and any non-unit
 -- settlement before or at park; no native address is ever consulted.
+
+-- | Whether an operator uses the reserved checked-export convention
+-- (see Note [Checked local foreign exports are suspended transfers]).
+isLocalExportConv :: MstgOp -> Bool
+isLocalExportConv (MForeignStatic "ghcjvm-local-ccall" _ _ _) = True
+isLocalExportConv _ = False
 
 -- | Lower one checked local foreign export as a suspended transfer
 -- (see Note [Checked local foreign exports are suspended transfers]).
@@ -14690,10 +14719,10 @@ lowerLocalExport ctx env op args reps = case op of
         else Left ("local-export shape " ++ show (safety, label, isFn)
           ++ ": want ghcjvm-local-ccall safe static function with a "
           ++ "non-empty export symbol (" ++ closureCoverage ++ ")"))
-    _ <- liftEither (if physical == []
+    _ <- liftEither (if reps == []
         then Right ()
-        else Left ("local-export result reps " ++ show physical
-          ++ ": want [] (Ptr a -> Ptr b -> IO ()) ("
+        else Left ("local-export result reps " ++ show (map repSpelling reps)
+          ++ ": want [] exactly (Ptr a -> Ptr b -> IO ()) ("
           ++ closureCoverage ++ ")"))
     case args of
       [stableArg, envArg, argArg, stArg] -> do
@@ -14711,17 +14740,33 @@ lowerLocalExport ctx env op args reps = case op of
         ++ show (length args) ++ " (" ++ closureCoverage ++ ")")
   _ -> Nothing
   where
-    physical = filter (not . isVoidRep) (map repSpelling reps)
+    -- Exact legacy @void#@ spelling (full identity, unit included):
+    -- lint admits @GHC.Prim@ alongside @GHC.Internal.Prim@, so this
+    -- family accepts that one exact token too; a @void#@ from any
+    -- other unit or module never matches.
+    legacyPrimVoid = MstgIdent (Just "base") (Just "GHC.Prim")
+      "v" "void#" Nothing Nothing
     checkState stArg
-      | primStateToken env stArg = pure ()
+      | primStateToken env stArg || stArg == MVarArg legacyPrimVoid = pure ()
       | otherwise = refuseGen ("local-export state argument is not the "
-          ++ "erased State# token (" ++ closureCoverage ++ ")")
+          ++ "exact erased State# token (" ++ closureCoverage ++ ")")
     checkStable (MVarArg ident) = do
       _ <- liftEither (checkStableBinder ident)
       lowerRArg ctx env (MVarArg ident)
     checkStable _ = refuseGen ("local-export stable binder argument must "
       ++ "be a variable (" ++ closureCoverage ++ ")")
+    -- Known planned result reps must be usable on the void\/unit
+    -- lane (see Note [Checked local foreign exports are suspended
+    -- transfers]); unknown reps keep the prior behaviour.
+    usableResult Nothing = True
+    usableResult (Just reps) =
+      filter (not . isVoidRep) reps `elem` [[], ["lifted"]]
     checkStableBinder ident
+      | not ("$fstableZC" `isPrefixOf` miName ident)
+          || null (drop (length "$fstableZC") (miName ident)) =
+          Left ("local-export stable binder " ++ miName ident
+            ++ " is not a $fstableZC-prefixed wrapper name with a "
+            ++ "non-empty suffix (" ++ closureCoverage ++ ")")
       | miUnit ident /= Just (mcUnit ctx)
           || miModule ident /= Just (mcMod ctx)
           || miNamespace ident /= "v"
@@ -14734,11 +14779,14 @@ lowerLocalExport ctx env op args reps = case op of
       | otherwise = case Map.lookup (locKey ident) (mcTops ctx) of
           Just cb | cbIdent cb == ident
                     , cbArity cb == 2
-                    , cbArgReps cb == ["lifted", "lifted"] -> Right ()
+                    , cbArgReps cb == ["lifted", "lifted"]
+                    , usableResult (cbResReps cb) -> Right ()
           Just cb -> Left ("local-export stable binder " ++ miName ident
             ++ " planned shape (arity " ++ show (cbArity cb)
             ++ ", arg reps " ++ show (cbArgReps cb)
-            ++ "): want arity 2 Ptr a -> Ptr b (" ++ closureCoverage ++ ")")
+            ++ ", result reps " ++ show (cbResReps cb)
+            ++ "): want arity 2 Ptr a -> Ptr b -> IO () ("
+            ++ closureCoverage ++ ")")
           Nothing -> Left ("local-export stable binder " ++ miName ident
             ++ " is not a planned top-level binder of this module: "
             ++ "external, native and other-module binders refuse ("
