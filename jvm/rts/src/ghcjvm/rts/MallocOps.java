@@ -1225,7 +1225,9 @@ public final class MallocOps {
    * Exact {@code Bool} settlement for the int lane (ffi011): the result
    * rides the erased {@code Int#} lane, so only the known {@code True}
    * (tag 2, value 1) and {@code False} (tag 1, value 0) constructors
-   * settle — never an arbitrary {@code C0}. Null when neither.
+   * settle — never an arbitrary {@code C0}. Null when neither. Both
+   * constructors are nullary (empty field reps), so the int64/word64
+   * lane-rep pin does not reach this mixed lane; it is unchanged.
    */
   private static Long boolResultValue(Object result) {
     if (!(result instanceof Con.C0 c0)) {
@@ -1341,12 +1343,17 @@ public final class MallocOps {
                   : "GHC.Internal.Word.W64#";
           String conSemantics =
               "int64".equals(parsed.resultRep) ? "int64" : "word64";
+          // Pinned production lane reps (Linker.repCode): signed
+          // int64 -> REP_INT, unsigned word64 -> REP_WORD. No widening:
+          // the wrong-signedness rep refuses even with correct semantics.
+          byte expectedRep =
+              "int64".equals(parsed.resultRep) ? Abi.REP_INT : Abi.REP_WORD;
           if (result instanceof Con.W1 w
               && isExactConInfo(
                   w.info,
                   conName,
                   1,
-                  new byte[] {Abi.REP_WORD},
+                  new byte[] {expectedRep},
                   new String[] {conSemantics})) {
             long value = w.w0;
             postCompleteLocked(sched, value, value < 0L ? parsed.savedErrno : 0, null);
@@ -5512,12 +5519,17 @@ public final class MallocOps {
   // Exact prim-constructor boxes for the adj256 int64/word64 lanes
   // (pinned identities: GHC.Internal.Int.I64# and GHC.Internal.Word.W64#
   // in unit ghc-internal, namespace d — the same spelling BOXED_WORD_INFO
-  // uses for I#).
+  // uses for I#). Lane reps follow the pinned production mapping in
+  // Linker.repCode (int64 -> REP_INT, word64 -> REP_WORD): a real
+  // compiled callback's I64# descriptor carries REP_INT, so the ingress
+  // box and the settlement discriminant below must pin REP_INT for the
+  // signed lane — never widened to accept REP_WORD. The legacy erased
+  // int lane (BOXED_WORD_INFO, REP_WORD) is unchanged.
   private static final Info BOXED_INT64_INFO =
       Info.constructor(
           "ghc-internal:GHC.Internal.Int.I64#(d)",
           1,
-          new byte[] {Abi.REP_WORD},
+          new byte[] {Abi.REP_INT},
           new String[] {"int64"});
 
   private static final Info BOXED_WORD64_INFO =

@@ -12,7 +12,9 @@ import java.util.concurrent.locks.LockSupport;
  * on the erased int lane), {@code ->void} (descriptor {@code "v"}, actual
  * unit settles), {@code int64->int64} ({@code "LL"}, exact {@code I64#}
  * boxing both ways) and {@code word64->word64} ({@code "ll"}, exact
- * {@code W64#}). Forged descriptors, cross combinations, and malformed
+ * {@code W64#}). Wide descriptors use the pinned production lane reps
+ * ({@code Linker.repCode}: int64 {@code REP_INT}, word64 {@code REP_WORD});
+ * forged descriptors, cross combinations, and malformed
  * results (non-unit void, wrong-prim wide results, arbitrary {@code C0}
  * on the Bool lane) fault deterministically.
  */
@@ -29,9 +31,10 @@ public final class Adj256Check {
 
   private static final Info WORD_INFO =
       Info.constructor("adj256-word", 1, new byte[] {Abi.REP_WORD}, new String[] {"int"});
+  // Production descriptors (Linker.repCode): int64 -> REP_INT, word64 -> REP_WORD.
   private static final Info I64_INFO =
       Info.constructor(
-          "ghc-internal:GHC.Internal.Int.I64#(d)", 1, new byte[] {Abi.REP_WORD},
+          "ghc-internal:GHC.Internal.Int.I64#(d)", 1, new byte[] {Abi.REP_INT},
           new String[] {"int64"});
   private static final Info W64_INFO =
       Info.constructor(
@@ -68,7 +71,10 @@ public final class Adj256Check {
 
     @Override
     public int run(int label, Fiber f) {
-      seenArgInfo = f.r[0] instanceof Con.W1 w && w.info != null ? w.info.name : null;
+      seenArgInfo =
+          f.r[0] instanceof Con.W1 w && w.info != null
+              ? w.info.name + ":rep=" + (w.info.fieldCount() > 0 ? w.info.fieldRep(0) : -1)
+              : null;
       f.r[0] = new Con.W1(resultInfo, wordAt(f, 0) + delta);
       return Abi.RETURN;
     }
@@ -254,6 +260,8 @@ public final class Adj256Check {
       applied(f, 42L);
       req(seenArgInfo != null && seenArgInfo.contains("GHC.Internal.Int.I64#"),
           "arg not boxed I64#: " + seenArgInfo);
+      req(seenArgInfo.contains(":rep=" + Abi.REP_INT),
+          "arg I64# lane rep is not production REP_INT: " + seenArgInfo);
     } finally {
       freeAdjustor(stub);
     }
@@ -271,6 +279,26 @@ public final class Adj256Check {
     } finally {
       freeAdjustor(stub);
     }
+    // Signed bounds round-trip on the production REP_INT descriptor
+    // (delta 0): Long.MIN_VALUE (negative, errno preserved) and
+    // Long.MAX_VALUE settle exactly with no signedness widening.
+    Addr idStub = adjustor(new AddCode("adj256-i64-id", I64_INFO, 0L), "LL");
+    try {
+      Fiber fMin = parkable();
+      fMin.deviceErrno = 777;
+      int rcMin =
+          MallocOps.requestAdjustor(fMin, idStub, "int64->int64", new Object[] {Long.MIN_VALUE});
+      req(rcMin == Abi.BLOCK, "rc=" + rcMin + " fault=" + fMin.faultMessage());
+      applied(fMin, Long.MIN_VALUE);
+      req(fMin.deviceErrno == 777, "Long.MIN_VALUE int64 lost errno: " + fMin.deviceErrno);
+      Fiber fMax = parkable();
+      int rcMax =
+          MallocOps.requestAdjustor(fMax, idStub, "int64->int64", new Object[] {Long.MAX_VALUE});
+      req(rcMax == Abi.BLOCK, "rc=" + rcMax + " fault=" + fMax.faultMessage());
+      applied(fMax, Long.MAX_VALUE);
+    } finally {
+      freeAdjustor(idStub);
+    }
   }
 
   private static void word64AddTwo() {
@@ -283,6 +311,8 @@ public final class Adj256Check {
       applied(f, 6L);
       req(seenArgInfo != null && seenArgInfo.contains("GHC.Internal.Word.W64#"),
           "arg not boxed W64#: " + seenArgInfo);
+      req(seenArgInfo.contains(":rep=" + Abi.REP_WORD),
+          "arg W64# lane rep is not production REP_WORD: " + seenArgInfo);
     } finally {
       freeAdjustor(stub);
     }
@@ -300,8 +330,24 @@ public final class Adj256Check {
     } finally {
       freeAdjustor(stub);
     }
+    // Unsigned bound: all-ones bits (Word64 max) round-trip exactly on
+    // the production REP_WORD descriptor (delta 0), errno preserved.
+    Addr idStub = adjustor(new AddCode("adj256-w64-id", W64_INFO, 0L), "ll");
+    try {
+      Fiber f = parkable();
+      f.deviceErrno = 777;
+      int rc = MallocOps.requestAdjustor(f, idStub, "word64->word64", new Object[] {-1L});
+      req(rc == Abi.BLOCK, "rc=" + rc + " fault=" + f.faultMessage());
+      applied(f, -1L);
+      req(f.deviceErrno == 777, "word64 max bits lost errno: " + f.deviceErrno);
+    } finally {
+      freeAdjustor(idStub);
+    }
   }
 
+  // Mixed Bool lane reviewed: True/False are nullary (empty field
+  // reps), so the int64 REP_INT / word64 REP_WORD pin cannot reach
+  // them; they still settle as 1/0 on the erased legacy int lane.
   private static void boolTrueFalse() {
     Object[][] cases = {
       {new Con.C0(TRUE_INFO), 1L, "true"},
@@ -429,6 +475,10 @@ public final class Adj256Check {
     } finally {
       freeAdjustor(boolStub);
     }
+    // Wrong signedness refuses with no widening: REP_WORD/"int64" is the
+    // old fake-valid I64# shape (previously settled; the production
+    // descriptor is REP_INT), and REP_INT/"word64" pins semantics apart
+    // from the lane rep.
     Info[] forgedWide = {
       Info.constructor(
           "ghc-internal:GHC.Internal.Int.I64#(d)", 1, new byte[0], new String[0]),
@@ -437,6 +487,12 @@ public final class Adj256Check {
           new String[] {"lifted"}),
       Info.constructor(
           "ghc-internal:GHC.Internal.Int.I64#(d)", 1, new byte[] {Abi.REP_WORD},
+          new String[] {"word64"}),
+      Info.constructor(
+          "ghc-internal:GHC.Internal.Int.I64#(d)", 1, new byte[] {Abi.REP_WORD},
+          new String[] {"int64"}),
+      Info.constructor(
+          "ghc-internal:GHC.Internal.Int.I64#(d)", 1, new byte[] {Abi.REP_INT},
           new String[] {"word64"}),
     };
     for (int i = 0; i < forgedWide.length; i++) {
@@ -450,18 +506,26 @@ public final class Adj256Check {
         freeAdjustor(stub);
       }
     }
-    Info forgedW64Semantics =
-        Info.constructor(
-            "ghc-internal:GHC.Internal.Word.W64#(d)", 1, new byte[] {Abi.REP_WORD},
-            new String[] {"int64"});
-    Addr w64Stub = adjustor(new AddCode("adj256-w64-forgedsem", forgedW64Semantics, 0L), "ll");
-    try {
-      Fiber f = parkable();
-      int rc = MallocOps.requestAdjustor(f, w64Stub, "word64->word64", new Object[] {41L});
-      req(rc == Abi.BLOCK, "rc=" + rc + " fault=" + f.faultMessage());
-      settledFault(f, "not a boxed GHC.Internal.Word.W64#");
-    } finally {
-      freeAdjustor(w64Stub);
+    // Wrong signedness on the unsigned lane, both ways: correct rep
+    // with signed semantics, and signed rep with unsigned semantics.
+    Info[] forgedW64 = {
+      Info.constructor(
+          "ghc-internal:GHC.Internal.Word.W64#(d)", 1, new byte[] {Abi.REP_WORD},
+          new String[] {"int64"}),
+      Info.constructor(
+          "ghc-internal:GHC.Internal.Word.W64#(d)", 1, new byte[] {Abi.REP_INT},
+          new String[] {"word64"}),
+    };
+    for (int i = 0; i < forgedW64.length; i++) {
+      Addr w64Stub = adjustor(new AddCode("adj256-w64-forgedsem-" + i, forgedW64[i], 0L), "ll");
+      try {
+        Fiber f = parkable();
+        int rc = MallocOps.requestAdjustor(f, w64Stub, "word64->word64", new Object[] {41L});
+        req(rc == Abi.BLOCK, "rc=" + rc + " fault=" + f.faultMessage());
+        settledFault(f, "not a boxed GHC.Internal.Word.W64#");
+      } finally {
+        freeAdjustor(w64Stub);
+      }
     }
   }
 
