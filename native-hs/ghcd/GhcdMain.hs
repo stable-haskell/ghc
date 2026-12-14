@@ -4474,8 +4474,8 @@ stagePipeMain raw = do
       -- file under -ddump-to-file). Stdout stays empty: no fake
       -- .mstg body, no JAR. See Note [W280 -ddump-stg-final /
       -- -ddump-mstg parity].
-      | stgFinalDoor = pure ()
-      | otherwise =
+      | stgFinalDoor -> pure ()
+      | otherwise ->
           refuseBackend "stage: want --emit-bmstg -/--dump-bmstg - or --from-mstg -/--from-bmstg - --to-target=T" >> exitFailure
 
 -- | Line-command daemon loop for @--daemon@: @version@, @health@,
