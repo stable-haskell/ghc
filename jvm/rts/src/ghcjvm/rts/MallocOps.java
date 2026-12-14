@@ -768,14 +768,24 @@ public final class MallocOps {
    * constructor exactly as the adjustor void lane does, and a raised
    * payload takes the same scheduler-owned terminal path. Returns
    * {@link Abi#BLOCK} (parked) or {@link Abi#FAULT} (refusal before park).
+   * The closure must be the exact top-level function carrier the
+   * production lowering emits via {@link Pap#ofFunction}: a Pap over a
+   * FUNCTION entry of formal arity exactly 2 with no supplied arguments
+   * (the two Ptr formals). Any other carrier — a constructor (including
+   * the unit {@code C0} itself, which would false-complete without
+   * running the binder), a thunk, an {@code ApStack}, a partially
+   * applied Pap, or a Pap of any other arity — refuses before park.
    *
    * <p>Validation fails closed before any park: a null caller throws
    * {@link NullPointerException} (the adjustor contract); a null or
-   * non-launchable closure (a StablePtr/Addr handle, a word, or any
-   * non-closure carrier — handles never escalate to the checked binder),
-   * a null, inert (including a reboxed inert zero, which collapses to
-   * the pure null word), pure, managed-identity, closed-native, or
-   * out-of-span static pointer payload all fault deterministically with
+   * non-launchable closure (a StablePtr/Addr handle, a word, a
+   * constructor/thunk/ApStack carrier, or a Pap that is not the exact
+   * {@link Pap#ofFunction} arity-2 carrier — handles never escalate to
+   * the checked binder), a null, inert (including a reboxed inert zero,
+   * which keeps its inert sentinel owner at token zero — {@code Addr.box}
+   * never collapses it to the pure null word), pure, managed-identity,
+   * closed-native, or out-of-span static pointer payload all fault
+   * deterministically with
    * no root leak. The exact {@code Addr} instances are boxed via
    * {@link Con.R1} under {@link #BOXED_PTR_INFO} — never copied and
    * never resolved through a native address — and retained by the
@@ -799,17 +809,43 @@ public final class MallocOps {
     return parkSchedulerChild(caller, parsed, closure, boxed);
   }
 
+  /**
+   * The one admissible local-export binder carrier: exactly what
+   * production lowering emits for a top-level function value — a
+   * {@link Pap#ofFunction} over a FUNCTION entry whose formal arity is
+   * exactly 2 (the two {@code Ptr} formals), with {@code arityLeft == 2}
+   * and no supplied arguments in any lane (word, ref, or void, so
+   * {@code argReps} is empty). {@link Pap#resolvedFun} mirrors
+   * {@code ofFunction}'s own lazy-import unwrapping, so a function
+   * value materialized over a proxy entry is judged by its real entry.
+   * Constructors (the unit {@code C0} above all), thunks, ApStacks,
+   * partially applied Paps, and wrong-arity Paps are not this carrier
+   * and can never false-complete without running the binder.
+   */
+  private static boolean isLocalExportFunctionCarrier(Object closure) {
+    if (!(closure instanceof Pap pap)) {
+      return false;
+    }
+    Info fun = pap.resolvedFun();
+    return fun != null
+        && fun.kind == Abi.FUNCTION
+        && fun.formalArity == 2
+        && pap.arityLeft == 2
+        && pap.wordCount() == 0
+        && pap.refCount() == 0
+        && pap.argReps().length == 0;
+  }
+
   private static ParsedAdjustor parseLocalExportRequest(
       Object closure, Addr env, Addr arg, int savedErrno) {
     if (closure == null) {
       throw coldLocalExportRefused("of null closure");
     }
-    if (!(closure instanceof Pap
-        || closure instanceof Thunk
-        || closure instanceof ApStack
-        || closure instanceof Con)) {
+    if (!isLocalExportFunctionCarrier(closure)) {
       throw coldLocalExportRefused(
-          "closure is not a launchable Haskell closure: " + closure.getClass().getName());
+          "closure is not a launchable top-level function carrier"
+              + " (Pap.ofFunction, formal arity 2, no supplied arguments): "
+              + closure.getClass().getName());
     }
     validateLocalExportPtr(env, "env");
     validateLocalExportPtr(arg, "arg");
@@ -1138,11 +1174,20 @@ public final class MallocOps {
    * exactly {@code moduleDotName} under either verified spelling — bare
    * {@code GHC.Internal.<Module>.<Con>} or unit-qualified
    * {@code ghc-internal:GHC.Internal.<Module>.<Con>} with the optional
-   * {@code (d)} namespace suffix the production boxing seam uses. Any
-   * other name, tag, or kind is a forged shape and refuses; no generic
-   * constructor identity is guessed.
+   * {@code (d)} namespace suffix the production boxing seam uses — and
+   * whose field shape is exactly {@code expectedReps}: same field count
+   * (the constructor's arity; a forged {@code I64#}-named descriptor
+   * declaring 0 or 2 fields refuses even on a physically able carrier),
+   * same lane representation per field, and — on descriptors carrying
+   * the additive semantic tags real Linker/codegen descriptors always
+   * carry — the same semantic rep per field. Legacy descriptors with
+   * no semantic tags are judged on lane reps alone, never refined by
+   * guessing. Any other name, tag, kind, arity, or representation is a
+   * forged shape and refuses; no generic constructor identity is
+   * guessed.
    */
-  private static boolean isExactConInfo(Info info, String moduleDotName, int tag) {
+  private static boolean isExactConInfo(
+      Info info, String moduleDotName, int tag, byte[] expectedReps, String[] expectedSemantics) {
     if (info == null || info.kind != Abi.CONSTRUCTOR || info.tag != tag || info.name == null) {
       return false;
     }
@@ -1153,13 +1198,27 @@ public final class MallocOps {
     if (name.endsWith("(d)")) {
       name = name.substring(0, name.length() - 3);
     }
-    return name.equals(moduleDotName);
+    if (!name.equals(moduleDotName) || info.fieldCount() != expectedReps.length) {
+      return false;
+    }
+    for (int i = 0; i < expectedReps.length; i++) {
+      if (info.fieldRep(i) != expectedReps[i]) {
+        return false;
+      }
+      if (expectedSemantics != null
+          && info.hasSemanticFieldReps()
+          && !expectedSemantics[i].equals(info.fieldSemanticRep(i))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** Exact {@code ()} settlement for the void lane: actual unit only. */
   private static boolean isUnitResult(Object result) {
     return result instanceof Con.C0 c0
-        && isExactConInfo(c0.info, "GHC.Internal.Tuple.()", 1);
+        && isExactConInfo(
+            c0.info, "GHC.Internal.Tuple.()", 1, new byte[0], new String[0]);
   }
 
   /**
@@ -1172,10 +1231,12 @@ public final class MallocOps {
     if (!(result instanceof Con.C0 c0)) {
       return null;
     }
-    if (isExactConInfo(c0.info, "GHC.Internal.Types.True", 2)) {
+    if (isExactConInfo(
+        c0.info, "GHC.Internal.Types.True", 2, new byte[0], new String[0])) {
       return 1L;
     }
-    if (isExactConInfo(c0.info, "GHC.Internal.Types.False", 1)) {
+    if (isExactConInfo(
+        c0.info, "GHC.Internal.Types.False", 1, new byte[0], new String[0])) {
       return 0L;
     }
     return null;
@@ -1278,7 +1339,15 @@ public final class MallocOps {
               "int64".equals(parsed.resultRep)
                   ? "GHC.Internal.Int.I64#"
                   : "GHC.Internal.Word.W64#";
-          if (result instanceof Con.W1 w && isExactConInfo(w.info, conName, 1)) {
+          String conSemantics =
+              "int64".equals(parsed.resultRep) ? "int64" : "word64";
+          if (result instanceof Con.W1 w
+              && isExactConInfo(
+                  w.info,
+                  conName,
+                  1,
+                  new byte[] {Abi.REP_WORD},
+                  new String[] {conSemantics})) {
             long value = w.w0;
             postCompleteLocked(sched, value, value < 0L ? parsed.savedErrno : 0, null);
           } else {

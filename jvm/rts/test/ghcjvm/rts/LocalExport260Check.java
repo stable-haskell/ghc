@@ -15,10 +15,14 @@ import java.util.concurrent.locks.LockSupport;
  * must preserve the pre-existing adjustor void lane byte-for-byte.
  *
  * <p>Negative: null/wrong-launch closures (including StablePtr/Addr
- * handle escalation), null, pure (incl. reboxed inert zero), inert,
- * managed, closed, out-of-span static, and scheduler-less calls all
- * fault before any park with no root leak; a non-unit result faults at
- * settlement.
+ * handle escalation and the unit constructor itself passed as the
+ * binder, which must never false-complete without running), thunk and
+ * ApStack carriers, wrong-arity and partially applied Paps, null,
+ * pure, inert (a reboxed inert zero keeps its inert sentinel owner at
+ * token zero and refuses as inert, never as the pure null), managed,
+ * closed, out-of-span static, and scheduler-less calls all fault
+ * before any park with no root leak; a non-unit or forged-arity unit
+ * result faults at settlement.
  */
 public final class LocalExport260Check {
   private LocalExport260Check() {}
@@ -43,7 +47,13 @@ public final class LocalExport260Check {
     private final Object result;
 
     PtrCode(String name, Object result) {
-      this.self = Info.blockWithFormal(this, 0, Abi.FUNCTION, name, 0, 2, 2, 0, 2);
+      this(name, result, 2);
+    }
+
+    PtrCode(String name, Object result, int formalArity) {
+      this.self =
+          Info.blockWithFormal(
+              this, 0, Abi.FUNCTION, name, 0, formalArity, formalArity, 0, formalArity);
       this.result = result;
     }
 
@@ -79,6 +89,27 @@ public final class LocalExport260Check {
     }
   }
 
+  /** Synthetic thunk carrier: records entry if (wrongly) run as a binder. */
+  private static final class ThunkCode extends Code {
+    private final Info self;
+
+    ThunkCode(String name) {
+      this.self = Info.thunk(this, 0, name);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      seen0 = "thunk-ran";
+      f.r[0] = new Con.C0(UNIT_INFO);
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
   public static void main(String[] args) throws Throwable {
     s = new Scheduler(1);
     try {
@@ -86,6 +117,10 @@ public final class LocalExport260Check {
       run("regression.adjustor-void-preserved", LocalExport260Check::adjustorVoidPreserved);
       run("positive.static-pointers", LocalExport260Check::staticPointers);
       run("negative.malformed-result-refused", LocalExport260Check::malformedResult);
+      run("regression.fake-unit-binder-refused", LocalExport260Check::fakeUnitBinder);
+      run(
+          "negative.nonfunction-and-wrong-arity-refused",
+          LocalExport260Check::nonFunctionAndWrongArity);
       run("negative.null-and-wrong-launch-refused", LocalExport260Check::nullAndWrongLaunch);
       run("negative.inert-and-reboxed-zero-refused", LocalExport260Check::inertAndReboxed);
       run("negative.closed-refused", LocalExport260Check::closedRefused);
@@ -241,6 +276,94 @@ public final class LocalExport260Check {
       int rc = MallocOps.requestLocalExport(f, binder, env, arg);
       req(rc == Abi.BLOCK, "rc=" + rc + " fault=" + f.faultMessage());
       settledFault(f, "requestLocalExport callback result is not the unit constructor");
+      // Forged unit arity: unit-named () descriptor declaring one word
+      // field, on the physically able C0 carrier, refuses at settlement.
+      Info forgedUnit =
+          Info.constructor(
+              "ghc-internal:GHC.Internal.Tuple.()", 1, new byte[] {Abi.REP_WORD},
+              new String[] {"int"});
+      Pap forgedBinder =
+          Pap.ofFunction(new PtrCode("localexport260-forgedunit", new Con.C0(forgedUnit)).info(0));
+      Fiber f2 = parkable();
+      int rc2 = MallocOps.requestLocalExport(f2, forgedBinder, env, arg);
+      req(rc2 == Abi.BLOCK, "rc=" + rc2 + " fault=" + f2.faultMessage());
+      settledFault(f2, "requestLocalExport callback result is not the unit constructor");
+    } finally {
+      MallocOps.free(env);
+      MallocOps.free(arg);
+    }
+  }
+
+  /**
+   * Regression: the unit constructor itself as the binder must refuse
+   * before any park — accepting it false-completes the void settlement
+   * without ever running a binder body.
+   */
+  private static void fakeUnitBinder() {
+    Addr env = cell(66L);
+    Addr arg = cell(55L);
+    try {
+      seen0 = seen1 = null;
+      int before = StableTable.RUNTIME.livePtrs().size();
+      Fiber f = parkable();
+      faulted(
+          f,
+          MallocOps.requestLocalExport(f, new Con.C0(UNIT_INFO), env, arg),
+          "not a launchable");
+      req(seen0 == null && seen1 == null, "fake unit binder ran");
+      noLeak(before);
+    } finally {
+      MallocOps.free(env);
+      MallocOps.free(arg);
+    }
+  }
+
+  /** Negative: thunk/ApStack carriers, wrong-arity and supplied-arg Paps refuse pre-park. */
+  private static void nonFunctionAndWrongArity() {
+    Addr env = cell(66L);
+    Addr arg = cell(55L);
+    try {
+      seen0 = seen1 = null;
+      int before = StableTable.RUNTIME.livePtrs().size();
+      Fiber f1 = parkable();
+      faulted(
+          f1,
+          MallocOps.requestLocalExport(
+              f1, new Thunk(new ThunkCode("localexport260-thunk").info(0)), env, arg),
+          "not a launchable");
+      Fiber f2 = parkable();
+      faulted(
+          f2,
+          MallocOps.requestLocalExport(f2, new ApStack(java.util.List.of()), env, arg),
+          "not a launchable");
+      Fiber f3 = parkable();
+      faulted(
+          f3,
+          MallocOps.requestLocalExport(
+              f3,
+              Pap.ofFunction(
+                  new PtrCode("localexport260-arity1", new Con.C0(UNIT_INFO), 1).info(0)),
+              env,
+              arg),
+          "not a launchable");
+      Fiber f4 = parkable();
+      faulted(
+          f4,
+          MallocOps.requestLocalExport(
+              f4,
+              Pap.ofFunction(
+                  new PtrCode("localexport260-arity3", new Con.C0(UNIT_INFO), 3).info(0)),
+              env,
+              arg),
+          "not a launchable");
+      Pap partial =
+          (Pap)
+              Pap.ofFunction(new PtrCode("localexport260-partial", new Con.C0(UNIT_INFO)).info(0))
+                  .applyRef(new Object());
+      Fiber f5 = parkable();
+      faulted(f5, MallocOps.requestLocalExport(f5, partial, env, arg), "not a launchable");
+      req(seen0 == null && seen1 == null, "non-function binder ran");
+      noLeak(before);
     } finally {
       MallocOps.free(env);
       MallocOps.free(arg);
@@ -309,7 +432,11 @@ public final class LocalExport260Check {
       Addr inert = inertOfBits(bits);
       req(inert.isInertWord() && inert.token == bits, "inert shape");
       Addr reboxed = Addr.box(inert.owner, inert.token);
+      // Reboxing an inert lane at token zero keeps the inert sentinel
+      // owner (Addr.box never collapses it to the pure null word), so
+      // the zero case refuses as inert exactly like the nonzero case.
       Addr reboxedZero = Addr.box(inert.owner, 0L);
+      req(reboxedZero.isInertWord() && reboxedZero.token == 0L, "reboxed zero lost inert");
       Addr inertZero = inert.plus(-bits);
       int before = StableTable.RUNTIME.livePtrs().size();
       Fiber f1 = parkable();
@@ -317,7 +444,7 @@ public final class LocalExport260Check {
       Fiber f2 = parkable();
       faulted(f2, MallocOps.requestLocalExport(f2, binder, env, reboxed), "inert");
       Fiber f3 = parkable();
-      faulted(f3, MallocOps.requestLocalExport(f3, binder, reboxedZero, arg), "pure/null");
+      faulted(f3, MallocOps.requestLocalExport(f3, binder, reboxedZero, arg), "inert");
       Fiber f4 = parkable();
       faulted(f4, MallocOps.requestLocalExport(f4, binder, env, inertZero), "inert");
       noLeak(before);

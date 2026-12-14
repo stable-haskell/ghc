@@ -395,6 +395,74 @@ public final class Adj256Check {
         freeAdjustor(stub);
       }
     }
+    // Forged field shape on correctly named/tagged descriptors: the
+    // exact unit/Bool/I64#/W64# discriminants also pin field count,
+    // lane representation, and (where present) semantic reps, so a
+    // name+tag match on the wrong shape refuses at settlement.
+    Info forgedUnitArity =
+        Info.constructor(
+            "ghc-internal:GHC.Internal.Tuple.()", 1, new byte[] {Abi.REP_WORD},
+            new String[] {"int"});
+    Addr unitStub =
+        adjustor(
+            new ConstResultCode("adj256-void-forgedarity", 0, new Con.C0(forgedUnitArity)), "v");
+    try {
+      Fiber f = parkable();
+      int rc = MallocOps.requestAdjustor(f, unitStub, "->void", new Object[0]);
+      req(rc == Abi.BLOCK, "rc=" + rc + " fault=" + f.faultMessage());
+      settledFault(f, "not the unit constructor");
+    } finally {
+      freeAdjustor(unitStub);
+    }
+    Info forgedTrueArity =
+        Info.constructor(
+            "ghc-internal:GHC.Internal.Types.True(d)", 2, new byte[] {Abi.REP_WORD},
+            new String[] {"int"});
+    Addr boolStub =
+        adjustor(
+            new ConstResultCode("adj256-bool-forgedarity", 1, new Con.C0(forgedTrueArity)), "LL");
+    try {
+      Fiber f = parkable();
+      int rc = MallocOps.requestAdjustor(f, boolStub, "int->int", new Object[] {42L});
+      req(rc == Abi.BLOCK, "rc=" + rc + " fault=" + f.faultMessage());
+      settledFault(f, "not a boxed signed 64-bit int");
+    } finally {
+      freeAdjustor(boolStub);
+    }
+    Info[] forgedWide = {
+      Info.constructor(
+          "ghc-internal:GHC.Internal.Int.I64#(d)", 1, new byte[0], new String[0]),
+      Info.constructor(
+          "ghc-internal:GHC.Internal.Int.I64#(d)", 1, new byte[] {Abi.REP_REF},
+          new String[] {"lifted"}),
+      Info.constructor(
+          "ghc-internal:GHC.Internal.Int.I64#(d)", 1, new byte[] {Abi.REP_WORD},
+          new String[] {"word64"}),
+    };
+    for (int i = 0; i < forgedWide.length; i++) {
+      Addr stub = adjustor(new AddCode("adj256-i64-forgedshape-" + i, forgedWide[i], 0L), "LL");
+      try {
+        Fiber f = parkable();
+        int rc = MallocOps.requestAdjustor(f, stub, "int64->int64", new Object[] {41L});
+        req(rc == Abi.BLOCK, "rc=" + rc + " fault=" + f.faultMessage());
+        settledFault(f, "not a boxed GHC.Internal.Int.I64#");
+      } finally {
+        freeAdjustor(stub);
+      }
+    }
+    Info forgedW64Semantics =
+        Info.constructor(
+            "ghc-internal:GHC.Internal.Word.W64#(d)", 1, new byte[] {Abi.REP_WORD},
+            new String[] {"int64"});
+    Addr w64Stub = adjustor(new AddCode("adj256-w64-forgedsem", forgedW64Semantics, 0L), "ll");
+    try {
+      Fiber f = parkable();
+      int rc = MallocOps.requestAdjustor(f, w64Stub, "word64->word64", new Object[] {41L});
+      req(rc == Abi.BLOCK, "rc=" + rc + " fault=" + f.faultMessage());
+      settledFault(f, "not a boxed GHC.Internal.Word.W64#");
+    } finally {
+      freeAdjustor(w64Stub);
+    }
   }
 
   private static void badArgumentsRefused() {

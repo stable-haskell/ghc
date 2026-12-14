@@ -22,10 +22,17 @@ any park (no inline evaluation, no raw indirect native call).
 Local export (localexport260, ffi016): ``requestLocalExport`` runs a
 checked same-module ``Ptr a -> Ptr b -> IO ()`` binder as a scheduler
 child with the exact Addr instances boxed as Ptr, settling only on
-real unit; the shared park preserves the adjustor void lane. Null /
-wrong-launch (handle escalation) / pure incl. reboxed inert zero /
-inert / managed / closed / out-of-span static / scheduler-less calls
-and non-unit results all refuse fail-closed with no root leak.
+real unit; the shared park preserves the adjustor void lane. Only the
+exact ``Pap.ofFunction`` carrier (formal arity 2, no supplied args)
+launches: the unit constructor itself as binder, thunk/ApStack
+carriers, wrong-arity and partially applied Paps all refuse pre-park
+(the fake unit must never false-complete without running). Null /
+wrong-launch (handle escalation) / pure / inert (a reboxed inert zero
+keeps its sentinel and refuses as inert) / managed / closed /
+out-of-span static / scheduler-less calls and non-unit or
+forged-arity-unit results all refuse fail-closed with no root leak.
+The adjustor exact unit/Bool/I64#/W64# discriminants likewise pin
+field count, lane rep, and semantic rep (Adj256Check).
 
 Behavioural: AdjWord115Check and LocalExport260Check run from an
 empty directory.
@@ -107,7 +114,8 @@ class AdjWord115Test(unittest.TestCase):
         self.assertNotIn("FAIL ", self.out)
         self.assertEqual(self.proc2.returncode, 0, self.out2[-3000:])
         for label in ("ok regression.positive-local-export-unit",
-                      "ok regression.adjustor-void-preserved"):
+                      "ok regression.adjustor-void-preserved",
+                      "ok regression.fake-unit-binder-refused"):
             self.assertIn(label, self.out2)
         self.assertNotIn("FAIL ", self.out2)
 
@@ -118,7 +126,7 @@ class AdjWord115Test(unittest.TestCase):
             self.assertIn(label, self.out)
         self.assertIn("adjword115 passed=10 failed=0", self.out)
         self.assertIn("ok positive.static-pointers", self.out2)
-        self.assertIn("localexport260 passed=8 failed=0", self.out2)
+        self.assertIn("localexport260 passed=10 failed=0", self.out2)
 
     def test_negative_all_refusals_fail_closed(self) -> None:
         for label in ("ok negative.unsupported-reps-refused",
@@ -128,6 +136,7 @@ class AdjWord115Test(unittest.TestCase):
                       "ok negative.no-scheduler-fault"):
             self.assertIn(label, self.out)
         for label in ("ok negative.malformed-result-refused",
+                      "ok negative.nonfunction-and-wrong-arity-refused",
                       "ok negative.null-and-wrong-launch-refused",
                       "ok negative.inert-and-reboxed-zero-refused",
                       "ok negative.closed-refused",
