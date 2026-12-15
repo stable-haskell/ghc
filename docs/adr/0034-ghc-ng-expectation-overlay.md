@@ -48,3 +48,21 @@ matching contract test. Do not exempt a suite, package, path prefix, filename
 pattern or error message. In particular, a missing `.hi`, incorrect
 `--show-iface` output, broken cache invalidation and unsupported flags remain
 ordinary defects. There are no such exemptions in this revision.
+
+## Audit of intentional divergences (2026-12-15)
+
+Cross-checked `pixel-out/temurin-jar/junit.xml` against
+`docs/testing/testsuite-catalog.json`. Every intentional native-vs-JAR
+divergence is one of the 70 exact `perf/size` IDs: the `*_dir`/`libdir`
+failures are the harness refusing host `ghc-pkg` native-dir measurement
+("unobservable target size … refusing before host ghc-pkg lookup"),
+`size_hello_obj` cannot stat a native `.o`, and the `*_gzip` cases gzip a
+native binary. The `*_so` IDs are absent from that JUnit run and stay
+absent (`upstream: null`), never invented. `size_hello_artifact` and
+`size_hello_unicode` pass upstream yet remain listed, because listing
+grants no pass. Explicitly not covered: `lib/base:executablePath`
+(`compile_and_run` stdout/path semantics are RTS behaviour, an ordinary
+defect until proven purely artifactual) and every `driver:*` ID (no
+`driver/libdir` exists in the catalog; `perf/size:libdir` is the only
+`libdir` ID). No other catalog ID inspects a native object, shared
+library, host native package dir, or native-binary gzip size.

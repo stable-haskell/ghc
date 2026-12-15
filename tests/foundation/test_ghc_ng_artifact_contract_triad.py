@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 import zipfile
 
@@ -259,6 +260,55 @@ class InstalledArtifacts(InstalledCompilerFixture):
         with self.assertRaises(ValueError):
             self.verify(swapped, "swapped")
         self.assertGreater(len(real_class), 8)
+
+
+class SyntheticInventory(unittest.TestCase):
+    """Inventory helpers without GHC_SRC/JDK: counting only, never verifying.
+
+    Paired hs/** entries with a legacy ``{}`` link manifest inventory to
+    their path-derived unit/module. Verification stays with the skipped
+    installed-compiler class above; a magic header alone proves nothing.
+    """
+
+    def jar(self, entries):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "synthetic.jar"
+        with zipfile.ZipFile(path, "w") as archive:
+            for name, body in entries:
+                archive.writestr(name, body)
+        return path
+
+    def paired(self):
+        return self.jar([("hs/main/Main.class", MAGIC + b"\x00" * 8),
+                         ("hs/main/Main.link.json", b"{}")])
+
+    def test_positive_paired_inventory_and_package_base(self):
+        jar = self.paired()
+        self.assertEqual(hs_inventory(jar), {"main": {"Main": "hs/main/Main"}})
+        self.assertGreater(unit_members(jar, "main")["Main"], 0)
+        for unit, base in (("base-4.22.0.0", "base"), ("ghc-internal-9.14", "ghc-internal"),
+                           ("ghc-internal", "ghc-internal"), ("x-1a", "x-1a")):
+            self.assertEqual(package_base(unit), base, unit)
+
+    def test_negative_unpaired_duplicate_host_and_bad_magic_refused(self):
+        unpaired = self.jar([("hs/main/Main.class", MAGIC + b"\x00" * 8)])
+        with self.assertRaisesRegex(ValueError, "unpaired"):
+            hs_inventory(unpaired)
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            dup = self.jar([("hs/main/Main.class", MAGIC), ("hs/main/Main.class", MAGIC),
+                            ("hs/main/Main.link.json", b"{}")])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            hs_inventory(dup)
+        host = self.jar([("libHSbase.so", b"not target code")])
+        with self.assertRaisesRegex(ValueError, "no target records"):
+            unit_members(host, "base")
+        bad = self.jar([("hs/main/Main.class", b"NOPE" + b"\x00" * 8),
+                        ("hs/main/Main.link.json", b"{}")])
+        with self.assertRaisesRegex(ValueError, "bad class header"):
+            hs_inventory(bad)
 
 
 class PinnedSizeSource(unittest.TestCase):
