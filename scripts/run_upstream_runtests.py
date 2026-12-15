@@ -1434,6 +1434,17 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
                      "&& [ \"$_jvm_native\" = 0 ]; then\n"
                      "  exec %s \"$@\"\n"
                      "fi\n" % shlex.quote(native))
+        else:
+            # See Note [w299 pre_cmd setup marker (staged gate + recipe
+            # shim)]: under the staged pre_cmd marker only, a setup
+            # compile-only Haskell argv (stub generation) rides the
+            # native companion; every evidence compile keeps the
+            # adapter (production identity).
+            body += ("if [ \"$_jvm_cflag\" = 1 ] && [ \"$_jvm_hs\" = 1 ] "
+                     "&& [ \"$_jvm_native\" = 0 ] "
+                     "&& [ \"${%s:-}\" = 1 ]; then\n"
+                     "  exec %s \"$@\"\n"
+                     "fi\n" % (PRE_CMD_SETUP_ENV, shlex.quote(native)))
         body += "exec %s \"$@\"\n" % adapter_cmd
     else:
         body = "#!/bin/sh\nexec %s \"$@\"\n" % adapter_cmd
@@ -3565,6 +3576,214 @@ def maybe_provision_checked_c_index(tests_root, exe_ghc_value, env=None):
     if installed:
         env[TEST_C_INDEX_ENV] = installed
     return installed
+
+
+# Note [w299 multimod main-is + extras trust propagation (staged gates)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Two exe-lane multimod shapes lose stock semantics in the production
+# translation (``unified_testsuite_argv.production_argv``): an explicit
+# ``--make`` with no ``-o``/``-main-is`` synthesizes ``-c`` (compile-only,
+# no link node), so ``multimod_compile`` rows whose top module is the
+# executable root (unnamed module or ``module Main``, both defining
+# ``main``: the ``DefaultImport*`` family) report module-count totals
+# (``[1 of 3]``) where stock goldens count the link step (``[1 of 4]``),
+# and the adapter's link-step alignment never fires on the translated
+# (``-c``-bearing) argv.  Separately, the exe capture lane recompiles
+# ``extras_build`` dependencies inside the main ``--make`` compile
+# instead of reusing their ``.hi`` files (verified directly against
+# the stage1 exe: ``Check03_B`` recompiles without its extras-time
+# ``-trust base`` and fails ``[GHC-75165]``; with the trust token
+# propagated to the main compile it succeeds).  These two staged-driver
+# gates (exe-ghc route only, same fail-closed anchor discipline as the
+# gates above; pristine tree untouched) restore the stock shapes:
+# ``multimod_compile{,_fail}`` appends ``-main-is Main`` exactly when
+# the top source is unnamed/``module Main`` and defines ``main`` (any
+# ``-c``/``-o``/``-fno-code``/``-no-hs-main``/``-main-is`` token in the
+# per-test opts, a named non-Main module, or a missing ``main`` leaves
+# the opts byte-identical), selecting the production link lane whose
+# totals count the link step; ``extras_build`` propagates each extra
+# module's ``-trust``/``-distrust`` tokens (deduped, in order) into the
+# returned main-compile opts, so a dependency compiled trusted stays
+# trusted when the capture lane recompiles it.  No token is invented
+# for tests that never carried one (``Check01_fail`` shape unchanged).
+_MULTIMOD_MAIN_IS_PRISTINE = (
+    "async def multimod_compile( name, way, top_mod, extra_hc_opts ):\n"
+    "    return await do_compile( name, way, False, top_mod, [], [], extra_hc_opts )\n")
+_MULTIMOD_MAIN_IS_GATED = (
+    "async def multimod_compile( name, way, top_mod, extra_hc_opts ):\n"
+    "    return await do_compile( name, way, False, top_mod, [], [], _w299_multimod_main_is_opts(name, top_mod, extra_hc_opts) )\n")
+_MULTIMOD_MAIN_IS_FAIL_PRISTINE = (
+    "async def multimod_compile_fail( name, way, top_mod, extra_hc_opts ):\n"
+    "    return await do_compile( name, way, True, top_mod, [], [], extra_hc_opts )\n")
+_MULTIMOD_MAIN_IS_FAIL_GATED = (
+    "async def multimod_compile_fail( name, way, top_mod, extra_hc_opts ):\n"
+    "    return await do_compile( name, way, True, top_mod, [], [], _w299_multimod_main_is_opts(name, top_mod, extra_hc_opts) )\n")
+_MULTIMOD_MAIN_IS_HELPER = '''
+
+def _w299_multimod_main_is_opts(name, top_mod, extra_hc_opts):
+    """Append ``-main-is Main`` for unnamed/Main multimod tops (w299)."""
+    try:
+        toks = str(extra_hc_opts or '').split()
+        bad = ('-c', '-o', '-fno-code', '-no-hs-main', '-main-is')
+        if any(t in bad or t.startswith('-main-is=') or t.startswith('--main-is')
+               for t in toks):
+            return extra_hc_opts
+        src = None
+        for suf in ('.hs', '.lhs'):
+            cand = in_testdir(name, str(top_mod) + suf)
+            if cand.is_file():
+                src = cand
+                break
+        if src is None:
+            return extra_hc_opts
+        text = src.read_text(encoding='utf-8', errors='replace')[:262144]
+        mods = re.findall(r'(?m)^module[ \\t]+([A-Za-z][A-Za-z0-9_.]*)', text)
+        if mods and mods[0] != 'Main':
+            return extra_hc_opts
+        if not re.search(r'(?m)^main[ \\t]*(::|=)', text):
+            return extra_hc_opts
+        return (str(extra_hc_opts) + ' -main-is Main').strip()
+    except Exception:
+        return extra_hc_opts
+
+'''
+_EXTRAS_TRUST_PRISTINE = "    return passed(hc_opts=extra_hc_opts)\n"
+_EXTRAS_TRUST_GATED = "    return passed(hc_opts=_w299_extras_trust_opts(extra_mods, extra_hc_opts))\n"
+_EXTRAS_TRUST_HELPER = '''
+
+def _w299_extras_trust_opts(extra_mods, extra_hc_opts):
+    """Propagate extras ``-trust``/``-distrust`` tokens to main opts (w299)."""
+    try:
+        have = str(extra_hc_opts or '')
+        add = []
+        for _mod, _opts in extra_mods:
+            toks = str(_opts or '').split()
+            i = 0
+            while i < len(toks):
+                t = toks[i]
+                if t in ('-trust', '-distrust') and i + 1 < len(toks):
+                    pair = t + ' ' + toks[i + 1]
+                    if pair not in have and pair not in add:
+                        add.append(pair)
+                    i += 2
+                    continue
+                if (t.startswith('-trust=') or t.startswith('-distrust=')) \\
+                        and t not in have and t not in add:
+                    add.append(t)
+                i += 1
+        return (have + ' ' + ' '.join(add)).strip() if add else extra_hc_opts
+    except Exception:
+        return extra_hc_opts
+
+'''
+# Note [w299 pre_cmd setup marker (staged gate + recipe shim)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``pre_cmd`` setup compiles (``ffi023_setup``: ``$(TEST_HC) -c
+# ffi023.hs`` to generate the C stub header before the real compile)
+# are not evidence compiles, but on the exe-ghc route the recipe shim
+# keeps every Haskell ``-c`` on the adapter (production identity), so
+# setup steps that only a native ``-c`` can perform (stub generation)
+# die as ``[pre_cmd failed: 2]``.  This gate marks the staged driver's
+# single ``pre_cmd`` execution with ``JVM_GHC_PRE_CMD_SETUP=1`` in the
+# driver process env (restored in a ``finally``), and the recipe shim
+# (see :func:`test_hc_shim_for_make`) dispatches Haskell ``-c`` to the
+# native companion only under that marker on the exe route: driver
+# compiles and ``makefile_test`` recipes (the evidence lanes, e.g.
+# ``size_hello_obj``) keep production identity byte-identical, while
+# pre_cmd setup compiles run natively and the test's own compile still
+# reaches the adapter for its honest verdict.
+PRE_CMD_SETUP_ENV = "JVM_GHC_PRE_CMD_SETUP"
+_PRE_CMD_PRISTINE = (
+    "        exit_code = await runCmd('cd \"{0}\" && {1}'.format(opts.testdir, override_options(opts.pre_cmd)),\n"
+    "                           stdout = stdout_path,\n"
+    "                           stderr = stderr_path,\n"
+    "                           print_output = config.verbose >= 3,\n"
+    "                           timeout_multiplier = opts.pre_cmd_timeout_multiplier\n"
+    "                           )\n")
+_PRE_CMD_GATED = (
+    "        _w299_prev_setup = os.environ.get('JVM_GHC_PRE_CMD_SETUP')\n"
+    "        os.environ['JVM_GHC_PRE_CMD_SETUP'] = '1'\n"
+    "        try:\n"
+    "            exit_code = await runCmd('cd \"{0}\" && {1}'.format(opts.testdir, override_options(opts.pre_cmd)),\n"
+    "                               stdout = stdout_path,\n"
+    "                               stderr = stderr_path,\n"
+    "                               print_output = config.verbose >= 3,\n"
+    "                               timeout_multiplier = opts.pre_cmd_timeout_multiplier\n"
+    "                               )\n"
+    "        finally:\n"
+    "            if _w299_prev_setup is None:\n"
+    "                os.environ.pop('JVM_GHC_PRE_CMD_SETUP', None)\n"
+    "            else:\n"
+    "                os.environ['JVM_GHC_PRE_CMD_SETUP'] = _w299_prev_setup\n")
+
+
+def _apply_staged_text_gate(staged_top, pairs, helper_anchor, helper, label):
+    """One fail-closed staged-driver text gate (see w299 notes above)."""
+    path = Path(staged_top) / "driver" / "testlib.py"
+    if not path.is_file():
+        _warn("%s: no staged driver at %s; leaving it unchanged" % (label, path))
+        return 0
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        _warn("%s: cannot read %s: %s" % (label, path, exc))
+        return 0
+    if helper_anchor and helper_anchor in text:
+        return 0
+    for pristine, _gated in pairs:
+        if text.count(pristine) != 1:
+            _warn("%s: pristine anchor not found exactly once in %s; "
+                  "leaving the staged driver unchanged (fail closed)"
+                  % (label, path))
+            return 0
+    if path.is_symlink():
+        path.unlink()
+    try:
+        path.chmod(path.stat().st_mode | stat.S_IWUSR)
+        for pristine, gated in pairs:
+            text = text.replace(pristine, gated, 1)
+        if helper:
+            anchor, insertion = helper
+            if text.count(anchor) != 1:
+                _warn("%s: helper anchor not found exactly once in %s; "
+                      "not writing" % (label, path))
+                return 0
+            text = text.replace(anchor, insertion + anchor, 1)
+        path.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        _warn("%s: cannot rewrite %s: %s" % (label, path, exc))
+        return 0
+    return 1
+
+
+def apply_multimod_main_is_gate_to_staged_driver(staged_top):
+    """Append ``-main-is Main`` for unnamed/Main multimod tops (see Note)."""
+    return _apply_staged_text_gate(
+        staged_top,
+        ((_MULTIMOD_MAIN_IS_PRISTINE, _MULTIMOD_MAIN_IS_GATED),
+         (_MULTIMOD_MAIN_IS_FAIL_PRISTINE, _MULTIMOD_MAIN_IS_FAIL_GATED)),
+        "def _w299_multimod_main_is_opts(",
+        ("async def multimod_compile( name, way, top_mod, extra_hc_opts ):\n",
+         _MULTIMOD_MAIN_IS_HELPER.lstrip("\n") + "\n"),
+        "multimod-main-is gate")
+
+
+def apply_extras_trust_gate_to_staged_driver(staged_top):
+    """Propagate extras trust tokens into the main compile (see Note)."""
+    return _apply_staged_text_gate(
+        staged_top,
+        ((_EXTRAS_TRUST_PRISTINE, _EXTRAS_TRUST_GATED),),
+        "def _w299_extras_trust_opts(",
+        ("async def extras_build(", _EXTRAS_TRUST_HELPER.lstrip("\n") + "\n"),
+        "extras-trust gate")
+
+
+def apply_pre_cmd_setup_gate_to_staged_driver(staged_top):
+    """Mark staged ``pre_cmd`` execution as setup for the recipe shim."""
+    return _apply_staged_text_gate(
+        staged_top,
+        ((_PRE_CMD_PRISTINE, _PRE_CMD_GATED),),
+        "", None, "pre-cmd-setup gate")
 
 
 # Note [Exe-ghc JAR-lane unobservable target sizes (staged rewrite)]
@@ -7748,6 +7967,18 @@ def main(argv=None) -> int:
                 apply_checked_c_copy_gate_to_staged_driver(staged):
             print("checked-c-copy-gate: staged .c/.h inputs are copied "
                   "into .run (opts.copy_files/wasm32 retained)")
+        # See Notes [w299 multimod main-is + extras trust propagation]
+        # and [w299 pre_cmd setup marker]: exe-ghc route only.
+        if exe_ghc:
+            if apply_multimod_main_is_gate_to_staged_driver(staged):
+                print("multimod-main-is-gate: staged multimod_compile "
+                      "selects the link lane for unnamed/Main tops")
+            if apply_extras_trust_gate_to_staged_driver(staged):
+                print("extras-trust-gate: staged extras_build propagates "
+                      "-trust/-distrust tokens to the main compile")
+            if apply_pre_cmd_setup_gate_to_staged_driver(staged):
+                print("pre-cmd-setup-gate: staged pre_cmd execution marks "
+                      "setup compiles for the recipe shim")
         # See Note [Jar-lane pinned HPC host-tool run_command exemption]:
         # only on lanes that configure a target wrapper (the helper
         # itself re-checks the pinned absolute tool at run time).

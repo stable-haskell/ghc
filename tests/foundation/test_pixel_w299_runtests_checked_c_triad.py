@@ -1,69 +1,96 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""INV-QUAL-007 triad (w299): runner dynamic checked-C provisioning + shim.
-
-Regression: on the exe-ghc lane ``test_hc_shim_for_make`` dropped the
-native companion wholesale, so pure-C pre_cmds (``T2615``,
-``process007``, ``T4198``, ``multipleHomeUnits_o-files``) hit the
-adapter and died ``[pre_cmd failed: 2]``; and no runner-side index
-ever declared upstream ``.c`` companions (``ffi002_c.c`` class), so
-the adapter refused them ``not a manifest-declared companion``.
-Positive (+): pure-C shapes route native on the exe route too;
-a schema-fitting companion (one symbol, void(int,long)) compiles
-to a row, provisions into a real pinned-shape store index that
-``checked_c_companion.load_index`` accepts, and binds by hash.
-Negative (-): Haskell ``-c`` stays on the adapter on the exe route
-(production identity), C-main/multi-symbol/unsigned/pointer/path-
-include companions classify to nothing, provisioning opt-out and
-missing nix/cc fail open to the pinned index (never acceptance).
+"""INV-QUAL-007 triad (w299): checked-C provisioning, shim, multimod gates.
+Regression: exe-lane shim dropped native dispatch (pure-C pre_cmds exit 2);
+no index declared upstream .c companions; multimod no-o --make synthesized
+-c ([1 of 3] vs golden [1 of 4]); extras -trust never reached main compile
+(Check03 [GHC-75165], verified vs stage1 exe). Positive (+): pure-C native
+on exe route; fitting .c binds via real store index; -main-is Main only for
+unnamed/Main tops defining main; trust propagates deduped; pre_cmd marker
+routes setup -c native. Negative (-): Haskell -c adapter absent marker;
+C-main/multi-symbol/bad-signature companions, named tops, -no-hs-main,
+trust-free extras unchanged; opt-out/missing nix fail open to pinned index.
 """
-from __future__ import annotations
-import importlib.util, os, shlex, shutil, subprocess, sys, tempfile, unittest
+import importlib.util, os, re, shlex, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 def _load(n, p):
-    s = importlib.util.spec_from_file_location(n, ROOT / p)
-    m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+    s = importlib.util.spec_from_file_location(n, ROOT / p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
 R = _load("w299_runner", "scripts/run_upstream_runtests.py")
 CC = shutil.which("cc") or ""
 EXE = {R.BACKEND_DRIVER_ENV: "exe-ghc"}
-
-
 def _stubs(root):
     (root / "ad.py").write_text("import sys\nprint('ADAPTER',*sys.argv[1:]);sys.exit(2)\n")
-    nat = root / "nat.sh"
-    nat.write_text("#!/bin/sh\necho NATIVE \"$@\"\n"); nat.chmod(0o755)
+    nat = root / "nat.sh"; nat.write_text("#!/bin/sh\necho NATIVE \"$@\"\n"); nat.chmod(0o755)
     return shlex.join([sys.executable, "-B", str(root / "ad.py")]), str(nat)
-
-
 class ShimTest(unittest.TestCase):
-    def _run(self, shim, cwd, *a):
-        return subprocess.run([shim, *a], cwd=cwd, capture_output=True, text=True, timeout=60)
-    def test_regression_pure_c_native_on_exe_route(self):
+    def _run(self, shim, cwd, *a, env=None):
+        e = dict(os.environ); e.update(env or {})
+        return subprocess.run([shim, *a], cwd=cwd, capture_output=True, text=True, timeout=60, env=e)
+    def test_regression_pure_c_and_setup_marker_on_exe_route(self):
         with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, EXE):
             shim = R.test_hc_shim_for_make(*_stubs(Path(t)))
-            for a in (["-c", "hello.c"], ["-shared", "x.o", "-o", "x.so"],
-                      ["exitminus1.c", "-no-hs-main", "-o", "exitminus1"]):
-                p = self._run(shim, t, *a)
-                self.assertEqual((p.returncode, p.stdout[:6]), (0, "NATIVE"), a)
+            for a in (["-c", "hello.c"], ["-shared", "x.o", "-o", "x.so"], ["exitminus1.c", "-no-hs-main", "-o", "exitminus1"]):
+                p = self._run(shim, t, *a); self.assertEqual((p.returncode, p.stdout[:6]), (0, "NATIVE"), a)
+            # ffi023-style setup -c: native only under the pre_cmd marker.
+            p = self._run(shim, t, "-c", "ffi023.hs"); self.assertTrue(p.stdout.startswith("ADAPTER "), p.stdout)
+            p = self._run(shim, t, "-c", "ffi023.hs", env={R.PRE_CMD_SETUP_ENV: "1"})
+            self.assertTrue(p.stdout.startswith("NATIVE "), p.stdout); self.assertEqual(p.returncode, 0)
     def test_positive_haskell_c_identity_split(self):
         with tempfile.TemporaryDirectory() as t:
             cmd, nat = _stubs(Path(t))
             with mock.patch.dict(os.environ, EXE):
-                exe_shim = R.test_hc_shim_for_make(cmd, nat)
-                p = self._run(exe_shim, t, "-c", "Foo.hs")
+                p = self._run(R.test_hc_shim_for_make(cmd, nat), t, "-c", "Foo.hs")
                 self.assertTrue(p.stdout.startswith("ADAPTER "), p.stdout)
             with mock.patch.dict(os.environ, {}, clear=False):
                 os.environ.pop(R.BACKEND_DRIVER_ENV, None)
                 leg = R.test_hc_shim_for_make(cmd, nat)
-                p = self._run(leg, t, "-c", "Foo.hs")
-                self.assertTrue(p.stdout.startswith("NATIVE "), p.stdout)
-            p = self._run(leg, t, "Main.hs", "helper.c", "-o", "Main")
-            self.assertTrue(p.stdout.startswith("ADAPTER "), p.stdout)
-
-
+                self.assertTrue(self._run(leg, t, "-c", "Foo.hs").stdout.startswith("NATIVE "))
+            self.assertTrue(self._run(leg, t, "Main.hs", "helper.c", "-o", "Main").stdout.startswith("ADAPTER "))
+class GatesTest(unittest.TestCase):
+    def _gated_ns(self, root):
+        top = root / "testsuite"; (top / "driver").mkdir(parents=True)
+        fake = (R._MULTIMOD_MAIN_IS_PRISTINE + R._MULTIMOD_MAIN_IS_FAIL_PRISTINE
+                + "async def extras_build(way, extra_mods, extra_hc_opts):\n" + R._EXTRAS_TRUST_PRISTINE
+                + R._PRE_CMD_PRISTINE.replace("exit_code = await runCmd", "exit_code = await runCmd"))
+        (top / "driver" / "testlib.py").write_text(fake)
+        rs = [R.apply_multimod_main_is_gate_to_staged_driver(str(top)),
+              R.apply_extras_trust_gate_to_staged_driver(str(top)),
+              R.apply_pre_cmd_setup_gate_to_staged_driver(str(top))]
+        self.assertEqual(rs, [1, 1, 1]); self.assertEqual(R.apply_multimod_main_is_gate_to_staged_driver(str(top)), 0)
+        text = (top / "driver" / "testlib.py").read_text()
+        self.assertIn("os.environ['JVM_GHC_PRE_CMD_SETUP'] = '1'", text)
+        self.assertIn("finally:", text)
+        seen = {}
+        async def fake_compile(name, way, fail, top_mod, a, b, opts): seen['opts'] = opts; return opts
+        ns = {"os": os, "re": re, "Path": Path, "do_compile": fake_compile, "passed": lambda hc_opts=None: hc_opts,
+              "in_testdir": lambda name, rel: Path(root) / rel}
+        exec(text.split("        _w299_prev_setup")[0], ns)  # pre_cmd fragment is in-function
+        return ns, seen
+    def test_positive_multimod_main_is_and_trust(self):
+        import asyncio
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t); (root / "Top.hs").write_text("main = putStrLn \"x\"\n")
+            (root / "Main.hs").write_text("module Main where\nmain = pure ()\n")
+            (root / "Lib.hs").write_text("module Lib where\nmain = pure ()\n")
+            ns, seen = self._gated_ns(root)
+            for top, want in (("Top", True), ("Main", True), ("Lib", False)):
+                asyncio.run(ns["multimod_compile"]("n", "normal", top, "-Wtype-defaults"))
+                self.assertEqual(seen["opts"].endswith("-main-is Main"), want, top)
+            asyncio.run(ns["multimod_compile"]("n", "normal", "Top", "-no-hs-main"))
+            self.assertNotIn("-main-is Main", seen["opts"])
+            h = ns["_w299_extras_trust_opts"]
+            self.assertEqual(h([("B.hs", "-trust base")], "-fpackage-trust"), "-fpackage-trust -trust base")
+            self.assertEqual(h([("B.hs", "-trust base -trust base")], "-trust base"), "-trust base")
+            self.assertEqual(h([("B.hs", "")], "-fpackage-trust"), "-fpackage-trust")
+    def test_negative_gate_anchor_drift(self):
+        with tempfile.TemporaryDirectory() as t:
+            top = Path(t) / "testsuite"; (top / "driver").mkdir(parents=True)
+            p = top / "driver" / "testlib.py"; p.write_text("x = 1\n")
+            for g in (R.apply_multimod_main_is_gate_to_staged_driver, R.apply_extras_trust_gate_to_staged_driver, R.apply_pre_cmd_setup_gate_to_staged_driver):
+                self.assertEqual(g(str(top)), 0); self.assertEqual(p.read_text(), "x = 1\n")
 class ProvisionTest(unittest.TestCase):
     def _tree(self, root):
         d = root / "tests" / "ffi"; d.mkdir(parents=True)
@@ -92,16 +119,12 @@ class ProvisionTest(unittest.TestCase):
             self.assertIsNone(R.checked_c_candidate_row(tests / "ffi" / "two_c.c", CC, work))
             idx = R.provision_checked_c_index(tests, CC, env={})
             self.assertTrue(idx and Path(idx).is_file(), idx)
-            libs = comp.load_index(idx)
-            self.assertEqual([list(r["symbols"]) for r in libs], [["t_add"]])
+            libs = comp.load_index(idx); self.assertEqual([list(r["symbols"]) for r in libs], [["t_add"]])
             staged = Path(t) / "run"; staged.mkdir()
-            for n in libs[0]["sources"]:
-                shutil.copy2(tests / "ffi" / n, staged / n)
+            for n in libs[0]["sources"]: shutil.copy2(tests / "ffi" / n, staged / n)
             cwd = os.getcwd(); os.chdir(staged)
-            try:
-                b = comp.binding_for_libraries(libs, "ffi999_c.c")
-            finally:
-                os.chdir(cwd)
+            try: b = comp.binding_for_libraries(libs, "ffi999_c.c")
+            finally: os.chdir(cwd)
             self.assertEqual(b, "%s:t_add:int32,int64->void" % libs[0]["sha256"])
     def test_negative_fail_closed_and_opt_out(self):
         with tempfile.TemporaryDirectory() as t:
@@ -109,12 +132,8 @@ class ProvisionTest(unittest.TestCase):
             self.assertIsNone(R.checked_c_candidate_row(tests / "ffi" / "ffi999.h", CC, Path(t)))
             self.assertEqual(R.provision_checked_c_index(tests, CC, nix_prog="nix-absent-xyz", env={}), "")
             self.assertEqual(R.provision_checked_c_index(tests, "", env={}), "")
-            env = {}
-            self.assertEqual(R.maybe_provision_checked_c_index(tests, "", env), "")
-            self.assertEqual(R.maybe_provision_checked_c_index(
-                tests, "/exe/ghc", {R._CHECKED_C_PROVISION_ENV: "0"}), "")
+            env = {}; self.assertEqual(R.maybe_provision_checked_c_index(tests, "", env), "")
+            self.assertEqual(R.maybe_provision_checked_c_index(tests, "/exe/ghc", {R._CHECKED_C_PROVISION_ENV: "0"}), "")
             self.assertNotIn(R.TEST_C_INDEX_ENV, env)
-
-
 if __name__ == "__main__":
     unittest.main()
