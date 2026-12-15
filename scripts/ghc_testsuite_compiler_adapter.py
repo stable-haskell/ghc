@@ -65,6 +65,7 @@ import os
 import re
 import shlex
 import signal
+import stat
 import socket
 import subprocess
 import sys
@@ -5376,6 +5377,54 @@ def _align_backpack_elaborated_progress(data: bytes, stem: str) -> bytes:
     return b"\n".join(lines)
 
 
+# Note [Auto-link joined-stream ordered forwarding]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream ``testlib`` merges the compiler's streams for the
+# tests whose goldens pin one ordered stream (``stderr=STDOUT``),
+# so GHC's stdout progress and stderr diagnostics must reach the
+# compare in emission order. Capturing separate pipes and
+# concatenating them inverts alternating writes on the production
+# ``--testsuite-auto-link`` cold route (DefaultImport07/08,
+# SafeLang12, overloadedrecfldsfail06 shapes). When this process's
+# stdout and stderr already name the same pipe or regular file
+# (:func:`_stdout_stderr_joined`), that lane instead lets the real
+# compiler write to a single pipe (``stderr=subprocess.STDOUT``)
+# and forwards the merged bytes verbatim -- no stripping,
+# alignment, or fabricated progress line, and exit/signal
+# semantics unchanged. Distinct destinations, unusable stream
+# objects, character devices such as /dev/null, and every
+# non-auto-link argv keep the legacy separate-pipe route below
+# byte for byte.
+def _stdout_stderr_joined() -> bool:
+    """True when stdout/stderr are the same pipe or regular file.
+
+    Actual descriptors only: both streams must expose a usable
+    ``fileno()``, both ``os.fstat`` results must be pipes or
+    regular files (character devices, sockets and terminals are
+    never "joined" here), and :func:`os.path.samestat` must prove
+    one shared destination. Any missing/raising ``fileno`` or
+    failed ``fstat`` fails closed to the separate-stream route.
+    """
+    try:
+        out_fd = sys.stdout.fileno()
+        err_fd = sys.stderr.fileno()
+    except (AttributeError, OSError, TypeError, ValueError):
+        return False
+    if not isinstance(out_fd, int) or not isinstance(err_fd, int) \
+            or out_fd < 0 or err_fd < 0:
+        return False
+    try:
+        out_stat = os.fstat(out_fd)
+        err_stat = os.fstat(err_fd)
+    except OSError:
+        return False
+    if not (stat.S_ISFIFO(out_stat.st_mode) or stat.S_ISREG(out_stat.st_mode)):
+        return False
+    if not (stat.S_ISFIFO(err_stat.st_mode) or stat.S_ISREG(err_stat.st_mode)):
+        return False
+    return os.path.samestat(out_stat, err_stat)
+
+
 def run_compiler_and_forward(argv: list[str], env: dict[str, str],
                              backpack_elaborate_stem=None) -> int:
     """Run the bound compiler, forward its output, preserve its exit.
@@ -5398,6 +5447,28 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str],
     this process so the caller (driver/timeout) observes it exactly
     as with ``execve``.
     """
+    # See Note [Auto-link joined-stream ordered forwarding]: the
+    # production auto-link cold lane (``--testsuite-auto-link``
+    # reaches this function only via the translated production
+    # argv) forwards one merged pipe verbatim when this process's
+    # own stdout/stderr are already joined, preserving the
+    # compiler's emission order. Every other route is unchanged.
+    if '--testsuite-auto-link' in argv and _stdout_stderr_joined():
+        merged = subprocess.run(argv, stdin=sys.stdin,
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, env=env,
+                                check=False)
+        if merged.stdout:
+            sys.stdout.buffer.write(merged.stdout)
+            sys.stdout.buffer.flush()
+        if merged.returncode < 0:
+            signum = -merged.returncode
+            if signum not in (getattr(signal, "SIGKILL", -1),
+                              getattr(signal, "SIGSTOP", -1)):
+                signal.signal(signum, signal.SIG_DFL)
+                os.kill(os.getpid(), signum)
+            return 128 + signum
+        return merged.returncode
     proc = subprocess.run(argv, stdin=sys.stdin, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, env=env, check=False)
     keep = _keep_make_progress(argv)
