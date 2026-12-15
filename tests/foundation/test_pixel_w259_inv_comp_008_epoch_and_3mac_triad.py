@@ -53,6 +53,17 @@ Negative (-):
 Hermetic: stub ``ghc-pkg``/``pkill``/``make``/``timeout`` on PATH or via
 env seams, temp git checkout, orchestrator imported in-process. No
 ``nix develop``, no heavy ``make``, no ``git log -S``.
+
+Goal 0037 cutover: hard jar-lane runs resolve a fresh stage1
+``exe:ghc`` + matched libdir and stage production boot docs via
+``prepare-boot-archive-data`` + ``install-demo`` before epoch stamping,
+so the shared fixture (``pixel_bootstrap_fixture.stage_env`` /
+``make_stub``) supplies that matched stub toolchain and production
+make behaviour, and the timeout stub execs its argv (``--print-libdir``
+resolves; the handoff execs a stub ``pixel.sh``). Stale-jar/snapshot
+refusal is now evidenced by the fresh production jar replacing the
+stale bytes and the ``refusing stale --snapshot-from`` log (present
+only for a stale snapshot), replacing the retired coarse signals.
 """
 
 from __future__ import annotations
@@ -69,6 +80,13 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    from pixel_bootstrap_fixture import make_stub, stage_env
+except ImportError:  # package-style run (tests.foundation.test_...)
+    from tests.foundation.pixel_bootstrap_fixture import (
+        make_stub, stage_env)
+
 SCRIPTS = REPO / "scripts"
 BOOTSTRAP_SH = SCRIPTS / "pixel_remote_bootstrap.sh"
 ORCH = SCRIPTS / "pixel_3mac_orchestrator.py"
@@ -160,11 +178,18 @@ class BootstrapEpochBase(unittest.TestCase):
                   % self.events)
         self.stub_make = self.tmp / "stub-make"
         write_exe(self.stub_make,
-                  "#!/bin/sh\necho \"make $*\" >> \"%s\"\nexit 0\n"
-                  % self.events)
+                  make_stub("#!/bin/sh\necho \"make $*\" >> \"%s\"\nexit 0\n"
+                            % self.events))
+        # Exec the wrapped argv like real `timeout SECS cmd ...`: the
+        # production resolver's `--print-libdir` probe must yield the
+        # stub libdir, and the final handoff must reach stub pixel.sh.
         self.stub_timeout = self.tmp / "stub-timeout"
         write_exe(self.stub_timeout,
-                  "#!/bin/sh\necho \"timeout $*\" >> \"%s\"\nexit 0\n"
+                  "#!/bin/sh\necho \"timeout $*\" >> \"%s\"\n"
+                  "shift\nexec \"$@\"\n" % self.events)
+        self.stub_pixel = self.bindir / "stub-pixel.sh"
+        write_exe(self.stub_pixel,
+                  "#!/bin/sh\necho \"pixel $*\" >> \"%s\"\nexit 0\n"
                   % self.events)
         self.prefix = self.tmp / "prefix"
         self.install_prefix = self.tmp / "install"
@@ -200,6 +225,10 @@ class BootstrapEpochBase(unittest.TestCase):
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_CONFIG_SYSTEM"] = os.devnull
         env["PIXEL_BOOTSTRAP_KILL_BIN"] = str(self.killbin)
+        env["PIXEL_SH"] = str(self.stub_pixel)
+        # Goal 0037: matched stub stage1 exe+libdir + linked sources so
+        # hard jar lanes pass production resolution/freshness hermetically.
+        stage_env(self.tmp, self.repo, env)
         return env
 
     def run_bootstrap(self, *argv: str,
@@ -277,18 +306,21 @@ class EpochRegressionTest(BootstrapEpochBase):
             self) -> None:
         epoch, _ = self.dry_epoch()
         jar = self.seed_cached_archive("0" * 64)
+        self.assertEqual(self.dry_epoch(), (epoch, "stale"))
         env = self.base_env()
         env["IN_NIX_SHELL"] = "1"
         proc = self.run_bootstrap(env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("refusing stale", proc.stderr)
+        # New bootstrap path: production staging always rebuilds the
+        # boot jar (prepare-boot-archive-data) before epoch stamping;
+        # the stale cached bytes must not survive it.
+        self.assertIn("prepare-boot-archive-data", self.events_text())
         stamped = (self.prefix / "boot-archive"
                    / ".boot-epoch.sha256").read_text(
                        encoding="utf-8").strip()
         self.assertEqual(stamped, epoch)
-        # The stale JAR bytes must not survive the rebuild window: the
-        # stub make created no replacement, so the jar stays gone.
-        self.assertFalse(jar.exists())
+        self.assertEqual(jar.read_bytes(), b"jar\n")
+        self.assertEqual(self.dry_epoch(), (epoch, "fresh"))
 
 
 class EpochPositiveTest(BootstrapEpochBase):
@@ -376,8 +408,10 @@ class EpochNegativeTest(BootstrapEpochBase):
         env["IN_NIX_SHELL"] = "1"
         proc = self.run_bootstrap("--snapshot-from", str(snap), env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("refusing stale", proc.stderr)
+        # Stale snapshot receipt: refused, seed production rebuild runs.
         self.assertNotIn("DEMO_SNAPSHOT_FROM", self.events_text())
+        self.assertIn("refusing stale", proc.stderr)
+        self.assertIn("prepare-boot-archive-data", self.events_text())
 
     def test_negative_fresh_snapshot_receipt_is_kept(self) -> None:
         epoch, _ = self.dry_epoch()
@@ -390,7 +424,18 @@ class EpochNegativeTest(BootstrapEpochBase):
         env["IN_NIX_SHELL"] = "1"
         proc = self.run_bootstrap("--snapshot-from", str(snap), env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("DEMO_SNAPSHOT_FROM", self.events_text())
+        probe = self.run_bootstrap("--dry-run", "--snapshot-from", str(snap), env=env)
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        plan = probe.stdout.splitlines()
+        self.assertIn(f"SNAPSHOT_FROM={snap}", plan)
+        self.assertIn(f"SNAPSHOT_BOOT_EPOCH={epoch}", plan)
+        self.assertIn("SNAPSHOT_BOOT_EPOCH_STATE=fresh", plan)
+        # Fresh snapshot receipt: kept (no refusal), production staging
+        # proceeds. The retired DEMO_SNAPSHOT_FROM make arg no longer
+        # exists on the Goal 0037 path; refusal absence is its signal.
+        self.assertNotIn("refusing stale", proc.stderr)
+        self.assertIn("prepare-boot-archive-data", self.events_text())
+        self.assertIn("install-demo", self.events_text())
 
     def test_negative_no_stale_kill_seam_skips_sweep(self) -> None:
         env = self.base_env()
