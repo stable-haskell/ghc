@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Focused {@code catchSTM#} checks (Goal 0028 R5): nested-commit
@@ -102,6 +103,12 @@ public final class CatchStmCheck {
     final Object result;
     Object sawEx;
     int runs;
+    // Range probes: snapshot the parent log inside the handler (after
+    // abort read-retention, before the enclosing atomically commits and
+    // hands out an empty-log root whose snapshots read empty).
+    boolean captureSnapshot;
+    Map<TVar, TVar.Snapshot> readsAtHandler;
+    Map<TVar, Object> writesAtHandler;
 
     TestHandler(String name, TVar tvW, Object writeValue, Object result) {
       this.tvW = tvW;
@@ -117,8 +124,96 @@ public final class CatchStmCheck {
       if (tvW != null) {
         Stm.writeTVar(f, tvW, writeValue);
       }
+      if (captureSnapshot && f.currentTxn != null) {
+        readsAtHandler = f.currentTxn.readsSnapshot();
+        writesAtHandler = f.currentTxn.writesSnapshot();
+      }
       f.r[0] = result;
       return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * STM action that records a read/write then raises synchronously (real
+   * range-unwind probes below: entered through {@link Dispatcher#run}, so
+   * {@code f.raise} runs the range pre-pass, never a direct
+   * {@code frame.code.unwind} call). Formal 1 (void only).
+   */
+  private static final class RaisingAction extends Code {
+    final Info self;
+    final TVar tvR;
+    final TVar tvW;
+    final Object writeValue;
+    final String tag;
+    final Object payload;
+    int runs;
+
+    RaisingAction(String name, TVar tvR, TVar tvW, Object writeValue, String tag, Object payload) {
+      this.tvR = tvR;
+      this.tvW = tvW;
+      this.writeValue = writeValue;
+      this.tag = tag;
+      this.payload = payload;
+      this.self = Info.blockWithFormal(this, 0, Abi.FUNCTION, name, 0, 0, 1, 0, 0);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      runs++;
+      if (tvR != null) {
+        Stm.readTVar(f, tvR);
+      }
+      if (tvW != null) {
+        Stm.writeTVar(f, tvW, writeValue);
+      }
+      return f.raise(new HsException(tag, payload));
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  /**
+   * Rerun-boundary action: attempt 1 reads {@code tvX}, writes a stale value
+   * and bumps {@code tvX} externally (a concurrent commit before the child
+   * validates, so the frame commit takes {@link StmCatchOps#rerun}); attempt
+   * 2 re-reads, writes an abortable value and raises USER.
+   */
+  private static final class FlakyAction extends Code {
+    final Info self;
+    final TVar tvX;
+    final TVar tvY;
+    final List<String> trace;
+    final Object payload;
+    int runs;
+
+    FlakyAction(String name, TVar tvX, TVar tvY, List<String> trace, Object payload) {
+      this.tvX = tvX;
+      this.tvY = tvY;
+      this.trace = trace;
+      this.payload = payload;
+      this.self = Info.blockWithFormal(this, 0, Abi.FUNCTION, name, 0, 0, 1, 0, 0);
+    }
+
+    @Override
+    public int run(int label, Fiber f) {
+      runs++;
+      Stm.readTVar(f, tvX);
+      if (runs == 1) {
+        Stm.writeTVar(f, tvY, "stale-write");
+        externalWrite(tvX, "x1", trace);
+        f.r[0] = "attempt1-result";
+        return Abi.RETURN;
+      }
+      Stm.writeTVar(f, tvY, "aborted-attempt2");
+      return f.raise(new HsException(HsException.USER, payload));
     }
 
     @Override
@@ -290,6 +385,40 @@ public final class CatchStmCheck {
     public Info info(int label) {
       return self;
     }
+  }
+
+  /**
+   * Normal-completion pop for the legacy {@code <catch>} frame: a RETURN
+   * landing on {@code <catch>} itself faults ({@code CatchFrame.run}), so
+   * real codegen returns into this pop point first, which drops the catch
+   * slots and its special-stack entry and only then returns. Default
+   * unwind (declared 1R) bulk-clears it on raise paths.
+   */
+  private static final class PopCatch extends Code {
+    final Info self = Info.block(this, 0, Abi.RETURN_POINT, "<catch-pop>", 0, 1, 0, 0);
+
+    @Override
+    public int run(int label, Fiber f) {
+      f.popR(); // pop Info
+      f.popR(); // <catch> Info
+      f.popR(); // handler
+      f.popW(); // saved mask word
+      f.dropTopSpecialIf(CatchFrame.frame());
+      return Abi.RETURN;
+    }
+
+    @Override
+    public Info info(int label) {
+      return self;
+    }
+  }
+
+  private static void pushPopCatch(Fiber f, String name) {
+    if (!f.reserve(0, 1)) {
+      throw new AssertionError(name + " reserve: " + f.faultMessage());
+    }
+    f.pushInfo(new PopCatch().self);
+    check(name, true, null);
   }
 
   private static void frameContract() {
@@ -1396,6 +1525,199 @@ public final class CatchStmCheck {
         thunk.payload());
   }
 
+  /**
+   * Range-unwind regression (T2411): a USER raise from inside
+   * {@code atomically (catchSTM action handler)} must enter the STM handler
+   * through the real {@code Fiber.raise} range pre-pass (non-checking) or
+   * the dispatcher frame-by-frame loop (checking), never reach the outer
+   * {@code catch#} below the atomically frame. The fused
+   * {@code pushRefFrame} installs wrote the slots without recording the
+   * SPECIAL frame on the range-unwind side stack, so the pre-pass
+   * bulk-cleared the catchSTM frame (and refused the push outright in
+   * checking mode); the direct-{@code unwind} probes above cannot see it.
+   */
+  private static void rangeUnwindSync(boolean checking) {
+    String tag = checking ? "range-checking" : "range-normal";
+    List<String> trace = new ArrayList<>();
+    Fiber f = new Fiber(Abi.DEFAULT_FUEL, 64, checking);
+    pushStop(f);
+    CatchAll outer = new CatchAll();
+    check(tag + " outer catch installed",
+        CatchFrame.push(f, outer.self, Abi.UNMASKED), f.faultMessage());
+    pushPopCatch(f, tag + " catch pop installed");
+    TVar tvA = new TVar("a0", trace);
+    TVar tvR = new TVar("r0", trace);
+    TVar tvW = new TVar("w0", trace);
+    TVar tvH = new TVar("h0", trace);
+    TestAction outerAction = new TestAction(tag + "Outer", null, null, new Object[0], "outer-done");
+    check(tag + " atomically pushed",
+        AtomicallyFrame.push(f, Pap.ofFunction(outerAction.self)), f.faultMessage());
+    StmTxn parent = f.currentTxn;
+    parent.read(tvA);
+    TestHandler handler = new TestHandler(tag + "Handler", tvH, "handler-write", "handler-result");
+    handler.captureSnapshot = true;
+    Object payload = new Object();
+    RaisingAction action =
+        new RaisingAction(tag + "Action", tvR, tvW, "aborted-write", HsException.USER, payload);
+    check(tag + " catchSTM pushed",
+        CatchStmFrame.push(f, Pap.ofFunction(action.self), Pap.ofFunction(handler.self)),
+        f.faultMessage());
+    f.next = action.self;
+    int st = Dispatcher.run(f);
+    check(tag + " run completes", st == Abi.DONE, st + "/" + f.faultMessage());
+    check(tag + " stm handler entered once", handler.runs == 1, handler.runs);
+    check(tag + " handler saw payload", handler.sawEx == payload, handler.sawEx);
+    check(tag + " outer catch not installed", outer.sawEx == null, outer.sawEx);
+    check(tag + " result is handler result", "handler-result".equals(f.r[0]), f.r[0]);
+    check(tag + " parent committed away", f.currentTxn == null, f.currentTxn);
+    check(tag + " child reads retained in parent",
+        handler.readsAtHandler != null && handler.readsAtHandler.containsKey(tvR),
+        handler.readsAtHandler);
+    check(tag + " child writes discarded, handler write kept",
+        handler.writesAtHandler != null && !handler.writesAtHandler.containsKey(tvW)
+            && "handler-write".equals(handler.writesAtHandler.get(tvH)),
+        handler.writesAtHandler);
+    check(tag + " handler write published", "handler-write".equals(tvH.readRaw()), tvH.readRaw());
+    check(tag + " aborted write never published", "w0".equals(tvW.readRaw()), tvW.readRaw());
+  }
+
+  /**
+   * Rerun-boundary success: attempt 1 fails child validation, so the commit
+   * takes {@link StmCatchOps#rerun} (the second fused-push site) and attempt
+   * 2 raises USER. The rerun-pushed frame must be recorded exactly like the
+   * initial push, or the range pre-pass bulk-clears it on attempt 2.
+   */
+  private static void rangeUnwindRerunBoundary() {
+    List<String> trace = new ArrayList<>();
+    Fiber f = fiber();
+    pushStop(f);
+    CatchAll outer = new CatchAll();
+    check("rerun-range outer catch installed",
+        CatchFrame.push(f, outer.self, Abi.UNMASKED), f.faultMessage());
+    pushPopCatch(f, "rerun-range catch pop installed");
+    TVar tvX = new TVar("x0", trace);
+    TVar tvY = new TVar("y0", trace);
+    TVar tvH = new TVar("h0", trace);
+    TestAction outerAction = new TestAction("rerunRangeOuter", null, null, new Object[0], "outer-done");
+    check("rerun-range atomically pushed",
+        AtomicallyFrame.push(f, Pap.ofFunction(outerAction.self)), f.faultMessage());
+    StmTxn parent = f.currentTxn;
+    TestHandler handler = new TestHandler("rerunRangeHandler", tvH, "handler-write", "handler-result");
+    handler.captureSnapshot = true;
+    Object payload = new Object();
+    FlakyAction flaky = new FlakyAction("rerunRangeAction", tvX, tvY, trace, payload);
+    Pap actionPap = Pap.ofFunction(flaky.self);
+    check("rerun-range catchSTM pushed",
+        CatchStmFrame.push(f, actionPap, Pap.ofFunction(handler.self)), f.faultMessage());
+    check("rerun-range action entered",
+        Stm.enterNullaryAction(f, actionPap) == Abi.CONTINUE && f.next == flaky.self, f.next);
+    int st = Dispatcher.run(f);
+    check("rerun-range run completes", st == Abi.DONE, st + "/" + f.faultMessage());
+    check("rerun-range action ran twice", flaky.runs == 2, flaky.runs);
+    check("rerun-range stm handler entered once", handler.runs == 1, handler.runs);
+    check("rerun-range handler saw payload", handler.sawEx == payload, handler.sawEx);
+    check("rerun-range outer catch not installed", outer.sawEx == null, outer.sawEx);
+    check("rerun-range child reads retained",
+        handler.readsAtHandler != null && handler.readsAtHandler.containsKey(tvX),
+        handler.readsAtHandler);
+    check("rerun-range attempt writes discarded, handler write kept",
+        handler.writesAtHandler != null && !handler.writesAtHandler.containsKey(tvY)
+            && "handler-write".equals(handler.writesAtHandler.get(tvH)),
+        handler.writesAtHandler);
+    check("rerun-range handler write published", "handler-write".equals(tvH.readRaw()), tvH.readRaw());
+    check("rerun-range aborted writes never published", "y0".equals(tvY.readRaw()), tvY.readRaw());
+  }
+
+  /**
+   * Retry bypass through the range pre-pass: {@code retry#} must skip the
+   * STM handler (abort/read-retention still apply: parent restored, child
+   * reads retained, child writes discarded) and propagate past the outer
+   * {@code catch#} without installing it. Fixture mirrors
+   * {@link #retryBypass} but drives {@code f.raise} itself (range walk to
+   * the recorded catch below), not a direct frame {@code unwind} call.
+   */
+  private static void rangeUnwindRetryBypasses() {
+    List<String> trace = new ArrayList<>();
+    Fiber f = fiber();
+    Info stop = pushStop(f);
+    CatchAll outer = new CatchAll();
+    check("retry-range outer catch installed",
+        CatchFrame.push(f, outer.self, Abi.UNMASKED), f.faultMessage());
+    TVar tvR = new TVar("r0", trace);
+    TVar tvW = new TVar("w0", trace);
+    StmTxn parent = new StmTxn(trace);
+    f.currentTxn = parent;
+    RaisingAction action =
+        new RaisingAction("retryRangeAction", tvR, tvW, "aborted-write", HsException.STM_RETRY, null);
+    TestHandler handler = new TestHandler("retryRangeHandler", null, null, null);
+    check("retry-range catchSTM pushed",
+        CatchStmFrame.push(f, Pap.ofFunction(action.self), Pap.ofFunction(handler.self)),
+        f.faultMessage());
+    f.next = action.self;
+    int st = action.self.code.run(0, f);
+    check("retry-range raise armed", st == Abi.RAISE && f.topInfo() == CatchFrame.frame(), st);
+    check("retry-range handler bypassed", handler.runs == 0, handler.runs);
+    check("retry-range parent restored", f.currentTxn == parent, f.currentTxn);
+    check("retry-range reads retained", parent.readsSnapshot().containsKey(tvR),
+        parent.readsSnapshot());
+    check("retry-range writes discarded", !parent.writesSnapshot().containsKey(tvW),
+        parent.writesSnapshot());
+    check("retry-range still armed",
+        f.raised != null && HsException.STM_RETRY.equals(f.raised.tag()), f.raised);
+    int ost = CatchFrame.frame().code.unwind(f);
+    check("retry-range propagates past outer catch", ost == Abi.RAISE, ost);
+    check("retry-range outer handler not installed", outer.sawEx == null, outer.sawEx);
+    check("retry-range tag preserved past outer catch",
+        f.raised != null && HsException.STM_RETRY.equals(f.raised.tag()), f.raised);
+    check("retry-range stop reached", f.topInfo() == stop, f.topInfo());
+  }
+
+  /**
+   * Async/outer bypass through the real async walk: asynchronous delivery
+   * inside a catchSTM child must bypass the STM handler (reads retained in
+   * the parent, writes discarded), abort the enclosing atomically
+   * transaction, and deliver the payload to the outer {@code catch#} below
+   * it. Mirrors {@link #asyncBypass} with an atomically frame present.
+   */
+  private static void rangeUnwindAsyncBypassesToOuter() {
+    List<String> trace = new ArrayList<>();
+    Fiber f = fiber();
+    pushStop(f);
+    CatchAll outer = new CatchAll();
+    check("async-range outer catch installed",
+        CatchFrame.push(f, outer.self, Abi.UNMASKED), f.faultMessage());
+    TVar tvR = new TVar("r0", trace);
+    TVar tvW = new TVar("w0", trace);
+    TestAction outerAction = new TestAction("asyncRangeOuter", null, null, new Object[0], "outer-done");
+    check("async-range atomically pushed",
+        AtomicallyFrame.push(f, Pap.ofFunction(outerAction.self)), f.faultMessage());
+    StmTxn parent = f.currentTxn;
+    RaisingAction action =
+        new RaisingAction("asyncRangeAction", tvR, tvW, "async-aborted", HsException.USER, null);
+    TestHandler stmHandler = new TestHandler("asyncRangeHandler", null, null, null);
+    check("async-range catchSTM pushed",
+        CatchStmFrame.push(f, Pap.ofFunction(action.self), Pap.ofFunction(stmHandler.self)),
+        f.faultMessage());
+    // Record the child's reads/writes without raising (the raise below is
+    // the async delivery itself, armed directly like asyncBypass).
+    Stm.readTVar(f, tvR);
+    Stm.writeTVar(f, tvW, "async-aborted");
+    Object payload = new Object();
+    f.raised = new HsException(HsException.USER, payload);
+    f.deliveringAsync = true;
+    int st = AsyncUnwind.run(f);
+    check("async-range delivery reaches outer catch", st == Abi.CONTINUE && f.next == outer.self, st);
+    check("async-range stm handler bypassed", stmHandler.runs == 0, stmHandler.runs);
+    check("async-range payload to outer catch", f.r[0] == payload, f.r[0]);
+    check("async-range outer catch saw payload pending install", outer.sawEx == null, outer.sawEx);
+    check("async-range atomically aborted", f.currentTxn == null, f.currentTxn);
+    check("async-range reads retained in parent", parent.readsSnapshot().containsKey(tvR),
+        parent.readsSnapshot());
+    check("async-range writes discarded", !parent.writesSnapshot().containsKey(tvW),
+        parent.writesSnapshot());
+    check("async-range delivery cleared", !f.deliveringAsync, f.deliveringAsync);
+  }
+
   /** HIGH2: large-log validation holds the ordered set with bounded host stack. */
   private static void largeLogValidateBounded() {
     List<String> trace = new ArrayList<>();
@@ -1456,6 +1778,14 @@ public final class CatchStmCheck {
     validationFailureRerunsFresh();
     condemnedChildRerunsFresh();
     syncExceptionAbortsToHandler();
+    // Range-unwind reproducers first: on the pre-fix RTS these fail here
+    // (handler skipped by the range pre-pass) instead of being masked by
+    // the older retry/async bypass probes below.
+    rangeUnwindSync(false);
+    rangeUnwindSync(true);
+    rangeUnwindRerunBoundary();
+    rangeUnwindRetryBypasses();
+    rangeUnwindAsyncBypassesToOuter();
     retryBypass();
     asyncBypass();
     atomicallyUnwindValid();

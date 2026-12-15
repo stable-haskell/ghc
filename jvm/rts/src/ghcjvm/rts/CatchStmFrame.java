@@ -71,7 +71,11 @@ public final class CatchStmFrame extends Code {
     f.currentTxn = child;
     f.pushR(parent);
     f.pushR(action);
-    f.pushRefFrame(handler, FRAME); // W293 fused top pair (handler + Info)
+    f.pushR(handler);
+    // Not fused pushRefFrame: the SPECIAL frame must be recorded on the
+    // range-unwind side stack (pushInfoCold) or the range pre-pass
+    // bulk-clears this frame without running unwind (T2411).
+    f.pushInfo(FRAME);
     return true;
   }
 

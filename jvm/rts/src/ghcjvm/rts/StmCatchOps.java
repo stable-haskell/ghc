@@ -116,7 +116,11 @@ public final class StmCatchOps {
     }
     f.pushR(parent);
     f.pushR(action);
-    f.pushRefFrame(handler, CatchStmFrame.frame()); // W293 fused top pair
+    f.pushR(handler);
+    // Not fused pushRefFrame: see CatchStmFrame.push (T2411) — the rerun
+    // frame must be recorded for the range-unwind pre-pass exactly like
+    // the initial push.
+    f.pushInfo(CatchStmFrame.frame());
     return Stm.enterNullaryAction(f, action);
   }
 
