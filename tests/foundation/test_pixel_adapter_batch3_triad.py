@@ -69,10 +69,10 @@ closed ``=``-payload spelling; ``WarningCategory4`` pairs admitted
 ``-w`` with closed ``-W=`` spellings; ``cmm:T24224`` pairs admitted
 suppression flags (and ``-no-hs-main``, riding since batch5) with
 closed ``-ddump-cmm``; the suppression-flags leg pairs admitted
-flags with closed ``-ddump-tc-trace`` (T16197b's exact
+flags with closed ``-ddump-json`` (T16197b's exact
 ``-ddump-simpl`` argv now forwards -- see the batch5 triad);
 ``readFail048`` pairs admitted ``-cpp`` with the still-closed
-``-ddump-tc-trace`` sibling (its exact ``-haddock`` argv now
+``-ddump-json`` sibling (its exact ``-haddock`` argv now
 forwards -- see the job-0119 triad); package/db/trust (minus
 ``-hide-all-packages``, riding since ``3e2a6a3c6`` -- see the
 w147 pkgflags triad),
@@ -325,17 +325,17 @@ class Batch3NegativeTest(unittest.TestCase):
             # closed -ddump-cmm.
             ["-c", "T24224.hs", "-O0", "-no-hs-main", "-ddump-cmm",
              "-dsuppress-all", "-dsuppress-uniques"],
-            # Admitted suppression flags beside closed -ddump-tc-trace
+            # Admitted suppression flags beside closed -ddump-json
             # (T16197b's exact -ddump-simpl argv now forwards -- see
             # the batch5 triad -- so this leg uses the still-closed
             # sibling dump).
-            ["-c", "T16197b.hs", "-O0", "-ddump-tc-trace",
+            ["-c", "T16197b.hs", "-O0", "-ddump-json",
              "-dsuppress-uniques", "-dsuppress-all"],
             # parser:readFail048: admitted -cpp beside the
-            # still-closed -ddump-tc-trace sibling (readFail048's
+            # still-closed -ddump-json sibling (readFail048's
             # exact -haddock argv now forwards -- see the job-0119
             # triad -- so this leg uses the still-closed dump).
-            ["-c", "readFail048.hs", "-O0", "-cpp", "-ddump-tc-trace"],
+            ["-c", "readFail048.hs", "-O0", "-cpp", "-ddump-json"],
         )
         for argv in cases:
             with self.subTest(argv=argv):

@@ -80,7 +80,7 @@ class Lflags205PureTest(unittest.TestCase):
                "-dinitial-unique=-1", "-dinitial-unique=+1", "-dinitial-unique=-0",
                "-dinitial-unique=16777215x",
                # Protected negative (case194) and out-of-scope neighbours.
-               "-fppr-cols=1000", "-fno-dppr-cols", "-dppr-user-length=100"]
+               "-fppr-cols=1000", "-fno-dppr-cols"]
         for tok in bad:
             with self.subTest(bad=tok), self.assertRaises(ValueError):
                 self.translate(["-c", tok, "Main.hs"])

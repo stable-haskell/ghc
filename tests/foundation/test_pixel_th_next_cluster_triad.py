@@ -271,7 +271,7 @@ CLUSTER_FLAG_ARGVS = (
 # and "-dno-debug-output" now ride as evidenced spellings in the
 # batch5 triad and left this list.)
 STILL_REFUSED_FLAGS = (
-    "-ddump-tc-trace", "-dcore-lint=yes",
+    "-ddump-json", "-dcore-lint=yes",
     "-dasm-lint", "--ghc-arg",
     "-fexternal-interpreter", "-fPIC", "-O3",
 )

@@ -242,11 +242,29 @@ _FRONTEND_F = frozenset({
     "-fno-print-explicit-kinds",
     "-fdiagnostics-color=always",
     "-fdiagnostics-as-json", "-fno-diagnostics-as-json",
+    # Flags8 spellings the adapter forwards, exact only.
+    # -fomit-yields/-fwrite-if-simplified-core (both polarities)
+    # are inert on this backend and stay refused; -ddump-json
+    # stays refused (deprecated make_dep_flag).
+    "-ffloat-in", "-fno-float-in",
+    "-fliberate-case", "-fno-liberate-case",
+    "-fstatic-argument-transformation",
+    "-fno-static-argument-transformation",
+    "-fcatch-nonexhaustive-cases", "-fno-catch-nonexhaustive-cases",
+    "-no-haddock",
+    "-ddump-full-laziness", "-ddump-float-in", "-ddump-liberate-case",
+    "-ddump-static-argument-transformation",
+    "-ddump-rn-trace", "-ddump-if-trace", "-ddump-tc-trace",
 })
 # -freduction-depth=<n>: pinned Session.hs intSuffix spelling;
 # the adapter _REDUCTION_DEPTH_RE grammar (1..9 decimal digits).
 # Bare, signed, non-decimal and overlong payloads refuse here.
 _REDUCTION_DEPTH_RE = re.compile(r"-freduction-depth=[0-9]{1,9}\Z")
+# -fmax-pmcheck-models=<n>: pinned Session.hs intSuffix spelling;
+# the adapter _MAX_PMCHECK_MODELS_RE grammar (1..9 decimal
+# digits, 0 disables model enumeration). Bare, signed,
+# non-decimal and overlong payloads refuse here.
+_MAX_PMCHECK_MODELS_RE = re.compile(r"-fmax-pmcheck-models=[0-9]{1,9}\Z")
 # -frefinement-level-hole-fits=<decimal> (typecheck refinement rows):
 # the adapter _REFINEMENT_LEVEL_RE grammar (GHC intSuffix
 # -frefinement-level-hole-fits=2); bare, glued, signed and
@@ -306,6 +324,8 @@ def _full_period_increment(payload: str) -> bool:
 _NUMERIC_OPERAND_PREFIXES = (
     ("-dppr-cols=", _signed_int64_payload),
     ("-dppr-cols", _signed_int64_payload),
+    ("-dppr-user-length=", _signed_int64_payload),
+    ("-dppr-user-length", _signed_int64_payload),
     ("-dunique-increment=", _full_period_increment),
     ("-dinitial-unique=", _word64_payload),
 )
@@ -964,6 +984,7 @@ def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
                 or _EXTENSION_RE.fullmatch(token) \
                 or _REFINEMENT_LEVEL_RE.fullmatch(token) \
                 or _REDUCTION_DEPTH_RE.fullmatch(token) \
+                or _MAX_PMCHECK_MODELS_RE.fullmatch(token) \
                 or _numeric_operand_flag(token):
             preserved.append(token)
         elif token.startswith(("-W", "-fwarn-", "-fno-warn-")):
@@ -1356,6 +1377,7 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         elif token in _FRONTEND_F or _EXTENSION_RE.fullmatch(token) \
                 or _REFINEMENT_LEVEL_RE.fullmatch(token) \
                 or _REDUCTION_DEPTH_RE.fullmatch(token) \
+                or _MAX_PMCHECK_MODELS_RE.fullmatch(token) \
                 or _numeric_operand_flag(token):
             preserved.append(token)
         elif token in _JVM_INERT_EXACT:

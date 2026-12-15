@@ -478,7 +478,6 @@ class ClusterDrainNegativeTest(unittest.TestCase):
                      ["-o", "p", "M.hs", "-fexitification"],
                      ["-o", "p", "M.hs", "-fno-exitification"],
                      ["-o", "p", "M.hs", "-flate-specialise"],
-                     ["-o", "p", "M.hs", "-fliberate-case"],
                      ["-o", "p", "M.hs", "-fspec-constr-keen"],
                      ["-o", "p", "M.hs", "-fpedantic-bottoms"],
                      ["-o", "p", "M.hs", "-ddump-worker-wrapper"],

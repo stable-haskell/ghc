@@ -308,7 +308,7 @@ class MalformedForeignRefusalTest(unittest.TestCase):
         # refused list; the remaining unlisted shapes still refuse.
         base = ["--make", "-o", "out", "Main.hs"]
         for bad in ("-Wfoo", "-dppr-cols=abc",
-                    "-ddump-tc-trace", "-fexternal-interpreter",
+                    "-ddump-json", "-fexternal-interpreter",
                     "-package", "-package-db", "-ignore-dot-ghci"):
             argv = base + [bad] if bad != "-package" else base + [bad, "base"]
             with self.assertRaises(adapter.AdapterError, msg=bad):

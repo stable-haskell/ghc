@@ -388,7 +388,6 @@ class ClusterDrainNegativeTest(unittest.TestCase):
         # absent too: it forwards since batch6 and is covered by
         # ``test_pixel_cluster_drain_batch6_triad.py``.
         for argv in (["-o", "p", "M.hs", "-frefinement-level-hole-fits=2"],
-                     ["-o", "p", "M.hs", "-dppr-user-length=80"],
                      ["-o", "p", "M.hs", "-Werror=x-dangerous"],
                      ["-o", "p", "M.hs", "-fdiagnostics-color=auto"],
                      ["-o", "p", "M.hs", "-prof"],

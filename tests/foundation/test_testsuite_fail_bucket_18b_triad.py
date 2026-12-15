@@ -468,7 +468,7 @@ class AdapterFlagNegativeTest(unittest.TestCase):
                      ["--make", "-o", "prog", "-dstg-lint=1", "Foo.hs"],
                      ["--make", "-o", "prog", "-dcmm-lint-all", "Foo.hs"],
                      ["--make", "-o", "prog", "-dasm-lint", "Foo.hs"],
-                     ["--make", "-o", "prog", "-ddump-tc-trace",
+                     ["--make", "-o", "prog", "-ddump-json",
                       "Foo.hs"]):
             with self.subTest(argv=argv):
                 with self.assertRaises(adapter.AdapterError):

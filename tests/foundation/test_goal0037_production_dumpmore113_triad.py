@@ -43,7 +43,7 @@ class DumpMoreOptions(unittest.TestCase):
                 self.assertIn(f'"{flag}"', source)
 
     def test_negative_unsupported_and_malformed_dumps_refuse(self):
-        for flag in ("-ddump-cmm-from-stg", "-ddump-cmm", "-ddump-tc-trace",
+        for flag in ("-ddump-cmm-from-stg", "-ddump-cmm",
                      "-ddump-json", "-ddump-stg-from-core",
                      "-ddump-splices=out", "-ddump-rn-x"):
             with self.subTest(flag=flag), self.assertRaises(ValueError):

@@ -2025,6 +2025,21 @@ reductionDepthFlag a = case stripPrefix "-freduction-depth=" a of
          && all (\c -> '0' <= c && c <= '9') p
   Nothing -> False
 
+-- Note [flags8 pmcheck-models value flag]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned @Session.hs@ registers @-fmax-pmcheck-models@ as
+-- @intSuffix@ (@maxPmCheckModels@; zero disables model
+-- enumeration). Only the canonical @=@ spelling with a 1..9
+-- digit decimal payload rides (the adapter
+-- @_MAX_PMCHECK_MODELS_RE@ grammar); bare, signed, non-decimal
+-- and overlong payloads refuse fail-closed here and the pinned
+-- session's own @parseDynamicFlags@ applies the rest.
+maxPmCheckModelsFlag :: String -> Bool
+maxPmCheckModelsFlag a = case stripPrefix "-fmax-pmcheck-models=" a of
+  Just p -> not (null p) && length p <= 9
+         && all (\c -> '0' <= c && c <= '9') p
+  Nothing -> False
+
 -- Note [lflags205 numeric frontend operands]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The pinned @Session.hs@ registers @-dppr-cols@ and
@@ -2085,6 +2100,8 @@ numericOperandFlag :: String -> Bool
 numericOperandFlag a
   | Just p <- stripPrefix "-dppr-cols=" a = signedInt64Payload p
   | Just p <- stripPrefix "-dppr-cols" a = signedInt64Payload p
+  | Just p <- stripPrefix "-dppr-user-length=" a = signedInt64Payload p
+  | Just p <- stripPrefix "-dppr-user-length" a = signedInt64Payload p
   | Just p <- stripPrefix "-dunique-increment=" a = fullPeriodIncrement p
   | Just p <- stripPrefix "-dinitial-unique=" a = word64Payload p
   | otherwise = False
@@ -2133,6 +2150,18 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-fno-print-explicit-kinds"
                           , "-fdiagnostics-color=always"
                           , "-fdiagnostics-as-json", "-fno-diagnostics-as-json"
+                          , "-ffloat-in", "-fno-float-in"
+                          , "-fliberate-case", "-fno-liberate-case"
+                          , "-fstatic-argument-transformation"
+                          , "-fno-static-argument-transformation"
+                          , "-fcatch-nonexhaustive-cases"
+                          , "-fno-catch-nonexhaustive-cases"
+                          , "-no-haddock"
+                          , "-ddump-full-laziness", "-ddump-float-in"
+                          , "-ddump-liberate-case"
+                          , "-ddump-static-argument-transformation"
+                          , "-ddump-rn-trace", "-ddump-if-trace"
+                          , "-ddump-tc-trace"
                           , "-fdiagnostics-show-caret", "-fprint-explicit-kinds"
                           , "-fprint-typechecker-elaboration", "-fdefer-type-errors"
                           , "-fno-max-valid-hole-fits", "-fno-show-error-context"
@@ -2154,6 +2183,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-v0", "-v", "-v1", "-v2", "-v3", "-w" ]
               || refinementLevelFlag a
               || reductionDepthFlag a
+              || maxPmCheckModelsFlag a
               || numericOperandFlag a
               || isWarningFlag a
 #else

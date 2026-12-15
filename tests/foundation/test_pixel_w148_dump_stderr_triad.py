@@ -331,8 +331,7 @@ class DumpNegativeTest(unittest.TestCase):
     def test_unbounded_dumps_still_refused(self) -> None:
         # Unevidenced unbounded dump siblings stay refused at the
         # adapter (no silent drop, no forward).
-        for argv in (["-c", "-ddump-tc-trace", "T.hs"],
-                     ["-c", "-ddump-core-trace", "T.hs"]):
+        for argv in (["-c", "-ddump-core-trace", "T.hs"],):
             with self.subTest(argv=argv):
                 with self.assertRaises(Exception):
                     self.adapter.compile_arguments(list(argv))

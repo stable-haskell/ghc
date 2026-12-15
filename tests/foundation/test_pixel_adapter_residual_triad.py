@@ -55,10 +55,9 @@ Replay facts (pinned, store-level plus catalog replay):
   profiling (``-prof``), threaded RTS (``-threaded``),
   HPC coverage (``-fhpc``), driver/build-system surface (``-j0``,
   ``-working-dir``, ``-e``, ``-I``, ``-optc-*``), multi-pin dumps
-  (``-ddump-tc-trace`` pinned by seven existing triads,
-  ``-ddump-json`` pinned by two, ``-ddump-rn-trace`` /
-  ``-fwrite-if-simplified-core`` / ``-fno-break-points`` whose
-  only live rows stay refused on other grounds) and the
+  (``-ddump-json`` pinned by two; the rn/if/tc traces ride since
+  flags8; ``-fomit-yields`` / ``-fwrite-if-simplified-core`` pairs
+  inert on this backend, ``-fno-break-points`` co-blocked) and the
   whitespace-guarded ``-main-is`` driver probe.
 
 No verdict is weakened: admitted flags ride verbatim and
@@ -190,7 +189,6 @@ STILL_REFUSED = (
     # the positive/negative reduction-depth legs below)
     "-funbox-strict-fields",
     "-fregs-graph", "-floopification",
-    "-fmax-pmcheck-models=0",
     # native codegen/debug
     "-fasm", "-fPIC", "-g", "-g3",
     # execution model: profiling / threaded / coverage / interpreter
@@ -218,10 +216,13 @@ STILL_REFUSED = (
     "-frefinement-level-hole-fits=2",
     "-dunique-increment=-1", "-fppr-cols=1000",
     # multi-pin dumps (existing triad pins hold)
-    "-ddump-tc-trace", "-ddump-json", "-ddump-rn-trace",
+    "-ddump-json",
     # co-blocked interpreter-adjacent spellings (only live rows stay
-    # refused on interpreter/package grounds)
-    "-fwrite-if-simplified-core", "-fno-break-points",
+    # refused on interpreter/package grounds); inert pairs below
+    # stay refused with them (see flags8 triad)
+    "-fno-break-points",
+    "-fomit-yields", "-fno-omit-yields",
+    "-fwrite-if-simplified-core", "-fno-write-if-simplified-core",
     # driver/build-system surface
     "-j0", "-e",
     # typo probe (loud frontend error, never an adapter blessing)
@@ -596,7 +597,7 @@ class ResidualFailClosedTest(unittest.TestCase):
 
     def test_multi_pin_dumps_still_refuse(self):
         adapter = _current_adapter()
-        for flag in ("-ddump-tc-trace", "-ddump-json", "-ddump-rn-trace"):
+        for flag in ("-ddump-json",):
             with self.subTest(flag=flag):
                 with self.assertRaisesRegex(adapter.AdapterError,
                                             "unsupported"):

@@ -1084,9 +1084,9 @@ _OUTPUT_NORMALIZATION_FLAGS = (
 # pinned frontend emits them byte-identically to stock; the pipeline
 # forwards stage output verbatim and still refuses loudly past the
 # output cap, so no dump is ever silently truncated. Unevidenced
-# unbounded dumps (``-ddump-tc-trace``, ...) stay refused -- see
-# ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``
-# (``-ddump-simpl`` rides since batch5 as the evidenced dump).
+# unbounded dumps stay refused (``-ddump-simpl`` rides since batch5
+# as the evidenced dump; the traces ride since flags8 under the
+# same cap -- see Note [Adapter flags8 simplifier dumps and traces]).
 _ORACLE_DUMP_FLAGS = ("-ddump-splices", "-ddump-deriv", "-ddump-tc")
 
 # Diagnostic-behavior toggles the cluster's goldens are recorded under:
@@ -1475,6 +1475,15 @@ _PINNED_FRONTEND_TOGGLES = (
     "-fkeep-auto-rules", "-fno-keep-auto-rules",
     "-fignore-interface-pragmas",
     "-fno-diagnostics-as-json",
+    # Flags8 Core-pipeline toggles acting before the JSTG handoff.
+    # ``-fomit-yields`` (only consumed by StgToCmm, bypassed by
+    # capture) and ``-fwrite-if-simplified-core`` (only writes
+    # iface-embedded core to scratch) are inert here and stay
+    # refused in both polarities. Exact spellings only.
+    "-ffloat-in", "-fliberate-case",
+    "-fstatic-argument-transformation",
+    "-fno-static-argument-transformation",
+    "-fcatch-nonexhaustive-cases", "-fno-catch-nonexhaustive-cases",
 )
 
 # Note [Adapter reduction-depth value flag]
@@ -1487,6 +1496,35 @@ _PINNED_FRONTEND_TOGGLES = (
 # non-decimal and overlong payloads refuse fail-closed here, and
 # the pinned frontend remains the loud validator of the payload.
 _REDUCTION_DEPTH_RE = re.compile(r"-freduction-depth=[0-9]{1,9}")
+
+# Note [Adapter flags8 value flags]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pinned Session.hs registers ``-fmax-pmcheck-models`` as
+# ``intSuffix`` (``maxPmCheckModels``; ``0`` disables model
+# enumeration in pattern-match checking): only the 1..9 digit
+# ``=`` grammar rides, mirroring ``_REDUCTION_DEPTH_RE``. Bare,
+# signed, non-decimal and overlong payloads refuse fail-closed.
+# ``-dppr-user-length`` is the ``intSuffix`` sibling of the riding
+# ``-dppr-cols`` width flag (``pprUserLength``): the ``=``-joined
+# and bare-joined spellings ride, payload a signed Int64 decimal
+# (the bound the production door and GhcdMain enforce). Bare,
+# empty, signed-only, non-decimal, whitespace and out-of-range
+# payloads refuse here. The space-separated form stays refused.
+_MAX_PMCHECK_MODELS_RE = re.compile(r"-fmax-pmcheck-models=[0-9]{1,9}")
+_DPPR_USER_LENGTH_RE = re.compile(
+    r"-dppr-user-length=?([+-]?)([0-9]+)")
+
+
+def _dppr_user_length_flag(arg: str) -> bool:
+    m = _DPPR_USER_LENGTH_RE.fullmatch(arg)
+    if m is None:
+        return False
+    # Match GhcdMain.signedInt64Payload without converting unbounded
+    # strings to Python integers, including long runs of leading zeros.
+    bound = "9223372036854775808" if m.group(1) == "-" else "9223372036854775807"
+    digits = m.group(2).lstrip("0")
+    return (len(digits), digits) <= (len(bound), bound)
+
 
 # Demand/arity optimizer spellings evidenced by live upstream
 # ``all.T`` rows (see Note [Adapter demand/arity optimizer toggles]):
@@ -1674,14 +1712,14 @@ _DUMP_CONTROL_FLAGS = (
 # same way (ordinary ``make_ord_flag`` dumps in ``Session.hs`` the
 # pinned frontend validates loudly): ``-ddump-exitify`` (three rows)
 # and ``-ddump-dmdanal`` (three rows).
-# Still-unevidenced or multi-pin dumps (``-ddump-tc-trace`` -- pinned
-# closed by seven existing triad legs -- ``-ddump-json`` -- pinned
-# closed by two -- plus ``-ddump-rn-trace`` / ``-ddump-if-trace``,
-# whose only live rows stay refused on the ``--backpack`` lane;
-# ``-ddump-worker-wrapper``, ``-ddump-dmd-signatures``,
-# ``-ddump-cpr-signatures``, ``-ddump-spec-constr``, ``-ddump-cse``
-# and ``-ddump-stg-from-core`` singletons stay refused for future
-# batches) stay refused.
+# Still-unevidenced or multi-pin dumps (``-ddump-json`` -- pinned
+# closed by two -- ``-ddump-worker-wrapper``,
+# ``-ddump-dmd-signatures``, ``-ddump-cpr-signatures``,
+# ``-ddump-spec-constr``, ``-ddump-cse`` and ``-ddump-stg-from-core``
+# singletons stay refused for future batches) stay refused. The
+# rename/interface/typecheck traces and the four simplifier dumps
+# ride since flags8 (see Note [Adapter flags8 simplifier dumps and
+# traces] below).
 _UNBOUNDED_DUMP_FLAGS = (
     "-ddump-simpl",
     "-ddump-types", "-ddump-rule-firings", "-ddump-rules",
@@ -1690,6 +1728,26 @@ _UNBOUNDED_DUMP_FLAGS = (
     "-ddump-rn", "-ddump-rn-ast", "-ddump-tc-ast",
     "-ddump-rule-rewrites", "-ddump-cmm-from-stg",
     "-ddump-exitify", "-ddump-dmdanal",
+)
+
+# Note [Adapter flags8 simplifier dumps and traces]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Ordinary ``make_ord_flag`` dump spellings in pinned Session.hs
+# the frontend validates loudly: the four simplifier dumps the
+# ``grep_errmsg`` rows record (full laziness, float-in, liberate
+# case, static argument transformation) and the rename/interface/
+# typecheck traces. Traces ride the same budget as the riding
+# dumps above: the pipeline forwards stage output verbatim and
+# refuses loudly past the output cap, so no trace is ever silently
+# truncated. ``-ddump-json`` stays refused beside them: pinned
+# Session.hs registers it via ``make_dep_flag`` (deprecated in
+# favour of the riding ``-fdiagnostics-as-json``), so verbatim
+# forwarding would add the pinned deprecation warning to stderr
+# the recorded goldens do not carry.
+_FLAGS8_DUMP_FLAGS = (
+    "-ddump-full-laziness", "-ddump-float-in", "-ddump-liberate-case",
+    "-ddump-static-argument-transformation",
+    "-ddump-rn-trace", "-ddump-if-trace", "-ddump-tc-trace",
 )
 
 # C-source lane marker: upstream ``testlib.simple_build`` appends
@@ -2113,9 +2171,11 @@ _CPP_FLAGS = ("-cpp",)
 # (``scripts/ghc_jvm.py`` ``_FRONTEND_BOOL_FLAGS``, grounded in the
 # pinned GHC flag table) already forwards it as a boolean flag, so
 # this seam forwards it verbatim for parity. The negated spelling
-# (``-no-haddock``) has no live row and stays refused: exact spelling
-# only, no polarity escape.
-_HADDOCK_FLAGS = ("-haddock",)
+# (``-no-haddock``, pinned Session.hs ``unSetGeneralFlag
+# Opt_Haddock``) rides beside it since the flags8 drain: the live
+# row carries ``-haddock -no-haddock`` (last wins, in argv order).
+# Exact spellings only, no polarity escape beyond the pair.
+_HADDOCK_FLAGS = ("-haddock", "-no-haddock")
 
 # Exact source-path rendering spelling evidenced by job-0119
 # (``temurin-jar/normal``: 19 rows carry ``-fhide-source-paths`` in
@@ -3081,8 +3141,8 @@ def compile_arguments(argv: list[str],
     Note [W294 per-test parallelism on the --make lane]; ``-j0``
     and off-lane spellings keep refusing).
     Deliberately no generic namespace escape: spelling variants such
-    as ``-dcore-lint=yes``, still-unevidenced unbounded dumps
-    (``-ddump-tc-trace``, ...), the interpreter toggle
+    as ``-dcore-lint=yes``, still-unevidenced unbounded dumps,
+    the interpreter toggle
     (``-fexternal-interpreter``) and neighboring unlisted ``-f``
     toggles (``-fshow-valid-hole-fits``, ``-fno-distinct-constructor-tables``,
     ``-fno-regs-graph``, ``-fno-loopification``,
@@ -3326,6 +3386,8 @@ def compile_arguments(argv: list[str],
                 or _MAX_RELEVANT_BINDS_RE.fullmatch(arg) is not None \
                 or arg in _PINNED_FRONTEND_TOGGLES \
                 or _REDUCTION_DEPTH_RE.fullmatch(arg) is not None \
+                or _MAX_PMCHECK_MODELS_RE.fullmatch(arg) is not None \
+                or _dppr_user_length_flag(arg) \
                 or _REFINEMENT_LEVEL_RE.fullmatch(arg) is not None:
             # See Note [Pixel adapter flag classification].
             forwarded.append(arg)
@@ -3487,6 +3549,11 @@ def compile_arguments(argv: list[str],
             forwarded.append(arg)  # exact dump-control spelling; real GHC validates
         elif arg in _UNBOUNDED_DUMP_FLAGS:
             forwarded.append(arg)  # exact simpl-dump spelling; honest golden compare
+        elif arg in _FLAGS8_DUMP_FLAGS:
+            # See Note [Adapter flags8 simplifier dumps and traces]:
+            # exact dump/trace spellings; the pinned frontend
+            # validates each loudly.
+            forwarded.append(arg)
         elif arg in _NO_HS_MAIN_FLAGS:
             no_hs_main_seen = True
             forwarded.append(arg)  # exact C-source lane marker; pinned CLI owns link

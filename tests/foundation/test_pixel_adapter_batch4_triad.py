@@ -90,7 +90,7 @@ pairs admitted lint with the still-closed ``-package base``
 (``-package ghc`` rides since ``3e2a6a3c6`` -- see the w147
 pkgflags triad);
 ``simplCore:T18649`` pairs admitted ``-O`` with the still-closed
-``-ddump-tc-trace`` sibling (its exact ``-ddump-rules`` argv now
+``-ddump-json`` sibling (its exact ``-ddump-rules`` argv now
 forwards -- see the job-0119 triad); ``driver:json_warn`` pairs
 admitted ``-Wunused-matches`` and the valid custom ``-Wx-partial``
 with the still-closed ``-Werror=x-dangerous`` payload
@@ -438,10 +438,10 @@ class Batch4NegativeTest(unittest.TestCase):
             ["-c", "T23864.hs", "-O", "-dcore-lint",
              "-package", "base", "-Wno-gadt-mono-local-binds"],
             # simplCore:T18649: admitted -O/-Wno- name beside the
-            # still-closed -ddump-tc-trace sibling (T18649's exact
+            # still-closed -ddump-json sibling (T18649's exact
             # -ddump-rules argv now forwards -- see the job-0119
             # triad -- so this leg uses the still-closed dump).
-            ["-c", "T18649.hs", "-O", "-ddump-tc-trace",
+            ["-c", "T18649.hs", "-O", "-ddump-json",
              "-Wno-simplifiable-class-constraints"],
             # driver:json_warn: admitted -Wunused-matches and
             # valid custom -Wx-partial (riding since 3e2a6a3c6)

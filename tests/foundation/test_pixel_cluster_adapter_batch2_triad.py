@@ -347,8 +347,6 @@ class ClusterAdapterNegativeTest(unittest.TestCase):
                      ["-o", "p", "M.hs", "-fexternal-interpreter"],
                      ["-o", "p", "M.hs", "-threaded"],
                      ["-o", "p", "M.hs", "-prof"],
-                     ["-o", "p", "M.hs", "-no-haddock"],
-                     ["-o", "p", "M.hs", "-ddump-tc-trace"],
                      ["-o", "p", "M.hs", "-Wfoo"],
                      ["-o", "p", "M.hs", "-O3"],
                      ["-o", "p", "M.hs", "-static"],

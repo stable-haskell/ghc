@@ -84,9 +84,9 @@ grammar, ``-ddump-simpl`` combines with the suppression flags, the
 present, and the mega-combine of old and new shapes forwards.
 
 Negative (-) legs: mixed admitted+refused invocations still refuse
-(new flags beside closed ``-M`` / ``-ddump-tc-trace`` /
+(new flags beside closed ``-M`` / ``-ddump-json`` /
 ``--backpack``; ``-ddump-rules`` now rides -- see the job-0119
-triad -- so that leg uses the still-closed ``-ddump-tc-trace``
+triad -- so that leg uses the still-closed ``-ddump-json``
 sibling); ``-M``, ``.cmm``+``-no-hs-main``+``-outputdir``
 (T9050 shape), ``--backpack``+``-outputdir``, bare ``-i``,
 ``-ignore-dot-ghci``, unevidenced dumps, neighbor payloads and
@@ -435,11 +435,11 @@ class Batch5NegativeTest(unittest.TestCase):
             ["--make", "-o", "M", "M", "-O0", "-no-hs-main",
              "--backpack", "-outputdir", "M.out"],
             # New -i dir beside closed unevidenced dump.
-            ["-c", "M.hs", "-O0", "-iT17045", "-ddump-tc-trace"],
+            ["-c", "M.hs", "-O0", "-iT17045", "-ddump-json"],
             # New -ddump-simpl beside the still-closed
-            # -ddump-tc-trace sibling (-ddump-rules now rides -- see
+            # -ddump-json sibling (-ddump-rules now rides -- see
             # the job-0119 triad).
-            ["-c", "M.hs", "-O0", "-ddump-simpl", "-ddump-tc-trace"],
+            ["-c", "M.hs", "-O0", "-ddump-simpl", "-ddump-json"],
             # New rendering spellings beside closed payload.
             ["-c", "M.hs", "-O0", "-fshow-warning-groups",
              "-Werror=x-dangerous"],
