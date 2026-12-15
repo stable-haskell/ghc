@@ -52,7 +52,8 @@ MAKE_BIN="${MAKE_BIN:-make}"
 ORIG_ARGS=("$@")
 
 VARIANT="" WAY="" OUT_DIR="" PREFIX=".build" INSTALL_PREFIX="" SNAPSHOT_FROM=""
-DAEMON_MODE="on" DRY_RUN=0 TIMEOUT_S=21600 SHARD=""
+DAEMON_MODE="on" DRY_RUN=0 TIMEOUT_S=21600 SHARD="" THREADS_FLAG=""
+EXTRA_ARGS=()
 REPO_SYNC_BUNDLE="${REPO_SYNC_BUNDLE:-}" ALLOW_RAW_SRC_SYMLINK=0
 
 PIXEL_VARIANTS="temurin-jar graal-jar stock stock-stable-ghc ghc-ng-ncg ghc-ng-llvm"
@@ -64,6 +65,7 @@ usage: pixel_remote_bootstrap.sh --variant <v> --way <w> [--out-dir DIR] [--pref
   variant: temurin-jar | graal-jar | stock | stock-stable-ghc | ghc-ng-ncg | ghc-ng-llvm
   way:     normal | opt | optasm | optllvm | O1 | O2 | prof | profasm | profthreaded | threaded1 | threaded2 | threaded2_O2 | ghci | ghci-opt
   shard:   optional K/N (1-based, 1 <= K <= N) forwarded as `-- --shard K/N` to pixel.sh for 3-Mac sharded sweeps; heap defaults to JAVA_TOOL_OPTIONS=-Xmx4g
+  threads: sharded runs forward `--threads N` (default 6; $PIXEL_THREADS/$THREADS/--threads override, caller `--threads` in trailing `--` args wins)
   defaults: --prefix .build, --install-prefix /private/tmp/ghc-jvm-install-<variant>-<way>.<unique>, --timeout-s 21600 (6h cap), daemon ON (ghcd speedup)
   host-agnostic: --snapshot-from defaults to the first /private/tmp/d{3,4,5}-boot-snap carrying validation-receipt.json + bootlib.index.json;
     the checkout defaults to the first live /private/tmp/jvm-ghc-d{3,4,5}-clean (or /tmp/...) repo; ${PREFIX}/frontend auto-links to the newest /nix/store/*-ghc-jvm-frontend-0.1
@@ -96,6 +98,14 @@ while [[ $# -gt 0 ]]; do
     --shard)
       [[ -n "${2:-}" ]] || fail "--shard needs a K/N value (got empty; want K/N, e.g. 1/3)"
       SHARD="${2}"; shift 2 ;;
+    --threads)
+      [[ -n "${2:-}" ]] || fail "--threads needs a positive integer value"
+      THREADS_FLAG="${2}"; shift 2 ;;
+    --threads=*)
+      THREADS_FLAG="${1#--threads=}"; shift ;;
+    --)
+      shift
+      while [[ $# -gt 0 ]]; do EXTRA_ARGS+=("$1"); shift; done ;;
     --help | -h) usage ;;
     --*) fail "unknown flag '$1'" ;;
     *) fail "unexpected argument '$1'" ;;
@@ -136,6 +146,40 @@ if [[ -n "${SHARD}" ]]; then
   fi
   SHARD="${_shard_k}/${_shard_n}"
   unset _shard_k _shard_n
+fi
+
+# ---- Sharded --threads default (6) ----
+# Precedence: trailing `-- --threads` (caller extra args, forwarded
+# verbatim) > --threads flag > $PIXEL_THREADS > $THREADS > 6.  The
+# default is forwarded only for sharded runs; an explicit --threads
+# flag forwards either way.  Resolved value must be an integer >= 1.
+EXTRA_HAS_THREADS=0
+for _extra in "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"; do
+  case "${_extra}" in
+    --threads | --threads=*) EXTRA_HAS_THREADS=1 ;;
+  esac
+done
+unset _extra
+PIXEL_THREADS_EFFECTIVE=""
+if [[ "${EXTRA_HAS_THREADS}" -eq 0 ]]; then
+  _threads_raw="${THREADS_FLAG:-${PIXEL_THREADS:-${THREADS:-}}}"
+  if [[ -n "${_threads_raw}" || -n "${SHARD}" ]]; then
+    [[ -n "${_threads_raw}" ]] || _threads_raw=6
+    case "${_threads_raw}" in
+      '' | *[!0-9]* | 0* | 00*)
+        # Leading-zero forms like 06 are also refused here only via
+        # the 0* arm when the value is exactly not a plain positive;
+        # fall through to the numeric check below for 06-style input.
+        if [[ "${_threads_raw}" =~ ^0*[1-9][0-9]*$ ]]; then
+          PIXEL_THREADS_EFFECTIVE="$((10#${_threads_raw}))"
+        else
+          fail "--threads must be a positive integer >= 1 (got '${_threads_raw}')"
+        fi ;;
+      *)
+        PIXEL_THREADS_EFFECTIVE="$((10#${_threads_raw}))" ;;
+    esac
+    unset _threads_raw
+  fi
 fi
 
 # ---- INV-COMP-008: stale-daemon refusal; bootstrap NEVER signals ----
@@ -1405,14 +1449,34 @@ GITREV="$(git rev-parse HEAD 2>/dev/null || true)"
 [[ -n "${GITREV}" ]] || fail "cannot read git HEAD for the pixel.sh @<gitrev> freshness guard"
 PIXEL_ARGS=("${PIXEL_SH}" "${VARIANT}@${GITREV}" "${WAY}" --out-dir "${OUT_DIR}")
 PIXEL_CMD="env -u PYTHONPATH nix develop --offline --command ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
+# Passthrough suffix after `--`: shard, then --threads (sharded default
+# 6 / explicit flag; never duplicated when caller extra args carry it),
+# then caller trailing `--` args verbatim.
+PIXEL_PASSTHROUGH=()
+PIXEL_PASSTHROUGH_TEXT=""
 if [[ -n "${SHARD}" ]]; then
-  PIXEL_ARGS+=(-- --shard "${SHARD}")
-  PIXEL_CMD="${PIXEL_CMD} -- --shard ${SHARD}"
+  PIXEL_PASSTHROUGH+=(--shard "${SHARD}")
+  PIXEL_PASSTHROUGH_TEXT=" --shard ${SHARD}"
+fi
+if [[ ( -n "${SHARD}" || -n "${THREADS_FLAG}" ) && -n "${PIXEL_THREADS_EFFECTIVE}" ]]; then
+  PIXEL_PASSTHROUGH+=(--threads "${PIXEL_THREADS_EFFECTIVE}")
+  PIXEL_PASSTHROUGH_TEXT="${PIXEL_PASSTHROUGH_TEXT} --threads ${PIXEL_THREADS_EFFECTIVE}"
+fi
+if [[ "${#EXTRA_ARGS[@]}" -gt 0 ]]; then
+  PIXEL_PASSTHROUGH+=("${EXTRA_ARGS[@]}")
+  for _extra in "${EXTRA_ARGS[@]}"; do
+    PIXEL_PASSTHROUGH_TEXT="${PIXEL_PASSTHROUGH_TEXT} ${_extra}"
+  done
+  unset _extra
+fi
+if [[ "${#PIXEL_PASSTHROUGH[@]}" -gt 0 ]]; then
+  PIXEL_ARGS+=(-- "${PIXEL_PASSTHROUGH[@]}")
+  PIXEL_CMD="${PIXEL_CMD} --${PIXEL_PASSTHROUGH_TEXT}"
 fi
 if [[ "${VARIANT}" == "graal-jar" && -n "${GRAAL_JDK_FOUND:-}" && -z "${IN_NIX_SHELL:-}" ]]; then
   PIXEL_CMD="env -u PYTHONPATH nix develop --offline --command bash -c 'export JAVA_HOME=\"${GRAAL_JDK_FOUND}\"; export MAKE=\"${MAKE}\"; case \":\$PATH:\" in *\":${GRAAL_JDK_FOUND}/bin:\"*) ;; *) export PATH=\"${GRAAL_JDK_FOUND}/bin:\$PATH\" ;; esac; exec \"\$@\"' -- ${PIXEL_SH} ${VARIANT}@${GITREV} ${WAY} --out-dir ${OUT_DIR}"
-  if [[ -n "${SHARD}" ]]; then
-    PIXEL_CMD="${PIXEL_CMD} -- --shard ${SHARD}"
+  if [[ "${#PIXEL_PASSTHROUGH[@]}" -gt 0 ]]; then
+    PIXEL_CMD="${PIXEL_CMD} --${PIXEL_PASSTHROUGH_TEXT}"
   fi
 fi
 
@@ -1469,6 +1533,7 @@ TIMEOUT_S=${TIMEOUT_S}
 TIMEOUT_BIN=${TIMEOUT_BIN:-<none>}
 MAKE=${MAKE:-<none>}
 SHARD=${SHARD:-<none>}
+PIXEL_THREADS=${PIXEL_THREADS_EFFECTIVE:-<none>}
 BOOT_EPOCH=${BOOT_EPOCH:-<none>}
 BOOT_EPOCH_STATE=${BOOT_EPOCH_STATE}
 BOOT_EPOCH_CACHED=${BOOT_EPOCH_CACHED:-<none>}

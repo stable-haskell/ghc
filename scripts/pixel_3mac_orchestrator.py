@@ -14,7 +14,8 @@ One entrypoint for sharded Pixel campaigns across exactly three Macs::
 ``scripts/remote_queue.py``.  Every remote job runs inside the hermetic
 ``.#pixel-runner`` devShell with the ``ResidentSourceWorker`` compile
 pool heap-bounded by ``-Xmx4g`` (via ``JAVA_TOOL_OPTIONS``) and carries
-``--shard k/3`` through ``scripts/pixel.sh``.
+``--shard k/3 --threads 6`` (``PIXEL_THREADS``/``THREADS``/``--threads``
+override) through ``scripts/pixel.sh``.
 
 ``collect`` pulls the three shard ``junit.xml`` files via
 ``scripts/remote_ssh.sh``, validates non-empty shard completeness
@@ -68,6 +69,9 @@ N_SHARDS = 3
 #: JVM on every shard.  Applied via ``JAVA_TOOL_OPTIONS`` so it covers
 #: the worker JVM however the adapter pool spawns it.
 WORKER_XMX = "-Xmx4g"
+
+#: Default driver threads per shard (mirrors pixel_remote_bootstrap.sh).
+DEFAULT_SHARD_THREADS = 6
 
 #: Resident compile-pool entry point warmed inside every shard job.
 RESIDENT_WORKER_MAIN = "ghcjvm.compiler.driver.ResidentSourceWorker"
@@ -191,12 +195,27 @@ def check_tree_clean(allow_dirty: bool) -> None:
              "override); refusing a non-clean delta bundle")
 
 
+def resolve_shard_threads(explicit=None, env=None) -> int:
+    """Shard ``--threads``: explicit > PIXEL_THREADS > THREADS > 6, fail-closed."""
+    env = os.environ if env is None else env
+    raw = explicit
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        raw = env.get("PIXEL_THREADS") or env.get("THREADS") or DEFAULT_SHARD_THREADS
+    try:
+        value = int(str(raw).strip(), 10)
+    except (TypeError, ValueError):
+        fail("refusing: --threads %r is not a positive integer" % (raw,))
+    if value < 1:
+        fail("refusing: --threads %r must be >= 1" % (raw,))
+    return value
+
+
 def build_remote_cmd(target: str, way: str, rev: str, k: int,
-                     remote_dir: str) -> str:
+                     remote_dir: str, threads=None) -> str:
     """Remote shell command for shard ``k`` (single-quoted, queue-ready).
 
     Runs ``scripts/pixel.sh`` inside ``.#pixel-runner`` with
-    ``--shard k/3``; ``JAVA_TOOL_OPTIONS=-Xmx4g`` heap-bounds the
+    ``--shard k/3 --threads N``; ``JAVA_TOOL_OPTIONS=-Xmx4g`` heap-bounds the
     ``ResidentSourceWorker`` pool JVM.  All three markers
     (``.#pixel-runner``, ``ResidentSourceWorker``, ``-Xmx4g``) are load
     bearing: the queue preflight lints the command text, and the
@@ -208,9 +227,9 @@ def build_remote_cmd(target: str, way: str, rev: str, k: int,
     inner = (
         "export JAVA_TOOL_OPTIONS=\"%s\"; "
         "echo warming %s; "
-        "./scripts/pixel.sh %s@%s %s --out-dir %s -- --shard %d/%d"
+        "./scripts/pixel.sh %s@%s %s --out-dir %s -- --shard %d/%d --threads %d"
         % (WORKER_XMX, RESIDENT_WORKER_MAIN, target, rev, way,
-           out_dir, k, N_SHARDS))
+           out_dir, k, N_SHARDS, resolve_shard_threads(threads)))
     return ("nix develop --ignore-environment .#pixel-runner --command "
             "bash -lc %s" % shlex.quote(inner))
 
@@ -405,7 +424,8 @@ def cmd_dispatch(args) -> int:
     plans = []
     for k, host in enumerate(hosts, start=1):
         label = shard_label(args.target, args.way, k, rev)
-        cmd = build_remote_cmd(args.target, args.way, rev, k, remote_dir)
+        cmd = build_remote_cmd(args.target, args.way, rev, k, remote_dir,
+                               threads=getattr(args, "threads", None))
         enqueue = build_enqueue_argv(label, host, cmd, args.priority,
                                      args.timeout_s)
         sync = build_sync_argv(host, remote_dir)
@@ -560,6 +580,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="skip the rsync step (reuse a prior sync)")
     d.add_argument("--allow-dirty", action="store_true",
                    help="bundle despite a dirty tree (default: refuse)")
+    d.add_argument("--threads", default=None,
+                   help="driver threads per shard (default: "
+                        "$PIXEL_THREADS/$THREADS or 6)")
     d.set_defaults(func=cmd_dispatch)
 
     c = sub.add_parser("collect", parents=[parent],

@@ -317,6 +317,14 @@ _SHARD_SUMMARY_METRICS = (
     ("fragile tests", "fragile tests"),
 )
 
+# Note [Exact shard-summary metric match]: "3 unexpected passes"
+# endswith "expected passes", so suffix matching + break steals the
+# unexpected counters (non-digit prefix, then skipped).  Require an
+# exact "<digits> <suffix>" fullmatch per metric instead.
+_SHARD_SUMMARY_PATTERNS = tuple(
+    (key, re.compile(r"(\d+)\s+" + re.escape(suffix)))
+    for key, suffix in _SHARD_SUMMARY_METRICS)
+
 
 def merge_shard_summaries(shard_summary_paths: List[Path],
                           out_path: Path) -> bool:
@@ -347,12 +355,11 @@ def merge_shard_summaries(shard_summary_paths: List[Path],
             s = ln.strip()
             if s.endswith(":"):
                 break
-            for key, suffix in _SHARD_SUMMARY_METRICS:
-                if s.endswith(suffix):
-                    num = s[:-len(suffix)].strip()
-                    if num.isdigit():
-                        totals[key] += int(num)
-                        matched_any = True
+            for key, pattern in _SHARD_SUMMARY_PATTERNS:
+                match = pattern.fullmatch(s)
+                if match:
+                    totals[key] += int(match.group(1))
+                    matched_any = True
                     break
         if not matched_any:
             return False
