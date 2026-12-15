@@ -1418,6 +1418,11 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # ghc-experimental-9.1400.0
     ("GHC.TypeLits.Experimental.jstg.json", "ghc-experimental-9.1400.0", "libraries/ghc-experimental/src", "GHC.TypeLits.Experimental"),
     ("GHC.TypeNats.Experimental.jstg.json", "ghc-experimental-9.1400.0", "libraries/ghc-experimental/src", "GHC.TypeNats.Experimental"),
+    # GHC.Stack.Annotation.Experimental (w299): ann_frame001..004
+    # refused `unknown import (ghc-experimental-9.1400.0,
+    # GHC.Stack.Annotation.Experimental, ...) in precompiled archive`.
+    # Imports GHC.Internal.Stack.Annotation (boot 207) + base facades.
+    ("GHC.Stack.Annotation.Experimental.jstg.json", "ghc-experimental-9.1400.0", "libraries/ghc-experimental/src", "GHC.Stack.Annotation.Experimental"),
     # ghc-compact-0.1.0.0 (extra stock-testsuite bindings): the 207-document
     # boot snapshot is Hello-closure derived and ships no Compact support, so
     # rts/ compact programs (compact + isByteArrayPinned# observers) fail link
@@ -1447,6 +1452,8 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("GHC.Internal.TH.Lift.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.TH.Lift"),
     ("GHC.Internal.TH.Quote.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.TH.Quote"),
     ("GHC.Internal.TH.Lib.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.TH.Lib"),
+    # T13896 and T24265 import response-file parsing from ghc-internal.
+    ("GHC.Internal.ResponseFile.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.ResponseFile"),
     # ghc-boot-9.14 (in-tree batch)
     ("ghc-boot-9.14_GHC.Utils.Encoding.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Utils.Encoding"),
     ("ghc-boot-9.14_GHC.Utils.Encoding.UTF8.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Utils.Encoding.UTF8"),
@@ -1810,10 +1817,8 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # the `clock_gettime`/`clock_getres` foreign imports stay foreign
     # calls in the emitted JSTG. `CTimeval` is SystemTime's
     # no-`clock_gettime` CPP sibling, specced for the full unit
-    # closure. Still excluded, and transitively excluded:
-    # Clock.TAI, LocalTime.Internal.Foreign/ZonedTime, the
-    # Data.Time/Data.Time.Clock/Data.Time.Format umbrellas (they pull
-    # every excluded module above).
+    # closure. Still excluded: the Format/umbrella/TAI/
+    # LocalTime completion modules (see UTCDiff note below).
     ("time-1.15_Data.Format.jstg.json", "time-1.15", "libraries/time", "Data.Format"),
     ("time-1.15_Data.Time.Calendar.CalendarDiffDays.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.CalendarDiffDays"),
     ("time-1.15_Data.Time.Calendar.Days.jstg.json", "time-1.15", "libraries/time", "Data.Time.Calendar.Days"),
@@ -1845,6 +1850,8 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("time-1.15_Data.Time.Format.Parse.Class.jstg.json", "time-1.15", "libraries/time", "Data.Time.Format.Parse.Class"),
     ("time-1.15_Data.Time.LocalTime.Internal.TimeOfDay.jstg.json", "time-1.15", "libraries/time", "Data.Time.LocalTime.Internal.TimeOfDay"),
     ("time-1.15_Data.Time.LocalTime.Internal.TimeZone.jstg.json", "time-1.15", "libraries/time", "Data.Time.LocalTime.Internal.TimeZone"),
+    # ThreadDelay001 and fileStatus import diffUTCTime.
+    ("time-1.15_Data.Time.Clock.Internal.UTCDiff.jstg.json", "time-1.15", "libraries/time", "Data.Time.Clock.Internal.UTCDiff"),
     # directory-1.3.10.0 (out-of-tree batch, W268-03 completed): every
     # POSIX library module in the pinned tarball. `.hsc` modules
     # (Posix, C_utimensat) resolve via `_oot_module_source` and their
