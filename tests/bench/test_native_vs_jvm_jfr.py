@@ -303,7 +303,7 @@ class MaybeJfrRerunTests(unittest.TestCase):
 
         with (
             mock.patch.object(runner.shutil, "which", return_value="/usr/bin/jfr"),
-            mock.patch.object(runner.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(runner, "_run_in_process_group", side_effect=fake_run),
         ):
             runner.maybe_jfr_rerun(
                 cell_summary=cell_summary, program=program,
