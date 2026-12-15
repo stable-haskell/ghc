@@ -16,6 +16,13 @@ runtime (`jvm/rts/src/`), in one of two toolchain modes:
   (``native-hs/{driver,codegen,ghcd,mstg,jstg,clr,llvm,wasmgc,declscc}``;
   missing sparse trees contribute nothing) plus
   ``jvm/rts/src/**/*.java`` and ``jvm/validator/src/**/*.java``,
+  plus the production boot recipe actually present
+  (``scripts/production_boot_docs.sh``,
+  ``scripts/production_boot_modules.txt``) and the
+  testsuite-closure builder (``scripts/build_testsuite_closure.py``,
+  producer of the stamped ``testsuite-closure`` cache) -- absent
+  recipe files (sparse fixtures) contribute nothing, so their
+  digests are unchanged; legacy mode never includes them --
   framed with a ``unified-toolchain-v3`` sentinel entry that also
   carries the ``ghc-jvm-link/3`` cache epoch (INV-COMP-008). The
   sentinel (and the disjoint source set) domain-separates unified
@@ -99,6 +106,18 @@ UNIFIED_COMPILER_SOURCE_DIRS = (
     Path("native-hs/declscc"),
 )
 SOURCE_DIRS = (LEGACY_COMPILER_SOURCE_DIR, RTS_SOURCE_DIR)
+# Production boot recipe (.1): the docs generator and its tracked
+# 207-module inventory decide what the boot archive contains, and
+# build_testsuite_closure.py produces the testsuite-closure cache
+# this stamp guards (its ghc-internal recipe is the one
+# production_boot_docs.sh mirrors). Unified mode only, present-only:
+# absent files (sparse fixtures) contribute nothing and keep the
+# historical digest; legacy mode ignores them entirely.
+BOOT_RECIPE_FILES = (
+    Path("scripts/production_boot_docs.sh"),
+    Path("scripts/production_boot_modules.txt"),
+    Path("scripts/build_testsuite_closure.py"),
+)
 # INV-COMP-008 cache epoch: the ghc-jvm-link format version every
 # stamp/manifest under the unified toolchain is bound to. Bump here
 # (in the existing sentinel, hence in both existing stamp keys)
@@ -174,6 +193,26 @@ def _collect_unified_sources(root: Path) -> tuple[list[tuple[str, bytes]], bool]
         entries.extend(hs)
         entries.extend(_collect_files(root, rel_dir, ".cabal"))
     return entries, has_hs
+
+
+def _collect_recipe_files(root: Path) -> list[tuple[str, bytes]]:
+    """Present-only ``BOOT_RECIPE_FILES`` entries (absent = no entry).
+
+    A recipe path that exists but is not a regular file fails closed
+    instead of silently dropping out of the fingerprint.
+    """
+    entries: list[tuple[str, bytes]] = []
+    for rel in BOOT_RECIPE_FILES:
+        path = root / rel
+        if not path.exists():
+            continue
+        if not path.is_file():
+            raise StampError(f"boot recipe path {path} is not a regular file")
+        try:
+            entries.append((rel.as_posix(), path.read_bytes()))
+        except OSError as exc:
+            raise StampError(f"cannot read boot recipe {path}: {exc}")
+    return entries
 
 
 def _collect_stage1_exes(root: Path) -> list[tuple[str, bytes]]:
@@ -270,7 +309,8 @@ def compute_digests(root: Path) -> dict[str, str]:
     ``jvm/rts/src``) wins even when the legacy tree is also present,
     so a legacy secondary tree can never hide unified changes; it
     uses v3-sentinel-framed digests (carrying the ghc-jvm-link/3
-    epoch) over the disjoint source set.
+    epoch) over the disjoint source set, plus any present boot
+    recipe files (``BOOT_RECIPE_FILES``; absent = historical digest).
     Any other shape -- in particular RTS sources alone, which
     previously stamped a silent RTS-only digest -- fails closed.
     """
@@ -280,7 +320,10 @@ def compute_digests(root: Path) -> dict[str, str]:
     unified = has_hs
     if unified and rts:
         validator = _collect_files(root, VALIDATOR_SOURCE_DIR, ".java")
-        sources = compiler + rts + validator + [UNIFIED_SENTINEL]
+        # Recipe drift invalidates via the source key (check requires
+        # both keys; pre-javac the bytecode key doubles the source key).
+        recipe = _collect_recipe_files(root)
+        sources = compiler + rts + validator + recipe + [UNIFIED_SENTINEL]
         sources.sort(key=lambda item: item[0])
     elif legacy and rts and not unified:
         # Pure legacy only: not reachable with unified .hs present.

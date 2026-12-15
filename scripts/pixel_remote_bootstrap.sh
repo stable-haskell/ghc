@@ -961,8 +961,13 @@ _sha256_file() {
 # (*.java) and every live unified-compiler tree (*.hs / *.cabal):
 # native-hs/mstg (Goal 0037 unified ghc + emitters), jstg, codegen,
 # clr, llvm, wasmgc, declscc (the hs-source-dirs of the locked
-# `exe:ghc` in native-hs/ghcd and mstg-omni), plus driver and ghcd.
-# Missing trees (sparse checkouts) contribute nothing, so
+# `exe:ghc` in native-hs/ghcd and mstg-omni), plus driver and ghcd,
+# plus the production boot recipe actually present
+# (scripts/production_boot_docs.sh, scripts/production_boot_modules.txt)
+# and the testsuite-closure builder (scripts/build_testsuite_closure.py,
+# producer of the stamped testsuite-closure cache) -- mirroring
+# boot_archive_stamp.py's unified fingerprint.
+# Missing trees/files (sparse checkouts) contribute nothing, so
 # the epoch stays deterministic per checked-out source set. The epoch
 # is compared against ${PREFIX}/boot-archive/.boot-epoch.sha256 (and
 # the snapshot receipt epoch); stale cached boot-archive JARs are
@@ -978,6 +983,14 @@ compute_boot_epoch() {
     [[ -d "${_root}/${_d}" ]] || continue
     _files+="$(cd "${_root}" && find "${_d}" -type f \( -name '*.hs' -o -name '*.cabal' \) -print | LC_ALL=C sort)"$'\n'
   done
+  # Boot recipe (.1): present-only, mirroring boot_archive_stamp.py;
+  # absent files (sparse checkouts) contribute nothing.
+  local _recipe_f
+  for _recipe_f in scripts/production_boot_docs.sh scripts/production_boot_modules.txt scripts/build_testsuite_closure.py; do
+    [[ -f "${_root}/${_recipe_f}" ]] || continue
+    _files+="${_recipe_f}"$'\n'
+  done
+  unset _recipe_f
   while IFS= read -r _line; do
     [[ -n "${_line}" ]] || continue
     _sha="$(_sha256_file "${_root}/${_line}" || true)"
