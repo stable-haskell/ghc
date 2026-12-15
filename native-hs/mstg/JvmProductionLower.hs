@@ -15420,7 +15420,8 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
          ++ foreignUnixChild ++ foreignUnixConfig ++ foreignUnixPriority ++ foreignUnixPty
          ++ foreignIpe ++ foreignCaps ++ foreignWaitPid ++ foreignLogFlush ++ foreignFcntlAddr
          ++ foreignFloating ++ foreignDebug ++ foreignFiles ++ foreignStat ++ foreignSystem
-         ++ foreignPackageBytes ++ foreignByteMemory ++ foreignPlatformCalls
+         ++ foreignPackageBytes ++ foreignByteMemory ++ foreignPrimitiveFills
+         ++ foreignPlatformCalls
          ++ foreignClocks ++ foreignIdentity ++ foreignWaitStatus
          ++ foreignTimes ++ foreignSigset ++ foreignTermiosSpeed
          ++ foreignMemory ++ foreignText ++ foreignTerminal ++ foreignPaths
@@ -16585,6 +16586,53 @@ foreignByteMemory =
       [RtsAddr, RtsInt "int32", RtsLong "int64"] (Just RtsAddr)
       "MemMoveOps" "fill"
   ]
+
+-- Note [Typed fills for primitive]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The @primitive-0.9.1.0@ typed fills
+-- (@Data.Primitive.Internal.Operations@, @ccall unsafe static@,
+-- @IO ()@ result, physical result reps @[]@, state token required):
+-- each symbol takes @dst -> CPtrdiff -> CSize -> value@ where
+-- @CPtrdiff@ is @CLong@ (@int64@) and @CSize@ is @CULong@ (@word64@)
+-- on the pinned 64-bit profile. Destination is a
+-- @MutableByteArray#@ (@unlifted@, the @*Array#@ forms) or an
+-- @Addr#@ (@addr@, the @*OffAddr#@ forms), both riding
+-- @Ljava\/lang\/Object;@ so the RTS leg checks the carrier by type
+-- and identity, never by numeric address. Value reps are the exact
+-- GHC>=902 primrep spellings from @Operations.hs@: narrow unsigned
+-- and signed widths share symbols (@Word8@\/@Int8@, @Word16@\/@Int16@,
+-- @Word32@\/@Int32@, @Word64@\/@Int64@, @Word@\/@Int@), @Char#@ rides
+-- the @word@ lane on its own @Char@ symbol, @Float#@\/@Double#@ ride
+-- raw bits on the long lane (@RtsLong "float"@ \/ @RtsLong "double"@),
+-- and @Addr#@\/@StablePtr#@ share the single @Ptr@ symbol, the
+-- @addr@ value rep and @fillPtr@ (one row per destination: a second
+-- row would be ambiguous). Every value lane is @J@ except the
+-- pointer value, which is @Ljava\/lang\/Object;@. Unknown reps for
+-- these symbols (e.g. @word64@ value on @Word8@, @word@ on @Word64@,
+-- unsigned offset, signed count) match no row and refuse.
+-- See Note [Typed fills for primitive].
+foreignPrimitiveFills :: [RtsCall]
+foreignPrimitiveFills =
+  [ RtsCall "ccall" "unsafe" ("hsprimitive_memset_" ++ suffix)
+      [ref dst, RtsLong "int64", RtsLong "word64", value] Nothing
+      "PrimitiveFillOps" ("fill" ++ suffix)
+  | dst <- ["unlifted", "addr"]
+  , (suffix, values) <-
+      [ ("Word8",  wordsOf "8")
+      , ("Word16", wordsOf "16")
+      , ("Word32", wordsOf "32")
+      , ("Word64", wordsOf "64")
+      , ("Word",   wordsOf "")
+      , ("Char",   [RtsLong "word"])
+      , ("Float",  [RtsLong "float"])
+      , ("Double", [RtsLong "double"])
+      , ("Ptr",    [ref "addr"])
+      ]
+  , value <- values
+  ]
+  where
+    ref rep = RtsRef rep "java/lang/Object"
+    wordsOf width = [RtsLong ("int" ++ width), RtsLong ("word" ++ width)]
 
 -- | The unix-2.8.8.0 pseudoterminal legs (slot pty57):
 -- @System.Posix.Terminal.openPseudoTerminal@'s @ccall unsafe

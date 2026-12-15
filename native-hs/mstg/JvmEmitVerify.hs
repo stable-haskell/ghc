@@ -285,6 +285,7 @@ loaderRtsAllowlist =
   , "ghcjvm/rts/VecOffAddrOps", "ghcjvm/rts/VecCarrier", "ghcjvm/rts/VecCarrier$Kind"
   , "ghcjvm/rts/StackClone", "ghcjvm/rts/StackClone$Snapshot", "ghcjvm/rts/StackClone$CloneFailedException"
   , "ghcjvm/rts/StackDecodeFacade", "ghcjvm/rts/AddrCopyOps", "ghcjvm/rts/MemMoveOps"
+  , "ghcjvm/rts/PrimitiveFillOps"
   , "ghcjvm/rts/CStringOps", "ghcjvm/rts/EnvOps", "ghcjvm/rts/CharPredTables"
   , "ghcjvm/rts/FloatClassifyOps", "ghcjvm/rts/DoubleClassifyOps", "ghcjvm/rts/ByteArrayAddrCopyOps"
   , "ghcjvm/rts/TraceSink", "ghcjvm/rts/Queue2VoidApply", "ghcjvm/rts/Weak"

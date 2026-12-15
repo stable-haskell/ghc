@@ -4423,6 +4423,27 @@ public final class ByteArray {
     }
   }
 
+  /**
+   * PrimitiveFillOps whole-span preflight (package-private seam):
+   * REQUIRES the shared Pin monitor (the caller holds it across this
+   * check AND the mutation, so no pin/unpin/shrink or registration
+   * through this carrier can interleave between them). Refuses a frozen
+   * carrier and a span outside the logical length (never the physical
+   * capacity/pad) before the caller stores a single byte. Registered-cell
+   * traversals are not done here: with a native owner present they run
+   * under the owner monitor (Pin -&gt; owner, this class's established
+   * order) in the caller, because owner-monitor registrations through
+   * the Addr lane do not take the Pin monitor.
+   */
+  void requireFillSpanLocked(String op, long byteOffset, long byteLen) {
+    mutate();
+    int len = lengthOwner.inlineLength;
+    if (byteOffset < 0 || byteLen < 0 || byteOffset > len || byteLen > len - byteOffset) {
+      throw new IndexOutOfBoundsException(
+          op + " fill span [" + byteOffset + ", +" + byteLen + ") over logical length " + len);
+    }
+  }
+
   /** Requires the shared Pin monitor (reads shared logical length). */
   private void bounds(int i, int width) {
     // MM-12: refuse overflow before i+width wraps; i > logical - width.

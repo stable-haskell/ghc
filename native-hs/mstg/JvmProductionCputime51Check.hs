@@ -86,6 +86,16 @@ fs :: String -> String -> String -> Bool -> MstgOp
 fs conv safety label isFun = MForeignStatic conv safety label isFun
 unsafe :: String -> MstgOp
 unsafe label = fs "ccall" "unsafe" label True
+-- primitive-0.9.1.0 typed fills: (dst, CPtrdiff, CSize, value, State#).
+fillEntry :: String -> String -> String -> String -> [MstgBinder]
+fillEntry dstRep offRep cntRep valRep =
+  [b "d" [dstRep] 0, b "o" [offRep] 2, b "c" [cntRep] 3, b "x" [valRep] 4]
+fillArgs :: [MstgArg]
+fillArgs = [MVarArg (loc "d" 0), MVarArg (loc "o" 2), MVarArg (loc "c" 3)
+  , MVarArg (loc "x" 4), rwArg]
+mkFill :: String -> String -> String -> String -> String -> MstgModule
+mkFill lab dstRep offRep cntRep valRep =
+  mkVoid (unsafe lab) fillArgs (fillEntry dstRep offRep cntRep valRep)
 run :: MstgModule -> Either String ProductionProgram
 run m = case lowerProductionArchive [m] of
   Left why -> Left why
@@ -235,4 +245,80 @@ main = do
     (fs "capi" "unsafe" nanoRegLabel True) [pArg, pArg, rwArg] ["int32"] [pBind])
   expectLeft "nanosleep-reg-missing-token" (mkTailU "unix-2.8.8.0-ef56"
     (fs "capi" "safe" nanoRegLabel True) [pArg, pArg] ["int32"] [pBind])
+  -- (+) regression: exact ben-raytrace refusal
+  -- ("ccall","unsafe","hsprimitive_memset_Word8",[]) from
+  -- Data.Primitive.Internal.Operations.setWord8Array#.
+  expectCall "fillWord8-regression"
+    (mkFill "hsprimitive_memset_Word8" "unlifted" "int64" "word64" "word8")
+    "PrimitiveFillOps" "fillWord8" "(Ljava/lang/Object;JJJ)V"
+  -- (+) positive: every symbol, both destination carriers, and the
+  -- signed twins sharing each symbol (Ptr value rides Object).
+  mapM_ (\(lab, dstRep, valRep, meth, desc) -> expectCall lab
+    (mkFill lab dstRep "int64" "word64" valRep) "PrimitiveFillOps" meth desc)
+    [ ("hsprimitive_memset_Word8", "unlifted", "word8", "fillWord8", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Word8", "addr", "int8", "fillWord8", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Word16", "unlifted", "word16", "fillWord16", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Word16", "addr", "int16", "fillWord16", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Word32", "unlifted", "word32", "fillWord32", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Word32", "addr", "int32", "fillWord32", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Word64", "unlifted", "word64", "fillWord64", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Word64", "addr", "int64", "fillWord64", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Word", "unlifted", "word", "fillWord", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Word", "addr", "int", "fillWord", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Char", "unlifted", "word", "fillChar", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Char", "addr", "word", "fillChar", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Float", "unlifted", "float", "fillFloat", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Float", "addr", "float", "fillFloat", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Double", "unlifted", "double", "fillDouble", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Double", "addr", "double", "fillDouble", "(Ljava/lang/Object;JJJ)V")
+    , ("hsprimitive_memset_Ptr", "unlifted", "addr", "fillPtr", "(Ljava/lang/Object;JJLjava/lang/Object;)V")
+    , ("hsprimitive_memset_Ptr", "addr", "addr", "fillPtr", "(Ljava/lang/Object;JJLjava/lang/Object;)V") ]
+  -- (-) wrong value reps refuse: word64 is not a Word8# fill, word is
+  -- not a Word64_# fill, int64 is not a Word# fill, addr is not a
+  -- numeric fill, and float bits are not a double fill.
+  expectLeft "fillWord8-word64-value"
+    (mkFill "hsprimitive_memset_Word8" "unlifted" "int64" "word64" "word64")
+  expectLeft "fillWord64-word-value"
+    (mkFill "hsprimitive_memset_Word64" "unlifted" "int64" "word64" "word")
+  expectLeft "fillWord-int64-value"
+    (mkFill "hsprimitive_memset_Word" "unlifted" "int64" "word64" "int64")
+  expectLeft "fillWord8-addr-value"
+    (mkFill "hsprimitive_memset_Word8" "addr" "int64" "word64" "addr")
+  expectLeft "fillDouble-float-value"
+    (mkFill "hsprimitive_memset_Double" "unlifted" "int64" "word64" "float")
+  expectLeft "fillPtr-word64-value"
+    (mkFill "hsprimitive_memset_Ptr" "unlifted" "int64" "word64" "word64")
+  -- (-) wrong offset/count/destination reps refuse (CPtrdiff=int64,
+  -- CSize=word64, dst=unlifted|addr only).
+  expectLeft "fillWord8-word64-offset"
+    (mkFill "hsprimitive_memset_Word8" "unlifted" "word64" "word64" "word8")
+  expectLeft "fillWord8-int64-count"
+    (mkFill "hsprimitive_memset_Word8" "unlifted" "int64" "int64" "word8")
+  expectLeft "fillWord8-int-offset"
+    (mkFill "hsprimitive_memset_Word8" "unlifted" "int" "word64" "word8")
+  expectLeft "fillWord8-lifted-dst"
+    (mkFill "hsprimitive_memset_Word8" "lifted" "int64" "word64" "word8")
+  expectLeft "fillWord8-boxed-dst"
+    (mkFill "hsprimitive_memset_Word8" "boxed" "int64" "word64" "word8")
+  -- (-) wrong convention/safety/function flag, result, or state refuse.
+  expectLeft "fillWord8-safe"
+    (mkVoid (fs "ccall" "safe" "hsprimitive_memset_Word8" True) fillArgs
+      (fillEntry "unlifted" "int64" "word64" "word8"))
+  expectLeft "fillWord8-capi"
+    (mkVoid (fs "capi" "unsafe" "hsprimitive_memset_Word8" True) fillArgs
+      (fillEntry "unlifted" "int64" "word64" "word8"))
+  expectLeft "fillWord8-nonfunction"
+    (mkVoid (fs "ccall" "unsafe" "hsprimitive_memset_Word8" False) fillArgs
+      (fillEntry "unlifted" "int64" "word64" "word8"))
+  expectLeft "fillWord8-addr-result"
+    (mkTail (unsafe "hsprimitive_memset_Word8") fillArgs ["addr"]
+      (fillEntry "unlifted" "int64" "word64" "word8"))
+  expectLeft "fillWord8-missing-token"
+    (mkVoid (unsafe "hsprimitive_memset_Word8") (take 4 fillArgs)
+      (fillEntry "unlifted" "int64" "word64" "word8"))
+  expectLeft "fillWord8-state-addr"
+    (mkVoid (unsafe "hsprimitive_memset_Word8")
+      [MVarArg (loc "d" 0), MVarArg (loc "o" 2), MVarArg (loc "c" 3)
+      , MVarArg (loc "x" 4), MVarArg (loc "d" 0)]
+      (fillEntry "unlifted" "int64" "word64" "word8"))
   putStrLn "JvmProductionCputime51Check: ok"
