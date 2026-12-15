@@ -1417,10 +1417,11 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
         # compiles the adapter refuses by design) rides the
         # adapter verbatim.
         body = ("#!/bin/sh\n"
-                "_jvm_native=0\n_jvm_cflag=0\n_jvm_hs=0\n"
+                "_jvm_native=0\n_jvm_cflag=0\n_jvm_hs=0\n_jvm_hs_count=0\n_jvm_hs_file=\n"
                 "for _jvm_a in \"$@\"; do\n"
                 "  case \"$_jvm_a\" in\n"
-                "    *.hs) _jvm_hs=1 ;;\n"
+                "    *.lhs|*.hs-boot|*.lhs-boot|*.hsc|*.hsig) _jvm_hs_count=$((_jvm_hs_count+1)) ;;\n"
+                "    *.hs) _jvm_hs=1; _jvm_hs_count=$((_jvm_hs_count+1)); _jvm_hs_file=\"$_jvm_a\" ;;\n"
                 "    *.c|*.cc|*.cpp|*.o|*.a|-shared) _jvm_native=1 ;;\n"
                 "    -c) _jvm_cflag=1 ;;\n"
                 "  esac\n"
@@ -1439,12 +1440,33 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
             # shim)]: under the staged pre_cmd marker only, a setup
             # compile-only Haskell argv (stub generation) rides the
             # native companion; every evidence compile keeps the
-            # adapter (production identity).
-            body += ("if [ \"$_jvm_cflag\" = 1 ] && [ \"$_jvm_hs\" = 1 ] "
-                     "&& [ \"$_jvm_native\" = 0 ] "
-                     "&& [ \"${%s:-}\" = 1 ]; then\n"
-                     "  exec %s \"$@\"\n"
-                     "fi\n" % (PRE_CMD_SETUP_ENV, shlex.quote(native)))
+            # adapter (production identity). The marker alone is not
+            # sufficient: native setup is permitted only for exactly
+            # one .hs source with an explicit C dependency -- a cwd
+            # companion C source including that module's matching
+            # "<module>_stub.h" (all 10 pinned stub setups). The cwd
+            # scan runs only inside this setup branch; every other
+            # argv keeps production identity without filesystem scans.
+            _setup = (
+                "if [ \"$_jvm_cflag\" = 1 ] && [ \"$_jvm_hs\" = 1 ] "
+                "&& [ \"$_jvm_native\" = 0 ] && [ \"$_jvm_hs_count\" = 1 ] "
+                "&& [ \"${__MARKER__:-}\" = 1 ]; then\n"
+                "  _jvm_stub_prefix=${_jvm_hs_file##*/}; _jvm_stub_prefix=${_jvm_stub_prefix%.hs}_stub\n"
+                "  _jvm_found=0\n"
+                "  for _jvm_cfile in ./*.c; do\n"
+                "    [ -f \"$_jvm_cfile\" ] || continue\n"
+                "    if sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*//p' \"$_jvm_cfile\" |\n"
+                "       grep -Fqx -e '\"'\"$_jvm_stub_prefix\"'.h\"' -e \"<${_jvm_stub_prefix}.h>\"; then\n"
+                "      _jvm_found=1\n"
+                "      break\n"
+                "    fi\n"
+                "  done\n"
+                "  if [ \"$_jvm_found\" = 1 ]; then\n"
+                "    exec __NATIVE__ \"$@\"\n"
+                "  fi\n"
+                "fi\n")
+            body += _setup.replace("__MARKER__", PRE_CMD_SETUP_ENV).replace(
+                "__NATIVE__", shlex.quote(native))
         body += "exec %s \"$@\"\n" % adapter_cmd
     else:
         body = "#!/bin/sh\nexec %s \"$@\"\n" % adapter_cmd
@@ -3684,14 +3706,29 @@ def _w299_extras_trust_opts(extra_mods, extra_hc_opts):
 # keeps every Haskell ``-c`` on the adapter (production identity), so
 # setup steps that only a native ``-c`` can perform (stub generation)
 # die as ``[pre_cmd failed: 2]``.  This gate marks the staged driver's
-# single ``pre_cmd`` execution with ``JVM_GHC_PRE_CMD_SETUP=1`` in the
-# driver process env (restored in a ``finally``), and the recipe shim
-# (see :func:`test_hc_shim_for_make`) dispatches Haskell ``-c`` to the
-# native companion only under that marker on the exe route: driver
-# compiles and ``makefile_test`` recipes (the evidence lanes, e.g.
-# ``size_hello_obj``) keep production identity byte-identical, while
-# pre_cmd setup compiles run natively and the test's own compile still
-# reaches the adapter for its honest verdict.
+# single ``pre_cmd`` execution with ``JVM_GHC_PRE_CMD_SETUP=1``, and the
+# recipe shim (see :func:`test_hc_shim_for_make`) dispatches Haskell
+# ``-c`` to the native companion only under that marker on the exe
+# route and only for an explicit C dependency (exactly one ``.hs``
+# plus a cwd companion C including its ``<module>_stub.h``; the
+# marker alone never suffices): driver compiles and ``makefile_test``
+# recipes (the evidence
+# lanes, e.g. ``size_hello_obj``) keep production identity
+# byte-identical, while pre_cmd setup compiles run natively and the
+# test's own compile still reaches the adapter for its honest verdict.
+# The marker must be child-only: pinned upstream ``testlib.runCmd``
+# launches every child with ``env=ghc_env``, a copy of ``os.environ``
+# frozen at driver import (``testglobals.ghc_env``), so setting the
+# driver process env across the ``await`` never reaches the
+# ``pre_cmd`` child (``ffi023_setup`` kept dying ``[pre_cmd failed:
+# 2]``) -- and if it did, the process-global would bleed into every
+# concurrent test's compiles for the duration of the await.  The gate
+# therefore prepends a scoped shell ``export`` to the staged command
+# string after the ``cd``: it applies only inside that one child
+# shell (and its descendants, e.g. make recipes re-entering the shim),
+# preserves the ``runCmd`` timeout/status/shell semantics verbatim,
+# and leaves the driver env untouched, so concurrent lanes cannot
+# observe each other's marker.
 PRE_CMD_SETUP_ENV = "JVM_GHC_PRE_CMD_SETUP"
 _PRE_CMD_PRISTINE = (
     "        exit_code = await runCmd('cd \"{0}\" && {1}'.format(opts.testdir, override_options(opts.pre_cmd)),\n"
@@ -3701,20 +3738,12 @@ _PRE_CMD_PRISTINE = (
     "                           timeout_multiplier = opts.pre_cmd_timeout_multiplier\n"
     "                           )\n")
 _PRE_CMD_GATED = (
-    "        _w299_prev_setup = os.environ.get('JVM_GHC_PRE_CMD_SETUP')\n"
-    "        os.environ['JVM_GHC_PRE_CMD_SETUP'] = '1'\n"
-    "        try:\n"
-    "            exit_code = await runCmd('cd \"{0}\" && {1}'.format(opts.testdir, override_options(opts.pre_cmd)),\n"
-    "                               stdout = stdout_path,\n"
-    "                               stderr = stderr_path,\n"
-    "                               print_output = config.verbose >= 3,\n"
-    "                               timeout_multiplier = opts.pre_cmd_timeout_multiplier\n"
-    "                               )\n"
-    "        finally:\n"
-    "            if _w299_prev_setup is None:\n"
-    "                os.environ.pop('JVM_GHC_PRE_CMD_SETUP', None)\n"
-    "            else:\n"
-    "                os.environ['JVM_GHC_PRE_CMD_SETUP'] = _w299_prev_setup\n")
+    "        exit_code = await runCmd('cd \"{0}\" && export JVM_GHC_PRE_CMD_SETUP=1 && {1}'.format(opts.testdir, override_options(opts.pre_cmd)),\n"
+    "                           stdout = stdout_path,\n"
+    "                           stderr = stderr_path,\n"
+    "                           print_output = config.verbose >= 3,\n"
+    "                           timeout_multiplier = opts.pre_cmd_timeout_multiplier\n"
+    "                           )\n")
 
 
 def _apply_staged_text_gate(staged_top, pairs, helper_anchor, helper, label):
