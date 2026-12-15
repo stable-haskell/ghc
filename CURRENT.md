@@ -10,6 +10,24 @@
 - Snapshot 68 at `839e2c15a` is recorded through `d710f0976`. Jobs 1939 and 1942 finished cold before timing out. Separate jobs 1944 and 1946 supplied complete warm runs. Target/native geometric means over 31 warm and 34 cold pairs were 23.26× and 38.93× for Temurin, 31.69× and 48.47× for Graal. Job 1943 yielded 79 of 118 byte-matching Temurin NoFib fast pairs at 31.51×, with 38 compile failures and one runtime failure. Receipts are under `.build/perf-839e2c15a/`. Pair evidence is recorded, but the renderer still marks snapshot-wide provenance as legacy.
 - Cold startup profiles implicated Loader.check. Neither parallel verification experiment was consistent across both JVMs and both workloads. The second trial slowed Temurin Collatz by 12.4% over eight alternating pairs. Both experiments remain off master.
 
+### NoFib fast, job-1943 on darwin-5
+
+- The downloaded report at `.build/perf-839e2c15a/job-1943/839e2c15a-temurin-nofib.json` matches the remote SHA-256 `eabe34eee67019dd606f5dd7765dff159d6e885c62ecc1fdde635222fde1f27f`. Recovered the original compiler `bd4e0ef1f3bc` and boot JAR `b3433987c726` and checked both against its provenance.
+- Of 118 native successes, 79 matched byte for byte. First diagnostics group the 38 compiler failures as follows. Fixing one diagnostic can expose others.
+
+| Cases | First reported blocker | Programs |
+| ---: | --- | --- |
+| 10 | Missing Show workers | bspt, cacheprof, compress, fluid, hpg, linear, boyer2, circsim, fish, parser |
+| 6 | Missing specialized splitAt | scs, pidigits, exact-reals, mate, para, primetest |
+| 2 | Missing Lex.expect2 | anna, lambda |
+| 8 | Missing base imports from Complex, Printf, Ratio or CPUTime | fft2, hartel/fft, mandel, binary-trees, n-body, spectral-norm, symalg, secretary |
+| 6 | Missing transformers, bytestring or containers imports | eff/VSM, smallpt, fasta, k-nucleotide, dom-lt, last-piece |
+| 4 | Higher-order FloatBits or DoubleBits | fem, gamteb, simple, sphere |
+| 1 | Invalid static literal for int | hartel/sched |
+| 1 | SamplerMonad.Unboxed instance error | ben-raytrace |
+
+- The remaining program, `shootout/fannkuch-redux`, compiled. All three JVM forks failed at offset 10, length 1, on a 10-byte native segment. In upstream `Main.hs`, `unrank` allocates `n` bytes per Word8 array. The final permutation still calls `increment`. Its carry reaches `i = n - 1` and `pokeElemOff p (i + 1) first` writes outside the array. The trace does not identify a specific instruction. Per user decision, retain W294's refusal of padding writes. Keep the upstream source, failure and denominator unchanged.
+
 ## Pixel correctness after the cutover (2026-12-14)
 
 - Temurin first. Keep all 8,860 passing IDs in the stock normal run at `4a4557d83` in the denominator. Skips and missing cases stay open. Graal parity follows Temurin conformance. See the December 15 update for Phase 2.
