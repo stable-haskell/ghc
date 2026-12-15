@@ -2551,10 +2551,17 @@ planBinderReps = mapM one
 -- unlifted\/word64\/multi-lane value as a lifted or int result.
 -- Inference is now restricted to unambiguous sources: a literal's
 -- own numeric type, an 'MOp''s supplied reps, a signature-fixed
--- kernel primop name (see 'primopOmittedRep'), and a case whose
--- alternatives unanimously infer to one rep list. 'MApp' and 'MVar'
--- tails fail closed: the callee signature and binder reps are not
--- in scope here, so no rep can be known. Remaining stake: an 'MCon'
+-- kernel primop name (see 'primopOmittedRep'), a case whose
+-- alternatives unanimously infer to one rep list, and an 'MVar'
+-- tail whose variable is lexically bound by a closure formal or a
+-- case-alternative field binder carrying exactly one non-void
+-- physical rep (validated by 'repValid'): inference threads that
+-- scoped binder-rep environment through the body, nearest binder
+-- wins (let-bound and case-scrutinee binders shadow outer entries
+-- without supplying a rep, so a shadowed or rep-ambiguous variable
+-- still refuses). 'MApp' tails still fail closed: the callee
+-- signature is not in scope here, so no rep can be known.
+-- Remaining stake: an 'MCon'
 -- tail still plans @lifted@. That is exact for thunk\/single-entry
 -- bodies (heap values) and unreachable for real closures (their
 -- @type_reps@ are preserved above); only a hand-built
@@ -2587,24 +2594,48 @@ primopOmittedRep name = lookup name table
 planResultReps :: Maybe [MstgRep] -> MstgRhs -> Either String [String]
 planResultReps (Just reps) _ = mapM (repValid . repSpelling) reps
 planResultReps Nothing rhs = case rhs of
-  MThunk body -> inferBody body
-  MSingleEntry body -> inferBody body
-  MClosure _ _ _ _ body _ _ -> inferBody body
+  MThunk body -> inferBody Map.empty body
+  MSingleEntry body -> inferBody Map.empty body
+  MClosure _ _ _ args body _ _ -> underBinders Map.empty args body
   MConRhs {} -> Right ["lifted"]
   MSelector {} -> Right ["lifted"]
   where
     uninferrable :: Either String [String]
     uninferrable = Left ("production-rts: uninferrable result reps ("
       ++ closureCoverage ++ ")")
-    inferBody body = case body of
+    -- | The one physical rep a binder certainly holds, when its
+    -- declared reps are a single non-void spelling validated by
+    -- 'repValid'; empty, void, multi-rep, and non-physical (e.g.
+    -- rep-polymorphic) spellings are ambiguous and yield 'Nothing'.
+    exactBinderRep :: MstgBinder -> Maybe [String]
+    exactBinderRep binder = case map repSpelling (binderReps binder) of
+      [rep] | not (isVoidRep rep) -> case repValid rep of
+        Right _ -> Just [rep]
+        Left _ -> Nothing
+      _ -> Nothing
+    -- | Lexically nearest binder wins: insert a binder's exact rep,
+    -- or delete any outer entry it shadows when its rep is ambiguous.
+    addBinder env binder = case exactBinderRep binder of
+      Just reps -> Map.insert (binderIdent binder) reps env
+      Nothing -> Map.delete (binderIdent binder) env
+    -- Duplicates in a single scope are ambiguous. In particular,
+    -- Map.insert would pick the last spelling while the location
+    -- environment looks up the first, even on the same JVM bank.
+    underBinders env bs body
+      | Set.size (Set.fromList (map binderIdent bs)) /= length bs =
+          Left "production-rts: duplicate result-scope binder"
+      | otherwise = inferBody (foldl' addBinder env bs) body
+    inferBody env body = case body of
       MLit (NumberLit numType _)
         | Set.member numType validReps -> Right [numType]
         | otherwise -> uninferrable
       MLit _ -> uninferrable
-      MVar _ -> uninferrable
+      MVar v -> case Map.lookup v env of
+        Just reps -> Right reps
+        Nothing -> uninferrable
       MCon _ _ -> Right ["lifted"]
       MApp _ _ -> uninferrable
-      MCase _ _ _ alts -> inferCase alts
+      MCase _ scrut _ alts -> inferCase env scrut alts
       MOp op _ reps _
         | not (null reps) -> mapM (repValid . repSpelling) reps
         | otherwise -> case op of
@@ -2612,18 +2643,36 @@ planResultReps Nothing rhs = case rhs of
               Just rep -> Right [rep]
               Nothing -> uninferrable
             _ -> uninferrable
-      MLet _ _ inner -> inferBody inner
-      MLetNoEscape _ _ inner -> inferBody inner
-      MTick _ e -> inferBody e
-      MChargeBytes _ e -> inferBody e
-      _ -> uninferrable
-    inferCase [] = uninferrable
-    inferCase (MstgAlt _ _ first : rest) = do
-      firstReps <- inferBody first
-      restReps <- mapM (inferBody . altBody) rest
+      MLet _ binds inner -> inferBody (hideBinds binds) inner
+      MLetNoEscape _ binds inner -> inferBody (hideBinds binds) inner
+      MTick _ e -> inferBody env e
+      MChargeBytes _ e -> inferBody env e
+      MDirectCall {} -> uninferrable
+      MPureRecCall {} -> uninferrable
+      MUnboxedReturn {} -> uninferrable
+      MAllocCon {} -> uninferrable
+      MAllocSelector {} -> uninferrable
+      MSpeculativeEval {} -> uninferrable
+      MRegionVirtualCon {} -> uninferrable
+      MTmcLoop {} -> uninferrable
+      MManagedSlice {} -> uninferrable
+      MSimdCountedLoop {} -> uninferrable
+      MMakeHaskellWeak {} -> uninferrable
+      where
+        -- Let-bound values are not entered: the bound ident shadows
+        -- any outer binder of the same identity, so delete it.
+        hideBinds binds =
+          foldl' (\e (MstgBind b _) -> Map.delete (binderIdent b) e) env binds
+    inferCase _ _ [] = uninferrable
+    inferCase env scrut (MstgAlt _ fields first : rest) = do
+      firstReps <- underBinders altEnv fields first
+      restReps <- mapM altReps rest
       if all (== firstReps) restReps then Right firstReps else uninferrable
       where
-        altBody (MstgAlt _ _ body) = body
+        -- The case binder shadows outer binders in every alternative;
+        -- each alternative's own field binders are nearest within it.
+        altEnv = Map.delete (binderIdent scrut) env
+        altReps (MstgAlt _ bs b) = underBinders altEnv bs b
 
 -- | Local constructor rows from the module's data-con table.
 -- Rows come from the shared heap selection
