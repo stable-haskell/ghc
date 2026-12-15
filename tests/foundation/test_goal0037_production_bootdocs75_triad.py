@@ -120,7 +120,8 @@ class ProductionBootDocs75TriadTest(unittest.TestCase):
         env = self._profile_env("9.14.1", "-O2")
         result = self.run_docs(self.dir / "release", extra=env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.dir / "capture-called").is_file())
+        # Capture runs from the pinned GHC source root.
+        self.assertTrue((self.src / "capture-called").is_file())
 
     def test_positive_oracle_keeps_own_db_and_flags(self):
         result = self.run_docs(self.dir / "stable", extra=self._profile_env("9.14", "-O1"))
@@ -140,6 +141,7 @@ class ProductionBootDocs75TriadTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("ghc-internal-9.1401.0", result.stderr)
                 self.assertFalse((self.dir / "capture-called").exists())
+                self.assertFalse((self.src / "capture-called").exists())
                 self.assertFalse(out.exists())
 
     def test_pinned_inventory_sha256_independent(self):

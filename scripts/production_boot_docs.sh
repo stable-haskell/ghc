@@ -19,6 +19,22 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/_entrypoint_common.sh
 source "${SCRIPT_DIR}/_entrypoint_common.sh"
 
+# Canonical absolute forms (resolved from the caller's cwd) for every
+# path the capture compiler still receives in absolute form. The
+# compiler runs in a subshell rooted at the pinned GHC source tree
+# (see the batch below), so caller-relative values must not leak
+# there; only source-tree Haskell targets and the source-tree -i
+# stay relative, recording libraries/ghc-internal/src/... spans.
+abs_dir() {
+  (cd -- "$1" && pwd -P)
+}
+abs_file() {
+  local _dir _base
+  _dir="$(dirname -- "$1")"
+  _base="$(basename -- "$1")"
+  printf '%s/%s' "$(cd -- "${_dir}" && pwd -P)" "${_base}"
+}
+
 usage() {
   cat >&2 <<'EOF'
 usage: production_boot_docs.sh --out <NEWDIR>
@@ -79,15 +95,19 @@ dupes="$(printf '%s\n' "${MODULES[@]}" | LC_ALL=C sort | uniq -d)"
 EXE="${GHC_JVM_EXE_GHC:-}"
 [[ -n "${EXE}" ]] || entry_fail "GHC_JVM_EXE_GHC is unset (export GHC_JVM_EXE_GHC=<exe:ghc binary>)"
 [[ -f "${EXE}" && -x "${EXE}" ]] || entry_fail "GHC_JVM_EXE_GHC='${EXE}' is not executable"
+EXE="$(abs_file "${EXE}")"
 command -v timeout >/dev/null || entry_fail "timeout is required"
 
 LIBDIR="${GHC_JVM_GHC_LIBDIR:-/nix/store/yvg3dxx4hl7dn6r0m4vxzvgdw80zngyi-ghc-jvm-native-oracle-9.14/lib}"
 while [[ "${LIBDIR}" == */ && "${LIBDIR}" != / ]]; do LIBDIR="${LIBDIR%/}"; done
 [[ -d "${LIBDIR}" ]] || entry_fail "GHC_JVM_GHC_LIBDIR='${LIBDIR}' is not a directory"
+LIBDIR="$(abs_dir "${LIBDIR}")"
 ORACLE_ROOT="$(dirname "${LIBDIR}")"
 PINNED_SRC="${GHC_PINNED_SRC:-/nix/store/vxm9dwf6isypzsjrn16fyhh8gr19y17h-source}"
 while [[ "${PINNED_SRC}" == */ && "${PINNED_SRC}" != / ]]; do PINNED_SRC="${PINNED_SRC%/}"; done
 [[ -d "${PINNED_SRC}" ]] || entry_fail "GHC_PINNED_SRC='${PINNED_SRC}' is not a directory"
+PINNED_SRC="$(abs_dir "${PINNED_SRC}")"
+SRC_REL_DIR="libraries/ghc-internal/src"
 SRC_DIR="${PINNED_SRC}/libraries/ghc-internal/src"
 SRC_INCLUDE="${PINNED_SRC}/libraries/ghc-internal/include"
 [[ -d "${SRC_DIR}" && -d "${SRC_INCLUDE}" ]] \
@@ -131,7 +151,10 @@ for module in "${MODULES[@]}" "${PANIC_MODULE}"; do
   if [[ -f "${GEN_BUILD}/${rel}" ]]; then
     TARGETS+=("${GEN_BUILD}/${rel}")
   elif [[ -f "${SRC_DIR}/${rel}" ]]; then
-    TARGETS+=("${SRC_DIR}/${rel}")
+    # Relative to the pinned source root the compiler runs from, so
+    # baked SrcSpan/HasCallStack paths read libraries/... exactly as
+    # in a native bindist instead of an absolute Nix store prefix.
+    TARGETS+=("${SRC_REL_DIR}/${rel}")
   else
     entry_fail "no source for ${module} (looked in '${GEN_BUILD}/${rel}' then '${SRC_DIR}/${rel}')"
   fi
@@ -142,6 +165,7 @@ done
   || entry_fail "output '${OUT}' already exists (stale output); refusing to overwrite"
 OUT_DIR="$(dirname "${OUT}")"
 [[ -d "${OUT_DIR}" ]] || entry_fail "output directory '${OUT_DIR}' does not exist"
+OUT_DIR="$(abs_dir "${OUT_DIR}")"
 
 SANDBOX=()
 if [[ -n "${GHC_JVM_SANDBOX_PROFILE:-}" ]]; then
@@ -215,26 +239,35 @@ if [[ -f "${LIBDIR}/package.conf.d/package.cache" ]]; then
   ' "${registration}" || entry_fail "inconsistent ghc-internal-${internal_version} registration '${registration}'"
 fi
 CAPTURE_LIBDIR="${CAPTURE_LIBDIR:-${LIBDIR}}"
+[[ -d "${CAPTURE_LIBDIR}" ]] || entry_fail "capture libdir '${CAPTURE_LIBDIR}' does not exist"
+CAPTURE_LIBDIR="$(abs_dir "${CAPTURE_LIBDIR}")"
 
 printf 'production-boot-docs: compiling %s modules + Panic via %s\n' "${#MODULES[@]}" "${EXE}" >&2
 # Batch argv mirrors _ghc_internal_recipe (build_testsuite_closure.py
 # ghc-internal batch). Use one --ghc-libdir/--jstg-out invocation,
 # generated-first -i dirs, BIGNUM_NATIVE, pinned -I headers and forced
 # cabal_macros.h. Bounds: timeout wall clock and the RTS heap cap.
-if ! env HOME="${HOME_DIR}" TMPDIR="${WORK_TMP}" \
+# Run from the pinned GHC source root so source-tree targets and
+# the source-tree -i in this argv resolve relatively and bake
+# libraries/ghc-internal/src/... spans. Every other path in this
+# argv (compiler, sandbox profile, --jstg-out, --ghc-libdir,
+# generated -i/-I/-optP, -outputdir, HOME/TMPDIR) is absolute and
+# resolved from the caller's cwd before this subshell, so the
+# generated trees and the publish staging stay identical.
+if ! (cd -- "${PINNED_SRC}" && env HOME="${HOME_DIR}" TMPDIR="${WORK_TMP}" \
       timeout -k 10 "${TIMEOUT_SECS}" ${SANDBOX[@]+"${SANDBOX[@]}"} \
       "${EXE}" +RTS -M9600m -RTS \
       --ghc-libdir "${CAPTURE_LIBDIR}" \
       --jstg-out "${STAGE}" \
       "${capture_opt}" -no-link -this-unit-id ghc-internal \
-      "-i${GEN_BUILD}" "-i${SRC_DIR}" "-i${GEN_BUILD}/autogen" \
+      "-i${GEN_BUILD}" "-i${SRC_REL_DIR}" "-i${GEN_BUILD}/autogen" \
       -XHaskell2010 -XNoImplicitPrelude \
       -Wcompat -Wnoncanonical-monad-instances \
       -DBIGNUM_NATIVE \
       "-I${SRC_INCLUDE}" "-I${GEN_INCLUDE}" "-I${RTS_INCLUDE}" \
       -optP-include "-optP${CABAL_MACROS}" \
       -outputdir "${OBJ_DIR}" \
-      "${TARGETS[@]}" >"${LOG}" 2>&1; then
+      "${TARGETS[@]}") >"${LOG}" 2>&1; then
   printf 'error: production boot docs generation failed; diagnostics:\n' >&2
   tail -n 20 "${LOG}" >&2 || true
   entry_fail "exe:ghc --jstg-out failed; no output published"

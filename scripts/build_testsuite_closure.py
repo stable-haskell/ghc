@@ -2869,10 +2869,11 @@ def ensure_testsuite_closure(build: Path | None = None,
         # <stage>`` for every recipe on the exe-ghc route (the only
         # production route; a non-exe-ghc driver is refused above, so
         # the empty prefix here is unreachable in production).
-        _producer_libdir = (["--ghc-libdir", str(_unified_libdir)]
+        _producer_libdir = (["--ghc-libdir", str(_unified_libdir.absolute())]
                             if driver == "exe-ghc" else [])
 
-        def _run_producer(argv: list[str], timeout: int) -> None:
+        def _run_producer(argv: list[str], timeout: int, *,
+                          cwd: Path | None = None) -> None:
             # Unified lane: a producer refusal is an incomplete
             # generation and fails closed as ValueError (partial
             # documents retained, stamp already removed above). The
@@ -2880,7 +2881,7 @@ def ensure_testsuite_closure(build: Path | None = None,
             # production (driver is always exe-ghc).
             try:
                 subprocess.run(argv, check=True, capture_output=True,
-                               text=True, timeout=timeout)
+                               text=True, timeout=timeout, cwd=cwd)
             except subprocess.CalledProcessError as exc:
                 if driver == "exe-ghc":
                     detail = ((exc.stderr or "") + (exc.stdout or ""))[-2000:]
@@ -3377,6 +3378,13 @@ def ensure_testsuite_closure(build: Path | None = None,
             else:
                 # Generated-first sources (a .hsc module would only exist
                 # preprocessed under the generated build dir).
+                # Note [Shared ghc-internal source names]
+                # GHC hashes source spans in interface unfoldings. For example,
+                # Conc.Bound imports Conc.Sync from the boot set. Match the
+                # pinned cwd and relative source names of production_boot_docs.sh
+                # or this batch records a different hash for that same module.
+                # Generated targets, headers and output paths stay absolute.
+                src = Path(recipe["src_dir"]).relative_to(PINNED_SOURCE)
                 targets: list[str] = []
                 for _out_name, mod_name, _src_root, hs_path in internal_targets:
                     rel = mod_name.replace(".", "/") + ".hs"
@@ -3384,12 +3392,12 @@ def ensure_testsuite_closure(build: Path | None = None,
                     if gen_hs.is_file():
                         targets.append(str(gen_hs))
                     elif hs_path is not None:
-                        targets.append(str(hs_path))
+                        targets.append(str(hs_path.relative_to(PINNED_SOURCE)))
                     else:  # pragma: no cover -- filtered at collection
                         raise RuntimeError(f"no source for {mod_name}")
                 stage_dir = _new_stage()
                 argv = [
-                    str(frontend),
+                    str(Path(frontend).absolute()),
                     # Unified route: the single --ghc-libdir from
                     # _producer_libdir (the only production route;
                     # the recipe-libdir branch is unreachable).
@@ -3404,7 +3412,7 @@ def ensure_testsuite_closure(build: Path | None = None,
                     "-no-link",
                     "-this-unit-id", _this_unit("ghc-internal"),
                     "-i" + recipe["gen_build"],
-                    "-i" + recipe["src_dir"],
+                    "-i" + str(src),
                     "-i" + recipe["gen_build"] + "/autogen",
                     "-XHaskell2010", "-XNoImplicitPrelude",
                     "-Wcompat", "-Wnoncanonical-monad-instances",
@@ -3417,7 +3425,7 @@ def ensure_testsuite_closure(build: Path | None = None,
                     *targets,
                 ]
                 try:
-                    _run_producer(argv, timeout=600)
+                    _run_producer(argv, timeout=600, cwd=PINNED_SOURCE)
                 except _skip_refusals:
                     for out_name, mod_name, _src_root, _hs_path in internal_targets:
                         skipped.append(
