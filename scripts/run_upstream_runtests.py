@@ -3786,6 +3786,46 @@ def apply_pre_cmd_setup_gate_to_staged_driver(staged_top):
         "", None, "pre-cmd-setup gate")
 
 
+# Note [w299 size measurand refusal (staged gate)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``size_hello_obj`` measures the size of the ``.o`` a ``-c`` compile
+# leaves behind; on the exe-ghc lane that compile keeps production
+# identity (the native companion is dropped there, see
+# :func:`test_hc_shim_for_make`) and emits no cwd ``.o``, so
+# upstream ``collect_size_func``'s bare ``os.path.getsize`` raised
+# ``FileNotFoundError`` through ``report_stats`` -- a driver traceback
+# instead of a verdict.  This gate keeps the measurement identical
+# when the measurand exists and refuses through the driver's own
+# ``StatsException`` channel (``report_stats`` -> ``failBecause``)
+# when it does not: a clean recorded failure, never a pass, never a
+# crash.  (Verified in pinned upstream 9.14.1 ``testlib.report_stats``:
+# ``StatsException`` is caught there and returned as
+# ``failBecause(...)``, i.e. ``PassFail(passed=False)`` in
+# ``testutil``, and ``check_generic_stats`` propagates any bad
+# result -- so a missing measurand cannot be counted as a pass.)
+# Exe-ghc route only, like the sibling w299 gates.
+_SIZE_MEASURAND_PRISTINE = (
+    "def collect_size_func ( deviation, path_func ):\n"
+    "    return collect_generic_stat ( 'size', deviation, lambda way: os.path.getsize(in_testdir(path_func())) )\n")
+_SIZE_MEASURAND_GATED = (
+    "def _w299_size_or_refuse(path):\n"
+    "    _p = in_testdir(path)\n"
+    "    if not os.path.isfile(_p):\n"
+    "        raise StatsException('unmeasurable size: %s does not exist after compile' % (_p,))\n"
+    "    return os.path.getsize(_p)\n"
+    "\n"
+    "def collect_size_func ( deviation, path_func ):\n"
+    "    return collect_generic_stat ( 'size', deviation, lambda way: _w299_size_or_refuse(path_func()) )\n")
+
+
+def apply_size_measurand_gate_to_staged_driver(staged_top):
+    """Refuse missing size measurands via StatsException (see Note)."""
+    return _apply_staged_text_gate(
+        staged_top,
+        ((_SIZE_MEASURAND_PRISTINE, _SIZE_MEASURAND_GATED),),
+        "def _w299_size_or_refuse(", None, "size-measurand gate")
+
+
 # Note [Exe-ghc JAR-lane unobservable target sizes (staged rewrite)]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # ``perf/size`` ``_dir``/``_so``/``libdir`` metrics ask for the size
@@ -7979,6 +8019,8 @@ def main(argv=None) -> int:
             if apply_pre_cmd_setup_gate_to_staged_driver(staged):
                 print("pre-cmd-setup-gate: staged pre_cmd execution marks "
                       "setup compiles for the recipe shim")
+            if apply_size_measurand_gate_to_staged_driver(staged):
+                print("size-measurand-gate: missing artifacts fail measurement")
         # See Note [Jar-lane pinned HPC host-tool run_command exemption]:
         # only on lanes that configure a target wrapper (the helper
         # itself re-checks the pinned absolute tool at run time).

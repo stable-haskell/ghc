@@ -91,6 +91,68 @@ class GatesTest(unittest.TestCase):
             p = top / "driver" / "testlib.py"; p.write_text("x = 1\n")
             for g in (R.apply_multimod_main_is_gate_to_staged_driver, R.apply_extras_trust_gate_to_staged_driver, R.apply_pre_cmd_setup_gate_to_staged_driver):
                 self.assertEqual(g(str(top)), 0); self.assertEqual(p.read_text(), "x = 1\n")
+
+class SizeMeasurandTest(unittest.TestCase):
+    def _gated(self, root):
+        top = root / "testsuite"; (top / "driver").mkdir(parents=True)
+        p = top / "driver" / "testlib.py"; p.write_text(R._SIZE_MEASURAND_PRISTINE)
+        self.assertEqual(R.apply_size_measurand_gate_to_staged_driver(str(top)), 1)
+        self.assertEqual(R.apply_size_measurand_gate_to_staged_driver(str(top)), 0)
+        return p.read_text()
+    def test_regression_missing_measurand_clean_refusal(self):
+        # size_hello_obj: exe -c emits no .o; upstream getsize crashed the
+        # driver (FileNotFoundError traceback) instead of a clean failure.
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t); text = self._gated(root)
+            seen = {}
+            def fake_collect(name, dev, fn): seen["fn"] = fn; return fn
+            class StatsException(Exception): pass
+            ns = {"os": os, "collect_generic_stat": fake_collect,
+                  "in_testdir": lambda p: root / str(p), "StatsException": StatsException}
+            exec(text, ns)
+            ns["collect_size_func"](5, lambda: "size_hello_obj.o")
+            with self.assertRaises(StatsException): seen["fn"]("normal")
+            (root / "size_hello_obj.o").write_bytes(b"12345")
+            self.assertEqual(seen["fn"]("normal"), 5)
+    def test_positive_upstream_channel_counts_missing_as_failure(self):
+        # Actual pinned upstream outcome channel: report_stats catches
+        # StatsException -> failBecause (passed=False), and
+        # check_generic_stats propagates it. A missing measurand must
+        # never come back as a pass through the real driver code.
+        pinned = Path(os.environ.get("GHC_SRC", "/nix/store/7kh082xaxd67nih90lmwzgi9xn9bikg0-ghc-9.14.1-raw-src")) / "testsuite/driver"
+        if not (pinned / "testlib.py").is_file(): self.skipTest("pinned upstream driver unavailable")
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t); top = root / "testsuite"; (top / "driver").mkdir(parents=True)
+            for f in pinned.iterdir():
+                if f.is_file(): shutil.copy2(f, top / "driver" / f.name)
+            self.assertEqual(R.apply_size_measurand_gate_to_staged_driver(str(top)), 1)
+            self.assertEqual(R.apply_size_measurand_gate_to_staged_driver(str(top)), 0)
+            sys.path.insert(0, str(top / "driver"))
+            try:
+                s = importlib.util.spec_from_file_location("w299_upstream_testlib", top / "driver/testlib.py")
+                mod = importlib.util.module_from_spec(s); sys.modules[s.name] = mod; s.loader.exec_module(mod)
+            finally:
+                sys.path.remove(str(top / "driver")); sys.modules.pop("w299_upstream_testlib", None)
+            mod.in_testdir = lambda p, suffix="": root / str(p)
+            opts = SimpleNamespace(generic_stats_test={})
+            mod.collect_size_func(5, lambda: "size_hello_obj.o")("size_hello_obj", opts)
+            gen = opts.generic_stats_test["size"]
+            res = mod.report_stats("size_hello_obj", "normal", "size", gen)
+            self.assertFalse(res.passed); self.assertIn("unmeasurable size", res.reason)
+            res2 = mod.check_generic_stats("size_hello_obj", "normal", {"size": gen})
+            self.assertFalse(res2.passed); self.assertTrue(mod.badResult(res2))
+            # Positive leg on the real channel pieces: existing file sizes exactly.
+            (root / "size_hello_obj.o").write_bytes(b"12345")
+            self.assertEqual(gen["current"]("normal"), 5)
+    def test_negative_anchor_drift_unchanged(self):
+        with tempfile.TemporaryDirectory() as t:
+            top = Path(t) / "testsuite"; (top / "driver").mkdir(parents=True)
+            p = top / "driver" / "testlib.py"; p.write_text("x = 1\n")
+            self.assertEqual(R.apply_size_measurand_gate_to_staged_driver(str(top)), 0)
+            self.assertEqual(p.read_text(), "x = 1\n")
+
+
 class ProvisionTest(unittest.TestCase):
     def _tree(self, root):
         d = root / "tests" / "ffi"; d.mkdir(parents=True)
