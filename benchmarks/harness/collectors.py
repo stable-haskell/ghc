@@ -24,6 +24,22 @@ from pathlib import Path
 SUPERVISOR_SRC = Path(__file__).with_name("bench_supervisor.c")
 SUPERVISOR_CACHE = Path("/private/tmp/ghc-jvm-bench-supervisor")
 
+
+def _validated_supervisor(candidate: Path | None) -> Path | None:
+    if candidate is None:
+        return None
+    try:
+        if (
+            candidate.is_file()
+            and candidate.stat().st_mtime >= SUPERVISOR_SRC.stat().st_mtime
+            and os.access(candidate, os.X_OK)
+        ):
+            return Path(candidate)
+    except OSError:
+        pass
+    return None
+
+
 try:
     import resource as _resource
 except ImportError:  # pragma: no cover - non-POSIX platforms
@@ -176,21 +192,16 @@ def ensure_supervisor_binary(cache_dir: Path | None = None) -> Path | None:
     falls back to ``cache_dir`` (typically the campaign output directory)
     when the shared location is not writable. Returns the binary path, or
     None when no C toolchain is available (the Python wait4 fallback is
-    used instead).
+    used instead). Selection is per call: callers that need a campaign
+    private binary must pass ``cache_dir``/``supervisor_dir`` each time.
     """
     candidates = [SUPERVISOR_CACHE]
     if cache_dir is not None:
         candidates.append(Path(cache_dir) / "bench_supervisor")
     for candidate in candidates:
-        try:
-            if (
-                candidate.is_file()
-                and candidate.stat().st_mtime >= SUPERVISOR_SRC.stat().st_mtime
-                and os.access(candidate, os.X_OK)
-            ):
-                return candidate
-        except OSError:
-            continue
+        validated = _validated_supervisor(candidate)
+        if validated is not None:
+            return validated
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if cc is None or not SUPERVISOR_SRC.is_file():
         return None
@@ -228,6 +239,7 @@ def _run_via_supervisor(
     cwd: Path | None,
 ) -> SupervisedResult | None:
     """Invoke the compiled supervisor; None when it cannot run."""
+    tmp: Path | None = None
     try:
         tmp = Path(tempfile.mkdtemp(prefix="ghc-jvm-supervisor-"))
         cmd = [
@@ -239,7 +251,9 @@ def _run_via_supervisor(
             "--",
             *argv,
         ]
-        start_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
+        start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
+        # A supervisor that cannot launch fails loudly (OSError propagates)
+        # instead of silently degrading to the Python fallback.
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -259,7 +273,7 @@ def _run_via_supervisor(
                 except (OSError, subprocess.TimeoutExpired):
                     pass
                 return None
-        wall_ns = time.clock_gettime(time.CLOCK_MONOTONIC) - start_ns
+        wall_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC) - start_ns
         try:
             report = json.loads(stdout_b.decode("utf-8").splitlines()[-1])
         except (IndexError, ValueError, UnicodeDecodeError):
@@ -286,7 +300,8 @@ def _run_via_supervisor(
             censored=kind == "timeout",
         )
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _read_bounded(path: Path, limit: int) -> tuple[bytes, bool]:
@@ -386,8 +401,9 @@ def run_supervised(
         if via is not None:
             return via
     # Python fallback: file-backed child output plus os.wait4 on the child
-    # PID for genuine per-child CPU/RSS accounting.
-    start_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
+    # PID for genuine per-child CPU/RSS accounting. Elapsed wall time is
+    # clock_gettime_ns so wall_ns is nanoseconds, never seconds.
+    start_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
     out_tmp = tempfile.TemporaryFile(prefix="ghc-jvm-bench-out-")
     err_tmp = tempfile.TemporaryFile(prefix="ghc-jvm-bench-err-")
     try:
@@ -404,7 +420,7 @@ def run_supervised(
         except FileNotFoundError:
             raise
         except OSError as exc:
-            end_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
+            end_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
             return SupervisedResult(
                 wall_ns=end_ns - start_ns,
                 user_cpu_ns=None,
@@ -421,7 +437,7 @@ def run_supervised(
             )
         with track_child_pgid(proc.pid):
             outcome, status, ru = _wait4_reap(proc.pid, timeout_s=timeout_s)
-        end_ns = time.clock_gettime(time.CLOCK_MONOTONIC)
+        end_ns = time.clock_gettime_ns(time.CLOCK_MONOTONIC)
         raw_out = _read_temp(out_tmp, stdout_limit)
         raw_err = _read_temp(err_tmp, stderr_limit)
         if outcome == "timeout":

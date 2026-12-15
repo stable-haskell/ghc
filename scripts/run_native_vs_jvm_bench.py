@@ -2009,6 +2009,7 @@ def prime_cold_page_cache(
     seed_base: int,
     extra_args: list[str],
     timeout_s: float,
+    supervisor_dir: Path | str | None = None,
 ) -> None:
     """One untimed run faulting program pages into the OS page cache.
 
@@ -2022,6 +2023,7 @@ def prime_cold_page_cache(
             cell, runtime="prime", base_argv=base_argv,
             fork=-1, seed=cold_prime_seed(seed_base),
             extra_args=extra_args, timeout_s=timeout_s,
+            supervisor_dir=supervisor_dir,
         )
     except Exception:  # noqa: BLE001 - priming must never fail the cell
         pass
@@ -2041,8 +2043,10 @@ def run_cold_cell(
     profile: str = "native",
     jvm_extra_flags: list[str] | None = None,
     aot: tuple | None = None,
+    supervisor_dir: Path | str | None = None,
 ) -> list[dict]:
     """Fresh-process randomized paired blocks for cold-e2e (Section 3)."""
+    sup_dir = supervisor_dir if supervisor_dir is not None else out_dir
     if runtime == "native":
         base_argv = [str(program)]
     else:
@@ -2058,6 +2062,7 @@ def run_cold_cell(
     prime_cold_page_cache(
         cell, base_argv=base_argv, seed_base=seed_base,
         extra_args=extra_args, timeout_s=timeout_s,
+        supervisor_dir=sup_dir,
     )
     samples = []
     for fork in range(forks):
@@ -2066,7 +2071,7 @@ def run_cold_cell(
             run_cold_fork(
                 cell, runtime=runtime, base_argv=base_argv,
                 fork=fork, seed=seed, extra_args=extra_args,
-                timeout_s=timeout_s,
+                timeout_s=timeout_s, supervisor_dir=sup_dir,
             )
         )
     return samples
@@ -2081,6 +2086,7 @@ def run_cold_fork(
     seed: int,
     extra_args: list[str],
     timeout_s: float,
+    supervisor_dir: Path | str | None = None,
 ) -> dict:
     """One cold-e2e fork: a single fresh supervised process.
 
@@ -2089,7 +2095,8 @@ def run_cold_fork(
     signature and calls this per fork in order.
     """
     argv = base_argv + [f"--seed={seed}", f"--variant={cell['variant']}"] + extra_args
-    result = run_supervised(argv, timeout_s=timeout_s)
+    result = run_supervised(
+        argv, timeout_s=timeout_s, supervisor_dir=supervisor_dir)
     return {
         "wall_ns": result.wall_ns,
         "user_cpu_ns": result.user_cpu_ns,
@@ -2122,6 +2129,7 @@ def run_warm_cell(
     jvm_extra_flags: list[str] | None = None,
     aot: tuple | None = None,
     bench_metrics_path: Path | str | None = None,
+    supervisor_dir: Path | str | None = None,
 ) -> tuple[list[dict], dict]:
     """One warm-jit fork: single process, W warmup + N measured iterations.
 
@@ -2147,7 +2155,10 @@ def run_warm_cell(
         f"--metrics-out={metrics_path}",
     ]
     argv += list(extra_args or [])
-    result = run_supervised(argv, timeout_s=timeout_s)
+    result = run_supervised(
+        argv, timeout_s=timeout_s,
+        supervisor_dir=supervisor_dir if supervisor_dir is not None else out_dir,
+    )
     check = check_metrics_file(metrics_path, iterations)
     diagnostics = {
         "metrics_ok": check.ok,
@@ -3117,7 +3128,8 @@ def run_bench_two_seed_canary(
             def _run(base: list[str], tail: list[str]) -> bytes | None:
                 try:
                     result = run_supervised(
-                        [*base, *tail], timeout_s=timeout_s)
+                        [*base, *tail], timeout_s=timeout_s,
+                        supervisor_dir=out)
                 except Exception:  # noqa: BLE001 - launch failure: None
                     return None
                 if result.exit_code != 0:
@@ -3282,6 +3294,7 @@ def calibrate_cell(
     max_adjustments: int = CALIBRATE_MAX_ADJUSTMENTS,
     out_dir: Path | None = None,
     jvm_extra_flags: list[str] | None = None,
+    supervisor_dir: Path | str | None = None,
 ) -> dict:
     """Run the bounded pilot for one cell and fix its input parameters.
 
@@ -3329,7 +3342,11 @@ def calibrate_cell(
                     f"--variant={cell['variant']}"] + extra
         )
         try:
-            result = run_supervised(argv, timeout_s=timeout_s)
+            result = run_supervised(
+                argv, timeout_s=timeout_s,
+                supervisor_dir=(
+                    supervisor_dir if supervisor_dir is not None else out_dir),
+            )
         except Exception:
             return None
         if result.censored or result.exit_kind != "exit":
@@ -3364,6 +3381,7 @@ def maybe_perf_rerun(
     benchmark_argv: list[str],
     out_dir: Path,
     timeout_s: float,
+    supervisor_dir: Path | str | None = None,
 ) -> None:
     """Bounded diagnostic perf/time probe for a threshold-exceeding cell.
 
@@ -3395,7 +3413,9 @@ def maybe_perf_rerun(
         return
     try:
         result = run_supervised(
-            base_argv + benchmark_argv, timeout_s=timeout_s
+            base_argv + benchmark_argv, timeout_s=timeout_s,
+            supervisor_dir=(
+                supervisor_dir if supervisor_dir is not None else out_dir),
         )
         summary["probe"] = {
             "wall_ns": result.wall_ns,
@@ -3450,6 +3470,7 @@ def run_perf_diagnostics(
     out_dir: Path,
     timeout_s: float,
     jvm_extra_flags: list[str] | None = None,
+    supervisor_dir: Path | str | None = None,
 ) -> None:
     """Probe every threshold-exceeding cell once --perf is passed.
 
@@ -3490,6 +3511,7 @@ def run_perf_diagnostics(
                 "--seed=1",
             ],
             out_dir=out_dir, timeout_s=timeout_s,
+            supervisor_dir=supervisor_dir,
         )
 
 
@@ -4208,6 +4230,7 @@ def main(argv: list[str] | None = None) -> int:
                         timeout_s=DEFAULT_FORK_TIMEOUT_S,
                         profile=args.profile, out_dir=out,
                         jvm_extra_flags=jvm_extra_flags,
+                        supervisor_dir=out,
                     )
                     write_calibration(out, calibrated)
                 extra = cell_param_args(cell)
@@ -4261,6 +4284,7 @@ def main(argv: list[str] | None = None) -> int:
                             jvm_extra_flags=jvm_extra_flags,
                             aot=suite_aot,
                             bench_metrics_path=sidecar_path,
+                            supervisor_dir=out,
                         )
                         load = host_loadavg_1m()
                         if load is not None:
@@ -4405,6 +4429,7 @@ def main(argv: list[str] | None = None) -> int:
                         seed_base=seed_base,
                         extra_args=prep["extra"],
                         timeout_s=DEFAULT_FORK_TIMEOUT_S,
+                        supervisor_dir=out,
                     )
                 for fork in range(args.forks):
                     order = fork_runtime_order(available_runtimes, fork)
@@ -4444,6 +4469,7 @@ def main(argv: list[str] | None = None) -> int:
                             fork=fork, seed=seed,
                             extra_args=prep["extra"],
                             timeout_s=DEFAULT_FORK_TIMEOUT_S,
+                            supervisor_dir=out,
                         )
                         load = host_loadavg_1m()
                         if load is not None:
@@ -4885,6 +4911,7 @@ def main(argv: list[str] | None = None) -> int:
             mode=mode, opt=args.opt, out_dir=out,
             timeout_s=DEFAULT_FORK_TIMEOUT_S,
             jvm_extra_flags=jvm_extra_flags,
+            supervisor_dir=out,
         )
 
     json_path = args.json or (out / "summary.json")
