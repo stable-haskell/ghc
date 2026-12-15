@@ -11,6 +11,10 @@
 --     home dependency, and a runnable executable printing 42.
 -- (-) empty argv, a bogus flag, a missing file and a type error all
 --     throw IOError; the type error leaves no .o behind.
+-- (backpack) elaborated @--backpack -fno-code@ writes genuine @.hi@
+--     intra-recipe with no @.o@; @-fno-write-interface@ (raw, last in
+--     either order, or via @\@args\@) refuses with no @.hi@/@.o@, and
+--     @-fwrite-interface@ last wins with genuine @.hi@ and no @.o@.
 -- (regression) the exact P1.hs reproducer (@entry = 2147483647@)
 --     compiles -c on this door, where pre-fix there was no in-process
 --     native session at all (and the unified binary could not emit
@@ -19,15 +23,17 @@ module Main (main) where
 
 import Control.Exception (SomeException, try)
 import Control.Monad (unless)
-import Data.List (isInfixOf)
-import System.Directory (createDirectoryIfMissing, doesPathExist, doesFileExist)
+import Data.List (isInfixOf, isSuffixOf)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist,
+                         doesPathExist, doesFileExist, listDirectory,
+                         withCurrentDirectory)
 import System.Environment (getArgs, lookupEnv)
 import System.Exit (exitFailure)
 import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 import System.Process (readProcess)
 
-import GHC.Driver.NativeSession (nativeSession)
+import GHC.Driver.NativeSession (nativeSession, nativeBackpackTypecheck)
 
 must :: String -> Bool -> IO ()
 must label ok = unless ok $ do
@@ -45,6 +51,16 @@ mustThrow label act = do
 
 write :: FilePath -> String -> IO ()
 write p = writeFile p
+
+listFilesRecursive :: FilePath -> IO [FilePath]
+listFilesRecursive dir = do
+  entries <- listDirectory dir
+  concat <$> mapM step entries
+  where
+    step e = do
+      let p = dir </> e
+      isDir <- doesDirectoryExist p
+      if isDir then listFilesRecursive p else pure [p]
 
 main :: IO ()
 main = do
@@ -101,6 +117,105 @@ main = do
   out2 <- readProcess prog2 [] ""
   must "--make-linked prog2 prints 42" (out2 == "42\n")
   putStrLn "PASS + --make link"
+
+  -- Backpack .hi triad (bkp01 shape). Regression: elaborated shape
+  -- (-fno-code only, no -fwrite-interface) must write genuine .hi
+  -- into the ephemeral outputdir for intra-recipe instantiation,
+  -- with no object code. (+): explicit -fwrite-interface likewise.
+  -- (-): explicit -fno-write-interface fails closed, no .hi.
+  -- See Note [Backpack typecheck-only interface writing].
+  let bkpText = unlines
+        [ "unit p where"
+        , "    signature H where"
+        , "        data T"
+        , "        x :: Bool"
+        , "    module A where"
+        , "        import H"
+        , "        data A = MkA T"
+        , "        y = x"
+        , ""
+        , "unit q where"
+        , "    dependency p[H=<H>]"
+        , ""
+        , "unit h where"
+        , "    module H where"
+        , "        data T = T"
+        , "        x = True"
+        , ""
+        , "unit r where"
+        , "    dependency h"
+        , "    dependency q[H=h:H]"
+        ]
+  mapM_ (\d -> createDirectoryIfMissing True (root </> d))
+        ["bkpReg", "bkpPos", "bkpNeg", "bkpOrdOn", "bkpOrdOff", "bkpAtOff"]
+  write (root </> "bkpReg/mini.bkp") bkpText
+  withCurrentDirectory (root </> "bkpReg") $
+    nativeBackpackTypecheck libdir
+      ["--backpack", "mini.bkp", "-fno-code", "-outputdir", "mini.out"]
+  must "bkpReg H.hi" =<< doesFileExist (root </> "bkpReg/mini.out/p/H.hi")
+  must "bkpReg A.hi" =<< doesFileExist (root </> "bkpReg/mini.out/p/A.hi")
+  objs <- listFilesRecursive (root </> "bkpReg/mini.out")
+  must "bkpReg no .o" (not (any (".o" `isSuffixOf`) objs))
+  putStrLn "PASS regression backpack elaborated .hi"
+  write (root </> "bkpPos/mini.bkp") bkpText
+  withCurrentDirectory (root </> "bkpPos") $
+    nativeBackpackTypecheck libdir
+      ["--backpack", "mini.bkp", "-fno-code", "-fwrite-interface",
+       "-outputdir", "mini.out"]
+  must "bkpPos H.hi" =<< doesFileExist (root </> "bkpPos/mini.out/p/H.hi")
+  putStrLn "PASS + backpack -fwrite-interface .hi"
+  write (root </> "bkpNeg/mini.bkp") bkpText
+  mustThrow "backpack -fno-write-interface" $
+    withCurrentDirectory (root </> "bkpNeg") $
+      nativeBackpackTypecheck libdir
+        ["--backpack", "mini.bkp", "-fno-code", "-fno-write-interface",
+         "-outputdir", "mini.out"]
+  must "bkpNeg no H.hi" . not
+    =<< doesFileExist (root </> "bkpNeg/mini.out/p/H.hi")
+  putStrLn "PASS - backpack -fno-write-interface"
+  -- Both flag orders: the pinned parser's last spelling wins over the
+  -- seeded default. (-fno- last refuses; -fwrite- last writes .hi.)
+  write (root </> "bkpOrdOff/mini.bkp") bkpText
+  mustThrow "backpack -fwrite-interface -fno-write-interface" $
+    withCurrentDirectory (root </> "bkpOrdOff") $
+      nativeBackpackTypecheck libdir
+        ["--backpack", "mini.bkp", "-fno-code", "-fwrite-interface",
+         "-fno-write-interface", "-outputdir", "mini.out"]
+  must "bkpOrdOff no H.hi" . not
+    =<< doesFileExist (root </> "bkpOrdOff/mini.out/p/H.hi")
+  ordOffOut <- doesDirectoryExist (root </> "bkpOrdOff/mini.out")
+  ordOffObjs <- if ordOffOut
+                  then listFilesRecursive (root </> "bkpOrdOff/mini.out")
+                  else pure []
+  must "bkpOrdOff no .o" (not (any (".o" `isSuffixOf`) ordOffObjs))
+  putStrLn "PASS - backpack -fwrite-interface -fno-write-interface"
+  write (root </> "bkpOrdOn/mini.bkp") bkpText
+  withCurrentDirectory (root </> "bkpOrdOn") $
+    nativeBackpackTypecheck libdir
+      ["--backpack", "mini.bkp", "-fno-code", "-fno-write-interface",
+       "-fwrite-interface", "-outputdir", "mini.out"]
+  must "bkpOrdOn H.hi" =<< doesFileExist (root </> "bkpOrdOn/mini.out/p/H.hi")
+  ordOnObjs <- listFilesRecursive (root </> "bkpOrdOn/mini.out")
+  must "bkpOrdOn no .o" (not (any (".o" `isSuffixOf`) ordOnObjs))
+  putStrLn "PASS + backpack -fno-write-interface -fwrite-interface"
+  -- (-) @args opt-out: response-file expansion happens inside the
+  -- pinned parser, so the seeded default must not override it.
+  -- Regression for the raw-rest bypass: pre-fix this wrote .hi.
+  write (root </> "bkpAtOff/mini.bkp") bkpText
+  write (root </> "bkpAtOff/args.rsp") "-fno-write-interface\n"
+  mustThrow "backpack @args -fno-write-interface" $
+    withCurrentDirectory (root </> "bkpAtOff") $
+      nativeBackpackTypecheck libdir
+        ["--backpack", "mini.bkp", "-fno-code", "@args.rsp",
+         "-outputdir", "mini.out"]
+  must "bkpAtOff no H.hi" . not
+    =<< doesFileExist (root </> "bkpAtOff/mini.out/p/H.hi")
+  atOut <- doesDirectoryExist (root </> "bkpAtOff/mini.out")
+  atObjs <- if atOut
+              then listFilesRecursive (root </> "bkpAtOff/mini.out")
+              else pure []
+  must "bkpAtOff no .o" (not (any (".o" `isSuffixOf`) atObjs))
+  putStrLn "PASS - backpack @args -fno-write-interface"
 
   -- (-): refusals throw and leave no artifact.
   mustThrow "empty argv" (nativeSession libdir [])

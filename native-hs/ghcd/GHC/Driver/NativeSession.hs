@@ -418,14 +418,48 @@ backpackEffectiveDefects df0 df = concat
       || fst (toolSettings_pgm_JSP ts) /= fst (toolSettings_pgm_JSP ts0)
       || fst (toolSettings_pgm_CmmP ts) /= fst (toolSettings_pgm_CmmP ts0)
 
+-- Note [Backpack typecheck-only interface writing]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned 'doBackpack' writes interfaces for an indefinite unit's
+-- TcSession by inserting @Opt_WriteInterface@ only when the outer
+-- backend satisfies @backendSupportsInterfaceWriting@, which is
+-- 'False' for @noBackend@; a CompSession writes @.hi@ because its
+-- (native) backend writes files. This door forces @noBackend@
+-- before 'doBackpack', so both paths are off and intra-recipe
+-- instantiation fails reading @<stem>.out\/<unit>\/<Mod>.hi@ unless
+-- the argv already carries @-fwrite-interface@ (the upstream
+-- @backpack_typecheck@ spelling; elaborated compile shapes carry
+-- only the injected @-fno-code@). 'backpackSession' therefore
+-- seeds @Opt_WriteInterface@ into the session default /before/
+-- 'parseDynamicFlags' -- the same flag 'doBackpack' itself
+-- inserts for a native outer backend, and the flag
+-- @hscMaybeWriteIface@ forces simple-interface writing with.
+-- Seeding pre-parse (never inserting after it, never gating on
+-- raw argv) lets the pinned parser control precedence: it
+-- expands response files and applies @-fwrite-interface@\/
+-- @-fno-write-interface@ in order, last spelling wins, so an
+-- explicit opt-out -- raw or via @\@args\@ -- turns the seeded
+-- default off and stays fail-closed, while no spelling (the
+-- elaborated shape) keeps it on. Backend and link stay forced
+-- off, so this writes genuine typechecked interfaces into the
+-- ephemeral @-outputdir@ only: no object code, no new flag
+-- vocabulary, no counterfeit @.hi@.
+-- See Note [Backpack typecheck-only door].
+-- See Note [-fno-code mode] (pinned GHC.Driver.Downsweep).
 backpackSession :: FilePath -> [String] -> G.Ghc ()
 backpackSession recipe rest = do
   env0 <- getSession
   df0 <- G.getSessionDynFlags
-  -- Match ghc/Main.hs for non-interactive compilation. Set the default
-  -- before parsing the command line so an explicit -v0 remains quiet.
+  -- Match ghc/Main.hs for non-interactive compilation. Set the defaults
+  -- before parsing the command line so an explicit -v0 remains quiet and
+  -- an explicit -fno-write-interface (raw or response-file expanded)
+  -- prevails over the seeded Opt_WriteInterface default.
+  -- See Note [Backpack typecheck-only interface writing].
   (df1, files, _warns) <- G.parseDynamicFlags (hsc_logger env0)
-                           (df0 { verbosity = 1 }) (map noLoc (recipe : rest))
+                           (df0 { verbosity = 1
+                                , generalFlags =
+                                    EnumSet.insert Opt_WriteInterface (generalFlags df0) })
+                           (map noLoc (recipe : rest))
   let (df3, sources, objects) = G.parseTargetFiles df1 (map unLoc files)
   when (map fst sources /= [recipe] || not (null objects)
         || outputFile_ df3 /= Nothing || dynOutputFile_ df3 /= Nothing) $
@@ -439,6 +473,9 @@ backpackSession recipe rest = do
     (d : _) -> liftIO (failBkp ("refuses execution-capable effective "
                                 ++ "Backpack session: " ++ d))
     [] -> pure ()
+  -- See Note [Backpack typecheck-only interface writing]. The parsed
+  -- generalFlags stand as-is: the seeded default was already applied
+  -- (or turned off by the pinned parser) before this point.
   let dfForced = df3 { ghcMode = CompManager
                      , backend = noBackend
                      , ghcLink = NoLink }
