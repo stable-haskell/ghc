@@ -371,6 +371,16 @@ _ALWAYS_FLAGS = frozenset({
 })
 
 
+# Note [Native switches on a JVM make invocation]
+# The graph-colouring switch selects the register allocator in CmmToAsm.
+# Object retention controls deletion of native link inputs. This JVM path
+# stops before Cmm and links from module archives. Neither option consumes
+# an operand. Match them exactly so malformed options still fail closed.
+_JVM_INERT_EXACT = frozenset({
+    "-fregs-graph", "-keep-o-files", "-no-keep-o-files",
+})
+
+
 def _fail(token: object, why: str) -> ValueError:
     return ValueError(f"production_argv: {why}: {token!r}")
 
@@ -1300,6 +1310,9 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
                 or _REFINEMENT_LEVEL_RE.fullmatch(token) \
                 or _numeric_operand_flag(token):
             preserved.append(token)
+        elif token in _JVM_INERT_EXACT:
+            # See Note [Native switches on a JVM make invocation].
+            pass
         elif token in _ALWAYS_FLAGS:
             preserved.append(token)
         elif _rtsopts_mode_token(token):
