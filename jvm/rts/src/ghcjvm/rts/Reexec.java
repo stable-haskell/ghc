@@ -639,6 +639,12 @@ public final class Reexec {
     // Fail-open: absent/invalid/disabled contributes zero flags, so the
     // pinned argv shape is unchanged without a staged archive.
     argv.addAll(appCdsMapFlags(selfJar));
+    // See Note [Zero-Javaagent Inner Timing for AOTCache Compatibility].
+    // Only the replacement image reaches the timing epilogue. Preserve
+    // the boolean opt-in without copying arbitrary VM arguments.
+    if (Boolean.getBoolean("ghcjvm.innerTimer")) {
+      argv.add("-Dghcjvm.innerTimer=true");
+    }
     if (tracePath != null && !tracePath.isBlank()) {
       argv.add("-Dghcjvm.startup.trace=" + tracePath);
     }

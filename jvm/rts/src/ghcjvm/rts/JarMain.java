@@ -393,6 +393,7 @@ public final class JarMain {
     // See Note [Cold-Start Trace-Gated Timings]: untraced forks never
     // initialize StartupTimings at all.
     boolean traceOn = startupTraceOn();
+    int status;
     try {
       if (traceOn) {
         StartupTimings.startImage();
@@ -402,7 +403,7 @@ public final class JarMain {
       // or JIT errors, the SIGNAL-routing tripwire) still drains the
       // coalesced stdout and exits with the typed fault status instead
       // of losing output to the JVM default handler.
-      int status = Main.guardTopLevel(new RunAction(argv, traceOn));
+      status = Main.guardTopLevel(new RunAction(argv, traceOn));
       // True process-exit boundary (packaged twin of Main.main): run() has
       // returned, so any signal delivery attempt already ran inside it; a
       // real signal died first and never reaches here, while a surviving
@@ -417,15 +418,16 @@ public final class JarMain {
       if (traceOn) {
         StartupTimings.finish(status);
       }
-      System.exit(status);
     } finally {
-      // Fires on every exit path (normal return and abnormal throw alike):
-      // exactly one stderr marker line, stdout untouched (byte-identical).
+      // See Note [Zero-Javaagent Inner Timing for AOTCache Compatibility].
+      // System.exit does not unwind this frame. Finish timing before
+      // requesting exit, including when the guarded action throws.
       if (InnerTimer.ON) {
         System.err.println("NOFIB_INNER_NS=" + (System.nanoTime() - innerTimerStartNs));
         System.err.flush();
       }
     }
+    System.exit(status);
   }
 
   static int run(String[] argv) {

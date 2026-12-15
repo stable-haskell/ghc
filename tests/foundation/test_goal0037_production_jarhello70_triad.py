@@ -76,14 +76,30 @@ class ProductionJarHello70TriadTest(unittest.TestCase):
     def entry_of(self, jar_path):
         with zipfile.ZipFile(jar_path) as jar:
             return json.loads(jar.read(ENTRY)), jar.namelist()
-    def run_jar(self, jar):
+    def run_jar(self, jar, *, options=(), timer_env=None):
         cmd = [str(self.jdk/"java"), "-Xverify:all", "-Xmx256m", "--enable-native-access=ALL-UNNAMED",
-               f"-Djava.io.tmpdir={self.cwd}", "-XX:ActiveProcessorCount=2", "-XX:-UsePerfData", "-jar", str(jar)]
+               f"-Djava.io.tmpdir={self.cwd}", "-XX:ActiveProcessorCount=2", "-XX:-UsePerfData", *options, "-jar", str(jar)]
         if sys.platform == "darwin":
             policy = ('(version 1)(allow default)(deny network*)(deny file-write*)'
                       f'(allow file-write* (subpath "{self.cwd}") (literal "/dev/null"))(deny file-read* (subpath "/Users"))')
             cmd = ["/usr/bin/sandbox-exec", "-p", policy, *cmd]
-        return subprocess.run(cmd, cwd=self.cwd, timeout=120, capture_output=True)
+        env = os.environ.copy()
+        if timer_env is not None:
+            env["GHC_JVM_INNER_TIMER_STDERR"] = timer_env
+        return subprocess.run(cmd, cwd=self.cwd, timeout=120, capture_output=True, env=env)
+
+    def test_inner_timer_survives_packaged_reexec(self):
+        # Regression: System.exit skipped the finally block and the
+        # replacement JVM lost the opt-in. Check the complete stderr.
+        for options, gate in [(("-Dghcjvm.innerTimer=true",), "0"), ((), "1")]:
+            with self.subTest(options=options, env=gate):
+                res = self.run_jar(self.cwd/"Hello.jar", options=options, timer_env=gate)
+                self.assertEqual((res.returncode, res.stdout), (0, b"Hello JVM!"))
+                self.assertRegex(res.stderr, rb"\ANOFIB_INNER_NS=[1-9][0-9]*\n\Z")
+        quiet = self.run_jar(self.cwd/"Hello.jar", options=("-Dghcjvm.innerTimer=no",), timer_env="0")
+        self.assertEqual((quiet.returncode, quiet.stdout, quiet.stderr), (0, b"Hello JVM!", b""))
+
+
     def test_regression_canonical_hello_byte_exact(self):
         entry, names = self.entry_of(self.cwd / "Hello.jar")
         self.assertIn("hs/main/Main.class", names)
@@ -99,6 +115,9 @@ class ProductionJarHello70TriadTest(unittest.TestCase):
         self.jar(self.cwd/"Exit7.jar", extra=("FIXTURE=exit7",))
         res = self.run_jar(self.cwd/"Exit7.jar")
         self.assertEqual((res.returncode, res.stdout), (7, b""))
+        timed = self.run_jar(self.cwd/"Exit7.jar", options=("-Dghcjvm.innerTimer=true",), timer_env="0")
+        self.assertEqual((timed.returncode, timed.stdout), (7, b""))
+        self.assertRegex(timed.stderr, rb"\ANOFIB_INNER_NS=[1-9][0-9]*\n\Z")
         other = self.cwd/"Other.jar"
         self.jar(other, extra=("FIXTURE=othermain", "MAIN_IS=Other.start"))
         entry, _ = self.entry_of(other)
