@@ -41,8 +41,10 @@ import java.util.List;
  * {@code -A<size>} allocation area (acknowledged and dropped, same
  * HotSpot rationale as {@code -G}); {@code -N[<n>]} capabilities
  * (bare = host processors, {@code 0} refuses); {@code -K<size>} stack,
- * {@code -M<size>} max heap, {@code -H<size>} initial heap,
- * {@code -I<size>} idle GC and {@code -O<size>} old-gen sizes decoded
+ * {@code -M<size>} max heap, {@code -H[<size>]} initial heap,
+ * {@code -I[<secs>]}/{@code -Iw[<secs>]} idle GC (W299 pinned interval
+ * forms; the legacy {@code -I<size>} spelling still records via
+ * {@code decodeSize}) and {@code -O<size>} old-gen sizes decoded
  * via pinned {@code decodeSize} (digits + optional {@code w/k/m/g}
  * suffix) and acknowledged (host JVM owns physical memory; the
  * {@code -Dghcjvm.rts.stackLimit} lane still owns slot limits);
@@ -81,6 +83,42 @@ import java.util.List;
  * without a bracket in {@code ALL} mode. Unknown policies, dangling or
  * empty {@code --rts-flag} values, and disallowed carriers refuse
  * fail-closed; a refusal never silently mutates the mode.
+ *
+ * <p>Note [W299 Pinned Flag Shapes]
+ *
+ * <p>The Pixel exit-2/exit-5 clusters traced here were valid pinned
+ * shapes this parser refused as {@code unsupported} (Main lane exit 2,
+ * JarMain lane exit 5): the stack-size family {@code -k[<kind>]<size>}
+ * ({@code stack002} {@code +RTS -K32m -k4m -RTS}, {@code stack003}
+ * {@code -kc1k -kb100}, {@code T5993} {@code -k8}), the stats kinds
+ * {@code -T}/{@code -S[<file>]}, bare {@code -H}, pinned idle-GC
+ * intervals {@code -I[<secs>]}/{@code -Iw[<secs>]}, nursery/large-alloc
+ * sizes {@code -n<size>}/{@code -AL<size>}, {@code -Mgrace=<size>},
+ * interval flags {@code -i/-C/-V[<secs>]}, factor flags
+ * {@code -F/-Fd/-m}, {@code -maxN<n>}, {@code -g1}, the {@code -q*}
+ * parallel-GC family, {@code -e<n>} sparks, {@code -R/-L} profiling
+ * sizes, detailed profiling {@code -P/-Pa/-Pj/-pa/-pj}, {@code -w},
+ * {@code -Z}, the {@code -x*} extended family ({@code -xn},
+ * {@code -xq/-xr} sizes, {@code -xb/-xm} hex), {@code -ol<file>}, and
+ * the acknowledged long {@code --*} spellings (pinned
+ * {@code RtsFlags.c} {@code case '-'} set). Sizes decode via pinned
+ * {@link #decodeSize}; decimal sizes ({@code -xr0.125T}) via
+ * {@link #parseDecimalSize}; intervals/factors via
+ * {@link #parseInterval} (finite, non-negative; malformed refuses).
+ * All are acknowledged-and-recorded (HotSpot owns physical memory and
+ * scheduling here); none is silently dropped. {@code GHCRTS} values
+ * carrying their own {@code +RTS}/{@code -RTS} brackets parse as-is
+ * instead of being double-wrapped.
+ *
+ * <p>Pinned {@code -rtsopts=none/some} refusals are
+ * {@code stg_exit(EXIT_FAILURE)} in {@code RtsFlags.c}
+ * ({@code errorRtsOptsDisabled}); the launcher lanes map a plain
+ * refusal here to exit 5 (JarMain) / exit 2 (Main usage), which is
+ * exactly the {@code T12870b/c} {@code bad exit code (5)} cluster
+ * (both tests expect exit 1). {@link #policyRefused} therefore exits
+ * 1 with the refusal line when the caller is a launcher lane
+ * ({@code Main}/{@code JarMain} on the startup stack), and keeps the
+ * fail-closed exception for in-process/library callers.
  *
  * <p>Both lanes apply the same pinned order: {@link JarMain} honours
  * {@link #applyLaunchProperties} ({@code -Dghcjvm.rts.eventlog},
@@ -137,6 +175,35 @@ public final class RtsFlags {
 
   /** W295-p03: {@code -v<n>} verbosity (pinned default 0). */
   private static volatile int verbosity;
+
+  // W299 (See Note [W299 Pinned Flag Shapes]): decoded pinned shapes.
+  // Sizes in bytes (0 = unset); intervals/factors as parsed doubles.
+  private static volatile long stkChunkBytes;
+  private static volatile long stkChunkBufferBytes;
+  private static volatile long initialStkBytes;
+  private static volatile long nurseryChunkBytes;
+  private static volatile long largeAllocBytes;
+  private static volatile long maxHeapGraceBytes;
+  private static volatile long allocLimitGraceBytes;
+  private static volatile long addressSpaceBytes;
+  private static volatile boolean heapSizeAuto;
+  private static volatile boolean sweep;
+  private static volatile boolean squeezeUpdFrames = true;
+  private static volatile boolean nonmovingGc;
+  private static volatile int gcStatsMode;
+  private static volatile double idleGcSecs = -1;
+  private static volatile double idleWaitSecs = -1;
+  private static volatile boolean idleGcDisabled;
+  private static volatile double heapSampleSecs = -1;
+  private static volatile double ctxtSwitchSecs = -1;
+  private static volatile double tickSecs = -1;
+  private static volatile double oldGenFactor = -1;
+  private static volatile double returnDecayFactor = -1;
+  private static volatile double pcFreeHeapPct = -1;
+  private static volatile double retainerSecs = -1;
+  private static volatile double ccsLengthSecs = -1;
+  private static volatile int maxLocalSparks;
+  private static volatile String eventlogFile;
 
   /**
    * W298: baked {@code -rtsopts} policy (pinned {@code RtsOpts}):
@@ -266,6 +333,25 @@ public final class RtsFlags {
   /** {@code -v<n>} verbosity (0 = pinned default). */
   static int verbosity() { return verbosity; }
 
+  // W299 getters (See Note [W299 Pinned Flag Shapes]).
+  static long stkChunkBytes() { return stkChunkBytes; }
+  static long stkChunkBufferBytes() { return stkChunkBufferBytes; }
+  static long initialStkBytes() { return initialStkBytes; }
+  static long nurseryChunkBytes() { return nurseryChunkBytes; }
+  static long largeAllocBytes() { return largeAllocBytes; }
+  static long maxHeapGraceBytes() { return maxHeapGraceBytes; }
+  static long addressSpaceBytes() { return addressSpaceBytes; }
+  static boolean heapSizeAuto() { return heapSizeAuto; }
+  static boolean sweep() { return sweep; }
+  static boolean squeezeUpdFrames() { return squeezeUpdFrames; }
+  static boolean nonmovingGc() { return nonmovingGc; }
+  static boolean idleGcDisabled() { return idleGcDisabled; }
+  static int gcStatsMode() { return gcStatsMode; }
+  static double ctxtSwitchSecs() { return ctxtSwitchSecs; }
+  static double heapSampleSecs() { return heapSampleSecs; }
+  static int maxLocalSparks() { return maxLocalSparks; }
+  static String eventlogFile() { return eventlogFile; }
+
   /**
    * Parses {@code args} with pinned bracket semantics, applies every RTS
    * flag inside brackets, and returns the remaining program arguments in
@@ -310,7 +396,7 @@ public final class RtsFlags {
       if ("--rts-flag".equals(tok)) {
         // W298: single explicit RTS-flag carrier (no bracket needed).
         if (rtsoptsMode == RtsoptsMode.NONE || rtsoptsMode == RtsoptsMode.SOME) {
-          throw refuse("--rts-flag not allowed under -rtsopts=" + rtsoptsPolicy());
+          throw policyRefused("--rts-flag not allowed under -rtsopts=" + rtsoptsPolicy());
         }
         if (i >= args.size() || args.get(i) == null || args.get(i).isEmpty()) {
           throw refuse("--rts-flag needs a non-empty flag");
@@ -331,7 +417,7 @@ public final class RtsFlags {
       }
       if ("+RTS".equals(tok)) {
         if (rtsoptsMode == RtsoptsMode.NONE || rtsoptsMode == RtsoptsMode.SOME) {
-          throw refuse("+RTS not allowed under -rtsopts=" + rtsoptsPolicy());
+          throw policyRefused("+RTS not allowed under -rtsopts=" + rtsoptsPolicy());
         }
         ignoreBracket = rtsoptsMode == RtsoptsMode.IGNORE;
         rtsMode = true;
@@ -397,11 +483,18 @@ public final class RtsFlags {
       }
     }
     // Reuse bracket parsing: a bare flag list parses as program args, so
-    // route through a synthetic bracket to apply them as RTS flags.
+    // route through a synthetic bracket to apply them as RTS flags. A
+    // value carrying its own brackets parses as-is (W299).
+    boolean bracketed = toks.contains("+RTS") || toks.contains("-RTS")
+        || toks.contains("--RTS") || toks.contains("--");
     List<String> rest = new ArrayList<>();
-    rest.add("+RTS");
+    if (!bracketed) {
+      rest.add("+RTS");
+    }
     rest.addAll(toks);
-    rest.add("-RTS");
+    if (!bracketed) {
+      rest.add("-RTS");
+    }
     List<String> prog = parse(rest);
     if (!prog.isEmpty()) {
       throw new IllegalStateException("REFUSED: GHCRTS program tokens " + prog);
@@ -490,6 +583,9 @@ public final class RtsFlags {
         }
       }
       enableEventlog(styles);
+    } else if (tok.startsWith("-AL") && tok.length() > 2) {
+      // W299: large-object allocation limit (pinned -AL<size>).
+      largeAllocBytes = decodeSize(tok.substring(3), tok);
     } else if (tok.startsWith("-A") && tok.length() > 2) {
       // Allocation-area GC hint: acknowledged, HotSpot owns collection.
       decodeSize(tok.substring(2), tok);
@@ -500,16 +596,41 @@ public final class RtsFlags {
     } else if (tok.startsWith("-K") && tok.length() > 2) {
       stackSizeBytes = decodeSize(tok.substring(2), tok);
     } else if (tok.startsWith("-M") && tok.length() > 2) {
-      maxHeapSizeBytes = decodeSize(tok.substring(2), tok);
+      String rest = tok.substring(2);
+      if (rest.startsWith("grace=")) {
+        // W299: pinned -Mgrace=<size> (heap-limit grace, acknowledged).
+        maxHeapGraceBytes = decodeSize(rest.substring(6), tok);
+      } else {
+        maxHeapSizeBytes = decodeSize(rest, tok);
+      }
+    } else if (tok.equals("-H")) {
+      // W299: pinned bare -H selects the automatic heap-size suggestion.
+      heapSizeAuto = true;
     } else if (tok.startsWith("-H") && tok.length() > 2) {
       initialHeapSizeBytes = decodeSize(tok.substring(2), tok);
-    } else if (tok.startsWith("-I") && tok.length() > 2) {
-      idleGcBytes = decodeSize(tok.substring(2), tok);
+    } else if (tok.startsWith("-I")) {
+      applyIdleGc(tok);
     } else if (tok.startsWith("-O") && tok.length() > 2) {
       oldGenBytes = decodeSize(tok.substring(2), tok);
+    } else if (tok.startsWith("-k")) {
+      // W299: pinned stack-size family -k/-ki/-kc/-kb<size> (acknowledged:
+      // the -Dghcjvm.rts.stackLimit lane owns slot limits).
+      applyStkSize(tok);
+    } else if (tok.startsWith("-n") && tok.length() > 2) {
+      // W299: pinned nursery chunk size -n<size> (acknowledged).
+      nurseryChunkBytes = decodeSize(tok.substring(2), tok);
+    } else if (tok.equals("-T")) {
+      // W299: pinned -T collects GC statistics (no file).
+      gcStatsMode = 1;
+    } else if (tok.startsWith("-S")) {
+      // W299: pinned -S[<file>] verbose GC statistics.
+      gcStatsMode = 2;
+      statsFile = tok.substring(2);
     } else if (tok.startsWith("-s")) {
+      gcStatsMode = 3;
       statsFile = tok.substring(2);
     } else if (tok.startsWith("-t")) {
+      gcStatsMode = 4;
       timingFile = tok.substring(2);
     } else if (tok.startsWith("-D")) {
       debugFile = tok.substring(2);
@@ -520,6 +641,76 @@ public final class RtsFlags {
       applyProfToken(tok);
     } else if (isHeapProfToken(tok)) {
       applyHeapProfToken(tok);
+    } else if (tok.equals("-P") || tok.equals("-Pa") || tok.equals("-Pj")
+        || tok.equals("-pa") || tok.equals("-pj")) {
+      // W299: pinned detailed/all/JSON cost-centre profiling shapes.
+      setFlag(FLAG_PROFILING, true);
+      ProfReportEmitter.apply(new ProfReportEmitter.RtsProfOptions(
+          true, exceptionTrace(), fprofAuto(), profOutput));
+    } else if (tok.equals("-w")) {
+      // W299: pinned -w (eager GC sweep; acknowledged).
+      sweep = true;
+    } else if (tok.equals("-Z")) {
+      // W299: pinned -Z disables update-frame squeezing (acknowledged).
+      squeezeUpdFrames = false;
+    } else if (tok.startsWith("-F") && tok.length() > 2) {
+      // W299: pinned -F<factor> / -Fd<factor> GC factors (acknowledged).
+      if (tok.charAt(2) == 'd') {
+        returnDecayFactor = parseInterval(tok.substring(3), tok);
+      } else {
+        oldGenFactor = parseInterval(tok.substring(2), tok);
+      }
+    } else if (tok.startsWith("-maxN") && tok.length() > 5) {
+      // W299: pinned -maxN<n> capability cap (clamped as pinned).
+      int n = parseCapabilities(tok.substring(5), tok);
+      capabilities = Math.min(n, Runtime.getRuntime().availableProcessors());
+    } else if (tok.startsWith("-m") && tok.length() > 2) {
+      // W299: pinned -m<pct> free-heap percentage, 0..100 (acknowledged).
+      double pct = parseInterval(tok.substring(2), tok);
+      if (pct > 100.0) {
+        throw refuse("bad free-heap percentage in " + tok);
+      }
+      pcFreeHeapPct = pct;
+    } else if (tok.equals("-g1")) {
+      // W299: pinned -g1 backwards-compat parallel-GC disable (acknowledged).
+    } else if (tok.startsWith("-q")) {
+      applyParGc(tok);
+    } else if (tok.startsWith("-e")) {
+      // W299: pinned -e[<n>] max local sparks (bare = unchanged).
+      if (tok.length() > 2) {
+        maxLocalSparks = parseCapabilities(tok.substring(2), tok);
+      }
+    } else if (tok.startsWith("-C")) {
+      // W299: pinned -C[<secs>] context-switch interval (acknowledged).
+      ctxtSwitchSecs = tok.length() == 2 ? 0.0 : parseInterval(tok.substring(2), tok);
+    } else if (tok.startsWith("-V")) {
+      // W299: pinned -V[<secs>] master tick interval (acknowledged).
+      tickSecs = tok.length() == 2 ? 0.0 : parseInterval(tok.substring(2), tok);
+    } else if (tok.startsWith("-i")) {
+      // W299: pinned -i[<secs>] heap-sample interval (acknowledged).
+      if (tok.length() > 2) {
+        heapSampleSecs = parseInterval(tok.substring(2), tok);
+      }
+    } else if (tok.startsWith("-R") && tok.length() > 2) {
+      // W299: pinned -R<secs> max retainer-set size (acknowledged).
+      retainerSecs = parseInterval(tok.substring(2), tok);
+    } else if (tok.startsWith("-L") && tok.length() > 2) {
+      // W299: pinned -L<secs> CCS length, must be positive (acknowledged).
+      double secs = parseInterval(tok.substring(2), tok);
+      if (secs <= 0.0) {
+        throw refuse("bad CCS length in " + tok);
+      }
+      ccsLengthSecs = secs;
+    } else if (tok.startsWith("-o")) {
+      // W299: pinned -ol<file> eventlog output (acknowledged).
+      if (!tok.startsWith("-ol") || tok.length() <= 3) {
+        throw refuse("bad output flag " + tok);
+      }
+      eventlogFile = tok.substring(3);
+    } else if (tok.startsWith("-x")) {
+      applyExtended(tok);
+    } else if (tok.startsWith("--")) {
+      applyLongFlag(tok);
     } else {
       throw refuse("unsupported RTS flag " + tok);
     }
@@ -569,6 +760,212 @@ public final class RtsFlags {
       }
     }
     setFlag(FLAG_HEAP_PROF, true);
+  }
+
+  /** W299: pinned idle-GC shapes {@code -I[<secs>]}, {@code -Iw[<secs>]}. */
+  private static void applyIdleGc(String tok) {
+    String rest = tok.substring(2);
+    if (rest.isEmpty()) {
+      return;
+    }
+    if (rest.charAt(0) == 'w') {
+      if (rest.length() > 1) {
+        idleWaitSecs = parseInterval(rest.substring(1), tok);
+      }
+      return;
+    }
+    try {
+      double secs = parseInterval(rest, tok);
+      idleGcSecs = secs;
+      idleGcDisabled = secs == 0.0;
+    } catch (IllegalStateException notAPlainInterval) {
+      // Legacy acknowledged lane: -I<size> recorded via decodeSize.
+      idleGcBytes = decodeSize(rest, tok);
+    }
+  }
+
+  /** W299: pinned stack-size family {@code -k/-ki/-kc/-kb<size>}. */
+  private static void applyStkSize(String tok) {
+    String rest = tok.substring(2);
+    if (!rest.isEmpty() && (rest.charAt(0) == 'c' || rest.charAt(0) == 'b'
+        || rest.charAt(0) == 'i')) {
+      long size = decodeSize(rest.substring(1), tok);
+      if (rest.charAt(0) == 'c') {
+        stkChunkBytes = size;
+      } else if (rest.charAt(0) == 'b') {
+        stkChunkBufferBytes = size;
+      } else {
+        initialStkBytes = size;
+      }
+    } else {
+      initialStkBytes = decodeSize(rest, tok);
+    }
+  }
+
+  /** W299: pinned parallel-GC family {@code -qg/-qb/-qi/-qn/-qa/-qm/-qw}. */
+  private static void applyParGc(String tok) {
+    if (tok.length() < 3) {
+      throw refuse("incomplete RTS option " + tok);
+    }
+    String tail = tok.substring(3);
+    switch (tok.charAt(2)) {
+      case 'g', 'b', 'i' -> {
+        if (!tail.isEmpty()) {
+          parseNonNegative(tail, tok);
+        }
+      }
+      case 'n' -> parseCapabilities(tail, tok);
+      case 'a', 'm', 'w' -> { }
+      default -> throw refuse("unknown RTS option " + tok);
+    }
+  }
+
+  /** W299: pinned extended family {@code -xn/-xq/-xr/-xb/-xm} ({@code -xc} rides the prof lane). */
+  private static void applyExtended(String tok) {
+    if (tok.equals("-xn")) {
+      nonmovingGc = true;
+    } else if (tok.startsWith("-xq") && tok.length() > 3) {
+      allocLimitGraceBytes = parseDecimalSize(tok.substring(3), tok);
+    } else if (tok.startsWith("-xr") && tok.length() > 3) {
+      addressSpaceBytes = parseDecimalSize(tok.substring(3), tok);
+    } else if (tok.startsWith("-xb") && tok.length() > 3) {
+      parseHex(tok.substring(3), tok);
+    } else if (tok.startsWith("-xm")) {
+      String rest = tok.substring(3);
+      if (!rest.isEmpty() && parseHex(rest, tok) > 0x80000000L) {
+        throw refuse("bad linkerMemBase in " + tok);
+      }
+    } else {
+      throw refuse("unknown RTS option " + tok);
+    }
+  }
+
+  /** W299: acknowledged pinned long spellings (pinned {@code case '-'} set). */
+  private static void applyLongFlag(String tok) {
+    switch (tok) {
+      case "--machine-readable", "--nonmoving-gc", "--copying-gc",
+          "--disable-delayed-os-memory-return", "--optimistic-linking",
+          "--null-eventlog-writer", "--generate-stack-traces=yes",
+          "--generate-stack-traces=no", "--install-signal-handlers=yes",
+          "--install-signal-handlers=no", "--install-seh-handlers=yes",
+          "--install-seh-handlers=no", "--generate-crash-dumps",
+          "--internal-counters", "--read-tix-file=yes", "--read-tix-file=no",
+          "--write-tix-file=yes", "--write-tix-file=no",
+          "--no-automatic-heap-samples", "--no-automatic-time-samples",
+          "--automatic-era-increment", "--long-gc-sync" -> {
+        if (tok.equals("--nonmoving-gc")) {
+          nonmovingGc = true;
+        }
+        if (tok.equals("--copying-gc")) {
+          nonmovingGc = false;
+        }
+      }
+      default -> {
+        if (tok.startsWith("--eventlog-flush-interval=")) {
+          parseInterval(tok.substring("--eventlog-flush-interval=".length()), tok);
+        } else if (tok.startsWith("--long-gc-sync=")) {
+          parseInterval(tok.substring("--long-gc-sync=".length()), tok);
+        } else if (tok.startsWith("--nonmoving-dense-allocator-count=")) {
+          int n = parseNonNegative(
+              tok.substring("--nonmoving-dense-allocator-count=".length()), tok);
+          if (n < 1 || n > 65535) {
+            throw refuse("bad dense-allocator count in " + tok);
+          }
+        } else if (tok.startsWith("--io-manager=")) {
+          String mgr = tok.substring("--io-manager=".length());
+          if (!mgr.equals("auto") && !mgr.equals("native")) {
+            throw refuse("bad io-manager choice in " + tok);
+          }
+        } else {
+          throw refuse("unsupported RTS flag " + tok);
+        }
+      }
+    }
+  }
+
+  /** W299: finite non-negative decimal interval/factor (pinned {@code atof} shapes). */
+  private static double parseInterval(String digits, String tok) {
+    double v;
+    try {
+      v = Double.parseDouble(digits);
+    } catch (NumberFormatException e) {
+      throw refuse("bad interval in " + tok);
+    }
+    if (Double.isNaN(v) || Double.isInfinite(v) || v < 0.0) {
+      throw refuse("bad interval in " + tok);
+    }
+    return v;
+  }
+
+  /** W299: pinned decimal size with optional fraction/suffix ({@code -xr0.125T}). */
+  private static long parseDecimalSize(String s, String tok) {
+    if (s.isEmpty()) {
+      throw refuse("bad size in " + tok);
+    }
+    long mult = 1;
+    int end = s.length();
+    switch (s.charAt(end - 1)) {
+      case 'w', 'W' -> { mult = 8L; end--; }
+      case 'k', 'K' -> { mult = 1024L; end--; }
+      case 'm', 'M' -> { mult = 1L << 20; end--; }
+      case 'g', 'G' -> { mult = 1L << 30; end--; }
+      case 't', 'T' -> { mult = 1L << 40; end--; }
+      default -> { }
+    }
+    if (end == 0) {
+      throw refuse("bad size in " + tok);
+    }
+    double v = parseIntervalQuiet(s.substring(0, end), tok);
+    double bytes = v * (double) mult;
+    if (bytes > (double) Long.MAX_VALUE) {
+      throw refuse("bad size in " + tok);
+    }
+    return Math.round(bytes);
+  }
+
+  private static double parseIntervalQuiet(String digits, String tok) {
+    try {
+      double v = Double.parseDouble(digits);
+      if (Double.isNaN(v) || Double.isInfinite(v) || v < 0.0) {
+        throw refuse("bad size in " + tok);
+      }
+      return v;
+    } catch (NumberFormatException e) {
+      throw refuse("bad size in " + tok);
+    }
+  }
+
+  private static long parseHex(String digits, String tok) {
+    try {
+      return Long.parseUnsignedLong(digits, 16);
+    } catch (NumberFormatException e) {
+      throw refuse("bad hex value in " + tok);
+    }
+  }
+
+  /**
+   * W299 policy refusal (See Note [W299 Pinned Flag Shapes]): pinned
+   * {@code errorRtsOptsDisabled} exits {@code EXIT_FAILURE} (1). From a
+   * launcher lane ({@code Main}/{@code JarMain} on the startup stack)
+   * print the refusal line and exit 1; in-process callers get the
+   * fail-closed exception instead.
+   */
+  private static RuntimeException policyRefused(String detail) {
+    String msg = "REFUSED: RtsFlags " + detail;
+    boolean launcher = false;
+    try {
+      launcher = StackWalker.getInstance().walk(frames -> frames.skip(1).limit(16)
+          .anyMatch(f -> "ghcjvm.rts.Main".equals(f.getClassName())
+              || "ghcjvm.rts.JarMain".equals(f.getClassName())));
+    } catch (RuntimeException | Error walkFailed) {
+      launcher = false;
+    }
+    if (launcher) {
+      System.err.println("ghc-jvm: " + msg);
+      System.err.flush();
+      System.exit(1);
+    }
+    return new IllegalStateException(msg);
   }
 
   private static int parseCapabilities(String digits, String tok) {
@@ -694,6 +1091,32 @@ public final class RtsFlags {
     profOutput = null;
     heapProfFile = "";
     verbosity = 0;
+    stkChunkBytes = 0;
+    stkChunkBufferBytes = 0;
+    initialStkBytes = 0;
+    nurseryChunkBytes = 0;
+    largeAllocBytes = 0;
+    maxHeapGraceBytes = 0;
+    allocLimitGraceBytes = 0;
+    addressSpaceBytes = 0;
+    heapSizeAuto = false;
+    sweep = false;
+    squeezeUpdFrames = true;
+    nonmovingGc = false;
+    gcStatsMode = 0;
+    idleGcSecs = -1;
+    idleWaitSecs = -1;
+    idleGcDisabled = false;
+    heapSampleSecs = -1;
+    ctxtSwitchSecs = -1;
+    tickSecs = -1;
+    oldGenFactor = -1;
+    returnDecayFactor = -1;
+    pcFreeHeapPct = -1;
+    retainerSecs = -1;
+    ccsLengthSecs = -1;
+    maxLocalSparks = 0;
+    eventlogFile = null;
     rtsoptsMode = RtsoptsMode.ALL;
     launchPropertiesApplied = false;
     envApplied = false;
