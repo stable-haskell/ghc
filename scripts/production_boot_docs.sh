@@ -174,10 +174,10 @@ TIMEOUT_SECS="${PRODUCTION_BOOT_DOCS_TIMEOUT:-1800}"
 CAPTURE_LIBDIR="${GHC_JVM_CAPTURE_LIBDIR:-}"
 if [[ -z "${CAPTURE_LIBDIR}" && -f "${LIBDIR}/package.conf.d/package.cache" ]]; then
   exe_ver="$("${EXE}" --numeric-version 2>/dev/null || true)"
-  if [[ "${exe_ver}" == *.*.* ]] && compgen -G "${LIBDIR}/package.conf.d/ghc-internal-9.1400.*.conf" >/dev/null 2>&1; then
+  if [[ "${exe_ver}" == *.*.* ]] && [[ -f "${LIBDIR}/package.conf.d/ghc-internal-9.1400.0.conf" ]]; then
     if command -v ghc >/dev/null 2>&1 && [[ "$(ghc --numeric-version 2>/dev/null || true)" == "${exe_ver}" ]]; then
       cand_lib="$(ghc --print-libdir 2>/dev/null || true)"
-      if [[ -n "${cand_lib}" && -f "${cand_lib}/package.conf.d/package.cache" ]]; then
+      if [[ -n "${cand_lib}" && "${cand_lib}" != "${LIBDIR}" && -f "${cand_lib}/package.conf.d/package.cache" ]]; then
         CAPTURE_LIBDIR="${cand_lib}"
       fi
     fi
