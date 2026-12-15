@@ -167,6 +167,24 @@ TIMEOUT_SECS="${PRODUCTION_BOOT_DOCS_TIMEOUT:-1800}"
 [[ "${TIMEOUT_SECS}" =~ ^[1-9][0-9]{0,3}$ && "${TIMEOUT_SECS}" -le 3600 ]] \
   || entry_fail "PRODUCTION_BOOT_DOCS_TIMEOUT must be in 1..3600 seconds"
 
+# When stage1 exe:ghc is built with e.g. GHC 9.14.1 while GEN_BUILD
+# comes from the 9.14.0 oracle store path, 9.14.0 package.cache cannot
+# be decoded by ghc-boot-9.14.1; pair --ghc-libdir with a matching libdir
+# only when a real package.cache exists (never probe fake test producers).
+CAPTURE_LIBDIR="${GHC_JVM_CAPTURE_LIBDIR:-}"
+if [[ -z "${CAPTURE_LIBDIR}" && -f "${LIBDIR}/package.conf.d/package.cache" ]]; then
+  exe_ver="$("${EXE}" --numeric-version 2>/dev/null || true)"
+  if [[ "${exe_ver}" == *.*.* ]] && compgen -G "${LIBDIR}/package.conf.d/ghc-internal-9.1400.*.conf" >/dev/null 2>&1; then
+    if command -v ghc >/dev/null 2>&1 && [[ "$(ghc --numeric-version 2>/dev/null || true)" == "${exe_ver}" ]]; then
+      cand_lib="$(ghc --print-libdir 2>/dev/null || true)"
+      if [[ -n "${cand_lib}" && -f "${cand_lib}/package.conf.d/package.cache" ]]; then
+        CAPTURE_LIBDIR="${cand_lib}"
+      fi
+    fi
+  fi
+fi
+CAPTURE_LIBDIR="${CAPTURE_LIBDIR:-${LIBDIR}}"
+
 printf 'production-boot-docs: compiling %s modules + Panic via %s\n' "${#MODULES[@]}" "${EXE}" >&2
 # Batch argv mirrors _ghc_internal_recipe (build_testsuite_closure.py
 # line 2781): single --ghc-libdir/--jstg-out invocation, -O1,
@@ -175,7 +193,7 @@ printf 'production-boot-docs: compiling %s modules + Panic via %s\n' "${#MODULES
 if ! env HOME="${HOME_DIR}" TMPDIR="${WORK_TMP}" \
       timeout -k 10 "${TIMEOUT_SECS}" ${SANDBOX[@]+"${SANDBOX[@]}"} \
       "${EXE}" +RTS -M9600m -RTS \
-      --ghc-libdir "${LIBDIR}" \
+      --ghc-libdir "${CAPTURE_LIBDIR}" \
       --jstg-out "${STAGE}" \
       -O1 -no-link -this-unit-id ghc-internal \
       "-i${GEN_BUILD}" "-i${SRC_DIR}" "-i${GEN_BUILD}/autogen" \
