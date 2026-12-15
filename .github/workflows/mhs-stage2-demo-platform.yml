@@ -989,10 +989,9 @@ jobs:
                 rts/include/ghcversion.h
               make libraries/ghc-boot-th-next"
 
-          CABAL_JOBS="-j2"
-          if [ "$(uname -s)" = Darwin ]; then
-            CABAL_JOBS="-j1"
-          fi
+          # cabal-mhs runs in a single MicroHs process with process-global cwd;
+          # -j2 races on temp-dir chdir/cleanup (getCurrentDirectory: does not exist).
+          CABAL_JOBS="-j1"
           CABAL_STAGE2=(
             env
             GENPRIMOPCODE="$S1/bin/genprimopcode"
