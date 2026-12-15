@@ -13,7 +13,10 @@ JAR/classes (never forwarded natively, never dropped); a preceding
 byte-code selector is overridden there, last-selector-wins.
 Negative (-): bare/synthesized ``-c`` (no conventional native
 ``.o``), final byte-code mode, ``-fno-code`` either order, glued
-spellings, Backpack, missing boot/source refuse at every layer."""
+spellings, Backpack, missing boot/source refuse at every layer.
+Plain explicit ``--make`` with no ``-o`` is the auto-link lane
+(``--entry main`` + ``--testsuite-auto-link``), so its
+``-fobject-code`` shapes ride there exactly as on ``-o``."""
 from __future__ import annotations
 import os, subprocess, sys, tempfile, unittest
 from tests.foundation.test_goal0037_production_installedcold78_triad import InstalledCompilerFixture
@@ -45,7 +48,10 @@ class ProductionObj188Test(unittest.TestCase):
         for args, want in (
             (["--make", "-fobject-code", "-fobject-code", "-o", "a.jar", "Main.hs"], ["--entry", "main", "-fobject-code", "-fobject-code", "-o", "a.jar", "Main.hs"]),
             (["--make", "-o", "a.jar", "-fobject-code", "Main.hs"], ["--entry", "main", "-o", "a.jar", "-fobject-code", "Main.hs"]),
-            (["-fobject-code", "--entry", "main", "Main.hs"], ["--entry", "main", "-fobject-code", "Main.hs", "-o", "Main"]),
+            (["-fobject-code", "--entry", "main", "Main.hs"], ["--entry", "main", "-fobject-code", "Main.hs", "--testsuite-implicit-output"]),
+            (["--make", "-fobject-code", "Main.hs"], ["--entry", "main", "-fobject-code", "Main.hs", "--testsuite-auto-link"]),
+            (["--make", "-fbyte-code-and-object-code", "-O2", "-fobject-code", "Main.hs"], ["--entry", "main", "-fbyte-code-and-object-code", "-O2", "-fobject-code", "Main.hs", "--testsuite-auto-link"]),
+            (["--make", "-fbyte-code", "-fobject-code", "Main.hs"], ["--entry", "main", "-fbyte-code", "-fobject-code", "Main.hs", "--testsuite-auto-link"]),
             (["--make", "-fbyte-code", "-fobject-code", "-o", "a.jar", "Main.hs"], ["--entry", "main", "-fbyte-code", "-fobject-code", "-o", "a.jar", "Main.hs"]),
             (["--make", "-fbyte-code-and-object-code", "-O2", "-fobject-code", "-o", "a.jar", "Main.hs"], ["--entry", "main", "-fbyte-code-and-object-code", "-O2", "-fobject-code", "-o", "a.jar", "Main.hs"]),
         ):
@@ -66,20 +72,27 @@ class ProductionObj188Test(unittest.TestCase):
         self.assertIn("object_code_seen and (compile_only", ad)
         self.assertIn("executable link mode only",
                       (ROOT / "scripts/unified_testsuite_argv.py").read_text(encoding="utf-8"))
+    def test_positive_auto_make_shapes_at_both_python_layers(self):
+        # Plain --make/-fobject-code is the auto-link lane: admitted
+        # by the adapter and translated with the private trigger.
+        for args in (["--make", "-fobject-code", "Main.hs"],
+                     ["--make", "-fbyte-code", "-fobject-code", "Main.hs"]):
+            with self.subTest(args=args):
+                self.assertIn("-fobject-code", adapter.compile_arguments(args))
+        # Explicit -no-link keeps the refusal at both layers.
+        with self.assertRaises(adapter.AdapterError):
+            adapter.compile_arguments(["--make", "-fobject-code", "-no-link", "Main.hs"])
+
     def test_negative_c_shapes_refuse_at_both_python_layers(self):
         for args in (["-c", "-fobject-code", "Main.hs"],
                      ["-fobject-code", "-fobject-code", "-c", "Main.hs"],
                      ["-fobject-code", "Main.hs"],
-                     ["--make", "-fobject-code", "Main.hs"],
-                     ["--make", "-fbyte-code-and-object-code", "-O2", "-fobject-code", "Main.hs"],
                      ["-c", "-fbyte-code", "-fobject-code", "Main.hs"]):
             with self.subTest(args=args), self.assertRaises(ValueError) as ctx:
                 self.translate(args)
             self.assertIn("-fobject-code", str(ctx.exception))
         for args in (["-c", "-fobject-code", "Main.hs"],
-                     ["--make", "-fobject-code", "Main.hs"],
-                     ["--make", "-c", "-fobject-code", "-o", "a.jar", "Main.hs"],
-                     ["--make", "-fbyte-code", "-fobject-code", "Main.hs"]):
+                     ["--make", "-c", "-fobject-code", "-o", "a.jar", "Main.hs"]):
             with self.subTest(args=args), self.assertRaises(adapter.AdapterError):
                 adapter.compile_arguments(args)
     def test_negative_final_byte_mode_refuses(self):

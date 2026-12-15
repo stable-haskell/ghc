@@ -4323,14 +4323,22 @@ def compile_arguments(argv: list[str],
         # either order (NativeSession validateNoCodeArgs contract).
         raise AdapterError('-fobject-code conflicts with -fno-code '
                            '(typecheck-only lane; no JVM interpreter lane)')
+    auto_make = make_seen and not compile_only and not fno_code_seen \
+        and output is None and not no_hs_main_seen \
+        and "-no-link" not in forwarded
     if object_code_seen and (compile_only or backpack_seen
-                             or output is None):
+                             or (output is None and not auto_make)):
         # See Note [Adapter -fobject-code production mode]: first
         # slice is executable link mode only. Bare -c emits no
         # conventional native .o (nocode109 contract), and a no-link
         # --make/Backpack invocation (no explicit -o) is the same
         # compile-only lane downstream, so the selector refuses here
-        # exactly as production_argv refuses it.
+        # exactly as production_argv refuses it.  The plain
+        # explicit --make shape (``auto_make``) is the production
+        # auto-link lane downstream, so it admits the selector
+        # there; retained exclusions production_argv still refuses
+        # (explicit -no-link, -this-unit-id, -odir/--out-dir) fail
+        # closed at that translation.
         raise AdapterError('-fobject-code needs executable link mode '
                            '(explicit -o, no -c; -c emits no '
                            'conventional native .o)')
@@ -5229,8 +5237,13 @@ def _align_make_progress(out: bytes, err: bytes, argv: list[str],
     (no ``-c``, no ``-fno-code``) and the kept progress carries a
     ``Compiling Main`` line without a ``Linking`` line. See the
     Note above; diagnostics in either blob pass byte-identical.
+    The production auto-link lane (``--testsuite-auto-link``) is
+    always identity: GHC itself emits the link step only after a
+    successful publish, so no total is bumped and no ``Linking``
+    line is fabricated here -- on failure least of all.
     """
-    if '--make' not in argv or '-c' in argv or '-fno-code' in argv:
+    if '--make' not in argv or '-c' in argv or '-fno-code' in argv \
+            or '--testsuite-auto-link' in argv:
         return out, err
     blob = out + err
     main = _MAIN_PROGRESS_RE.search(blob)

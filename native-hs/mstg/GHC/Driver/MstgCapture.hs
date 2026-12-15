@@ -167,8 +167,26 @@ captureExecutableSources = captureWith Executable (const (pure ()))
 data CaptureMode
   = Library
   | Executable
-  | ExecutableWithGraph (Maybe FilePath -> [FilePath] -> IO () -> IO ())
+  | ExecutableWithGraph (Maybe FilePath -> [FilePath] -> [(FilePath, String, [String])] -> IO () -> IO ())
   | NoLinkWithGraph (Maybe FilePath) ([FilePath] -> [(FilePath, String, [String])] -> IO ())
+  | AutoWithGraph (Maybe FilePath -> [FilePath] -> [(FilePath, String, [String])] -> IO () -> IO ())
+
+-- Note [Auto-link graph report]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'AutoWithGraph' is the production bare @--make@ no-@-o@ session:
+-- one depanal graph and one 'Make.load'' decide, from the pinned
+-- graph alone, whether the build links. It keeps 'Executable''s
+-- main check, projects object paths like 'NoLinkWithGraph' (no
+-- user object directory: the driver refuses one on this lane), and
+-- reserves the final link progress step exactly when a main module
+-- is in the graph -- so a failed @Main@ compilation still prints
+-- the upstream denominator including the link node, while the
+-- driver runs the reported announce action only after a successful
+-- publish (never a fabricated Linking line on failure). The
+-- callback receives the main source (or 'Nothing'), every graph
+-- source path, the no-link rows, and that announce action. With no
+-- main, no link step is reserved and the driver publishes the
+-- per-root no-link artifacts from the same single load.
 
 -- Note [Flag-parse GhcExceptions are reported, not refused]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -282,6 +300,8 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
               ExecutableWithGraph _ -> mainModuleNameIs df1
               -- See Note [No-link graph report].
               NoLinkWithGraph _ _ -> mainModuleNameIs df1
+              -- See Note [Auto-link graph report].
+              AutoWithGraph _ -> mainModuleNameIs df1
           , objectDir = Just objDir
           , hiDir = Just hiDirS
           -- T23492: with ide info requested GHC writes the real
@@ -316,6 +336,11 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           NoLinkWithGraph userOdir _ ->
             \env idx recomp node ->
               messager env idx recomp (projectObjectPath userOdir env node)
+          -- See Note [Auto-link graph report]: projected like the
+          -- no-link lane (no user object directory on this lane).
+          AutoWithGraph _ ->
+            \env idx recomp node ->
+              messager env idx recomp (projectObjectPath Nothing env node)
           Library -> messager
           Executable -> messager
           ExecutableWithGraph _ -> messager
@@ -343,6 +368,15 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
                 \env idx recomp node -> do
                   writeIORef linkTotalRef (snd idx + 1)
                   messager env (fst idx, snd idx + 1) recomp node
+          -- See Note [Auto-link graph report]: reserve the link
+          -- step iff the graph has a main, through the projected
+          -- messager so module lines match the no-link lane.
+          AutoWithGraph _
+            | Just _ <- mainSummary ->
+                \env idx recomp node -> do
+                  writeIORef linkTotalRef (snd idx + 1)
+                  logMessager env (fst idx, snd idx + 1) recomp node
+          AutoWithGraph _ -> logMessager
           NoLinkWithGraph _ _ -> logMessager
           Library -> messager
           Executable -> messager
@@ -363,26 +397,32 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           , ms_hsc_src ms == HsSrcFile
           ]
         payload = (res, held, failed, required)
+    -- Shared by 'ExecutableWithGraph' and 'AutoWithGraph': report
+    -- the graph-selected main, every graph source, the no-link
+    -- rows, and the genuine link announce action. The driver runs
+    -- announce only after a successful publish.
+    let reportGraph report = do
+          session <- getSession
+          let mainPath = do
+                _ <- hsc_home_unit_maybe session
+                node <- mgLookupModule graph (mainModIs (hsc_HUE session))
+                ml_hs_file (moduleNodeInfoLocation node)
+              graphPaths = graphSourcePaths graph
+          recordedTotal <- liftIO (readIORef linkTotalRef)
+          -- Make.load' has applied guessOutputFile. The same messager
+          -- formats the LinkNode with the selected main, unit, verbosity
+          -- and output channel used for the preceding Compiling lines.
+          active <- G.getSessionDynFlags
+          let total = if recordedTotal > 0 then recordedTotal else length graphPaths + 1
+              deps = map (NodeKey_Module . msKey) (mgModSummaries graph)
+              announce = messager session (total, total) (NeedsRecompile MustCompile)
+                           (LinkNode deps (homeUnitId_ active))
+          liftIO (report mainPath graphPaths (sourceGraphReport graph) announce)
     case mode of
       Library -> pure ()
       Executable -> pure ()
-      ExecutableWithGraph report -> do
-        session <- getSession
-        let mainPath = do
-              _ <- hsc_home_unit_maybe session
-              node <- mgLookupModule graph (mainModIs (hsc_HUE session))
-              ml_hs_file (moduleNodeInfoLocation node)
-            graphPaths = graphSourcePaths graph
-        recordedTotal <- liftIO (readIORef linkTotalRef)
-        -- Make.load' has applied guessOutputFile. The same messager
-        -- formats the LinkNode with the selected main, unit, verbosity
-        -- and output channel used for the preceding Compiling lines.
-        active <- G.getSessionDynFlags
-        let total = if recordedTotal > 0 then recordedTotal else length graphPaths + 1
-            deps = map (NodeKey_Module . msKey) (mgModSummaries graph)
-            announce = messager session (total, total) (NeedsRecompile MustCompile)
-                         (LinkNode deps (homeUnitId_ active))
-        liftIO (report mainPath graphPaths announce)
+      ExecutableWithGraph report -> reportGraph report
+      AutoWithGraph report -> reportGraph report
       -- See Note [No-link graph report]. Same graph 'Make.load'' just
       -- used; skip the callback when capture will refuse.
       NoLinkWithGraph _ report

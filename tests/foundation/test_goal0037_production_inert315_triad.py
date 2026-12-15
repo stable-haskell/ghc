@@ -59,8 +59,9 @@ class Inert315Test(unittest.TestCase):
 
     def test_positive_all_spellings_strip_order_and_roots_intact(self):
         got = self.tail(["--make", "-O0", "Main.hs", *INERT, *INERT])
-        # Synthesized -c/-v1 and remaining flag order untouched.
-        self.assertEqual(got, ["-c", "-v1", "-O0", "Main.hs"])
+        # Plain --make takes the auto-link lane; flag order untouched.
+        self.assertEqual(got, ["--entry", "main", "-O0", "Main.hs",
+                               "--testsuite-auto-link"])
         for tok in INERT:
             self.assertNotIn(tok, got)
         # A stripped token never claims the following root as an operand.

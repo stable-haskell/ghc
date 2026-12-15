@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""argv303: stock --make verbosity on synthesized -c with no -o.
+"""argv303 superseded: plain explicit --make takes the auto-link lane.
 
-Regression: explicit --make with no -o and no -v (multimod_compile /
-multimod_compile_fail: Check07, overloadedrecfldsfail10, SafeLang12)
-synthesized -c and stayed at capture's -v0, so the Compiling herald
-was absent. Positive (+): one -v1 rides ahead of forwarded flags,
-module and stem roots keep order, an explicit -v1/-v/-v2 is not
-duplicated, and link / --entry / implicit-output argv is unchanged.
-Negative (-): explicit -v0 stays quiet, a later -v0 is not clobbered,
-direct -c, a bare root, and -fno-code gain no -v1, and glued -v,
-duplicate --make, and a user implicit-output trigger still refuse.
+Regression: bare explicit ``--make`` with no ``-o`` used to synthesize
+``-c`` (argv303, with a synthesized ``-v1``), so a ``Main`` graph
+never linked and an entry-less graph silently took the wrong lane.
+Positive (+): plain ``--make`` now emits ``--entry main`` plus the
+private ``--testsuite-auto-link`` trigger -- no synthesized ``-c``
+or ``-v1``, no ``--testsuite-implicit-output`` -- preserving root
+order and every user verbosity level, including ``-v0`` last.
+Retained lanes keep their old translation: explicit ``-c``,
+``-fno-code``, ``-o``, ``--entry``, ``-main-is`` (still link, still
+implicit-output), ``-no-hs-main``, ``-this-unit-id``,
+``-odir``/``--out-dir``, and a bare root with no ``--make``.
+Negative (-): explicit ``-v0`` stays quiet, glued ``-v`` and
+duplicate ``--make`` refuse, hand-supplied ``--testsuite-auto-link``
+/ ``--testsuite-implicit-output`` markers refuse, explicit
+``-no-link`` keeps its production refusal, and the adapter's W269
+alignment never fabricates a link step on the auto lane.
 """
 from __future__ import annotations
 import os, sys, tempfile, unittest
@@ -19,7 +26,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import unified_testsuite_argv as argv_mod  # noqa: E402
+import ghc_testsuite_compiler_adapter as adapter  # noqa: E402
 PREFIX = ["--make", "--target=jvm", "--rts-abi=production", "--boot-jar"]
+AUTO = "--testsuite-auto-link"
+IMPLICIT = "--testsuite-implicit-output"
 
 class ProductionArgv303Test(unittest.TestCase):
     def setUp(self):
@@ -41,60 +51,110 @@ class ProductionArgv303Test(unittest.TestCase):
         self.assertEqual(got[:5], [*PREFIX, str(self.boot)])
         return got[5:]
 
-    def test_regression_explicit_make_no_o_gains_one_v1(self):
+    def test_regression_plain_make_takes_auto_link(self):
         # Post-adapter multimod shape: --make, no -c, no -o, no -v.
         flags = ["-O0", "-dcore-lint", "-fdiagnostics-color=never",
                  "-Werror=compat"]
         got = self.tail(["--make", *flags, "Check07"])
-        self.assertEqual(got, ["-c", "-v1", *flags, "Check07.hs"])
-        self.assertEqual(got.count("-v1"), 1)
-        self.assertNotIn("--entry", got)
-        self.assertNotIn("--testsuite-implicit-output", got)
+        self.assertEqual(got, ["--entry", "main", *flags, "Check07.hs", AUTO])
+        self.assertEqual(got.count("--entry"), 1)
+        self.assertEqual(got.count(AUTO), 1)
+        self.assertNotIn("-c", got)
+        self.assertNotIn("-v1", got)
+        self.assertNotIn(IMPLICIT, got)
         stem = self.tail(["--make", "overloadedrecfldsfail10"])
-        self.assertEqual(stem, ["-c", "-v1", "overloadedrecfldsfail10.hs"])
+        self.assertEqual(stem, ["--entry", "main",
+                                "overloadedrecfldsfail10.hs", AUTO])
         safe = self.tail(["--make", "SafeLang12", "SafeLang12_A.hs"])
-        self.assertEqual(safe, ["-c", "-v1", "SafeLang12.hs", "SafeLang12_A.hs"])
+        self.assertEqual(safe, ["--entry", "main", "SafeLang12.hs",
+                                "SafeLang12_A.hs", AUTO])
 
-    def test_positive_user_level_link_and_entry_unchanged(self):
-        # T20030_test6 already passes an explicit -v1; do not duplicate it.
+    def test_positive_user_level_link_and_entry_preserved(self):
+        # A user level rides verbatim, never duplicated or synthesized.
         self.assertEqual(self.tail(["--make", "Main.hs", "-v1"]),
-                         ["-c", "Main.hs", "-v1"])
+                         ["--entry", "main", "Main.hs", "-v1", AUTO])
         self.assertEqual(self.tail(["--make", "-v", "Main.hs"]),
-                         ["-c", "-v", "Main.hs"])
+                         ["--entry", "main", "-v", "Main.hs", AUTO])
         self.assertEqual(self.tail(["--make", "-v2", "-v2", "Main.hs"]),
-                         ["-c", "-v2", "-v2", "Main.hs"])
+                         ["--entry", "main", "-v2", "-v2", "Main.hs", AUTO])
         self.assertEqual(self.tail(["--make", "-c", "Main.hs"]),
                          ["-c", "Main.hs"])
-        self.assertEqual(self.tail(["Main.hs", "-o", "app.jar"]),
-                         ["--entry", "main", "Main.hs", "-o", "app.jar"])
+        self.assertEqual(self.tail(["--make", "-o", "app.jar", "Main.hs"]),
+                         ["--entry", "main", "-o", "app.jar", "Main.hs"])
         kept = self.tail(["--entry", "main", "Main.hs"])
-        self.assertEqual(kept[:2], ["--entry", "main"])
-        self.assertNotIn("-v1", kept)
-        self.assertIn("--testsuite-implicit-output", kept)
+        self.assertEqual(kept, ["--entry", "main", "Main.hs", IMPLICIT])
+        self.assertNotIn(AUTO, kept)
         implicit = self.tail(["Main.hs", "-main-is", "Main.main"])
-        self.assertEqual(implicit[:1], ["--entry"])
-        self.assertNotIn("-c", implicit)
+        self.assertEqual(implicit, ["--entry", "main", "Main.hs",
+                                    "-main-is", "Main.main", IMPLICIT])
+        self.assertNotIn(AUTO, implicit)
         self.assertNotIn("-v1", implicit)
-        self.assertIn("--testsuite-implicit-output", implicit)
 
-    def test_negative_quiet_lanes_and_refusals(self):
-        self.assertEqual(self.tail(["--make", "-v0", "Main.hs"]),
-                         ["-c", "-v0", "Main.hs"])
-        # A later user -v0 must stay last; synthesized -v1 must not clobber it.
-        quiet = self.tail(["--make", "-v1", "-v0", "Check07"])
-        self.assertEqual(quiet, ["-c", "-v1", "-v0", "Check07.hs"])
-        self.assertEqual(quiet.count("-v1"), 1)
-        self.assertEqual(self.tail(["-c", "Main.hs"]), ["-c", "Main.hs"])
-        self.assertEqual(self.tail(["Main.hs"]), ["-c", "Main.hs"])
+    def test_positive_retained_compile_only_exclusions(self):
+        # -no-hs-main / -this-unit-id / -odir / --out-dir keep the
+        # old synthesized -c lane (with its one -v1), no auto marker.
+        self.assertEqual(self.tail(["--make", "-no-hs-main", "Main.hs"]),
+                         ["-c", "-v1", "-no-hs-main", "Main.hs"])
+        self.assertEqual(
+            self.tail(["--make", "-this-unit-id", "main", "Main.hs"]),
+            ["-c", "-v1", "-this-unit-id", "main", "Main.hs"])
+        self.assertEqual(self.tail(["--make", "-odir", "out", "Main.hs"]),
+                         ["-c", "-v1", "-odir", "out", "Main.hs"])
+        self.assertEqual(self.tail(["--make", "--out-dir", "out", "Main.hs"]),
+                         ["-c", "-v1", "--out-dir", "out", "Main.hs"])
         self.assertEqual(self.tail(["--make", "-fno-code", "Main.hs"]),
                          ["-c", "-fno-code", "Main.hs"])
+        self.assertEqual(self.tail(["Main.hs"]), ["-c", "Main.hs"])
+
+    def test_negative_quiet_lanes_and_refusals(self):
+        # -v0 rides verbatim on the auto lane; no synthesized -v1.
+        self.assertEqual(self.tail(["--make", "-v0", "Main.hs"]),
+                         ["--entry", "main", "-v0", "Main.hs", AUTO])
+        # A later user -v0 stays last; only the user's -v1 is present.
+        quiet = self.tail(["--make", "-v1", "-v0", "Check07"])
+        self.assertEqual(quiet, ["--entry", "main", "-v1", "-v0",
+                                 "Check07.hs", AUTO])
+        self.assertEqual(quiet.count("-v1"), 1)
+        self.assertEqual(self.tail(["-c", "Main.hs"]), ["-c", "Main.hs"])
         for args in (["--make", "-v01", "Main.hs"],
                      ["--make", "-v=1", "Main.hs"],
                      ["--make", "--make", "Main.hs"],
-                     ["--make", "--testsuite-implicit-output", "Main.hs"],
-                     ["-c", "Main.hs", "--testsuite-implicit-output=out"]):
+                     ["--make", IMPLICIT, "Main.hs"],
+                     ["-c", "Main.hs", IMPLICIT + "=out"],
+                     ["--make", AUTO, "Main.hs"],
+                     ["--make", AUTO + "=x", "Main.hs"],
+                     ["-c", "Main.hs", AUTO],
+                     ["--make", "-no-link", "Main.hs"],
+                     ["--make", "-no-link", "-o", "a.jar", "Main.hs"]):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.translate(args)
+
+    def test_negative_no_link_guard_from_harness_invocation(self):
+        # Adapter restores --make for the legacy lane; the restored
+        # shape still refuses at production translation, so explicit
+        # -no-link can never enter the auto-link lane.
+        restored = adapter.restore_no_link_make(
+            ["--make", "-no-link", "Main.hs"], ["-no-link", "Main.hs"])
+        self.assertEqual(restored, ["--make", "-no-link", "Main.hs"])
+        with self.assertRaises(ValueError):
+            self.translate(restored)
+        plain = adapter.restore_no_link_make(
+            ["--make", "Main.hs"], ["Main.hs"])
+        got = self.tail(plain)
+        self.assertEqual(got, ["--entry", "main", "Main.hs", AUTO])
+
+    def test_negative_w269_never_fabricates_linking_on_auto(self):
+        progress = b"[1 of 1] Compiling Main ( Main.hs, Main.o )\n"
+        for succeeded in (True, False):
+            out, err = adapter._align_make_progress(
+                progress, b"", ["exe", "--make", "--entry", "main", AUTO],
+                succeeded)
+            self.assertEqual((out, err), (progress, b""))
+        # The legacy link lane keeps its W269 alignment unchanged.
+        out, _ = adapter._align_make_progress(
+            progress, b"", ["exe", "--make"], True)
+        self.assertEqual(out, b"[1 of 2] Compiling Main ( Main.hs, Main.o )\n"
+                              b"[2 of 2] Linking Main\n")
 
 if __name__ == "__main__":
     unittest.main()

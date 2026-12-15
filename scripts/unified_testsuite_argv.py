@@ -106,17 +106,33 @@ glued spellings (``--no-hs-main``, ``-no-hs-main=x``) refuse as
 unsupported.  The checked-C companion path is unchanged: a ``.c``
 root never reaches this lane.
 
-Explicit ``--make`` with no ``-o`` (and no ``--entry`` / ``-main-is``)
-still synthesizes ``-c`` and no entry.  Stock ``ghc --make`` is
-verbosity 1 (the ``[N of M] Compiling`` herald).  Capture starts
-at ``-v0``, so that synthesized ``-c`` would stay quiet.  When
-the input named ``--make``, the lane is not ``-fno-code``, and
-the user passed no ``-v`` / ``-v0`` / ``-v1`` / ``-v2`` / ``-v3``,
-one ``-v1`` is inserted immediately after the synthesized ``-c``
-and before forwarded flags.  A direct ``-c``, an explicit user
-level (last level wins, including ``-v0``), the link /
-``--entry`` lane, and ``-fno-code`` are unchanged: no second
-``-v1`` is added, and a user level is never overridden.
+Plain explicit ``--make`` with no ``-o`` (superseding the argv303
+synthesized-``-c`` contract): when the input named ``--make`` and
+carries no ``-c``, no ``-fno-code``, no ``-o``, no ``--entry`` /
+``-main-is``, no ``-no-hs-main``, no ``-this-unit-id``, no
+``-odir``/``--out-dir``, and only Haskell roots, this adapter
+instead emits ``--entry main`` plus the private trigger
+``--testsuite-auto-link`` -- never a synthesized ``-c``, never a
+synthesized ``-v1``, and no ``--testsuite-implicit-output``.
+GhcdMain's boot-app door applies the same production
+preconditions as the implicit-output lane, runs the one pinned
+GHC graph, links the actual executable when the graph's root is
+``Main`` and takes the real per-root no-link path when there is
+no ``Main``; link progress is GHC's own, emitted only after a
+successful publish.  User verbosity is preserved verbatim
+(including ``-v0``; last level wins downstream) and no level is
+synthesized on this lane.  Every retained shape keeps its old
+translation: explicit ``-c``/``-no-link``, ``-fno-code``, explicit
+``-o``, ``-main-is`` or explicit ``--entry`` (still link, with the
+implicit-output trigger when no ``-o``/``-odir``/``--out-dir``),
+``-no-hs-main``, ``-this-unit-id``, ``-odir``/``--out-dir``, a bare
+root with no ``--make``, and non-Haskell roots.  A trigger
+arriving inside forwarded argv refuses here: it is generated,
+never accepted.  The remaining synthesized-``-c`` shapes (bare
+root, retained exclusions above) keep the argv303 ``-v1``
+insertion: when the input named ``--make``, the lane is not
+``-fno-code``, and the user passed no verbosity level, one
+``-v1`` follows the synthesized ``-c``.
 
 The one non-``--make`` production shape is the Backpack
 typecheck-only door (see ``_production_backpack_argv``): it rides
@@ -960,16 +976,20 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     """Return production-door argv (no executable) for ``forwarded``.
 
     Link mode (an explicit ``-o``, ``--entry`` or ``-main-is``
-    outside ``-c``, mirroring the old SourceDriver rule that
-    ``--make`` without ``-o`` is compile-only) gets ``--entry main``;
-    compile-only gets ``-c`` and no entry, so GhcdMain stays in
-    library mode.  Explicit ``--make`` that takes this synthesized
-    ``-c`` (no user ``-c``, no ``-fno-code``, no user verbosity)
-    also gets one ``-v1`` ahead of the forwarded flags, so
-    capture's ``-v0`` does not hide stock ``--make`` progress.
+    outside ``-c``) gets ``--entry main``; compile-only gets ``-c``
+    and no entry, so GhcdMain stays in library mode.  Plain
+    explicit ``--make`` with no ``-o`` and none of the retained
+    exclusions (see the module docstring) takes the auto-link
+    lane instead: ``--entry main`` plus the private
+    ``--testsuite-auto-link`` trigger, no synthesized ``-c`` or
+    ``-v1``, and no implicit-output trigger -- GhcdMain's one
+    pinned graph links when its root is ``Main`` and otherwise
+    takes the real per-root no-link path.  Remaining synthesized
+    ``-c`` shapes (no user ``-c``, no ``-fno-code``, no user
+    verbosity) also get one ``-v1`` ahead of the forwarded flags.
     An explicit ``-o`` is re-emitted verbatim as the
-    exact upstream executable path.  A link lane with no ``-o`` and
-    no ``-odir``/``--out-dir`` instead gets the private
+    exact upstream executable path.  A non-auto link lane with no
+    ``-o`` and no ``-odir``/``--out-dir`` instead gets the private
     ``--testsuite-implicit-output`` trigger (see the module
     docstring), so GhcdMain names the output from the resolved
     module graph and writes it to that file rather than streaming
@@ -1250,6 +1270,13 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         elif token in ("-fpackage-trust", "-distrust-all-packages"):
             # Exact pinned toggles only; fake spellings refuse below.
             preserved.append(token)
+        elif token == "-no-link":
+            # Explicit no-link keeps its pre-existing production
+            # refusal (see module docstring): it can never enter
+            # the auto-link lane, whose graph decides link vs
+            # per-root no-link itself.  The legacy/native lane
+            # still forwards the exact token to the pinned CLI.
+            raise _fail(token, "unsupported flag for the production --make door")
         elif token == "-no-hs-main":
             # Exact spelling only (see module docstring): recorded
             # verbatim and in order for GhcdMain's --make parser;
@@ -1339,6 +1366,13 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             # accepted from forwarded argv in any lane or spelling.
             raise _fail(token, "--testsuite-implicit-output is "
                                "adapter-generated only")
+        elif token == "--testsuite-auto-link" \
+                or token.startswith("--testsuite-auto-link="):
+            # Private trigger (see module docstring): generated by
+            # this adapter on the plain explicit --make lane only,
+            # never accepted from forwarded argv in any spelling.
+            raise _fail(token, "--testsuite-auto-link is "
+                               "adapter-generated only")
         elif token == "-" or token.startswith("-"):
             raise _fail(token, "unsupported flag for the production --make door")
         elif token.endswith((".hs", ".lhs")):
@@ -1391,7 +1425,17 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         raise _fail("-main-is", "-main-is needs the executable link "
                     "lane (compile-only -c/-fno-code argv take no "
                     "-main-is)")
-    link = (output is not None or explicit_main or seen_main_is) \
+    # Auto-link lane (see module docstring): plain explicit
+    # --make, no -o, only Haskell roots (``sources`` holds nothing
+    # else by construction), and none of the retained exclusions.
+    # Explicit -no-link never reaches here (refused in the scan).
+    auto_link = seen_make and not compile_only and not no_code \
+        and output is None and not explicit_main \
+        and not seen_main_is and not seen_no_hs_main \
+        and not seen_this_unit_id and not odir_seen \
+        and not outdir_seen
+    link = (output is not None or explicit_main or seen_main_is
+            or auto_link) \
         and not compile_only and not no_code
     if "-fobject-code" in preserved and not link:
         # Executable link mode only (see module docstring): bare -c
@@ -1419,7 +1463,14 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
                     "-no-hs-main)")
     if compile_only and output is not None and len(sources) != 1:
         raise _fail(output, "-c -o needs exactly one source root")
-    if link and output is None and not odir_seen and not outdir_seen:
+    if auto_link:
+        # Private auto-link trigger (see module docstring): with
+        # --entry main ahead of the forwarded flags, GhcdMain's
+        # boot-app door lets the one pinned graph select the
+        # actual executable or the per-root no-link path.  No
+        # implicit-output trigger rides this lane.
+        preserved.append("--testsuite-auto-link")
+    elif link and output is None and not odir_seen and not outdir_seen:
         # Implicit executable output (see module docstring): with
         # no -o/-odir/--out-dir GhcdMain's link door would stream
         # the JAR to stdout.  Emit only the private trigger here;
@@ -1433,7 +1484,8 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     if link:
         result += ["--entry", "main"]
     elif not compile_only:
-        # Explicit --make with no -o stays compile-only. Stock
+        # Retained synthesized --make shapes stay compile-only
+        # (the plain lane above takes auto-link instead). Stock
         # ghc --make is verbosity 1; capture's leading -v0 would
         # hide the Compiling herald. One -v1, only when the user
         # named --make, passed no -c and no -v level, and this is

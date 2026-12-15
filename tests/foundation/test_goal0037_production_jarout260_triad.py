@@ -138,7 +138,7 @@ class Jarout260Test(unittest.TestCase):
         capture = (ROOT / "native-hs/mstg/GHC/Driver/MstgCapture.hs").read_text(encoding="utf-8")
         for needle in ("captureSourcesWithGraph cliCaptureAbort captureGraph captureCfg implicitRoots",
                        "dedupCanonicalRoots hsInputs", "publishedGraph <- readIORef graphRef",
-                       "Just (_, _, announce) -> announce"):
+                       "Just (_, _, _, announce) -> announce"):
             self.assertIn(needle, ghcd)
         self.assertNotIn("captureGraph captureCfg (map modPath topo)", ghcd)
         for needle in ("Note [Implicit-output link progress in capture]", "snd idx + 1",

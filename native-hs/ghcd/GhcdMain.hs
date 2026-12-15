@@ -85,7 +85,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as B8
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
-import Control.Monad (when)
+import Control.Monad (unless, when)
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (IOException, SomeException, bracketOnError, try)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper, ord)
@@ -1815,10 +1815,11 @@ data CompileCfg = CompileCfg
   , ccCheckMain :: Bool
   , ccThisUnitId :: Maybe String
   , ccTestsuiteImplicitOutput :: Bool
+  , ccTestsuiteAutoLink :: Bool
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False [] [] [] False Nothing False Nothing False Nothing False
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False [] [] [] False Nothing False Nothing False Nothing False False
 
 -- | First ill-formed @-haddock-opts@ operand, if any.
 -- See Note [W278 -dynamic-too/-haddock-opts parity].
@@ -2501,37 +2502,43 @@ captureSourcesWith :: (Maybe String -> IO ()) -> CompileCfg -> [FilePath]
 captureSourcesWith onLoadFailure cfg paths =
   captureSourcesImpl onLoadFailure Nothing cfg paths
 
--- | As 'captureSourcesWith', but the pinned capture runs in the
--- graph-reporting executable mode: after dependency analysis it
--- calls the callback once with the graph's main source path (or
--- 'Nothing'), every graph Haskell source path, and the action
--- reporting the final link step (see Note [Implicit-output link
--- progress in capture] in GHC.Driver.MstgCapture).  Only the
--- testsuite implicit-output lane ('makeMain') passes a callback,
--- backed by its own per-call 'IORef' (no global state), and only
--- when 'ccTestsuiteImplicitOutput' is set; the callback is never
--- threaded through 'CompileCfg'.
+-- | As 'captureSourcesWith', but the pinned capture runs in a
+-- graph-reporting mode: after dependency analysis it calls the
+-- callback once with the graph's main source path (or 'Nothing'),
+-- every graph Haskell source path, the no-link rows, and the
+-- action reporting the final link step (see Note [Implicit-output
+-- link progress in capture] and Note [Auto-link graph report] in
+-- GHC.Driver.MstgCapture).  Only the testsuite implicit-output
+-- and auto-link lanes ('makeMain') pass a callback, backed by its
+-- own per-call 'IORef' (no global state), and only when
+-- 'ccTestsuiteImplicitOutput' or 'ccTestsuiteAutoLink' is set; the
+-- callback is never threaded through 'CompileCfg'.
 captureSourcesWithGraph :: (Maybe String -> IO ())
-                        -> (Maybe FilePath -> [FilePath] -> IO () -> IO ())
+                        -> (Maybe FilePath -> [FilePath] -> [(FilePath, String, [String])] -> IO () -> IO ())
                         -> CompileCfg -> [FilePath]
                         -> IO (Either String [MstgModule])
 captureSourcesWithGraph onLoadFailure cb cfg paths =
   captureSourcesImpl onLoadFailure (Just cb) cfg paths
 
 captureSourcesImpl :: (Maybe String -> IO ())
-                   -> Maybe (Maybe FilePath -> [FilePath] -> IO () -> IO ())
+                   -> Maybe (Maybe FilePath -> [FilePath] -> [(FilePath, String, [String])] -> IO () -> IO ())
                    -> CompileCfg -> [FilePath]
                    -> IO (Either String [MstgModule])
 captureSourcesImpl _onLoadFailure graphCb cfg _paths
-  | ccTestsuiteImplicitOutput cfg && isNothing graphCb =
-      pure (Left "capture: testsuite implicit output needs a graph callback (internal)")
+  | ccTestsuiteImplicitOutput cfg && ccTestsuiteAutoLink cfg =
+      pure (Left "capture: testsuite implicit output and auto-link are mutually exclusive (internal)")
+  | (ccTestsuiteImplicitOutput cfg || ccTestsuiteAutoLink cfg) && isNothing graphCb =
+      pure (Left "capture: testsuite graph lane needs a graph callback (internal)")
 #if __GLASGOW_HASKELL__ >= 914
 captureSourcesImpl onLoadFailure graphCb cfg paths = do
   -- See Note [Goal 0037 testsuite implicit executable output]:
   -- the implicit lane behaves exactly like Executable, plus
   -- the graph callback (present here by the impl guard above).
-  let mode = case (ccTestsuiteImplicitOutput cfg, graphCb) of
-               (True, Just cb) -> ExecutableWithGraph cb
+  -- See Note [Goal 0037 testsuite auto-link bare --make]: the
+  -- auto lane adds the graph-selected dispatch (link iff Main).
+  let mode = case (ccTestsuiteImplicitOutput cfg, ccTestsuiteAutoLink cfg, graphCb) of
+               (True, False, Just cb) -> ExecutableWithGraph cb
+               (False, True, Just cb) -> AutoWithGraph cb
                _ | ccCheckMain cfg || (ccBootJar cfg /= Nothing && not (ccBootArchive cfg)) ->
                    Executable
                  | otherwise -> Library
@@ -2566,6 +2573,8 @@ capturePinnedSources mode onLoadFailure cfg paths = do
 captureSourcesImpl _onLoadFailure _graphCb cfg paths
   | ccTestsuiteImplicitOutput cfg =
       pure (Left "--testsuite-implicit-output needs the pinned GHC 9.14 frontend (capture unavailable)")
+  | ccTestsuiteAutoLink cfg =
+      pure (Left "--testsuite-auto-link needs the pinned GHC 9.14 frontend (capture unavailable)")
   | ccMainIs cfg /= Nothing =
       pure (Left "-main-is needs the pinned GHC 9.14 frontend (capture unavailable)")
   | ccThisUnitId cfg /= Nothing =
@@ -2609,6 +2618,27 @@ captureSourcesImpl _onLoadFailure _graphCb cfg paths
 -- Explicit @-o@, @-odir@\/@--out-dir@ lanes and the binary pipe
 -- doors never take this path and are unchanged.
 
+-- Note [Goal 0037 testsuite auto-link bare --make]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The testsuite adapter emits the private trigger
+-- @--testsuite-auto-link@ (with @--entry main@, instead of @-c@)
+-- on exactly the plain explicit @--make@ no-@-o@ lane over
+-- Haskell roots only. One pinned graph and load
+-- ('AutoWithGraph' in GHC.Driver.MstgCapture) selects the actual
+-- executable: when the graph contains @Main@ the build links
+-- through the implicit-output validation and genuine GHC link
+-- progress above (announced only after successful publish);
+-- when it does not, the same load's rows feed the per-root
+-- no-link publication ('publishProductionNoLink') with the same
+-- protections as the @--make -c@ lane. No output is guessed from
+-- filenames, no graph is loaded twice, and an explicit entry
+-- (@-main-is@) never falls back to no-main. Explicit
+-- @-c@\/@-no-link@, @-fno-code@, @-o@, @-main-is@, @-no-hs-main@,
+-- @-this-unit-id@, @-odir@\/@--out-dir@ and non-Haskell roots
+-- refuse this trigger at the parser finish gate and keep their
+-- existing behaviour; user verbosity (including @-v0@) is
+-- preserved by parsing it after the make default.
+
 #if __GLASGOW_HASKELL__ >= 914
 -- | Canonicalize a path that must exist, refusing fail-closed.
 canonStrictPath :: FilePath -> IO FilePath
@@ -2641,14 +2671,14 @@ firstSymlinkComponent base comps = go base comps
 -- | Name and guard the implicit output from the reported graph.
 -- Refuses (no writes by the caller yet) on every unsafe shape
 -- listed in Note [Goal 0037 testsuite implicit executable output].
-resolveTestsuiteImplicitOutput :: Maybe (Maybe FilePath, [FilePath], IO ()) -> IO FilePath
+resolveTestsuiteImplicitOutput :: Maybe (Maybe FilePath, [FilePath], [(FilePath, String, [String])], IO ()) -> IO FilePath
 resolveTestsuiteImplicitOutput mGraph = do
   (mainSrc, graphSrcs) <- case mGraph of
     Nothing ->
       refuseBackend "--testsuite-implicit-output: module graph was never reported (fail closed)" >> exitFailure
-    Just (Nothing, _srcs, _announce) ->
+    Just (Nothing, _srcs, _rows, _announce) ->
       refuseBackend "--testsuite-implicit-output: module graph has no main source (fail closed)" >> exitFailure
-    Just (Just s, ss, _announce) -> pure (s, ss)
+    Just (Just s, ss, _rows, _announce) -> pure (s, ss)
   when (null mainSrc || mainSrc == "-" || null graphSrcs)
     (refuseBackend "--testsuite-implicit-output: invalid module graph report (fail closed)" >> exitFailure)
   let stem = dropExtension mainSrc
@@ -2702,7 +2732,7 @@ resolveTestsuiteImplicitOutput mGraph = do
   pure resolved
 
 #else
-resolveTestsuiteImplicitOutput :: Maybe (Maybe FilePath, [FilePath], IO ()) -> IO FilePath
+resolveTestsuiteImplicitOutput :: Maybe (Maybe FilePath, [FilePath], [(FilePath, String, [String])], IO ()) -> IO FilePath
 resolveTestsuiteImplicitOutput _mGraph =
   refuseBackend "--testsuite-implicit-output needs the pinned GHC 9.14 frontend (capture unavailable)" >> exitFailure
 
@@ -3620,6 +3650,30 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
               || ccThisUnitId (mkCfg cfg) /= Nothing
               || any (not . isHsInput) (reverse inputs ++ rest)) ->
             Left "--testsuite-implicit-output needs the no--o executable link lane (--make --entry main, no -o/--out-dir/-odir/--stem/--boot-archive/-this-unit-id, over .hs/.lhs sources only)"
+        -- See Note [Goal 0037 testsuite auto-link bare --make]:
+        -- the private trigger is admitted only on the plain
+        -- explicit --make no-output lane: link mode (never -c,
+        -- -no-link or -fno-code), --entry main, no -main-is (an
+        -- explicit entry always links on its own lane), no
+        -- -no-hs-main/-o/--out-dir/-odir/--stem, no
+        -- library/boot-archive or this-unit identity, no
+        -- implicit-output trigger, Haskell sources only.
+        | ccTestsuiteAutoLink (mkCfg cfg)
+          && (ccTestsuiteImplicitOutput (mkCfg cfg) || mkCompileOnly cfg
+              || ccDynamicToo (mkCfg cfg) || not (mkEntrySet cfg)
+              || ccEntry (mkCfg cfg) /= "main"
+              || ccMainIs (mkCfg cfg) /= Nothing
+              || "-no-hs-main" `elem` ccFrontendFlags (mkCfg cfg)
+              || "-no-link" `elem` ccFrontendFlags (mkCfg cfg)
+              || "-fno-code" `elem` ccFrontendFlags (mkCfg cfg)
+              || ccOut (mkCfg cfg) /= Nothing
+              || ccOutDir (mkCfg cfg) /= Nothing
+              || ccObjDir (mkCfg cfg) /= Nothing
+              || ccStem (mkCfg cfg) /= Nothing
+              || ccBootArchive (mkCfg cfg)
+              || ccThisUnitId (mkCfg cfg) /= Nothing
+              || any (not . isHsInput) (reverse inputs ++ rest)) ->
+            Left "--testsuite-auto-link needs the plain bare --make lane (--make --entry main, no -c/-no-link/-fno-code/-o/--out-dir/-odir/--stem/--boot-archive/-this-unit-id/-main-is/-no-hs-main/--testsuite-implicit-output, over .hs/.lhs sources only)"
         | mkCodeMode cfg == MkByteCode ->
             Left "byte-code mode has no JVM bytecode interpreter lane (use -fobject-code)"
         | mkCodeMode cfg == MkObjectCode && mkCompileOnly cfg ->
@@ -3650,6 +3704,16 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
           if ccTestsuiteImplicitOutput (mkCfg cfg)
             then Left "duplicate --testsuite-implicit-output"
             else go (cfg {mkCfg = (mkCfg cfg) {ccTestsuiteImplicitOutput = True}}) inputs rest
+      -- See Note [Goal 0037 testsuite auto-link bare --make]:
+      -- exact token only, --make door only (never the
+      -- typecheck-only parser, never parseCompileOpts/the direct
+      -- door); final-lane gating happens at 'finish' above and
+      -- boot-app gating in 'makeMain'.  Glued/payload spellings
+      -- refuse as unknown flags.
+      | not typecheckOnly && arg == "--testsuite-auto-link" =
+          if ccTestsuiteAutoLink (mkCfg cfg)
+            then Left "duplicate --testsuite-auto-link"
+            else go (cfg {mkCfg = (mkCfg cfg) {ccTestsuiteAutoLink = True}}) inputs rest
       | not typecheckOnly && arg == "-fobject-code" =
           go (cfg {mkCodeMode = MkObjectCode}) inputs rest
       | not typecheckOnly && arg `elem` ["-fbyte-code", "-fbyte-code-and-object-code"] =
@@ -4151,6 +4215,12 @@ makeMain mroot raw = do
   -- for; the parser finish gate already pinned the no-output shape.
   when (ccTestsuiteImplicitOutput cfg && not bootAppMode)
     (refuseBackend "--testsuite-implicit-output needs --make --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app)" >> exitFailure)
+  -- See Note [Goal 0037 testsuite auto-link bare --make]: same
+  -- production boot-app preconditions as the implicit lane; the
+  -- graph-selected no-main case is the only relaxation, taken
+  -- inside 'makeGraphMain' from the single capture.
+  when (ccTestsuiteAutoLink cfg && not bootAppMode)
+    (refuseBackend "--testsuite-auto-link needs --make --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app)" >> exitFailure)
   -- See Note [Goal 0037 -this-unit-id home unit identity]: admitted
   -- only on the compile-only (-c, no entry selection) door; never
   -- defaulted on link doors.
@@ -4223,9 +4293,12 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       -- See Note [Goal 0037 testsuite implicit executable output]:
       -- per-call graph report slot (no globals); only the implicit
       -- lane captures through the graph-reporting mode.
-      graphRef <- newIORef (Nothing :: Maybe (Maybe FilePath, [FilePath], IO ()))
-      let captureGraph mainSrc graphSrcs announce = writeIORef graphRef (Just (mainSrc, graphSrcs, announce))
-          captureCfg = cfg {ccIncludeDirs = searchDirs, ccFrontendFlags = "-v1" : ccFrontendFlags cfg}
+      graphRef <- newIORef (Nothing :: Maybe (Maybe FilePath, [FilePath], [(FilePath, String, [String])], IO ()))
+      let captureGraph mainSrc graphSrcs rows announce = writeIORef graphRef (Just (mainSrc, graphSrcs, rows, announce))
+          -- Use the pinned make default on both graph lanes. The
+          -- user's flags follow it, so explicit -v0 still wins.
+          captureCfg = cfg {ccIncludeDirs = searchDirs,
+                            ccFrontendFlags = "-v1" : ccFrontendFlags cfg}
       -- The implicit lane hands pinned capture the real user roots
       -- ('hsInputs', canonically deduplicated), never every topo
       -- path: pinned 'depanalE' derives its missing-home-modules
@@ -4236,7 +4309,7 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       -- 'ccIncludeDirs'). The explicit-output production link takes
       -- the same canonical roots (see Note [Production executable roots]); only non-production lanes keep the
       -- whole discovered topo.
-      modules <- if ccTestsuiteImplicitOutput cfg
+      modules <- if ccTestsuiteImplicitOutput cfg || ccTestsuiteAutoLink cfg
         then do
           implicitRoots <- dedupCanonicalRoots hsInputs
           captureSourcesWithGraph cliCaptureAbort captureGraph captureCfg implicitRoots >>= eitherOrRefuse
@@ -4246,51 +4319,83 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
             captureSources captureCfg productionRoots >>= eitherOrRefuse
           else captureSources captureCfg (map modPath topo) >>= eitherOrRefuse
       -- Resolve (and guard) the implicit output from the reported
-      -- graph now, before any hi/dump/artifact write below.
+      -- graph now, before any hi/dump/artifact write below. On
+      -- the auto lane a reported main takes this same validated
+      -- link path; a reported no-main takes the per-root no-link
+      -- publication below instead (never a guessed output).
+      mGraph <- readIORef graphRef
       implicitOut <- if ccTestsuiteImplicitOutput cfg
         then do
-               mGraph <- readIORef graphRef
                resolved <- resolveTestsuiteImplicitOutput mGraph
                pure (Just resolved)
-        else pure Nothing
-      let emitCfg = case implicitOut of
-            Nothing -> cfg
-            Just out -> cfg {ccOut = Just out}
-          entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
-          opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
-      arts <- if bootAppMode
-        then case (mBoot, mSnap) of
-          (Just ms, Just snap) -> case modules of
-            (m0 : _) -> do
-              -- See Note [Checked C companion binding door]: mCheckedC
-              -- was validated above from the one explicit .c positional
-              -- (or is Nothing); the environment is never consulted.
-              appJar <- compileJvmArchiveWithCheckedC mCheckedC ms modules >>= eitherOrRefuse
-              -- See Note [Goal 0037 -main-is production entry].
-              let snap' = snap {pjsSpec = (pjsSpec snap)
-                    {ejsEntryModuleName = mainIsDeclaringModule (ccMainIs cfg)}}
-              -- See Note [Prim-bounds marker verdict].
-              packaged <- eitherOrRefuse (packageProductionExecutableSnapshotWithPrimBounds
-                                            (primBoundsVerdict (ccFrontendFlags cfg)) snap' modules appJar)
-              pure [TargetArtifact TargetJvmJar packaged m0]
-            [] -> refuseBackend "--boot-jar: no input modules" >> exitFailure
-          _other -> refuseBackend "--boot-jar app mode: missing boot index or executable spec" >> exitFailure
-        else eitherOrRefuse (compileForAbi abi opts modules)
-      if productionLink
-        then emitHiFiles cfg [] modules
-        else emitMakeHiFiles cfg (makeUnitOf modules) topo
-      emitDumpMstg cfg modules
-      emitArtifacts emitCfg arts
-      -- Genuine link progress for the implicit lane only, emitted
-      -- after the artifact is actually published above (a failed
-      -- publish exits inside 'emitArtifacts' and never reaches
-      -- here). The adapter's synthesised-'Linking' alignment
-      -- disables its fake increment when it already sees a real
-      -- '] Linking' line, so totals are not counted twice.
-      publishedGraph <- readIORef graphRef
-      case publishedGraph of
-        Just (_, _, announce) -> announce
-        Nothing -> pure ()
+        else if ccTestsuiteAutoLink cfg
+          then case mGraph of
+                 Just (Just _main, _srcs, _rows, _announce) ->
+                   Just <$> resolveTestsuiteImplicitOutput mGraph
+                 Just (Nothing, _srcs, _rows, _announce) -> pure Nothing
+                 Nothing ->
+                   refuseBackend "--testsuite-auto-link: module graph was never reported (fail closed)" >> exitFailure
+          else pure Nothing
+      -- See Note [Goal 0037 testsuite auto-link bare --make]: the
+      -- graph-selected no-main case publishes per-root no-link
+      -- artifacts from this single capture and is done; the
+      -- reported announce action is never run on this path.
+      autoNoMain <- case (ccTestsuiteAutoLink cfg, mGraph) of
+        (True, Just (Nothing, sourcePaths, rows, _announce)) -> do
+          -- See Note [Make-door code-mode selection (-fobject-code)]:
+          -- -fobject-code is executable-link-lane only, so the
+          -- graph-selected no-Main auto-link case refuses it here,
+          -- after load and before any per-root no-link publication;
+          -- it must not fall through to compile-only publication.
+          when (mkCodeMode mcfg == MkObjectCode)
+            (refuseBackend "-fobject-code refuses the auto-link no-Main case (executable link mode only: no Main module in graph)" >> exitFailure)
+          ms <- case mBoot of
+                  Just manifests -> pure manifests
+                  Nothing -> refuseBackend "--testsuite-auto-link: --boot-jar index missing" >> exitFailure
+          publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows
+          pure True
+        _ -> pure False
+      unless autoNoMain $ do
+        let emitCfg = case implicitOut of
+          -- The auto-link main case publishes through the same
+          -- checked temp-file rename as the implicit lane.
+              Nothing -> cfg
+              Just out -> cfg {ccOut = Just out, ccTestsuiteImplicitOutput = True}
+            entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
+            opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
+        arts <- if bootAppMode
+          then case (mBoot, mSnap) of
+            (Just ms, Just snap) -> case modules of
+              (m0 : _) -> do
+                -- See Note [Checked C companion binding door]: mCheckedC
+                -- was validated above from the one explicit .c positional
+                -- (or is Nothing); the environment is never consulted.
+                appJar <- compileJvmArchiveWithCheckedC mCheckedC ms modules >>= eitherOrRefuse
+                -- See Note [Goal 0037 -main-is production entry].
+                let snap' = snap {pjsSpec = (pjsSpec snap)
+                      {ejsEntryModuleName = mainIsDeclaringModule (ccMainIs cfg)}}
+                -- See Note [Prim-bounds marker verdict].
+                packaged <- eitherOrRefuse (packageProductionExecutableSnapshotWithPrimBounds
+                                              (primBoundsVerdict (ccFrontendFlags cfg)) snap' modules appJar)
+                pure [TargetArtifact TargetJvmJar packaged m0]
+              [] -> refuseBackend "--boot-jar: no input modules" >> exitFailure
+            _other -> refuseBackend "--boot-jar app mode: missing boot index or executable spec" >> exitFailure
+          else eitherOrRefuse (compileForAbi abi opts modules)
+        if productionLink
+          then emitHiFiles cfg [] modules
+          else emitMakeHiFiles cfg (makeUnitOf modules) topo
+        emitDumpMstg cfg modules
+        emitArtifacts emitCfg arts
+        -- Genuine link progress for the implicit/auto-main lanes, emitted
+        -- after the artifact is actually published above (a failed
+        -- publish exits inside 'emitArtifacts' and never reaches
+        -- here). The adapter's synthesised-'Linking' alignment
+        -- disables its fake increment when it already sees a real
+        -- '] Linking' line, so totals are not counted twice.
+        publishedGraph <- readIORef graphRef
+        case publishedGraph of
+          Just (_, _, _, announce) -> announce
+          Nothing -> pure ()
 
 -- | Root module names in argv order, deduplicated.
 rootModuleNames :: [FilePath] -> IO [String]
@@ -4403,6 +4508,26 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
     Just (Right rs) -> pure rs
     Just (Left why) -> eitherOrRefuse (Left why)
     Nothing -> eitherOrRefuse (Left "make: module graph was never reported (fail closed)")
+  publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows
+
+-- | Per-root no-link publication from one already-captured load:
+-- root identity and duplicate guards, exact root closures,
+-- distinct-output and source-alias guards, per-root archive
+-- builds, verified before any write. Shared by the
+-- @--make -c@ lane above and the graph-selected no-main case of
+-- the auto-link lane (see Note [Goal 0037 testsuite auto-link
+-- bare --make]), which reaches it with the rows of its single
+-- capture instead of a second load.
+publishProductionNoLink
+  :: CompileCfg -> [MultiTarget] -> [FilePath] -> [LM.Manifest]
+  -> [MstgModule] -> [FilePath] -> [(FilePath, String, [String])] -> IO ()
+publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows = do
+  idents <- mapM canonFileIdent hsInputs >>= eitherOrRefuse . sequence
+  case firstSame sameRoot idents of
+    Just ((p1, _, _), (p2, _, _)) ->
+      refuseBackend ("make: duplicate root " ++ p1 ++ " and " ++ p2
+                     ++ " are the same file") >> exitFailure
+    Nothing -> pure ()
   matched <- matchNoLinkRoots idents rows >>= eitherOrRefuse
   named <- eitherOrRefuse (buildNamed modules)
   eitherOrRefuse (sameNameSet rows named)
@@ -4583,6 +4708,13 @@ makeProductionNoLink
   -> [FilePath] -> Maybe [LM.Manifest] -> IO ()
 makeProductionNoLink _abi _mcfg _cfg _targets _hsInputs _mBoot =
   refuseBackend "production --make -c --boot-jar needs the pinned GHC 9.14 frontend (capture unavailable)"
+    >> exitFailure
+
+publishProductionNoLink
+  :: CompileCfg -> [MultiTarget] -> [FilePath] -> [LM.Manifest]
+  -> [MstgModule] -> [FilePath] -> [(FilePath, String, [String])] -> IO ()
+publishProductionNoLink _cfg _targets _hsInputs _ms _modules _sourcePaths _rows =
+  refuseBackend "production per-root no-link publication needs the pinned GHC 9.14 frontend (capture unavailable)"
     >> exitFailure
 #endif
 
