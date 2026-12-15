@@ -105,21 +105,49 @@ utf8EncodeShortByteString = toShort . utf8EncodeByteString
 utf8EncodedLength :: String -> Int
 utf8EncodedLength = BS.length . utf8EncodeByteString
 
+-- Decode one UTF-8 character from a list of bytes, matching
+-- GHC.Internal.Encoding.UTF8.utf8DecodeChar# (invalid/truncated sequences
+-- return '\0' and consume only the valid prefix bytes, never overshooting
+-- a trailing NUL sentinel).
+decodeCharBytes :: [Word8] -> (Char, Int)
+decodeCharBytes [] = ('\0', 0)
+decodeCharBytes (w0:rest)
+  | w0 <= 0x7F = (chr (fromIntegral w0), 1)
+  | w0 >= 0xC0 && w0 <= 0xDF = case rest of
+      (w1:_) | isCont w1 ->
+        (chr (((fromIntegral w0 - 0xC0) `shiftL` 6) + (fromIntegral w1 - 0x80)), 2)
+      _ -> ('\0', 1)
+  | w0 >= 0xE0 && w0 <= 0xEF = case rest of
+      (w1:w2:_) | isCont w1 ->
+        if isCont w2
+          then (chr (((fromIntegral w0 - 0xE0) `shiftL` 12)
+                   + ((fromIntegral w1 - 0x80) `shiftL` 6)
+                   +  (fromIntegral w2 - 0x80)), 3)
+          else ('\0', 2)
+      (w1:_) | isCont w1 -> ('\0', 2)
+      _ -> ('\0', 1)
+  | w0 >= 0xF0 && w0 <= 0xF4 = case rest of
+      (w1:w2:w3:_) | isCont w1 ->
+        if not (isCont w2) then ('\0', 2)
+        else if not (isCont w3) then ('\0', 3)
+        else let cp = ((fromIntegral w0 - 0xF0) `shiftL` 18)
+                    + ((fromIntegral w1 - 0x80) `shiftL` 12)
+                    + ((fromIntegral w2 - 0x80) `shiftL` 6)
+                    +  (fromIntegral w3 - 0x80)
+             in if cp <= 0x10FFFF then (chr cp, 4) else ('\0', 4)
+      (w1:w2:_) | isCont w1 -> if isCont w2 then ('\0', 3) else ('\0', 2)
+      (w1:_) | isCont w1 -> ('\0', 2)
+      _ -> ('\0', 1)
+  | otherwise = ('\0', 1)
+  where
+    isCont b = b >= 0x80 && b < 0xC0
+
 utf8DecodeByteString :: ByteString -> String
 utf8DecodeByteString = go . BS.unpack
   where
     go [] = []
-    go (w:ws)
-      | w < 0x80 = chr (fromIntegral w) : go ws
-      | w < 0xE0 = one 0x1F 1 w ws
-      | w < 0xF0 = one 0x0F 2 w ws
-      | otherwise = one 0x07 3 w ws
-    one mask n w ws =
-      let (cs, rest) = splitAt n ws
-          acc = foldl (\a x -> (a `shiftL` 6) + fromIntegral (x .&. 0x3F))
-                      (fromIntegral (w .&. mask)) cs
-      in if length cs < n then '\xfffd' : go rest
-         else chr acc : go rest
+    go bs = let (c, n) = decodeCharBytes bs
+            in c : go (drop n bs)
 
 utf8DecodeShortByteString :: ShortByteString -> String
 utf8DecodeShortByteString = utf8DecodeByteString . fromShort
@@ -134,8 +162,7 @@ utf8UnconsByteString :: ByteString -> Maybe (Char, ByteString)
 utf8UnconsByteString bs
   | BS.null bs = Nothing
   | otherwise =
-      let c = head (utf8DecodeByteString (BS.take 4 bs))
-          n = length (encodeChar c)
+      let (c, n) = decodeCharBytes (BS.unpack (BS.take 4 bs))
       in Just (c, BS.drop n bs)
 
 utf8EncodePtr :: Ptr Word8 -> String -> IO ()
@@ -146,15 +173,39 @@ utf8EncodePtr p s = pokeBytes p (BS.unpack (utf8EncodeByteString s))
 
 utf8DecodeCharPtr :: Ptr Word8 -> (Char, Int)
 utf8DecodeCharPtr p = unsafePerformIO $ do
-  bytes <- peekBytes 4 p
-  let c = head (utf8DecodeByteString (BS.pack bytes))
-  return (c, length (encodeChar c))
+  w0 <- peekByte 0
+  if w0 <= 0x7F
+    then return (chr (fromIntegral w0), 1)
+    else if w0 >= 0xC0 && w0 <= 0xDF then do
+      w1 <- peekByte 1
+      if w1 >= 0x80 && w1 < 0xC0
+        then return (chr (((fromIntegral w0 - 0xC0) `shiftL` 6)
+                        + (fromIntegral w1 - 0x80)), 2)
+        else return ('\0', 1)
+    else if w0 >= 0xE0 && w0 <= 0xEF then do
+      w1 <- peekByte 1
+      if w1 < 0x80 || w1 >= 0xC0 then return ('\0', 1) else do
+        w2 <- peekByte 2
+        if w2 < 0x80 || w2 >= 0xC0 then return ('\0', 2) else
+          return (chr (((fromIntegral w0 - 0xE0) `shiftL` 12)
+                     + ((fromIntegral w1 - 0x80) `shiftL` 6)
+                     +  (fromIntegral w2 - 0x80)), 3)
+    else if w0 >= 0xF0 && w0 <= 0xF4 then do
+      w1 <- peekByte 1
+      if w1 < 0x80 || w1 >= 0xC0 then return ('\0', 1) else do
+        w2 <- peekByte 2
+        if w2 < 0x80 || w2 >= 0xC0 then return ('\0', 2) else do
+          w3 <- peekByte 3
+          if w3 < 0x80 || w3 >= 0xC0 then return ('\0', 3) else
+            let cp = ((fromIntegral w0 - 0xF0) `shiftL` 18)
+                   + ((fromIntegral w1 - 0x80) `shiftL` 12)
+                   + ((fromIntegral w2 - 0x80) `shiftL` 6)
+                   +  (fromIntegral w3 - 0x80)
+            in return (if cp <= 0x10FFFF then (chr cp, 4) else ('\0', 4))
+    else return ('\0', 1)
   where
-    peekBytes 0 _ = return []
-    peekBytes n q = do
-      w <- peek q
-      ws <- peekBytes (n - 1) (q `plusPtr` 1)
-      return (w:ws)
+    peekByte :: Int -> IO Word8
+    peekByte i = peekByteOff p i
 
 utf8DecodeForeignPtr :: ForeignPtr Word8 -> Int -> Int -> IO String
 utf8DecodeForeignPtr fptr offset len =
