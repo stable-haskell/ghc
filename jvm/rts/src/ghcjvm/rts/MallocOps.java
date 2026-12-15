@@ -8609,16 +8609,15 @@ public final class MallocOps {
         return (long) Float.floatToRawIntBits((float) Math.rint(v)) & 0xffffffffL;
       }
       case "debugBelch2" -> {
-        // P2-4: drain buffered C stdio before emitting belch bytes.
-        markCStdioDirty();
-        flushCStdioIfNeeded();
-        if (args.length >= 2) {
-          String fmt = readCStringArg(args[0]);
-          String msg = readCStringArg(args[1]);
-          String out = fmt.contains("%s") ? fmt.replace("%s", msg) : msg;
-          System.err.print(out);
-          System.err.flush();
+        // Delegate to the byte-exact ErrorBelchOps leg (rtsDebugMsgFn:
+        // verbatim bytes, no prefix/LF; it also drains buffered C stdio
+        // first). The former naive "%s" string replace diverged on
+        // width/precision/%%/literal/numeric formats and non-UTF-8 bytes.
+        if (args.length < 2) {
+          throw new IllegalStateException(
+              "REFUSED: debugBelch2 needs (format Addr, message Addr)");
         }
+        ErrorBelchOps.debugBelch2(null, args[0], args[1]);
         return null;
       }
       case "createAdjustor" -> {
