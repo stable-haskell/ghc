@@ -4184,14 +4184,22 @@ makeMain mroot raw = do
     then makeProductionNoLink abi mcfg cfg targets hsInputs mBoot
     else makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC searchDirs
 
--- | Link and non-production --make keep the scanned module graph.
+-- | Pinned GHC selects the home modules for production executable links.
 makeGraphMain :: Bool -> RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget] -> [FilePath]
               -> Maybe [LM.Manifest] -> Maybe ProductionJarSnapshot -> Maybe CheckedCBinding
               -> [FilePath] -> IO ()
 makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC searchDirs = do
-  discovered <- discoverMakeGraph searchDirs hsInputs
-  (topo, byName) <- eitherOrRefuse discovered
-  rootNames <- rootModuleNames hsInputs
+  -- See Note [Production executable roots].
+  let productionLink = bootAppMode && not (mkCompileOnly mcfg)
+  when productionLink $ checkProductionRootDuplicates hsInputs
+  (topo, byName, rootNames) <-
+    if productionLink
+      then pure ([], Map.empty, [])
+      else do
+        discovered <- discoverMakeGraph searchDirs hsInputs
+        (scannedTopo, scannedByName) <- eitherOrRefuse discovered
+        scannedRootNames <- rootModuleNames hsInputs
+        pure (scannedTopo, scannedByName, scannedRootNames)
   prof <- case targets of
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "make: no targets selected" >> exitFailure
@@ -4201,7 +4209,8 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       jobs <- resolveJobs cfg
       let localNames = map modName topo
           waveInput = [(modName i, [d | d <- modImports i, d `elem` localNames]) | i <- topo]
-      _ <- eitherOrRefuse (scheduleWaves jobs waveInput)
+      when (not productionLink) $
+        eitherOrRefuse (scheduleWaves jobs waveInput) >> pure ()
       -- Stock @ghc-bin@ @Main.main'@ sets verbosity 1 before
       -- @parseDynamicFlags@ for make mode, so this non-compile-only
       -- link lane prepends @-v1@ to the forwarded frontend flags:
@@ -4224,13 +4233,18 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       -- transitive files as explicit would silence a warning stock
       -- 'ghc --make' emits (T13727g). Transitive modules are still
       -- captured through the same '-i' search dirs ('searchDirs' in
-      -- 'ccIncludeDirs'). The explicit-output lane keeps the whole
-      -- discovered topo exactly as before.
+      -- 'ccIncludeDirs'). The explicit-output production link takes
+      -- the same canonical roots (see Note [Production executable roots]); only non-production lanes keep the
+      -- whole discovered topo.
       modules <- if ccTestsuiteImplicitOutput cfg
         then do
           implicitRoots <- dedupCanonicalRoots hsInputs
           captureSourcesWithGraph cliCaptureAbort captureGraph captureCfg implicitRoots >>= eitherOrRefuse
-        else captureSources captureCfg (map modPath topo) >>= eitherOrRefuse
+        else if productionLink
+          then do
+            productionRoots <- dedupCanonicalRoots hsInputs
+            captureSources captureCfg productionRoots >>= eitherOrRefuse
+          else captureSources captureCfg (map modPath topo) >>= eitherOrRefuse
       -- Resolve (and guard) the implicit output from the reported
       -- graph now, before any hi/dump/artifact write below.
       implicitOut <- if ccTestsuiteImplicitOutput cfg
@@ -4262,7 +4276,9 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
             [] -> refuseBackend "--boot-jar: no input modules" >> exitFailure
           _other -> refuseBackend "--boot-jar app mode: missing boot index or executable spec" >> exitFailure
         else eitherOrRefuse (compileForAbi abi opts modules)
-      emitMakeHiFiles cfg (makeUnitOf modules) topo
+      if productionLink
+        then emitHiFiles cfg [] modules
+        else emitMakeHiFiles cfg (makeUnitOf modules) topo
       emitDumpMstg cfg modules
       emitArtifacts emitCfg arts
       -- Genuine link progress for the implicit lane only, emitted
@@ -4309,6 +4325,37 @@ dedupCanonicalRoots ps = go [] ps
       canon <- canonPath p
       more <- go (canon : seen) rest
       pure $ if canon `elem` seen then more else p : more
+
+-- Note [Production executable roots]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Give GHC only the canonical command-line roots. The text scanner
+-- sees imports behind inactive CPP branches, which can introduce a
+-- cycle or force a module with incompatible dependencies to compile.
+-- Keep the existing duplicate diagnostic for distinct explicit roots
+-- and let GHC handle transitive imports. Use the captured modules for
+-- interface emission so an inactive import cannot leave a .hi file.
+-- See Note [W272 --make source-graph dispatch].
+
+checkProductionRootDuplicates :: [FilePath] -> IO ()
+checkProductionRootDuplicates = go Map.empty
+  where
+    go _seen [] = pure ()
+    go seen (p : rest) = do
+      r <- readModInfo p
+      let infoName = case r of
+            Right info -> modName info
+            Left _e -> takeBaseName (dropExtension p)
+      canonP <- canonPath p
+      case Map.lookup infoName seen of
+        Nothing -> go (Map.insert infoName (p, canonP) seen) rest
+        Just (existing, canonExisting)
+          | canonExisting == canonP -> go seen rest
+          | otherwise ->
+              refuseBackend ("make: duplicate module " ++ infoName
+                ++ ": " ++ existing ++ " and " ++ p
+                ++ " are different source files claiming module "
+                ++ infoName ++ " (canonical " ++ canonExisting
+                ++ " /= " ++ canonP ++ ")") >> exitFailure
 
 -- Note [Production --make -c single load]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
