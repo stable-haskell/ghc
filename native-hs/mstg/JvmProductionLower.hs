@@ -21916,7 +21916,9 @@ lowerCallTail ctx env callee args res = do
 -- ('pinnedLabelAddrCall') and the pinned read-only data labels
 -- ('pinnedDataLitIdent'); 'hoArgOps' then emits exactly that lane's
 -- ops, so classification can never widen past the typed lowerer.
--- String, float\/double, rubbish and unpinned label literals keep
+-- FP-bit literals classify 'HoW' only where 'lowerWArg' already
+-- proves the canonical bits spelling (see the literal rows in
+-- 'hoLaneOfArg'); string, rubbish and unpinned label literals keep
 -- the lane-unknown refusal (no broad allow).
 data HoLane = HoW | HoR | HoV deriving (Eq, Show)
 
@@ -21950,6 +21952,17 @@ hoLaneOfArg ctx env arg
         Right RL -> GenM (\st -> Right (HoR, st))
         Left why -> liftEither (Left why)
       MLitArg (CharLit _) -> GenM (\st -> Right (HoW, st))
+      -- Float# and Double# travel as raw IEEE bits. Use the same
+      -- width and spelling checks as lowerWArg before choosing HoW.
+      -- See Note [Word-lane literal arguments beyond numbers].
+      MLitArg (FloatBits bits) -> case hexBitsValueFp 8 bits of
+        Just _ -> GenM (\st -> Right (HoW, st))
+        Nothing -> refuseGen ("bad FloatBits word argument " ++ bits
+          ++ " (" ++ closureCoverage ++ ")")
+      MLitArg (DoubleBits bits) -> case hexBitsValueFp 16 bits of
+        Just _ -> GenM (\st -> Right (HoW, st))
+        Nothing -> refuseGen ("bad DoubleBits word argument " ++ bits
+          ++ " (" ++ closureCoverage ++ ")")
       -- Genuine address literals: exactly the @Addr@-producing rows
       -- 'lowerRArg' already admits, so 'hoArgOps' (HoR -> 'lowerRArg')
       -- emits their typed ops unchanged -- @Addr.nullAddr@ for

@@ -19,6 +19,19 @@
 --   (@apply1W@), never widened to the import PAP.
 -- * Negative (-): an undeclared same-module name and a declared
 --   nullary top (no @Pap.ofFunction@ arity) refuse fail-closed.
+--
+-- FP-bit literal lanes (NoFib job-1943: @fem@, @gamteb@, @simple@,
+-- @sphere@ all blocked on "higher-order argument lane unknown for
+-- literal FloatBits\/DoubleBits ..." in worker wrappers):
+-- * Regression (R): @FloatBits "00000000"@ (@fem@ forwarding) and
+--   @DoubleBits@ @4059000000000000@ (@gamteb@), @0000000000000000@
+--   (@simple@), @3ff0000000000000@ (@sphere@) as sole HO arguments
+--   emit @apply1W@ (the proven word-lane bits push of 'lowerWArg').
+-- * Positive (+): @FloatBits "3f800000"@ (@1.0f@) and a two-argument
+--   word+FP application (@apply2WW@) likewise.
+-- * Negative (-): non-canonical (uppercase) or wrong-width FP bits
+--   refuse fail-closed; unrelated ambiguous literals (@StringLit@,
+--   float-rep @RubbishLit@) keep the lane-unknown refusal.
 module Main (main) where
 
 import Control.Monad (unless)
@@ -104,6 +117,17 @@ chrA = MVarArg chrId; bpA = MVarArg bpId
 ownA = MVarArg (top "v" "targetFn")
 nullA = MVarArg (top "v" "nullaryTop")
 ghostA = MVarArg (top "v" "ghostFn")
+-- FP-bit literal actuals (job-1943 regression values verbatim)
+fl0A, fl1A, dbl0A, dbl100A, dbl1A, badFlA, badDblA, strA, rubA :: MstgArg
+fl0A = MLitArg (FloatBits "00000000")
+fl1A = MLitArg (FloatBits "3f800000")
+dbl0A = MLitArg (DoubleBits "0000000000000000")
+dbl100A = MLitArg (DoubleBits "4059000000000000")
+dbl1A = MLitArg (DoubleBits "3ff0000000000000")
+badFlA = MLitArg (FloatBits "3F800000")
+badDblA = MLitArg (DoubleBits "00000000")
+strA = MLitArg (StringLit "00")
+rubA = MLitArg (RubbishLit [MstgRep "float"])
 laneNeedle :: String
 laneNeedle = "higher-order argument lane unknown"
 has :: String -> Either String ProductionProgram -> Bool
@@ -112,6 +136,9 @@ has _ (Left _) = False
 refusedLane :: Either String ProductionProgram -> Bool
 refusedLane (Left why) = laneNeedle `isInfixOf` why
 refusedLane (Right _) = False
+refusedWith :: String -> Either String ProductionProgram -> Bool
+refusedWith needle (Left why) = needle `isInfixOf` why
+refusedWith _ (Right _) = False
 checks :: [(String, Bool)]
 checks =
   [ -- (R) import function object: pinned-boot chr as HO argument
@@ -128,6 +155,20 @@ checks =
     -- (-) unknowns and nullary widening refuse fail-closed
   , ("-undeclared", refusedLane (run1 (withF (app [ghostA]))))
   , ("-nullary-top", refusedLane (run1 (withF (app [nullA]))))
+    -- (R) job-1943 FP-bit regressions: fem/gamteb/simple/sphere values
+  , ("R-fem-floatbits0", has "apply1W" (run1 (withF (app [fl0A]))))
+  , ("R-gamteb-double100", has "apply1W" (run1 (withF (app [dbl100A]))))
+  , ("R-simple-double0", has "apply1W" (run1 (withF (app [dbl0A]))))
+  , ("R-sphere-double1", has "apply1W" (run1 (withF (app [dbl1A]))))
+    -- (+) other canonical FP bits and word+FP composition
+  , ("+float1-apply1W", has "apply1W" (run1 (withF (app [fl1A]))))
+  , ("+word-double-apply2WW", has "apply2WW" (run1 (withF (app [xA, dbl1A]))))
+  , ("+double-word-apply2WW", has "apply2WW" (run1 (withF (app [dbl1A, xA]))))
+    -- (-) bad FP spellings refuse; ambiguous literals stay lane-unknown
+  , ("-floatbits-upper", refusedWith "bad FloatBits" (run1 (withF (app [badFlA]))))
+  , ("-doublebits-short", refusedWith "bad DoubleBits" (run1 (withF (app [badDblA]))))
+  , ("-stringlit-ho", refusedLane (run1 (withF (app [strA]))))
+  , ("-rubbish-float-ho", refusedLane (run1 (withF (app [rubA]))))
   ]
 main :: IO ()
 main = do
