@@ -3518,12 +3518,13 @@ data Loc
   | LRParam Int
   | LWExpr MstgExpr
   | LRtsFlags Integer
-  -- Shared nullary-join continuation (Note [Shared join workers]):
-  -- the join bind's worker label and its captured lanes as
-  -- @(key, rep)@ in worker formal order (void token included).
-  -- The body is generated once, as that worker; a tail use is a
-  -- transfer to the label, never a second expansion.
-  | LJoin ResShape Int [(LocKey, String)]
+  -- Shared join continuation (Note [Shared join workers]):
+  -- the join bind's worker label, its captured lanes as
+  -- @(key, rep)@ in worker formal order (void token included),
+  -- and the join's own logical formal reps (empty for a nullary
+  -- join). The body is generated once, as that worker; a tail
+  -- use is a transfer to the label, never a second expansion.
+  | LJoin ResShape Int [(LocKey, String)] [String]
   | LWField Int Int
   | LRJava Int
   | LFun Callee
@@ -5539,6 +5540,7 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
           Just (LRJava _) -> Right ()
           Just (LFun (CalLabel _ _ _ _ declared)) -> localShape declared
           Just (LFun (CalImport _ _ _ _ _ declared)) -> localShape declared
+          Just (LJoin declared _ _ _) -> localShape declared
           Just _ -> Left "production-rts: non-reference multi callee"
           -- See Note [CAF application in a multi-value case].
           Nothing | not (null args), Just slot <- lookupStaticSlot ctx callee
@@ -5815,7 +5817,7 @@ liveKeysOfBodies bodies = Set.unions (map liveOf bodies)
 --
 -- * @LWExpr e@: keys referenced by @e@ (recomputed on resume
 --   through the restored environment);
--- * @LJoin _ _ caps@: the join worker's capture keys (location
+-- * @LJoin _ _ caps _@: the join worker's capture keys (location
 --   keys, which need not equal any binder key in the body);
 -- * @LWField slot _@: every visible reference key occupying
 --   @slot@ -- the field loc carries a slot, not a key, and any
@@ -5843,7 +5845,7 @@ closeLiveKeys env initial = case closure seed of
       LRJava _ -> Just []
       LWExpr e -> Just (map locKey (Set.toList (freeVarsExprSet e)))
       LRtsFlags _ -> Just []
-      LJoin _ _ caps -> Just (map fst caps)
+      LJoin _ _ caps _ -> Just (map fst caps)
       LWField slot _ -> case refsAtSlot slot of
         [] -> Nothing
         ks -> Just ks
@@ -6111,8 +6113,8 @@ lowerTail ctx env expr res = case expr of
     | otherwise -> refuseGen ("primop in reference position " ++ show op ++ " " ++ show (map repSpelling reps))
   MApp callee args -> lowerAppTail ctx env callee args res
   MCase scrut binder ty alts -> lowerCaseTail ctx env scrut binder ty alts res
-  MLet isRec binds body -> lowerLetTail ctx env isRec binds body res
-  MLetNoEscape rec binds body -> lowerLetTail ctx env rec binds body res
+  MLet isRec binds body -> lowerLetTail ctx env isRec False binds body res
+  MLetNoEscape rec binds body -> lowerLetTail ctx env rec True binds body res
   MTick _ inner -> lowerTail ctx env inner res
   MChargeBytes _ inner -> lowerTail ctx env inner res
   _ -> refuseGen "expression shape"
@@ -8169,6 +8171,43 @@ localCaptures ctx env cb = case cbRhs cb of
 -- needed variable bound neither in the enclosing environment nor
 -- as a module global. Void-token captures stay @LVoid@ (void
 -- formals on the join worker, injected locs on thunks).
+--
+-- Note [Saturated join workers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A non-nullary @jumped-to@ join is a continuation: in valid
+-- STG every jump to it is saturated, so the eager @Pap@ the
+-- @localPap@ leg built at the bind (one allocation per entry
+-- to its scope, however hot the jumps inside) is dead weight
+-- next to the shared worker above. The promotion in
+-- 'lowerNonRecBind' is deliberately narrow: a non-recursive
+-- let-no-escape bind (the @Bool@ threaded from
+-- @MLetNoEscape@ only), @jumped-to@ update, a concrete
+-- (non-@ResForward@) result shape, not dead-end, at least one
+-- physical capture (a capture-free closure already rides the
+-- Pap-free @LFun@ descriptor leg), and no capture of the
+-- binder's own key from an outer scope (that capture is loaded
+-- at bind time by the @Pap@ leg; the worker reloads captures
+-- by key at each jump, where the binder now shadows it).
+-- The worker is 'workerWithCaptures' over the expanded
+-- captures ('expandJoinCaps', so nested joins contribute
+-- their underlying variables and their injected locations
+-- exactly as on the @Pap@ leg); the @LJoin@ records those
+-- captures plus the planned logical formal reps. A saturated
+-- tail application ('lowerAppTail', equal actual and formal
+-- counts) transfers through 'joinTailTransfer' ->
+-- 'lowerCallTail': captures reload from their then-current
+-- locations (case-continuation saves may have rebased them),
+-- actuals follow in worker formal order, lanes land in the
+-- fiber banks, and the fuel-checked bounce installs
+-- @f.next@ -- no @Pap@, no @Apply@, no Java recursion, and a
+-- suspension inside the worker resumes there. Every other
+-- use of the promoted location refuses fail-closed: a bare
+-- variable ('lowerVarTail'), a reference or higher-order
+-- argument ('lowerRArg'\/'hoLaneOfArg'), a thunk lane load,
+-- and under- or over-saturated applications. Every
+-- non-eligible bind -- plain lets, recursive groups,
+-- non-@jumped-to@ closures, @ResForward@ results, dead ends,
+-- void-only captures -- keeps the exact @localPap@ lowering.
 isJoinCap :: ThunkCap -> Bool
 isJoinCap (_, LJoin {}) = True
 isJoinCap _ = False
@@ -8181,7 +8220,7 @@ expandJoinCaps ctx env caps0 = do
   where
     globals = globalKeySet ctx
     go _ [] = pure ([], [])
-    go seen ((k, loc@(LJoin _ _ stored)) : rest)
+    go seen ((k, loc@(LJoin _ _ stored _)) : rest)
       | Set.member k seen =
           refuseGen ("join capture expansion cycle at " ++ show k
             ++ " (" ++ closureCoverage ++ ")")
@@ -8320,12 +8359,12 @@ capturedForwarders ctx env =
         ++ [(keyIdent k, Just arity)
             | (k, LFun (CalImport _ _ _ arity _ ResForward)) <- nubOnKey fst (leLocs env)] )
 
-lowerLetTail :: MCtx -> LEnv -> Bool -> [MstgBind] -> MstgExpr -> ResShape -> GenM [COp]
-lowerLetTail ctx env False binds body res = do
-  (env', prefix) <- lowerNonRecBinds ctx env binds
+lowerLetTail :: MCtx -> LEnv -> Bool -> Bool -> [MstgBind] -> MstgExpr -> ResShape -> GenM [COp]
+lowerLetTail ctx env False noEsc binds body res = do
+  (env', prefix) <- lowerNonRecBinds ctx env noEsc binds
   bodyOps <- lowerTail ctx env' body res
   GenM (\st -> Right (prefix ++ bodyOps, st))
-lowerLetTail ctx env True binds body res = do
+lowerLetTail ctx env True _noEsc binds body res = do
   plans <- liftEither (mapM classify binds)
   slots <- mapM (const (freshSlot SRef)) plans
   let envR0 = extendEnv [(binderIdent binder, LRJava slot)
@@ -8524,18 +8563,19 @@ recThunkCaptures ctx envR binder rhs found = do
 
 -- | Non-recursive binds: elaborate each bind to prefix operations and
 -- an extended environment. Workers capture earlier bindings explicitly.
-lowerNonRecBinds :: MCtx -> LEnv -> [MstgBind]
+lowerNonRecBinds :: MCtx -> LEnv -> Bool -> [MstgBind]
                  -> GenM (LEnv, [COp])
-lowerNonRecBinds _ env [] = GenM (\st -> Right ((env, []), st))
-lowerNonRecBinds ctx env (MstgBind binder rhs : rest) = do
-  (env1, ops1) <- lowerNonRecBind ctx env binder rhs
-  (env2, ops2) <- lowerNonRecBinds ctx env1 rest
+lowerNonRecBinds _ env _ [] = GenM (\st -> Right ((env, []), st))
+lowerNonRecBinds ctx env noEsc (MstgBind binder rhs : rest) = do
+  (env1, ops1) <- lowerNonRecBind ctx env noEsc binder rhs
+  (env2, ops2) <- lowerNonRecBinds ctx env1 noEsc rest
   GenM (\st -> Right ((env2, ops1 ++ ops2), st))
 
--- | Elaborate one non-recursive bind.
-lowerNonRecBind :: MCtx -> LEnv -> MstgBinder -> MstgRhs
+-- | Elaborate one non-recursive bind. The 'Bool' is the enclosing
+-- let's no-escape evidence (see Note [Saturated join workers]).
+lowerNonRecBind :: MCtx -> LEnv -> Bool -> MstgBinder -> MstgRhs
                 -> GenM (LEnv, [COp])
-lowerNonRecBind ctx env binder rhs = case rhs of
+lowerNonRecBind ctx env noEsc binder rhs = case rhs of
   MConRhs _ con args _ -> do
     conOps <- lowerConValue ctx env con args
     s <- freshSlot SRef
@@ -8545,10 +8585,17 @@ lowerNonRecBind ctx env binder rhs = case rhs of
   MSingleEntry found -> lowerThunk ctx env binder rhs found
   MClosure _ _ _ args _ _ _ | null args ->
     lowerThunk ctx env binder rhs (rhsBodyOf rhs)
-  MClosure {} -> do
+  MClosure upd _ _ _ _ _ deadEnd -> do
     cb <- liftEither (planBind (capturedForwarders ctx env) (mcUnit ctx) (mcMod ctx) (-1)
       (binderIdent binder) rhs)
     captures <- localCaptures ctx env cb
+    -- See Note [Saturated join workers]: only this narrow shape
+    -- trades its eager @Pap@ for a shared join worker; every
+    -- other closure keeps the @localPap@ path below verbatim.
+    let joinOk = noEsc && upd == "jumped-to" && deadEnd /= Just True
+          && cbRes cb /= ResForward
+          && any ((/= LVoid) . snd) captures
+          && locKey (binderIdent binder) `notElem` map fst captures
     if null captures then do
       lab <- allocLabel 1 (cbWords cb) (cbRefs cb) (cbArity cb)
         (localName ctx (binderIdent binder))
@@ -8557,6 +8604,16 @@ lowerNonRecBind ctx env binder rhs = case rhs of
           location = LFun (CalLabel lab (cbWords cb) (cbRefs cb) (cbArgReps cb) (cbRes cb))
       genTopBody ctx worker
       pure (extendEnvKeys [(key, location)] env, [])
+    else if joinOk then do
+      (caps, joinLocs) <- expandJoinCaps ctx env captures
+      worker0 <- workerWithCaptures env cb caps
+      lab <- allocLabel 1 (cbWords worker0) (cbRefs worker0) (cbArity cb)
+        (localName ctx (binderIdent binder))
+      genTopBody ctx (worker0 { cbLabel = lab
+                              , cbJoinLocs = joinLocs ++ cbJoinLocs worker0 })
+      let stored = zip (map fst caps) (cbArgReps worker0)
+      pure (extendEnv [(binderIdent binder,
+                         LJoin (cbRes cb) lab stored (cbArgReps cb))] env, [])
     else do
       slot <- freshSlot SRef
       (make, _) <- localPap ctx env False slot cb captures
@@ -8616,7 +8673,7 @@ lowerThunk ctx env binder rhs found = do
       genTopBody ctx (worker0 { cbLabel = lab
                               , cbJoinLocs = joinLocs ++ cbJoinLocs worker0 })
       let stored = zip (map fst caps) (cbArgReps worker0)
-      pure (extendEnv [(binderIdent binder, LJoin shape lab stored)] env, [])
+      pure (extendEnv [(binderIdent binder, LJoin shape lab stored [])] env, [])
     ResW -> GenM (\st -> Right
       ((extendEnvBinders [(binder, LWExpr found)] env, []), st))
     ResR -> do
@@ -9282,9 +9339,12 @@ lowerVarTail ctx env ident res
       (Nothing, _) -> refuseGen ("unbound variable " ++ miName ident)
     Just loc -> case (loc, res) of
       (LWParam slot, ResW) -> GenM (\st -> Right (deliverW [CLoadLong slot], st))
-      (LJoin expected lab caps, actual)
-        | expected == actual -> joinTailTransfer ctx env lab caps expected actual
-        | otherwise -> refuseGen "join result shape mismatch"
+      (LJoin expected lab caps formals, actual)
+        | null formals && expected == actual ->
+            joinTailTransfer ctx env lab caps formals [] expected actual
+        | null formals -> refuseGen "join result shape mismatch"
+        | otherwise -> refuseGen ("saturated join escapes as a value "
+            ++ miName ident ++ " (" ++ closureCoverage ++ ")")
       (LWExpr sub, ResW) -> deliverW <$> lowerWStraight ctx env sub
       (LWField con idx, ResW) ->
         deliverW <$> lowerWField con idx
@@ -9305,15 +9365,19 @@ lowerVarTail ctx env ident res
 -- keys are exactly that scope's captures). Word captures ride
 -- 'lowerWArg' (a recomputable @LWExpr@ recomputes here, exactly as
 -- it recomputed at each inline expansion); reference captures ride
--- 'lowerRArg' unevaluated, as before.
-joinTailTransfer :: MCtx -> LEnv -> Int -> [(LocKey, String)]
-                 -> ResShape -> ResShape -> GenM [COp]
-joinTailTransfer ctx env lab caps expected actual = do
+-- 'lowerRArg' unevaluated, as before. For a saturated join the
+-- caller's actuals follow the captures in the same worker
+-- formal order 'workerWithCaptures' prepends, so the transfer
+-- is exactly the direct call the @Pap@\/@Apply@ leg used to
+-- make through a freshly allocated cell.
+joinTailTransfer :: MCtx -> LEnv -> Int -> [(LocKey, String)] -> [String]
+                 -> [MstgArg] -> ResShape -> ResShape -> GenM [COp]
+joinTailTransfer ctx env lab caps formals extra expected actual = do
   _ <- mapM checkCap caps
   lowerCallTail ctx env (CalLabel lab nw nr reps expected)
-    [MVarArg (keyIdent k) | (k, _) <- caps] actual
+    ([MVarArg (keyIdent k) | (k, _) <- caps] ++ extra) actual
   where
-    reps = map snd caps
+    reps = map snd caps ++ formals
     nw = length [() | rep <- reps, Set.member rep wordLaneReps]
     nr = length [() | rep <- reps, Set.member rep refLaneReps]
     keyIdent (u, m, ns, n, parent, ordinal) =
@@ -9368,8 +9432,8 @@ lowerWStraight ctx env sub = case sub of
   MLit (RubbishLit reps) | wordRubbishLit reps ->
     GenM (\st -> Right ([CPushLong 0], st))
   MTick _ inner -> lowerWStraight ctx env inner
-  MLet False binds body -> straightLet binds body
-  MLetNoEscape False binds body -> straightLet binds body
+  MLet False binds body -> straightLet False binds body
+  MLetNoEscape False binds body -> straightLet True binds body
   MOp (MPrimOp name) args reps _
     | Just gen <- lowerFpBinary ctx env name args (map repSpelling reps) -> gen
   MOp (MPrimOp name) args reps _
@@ -9377,8 +9441,8 @@ lowerWStraight ctx env sub = case sub of
   MOp op args _ _ -> lowerClosurePrimop ctx env op args
   _ -> refuseGen "word expression shape"
   where
-    straightLet binds body = do
-      (env', prefix) <- lowerNonRecBinds ctx env binds
+    straightLet noEsc binds body = do
+      (env', prefix) <- lowerNonRecBinds ctx env noEsc binds
       rest <- lowerWStraight ctx env' body
       GenM (\st -> Right (prefix ++ rest, st))
 
@@ -19732,9 +19796,14 @@ lowerMaskTransfer ctx env op args reps = case op of
 -- | Resolve lexical variables before looking for linker-supplied values.
 lowerAppTail :: MCtx -> LEnv -> MstgIdent -> [MstgArg] -> ResShape -> GenM [COp]
 lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) of
-  Just (LJoin {})
-    | null args -> lowerVarTail ctx env callee res
-    | otherwise -> refuseGen "nullary join applied to arguments"
+  Just (LJoin expected lab caps formals)
+    | null formals && null args -> lowerVarTail ctx env callee res
+    | length args == length formals ->
+        joinTailTransfer ctx env lab caps formals args expected res
+    | null formals -> refuseGen "nullary join applied to arguments"
+    | otherwise -> refuseGen ("join applied to " ++ show (length args)
+        ++ " arguments, want " ++ show (length formals)
+        ++ " (saturated join transfer only) (" ++ closureCoverage ++ ")")
   Just _ -> callIt
   -- A statics-slot value (@addr@\/@static@) in callee position is
   -- not a function: refuse fail-closed instead of falling through
