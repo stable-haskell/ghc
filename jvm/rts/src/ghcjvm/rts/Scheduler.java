@@ -4180,12 +4180,29 @@ public final class Scheduler implements Waker {
       // BlockedIndefinitely here would pre-empt that wakeup (and any
       // weak finalizer the runnable work is about to run). The idle leg
       // re-checks under the same lock before its fresh-census raise.
+      //
+      // Note [Yield-boundary self-requeue is not runnable work] (w299-p09,
+      // conc019): at a YIELD boundary the step loop requeues the yielding
+      // fiber (ready(f)) BEFORE serviceYieldBoundaryPass runs, so `exclude`
+      // itself is the run queue's sole entry on the performGC route. That
+      // entry must not veto the raise: the census pass above is fresh
+      // (this boundary just ran it, under the boundary permit, with no
+      // intervening dispatch), and its retained bitmap already proves a
+      // waiter unreachable from every runnable root -- `exclude` included.
+      // If `exclude` could wake the waiter, the waiter's resource would
+      // be marked through its stack and the waiter retained (skipped
+      // below). Any OTHER queued fiber still vetoes exactly as before.
       if (directHandoff != null) {
         return false;
       }
       for (Capability cap : caps) {
-        if (!cap.runq.isEmpty() || cap.inboxPending || cap.dispatchingFiber != null) {
+        if (cap.inboxPending || cap.dispatchingFiber != null) {
           return false;
+        }
+        for (Fiber queued : cap.runq) {
+          if (queued != exclude) {
+            return false;
+          }
         }
       }
       for (int i = 0; i < owners.size() && i < retained.length; i++) {
