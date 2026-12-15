@@ -10,10 +10,12 @@ T23176, t22391, T17270b, TypeSkolEscape, ExpandSynsFail1,
 T15039c) were refused by production_argv although the adapter
 already forwarded them. Positive (+): every exact spelling, the
 =<decimal> -frefinement-level-hole-fits width, repeats, link and
-Backpack lanes ride verbatim. Negative (-): =-payloads on
+Backpack forms ride verbatim. Negative (-): =-payloads on
 booleans, unevidenced polarities, near misses, bare/glued/signed/
-non-decimal widths, and protected refusals (-fno-print-explicit-
-kinds per flags121, ghci-only -fprint-unicode-syntax) fail closed.
+non-decimal widths, and protected refusals (ghci-only
+-fprint-unicode-syntax) fail closed. ``-fno-print-explicit-kinds``
+rides verbatim beside ``-fprint-explicit-kinds``; its ``=`` payload
+and near-miss spellings refuse.
 Via the public production_argv door (plus adapter tables) only.
 """
 from __future__ import annotations
@@ -28,7 +30,8 @@ BOOLS = ("-funclutter-valid-hole-fits -fsort-by-subsumption-hole-fits "
          "-fdefer-typed-holes -fno-defer-typed-holes "
          "-fdefer-out-of-scope-variables -fdefer-diagnostics "
          "-fenable-th-splice-warnings -fprint-explicit-runtime-reps "
-         "-fprint-expanded-synonyms -fprint-equality-relations").split()
+         "-fprint-expanded-synonyms -fprint-equality-relations "
+         "-fno-print-explicit-kinds").split()
 NUMERIC = "-frefinement-level-hole-fits=2"
 
 class ProductionArg188Test(unittest.TestCase):
@@ -93,7 +96,7 @@ class ProductionArg188Test(unittest.TestCase):
                 tok = "-frefinement-level-hole-fits" + width
                 self.assertEqual(self.translate(["-c", tok, "Main.hs"])[5:],
                                  ["-c", tok, "Main.hs"])
-    def test_positive_backpack_lane_mirrors_frontend_grammar(self):
+    def test_positive_backpack_form_mirrors_frontend_grammar(self):
         args = ["--backpack", "holes.bkp", "-outputdir", "holes.out",
                 "-fno-code", "-fdefer-typed-holes", NUMERIC]
         self.assertEqual(self.translate(args),
@@ -116,8 +119,12 @@ class ProductionArg188Test(unittest.TestCase):
                "-fno-enable-th-splice-warnings",
                "-fno-print-explicit-runtime-reps",
                "-fno-print-expanded-synonyms", "-fno-print-equality-relations",
-               # Protected refusals stay refused (flags121; ghci-only).
-               "-fno-print-explicit-kinds", "-fprint-unicode-syntax",
+               # Malformed neighbors of the riding
+               # ``-fno-print-explicit-kinds`` spelling.
+               "-fno-print-explicit-kinds=1", "-fno-print-explicit-kind",
+               "-fno-print-explicit-kindss",
+               # Protected refusal stays refused (ghci-only).
+               "-fprint-unicode-syntax",
                "-fno-print-unicode-syntax", "-fplugin=Arg188"]
         for tok in bad:
             with self.subTest(bad=tok), self.assertRaises(ValueError):

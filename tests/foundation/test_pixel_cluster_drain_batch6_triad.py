@@ -48,11 +48,18 @@ ride via the shared tuple; the pinned upstream sources exist.
 Positive (+) legs: all five drained spellings ride in every profile
 (``-c``, ``--make`` link, ``--make`` no-link, plain link), repeats,
 combines with every previously-forwarded shape, and a pinned-tree
-sweep proves all single-family rows forward.
+sweep proves all single-family rows forward. Pinned-frontend
+evidence also admits the two former reverse-polarity refusals
+``-ffull-laziness`` (Pixel ``T23491a(normal)``: ``unsupported
+compiler flag '-ffull-laziness'; not dropped or translated``) and
+``-fignore-interface-pragmas`` (Pixel ``T22272(normal)`` production
+door): both pinned ``flagSpec`` spellings now ride verbatim in every
+profile beside their batch6 reverse polarities.
 
-Negative (-) legs: unevidenced reverse polarities
-(``-fno-expose-all-unfoldings``, ``-fignore-interface-pragmas``,
-``-ffull-laziness``), near-miss and ``=``-payload spellings, the
+Negative (-) legs: the still-unevidenced reverse polarity
+(``-fno-expose-all-unfoldings``), near-miss and ``=``-payload
+spellings (including on the newly evidenced ``-ffull-laziness`` /
+``-fignore-interface-pragmas``), the
 sibling still-unevidenced optimizer/dump singletons
 (``-fspec-constr``, ``-fstrictness``, ``-fworker-wrapper``,
 ``-fno-worker-wrapper``, ``-fexitification``,
@@ -319,6 +326,33 @@ class ClusterDrainPositiveTest(unittest.TestCase):
                     ["-o", "prog", "M.hs", "-O0", flag]),
                     ["-o", "prog", "M.hs", "-O0", flag])
 
+    def test_positive_evidenced_reverse_polarities_ride(self):
+        # Evidenced reverse polarities: -ffull-laziness / -fignore-interface-pragmas are
+        # pinned flagSpec spellings evidenced by live Pixel refusals
+        # (T23491a adapter door, T22272 production door). Both ride
+        # verbatim in every profile, repeated and ordered beside
+        # their batch6 reverse polarities.
+        for flag in ("-ffull-laziness", "-fignore-interface-pragmas"):
+            with self.subTest(flag=flag):
+                self.assertEqual(self.adapter.compile_arguments(
+                    ["-c", "M.hs", "-O0", flag, "-dsuppress-uniques"]),
+                    ["-c", "M.hs", "-O0", flag, "-dsuppress-uniques"])
+                self.assertEqual(self.adapter.compile_arguments(
+                    ["--make", "-o", "prog", "M", "-O0", flag]),
+                    ["-o", "prog", "M", "-O0", flag])
+                self.assertEqual(self.adapter.compile_arguments(
+                    ["--make", "M", "-O0", flag]),
+                    ["M", "-O0", flag])
+                self.assertEqual(self.adapter.compile_arguments(
+                    ["-o", "prog", "M.hs", "-O0", flag]),
+                    ["-o", "prog", "M.hs", "-O0", flag])
+        argv = ["--make", "-o", "prog", "M", "-O",
+                "-ffull-laziness", "-fno-full-laziness",
+                "-fignore-interface-pragmas",
+                "-fno-ignore-interface-pragmas",
+                "-ffull-laziness"]
+        self.assertEqual(self.adapter.compile_arguments(list(argv)), argv[1:])
+
     def test_positive_repeats_and_combos_ride(self):
         argv = ["--make", "-o", "prog", "M", "-O",
                 "-v1", "-dcore-lint", "-dsuppress-uniques",
@@ -414,14 +448,13 @@ class ClusterDrainNegativeTest(unittest.TestCase):
         cls.adapter = _load_current(ADAPTER_PATH, "cluster_b6_adapter_neg")
 
     def test_negative_reverse_polarities_refuse(self):
-        # Exact spellings only: the unevidenced reverse polarities of
-        # the drained toggles refuse -- no polarity escape beside the
-        # five drained spellings. (Both polarities of
-        # omit-interface-pragmas are evidenced, so neither polarity
-        # appears here.)
-        for argv in (["-o", "p", "M.hs", "-fno-expose-all-unfoldings"],
-                     ["-o", "p", "M.hs", "-fignore-interface-pragmas"],
-                     ["-o", "p", "M.hs", "-ffull-laziness"]):
+        # Exact spellings only: the still-unevidenced reverse polarity
+        # refuses -- no polarity escape beside the drained spellings.
+        # (Both polarities of omit-interface-pragmas and of
+        # ignore-interface-pragmas are evidenced, and both
+        # full-laziness polarities ride, so none of
+        # those appears here; see the positive leg above.)
+        for argv in (["-o", "p", "M.hs", "-fno-expose-all-unfoldings"],):
             with self.subTest(argv=argv):
                 with self.assertRaises(self.adapter.AdapterError):
                     self.adapter.compile_arguments(list(argv))
@@ -442,6 +475,12 @@ class ClusterDrainNegativeTest(unittest.TestCase):
                      ["-o", "p", "M.hs", "-fno-full-lazy"],
                      ["-o", "p", "M.hs", "-fno-full-lazyness"],
                      ["-o", "p", "M.hs", "-fno-FULL-LAZINESS"],
+                     ["-o", "p", "M.hs", "-ffull-laziness=1"],
+                     ["-o", "p", "M.hs", "-ffull-lazines"],
+                     ["-o", "p", "M.hs", "-ffull-lazinessx"],
+                     ["-o", "p", "M.hs", "-ffull-lazy"],
+                     ["-o", "p", "M.hs", "-fignore-interface-pragmas=1"],
+                     ["-o", "p", "M.hs", "-fignore-interface-pragma"],
                      ["-o", "p", "M.hs", "-fexpose"],
                      ["-o", "p", "M.hs", "-ffull"]):
             with self.subTest(argv=argv):

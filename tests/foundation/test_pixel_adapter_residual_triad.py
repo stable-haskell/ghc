@@ -184,10 +184,13 @@ STILL_REFUSED = (
     # ``-fspec-constr`` / ``-fworker-wrapper-cbv`` /
     # ``-fno-worker-wrapper`` are intentionally absent as well:
     # they forward since batch7, covered by
-    # ``test_pixel_cluster_drain_batch7_triad.py``)
+    # ``test_pixel_cluster_drain_batch7_triad.py``; the bounded
+    # ``-freduction-depth=<1..9 digits>`` spelling is intentionally
+    # absent: ``-freduction-depth=30`` forwards verbatim, covered by
+    # the positive/negative reduction-depth legs below)
     "-funbox-strict-fields",
     "-fregs-graph", "-floopification",
-    "-freduction-depth=30", "-fmax-pmcheck-models=0",
+    "-fmax-pmcheck-models=0",
     # native codegen/debug
     "-fasm", "-fPIC", "-g", "-g3",
     # execution model: profiling / threaded / coverage / interpreter
@@ -418,6 +421,24 @@ class ResidualPositiveTest(unittest.TestCase):
                     self.assertEqual(adapter.compile_arguments(list(argv)),
                                      _expected(argv))
 
+    def test_positive_reduction_depth_spellings_ride_verbatim(self):
+        # Bounded value spelling: ``-freduction-depth=<1..9 digits>``
+        # rides verbatim (repeated and ordered) in compile and make
+        # forms; the pinned frontend validates the payload loudly.
+        adapter = _current_adapter()
+        for flag in ("-freduction-depth=30", "-freduction-depth=0",
+                     "-freduction-depth=123456789"):
+            with self.subTest(flag=flag):
+                for argv in (["-c", "M.hs", flag],
+                             ["--make", "-o", "prog", "M", flag]):
+                    self.assertEqual(adapter.compile_arguments(list(argv)),
+                                     _expected(argv))
+        argv = ["--make", "-o", "prog", "M", *ALWAYS,
+                "-freduction-depth=30", "-freduction-depth=10",
+                "-freduction-depth=30"]
+        self.assertEqual(adapter.compile_arguments(list(argv)),
+                         _expected(argv))
+
     def test_order_and_repeats_preserved_with_always_flags(self):
         adapter = _current_adapter()
         argv = ["--make", "-o", "prog", "M", *ALWAYS,
@@ -551,6 +572,22 @@ class ResidualFailClosedTest(unittest.TestCase):
         for flag in ("-frefinement-level-hole-fits=2",
                      "-rtsopts=all", "-dunique-increment=-1",
                      "-Werror=x-dangerous", "-Wno-error=extra"):
+            with self.subTest(flag=flag):
+                with self.assertRaisesRegex(adapter.AdapterError,
+                                            "unsupported"):
+                    adapter.compile_arguments(
+                        ["--make", "-o", "prog", "M", flag])
+
+    def test_negative_reduction_depth_malformed_payloads_refuse(self):
+        # Malformed neighbors beside the riding
+        # ``-freduction-depth=<1..9 digits>`` form refuse fail-closed.
+        adapter = _current_adapter()
+        for flag in ("-freduction-depth", "-freduction-depth=",
+                     "-freduction-depth=-1", "-freduction-depth=x",
+                     "-freduction-depth=30x", "-freduction-depth30",
+                     "-freduction-depth=1234567890",
+                     "-fno-reduction-depth",
+                     "-freduction-dept=30", "-freduction-depths=30"):
             with self.subTest(flag=flag):
                 with self.assertRaisesRegex(adapter.AdapterError,
                                             "unsupported"):

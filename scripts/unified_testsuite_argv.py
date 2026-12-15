@@ -227,7 +227,26 @@ _FRONTEND_F = frozenset({
     "-fomit-interface-pragmas", "-fno-omit-interface-pragmas",
     "-fworker-wrapper-cbv", "-ddebug-output",
     "-fprint-error-index-links=always", "-ferror-spans",
+    # Exact pinned-GHC 9.14.1 flagSpec spellings the
+    # adapter forwards (Session.hs; --show-options lists both
+    # polarities): Core-pipeline toggles acting before the JSTG
+    # handoff, plus the paired diagnostics renderers the pinned
+    # frontend itself honors. Ride verbatim in argv order; the
+    # bounded -freduction-depth=<n> form sits below.
+    "-ffull-laziness",
+    "-flocal-float-out-top-level", "-fno-local-float-out-top-level",
+    "-fsolve-constant-dicts", "-fno-solve-constant-dicts",
+    "-fno-dicts-strict",
+    "-fkeep-auto-rules", "-fno-keep-auto-rules",
+    "-fignore-interface-pragmas", "-fno-ignore-interface-pragmas",
+    "-fno-print-explicit-kinds",
+    "-fdiagnostics-color=always",
+    "-fdiagnostics-as-json", "-fno-diagnostics-as-json",
 })
+# -freduction-depth=<n>: pinned Session.hs intSuffix spelling;
+# the adapter _REDUCTION_DEPTH_RE grammar (1..9 decimal digits).
+# Bare, signed, non-decimal and overlong payloads refuse here.
+_REDUCTION_DEPTH_RE = re.compile(r"-freduction-depth=[0-9]{1,9}\Z")
 # -frefinement-level-hole-fits=<decimal> (typecheck refinement rows):
 # the adapter _REFINEMENT_LEVEL_RE grammar (GHC intSuffix
 # -frefinement-level-hole-fits=2); bare, glued, signed and
@@ -944,6 +963,7 @@ def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
         elif token in _FRONTEND_F or token in _ALWAYS_FLAGS \
                 or _EXTENSION_RE.fullmatch(token) \
                 or _REFINEMENT_LEVEL_RE.fullmatch(token) \
+                or _REDUCTION_DEPTH_RE.fullmatch(token) \
                 or _numeric_operand_flag(token):
             preserved.append(token)
         elif token.startswith(("-W", "-fwarn-", "-fno-warn-")):
@@ -1335,6 +1355,7 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             preserved.append(token)
         elif token in _FRONTEND_F or _EXTENSION_RE.fullmatch(token) \
                 or _REFINEMENT_LEVEL_RE.fullmatch(token) \
+                or _REDUCTION_DEPTH_RE.fullmatch(token) \
                 or _numeric_operand_flag(token):
             preserved.append(token)
         elif token in _JVM_INERT_EXACT:

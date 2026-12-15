@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]; sys.path.insert(0, str(ROOT / "scrip
 import unified_testsuite_argv as argv_mod  # noqa: E402
 PREFIX = ["--make", "--target=jvm", "--rts-abi=production", "--boot-jar"]
 FLAGS = ["-fdiagnostics-show-caret", "-fprint-explicit-kinds",
+         "-fno-print-explicit-kinds",
          "-fprint-typechecker-elaboration", "-fdefer-type-errors",
          "-fno-max-valid-hole-fits", "-fno-show-error-context",
          "-dsuppress-unfoldings"]
@@ -19,7 +20,9 @@ BAD = ["-fdiagnostics-show-caret=true", "-fprint-explicit-kinds=1",
        "-dsuppress-unfoldings=1", "-fdiagnostics-show-care",
        "-fprint-explicit-kind", "-fdefer-type-error",
        "-fmax-valid-hole-fits", "-fmax-valid-hole-fits3",
-       "-fshow-error-context", "-fno-print-explicit-kinds",
+       "-fshow-error-context",
+       "-fno-print-explicit-kinds=1", "-fno-print-explicit-kind",
+       "-fno-print-explicit-kindss",
        "-dno-suppress-unfoldings", "-force-recomp", "--fdefer-type-errors"]
 BAD_SRC = "module Bad where\nx :: Bool\nx = (42 :: Int)\n"
 
@@ -37,6 +40,7 @@ class ProductionFlags121Test(unittest.TestCase):
         shapes = [
             ["-c", "-fdiagnostics-show-caret", "Main.hs"],
             ["-c", "-fprint-explicit-kinds", "Main.hs"],
+            ["-c", "-fno-print-explicit-kinds", "Main.hs"],
             ["-c", "-ddump-types", "-fprint-typechecker-elaboration",
              "-fprint-explicit-coercions", "Main.hs"],
             ["-c", "-fdefer-type-errors", "-fno-max-valid-hole-fits", "Main.hs"],

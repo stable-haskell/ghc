@@ -2011,6 +2011,20 @@ refinementLevelFlag a = case stripPrefix "-frefinement-level-hole-fits=" a of
   Just p -> not (null p) && all (\c -> '0' <= c && c <= '9') p
   Nothing -> False
 
+-- Note [TOP3 reduction-depth value flag]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned @Session.hs@ registers @-freduction-depth@ as
+-- @intSuffix@ (@reductionDepth@, zero treated as infinite). Only
+-- the canonical @=@ spelling with a 1..9 digit decimal payload
+-- rides (the adapter @_REDUCTION_DEPTH_RE@ grammar); bare, signed,
+-- non-decimal and overlong payloads refuse fail-closed here and
+-- the pinned session's own @parseDynamicFlags@ applies the rest.
+reductionDepthFlag :: String -> Bool
+reductionDepthFlag a = case stripPrefix "-freduction-depth=" a of
+  Just p -> not (null p) && length p <= 9
+         && all (\c -> '0' <= c && c <= '9') p
+  Nothing -> False
+
 -- Note [lflags205 numeric frontend operands]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The pinned @Session.hs@ registers @-dppr-cols@ and
@@ -2110,6 +2124,15 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-fomit-interface-pragmas", "-fno-omit-interface-pragmas"
                           , "-fworker-wrapper-cbv", "-ddebug-output"
                           , "-fprint-error-index-links=always", "-ferror-spans"
+                          , "-ffull-laziness"
+                          , "-flocal-float-out-top-level", "-fno-local-float-out-top-level"
+                          , "-fsolve-constant-dicts", "-fno-solve-constant-dicts"
+                          , "-fno-dicts-strict"
+                          , "-fkeep-auto-rules", "-fno-keep-auto-rules"
+                          , "-fignore-interface-pragmas", "-fno-ignore-interface-pragmas"
+                          , "-fno-print-explicit-kinds"
+                          , "-fdiagnostics-color=always"
+                          , "-fdiagnostics-as-json", "-fno-diagnostics-as-json"
                           , "-fdiagnostics-show-caret", "-fprint-explicit-kinds"
                           , "-fprint-typechecker-elaboration", "-fdefer-type-errors"
                           , "-fno-max-valid-hole-fits", "-fno-show-error-context"
@@ -2130,6 +2153,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-Werror=compat", "-dno-debug-output"
                           , "-v0", "-v", "-v1", "-v2", "-v3", "-w" ]
               || refinementLevelFlag a
+              || reductionDepthFlag a
               || numericOperandFlag a
               || isWarningFlag a
 #else

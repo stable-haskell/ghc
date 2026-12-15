@@ -1447,6 +1447,47 @@ _REFINEMENT_LEVEL_RE = re.compile(r"-frefinement-level-hole-fits=[0-9]+")
 _MAX_RELEVANT_BINDS_RE = re.compile(r"-fmax-relevant-binds=[0-9]{1,9}")
 _MAX_RELEVANT_BINDS_OFF = "-fno-max-relevant-binds"
 
+# Note [Adapter pinned-frontend toggles]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The pixel-temurin-normal merged junit records the exact refusal
+# ``-ffull-laziness'; not dropped or translated``: ordinary pinned
+# ``flagSpec`` toggles (Session.hs ``Opt_FullLaziness``,
+# ``Opt_LocalFloatOutTopLevel``, ``Opt_SolveConstantDicts``,
+# ``Opt_DictsStrict``, ``Opt_KeepAutoRules``,
+# ``Opt_IgnoreInterfacePragmas``; ``--show-options`` in GHC 9.14.1
+# lists both polarities of each) that act on Core/STG before the
+# JSTG handoff and refuse at whichever layer lacks the literal.
+# Both polarities ride verbatim (order and repeats kept); the
+# pinned frontend validates each loudly. ``-fno-diagnostics-as-json``
+# is the paired polarity of the riding ``-fdiagnostics-as-json``
+# (``_RENDERING_FLAGS``); both render only through the pinned
+# frontend's own diagnostics. Exact spellings only: ``=`` payloads,
+# near misses and every neighboring toggle stay refused.
+# ``-freduction-depth=<n>`` below is the bounded value sibling
+# (``intSuffix``; see Note [Adapter reduction-depth value flag]).
+# See Note [Adapter pinned-frontend toggles] at the branch in
+# :func:`compile_arguments`.
+_PINNED_FRONTEND_TOGGLES = (
+    "-ffull-laziness",
+    "-flocal-float-out-top-level", "-fno-local-float-out-top-level",
+    "-fsolve-constant-dicts", "-fno-solve-constant-dicts",
+    "-fdicts-strict", "-fno-dicts-strict",
+    "-fkeep-auto-rules", "-fno-keep-auto-rules",
+    "-fignore-interface-pragmas",
+    "-fno-diagnostics-as-json",
+)
+
+# Note [Adapter reduction-depth value flag]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pinned Session.hs registers ``-freduction-depth`` as ``intSuffix``
+# (``reductionDepth``, zero treated as infinite): the ``=`` spelling
+# is canonical (the deprecated ``-fcontext-stack`` message names
+# ``-freduction-depth=<n>``). Only the 1..9 digit ``=`` grammar rides
+# (mirrors ``_MAX_RELEVANT_BINDS_RE``); bare, empty, signed,
+# non-decimal and overlong payloads refuse fail-closed here, and
+# the pinned frontend remains the loud validator of the payload.
+_REDUCTION_DEPTH_RE = re.compile(r"-freduction-depth=[0-9]{1,9}")
+
 # Demand/arity optimizer spellings evidenced by live upstream
 # ``all.T`` rows (see Note [Adapter demand/arity optimizer toggles]):
 # ``-flate-dmd-anal`` (``cpranal/should_compile:T18401`` runs demand
@@ -3283,6 +3324,8 @@ def compile_arguments(argv: list[str],
                 or arg in _PIXEL_W173_TOGGLES \
                 or arg == _MAX_RELEVANT_BINDS_OFF \
                 or _MAX_RELEVANT_BINDS_RE.fullmatch(arg) is not None \
+                or arg in _PINNED_FRONTEND_TOGGLES \
+                or _REDUCTION_DEPTH_RE.fullmatch(arg) is not None \
                 or _REFINEMENT_LEVEL_RE.fullmatch(arg) is not None:
             # See Note [Pixel adapter flag classification].
             forwarded.append(arg)
@@ -3396,8 +3439,9 @@ def compile_arguments(argv: list[str],
             # ``Opt_IgnoreInterfacePragmas``, ``Opt_FullLaziness`` in
             # ``Session.hs``). Exact spellings only (never a per-test
             # list): the unevidenced reverse polarities
-            # (``-fno-expose-all-unfoldings``,
-            # ``-fignore-interface-pragmas``, ``-ffull-laziness``)
+            # (``-fno-expose-all-unfoldings``; ``-ffull-laziness``
+            # and ``-fignore-interface-pragmas`` ride separately,
+            # see Note [Adapter pinned-frontend toggles])
             # and every neighboring ``-f`` toggle (``-fstrictness``,
             # ``-fworker-wrapper``, ``-flate-specialise``, ...)
             # refuse, fail-closed, and the pinned frontend remains

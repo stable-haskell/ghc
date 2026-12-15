@@ -20,6 +20,13 @@ Positive (+): every exact spelling, repeated and order-preserved on
 compile-only, link and ``-fno-code`` lanes; installed-compiler
 CheckBoundsOK shape and genuine ``-cpp`` preprocessing (a ``#define``
 only the frontend Cpp phase can consume) produce running jars.
+``-ffull-laziness`` rides verbatim too: the Pixel
+``T23491a(normal)`` refusal (``unsupported compiler flag
+'-ffull-laziness'; not dropped or translated``) is now evidenced by
+the pinned ``flagSpec "full-laziness"`` entry (Session.hs
+``Opt_FullLaziness``), so this door
+forwards it to the pinned frontend ``parseDynamicFlags`` exactly
+like its already-riding reverse ``-fno-full-laziness``.
 Negative (-): payloads, near misses and adapter-unevidenced
 polarities refuse fail-closed with no jar.
 """
@@ -71,11 +78,23 @@ class Front205ArgvTest(unittest.TestCase):
                          *FLAGS, "Main.hs", "-o", "app.jar"])
         got = self.translate(["-fno-code", *FLAGS, "Main.hs"])
         self.assertEqual(got[5:], ["-c", "-fno-code", *FLAGS, "Main.hs"])
+        # Evidenced -ffull-laziness (Pixel T23491a): verbatim,
+        # repeated and ordered beside its riding reverse polarity.
+        got = self.translate(["-c", "-ffull-laziness", "-fno-full-laziness",
+                              "-ffull-laziness", "Main.hs"])
+        self.assertEqual(got[5:], ["-c", "-ffull-laziness",
+                                   "-fno-full-laziness", "-ffull-laziness",
+                                   "Main.hs"])
+        got = self.translate(["-ffull-laziness", "Main.hs", "-o", "app.jar"])
+        self.assertEqual(got[5:], ["--entry", "main", "-ffull-laziness",
+                                   "Main.hs", "-o", "app.jar"])
     def test_negative_payloads_near_misses_unevidenced_polarities(self):
         bad = ["-cpp=1", "-cp", "-cppx", "-funoptimized-core-for-interpreter=1",
                "-fno-unoptimized-core-for-interpreter", "-fcheck-prim-bounds=1",
                "-fno-loopification", "-floopification=1", "-fworker-wrapper",
-               "-ffull-laziness", "-fno-print-explicit-kind", "-dlint=1",
+               "-ffull-laziness=1", "-ffull-lazines", "-ffull-lazinessx",
+               "-fno-full-laziness=1", "-ffull-lazy",
+               "-fno-print-explicit-kind", "-dlint=1",
                "-dlin", "-dkeep-comment", "-dsuppress-tick", "-dsuppress-idinf",
                "-funbox-strict-field", "-fspecialise-aggressive",
                "-fpedantic-bottom", "-fexpose-all-unfolding"]
