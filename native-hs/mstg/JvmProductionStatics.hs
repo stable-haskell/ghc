@@ -176,6 +176,15 @@ plan ident mm mixed = do
         show n == raw, withinLane rep n =
           -- Linker decodes the bit pattern through Long.parseLong.
           Right (L.ArgWord (show (fromInteger n :: Int64)))
+    -- Rubbish on a scalar integer word lane is the lane zero, as
+    -- in expression 'wordRubbishLit' (@JvmProductionLower@), but
+    -- tied to this field: exactly one rep, spelled exactly as the
+    -- field rep, in 'numericLanes'. Zero or multiple reps,
+    -- wrong-width or wrong-rep spellings, and reference or
+    -- float/double reps all fall through to the refusal below.
+    arg rep (MLitArg (RubbishLit reps))
+      | map repSpelling reps == [rep], rep `elem` numericLanes =
+          Right (L.ArgWord "0")
     -- Official wire for the remaining literal kinds (the retired Java
     -- writer's literal-word conversion, read back by the RTS Linker;
     -- see Note [Mixed-module statics]): a char word is its canonical

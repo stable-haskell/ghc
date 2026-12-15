@@ -114,6 +114,18 @@ mixedLits = mkModule ["word", "float", "double", "addr"]
   , MBindGroup False [codeBind]
   ]
 
+-- Regression shape from job-1943 (hartel-sched Main): the static
+-- binding @r_nextlevel@ is @I#@ applied to one rubbish literal
+-- whose single rep is the @int@ field rep itself.
+realRubbish :: MstgModule
+realRubbish = mkModule ["int"]
+  [ MBindGroup False [ MstgBind (binder "v" "r_nextlevel" ["lifted"])
+      (MConRhs "singleton" (top "d" "MkT")
+        [MLitArg (RubbishLit [MstgRep "int"])] Nothing) ] ]
+
+rubbishModule :: String -> [String] -> MstgModule
+rubbishModule rep reps = litModule rep (RubbishLit (map MstgRep reps))
+
 codeFree :: MstgModule
 codeFree = mkModule ["word"]
   [ stringItem
@@ -152,6 +164,15 @@ checks =
       (Just [ L.ArgWord "65", L.ArgWord "1065353216"
             , L.ArgWord "-4616189618054758400", L.ArgLabel "free" ])
       (defArgs (staticTables identOf mixedLits))
+    -- R/+job-1943: exact single matching scalar integer word-lane
+    -- rubbish lowers to the lane zero ArgWord "0", like the
+    -- expression wordRubbishLit row in JvmProductionLower.
+  , eqCase "R-rubbish-int-real-shape"
+      (Just [L.ArgWord "0"]) (defArgs (staticTables identOf realRubbish))
+  , eqCase "+rubbish-word64"
+      (Just [L.ArgWord "0"]) (defArgs (staticTables identOf (rubbishModule "word64" ["word64"])))
+  , eqCase "+rubbish-int32"
+      (Just [L.ArgWord "0"]) (defArgs (staticTables identOf (rubbishModule "int32" ["int32"])))
   , eqCase "+ref-declared-code"
       (Just [L.ArgStatic (identOf (top "v" "code1")) "binding"])
       (defArgs (staticTables identOf codeRef))
@@ -168,6 +189,21 @@ checks =
   , badCase "-char-noncanonical" (litModule "word" (CharLit "065"))
   , badCase "-char-addr-rep" (litModule "addr" (CharLit "65"))
   , badCase "-string-lit-arg" (litModule "addr" (StringLit "6869"))
+    -- -rubbish: only exactly one rep, exactly the field rep, on a
+    -- scalar integer word lane, is admitted; everything else
+    -- refuses fail-closed (no mixing, no reference, no ambiguous).
+  , badCase "-rubbish-wrong-width" (rubbishModule "int64" ["int"])
+  , badCase "-rubbish-wrong-rep" (rubbishModule "word" ["int"])
+  , badCase "-rubbish-wrong-rep2" (rubbishModule "int" ["word"])
+  , badCase "-rubbish-zero-reps" (rubbishModule "int" [])
+  , badCase "-rubbish-two-reps" (rubbishModule "int" ["int", "int"])
+  , badCase "-rubbish-mixed-reps" (rubbishModule "int" ["int", "word"])
+  , badCase "-rubbish-ref-lifted" (rubbishModule "lifted" ["lifted"])
+  , badCase "-rubbish-ref-addr" (rubbishModule "addr" ["addr"])
+  , badCase "-rubbish-ref-boxed" (rubbishModule "boxed" ["boxed"])
+  , badCase "-rubbish-ref-unlifted" (rubbishModule "unlifted" ["unlifted"])
+  , badCase "-rubbish-float" (rubbishModule "float" ["float"])
+  , badCase "-rubbish-double" (rubbishModule "double" ["double"])
   ]
 
 main :: IO ()
