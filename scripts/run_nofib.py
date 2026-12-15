@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """nofib differential campaign: native GHC vs ghc-jvm (``jvm-exe-ghc``).
 
-Discovers the upstream GHC ``nofib`` suite from the Nix store, compiles each
-selected benchmark twice (native GHC ``-O1`` and, by default, the unified
-``exe:ghc`` production door packaged against
-``GHC_JVM_PRODUCTION_BOOT_JAR``; the legacy warm
-:py:class:`FullBackendDriver` pipeline runs only when explicitly requested),
-runs both artifacts inside :py:func:`jvm_sandbox.launch`, and compares
-stdout byte-for-byte, including against the speed-appropriate golden file
+Discover the upstream GHC ``nofib`` suite in the Nix store and compile each
+selected benchmark with native GHC and the unified ``exe:ghc`` compiler.
+The default JVM route combines ``GHC_JVM_PRODUCTION_BOOT_JAR`` with the
+matching testsuite library closure once per campaign and records both
+the original and combined archive hashes. The legacy warm
+:py:class:`FullBackendDriver` runs only when explicitly selected.
+
+Run both artifacts inside :py:func:`jvm_sandbox.launch` and compare
+stdout byte-for-byte, including the speed-appropriate golden file
 when one ships with the benchmark.
 
 Python here is repository validation/orchestration tooling (INV-COMP-006): it
@@ -37,6 +39,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -78,6 +81,10 @@ from compile_adapters import (  # noqa: E402
     suite_aot_state,
 )
 from agent_env import sanitize_env  # noqa: E402
+from production_boot_closure import (  # noqa: E402
+    combine_boot_closure,
+    validate_installed_link_archive,
+)
 import jvm_sandbox  # noqa: E402
 
 CATEGORIES = ("imaginary", "spectral", "shootout", "real")
@@ -2842,6 +2849,145 @@ def resolve_production_boot_jar(environ=None) -> Path:
         f"{PRODUCTION_BOOT_JAR_ENV} is unset and no staged production "
         f"boot jar exists (tried {[str(c) for c in candidates]}); "
         f"refusing (export {PRODUCTION_BOOT_JAR_ENV}=<production boot jar>)")
+
+
+#: Combined production boot+closure jar (Pixel parity): pixel.sh builds
+#: closure docs + ``closure-archive.jar`` riding the original production
+#: boot jar, then combines them with ``production_boot_closure.py`` and
+#: points the runner at the combined jar. The plain boot jar alone is
+#: closure-less (job-1943: ``unknown import ... in precompiled archive``
+#: for ghc-internal/base/transformers/containers closure bindings).
+#: run_nofib.py is the only invoker: ``run_campaign`` preflight (once,
+#: after lane/selector/toolchain validation, before ``work_root``;
+#: cheap exe+boot resolution stays early) builds into campaign-private
+#: scratch under the
+#: existing build root. No cache, stat signature, digest sidecar, or
+#: basename short-circuit: an arbitrary file merely named
+#: ``production-boot-closure.jar`` is an ordinary input, never accepted
+#: as already-combined. The existing closure builders' own validation
+#: and fingerprinted stamps are relied on unchanged.
+COMBINED_BOOT_JAR_NAME = "production-boot-closure.jar"
+_CLOSURE_JAR_NAME = "closure-archive.jar"
+
+
+def _validate_checked_boot_archive(path: Path, label: str) -> None:
+    try:
+        validate_installed_link_archive(Path(path))
+    except (ValueError, OSError, zipfile.BadZipFile,
+            zipfile.LargeZipFile) as exc:
+        raise CompileRefused(
+            f"missing prerequisite for jvm-exe-ghc production closure: "
+            f"{label} {path} failed checked-archive validation: {exc}; "
+            f"refusing (no fallback to an unchecked or closure-less "
+            f"boot jar)") from exc
+
+
+def _run_production_closure_builders(original: Path, exe: Path,
+                                     build_root: Path) -> Path:
+    """Prepare the checked companion to this campaign's original boot jar.
+
+    Note [NoFib boot capture lifetime]
+    prepare-boot-archive-data normally discards its temporary JSTG tree.
+    A bare archive passes compiler preflight but the closure builder
+    needs those documents to check dependencies and exclude boot modules.
+    Use a retained capture when supplied. Otherwise capture the pinned
+    sources with this executable in private scratch. The jar builder
+    itself ensures the documents and verifies their producer stamp.
+    """
+    with tempfile.TemporaryDirectory(prefix="nofib-docs-", dir=build_root) as tmp:
+        env = child_env({"GHC_JVM_EXE_GHC": str(exe),
+                         PRODUCTION_BOOT_JAR_ENV: str(original)})
+
+        # sanitize_env removes compiler-specific paths. Forward only the
+        # selected inputs and sandbox needed by the two producer scripts.
+        for key in ("GHC_JVM_BOOT_DOCS_DIR", "GHC_JVM_CAPTURE_LIBDIR",
+                    "GHC_JVM_SANDBOX_PROFILE", "GHC_PINNED_SRC",
+                    "HACKAGE_TARBALL_DIR", "GHC_JVM_TEST_COMPILER_PROFILE"):
+            if os.environ.get(key):
+                env[key] = os.environ[key]
+
+        def checked(argv: list[str], wall: int) -> None:
+            try:
+                result = run_tracked(argv, cwd=ROOT, env=env, timeout=wall)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise CompileRefused(f"closure preparation failed: {exc}") from exc
+            if result.returncode:
+                detail = (result.stderr or result.stdout)[-2000:].decode("utf-8", "replace")
+                raise CompileRefused(
+                    f"closure preparation failed (rc={result.returncode}): {argv[1]}: {detail}")
+
+        if not env.get("GHC_JVM_BOOT_DOCS_DIR"):
+            capture = Path(tmp) / "capture"
+            checked(["bash", str(SCRIPTS_DIR / "production_boot_docs.sh"),
+                     "--out", str(capture)], 1900)
+            env["GHC_JVM_BOOT_DOCS_DIR"] = str(capture / "docs")
+        checked([sys.executable, str(SCRIPTS_DIR / "build_testsuite_closure_jar.py"),
+                 "--backend-driver", "exe-ghc", "--exe", str(exe),
+                 "--production-boot-jar", str(original),
+                 "--build-dir", str(build_root)], 3600)
+    return build_root / "testsuite-closure" / _CLOSURE_JAR_NAME
+
+
+def ensure_combined_production_boot_jar(environ=None, *, build_root=None,
+                                        _runner=None) -> Path:
+    """Return a freshly combined checked boot+closure jar.
+
+    Campaign-preflight only (``run_campaign``, once after lane,
+    selector and toolchain validation, before ``work_root``):
+    validate the original production boot jar, run the
+    existing closure builders (their own validation/stamps), combine
+    original+closure into campaign-private scratch under the existing
+    build root, validate the combined archive, and export it as
+    ``GHC_JVM_PRODUCTION_BOOT_JAR`` for the campaign (provenance keeps
+    recording original boot / combined hash metadata downstream).
+    No cache, sidecar, or basename acceptance, and no fallback to the
+    plain closure-less boot jar. On any failure the caller's original
+    env value is restored before ``CompileRefused`` propagates.
+    """
+    env = os.environ if environ is None else environ
+    _had_env = PRODUCTION_BOOT_JAR_ENV in env
+    _orig_env = env.get(PRODUCTION_BOOT_JAR_ENV)
+
+    def _restore_env() -> None:
+        if _had_env:
+            env[PRODUCTION_BOOT_JAR_ENV] = _orig_env
+        else:
+            env.pop(PRODUCTION_BOOT_JAR_ENV, None)
+
+    scratch = None
+    try:
+        original = resolve_production_boot_jar(env)
+        exe = resolve_exe_ghc()
+        root = Path(BUILD_ROOT if build_root is None else build_root).resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        _validate_checked_boot_archive(original, "production boot jar")
+        runner = _runner or _run_production_closure_builders
+        closure = Path(runner(original, Path(exe), root))
+        if not closure.is_file() or closure.stat().st_size <= 0:
+            raise CompileRefused(
+                f"missing prerequisite for jvm-exe-ghc production closure: "
+                f"{closure} missing/empty (closure builders produced no "
+                f"archive); refusing to compile against the closure-less "
+                f"boot jar {original} (no fallback)")
+        scratch = Path(tempfile.mkdtemp(prefix="nofib-production-closure-",
+                                        dir=str(root)))
+        combined = scratch / COMBINED_BOOT_JAR_NAME
+        try:
+            combine_boot_closure(original, closure, combined)
+        except (ValueError, OSError, zipfile.BadZipFile,
+                zipfile.LargeZipFile) as exc:
+            raise CompileRefused(
+                f"production boot closure combine refused: {exc}; "
+                f"refusing exe-ghc lane (no fallback to the "
+                f"closure-less boot jar)") from exc
+        _validate_checked_boot_archive(combined, "combined boot jar")
+    except BaseException:
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
+        _restore_env()
+        raise
+    env[PRODUCTION_BOOT_JAR_ENV] = str(combined)
+    return combined
 
 
 # ``PRODUCTION_BOOT_JAR_ENV`` / ``required_production_boot_jar`` are
@@ -5663,6 +5809,25 @@ def write_report(
 
 
 def run_campaign(args: argparse.Namespace) -> int:
+    """Execute the campaign; write JSON results and the Markdown baseline.
+
+    The original ``GHC_JVM_PRODUCTION_BOOT_JAR`` env value is restored
+    on every exit (the exe-ghc preflight points it at the combined
+    checked jar for the duration of the campaign only).
+    """
+    _had_boot_env = PRODUCTION_BOOT_JAR_ENV in os.environ
+    _orig_boot_env = os.environ.get(PRODUCTION_BOOT_JAR_ENV)
+    try:
+        with contextlib.ExitStack() as cleanup:
+            return _run_campaign_impl(args, cleanup)
+    finally:
+        if _had_boot_env:
+            os.environ[PRODUCTION_BOOT_JAR_ENV] = _orig_boot_env
+        else:
+            os.environ.pop(PRODUCTION_BOOT_JAR_ENV, None)
+
+
+def _run_campaign_impl(args: argparse.Namespace, cleanup: contextlib.ExitStack) -> int:
     """Execute the campaign; write JSON results and the Markdown baseline."""
     if args.warmup_forks < 0:
         print(f"run_nofib: --warmup-forks must be >= 0, got {args.warmup_forks}",
@@ -5693,14 +5858,19 @@ def run_campaign(args: argparse.Namespace) -> int:
         return 2
     bridge_exe_ghc_env()
     if exe_ghc_enabled(_USE_EXE_GHC):
-        # Fail closed before spending campaign time: the production
-        # exe:ghc route (the default) requires both the unified
-        # stage1/ghc binary and the production boot jar, resolved
-        # exactly as scripts/pixel.sh resolves them, and never falls
-        # back to the legacy warm batch driver.
+        # Cheap fail-closed preflight only: the production exe:ghc
+        # route (the default) requires both the unified stage1/ghc
+        # binary and the production boot jar, resolved exactly as
+        # scripts/pixel.sh resolves them, and never falls back to the
+        # legacy warm batch driver. The expensive combined-closure
+        # capture is delayed until signal handlers, nofib root,
+        # categories/benchmarks, and toolchains below have all been
+        # validated (just before work_root), so a bad selector never
+        # pays for it.
         try:
             resolve_exe_ghc()
-            resolve_production_boot_jar()
+            original = resolve_production_boot_jar()
+            original_sha256 = _sha256_file(original)
         except CompileRefused as exc:
             print(f"run_nofib: {exc}", file=sys.stderr)
             return 2
@@ -5773,6 +5943,18 @@ def run_campaign(args: argparse.Namespace) -> int:
         print("run_nofib: shared AOT cache disabled/unavailable "
               "(plain -jar launches)", flush=True)
 
+    if exe_ghc_enabled(_USE_EXE_GHC):
+        # Combined checked boot+closure jar before any compile
+        # (Pixel parity); a closure-less plain boot jar never reaches
+        # exe:ghc, and there is no legacy/opt fallback. Delayed until
+        # every selector/toolchain validation above passed.
+        try:
+            combined = ensure_combined_production_boot_jar()
+            cleanup.callback(shutil.rmtree, combined.parent, ignore_errors=True)
+        except CompileRefused as exc:
+            print(f"run_nofib: {exc}", file=sys.stderr)
+            return 2
+
     work_root = Path(tempfile.mkdtemp(prefix="nofib-campaign-"))
     home = work_root / "home"
     home.mkdir(parents=True, exist_ok=True)
@@ -5803,10 +5985,11 @@ def run_campaign(args: argparse.Namespace) -> int:
     # packaging ("link refused"). Build it once per tree (no-op when
     # complete), mirroring run_stock_ghc_testsuite.py, so a fresh build
     # tree can never silently run the degraded lane.
-    # The testsuite closure and the warm FullBackendDriver are
+    # The testsuite-closure documents and the warm FullBackendDriver are
     # legacy-lane dependencies only: the production exe:ghc lane
-    # compiles .hs directly against the production boot jar with no
-    # Java batch startup, so neither is built or started implicitly.
+    # compiles .hs directly with no Java batch startup. Its library
+    # closure rides the combined checked boot jar ensured once in the
+    # exe-ghc preflight above, never implicitly here.
     if legacy_lane:
         try:
             ensure_testsuite_closure(BUILD_ROOT)
@@ -5924,6 +6107,10 @@ def run_campaign(args: argparse.Namespace) -> int:
     if exe_ghc_enabled(_USE_EXE_GHC):
         provenance_stamp["boot_archive_sha256"] = None
         provenance_stamp["backend_driver"] = "exe-ghc"
+        provenance_stamp["original_production_boot_jar"] = str(original)
+        provenance_stamp["original_production_boot_jar_sha256"] = original_sha256
+        provenance_stamp["production_boot_jar"] = str(combined)
+        provenance_stamp["production_boot_jar_ephemeral"] = True
         provenance_stamp["production_boot_jar_sha256"] = (
             provenance.get("exe_ghc", {}).get("production_boot_jar_sha256"))
     else:

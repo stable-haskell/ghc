@@ -10,11 +10,14 @@ pixel.sh does. Negative (-): stale pins, conflicts, malformed env
 fail closed with no legacy fallback.
 """
 from __future__ import annotations
+import hashlib
+import json
 import os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "harness"))
+import boot_archive_stamp as stamp  # noqa: E402
 import compile_adapters as ca  # noqa: E402
 import run_nofib as rn  # noqa: E402
 ENV_KEYS = ("GHC_JVM_USE_EXE_GHC", "GHC_JVM_BACKEND_DRIVER", "GHC_JVM_EXE",
@@ -142,11 +145,39 @@ class ProductionDefaultTest(unittest.TestCase):
         old = self.work / "legacy"
         receipt = old / "boot-archive" / "validation-receipt.json"
         receipt.parent.mkdir(parents=True)
-        receipt.write_text('{"commit":"' + rev + '"}\n')
-        legacy = dry(["--legacy-java-compiler"], dict(base, ENTRYPOINT_BUILD_ROOT=str(old)))
+        # A revision alone cannot validate a legacy snapshot. Use the
+        # relocatable schema with an actual index and hashed document.
+        legacy_env = dict(base, ENTRYPOINT_BUILD_ROOT=str(old))
+        receipt.write_text(json.dumps({"commit": rev}))
+        invalid = dry(["--legacy-java-compiler"], legacy_env)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("stale/unverifiable", invalid.stderr)
+        profile = {"dbroot": "bootlib", "target": "jvm-unknown-java25", "version": "9.14"}
+        doc = receipt.parent / "Example.jstg.json"
+        doc.write_text(json.dumps({"module": {"name": "Example", "unit": "example"}}))
+        index = receipt.parent / "bootlib.index.json"
+        index.write_text(json.dumps({
+            "schema": 1, "profile": profile,
+            "docs": [{"path": doc.name, "sha256": hashlib.sha256(doc.read_bytes()).hexdigest()}],
+        }))
+        receipt.write_text(json.dumps({
+            "schema": 1, **profile, "docs": 1,
+            "index_sha256": hashlib.sha256(index.read_bytes()).hexdigest(),
+        }))
+        jar = boot.read_bytes()
+        (receipt.parent / "boot-archive.jar").write_bytes(jar)
+        evidence = stamp.stamp_evidence_text(
+            f"producer fixture\narchive_sha256: {hashlib.sha256(jar).hexdigest()}\n"
+            f"output_bytes: {len(jar)}\n", stamp.compute_digests(ROOT))
+        (receipt.parent / "producer-evidence.txt").write_text(evidence)
+        legacy = dry(["--legacy-java-compiler"], legacy_env)
         self.assertEqual(legacy.returncode, 0, legacy.stderr[-500:])
         self.assertIn("--legacy-java-compiler", legacy.stdout)
         self.assertIn("BACKEND_DRIVER=java-compiler", legacy.stdout)
+        doc.write_bytes(b"changed")
+        drift = dry(["--legacy-java-compiler"], legacy_env)
+        self.assertNotEqual(drift.returncode, 0)
+        self.assertIn("stale/unverifiable", drift.stderr)
         stale = dry([], dict(base, GHC_JVM_EXE=str(self.work / "absent-ghc")))
         self.assertNotEqual(stale.returncode, 0)
 

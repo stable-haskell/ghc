@@ -31,7 +31,10 @@ usage: nofib.sh <variant>@<gitrev> [fast|norm|slow] [--dry-run] [--out FILE] [--
   JVM compile route defaults to exe-ghc production (stage1/ghc +
   GHC_JVM_PRODUCTION_BOOT_JAR + the four JvmProductionJarInputs vars,
   resolved as in pixel.sh / production-stage, fail-closed on actual
-  runs); legacy java-compiler only when explicitly requested
+  runs). Before the first benchmark the runner combines the checked
+  boot JAR with the matching testsuite library closure. It uses retained
+  boot documents from GHC_JVM_BOOT_DOCS_DIR or captures them from the
+  pinned sources. The combined JAR is private to the campaign.
 EOF
   exit 2
 }
