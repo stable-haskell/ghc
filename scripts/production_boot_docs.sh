@@ -167,27 +167,58 @@ TIMEOUT_SECS="${PRODUCTION_BOOT_DOCS_TIMEOUT:-1800}"
 [[ "${TIMEOUT_SECS}" =~ ^[1-9][0-9]{0,3}$ && "${TIMEOUT_SECS}" -le 3600 ]] \
   || entry_fail "PRODUCTION_BOOT_DOCS_TIMEOUT must be in 1..3600 seconds"
 
-# When stage1 exe:ghc is built with e.g. GHC 9.14.1 while GEN_BUILD
-# comes from the 9.14.0 oracle store path, 9.14.0 package.cache cannot
-# be decoded by ghc-boot-9.14.1; pair --ghc-libdir with a matching libdir
-# only when a real package.cache exists (never probe fake test producers).
+# Note [Match optimized boot imports to the capture compiler]
+# Generated headers come from the oracle tree. The release compiler
+# reads a different package database and sees workers exported only by
+# its optimized ghc-internal interfaces. Preserve the oracle profile
+# when using that compiler. Never pair a release client with oracle
+# interfaces, even if an explicit capture directory was supplied.
 CAPTURE_LIBDIR="${GHC_JVM_CAPTURE_LIBDIR:-}"
-if [[ -z "${CAPTURE_LIBDIR}" && -f "${LIBDIR}/package.conf.d/package.cache" ]]; then
-  exe_ver="$("${EXE}" --numeric-version 2>/dev/null || true)"
-  if [[ "${exe_ver}" == *.*.* ]] && [[ -f "${LIBDIR}/package.conf.d/ghc-internal-9.1400.0.conf" ]]; then
-    if command -v ghc >/dev/null 2>&1 && [[ "$(ghc --numeric-version 2>/dev/null || true)" == "${exe_ver}" ]]; then
-      cand_lib="$(ghc --print-libdir 2>/dev/null || true)"
-      if [[ -n "${cand_lib}" && "${cand_lib}" != "${LIBDIR}" && -f "${cand_lib}/package.conf.d/package.cache" ]]; then
-        CAPTURE_LIBDIR="${cand_lib}"
+capture_opt=-O1
+if [[ -f "${LIBDIR}/package.conf.d/package.cache" ]]; then
+  exe_ver="$(timeout 30 "${EXE}" --numeric-version)" || entry_fail "cannot determine capture compiler version"
+  case "${exe_ver}" in
+    9.14.1)
+      if [[ -z "${CAPTURE_LIBDIR}" ]]; then
+        [[ "$(timeout 30 ghc --numeric-version)" == "${exe_ver}" ]] \
+          || entry_fail "need ghc ${exe_ver} on PATH or a matching GHC_JVM_CAPTURE_LIBDIR"
+        CAPTURE_LIBDIR="$(timeout 30 ghc --print-libdir)" || entry_fail "cannot resolve compiler libdir"
       fi
-    fi
-  fi
+      internal_version=9.1401.0
+      capture_opt=-O2
+      ;;
+    9.14|9.14.0)
+      CAPTURE_LIBDIR="${CAPTURE_LIBDIR:-${LIBDIR}}"
+      internal_version=9.1400.0
+      ;;
+    *) entry_fail "unsupported capture compiler version '${exe_ver}'" ;;
+  esac
+  db="${CAPTURE_LIBDIR}/package.conf.d"
+  [[ -f "${CAPTURE_LIBDIR}/settings" && -f "${db}/package.cache" ]] \
+    || entry_fail "incomplete ghc-internal-${internal_version} database in '${CAPTURE_LIBDIR}'"
+  shopt -s nullglob
+  registrations=("${db}"/ghc-internal-*.conf)
+  shopt -u nullglob
+  [[ ${#registrations[@]} -eq 1 ]] \
+    || entry_fail "expected one ghc-internal-${internal_version} registration in '${db}'"
+  registration="${registrations[0]}"
+  unit_id="$(basename "${registration}" .conf)"
+  case "${unit_id}" in
+    "ghc-internal-${internal_version}"|"ghc-internal-${internal_version}"-?*) ;;
+    *) entry_fail "expected ghc-internal-${internal_version} in '${db}', found '${unit_id}'" ;;
+  esac
+  awk -v ver="${internal_version}" -v unit="${unit_id}" '
+    $1 == "name:" { names++; if (NF != 2 || $2 != "ghc-internal") bad=1 }
+    $1 == "version:" { versions++; if (NF != 2 || $2 != ver) bad=1 }
+    $1 == "id:" { ids++; if (NF != 2 || $2 != unit) bad=1 }
+    END { exit (bad || names != 1 || versions != 1 || ids != 1) }
+  ' "${registration}" || entry_fail "inconsistent ghc-internal-${internal_version} registration '${registration}'"
 fi
 CAPTURE_LIBDIR="${CAPTURE_LIBDIR:-${LIBDIR}}"
 
 printf 'production-boot-docs: compiling %s modules + Panic via %s\n' "${#MODULES[@]}" "${EXE}" >&2
 # Batch argv mirrors _ghc_internal_recipe (build_testsuite_closure.py
-# line 2781): single --ghc-libdir/--jstg-out invocation, -O1,
+# ghc-internal batch). Use one --ghc-libdir/--jstg-out invocation,
 # generated-first -i dirs, BIGNUM_NATIVE, pinned -I headers and forced
 # cabal_macros.h. Bounds: timeout wall clock and the RTS heap cap.
 if ! env HOME="${HOME_DIR}" TMPDIR="${WORK_TMP}" \
@@ -195,7 +226,7 @@ if ! env HOME="${HOME_DIR}" TMPDIR="${WORK_TMP}" \
       "${EXE}" +RTS -M9600m -RTS \
       --ghc-libdir "${CAPTURE_LIBDIR}" \
       --jstg-out "${STAGE}" \
-      -O1 -no-link -this-unit-id ghc-internal \
+      "${capture_opt}" -no-link -this-unit-id ghc-internal \
       "-i${GEN_BUILD}" "-i${SRC_DIR}" "-i${GEN_BUILD}/autogen" \
       -XHaskell2010 -XNoImplicitPrelude \
       -Wcompat -Wnoncanonical-monad-instances \

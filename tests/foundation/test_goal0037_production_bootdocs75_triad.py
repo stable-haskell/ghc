@@ -77,6 +77,71 @@ class ProductionBootDocs75TriadTest(unittest.TestCase):
         for k in drop: env.pop(k, None)
         if extra: env.update(extra)
         return subprocess.run(["bash", str(SCRIPT), "--out", str(out)], cwd=self.dir, env=env, capture_output=True, text=True, timeout=60)
+    def _profile_env(self, version, level):
+        # Mirror the generated include tree from the stable oracle even
+        # when the capture package database belongs to the release compiler.
+        oracle_db = self.libdir / "package.conf.d"
+        oracle_db.mkdir()
+        (oracle_db / "package.cache").touch()
+        (oracle_db / "ghc-internal-9.1400.0.conf").write_text(
+            "name: ghc-internal\nversion: 9.1400.0\nid: ghc-internal-9.1400.0\n")
+        release = self.dir / "release lib"
+        db = release / "package.conf.d"
+        db.mkdir(parents=True)
+        (release / "settings").write_text("settings")
+        (db / "package.cache").touch()
+        (db / "ghc-internal-9.1401.0-9891.conf").write_text(
+            "name: ghc-internal\nversion: 9.1401.0\nid: ghc-internal-9.1401.0-9891\n")
+        ghc = self.dir / "ghc"
+        ghc.write_text('#!/bin/sh\ncase "$1" in\n'
+                       '  --numeric-version) echo 9.14.1 ;;\n'
+                       '  --print-libdir) echo "$RELEASE_LIBDIR" ;;\n'
+                       '  *) exit 2 ;;\nesac\n')
+        ghc.chmod(0o700)
+        expected = release if version == "9.14.1" else self.libdir
+        wrapper = self.dir / "capture"
+        wrapper.write_text(
+            '#!/usr/bin/env python3\nimport sys\n'
+            f'if sys.argv[1:] == ["--numeric-version"]: print({version!r}); sys.exit(0)\n'
+            'args = sys.argv[1:]\n'
+            f'assert args[args.index("--ghc-libdir") + 1] == {str(expected)!r}\n'
+            f'assert [a for a in args if a.startswith("-O")] == [{level!r}]\n'
+            'from pathlib import Path\n'
+            'Path("capture-called").touch()\n'
+            + PRODUCER[PRODUCER.index("import json"):].replace(
+                'and "-O1" in argv', 'and "' + level + '" in argv'))
+        wrapper.chmod(0o700)
+        return {"PATH": str(self.dir) + os.pathsep + os.environ["PATH"],
+                "GHC_JVM_EXE_GHC": str(wrapper),
+                "GHC_JVM_CAPTURE_LIBDIR": "",
+                "RELEASE_LIBDIR": str(release)}
+
+    def test_regression_release_client_specializations(self):
+        env = self._profile_env("9.14.1", "-O2")
+        result = self.run_docs(self.dir / "release", extra=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.dir / "capture-called").is_file())
+
+    def test_positive_oracle_keeps_own_db_and_flags(self):
+        result = self.run_docs(self.dir / "stable", extra=self._profile_env("9.14", "-O1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_negative_release_rejects_wrong_or_ambiguous_database(self):
+        env = self._profile_env("9.14.1", "-O2")
+        release = Path(env["RELEASE_LIBDIR"])
+        db = release / "package.conf.d"
+        (db / "ghc-internal-9.1401.0-abcd.conf").write_text(
+            "name: ghc-internal\nversion: 9.1401.0\nid: ghc-internal-9.1401.0-abcd\n")
+        for libdir in (self.libdir, release):
+            with self.subTest(libdir=libdir):
+                env["GHC_JVM_CAPTURE_LIBDIR"] = str(libdir)
+                out = self.dir / "bad"
+                result = self.run_docs(out, extra=env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ghc-internal-9.1401.0", result.stderr)
+                self.assertFalse((self.dir / "capture-called").exists())
+                self.assertFalse(out.exists())
+
     def test_pinned_inventory_sha256_independent(self):
         if self.pinned is not None:
             self.assertEqual((len(self.pinned), self.pinned == sorted(set(self.pinned)), PANIC in self.pinned), (207, True, False))
