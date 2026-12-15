@@ -74,7 +74,7 @@ import Data.Bits (shiftR, (.&.))
 import Data.Char (isAlphaNum, ord)
 import Data.Functor.Identity (Identity (..))
 import Data.Int (Int64)
-import Data.List (isPrefixOf, sort, sortOn)
+import Data.List (isPrefixOf, sort, sortOn, stripPrefix)
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
 import qualified Data.Map.Strict as Map
@@ -12345,8 +12345,70 @@ findCtor ctx con =
 -- These operations may suspend or raise, or deliver multiple results
 -- through the register bank. Install a return point before invoking
 -- one in a case scrutinee. Never resume from Java locals.
+-- Note [Registered-unit capi wrapper labels]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned units carry @-\<4 lowercase hex\>@; JSTG capi wrappers spell
+-- the whole encoded unit, dispatch tables pin the bare spelling.
+-- 'canonicalCapiRegisteredUnit' rewrites only when 'mcUnit' is
+-- exactly one of the four supported bare packages plus that suffix
+-- and the label prefix-matches
+-- @ghczuwrapperZC\<digits\>ZC\<encodedBare\>zm\<same suffix\>ZC@;
+-- the rest is preserved verbatim for exact downstream dispatch.
+-- No generic encoder: literal @z@\/@Z@\/@zi@\/@zm@ in a unit collides
+-- with @-@ as @zm@ and @.@ as @zi@ (e.g. @basezm4zi22zi0zi0-1a0f@),
+-- so arbitrary units never rewrite. Applied at 'primTransfer' and
+-- 'statePrimop'; the IR is not changed.
+canonicalCapiRegisteredUnit :: MCtx -> MstgOp -> MstgOp
+canonicalCapiRegisteredUnit ctx op@(MForeignStatic "capi" safety label True) =
+  case registeredSuffix (mcUnit ctx) of
+    Just (encodedBare, suffix) ->
+      case stripPrefix "ghczuwrapperZC" label of
+        Just afterPrefix ->
+          let (idx, rest1) = span isAsciiDigit afterPrefix
+              expected = "ZC" ++ encodedBare ++ "zm" ++ suffix ++ "ZC"
+          in case stripPrefix expected rest1 of
+               Just rest
+                 | not (null idx) ->
+                     MForeignStatic "capi" safety
+                       ("ghczuwrapperZC" ++ idx ++ "ZC" ++ encodedBare
+                         ++ "ZC" ++ rest) True
+               _ -> op
+        Nothing -> op
+    Nothing -> op
+  where
+    isAsciiDigit c = c >= '0' && c <= '9'
+canonicalCapiRegisteredUnit _ctx op = op
+
+-- | The four exact supported bare packages and their encoded
+-- spellings. This table is the whole encoder: no arbitrary unit
+-- (whose literal @z@\/@zi@\/@zm@ could collide) ever rewrites.
+supportedBareUnits :: [(String, String)]
+supportedBareUnits =
+  [ ("base-4.22.0.0", "basezm4zi22zi0zi0")
+  , ("unix-2.8.8.0", "unixzm2zi8zi8zi0")
+  , ("time-1.15", "timezm1zi15")
+  , ("directory-1.3.10.0", "directoryzm1zi3zi10zi0")
+  ]
+
+-- | @(encodedBare, suffix)@ when the unit is exactly a supported
+-- bare package plus @-\<4 lowercase hex\>@, or 'Nothing'.
+registeredSuffix :: String -> Maybe (String, String)
+registeredSuffix unit =
+  case splitAt 4 (reverse unit) of
+    (revSuffix, '-' : revBare)
+      | length revSuffix == 4
+      , all isLowerHex suffix
+      , Just encodedBare <- lookup (reverse revBare) supportedBareUnits ->
+          Just (encodedBare, suffix)
+      where
+        suffix = reverse revSuffix
+    _ -> Nothing
+  where
+    isLowerHex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+-- See Note [Registered-unit capi wrapper labels].
 primTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep] -> Maybe (GenM [COp])
-primTransfer ctx env op args reps =
+primTransfer ctx env rawOp args reps =
   (case op of
      MPrimOp name | weakTransfer name ->
        lowerWeakOps ctx env name args (filter (not . isVoidRep) (map repSpelling reps))
@@ -12403,6 +12465,8 @@ primTransfer ctx env op args reps =
             <|> lowerFpDecode ctx env op args reps
             <|> lowerTimesInt2 ctx env op args reps
             <|> lowerWideQuot ctx env op args reps)
+  where
+    op = canonicalCapiRegisteredUnit ctx rawOp
 
 -- Note [Array memcpy over byte arrays]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -16681,11 +16745,14 @@ statePrimop ctx env (MPrimOp name) args reps =
      <|> use lowerAddrAtomic <|> use lowerBitDeposit <|> use lowerFmaOps
      <|> use lowerExtraWords <|> use lowerAddressExtra <|> use lowerFpMath
      <|> use lowerByteAtomic <|> use lowerWeakOps <|> use lowerThreadQueries
-statePrimop ctx env op args reps =
+-- See Note [Registered-unit capi wrapper labels].
+statePrimop ctx env rawOp args reps =
   lowerHeapBoxCall ctx env op args reps
     <|> lowerCounterPrimCall ctx env op args reps
     <|> lowerArrayMemcpy ctx env op args reps
     <|> lowerRtsCall ctx env op args reps
+  where
+    op = canonicalCapiRegisteredUnit ctx rawOp
 
 checkStateResult :: ResShape -> [MstgRep] -> GenM [COp] -> GenM [COp]
 checkStateResult want reps action = do
