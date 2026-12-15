@@ -85,7 +85,7 @@ class CppInactiveSourceTest(unittest.TestCase):
         for needle in ("captureSourcesWithGraph cliCaptureAbort captureGraph captureCfg implicitRoots",
                        "dedupCanonicalRoots hsInputs",
                        "publishedGraph <- readIORef graphRef",
-                       "Just (_, _, announce) -> announce",
+                       "Just (_, _, _, announce) -> announce",
                        "makeCompileOnlyMain abi mcfg cfg targets prof topo byName rootNames mBoot",
                        "discoverMakeGraph ::"):
             self.assertIn(needle, self.text)

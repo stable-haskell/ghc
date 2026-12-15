@@ -101,7 +101,14 @@ class CcUnitTest(unittest.TestCase):
         boot = self.td / "boot.jar"; boot.write_bytes(b"\xca\xfe\xba\xbeboot"); profile = self.td / "p.sb"; profile.write_bytes(b"(version 1)\n")
         exe = self.td / "exe-ghc"; target = adapter.InstalledTarget(exe, self.td, self.td, "9.14", "0" * 64, "0" * 64, "25", production_boot_jar=boot, ghc_libdir=self.td)
         env = {adapter.PROFILE_ENV: str(profile), cc.INDEX_ENV: FAKE_INDEX, cc.BINDING_ENV: "ambient", "PATH": "/usr/bin"}
-        seen = {}; bf = mock.Mock(return_value=f"{sha(b'img')}:fx:int8->void"); patches = [mock.patch.object(adapter, "load_target", return_value=target), mock.patch.object(adapter, "run_compiler_and_forward", side_effect=lambda a, e: seen.update(argv=list(a), env=dict(e)) or 0)]
+        seen = {}
+        def record_launch(argv, env, *, backpack_elaborate_stem):
+            self.assertIsNone(backpack_elaborate_stem)
+            seen.update(argv=list(argv), env=dict(env))
+            return 0
+        bf = mock.Mock(return_value=f"{sha(b'img')}:fx:int8->void")
+        patches = [mock.patch.object(adapter, "load_target", return_value=target),
+                   mock.patch.object(adapter, "run_compiler_and_forward", side_effect=record_launch)]
         if mock_validation: patches.append(mock.patch.object(cc, "binding_for", bf))
         err = io.StringIO()
         with ExitStack() as stack:

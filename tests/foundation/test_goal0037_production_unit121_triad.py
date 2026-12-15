@@ -50,7 +50,7 @@ class ProductionUnit121Test(unittest.TestCase):
             (["-c", "Unit121.hs", "-this-unit-id", '"me_2"'],
              ["-c", "Unit121.hs", "-this-unit-id", "me_2"]),
             (["--make", "-this-unit-id", "me", "Unit121.hs"],
-             ["-c", "-this-unit-id", "me", "Unit121.hs"]),
+             ["-c", "-v1", "-this-unit-id", "me", "Unit121.hs"]),
             (["-c", "-this-unit-id", "me", "Unit121.hs", "-o", "Unit121.jar"],
              ["-c", "-this-unit-id", "me", "Unit121.hs", "-o", "Unit121.jar"]),
             (["-fno-code", "-this-unit-id", "me", "Unit121.hs"],
