@@ -1,0 +1,1256 @@
+{
+  "schema": "ghcjvm-perf-platform-payload-v2",
+  "platforms": {
+    "aarch64-darwin": {
+      "snapshot_count": 62,
+      "latest_snapshot_id": "2026-12-15-post-839e2c15a-s68",
+      "latest_host": "aarch64-darwin-3",
+      "latest_timestamp": "2026-12-15T05:24:46Z",
+      "latest_geomean_warm_ratio": 23.26380706730259,
+      "latest_geomean_cold_ratio": 38.931445648798196,
+      "previous_geomean_cold_ratio": 12.20271415131513,
+      "previous_geomean_warm_ratio": 1.7646920938600474,
+      "delta_pct_vs_previous_same_platform": 1218.2927009332186,
+      "log10_delta_vs_previous_same_platform": 1.120011847501566,
+      "trendline": [
+        {
+          "id": "2026-11-12-post-wave5-darwin3",
+          "timestamp": "2026-11-12T06:00:00Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 24.705087255633995,
+          "geomean_cold_ratio": 19.2372595380372
+        },
+        {
+          "id": "2026-11-12-post-wave6-darwin3",
+          "timestamp": "2026-11-12T06:30:00Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 24.71522172777511,
+          "geomean_cold_ratio": 20.047495646139527
+        },
+        {
+          "id": "2026-11-12-post-wave7-darwin3",
+          "timestamp": "2026-11-12T07:00:00Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 18.583418014716948,
+          "geomean_cold_ratio": 17.701514874227858
+        },
+        {
+          "id": "2026-11-12-post-wave8-darwin3",
+          "timestamp": "2026-11-12T08:00:00Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 16.46470259110639,
+          "geomean_cold_ratio": 17.974160508223182
+        },
+        {
+          "id": "2026-11-12-post-wave9-darwin3",
+          "timestamp": "2026-11-12T16:14:44Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 17.484523077117053,
+          "geomean_cold_ratio": 19.7822248302933
+        },
+        {
+          "id": "2026-11-13-post-wave10-darwin3",
+          "timestamp": "2026-11-13T04:01:37Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 12.50227746784101,
+          "geomean_cold_ratio": 14.632316445948886
+        },
+        {
+          "id": "2026-11-13-post-wave11-darwin3",
+          "timestamp": "2026-11-13T08:56:32Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 11.668433355896621,
+          "geomean_cold_ratio": 15.181545640124227
+        },
+        {
+          "id": "2026-11-13-post-wave12-darwin3",
+          "timestamp": "2026-11-13T11:57:55Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 14.95924658709679,
+          "geomean_cold_ratio": 11.944037246247879
+        },
+        {
+          "id": "2026-11-13-post-wave13-darwin3",
+          "timestamp": "2026-11-13T15:18:30Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 16.125815686871864,
+          "geomean_cold_ratio": 18.079896640738088
+        },
+        {
+          "id": "2026-11-13-post-wave14-darwin3",
+          "timestamp": "2026-11-13T18:21:33Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 15.62612801740956,
+          "geomean_cold_ratio": 18.138706375468715
+        },
+        {
+          "id": "2026-11-13-post-wave15-darwin3",
+          "timestamp": "2026-11-13T22:37:53Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 13.944576848542953,
+          "geomean_cold_ratio": 16.199095854147252
+        },
+        {
+          "id": "2026-11-14-post-wave16-darwin3",
+          "timestamp": "2026-11-14T02:41:55Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 12.376907910024025,
+          "geomean_cold_ratio": 15.938034537635087
+        },
+        {
+          "id": "2026-11-14-post-wave17-darwin3",
+          "timestamp": "2026-11-14T11:23:11Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 12.40706439798272,
+          "geomean_cold_ratio": 16.55568998418775
+        },
+        {
+          "id": "2026-11-14-post-wave18-darwin3",
+          "timestamp": "2026-11-14T12:38:13Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 12.7427993840514,
+          "geomean_cold_ratio": 16.11065092584674
+        },
+        {
+          "id": "2026-11-14-post-wave19-darwin3",
+          "timestamp": "2026-11-14T14:54:13Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 11.205464725938802,
+          "geomean_cold_ratio": 15.081162164991623
+        },
+        {
+          "id": "2026-11-14-post-wave20-darwin4",
+          "timestamp": "2026-11-14T17:25:00Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 11.249549278423006,
+          "geomean_cold_ratio": 15.668277898247876
+        },
+        {
+          "id": "2026-11-15-post-wave21-darwin3",
+          "timestamp": "2026-11-14T20:35:00Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 11.147471927036051,
+          "geomean_cold_ratio": 12.238990259973063
+        },
+        {
+          "id": "2026-11-15-post-wave25-darwin3",
+          "timestamp": "2026-11-15T04:28:29Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 11.143258952206427,
+          "geomean_cold_ratio": 12.236752586289187
+        },
+        {
+          "id": "2026-11-15-post-wave26b-darwin3",
+          "timestamp": "2026-11-15T06:08:46Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 11.168607300673532,
+          "geomean_cold_ratio": 12.189312200579943
+        },
+        {
+          "id": "2026-11-15-post-wave27-darwin3",
+          "timestamp": "2026-11-15T08:20:00Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 11.088163052773547,
+          "geomean_cold_ratio": 12.239007118533742
+        },
+        {
+          "id": "2026-11-15-post-wave22a-darwin3",
+          "timestamp": "2026-11-15T09:47:50Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 11.07571412075069,
+          "geomean_cold_ratio": 12.363552439213068
+        },
+        {
+          "id": "2026-11-15-post-wave21-5-darwin3",
+          "timestamp": "2026-11-15T11:23:44Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 11.022035473506152,
+          "geomean_cold_ratio": 12.283801673343385
+        },
+        {
+          "id": "2026-11-15-post-wave28-darwin3",
+          "timestamp": "2026-11-15T12:51:20Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 11.04873060661621,
+          "geomean_cold_ratio": 12.205964094136272
+        },
+        {
+          "id": "2026-11-15-post-wave26a-darwin4",
+          "timestamp": "2026-11-15T13:37:56Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 11.052964295820331,
+          "geomean_cold_ratio": 12.337865043518498
+        },
+        {
+          "id": "2026-11-16-post-wave24-darwin3",
+          "timestamp": "2026-11-17T01:12:15Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 9.450185471656914,
+          "geomean_cold_ratio": 12.461846874176736
+        },
+        {
+          "id": "2026-11-17-post-wave28d-darwin3",
+          "timestamp": "2026-11-17T05:18:51Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 7.722403453372771,
+          "geomean_cold_ratio": 11.498492060561585
+        },
+        {
+          "id": "2026-11-17-post-wave29-darwin3",
+          "timestamp": "2026-11-17T10:24:00Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 6.089415982331192,
+          "geomean_cold_ratio": 10.555554885507012
+        },
+        {
+          "id": "2026-11-18-post-wave28c-darwin3",
+          "timestamp": "2026-11-18T08:31:41Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 3.8008053429164677,
+          "geomean_cold_ratio": 8.332194295281155
+        },
+        {
+          "id": "2026-11-18-post-wave30-darwin3",
+          "timestamp": "2026-11-18T13:49:33Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 3.7691190030005046,
+          "geomean_cold_ratio": 8.416951847778218
+        },
+        {
+          "id": "2026-11-18-post-wave31-darwin3",
+          "timestamp": "2026-11-18T17:15:38Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 3.4838490824133994,
+          "geomean_cold_ratio": 8.521419111023112
+        },
+        {
+          "id": "2026-11-19-post-wave32-darwin3",
+          "timestamp": "2026-11-19T03:05:42Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 2.7455182222801096,
+          "geomean_cold_ratio": 7.969204815876414
+        },
+        {
+          "id": "2026-11-19-post-wave33-darwin3",
+          "timestamp": "2026-11-19T07:39:25Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 2.248697230442588,
+          "geomean_cold_ratio": 8.619572711606853
+        },
+        {
+          "id": "2026-11-19-post-wave33c-darwin3",
+          "timestamp": "2026-11-19T10:35:56Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 2.183035185712172,
+          "geomean_cold_ratio": 8.550442647462011
+        },
+        {
+          "id": "2026-11-19-post-wave33d-darwin3",
+          "timestamp": "2026-11-19T12:36:30Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 2.17914526304357,
+          "geomean_cold_ratio": 8.449351115394354
+        },
+        {
+          "id": "2026-11-20-post-wave34a-darwin3",
+          "timestamp": "2026-11-19T21:56:50Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.9214969963042456,
+          "geomean_cold_ratio": 8.433053261217314
+        },
+        {
+          "id": "2026-11-20-post-wave34b-darwin3",
+          "timestamp": "2026-11-20T00:47:36Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.8037468878594467,
+          "geomean_cold_ratio": 8.272886966225212
+        },
+        {
+          "id": "2026-11-20-post-wave34d-darwin3",
+          "timestamp": "2026-11-20T02:37:51Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.637838375867324,
+          "geomean_cold_ratio": 8.144466009990154
+        },
+        {
+          "id": "2026-11-20-post-wave34k-darwin3",
+          "timestamp": "2026-11-20T08:20:00Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.3890202903676987,
+          "geomean_cold_ratio": 7.985554690186239
+        },
+        {
+          "id": "2026-11-20-post-wave29s-darwin3",
+          "timestamp": "2026-11-20T11:58:10Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.3214737690659242,
+          "geomean_cold_ratio": 7.8810196343326
+        },
+        {
+          "id": "2026-11-22-post-wave35d-darwin4",
+          "timestamp": "2026-11-22T07:25:52Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.3066543297068516,
+          "geomean_cold_ratio": 7.430738152030239
+        },
+        {
+          "id": "2026-11-23-post-wave35h-darwin4",
+          "timestamp": "2026-11-22T21:05:25Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.2815629059379563,
+          "geomean_cold_ratio": 7.252963617421655
+        },
+        {
+          "id": "2026-11-23-post-wave35i-darwin4",
+          "timestamp": "2026-11-22T23:58:09Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.2720838411656854,
+          "geomean_cold_ratio": 7.032920650950535
+        },
+        {
+          "id": "2026-11-23-post-wave36-w29ag-darwin3",
+          "timestamp": "2026-11-23T11:46:44Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.252170868325278,
+          "geomean_cold_ratio": 6.252602238962708
+        },
+        {
+          "id": "2026-11-24-post-wave37-darwin4",
+          "timestamp": "2026-11-23T21:08:11Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.279917471874804,
+          "geomean_cold_ratio": 6.1224484543293425
+        },
+        {
+          "id": "2026-11-24-post-wave38-darwin4",
+          "timestamp": "2026-11-24T03:32:09Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.2738958719384037,
+          "geomean_cold_ratio": 6.217687163974779
+        },
+        {
+          "id": "2026-11-24-post-wave39-darwin4",
+          "timestamp": "2026-11-24T14:36:52Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.1772547913780258,
+          "geomean_cold_ratio": 5.965137772376424
+        },
+        {
+          "id": "2026-11-25-post-wave40-darwin4",
+          "timestamp": "2026-11-25T15:14:18Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.537675245357843,
+          "geomean_cold_ratio": 11.389347615733653
+        },
+        {
+          "id": "2026-11-29-post-wave43-darwin3",
+          "timestamp": "2026-11-28T19:15:53Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.4612124872091619,
+          "geomean_cold_ratio": 11.098227352978663
+        },
+        {
+          "id": "2026-11-30-post-wave44-darwin4",
+          "timestamp": "2026-11-30T00:02:07Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.3332462815221189,
+          "geomean_cold_ratio": 11.074814498089
+        },
+        {
+          "id": "2026-11-30-post-w34z-darwin4",
+          "timestamp": "2026-11-30T06:35:54Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.4012098678374216,
+          "geomean_cold_ratio": 11.094599310019719
+        },
+        {
+          "id": "2026-11-30-post-d7fc4af90-w94",
+          "timestamp": "2026-11-30T17:20:00Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.5512966641045811,
+          "geomean_cold_ratio": 8.887986278194534
+        },
+        {
+          "id": "2026-12-01-post-865aa0f49-w94z",
+          "timestamp": "2026-12-01T12:00:00Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.4831312669490246,
+          "geomean_cold_ratio": 9.6471184570402
+        },
+        {
+          "id": "2026-12-02-post-527db397b-w94z",
+          "timestamp": "2026-12-02T14:37:28Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.5806759009166889,
+          "geomean_cold_ratio": 13.587596905095895
+        },
+        {
+          "id": "2026-12-03-post-e2943daad-w94z",
+          "timestamp": "2026-12-03T06:28:23Z",
+          "host": "aarch64-darwin-4",
+          "geomean_warm_ratio": 1.602954544012515,
+          "geomean_cold_ratio": 22.129637008163957
+        },
+        {
+          "id": "2026-12-04-post-7127e0f8e-w94z",
+          "timestamp": "2026-12-04T02:32:07Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.3327761776904599,
+          "geomean_cold_ratio": 11.108520037422311
+        },
+        {
+          "id": "2026-12-04-post-07dac20b8-w94z",
+          "timestamp": "2026-12-04T09:23:01Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.3573309078024407,
+          "geomean_cold_ratio": 11.165592505936244
+        },
+        {
+          "id": "2026-12-04-post-02136cf07-b100",
+          "timestamp": "2026-12-04T14:38:03Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.4472236958631632,
+          "geomean_cold_ratio": 11.179968947253105
+        },
+        {
+          "id": "2026-12-06-post-75cd26010-b126",
+          "timestamp": "2026-12-05T18:37:50Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.4784163260243912,
+          "geomean_cold_ratio": 11.033288869338014
+        },
+        {
+          "id": "2026-12-06-post-9ed229a39-s65",
+          "timestamp": "2026-12-05T23:50:48Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.3632556973813674,
+          "geomean_cold_ratio": 10.906023975260307
+        },
+        {
+          "id": "2026-12-06-post-8468f4175-s66",
+          "timestamp": "2026-12-06T07:45:12Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.4213011229763803,
+          "geomean_cold_ratio": 11.143883694483092
+        },
+        {
+          "id": "2026-12-11-post-3aeaa4664-s67",
+          "timestamp": "2026-12-11T13:08:39Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 1.7646920938600474,
+          "geomean_cold_ratio": 12.20271415131513
+        },
+        {
+          "id": "2026-12-15-post-839e2c15a-s68",
+          "timestamp": "2026-12-15T05:24:46Z",
+          "host": "aarch64-darwin-3",
+          "geomean_warm_ratio": 23.26380706730259,
+          "geomean_cold_ratio": 38.931445648798196
+        }
+      ]
+    },
+    "unknown": {
+      "snapshot_count": 5,
+      "latest_snapshot_id": "2026-11-11-post-wave5",
+      "latest_host": null,
+      "latest_timestamp": "2026-11-11T15:29:01Z",
+      "latest_geomean_warm_ratio": 51.029221256848,
+      "latest_geomean_cold_ratio": 35.357231726173,
+      "previous_geomean_cold_ratio": 33.16835958827651,
+      "previous_geomean_warm_ratio": 50.30408001626017,
+      "delta_pct_vs_previous_same_platform": 1.4415157584701503,
+      "log10_delta_vs_previous_same_platform": 0.006215729897095068,
+      "trendline": [
+        {
+          "id": "2026-11-09-pre-wave1",
+          "timestamp": "2026-11-09T00:00:00Z",
+          "host": null,
+          "geomean_warm_ratio": 67.88876847984886,
+          "geomean_cold_ratio": 40.10359661206948
+        },
+        {
+          "id": "2026-11-10-post-wave2",
+          "timestamp": "2026-11-10T00:46:07Z",
+          "host": null,
+          "geomean_warm_ratio": 56.77834479146473,
+          "geomean_cold_ratio": 26.818979919759247
+        },
+        {
+          "id": "2026-11-10-post-wave3",
+          "timestamp": "2026-11-11T03:39:35Z",
+          "host": null,
+          "geomean_warm_ratio": 48.3437828097213,
+          "geomean_cold_ratio": 37.355697853638915
+        },
+        {
+          "id": "2026-11-11-post-wave4",
+          "timestamp": "2026-11-11T07:40:14Z",
+          "host": null,
+          "geomean_warm_ratio": 50.30408001626017,
+          "geomean_cold_ratio": 33.16835958827651
+        },
+        {
+          "id": "2026-11-11-post-wave5",
+          "timestamp": "2026-11-11T15:29:01Z",
+          "host": null,
+          "geomean_warm_ratio": 51.029221256848,
+          "geomean_cold_ratio": 35.357231726173
+        }
+      ]
+    }
+  },
+  "provenance": {
+    "counts": {
+      "verified": 7,
+      "legacy": 60,
+      "quarantined": 0,
+      "refused": 0
+    },
+    "refused_snapshot_ids": [],
+    "quarantined_snapshot_ids": [],
+    "snapshots": [
+      {
+        "snapshot_id": "2026-11-09-pre-wave1",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-10-post-wave2",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-10-post-wave3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-11-post-wave4",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-11-post-wave5",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-12-post-wave5-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-12-post-wave6-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-12-post-wave7-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-12-post-wave8-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-12-post-wave9-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-13-post-wave10-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-13-post-wave11-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-13-post-wave12-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-13-post-wave13-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-13-post-wave14-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-13-post-wave15-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-14-post-wave16-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-14-post-wave17-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-14-post-wave18-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-14-post-wave19-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-14-post-wave20-darwin4",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-15-post-wave21-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-15-post-wave25-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-15-post-wave26b-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-15-post-wave27-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-15-post-wave22a-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-15-post-wave21-5-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-15-post-wave28-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-15-post-wave26a-darwin4",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-16-post-wave24-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-17-post-wave28d-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-17-post-wave29-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-18-post-wave28c-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-18-post-wave30-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-18-post-wave31-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-19-post-wave32-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-19-post-wave33-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-19-post-wave33c-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-19-post-wave33d-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-20-post-wave34a-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-20-post-wave34b-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-20-post-wave34d-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-20-post-wave34k-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-20-post-wave29s-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-22-post-wave35d-darwin4",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-23-post-wave35h-darwin4",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-23-post-wave35i-darwin4",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-23-post-wave36-w29ag-darwin3",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-24-post-wave37-darwin4",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-24-post-wave38-darwin4",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-24-post-wave39-darwin4",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-25-post-wave40-darwin4",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-29-post-wave43-darwin3",
+        "markers": [],
+        "live_backends": {
+          "clr_net10": {
+            "cells": 4,
+            "summaries": [
+              "clr_net10_warm"
+            ]
+          },
+          "llvm_phaseb": {
+            "cells": 14,
+            "summaries": [
+              "llvm_phaseb_warm"
+            ]
+          }
+        },
+        "refused_backends": [],
+        "verdict": "verified",
+        "reason": "INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb'] each carry canonical accept provenance"
+      },
+      {
+        "snapshot_id": "2026-11-30-post-wave44-darwin4",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-30-post-w34z-darwin4",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-11-30-post-d7fc4af90-w94",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-12-01-post-865aa0f49-w94z",
+        "markers": [],
+        "live_backends": {
+          "clr_net10": {
+            "cells": 5,
+            "summaries": [
+              "clr_net10_warm"
+            ]
+          },
+          "llvm_phaseb": {
+            "cells": 29,
+            "summaries": [
+              "llvm_phaseb_warm"
+            ]
+          },
+          "wasmgc_wasmtime47": {
+            "cells": 5,
+            "summaries": [
+              "wasmgc_wasmtime47_warm"
+            ]
+          }
+        },
+        "refused_backends": [],
+        "verdict": "verified",
+        "reason": "INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb', 'wasmgc_wasmtime47'] each carry canonical accept provenance"
+      },
+      {
+        "snapshot_id": "2026-12-02-post-527db397b-w94z",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-12-03-post-e2943daad-w94z",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-12-04-post-7127e0f8e-w94z",
+        "markers": [],
+        "live_backends": {
+          "clr_net10": {
+            "cells": 5,
+            "summaries": [
+              "clr_net10_warm"
+            ]
+          },
+          "llvm_phaseb": {
+            "cells": 28,
+            "summaries": [
+              "llvm_phaseb_warm"
+            ]
+          },
+          "wasmgc_wasmtime47": {
+            "cells": 5,
+            "summaries": [
+              "wasmgc_wasmtime47_warm"
+            ]
+          }
+        },
+        "refused_backends": [],
+        "verdict": "verified",
+        "reason": "INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb', 'wasmgc_wasmtime47'] each carry canonical accept provenance"
+      },
+      {
+        "snapshot_id": "2026-12-04-post-07dac20b8-w94z",
+        "markers": [],
+        "live_backends": {
+          "clr_net10": {
+            "cells": 5,
+            "summaries": [
+              "clr_net10_warm"
+            ]
+          },
+          "llvm_phaseb": {
+            "cells": 28,
+            "summaries": [
+              "llvm_phaseb_warm"
+            ]
+          },
+          "wasmgc_wasmtime47": {
+            "cells": 5,
+            "summaries": [
+              "wasmgc_wasmtime47_warm"
+            ]
+          }
+        },
+        "refused_backends": [],
+        "verdict": "verified",
+        "reason": "INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb', 'wasmgc_wasmtime47'] each carry canonical accept provenance"
+      },
+      {
+        "snapshot_id": "2026-12-04-post-02136cf07-b100",
+        "markers": [],
+        "live_backends": {
+          "clr_net10": {
+            "cells": 5,
+            "summaries": [
+              "clr_net10_warm"
+            ]
+          },
+          "llvm_phaseb": {
+            "cells": 28,
+            "summaries": [
+              "llvm_phaseb_warm"
+            ]
+          },
+          "wasmgc_wasmtime47": {
+            "cells": 5,
+            "summaries": [
+              "wasmgc_wasmtime47_warm"
+            ]
+          }
+        },
+        "refused_backends": [],
+        "verdict": "verified",
+        "reason": "INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb', 'wasmgc_wasmtime47'] each carry canonical accept provenance"
+      },
+      {
+        "snapshot_id": "2026-12-06-post-75cd26010-b126",
+        "markers": [],
+        "live_backends": {
+          "clr_net10": {
+            "cells": 11,
+            "summaries": [
+              "clr_net10_warm"
+            ]
+          },
+          "llvm_phaseb": {
+            "cells": 28,
+            "summaries": [
+              "llvm_phaseb_warm"
+            ]
+          },
+          "wasmgc_wasmtime47": {
+            "cells": 5,
+            "summaries": [
+              "wasmgc_wasmtime47_warm"
+            ]
+          }
+        },
+        "refused_backends": [],
+        "verdict": "verified",
+        "reason": "INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb', 'wasmgc_wasmtime47'] each carry canonical accept provenance"
+      },
+      {
+        "snapshot_id": "2026-12-06-post-9ed229a39-s65",
+        "markers": [],
+        "live_backends": {
+          "clr_net10": {
+            "cells": 11,
+            "summaries": [
+              "clr_net10_warm"
+            ]
+          },
+          "llvm_phaseb": {
+            "cells": 28,
+            "summaries": [
+              "llvm_phaseb_warm"
+            ]
+          },
+          "wasmgc_wasmtime47": {
+            "cells": 5,
+            "summaries": [
+              "wasmgc_wasmtime47_warm"
+            ]
+          }
+        },
+        "refused_backends": [],
+        "verdict": "verified",
+        "reason": "INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb', 'wasmgc_wasmtime47'] each carry canonical accept provenance"
+      },
+      {
+        "snapshot_id": "2026-12-06-post-8468f4175-s66",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-12-11-post-3aeaa4664-s67",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      },
+      {
+        "snapshot_id": "2026-12-15-post-839e2c15a-s68",
+        "markers": [],
+        "live_backends": {},
+        "refused_backends": [],
+        "verdict": "legacy",
+        "reason": "JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim"
+      }
+    ]
+  },
+  "variant_matrix": {
+    "aarch64-darwin": {
+      "stock": {
+        "status": "baseline",
+        "detail": "shared native denominator in 31 cell(s)"
+      },
+      "stock-stable-ghc": {
+        "status": "gap",
+        "detail": "no dedicated ledger series (not measured; never fabricated)"
+      },
+      "ghc-ng-ncg": {
+        "status": "gap",
+        "detail": "no dedicated ledger series (not measured; never fabricated)"
+      },
+      "ghc-ng-llvm": {
+        "status": "gap",
+        "detail": "no dedicated ledger series (not measured; never fabricated)"
+      },
+      "temurin-jar": {
+        "status": "measured",
+        "detail": "31 paired cells, warm geomean 23.264x"
+      },
+      "temurin-ncg": {
+        "status": "gap",
+        "detail": "no dedicated ledger series (not measured; never fabricated)"
+      },
+      "temurin-llvm": {
+        "status": "gap",
+        "detail": "no dedicated ledger series (not measured; never fabricated)"
+      },
+      "graal-jar": {
+        "status": "gap",
+        "detail": "no GraalVM summary"
+      }
+    },
+    "unknown": {
+      "stock": {
+        "status": "baseline",
+        "detail": "shared native denominator in 33 cell(s)"
+      },
+      "stock-stable-ghc": {
+        "status": "gap",
+        "detail": "no dedicated ledger series (not measured; never fabricated)"
+      },
+      "ghc-ng-ncg": {
+        "status": "gap",
+        "detail": "no dedicated ledger series (not measured; never fabricated)"
+      },
+      "ghc-ng-llvm": {
+        "status": "gap",
+        "detail": "no dedicated ledger series (not measured; never fabricated)"
+      },
+      "temurin-jar": {
+        "status": "measured",
+        "detail": "33 paired cells, warm geomean 51.029x"
+      },
+      "temurin-ncg": {
+        "status": "gap",
+        "detail": "no dedicated ledger series (not measured; never fabricated)"
+      },
+      "temurin-llvm": {
+        "status": "gap",
+        "detail": "no dedicated ledger series (not measured; never fabricated)"
+      },
+      "graal-jar": {
+        "status": "gap",
+        "detail": "no GraalVM summary"
+      }
+    }
+  },
+  "freshness": {
+    "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/perf-history.json",
+    "exists": true,
+    "mtime_iso": "2026-12-15T05:24:48Z",
+    "age_hours": 0.00239587750699785,
+    "max_age_hours": 24.0,
+    "stale": false,
+    "note": "perf-history.json is 0.0h old"
+  }
+}
