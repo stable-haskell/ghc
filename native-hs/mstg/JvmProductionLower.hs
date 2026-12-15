@@ -7376,6 +7376,21 @@ erasedCoercionTail _ _ args res
 -- or any non-empty result shape is a malformed in-family shape and
 -- refuses fail-closed; @proxyHash@ is deliberately not admitted by
 -- 'voidFormalArg' (a @Proxy#@ is not a @State#@ token).
+--
+-- Surplus higher-order lane: the 39-module NoFib capture
+-- (@System.Random.GFinite.$fGFinitekM1_$cgcardinality@, formals
+-- @[$d lifted, void reps []]@) applies its arity-1 lifted-result
+-- @gcardinality@ to @[$d, proxy#]@, so @proxy#@ is an oversaturated
+-- surplus actual classified by 'hoLaneOfArg' alone. There, and only
+-- there, the same exact-unshadowed-global evidence (that branch is
+-- reached with no lexical location, so a shadowed binder keeps its
+-- lexical lane) classifies it HoV, emitting no lane ops. Ordinary
+-- saturated or underapplied void formals still go through
+-- 'voidFormalArg' and refuse @proxyHash@: the surplus lane gives
+-- @proxy#@ no authority to act as a @State#@ token, and no partial
+-- call shape is admitted. Absent, duplicate, nonzero-arity or
+-- nonempty-rep external evidence (and every other identity) keeps
+-- the lane-unknown refusal via 'externalProxyGlobal'.
 externalProxyGlobal :: MCtx -> MstgIdent -> Bool
 externalProxyGlobal ctx v
   | v == proxyHash =
@@ -8056,7 +8071,26 @@ globalKeys ctx =
   -- without capturing a JVM slot. Recognize only exact wired identities
   -- here. The use site still checks whether erasure is legal, including
   -- the stricter rule for realWorld# at ordinary call positions.
+  --
+  -- @proxy#@ joins under evidence, not by identity alone (see
+  -- Note [Erased proxy# in value position]): the captures in
+  -- @System.Random.GFinite.$fFiniteTuple4_$cfromFinite@ nest
+  -- @proxy#@ inside open local @$j@\/@$j1@ bodies whose free
+  -- variables are classified before the body lowers, so the
+  -- surplus-lane classification alone never runs. Conditioning
+  -- on 'erasedProxyValue' (precisely one zero-width external
+  -- row) keeps missing\/duplicate\/wrong-arity\/wrong-rep
+  -- evidence at the captures-unknown refusal. Every capture
+  -- classifier ('localCaptures', 'expandJoinCaps',
+  -- 'recThunkCaptures', the join classifier in 'lowerThunk',
+  -- 'thunkCaptures') resolves a lexical location first, so a
+  -- shadowed @proxy#@ binder keeps its lexical lane and is
+  -- never suppressed as this global; and membership here
+  -- grants no use-site authority -- 'voidFormalArg' still
+  -- refuses @proxy#@ as a state token, and every actual still
+  -- passes its own erased\/surplus evidence check.
   map locKey (coercionToken : realWorldToken : voidTokens)
+  ++ [locKey proxyHash | erasedProxyValue ctx proxyHash]
   ++ Map.keys (mcTops ctx)
   ++ Map.keys (mcOthers ctx)
   ++ map (locKey . irIdent) (mcImports ctx)
@@ -22052,14 +22086,19 @@ hoLaneOfArg ctx env arg
         Just (LRtsFlags {}) -> refuseGen "RTS flag address cannot escape as an argument"
         Just (LJoin {}) -> refuseGen "join escapes as an argument"
         Just LVoid -> GenM (\st -> Right (HoV, st))
-        -- No lexical location (unshadowed): a planned statics slot
+        -- No lexical location (unshadowed): the exact erased
+        -- @proxy@# global (see Note [Erased proxy# in value
+        -- position]) carries no lane (HoV); a planned statics slot
         -- carries a reference object (addr\/static\/caf kinds only,
         -- loaded by 'staticSlotLoad'); an unshadowed declared top
         -- or import function object carries a reference PAP (see
         -- 'hoTopImportLane'); anything else has no typed lane source.
-        Nothing -> case lookupStaticSlot ctx ident of
-          Just _ -> GenM (\st -> Right (HoR, st))
-          Nothing -> hoTopImportLane ctx env ident
+        Nothing
+          | erasedProxyValue ctx ident ->
+              GenM (\st -> Right (HoV, st))
+          | otherwise -> case lookupStaticSlot ctx ident of
+              Just _ -> GenM (\st -> Right (HoR, st))
+              Nothing -> hoTopImportLane ctx env ident
       -- The literal's representation spelling is its typed lane
       -- source ('repLane' refuses float\/double and unknown reps).
       MLitArg (NumberLit typ _) -> case repLane typ of
