@@ -2892,7 +2892,10 @@ def compile_arguments(argv: list[str],
                       backpack_lane: bool = False,
                       backpack_typecheck_lane: bool = False,
                       checked_c_environ: Mapping[str, str] | None = None,
-                      checked_c_out: dict | None = None) -> list[str]:
+                      checked_c_out: dict | None = None,
+                      production_lane: bool = False,
+                      backpack_elaborate_lane: bool = False,
+                      cmdline_diag_out: dict | None = None) -> list[str]:
     """Translate structural link mode only; never drop an explicit GHC flag.
 
     Sole exceptions: the exact ``-static`` / ``-fPIC`` native-linkage
@@ -3144,6 +3147,7 @@ def compile_arguments(argv: list[str],
     compile_only = False
     unit_at_seen = False
     backpack_seen = False
+    unknown_warnings = []
     backpack_stem = None
     backpack_outputdir_seen = False
     fno_code_seen = False
@@ -3299,6 +3303,12 @@ def compile_arguments(argv: list[str],
             # See Note [Adapter info-table codegen toggle]: exact
             # codegen spelling; the pinned frontend validates it
             # loudly.
+            forwarded.append(arg)
+        elif production_lane and arg in _PRODUCTION_INERT_FLAGS:
+            # See Note [W299 production-lane inert flags, elaboration
+            # and MHU units]: exact JVM-inert spellings ride only on
+            # the production lane, where main strips them before the
+            # production door; other lanes keep the pinned refusals.
             forwarded.append(arg)
         elif arg in _OPTIMIZER_TOGGLES:
             # Note [Adapter demand/arity optimizer toggles]
@@ -4114,6 +4124,14 @@ def compile_arguments(argv: list[str],
             # (batch5 pin: ``-bogus-new-flag``), as do bare ``--``
             # and ``-I`` with a value.
             raise GhcCliError(pkg_compat.unknown_flag_banner(arg))
+        elif production_lane and _is_plain_unknown_warning(arg):
+            # See Note [W299 production-lane inert flags, elaboration
+            # and MHU units]: bare unknown -W spellings are diagnosed
+            # with GHC's own [GHC-93741] bytes after the loop (error
+            # severity raises GhcCliError; warnings are handed to
+            # main via cmdline_diag_out) and never forwarded -- the
+            # production door would refuse them with adapter chrome.
+            unknown_warnings.append(arg)
         elif arg.startswith('-'):
             # See Note [W265 GHC-native banner for misspelt -f toggles].
             banner = _unknown_bool_flag_banner(arg)
@@ -4254,9 +4272,21 @@ def compile_arguments(argv: list[str],
         if make_seen or compile_only or not backpack_outputdir_seen \
                 or len(sources) != 1 \
                 or (backpack_typecheck_lane and not backpack_lane
-                    and (not fno_code_seen or output is not None)):
+                    and (output is not None
+                         or (not fno_code_seen and not backpack_elaborate_lane))):
             raise AdapterError('unsupported --backpack lane: Backpack elaboration '
                                'has no JVM target lane (fail closed)')
+        if backpack_elaborate_lane and backpack_typecheck_lane \
+                and not backpack_lane and not fno_code_seen:
+            # Note [W299 Backpack compile-shape elaboration]: a
+            # compile / compile_fail backpack shape (no -o) rides
+            # the production typecheck door by injecting its
+            # -fno-code here, so the pinned doBackpack elaborates
+            # the recipe through the real frontend and bkpfail
+            # diagnostics stay byte-exact; -o link shapes refused
+            # above stay fail-closed (no executable backpack lane).
+            forwarded.append('-fno-code')
+            fno_code_seen = True
     elif compile_only:
         # See Note [Adapter compile-only lane]: the link profile
         # (exactly one .hs plus explicit -o) does not apply -- GHC
@@ -4320,6 +4350,16 @@ def compile_arguments(argv: list[str],
         # basename and exact index path ride to :func:`main`.
         checked_c_out['c_source'] = checked_c_source
         checked_c_out['index'] = checked_c_index
+    if unknown_warnings:
+        # See Note [W299 production-lane inert flags, elaboration and
+        # MHU units]: GHC's exact [GHC-93741] diagnostic for bare
+        # unknown -W spellings collected on the production lane.
+        _diag_text, _has_error = _unrecognised_warning_diag(argv, unknown_warnings)
+        if _has_error:
+            raise GhcCliError(_diag_text[:-1] if _diag_text.endswith('\n')
+                              else _diag_text)
+        if _diag_text and cmdline_diag_out is not None:
+            cmdline_diag_out['cmdline_diag'] = _diag_text
     if opt_seen:
         return forwarded
     if backpack_typecheck_lane and not backpack_lane and backpack_seen:
@@ -4333,6 +4373,342 @@ def compile_arguments(argv: list[str],
         # --backpack tokens still refuse above / in production_argv.
         return forwarded[:2] + ['-O0'] + forwarded[2:]
     return ['-O0', *forwarded]
+
+
+# Note [W299 production-lane inert flags, elaboration and MHU units]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The production ``exe:ghc`` door (``unified_testsuite_argv``) refuses
+# several exact pinned-GHC spellings that are inert on the JVM lane:
+# C-compiler warning controls (``-optc``; no C compiler ever runs),
+# debug-info levels (``-g``..``-g3``; no DWARF), breakpoint-off /
+# safe-haskell-off / orig-thunk-info toggles, info-table provenance,
+# and a user ``-outputdir`` on the --make lane (the installed CLI
+# appends its own owned outputdir). On the production lane only
+# (:func:`main` passes ``production_lane``) those spellings are
+# accepted here and stripped by :func:`_production_strip_inert`
+# before translation; every other lane keeps its pinned refusals.
+# ``-with-rtsopts`` strips only on compile-only shapes -- on a link
+# lane it changes the packaged program's RTS defaults, so it keeps
+# the fail-closed door refusal there. ``-working-dir`` is never
+# stripped (it changes source resolution).
+# Backpack compile shapes (no ``-o``) elaborate through the real
+# pinned frontend on the production typecheck door only when
+# ``backpack_elaborate_lane`` injects the door's ``-fno-code``
+# (see the profile check in :func:`compile_arguments`); ``-o``
+# backpack links stay refused. Unknown plain ``-W<name>`` warnings
+# on the production lane get GHC's own [GHC-93741] diagnostic
+# (:func:`_unrecognised_warning_diag`): error severity raises
+# :class:`GhcCliError` (exit 1), warning severity is recorded in
+# ``cmdline_diag_out`` for :func:`main` to emit before compiling.
+_PRODUCTION_INERT_FLAGS = frozenset({
+    "-g", "-fno-break-points", "-fno-safe-haskell",
+    "-forig-thunk-info", "-fno-orig-thunk-info",
+})
+_PRODUCTION_STRIP_FLAGS = _PRODUCTION_INERT_FLAGS | frozenset({
+    "-g0", "-g1", "-g2", "-g3", "-finfo-table-map",
+    "-fdistinct-constructor-tables",
+})
+_PRODUCTION_PAIR_FLAGS = frozenset({
+    "-o", "-i", "-package", "-package-id", "-trust", "-distrust",
+    "-working-dir", "-main-is", "-this-unit-id", "-unit", "-hidir",
+    "-odir", "-dppr-cols", "-unit-id", "-instantiated-with",
+})
+_UNRECOGNISED_CAT = "unrecognised-warning-flags"
+
+
+def _is_plain_unknown_warning(arg: str) -> bool:
+    """Plain ``-W<name>`` / ``-Wno-<name>`` with a grammar-valid name.
+
+    Only reached after every pinned warning branch above it in
+    :func:`compile_arguments` declined, so known names, groups and
+    payload spellings never land here.
+    """
+    if arg in ("-Werror", "-Wno-error"):
+        return False
+    for prefix in ("-Wno-", "-W"):
+        if arg.startswith(prefix):
+            return _WARNING_CONTROL_NAME_RE.fullmatch(
+                arg[len(prefix):]) is not None
+    return False
+
+
+def _unrecognised_warning_diag(argv, unknown):
+    """(diagnostic text, has_error) for bare unknown ``-W`` spellings.
+
+    Mirrors pinned GHC: category enablement is sequential in argv
+    order (``-w`` disables, ``-Wunrecognised-warning-flags``
+    re-enables), while error severity is the final
+    ``-Werror`` / ``-Werror=<cat>`` state (``-Wno-error=<cat>``
+    cancels it). Value tokens of pair flags and ``+RTS`` bracket
+    contents are not flag positions.
+    """
+    enabled, error_on, diagnosed = True, False, []
+    unknown_set, skip_next, in_rts = set(unknown), False, False
+    for tok in argv:
+        if in_rts:
+            if tok == "-RTS":
+                in_rts = False
+            continue
+        if tok == "+RTS":
+            in_rts = True
+            continue
+        if skip_next:
+            skip_next = False
+            continue
+        if tok in _PRODUCTION_PAIR_FLAGS or tok in ("-optc", "-outputdir",
+                                                    "-with-rtsopts"):
+            skip_next = True
+            continue
+        if tok == "-w":
+            enabled = False
+        elif tok in ("-W", "-W" + _UNRECOGNISED_CAT):
+            enabled = True
+        elif tok == "-Wno-" + _UNRECOGNISED_CAT:
+            enabled = False
+        elif tok in ("-Werror", "-Werror=" + _UNRECOGNISED_CAT):
+            error_on = True
+        elif tok == "-Wno-error=" + _UNRECOGNISED_CAT:
+            error_on = False
+        elif tok in unknown_set and enabled:
+            diagnosed.append(tok)
+    if not diagnosed:
+        return "", error_on
+    bracket = ("[-W%s, Werror=%s]" % (_UNRECOGNISED_CAT, _UNRECOGNISED_CAT)
+               if error_on else "[-W%s (in -Wdefault)]" % _UNRECOGNISED_CAT)
+    word = "error" if error_on else "warning"
+    return "".join("\non the commandline: %s: [GHC-93741] %s\n"
+                   "    unrecognised warning flag: %s\n" % (word, bracket, tok)
+                   for tok in diagnosed), error_on
+
+
+def _production_strip_inert(forwarded):
+    """Drop JVM-inert tokens the production door refuses (W299 note).
+
+    Backpack forwarded argv is returned untouched (its door owns
+    the grammar). Pair-flag values and ``+RTS`` brackets ride
+    verbatim; ``-with-rtsopts`` strips only off link shapes.
+    """
+    forwarded = list(forwarded)
+    if "--backpack" in forwarded:
+        return forwarded
+    link = "-o" in forwarded and "-c" not in forwarded \
+        and "-fno-code" not in forwarded
+    out, index = [], 0
+    while index < len(forwarded):
+        tok = forwarded[index]
+        if tok == "-optc":
+            index += 2
+            continue
+        if _is_optc_warning(tok) or tok in _PRODUCTION_STRIP_FLAGS:
+            index += 1
+            continue
+        if tok == "-outputdir":
+            index += 2
+            continue
+        if tok.startswith("-outputdir="):
+            index += 1
+            continue
+        if not link and tok == "-with-rtsopts":
+            index += 2
+            continue
+        if not link and tok.startswith("-with-rtsopts="):
+            index += 1
+            continue
+        if tok == "+RTS":
+            end = index + 1
+            while end < len(forwarded) and forwarded[end - 1] != "-RTS":
+                end += 1
+            out.extend(forwarded[index:end])
+            index = end
+            continue
+        if tok in _PRODUCTION_PAIR_FLAGS and index + 1 < len(forwarded):
+            out.extend([tok, forwarded[index + 1]])
+            index += 2
+            continue
+        out.append(tok)
+        index += 1
+    return out
+
+
+def _mhu_outer_flags(forwarded):
+    """Outer flags of an MHU argv: ``-unit`` pairs and dummy targets go.
+
+    Stock multi-unit mode parses each unit from the initial flags
+    plus its unit file; leftover outer positionals are ignored
+    (see Note [W294 hyphenated multiunit dummy targets]).
+    """
+    out, index = [], 0
+    while index < len(forwarded):
+        tok = forwarded[index]
+        if tok == "-unit":
+            index += 2
+            continue
+        if tok.startswith("-unit="):
+            index += 1
+            continue
+        if tok == "+RTS":
+            end = index + 1
+            while end < len(forwarded) and forwarded[end - 1] != "-RTS":
+                end += 1
+            out.extend(forwarded[index:end])
+            index = end
+            continue
+        if tok in _PRODUCTION_PAIR_FLAGS and index + 1 < len(forwarded):
+            out.extend([tok, forwarded[index + 1]])
+            index += 2
+            continue
+        if tok.startswith("-"):
+            out.append(tok)
+        index += 1
+    return out
+
+
+def _unit_file_tokens(spec):
+    """Response tokens of one ``@<file>`` unit spec (fail closed)."""
+    try:
+        text = Path(spec[1:]).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError, ValueError):
+        raise AdapterError(f"cannot read unit file {spec!r}")
+    try:
+        return shlex.split(text)
+    except ValueError:
+        raise AdapterError(f"malformed unit file {spec!r}")
+
+
+def _expand_unit_tokens(tokens, depth=0):
+    if depth > 8:
+        raise AdapterError("unit response-file nesting too deep")
+    out, index = [], 0
+    while index < len(tokens):
+        tok = tokens[index]
+        if tok in _PRODUCTION_PAIR_FLAGS and index + 1 < len(tokens):
+            out.extend([tok, tokens[index + 1]])
+            index += 2
+            continue
+        if tok.startswith("@") and len(tok) > 1:
+            out.extend(_expand_unit_tokens(_unit_file_tokens(tok), depth + 1))
+            index += 1
+            continue
+        out.append(tok)
+        index += 1
+    return out
+
+
+def _unit_id_of(tokens):
+    """Home unit id of a unit: last ``-this-unit-id``, else ``main``."""
+    uid, index = None, 0
+    while index < len(tokens):
+        tok = tokens[index]
+        if tok == "-this-unit-id" and index + 1 < len(tokens):
+            uid = tokens[index + 1]
+            index += 2
+            continue
+        if tok.startswith("-this-unit-id="):
+            uid = tok[len("-this-unit-id="):]
+        index += 1
+    if uid is None:
+        return "main"
+    if len(uid) >= 2 and uid[0] == uid[-1] and uid[0] in "\"'":
+        uid = uid[1:-1]
+    return uid
+
+
+def _find_unit_cycle(ids, deps):
+    """First dependency cycle (argv-order DFS), else None."""
+    state, stack = {}, []
+
+    def visit(uid):
+        state[uid] = 1
+        stack.append(uid)
+        for dep in deps.get(uid, []):
+            if dep not in state:
+                found = visit(dep)
+                if found is not None:
+                    return found
+            elif state[dep] == 1:
+                return stack[stack.index(dep):]
+        stack.pop()
+        state[uid] = 2
+        return None
+
+    for uid in ids:
+        if uid not in state:
+            found = visit(uid)
+            if found is not None:
+                return found
+    return None
+
+
+def _mhu_elaborate(forwarded, boot_jar):
+    """Elaborate an MHU ``-unit`` lane for the production door.
+
+    Mirrors pinned ``checkDuplicateUnits`` / ``checkUnitCycles``
+    (``Driver/Session/Units.hs``): clashing home unit ids and unit
+    dependency cycles raise :class:`GhcCliError` with GHC's exact
+    bytes. Valid units are translated one per production ``--make``
+    invocation (all pre-validated before anything runs); a unit the
+    door refuses (cross-unit ``-package-id``, ``-working-dir``,
+    nested ``-unit``) fails the whole lane closed, never faked.
+    """
+    specs, index = [], 0
+    while index < len(forwarded):
+        tok = forwarded[index]
+        if tok == "-unit" and index + 1 < len(forwarded):
+            specs.append(forwarded[index + 1])
+            index += 2
+            continue
+        if tok.startswith("-unit="):
+            specs.append(tok[len("-unit="):])
+        index += 1
+    if not specs:
+        raise AdapterError("-unit lane needs at least one -unit value")
+    units = []
+    for spec in specs:
+        if spec.startswith("@"):
+            units.append(_expand_unit_tokens(_unit_file_tokens(spec)))
+        else:
+            units.append([])
+    ids = [_unit_id_of(toks) if toks else spec for spec, toks in zip(specs, units)]
+    id_set = set(ids)
+    dup = {uid for uid in ids if ids.count(uid) > 1}
+    if dup:
+        lines = ["  - %s defined in %s" % (uid, spec)
+                 for uid, spec in reversed(list(zip(ids, specs))) if uid in dup]
+        raise GhcCliError("<command line>: Multiple units with the same "
+                          "unit-id:\n" + "\n".join(lines))
+    deps = {}
+    for uid, toks in zip(ids, units):
+        found = []
+        for pos, tok in enumerate(toks):
+            value = None
+            if tok == "-package-id" and pos + 1 < len(toks):
+                value = toks[pos + 1]
+            elif tok.startswith("-package-id="):
+                value = tok[len("-package-id="):]
+            if value in id_set and value not in found:
+                found.append(value)
+        deps[uid] = found
+    cycle = _find_unit_cycle(ids, deps)
+    if cycle is not None:
+        lines = ["  - %s depends on" % uid for uid in cycle[:-1]] + \
+                ["  - %s" % cycle[-1]]
+        raise GhcCliError("<command line>: Units form a dependency "
+                          "cycle:\n" + "\n".join(lines))
+    from unified_testsuite_argv import production_argv
+    outer = _mhu_outer_flags(forwarded)
+    translated = []
+    for toks in units:
+        if "--make" in outer or "-o" in outer or "-c" in outer:
+            argv_u = [*outer, *toks]
+        else:
+            argv_u = ["--make", *outer, *toks]
+        try:
+            translated.append(production_argv(_production_strip_inert(argv_u),
+                                              boot_jar))
+        except ValueError as error:
+            raise AdapterError(str(error)) from error
+    return translated
+
 
 
 def restore_no_link_make(argv: list[str], forwarded: list[str]) -> list[str]:
@@ -4653,6 +5029,12 @@ def _keep_make_progress(argv: list[str]) -> bool:
     level = _verbosity_level(argv)
     if level is not None and level > 0:
         return True
+    if '-c' in argv:
+        # W299: stock ghc --make -c emits no progress (the -c lane
+        # wins); the production door synthesizes --make ahead of a
+        # user -c, so the bare --make test kept [N of M] lines stock
+        # never prints on single-module compiles (Check02 extras).
+        return False
     return level != 0 and ('--make' in argv
                             or _is_production_backpack_typecheck(argv))
 
@@ -4944,7 +5326,45 @@ def _diag_first(err: bytes) -> bool:
         _DEPANAL_HEAD_RE.match(head) is not None
 
 
-def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
+# Note [W299 elaborated Backpack progress alignment]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# A compile-mode backpack shape elaborated through the typecheck
+# door (see Note [W299 Backpack compile-shape elaboration]) prints
+# ``nothing`` as the object for every module, where stock compile
+# mode prints ``<stem>.out/<unit>/<Module>.o`` for concrete-unit
+# modules in the Processing section. The concrete object path is
+# deterministic from the line's own source path, so exactly those
+# anchored lines are rewritten (same precedent as
+# Note [W269 make-progress link-step alignment]); Package-dump
+# sections (which stock prints with ``nothing`` in both modes),
+# signature lines, and instantiated-unit hash paths pass through.
+_BACKPACK_CONCRETE_RE = re.compile(
+    rb'^(\s*\[\d+ of \d+\] Compiling \S+\s+\( )(\S+\.hs), nothing \)$')
+_BACKPACK_PROCESSING_RE = re.compile(rb'^\s*\[\d+ of \d+\] Processing\b')
+
+
+def _align_backpack_elaborated_progress(data: bytes, stem: str) -> bytes:
+    """Rewrite concrete ``nothing`` objects to stock compile paths."""
+    if not stem or b"nothing" not in data:
+        return data
+    lines, in_package = [], False
+    for line in data.split(b"\n"):
+        if line.startswith(b"==== Package"):
+            in_package = True
+        elif _BACKPACK_PROCESSING_RE.match(line):
+            in_package = False
+        if not in_package:
+            match = _BACKPACK_CONCRETE_RE.match(line)
+            if match is not None:
+                src = match.group(2)
+                obj = stem.encode() + b".out/" + src[:-3] + b".o"
+                line = match.group(1) + src + b", " + obj + b" )"
+        lines.append(line)
+    return b"\n".join(lines)
+
+
+def run_compiler_and_forward(argv: list[str], env: dict[str, str],
+                             backpack_elaborate_stem=None) -> int:
     """Run the bound compiler, forward its output, preserve its exit.
 
     ``argv[0]`` is the bound executable (sandbox or leased route from
@@ -4970,6 +5390,10 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str]) -> int:
     keep = _keep_make_progress(argv)
     out = proc.stdout if keep else strip_make_progress(proc.stdout)
     err = forward_compiler_stderr(proc.stderr, keep_progress=keep)
+    if backpack_elaborate_stem:
+        # See Note [W299 elaborated Backpack progress alignment].
+        out = _align_backpack_elaborated_progress(out, backpack_elaborate_stem)
+        err = _align_backpack_elaborated_progress(err, backpack_elaborate_stem)
     if keep:
         out, err = _align_make_progress(out, err, argv,
                                         proc.returncode == 0)
@@ -5849,11 +6273,15 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         production = isinstance(target, InstalledTarget) \
             and target.production_boot_jar is not None
         checked_c_out: dict = {}
+        cmdline_diag_out: dict = {}
         forwarded = restore_no_link_make(
             args, compile_arguments(
                 args, installed=evidence,
                 backpack_lane=isinstance(target, NativeTarget),
                 backpack_typecheck_lane=production,
+                production_lane=production,
+                backpack_elaborate_lane=production,
+                cmdline_diag_out=cmdline_diag_out,
                 # See Note [Adapter checked-C companion lane
                 # (production)]: only the production route may validate
                 # a .c companion; legacy/native keep its refusal.
@@ -5897,6 +6325,29 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             # ``production_argv`` failures (ValueError) and a missing
             # translator module fail closed as adapter refusals --
             # never a traceback, never a legacy fallback.
+            forwarded = _production_strip_inert(forwarded)
+            sandbox_prefix = [SANDBOX, '-f', str(profile), str(target.compiler)]
+            if '-unit' in forwarded:
+                # See Note [W299 production-lane inert flags,
+                # elaboration and MHU units]: clash/cycle units get
+                # GHC's exact diagnostics; valid units translate
+                # (all pre-validated) and run in argv order.
+                try:
+                    translated_units = _mhu_elaborate(
+                        forwarded, target.production_boot_jar)
+                except ImportError as error:
+                    raise AdapterError(
+                        'production argv translation unavailable: %s'
+                        % (error,)) from error
+                if cmdline_diag_out.get('cmdline_diag'):
+                    sys.stderr.write(cmdline_diag_out['cmdline_diag'])
+                    sys.stderr.flush()
+                for translated_unit in translated_units:
+                    rc_unit = run_compiler_and_forward(
+                        [*sandbox_prefix, *translated_unit], clean)
+                    if rc_unit != 0:
+                        return rc_unit
+                return 0
             try:
                 from unified_testsuite_argv import production_argv
                 translated = production_argv(forwarded, target.production_boot_jar)
@@ -5928,8 +6379,22 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
                     raise AdapterError('checked-C companion handoff is malformed')
                 translated = [*translated, c_source]
                 clean[checked_c.INDEX_ENV] = c_index
-            sandbox_prefix = [SANDBOX, '-f', str(profile), str(target.compiler)]
-            return run_compiler_and_forward([*sandbox_prefix, *translated], clean)
+            if cmdline_diag_out.get('cmdline_diag'):
+                # See Note [W299 production-lane inert flags,
+                # elaboration and MHU units]: warning-severity
+                # unrecognised-warning diagnostics precede all
+                # compiler output, exactly as stock emits them.
+                sys.stderr.write(cmdline_diag_out['cmdline_diag'])
+                sys.stderr.flush()
+            elaborate_stem = None
+            if '--backpack' in forwarded and '-fno-code' not in args \
+                    and '--backpack' in args:
+                _recipe = args[args.index('--backpack') + 1]
+                if _recipe.endswith('.bkp'):
+                    elaborate_stem = _recipe[:-4]
+            return run_compiler_and_forward(
+                [*sandbox_prefix, *translated], clean,
+                backpack_elaborate_stem=elaborate_stem)
         _, prefix = compiler_exec(env, target, profile)
         # Resident daemon route (see Note [Adapter resident daemon
         # routing] below): the installed native compiler self-routes
