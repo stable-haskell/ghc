@@ -142992,19 +142992,271 @@
     },
     {
       "id": "2026-12-15-post-839e2c15a-s68",
-      "timestamp": "2026-12-15T05:24:46Z",
+      "timestamp": "2026-12-15T06:49:26Z",
       "commit": "839e2c15a",
-      "label": "Snapshot #68 (Post-Goal-0037 unified exe:ghc 9.14.1 baseline, Temurin d3 23.26x warm + NoFib d5 31.51x + Graal cold d4 48.44x)",
+      "label": "Snapshot #68 (unified exe:ghc 9.14.1, Temurin d3, Graal d4, NoFib fast d5, paired results only)",
       "method": {
         "sources": [
-          ".build/perf-harvest/839e2c15a-temurin/bench-temurin-cold.json",
-          ".build/perf-harvest/839e2c15a-temurin/bench-temurin-warm.json",
-          ".build/perf-harvest/839e2c15a-graal/bench-graal-cold.json"
-        ]
+          ".build/perf-839e2c15a/job-1939/bench-temurin-cold.json",
+          ".build/perf-839e2c15a/job-1944/bench-temurin-warm.json",
+          ".build/perf-839e2c15a/job-1942/bench-graal-cold.json",
+          ".build/perf-839e2c15a/job-1946/bench-graal-warm.json"
+        ],
+        "paired_evidence": [
+          {
+            "receipt": ".build/perf-839e2c15a/job-1939/bench-temurin-cold.json",
+            "receipt_sha256": "ff66c168044c8aff1bc16e1c67637d89f8e9539b1b13f0aa5185242fb76560f9",
+            "host": "aarch64-darwin-3",
+            "coverage": {
+              "rows": 43,
+              "ok": 34,
+              "excluded": 9
+            },
+            "receipt_stdout_byte_identical": false,
+            "samples_sha256": "4101e0f4acacba4ee5add9b799c66b679c0d5872073d409e8c853ec6d06046ed",
+            "matching_samples": 816,
+            "unpaired_configurations": [
+              "bytestring-builder-binary:default",
+              "exception-catch-unwind:async",
+              "exception-catch-unwind:cancel-O0",
+              "exception-catch-unwind:sync",
+              "ffi-downcall-upcall:callback",
+              "ffi-downcall-upcall:foreignptr-finalize",
+              "ffi-downcall-upcall:safe-downcall",
+              "ffi-downcall-upcall:unsafe-downcall",
+              "json-parse-render:default"
+            ],
+            "campaign_seeds": [
+              1,
+              104730
+            ]
+          },
+          {
+            "receipt": ".build/perf-839e2c15a/job-1944/bench-temurin-warm.json",
+            "receipt_sha256": "a70c2e5d8a6ad1f5e862fa6ea9be23082dfe950fcd6ecfa84622313b450ced25",
+            "host": "aarch64-darwin-3",
+            "coverage": {
+              "rows": 43,
+              "ok": 34,
+              "excluded": 9
+            },
+            "receipt_stdout_byte_identical": false,
+            "samples_sha256": "7e7d68cde7e9aec44c6485ec66c54bcf4048cda76bd4a21401308d9e4b4636e9",
+            "matching_samples": 11232,
+            "unpaired_configurations": [
+              "bytestring-builder-binary:default",
+              "exception-catch-unwind:async",
+              "exception-catch-unwind:cancel-O0",
+              "exception-catch-unwind:sync",
+              "ffi-downcall-upcall:callback",
+              "ffi-downcall-upcall:foreignptr-finalize",
+              "ffi-downcall-upcall:safe-downcall",
+              "ffi-downcall-upcall:unsafe-downcall",
+              "json-parse-render:default"
+            ],
+            "campaign_seeds": [
+              1,
+              104730
+            ]
+          },
+          {
+            "receipt": ".build/perf-839e2c15a/job-1942/bench-graal-cold.json",
+            "receipt_sha256": "dc09977bbc606df0338b89c4c88eecabd8bb1999e1570fb7df49aa3f6b99f1d4",
+            "host": "aarch64-darwin-4",
+            "coverage": {
+              "rows": 43,
+              "ok": 34,
+              "excluded": 9
+            },
+            "receipt_stdout_byte_identical": false,
+            "samples_sha256": "ac99c7aeac4bf7dcb349c3f70af29ec5349e68dce13079143ddf91140cf3d19d",
+            "matching_samples": 816,
+            "unpaired_configurations": [
+              "bytestring-builder-binary:default",
+              "exception-catch-unwind:async",
+              "exception-catch-unwind:cancel-O0",
+              "exception-catch-unwind:sync",
+              "ffi-downcall-upcall:callback",
+              "ffi-downcall-upcall:foreignptr-finalize",
+              "ffi-downcall-upcall:safe-downcall",
+              "ffi-downcall-upcall:unsafe-downcall",
+              "json-parse-render:default"
+            ],
+            "campaign_seeds": [
+              1,
+              104730
+            ]
+          },
+          {
+            "receipt": ".build/perf-839e2c15a/job-1946/bench-graal-warm.json",
+            "receipt_sha256": "4ba3c208aa95ad43f548be0dc089e9138635749a4431b5b86da49ce1fa5b3994",
+            "host": "aarch64-darwin-4",
+            "coverage": {
+              "rows": 43,
+              "ok": 34,
+              "excluded": 9
+            },
+            "receipt_stdout_byte_identical": false,
+            "samples_sha256": "8d944c86717656b30144bb04847ce1385b1c2df4ed122b21c20c0094646c1f7e",
+            "matching_samples": 11232,
+            "unpaired_configurations": [
+              "bytestring-builder-binary:default",
+              "exception-catch-unwind:async",
+              "exception-catch-unwind:cancel-O0",
+              "exception-catch-unwind:sync",
+              "ffi-downcall-upcall:callback",
+              "ffi-downcall-upcall:foreignptr-finalize",
+              "ffi-downcall-upcall:safe-downcall",
+              "ffi-downcall-upcall:unsafe-downcall",
+              "json-parse-render:default"
+            ],
+            "campaign_seeds": [
+              1,
+              104730
+            ]
+          },
+          {
+            "receipt": ".build/perf-839e2c15a/job-1943/839e2c15a-temurin-nofib.json",
+            "receipt_sha256": "eabe34eee67019dd606f5dd7765dff159d6e885c62ecc1fdde635222fde1f27f",
+            "host": "aarch64-darwin-5",
+            "coverage": {
+              "rows": 118,
+              "ok": 79,
+              "excluded": 39
+            },
+            "receipt_stdout_byte_identical": true,
+            "campaign_canary_argv": [
+              [
+                [
+                  "60"
+                ],
+                [
+                  "59"
+                ]
+              ]
+            ]
+          }
+        ],
+        "paired_scope": "Ratios cover audited pairs only. Suite checks include native and JVM argv, output, exit status and matching input manifests. Canary coverage is per campaign.",
+        "paired_source_sha256": {
+          "addr-scan-copy:default": "fb80700a50b085e448087939cae12a544036b994978b89c5bb082291cbbe2b79",
+          "atomic-primops-cas:default": "f27612ebfa771441e3bf0de6850fdf20573b5ae2847de390ea48a5b77c968194",
+          "bernoulli:default": "b3a06f05eb292e228a317260f4eb165a22c7dd3c9a90a61611b4b020ff15afce",
+          "bignum-arith-show:arith": "31f46a97f14eced0ae3a2d70ac67aa884459a2d10220b794d7f6c78316339b57",
+          "bignum-arith-show:sentinel-t22671": "31f46a97f14eced0ae3a2d70ac67aa884459a2d10220b794d7f6c78316339b57",
+          "bignum-arith-show:show": "31f46a97f14eced0ae3a2d70ac67aa884459a2d10220b794d7f6c78316339b57",
+          "bytearray-compare-copy:copy": "f472f75f611b44f23b6f38d3940e0e0ec4760b889f620ecc4fbbf43bf3dd7859",
+          "bytearray-compare-copy:eq": "f472f75f611b44f23b6f38d3940e0e0ec4760b889f620ecc4fbbf43bf3dd7859",
+          "bytearray-compare-copy:first-diff": "f472f75f611b44f23b6f38d3940e0e0ec4760b889f620ecc4fbbf43bf3dd7859",
+          "bytearray-compare-copy:last-diff": "f472f75f611b44f23b6f38d3940e0e0ec4760b889f620ecc4fbbf43bf3dd7859",
+          "carry-overflow:default": "98741a0e710039f302404a2e0d0170edfeae378fe8efeb2cd7fb6eb07d08f5a8",
+          "collatz:default": "76b2aec67dc7c3b2243158afc5521980826c5cac1ad6eccb26e5e63fb6fe18b5",
+          "compile-module-graph:default": "733f2cbcf4e4032fe0be508dc5498550e2f2183fd5fb21160255ed3568569da9",
+          "fib:default": "7c68f6d9ad05310df9b6f5b8916e21381a74fa297dbb680b95c8c48a3c06e0d9",
+          "higher-order-pap:fusion": "1add3c1f301b24fdd5ec0688abba280c3ab4232f941354b7db0492293671c1d2",
+          "higher-order-pap:opaque-pap": "1add3c1f301b24fdd5ec0688abba280c3ab4232f941354b7db0492293671c1d2",
+          "integer-divmod:default": "ed1b799ce6be9eb10bafa871d9ba4262df902181fac253034d48cfe5542213c9",
+          "mvar-pingpong:default": "12fa7f013008d9d227c6f2bed7bf08e5ba9b256fdac89732ba36d7887766377c",
+          "nofib/ansi": "2805fca74ec1ea2e8bf6f9f70023e2921e2e9f2e86d62b3a159d970aa354adfc",
+          "nofib/atom": "e6d3e164eb0fe515758c9ea640e390dd99f7a5d11e363f0857229c41f0a861b7",
+          "nofib/awards": "c03db29457f21e47c13b3409ee941482446c2c08bdb8ac24ab75ba71c48f2d6d",
+          "nofib/banner": "9937e44bbfe968d0c985526053dad41a6bc602f5ba8ba75748c82429bf5adce8",
+          "nofib/bernouilli": "6b01abe7804ff375da53929b1179862466bfeff448a4012b379e6729fd2b0615",
+          "nofib/boyer": "fc4fd6a75d4917c5a4f14b8786e5b9546d3fcc7c83c67fa7e9da7fc8f79ea696",
+          "nofib/calendar": "18ecff790aa125042d94924cd962e1ddb1bd4e76eead86a7eb50432087efc870",
+          "nofib/cichelli": "2f71ad8dc7fa05ce6439a7db42588b825cf4c4bb5e7e6a26a0912cf3c60de82b",
+          "nofib/clausify": "65cfffb45d20c2e8569f7baf6b9eaafc81f7639bb4d30e8eeb596728ed1568a8",
+          "nofib/compress2": "3e05ee0961c63ca198a23d0325dce65848e7557a8fe64358f9ce7f2c88f98ce1",
+          "nofib/constraints": "5e0f2854275eaa0e01c0ed13946ad43120d52f638b502820e3f55816a03fbc04",
+          "nofib/cryptarithm1": "81799b70f53ec578922dbce3243cd788213a4d9f213e731d8c4a299f0b5084ef",
+          "nofib/cryptarithm2": "75e518e3a12fa73d6f46a7b5c81a38fdf1144bb06aa5ed317554c82e52d9f700",
+          "nofib/cse": "e398fb1a5a705e55f42b275869d2b285e6c32b82bafc4b5f8bbd5b28e64dbb80",
+          "nofib/digits-of-e1": "f4a5d71ceb54a821aa92a6344c17b50dc25c9955477138f483853e664fbca4de",
+          "nofib/digits-of-e2": "f9d19d1dca18261b7a23edab1f274c91a5d21c25dbbed42fa7d84c5179b0ab93",
+          "nofib/eff/CS": "07b05ea7339b97b4bd9d772c49229ba9a3e58df286178e0ecd7d898f01c2a12b",
+          "nofib/eff/CSD": "6610304d8c458ebe35c7275a228e9fc1a3fcf44505c52454682b4971eed3ce90",
+          "nofib/eff/FS": "5002b6ce1dfa208ff6d40a6b29f6dd06b56190b18feea2fae91074bf88978040",
+          "nofib/eff/S": "9365a0dda6f61bc28c5d8a8837b81da8aa9046ff78bf5e96227cad0c8086dff3",
+          "nofib/eff/VS": "07c9db48304288d30e06be9610882f6b67d368503b58059c2405861eb6506b72",
+          "nofib/eff/VSD": "8a4d30b3868ba006b5eaec8437259f936041048f549871733853f2adacba0458",
+          "nofib/eliza": "2f755cfddfb83b1a521ba07f7d717dfa5e322189b892b94521f3c04c7800a81b",
+          "nofib/exp3_8": "4d6815d1f8ebd4ac9300832b7294e2054b2274aba63c48d73ff0b6d9042e9ccf",
+          "nofib/expert": "296e1668f80580f5c20ca99f295c93cf7690fee8078af94f2dccec27954f1629",
+          "nofib/fibheaps": "09653e510ecf134e84839d0d53416fa15fd1774b2f6d59fb01dd2d624e664189",
+          "nofib/fulsom": "1210322c48f6222eb4f24bca1b92a2e8a8af2ef88dc90893644ed9dd9821ba76",
+          "nofib/gcd": "8fab34c228b5f2aa1734ddebb26eaeb247299c6fe05015591e54dc7d0c703e46",
+          "nofib/gen_regexps": "549cb45f18f22751eb34bfcda613d1c0e5ae66084c956d0d4b0c6e6b6c853a52",
+          "nofib/gg": "efa39ebd6bbfb176ce9e760def5fcd0536983c2e8365413d03a76174fc40aaaf",
+          "nofib/grep": "f8285a91593739e3d653088f6d69fdf5634c1031eb05008726d81cff9130dbb5",
+          "nofib/hartel/comp_lab_zift": "30e2ee865ea59189df01ed3ca576daff1fe0e9d929ca4481410d2d4c12228ed1",
+          "nofib/hartel/event": "053b0fb2ec9c54be26e6e2597a7e02cf3f75e891903dfd764a7b45dc3c855926",
+          "nofib/hartel/genfft": "9aa7d4b72e30bab54a3c5b1bd4859d504ea3b079ff8bd14c75071d8d3b504368",
+          "nofib/hartel/ida": "e6a429791f67efee1c633cd690c096a780defc05bd40255b1140eb0b9b457d9f",
+          "nofib/hartel/listcompr": "ffc0601269bef8572b60ccfb20744891042e9794551f15e33a6f5f6f09fe00ef",
+          "nofib/hartel/listcopy": "8f75329aaf52dfd05d246028b0bb2329b5d016c09c5dfa05d7f3d130168dd7ee",
+          "nofib/hartel/nucleic2": "03627961acfeaf5568669ee38b31e6595071696cb3555f06b562e2a01b54bb46",
+          "nofib/hartel/parstof": "fd952dc85a31b26c91e84d490e1e54a16678161718e77a58d394e4fe75919a1c",
+          "nofib/hartel/solid": "e2813626dfdc5a7debf4b1591439f7f97f704ac68b988176ccf098376407ac4a",
+          "nofib/hartel/transform": "e8dbb6be97142ea41df0cb6857ea2206b6e2966526bb5a01430a4ffa6f22cc38",
+          "nofib/hartel/typecheck": "7cda0b73ba3a82d16920a4bcdb9294c987e3bb78f9e74187321ddf838eb9f7de",
+          "nofib/hartel/wang": "08f6b60e84ad12f0238e1f0518986b535930532f839604eb53c6b1f237c64054",
+          "nofib/hartel/wave4main": "ca80aaaec1abd2e952079ed124741b4b82b0f3a0ffa132e0f3031e91e0c6ce3c",
+          "nofib/hidden": "59e9b04c0729fda65f238afea1a4ad39604236c513d22efa6257524fa46a99a7",
+          "nofib/infer": "cb349b1e3f9e49c1175eadc96676c9a140e46876a80e0f986d90d277b872b2db",
+          "nofib/integer": "ab7a51ff34b7a2146de18a85613db4b61ddab6802a1662d811905bfec074243f",
+          "nofib/integrate": "a95dfaadc546bd6c52064737b60f106d9608ad0a6fb54def3308be3500da3b06",
+          "nofib/kahan": "c8cc113aaf404e476d2e694b2d594c195232a6a708987c02bdc966727233c719",
+          "nofib/knights": "1457c530d4a1ea15c5ef5b1fe1c7cce4b84fe900c3e4a1e16b16465e7fb91c61",
+          "nofib/lcss": "ff31b3633f500b4f4425ae07cc595401b3970c887a145e99958e64aeb3b2502c",
+          "nofib/life": "dead4fa21f8e779ef5ff8fe7d0a988830bd759dfc463b102d0481e575bc7e409",
+          "nofib/lift": "3367588b682380bfba91359191001be832d59e364d66b8dae1e12d0d5169c63f",
+          "nofib/maillist": "c061399c5c43fcffa4df8bf57e898c22e995ea1e924cb16f855a56c2fb1ba17c",
+          "nofib/mandel2": "18a845d9ec3d388d9f6c213881141cfcc0bfc072454c09bb2ec02357e0023d9a",
+          "nofib/minimax": "00f62e2653f981dd1c0ce0ae1e788a075c6f037458a854193e0de854d09710cf",
+          "nofib/mkhprog": "f83bf9ce4fe0a1dbaa86170e70f01fbe0f0d411ca08e875d52b7beb1f56d07cb",
+          "nofib/multiplier": "6aa2096933c3a0e6fe0d4fefa6f806f6cf68a5b7e23c2ae2818148e0d0e2839c",
+          "nofib/paraffins": "b9fc6f8fb97cae1f4b18d1e8c26769d343b89831f269f989a90a38382deed601",
+          "nofib/pic": "174fe092e9445616b0cb3a6005055b9e6d273304418265bcf27e7a5a94d35b74",
+          "nofib/power": "caca253c97c290daa649dddabf66737336d6ee6a7b2046b9a6e2b8616728cab9",
+          "nofib/pretty": "83d25c47555eb45950670a5b30d9ce51ff45c946ffd02d071509e5affa7e1428",
+          "nofib/primes": "fd3edbf54b7c8bfbf2f0483973c2adcfeb17371005edc00366c7930e71fbd496",
+          "nofib/prolog": "7ad97b27371799ffb6c818e84ab2eed3d1003179b696d7beeb79a274013f0d88",
+          "nofib/puzzle": "4c642ffc17d90987abb6ca5e0e6b0c76c5e8843d3a6ab5e6c061eeae9837cad2",
+          "nofib/queens": "13c5bdeb16e0a890393005b27022d8b78cdebff684ebb1bde6f8892f88bd88ac",
+          "nofib/reptile": "55834eb8482370c4c4c04b2434bcbc96fbce604aa9be706da0fb190fb157a7f2",
+          "nofib/reverse-complement": "2b1070206adf591d04e9047ff371c2fc400372c7fe59d7ac3ef66380bbeb960d",
+          "nofib/rewrite": "b67830376321ad78fd3d9feb3a6fd0ef041abe26f81b2d89805292ff7e7e5289",
+          "nofib/rfib": "b705751d49e92662960ac7fa5b7b7cd78f9e3fedc5bdabf5d6d0d8652c83b7a6",
+          "nofib/rsa": "ca1ed28c76849b7966a94f0686e127f34385d8c24721c781491cbf563f986b70",
+          "nofib/scc": "e786d772e6b522b3b60a823a0ee37fc3c53fb908393f19fad1a3a45e06e12282",
+          "nofib/sorting": "06dc786284bb0a4f7f44e9ea35683569d4505ef27c9afc2dbbda4a92e6e793fa",
+          "nofib/tak": "c461641224ea7480491e324a00dffb2c4449a7f7acee65d03876e86ccc3f720a",
+          "nofib/treejoin": "f992836460086634347ccea38f0be727806955d76cbfe65d162411205a112d2f",
+          "nofib/veritas": "ba32ced90b40f6be3dbe30c29ab1663a6341765f1499f5e9ddff58ee00c33b37",
+          "nofib/wheel-sieve1": "e3dbb2ebac83ce9614634d9dca5491fec32e77e0ba6a4d8338d18193c670703d",
+          "nofib/wheel-sieve2": "e3825f16b9625063ed87086dc03b2a7971714da3d00a50d0a1bb87af2b61cc75",
+          "nofib/x2n1": "b7879d65c66dbf14093804c67f876fd4952d5003591d45d5f881153adaed990a",
+          "nqueens:default": "2d9b78b44a7df6e798b32f8a8fc0df2a2c82eb20fdf388f161ac800999719e9b",
+          "primes:default": "adc61235d6261047e1bee7a80a11666311aa078d46c7ce3947910da54bf1c424",
+          "rb-tree-map:default": "f5af2044933482e73e443fe60ece5dd8699d614bbf3b2f30e0dc81c464500857",
+          "rfib:default": "eaf442f046538efd245fbe7307fe602a73b6cf6b0dc39b4ab3fef9f8de86a339",
+          "self-compile-hello:backend": "7b29b5dccd361478f377043885c40030f9f063874c586c96aa245ee3038ffc35",
+          "self-compile-hello:source_composite": "7b29b5dccd361478f377043885c40030f9f063874c586c96aa245ee3038ffc35",
+          "stm-contended-bank:default": "5a04625ba845cd6e9c9d83b845adf3659fa18e45cccf539fa4f1ca969e54d67b",
+          "tail-sum:int64": "b783312593c1859968eb86ef9a1d4740e990df0013266b40e5f84947684ebec9",
+          "tail-sum:integer-tail": "b783312593c1859968eb86ef9a1d4740e990df0013266b40e5f84947684ebec9",
+          "tak:default": "5155a06c5cdd252515554c05805b27ceda92d704b788e6e08c7b3e2fa472cdb8",
+          "thread-enumerate:default": "68ee707fd4ff2a3157941bdb75ec077eea284fdc350eed10f9eb4c52efc6523e",
+          "thread-ring:default": "19f79819f850cc9fe3f985e5c66f1dc691fae3b8f0f5442cc43d80095d111247",
+          "thunk-sieve:default": "cd6a64b694016ce0fc1c3872d9a9a82cc991950c5f5af7beef1a4a140cee52b3",
+          "wheel-sieve1:default": "a8e64d8eea16ec16189b0ad06ec9f360c84a38c65578324e9488379d826f4728",
+          "word-bitops:direct": "b64b9a740dd37bf834115550d63790fc54b9cab06ca29a013fd3c6b1770b12aa",
+          "word-bitops:wrapper": "b64b9a740dd37bf834115550d63790fc54b9cab06ca29a013fd3c6b1770b12aa"
+        }
       },
       "host": "aarch64-darwin-3",
       "ncpu": 8,
-      "max_loadavg_1m": 3.37353515625,
+      "max_loadavg_1m": 4.521484375,
       "noisy_host": false,
       "suite_summary": {
         "paired_cells": 31,
@@ -143055,6 +143307,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 70.83992050499943,
+          "graalvm_warm_ms": 952.6524597722222,
+          "graalvm_warm_native_ms": 13.436044444444446,
           "graalvm_cold_ratio": 70.42061908721436,
           "graalvm_cold_ms": 20452.36504698071,
           "graalvm_cold_native_ms": 290.43148600626347
@@ -143080,6 +143335,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 15.614742272219573,
+          "graalvm_warm_ms": 15.908978,
+          "graalvm_warm_native_ms": 1.0567222222222223,
           "graalvm_cold_ratio": 43.46988282249192,
           "graalvm_cold_ms": 1605.5450852553556,
           "graalvm_cold_native_ms": 36.93465408709648
@@ -143105,6 +143363,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 45.566683375769024,
+          "graalvm_warm_ms": 271.29151645555555,
+          "graalvm_warm_native_ms": 5.953555555555556,
           "graalvm_cold_ratio": 57.69530961823683,
           "graalvm_cold_ms": 8219.402244095681,
           "graalvm_cold_native_ms": 142.46222610611687
@@ -143130,6 +143391,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 548.3911949778158,
+          "graalvm_warm_ms": 3.6573393611111116,
+          "graalvm_warm_native_ms": 0.0067555555555555554,
           "graalvm_cold_ratio": 57.76476378145023,
           "graalvm_cold_ms": 1312.6074301153287,
           "graalvm_cold_native_ms": 22.723323773667794
@@ -143155,6 +143419,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 32.27193966635463,
+          "graalvm_warm_ms": 37.2254134,
+          "graalvm_warm_native_ms": 1.1522444444444442,
           "graalvm_cold_ratio": 995.7004091861055,
           "graalvm_cold_ms": 67475.78875565018,
           "graalvm_cold_native_ms": 67.76715981346788
@@ -143180,6 +143447,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 666.5636359077781,
+          "graalvm_warm_ms": 10.67521431111111,
+          "graalvm_warm_native_ms": 0.017511111111111113,
           "graalvm_cold_ratio": 65.0659023204081,
           "graalvm_cold_ms": 1478.3815983313943,
           "graalvm_cold_native_ms": 22.72129557277649
@@ -143205,6 +143475,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 64.9738346560846,
+          "graalvm_warm_ms": 1422.9664833722222,
+          "graalvm_warm_native_ms": 21.886133333333333,
           "graalvm_cold_ratio": 60.97666770611976,
           "graalvm_cold_ms": 27953.470852761035,
           "graalvm_cold_native_ms": 458.42896806831425
@@ -143230,6 +143503,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 66.27920837977607,
+          "graalvm_warm_ms": 1456.039616211111,
+          "graalvm_warm_native_ms": 21.93326666666667,
           "graalvm_cold_ratio": 60.9189222115987,
           "graalvm_cold_ms": 27890.664802598814,
           "graalvm_cold_native_ms": 457.8325385620263
@@ -143255,6 +143531,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 65.26158115931712,
+          "graalvm_warm_ms": 1427.6849963166667,
+          "graalvm_warm_native_ms": 21.82881111111111,
           "graalvm_cold_ratio": 61.052377142085334,
           "graalvm_cold_ms": 28027.424609938374,
           "graalvm_cold_native_ms": 459.07179903431
@@ -143280,6 +143559,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 64.86144159636703,
+          "graalvm_warm_ms": 1424.7614446277778,
+          "graalvm_warm_native_ms": 21.940655555555555,
           "graalvm_cold_ratio": 61.53008837315232,
           "graalvm_cold_ms": 28188.757319629418,
           "graalvm_cold_native_ms": 458.1296413663057
@@ -143305,6 +143587,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 62.407431034435575,
+          "graalvm_warm_ms": 635.7495541833333,
+          "graalvm_warm_native_ms": 10.18338888888889,
           "graalvm_cold_ratio": 67.84619918961918,
           "graalvm_cold_ms": 15742.646143831103,
           "graalvm_cold_native_ms": 232.0343118976048
@@ -143330,6 +143615,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 4.653362842781618,
+          "graalvm_warm_ms": 15.262474061111114,
+          "graalvm_warm_native_ms": 3.2851,
           "graalvm_cold_ratio": 19.141964559890283,
           "graalvm_cold_ms": 1584.1377276631888,
           "graalvm_cold_native_ms": 82.7573221498155
@@ -143355,9 +143643,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
-          "graalvm_cold_ratio": 51.52490695980085,
-          "graalvm_cold_ms": 1170.6106486826866,
-          "graalvm_cold_native_ms": 22.719316108537196
+          "graalvm_cold_ratio": 51.571664378273574,
+          "graalvm_cold_ms": 1171.376779769234,
+          "graalvm_cold_native_ms": 22.71357331377343
         },
         "fib:default": {
           "native_warm_ms": 1.0061944444444444,
@@ -143380,6 +143668,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 9.641378526220294,
+          "graalvm_warm_ms": 10.210329622222222,
+          "graalvm_warm_native_ms": 1.023122222222222,
           "graalvm_cold_ratio": 36.619778051748106,
           "graalvm_cold_ms": 1381.935323076558,
           "graalvm_cold_native_ms": 37.73740302641148
@@ -143405,6 +143696,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 31.065724712008095,
+          "graalvm_warm_ms": 10.623905766666667,
+          "graalvm_warm_native_ms": 0.34859444444444443,
           "graalvm_cold_ratio": 64.13638308393851,
           "graalvm_cold_ms": 1452.8326681343592,
           "graalvm_cold_native_ms": 22.65223884285716
@@ -143430,6 +143724,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 40.268164049159104,
+          "graalvm_warm_ms": 12.823500450000001,
+          "graalvm_warm_native_ms": 0.3334111111111111,
           "graalvm_cold_ratio": 72.26445937126813,
           "graalvm_cold_ms": 1640.7095550694903,
           "graalvm_cold_native_ms": 22.70423897645353
@@ -143455,6 +143752,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 97.56650551077699,
+          "graalvm_warm_ms": 121.99535319444443,
+          "graalvm_warm_native_ms": 1.2693055555555557,
           "graalvm_cold_ratio": 108.79959155872409,
           "graalvm_cold_ms": 4525.0801626013,
           "graalvm_cold_native_ms": 41.59096645283714
@@ -143480,6 +143780,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 13.196569825885916,
+          "graalvm_warm_ms": 9.845399494444445,
+          "graalvm_warm_native_ms": 0.7747444444444445,
           "graalvm_cold_ratio": 39.73022259584996,
           "graalvm_cold_ms": 1493.1794206741088,
           "graalvm_cold_native_ms": 37.582961360757075
@@ -143505,6 +143808,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 17.250988330909156,
+          "graalvm_warm_ms": 130.82195648333334,
+          "graalvm_warm_native_ms": 7.582761111111111,
           "graalvm_cold_ratio": 22.671125264751215,
           "graalvm_cold_ms": 3913.5324160685277,
           "graalvm_cold_native_ms": 172.6218866671455
@@ -143530,6 +143836,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 22.008836420505137,
+          "graalvm_warm_ms": 10.930951422222222,
+          "graalvm_warm_native_ms": 0.5259055555555556,
           "graalvm_cold_ratio": 49.69427126335444,
           "graalvm_cold_ms": 1455.0271503618771,
           "graalvm_cold_native_ms": 29.279575157687045
@@ -143555,6 +143864,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 23.088468591994555,
+          "graalvm_warm_ms": 74.89699636666666,
+          "graalvm_warm_native_ms": 3.2445555555555554,
           "graalvm_cold_ratio": 41.14150737035281,
           "graalvm_cold_ms": 3478.082262727252,
           "graalvm_cold_native_ms": 84.53949514824085
@@ -143580,6 +143892,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 9.636393025354486,
+          "graalvm_warm_ms": 1.1607636833333332,
+          "graalvm_warm_native_ms": 0.12968333333333332,
           "graalvm_cold_ratio": 53.98056287926569,
           "graalvm_cold_ms": 1225.7584633437677,
           "graalvm_cold_native_ms": 22.707404257442192
@@ -143605,9 +143920,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
-          "graalvm_cold_ratio": 50.35465465282989,
-          "graalvm_cold_ms": 1163.2798963125128,
-          "graalvm_cold_native_ms": 23.10173516892816
+          "graalvm_cold_ratio": 51.23675857151849,
+          "graalvm_cold_ms": 1164.0421485323875,
+          "graalvm_cold_native_ms": 22.71888739619551
         },
         "self-compile-hello:source_composite": {
           "native_warm_ms": null,
@@ -143630,9 +143945,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
-          "graalvm_cold_ratio": 51.20365395301329,
-          "graalvm_cold_ms": 1162.766499762322,
-          "graalvm_cold_native_ms": 22.708662565943552
+          "graalvm_cold_ratio": 51.22320961179315,
+          "graalvm_cold_ms": 1163.4535545615104,
+          "graalvm_cold_native_ms": 22.71340596145795
         },
         "stm-contended-bank:default": {
           "native_warm_ms": 0.3695888888888889,
@@ -143655,6 +143970,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 26.08361778015421,
+          "graalvm_warm_ms": 9.470972427777777,
+          "graalvm_warm_native_ms": 0.38255,
           "graalvm_cold_ratio": 62.44393832840337,
           "graalvm_cold_ms": 1417.0192915952853,
           "graalvm_cold_native_ms": 22.692663684070247
@@ -143680,6 +143998,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 12.656849368145272,
+          "graalvm_warm_ms": 45.02556477222222,
+          "graalvm_warm_native_ms": 3.5593333333333335,
           "graalvm_cold_ratio": 22.123085537248496,
           "graalvm_cold_ms": 2156.0614187861415,
           "graalvm_cold_native_ms": 97.45753661513399
@@ -143705,6 +144026,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 30.408893389376427,
+          "graalvm_warm_ms": 268.0916828555556,
+          "graalvm_warm_native_ms": 8.775533333333334,
           "graalvm_cold_ratio": 34.80093958419702,
           "graalvm_cold_ms": 7023.890890925213,
           "graalvm_cold_native_ms": 201.8304958097948
@@ -143730,6 +144054,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 21.73555964342382,
+          "graalvm_warm_ms": 2.2603682388888893,
+          "graalvm_warm_native_ms": 0.11426666666666667,
           "graalvm_cold_ratio": 55.54915556367841,
           "graalvm_cold_ms": 1252.4937731659516,
           "graalvm_cold_native_ms": 22.547485384006627
@@ -143755,6 +144082,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 10.6064630491554,
+          "graalvm_warm_ms": 187.12763864444446,
+          "graalvm_warm_native_ms": 17.64282777777778,
           "graalvm_cold_ratio": 15.149184663521421,
           "graalvm_cold_ms": 5170.632058814265,
           "graalvm_cold_native_ms": 341.3142141745042
@@ -143780,6 +144110,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 19.29105335879238,
+          "graalvm_warm_ms": 52.408505794444444,
+          "graalvm_warm_native_ms": 2.7260166666666663,
           "graalvm_cold_ratio": 36.97661082420318,
           "graalvm_cold_ms": 2557.4442693098617,
           "graalvm_cold_native_ms": 69.16383660656862
@@ -143805,6 +144138,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 18.08031473764503,
+          "graalvm_warm_ms": 25.40482845555556,
+          "graalvm_warm_native_ms": 1.4124,
           "graalvm_cold_ratio": 35.37380382475105,
           "graalvm_cold_ms": 1814.5043768950588,
           "graalvm_cold_native_ms": 51.29514444882659
@@ -143830,6 +144166,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 16.227038391457913,
+          "graalvm_warm_ms": 60.14029397222222,
+          "graalvm_warm_native_ms": 3.7060833333333334,
           "graalvm_cold_ratio": 17.085386736736396,
           "graalvm_cold_ms": 4258.500159373364,
           "graalvm_cold_native_ms": 249.24809868171596
@@ -143855,6 +144194,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 25.116325239023592,
+          "graalvm_warm_ms": 426.87441801111106,
+          "graalvm_warm_native_ms": 16.8107,
           "graalvm_cold_ratio": 29.510301105187484,
           "graalvm_cold_ms": 10459.662719455964,
           "graalvm_cold_native_ms": 354.44107066793924
@@ -143880,6 +144222,9 @@
           "spec_successes": null,
           "spec_aborts": null,
           "sp_single_fiber_unbounded": null,
+          "graalvm_warm_ratio": 24.764129187360123,
+          "graalvm_warm_ms": 745.7977423055555,
+          "graalvm_warm_native_ms": 29.917855555555555,
           "graalvm_cold_ratio": 25.505716321731303,
           "graalvm_cold_ms": 15902.443720233396,
           "graalvm_cold_native_ms": 623.4854775156549
@@ -143892,22 +144237,22 @@
         "note": "compiler self-performance not yet recorded (no type=\"compile\" telemetry ingested; cold-e2e Tier-4 startup ratios are runtime measurements, never a compiler substitute)"
       },
       "graalvm_warm": {
-        "paired_cells": 0,
-        "resolved_cells": 0,
+        "paired_cells": 31,
+        "resolved_cells": 31,
         "total_cells": 39,
-        "geomean_ratio": null,
-        "log10_geomean_ratio": null,
-        "median_ratio": null,
-        "min_ratio": null,
-        "max_ratio": null
+        "geomean_ratio": 31.68593294656428,
+        "log10_geomean_ratio": 1.500866498823728,
+        "median_ratio": 25.116325239023592,
+        "min_ratio": 4.653362842781618,
+        "max_ratio": 666.5636359077781
       },
       "graalvm_cold": {
         "paired_cells": 34,
         "resolved_cells": 34,
         "total_cells": 39,
-        "geomean_ratio": 48.44471744025232,
-        "log10_geomean_ratio": 1.6852464271736418,
-        "median_ratio": 51.36428045640707,
+        "geomean_ratio": 48.471305297769604,
+        "log10_geomean_ratio": 1.6854847151216787,
+        "median_ratio": 51.40421147489603,
         "min_ratio": 15.149184663521421,
         "max_ratio": 995.7004091861055
       },

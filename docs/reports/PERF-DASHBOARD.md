@@ -72,7 +72,7 @@ _All ratio axes are `log10(Target/Native)`: parity `1x` is `0.0`, `10x` is `1.0`
 | `2026-12-06-post-9ed229a39-s65` | 2026-12-05T23:50:48Z | `9ed229a39` | Snapshot #65 (B136+last-piece, 5 Targets d3+d4) | 36 | 1.36x | 0.135 | 10.9x |
 | `2026-12-06-post-8468f4175-s66` | 2026-12-06T07:45:12Z | `8468f4175` | Snapshot #66 (B144+B3, Temurin d3 + Graal d4) | 36 | 1.42x | 0.153 | 11.1x |
 | `2026-12-11-post-3aeaa4664-s67` | 2026-12-11T13:08:39Z | `3aeaa4664` | Snapshot #67 (W285 pureRec+UTF8+Xmx4g, Temurin d3 + Graal d4) | 38 | 1.76x | 0.247 | 12.2x |
-| `2026-12-15-post-839e2c15a-s68` | 2026-12-15T05:24:46Z | `839e2c15a` | Snapshot #68 (Post-Goal-0037 unified exe:ghc 9.14.1 baseline, Temurin d3 23.26x warm + NoFib d5 31.51x + Graal cold d4 48.44x) | 31 | 23.3x | 1.367 | 38.9x |
+| `2026-12-15-post-839e2c15a-s68` | 2026-12-15T06:49:26Z | `839e2c15a` | Snapshot #68 (unified exe:ghc 9.14.1, Temurin d3, Graal d4, NoFib fast d5, paired results only) | 31 | 23.3x | 1.367 | 38.9x |
 <details>
 <summary><strong>Host provenance</strong> (62 snapshots)</summary>
 
@@ -139,7 +139,7 @@ _All ratio axes are `log10(Target/Native)`: parity `1x` is `0.0`, `10x` is `1.0`
 - `2026-12-06-post-9ed229a39-s65`: host `aarch64-darwin-3`, ncpu=8, max_loadavg_1m=4.96
 - `2026-12-06-post-8468f4175-s66`: host `aarch64-darwin-3`, ncpu=8, max_loadavg_1m=27.27, **[NOISY-HOST]**
 - `2026-12-11-post-3aeaa4664-s67`: host `aarch64-darwin-3`, ncpu=8, max_loadavg_1m=3.86
-- `2026-12-15-post-839e2c15a-s68`: host `aarch64-darwin-3`, ncpu=8, max_loadavg_1m=3.37
+- `2026-12-15-post-839e2c15a-s68`: host `aarch64-darwin-3`, ncpu=8, max_loadavg_1m=4.52
 
 </details>
 
@@ -155,7 +155,7 @@ xychart-beta
     line [1.603, 1.428, 1.572, 1.521, 1.548, 1.284, 1.302, 1.248, 1.255, 1.296, 1.165, 1.181, 1.077, 1.257, 1.259, 1.209, 1.202, 1.219, 1.207, 1.178, 1.195, 1.088, 1.088, 1.086, 1.088, 1.092, 1.089, 1.087, 1.091, 1.096, 1.061, 1.023, 0.921, 0.925, 0.931, 0.901, 0.935, 0.932, 0.927, 0.926, 0.918, 0.911, 0.902, 0.897, 0.871, 0.861, 0.847, 0.796, 0.787, 0.794, 0.776, 1.056, 1.045, 1.044, 1.045, 0.949, 0.984, 1.133, 1.345, 1.046, 1.048, 1.048, 1.043, 1.038, 1.047, 1.086, 1.590]
 ```
 _Lines in order: 1=Temurin 25 warm, 2=Temurin 25 cold._
-_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `2.68x` (`log10 +0.428`, 38/37 warm-eligible (+4 cold-only) @ `2026-12-11-post-3aeaa4664-s67`); GraalVM 25 cold `48.4x` (`log10 +1.685`, 34/39 benchmarks @ `2026-12-15-post-839e2c15a-s68`); CoreCLR 10 warm `3.37x` (`log10 +0.528`, 11/53 warm-eligible (+4 cold-only) @ `2026-12-06-post-9ed229a39-s65`); LLVM Phase B warm `1.49x` (`log10 +0.172`, 28/53 warm-eligible (+4 cold-only) @ `2026-12-06-post-9ed229a39-s65`); Wasmtime 47 warm `0.88x` (`log10 -0.054`, 5/53 warm-eligible (+4 cold-only) @ `2026-12-06-post-9ed229a39-s65`)._
+_Additional multi-backend longitudinal points (plotted on the interactive SVG trend chart): GraalVM 25 warm `31.7x` (`log10 +1.501`, 31/35 warm-eligible (+4 cold-only) @ `2026-12-15-post-839e2c15a-s68`); GraalVM 25 cold `48.5x` (`log10 +1.685`, 34/39 benchmarks @ `2026-12-15-post-839e2c15a-s68`); CoreCLR 10 warm `3.37x` (`log10 +0.528`, 11/53 warm-eligible (+4 cold-only) @ `2026-12-06-post-9ed229a39-s65`); LLVM Phase B warm `1.49x` (`log10 +0.172`, 28/53 warm-eligible (+4 cold-only) @ `2026-12-06-post-9ed229a39-s65`); Wasmtime 47 warm `0.88x` (`log10 -0.054`, 5/53 warm-eligible (+4 cold-only) @ `2026-12-06-post-9ed229a39-s65`)._
 
 ## 1b · NoFib speed geomeans (`fast` / `norm` / `slow`)
 
@@ -255,7 +255,7 @@ _High-level compiler & RTS optimizations per wave, with that wave's ingested war
 | `2026-12-06-post-9ed229a39-s65` | `9ed229a39` | 1.36x | 10.9x | 21.2x | 10.9x | 6.83x (last: `2026-12-01-post-865aa0f49-w94z`) | Snapshot #65 (B136+last-piece, 5 Targets d3+d4) |
 | `2026-12-06-post-8468f4175-s66` | `8468f4175` | 1.42x | 11.1x | n/a | 10.9x (last: `2026-12-06-post-9ed229a39-s65`) | 6.83x (last: `2026-12-01-post-865aa0f49-w94z`) | Snapshot #66 (B144+B3, Temurin d3 + Graal d4) |
 | `2026-12-11-post-3aeaa4664-s67` | `3aeaa4664` | 1.76x | 12.2x | n/a | 10.9x (last: `2026-12-06-post-9ed229a39-s65`) | 6.83x (last: `2026-12-01-post-865aa0f49-w94z`) | Snapshot #67 (W285 pureRec+UTF8+Xmx4g, Temurin d3 + Graal d4) |
-| `2026-12-15-post-839e2c15a-s68` | `839e2c15a` | 23.3x | 38.9x | 31.5x | 10.9x (last: `2026-12-06-post-9ed229a39-s65`) | 6.83x (last: `2026-12-01-post-865aa0f49-w94z`) | Snapshot #68 (Post-Goal-0037 unified exe:ghc 9.14.1 baseline, Temurin d3 23.26x warm + NoFib d5 31.51x + Graal cold d4 48.44x) |
+| `2026-12-15-post-839e2c15a-s68` | `839e2c15a` | 23.3x | 38.9x | 31.5x | 10.9x (last: `2026-12-06-post-9ed229a39-s65`) | 6.83x (last: `2026-12-01-post-865aa0f49-w94z`) | Snapshot #68 (unified exe:ghc 9.14.1, Temurin d3, Graal d4, NoFib fast d5, paired results only) |
 
 _Waves: baseline, wave-2, wave-3, wave-4, wave-5, wave-5b, wave-6, wave-7, wave-8, wave-9, wave-10, wave-11, wave-12, wave-13, wave-14, wave-15, wave-16, wave-17, wave-18, wave-19, wave-20, wave-21, wave-25, wave-26b, wave-27, wave-22a, wave-21b, wave-28, wave-26a, wave-24, wave-28d, wave-29, wave-28c, wave-30, wave-31, wave-32, wave-33, wave-33c, wave-33d, wave-34a, wave-34b, wave-34d, wave-34k, wave-29s, wave-35d, wave-35h, wave-35i, wave-36, wave-37, wave-38, wave-39, wave-40, wave-43, wave-44, 2026-11-30-post-w34z-darwin4, 2026-11-30-post-d7fc4af90-w94, 2026-12-01-post-865aa0f49-w94z, 2026-12-02-post-527db397b-w94z, 2026-12-03-post-e2943daad-w94z, 2026-12-04-post-7127e0f8e-w94z, 2026-12-04-post-07dac20b8-w94z, 2026-12-04-post-02136cf07-b100, 2026-12-06-post-75cd26010-b126, 2026-12-06-post-9ed229a39-s65, 2026-12-06-post-8468f4175-s66, 2026-12-11-post-3aeaa4664-s67, 2026-12-15-post-839e2c15a-s68._
 
@@ -585,17 +585,17 @@ Each backend's geomean over the exact intersection of 5 cells resolved on every 
 | Wasmtime 47 | 0.88x | 0.88x | 5 | 5 |
 | NativeAOT | n/a (pending canonical .hs compile — INV-TEST-004) | n/a (pending canonical .hs compile — INV-TEST-004) | 0 | 0 |
 
-Commit cohort: mixed-commit carry-forward (Temurin 25/GraalVM 25 @ 839e2c15a · GraalVM 25 @ 3aeaa4664 · CLR (.NET 10)/LLVM BC/WasmGC @ 9ed229a39).
+Commit cohort: mixed-commit carry-forward (Temurin 25/GraalVM 25 @ 839e2c15a · CLR (.NET 10)/LLVM BC/WasmGC @ 9ed229a39).
 
 ### Category spider (per-category geomean vs native)
 
 | Category | Temurin 25 | GraalVM 25 | CoreCLR 10 | LLVM Phase B | Wasmtime 47 |
 | --- | --- | --- | --- | --- | --- |
-| Arith & Bignum | 26.4x (15/15) | 2.20x (13/15) | 0.37x (6/15) | 2.36x (14/15) | 0.88x (5/15) |
-| Strings & Arrays | 37.0x (5/5) | 0.70x (5/5) | 47.4x (5/5) | 1.28x (5/5) | n/a |
-| Higher-Order & Laziness | 17.7x (4/4) | 2.67x (4/4) | n/a | 1.54x (4/4) | n/a |
-| Concurrency & STM | 11.0x (5/5) | 6.06x (5/5) | n/a | n/a | n/a |
-| Cold Startup | 101x (4/4) | 107x (4/4) | n/a | n/a | n/a |
+| Arith & Bignum | 26.4x (15/15) | 31.7x (15/15) | 0.37x (6/15) | 2.36x (14/15) | 0.88x (5/15) |
+| Strings & Arrays | 37.0x (5/5) | 66.4x (5/5) | 47.4x (5/5) | 1.28x (5/5) | n/a |
+| Higher-Order & Laziness | 17.7x (4/4) | 26.6x (4/4) | n/a | 1.54x (4/4) | n/a |
+| Concurrency & STM | 11.0x (5/5) | 16.2x (5/5) | n/a | n/a | n/a |
+| Cold Startup | 101x (4/4) | 108x (4/4) | n/a | n/a | n/a |
 | NoFib | 31.5x (79/118) | 25.2x (116/118) | n/a | n/a | n/a |
 
 ### Coverage accounting (Why N < M)
@@ -603,7 +603,7 @@ Commit cohort: mixed-commit carry-forward (Temurin 25/GraalVM 25 @ 839e2c15a · 
 Warm-eligible denominator: cold-only single-shot cells are excluded by design. Present cold-only: `bignum-arith-show:sentinel-t22671`, `compile-module-graph:default`, `self-compile-hello:backend`, `self-compile-hello:source_composite`. Snapshot-absent cold-only: none.
 
 - Temurin 25: 30/30 warm-eligible
-- GraalVM 25: 37/37 warm-eligible
+- GraalVM 25: 30/30 warm-eligible
 - CoreCLR 10: 11/53 warm-eligible; timeout (3): `atomic-primops-cas:default`, `mvar-pingpong:default`, `thread-ring:default`; compile-fail (20): `alex-happy-parsec-frontends:parsec`, `alex-happy-parsec-frontends:table-driven`, `binary-protocol-codec:default`, `carry-overflow:default`, `higher-order-pap:fusion`, `higher-order-pap:opaque-pap`, `huffman-codec-roundtrip:default`, `lsm-sorted-run-merge:heap-merge`, `lsm-sorted-run-merge:two-way`, `mtl-service-pipeline:default`, `nqueens:default`, `rb-tree-map:default`, `self-codegen-corpus:default`, `stm-contended-bank:default`, `stm-orderbook-p99:default`, `tail-sum:integer-tail`, `text-utf8-pipeline:default`, `thunk-sieve:default`, `word-bitops:direct`, `word-bitops:wrapper`; unsupported-primop (19): `bernoulli:default`, `bignum-arith-show:arith`, `bignum-arith-show:show`, `bytestring-builder-binary:default`, `exception-catch-unwind:async`, `exception-catch-unwind:cancel-O0`, `exception-catch-unwind:sync`, `ffi-downcall-upcall:callback`, `ffi-downcall-upcall:foreignptr-finalize`, `ffi-downcall-upcall:safe-downcall`, `ffi-downcall-upcall:unsafe-downcall`, `graph-shortest-path:bellman-ford`, `graph-shortest-path:dijkstra`, `incremental-ast-transform:const-fold`, `incremental-ast-transform:inline-let`, `integer-divmod:default`, `json-parse-render:default`, `thread-enumerate:default`, `wheel-sieve1:default`
 - LLVM Phase B: 27/53 warm-eligible; timeout (1): `bytestring-builder-binary:default`; compile-fail (14): `alex-happy-parsec-frontends:parsec`, `alex-happy-parsec-frontends:table-driven`, `bignum-arith-show:arith`, `binary-protocol-codec:default`, `ffi-downcall-upcall:callback`, `huffman-codec-roundtrip:default`, `lsm-sorted-run-merge:heap-merge`, `lsm-sorted-run-merge:two-way`, `mtl-service-pipeline:default`, `mvar-pingpong:default`, `self-codegen-corpus:default`, `stm-orderbook-p99:default`, `text-utf8-pipeline:default`, `thread-ring:default`; unsupported-primop (11): `atomic-primops-cas:default`, `exception-catch-unwind:async`, `exception-catch-unwind:cancel-O0`, `exception-catch-unwind:sync`, `graph-shortest-path:bellman-ford`, `graph-shortest-path:dijkstra`, `incremental-ast-transform:const-fold`, `incremental-ast-transform:inline-let`, `json-parse-render:default`, `stm-contended-bank:default`, `thread-enumerate:default`
 - Wasmtime 47: 5/53 warm-eligible; compile-fail (12): `alex-happy-parsec-frontends:parsec`, `alex-happy-parsec-frontends:table-driven`, `binary-protocol-codec:default`, `huffman-codec-roundtrip:default`, `lsm-sorted-run-merge:heap-merge`, `lsm-sorted-run-merge:two-way`, `mtl-service-pipeline:default`, `self-codegen-corpus:default`, `stm-orderbook-p99:default`, `tail-sum:int64`, `tail-sum:integer-tail`, `text-utf8-pipeline:default`; unsupported-primop (36): `addr-scan-copy:default`, `atomic-primops-cas:default`, `bernoulli:default`, `bignum-arith-show:arith`, `bignum-arith-show:show`, `bytearray-compare-copy:copy`, `bytearray-compare-copy:eq`, `bytearray-compare-copy:first-diff`, `bytearray-compare-copy:last-diff`, `bytestring-builder-binary:default`, `carry-overflow:default`, `exception-catch-unwind:async`, `exception-catch-unwind:cancel-O0`, `exception-catch-unwind:sync`, `ffi-downcall-upcall:callback`, `ffi-downcall-upcall:foreignptr-finalize`, `ffi-downcall-upcall:safe-downcall`, `ffi-downcall-upcall:unsafe-downcall`, `graph-shortest-path:bellman-ford`, `graph-shortest-path:dijkstra`, `higher-order-pap:fusion`, `higher-order-pap:opaque-pap`, `incremental-ast-transform:const-fold`, `incremental-ast-transform:inline-let`, `integer-divmod:default`, `json-parse-render:default`, `mvar-pingpong:default`, `nqueens:default`, `rb-tree-map:default`, `stm-contended-bank:default`, `thread-enumerate:default`, `thread-ring:default`, `thunk-sieve:default`, `wheel-sieve1:default`, `word-bitops:direct`, `word-bitops:wrapper`
@@ -810,108 +810,3 @@ _Standalone paired A/B runs (baseline flags off vs a single feature toggle on). 
 - Non-JVM backends (`CoreCLR 10`, `R2R`, `NativeAOT`, `LLVM Phase B`) ingest via `--ingest-clr-bench-json`, `--ingest-clr-aot-bench-json`, `--ingest-llvm-bench-json` with per-backend `runtime` tokens; partial subsets require `--allow-partial-backend-cells` (the JVM `--tier all` guardrail is unchanged).
 - Per-backend summaries (`clr_net10_warm`, `clr_net10_cold`, `clr_r2r_cold`, `clr_nativeaot_warm`, `clr_nativeaot_cold`, `llvm_phaseb_warm`) average only resolved cells; the head-to-head table re-averages every backend over the exact intersection of cells present on all of them.
 - `INV-TEST-004`: every non-JVM bench/NoFib ingest is gated on cryptographic same-source `.hs` provenance (`provenance_mode: canonical-hs-pipeline` with per-cell `canonical_source_sha256`, identical argv, byte-identical stdout, and a passing 2-seed canary). Hand-emitted synthetic kernel corpora (`*LiveWasiEmitter*`, `*LiveKernels*`, `*ExpandedCorpus*`, `*LiveBenchCorpus*`) are quarantined to `synthetic_kernel_archive` and render `n/a (pending canonical .hs compile — INV-TEST-004)` in the head-to-head table, never as comparable compiler ratios.
-
-<!-- PLATFORM-STRATIFICATION:START -->
-## Platform Stratification
-
-_Snapshots are grouped by canonical platform (`aarch64-darwin` vs `x86_64-linux`). Trendlines and deltas are computed strictly within one platform: an `x86_64-linux` snapshot never diffs against, and never overwrites, the `aarch64-darwin` latest._
-
-| Platform | Snapshots | Latest snapshot | Host | Warm geomean | Delta vs previous (same platform) |
-| --- | --- | --- | --- | --- | --- |
-| `aarch64-darwin` | 62 | `2026-12-15-post-839e2c15a-s68` | aarch64-darwin-3 | 23.264x | +1218.29% (log10 +1.120) `2026-12-11-post-3aeaa4664-s67` -> `2026-12-15-post-839e2c15a-s68` |
-| `unknown` | 5 | `2026-11-11-post-wave5` | None | 51.029x | +1.44% (log10 +0.006) `2026-11-11-post-wave4` -> `2026-11-11-post-wave5` |
-
-### Per-platform trendlines (warm geomean)
-
-- `aarch64-darwin` (62): `2026-11-12-post-wave5-darwin3`: 24.705x -> `2026-11-12-post-wave6-darwin3`: 24.715x -> `2026-11-12-post-wave7-darwin3`: 18.583x -> `2026-11-12-post-wave8-darwin3`: 16.465x -> `2026-11-12-post-wave9-darwin3`: 17.485x -> `2026-11-13-post-wave10-darwin3`: 12.502x -> `2026-11-13-post-wave11-darwin3`: 11.668x -> `2026-11-13-post-wave12-darwin3`: 14.959x -> `2026-11-13-post-wave13-darwin3`: 16.126x -> `2026-11-13-post-wave14-darwin3`: 15.626x -> `2026-11-13-post-wave15-darwin3`: 13.945x -> `2026-11-14-post-wave16-darwin3`: 12.377x -> `2026-11-14-post-wave17-darwin3`: 12.407x -> `2026-11-14-post-wave18-darwin3`: 12.743x -> `2026-11-14-post-wave19-darwin3`: 11.205x -> `2026-11-14-post-wave20-darwin4`: 11.250x -> `2026-11-15-post-wave21-darwin3`: 11.147x -> `2026-11-15-post-wave25-darwin3`: 11.143x -> `2026-11-15-post-wave26b-darwin3`: 11.169x -> `2026-11-15-post-wave27-darwin3`: 11.088x -> `2026-11-15-post-wave22a-darwin3`: 11.076x -> `2026-11-15-post-wave21-5-darwin3`: 11.022x -> `2026-11-15-post-wave28-darwin3`: 11.049x -> `2026-11-15-post-wave26a-darwin4`: 11.053x -> `2026-11-16-post-wave24-darwin3`: 9.450x -> `2026-11-17-post-wave28d-darwin3`: 7.722x -> `2026-11-17-post-wave29-darwin3`: 6.089x -> `2026-11-18-post-wave28c-darwin3`: 3.801x -> `2026-11-18-post-wave30-darwin3`: 3.769x -> `2026-11-18-post-wave31-darwin3`: 3.484x -> `2026-11-19-post-wave32-darwin3`: 2.746x -> `2026-11-19-post-wave33-darwin3`: 2.249x -> `2026-11-19-post-wave33c-darwin3`: 2.183x -> `2026-11-19-post-wave33d-darwin3`: 2.179x -> `2026-11-20-post-wave34a-darwin3`: 1.921x -> `2026-11-20-post-wave34b-darwin3`: 1.804x -> `2026-11-20-post-wave34d-darwin3`: 1.638x -> `2026-11-20-post-wave34k-darwin3`: 1.389x -> `2026-11-20-post-wave29s-darwin3`: 1.321x -> `2026-11-22-post-wave35d-darwin4`: 1.307x -> `2026-11-23-post-wave35h-darwin4`: 1.282x -> `2026-11-23-post-wave35i-darwin4`: 1.272x -> `2026-11-23-post-wave36-w29ag-darwin3`: 1.252x -> `2026-11-24-post-wave37-darwin4`: 1.280x -> `2026-11-24-post-wave38-darwin4`: 1.274x -> `2026-11-24-post-wave39-darwin4`: 1.177x -> `2026-11-25-post-wave40-darwin4`: 1.538x -> `2026-11-29-post-wave43-darwin3`: 1.461x -> `2026-11-30-post-wave44-darwin4`: 1.333x -> `2026-11-30-post-w34z-darwin4`: 1.401x -> `2026-11-30-post-d7fc4af90-w94`: 1.551x -> `2026-12-01-post-865aa0f49-w94z`: 1.483x -> `2026-12-02-post-527db397b-w94z`: 1.581x -> `2026-12-03-post-e2943daad-w94z`: 1.603x -> `2026-12-04-post-7127e0f8e-w94z`: 1.333x -> `2026-12-04-post-07dac20b8-w94z`: 1.357x -> `2026-12-04-post-02136cf07-b100`: 1.447x -> `2026-12-06-post-75cd26010-b126`: 1.478x -> `2026-12-06-post-9ed229a39-s65`: 1.363x -> `2026-12-06-post-8468f4175-s66`: 1.421x -> `2026-12-11-post-3aeaa4664-s67`: 1.765x -> `2026-12-15-post-839e2c15a-s68`: 23.264x
-- `unknown` (5): `2026-11-09-pre-wave1`: 67.889x -> `2026-11-10-post-wave2`: 56.778x -> `2026-11-10-post-wave3`: 48.344x -> `2026-11-11-post-wave4`: 50.304x -> `2026-11-11-post-wave5`: 51.029x
-
-### Provenance (INV-TEST-004)
-
-_Every snapshot is classified `verified` (canonical same-source `.hs` provenance), `legacy` (JVM-only historical data, never a canonical claim), `quarantined` (hand-emitted kernel markers: never head-to-head), or `refused` (unprovenanced live claim: the render fails closed)._
-
-Verdicts: `7` verified, `60` legacy, `0` quarantined, `0` refused.
-
-| Snapshot | Platform | Verdict | Detail |
-| --- | --- | --- | --- |
-| `2026-11-09-pre-wave1` | `unknown` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-10-post-wave2` | `unknown` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-10-post-wave3` | `unknown` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-11-post-wave4` | `unknown` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-11-post-wave5` | `unknown` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-12-post-wave5-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-12-post-wave6-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-12-post-wave7-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-12-post-wave8-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-12-post-wave9-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-13-post-wave10-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-13-post-wave11-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-13-post-wave12-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-13-post-wave13-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-13-post-wave14-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-13-post-wave15-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-14-post-wave16-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-14-post-wave17-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-14-post-wave18-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-14-post-wave19-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-14-post-wave20-darwin4` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-15-post-wave21-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-15-post-wave25-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-15-post-wave26b-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-15-post-wave27-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-15-post-wave22a-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-15-post-wave21-5-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-15-post-wave28-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-15-post-wave26a-darwin4` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-16-post-wave24-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-17-post-wave28d-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-17-post-wave29-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-18-post-wave28c-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-18-post-wave30-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-18-post-wave31-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-19-post-wave32-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-19-post-wave33-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-19-post-wave33c-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-19-post-wave33d-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-20-post-wave34a-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-20-post-wave34b-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-20-post-wave34d-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-20-post-wave34k-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-20-post-wave29s-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-22-post-wave35d-darwin4` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-23-post-wave35h-darwin4` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-23-post-wave35i-darwin4` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-23-post-wave36-w29ag-darwin3` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-24-post-wave37-darwin4` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-24-post-wave38-darwin4` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-24-post-wave39-darwin4` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-25-post-wave40-darwin4` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-29-post-wave43-darwin3` | `aarch64-darwin` | `verified` | INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb'] each carry canonical accept provenance |
-| `2026-11-30-post-wave44-darwin4` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-30-post-w34z-darwin4` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-11-30-post-d7fc4af90-w94` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-12-01-post-865aa0f49-w94z` | `aarch64-darwin` | `verified` | INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb', 'wasmgc_wasmtime47'] each carry canonical accept provenance |
-| `2026-12-02-post-527db397b-w94z` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-12-03-post-e2943daad-w94z` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-12-04-post-7127e0f8e-w94z` | `aarch64-darwin` | `verified` | INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb', 'wasmgc_wasmtime47'] each carry canonical accept provenance |
-| `2026-12-04-post-07dac20b8-w94z` | `aarch64-darwin` | `verified` | INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb', 'wasmgc_wasmtime47'] each carry canonical accept provenance |
-| `2026-12-04-post-02136cf07-b100` | `aarch64-darwin` | `verified` | INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb', 'wasmgc_wasmtime47'] each carry canonical accept provenance |
-| `2026-12-06-post-75cd26010-b126` | `aarch64-darwin` | `verified` | INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb', 'wasmgc_wasmtime47'] each carry canonical accept provenance |
-| `2026-12-06-post-9ed229a39-s65` | `aarch64-darwin` | `verified` | INV-TEST-004: live non-JVM backends ['clr_net10', 'llvm_phaseb', 'wasmgc_wasmtime47'] each carry canonical accept provenance |
-| `2026-12-06-post-8468f4175-s66` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-12-11-post-3aeaa4664-s67` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-| `2026-12-15-post-839e2c15a-s68` | `aarch64-darwin` | `legacy` | JVM-only head-to-head data with no provenance claim and no synthetic markers: historical legacy path, never a canonical claim |
-
-### Compiler-Variant Matrix (canonical order)
-
-_Latest snapshot per platform across the eight canonical variants. `measured`/`baseline` cells are ledger-backed; `gap` cells are honest non-measurements (never fabricated telemetry). Quarantined/refused snapshots contribute no measured cells._
-
-| Platform | `stock` | `stock-stable-ghc` | `ghc-ng-ncg` | `ghc-ng-llvm` | `temurin-jar` | `temurin-ncg` | `temurin-llvm` | `graal-jar` |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `aarch64-darwin` | baseline (shared native denominator in 31 cell(s)) | gap (no dedicated ledger series (not measured; never fabricated)) | gap (no dedicated ledger series (not measured; never fabricated)) | gap (no dedicated ledger series (not measured; never fabricated)) | measured (31 paired cells, warm geomean 23.264x) | gap (no dedicated ledger series (not measured; never fabricated)) | gap (no dedicated ledger series (not measured; never fabricated)) | gap (no GraalVM summary) |
-| `unknown` | baseline (shared native denominator in 33 cell(s)) | gap (no dedicated ledger series (not measured; never fabricated)) | gap (no dedicated ledger series (not measured; never fabricated)) | gap (no dedicated ledger series (not measured; never fabricated)) | measured (33 paired cells, warm geomean 51.029x) | gap (no dedicated ledger series (not measured; never fabricated)) | gap (no dedicated ledger series (not measured; never fabricated)) | gap (no GraalVM summary) |
-
-### Ledger Freshness
-
-`perf-history.json`: `2026-12-15T05:24:48Z`, 0.0h old (threshold 24h): **fresh**.
-<!-- PLATFORM-STRATIFICATION:END -->

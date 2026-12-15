@@ -5,7 +5,7 @@
       "snapshot_count": 62,
       "latest_snapshot_id": "2026-12-15-post-839e2c15a-s68",
       "latest_host": "aarch64-darwin-3",
-      "latest_timestamp": "2026-12-15T05:24:46Z",
+      "latest_timestamp": "2026-12-15T06:49:26Z",
       "latest_geomean_warm_ratio": 23.26380706730259,
       "latest_geomean_cold_ratio": 38.931445648798196,
       "previous_geomean_cold_ratio": 12.20271415131513,
@@ -442,7 +442,7 @@
         },
         {
           "id": "2026-12-15-post-839e2c15a-s68",
-          "timestamp": "2026-12-15T05:24:46Z",
+          "timestamp": "2026-12-15T06:49:26Z",
           "host": "aarch64-darwin-3",
           "geomean_warm_ratio": 23.26380706730259,
           "geomean_cold_ratio": 38.931445648798196
@@ -1205,8 +1205,8 @@
         "detail": "no dedicated ledger series (not measured; never fabricated)"
       },
       "graal-jar": {
-        "status": "gap",
-        "detail": "no GraalVM summary"
+        "status": "measured",
+        "detail": "GraalVM warm summary present"
       }
     },
     "unknown": {
@@ -1245,10 +1245,10 @@
     }
   },
   "freshness": {
-    "path": "/Users/angerman/Projects/zw3rk/jvm-ghc/docs/reports/perf-history.json",
+    "path": "/private/tmp/jvmghc-astra-dec15/stage/perf-history.json",
     "exists": true,
-    "mtime_iso": "2026-12-15T05:24:48Z",
-    "age_hours": 0.00239587750699785,
+    "mtime_iso": "2026-12-15T06:53:31Z",
+    "age_hours": 0.000848054223590427,
     "max_age_hours": 24.0,
     "stale": false,
     "note": "perf-history.json is 0.0h old"
