@@ -132,10 +132,10 @@ public final class PosixOpenFlags {
   public static final int LINUX_O_CLOEXEC = 0x80000;
   /** Linux {@code O_DSYNC} (asm-generic: 010000 octal). */
   public static final int LINUX_O_DSYNC = 0x1000;
-  /** Linux {@code O_RSYNC} (asm-generic {@code __O_SYNC}: 04000000 octal). */
-  public static final int LINUX_O_RSYNC = 0x800000;
-  /** Linux {@code O_SYNC} ({@code __O_SYNC|O_DSYNC}). */
-  public static final int LINUX_O_SYNC = 0x801000;
+  /** Linux {@code O_RSYNC} (asm-generic {@code __O_SYNC}: 04000000 octal = 0x100000). */
+  public static final int LINUX_O_RSYNC = 0x100000;
+  /** Linux {@code O_SYNC} ({@code __O_SYNC|O_DSYNC}: 04010000 octal = 0x101000). */
+  public static final int LINUX_O_SYNC = 0x101000;
   /** Linux {@code O_DIRECT} (asm-generic: 040000 octal). */
   public static final int LINUX_O_DIRECT = 0x4000;
   /** Linux {@code O_ASYNC} (glibc: 020000 octal). */

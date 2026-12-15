@@ -23,12 +23,22 @@ import java.util.Map;
  * answer is {@code -1} with {@code *failed_doing} naming the failed step and
  * {@code errno} published for the Haskell {@code throwErrno} readback.
  *
- * <p>Supported exactly over {@code spawnProcessFd}: a null-terminated argv
- * array of checked C-string spans, a nullable cwd C string, flags {@code 0},
- * null child group/user pointers, {@code -1} pipe streams (created here with
- * {@code O_CLOEXEC} ends, the child end dup2'd by the spawn leg and closed in
- * the parent afterwards), and {@code >= 0} dup streams passed through
- * untouched (caller keeps ownership).
+ * <p>Supported exactly over {@code spawnProcessFdFlags}: a null-terminated
+ * argv array of checked C-string spans, a nullable cwd C string, the
+ * pinned flag bits {@code RUN_PROCESS_IN_CLOSE_FDS} (0x1),
+ * {@code RUN_PROCESS_IN_NEW_GROUP} (0x2), {@code RUN_PROCESS_DETACHED}
+ * (0x4, a no-op on POSIX), {@code RUN_PROCESS_NEW_SESSION} (0x8),
+ * {@code RUN_PROCESS_NEW_CONSOLE} (0x10, a no-op on POSIX) and
+ * {@code RESET_INT_QUIT_HANDLERS} (0x20; the spawn leg resets every
+ * caught disposition, a superset of the pinned INT/QUIT reset, so
+ * {@code system}/{@code rawSystem} delegate-ctlc spawns land here),
+ * null child group/user pointers, {@code -1} pipe streams (created here
+ * with {@code O_CLOEXEC} ends, the child end dup2'd by the spawn leg
+ * and closed in the parent afterwards), {@code -2} close streams
+ * (the child stream is closed after every dup2 action), and
+ * {@code >= 0} dup streams passed through untouched (caller keeps
+ * ownership). The close-fds bit needs no extra lever: the spawn leg
+ * always closes fds {@code >= 3} in the child after the stdio actions.
  *
  * <p>Environment transfer follows the pinned C contract exactly:
  * a null {@code environment} pointer inherits the guest environment (the
@@ -36,7 +46,7 @@ import java.util.Map;
  * one that is empty on entry -- REPLACES it. The array is read here as
  * checked C-string spans and split at the first {@code '='} into the
  * explicit map handed to
- * {@code DirectoryAndProcessOps.spawnProcessFd(argv, cwd, in, out, err, env)};
+ * {@code DirectoryAndProcessOps.spawnProcessFdFlags(argv, cwd, in, out, err, env, group, session)};
  * its posix path passes that map as the {@code envp} array to
  * {@code posix_spawnp} and its fallback clears the builder environment
  * first, so an explicit env (empty or custom) never inherits a host or
@@ -46,14 +56,9 @@ import java.util.Map;
  * an entry the C caller supplied), refuses loudly with {@code REFUSED}.
  *
  * <p>Refused fail-closed with a C-style {@code -1}, never silently dropped:
- * nonzero {@code flags} (close-fds / new-group / detached / new-console /
- * new-session / reset-int-quit have no exact {@code spawnProcessFd} lever:
- * its posix path always closes fds {@code >= 3} and resets every caught
- * signal disposition, which is not the pinned flag semantics), non-null
- * child group/user pointers (no setgid/setuid lever in {@code spawnProcessFd}),
- * and {@code -2} close streams ({@code spawnProcessFd} can only inherit
- * {@code -1} or dup {@code >= 0}; closing is a concrete missing capability
- * of that leg). Malformed spans (non-native or unterminated argv/environment
+ * flag bits outside the pinned six, and non-null child group/user
+ * pointers (no setgid/setuid lever in the spawn leg). Malformed spans
+ * (non-native or unterminated argv/environment
  * array, unterminated or oversized C strings, unwritable out/failed-doing
  * cells, out-of-int32 lanes) refuse loudly with {@code REFUSED} before any
  * spawn, like the sibling {@code Posix*Ops} legs; the retired
@@ -72,7 +77,6 @@ public final class PosixSpawnOps {
 
   private static final NativeSegment MSG_FLAGS = message("runInteractiveProcess: unsupported flags");
   private static final NativeSegment MSG_GROUP = message("runInteractiveProcess: child group/user unsupported");
-  private static final NativeSegment MSG_CLOSE = message("runInteractiveProcess: close std handle unsupported");
   private static final NativeSegment MSG_FD = message("runInteractiveProcess: bad fd");
   private static final NativeSegment MSG_EMPTY = message("runInteractiveProcess: empty argv");
   private static final NativeSegment MSG_SPAWN = message("runInteractiveProcess: spawn failed");
@@ -118,17 +122,21 @@ public final class PosixSpawnOps {
       return fail(failedDoing, MSG_GROUP, DeviceErrno.EINVAL);
     }
     int iflags = checkedInt32(flags, "runInteractiveProcess flags");
-    if (iflags != 0) {
+    // Pinned processFlags.h bits: CLOSE_FDS 0x1, NEW_GROUP 0x2,
+    // DETACHED 0x4 (no-op on POSIX), NEW_SESSION 0x8, NEW_CONSOLE 0x10
+    // (no-op on POSIX), RESET_INT_QUIT 0x20. delegate_ctlc (system /
+    // rawSystem / callCommand) always sets 0x20, so refusing every
+    // nonzero word broke all spellings beyond plain proc/shell.
+    if ((iflags & ~0x3f) != 0) {
       return fail(failedDoing, MSG_FLAGS, DeviceErrno.EINVAL);
     }
+    boolean newGroup = (iflags & 0x02) != 0;
+    boolean newSession = (iflags & 0x08) != 0;
     int[] in = {
         checkedInt32(fdStdIn, "runInteractiveProcess fdStdIn"),
         checkedInt32(fdStdOut, "runInteractiveProcess fdStdOut"),
         checkedInt32(fdStdErr, "runInteractiveProcess fdStdErr")};
-    if (in[0] == -2 || in[1] == -2 || in[2] == -2) {
-      return fail(failedDoing, MSG_CLOSE, DeviceErrno.EINVAL);
-    }
-    if (in[0] < -1 || in[1] < -1 || in[2] < -1) {
+    if (in[0] < -2 || in[1] < -2 || in[2] < -2) {
       return fail(failedDoing, MSG_FD, DeviceErrno.EBADF);
     }
     List<String> argvList = readArgv(argv);
@@ -154,6 +162,11 @@ public final class PosixSpawnOps {
       throw refused("runInteractiveProcess pipe creation requires the native profile");
     }
     int[] child = in.clone();
+    for (int s = 0; s < 3; s++) {
+      if (child[s] == -2) {
+        child[s] = DirectoryAndProcessOps.STDIO_CLOSE;
+      }
+    }
     int[] parent = {-1, -1, -1};
     List<NativeSegment> pairs = new ArrayList<>();
     List<Integer> childEnds = new ArrayList<>();
@@ -181,8 +194,9 @@ public final class PosixSpawnOps {
         parent[s] = s == 0 ? writeEnd : readEnd;
         childEnds.add(child[s]);
       }
-      handle = DirectoryAndProcessOps.spawnProcessFd(
-          argvList.toArray(new String[0]), cwdText, child[0], child[1], child[2], envMap);
+      handle = DirectoryAndProcessOps.spawnProcessFdFlags(
+          argvList.toArray(new String[0]), cwdText, child[0], child[1], child[2], envMap,
+          newGroup, newSession);
       spawnErrno = DeviceErrno.get();
       if (handle == DirectoryAndProcessOps.INVALID_HANDLE) {
         Integer pe;

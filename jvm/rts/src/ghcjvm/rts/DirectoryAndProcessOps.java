@@ -973,18 +973,23 @@ public final class DirectoryAndProcessOps {
   /** stdio fd sentinel: open {@code /dev/null} onto the target stream. */
   private static final int STDIO_DEVNULL = -2;
 
+  /** stdio fd sentinel: close the target stream in the child. */
+  static final int STDIO_CLOSE = -3;
+
   /*
-   * POSIX_SPAWN_SETSIGDEF/SETSIGMASK flag values DIFFER by libc:
-   * Darwin spawn.h says 0x04/0x08 (probed: a C spawntest with 1/2
-   * silently leaves ignored dispositions in the child on macOS,
-   * while 4/8 resets them); glibc says 0x01/0x02. Select per host.
-   * Flag bits only -- setsigdefault/setsigmask themselves are
-   * portable.
+   * POSIX_SPAWN_* flag bits: SETSIGDEF/SETSIGMASK/SETPGROUP agree on
+   * Darwin (sys/spawn.h) and glibc (posix/spawn.h): 0x04/0x08/0x02
+   * (an earlier 1/2 Linux pin was wrong: on glibc 1/2 are
+   * RESETIDS/SETPGROUP, silently leaving ignored dispositions in
+   * the child and unexpectedly grouping it). SETSID differs:
+   * Darwin 0x0400, glibc/musl 0x80.
    */
   private static final boolean SPAWN_IS_DARWIN =
       System.getProperty("os.name", "").startsWith("Mac");
-  private static final int SPAWN_SETSIGDEF = SPAWN_IS_DARWIN ? 4 : 1;
-  private static final int SPAWN_SETSIGMASK = SPAWN_IS_DARWIN ? 8 : 2;
+  private static final int SPAWN_SETSIGDEF = 4;
+  private static final int SPAWN_SETSIGMASK = 8;
+  private static final int SPAWN_SETPGROUP = 2;
+  private static final int SPAWN_SETSID = SPAWN_IS_DARWIN ? 0x0400 : 0x80;
 
   private static final class PosixSpawn {
     java.lang.invoke.MethodHandle spawnp;
@@ -993,6 +998,7 @@ public final class DirectoryAndProcessOps {
     java.lang.invoke.MethodHandle attrSetflags;
     java.lang.invoke.MethodHandle attrSetSigdefault;
     java.lang.invoke.MethodHandle attrSetSigmask;
+    java.lang.invoke.MethodHandle attrSetPgroup;
     java.lang.invoke.MethodHandle actionsInit;
     java.lang.invoke.MethodHandle actionsDestroy;
     java.lang.invoke.MethodHandle addDup2;
@@ -1039,6 +1045,10 @@ public final class DirectoryAndProcessOps {
             java.lang.foreign.ValueLayout.JAVA_SHORT));
     p.attrSetSigdefault = spawnHandle("posix_spawnattr_setsigdefault", fdAddrAddr);
     p.attrSetSigmask = spawnHandle("posix_spawnattr_setsigmask", fdAddrAddr);
+    p.attrSetPgroup = spawnHandle("posix_spawnattr_setpgroup",
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.ADDRESS,
+            java.lang.foreign.ValueLayout.JAVA_INT));
     p.actionsInit = spawnHandle("posix_spawn_file_actions_init", fdAddr);
     p.actionsDestroy = spawnHandle("posix_spawn_file_actions_destroy", fdAddr);
     p.addDup2 = spawnHandle("posix_spawn_file_actions_adddup2",
@@ -1160,12 +1170,21 @@ public final class DirectoryAndProcessOps {
   /**
    * Spawn via posix_spawnp. {@code stdio} holds one entry per stream
    * (0,1,2): {@code >=0} dup2 source, {@code -1} inherit,
-   * {@link #STDIO_DEVNULL} open /dev/null. Returns a handle or
+   * {@link #STDIO_DEVNULL} open /dev/null, {@link #STDIO_CLOSE} close
+   * the stream (added after every dup2/open action, so a dup2 whose
+   * source is a stream being closed still lands first). {@code newGroup}
+   * sets POSIX_SPAWN_SETPGROUP with pgroup 0 (the child's own pid);
+   * {@code newSession} sets POSIX_SPAWN_SETSID. Returns a handle or
    * {@link #INVALID_HANDLE} fail-closed (bad redirect fd, spawn
    * error, unavailable chdir action); never throws except the null
    * argv contract already enforced by {@link #validateSpawn}.
    */
   private static long spawnPosix(SpawnSpec spec, int[] stdio) {
+    return spawnPosix(spec, stdio, false, false);
+  }
+
+  private static long spawnPosix(SpawnSpec spec, int[] stdio,
+                                 boolean newGroup, boolean newSession) {
     PosixSpawn p = POSIX_SPAWN;
     DeviceWrite.flushStdout();
     java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofShared();
@@ -1209,6 +1228,12 @@ public final class DirectoryAndProcessOps {
           }
         }
       }
+      for (int target = 0; target < 3; target++) {
+        if (stdio[target] == STDIO_CLOSE
+            && (int) p.addClose.invokeExact(actions, target) != 0) {
+          throw new IllegalStateException("addclose stdio");
+        }
+      }
       for (int fd : openFdsAtLeast3(p)) {
         if ((int) p.addClose.invokeExact(actions, fd) != 0) {
           throw new IllegalStateException("addclose");
@@ -1226,15 +1251,24 @@ public final class DirectoryAndProcessOps {
       int maskRc = (int) p.sigemptyset.invokeExact(maskSet);
       int defRc = (int) p.attrSetSigdefault.invokeExact(attr, defSet);
       int maskSetRc = (int) p.attrSetSigmask.invokeExact(attr, maskSet);
-      int flagsRc = (int) p.attrSetflags.invokeExact(
-          attr, (short) (SPAWN_SETSIGDEF | SPAWN_SETSIGMASK));
+      int spawnFlags = SPAWN_SETSIGDEF | SPAWN_SETSIGMASK;
+      int pgroupRc = 0;
+      if (newGroup) {
+        pgroupRc = (int) p.attrSetPgroup.invokeExact(attr, 0);
+        spawnFlags |= SPAWN_SETPGROUP;
+      }
+      if (newSession) {
+        spawnFlags |= SPAWN_SETSID;
+      }
+      int flagsRc = (int) p.attrSetflags.invokeExact(attr, (short) spawnFlags);
       if (System.getProperty("ghcjvm.rts.spawnDebug") != null) {
         System.err.println("sigsetup setRc=" + setRc + " addFails=" + addFails
             + " maskRc=" + maskRc + " defRc=" + defRc + " maskSetRc=" + maskSetRc
             + " flagsRc=" + flagsRc + " defSetWord="
             + defSet.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L));
       }
-      if (setRc != 0 || maskRc != 0 || defRc != 0 || maskSetRc != 0 || flagsRc != 0) {
+      if (setRc != 0 || maskRc != 0 || defRc != 0 || maskSetRc != 0 || flagsRc != 0
+          || pgroupRc != 0) {
         throw new IllegalStateException("spawnattr sig setup");
       }
       java.lang.foreign.MemorySegment argvSeg = stringArray(arena, spec.argv);
@@ -1302,13 +1336,22 @@ public final class DirectoryAndProcessOps {
   }
 
   private static boolean posixUsable(SpawnSpec spec) {
+    return posixUsable(spec, false, false);
+  }
+
+  private static boolean posixUsable(SpawnSpec spec, boolean newGroup, boolean newSession) {
     // The signal profile is required too: terminate/reap-fallback
     // delivery goes through PosixPidOps.kill -> SignalTerminal,
     // which refuses loudly without its frozen binding. Partial-
     // profile embedders (pure tests) keep the legacy spawn shape.
+    // A new group additionally needs the setpgroup attr lever; the
+    // legacy ProcessBuilder shape has neither lever and fails closed
+    // for group/session requests in spawnProcessFdFlags.
     return POSIX_SPAWN != null && PosixPidOps.waitpidAvailable()
         && SignalTerminal.isNativeProfile()
-        && (spec.cwdDir == null || POSIX_SPAWN.addChdir != null);
+        && (spec.cwdDir == null || POSIX_SPAWN.addChdir != null)
+        && (!newGroup || POSIX_SPAWN.attrSetPgroup != null)
+        && (!newSession || POSIX_SPAWN.attrSetflags != null);
   }
 
   public static long spawnProcess(String[] argv, String cwd) {
@@ -1423,14 +1466,40 @@ public final class DirectoryAndProcessOps {
       DeviceErrno.set(DeviceErrno.EINVAL);
       return INVALID_HANDLE;
     }
+    return spawnProcessFdFlags(argv, cwd, stdinFd, stdoutFd, stderrFd, env, false, false);
+  }
+
+  /**
+   * As {@link #spawnProcessFd(String[], String, int, int, int, Map)} plus
+   * the pinned {@code runInteractiveProcess} stream/group shapes the
+   * direct leg needs: stdio {@link #STDIO_CLOSE} closes that stream in
+   * the child (the C {@code -2} NoStream shape), {@code newGroup} puts
+   * the child in its own process group, and {@code newSession} starts
+   * a new session. Group/session requests fail closed with
+   * {@link #INVALID_HANDLE} when the posix_spawn path is unavailable
+   * (the legacy ProcessBuilder shape has no such lever). Package-private:
+   * {@code PosixSpawnOps} is the only caller.
+   */
+  static long spawnProcessFdFlags(String[] argv, String cwd,
+                                    int stdinFd, int stdoutFd, int stderrFd,
+                                    Map<String, String> env,
+                                    boolean newGroup, boolean newSession) {
+    if (stdinFd < STDIO_CLOSE || stdoutFd < STDIO_CLOSE || stderrFd < STDIO_CLOSE) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return INVALID_HANDLE;
+    }
     SpawnSpec spec = validateSpawn(argv, cwd, env);
     if (spec == null) {
       return INVALID_HANDLE;
     }
-    if (posixUsable(spec)) {
+    if (posixUsable(spec, newGroup, newSession)) {
       // dup2 file actions: a closed source fd makes posix_spawn fail
       // closed in the child pre-exec and report EBADF here.
-      return spawnPosix(spec, new int[] {stdinFd, stdoutFd, stderrFd});
+      return spawnPosix(spec, new int[] {stdinFd, stdoutFd, stderrFd}, newGroup, newSession);
+    }
+    if (newGroup || newSession) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return INVALID_HANDLE;
     }
     ProcessBuilder pb = builderOrNull(argv, cwd, env);
     if (pb == null) {
@@ -1454,12 +1523,20 @@ public final class DirectoryAndProcessOps {
     }
     if (stdinFd >= 0) {
       pb.redirectInput(new File("/dev/fd/" + stdinFd));
+    } else if (stdinFd == STDIO_CLOSE || stdinFd == STDIO_DEVNULL) {
+      // Legacy fallback cannot close a std stream; /dev/null is the
+      // closest lever (the posix path closes exactly, see above).
+      pb.redirectInput(new File("/dev/null"));
     }
     if (stdoutFd >= 0) {
       pb.redirectOutput(new File("/dev/fd/" + stdoutFd));
+    } else if (stdoutFd == STDIO_CLOSE || stdoutFd == STDIO_DEVNULL) {
+      pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
     }
     if (stderrFd >= 0) {
       pb.redirectError(new File("/dev/fd/" + stderrFd));
+    } else if (stderrFd == STDIO_CLOSE || stderrFd == STDIO_DEVNULL) {
+      pb.redirectError(ProcessBuilder.Redirect.DISCARD);
     }
     return startHandle(pb);
   }
