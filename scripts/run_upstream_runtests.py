@@ -1358,6 +1358,9 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
     the adapter verbatim.  See Note [Recipe compiler dispatch for
     native-shaped pre_cmds].  A non-executable ``native_hc`` refuses
     fail-closed; ``""`` keeps the historical plain shim byte-identical.
+    On the exe-ghc route only the pure-C/object dispatch survives
+    (see Note [w299 recipe shim: pure-C dispatch survives the
+    exe-ghc route] in the body).
     """
     text = str(test_hc or "")
     if "\0" in text:
@@ -1378,25 +1381,41 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
             "cannot shim multi-token TEST_HC %r for make recipes: %r "
             "is not executable nor on PATH (pass a working compiler "
             "command)" % (text, prog))
-    # See Note [Production test compiler identity]. Drop the companion
-    # before keying the shim cache so legacy dispatch cannot leak in.
-    native = "" if exe_ghc_route_requested() else str(native_hc or "")
+    # Note [w299 recipe shim: pure-C dispatch survives the exe-ghc route]
+    # (see also Note [Production test compiler identity]):
+    # on the exe-ghc route a Haskell compile must never be served by
+    # the native companion (compile-only ``-c`` evidence would measure
+    # the wrong compiler), so the Haskell ``-c`` dispatch branch below
+    # is dropped there; pure C/object shapes (``.c``/``.cc``/``.o``/
+    # ``.a``/``-shared`` with no Haskell source: ``T2615`` helpers,
+    # ``process007_fd``, ``exitminus1``, ``p1/hello.c``) are not
+    # compiler evidence at all and keep routing to the native
+    # companion exactly as on legacy lanes -- dropping them made
+    # ``$MAKE``/``{compiler}`` pre_cmds die with the adapter's exit 2
+    # (``[pre_cmd failed: 2]``).  Keyed into the shim cache so legacy
+    # and exe bodies can never collide.
+    exe_route = exe_ghc_route_requested()
+    native = str(native_hc or "")
     if native and not _executable(native):
         raise SystemExit(
             "cannot shim TEST_HC with native companion %r for make "
             "recipes: not executable (pass a working native ghc or none)"
             % (native,))
     digest = hashlib.sha256(
-        (text + "\0" + native).encode("utf-8")).hexdigest()[:16]
+        (text + "\0" + native + "\0" + ("exe" if exe_route else "")
+         ).encode("utf-8")).hexdigest()[:16]
     cached = (Path(tempfile.gettempdir())
               / ("jvm-ghc-runtests-test-hc-" + digest))
     adapter_cmd = " ".join(shlex.quote(part) for part in parts)
     if native:
         # See Note [Recipe compiler dispatch for native-shaped
-        # pre_cmds]: pure C/object argv and compile-only Haskell argv
-        # go to the native companion; everything else (incl. mixed
-        # .hs+.c FFI compiles the adapter refuses by design) rides
-        # the adapter verbatim.
+        # pre_cmds] and Note [w299 recipe shim: pure-C dispatch
+        # survives the exe-ghc route]: pure C/object argv goes to
+        # the native companion on every lane; compile-only Haskell
+        # argv goes there only off the exe-ghc route (production
+        # identity); everything else (incl. mixed .hs+.c FFI
+        # compiles the adapter refuses by design) rides the
+        # adapter verbatim.
         body = ("#!/bin/sh\n"
                 "_jvm_native=0\n_jvm_cflag=0\n_jvm_hs=0\n"
                 "for _jvm_a in \"$@\"; do\n"
@@ -1409,12 +1428,13 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
                 "if [ \"$_jvm_native\" = 1 ] && [ \"$_jvm_hs\" = 0 ]; then\n"
                 "  exec %s \"$@\"\n"
                 "fi\n"
-                "if [ \"$_jvm_cflag\" = 1 ] && [ \"$_jvm_hs\" = 1 ] "
-                "&& [ \"$_jvm_native\" = 0 ]; then\n"
-                "  exec %s \"$@\"\n"
-                "fi\n"
-                "exec %s \"$@\"\n"
-                % (shlex.quote(native), shlex.quote(native), adapter_cmd))
+                % shlex.quote(native))
+        if not exe_route:
+            body += ("if [ \"$_jvm_cflag\" = 1 ] && [ \"$_jvm_hs\" = 1 ] "
+                     "&& [ \"$_jvm_native\" = 0 ]; then\n"
+                     "  exec %s \"$@\"\n"
+                     "fi\n" % shlex.quote(native))
+        body += "exec %s \"$@\"\n" % adapter_cmd
     else:
         body = "#!/bin/sh\nexec %s \"$@\"\n" % adapter_cmd
     if not cached.is_file() or cached.read_text() != body:
@@ -3156,6 +3176,395 @@ def apply_checked_c_copy_gate_to_staged_driver(staged_top):
         _warn("checked-c-copy gate: cannot rewrite %s: %s" % (path, exc))
         return 0
     return 1
+
+
+# Note [w299 dynamic checked-C companion provisioning]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The pinned Nix companion index (``nix/pixel-c-companions.nix``,
+# consumed via ``GHC_JVM_TEST_C_INDEX``) carries only the fixtures
+# hand-provisioned there (``T23034``/``T22012``), so every other real
+# upstream FFI companion (``ffi002``-class ``*_c.c`` helpers,
+# ``PrimFFIInt*``, ``cloneMyStack``'s ``cloneStackLib.c``, ...) died
+# in the adapter with ``checked-C supplied .c is not a
+# manifest-declared companion`` -- the copy gate above faithfully
+# staged the .c/.h into ``.run``, but no manifest ever declared them.
+# This runner-side provisioner closes that registration gap without
+# touching the adapter, the pinned index derivation, or
+# ``testsuite/``: on the validated exe-ghc JAR route it scans the
+# effective (staged) testsuite ``tests/`` tree for plain ``.c``
+# companions, compiles each schema-fitting candidate with the
+# resolved host C compiler (``TEST_CC``) into a per-run shared image,
+# derives its single binding signature from the C prototype, merges
+# any already-pinned libraries (images copied hash-verified), emits
+# the canonical compact manifest, and installs the whole directory
+# as a root-owned read-only Nix store path named
+# ``ghc-jvm-pixel-c-companions`` via ``nix store add`` -- exactly the
+# store shape ``checked_c_companion.load_index`` demands (the daemon
+# owns the result; the runner never forges store metadata).  The
+# resulting manifest path replaces ``GHC_JVM_TEST_C_INDEX`` in this
+# process env, so the copy gate above fires and the driver child
+# inherits the dynamic index.
+#
+# Fail-closed classification (a candidate is silently excluded, the
+# adapter keeps its refusal for its test -- never a false PASS):
+# exactly one exported user symbol (``main``-driver C files such as
+# ``ffi002_c.c`` export ``main`` plus helpers and refuse), a
+# ``void``-returning prototype whose 0..8 parameters all map to the
+# signed integral schema (``char``/``short``/``int``/``long`` only;
+# pointers, unsigned, floats and non-void returns refuse), plain
+# ``.c``/locally-included ``.h`` basenames only (path includes,
+# missing headers, ``.cmm``, duplicate basenames with differing
+# content, symlinked sources and compile failures all refuse), and
+# a basename already declared by the pinned index (pinned wins).
+# Any provisioning failure (no ``nix``, no ``cc``, unavailable
+# ``nm``, store-add error, self-validation against the real
+# ``checked_c_companion.load_index``) warns and leaves the
+# historical pinned index untouched (fail-open to the old lane,
+# never to acceptance).
+_CHECKED_C_PROVISION_ENV = "GHC_JVM_TEST_C_PROVISION"
+_CHECKED_C_STORE_DIR_RE = re.compile(
+    r"/nix/store/[0-9a-z]{32}-ghc-jvm-pixel-c-companions")
+_CHECKED_C_PLAIN_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+_CHECKED_C_INCLUDE_RE = re.compile(r'#\s*include\s*"([^"]+)"')
+_CHECKED_C_C_TYPES = {
+    "char": "int8", "signed char": "int8",
+    "short": "int16", "short int": "int16",
+    "signed short": "int16", "signed short int": "int16",
+    "int": "int32", "signed int": "int32", "signed": "int32",
+    "long": "int64", "long int": "int64",
+    "signed long": "int64", "signed long int": "int64",
+}
+_CHECKED_C_RUNTIME_SYMBOLS = frozenset({
+    "__bss_start", "_edata", "_end", "__data_start", "__dso_handle",
+    "__cxa_finalize", "__cxa_atexit", "_init", "_fini",
+    "_GLOBAL_OFFSET_TABLE_", "__init_array_start", "__init_array_end",
+    "__fini_array_start", "__fini_array_end", "__preinit_array_start",
+    "__preinit_array_end",
+})
+_CHECKED_C_PROVISION_CACHE = {}
+
+
+def checked_c_signature_for_c_source(text, symbol):
+    """Schema signature for ``void symbol(...)`` in C text, or ``None``.
+
+    Only a single-line prototype/definition whose return type is
+    exactly ``void`` and whose parameters are each one plain signed
+    integral type spelling qualifies (see the w299 note above);
+    the sole zero-parameter spelling is ``void->void``.
+    """
+    if not isinstance(text, str) or not symbol:
+        return None
+    pat = re.compile(
+        r"(?m)^[ \t]*(?:extern[ \t]+)?(void)[ \t]+"
+        + re.escape(symbol) + r"[ \t]*\(([^)]*)\)[ \t]*(?:;|\{)")
+    match = pat.search(text)
+    if match is None:
+        return None
+    params = match.group(2).strip()
+    if params in ("", "void"):
+        return "void->void"
+    parts = [re.sub(r"\s+", " ", p.strip()) for p in params.split(",")]
+    if not 1 <= len(parts) <= 8:
+        return None
+    # Strip a trailing parameter name (``int a`` -> ``int``); any
+    # pointer/array declarator refuses outright (``int *``, ``int a[]``).
+    cleaned = []
+    for part in parts:
+        if any(c in part for c in "*[]"):
+            return None
+        words = part.split(" ")
+        if len(words) > 1 and words[-2] in _CHECKED_C_C_TYPES \
+                and words[-1] not in _CHECKED_C_C_TYPES \
+                and words[-1] != "unsigned":
+            words = words[:-1]
+        cleaned.append(" ".join(words))
+    mapped = [_CHECKED_C_C_TYPES.get(p) for p in cleaned]
+    if any(m is None for m in mapped):
+        return None
+    return ",".join(mapped) + "->void"
+
+
+def checked_c_exported_symbols(image, nm_prog="nm"):
+    """User symbols exported by a compiled shared image, or ``None``.
+
+    ``None`` (fail closed) when ``nm`` is unavailable/fails or any
+    defined global symbol is not a plain C identifier after the
+    Mach-O leading-underscore strip; compiler-runtime symbols are
+    filtered.  ``main`` is returned like any other symbol so C-main
+    drivers classify by count, never by name special-casing.
+    """
+    try:
+        proc = subprocess.run(
+            [nm_prog, "-g", "--defined-only", str(image)],
+            capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        # BSD/macOS nm without GNU long options: retry plain -g.
+        try:
+            proc = subprocess.run(
+                [nm_prog, "-g", str(image)], capture_output=True,
+                text=True, timeout=30, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if proc.returncode != 0:
+            return None
+    darwin = platform.system() == "Darwin"
+    symbols = []
+    for line in proc.stdout.splitlines():
+        toks = line.split()
+        if len(toks) < 3 or toks[-2] not in ("T", "t", "D", "d", "B", "b",
+                                             "S", "s", "W", "w"):
+            continue
+        name = toks[-1]
+        if darwin and name.startswith("_"):
+            name = name[1:]
+        if name in _CHECKED_C_RUNTIME_SYMBOLS:
+            continue
+        if _SYMBOL_OK_RE.fullmatch(name) is None:
+            return None
+        if name not in symbols:
+            symbols.append(name)
+    return symbols
+
+
+_SYMBOL_OK_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _checked_c_local_headers(src):
+    """Plain local ``.h`` basenames included by ``src``, or ``None``."""
+    try:
+        text = src.read_text(encoding="utf-8", errors="strict")
+    except (OSError, UnicodeDecodeError):
+        return None
+    headers, seen = [], set()
+    for name in _CHECKED_C_INCLUDE_RE.findall(text):
+        if ("/" in name or "\\" in name or not name.endswith(".h")
+                or _CHECKED_C_PLAIN_RE.fullmatch(name) is None):
+            return None
+        if name in seen:
+            continue
+        seen.add(name)
+        if not (src.parent / name).is_file():
+            return None
+        headers.append(name)
+    return headers
+
+
+def checked_c_candidate_row(src, cc, workdir):
+    """One manifest row for a schema-fitting ``.c`` companion, or None.
+
+    Compiles ``src`` with host ``cc`` into ``workdir`` (argv form,
+    bounded, cwd = the source directory for its local includes) and
+    classifies strictly per the w299 note: plain basenames, exactly
+    one exported user symbol, derivable signature, bounded sources.
+    """
+    src = Path(src)
+    if (src.suffix != ".c" or src.is_symlink() or not src.is_file()
+            or _CHECKED_C_PLAIN_RE.fullmatch(src.name) is None
+            or src.stat().st_size > 16777216):
+        return None
+    headers = _checked_c_local_headers(src)
+    if headers is None:
+        return None
+    try:
+        text = src.read_text(encoding="utf-8", errors="strict")
+    except (OSError, UnicodeDecodeError):
+        return None
+    ext = ".dylib" if platform.system() == "Darwin" else ".so"
+    image_name = src.name[:-2] + ext
+    if _CHECKED_C_PLAIN_RE.fullmatch(image_name) is None:
+        return None
+    image = Path(workdir) / image_name
+    try:
+        proc = subprocess.run(
+            [str(cc), "-shared", "-fPIC", "-I", str(src.parent),
+             src.name, "-o", str(image)],
+            cwd=str(src.parent), capture_output=True, text=True,
+            timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0 or not image.is_file():
+        return None
+    symbols = checked_c_exported_symbols(image)
+    if symbols is None or len(symbols) != 1 or symbols[0] == "main":
+        return None
+    signature = checked_c_signature_for_c_source(text, symbols[0])
+    if signature is None:
+        # The declaring prototype may live in a local header.
+        for name in headers:
+            try:
+                htext = (src.parent / name).read_text(
+                    encoding="utf-8", errors="strict")
+            except (OSError, UnicodeDecodeError):
+                continue
+            signature = checked_c_signature_for_c_source(htext, symbols[0])
+            if signature is not None:
+                break
+    if signature is None:
+        return None
+    sources = {src.name: hashlib.sha256(src.read_bytes()).hexdigest()}
+    for name in headers:
+        hdr = src.parent / name
+        if hdr.stat().st_size > 16777216:
+            return None
+        sources[name] = hashlib.sha256(hdr.read_bytes()).hexdigest()
+    return {"sources": sources, "image": image_name,
+            "sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
+            "symbols": {symbols[0]: signature}}
+
+
+def _checked_c_companion_module():
+    """Sibling ``checked_c_companion`` module loaded by path, or None."""
+    try:
+        import importlib.util as _ilu
+        _spec = _ilu.spec_from_file_location(
+            "_g37_checked_c_companion", HERE / "checked_c_companion.py")
+        _mod = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+        return _mod
+    except Exception:
+        return None
+
+
+def provision_checked_c_index(tests_root, cc, nix_prog="nix", env=None):
+    """Build + store-install a dynamic companion index, or ``""``.
+
+    See the w299 note above.  ``tests_root`` is the effective
+    testsuite ``tests/`` directory; only regular plain ``.c`` files
+    below it are candidates.  Fail-open: every failure warns and
+    returns ``""`` so the caller keeps the pinned index.
+    """
+    env = os.environ if env is None else env
+    root = Path(tests_root or "")
+    nix_prog = shutil.which(nix_prog) or ""
+    if not cc or not root.is_dir() or not nix_prog:
+        return ""
+    companion = _checked_c_companion_module()
+    if companion is None:
+        _warn("checked-C provisioning: sibling checked_c_companion "
+              "unloadable; keeping the pinned index")
+        return ""
+    pinned_rows, pinned_images = [], {}
+    pinned_index = env.get(TEST_C_INDEX_ENV, "")
+    if pinned_index:
+        try:
+            pinned_rows = companion.load_index(pinned_index)
+            pinned_dir = Path(pinned_index).parent
+            for row in pinned_rows:
+                data = (pinned_dir / row["image"]).read_bytes()
+                if hashlib.sha256(data).hexdigest() != row["sha256"]:
+                    raise companion.CheckedCError("pinned image hash drift")
+                pinned_images[row["image"]] = data
+        except Exception as exc:
+            _warn("checked-C provisioning: pinned index %r unreadable "
+                  "(%s); dynamic rows stand alone" % (pinned_index, exc))
+            pinned_rows, pinned_images = [], {}
+    pinned_basenames = {n for r in pinned_rows for n in r["sources"]
+                        if n.endswith(".c")}
+    seen = {}
+    by_name = {}
+    for path in sorted(root.rglob("*.c")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        by_name.setdefault(path.name, []).append(path)
+        if path.name in pinned_basenames:
+            continue
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if path.name in seen and seen[path.name] != digest:
+            seen[path.name] = None  # ambiguous basename: fail closed
+        else:
+            seen[path.name] = digest
+    candidates = []
+    with tempfile.TemporaryDirectory(prefix="jvm-ghc-c-provision-") as tmp:
+        work = Path(tmp)
+        for name, digest in sorted(seen.items()):
+            if digest is None:
+                continue
+            srcs = [p for p in by_name.get(name, [])
+                    if hashlib.sha256(p.read_bytes()).hexdigest() == digest]
+            if len(srcs) != 1:
+                continue
+            row = checked_c_candidate_row(srcs[0], cc, work)
+            if row is not None:
+                candidates.append(row)
+        if not candidates and not pinned_rows:
+            return ""
+        store_src = work / "ghc-jvm-pixel-c-companions"
+        store_src.mkdir()
+        for row in pinned_rows:
+            (store_src / row["image"]).write_bytes(pinned_images[row["image"]])
+        for row in candidates:
+            (store_src / row["image"]).write_bytes(
+                (work / row["image"]).read_bytes())
+        rows = sorted(pinned_rows + candidates,
+                      key=lambda r: sorted(r["sources"])[0])
+        manifest = json.dumps({"version": 1, "libraries": rows},
+                              sort_keys=True, separators=(",", ":"),
+                              ensure_ascii=True).encode("utf-8")
+        (store_src / "manifest.json").write_bytes(manifest)
+        child_env = dict(os.environ)
+        child_env.update(env)
+        tmpdir = child_env.get("TMPDIR", "")
+        if not tmpdir or "/nix/store/" in tmpdir:
+            child_env["TMPDIR"] = "/tmp" if Path("/tmp").is_dir() \
+                else tempfile.gettempdir()
+        try:
+            proc = subprocess.run(
+                [nix_prog, "store", "add", str(store_src)],
+                capture_output=True, text=True, timeout=180,
+                env=child_env, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            _warn("checked-C provisioning: nix store add failed (%s); "
+                  "keeping the pinned index" % (exc,))
+            return ""
+        installed = proc.stdout.strip()
+        if proc.returncode != 0 or _CHECKED_C_STORE_DIR_RE.fullmatch(
+                installed) is None:
+            _warn("checked-C provisioning: nix store add refused (%s); "
+                  "keeping the pinned index"
+                  % (proc.stderr.strip()[-300:] or proc.returncode,))
+            return ""
+        index_path = installed + "/manifest.json"
+        try:
+            companion.load_index(index_path)
+        except Exception as exc:
+            _warn("checked-C provisioning: dynamic index self-validation "
+                  "failed (%s); keeping the pinned index" % (exc,))
+            return ""
+        print("checked-c-provision: %d dynamic + %d pinned companion(s) "
+              "-> %s" % (len(candidates), len(pinned_rows), index_path))
+        return index_path
+
+
+def maybe_provision_checked_c_index(tests_root, exe_ghc_value, env=None):
+    """Provision the dynamic index once; pin it into ``env`` on success.
+
+    Only on the validated exe-ghc route (the checked-C lane's sole
+    consumer) and never when ``GHC_JVM_TEST_C_PROVISION`` is
+    ``0``/``false`` (explicit opt-out keeps the pinned index).
+    Returns the provisioned index path or ``""``.
+    """
+    env = os.environ if env is None else env
+    if not exe_ghc_value:
+        return ""
+    opt_out = str(env.get(_CHECKED_C_PROVISION_ENV, "")).strip().lower()
+    if opt_out in ("0", "false", "no"):
+        return ""
+    key = (str(tests_root or ""),)
+    if key in _CHECKED_C_PROVISION_CACHE:
+        return _CHECKED_C_PROVISION_CACHE[key]
+    cc = resolve_test_cc(None)
+    if not cc:
+        _warn("checked-C provisioning: no C compiler (TEST_CC/$CC/cc "
+              "unresolved); keeping the pinned index")
+        _CHECKED_C_PROVISION_CACHE[key] = ""
+        return ""
+    installed = provision_checked_c_index(tests_root, cc, env=env)
+    _CHECKED_C_PROVISION_CACHE[key] = installed
+    if installed:
+        env[TEST_C_INDEX_ENV] = installed
+    return installed
 
 
 # Note [Exe-ghc JAR-lane unobservable target sizes (staged rewrite)]
@@ -7310,7 +7719,7 @@ def main(argv=None) -> int:
         if is_jar_target(args.target) and \
                 apply_have_th_gate_to_staged_driver(staged):
             print("have-th-gate: staged req_th consults config.have_th")
-        # See Note [Exe-ghc JAR-lane unobservable target sizes]:
+        # See Note [Exe-ghc JAR-lane unobservable target sizes (staged rewrite)]:
         # only on the validated exe-ghc JAR route; cannot install
         # the gate there aborts (fail closed) rather than letting a
         # host/cwd size false-PASS.  The T2182 ghc-pkg db pin below
@@ -7324,7 +7733,16 @@ def main(argv=None) -> int:
                     "target-size gate could not be installed on the "
                     "exe-ghc JAR lane; refusing to run rather than "
                     "risk a false-PASS host/cwd size metric")
-        # See Note [Checked-C .c/.h copies into .run]: only on the
+        # See Note [w299 dynamic checked-C companion provisioning]:
+        # register every schema-fitting upstream .c companion of the
+        # effective tree in a runner-built pinned-shape index before
+        # the copy gate below reads the env (never on dry runs: no
+        # store writes for a printed argv).
+        if exe_ghc and not args.dry_run:
+            maybe_provision_checked_c_index(
+                str(Path(staged) / "tests"), exe_ghc)
+        # See Note [Checked-C .c/.h copies into .run (staged driver rewrite)]:
+        # only on the
         # validated exe-ghc JAR route with the checked-C index set.
         if checked_c_copy_gate_applies(exe_ghc) and \
                 apply_checked_c_copy_gate_to_staged_driver(staged):
@@ -7339,7 +7757,7 @@ def main(argv=None) -> int:
             print("hpc-host-tool-gate: staged pinned {hpc} host-tool "
                   "run_command keeps normal timeout/comparisons, "
                   "no target wrapper")
-        # See Note [Exe-ghc pure compile-only makefile_test gate]:
+        # See Note [Exe-ghc pure compile-only makefile_test gate (staged driver)]:
         # scripted after the HPC gate (its skip/wrap anchors are the
         # HPC-gated texts), only on the validated exe-ghc route and
         # only for the pinned immutable Nix source tree.
@@ -7381,6 +7799,12 @@ def main(argv=None) -> int:
               "source-prefix normalisation is skipped (a writable tree "
               "is never mutated), so HasCallStack backtrace goldens "
               "fail as before")
+    if staged is None and exe_ghc and not args.dry_run:
+        # See Note [w299 dynamic checked-C companion provisioning]:
+        # a writable pristine tree still gets its dynamic index in
+        # the child env (the copy gate stays inert above by design).
+        maybe_provision_checked_c_index(
+            str(Path(src_top) / "tests"), exe_ghc)
     if staged is None and checked_c_copy_gate_applies(exe_ghc):
         _warn("checked-C exe-ghc lane without a staged copy: the "
               ".c/.h copy gate is inert on a pristine driver (a "
