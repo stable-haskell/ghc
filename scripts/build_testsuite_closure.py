@@ -337,8 +337,24 @@ OOT_OPT_FLAGS: dict[str, list[str]] = {
 }
 
 
-def _oot_opt_flags(unit_id: str) -> list[str]:
+# Note [9.14.1 profile -O2]: under the 9.14.1 profile only (see
+# :func:`resolve_producer_profile`) the docs mirror native GHC's -O2
+# for ghc-internal, base and pretty. GHC.Boot.TH.PprLib references
+# cat_$s$wsep1 in Text.PrettyPrint.Annotated.HughesPJ, which the -O1
+# producer omits. Packages already built at -O2
+# via ``OOT_OPT_FLAGS`` (bytestring/containers/exceptions) stay -O2 in
+# both profiles and every other unit stays at the historical -O1.
+NATIVE_9141_O2_UNITS: frozenset[str] = frozenset({
+    "ghc-internal",
+    "base-4.22.0.0",
+    "pretty-1.1.3.6",
+})
+
+
+def _oot_opt_flags(unit_id: str, *, is_9141: bool = False) -> list[str]:
     """Optimization flags for `unit_id` (default `-O1`)."""
+    if is_9141 and unit_id in NATIVE_9141_O2_UNITS:
+        return ["-O2"]
     return list(OOT_OPT_FLAGS.get(unit_id, ["-O1"]))
 
 
@@ -741,6 +757,327 @@ def _pinned_ghc_libdir() -> Path:
     return PINNED_GHC.parent.parent / "lib"
 
 
+# Note [9.14.1 exact unit IDs]: the pinned oracle is GHC 9.14.0 (bare
+# registrations, e.g. ``base-4.22.0.0``), but a stage1 ``exe:ghc`` built
+# with GHC 9.14.1 cannot decode the 9.14.0 ``package.cache``. Mirroring
+# ``scripts/production_boot_docs.sh``: an explicit
+# ``GHC_JVM_CAPTURE_LIBDIR`` wins; otherwise, only when the real exe's
+# ``--numeric-version`` is exactly ``9.14.1``, the matching 9.14.1
+# libdir is selected from a PATH ``ghc`` of the same version via
+# ``--print-libdir``; anything else fails closed -- no guessing, no
+# hardcoded store libdir. A selected .1 libdir must hold ``settings``
+# and ``package.conf.d/package.cache``. Under that profile every known
+# package's producer unit id is the exact ``id:`` of its single
+# registration in the selected libdir's ``package.conf.d`` (e.g.
+# ``base-4.22.0.0`` -> ``base-4.22.0.0-1a0f``); the wired-in
+# ``ghc-internal`` stays bare as producer unit, but its registration
+# must be exactly ``ghc-internal`` version ``9.1401.0`` with ``id:`` ==
+# filename stem. Source-recipe unit identifiers in ``CLOSURE_SPECS``
+# are untouched (they key CPP/source lookups and on-disk filenames);
+# only ``-this-unit-id``, emitted document ``module.unit`` acceptance
+# and the producer stamp (which hashes the selected libdir, settings
+# and package.cache) follow the exact map.
+#
+# Note [9.14.1 process source]: the .0 recipe's spec unit stays
+# ``process-1.6.29.0`` (tarball-backed), but GHC 9.14.1 registers
+# ``process-1.6.26.1``. The .1 profile therefore builds process from
+# the pinned 9.14.1 raw source tree below -- never by pretending the
+# unchanged 1.6.29.0 sources are 1.6.26.1 -- and only when that tree's
+# ``process.cabal`` version is exactly ``1.6.26.1`` and every spec
+# module resolves under it; otherwise the profile fails closed.
+PINNED_ORACLE_VERSION = "9.14.0"
+PROCESS_SPEC_UNIT = "process-1.6.29.0"
+PROCESS_9141_VERSION = "1.6.26.1"
+PINNED_9141_PROCESS_SOURCE = Path(
+    "/nix/store/7kh082xaxd67nih90lmwzgi9xn9bikg0-ghc-9.14.1-raw-src"
+    "/libraries/process")
+# Packages whose version tracks the GHC release: in the 9.14.1
+# profile their acceptable registration version is the .1 bump.
+_GHC_VERSIONED_PACKAGES: frozenset[str] = frozenset({
+    "ghc-boot", "ghc-boot-th", "ghc-heap", "ghc-experimental",
+})
+_GHC_VERSION_BUMP_9141 = {"9.14": "9.14.1", "9.1400.0": "9.1401.0"}
+_CAPTURE_LIBDIR_ENV = "GHC_JVM_CAPTURE_LIBDIR"
+
+
+def exe_numeric_version(exe) -> str | None:
+    """Dotted ``--numeric-version`` of a real exe, else None for no exe.
+
+    Bounded and fail-closed for a supplied exe: a missing,
+    unexecutable, nonzero-exit, malformed-output or timed-out probe
+    raises ``ValueError`` instead of silently yielding the legacy
+    pinned 9.14 profile. Only ``exe is None`` (pure legacy callers
+    with no producer at all) yields None. The two-part ``9.14``
+    spelling is a real oracle version alongside the three-part
+    ``9.14.0``.
+    """
+    if exe is None:
+        return None
+    try:
+        proc = subprocess.run(
+            [str(exe), "--numeric-version"], capture_output=True,
+            text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(
+            f"producer {exe} gave no --numeric-version answer "
+            f"({exc}); refusing to guess the 9.14 oracle profile") from exc
+    if proc.returncode != 0:
+        raise ValueError(
+            f"producer {exe} --numeric-version exited {proc.returncode} "
+            f"({(proc.stderr or '').strip()[:200]}); refusing to guess "
+            "the 9.14 oracle profile")
+    version = (proc.stdout or "").strip()
+    if not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", version):
+        raise ValueError(
+            f"producer {exe} --numeric-version gave malformed version "
+            f"{version!r}; refusing to guess the 9.14 oracle profile")
+    return version
+
+
+def _valid_capture_libdir(libdir: Path) -> bool:
+    return libdir.is_dir() and (libdir / "package.conf.d").is_dir()
+
+
+def _valid_9141_libdir(libdir: Path) -> bool:
+    """A .1 libdir: db dir plus ``settings`` and ``package.cache``."""
+    return (_valid_capture_libdir(libdir)
+            and (libdir / "settings").is_file()
+            and (libdir / "package.conf.d" / "package.cache").is_file())
+
+
+_SUPPORTED_PRODUCER_VERSIONS = frozenset({"9.14", "9.14.0", "9.14.1"})
+
+
+def resolve_producer_profile(exe=None, env=None) -> tuple[Path, bool]:
+    """``(producer --ghc-libdir, is_9141_profile)``; fail closed on .1.
+
+    An explicit nonempty ``$GHC_JVM_CAPTURE_LIBDIR`` wins and must be a
+    directory holding ``package.conf.d`` (plus ``settings`` and
+    ``package.cache`` when the exe is 9.14.1). Absent that, a real exe
+    reporting exactly ``9.14.1`` selects the matching 9.14.1 libdir
+    from a same-version PATH ghc. Reject unsupported reported versions
+    regardless of whether the executable is a launcher or a native binary.
+    A supplied exe that gives no proper ``--numeric-version`` answer
+    refuses here (see :func:`exe_numeric_version`); only no exe at all
+    keeps the legacy pinned profile.
+    """
+    env = os.environ if env is None else env
+    override = str(env.get(_CAPTURE_LIBDIR_ENV, "")).strip()
+    version = exe_numeric_version(exe)
+    if version is not None and version not in _SUPPORTED_PRODUCER_VERSIONS:
+        raise ValueError(
+            f"unsupported producer GHC version {version} from "
+            f"{exe}: supported producer versions are 9.14 (oracle), "
+            "9.14.0 and 9.14.1; refusing legacy fallback")
+    if override:
+        libdir = Path(override)
+        if version == "9.14.1":
+            if not _valid_9141_libdir(libdir):
+                raise ValueError(
+                    f"{_CAPTURE_LIBDIR_ENV}={override} is not a matching "
+                    "9.14.1 GHC libdir (package.conf.d, settings and "
+                    "package.cache required); refusing")
+            return libdir, True
+        if not _valid_capture_libdir(libdir):
+            raise ValueError(
+                f"{_CAPTURE_LIBDIR_ENV}={override} is not a GHC libdir "
+                "(directory with package.conf.d required); refusing")
+        if any((libdir / "package.conf.d").glob("ghc-internal-9.1401.0*.conf")):
+            raise ValueError("9.14 oracle cannot use the 9.14.1 package database")
+        return libdir, False
+    if version != "9.14.1":
+        return _pinned_ghc_libdir(), False
+    ghc = shutil.which("ghc")
+    try:
+        path_version = exe_numeric_version(ghc) if ghc is not None else None
+    except ValueError:
+        path_version = None
+    if ghc is not None and path_version == "9.14.1":
+        try:
+            proc = subprocess.run(
+                [ghc, "--print-libdir"], capture_output=True, text=True,
+                timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            proc = None
+        cand = ((proc.stdout or "").strip() if proc else "")
+        if cand and proc.returncode == 0:
+            cand_libdir = Path(cand.splitlines()[0].strip())
+            if _valid_9141_libdir(cand_libdir):
+                return cand_libdir, True
+    raise ValueError(
+        "stage1 exe:ghc reports GHC 9.14.1 but no matching 9.14.1 "
+        f"libdir resolves (no {_CAPTURE_LIBDIR_ENV} and no "
+        "same-version ghc on PATH whose --print-libdir holds "
+        "settings + package.cache); refusing to pair a 9.14.1 exe "
+        "with the 9.14.0 oracle libdir")
+
+
+def resolve_producer_libdir(exe=None, env=None) -> Path:
+    """Producer ``--ghc-libdir`` for ``exe`` (see profile note)."""
+    return resolve_producer_profile(exe, env=env)[0]
+
+
+def _conf_registrations(libdir: Path) -> dict[str, list[tuple[str, str, str]]]:
+    """``name -> [(version, id, conf stem)]`` from ``package.conf.d``."""
+    registrations: dict[str, list[tuple[str, str, str]]] = {}
+    pkgdb = Path(libdir) / "package.conf.d"
+    if not pkgdb.is_dir():
+        return registrations
+    for conf in sorted(pkgdb.glob("*.conf")):
+        fields: dict[str, str] = {}
+        try:
+            text = conf.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            for key in ("name", "version", "id"):
+                if line.startswith(key + ":"):
+                    if key in fields:
+                        raise ValueError(f"duplicate {key} field in {conf}")
+                    fields[key] = line.split(":", 1)[1].strip()
+        if fields.get("name") and fields.get("version") and fields.get("id"):
+            registrations.setdefault(fields["name"], []).append(
+                (fields["version"], fields["id"], conf.stem))
+    return registrations
+
+
+def _split_spec_unit(unit: str) -> tuple[str, str]:
+    name, sep, ver = unit.rpartition("-")
+    if not sep or not ver[:1].isdigit():
+        return unit, ""
+    return name, ver
+
+
+def _validate_pinned_9141_process_source(
+        root: Path | None = None) -> Path:
+    """Pinned 9.14.1 ``process`` source root; fail closed when unmatched.
+
+    Requires ``process.cabal`` whose ``version:`` is exactly
+    ``1.6.26.1`` and a resolvable source for every ``process`` spec
+    module under the root. This -- not a unit-id rename -- is what
+    licenses mapping the retained spec spelling ``process-1.6.29.0``
+    onto the 9.14.1 registration: the .1 profile builds those pinned
+    sources, while the .0 profile keeps its 1.6.29.0 tarball recipe.
+    """
+    pkg = PINNED_9141_PROCESS_SOURCE if root is None else Path(root)
+    cabal = pkg / "process.cabal"
+    if not cabal.is_file():
+        raise ValueError(
+            f"{PROCESS_SPEC_UNIT}: 9.14.1 profile needs pinned process "
+            f"{PROCESS_9141_VERSION} source at {pkg} (process.cabal "
+            "absent); refusing to map the 1.6.29.0 recipe onto "
+            "unchanged sources")
+    try:
+        text = cabal.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise ValueError(
+            f"{PROCESS_SPEC_UNIT}: cannot read pinned process source "
+            f"{cabal} ({exc}); refusing") from exc
+    match = re.search(r"^version:\s*(\S+)", text, re.MULTILINE)
+    found = match.group(1) if match else "none"
+    if found != PROCESS_9141_VERSION:
+        raise ValueError(
+            f"{PROCESS_SPEC_UNIT}: pinned process source at {pkg} has "
+            f"version {found}, want {PROCESS_9141_VERSION}; refusing")
+    missing = [spec[3] for spec in CLOSURE_SPECS
+               if spec[1] == PROCESS_SPEC_UNIT
+               and _oot_module_source(pkg, PROCESS_SPEC_UNIT,
+                                      spec[3]) is None]
+    if missing:
+        raise ValueError(
+            f"{PROCESS_SPEC_UNIT}: pinned process {PROCESS_9141_VERSION} "
+            f"source at {pkg} lacks spec modules {missing}; refusing")
+    return pkg
+
+
+def exact_unit_map(libdir,
+                   known_units: list[str] | None = None,
+                   *, is_9141: bool = False) -> dict[str, str]:
+    """Spec unit -> exact registration ``id`` in ``libdir``; fail closed.
+
+    Every known spec unit (from ``CLOSURE_SPECS`` unless given) must
+    have exactly one registration whose name matches and whose version
+    is the spec version -- or, for GHC-versioned packages
+    (``ghc-boot``/``ghc-boot-th``/``ghc-heap``/``ghc-experimental``),
+    its 9.14.1 bump -- and whose ``id``/filename stem agree. The
+    wired-in ``ghc-internal`` maps to itself bare (its registration
+    must still exist exactly once). Any missing, duplicate or
+    mismatched registration raises ``ValueError`` naming every
+    offender with the registrations found; nothing is guessed or
+    forgiven.
+
+    Under ``is_9141`` two checks tighten: ``ghc-internal`` must be
+    registered at version ``9.1401.0`` with ``id:`` == filename stem,
+    and ``process`` must be registered at ``1.6.26.1`` *and* backed by
+    the validated pinned 9.14.1 source (see
+    :func:`_validate_pinned_9141_process_source`); the retained spec
+    spelling ``process-1.6.29.0`` then maps to that exact id.
+    """
+    lib = Path(libdir)
+    known = (known_units if known_units is not None
+             else sorted({spec[1] for spec in CLOSURE_SPECS}))
+    registrations = _conf_registrations(lib)
+    unit_map: dict[str, str] = {}
+    problems: list[str] = []
+    if is_9141 and PROCESS_SPEC_UNIT in known:
+        try:
+            _validate_pinned_9141_process_source()
+        except ValueError as exc:
+            problems.append(str(exc))
+    for unit in known:
+        name, ver = _split_spec_unit(unit)
+        found = registrations.get(name, [])
+        if unit == "ghc-internal":
+            if len(found) != 1:
+                problems.append(
+                    f"{unit}: want exactly one {name} registration in "
+                    f"{lib}, found {sorted(f[1] for f in found) or 'none'}")
+            elif is_9141:
+                _ver, exact_id, stem = found[0]
+                if (_ver != "9.1401.0" or stem != exact_id
+                        or not (exact_id == "ghc-internal-9.1401.0"
+                                or exact_id.startswith(
+                                    "ghc-internal-9.1401.0-"))):
+                    problems.append(
+                        f"{unit}: 9.14.1 profile wants ghc-internal "
+                        f"registration version 9.1401.0 with id==stem "
+                        f"in {lib}, found version {_ver} id {exact_id} "
+                        f"(conf {stem})")
+                else:
+                    unit_map[unit] = unit
+            else:
+                unit_map[unit] = unit
+            continue
+        acceptable = ({PROCESS_9141_VERSION}
+                      if is_9141 and unit == PROCESS_SPEC_UNIT else {ver})
+        if name in _GHC_VERSIONED_PACKAGES and ver in _GHC_VERSION_BUMP_9141:
+            if is_9141:
+                acceptable = {_GHC_VERSION_BUMP_9141[ver]}
+            else:
+                acceptable.add(_GHC_VERSION_BUMP_9141[ver])
+        matches = [f for f in found if f[0] in acceptable]
+        if len(matches) != 1:
+            problems.append(
+                f"{unit}: want one {name} registration with version "
+                f"{'/'.join(sorted(acceptable))} in {lib}, found "
+                f"{sorted(f'{f[0]}:{f[1]}' for f in found) or 'none'}")
+            continue
+        _ver, exact_id, stem = matches[0]
+        if stem != exact_id or not (
+                exact_id == f"{name}-{_ver}"
+                or exact_id.startswith(f"{name}-{_ver}-")):
+            problems.append(
+                f"{unit}: registration id {exact_id} (conf {stem}) does "
+                f"not match {name}-{_ver} in {lib}")
+            continue
+        unit_map[unit] = exact_id
+    if problems:
+        raise ValueError(
+            f"exact unit registrations mismatch in {lib}: "
+            + "; ".join(problems))
+    return unit_map
+
+
 def unified_producer_fingerprint(exe: Path | None,
                                  libdir: Path | None = None) -> str | None:
     """Fresh stamp identity for the ``exe:ghc``-as-producer route.
@@ -762,7 +1099,17 @@ def unified_producer_fingerprint(exe: Path | None,
     exe_path = Path(exe)
     if not exe_path.is_file():
         return None
-    lib = _pinned_ghc_libdir() if libdir is None else Path(libdir)
+    if libdir is None:
+        # Same selection as the producer argv (Note [9.14.1 exact unit
+        # IDs]) so a 9.14.1 exe stamps against its matching libdir,
+        # never the 9.14.0 pinned one; an unresolvable .1 selection
+        # yields no fingerprint (fail closed), never a fallback.
+        try:
+            lib = resolve_producer_libdir(exe_path)
+        except ValueError:
+            return None
+    else:
+        lib = Path(libdir)
     if not lib.is_dir():
         return None
     digest = hashlib.sha256()
@@ -783,6 +1130,11 @@ def unified_producer_fingerprint(exe: Path | None,
     settings = lib / "settings"
     digest.update(_sha256_file(settings).encode("ascii")
                   if settings.is_file() else b"absent")
+    digest.update(b"\0")
+    digest.update(b"package-cache\0")
+    cache = lib / "package.conf.d" / "package.cache"
+    digest.update(_sha256_file(cache).encode("ascii")
+                  if cache.is_file() else b"absent")
     digest.update(b"\0")
     digest.update(b"package-conf-d\0")
     pkgdb = lib / "package.conf.d"
@@ -961,14 +1313,20 @@ def _root_holds_module(root: Path, unit_id: str, mod_name: str) -> bool:
 def _oot_src_root(
     unit_id: str, src_rel: str, mod_name: str,
     fallback_roots: dict[str, Path] | None = None,
+    preferred_root: Path | None = None,
 ) -> Path | None:
     """Resolve the source root holding `mod_name` for an out-of-tree spec.
 
-    Prefers `PINNED_SOURCE/<src_rel>` (future-proof if the pinned tree
-    ever vendors the package), then the `OOT_SOURCES` roots, then the
+    A validated `preferred_root` (the 9.14.1 pinned process source)
+    wins when it holds the module; otherwise prefers
+    `PINNED_SOURCE/<src_rel>` (future-proof if the pinned tree ever
+    vendors the package), then the `OOT_SOURCES` roots, then the
     caller-supplied tarball `fallback_roots` (same layout probing).
     Returns `None` when no root holds the module source.
     """
+    if (preferred_root is not None
+            and _root_holds_module(preferred_root, unit_id, mod_name)):
+        return preferred_root
     pinned = PINNED_SOURCE / src_rel
     if _root_holds_module(pinned, unit_id, mod_name):
         return pinned
@@ -2001,6 +2359,7 @@ def expected_unified_docs(boot_names: set[str]) -> set[str]:
 EXE_ACCEPTED_JSTG_VERSIONS = ("2.2-draft", "2.3-draft")
 
 _SPEC_MODULE_BY_FILE: dict[str, str] = {spec[0]: spec[3] for spec in CLOSURE_SPECS}
+_SPEC_UNIT_BY_FILE: dict[str, str] = {spec[0]: spec[1] for spec in CLOSURE_SPECS}
 
 
 def _boot_doc_dirs(build_dir: Path) -> tuple[Path, ...]:
@@ -2042,7 +2401,8 @@ def _boot_doc_dirs(build_dir: Path) -> tuple[Path, ...]:
 
 
 def _unified_doc_header_error(doc: object,
-                              expected_name: str | None = None) -> str | None:
+                              expected_name: str | None = None,
+                              expected_unit: str | None = None) -> str | None:
     """Validate a unified-lane document header; ``None`` when admissible.
 
     Real ``exe:ghc`` documents carry ``version``/``format`` at the top,
@@ -2069,6 +2429,11 @@ def _unified_doc_header_error(doc: object,
     unit = mod.get("unit")
     if not isinstance(unit, str) or not unit:
         return "module.unit is missing"
+    # Note [9.14.1 exact unit IDs]: when an exact expected unit is
+    # given (the 9.14.1 profile map), the declared unit must equal it
+    # exactly -- a bare 9.14.0 unit in a .1 tree is stale, not close.
+    if expected_unit is not None and unit != expected_unit:
+        return "module.unit %s != expected %s" % (unit, expected_unit)
     if not isinstance(doc.get("bindings"), list):
         return "bindings is not a list"
     iface = doc.get("interface")
@@ -2080,25 +2445,39 @@ def _unified_doc_header_error(doc: object,
     return None
 
 
-def _valid_unified_doc(path: Path, expected_name: str | None = None) -> bool:
+def _valid_unified_doc(path: Path, expected_name: str | None = None,
+                       expected_unit: str | None = None) -> bool:
     """True when ``path`` parses to a document with an admissible header."""
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return _unified_doc_header_error(doc, expected_name) is None
+    return _unified_doc_header_error(
+        doc, expected_name, expected_unit) is None
 
 
-def _missing_closure_docs(closure_dir: Path, names: set[str]) -> list[str]:
+def _missing_closure_docs(closure_dir: Path, names: set[str],
+                          unit_map: dict[str, str] | None = None) -> list[str]:
     """Sorted expected documents absent or header-invalid in ``closure_dir``.
 
     Presence alone is not enough on the unified lane: a truncated or
     wrong-module document must count as missing so it can never hide
-    behind a matching stamp or pass the pre-stamp gate.
+    behind a matching stamp or pass the pre-stamp gate. Under the
+    9.14.1 profile (``unit_map`` given) a document whose declared
+    ``module.unit`` is not the exact mapped registration id likewise
+    counts as missing, so a bare-unit .0 document can never satisfy a
+    .1 tree (and vice versa via the selected-libdir stamp).
     """
+    def _expected_unit(name: str) -> str | None:
+        if unit_map is None:
+            return None
+        spec_unit = _SPEC_UNIT_BY_FILE.get(name)
+        return unit_map.get(spec_unit) if spec_unit else None
+
     return sorted(name for name in names
                   if not _valid_unified_doc(
-                      closure_dir / name, _SPEC_MODULE_BY_FILE.get(name)))
+                      closure_dir / name, _SPEC_MODULE_BY_FILE.get(name),
+                      _expected_unit(name)))
 
 
 def _doc_module_name(doc: object) -> str | None:
@@ -2318,14 +2697,42 @@ def ensure_testsuite_closure(build: Path | None = None,
     # rebuild also regenerates its companions. A missing manifest invalidates
     # the whole set, even during a partial retry.
     manifest = _read_documents_manifest(closure_dir) if driver == "exe-ghc" else None
+    # Note [9.14.1 exact unit IDs]: resolve the producer profile once,
+    # before any acceptance/stamp decision, so --ghc-libdir, the exact
+    # unit map, emitted-document acceptance and the producer stamp all
+    # agree on one selected libdir. A 9.14.1 exe with no matching
+    # libdir, or any exact-registration mismatch, fails closed here
+    # (ValueError) before the stamp is touched; the legacy profile
+    # (9.14.0/absent exe) keeps the pinned libdir and no map; a supplied
+    # exe with no proper --numeric-version answer refuses above.
+    _profile_exe = resolve_exe_ghc(explicit=str(exe_ghc) if exe_ghc else None) \
+        if driver == "exe-ghc" else None
+    if driver == "exe-ghc":
+        _unified_libdir, _is_9141 = resolve_producer_profile(_profile_exe)
+        _unit_map: dict[str, str] | None = (
+            exact_unit_map(_unified_libdir, is_9141=True)
+            if _is_9141 else None)
+    else:
+        _unified_libdir, _is_9141, _unit_map = _pinned_ghc_libdir(), False, None
+    # Note [9.14.1 process source]: under the .1 profile process is
+    # built from the validated pinned 1.6.26.1 raw source (fail closed
+    # here when unmatched), never from the .0 1.6.29.0 tarball/pinned
+    # tree; the .0 profile keeps its recipe and root unchanged.
+    _process_9141_root: Path | None = (
+        _validate_pinned_9141_process_source() if _is_9141 else None)
+
+    def _this_unit(unit_id: str) -> str:
+        """Exact producer unit id for a spec unit (legacy: itself)."""
+        return _unit_map.get(unit_id, unit_id) if _unit_map else unit_id
 
     def _spec_doc_ok(spec: tuple[str, str, str, str]) -> bool:
         path = closure_dir / spec[0]
         if driver != "exe-ghc":
             return path.is_file()
+        expected_unit = _this_unit(spec[1]) if _unit_map else None
         return (manifest is not None and spec[0] in manifest
                 and manifest[spec[0]] == _file_digest_or_none(path)
-                and _valid_unified_doc(path, spec[3]))
+                and _valid_unified_doc(path, spec[3], expected_unit))
 
     missing = [
         spec for spec in CLOSURE_SPECS
@@ -2355,15 +2762,14 @@ def ensure_testsuite_closure(build: Path | None = None,
     # invalidates present-but-stale documents; mere presence must not
     # suppress the rebuild. Unstamped legacy trees rebuild once and
     # are stamped after the build below.
-    _unified_libdir = _pinned_ghc_libdir()
+    # _unified_libdir resolved once with the profile above.
     # Defer the missing-exe refusal to the real compiler need below
     # (closeboot88): resolve without requiring, so a warm
     # stamp-matching tree (exe present, fingerprint computable) or a
     # tree needing no rebuild still skips here -- while a missing exe
     # yields no computable fingerprint, never matches the stamp, and
     # fails closed in the rebuild preflight, never on a Java fallback.
-    _exe_fp = resolve_exe_ghc(explicit=str(exe_ghc) if exe_ghc else None) \
-        if driver == "exe-ghc" else None
+    _exe_fp = _profile_exe
     # INV-COMP-008 stamp gate. exe-ghc: the fresh unified-producer
     # fingerprint (exe bytes + libdir + recipe) is the ONLY accepted
     # identity -- an old dual-provider/single-provider stamp, a missing
@@ -2392,7 +2798,7 @@ def ensure_testsuite_closure(build: Path | None = None,
     if not work and not rebuild_specs:
         if driver == "exe-ghc":
             _missing_now = _missing_closure_docs(
-                closure_dir, expected_unified_docs(boot_modules))
+                closure_dir, expected_unified_docs(boot_modules), _unit_map)
             if _missing_now:
                 raise ValueError(
                     "incomplete unified generation in testsuite closure: "
@@ -2527,7 +2933,9 @@ def ensure_testsuite_closure(build: Path | None = None,
                 except (OSError, ValueError):
                     err = "unparseable JSON"
                 else:
-                    err = _unified_doc_header_error(doc, mod_name)
+                    err = _unified_doc_header_error(
+                        doc, mod_name,
+                        _this_unit(unit_id) if _unit_map else None)
                 if err is not None:
                     skipped.append(
                         "%s (%s): frontend emitted invalid document (%s)"
@@ -2573,9 +2981,9 @@ def ensure_testsuite_closure(build: Path | None = None,
                 str(frontend),
                 *_producer_libdir,
                 "--jstg-out", str(stage_dir),
-                "-O1",
+                *_oot_opt_flags(unit_id, is_9141=_is_9141),
                 "-no-link",
-                "-this-unit-id", unit_id,
+                "-this-unit-id", _this_unit(unit_id),
                 *_plain_flags(unit_id),
                 f"-i{src_root}",
                 f"-I{src_root}/include",
@@ -2680,9 +3088,9 @@ def ensure_testsuite_closure(build: Path | None = None,
                 str(frontend),
                 *_producer_libdir,
                 "--jstg-out", str(stage_dir),
-                *_oot_opt_flags(unit_id),
+                *_oot_opt_flags(unit_id, is_9141=_is_9141),
                 "-no-link",
-                "-this-unit-id", unit_id,
+                "-this-unit-id", _this_unit(unit_id),
                 *_plain_flags(unit_id),
                 *OOT_EXTRA_FLAGS.get(unit_id, []),
                 f"-i{gen_root}",
@@ -2738,9 +3146,9 @@ def ensure_testsuite_closure(build: Path | None = None,
                 str(frontend),
                 *_producer_libdir,
                 "--jstg-out", str(stage_dir),
-                "-O1",
+                *_oot_opt_flags(unit_id, is_9141=_is_9141),
                 "-no-link",
-                "-this-unit-id", unit_id,
+                "-this-unit-id", _this_unit(unit_id),
                 *_plain_flags(unit_id),
                 # w297: per-unit extras (ghc-heap `-cpp` for ghcconfig.h)
                 # plus oracle generated-include dirs, as on the OOT path.
@@ -2785,6 +3193,8 @@ def ensure_testsuite_closure(build: Path | None = None,
         for unit_id in sorted(need_units):
             if unit_id not in OOT_TARBALLS:
                 continue
+            if _is_9141 and unit_id == PROCESS_SPEC_UNIT:
+                continue  # .1 process rides the pinned 1.6.26.1 source
             root = _oot_tarball_root(unit_id, tarball_cache)
             if root is not None:
                 fallback_roots[unit_id] = root
@@ -2801,8 +3211,10 @@ def ensure_testsuite_closure(build: Path | None = None,
                     (out_name, unit_id, src_root, mod_name)
                 )
                 continue
-            oot_root = _oot_src_root(unit_id, src_rel, mod_name,
-                                     fallback_roots)
+            oot_root = _oot_src_root(
+                unit_id, src_rel, mod_name, fallback_roots,
+                preferred_root=(_process_9141_root
+                                if unit_id == PROCESS_SPEC_UNIT else None))
             if oot_root is None:
                 skipped.append(
                     "%s (%s): no source root for %s"
@@ -2813,6 +3225,8 @@ def ensure_testsuite_closure(build: Path | None = None,
             )
         for out_name, unit_id, src_rel, mod_name in others:
             src_root = PINNED_SOURCE / src_rel
+            if unit_id == PROCESS_SPEC_UNIT and _process_9141_root is not None:
+                src_root = _process_9141_root
             # heap51: generated modules have no pinned-tree `.hs`; route
             # them to the in-tree batch via their derived oracle `.hs`,
             # or fail closed (skipped -> stamp withheld) when missing.
@@ -2846,8 +3260,10 @@ def ensure_testsuite_closure(build: Path | None = None,
                           % (out_name, unit_id, mod_name), file=sys.stderr)
                 continue
             # Out-of-tree package (array/deepseq): batch per unit below.
-            oot_root = _oot_src_root(unit_id, src_rel, mod_name,
-                                     fallback_roots)
+            oot_root = _oot_src_root(
+                unit_id, src_rel, mod_name, fallback_roots,
+                preferred_root=(_process_9141_root
+                                if unit_id == PROCESS_SPEC_UNIT else None))
             if oot_root is None:
                 skipped.append(
                     "%s (%s): no source root for %s"
@@ -2981,10 +3397,12 @@ def ensure_testsuite_closure(build: Path | None = None,
                       else ["--ghc-libdir", recipe["ghc_libdir"]]),
                     "--jstg-out", str(stage_dir),
                     # -O1 matches the .build/boot-archive/docs profile so
-                    # interface hashes agree with the boot documents.
-                    "-O1",
+                    # interface hashes agree with the boot documents;
+                    # the 9.14.1 profile mirrors native -O2 instead
+                    # (Note [9.14.1 profile -O2]).
+                    *_oot_opt_flags("ghc-internal", is_9141=_is_9141),
                     "-no-link",
-                    "-this-unit-id", "ghc-internal",
+                    "-this-unit-id", _this_unit("ghc-internal"),
                     "-i" + recipe["gen_build"],
                     "-i" + recipe["src_dir"],
                     "-i" + recipe["gen_build"] + "/autogen",
@@ -3036,7 +3454,7 @@ def ensure_testsuite_closure(build: Path | None = None,
                 "after=%s); partial documents retained, frontend stamp "
                 "withheld" % (built_fingerprint, _fp_after))
         _missing_after = _missing_closure_docs(
-            closure_dir, expected_unified_docs(boot_modules))
+            closure_dir, expected_unified_docs(boot_modules), _unit_map)
         if skipped or _missing_after:
             raise ValueError(
                 "incomplete unified generation in testsuite closure: "

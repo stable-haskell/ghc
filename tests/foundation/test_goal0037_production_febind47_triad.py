@@ -83,13 +83,23 @@ class EnsureRouteTriad(unittest.TestCase):
 
     def _prebuilt_tree(self, build: Path, fe_bytes: str):
         fe = _w(build / "boot-archive/frontend/bin/ghc-jvm-frontend", fe_bytes)
-        exe = _w(build / "stage1-ghc", "stage1-v1")
+        # Fake producer: answer the --numeric-version probe explicitly
+        # (9.14 oracle profile) before the existing fail-closed body;
+        # a valid prebuilt tree never reaches generation.
+        exe = _w(build / "stage1-ghc",
+                 "#!/bin/sh\n"
+                 "if [ \"${1:-}\" = \"--numeric-version\" ]; then "
+                 "printf '%s\\n' '9.14'; exit 0; fi\n"
+                 "exit 1\n")
+        exe.chmod(0o755)
         cdir = fx.write_closure_tree(build / "testsuite-closure",
                                       btc.CLOSURE_SPECS,
                                       btc.OOT_REQUIRED_CONTENT)
         fp = btc.unified_producer_fingerprint(exe)
         (cdir / btc.FRONTEND_STAMP_NAME).write_text(fp + "\n", encoding="utf-8")
-        return fe, exe, cdir, fp
+        # ensure returns the resolved build dir; hand back the same
+        # spelling so the returned-path comparison is symlink-stable.
+        return fe, exe, cdir.resolve(), fp
 
     def test_positive_valid_prebuilt_exe_route_is_noop(self):
         with tempfile.TemporaryDirectory() as td:
@@ -120,13 +130,18 @@ class EnsureRouteTriad(unittest.TestCase):
             exe.unlink()
             with self.assertRaisesRegex(ValueError, "stage1"):
                 btc.ensure_testsuite_closure(build, "exe-ghc", exe)
-            out = btc.ensure_testsuite_closure(build / "empty", "java-compiler")
-            self.assertEqual(out, build / "empty/testsuite-closure")
+            with self.assertRaisesRegex(ValueError, "java-compiler.*retired"):
+                btc.ensure_testsuite_closure(build / "empty", "java-compiler")
+            self.assertFalse((build / "empty/testsuite-closure").exists())
 
     def test_regression_partial_generation_earns_no_stamp(self):
         with tempfile.TemporaryDirectory() as td:
             build = Path(td)
-            exe = _w(build / "stage1-ghc", "#!/bin/sh\nexit 0\n")
+            exe = _w(build / "stage1-ghc",
+                     "#!/bin/sh\n"
+                     "if [ \"${1:-}\" = \"--numeric-version\" ]; then "
+                     "printf '%s\\n' '9.14'; exit 0; fi\n"
+                     "exit 0\n")
             exe.chmod(0o755)
             cdir = build / "testsuite-closure"
             stale = _w(cdir / "base-4.22.0.0_Data.List.jstg.json", "stale-duplicate-binders\n")

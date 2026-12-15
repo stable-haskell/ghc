@@ -131,12 +131,43 @@ def emit_for_argv(argv, specs, oot_markers) -> None:
                   by_file.get(spec[0], ()))
 
 
+NUMERIC_VERSION = "9.14"
+# One-line probe answer for fake stage1 producers. The product asks
+# ``<exe> --numeric-version`` before any stamp/acceptance decision, so
+# every stub must answer it explicitly (9.14) ahead of its existing
+# generation code. The probe is not a generation invocation: it exits
+# before any call counting, argv recording, settings mutation or
+# emission, preserving the original generation producer call counts
+# (including no-op hits) and failure/negative meaning.
+NUMERIC_VERSION_GUARD = (
+    "if sys.argv[1:]==['--numeric-version']: "
+    "print('9.14');sys.exit(0)")
+
+
+def make_version_stub(path: Path) -> Path:
+    """Executable producer stub answering only ``--numeric-version``.
+
+    For fixtures whose producer is never invoked for generation: the
+    version probe gets ``9.14`` and any other invocation fails closed
+    (exit 99) instead of silently emitting. A genuinely absent path
+    stays absent at call sites that exercise the missing-producer
+    refusal; this helper only writes a stub where one is intended.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/usr/bin/env python3\nimport sys\n"
+                    + NUMERIC_VERSION_GUARD + "\n"
+                    "sys.exit(99)\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
 def emit_code() -> str:
     """Python snippet for fake stage1 producers: emit valid JSTG docs
     for every ``.hs`` target using this fixture and the real specs."""
     here = Path(__file__).resolve().parent
     scripts = here.parent.parent / "scripts"
     return ("import sys\n"
+            + NUMERIC_VERSION_GUARD + "\n"
             f"sys.path.insert(0, {str(scripts)!r})\n"
             f"sys.path.insert(0, {str(here)!r})\n"
             "import build_testsuite_closure as _btc\n"

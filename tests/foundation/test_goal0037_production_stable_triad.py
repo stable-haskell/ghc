@@ -11,7 +11,7 @@ present exactly once, in dependency order, with pinned sources;
 TH.Syntax/Lift/Lib/Quote specs present with Syntax first.
 Negative (-): duplicate filename/module rows refuse (driver duplicate
 refusal); a facade without its defining module earlier in the table
-refuses; legacy discovery stays a no-op without a frontend. Production
+refuses; the retired Java driver refuses too. Production
 (exe-ghc) requires the unified exe:ghc producer + pinned libdir when
 regeneration is needed, never the bootstrap frontend.
 Behavioural only: public CLOSURE_SPECS / ensure / agree APIs.
@@ -110,14 +110,25 @@ class Stable43TriadTest(unittest.TestCase):
                        "GHC.StableName", "System.Mem.StableName"):
             self.assertGreater(pos(facade), defining)
 
-    def test_negative_ensure_noops_without_frontend_no_mocked_docs(self):
+    def test_negative_ensure_refuses_without_frontend_no_mocked_docs(self):
         with tempfile.TemporaryDirectory(prefix="stable43-") as tmp:
             build = Path(tmp)
-            out = closure.ensure_testsuite_closure(build=build, backend_driver="java-compiler")
+            out = build / "testsuite-closure"
+            with self.assertRaisesRegex(ValueError, "java-compiler.*retired"):
+                closure.ensure_testsuite_closure(build=build, backend_driver="java-compiler")
+            self.assertFalse(out.exists())
             # Pin each lane so the checkout's ambient stage1 cannot change
             # the expected behavior of this empty build directory.
             exe = build / "ghc"
-            exe.write_bytes(b"stage1")
+            # Fake producer: answer the --numeric-version probe
+            # explicitly (9.14 oracle profile) before the existing
+            # fail-closed body; generation is never reached here.
+            exe.write_text(
+                "#!/bin/sh\n"
+                "if [ \"${1:-}\" = \"--numeric-version\" ]; then "
+                "printf '%s\\n' '9.14'; exit 0; fi\n"
+                "exit 1\n", encoding="utf-8")
+            exe.chmod(0o755)
             # Exe lane: no bootstrap frontend exists here and none is
             # used as fallback; the fixture oracle has no libdir, so
             # the unified producer (--ghc-libdir) fails closed.
@@ -127,7 +138,6 @@ class Stable43TriadTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unified document producer"):
                 closure.ensure_testsuite_closure(
                     build=build, backend_driver="exe-ghc", exe_ghc=exe)
-            self.assertEqual(out, build / "testsuite-closure")
             self.assertFalse(
                 (out / "GHC.Internal.StableName.jstg.json").exists())
             self.assertEqual(closure.check_closure_agrees(build), [])

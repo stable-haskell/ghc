@@ -37,7 +37,7 @@ class Fullstamp72Triad(unittest.TestCase):
     def _tree(self, build: Path, stamp: str) -> Path:
         cdir = fx.write_closure_tree(build / "testsuite-closure",
             btc.CLOSURE_SPECS, btc.OOT_REQUIRED_CONTENT)
-        (cdir / btc.FRONTEND_STAMP_NAME).write_text(stamp + "\n", encoding="utf-8"); return cdir
+        (cdir / btc.FRONTEND_STAMP_NAME).write_text(stamp + "\n", encoding="utf-8"); return cdir.resolve()
     def _plain(self):
         return next(s for s in btc.CLOSURE_SPECS
             if s[1] != "ghc-internal" and s[1] not in btc.OOT_TARBALLS
@@ -47,6 +47,7 @@ class Fullstamp72Triad(unittest.TestCase):
     def _fake(self, build: Path, mode: str) -> Path:
         body = "\n".join([
             "import sys,json,itertools", "from pathlib import Path",
+            fx.NUMERIC_VERSION_GUARD,
             "a=sys.argv[1:];out=Path(a[a.index('--jstg-out')+1]);out.mkdir(parents=True,exist_ok=True)",
             "unit=a[a.index('-this-unit-id')+1] if '-this-unit-id' in a else 'test-unit'",
             "cp=Path(%r);cp.parent.mkdir(parents=True,exist_ok=True)" % str(build / "calls.txt"),

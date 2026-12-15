@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 import tempfile
 import unittest
@@ -48,12 +49,29 @@ class DocEnv101TriadTests(unittest.TestCase):
         self.dir = Path(tmp.name)
         self.build = self.dir / "build"
         self.closure = self.build / "testsuite-closure"
+        # Fake producer: answer the --numeric-version probe explicitly
+        # (9.14 oracle profile) before delegating to the ambient exe
+        # this fixture would otherwise have resolved, so an ambient
+        # 9.14.1 stage1 cannot pair with the 9.14.0 oracle libdir.
+        # These tests are boot-excluded no-ops, so generation is
+        # never reached through the delegation.
+        ambient = btc.resolve_exe_ghc()
+        fallthrough = (f"exec {shlex.quote(str(ambient))} \"$@\""
+                       if ambient is not None else "exit 1")
+        self.exe = self.dir / "fake-ghc"
+        self.exe.write_text(
+            "#!/bin/sh\n"
+            "if [ \"${1:-}\" = \"--numeric-version\" ]; then "
+            "printf '%s\\n' '9.14'; exit 0; fi\n"
+            f"{fallthrough}\n", encoding="utf-8")
+        self.exe.chmod(0o755)
 
     def _ensure(self, modules) -> Path:
         rows = [(m + ".jstg.json", "ghc-internal", "", m) for m in modules]
         with patch.object(btc, "CLOSURE_SPECS", rows), \
                 patch.object(btc, "OOT_REQUIRED_CONTENT", {}):
-            return btc.ensure_testsuite_closure(self.build)
+            return btc.ensure_testsuite_closure(
+                self.build, backend_driver="exe-ghc", exe_ghc=self.exe)
 
     def _agree_setup(self, boot_dir: Path, boot_hash: str) -> None:
         write_doc(boot_dir / "ModA.jstg.json", "ModA", boot_hash)

@@ -140,8 +140,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from build_testsuite_closure import (BACKEND_DRIVERS, FRONTEND_STAMP_NAME,
                                      EXE_ACCEPTED_JSTG_VERSIONS,
                                      ensure_testsuite_closure,
+                                     exact_unit_map,
                                      frontend_stamp_matches, require_exe_ghc,
                                      resolve_backend_driver, resolve_exe_ghc,
+                                     resolve_producer_profile,
                                      unified_producer_fingerprint)
 from production_boot_closure import LINK_EPOCH
 from production_boot_closure import _read_archive as _read_stored_archive
@@ -570,7 +572,8 @@ def _filename_unit(name: str) -> str | None:
     return head if sep and tail[:1].isupper() else None
 
 
-def _doc_content_problem(path: Path) -> str | None:
+def _doc_content_problem(path: Path,
+                         unit_map: dict[str, str] | None = None) -> str | None:
     """Exact content refusal for one present document, or None.
 
     A listed path is never trusted by filename alone on this lane:
@@ -579,6 +582,9 @@ def _doc_content_problem(path: Path) -> str | None:
     its filename names, and -- for unit-prefixed names -- declare
     exactly that unit. Truncated, renamed-substitute and
     wrong-unit documents therefore refuse before reuse or build.
+    Under the 9.14.1 profile (``unit_map`` given, filenames keep
+    their spec-unit prefixes) the declared unit must instead equal
+    the exact mapped registration id for the filename prefix.
     """
     try:
         raw = path.read_bytes()
@@ -596,9 +602,14 @@ def _doc_content_problem(path: Path) -> str | None:
         return f"doc-module-mismatch:{path.name}"
     unit = module.get("unit")
     prefix = _filename_unit(path.name)
-    if not isinstance(unit, str) or not unit or (
-            prefix is not None and unit != prefix):
+    if not isinstance(unit, str) or not unit:
         return f"doc-unit-mismatch:{path.name}"
+    if prefix is not None and unit != prefix:
+        # 9.14.1 profile: unchanged spec-unit filename prefix, exact
+        # hashed registration id inside the document (and vice versa
+        # never forgiven: any other declared unit refuses).
+        if unit_map is None or unit_map.get(prefix) != unit:
+            return f"doc-unit-mismatch:{path.name}"
     return None
 
 
@@ -626,6 +637,29 @@ def production_companion_refusals(*, closure_dir, exe_path, boot_docs,
     there is no fallback lane.
     """
     problems: list[str] = []
+    # Note [9.14.1 exact unit IDs]: resolve the producer profile the
+    # same way ensure_testsuite_closure does, so the stamp, the exact
+    # registration map and this companion gate all agree on one
+    # libdir. An explicit ``libdir`` still wins for the fingerprint,
+    # but the exe version decides the profile/map.
+    _unit_map: dict[str, str] | None = None
+    try:
+        # An absent executable has no profile to probe. Report it once
+        # via the unavailable producer fingerprint below.
+        if not Path(exe_path).is_file():
+            _is_9141 = False
+        elif libdir is None:
+            libdir, _is_9141 = resolve_producer_profile(Path(exe_path))
+        else:
+            _is_9141 = resolve_producer_profile(Path(exe_path))[1]
+    except ValueError as exc:
+        problems.append(f"producer-libdir:{exc}")
+        _is_9141 = False
+    if _is_9141 and libdir is not None:
+        try:
+            _unit_map = exact_unit_map(libdir, is_9141=True)
+        except ValueError as exc:
+            problems.append(f"unit-registrations:{exc}")
     fingerprint = unified_producer_fingerprint(Path(exe_path), libdir)
     if fingerprint is None:
         problems.append(
@@ -667,7 +701,7 @@ def production_companion_refusals(*, closure_dir, exe_path, boot_docs,
             problems.append(f"missing-vendored-doc:{module}.jstg.json")
     th_modules = set(_th_stems())
     for path in sorted(present_paths, key=lambda p: p.name):
-        problem = _doc_content_problem(path)
+        problem = _doc_content_problem(path, _unit_map)
         if problem is not None:
             problems.append(problem)
         module = module_name_of(_doc_stem(path))

@@ -16,8 +16,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_testsuite_closure as closure  # noqa: E402
 import build_testsuite_closure_jar as jar  # noqa: E402
+import closure_fixture72 as fx  # noqa: E402
 
 if __package__:
     from .test_goal0037_production_cedges71_triad import shaped_doc
@@ -39,8 +41,7 @@ class Jarstamp70Triad(unittest.TestCase):
         self.closure_dir.mkdir()
         self.libdir = self.dir / "libdir"
         self.libdir.mkdir()
-        self.exe = self.dir / "ghc"
-        self.exe.write_bytes(b"fake-exe")
+        self.exe = fx.make_version_stub(self.dir / "ghc")
         oracle = self.dir / "pinned-ghc"
         oracle.write_bytes(b"oracle")
         self.enterContext(patch.object(closure, "PINNED_GHC", oracle))

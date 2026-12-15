@@ -10,7 +10,7 @@ lane must produce; a complete rebuild emits, re-checks the recipe
 fingerprint and stamps; a valid tree stays a no-op.
 Negative: no-emit generation, settings drift during build and stamp
 write failure raise ValueError with partial documents preserved and
-no stamp left behind. The java-compiler lane is unchanged.
+no stamp left behind. The retired Java driver must refuse.
 """
 from __future__ import annotations
 import sys, tempfile, unittest
@@ -37,7 +37,7 @@ class Complete70Triad(unittest.TestCase):
             btc.CLOSURE_SPECS, btc.OOT_REQUIRED_CONTENT)
         if stamp is not None:
             (cdir / btc.FRONTEND_STAMP_NAME).write_text(stamp + "\n", encoding="utf-8")
-        return cdir
+        return cdir.resolve()
     def _plain_spec(self):
         return next(s for s in btc.CLOSURE_SPECS
             if s[1] != "ghc-internal" and s[1] not in btc.OOT_TARBALLS
@@ -46,9 +46,9 @@ class Complete70Triad(unittest.TestCase):
             and (btc.PINNED_SOURCE / s[2] / (s[3].replace(".", "/") + ".hs")).is_file())
     def _fake_exe(self, build: Path, mode: str, settings: Path | None = None) -> Path:
         emit = fx.emit_code()
-        if mode == "noop": body = "import sys\nsys.exit(0)\n"
+        if mode == "noop": body = "import sys\n" + fx.NUMERIC_VERSION_GUARD + "\nsys.exit(0)\n"
         elif mode == "mutate":
-            body = ("import sys\nfrom pathlib import Path\n"
+            body = ("import sys\n" + fx.NUMERIC_VERSION_GUARD + "\nfrom pathlib import Path\n"
                     f"Path({str(settings)!r}).write_text('settings-v2\\n')\n" + emit)
         else: body = "import sys\n" + emit
         exe = _w(build / "ghc", "#!/usr/bin/env python3\n" + body); exe.chmod(0o755); return exe
@@ -120,14 +120,16 @@ class Complete70Triad(unittest.TestCase):
                     btc.ensure_testsuite_closure(
                         build=build, backend_driver="exe-ghc", exe_ghc=exe)
             self.assertTrue((cdir / spec[0]).is_file())
-    def test_positive_java_lane_and_valid_unified_noop_preserved(self):
+    def test_java_lane_refused_and_valid_unified_noop_preserved(self):
         with tempfile.TemporaryDirectory() as td:
-            out = btc.ensure_testsuite_closure(
-                build=Path(td) / "empty-java", backend_driver="java-compiler")
-            self.assertEqual(out, Path(td) / "empty-java" / "testsuite-closure")
+            out = Path(td) / "empty-java" / "testsuite-closure"
+            with self.assertRaisesRegex(ValueError, "java-compiler.*retired"):
+                btc.ensure_testsuite_closure(
+                    build=out.parent, backend_driver="java-compiler")
+            self.assertFalse(out.exists())
             self.assertFalse((out / btc.FRONTEND_STAMP_NAME).exists())
             build = Path(td) / "build"; lib = self._oracle(td)
-            exe = _w(build / "ghc", "stage1-v1")
+            exe = fx.make_version_stub(build / "ghc")
             fp = btc.unified_producer_fingerprint(exe, lib)
             cdir = self._tree(build, fp)
             self.assertEqual(btc.ensure_testsuite_closure(

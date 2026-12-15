@@ -38,6 +38,7 @@ class Seal78Triad(unittest.TestCase):
     def _fake(self, build: Path) -> Path:
         body = "\n".join([
             "import sys,json,itertools", "from pathlib import Path",
+            fx.NUMERIC_VERSION_GUARD,
             "a=sys.argv[1:];out=Path(a[a.index('--jstg-out')+1]);out.mkdir(parents=True,exist_ok=True)",
             "unit=a[a.index('-this-unit-id')+1] if '-this-unit-id' in a else 'test-unit'",
             "cp=Path(%r);cp.parent.mkdir(parents=True,exist_ok=True)" % str(build / "calls.txt"),
@@ -62,7 +63,7 @@ class Seal78Triad(unittest.TestCase):
         (cdir / btc.FRONTEND_STAMP_NAME).write_text(fp + "\n", encoding="utf-8")
         (cdir / btc.FRONTEND_DOCUMENTS_NAME).write_text(_manifest(cdir), encoding="utf-8")
         _w(build / "mode.txt", "valid")
-        return build, exe, fp, cdir, self._plain()
+        return build, exe, fp, cdir.resolve(), self._plain()
     def _ensure(self, build, exe):
         return btc.ensure_testsuite_closure(build=build, backend_driver="exe-ghc", exe_ghc=exe)
     def _calls(self, build):

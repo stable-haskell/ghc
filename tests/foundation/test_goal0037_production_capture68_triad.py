@@ -5,7 +5,7 @@ provider) and recipes invoked it. Positive: fresh unified stamp keeps a
 valid tree a no-op; a missing plain doc rebuilds via
 ``exe:ghc --ghc-libdir <pinned> --jstg-out <stage>`` with no bootstrap
 frontend present. Negative: old/missing stamps never accepted, missing
-exe/libdir fails closed; legacy fingerprint + java lane preserved.
+exe/libdir fails closed; legacy fingerprint retained and retired Java driver refused.
 """
 from __future__ import annotations
 import json, sys, tempfile, unittest
@@ -32,7 +32,7 @@ class Capture68Triad(unittest.TestCase):
             btc.CLOSURE_SPECS, btc.OOT_REQUIRED_CONTENT)
         if stamp is not None:
             (cdir / btc.FRONTEND_STAMP_NAME).write_text(stamp + "\n", encoding="utf-8")
-        return cdir
+        return cdir.resolve()
     def test_unified_fingerprint_is_fresh_and_binds_exe_and_libdir(self):
         with tempfile.TemporaryDirectory() as td:
             lib = self._oracle(td, True); lib2 = Path(td) / "lib2"; lib2.mkdir()
@@ -55,7 +55,7 @@ class Capture68Triad(unittest.TestCase):
     def test_positive_valid_unified_tree_is_noop_without_bootstrap(self):
         with tempfile.TemporaryDirectory() as td:
             build = Path(td) / "build"; lib = self._oracle(td, True)
-            exe = _w(build / "ghc", "#!/bin/sh\nexit 99\n"); exe.chmod(0o755)
+            exe = fx.make_version_stub(build / "ghc")
             fp = btc.unified_producer_fingerprint(exe, lib); cdir = self._tree(build, fp)
             out = btc.ensure_testsuite_closure(build=build, backend_driver="exe-ghc", exe_ghc=exe)
             self.assertEqual(out, cdir)
@@ -63,26 +63,29 @@ class Capture68Triad(unittest.TestCase):
     def test_regression_old_dual_stamp_never_accepted(self):
         with tempfile.TemporaryDirectory() as td:
             build = Path(td) / "build"; self._oracle(td, False)
-            fe = _w(build / "boot-archive/frontend/bin/ghc-jvm-frontend", "v1"); exe = _w(build / "ghc", "stage1-v1")
+            fe = _w(build / "boot-archive/frontend/bin/ghc-jvm-frontend", "v1"); exe = fx.make_version_stub(build / "ghc")
             old = btc.frontend_fingerprint(fe, exe=exe); cdir = self._tree(build, old)
             with self.assertRaisesRegex(ValueError, "unified document producer"):
                 btc.ensure_testsuite_closure(build=build, backend_driver="exe-ghc", exe_ghc=exe)
             self.assertEqual((cdir / btc.FRONTEND_STAMP_NAME).read_text(encoding="utf-8").strip(), old)
-    def test_negative_missing_stamp_libdir_exe_fail_closed_java_lane_kept(self):
+    def test_negative_missing_stamp_libdir_exe_fail_closed_java_lane_refused(self):
         with tempfile.TemporaryDirectory() as td:
-            build = Path(td) / "build"; self._oracle(td, False); exe = _w(build / "ghc", "stage1-v1")
+            build = Path(td) / "build"; self._oracle(td, False); exe = fx.make_version_stub(build / "ghc")
             self._tree(build, None)
             with self.assertRaisesRegex(ValueError, "--ghc-libdir"):
                 btc.ensure_testsuite_closure(build=build, backend_driver="exe-ghc", exe_ghc=exe)
             with self.assertRaises(ValueError):
                 btc.ensure_testsuite_closure(build=build, backend_driver="exe-ghc", exe_ghc=Path(td) / "absent-ghc")
-            out = btc.ensure_testsuite_closure(build=Path(td) / "empty", backend_driver="java-compiler")
-            self.assertEqual(out, Path(td) / "empty" / "testsuite-closure")
+            with self.assertRaisesRegex(ValueError, "java-compiler.*retired"):
+                btc.ensure_testsuite_closure(build=Path(td) / "empty", backend_driver="java-compiler")
+            self.assertFalse((Path(td) / "empty" / "testsuite-closure").exists())
     def test_positive_rebuild_uses_exe_ghc_libdir_jstg_out(self):
         with tempfile.TemporaryDirectory() as td:
             if not btc.PINNED_SOURCE.is_dir(): self.skipTest("pinned GHC source tree absent")
             build = Path(td) / "build"; lib = self._oracle(td, True); record = Path(td) / "argv.json"
-            script = ("#!/usr/bin/env python3\nimport json,sys\nfrom pathlib import Path\n"
+            script = ("#!/usr/bin/env python3\nimport sys\n"
+                + fx.NUMERIC_VERSION_GUARD + "\n"
+                "import json\nfrom pathlib import Path\n"
                 f"Path({str(record)!r}).write_text(json.dumps(sys.argv[1:]))\n"
                 + fx.emit_code())
             exe = _w(build / "ghc", script); exe.chmod(0o755)
