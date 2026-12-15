@@ -126,6 +126,17 @@ realRubbish = mkModule ["int"]
 rubbishModule :: String -> [String] -> MstgModule
 rubbishModule rep reps = litModule rep (RubbishLit (map MstgRep reps))
 
+-- Regression shape from unpack_sums_4 (probe914 smoke): pinned
+-- final STG is the static @t = MkT! [2# t]@ over field reps
+-- @[word, lifted]@ (unboxed-sum tag slot is @WordRep@), while
+-- the literal @2#@ is @MachInt@/@IntRep@, i.e. MSTG
+-- @NumberLit \"int\" \"2\"@ on the @word@ field.
+realSumTag :: MstgModule
+realSumTag = mkModule ["word", "lifted"]
+  [ MBindGroup False [ MstgBind (binder "v" "t" ["lifted"])
+      (MConRhs "singleton" (top "d" "MkT")
+        [MLitArg (NumberLit "int" "2"), MVarArg (top "v" "t")] Nothing) ] ]
+
 codeFree :: MstgModule
 codeFree = mkModule ["word"]
   [ stringItem
@@ -173,6 +184,18 @@ checks =
       (Just [L.ArgWord "0"]) (defArgs (staticTables identOf (rubbishModule "word64" ["word64"])))
   , eqCase "+rubbish-int32"
       (Just [L.ArgWord "0"]) (defArgs (staticTables identOf (rubbishModule "int32" ["int32"])))
+    -- R/+unpack_sums_4: an @int@ number literal on the @word@
+    -- sum-tag field is the identical 64-bit pattern when the
+    -- canonical value lies in both lanes (0 <= n < 2^63).
+  , eqCase "R-sumtag-int-on-word-real-shape"
+      (Just [L.ArgWord "2", L.ArgStatic (identOf (top "v" "t")) "binding"])
+      (defArgs (staticTables identOf realSumTag))
+  , eqCase "+intlit-word-zero"
+      (Just [L.ArgWord "0"])
+      (defArgs (staticTables identOf (litModule "word" (NumberLit "int" "0"))))
+  , eqCase "+intlit-word-maxint"
+      (Just [L.ArgWord "9223372036854775807"])
+      (defArgs (staticTables identOf (litModule "word" (NumberLit "int" "9223372036854775807"))))
   , eqCase "+ref-declared-code"
       (Just [L.ArgStatic (identOf (top "v" "code1")) "binding"])
       (defArgs (staticTables identOf codeRef))
@@ -204,6 +227,17 @@ checks =
   , badCase "-rubbish-ref-unlifted" (rubbishModule "unlifted" ["unlifted"])
   , badCase "-rubbish-float" (rubbishModule "float" ["float"])
   , badCase "-rubbish-double" (rubbishModule "double" ["double"])
+    -- -intlit-on-word: only the evidenced @int@-on-@word@ pair,
+    -- canonical and in both lanes, is admitted. The reverse
+    -- spelling, narrow/other-width pairs, out-of-lane values,
+    -- and non-canonical spellings all refuse fail-closed.
+  , badCase "-intlit-word-negative" (litModule "word" (NumberLit "int" "-1"))
+  , badCase "-intlit-word-overflow" (litModule "word" (NumberLit "int" "9223372036854775808"))
+  , badCase "-intlit-word-noncanonical" (litModule "word" (NumberLit "int" "02"))
+  , badCase "-wordlit-int-rep" (litModule "int" (NumberLit "word" "2"))
+  , badCase "-intlit-int64-rep" (litModule "int64" (NumberLit "int" "2"))
+  , badCase "-int8lit-word8-rep" (litModule "word8" (NumberLit "int8" "2"))
+  , badCase "-intlit-float-rep" (litModule "float" (NumberLit "int" "2"))
   ]
 
 main :: IO ()

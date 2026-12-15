@@ -176,6 +176,21 @@ plan ident mm mixed = do
         show n == raw, withinLane rep n =
           -- Linker decodes the bit pattern through Long.parseLong.
           Right (L.ArgWord (show (fromInteger n :: Int64)))
+    -- Unboxed-sum tag lane (unpack_sums_4): pinned final STG has
+    -- the static @t = MkT! [2# t]@, where the tag field rep is
+    -- @WordRep@ (@ubxSumRepType@ gives the tag a @WordSlot@, and
+    -- @slotPrimRep WordSlot = WordRep@) but the literal @2#@ is
+    -- @LitNumInt@ (@MachInt@, @IntRep@), so the MSTG arg is
+    -- @NumberLit \"int\" \"2\"@ on a @word@ field. Both spellings
+    -- are the word-sized 64-bit lane in 'withinLane'; admit this
+    -- exact pair only when the canonical value lies in both
+    -- lanes (so 0 <= n < 2^63, the identical bit pattern, with
+    -- no masking or width assumption). Every other cross-spelling
+    -- falls through to the refusal below.
+    arg "word" (MLitArg (NumberLit "int" raw))
+      | length raw <= 20, Just n <- readMaybe raw :: Maybe Integer,
+        show n == raw, withinLane "int" n, withinLane "word" n =
+          Right (L.ArgWord (show (fromInteger n :: Int64)))
     -- Rubbish on a scalar integer word lane is the lane zero, as
     -- in expression 'wordRubbishLit' (@JvmProductionLower@), but
     -- tied to this field: exactly one rep, spelled exactly as the
