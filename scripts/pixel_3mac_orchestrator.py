@@ -466,7 +466,8 @@ def cmd_collect(args) -> int:
     hosts = check_hosts(args.hosts or list(MAC_HOSTS))
     out_dir = Path(args.out_dir) if args.out_dir \
         else REPO / "pixel-out" / args.target
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if not args.dry_run:
+        out_dir.mkdir(parents=True, exist_ok=True)
     local_shards = []
     if args.shard_xml:
         if len(args.shard_xml) != N_SHARDS:
@@ -501,11 +502,16 @@ def cmd_collect(args) -> int:
                          % (k, host, tail[-1] if tail else "exit %d"
                             % proc.returncode))
             local_shards.append(dest)
-    if args.dry_run and not args.shard_xml:
+    if args.dry_run:
+        if args.shard_xml:
+            check_shard_completeness(local_shards)
         print("DRY-RUN collect: target=%s way=%s shards=%s"
               % (args.target, args.way, ", ".join(local_shards)))
         print("MERGE: %s -> %s" % (", ".join(sorted(local_shards)),
                                    out_dir / "merged-junit.xml"))
+        if args.no_ingest:
+            print("INGEST: disabled by --no-ingest")
+            return 0
         print("INGEST: %s --host local --remote-junit %s --variant %s "
               "--way %s" % (PIXEL_INGEST, out_dir / "merged-junit.xml",
                             args.target, args.way))
@@ -530,9 +536,6 @@ def cmd_collect(args) -> int:
         ingest += ["--commit", args.commit]
     if args.skip_dashboard_refresh:
         ingest += ["--skip-dashboard-refresh"]
-    if args.dry_run:
-        print("INGEST: " + " ".join(shlex.quote(a) for a in ingest))
-        return 0
     try:
         proc = subprocess.run(ingest, capture_output=True, text=True,
                               timeout=3600)
@@ -549,16 +552,19 @@ def cmd_collect(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     """CLI: ``dispatch`` / ``collect`` with shared ``--dry-run``."""
+    # Note [Dry-run option placement]
+    # argparse shares inherited Action objects. Setting the root default
+    # on a shared action also sets the subcommand default, overwriting a
+    # leading --dry-run when the subcommand namespace is merged.
+    dry_help = ("print the plan without syncing, enqueueing, "
+                "fetching, merging, or ingesting")
     parent = argparse.ArgumentParser(add_help=False)
     parent.add_argument("--dry-run", action="store_true",
-                        default=argparse.SUPPRESS,
-                        help="print the plan without syncing, enqueueing, "
-                             "fetching, merging, or ingesting")
+                        default=argparse.SUPPRESS, help=dry_help)
     parser = argparse.ArgumentParser(
         description="3-Mac sharded Pixel dispatch + JUnit merge + "
-                    "auto-ingest (darwin-3/4/5 only; darwin-1 excluded).",
-        parents=[parent])
-    parser.set_defaults(dry_run=False)
+                    "auto-ingest (darwin-3/4/5 only; darwin-1 excluded).")
+    parser.add_argument("--dry-run", action="store_true", help=dry_help)
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
     d = sub.add_parser("dispatch", parents=[parent],

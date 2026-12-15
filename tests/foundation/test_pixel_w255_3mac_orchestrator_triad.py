@@ -115,6 +115,51 @@ def _collect_args(shard_xml, **over):
     return type("Args", (), kw)()
 
 
+class DryRunCommandLine(unittest.TestCase):
+    def test_regression_documented_dispatch_never_syncs_or_enqueues(self):
+        import io
+        argv = ["--dry-run", "dispatch", "--target", "temurin-jar",
+                "--way", "normal", "--allow-dirty"]
+        with mock.patch.object(orch, "resolve_rev", return_value="a" * 40), \
+                mock.patch.object(orch, "check_tree_clean"), \
+                mock.patch.object(sys, "stdout", io.StringIO()) as out, \
+                mock.patch.object(subprocess, "run",
+                                  side_effect=AssertionError("unexpected transport")):
+            self.assertEqual(orch.main(argv), 0)
+        self.assertEqual(out.getvalue().count("ENQUEUE:"), 3)
+
+    def test_positive_both_flag_positions_and_live_default(self):
+        for action in ("dispatch", "collect"):
+            argv = [action, "--target", "temurin-jar", "--way", "normal"]
+            parse = orch.build_parser().parse_args
+            self.assertFalse(parse(argv).dry_run)
+            self.assertTrue(parse(["--dry-run", *argv]).dry_run)
+            self.assertTrue(parse([*argv, "--dry-run"]).dry_run)
+
+    def test_negative_collect_cannot_fetch_write_or_ingest(self):
+        import io
+        import tempfile
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(sys, "stdout", io.StringIO()), \
+                mock.patch.object(subprocess, "run",
+                                  side_effect=AssertionError("unexpected transport")):
+            out = Path(td) / "results"
+            argv = ["--dry-run", "collect", "--target", "temurin-jar",
+                    "--way", "normal", "--out-dir", str(out)]
+            self.assertEqual(orch.main([*argv, "--remote-dir", "~/pixel"]), 0)
+            self.assertFalse(out.exists())
+            out.mkdir()
+            prior = out / "merged-junit.xml"
+            prior.write_bytes(b"previous run")
+            shards = [str(_shard_xml(Path(td) / f"s{k}.xml",
+                                    [(f"t{k}(normal)", "PASS")]))
+                      for k in (1, 2, 3)]
+            self.assertEqual(orch.main([*argv, "--shard-xml", *shards]), 0)
+            self.assertEqual(prior.read_bytes(), b"previous run")
+            with self.assertRaises(SystemExit):
+                orch.main([*argv, "--shard-xml", *shards[:2]])
+
+
 class DispatchRegression(unittest.TestCase):
     """Regression: exact 3-way labels, hosts, and remote commands."""
 
