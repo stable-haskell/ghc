@@ -95,11 +95,11 @@ import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sor
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
 import Data.Maybe (isNothing)
-import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, removeFile, renameFile)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, removeFile, renameFile)
 import System.Environment (getArgs, getExecutablePath, lookupEnv)
 import GHC.ResponseFile (expandResponse)
 import GHC.Clock (getMonotonicTimeNSec)
-import System.FilePath ((</>), dropExtension, normalise, splitDirectories, splitSearchPath, takeBaseName, takeDirectory, takeFileName)
+import System.FilePath ((</>), dropExtension, normalise, splitSearchPath, takeBaseName, takeDirectory, takeFileName)
 import qualified System.Info as SI
 import System.Exit (exitFailure, exitSuccess)
 import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
@@ -108,16 +108,16 @@ import System.IO (BufferMode (LineBuffering, NoBuffering), hFlush,
 
 import GHC.Version (cProjectVersion)
 import GHC.Utils.Encoding (utf8DecodeByteString)
-#if __GLASGOW_HASKELL__ >= 914
 import qualified GHC.Driver.CheckedCompanion as Companion
+import Data.IORef (newIORef, readIORef, writeIORef)
+#if __GLASGOW_HASKELL__ >= 914
 import GHC.Driver.MstgCapture (CaptureMode (..), captureWith)
 import GHC.Driver.NativeSession (backpackCliExtensionFlag, nativeBackpackTypecheck, nativeSession, noCodeSession)
 import Control.Exception (bracket, fromException)
-import System.Directory (getTemporaryDirectory, removePathForcibly)
+import System.Directory (getCurrentDirectory, getTemporaryDirectory, removePathForcibly)
 import System.Environment (getEnvironment)
 import System.Exit (ExitCode (..), exitWith)
-import System.FilePath (isAbsolute)
-import Data.IORef (newIORef, readIORef, writeIORef)
+import System.FilePath (isAbsolute, splitDirectories)
 import System.Posix.Files (FileStatus, deviceID, fileID, getFileStatus, getSymbolicLinkStatus, isRegularFile, isSymbolicLink)
 import System.IO.Error (isDoesNotExistError)
 import System.Posix.Temp (mkdtemp)
@@ -1906,6 +1906,10 @@ dynamicTooArgRefusal a
 -- Both open grammars are ASCII-only, matching the adapter regexes:
 -- a Unicode letter\/digit (e.g. @-fwarn-α@, @-Wx-café@) refuses here
 -- rather than forwarding a spelling the frontend silently ignores.
+supportedRtsoptsModes :: [String]
+supportedRtsoptsModes = ["none", "some", "ignore", "ignoreAll"]
+
+#if __GLASGOW_HASKELL__ >= 914
 validWarningName :: String -> Bool
 validWarningName n = n `elem`
   [ "all-missed-specialisations", "compat-unqualified-imports", "cpp-undef"
@@ -1991,9 +1995,6 @@ isWarningFlag a
 validRtsoptsModes :: [String]
 validRtsoptsModes = ["all", "some", "none", "ignore", "ignoreAll"]
 
-supportedRtsoptsModes :: [String]
-supportedRtsoptsModes = ["none", "some", "ignore", "ignoreAll"]
-
 malformedRtsoptsFlag :: String -> Bool
 malformedRtsoptsFlag a = case stripPrefix "-rtsopts=" a of
   Just p -> not (null p) && p `notElem` validRtsoptsModes
@@ -2004,7 +2005,6 @@ malformedRtsoptsFlag a = case stripPrefix "-rtsopts=" a of
 -- with an explicit equals sign. The pinned frontend also accepts glued
 -- and signed values. Keep both production entry points on the same
 -- grammar and let parseDynamicFlags apply the options in argv order.
-#if __GLASGOW_HASKELL__ >= 914
 refinementLevelFlag :: String -> Bool
 refinementLevelFlag a = case stripPrefix "-frefinement-level-hole-fits=" a of
   Just p -> not (null p) && all (\c -> '0' <= c && c <= '9') p
@@ -2609,6 +2609,7 @@ captureSourcesImpl _onLoadFailure _graphCb cfg paths
 -- Explicit @-o@, @-odir@\/@--out-dir@ lanes and the binary pipe
 -- doors never take this path and are unchanged.
 
+#if __GLASGOW_HASKELL__ >= 914
 -- | Canonicalize a path that must exist, refusing fail-closed.
 canonStrictPath :: FilePath -> IO FilePath
 canonStrictPath p = do
@@ -2618,7 +2619,6 @@ canonStrictPath p = do
       refuseBackend ("--testsuite-implicit-output: cannot resolve " ++ p ++ ": " ++ show e) >> exitFailure
     Right q -> pure q
 
-#if __GLASGOW_HASKELL__ >= 914
 -- | First symbolic-link component under @base@ (lstat; a dangling
 -- final link still counts), or 'Nothing' when no component links.
 firstSymlinkComponent :: FilePath -> [String] -> IO (Maybe FilePath)
@@ -2702,6 +2702,7 @@ resolveTestsuiteImplicitOutput mGraph = do
   pure resolved
 
 #else
+resolveTestsuiteImplicitOutput :: Maybe (Maybe FilePath, [FilePath], IO ()) -> IO FilePath
 resolveTestsuiteImplicitOutput _mGraph =
   refuseBackend "--testsuite-implicit-output needs the pinned GHC 9.14 frontend (capture unavailable)" >> exitFailure
 
