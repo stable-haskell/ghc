@@ -108,8 +108,8 @@ public final class PixelW255Probe {
     PrintStream old = System.err;
     System.setErr(new PrintStream(err, true, StandardCharsets.UTF_8));
     try {
-      RtsErrorAndMonadOps.debugBelch("hello %s %d", "world", 42);
-      RtsErrorAndMonadOps.debugBelch("bad %q %s", "x");
+      RtsErrorAndMonadOps.debugBelch("hello %s %d\n", "world", 42);
+      RtsErrorAndMonadOps.debugBelch("bad %q %s\n", "x");
       RtsErrorAndMonadOps.debugBelch2("ab", "cd");
     } finally {
       System.setErr(old);

@@ -95,8 +95,12 @@ import java.util.HexFormat;
  * while this leg omits the prefix for empty names per the {@link
  * Scheduler} contract; jar basenames are never empty in practice.
  *
- * <p>Emission writes the message bytes plus a single unconditional LF to
- * fd 2 through {@link DeviceWrite#write} with a bounded full-write loop
+ * <p>Emission on the error leg writes the message bytes plus a single
+ * unconditional LF to fd 2 through {@link DeviceWrite#write} with a
+ * bounded full-write loop; the debug leg ({@link #debugBelch2}) writes
+ * the expanded format verbatim with no prefix and no added LF, matching
+ * native {@code rtsDebugMsgFn} versus {@code rtsErrorMsgFn}. Both legs
+ * share the bounded full-write loop
  * (short writes retry the remainder; every iteration advances by at
  * least one byte or returns). Host write failures are best-effort
  * fire-and-forget like native {@code errorBelch}: the leg returns
@@ -137,15 +141,19 @@ public final class ErrorBelchOps {
   }
 
   /**
-   * P2-4: the {@code debugBelch2} stderr leg. Same contract as {@link
-   * #errorBelch2}: the format grammar and single-argument rule are
-   * identical, and the expanded body carries a single unconditional LF
-   * on fd 2. Buffered C stdio drains FIRST (via {@link
-   * MallocOps#flushCStdioIfNeeded}), so C output before a debug belch stays
-   * ordered ahead of the belch bytes.
+   * P2-4: the {@code debugBelch2} stderr leg. Native ground truth
+   * (pinned GHC 9.14 {@code rts/RtsMessages.c}): {@code debugBelch}
+   * routes to {@code rtsDebugMsgFn}, which emits the formatted text
+   * <em>verbatim</em> to stderr: no program prefix and no added LF
+   * (unlike {@code rtsErrorMsgFn} behind {@link #errorBelch2}). The
+   * format grammar and single-argument rule are otherwise identical,
+   * so a caller such as {@code Trace.traceIO} passing {@code "%s\n"}
+   * yields exactly one trailing LF. Buffered C stdio drains FIRST
+   * (via {@link MallocOps#flushCStdioIfNeeded}), so C output before a
+   * debug belch stays ordered ahead of the belch bytes.
    *
-   * @param f the calling fiber, read for scheduler program-name metadata
-   *     only; null omits the prefix
+   * @param f the calling fiber (unused: the debug hook has no prefix;
+   *     kept for the frozen FFI-leg signature)
    * @param fmtAddr a STATIC or NATIVE {@link Addr} holding the C format
    *     plus a NUL terminator
    * @param msgAddr the single format argument (as {@link #errorBelch2})
@@ -154,7 +162,7 @@ public final class ErrorBelchOps {
     MallocOps.markCStdioDirty();
     MallocOps.flushCStdioIfNeeded();
     byte[] fmt = readCString(fmtAddr, "format");
-    emit(formatMessage(programNameOf(f), expandFormat(fmt, msgAddr)));
+    emit(expandFormat(fmt, msgAddr));
   }
 
   /**
@@ -519,9 +527,11 @@ public final class ErrorBelchOps {
   }
 
   /**
-   * Decodes NUL-terminated UTF-8 payload bytes and delegates to {@link
-   * RtsErrorAndMonadOps#debugBelch2} so generated Haskell classes never need
-   * direct constant-pool references to {@code java/nio/charset/StandardCharsets}.
+   * The {@code debugErrLn} stderr leg: native
+   * {@code fprintf(stderr, "%s\n", s)} over the bytes before the first
+   * NUL, emitted raw on fd 2 (no decode/re-encode, no format scan), so
+   * generated Haskell classes never need direct constant-pool references
+   * to {@code java/nio/charset/StandardCharsets}.
    */
   public static void debugErrLn(byte[] payload) {
     if (payload == null) {
@@ -531,8 +541,9 @@ public final class ErrorBelchOps {
     while (nul < payload.length && payload[nul] != 0) {
       nul++;
     }
-    String msg = new String(payload, 0, nul, StandardCharsets.UTF_8);
-    RtsErrorAndMonadOps.debugBelch2(msg, "");
+    byte[] line = Arrays.copyOf(payload, nul + 1);
+    line[nul] = (byte) '\n';
+    emit(line);
   }
 
   /**

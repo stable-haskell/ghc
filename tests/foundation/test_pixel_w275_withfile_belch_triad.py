@@ -110,7 +110,8 @@ class Triad(unittest.TestCase):
         out = _probe()
         for n in names: self.assertTrue(out.get(n), n)
     def test_regression(self):
-        self.assertEqual(_probe()["__stderr__"], b"   42\n")
+        # debugBelch is verbatim (rtsDebugMsgFn: no added LF), per w299.
+        self.assertEqual(_probe()["__stderr__"], b"   42")
         self.need("w5d", "w04x", "x-negtext")
     def test_positive(self):
         self.need("wleft-s", "plus-d", "space-d", "hash-x", "prec-s", "wprec-d",

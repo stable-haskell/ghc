@@ -78,8 +78,12 @@ public final class RtsErrorAndMonadOps {
    *
    * <p>The format follows {@link String#format} conversions. A malformed
    * format never crashes the RTS: the raw format text is emitted
-   * literally instead. The record is the rendered bytes plus a single
-   * {@code '\n'} on {@link System#err} (UTF-8), flushed before return.
+   * literally instead. The rendered bytes are emitted verbatim on
+   * {@link System#err} (UTF-8), flushed before return: native
+   * {@code debugBelch} routes to {@code rtsDebugMsgFn} (no program
+   * prefix, no added LF), so callers that want a newline carry it in
+   * the format itself, exactly as {@code Trace.traceIO}'s
+   * {@code "%s\n"} does.
    *
    * @param fmt the format string; null refuses closed
    * @param args format arguments; a null array refuses closed, null
@@ -99,13 +103,17 @@ public final class RtsErrorAndMonadOps {
     } catch (IllegalFormatException malformed) {
       rendered = fmt;
     }
-    emitLine(rendered);
+    emitVerbatim(rendered);
   }
 
   /**
-   * Two-string stderr diagnostic ({@code debugBelch2} C leg, String
-   * level). Emits {@code s + t} plus a single {@code '\n'} on {@link
-   * System#err} (UTF-8), flushed before return.
+   * Two-string stderr diagnostic (String level). Emits {@code s + t}
+   * plus a single {@code '\n'} on {@link System#err} (UTF-8), flushed
+   * before return. This is the error-shaped helper (its caller builds
+   * any program prefix into {@code s}), not the verbatim C
+   * {@code debugBelch} leg; the FFI-faithful debug legs are
+   * {@link #debugBelch(String, Object...)} here and
+   * {@code ErrorBelchOps.debugBelch2}.
    *
    * @param s the first string; null refuses closed
    * @param t the second string; null refuses closed
@@ -409,6 +417,15 @@ public final class RtsErrorAndMonadOps {
     synchronized (stream) {
       stream.write(line, 0, line.length);
       stream.flush();
+    }
+  }
+
+  /** Emits UTF-8 bytes verbatim to stderr, flushed (no added LF). */
+  private static void emitVerbatim(String body) {
+    byte[] raw = body.getBytes(StandardCharsets.UTF_8);
+    synchronized (System.err) {
+      System.err.write(raw, 0, raw.length);
+      System.err.flush();
     }
   }
 
