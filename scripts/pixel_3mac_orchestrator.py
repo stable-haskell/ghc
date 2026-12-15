@@ -44,6 +44,7 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -504,7 +505,20 @@ def cmd_collect(args) -> int:
             local_shards.append(dest)
     if args.dry_run:
         if args.shard_xml:
-            check_shard_completeness(local_shards)
+            # Explicit local JUnits have a preview contract. Stage the
+            # complete merge and publish only into an unused name, even
+            # if another collector finishes while the preview is built.
+            checked = check_shard_completeness(local_shards)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=out_dir) as tmp:
+                preview = Path(tmp) / "merged-junit.xml"
+                try:
+                    merge_shards([p for p, _ in checked], str(preview))
+                    os.link(preview, out_dir / preview.name)
+                except FileExistsError:
+                    print("Preview not published, keeping existing merged-junit.xml")
+                except (OSError, ValueError) as exc:
+                    fail("cannot preview local shards: %s" % exc)
         print("DRY-RUN collect: target=%s way=%s shards=%s"
               % (args.target, args.way, ", ".join(local_shards)))
         print("MERGE: %s -> %s" % (", ".join(sorted(local_shards)),
@@ -556,8 +570,9 @@ def build_parser() -> argparse.ArgumentParser:
     # argparse shares inherited Action objects. Setting the root default
     # on a shared action also sets the subcommand default, overwriting a
     # leading --dry-run when the subcommand namespace is merged.
-    dry_help = ("print the plan without syncing, enqueueing, "
-                "fetching, merging, or ingesting")
+    dry_help = ("print the plan without syncing, enqueueing, fetching or "
+                "ingesting. Explicit --shard-xml inputs produce a local "
+                "preview without replacing existing results.")
     parent = argparse.ArgumentParser(add_help=False)
     parent.add_argument("--dry-run", action="store_true",
                         default=argparse.SUPPRESS, help=dry_help)

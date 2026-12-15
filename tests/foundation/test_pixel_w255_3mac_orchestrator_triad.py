@@ -136,7 +136,7 @@ class DryRunCommandLine(unittest.TestCase):
             self.assertTrue(parse(["--dry-run", *argv]).dry_run)
             self.assertTrue(parse([*argv, "--dry-run"]).dry_run)
 
-    def test_negative_collect_cannot_fetch_write_or_ingest(self):
+    def test_negative_collect_cannot_fetch_overwrite_or_ingest(self):
         import io
         import tempfile
         with tempfile.TemporaryDirectory() as td, \
@@ -156,6 +156,9 @@ class DryRunCommandLine(unittest.TestCase):
                       for k in (1, 2, 3)]
             self.assertEqual(orch.main([*argv, "--shard-xml", *shards]), 0)
             self.assertEqual(prior.read_bytes(), b"previous run")
+            prior.unlink()
+            self.assertEqual(orch.main([*argv, "--shard-xml", *shards]), 0)
+            self.assertEqual(len(list(ET.parse(prior).iter("testcase"))), 3)
             with self.assertRaises(SystemExit):
                 orch.main([*argv, "--shard-xml", *shards[:2]])
 
