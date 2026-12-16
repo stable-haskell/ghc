@@ -129,6 +129,21 @@ production ABI with `--rts-abi=production` and supply the boot library
 with `--boot-jar`. Unsupported production requests fail without retrying
 through the bridge.
 
+To build the same program in a named home unit, specify the output explicitly.
+Run this in the example directory with the same installed prefix.
+
+```sh
+"$prefix/bin/ghc" --make --target=jvm --rts-abi=production \
+  --boot-jar "$prefix/libexec/ghc-jvm/boot.jar" \
+  -this-unit-id=c Hello.hs -o Make.jar
+"$JAVA_HOME/bin/java" -Xverify:all --enable-native-access=ALL-UNNAMED -jar Make.jar
+```
+
+The compiler records the synthetic entry as `c/:Main.main`. The entry and
+declaring module must agree on the unit. Use `-main-is Other.start` to select
+a different entry definition. Omitting `-this-unit-id` selects `main`.
+This path accepts one home unit and refuses duplicate or malformed unit IDs.
+
 ### Resume a single-module JVM executable
 
 Use the same production boot JAR for capture and re-entry. This keeps
