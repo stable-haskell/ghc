@@ -6340,6 +6340,87 @@ def child_path_bindirs(*, hc, ghc_pkg, timeout_prog, hsc2hs, unlit,
     return [str(Path(p).parent) for p in ordered if p]
 
 
+# Note [w303 helper-tool PATH and locale parity]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream Hadrian/test.mk runs inherit a full developer PATH plus an
+# ambient UTF-8 locale, so tests spawning bare helpers (``cat`` in
+# T1780, ``head -n 1`` in T4889, ``sleep`` in T8343, ``sleep 1 |`` as
+# hReady002's cmd_prefix, ``sh``-spawned self-runs in
+# hWaitForInput-accurate-stdin) resolve them, and a ``sleep`` holding
+# a stdin pipe open keeps semantics the test names.  The pixel lanes
+# instead export nix-only PATHs (remote bootstrap pins single-nix-tool
+# bindirs), so the driver child env froze a PATH with no helper
+# directory at all: spawn failed (exit 1) or the prefix pipe closed
+# early (EOF where "no data yet" was expected).  ``helper_tool_bindirs``
+# therefore resolves each helper through the ambient PATH, then the
+# Nix tool dirs (whose subpath the jar runtime sandbox permits
+# executing, unlike ``/bin``), and ``child_path_string`` appends the
+# system dirs last so helpers resolve even on an empty ambient PATH
+# while pinned tool bindirs still lead.  ``pin_utf8_locale`` fills
+# C.UTF-8 only when the caller set neither LANG nor LC_ALL; an
+# explicit locale is never overridden.  No test, golden, or expected
+# output is altered: this only restores the environment upstream
+# assumes.
+HELPER_TOOL_NAMES = ("cat", "head", "sleep")
+SYSTEM_PATH_DIRS = ("/usr/bin", "/bin")
+
+
+def helper_tool_bindirs(env=None):
+    """Ordered bindirs resolving ``cat``/``head``/``sleep``, else ``[]``.
+
+    Probes the ``PATH`` in ``env`` (default ``os.environ``), then
+    ``_NIX_TOOL_DIRS``, per helper in :data:`HELPER_TOOL_NAMES` order;
+    each bindir appears once, at its first resolution.
+    """
+    env = os.environ if env is None else env
+    search = [d for d in str(env.get("PATH", "")).split(os.pathsep) if d]
+    seen_dirs = set(search)
+    for extra in _NIX_TOOL_DIRS:
+        if extra not in seen_dirs:
+            seen_dirs.add(extra)
+            search.append(extra)
+    out, seen = [], set()
+    for name in HELPER_TOOL_NAMES:
+        for directory in search:
+            if _executable(os.path.join(directory, name)):
+                if directory not in seen:
+                    seen.add(directory)
+                    out.append(directory)
+                break
+    return out
+
+
+def child_path_string(tool_dirs, helper_dirs, ambient_path,
+                      system_dirs=SYSTEM_PATH_DIRS):
+    """Assemble the driver child ``PATH``: tools, helpers, ambient, system.
+
+    Empty entries drop out; first occurrence wins so pinned tool
+    bindirs keep their historical lead over every later source.
+    """
+    ordered = (list(tool_dirs) + list(helper_dirs)
+               + str(ambient_path or "").split(os.pathsep)
+               + list(system_dirs))
+    seen, out = set(), []
+    for entry in ordered:
+        if entry and entry not in seen:
+            seen.add(entry)
+            out.append(entry)
+    return os.pathsep.join(out)
+
+
+def pin_utf8_locale(env):
+    """Pin ``LANG``/``LC_ALL`` to C.UTF-8 iff the caller set neither.
+
+    Returns True when pinned; an explicit value in either key is
+    the caller's choice and is preserved verbatim (False).
+    """
+    if env.get("LC_ALL") or env.get("LANG"):
+        return False
+    env["LANG"] = "C.UTF-8"
+    env["LC_ALL"] = "C.UTF-8"
+    return True
+
+
 def maybe_warn_test_cc_gap(test_cc):
     """Warn (fail-open) when no C compiler resolved for makefile tests.
 
@@ -8703,12 +8784,13 @@ def main(argv=None) -> int:
     path_dirs = child_path_bindirs(
         hc=args.hc, ghc_pkg=ghc_pkg, timeout_prog=timeout_prog,
         hsc2hs=hsc2hs, unlit=unlit, runghc=runghc, ar_prog=ar_prog)
-    seen, prepend = set(), []
-    for d in path_dirs + env.get("PATH", "").split(os.pathsep):
-        if d and d not in seen:
-            seen.add(d)
-            prepend.append(d)
-    env["PATH"] = os.pathsep.join(prepend)
+    # See Note [w303 helper-tool PATH and locale parity]: helper
+    # bindirs follow the pinned tool bindirs so bare ``cat``/``head``/
+    # ``sleep`` resolve even on nix-only lane PATHs, and an unset
+    # locale pins C.UTF-8 instead of leaving encoding ambient.
+    env["PATH"] = child_path_string(
+        path_dirs, helper_tool_bindirs(env), env.get("PATH", ""))
+    pin_utf8_locale(env)
     # See Note [Serial ghc-config pre-warm for makefile tests]: a
     # fresh staged top always lacks the on-demand ghc-config binary
     # and config mk, which parallel makefile tests would otherwise
@@ -8764,7 +8846,12 @@ def main(argv=None) -> int:
     worker = None
     try:
         worker, env = maybe_start_resident_worker(args, env)
+        # See Note [w303 stdin parity]: the driver reads no stdin of
+        # its own (per-test input rides files/pipes inside testlib),
+        # so pin DEVNULL -- deterministic EOF -- instead of inheriting
+        # whatever the coordinator's stdin happens to be.
         proc = subprocess.run(build_driver_launch_argv(argv), env=env,
+                              stdin=subprocess.DEVNULL,
                               check=False, preexec_fn=_driver_preexec_fn())
     finally:
         if worker is not None:
