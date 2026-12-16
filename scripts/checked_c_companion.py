@@ -39,9 +39,14 @@ MAX_INDEX_BYTES = 1048576
 MAX_SOURCE_BYTES = 16777216
 MAX_DECLARED_SOURCES = 64
 MAX_CANDIDATE_READS = 256
+MAX_LIBRARIES = 128
+# 64 hex + ':' + 255-char symbol + ':' + longest signature (ten 6-char
+# params + nine commas + '->' + 6-char result = 77), matching the
+# Haskell/Java symbol bound; a flat 256 cap refused legal bindings.
+MAX_BINDING_LEN = 398
 
 _SHA256_RE = re.compile(r'[0-9a-f]{64}')
-_SYMBOL_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+_SYMBOL_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,254}')
 _SIGNATURE_RE = re.compile(
     r'(?:void->void'
     r'|(?:int8|int16|int32|int64)'
@@ -49,8 +54,10 @@ _SIGNATURE_RE = re.compile(
     r'|(?:int8|int16|int32|uint8|uint16|uint32)'
     r'(?:,(?:int8|int16|int32|uint8|uint16|uint32)){0,9}'
     r'->(?:int8|int16|int32|uint8|uint16|uint32))')
-_STORE_DIR_RE = re.compile(r'[0-9a-z]{32}-ghc-jvm-pixel-c-companions')
-_PLAIN_NAME_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*')
+# Nix base32 alphabet (excludes e, o, t, u), as in the Haskell/Java readers.
+_STORE_DIR_RE = re.compile(r'[0123456789abcdfghijklmnpqrsvwxyz]{32}-ghc-jvm-pixel-c-companions')
+# Haskell isPlainName: alphanumeric first char, [A-Za-z0-9_.-] rest, <=255.
+_PLAIN_NAME_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,254}')
 
 
 class CheckedCError(ValueError):
@@ -78,7 +85,7 @@ def validate_signature(signature: object) -> str:
 
 def validate_binding(value: object) -> tuple[str, str, str]:
     """Independently validate ``<sha256>:<symbol>:<signature>``."""
-    if not isinstance(value, str) or not value or len(value) > 256 \
+    if not isinstance(value, str) or not value or len(value) > MAX_BINDING_LEN \
             or any(c in value for c in ' \t\r\n\0'):
         raise CheckedCError('checked-C binding is malformed')
     parts = value.split(':')
@@ -130,17 +137,21 @@ def parse_index(raw: bytes) -> list[dict]:
     if type(value['version']) is not int or value['version'] != 1:
         raise CheckedCError('unsupported checked-C index version: %r' % (value['version'],))
     rows = value['libraries']
-    if not isinstance(rows, list) or not rows:
-        raise CheckedCError('checked-C index has no libraries')
+    if not isinstance(rows, list) or not rows or len(rows) > MAX_LIBRARIES:
+        raise CheckedCError('checked-C index library count is outside 1..%d'
+                            % MAX_LIBRARIES)
     libraries = []
+    seen_images, seen_sha, seen_c = set(), set(), set()
     for row in rows:
         if not isinstance(row, dict) \
                 or set(row) != {'sources', 'image', 'sha256', 'symbols'}:
             raise CheckedCError('checked-C library must have exactly '
                                 'sources/image/sha256/symbols')
         sources = row['sources']
-        if not isinstance(sources, dict) or not sources:
-            raise CheckedCError('checked-C library sources must be a nonempty object')
+        if not isinstance(sources, dict) or not sources \
+                or len(sources) > MAX_DECLARED_SOURCES:
+            raise CheckedCError('checked-C library sources must be an object '
+                                'of 1..%d entries' % MAX_DECLARED_SOURCES)
         checked_sources = {}
         for name, digest in sources.items():
             _plain_source_name(name)
@@ -165,6 +176,13 @@ def parse_index(raw: bytes) -> list[dict]:
         if _SYMBOL_RE.fullmatch(symbol) is None:
             raise CheckedCError('checked-C symbol must be an ASCII C identifier')
         validate_signature(signature)
+        # Unambiguous index (mirrors Haskell uniqueImages/uniqueCSources and
+        # the Java duplicate-sha256 refusal): no image, digest, or .c name
+        # may repeat across libraries.
+        c_name = next(n for n in checked_sources if n.endswith('.c'))
+        if image in seen_images or row['sha256'] in seen_sha or c_name in seen_c:
+            raise CheckedCError('checked-C index libraries must be unambiguous')
+        seen_images.add(image); seen_sha.add(row['sha256']); seen_c.add(c_name)
         libraries.append({'sources': checked_sources, 'image': image,
                           'sha256': row['sha256'],
                           'symbols': {symbol: signature}})

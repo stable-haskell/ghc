@@ -473,13 +473,18 @@ decodeLibraries value = do
     _ -> Left "checked-companion: index version must be 1"
   librariesVal <- fieldValue "index" "libraries" fields
   entries <- asArray "libraries" librariesVal
-  if null entries
-    then Left "checked-companion: index libraries must be non-empty"
+  if null entries || length entries > 128
+    then Left "checked-companion: index library count is outside 1..128"
     else do
       libraries <- mapM decodeLibrary entries
-      case uniqueImages libraries && uniqueCSources libraries of
+      case uniqueImages libraries && uniqueCSources libraries && uniqueSha256 libraries of
         True -> Right libraries
         False -> Left "checked-companion: index libraries must be unambiguous"
+
+uniqueSha256 :: [Library] -> Bool
+uniqueSha256 libraries =
+  let digests = map libSha256 libraries
+  in length (nub digests) == length digests
 
 uniqueImages :: [Library] -> Bool
 uniqueImages libraries =
@@ -507,8 +512,8 @@ decodeLibrary value = do
       if not (isLowerHex64 digest)
         then Left "checked-companion: library sha256 is not 64 lowercase hex"
         else
-          if null sources
-            then Left "checked-companion: library sources must be non-empty"
+          if null sources || length sources > 64
+            then Left "checked-companion: library source count is outside 1..64"
             else
               if not (all (validSourceName . fst) sources)
                      || not (all (isLowerHex64 . snd) sources)
@@ -517,8 +522,8 @@ decodeLibrary value = do
                   if length [name | (name, _) <- sources, isCSourceName name] /= 1
                     then Left "checked-companion: library must carry exactly one .c source"
                     else
-                      if null symbols
-                        then Left "checked-companion: library symbols must be non-empty"
+                      if length symbols /= 1
+                        then Left "checked-companion: library must carry exactly one symbol"
                         else
                           if not (all (isStrictIdent . fst) symbols)
                                  || not (all (validSignature . snd) symbols)

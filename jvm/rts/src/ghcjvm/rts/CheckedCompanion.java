@@ -621,14 +621,22 @@ final class CheckedCompanion {
   }
 
   private static void requirePlainBasename(String name, String what) {
-    if (name == null
-        || name.isEmpty()
-        || name.equals(".")
-        || name.equals("..")
-        || name.indexOf('/') >= 0
-        || name.indexOf('\\') >= 0
-        || name.indexOf('\0') >= 0) {
+    // Mirrors the Haskell isPlainName / Python plain-name schema exactly:
+    // 1..255 chars, alphanumeric first character, then [A-Za-z0-9_.-] only.
+    // (Previously any spelling without '/', '\\' or NUL passed, including
+    // '-x.c', ' x.c', '.x.c' and unbounded lengths the other readers refuse.)
+    if (name == null || name.isEmpty() || name.length() > 255) {
       throw refuse(what + " is not a plain basename: " + name);
+    }
+    char first = name.charAt(0);
+    if (!isAsciiLetter(first) && !(first >= '0' && first <= '9')) {
+      throw refuse(what + " is not a plain basename: " + name);
+    }
+    for (int i = 1; i < name.length(); i++) {
+      char c = name.charAt(i);
+      if (!isAsciiLetter(c) && !(c >= '0' && c <= '9') && c != '_' && c != '-' && c != '.') {
+        throw refuse(what + " is not a plain basename: " + name);
+      }
     }
   }
 
