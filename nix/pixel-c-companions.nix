@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Pure, offline derivation building the explicit-only, hash-pinned C
 # companions for approved upstream testsuite fixtures (currently exactly
-# eight, in this order: the T23034 ccall companion first, then the
+# ten, in this order: the T23034 ccall companion first, then the
 # headerless T22012 companion, then the six headerless PrimFFI
 # companions PrimFFIInt8/Word8/Int16/Word16/Int32/Word32 in upstream
-# all.T order).  Inputs are only the flake-pinned
+# all.T order, then the two headerless T21556 linker companions
+# T21556_lib/T21556b_c in upstream all.T order).  Inputs are only the flake-pinned
 # ``ghc-src`` tree and ``stdenv.cc`` from the pinned nixpkgs; there is no
 # fetch, no mutable dependency and no host compiler fallback.
 #
@@ -165,6 +166,37 @@ let
       };
       symbols = {
         "add_all_word32" = "uint32,uint32,uint32,uint32,uint32,uint32,uint32,uint32,uint32,uint32->uint32";
+      };
+    }
+    # Exact pinned inputs under ghc-src/testsuite/tests/rts/linker/T21556
+    # for the two approved multimod fixtures, listed in upstream all.T
+    # order (foreign import ccall unsafe "hello" :: CInt -> IO (); the
+    # weak lib definition prints "hello 43" for T21556a and the strong
+    # companion definition prints "world 42" for T21556b).  These are
+    # the only remaining upstream companions whose C signature, call
+    # safety (unsafe, the legacy void lane) and Haskell parameter reps
+    # (CInt is the int32 lane) all fit the pinned ABI with exactly one
+    # exported symbol and no header; pointer, float/double, multi-
+    # symbol, RTS-header and safe-void companions stay undeclared and
+    # keep refusing fail-closed at the checked-C door.
+    {
+      imageStem = "T21556_lib";
+      dir = "testsuite/tests/rts/linker/T21556";
+      sources = {
+        "T21556_lib.c" = "ea3e850a1ac6f423508ec434fb9d9219639a9c4636be6fcbe4907bbea0d8dc2e";
+      };
+      symbols = {
+        "hello" = "int32->void";
+      };
+    }
+    {
+      imageStem = "T21556b_c";
+      dir = "testsuite/tests/rts/linker/T21556";
+      sources = {
+        "T21556b_c.c" = "3267237a4a5e60c902baba06f220e44a0793c5e3426c6e38448491e4bc3bd1f1";
+      };
+      symbols = {
+        "hello" = "int32->void";
       };
     }
   ];
