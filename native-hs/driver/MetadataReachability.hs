@@ -40,9 +40,9 @@ type Definitions = Map.Map String (Map.Map String Fields)
 -- an API guarantee. No pruning/write may occur after a Left result.
 analyzeReachability :: JVal -> [JVal] -> Either String Reachability
 analyzeReachability entry links = do
-  (declaring, entryKey) <- entryRoot entry
+  (declaring, entryKey, entryUnit) <- entryRoot entry
   (manifests, bindings, constructors) <- indexLinks links
-  roots <- rootsFor declaring entryKey bindings
+  roots <- rootsFor declaring entryUnit entryKey manifests bindings
   let forwarded = forwardedModulesOf bindings
       byModule = bindingsByModule bindings
       staticByModule = staticKeysByModule manifests
@@ -129,7 +129,24 @@ identityKey :: String -> Maybe JVal -> Either String String
 identityKey _ (Just value@(JObj (_ : _))) = Right (renderCanonical value)
 identityKey what _ = Left (what ++ ": identity must be a non-empty object")
 
-entryRoot :: JVal -> Either String (String, String)
+-- | Strict ASCII home-unit grammar, exactly @GhcdMain.validThisUnitId@:
+-- @[A-Za-z0-9_][A-Za-z0-9_+.-]*@. Deliberately not Unicode-aware.
+validEntryUnit :: String -> Bool
+validEntryUnit (c : cs) =
+  (isAsciiAlphaNum c || c == '_')
+    && all (\x -> isAsciiAlphaNum x || x == '-' || x == '.' || x == '_' || x == '+') cs
+  where
+    isAsciiAlphaNum x =
+      ('0' <= x && x <= '9') || ('A' <= x && x <= 'Z') || ('a' <= x && x <= 'z')
+validEntryUnit [] = False
+
+-- | The recorded root is the unnumbered @:Main.main@ (@v@) binding. Its
+-- unit may be the legacy default @main@ or an explicit named home unit
+-- (e.g. stamped by @-this-unit-id@); the exact identity unit is returned
+-- so 'rootsFor' can require it to agree with the declaring manifest.
+-- No implicit default is invented here: a missing, empty or
+-- bad-grammar unit refuses with the recorded-root diagnostic.
+entryRoot :: JVal -> Either String (String, String, String)
 entryRoot entry = do
   fields <- object "entry.json" entry
   -- B3: field-shape check over one member set plus an arity check
@@ -151,12 +168,23 @@ entryRoot entry = do
     else pure ()
   declaring <- nonemptyString "entry.json: missing declaring module or root identity"
                              (lookup "declaring_module" fields)
-  let wanted = JObj [("entity", JStr "binding"), ("module", JStr ":Main")
-                   , ("name", JStr "main"), ("ns", JStr "v"), ("unit", JStr "main")]
   key <- identityKey "entry root" (lookup "entry" fields)
-  if key /= renderCanonical wanted
+  let identFields = case lookup "entry" fields of
+        Just (JObj ident) -> ident
+        _ -> []
+      identNames = map fst identFields
+  entryUnit <- case lookup "unit" identFields of
+    Just (JStr unit) | validEntryUnit unit -> Right unit
+    _ -> Left "entry.json: only the recorded unnumbered :Main.main root is supported"
+  if length identNames /= 5
+    || Set.fromList identNames
+      /= Set.fromList ["entity", "module", "name", "ns", "unit"]
+    || lookup "entity" identFields /= Just (JStr "binding")
+    || lookup "module" identFields /= Just (JStr ":Main")
+    || lookup "name" identFields /= Just (JStr "main")
+    || lookup "ns" identFields /= Just (JStr "v")
     then Left "entry.json: only the recorded unnumbered :Main.main root is supported"
-    else pure (declaring, key)
+    else pure (declaring, key, entryUnit)
 
 indexLinks :: [JVal] -> Either String
   (Map.Map String Fields, Bindings, Set.Set String)
@@ -192,14 +220,33 @@ indexLinks links = foldM add (Map.empty, Map.empty, Set.empty) links
         then Left (name ++ ": duplicate binding identity " ++ key)
         else pure (Map.insert key (name, fields) bindings)
 
-rootsFor :: String -> String -> Bindings -> Either String (Set.Set String)
-rootsFor declaring entryKey bindings = do
+rootsFor :: String -> String -> String -> Map.Map String Fields -> Bindings
+         -> Either String (Set.Set String)
+rootsFor declaring entryUnit entryKey manifests bindings = do
   case Map.lookup entryKey bindings of
     Nothing -> Left "recorded entry root is absent from the link manifests"
     Just (owner, _)
       | owner /= declaring ->
           Left "recorded entry root is not declared by entry.json's declaring module"
       | otherwise -> Right ()
+  -- The exact recorded identity unit must agree with the declaring
+  -- manifest: an explicit manifest unit must equal it, and a manifest
+  -- with no unit field is the legacy synthetic shape whose effective
+  -- unit is the default "main" only. A named entry unit therefore
+  -- never gains an implicit default, and cross-unit substitution
+  -- refuses even in this standalone graph helper.
+  let unitMismatch =
+        "entry.json: recorded entry unit does not agree with declaring manifest unit"
+  case Map.lookup declaring manifests of
+    Nothing -> Left unitMismatch
+    Just manifestFields -> case lookup "unit" manifestFields of
+      Nothing
+        | entryUnit == "main" -> pure ()
+        | otherwise -> Left unitMismatch
+      Just (JStr manifestUnit)
+        | not (null manifestUnit) && manifestUnit == entryUnit -> pure ()
+        | otherwise -> Left unitMismatch
+      Just _ -> Left unitMismatch
   -- B3: single left-to-right pass over the binding table stopping
   -- at the second matching root (linear, constant space). Zero, one,
   -- or many decide exactly like the old whole-table comprehension,

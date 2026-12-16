@@ -36,6 +36,7 @@ main = do
   addrOptionalRefs
   flushRoots
   displayRoots
+  namedUnitEntry
   sizeCapParity
   mapM_ runFixtureFile args
   putStrLn "MetadataPruneCompactCheck: focused checks passed"
@@ -577,6 +578,161 @@ displayRoots = do
     mustProject link = case projectCompactDocument "link" (Text.pack (renderCanonical link)) of
       Left err -> ioError (userError ("displayroots projected refused a fixture: " ++ err))
       Right projected -> pure projected
+
+-- | Named home-unit entry triad. Regression: an entry recorded under an
+-- explicit @-this-unit-id@ (unit other than the legacy default @main@)
+-- used to refuse on both sides, and the projected/deferred route
+-- dropped the entry unit entirely, silently accepting cross-unit and
+-- malformed manifest units there. Positive: named unit accepts when
+-- the exact identity unit agrees with the declaring manifest and the
+-- recorded entry; legacy @main@ accepts with an explicit matching
+-- manifest unit and with no manifest unit (old synthetic fixtures);
+-- a grammar-boundary unit (@[_A-Za-z0-9][A-Za-z0-9_+.-]*@, the exact
+-- @GhcdMain.validThisUnitId@ grammar) accepts. Negative: cross-unit,
+-- unit-less (named), non-string, empty and bad-grammar manifest
+-- units, entry/binding unit substitution, invalid-grammar entry
+-- units, numbered/empty-unit/extra-field roots, a duplicate declaring
+-- manifest and an absent declaring manifest refuse identically on
+-- the legacy DOM, compact, real-projection and deferred routes.
+namedUnitEntry :: IO ()
+namedUnitEntry = do
+  acceptAll "named unit" namedEntryJ
+    [withUnit "acme-1.0" namedMainLinkJ] (renderCanonical namedRootIdJ)
+  acceptAll "legacy main explicit manifest unit" entryJ
+    [withUnit "main" mainLinkJ] (renderCanonical rootIdJ)
+  acceptAll "legacy main unit-less manifest" entryJ
+    [mainLinkJ] (renderCanonical rootIdJ)
+  acceptAll "grammar boundary unit" (entryForUnit boundaryUnit)
+    [linkForUnit boundaryUnit] (renderCanonical (rootIdForUnit boundaryUnit))
+  refuseAll "cross-unit manifest" namedEntryJ
+    [withUnit "main" namedMainLinkJ] unitMsg
+  refuseAll "named entry against unit-less manifest" namedEntryJ
+    [namedMainLinkJ] unitMsg
+  refuseAll "malformed manifest unit number" namedEntryJ
+    [withUnitRaw (JNum 3) namedMainLinkJ] unitMsg
+  refuseAll "malformed manifest unit empty" namedEntryJ
+    [withUnit "" namedMainLinkJ] unitMsg
+  refuseAll "malformed manifest unit grammar" namedEntryJ
+    [withUnit "acme:1" namedMainLinkJ] unitMsg
+  refuseAll "legacy entry against named manifest" entryJ
+    [withUnit "acme-1.0" namedMainLinkJ] absentMsg
+  refuseAll "declaring manifest absent" namedEntryJ [utilLinkJ] absentMsg
+  refuseAll "numbered named root" (entryWithId numberedIdJ) [namedMainLinkJ] shapeMsg
+  refuseAll "empty unit root" (entryWithId (setField "unit" (JStr "") namedRootIdJ))
+    [namedMainLinkJ] shapeMsg
+  refuseAll "extra-field root" (entryWithId parentIdJ) [namedMainLinkJ] shapeMsg
+  mapM_ (\bad -> refuseAll ("invalid entry unit grammar " ++ show bad)
+                 (entryForUnit bad) [linkForUnit bad] shapeMsg)
+    invalidUnits
+  refuseAll "duplicate declaring manifest" namedEntryJ
+    [ withUnit "acme-1.0" namedMainLinkJ
+    , withUnit "main" namedMainLinkJ ] dupMsg
+  refuseDeferredDuplicate
+  refuseDeferredSchema
+  where
+    unitMsg =
+      "entry.json: recorded entry unit does not agree with declaring manifest unit"
+    shapeMsg =
+      "entry.json: only the recorded unnumbered :Main.main root is supported"
+    absentMsg = "recorded entry root is absent from the link manifests"
+    dupMsg = "duplicate manifest for module Main"
+    boundaryUnit = "_a+b.c-d_e9"
+    invalidUnits = ["-acme", ".acme", "+acme", "acme:1", "acme/1", "acme 1", "acm\233"]
+    withUnit unit (JObj fields) = JObj (("unit", JStr unit) : fields)
+    withUnit _ other = other
+    withUnitRaw value (JObj fields) = JObj (("unit", value) : fields)
+    withUnitRaw _ other = other
+    rootIdForUnit unit = setField "unit" (JStr unit) namedRootIdJ
+    entryForUnit unit = entryWithId (rootIdForUnit unit)
+    linkForUnit unit = withUnit unit (mainLinkForRoot (rootIdForUnit unit))
+    entryWithId ident = JObj
+      [ ("declaring_module", JStr "Main")
+      , ("entry", ident)
+      , ("io", JBool True)
+      , ("schema", JNum 1)
+      ]
+    numberedIdJ = case namedRootIdJ of
+      JObj fields -> JObj (fields ++ [("ord", JNum 0)])
+      other -> other
+    parentIdJ = case namedRootIdJ of
+      JObj fields -> JObj (fields ++ [("parent", JStr "Main")])
+      other -> other
+    mainLinkForRoot rootId = JObj
+      [ ("bindings", JArr [rootBinding, deadBindingJ])
+      , ("constructors", JArr [JObj [("id", ctorIdJ)]])
+      , ("format", JStr "ghc-jvm-link")
+      , ("module", JStr "Main")
+      , ("rts_abi", JStr "ghc-jvm-rts-0.4-draft")
+      , ("static_defs", JArr [rootStatic])
+      , ("version", JNum 3)
+      ]
+      where
+        rootBinding =
+          JObj [ ("id", rootId), ("kind", JStr "static"), ("refs", JArr [ctorIdJ]) ]
+        rootStatic = JObj [("args", JArr []), ("id", rootId), ("opaque", JStr "keep")]
+    namedMainLinkJ = mainLinkForRoot namedRootIdJ
+    acceptAll label entry links expectedRoot = do
+      (plan, reach) <- mustReach label entry links
+      assert (label ++ ": sole root agrees")
+        (rootKeys (planReachability plan) == [expectedRoot]
+          && compactRootKeys reach == [expectedRoot])
+      cEntry <- mustCompact "entry" entry
+      projs <- mapM mustProjectNamed links
+      projected <- case analyzeProjectedLinks cEntry projs of
+        Left err -> ioError (userError (label ++ ": projected refused: " ++ err))
+        Right resolved -> pure resolved
+      assert (label ++ ": projected root agrees")
+        (compactRootKeys projected == [expectedRoot])
+      let deferred = zip (map (Text.pack . renderCanonical) links) (map Right projs)
+      deferredReach <- case analyzeProjectedDeferred cEntry deferred of
+        Left err -> ioError (userError (label ++ ": deferred refused: " ++ err))
+        Right resolved -> pure resolved
+      assert (label ++ ": deferred root agrees")
+        (compactRootKeys deferredReach == [expectedRoot])
+    refuseAll label entry links expected = do
+      cEntry <- mustCompact "entry" entry
+      cLinks <- mapM (mustCompact "link") links
+      projs <- mapM mustProjectNamed links
+      let deferred = zip (map (Text.pack . renderCanonical) links) (map Right projs)
+      assert (label ++ ": every route refuses identically")
+        (planMetadataPrune entry links == Left expected
+          && analyzeCompactLinks cEntry cLinks == Left expected
+          && analyzeProjectedLinks cEntry projs == Left expected
+          && analyzeProjectedDeferred cEntry deferred == Left expected)
+    refuseDeferredDuplicate = do
+      cEntry <- mustCompact "entry" namedEntryJ
+      let firstLink = withUnit "acme-1.0" namedMainLinkJ
+          secondLink = withUnit "main" namedMainLinkJ
+      first <- mustProjectNamed firstLink
+      let deferred =
+            [ (Text.pack (renderCanonical firstLink), Right first)
+            , (Text.pack (renderCanonical secondLink), Left "deferred schema refusal")
+            ]
+      assert "deferred duplicate manifest wins over schema refusal"
+        (analyzeProjectedDeferred cEntry deferred == Left dupMsg)
+    refuseDeferredSchema = do
+      cEntry <- mustCompact "entry" namedEntryJ
+      let deferred =
+            [(Text.pack (renderCanonical namedMainLinkJ),
+              Left "deferred schema refusal")]
+      assert "deferred schema refusal preserved"
+        (analyzeProjectedDeferred cEntry deferred == Left "deferred schema refusal")
+    mustProjectNamed link =
+      case projectCompactDocument "link" (Text.pack (renderCanonical link)) of
+        Left err -> ioError (userError ("named-unit projected refused a fixture: " ++ err))
+        Right projected -> pure projected
+
+namedRootIdJ, namedEntryJ :: JVal
+namedRootIdJ = JObj
+  [ ("entity", JStr "binding"), ("module", JStr ":Main")
+  , ("name", JStr "main"), ("ns", JStr "v"), ("unit", JStr "acme-1.0")
+  ]
+namedEntryJ = JObj
+  [ ("declaring_module", JStr "Main")
+  , ("entry", namedRootIdJ)
+  , ("io", JBool True)
+  , ("schema", JNum 1)
+  ]
 
 -- | Reported sizes agree (including multi-byte scalars) and the 32 MiB
 -- filtered-link cap is preserved exactly.

@@ -77,8 +77,20 @@ class Cross285TriadTest(unittest.TestCase):
     @classmethod
     def _run(cls, work, kind):
         links = scene(kind)
+        entry_doc = ENTRY_DOC
+        if kind.startswith("unit-"):
+            unit = "p1-0" if kind != "unit-malformed" else "-p1"
+            entry_doc = dict(ENTRY_DOC, entry=ident(":Main", "main", unit))
+            owner = links[0][1]
+            owner["unit"] = "different" if kind == "unit-mismatch" else unit
+            root = owner["bindings"][0]
+            root["id"] = dict(entry_doc["entry"])
+            if kind == "unit-duplicate":
+                owner["bindings"].append(dict(root))
+            if kind == "unit-missing":
+                del owner["unit"]
         texts = {p: oracle._canonical(d) for p, d in links}
-        export = {"entry": oracle._canonical(ENTRY_DOC), "format": "ghc-jvm-metadata-prune-export",
+        export = {"entry": oracle._canonical(entry_doc), "format": "ghc-jvm-metadata-prune-export",
                   "links": [{"metadata": texts[p], "path": p} for p, _ in links],
                   "program_sha256": SHA, "version": 1}
         exp = work / f"{kind}.export.json"; exp.write_text(oracle._canonical(export), encoding="utf-8")
@@ -87,7 +99,7 @@ class Cross285TriadTest(unittest.TestCase):
         hs_val = ("refused", hs.stdout.decode("utf-8", "replace")) if hs.stdout.startswith(b"REFUSED ") else ("ok", hs.stdout)
         src, dst = work / f"{kind}.jar", work / f"{kind}.pruned.jar"
         with zipfile.ZipFile(src, "w") as z:
-            z.writestr(ENTRY, oracle._canonical(ENTRY_DOC).encode())
+            z.writestr(ENTRY, oracle._canonical(entry_doc).encode())
             for p, _ in links: z.writestr(p, texts[p].encode())
         try:
             counts = oracle.prune_program_jar(src, dst, validated_sha256=hashlib.sha256(src.read_bytes()).hexdigest())
@@ -108,6 +120,20 @@ class Cross285TriadTest(unittest.TestCase):
                 "program_sha256": SHA, "version": 1}
         self.assertEqual(hs_val, oracle._canonical(plan).encode(), f"Haskell/Python plan bytes differ ({kind})")
         return names, counts
+    def test_named_home_unit_plan_and_refusals(self):
+        # Exercise the projected transport on exactly the links given
+        # to the independent ZIP reference, including renderer roots.
+        kind = "unit-valid"
+        self.res = dict(self.res)
+        self.res[kind] = self._run(self.probe.parent, kind)
+        names, counts = self._parity(kind)
+        self.assertEqual({n for values in names.values() for n in values},
+                         {"main", REN, "worker"})
+        self.assertEqual((counts["original_bindings"], counts["kept_bindings"]), (4, 3))
+        for case in ("unit-mismatch", "unit-duplicate", "unit-missing", "unit-malformed"):
+            with self.subTest(case=case):
+                for result in self._run(self.probe.parent, case):
+                    self.assertEqual(result[0], "refused", result)
     def test_regression_renderer_and_worker_stay_dead_pruned(self):
         names, counts = self._parity("present")
         self.assertEqual({n for v in names.values() for n in v}, {"main", REN, "worker"})

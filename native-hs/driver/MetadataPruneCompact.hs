@@ -16,6 +16,7 @@ module MetadataPruneCompact
   ( CompactValue (..)
   , CompactReach (..)
   , ProjectedLink (..)
+  , ProjUnit (..)
   , ProjBinding (..)
   , ProjRef (..)
   , ProjKind (..)
@@ -347,9 +348,9 @@ type CDefinitions = Map.Map Text.Text (Map.Map Text.Text CFields)
 -- occur after a 'Left' result.
 analyzeCompactLinks :: CompactValue -> [CompactValue] -> Either String CompactReach
 analyzeCompactLinks entry links = do
-  (declaring, entryKey) <- compactEntryRoot entry
+  (declaring, entryKey, entryUnit) <- compactEntryRoot entry
   (manifests, bindings, constructors) <- indexCompactLinks links
-  roots <- rootsForCompact declaring entryKey bindings
+  roots <- rootsForCompact declaring entryUnit entryKey manifests bindings
   let forwarded = forwardedModulesCompact bindings
       byModule = moduleBindingsCompact bindings
       -- Note [Class-bound forwarding evidence]: see
@@ -420,7 +421,25 @@ compactIdentityKey :: String -> Maybe CompactValue -> Either String Text.Text
 compactIdentityKey _ (Just value@(CObj (_ : _))) = Right (compactIdentityText value)
 compactIdentityKey what _ = Left (what ++ ": identity must be a non-empty object")
 
-compactEntryRoot :: CompactValue -> Either String (Text.Text, Text.Text)
+-- | Strict ASCII home-unit grammar, exactly @GhcdMain.validThisUnitId@:
+-- @[A-Za-z0-9_][A-Za-z0-9_+.-]*@. Deliberately not Unicode-aware.
+validEntryUnit :: Text.Text -> Bool
+validEntryUnit unit = case Text.uncons unit of
+  Nothing -> False
+  Just (first, rest) ->
+    (isAsciiAlphaNum first || first == '_') && Text.all restOk rest
+  where
+    restOk c = isAsciiAlphaNum c || c == '-' || c == '.' || c == '_' || c == '+'
+    isAsciiAlphaNum c =
+      ('0' <= c && c <= '9') || ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z')
+
+-- | The recorded root is the unnumbered @:Main.main@ (@v@) binding. Its
+-- unit may be the legacy default @main@ or an explicit named home unit
+-- (e.g. stamped by @-this-unit-id@); the exact identity unit is returned
+-- so 'rootsForCompact' can require it to agree with the declaring
+-- manifest. No implicit default is invented here: a missing, empty or
+-- bad-grammar unit refuses with the recorded-root diagnostic.
+compactEntryRoot :: CompactValue -> Either String (Text.Text, Text.Text, Text.Text)
 compactEntryRoot entry = do
   fields <- cObject "entry.json" entry
   -- B3: field-shape check over one member set plus an arity check
@@ -439,12 +458,23 @@ compactEntryRoot entry = do
     else pure ()
   declaring <- cNonempty "entry.json: missing declaring module or root identity"
                          (lookup "declaring_module" fields)
-  let wanted = CObj [("entity", CStr "binding"), ("module", CStr ":Main")
-                   , ("name", CStr "main"), ("ns", CStr "v"), ("unit", CStr "main")]
   key <- compactIdentityKey "entry root" (lookup "entry" fields)
-  if key /= compactIdentityText wanted
+  let identFields = case lookup "entry" fields of
+        Just (CObj ident) -> ident
+        _ -> []
+      identNames = map fst identFields
+  entryUnit <- case lookup "unit" identFields of
+    Just (CStr unit) | validEntryUnit unit -> Right unit
+    _ -> Left "entry.json: only the recorded unnumbered :Main.main root is supported"
+  if length identNames /= 5
+    || Set.fromList identNames
+      /= Set.fromList ["entity", "module", "name", "ns", "unit"]
+    || lookup "entity" identFields /= Just (CStr "binding")
+    || lookup "module" identFields /= Just (CStr ":Main")
+    || lookup "name" identFields /= Just (CStr "main")
+    || lookup "ns" identFields /= Just (CStr "v")
     then Left "entry.json: only the recorded unnumbered :Main.main root is supported"
-    else pure (declaring, key)
+    else pure (declaring, key, entryUnit)
 
 indexCompactLinks :: [CompactValue] -> Either String (CLinkTable, CBindings, Set.Set Text.Text)
 indexCompactLinks [] = Left "program contains no link manifests"
@@ -483,14 +513,32 @@ indexCompactLinks links = foldM add (Map.empty, Map.empty, Set.empty) links
       where
         label modName i = Text.unpack modName ++ ": binding " ++ show i
 
-rootsForCompact :: Text.Text -> Text.Text -> CBindings -> Either String (Set.Set Text.Text)
-rootsForCompact declaring entryKey bindings = do
+rootsForCompact :: Text.Text -> Text.Text -> Text.Text -> CLinkTable -> CBindings
+                -> Either String (Set.Set Text.Text)
+rootsForCompact declaring entryUnit entryKey manifests bindings = do
   case Map.lookup entryKey bindings of
     Nothing -> Left "recorded entry root is absent from the link manifests"
     Just (owner, _)
       | owner /= declaring ->
           Left "recorded entry root is not declared by entry.json's declaring module"
       | otherwise -> Right ()
+  -- Exact recorded identity unit vs declaring manifest, mirroring
+  -- 'MetadataReachability.rootsFor': explicit manifest unit must
+  -- equal it; a missing manifest unit is the legacy synthetic shape
+  -- whose effective unit is "main" only, so named roots never gain
+  -- an implicit default and cross-unit substitution refuses.
+  let unitMismatch =
+        "entry.json: recorded entry unit does not agree with declaring manifest unit"
+  case Map.lookup declaring manifests of
+    Nothing -> Left unitMismatch
+    Just declaringFields -> case lookup "unit" declaringFields of
+      Nothing
+        | entryUnit == "main" -> pure ()
+        | otherwise -> Left unitMismatch
+      Just (CStr manifestUnit)
+        | not (Text.null manifestUnit) && manifestUnit == entryUnit -> pure ()
+        | otherwise -> Left unitMismatch
+      Just _ -> Left unitMismatch
   let flushes = namedRoots "GHC.Internal.TopHandler" "flushStdHandles"
       displays = namedRoots "GHC.Internal.Exception.Type" "displayExceptionWithInfo"
   case flushes of
@@ -951,12 +999,27 @@ data ProjStaticArg
   | ProjStaticIgnore
   deriving (Eq, Show)
 
+-- | Top-level manifest @unit@ captured at projection time: absent
+-- (the legacy synthetic shape), a string value (possibly empty or
+-- bad-grammar), or a present non-string value. Reachability refuses
+-- every shape except an exact agreement with the recorded entry unit
+-- ('ProjUnitMissing' agrees only with the legacy default @main@),
+-- exactly as 'rootsForCompact' reads the DOM field; capturing the
+-- malformed shape here keeps it from looking like a missing field.
+data ProjUnit
+  = ProjUnitMissing
+  | ProjUnitValue !Text.Text
+  | ProjUnitMalformed
+  deriving (Eq, Show)
+
 -- | One link manifest projected for the reachability index: declaring
--- module, per-binding identity plus reachability shape in archive order,
--- constructor identities, and per-module static-definition tables folded
--- last-wins exactly as 'staticDefinitionsCompact' folds them.
+-- module, top-level manifest unit, per-binding identity plus
+-- reachability shape in archive order, constructor identities, and
+-- per-module static-definition tables folded last-wins exactly as
+-- 'staticDefinitionsCompact' folds them.
 data ProjectedLink = ProjectedLink
   { plModule :: !Text.Text
+  , plUnit :: !ProjUnit
   , plBindings :: ![(Text.Text, ProjBinding)]
   , plConstructors :: ![Text.Text]
   , plStatics :: !(Map.Map Text.Text (Maybe [ProjStaticArg]))
@@ -1030,6 +1093,7 @@ arrayRangeOrAdvance valueText valueOff depth = case Text.uncons valueText of
 -- same order 'indexCompactLinks' runs them.
 data LinkCollect = LinkCollect
   { lcModule :: !(Maybe Text.Text)
+  , lcUnit :: !ProjUnit
   , lcFormat :: !(Maybe Text.Text)
   , lcVersion :: !(Maybe Text.Text)
   , lcRtsAbi :: !(Maybe Text.Text)
@@ -1039,7 +1103,8 @@ data LinkCollect = LinkCollect
   }
 
 emptyCollect :: LinkCollect
-emptyCollect = LinkCollect Nothing Nothing Nothing Nothing Nothing Nothing Nothing
+emptyCollect =
+  LinkCollect Nothing ProjUnitMissing Nothing Nothing Nothing Nothing Nothing Nothing
 
 extractManifest :: Text.Text -> Int -> Either String (ProjectedLink, Text.Text, Int)
 extractManifest input offset = case Text.uncons input of
@@ -1068,6 +1133,12 @@ manifestField key collect valueText valueOff depth = case key of
   "module" -> do
     (found, rest, off) <- stringOrAdvance valueText valueOff depth
     pure (collect { lcModule = found }, rest, off)
+  "unit" -> do
+    (found, rest, off) <- stringOrAdvance valueText valueOff depth
+    let captured = case found of
+          Just text -> ProjUnitValue text
+          Nothing -> ProjUnitMalformed
+    pure (collect { lcUnit = captured }, rest, off)
   "format" -> do
     (found, rest, off) <- stringOrAdvance valueText valueOff depth
     pure (collect { lcFormat = found }, rest, off)
@@ -1113,7 +1184,7 @@ finishManifest collect = do
   statics <- case lcStatics collect of
     Just range -> extractStaticRows range
     Nothing -> Right Map.empty
-  pure (ProjectedLink name bindings constructors statics)
+  pure (ProjectedLink name (lcUnit collect) bindings constructors statics)
 
 -- | Walk array elements in order with an index label, mirroring the
 -- separator and bracket decisions of 'parseCArray'. The fallthrough is
@@ -1389,11 +1460,13 @@ projectedLinkModule copy = case lookupStringField copy 0 "module" of
 -- for its declaring module and a duplicate module reports the manifest
 -- refusal instead of the stored schema diagnostic.
 indexDeferredLinks :: [(Text.Text, Either String ProjectedLink)]
-                   -> Either String (ProjBindings, Set.Set Text.Text, ProjStatDefs)
+                   -> Either String (ProjBindings, Set.Set Text.Text, ProjStatDefs,
+                                     Map.Map Text.Text ProjUnit)
 indexDeferredLinks [] = Left "program contains no link manifests"
-indexDeferredLinks items = foldM add (Map.empty, Set.empty, Map.empty) items
+indexDeferredLinks items =
+  foldM add (Map.empty, Set.empty, Map.empty, Map.empty) items
   where
-    add (!bindings, !constructors, !statics) (copy, outcome) = case outcome of
+    add (!bindings, !constructors, !statics, !units) (copy, outcome) = case outcome of
       Left schemaErr -> case projectedLinkModule copy of
         Just name | Map.member name statics ->
           Left ("duplicate manifest for module " ++ Text.unpack name)
@@ -1405,7 +1478,9 @@ indexDeferredLinks items = foldM add (Map.empty, Set.empty, Map.empty) items
           else pure ()
         bindingsNext <- foldM (addBinding name) bindings (plBindings link)
         let constructorsNext = insertAll constructors (plConstructors link)
-        pure (bindingsNext, constructorsNext, Map.insert name (plStatics link) statics)
+        pure ( bindingsNext, constructorsNext
+             , Map.insert name (plStatics link) statics
+             , Map.insert name (plUnit link) units )
 
     addBinding name acc (key, binding) =
       if Map.member key acc
@@ -1422,9 +1497,9 @@ indexDeferredLinks items = foldM add (Map.empty, Set.empty, Map.empty) items
 analyzeProjectedDeferred :: CompactValue -> [(Text.Text, Either String ProjectedLink)]
                          -> Either String CompactReach
 analyzeProjectedDeferred entry items = do
-  (declaring, entryKey) <- compactEntryRoot entry
-  (bindings, constructors, statics) <- indexDeferredLinks items
-  roots <- rootsForProjected declaring entryKey bindings
+  (declaring, entryKey, entryUnit) <- compactEntryRoot entry
+  (bindings, constructors, statics, units) <- indexDeferredLinks items
+  roots <- rootsForProjected declaring entryUnit entryKey units bindings
   let forwarded = Set.fromList [owner | (_, (owner, binding)) <- Map.toList bindings
                                       , pbForwarded binding]
       byModule = Map.fromListWith (++)
@@ -1451,14 +1526,34 @@ analyzeProjectedLinks :: CompactValue -> [ProjectedLink] -> Either String Compac
 analyzeProjectedLinks entry links =
   analyzeProjectedDeferred entry [(Text.empty, Right link) | link <- links]
 
-rootsForProjected :: Text.Text -> Text.Text -> ProjBindings -> Either String (Set.Set Text.Text)
-rootsForProjected declaring entryKey bindings = do
+rootsForProjected :: Text.Text -> Text.Text -> Text.Text
+                  -> Map.Map Text.Text ProjUnit -> ProjBindings
+                  -> Either String (Set.Set Text.Text)
+rootsForProjected declaring entryUnit entryKey units bindings = do
   case Map.lookup entryKey bindings of
     Nothing -> Left "recorded entry root is absent from the link manifests"
     Just (owner, _)
       | owner /= declaring ->
           Left "recorded entry root is not declared by entry.json's declaring module"
       | otherwise -> Right ()
+  -- Exact recorded identity unit vs declaring manifest projection,
+  -- mirroring 'rootsForCompact' in the same canonical order (after
+  -- the entry-root lookup, before flush/display ambiguity): a
+  -- present string must equal the (strict-grammar) entry unit, a
+  -- malformed present unit never agrees, a missing manifest unit is
+  -- the legacy shape agreeing only with "main", and an absent
+  -- declaring projection never silently passes.
+  let unitMismatch =
+        "entry.json: recorded entry unit does not agree with declaring manifest unit"
+  case Map.lookup declaring units of
+    Nothing -> Left unitMismatch
+    Just ProjUnitMissing
+      | entryUnit == "main" -> pure ()
+      | otherwise -> Left unitMismatch
+    Just (ProjUnitValue manifestUnit)
+      | not (Text.null manifestUnit) && manifestUnit == entryUnit -> pure ()
+      | otherwise -> Left unitMismatch
+    Just ProjUnitMalformed -> Left unitMismatch
   let flushes = [key | (key, (owner, binding)) <- Map.toList bindings
                     , owner == "GHC.Internal.TopHandler"
                     , pbFlush binding]
@@ -1524,10 +1619,13 @@ reachProjected pending0 bindings constructors definitions =
 -- texts. Identity slices themselves share the retained owned copy by
 -- design; everything else is strict data.
 forceProjectedLink :: ProjectedLink -> ()
-forceProjectedLink (ProjectedLink name bindings constructors statics) =
-  forceText name `seq` forceBindings bindings `seq` forceTexts constructors `seq`
-    forceStatics statics
+forceProjectedLink (ProjectedLink name unit bindings constructors statics) =
+  forceText name `seq` forceUnit unit `seq` forceBindings bindings `seq`
+    forceTexts constructors `seq` forceStatics statics
   where
+    forceUnit ProjUnitMissing = ()
+    forceUnit (ProjUnitValue text) = forceText text
+    forceUnit ProjUnitMalformed = ()
     forceBindings [] = ()
     forceBindings ((key, binding) : rest) =
       forceText key `seq` forceBinding binding `seq` forceBindings rest
@@ -1567,12 +1665,16 @@ forceText input = go input
 -- or peak measurement: parsing and the projection itself allocate beyond
 -- it, and only the RTS decides what is live.
 projectedLinkBytes :: ProjectedLink -> Integer
-projectedLinkBytes (ProjectedLink name bindings constructors statics) =
+projectedLinkBytes (ProjectedLink name unit bindings constructors statics) =
   toInteger (Text.length name)
+    + unitBytes unit
     + sum (map bindingBytes bindings)
     + sum (map (toInteger . Text.length) constructors)
     + Map.foldlWithKey' defBytes 0 statics
   where
+    unitBytes ProjUnitMissing = 0
+    unitBytes (ProjUnitValue text) = toInteger (Text.length text)
+    unitBytes ProjUnitMalformed = 0
     bindingBytes (key, binding) =
       toInteger (Text.length key) + refsBytes binding
     refsBytes binding = case pbRefs binding of
