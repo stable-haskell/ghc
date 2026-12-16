@@ -38,9 +38,13 @@ final class CompactOwned {
    * copied member is a distinct owned carrier.
    */
   static Con freshBoxFor(Con.W1 box, Object owner) {
-    Con fresh = new Con.W1(box.info, box.w0);
-    fresh.setCompactOwner(owner);
-    return fresh;
+    if (box == null) {
+      throw new NullPointerException("freshBoxFor box");
+    }
+    // A plain Con.W1 would park the owner edge in Con's weak side table, so
+    // the member would not retain its region (the W12 strong-owner rule
+    // above); mint the strong CompactOwned.W1 carrier instead.
+    return new CompactOwned.W1(box.info, box.w0, owner);
   }
 
   /**
