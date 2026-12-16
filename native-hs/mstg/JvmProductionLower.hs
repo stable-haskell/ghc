@@ -2065,7 +2065,7 @@ data BootArchiveIndex = BootArchiveIndex
   -- (wire @kind:"function"@ plus @forwarded:true@): the
   -- definition-side structural forwarder proof, carried beside
   -- the 'baiFuns' signature (whose result reps are absent).
-  , baiForwardFunctions :: Set.Set String
+  , baiForwardFunctions :: Map.Map String (MstgIdent, Int)
   -- 'LM.KindRefused' archive rows by canonical identity key:
   -- @(identity, precise refusal text)@. A consumer referencing
   -- one is itself refused with that text (library mode) instead
@@ -2075,7 +2075,7 @@ data BootArchiveIndex = BootArchiveIndex
 
 emptyBootArchiveIndex :: BootArchiveIndex
 emptyBootArchiveIndex =
-  BootArchiveIndex False [] Map.empty Map.empty Map.empty Set.empty Set.empty Set.empty Map.empty
+  BootArchiveIndex False [] Map.empty Map.empty Map.empty Set.empty Set.empty Map.empty Map.empty
 
 -- | Validate and index archive manifests. Duplicate classes and
 -- duplicate binding identities are ambiguous definitions and refuse;
@@ -2137,11 +2137,18 @@ addArchiveBinding idx b = do
       case (LM.bindingLabel b, LM.bindingArity b) of
         (Just label, Just arity)
           | label >= 0, arity > 0
+          -- Only a genuine value binding can be a forwarder stamp:
+          -- 'manifestIdentity' drops the entity, so a constructor
+          -- (or non-value-namespace) row must refuse here rather
+          -- than seed the planner under a value identity.
+          , LM.identEntity ident == "binding"
+          , LM.identNs ident == "v"
           , LM.bindingResultReps b == Nothing
           , LM.bindingBytes b == Nothing
           , LM.bindingRefusal b == Nothing -> do
               indexed <- addArchiveBinding idx (b { LM.bindingKind = LM.KindFunction })
-              Right indexed { baiForwardFunctions = Set.insert key (baiForwardFunctions idx) }
+              Right indexed { baiForwardFunctions =
+                Map.insert key (manifestIdentity ident, arity) (baiForwardFunctions idx) }
         _ -> Left ("production-rts: malformed forward function binding in precompiled archive: " ++ key)
     LM.KindBottomCaf -> do
       -- A bottom-CAF row is a label-only caf row (wire @caf@ plus
@@ -2260,7 +2267,7 @@ planModuleWith idx known emitForwarders mm = do
     , mpImports = []
     , mpStatics = []
     , mpBottomCafs = baiBottomCafs idx
-    , mpForwardFunctions = baiForwardFunctions idx
+    , mpForwardFunctions = Map.keysSet (baiForwardFunctions idx)
     -- Producer stamps exist only on the boot\/library emission
     -- path; standalone program emission never populates this set.
     , mpProvenForwarders =
@@ -2420,6 +2427,66 @@ forwardingGroupS shadow outer bindings = close outer
 
 forwardsResult :: Forwarders -> [MstgBinder] -> MstgExpr -> Bool
 forwardsResult outer args = forwardsResultS outer Set.empty args
+
+-- Note [Archive-stamped forwarders in the planner]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A pattern-matcher closure with omitted result reps (the captured
+-- @$mSS@\/@$mTypeApp@ shape: scrut\/cont\/fail formals, let-bound
+-- satellites forwarding to @cont@\/@fail@, tail applying an
+-- imported matcher callee to scrut\/success\/failure) refused
+-- "uninferrable result reps" at planning: 'forwardingGroup' sees
+-- only same-run binds, so the imported callee had no planner entry,
+-- while emission already admits that exact saturated import via
+-- the archive stamp branch of Note [Strict saturated return
+-- forwarding]. Seeding the planner map with 'archiveForwarders'
+-- closes the gap on the stamp alone -- never on a callee name or
+-- shape: the stamp is the definition-side structural proof
+-- re-validated by 'buildBootArchiveIndex', admission still
+-- requires exact saturated arity in 'forwardsResultS', shadowing
+-- by any nearer binder still deletes the seed, cycles still fail
+-- the least fixed point, and emission re-validates argument reps,
+-- shadowing, sibling and slot absence before delivering a lane.
+-- Emission's linked proof ('forwardBind' in 'lowerCallTail') seeds
+-- its forwarder map from the defining module's stamped import rows
+-- ('mcOwnerForwardSeeds', computed once in 'mkCtx' per owner) under
+-- the same sibling\\/shadow\\/slot gates, so a concrete-result
+-- caller of the same-run matcher -- in the same or another module,
+-- importing only the matcher -- re-proves instead of refusing on
+-- the link alone; neither side admits on shape or name, and the
+-- caller's own imports never reprove another module's sibling.
+-- Without an archive the seed is empty and planning is unchanged.
+--
+-- | Seed identities for archive-stamped forwarders (see Note
+-- [Archive-stamped forwarders in the planner]). Only rows the
+-- archive index already validated as 'LM.KindForwardFunction'
+-- (label present, arity positive, result reps absent, no bytes or
+-- refusal) enter, and never an identity a same-run top bind also
+-- defines: that sibling governs solely by its own structural
+-- proof (and a concrete sibling clashing with the stamp refuses
+-- in 'checkSiblingAgainstArchive').
+archiveForwarders :: BootArchiveIndex -> Set.Set MstgIdent -> Forwarders
+archiveForwarders idx siblings =
+  Map.fromList
+    [ (ident, Just arity)
+    | (ident, arity) <- Map.elems (baiForwardFunctions idx)
+    , Set.notMember ident siblings
+    ]
+
+-- | Inverse of 'manifestIdent' for archive binding identities:
+-- empty unit\/module spellings (the manifest encoding of absent)
+-- decode to 'Nothing', the ordinal widens back to 'Integer'.
+manifestIdentity :: LM.Identity -> MstgIdent
+manifestIdentity i = MstgIdent
+  { miUnit = nonEmpty (LM.identUnit i)
+  , miModule = nonEmpty (LM.identModule i)
+  , miNamespace = LM.identNs i
+  , miName = LM.identName i
+  , miParent = LM.identParent i
+  , miOrdinal = toInteger <$> LM.identOrd i
+  }
+  where
+    nonEmpty "" = Nothing
+    nonEmpty s = Just s
 
 -- | 'forwardsResult' under a shadow set: identities bound by an
 -- enclosing formal, case binder, alternative field or let binder
@@ -2780,7 +2847,10 @@ planProgramWith :: Bool -> [LM.Manifest] -> [MstgModule] -> Either String [Modul
 planProgramWith emitForwarders archive modules = do
   -- See Note [Whole-module link planning].
   idx <- buildBootArchiveIndex archive
-  let known = forwardingGroup Map.empty (concatMap planTopBinds modules)
+  -- See Note [Archive-stamped forwarders in the planner].
+  let programBinds = concatMap planTopBinds modules
+      siblingIdents = Set.fromList (map fst programBinds)
+      known = forwardingGroup (archiveForwarders idx siblingIdents) programBinds
   cores <- mapM (planModuleWith idx known emitForwarders) modules
   case firstDuplicate (map mpOwner cores) of
     Just name -> Left ("production-rts: duplicate boot module " ++ name)
@@ -3340,7 +3410,7 @@ checkSiblingAgainstArchive idx cb = do
   -- forwarder (absent result reps). A concrete sibling result
   -- disagrees with the stamp and refuses here, at planning time,
   -- rather than being silently overridden by either side.
-  _ <- if Set.member key (baiForwardFunctions idx)
+  _ <- if Map.member key (baiForwardFunctions idx)
           && not (cbRes cb == ResForward && cbResReps cb == Nothing)
          then conflict "linked signature"
          else Right ()
@@ -3893,6 +3963,16 @@ data MCtx = MCtx
   , mcProofRows :: Map.Map String ([ImportRow], [MstgExternal])
   , mcBottomCafs :: Set.Set String
   , mcForwardFunctions :: Set.Set String
+  -- Per-owner archive-forwarder seeds (see Note [Archive-stamped
+  -- forwarders in the planner]): computed once in 'mkCtx' from each
+  -- plan's own imports, stamp set and statics slots, keyed by the
+  -- defining module's 'mpOwner'. A linked cross-module proof seeds
+  -- from the defining owner's entry, never the caller's imports.
+  , mcOwnerForwardSeeds :: Map.Map String Forwarders
+  -- Canonical keys of every same-run top bind, computed once.
+  , mcBindKeys :: Set.Set String
+  -- Same-run 'ResForward' binds as forwarder seeds, computed once.
+  , mcLinkedForwarders :: Forwarders
   , mcCheckedC :: Maybe CheckedCBinding
   , globalKeySet :: Set.Set LocKey  -- See Note [Shared module globals]
   } deriving (Eq, Show)
@@ -3930,9 +4010,40 @@ mkCtx allPlans plan = ctx
           [(mpOwner p, (mpImports p, mstgExternals (mpModule p))) | p <- allPlans]
       , mcBottomCafs = mpBottomCafs plan
       , mcForwardFunctions = mpForwardFunctions plan
+      , mcOwnerForwardSeeds = Map.fromList
+          [(mpOwner p, ownerSeedsFor p) | p <- allPlans]
+      , mcBindKeys = allBindKeys
+      , mcLinkedForwarders = Map.fromList
+          [ (cbIdent cb, Just (cbArity cb))
+          | p <- allPlans, cb <- mpBinds p, cbRes cb == ResForward ]
       , mcCheckedC = Nothing
       , globalKeySet = Set.fromList (globalKeys ctx)
       }
+      where
+        allBindKeys = Set.fromList
+          [ LM.identityKey (manifestIdent (cbIdent cb))
+          | p <- allPlans, cb <- mpBinds p ]
+        -- Archive-forwarder seed for one defining module: only its
+        -- own import rows whose canonical key carries that module's
+        -- validated forward-function stamp, with absent result reps
+        -- and positive arity, excluding any key the defining module
+        -- itself slots in its statics table or any same-run sibling
+        -- bind defines (the planner's sibling gate). Computed once
+        -- per owner here so the emission linked proof ('forwardBind'
+        -- in 'lowerCallTail') never rescans every bind or reproves
+        -- under the caller's rows.
+        ownerSeedsFor p = Map.fromList
+          [ (irIdent row, Just (irArity row))
+          | row <- mpImports p
+          , let key = LM.identityKey (manifestIdent (irIdent row))
+          , Set.member key (mpForwardFunctions p)
+          , irResReps row == Nothing
+          , irArity row > 0
+          , not (Set.member key staticsKeys)
+          , not (Set.member key allBindKeys)
+          ]
+          where
+            staticsKeys = Set.fromList [LM.identityKey (ssId s) | s <- mpStatics p]
 
 -- | Return whether any emitted call consumed the checked companion.
 -- The forwarding evidence comes from this exact plan's paired manifest.
@@ -22731,7 +22842,7 @@ lowerCallTail ctx env callee args res = do
     -- reach this branch as exact calls, and dead-end callees keep
     -- their separate guarded handling.
     provenForwardCallee = case linkedBind callee of
-      Just cb -> forwardBind cb
+      Just (owner, cb) -> forwardBind owner cb
       Nothing -> archiveForwardCallee
     archiveForwardCallee = case callee of
       CalImport idx _ _ _ _ _ -> case indexList (mcImports ctx) idx of
@@ -22741,9 +22852,7 @@ lowerCallTail ctx env callee args res = do
                 Nothing -> True
                 Just (LFun (CalImport idx2 _ _ _ _ _)) -> idx2 == idx
                 Just _ -> False
-              noSiblingByKey = all
-                (\cb -> LM.identityKey (manifestIdent (cbIdent cb)) /= key)
-                (Map.elems (mcTops ctx) ++ map snd (Map.elems (mcOthers ctx)))
+              noSiblingByKey = not (Set.member key (mcBindKeys ctx))
               noSlot = not (Map.member key (mcStatics ctx))
           in Set.member key (mcForwardFunctions ctx)
              && irResReps row == Nothing
@@ -22755,34 +22864,53 @@ lowerCallTail ctx env callee args res = do
              && notShadowed && noSiblingByKey && noSlot
         _ -> False
       _ -> False
-    forwardBind cb = case cbRhs cb of
+    forwardBind owner cb = case cbRhs cb of
       MClosure _ _ _ cargs body Nothing _
         | cbRes cb == ResForward && cbResReps cb == Nothing
         , cbArgReps cb == calleeArgReps
         , cbArity cb == length calleeArgReps
-        , not (null cargs) -> forwardsResult linkedForwarders cargs body
+        , not (null cargs) -> forwardsResult (linkedForwardersFor owner) cargs body
       _ -> False
     calleeArgReps = case callee of
       CalLabel _ _ _ reps _ -> reps
       CalImport _ _ _ _ reps _ -> reps
+    -- The linked bind together with its defining owner: own-module
+    -- tops define in 'mcOwner', cross-module binds in the owner
+    -- 'mcOthers' recorded for them (mirroring 'isBottomCaf').
     linkedBind (CalLabel lab _ _ _ _) =
       case [cb | cb <- Map.elems (mcTops ctx), cbLabel cb == lab] of
-        [cb] -> Just cb
+        [cb] -> Just (mcOwner ctx, cb)
         _ -> Nothing
     linkedBind (CalImport idx _ _ _ _ _) =
       case indexList (mcImports ctx) idx of
         Just row ->
           case (Map.lookup (locKey (irIdent row)) (mcTops ctx)
               , Map.lookup (locKey (irIdent row)) (mcOthers ctx)) of
-            (Just cb, _) -> Just cb
-            (_, Just (_, cb)) -> Just cb
+            (Just cb, _) -> Just (mcOwner ctx, cb)
+            (_, Just (owner, cb)) -> Just (owner, cb)
             _ -> Nothing
         _ -> Nothing
-    linkedForwarders = Map.fromList
-      [ (cbIdent cb, Just (cbArity cb))
-      | cb <- Map.elems (mcTops ctx)
-            ++ map snd (Map.elems (mcOthers ctx))
-      , cbRes cb == ResForward ]
+    -- Linked proofs use the defining module's validated archive
+    -- evidence, never the caller's: the linked bind's body (and its
+    -- tail callee) was resolved in the module that defines it, so
+    -- 'forwardBind' seeds from that owner's precomputed per-owner
+    -- rows ('mcOwnerForwardSeeds', built once in 'mkCtx' from the
+    -- defining plan's imports, stamp set, statics slots and the
+    -- whole-program sibling keys). A concrete caller in another
+    -- module that imports only the matcher -- and never the stamped
+    -- tail callee itself -- therefore re-proves under
+    -- 'forwardsResult' from the defining module's stamp, while a
+    -- caller-side stamp for a different callee, a missing defining
+    -- stamp, a defining-module slot, or a same-run sibling carrying
+    -- the key admits nothing. Shadowing inside the linked body is
+    -- governed by 'forwardsResultS' itself (bound-map deletion plus
+    -- the shadow set), matching the planner. Linked ResForward
+    -- binds take precedence; an unlinked unstamped callee never
+    -- enters, so shape or name alone still refuses.
+    linkedForwardersFor owner = Map.union (mcLinkedForwarders ctx)
+      (case Map.lookup owner (mcOwnerForwardSeeds ctx) of
+         Just seeds -> seeds
+         Nothing -> Map.empty)
     -- Fuel: @--f.fuel <= 0@ yields with @f.next@ already installed.
     fuelChecked next = do
       lCont <- freshLabel "cth"
