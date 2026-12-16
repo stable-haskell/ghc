@@ -29,18 +29,29 @@ import java.util.WeakHashMap;
  * the reservations; the cursors exist so admission, growth, and
  * fragmentation follow the native rule.
  *
- * <p>Placement per node is fast nursery fit, then the slow path (later groups
- * past the nursery first, wrapping around; a group with fewer than 7 free
- * words is skipped as full; a group admits only when its free offset is
- * below {@code 252 * 512} words and {@code free + size} fits its allocator
- * capacity), and finally one unclamped auto-growth append of {@code
- * max(autoBlockW * 8, BLOCK_ROUND_UP(sizeW * 8 + 24))} with the autosize
- * unchanged (the exact {@link CompactBlockAccounting#autoAppend} totals).
- * After an append the scan retries (the native retry): routine full
- * capacity grows, never refuses. Real resource failures stay honest: a
- * reservation {@link OutOfMemoryError} or an exact-arithmetic {@link
- * ArithmeticException} propagates with the current request unpublished while
- * previously committed growth persists.
+ * <p>Placement per node follows the pinned retry exactly: strict fast
+ * nursery fit ({@code cursor + size < capacity}, so an exact fit never
+ * places in the nursery); when the nursery is full (fewer than 7 words
+ * remain, or its free offset reaches the {@code 252 * 512}-word megablock
+ * limit) the nursery advances past full groups only and retries the fast
+ * fit at the first non-full group, or, past the last group, appends one
+ * {@code autoBlockW} group and makes it the nursery; when the nursery is
+ * not full, only later groups are scanned with {@code has_room_for} (an
+ * exact fit admits; the free offset must stay below the megablock limit)
+ * and a spill winner does not become the nursery. Groups at or before the
+ * nursery are never scanned: there is no wrap-around. Failing both, one
+ * unclamped append of {@code max(autoBlockW * 8, BLOCK_ROUND_UP(sizeW * 8 +
+ * 24))} takes the node directly (the exact {@link
+ * CompactBlockAccounting#autoAppend} totals, autosize unchanged) with the
+ * nursery unchanged. After an append the scan retries (the native retry):
+ * routine full capacity grows, never refuses. Real resource failures stay
+ * honest: a reservation {@link OutOfMemoryError} or an exact-arithmetic
+ * {@link ArithmeticException} propagates with the current request
+ * unpublished while previously committed growth persists. A {@code
+ * NEED_AUTO_NURSERY} outcome publishes no past-end sentinel: the nursery
+ * index stays at the last valid full nursery the scan started from, so a
+ * growth failure leaves a valid index (the pinned transient null nursery
+ * is never observable between calls) and the retry re-advances from there.
  *
  * <p>Failure semantics are the native no-copy-transaction: committed
  * physical growth and consumed cursor words persist after a later fault;
@@ -90,6 +101,14 @@ public final class CompactGraphStorage {
   /** Slow-path free-offset ceiling: one megablock group in words (252 * 512). */
   static final long SLOW_PATH_FREE_LIMIT_WORDS =
       CompactBlockAccounting.BLOCKS_PER_MBLOCK * CompactBlockAccounting.BLOCK_SIZE_WORDS;
+  /** Placement outcome: the node placed (cursor bumped, words charged). */
+  private static final int PLACED = 0;
+  /** Placement outcome: nursery advanced past the last group; append the
+   *  {@code autoBlockW} group that becomes the nursery, then retry. */
+  private static final int NEED_AUTO_NURSERY = 1;
+  /** Placement outcome: no later group admits; append the unclamped
+   *  oversized group that takes the node, nursery unchanged, then retry. */
+  private static final int NEED_OVERSIZED = 2;
 
   /** Storage-only placement cursor for one region group, in group-index order. */
   private static final class Group {
@@ -124,7 +143,12 @@ public final class CompactGraphStorage {
   private final IdentityHashMap<Con, Boolean> members = new IdentityHashMap<>();
   /** Per-group cursors in region group-index order; storage monitor guards. */
   private final ArrayList<Group> groups = new ArrayList<>();
-  /** Current nursery group index; storage monitor guards. */
+  /**
+   * Current nursery group index; storage monitor guards. Always names a
+   * live group: a pending auto-block append ({@code CNF.c:496-501}) is
+   * reported by {@link #tryPlaceLocked} returning {@link #NEED_AUTO_NURSERY}
+   * without moving this index, never by a past-end sentinel.
+   */
   private int nurseryIndex;
 
   /**
@@ -259,64 +283,91 @@ public final class CompactGraphStorage {
 
   /**
    * The {@code allocateForCompact} analog: reserve {@code sizeWords} for one
-   * validated node, growing the region when no group admits it. Fast nursery
-   * fit first, then the slow later-group search, then one unclamped
-   * auto-growth append ({@link CompactBlockAccounting#autoAppend} totals,
-   * autosize unchanged) followed by a scan retry; the loop exits once the
-   * node places. Real resource failures ({@link OutOfMemoryError}, {@link
-   * ArithmeticException}) propagate with the current request unpublished
-   * while previously committed growth persists.
+   * validated node, growing the region when no group admits it. Each round
+   * runs the pinned scan under the storage monitor and, when it cannot
+   * place, appends exactly the group the pinned outcome names ({@link
+   * #growFor}); a growth round whose racing recheck already placed the node
+   * returns at once, so one node is charged exactly once. Real resource
+   * failures ({@link OutOfMemoryError}, {@link ArithmeticException})
+   * propagate with the current request unpublished while previously
+   * committed growth persists; a failed auto-nursery growth retains the
+   * last valid full nursery (no past-end sentinel is ever published).
    */
   void place(long sizeWords) {
     if (sizeWords < 0) {
       throw faultNegativePlacement(sizeWords);
     }
     for (;;) {
+      int need;
       synchronized (this) {
-        if (tryPlaceLocked(sizeWords)) {
-          return;
-        }
+        need = tryPlaceLocked(sizeWords);
       }
-      growFor(sizeWords);
+      if (need == PLACED) {
+        return;
+      }
+      if (growFor(sizeWords, need == NEED_AUTO_NURSERY)) {
+        return;
+      }
     }
   }
 
   /**
-   * Fast nursery fit plus the slow later-group search; the storage monitor
-   * is held by the caller. The nursery cursor lives in its group entry, so
-   * it is always persisted: the slow path reads every cursor from the
-   * entries, scanning later groups past the nursery first and wrapping
-   * around. A group with fewer than 7 free words is skipped as full; the
-   * winning group becomes the nursery.
+   * One pinned placement round; the storage monitor is held by the caller
+   * and every cursor lives in its group entry, so each bump persists before
+   * the monitor drops. Mirrors {@code CNF.c:482-527}: strict fast nursery
+   * fit first; a full nursery advances past full groups only and retries
+   * the fast fit at the first non-full group; past the last full group it
+   * returns {@link #NEED_AUTO_NURSERY} with {@code nurseryIndex} unchanged
+   * (still naming the full nursery the scan started from — no past-end
+   * sentinel is published, so a growth failure in {@link #growFor} cannot
+   * leave one observable between calls and the retry re-advances); a
+   * non-full nursery spills to the first later group with room, the nursery
+   * unchanged and never wrapping to earlier groups; otherwise
+   * {@link #NEED_OVERSIZED}.
    *
-   * @return whether the node placed (cursor bumped, words charged)
+   * @return {@link #PLACED}, {@link #NEED_AUTO_NURSERY}, or
+   *     {@link #NEED_OVERSIZED}
    */
-  private boolean tryPlaceLocked(long sizeWords) {
-    Group nursery = groups.get(nurseryIndex);
-    if (nursery.allocatorWords - nursery.freeWordOffset >= sizeWords) {
-      commitLocked(nursery, sizeWords);
-      return true;
+  private int tryPlaceLocked(long sizeWords) {
+    while (true) {
+      Group nursery = groups.get(nurseryIndex);
+      if (nursery.allocatorWords - nursery.freeWordOffset > sizeWords) {
+        commitLocked(nursery, sizeWords);
+        return PLACED;
+      }
+      if (isFull(nursery)) {
+        int index = nurseryIndex + 1;
+        while (index < groups.size() && isFull(groups.get(index))) {
+          index++;
+        }
+        if (index < groups.size()) {
+          nurseryIndex = index;
+          continue;
+        }
+        return NEED_AUTO_NURSERY;
+      }
+      for (int index = nurseryIndex + 1; index < groups.size(); index++) {
+        Group candidate = groups.get(index);
+        if (hasRoomFor(candidate, sizeWords)) {
+          commitLocked(candidate, sizeWords);
+          return PLACED;
+        }
+      }
+      return NEED_OVERSIZED;
     }
-    int count = groups.size();
-    for (int step = 1; step < count; step++) {
-      int index = (nurseryIndex + step) % count;
-      Group candidate = groups.get(index);
-      long free = candidate.freeWordOffset;
-      long remaining = candidate.allocatorWords - free;
-      if (remaining < MIN_SLOW_PATH_FREE_WORDS) {
-        continue;
-      }
-      if (free >= SLOW_PATH_FREE_LIMIT_WORDS) {
-        continue;
-      }
-      if (remaining < sizeWords) {
-        continue;
-      }
-      nurseryIndex = index;
-      commitLocked(candidate, sizeWords);
-      return true;
-    }
-    return false;
+  }
+
+  /** Pinned {@code has_room_for} ({@code CNF.c:443-448}): the free offset
+   *  stays below one megablock and the exact fit admits. */
+  private static boolean hasRoomFor(Group group, long sizeWords) {
+    return group.freeWordOffset < SLOW_PATH_FREE_LIMIT_WORDS
+        && group.allocatorWords - group.freeWordOffset >= sizeWords;
+  }
+
+  /** Pinned {@code block_is_full} ({@code CNF.c:450-465}): no room for a
+   *  7-word closure, by either the remaining-words or the limit arm. */
+  private static boolean isFull(Group group) {
+    return !hasRoomFor(group, MIN_SLOW_PATH_FREE_WORDS);
   }
 
   /** Cold negative-placement refusal: the size rendering lives here. */
@@ -331,23 +382,30 @@ public final class CompactGraphStorage {
   }
 
   /**
-   * Append one unclamped auto-growth group ({@link
-   * CompactBlockAccounting#autoAppend} totals, autosize unchanged), then let
-   * {@link #place} retry the scan (the native retry). The reservation is a
-   * real {@code byte[]} allocated outside every monitor; a racing explicit
-   * resize can only add room, so the scan revalidates before the commit and
-   * a fit there drops the reservation unused. The region append commits
-   * under the region monitor without touching the autosize (no stale
-   * overwrite of a racing resize's replacement autosize), and the new group
-   * entry arrives through the resize notification — the single structural
-   * writer — so no group is lost or doubled. No path takes the region
-   * monitor while holding the storage monitor.
+   * Append the one group the pinned outcome names, then let {@link #place}
+   * retry the scan (the native retry): the {@code autoBlockW} group for
+   * {@code autoNursery} (a zero-size autosize request totals exactly that
+   * for every reachable autosize, which is at least one block), else the
+   * unclamped oversized group ({@code autoAppend} totals, autosize
+   * unchanged). The reservation is a real {@code byte[]} allocated outside
+   * every monitor; a racing explicit resize can only add room, so the scan
+   * revalidates before the commit and a fit there drops the reservation
+   * unused. The region append commits under the region monitor without
+   * touching the autosize (no stale overwrite of a racing resize's
+   * replacement autosize), and the new group entry arrives through the
+   * resize notification — the single structural writer — so no group is
+   * lost or doubled. No path takes the region monitor while holding the
+   * storage monitor.
+   *
+   * @param autoNursery whether the outcome was {@link #NEED_AUTO_NURSERY}
+   * @return whether the recheck already placed the node (charged once);
+   *     the caller must not retry the placement in that case
    */
-  private void growFor(long sizeWords) {
+  private boolean growFor(long sizeWords, boolean autoNursery) {
     CompactRegion carrier = (CompactRegion) region;
     CompactBlockAccounting.Region snapshot = accounting;
     CompactBlockAccounting.Region next =
-        CompactBlockAccounting.autoAppend(snapshot, sizeWords);
+        CompactBlockAccounting.autoAppend(snapshot, autoNursery ? 0L : sizeWords);
     long groupDelta = Math.subtractExact(
         next.totalGroupBlocks(), snapshot.totalGroupBlocks());
     long inventoryDelta = Math.subtractExact(
@@ -355,12 +413,13 @@ public final class CompactGraphStorage {
     long bytes = Math.multiplyExact(groupDelta, CompactBlockAccounting.BLOCK_SIZE);
     byte[] reservation = new byte[Math.toIntExact(bytes)];
     synchronized (this) {
-      if (tryPlaceLocked(sizeWords)) {
-        return;
+      if (tryPlaceLocked(sizeWords) == PLACED) {
+        return true;
       }
     }
     carrier.appendGrowth(reservation, groupDelta, inventoryDelta);
     carrier.notifyResized();
+    return false;
   }
 
   /**
