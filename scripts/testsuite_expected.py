@@ -84,8 +84,11 @@ def normalize_raw_status(raw):
         return known[low]
     head, sep, tail = low.partition(":")
     if sep and head in known:
-        return "%s:%s" % (known[head], tail.strip().split()[0].upper()
-                          if tail.strip() else "")
+        # ``low`` folds spaces to underscores, so ``FAIL: pre cmd`` arrives
+        # as ``fail:_pre_cmd``; strip those separator underscores or the
+        # reason gains a spurious leading ``_`` downstream never matches.
+        reason = tail.strip().strip("_").split()[0] if tail.strip("_") else ""
+        return "%s:%s" % (known[head], reason.upper()) if reason else known[head]
     return s
 
 
@@ -98,6 +101,22 @@ def _norm_suite(suite):
     while "//" in s:
         s = s.replace("//", "/")
     return s.rstrip("/")
+
+
+def _gates(test):
+    """Gate tags, failing closed on malformed shapes.
+
+    A bare string (``"expect_broken"``) would substring-match gate
+    checks and a dict would iterate its keys -- both are malformed
+    catalog records, so they raise ``ValueError`` (callers fail
+    closed to ``unknown``) rather than granting a genuine tag.
+    """
+    gates = test.get("g")
+    if gates is None:
+        return []
+    if not isinstance(gates, (list, tuple)):
+        raise ValueError("malformed gates %r" % (gates,))
+    return gates
 
 
 def expect_broken(test, way):
@@ -113,6 +132,10 @@ def expect_broken(test, way):
         raise ValueError("unknown test record %r" % (test,))
     xb = test.get("xb")
     if xb:
+        if not isinstance(xb, (list, tuple)):
+            # A string/dict xb would iterate chars/keys and fall into the
+            # bare-ticket branch below, failing open to genuine.
+            raise ValueError("malformed xb %r" % (xb,))
         for entry in xb:
             if isinstance(entry, (list, tuple)):
                 if len(entry) != 2:
@@ -122,10 +145,15 @@ def expect_broken(test, way):
                     raise ValueError("malformed xb ways %r" % (ways,))
                 if not ways or way in ways:
                     return True
-            else:
+            elif entry is None or (isinstance(entry, int)
+                                   and not isinstance(entry, bool)):
+                # Bare ticket (or ticket-less marker, ``None`` as emitted
+                # for digit-less aliases) applies to every way.
                 return True
+            else:
+                raise ValueError("malformed xb entry %r" % (entry,))
         return False
-    gates = test.get("g") or []
+    gates = _gates(test)
     if "expect_broken_for" in gates:
         return True
     return "expect_broken" in gates
@@ -135,7 +163,7 @@ def expect_fail_gated(test):
     """Mirror of pixel_matrix ``_expect_fail_gated`` (see its docstring)."""
     if not isinstance(test, dict):
         raise ValueError("unknown test record %r" % (test,))
-    gates = test.get("g") or []
+    gates = _gates(test)
     if "expect_fail" not in gates:
         return False
     if "arch_specific" in gates or "os_specific" in gates:
@@ -161,7 +189,7 @@ def stale_req_th_xpass(test, way):
     """Mirror of pixel_matrix ``_stale_req_th_xpass``."""
     if expect_broken(test, way):
         return False
-    gates = test.get("g") or []
+    gates = _gates(test)
     if "expect_fail" in gates:
         return False
     if "req_th" in gates or "req_interp" in gates:
@@ -196,7 +224,7 @@ def xpass_tag(test, way):
     try:
         if expect_broken(test, way):
             return "genuine_expect_broken"
-        gates = test.get("g") or []
+        gates = _gates(test)
         if "expect_fail" in gates:
             return "genuine_expect_fail"
         if stale_req_th_xpass(test, way):
