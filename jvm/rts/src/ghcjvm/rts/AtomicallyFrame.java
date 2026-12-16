@@ -497,10 +497,12 @@ public final class AtomicallyFrame extends Code {
 
   /** Re-push this frame and enter {@code action} under a fresh transaction. */
   private static int reenter(Fiber f, StmTxn parent, Object action) {
-    f.currentTxn = StmTxn.acquire(f, StmTxn.NO_TRACE);
+    // Reserve before acquiring: a failed reserve must leave the parent
+    // transaction installed (see AtomicallyRestartFrame.enterFresh).
     if (!f.reserve(1, 3)) {
       return f.reserveFailed();
     }
+    f.currentTxn = StmTxn.acquire(f, StmTxn.NO_TRACE);
     f.pushR(parent);
     f.pushR(action);
     f.pushInfo(FRAME);

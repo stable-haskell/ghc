@@ -696,6 +696,11 @@ public final class TVar {
    * insertions, exactly like {@link #applyWriteLocked}).
    */
   void publishWriteLocked(long expectedVersion, Object newValue, List<Watch> deferred) {
+    // Fail closed before publishing: draining live watchers into a null list
+    // would bump the version, strand the drained watcher, and lose its wake.
+    if (watcherCount != 0 && deferred == null) {
+      throw refusePublishWithoutDrainList();
+    }
     publishReleases(expectedVersion, newValue);
     if (watcherCount == 0) {
       if (trace != StmTxn.NO_TRACE) {
@@ -873,7 +878,15 @@ public final class TVar {
    * caller-owned list, census zeroing). Runs only when a committed TVar
    * actually drains watchers.
    */
+  private static IllegalStateException refusePublishWithoutDrainList() {
+    return new IllegalStateException(
+        "REFUSED: publishWriteLocked with live watchers requires a deferred drain list");
+  }
+
   private void drainWatchersLocked(List<Watch> deferred) {
+    if (deferred == null) {
+      throw refusePublishWithoutDrainList();
+    }
     synchronized (RtsLock.LOCK) {
       note("stm-write");
       while (!watchers.isEmpty()) {

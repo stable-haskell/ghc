@@ -225,6 +225,15 @@ public final class MutVar {
     if (!(cell instanceof MutVar mv)) {
       return STRICT_FALLBACK;
     }
+    // Reserve before the install CAS: a short reserve must answer
+    // STRICT_FALLBACK with the cell and registers untouched (see the
+    // contract above), never an installed thunk plus a stack-overflow raise.
+    HsException priorRaised = f.raised;
+    if (!f.reserve(0, 4)) {
+      f.clearStackOverflowFault();
+      f.raised = priorRaised;
+      return STRICT_FALLBACK;
+    }
     Object old = mv.read();
     Thunk z = Thunk.ofRef2(AtomicApply.APP_INFO, function, old);
     if (!mv.cas(old, z)) {
@@ -232,9 +241,6 @@ public final class MutVar {
     }
     // State for the resume chain rides the explicit fiber stack (below the pushed
     // continuations, so enters cannot clobber it): [mv, z, pairInfo] plus the frame.
-    if (!f.reserve(0, 4)) {
-      return f.reserveFailed();
-    }
     f.pushR(mv);
     f.pushR(z);
     f.pushR(pairInfo);
