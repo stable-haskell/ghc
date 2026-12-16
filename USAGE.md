@@ -179,6 +179,13 @@ the boot library and runs the upstream test driver. The installed compiler
 itself needs no Python interpreter. A single passing case only covers that
 case and way.
 
+On the unified route, directory inputs are copied into the test's private
+`.run` directory. Nested symlinks stay symlinks. A symlink in place of
+the input directory itself is refused. Within a home-unit file, a bare
+`-i` resets that unit's import search path. Subsequent `-iDIR` options
+add directories in order. The compiler also accepts `-hidden-module M`
+on compile-only builds.
+
 ### Read ghc-ng artifact expectations
 
 To see the reviewed JVM artifact for each native size measurement alongside
