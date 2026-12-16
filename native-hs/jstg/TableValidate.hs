@@ -192,7 +192,10 @@ constructor path value = do
   ensure (("field_reps" `elem` map fst row) /= ("unboxed" `elem` map fst row))
     (path ++ ": exactly one of field_reps/unboxed is required")
   case lookup "field_reps" row of
-    Just reps -> array (path ++ "/field_reps") reps >> pure ()
+    Just reps -> do
+      values <- array (path ++ "/field_reps") reps
+      _ <- mapM (text (path ++ "/field_reps")) values
+      pure ()
     Nothing -> do
       unboxed <- field path "unboxed" row >>= text path
       ensure (unboxed `elem` ["tuple", "sum"]) (path ++ ": unknown unboxed kind")
@@ -287,6 +290,9 @@ letExpr path row = do
 constructorUse :: String -> [(String, JVal)] -> Check Uses
 constructorUse path row = do
   let here = path ++ "/con"
+  case lookup "args" row of
+    Just args -> array (path ++ "/args") args >> pure ()
+    Nothing -> pure ()
   key <- field path "con" row >>= identity "constructor" "d" here
   pure (Uses [(key, here)] [] [])
 

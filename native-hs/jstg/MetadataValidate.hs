@@ -102,7 +102,9 @@ rhs ctx@(Context version _ _) top path value = do
   row <- object path value
   kind <- field path "kind" row >>= text path
   case kind of
-    "con" -> keys path ["kind", "args", "ccs", "con"] ["ticks"] row
+    "con" -> do
+      keys path ["kind", "args", "ccs", "con"] ["ticks"] row
+      field path "args" row >>= array (path ++ "/args") >> pure ()
     "closure" -> do
       keys path ["kind", "args", "free", "body", "ccs", "update"] ["type_reps", "dead_end"] row
       args <- field path "args" row >>= array (path ++ "/args")
