@@ -19,7 +19,8 @@ are not bare units and refuse, exactly like ``JarMain``.
 * negative (-): ``foobar-1.0`` / ``boguspkg`` / ``ghc-9.14`` /
   ``containers-0.8`` refuse (even with forged evidence), empty and
   missing ``-package`` values refuse, and ``-package-id`` /
-  ``-package-db`` / ``-hide-package`` stay refused fail-closed.
+  ``-package-db`` stays refused fail-closed (``-hide-package``
+  rides its own bare boot lane).
 """
 
 from __future__ import annotations
@@ -112,7 +113,7 @@ class NegativeTest(unittest.TestCase):
 
     def test_negative_forbidden_package_flags_refuse(self):
         for flags in (["-package-id", "base"], ["-package-id=base"],
-                      ["-package-db", "/x"], ["-hide-package", "base"]):
+                      ["-package-db", "/x"]):
             with self.subTest(flags=flags):
                 with self.assertRaises(adapter.AdapterError):
                     adapter.compile_arguments(["-c", "M.hs", *flags])

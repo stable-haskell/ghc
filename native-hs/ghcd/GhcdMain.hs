@@ -1389,7 +1389,7 @@ isTargetCompileArgs args = case targetArgRest args of
       a `elem` ["-", "-o", "--entry", "-main-is", "--boot-archive", "--boot-jar", "--out-dir", "--stem", "--opt-mstg",
                 "-odir", "--odir", "-hidir", "--hidir",
                 "-package-db", "--package-db", "-package", "--package",
-                "-hide-all-packages", "--hide-all-packages"]
+                "-hide-all-packages", "--hide-all-packages", "-hide-package"]
         || isPkgFlagLike a || isOptFlagLike a || isParallelFlag a
         || isDumpHiFlag a || isDumpMstgFlag a || isDumpStgFinalFlag a
         || isDynamicTooFlag a || isHaddockOptsFlag a
@@ -1467,10 +1467,11 @@ data PkgCfg = PkgCfg
   { pkgDbs :: [FilePath]
   , pkgNames :: [String]
   , pkgHideAll :: Bool
+  , pkgVisFlags :: [String]
   } deriving (Eq, Show)
 
 emptyPkgCfg :: PkgCfg
-emptyPkgCfg = PkgCfg [] [] False
+emptyPkgCfg = PkgCfg [] [] False []
 
 -- | (kind, @=@ value) of a package token: kind @db@\/@pkg@\/@hide@.
 pkgFlagOf :: String -> Maybe (String, Maybe String)
@@ -1643,6 +1644,85 @@ trustBootPackages =
 validTrustPkgName :: String -> Bool
 validTrustPkgName v = validPkgName v && v `elem` trustBootPackages
 
+-- Note [hide-package on the compile doors]
+-- The pinned @Session.hs@ defines @-hide-package@ as an ordinary
+-- @HasArg@ flag (@hidePackage@) hiding one exposed package in
+-- argv order (upstream @package07e@/@package08e@ show @ghc@ then
+-- hide it; @T22884@ hides @text@). Both compile doors accept the
+-- exact space pair with a bare boot-unit operand (same gate as
+-- @-trust@) and record it in 'ccFrontendFlags' in argv order.
+-- Glued and @=@ spellings refuse as unknown flags, and
+-- unknown/versioned operands refuse at the door.
+--
+-- Order on the show\/hide lane: @-package@ pairs ride the same
+-- ordered 'ccFrontendFlags' lane ('addPackage' below, pair and
+-- @=@ forms, both doors), interleaved with the hide pairs, so
+-- pinned GHC consumes the user's exact sequence -- a later
+-- @-package@ re-exposes after @-hide-package@, a later hide
+-- hides after a show, and every alternating repeat keeps the
+-- final pair's visibility for its unit. 'ccPackages' remains
+-- only the validation and 'PkgCfg' record (explicit package
+-- validation and pkg-config semantics unchanged); it is no
+-- longer a separate emission lane in session reconstruction.
+-- The 'extractPkgFlags' prefix lane likewise records show\/hide
+-- pairs interleaved ('pkgVisFlags') for 'withPkgCfg' to prepend,
+-- so the direct @--target@ door keeps the same order across
+-- prefix extraction.
+--
+-- Trust order: @-trust@\/@-distrust@ also expose their unit
+-- (pinned @trustPackage@\/@distrustPackage@), so they are
+-- visibility-affecting pairs on the same lane. The direct door
+-- extracts with 'extractPkgFlagsMode' @True@, recording trust
+-- pairs (@-trust@\/@-distrust@ space and @=@ forms) and the
+-- @-fpackage-trust@\/@-distrust-all-packages@ toggles into
+-- 'pkgVisFlags' in argv order beside show\/hide; prepending
+-- that lane then preserves trust-then-hide (hidden) and
+-- hide-then-trust (visible) exactly. The stage door keeps
+-- @extractPkgFlagsMode False@ (trust tokens pass through and
+-- refuse as unknown pipe flags, as before), and the @--make@
+-- door needs no extraction: its single scan already appends
+-- show, hide and trust pairs to 'ccFrontendFlags' in order.
+--
+-- Serialized inputs: a hide pair is consumed only by a pinned
+-- capture of Haskell sources. On serialized-only stage inputs
+-- (stdin @--from-mstg@, strict @.bmstg@ files, any serialized
+-- path in 'loadInputsWith') it would be silently dropped, so
+-- it refuses there -- mirroring @-this-unit-id@ -- while real
+-- @.hs@ pipe inputs keep the pair in argv order. Only the new
+-- flag refuses: @-package@\/@-hide-all-packages@ keep their
+-- pre-existing serialized behaviour unchanged.
+validHidePkgName :: String -> Bool
+validHidePkgName = validTrustPkgName
+
+hideValueRefusal :: String -> String
+hideValueRefusal v =
+  "unsupported -hide-package value " ++ v
+  ++ "; only bare boot packages on the -package lane ride"
+
+-- | Record one validated @-package@ operand: the 'ccPackages'
+-- validation\/pkg-config record plus the ordered frontend pair.
+-- See Note [hide-package on the compile doors].
+addPackage :: String -> CompileCfg -> CompileCfg
+addPackage v c = c { ccPackages = ccPackages c ++ [v]
+                   , ccFrontendFlags = ccFrontendFlags c ++ ["-package", v] }
+
+-- | Flattened @-package@\/@-hide-package@\/@-trust@\/@-distrust@
+-- tokens of one frontend lane, in order (total; a trailing flag
+-- without operand drops). The trust forms ride the same lane:
+-- each also exposes its unit, so their position relative to a
+-- hide pair decides final visibility.
+pkgVisPairsOf :: [String] -> [String]
+pkgVisPairsOf [] = []
+pkgVisPairsOf ("-package" : v : rest) = "-package" : v : pkgVisPairsOf rest
+pkgVisPairsOf ("-hide-package" : v : rest) = "-hide-package" : v : pkgVisPairsOf rest
+pkgVisPairsOf ("-trust" : v : rest) = "-trust" : v : pkgVisPairsOf rest
+pkgVisPairsOf ("-distrust" : v : rest) = "-distrust" : v : pkgVisPairsOf rest
+pkgVisPairsOf (a : rest)
+  | Just _v <- stripPrefix "-trust=" a = a : pkgVisPairsOf rest
+  | Just _v <- stripPrefix "-distrust=" a = a : pkgVisPairsOf rest
+  | a == "-fpackage-trust" || a == "-distrust-all-packages" = a : pkgVisPairsOf rest
+  | otherwise = pkgVisPairsOf rest
+
 trustValueRefusal :: String -> String -> String
 trustValueRefusal flag v =
   "unsupported " ++ flag ++ " value " ++ v
@@ -1650,16 +1730,18 @@ trustValueRefusal flag v =
 
 mergePkgCfg :: PkgCfg -> PkgCfg -> PkgCfg
 mergePkgCfg a b = PkgCfg (pkgDbs a ++ pkgDbs b) (pkgNames a ++ pkgNames b)
-  (pkgHideAll a || pkgHideAll b)
+  (pkgHideAll a || pkgHideAll b) (pkgVisFlags a ++ pkgVisFlags b)
 
 pkgCfgOfCfg :: CompileCfg -> PkgCfg
 pkgCfgOfCfg cfg = PkgCfg (ccPkgDbs cfg) (ccPackages cfg) (ccHideAll cfg)
+  (pkgVisPairsOf (ccFrontendFlags cfg))
 
 withPkgCfg :: PkgCfg -> CompileCfg -> CompileCfg
 withPkgCfg pref cfg = let merged = mergePkgCfg pref (pkgCfgOfCfg cfg)
                       in cfg { ccPkgDbs = pkgDbs merged
                              , ccPackages = pkgNames merged
-                             , ccHideAll = pkgHideAll merged }
+                             , ccHideAll = pkgHideAll merged
+                             , ccFrontendFlags = pkgVisFlags pref ++ ccFrontendFlags cfg }
 
 -- | Every named package database must exist in-process.
 validatePkgCfg :: PkgCfg -> IO (Either String ())
@@ -1673,13 +1755,49 @@ validatePkgCfg cfg = go (pkgDbs cfg)
         else pure (Left ("-package-db: can't find a package database: " ++ db))
 
 -- | Strip package flags (before any @--@) for the stage door and
--- the @--target@ prefix, returning the recorded selection.
+-- the @--target@ prefix, returning the recorded selection. The
+-- trust-free mode is the stage door's unchanged behaviour; the
+-- direct @--target@ door passes @True@ so trust tokens ride the
+-- same ordered 'pkgVisFlags' lane as show\/hide pairs (see Note
+-- [hide-package on the compile doors]).
 extractPkgFlags :: [String] -> Either String (PkgCfg, [String])
-extractPkgFlags = go emptyPkgCfg []
+extractPkgFlags = extractPkgFlagsMode False
+
+extractPkgFlagsMode :: Bool -> [String] -> Either String (PkgCfg, [String])
+extractPkgFlagsMode withTrust = go emptyPkgCfg []
   where
     go acc out [] = Right (acc, reverse out)
     go acc out ("--" : rest) = Right (acc, reverse out ++ "--" : rest)
+    -- See Note [hide-package on the compile doors]: the exact pair
+    -- rides the ordered visibility lane beside -package (same gate);
+    -- glued/= spellings pass through below and refuse downstream.
+    go acc out ("-hide-package" : rest) = case rest of
+      [] -> Left "missing argument to flag -hide-package"
+      (v : more)
+        | validHidePkgName v ->
+            go (acc {pkgVisFlags = pkgVisFlags acc ++ ["-hide-package", v]}) out more
+        | otherwise -> Left (hideValueRefusal v)
     go acc out (a : rest)
+      -- Direct-door trust lane (mode True only): pair, = and
+      -- toggle forms record into pkgVisFlags in argv order with
+      -- the same boot-unit gate and refusal texts as the compile
+      -- doors. Mode False passes every token through unchanged.
+      | withTrust, Just v <- stripPrefix "-trust=" a
+          = if validTrustPkgName v
+              then go (acc {pkgVisFlags = pkgVisFlags acc ++ [a]}) out rest
+              else Left (trustValueRefusal "-trust=" v)
+      | withTrust, Just v <- stripPrefix "-distrust=" a
+          = if validTrustPkgName v
+              then go (acc {pkgVisFlags = pkgVisFlags acc ++ [a]}) out rest
+              else Left (trustValueRefusal "-distrust=" v)
+      | withTrust, (a == "-fpackage-trust" || a == "-distrust-all-packages")
+          = go (acc {pkgVisFlags = pkgVisFlags acc ++ [a]}) out rest
+      | withTrust, (a == "-trust" || a == "-distrust") = case rest of
+          [] -> Left ("missing argument to flag " ++ a)
+          (v : more)
+            | validTrustPkgName v ->
+                go (acc {pkgVisFlags = pkgVisFlags acc ++ [a, v]}) out more
+            | otherwise -> Left (trustValueRefusal a v)
       | Just (kind, mv) <- pkgFlagOf a = case (kind, mv) of
           ("hide", Nothing) -> go (acc {pkgHideAll = True}) out rest
           ("hide", Just v) -> Left ("-hide-all-packages takes no argument: " ++ v)
@@ -1695,10 +1813,12 @@ extractPkgFlags = go emptyPkgCfg []
             [] -> Left "missing argument to flag -package"
             (v : more) -> case checkPkgName "-package" v of
               Left e -> Left e
-              Right n -> go (acc {pkgNames = pkgNames acc ++ [n]}) out more
+              Right n -> go (acc {pkgNames = pkgNames acc ++ [n]
+                                 , pkgVisFlags = pkgVisFlags acc ++ ["-package", n]}) out more
           ("pkg", Just v) -> case checkPkgName "-package" v of
             Left e -> Left e
-            Right n -> go (acc {pkgNames = pkgNames acc ++ [n]}) out rest
+            Right n -> go (acc {pkgNames = pkgNames acc ++ [n]
+                               , pkgVisFlags = pkgVisFlags acc ++ ["-package", n]}) out rest
           _other -> go acc (a : out) rest
       | otherwise = go acc (a : out) rest
 
@@ -1706,6 +1826,10 @@ extractPkgFlags = go emptyPkgCfg []
 -- drops leading package tokens (pair operands included).
 dropPkgTokens :: [String] -> [String]
 dropPkgTokens [] = []
+dropPkgTokens (a : rest)
+  | a == "-hide-package" = case rest of
+      (_v : more) -> dropPkgTokens more
+      [] -> []
 dropPkgTokens (a : rest) = case pkgFlagOf a of
   Just (_kind, Just _v) -> dropPkgTokens rest
   Just (_kind, Nothing)
@@ -2330,10 +2454,17 @@ parseCompileOpts = go defaultCompileCfg []
     go cfg inputs ("-i" : rest) = needOpt cfg inputs "-i" rest (\v c -> c {ccIncludeDirs = ccIncludeDirs c ++ [v]})
     go cfg inputs ("-package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {ccPkgDbs = ccPkgDbs c ++ [v]})
     go cfg inputs ("--package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {ccPkgDbs = ccPkgDbs c ++ [v]})
-    go cfg inputs ("-package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {ccPackages = ccPackages c ++ [v]})
-    go cfg inputs ("--package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {ccPackages = ccPackages c ++ [v]})
+    go cfg inputs ("-package" : rest) = needOpt cfg inputs "-package" rest addPackage
+    go cfg inputs ("--package" : rest) = needOpt cfg inputs "-package" rest addPackage
     go cfg inputs ("-hide-all-packages" : rest) = go (cfg {ccHideAll = True}) inputs rest
     go cfg inputs ("--hide-all-packages" : rest) = go (cfg {ccHideAll = True}) inputs rest
+    -- See Note [hide-package on the compile doors].
+    go cfg inputs ("-hide-package" : rest) = case rest of
+      [] -> Left "missing argument to flag -hide-package"
+      (v : more)
+        | validHidePkgName v ->
+            go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ ["-hide-package", v]}) inputs more
+        | otherwise -> Left (hideValueRefusal v)
     -- See Note [Safe Haskell trust flags on the compile doors]:
     -- pair forms record both tokens in ccFrontendFlags, in order.
     go cfg inputs ("-trust" : rest) = case rest of
@@ -2408,7 +2539,7 @@ parseCompileOpts = go defaultCompileCfg []
       | "-hidir=" `isPrefixOf` a = optEq cfg inputs "-hidir" (drop 7 a) rest (\v c -> c {ccHiDir = Just v})
       | "--hidir=" `isPrefixOf` a = optEq cfg inputs "--hidir" (drop 8 a) rest (\v c -> c {ccHiDir = Just v})
       | Just ("db", Just v) <- pkgFlagOf a = optEq cfg inputs "-package-db" v rest (\v c -> c {ccPkgDbs = ccPkgDbs c ++ [v]})
-      | Just ("pkg", Just v) <- pkgFlagOf a = optEq cfg inputs "-package" v rest (\v c -> c {ccPackages = ccPackages c ++ [v]})
+      | Just ("pkg", Just v) <- pkgFlagOf a = optEq cfg inputs "-package" v rest addPackage
       | Just ("hide", Just v) <- pkgFlagOf a = Left ("-hide-all-packages takes no argument: " ++ v)
       -- See Note [Safe Haskell trust flags on the compile doors]:
       -- exact =-joined trust values and the two NoArg toggles ride
@@ -2604,9 +2735,10 @@ capturePinnedSources :: CaptureMode -> (Maybe String -> IO ()) -> CompileCfg
 capturePinnedSources mode onLoadFailure cfg paths = do
   libdir <- libdirCandidates >>= pickLibdir >>= canonPath
   let dirs = dedupDirs (ccIncludeDirs cfg ++ map takeDirectory paths ++ ["."])
+      -- See Note [hide-package on the compile doors]: show/hide pairs
+      -- ride ccFrontendFlags in argv order; no separate package lane.
       pkgFlags = concatMap (\db -> ["-package-db", db]) (ccPkgDbs cfg)
               ++ ["-hide-all-packages" | ccHideAll cfg]
-              ++ concatMap (\pkg -> ["-package", pkg]) (ccPackages cfg)
   jobs <- resolveJobs cfg
   -- See Note [Goal 0037 -main-is production entry]: forward the raw
   -- operand so the pinned session's DynFlags parse records
@@ -2798,6 +2930,12 @@ resolveTestsuiteImplicitOutput _mGraph =
 loadInputs :: CompileCfg -> [FilePath] -> TargetProfile -> IO (Either String [MstgModule])
 loadInputs = loadInputsWith cliCaptureAbort
 
+-- | Does this frontend lane carry a @-hide-package@ pair? Drivers
+-- record only validated exact pairs there, so token presence is
+-- the pair. See Note [hide-package on the compile doors].
+hasHidePackageFlag :: [String] -> Bool
+hasHidePackageFlag flags = "-hide-package" `elem` flags
+
 loadInputsWith :: (Maybe String -> IO ()) -> CompileCfg -> [FilePath] -> TargetProfile
                -> IO (Either String [MstgModule])
 loadInputsWith _onLoadFailure _cfg [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
@@ -2808,6 +2946,11 @@ loadInputsWith onLoadFailure cfg paths prof
   -- there instead of being silently dropped.
   | ccThisUnitId cfg /= Nothing && any (not . isHsInput) paths =
       pure (Left "-this-unit-id needs Haskell sources (serialized inputs carry their own home unit)")
+  -- See Note [hide-package on the compile doors]: a hide pair is
+  -- consumed only by a pinned capture of Haskell sources; on any
+  -- serialized input it would be silently dropped, so refuse.
+  | hasHidePackageFlag (ccFrontendFlags cfg) && any (not . isHsInput) paths =
+      pure (Left "-hide-package needs Haskell sources (serialized inputs carry their own package selection)")
   | otherwise = go [] paths
   where
     go acc [] = pure (Right (reverse acc))
@@ -3373,7 +3516,7 @@ timedVerifyClasses classes = do
 targetCompileMain :: Maybe FilePath -> [String] -> IO ()
 targetCompileMain mroot raw = do
   (mExplicitAbi, args) <- eitherOrRefuse (extractRtsAbiExplicit raw)
-  (pref, stripped) <- eitherOrRefuse (extractPkgFlags args)
+  (pref, stripped) <- eitherOrRefuse (extractPkgFlagsMode True args)
   (tname, rest) <- case targetArgRest stripped of
     Just pair -> pure pair
     Nothing -> refuseBackend "--target: missing operand" >> exitFailure
@@ -3776,10 +3919,17 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
     go cfg inputs ("--" : rest) = finish cfg inputs rest
     go cfg inputs ("-package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {mkCfg = (mkCfg c) {ccPkgDbs = ccPkgDbs (mkCfg c) ++ [v]}})
     go cfg inputs ("--package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {mkCfg = (mkCfg c) {ccPkgDbs = ccPkgDbs (mkCfg c) ++ [v]}})
-    go cfg inputs ("-package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {mkCfg = (mkCfg c) {ccPackages = ccPackages (mkCfg c) ++ [v]}})
-    go cfg inputs ("--package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {mkCfg = (mkCfg c) {ccPackages = ccPackages (mkCfg c) ++ [v]}})
+    go cfg inputs ("-package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {mkCfg = addPackage v (mkCfg c)})
+    go cfg inputs ("--package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {mkCfg = addPackage v (mkCfg c)})
     go cfg inputs ("-hide-all-packages" : rest) = go (cfg {mkCfg = (mkCfg cfg) {ccHideAll = True}}) inputs rest
     go cfg inputs ("--hide-all-packages" : rest) = go (cfg {mkCfg = (mkCfg cfg) {ccHideAll = True}}) inputs rest
+    -- See Note [hide-package on the compile doors].
+    go cfg inputs ("-hide-package" : rest) = case rest of
+      [] -> Left "missing argument to flag -hide-package"
+      (v : more)
+        | validHidePkgName v ->
+            go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-hide-package", v]}}) inputs more
+        | otherwise -> Left (hideValueRefusal v)
     -- See Note [Safe Haskell trust flags on the compile doors]:
     -- pair forms record both tokens in ccFrontendFlags, in order.
     go cfg inputs ("-trust" : rest) = case rest of
@@ -3875,7 +4025,7 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       | "-hidir=" `isPrefixOf` a = optEq cfg inputs "-hidir" (drop 7 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccHiDir = Just v}})
       | "--hidir=" `isPrefixOf` a = optEq cfg inputs "--hidir" (drop 8 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccHiDir = Just v}})
       | Just ("db", Just v) <- pkgFlagOf a = optEq cfg inputs "-package-db" v rest (\v c -> c {mkCfg = (mkCfg c) {ccPkgDbs = ccPkgDbs (mkCfg c) ++ [v]}})
-      | Just ("pkg", Just v) <- pkgFlagOf a = optEq cfg inputs "-package" v rest (\v c -> c {mkCfg = (mkCfg c) {ccPackages = ccPackages (mkCfg c) ++ [v]}})
+      | Just ("pkg", Just v) <- pkgFlagOf a = optEq cfg inputs "-package" v rest (\v c -> c {mkCfg = addPackage v (mkCfg c)})
       | Just ("hide", Just v) <- pkgFlagOf a = Left ("-hide-all-packages takes no argument: " ++ v)
       -- See Note [Safe Haskell trust flags on the compile doors]:
       -- exact =-joined trust values and the two NoArg toggles ride
@@ -5022,6 +5172,15 @@ stagePipeMain raw = do
   pipeTarget <- case spoToTarget spo of
     Nothing -> pure Nothing
     Just tname -> Just <$> eitherOrRefuse (resolvePipeTarget tname)
+  -- See Note [hide-package on the compile doors]: the stdin and
+  -- strict-bmstg branches below bypass 'loadInputsWith', so the
+  -- serialized-input hide refusal stands here as well, before
+  -- any module is loaded. Real .hs pipes keep the pair in order.
+  let serializedPipe = spoFromMstgStdout spo
+        || any (not . isHsInput) paths
+        || (strictBmstg && not (spoFromMstgStdout spo) && not (null paths))
+  when (hasHidePackageFlag (pkgVisFlags pkgCfg) && serializedPipe)
+    (refuseBackend "-hide-package needs Haskell sources (serialized inputs carry their own package selection)" >> exitFailure)
   -- See Note [Executable MSTG pipes].
   when (abi == RtsAbiProduction && pipeTarget == Nothing &&
         (mBootJar == Nothing || not (spoDumpStdout spo || stgFinalDoor)))

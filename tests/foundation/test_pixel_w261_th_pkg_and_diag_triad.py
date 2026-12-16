@@ -253,8 +253,7 @@ class NegativeTest(unittest.TestCase):
 
     def test_negative_missing_value_and_db_neighbors(self):
         for argv in (["-package"], ["-package="],
-                     ["-package-db", "db"], ["-package-id", "ghc"],
-                     ["-hide-package", "ghc"]):
+                     ["-package-db", "db"], ["-package-id", "ghc"]):
             with self.subTest(argv=argv):
                 with self.assertRaises(adapter.AdapterError):
                     adapter.compile_arguments(["-c", "M.hs", *argv])

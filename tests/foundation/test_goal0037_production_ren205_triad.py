@@ -79,7 +79,7 @@ class Ren205ArgvUnit(unittest.TestCase):
             with self.subTest(eq=value), self.assertRaises(ValueError):
                 self.translate(["-c", "M.hs", "-package=" + value])
         for flags in [["-package-db", "db"], ["-package-id", "containers"],
-                      ["-hide-package", "ghc"], ["-unit", "x"], ["-unit=x"]]:
+                      ["-unit", "x"], ["-unit=x"]]:
             with self.subTest(flags=flags), self.assertRaises(ValueError):
                 self.translate(["-c", "M.hs", *flags])
 
@@ -107,7 +107,9 @@ class Ren205ArgvUnit(unittest.TestCase):
         self.assertIn("validPkgValue :: String -> Bool", src)
         self.assertIn("| validPkgValue v = Right v", src)
         self.assertIn("| validPkgValue n = invalidPkgName ns", src)
-        self.assertIn('concatMap (\\pkg -> ["-package", pkg])', src)
+        # Re-emission rides the ordered frontend lane (addPackage):
+        # the full renaming spelling stays one -package argument.
+        self.assertIn('ccFrontendFlags c ++ ["-package", v]', src)
         backpack = src.split("validateBackpackRest ::")[1] \
             .split("Note [Goal 0037 --run production door]")[0]
         self.assertIn("validPkgName v", backpack)

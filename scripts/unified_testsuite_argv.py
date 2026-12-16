@@ -1332,6 +1332,22 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             # generic unsupported-flag refusal.
             seen_no_hs_main = True
             preserved.append(token)
+        elif token == "-hide-package":
+            # Checked pass-through (adapter Note [Adapter
+            # hide-package flag]): the space pair rides verbatim
+            # and in argv order only for a bare boot unit, beside
+            # -package / -hide-all-packages; glued/= forms, unknown
+            # or versioned names, and missing/flag-led operands
+            # refuse here and never reach GhcdMain.
+            index += 1
+            if index >= len(argv):
+                raise _fail(token, "-hide-package needs a value")
+            value = _package_name(argv[index], token)
+            if value not in _BOOT_PACKAGES:
+                raise _fail(token, "-hide-package value must name a "
+                                   "bare boot package on the "
+                                   "-package lane")
+            preserved.extend([token, value])
         elif token == "-hide-all-packages":
             preserved.append(token)
         elif token in ("-O", "-O0", "-O1", "-O2"):

@@ -135,7 +135,7 @@ class W173NegativeTest(unittest.TestCase):
                 with self.subTest(argv=argv):
                     self._refuses(argv)
         for argv in (["-package-db", "d"], ["-package-id", "stm"],
-                     ["-hide-package", "stm"], ["-package"]):
+                     ["-package"]):
             with self.subTest(argv=argv):
                 with self.assertRaises(self.a.AdapterError):
                     self.a.compile_arguments(["-c", "M.hs", *argv])

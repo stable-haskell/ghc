@@ -42,7 +42,8 @@ version-qualified units (``ghc-9.14``), thinning/renaming values
 (``ghc (...)``), the custom-category ``=``-payload family
 (``-Werror=x-...`` / ``-Wwarn=x-...`` / ``-Wno-error=x-...``), the
 warning-group spellings (``deprecations`` / ``extended-warnings``),
-``-package-db`` / ``-hide-package`` / ``-trust`` and every other
+``-package-db`` / ``-trust`` and every other
+(hide-package rides its own boot lane)
 unblessed unit or malformed shape still refuse fail-closed.
 
 * regression: the exact failing-first argv shapes forward through
@@ -337,7 +338,6 @@ class PkgFlagsNegativeTest(unittest.TestCase):
                      ["-o", "p", "M.hs", "-hide-all-packages=x"],
                      ["-c", "M.hs", "-O0", "-hide-all-package"],
                      ["-o", "p", "M.hs", "-package-db", "pkg.conf"],
-                     ["-o", "p", "M.hs", "-hide-package", "base"],
                      ["-o", "p", "M.hs", "-trust", "base"],
                      ["-c", "M.hs", "-O0", "-fhpc=x"],
                      ["-c", "M.hs", "-O0", "-fhpc-foo"],

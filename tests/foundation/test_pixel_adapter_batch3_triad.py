@@ -356,13 +356,13 @@ class Batch3NegativeTest(unittest.TestCase):
         # ``test_pixel_w147_pkgflags_triad.py``
         # (``test_regression_hide_all_packages_rides``,
         # ``test_positive_hide_all_combines_with_units_and_hpc``).
-        # ``-package-db``, ``-hide-package``, ``-trust`` and the
-        # remaining spellings below stay refused fail-closed.
+        # ``-hide-package`` rides its own boot lane (see
+        # ``test_pixel_hide_package_triad.py``); ``-package-db``,
+        # ``-trust`` and the remaining spellings below stay refused.
         for argv in (["--make", "-o", "prog", "Main.hs",
                       "-package-db", "pkg.conf.d"],
                      ["-o", "prog", "Main.hs",
                       "--package-db=/abs/db"],
-                     ["-o", "prog", "Main.hs", "-hide-package", "base"],
                      ["-o", "prog", "Main.hs", "-trust", "base"],
                      ["-o", "prog", "Main.hs", "-distrust", "base"],
                      ["-o", "prog", "Main.hs", "-fpackage-trust"]):

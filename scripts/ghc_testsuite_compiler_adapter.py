@@ -1018,7 +1018,9 @@ _DISCOVERABLE_BOOT_PACKAGES = frozenset(
 # unchanged for staging. Admission stays exact bare-unit matching:
 # versioned forms (``ghc-9.14``, ``containers-0.8``) are not units
 # and refuse, as do unknown/empty values; ``-package-id`` /
-# ``-package-db`` / ``-hide-package`` stay refused fail-closed.
+# ``-package-db`` stay refused fail-closed. ``-hide-package``
+# rides its own bare-boot-unit lane (see Note [Adapter
+# hide-package flag]).
 _W266_BOOT_PACKAGES = frozenset({
     "jvm-boot", "template-haskell", "bytestring", "ghc-prim", "ghc",
     "ghc-bignum", "stm", "containers", "array", "binary", "deepseq",
@@ -1349,7 +1351,7 @@ _HPC_FLAGS = (
 # ``-trust-all-packages`` / ``-package-trust`` name no ``flagSpec``
 # entry at all (fake flags) and likewise refuse here rather than
 # riding to a downstream leftover. ``-package-db`` /
-# ``-hide-package`` / ``-package-id`` neighbors stay refused (no
+# ``-package-id`` neighbors stay refused (no
 # package database on this lane; the ``safeHaskell/check/pkg01``
 # ``ImpSafeOnly*`` rows that need one stay refused with it). See
 # Note [Adapter Safe Haskell trust flags] at the branches in
@@ -1769,7 +1771,7 @@ _NO_HS_MAIN_FLAGS = (
 # ``-no-user-package-db``. This lane has no package database at all
 # (``--print-libdir`` refuses; see ``query``), so the flag is a
 # hermetic no-op the pinned frontend accepts natively. Neighboring
-# database spellings (``-package-db``, ``-hide-package``) stay
+# database spellings (``-package-db``) stay
 # refused; the Safe Haskell trust flags ride their own boot-lane
 # surface (see Note [Adapter Safe Haskell trust flags]).
 _PACKAGE_DB_SUPPRESSION_FLAGS = (
@@ -2815,6 +2817,19 @@ def is_riding_trust_value(value: object,
         or value in _evidence_package_units(installed)
 
 
+def is_riding_hide_value(value: object,
+                         installed: object = None) -> bool:
+    """Whether ``value`` names a bare boot unit for ``-hide-package``.
+
+    Same gate as :func:`is_riding_trust_value`: ``hidePackage``
+    (``Session.hs``) only hides an exposed unit, so a rideable
+    value is exactly a bare name on the ``-package`` lane universe.
+    Versioned, renaming-suffixed, flag-led, blank, and untargeted
+    values refuse here; unknown names never reach the frontend.
+    """
+    return is_riding_trust_value(value, installed)
+
+
 def validated_package_units(argv: list[str],
                             installed: object = None) -> list[str]:
     """Bare units of every ``-package`` word in validated ``argv``.
@@ -3162,7 +3177,7 @@ def compile_arguments(argv: list[str],
     dependency mode (``-M``: makefile-dependency output, never a
     compile), package-database spellings beyond the suppression
     and visibility spellings
-    (``-package-db``, ``-hide-package``, ``-package-id``; the trust
+    (``-package-db``, ``-package-id``; the trust
     value flags ``-trust`` / ``-distrust`` and the toggles
     ``-fpackage-trust`` / ``-distrust-all-packages`` ride their own
     Safe Haskell lane instead -- see Note [Adapter Safe Haskell
@@ -4088,6 +4103,30 @@ def compile_arguments(argv: list[str],
                                           for unit in sorted(
                                               _W266_BOOT_PACKAGES))))
             forwarded.append(arg)  # exact value spelling; real GHC validates
+        elif arg == "-hide-package":
+            # Note [Adapter hide-package flag]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # GHC defines ``-hide-package`` as an ordinary ``HasArg``
+            # flag (``Session.hs``: ``hidePackage``): it hides one
+            # exposed package, applied in argv order by the pinned
+            # frontend (upstream ``package07e``/``package08e`` show
+            # ``ghc`` then hide it; ``T22884`` hides ``text``).
+            # The space pair rides verbatim only when the operand
+            # passes :func:`is_riding_hide_value` -- a bare unit of
+            # the ``-package`` boot universe or ``installed``
+            # evidence. Glued/``=`` spellings, renaming suffixes,
+            # version qualifiers, and unknown names refuse here;
+            # the operand is consumed literally, so a following
+            # flag or source is never eaten as the value.
+            index += 1
+            value = argv[index] if index < len(argv) else None
+            if not is_riding_hide_value(value, installed):
+                raise AdapterError(
+                    'unsupported -hide-package value %r; only %s ride'
+                    % (value, ', '.join('-hide-package ' + unit
+                                        for unit in sorted(
+                                            _W266_BOOT_PACKAGES))))
+            forwarded.extend([arg, value])
         elif arg == "-working-dir":
             # Note [Adapter working-directory value flag]
             # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -4534,7 +4573,8 @@ _PRODUCTION_STRIP_FLAGS = _PRODUCTION_INERT_FLAGS | frozenset({
     "-fdistinct-constructor-tables",
 })
 _PRODUCTION_PAIR_FLAGS = frozenset({
-    "-o", "-i", "-package", "-package-id", "-trust", "-distrust",
+    "-o", "-i", "-package", "-package-id", "-hide-package",
+    "-trust", "-distrust",
     "-working-dir", "-main-is", "-this-unit-id", "-unit", "-hidir",
     "-odir", "-dppr-cols", "-unit-id", "-instantiated-with",
 })

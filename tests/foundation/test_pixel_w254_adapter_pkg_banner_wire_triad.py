@@ -151,7 +151,6 @@ class WireRegressionTest(unittest.TestCase):
             ["-c", "M.hs", "-package="],
             ["-c", "M.hs", "-package-db", "d"],
             ["-c", "M.hs", "-package-id", "stm"],
-            ["-c", "M.hs", "-hide-package", "stm"],
             ["-c", "M.hs", "-bogus-new-flag"],
             ["-c", "M.hs", "-Wfoo"],
             ["-c", "M.hs", "-fasm"],
@@ -276,7 +275,7 @@ class WireNegativeTest(unittest.TestCase):
                     except adapter.AdapterError:
                         pass
         for argv in (["-package"], ["-package="], ["-package-db", "d"],
-                     ["-package-id", "stm"], ["-hide-package", "stm"]):
+                     ["-package-id", "stm"]):
             with self.subTest(argv=argv):
                 with self.assertRaises(adapter.AdapterError):
                     adapter.compile_arguments(["-c", "M.hs", *argv])
