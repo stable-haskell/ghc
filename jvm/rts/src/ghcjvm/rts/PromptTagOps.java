@@ -68,6 +68,11 @@ public final class PromptTagOps {
    */
   public static int prompt(Fiber f, PromptTag tag, Object action) {
     Objects.requireNonNull(f, "prompt# fiber");
+    // Before any push: an unmounted (zero-length) bank would fault raw
+    // inside the apply staging after the delimiter was already pushed.
+    if (f.r == null || f.r.length < 1) {
+      return promptBadBank(f);
+    }
     if (tag == null) {
       return f.fault("prompt# requires a PromptTag");
     }
@@ -111,6 +116,11 @@ public final class PromptTagOps {
       return raiseNoMatchingPrompt(f);
     }
     return status;
+  }
+
+  /** Cold short-bank refusal for {@link #prompt}: outlined off the hot entry. */
+  private static int promptBadBank(Fiber f) {
+    return f.fault("prompt# requires a mounted register bank");
   }
 
   /** Cold GHC raise (See Note [Missing-prompt raise for control0#]). */

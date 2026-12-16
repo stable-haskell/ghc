@@ -61,6 +61,13 @@ public final class BcoOps {
     if (f == null) {
       throw new NullPointerException("BcoOps.newBCO fiber");
     }
+    // A scheduled fiber is unmounted (zero-length register bank) until the
+    // dispatcher mounts it; publishing into f.r[0] then would escape as a
+    // raw ArrayIndexOutOfBoundsException. Fail closed with a naming FAULT
+    // before any carrier or bank mutation (INV-STACK-002).
+    if (f.r == null || f.r.length < 1) {
+      return refuseBank(f, "REFUSED: newBCO# without a mounted register bank");
+    }
     if (!(instr instanceof ByteArray instrs)) {
       return f.fault("REFUSED: newBCO# on a non-ByteArray# instrs (partial dialect: the 6 instruction bytes 0b0000003a00)");
     }
@@ -78,6 +85,15 @@ public final class BcoOps {
     // corrupt arity never reports as a downstream bitmap/shape refusal.
     if (arity < 0) {
       return refuseNegativeArity(f, arity);
+    }
+    // Gate order matches Bco.dialectRefusal (instrs, literals, ptrs, arity,
+    // bitmap): a multi-fault input names the earliest dialect fault, so the
+    // shape gate runs (against a valid placeholder bitmap it only reads)
+    // before the bitmap length/word faults below. Single-fault diagnostics
+    // are unchanged.
+    String shapes = Bco.dialectRefusal(instrs, literals, table, arity, ZERO_BITMAP);
+    if (shapes != null) {
+      return refuseShapes(f, shapes);
     }
     if (bitmapArr.length() != Bco.DIALECT_BITMAP_BYTES) {
       return refuseBitmapLength(f, bitmapArr.length());
@@ -97,10 +113,6 @@ public final class BcoOps {
       return refuseBitmapWord(f, word);
     }
     long[] bitmapWords = new long[] {word};
-    String shapes = Bco.dialectRefusal(instrs, literals, table, arity, bitmapWords);
-    if (shapes != null) {
-      return refuseShapes(f, shapes);
-    }
     Bco bco;
     try {
       bco = new Bco(instrs, literals, table, arity, bitmapWords);
@@ -128,6 +140,9 @@ public final class BcoOps {
     if (f == null) {
       throw new NullPointerException("BcoOps.mkApUpd0 fiber");
     }
+    if (f.r == null || f.r.length < 1) {
+      return refuseBank(f, "REFUSED: mkApUpd0# without a mounted register bank");
+    }
     if (!(bco instanceof Bco dialect)) {
       return f.fault("REFUSED: mkApUpd0# on a non-BCO value (partial dialect: wrap exactly a two-op BCO)");
     }
@@ -144,6 +159,18 @@ public final class BcoOps {
     f.r[0] = ap;
     clearStaleRefsAbove0(f);
     return Abi.RETURN;
+  }
+
+  /** Valid placeholder bitmap for the gate-order shape pass in {@link #newBCO} (read-only there). */
+  private static final long[] ZERO_BITMAP = new long[] {0L};
+
+  /** Cold refusal for the entries above: identical diagnostics, outlined. */
+  private static int refuseBank(Fiber f, String message) {
+    return f.fault(message);
+  }
+
+  private static int refuseApBank(Fiber f) {
+    return f.fault("bco AP_UPD entry without a mounted register bank (partial dialect: one-BCO env)");
   }
 
   /** Cold naming refusals for the entry above: identical diagnostics, outlined. */
@@ -252,6 +279,9 @@ public final class BcoOps {
 
     @Override
     public int run(int label, Fiber f) {
+      if (f.r == null || f.r.length < 1) {
+        return refuseApBank(f);
+      }
       Object env = f.r[0];
       if (!(env instanceof Bco dialect)) {
         return f.fault("bco AP_UPD entry without a BCO env (partial dialect: one-BCO env)");
