@@ -92,6 +92,10 @@ main = do
   must "P1.hi" =<< doesFileExist (od </> "P1.hi")
   putStrLn "PASS regression P1 -c"
 
+  -- The pinned static oracle supports Backpack independently of
+  -- whether dynamic interfaces were installed for the native checks.
+  checkSignatureOnly libdir root
+
   -- (+): --make -c -dynamic-too over a home dependency.
   nativeSession libdir ["--make", "-c", src </> "Lib.hs", src </> "Main.hs", "-odir", od, "-hidir", od, "-dynamic-too"]
   must "Lib.o" =<< doesFileExist (od </> "Lib.o")
@@ -234,7 +238,7 @@ main = do
         , "        x = True"
         , ""
         ]
-  mapM_ (\\d -> createDirectoryIfMissing True (root </> d))
+  mapM_ (\d -> createDirectoryIfMissing True (root </> d))
         ["bkpCompile", "bkpCompileNeg", "bkpCompileBad", "bkpCompileRun", "bkpCompileAtOff", "bkpCompileInnerTH", "bkpIndef", "bkpCompileDyn"]
   -- (+) capture-failure report names every failed module, sorted
   -- by (unit, module) -- regression: pre-fix only the last-recorded
@@ -253,8 +257,8 @@ main = do
       Left why -> do hPutStrLn stderr ("FAIL bkpCompile: " ++ why); exitFailure
       Right captured -> do
         must "bkpCompile captured non-empty" (not (null captured))
-        must "bkpCompile captured H" (any (\\((_, m), _) -> m == "H") captured)
-        must "bkpCompile captured A" (any (\\((_, m), _) -> m == "A") captured)
+        must "bkpCompile captured H" (any (\((_, m), _) -> m == "H") captured)
+        must "bkpCompile captured A" (any (\((_, m), _) -> m == "A") captured)
   compileObjs <- listFilesRecursive (root </> "bkpCompile/mini.out")
   must "bkpCompile no .o" (not (any (".o" `isSuffixOf`) compileObjs))
   putStrLn "PASS + backpack concrete capture (bkpCompile captured)"
@@ -281,7 +285,7 @@ main = do
     case r of
       Left why -> do hPutStrLn stderr ("FAIL bkpCompileRun: " ++ why); exitFailure
       Right captured ->
-        must "bkpCompileRun captured H" (any (\\((_, m), _) -> m == "H") captured)
+        must "bkpCompileRun captured H" (any (\((_, m), _) -> m == "H") captured)
   runObjs <- listFilesRecursive (root </> "bkpCompileRun/mini.out")
   must "bkpCompileRun no .o" (not (any (".o" `isSuffixOf`) runObjs))
   -- The session must not write the user's -o name itself (nested
@@ -360,24 +364,6 @@ main = do
   indefObjs <- listFilesRecursive (root </> "bkpIndef/mini.out")
   must "bkpIndef no .o" (not (any (".o" `isSuffixOf`) indefObjs))
   putStrLn "PASS + backpack indefinite-only typechecks (bkpIndef)"
-  -- (-) an empty capture with any definite unit registered means a
-  -- concrete compilation was omitted: fail closed. Likewise a run
-  -- registering no units at all never succeeds empty.
-  storeOmit <- newBackpackCapture
-  recordBackpackUnitKinds storeOmit [True, False]
-  omitResult <- finishBackpackCapture storeOmit
-  must "bkpCompileOmit definite unit fails closed"
-    (either (== "backpack capture: no STG module captured (fail closed)") (const False) omitResult)
-  storeNone <- newBackpackCapture
-  noneResult <- finishBackpackCapture storeNone
-  must "bkpCompileOmit no units fails closed"
-    (either (== "backpack capture: no STG module captured (fail closed)") (const False) noneResult)
-  storeIndef <- newBackpackCapture
-  recordBackpackUnitKinds storeIndef [True, True]
-  indefResult <- finishBackpackCapture storeIndef
-  must "bkpIndef all-indefinite kinds succeed empty"
-    (case indefResult of Right [] -> True; _ -> False)
-  putStrLn "PASS - backpack concrete omission fails closed (bkpCompileOmit)"
   -- (-): -dyno sets dynOutputFile_, never the shaped -o: refused
   -- by the parsed gate before elaboration, whatever the raw scan.
   write (root </> "bkpCompileDyn/mini.bkp") bkpText
@@ -400,3 +386,75 @@ main = do
   must "no Bad.o after type error" (not badObj)
   putStrLn "PASS - refusals"
   putStrLn "ALL PASS"
+
+
+checkSignatureOnly :: FilePath -> FilePath -> IO ()
+checkSignatureOnly libdir root = do
+  createDirectoryIfMissing True (root </> "bkpSigOnly")
+  -- Regression (bkp16 shape): definite signature-only units
+  -- elaborate no concrete module, so pinned buildUnit registers
+  -- them with unitExposedModules == []. Pre-fix the concrete door
+  -- refused this shape as an omitted compilation. The door must
+  -- now accept the empty capture on that checked evidence, write
+  -- genuine .hi, and produce no .o. Accepted-empty is typecheck
+  -- evidence only: it credits no compiled artifact.
+  let bkpSigOnlyText = unlines
+        [ "{-# LANGUAGE MagicHash #-}"
+        , "unit p where"
+        , "    dependency base"
+        , "    signature Int where"
+        , "        import GHC.Exts"
+        , "        data Int = I# Int#"
+        , "unit q where"
+        , "    dependency p[Int=base:GHC.Exts]"
+        ]
+  write (root </> "bkpSigOnly/mini.bkp") bkpSigOnlyText
+  withCurrentDirectory (root </> "bkpSigOnly") $ do
+    r <- nativeBackpackCompile libdir
+           ["--backpack", "mini.bkp", "-outputdir", "mini.out"]
+    case r of
+      Left why -> do hPutStrLn stderr ("FAIL bkpSigOnly: " ++ why); exitFailure
+      Right captured ->
+        must "bkpSigOnly signature-only empty capture" (null captured)
+  must "bkpSigOnly Int.hi" =<< doesFileExist (root </> "bkpSigOnly/mini.out/p/Int.hi")
+  sigObjs <- listFilesRecursive (root </> "bkpSigOnly/mini.out")
+  must "bkpSigOnly no .o" (not (any (".o" `isSuffixOf`) sigObjs))
+  putStrLn "PASS regression backpack definite signature-only typechecks (bkpSigOnly)"
+  -- (-)/(+) unit-evidence triad: evidence is
+  -- (unitIsIndefinite, null unitExposedModules). An empty capture
+  -- with any definite unit exposing a concrete module means a
+  -- concrete compilation was omitted: fail closed (identical
+  -- error). Likewise a run registering no units never succeeds
+  -- empty. Indefinite units (exposing signature modules or not)
+  -- and definite signature-only units succeed empty.
+  storeOmit <- newBackpackCapture
+  recordBackpackUnitKinds storeOmit [(True, True), (False, False)]
+  omitResult <- finishBackpackCapture storeOmit
+  must "bkpCompileOmit definite exposed unit fails closed"
+    (either (== "backpack capture: no STG module captured (fail closed)") (const False) omitResult)
+  storeOmitOnly <- newBackpackCapture
+  recordBackpackUnitKinds storeOmitOnly [(False, False)]
+  omitOnlyResult <- finishBackpackCapture storeOmitOnly
+  must "bkpCompileOmit sole definite exposed unit fails closed"
+    (either (== "backpack capture: no STG module captured (fail closed)") (const False) omitOnlyResult)
+  storeNone <- newBackpackCapture
+  noneResult <- finishBackpackCapture storeNone
+  must "bkpCompileOmit no units fails closed"
+    (either (== "backpack capture: no STG module captured (fail closed)") (const False) noneResult)
+  storeIndef <- newBackpackCapture
+  recordBackpackUnitKinds storeIndef [(True, False), (True, True)]
+  indefResult <- finishBackpackCapture storeIndef
+  must "bkpIndef all-indefinite kinds succeed empty"
+    (case indefResult of Right [] -> True; _ -> False)
+  storeSig <- newBackpackCapture
+  recordBackpackUnitKinds storeSig [(False, True), (False, True)]
+  sigResult <- finishBackpackCapture storeSig
+  must "bkpSigOnly definite signature-only kinds succeed empty"
+    (case sigResult of Right [] -> True; _ -> False)
+  storeMixed <- newBackpackCapture
+  recordBackpackUnitKinds storeMixed [(True, False), (False, True)]
+  mixedResult <- finishBackpackCapture storeMixed
+  must "bkpSigOnly indefinite plus signature-only kinds succeed empty"
+    (case mixedResult of Right [] -> True; _ -> False)
+  putStrLn "PASS - backpack concrete omission fails closed (bkpCompileOmit)"
+  putStrLn "PASS + backpack signature-only evidence succeeds empty (bkpSigOnly kinds)"

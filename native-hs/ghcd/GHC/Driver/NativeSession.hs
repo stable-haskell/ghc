@@ -46,6 +46,7 @@ import GHC.Driver.Session (parseDynamicFilePragma)
 import GHC.Driver.Session.Units (initMake)
 import GHC.Driver.Backpack (doBackpack)
 import GHC.Driver.BackpackCapture (BackpackCapture, newBackpackCapture, installBackpackCapture, finishBackpackCapture, recordBackpackUnitKinds)
+import GHC.Unit.Info (unitExposedModules)
 import GHC.Unit.State (listUnitInfo, unitId, unitIsIndefinite)
 import MstgAst (MstgModule)
 import GHC.Driver.Config.Parser (initParserOpts, supportedLanguagePragmas)
@@ -237,11 +238,13 @@ shapeBackpackArgs _ =
 -- only interfaces, exactly as upstream. The result is the captured
 -- @[(unit, module)]@ MSTG, sorted, fail-closed on hook failure,
 -- duplicate capture or an empty capture -- except a genuinely
--- indefinite-only run, whose empty capture is accepted only on
--- pinned @addUnit@ registration evidence (Note [Backpack
--- indefinite-only capture] in GHC.Driver.BackpackCapture) and
--- publishes nothing. Success therefore means real compilation
--- (or genuine indefinite-only typechecking) happened, never a
+-- indefinite-only or definite signature-only run, whose empty
+-- capture is accepted only on pinned @addUnit@ registration
+-- evidence (indefiniteness or empty checked exposed modules;
+-- Note [Backpack indefinite-only capture] in
+-- GHC.Driver.BackpackCapture) and publishes nothing. Success
+-- therefore means real compilation (or genuine indefinite-only
+-- or signature-only typechecking) happened, never a
 -- guessed progress line.
 --
 -- The shaped @-o@ is compared against 'outputFile_' -- the field
@@ -360,14 +363,17 @@ backpackCompileSession store recipe rest = do
       -- Snapshot registered unit ids before elaboration; pinned
       -- doBackpack registers each built unit via addUnit after its
       -- session completes, so the post-run diff is exactly this
-      -- run's units with their unitIsIndefinite flags. See Note
+      -- run's units with their unitIsIndefinite flags and checked
+      -- unitExposedModules emptiness (pinned buildUnit registers
+      -- only HsSrcFile modules exposed, so a definite
+      -- signature-only unit exposes []). See Note
       -- [Backpack indefinite-only capture].
       envBefore <- getSession
       let beforeIds = map unitId (listUnitInfo (hsc_units envBefore))
       doBackpack [recipe]
       envAfter <- getSession
       liftIO $ recordBackpackUnitKinds store
-        [ unitIsIndefinite info
+        [ (unitIsIndefinite info, null (unitExposedModules info))
         | info <- listUnitInfo (hsc_units envAfter)
         , unitId info `notElem` beforeIds ])
   where

@@ -115,6 +115,23 @@
 -- omitted and stays fail-closed, and a run registering nothing
 -- (no elaboration at all) fails closed too. No source scanning,
 -- regex or filename guessing is involved at any point.
+--
+-- A definite unit can still legitimately elaborate no concrete
+-- module: a signature-only unit (@bkp16@ shape) declares only
+-- @signature@ components, and pinned @buildUnit@ registers
+-- @unitExposedModules@ filtered to @HsSrcFile@ modules, so such
+-- a unit exposes @[]@. The caller records that checked
+-- 'GHC.Unit.Info.unitExposedModules' emptiness alongside
+-- indefiniteness, and 'finishBackpackCapture' likewise accepts
+-- an empty capture when every registered unit is indefinite or
+-- exposes no concrete module. A definite unit exposing any
+-- module means a concrete STG capture was omitted and stays
+-- fail-closed with the identical error; a recorded capture
+-- failure still refuses first, so accepted-empty never credits
+-- a failed or missing concrete compilation. @Right []@ still
+-- publishes no jar (per-unit) and refuses before any write
+-- (with @-o@): signature-only evidence is typecheck evidence,
+-- never compiled output.
 module GHC.Driver.BackpackCapture
   ( BackpackCapture
   , newBackpackCapture
@@ -133,7 +150,12 @@ import MstgBridge (renameShadowedLocals)
 import MstgLint (enforceLintBoundary, lintMessage)
 import StgToMstg (StgInput (..), exportMstgModule)
 import qualified GHC as G
-import GHC.Driver.Env (hsc_hooks)
+import GHC.Driver.Env (hsc_dflags, hsc_hooks)
+import GHC.Driver.DynFlags (dynamicNow)
+import GHC.Types.SourceFile (HscSource (HsigFile))
+import GHC.Unit.Home.ModInfo (emptyHomeModInfoLinkable)
+import GHC.Unit.Module.Location (ml_dyn_obj_file, ml_obj_file)
+import GHC.Unit.Module.Status (HscBackendAction (HscUpdate))
 import GHC.Driver.Hooks (Hooks (..))
 import GHC.Driver.Monad (modifySession, getSession)
 import GHC.Driver.Pipeline (runPhase)
@@ -169,17 +191,19 @@ import GHC.Version (cProjectVersion)
 data BackpackCapture = BackpackCapture
   { bcHeld :: IORef [((String, String), MstgModule)]
   , bcFailures :: IORef [((String, String), [String])]
-  , bcUnitKinds :: IORef [Bool]
+  , bcUnitKinds :: IORef [(Bool, Bool)]
   }
 
 newBackpackCapture :: IO BackpackCapture
 newBackpackCapture = BackpackCapture <$> newIORef [] <*> newIORef []
                                      <*> newIORef []
 
--- | Record the 'unitIsIndefinite' flags of the units pinned
--- @doBackpack@ registered during this run, in registration order.
+-- | Record checked per-unit evidence for the units pinned
+-- @doBackpack@ registered during this run, in registration order:
+-- @(unitIsIndefinite, null unitExposedModules)@ per unit, read by
+-- the caller from pinned 'GHC.Unit.State.listUnitInfo' diffs.
 -- See Note [Backpack indefinite-only capture].
-recordBackpackUnitKinds :: BackpackCapture -> [Bool] -> IO ()
+recordBackpackUnitKinds :: BackpackCapture -> [(Bool, Bool)] -> IO ()
 recordBackpackUnitKinds store kinds =
   writeBC (bcUnitKinds store) kinds
 
@@ -279,6 +303,18 @@ installNoAsmBkpHook = do
         Just (PhaseHook h) -> h tp
       hooked :: TPhase a -> IO a
       hooked tp = case tp of
+        -- Note [Signature updates in JVM Backpack units]
+        -- The native HsigFile branch of runHscBackendPhase invokes
+        -- compileEmptyStub directly, bypassing T_As. A concrete
+        -- signature instantiation (bkp16) would therefore run the C
+        -- toolchain just to add an empty object to a native archive.
+        -- Preserve the checked interface, following GHC's non-object
+        -- branch for HscUpdate. The pipeline still expects the output
+        -- path, but the signature supplies no native or JVM code.
+        T_HscBackend _ phaseEnv _ HsigFile location (HscUpdate iface) ->
+          let path = if dynamicNow (hsc_dflags phaseEnv)
+                     then ml_dyn_obj_file location else ml_obj_file location
+          in pure ([], iface, emptyHomeModInfoLinkable, path)
         T_LlvmOpt _ _ f -> pure f
         T_LlvmLlc _ _ f -> pure f
         T_LlvmMangle _ _ f -> pure f
@@ -290,9 +326,10 @@ installNoAsmBkpHook = do
 
 -- | Finish a capture fail-closed: hook failures, duplicate
 -- @(unit, module)@ captures and an empty capture are all 'Left',
--- except a genuinely indefinite-only run (Note [Backpack
--- indefinite-only capture]), which finishes 'Right' with an empty
--- capture and therefore publishes no jar and no executable.
+-- except a genuinely indefinite-only or signature-only run
+-- (Note [Backpack indefinite-only capture]), which finishes
+-- 'Right' with an empty capture and therefore publishes no jar
+-- and no executable.
 finishBackpackCapture :: BackpackCapture -> IO (Either String [((String, String), MstgModule)])
 finishBackpackCapture store = do
   held <- readIORef (bcHeld store)
@@ -302,7 +339,8 @@ finishBackpackCapture store = do
       dups = [n | n : _ : _ <- group (sort names)]
       sorted = sortOn fst held
       keyText (u, m) = u ++ "/" ++ m
-      indefiniteOnly = not (null kinds) && all id kinds
+      indefiniteOnly = not (null kinds)
+                       && all (\(indef, noExposed) -> indef || noExposed) kinds
   pure $ case failed of
     _ : _ -> Left (formatBackpackCaptureFailures failed)
     [] | not (null dups) -> Left ("backpack capture: duplicate captured module: "
