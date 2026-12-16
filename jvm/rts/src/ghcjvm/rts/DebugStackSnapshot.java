@@ -95,7 +95,10 @@ public final class DebugStackSnapshot {
       if (reductionsSinceCapture < period) {
         return null;
       }
-      reductionsSinceCapture = 0;
+      // Carry the overshoot past the period boundary: resetting to zero
+      // here drifted the capture cadence by up to {@code period - 1}
+      // reductions after every checkpoint.
+      reductionsSinceCapture %= period;
       return captureForced(f, journalSeq);
     }
 
