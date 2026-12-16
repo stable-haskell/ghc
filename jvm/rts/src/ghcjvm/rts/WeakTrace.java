@@ -135,6 +135,26 @@ import java.util.List;
  * stays administrative, never a semantic root. {@code DONE} fibers still
  * contribute nothing in either phase, and unrooted keys still die, so the
  * repair cannot over-retain.
+ *
+ * <p>Note [Blackhole owner alone cannot retain a conditional fiber]
+ * <p>A reached runtime thunk offers its {@code blackholeOwner} as a
+ * maintenance edge so the evaluating fiber's contents stay traced while
+ * the hole is live. That edge is administrative (INV-HEAP-002), never a
+ * semantic root: when the owner is a {@code CONDITIONAL} fiber (blocked
+ * behind wait edges whose resources may be unreachable), the edge alone
+ * must not seed phase-A retention (otherwise a CAF blackholed by a
+ * fiber blocked in {@code takeMVar} on a self-reachable MVar (upstream
+ * {@code T15349} {@code mfix} shape) is census-retained forever, the
+ * idle walk skips it, and {@code BlockedIndefinitely} is never delivered
+ * (root-idle fault instead)). The guard therefore fires the owner edge
+ * only for non-{@code CONDITIONAL} owners. {@code STRONG} /
+ * {@code ALWAYS_LIVE} owners are independently rooted in
+ * {@link #traceRoots} regardless; a {@code CONDITIONAL} fiber is still
+ * retained through its own wait edge once the resource is marked, still
+ * marked via inbox / strong-{@code ThreadId} roots, and its stack
+ * contents are still traced for weak-key liveness in phase B (the latch
+ * above), so no liveness outside this one seeding path changes. See
+ * Note [Blocked-fiber stacks stay roots for weak liveness].
  */
 public final class WeakTrace {
   /**
@@ -1709,9 +1729,17 @@ public final class WeakTrace {
           offer(work, ref, marked, ledger);
         }
       }
+      // See Note [Blackhole owner alone cannot retain a conditional fiber]:
+      // the owner edge is administrative maintenance, never a phase-A seed
+      // for a CONDITIONAL fiber. STRONG/ALWAYS_LIVE owners keep the edge
+      // (independently rooted in traceRoots regardless); wait edges,
+      // inbox/ThreadId roots, and phase-B stack tracing still retain or
+      // trace a CONDITIONAL fiber through their own paths.
       if (t.blackholeOwner() != null && ctx.fiberOwnerIndex != null) {
         Integer ownerIdx = ctx.fiberOwnerIndex.get(t.blackholeOwner());
-        if (ownerIdx != null && ctx.snap.fibers().get(ownerIdx).state != FiberState.DONE) {
+        if (ownerIdx != null
+            && ctx.snap.fibers().get(ownerIdx).state != FiberState.DONE
+            && ctx.snap.fibers().get(ownerIdx).park != RootSnapshot.ParkClass.CONDITIONAL) {
           markFiberOnto(ctx, ownerIdx, work, marked, ledger);
         }
       }
