@@ -55,7 +55,9 @@ Replay facts (pinned, store-level plus catalog replay):
   profiling (``-prof``), threaded RTS (``-threaded``),
   HPC coverage (``-fhpc``), driver/build-system surface (``-j0``,
   ``-working-dir``, ``-e``, ``-I``, ``-optc-*``), multi-pin dumps
-  (``-ddump-json`` pinned by two; the rn/if/tc traces ride since
+  (exact ``-ddump-json`` rides since ``087249ece`` -- see
+  ``test_pixel_ddump_json_triad.py`` -- so only its ``=payload``
+  form stays refused here; the rn/if/tc traces ride since
   flags8; ``-fomit-yields`` / ``-fwrite-if-simplified-core`` pairs
   inert on this backend, ``-fno-break-points`` co-blocked) and the
   whitespace-guarded ``-main-is`` driver probe.
@@ -215,8 +217,9 @@ STILL_REFUSED = (
     # by ``test_pixel_cluster_drain_batch3_triad.py``)
     "-frefinement-level-hole-fits=2",
     "-dunique-increment=-1", "-fppr-cols=1000",
-    # multi-pin dumps (existing triad pins hold)
-    "-ddump-json",
+    # multi-pin dumps (exact -ddump-json rides since 087249ece;
+    # only its =payload form stays refused here)
+    "-ddump-json=payload",
     # co-blocked interpreter-adjacent spellings (only live rows stay
     # refused on interpreter/package grounds); inert pairs below
     # stay refused with them (see flags8 triad)
@@ -595,9 +598,13 @@ class ResidualFailClosedTest(unittest.TestCase):
                     adapter.compile_arguments(
                         ["--make", "-o", "prog", "M", flag])
 
-    def test_multi_pin_dumps_still_refuse(self):
+    def test_multi_pin_dumps_exact_rides_payload_refuses(self):
+        # Exact -ddump-json forwards verbatim since 087249ece
+        # (see test_pixel_ddump_json_triad.py); =payload refuses.
         adapter = _current_adapter()
-        for flag in ("-ddump-json",):
+        self.assertIn("-ddump-json", adapter.compile_arguments(
+            ["-c", "M.hs", "-O0", "-ddump-json"]))
+        for flag in ("-ddump-json=payload",):
             with self.subTest(flag=flag):
                 with self.assertRaisesRegex(adapter.AdapterError,
                                             "unsupported"):

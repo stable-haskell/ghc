@@ -16,7 +16,8 @@ from unified_testsuite_argv import production_argv
 ROOT = Path(__file__).resolve().parents[2]
 # ghc_testsuite_compiler_adapter _ORACLE_DUMP_FLAGS + _UNBOUNDED_DUMP_FLAGS
 # minus -ddump-cmm-from-stg (no Cmm phase runs in the capture session)
-# and dumps the adapter itself keeps refused (traces, json, signatures).
+# and dumps the adapter itself keeps refused (traces, signatures;
+# exact -ddump-json rides since 087249ece, only =payload refuses).
 NEW_DUMPS = [
     "-ddump-deriv", "-ddump-dmdanal", "-ddump-ds", "-ddump-exitify",
     "-ddump-parsed-ast", "-ddump-prep", "-ddump-rn", "-ddump-rn-ast",
@@ -35,6 +36,10 @@ class DumpMoreOptions(unittest.TestCase):
     def test_regression_adapter_dumps_refused_at_production_door(self):
         args = ["-c", "Foo.hs", *NEW_DUMPS]
         self.assertEqual(production_argv(args, self.boot)[5:], args)
+        # Exact -ddump-json forwards at the production door since
+        # 087249ece (see test_pixel_ddump_json_triad.py).
+        self.assertIn("-ddump-json", production_argv(
+            ["-c", "Foo.hs", "-ddump-json"], self.boot))
 
     def test_positive_haskell_door_admits_same_exact_spellings(self):
         source = (ROOT / "native-hs/ghcd/GhcdMain.hs").read_text()
@@ -44,7 +49,7 @@ class DumpMoreOptions(unittest.TestCase):
 
     def test_negative_unsupported_and_malformed_dumps_refuse(self):
         for flag in ("-ddump-cmm-from-stg", "-ddump-cmm",
-                     "-ddump-json", "-ddump-stg-from-core",
+                     "-ddump-json=payload", "-ddump-stg-from-core",
                      "-ddump-splices=out", "-ddump-rn-x"):
             with self.subTest(flag=flag), self.assertRaises(ValueError):
                 production_argv(["-c", "Foo.hs", flag], self.boot)

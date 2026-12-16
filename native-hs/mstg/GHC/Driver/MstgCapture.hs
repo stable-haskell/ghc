@@ -121,9 +121,12 @@ import GHC.Utils.TmpFs (TempDir (..))
 import GHC.Utils.Misc (nubSort)
 import GHC.Utils.Panic (GhcException (..), assertPpr, throwGhcExceptionIO)
 import GHC.Version (cProjectVersion)
+import GHC.Driver.Config.Diagnostic (initDiagOpts, initPrintConfig)
+import GHC.Driver.Config.Logger (initLogFlags)
+import GHC.Driver.Errors (printOrThrowDiagnostics)
 import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
 import GHC.Types.Error (MessageClass (MCDump), isEmptyMessages, mkUnknownDiagnostic)
-import GHC.Utils.Logger (defaultLogActionWithHandles)
+import GHC.Utils.Logger (defaultLogActionWithHandles, setLogFlags)
 import System.IO (stderr)
 import System.IO.Error (isDoesNotExistError)
 import GHC.Types.SourceError (throwErrors)
@@ -221,6 +224,29 @@ data CaptureMode
 -- line. Supply any unreported message to the CLI callback. Library
 -- callers still receive the original exception through finishCapture.
 --
+-- Note [Dynamic flag warnings are printed once, never synthesized]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'parseDynamicFlags' returns the dynamic flag warnings produced
+-- by the pinned parser ('warnsToMessages' over the consistency,
+-- Safe Haskell and command-line warnings, already filtered by the
+-- parsed warning flags: a suppressed warning is absent, a
+-- @-Werror@ warning is already a fatal-severity envelope).
+-- Discarding that component drops the first diagnostic of stock
+-- @ghc@ runs that use a deprecated dynamic flag, while every
+-- later dump still prints.  Mirror pinned @ghc/Main.hs@ instead:
+-- report exactly those messages once, through
+-- 'printOrThrowDiagnostics', with a logger carrying the parsed
+-- log flags, the parsed diagnostic options and the parsed print
+-- config.  Nothing is synthesized here and no second printer is
+-- added.  On the @-Werror@ path that pinned call throws a
+-- 'SourceError' instead of printing; the session is first set to
+-- the parsed flags so the existing 'handleSourceError' reporter
+-- in 'runCaptureWith' ('printException' over the session
+-- logger and flags) prints it exactly once and takes the normal
+-- failure path.  Stock @ghc@ additionally merges its static
+-- flag warnings at this point; this capture parses no static
+-- flags of its own, so only the dynamic component is reported.
+--
 -- Note [Already reported load failures]
 -- The batch messager has printed GHC's diagnostics when load' returns
 -- Failed. The command line should exit with failure at that point.
@@ -301,7 +327,7 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
       else pure ()
     env0 <- getSession
     df0 <- G.getSessionDynFlags
-    (df1, leftover, _warns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc dynFlags)
+    (df1, leftover, dynWarns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc dynFlags)
     unless (null leftover) $ do
       let leftovers = map G.unLoc leftover
       -- See Note [rtsopt150 malformed joined -rtsopts mode diagnostic].
@@ -369,6 +395,10 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
       (if cacheLane
          then gopt_set df2 Opt_UseBytecodeRatherThanObjects
          else gopt_set (gopt_set df2 Opt_ForceRecomp) Opt_UseBytecodeRatherThanObjects)
+    -- See Note [Dynamic flag warnings are printed once, never synthesized].
+    liftIO $ printOrThrowDiagnostics
+      (setLogFlags (hsc_logger env0) (initLogFlags df1))
+      (initPrintConfig df1) (initDiagOpts df1) (GhcDriverMessage <$> dynWarns)
     targets <- mapM (\f -> G.guessTarget f Nothing Nothing) sources
     G.setTargets targets
     -- See Note [Same-module checked local ccall export binding].

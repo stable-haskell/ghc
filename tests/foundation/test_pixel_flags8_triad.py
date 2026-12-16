@@ -12,17 +12,19 @@ further spellings admitted by flags8 were inert here:
 scratch. Both pairs refuse again (both polarities).
 
 Fix: admit the remaining exact spellings in adapter, production
-door and ``GhcdMain frontendFlag``, verbatim. ``-ddump-json`` stays
-refused (deprecated ``make_dep_flag``; verbatim forwarding would
-add a warning the goldens do not carry). The pre-existing JarMain
+door and ``GhcdMain frontendFlag``, verbatim. Exact ``-ddump-json``
+rides since ``087249ece`` (see ``test_pixel_ddump_json_triad.py``:
+its upstream goldens carry the pinned deprecation warning); only
+its ``=payload`` form stays refused. The pre-existing JarMain
 native-CLI route is untouched.
 
 Positive (+): admitted spellings ride both Python layers, repeated
 and ordered; GhcdMain lists them. Value bounds: pmcheck is
 ``=<1..9 digits>`` only; dppr-user-length is ``=``/bare-joined
 signed Int64 only, at all three layers.
-Negative (-): inert pairs and their near misses, ``-ddump-json``,
-and bare/glued/signed/non-decimal/overlong value forms refuse.
+Negative (-): inert pairs and their near misses,
+``-ddump-json=payload``, and
+bare/glued/signed/non-decimal/overlong value forms refuse.
 """
 from __future__ import annotations
 import importlib.util, os, sys, tempfile, unittest
@@ -78,7 +80,7 @@ BAD = (
     "-haddockx", "-ddump-full-laziness=out", "-ddump-float-inx",
     "-ddump-liberate-case=1", "-ddump-static-argument-transformationx",
     "-ddump-rn-trace=1", "-ddump-if-tracex", "-ddump-tc-trace=out",
-    "-ddump-json",
+    "-ddump-json=payload",
     "-dppr-user-length", "-dppr-user-length=", "-dppr-user-length=abc",
     "-dppr-user-length=1.5", "-dppr-user-length= 100",
     "-dppr-user-lengthx=100", "-dppr-user-length=+",
@@ -111,6 +113,12 @@ class Flags8Test(unittest.TestCase):
         got = argv_mod.production_argv(
             ["-c", "-ddump-tc-trace", "Main.hs"], self.boot)
         self.assertIn("-ddump-tc-trace", got)
+        # Exact -ddump-json rides at both layers since 087249ece
+        # (see test_pixel_ddump_json_triad.py); BAD keeps =payload.
+        self.assertIn("-ddump-json", adapter.compile_arguments(
+            ["-c", "Main.hs", "-ddump-json"]))
+        self.assertIn("-ddump-json", argv_mod.production_argv(
+            ["-c", "-ddump-json", "Main.hs"], self.boot))
         # Inert pairs refuse again at both layers (failing-first leg).
         for tok in INERT:
             with self.subTest(inert=tok, layer="adapter"):

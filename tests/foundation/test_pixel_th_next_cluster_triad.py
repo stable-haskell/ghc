@@ -271,7 +271,9 @@ CLUSTER_FLAG_ARGVS = (
 # and "-dno-debug-output" now ride as evidenced spellings in the
 # batch5 triad and left this list.)
 STILL_REFUSED_FLAGS = (
-    "-ddump-json", "-dcore-lint=yes",
+    # Exact -ddump-json rides since 087249ece (see
+    # test_pixel_ddump_json_triad.py); only =payload refuses here.
+    "-ddump-json=payload", "-dcore-lint=yes",
     "-dasm-lint", "--ghc-arg",
     "-fexternal-interpreter", "-fPIC", "-O3",
 )
@@ -532,6 +534,11 @@ class AdapterContractTest(unittest.TestCase):
         for pid, argv in HARNESS_ARGVS:
             with self.subTest(pid=pid):
                 self.assertEqual(self.adapter.compile_arguments(argv), argv)
+        # Exact -ddump-json forwards since 087249ece (see
+        # test_pixel_ddump_json_triad.py); STILL_REFUSED_FLAGS
+        # keeps only its =payload form refused.
+        self.assertIn("-ddump-json", self.adapter.compile_arguments(
+            ["-o", "prog", "Main.hs", "-ddump-json"]))
 
     def test_positive_opt_default_preserved(self):
         argv = ["-o", "prog", "Main.hs",

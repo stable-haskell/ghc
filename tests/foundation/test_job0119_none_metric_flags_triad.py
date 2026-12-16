@@ -62,7 +62,9 @@ Negative (-) legs: a driver that genuinely crashes before writing
 still yields ``ensure_driver_outputs`` fallbacks (rc 1, honest
 harness FAIL, never invented verdicts); refused neighbors
 (``--backpack``, ``-package ghc``, ``.cmm``, payload spellings,
-``-ddump-tc-trace``, ``-ddump-json``, ``-no-haddock``, empty
+``-ddump-tc-trace``, ``-ddump-json=payload`` (exact
+``-ddump-json`` rides since ``087249ece`` -- see
+``test_pixel_ddump_json_triad.py``), ``-no-haddock``, empty
 ``-with-rtsopts=``, trailing ``-with-rtsopts``, NUL/newline
 payloads) still refuse; a ``-with-rtsopts`` value that looks like a
 source is consumed as the value (exactly like GHC), failing the
@@ -443,6 +445,11 @@ class Job0119FlagNegativeTest(_unittest.TestCase):
         # -package, .cmm inputs, payload spellings, unevidenced
         # dumps, and the -haddock negation all still refuse -- even
         # beside newly-riding flags (no partial forwarding).
+        # Exact-token companion rides (087249ece; see
+        # test_pixel_ddump_json_triad.py); =payload stays refused.
+        self.assertIn("-ddump-json", self.adapter.compile_arguments(
+            ["--make", "-o", "prog", "Foo.hs", "-ddump-json",
+             "-ddump-rules"]))
         for argv in (["--make", "-o", "prog", "Foo.hs", "--backpack",
                       "-ddump-types"],
                      ["--make", "-o", "prog", "Foo.hs",
@@ -454,7 +461,7 @@ class Job0119FlagNegativeTest(_unittest.TestCase):
                      ["--make", "-o", "prog", "Foo.hs",
                       "-rtsopts=all", "-fhide-source-paths"],
                      ["--make", "-o", "prog", "Foo.hs",
-                      "-ddump-json", "-ddump-rules"],
+                      "-ddump-json=payload", "-ddump-rules"],
                      ["--make", "-o", "prog", "Foo.hs",
                       "-with-rtsopts=", "-ddump-types"],
                      ["--make", "-o", "prog", "Foo.hs", "-with-rtsopts"],

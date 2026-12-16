@@ -90,13 +90,16 @@ pairs admitted lint with the still-closed ``-package base``
 (``-package ghc`` rides since ``3e2a6a3c6`` -- see the w147
 pkgflags triad);
 ``simplCore:T18649`` pairs admitted ``-O`` with the still-closed
-``-ddump-json`` sibling (its exact ``-ddump-rules`` argv now
-forwards -- see the job-0119 triad); ``driver:json_warn`` pairs
+``-ddump-json=payload`` sibling (exact ``-ddump-json`` rides
+since ``087249ece`` -- see ``test_pixel_ddump_json_triad.py``; its
+exact ``-ddump-rules`` argv now forwards -- see the job-0119
+triad); ``driver:json_warn`` pairs
 admitted ``-Wunused-matches`` and the valid custom ``-Wx-partial``
 with the still-closed ``-Werror=x-dangerous`` payload
 (``-fdiagnostics-as-json`` rides since ``fe10140384``);
 ``json2`` pairs dumps (``-ddump-types``
-now rides beside the still-closed ``-ddump-json``) with the
+now rides beside the still-closed ``-ddump-json=payload``; exact
+``-ddump-json`` rides since ``087249ece``) with the
 admitted name;
 ``typecheck:refinement_hole_fits`` pairs the admitted hole-fit
 toggles with the closed ``=``-payload; ``driver:T9050`` pairs
@@ -438,10 +441,12 @@ class Batch4NegativeTest(unittest.TestCase):
             ["-c", "T23864.hs", "-O", "-dcore-lint",
              "-package", "base", "-Wno-gadt-mono-local-binds"],
             # simplCore:T18649: admitted -O/-Wno- name beside the
-            # still-closed -ddump-json sibling (T18649's exact
+            # still-closed -ddump-json=payload sibling (exact
+            # -ddump-json rides since 087249ece -- see
+            # test_pixel_ddump_json_triad.py; T18649's exact
             # -ddump-rules argv now forwards -- see the job-0119
-            # triad -- so this leg uses the still-closed dump).
-            ["-c", "T18649.hs", "-O", "-ddump-json",
+            # triad -- so this leg uses the payload form).
+            ["-c", "T18649.hs", "-O", "-ddump-json=payload",
              "-Wno-simplifiable-class-constraints"],
             # driver:json_warn: admitted -Wunused-matches and
             # valid custom -Wx-partial (riding since 3e2a6a3c6)
@@ -450,9 +455,11 @@ class Batch4NegativeTest(unittest.TestCase):
             # since fe10140384, so neither old anchor refuses).
             ["-c", "M.hs", "-O0", "-Werror=x-dangerous",
              "-Wunused-matches", "-Wx-partial"],
-            # driver:json2: closed dumps beside admitted name.
-            ["-c", "M.hs", "-O0", "-ddump-types", "-ddump-json",
-             "-Wno-unsupported-llvm-version"],
+            # driver:json2: closed dumps beside admitted name
+            # (exact -ddump-json rides since 087249ece, so this
+            # leg uses its =payload form; see the companions below).
+            ["-c", "M.hs", "-O0", "-ddump-types",
+             "-ddump-json=payload", "-Wno-unsupported-llvm-version"],
             # typecheck:refinement_hole_fits: admitted hole-fit
             # toggles beside the closed =-payload spelling.
             ["-c", "refinement_hole_fits.hs", "-O0",
@@ -470,6 +477,15 @@ class Batch4NegativeTest(unittest.TestCase):
             # below and the dedicated malformed-value leg after
             # this test).
         )
+        # Exact-token companions ride beside the same admitted
+        # siblings (087249ece; see test_pixel_ddump_json_triad.py).
+        for argv in (["-c", "T18649.hs", "-O", "-ddump-json",
+                      "-Wno-simplifiable-class-constraints"],
+                     ["-c", "M.hs", "-O0", "-ddump-types",
+                      "-ddump-json", "-Wno-unsupported-llvm-version"]):
+            with self.subTest(argv=argv):
+                self.assertIn("-ddump-json",
+                              self.adapter.compile_arguments(list(argv)))
         for argv in cases:
             with self.subTest(argv=argv):
                 with self.assertRaisesRegex(

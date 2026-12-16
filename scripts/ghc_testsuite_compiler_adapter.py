@@ -1805,8 +1805,7 @@ _DUMP_CONTROL_FLAGS = (
 # same way (ordinary ``make_ord_flag`` dumps in ``Session.hs`` the
 # pinned frontend validates loudly): ``-ddump-exitify`` (three rows)
 # and ``-ddump-dmdanal`` (three rows).
-# Still-unevidenced or multi-pin dumps (``-ddump-json`` -- pinned
-# closed by two -- ``-ddump-worker-wrapper``,
+# Still-unevidenced dumps (``-ddump-worker-wrapper``,
 # ``-ddump-dmd-signatures``, ``-ddump-cpr-signatures``,
 # ``-ddump-spec-constr``, ``-ddump-cse`` and ``-ddump-stg-from-core``
 # singletons stay refused for future batches) stay refused. The
@@ -1832,15 +1831,26 @@ _UNBOUNDED_DUMP_FLAGS = (
 # typecheck traces. Traces ride the same budget as the riding
 # dumps above: the pipeline forwards stage output verbatim and
 # refuses loudly past the output cap, so no trace is ever silently
-# truncated. ``-ddump-json`` stays refused beside them: pinned
-# Session.hs registers it via ``make_dep_flag`` (deprecated in
-# favour of the riding ``-fdiagnostics-as-json``), so verbatim
-# forwarding would add the pinned deprecation warning to stderr
-# the recorded goldens do not carry.
+# truncated. ``-ddump-json`` rides separately (see Note
+# [Adapter -ddump-json legacy dump] below): its goldens do carry
+# the pinned deprecation warning, in the legacy JSON stream.
 _FLAGS8_DUMP_FLAGS = (
     "-ddump-full-laziness", "-ddump-float-in", "-ddump-liberate-case",
     "-ddump-static-argument-transformation",
     "-ddump-rn-trace", "-ddump-if-trace", "-ddump-tc-trace",
+)
+
+# Note [Adapter -ddump-json legacy dump]
+# Pinned Session.hs registers ``-ddump-json`` via ``make_dep_flag``
+# (``setDumpFlag Opt_D_dump_json``), deprecated in favour of
+# ``-fdiagnostics-as-json``.  Forwarding is verbatim, never
+# translated: both upstream goldens (``driver:json2``,
+# ``driver:json_dump``) carry the deprecation warning as their
+# first line in the legacy JSON stream, so the pinned frontend
+# must emit it itself.  Exact token only; glued/payload and
+# ``-fno-`` spellings refuse below.
+_JSON_DUMP_FLAGS = (
+    "-ddump-json",
 )
 
 # C-source lane marker: upstream ``testlib.simple_build`` appends
@@ -3662,6 +3672,12 @@ def compile_arguments(argv: list[str],
             # See Note [Adapter flags8 simplifier dumps and traces]:
             # exact dump/trace spellings; the pinned frontend
             # validates each loudly.
+            forwarded.append(arg)
+        elif arg in _JSON_DUMP_FLAGS:
+            # See Note [Adapter -ddump-json legacy dump]: exact
+            # legacy token, verbatim (never translated); the
+            # pinned frontend emits its deprecation warning and
+            # JSON stream itself.
             forwarded.append(arg)
         elif arg in _NO_HS_MAIN_FLAGS:
             no_hs_main_seen = True

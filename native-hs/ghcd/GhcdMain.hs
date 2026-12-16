@@ -2596,7 +2596,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
               || a `elem` [ "-fdicts-strict", "-fspec-constr", "-flate-dmd-anal"
                           , "-funbox-small-strict-fields"
                           , "-haddock", "-ddump-parsed"
-                          , "-ddump-types"
+                          , "-ddump-types", "-ddump-json"
                           , "-ddump-deriv", "-ddump-dmdanal", "-ddump-ds"
                           , "-ddump-exitify", "-ddump-parsed-ast", "-ddump-prep"
                           , "-ddump-rn", "-ddump-rn-ast", "-ddump-rule-firings"

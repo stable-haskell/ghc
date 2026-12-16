@@ -234,7 +234,7 @@ _FRONTEND_F = frozenset({
     "-fdicts-strict", "-fspec-constr", "-flate-dmd-anal",
     "-funbox-small-strict-fields",
     "-haddock", "-ddump-parsed",
-    "-ddump-types",
+    "-ddump-types", "-ddump-json",
     "-ddump-deriv", "-ddump-dmdanal", "-ddump-ds",
     "-ddump-exitify", "-ddump-parsed-ast", "-ddump-prep",
     "-ddump-rn", "-ddump-rn-ast", "-ddump-rule-firings",
@@ -329,7 +329,8 @@ _FRONTEND_F = frozenset({
     # Flags8 spellings the adapter forwards, exact only.
     # -fomit-yields/-fwrite-if-simplified-core (both polarities)
     # are inert on this backend and stay refused; -ddump-json
-    # stays refused (deprecated make_dep_flag).
+    # (deprecated make_dep_flag) rides verbatim in _FRONTEND_F
+    # above: its goldens carry the pinned deprecation warning.
     "-ffloat-in", "-fno-float-in",
     "-fliberate-case", "-fno-liberate-case",
     "-fstatic-argument-transformation",

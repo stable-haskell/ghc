@@ -462,13 +462,15 @@ class AdapterFlagNegativeTest(unittest.TestCase):
         # '-ddump-spec', '-ddump-to-file', '-haddock',
         # '-fhide-source-paths' and '-with-rtsopts' the same way, so
         # those left this list too; '-ddump-tc-trace' stays as the
-        # still-closed sibling dump.)
+        # still-closed sibling dump. Exact '-ddump-json' rides
+        # since 087249ece (see test_pixel_ddump_json_triad.py), so
+        # only its '=payload' form stays in this list.)
         adapter = _adapter()
         for argv in (["--make", "-o", "prog", "-dcore-lint=yes", "Foo.hs"],
                      ["--make", "-o", "prog", "-dstg-lint=1", "Foo.hs"],
                      ["--make", "-o", "prog", "-dcmm-lint-all", "Foo.hs"],
                      ["--make", "-o", "prog", "-dasm-lint", "Foo.hs"],
-                     ["--make", "-o", "prog", "-ddump-json",
+                     ["--make", "-o", "prog", "-ddump-json=payload",
                       "Foo.hs"]):
             with self.subTest(argv=argv):
                 with self.assertRaises(adapter.AdapterError):
@@ -488,6 +490,12 @@ class AdapterFlagNegativeTest(unittest.TestCase):
             with self.subTest(argv=argv):
                 forwarded = adapter.compile_arguments(argv)
                 self.assertIn("Foo.hs", forwarded)
+        # Exact -ddump-json rides since 087249ece (see
+        # test_pixel_ddump_json_triad.py); the spelling-variants
+        # leg above keeps only its =payload form refused.
+        forwarded = adapter.compile_arguments(
+            ["--make", "-o", "prog", "-ddump-json", "Foo.hs"])
+        self.assertIn("-ddump-json", forwarded)
 
     def test_structural_profile_still_strict(self):
         # Negative malformed: the plain-link profile stays strict

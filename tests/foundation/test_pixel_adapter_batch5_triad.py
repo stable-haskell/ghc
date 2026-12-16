@@ -84,10 +84,12 @@ grammar, ``-ddump-simpl`` combines with the suppression flags, the
 present, and the mega-combine of old and new shapes forwards.
 
 Negative (-) legs: mixed admitted+refused invocations still refuse
-(new flags beside closed ``-M`` / ``-ddump-json`` /
-``--backpack``; ``-ddump-rules`` now rides -- see the job-0119
-triad -- so that leg uses the still-closed ``-ddump-json``
-sibling); ``-M``, ``.cmm``+``-no-hs-main``+``-outputdir``
+(new flags beside closed ``-M`` / ``-ddump-json=payload`` /
+``--backpack``; exact ``-ddump-json`` rides since ``087249ece`` --
+see ``test_pixel_ddump_json_triad.py`` -- and ``-ddump-rules``
+now rides -- see the job-0119 triad -- so that leg uses the
+still-closed ``-ddump-json=payload`` sibling); ``-M``,
+``.cmm``+``-no-hs-main``+``-outputdir``
 (T9050 shape), ``--backpack``+``-outputdir``, bare ``-i``,
 ``-ignore-dot-ghci``, unevidenced dumps, neighbor payloads and
 unknown flags refuse; sourceless ``-c`` / ``--make`` with new flags
@@ -435,11 +437,13 @@ class Batch5NegativeTest(unittest.TestCase):
             ["--make", "-o", "M", "M", "-O0", "-no-hs-main",
              "--backpack", "-outputdir", "M.out"],
             # New -i dir beside closed unevidenced dump.
-            ["-c", "M.hs", "-O0", "-iT17045", "-ddump-json"],
+            ["-c", "M.hs", "-O0", "-iT17045", "-ddump-json=payload"],
             # New -ddump-simpl beside the still-closed
-            # -ddump-json sibling (-ddump-rules now rides -- see
-            # the job-0119 triad).
-            ["-c", "M.hs", "-O0", "-ddump-simpl", "-ddump-json"],
+            # -ddump-json=payload sibling (exact -ddump-json rides
+            # since 087249ece -- see test_pixel_ddump_json_triad.py;
+            # -ddump-rules now rides -- see the job-0119 triad).
+            ["-c", "M.hs", "-O0", "-ddump-simpl",
+             "-ddump-json=payload"],
             # New rendering spellings beside closed payload.
             ["-c", "M.hs", "-O0", "-fshow-warning-groups",
              "-Werror=x-dangerous"],
@@ -447,6 +451,14 @@ class Batch5NegativeTest(unittest.TestCase):
             ["--make", "-o", "M", "M", "-dcore-lint",
              "-fno-dump-with-ways", "-Werror=compat", "-M"],
         )
+        # Exact-token companions ride beside the same admitted
+        # siblings (087249ece; see test_pixel_ddump_json_triad.py).
+        for argv in (["-c", "M.hs", "-O0", "-iT17045", "-ddump-json"],
+                     ["-c", "M.hs", "-O0", "-ddump-simpl",
+                      "-ddump-json"]):
+            with self.subTest(argv=argv):
+                self.assertIn("-ddump-json",
+                              self.adapter.compile_arguments(list(argv)))
         for argv in cases:
             with self.subTest(argv=argv):
                 with self.assertRaisesRegex(

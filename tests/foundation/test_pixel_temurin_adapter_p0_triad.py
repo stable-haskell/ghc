@@ -308,11 +308,19 @@ class MalformedForeignRefusalTest(unittest.TestCase):
         # refused list; the remaining unlisted shapes still refuse.
         base = ["--make", "-o", "out", "Main.hs"]
         for bad in ("-Wfoo", "-dppr-cols=abc",
-                    "-ddump-json", "-fexternal-interpreter",
+                    "-ddump-json=payload", "-fexternal-interpreter",
                     "-package", "-package-db", "-ignore-dot-ghci"):
             argv = base + [bad] if bad != "-package" else base + [bad, "base"]
             with self.assertRaises(adapter.AdapterError, msg=bad):
                 adapter.compile_arguments(argv)
+
+    def test_adapter_forwards_exact_ddump_json(self):
+        # Exact -ddump-json rides since 087249ece (see
+        # test_pixel_ddump_json_triad.py); the tuple above keeps
+        # only its =payload form refused.
+        forwarded = adapter.compile_arguments(
+            ["--make", "-o", "out", "Main.hs", "-ddump-json"])
+        self.assertIn("-ddump-json", forwarded)
 
     def test_adapter_refuses_structural_misuse(self):
         with self.assertRaises(adapter.AdapterError):
