@@ -194,6 +194,16 @@ the input directory itself is refused. Within a home-unit file, a bare
 add directories in order. The compiler also accepts `-hidden-module M`
 on compile-only builds.
 
+Use `-working-dir src -iincl Main.hs` to compile `src/Main.hs` with
+`src/incl` on the search path. GHC searches `src` first unless you reset
+the path. The process stays in the test directory.
+
+For a sequence of one-shot `-c` commands in the same Pixel test, compile
+dependencies first. The driver checks the private GHC interfaces and
+their matching serialized modules before reuse. Explicit `--make`
+loads the module graph. Add `-no-link` to compile a graph containing
+`Main` without publishing an executable.
+
 ### Read ghc-ng artifact expectations
 
 To see the reviewed JVM artifact for each native size measurement alongside
