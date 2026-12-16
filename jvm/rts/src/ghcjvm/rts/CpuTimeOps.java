@@ -13,11 +13,18 @@ import java.util.Optional;
  *
  * <p>Primary source is {@link ProcessHandle.Info#totalCpuDuration()}
  * (pure JDK, process-wide CPU time). Where the platform cannot supply
- * it, the current thread's CPU time ({@link ThreadMXBean}) is the
- * fallback; where neither exists the leg answers {@code -1} (fail
+ * it, the sum of every thread's CPU time ({@link ThreadMXBean}) is
+ * the fallback — also process-wide. (An earlier revision fell back
+ * to the <em>current thread's</em> CPU time, which silently changed
+ * the measured quantity with the calling Java thread: scheduler
+ * thread switches between a start/end pair then inflated or
+ * inverted {@code getCPUTime} differences, the CPUTime001 shape.)
+ * Where neither source exists the leg answers {@code -1} (fail
  * closed) instead of fabricating a timestamp from the monotonic
  * wall clock. Answers are clamped to be non-decreasing within the
  * process, mirroring {@code CLOCK_PROCESS_CPUTIME_ID} readings.
+ * Picosecond conversion saturates at {@code Long.MAX_VALUE} instead
+ * of wrapping negative (process CPU time is unbounded).
  */
 public final class CpuTimeOps {
   private CpuTimeOps() {}
@@ -30,20 +37,13 @@ public final class CpuTimeOps {
     try {
       Optional<Duration> d = ProcessHandle.current().info().totalCpuDuration();
       if (d.isPresent()) {
-        v = d.get().toNanos();
+        v = durationToNanosSaturating(d.get());
       }
     } catch (RuntimeException e) {
       v = -1L;
     }
     if (v < 0L) {
-      try {
-        ThreadMXBean mx = ManagementFactory.getThreadMXBean();
-        if (mx.isCurrentThreadCpuTimeSupported()) {
-          v = mx.getCurrentThreadCpuTime();
-        }
-      } catch (RuntimeException e) {
-        v = -1L;
-      }
+      v = sumThreadCpuNanos();
     }
     if (v < 0L) {
       return -1L;
@@ -54,10 +54,88 @@ public final class CpuTimeOps {
     return lastNanos;
   }
 
+  /**
+   * Saturating {@link Duration#toNanos()}: {@code Duration.toNanos}
+   * throws {@link ArithmeticException} past {@code Long.MAX_VALUE}
+   * ns, which previously demoted a huge process CPU time to the
+   * fallback tier (a much smaller, unrelated quantity). Negative
+   * durations map to the {@code -1} unavailable sentinel.
+   */
+  static long durationToNanosSaturating(Duration d) {
+    if (d.isNegative()) {
+      return -1L;
+    }
+    try {
+      return Math.addExact(
+          Math.multiplyExact(d.getSeconds(), 1_000_000_000L), d.getNano());
+    } catch (ArithmeticException e) {
+      return Long.MAX_VALUE;
+    }
+  }
+
+  /**
+   * Process CPU time as the saturating sum of every thread's CPU
+   * time (threads with no reading yet contribute nothing). Returns
+   * {@code -1} when thread CPU time is unsupported or no thread
+   * yielded a reading.
+   */
+  static long sumThreadCpuNanos() {
+    try {
+      ThreadMXBean mx = ManagementFactory.getThreadMXBean();
+      if (!mx.isThreadCpuTimeSupported()) {
+        return -1L;
+      }
+      long sum = -1L;
+      for (long id : mx.getAllThreadIds()) {
+        long t = mx.getThreadCpuTime(id);
+        if (t < 0L) {
+          continue;
+        }
+        sum = sum < 0L ? t
+            : (Long.MAX_VALUE - sum < t ? Long.MAX_VALUE : sum + t);
+      }
+      return sum;
+    } catch (RuntimeException e) {
+      return -1L;
+    }
+  }
+
+  /**
+   * Nanoseconds to picoseconds, saturating at {@code Long.MAX_VALUE}
+   * (never wrapping negative); {@code -1} stays {@code -1}.
+   */
+  static long nanosToPicos(long ns) {
+    if (ns < 0L) {
+      return -1L;
+    }
+    return ns > Long.MAX_VALUE / 1000L ? Long.MAX_VALUE : ns * 1000L;
+  }
+
   /** Process CPU time in picoseconds (the {@code getCPUTime} unit). */
   public static long cpuTimePicos() {
-    long ns = cpuTimeNanos();
-    return ns < 0L ? -1L : ns * 1000L;
+    return nanosToPicos(cpuTimeNanos());
+  }
+
+  /**
+   * {@code getCPUTimePrecision} in picoseconds: pinned
+   * {@code System.CPUTime.Posix.RUsage} computes
+   * {@code round ((1e12::Integer) % clk_tck)} (Haskell {@code round}
+   * is half-to-even) over the {@link #clockTicks()} tick rate.
+   * Refuses loudly when the tick rate cannot be obtained
+   * ({@code clk_tck <= 0}) instead of dividing by it.
+   */
+  public static long cpuTimePrecisionPicos() {
+    long ticks = clockTicks();
+    if (ticks <= 0L) {
+      throw new IllegalStateException(
+          "REFUSED: CpuTimeOps.cpuTimePrecisionPicos with clk_tck=" + ticks);
+    }
+    long q = 1_000_000_000_000L / ticks;
+    long r = 1_000_000_000_000L % ticks;
+    if (r > ticks - r || (r == ticks - r && (q & 1L) != 0L)) {
+      q++;
+    }
+    return q;
   }
 
   // ---- clk_tck / getrusage FFM legs (pinned RUsage.hsc ABI) ----
