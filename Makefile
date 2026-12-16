@@ -5782,6 +5782,16 @@ rts-migration-executing-repro-check: ## Run MigrationExecutingRepro old-API witn
 rts-aligned-pinned-bytearray-check: ## Run AlignedPinnedByteArrayCheck D-008 alignment regression against prebuilt RTS/test artifacts (no rebuild here; one batched rts-test-build after admission, then focused runs)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.AlignedPinnedByteArrayCheck </dev/null
 
+.PHONY: rts-bytearray-shrink-race-check rts-bytearray-shrink-tail-check rts-bytearray-write-int64-aligned-check
+rts-bytearray-shrink-race-check: ## Race byte array shrinking against concurrent writers (prebuilt RTS tests)
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ByteArrayShrinkRaceCheck </dev/null
+
+rts-bytearray-shrink-tail-check: ## Check byte array shrink-tail zeroing and alias behavior (prebuilt RTS tests)
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ByteArrayShrinkTailCheck </dev/null
+
+rts-bytearray-write-int64-aligned-check: ## Check aligned and unaligned Int64 byte array stores (prebuilt RTS tests)
+	@ulimit -t 60 && timeout -k 5 120 java --enable-native-access=ALL-UNNAMED -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.ByteArrayWriteInt64AlignedCheck </dev/null
+
 .PHONY: rts-catchretry-async-abort-check
 rts-catchretry-async-abort-check: ## Check nested orElse async-abort read retention and nested UPDATE recovery (prebuilt RTS/test artifacts; no implicit rebuild)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.CatchRetryAsyncAbortBoundaryCheck </dev/null

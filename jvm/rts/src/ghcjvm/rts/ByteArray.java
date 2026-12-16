@@ -1535,6 +1535,19 @@ public final class ByteArray {
         if (sharedPin().nativeOwner != null) {
           refuseIfLiftedIntersect("writeInt64", i, 8);
         }
+        // word30: aligned full-word lane. bounds(i, 8) above proves
+        // i+8 <= logical length <= capacity, so words[i >>> 3] exists and
+        // covers exactly [i, i+8) -- the same bytes the aligned segment
+        // lane below stores (HEAP_WORDS_LE makes the element's bytes the
+        // little-endian lane; the segment aliases this same array).
+        // A plain full-element store is not a read-modify-write, so no
+        // byte outside [i, i+8) can be clobbered, and under this monitor
+        // the store happens-before every later locked access exactly as
+        // the segment store did. Unaligned lanes keep the segment store.
+        if ((i & 7) == 0) {
+          words[i >>> 3] = v;
+          return;
+        }
         // W13-fix: exact-width 64-bit lane store, never a words[] RMW that
         // could clobber a concurrent fast-path byte in an adjacent word.
         VH_I64_PLAIN.set(heapView(), (long) i, v);
@@ -2982,11 +2995,31 @@ public final class ByteArray {
     }
   }
 
-  private void shrinkLocked(int newLogical) {
-    mutate();
-    refuseIfLiftedCells("shrinkByteArray#");
-    if (newLogical < 0 || newLogical > lengthOwner.inlineLength) {
-      throw coldShrink(newLogical, lengthOwner.inlineLength);
+  /**
+   * Note [Shrink tail zero without segment materialization]: a shrink tail
+   * on an array whose heap segment was never materialized (both {@code
+   * heapEnvelope} and {@code heapView} still null, e.g. a {@link
+   * #wrapWords} bignum trim) pays a first {@code MemorySegment.ofArray} plus
+   * slice wrapper per short-lived instance only to zero bytes through the
+   * segment. When additionally no pin view is live ({@code
+   * !usePinViewLocked()}) the {@code words[]} array is canonical, so on a
+   * little-endian host the same bytes can be zeroed directly in {@code
+   * words[]} under the caller's existing Pin monitor / seq bracket (see
+   * {@link #shrink(int)} / {@link #resize(int)}: epoch drained before the
+   * monitor is taken, so no fast store can land after the zero). Any doubt
+   * -- segment already exposed, pin view live, non-LE host -- falls back to
+   * the general segment fill plus native-view zero, unchanged. Bytes at or
+   * above {@code capacity} (the preserved padding in the final partial
+   * word) are never touched. Requires the shared Pin monitor.
+   */
+  private void zeroShrinkTailLocked(int newLogical) {
+    if (newLogical >= capacity) {
+      return;
+    }
+    if (HEAP_WORDS_LE && heapView == null && heapEnvelope == null
+        && !usePinViewLocked()) {
+      zeroWordsRangeLocked(newLogical, capacity);
+      return;
     }
     heapView().asSlice(newLogical, capacity - newLogical).fill((byte) 0);
     if (usePinViewLocked()) {
@@ -2995,6 +3028,75 @@ public final class ByteArray {
         sharedPin().nativeView.put(i, (byte) 0);
       }
     }
+  }
+
+  /**
+   * Zeroes {@code words[]} bytes {@code [from, to)} in place (little-endian
+   * bit lanes, matching {@link #HEAP_WORDS_LE}). Whole words strictly inside
+   * the range are stored as zero; the at most two partial edge words are
+   * masked byte-exactly, preserving bytes outside {@code [from, to)} --
+   * including padding bytes at or above {@code capacity} in the final
+   * partial word. Requires the shared Pin monitor and {@code !usePinViewLocked()}.
+   *
+   * <p>Note [Shrink tail word mask overflow]: the final word of a capacity
+   * in {@code [2147483641, Integer.MAX_VALUE]} starts at or above
+   * {@code Integer.MAX_VALUE - 7}, so an {@code int} {@code wordStart + 8}
+   * wraps negative -- spuriously satisfying a {@code <= to} whole-word
+   * guard (zeroing the padding lane) and collapsing the partial-word
+   * {@code hi} bound below {@code lo} (silently clearing nothing). All
+   * endpoint arithmetic therefore goes through {@link
+   * #shrinkTailWordZeroMask} in {@code long}.
+   */
+  private void zeroWordsRangeLocked(int from, int to) {
+    int firstWord = from >>> 3;
+    int lastWord = (to - 1) >>> 3;
+    for (int wi = firstWord; wi <= lastWord; wi++) {
+      long zeroMask = shrinkTailWordZeroMask(from, to, wi);
+      if (zeroMask == -1L) {
+        words[wi] = 0L;
+      } else if (zeroMask != 0L) {
+        words[wi] &= ~zeroMask;
+      }
+    }
+  }
+
+  /**
+   * Bytes of word {@code wordIndex} lying in {@code [from, to)} as a
+   * little-endian {@code long} clear mask ({@code -1L} for a whole word,
+   * {@code 0L} for a disjoint word). Endpoints are computed in {@code
+   * long} so capacities near {@code Integer.MAX_VALUE} cannot wrap (see
+   * Note [Shrink tail word mask overflow]). Pure and package-private so
+   * the high-range boundary can be regression-tested arithmetically
+   * without allocating a near-2GiB array.
+   *
+   * @throws IllegalArgumentException if {@code from < 0}, {@code to < from},
+   *     or {@code wordIndex < 0}
+   */
+  static long shrinkTailWordZeroMask(int from, int to, int wordIndex) {
+    if (from < 0 || to < from || wordIndex < 0) {
+      throw new IllegalArgumentException(
+          "shrinkTailWordZeroMask from=" + from + " to=" + to + " wordIndex=" + wordIndex);
+    }
+    long wordStart = ((long) wordIndex) << 3;
+    long lo = Math.max((long) from, wordStart);
+    long hi = Math.min((long) to, wordStart + 8L);
+    if (hi <= lo) {
+      return 0L;
+    }
+    int loOff = (int) (lo - wordStart);
+    int hiOff = (int) (hi - wordStart);
+    long mask = -1L >>> ((8 - hiOff) << 3);
+    return mask & (-1L << (loOff << 3));
+  }
+
+  private void shrinkLocked(int newLogical) {
+    mutate();
+    refuseIfLiftedCells("shrinkByteArray#");
+    if (newLogical < 0 || newLogical > lengthOwner.inlineLength) {
+      throw coldShrink(newLogical, lengthOwner.inlineLength);
+    }
+    // See Note [Shrink tail zero without segment materialization].
+    zeroShrinkTailLocked(newLogical);
     lengthOwner.inlineLength = newLogical;
   }
 
@@ -3048,13 +3150,8 @@ public final class ByteArray {
     }
     if (newLogical <= capacity) {
       if (newLogical < lengthOwner.inlineLength) {
-        heapView().asSlice(newLogical, capacity - newLogical).fill((byte) 0);
-        if (usePinViewLocked()) {
-          int end = Math.min(sharedPin().nativeView.capacity(), sharedPin().nativeView.limit());
-          for (int i = newLogical; i < end; i++) {
-            sharedPin().nativeView.put(i, (byte) 0);
-          }
-        }
+        // See Note [Shrink tail zero without segment materialization].
+        zeroShrinkTailLocked(newLogical);
       }
       // TB-3: pin() sized the native view to the (possibly shrunk) logical
       // length; in-place grow must enlarge capacity/limit or absolute R/W
@@ -4268,9 +4365,12 @@ public final class ByteArray {
    * int/long lanes through raw-bit conversion, preserving NaN payloads
    * exactly like the little-endian VarHandles. Reads never mutate, so the
    * {@code words[]} bit lanes stay race-clean next to exact-width segment
-   * stores. (W13-fix: heap <em>stores</em> never use whole-word RMW lanes;
-   * every heap-backed store goes through an exact-width {@link #heapView()}
-   * lane, so disjoint bytes in one word cannot clobber each other.)
+   * stores. (W13-fix: heap <em>stores</em> never use sub-word whole-word RMW
+   * lanes; every heap-backed store goes through an exact-width {@link
+   * #heapView()} lane, so disjoint bytes in one word cannot clobber each
+   * other. Sole exception: the aligned 64-bit full-element store in
+   * {@code writeInt64Slow}, which covers its whole word and read-modifies
+   * nothing.)
    */
   private static short load16Heap(long[] words, int i) {
     int wi = i >>> 3;
