@@ -22,7 +22,11 @@
 --   value call with no binding, a supplied-but-unused binding, and
 --   a binding naming an existing table row, transfer family or
 --   special RTS family (@fork@, @sigsuspend@, @sin@, @sqrt@,
---   @forkProcess@, @createAdjustor@) all refuse fail-closed.
+--   @forkProcess@, @createAdjustor@), and a @putchar@ binding on
+--   either the value or the void grammar (the registered
+--   @LibcStdioOps.putchar@ builtin is reserved in both), all
+--   refuse fail-closed, while the same shapes under an ordinary
+--   non-builtin symbol still pass.
 --
 -- Run standalone:
 -- ghc --make -inative-hs/mstg -inative-hs/driver -inative-hs/jstg -inative-hs/codegen JvmProductionCheckedResult76Check.hs
@@ -166,6 +170,16 @@ mixedBinding = CheckedCBinding sha0 "add_mixed"
   (sigOf ["int8", "uint16", "int32"] "uint32") ["int8", "uint16", "int32"]
 oldVoidBinding = CheckedCBinding sha0 "old_add"
   (sigOf ["int8", "int32"] "void") ["int8", "int32"]
+putcharValueBinding, putcharVoidBinding, emitCharValueBinding
+  , emitCharVoidBinding :: CheckedCBinding
+putcharValueBinding = CheckedCBinding sha0 "putchar"
+  (sigOf ["int8"] "int8") ["int8"]
+putcharVoidBinding = CheckedCBinding sha0 "putchar"
+  (sigOf ["int8"] "void") ["int8"]
+emitCharValueBinding = CheckedCBinding sha0 "emit_char"
+  (sigOf ["int8"] "int8") ["int8"]
+emitCharVoidBinding = CheckedCBinding sha0 "emit_char"
+  (sigOf ["int8"] "void") ["int8"]
 valueDesc :: String
 valueDesc =
   "(Lghcjvm/rts/Fiber;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[J)I"
@@ -292,6 +306,27 @@ main = do
     (runChecked (int8Binding { ccbSymbol = "createAdjustor" })
       (mkTail (fs "ccall" "safe" "createAdjustor")
         (litArgs "int8" 10 ++ [rwArg]) ["int8"] [])) "refusing checked path"
+  -- (-) regression: the registered @putchar@ builtin (see Note
+  -- [putchar via LibcStdioOps]) is reserved from both checked
+  -- grammars. Before the fix a companion naming @putchar@ was
+  -- accepted on the value path (safe terminal transfer) and on
+  -- the void path (synchronous checked call), preempting the
+  -- dedicated @LibcStdioOps.putchar@ family. The identical
+  -- shapes under an ordinary non-builtin symbol still pass.
+  expectLeft "value-putchar-collision"
+    (runChecked putcharValueBinding (mkTail (fs "ccall" "safe" "putchar")
+      [lit "int8" "65", rwArg] ["int8"] [])) "existing RTS builtin"
+  expectLeft "void-putchar-collision"
+    (runChecked putcharVoidBinding (mkCase (fs "ccall" "unsafe" "putchar")
+      [lit "int8" "65", rwArg] [] [])) "existing RTS builtin"
+  expectCall "value-nonbuiltin-sameshape"
+    (runChecked emitCharValueBinding (mkTail (fs "ccall" "safe" "emit_char")
+      [lit "int8" "65", rwArg] ["int8"] []))
+    (valueNeedles emitCharValueBinding) [voidDesc]
+  expectCall "void-nonbuiltin-sameshape"
+    (runChecked emitCharVoidBinding (mkCase (fs "ccall" "unsafe" "emit_char")
+      [lit "int8" "65", rwArg] [] []))
+    ["invokeCheckedC", voidDesc] ["invokeCheckedCValueSafe"]
   expectLeft "value-symbol-mismatch"
     (runChecked int8Binding (mkTail (fs "ccall" "safe" "add_all_word8")
       (litArgs "word8" 10 ++ [rwArg]) ["word8"] [])) ""

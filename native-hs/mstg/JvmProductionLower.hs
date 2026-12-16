@@ -16793,8 +16793,14 @@ foreignCallTable = foreignBoundThreads ++ foreignUnixExec ++ foreignUnixDirs ++ 
          ++ foreignMemory ++ foreignText ++ foreignTerminal ++ foreignPaths
          ++ foreignConstants ++ foreignMisc ++ foreignStatExtras ++ foreignSeek ++ foreignPoll
 
+-- 'putcharLabels' is reserved here ahead of the closed table: the
+-- putchar family is dispatched from 'lowerRtsCall' ahead of the
+-- generic table (see Note [putchar via LibcStdioOps]), so both
+-- checked-C guards (value and void) reject a binding naming it
+-- instead of letting a companion preempt the registered builtin.
 foreignTableSymbols :: [String]
-foreignTableSymbols = [sym | RtsCall _ _ sym _ _ _ _ <- foreignCallTable]
+foreignTableSymbols = putcharLabels
+  ++ [sym | RtsCall _ _ sym _ _ _ _ <- foreignCallTable]
 
 -- Note [Checked C value calls are safe terminal transfers]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -17011,6 +17017,83 @@ ccMathLabels :: [String]
 ccMathLabels =
   ["sin", "sqrt", "cos", "pow", "tan", "sinf", "cosf", "tanf", "sqrtf"]
 
+-- | The bare label of the putchar family (see Note [putchar via
+-- LibcStdioOps]). This one list is the label recognition for the
+-- 'lowerRtsCall' putchar clause, the 'putcharCall' shape check and
+-- 'foreignTableSymbols' (hence both checked-C guards), so the
+-- reservation can never drift from the dispatch name.
+putcharLabels :: [String]
+putcharLabels = ["putchar"]
+
+-- Note [putchar via LibcStdioOps]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly @ccall unsafe static "putchar"@ (a function) with
+-- physical result reps @["int32"]@ and exactly one operand behind
+-- the erased state token. The operand must positively carry the
+-- signed 8-bit lane: a variable whose recorded formal rep is
+-- exactly @int8@ (@CChar@ on the selected native profile), or a
+-- number literal typed exactly @int8@ and in canonical signed
+-- range (-128..127, via 'wordLitValue'). The @["int32"]@ result is
+-- @CInt@. Emission is the operand on the long lane plus
+-- @ghcjvm.rts.LibcStdioOps.putchar@ @(J)I@, then @i2l@: the
+-- preexisting RTS leg revalidates the signed-char range, refuses
+-- without the selected native profile, promotes to C @int@, and
+-- returns the full C result including EOF (-1) unchanged. Every
+-- other convention, safety, label shape, result rep, arity, state
+-- token, or operand lane (including an unrecorded variable) refuses
+-- here with no fall-through; no other signature is guessed. The
+-- label is reserved through 'putcharLabels' in
+-- 'foreignTableSymbols', so a checked-C binding naming @putchar@
+-- refuses on both the value and void checked paths rather than
+-- preempting this family.
+putcharCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+            -> GenM [COp]
+putcharCall ctx env op args reps = do
+  checkShape
+  checkResultReps
+  case reverse args of
+    token : [operand] | primStateToken env token -> do
+      checkOperand operand
+      operandOps <- lowerWArg ctx env operand
+      pure (operandOps
+        ++ [ CInvokeStatic "ghcjvm/rts/LibcStdioOps" "putchar" "(J)I"
+           , CI2L ])
+    token : _ | primStateToken env token -> refuseGen
+      ("putchar ccall arity: want 1 operand behind the state token, saw "
+        ++ show (length args - 1))
+    _ -> refuseGen "putchar ccall missing state token"
+  where
+    label = case op of
+      MForeignStatic _ _ lab _ -> lab
+      _ -> ""
+    checkShape = case op of
+      MForeignStatic "ccall" "unsafe" lab True
+        | lab `elem` putcharLabels -> pure ()
+      MForeignStatic conv safety lab isFn -> refuseGen
+        ("putchar ccall " ++ lab ++ " shape "
+          ++ show (conv, safety, isFn)
+          ++ ": want ccall unsafe static function \"putchar\"")
+      _ -> refuseGen "putchar ccall: not a static foreign call"
+    checkResultReps
+      | map repSpelling reps == ["int32"] = pure ()
+      | otherwise = refuseGen ("putchar ccall " ++ label
+          ++ " result reps " ++ show (map repSpelling reps)
+          ++ ": want [int32]")
+    checkOperand arg = case arg of
+      MVarArg v -> case lookup (locKey v) (leFormalReps env) of
+        Just "int8" -> pure ()
+        Just actual -> refuseGen ("putchar ccall " ++ label
+          ++ " operand variable rep " ++ actual ++ ": want int8")
+        Nothing -> refuseGen ("putchar ccall " ++ label
+          ++ " operand variable rep unrecorded: want int8")
+      MLitArg (NumberLit "int8" raw) -> do
+        _ <- liftEither (wordLitValue "int8" raw)
+        pure ()
+      MLitArg (NumberLit typ _) -> refuseGen ("putchar ccall " ++ label
+        ++ " operand literal type " ++ typ ++ ": want int8")
+      MLitArg _ -> refuseGen ("putchar ccall " ++ label
+        ++ " operand is not an int8 carrier: want int8")
+
 ccMathCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
            -> GenM [COp]
 ccMathCall ctx env op args reps = do
@@ -17121,6 +17204,19 @@ lowerRtsCall ctx env op args reps
 -- family ahead of the generic table. A label named by a
 -- checked-C binding is
 -- excluded here and keeps the generic clause's checked handling.
+-- See Note [putchar via LibcStdioOps]: the exact bare @putchar@
+-- label routes to its dedicated family ahead of the generic
+-- table, so an unrecorded or wrong-width operand can never be
+-- guessed onto the lane. A label named by a checked-C binding
+-- keeps the generic clause's checked handling, which refuses it
+-- through the 'foreignTableSymbols' reservation of
+-- 'putcharLabels' on both the value and void checked paths.
+lowerRtsCall ctx env op@(MForeignStatic _ _ label _) args reps
+  | label `elem` putcharLabels
+  , not (case mcCheckedC ctx of
+           Just binding -> ccbSymbol binding == label
+           Nothing -> False)
+  = Just (putcharCall ctx env op args reps)
 lowerRtsCall ctx env op@(MForeignStatic _ _ label True) args reps
   | label `elem` ccMathLabels
   , not (case mcCheckedC ctx of
