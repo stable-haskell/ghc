@@ -76,6 +76,14 @@ class Bkp212UnitTest(unittest.TestCase):
         self.assertIn('"-XUnboxedTuples"', block)
         self.assertIn('"-XUnliftedDatatypes"', block)
         self.assertIn('"-XCApiFFI"', block)
+        # Pinned flag tokens (bkp46 -O, T20396 dump header) join the
+        # concrete door only, each as one exact token: bare -O is
+        # pinned opt level 1, the dump tokens set pinned dump /
+        # suppress flags. No -O<n> or other -d* spelling is admitted.
+        for tok in ('"-O"', '"-ddump-simpl"', '"-dsuppress-all"',
+                    '"-dsuppress-uniques"'):
+            with self.subTest(token=tok):
+                self.assertEqual(block.count(tok), 1, tok)
         ext = src.split("backpackConcreteAllowedExtensions =", 1)[1].split("]", 1)[0]
         self.assertIn("LangExt.MagicHash", ext)
         self.assertIn("LangExt.UnboxedTuples", ext)
@@ -137,15 +145,27 @@ class Bkp212UnitTest(unittest.TestCase):
             with self.subTest(door="typecheck-ext", bad=bad):
                 self.assertNotIn(bad, tc_ext)
         conc_block = src.split("backpackConcreteAllowedPragmaOptions =", 1)[1].split("]", 1)[0]
-        # The bkp46 -O / T20396 dump headers stay separately deferred:
-        # no broad pragma gate is opened for any of them. CApiFFI is
-        # concrete-only syntax (above); CLI -XCApiFFI stays denied.
+        # bkp46 -O / T20396 dump tokens are concrete-door only (the
+        # typecheck door admits none of them); near-miss spellings and
+        # unsafe flags stay refused on both doors. No broad pragma
+        # gate is opened. CApiFFI is concrete-only syntax (above);
+        # CLI -XCApiFFI stays denied.
         self.assertIn('"CApiFFI"', src.split("backpackDeniedExtensionNames =\n", 1)[1].split("]", 1)[0])
+        for bad in ('"-O"', '"-ddump-simpl"', '"-dsuppress-all"', '"-dsuppress-uniques"'):
+            with self.subTest(door="typecheck-flag", bad=bad):
+                self.assertNotIn(bad, tc_block)
         for bad in ('"-XUnboxedSums"', '"-XTemplateHaskell"', '"-XQuasiQuotes"',
                     '"-XCPP"', '"-fobject-code"', '"-fplugin"',
-                    '"-O"', '"-ddump-simpl"', '"-dsuppress-all"', '"-dsuppress-uniques"'):
+                    '"-O0"', '"-O1"', '"-O2"', '"-ddump-simpl-iterations"',
+                    '"-ddump-simpl-stats"', '"-ddump-stg"', '"-dsuppress-ticks"'):
             with self.subTest(door="concrete", bad=bad):
                 self.assertNotIn(bad, conc_block)
+        # The admitted flag tokens enable no extension: the concrete
+        # effective-extension list is unchanged, and the concrete
+        # session still runs the effective-defects gate on the
+        # header-applied flags before plugins / doBackpack (asserted
+        # in test_regression_concrete_session_uses_concrete_gates...).
+        self.assertNotIn("LangExt.Optimize", src)
         # Typecheck session keeps the shared (narrower) gates.
         seg = src.split("backpackSession ::", 1)[1]
         self.assertNotIn("backpackConcrete", seg)
@@ -212,6 +232,12 @@ class Bkp212LiveTest(unittest.TestCase):
             "options_plugin": "{-# OPTIONS_GHC -fplugin=Foo #-}\n" + base,
             "options_codegen": "{-# OPTIONS_GHC -fobject-code #-}\n" + base.replace(
                 "{-# LANGUAGE ConstraintKinds #-}\n", ""),
+            # Typecheck door keeps its narrower policy: the concrete
+            # door's pinned flag tokens refuse here, alone or mixed.
+            "options_o_typecheck_only": "{-# OPTIONS_GHC -O #-}\n" + base,
+            "options_dump_typecheck_only": (
+                "{-# OPTIONS_GHC -ddump-simpl -dsuppress-all"
+                " -dsuppress-uniques #-}\n" + base),
         }
         for name, text in cases.items():
             with self.subTest(name=name):
@@ -225,7 +251,9 @@ class Bkp212LiveTest(unittest.TestCase):
                      and Path(rep_poly_root(), "RepPolyBackpack2.bkp").is_file()
                      and Path(rep_poly_root(), "RepPolyBackpack5.bkp").is_file()
                      and Path(should_compile_root(), "bkp09.bkp").is_file()
-                     and Path(should_compile_root(), "bkp15.bkp").is_file(),
+                     and Path(should_compile_root(), "bkp15.bkp").is_file()
+                     and Path(should_compile_root(), "bkp46.bkp").is_file()
+                     and Path(should_compile_root(), "T20396.bkp").is_file(),
                      "requires installed ghc, its boot archive and upstream Backpack fixtures")
 class Bkp212ConcreteLiveTest(unittest.TestCase):
     def run_concrete(self, stem, recipe_text):
@@ -364,16 +392,50 @@ class Bkp212ConcreteLiveTest(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0, out)
                 self.assertIn("refuses foreign", out)
                 self.assertEqual(jars, [])
-    def test_live_concrete_negative_deferred_headers_still_refuse(self):
-        # Deferred separately, no broad pragma gate: bkp46's
-        # OPTIONS_GHC -O and T20396's dump options still refuse
-        # with no jars, exactly as before.
+    def test_live_concrete_regression_bkp46_t20396_exact_upstream(self):
+        # Failing-first: exact upstream bkp46 (OPTIONS_GHC -O) and
+        # T20396 (-ddump-simpl -dsuppress-all -dsuppress-uniques)
+        # refused "flag-bearing pragmas" on the concrete door. The
+        # pinned pipeline itself must emit T20396's Tidy Core dump;
+        # nothing is synthesized here.
+        for stem in ("bkp46", "T20396"):
+            with self.subTest(stem=stem):
+                text = Path(should_compile_root(), stem + ".bkp").read_text()
+                r, jars = self.run_concrete(stem, text)
+                out = r.stderr + r.stdout
+                self.assertEqual(r.returncode, 0, out)
+                self.assertNotIn("flag-bearing pragmas", out)
+                self.assertTrue(jars, out)
+                if stem == "T20396":
+                    self.assertIn("Tidy Core", out)
+                    self.assertIn("Result size of Tidy Core", out)
+                    self.assertIn("$trModule", out)
+                else:
+                    self.assertNotIn("Tidy Core", out)
+    def test_live_concrete_positive_each_flag_token_alone(self):
+        text = Path(rep_poly_root(), "RepPolyBackpack2.bkp").read_text()
+        for tok in ("-O", "-ddump-simpl", "-dsuppress-all", "-dsuppress-uniques"):
+            with self.subTest(token=tok):
+                r, jars = self.run_concrete(
+                    "RepPolyBackpack2", "{-# OPTIONS_GHC " + tok + " #-}\n" + text)
+                out = r.stderr + r.stdout
+                self.assertEqual(r.returncode, 0, out)
+                self.assertNotIn("flag-bearing pragmas", out)
+                self.assertTrue(jars, out)
+                if tok == "-ddump-simpl":
+                    self.assertIn("Tidy Core", out)
+    def test_live_concrete_negative_near_miss_and_mixed_headers_refuse(self):
+        # No broad pragma gate: near-miss spellings and any unsafe
+        # token mixed into an admitted one deny the entire list
+        # with no jars.
         text = Path(rep_poly_root(), "RepPolyBackpack2.bkp").read_text()
         cases = {
-            "options_o_deferred": "{-# OPTIONS_GHC -O #-}\n" + text,
-            "dump_options_deferred": (
-                "{-# OPTIONS_GHC -ddump-simpl -dsuppress-all"
-                " -dsuppress-uniques #-}\n" + text),
+            "options_o2": "{-# OPTIONS_GHC -O2 #-}\n" + text,
+            "options_o0": "{-# OPTIONS_GHC -O0 #-}\n" + text,
+            "dump_iterations": "{-# OPTIONS_GHC -ddump-simpl-iterations #-}\n" + text,
+            "mixed_o_plugin": "{-# OPTIONS_GHC -O -fplugin=Foo #-}\n" + text,
+            "mixed_dump_codegen": (
+                "{-# OPTIONS_GHC -ddump-simpl -fobject-code #-}\n" + text),
         }
         for name, recipe in cases.items():
             with self.subTest(name=name):

@@ -516,22 +516,38 @@ backpackAllowedPragmaOptions =
 -- @LangExt.CApiFFI@ itself; it remains a negation-only name for
 -- the CLI selection and remains absent from the typecheck door.
 --
--- Deferred, separately assessed (no broad pragma gate):
--- @bkp46@'s @OPTIONS_GHC -O@ (a non-@-X@ optimisation token,
--- already CLI-shaped on this door) and @T20396@'s dump options
--- (@-ddump-simpl@ etc., whose expected output is a simpl dump
--- this door does not plumb) are not admitted here; each needs
--- its own exact-token decision, not this gate.
+-- @bkp46@'s @OPTIONS_GHC -O@ and @T20396@'s dump header
+-- (@-ddump-simpl -dsuppress-all -dsuppress-uniques@) join the
+-- concrete door only, as exactly those four tokens (no broad
+-- pragma gate): bare @-O@ is pinned optimisation level 1
+-- (@-O0@\/@-O1@\/@-O2@ pragma spellings are not admitted; they
+-- remain CLI-shaped only), and the three @-d*@ tokens set pinned
+-- dump\/suppress flags. All four are pinned dynamic flags
+-- (@GHC.Driver.Session.flagsDynamic@, via
+-- 'parseDynamicFilePragma'), so @doBackpack@ reapplies them
+-- itself and the concrete session's @unhandled@ check still
+-- refuses anything the pinned parser does not handle; the
+-- @T20396@ simpl dump is the pinned tidier's own logger output
+-- on this code-generating door, never synthesized text. None of
+-- the four enables an extension, plugin, splice, preprocessor
+-- or tool setting, so 'backpackConcreteAllowedExtensions' and
+-- 'backpackConcreteEffectiveDefects' are unchanged and the
+-- effective-session gate above still runs on the
+-- header-applied flags. The typecheck-only door admits none of
+-- them, and the CLI vocabulary ('backpackCliExtensionFlag',
+-- GhcdMain's flag shapes) is unchanged.
 -- See Note [Backpack recipe pragma allowlist].
 -- See Note [Backpack effective session gate].
 
 -- | Concrete-door header tokens: the shared allowlist plus exactly
--- the approved syntax extensions.
+-- the approved syntax extensions and the four approved pinned
+-- flag tokens.
 -- See Note [Backpack concrete MagicHash and UnboxedTuples].
 backpackConcreteAllowedPragmaOptions :: [String]
 backpackConcreteAllowedPragmaOptions =
   backpackAllowedPragmaOptions
-  ++ ["-XMagicHash", "-XUnboxedTuples", "-XUnliftedDatatypes", "-XCApiFFI"]
+  ++ ["-XMagicHash", "-XUnboxedTuples", "-XUnliftedDatatypes", "-XCApiFFI",
+      "-O", "-ddump-simpl", "-dsuppress-all", "-dsuppress-uniques"]
 
 -- | Total exact-token gate over the flattened pinned-parser option
 -- list: admit only when every token is positively allowlisted
