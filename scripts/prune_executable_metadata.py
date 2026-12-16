@@ -81,6 +81,11 @@ def _canonical(value: Any) -> str:
         out = ['"']
         for char in value:
             code = ord(char)
+            if 0xD800 <= code <= 0xDFFF:
+                # Canonical UTF-8 has no lone surrogates (the Haskell
+                # compact size walk refuses them the same way); refuse
+                # here instead of crashing at encode time.
+                raise PruneError("JSON string contains a lone surrogate")
             if char == '"':
                 out.append('\\"')
             elif char == "\\":
@@ -104,6 +109,26 @@ def _canonical(value: Any) -> str:
     raise PruneError(f"unsupported canonical JSON value: {type(value).__name__}")
 
 
+def _exceeds_depth(value: Any) -> bool:
+    """True when container nesting passes the RTS/Haskell cap of 128
+    (``Json.MAX_MANIFEST_DEPTH``; scalars add no depth). Iterative so
+    adversarial nesting cannot exhaust the Python stack here."""
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            child_depth = depth + 1
+            if child_depth > 128:
+                return True
+            stack.extend((child, child_depth) for child in node.values())
+        elif isinstance(node, list):
+            child_depth = depth + 1
+            if child_depth > 128:
+                return True
+            stack.extend((child, child_depth) for child in node)
+    return False
+
+
 def _parse_canonical(raw: bytes, what: str) -> Any:
     try:
         text = raw.decode("utf-8", "strict")
@@ -113,8 +138,15 @@ def _parse_canonical(raw: bytes, what: str) -> Any:
             parse_float=lambda token: (_ for _ in ()).throw(PruneError(f"fractional number {token}")),
             parse_constant=lambda token: (_ for _ in ()).throw(PruneError(f"invalid number {token}")),
         )
-        rendered = _canonical(value)
+    except RecursionError as exc:
+        raise PruneError(f"{what}: invalid canonical JSON: nesting deeper than 128") from exc
     except (UnicodeError, json.JSONDecodeError, PruneError) as exc:
+        raise PruneError(f"{what}: invalid canonical JSON: {exc}") from exc
+    if _exceeds_depth(value):
+        raise PruneError(f"{what}: invalid canonical JSON: nesting deeper than 128")
+    try:
+        rendered = _canonical(value)
+    except (RecursionError, UnicodeError, PruneError) as exc:
         raise PruneError(f"{what}: invalid canonical JSON: {exc}") from exc
     if rendered.encode("utf-8") != raw:
         raise PruneError(f"{what}: JSON is not canonical")
