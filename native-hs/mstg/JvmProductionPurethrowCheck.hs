@@ -7,6 +7,10 @@
 --   refused as unsupported primop shapes, so every
 --   @GHC.Internal.Exception@\/@GHC.Internal.Err@ throw body and every
 --   @alloca@\/@ForeignPtr@ keep-alive body could not lower at all.
+--   Regression (T10481 capture shape): @raise# payload :: Int#@
+--   (node reps @["int"]@, reference-lane payload) in a
+--   @["lifted"]@-result closure tail ('ResR') was refused by strict
+--   result-shape equality although @raise#@ never returns a lane.
 -- * Positive: @raise#@ emits @Fiber.raiseUser@ and @keepAlive#@
 --   emits @KeepAlive.apply@ (the RTS rooting entry), at tail,
 --   single-word, and under a pushed multi continuation; an
@@ -90,6 +94,10 @@ main = do
   expectOk "tail-raise-lifted"
     (mkMod [b "e" ["lifted"] 0] ["lifted"] (raiseE [eA] ["lifted"]))
     raiseNeedles
+  -- (+) regression: T10481 shape, @["int"]@ raise# in a lifted tail.
+  expectOk "tail-raise-int-in-lifted"
+    (mkMod [b "e" ["lifted"] 0] ["lifted"] (raiseE [eA] ["int"]))
+    raiseNeedles
   expectOk "word-raise-scrutinee"
     (mkMod [b "e" ["lifted"] 0] ["int"]
       (MCase (raiseE [eA] ["int"]) (b "v" ["int"] 42) (MPrimAlt (MstgRep "int"))
@@ -116,6 +124,29 @@ main = do
     "reference argument is a word"
   expectLeft "raise-bad-reps"
     (mkMod [b "e" ["lifted"] 0] ["lifted"] (raiseE [eA] ["float"])) ""
+  -- (-) the narrow admission is exactly ["int"] into ResR: every
+  -- other mismatch, and malformed checked-transfer shapes, refuse.
+  expectLeft "raise-int-in-tuple"
+    (mkMod [b "e" ["lifted"] 0] ["int", "int"] (raiseE [eA] ["int"]))
+    "transfer result reps do not match"
+  expectLeft "raise-word-in-lifted"
+    (mkMod [b "e" ["lifted"] 0] ["lifted"] (raiseE [eA] ["word"]))
+    "transfer result reps do not match"
+  expectLeft "raise-bogus-reps"
+    (mkMod [b "e" ["lifted"] 0] ["lifted"] (raiseE [eA] ["bogus"]))
+    "raise# result reps"
+  expectLeft "raise-int-word-payload"
+    (mkMod [b "e" ["int"] 0] ["lifted"] (raiseE [eA] ["int"]))
+    "reference argument is a word"
+  expectLeft "raise-int-arity-0"
+    (mkMod [b "e" ["lifted"] 0] ["lifted"] (raiseE [] ["int"]))
+    "raise# arity"
+  expectLeft "raise-int-arity-2"
+    (mkMod [b "e" ["lifted"] 0] ["lifted"] (raiseE [eA, eA] ["int"]))
+    "raise# arity"
+  expectLeft "raise-int-multi-scrutinee"
+    (mkMod [b "e" ["lifted"] 0] ["int"] (multi (raiseE [eA] ["int"])))
+    "do not disambiguate"
   -- (-) malformed keepAlive# shapes refuse fail-closed.
   expectLeft "keepalive-arity-2"
     (mkMod stdKeep ["lifted"] (keepE [kA, sA] ["lifted"])) "keepAlive# arity"

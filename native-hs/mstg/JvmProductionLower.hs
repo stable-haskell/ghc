@@ -19876,6 +19876,32 @@ matchImportIdx ctx ident = go 0 (mcImports ctx)
 -- position, and any non-@retry#@ transfer in a
 -- 'ResTuple []' position (e.g. @atomically#@, which delivers its
 -- action result on @RETURN@), still refuse fail-closed.
+--
+-- Note [Word raise# in a reference tail is non-returning]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- @raise#@ diverges for every instantiation: its checked transfer
+-- (see 'lowerRaiseTransfer', run by the @MOp@ tail site before this
+-- predicate) validates exactly one reference-lane payload variable,
+-- requires the result reps to classify, then loads the payload,
+-- calls @Fiber.raiseUser@ and ends in @CIReturn@, so no result lane
+-- is ever delivered to a continuation. The pinned T10481 capture
+-- (@f x = raise# (toException x) :: Int#, inlined as the
+-- @[\"lifted\"]@-result @main_sat@ closure) spells the node reps
+-- @[\"int\"]@ -- the instantiated @Int#@ result -- while the closure
+-- tail plans 'ResR'; strict shape equality refused that module
+-- although nothing is produced on either lane branch. This
+-- predicate therefore admits exactly physical @[\"int\"]@ into
+-- 'ResR' for @raise#@, in addition to strict equality (which still
+-- admits @[\"int\"]@ into 'ResW' and @[\"lifted\"]@ into 'ResR').
+-- Every other pairing keeps strict equality and refuses
+-- fail-closed: any other word rep (@[\"float\"]@, @[\"word\"]@, ...)
+-- into 'ResR', @[\"int\"]@ into a tuple or forwarded shape,
+-- multi-lane or empty reps, and unclassifiable spellings (already
+-- refused by the transfer action). No lane conversion or cast is
+-- inserted: the emitted transfer ops are unchanged, and admission
+-- is reached only after the action's arity, payload and rep
+-- classification checks pass. The multi-scrutinee site keeps its
+-- own declared-rep agreement check untouched.
 stmTransferShapeOk :: MstgOp -> [String] -> ResShape -> Bool
 stmTransferShapeOk op phys res = case op of
   -- exitImmediately has a lifted (polymorphic) return type. Its terminal
@@ -19886,6 +19912,8 @@ stmTransferShapeOk op phys res = case op of
   MPrimOp "retry#" ->
     (phys == ["lifted"] || phys == ["unlifted"])
       && (res == ResR || res == ResTuple [])
+  -- See Note [Word raise# in a reference tail is non-returning].
+  MPrimOp "raise#" | phys == ["int"] && res == ResR -> True
   _ -> case resultShape phys of
     Right actual -> actual == res
     Left _ -> False
