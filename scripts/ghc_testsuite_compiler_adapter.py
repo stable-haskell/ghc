@@ -3408,6 +3408,24 @@ def compile_arguments(argv: list[str],
                 raise AdapterError('need one nonempty -o output path')
             output = argv[index]
             forwarded.extend([arg, output])
+        elif arg.startswith('-o') and len(arg) > 2 and arg[2] != '=' \
+                and not arg.startswith(('-odir', '-hidir', '-opt',
+                                        '-outputdir')) \
+                and _suffix_path_flag(arg) is None:
+            # Joined -o<path> spelling: production_argv admits it as
+            # the same one-output link trigger, so ride it whole
+            # under the pair form's validation (one nonempty,
+            # non-flag-like output; duplicates refuse) instead of
+            # refusing a shape the door supports -- including when
+            # it arrives via an expanded (nested) response file.
+            # The ``-o=`` spelling, suffix-path flags (-ohi/-osuf),
+            # and -odir/-hidir/-opt/-outputdir neighbours keep
+            # their existing lanes below.
+            if output is not None or arg[2:].startswith('-') \
+                    or any(c in arg[2:] for c in '\0\r\n'):
+                raise AdapterError('need one nonempty -o output path')
+            output = arg[2:]
+            forwarded.append(arg)
         elif arg in ('-O', '-O0', '-O1', '-O2'):
             # Note [Adapter bare -O alias]: bare -O is GHC's documented
             # -O1 alias (a driver should_compile row plus its 170
@@ -4740,9 +4758,11 @@ def compile_arguments(argv: list[str],
 # accepted here and stripped by :func:`_production_strip_inert`
 # before translation; every other lane keeps its pinned refusals.
 # ``-with-rtsopts`` strips only on compile-only shapes -- on a link
-# lane it changes the packaged program's RTS defaults, so it keeps
-# the fail-closed door refusal there. ``-working-dir`` is never
-# stripped (it changes source resolution).
+# lane it changes the packaged program's RTS defaults, so it rides
+# to ``production_argv``, which forwards it ``=``-joined on the
+# executable link lane only (see Note [Baked RTS options on the
+# link lane] there). ``-working-dir`` is never stripped (it
+# changes source resolution).
 # Backpack compile shapes (no ``-o``) elaborate through the real
 # pinned frontend on the production typecheck door only when
 # ``backpack_elaborate_lane`` injects the door's ``-fno-code``
@@ -4874,6 +4894,67 @@ def _unrecognised_warning_diag(argv, unknown):
                    for tok in diagnosed), error_on
 
 
+def _is_joined_output_token(token) -> bool:
+    """Whether ``token`` is production_argv's joined ``-o<name>`` spelling."""
+    return (isinstance(token, str) and len(token) > 2 and token[2] != "="
+            and token.startswith("-o")
+            and not token.startswith(("-odir", "-hidir", "-opt",
+                                      "-outputdir")))
+
+
+def _production_flag_positions(forwarded):
+    """Flag-position tokens of ``forwarded`` for link-shape classification.
+
+    Pair-flag operands (``_UNIT_PAIR_FLAGS`` / ``--entry``) and
+    ``+RTS`` bracket payload are hidden -- never flag positions --
+    exactly as ``production_argv`` scans them, so an operand spelled
+    like ``-o``/``-odir=``/``-c`` can neither trigger nor exclude a
+    link lane.  Response-file words reach here already expanded by
+    :func:`compile_arguments`, so nested ``@file`` flags classify by
+    their expanded tokens.
+    """
+    positions, index, in_rts = [], 0, False
+    while index < len(forwarded):
+        tok = forwarded[index]
+        if in_rts:
+            if tok == "-RTS":
+                in_rts = False
+            index += 1
+            continue
+        if tok == "+RTS":
+            in_rts = True
+            index += 1
+            continue
+        positions.append(tok)
+        index += 2 if tok in _UNIT_PAIR_FLAGS or tok == "--entry" else 1
+    return positions
+
+
+def _production_link_shape(forwarded) -> bool:
+    """Link test mirroring ``production_argv``'s ``link`` exactly.
+
+    Joined ``-o<name>`` triggers (``-o=`` refuses at the door and
+    never triggers); joined ``-odir<dir>`` excludes the ``--make``
+    auto-link lane exactly like its pair/``=`` spellings.
+    """
+    flags = _production_flag_positions(forwarded)
+
+    def _has(flag):
+        return any(t == flag or t.startswith(flag + "=") for t in flags)
+
+    auto_excluded = (
+        "-no-hs-main" in flags or _has("-this-unit-id")
+        or _has("-this-package-name") or _has("-reexported-module")
+        or _has("-hidden-module")
+        or any(t in ("-odir", "--odir", "--out-dir")
+               or t.startswith(("-odir=", "--odir=", "--out-dir="))
+               or (t.startswith("-odir") and len(t) > 5) for t in flags))
+    trigger = (any(t == "-o" or _is_joined_output_token(t) for t in flags)
+               or _has("-main-is") or _has("--entry"))
+    return "-c" not in flags and "-fno-code" not in flags \
+        and (trigger or ("--make" in flags and not auto_excluded))
+
+
 def _production_strip_inert(forwarded):
     """Drop JVM-inert tokens the production door refuses (W299 note).
 
@@ -4884,8 +4965,13 @@ def _production_strip_inert(forwarded):
     forwarded = list(forwarded)
     if "--backpack" in forwarded:
         return forwarded
-    link = "-o" in forwarded and "-c" not in forwarded \
-        and "-fno-code" not in forwarded
+    # Link-shape test mirrors ``production_argv``'s ``link``: an
+    # explicit ``-o``/``-main-is``/``--entry`` trigger, or the plain
+    # ``--make`` auto-link lane (no retained compile-only
+    # exclusions) -- never beside explicit ``-c``/``-fno-code``.
+    # Plain shapes without a trigger are the door's synthesized
+    # compile-only lane, so they strip like explicit ``-c``.
+    link = _production_link_shape(forwarded)
     out, index = [], 0
     while index < len(forwarded):
         tok = forwarded[index]
@@ -5219,8 +5305,12 @@ def restore_no_link_make(argv: list[str], forwarded: list[str]) -> list[str]:
         expanded = _expand_response_args(list(argv))
     except AdapterError:
         expanded = list(argv)
-    if ('--make' in expanded or '-unit' in forwarded) \
-            and '-c' not in forwarded and '-o' not in forwarded:
+    flags = _production_flag_positions(forwarded)
+    if ('--make' in _production_flag_positions(expanded)
+            or '-unit' in flags) \
+            and '-c' not in flags \
+            and not any(t == '-o' or _is_joined_output_token(t)
+                        for t in flags):
         return ['--make', *forwarded]
     return forwarded
 

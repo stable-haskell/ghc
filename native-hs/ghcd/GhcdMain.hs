@@ -285,7 +285,8 @@ import JvmEmitVerify (verifyClassesAgainst, verifyProductionAbiClasses)
 import JvmProductionLower (ArchiveTimer (..), CheckedCBinding, archiveTimingEvent, lowerProductionArchive, lowerProductionArchiveWith, lowerProductionArchiveWithCheckedC, lowerProductionArchiveWithTimed, lowerProductionArchiveWithTimedCheckedC, parseCheckedCBinding, productionHostClass, lowerProductionModule, prodClasses, productionJar)
 import JvmProductionBootIndex (readProductionBootIndex)
 import JvmProductionExecutable (packageProductionExecutableSnapshot,
-                               packageProductionExecutableSnapshotWithPrimBounds)
+                               packageProductionExecutableSnapshotWithPrimBounds,
+                               packageProductionExecutableSnapshotWithRtsOptions)
 import ExecutableJarAssembler (ExecutableJarSpec (..))
 import JvmProductionJarInputs (ProductionJarSnapshot (..), loadPinnedProductionJarSnapshot)
 import qualified LinkMetadata as LM
@@ -2291,10 +2292,12 @@ data CompileCfg = CompileCfg
   , ccTestsuiteAutoLink :: Bool
   , ccKeepHiFiles :: Bool
   , ccExplicitMake :: Bool
+  , ccWithRtsOpts :: Maybe String
+  , ccRtsOptsPolicy :: Maybe String
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False [] [] [] False Nothing False Nothing False Nothing False False True False
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False [] [] [] False Nothing False Nothing False Nothing False False True False Nothing Nothing
 
 -- | Public-interface retention. See Note [Keep-hi retention
 -- last-wins]: no-keep is honoured only on the explicit
@@ -2391,6 +2394,37 @@ dynamicTooArgRefusal a
 -- rather than forwarding a spelling the frontend silently ignores.
 supportedRtsoptsModes :: [String]
 supportedRtsoptsModes = ["none", "some", "ignore", "ignoreAll"]
+
+-- Note [Baked -with-rtsopts on the production link door]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned @Session.setRtsOpts@ is last-wins and stores the payload
+-- verbatim: the linked production doors therefore record the last
+-- @-with-rtsopts@ payload (pair or @=@ form) and the last explicit
+-- @-rtsopts@ policy (bare means @all@) without forwarding the payload
+-- to the frontend, and bake the pair through
+-- 'packageProductionExecutableSnapshotWithRtsOptions'. A payload
+-- alone defaults the policy to @some@; a policy alone bakes an empty
+-- payload. Neither present leaves packaging untouched. Payloads are
+-- never interpreted here (the RTS parses them at startup): the only
+-- checks are the wire grammar -- nonempty, at most 16384 bytes of
+-- horizontal tab or printable ASCII, and not blank. Compile-only,
+-- typecheck-only, Backpack and serialized doors never record a
+-- payload (see the gates in 'parseMakeOptsFor' and 'makeMain').
+validWithRtsOptsPayload :: String -> Bool
+validWithRtsOptsPayload v =
+  not (null v) && length v <= 16384
+  && all (\c -> c == '\t' || (c >= ' ' && c <= '~')) v
+  && not (null (words v))
+
+-- | The baked row for a linked production jar, or 'Nothing' when
+-- neither a payload nor an explicit policy was given.
+-- See Note [Baked -with-rtsopts on the production link door].
+bakedRtsOptions :: CompileCfg -> Maybe (String, String)
+bakedRtsOptions cfg = case (ccRtsOptsPolicy cfg, ccWithRtsOpts cfg) of
+  (Nothing, Nothing) -> Nothing
+  (Just p, Nothing) -> Just (p, "")
+  (Nothing, Just v) -> Just ("some", v)
+  (Just p, Just v) -> Just (p, v)
 
 #if __GLASGOW_HASKELL__ >= 914
 validWarningName :: String -> Bool
@@ -3178,6 +3212,15 @@ parseCompileOpts = go defaultCompileCfg []
         | validWorkingDir v ->
             go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ ["-working-dir", v]}) inputs more
         | otherwise -> Left ("unsupported -working-dir value: " ++ v)
+    -- See Note [Baked -with-rtsopts on the production link door]:
+    -- the payload is consumed verbatim (even dash-led) and recorded,
+    -- never forwarded; the direct door gates it to boot-app mode.
+    go cfg inputs ("-with-rtsopts" : rest) = case rest of
+      [] -> Left "missing argument to flag -with-rtsopts"
+      (v : more)
+        | validWithRtsOptsPayload v ->
+            go (cfg {ccWithRtsOpts = Just v}) inputs more
+        | otherwise -> Left ("unsupported -with-rtsopts value: " ++ v)
     go cfg inputs ("--boot-archive" : rest) = go (cfg {ccBootArchive = True}) inputs rest
     go cfg inputs ("--boot-jar" : rest) = case rest of
       [] -> Left "missing argument to flag --boot-jar"
@@ -3274,6 +3317,22 @@ parseCompileOpts = go defaultCompileCfg []
       | a == "-" || not ("-" `isPrefixOf` a) = go cfg (a : inputs) rest
       | Just dir <- stripPrefix "-i" a, not (null dir) =
           go (cfg {ccIncludeDirs = ccIncludeDirs cfg ++ [dir]}) inputs rest
+      -- See Note [Baked -with-rtsopts on the production link door]:
+      -- joined payload recorded verbatim; bare -rtsopts also records
+      -- the explicit all policy while riding the frontend as before.
+      -- Supported joined policies record here and are gated to the
+      -- boot-app door in 'targetCompileMain'; malformed policies
+      -- still ride 'frontendFlag' to GHC's own diagnostic.
+      | Just p <- stripPrefix "-rtsopts=" a, p `elem` supportedRtsoptsModes
+          = go (cfg {ccRtsOptsPolicy = Just p,
+                     ccFrontendFlags = ccFrontendFlags cfg ++ [a]}) inputs rest
+      | Just v <- stripPrefix "-with-rtsopts=" a
+          = if validWithRtsOptsPayload v
+              then go (cfg {ccWithRtsOpts = Just v}) inputs rest
+              else Left ("unsupported -with-rtsopts value: " ++ v)
+      | a == "-rtsopts"
+          = go (cfg {ccRtsOptsPolicy = Just "all",
+                     ccFrontendFlags = ccFrontendFlags cfg ++ [a]}) inputs rest
       | frontendFlag a = go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ [a]}) inputs rest
       | otherwise = Left ("unknown compile flag: " ++ a)
     needOpt _cfg _inputs flag [] _k = Left ("missing argument to flag " ++ flag)
@@ -4390,6 +4449,18 @@ targetCompileMain mroot raw = do
   -- the synthetic root inside the declaring module.
   when (ccMainIs cfg /= Nothing && not bootAppMode)
     (refuseBackend "-main-is needs --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), or --make --target=jvm --rts-abi=production --boot-jar PATH --entry main" >> exitFailure)
+  -- See Note [Baked -with-rtsopts on the production link door]: a
+  -- payload bakes only into a linked production executable jar.
+  when (ccWithRtsOpts cfg /= Nothing && not bootAppMode)
+    (refuseBackend "-with-rtsopts needs --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), or --make --target=jvm --rts-abi=production --boot-jar PATH --entry main" >> exitFailure)
+  -- Supported joined -rtsopts policies were admitted by the direct
+  -- parser only to bake on this door (bare -rtsopts stays inert on
+  -- library doors, malformed policies keep GHC's diagnostic there).
+  let joinedPolicy flag = case stripPrefix "-rtsopts=" flag of
+        Just mode -> mode `elem` supportedRtsoptsModes
+        Nothing -> False
+  when (not bootAppMode && any joinedPolicy (ccFrontendFlags cfg))
+    (refuseBackend "-rtsopts=<mode> needs --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), or --make --target=jvm --rts-abi=production --boot-jar PATH --entry main" >> exitFailure)
   -- See Note [Goal 0037 -this-unit-id home unit identity]: the direct
   -- door admits the home-unit identity only in --boot-archive library
   -- (compile-only, exactly the JVM target, no entry) mode; the app
@@ -4436,8 +4507,10 @@ targetCompileMain mroot raw = do
             let snap' = snap {pjsSpec = (pjsSpec snap)
                   {ejsEntryModuleName = mainIsDeclaringModule (ccMainIs cfg)}}
             -- See Note [Prim-bounds marker verdict].
-            packaged <- eitherOrRefuse (packageProductionExecutableSnapshotWithPrimBounds
-                                          (primBoundsVerdict (ccFrontendFlags cfg)) snap' modules appJar)
+            -- See Note [Baked -with-rtsopts on the production link door].
+            packaged <- eitherOrRefuse (packageProductionExecutableSnapshotWithRtsOptions
+                                          (primBoundsVerdict (ccFrontendFlags cfg))
+                                          (bakedRtsOptions cfg) snap' modules appJar)
             pure [TargetArtifact TargetJvmJar packaged m0]
           [] -> refuseBackend "--boot-jar: no input modules" >> exitFailure
         _other -> refuseBackend "--boot-jar app mode: missing boot index or executable spec" >> exitFailure
@@ -4716,6 +4789,11 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
             Left "byte-code mode has no JVM bytecode interpreter lane (use -fobject-code)"
         | mkCodeMode cfg == MkObjectCode && mkCompileOnly cfg ->
             Left "-fobject-code refuses compile-only output (executable link mode only)"
+        -- See Note [Baked -with-rtsopts on the production link door]:
+        -- a payload exists only on a linked executable; compile-only
+        -- output has no jar row to bake it into.
+        | mkCompileOnly cfg && ccWithRtsOpts (mkCfg cfg) /= Nothing ->
+            Left "-with-rtsopts needs a linked executable (compile-only --make -c takes no -with-rtsopts; use the --make link door)"
         | otherwise ->
             Right (cfg {mkDirsRev = reverse (mkDirsRev cfg)}, reverse inputs ++ rest)
     go cfg inputs [] = finish cfg inputs []
@@ -4757,6 +4835,19 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       | not typecheckOnly && arg `elem` ["-fbyte-code", "-fbyte-code-and-object-code"] =
           go (cfg {mkCodeMode = MkByteCode}) inputs rest
     go cfg inputs ("--" : rest) = finish cfg inputs rest
+    -- See Note [Baked -with-rtsopts on the production link door]:
+    -- pair form consumes exactly the next token verbatim (even
+    -- dash-led) on the real make door only; the typecheck-only door
+    -- keeps refusing it as an unknown flag. Compile-only gating is
+    -- the finish check above; non-production gating is in 'makeMain'.
+    go cfg inputs ("-with-rtsopts" : rest)
+      | typecheckOnly = Left "unknown make flag: -with-rtsopts"
+      | otherwise = case rest of
+          [] -> Left "missing argument to flag -with-rtsopts"
+          (v : more)
+            | validWithRtsOptsPayload v ->
+                go (cfg {mkCfg = (mkCfg cfg) {ccWithRtsOpts = Just v}}) inputs more
+            | otherwise -> Left ("unsupported -with-rtsopts value: " ++ v)
     go cfg inputs ("-package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {mkCfg = (mkCfg c) {ccPkgDbs = ccPkgDbs (mkCfg c) ++ [v]}})
     go cfg inputs ("--package-db" : rest) = needOpt cfg inputs "-package-db" rest (\v c -> c {mkCfg = (mkCfg c) {ccPkgDbs = ccPkgDbs (mkCfg c) ++ [v]}})
     go cfg inputs ("-package" : rest) = needOpt cfg inputs "-package" rest (\v c -> c {mkCfg = addPackage v (mkCfg c)})
@@ -4963,7 +5054,18 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       -- make door only (never the typecheck-only door); misspelt
       -- modes ride via frontendFlag below to GHC's diagnostic.
       | not typecheckOnly, Just p <- stripPrefix "-rtsopts=" a, p `elem` supportedRtsoptsModes
-          = go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
+          = go (cfg {mkCfg = (mkCfg cfg) {ccRtsOptsPolicy = Just p,
+                                          ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
+      -- See Note [Baked -with-rtsopts on the production link door]:
+      -- joined payload recorded verbatim (never forwarded); bare
+      -- -rtsopts records the explicit all policy and still rides.
+      | not typecheckOnly, Just v <- stripPrefix "-with-rtsopts=" a
+          = if validWithRtsOptsPayload v
+              then go (cfg {mkCfg = (mkCfg cfg) {ccWithRtsOpts = Just v}}) inputs rest
+              else Left ("unsupported -with-rtsopts value: " ++ v)
+      | not typecheckOnly, a == "-rtsopts"
+          = go (cfg {mkCfg = (mkCfg cfg) {ccRtsOptsPolicy = Just "all",
+                                          ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
       | frontendFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
       | otherwise = Left ("unknown make flag: " ++ a)
     needOpt _cfg _inputs flag [] _k = Left ("missing argument to flag " ++ flag)
@@ -5346,6 +5448,10 @@ makeMain mroot raw = do
   -- See Note [Goal 0037 -main-is production entry].
   when (ccMainIs cfg /= Nothing && not bootAppMode)
     (refuseBackend "-main-is needs --make --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), or --target=jvm --rts-abi=production --boot-jar PATH --entry main; library (-c/--boot-archive) modes take no -main-is" >> exitFailure)
+  -- See Note [Baked -with-rtsopts on the production link door]: a
+  -- payload bakes only into a linked production executable jar.
+  when (ccWithRtsOpts cfg /= Nothing && not bootAppMode)
+    (refuseBackend "-with-rtsopts needs --make --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), or --target=jvm --rts-abi=production --boot-jar PATH --entry main" >> exitFailure)
   -- See Note [Goal 0037 testsuite implicit executable output]: the
   -- trigger rides only on the actual boot-app lane it was generated
   -- for; the parser finish gate already pinned the no-output shape.
@@ -5535,6 +5641,11 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
           -- it must not fall through to compile-only publication.
           when (mkCodeMode mcfg == MkObjectCode)
             (refuseBackend "-fobject-code refuses the auto-link no-Main case (executable link mode only: no Main module in graph)" >> exitFailure)
+          -- See Note [Baked -with-rtsopts on the production link door]:
+          -- the no-Main case links no executable, so a payload would
+          -- be silently dropped; refuse it instead.
+          when (ccWithRtsOpts cfg /= Nothing)
+            (refuseBackend "-with-rtsopts refuses the auto-link no-Main case (no executable is linked)" >> exitFailure)
           ms <- case mBoot of
                   Just manifests -> pure manifests
                   Nothing -> refuseBackend "--testsuite-auto-link: --boot-jar index missing" >> exitFailure
@@ -5561,8 +5672,10 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
                 let snap' = snap {pjsSpec = (pjsSpec snap)
                       {ejsEntryModuleName = mainIsDeclaringModule (ccMainIs cfg)}}
                 -- See Note [Prim-bounds marker verdict].
-                packaged <- eitherOrRefuse (packageProductionExecutableSnapshotWithPrimBounds
-                                              (primBoundsVerdict (ccFrontendFlags cfg)) snap' modules appJar)
+                -- See Note [Baked -with-rtsopts on the production link door].
+                packaged <- eitherOrRefuse (packageProductionExecutableSnapshotWithRtsOptions
+                                              (primBoundsVerdict (ccFrontendFlags cfg))
+                                              (bakedRtsOptions cfg) snap' modules appJar)
                 pure [TargetArtifact TargetJvmJar packaged m0]
               [] -> refuseBackend "--boot-jar: no input modules" >> exitFailure
             _other -> refuseBackend "--boot-jar app mode: missing boot index or executable spec" >> exitFailure

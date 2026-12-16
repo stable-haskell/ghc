@@ -23,6 +23,14 @@ For direct compilation, use `"$compiler" --target=jvm -O1 -i"$work" -o
 limited target coverage. A successful stage 1 build does not establish
 self-hosting or production RTS compatibility.
 
+When linking a production JVM executable, use `-with-rtsopts="-G3 -A64k"`
+to supply defaults. Both the direct link and `--make` accept the flag.
+The last `-with-rtsopts` value and the last explicit `-rtsopts` policy
+win independently. A payload alone selects the `some` policy. Bare
+`-rtsopts` selects `all`. The JAR reads its defaults first, then processes
+`GHCRTS` and command-line RTS arguments according to the policy. The
+compiler rejects defaults on compile-only and serialized IR routes.
+
 The native session accepts the linked GHC library's flags. Select it
 with `-fasm` for native compilation, for example
 `"$compiler" -fasm -c "$work/Value.hs" -odir "$work" -hidir "$work"`.

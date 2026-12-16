@@ -113,6 +113,14 @@ beside ``-c``/``-fno-code`` it refuses here, exactly as GhcdMain's
 library doors refuse it where no synthetic root exists.  The
 operand is claimed as the flag value, never as a source root.
 
+``-with-rtsopts PAYLOAD`` (pair or ``=`` spelling, emitted
+``=``-joined) rides only on the executable link lane, verbatim in
+argv order beside the ``-rtsopts`` policy spellings (see Note
+[Baked RTS options on the link lane] in ``production_argv``):
+GhcdMain's real linked route bakes the last payload with the
+last policy into the executable JAR.  Compile-only argv refuses
+it here; the outer adapter strips it on those shapes instead.
+
 Implicit executable output on the link lane: GhcdMain's ``--make``
 link door routes a lone artifact with neither ``-o`` nor
 ``--out-dir``/``-odir`` to stdout, so an upstream ``multimod_compile``
@@ -1271,6 +1279,34 @@ def _rtsopts_mode_token(token: str) -> bool:
         and _RTSOPTS_MODE_RE.fullmatch(payload) is not None
 
 
+# Note [Baked RTS options on the link lane]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``-with-rtsopts`` (pinned ``HasArg setRtsOpts``, last-wins) names
+# the defaults baked into the produced executable; the matching
+# ``-rtsopts`` policy spellings above (bare means ``all``, joined
+# modes as admitted) ride in argv order beside it, also last-wins,
+# with ``some`` the pinned default when only a payload is named.
+# GhcdMain's real linked route encodes the pair as the GHCRTS1 row;
+# this door only forwards, ``=``-joined, on that lane and refuses
+# it on compile-only argv.  Payload grammar mirrors the wire row:
+# at most 16384 bytes of HT / ASCII 32..126, spaces preserved, a
+# nonempty payload never blank (empty alone is policy-only).
+_WITH_RTSOPTS_MAX = 16384
+
+
+def _with_rtsopts_payload(payload: object, token: str) -> str:
+    if not isinstance(payload, str):
+        raise _fail(payload, "-with-rtsopts value must be a string")
+    if len(payload) > _WITH_RTSOPTS_MAX:
+        raise _fail(token, "-with-rtsopts payload exceeds 16384 bytes")
+    if any(c != "\t" and not " " <= c <= "~" for c in payload):
+        raise _fail(token, "-with-rtsopts payload must be HT or ASCII "
+                    "32..126 (no control/non-ASCII smuggling)")
+    if payload and not payload.strip(" \t"):
+        raise _fail(token, "-with-rtsopts payload must not be blank")
+    return payload
+
+
 def _outside_rts_brackets(argv: list[object], needle: str) -> bool:
     """True when ``needle`` occurs outside any ``+RTS`` bracket.
 
@@ -1522,6 +1558,8 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     seen_working_dir = False
     working_dir = None
     seen_no_hs_main = False
+    seen_with_rtsopts = False
+    with_rtsopts_token = None
     explicit_main = False
     odir_seen = False
     hidir_seen = False
@@ -1982,6 +2020,26 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
             # misspelt joined modes preserve verbatim (the adapter
             # already lane-gated the valid ones); `all`/unsafe refuse.
             preserved.append(token)
+        elif token == "-with-rtsopts" \
+                or token.startswith("-with-rtsopts="):
+            # See Note [Baked RTS options on the link lane]: pair
+            # and =-joined spellings both emit joined, in argv
+            # order, repeats included (last-wins downstream); the
+            # pair claims the next token literally, flag-led or
+            # not, exactly like pinned HasArg.  The post-scan gate
+            # below refuses the flag off the executable link lane.
+            if with_rtsopts_token is None:
+                with_rtsopts_token = token
+            seen_with_rtsopts = True
+            if token == "-with-rtsopts":
+                index += 1
+                if index >= len(argv):
+                    raise _fail(token, "-with-rtsopts needs a value")
+                payload = _with_rtsopts_payload(argv[index], token)
+            else:
+                payload = _with_rtsopts_payload(
+                    token[len("-with-rtsopts="):], token)
+            preserved.append("-with-rtsopts=" + payload)
         elif _JOBS_RE.fullmatch(token) and token[2:] != "0":
             preserved.append(token)
         elif token == "-i":
@@ -2145,6 +2203,15 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
         raise _fail("-no-hs-main", "-no-hs-main needs compile-only "
                     "-c (link/entry and -fno-code argv take no "
                     "-no-hs-main)")
+    if seen_with_rtsopts and not link:
+        # See Note [Baked RTS options on the link lane]: baked
+        # defaults exist only inside a produced executable JAR, so
+        # compile-only argv (explicit or synthesized -c, -fno-code)
+        # refuses instead of silently losing the payload; the
+        # outer adapter strips the flag on those shapes first.
+        raise _fail(with_rtsopts_token, "-with-rtsopts needs the "
+                    "executable link lane (compile-only -c/-fno-code "
+                    "argv take no baked RTS defaults)")
     if compile_only and output is not None and len(sources) != 1:
         raise _fail(output, "-c -o needs exactly one source root")
     if rts_unclosed and (auto_link or (link and output is None

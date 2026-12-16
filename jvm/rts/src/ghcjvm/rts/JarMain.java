@@ -3,7 +3,9 @@ package ghcjvm.rts;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -24,12 +26,16 @@ import java.util.concurrent.Callable;
  * unset); (1) {@link Reexec#ensureGrants} (genuine exec
  * for {@code -Xrs} when the marker is absent; precedes ANY native
  * selection or process-lifetime pipe creation); (2) the single
- * central-directory scan ({@code Main.LazyJar.scan}); (3) {@link
- * NativeAssets#bindPackagedAssets} reusing that scan (selected packaged
- * assets only, no repository/Nix/tmp-build paths, no second jar probe);
- * (4) read and validate {@code META-INF/ghcjvm/entry.json} (schema 1, io
- * true, exact root identity + declaring module); (5) {@link
- * Main#runPackaged} with profile {@code native} and argv0 = jar path. A
+ * central-directory scan ({@code Main.LazyJar.scan}), then the RTS
+ * tiers in pinned order — launch properties, the baked in-JAR
+ * {@code META-INF/ghc-jvm-rts-options} marker (See Note [Baked RTS
+ * options marker]), {@code GHCRTS}, bracket-parsed argv — all over
+ * that one scan; (3) {@link NativeAssets#bindPackagedAssets} reusing
+ * that scan (selected packaged assets only, no repository/Nix/tmp-build
+ * paths, no second jar probe); (4) read and validate {@code
+ * META-INF/ghcjvm/entry.json} (schema 1, io true, exact root identity +
+ * declaring module); (5) {@link Main#runPackaged} with profile
+ * {@code native} and argv0 = jar path. A
  * SIGNAL outcome is delivered HERE at this true outer boundary (after
  * cleanup + unbind inside runIo), or faults loudly on a refused route.
  *
@@ -108,6 +114,161 @@ public final class JarMain {
     }
     System.setProperty(PRIM_BOUNDS_PROPERTY, "true");
     return 0;
+  }
+
+  /*
+   * Note [Baked RTS options marker]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * A link carrying `-with-rtsopts=<payload>` (the checked production
+   * route, `JvmProductionExecutable.packageProductionExecutableSnapshotWithRtsOptions`)
+   * bakes exactly one marker entry into the program JAR: three
+   * LF-terminated ASCII lines `GHCRTS1`, the driver's last-wins
+   * `-rtsopts` policy (`all`/`some`/`none`/`ignore`/`ignoreAll`), and the
+   * payload (at most 16384 bytes of HT or ASCII 32..126, spaces kept;
+   * empty means an explicit policy with no default options, a non-empty
+   * payload is never blank). Mirroring pinned `rts/RtsFlags.c`
+   * `setupRtsFlags`, the baked tier parses ALWAYS, before `GHCRTS` and
+   * before the command line, independent of the policy it encodes. The
+   * policy then locks (`RtsFlags.lockBakedPolicy`): neither a later
+   * `-rtsopts` argv/GHCRTS token nor `GHCRTS` itself can unlock or
+   * override it, so the baked defaults cannot be bypassed at runtime.
+   * A missing marker preserves the legacy launch-property/argv lane
+   * unchanged. Unsupported metadata (bad header/policy/shape/bytes)
+   * refuses fail-closed with `EXIT_LOAD`; a malformed baked SIZE gets
+   * the pinned startup diagnostic and exit 1 (see
+   * `RtsFlags.applyBakedPayload`). Duplicate entries already refuse in
+   * the single `LazyJar.scan`; the caller owns closing {@code lazy}.
+   */
+  /** Baked RTS-options resource, present on links with defaults or an explicit policy. */
+  static final String RTS_OPTIONS_RESOURCE = "META-INF/ghc-jvm-rts-options";
+
+  /** Pinned payload bound in bytes (payload line only, LF excluded). */
+  static final int RTS_OPTIONS_MAX_PAYLOAD_BYTES = 16384;
+
+  /** Print the malformed-marker refusal; callers map it to {@code EXIT_LOAD}. */
+  private static int refuseMalformedRtsOptions() {
+    System.err.println(
+        "ghc-jvm: REFUSED: malformed baked RTS options entry: " + RTS_OPTIONS_RESOURCE);
+    return Abi.EXIT_LOAD;
+  }
+
+  /** Index of {@code needle} in {@code raw} at or after {@code from}, or -1. */
+  private static int indexOfLf(byte[] raw, int from) {
+    for (int i = from; i < raw.length; i++) {
+      if (raw[i] == '\n') {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * Honour the in-JAR baked RTS-options marker over the already-scanned
+   * view (See Note [Baked RTS options marker]): {@code 0} to continue
+   * (marker absent — legacy behaviour untouched — or marker valid and
+   * applied, policy locked), {@code 1} for a pinned malformed-size
+   * diagnostic (already printed), {@link Abi#EXIT_LOAD} for unsupported
+   * metadata or a non-size baked-flag refusal. Runs after
+   * {@link RtsFlags#applyLaunchProperties()} and before
+   * {@link RtsFlags#applyEnv()} / argv parsing. The caller closes
+   * {@code lazy} on every path.
+   */
+  static int applyBakedRtsOptions(Main.LazyJar lazy, String appJarPath) {
+    if (!lazy.contains(RTS_OPTIONS_RESOURCE)) {
+      return 0;
+    }
+    byte[] raw;
+    try {
+      raw = lazy.fetch(RTS_OPTIONS_RESOURCE);
+    } catch (IOException e) {
+      System.err.println(
+          "ghc-jvm: REFUSED: baked RTS options unreadable: " + e.getMessage());
+      return Abi.EXIT_LOAD;
+    }
+    // GHCRTS1, ignoreAll (longest mode), and the three LF bytes.
+    if (raw.length > RTS_OPTIONS_MAX_PAYLOAD_BYTES + 19) {
+      return refuseMalformedRtsOptions();
+    }
+    int lf1 = indexOfLf(raw, 0);
+    int lf2 = lf1 < 0 ? -1 : indexOfLf(raw, lf1 + 1);
+    int lf3 = lf2 < 0 ? -1 : indexOfLf(raw, lf2 + 1);
+    // Exactly three LF-terminated lines and nothing after the third LF.
+    if (lf3 < 0 || lf3 != raw.length - 1) {
+      return refuseMalformedRtsOptions();
+    }
+    if (!"GHCRTS1".equals(new String(raw, 0, lf1, StandardCharsets.US_ASCII))) {
+      return refuseMalformedRtsOptions();
+    }
+    String policy = new String(raw, lf1 + 1, lf2 - lf1 - 1, StandardCharsets.US_ASCII);
+    RtsFlags.RtsoptsMode mode =
+        switch (policy) {
+          case "all" -> RtsFlags.RtsoptsMode.ALL;
+          case "some" -> RtsFlags.RtsoptsMode.SOME;
+          case "none" -> RtsFlags.RtsoptsMode.NONE;
+          case "ignore" -> RtsFlags.RtsoptsMode.IGNORE;
+          case "ignoreAll" -> RtsFlags.RtsoptsMode.IGNORE_ALL;
+          default -> null;
+        };
+    if (mode == null) {
+      return refuseMalformedRtsOptions();
+    }
+    int payloadStart = lf2 + 1;
+    int payloadLen = lf3 - payloadStart;
+    if (payloadLen > RTS_OPTIONS_MAX_PAYLOAD_BYTES) {
+      return refuseMalformedRtsOptions();
+    }
+    boolean blank = true;
+    for (int i = payloadStart; i < lf3; i++) {
+      int b = raw[i] & 0xFF;
+      if (b != '\t' && (b < 32 || b > 126)) {
+        return refuseMalformedRtsOptions();
+      }
+      if (b != ' ' && b != '\t') {
+        blank = false;
+      }
+    }
+    if (payloadLen > 0 && blank) {
+      return refuseMalformedRtsOptions();
+    }
+    String payload =
+        new String(raw, payloadStart, payloadLen, StandardCharsets.US_ASCII);
+    List<String> tokens = new ArrayList<>();
+    int i = 0;
+    while (i < payloadLen) {
+      while (i < payloadLen && (payload.charAt(i) == ' ' || payload.charAt(i) == '\t')) {
+        i++;
+      }
+      if (i >= payloadLen) {
+        break;
+      }
+      int start = i;
+      while (i < payloadLen && payload.charAt(i) != ' ' && payload.charAt(i) != '\t') {
+        i++;
+      }
+      tokens.add(payload.substring(start, i));
+    }
+    RtsFlags.lockBakedPolicy(mode);
+    try {
+      RtsFlags.applyBakedPayload(tokens);
+    } catch (IllegalStateException e) {
+      return startupFlagFailure(appJarPath, e);
+    }
+    return 0;
+  }
+
+  private static int startupFlagFailure(String appJarPath, IllegalStateException failure) {
+    if (failure instanceof RtsFlags.Disabled disabled) {
+      System.err.println(Main.jarBase(appJarPath) + ": " + disabled.diagnostic);
+      return 1;
+    }
+    if (failure instanceof RtsFlags.BadSize size
+        && size.diagnostic != null && RtsFlags.bakedPolicyLocked()) {
+      System.err.println(Main.jarBase(appJarPath) + ": " + size.diagnostic);
+      System.err.flush();
+      return 1;
+    }
+    System.err.println("ghc-jvm: " + failure.getMessage());
+    return Abi.EXIT_LOAD;
   }
 
   /**
@@ -525,29 +686,14 @@ public final class JarMain {
     }
     // (1c) stackLimit/allocLimitGrace were resolved in step (0) above,
     // before the re-exec, and flow into runPackaged below.
-    // (1d) RTS flags in pinned source order (w274-s3d): baked launch
-    // properties (-Dghcjvm.rts.*, the -with-rtsopts tier) first, then
-    // GHCRTS, then bracket-parse argv so only program args reach
-    // runPackaged. Previously env ran before properties (T12870g printed
-    // baked 3, not env 7) and raw +RTS tokens were captured as program
-    // args (T12870a/d, T2047, T14497-compact, rtsflags002 -B).
-    List<String> progArgs;
-    try {
-      RtsFlags.applyLaunchProperties();
-      RtsFlags.applyEnv();
-      progArgs = RtsFlags.parse(args);
-    } catch (IllegalStateException e) {
-      System.err.println("ghc-jvm: " + e.getMessage());
-      return Abi.EXIT_LOAD;
-    }
-    // (2) Single central-directory scan FIRST (before bind): ONE Wave 35C
-    // lazy jar view, so the archive opens exactly once. entry.json
-    // inflates through the same fetch path the linker uses, and
-    // runPackaged links from the same open view (no second scan, no eager
-    // 66 MB inflation). The view closes after the program returns;
-    // planning caches every byte it needs before the Haskell run starts.
-    // A scan refusal here and a bind refusal below are both loud
-    // EXIT_LOAD (scan wins by order when both would fail).
+    // (2) Single central-directory scan FIRST (before bind and before
+    // any RTS tier): ONE Wave 35C lazy jar view, so the archive opens
+    // exactly once. entry.json inflates through the same fetch path the
+    // linker uses, and runPackaged links from the same open view (no
+    // second scan, no eager 66 MB inflation). The view closes after the
+    // program returns; planning caches every byte it needs before the
+    // Haskell run starts. A scan refusal here and a bind refusal below
+    // are both loud EXIT_LOAD (scan wins by order when both would fail).
     // W281-s4d: absolutize once (scan + runPackaged share the string);
     // an already-absolute code-source path needs no absolutize copy.
     String appJarPath = appJar.isAbsolute() ? appJar.toString() : appJar.toAbsolutePath().toString();
@@ -560,6 +706,30 @@ public final class JarMain {
       return Abi.EXIT_LOAD;
     } finally {
       closeScope(jarScanPhase);
+    }
+    // (1d) RTS flags in pinned source order (w274-s3d, w94): launch
+    // properties (-Dghcjvm.rts.*) first, then the baked in-JAR marker
+    // (See Note [Baked RTS options marker]: payload always applies,
+    // policy locks against GHCRTS/argv bypass; absent marker leaves
+    // this lane legacy-identical), then GHCRTS, then bracket-parse argv
+    // so only program args reach runPackaged. Previously env ran before
+    // properties (T12870g printed baked 3, not env 7) and raw +RTS
+    // tokens were captured as program args (T12870a/d, T2047,
+    // T14497-compact, rtsflags002 -B). Every refusal here closes the
+    // scanned view before returning.
+    List<String> progArgs;
+    try {
+      RtsFlags.applyLaunchProperties();
+      int bakedStatus = applyBakedRtsOptions(lazy, appJarPath);
+      if (bakedStatus != 0) {
+        lazy.close();
+        return bakedStatus;
+      }
+      RtsFlags.applyEnvForProgram(Main.jarBase(appJarPath));
+      progArgs = RtsFlags.parse(args);
+    } catch (IllegalStateException e) {
+      lazy.close();
+      return startupFlagFailure(appJarPath, e);
     }
     // (2b) In-JAR prim-bounds marker (See Note [In-JAR prim-bounds
     // marker]): an exact marker arms `ghcjvm.checkPrimBounds` before any

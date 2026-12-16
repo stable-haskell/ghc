@@ -182,6 +182,7 @@ public final class RtsFlags {
   private static volatile long stkChunkBufferBytes;
   private static volatile long initialStkBytes;
   private static volatile long nurseryChunkBytes;
+  private static volatile long allocAreaBytes;
   private static volatile long largeAllocBytes;
   private static volatile long maxHeapGraceBytes;
   private static volatile long allocLimitGraceBytes;
@@ -213,6 +214,44 @@ public final class RtsFlags {
   enum RtsoptsMode { ALL, SOME, NONE, IGNORE, IGNORE_ALL }
 
   private static volatile RtsoptsMode rtsoptsMode = RtsoptsMode.ALL;
+
+  /**
+   * W94: a baked in-JAR policy (See Note [Baked RTS options marker] in
+   * {@link JarMain}) locks the mode: later {@code -rtsopts} argv/GHCRTS
+   * tokens outside brackets are ordinary program arguments. No runtime source can
+   * bypass the compiled-in policy. Unlocked (no marker) the legacy
+   * last-wins argv/launch-property assignment is unchanged.
+   */
+  private static volatile boolean bakedPolicyLocked;
+
+  /** Whether a baked in-JAR policy currently locks {@link #rtsoptsMode()}. */
+  static boolean bakedPolicyLocked() {
+    return bakedPolicyLocked;
+  }
+
+  /** Lock in the baked marker policy (already validated by the reader). */
+  static void lockBakedPolicy(RtsoptsMode mode) {
+    rtsoptsMode = mode;
+    bakedPolicyLocked = true;
+  }
+
+  /** Carry the exact value boundary determined by the flag parser.
+   * The launcher can report the pinned startup error for any tier
+   * without reparsing token prefixes or matching exception text. */
+  static final class BadSize extends IllegalStateException {
+    private static final long serialVersionUID = 1L;
+    final String diagnostic;
+
+    BadSize(String tok, String value) {
+      super("REFUSED: RtsFlags bad size in " + tok);
+      diagnostic = pinnedSizeDiagnostic(tok, value);
+    }
+
+    BadSize(String tok) {
+      super("REFUSED: RtsFlags bad size in " + tok);
+      diagnostic = allocRangeDiagnostic(tok);
+    }
+  }
 
   /** Current baked {@code -rtsopts} policy (see Note [W298 Rtsopts Policy]). */
   static RtsoptsMode rtsoptsMode() {
@@ -338,6 +377,7 @@ public final class RtsFlags {
   static long stkChunkBufferBytes() { return stkChunkBufferBytes; }
   static long initialStkBytes() { return initialStkBytes; }
   static long nurseryChunkBytes() { return nurseryChunkBytes; }
+  static long allocAreaBytes() { return allocAreaBytes; }
   static long largeAllocBytes() { return largeAllocBytes; }
   static long maxHeapGraceBytes() { return maxHeapGraceBytes; }
   static long addressSpaceBytes() { return addressSpaceBytes; }
@@ -362,6 +402,9 @@ public final class RtsFlags {
   static List<String> parse(List<String> args) {
     if (args == null) {
       throw new IllegalStateException("REFUSED: RtsFlags.parse with null args");
+    }
+    if (bakedPolicyLocked) {
+      return parseLinkedArgs(args);
     }
     List<String> prog = new ArrayList<>();
     boolean rtsMode = false;
@@ -449,6 +492,80 @@ public final class RtsFlags {
     return prog;
   }
 
+  /*
+   * Note [Linked program argument splitting]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * setupRtsFlags in pinned rts/RtsFlags.c first partitions argv, then
+   * calls procRtsOpts on the collected words. Empty brackets do not
+   * require permission. Neither -rtsopts nor --rts-flag is a switch of
+   * a linked program. Those belong to the legacy launcher alone.
+   * ignore skips argv splitting but still consumes GHCRTS. ignoreAll
+   * suppresses both tiers. Neither suppresses the baked defaults.
+   */
+  private static List<String> parseLinkedArgs(List<String> args) {
+    List<String> program = new ArrayList<>();
+    List<String> options = new ArrayList<>();
+    boolean done = rtsoptsMode == RtsoptsMode.IGNORE || rtsoptsMode == RtsoptsMode.IGNORE_ALL;
+    boolean inRts = false;
+    for (String arg : args) {
+      if (arg == null) {
+        throw refuse("null program argument");
+      }
+      if (done) {
+        program.add(arg);
+      } else if (arg.equals("--RTS") || arg.equals("--")) {
+        done = true;
+        if (arg.equals("--")) {
+          program.add(arg);
+        }
+      } else if (arg.equals("+RTS") || arg.equals("-RTS")) {
+        inRts = arg.equals("+RTS");
+      } else {
+        (inRts ? options : program).add(arg);
+      }
+    }
+    applyLinkedOptions(options);
+    return program;
+  }
+
+  static final class Disabled extends IllegalStateException {
+    private static final long serialVersionUID = 1L;
+    final String diagnostic;
+
+    Disabled(String reason) {
+      super("REFUSED: RtsFlags " + reason);
+      diagnostic = reason + " Link with -rtsopts to enable them.";
+    }
+  }
+
+  private static void applyLinkedOptions(List<String> options) {
+    if (options.isEmpty()) {
+      return;
+    }
+    if (rtsoptsMode == RtsoptsMode.NONE) {
+      throw new Disabled("RTS options are disabled.");
+    }
+    if (rtsoptsMode == RtsoptsMode.SOME) {
+      // A conservative subset of OPTION_SAFE. In particular output
+      // filenames on the statistics flags require full permission.
+      for (String option : options) {
+        switch (option) {
+          case "-T", "-S", "-s", "-t", "-N" -> { }
+          default -> {
+            if (!option.startsWith("-N")) {
+              throw new Disabled("Most RTS options are disabled.");
+            }
+            if (parseCapabilities(option.substring(2), option)
+                > Runtime.getRuntime().availableProcessors()) {
+              throw new Disabled("Using large values for -N is not allowed by default.");
+            }
+          }
+        }
+      }
+    }
+    applyBakedPayload(options);
+  }
+
   /**
    * Applies the whitespace-split {@code GHCRTS} environment value (bracket
    * markers are not expected there; a {@code +RTS}/{@code -RTS} token is
@@ -457,22 +574,40 @@ public final class RtsFlags {
    * so command-line flags override the environment, as pinned.
    */
   static void applyEnv() {
+    applyEnvForProgram("ghc-jvm");
+  }
+
+  static void applyEnvForProgram(String program) {
     if (envApplied) {
       return;
     }
-    // W298: GHCRTS is a runtime RTS-flag source, so the ignore modes
-    // skip it entirely (pinned GHC: -rtsopts=ignore/ignoreAll ignore
-    // GHCRTS; the baked tier still applies, T12870h).
-    if (rtsoptsMode == RtsoptsMode.IGNORE || rtsoptsMode == RtsoptsMode.IGNORE_ALL) {
-      envApplied = true;
-      return;
+    // Only the legacy launcher suppresses GHCRTS in both ignore modes.
+    if (rtsoptsMode != RtsoptsMode.IGNORE_ALL
+        && (bakedPolicyLocked || rtsoptsMode != RtsoptsMode.IGNORE)) {
+      applyEnvironment(System.getenv("GHCRTS"), program);
     }
-    applyEnv(System.getenv("GHCRTS"));
     envApplied = true;
   }
 
   /** Test seam for {@link #applyEnv()}: applies one raw env value. */
   static void applyEnv(String ghcrts) {
+    applyEnvironment(ghcrts, "ghc-jvm");
+  }
+
+  private static void applyEnvironment(String ghcrts, String program) {
+    if (bakedPolicyLocked) {
+      if (ghcrts == null || rtsoptsMode == RtsoptsMode.IGNORE_ALL) {
+        return;
+      }
+      if (rtsoptsMode == RtsoptsMode.NONE) {
+        System.err.println(program
+            + ": Warning: Ignoring GHCRTS variable as RTS options are disabled.\n"
+            + "         Link with -rtsopts to enable them.");
+      } else if (!ghcrts.isBlank()) {
+        applyLinkedOptions(List.of(ghcrts.trim().split("\\s+")));
+      }
+      return;
+    }
     if (ghcrts == null || ghcrts.isBlank()) {
       return;
     }
@@ -545,6 +680,124 @@ public final class RtsFlags {
     launchPropertiesApplied = true;
   }
 
+  /** Pinned setupRtsFlags applies defaults with RtsOptsAll, regardless
+   * of the policy controlling GHCRTS and subsequent command-line flags. */
+  static void applyBakedPayload(List<String> tokens) {
+    for (int i = 0; i < tokens.size(); i++) {
+      String tok = tokens.get(i);
+      if (tok.equals("-po")) {
+        if (++i >= tokens.size() || tokens.get(i).isEmpty()) {
+          throw refuse("-po needs a non-empty file");
+        }
+        profOutput = tokens.get(i);
+      } else {
+        applyFlag(tok);
+      }
+    }
+  }
+
+  /** End of the decimal prefix accepted by the pinned size parser. */
+  private static int numberEnd(String s) {
+    int i = 0;
+    int len = s.length();
+    if (i < len && (s.charAt(i) == '+' || s.charAt(i) == '-')) {
+      i++;
+    }
+    int digits = 0;
+    while (i < len && s.charAt(i) >= '0' && s.charAt(i) <= '9') {
+      i++;
+      digits++;
+    }
+    if (i < len && s.charAt(i) == '.') {
+      int j = i + 1;
+      int frac = 0;
+      while (j < len && s.charAt(j) >= '0' && s.charAt(j) <= '9') {
+        j++;
+        frac++;
+      }
+      if (digits > 0 || frac > 0) {
+        i = j;
+        digits += frac;
+      }
+    }
+    if (digits == 0) {
+      return 0;
+    }
+    if (i < len && (s.charAt(i) == 'e' || s.charAt(i) == 'E')) {
+      int j = i + 1;
+      if (j < len && (s.charAt(j) == '+' || s.charAt(j) == '-')) {
+        j++;
+      }
+      int expDigits = 0;
+      while (j < len && s.charAt(j) >= '0' && s.charAt(j) <= '9') {
+        j++;
+        expDigits++;
+      }
+      if (expDigits > 0) {
+        i = j;
+      }
+    }
+    return i;
+  }
+
+  private static long sizeUnit(char suffix) {
+    return switch (suffix) {
+      case 't', 'T' -> 1L << 40;
+      case 'g', 'G' -> 1L << 30;
+      case 'm', 'M' -> 1L << 20;
+      case 'k', 'K' -> 1024L;
+      case 'w', 'W' -> 8L;
+      case 'b', 'B' -> 1L;
+      default -> 0L;
+    };
+  }
+
+  private static String pinnedSizeDiagnostic(String tok, String s) {
+    int end = numberEnd(s);
+    if (!s.isEmpty() && end == 0) {
+      return "error in RTS option " + tok + ": unable to parse number '" + s + "'";
+    }
+    if (end < s.length() && sizeUnit(s.charAt(end)) == 0) {
+      return "error in RTS option " + tok + ": unknown unit suffix '" + s.charAt(end) + "'";
+    }
+    return null;
+  }
+
+  // Pinned -A/-AL bounds: decodeSize(flag, offset, 2*BLOCK_SIZE,
+  // HS_INT_MAX) with BLOCK_SIZE = 1 << 12 and HS_INT_MAX = INT64_MAX
+  // on this 64-bit model. The diagnostic prints the unsigned word
+  // spellings of those bounds, so the maximum is Long.MAX_VALUE.
+  private static final long ALLOC_SIZE_MIN = 8192L;
+
+  private static String allocRangeDiagnostic(String tok) {
+    return "error in RTS option " + tok + ": size outside allowed range ("
+        + ALLOC_SIZE_MIN + " - " + Long.MAX_VALUE + ")";
+  }
+
+  /*
+   * Note [Linked allocation size rounding]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The pinned decodeSize uses strtod, scales by the unit and only
+   * then truncates to an integer. Even the decimal text of Long.MAX_VALUE
+   * rounds to 2^63. Check this exclusive boundary before Java can
+   * saturate the conversion. Keep the checked grammar to one suffix.
+   */
+  private static long decodePinnedAllocSize(String s, String tok) {
+    if (s.isEmpty()) {
+      throw new BadSize(tok);
+    }
+    int end = numberEnd(s);
+    long unit = end == s.length() ? 1L : sizeUnit(s.charAt(end));
+    if (end == 0 || unit == 0 || end + 1 < s.length()) {
+      throw new BadSize(tok, s);
+    }
+    double bytes = Double.parseDouble(s.substring(0, end)) * unit;
+    if (!(bytes >= ALLOC_SIZE_MIN && bytes < 0x1p63)) {
+      throw new BadSize(tok);
+    }
+    return (long) bytes;
+  }
+
   /** Applies one in-bracket RTS token; unknown shapes refuse. */
   private static void applyFlag(String tok) {
     if (tok.startsWith("-G")) {
@@ -583,12 +836,18 @@ public final class RtsFlags {
         }
       }
       enableEventlog(styles);
-    } else if (tok.startsWith("-AL") && tok.length() > 2) {
-      // W299: large-object allocation limit (pinned -AL<size>).
-      largeAllocBytes = decodeSize(tok.substring(3), tok);
-    } else if (tok.startsWith("-A") && tok.length() > 2) {
+    } else if (tok.startsWith("-AL") && (bakedPolicyLocked || tok.length() > 2)) {
+      // W299: large-object allocation limit (pinned -AL<size>). The
+      // locked linked tier uses pinned strtod decodeSize (M3); the
+      // unmarked legacy lane keeps digit-only decodeSize.
+      largeAllocBytes = bakedPolicyLocked
+          ? decodePinnedAllocSize(tok.substring(3), tok)
+          : decodeSize(tok.substring(3), tok);
+    } else if (tok.startsWith("-A") && (bakedPolicyLocked || tok.length() > 2)) {
       // Allocation-area GC hint: acknowledged, HotSpot owns collection.
-      decodeSize(tok.substring(2), tok);
+      allocAreaBytes = bakedPolicyLocked
+          ? decodePinnedAllocSize(tok.substring(2), tok)
+          : decodeSize(tok.substring(2), tok);
     } else if (tok.equals("-N")) {
       capabilities = Runtime.getRuntime().availableProcessors();
     } else if (tok.startsWith("-N")) {
@@ -1038,7 +1297,7 @@ public final class RtsFlags {
    */
   private static long decodeSize(String s, String tok) {
     if (s.isEmpty()) {
-      throw refuse("bad size in " + tok);
+      throw new BadSize(tok, s);
     }
     long mult = 1;
     int end = s.length();
@@ -1050,17 +1309,17 @@ public final class RtsFlags {
       default -> { }
     }
     if (end == 0) {
-      throw refuse("bad size in " + tok);
+      throw new BadSize(tok, s);
     }
     for (int k = 0; k < end; k++) {
       if (!Character.isDigit(s.charAt(k))) {
-        throw refuse("bad size in " + tok);
+        throw new BadSize(tok, s);
       }
     }
     try {
       return Math.multiplyExact(Long.parseLong(s.substring(0, end)), mult);
     } catch (NumberFormatException | ArithmeticException e) {
-      throw refuse("bad size in " + tok);
+      throw new BadSize(tok, s);
     }
   }
 
@@ -1095,6 +1354,7 @@ public final class RtsFlags {
     stkChunkBufferBytes = 0;
     initialStkBytes = 0;
     nurseryChunkBytes = 0;
+    allocAreaBytes = 0;
     largeAllocBytes = 0;
     maxHeapGraceBytes = 0;
     allocLimitGraceBytes = 0;
@@ -1118,6 +1378,7 @@ public final class RtsFlags {
     maxLocalSparks = 0;
     eventlogFile = null;
     rtsoptsMode = RtsoptsMode.ALL;
+    bakedPolicyLocked = false;
     launchPropertiesApplied = false;
     envApplied = false;
     eventlogStyles = "";

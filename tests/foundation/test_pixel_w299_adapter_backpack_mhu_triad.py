@@ -108,8 +108,9 @@ class W299Flags(W299Base):
         comp = ad.compile_arguments(["-c", "Foo.hs", "-with-rtsopts=-B"])
         self.assertIn("-c", self.prod(ad._production_strip_inert(comp)))
         link = ad.compile_arguments(["-o", "Foo", "Foo.hs", "-with-rtsopts=-B"])
-        with self.assertRaises(ValueError):
-            self.prod(ad._production_strip_inert(link))
+        # Link lane now bakes: payload rides =joined to GhcdMain.
+        self.assertIn("-with-rtsopts=-B",
+                      self.prod(ad._production_strip_inert(link)))
     def test_negative_unsafe_spellings_refuse(self):
         for argv in (["-c", "Foo.hs", "-optc-Werror=foo"], ["-c", "Foo.hs", "-g4"],
                      ["-c", "Foo.hs", "-finfo-table-map=1"]):

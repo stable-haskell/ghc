@@ -34,6 +34,7 @@ module JvmProductionExecutable
   ( packageProductionExecutable
   , packageProductionExecutableSnapshot
   , packageProductionExecutableSnapshotWithPrimBounds
+  , packageProductionExecutableSnapshotWithRtsOptions
   , productionEntryRows
   ) where
 
@@ -115,14 +116,48 @@ packageProductionExecutableSnapshot snap modules archive =
 -- 'packageProductionExecutableSnapshot'. Pure and total.
 packageProductionExecutableSnapshotWithPrimBounds
   :: Bool -> ProductionJarSnapshot -> [MstgModule] -> BS.ByteString -> Either String BS.ByteString
-packageProductionExecutableSnapshotWithPrimBounds primBounds snap modules archive
+packageProductionExecutableSnapshotWithPrimBounds primBounds =
+  packageProductionExecutableSnapshotWithRtsOptions primBounds Nothing
+
+-- Note [Baked RTS options in executable JARs]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Keep these rows out of the shared boot snapshot. Two links of the
+-- same modules can have different runtime defaults. JarMain reads this
+-- row from the program JAR before GHCRTS and the program's argument list.
+-- A missing row preserves the legacy launcher behavior. An empty third
+-- line means an explicit policy with no default options.
+--
+-- GHCRTS1 has three LF-terminated ASCII lines. The byte bound applies
+-- to the payload alone. Spaces and horizontal tabs are significant here:
+-- splitting and interpreting options belongs to the RTS. For example a
+-- malformed size must produce the native startup error before main runs.
+rtsOptionsRow :: (String, String) -> Either String (FilePath, BS.ByteString)
+rtsOptionsRow (policy, payload)
+  | policy `notElem` ["all", "some", "none", "ignore", "ignoreAll"] =
+      refuse "invalid RTS option policy"
+  | length payload > 16384 || not (all validByte payload) =
+      refuse "invalid RTS option payload"
+  | not (null payload) && null (words payload) =
+      refuse "blank RTS option payload"
+  | otherwise = do
+      bytes <- encodeUtf8 (unlines ["GHCRTS1", policy, payload])
+      Right ("META-INF/ghc-jvm-rts-options", bytes)
+  where
+    validByte c = c == '\t' || (c >= ' ' && c <= '~')
+
+-- | See Note [Baked RTS options in executable JARs].
+packageProductionExecutableSnapshotWithRtsOptions
+  :: Bool -> Maybe (String, String) -> ProductionJarSnapshot
+  -> [MstgModule] -> BS.ByteString -> Either String BS.ByteString
+packageProductionExecutableSnapshotWithRtsOptions primBounds options snap modules archive
   | ejsEntrySymbol (pjsSpec snap) /= "main" =
       refuse ("entry symbol \"" ++ ejsEntrySymbol (pjsSpec snap)
         ++ "\" is not the recorded synthetic main (a raw user action is never substituted)")
   | otherwise = do
       rows <- productionEntryRowsWithPrimBounds primBounds modules
                 (ejsEntryModuleName (pjsSpec snap)) archive
-      assembleUserRowsJarCachedBytes (pjsCache snap) True rows
+      optionRows <- traverse rtsOptionsRow (maybe [] pure options)
+      assembleUserRowsJarCachedBytes (pjsCache snap) True (rows ++ optionRows)
 
 -- | Validate a production user archive for the requested declaring
 -- module and return its rows plus the canonical entry record.
