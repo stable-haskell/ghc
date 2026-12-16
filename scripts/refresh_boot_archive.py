@@ -780,9 +780,12 @@ def _resolve_index_doc(boot_dir: Path, rel: object) -> Path:
             f"refresh_boot_archive: refusing absolute boot doc path: {rel!r}"
         )
     candidate = boot_dir / rel
-    if os.path.commonpath(
-        [os.path.abspath(candidate), os.path.abspath(boot_dir)]
-    ) != os.path.abspath(boot_dir):
+    # Resolve symlinks before the containment test: abspath alone lets a
+    # symlinked component (e.g. boot_dir/docs -> outside) escape silently.
+    resolved_boot = Path(boot_dir).resolve()
+    try:
+        candidate.resolve().relative_to(resolved_boot)
+    except ValueError:
         raise SystemExit(
             f"refresh_boot_archive: boot doc escapes boot dir: {rel!r}"
         )

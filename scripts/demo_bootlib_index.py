@@ -294,6 +294,15 @@ def build(args: argparse.Namespace) -> int:
         return _refuse(f"docs list unreadable: {exc}")
     if not names:
         return _refuse("docs list is empty; refusing empty library")
+    # Duplicate install basenames (same file listed twice, or via two
+    # spellings) would mint duplicate index rows and inflate every
+    # downstream docs_validated count; refuse before copying anything.
+    seen_basenames: set[str] = set()
+    for name in names:
+        base_name = Path(name).name
+        if base_name in seen_basenames:
+            return _refuse(f"duplicate doc in docs list: {name}")
+        seen_basenames.add(base_name)
     frontend = Path(args.frontend)
     if not frontend.is_file():
         return _refuse(f"frontend tool missing: {args.frontend}")
@@ -503,7 +512,11 @@ def _validate(args: argparse.Namespace) -> int:
             continue
         label = str(row.get("path", "?"))
         candidate = Path(label)
-        path = candidate if candidate.is_absolute() else (base / candidate)
+        if candidate.is_absolute():
+            _invalid(f"{label} absolute path refuses (index paths are relative)")
+            bad += 1
+            continue
+        path = base / candidate
         if not path.is_file():
             _invalid(f"{label} missing")
             bad += 1
@@ -974,7 +987,9 @@ def _reuse_check_parsed(
             return False, "receipt: STALE (docs: receipt has malformed doc row)"
         label = row["path"]
         candidate = Path(label)
-        path = candidate if candidate.is_absolute() else (base / candidate)
+        if candidate.is_absolute():
+            return False, f"receipt: STALE (docs: absolute path refuses: {_one_line(label)})"
+        path = base / candidate
         if not path.is_file():
             return False, f"receipt: STALE (docs: missing: {_one_line(label)})"
         try:

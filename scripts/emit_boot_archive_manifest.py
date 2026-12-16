@@ -243,6 +243,11 @@ def read_doc_rows(index_json_path: str) -> list[tuple[str, str]]:
         ):
             refuse(f"index docs[] row has a bad sha256 (got {entry!r})")
         rows.append((path, sha))  # index order preserved
+    seen_paths: set[str] = set()
+    for path, _ in rows:
+        if path in seen_paths:
+            refuse(f"index docs[] holds a duplicate path {path!r}")
+        seen_paths.add(path)
     return rows
 
 
