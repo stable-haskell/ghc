@@ -67,6 +67,7 @@ public final class ThreadOpsCheck {
       case SEMAPHORE_WAIT -> SemaphoreWaitOps.SAFE_LANE;
       case SIGNAL_WAIT -> SignalWaitOps.LANE;
       case BOUND_ENTRY -> new BoundEntryOps.Lane();
+      case SAFE_ADJUSTOR -> MallocOps.ADJUSTOR_LANE;
       case OFD_LOCK -> OfdWaitOps.LANE;
       case SAFE_OPEN -> OpenRequestOps.SAFE_LANE;
       case FD_READ, FD_WRITE -> FdWaitOps.LANE;
@@ -122,6 +123,7 @@ public final class ThreadOpsCheck {
       {WaitEdge.Kind.SEMAPHORE_WAIT, 10},
       {WaitEdge.Kind.SIGNAL_WAIT, 10},
       {WaitEdge.Kind.BOUND_ENTRY, 10},
+      {WaitEdge.Kind.SAFE_ADJUSTOR, 10},
       {WaitEdge.Kind.FD_READ, 3},
       {WaitEdge.Kind.FD_WRITE, 4},
       {WaitEdge.Kind.SAFE_OPEN, 10},
@@ -152,6 +154,7 @@ public final class ThreadOpsCheck {
       {WaitEdge.Kind.SEMAPHORE_WAIT, 10},
       {WaitEdge.Kind.SIGNAL_WAIT, 10},
       {WaitEdge.Kind.BOUND_ENTRY, 10},
+      {WaitEdge.Kind.SAFE_ADJUSTOR, 10},
       // Unlinked fiber on the fd lane: wake in flight, settled
       // direction reads NOT_BLOCKED (detached convention).
       {WaitEdge.Kind.FD_READ, 0},
@@ -192,6 +195,14 @@ public final class ThreadOpsCheck {
     ThreadId junkHolder = ThreadId.forFiber(junk);
     expectThrow("tripwire-non-edge-token", IllegalStateException.class,
         () -> ThreadOps.status(junkHolder));
+    // An adjustor resource cannot legitimize a malformed wait token.
+    Fiber adjustor = root(s);
+    adjustor.state = FiberState.BLOCKED;
+    adjustor.blockedOn = MallocOps.ADJUSTOR_LANE;
+    adjustor.waitToken = new Object();
+    ThreadId badAdjustor = ThreadId.forFiber(adjustor);
+    expectThrow("tripwire-adjustor-non-edge-token", IllegalStateException.class,
+        () -> ThreadOps.status(badAdjustor));
     Fiber unknown = root(s);
     unknown.state = FiberState.BLOCKED;
     unknown.waitToken = null;

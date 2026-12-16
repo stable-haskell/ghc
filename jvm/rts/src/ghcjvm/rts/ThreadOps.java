@@ -239,6 +239,7 @@ public final class ThreadOps {
         || b instanceof SemaphoreWaitOps.SemaphoreLane
         || b instanceof ProcessWaitOps.ProcessLane
         || b instanceof SignalWaitOps.SignalLane
+        || b instanceof MallocOps.AdjustorLane
         || b instanceof BoundEntryOps.Lane) {
       return BLOCKED_ON_C_CALL;
     }
