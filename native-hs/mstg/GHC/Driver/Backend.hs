@@ -38,9 +38,12 @@ module GHC.Driver.Backend
   , selectBackend
   , backendRefusesFlag
   , renderRegistry
+  , knownTargetSpellings
+  , renderBackendList
+  , renderTargetList
   ) where
 
-import Data.List (intercalate)
+import Data.List (intercalate, isPrefixOf)
 import qualified GHC.Driver.Backend.CLR as CLR
 import qualified GHC.Driver.Backend.JVM as JVM
 import qualified GHC.Driver.Backend.LLVM as LLVM
@@ -138,13 +141,60 @@ resolveBackendForTarget target = case target of
   "llvm" -> Right BackendLLVM
   "aarch64-apple-darwin" -> Right BackendNCG
   "ncg" -> Right BackendNCG
-  other -> Left ("unknown target: " ++ other ++ " (want jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin)")
+  -- Canonical triples emitted by 'backendTriple' round-trip here
+  -- (aarch64-apple-darwin, the NCG triple, is already above).
+  -- See Note [W308 Canonical Triple Normalization].
+  "jvm-unknown-java25" -> Right BackendJVM
+  "clr-unknown-net10" -> Right BackendCLR
+  "wasm32-wasi-wasmgc" -> Right BackendWasmGC
+  "llvm-bitcode" -> Right BackendLLVM
+  other -> Left ("unknown target: " ++ other ++ " (want jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin|jvm-unknown-java25|clr-unknown-net10|wasm32-wasi-wasmgc|llvm-bitcode)")
 
--- | In-process backend selection by canonical name: the unified @ghc@
--- selects the leg through this total function, never by spawning a
--- compiler subprocess. See Note [Unified Backend Registration].
+-- | Every spelling 'resolveBackendForTarget' accepts, in resolver
+-- order: the nine documented @--target@ spellings plus the four
+-- canonical triples not already among them. See Note [W308 Canonical
+-- Triple Normalization].
+knownTargetSpellings :: [String]
+knownTargetSpellings =
+  [ "jvm25", "jvm", "clr10", "clr", "wasmgc", "llvm-phaseB", "llvm"
+  , "aarch64-apple-darwin", "ncg"
+  , "jvm-unknown-java25", "clr-unknown-net10", "wasm32-wasi-wasmgc"
+  , "llvm-bitcode"
+  ]
+
+-- | In-process backend selection: the unified @ghc@ selects the leg
+-- through this total function, never by spawning a compiler
+-- subprocess. Accepts the same spellings as
+-- @UnifiedTargetSettings.parseBackendSelection@ (bare names,
+-- @-fbackend=@\/@--backend=@ flag forms, @-f@ codegen switches, and
+-- @--target@ spellings including canonical triples) so the two
+-- registries cannot disagree on which door accepts a spelling.
+-- Fails closed with one diagnostic on empty, uppercase, suffixed,
+-- bare-flag, and unknown spellings. See Note [Unified Backend
+-- Registration] and Note [W308 Canonical Triple Normalization].
 selectBackend :: String -> Either String UnifiedBackend
-selectBackend = parseBackend
+selectBackend spelling
+  | "-fbackend=" `isPrefixOf` spelling =
+      parseBackend (drop (length "-fbackend=") spelling)
+  | "--backend=" `isPrefixOf` spelling =
+      parseBackend (drop (length "--backend=") spelling)
+  | spelling == "-fbackend" || spelling == "--backend" =
+      Left (spelling ++ " requires a backend name (want clr|jvm|llvm|ncg|wasmgc)")
+  | otherwise = case spelling of
+      "-fasm" -> Right BackendNCG
+      "-fllvm" -> Right BackendLLVM
+      "-fjvm" -> Right BackendJVM
+      "-fclr" -> Right BackendCLR
+      "-fwasmgc" -> Right BackendWasmGC
+      _ -> case parseBackend spelling of
+        Right leg -> Right leg
+        Left _ -> case resolveBackendForTarget spelling of
+          Right leg -> Right leg
+          Left _ ->
+            Left
+              ( "unknown backend: " ++ spelling
+                  ++ " (want clr|jvm|llvm|ncg|wasmgc|-fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc|-fasm|-fllvm|-fjvm|-fclr|-fwasmgc|jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin|jvm-unknown-java25|clr-unknown-net10|wasm32-wasi-wasmgc|llvm-bitcode)"
+              )
 
 -- | Refuse flags the leg cannot honor. @-prof@ is refused on every
 -- vanilla leg (profiling is a separate bindist); @-C@\/@-S@ are
@@ -166,3 +216,37 @@ backendRefusesFlag backend flag = case flag of
 -- | Stable comma-separated rendering of the registry (gate golden).
 renderRegistry :: String
 renderRegistry = intercalate "," (map backendName allBackends)
+
+-- | Stable @--list-backends@ rendering: canonical names, one per
+-- line, in registry order. See Note [W308 Canonical Triple
+-- Normalization].
+renderBackendList :: String
+renderBackendList = unlines (map backendName allBackends)
+
+-- | Stable @--list-targets@ rendering: canonical triples, one per
+-- line, in registry order. Every rendered line resolves back
+-- through 'resolveBackendForTarget' to its leg. See Note [W308
+-- Canonical Triple Normalization].
+renderTargetList :: String
+renderTargetList = unlines (map backendTriple allBackends)
+
+-- Note [W308 Canonical Triple Normalization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'backendTriple' emits the canonical triple per leg, so the target
+-- resolver must accept that exact spelling or the round-trip
+-- @resolveBackendForTarget (backendTriple leg) == Right leg@ fails
+-- for every leg except NCG (whose triple doubled as a target
+-- spelling). The resolver now accepts the four canonical triples
+-- not already spelled ("jvm-unknown-java25", "clr-unknown-net10",
+-- "wasm32-wasi-wasmgc", "llvm-bitcode") alongside the nine
+-- documented spellings; 'knownTargetSpellings' pins the full set.
+-- 'selectBackend' accepts the same selection spellings as
+-- @UnifiedTargetSettings.parseBackendSelection@ so the two
+-- registries cannot disagree, and 'renderBackendList' /
+-- 'renderTargetList' give @--list-backends@ \/ @--list-targets@ a
+-- stable one-per-line rendering in registry order whose every line
+-- resolves back to its leg. Alias pairs (e.g. @jvm@ and
+-- @jvm-unknown-java25@) still count as duplicates at the dispatch
+-- layer, which keys duplicates by leg, not by spelling.
+-- See Note [W308 Canonical Triple Normalization].
+-- See Note [Unified Backend Registration].

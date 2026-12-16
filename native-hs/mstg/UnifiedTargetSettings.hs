@@ -41,6 +41,11 @@ module UnifiedTargetSettings
   , backendLegTarget
   , sortBackendLegs
   , renderBackendManifest
+  , targetTripleString
+  , knownTargetSpellings
+  , renderBackendList
+  , renderTargetList
+  , validateBackendManifestRows
   , parseJobsFlag
   , validateTargetProfile
   , CompilerEpoch (..)
@@ -81,17 +86,25 @@ targetTripleString TargetNativeAarch64Darwin = "aarch64-apple-darwin"
 targetProgramName :: TargetTriple -> String
 targetProgramName t = targetTripleString t ++ "-ghc"
 
--- | Identify the target from the invoked program name. Accepts an
--- optional @-prof@ ABI infix (used only to name the refusal bindist)
--- and an optional trailing @-ghc@. Returns 'Nothing' for unknown names.
+-- | Identify the target from the invoked program name (or path).
+-- Accepts an optional trailing @-ghc@ and @.exe@ suffix. Returns
+-- 'Nothing' for unknown names, including @-prof@ bindist names:
+-- the prof bindist is named by 'profBindistName', never selected
+-- here, so a profiling invocation cannot silently run vanilla.
 --
 -- See Note [B3 Mstg Omni Perf]: the lookup table is a hoisted CAF
 -- (was rebuilt per call) and the @.exe@ suffix test is a single
 -- 'isSuffixOf' scan plus one 'take' (was three whole-string
 -- 'reverse' allocations).
 targetFromProgramName :: String -> Maybe TargetTriple
-targetFromProgramName prog = lookup (stripExeSuffix prog) programNameTable
+targetFromProgramName prog = lookup (stripExeSuffix (baseName prog)) programNameTable
   where
+    -- Accept a full path ('getProgName' may carry one): only the
+    -- final component names the bindist. Both separators are
+    -- stripped so a Windows-style path fails closed only on the
+    -- unknown name itself, never on its directory. See Note [W308
+    -- Canonical Triple Normalization].
+    baseName = reverse . takeWhile (\c -> c /= '/' && c /= '\\') . reverse
     stripExeSuffix s
       | ".exe" `isSuffixOf` s = take (length s - 4) s
       | otherwise = s
@@ -302,7 +315,7 @@ parseBackendSelection spelling
           Left _ ->
             Left
               ( "unknown backend selection: " ++ spelling
-                  ++ " (want clr|jvm|llvm|ncg|wasmgc|-fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc|-fasm|-fllvm|-fjvm|-fclr|-fwasmgc|jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin)"
+                  ++ " (want clr|jvm|llvm|ncg|wasmgc|-fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc|-fasm|-fllvm|-fjvm|-fclr|-fwasmgc|jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin|jvm-unknown-java25|clr-unknown-net10|wasm32-wasi-wasmgc|llvm-bitcode)"
               )
 
 -- | Resolve one documented @--target@ spelling to its leg. Fails
@@ -319,7 +332,37 @@ resolveBackendTarget target = case target of
   "llvm" -> Right LegLLVM
   "aarch64-apple-darwin" -> Right LegNCG
   "ncg" -> Right LegNCG
-  other -> Left ("unknown target: " ++ other ++ " (want jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin)")
+  -- Canonical triples emitted by 'backendLegTriple' round-trip
+  -- here. See Note [W308 Canonical Triple Normalization].
+  "jvm-unknown-java25" -> Right LegJVM
+  "clr-unknown-net10" -> Right LegCLR
+  "wasm32-wasi-wasmgc" -> Right LegWasmGC
+  "llvm-bitcode" -> Right LegLLVM
+  other -> Left ("unknown target: " ++ other ++ " (want jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin|jvm-unknown-java25|clr-unknown-net10|wasm32-wasi-wasmgc|llvm-bitcode)")
+
+-- | Every spelling 'resolveBackendTarget' accepts, in resolver
+-- order. Mirrors @GHC.Driver.Backend.knownTargetSpellings@.
+-- See Note [W308 Canonical Triple Normalization].
+knownTargetSpellings :: [String]
+knownTargetSpellings =
+  [ "jvm25", "jvm", "clr10", "clr", "wasmgc", "llvm-phaseB", "llvm"
+  , "aarch64-apple-darwin", "ncg"
+  , "jvm-unknown-java25", "clr-unknown-net10", "wasm32-wasi-wasmgc"
+  , "llvm-bitcode"
+  ]
+
+-- | Stable @--list-backends@ rendering: canonical leg names, one
+-- per line, in canonical leg order. See Note [W308 Canonical
+-- Triple Normalization].
+renderBackendList :: String
+renderBackendList = unlines (map backendLegName allBackendLegs)
+
+-- | Stable @--list-targets@ rendering: canonical leg triples, one
+-- per line, in canonical leg order; every line resolves back
+-- through 'resolveBackendTarget'. See Note [W308 Canonical Triple
+-- Normalization].
+renderTargetList :: String
+renderTargetList = unlines (map backendLegTriple allBackendLegs)
 
 -- | Canonical emission target label for the leg.
 -- See Note [W183 Deterministic Multi-Backend Dispatch].
@@ -396,6 +439,23 @@ renderBackendManifest :: [(BackendLeg, String)] -> String
 renderBackendManifest rows =
   unlines [backendLegName leg ++ "  " ++ digest | (leg, digest) <- sort rows]
 
+-- | Fail closed on a manifest row set 'renderBackendManifest'
+-- would otherwise render silently: a leg entered twice (ambiguous:
+-- two digests claim one leg) or an empty digest. Callers gate on
+-- this before rendering or hashing. See Note [W308 Canonical
+-- Triple Normalization].
+validateBackendManifestRows :: [(BackendLeg, String)] -> Either String ()
+validateBackendManifestRows rows = go rows []
+  where
+    go [] _ = Right ()
+    go ((leg, digest) : more) seen
+      | leg `elem` seen =
+          Left ("duplicate backend leg in manifest: " ++ backendLegName leg
+            ++ " (at most one digest per leg)")
+      | null digest =
+          Left ("empty digest for backend leg in manifest: " ++ backendLegName leg)
+      | otherwise = go more (leg : seen)
+
 -- | Strictly validate one @-jN@ parallelism token. @"-j"@ selects the
 -- default worker count; @"-j\<N\>"@ and @"--jobs=\<N\>"@ select
 -- exactly @N@ workers with @N >= 1@. Anything else (empty counts,
@@ -445,9 +505,16 @@ validateTargetProfile leg triple =
         ++ " is incompatible with target "
         ++ targetTripleString triple
         ++ " (want "
-        ++ either id targetTripleString (backendLegTarget leg)
+        ++ wantTriple
         ++ ")"
     )
+  where
+    -- 'either id ...' on the LLVM refusal sentence used to splice
+    -- a full sentence inside "(want ...)"; name the facts plainly.
+    wantTriple = case backendLegTarget leg of
+      Right want -> targetTripleString want
+      Left _ ->
+        "no <triple>-ghc bindist (llvm lowers to llvm-bitcode in-tree)"
 
 -- Note [W183 Deterministic Multi-Backend Dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -536,6 +603,13 @@ resolveInTreeTargetLeg target = case target of
   "wasmgc" -> Right LegWasmGC
   "llvm-phaseB" -> Right LegLLVM
   "llvm" -> Right LegLLVM
+  -- Canonical triples of the managed legs round-trip here too;
+  -- the native canonical triple still refuses below. See Note
+  -- [W308 Canonical Triple Normalization].
+  "jvm-unknown-java25" -> Right LegJVM
+  "clr-unknown-net10" -> Right LegCLR
+  "wasm32-wasi-wasmgc" -> Right LegWasmGC
+  "llvm-bitcode" -> Right LegLLVM
   "ncg" ->
     Left "ncg: the native leg lowers through upstream GHC NCG directly and has no in-tree MSTG pipeline leg (refusing rather than misrouting to jvm25/jar)"
   "aarch64-apple-darwin" ->
@@ -598,6 +672,27 @@ linkTargetLeg name = case name of
 -- here (refusal happens at emission, e.g. 'backendLegArtifact'),
 -- never at spelling time.
 -- See Note [W287 Backend Selection Parity].
+
+-- Note [W308 Canonical Triple Normalization]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'backendLegTriple' emits the canonical triple per leg, so
+-- 'resolveBackendTarget' and 'resolveInTreeTargetLeg' must accept
+-- that exact spelling or the round-trip fails for every leg except
+-- NCG. Both resolvers now accept the four canonical triples not
+-- already spelled; 'knownTargetSpellings' pins the full set in
+-- lockstep with @GHC.Driver.Backend.knownTargetSpellings@.
+-- 'renderBackendList' and 'renderTargetList' are the stable
+-- @--list-backends@ \/ @--list-targets@ renderings (one per line,
+-- canonical order, every line resolving back to its leg).
+-- 'targetFromProgramName' strips a directory prefix (both
+-- separators) before lookup so a path-carrying @getProgName@
+-- resolves by bindist name, while unknown and @-prof@ names still
+-- return 'Nothing'. 'validateBackendManifestRows' fails closed on
+-- duplicate legs and empty digests that 'renderBackendManifest'
+-- would otherwise render silently; alias pairs naming one leg
+-- (e.g. @jvm@ and @jvm-unknown-java25@) remain duplicates at the
+-- dispatch layer, which keys duplicates by leg.
+-- See Note [W308 Canonical Triple Normalization].
 
 {-
 Note [B3 Mstg Omni Perf]
