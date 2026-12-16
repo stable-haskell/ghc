@@ -16,7 +16,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as BC
 import MstgAst
 import qualified LinkMetadata as LM
-import JvmProductionLower (lowerProductionArchiveWith, lowerProductionProgram)
+import JvmProductionLower (lowerProductionArchive, lowerProductionArchiveWith, lowerProductionProgram)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
@@ -118,6 +118,439 @@ shadowBody = MLet False
      (MClosure "reentrant" "" [] [dB, sB] (MVar dId)
         (Just [MstgRep "lifted"]) Nothing)]
   app2
+-- Oversaturated known calls (arity98 triad): a dictionary-only local
+-- function (arity 1, lifted result) applied to its dictionary plus
+-- the returned function's arguments; a same-module proven forwarder
+-- top (omitted result reps) over-applied; and a word-result local
+-- function over-applied (must refuse: a word cannot be applied).
+localFwId :: MstgIdent
+localFwId = loc "w" 9
+localFwBody :: MstgExpr
+localFwBody = MLet False
+  [MstgBind (MstgBinder localFwId [MstgRep "lifted"] Nothing)
+     (MClosure "reentrant" "current" [] [dB] (MVar dId)
+        (Just [MstgRep "lifted"]) Nothing)]
+  (MApp localFwId [var dId, var sId, var dId])
+localFwMod :: MstgModule
+localFwMod = modWith [] [callerBind "f" ["lifted"] localFwBody]
+localFwWordBody :: MstgExpr
+localFwWordBody = MLet False
+  [MstgBind (MstgBinder localFwId [MstgRep "lifted"] Nothing)
+     (MClosure "reentrant" "current" [] [xB] (MVar xId)
+        (Just [MstgRep "int"]) Nothing)]
+  (MApp localFwId [var dId, var sId, var dId])
+localFwWordMod :: MstgModule
+localFwWordMod = modWith [] [callerBind "f" ["lifted"] localFwWordBody]
+-- Parameterized lexical-forwarder shape: binder reps and closure
+-- result reps vary independently. Only both exactly @["lifted"]@
+-- is oversaturation evidence; a single-reference-lane result
+-- (@addr@/@unlifted@/@boxed@, all @ResR@), a missing binder rep, or
+-- omitted closure reps must refuse.
+localFwBodyFor :: [String] -> Maybe [String] -> MstgExpr
+localFwBodyFor binderReps resReps = MLet False
+  [MstgBind (MstgBinder localFwId (map MstgRep binderReps) Nothing)
+     (MClosure "reentrant" "current" [] [dB] (MVar dId)
+        (map MstgRep <$> resReps) Nothing)]
+  (MApp localFwId [var dId, var sId, var dId])
+localFwModFor :: [String] -> Maybe [String] -> MstgModule
+localFwModFor binderReps resReps =
+  modWith [] [callerBind "f" ["lifted"] (localFwBodyFor binderReps resReps)]
+fwTopWordBind :: MstgBind
+fwTopWordBind = MstgBind (binder "main" "Main" "v" "fw" [])
+  (MClosure "reentrant" "current" [] [xB, sB] (MVar xId)
+     Nothing Nothing)
+topFwWordMod :: MstgModule
+topFwWordMod = modWith [] [fwTopWordBind,
+  callerBind "f" ["lifted"]
+    (MApp (top "main" "Main" "v" "fw") [var dId, var sId, var dId])]
+-- Omitted reps whose planner inference reconstructs @["lifted"]@
+-- (tail returns the lifted formal @d@): inference is not declared
+-- metadata, so lexical and top forms must refuse. A declared
+-- @["lifted"]@ whose body provably returns an @addr@ formal is a
+-- contradictory return lane and must also refuse.
+fwTopOmittedBind :: MstgBind
+fwTopOmittedBind = MstgBind (binder "main" "Main" "v" "fw" [])
+  (MClosure "reentrant" "current" [] [dB, sB] (MVar dId)
+     Nothing Nothing)
+topFwOmittedMod :: MstgModule
+topFwOmittedMod = modWith [] [fwTopOmittedBind,
+  callerBind "f" ["lifted"]
+    (MApp (top "main" "Main" "v" "fw") [var dId, var sId, var dId])]
+aId :: MstgIdent
+aId = loc "a" 4
+aB :: MstgBinder
+aB = MstgBinder aId [MstgRep "addr"] Nothing
+localFwContradictBody :: MstgExpr
+localFwContradictBody = MLet False
+  [MstgBind (MstgBinder localFwId [MstgRep "lifted"] Nothing)
+     (MClosure "reentrant" "current" [] [aB] (MVar aId)
+        (Just [MstgRep "lifted"]) Nothing)]
+  (MApp localFwId [var dId, var sId, var dId])
+localFwContradictMod :: MstgModule
+localFwContradictMod =
+  modWith [] [callerBind "f" ["lifted"] localFwContradictBody]
+-- Outer proved lexical evidence shadowed by an inner same-key
+-- @unlifted@ declaration: the inner declaration must delete the
+-- outer entry, never inherit it.
+shadowFwInner :: MstgExpr
+shadowFwInner = MLet False
+  [MstgBind (MstgBinder localFwId [MstgRep "lifted"] Nothing)
+     (MClosure "reentrant" "current" [] [dB] (MVar dId)
+        (Just [MstgRep "unlifted"]) Nothing)]
+  (MApp localFwId [var dId, var sId, var dId])
+shadowFwOuterBody :: MstgExpr
+shadowFwOuterBody = MLet False
+  [MstgBind (MstgBinder localFwId [MstgRep "lifted"] Nothing)
+     (MClosure "reentrant" "current" [] [dB] (MVar dId)
+        (Just [MstgRep "lifted"]) Nothing)]
+  shadowFwInner
+shadowFwMod :: MstgModule
+shadowFwMod = modWith [] [callerBind "f" ["lifted"] shadowFwOuterBody]
+-- Divergent omitted-rep tops: a dead-end self-loop (its only proof
+-- is seeding itself) and a direct exact-@Err@ tail (vacuous in the
+-- saturated-call proof). Neither delivers a lifted result, so both
+-- must refuse at the oversaturation gate.
+fwTopSelfBind :: MstgBind
+fwTopSelfBind = MstgBind (binder "main" "Main" "v" "fw" [])
+  (MClosure "reentrant" "current" [] [dB, sB]
+     (MApp (top "main" "Main" "v" "fw") [var dId, var sId])
+     Nothing (Just True))
+topFwSelfMod :: MstgModule
+topFwSelfMod = modWith [] [fwTopSelfBind,
+  callerBind "f" ["lifted"]
+    (MApp (top "main" "Main" "v" "fw") [var dId, var sId, var dId])]
+fwTopErrBind :: MstgBind
+fwTopErrBind = MstgBind (binder "main" "Main" "v" "fw" [])
+  (MClosure "reentrant" "current" [] [dB, sB] (MApp errId [var dId, var sId])
+     Nothing Nothing)
+topFwErrMod :: MstgModule
+topFwErrMod = modWith [goodExt] [fwTopErrBind,
+  callerBind "f" ["lifted"]
+    (MApp (top "main" "Main" "v" "fw") [var dId, var sId, var dId])]
+-- Wave139 follow-up shapes: a two-hop delivered chain (the least
+-- fixed point must iterate past one hop), a mutual-cycle pair that
+-- must never seed itself, a chain grounded only in a stamped
+-- divergent (@Err@) seed -- the regression: on the base the seed
+-- grounds the delivered set and the gate admits; a divergent seed
+-- must not -- and declared-@lifted@ tops whose bodies provably
+-- return a word lane (primop and literal inference contradict the
+-- declaration).
+delivHopA :: MstgBind
+delivHopA = MstgBind (binder "main" "Main" "v" "hopA" [])
+  (MClosure "reentrant" "current" [] [dB, sB] (MApp dId [var sId])
+     Nothing Nothing)
+delivHopB :: MstgBind
+delivHopB = MstgBind (binder "main" "Main" "v" "hopB" [])
+  (MClosure "reentrant" "current" [] [dB, sB]
+     (MApp (top "main" "Main" "v" "hopA") [var dId, var sId])
+     Nothing Nothing)
+topHopMod :: MstgModule
+topHopMod = modWith [] [delivHopA, delivHopB,
+  callerBind "f" ["lifted"]
+    (MApp (top "main" "Main" "v" "hopB") [var dId, var sId, var dId])]
+cycTopA, cycTopB :: MstgBind
+cycTopA = MstgBind (binder "main" "Main" "v" "cycA" [])
+  (MClosure "reentrant" "current" [] [dB, sB]
+     (MApp (top "main" "Main" "v" "cycB") [var dId, var sId])
+     Nothing (Just True))
+cycTopB = MstgBind (binder "main" "Main" "v" "cycB" [])
+  (MClosure "reentrant" "current" [] [dB, sB]
+     (MApp (top "main" "Main" "v" "cycA") [var dId, var sId])
+     Nothing (Just True))
+topCycMod :: MstgModule
+topCycMod = modWith [] [cycTopA, cycTopB,
+  callerBind "f" ["lifted"]
+    (MApp (top "main" "Main" "v" "cycA") [var dId, var sId, var dId])]
+fwSeedErrBind :: MstgBind
+fwSeedErrBind = MstgBind (binder "main" "Main" "v" "fw" [])
+  (MClosure "reentrant" "current" [] [dB, sB] (MApp errId [var dId, var sId])
+     Nothing Nothing)
+seedErrMod :: MstgModule
+seedErrMod = modWith [extFor 2 "function" Nothing Nothing]
+  [fwSeedErrBind,
+   callerBind "f" ["lifted"]
+     (MApp (top "main" "Main" "v" "fw") [var dId, var sId, var dId])]
+-- See Note [Operation result annotations on oversaturated calls].
+-- Handle.Text.lvl14_sat passes void# after the three lifted arguments
+-- of Exception.throw. No result annotation on the closure itself.
+operationTailMod :: String -> Bool -> MstgModule
+operationTailMod rep viaCase = modWith [] [caller, callee]
+  where
+    arg = MstgBinder (loc "payload" 33) [MstgRep "lifted"] Nothing
+    state = top "ghc-internal" "GHC.Internal.Prim" "v" "void#"
+    target = top "main" "Main" "v" "send"
+    caller = callerBind "use" ["lifted"]
+      (MApp target [var dId, var sId, var dId, var state])
+    callee = MstgBind (MstgBinder target [MstgRep "lifted"] Nothing)
+      (MClosure "reentrant" "current" [] [dB, sB, arg] body Nothing (Just True))
+    raise = MOp (MPrimOp "raise#") [var sId] [MstgRep rep] Nothing
+    body
+      | viaCase = MCase (MVar dId) (MstgBinder (loc "forced" 34)
+                    [MstgRep "lifted"] Nothing) MPolyAlt [MstgAlt MDefaultAlt [] raise]
+      | otherwise = raise
+
+fwWordPrimBind :: MstgBind
+fwWordPrimBind = MstgBind (binder "main" "Main" "v" "fw" [])
+  (MClosure "reentrant" "current" [] [xB]
+     (MOp (MPrimOp "+#") [var xId, var xId] [MstgRep "int"] Nothing)
+     (Just [MstgRep "lifted"]) Nothing)
+-- The caller precedes @fw@ so emission reaches the oversaturation
+-- gate in the caller before @fw@'s own definition lowering refuses
+-- its contradictory primop body; the test asserts the exact gate
+-- message, never the definition-lowering refusal.
+topWordPrimMod :: MstgModule
+topWordPrimMod = modWith []
+  [callerBind "f" ["lifted"]
+     (MApp (top "main" "Main" "v" "fw") [var xId, var xId]),
+   fwWordPrimBind]
+fwIntLitBind :: MstgBind
+fwIntLitBind = MstgBind (binder "main" "Main" "v" "fw" [])
+  (MClosure "reentrant" "current" [] [xB]
+     (MLit (NumberLit "int" "3"))
+     (Just [MstgRep "lifted"]) Nothing)
+-- Caller-first ordering, as for 'topWordPrimMod': the gate in the
+-- caller must surface before @fw@'s literal definition lowering.
+topIntLitMod :: MstgModule
+topIntLitMod = modWith []
+  [callerBind "f" ["lifted"]
+     (MApp (top "main" "Main" "v" "fw") [var xId, var xId]),
+   fwIntLitBind]
+-- A recursive-group inner declaration shadowing a proved outer
+-- lexical entry must not inherit its oversaturation evidence.
+recShadowInner :: MstgExpr
+recShadowInner = MLet True
+  [MstgBind (MstgBinder localFwId [MstgRep "lifted"] Nothing)
+     (MClosure "reentrant" "current" [] [dB] (MVar dId)
+        (Just [MstgRep "unlifted"]) Nothing)]
+  (MApp localFwId [var dId, var sId, var dId])
+recShadowOuterBody :: MstgExpr
+recShadowOuterBody = MLet False
+  [MstgBind (MstgBinder localFwId [MstgRep "lifted"] Nothing)
+     (MClosure "reentrant" "current" [] [dB] (MVar dId)
+        (Just [MstgRep "lifted"]) Nothing)]
+  recShadowInner
+recShadowMod :: MstgModule
+recShadowMod = modWith [] [callerBind "f" ["lifted"] recShadowOuterBody]
+-- Capturing PAP shapes: a slot-bound local (arity 1) capturing
+-- the caller's lifted formal @d@ and forwarding through it.
+-- Declared-@lifted@ records proved evidence; omitted closure
+-- reps plan @ResForward@ and record proved evidence only on
+-- the strict re-proof (regression: on the pre-fix base both
+-- omitted-rep forms refused at the local gate even though the
+-- generic higher-order apply admitted them before the gate).
+papCapBodyFor :: [String] -> Maybe [String] -> MstgExpr
+papCapBodyFor binderReps resReps = MLet False
+  [MstgBind (MstgBinder localFwId (map MstgRep binderReps) Nothing)
+     (MClosure "reentrant" "current" [dId] [sB] (MApp dId [var sId])
+        (map MstgRep <$> resReps) Nothing)]
+  (MApp localFwId [var dId, var sId, var dId])
+papCapModFor :: [String] -> Maybe [String] -> MstgModule
+papCapModFor br rr = modWith [] [callerBind "f" ["lifted"] (papCapBodyFor br rr)]
+-- Recursive-worker @ResForward@ shape: the same capture and
+-- forward body in a recursive group, omitted reps, empty
+-- binder reps.
+recPapFwdBody :: MstgExpr
+recPapFwdBody = MLet True
+  [MstgBind (MstgBinder localFwId [] Nothing)
+     (MClosure "reentrant" "current" [dId] [sB] (MApp dId [var sId])
+        Nothing Nothing)]
+  (MApp localFwId [var dId, var sId, var dId])
+recPapFwdMod :: MstgModule
+recPapFwdMod = modWith [] [callerBind "f" ["lifted"] recPapFwdBody]
+-- Divergent chain: the PAP forwards through a same-run top
+-- whose own tail is the exact-@Err@ dead end. The top plans
+-- @ResForward@ (non-strict proof) but is never delivered, so
+-- the strict local re-proof must not resurrect it.
+papErrChainBody :: MstgExpr
+papErrChainBody = MLet False
+  [MstgBind (MstgBinder localFwId [MstgRep "lifted"] Nothing)
+     (MClosure "reentrant" "current" [dId] [sB]
+        (MApp (top "main" "Main" "v" "fw") [var sId, var dId])
+        Nothing Nothing)]
+  (MApp localFwId [var dId, var sId, var dId])
+papErrChainMod :: MstgModule
+papErrChainMod = modWith [goodExt] [fwTopErrBind,
+  callerBind "f" ["lifted"] papErrChainBody]
+-- Mutual recursive PAP cycle: neither member forwards through
+-- any pre-bind evidence, so no proof may seed itself.
+cycPapAId, cycPapBId :: MstgIdent
+cycPapAId = loc "ca" 12
+cycPapBId = loc "cb" 13
+cycPapBody :: MstgExpr
+cycPapBody = MLet True
+  [ MstgBind (MstgBinder cycPapAId [MstgRep "lifted"] Nothing)
+      (MClosure "reentrant" "current" [dId, cycPapBId] [sB]
+         (MApp cycPapBId [var sId]) Nothing Nothing)
+  , MstgBind (MstgBinder cycPapBId [MstgRep "lifted"] Nothing)
+      (MClosure "reentrant" "current" [dId, cycPapAId] [sB]
+         (MApp cycPapAId [var sId]) Nothing Nothing) ]
+  (MApp cycPapAId [var dId, var sId, var dId])
+cycPapMod :: MstgModule
+cycPapMod = modWith [] [callerBind "f" ["lifted"] cycPapBody]
+-- Outer proved capturing PAP shadowed by an inner same-key
+-- capturing PAP: an inner @unlifted@ declaration must refuse
+-- on its own (deleted) evidence; an inner strictly-forwarding
+-- omitted-rep declaration must admit on its own proof.
+papOuterBind :: MstgBind
+papOuterBind = MstgBind (MstgBinder localFwId [MstgRep "lifted"] Nothing)
+  (MClosure "reentrant" "current" [dId] [sB] (MApp dId [var sId])
+     (Just [MstgRep "lifted"]) Nothing)
+papShadowInnerFor :: [String] -> Maybe [String] -> MstgExpr
+papShadowInnerFor br rr = MLet False
+  [MstgBind (MstgBinder localFwId (map MstgRep br) Nothing)
+     (MClosure "reentrant" "current" [dId] [sB] (MApp dId [var sId])
+        (map MstgRep <$> rr) Nothing)]
+  (MApp localFwId [var dId, var sId, var dId])
+papShadowMod :: MstgModule
+papShadowMod = modWith [] [callerBind "f" ["lifted"]
+  (MLet False [papOuterBind] (papShadowInnerFor ["lifted"] (Just ["unlifted"])))]
+papReshadowFwdMod :: MstgModule
+papReshadowFwdMod = modWith [] [callerBind "f" ["lifted"]
+  (MLet False [papOuterBind] (papShadowInnerFor ["lifted"] Nothing))]
+-- A capturing forwarder (with omitted reps so the proof is required)
+-- @outerForwarder@ shares its exact key with an inner recursive-group
+-- binder. Inside the group that key denotes the group slot, so the
+-- outer proof must not seed the inner member's planner forward or
+-- its strict re-proof: a member forwarding to itself, or to a
+-- sibling binder carrying the outer key, delivers nothing proven.
+-- Regression: on the pre-fix base both shapes planned @ResForward@
+-- and recorded proved evidence from the outer bind, admitting the
+-- oversaturated call below past the gate.
+outerForwarder :: MstgBind
+outerForwarder = MstgBind (MstgBinder localFwId [] Nothing)
+  (MClosure "reentrant" "current" [dId] [sB] (MApp dId [var sId])
+     Nothing Nothing)
+recLeakSelfBind :: MstgBind
+recLeakSelfBind = MstgBind (MstgBinder localFwId [] Nothing)
+  (MClosure "reentrant" "current" [dId, localFwId] [sB]
+     (MApp localFwId [var sId]) Nothing Nothing)
+recLeakSelfMod :: MstgModule
+recLeakSelfMod = modWith [] [callerBind "f" ["lifted"]
+  (MLet False [outerForwarder]
+     (MLet True [recLeakSelfBind]
+        (MApp localFwId [var dId, var sId, var dId])))]
+recLeakSibBId :: MstgIdent
+recLeakSibBId = loc "lb" 14
+recLeakSibBind :: MstgBind
+recLeakSibBind = MstgBind (MstgBinder recLeakSibBId [] Nothing)
+  (MClosure "reentrant" "current" [dId, localFwId] [sB]
+     (MApp localFwId [var sId]) Nothing Nothing)
+recLeakSibAMod :: MstgModule
+recLeakSibAMod = modWith [] [callerBind "f" ["lifted"]
+  (MLet False [outerForwarder]
+     (MLet True
+        [recLeakSelfBind, recLeakSibBind]
+        (MApp recLeakSibBId [var dId, var sId, var dId])))]
+-- Positive control: an inner recursive binder shadowing the outer
+-- key still admits when its own body forwards to the genuine
+-- captured formal @d@, on its own strict proof.
+recReshadowFwdMod :: MstgModule
+recReshadowFwdMod = modWith [] [callerBind "f" ["lifted"]
+  (MLet False [outerForwarder]
+     (MLet True
+        [MstgBind (MstgBinder localFwId [] Nothing)
+           (MClosure "reentrant" "current" [dId] [sB] (MApp dId [var sId])
+              Nothing Nothing)]
+        (MApp localFwId [var dId, var sId, var dId])))]
+-- Worker-body gate: @p@ is a capturing PAP (arity 1, captures
+-- @d@); @w@ captures @p@ and its body oversaturates @p@.
+-- Inside @w@'s generated worker @p@ is a captured formal, so
+-- only carried known-bind evidence can gate that call
+-- (regression: on the pre-fix base the worker environment
+-- started empty and the @unlifted@ form escaped the gate).
+workerPapPId, workerPapWId :: MstgIdent
+workerPapPId = loc "p" 11
+workerPapWId = loc "u" 10
+workerPapPBindFor :: [String] -> MstgBind
+workerPapPBindFor res = MstgBind (MstgBinder workerPapPId [MstgRep "lifted"] Nothing)
+  (MClosure "reentrant" "current" [dId] [sB] (MApp dId [var sId])
+     (Just (map MstgRep res)) Nothing)
+workerPapWBind :: MstgBind
+workerPapWBind = MstgBind (MstgBinder workerPapWId [MstgRep "lifted"] Nothing)
+  (MClosure "reentrant" "current" [workerPapPId, dId] [sB]
+     (MApp workerPapPId [var dId, var sId, var dId])
+     (Just [MstgRep "lifted"]) Nothing)
+workerPapModFor :: [String] -> MstgModule
+workerPapModFor res = modWith [] [callerBind "f" ["lifted"]
+  (MLet False [workerPapPBindFor res, workerPapWBind] (MVar dId))]
+recWorkerPapModFor :: [String] -> MstgModule
+recWorkerPapModFor res = modWith [] [callerBind "f" ["lifted"]
+  (MLet False [workerPapPBindFor res]
+     (MLet True [workerPapWBind] (MVar dId)))]
+joinWorkerPapModFor :: [String] -> MstgModule
+joinWorkerPapModFor res = modWith [] [callerBind "f" ["lifted"]
+  (MLet False [workerPapPBindFor res]
+     (MLetNoEscape False
+        [MstgBind (MstgBinder workerPapWId [MstgRep "lifted"] Nothing)
+           (MClosure "jumped-to" "current" [workerPapPId, dId] [sB]
+              (MApp workerPapPId [var dId, var sId, var dId])
+              (Just [MstgRep "lifted"]) Nothing)]
+        (MVar dId)))]
+fwTopBind :: MstgBind
+fwTopBind = MstgBind (binder "main" "Main" "v" "fw" [])
+  (MClosure "reentrant" "current" [] [dB, sB] (MApp dId [var sId])
+     Nothing Nothing)
+topFwMod :: MstgModule
+topFwMod = modWith [] [fwTopBind,
+  callerBind "f" ["lifted"]
+    (MApp (top "main" "Main" "v" "fw") [var dId, var sId, var dId])]
+-- Strict-mode recursion through a nested let group (wave186): the
+-- parent top @fw@ (omitted reps) forwards only through an inner
+-- @g@. In strict mode the inner recursive fixed point must carry
+-- the mode: a merely divergent @g@ (exact-@Err@ tail here; the
+-- same group proof also laundered dead-end self-seeds, wired
+-- errors and divergent CAF tails) must not deliver @fw@, a
+-- genuine delivered @g@ must, an inner @g@ shadowing an outer
+-- proved @g@ must not inherit it, and the non-recursive alias
+-- path keeps its own strict check. Regression: on the pre-fix
+-- base @forwardingGroupS@ governed the recursive branch in both
+-- modes, so the @Err@ shapes below admitted the oversaturated
+-- parent call. Non-strict planning is unaffected: the saturated
+-- parent call still lowers.
+nestGId :: MstgIdent
+nestGId = loc "g" 21
+nestGBind :: MstgExpr -> MstgBind
+nestGBind body = MstgBind (MstgBinder nestGId [MstgRep "lifted"] Nothing)
+  (MClosure "reentrant" "current" [] [dB, sB] body Nothing Nothing)
+nestFwBind :: MstgExpr -> MstgBind
+nestFwBind body = MstgBind (binder "main" "Main" "v" "fw" [])
+  (MClosure "reentrant" "current" [] [dB, sB] body Nothing Nothing)
+nestFwMod :: [MstgExternal] -> MstgExpr -> MstgModule
+nestFwMod exts body = modWith exts [nestFwBind body,
+  callerBind "f" ["lifted"]
+    (MApp (top "main" "Main" "v" "fw") [var dId, var sId, var dId])]
+nestTail :: MstgExpr
+nestTail = MApp nestGId [var dId, var sId]
+nestGenuineBody, nestErrBody, nestNoEscapeBody, nestShadowBody,
+  nestNonRecBody, nestNonRecErrBody :: MstgExpr
+nestGenuineBody = MLet True [nestGBind (MApp dId [var sId])] nestTail
+nestErrBody = MLet True [nestGBind app2] nestTail
+nestNoEscapeBody = MLetNoEscape True [nestGBind app2] nestTail
+nestShadowBody = MLet False [nestGBind (MApp dId [var sId])]
+  (MLet True [nestGBind app2] nestTail)
+nestNonRecBody = MLet False [nestGBind (MApp dId [var sId])] nestTail
+nestNonRecErrBody = MLet False [nestGBind app2] nestTail
+nestSatMod :: MstgModule
+nestSatMod = modWith [goodExt] [nestFwBind nestErrBody,
+  callerBind "f" ["lifted"]
+    (MApp (top "main" "Main" "v" "fw") [var dId, var sId])]
+-- Archive-stamped forward variant of 'manifestBinding': forward
+-- kind, omitted result reps (the @$!@ boot-archive shape).
+manifestForwardFor :: String -> Int -> [String] -> LM.Manifest
+manifestForwardFor name arity argReps =
+  let m = manifestBinding name arity argReps Nothing
+  in m { LM.manifestBindings =
+           map (\b -> b { LM.bindingKind = LM.KindForwardFunction })
+             (LM.manifestBindings m) }
+-- A same-run sibling carrying the stamped identity must defeat the
+-- stamp (no sibling by key), fail-closed.
+errSiblingBind :: MstgBind
+errSiblingBind = MstgBind (binder "ghc-internal" "GHC.Internal.Err" "v" "error" [])
+  (MClosure "reentrant" "current" [] [dB, sB] (MVar dId)
+     (Just [MstgRep "lifted"]) Nothing)
+stampedSiblingMod :: MstgModule
+stampedSiblingMod = modWith [extFor 2 "function" Nothing Nothing]
+  [errSiblingBind, callerBind "f" ["lifted"] app3]
 -- Linked-sibling regression (existing linkedDeadEnd path, cf.
 -- JvmProductionDeadendproofCheck): cross-module dead-end callee
 -- tail-called from a word caller with no archive.
@@ -146,6 +579,27 @@ entryBind = MstgBind (MstgBinder (topFor mainId "entry") [] Nothing)
 libMod, mainMod :: MstgModule
 libMod = (modWith [] [boomX]) { mstgName = libId }
 mainMod = (modWith [] [copyX, entryBind]) { mstgName = mainId }
+-- Cross-owner delivered chain: the defining (@ImportproofLib@)
+-- owner's two-hop forwarder oversaturated from the other module.
+-- Admission must key on the defining owner's precomputed delivered
+-- set, never the caller's.
+libHopA, libHopB :: MstgBind
+libHopA = MstgBind (MstgBinder (topFor libId "hopA") [] Nothing)
+  (MClosure "reentrant" "current" [] [dB, sB] (MApp dId [var sId])
+     Nothing Nothing)
+libHopB = MstgBind (MstgBinder (topFor libId "hopB") [] Nothing)
+  (MClosure "reentrant" "current" [] [dB, sB]
+     (MApp (topFor libId "hopA") [var dId, var sId])
+     Nothing Nothing)
+libHopMod :: MstgModule
+libHopMod = (modWith [] [libHopA, libHopB]) { mstgName = libId }
+mainHopEntry :: MstgBind
+mainHopEntry = MstgBind (MstgBinder (topFor mainId "entry") [] Nothing)
+  (MClosure "reentrant" "current" [] [dB, sB]
+     (MApp (topFor libId "hopB") [var dId, var sId, var dId])
+     (Just [MstgRep "lifted"]) Nothing)
+mainHopMod :: MstgModule
+mainHopMod = (modWith [] [mainHopEntry]) { mstgName = mainId }
 linkedProg :: Either String a -> Bool
 linkedProg = either (const False) (const True)
 checks :: [(String, Bool)]
@@ -195,6 +649,154 @@ checks =
   , ("-undef-absent0-row-arity2", errHas shapeMsg (runUndef (manifestBinding "undefined" 2 ["lifted", "lifted"] (Just ["lifted"])) (callMod [absent0Undef] ["int"] undefApp2)))
   , ("-other-err-absent0-name", errHas shapeMsg (runWith (manifestBinding "errorWithoutStackTrace" 1 ["lifted"] (Just ["lifted"])) (callMod [absent0Other] ["int"] otherApp1)))
   , ("-err-absent0-shadowed", not (ok (run (Just ["lifted"]) (callMod [absent0Err] ["int"] shadowBody))))
+  -- Arity98 triad: oversaturated known calls whose callee result is
+  -- a proven forwarder or a lexical lifted-result function (the
+  -- T20584b dictionary-only local, the T16646 dictionary forwarder
+  -- top and the T9646 @$!@ stamped import shapes). Surplus arguments
+  -- ride explicit apply frames; word results and sibling-defeated
+  -- stamps still refuse.
+  , ("R+local-lfun-oversaturated", hasSurplusFrame (run Nothing localFwMod))
+  , ("+top-forwarder-oversaturated", hasSurplusFrame (run Nothing topFwMod))
+  , ("+stamped-forward-import-oversaturated", hasSurplusFrame
+      (runWith (manifestForwardFor "error" 2 ["lifted", "lifted"])
+        (callMod [extFor 2 "function" Nothing Nothing] ["lifted"] app3)))
+  , ("-local-lfun-word-oversaturated", errHas "arity mismatch calling"
+      (run Nothing localFwWordMod))
+  , ("-stamped-forward-sibling", errHas "conflicts with precompiled archive"
+      (runWith (manifestForwardFor "error" 2 ["lifted", "lifted"]) stampedSiblingMod))
+  -- Lexical @ResR@ is a lane shape, not lifted evidence: the other
+  -- reference-lane result reps, a missing binder rep, and omitted
+  -- closure reps all refuse at the same gate.
+  , ("-local-lfun-unlifted-oversaturated", errHas "arity mismatch calling"
+      (run Nothing (localFwModFor ["lifted"] (Just ["unlifted"]))))
+  , ("-local-lfun-addr-oversaturated", errHas "arity mismatch calling"
+      (run Nothing (localFwModFor ["lifted"] (Just ["addr"]))))
+  , ("-local-lfun-boxed-oversaturated", errHas "arity mismatch calling"
+      (run Nothing (localFwModFor ["lifted"] (Just ["boxed"]))))
+  , ("-local-lfun-missing-binder-rep-oversaturated", errHas "arity mismatch calling"
+      (run Nothing (localFwModFor [] (Just ["lifted"]))))
+  , ("-local-lfun-omitted-rep-oversaturated", errHas "arity mismatch calling"
+      (run Nothing (localFwModFor ["lifted"] Nothing)))
+  -- Omitted-rep non-forwarders: a top whose inferred result is a
+  -- word, and an unstamped import row with absent result reps.
+  , ("-top-omitted-word-oversaturated", errHas "arity mismatch calling"
+      (run Nothing topFwWordMod))
+  , ("-unstamped-import-omitted-rep-oversaturated", errHas "arity mismatch calling"
+      (runWith (manifestBinding "error" 2 ["lifted", "lifted"] Nothing)
+        (callMod [extFor 2 "function" Nothing Nothing] ["lifted"] app3)))
+  -- Omitted reps are not declared metadata: planner inference from
+  -- a lifted formal tail ('localFwModFor ["lifted"] Nothing', the
+  -- 587bb15d6 regression, and 'topFwOmittedMod') must not admit, in
+  -- lexical or top form. Declared @lifted@ with a provably @addr@
+  -- return lane contradicts itself, and an outer proved lexical
+  -- entry shadowed by an inner @unlifted@ declaration must not be
+  -- inherited through the shadow.
+  , ("-top-omitted-inferred-lifted-oversaturated", errHas "arity mismatch calling"
+      (run Nothing topFwOmittedMod))
+  , ("-local-lfun-contradictory-addr-return-oversaturated", errHas "arity mismatch calling"
+      (run Nothing localFwContradictMod))
+  , ("-local-lfun-shadowed-proved-oversaturated", errHas "arity mismatch calling"
+      (run Nothing shadowFwMod))
+  -- Divergent omitted-rep tops deliver no lifted result: the
+  -- dead-end self-loop's only proof is seeding itself, and the
+  -- exact-@Err@ tail is divergence-vacuous. Both refuse here even
+  -- though the saturated-call proof admits them downstream.
+  , ("-top-deadend-selfloop-oversaturated", errHas "arity mismatch calling"
+      (run Nothing topFwSelfMod))
+  , ("-top-err-divergent-oversaturated", errHas "arity mismatch calling"
+      (run Nothing topFwErrMod))
+  -- Wave139: the delivered fixed point is computed once per owner
+  -- in 'mkCtx' and consulted only by genuinely oversaturated calls;
+  -- it must still iterate past one hop, key on the defining owner,
+  -- refuse self-seeding cycles, and refuse chains grounded only in
+  -- a stamped divergent seed (regression: admitted on the base).
+  , ("R+top-two-hop-delivered-oversaturated", hasSurplusFrame (run Nothing topHopMod))
+  -- Multi-module archive API: 'lowerProductionProgram' would
+  -- demand a real @Int# -> Int#@ harness entry, but the cross-owner
+  -- call site under test is 'mainHopEntry' itself (lifted result),
+  -- so the archive path (no entry contract) is the honest harness.
+  , ("+cross-owner-two-hop-oversaturated",
+      linkedProg (lowerProductionArchive [libHopMod, mainHopMod]))
+  , ("-seeded-divergent-chain-oversaturated", errHas "arity mismatch calling"
+      (runWith (manifestForwardFor "error" 2 ["lifted", "lifted"]) seedErrMod))
+  , ("-top-mutual-cycle-oversaturated", not (ok (run Nothing topCycMod)))
+  , ("R-handle-text-throw-state-token", hasSurplusFrame
+      (run Nothing (operationTailMod "lifted" True)))
+  , ("+explicit-operation-without-closure-result", hasSurplusFrame
+      (run Nothing (operationTailMod "lifted" False)))
+  , ("-word-operation-without-closure-result", errHas "arity mismatch calling"
+      (run Nothing (operationTailMod "int" True)))
+  , ("-top-word-primop-contradiction-oversaturated", errHas "arity mismatch calling"
+      (run Nothing topWordPrimMod))
+  -- A literal requires the boot Int constructor before code emission.
+  -- Exercise both that refusal with the Err-only archive and the
+  -- surplus-call gate with the complete built-in constructor table.
+  , ("-top-int-literal-incomplete-archive", errHas "boot constructor not in precompiled archive"
+      (run Nothing topIntLitMod))
+  , ("-top-int-literal-contradiction-oversaturated", errHas "arity mismatch calling"
+      (lowerProductionArchive [topIntLitMod]))
+  , ("-local-lfun-rec-shadowed-proved-oversaturated", errHas "arity mismatch calling"
+      (run Nothing recShadowMod))
+  -- Wave159 findings 1-3: capturing PAPs and recursive workers
+  -- planned @ResForward@ with omitted reps admit oversaturated
+  -- calls only on the strict re-proof; declared-@lifted@ PAPs
+  -- admit on declared evidence; divergent-top chains, mutual
+  -- cycles and shadowed-outer evidence still refuse. Inside a
+  -- generated worker body the gate applies through carried
+  -- capture evidence in PAP, recursive-worker and join-worker
+  -- shapes alike.
+  , ("+capturing-pap-declared-lifted-oversaturated",
+      hasSurplusFrame (run Nothing (papCapModFor ["lifted"] (Just ["lifted"]))))
+  , ("R+capturing-pap-forwarder-oversaturated",
+      hasSurplusFrame (run Nothing (papCapModFor ["lifted"] Nothing)))
+  , ("+recursive-pap-forwarder-oversaturated",
+      hasSurplusFrame (run Nothing recPapFwdMod))
+  , ("-capturing-pap-divergent-top-chain-oversaturated",
+      errHas "arity mismatch calling" (run Nothing papErrChainMod))
+  , ("-capturing-pap-mutual-cycle-oversaturated", not (ok (run Nothing cycPapMod)))
+  , ("-capturing-pap-shadowed-proved-oversaturated",
+      errHas "arity mismatch calling" (run Nothing papShadowMod))
+  , ("+capturing-pap-reshadow-forwarder-oversaturated",
+      hasSurplusFrame (run Nothing papReshadowFwdMod))
+  -- Wave165: an outer proved local sharing the exact key of a
+  -- recursive-group binder (self, or a sibling) must not leak its
+  -- forward/strict evidence into the group; a genuine recursive
+  -- forwarder through a captured formal still admits.
+  , ("-rec-self-shadow-outer-proved-oversaturated",
+      not (ok (run Nothing recLeakSelfMod)))
+  , ("-rec-sibling-shadow-outer-proved-oversaturated",
+      not (ok (run Nothing recLeakSibAMod)))
+  , ("+rec-reshadow-genuine-forwarder-oversaturated",
+      hasSurplusFrame (run Nothing recReshadowFwdMod))
+  , ("+worker-captured-pap-proved-oversaturated",
+      hasSurplusFrame (run Nothing (workerPapModFor ["lifted"])))
+  , ("-worker-captured-pap-unproved-oversaturated",
+      errHas "arity mismatch calling" (run Nothing (workerPapModFor ["unlifted"])))
+  , ("-recursive-worker-captured-pap-unproved-oversaturated",
+      errHas "arity mismatch calling" (run Nothing (recWorkerPapModFor ["unlifted"])))
+  , ("-join-worker-captured-pap-unproved-oversaturated",
+      errHas "arity mismatch calling" (run Nothing (joinWorkerPapModFor ["unlifted"])))
+  -- Wave186 strict recursion: a nested recursive group inside the
+  -- parent body must carry strict mode through its fixed point.
+  -- Divergent inner @g@ (letrec, let-no-escape rec, and inner
+  -- shadowing an outer proved @g@) delivers nothing, so the
+  -- oversaturated parent call refuses; a genuine delivered inner
+  -- @g@ and the non-recursive genuine alias admit; non-strict
+  -- planning keeps the saturated parent call.
+  , ("R-nested-letrec-err-parent-oversaturated",
+      errHas "arity mismatch calling" (run Nothing (nestFwMod [goodExt] nestErrBody)))
+  , ("R-nested-letnoescape-err-parent-oversaturated",
+      errHas "arity mismatch calling" (run Nothing (nestFwMod [goodExt] nestNoEscapeBody)))
+  , ("-nested-rec-shadow-err-parent-oversaturated",
+      errHas "arity mismatch calling" (run Nothing (nestFwMod [goodExt] nestShadowBody)))
+  , ("+nested-letrec-delivered-parent-oversaturated",
+      hasSurplusFrame (run Nothing (nestFwMod [] nestGenuineBody)))
+  , ("-nonrec-err-alias-parent-oversaturated",
+      errHas "arity mismatch calling" (run Nothing (nestFwMod [goodExt] nestNonRecErrBody)))
+  , ("+nonrec-delivered-alias-parent-oversaturated",
+      hasSurplusFrame (run Nothing (nestFwMod [] nestNonRecBody)))
+  , ("+nested-letrec-err-parent-saturated",
+      ok (run Nothing nestSatMod))
   ]
 main :: IO ()
 main = do

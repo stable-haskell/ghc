@@ -78,6 +78,7 @@ import Control.Monad (when)
 import Data.List (isPrefixOf, sort, sortOn, stripPrefix)
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
+import qualified Data.Map.Lazy as LazyMap
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import JarWriter (writeJar)
@@ -1939,6 +1940,15 @@ data CodeBind = CodeBind
   -- worker (see Note [Shared join workers]). Empty except on
   -- capture workers built by 'localPap' and the join workers.
   , cbJoinLocs :: [(LocKey, Loc)]
+  -- Captured known-bind and forwarder evidence injected into the
+  -- worker environment by 'paramEnv' (the 'cbJoinLocs' pattern):
+  -- an oversaturated call to a captured PAP inside a PAP,
+  -- recursive-worker or join-worker body must meet the same
+  -- 'lowerAppTail' gate as a call in the enclosing let body.
+  -- Empty except on capture workers built by
+  -- 'workerWithCaptures'.
+  , cbCapturedKnownBinds :: [(LocKey, (Int, Bool))]
+  , cbCapturedForwarders :: [(LocKey, Maybe Int)]
   } deriving (Eq, Show)
 
 -- | One constructor row (local or pinned boot).
@@ -2482,7 +2492,17 @@ forwardingGroup outer bindings = forwardingGroupS Set.empty outer bindings
 -- branch below).
 forwardingGroupS :: Set.Set MstgIdent -> Forwarders
                  -> [(MstgIdent, MstgRhs)] -> Forwarders
-forwardingGroupS shadow outer bindings = close outer
+forwardingGroupS = forwardingGroupMode False
+
+-- Note [Forwarding through nested recursive groups]
+-- Ordinary planning may accept a tail that never returns. A caller
+-- installing surplus apply frames needs evidence of a delivered result.
+-- Keep that distinction at every step of the fixed point, including
+-- nested letrec and let-no-escape groups. Seeding a dead end here would
+-- let an enclosing forwarder inherit evidence from a divergent sibling.
+forwardingGroupMode :: Bool -> Set.Set MstgIdent -> Forwarders
+                    -> [(MstgIdent, MstgRhs)] -> Forwarders
+forwardingGroupMode strict shadow outer bindings = close outer
   where
     candidates = [(ident, args, body, deadEnd)
                  | (ident, MClosure _ _ _ args body Nothing deadEnd) <- bindings
@@ -2513,6 +2533,9 @@ forwardingGroupS shadow outer bindings = close outer
     -- the Fiber without delivering lanes, so no result shape is
     -- fabricated. The flag is read only from the closure binder
     -- itself, never from a name.
+    -- See Note [Forwarding through nested recursive groups].
+    provable known ident args body _ | strict =
+      forwardsResultMode True known (Set.insert ident shadow) args body
     provable known ident args body deadEnd =
       forwardsResultS known (Set.insert ident shadow) args body
       || (deadEnd == Just True
@@ -2749,7 +2772,23 @@ manifestIdentity i = MstgIdent
 -- wired-named included, is governed by its proven arity alone.
 forwardsResultS :: Forwarders -> Set.Set MstgIdent -> [MstgBinder]
                 -> MstgExpr -> Bool
-forwardsResultS outer shadow args =
+forwardsResultS outer shadow args = forwardsResultMode False outer shadow args
+
+-- | 'forwardsResultS' in delivered mode: the two divergence-vacuous
+-- branches below (wired runtime errors, exact @Err@ dead ends) are
+-- disabled, so a proof here exhibits a tail path that actually
+-- delivers a result (a lifted formal or a proven forwarded callee at
+-- exact arity), never one that merely diverges. Used only by the
+-- oversaturated-call gate, where surplus apply frames are pushed
+-- before the saturated prefix runs and a divergent callee would
+-- supply no proof that the surplus result is lifted.
+forwardsResultStrict :: Forwarders -> [MstgBinder] -> MstgExpr -> Bool
+forwardsResultStrict outer args =
+  forwardsResultMode True outer Set.empty args
+
+forwardsResultMode :: Bool -> Forwarders -> Set.Set MstgIdent -> [MstgBinder]
+                   -> MstgExpr -> Bool
+forwardsResultMode strict outer shadow args =
   go (foldr parameter outer args)
      (foldr (Set.insert . binderIdent) shadow args)
   where
@@ -2778,9 +2817,11 @@ forwardsResultS outer shadow args =
       | Just Nothing <- Map.lookup f bound = True
       | Just (Just arity) <- Map.lookup f bound = arity == length actual
       | length actual == 1 && f `elem` wiredRuntimeErrorIdents
+      , not strict
       , not (Set.member f boundShadow) = True
       | Just errArity <- lookup f errDeadEndArities
       , errArity == length actual
+      , not strict
       , Map.notMember f bound
       , not (Set.member f boundShadow) = True
       | otherwise = False
@@ -2802,11 +2843,11 @@ forwardsResultS outer shadow args =
           visible = foldr (Map.delete . fst) bound pairs
           localShadow = foldr (Set.insert . fst) boundShadow pairs
           -- Nonrecursive right-hand sides see only the enclosing scope.
-          withLocals = if rec then forwardingGroupS localShadow visible pairs
+          withLocals = if rec then forwardingGroupMode strict localShadow visible pairs
                        else foldr add visible pairs
           add (ident, MClosure _ _ _ params body Nothing _) scope
             | not (null params)
-            , forwardsResultS bound boundShadow params body =
+            , forwardsResultMode strict bound boundShadow params body =
                 Map.insert ident (Just (length params)) scope
           add _ scope = scope
       in go withLocals localShadow e
@@ -2827,6 +2868,145 @@ provenForwardBind known cb = case cbRhs cb of
     , cbArity cb == length (cbArgReps cb) ->
         forwardsResult known cargs body
   _ -> False
+
+-- | Declared (not inferred) lifted-result evidence for the
+-- oversaturated-call gate: the closure's own @typeReps@ metadata is
+-- exactly @[\"lifted\"]@ and the planned reps agree. Omitted reps
+-- ('Nothing') never qualify here even when 'planResultReps' infers
+-- @[\"lifted\"]@ from a lifted formal tail: inference is a planner
+-- reconstruction, not producer metadata, and the gate must not
+-- upgrade it into oversaturation evidence.
+declaredLiftedResult :: CodeBind -> Bool
+declaredLiftedResult cb = case cbRhs cb of
+  MClosure _ _ _ _ _ (Just reps) _ ->
+    map repSpelling reps == ["lifted"] && cbResReps cb == Just ["lifted"]
+  _ -> False
+
+-- Note [Operation result annotations on oversaturated calls]
+-- A closure can omit its own result annotation even when the pinned
+-- frontend supplies an exact result on every terminal operation. For
+-- example Handle.Text applies Exception.throw to three values and a
+-- state token. Its final raise# is explicitly instantiated at lifted.
+-- The same-run caller must be able to use the evidence the planner
+-- writes into the archive. A lifted parameter, a dead-end flag or a
+-- single annotated alternative alone does not establish this fact.
+typedOperationResult :: CodeBind -> Bool
+typedOperationResult cb = case cbRhs cb of
+  MClosure _ _ _ _ body Nothing _ ->
+    cbResReps cb == Just ["lifted"] && annotated body
+  _ -> False
+  where
+    annotated expr = case expr of
+      MOp _ _ reps _ -> reps == [MstgRep "lifted"]
+      MCase _ _ _ arms ->
+        not (null arms) && all (\(MstgAlt _ _ rhs) -> annotated rhs) arms
+      MLet _ _ rhs -> annotated rhs
+      MLetNoEscape _ _ rhs -> annotated rhs
+      MTick _ rhs -> annotated rhs
+      MChargeBytes _ rhs -> annotated rhs
+      MApp {} -> False
+      MVar {} -> False
+      MLit {} -> False
+      MCon {} -> False
+      MDirectCall {} -> False
+      MPureRecCall {} -> False
+      MUnboxedReturn {} -> False
+      MAllocCon {} -> False
+      MAllocSelector {} -> False
+      MSpeculativeEval {} -> False
+      MRegionVirtualCon {} -> False
+      MTmcLoop {} -> False
+      MManagedSlice {} -> False
+      MSimdCountedLoop {} -> False
+      MMakeHaskellWeak {} -> False
+
+-- | No contradictory return lane for the oversaturated-call gate:
+-- when the body's result reps are unambiguously inferable (see
+-- Note [Result-Reps Inference (g37-result37)]), they must be exactly
+-- @[\"lifted\"]@. A body that provably returns another lane (an
+-- @addr@\/@unlifted@\/word formal or literal) contradicts a declared
+-- @[\"lifted\"]@ and records no gate evidence. An uninferrable tail
+-- (e.g. an application, whose callee signature is out of scope here)
+-- carries no contradiction; admission then rests on the declared
+-- metadata alone, exactly as the planner preserves it elsewhere.
+noContradictoryReturn :: CodeBind -> Bool
+noContradictoryReturn cb = case planResultReps Nothing (cbRhs cb) of
+  Right reps -> reps == ["lifted"]
+  Left _ -> True
+
+-- | Record a slot-bound local function bind (recursive-group PAP or
+-- capturing non-recursive PAP) in 'leKnownBinds' under its exact key,
+-- replacing any shadowed outer evidence: logical arity plus whether
+-- the bind carries proved lifted-result evidence (the same
+-- conjuncts 'lowerNonRecBind' preserves for the @LFun@ leg). The
+-- @leFormalReps@ entry follows the same rule, so a shadowing bind
+-- never inherits a proved outer @lifted@ marker.
+--
+-- A planned @ResForward@ bind with omitted result reps carries no
+-- declared-@lifted@ evidence, but its planner proof
+-- ('provenForwardBind' over 'capturedForwarders') may re-prove
+-- strictly ('strictForwardProved'): that second leg is the
+-- local analogue of the top-level delivered-forwarder admission,
+-- and without it an omitted-rep capturing PAP or recursive
+-- worker oversaturated in its let body refused at the gate where
+-- the generic higher-order apply admitted it before the gate
+-- existed. The non-strict planner proof alone never qualifies:
+-- it also admits divergent (wired-\/exact-@Err@ vacuous) tails.
+recordKnownBind :: Bool -> MstgBinder -> CodeBind -> LEnv -> LEnv
+recordKnownBind forwardProved binder cb env = env
+  { leKnownBinds = (key, (cbArity cb, proved))
+      : filterKnownBindKeys [key] (leKnownBinds env)
+  , leFormalReps = [(key, "lifted") | proved]
+      ++ filter ((/= key) . fst) (leFormalReps env)
+  }
+  where
+    key = locKey (binderIdent binder)
+    proved = (map repSpelling (binderReps binder) == ["lifted"]
+      && declaredLiftedResult cb
+      && noContradictoryReturn cb)
+      || forwardProved
+
+-- | Delivered-forwarder identities for the oversaturated-call gate:
+-- the least fixed point of binds whose tails forward a result under
+-- 'forwardsResultStrict', starting only from the defining owner's
+-- archive-stamped import seeds ('base'). Same-run binds are never
+-- seeds for themselves: a divergent self-loop, a divergent-CAF-tail
+-- (@cafTailOk@) bind, and a wired\/@Err@ divergent tail never enter
+-- the fixed point, so none of them can supply another bind's proof
+-- by seeding. This is deliberately stricter than
+-- 'provenForwardBind' (the stamp producer and the saturated-call
+-- re-proof), where divergence-vacuous forwarding is sound because
+-- no surplus frames have been pushed.
+deliveredForwarders :: Forwarders -> [CodeBind] -> Set.Set MstgIdent
+deliveredForwarders base allBinds = close liveBase Set.empty
+  where
+    -- A seed naming a wired runtime error or an exact @Err@ dead end
+    -- never grounds a delivered chain (the stamp producer admits
+    -- those shapes divergence-vacuo): direct tails of that kind
+    -- already refuse in strict mode, and a chain through such a seed
+    -- must not resurrect them. Saturated forwarding is unaffected.
+    liveBase = Map.filterWithKey
+      (\ident _ -> ident `notElem` wiredRuntimeErrorIdents
+                   && ident `notElem` map fst errDeadEndArities)
+      base
+    close known done =
+      let more = [cb | cb <- allBinds
+                     , Set.notMember (cbIdent cb) done
+                     , delivers known cb]
+          moreMap = Map.fromList
+            [(cbIdent cb, Just (cbArity cb)) | cb <- more]
+      in if null more
+           then done
+           else close (Map.union moreMap known)
+                      (Set.union (Map.keysSet moreMap) done)
+    delivers known cb = case cbRhs cb of
+      MClosure _ _ _ cargs body Nothing _
+        | cbRes cb == ResForward && cbResReps cb == Nothing
+        , cbArity cb > 0
+        , length cargs == cbArity cb
+        , cbArity cb == length (cbArgReps cb) ->
+            forwardsResultStrict known cargs body
+      _ -> False
 
 -- | Analyze one top-level bind.
 planBind :: Forwarders -> Bool -> String -> String -> Int -> MstgIdent -> MstgRhs
@@ -2892,6 +3072,8 @@ planBind known cafTailOk _unit _mod label ident rhs = case rhs of
         , cbRes = res
         , cbRhs = useRhs
         , cbJoinLocs = []
+        , cbCapturedKnownBinds = []
+        , cbCapturedForwarders = []
         }
     conArgOk (MVarArg _) = Right ()
     conArgOk (MLitArg (NumberLit _ raw)) = case reads raw :: [(Integer, String)] of
@@ -3995,11 +4177,18 @@ data LEnv = LEnv
   -- helpers), carried for captures by 'capEnvOf', and filtered to
   -- the visible scope at join expansion.
   , leForwarders :: [(LocKey, Maybe Int)]
+  -- Known slot-bound local function binds: exact key, logical arity,
+  -- and proved lifted-result evidence ('recordKnownBind'). Deleted
+  -- by every @extend*@ shadow like 'leForwarders', carried to
+  -- captures by 'capEnvOf', and consulted by the oversaturation
+  -- gate in 'lowerAppTail' before the generic higher-order apply,
+  -- which otherwise never sees the bind's planned arity or result.
+  , leKnownBinds :: [(LocKey, (Int, Bool))]
   } deriving (Eq, Show)
 
 -- | Empty environment.
 emptyEnv :: LEnv
-emptyEnv = LEnv [] [] []
+emptyEnv = LEnv [] [] [] []
 
 -- | Extend an environment (shadowing allowed: newest first).
 extendEnv :: [(MstgIdent, Loc)] -> LEnv -> LEnv
@@ -4012,11 +4201,16 @@ extendEnvKeys :: [(LocKey, Loc)] -> LEnv -> LEnv
 extendEnvKeys pairs env = env
   { leLocs = pairs ++ leLocs env
   , leForwarders = filterForwarderKeys (map fst pairs) (leForwarders env)
+  , leKnownBinds = filterKnownBindKeys (map fst pairs) (leKnownBinds env)
   }
 
 -- | Drop forwarder proofs for keys a new binder shadows.
 filterForwarderKeys :: [LocKey] -> [(LocKey, Maybe Int)] -> [(LocKey, Maybe Int)]
 filterForwarderKeys ks = filter ((`notElem` ks) . fst)
+
+-- | Drop known-bind evidence for keys a new binder shadows.
+filterKnownBindKeys :: [LocKey] -> [(LocKey, (Int, Bool))] -> [(LocKey, (Int, Bool))]
+filterKnownBindKeys ks = filter ((`notElem` ks) . fst)
 
 -- | Record a local bind planned @ResForward@ (logical arity) so
 -- later locals in its scope can plan through it transitively.
@@ -4054,6 +4248,8 @@ extendEnvBinders pairs env = env
       ++ leFormalReps env
   , leForwarders = filterForwarderKeys
       (map (locKey . binderIdent . fst) pairs) (leForwarders env)
+  , leKnownBinds = filterKnownBindKeys
+      (map (locKey . binderIdent . fst) pairs) (leKnownBinds env)
   }
 
 -- | 'extendEnvBinders' for a binder whose exact repetition is
@@ -4067,6 +4263,8 @@ extendEnvReps pairs env = env
       ++ leFormalReps env
   , leForwarders = filterForwarderKeys
       (map (locKey . fst3) pairs) (leForwarders env)
+  , leKnownBinds = filterKnownBindKeys
+      (map (locKey . fst3) pairs) (leKnownBinds env)
   }
   where
     fst3 (a, _, _) = a
@@ -4230,6 +4428,12 @@ data MCtx = MCtx
   -- defining module's 'mpOwner'. A linked cross-module proof seeds
   -- from the defining owner's entry, never the caller's imports.
   , mcOwnerForwardSeeds :: Map.Map String Forwarders
+  -- Delivered-forwarder identities per defining owner, computed
+  -- once in 'mkCtx' (the 'deliveredForwarders' least fixed point
+  -- over every linked bind from that owner's seeds): the
+  -- oversaturation gate consults this cache instead of recomputing
+  -- the fixed point at every call site.
+  , mcOwnerDelivered :: Map.Map String (Set.Set MstgIdent)
   -- Canonical keys of every same-run top bind, computed once.
   , mcBindKeys :: Set.Set String
   -- Same-run 'ResForward' binds as forwarder seeds, computed once.
@@ -4273,6 +4477,11 @@ mkCtx allPlans plan = ctx
       , mcForwardFunctions = mpForwardFunctions plan
       , mcOwnerForwardSeeds = Map.fromList
           [(mpOwner p, ownerSeedsFor p) | p <- allPlans]
+      -- Only a surplus application of a forwarder needs this proof.
+      -- A strict map would force every owner's fixed point when the
+      -- first such call is lowered, including unrelated providers.
+      , mcOwnerDelivered = LazyMap.map
+          (\seeds -> deliveredForwarders seeds allBinds) (mcOwnerForwardSeeds ctx)
       , mcBindKeys = allBindKeys
       , mcLinkedForwarders = Map.fromList
           [ (cbIdent cb, Just (cbArity cb))
@@ -4284,6 +4493,7 @@ mkCtx allPlans plan = ctx
         allBindKeys = Set.fromList
           [ LM.identityKey (manifestIdent (cbIdent cb))
           | p <- allPlans, cb <- mpBinds p ]
+        allBinds = [cb | p <- allPlans, cb <- mpBinds p]
         -- Archive-forwarder seed for one defining module: only its
         -- own import rows whose canonical key carries that module's
         -- validated forward-function stamp, with absent result reps
@@ -4740,11 +4950,23 @@ paramEnv :: MCtx -> CodeBind -> LEnv
 paramEnv _ctx cb =
   case cbRhs cb of
     MClosure _ _ _ args _ _ _ ->
-      emptyEnv { leLocs = cbJoinLocs cb ++ go 0 0 (zip args (cbArgReps cb))
-               , leFormalReps = zip (map (locKey . binderIdent) args) (cbArgReps cb)
-               , leForwarders =
-                   [(locKey (binderIdent b), Nothing)
-                    | (b, rep) <- zip args (cbArgReps cb), rep == "lifted"] }
+      let formalForwarders =
+            [(locKey (binderIdent b), Nothing)
+             | (b, rep) <- zip args (cbArgReps cb), rep == "lifted"]
+          -- Carried capture evidence wins under its exact key
+          -- over the formal-derived entry for the same capture
+          -- binder (a proved @Just@ arity is more precise than
+          -- the lifted-formal @Nothing@); uncaptured formals
+          -- keep their derived entries.
+          carriedForwarders = cbCapturedForwarders cb
+      in emptyEnv
+           { leLocs = cbJoinLocs cb ++ go 0 0 (zip args (cbArgReps cb))
+           , leFormalReps = zip (map (locKey . binderIdent) args) (cbArgReps cb)
+           , leForwarders = carriedForwarders
+               ++ filter ((`notElem` map fst carriedForwarders) . fst)
+                    formalForwarders
+           , leKnownBinds = cbCapturedKnownBinds cb
+           }
     _ -> emptyEnv
   where
     go _ _ [] = []
@@ -8998,6 +9220,21 @@ workerWithCaptures env cb caps = case cbRhs cb of
       else pure cb
         { cbWords = nw, cbRefs = nr
         , cbArgReps = map rep caps ++ cbArgReps cb
+        -- Carry exactly the captured keys' known-bind and
+        -- forwarder evidence into the worker ('paramEnv'
+        -- injects it), so the oversaturation gate sees a
+        -- captured PAP inside this body with its planned arity
+        -- and proof, under its exact key. Uncaptured entries
+        -- stay behind; shadow filtering inside the body uses
+        -- the ordinary @extend*@ deletions.
+        , cbCapturedKnownBinds =
+            [(k, proof) | (k, proof) <- leKnownBinds env
+             , k `elem` map fst caps]
+              ++ cbCapturedKnownBinds cb
+        , cbCapturedForwarders =
+            [(k, v) | (k, v) <- leForwarders env
+             , k `elem` map fst caps]
+              ++ cbCapturedForwarders cb
         , cbRhs = rhs { rhsArgs = map asBinder caps ++ args } }
   _ -> refuseGen "capture worker expected a closure"
 
@@ -9120,6 +9357,64 @@ capturedForwarders ctx env =
         ++ [(keyIdent k, Just arity)
             | (k, LFun (CalImport _ _ _ arity _ ResForward)) <- nubOnKey fst (leLocs env)] )
 
+-- | Strict re-proof of a planned @ResForward@ local bind for
+-- 'recordKnownBind': the same body-shape conjuncts as
+-- 'provenForwardBind', but under 'forwardsResultStrict' over
+-- 'strictCapturedForwarders', so a divergent (wired-\/exact-@Err@
+-- vacuous), self-seeding cyclic, or otherwise undelivered tail
+-- records no oversaturation evidence. Evaluated only at the
+-- bind's own recording site, against the scope the body's
+-- references resolve in: for a recursive-group member that is
+-- the group's shadow environment (@envR0@ in 'lowerLetTail'),
+-- so an outer proven local sharing a group binder's exact key
+-- never seeds a member, and no sibling recorded in the same
+-- fold seeds another.
+strictForwardProved :: MCtx -> LEnv -> CodeBind -> Bool
+strictForwardProved ctx env cb = case cbRhs cb of
+  MClosure _ _ _ cargs body Nothing _
+    | cbRes cb == ResForward && cbResReps cb == Nothing
+    , cbArity cb > 0
+    , length cargs == cbArity cb
+    , cbArity cb == length (cbArgReps cb) ->
+        forwardsResultStrict (strictCapturedForwarders ctx env) cargs body
+  _ -> False
+
+-- | The strict seed map for 'strictForwardProved': lifted
+-- @LRParam@ formals (@Nothing@, as in 'capturedForwarders'),
+-- recorded locals whose own 'leKnownBinds' proof already holds
+-- (declared or strict-forward), and same-run top forwarders in
+-- their defining owner's delivered set
+-- ('mcOwnerDelivered', the top-level gate's evidence). Unlike
+-- 'capturedForwarders' it excludes undelivered @mcForwarders@
+-- tops and unproved recorded locals, so a chain grounded only
+-- in a divergent top or sibling cannot resurrect through a
+-- local bind. Local bindings take precedence, as there.
+strictCapturedForwarders :: MCtx -> LEnv -> Forwarders
+strictCapturedForwarders ctx env =
+  Map.union formalMap (Map.union recordedMap deliveredTopMap)
+  where
+    formalMap = Map.fromList
+      [ (MstgIdent Nothing Nothing ns name parent ordinal, Nothing)
+      | (key@(Nothing, Nothing, ns, name, parent, ordinal), "lifted") <- leFormalReps env
+      , lookup key (leFormalReps env) == Just "lifted"
+      , Just (LRParam _) <- [lookup key (leLocs env)] ]
+    keyIdent (u, m, ns, name, parent, ordinal) =
+      MstgIdent u m ns name parent ordinal
+    recordedMap = Map.fromList
+      [ (keyIdent k, v) | (k, v) <- leForwarders env
+        , Just (_, True) <- [lookup k (leKnownBinds env)] ]
+    deliveredTopMap = Map.fromList
+      [ (ident, Just arity)
+      | (ident, Just arity) <- Map.toList (mcLinkedForwarders ctx)
+      , ident `Set.member` deliveredFor (ownerOf ident) ]
+    ownerOf ident = case Map.lookup (locKey ident) (mcTops ctx) of
+      Just _ -> mcOwner ctx
+      Nothing -> maybe "" fst (Map.lookup (locKey ident) (mcOthers ctx))
+    deliveredFor owner =
+      case Map.lookup owner (mcOwnerDelivered ctx) of
+        Just delivered -> delivered
+        Nothing -> Set.empty
+
 lowerLetTail :: MCtx -> LEnv -> Bool -> Bool -> [MstgBind] -> MstgExpr -> ResShape -> GenM [COp]
 lowerLetTail ctx env False noEsc binds body res = do
   (env', prefix) <- lowerNonRecBinds ctx env noEsc binds
@@ -9131,8 +9426,11 @@ lowerLetTail ctx env True _noEsc binds body res = do
   let envR0 = extendEnv [(binderIdent binder, LRJava slot)
                           | ((binder, _), slot) <- zip plans slots] env
       envR = foldr (\((binder, member), _) e -> case member of
-                    RecursiveWorker cb | cbRes cb == ResForward ->
-                      extendForwarder (binderIdent binder) (cbArity cb) e
+                    RecursiveWorker cb ->
+                      recordKnownBind (strictForwardProved ctx envR0 cb) binder cb
+                        (if cbRes cb == ResForward
+                         then extendForwarder (binderIdent binder) (cbArity cb) e
+                         else e)
                     _ -> e)
                    envR0 (zip plans slots)
       compileOne ((binder, member), slot) = case member of
@@ -9146,10 +9444,15 @@ lowerLetTail ctx env True _noEsc binds body res = do
   pure (concatMap fst pieces ++ concatMap snd pieces
         ++ [CInvokeStatic "ghcjvm/rts/Pap" "seal" "()V"] ++ bodyOps)
   where
+    -- Every group name is already in scope in every RHS. Discard
+    -- matching outer proofs before planning any member, just as envR0
+    -- shadows them when rechecking the result after slot assignment.
+    groupForwarders = Map.withoutKeys (capturedForwarders ctx env)
+      (Set.fromList [binderIdent binder | MstgBind binder _ <- binds])
     -- Plan every member before allocating or publishing the group.
     classify (MstgBind binder rhs@(MClosure _ _ _ args found _ _))
       | not (null args) = fmap (\cb -> (binder, RecursiveWorker cb))
-          (planBind (capturedForwarders ctx env) False (mcUnit ctx) (mcMod ctx) (-1)
+          (planBind groupForwarders False (mcUnit ctx) (mcMod ctx) (-1)
             (binderIdent binder) rhs)
       | otherwise = classifyValue binder rhs found
     classify (MstgBind binder rhs@(MThunk found)) =
@@ -9167,7 +9470,7 @@ lowerLetTail ctx env True _noEsc binds body res = do
           Left ("production-rts: recursive constructor bind " ++ miName (binderIdent binder)
             ++ " binder reps " ++ show (map repSpelling (binderReps binder))
             ++ ", want [lifted] (" ++ closureCoverage ++ ")")
-      | otherwise = case planBind (capturedForwarders ctx env) False (mcUnit ctx) (mcMod ctx) (-1)
+      | otherwise = case planBind groupForwarders False (mcUnit ctx) (mcMod ctx) (-1)
               (binderIdent binder) rhs of
         Left why -> Left why
         Right cb
@@ -9179,7 +9482,7 @@ lowerLetTail ctx env True _noEsc binds body res = do
       MClosure "single-entry" _ _ _ _ _ _ ->
         Left ("production-rts: recursive single-entry value bind staged ("
           ++ closureCoverage ++ "): " ++ miName (binderIdent binder))
-      _ -> case planBind (capturedForwarders ctx env) False (mcUnit ctx) (mcMod ctx) (-1)
+      _ -> case planBind groupForwarders False (mcUnit ctx) (mcMod ctx) (-1)
               (binderIdent binder) rhs of
         Left why -> Left why
         Right cb -> case cbRes cb of
@@ -9363,8 +9666,33 @@ lowerNonRecBind ctx env noEsc binder rhs = case rhs of
       let worker = cb { cbLabel = lab }
           key = locKey (binderIdent binder)
           location = LFun (CalLabel lab (cbWords cb) (cbRefs cb) (cbArgReps cb) (cbRes cb))
+          -- Preserve the exact proved result evidence at this lexical
+          -- declaration for the oversaturated-call gate. The
+          -- discriminating evidence is the closure's declared result
+          -- reps ('declaredLiftedResult': raw @typeReps@ exactly
+          -- @["lifted"]@, planned reps agreeing) with no contradictory
+          -- return lane ('noContradictoryReturn'). The binder-rep
+          -- conjunct is not independent proof: binder reps describe
+          -- the closure /value/, which is lifted for every function
+          -- local; it only rejects a degenerate missing-rep binder.
+          -- Omitted closure reps record no entry even when the
+          -- planner infers @["lifted"]@ from the body. @ResR@ alone
+          -- is only a lane shape (@addr@\\/\\/unlifted@\\/\\/boxed@
+          -- results share it), so the gate re-reads this entry
+          -- instead of inferring from the lane. Any other shape
+          -- records no entry and deletes a shadowed outer entry
+          -- under the same key, so the gate can never inherit stale
+          -- evidence through a shadow.
+          provedLifted =
+            map repSpelling (binderReps binder) == ["lifted"]
+              && declaredLiftedResult cb
+              && noContradictoryReturn cb
+          env1 = (extendEnvKeys [(key, location)] env)
+            { leFormalReps =
+                [(key, "lifted") | provedLifted]
+                  ++ filter ((/= key) . fst) (leFormalReps env) }
       genTopBody ctx worker
-      pure (extendEnvKeys [(key, location)] env, [])
+      pure (env1, [])
     else if joinOk then do
       (caps, joinLocs) <- expandJoinCaps ctx env captures
       worker0 <- workerWithCaptures env cb caps
@@ -9382,7 +9710,7 @@ lowerNonRecBind ctx env noEsc binder rhs = case rhs of
           env2 = if cbRes cb == ResForward
                  then extendForwarder (binderIdent binder) (cbArity cb) env1
                  else env1
-      pure (env2, make)
+      pure (recordKnownBind (strictForwardProved ctx env cb) binder cb env2, make)
   MSelector {} ->
     refuseGen ("selector bind staged (" ++ closureCoverage ++ ")")
   where
@@ -9539,6 +9867,8 @@ capEnvOf env caps joinLocs = emptyEnv
       [(k, rep) | (k, _) <- caps, Just rep <- [lookup k (leFormalReps env)]]
   , leForwarders =
       [(k, v) | (k, v) <- leForwarders env, k `elem` map fst caps]
+  , leKnownBinds =
+      [(k, proof) | (k, proof) <- leKnownBinds env, k `elem` map fst caps]
   }
   where
     (wordCaps, refCaps, _) = partitionCaps env [c | c@(_, loc) <- caps, loc /= LVoid]
@@ -21169,7 +21499,22 @@ lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) 
             transfer <- lowerCallTail ctx env cal direct ResR
             pure (concat frames ++ transfer)
           _ -> lowerCallTail ctx env cal args res
-        Right loc -> lowerHigherOrderTail ctx env loc args res
+        Right loc -> case lookup (locKey callee) (leKnownBinds env) of
+          -- A known slot-bound local bind (recursive-group or
+          -- capturing PAP) oversaturated past its planned arity is
+          -- admitted here only on its recorded proved lifted-result
+          -- evidence ('recordKnownBind': declared @["lifted"]@ with
+          -- no contradictory return, or a strictly re-proved
+          -- @ResForward@ tail), exactly as the @LFun@ leg
+          -- of 'liftedResultArity' admits it above; the generic
+          -- higher-order apply must never inherit a shadowed outer
+          -- bind's evidence through the actual local location.
+          Just (arity, proved)
+            | length args > arity && not proved ->
+                refuseGen ("arity mismatch calling " ++ show (length args)
+                  ++ " against logical arity " ++ show arity
+                  ++ " (local bind result is not proven lifted)")
+          _ -> lowerHigherOrderTail ctx env loc args res
 
     -- Note [Oversaturated known calls]
     -- A dictionary selector often takes just its dictionary and
@@ -21180,13 +21525,92 @@ lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) 
     -- evidence: Addr# and unlifted objects also use reference lanes.
     -- Local shadowing must not inherit the global signature.
     liftedResultArity
+      -- A lexical 'LFun' is admitted only on the exact evidence
+      -- preserved at its declaration ('lowerNonRecBind'): the
+      -- closure's /declared/ reps were exactly @["lifted"]@ with no
+      -- contradictory return lane, recorded under the callee key
+      -- with any shadowed outer entry deleted. 'ResR' alone is NOT
+      -- that evidence: it is the single-reference-lane shape shared
+      -- by @lifted@, @addr@, @unlifted@ and @boxed@ results
+      -- ('refLaneReps'), none of which may be applied on the
+      -- surplus-frame evidence. Any other lexical location keeps
+      -- the shadow refusal below, so no local shadow inherits a
+      -- global signature or a stale declaration entry.
+      | Just (LFun (CalLabel _ _ _ reps ResR)) <- lookup key (leLocs env)
+      , not (null reps)
+      , lookup key (leFormalReps env) == Just "lifted" = Just (length reps)
       | Just _ <- lookup key (leLocs env) = Nothing
-      | Just cb <- Map.lookup key (mcTops ctx)
-      , cbResReps cb == Just ["lifted"] = Just (cbArity cb)
+      -- A top-level bind needs explicit closure or operation reps
+      -- consistent with the lowered body:
+      -- planned @Just ["lifted"]@ alone is not evidence, because
+      -- the planner also reaches it by inferring omitted reps from
+      -- a lifted formal tail. Inference is never upgraded into
+      -- oversaturation evidence here.
+      -- See Note [Operation result annotations on oversaturated calls].
+      | Just (_, cb) <- topBind
+      , declaredLiftedResult cb || typedOperationResult cb
+      , noContradictoryReturn cb = Just (cbArity cb)
+      -- A top-level bind planned 'ResForward' (omitted result reps)
+      -- is admitted only when it re-proves HERE as a /delivered/
+      -- forwarder ('deliveredForwarders': least fixed point of
+      -- 'forwardsResultStrict' from the defining owner's
+      -- archive-stamped seeds, same-run binds never seeding
+      -- themselves). 'planBind' also assigns 'ResForward' to
+      -- divergent-CAF-tail (@cafTailOk@), dead-end self-loop, and
+      -- wired\/@Err@ divergent shapes, none of which delivers a
+      -- lifted result, and 'provenForwardBind' admits those shapes
+      -- vacuously; neither the planned shape nor that proof is
+      -- oversaturation evidence. 'lowerCallTail' still re-verifies
+      -- the saturated prefix fail-closed downstream.
+      | Just (owner, cb) <- topBind
+      , cbRes cb == ResForward, cbResReps cb == Nothing
+      , cbArity cb > 0
+      , length args > cbArity cb
+      , cbIdent cb `Set.member` deliveredFor owner
+        = Just (cbArity cb)
+      -- A genuine import row (no same-run top bind for the callee,
+      -- so the row's reps are the producer's manifest metadata and
+      -- cannot resurrect a sibling's inferred reps) with declared
+      -- @["lifted"]@ result reps.
       | Just (_, row) <- matchImportIdx ctx callee
+      , noTopBind
       , irResReps row == Just ["lifted"] = Just (irArity row)
+      -- An archive-stamped forward import (omitted result reps,
+      -- @KindForwardFunction@) is admitted on the same terms: the
+      -- stamp is re-verified with its sibling\/slot exclusions by
+      -- 'archiveForwardCallee' in 'lowerCallTail' on the saturated
+      -- prefix. An unstamped omitted-rep import keeps the refusal
+      -- below (the dead-end @error@ triad shape).
+      | Just (_, row) <- matchImportIdx ctx callee
+      , irResReps row == Nothing
+      , irArity row > 0
+      , stampedForward row = Just (irArity row)
       | otherwise = Nothing
       where key = locKey callee
+            topBind = case Map.lookup key (mcTops ctx) of
+              Just cb -> Just (mcOwner ctx, cb)
+              Nothing -> Map.lookup key (mcOthers ctx)
+            -- The defining owner's delivered set, precomputed once
+            -- in 'mkCtx' ('mcOwnerDelivered') from that owner's
+            -- archive-stamped seeds only (never the caller's rows
+            -- and never same-run binds): 'deliveredForwarders'
+            -- grows it by least fixed point over every linked bind,
+            -- so no bind seeds itself, a cycle, or a divergent
+            -- sibling. The @length args > cbArity cb@ guard above
+            -- precedes the membership test, so saturated calls
+            -- never force the cached set.
+            deliveredFor owner =
+              case Map.lookup owner (mcOwnerDelivered ctx) of
+                Just delivered -> delivered
+                Nothing -> Set.empty
+            noTopBind = case topBind of
+              Nothing -> True
+              Just _ -> False
+            stampedForward row =
+              let k = LM.identityKey (manifestIdent (irIdent row))
+              in Set.member k (mcForwardFunctions ctx)
+                 && not (Set.member k (mcBindKeys ctx))
+                 && not (Map.member k (mcStatics ctx))
 
 -- | Whether an argument is the erased state token: a variable bound
 -- to a void formal ('LVoid'), or a global whose FULL identity matches
