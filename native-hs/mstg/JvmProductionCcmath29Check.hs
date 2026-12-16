@@ -2,13 +2,18 @@
 -- | Focused triad for the @ccall@ @sin@\/ @sqrt@\/ @cos@\/ @pow@
 -- double lowering (slot ccmath29, Goal 0037; @cos@\/ @pow@
 -- added from the exact captured signatures @cgrun035@ and
--- @ReducingFfiSignature@), through the public emitter only
--- ('lowerProductionArchive'). Exact observed shapes
+-- @ReducingFfiSignature@; the num009 @math.h@ forms added:
+-- safe @cos@\\/ @sqrt@\\/ @tan@ double and safe
+-- @sinf@\\/ @cosf@\\/ @tanf@\\/ @sqrtf@ float), through the
+-- public emitter only ('lowerProductionArchive'). Exact
+-- observed shapes
 -- (baseline + live pixel logs): @ccall unsafe "sin"@ double,
 -- @ccall safe "sin"@ double, @ccall unsafe "sqrt"@ double and
 -- @ccall unsafe "cos"@ double, each @[double] -> [double]@
 -- behind the state token, plus @ccall safe "pow"@ as
--- @[double, double] -> [double]@ behind the token.
+-- @[double, double] -> [double]@ behind the token, the num009
+-- safe double forms as @[double] -> [double]@, and the num009
+-- safe float forms as @[float] -> [float]@.
 --
 -- * Regression: imported C @sin@ relies on libm bit-exactly, but
 --   the previous slice emitted @java/lang/Math.sin@ (not
@@ -29,8 +34,8 @@
 --   @(base, exponent)@ order: byte-for-byte the primop on
 --   @(x, y)@ and not the primop on @(y, x)@. Primop lanes
 --   unchanged.
--- * Negative: safe @sqrt@, safe @cos@ and unsafe @pow@
---   (all unobserved), @capi@, non-function,
+-- * Negative: unsafe @tan@, unsafe float forms and
+--   unsafe @pow@ (all unobserved), @capi@, non-function,
 --   aliased or mangled labels, wrong result reps, arity, state
 --   token, wrong-lane operands, unrecorded operands (a multi-rep
 --   field binder or an unbound variable: no exact recorded rep, so
@@ -102,12 +107,20 @@ primMod prim args = MstgModule
         (Just [MstgRep "double"]) Nothing)
 fs :: String -> String -> String -> MstgOp
 fs conv safety label = MForeignStatic conv safety label True
-sinU, sinS, sqrtU, cosU, powS :: MstgOp
+sinU, sinS, sqrtU, sqrtS, cosU, cosS, powS, tanS :: MstgOp
 sinU = fs "ccall" "unsafe" "sin"
 sinS = fs "ccall" "safe" "sin"
 sqrtU = fs "ccall" "unsafe" "sqrt"
+sqrtS = fs "ccall" "safe" "sqrt"
 cosU = fs "ccall" "unsafe" "cos"
+cosS = fs "ccall" "safe" "cos"
 powS = fs "ccall" "safe" "pow"
+tanS = fs "ccall" "safe" "tan"
+sinfS, cosfS, tanfS, sqrtfS :: MstgOp
+sinfS = fs "ccall" "safe" "sinf"
+cosfS = fs "ccall" "safe" "cosf"
+tanfS = fs "ccall" "safe" "tanf"
+sqrtfS = fs "ccall" "safe" "sqrtf"
 goodArgs :: [MstgArg]
 goodArgs = [xArg, rwArg]
 powGoodArgs :: [MstgArg]
@@ -202,9 +215,30 @@ mkFieldCall op rowReps fieldReps = MstgModule
     bind = MstgBind (MstgBinder (top "entry") [MstgRep "lifted"] (Just False))
       (MClosure "reentrant" "dont-care" [] [b "p" ["lifted"] 1] outer
         (Just [MstgRep "int"]) Nothing)
-sinChecked, cosChecked :: CheckedCBinding
+-- | Float-lane heap-field operand (cf. 'mkFieldCall', whose
+-- result lane is fixed @double@).
+mkFieldCallF :: MstgOp -> [String] -> [String] -> MstgModule
+mkFieldCallF op rowReps fieldReps = MstgModule
+  { mstgUnit = unitName, mstgName = moduleName, mstgTarget = "jvm25"
+  , mstgJstgVersion = "3.0", mstgHeader = [], mstgAdvisory = []
+  , mstgDataCons =
+      [ MstgDataCon dCon dTy 1 1 (FieldReps (map MstgRep rowReps))
+      , MstgDataCon voidCon unitTy 1 0 (UnboxedLayout "tuple") ]
+  , mstgTyCons = [], mstgExternals = [], mstgItems = [MBindGroup False [bind]] }
+  where
+    inner = MCase (MOp op [MVarArg fId, rwArg] [MstgRep "float"] Nothing)
+      (b "ds2" ["float"] 9) (MMultiAlt 1)
+      [MstgAlt (MDataAlt voidCon) [b "value" ["float"] 10]
+        (MLit (NumberLit "int" "41"))]
+    outer = MCase (MVar pId) (b "ds" ["lifted"] 9) MPolyAlt
+      [MstgAlt (MDataAlt dCon) [b "f" fieldReps 5] inner]
+    bind = MstgBind (MstgBinder (top "entry") [MstgRep "lifted"] (Just False))
+      (MClosure "reentrant" "dont-care" [] [b "p" ["lifted"] 1] outer
+        (Just [MstgRep "int"]) Nothing)
+sinChecked, cosChecked, tanChecked :: CheckedCBinding
 sinChecked = CheckedCBinding (replicate 64 '0') "sin" "int64->void" ["int64"]
 cosChecked = CheckedCBinding (replicate 64 '0') "cos" "int64->void" ["int64"]
+tanChecked = CheckedCBinding (replicate 64 '0') "tan" "int64->void" ["int64"]
 main :: IO ()
 main = do
   -- (+) regression/positive: sin rides the NativeMath facade on
@@ -250,6 +284,61 @@ main = do
   expectCall "cos-field-double" (mkFieldCall cosU ["double"] ["double"])
     ["ghcjvm/rts/NativeMath", "cosDouble", "(J)J"]
     ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
+  -- (+) regression/positive: num009 safe double forms ride
+  -- exactly their primop shapes (cos-safe / sqrt-safe were
+  -- the unobserved-safety negatives before num009; they are
+  -- now valid user-requested forms, so the negatives below
+  -- moved to the unobserved unsafe tan/float forms).
+  expectCall "cos-safe" (mkCall cosS goodArgs ["double"] dblEntry)
+    ["ghcjvm/rts/NativeMath", "cosDouble", "(J)J"]
+    ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
+  expectCall "sqrt-safe" (mkCall sqrtS goodArgs ["double"] dblEntry)
+    ["java/lang/Math", "sqrt", "(D)D", "longBitsToDouble",
+     "doubleToRawLongBits", "(D)J"]
+    ["NativeMath"]
+  expectCall "tan-safe" (mkCall tanS goodArgs ["double"] dblEntry)
+    ["ghcjvm/rts/NativeMath", "tanDouble", "(J)J"]
+    ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
+  expectCall "tan-literal" (mkCall tanS
+      [MLitArg (DoubleBits "3ff0000000000000"), rwArg] ["double"] dblEntry)
+    ["ghcjvm/rts/NativeMath", "tanDouble", "(J)J"]
+    ["java/lang/Math"]
+  expectCall "tan-field-double" (mkFieldCall tanS ["double"] ["double"])
+    ["ghcjvm/rts/NativeMath", "tanDouble", "(J)J"]
+    ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
+  -- (+) regression/positive: num009 safe float forms ride
+  -- exactly their primop shapes on the float lane (sinf was
+  -- refused as an unsupported signature before this slice).
+  expectCall "sinf-safe" (mkMod sinfS goodArgs ["float"] ["float"] fltEntry)
+    ["ghcjvm/rts/NativeMath", "sinFloat", "(J)J"]
+    ["java/lang/Math"]
+  expectCall "sinf-literal" (mkMod sinfS
+      [MLitArg (FloatBits "3f800000"), rwArg] ["float"] ["float"] fltEntry)
+    ["ghcjvm/rts/NativeMath", "sinFloat", "(J)J"]
+    ["java/lang/Math"]
+  expectCall "cosf-safe" (mkMod cosfS goodArgs ["float"] ["float"] fltEntry)
+    ["ghcjvm/rts/NativeMath", "cosFloat", "(J)J"]
+    ["java/lang/Math"]
+  expectCall "tanf-safe" (mkMod tanfS goodArgs ["float"] ["float"] fltEntry)
+    ["ghcjvm/rts/NativeMath", "tanFloat", "(J)J"]
+    ["java/lang/Math"]
+  expectCall "tanf-literal" (mkMod tanfS
+      [MLitArg (FloatBits "00000000"), rwArg] ["float"] ["float"] fltEntry)
+    ["ghcjvm/rts/NativeMath", "tanFloat", "(J)J"]
+    ["java/lang/Math"]
+  expectCall "sqrtf-safe" (mkMod sqrtfS goodArgs ["float"] ["float"] fltEntry)
+    ["java/lang/Math", "sqrt", "(D)D", "intBitsToFloat",
+     "floatToRawIntBits"]
+    ["NativeMath"]
+  expectCall "sqrtf-literal" (mkMod sqrtfS
+      [MLitArg (FloatBits "40000000"), rwArg] ["float"] ["float"] fltEntry)
+    ["java/lang/Math", "sqrt", "(D)D"]
+    ["NativeMath"]
+  expectCall "sinf-field-float" (mkFieldCallF sinfS ["float"] ["float"])
+    ["ghcjvm/rts/NativeMath", "sinFloat", "(J)J"]
+    ["java/lang/Math"]
+  expectPrim "primop-tan" (primMod "tanDouble#" [xArg])
+    ["NativeMath", "tanDouble", "(J)J"]
   -- (+) regression/positive: pow (ReducingFfiSignature, safe)
   -- rides exactly the **## primop shape on both operands.
   expectCall "pow-safe" (mkCall powS powGoodArgs ["double"] dbl2Entry)
@@ -286,8 +375,6 @@ main = do
   expectPrim "primop-cos" (primMod "cosDouble#" [xArg])
     ["NativeMath", "cosDouble", "(J)J"]
   -- (-) unobserved / aliased / malformed shapes refuse.
-  expectLeft "sqrt-safe" (mkCall (fs "ccall" "safe" "sqrt")
-      goodArgs ["double"] dblEntry) "ccmath"
   expectLeft "sin-capi" (mkCall (fs "capi" "unsafe" "sin")
       goodArgs ["double"] dblEntry) ""
   expectLeft "sin-nonfunction" (mkCall
@@ -338,8 +425,6 @@ main = do
     "ccmath"
   -- (-) cos/pow unobserved safeties and malformed shapes refuse
   -- in the shape check or, for empty reps, in the earlier case check.
-  expectLeft "cos-safe" (mkCall (fs "ccall" "safe" "cos")
-      goodArgs ["double"] dblEntry) "ccmath"
   expectLeft "cos-capi" (mkCall (fs "capi" "unsafe" "cos")
       goodArgs ["double"] dblEntry) "ccmath"
   expectLeft "cos-arity0" (mkCall cosU [rwArg] ["double"] dblEntry) "ccmath"
@@ -359,6 +444,61 @@ main = do
   expectLeft "cos-numberlit-double" (mkCall cosU
       [MLitArg (NumberLit "double" "1.0"), rwArg] ["double"] dblEntry)
     "not a double carrier"
+  -- (-) num009-family unobserved safeties (moved here from the
+  -- former safe-cos/sqrt negatives) and malformed shapes refuse
+  -- with the same carrier/arity/token strength as the double lane.
+  expectLeft "tan-unsafe" (mkCall (fs "ccall" "unsafe" "tan")
+      goodArgs ["double"] dblEntry) "ccmath"
+  expectLeft "sinf-unsafe" (mkMod (fs "ccall" "unsafe" "sinf")
+      goodArgs ["float"] ["float"] fltEntry) "ccmath"
+  expectLeft "cosf-unsafe" (mkMod (fs "ccall" "unsafe" "cosf")
+      goodArgs ["float"] ["float"] fltEntry) "ccmath"
+  expectLeft "tanf-unsafe" (mkMod (fs "ccall" "unsafe" "tanf")
+      goodArgs ["float"] ["float"] fltEntry) "ccmath"
+  expectLeft "sqrtf-unsafe" (mkMod (fs "ccall" "unsafe" "sqrtf")
+      goodArgs ["float"] ["float"] fltEntry) "ccmath"
+  expectLeft "tan-capi" (mkCall (fs "capi" "safe" "tan")
+      goodArgs ["double"] dblEntry) "ccmath"
+  expectLeft "sinf-capi" (mkMod (fs "capi" "safe" "sinf")
+      goodArgs ["float"] ["float"] fltEntry) "ccmath"
+  expectLeft "tan-arity0" (mkCall tanS [rwArg] ["double"] dblEntry) "ccmath"
+  expectLeft "tan-arity2" (mkCall tanS [xArg, xArg, rwArg]
+      ["double"] dblEntry) "ccmath"
+  expectLeft "tan-state" (mkCall tanS [xArg, sArg] ["double"] dblEntry)
+    "missing state token"
+  expectLeft "tan-reps-float"
+    (mkMod tanS goodArgs ["float"] ["float"] fltEntry) "ccmath"
+  expectLeft "tan-floatvar" (mkCall tanS goodArgs ["double"] fltEntry)
+    "operand variable rep float: want double"
+  expectLeft "tan-numberlit-double" (mkCall tanS
+      [MLitArg (NumberLit "double" "1.0"), rwArg] ["double"] dblEntry)
+    "not a double carrier"
+  expectLeft "sinf-reps-double"
+    (mkMod sinfS goodArgs ["double"] ["double"] fltEntry) "ccmath"
+  expectLeft "sinf-arity0" (mkMod sinfS [rwArg] ["float"] ["float"] fltEntry)
+    "ccmath"
+  expectLeft "sinf-arity2" (mkMod sinfS [xArg, xArg, rwArg]
+      ["float"] ["float"] fltEntry) "ccmath"
+  expectLeft "sinf-state" (mkMod sinfS [xArg, sArg]
+      ["float"] ["float"] fltEntry) "missing state token"
+  expectLeft "sinf-doublevar" (mkMod sinfS goodArgs ["float"] ["float"] dblEntry)
+    "operand variable rep double: want float"
+  expectLeft "sinf-doublelit" (mkMod sinfS
+      [MLitArg (DoubleBits "3ff0000000000000"), rwArg]
+      ["float"] ["float"] fltEntry) "not a float carrier"
+  expectLeft "sinf-multirep-field"
+    (mkFieldCallF sinfS ["double"] ["double", "int"])
+    "operand variable rep unrecorded: want float"
+  expectLeft "cosf-doublevar" (mkMod cosfS goodArgs ["float"] ["float"] dblEntry)
+    "operand variable rep double: want float"
+  expectLeft "tanf-doublelit" (mkMod tanfS
+      [MLitArg (DoubleBits "4000000000000000"), rwArg]
+      ["float"] ["float"] fltEntry) "not a float carrier"
+  expectLeft "sqrtf-doublevar" (mkMod sqrtfS goodArgs ["float"] ["float"] dblEntry)
+    "operand variable rep double: want float"
+  expectLeft "sqrtf-doublelit" (mkMod sqrtfS
+      [MLitArg (DoubleBits "4000000000000000"), rwArg]
+      ["float"] ["float"] fltEntry) "not a float carrier"
   expectLeft "pow-unsafe" (mkCall (fs "ccall" "unsafe" "pow")
       powGoodArgs ["double"] dbl2Entry) "ccmath"
   expectLeft "pow-capi" (mkCall (fs "capi" "safe" "pow")
@@ -397,6 +537,12 @@ main = do
     (mkCall sinU goodArgs ["double"] dblEntry) "checked C call sin"
   expectCheckedLeft "cos-checked-C" cosChecked
     (mkCall cosU goodArgs ["double"] dblEntry) "checked C call cos"
+  expectCheckedLeft "tan-checked-C" tanChecked
+    (mkCall tanS goodArgs ["double"] dblEntry)
+    "checked C call tan is not a ccall unsafe static function"
+  expectCheckedLeft "tan-checked-C-capi" tanChecked
+    (mkCall (fs "capi" "unsafe" "tan") goodArgs ["double"] dblEntry)
+    "checked C call tan is not a ccall unsafe static function"
   expectLeft "sin-local-export" (mkCall
       (fs "ghcjvm-local-ccall" "safe" "sin")
       goodArgs ["double"] dblEntry) ""

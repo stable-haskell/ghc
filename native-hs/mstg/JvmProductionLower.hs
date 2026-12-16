@@ -15992,21 +15992,29 @@ lowerCheckedCCall ctx env binding actual reps = do
 
 -- Note [ccmath ccall sin and sqrt]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
--- The only admitted shapes are the observed bare labels with the
--- double lane: @ccall unsafe "sin"@, @ccall safe "sin"@,
--- @ccall unsafe "sqrt"@ and @ccall unsafe "cos"@, each
--- @[double] -> [double]@ behind the erased state token, and
+-- The only admitted shapes are the observed bare labels:
+-- on the double lane, @ccall unsafe "sin"@, @ccall safe "sin"@,
+-- @ccall unsafe "sqrt"@, @ccall safe "sqrt"@,
+-- @ccall unsafe "cos"@, @ccall safe "cos"@ and
+-- @ccall safe "tan"@, each @[double] -> [double]@ behind the
+-- erased state token; on the float lane, the num009
+-- @ccall safe "sinf"@, @ccall safe "cosf"@,
+-- @ccall safe "tanf"@ and @ccall safe "sqrtf"@, each
+-- @[float] -> [float]@ behind the token; and
 -- @ccall safe "pow"@ as @[double, double] -> [double]@ behind
 -- the token (captured exactly: @cgrun035@ for @cos@,
--- @ReducingFfiSignature@ for @pow@). Emission delegates to the
+-- @ReducingFfiSignature@ for @pow@; the safe double and float
+-- forms are the explicit @math.h@ imports of num009, whose
+-- default @ccall@ safety is @safe@). Emission delegates to the
 -- identical primop families ('lowerFpMath', so the lowering
--- cannot drift): @sin@ takes exactly the @sinDouble#@ shape,
--- raw bits to @ghcjvm/rts/NativeMath.sinDouble@ @(J)J@, because
--- imported C @sin@ relies on libm bit-exactly and
--- @java/lang/Math.sin@ is not bit-exact against libm, so
--- @Math.sin@ is never emitted here, and @cos@ takes exactly the
--- @cosDouble#@ shape to @NativeMath.cosDouble@ @(J)J@ on the
--- same terms (no @Math.cos@ fallback). @pow@ takes exactly the
+-- cannot drift): @sin@\\/ @cos@\\/ @tan@ (and the @f@ forms) take
+-- exactly the @sinDouble#@\\/ @cosDouble#@\\/ @tanDouble#@\\/
+-- @sinFloat#@\\/ @cosFloat#@\\/ @tanFloat#@ shapes, raw bits to
+-- the @ghcjvm/rts/NativeMath@ @(J)J@ wrapper, because
+-- imported C functions rely on libm bit-exactly and
+-- @java/lang/Math@ trigonometric methods are not bit-exact
+-- against libm, so no @Math@ trigonometric fallback is ever
+-- emitted here. @pow@ takes exactly the
 -- @**##@ shape: two raw-bits operands to
 -- @ghcjvm/rts/NativeMath.powerDouble@ @(JJ)J@, the existing
 -- double-power primop lane (there is no @powDouble#@ primop).
@@ -16016,14 +16024,18 @@ lowerCheckedCCall ctx env binding actual reps = do
 -- @sqrt@ takes exactly the @sqrtDouble#@ shape: decode with
 -- @Double.longBitsToDouble@, @java/lang/Math.sqrt@ @(D)D@ (the
 -- correctly rounded IEEE operation, bit-identical to libm
--- @sqrt@), re-encode with @doubleToRawLongBits@. All functions
+-- @sqrt@), re-encode with @doubleToRawLongBits@; @sqrtf@
+-- takes exactly the @sqrtFloat#@ shape (widen, @Math.sqrt@,
+-- narrow, re-encode masked). All functions
 -- are total, pure and non-blocking with no callback, errno or
 -- trap state, identical in kind to the non-suspending
--- @sinDouble#@\\/ @cosDouble#@\\/ @sqrtDouble#@\\/ @**##@ primops,
+-- @sinDouble#@\\/ @cosDouble#@\\/ @tanDouble#@\\/ @sinFloat#@\\/
+-- @cosFloat#@\\/ @tanFloat#@\\/ @sqrtDouble#@\\/ @sqrtFloat#@\\/
+-- @**##@ primops,
 -- which is why the
--- observed @safe@ @sin@ and @safe@ @pow@ shapes take this
--- synchronous lane; @safe@ @sqrt@, @safe@ @cos@ and
--- @unsafe@ @pow@ are unobserved and stay closed. Every
+-- observed @safe@ shapes take this
+-- synchronous lane; the @unsafe@ float forms, @unsafe@ @tan@
+-- and @unsafe@ @pow@ are unobserved and stay closed. Every
 -- other convention, safety, label (aliases such as @sine@ and
 -- mangled capi labels included), result rep, arity, state token
 -- or operand carrier refuses here with no fall-through; a label
@@ -16058,16 +16070,29 @@ ccMathCall ctx env op args reps = do
       _ -> ""
     wantArity :: Int
     wantArity = if label == "pow" then 2 else 1
-    primopName = if label == "pow" then "**##" else label ++ "Double#"
+    wantRep = if label `elem` ["sinf", "cosf", "tanf", "sqrtf"]
+              then "float" else "double"
+    primopName = case label of
+      "pow" -> "**##"
+      "sinf" -> "sinFloat#"
+      "cosf" -> "cosFloat#"
+      "tanf" -> "tanFloat#"
+      "sqrtf" -> "sqrtFloat#"
+      _ -> label ++ "Double#"
     delegate operands =
-      case lowerFpMath ctx env primopName operands ["double"] of
+      case lowerFpMath ctx env primopName operands [wantRep] of
         Just action -> action
         Nothing -> refuseGen ("ccmath ccall " ++ label
           ++ ": no primop lowering (unreachable after checkShape)")
     allowedSafeties = case label of
       "sin" -> ["unsafe", "safe"]
-      "sqrt" -> ["unsafe"]
-      "cos" -> ["unsafe"]
+      "sqrt" -> ["unsafe", "safe"]
+      "cos" -> ["unsafe", "safe"]
+      "tan" -> ["safe"]
+      "sinf" -> ["safe"]
+      "cosf" -> ["safe"]
+      "tanf" -> ["safe"]
+      "sqrtf" -> ["safe"]
       "pow" -> ["safe"]
       _ -> []
     checkShape = case op of
@@ -16080,26 +16105,27 @@ ccMathCall ctx env op args reps = do
           ++ show allowedSafeties ++ " for \"" ++ label ++ "\"")
       _ -> refuseGen "ccmath ccall: not a static foreign call"
     checkResultReps
-      | map repSpelling reps == ["double"] = pure ()
+      | map repSpelling reps == [wantRep] = pure ()
       | otherwise = refuseGen ("ccmath ccall " ++ label
           ++ " result reps " ++ show (map repSpelling reps)
-          ++ ": want [double]")
+          ++ ": want [" ++ wantRep ++ "]")
     -- Only a variable with a recorded exact rep (closure formal,
     -- case\/field binder, or a capture preserving that recorded rep)
-    -- or a 'DoubleBits' literal may ride the double lane. An
+    -- or a bits literal of the wanted width may ride the lane. An
     -- unrecorded variable (multi-rep binder, unbound name, or a
     -- static lifted\/addr carrier) refuses here rather than passing
-    -- through to be reinterpreted as double bits downstream.
+    -- through to be reinterpreted as bits downstream.
     checkOperand arg = case arg of
       MVarArg v -> case lookup (locKey v) (leFormalReps env) of
-        Just actual | actual == "double" -> pure ()
+        Just actual | actual == wantRep -> pure ()
         Just actual -> refuseGen ("ccmath ccall " ++ label
-          ++ " operand variable rep " ++ actual ++ ": want double")
+          ++ " operand variable rep " ++ actual ++ ": want " ++ wantRep)
         Nothing -> refuseGen ("ccmath ccall " ++ label
-          ++ " operand variable rep unrecorded: want double")
-      MLitArg (DoubleBits _) -> pure ()
+          ++ " operand variable rep unrecorded: want " ++ wantRep)
+      MLitArg (DoubleBits _) | wantRep == "double" -> pure ()
+      MLitArg (FloatBits _) | wantRep == "float" -> pure ()
       MLitArg _ -> refuseGen ("ccmath ccall " ++ label
-        ++ " operand is not a double carrier: want double")
+        ++ " operand is not a " ++ wantRep ++ " carrier: want " ++ wantRep)
 
 -- See Note [Static foreign calls to RTS methods].
 lowerRtsCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
@@ -16123,12 +16149,13 @@ lowerRtsCall _ctx env op@(MForeignStatic _ _ label _) args reps
 lowerRtsCall ctx env op@(MForeignStatic _ _ label _) args reps
   | label == "createAdjustor" = Just (adjustorCreateCall ctx env op args reps)
 -- See Note [ccmath ccall sin and sqrt]: the exact bare
--- @sin@\\/ @sqrt@\\/ @cos@\\/ @pow@ labels route to the ccmath
+-- @sin@\\/ @sqrt@\\/ @cos@\\/ @pow@\\/ @tan@ and float @f@ labels
+-- route to the ccmath
 -- family ahead of the generic table. A label named by a
 -- checked-C binding is
 -- excluded here and keeps the generic clause's checked handling.
 lowerRtsCall ctx env op@(MForeignStatic _ _ label True) args reps
-  | label `elem` ["sin", "sqrt", "cos", "pow"]
+  | label `elem` ["sin", "sqrt", "cos", "pow", "tan", "sinf", "cosf", "tanf", "sqrtf"]
   , not (case mcCheckedC ctx of
            Just binding -> ccbSymbol binding == label
            Nothing -> False)
@@ -16167,6 +16194,10 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
           then refuseGen ("checked C call " ++ label
                  ++ " names an existing RTS builtin: refusing checked path")
           else lowerCheckedCCall ctx env binding actual reps
+      -- A supplied companion owns this symbol even when the
+      -- convention or safety is wrong. Never retry it as a builtin.
+      Just binding | label == ccbSymbol binding ->
+        refuseGen ("checked C call " ++ label ++ " is not a ccall unsafe static function")
       _ -> select actual
     select actual =
       case [row | row@(RtsCall cc mode sym inputs result _ _) <- table
