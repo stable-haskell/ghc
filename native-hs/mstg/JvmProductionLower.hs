@@ -2445,11 +2445,24 @@ forwardsResultS outer shadow args =
     -- imported-dead-end conjunction before delivering any lane,
     -- installing the @deadEndReturn@ fault guard where the result
     -- shape differs (see Note [Guarding dead-end tail calls]).
+    -- The same vacuous admission holds for an exact saturated
+    -- @Err.undefined@ (arity 1) \/ @Err.error@ (arity 2) tail (real
+    -- @T11405.x@: one lifted dictionary formal, then the absent-LF
+    -- @undefined@), keyed on 'errDeadEndArities' -- never a blanket
+    -- bottom: the identity must be unshadowed and absent from the
+    -- bound forwarder map (a proven local forwarder of that name is
+    -- governed by its proven arity alone, above), and emission
+    -- re-validates the singleton absent0 external against the exact
+    -- 'errDeadEndRow' archive row under the same fault guard.
     -- Every other unknown callee still refuses.
     go bound boundShadow (MApp f actual@(_:_))
       | Just Nothing <- Map.lookup f bound = True
       | Just (Just arity) <- Map.lookup f bound = arity == length actual
       | length actual == 1 && f `elem` wiredRuntimeErrorIdents
+      , not (Set.member f boundShadow) = True
+      | Just errArity <- lookup f errDeadEndArities
+      , errArity == length actual
+      , Map.notMember f bound
       , not (Set.member f boundShadow) = True
       | otherwise = False
     go bound boundShadow (MCase _ binder _ arms) =
@@ -2611,8 +2624,9 @@ planBinderReps = mapM one
 -- without supplying a rep, so a shadowed or rep-ambiguous variable
 -- still refuses). 'MApp' tails still fail closed here: the callee
 -- signature is not in scope here, so no rep can be known. (Proven
--- forwarders, wired-error divergent arms included, never reach
--- this inference: 'planBind' plans them @ResForward@ first.)
+-- forwarders, wired-error and exact @Err@ divergent tails included,
+-- never reach this inference: 'planBind' plans them @ResForward@
+-- first.)
 -- Remaining stake: an 'MCon'
 -- tail still plans @lifted@. That is exact for thunk\/single-entry
 -- bodies (heap values) and unreachable for real closures (their
