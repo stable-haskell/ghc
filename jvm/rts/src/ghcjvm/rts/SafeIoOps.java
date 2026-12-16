@@ -1585,13 +1585,16 @@ public final class SafeIoOps {
             case FSTATAT, FCHMODAT, UTIMENSAT -> runAtCall(r);
           };
         } else if (r.kevent != null) {
-          // See Note [A kevent wait owns its output].
-          rc = FdWaitOps.nativeKevent(r.fd, Addr.nullAddr(), 0, r.buf,
-              r.kevent.events(), r.kevent.timeout());
+          // See Note [A kevent wait owns its output]. W303: EINTR is
+          // spurious here (the lane is UNINTERRUPTIBLE, so no throwTo can
+          // be pending for this request to honour): retry like the
+          // read/write legs below instead of completing -1/EINTR.
+          rc = retryOnEintr(() -> FdWaitOps.nativeKevent(r.fd, Addr.nullAddr(), 0, r.buf,
+              r.kevent.events(), r.kevent.timeout()));
         } else if (r.write) {
-          rc = PosixFdOps.write(r.fd, r.buf, r.count);
+          rc = retryOnEintr(() -> PosixFdOps.write(r.fd, r.buf, r.count));
         } else {
-          rc = PosixFdOps.read(r.fd, r.buf, r.count);
+          rc = retryOnEintr(() -> PosixFdOps.read(r.fd, r.buf, r.count));
         }
         // The leg sets the calling thread's errno cell exactly on -1; the
         // worker is fiber-unbound, so this reads its own host cell. Success
@@ -1624,6 +1627,30 @@ public final class SafeIoOps {
         }
       }
       complete(r, rc, errno, failure);
+    }
+  }
+
+  /**
+   * W303 EINTR retry for the plain fd legs (read/write/kevent) of {@link
+   * #runRequest}: a {@code -1} return whose captured worker-thread errno
+   * is {@link DeviceErrno#EINTR} re-runs the leg instead of completing the
+   * request with {@code -1}/EINTR. The lane parks UNINTERRUPTIBLE, so no
+   * asynchronous exception can be pending for this request to honour; a
+   * signal (SIGWINCH-class wakeups, handler delivery) is spurious to the
+   * Haskell thread, exactly as a native safe-call wrapper retries EINTR.
+   * Every other outcome passes through untouched: success, any other
+   * errno, and any negative value the leg itself produced with a
+   * non-EINTR cell. The UNSAFE {@code PosixFdOps} legs keep surfacing
+   * EINTR to their Haskell retry loops unchanged. Generic {@link
+   * NativeJob} and pinned-path legs are NOT wrapped: their {@code -1} is
+   * job-defined and need not mean "no work was done".
+   */
+  static long retryOnEintr(java.util.function.LongSupplier leg) {
+    for (;;) {
+      long rc = leg.getAsLong();
+      if (rc != -1L || DeviceErrno.get() != DeviceErrno.EINTR) {
+        return rc;
+      }
     }
   }
 

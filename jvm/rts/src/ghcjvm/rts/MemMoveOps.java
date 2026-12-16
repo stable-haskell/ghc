@@ -10,8 +10,21 @@ package ghcjvm.rts;
 public final class MemMoveOps {
   private MemMoveOps() {}
 
-  /** Copies {@code unsignedSize} bytes from {@code src} to {@code dst}. */
+  /**
+   * Copies {@code unsignedSize} bytes from {@code src} to {@code dst}.
+   *
+   * <p>W303: a non-null PURE/MANAGED (or inert-word) carrier refuses at
+   * every size, zero included. The zero-length {@code AddrCopyOps} pure
+   * null-source allowance must not leak through this C-order entry:
+   * {@code memmove(NULL, src, 0)}-shaped carriers are not span carriers,
+   * and silently answering them would disagree with the nonzero refusal
+   * for the same carrier. Java-{@code null} carriers keep flowing to
+   * {@code AddrCopyOps} (its {@code IllegalArgumentException} contract).
+   * STATIC sources and NATIVE spans keep their existing rules.
+   */
   public static Addr move(Addr dst, Addr src, long unsignedSize) {
+    refuseNonSpanCarrier("memmove", dst, "destination");
+    refuseNonSpanCarrier("memmove", src, "source");
     if (Long.compareUnsigned(unsignedSize, Integer.MAX_VALUE) > 0) {
       // B3: cold diagnostic (single invokedynamic concat) out of the hot
       // entry; the bound check itself stays first so oversized spans
@@ -52,6 +65,11 @@ public final class MemMoveOps {
    * refuse before either lease.
    */
   public static int compare(Addr a, Addr b, long unsignedSize) {
+    // W303: same carrier rule as move: PURE/MANAGED/inert refuses even
+    // at zero length, where memcmpCrossSpace answers 0 without ever
+    // validating its sides. Java-null keeps the zero-length 0.
+    refuseNonSpanCarrier("memcmp", a, "left");
+    refuseNonSpanCarrier("memcmp", b, "right");
     if (Long.compareUnsigned(unsignedSize, Integer.MAX_VALUE) > 0) {
       throw coldCompareSizeLimit(unsignedSize);
     }
@@ -96,6 +114,17 @@ public final class MemMoveOps {
       return dst;
     } finally {
       lease.release();
+    }
+  }
+
+  /** W303 carrier refusal: PURE/MANAGED/inert never names a span, at any size. */
+  private static void refuseNonSpanCarrier(String op, Addr a, String role) {
+    if (a != null
+        && (a.isInertWord()
+            || a.profile() == Addr.Profile.PURE
+            || a.profile() == Addr.Profile.MANAGED)) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " " + role + " carrier is not a byte span: " + a.profile());
     }
   }
 
