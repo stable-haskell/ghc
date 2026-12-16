@@ -4,13 +4,18 @@
 """INV-QUAL-007 triad (w299): checked-C provisioning, shim, multimod gates.
 Regression: exe-lane shim dropped native dispatch (pure-C pre_cmds exit 2);
 no index declared upstream .c companions; multimod no-o --make synthesized
--c ([1 of 3] vs golden [1 of 4]); extras -trust never reached main compile
-(Check03 [GHC-75165], verified vs stage1 exe). Positive (+): pure-C native
-on exe route; fitting .c binds via real store index; -main-is Main only for
-unnamed/Main tops defining main; trust propagates deduped; pre_cmd marker
-routes setup -c native. Negative (-): Haskell -c adapter absent marker;
-C-main/multi-symbol/bad-signature companions, named tops, -no-hs-main,
-trust-free extras unchanged; opt-out/missing nix fail open to pinned index.
+-c ([1 of 3] vs golden [1 of 4]). Retired Wave-299 extras trust propagation:
+no helper, staging gate, or junction filter may touch upstream trust flags,
+so the main compile carries the test's own flags byte-identical (ImpSafe03
+``-distrust bytestring`` / Check01 ``-distrust base`` never re-trusted by an
+extras ``-trust`` appended after them; last-token-wins would flip the
+verdict). Positive (+): pure-C native on exe route; fitting .c binds via
+real store index; -main-is Main only for unnamed/Main tops defining main;
+Check04 main opts unchanged (extras trusted on their own compiles only);
+pre_cmd marker routes setup -c native. Negative (-): Haskell -c adapter
+absent marker; C-main/multi-symbol/bad-signature companions, named tops,
+-no-hs-main, malformed extras trust tokens and anchor drift unchanged;
+opt-out/missing nix fail open to pinned index.
 """
 import asyncio, importlib.util, os, re, shlex, shutil, subprocess, sys, tempfile, textwrap, unittest
 from types import SimpleNamespace
@@ -22,6 +27,26 @@ def _load(n, p):
 R = _load("w299_runner", "scripts/run_upstream_runtests.py")
 CC = shutil.which("cc") or ""
 EXE = {R.BACKEND_DRIVER_ENV: "exe-ghc"}
+# Independent expectations: pristine upstream 9.14.1 testlib.py junction
+# shapes (written out here, never imported from the runner). With extras
+# trust propagation retired these must survive staging byte-identical.
+_UP_EXTRAS_RETURN = "    return passed(hc_opts=extra_hc_opts)\n"
+_UP_DO_COMPILE = (
+    "    result = await extras_build( way, extra_mods, extra_hc_opts )\n"
+    "    if badResult(result):\n"
+    "       return result\n"
+    "\n"
+    "    assert result.hc_opts is not None\n"
+    "    extra_hc_opts = result.hc_opts\n"
+    "\n"
+    "    result = await simple_build(name, way, extra_hc_opts, should_fail, top_mod, units, should_link, True, **kwargs)\n")
+_UP_RUN = (
+    "    result = await extras_build( way, extra_mods, extra_hc_opts )\n"
+    "    if badResult(result):\n"
+    "       return result\n"
+    "    assert result.hc_opts is not None\n"
+    "    extra_hc_opts = result.hc_opts\n"
+    "    assert extra_hc_opts is not None\n")
 def _stubs(root):
     (root / "ad.py").write_text("import sys\nprint('ADAPTER',*sys.argv[1:]);sys.exit(2)\n")
     nat = root / "nat.sh"; nat.write_text("#!/bin/sh\necho NATIVE \"$@\"\n"); nat.chmod(0o755)
@@ -93,13 +118,25 @@ class GatesTest(unittest.TestCase):
     def _gated_ns(self, root):
         top = root / "testsuite"; (top / "driver").mkdir(parents=True)
         fake = (R._MULTIMOD_MAIN_IS_PRISTINE + R._MULTIMOD_MAIN_IS_FAIL_PRISTINE
-                + "async def extras_build(way, extra_mods, extra_hc_opts):\n" + R._EXTRAS_TRUST_PRISTINE
+                + "async def extras_build(way, extra_mods, extra_hc_opts):\n" + _UP_EXTRAS_RETURN
+                + "async def do_compile(name, way, should_fail, top_mod, extra_mods, units, extra_hc_opts, should_link=False, compare_stderr=True, **kwargs):\n" + _UP_DO_COMPILE + "    return result\n"
+                + "async def compile_and_run__(name, way, top_mod, extra_mods, extra_hc_opts, backpack=False):\n" + _UP_RUN + "    return extra_hc_opts\n"
                 + R._PRE_CMD_PRISTINE.replace("exit_code = await runCmd", "exit_code = await runCmd"))
         (top / "driver" / "testlib.py").write_text(fake)
         rs = [R.apply_multimod_main_is_gate_to_staged_driver(str(top)),
-              R.apply_extras_trust_gate_to_staged_driver(str(top)),
               R.apply_pre_cmd_setup_gate_to_staged_driver(str(top))]
-        self.assertEqual(rs, [1, 1, 1]); self.assertEqual(R.apply_multimod_main_is_gate_to_staged_driver(str(top)), 0)
+        self.assertEqual(rs, [1, 1]); self.assertEqual(R.apply_multimod_main_is_gate_to_staged_driver(str(top)), 0)
+        # Retired propagation: no gate, helper constants, or filter surface
+        # anywhere on the runner, and the staged junctions stay pristine.
+        for attr in ("apply_extras_trust_gate_to_staged_driver", "_EXTRAS_TRUST_PRISTINE",
+                     "_EXTRAS_TRUST_GATED", "_EXTRAS_TRUST_HELPER",
+                     "_EXTRAS_TRUST_DO_COMPILE_PRISTINE", "_EXTRAS_TRUST_DO_COMPILE_GATED",
+                     "_EXTRAS_TRUST_RUN_PRISTINE", "_EXTRAS_TRUST_RUN_GATED"):
+            self.assertFalse(hasattr(R, attr), attr)
+        staged0 = (top / "driver" / "testlib.py").read_text()
+        self.assertIn(_UP_EXTRAS_RETURN, staged0); self.assertIn(_UP_DO_COMPILE, staged0)
+        self.assertIn(_UP_RUN, staged0)
+        self.assertNotIn("_w299_extras_trust", staged0); self.assertNotIn("_w299_trust_decided", staged0)
         text = (top / "driver" / "testlib.py").read_text()
         # Child-only marker: scoped shell export in the staged command
         # string, never a driver-process os.environ edit (pinned runCmd
@@ -112,7 +149,10 @@ class GatesTest(unittest.TestCase):
         self.assertIn(R._PRE_CMD_GATED, text)
         seen = {}
         async def fake_compile(name, way, fail, top_mod, a, b, opts): seen['opts'] = opts; return opts
-        ns = {"os": os, "re": re, "Path": Path, "do_compile": fake_compile, "passed": lambda hc_opts=None: hc_opts,
+        async def fake_simple_build(name, way, opts, fail, top_mod, units, link, addsuf, **kw):
+            seen['opts'] = opts; return SimpleNamespace(hc_opts=opts)
+        ns = {"os": os, "re": re, "Path": Path, "do_compile": fake_compile, "passed": lambda hc_opts=None: SimpleNamespace(hc_opts=hc_opts),
+              "badResult": lambda r: False, "simple_build": fake_simple_build,
               "in_testdir": lambda name, rel: Path(root) / rel}
         exec(text.split("        exit_code = await runCmd")[0], ns)  # pre_cmd fragment is in-function
         return ns, seen
@@ -146,7 +186,7 @@ class GatesTest(unittest.TestCase):
                                     fake_runCmd, lambda s: s)
             return code, so.read_text() if so.exists() else ""
         return run, seen, frozen
-    def test_positive_multimod_main_is_and_trust(self):
+    def test_positive_multimod_main_is(self):
         import asyncio
         with tempfile.TemporaryDirectory() as t:
             root = Path(t); (root / "Top.hs").write_text("main = putStrLn \"x\"\n")
@@ -158,15 +198,74 @@ class GatesTest(unittest.TestCase):
                 self.assertEqual(seen["opts"].endswith("-main-is Main"), want, top)
             asyncio.run(ns["multimod_compile"]("n", "normal", "Top", "-no-hs-main"))
             self.assertNotIn("-main-is Main", seen["opts"])
-            h = ns["_w299_extras_trust_opts"]
-            self.assertEqual(h([("B.hs", "-trust base")], "-fpackage-trust"), "-fpackage-trust -trust base")
-            self.assertEqual(h([("B.hs", "-trust base -trust base")], "-trust base"), "-trust base")
-            self.assertEqual(h([("B.hs", "")], "-fpackage-trust"), "-fpackage-trust")
+    def _main_opts(self, ns, seen, top_mod, extras, common):
+        asyncio.run(ns["do_compile"]("T", "normal", True, top_mod, extras, [], common))
+        return seen["opts"]
+    def test_regression_impsafe03_check01_trust_flags_unchanged(self):
+        # Exact upstream definitions (pkg01/all.T ImpSafe03, check/all.T
+        # Check01): extras tokens must not be appended to, stripped from,
+        # or reordered against the main compile's own trust flags.
+        with tempfile.TemporaryDirectory() as t:
+            ns, seen = self._gated_ns(Path(t))
+            extras = [("ImpSafe03_A.hs", " -trust base -trust bytestring")]
+            top = "ImpSafe03 -trust base -distrust bytestring"
+            self.assertEqual(self._main_opts(ns, seen, top, extras, "-fpackage-trust"), "-fpackage-trust")
+            argv = "--make " + top + " -fpackage-trust"
+            self.assertGreater(argv.rfind("-distrust bytestring"), argv.rfind("-trust bytestring"))
+            self.assertEqual(asyncio.run(ns["extras_build"]("normal", extras, "-fpackage-trust")).hc_opts, "-fpackage-trust")
+            self.assertEqual(asyncio.run(ns["compile_and_run__"]("ImpSafe03", "normal", top, extras, "-fpackage-trust")), "-fpackage-trust")
+            extras1 = [("Check01_A.hs", ""), ("Check01_B.hs", "-trust base")]
+            self.assertEqual(self._main_opts(ns, seen, "Check01 -distrust base", extras1, "-fpackage-trust"), "-fpackage-trust")
+            self.assertEqual(asyncio.run(ns["extras_build"]("normal", extras1, "-fpackage-trust")).hc_opts, "-fpackage-trust")
+            # Pinned upstream driver, staged by the retained gates only:
+            # every extras junction survives verbatim, no helper inserted.
+            source = os.environ.get("GHC_SRC") or os.environ.get("GHC_PINNED_SRC")
+            if source:
+                pinned = Path(source) / "testsuite/driver/testlib.py"
+                self.assertTrue(pinned.is_file(), str(pinned))
+                topd = Path(t) / "testsuite"; (topd / "driver").mkdir(parents=True, exist_ok=True)
+                shutil.copy2(pinned, topd / "driver" / "testlib.py")
+                R.apply_multimod_main_is_gate_to_staged_driver(str(topd))
+                R.apply_pre_cmd_setup_gate_to_staged_driver(str(topd))
+                staged = (topd / "driver" / "testlib.py").read_text()
+                for up in (_UP_EXTRAS_RETURN, _UP_DO_COMPILE, _UP_RUN):
+                    self.assertEqual(staged.count(up), 1, up[:40])
+                self.assertNotIn("_w299_extras_trust", staged); self.assertNotIn("_w299_trust_decided", staged)
+    def test_positive_check04_trust_flags_unchanged(self):
+        # Exact upstream Check04 (check/all.T): extras carry their own
+        # -trust base on their own compiles; the main compile's opts are
+        # the test's common opts, byte-identical, nothing invented.
+        with tempfile.TemporaryDirectory() as t:
+            ns, seen = self._gated_ns(Path(t))
+            extras = [("Check04_A.hs", ""), ("Check04_B.hs", "-trust base"), ("Check04_1.hs", "-trust base")]
+            self.assertEqual(self._main_opts(ns, seen, "Check04", extras, "-fpackage-trust"), "-fpackage-trust")
+            self.assertEqual(asyncio.run(ns["extras_build"]("normal", extras, "-fpackage-trust")).hc_opts, "-fpackage-trust")
+            # Trust already in the common opts (Check02 shape) stays verbatim.
+            self.assertEqual(self._main_opts(ns, seen, "Check02", [("Check02_B.hs", "")], "-trust base -fpackage-trust"), "-trust base -fpackage-trust")
+    def test_negative_malformed_extras_opts_unchanged(self):
+        with tempfile.TemporaryDirectory() as t:
+            ns, seen = self._gated_ns(Path(t))
+            for extras, common in (([("B.hs", "-trust")], "-fpackage-trust"),
+                                   ([("B.hs", "-trust=")], "-fpackage-trust"),
+                                   ([("B.hs", "-distrust")], ""),
+                                   ([("B.hs", None)], "-fpackage-trust"),
+                                   ([("B.hs", "-trust base -distrust")], "-fpackage-trust")):
+                self.assertEqual(asyncio.run(ns["extras_build"]("normal", extras, common)).hc_opts, common, extras)
+                self.assertEqual(self._main_opts(ns, seen, "T", extras, common), common, extras)
+            # Anchor drift in an extras junction: retained gates refuse /
+            # leave it verbatim and insert no trust helper or filter.
+            topd = Path(t) / "drift"; (topd / "driver").mkdir(parents=True)
+            p = topd / "driver" / "testlib.py"
+            drift = "async def extras_build(way, extra_mods, extra_hc_opts):\n    return passed(hc_opts='CORRUPT')\n"
+            p.write_text(drift)
+            self.assertEqual(R.apply_multimod_main_is_gate_to_staged_driver(str(topd)), 0)
+            self.assertEqual(R.apply_pre_cmd_setup_gate_to_staged_driver(str(topd)), 0)
+            self.assertEqual(p.read_text(), drift); self.assertNotIn("_w299_extras_trust", p.read_text())
     def test_negative_gate_anchor_drift(self):
         with tempfile.TemporaryDirectory() as t:
             top = Path(t) / "testsuite"; (top / "driver").mkdir(parents=True)
             p = top / "driver" / "testlib.py"; p.write_text("x = 1\n")
-            for g in (R.apply_multimod_main_is_gate_to_staged_driver, R.apply_extras_trust_gate_to_staged_driver, R.apply_pre_cmd_setup_gate_to_staged_driver):
+            for g in (R.apply_multimod_main_is_gate_to_staged_driver, R.apply_pre_cmd_setup_gate_to_staged_driver):
                 self.assertEqual(g(str(top)), 0); self.assertEqual(p.read_text(), "x = 1\n")
     def test_regression_frozen_env_marker_reaches_setup_child(self):
         # ffi023_setup shape through the exe-route shim under a frozen

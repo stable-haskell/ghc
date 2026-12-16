@@ -3600,8 +3600,8 @@ def maybe_provision_checked_c_index(tests_root, exe_ghc_value, env=None):
     return installed
 
 
-# Note [w299 multimod main-is + extras trust propagation (staged gates)]
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Note [w299 multimod main-is (staged gate)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Two exe-lane multimod shapes lose stock semantics in the production
 # translation (``unified_testsuite_argv.production_argv``): an explicit
 # ``--make`` with no ``-o``/``-main-is`` synthesizes ``-c`` (compile-only,
@@ -3610,24 +3610,21 @@ def maybe_provision_checked_c_index(tests_root, exe_ghc_value, env=None):
 # ``main``: the ``DefaultImport*`` family) report module-count totals
 # (``[1 of 3]``) where stock goldens count the link step (``[1 of 4]``),
 # and the adapter's link-step alignment never fires on the translated
-# (``-c``-bearing) argv.  Separately, the exe capture lane recompiles
-# ``extras_build`` dependencies inside the main ``--make`` compile
-# instead of reusing their ``.hi`` files (verified directly against
-# the stage1 exe: ``Check03_B`` recompiles without its extras-time
-# ``-trust base`` and fails ``[GHC-75165]``; with the trust token
-# propagated to the main compile it succeeds).  These two staged-driver
-# gates (exe-ghc route only, same fail-closed anchor discipline as the
-# gates above; pristine tree untouched) restore the stock shapes:
+# (``-c``-bearing) argv.  This staged-driver gate (exe-ghc route
+# only, same fail-closed anchor discipline as the gates above;
+# pristine tree untouched) restores the stock shape:
 # ``multimod_compile{,_fail}`` appends ``-main-is Main`` exactly when
 # the top source is unnamed/``module Main`` and defines ``main`` (any
 # ``-c``/``-o``/``-fno-code``/``-no-hs-main``/``-main-is`` token in the
 # per-test opts, a named non-Main module, or a missing ``main`` leaves
 # the opts byte-identical), selecting the production link lane whose
-# totals count the link step; ``extras_build`` propagates each extra
-# module's ``-trust``/``-distrust`` tokens (deduped, in order) into the
-# returned main-compile opts, so a dependency compiled trusted stays
-# trusted when the capture lane recompiles it.  No token is invented
-# for tests that never carried one (``Check01_fail`` shape unchanged).
+# totals count the link step.
+#
+# Extras trust propagation is retired and must not be reintroduced:
+# upstream ``-trust``/``-distrust`` flags (top_mod-embedded and common
+# opts alike, ImpSafe03/Check01/Check04 shapes) reach the main compile
+# byte-identical.  Appending extras tokens after them would, under
+# last-token-wins, silently re-trust a distrusted package.
 _MULTIMOD_MAIN_IS_PRISTINE = (
     "async def multimod_compile( name, way, top_mod, extra_hc_opts ):\n"
     "    return await do_compile( name, way, False, top_mod, [], [], extra_hc_opts )\n")
@@ -3665,35 +3662,6 @@ def _w299_multimod_main_is_opts(name, top_mod, extra_hc_opts):
         if not re.search(r'(?m)^main[ \\t]*(::|=)', text):
             return extra_hc_opts
         return (str(extra_hc_opts) + ' -main-is Main').strip()
-    except Exception:
-        return extra_hc_opts
-
-'''
-_EXTRAS_TRUST_PRISTINE = "    return passed(hc_opts=extra_hc_opts)\n"
-_EXTRAS_TRUST_GATED = "    return passed(hc_opts=_w299_extras_trust_opts(extra_mods, extra_hc_opts))\n"
-_EXTRAS_TRUST_HELPER = '''
-
-def _w299_extras_trust_opts(extra_mods, extra_hc_opts):
-    """Propagate extras ``-trust``/``-distrust`` tokens to main opts (w299)."""
-    try:
-        have = str(extra_hc_opts or '')
-        add = []
-        for _mod, _opts in extra_mods:
-            toks = str(_opts or '').split()
-            i = 0
-            while i < len(toks):
-                t = toks[i]
-                if t in ('-trust', '-distrust') and i + 1 < len(toks):
-                    pair = t + ' ' + toks[i + 1]
-                    if pair not in have and pair not in add:
-                        add.append(pair)
-                    i += 2
-                    continue
-                if (t.startswith('-trust=') or t.startswith('-distrust=')) \\
-                        and t not in have and t not in add:
-                    add.append(t)
-                i += 1
-        return (have + ' ' + ' '.join(add)).strip() if add else extra_hc_opts
     except Exception:
         return extra_hc_opts
 
@@ -3795,16 +3763,6 @@ def apply_multimod_main_is_gate_to_staged_driver(staged_top):
         ("async def multimod_compile( name, way, top_mod, extra_hc_opts ):\n",
          _MULTIMOD_MAIN_IS_HELPER.lstrip("\n") + "\n"),
         "multimod-main-is gate")
-
-
-def apply_extras_trust_gate_to_staged_driver(staged_top):
-    """Propagate extras trust tokens into the main compile (see Note)."""
-    return _apply_staged_text_gate(
-        staged_top,
-        ((_EXTRAS_TRUST_PRISTINE, _EXTRAS_TRUST_GATED),),
-        "def _w299_extras_trust_opts(",
-        ("async def extras_build(", _EXTRAS_TRUST_HELPER.lstrip("\n") + "\n"),
-        "extras-trust gate")
 
 
 def apply_pre_cmd_setup_gate_to_staged_driver(staged_top):
@@ -8036,15 +7994,12 @@ def main(argv=None) -> int:
                 apply_checked_c_copy_gate_to_staged_driver(staged):
             print("checked-c-copy-gate: staged .c/.h inputs are copied "
                   "into .run (opts.copy_files/wasm32 retained)")
-        # See Notes [w299 multimod main-is + extras trust propagation]
+        # See Notes [w299 multimod main-is]
         # and [w299 pre_cmd setup marker]: exe-ghc route only.
         if exe_ghc:
             if apply_multimod_main_is_gate_to_staged_driver(staged):
                 print("multimod-main-is-gate: staged multimod_compile "
                       "selects the link lane for unnamed/Main tops")
-            if apply_extras_trust_gate_to_staged_driver(staged):
-                print("extras-trust-gate: staged extras_build propagates "
-                      "-trust/-distrust tokens to the main compile")
             if apply_pre_cmd_setup_gate_to_staged_driver(staged):
                 print("pre-cmd-setup-gate: staged pre_cmd execution marks "
                       "setup compiles for the recipe shim")

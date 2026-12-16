@@ -69,6 +69,7 @@ import stat
 import socket
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping as _AbcMapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -118,6 +119,21 @@ EXE_GHC_ENV = 'GHC_JVM_EXE'
 GHC_LIBDIR_ENV = 'GHC_JVM_GHC_LIBDIR'
 PRODUCTION_BOOT_JAR_ENV = 'GHC_JVM_PRODUCTION_BOOT_JAR'
 PRODUCTION_DRIVER = 'exe-ghc'
+
+# Private per-test BMSTG cache opt-in (see Note [Checked BMSTG cache]
+# in GHC.Driver.MstgCapture): set ONLY by this adapter, ONLY on the
+# supported production auto-link / no-link lanes with no custom
+# output dirs. Ambient values are stripped in compiler_environment
+# and neutralized by the capture when malformed, so a stray or
+# forged env can never enable the cache in production use. The
+# epoch binds the validated compiler SHA-256, the loaded boot
+# index SHA-256 (which includes the RTS classes of the verified
+# boot layout) and a hash of the real RTS class entries, computed
+# here with hashlib -- harness only; no Python enters the product.
+BMSTG_ENABLE_ENV = 'GHCJVM_TESTSUITE_BMSTG_ENABLE'
+BMSTG_ROOT_ENV = 'GHCJVM_TESTSUITE_BMSTG_ROOT'
+BMSTG_EPOCH_ENV = 'GHCJVM_TESTSUITE_BMSTG_EPOCH'
+BMSTG_ENVS = frozenset({BMSTG_ENABLE_ENV, BMSTG_ROOT_ENV, BMSTG_EPOCH_ENV})
 
 # Upstream way vocabulary for this seam: normal (-O0), opt (-O1), O2 (-O2).
 # optasm names emitted native assembly and is refused on managed/JVM routes
@@ -380,6 +396,76 @@ def _sha_file(path: Path) -> str:
         for block in iter(lambda: stream.read(1048576), b''):
             digest.update(block)
     return digest.hexdigest()
+
+
+def _bmstg_rts_sha256(classes: Path) -> str:
+    """Bind the installed RTS tree. Production boot.jar contains no RTS."""
+    digest = hashlib.sha256()
+    if not (classes / 'ghcjvm/rts/JarMain.class').is_file():
+        raise ValueError('no installed RTS classes')
+    for directory, subdirs, files in os.walk(classes, onerror=_raise_walk_error):
+        subdirs.sort()
+        for name in sorted(files):
+            entry = Path(directory) / name
+            if entry.is_symlink() or not entry.is_file():
+                raise ValueError('expected a regular installed RTS file')
+            digest.update(os.fsencode(entry.relative_to(classes)))
+            digest.update(b'\0')
+            digest.update(bytes.fromhex(_sha_file(entry)))
+    return digest.hexdigest()
+
+
+def _raise_walk_error(error: OSError) -> None:
+    raise error
+
+
+def bmstg_cache_env(compiler_sha256: str, index_sha256: str, rts_classes: Path,
+                    argv: list[str], root: Path | None = None) -> dict[str, str]:
+    """Private BMSTG cache env for supported production lanes, else {}.
+
+    Supported means the translated production argv is the auto-link
+    lane (``--testsuite-auto-link``) or the no-link lane (``--make``
+    with ``-c``), with no custom output directory (``-odir`` /
+    ``-hidir`` / ``-outputdir`` / ``--out-dir`` / ``-o``).  The epoch
+    is one SHA-256 over the validated compiler and boot-index
+    hashes plus the real RTS class hash above; the capture
+    revalidates its shape and namespaces per-test directories by
+    canonical cwd + this epoch + semantic flags.  An incomplete or
+    unreadable RTS yields no env (cache disabled), never a
+    forged epoch.
+    """
+    def custom_dir(token: str) -> bool:
+        # Mirror every output-dir spelling the production driver
+        # accepts (pair, =, and attached forms, single or double
+        # dash, plus attached -oFILE): a custom dir on a cache lane
+        # must never enable the private namespace redirect.
+        return (token in ('-o', '-odir', '-hidir', '-outputdir', '--out-dir',
+                          '--odir', '--hidir')
+                or token.startswith(('-odir', '-hidir', '-outputdir=',
+                                     '--out-dir=', '--odir=', '--hidir='))
+                or (token.startswith('-o') and len(token) > 2
+                    and not token.startswith('-opt')))
+    supported = ('--testsuite-auto-link' in argv
+                 or ('--make' in argv and '-c' in argv))
+    if not supported or any(custom_dir(t) for t in argv):
+        return {}
+    try:
+        rts_sha = _bmstg_rts_sha256(rts_classes)
+    except (OSError, ValueError):
+        return {}
+    epoch = hashlib.sha256(
+        f'{compiler_sha256}\n{index_sha256}\n{rts_sha}\n'.encode()).hexdigest()
+    if root is None:
+        root = Path(tempfile.gettempdir()) / 'ghc-jvm-bmstg-cache'
+    try:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            return {}
+    except OSError:
+        return {}
+    return {BMSTG_ENABLE_ENV: '1', BMSTG_ROOT_ENV: str(root),
+            BMSTG_EPOCH_ENV: epoch}
 
 
 def _unique(pairs):
@@ -4946,6 +5032,7 @@ def compiler_environment(environ: Mapping[str, str],
                 'GHCRTS', 'GHC_PACKAGE_PATH', 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD',
                 'LD_LIBRARY_PATH', 'GHC_JVM_PROFILE', 'GHC_JVM_HOME', 'JAVA_HOME',
                 checked_c.BINDING_ENV, checked_c.INDEX_ENV}
+    excluded |= BMSTG_ENVS
     credentials = {'NIX_CONFIG', 'NIX_REMOTE', 'NPM_TOKEN', 'CARGO_REGISTRY_TOKEN'}
     result = {k: v for k, v in environ.items()
               if not matches_deny(k, DEFAULT_DENY_PATTERNS) and not deliberately_excluded(k.upper())
@@ -6611,6 +6698,14 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             # were stripped in compiler_environment above and stay
             # stripped on every other recipe.
             clean.pop(checked_c.BINDING_ENV, None)
+            # Private BMSTG cache (see bmstg_cache_env): ambient values
+            # were stripped in compiler_environment; only the validated
+            # adapter values reach the supported production lanes.
+            clean.update(bmstg_cache_env(
+                target.compiler_sha256, target.index_sha256,
+                Path(clean['GHC_JVM_RTS_CLASSES']) if clean.get('GHC_JVM_RTS_CLASSES')
+                else target.compiler.parent.parent / 'libexec/ghc-jvm/rts-classes',
+                list(translated)))
             if checked_c_out.get('c_source') is not None:
                 c_source, c_index = checked_c_out.get('c_source'), checked_c_out.get('index')
                 if not isinstance(c_source, str) or not c_source \

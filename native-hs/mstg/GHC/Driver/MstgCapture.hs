@@ -14,10 +14,11 @@ import Control.Exception (SomeException, bracket, fromException, try)
 import Control.Monad (filterM, forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (group, intercalate, nub, sort, sortOn, stripPrefix)
+import Data.List (find, group, intercalate, isPrefixOf, nub, sort, sortOn, stripPrefix)
+import qualified Data.ByteString as BS
 import qualified Data.Set as Set
-import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getTemporaryDirectory, removePathForcibly)
-import System.Environment (getProgName)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, removePathForcibly, renameFile)
+import System.Environment (getProgName, lookupEnv)
 import System.FilePath ((</>), splitExtension, takeDirectory)
 import System.Posix.Temp (mkdtemp)
 import MstgAst
@@ -34,6 +35,7 @@ import MstgAst
   , jvm25Profile
   )
 import MstgBridge (renameShadowedLocals)
+import MstgCodec (binaryMagic, freezeBinary, stringToUtf8, thawBinary, utf8ToString)
 import MstgLint (LintError, enforceLintBoundary, lintMessage, lintScope)
 import StgToMstg (StgInput (..), exportMstgModule)
 import qualified GHC as G
@@ -97,9 +99,10 @@ import GHC.Unit.Module.Graph
   , NodeKey (NodeKey_Module)
   , mapMG, mgLookupModule, mgModSummaries, mgNodeUnitId, mgReachable, mgReachableLoop
   , mkNodeKey, moduleNodeInfoHscSource, moduleNodeInfoLocation, moduleNodeInfoModule, msKey )
-import GHC.Unit.Module.Location (ModLocation (..), ml_hs_file)
+import GHC.Unit.Module.Location (ModLocation (..), ml_hi_file, ml_hs_file, ml_obj_file)
 import GHC.Unit.Module.ModSummary
-  ( isTemplateHaskellOrQQNonBoot, ms_hsc_src, ms_hspp_opts, ms_location, ms_mod_name )
+  ( ModSummary, isTemplateHaskellOrQQNonBoot, ms_hsc_src, ms_hspp_opts, ms_location, ms_mod, ms_mod_name )
+import PkgCasHash (sha256, toHexLower)
 import GHC.Core.Reduction (Reduction (..))
 import GHC.Core.Type (dropForAlls, splitFunTys, splitTyConApp_maybe)
 import GHC.Data.Bag (Bag)
@@ -292,6 +295,22 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
     liftIO (initUniqSupply (initialUnique df1) (uniqueIncrement df1))
     -- See Note [Pinned executable unlit].
     literate <- liftIO (resolveCaptureUnlit libdir (pgm_L df0) df1)
+    -- See Note [Checked BMSTG cache beside the real .hi]: the cache
+    -- is enabled only by the explicit private testsuite-adapter
+    -- env (validated shape, private namespace) on the supported
+    -- production lanes, and only with no custom output dirs.
+    -- Ambient or malformed values neutralize to no cache.
+    eligibleLane <- liftIO (resolveBmstgCache libdir optArg flags includes
+      (case mode of
+         AutoWithGraph _ -> True
+         NoLinkWithGraph Nothing _ -> True
+         _ -> False))
+    let cacheLane = case eligibleLane of
+          Just _ | not (any isCustomDirToken flags) -> True
+          _ -> False
+        cacheCfg = case eligibleLane of
+          Just cfg | cacheLane -> Just cfg
+          _ -> Nothing
     let df2 = literate
           -- See Note [GHC owns IO startup].
           { mainModuleNameIs = case mode of
@@ -302,8 +321,18 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
               NoLinkWithGraph _ _ -> mainModuleNameIs df1
               -- See Note [Auto-link graph report].
               AutoWithGraph _ -> mainModuleNameIs df1
-          , objectDir = Just objDir
-          , hiDir = Just hiDirS
+          -- See Note [Checked BMSTG cache beside the real .hi]:
+          -- cache lanes redirect @.hi@/@.o@ into the stable private
+          -- per-test namespace (never beside the user sources) so a
+          -- later one-shot process finds the real @.hi@ GHC's own
+          -- freshness check decides on. All other lanes keep the
+          -- per-run scratch redirect.
+          , objectDir = case cacheCfg of
+              Just cfg -> Just (bcObjDir cfg)
+              Nothing -> Just objDir
+          , hiDir = case cacheCfg of
+              Just cfg -> Just (bcHiDir cfg)
+              Nothing -> Just hiDirS
           -- T23492: with ide info requested GHC writes the real
           -- .hie in-session (extract_renamed_stuff); honour its own
           -- placement (user -hiedir, else beside the source) instead
@@ -315,8 +344,13 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           , tmpDir = TempDir tmpDirS
           }
     -- See Note [Bytecode for home splice dependencies].
+    -- See Note [Checked BMSTG cache beside the real .hi]: cache
+    -- lanes drop forced recompilation so GHC's @.hi@ hash check
+    -- genuinely decides freshness; every other lane is unchanged.
     _ <- G.setSessionDynFlags
-      (gopt_set (gopt_set df2 Opt_ForceRecomp) Opt_UseBytecodeRatherThanObjects)
+      (if cacheLane
+         then gopt_set df2 Opt_UseBytecodeRatherThanObjects
+         else gopt_set (gopt_set df2 Opt_ForceRecomp) Opt_UseBytecodeRatherThanObjects)
     targets <- mapM (\f -> G.guessTarget f Nothing Nothing) sources
     G.setTargets targets
     -- See Note [Same-module checked local ccall export binding].
@@ -389,8 +423,17 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
     -- module and the main source need not be an explicit root. Pass
     -- all source locations to the output guard, including dependencies
     -- and boot files. Keep paths out of serialized, replayable MSTG.
-    held <- liftIO (readIORef pending)
-    failed <- liftIO (readIORef failures)
+    held0 <- liftIO (readIORef pending)
+    failed0 <- liftIO (readIORef failures)
+    -- See Note [Checked BMSTG cache beside the real .hi]: on a
+    -- successful cache-lane load, persist each captured module's
+    -- sealed BMSTG and fill each module GHC found up to date
+    -- (never captured by the hook) from its verified cache.
+    (held, failed) <-
+      case (cacheCfg, G.succeeded res, null failed0) of
+        (Just cfg, True, True) ->
+          liftIO (applyBmstgCache cfg optArg flags graph held0)
+        _ -> pure (held0, failed0)
     let required =
           [ moduleNameString (ms_mod_name ms)
           | ms <- mgModSummaries graph
@@ -702,6 +745,398 @@ collectForeignExportRow rows decl = case unLoc decl of
             , frStableId = Just stableId
             })
   _ -> pure ()
+
+-- Note [Checked BMSTG cache beside the real .hi]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The production one-shot lanes ('AutoWithGraph', the bare
+-- @--make@ testsuite lane, and 'NoLinkWithGraph' for
+-- @--make -c@) run as separate processes per testsuite command:
+-- preliminary @-c@ steps, then a final @--make@.  Stock @ghc@
+-- reuses the preliminary @.hi@ files in the final step (GHC's
+-- own @checkOldIface@ decides freshness from the hashes recorded
+-- in the @.hi@, and prints no @Compiling@ line for reused
+-- modules).  This cache is enabled ONLY by the explicit private
+-- testsuite-adapter env (see 'resolveBmstgCache') on those
+-- supported lanes with no custom output dirs; ambient or
+-- malformed values neutralize to the ordinary scratch +
+-- forced-recompilation capture, so production compiles never
+-- silently enable it.  When enabled, @.hi@, object and BMSTG
+-- artifacts live in a stable private per-test namespace derived
+-- from the canonical cwd, the adapter epoch (validated compiler
+-- SHA-256 + loaded boot index SHA-256 + real RTS classes) and
+-- the semantic flags -- never beside the user sources, never
+-- clobbering them.  Dependency edits therefore land in the same
+-- namespace, where GHC's own check recompiles what changed and
+-- the hook recaptures it (fresh results, never a permanent
+-- refusal); an epoch or flag change lands in a fresh namespace
+-- and recaptures everything.
+--
+-- Each captured module writes, beside its real private @.hi@, a
+-- sealed BMSTG (@<hi>.bmstg@: the checked canonical
+-- 'freezeBinary' bytes under a text seal) and the same checked
+-- payload bytes as its real object at @ml_obj_file@ (the actual
+-- per-module emitted binary GHC's recompilation bookkeeping
+-- timestamps -- never a faked or merely touched file, and no
+-- assembler runs).  After a successful load, modules GHC found
+-- up to date (so the STG hook never fired) are filled from cache
+-- only when the recomputed seal matches exactly: unit, module,
+-- source SHA-256, own @.hi@ SHA-256, optimisation flag, every
+-- semantic flag in order (package operands included, duplicates
+-- kept), and the adapter epoch; the stored payload SHA-256 must
+-- equal the payload bytes and the object file's SHA-256.  All
+-- hashes are full SHA-256 via 'PkgCasHash' ('sha256' +
+-- 'toHexLower'), never the 128-bit GHC 'Fingerprint'.  Trust
+-- toggles (@-trust@/@-distrust@/@-fpackage-trust@ and friends,
+-- pair operands included) are excluded from the seal and the
+-- namespace: Safe Haskell trust is rechecked by GHC itself
+-- against the persisted real @.hi@ whenever an importer is
+-- (re)compiled, and ''multi_compile'' steps legitimately differ
+-- in them.  Own-@.hi@ binding makes that sound: the @.hi@ whose
+-- trust requirements GHC reads is byte-identical to the one the
+-- BMSTG was captured against.  Transitive dependency hashes are
+-- deliberately NOT re-derived in the seal: freshness of
+-- dependencies is GHC's entity-level verdict this run (a module
+-- is filled only if GHC recompiled neither it nor, transitively,
+-- anything it depends on -- the hook would have fired), so
+-- body-only dependency edits that GHC tolerates keep a correct
+-- BMSTG instead of seal-refusing forever.  Any missing, corrupt
+-- or mismatched cache/object refuses fail-closed through the
+-- ordinary module-failure path; writes go to a private unique
+-- temp directory and rename into place.  All other capture
+-- lanes keep the scratch redirect and forced recompilation
+-- unchanged.
+
+-- | Validated private cache configuration for one capture.
+data BmstgCacheCfg = BmstgCacheCfg
+  { bcDir :: FilePath
+  , bcHiDir :: FilePath
+  , bcObjDir :: FilePath
+  , bcEpoch :: String
+  }
+
+-- | The seal of one cached module.  Compared with derived 'Eq'
+-- at fill time (payload field verified against the actual bytes
+-- separately); see Note [Checked BMSTG cache beside the real .hi].
+data BmstgSeal = BmstgSeal
+  { bsModule :: String
+  , bsUnit :: String
+  , bsSourceSha :: String
+  , bsHiSha :: String
+  , bsPayloadSha :: String
+  , bsOpt :: String
+  , bsEpoch :: String
+  , bsFlags :: [String]
+  } deriving (Eq, Show)
+
+-- | Safe Haskell trust toggles, excluded from seal/namespace.
+isTrustFlag :: String -> Bool
+isTrustFlag f
+  | f `elem` ["-trust", "-distrust", "-fpackage-trust", "-distrust-all-packages"] = True
+  | take 7 f == "-trust=" || take 10 f == "-distrust=" = True
+  | otherwise = False
+
+-- | A user-supplied custom output-dir token: the cache lanes
+-- support no custom dirs (driver cfg already excludes @-odir@ on
+-- the no-link lane; this also catches forwarded flag spellings).
+isCustomDirToken :: String -> Bool
+isCustomDirToken f
+  | f `elem` ["-o", "-odir", "-hidir", "-outputdir", "--out-dir"] = True
+  | any (`isPrefixOf` f) ["-odir=", "-hidir=", "-outputdir=", "--out-dir="] = True
+  | take 5 f == "-odir" && length f > 5 = True
+  | take 6 f == "-hidir" && length f > 6 = True
+  | take 10 f == "-outputdir" && length f > 10 = True
+  | otherwise = False
+
+-- | Jobs plumbing token (@-j4@), not a semantic flag.
+isJobsFlag :: String -> Bool
+isJobsFlag f = take 2 f == "-j"
+  && not (null (drop 2 f)) && all (`elem` "0123456789") (drop 2 f)
+
+-- | Every semantic flag of one capture, in order with duplicates
+-- (package operand/order changes included), minus trust toggles
+-- (pair operands consumed with them) and the jobs token.  The
+-- driver adds only plumbing (@-j@) around these; everything else
+-- the driver forwarded is bound.
+semanticCacheFlags :: [String] -> [String]
+semanticCacheFlags = go
+  where
+    go [] = []
+    go ("-trust" : _ : rest) = go rest
+    go ("-distrust" : _ : rest) = go rest
+    go (f : rest)
+      | isTrustFlag f = go rest
+      -- -c is quiet and bare --make is verbose. This affects GHC's
+      -- messager only, not the generated code or the dependency graph.
+      | f `elem` ["-v", "-v0", "-v1", "-v2", "-v3", "-v4", "-v5"] = go rest
+      | isJobsFlag f = go rest
+      | otherwise = f : go rest
+
+-- | True iff exactly 64 lowercase hex digits, not all zero.
+isHex64 :: String -> Bool
+isHex64 s = length s == 64
+  && all (`elem` "0123456789abcdef") s && any (/= '0') s
+
+-- | Component-wise subtree test on canonical absolute paths.
+isSubPathOf :: FilePath -> FilePath -> Bool
+isSubPathOf parent child = (parent ++ "/") `isPrefixOf` child
+
+joinNul :: [String] -> String
+joinNul = intercalate "\0"
+
+-- | Resolve the private cache for this capture, or 'Nothing'
+-- (cache disabled, ordinary scratch capture) when the lane is
+-- unsupported or the adapter env is absent/malformed/ambient.
+-- The namespace is a full SHA-256 of canonical cwd, epoch,
+-- compiler version, libdir, optimisation, semantic flags and
+-- include dirs, so any semantic change recaptures in a fresh
+-- private directory instead of refusing against a stale seal.
+resolveBmstgCache :: FilePath -> String -> [String] -> [FilePath] -> Bool
+                  -> IO (Maybe BmstgCacheCfg)
+resolveBmstgCache libdir optArg flags includes eligible
+  | not eligible = pure Nothing
+  | otherwise = do
+      mEnable <- lookupEnv "GHCJVM_TESTSUITE_BMSTG_ENABLE"
+      mRoot <- lookupEnv "GHCJVM_TESTSUITE_BMSTG_ROOT"
+      mEpoch <- lookupEnv "GHCJVM_TESTSUITE_BMSTG_EPOCH"
+      case (mEnable, mRoot, mEpoch) of
+        (Just "1", Just rootRaw, Just epoch)
+          | isHex64 epoch, isAbsolutePath rootRaw -> do
+              r <- try (do createDirectoryIfMissing True rootRaw
+                           rootCanon <- canonicalizePath rootRaw
+                           cwdCanon <- canonicalizePath =<< getCurrentDirectory
+                           pure (rootCanon, cwdCanon))
+                   :: IO (Either SomeException (FilePath, FilePath))
+              case either (const Nothing) (build epoch) r of
+                Nothing -> pure Nothing
+                Just cfg -> do
+                  r2 <- try (createDirectoryIfMissing True (bcHiDir cfg)
+                             >> createDirectoryIfMissing True (bcObjDir cfg))
+                        :: IO (Either SomeException ())
+                  pure (either (const Nothing) (const (Just cfg)) r2)
+        _ -> pure Nothing
+  where
+    isAbsolutePath p = "/" `isPrefixOf` p
+      && all (`notElem` "\n\r\0") p
+    build epoch (rootCanon, cwdCanon)
+      | rootCanon == "/" || rootCanon == cwdCanon = Nothing
+      | isSubPathOf rootCanon cwdCanon = Nothing
+      | isSubPathOf cwdCanon rootCanon = Nothing
+      | otherwise =
+          let ns = toHexLower (sha256 (stringToUtf8 (joinNul
+                  [ cwdCanon, epoch, cProjectVersion, libdir, optArg
+                  , joinNul (semanticCacheFlags flags)
+                  , joinNul includes ])))
+              dir = rootCanon </> ns
+              cfg = BmstgCacheCfg { bcDir = dir
+                                  , bcHiDir = dir </> "hi"
+                                  , bcObjDir = dir </> "obj"
+                                  , bcEpoch = epoch }
+          in Just cfg
+
+-- | The cache file beside one module's private @.hi@.
+cachePathOf :: ModSummary -> FilePath
+cachePathOf ms = ml_hi_file (ms_location ms) ++ ".bmstg"
+
+bindEitherIO :: IO (Either String a) -> (a -> IO (Either String b)) -> IO (Either String b)
+bindEitherIO m f = m >>= either (pure . Left) f
+
+-- | Full SHA-256 (hex) of one file's bytes, fail-closed.
+readSha :: FilePath -> IO (Either String String)
+readSha path = do
+  r <- try (BS.readFile path) :: IO (Either SomeException BS.ByteString)
+  pure (either
+    (\e -> Left ("bmstg-cache: cannot read " ++ path ++ ": " ++ show e))
+    (Right . toHexLower . sha256) r)
+
+-- | Validate that an artifact path stays in the private namespace.
+validateUnderCache :: BmstgCacheCfg -> FilePath -> IO (Either String ())
+validateUnderCache cfg path
+  | isSubPathOf (bcDir cfg) path = pure (Right ())
+  | otherwise = pure (Left ("bmstg-cache: artifact escapes private cache: " ++ path))
+
+-- | The current seal of one graph module (payload hash filled at
+-- write time), recomputed from live source, own @.hi@ and flags.
+currentBmstgSeal :: BmstgCacheCfg -> String -> [String] -> ModSummary
+                 -> IO (Either String BmstgSeal)
+currentBmstgSeal cfg optArg flags ms =
+  case ml_hs_file (ms_location ms) of
+    Nothing -> pure (Left ("bmstg-cache: module " ++ name ++ " has no source file"))
+    Just srcPath ->
+      bindEitherIO (readSha srcPath) $ \srcSha ->
+      bindEitherIO (readSha (ml_hi_file (ms_location ms))) $ \hiSha ->
+      pure (Right BmstgSeal
+        { bsModule = name
+        , bsUnit = unitString (moduleUnit (ms_mod ms))
+        , bsSourceSha = srcSha
+        , bsHiSha = hiSha
+        , bsPayloadSha = ""
+        , bsOpt = optArg
+        , bsEpoch = bcEpoch cfg
+        , bsFlags = semanticCacheFlags flags
+        })
+  where
+    name = moduleNameString (ms_mod_name ms)
+
+-- | Write bytes via a private unique temp dir + rename.
+writeCacheFile :: FilePath -> BS.ByteString -> IO (Either String ())
+writeCacheFile path bytes = do
+  createDirectoryIfMissing True (takeDirectory path)
+  bracket (mkdtemp (takeDirectory path </> ".bmstg-tmp-")) removePathForcibly $ \tdir -> do
+    let tmp = tdir </> "entry"
+    r <- try (BS.writeFile tmp bytes >> renameFile tmp path)
+         :: IO (Either SomeException ())
+    pure (either
+      (\e -> Left ("bmstg-cache: cannot write " ++ path ++ ": " ++ show e))
+      (const (Right ())) r)
+
+-- | Persist one captured module: real checked payload object at
+-- @ml_obj_file@ first, then the sealed BMSTG as commit point.
+writeBmstgCache :: BmstgCacheCfg -> FilePath -> FilePath -> BmstgSeal -> MstgModule
+                -> IO (Either String ())
+writeBmstgCache cfg cachePath objPath seal mm =
+  bindEitherIO (validateUnderCache cfg cachePath) $ \() ->
+  bindEitherIO (validateUnderCache cfg objPath) $ \() ->
+  bindEitherIO (writeCacheFile objPath payload) $ \() ->
+  writeCacheFile cachePath bytes
+  where
+    payload = freezeBinary mm
+    sealed = seal { bsPayloadSha = toHexLower (sha256 payload) }
+    bytes = BS.append (stringToUtf8 (encodeBmstgSeal sealed)) payload
+
+-- | Load and verify one cached module: path containment, seal
+-- equality (sans payload field), payload SHA-256 binding to the
+-- actual bytes, checked thaw, unit/module identity, and the
+-- object file present with the same payload SHA-256.
+loadBmstgCache :: BmstgCacheCfg -> BmstgSeal -> FilePath -> FilePath -> String
+               -> IO (Either String MstgModule)
+loadBmstgCache cfg current cachePath objPath name =
+  bindEitherIO (validateUnderCache cfg cachePath) $ \() ->
+  bindEitherIO (validateUnderCache cfg objPath) $ \() ->
+  do have <- doesFileExist cachePath
+     if not have
+       then pure (Left ("bmstg-cache: missing checked BMSTG for " ++ name
+                  ++ " at " ++ cachePath ++ " (refusing unverified .hi reuse)"))
+       else do
+         r <- try (BS.readFile cachePath) :: IO (Either SomeException BS.ByteString)
+         case r of
+           Left e -> pure (Left ("bmstg-cache: cannot read " ++ cachePath ++ ": " ++ show e))
+           Right bytes -> case decodeBmstgCache bytes current name of
+             Left e -> pure (Left e)
+             Right (stored, mm) ->
+               bindEitherIO (readSha objPath) $ \objSha ->
+               if objSha == bsPayloadSha stored
+                 then pure (Right mm)
+                 else pure (Left ("bmstg-cache: missing or corrupt object for "
+                            ++ name ++ " (refusing unverified .hi reuse)"))
+
+-- | Split a cache file at the BMSTG magic, verify the seal and
+-- payload hash exactly, then thaw with the checked decoder.
+decodeBmstgCache :: BS.ByteString -> BmstgSeal -> String
+                 -> Either String (BmstgSeal, MstgModule)
+decodeBmstgCache bytes current name = case BS.breakSubstring binaryMagic bytes of
+  (headBs, payload)
+    | BS.null headBs || BS.null payload ->
+        Left ("bmstg-cache: malformed cache for " ++ name)
+    | otherwise -> do
+        sealText <- utf8ToString headBs
+        stored <- decodeBmstgSeal sealText
+        if stored { bsPayloadSha = "" } /= current { bsPayloadSha = "" }
+          then Left ("bmstg-cache: seal mismatch for " ++ name
+               ++ " (source, .hi, flag or epoch changed; refusing)")
+          else if not (isHex64 (bsPayloadSha stored))
+                  || bsPayloadSha stored /= toHexLower (sha256 payload)
+            then Left ("bmstg-cache: payload hash mismatch for " ++ name)
+            else case thawBinary payload of
+              Left err -> Left ("bmstg-cache: corrupt BMSTG for " ++ name ++ ": " ++ err)
+              Right mm
+                | mstgName mm /= name || mstgUnit mm /= bsUnit current ->
+                    Left ("bmstg-cache: module mismatch for " ++ name)
+                | otherwise -> Right (stored, mm)
+
+-- | Encode a seal as unit-separator-joined text lines.
+encodeBmstgSeal :: BmstgSeal -> String
+encodeBmstgSeal bs = unlines
+  [ "GHCJVM-BMSTG-CACHE 2"
+  , "module=" ++ bsModule bs
+  , "unit=" ++ bsUnit bs
+  , "source=" ++ bsSourceSha bs
+  , "hi=" ++ bsHiSha bs
+  , "payload=" ++ bsPayloadSha bs
+  , "opt=" ++ bsOpt bs
+  , "epoch=" ++ bsEpoch bs
+  , "flags=" ++ intercalate "\31" (bsFlags bs)
+  , "end"
+  ]
+
+-- | Decode a seal strictly: exact header, exact field prefixes,
+-- closing @end@ last, no extra lines.
+decodeBmstgSeal :: String -> Either String BmstgSeal
+decodeBmstgSeal sealText = case lines sealText of
+  [hdr, mLine, uLine, sLine, hLine, pLine, oLine, eLine, fLine, "end"]
+    | hdr == "GHCJVM-BMSTG-CACHE 2" -> do
+        modName <- sealField "module=" mLine
+        unit <- sealField "unit=" uLine
+        srcSha <- sealField "source=" sLine
+        hiSha <- sealField "hi=" hLine
+        payloadSha <- sealField "payload=" pLine
+        opt <- sealField "opt=" oLine
+        epoch <- sealField "epoch=" eLine
+        flgs <- sealField "flags=" fLine
+        pure BmstgSeal
+          { bsModule = modName
+          , bsUnit = unit
+          , bsSourceSha = srcSha
+          , bsHiSha = hiSha
+          , bsPayloadSha = payloadSha
+          , bsOpt = opt
+          , bsEpoch = epoch
+          , bsFlags = if null flgs then [] else splitSep '\31' flgs
+          }
+  _ -> Left "bmstg-cache: malformed seal"
+  where
+    sealField prefix line = case stripPrefix prefix line of
+      Just v -> Right v
+      Nothing -> Left ("bmstg-cache: malformed seal field: " ++ line)
+
+-- | Split on one separator character, keeping empty fields.
+splitSep :: Char -> String -> [String]
+splitSep c s = case break (== c) s of
+  (a, []) -> [a]
+  (a, _ : rest) -> a : splitSep c rest
+
+-- | One successful cache-lane load: persist every captured
+-- module, fill every up-to-date module from its verified cache.
+-- Failures ride the ordinary module-failure channel.
+applyBmstgCache :: BmstgCacheCfg -> String -> [String] -> ModuleGraph
+                -> [(String, MstgModule)]
+                -> IO ([(String, MstgModule)], [(String, [String])])
+applyBmstgCache cfg optArg flags graph held = do
+  let summaries = [ms | ms <- mgModSummaries graph, ms_hsc_src ms == HsSrcFile]
+      heldNames = map fst held
+  writes <- mapM writeOne held
+  fills <- mapM fillOne [ms | ms <- summaries
+                            , moduleNameString (ms_mod_name ms) `notElem` heldNames]
+  let writeFails = [(n, [e]) | (n, Left e) <- writes]
+      fillFails = [(n, [e]) | (n, Left e) <- fills]
+      additions = [p | (n, Right mm) <- fills, let p = (n, mm)]
+  pure (held ++ additions, writeFails ++ fillFails)
+  where
+    summaryOf name = find (\ms -> moduleNameString (ms_mod_name ms) == name)
+                     [m | m <- mgModSummaries graph, ms_hsc_src m == HsSrcFile]
+    writeOne (name, mm) = case summaryOf name of
+      Nothing -> pure (name, Left ("bmstg-cache: captured module not in graph: " ++ name))
+      Just ms -> do
+        r <- bindEitherIO (currentBmstgSeal cfg optArg flags ms)
+               $ \seal -> writeBmstgCache cfg (cachePathOf ms)
+                             (ml_obj_file (ms_location ms)) seal mm
+        pure (name, r)
+    fillOne ms = do
+      let name = moduleNameString (ms_mod_name ms)
+      r <- bindEitherIO (currentBmstgSeal cfg optArg flags ms)
+             $ \seal -> loadBmstgCache cfg seal (cachePathOf ms)
+                           (ml_obj_file (ms_location ms)) name
+      pure (name, r)
+
 
 -- | Interpret one 'G.runGhc' capture outcome fail-closed: load
 -- failure, per-module lowering\/lint failures, duplicate captures and
