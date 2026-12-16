@@ -144,6 +144,44 @@ glued spellings (``--no-hs-main``, ``-no-hs-main=x``) refuse as
 unsupported.  The checked-C companion path is unchanged: a ``.c``
 root never reaches this lane.
 
+Exact ``+RTS`` … ``-RTS`` compiler brackets ride verbatim and in
+argv order to the unified native executable, whose own Haskell RTS
+(linked plain ``-rtsopts``, the safe subset) consumes them exactly
+as stock ``ghc`` consumes them before ``main`` -- this translator
+never re-parses the payload: payload words are never source roots,
+never the ``-c``/``--make``/``-o``/``--backpack`` selectors, and
+never silently discarded (see Note [Production RTS bracket
+forwarding] in ``production_argv``).  Only the exact marker words
+qualify; glued spellings (``+RTS-M1G``, ``-RTSx``) and payload words
+carrying NUL/CR/LF (or empty/non-string words) refuse here, and an
+unclosed opener claims to end of argv exactly like the consuming
+RTS -- refusing only where an adapter-generated trigger appended
+after the forwarded flags would be swallowed as payload.  A stray
+exact ``-RTS`` rides verbatim (the consuming RTS ignores it).
+The terminator words ``--RTS``/``--`` refuse anywhere inside a
+bracket (and outside one, below): the consuming RTS checks them
+before bracket mode and ends RTS processing, so every following
+word would become hidden program argv for GhcdMain instead of
+payload here -- there is no faithful forwarding for that shape.
+Exact ``-keep-hi-files``/``-no-keep-hi-files`` (and the pinned
+singular ``-keep-hi-file``/``-no-keep-hi-file`` spellings) forward
+verbatim in argv order, never stripped (see ``_KEEP_HI_EXACT``):
+GhcdMain's parsers take the last toggle as the retention decision
+for the public ``.hi`` files it writes under ``-hidir`` and the
+public ``.hi-boot`` files it publishes on the boot lane, exactly
+like pinned GHC's ``Opt_KeepHiFiles`` clean rule.  The toggles
+never enter the frontend flags, so the private interface cache
+downstream is untouched.  On a bare ``-c`` lane (no user ``--make``)
+the synthesized ``--make`` prefix is omitted so the retention toggle
+keeps its upstream OneShot meaning (pinned ``ghc/Main.hs``: every
+non-``DoMake`` mode is ``OneShot``; the manager-only clean flush in
+``GHC.Driver.Make`` never runs) -- except beside ``-fno-code``, whose
+door (``noCodeDispatch``) engages only on the exact production
+``--make`` prefix, so that lane always keeps it; a bare ``-c``
+``.hs-boot`` root likewise omits it even without a toggle, while
+``-fno-code`` beside a boot root keeps the prefix and refuses
+downstream on the no-code door.
+
 Plain explicit ``--make`` with no ``-o`` (superseding the argv303
 synthesized-``-c`` contract): when the input named ``--make`` and
 carries no ``-c``, no ``-fno-code``, no ``-o``, no ``--entry`` /
@@ -474,11 +512,30 @@ _ALWAYS_FLAGS = frozenset({
 
 # Note [Native switches on a JVM make invocation]
 # The graph-colouring switch selects the register allocator in CmmToAsm.
-# Object retention controls deletion of native link inputs. This JVM path
-# stops before Cmm and links from module archives. Neither option consumes
-# an operand. Match them exactly so malformed options still fail closed.
+# Object retention controls deletion of native link inputs. This JVM
+# path stops before Cmm and links from module archives, so both
+# polarities of the keep-o toggle are inert at this door, exactly as
+# the adapter already forwards them. Neither option consumes an
+# operand. Match them exactly so malformed options still fail closed.
 _JVM_INERT_EXACT = frozenset({
     "-fregs-graph", "-keep-o-files", "-no-keep-o-files",
+})
+
+
+# Note [Keep-hi retention is not inert at this door]
+# Pinned GHC defaults ``Opt_KeepHiFiles`` on and puts ``ml_hi_file``
+# on the clean list when ``-no-keep-hi-files`` unsets it
+# (Pipeline.hs, ``compileOne``), so the public interface file is
+# deleted after compilation.  GhcdMain writes public ``.hi`` files
+# under ``-hidir`` and publishes genuine ``.hi-boot`` files on the
+# explicit boot lane, so stripping the toggle here would leave a
+# public file stock deletes.  Forward every exact spelling
+# (plural plus the pinned singular ``make_ord_flag`` aliases)
+# verbatim and let GhcdMain apply last-wins retention; glued
+# ``=x``/suffix spellings still refuse as unsupported below.
+_KEEP_HI_EXACT = frozenset({
+    "-keep-hi-files", "-keep-hi-file",
+    "-no-keep-hi-files", "-no-keep-hi-file",
 })
 
 
@@ -1131,6 +1188,37 @@ def _rtsopts_mode_token(token: str) -> bool:
         and _RTSOPTS_MODE_RE.fullmatch(payload) is not None
 
 
+def _outside_rts_brackets(argv: list[object], needle: str) -> bool:
+    """True when ``needle`` occurs outside any ``+RTS`` bracket.
+
+    Mirrors the bracket claim in ``production_argv`` and the
+    consuming RTS (``setupRtsFlags``): an exact ``+RTS`` opener
+    claims every following word (nested openers included) to the
+    next exact ``-RTS`` or to end of argv, and the terminator
+    words ``--RTS``/``--`` are checked before bracket mode, so
+    once either appears every remaining word is program argv --
+    never a door selector here.
+    """
+    inside = False
+    done = False
+    for tok in argv:
+        if done:
+            continue
+        if tok in ("--RTS", "--"):
+            done = True
+            inside = False
+            continue
+        if inside:
+            if tok == "-RTS":
+                inside = False
+            continue
+        if tok == "+RTS":
+            inside = True
+        elif tok == needle:
+            return True
+    return False
+
+
 def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
     """Production argv for the typecheck-only Backpack door.
 
@@ -1317,11 +1405,15 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
                         "validated prefix layout")
     argv = list(forwarded)
     # See Note [Back121 Backpack typecheck-only production argv]: the
-    # backpack lane re-homes onto its own door, never --make.
-    if "--backpack" in argv:
+    # backpack lane re-homes onto its own door, never --make.  A
+    # ``--backpack`` word inside an RTS bracket is payload for the
+    # consuming RTS, never this door selector (see the bracket note
+    # in the scan below).
+    if _outside_rts_brackets(argv, "--backpack"):
         return _production_backpack_argv(argv, boot)
     preserved: list[str] = []
     sources: list[str] = []
+    boot_sources: list[str] = []
     deferred_trust_error = None
     output = None
     compile_only = False
@@ -1329,6 +1421,7 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     code_mode = None  # last of "-fobject-code" / byte-code selectors
     byte_token = None
     seen_make = False
+    explicit_hi_retention = False
     seen_verbosity = False
     seen_main_is = False
     main_is_value = None
@@ -1344,6 +1437,7 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     outdir_seen = False
     include_dirs: list[str] = []
     module_roots: list[tuple[int, str]] = []
+    rts_unclosed = False
     index = 0
 
     def claim_dir(kind: str, token: str) -> None:
@@ -1373,7 +1467,68 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         if not isinstance(token, str):
             raise _fail(token, "non-string argv token")
         _check_word(token)
-        if token == "--make":
+        if token == "+RTS":
+            # Note [Production RTS bracket forwarding]
+            # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+            # Exact opener only: claim verbatim, in argv order,
+            # every following word to the next exact ``-RTS`` (an
+            # unclosed opener claims to end of argv, exactly like
+            # the consuming RTS; nested openers stay payload, an
+            # empty bracket rides).  Payload words are appended
+            # untouched and never scanned below -- never roots,
+            # never ``-c``/``-o``/``--make``/``--backpack`` claims,
+            # never dropped -- so the unified native executable's
+            # own Haskell RTS (plain ``-rtsopts``, safe subset)
+            # consumes the bracket before ``main`` exactly as
+            # stock ``ghc`` does, caps included.  The refusals are
+            # the transport hazards ``_check_word`` already gates
+            # (empty/non-string/NUL/CR/LF words) and the terminator
+            # words ``--RTS``/``--``: ``setupRtsFlags`` checks them
+            # before bracket mode and ends RTS processing, so the
+            # words after them would reach GhcdMain as hidden
+            # program argv (a smuggled ``-c``/``--make``/root) while
+            # this translator still believes they are payload --
+            # no faithful forwarding exists, so fail closed.  Glued
+            # marker spellings never reach here and refuse as
+            # roots/unsupported below.  ``rts_unclosed`` gates the
+            # appended-trigger lanes after the scan.
+            preserved.append(token)
+            index += 1
+            closed = False
+            while index < len(argv):
+                word = argv[index]
+                if not isinstance(word, str):
+                    raise _fail(word, "non-string RTS bracket word")
+                _check_word(word)
+                if word in ("--RTS", "--"):
+                    raise _fail(word, "RTS terminator inside a +RTS "
+                                "bracket would end RTS processing at "
+                                "the consuming RTS and turn the "
+                                "following words into hidden program "
+                                "argv")
+                preserved.append(word)
+                index += 1
+                if word == "-RTS":
+                    closed = True
+                    break
+            rts_unclosed = rts_unclosed or not closed
+            continue
+        elif token == "-RTS":
+            # Stray exact closer with no opener: rides verbatim;
+            # the consuming RTS silently ignores it, so refusing
+            # here would diverge from stock.
+            preserved.append(token)
+        elif token in ("--RTS", "--"):
+            # Outside any bracket the consuming RTS still checks
+            # these first and ends RTS processing, turning every
+            # following word into program argv this translator
+            # cannot model as compiler flags/roots.  Refuse here
+            # (see the bracket note above) instead of falling
+            # through to the generic unsupported-flag refusal.
+            raise _fail(token, "RTS terminator would end RTS "
+                        "processing at the consuming RTS and turn "
+                        "the following words into hidden program argv")
+        elif token == "--make":
             if seen_make:
                 raise _fail(token, "duplicate --make")
             seen_make = True
@@ -1704,6 +1859,12 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
                 or _MAX_PMCHECK_MODELS_RE.fullmatch(token) \
                 or _numeric_operand_flag(token):
             preserved.append(token)
+        elif token in _KEEP_HI_EXACT:
+            explicit_hi_retention = True
+            # See Note [Keep-hi retention is not inert at this door]:
+            # forward verbatim in argv order; GhcdMain's last-wins
+            # parser owns public .hi/.hi-boot retention.
+            preserved.append(token)
         elif token in _JVM_INERT_EXACT:
             # See Note [Native switches on a JVM make invocation].
             pass
@@ -1742,6 +1903,16 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
                                "adapter-generated only")
         elif token == "-" or token.startswith("-"):
             raise _fail(token, "unsupported flag for the production --make door")
+        elif token.endswith(".hs-boot"):
+            # Note [production explicit .hs-boot compile-only lane]:
+            # explicit boot roots ride verbatim only beside -c
+            # (deferred check below, position-independent); the
+            # pinned frontend compiles them and GhcdMain publishes
+            # the genuine .hi-boot bytes -- never a linkable JAR.
+            # Off that lane the .hs-boot refusal is unchanged.
+            boot_sources.append(token)
+            sources.append(token)
+            preserved.append(token)
         elif token.endswith((".hs", ".lhs")):
             sources.append(token)
             preserved.append(token)
@@ -1767,6 +1938,9 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         sources.append(resolved)
     if working_dir is not None and wd_cwd is not None:
         _guard_working_dir_sources(wd_cwd, working_dir, sources)
+    if boot_sources and not compile_only:
+        # See Note [production explicit .hs-boot compile-only lane].
+        raise _fail(boot_sources[0], ".hs-boot roots need compile-only (-c)")
     if not sources:
         raise _fail(forwarded, "needs at least one .hs/.lhs source")
     if deferred_trust_error is not None:
@@ -1840,6 +2014,17 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
                     "-no-hs-main)")
     if compile_only and output is not None and len(sources) != 1:
         raise _fail(output, "-c -o needs exactly one source root")
+    if rts_unclosed and (auto_link or (link and output is None
+                                       and not odir_seen
+                                       and not outdir_seen)):
+        # The private triggers below are appended after every
+        # forwarded word; an unclosed bracket claims to end of
+        # argv at the consuming RTS, so the trigger would be
+        # swallowed as payload and never reach GhcdMain.  Refuse
+        # the shape here instead of emitting a dead trigger.
+        raise _fail("+RTS", "unclosed RTS bracket claims to end of "
+                    "argv and would swallow the adapter-generated "
+                    "trigger")
     if auto_link:
         # Private auto-link trigger (see module docstring): with
         # --entry main ahead of the forwarded flags, GhcdMain's
@@ -1856,8 +2041,25 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         # -odir/--out-dir lanes already route to files downstream
         # and keep their exact spelling, with no trigger.
         preserved.append("--testsuite-implicit-output")
-    result = ["--make", "--target=jvm", "--rts-abi=production",
-              "--boot-jar", str(boot)]
+    # A bare -c already selects the compile-only driver. Synthesizing
+    # --make here would switch on the compilation manager's cleanup
+    # policy for -no-keep-hi-files. See Note [Keep-hi retention last-wins].
+    # Two lanes must keep the synthesized --make prefix anyway:
+    # (1) -fno-code, whose only door is GhcdMain's noCodeDispatch,
+    #     gated on the exact "--make" : "--target=jvm" : ... prefix
+    #     (omitting it misroutes to makeMain, where -fno-code is an
+    #     ordinary frontend flag, never noCodeSession); and
+    # (2) that same lane beside a .hs-boot root, which the no-code
+    #     door refuses downstream -- fail closed there, never routed
+    #     to the boot capture lane.  Conversely a bare -c .hs-boot
+    #     root needs no keep-hi toggle to earn the omission: -c
+    #     alone selects the make door (bootLibMode needs no --make
+    #     token), and upstream every non-DoMake mode is OneShot, so
+    #     bare -c is genuinely distinguished from explicit --make -c.
+    single_shot = compile_only and not seen_make and not no_code \
+        and (explicit_hi_retention or bool(boot_sources))
+    result = [] if single_shot else ["--make"]
+    result += ["--target=jvm", "--rts-abi=production", "--boot-jar", str(boot)]
     if link:
         result += ["--entry", "main"]
     elif not compile_only:

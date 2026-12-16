@@ -10,7 +10,7 @@ module GHC.Driver.MstgCapture
   , runCapture
   ) where
 
-import Control.Exception (SomeException, bracket, fromException, try)
+import Control.Exception (IOException, SomeException, bracket, fromException, throwIO, try)
 import Control.Monad (filterM, forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
@@ -49,7 +49,8 @@ import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
 import GHC.Iface.Recomp (CompileReason (MustCompile), RecompileRequired (NeedsRecompile))
 import GHC.Driver.Hooks (Hooks (..))
 import GHC.Driver.Monad (getSession, modifySession, pushLogHookM)
-import GHC.Driver.Pipeline (runPhase)
+import GHC.Driver.Pipeline (compileOne', runPhase)
+import GHC.Unit.Home.ModInfo (emptyHomeModInfoLinkable)
 import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
 import GHC.Driver.Session
   ( DynFlags (..)
@@ -124,6 +125,7 @@ import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
 import GHC.Types.Error (MessageClass (MCDump), isEmptyMessages, mkUnknownDiagnostic)
 import GHC.Utils.Logger (defaultLogActionWithHandles)
 import System.IO (stderr)
+import System.IO.Error (isDoesNotExistError)
 import GHC.Types.SourceError (throwErrors)
 
 -- Note [Capture driver sources]
@@ -162,16 +164,30 @@ captureExecutableSources = captureWith Executable (const (pure ()))
 -- recorded, the module name (the name STG capture stores), and the
 -- transitive 'HsSrcFile' dependencies. 'mgReachableLoop' is the loop
 -- graph 'getLinkDeps' uses; 'allReachable' omits the root, so the
--- module name is added in front.
+-- module name is added in front. The root list names the explicit
+-- bare @-c@ @.hs-boot@ roots (empty on the explicit @--make@ lane):
+-- only those summaries may be one-shot compiled when the load
+-- skipped them (see Note [One-shot compile for explicit .hs-boot roots]).
 -- Object, interface and temp paths stay in the scratch session. Only
 -- the batch messager sees locations rebuilt by 'mkHomeModLocation',
 -- with the user object directory or with none (object beside the
 -- source, '.o-boot' for a boot file).
+-- Note [Library graph report]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'LibraryWithGraph' is 'Library' plus the graph report: it keeps
+-- Library's suppressed main demand (@:Main@) and plain messager
+-- (no reserved link step), and reports the pinned graph exactly
+-- as 'ExecutableWithGraph' does.  The direct door under a
+-- @-working-dir@ captures in this mode so the caller can guard
+-- the graph's actual home sources before using the modules,
+-- without changing what a library capture means (a library may
+-- declare @Main@ with no IO entry).
 data CaptureMode
   = Library
   | Executable
+  | LibraryWithGraph (Maybe FilePath -> [FilePath] -> [(FilePath, String, [String])] -> IO () -> IO ())
   | ExecutableWithGraph (Maybe FilePath -> [FilePath] -> [(FilePath, String, [String])] -> IO () -> IO ())
-  | NoLinkWithGraph (Maybe FilePath) ([FilePath] -> [(FilePath, String, [String])] -> IO ())
+  | NoLinkWithGraph (Maybe FilePath) [FilePath] ([FilePath] -> [(FilePath, String, [String])] -> [(FilePath, String, BS.ByteString)] -> IO ())
   | AutoWithGraph (Maybe FilePath -> [FilePath] -> [(FilePath, String, [String])] -> IO () -> IO ())
 
 -- Note [Auto-link graph report]
@@ -303,7 +319,7 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
     eligibleLane <- liftIO (resolveBmstgCache libdir optArg flags includes
       (case mode of
          AutoWithGraph _ -> True
-         NoLinkWithGraph Nothing _ -> True
+         NoLinkWithGraph Nothing _ _ -> True
          _ -> False))
     let cacheLane = case eligibleLane of
           Just _ | not (any isCustomDirToken flags) -> True
@@ -315,10 +331,12 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           -- See Note [GHC owns IO startup].
           { mainModuleNameIs = case mode of
               Library -> mkModuleName ":Main"
+              -- See Note [Library graph report].
+              LibraryWithGraph _ -> mkModuleName ":Main"
               Executable -> mainModuleNameIs df1
               ExecutableWithGraph _ -> mainModuleNameIs df1
               -- See Note [No-link graph report].
-              NoLinkWithGraph _ _ -> mainModuleNameIs df1
+              NoLinkWithGraph _ _ _ -> mainModuleNameIs df1
               -- See Note [Auto-link graph report].
               AutoWithGraph _ -> mainModuleNameIs df1
           -- See Note [Checked BMSTG cache beside the real .hi]:
@@ -367,7 +385,7 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
     -- See Note [No-link graph report]. Depanal and the upsweep share
     -- this messager so a boot cycle is not printed from scratch paths.
     let logMessager = case mode of
-          NoLinkWithGraph userOdir _ ->
+          NoLinkWithGraph userOdir _ _ ->
             \env idx recomp node ->
               messager env idx recomp (projectObjectPath userOdir env node)
           -- See Note [Auto-link graph report]: projected like the
@@ -376,6 +394,8 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
             \env idx recomp node ->
               messager env idx recomp (projectObjectPath Nothing env node)
           Library -> messager
+          -- See Note [Library graph report].
+          LibraryWithGraph _ -> messager
           Executable -> messager
           ExecutableWithGraph _ -> messager
     (depErrs, graph0) <- G.depanalE mkUnknownDiagnostic (Just logMessager) [] False
@@ -411,8 +431,10 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
                   writeIORef linkTotalRef (snd idx + 1)
                   logMessager env (fst idx, snd idx + 1) recomp node
           AutoWithGraph _ -> logMessager
-          NoLinkWithGraph _ _ -> logMessager
+          NoLinkWithGraph _ _ _ -> logMessager
           Library -> messager
+          -- See Note [Library graph report]: no reserved link step.
+          LibraryWithGraph _ -> messager
           Executable -> messager
           ExecutableWithGraph _ -> messager
     res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just loadMessager) graph
@@ -440,7 +462,8 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           , ms_hsc_src ms == HsSrcFile
           ]
         payload = (res, held, failed, required)
-    -- Shared by 'ExecutableWithGraph' and 'AutoWithGraph': report
+    -- Shared by 'LibraryWithGraph', 'ExecutableWithGraph' and
+    -- 'AutoWithGraph': report
     -- the graph-selected main, every graph source, the no-link
     -- rows, and the genuine link announce action. The driver runs
     -- announce only after a successful publish.
@@ -464,14 +487,26 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
     case mode of
       Library -> pure ()
       Executable -> pure ()
+      -- See Note [Library graph report].
+      LibraryWithGraph report -> reportGraph report
       ExecutableWithGraph report -> reportGraph report
       AutoWithGraph report -> reportGraph report
       -- See Note [No-link graph report]. Same graph 'Make.load'' just
       -- used; skip the callback when capture will refuse.
-      NoLinkWithGraph _ report
-        | Right _ <- finishCapture (Right payload) ->
-            liftIO (report (graphSourcePaths graph) (sourceGraphReport graph))
-      NoLinkWithGraph _ _ -> pure ()
+      NoLinkWithGraph _ bareBootRoots report
+        | Right _ <- finishCapture (Right payload) -> do
+            -- See Note [One-shot compile for explicit .hs-boot roots]:
+            -- the --make load skips isolated boot summaries, so compile
+            -- the missing explicit bare -c roots one-shot in scratch
+            -- before reading rows (explicit --make roots pass none).
+            compileMissingBootRoots bareBootRoots graph
+            -- See Note [No-link graph report]: boot interfaces are
+            -- read inside the scratch bracket, before the session
+            -- hi dir is removed; an unreadable .hi-boot yields no
+            -- row (empty bytes) so the driver refuses, never fakes.
+            boots <- bootInterfaceRows graph
+            liftIO (report (graphSourcePaths graph) (sourceGraphReport graph) boots)
+      NoLinkWithGraph _ _ _ -> pure ()
     pure payload
     ) :: IO (Either SomeException (G.SuccessFlag, [(String, MstgModule)], [(String, [String])], [String]))
   -- See Note [Flag-parse GhcExceptions are reported, not refused].
@@ -1426,6 +1461,86 @@ sourceGraphReport graph =
       | ModuleNode _ info <- nodes
       , moduleNodeInfoHscSource info == Just HsSrcFile
       ]
+
+-- Note [One-shot compile for explicit .hs-boot roots]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Stock bare @-c@ compiles an explicit @.hs-boot@ file one-shot and
+-- writes a genuine @.hi-boot@; stock @--make -c@ ignores an isolated
+-- boot target entirely (no @.hi-boot@, even under @-hidir@): depanal
+-- summarises the exact file (@HsBootFile@) but the upsweep build plan
+-- only compiles boot nodes that close a cycle. The capture load above
+-- is that @--make@ machinery, so on the bare @-c@ lane an explicit boot
+-- root can reach publication with a missing scratch interface. Only
+-- there, recompile the missing explicit roots one-shot through the
+-- same session ('compileOne\'', the compilation manager's
+-- single-module compile) before 'bootInterfaceRows' reads them.
+-- The root list is empty on the explicit @--make@ lane, so nothing is
+-- compiled there and the driver publishes nothing for an isolated
+-- root, exactly as stock. Transitive boot summaries are never
+-- compiled here: a summary qualifies only when its canonical source
+-- path is an explicit root. Safety: summaries come from the
+-- already-guarded depanal graph; session object/interface/stub/tmp
+-- dirs are the private scratch bracket and assemblers stay stubbed
+-- by 'installNoAsmPhaseHook' (no native code generation, no link);
+-- the STG capture hook is cleared in the one-shot env so a boot
+-- module never enters the MSTG pending set (boot files contribute
+-- no archive member). A summary the load already compiled (cycle)
+-- has a non-empty scratch interface and is skipped; a root absent
+-- from the graph gets no compile and still refuses at publication,
+-- fail closed. Only a does-not-exist read counts as missing; every
+-- other IO error and every compile failure propagates, never a
+-- caught-and-hidden outcome. Retention stays the driver's
+-- @keepPublicHi@ decision; see GhcdMain Note [boot43 one-shot
+-- .hs-boot dispatch].
+compileMissingBootRoots :: [FilePath] -> ModuleGraph -> G.Ghc ()
+compileMissingBootRoots bareBootRoots graph = do
+  rootIds <- liftIO (mapM canonicalizePath bareBootRoots)
+  env <- getSession
+  let quietEnv = env { hsc_hooks = (hsc_hooks env) { stgToCmmHook = Nothing } }
+  boots <- liftIO $ filterM (isMissingExplicitRoot rootIds) (mgModSummaries graph)
+  let total = length boots
+  flip mapM_ (zip [(1 :: Int) ..] boots) $ \(idx, ms) -> do
+    _hmi <- liftIO (compileOne' Nothing quietEnv ms idx total Nothing
+                      emptyHomeModInfoLinkable)
+    pure ()
+  where
+    isMissingExplicitRoot rootIds ms
+      | null rootIds = pure False
+      | ms_hsc_src ms /= HsBootFile = pure False
+      | otherwise = case ml_hs_file (ms_location ms) of
+          Nothing -> pure False
+          Just path -> do
+            canon <- canonicalizePath path
+            if canon `elem` rootIds
+              then BS.null <$> readBootInterface ms
+              else pure False
+
+-- An isolated --make boot summary can legitimately have no interface.
+-- Only that case can be skipped. Propagate other I/O errors and interrupts.
+readBootInterface :: ModSummary -> IO BS.ByteString
+readBootInterface ms = do
+  r <- try (BS.readFile (ml_hi_file (ms_location ms)))
+    :: IO (Either IOException BS.ByteString)
+  case r of
+    Right bs
+      | BS.null bs -> ioError (userError "empty boot interface")
+      | otherwise -> pure bs
+    Left e
+      | isDoesNotExistError e -> pure BS.empty
+      | otherwise -> throwIO e
+
+-- | Report the genuine interface bytes before scratch cleanup.
+bootInterfaceRows :: ModuleGraph -> G.Ghc [(FilePath, String, BS.ByteString)]
+bootInterfaceRows graph =
+  mapM (\ms -> do
+    bytes <- liftIO (readBootInterface ms)
+    let path = case ml_hs_file (ms_location ms) of
+          Just p -> p
+          Nothing -> ""
+    pure (path, moduleNameString (ms_mod_name ms), bytes))
+    [ms | ms <- mgModSummaries graph
+        , ms_hsc_src ms == HsBootFile
+        , Just _path <- [ml_hs_file (ms_location ms)]]
 
 -- | Object paths for the batch messager only. The 'ModSummary' stored
 -- in the graph (and therefore the files GHC writes) is not updated.

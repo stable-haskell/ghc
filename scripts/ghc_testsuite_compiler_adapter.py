@@ -3304,8 +3304,9 @@ def compile_arguments(argv: list[str],
     lane (see Note [Adapter unique-seed value flags])
     (``-frefinement-level-hole-fits=2``, ``-rtsopts=all``),
     non-``.hs`` inputs
-    (``.hs-boot``, ``.cmm``: ``.hs-boot`` files only ever arrive as
-    ``extra_files``, never as source positionals; Cmm has no JVM
+    (``.cmm``; ``.hs-boot`` rides only on the ``-c`` compile-only
+    lane, see Note [Adapter explicit .hs-boot compile-only lane];
+    Cmm has no JVM
     lane; ``.c`` C companions refuse with a lane-naming message --
     there is no C toolchain lane on this JVM target, so a
     ``foreign import ccall`` companion can never link into the
@@ -3348,6 +3349,8 @@ def compile_arguments(argv: list[str],
     # the whole argv instead of the already-seen prefix.
     make_anywhere = '--make' in argv
     forwarded, sources = [], []
+    boot_sources = []
+    boot_working_dir = None
     deferred_trust_error = None
     checked_c_seen, checked_c_binding = False, None
     checked_c_source, checked_c_index = None, None
@@ -4240,6 +4243,7 @@ def compile_arguments(argv: list[str],
                 raise AdapterError('-working-dir needs one relative directory value '
                                    '(no absolute/traversal/blank/whitespace/NUL input, '
                                    'never a flag)')
+            boot_working_dir = argv[index]
             forwarded.extend([arg, argv[index]])
         elif arg.startswith("-working-dir="):
             # The ``=``-joined spelling rides whole under the same
@@ -4252,6 +4256,7 @@ def compile_arguments(argv: list[str],
             if not _is_working_dir_value(payload):
                 raise AdapterError('-working-dir= needs a relative directory payload '
                                    '(no absolute/traversal/blank/whitespace/NUL input)')
+            boot_working_dir = payload
             forwarded.append(arg)  # exact value spelling; real GHC validates
         elif arg in ("-trust", "-distrust"):
             # Value must name a bare boot unit (is_riding_trust_value).
@@ -4406,6 +4411,25 @@ def compile_arguments(argv: list[str],
                     f'unsupported source/input {arg!r}; initial .hs link profile only')
             sources.append(arg)
             forwarded.append(arg)
+        elif arg.endswith('.hs-boot') and not any(c in arg for c in '\0\r\n'):
+            # Note [Adapter explicit .hs-boot compile-only lane]
+            # Upstream Makefiles pass boot files as explicit ``-c``
+            # positionals (Tc267/T1133/T4003 sequences); they do NOT
+            # only ever arrive as ``extra_files``.  The pinned
+            # frontend owns explicit boot targets and GhcdMain
+            # publishes the session's genuine ``.hi-boot`` bytes for
+            # them (never a JAR).  The word rides verbatim like
+            # ``.hs`` but only through the strict gate in
+            # :func:`_boot_source_ok`, and the deferred check below
+            # refuses it off the compile-only lane: a bare
+            # ``.hs-boot`` link-profile positional keeps refusing.
+            # The bytes gate itself is deferred past the scan (see
+            # the post-loop check): the positional may precede the
+            # ``-working-dir`` that the pinned frontend offsets it
+            # by, and only the final effective directory is legal.
+            boot_sources.append(arg)
+            sources.append(arg)
+            forwarded.append(arg)
         elif _is_target_name(arg) and ('-' not in arg or unit_at_seen):
             # See Note [W294 hyphenated multiunit dummy targets]: a
             # hyphenated target word rides only on the multiunit lane
@@ -4499,6 +4523,30 @@ def compile_arguments(argv: list[str],
         else:
             raise AdapterError(f'unsupported source/input {arg!r}; initial .hs link profile only')
         index += 1
+    # Note [Adapter .hs-boot gate uses the final working directory]
+    # The pinned frontend applies ``-working-dir`` to every relative
+    # input regardless of token order: ``setWorkingDirectory``
+    # overwrites, so the last occurrence is the final effective
+    # directory, and ``augmentByWorkingDirectory`` offsets a
+    # relative path by it exactly once (absolute paths unchanged).
+    # Each boot positional is therefore gated here, once, against
+    # that final directory -- never against the directory seen at
+    # its own position and never with an invocation-directory
+    # fallback.  Every ``-working-dir`` word has already passed
+    # :func:`_is_working_dir_value` during the scan, so a late
+    # escaping value refuses before this gate and no offset can
+    # leave the invocation directory through the flag itself.
+    for boot_source in boot_sources:
+        if not _boot_source_ok(boot_source, boot_working_dir):
+            raise AdapterError(
+                f'unsupported source/input {boot_source!r}; initial .hs link profile only')
+    if boot_sources and not compile_only:
+        # See Note [Adapter explicit .hs-boot compile-only lane]:
+        # explicit boot roots ride only beside -c; the link profile
+        # and bare --make keep the generic refusal.
+        raise AdapterError(
+            'explicit .hs-boot sources need compile-only (-c); '
+            'a .hs-boot file is never a linkable object')
     if c_dialect_seen and (checked_c_seen or no_hs_main_seen):
         # See Note [Adapter inert GHC C dialect option]. Raised before
         # ``checked_c_out`` is written, so a refusal records nothing.
@@ -6850,6 +6898,38 @@ def unlit_literate(content: str) -> str:
 def unlit_for_lhs(is_lhs: bool, content: str) -> str:
     """Mirror of ``PureSourceToJar.unlitForLhs``: unlit iff literate."""
     return unlit_literate(content) if is_lhs else content
+
+
+def _boot_source_ok(path: str, working_dir: str | None = None) -> bool:
+    """True iff ``path`` exists as strict UTF-8 (boot43 lane).
+
+    Fail-closed gate mirroring :func:`_lhs_source_ok`: missing,
+    unreadable, or non-UTF-8 ``.hs-boot`` inputs refuse in the
+    adapter instead of riding to the frontend.  Freshness of the
+    paired ``.hi-boot`` is the pinned session's own check downstream.
+
+    A relative ``path`` under an effective ``-working-dir`` resolves
+    only there (pinned offset-once semantics: the frontend reads
+    ``<working-dir>/<path>``); absolute paths are checked as-is.
+    Callers pass the final effective directory after the full scan
+    (see Note [Adapter .hs-boot gate uses the final working
+    directory]), so a positional preceding the flag still resolves
+    under it exactly once, with no invocation-directory fallback.
+    The ``-working-dir`` word has already passed
+    :func:`_is_working_dir_value` at the classifier, so this
+    resolution can never escape the invocation directory.
+    """
+    if working_dir and not Path(path).is_absolute():
+        candidates = [Path(working_dir) / path]
+    else:
+        candidates = [Path(path)]
+    for candidate in candidates:
+        try:
+            candidate.read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        return True
+    return False
 
 
 def _lhs_source_ok(path: str) -> bool:

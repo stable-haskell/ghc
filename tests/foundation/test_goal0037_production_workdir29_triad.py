@@ -352,6 +352,128 @@ class WorkDirProduction(unittest.TestCase):
         self.assertLess(body.index("guardHomeSourcePaths"),
                         body.index("writeNoLinkArtifacts cfg targets"))
 
+    def test_regression_transitive_guard_link_and_direct_doors(self):
+        # Regression (wdreview42): the explicit production-link
+        # lane captured with no graph report and the direct door
+        # captured through loadInputs, so a symlinked transitive
+        # Dep.hs inside a real -i dir escaped unchecked on both.
+        # The link lane must capture through the graph-reporting
+        # door under -working-dir (guarded at the mGraph check
+        # before emission, announce kept implicit/auto-only), and
+        # loadInputs must guard the transitive closure of every
+        # Haskell run before capture.
+        ghcd = (ROOT / "native-hs/ghcd/GhcdMain.hs").read_text()
+        self.assertIn(
+            "captureSourcesWithGraph cliCaptureAbort captureGraph "
+            "captureCfg productionRoots", ghcd)
+        # Direct door (wdgraph46 followup): the ad hoc scanner walk
+        # is gone; loadInputs captures through the pinned graph
+        # under a working-dir and guards the reported paths.
+        self.assertNotIn("guardTransitiveHomeSources", ghcd)
+        self.assertIn(
+            "captureSourcesWithGraph onLoadFailure captureGraph "
+            "cfg run", ghcd)
+
+    def test_regression_direct_door_guard_uses_pinned_graph(self):
+        # Regression (wdgraph46): the direct-door guard walked
+        # readModInfo/importsOf literal import lines, missing
+        # multiline imports and CPP-generated imports, so a
+        # transitive Lib symlinked outside escaped unchecked.
+        # Positive (+): under a working-dir loadInputs captures
+        # through the pinned graph (captureSourcesWithGraph, as
+        # the link lane) and guards the reported actual paths;
+        # no working-dir keeps the plain capture verbatim, and
+        # library intent keeps Library's :Main suppression via
+        # LibraryWithGraph.  Negative (-): a capture that never
+        # reports its graph refuses fail-closed, reported paths
+        # are never re-offset, and the .hs-boot/no-link lane keeps
+        # its bare-only one-shot guard (explicit --make passes none).
+        ghcd = (ROOT / "native-hs/ghcd/GhcdMain.hs").read_text()
+        capture = (ROOT / "native-hs/mstg/GHC/Driver/"
+                   "MstgCapture.hs").read_text()
+        self.assertNotIn("guardTransitiveHomeSources", ghcd)
+        note = ghcd.index("Note [Working-dir transitive guard "
+                          "on the direct door]")
+        region = ghcd[note:ghcd.index("stripWorkingDirFlags ::", note)]
+        for needle in ("readModInfo", "resolveMakeImport",
+                       "modImports info"):
+            with self.subTest(needle=needle):
+                self.assertNotIn(needle, region)
+        load = ghcd.index("loadInputsWith onLoadFailure cfg paths prof")
+        body = ghcd[load:load + 7000]
+        self.assertIn("captureSourcesWithGraph onLoadFailure "
+                      "captureGraph cfg run", body)
+        self.assertLess(
+            body.index("captureSourcesWithGraph onLoadFailure"),
+            body.index("guardHomeSourcePaths wd"))
+        self.assertIn("Nothing -> do\n              result <- "
+                      "captureSourcesWith onLoadFailure cfg run", body)
+        self.assertIn("module graph was never ", body)
+        self.assertIn("reported by the pinned capture (fail closed)",
+                      body)
+        # Reported paths are capture actuals: guarded as-is, never
+        # offset a second time.
+        guarded = body[body.index("guardHomeSourcePaths wd"):]
+        guarded = guarded[:guarded.index("\n", guarded.index("rows)"))]
+        self.assertNotIn("offsetByWorkingDir", guarded)
+        # Roots stay raw into the capture (offset exactly once
+        # inside capturePinnedSources).
+        self.assertIn("captureSourcesWithGraph onLoadFailure "
+                      "captureGraph cfg run", body)
+        # Plain-mode intent preserved under the graph report:
+        # executable/check lanes stay ExecutableWithGraph, every
+        # other lane keeps Library's :Main demand suppression.
+        self.assertIn("| otherwise -> LibraryWithGraph cb", ghcd)
+        self.assertIn('LibraryWithGraph _ -> mkModuleName ":Main"',
+                      capture)
+        self.assertIn("LibraryWithGraph report -> reportGraph report",
+                      capture)
+        # .hs-boot / no-link reporting: the bare-root guard is now
+        # load-bearing (dad586b68), not incidental arity.  GhcdMain
+        # passes only bare -c boot roots (none on explicit --make);
+        # the capture one-shots only those before reading rows, and
+        # matchBootRoots relaxes a missing row only on --make.
+        self.assertIn("bootInterfaceRows graph", capture)
+        self.assertNotIn("NoLinkWithGraph _ report", capture)
+        self.assertIn("NoLinkWithGraph _ bareBootRoots report", capture)
+        self.assertIn("compileMissingBootRoots bareBootRoots graph",
+                      capture)
+        self.assertLess(
+            capture.index("compileMissingBootRoots bareBootRoots graph"),
+            capture.index("boots <- bootInterfaceRows graph"))
+        self.assertIn("makeProductionNoLink", ghcd)
+        self.assertIn("let bareBootRoots = [p | p <- actualRoots, "
+                      "isBootInput p,", ghcd)
+        self.assertIn("not (ccExplicitMake cfg)", ghcd)
+        self.assertIn("NoLinkWithGraph (ccObjDir cfg) bareBootRoots "
+                      "report", ghcd)
+        self.assertIn("matchBootRoots (ccExplicitMake cfg) bootIdents "
+                      "boots", ghcd)
+        self.assertIn("[] | explicitMake -> Right Nothing", ghcd)
+        self.assertIn("is not a reported boot source with a genuine "
+                      ".hi-boot", ghcd)
+
+    def test_regression_prelim_dirs_match_bare_make_dirs(self):
+        # Regression (wdreview42): the preliminary --make -c
+        # no-link lane rebuilt its include dirs as mkDirs ++ root
+        # dirs ++ ".", landing in a different BMSTG cache
+        # namespace than bare --make (raw searchDirs offset
+        # per-entry, "sub/." vs "sub"), so cross-step reuse
+        # silently never fired under -working-dir.  Both lanes
+        # must build the identical searchDirs expression; the
+        # flags stay lane-local (semantic-cache stripping of
+        # verbosity is MstgCapture's existing contract).
+        ghcd = (ROOT / "native-hs/ghcd/GhcdMain.hs").read_text()
+        expr = ('dedupDirs (mkDirsRev mcfg ++ map takeDirectory '
+                'hsInputs ++ ["."])')
+        self.assertEqual(ghcd.count(expr), 2, expr)
+        nolink = ghcd.index("makeProductionNoLink\n  :: RtsAbi")
+        body = ghcd[nolink:nolink + 4000]
+        self.assertIn("ccIncludeDirs = map (offsetByWorkingDir wd) "
+                      "searchDirs", body)
+        self.assertNotIn("ccIncludeDirs = map (offsetByWorkingDir wd) "
+                         "(mkDirsRev mcfg)", body)
+
     def test_negative_backpack_and_package_id_stay_refused(self):
         for args in (
                 ["--backpack", "x.bkp", "-outputdir", "x.out",
@@ -530,6 +652,155 @@ class WorkDir29Compiler(InstalledCompilerFixture):
         err = res.stderr.decode("utf-8", "replace")
         self.assertIn("-working-dir", err)
         self.assertIn("outside", err)
+
+    def _transitive_land(self, name):
+        land = self._land(name)
+        (land / "src" / "Main.hs").write_text(
+            "module Main where\nimport Lib (x)\nmain :: IO ()\n"
+            "main = pure ()\n")
+        (land / "src" / "incl").mkdir()
+        (land / "src" / "incl" / "Lib.hs").write_text(LIB)
+        return land
+
+    def _escape_transitive(self, land, tag):
+        outside = land.parent / (tag + "-outside")
+        outside.mkdir(exist_ok=True)
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        (outside / "Lib.hs").write_text(LIB)
+        (land / "src" / "incl" / "Lib.hs").unlink()
+        (land / "src" / "incl" / "Lib.hs").symlink_to(outside / "Lib.hs")
+        return outside
+
+    def test_regression_installed_transitive_escape_link_and_direct(self):
+        # Regression (wdreview42): explicit -o production link
+        # and the direct door published a transitive source
+        # symlinked out of the invocation directory.  Positive:
+        # the same graph with a real in-cwd Lib compiles on both
+        # lanes.  Negative: the escaped symlink refuses before
+        # any jar on both lanes; an inside-resolving symlink
+        # still compiles.
+        land = self._transitive_land("wd29translink")
+        boot = str(self.libexec / "boot.jar")
+        link_cmd = _production_argv_in(
+            land, ["--make", "Main.hs", "-working-dir", "src",
+                   "-iincl", "-o", "Link.jar"], self.libexec / "boot.jar")
+        self.compile(self.ghc, link_cmd, "Link.jar", land)
+        direct_cmd = ["--target=jvm", "--rts-abi=production",
+                      "--boot-jar", boot, "--entry", "main",
+                      "Main.hs", "-working-dir", "src", "-iincl",
+                      "-o", "Direct.jar"]
+        self.compile(self.ghc, direct_cmd, "Direct.jar", land)
+        # Each refusal checks the entire directory for leaked JARs.
+        # Remove both previously verified positive artifacts first.
+        (land / "Link.jar").unlink()
+        (land / "Direct.jar").unlink()
+        self._escape_transitive(land, "wd29translink")
+        for args, out in ((link_cmd, "Link.jar"), (direct_cmd, "Direct.jar")):
+            with self.subTest(out=out):
+                res = self.compile(self.ghc, args, out, land, ok=False)
+                err = res.stderr.decode("utf-8", "replace")
+                self.assertIn("-working-dir", err)
+                self.assertIn("outside", err)
+        # Inside-resolving symlink target compiles again (direct).
+        (land / "src" / "incl" / "Lib.hs").unlink()
+        (land / "src" / "realLib.hs").write_text(LIB)
+        (land / "src" / "incl" / "Lib.hs").symlink_to(
+            land / "src" / "realLib.hs")
+        self.compile(self.ghc, direct_cmd, "Direct.jar", land)
+
+    def _direct_cmd(self, land, extra=()):
+        return ["--target=jvm", "--rts-abi=production",
+                "--boot-jar", str(self.libexec / "boot.jar"),
+                "--entry", "main", *extra,
+                "Main.hs", "-working-dir", "src", "-iincl",
+                "-o", "Direct.jar"]
+
+    def test_regression_installed_multiline_import_escape_direct(self):
+        # Regression (wdgraph46): a multiline import
+        # ("import\n  Lib") was invisible to the ad hoc
+        # readModInfo walk, so a transitive Lib symlinked
+        # outside the invocation directory compiled on the
+        # direct door.  Positive: the same graph with a real
+        # in-cwd Lib, and with an inside-resolving symlink,
+        # compiles.  Negative: the escaped symlink refuses
+        # before any jar.
+        land = self._transitive_land("wd29transmulti")
+        (land / "src" / "Main.hs").write_text(
+            "module Main where\nimport\n  Lib (x)\nmain :: IO ()\n"
+            "main = pure ()\n")
+        cmd = self._direct_cmd(land)
+        self.compile(self.ghc, cmd, "Direct.jar", land)
+        self._escape_transitive(land, "wd29transmulti")
+        res = self.compile(self.ghc, cmd, "Direct.jar", land, ok=False)
+        err = res.stderr.decode("utf-8", "replace")
+        self.assertIn("-working-dir", err)
+        self.assertIn("outside", err)
+        (land / "src" / "incl" / "Lib.hs").unlink()
+        (land / "src" / "realLib.hs").write_text(LIB)
+        (land / "src" / "incl" / "Lib.hs").symlink_to(
+            land / "src" / "realLib.hs")
+        self.compile(self.ghc, cmd, "Direct.jar", land)
+
+    def test_regression_installed_cpp_import_escape_direct(self):
+        # Regression (wdgraph46): a CPP-generated import
+        # ("#define IMP Lib" / "import IMP (x)") resolved to
+        # IMP.hs (not found, skipped as external) in the ad hoc
+        # walk, so the escaped transitive Lib compiled on the
+        # direct door.  Positive: the same CPP graph with a
+        # real in-cwd Lib compiles.  Negative: the escaped
+        # symlink refuses before any jar.
+        land = self._transitive_land("wd29transcpp")
+        (land / "src" / "Main.hs").write_text(
+            "{-# LANGUAGE CPP #-}\nmodule Main where\n"
+            "#define IMP Lib\nimport IMP (x)\nmain :: IO ()\n"
+            "main = pure ()\n")
+        cmd = self._direct_cmd(land, ["-cpp"])
+        self.compile(self.ghc, cmd, "Direct.jar", land)
+        self._escape_transitive(land, "wd29transcpp")
+        res = self.compile(self.ghc, cmd, "Direct.jar", land, ok=False)
+        err = res.stderr.decode("utf-8", "replace")
+        self.assertIn("-working-dir", err)
+        self.assertIn("outside", err)
+
+    def test_regression_installed_workdir_cache_prelim_then_bare_make(self):
+        # Regression (wdreview42): a preliminary --make -c step
+        # and the final bare --make under -working-dir landed in
+        # different BMSTG cache namespaces, so the final step
+        # recompiled everything.  Positive: with the private
+        # cache env the bare step reuses the preliminary Lib
+        # (no Compiling Lib line) and still links Main.
+        # Negative control handled by the check04 triad (corrupt
+        # payload / epoch change refuse-or-recapture fail-closed).
+        import subprocess as _sp
+        land = self._land("wd29cache")
+        (land / "src" / "Main.hs").write_text(
+            "module Main where\nimport Lib (x)\nmain :: IO ()\n"
+            "main = pure ()\n")
+        root = self.cwd / "wd29cache-root"
+        env = dict(self.child)
+        env.update({
+            "GHCJVM_TESTSUITE_BMSTG_ENABLE": "1",
+            "GHCJVM_TESTSUITE_BMSTG_ROOT": str(root),
+            "GHCJVM_TESTSUITE_BMSTG_EPOCH": "a" * 64})
+        def launch(args):
+            return _sp.run([str(self.ghc), *args], cwd=land, env=env,
+                           timeout=900, capture_output=True)
+        prelim = launch(_production_argv_in(
+            land, ["--make", "-c", "-v1", "Main.hs",
+                   "-working-dir", "src"], self.libexec / "boot.jar"))
+        self.assertEqual(prelim.returncode, 0,
+                         prelim.stderr.decode("utf-8", "replace")[-1200:])
+        self.assertIn(b"Compiling Lib", prelim.stdout + prelim.stderr)
+        self.assertTrue(list(root.rglob("*.hi.bmstg")), "no cache seal")
+        final = launch(_production_argv_in(
+            land, ["--make", "-v1", "Main.hs", "-working-dir", "src"],
+            self.libexec / "boot.jar"))
+        out = final.stdout + final.stderr
+        self.assertEqual(final.returncode, 0,
+                         final.stderr.decode("utf-8", "replace")[-1200:])
+        self.assertNotIn(b"Compiling Lib", out)
+        self.assertTrue((land / "src" / "Main").is_file()
+                        or (land / "Main").is_file())
 
     def test_negative_installed_real_door_refuses_before_output(self):
         land = self._land("wd29door")

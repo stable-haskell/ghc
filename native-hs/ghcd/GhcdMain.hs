@@ -94,7 +94,7 @@ import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition
 
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
-import Data.Maybe (isNothing)
+import Data.Maybe (catMaybes, isNothing)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, removeFile, renameFile)
 import System.Environment (getArgs, getExecutablePath, lookupEnv)
 import GHC.ResponseFile (expandResponse)
@@ -2238,6 +2238,31 @@ dropPkgTokens (a : rest) = case pkgFlagOf a of
 -- -ddump-stg-final / -ddump-mstg compile-door parity] in
 -- 'GHC.Driver.Daemon'.
 
+-- Note [Keep-hi retention last-wins]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned GHC defaults @Opt_KeepHiFiles@ on; @-no-keep-hi-files@
+-- (and the singular @-no-keep-hi-file@ alias) unset it and
+-- @compileOne@ adds @ml_hi_file@ to the clean list.  Stock
+-- probes pin where that clean rule bites: the
+-- compilation manager flushes it in @--make@ mode, so an
+-- explicit @--make -c@ honouring no-keep leaves no public
+-- @.hi@/`.hi-boot`, while a bare-@-c@ single-shot compile (and
+-- the direct door, which is likewise single-shot) keeps its
+-- public interfaces even under @-no-keep-hi-files@.  Both
+-- compile doors parse the four exact spellings into
+-- 'ccKeepHiFiles' (last toggle wins, default kept) instead of
+-- forwarding them to the pinned session: the frontend's own
+-- interfaces live in the scratch capture and the private cache
+-- key/scrubbing never see the toggles.  The make-door parser
+-- records an explicit @--make@ token in 'ccExplicitMake';
+-- 'keepPublicHi' is the single retention decision the two
+-- public writers -- 'writeHiText' (@-hidir@ @.hi@) and
+-- 'publishBootInterface' (@.hi-boot@) -- consult.  Where
+-- no-keep is honoured the writers skip public emission
+-- entirely: they never write a public file just to delete it,
+-- so a pre-existing sentinel destination is retained
+-- untouched.  Private capture, @-ddump-hi@ and the
+-- distinct-output guard run exactly as before either way.
 data CompileCfg = CompileCfg
   { ccEntry :: String
   , ccOut :: Maybe FilePath
@@ -2264,10 +2289,19 @@ data CompileCfg = CompileCfg
   , ccThisUnitId :: Maybe String
   , ccTestsuiteImplicitOutput :: Bool
   , ccTestsuiteAutoLink :: Bool
+  , ccKeepHiFiles :: Bool
+  , ccExplicitMake :: Bool
   } deriving (Eq, Show)
 
 defaultCompileCfg :: CompileCfg
-defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False [] [] [] False Nothing False Nothing False Nothing False False
+defaultCompileCfg = CompileCfg "entry" Nothing Nothing Nothing 0 Nothing Nothing [] [] False 1 False False False [] [] [] False Nothing False Nothing False Nothing False False True False
+
+-- | Public-interface retention. See Note [Keep-hi retention
+-- last-wins]: no-keep is honoured only on the explicit
+-- @--make@ door; bare-@-c@ single-shot and direct-door
+-- compiles keep their public interfaces regardless.
+keepPublicHi :: CompileCfg -> Bool
+keepPublicHi cfg = ccKeepHiFiles cfg || not (ccExplicitMake cfg)
 
 -- | First ill-formed @-haddock-opts@ operand, if any.
 -- See Note [W278 -dynamic-too/-haddock-opts parity].
@@ -2958,9 +2992,9 @@ checkFilePath cwd what actual = do
 -- | Guard the ACTUAL (offset-once) paths under an effective
 -- @-working-dir@ before any discovery, access, or publication
 -- (see Note [Working-dir paths resolved once, never chdir]):
--- the working-dir itself, every Haskell/@.c@ root, and every
--- @-i@ include dir must exist in kind and resolve inside the
--- canonical invocation directory.  No working-dir is the
+-- the working-dir itself, every Haskell/@.hs-boot@/@.c@ root, and
+-- every @-i@ include dir must exist in kind and resolve inside
+-- the canonical invocation directory.  No working-dir is the
 -- identity, preserving the existing behaviour exactly.
 guardWorkingDirPaths :: Maybe String -> [FilePath] -> [FilePath]
                      -> IO (Either String ())
@@ -2972,7 +3006,7 @@ guardWorkingDirPaths (Just wd) roots incs = do
                           ++ "directory: " ++ show e))
     Right cwd -> do
       let rootPaths = [p | p <- roots
-                         , isHsInput p || ".c" `isSuffixOf` p]
+                         , isHsInput p || isBootInput p || ".c" `isSuffixOf` p]
           checks = checkDirPath cwd "-working-dir" wd
                    : [ checkDirPath cwd "include directory"
                          (offsetByWorkingDir (Just wd) d)
@@ -3005,6 +3039,26 @@ guardHomeSourcePaths (Just _wd) what paths = do
       pure $ case [e | Left e <- results] of
         (e : _es) -> Left e
         [] -> Right ()
+
+-- Note [Working-dir transitive guard on the direct door]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'loadInputsWith' captures explicit Haskell roots through the
+-- pinned graph, which also reads transitive home modules found
+-- via the offset @-i@ dirs; those paths are not in any caller
+-- report on this door.  Under an effective @-working-dir@ the
+-- capture therefore runs in a graph-reporting mode (see
+-- 'captureSourcesWithGraph') and every reported graph source
+-- is guarded with 'guardHomeSourcePaths' before the captured
+-- modules are used -- the same post-capture guard the link
+-- lane runs.  The graph is the pinned frontend's own, so
+-- multiline and CPP-generated imports are resolved exactly as
+-- the capture resolves them; no working-dir is the identity
+-- (the plain capture runs verbatim).  A capture that succeeds
+-- without ever reporting its graph refuses fail-closed.
+-- Reported paths are the capture's actual (offset-once) paths
+-- and are guarded as-is: offsetting them again would resolve
+-- the working-dir twice.  Roots stay raw into the capture,
+-- whose own offset is applied exactly once there.
 
 -- | Drop every @-working-dir@ pair\/@=@ token, preserving the
 -- order of all remaining tokens.
@@ -3114,6 +3168,13 @@ parseCompileOpts = go defaultCompileCfg []
           Left why -> Left why
           Right n -> go (cfg {ccJobs = n}) inputs rest
       | isDumpHiFlag a = go (cfg {ccDumpHi = True}) inputs rest
+      -- See Note [Keep-hi retention last-wins]: exact toggles only
+      -- (plural and pinned singular), last one wins; glued forms
+      -- fall through to the unknown-flag refusal below.
+      | a == "-keep-hi-files" || a == "-keep-hi-file"
+          = go (cfg {ccKeepHiFiles = True}) inputs rest
+      | a == "-no-keep-hi-files" || a == "-no-keep-hi-file"
+          = go (cfg {ccKeepHiFiles = False}) inputs rest
       | Just why <- dumpFlagArgRefusal a = Left why
       | isDumpMstgFlag a = go (cfg {ccDumpMstg = True}) inputs rest
       | isDumpStgFinalFlag a = go (withStgFinalFrontendFlag cfg) inputs rest
@@ -3218,6 +3279,13 @@ extractEntryOpt = go "entry" False 0 []
 isHsInput :: FilePath -> Bool
 isHsInput p = ".hs" `isSuffixOf` p || ".lhs" `isSuffixOf` p
 
+-- | Explicit boot roots (see Note [boot43 explicit .hs-boot lane] in
+-- 'makeProductionNoLink']): admitted only on the compile-only
+-- production --make door, where the pinned session's genuine
+-- .hi-boot bytes are published -- never as a linkable JAR.
+isBootInput :: FilePath -> Bool
+isBootInput p = ".hs-boot" `isSuffixOf` p
+
 -- | Shape gate for the one explicit checked-C @.c@ positional (see
 -- Note [Checked C companion binding door]): the path must be a bare
 -- plain filename (no directory component) whose stem matches a
@@ -3313,11 +3381,14 @@ captureSourcesWith onLoadFailure cfg paths =
 -- every graph Haskell source path, the no-link rows, and the
 -- action reporting the final link step (see Note [Implicit-output
 -- link progress in capture] and Note [Auto-link graph report] in
--- GHC.Driver.MstgCapture).  Only the testsuite implicit-output
--- and auto-link lanes ('makeMain') pass a callback, backed by its
--- own per-call 'IORef' (no global state), and only when
--- 'ccTestsuiteImplicitOutput' or 'ccTestsuiteAutoLink' is set; the
--- callback is never threaded through 'CompileCfg'.
+-- GHC.Driver.MstgCapture).  The testsuite implicit-output and
+-- auto-link lanes ('makeMain') pass a callback only when
+-- 'ccTestsuiteImplicitOutput' or 'ccTestsuiteAutoLink' is set, and
+-- the @-working-dir@ guards (explicit production-link and direct
+-- doors) pass one only under a @-working-dir@ (sole consumer:
+-- the post-capture home-source guard); every caller backs it by
+-- its own per-call 'IORef' (no global state), and the callback
+-- is never threaded through 'CompileCfg'.
 captureSourcesWithGraph :: (Maybe String -> IO ())
                         -> (Maybe FilePath -> [FilePath] -> [(FilePath, String, [String])] -> IO () -> IO ())
                         -> CompileCfg -> [FilePath]
@@ -3344,6 +3415,17 @@ captureSourcesImpl onLoadFailure graphCb cfg paths = do
   let mode = case (ccTestsuiteImplicitOutput cfg, ccTestsuiteAutoLink cfg, graphCb) of
                (True, False, Just cb) -> ExecutableWithGraph cb
                (False, True, Just cb) -> AutoWithGraph cb
+               -- See Note [Working-dir transitive guard on the direct door]:
+               -- a graph-reporting capture on neither testsuite lane
+               -- exists only so its caller can guard the reported
+               -- graph under a -working-dir (production link in
+               -- 'makeGraphMain', direct door in 'loadInputsWith');
+               -- it keeps its plain lane's intent below (executable
+               -- lanes stay executable, library lanes stay library).
+               (False, False, Just cb)
+                 | ccCheckMain cfg || (ccBootJar cfg /= Nothing && not (ccBootArchive cfg)) ->
+                     ExecutableWithGraph cb
+                 | otherwise -> LibraryWithGraph cb
                _ | ccCheckMain cfg || (ccBootJar cfg /= Nothing && not (ccBootArchive cfg)) ->
                    Executable
                  | otherwise -> Library
@@ -3625,10 +3707,38 @@ loadInputsWith onLoadFailure cfg paths prof
     go acc (p : rest)
       | isHsInput p = do
           let (run, more) = span isHsInput (p : rest)
-          result <- captureSourcesWith onLoadFailure cfg run
-          case result of
-            Left e -> pure (Left e)
-            Right modules -> go (reverse modules ++ acc) more
+          -- See Note [Working-dir transitive guard on the direct door]:
+          -- under a -working-dir the capture reports the pinned
+          -- graph and every reported source is guarded before the
+          -- modules are used; roots stay raw (the capture offsets
+          -- once) and reported paths are guarded as-is (actuals,
+          -- never offset a second time).  No working-dir is the
+          -- identity: the plain capture runs verbatim.
+          case workingDirOfFlags (ccFrontendFlags cfg) of
+            Nothing -> do
+              result <- captureSourcesWith onLoadFailure cfg run
+              case result of
+                Left e -> pure (Left e)
+                Right modules -> go (reverse modules ++ acc) more
+            wd@(Just _) -> do
+              graphRef <- newIORef (Nothing :: Maybe (Maybe FilePath, [FilePath], [(FilePath, String, [String])]))
+              let captureGraph mainP graphSrcs rows _announce =
+                    writeIORef graphRef (Just (mainP, graphSrcs, rows))
+              result <- captureSourcesWithGraph onLoadFailure captureGraph cfg run
+              case result of
+                Left e -> pure (Left e)
+                Right modules -> do
+                  mGraph <- readIORef graphRef
+                  case mGraph of
+                    Nothing -> pure (Left ("-working-dir: module graph was never "
+                                           ++ "reported by the pinned capture (fail closed)"))
+                    Just (mainP, graphSrcs, rows) -> do
+                      guarded <- guardHomeSourcePaths wd "graph source"
+                                   ([q | Just q <- [mainP]]
+                                    ++ graphSrcs ++ map (\(q, _, _) -> q) rows)
+                      case guarded of
+                        Left e -> pure (Left e)
+                        Right () -> go (reverse modules ++ acc) more
       | otherwise = do
           result <- if p == "-" then readBmstgStdinChecked else loadOne p
           case result of
@@ -3735,20 +3845,26 @@ emitHiFiles cfg hints modules = mapM_ emitAt (zip [0 ..] modules)
           txt = hiTextFor modN mm
       case ccHiDir cfg of
         Nothing -> pure ()
-        Just dir -> writeHiText dir modN txt "compile"
+        Just dir -> writeHiText (keepPublicHi cfg) dir modN txt "compile"
       whenDumpHi cfg txt
 
--- | Write one interface file under @dir@. See Note [W273].
-writeHiText :: FilePath -> String -> B.ByteString -> String -> IO ()
-writeHiText dir modN txt who = do
-  let rel = map (\c -> if c == '.' then '/' else c) modN
-      path = dir </> (rel ++ ".hi")
-  r <- try (createDirectoryIfMissing True (takeDirectory path)
-            >> B.writeFile path txt) :: IO (Either SomeException ())
-  case r of
-    Left e -> refuseBackend (who ++ ": cannot write interface " ++ path
-      ++ ": " ++ show e) >> exitFailure
-    Right () -> pure ()
+-- | Write one interface file under @dir@. See Note [W273] and
+-- Note [Keep-hi retention last-wins]: when retention is off
+-- (explicit @--make@ under no-keep) public emission is skipped
+-- entirely -- nothing is written, so no public file is ever
+-- created just to be deleted and a pre-existing destination
+-- (a sentinel) is retained untouched.
+writeHiText :: Bool -> FilePath -> String -> B.ByteString -> String -> IO ()
+writeHiText keep dir modN txt who =
+  when keep $ do
+    let rel = map (\c -> if c == '.' then '/' else c) modN
+        path = dir </> (rel ++ ".hi")
+    r <- try (createDirectoryIfMissing True (takeDirectory path)
+              >> B.writeFile path txt) :: IO (Either SomeException ())
+    case r of
+      Left e -> refuseBackend (who ++ ": cannot write interface " ++ path
+        ++ ": " ++ show e) >> exitFailure
+      Right () -> pure ()
 
 -- | @-ddump-hi@: interface text to stderr (stdout is the artifact
 -- channel). See Note [W277 -j parallel scheduling / -ddump-hi].
@@ -3798,7 +3914,7 @@ emitMakeHiFiles cfg unit infos = mapM_ emitOne infos
       let txt = hiTextForBinders (modName info) unit (modBinders info)
       case ccHiDir cfg of
         Nothing -> pure ()
-        Just d -> writeHiText d (modName info) txt "make"
+        Just d -> writeHiText (keepPublicHi cfg) d (modName info) txt "make"
       whenDumpHi cfg txt
 
 hiHintOf :: FilePath -> IO String
@@ -4648,7 +4764,7 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
         | null v -> Left "empty argument to flag --boot-jar"
         | ccBootJar (mkCfg cfg) /= Nothing -> Left "duplicate --boot-jar"
         | otherwise -> go (cfg {mkCfg = (mkCfg cfg) {ccBootJar = Just v}}) inputs more
-    go cfg inputs ("--make" : rest) = go cfg inputs rest
+    go cfg inputs ("--make" : rest) = go (cfg {mkCfg = (mkCfg cfg) {ccExplicitMake = True}}) inputs rest
     go cfg inputs ("-c" : rest) = go (cfg {mkCompileOnly = True}) inputs rest
     go cfg inputs ("--target" : rest) = needOpt cfg inputs "--target" rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
     go cfg inputs ("--backend" : rest) = needOpt cfg inputs "--backend" rest (\v c -> c {mkTargetsRev = v : mkTargetsRev c})
@@ -4705,6 +4821,14 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
           Left why -> Left why
           Right n -> go (cfg {mkCfg = (mkCfg cfg) {ccJobs = n}}) inputs rest
       | isDumpHiFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDumpHi = True}}) inputs rest
+      -- See Note [Keep-hi retention last-wins]: exact toggles only
+      -- (plural and pinned singular), last one wins; glued forms
+      -- fall through to the unknown-make-flag refusal below.  The
+      -- shared typecheck-only door parses the same clause.
+      | a == "-keep-hi-files" || a == "-keep-hi-file"
+          = go (cfg {mkCfg = (mkCfg cfg) {ccKeepHiFiles = True}}) inputs rest
+      | a == "-no-keep-hi-files" || a == "-no-keep-hi-file"
+          = go (cfg {mkCfg = (mkCfg cfg) {ccKeepHiFiles = False}}) inputs rest
       | Just why <- dumpFlagArgRefusal a = Left why
       | isDumpMstgFlag a = go (cfg {mkCfg = (mkCfg cfg) {ccDumpMstg = True}}) inputs rest
       | isDumpStgFinalFlag a = go (cfg {mkCfg = withStgFinalFrontendFlag (mkCfg cfg)}) inputs rest
@@ -5085,6 +5209,7 @@ makeMain mroot raw = do
   -- below once the app-door shape is known. Everything else that is
   -- not .hs/.lhs (stdin '-', serialized IR, ...) keeps the refusal.
   let cInputs = [p | p <- inputs, ".c" `isSuffixOf` p]
+      bootInputs = [p | p <- inputs, isBootInput p]
       hsInputs = [p | p <- inputs, isHsInput p]
   case cInputs of
     (_ : _ : _) ->
@@ -5094,19 +5219,25 @@ makeMain mroot raw = do
       Right () -> pure ()
       Left why -> refuseBackend why >> exitFailure
     [] -> pure ()
-  case [p | p <- inputs, not (isHsInput p), not (".c" `isSuffixOf` p)] of
+  case [p | p <- inputs, not (isHsInput p), not (isBootInput p), not (".c" `isSuffixOf` p)] of
     (bad : _bad) ->
       refuseBackend ("make: roots must be .hs/.lhs sources: " ++ bad
         ++ " (use --target=/--from-mstg for serialized inputs)")
         >> exitFailure
     [] -> pure ()
+  -- See Note [boot43 explicit .hs-boot lane]: boot roots are
+  -- compile-only roots; link/entry doors refuse them here and the
+  -- non-production graph door refuses them below (bootLibMode).
+  when (not (null bootInputs) && (not (mkCompileOnly mcfg) || mkEntrySet mcfg))
+    (refuseBackend "make: .hs-boot roots need compile-only --make -c without --entry (a .hs-boot file is never a linkable object)"
+      >> exitFailure)
   -- See Note [Working-dir paths resolved once, never chdir]:
   -- guard actual roots/includes (and the .c companion) before
   -- the checked-C binding is read, the boot index is loaded, or
   -- any discovery, capture, or publication happens.
   _ <- guardWorkingDirPaths
          (workingDirOfFlags (ccFrontendFlags (mkCfg mcfg)))
-         (hsInputs ++ cInputs) (mkDirsRev mcfg) >>= eitherOrRefuse
+         (hsInputs ++ bootInputs ++ cInputs) (mkDirsRev mcfg) >>= eitherOrRefuse
   targets <- eitherOrRefuse $ case reverse (mkTargetsRev mcfg) of
     [] -> Right [TargetJvmJar]
     spellings -> resolveMakeTargets spellings
@@ -5150,6 +5281,12 @@ makeMain mroot raw = do
     (refuseBackend "checked C: explicit .c refuses -working-dir (the companion loader only authenticates a plain .c basename in the invocation directory; run without -working-dir)" >> exitFailure)
   when (bootLibMode && mkEntrySet mcfg)
     (refuseBackend "--boot-jar with --make -c needs library mode (no --entry)" >> exitFailure)
+  -- See Note [boot43 explicit .hs-boot lane]: only the production
+  -- compile-only door publishes genuine .hi-boot bytes; every other
+  -- door (graph discovery, link) refuses boot roots fail-closed.
+  when (not (null bootInputs) && not bootLibMode)
+    (refuseBackend "make: .hs-boot roots need the production compile-only door (--make -c --target=jvm --rts-abi=production --boot-jar)"
+      >> exitFailure)
   when (bootAppMode && mkEntrySet mcfg && ccEntry cfg /= "main")
     (refuseBackend "--boot-jar app mode needs --entry main (or no --entry with a main binder)" >> exitFailure)
   -- See Note [Goal 0037 -main-is production entry].
@@ -5202,7 +5339,10 @@ makeMain mroot raw = do
   let searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory hsInputs ++ ["."])
   -- See Note [Production --make -c single load].
   if bootLibMode
-    then makeProductionNoLink abi mcfg cfg targets hsInputs mBoot
+    -- Keep boot and ordinary roots in argv order. Repartitioning them
+    -- here would also reorder the implicit include path.
+    then makeProductionNoLink abi mcfg cfg targets
+           [p | p <- inputs, isHsInput p || isBootInput p] mBoot
     else makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC searchDirs
 
 -- | Pinned GHC selects the home modules for production executable links.
@@ -5283,7 +5423,14 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
         else if productionLink
           then do
             productionRoots <- dedupCanonicalRoots discRoots
-            captureSources captureCfg productionRoots >>= eitherOrRefuse
+            -- See Note [Working-dir transitive guard on the direct door]:
+            -- under a -working-dir the graph-reporting capture feeds
+            -- the post-capture guard below, so transitive home
+            -- sources are checked before any emission; without one
+            -- the plain capture (and its progress) is unchanged.
+            if wd /= Nothing
+              then captureSourcesWithGraph cliCaptureAbort captureGraph captureCfg productionRoots >>= eitherOrRefuse
+              else captureSources captureCfg productionRoots >>= eitherOrRefuse
           else captureSources captureCfg (map modPath topo) >>= eitherOrRefuse
       -- Resolve (and guard) the implicit output from the reported
       -- graph now, before any hi/dump/artifact write below. On
@@ -5333,7 +5480,7 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
           ms <- case mBoot of
                   Just manifests -> pure manifests
                   Nothing -> refuseBackend "--testsuite-auto-link: --boot-jar index missing" >> exitFailure
-          publishProductionNoLink cfg targets discRoots ms modules sourcePaths rows
+          publishProductionNoLink cfg targets discRoots ms modules sourcePaths rows []
           pure True
         _ -> pure False
       unless autoNoMain $ do
@@ -5373,10 +5520,14 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
         -- here). The adapter's synthesised-'Linking' alignment
         -- disables its fake increment when it already sees a real
         -- '] Linking' line, so totals are not counted twice.
-        publishedGraph <- readIORef graphRef
-        case publishedGraph of
-          Just (_, _, _, announce) -> announce
-          Nothing -> pure ()
+        -- Only the implicit/auto lanes announce the reserved link
+        -- step; a graph report captured solely for the
+        -- working-dir guard above must not add one here.
+        when (ccTestsuiteImplicitOutput cfg || ccTestsuiteAutoLink cfg) $ do
+          publishedGraph <- readIORef graphRef
+          case publishedGraph of
+            Just (_, _, _, announce) -> announce
+            Nothing -> pure ()
 
 -- | Root module names in argv order, deduplicated.
 rootModuleNames :: [FilePath] -> IO [String]
@@ -5443,6 +5594,30 @@ checkProductionRootDuplicates = go Map.empty
                 ++ infoName ++ " (canonical " ++ canonExisting
                 ++ " /= " ++ canonP ++ ")") >> exitFailure
 
+-- Note [boot43 one-shot .hs-boot dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Stock bare @-c@ one-shot compiles an explicit @.hs-boot@ and keeps
+-- its @.hi-boot@ even under @-no-keep-hi-files@. Stock explicit
+-- @--make -c@ ignores an isolated boot target entirely: no
+-- @.hi-boot@ is published (even under @-hidir@ or @-keep-hi-files@),
+-- because the upsweep compiles only boot nodes that close a cycle.
+-- The capture load is @--make@ machinery, so the lanes must differ
+-- in the capture itself, not only in retention: 'makeProductionNoLink'
+-- passes the explicit bare-@-c@ boot roots (none on the explicit
+-- @--make@ lane) to 'NoLinkWithGraph', and
+-- 'GHC.Driver.MstgCapture' ('compileMissingBootRoots') one-shot
+-- compiles only a missing summary that is one of those roots, in
+-- its private scratch session. On the explicit lane nothing is
+-- compiled for an isolated root and 'matchBootRoots' publishes
+-- nothing for it, exactly as stock; a cycle-closing boot summary
+-- was already compiled by the load on both lanes and publishes per
+-- 'keepPublicHi'. The Python producer mirrors the split: for a
+-- bare @-c@ whose roots include an explicit @.hs-boot@ it emits the
+-- single-shot form
+-- @--target=jvm --rts-abi=production --boot-jar PATH -c ...@
+-- with no synthesised @--make@, so @ccExplicitMake@ stays 'False';
+-- an explicitly user-supplied @--make@ token keeps it 'True'.
+
 -- Note [Production --make -c single load]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- @--make -c --target=jvm --rts-abi=production --boot-jar@ loads
@@ -5465,12 +5640,25 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
     (refuseBackend "--rts-abi=production requires a JVM target" >> exitFailure)
   checkCompileOnlyShape (length hsInputs) cfg targets
   when (null hsInputs)
-    (refuseBackend "make: no input sources (want .hs/.lhs roots)" >> exitFailure)
+    (refuseBackend "make: no input sources (want .hs/.lhs/.hs-boot roots)" >> exitFailure)
   -- See Note [Working-dir paths resolved once, never chdir]:
   -- canonical identity, capture and publication all use the
   -- actual (offset) roots; rootCfg strips the tokens.
+  -- See Note [boot43 explicit .hs-boot lane]: boot roots join the
+  -- same single pinned capture; they are matched against the
+  -- reported boot rows at publication and never enter a JAR plan.
+  -- Only on the bare -c lane are explicit boot roots passed to the
+  -- capture for its one-shot compile (see Note [boot43 one-shot
+  -- .hs-boot dispatch]); the explicit --make lane passes none.
   let wd = workingDirOfFlags (ccFrontendFlags cfg)
       actualRoots = map (offsetByWorkingDir wd) hsInputs
+      -- See Note [Production --make -c single load]: the search
+      -- dirs are the bare --make lane's own expression (raw root
+      -- dirs offset per-entry below), so preliminary -c and final
+      -- bare --make captures hash identical include dirs into the
+      -- BMSTG cache namespace under a -working-dir.  Flags stay
+      -- lane-local; verbosity/trust stripping is the cache's.
+      searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory hsInputs ++ ["."])
   idents <- mapM canonFileIdent actualRoots >>= eitherOrRefuse . sequence
   case firstSame sameRoot idents of
     Just ((p1, _, _), (p2, _, _)) ->
@@ -5481,21 +5669,23 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
     Just manifests -> pure manifests
     Nothing -> refuseBackend "make: --boot-jar index missing" >> exitFailure
   reported <- newIORef Nothing
-  let report paths rows = do
+  let report paths rows boots = do
         prev <- readIORef reported
         writeIORef reported $ Just $ case prev of
-          Nothing -> Right (paths, rows)
+          Nothing -> Right (paths, rows, boots)
           Just _ -> Left "make: module graph reported more than once (fail closed)"
-  let rootCfg = cfg { ccIncludeDirs = map (offsetByWorkingDir wd) (mkDirsRev mcfg)
+  let rootCfg = cfg { ccIncludeDirs = map (offsetByWorkingDir wd) searchDirs
                     , ccFrontendFlags = stripWorkingDirFlags (ccFrontendFlags cfg) }
-  modules <- capturePinnedSources (NoLinkWithGraph (ccObjDir cfg) report)
+  let bareBootRoots = [p | p <- actualRoots, isBootInput p,
+                           not (ccExplicitMake cfg)]
+  modules <- capturePinnedSources (NoLinkWithGraph (ccObjDir cfg) bareBootRoots report)
                cliCaptureAbort rootCfg actualRoots >>= eitherOrRefuse
   got <- readIORef reported
-  (sourcePaths, rows) <- case got of
+  (sourcePaths, rows, boots) <- case got of
     Just (Right rs) -> pure rs
     Just (Left why) -> eitherOrRefuse (Left why)
     Nothing -> eitherOrRefuse (Left "make: module graph was never reported (fail closed)")
-  publishProductionNoLink cfg targets actualRoots ms modules sourcePaths rows
+  publishProductionNoLink cfg targets actualRoots ms modules sourcePaths rows boots
 
 -- | Per-root no-link publication from one already-captured load:
 -- root identity and duplicate guards, exact root closures,
@@ -5507,8 +5697,9 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
 -- capture instead of a second load.
 publishProductionNoLink
   :: CompileCfg -> [MultiTarget] -> [FilePath] -> [LM.Manifest]
-  -> [MstgModule] -> [FilePath] -> [(FilePath, String, [String])] -> IO ()
-publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows = do
+  -> [MstgModule] -> [FilePath] -> [(FilePath, String, [String])]
+  -> [(FilePath, String, B.ByteString)] -> IO ()
+publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows boots = do
   -- Transitive home sources from the pinned graph report must
   -- resolve inside the invocation directory under a
   -- -working-dir, before any hi/dump/artifact write below.
@@ -5524,12 +5715,17 @@ publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows = do
       refuseBackend ("make: duplicate root " ++ p1 ++ " and " ++ p2
                      ++ " are the same file") >> exitFailure
     Nothing -> pure ()
-  matched <- matchNoLinkRoots idents rows >>= eitherOrRefuse
+  -- See Note [boot43 explicit .hs-boot lane]: only .hs/.lhs roots
+  -- enter JAR plans; boot roots match the reported boot rows below.
+  let hsIdents = [(p, c, s) | (p, c, s) <- idents, isHsInput p]
+      bootIdents = [(p, c, s) | (p, c, s) <- idents, isBootInput p]
+  bootPlans <- matchBootRoots (ccExplicitMake cfg) bootIdents boots >>= eitherOrRefuse
+  matched <- matchNoLinkRoots hsIdents rows >>= eitherOrRefuse
   named <- eitherOrRefuse (buildNamed modules)
   eitherOrRefuse (sameNameSet rows named)
   plans <- eitherOrRefuse (traverse (selectNoLinkClosure named) matched)
   eitherOrRefuse (exactRootClosures plans named)
-  guardDistinctOutputs cfg targets sourcePaths rows (map fst plans)
+  guardDistinctOutputs cfg targets sourcePaths rows (map fst plans) bootPlans
   built <- mapM (compileNoLinkJar ms) plans
   mapM_ (\(_, jar) -> eitherOrRefuse (verifyArtifact TargetJvmJar jar)) built
   infos <- if ccDumpHi cfg || ccHiDir cfg /= Nothing
@@ -5539,6 +5735,72 @@ publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows = do
   emitMakeHiFiles cfg (makeUnitOf modules) infos
   emitDumpMstg cfg modules
   mapM_ (writeNoLinkArtifacts cfg targets) built
+  mapM_ (publishBootInterface cfg) bootPlans
+
+-- | Match each boot root (by canonical identity) to exactly one
+-- reported boot row with non-empty genuine interface bytes.  A boot
+-- root with no such row -- or an empty row from an unreadable
+-- in-session interface -- refuses fail-closed before any write on
+-- the bare @-c@ lane.  On the explicit @--make@ lane such a root is
+-- an isolated boot target the stock upsweep never compiled: it gets
+-- no plan and nothing is published for it (see Note [boot43 one-shot
+-- .hs-boot dispatch]).  The distinct-output guard therefore covers
+-- exactly the destinations that will be written, on either lane.
+matchBootRoots
+  :: Bool
+  -> [(FilePath, FilePath, FileStatus)]
+  -> [(FilePath, String, B.ByteString)]
+  -> IO (Either String [(FilePath, String, B.ByteString)])
+matchBootRoots explicitMake argv boots = do
+  tagged <- mapM tag boots
+  pure $ do
+    known <- sequence tagged
+    catMaybes <$> traverse (pick known) argv
+  where
+    tag (p, n, b) = do
+      ident <- canonFileIdent p
+      pure $ case ident of
+        Left e -> Left e
+        Right (_, canon, st) -> Right (p, canon, st, (p, n, b))
+    pick known (orig, canon, st) =
+      case [(p, n, b) | (_, c2, s2, (p, n, b)) <- known
+                     , sameRoot (orig, canon, st) ("", c2, s2)
+                     , not (B.null b)] of
+        [row] -> Right (Just row)
+        [] | explicitMake -> Right Nothing
+        [] -> Left ("make: boot root " ++ orig
+                    ++ " is not a reported boot source with a genuine .hi-boot")
+        (_ : _ : _) -> Left ("make: ambiguous boot root " ++ orig)
+
+-- | Stock @.hi-boot@ destination for one boot module: under
+-- -hidir when one is given, else beside the boot source (the
+-- source path with its extension replaced, so @Data/Foo.hs-boot@
+-- publishes @Data/Foo.hi-boot@ -- never @Data/Data/...@).
+-- @-odir@ never receives a @.hi-boot@.
+-- Shared by publication and by 'guardDistinctOutputs', so the
+-- guard always covers the exact path publication will write.
+bootInterfaceDest :: CompileCfg -> FilePath -> String -> FilePath
+bootInterfaceDest cfg src modN =
+  case ccHiDir cfg of
+    Just d -> d </> (map (\c -> if c == '.' then '/' else c) modN ++ ".hi-boot")
+    Nothing -> dropExtension src ++ ".hi-boot"
+
+-- | Publish one genuine @.hi-boot@: the pinned session's own bytes
+-- for this boot source, at the stock interface location (see
+-- 'bootInterfaceDest').  Never a JAR plan.  The full destination
+-- parent is created (nested modules live below the interface
+-- directory), matching 'writeHiText'.  See Note [Keep-hi
+-- retention last-wins]: when retention is off (explicit
+-- @--make@ under no-keep) publication is skipped entirely --
+-- nothing is written or deleted, so a pre-existing destination
+-- (a sentinel) is retained untouched; the distinct-output
+-- guard has already validated the destination by then.
+publishBootInterface :: CompileCfg -> (FilePath, String, B.ByteString) -> IO ()
+publishBootInterface cfg (src, modN, bytes) =
+  when (keepPublicHi cfg) $ do
+    let dest = bootInterfaceDest cfg src modN
+    createDirectoryIfMissing True (takeDirectory dest)
+    writeFileChecked dest bytes
 
 compileNoLinkJar :: [LM.Manifest] -> (FilePath, [MstgModule]) -> IO (FilePath, B.ByteString)
 compileNoLinkJar ms (src, mods) = do
@@ -5653,13 +5915,19 @@ plannedOutputs cfg targets src =
   in if ccDynamicToo cfg then mains ++ map (++ dynamicTooSuffix) mains else mains
 
 guardDistinctOutputs
-  :: CompileCfg -> [MultiTarget] -> [FilePath] -> [(FilePath, String, [String])] -> [FilePath] -> IO ()
-guardDistinctOutputs cfg targets sourcePaths rows srcs = do
+  :: CompileCfg -> [MultiTarget] -> [FilePath] -> [(FilePath, String, [String])]
+  -> [FilePath] -> [(FilePath, String, B.ByteString)] -> IO ()
+guardDistinctOutputs cfg targets sourcePaths rows srcs boots = do
   let interfaces = case ccHiDir cfg of
         Nothing -> []
         Just dir -> [dir </> (map (\c -> if c == '.' then '/' else c) n ++ ".hi")
                     | (_, n, _) <- rows]
-      paths = concatMap (plannedOutputs cfg targets) srcs ++ interfaces
+      -- Boot destinations are outputs too (see 'bootInterfaceDest'):
+      -- a planted symlink or a hardlink to a source there must refuse
+      -- here, before the boot rows are published last.
+      bootInterfaces = [bootInterfaceDest cfg src n | (src, n, _b) <- boots]
+      paths = concatMap (plannedOutputs cfg targets) srcs
+              ++ interfaces ++ bootInterfaces
   -- See Note [No-link graph report] in GHC.Driver.MstgCapture.
   -- A boot file has no class, but an output must never replace it.
   sources <- mapM (\p -> canonFileIdent p >>= eitherOrRefuse) sourcePaths
@@ -5673,13 +5941,28 @@ guardDistinctOutputs cfg targets sourcePaths rows srcs = do
       refuseBackend ("make: output collision " ++ p ++ " and " ++ q) >> exitFailure
     Nothing -> pure ()
   where
+    -- A not-yet-created destination (e.g. a nested boot module under
+    -- a fresh -hidir) cannot be canonicalized strictly: canonicalize
+    -- its parent when that exists, else fall back to a normalized
+    -- absolute spelling.  Identity comparisons stay exact for every
+    -- existing path; a missing destination cannot alias a source.
+    canonLoosePath p = do
+      r <- try (canonicalizePath (takeDirectory p)) :: IO (Either SomeException FilePath)
+      case r of
+        Right parent -> pure (parent </> takeFileName p)
+        Left _e -> do
+          cwd <- getCurrentDirectory
+          pure (normalise (if isAbsolute p then p else cwd </> p))
     checkDest p = do
-      canon <- canonStrictPath p
       found <- try (getSymbolicLinkStatus p) :: IO (Either IOException FileStatus)
       case found of
-        Left e | isDoesNotExistError e -> pure (canon, Nothing)
+        Left e | isDoesNotExistError e -> do
+                   canon <- canonLoosePath p
+                   pure (canon, Nothing)
                | otherwise -> refuseBackend ("make: cannot inspect " ++ p ++ ": " ++ show e) >> exitFailure
-        Right st | isRegularFile st -> pure (canon, Just st)
+        Right st | isRegularFile st -> do
+                     canon <- canonStrictPath p
+                     pure (canon, Just st)
                  | otherwise -> refuseBackend ("make: output is not a regular file " ++ p) >> exitFailure
 
 duplicateOf :: Eq a => [a] -> Maybe a
@@ -5708,8 +5991,9 @@ makeProductionNoLink _abi _mcfg _cfg _targets _hsInputs _mBoot =
 
 publishProductionNoLink
   :: CompileCfg -> [MultiTarget] -> [FilePath] -> [LM.Manifest]
-  -> [MstgModule] -> [FilePath] -> [(FilePath, String, [String])] -> IO ()
-publishProductionNoLink _cfg _targets _hsInputs _ms _modules _sourcePaths _rows =
+  -> [MstgModule] -> [FilePath] -> [(FilePath, String, [String])]
+  -> [(FilePath, String, B.ByteString)] -> IO ()
+publishProductionNoLink _cfg _targets _hsInputs _ms _modules _sourcePaths _rows _boots =
   refuseBackend "production per-root no-link publication needs the pinned GHC 9.14 frontend (capture unavailable)"
     >> exitFailure
 #endif
