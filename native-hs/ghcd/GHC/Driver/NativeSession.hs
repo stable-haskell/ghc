@@ -76,12 +76,18 @@ import GHC.Types.Unique.Supply (initUniqSupply)
 -- The Make path handles module graphs. OneShot handles -c, -E and
 -- object-only linking without adding a dependency downsweep.
 --
--- Failure is an 'IOError' (via 'userError'): a missing libdir,
--- an empty argv, a refused/unknown flag rejected by the frontend,
--- or a failed compile/link ('succeeded' = 'False') never returns
--- normally and never calls 'exitWith' -- the embedding CLI owns the
--- process exit code.  Diagnostics go to stderr through the session
--- logger, as in upstream @ghc@.
+-- Failure mirrors upstream @ghc\/Main.hs@: the whole business is
+-- wrapped in 'G.handleSourceError', so a source error (type, role
+-- or @.hs-boot@ interface conflict, missing module, SafeHaskell
+-- trust) is pretty-printed by 'G.printException' -- caret snippet
+-- and illustrator quotes intact -- and rethrown as
+-- @ExitFailure 1@, never flattened through 'show' into a
+-- @userError@ wrapper.  A failed @--make@ 'load' likewise exits 1
+-- with no added message: its diagnostics already went to stderr
+-- through the session logger.  Only pre-business refusals (missing
+-- libdir, empty argv, unsupported mode token, no targets) and
+-- non-source exceptions remain 'IOError's for the embedding CLI.
+-- See Note [NativeSession upstream exit semantics].
 
 -- | Run one native GHC session in-process.
 --
@@ -94,7 +100,9 @@ import GHC.Types.Unique.Supply (initUniqSupply)
 -- > nativeSession libdir ["Main.o", "Lib.o", "-o", "prog", "-package-id", "base-..."]
 -- > nativeSession libdir ["-M", "Foo.hs", "-MF", "Foo.d"]
 --
--- Throws 'IOError' on any refusal or failed compilation/linking.
+-- Throws 'IOError' on a pre-business refusal and @ExitFailure 1@
+-- (after the pretty diagnostic) on any failed compilation/linking.
+-- See Note [NativeSession upstream exit semantics].
 nativeSession :: FilePath -> [String] -> IO ()
 nativeSession = nativeSessionCore "nativeSession" False
 
@@ -131,7 +139,9 @@ nativeSession = nativeSessionCore "nativeSession" False
 -- > noCodeSession libdir ["--make", "-fno-code", "-fwrite-interface", "Foo.hs"]
 -- > noCodeSession libdir ["-c", "-fno-code", "Foo.hs", "-hidir", "od"]
 --
--- Throws 'IOError' on any refusal or failed compilation.
+-- Throws 'IOError' on a pre-business refusal and @ExitFailure 1@
+-- (after the pretty diagnostic) on any failed compilation.
+-- See Note [NativeSession upstream exit semantics].
 noCodeSession :: FilePath -> [String] -> IO ()
 noCodeSession libdir args = case validateNoCodeArgs args of
   Left err -> ioError (userError ("noCodeSession: " ++ err))
@@ -916,17 +926,32 @@ backpackSession recipe rest = do
   where
     failBkp msg = ioError (userError ("nativeBackpackTypecheck: " ++ msg))
 
+-- Note [NativeSession upstream exit semantics]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned @ghc\/Main.hs@ wraps its whole "do the business" dispatch
+-- (make, one-shot, depend) in one 'handleSourceError': print the
+-- exception pretty, then @exitWith (ExitFailure 1)@; its @doMake@
+-- likewise exits 1 on a failed 'load' with no extra prose.  This
+-- door used to reserve that treatment for the @-fno-code@ lane
+-- only, so the generic lane flattened one-shot source errors
+-- through 'show' into a @userError@ (losing caret snippets and
+-- proper quotes, e.g. SafeLang07 / Roles12 @.hs-boot@ conflicts)
+-- and appended a junk @compilation or linking failed@ line after
+-- correctly logged @--make@ diagnostics (e.g. transitive
+-- SafeHaskell trust failures).  Both lanes now take the upstream
+-- path unconditionally; 'forceNoCode' only forces backend\/link.
+-- See Note [NativeSession mode dispatch].
 nativeSessionCore :: String -> Bool -> FilePath -> [String] -> IO ()
 nativeSessionCore label forceNoCode libdir args
   | null libdir = failWith "empty libdir"
   | null args = failWith "empty argv (no targets)"
   | otherwise = do
-      let checked = if forceNoCode
-                      then G.handleSourceError (\e -> G.printException e >> liftIO exitFailure) session
-                      else session
+      let checked = G.handleSourceError
+                      (\e -> G.printException e >> liftIO exitFailure)
+                      session
       r <- try (G.runGhc (Just libdir) checked) :: IO (Either SomeException ())
       case r of
-        Left e | forceNoCode, Just code <- (fromException e :: Maybe ExitCode) -> throwIO code
+        Left e | Just code <- (fromException e :: Maybe ExitCode) -> throwIO code
         Left e -> case fromException e :: Maybe IOException of
           Just ioe -> throwIO ioe
           Nothing -> failWith (show e)
@@ -962,8 +987,10 @@ nativeSessionCore label forceNoCode libdir args
           unless (null targets) $ do
             mapM (\(file, phase) -> G.guessTarget file Nothing phase) targets >>= G.setTargets
             res <- load LoadAllTargets
-            unless (G.succeeded res) $
-              liftIO (if forceNoCode then exitFailure else failWith "compilation or linking failed")
+            -- Diagnostics already logged by 'load'; exit 1 silently,
+            -- exactly like upstream @doMake@.  See Note
+            -- [NativeSession upstream exit semantics].
+            unless (G.succeeded res) $ liftIO exitFailure
         OneShot | exAbiHash ex -> nativeAbiHash (map fst sources)
         OneShot -> do
           env <- getSession
