@@ -239,7 +239,7 @@ main = do
         , ""
         ]
   mapM_ (\d -> createDirectoryIfMissing True (root </> d))
-        ["bkpCompile", "bkpCompileNeg", "bkpCompileBad", "bkpCompileRun", "bkpCompileAtOff", "bkpCompileInnerTH", "bkpIndef", "bkpCompileDyn"]
+        ["bkpCompile", "bkpCompileNeg", "bkpCompileBad", "bkpCompileRun", "bkpCompileAtOff", "bkpCompileInnerTH", "bkpIndef", "bkpCompileDyn", "bkpPragmaPos", "bkpPragmaConc", "bkpPragmaPgm", "bkpPragmaPkgDb", "bkpPragmaWorkDir", "bkpPragmaTH"]
   -- (+) capture-failure report names every failed module, sorted
   -- by (unit, module) -- regression: pre-fix only the last-recorded
   -- failure (the prepend head) was ever reported. The hook itself
@@ -375,6 +375,53 @@ main = do
   must "bkpCompileDyn no dyn output" . not
     =<< doesFileExist (root </> "bkpCompileDyn/mini-dyn")
   putStrLn "PASS - backpack compile refuses -dyno (bkpCompileDyn)"
+  -- Standard recipe pragmas (w300 backpack cluster): ordinary
+  -- upstream LANGUAGE names (RecordWildCards, NamedFieldPuns) and
+  -- OPTIONS_GHC warning flags (-Wall) in the .bkp header ride the
+  -- pinned parser on both doors; pre-fix the exact-token allowlist
+  -- refused the whole recipe with "flag-bearing pragmas". (-):
+  -- tool-override / path-escape header flags (-pgmL, -package-db,
+  -- -working-dir) and execution-adjacent -XTemplateHaskell still
+  -- refuse the whole list before elaboration. See Note [Backpack
+  -- standard recipe pragmas] in GHC.Driver.NativeSession.
+  let bkpPragmaText = unlines
+        [ "{-# LANGUAGE RecordWildCards, NamedFieldPuns #-}"
+        , "{-# OPTIONS_GHC -Wall #-}"
+        , "unit p where"
+        , "    module M where"
+        , "        data R = R { a :: Int }"
+        , "        f :: R -> Int"
+        , "        f R{..} = a"
+        , ""
+        ]
+  write (root </> "bkpPragmaPos/mini.bkp") bkpPragmaText
+  withCurrentDirectory (root </> "bkpPragmaPos") $
+    nativeBackpackTypecheck libdir
+      ["--backpack", "mini.bkp", "-fno-code", "-fwrite-interface",
+       "-outputdir", "mini.out"]
+  must "bkpPragmaPos M.hi" =<< doesFileExist (root </> "bkpPragmaPos/mini.out/p/M.hi")
+  putStrLn "PASS + backpack standard header pragmas typecheck (bkpPragmaPos)"
+  write (root </> "bkpPragmaConc/mini.bkp") bkpPragmaText
+  withCurrentDirectory (root </> "bkpPragmaConc") $ do
+    r <- nativeBackpackCompile libdir
+           ["--backpack", "mini.bkp", "-outputdir", "mini.out"]
+    case r of
+      Left why -> do hPutStrLn stderr ("FAIL bkpPragmaConc: " ++ why); exitFailure
+      Right captured ->
+        must "bkpPragmaConc captured M" (any (\((_, m), _) -> m == "M") captured)
+  putStrLn "PASS + backpack standard header pragmas compile (bkpPragmaConc)"
+  let refusePragma dir hdr = do
+        write (root </> (dir ++ "/mini.bkp")) (hdr ++ "\n" ++ bkpPragmaText)
+        mustThrow ("backpack header pragma refuses: " ++ hdr) $
+          withCurrentDirectory (root </> dir) $
+            nativeBackpackTypecheck libdir
+              ["--backpack", "mini.bkp", "-fno-code",
+               "-fwrite-interface", "-outputdir", "mini.out"]
+  refusePragma "bkpPragmaPgm" "{-# OPTIONS_GHC -pgmL evil.sh #-}"
+  refusePragma "bkpPragmaPkgDb" "{-# OPTIONS_GHC -package-db /tmp/evil-pkgdb #-}"
+  refusePragma "bkpPragmaWorkDir" "{-# OPTIONS_GHC -working-dir /tmp #-}"
+  refusePragma "bkpPragmaTH" "{-# LANGUAGE TemplateHaskell #-}"
+  putStrLn "PASS - backpack unsafe header pragmas refuse (bkpPragmaPgm/PkgDb/WorkDir/TH)"
 
   -- (-): refusals throw and leave no artifact.
   mustThrow "empty argv" (nativeSession libdir [])
