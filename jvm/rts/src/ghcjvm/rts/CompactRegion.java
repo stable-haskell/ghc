@@ -130,7 +130,7 @@ final class CompactRegion {
     if (auto < 0 || auto % CompactBlockAccounting.BLOCK_SIZE_WORDS != 0) {
       throw new IllegalArgumentException("autosize not block-aligned: " + auto);
     }
-    long wantBytes = Math.multiplyExact(groupDelta, CompactBlockAccounting.BLOCK_SIZE);
+    long wantBytes = coverageBytes(groupDelta);
     if (reservation.length != wantBytes) {
       throw new IllegalArgumentException(
           "reservation " + reservation.length + " does not cover delta " + wantBytes);
@@ -151,10 +151,24 @@ final class CompactRegion {
       throw new IllegalArgumentException(
           "non-positive append delta: group=" + groupDelta + " inventory=" + inventoryDelta);
     }
-    long wantBytes = Math.multiplyExact(groupDelta, CompactBlockAccounting.BLOCK_SIZE);
+    long wantBytes = coverageBytes(groupDelta);
     if (reservation.length != wantBytes) {
       throw new IllegalArgumentException(
           "reservation " + reservation.length + " does not cover delta " + wantBytes);
+    }
+  }
+
+  /**
+   * Cold coverage arm (W310): a group delta whose byte size overflows
+   * {@code long} refuses with a named diagnostic instead of a bare
+   * {@code long overflow}; the reservation check still runs before any
+   * publication, so the region is unchanged.
+   */
+  private static long coverageBytes(long groupDelta) {
+    try {
+      return Math.multiplyExact(groupDelta, CompactBlockAccounting.BLOCK_SIZE);
+    } catch (ArithmeticException overflow) {
+      throw new ArithmeticException("group delta overflow: group=" + groupDelta);
     }
   }
 

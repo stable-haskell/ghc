@@ -196,8 +196,8 @@ public final class CompactBlockAccounting {
    */
   public static long autoNextAlignedBytes(long autoBlockWords, long sizeWords) {
     requireAutoInputs(autoBlockWords, sizeWords);
-    long autoBytes = Math.multiplyExact(autoBlockWords, WORD_SIZE);
-    long payloadBytes = Math.multiplyExact(sizeWords, WORD_SIZE);
+    long autoBytes = autoBytesExact(autoBlockWords);
+    long payloadBytes = payloadBytesExact(sizeWords);
     long needBytes;
     try {
       needBytes = Math.addExact(payloadBytes, RESIZE_OVERHEAD_BYTES);
@@ -271,7 +271,38 @@ public final class CompactBlockAccounting {
     if (mblocks <= 0) {
       throw refuseNonPositiveMblocks(mblocks);
     }
-    return Math.addExact(BLOCKS_PER_MBLOCK, Math.multiplyExact(mblocks - 1, MBLOCK_RAW_BLOCKS));
+    return groupBlocksExact(mblocks);
+  }
+
+  /**
+   * Cold overflow arms for {@link #groupBlocksForMblocks} and the autosize
+   * multiplications in {@link #autoNextAlignedBytes} (W310): the exact
+   * arithmetic stays on the hot entries, but overflow refuses with a named
+   * diagnostic instead of a bare {@code long overflow}. Exception type is
+   * unchanged ({@link ArithmeticException}); only the message is named.
+   */
+  private static long groupBlocksExact(long mblocks) {
+    try {
+      return Math.addExact(BLOCKS_PER_MBLOCK, Math.multiplyExact(mblocks - 1, MBLOCK_RAW_BLOCKS));
+    } catch (ArithmeticException overflow) {
+      throw refuseGroupOverflow(mblocks);
+    }
+  }
+
+  private static long autoBytesExact(long autoBlockWords) {
+    try {
+      return Math.multiplyExact(autoBlockWords, WORD_SIZE);
+    } catch (ArithmeticException overflow) {
+      throw refuseAutosizeAuto(autoBlockWords);
+    }
+  }
+
+  private static long payloadBytesExact(long sizeWords) {
+    try {
+      return Math.multiplyExact(sizeWords, WORD_SIZE);
+    } catch (ArithmeticException overflow) {
+      throw refuseAutosizePayload(sizeWords);
+    }
   }
 
   /**
@@ -413,9 +444,18 @@ public final class CompactBlockAccounting {
       groupAdd = groupBlocksForMblocks(mblocks);
       inventoryAdd = Math.multiplyExact(mblocks, BLOCKS_PER_MBLOCK);
     }
-    long totalGroup = Math.addExact(base.totalGroupBlocks, groupAdd);
-    long totalInventory = Math.addExact(base.totalInventoryBlocks, inventoryAdd);
-    return new Region(totalGroup, totalInventory, auto);
+    return appendedRegion(base, groupAdd, inventoryAdd, auto);
+  }
+
+  /** Cold total-overflow arm for {@link #appended} (W310): named refusal, region unchanged. */
+  private static Region appendedRegion(Region base, long groupAdd, long inventoryAdd, long auto) {
+    try {
+      long totalGroup = Math.addExact(base.totalGroupBlocks, groupAdd);
+      long totalInventory = Math.addExact(base.totalInventoryBlocks, inventoryAdd);
+      return new Region(totalGroup, totalInventory, auto);
+    } catch (ArithmeticException overflow) {
+      throw refuseRegionTotalOverflow(base, groupAdd, inventoryAdd);
+    }
   }
 
   /**
@@ -456,6 +496,21 @@ public final class CompactBlockAccounting {
 
   private static ArithmeticException refuseAutosizePayload(long sizeWords) {
     return new ArithmeticException("autosize payload overflow: sizeW=" + sizeWords);
+  }
+
+  private static ArithmeticException refuseAutosizeAuto(long autoBlockWords) {
+    return new ArithmeticException("autosize auto-block overflow: auto=" + autoBlockWords);
+  }
+
+  private static ArithmeticException refuseGroupOverflow(long mblocks) {
+    return new ArithmeticException("megablock group overflow: mblocks=" + mblocks);
+  }
+
+  private static ArithmeticException refuseRegionTotalOverflow(
+      Region base, long groupAdd, long inventoryAdd) {
+    return new ArithmeticException(
+        "region total overflow: group=" + base.totalGroupBlocks + "+" + groupAdd
+            + " inv=" + base.totalInventoryBlocks + "+" + inventoryAdd);
   }
 
   private static IllegalArgumentException refuseNegativeAligned(long alignedBytes) {
