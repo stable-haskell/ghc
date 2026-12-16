@@ -1401,8 +1401,26 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
             "cannot shim TEST_HC with native companion %r for make "
             "recipes: not executable (pass a working native ghc or none)"
             % (native,))
+    # Note [w30 native C companion iconv link flags]: a pure-C
+    # *link* dispatched to the native companion emits ``-liconv``
+    # (ghc-internal extra-libraries) while the oracle settings name
+    # bare ``clang`` and the sanitized lane env carries no
+    # ``NIX_LDFLAGS`` -- the same gap ``_prewarm_iconv_flags``
+    # already bridges for the ghc-config prewarm build (see
+    # :func:`prewarm_ghc_config`).  Reuse that resolver verbatim on
+    # the actual native companion and add its ``-L`` only to native
+    # link commands below: Haskell argv (evidence ``-c``, legacy
+    # ``-c`` and exe-route setup ``-c``) and pure-C compile-only
+    # ``-c`` keep their argv byte-identical, mixed ``.hs``+``.c``
+    # argv keeps riding the refusing adapter, and an unresolved
+    # iconv yields no flag at all (today's loud ld error) -- never
+    # a guessed/system ``-L`` and never a global env edit.  The
+    # flags are keyed into the shim cache digest so a stale cached
+    # body rendered without them can never be reused.
+    iconv_flags = _prewarm_iconv_flags(native) if native else []
     digest = hashlib.sha256(
         (text + "\0" + native + "\0" + ("exe" if exe_route else "")
+         + "\0" + " ".join(iconv_flags)
          ).encode("utf-8")).hexdigest()[:16]
     cached = (Path(tempfile.gettempdir())
               / ("jvm-ghc-runtests-test-hc-" + digest))
@@ -1417,19 +1435,22 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
         # compiles the adapter refuses by design) rides the
         # adapter verbatim.
         body = ("#!/bin/sh\n"
-                "_jvm_native=0\n_jvm_cflag=0\n_jvm_hs=0\n_jvm_hs_count=0\n_jvm_hs_file=\n"
+                "_jvm_link=1\n_jvm_native=0\n_jvm_cflag=0\n_jvm_hs=0\n_jvm_hs_count=0\n_jvm_hs_file=\n"
                 "for _jvm_a in \"$@\"; do\n"
                 "  case \"$_jvm_a\" in\n"
                 "    *.lhs|*.hs-boot|*.lhs-boot|*.hsc|*.hsig) _jvm_hs_count=$((_jvm_hs_count+1)) ;;\n"
                 "    *.hs) _jvm_hs=1; _jvm_hs_count=$((_jvm_hs_count+1)); _jvm_hs_file=\"$_jvm_a\" ;;\n"
                 "    *.c|*.cc|*.cpp|*.o|*.a|-shared) _jvm_native=1 ;;\n"
-                "    -c) _jvm_cflag=1 ;;\n"
+                "    -c) _jvm_cflag=1; _jvm_link=0 ;;\n"
+                "    -E|-S|-M|-no-link|-fno-code) _jvm_link=0 ;;\n"
                 "  esac\n"
                 "done\n"
-                "if [ \"$_jvm_native\" = 1 ] && [ \"$_jvm_hs\" = 0 ]; then\n"
-                "  exec %s \"$@\"\n"
-                "fi\n"
-                % shlex.quote(native))
+                "if [ \"$_jvm_native\" = 1 ] && [ \"$_jvm_hs_count\" = 0 ]; then\n")
+        if iconv_flags:
+            # Only the link step needs the oracle's library search path.
+            body += ('  if [ "$_jvm_link" = 1 ]; then set -- %s "$@"; fi\n'
+                     % shlex.join(iconv_flags))
+        body += '  exec %s "$@"\nfi\n' % shlex.quote(native)
         if not exe_route:
             body += ("if [ \"$_jvm_cflag\" = 1 ] && [ \"$_jvm_hs\" = 1 ] "
                      "&& [ \"$_jvm_native\" = 0 ]; then\n"
