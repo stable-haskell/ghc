@@ -57,6 +57,11 @@ public final class NullaryStaticSlotCheck {
       Map<String, Object> plans = (Map<String, Object>) plansF.get(linker);
       Object plan = plans.get(module);
       if (plan == null) {
+        for (Map.Entry<String, Object> e : plans.entrySet()) {
+          if (e.getKey().startsWith(module + "\u0000")) { plan = e.getValue(); break; }
+        }
+      }
+      if (plan == null) {
         throw new AssertionError("NullaryStaticSlotCheck: no plan for " + module);
       }
       Method staticsM = plan.getClass().getDeclaredMethod("statics");

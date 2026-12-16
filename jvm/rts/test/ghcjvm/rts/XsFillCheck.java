@@ -352,6 +352,11 @@ public final class XsFillCheck {
     @SuppressWarnings("unchecked")
     Map<String, Code> instances = (Map<String, Code>) instancesField.get(linker);
     Code code = instances.get("A");
+    if (code == null) {
+      for (Map.Entry<String, Code> e : instances.entrySet()) {
+        if (e.getKey().startsWith("A\u0000")) { code = e.getValue(); break; }
+      }
+    }
     Field staticsField = code.getClass().getDeclaredField("statics");
     staticsField.setAccessible(true);
     Object[] slots = (Object[]) staticsField.get(code);

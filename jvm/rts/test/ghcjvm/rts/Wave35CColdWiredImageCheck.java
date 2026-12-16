@@ -47,7 +47,7 @@ import java.util.jar.JarOutputStream;
  * bind counters.
  *
  * <p>Wave 35D v2 legs: (10) fast-plan round-trip parity on functions,
- * CAFs, constructors, imports, and statics (eager and lazy zero-parse
+ * CAFs, constructors, imports, and statics (eager and lazy fast-plan
  * relinks reproduce the validating link exactly, with five inflations);
  * (11) trusted shared-boot modules verify with zero {@code .link.json}
  * inflation; (12) tampered user manifests/classes refuse before
@@ -490,6 +490,11 @@ public final class Wave35CColdWiredImageCheck {
     @SuppressWarnings("unchecked")
     Map<String, Object> plans = (Map<String, Object>) plansF.get(linker);
     Object plan = plans.get(module);
+      if (plan == null) {
+        for (Map.Entry<String, Object> e : plans.entrySet()) {
+          if (e.getKey().startsWith(module + "\u0000")) { plan = e.getValue(); break; }
+        }
+      }
     if (plan == null) {
       throw new AssertionError("no plan for " + module);
     }
@@ -1070,8 +1075,8 @@ public final class Wave35CColdWiredImageCheck {
    * plan-carrying image (deterministic bytes), and both the eager and the
    * lazy fast relinks reproduce the validating link exactly — entry,
    * defined/verified shards, constructors, static defs, SCC order, and the
-   * static snapshot — while the lazy relink inflates zero manifests and
-   * only the two reachable modules' bytes.
+   * static snapshot — while the lazy relink reads only the image and
+   * the two reachable classes and their paired manifests.
    */
   private static void fastPlanParity() throws Exception {
     Map<String, byte[]> files = fastFiles();
@@ -1119,8 +1124,9 @@ public final class Wave35CColdWiredImageCheck {
       }
     }
     check("fast.slots-shape", slotsSame, "slot classes differ");
-    // Fast relink over the lazy jar: zero manifest parses, five inflations
-    // (image + two manifests + two classes).
+    // Forwarding evidence binds the entire manifest to its class.
+    // Both unshared modules need validation even on a wired plan.
+    // The image and those two pairs account for all five inflations.
     Path jar = writeJar(wiredFiles);
     try (Main.LazyJar lazy = Main.LazyJar.scan(jar.toString())) {
       Linker lazyLinker = new Linker(lazy);
@@ -1132,7 +1138,8 @@ public final class Wave35CColdWiredImageCheck {
         CafRegistry.RUNTIME.resetForTest();
       }
       checkSameFastLink("fast.lazy", legacy, lazyLinker, legacyRoots, lazyRoots);
-      check("fast.lazy-no-manifest-parse", lazyLinker.parsedManifestModules().isEmpty(),
+      check("fast.lazy-validates-nonshared",
+          lazyLinker.parsedManifestModules().equals(java.util.Set.of("Main", "Dep")),
           "parsed=" + lazyLinker.parsedManifestModules());
       check("fast.lazy-linkjson-fetched",
           lazyLinker.linkJsonFetchedModules().equals(java.util.Set.of("Main", "Dep")),
@@ -1186,10 +1193,11 @@ public final class Wave35CColdWiredImageCheck {
             "roots");
         check("fast.trusted-boot-verified", linker.bootVerifiedModules().contains("Dep"),
             "bootVerified=" + linker.bootVerifiedModules());
-        check("fast.trusted-no-manifest-parse", linker.parsedManifestModules().isEmpty(),
+        check("fast.trusted-validates-user-only",
+            linker.parsedManifestModules().equals(java.util.Set.of("Main")),
             "parsed=" + linker.parsedManifestModules());
         check("fast.trusted-no-boot-linkjson",
-            !linker.linkJsonFetchedModules().contains("Dep"),
+            linker.linkJsonFetchedModules().equals(java.util.Set.of("Main")),
             "fetched=" + linker.linkJsonFetchedModules());
         check("fast.trusted-inflated-four", lazy.inflatedEntries() == 4,
             "inflated=" + lazy.inflatedEntries());
@@ -1286,6 +1294,10 @@ public final class Wave35CColdWiredImageCheck {
         }
         check("fast.skew-falls-back", roots[0] != null && roots[0].kind == Abi.FUNCTION,
             "roots");
+        // A mismatched digest removes the exemption for Dep.
+        check("fast.skew-validates-both",
+            linker.parsedManifestModules().equals(java.util.Set.of("Main", "Dep")),
+            "parsed=" + linker.parsedManifestModules());
         check("fast.skew-fetched",
             linker.linkJsonFetchedModules().contains("Dep")
                 && !linker.bootVerifiedModules().contains("Dep"),

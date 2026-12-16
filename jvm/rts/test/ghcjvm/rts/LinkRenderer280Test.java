@@ -108,9 +108,9 @@ public final class LinkRenderer280Test {
     List<String> starts = new ArrayList<>(List.of("Main"));
     Object binding = call(lk2, "reachExceptionRenderer",
         new Class<?>[] {List.class, List.class}, starts, null);
-    req(binding != null && starts.contains(RMOD), "renderer not rooted: " + starts);
+    req(binding != null && starts.contains(RMOD + "\u0000ghc-internal"), "renderer not rooted: " + starts);
     StubCode stub = new StubCode(0, 1, 1);
-    instances(lk2).put(RMOD, stub);
+    instances(lk2).put(RMOD + "\u0000ghc-internal", stub);
     call(lk2, "resolveExceptionRenderer", new Class<?>[0]);
     Info got = lk2.exceptionRenderer();
     req(got == stub.info && got.kind == Abi.FUNCTION && got.formalArity == 1 && got.wordArgs == 0 && got.refArgs == 1, "scoped renderer Info mismatch: " + got);
@@ -131,7 +131,7 @@ public final class LinkRenderer280Test {
     Linker bad = new Linker(files(validRenderer()));
     List<String> starts = new ArrayList<>(List.of("Main"));
     call(bad, "reachExceptionRenderer", new Class<?>[] {List.class, List.class}, starts, null);
-    instances(bad).put(RMOD, new StubCode(0, 1, 0));
+    instances(bad).put(RMOD + "\u0000ghc-internal", new StubCode(0, 1, 0));
     req(bad.exceptionRenderer() == null, "wrong formal arity must fail closed to null");
   }
   private static void req(boolean c, String d) { if (!c) throw new AssertionError(d); }

@@ -86,7 +86,7 @@ public final class Linker {
     @java.io.Serial private static final long serialVersionUID = 1L;
 
     public Refused(String message) {
-      super(message);
+      super(diag(message));
     }
   }
 
@@ -111,7 +111,22 @@ public final class Linker {
    * `context` strings on fill paths stay as-is (link-time cold).
    */
 
-  /** Cold `Refused` builder: sequential appends, identical rendering to `+`. */
+  /**
+   * Diagnostic rendering of a refusal message: qualified (unit, module)
+   * identities embed a NUL separator internally ({@code module\0unit}),
+   * and hostile identity fields can carry raw NULs. Messages go to
+   * stderr / C-string consumers, so every NUL renders as '.' (the
+   * module-first form keeps the bare module a prefix, preserving every
+   * asserted diagnostic substring). NUL-free messages — the overwhelming
+   * majority — are returned unchanged.
+   */
+  private static String diag(String message) {
+    return message == null || message.indexOf('\u0000') < 0
+        ? message
+        : message.replace('\u0000', '.');
+  }
+
+  /** Cold `Refused` builder: sequential appends, identical rendering to `+` modulo {@link #diag}. */
   private static Refused refused(Object... parts) {
     StringBuilder sb = new StringBuilder();
     for (Object part : parts) {
@@ -120,31 +135,31 @@ public final class Linker {
     return new Refused(sb.toString());
   }
 
-  /** Cold `Loader.Rejected` builder: sequential appends, identical rendering. */
+  /** Cold `Loader.Rejected` builder: sequential appends, identical rendering modulo {@link #diag}. */
   private static Loader.Rejected rejected(Object... parts) {
     StringBuilder sb = new StringBuilder();
     for (Object part : parts) {
       sb.append(part);
     }
-    return new Loader.Rejected(sb.toString());
+    return new Loader.Rejected(diag(sb.toString()));
   }
 
-  /** Cold `Json.Refused` builder: sequential appends, identical rendering. */
+  /** Cold `Json.Refused` builder: sequential appends, identical rendering modulo {@link #diag}. */
   private static Json.Refused jsonRefused(Object... parts) {
     StringBuilder sb = new StringBuilder();
     for (Object part : parts) {
       sb.append(part);
     }
-    return new Json.Refused(sb.toString());
+    return new Json.Refused(diag(sb.toString()));
   }
 
-  /** Cold `IllegalStateException` builder: sequential appends, identical rendering. */
+  /** Cold `IllegalStateException` builder: sequential appends, identical rendering modulo {@link #diag}. */
   private static IllegalStateException illegalState(Object... parts) {
     StringBuilder sb = new StringBuilder();
     for (Object part : parts) {
       sb.append(part);
     }
-    return new IllegalStateException(sb.toString());
+    return new IllegalStateException(diag(sb.toString()));
   }
 
   /** Cold `IllegalStateException` builder with a cause. */
@@ -153,19 +168,80 @@ public final class Linker {
     for (Object part : parts) {
       sb.append(part);
     }
-    return new IllegalStateException(sb.toString(), cause);
+    return new IllegalStateException(diag(sb.toString()), cause);
   }
 
-  /** Cold `IllegalArgumentException` builder: sequential appends, identical rendering. */
+  /** Cold `IllegalArgumentException` builder: sequential appends, identical rendering modulo {@link #diag}. */
   private static IllegalArgumentException illegalArg(Object... parts) {
     StringBuilder sb = new StringBuilder();
     for (Object part : parts) {
       sb.append(part);
     }
-    return new IllegalArgumentException(sb.toString());
+    return new IllegalArgumentException(diag(sb.toString()));
   }
 
-  private record Binding(String module, Map<String, Object> entry) {}
+  /*
+   * Note [Exact Unit-Module Link Identity]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Every internal module key in this linker is the qualified identity
+   * {@code module \u0000 unit} (see {@link #qmid}), never the bare module
+   * name: two Backpack instantiations (or two packages) can carry the same
+   * module — bkprun04 instantiates P twice, TH and System.FilePath can
+   * coexist from two units — and the bare name silently merged or refused
+   * them ("duplicate manifest for module P"). Manifests, manifest-byte
+   * caches, plans, instances, import tables, SCC membership, lazy scopes
+   * and every owned-binding owner are keyed by the qualified identity;
+   * binding/constructor/static keys already render the full identity
+   * (unit included) and stay exact. The module-first encoding keeps every
+   * pre-existing diagnostic substring ("module A", "B.g") byte-identical:
+   * the bare module is always a prefix of the qualified key. Bare-name
+   * public lookups ({@link #link(String, String, int, List, List)},
+   * {@code findEntry}) resolve only when exactly one unit exports the
+   * name and refuse ambiguous unqualified picks; the explicit-unit
+   * overloads ({@link #link(String, String, String, int, List, List)},
+   * {@code findEntry(String, String, String)}) disambiguate. The
+   * wired image predates qualified identities (its table is bare module
+   * names and no new schema is permitted), so emitting one for a link
+   * whose planned modules share a bare name across units refuses
+   * fail-closed instead of writing a corrupt table; the validating link
+   * is unaffected. Guest CAF registry keys stay byte-identical
+   * ({@link #cafKey} strips the qualifier), except that a unit-less
+   * CAF key whose bare module is carried by another unit in the same
+   * link refuses as an ambiguous alias ({@link #exactCafKey}) rather
+   * than silently sharing the first unit's cell. The public shard
+   * snapshots keep returning bare module names while the internal
+   * shard sets and counts use the exact qualified identities.
+   */
+
+  /** Qualified internal module identity {@code module \u0000 unit} (module-first, see Note [Exact Unit-Module Link Identity]). */
+  private static String qmid(String unit, String module) {
+    return module + "\u0000" + unit;
+  }
+
+  /** Bare module name of an internal identity (identity on already-bare names). */
+  private static String moduleName(String id) {
+    int cut = id.indexOf('\u0000');
+    return cut < 0 ? id : id.substring(0, cut);
+  }
+
+  /** Owning unit of an internal identity, or "" for an already-bare name. */
+  private static String unitName(String id) {
+    int cut = id.indexOf('\u0000');
+    return cut < 0 ? "" : id.substring(cut + 1);
+  }
+
+  /** True when {@code id} is a qualified (unit, module) identity, not a bare name. */
+  private static boolean isQualified(String id) {
+    return id.indexOf('\u0000') >= 0;
+  }
+
+  /**
+   * The {@link Binding} declared by one manifest: {@code module} is the
+   * qualified (unit, module) identity of the declaring manifest
+   * ({@link #qmid}), {@code unit} its unit component. Identity-module
+   * comparisons against manifest ids use {@link #moduleName(String)}.
+   */
+  private record Binding(String module, String unit, Map<String, Object> entry) {}
 
   /**
    * Wave 35D v2: a plan-carried auxiliary extra root. Unlike {@link
@@ -342,7 +418,7 @@ public final class Linker {
   /** Whether the FFI full-manifest fallback already ran (lazy path only). */
   private boolean allManifestsParsed = false;
   private final Map<String, Binding> bindings = new HashMap<>(4096);
-  /**
+  /*
    * OPT-14 binding indexes built once at construction so {@link #findEntry},
    * {@link #findRoot}, and {@link #reachExtraExceptionRoots} do not rescan
    * all bindings per lookup. Index misses fall back to the legacy linear
@@ -350,8 +426,10 @@ public final class Linker {
    * keys (never NUL-delimited strings) so embedded {@code \u0000} can never
    * collide.
    */
-  record EntryKey(String module, String name) {}
+  /** Exact entry identity: (declaring unit, identity module, name) — never bare (module, name). */
+  record EntryKey(String unit, String module, String name) {}
 
+  /** Exact root identity; {@code declaringModule} is a qualified identity (see Note [Exact Unit-Module Link Identity]). */
   record RootKey(
       String declaringModule, String entity, String unit, String module, String name, String ns) {}
 
@@ -487,10 +565,10 @@ public final class Linker {
   private List<FastExtraLink> fastExtras = List.of();
   /**
    * Wave 35D v2: true while this linker's plans were populated from the
-   * wired fast plan (no manifest parse, no {@link #reach}, no Tarjan
-   * {@code planStarts}). {@link #checkFormalArity} and the lazy
-   * materialization waves consult the recorded directs instead of the
-   * (empty) binding/reachable indexes.
+   * wired fast plan. Non-shared manifests still undergo forwarding
+   * validation. The plan skips {@link #reach} and Tarjan {@code planStarts}.
+   * {@link #checkFormalArity} and lazy materialization use its recorded
+   * directs without traversing the binding graph again.
    */
   private boolean fastPlanActive = false;
   /** Wave 35D v2: recorded import directs for {@link #checkFormalArity}. */
@@ -693,18 +771,48 @@ public final class Linker {
   /** Resolved renderer {@link Info} for this linker's session, or null. */
   private Info exceptionRendererInfo;
 
-  /** Snapshot of modules verified upfront (both modes verify every planned module). */
+  /**
+   * Snapshot of modules verified upfront (both modes verify every planned
+   * module), by bare module name (legacy snapshot shape; simultaneous
+   * same-name units collapse here — {@link #verifiedShardCount()} counts
+   * the exact qualified identities).
+   */
   public Set<String> verifiedShards() {
-    return new LinkedHashSet<>(verifiedShards);
+    Set<String> bare = new LinkedHashSet<>();
+    for (String q : verifiedShards) {
+      bare.add(moduleName(q));
+    }
+    return bare;
   }
 
-  /** Snapshot of modules defined so far, in define order. */
+  /**
+   * Snapshot of modules defined so far, in define order, by bare module
+   * name (legacy snapshot shape; {@link #definedShardCount()} counts the
+   * exact qualified identities).
+   */
   public Set<String> definedShards() {
-    return new LinkedHashSet<>(definedShards);
+    Set<String> bare = new LinkedHashSet<>();
+    for (String q : definedShards) {
+      bare.add(moduleName(q));
+    }
+    return bare;
   }
 
-  /** Snapshot of planned-but-not-yet-defined (cold, deferred) modules. */
+  /**
+   * Snapshot of planned-but-not-yet-defined (cold, deferred) modules, by
+   * bare module name (legacy snapshot shape; simultaneous same-name units
+   * collapse here — internal consumers use {@link #deferredQualified()}).
+   */
   public Set<String> deferredShards() {
+    Set<String> deferred = new LinkedHashSet<>();
+    for (String q : deferredQualified()) {
+      deferred.add(moduleName(q));
+    }
+    return deferred;
+  }
+
+  /** Exact deferred set by qualified (unit, module) identity (internal consumers). */
+  private Set<String> deferredQualified() {
     Set<String> deferred = new LinkedHashSet<>(plans.keySet());
     deferred.removeAll(instances.keySet());
     return deferred;
@@ -855,10 +963,13 @@ public final class Linker {
   }
 
   /**
-   * Wave 35D: invert a manifest entry name to its module ({@code
-   * hs/&lt;unit&gt;/&lt;Mod/Path&gt;.link.json} → {@code Mod.Path}), or
-   * null when the name does not follow the compiler's layout (parsed
-   * eagerly at construction instead).
+   * Wave 35D: invert a manifest entry name to its qualified identity
+   * ({@code hs/&lt;unit&gt;/&lt;Mod/Path&gt;.link.json} →
+   * {@code Mod.Path \u0000 unit}, the unit segment decoded from its
+   * {@link UnitPaths#encodeUnit} form), or null when the name does not
+   * follow the compiler's layout (parsed eagerly at construction
+   * instead). Two units carrying the same module invert to distinct
+   * identities (see Note [Exact Unit-Module Link Identity]).
    */
   private static String moduleForManifestPath(String name) {
     String stem = name.substring(0, name.length() - ".link.json".length());
@@ -875,7 +986,55 @@ public final class Linker {
         || modPath.contains("//")) {
       return null;
     }
-    return modPath.replace('/', '.');
+    return qmid(decodeUnitSegment(rest.substring(0, slash)), modPath.replace('/', '.'));
+  }
+
+  /** Inverse of {@link UnitPaths#encodeUnit} for one path segment (identity on dot-free units). */
+  private static String decodeUnitSegment(String encoded) {
+    StringBuilder sb = new StringBuilder(encoded.length());
+    for (int i = 0; i < encoded.length(); i++) {
+      char c = encoded.charAt(i);
+      if (c == 'z' && i + 1 < encoded.length()) {
+        char n = encoded.charAt(i + 1);
+        if (n == 'z') {
+          sb.append('z');
+          i++;
+          continue;
+        }
+        if (n == 'i') {
+          sb.append('.');
+          i++;
+          continue;
+        }
+        if (n == 'x' && i + 3 < encoded.length()) {
+          int hi = Character.digit(encoded.charAt(i + 2), 16);
+          int lo = Character.digit(encoded.charAt(i + 3), 16);
+          if (hi >= 0 && lo >= 0) {
+            sb.append((char) ((hi << 4) | lo));
+            i += 3;
+            continue;
+          }
+        }
+      }
+      sb.append(c);
+    }
+    return sb.toString();
+  }
+
+  /** Decoded unit segment of a compiler-layout manifest entry name, or null for atypical names. */
+  private static String unitForManifestPath(String name) {
+    String q = moduleForManifestPath(name);
+    return q == null ? null : unitName(q);
+  }
+
+  /** Qualified identity encoded in a module class prefix ({@code hs/&lt;unit&gt;/&lt;Mod/Path&gt;} prefixes). */
+  private static String qmidForModulePrefix(String modulePrefix, String module) {
+    int first = modulePrefix.indexOf('/');
+    int second = first < 0 ? -1 : modulePrefix.indexOf('/', first + 1);
+    if (!modulePrefix.startsWith("hs/") || second < 0) {
+      return module;
+    }
+    return qmid(decodeUnitSegment(modulePrefix.substring(first + 1, second)), module);
   }
 
   /**
@@ -893,6 +1052,17 @@ public final class Linker {
     } catch (java.io.IOException e) {
       throw jsonRefused(name, ": cannot read manifest: ", e.getMessage());
     }
+    ingestFetchedManifest(name, bytes);
+  }
+
+  /**
+   * Ingest and index already-fetched manifest bytes under an entry name
+   * the caller has recorded in {@link #fetchedManifests}. The wired fast
+   * replay fetches raw bytes itself so it can check the wired manifest
+   * digest BEFORE any JSON decoding (a tampered manifest then refuses
+   * as {@link Loader.Rejected}, never as a parse error), then lands here.
+   */
+  private void ingestFetchedManifest(String name, byte[] bytes) throws Refused, Json.Refused {
     String module = ingestManifest(name, bytes);
     indexManifest(module);
     // Incremental OPT-14 lookup indexing for this module's bindings only
@@ -936,14 +1106,62 @@ public final class Linker {
     if (lazyJar == null || allManifestsParsed) {
       return false;
     }
-    List<String> candidates = manifestCandidates.get(module);
-    if (candidates == null) {
+    if (isQualified(module)) {
+      List<String> candidates = manifestCandidates.get(module);
+      if (candidates == null) {
+        return false;
+      }
+      for (String name : candidates) {
+        fetchManifest(name);
+      }
+      return manifests.containsKey(module);
+    }
+    // Bare request: fetch every unit's candidate for this module name so
+    // callers can distinguish absent (false), unique, and ambiguous.
+    boolean any = false;
+    for (Map.Entry<String, List<String>> e : manifestCandidates.entrySet()) {
+      if (!moduleName(e.getKey()).equals(module)) {
+        continue;
+      }
+      for (String name : e.getValue()) {
+        fetchManifest(name);
+      }
+      any = true;
+    }
+    if (!any) {
       return false;
     }
-    for (String name : candidates) {
-      fetchManifest(name);
+    for (String parsed : manifests.keySet()) {
+      if (moduleName(parsed).equals(module)) {
+        return true;
+      }
     }
-    return manifests.containsKey(module);
+    return false;
+  }
+
+  /**
+   * Resolve a bare module name to its unique qualified identity, refusing
+   * when more than one unit carries the name (no ambiguous unqualified
+   * picks, see Note [Exact Unit-Module Link Identity]). Already-qualified
+   * identities pass through. Returns null when no unit carries the name.
+   */
+  private String resolveBareModule(String module) throws Refused, Json.Refused {
+    if (isQualified(module)) {
+      return module;
+    }
+    ensureManifestParsed(module);
+    String found = null;
+    for (String parsed : manifests.keySet()) {
+      if (moduleName(parsed).equals(module)) {
+        if (found != null && !found.equals(parsed)) {
+          throw refused(
+              "ambiguous module ", module, ": carried by units ", unitName(found), " and ", unitName(parsed),
+              "; qualify the unit");
+        }
+        found = parsed;
+      }
+    }
+    return found;
   }
 
   /**
@@ -1007,14 +1225,33 @@ public final class Linker {
       throw refused(name, ": built for RTS ABI ", m.get("rts_abi"), ", this runtime is ", Abi.RTS_ABI);
     }
     String module = Json.str(m.get("module"), "module");
-    // FE-08: a second manifest for the same module silently overwrote the first.
-    if (manifests.containsKey(module)) {
-      throw refused(name, ": duplicate manifest for module ", module);
+    String unit = Json.str(m.get("unit"), "unit");
+    if (module.indexOf('\u0000') >= 0 || unit.indexOf('\u0000') >= 0) {
+      throw refused(name, ": corrupt manifest identity for module ", module, " unit ", unit);
     }
-    manifests.put(module, m);
-    linkJsonByModule.put(module, bytes);
-    manifestEntryByModule.put(module, name);
-    return module;
+    // Corrupt-layout refusal: a compiler-layout entry name encodes its
+    // unit in the hs/<unit>/ segment; a manifest claiming another unit
+    // for that path is a mismatched/tampered artefact, never a second
+    // identity hiding under a known path.
+    String pathUnit = unitForManifestPath(name);
+    if (pathUnit != null && !pathUnit.equals(unit)) {
+      throw refused(name, ": manifest unit ", unit, " does not match entry path unit ", pathUnit,
+          " for module ", module);
+    }
+    if (m.get("class") instanceof String classField && classField.indexOf('\u0000') >= 0) {
+      throw refused(name, ": corrupt manifest class identity for module ", module);
+    }
+    String qualified = qmid(unit, module);
+    // FE-08 (exact): a second manifest for the same (unit, module)
+    // silently overwrote the first. The same module from a different
+    // unit is a distinct instantiation and ingests independently.
+    if (manifests.containsKey(qualified)) {
+      throw refused(name, ": duplicate manifest for module ", module, " of unit ", unit);
+    }
+    manifests.put(qualified, m);
+    linkJsonByModule.put(qualified, bytes);
+    manifestEntryByModule.put(qualified, name);
+    return qualified;
   }
 
   /** Build the binding and constructor indexes from ingested manifests. */
@@ -1025,11 +1262,40 @@ public final class Linker {
   }
 
   /**
+   * Refuse NUL bytes in the structural identity fields of one binding,
+   * constructor, or import id ({@code module}/{@code unit}/{@code entity}/
+   * {@code ns}). Those fields join into NUL-separated registry and
+   * qualified-identity keys, where an embedded NUL can shift a field
+   * boundary and alias another identity. The {@code name} field is
+   * deliberately exempt: rendered binding keys escape it injectively
+   * (a NUL-bearing name stays a distinct binding, never an alias).
+   */
+  private static void requireCleanIdentityFields(String what, Map<String, Object> id)
+      throws Refused {
+    for (String field : List.of("module", "unit", "entity", "ns")) {
+      Object value = id.get(field);
+      if (value instanceof String s && s.indexOf('\u0000') >= 0) {
+        throw refused(what, " identity field \"", field, "\" contains NUL: ", s);
+      }
+    }
+  }
+
+  /**
    * Wave 35D: index one ingested manifest's bindings and constructors
    * (shared by the eager full index and every on-demand fetch).
    */
   private void indexManifest(String module) throws Refused, Json.Refused {
     Map<String, Object> manifest = manifests.get(module);
+    if (manifest.get("imports") instanceof List<?> importList) {
+      for (Object imp : importList) {
+        if (imp instanceof Map<?, ?>) {
+          Object importId = Json.obj(imp, "import").get("id");
+          if (importId instanceof Map<?, ?>) {
+            requireCleanIdentityFields("import", Json.obj(importId, "id"));
+          }
+        }
+      }
+    }
     {
       for (Object b : Json.arr(manifest.get("bindings"), "bindings")) {
         Map<String, Object> bm = Json.obj(b, "binding");
@@ -1039,13 +1305,16 @@ public final class Linker {
           throw refused("binding in module ", module, " is missing id");
         }
         Map<String, Object> idObj = Json.obj(idRaw, "id");
+        requireCleanIdentityFields("binding", idObj);
         String bk = key(idRaw);
         // Home declaration: the manifest module matches the binding
         // identity module. H0: GHC's root-main binder (:Main.main) is
         // inserted into the main module, so its identity module is :Main
         // while the manifest module is Main (or whatever -main-is
         // names). Same exception as validator V3.2.
-        boolean home = module.equals(idObj.get("module")) || rootMain(manifest, idObj);
+        boolean home = (moduleName(module).equals(idObj.get("module"))
+            && (!(idObj.get("unit") instanceof String homeUnit) || unitName(module).equals(homeUnit)))
+            || rootMain(manifest, idObj);
         validateForwardedBinding(bm, idRaw);
         Binding prior = bindings.get(bk);
         if (home) {
@@ -1058,11 +1327,11 @@ public final class Linker {
             // copy (see Note [Per-Module Manifest Constant Copies]).
             retractBindingLookups(prior);
           }
-          bindings.put(bk, new Binding(module, bm));
+          bindings.put(bk, new Binding(module, unitName(module), bm));
         } else if (prior == null) {
           // No declaration yet: a lone fallback copy links as-is (the
           // closed-world case whose defining module is never linked).
-          bindings.put(bk, new Binding(module, bm));
+          bindings.put(bk, new Binding(module, unitName(module), bm));
         } else if (isHomeBinding(prior, idObj)) {
           // The home declaration wins; the fallback copy is dropped.
         } else if (prior.entry().equals(bm)) {
@@ -1083,6 +1352,7 @@ public final class Linker {
         if (constructorIdRaw == null) {
           throw refused("constructor in module ", module, " is missing id");
         }
+        requireCleanIdentityFields("constructor", Json.obj(constructorIdRaw, "id"));
         String k = key(constructorIdRaw);
         List<Object> reps = Json.arr(cm.get("field_reps"), "field_reps");
         int tag = Json.num(cm.get("tag"), "tag");
@@ -1313,7 +1583,8 @@ public final class Linker {
    * exception (see Note [Per-Module Manifest Constant Copies]).
    */
   private boolean isHomeBinding(Binding b, Map<String, Object> idObj) throws Json.Refused {
-    if (b.module().equals(idObj.get("module"))) {
+    if (moduleName(b.module()).equals(idObj.get("module"))
+        && (!(idObj.get("unit") instanceof String idUnit) || unitName(b.module()).equals(idUnit))) {
       return true;
     }
     Map<String, Object> pm = manifests.get(b.module());
@@ -1384,8 +1655,9 @@ public final class Linker {
       Object modObj = id.get("module");
       Object nameObj = id.get("name");
       if (!hasOrd && modObj instanceof String idMod && nameObj instanceof String idName) {
-        if (b.module().equals(idMod)) {
-          EntryKey ek = new EntryKey(idMod, idName);
+        if (moduleName(b.module()).equals(idMod)
+            && (!(id.get("unit") instanceof String idUnit) || unitName(b.module()).equals(idUnit))) {
+          EntryKey ek = new EntryKey(unitName(b.module()), idMod, idName);
           if (!ambiguousEntries.contains(ek)) {
             Binding prior = entryIndex.putIfAbsent(ek, b);
             if (prior != null && prior != b) {
@@ -1424,16 +1696,65 @@ public final class Linker {
     return rendered;
   }
 
-  /** Find the exported binding {@code module.name} (no ord), or null when absent. */
+  /**
+   * Find the exported binding {@code module.name} (no ord) in exactly one
+   * unit, or null when absent. When several units export the same name
+   * the bare lookup refuses ambiguous (no unqualified picks); callers
+   * that know the unit use {@link #findEntry(String, String, String)}.
+   */
   private Binding findEntry(String module, String name) throws Refused, Json.Refused {
-    // Wave 35D: the entry module's manifest parses on demand (no-op when
-    // already parsed); unreachable modules' manifests are never touched.
+    // Wave 35D: every unit's manifest for this module parses on demand
+    // (no-op when already parsed); unreachable modules stay untouched.
     ensureManifestParsed(module);
-    // OPT-14: O(1) index probe; misses and unindexable shapes fall back to
-    // the legacy scan so behavior is identical.
-    EntryKey ek = new EntryKey(module, name);
+    Binding found = null;
+    Set<String> units = new HashSet<>();
+    for (EntryKey ek : entryIndex.keySet()) {
+      if (ek.module().equals(module) && ek.name().equals(name)) {
+        units.add(ek.unit());
+      }
+    }
+    for (EntryKey ek : ambiguousEntries) {
+      if (ek.module().equals(module) && ek.name().equals(name)) {
+        units.add(ek.unit());
+      }
+    }
+    if (units.size() > 1) {
+      throw refused("ambiguous entry ", module, ".", name,
+          ": exported by units ", units, "; qualify the unit");
+    }
+    if (units.size() == 1) {
+      return findEntry(units.iterator().next(), module, name);
+    }
+    // Legacy scan fallback for unindexable shapes (still exact: a second
+    // match in any unit refuses instead of picking one).
+    for (Map.Entry<String, Binding> e : bindings.entrySet()) {
+      Map<String, Object> id = Json.obj(e.getValue().entry().get("id"), "id");
+      // Identity module, not only the manifest module. A Hello document holds
+      // both Main.main and :Main.main; the launcher asks for Main.main.
+      if (moduleName(e.getValue().module()).equals(module)
+          && module.equals(id.get("module"))
+          && name.equals(id.get("name"))
+          && !id.containsKey("ord")) {
+        if (found != null && found != e.getValue()) {
+          throw refused("ambiguous entry ", module, ".", name);
+        }
+        found = e.getValue();
+      }
+    }
+    return found;
+  }
+
+  /**
+   * Find the exported binding {@code unit.module.name} (no ord) from the
+   * exact unit, or null when that unit does not export it. An absent unit
+   * never falls back to another unit's same-named binding.
+   */
+  private Binding findEntry(String unit, String module, String name) throws Refused, Json.Refused {
+    String qualified = qmid(unit, module);
+    ensureManifestParsed(qualified);
+    EntryKey ek = new EntryKey(unit, module, name);
     if (ambiguousEntries.contains(ek)) {
-      throw refused("ambiguous entry ", module, ".", name);
+      throw refused("ambiguous entry ", module, ".", name, " in unit ", unit);
     }
     Binding indexed = entryIndex.get(ek);
     if (indexed != null) {
@@ -1442,14 +1763,13 @@ public final class Linker {
     Binding entry = null;
     for (Map.Entry<String, Binding> e : bindings.entrySet()) {
       Map<String, Object> id = Json.obj(e.getValue().entry().get("id"), "id");
-      // Identity module, not only the manifest module. A Hello document holds
-      // both Main.main and :Main.main; the launcher asks for Main.main.
-      if (e.getValue().module().equals(module)
+      if (e.getValue().module().equals(qualified)
           && module.equals(id.get("module"))
+          && unit.equals(String.valueOf(id.get("unit")))
           && name.equals(id.get("name"))
           && !id.containsKey("ord")) {
-        if (entry != null) {
-          throw refused("ambiguous entry ", module, ".", name);
+        if (entry != null && entry != e.getValue()) {
+          throw refused("ambiguous entry ", module, ".", name, " in unit ", unit);
         }
         entry = e.getValue();
       }
@@ -1478,14 +1798,33 @@ public final class Linker {
         && rootId.get("module") instanceof String rMod
         && rootId.get("name") instanceof String rName
         && rootId.get("ns") instanceof String rNs) {
-      Binding indexed =
-          rootIndex.get(new RootKey(declaringModule, rEnt, rUnit, rMod, rName, rNs));
-      if (indexed != null) {
-        return indexed;
+      if (isQualified(declaringModule)) {
+        Binding indexed =
+            rootIndex.get(new RootKey(declaringModule, rEnt, rUnit, rMod, rName, rNs));
+        if (indexed != null) {
+          return indexed;
+        }
+      } else {
+        // Bare declaring name: probe every unit carrying it; the root
+        // identity's own unit (rUnit) selects the exact declaring
+        // manifest, so simultaneous same-name units never cross-match.
+        for (String parsed : manifests.keySet()) {
+          if (moduleName(parsed).equals(declaringModule)) {
+            Binding indexed =
+                rootIndex.get(new RootKey(parsed, rEnt, rUnit, rMod, rName, rNs));
+            if (indexed != null) {
+              return indexed;
+            }
+          }
+        }
       }
     }
     for (Map.Entry<String, Binding> e : bindings.entrySet()) {
-      if (!e.getValue().module().equals(declaringModule)) {
+      if (isQualified(declaringModule)) {
+        if (!e.getValue().module().equals(declaringModule)) {
+          continue;
+        }
+      } else if (!moduleName(e.getValue().module()).equals(declaringModule)) {
         continue;
       }
       Map<String, Object> id = Json.obj(e.getValue().entry().get("id"), "id");
@@ -1570,28 +1909,54 @@ public final class Linker {
     exceptionRendererInfo = null;
   }
 
-  /** Link the program whose entry is {@code module.name} and return the entry Info. */
+  /**
+   * Link the program whose entry is {@code module.name} and return the entry Info.
+   * The bare module name resolves only when exactly one unit exports the
+   * entry; simultaneous same-name units refuse ambiguous — use
+   * {@link #link(String, String, String, String, int, List, List)}.
+   */
   public Info link(String module, String name, int arity, List<String> argReps, List<String> resultReps)
       throws Refused, Loader.Rejected, Json.Refused {
-    clearFastContext();
     Binding entry = findEntry(module, name);
     if (entry == null) {
       throw refused("no exported binding ", module, ".", name);
     }
+    return linkResolved(entry, module, name, arity, argReps, resultReps);
+  }
+
+  /**
+   * Link the program whose entry is {@code unit.module.name} from the exact
+   * unit (explicit disambiguation for simultaneous same-name modules, see
+   * Note [Exact Unit-Module Link Identity]) and return the entry Info.
+   * An entry absent from that unit is absent, never another unit's binding.
+   */
+  public Info link(String unit, String module, String name, int arity, List<String> argReps, List<String> resultReps)
+      throws Refused, Loader.Rejected, Json.Refused {
+    Binding entry = findEntry(unit, module, name);
+    if (entry == null) {
+      throw refused("no exported binding ", unit, ".", module, ".", name);
+    }
+    return linkResolved(entry, module, name, arity, argReps, resultReps);
+  }
+
+  /** Shared body of the bare and explicit-unit {@link #link} forms: the entry binding is already exactly resolved. */
+  private Info linkResolved(Binding entry, String module, String name, int arity, List<String> argReps, List<String> resultReps)
+      throws Refused, Loader.Rejected, Json.Refused {
+    clearFastContext();
     String entryKey = key(entry.entry().get("id"));
     reach(entryKey);
     checkEntryShape(entry, module, name, arity, argReps, resultReps);
     // Scoped exception-renderer root (see Note [Scoped Exception Renderer
     // Root]): present bindings join this plan/session; absence skips.
-    List<String> starts = new ArrayList<>(List.of(module));
+    List<String> starts = new ArrayList<>(List.of(entry.module()));
     Binding renderer = reachExceptionRenderer(starts, null);
     Map<String, Object> e = entry.entry();
     planStarts(starts);
     // W15-4: scope the eager set after planning (no-op when lazy is off).
     if (renderer == null) {
-      beginLazyScope(List.of(module));
+      beginLazyScope(List.of(entry.module()));
     } else {
-      beginLazyScope(List.of(module, renderer.module()));
+      beginLazyScope(List.of(entry.module(), renderer.module()));
     }
     // W15-FIX3: drop any prior linker's demand hooks before opening
     // this link's CAF stage (mirrors the per-new-link foreign-export
@@ -1600,7 +1965,7 @@ public final class Linker {
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
-      entryCode = instance(module);
+      entryCode = instance(entry.module());
       fillCafs();
       CafRegistry.commitLinkStage();
     } catch (Throwable t) {
@@ -1758,7 +2123,7 @@ public final class Linker {
     }
     Code code = instances.get(b.module());
     if (code == null) {
-      if (lazyEager != null && deferredShards().contains(b.module())) {
+      if (lazyEager != null && deferredQualified().contains(b.module())) {
         exceptionRendererInfo = null;
         return;
       }
@@ -1774,7 +2139,7 @@ public final class Linker {
       return;
     }
     for (FastExtraLink e : fastExtras) {
-      if (EXCEPTION_RENDERER_MODULE.equals(e.module())
+      if (EXCEPTION_RENDERER_MODULE.equals(moduleName(e.module()))
           && EXCEPTION_RENDERER_NAME.equals(e.name())
           && "function".equals(e.kind())) {
         Code code = instances.get(e.module());
@@ -1826,7 +2191,7 @@ public final class Linker {
       return false;
     }
     for (FastExtraLink e : fastExtras) {
-      if (EXCEPTION_RENDERER_MODULE.equals(e.module())
+      if (EXCEPTION_RENDERER_MODULE.equals(moduleName(e.module()))
           && EXCEPTION_RENDERER_NAME.equals(e.name())
           && "function".equals(e.kind())) {
         return true;
@@ -2062,7 +2427,9 @@ public final class Linker {
       // owners; their arity checks already ran here.
       Code code = fastPlanActive && !fastTable.isEmpty()
           ? (d.owner < 0 || d.owner >= fastCode.length ? null : fastCode[d.owner])
-          : instances.get(owner);
+          : instances.get(d.owner >= 0 && d.owner < fastPlans.length && fastPlans[d.owner] != null
+              ? qmidForModulePrefix(fastPlans[d.owner].modulePrefix(), owner)
+              : owner);
       if (code == null) {
         if (fastPlanActive && !fastTable.isEmpty()) {
           continue;
@@ -2154,7 +2521,7 @@ public final class Linker {
     if (auxMaterializeFailure != null) {
       return true;
     }
-    Set<String> deferred = deferredShards();
+    Set<String> deferred = deferredQualified();
     if (!deferred.isEmpty()) {
       for (Binding b : bindings.values()) {
         if (deferred.contains(b.module()) && isForeignExportExtra(b)) {
@@ -2394,7 +2761,7 @@ public final class Linker {
     }
     Map<String, Object> e = entry.entry();
     List<String> starts = new ArrayList<>();
-    starts.add(module);
+    starts.add(entry.module());
     if (second != null) {
       starts.add(second.module());
     }
@@ -2403,7 +2770,7 @@ public final class Linker {
     planStarts(starts);
     // W15-4: eager = entry closure plus the returned secondary root's
     // closure (no-op when lazy is off).
-    List<String> seeds = new ArrayList<>(List.of(module));
+    List<String> seeds = new ArrayList<>(List.of(entry.module()));
     if (second != null) {
       seeds.add(second.module());
     }
@@ -2418,7 +2785,7 @@ public final class Linker {
     Code entryCode;
     CafRegistry.beginLinkStage();
     try {
-      entryCode = instance(module);
+      entryCode = instance(entry.module());
       fillCafs();
       registerAuxExtras(extraExc);
       CafRegistry.commitLinkStage();
@@ -2461,7 +2828,7 @@ public final class Linker {
       reach(key(second.entry().get("id")));
     }
     List<String> starts = new ArrayList<>();
-    starts.add(module);
+    starts.add(entry.module());
     if (second != null) {
       starts.add(second.module());
     }
@@ -2707,8 +3074,11 @@ public final class Linker {
     fastPlanActive = true;
     String entryModule;
     String secondModule;
-    entryModule = wired.moduleAt(plan.entryModule);
-    secondModule = plan.secondModule == -1 ? null : wired.moduleAt(plan.secondModule);
+    entryModule = qmidForModulePrefix(
+        plan.modules.get(plan.entryModule).modulePrefix, wired.moduleAt(plan.entryModule));
+    secondModule = plan.secondModule == -1 ? null
+        : qmidForModulePrefix(
+            plan.modules.get(plan.secondModule).modulePrefix, wired.moduleAt(plan.secondModule));
     // The validating link recorded this same context for a later emit;
     // a fast link re-records it so emit-after-fast stays exact.
     fastRootDeclaringModule = declaringModule;
@@ -2735,9 +3105,13 @@ public final class Linker {
     // Scoped exception-renderer root (see Note [Scoped Exception Renderer
     // Root]): when the recorded extras carry it, its module joins the
     // eager closure exactly like the validating path's seed.
-    if (fastRendererExtraPresent() && fastIndexOf.containsKey(EXCEPTION_RENDERER_MODULE)
-        && !seeds.contains(EXCEPTION_RENDERER_MODULE)) {
-      seeds.add(EXCEPTION_RENDERER_MODULE);
+    if (fastRendererExtraPresent() && fastIndexOf.containsKey(EXCEPTION_RENDERER_MODULE)) {
+      String rendererQualified = qmidForModulePrefix(
+          plan.modules.get(fastIndexOf.get(EXCEPTION_RENDERER_MODULE)).modulePrefix,
+          EXCEPTION_RENDERER_MODULE);
+      if (!seeds.contains(rendererQualified)) {
+        seeds.add(rendererQualified);
+      }
     }
     // Wave 33D: the fast link always scopes lazy (no flag): every row
     // is already digest-verified above, and only the entry closure's
@@ -2838,28 +3212,56 @@ public final class Linker {
           && !row.className.startsWith(fast.modulePrefix + "$")) {
         throw refused("wired-image: fast plan mismatch for module ", module);
       }
-      if (bootParentForTests == null && matchesTrustedSharedBoot(module, row)) {
-        verifiedShards.add(module);
-        bootVerified.add(module);
-        trustedSharedBoot.add(module);
+      // Exact (unit, module) identity from the row's class prefix (the
+      // wired table itself is bare-name keyed and cannot represent
+      // simultaneous same-name units; a second unit's manifest for this
+      // bare name refuses the fast replay fail-closed below).
+      String qualified = qmidForModulePrefix(fast.modulePrefix, module);
+      if (bootParentForTests == null && matchesTrustedSharedBoot(qualified, row)) {
+        verifiedShards.add(qualified);
+        bootVerified.add(qualified);
+        trustedSharedBoot.add(qualified);
         continue;
       }
-      if (lazyJar != null && !linkJsonByModule.containsKey(module)) {
-        List<String> candidates = manifestCandidates.get(module);
+      if (lazyJar != null && !linkJsonByModule.containsKey(qualified)) {
+        List<String> candidates = manifestCandidates.get(qualified);
         if (candidates == null || candidates.isEmpty()) {
           throw refused("no manifest for module ", module);
         }
-        if (candidates.size() > 1) {
-          throw refused(candidates.get(0), ": duplicate manifest for module ", module);
+        for (String other : manifestCandidates.keySet()) {
+          if (!other.equals(qualified) && moduleName(other).equals(module)) {
+            throw refused(candidates.get(0), ": duplicate manifest for module ", module,
+                " of unit ", unitName(other), " shadows the wired unit ", unitName(qualified));
+          }
         }
-        // Ingest through the validating path (format/version-3/ABI gate,
-        // forwarded-row shape checks, binding indexing) rather than
-        // fetching unparsed bytes: with the manifest registered,
-        // verifyClassBytes below also forces the GhcForwarders proof
-        // against the digest-verified class bytes.
-        fetchManifest(candidates.get(0));
+        if (candidates.size() > 1) {
+          throw refused(candidates.get(0), ": duplicate manifest for module ", module, " of unit ", unitName(qualified));
+        }
+        // Digest before decode: fetch the raw manifest bytes and check
+        // them against the wired row FIRST, so a tampered manifest
+        // refuses as Loader.Rejected ("manifest digest mismatch", the
+        // typed verdict the validating wired path gives) instead of
+        // surfacing as a Json.Refused parse error from ingest. Only
+        // digest-verified bytes enter the validating ingest below
+        // (format/version-3/ABI gate, forwarded-row shape checks,
+        // binding indexing); with the manifest registered,
+        // verifyClassBytes also forces the GhcForwarders proof against
+        // the digest-verified class bytes.
+        byte[] rawManifest;
+        try {
+          rawManifest = lazyJar.fetch(candidates.get(0));
+        } catch (java.io.IOException e) {
+          throw jsonRefused(candidates.get(0), ": cannot read manifest: ", e.getMessage());
+        }
+        if (!java.security.MessageDigest.isEqual(
+            WiredImage.sha256(rawManifest), row.linkJsonSha)) {
+          throw rejected("wired-image: manifest digest mismatch for module ", qualified);
+        }
+        if (fetchedManifests.add(candidates.get(0))) {
+          ingestFetchedManifest(candidates.get(0), rawManifest);
+        }
       }
-      verifyClassBytes(module, row.className, fast.modulePrefix);
+      verifyClassBytes(qualified, row.className, fast.modulePrefix);
     }
   }
 
@@ -2980,6 +3382,12 @@ public final class Linker {
     }
   }
 
+  /** Bounds-checked qualified identity for one wired table index (corrupt indices refuse, never fault). */
+  private String fastQmidAt(WiredImage.FastPlan plan, int idx) throws Refused {
+    String bare = wired.moduleAt(idx);
+    return qmidForModulePrefix(plan.modules.get(idx).modulePrefix, bare);
+  }
+
   /**
    * Wave 35D v2: rebuild the complete link state from a verified fast
    * plan — constructors (published exactly like the validating link),
@@ -2997,8 +3405,15 @@ public final class Linker {
     // below once the module loop has validated every entry).
     fastTable = List.copyOf(table);
     fastIndexOf.clear();
+    // Both the bare table name and its qualified (unit, module)
+    // identity resolve here (see Note [Exact Unit-Module Link
+    // Identity]): every other fast-table reader may hold either form.
+    List<String> qByIndex = new ArrayList<>(table.size());
     for (int i = 0; i < table.size(); i++) {
+      String q = qmidForModulePrefix(plan.modules.get(i).modulePrefix, table.get(i));
+      qByIndex.add(q);
       fastIndexOf.put(table.get(i), i);
+      fastIndexOf.put(q, i);
     }
     fastImportDepIdx = new int[table.size()][];
     for (int i = 0; i < table.size(); i++) {
@@ -3027,7 +3442,7 @@ public final class Linker {
       }
       List<StaticArg> resolved = new ArrayList<>(d.args.size());
       for (WiredImage.FastArg a : d.args) {
-        resolved.add(fastStaticArg(a, table));
+        resolved.add(fastStaticArg(a, qByIndex));
       }
       if (staticPlans.put(d.staticKey, new StaticPlan(info, List.copyOf(resolved), d.conKey))
           != null) {
@@ -3055,7 +3470,7 @@ public final class Linker {
       List<CafFill> cafFills = new ArrayList<>(fast.cafFills.size());
       for (WiredImage.FastFill f : fast.cafFills) {
         checkFastSlot(module, fast.statics.size(), f.slot, "fill");
-        cafFills.add(new CafFill(f.slot, wired.moduleAt(f.owner), f.key, f.label, f.shape));
+        cafFills.add(new CafFill(f.slot, fastQmidAt(plan, f.owner), f.key, f.label, f.shape));
       }
       List<OwnCaf> ownCafs = new ArrayList<>(fast.ownCafs.size());
       for (WiredImage.FastFill f : fast.ownCafs) {
@@ -3066,13 +3481,13 @@ public final class Linker {
       for (WiredImage.FastFill f : fast.closureFunctions) {
         checkFastSlot(module, fast.statics.size(), f.slot, "fill");
         closureFunctions.add(
-            new ClosureFunctionFill(f.slot, wired.moduleAt(f.owner), f.key, f.label, f.shape));
+            new ClosureFunctionFill(f.slot, fastQmidAt(plan, f.owner), f.key, f.label, f.shape));
       }
       List<ClosureCafFill> closureCafs = new ArrayList<>(fast.closureCafs.size());
       for (WiredImage.FastFill f : fast.closureCafs) {
         checkFastSlot(module, fast.statics.size(), f.slot, "fill");
         closureCafs.add(
-            new ClosureCafFill(f.slot, wired.moduleAt(f.owner), f.key, f.label, f.shape));
+            new ClosureCafFill(f.slot, fastQmidAt(plan, f.owner), f.key, f.label, f.shape));
       }
       // Wave 33H: v4 images carry no static owners (superseded by the
       // derived static-use homes below), so skip the resolve/sort/copy
@@ -3084,7 +3499,7 @@ public final class Linker {
       } else {
         List<String> resolved = new ArrayList<>(fast.staticOwners.size());
         for (int owner : fast.staticOwners) {
-          resolved.add(wired.moduleAt(owner));
+          resolved.add(fastQmidAt(plan, owner));
         }
         resolved.sort(null);
         owners = List.copyOf(resolved);
@@ -3100,7 +3515,7 @@ public final class Linker {
       int[] importLabels = new int[row.importTargets.length];
       for (int j = 0; j < importModules.length; j++) {
         int target = row.importTargets[j];
-        importModules[j] = target == -1 ? null : wired.moduleAt(target);
+        importModules[j] = target == -1 ? null : fastQmidAt(plan, target);
         importLabels[j] = row.importLabels[j];
       }
       Info[] cons = new Info[fast.constructors.size()];
@@ -3113,7 +3528,7 @@ public final class Linker {
         LinkerCondyBootstrap.publishInfo(fast.constructors.get(c).conKey, info);
         BigNatOps.noteConstructorInfo(info);
       }
-      plans.put(module, new Plan(row.className, fast.modulePrefix, importModules, importLabels,
+      plans.put(qByIndex.get(i), new Plan(row.className, fast.modulePrefix, importModules, importLabels,
           statics, cons, List.copyOf(cafFills), List.copyOf(ownCafs),
           List.copyOf(closureFunctions), List.copyOf(closureCafs), List.copyOf(owners)));
       // Wave 33E-P2: carry the v3 import shapes (null when the image
@@ -3133,7 +3548,7 @@ public final class Linker {
     for (int[] scc : plan.sccOrder) {
       List<String> members = new ArrayList<>(scc.length);
       for (int idx : scc) {
-        members.add(wired.moduleAt(idx));
+        members.add(fastQmidAt(plan, idx));
       }
       // Wave 33E-P2: integer SCC membership for SCC-closed eager/wave sets.
       fastSccMembers.add(scc.clone());
@@ -3153,7 +3568,7 @@ public final class Linker {
     for (WiredImage.FastSlotList list : plan.staticSlots) {
       List<Slot> slots = new ArrayList<>(list.slots.size());
       for (WiredImage.FastSlot s : list.slots) {
-        String ownerModule = wired.moduleAt(s.module);
+        String ownerModule = fastQmidAt(plan, s.module);
         Plan ownerPlan = plans.get(ownerModule);
         if (ownerPlan == null) {
           throw refused("wired-image: static slot owner ", ownerModule, " not planned");
@@ -3166,7 +3581,7 @@ public final class Linker {
       }
     }
     for (WiredImage.FastBuildGroup group : plan.buildOrder) {
-      String homeModule = group.home == -1 ? null : wired.moduleAt(group.home);
+      String homeModule = group.home == -1 ? null : fastQmidAt(plan, group.home);
       List<String> keys = new ArrayList<>(group.keys);
       // Every group member must have a recorded definition; a corrupt
       // image refuses here instead of faulting the fill.
@@ -3245,7 +3660,7 @@ public final class Linker {
     fastEager = new boolean[table.size()];
     fastFilled = new boolean[table.size()];
     for (int i = 0; i < table.size(); i++) {
-      String module = table.get(i);
+      String module = qByIndex.get(i);
       Integer scc = sccOf.get(module);
       if (scc == null) {
         throw refused("wired-image: SCC member ", module, " not planned");
@@ -3272,7 +3687,7 @@ public final class Linker {
         continue;
       }
       extras.add(new FastExtraLink(
-          wired.moduleAt(e.module), e.key, e.label, e.kind, e.name));
+          fastQmidAt(plan, e.module), e.key, e.label, e.kind, e.name));
     }
     return extras;
   }
@@ -3442,7 +3857,7 @@ public final class Linker {
       if (!(unit instanceof String u) || !(mod instanceof String m) || !(name instanceof String n)) {
         continue;
       }
-      if (!b.module().equals(m)) {
+      if (!moduleName(b.module()).equals(m) || !unitName(b.module()).equals(u)) {
         continue;
       }
       Object labelRaw = e.get("label");
@@ -3558,7 +3973,14 @@ public final class Linker {
         // module is not parsed yet (the validating outcome is identical —
         // a genuinely unknown constructor still refuses below).
         if (rm.get("module") instanceof String refModule) {
-          ensureManifestParsed(refModule);
+          // Exact (unit, module) fetch: the ref identity carries its unit,
+          // so a simultaneous same-name module in another unit is parsed
+          // independently (see Note [Exact Unit-Module Link Identity]).
+          if (rm.get("unit") instanceof String refUnit) {
+            ensureManifestParsed(qmid(refUnit, refModule));
+          } else {
+            ensureManifestParsed(refModule);
+          }
         }
         if ("constructor".equals(rm.get("entity"))) {
           if (!constructors.containsKey(rk)) {
@@ -3605,7 +4027,11 @@ public final class Linker {
     Set<String> onStack = new HashSet<>(64);
     int[] nextIndex = {0};
     Deque<ModuleFrame> stack = new ArrayDeque<>();
-    for (String start : starts) {
+    for (String rawStart : starts) {
+      // Starts are qualified identities; a bare start resolves to its
+      // unique unit or refuses ambiguous (absent stays absent for visit).
+      String resolved = resolveBareModule(rawStart);
+      String start = resolved == null ? rawStart : resolved;
       if (index.containsKey(start)) {
         continue;
       }
@@ -3776,10 +4202,16 @@ public final class Linker {
       BigNatOps.noteConstructorInfo(cons[c]);
     }
     String unit = Json.str(m.get("unit"), "unit");
+    // Exact owner check: the manifest fetched under this qualified
+    // identity must declare that same unit and module (a manifest whose
+    // declared identity disagrees is corrupt, never a silent substitute).
+    if (isQualified(module) && (!unit.equals(unitName(module)) || !moduleName(module).equals(Json.str(m.get("module"), "module")))) {
+      throw refused(module, ": manifest identity mismatch: declared unit ", unit, " module ", m.get("module"));
+    }
     String className = Json.str(m.get("class"), "class");
     final String modulePrefix;
     try {
-      modulePrefix = modulePrefix(unit, module);
+      modulePrefix = modulePrefix(unit, moduleName(module));
     } catch (IllegalArgumentException e) {
       throw refused(module, ": ", e.getMessage());
     }
@@ -4020,7 +4452,7 @@ public final class Linker {
    * observes the same state.
    */
   private void defineModuleAt(int idx) throws Loader.Rejected {
-    String module = fastTable.get(idx);
+    String module = qmidForModulePrefix(fastPlans[idx].modulePrefix(), fastTable.get(idx));
     if (fastCode[idx] != null) {
       return;
     }
@@ -4368,7 +4800,7 @@ public final class Linker {
       throw refused(context, " names CAF ", prettyKey(key), " which recorded a "
 , infoKindName(shape.kind), " shape, not a THUNK");
     }
-    String rk = cafKey(ownerModule, key);
+    String rk = exactCafKey(ownerModule, key);
     Object resident = CafRegistry.lookup(rk);
     if (resident != null) {
       return resident;
@@ -4511,7 +4943,7 @@ public final class Linker {
     for (Map.Entry<String, List<Slot>> e : staticSlots.entrySet()) {
       boolean used = false;
       for (Slot s : e.getValue()) {
-        if (s.module().equals(user)) {
+        if (moduleName(s.module()).equals(user)) {
           used = true;
           break;
         }
@@ -4562,7 +4994,7 @@ public final class Linker {
     if (info.kind != Abi.THUNK) {
       throw refused(context, " labels a ", infoKindName(info.kind), " info, not a THUNK");
     }
-    String rk = cafKey(owner, key);
+    String rk = exactCafKey(owner, key);
     Object resident = CafRegistry.lookup(rk);
     if (resident == null) {
       resident = CafRegistry.RUNTIME.putIfAbsent(rk, Thunk.cafThunk(info));
@@ -4580,7 +5012,11 @@ public final class Linker {
 
   /** Modules whose bytes resolved through the pre-verified parent (snapshot for checks). */
   public Set<String> bootVerifiedModules() {
-    return new LinkedHashSet<>(bootVerified);
+    Set<String> bare = new LinkedHashSet<>();
+    for (String q : bootVerified) {
+      bare.add(moduleName(q));
+    }
+    return bare;
   }
 
   /**
@@ -4695,7 +5131,7 @@ public final class Linker {
     if (wired == null) {
       return false;
     }
-    return matchesTrustedSharedBoot(row.className, row, wired.linkJsonPath(module));
+    return matchesTrustedSharedBoot(row.className, row, wired.linkJsonPath(moduleName(module)));
   }
 
   /** Whether this link carries a parsed wired image. */
@@ -4720,7 +5156,7 @@ public final class Linker {
     @SuppressWarnings("unchecked")
     Map<String, Object> rootId =
         new java.util.LinkedHashMap<>((Map<String, Object>) entry.entry().get("id"));
-    return linkRoot(rootId, entry.module(), 1, List.of(), List.of("lifted"));
+    return linkRoot(rootId, moduleName(entry.module()), 1, List.of(), List.of("lifted"));
   }
 
   /**
@@ -4728,7 +5164,11 @@ public final class Linker {
    * fast path inflates zero {@code .link.json} for shared-boot modules).
    */
   Set<String> parsedManifestModules() {
-    return new HashSet<>(manifests.keySet());
+    Set<String> bare = new HashSet<>();
+    for (String q : manifests.keySet()) {
+      bare.add(moduleName(q));
+    }
+    return bare;
   }
 
   /**
@@ -4737,7 +5177,11 @@ public final class Linker {
    * Leyden table never appear here).
    */
   Set<String> linkJsonFetchedModules() {
-    return new HashSet<>(linkJsonByModule.keySet());
+    Set<String> bare = new HashSet<>();
+    for (String q : linkJsonByModule.keySet()) {
+      bare.add(moduleName(q));
+    }
+    return bare;
   }
 
   /**
@@ -4817,7 +5261,7 @@ public final class Linker {
     }
     byte[] linkJson = linkJsonByModule.get(module);
     if (wired != null) {
-      WiredImage.Row row = wired.row(module);
+      WiredImage.Row row = wired.row(moduleName(module));
       if (row == null) {
         throw refused("wired-image: module ", module, " is not in the wired image");
       }
@@ -4877,7 +5321,7 @@ public final class Linker {
   /** Digest pre-check of one module's exact bytes against its wired row (before {@link Loader#check}). */
   private void verifyWiredRow(String module, byte[] classBytes, byte[] linkJson)
       throws Loader.Rejected {
-    WiredImage.Row row = wired.row(module);
+    WiredImage.Row row = wired.row(moduleName(module));
     if (row == null) {
       throw rejected("wired-image: module ", module, " is not in the wired image");
     }
@@ -4894,7 +5338,7 @@ public final class Linker {
   /** Cross-check the manifest-resolved imports against the wired integer wiring. */
   private void checkWiredImports(String module, String[] importModules, int[] importLabels)
       throws Loader.Rejected {
-    WiredImage.Row row = wired.row(module);
+    WiredImage.Row row = wired.row(moduleName(module));
     if (row == null) {
       throw rejected("wired-image: module ", module, " is not in the wired image");
     }
@@ -4907,7 +5351,7 @@ public final class Linker {
       if (importModules[j] == null) {
         expected = -1;
       } else {
-        expected = wired.indexOf(importModules[j]);
+        expected = wired.indexOf(moduleName(importModules[j]));
         if (expected < 0) {
           throw rejected(
               "wired-image: import ", importModules[j], " of ", module, " not in image table");
@@ -5074,7 +5518,7 @@ public final class Linker {
    * Loader} path); a receipt mismatch on present bytes refuses loudly.
    */
   private Class<?> bootClassIfLoaded(String module, Plan p) throws Loader.Rejected {
-    WiredImage.Row row = wired.row(module);
+    WiredImage.Row row = wired.row(moduleName(module));
     if (row == null || !row.className.equals(p.className())) {
       return null;
     }
@@ -5157,9 +5601,17 @@ public final class Linker {
     }
     List<String> table = new ArrayList<>(plans.keySet());
     table.sort(null);
+    // The wired table is bare-module keyed (no new schema): two planned
+    // units sharing one bare module cannot be represented, so emission
+    // refuses fail-closed instead of writing a corrupt table. The
+    // validating link that produced this state already succeeded.
     Map<String, Integer> index = new HashMap<>();
     for (int i = 0; i < table.size(); i++) {
-      index.put(table.get(i), i);
+      String bare = moduleName(table.get(i));
+      if (index.putIfAbsent(bare, i) != null) {
+        throw refused("wired-image: module ", bare,
+            " is planned from multiple units; the wired image cannot represent it");
+      }
     }
     List<WiredImage.Row> rows = new ArrayList<>(table.size());
     Map<String, String> paths = new HashMap<>();
@@ -5174,14 +5626,14 @@ public final class Linker {
       if (entryPath == null) {
         throw refused("wired-image: missing manifest path for module ", module);
       }
-      paths.put(module, entryPath);
+      paths.put(moduleName(module), entryPath);
       int[] targets = new int[plan.importModules().length];
       for (int j = 0; j < targets.length; j++) {
         String dep = plan.importModules()[j];
         if (dep == null) {
           targets[j] = -1;
         } else {
-          Integer at = index.get(dep);
+          Integer at = index.get(moduleName(dep));
           if (at == null) {
             throw refused("wired-image: import ", dep, " of ", module, " not planned");
           }
@@ -5225,7 +5677,7 @@ public final class Linker {
         shapes.add(new WiredImage.ImportShape(entry.name, entry.kind, entry.wordArgs,
             entry.refArgs, entry.formalArity, entry.wordSlots, entry.refSlots));
       }
-      rows.add(new WiredImage.Row(module, plan.className(), WiredImage.sha256(classBytes),
+      rows.add(new WiredImage.Row(moduleName(module), plan.className(), WiredImage.sha256(classBytes),
           WiredImage.sha256(linkJson), targets, plan.importLabels().clone(), shapes,
           suffixes, shas));
     }
@@ -5262,7 +5714,7 @@ public final class Linker {
     }
     List<WiredImage.FastExtra> extras = new ArrayList<>(fastExtras.size());
     for (FastExtraLink extra : fastExtras) {
-      Integer at = index.get(extra.module());
+      Integer at = index.get(moduleName(extra.module()));
       if (at == null) {
         throw refused("wired-image: extra owner ", extra.module(), " not planned");
       }
@@ -5304,7 +5756,7 @@ public final class Linker {
       // static itself is built from another module's group. The cold
       // fork mirrors the validating link's lazy skip (unmaterialized
       // home builds nothing); -1 records the unplanned home exactly.
-      Integer homeIndex = index.get(home.module());
+      Integer homeIndex = index.get(moduleName(home.module()));
       List<String> keys = new ArrayList<>(group);
       keys.sort(null);
       groups.add(new WiredImage.FastBuildGroup(homeIndex == null ? -1 : homeIndex, keys));
@@ -5314,7 +5766,7 @@ public final class Linker {
       List<String> scc = this.sccOrder.get(i);
       int[] order = new int[scc.size()];
       for (int j = 0; j < order.length; j++) {
-        Integer at = index.get(scc.get(j));
+        Integer at = index.get(moduleName(scc.get(j)));
         if (at == null) {
           throw refused("wired-image: SCC member ", scc.get(j), " not planned");
         }
@@ -5336,7 +5788,7 @@ public final class Linker {
   /** Resolve a planned module to its table index (fail-closed internal check). */
   private static int requireTableIndex(Map<String, Integer> index, String module, String what)
       throws Refused {
-    Integer at = index.get(module);
+    Integer at = index.get(moduleName(module));
     if (at == null) {
       throw refused("wired-image: ", what, " module ", module, " not planned");
     }
@@ -5377,7 +5829,7 @@ public final class Linker {
       if (!(unit instanceof String u) || !(mod instanceof String m) || !(name instanceof String n)) {
         continue;
       }
-      if (!b.module().equals(m)) {
+      if (!moduleName(b.module()).equals(m) || !unitName(b.module()).equals(u)) {
         continue;
       }
       Object labelRaw = e.get("label");
@@ -5701,7 +6153,7 @@ public final class Linker {
     Set<String> eager = new HashSet<>();
     for (int i = 0; i < fastTable.size(); i++) {
       if (eagerBits[i]) {
-        eager.add(fastTable.get(i));
+        eager.add(qmidForModulePrefix(fastPlans[i].modulePrefix(), fastTable.get(i)));
       }
     }
     lazyEager = eager;
@@ -5772,7 +6224,7 @@ public final class Linker {
       throw refused("lazy wave: ", targetModule, " requested outside a committed link");
     }
     boolean[] wave = computeWave(target);
-    int before = definedShards.size();
+    int before = instances.size();
     inLinkWave = true;
     // Wave 33G: same-wave imports resolve directly in the fill with zero
     // proxy; deferred ones install exact proxies (intra-SCC included).
@@ -5820,7 +6272,7 @@ public final class Linker {
       inLinkWave = false;
     }
     CafBootstrap.flushPendingSeals();
-    return definedShards.size() - before;
+    return instances.size() - before;
   }
 
   /**
@@ -6084,7 +6536,7 @@ public final class Linker {
     }
     // No-op fast path: nothing deferred and no stashed auxiliaries (this
     // covers eager links and lazy links whose entry closure was everything).
-    Set<String> deferred = deferredShards();
+    Set<String> deferred = deferredQualified();
     List<Binding> pending = new ArrayList<>(pendingAuxExtras);
     List<FastExtraLink> pendingFast = new ArrayList<>(pendingFastExtras);
     if (deferred.isEmpty() && pending.isEmpty() && pendingFast.isEmpty()) {
@@ -6193,7 +6645,7 @@ public final class Linker {
     if (auxMaterializeFailure != null) {
       rethrowLatchedAuxFailure();
     }
-    Set<String> deferred = deferredShards();
+    Set<String> deferred = deferredQualified();
     if (deferred.isEmpty() && pendingAuxExtras.isEmpty() && pendingFastExtras.isEmpty()) {
       return 0;
     }
@@ -6379,7 +6831,7 @@ public final class Linker {
           // is pure overhead — skip it.
           continue;
         }
-        fillOneModule(fastTable.get(idx), fastPlans[idx], fastSccOf[idx], fastImportTables[idx]);
+        fillOneModule(qmidForModulePrefix(fastPlans[idx].modulePrefix(), fastTable.get(idx)), fastPlans[idx], fastSccOf[idx], fastImportTables[idx]);
         if (idx < fastFilled.length) {
           fastFilled[idx] = true;
         }
@@ -6667,7 +7119,61 @@ public final class Linker {
 
   /** The CAF registry key: the defining module plus the static key, exactly the bytes the constructor emits. */
   static String cafKey(String module, String key) {
-    return module + "." + key;
+    // Guest bytes are bare module + "." + symbol (CafBootstrap): strip the
+    // internal unit qualifier so registry keys stay byte-identical.
+    return moduleName(module) + "." + key;
+  }
+
+  /**
+   * Exact-owner CAF registry key (unit-less alias refusal): {@link
+   * #cafKey} is byte-identical to the guest CafBootstrap key, so the
+   * owner unit reaches the registry only through the unit embedded in
+   * the rendered binding key. When that key carries no unit (or a unit
+   * other than the owner's) AND another unit carries the same bare
+   * module in this link, two owners would share one registry key and
+   * {@code putIfAbsent} would silently return the first unit's cell.
+   * The existing guest ABI cannot represent the distinction (its key
+   * is module + rendered symbol), so the ambiguous alias refuses
+   * fail-closed instead of widening the ABI; single-unit unit-less
+   * links and unit-carrying keys keep their exact legacy key.
+   */
+  private String exactCafKey(String ownerModule, String key) throws Refused {
+    if (key == null) {
+      return cafKey(ownerModule, key);
+    }
+    String embeddedUnit = null;
+    try {
+      Object parsed = Json.parse(key.getBytes(StandardCharsets.UTF_8), Json.MAX_MANIFEST_DEPTH);
+      if (parsed instanceof Map<?, ?> idMap && idMap.get("unit") instanceof String u) {
+        embeddedUnit = u;
+      }
+    } catch (Json.Refused | RuntimeException unparseable) {
+      embeddedUnit = null;
+    }
+    String ownerUnit = unitName(ownerModule);
+    if (embeddedUnit == null || !embeddedUnit.equals(ownerUnit)) {
+      for (String q : plans.keySet()) {
+        if (!q.equals(ownerModule)
+            && moduleName(q).equals(moduleName(ownerModule))
+            && !unitName(q).equals(ownerUnit)) {
+          throw refused("CAF ", prettyKey(key), " in module ", ownerModule,
+              " carries no exact unit identity but module ", moduleName(ownerModule),
+              " is also carried by unit ", unitName(q),
+              "; refusing ambiguous unit-less CAF alias");
+        }
+      }
+      for (String q : manifests.keySet()) {
+        if (!q.equals(ownerModule)
+            && moduleName(q).equals(moduleName(ownerModule))
+            && !unitName(q).equals(ownerUnit)) {
+          throw refused("CAF ", prettyKey(key), " in module ", ownerModule,
+              " carries no exact unit identity but module ", moduleName(ownerModule),
+              " is also carried by unit ", unitName(q),
+              "; refusing ambiguous unit-less CAF alias");
+        }
+      }
+    }
+    return cafKey(ownerModule, key);
   }
 
   /**
@@ -6686,7 +7192,7 @@ public final class Linker {
     }
     // OPT-14: reuse the resident cell when present so repeated slots for
     // the same CAF key never allocate a distinct thunk per fill.
-    String rk = cafKey(ownerModule, key);
+    String rk = exactCafKey(ownerModule, key);
     Object resident = CafRegistry.lookup(rk);
     if (resident != null) {
       return resident;
@@ -6706,7 +7212,7 @@ public final class Linker {
     }
     // OPT-14: reuse the resident cell when present so repeated slots for
     // the same CAF key never allocate a distinct thunk per fill.
-    String rk = cafKey(ownerModule, key);
+    String rk = exactCafKey(ownerModule, key);
     Object resident = CafRegistry.lookup(rk);
     if (resident != null) {
       return resident;

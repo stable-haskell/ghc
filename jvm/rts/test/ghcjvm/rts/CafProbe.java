@@ -135,6 +135,11 @@ public final class CafProbe {
         Map<String, Object> m = Json.obj(Json.parse(e.getValue(), Json.MAX_MANIFEST_DEPTH), e.getKey());
         Code code = instances.get(m.get("module"));
         if (code == null) {
+          for (Map.Entry<String, Code> ie : instances.entrySet()) {
+            if (ie.getKey().startsWith(String.valueOf(m.get("module")) + "\u0000")) { code = ie.getValue(); break; }
+          }
+        }
+        if (code == null) {
           continue;
         }
         List<Object> statics = Json.arr(m.get("statics"), "statics");

@@ -124,6 +124,11 @@ public final class XsProbe {
       Map<String, Object> m = (Map<String, Object>) e.getValue();
       Code code = instances.get(e.getKey());
       if (code == null) {
+        for (Map.Entry<String, Code> ie : instances.entrySet()) {
+          if (ie.getKey().startsWith(e.getKey() + "\u0000")) { code = ie.getValue(); break; }
+        }
+      }
+      if (code == null) {
         continue;
       }
       List<Object> statics = Json.arr(m.get("statics"), "statics");

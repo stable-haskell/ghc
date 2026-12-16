@@ -78,7 +78,7 @@ public final class FastPlanFfiOff280Test {
   private static StubCode activateAndResolve(Linker lk, List<?> extras) throws Throwable {
     setField(lk, "fastExtras", new ArrayList<>(extras)); setField(lk, "fastPlanActive", Boolean.TRUE);
     StubCode stub = new StubCode(0, 1, 1);
-    mapField(lk, "instances").put(RMOD, stub);
+    mapField(lk, "instances").put(RMOD + "\u0000ghc-internal", stub);
     call(lk, "resolveExceptionRenderer", new Class<?>[0]);
     return stub;
   }
@@ -96,11 +96,11 @@ public final class FastPlanFfiOff280Test {
     StubCode stub = activateAndResolve(lk, holder[0]);
     req(lk.exceptionRenderer() == stub.info, "renderer unresolved before re-emit");
     Map<String, Object> emptyManifest = Map.of("constructors", List.of(), "statics", List.of());
-    mapField(lk, "manifests").put("Main", emptyManifest); mapField(lk, "manifests").put(RMOD, emptyManifest);
+    mapField(lk, "manifests").put("Main\u0000main", emptyManifest); mapField(lk, "manifests").put(RMOD + "\u0000ghc-internal", emptyManifest);
     mapField(lk, "classBytesByInternal").put("hs/main/Main", new byte[] {1}); mapField(lk, "classBytesByInternal").put("hs/ghc-internal/GHC/Internal/Exception/Type", new byte[] {2});
-    mapField(lk, "linkJsonByModule").put("Main", "{}".getBytes(StandardCharsets.UTF_8)); mapField(lk, "linkJsonByModule").put(RMOD, "{}".getBytes(StandardCharsets.UTF_8));
-    mapField(lk, "manifestEntryByModule").put("Main", "hs/main/Main.link.json"); mapField(lk, "manifestEntryByModule").put(RMOD, "hs/ghc-internal/GHC/Internal/Exception/Type.link.json");
-    setField(lk, "fastRootDeclaringModule", "Main"); setField(lk, "fastRootIdKey", "root-key"); setField(lk, "fastEntryModule", "Main"); setField(lk, "fastEntryKey", "entry-key"); setField(lk, "fastEntryLabel", Integer.valueOf(0)); setField(lk, "fastEntryArity", Integer.valueOf(1));
+    mapField(lk, "linkJsonByModule").put("Main\u0000main", "{}".getBytes(StandardCharsets.UTF_8)); mapField(lk, "linkJsonByModule").put(RMOD + "\u0000ghc-internal", "{}".getBytes(StandardCharsets.UTF_8));
+    mapField(lk, "manifestEntryByModule").put("Main\u0000main", "hs/main/Main.link.json"); mapField(lk, "manifestEntryByModule").put(RMOD + "\u0000ghc-internal", "hs/ghc-internal/GHC/Internal/Exception/Type.link.json");
+    setField(lk, "fastRootDeclaringModule", "Main"); setField(lk, "fastRootIdKey", "root-key"); setField(lk, "fastEntryModule", "Main\u0000main"); setField(lk, "fastEntryKey", "entry-key"); setField(lk, "fastEntryLabel", Integer.valueOf(0)); setField(lk, "fastEntryArity", Integer.valueOf(1));
     setField(lk, "fastEntryResultReps", List.of("lifted"));
     setField(lk, "fastSecondLabel", Integer.valueOf(-1));
     WiredImage.Image img = WiredImage.parse(lk.emitWiredImage());
