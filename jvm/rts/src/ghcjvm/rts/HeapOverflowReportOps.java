@@ -102,7 +102,10 @@ public final class HeapOverflowReportOps {
           // write (0, impossible for count > 0); stop silently.
           break;
         }
-        off += n;
+        // Clamp to the remaining count (parity with
+        // {@code StackOverflowReportOps}): a host reporting more than
+        // requested must not overshoot {@code off} past the buffer.
+        off += Math.min(n, (long) bytes.length - off);
       }
     } catch (Throwable ignored) {
       // Best-effort: the report must never throw, exit, or flush.

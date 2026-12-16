@@ -37,6 +37,13 @@ package ghcjvm.rts;
  * This leg NEVER exits: natively the Haskell caller exits 2 after the
  * report, and that division is preserved.
  *
+ * <p>INV-STACK-005: this leg is only the stderr report. The guest-visible
+ * async {@code StackOverflow} exception is the explicit-stack {@code
+ * HsException} raised by {@code Fiber}'s stack-limit fault; no JVM {@code
+ * StackOverflowError} is ever substituted for it, and this leg's carrier
+ * refusals are {@link IllegalStateException} only (never a host stack
+ * error).
+ *
  * <p>Pure-profile safe: bytes leave through the {@code FileChannel} path
  * ({@link DeviceWrite}), with no FFM, no platform selection, and no
  * charset API (the message is ASCII by construction).
