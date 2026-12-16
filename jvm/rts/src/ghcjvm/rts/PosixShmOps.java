@@ -181,7 +181,10 @@ public final class PosixShmOps {
     }
     for (long i = 1L; i < len; i++) {
       byte ch = mem.get(ValueLayout.JAVA_BYTE, off + i);
-      if (ch == (byte) '/' || ch < 0x20 || ch == 0x7f) {
+      // Unsigned comparison: Java bytes >= 0x80 are negative signed,
+      // so a signed `ch < 0x20` would misclassify every high byte
+      // (e.g. UTF-8 lead bytes) as a control byte.
+      if (ch == (byte) '/' || (ch & 0xff) < 0x20 || ch == 0x7f) {
         return false;
       }
     }
