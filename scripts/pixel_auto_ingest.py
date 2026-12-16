@@ -325,6 +325,15 @@ _SHARD_SUMMARY_PATTERNS = tuple(
     (key, re.compile(r"(\d+)\s+" + re.escape(suffix)))
     for key, suffix in _SHARD_SUMMARY_METRICS)
 
+# Note [Inline test-cases summary line]: runtests.py also emits
+# ``N test cases, of which M were skipped`` on ONE line.  The per-metric
+# fullmatches above match neither counter there, so a shard in that
+# form silently merged as 0 test cases / 0 skipped.  Match the combined
+# form first and credit both counters (never double-counted: the
+# per-metric loop is skipped for that line).
+_INLINE_CASES_RE = re.compile(
+    r"(\d+)\s+test cases, of which\s+(\d+)\s+were skipped")
+
 
 def merge_shard_summaries(shard_summary_paths: List[Path],
                           out_path: Path) -> bool:
@@ -351,13 +360,29 @@ def merge_shard_summaries(shard_summary_paths: List[Path],
             if dur > max_elapsed:
                 max_elapsed = dur
         matched_any = False
+        seen_keys = set()
         for ln in lines[start_idx + 2:]:
             s = ln.strip()
             if s.endswith(":"):
                 break
+            inline = _INLINE_CASES_RE.fullmatch(s)
+            if inline:
+                if seen_keys & {"test cases", "skipped"}:
+                    return False
+                seen_keys.update(("test cases", "skipped"))
+                totals["test cases"] += int(inline.group(1))
+                totals["skipped"] += int(inline.group(2))
+                matched_any = True
+                continue
             for key, pattern in _SHARD_SUMMARY_PATTERNS:
                 match = pattern.fullmatch(s)
                 if match:
+                    # A metric repeated within one shard summary is
+                    # corrupt evidence: fail closed (no output written)
+                    # rather than summing a fabricated double count.
+                    if key in seen_keys:
+                        return False
+                    seen_keys.add(key)
                     totals[key] += int(match.group(1))
                     matched_any = True
                     break
@@ -508,7 +533,12 @@ def summarize_junit(path: Path, way: Optional[str] = None) -> Dict[str, int]:
                 if "expected fail" in ftype or "fragile" in ftype:
                     outcome = "expected"
                     break
+                # First failure/error child wins, mirroring
+                # _testcase_outcome: without this break a later
+                # sibling (unexpected-pass/skipped) would overwrite
+                # a generic failure this tally already recorded.
                 outcome = "failed"
+                break
         tallies[outcome] += 1
     if tallies["testcases"] == 0:
         if way is not None and seen_ways:

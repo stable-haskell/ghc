@@ -1003,8 +1003,20 @@ def _junit_entries(path):
                 if "expected fail" in ftype or "fragile" in ftype:
                     outcome = "expected"
                     break
+                # First failure/error child wins, mirroring
+                # pixel_auto_ingest._testcase_outcome (see there).
                 outcome = "failed"
-        entries.append((name, outcome))
+                break
+        # Dedupe key mirrors pixel_auto_ingest.merge_shard_junits:
+        # (test, way) from ``name(<way>)``, else (name, classname).
+        # Deduping by bare name would collapse same-named entries
+        # recorded under different ways/classnames into one tally.
+        match = _re.match(r"^(?P<test>.+)\((?P<way>[^()]+)\)\s*$", name)
+        if match:
+            key = (match.group("test"), match.group("way"))
+        else:
+            key = (name, testcase.get("classname") or "normal")
+        entries.append((key, outcome))
     if not entries:
         raise StoreError("empty JUnit XML %s: zero testcases, refusing "
                          "triage tally" % (path,))
