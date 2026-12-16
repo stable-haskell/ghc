@@ -116,6 +116,11 @@ public final class VecCarrier {
             + (lanes == null ? "null" : Integer.toString(lanes.length)));
   }
 
+  /** Cold null-kind refusal for {@link #canonical} (never on a hot path). */
+  private static IllegalArgumentException canonicalFail() {
+    return new IllegalArgumentException("VecCarrier.canonical needs a kind");
+  }
+
   /** Cold refusal for {@link #of} (never on a hot path). */
   private static IllegalArgumentException ofFail(Kind kind) {
     throw new IllegalArgumentException(
@@ -139,6 +144,9 @@ public final class VecCarrier {
    * keep raw binary64. All arithmetic is exact; no float/double conversion.
    */
   public static long canonical(Kind kind, long raw) {
+    if (kind == null) {
+      throw canonicalFail();
+    }
     if (kind.isFloat) {
       if (kind.elemBits == 32) {
         return raw & 0xFFFF_FFFFL;
