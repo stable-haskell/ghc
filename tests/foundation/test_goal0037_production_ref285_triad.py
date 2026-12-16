@@ -21,7 +21,7 @@ DISPLAY, WORKER, DEAD = bid(EXC, "displayExceptionWithInfo"), bid(EXC, "displayW
 CTOR = {"entity": "constructor", "module": EXC, "name": "ErrorCall", "ns": "t", "unit": "ghc-internal"}
 def canon(d): return json.dumps(d, sort_keys=True, separators=(",", ":")).encode()
 def manifest(module, bindings, constructors=()):
-    return {"format": "ghc-jvm-link", "version": 3, "rts_abi": "test-rts", "unit": "u",
+    return {"format": "ghc-jvm-link", "version": 3, "rts_abi": "test-rts", "unit": "main" if module == MAIN_MOD else "u",
             "module": module, "bindings": list(bindings), "constructors": list(constructors), "static_defs": []}
 def row(i, refs=()): return {"id": i, "kind": "function", "refs": list(refs)}
 class Ref285Triad(unittest.TestCase):
@@ -48,6 +48,11 @@ class Ref285Triad(unittest.TestCase):
         self.assertEqual(docs[EXC]["constructors"], [{"id": CTOR}])
         self.assertEqual([b["id"] for b in docs[MAIN_MOD]["bindings"]], [MAIN])
         self.assertLess(result["kept_bindings"], result["original_bindings"])
+    def test_regression_explicit_u_main_manifest_mismatch_refused(self):
+        docs = self.base([row(WORKER), row(DEAD)]); docs[0]["unit"] = "u"
+        src = self.build("explicit-u.jar", docs); dst = self.dir / "explicit-u-pruned.jar"
+        with self.assertRaises(prune.PruneError): self.prune(src, dst)
+        self.assertFalse(dst.exists())
     def test_positive_no_candidate_prunes_entry_closure_only(self):
         src = self.build("none.jar", self.base([row(WORKER), row(DEAD)]))
         dst = self.dir / "none-pruned.jar"; result = self.prune(src, dst); docs = self.docs_of(dst)

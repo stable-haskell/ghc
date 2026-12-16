@@ -12,7 +12,14 @@ Only `bindings` and `static_defs` in `.link.json` files are filtered.  Class
 bytes, labels, imports, static slots, constructor tables, entry metadata,
 native data, licenses and all other ZIP payloads stay intact.  This utility
 accepts only the compiler's fixed `entry.json` executable shape; it is not a
-library-JAR or arbitrary-entry pruning tool.
+library-JAR or arbitrary-entry pruning tool. The entry root must carry an
+explicit unit (legacy ``main`` or any other named home unit) under the
+exact grammar ``[A-Za-z0-9_][A-Za-z0-9_+.-]*`` exactly equal to both the
+root binding's unit and every explicitly present declaring manifest unit;
+there is no placeholder exception for ``main``. Only the legacy default
+``main`` tolerates a declaring manifest that omits its unit (missing
+only, never null or an explicit placeholder); a missing manifest unit
+for a named unit refuses.
 
 One exception preserves a verified pair instead of rewriting it: a module
 whose manifest declares a `forwarded` binding carries a class-level
@@ -46,6 +53,7 @@ from typing import Any
 ENTRY_PATH = "META-INF/ghcjvm/entry.json"
 
 _HEX64_RE = re.compile(r"[0-9a-f]{64}")
+_UNIT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_+.-]*")
 
 
 class PruneError(ValueError):
@@ -125,6 +133,13 @@ def _safe_name(name: str) -> None:
         raise PruneError(f"unsafe ZIP entry name {name!r}")
 
 
+def _valid_explicit_unit(value: Any) -> bool:
+    """An explicit home-unit id under the exact named-unit grammar:
+    ASCII ``[A-Za-z0-9_][A-Za-z0-9_+.-]*`` matched in full. Missing or
+    non-string units are never assumed to name any particular unit."""
+    return isinstance(value, str) and _UNIT_RE.fullmatch(value) is not None
+
+
 def _entry_root(raw: bytes) -> tuple[dict[str, Any], str]:
     entry_doc = _parse_canonical(raw, ENTRY_PATH)
     if not isinstance(entry_doc, dict) or set(entry_doc) != {
@@ -137,11 +152,66 @@ def _entry_root(raw: bytes) -> tuple[dict[str, Any], str]:
     ident = entry_doc.get("entry")
     if not isinstance(declaring, str) or not declaring or not isinstance(ident, dict):
         raise PruneError(f"{ENTRY_PATH}: missing declaring module or root identity")
-    if ident != {
-        "entity": "binding", "module": ":Main", "name": "main", "ns": "v", "unit": "main"
-    }:
-        raise PruneError(f"{ENTRY_PATH}: only the recorded unnumbered :Main.main root is supported")
+    # Exact identity shape: no "ord"/"parent" (or any other extra) key, and
+    # any nonempty valid explicit unit ("main", "p1-0", ...). Whether that
+    # unit also matches the declaring manifest and the root binding is
+    # checked against the manifests in _read_program.
+    if set(ident) != {"entity", "module", "name", "ns", "unit"} or (
+        ident["entity"] != "binding" or ident["module"] != ":Main"
+        or ident["name"] != "main" or ident["ns"] != "v"
+        or not _valid_explicit_unit(ident["unit"])
+    ):
+        raise PruneError(
+            f"{ENTRY_PATH}: only the recorded unnumbered :Main.main root "
+            "with an explicit unit is supported")
     return entry_doc, _identity_key(ident, "entry root")
+
+
+def _validate_entry_against_manifests(
+    entry_doc: dict[str, Any],
+    root_key: str,
+    manifests: dict[str, dict[str, Any]],
+    bindings: dict[str, tuple[str, dict[str, Any]]],
+) -> None:
+    """Fail closed unless manifest unit == binding unit == entry unit and
+    the exact root binding is declared by the declaring module's manifest.
+
+    Duplicate manifests/bindings have already been refused while collecting
+    them (one manifest per module, one binding per canonical identity), so
+    an exact root-key match here names at most one binding. A missing
+    binding unit never defaults to the entry unit. Every explicitly
+    present manifest unit must exactly equal the entry unit, including
+    ``main`` -- no placeholder exception, so an explicit mismatched,
+    null or malformed manifest unit refuses for ``main`` too. The sole
+    legacy exception is a declaring manifest that omits its unit when
+    the entry unit is ``main`` (missing only); a missing manifest unit
+    for a named unit refuses.
+    """
+    declaring = entry_doc["declaring_module"]
+    entry_unit = entry_doc["entry"]["unit"]
+    manifest = manifests.get(declaring)
+    if manifest is None:
+        raise PruneError(
+            f"entry declaring module {declaring!r} has no link manifest")
+    manifest_unit = manifest.get("unit")
+    if "unit" not in manifest:
+        if entry_unit != "main":
+            raise PruneError(
+                "entry unit does not match the declaring manifest unit")
+    elif not _valid_explicit_unit(manifest_unit) or manifest_unit != entry_unit:
+        raise PruneError(
+            "entry unit does not match the declaring manifest unit")
+    root = bindings.get(root_key)
+    if root is None:
+        raise PruneError("recorded entry root is absent from the link manifests")
+    root_module, root_binding = root
+    if root_module != declaring:
+        raise PruneError(
+            "recorded entry root is not declared by entry.json's declaring module")
+    binding_id = root_binding.get("id")
+    binding_unit = binding_id.get("unit") if isinstance(binding_id, dict) else None
+    if not _valid_explicit_unit(binding_unit) or binding_unit != entry_unit:
+        raise PruneError("entry unit does not match the root binding unit")
 
 
 def _read_program(snapshot: bytes) -> tuple[
@@ -223,6 +293,7 @@ def _read_program(snapshot: bytes) -> tuple[
 
     if not manifests:
         raise PruneError("program JAR contains no link manifests")
+    _validate_entry_against_manifests(entry_doc, root_key, manifests, bindings)
     return (infos, contents, manifests, bindings, root_key, module_by_link_path,
             constructor_keys, entry_doc, archive_comment)
 
