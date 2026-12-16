@@ -14,9 +14,9 @@ package ghcjvm.rts;
  * are byte counts (code units); {@code measureOff} counts code points.
  * Every entry point fails closed before any mutation: a null array, a
  * negative or overflowing offset/length/count, a span past the logical
- * length, a malformed UTF-8 sequence (lead-width dispatch
- * {@code <0x80/0xE0/0xF0}, continuation bytes {@code 0x80..0xBF},
- * truncation), a frozen reverse destination, or an unsupported
+ * length, a malformed UTF-8 sequence (invalid lead bytes, continuation
+ * bytes {@code 0x80..0xBF}, truncation, overlong forms, UTF-16 surrogate
+ * code points, values past U+10FFFF), a frozen reverse destination, or an unsupported
  * {@link Addr} profile refuses deterministically. The C routines assume
  * valid UTF-8 and do not check it; the structural validation here runs
  * over exactly the bytes the C body would consume, so results on valid
@@ -164,9 +164,34 @@ public final class TextPrimitives {
     }
   }
 
-  /** Lead-byte width dispatch shared with the C bodies and {@code utf8LengthByLeader}. */
+  /**
+   * Lead-byte width dispatch shared with the C bodies and {@code
+   * utf8LengthByLeader}. Invalid leads refuse (W304): stray continuations
+   * {@code 0x80..0xBF}, overlong-only {@code 0xC0..0xC1}, and {@code
+   * 0xF5..0xFF} (past U+10FFFF) start no valid scalar.
+   */
   private static int widthOf(int lead) {
-    return lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+    if (lead < 0x80) {
+      return 1;
+    }
+    if (lead >= 0xC2 && lead <= 0xDF) {
+      return 2;
+    }
+    if (lead >= 0xE0 && lead <= 0xEF) {
+      return 3;
+    }
+    if (lead >= 0xF0 && lead <= 0xF4) {
+      return 4;
+    }
+    throw refused("malformed UTF-8 lead byte 0x" + Integer.toHexString(lead));
+  }
+
+  /** Second-byte scalar constraints: overlong E0/F0 floors, ED surrogate cap, F4 ceiling. */
+  private static boolean badSecond(int lead, int second) {
+    return (lead == 0xE0 && second < 0xA0)
+        || (lead == 0xED && second > 0x9F)
+        || (lead == 0xF0 && second < 0x90)
+        || (lead == 0xF4 && second > 0x8F);
   }
 
   /** Width of the sequence at {@code pos} in {@code arr}, refusing malformed structure. */
@@ -175,6 +200,9 @@ public final class TextPrimitives {
     int w = widthOf(lead);
     if (w > end - pos) {
       throw refused(op + " truncated UTF-8 sequence at " + pos);
+    }
+    if (w > 1 && badSecond(lead, arr.readInt8((int) (pos + 1)) & 0xFF)) {
+      throw refused(op + " malformed UTF-8 scalar (overlong/surrogate/range) at " + pos);
     }
     for (int k = 1; k < w; k++) {
       int b = arr.readInt8((int) (pos + k)) & 0xFF;
@@ -191,6 +219,9 @@ public final class TextPrimitives {
     int w = widthOf(lead);
     if (w > end - pos) {
       throw refused(op + " truncated UTF-8 sequence at " + pos);
+    }
+    if (w > 1 && badSecond(lead, snap[(int) (pos + 1)] & 0xFF)) {
+      throw refused(op + " malformed UTF-8 scalar (overlong/surrogate/range) at " + pos);
     }
     for (int k = 1; k < w; k++) {
       int b = snap[(int) (pos + k)] & 0xFF;

@@ -95,17 +95,30 @@ public final class FingerprintMd5 {
    * are pre-validated up front: a negative length or an out-of-span
    * context/input is REFUSED before any mutation (target-defined; no
    * count publish on the refused path), consistent with closed/pure.
+   * Sole exception (W304): an exact {@code nullAddr#} input at length
+   * zero reads nothing and only republishes the unchanged count.
    */
   public static void update(Addr ctx, Addr input, int len) {
     NativeSegment cseg = segOf(ctx, "MD5Update");
-    NativeSegment iseg = segOf(input, "MD5Update");
     long cbase = ctx.token;
-    long ibase = input.token;
     if (len < 0) {
       throw negativeLength(len);
     }
     requireSpan(cseg, cbase, CTX_BYTES, "MD5Update ctx");
-    requireSpan(iseg, ibase, len, "MD5Update input");
+    // W304 zero-length parity (cf. Note [W168 Empty nullAddr# Source] in
+    // AddrCopyOps): an exact nullAddr# input at len 0 reads no bytes, so
+    // it needs no segment; the context span above is still fully proven
+    // and the count publish below still runs (+0). Every other non-native
+    // input (nonzero len, shifted/inert tokens) refuses via segOf.
+    boolean nullInput = len == 0 && input != null && input.owner == null
+        && input.token == 0L && !input.isInertWord();
+    NativeSegment iseg = null;
+    long ibase = 0L;
+    if (!nullInput) {
+      iseg = segOf(input, "MD5Update");
+      ibase = input.token;
+      requireSpan(iseg, ibase, len, "MD5Update input");
+    }
     long lenU = len & 0xFFFFFFFFL;
 
     // C order: read-modify-write bytes[0] (u32 wrap), carry into bytes[1].
@@ -118,7 +131,9 @@ public final class FingerprintMd5 {
       cseg.setInt(hiAt, cseg.getInt(hiAt) + 1);
     }
 
-    hashBytes(cseg, cbase, iseg, ibase, lenU, oldLow);
+    if (!nullInput) {
+      hashBytes(cseg, cbase, iseg, ibase, lenU, oldLow);
+    }
   }
 
   /**

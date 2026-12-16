@@ -305,8 +305,11 @@ final class ByteStringOps {
 
   /** SWAR zero-byte hit mask for {@code w ^ repeated}, or 0 when absent. */
   private static long swarHit(long w, long repeated) {
+    // Exact zero mask, twin of MemchrIntrinsic.swarHit (W304): the
+    // subtract form false-positives a 0x01-diff lane after a zero lane,
+    // corrupting the SCAN_SPAN_EQ all-equal test below.
     long x = w ^ repeated;
-    return (x - SWAR_ONES) & ~x & SWAR_HIGHS;
+    return ~(((x & 0x7F7F7F7F7F7F7F7FL) + 0x7F7F7F7F7F7F7F7FL) | x) & SWAR_HIGHS;
   }
 
   /** Unsigned byte at lane {@code k} (0 = lowest address, LE) of a word. */

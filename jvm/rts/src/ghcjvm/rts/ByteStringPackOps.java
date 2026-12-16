@@ -240,6 +240,11 @@ public final class ByteStringPackOps {
           && p6.r0 instanceof Con.W1 q6 && q6.info == w8Info
           && p6.r1 instanceof Con.R2 p7 && p7.info == consInfo
           && p7.r0 instanceof Con.W1 q7 && q7.info == w8Info) {
+        // W304: Word8# contents must lie in [0,255]; a corrupt box declines
+        // instead of silently masking to a byte (cf. unwrapNeedle lanes).
+        if (((q0.w0 | q1.w0 | q2.w0 | q3.w0 | q4.w0 | q5.w0 | q6.w0 | q7.w0) & ~0xFFL) != 0L) {
+          return -1;
+        }
         buf[i] = (byte) (q0.w0 & 0xFFL);
         buf[i + 1] = (byte) (q1.w0 & 0xFFL);
         buf[i + 2] = (byte) (q2.w0 & 0xFFL);
@@ -266,6 +271,9 @@ public final class ByteStringPackOps {
           && p2.r0 instanceof Con.W1 q2 && q2.info == w8Info
           && p2.r1 instanceof Con.R2 p3 && p3.info == consInfo
           && p3.r0 instanceof Con.W1 q3 && q3.info == w8Info) {
+        if (((q0.w0 | q1.w0 | q2.w0 | q3.w0) & ~0xFFL) != 0L) {
+          return -1;
+        }
         buf[i] = (byte) (q0.w0 & 0xFFL);
         buf[i + 1] = (byte) (q1.w0 & 0xFFL);
         buf[i + 2] = (byte) (q2.w0 & 0xFFL);
@@ -285,6 +293,9 @@ public final class ByteStringPackOps {
           && p0.r0 instanceof Con.W1 q0 && q0.info == w8Info
           && p0.r1 instanceof Con.R2 p1 && p1.info == consInfo
           && p1.r0 instanceof Con.W1 q1 && q1.info == w8Info) {
+        if (((q0.w0 | q1.w0) & ~0xFFL) != 0L) {
+          return -1;
+        }
         buf[i] = (byte) (q0.w0 & 0xFFL);
         buf[i + 1] = (byte) (q1.w0 & 0xFFL);
         i += 2;
@@ -301,6 +312,9 @@ public final class ByteStringPackOps {
           && uw.info == w8Info) {
         w = uw;
       } else {
+        return -1;
+      }
+      if ((w.w0 & ~0xFFL) != 0L) {
         return -1;
       }
       buf[i] = (byte) (w.w0 & 0xFFL);
