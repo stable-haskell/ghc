@@ -402,9 +402,9 @@ substVarExpr target repl = go Set.empty
       MCase scrut binder altType alts ->
         MCase (go blocked scrut) binder altType (map (goAlt blocked binder) alts)
       MLet rec binds body ->
-        MLet rec (map (goBind blocked) binds) (go (hideBinds binds blocked) body)
+        MLet rec (map (goBind (rhsBlocked rec binds blocked)) binds) (go (hideBinds binds blocked) body)
       MLetNoEscape rec binds body ->
-        MLetNoEscape rec (map (goBind blocked) binds) (go (hideBinds binds blocked) body)
+        MLetNoEscape rec (map (goBind (rhsBlocked rec binds blocked)) binds) (go (hideBinds binds blocked) body)
       MTick tick body -> MTick tick (go blocked body)
       MDirectCall fun args reps -> MDirectCall fun (map (goArg blocked) args) reps
       MPureRecCall fun args depth reps -> MPureRecCall fun (map (goArg blocked) args) depth reps
@@ -426,6 +426,9 @@ substVarExpr target repl = go Set.empty
     goAlt blocked binder (MstgAlt con binders rhs) =
       MstgAlt con binders (go (hideList (binder : binders) blocked) rhs)
     goBind blocked (MstgBind binder rhs) = MstgBind binder (goRhs (hideOne binder blocked) rhs)
+    -- Recursive groups bind every sibling in every right-hand side
+    -- (w309): hide the whole group there, not only the own binder.
+    rhsBlocked rec binds blocked = if rec then hideBinds binds blocked else blocked
     goRhs blocked rhs = case rhs of
       MClosure u c free args body tr dd ->
         MClosure u c free args (go (hideList args blocked) body) tr dd
@@ -2058,9 +2061,9 @@ substJoinArg target actual = go Set.empty
       MCase scrut binder altType alts ->
         MCase (go blocked scrut) binder altType (map (goAlt blocked binder) alts)
       MLet rec binds body ->
-        MLet rec (map (goBind blocked) binds) (go (hideBinds binds blocked) body)
+        MLet rec (map (goBind (rhsBlocked rec binds blocked)) binds) (go (hideBinds binds blocked) body)
       MLetNoEscape rec binds body ->
-        MLetNoEscape rec (map (goBind blocked) binds) (go (hideBinds binds blocked) body)
+        MLetNoEscape rec (map (goBind (rhsBlocked rec binds blocked)) binds) (go (hideBinds binds blocked) body)
       MTick tick body -> MTick tick (go blocked body)
       MDirectCall fun args reps
         | fun == target && fun `Set.notMember` blocked ->
@@ -2110,6 +2113,9 @@ substJoinArg target actual = go Set.empty
       | any ((== target) . binderIdent) binders = Set.insert target blocked
       | otherwise = blocked
     hideBinds binds blocked = hideList [binder | MstgBind binder _ <- binds] blocked
+    -- Recursive groups bind every sibling in every right-hand side
+    -- (w309): hide the whole group there, not only the own binder.
+    rhsBlocked rec binds blocked = if rec then hideBinds binds blocked else blocked
 
 -- | True when an expression binds a nested function closure
 -- (@MClosure@ right-hand side): inlining across one would need

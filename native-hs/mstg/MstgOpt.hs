@@ -470,9 +470,13 @@ substArgs pairs = go Set.empty
           <*> pure altType
           <*> mapM (substAlt (extend binder blocked)) alts
       MLet rec binds body ->
-        MLet rec <$> mapM (substBind blocked) binds <*> go (extendBinds binds blocked) body
+        -- Recursive groups bind every sibling inside every right-hand
+        -- side (w309): block the whole group there, not only the
+        -- binding's own binder, or a sibling shadowing a target or a
+        -- replacement variable would capture a substituted occurrence.
+        MLet rec <$> mapM (substBind (if rec then extendBinds binds blocked else blocked)) binds <*> go (extendBinds binds blocked) body
       MLetNoEscape rec binds body ->
-        MLetNoEscape rec <$> mapM (substBind blocked) binds <*> go (extendBinds binds blocked) body
+        MLetNoEscape rec <$> mapM (substBind (if rec then extendBinds binds blocked else blocked)) binds <*> go (extendBinds binds blocked) body
       MTick tick body -> MTick tick <$> go blocked body
       MDirectCall fun args reps ->
         MDirectCall <$> substFun blocked fun <*> mapM (substA blocked) args <*> pure reps

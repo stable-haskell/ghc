@@ -156,38 +156,42 @@ getUtf8 n = do
 -- silently or crashing through 'chr' (see Note [W292 Fail-Closed
 -- DualWire Reader]).
 utf8Decode :: [Word8] -> Maybe String
-utf8Decode [] = Just []
-utf8Decode (b : rest)
-  | b < 0x80 = fmap (chr (fromIntegral b) :) (utf8Decode rest)
-  | b .&. 0xE0 == 0xC0 = case rest of
-      (b2 : r2) | b2 .&. 0xC0 == 0x80 ->
-        let cp = ((fromIntegral b .&. 0x1F) `shiftL` 6)
-              .|. (fromIntegral b2 .&. 0x3F)
-        in if cp >= 0x80
-             then fmap (chr cp :) (utf8Decode r2)
-             else Nothing
-      _ -> Nothing
-  | b .&. 0xF0 == 0xE0 = case rest of
-      (b2 : b3 : r3) | b2 .&. 0xC0 == 0x80 && b3 .&. 0xC0 == 0x80 ->
-        let cp = ((fromIntegral b .&. 0x0F) `shiftL` 12)
-              .|. ((fromIntegral b2 .&. 0x3F) `shiftL` 6)
-              .|. (fromIntegral b3 .&. 0x3F)
-        in if cp >= 0x800 && not (cp >= 0xD800 && cp <= 0xDFFF)
-             then fmap (chr cp :) (utf8Decode r3)
-             else Nothing
-      _ -> Nothing
-  | b .&. 0xF8 == 0xF0 = case rest of
-      (b2 : b3 : b4 : r4)
-        | b2 .&. 0xC0 == 0x80 && b3 .&. 0xC0 == 0x80 && b4 .&. 0xC0 == 0x80 ->
-          let cp = ((fromIntegral b .&. 0x07) `shiftL` 18)
-                .|. ((fromIntegral b2 .&. 0x3F) `shiftL` 12)
-                .|. ((fromIntegral b3 .&. 0x3F) `shiftL` 6)
-                .|. (fromIntegral b4 .&. 0x3F)
-          in if cp >= 0x10000 && cp <= 0x10FFFF
-               then fmap (chr cp :) (utf8Decode r4)
-               else Nothing
-      _ -> Nothing
-  | otherwise = Nothing
+utf8Decode input = fmap reverse (go input [])
+  where
+    -- Tail-recursive accumulator walk (constant stack), mirroring
+    -- 'MstgCodec.utf8Decode': a hostile multi-megabyte atom must not
+    -- grow one reader frame per character (w309). Verdicts unchanged.
+    go :: [Word8] -> [Char] -> Maybe [Char]
+    go [] acc = Just acc
+    go (b : rest) acc
+      | b < 0x80 = go rest (chr (fromIntegral b) : acc)
+      | b .&. 0xE0 == 0xC0 = case rest of
+          (b2 : r2) | b2 .&. 0xC0 == 0x80 ->
+            let cp = ((fromIntegral b .&. 0x1F) `shiftL` 6)
+                  .|. (fromIntegral b2 .&. 0x3F)
+            in if cp >= 0x80 then go r2 (chr cp : acc) else Nothing
+          _ -> Nothing
+      | b .&. 0xF0 == 0xE0 = case rest of
+          (b2 : b3 : r3) | b2 .&. 0xC0 == 0x80 && b3 .&. 0xC0 == 0x80 ->
+            let cp = ((fromIntegral b .&. 0x0F) `shiftL` 12)
+                  .|. ((fromIntegral b2 .&. 0x3F) `shiftL` 6)
+                  .|. (fromIntegral b3 .&. 0x3F)
+            in if cp >= 0x800 && not (cp >= 0xD800 && cp <= 0xDFFF)
+                 then go r3 (chr cp : acc)
+                 else Nothing
+          _ -> Nothing
+      | b .&. 0xF8 == 0xF0 = case rest of
+          (b2 : b3 : b4 : r4)
+            | b2 .&. 0xC0 == 0x80 && b3 .&. 0xC0 == 0x80 && b4 .&. 0xC0 == 0x80 ->
+              let cp = ((fromIntegral b .&. 0x07) `shiftL` 18)
+                    .|. ((fromIntegral b2 .&. 0x3F) `shiftL` 12)
+                    .|. ((fromIntegral b3 .&. 0x3F) `shiftL` 6)
+                    .|. (fromIntegral b4 .&. 0x3F)
+              in if cp >= 0x10000 && cp <= 0x10FFFF
+                   then go r4 (chr cp : acc)
+                   else Nothing
+          _ -> Nothing
+      | otherwise = Nothing
 
 -- | Maximum accepted 'STree' nesting depth in both readers. Real
 -- resumable IRs nest a few hundred levels at most; the bound turns
@@ -325,24 +329,22 @@ dropSpaces (c : cs)
   | otherwise = c : cs
 
 parseQuoted :: String -> Either String (String, String)
-parseQuoted [] = Left "parseSTree: unterminated string"
-parseQuoted ('"' : cs) = Right ([], cs)
-parseQuoted ('\\' : c : cs) = case c of
-  '"' -> prepend '"' cs
-  '\\' -> prepend '\\' cs
-  'n' -> prepend '\n' cs
-  't' -> prepend '\t' cs
-  'r' -> prepend '\r' cs
-  _ -> Left "parseSTree: bad escape"
+parseQuoted cs = go cs []
   where
-    prepend :: Char -> String -> Either String (String, String)
-    prepend ch rest = do
-      (t, r) <- parseQuoted rest
-      Right (ch : t, r)
-parseQuoted ('\\' : []) = Left "parseSTree: trailing backslash"
-parseQuoted (c : cs) = do
-  (t, r) <- parseQuoted cs
-  Right (c : t, r)
+    -- Tail-recursive accumulator (w309): one stack frame per character
+    -- previously let a hostile long quoted atom exhaust the reader.
+    go :: String -> [Char] -> Either String (String, String)
+    go [] _ = Left "parseSTree: unterminated string"
+    go ('"' : rest) acc = Right (reverse acc, rest)
+    go ('\\' : []) _ = Left "parseSTree: trailing backslash"
+    go ('\\' : c : rest) acc = case c of
+      '"' -> go rest ('"' : acc)
+      '\\' -> go rest ('\\' : acc)
+      'n' -> go rest ('\n' : acc)
+      't' -> go rest ('\t' : acc)
+      'r' -> go rest ('\r' : acc)
+      _ -> Left "parseSTree: bad escape"
+    go (c : rest) acc = go rest (c : acc)
 
 -- ------------------------------------------------------------ class
 

@@ -414,8 +414,18 @@ getInteger cursor = do
         then Left ".bmstg integer length exceeds host Int"
         else do
           (bytes, cursor4) <- takeBytes (fromIntegral len) cursor3
-          let mag = strictLeft (\acc byte -> (acc `shiftL` 8) .|. fromIntegral byte) 0 bytes
-          Right (if sign == 1 then 0 - mag else mag, cursor4)
+          -- Canonical magnitude (w309): 'putInteger' emits the minimal
+          -- big-endian magnitude (zero is the empty magnitude, sign 0),
+          -- so a leading zero byte or a negative zero is a non-canonical
+          -- frame, mirroring the text door's 'scanNumber' refusal of
+          -- @-0@ and leading zeros. Previously both spellings thawed
+          -- successfully and only the lossless re-freeze door noticed.
+          case bytes of
+            [] | sign == 1 -> Left "non-canonical .bmstg integer (negative zero)"
+            (0 : _) -> Left "non-canonical .bmstg integer magnitude (leading zero)"
+            _ -> do
+              let mag = strictLeft (\acc byte -> (acc `shiftL` 8) .|. fromIntegral byte) 0 bytes
+              Right (if sign == 1 then 0 - mag else mag, cursor4)
 
 getInt :: Cursor -> Either String (Int, Cursor)
 getInt cursor = do
