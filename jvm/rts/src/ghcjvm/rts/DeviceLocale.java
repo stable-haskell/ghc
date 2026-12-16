@@ -61,7 +61,8 @@ public final class DeviceLocale {
    * Strictly decode a NUL-terminated <em>handle</em> encoding name (w276-s3b):
    * the same shape validation as {@link #decodeCodeset}, but the supported
    * set is the {@code hSetEncoding} family (UTF-8/UTF-16/UTF-16LE/UTF-16BE/
-   * ISO-8859-1/US-ASCII, aliases canonicalised, any {@code //mode} suffix
+   * ISO-8859-1/US-ASCII plus, since W302, CP936 and CP1251 for
+   * {@code encoding004}; aliases canonicalised, any {@code //mode} suffix
    * validated by {@link IconvOps#parseEncoding}). The locale row above stays
    * UTF-8-only: a locale codeset is not a handle encoding. Sets no errno.
    *

@@ -947,7 +947,11 @@ public final class IconvOps {
     STRICT,
     REPLACE,
     TRANSLITERATE,
-    IGNORE
+    IGNORE,
+    // W302: lossless-or-refuse roundtrip (libiconv //ROUNDTRIP): bytes
+    // that do not convert map to U+DC00..U+DCFF so they encode back
+    // byte-identically (encoding004 testRoundtripping).
+    ROUNDTRIP
   }
 
   /** A canonical codeset plus its error mode, parsed from e.g. {@code UTF-8//TRANSLIT}. */
@@ -979,6 +983,9 @@ public final class IconvOps {
       case "UTF-16BE", "UTF16BE" -> "UTF-16BE";
       case "ISO-8859-1", "ISO8859-1", "ISO8859", "ISO-8859", "LATIN1", "LATIN-1" -> "ISO-8859-1";
       case "US-ASCII", "USASCII", "ASCII", "ANSI-X3.4-1968" -> "US-ASCII";
+      // W302 (encoding004): representative DBCS/SBCS codesets.
+      case "CP936", "MSCP936", "GBK" -> "CP936";
+      case "CP1251", "MSCP1251", "WINDOWS-1251" -> "CP1251";
       default -> throw refuseEncoding(
           "unsupported encoding '" + (base.length() <= 32 ? base : base.substring(0, 32) + "...") + "'");
     };
@@ -1003,7 +1010,8 @@ public final class IconvOps {
           case "TRANSLIT" -> ErrorMode.TRANSLITERATE;
           case "IGNORE" -> ErrorMode.IGNORE;
           case "REPLACE" -> ErrorMode.REPLACE;
-          case "STRICT", "ROUNDTRIP" -> ErrorMode.STRICT;
+          case "STRICT" -> ErrorMode.STRICT;
+          case "ROUNDTRIP" -> ErrorMode.ROUNDTRIP;
           default -> throw refuseEncoding("unsupported encoding suffix '//" + suffix + "'");
         };
     return new ParsedEncoding(canonicalCodeset(base.substring(0, slash)), mode);
@@ -1019,6 +1027,9 @@ public final class IconvOps {
       throw refuseEncoding("error mode is null");
     }
     String codeset = canonicalCodeset(name);
+    if (mode == ErrorMode.ROUNDTRIP) {
+      return codeset + "//ROUNDTRIP";
+    }
     boolean narrow = codeset.equals("ISO-8859-1") || codeset.equals("US-ASCII");
     if (!narrow) {
       return codeset;
@@ -1026,7 +1037,7 @@ public final class IconvOps {
     return switch (mode) {
       case TRANSLITERATE -> codeset + "//TRANSLIT";
       case IGNORE -> codeset + "//IGNORE";
-      case STRICT, REPLACE -> codeset;
+      case STRICT, REPLACE, ROUNDTRIP -> codeset;
     };
   }
 
@@ -1049,10 +1060,23 @@ public final class IconvOps {
     if (mode == null) {
       throw refuseEncoding("error mode is null");
     }
-    String from = parseEncoding(fromEncoding).codeset();
-    String to = parseEncoding(toEncoding).codeset();
-    int[] cps = decodeAll(input, from, mode);
-    return encodeAll(cps, to, mode);
+    ParsedEncoding peFrom = parseEncoding(fromEncoding);
+    ParsedEncoding peTo = parseEncoding(toEncoding);
+    String from = peFrom.codeset();
+    String to = peTo.codeset();
+    // W302: a //ROUNDTRIP (or other) suffix on either name selects that
+    // mode when the caller passed plain STRICT, mirroring mkTextEncoding
+    // ("CP936//ROUNDTRIP") in GHC.IO.Encoding.Iconv.
+    ErrorMode eff = mode;
+    if (eff == ErrorMode.STRICT) {
+      if (peFrom.mode() != ErrorMode.STRICT) {
+        eff = peFrom.mode();
+      } else if (peTo.mode() != ErrorMode.STRICT) {
+        eff = peTo.mode();
+      }
+    }
+    int[] cps = decodeAll(input, from, eff);
+    return encodeAll(cps, to, eff);
   }
 
   private static IllegalStateException refuseDecode(String from, int at) {
@@ -1101,12 +1125,18 @@ public final class IconvOps {
         for (int i = 0; i < in.length; i++) {
           int b = in[i] & 0xFF;
           if (b > 0x7F) {
-            onMalformed(from, i, mode, out);
+            if (mode == ErrorMode.ROUNDTRIP) {
+              out.add(0xDC00 + b);
+            } else {
+              onMalformed(from, i, mode, out);
+            }
           } else {
             out.add(b);
           }
         }
       }
+      case "CP1251" -> decodeCp1251(in, mode, out);
+      case "CP936" -> decodeCp936(in, mode, out);
       default -> throw refuseEncoding("unsupported encoding '" + from + "'");
     }
     return Arrays.copyOf(out.a, out.n);
@@ -1137,7 +1167,11 @@ public final class IconvOps {
         bad = true;
       }
       if (bad) {
-        onMalformed("UTF-8", i, mode, out);
+        if (mode == ErrorMode.ROUNDTRIP) {
+          out.add(0xDC00 + b0);
+        } else {
+          onMalformed("UTF-8", i, mode, out);
+        }
         i++;
       } else {
         out.add(cp);
@@ -1206,6 +1240,8 @@ public final class IconvOps {
         case "UTF-16", "UTF-16LE", "UTF-16BE" -> writeUtf16(out, cp, !to.equals("UTF-16BE"));
         case "ISO-8859-1" -> writeNarrow(out, cp, 0xFF, to, mode, idx);
         case "US-ASCII" -> writeNarrow(out, cp, 0x7F, to, mode, idx);
+        case "CP1251" -> writeCp1251(out, cp, mode, idx);
+        case "CP936" -> writeCp936(out, cp, mode, idx);
         default -> throw refuseEncoding("unsupported encoding '" + to + "'");
       }
     }
@@ -1256,8 +1292,15 @@ public final class IconvOps {
       out.write(cp);
       return;
     }
+    if (mode == ErrorMode.ROUNDTRIP) {
+      int raw = roundtripByte(cp);
+      if (raw >= 0) {
+        out.write(raw);
+        return;
+      }
+    }
     switch (mode) {
-      case STRICT -> throw refuseEncode(to, cp, idx);
+      case STRICT, ROUNDTRIP -> throw refuseEncode(to, cp, idx);
       case IGNORE -> {
         // drop the unmappable code point
       }
@@ -1269,6 +1312,207 @@ public final class IconvOps {
         } else {
           for (int i = 0; i < t.length(); i++) {
             out.write((byte) t.charAt(i));
+          }
+        }
+      }
+    }
+  }
+
+
+  // W302 (encoding004): CP1251 single-byte table (byte 0x98 undefined,
+  // marked -1); CP936 via the JDK GBK charset (byte-identical mapping
+  // for the CP936 repertoire, incl. 0x80 -> U+20AC). //ROUNDTRIP maps
+  // each undecodable byte to U+DC80+byte and back (glibc convention),
+  // which is what makes arbitrary mutant bytes roundtrip losslessly.
+  private static final int[] CP1251_DECODE = {
+      0, 1, 2, 3, 4, 5, 6, 7,
+      8, 9, 10, 11, 12, 13, 14, 15,
+      16, 17, 18, 19, 20, 21, 22, 23,
+      24, 25, 26, 27, 28, 29, 30, 31,
+      32, 33, 34, 35, 36, 37, 38, 39,
+      40, 41, 42, 43, 44, 45, 46, 47,
+      48, 49, 50, 51, 52, 53, 54, 55,
+      56, 57, 58, 59, 60, 61, 62, 63,
+      64, 65, 66, 67, 68, 69, 70, 71,
+      72, 73, 74, 75, 76, 77, 78, 79,
+      80, 81, 82, 83, 84, 85, 86, 87,
+      88, 89, 90, 91, 92, 93, 94, 95,
+      96, 97, 98, 99, 100, 101, 102, 103,
+      104, 105, 106, 107, 108, 109, 110, 111,
+      112, 113, 114, 115, 116, 117, 118, 119,
+      120, 121, 122, 123, 124, 125, 126, 127,
+      1026, 1027, 8218, 1107, 8222, 8230, 8224, 8225,
+      8364, 8240, 1033, 8249, 1034, 1036, 1035, 1039,
+      1106, 8216, 8217, 8220, 8221, 8226, 8211, 8212,
+      -1, 8482, 1113, 8250, 1114, 1116, 1115, 1119,
+      160, 1038, 1118, 1032, 164, 1168, 166, 167,
+      1025, 169, 1028, 171, 172, 173, 174, 1031,
+      176, 177, 1030, 1110, 1169, 181, 182, 183,
+      1105, 8470, 1108, 187, 1112, 1029, 1109, 1111,
+      1040, 1041, 1042, 1043, 1044, 1045, 1046, 1047,
+      1048, 1049, 1050, 1051, 1052, 1053, 1054, 1055,
+      1056, 1057, 1058, 1059, 1060, 1061, 1062, 1063,
+      1064, 1065, 1066, 1067, 1068, 1069, 1070, 1071,
+      1072, 1073, 1074, 1075, 1076, 1077, 1078, 1079,
+      1080, 1081, 1082, 1083, 1084, 1085, 1086, 1087,
+      1088, 1089, 1090, 1091, 1092, 1093, 1094, 1095,
+      1096, 1097, 1098, 1099, 1100, 1101, 1102, 1103
+  };
+
+  private static final java.util.Map<Integer, Integer> CP1251_ENCODE = buildCp1251Encode();
+
+  private static java.util.Map<Integer, Integer> buildCp1251Encode() {
+    java.util.Map<Integer, Integer> m = new java.util.HashMap<>();
+    for (int b = 0; b < 256; b++) {
+      int cp = CP1251_DECODE[b];
+      if (cp >= 0) {
+        m.putIfAbsent(cp, b);
+      }
+    }
+    return java.util.Map.copyOf(m);
+  }
+
+  /** The raw byte a ROUNDTRIP escape code point stands for, or -1. */
+  private static int roundtripByte(int cp) {
+    if (cp >= 0xDC00 && cp <= 0xDCFF) {
+      return cp - 0xDC00;
+    }
+    if (cp >= 0xE000 && cp <= 0xE0FF) {
+      return cp - 0xE000;
+    }
+    return -1;
+  }
+
+  private static void decodeCp1251(byte[] in, ErrorMode mode, IntBuf out) {
+    for (int i = 0; i < in.length; i++) {
+      int b = in[i] & 0xFF;
+      int cp = CP1251_DECODE[b];
+      if (cp >= 0) {
+        out.add(cp);
+      } else if (mode == ErrorMode.ROUNDTRIP) {
+        out.add(0xDC00 + b);
+      } else if (mode == ErrorMode.STRICT) {
+        throw refuseDecode("CP1251", i);
+      } else if (mode != ErrorMode.IGNORE) {
+        out.add(0xFFFD);
+      }
+    }
+  }
+
+  private static void writeCp1251(ByteArrayOutputStream out, int cp, ErrorMode mode, int idx) {
+    if (mode == ErrorMode.ROUNDTRIP) {
+      int raw = roundtripByte(cp);
+      if (raw >= 0) {
+        out.write(raw);
+        return;
+      }
+    }
+    Integer b = CP1251_ENCODE.get(cp);
+    if (b != null) {
+      out.write(b);
+      return;
+    }
+    switch (mode) {
+      case STRICT, ROUNDTRIP -> throw refuseEncode("CP1251", cp, idx);
+      case IGNORE -> {
+      }
+      case REPLACE -> out.write('?');
+      case TRANSLITERATE -> {
+        String t = transliterate(cp);
+        if (t == null) {
+          out.write('?');
+        } else {
+          for (int i = 0; i < t.length(); i++) {
+            out.write((byte) t.charAt(i));
+          }
+        }
+      }
+    }
+  }
+
+  private static void decodeCp936(byte[] in, ErrorMode mode, IntBuf out) {
+    java.nio.charset.CharsetDecoder dec =
+        java.nio.charset.Charset.forName("GBK").newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
+    int i = 0;
+    while (i < in.length) {
+      int b0 = in[i] & 0xFF;
+      if (b0 < 0x80) {
+        out.add(b0);
+        i++;
+        continue;
+      }
+      int paired = -1;
+      if (b0 == 0x80) {
+        paired = 0x20AC;
+      } else if (i + 1 < in.length) {
+        int b1 = in[i + 1] & 0xFF;
+        boolean trail = (b1 >= 0x40 && b1 <= 0x7E) || (b1 >= 0x80 && b1 <= 0xFE);
+        if (trail) {
+          try {
+            java.nio.CharBuffer cb =
+                dec.decode(java.nio.ByteBuffer.wrap(new byte[] {(byte) b0, (byte) b1}));
+            if (cb.length() == 1) {
+              paired = cb.charAt(0);
+            }
+          } catch (java.nio.charset.CharacterCodingException e) {
+            paired = -1;
+          }
+        }
+      }
+      if (paired >= 0) {
+        out.add(paired);
+        i += b0 == 0x80 ? 1 : 2;
+      } else if (mode == ErrorMode.ROUNDTRIP) {
+        out.add(0xDC00 + b0);
+        i++;
+      } else if (mode == ErrorMode.STRICT) {
+        throw refuseDecode("CP936", i);
+      } else {
+        if (mode != ErrorMode.IGNORE) {
+          out.add(0xFFFD);
+        }
+        i++;
+      }
+    }
+  }
+
+  private static void writeCp936(ByteArrayOutputStream out, int cp, ErrorMode mode, int idx) {
+    if (mode == ErrorMode.ROUNDTRIP) {
+      int raw = roundtripByte(cp);
+      if (raw >= 0) {
+        out.write(raw);
+        return;
+      }
+    }
+    if (cp == 0x20AC) {
+      out.write(0x80);
+      return;
+    }
+    try {
+      java.nio.ByteBuffer bb =
+          java.nio.charset.Charset.forName("GBK").newEncoder()
+              .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+              .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+              .encode(java.nio.CharBuffer.wrap(Character.toChars(cp)));
+      while (bb.hasRemaining()) {
+        out.write(bb.get() & 0xFF);
+      }
+    } catch (java.nio.charset.CharacterCodingException e) {
+      switch (mode) {
+        case STRICT, ROUNDTRIP -> throw refuseEncode("CP936", cp, idx);
+        case IGNORE -> {
+        }
+        case REPLACE -> out.write('?');
+        case TRANSLITERATE -> {
+          String t = transliterate(cp);
+          if (t == null) {
+            out.write('?');
+          } else {
+            for (int i = 0; i < t.length(); i++) {
+              out.write((byte) t.charAt(i));
+            }
           }
         }
       }
