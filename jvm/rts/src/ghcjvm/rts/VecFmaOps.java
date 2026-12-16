@@ -77,18 +77,25 @@ public final class VecFmaOps {
     return VecCarrier.wrap(expected, out);
   }
 
+  // Negated operands enter Math.fma via a raw sign-bit flip, never Java
+  // unary minus: identical for every non-NaN lane, and signaling NaN
+  // payloads reach the fused op unquieted, matching GHC's LLVM fneg
+  // (the JLS otherwise permits arithmetic NaN canonicalization) (W305).
   /** Single-rounding fused lanes over binary32 carriers. */
   private static void fmaF32(
       FmaOp op, VecCarrier xc, VecCarrier yc, VecCarrier zc, long[] out, int n) {
     for (int i = 0; i < n; i++) {
-      float fx = Float.intBitsToFloat((int) xc.lane(i));
+      int xb = (int) xc.lane(i);
       float fy = Float.intBitsToFloat((int) yc.lane(i));
-      float fz = Float.intBitsToFloat((int) zc.lane(i));
+      int zb = (int) zc.lane(i);
       float r = switch (op) {
-        case FMADD -> Math.fma(fx, fy, fz);
-        case FMSUB -> Math.fma(fx, fy, -fz);
-        case FNMADD -> Math.fma(-fx, fy, fz);
-        case FNMSUB -> Math.fma(-fx, fy, -fz);
+        case FMADD -> Math.fma(Float.intBitsToFloat(xb), fy, Float.intBitsToFloat(zb));
+        case FMSUB -> Math.fma(Float.intBitsToFloat(xb), fy,
+            Float.intBitsToFloat(zb ^ 0x8000_0000));
+        case FNMADD -> Math.fma(Float.intBitsToFloat(xb ^ 0x8000_0000), fy,
+            Float.intBitsToFloat(zb));
+        case FNMSUB -> Math.fma(Float.intBitsToFloat(xb ^ 0x8000_0000), fy,
+            Float.intBitsToFloat(zb ^ 0x8000_0000));
       };
       out[i] = Float.floatToRawIntBits(r) & 0xFFFF_FFFFL;
     }
@@ -98,14 +105,17 @@ public final class VecFmaOps {
   private static void fmaF64(
       FmaOp op, VecCarrier xc, VecCarrier yc, VecCarrier zc, long[] out, int n) {
     for (int i = 0; i < n; i++) {
-      double dx = Double.longBitsToDouble(xc.lane(i));
+      long xb = xc.lane(i);
       double dy = Double.longBitsToDouble(yc.lane(i));
-      double dz = Double.longBitsToDouble(zc.lane(i));
+      long zb = zc.lane(i);
       double r = switch (op) {
-        case FMADD -> Math.fma(dx, dy, dz);
-        case FMSUB -> Math.fma(dx, dy, -dz);
-        case FNMADD -> Math.fma(-dx, dy, dz);
-        case FNMSUB -> Math.fma(-dx, dy, -dz);
+        case FMADD -> Math.fma(Double.longBitsToDouble(xb), dy, Double.longBitsToDouble(zb));
+        case FMSUB -> Math.fma(Double.longBitsToDouble(xb), dy,
+            Double.longBitsToDouble(zb ^ 0x8000_0000_0000_0000L));
+        case FNMADD -> Math.fma(Double.longBitsToDouble(xb ^ 0x8000_0000_0000_0000L), dy,
+            Double.longBitsToDouble(zb));
+        case FNMSUB -> Math.fma(Double.longBitsToDouble(xb ^ 0x8000_0000_0000_0000L), dy,
+            Double.longBitsToDouble(zb ^ 0x8000_0000_0000_0000L));
       };
       out[i] = Double.doubleToRawLongBits(r);
     }
