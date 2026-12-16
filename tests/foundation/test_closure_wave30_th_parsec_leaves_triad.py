@@ -257,7 +257,13 @@ class Wave30ClosureTest(unittest.TestCase):
     def test_negative_no_ghc_ghci_shim_specs(self):
         units = {s[1] for s in btc.CLOSURE_SPECS}
         self.assertNotIn("ghc-9.14", units)
-        self.assertNotIn("ghci-9.14", units)
+        # Only the pinned GHCi data modules are part of the test closure.
+        self.assertCountEqual(
+            [(root, mod) for _, unit, root, mod in btc.CLOSURE_SPECS
+             if unit == "ghci-9.14" or mod.startswith("GHCi.")],
+            [("libraries/ghci", "GHCi." + leaf) for leaf in
+             ("RemoteTypes", "BreakArray", "ResolvedBCO", "BinaryArray")])
+        self.assertIn("ghci-9.14", units)
 
     def test_negative_unknown_resolution(self):
         with tempfile.TemporaryDirectory(prefix="wave30-neg-") as td:

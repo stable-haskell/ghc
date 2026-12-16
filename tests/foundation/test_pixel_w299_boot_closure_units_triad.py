@@ -36,10 +36,9 @@ REGRESSION_CASES = {
 # Closures deliberately not in this increment (see module docstring).
 # wave30 supersedes the TH/parsec part: template-haskell and parsec now
 # ship real closure specs (test_closure_wave30_th_parsec_leaves_triad),
-# so those modules left DROPPED; the ghc/ghci compiler-package leaves
-# stay dropped (Goal 0037 self-host batch, not a leaf shim).
+# so those modules left DROPPED. The pinned GHCi data modules now use
+# the real ghc-boot SizedSeq. Compiler internals remain excluded.
 DROPPED = [
-    "GHCi.ResolvedBCO", "GHC.Data.SizedSeq",
     "GHC.Data.FastString", "GHC.Iface.Ext.Types", "GHC.Parser.String",
     "Data.Time.Format.Parse",
     "Data.Time.LocalTime.Internal.ZonedTime",
@@ -89,8 +88,15 @@ class PixelW299BootClosureUnitsTriad(unittest.TestCase):
         specced_mods = {s[3] for s in closure.CLOSURE_SPECS} | set(BOOT)
         for module in DROPPED:
             self.assertNotIn(module, specced_mods)
-        self.assertFalse({"ghci-9.14",
-                          "ghc-9.14"} & closure.IN_TREE_BATCH_UNITS)
+        self.assertNotIn("ghc-9.14", closure.IN_TREE_BATCH_UNITS)
+        self.assertIn("ghci-9.14", closure.IN_TREE_BATCH_UNITS)
+        self.assertCountEqual(
+            [(unit, root, mod) for _, unit, root, mod in closure.CLOSURE_SPECS
+             if unit.startswith("ghci-") or mod.startswith("GHCi.")
+             or mod == "GHC.Data.SizedSeq"],
+            [("ghci-9.14", "libraries/ghci", "GHCi." + leaf) for leaf in
+             ("RemoteTypes", "BreakArray", "ResolvedBCO", "BinaryArray")]
+            + [("ghc-boot-9.14", "libraries/ghc-boot", "GHC.Data.SizedSeq")])
         # A source under a different unit cannot satisfy the import.
         self.assertEqual(spec_rows("base-4.22.0.0", "GHC.Internal.ResponseFile"), [])
         # Duplicate rows are detectable (uniqueness gate above is real).

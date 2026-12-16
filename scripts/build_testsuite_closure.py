@@ -329,6 +329,9 @@ IN_TREE_BATCH_UNITS: frozenset[str] = frozenset({
     # vendored System.FilePath other-modules; TH.Syntax imports
     # System.FilePath same-unit, so one batch keeps hashes consistent).
     "template-haskell-2.24.0.0",
+    # wave98: ghci (GHCi.ResolvedBCO imports RemoteTypes/BreakArray
+    # same-unit; GHCi.BinaryArray batches with the trio).
+    "ghci-9.14",
 })
 
 # Per-unit optimization flags, mirroring the package's own library build
@@ -867,7 +870,7 @@ PINNED_9141_PROCESS_SOURCE = Path(
 # Packages whose version tracks the GHC release: in the 9.14.1
 # profile their acceptable registration version is the .1 bump.
 _GHC_VERSIONED_PACKAGES: frozenset[str] = frozenset({
-    "ghc-boot", "ghc-boot-th", "ghc-heap", "ghc-experimental",
+    "ghc-boot", "ghc-boot-th", "ghc-heap", "ghc-experimental", "ghci",
 })
 _GHC_VERSION_BUMP_9141 = {"9.14": "9.14.1", "9.1400.0": "9.1401.0"}
 _CAPTURE_LIBDIR_ENV = "GHC_JVM_CAPTURE_LIBDIR"
@@ -1937,6 +1940,10 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # (base) and Control.DeepSeq (deepseq), all already provided, so this
     # real library module spec closes the gap with no further deps.
     ("ghc-boot-9.14_GHC.Serialized.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Serialized"),
+    # GHC.Data.SizedSeq: GHCi.ResolvedBCO's ghc-boot import (wave98).
+    # Pinned source imports only Prelude/Control.DeepSeq/Data.Binary/
+    # GHC.Generics/Data.List, all already provided.
+    ("ghc-boot-9.14_GHC.Data.SizedSeq.jstg.json", "ghc-boot-9.14", "libraries/ghc-boot", "GHC.Data.SizedSeq"),
     # ghc-boot-th-9.14 (in-tree batch, w297): the exposed TH universe the
     # jar builder already names as ref-docs (BOOT_TH_STEMS/PEER), now with
     # closure specs so documents materialize (GHC.Boot.TH.Ppr etc. ~71x
@@ -1994,6 +2001,14 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("ghc-heap-9.14_GHC.Exts.Stack.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Stack"),
     ("ghc-heap-9.14_GHC.Exts.Stack.Constants.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Stack.Constants"),
     ("ghc-heap-9.14_GHC.Exts.Stack.Decode.jstg.json", "ghc-heap-9.14", "libraries/ghc-heap", "GHC.Exts.Stack.Decode"),
+    # ghci-9.14 (in-tree batch, wave98): the BinaryArray/ResolvedBCO
+    # graph. ResolvedBCO imports RemoteTypes/BreakArray same-unit and
+    # GHC.Data.SizedSeq (ghc-boot, above); BinaryArray's imports are
+    # binary/bytestring/array/base, all already spec'd or boot-shipped.
+    ("ghci-9.14_GHCi.RemoteTypes.jstg.json", "ghci-9.14", "libraries/ghci", "GHCi.RemoteTypes"),
+    ("ghci-9.14_GHCi.BreakArray.jstg.json", "ghci-9.14", "libraries/ghci", "GHCi.BreakArray"),
+    ("ghci-9.14_GHCi.ResolvedBCO.jstg.json", "ghci-9.14", "libraries/ghci", "GHCi.ResolvedBCO"),
+    ("ghci-9.14_GHCi.BinaryArray.jstg.json", "ghci-9.14", "libraries/ghci", "GHCi.BinaryArray"),
     # Note: compiler-library (`ghc-9.14`) modules such as GHC.Parser.String
     # require build-generated CPP includes (Unique.h, primop-*.hs-incl) absent
     # in out-of-tree -XHaskell2010 compiles, so never spec `compiler/` modules here.
