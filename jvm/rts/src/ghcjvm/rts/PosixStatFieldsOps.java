@@ -80,9 +80,12 @@ public final class PosixStatFieldsOps {
 
   private static final Layout DARWIN = new Layout("darwin64", 0, 4, 8, 8);
 
-  private static final Layout LINUX_X86_64 = new Layout("linux-x86_64", 0, 4, 8, 8);
+  // Linux dev_t is unsigned64 (class doc above): width 8, unlike Darwin's
+  // signed-32 dev_t (width 4). The signed-32 statDevice contract still
+  // refuses off Darwin; this width is the pinned layout metadata.
+  private static final Layout LINUX_X86_64 = new Layout("linux-x86_64", 0, 8, 8, 8);
 
-  private static final Layout LINUX_AARCH64 = new Layout("linux-aarch64", 0, 4, 8, 8);
+  private static final Layout LINUX_AARCH64 = new Layout("linux-aarch64", 0, 8, 8, 8);
 
   /**
    * The pinned layout for this JVM. Refuses loudly on anything but a

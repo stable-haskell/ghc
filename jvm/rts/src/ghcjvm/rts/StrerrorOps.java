@@ -70,7 +70,10 @@ public final class StrerrorOps {
   private StrerrorOps() {}
 
   /** Range error; the bind-time ERANGE check verifies this value on every platform. */
-  static final int ERANGE = 34;
+  static final int ERANGE = DeviceErrno.ERANGE;
+
+  /** File-exists errno (17 on Linux and Darwin); the bind-time EEXIST text check pins it. */
+  static final int EEXIST = DeviceErrno.EEXIST;
 
   /**
    * Frozen (library, symbols) pairs. FFM {@code dlsym} does not apply C
@@ -201,6 +204,25 @@ public final class StrerrorOps {
                 + tinyRc
                 + ", want "
                 + ERANGE);
+      }
+      // (c) EEXIST text pin (w303, mkdirExists golden): a second mkdir
+      // publishes errno 17 and the Haskell IOError renders
+      // "already exists (File exists)" from this exact libc text on both
+      // pinned platforms (Darwin and glibc agree in the C locale).
+      byte[] wantExists = "File exists".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      MemorySegment exists = arena.allocate(512, 1);
+      exists.fill((byte) 0xA5);
+      int existsRc = (int) h.invokeExact(EEXIST, exists, 512L);
+      boolean existsOk = existsRc == 0;
+      for (int i = 0; existsOk && i < wantExists.length; i++) {
+        existsOk = exists.get(ValueLayout.JAVA_BYTE, i) == wantExists[i];
+      }
+      existsOk = existsOk && exists.get(ValueLayout.JAVA_BYTE, wantExists.length) == 0;
+      if (!existsOk) {
+        throw new IllegalStateException(
+            "REFUSED: StrerrorOps EEXIST check: strerror_r(EEXIST, 512) returned "
+                + existsRc
+                + ", want \"File exists\"");
       }
     } catch (IllegalStateException e) {
       throw e;
