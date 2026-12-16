@@ -1,0 +1,268 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- | Focused triad for the @ccall@ @sin@\/ @sqrt@ double lowering
+-- (slot ccmath29, Goal 0037), through the public emitter only
+-- ('lowerProductionArchive'). Exact observed shapes
+-- (baseline + live pixel logs): @ccall unsafe "sin"@ double,
+-- @ccall safe "sin"@ double, @ccall unsafe "sqrt"@ double, each
+-- @[double] -> [double]@ behind the state token.
+--
+-- * Regression: imported C @sin@ relies on libm bit-exactly, but
+--   the previous slice emitted @java/lang/Math.sin@ (not
+--   bit-exact against libm) on the pure lane. @sin@ must now take
+--   exactly the @sinDouble#@ primop lowering: raw bits to
+--   @ghcjvm/rts/NativeMath.sinDouble@ @(J)J@, never @Math.sin@.
+-- * Positive: @sin@ (unsafe and safe, variable and literal,
+--   recorded-double formal -- the lane a captured double keeps --
+--   and recorded-double heap field)
+--   emits @NativeMath.sinDouble@ @(J)J@ with no
+--   @java/lang/Math@ leg, so the facade's pure-profile refusal
+--   is preserved with no fallback. @sqrt@ keeps exactly the
+--   @sqrtDouble#@ shape: decode, @Math.sqrt@ @(D)D@ (correctly
+--   rounded), re-encode, no @NativeMath@. Primop lanes unchanged.
+-- * Negative: safe @sqrt@ (unobserved), @capi@, non-function,
+--   aliased or mangled labels, wrong result reps, arity, state
+--   token, wrong-lane operands, unrecorded operands (a multi-rep
+--   field binder or an unbound variable: no exact recorded rep, so
+--   the operand must refuse as unrecorded, never reinterpreted as
+--   double bits) and malformed bit literals all
+--   refuse, as do the precedence shapes: a checked-C binding
+--   naming @sin@ (checked path wins and refuses the double
+--   shape) and the @ghcjvm-local-ccall@ convention
+--   (local-export dispatch ahead of this family).
+--
+-- Run standalone:
+-- ghc --make -inative-hs/mstg -inative-hs/driver -inative-hs/jstg -inative-hs/codegen JvmProductionCcmath29Check.hs
+module Main (main) where
+import Control.Monad (unless)
+import Data.Char (ord)
+import Data.List (isInfixOf)
+import Data.Word (Word8)
+import qualified Data.ByteString as BS
+import MstgAst
+import JvmProductionLower
+  ( CheckedCBinding (..), ProductionProgram (..),
+    lowerProductionArchive, lowerProductionArchiveWithCheckedC )
+import System.Exit (exitFailure)
+import System.IO (hPutStrLn, stderr)
+unitName, moduleName :: String
+unitName = "main"; moduleName = "Ccmath29Check"
+top :: String -> MstgIdent
+top n = MstgIdent (Just unitName) (Just moduleName) "v" n Nothing Nothing
+loc :: String -> Integer -> MstgIdent
+loc n o = MstgIdent Nothing Nothing "v" n Nothing (Just o)
+voidCon, unitTy :: MstgIdent
+voidCon = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "(##)" Nothing Nothing
+unitTy = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Unit#" Nothing Nothing
+xId, sId :: MstgIdent
+xId = loc "x" 0; sId = loc "s" 3
+rwId :: MstgIdent
+rwId = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Prim") "v" "realWorld#" Nothing Nothing
+b :: String -> [String] -> Integer -> MstgBinder
+b n rs o = MstgBinder (loc n o) (map MstgRep rs) Nothing
+rwArg, sArg, xArg :: MstgArg
+rwArg = MVarArg rwId; sArg = MVarArg sId; xArg = MVarArg xId
+mkMod :: MstgOp -> [MstgArg] -> [String] -> [String] -> [MstgBinder] -> MstgModule
+mkMod op args resReps binderReps entryArgs = MstgModule
+  { mstgUnit = unitName, mstgName = moduleName, mstgTarget = "jvm25"
+  , mstgJstgVersion = "3.0", mstgHeader = [], mstgAdvisory = []
+  , mstgDataCons = [MstgDataCon voidCon unitTy 1 0 (UnboxedLayout "tuple")]
+  , mstgTyCons = [], mstgExternals = [], mstgItems = [MBindGroup False [bind]] }
+  where
+    scrut = MOp op args (map MstgRep resReps) Nothing
+    altBs = [b "value" [rep] ix | (ix, rep) <- zip [10..] binderReps]
+    body = MCase scrut (b "ds" binderReps 9)
+      (MMultiAlt (fromIntegral (length binderReps)))
+      [MstgAlt (MDataAlt voidCon) altBs (MLit (NumberLit "int" "41"))]
+    bind = MstgBind (MstgBinder (top "entry") [MstgRep "lifted"] (Just False))
+      (MClosure "reentrant" "dont-care" [] entryArgs body
+        (Just [MstgRep "int"]) Nothing)
+-- Primop module in the proven Fptrans shape (entry x -> primop).
+primMod :: String -> [MstgArg] -> MstgModule
+primMod prim args = MstgModule
+  { mstgUnit = unitName, mstgName = moduleName, mstgTarget = "jvm25"
+  , mstgJstgVersion = "3.0", mstgHeader = [], mstgAdvisory = []
+  , mstgDataCons = [], mstgTyCons = [], mstgExternals = []
+  , mstgItems = [MBindGroup False [entryBind]] }
+  where
+    entryBind = MstgBind (MstgBinder (top "entry") [MstgRep "double"] Nothing)
+      (MClosure "reentrant" "dont-care" []
+        [MstgBinder xId [MstgRep "double"] Nothing]
+        (MOp (MPrimOp prim) args [MstgRep "double"] Nothing)
+        (Just [MstgRep "double"]) Nothing)
+fs :: String -> String -> String -> MstgOp
+fs conv safety label = MForeignStatic conv safety label True
+sinU, sinS, sqrtU :: MstgOp
+sinU = fs "ccall" "unsafe" "sin"
+sinS = fs "ccall" "safe" "sin"
+sqrtU = fs "ccall" "unsafe" "sqrt"
+goodArgs :: [MstgArg]
+goodArgs = [xArg, rwArg]
+dblEntry :: [MstgBinder]
+dblEntry = [b "x" ["double"] 0]
+fltEntry :: [MstgBinder]
+fltEntry = [b "x" ["float"] 0]
+wordEntry :: [MstgBinder]
+wordEntry = [b "x" ["word"] 0]
+run :: MstgModule -> Either String ProductionProgram
+run m = case lowerProductionArchive [m] of
+  Left why -> Left why
+  Right (classes, _) -> Right (ProductionProgram moduleName classes)
+runChecked :: CheckedCBinding -> MstgModule -> Either String ProductionProgram
+runChecked binding m = case lowerProductionArchiveWithCheckedC (Just binding) [] [m] of
+  Left why -> Left why
+  Right (classes, _) -> Right (ProductionProgram moduleName classes)
+hasUtf8 :: String -> ProductionProgram -> Bool
+hasUtf8 needle prog = map (fromIntegral . ord :: Char -> Word8) needle
+  `isInfixOf` concatMap (map fromIntegral . BS.unpack . snd) (prodClasses prog)
+failCheck :: String -> IO ()
+failCheck msg = hPutStrLn stderr ("FAIL: " ++ msg) >> exitFailure
+expectCall :: String -> MstgModule -> [String] -> [String] -> IO ()
+expectCall label moduled required forbidden = case run moduled of
+  Left why -> failCheck (label ++ " refused: " ++ why)
+  Right prog -> unless (all (`hasUtf8` prog) required
+                          && not (any (`hasUtf8` prog) forbidden))
+    (failCheck (label ++ " emitted no exact call shape"))
+expectPrim :: String -> MstgModule -> [String] -> IO ()
+expectPrim label moduled needles = case run moduled of
+  Left why -> failCheck (label ++ " refused: " ++ why)
+  Right prog -> unless (all (`hasUtf8` prog) needles)
+    (failCheck (label ++ " primop lane changed"))
+expectLeft :: String -> MstgModule -> String -> IO ()
+expectLeft label moduled needle = expectResult label (run moduled) needle
+expectCheckedLeft :: String -> CheckedCBinding -> MstgModule -> String -> IO ()
+expectCheckedLeft label binding moduled needle =
+  expectResult label (runChecked binding moduled) needle
+expectResult :: String -> Either String ProductionProgram -> String -> IO ()
+expectResult label result needle = case result of
+  Right _ -> failCheck (label ++ " unexpectedly accepted")
+  Left why -> unless (needle `isInfixOf` why)
+    (failCheck (label ++ " refusal lacks '" ++ needle ++ "': " ++ why))
+mkCall :: MstgOp -> [MstgArg] -> [String] -> [MstgBinder] -> MstgModule
+mkCall op args res entry = mkMod op args res ["double"] entry
+pId, fId, dCon, dTy :: MstgIdent
+pId = loc "p" 1; fId = loc "f" 5
+dCon = MstgIdent (Just unitName) (Just moduleName) "d" "MkD" Nothing Nothing
+dTy = MstgIdent (Just unitName) (Just moduleName) "t" "D" Nothing Nothing
+-- | Heap-constructor field operand: @entry p -> case p of MkD f ->
+-- case ccall f realWorld# of (# value #) -> 41@. The row reps are
+-- the constructor's declared field reps; the field binder reps are
+-- stated separately so a multi-rep binder (no single recorded rep)
+-- can be constructed against a single-rep row.
+mkFieldCall :: MstgOp -> [String] -> [String] -> MstgModule
+mkFieldCall op rowReps fieldReps = MstgModule
+  { mstgUnit = unitName, mstgName = moduleName, mstgTarget = "jvm25"
+  , mstgJstgVersion = "3.0", mstgHeader = [], mstgAdvisory = []
+  , mstgDataCons =
+      [ MstgDataCon dCon dTy 1 1 (FieldReps (map MstgRep rowReps))
+      , MstgDataCon voidCon unitTy 1 0 (UnboxedLayout "tuple") ]
+  , mstgTyCons = [], mstgExternals = [], mstgItems = [MBindGroup False [bind]] }
+  where
+    inner = MCase (MOp op [MVarArg fId, rwArg] [MstgRep "double"] Nothing)
+      (b "ds2" ["double"] 9) (MMultiAlt 1)
+      [MstgAlt (MDataAlt voidCon) [b "value" ["double"] 10]
+        (MLit (NumberLit "int" "41"))]
+    outer = MCase (MVar pId) (b "ds" ["lifted"] 9) MPolyAlt
+      [MstgAlt (MDataAlt dCon) [b "f" fieldReps 5] inner]
+    bind = MstgBind (MstgBinder (top "entry") [MstgRep "lifted"] (Just False))
+      (MClosure "reentrant" "dont-care" [] [b "p" ["lifted"] 1] outer
+        (Just [MstgRep "int"]) Nothing)
+sinChecked :: CheckedCBinding
+sinChecked = CheckedCBinding (replicate 64 '0') "sin" "int64->void" ["int64"]
+main :: IO ()
+main = do
+  -- (+) regression/positive: sin rides the NativeMath facade on
+  -- the raw-bits lane (exactly the sinDouble# primop shape), with
+  -- no Math leg -- so pure mode stays blocked in the facade.
+  expectCall "sin-unsafe" (mkCall sinU goodArgs ["double"] dblEntry)
+    ["ghcjvm/rts/NativeMath", "sinDouble", "(J)J"]
+    ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
+  expectCall "sin-safe" (mkCall sinS goodArgs ["double"] dblEntry)
+    ["ghcjvm/rts/NativeMath", "sinDouble", "(J)J"]
+    ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
+  expectCall "sin-literal" (mkCall sinU
+      [MLitArg (DoubleBits "3ff0000000000000"), rwArg] ["double"] dblEntry)
+    ["ghcjvm/rts/NativeMath", "sinDouble", "(J)J"]
+    ["java/lang/Math"]
+  -- (+) sqrt keeps the Math.sqrt double lane (sqrtDouble# shape).
+  expectCall "sqrt-unsafe" (mkCall sqrtU goodArgs ["double"] dblEntry)
+    ["java/lang/Math", "sqrt", "(D)D", "longBitsToDouble",
+     "doubleToRawLongBits", "(D)J"]
+    ["NativeMath"]
+  expectCall "sqrt-literal" (mkCall sqrtU
+      [MLitArg (DoubleBits "4000000000000000"), rwArg] ["double"] dblEntry)
+    ["java/lang/Math", "sqrt", "(D)D"]
+    ["NativeMath"]
+  -- (+) recorded-double heap field operands ride the same lanes
+  -- (the field binder's single rep is recorded at its case site).
+  expectCall "sin-field-double" (mkFieldCall sinU ["double"] ["double"])
+    ["ghcjvm/rts/NativeMath", "sinDouble", "(J)J"]
+    ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
+  expectCall "sqrt-field-double" (mkFieldCall sqrtU ["double"] ["double"])
+    ["java/lang/Math", "sqrt", "(D)D", "longBitsToDouble",
+     "doubleToRawLongBits", "(D)J"]
+    ["NativeMath"]
+  -- (+) primop policies unchanged (pure-profile native facade
+  -- for sinDouble#, direct Math for sqrtDouble#).
+  expectPrim "primop-sin" (primMod "sinDouble#" [xArg])
+    ["NativeMath", "sinDouble", "(J)J"]
+  expectPrim "primop-sqrt" (primMod "sqrtDouble#" [xArg])
+    ["java/lang/Math", "sqrt", "(D)D"]
+  -- (-) unobserved / aliased / malformed shapes refuse.
+  expectLeft "sqrt-safe" (mkCall (fs "ccall" "safe" "sqrt")
+      goodArgs ["double"] dblEntry) "ccmath"
+  expectLeft "sin-capi" (mkCall (fs "capi" "unsafe" "sin")
+      goodArgs ["double"] dblEntry) ""
+  expectLeft "sin-nonfunction" (mkCall
+      (MForeignStatic "ccall" "unsafe" "sin" False)
+      goodArgs ["double"] dblEntry) ""
+  expectLeft "sine-alias" (mkCall (fs "ccall" "safe" "sine")
+      goodArgs ["double"] dblEntry) ""
+  expectLeft "sin-mangled" (mkCall
+      (fs "ccall" "unsafe" "ghczuwrapperZC0ZCmainZCsin")
+      goodArgs ["double"] dblEntry) ""
+  expectLeft "sin-reps-empty" (mkCall sinU goodArgs [] dblEntry) ""
+  expectLeft "sin-reps-float"
+    (mkMod sinU goodArgs ["float"] ["float"] dblEntry) "ccmath"
+  expectLeft "sin-arity0" (mkCall sinU [rwArg] ["double"] dblEntry) "ccmath"
+  expectLeft "sin-arity2" (mkCall sinU [xArg, xArg, rwArg]
+      ["double"] dblEntry) "ccmath"
+  expectLeft "sin-state" (mkCall sinU [xArg, sArg] ["double"] dblEntry)
+    "missing state token"
+  expectLeft "sin-swapped" (mkCall sinU [rwArg, xArg] ["double"] dblEntry)
+    ""
+  expectLeft "sin-floatvar" (mkCall sinU goodArgs ["double"] fltEntry)
+    "operand variable rep float: want double"
+  expectLeft "sin-wordvar" (mkCall sinU goodArgs ["double"] wordEntry)
+    "operand variable rep word: want double"
+  -- (-) regression: a multi-rep field binder against a single-rep
+  -- float row has no recorded rep; it previously passed the operand
+  -- check and its float bits were reinterpreted as the double
+  -- argument. Unbound and NumberLit-double operands refuse too.
+  expectLeft "sin-multirep-field"
+    (mkFieldCall sinU ["float"] ["float", "int"])
+    "operand variable rep unrecorded: want double"
+  expectLeft "sqrt-multirep-field"
+    (mkFieldCall sqrtU ["float"] ["float", "int"])
+    "operand variable rep unrecorded: want double"
+  expectLeft "sin-unrecorded-var" (mkCall sinU goodArgs ["double"] [b "other" ["double"] 1])
+    "operand variable rep unrecorded: want double"
+  expectLeft "sin-numberlit-double" (mkCall sinU
+      [MLitArg (NumberLit "double" "1.0"), rwArg] ["double"] dblEntry)
+    "not a double carrier"
+  expectLeft "sin-floatlit" (mkCall sinU
+      [MLitArg (FloatBits "3f800000"), rwArg] ["double"] dblEntry) "ccmath"
+  expectLeft "sin-intlit" (mkCall sinU
+      [MLitArg (NumberLit "int" "1"), rwArg] ["double"] dblEntry) "ccmath"
+  expectLeft "sin-badhex" (mkCall sinU
+      [MLitArg (DoubleBits "zz"), rwArg] ["double"] dblEntry) ""
+  expectLeft "sqrt-floatvar" (mkCall sqrtU goodArgs ["double"] fltEntry)
+    "ccmath"
+  -- (-) precedence: a checked-C binding naming sin keeps the
+  -- checked path (which refuses the non-void double shape), and
+  -- the local-export convention never reaches this family.
+  expectCheckedLeft "sin-checked-C" sinChecked
+    (mkCall sinU goodArgs ["double"] dblEntry) "checked C call sin"
+  expectLeft "sin-local-export" (mkCall
+      (fs "ghcjvm-local-ccall" "safe" "sin")
+      goodArgs ["double"] dblEntry) ""
+  putStrLn "JvmProductionCcmath29Check: ok"
