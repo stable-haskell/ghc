@@ -22185,8 +22185,13 @@ lowerCallTail ctx env callee args res = do
 -- ops, so classification can never widen past the typed lowerer.
 -- FP-bit literals classify 'HoW' only where 'lowerWArg' already
 -- proves the canonical bits spelling (see the literal rows in
--- 'hoLaneOfArg'); string, rubbish and unpinned label literals keep
--- the lane-unknown refusal (no broad allow).
+-- 'hoLaneOfArg'; covered by @JvmProductionHoarg48Check@). The one
+-- admitted rubbish shape is exactly @RubbishLit [\"lifted\"]@,
+-- classified 'HoR' through the current 'lowerRArg' @CNull@ binding
+-- for a lifted reference rep (corpus: @T23914.$wp@). Every other
+-- rubbish shape -- word, @addr@, @unlifted@, @boxed@, float or
+-- double reps, and zero\/multi-rep rubbish -- plus string and
+-- unpinned label literals keep the lane-unknown refusal.
 data HoLane = HoW | HoR | HoV deriving (Eq, Show)
 
 -- | Resolve one argument's lane (see 'HoLane').
@@ -22235,6 +22240,14 @@ hoLaneOfArg ctx env arg
         Just _ -> GenM (\st -> Right (HoW, st))
         Nothing -> refuseGen ("bad DoubleBits word argument " ++ bits
           ++ " (" ++ closureCoverage ++ ")")
+      -- The one admitted rubbish shape: exactly
+      -- @RubbishLit ["lifted"]@, classified 'HoR' so 'hoArgOps'
+      -- emits the current 'lowerRArg' binding (@CNull@ via
+      -- 'refRubbishLit') unchanged. Corpus: @T23914.$wp@.
+      -- Every other rubbish shape falls through to the refusal.
+      MLitArg (RubbishLit reps)
+        | map repSpelling reps == ["lifted"] ->
+            GenM (\st -> Right (HoR, st))
       -- Genuine address literals: exactly the @Addr@-producing rows
       -- 'lowerRArg' already admits, so 'hoArgOps' (HoR -> 'lowerRArg')
       -- emits their typed ops unchanged -- @Addr.nullAddr@ for
