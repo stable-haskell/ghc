@@ -42,6 +42,7 @@ import PkgCasFormat
   , pkgCasOptLevelTag
   , pkgCasLinkFormatTag
   , pkgCasLinkSchemaVersion
+  , maxCasDepKeys
   , pkgCasSchemaTag
   , pkgCasSchemaVersion
   , putU32le
@@ -540,17 +541,26 @@ symDigest unitId modName occ ns =
 -- ('pkgCasLinkFormatTag' \/ 'pkgCasLinkSchemaVersion'), and the
 -- optimization-level tag. Each component is length-prefixed under a
 -- fixed domain string, so distinct component lists can never collide
--- by concatenation ambiguity. An empty list or any empty component
--- is 'Nothing' (fail closed): an epoch with a missing leg must never
--- hash to the same key as a complete one.
+-- by concatenation ambiguity. An empty list, an unbounded component
+-- (short\/empty\/all-zero), an out-of-range level, or an over-bound
+-- list is 'Nothing' (fail closed): an epoch with a missing or
+-- truncated leg must never hash to a key at all.
 --
 -- | Domain-separated epoch digest over @components@ at optimization
--- @level@, or 'Nothing' when the component list (or any leg) is empty.
--- See Note [PkgCas Epoch Hashing (INV-COMP-008)].
+-- @level@, or 'Nothing' when the component list (or any leg) is empty,
+-- when @level@ is outside the supported @0..3@ range, when the list
+-- exceeds 'maxCasDepKeys', or when any component is not a bound
+-- 32-byte SHA-256 digest (short, empty, or all-zero sentinel legs
+-- would derive keys no honest epoch can reach, aliasing distinct
+-- compiler\/RTS\/codegen identities onto truncated key material).
+-- See Note [PkgCas Epoch Hashing (INV-COMP-008)] and
+-- Note [PkgCas Strict SHA-256 Key Components] in "PkgCasFormat".
 casEpochHash :: Word8 -> [B.ByteString] -> Maybe B.ByteString
 casEpochHash lvl components
+  | lvl > 3 = Nothing
   | null components = Nothing
-  | any B.null components = Nothing
+  | length components > maxCasDepKeys = Nothing
+  | any (not . isBoundSha256Digest) components = Nothing
   | otherwise =
       Just
         ( sha256
@@ -566,11 +576,14 @@ casEpochHash lvl components
             )
         )
 
--- | Epoch equality: both digests must be full 32-byte SHA-256 outputs
--- and byte-identical. A truncated or empty digest never compares
--- equal, so a corrupt epoch cannot pass as the live one.
+-- | Epoch equality: both digests must be bound 32-byte SHA-256
+-- outputs (full length and not the all-zero unbound sentinel) and
+-- byte-identical. A truncated, empty, or zero digest never compares
+-- equal -- not even to itself -- so a corrupt epoch cannot pass as
+-- the live one. See Note [PkgCas SHA-256 Digest Shape].
 sameCasEpoch :: B.ByteString -> B.ByteString -> Bool
-sameCasEpoch a b = B.length a == 32 && B.length b == 32 && a == b
+sameCasEpoch a b =
+  isBoundSha256Digest a && isBoundSha256Digest b && sameSha256Digest a b
 
 -- | Position hash: @LE64(digest[0..8])@ selects candidates. Total:
 -- a short digest (never produced by 'symDigest') hashes as zero
