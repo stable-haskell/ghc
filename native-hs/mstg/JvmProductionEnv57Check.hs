@@ -5,7 +5,11 @@
 --
 -- * Regression: @_NSGetEnviron@, @setenv@ and the three mangled
 --   @capi@ @unsetenv@ wrappers were refused as unsupported foreign
---   ops in the production kernel (final54 Env failures).
+--   ops in the production kernel (final54 Env failures); the
+--   @GHC.Internal.System.Environment.Blank@ @capi@ @unsetenv@
+--   wrapper was likewise refused by the installed production
+--   compiler (probe52: @capi unsafe@ mangled label, @[addr]@
+--   plus state token, @int32@ result, in @c_unsetenv@).
 -- * Positive: exact @MForeignStatic@ shapes emit the approved
 --   @EnvOps@ legs — @nsGetEnviron@ @()Lghcjvm/rts/Addr;@ (the
 --   @char***@ indirection slot), @setenv@
@@ -85,11 +89,15 @@ owner = "ghcjvm/rts/EnvOps"
 firstUnsetWrapper :: String
 firstUnsetWrapper =
   "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziEnvZCunsetenv"
+blankUnsetWrapper :: String
+blankUnsetWrapper =
+  "ghczuwrapperZC0ZCghczminternalZCGHCziInternalziSystemziEnvironmentziBlankZCunsetenv"
 unsetWrappers :: [String]
 unsetWrappers =
   [ firstUnsetWrapper
   , "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziEnvziByteStringZCunsetenv"
-  , "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziEnvziPosixStringZCunsetenv" ]
+  , "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziEnvziPosixStringZCunsetenv"
+  , blankUnsetWrapper ]
 nsGetEnvironCall, setenvCall :: MstgModule
 nsGetEnvironCall = mkMod "ccall" "unsafe" "_NSGetEnviron"
   [MVarArg sId] ["addr"] [aBind, stBind] "addr"
@@ -131,4 +139,12 @@ main = do
   -- (-) plain unsetenv label (pre-POSIX void spelling) stays refused.
   expectLeft "plain-unsetenv" (mkMod "ccall" "unsafe" "unsetenv"
     [MVarArg (loc "nm" 11), MVarArg sId] ["int32"] [nBind, stBind] "int32")
+  -- (-) Blank twins stay refused: ccall/safe spellings and a
+  -- missing name argument on the exact Blank capi wrapper.
+  expectLeft "blank-ccall-twin" (mkMod "ccall" "unsafe" blankUnsetWrapper
+    [MVarArg (loc "nm" 11), MVarArg sId] ["int32"] [nBind, stBind] "int32")
+  expectLeft "blank-safe-twin" (mkMod "capi" "safe" blankUnsetWrapper
+    [MVarArg (loc "nm" 11), MVarArg sId] ["int32"] [nBind, stBind] "int32")
+  expectLeft "blank-missing-name" (mkMod "capi" "unsafe" blankUnsetWrapper
+    [MVarArg sId] ["int32"] [nBind, stBind] "int32")
   putStrLn "JvmProductionEnv57Check: ok"

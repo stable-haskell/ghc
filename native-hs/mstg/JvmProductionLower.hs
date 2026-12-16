@@ -16668,8 +16668,11 @@ foreignUnixCredentials =
 -- @setenv :: CString -> CString -> CInt -> IO CInt@ rides the long
 -- overwrite lane of 'EnvOps.setenv' (narrowed to int32 there); the
 -- three mangled @capi@ @unsetenv@ wrappers (@CString -> IO CInt@,
--- @(Env|Env.ByteString|Env.PosixString)@) ride 'EnvOps.unsetenv'.
--- The plain pre-POSIX void @unsetenv@ spelling stays refused.
+-- @(Env|Env.ByteString|Env.PosixString)@) and the
+-- @GHC.Internal.System.Environment.Blank@ @capi@ @unsetenv@ wrapper
+-- (@CString -> IO CInt@, pinned @HsBase.h unsetenv@) ride
+-- 'EnvOps.unsetenv'. The plain pre-POSIX void @unsetenv@ spelling
+-- stays refused.
 foreignUnixEnv :: [RtsCall]
 foreignUnixEnv =
   [ RtsCall "ccall" "unsafe" "_NSGetEnviron" []
@@ -16684,6 +16687,9 @@ foreignUnixEnv =
       [RtsAddr] (Just (RtsInt "int32")) "EnvOps" "unsetenv"
   , RtsCall "capi" "unsafe"
       "ghczuwrapperZC0ZCunixzm2zi8zi8zi0ZCSystemziPosixziEnvziPosixStringZCunsetenv"
+      [RtsAddr] (Just (RtsInt "int32")) "EnvOps" "unsetenv"
+  , RtsCall "capi" "unsafe"
+      "ghczuwrapperZC0ZCghczminternalZCGHCziInternalziSystemziEnvironmentziBlankZCunsetenv"
       [RtsAddr] (Just (RtsInt "int32")) "EnvOps" "unsetenv"
   ]
 
