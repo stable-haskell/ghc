@@ -171,6 +171,27 @@ public final class PosixFdTable {
   }
 
   /**
+   * Snapshot of the recorded-open fd numbers {@code >= 3}, observed
+   * under {@link #lifecycleLock} so no close/dup/open commit can split
+   * the read. Host-only descriptors the RTS never opened (JDK jar,
+   * selector, and socket machinery, {@code kqueue()} in
+   * {@code FdWaitOps}) are absent by construction: spawn inheritance
+   * treats absence as ineligible, the safe direction.
+   * Same-package spawn owners only.
+   */
+  static java.util.Set<Integer> openRecordedFdsAtLeast3() {
+    synchronized (LIFECYCLE) {
+      java.util.Set<Integer> out = new java.util.HashSet<>();
+      for (Integer fd : OPEN.keySet()) {
+        if (fd.intValue() >= 3) {
+          out.add(fd);
+        }
+      }
+      return out;
+    }
+  }
+
+  /**
    * True only when {@code fd} was explicitly recorded closed and not
    * re-aliased since. Unknown fds (never recorded) answer false: the
    * caller must consult the kernel. This is the closed-bit read the

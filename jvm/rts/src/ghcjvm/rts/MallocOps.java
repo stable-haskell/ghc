@@ -8127,6 +8127,8 @@ public final class MallocOps {
       ripFailMessage("runInteractiveProcess: env with redirected stdio unsupported");
   private static final java.lang.foreign.MemorySegment RIP_FAIL_FD =
       ripFailMessage("runInteractiveProcess: bad fd");
+  private static final java.lang.foreign.MemorySegment RIP_FAIL_FLAGS =
+      ripFailMessage("runInteractiveProcess: unsupported flags");
 
   private static java.lang.foreign.MemorySegment ripFailMessage(String text) {
     byte[] bytes = (text + "\0").getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -8242,8 +8244,12 @@ public final class MallocOps {
    * {@code >=0} = dup onto the child's standard stream. Returns the
    * process handle (PHANDLE) or -1 with {@code *pFailedDoing} set.
    * Child group/user pointers and env-with-redirected-stdio fail
-   * closed (no spawn leg combines them); flags are advisory here
-   * (posix_spawn already closes fds 3+ and resets caught signals).
+   * closed (no spawn leg combines them); flag bits outside the
+   * pinned six (0x3f, as in {@code PosixSpawnOps}) refuse fail-closed
+   * before any pipe is created. Within that word only the pinned
+   * close-fds bit 0x1 is consumed (threaded to the spawn legs
+   * below); the remaining in-range bits stay advisory on this
+   * legacy leg (posix_spawn resets caught signals regardless).
    */
   private static long runInteractiveProcess(Object[] args) {
     if (args == null || args.length < 13) {
@@ -8283,10 +8289,36 @@ public final class MallocOps {
     if (env != null && !inheritAll && !devNullAll) {
       return ripFail(failedDoing, RIP_FAIL_ENV);
     }
+    // Operand 11 is the pinned flags word: bits outside the pinned
+    // six (0x3f) refuse fail-closed BEFORE any pipe is created,
+    // mirroring PosixSpawnOps; the 0x1 close-fds bit is threaded
+    // to the spawn legs below, the remaining in-range bits stay
+    // advisory on this legacy leg.
+    long flagsWord = toLong(args[11]);
+    if ((flagsWord & ~0x3fL) != 0L) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return ripFail(failedDoing, RIP_FAIL_FLAGS);
+    }
+    boolean closeFds = (flagsWord & 0x01L) != 0L;
     // Resolve child fds: pipes we create close in the parent after spawn.
     int[] child = {inFd, outFd, errFd};
     int[] parentEnds = {-1, -1, -1};
     java.util.List<Integer> closeAfter = new java.util.ArrayList<>();
+    // Internal spawn mechanics: BOTH ends of every pipe created
+    // below plus the private /dev/null fd. PosixFdOps.pipe() here is
+    // pipe2 with flags 0 (no O_CLOEXEC), so PosixFdTable mirrors
+    // both ends as recorded-open guest fds; without this set the
+    // close_fds=False spawn leg would inherit the parent ends --
+    // the child would hold its own stdin write end open and hang
+    // on itself waiting for EOF -- and would skip the child ends
+    // as stdio sources, leaking the raw pipe aliases >= 3.
+    // Incarnation-captured at creation (see PosixSpawnOps): the
+    // spawn leg revalidates under the lifecycle lock.
+    java.util.Map<Integer, Long> internalFds = new java.util.HashMap<>();
+    // Parent pipe ends are published to the caller only on spawn
+    // success below; on every failure return they stay ours and
+    // the finally closes them (previously they leaked recorded).
+    boolean published = false;
     try {
       for (int s = 0; s < 3; s++) {
         if (child[s] == -1) {
@@ -8301,6 +8333,10 @@ public final class MallocOps {
           child[s] = s == 0 ? r : w;
           parentEnds[s] = s == 0 ? w : r;
           closeAfter.add(child[s]);
+          internalFds.put(Integer.valueOf(r),
+              Long.valueOf(PosixFdTable.incarnationOf(r)));
+          internalFds.put(Integer.valueOf(w),
+              Long.valueOf(PosixFdTable.incarnationOf(w)));
         } else if (child[s] == -2) {
           int dn = ripDevNullFd();
           if (dn < 0) {
@@ -8308,15 +8344,30 @@ public final class MallocOps {
           }
           child[s] = dn;
           closeAfter.add(dn);
+          internalFds.put(Integer.valueOf(dn),
+              Long.valueOf(PosixFdTable.incarnationOf(dn)));
         }
       }
       long handle;
       if (env != null && devNullAll) {
-        handle = DirectoryAndProcessOps.spawnProcess(argv, cwd, env);
+        // Route through the internal-aware leg with the /dev/null
+        // fds as explicit stdio sources: their dup2 copies land
+        // and the raw numbers are internal (default-closed on
+        // Darwin, addclosed on the fallback). The previous
+        // spawnProcess leg took a fresh Set.of() internal set, so
+        // these recorded non-CLOEXEC fds leaked into the child at
+        // their raw numbers under close_fds=false.
+        handle = DirectoryAndProcessOps.spawnProcessFdFlags(
+            argv, cwd, child[0], child[1], child[2], env, false, false,
+            closeFds, internalFds);
       } else if (env != null) {
-        handle = DirectoryAndProcessOps.spawnProcessInherit(argv, cwd, env);
-      } else {
+        handle = DirectoryAndProcessOps.spawnProcessInherit(argv, cwd, env, closeFds);
+      } else if (closeFds) {
         handle = DirectoryAndProcessOps.spawnProcessFd(argv, cwd, child[0], child[1], child[2]);
+      } else {
+        handle = DirectoryAndProcessOps.spawnProcessFdFlags(
+            argv, cwd, child[0], child[1], child[2], env, false, false, false,
+            internalFds);
       }
       if (handle == DirectoryAndProcessOps.INVALID_HANDLE) {
         return ripFail(failedDoing, RIP_FAIL_SPAWN);
@@ -8324,8 +8375,20 @@ public final class MallocOps {
       for (int s = 0; s < 3; s++) {
         ripWriteInt32(args[6 + s], parentEnds[s]);
       }
+      published = true;
       return handle;
     } finally {
+      if (!published) {
+        for (int fd : parentEnds) {
+          if (fd >= 0) {
+            try {
+              PosixFdOps.close(fd);
+            } catch (RuntimeException ignored) {
+              // Parent-copy close is best-effort on the failure path.
+            }
+          }
+        }
+      }
       for (int fd : closeAfter) {
         try {
           PosixFdOps.close(fd);

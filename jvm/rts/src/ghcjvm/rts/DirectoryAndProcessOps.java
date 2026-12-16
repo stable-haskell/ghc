@@ -22,6 +22,7 @@ import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.Set;
 
 /**
@@ -847,8 +848,18 @@ public final class DirectoryAndProcessOps {
    *     pipes) unless closed by file action -- a leaked pipe write
    *     end makes the reader wait forever for EOF (process003/005
    *     hang shape). We enumerate the parent's open fds >=3 at
-   *     spawn time and addclose each after the stdio dup2/open
-   *     actions, matching the native fork+exec child.
+   *     spawn time, under the fd lifecycle lock, and addclose each
+   *     after the stdio dup2/open actions, matching the native
+   *     fork+exec child -- except pinned {@code close_fds=False}
+   *     spawns, which inherit only recorded non-CLOEXEC guest fds
+   *     (see {@code spawnChildCloseFds}) and close everything else. On
+   *     Darwin, when {@code addinherit_np} is bound, the spawn instead
+   *     sets {@code POSIX_SPAWN_CLOEXEC_DEFAULT} and names only the
+   *     eligible recorded guest fds (and inherited standard streams)
+   *     with {@code addinherit_np} ({@code spawnChildInheritFds}): the
+   *     kernel then excludes every other fd atomically, with no
+   *     enumeration snapshot to race a host thread. The enumeration
+   *     path above is retained only where that binding is unavailable.
    * (2) Signal dispositions: POSIX preserves SIG_IGN across exec and
    *     the JDK does not reset it in the child, so a SIGHUP ignored
    *     by the RTS leaks into the child (process009 "[bad stdout]"
@@ -990,6 +1001,11 @@ public final class DirectoryAndProcessOps {
   private static final int SPAWN_SETSIGMASK = 8;
   private static final int SPAWN_SETPGROUP = 2;
   private static final int SPAWN_SETSID = SPAWN_IS_DARWIN ? 0x0400 : 0x80;
+  // Darwin-only (sys/spawn.h): with this bit set only fds named by
+  // file actions survive into the child; addinherit_np names a
+  // pre-existing fd to keep. No glibc equivalent exists, so the bit
+  // is never set off Darwin (the enumeration path below stays there).
+  private static final int SPAWN_CLOEXEC_DEFAULT = SPAWN_IS_DARWIN ? 0x4000 : 0;
 
   private static final class PosixSpawn {
     java.lang.invoke.MethodHandle spawnp;
@@ -1003,6 +1019,7 @@ public final class DirectoryAndProcessOps {
     java.lang.invoke.MethodHandle actionsDestroy;
     java.lang.invoke.MethodHandle addDup2;
     java.lang.invoke.MethodHandle addClose;
+    java.lang.invoke.MethodHandle addInherit;
     java.lang.invoke.MethodHandle addOpen;
     java.lang.invoke.MethodHandle addChdir;
     java.lang.invoke.MethodHandle sigemptyset;
@@ -1059,6 +1076,11 @@ public final class DirectoryAndProcessOps {
         java.lang.foreign.FunctionDescriptor.of(
             java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.ADDRESS,
             java.lang.foreign.ValueLayout.JAVA_INT));
+    // Darwin np extension (spawn.h, macOS 10.7+); null where absent.
+    p.addInherit = spawnHandle("posix_spawn_file_actions_addinherit_np",
+        java.lang.foreign.FunctionDescriptor.of(
+            java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.ADDRESS,
+            java.lang.foreign.ValueLayout.JAVA_INT));
     p.addOpen = spawnHandle("posix_spawn_file_actions_addopen",
         java.lang.foreign.FunctionDescriptor.of(
             java.lang.foreign.ValueLayout.JAVA_INT, java.lang.foreign.ValueLayout.ADDRESS,
@@ -1088,44 +1110,90 @@ public final class DirectoryAndProcessOps {
 
   private static final PosixSpawn POSIX_SPAWN = posixSpawnOrNull();
 
-  private static boolean fdOpen(PosixSpawn p, int fd) {
+  /**
+   * F_GETFD flags word for {@code fd}; -1 only when fcntl itself
+   * answers -1 (EBADF: genuinely closed). A linkage/interrupt
+   * failure of the downcall throws instead: mapping it to -1
+   * ("closed") would silently empty the child close set and
+   * inherit every fd, whereas the spawn caller fails closed.
+   */
+  private static int fdFlags(PosixSpawn p, int fd) {
     try {
-      int rc = (int) p.fcntlGetfd.invokeExact(fd, 1, 0);
-      return rc >= 0;
+      return (int) p.fcntlGetfd.invokeExact(fd, 1, 0);
     } catch (Throwable e) {
       if (e instanceof InterruptedException) {
         Thread.currentThread().interrupt();
       }
-      return false;
+      throw new IllegalStateException("F_GETFD downcall failed for fd " + fd, e);
     }
+  }
+
+  private static boolean fdOpen(PosixSpawn p, int fd) {
+    return fdFlags(p, fd) >= 0;
+  }
+
+  /**
+   * Whether {@code e} is, or wraps as its cause, an
+   * {@link InterruptedException} from an FFI downcall. {@link #fdFlags}
+   * rethrows its downcall failure as {@link IllegalStateException}
+   * (fail closed: never as {@code -1} "closed"), so the spawn caller
+   * must unwrap the cause to publish {@code EINTR} rather than the
+   * generic {@code EIO} it publishes for other setup failures.
+   * Direct (unwrapped) interrupts from other downcalls in the same
+   * try block keep their existing {@code EINTR} mapping.
+   */
+  static boolean spawnInterrupted(Throwable e) {
+    // fdFlags adds precisely one wrapper. Arbitrary cause graphs can
+    // contain cycles and do not describe this operation's interrupt.
+    return e instanceof InterruptedException
+        || (e instanceof IllegalStateException && e.getCause() instanceof InterruptedException);
   }
 
   /**
    * Open fds {@code >= 3} in this process, for child close actions.
-   * Linux reads {@code /proc/self/fd} (each re-verified with F_GETFD
-   * so the enumeration stream's own transient fd cannot leak in);
-   * elsewhere scans F_GETFD up to {@code sysconf(_SC_OPEN_MAX)}
-   * capped at 65536 (fds above the cap are the caller's CLOEXEC
-   * responsibility, as with any fork-based spawn under a huge
-   * RLIMIT_NOFILE).
+   * Enumerates the kernel fd directory ({@code /proc/self/fd} on
+   * Linux, {@code /dev/fd} on Darwin) when available: entry names are
+   * collected and the listing stream is closed FIRST, then each
+   * candidate is re-verified with F_GETFD. Verifying while the stream
+   * was open recorded the stream's own transient directory fd, which
+   * was closed again by spawn time; its addclose then failed the whole
+   * posix_spawn with EBADF (the universal process001/007/010 failure).
+   * Only when no fd directory exists does this fall back to a scan
+   * bounded by {@code sysconf(_SC_OPEN_MAX)} capped at 65536 (fds
+   * above the cap are the caller's CLOEXEC responsibility, as with
+   * any fork-based spawn under a huge RLIMIT_NOFILE).
+   * Caller holds {@code PosixFdTable.lifecycleLock}, so guest fds
+   * cannot close/reuse between verification and posix_spawn.
    */
   private static List<Integer> openFdsAtLeast3(PosixSpawn p) {
     List<Integer> out = new ArrayList<>();
-    Path procFd = Path.of("/proc/self/fd");
-    if (Files.isDirectory(procFd)) {
-      try (java.util.stream.Stream<Path> s = Files.list(procFd)) {
+    for (String dir : new String[] {"/proc/self/fd", "/dev/fd"}) {
+      Path fdDir = Path.of(dir);
+      if (!Files.isDirectory(fdDir)) {
+        continue;
+      }
+      List<Integer> candidates = new ArrayList<>();
+      try (java.util.stream.Stream<Path> s = Files.list(fdDir)) {
         for (Path e : (Iterable<Path>) s::iterator) {
           try {
             int fd = Integer.parseInt(e.getFileName().toString());
-            if (fd >= 3 && fdOpen(p, fd)) {
-              out.add(fd);
+            if (fd >= 3) {
+              candidates.add(fd);
             }
           } catch (NumberFormatException ignored) {
-            // Non-numeric /proc entry; not an fd.
+            // Non-numeric fd-directory entry; not an fd.
           }
         }
       } catch (IOException | RuntimeException e) {
-        out.clear();
+        candidates.clear();
+      }
+      // Listing stream is closed here; its transient fd now fails
+      // F_GETFD unless the number was genuinely reused, in which case
+      // closing the reused host fd in the child is correct anyway.
+      for (int fd : candidates) {
+        if (fdOpen(p, fd)) {
+          out.add(fd);
+        }
       }
       if (!out.isEmpty()) {
         return out;
@@ -1151,6 +1219,181 @@ public final class DirectoryAndProcessOps {
       }
     }
     return out;
+  }
+
+  /**
+   * The child addclose set for one spawn, computed under
+   * {@code PosixFdTable.lifecycleLock} from candidates already
+   * F_GETFD-verified under the same lock. {@code closeFds} (pinned
+   * {@code RUN_PROCESS_IN_CLOSE_FDS} 0x1) closes every enumerated fd
+   * {@code >= 3}. Otherwise (pinned default {@code close_fds=False})
+   * an fd is inherited at its own number only when it is eligible:
+   * a recorded guest fd ({@code recordedOpen}, from
+   * {@code PosixFdTable} under the lock) with {@code FD_CLOEXEC}
+   * clear in its F_GETFD word and not an internal spawn-mechanics
+   * fd ({@code internalFds}: BOTH ends of every pipe the spawn leg
+   * itself created for this spawn, plus its private /dev/null fd).
+   * Every other enumerated fd is closed in the child: host-only JDK
+   * descriptors, unrecorded {@code kqueue} cells, CLOEXEC guest
+   * fds, and internal pipes -- including a parent end that
+   * {@code PosixFdTable} mirrors as recorded-open (the legacy
+   * {@code MallocOps} leg creates its pipes with plain {@code pipe}
+   * flags 0, so both ends are recorded non-CLOEXEC; inheriting the
+   * stdin parent write end would make the child hang on itself,
+   * never seeing EOF).
+   *
+   * <p>Stdio dup sources get NO unconditional exemption: a source
+   * is retained at its own number only when eligible by the same
+   * rule (stock dup2-only fork semantics for a genuine guest fd).
+   * An ineligible source (host-only, internal pipe, CLOEXEC) is
+   * addclosed here; the caller adds every addclose action after
+   * the adddup2 actions, so the dup2 copy onto the standard stream
+   * has already landed and only the raw {@code >= 3} alias is
+   * dropped -- a retained raw pipe end is exactly the leaked
+   * write-end shape that blocks EOF for the reader. An fd whose verify
+   * word is negative (closed at verification) is never addclosed
+   * in either mode: addclose on a closed fd is the EBADF spawn
+   * failure this computation exists to avoid. An enumerated fd with
+   * NO verify entry is unverifiable rather than closed, so it is
+   * addclosed (fail closed: never inherit on missing evidence).
+   */
+  static List<Integer> spawnChildCloseFds(List<Integer> enumerated,
+                                          Set<Integer> recordedOpen,
+                                          Map<Integer, Integer> fdFlags,
+                                          Set<Integer> internalFds,
+                                          boolean closeFds) {
+    List<Integer> out = new ArrayList<>();
+    java.util.Set<Integer> seen = new java.util.LinkedHashSet<>();
+    int cloexec = (int) PosixFdOps.fdCloexec();
+    for (int fd : enumerated) {
+      if (fd < 3 || !seen.add(fd)) {
+        continue;
+      }
+      Integer flagsBoxed = fdFlags.get(fd);
+      if (flagsBoxed == null) {
+        // No F_GETFD evidence for an enumerated fd: unverifiable,
+        // not closed at verification, so fail closed and addclose.
+        out.add(fd);
+        continue;
+      }
+      int flags = flagsBoxed;
+      if (flags < 0) {
+        continue;
+      }
+      if (closeFds) {
+        out.add(fd);
+        continue;
+      }
+      boolean eligible = recordedOpen.contains(fd)
+          && (flags & cloexec) == 0
+          && !internalFds.contains(fd);
+      if (!eligible) {
+        out.add(fd);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The {@code addinherit_np} set for the Darwin
+   * {@code POSIX_SPAWN_CLOEXEC_DEFAULT} path, computed under
+   * {@code PosixFdTable.lifecycleLock} from recorded guest fds
+   * already F_GETFD-verified under the same lock. With
+   * CLOEXEC_DEFAULT set the kernel closes every pre-existing fd
+   * except those named by a file action, atomically at spawn: no
+   * kernel-fd enumeration, so a host-only JDK fd can neither leak
+   * (opened after a snapshot) nor EBADF the spawn (closed after
+   * verification). An fd is inherited only when eligible by the
+   * exact {@link #spawnChildCloseFds} rule -- recorded-open,
+   * {@code FD_CLOEXEC} clear, not an effective internal fd -- and
+   * only under {@code close_fds=False}. Stdio streams to be
+   * inherited ({@code stdio[t] == -1}) are named explicitly too:
+   * CLOEXEC_DEFAULT would otherwise close even 0/1/2. Explicit
+   * stdio dup2/open actions are added by the caller before these;
+   * an ineligible source is simply not named here, so its dup2
+   * copy lands and its raw {@code >=3} alias default-closes. A
+   * recorded fd with no F_GETFD entry, or a negative word, is not
+   * inherited (unverifiable/closed: fail closed by omission).
+   * The same rule governs an inherited stdio target: it is named
+   * only with a verified-open F_GETFD word for that target in
+   * {@code fdFlags}. Naming a closed stdio fd in addinherit_np
+   * fails the whole spawn, whereas omitting it lets
+   * CLOEXEC_DEFAULT close it in the child -- exactly the outcome
+   * the pre-CLOEXEC_DEFAULT path produced by inheriting a closed
+   * parent stream unchanged (Linux adds no action for {@code -1}
+   * streams). Unverifiable (no entry) likewise omits: never name
+   * an fd on missing evidence.
+   */
+  static List<Integer> spawnChildInheritFds(Set<Integer> recordedOpen,
+                                            Map<Integer, Integer> fdFlags,
+                                            Set<Integer> internalFds,
+                                            boolean closeFds,
+                                            int[] stdio) {
+    java.util.Set<Integer> out = new java.util.LinkedHashSet<>();
+    if (stdio != null) {
+      for (int target = 0; target < 3 && target < stdio.length; target++) {
+        if (stdio[target] == -1) {
+          Integer stdioFlags = fdFlags == null
+              ? null : fdFlags.get(Integer.valueOf(target));
+          if (stdioFlags != null && stdioFlags.intValue() >= 0) {
+            out.add(Integer.valueOf(target));
+          }
+        }
+      }
+    }
+    if (!closeFds) {
+      int cloexec = (int) PosixFdOps.fdCloexec();
+      List<Integer> recorded = new ArrayList<>(recordedOpen);
+      java.util.Collections.sort(recorded);
+      for (int fd : recorded) {
+        if (fd < 3 || internalFds.contains(Integer.valueOf(fd))) {
+          continue;
+        }
+        Integer flagsBoxed = fdFlags.get(Integer.valueOf(fd));
+        if (flagsBoxed == null || flagsBoxed.intValue() < 0
+            || (flagsBoxed.intValue() & cloexec) != 0) {
+          continue;
+        }
+        out.add(Integer.valueOf(fd));
+      }
+    }
+    return new ArrayList<>(out);
+  }
+
+  /**
+   * Internal spawn-mechanics fds whose captured incarnation still
+   * matches the live registry. A bare fd number captured before
+   * the lifecycle lock can be closed and reused in the gap; the
+   * replacement description is then a guest/host fd governed by
+   * the ordinary eligibility rules, not by the stale internal
+   * claim. Dropping (never adding) a stale claim fails closed:
+   * on the CLOEXEC_DEFAULT path a reused host fd default-closes
+   * and a reused guest fd is inherited only if itself eligible.
+   */
+  static Set<Integer> effectiveInternalFds(Map<Integer, Long> captured,
+                                           Map<Integer, Long> live) {
+    java.util.Set<Integer> out = new java.util.HashSet<>();
+    for (Map.Entry<Integer, Long> e : captured.entrySet()) {
+      Long now = live.get(e.getKey());
+      if (now != null && now.equals(e.getValue())) {
+        out.add(e.getKey());
+      }
+    }
+    return out;
+  }
+
+  /** Live incarnations for {@code fds}; caller holds the lifecycle lock. */
+  private static Map<Integer, Long> liveIncarnationsOf(Set<Integer> fds) {
+    Map<Integer, Long> live = new HashMap<>();
+    for (Integer fd : fds) {
+      live.put(fd, Long.valueOf(PosixFdTable.incarnationOf(fd.intValue())));
+    }
+    return live;
+  }
+
+  /** Snapshot incarnations for a bare internal-fd set (legacy overloads). */
+  private static Map<Integer, Long> capturedIncarnations(Set<Integer> fds) {
+    return liveIncarnationsOf(fds);
   }
 
   private static java.lang.foreign.MemorySegment stringArray(
@@ -1180,13 +1423,64 @@ public final class DirectoryAndProcessOps {
    * argv contract already enforced by {@link #validateSpawn}.
    */
   private static long spawnPosix(SpawnSpec spec, int[] stdio) {
-    return spawnPosix(spec, stdio, false, false);
+    return spawnPosix(spec, stdio, false, false, true, Set.of());
   }
 
   private static long spawnPosix(SpawnSpec spec, int[] stdio,
                                  boolean newGroup, boolean newSession) {
-    PosixSpawn p = POSIX_SPAWN;
+    return spawnPosix(spec, stdio, newGroup, newSession, true, Set.of());
+  }
+
+  private static long spawnPosix(SpawnSpec spec, int[] stdio,
+                                 boolean newGroup, boolean newSession,
+                                 boolean closeFds) {
+    return spawnPosix(spec, stdio, newGroup, newSession, closeFds, Set.of());
+  }
+
+  /**
+   * As above with the spawn leg's internal fd set (both ends of its
+   * own pipes and its private /dev/null fd; see
+   * {@code spawnChildCloseFds}): never inherited by the child under
+   * {@code close_fds=False}, even when {@code PosixFdTable} mirrors
+   * them as recorded-open guest fds.
+   */
+  private static long spawnPosix(SpawnSpec spec, int[] stdio,
+                                 boolean newGroup, boolean newSession,
+                                 boolean closeFds, Set<Integer> internalFds) {
+    return spawnPosix(spec, stdio, newGroup, newSession, closeFds,
+        capturedIncarnations(internalFds));
+  }
+
+  private static long spawnPosix(SpawnSpec spec, int[] stdio,
+                                 boolean newGroup, boolean newSession,
+                                 boolean closeFds,
+                                 Map<Integer, Long> internalIncarnations) {
     DeviceWrite.flushStdout();
+    // Hold the fd lifecycle lock across enumeration, eligibility,
+    // addclose construction, and posix_spawnp itself: PosixFdOps
+    // close/dup/open/pipe hold the same lock across syscall+commit,
+    // so a recorded guest fd cannot close or be reused under the
+    // snapshot, and a just-closed number cannot be addclosed stale.
+    // Host-only fds opened by plain JDK threads do not take this
+    // lock; enumeration therefore runs as late as the action list
+    // allows (immediately before spawnp in spawnPosixLocked) to
+    // shrink -- not eliminate -- the window in which such an fd
+    // could open after the snapshot. See the residual-limit note
+    // there.
+    synchronized (PosixFdTable.lifecycleLock()) {
+      return spawnPosixLocked(
+          spec, stdio, newGroup, newSession, closeFds, internalIncarnations);
+    }
+  }
+
+  private static long spawnPosixLocked(SpawnSpec spec, int[] stdio,
+                                 boolean newGroup, boolean newSession,
+                                 boolean closeFds,
+                                 Map<Integer, Long> internalIncarnations) {
+    PosixSpawn p = POSIX_SPAWN;
+    // Darwin CLOEXEC_DEFAULT path bound only when addinherit_np
+    // resolved; elsewhere the enumeration fallback below is retained.
+    boolean cloexecDefault = SPAWN_IS_DARWIN && p.addInherit != null;
     java.lang.foreign.Arena arena = java.lang.foreign.Arena.ofShared();
     java.lang.foreign.MemorySegment attr = null;
     java.lang.foreign.MemorySegment actions = null;
@@ -1234,11 +1528,6 @@ public final class DirectoryAndProcessOps {
           throw new IllegalStateException("addclose stdio");
         }
       }
-      for (int fd : openFdsAtLeast3(p)) {
-        if ((int) p.addClose.invokeExact(actions, fd) != 0) {
-          throw new IllegalStateException("addclose");
-        }
-      }
       int setRc = (int) p.sigemptyset.invokeExact(defSet);
       int addFails = 0;
       if (setRc == 0) {
@@ -1251,7 +1540,8 @@ public final class DirectoryAndProcessOps {
       int maskRc = (int) p.sigemptyset.invokeExact(maskSet);
       int defRc = (int) p.attrSetSigdefault.invokeExact(attr, defSet);
       int maskSetRc = (int) p.attrSetSigmask.invokeExact(attr, maskSet);
-      int spawnFlags = SPAWN_SETSIGDEF | SPAWN_SETSIGMASK;
+      int spawnFlags = SPAWN_SETSIGDEF | SPAWN_SETSIGMASK
+          | (cloexecDefault ? SPAWN_CLOEXEC_DEFAULT : 0);
       int pgroupRc = 0;
       if (newGroup) {
         pgroupRc = (int) p.attrSetPgroup.invokeExact(attr, 0);
@@ -1283,6 +1573,81 @@ public final class DirectoryAndProcessOps {
       // would try to exec /dev/null and fail EACCES.
       java.lang.foreign.MemorySegment fileSeg =
           arena.allocateFrom(spec.argv[0], StandardCharsets.UTF_8);
+      // Internal claims revalidated against the live registry
+      // under the lock held since spawnPosix entry: a stale bare
+      // number (closed+reused in the gap since capture) drops out
+      // of the effective internal set (see effectiveInternalFds).
+      Set<Integer> effectiveInternal = effectiveInternalFds(
+          internalIncarnations,
+          liveIncarnationsOf(internalIncarnations.keySet()));
+      if (cloexecDefault) {
+        // Darwin deterministic exclusion: CLOEXEC_DEFAULT (set
+        // above) makes the kernel close every pre-existing fd
+        // except those named by file actions, atomically inside
+        // spawnp -- no kernel enumeration/snapshot at all, so a
+        // host JDK fd opened after (or closed before) any check
+        // can neither leak into the child nor EBADF the spawn.
+        // Only recorded guest fds are candidates: verify each
+        // with F_GETFD under the lifecycle lock (guest fds cannot
+        // close/reuse until spawnp returns), then addinherit_np
+        // the eligible ones -- after every adddup2/addopen and
+        // stdio addclose above, preserving action order. Explicit
+        // stdio actions already landed; an ineligible source is
+        // not named, so only its raw >=3 alias default-closes.
+        // Inherited standard streams (stdio[t] == -1) that verify
+        // open below are named too, or CLOEXEC_DEFAULT would close
+        // 0/1/2 in the child; a closed one stays omitted (closed).
+        Set<Integer> recorded = closeFds
+            ? Set.of() : PosixFdTable.openRecordedFdsAtLeast3();
+        Map<Integer, Integer> recordedFlags = new HashMap<>();
+        for (Integer fd : recorded) {
+          recordedFlags.put(fd, Integer.valueOf(fdFlags(p, fd.intValue())));
+        }
+        // Verify inherited stdio targets under the same lock:
+        // a closed parent 0/1/2 must be omitted from addinherit_np
+        // (see spawnChildInheritFds), not named and EBADF the spawn.
+        if (stdio != null) {
+          for (int target = 0; target < 3 && target < stdio.length; target++) {
+            if (stdio[target] == -1) {
+              recordedFlags.put(Integer.valueOf(target),
+                  Integer.valueOf(fdFlags(p, target)));
+            }
+          }
+        }
+        List<Integer> childInherit = spawnChildInheritFds(
+            recorded, recordedFlags, effectiveInternal, closeFds, stdio);
+        for (Integer fd : childInherit) {
+          if ((int) p.addInherit.invokeExact(actions, fd.intValue()) != 0) {
+            throw new IllegalStateException("addinherit_np");
+          }
+        }
+      } else {
+        // Enumeration fallback (non-Darwin, or Darwin without a
+        // bound addinherit_np): every other setup step is done,
+        // so snapshot the open fds, verify each with F_GETFD, and
+        // append the addclose actions -- still after every
+        // adddup2/addopen above, preserving action order --
+        // immediately before spawnp. Guest fds cannot move under
+        // the lifecycle lock held since spawnPosix entry. A
+        // host-only fd in the snapshot is always addclosed (never
+        // leaked); the residual host-thread window (open after
+        // snapshot, or close between verify and spawnp EBADF) is
+        // retained only on this fallback and reported, not hidden.
+        List<Integer> enumerated = openFdsAtLeast3(p);
+        Map<Integer, Integer> flagsByFd = new HashMap<>();
+        for (int fd : enumerated) {
+          flagsByFd.put(fd, fdFlags(p, fd));
+        }
+        List<Integer> childClose = spawnChildCloseFds(
+            enumerated,
+            closeFds ? Set.of() : PosixFdTable.openRecordedFdsAtLeast3(),
+            flagsByFd, effectiveInternal, closeFds);
+        for (int fd : childClose) {
+          if ((int) p.addClose.invokeExact(actions, fd) != 0) {
+            throw new IllegalStateException("addclose");
+          }
+        }
+      }
       int rc = (int) p.spawnp.invokeExact(pidSlot, fileSeg, actions, attr, argvSeg, envSeg);
       int pid = pidSlot.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
       if (System.getProperty("ghcjvm.rts.spawnDebug") != null) {
@@ -1310,7 +1675,7 @@ public final class DirectoryAndProcessOps {
       if (System.getProperty("ghcjvm.rts.spawnDebug") != null) {
         System.err.println("spawnPosix FAILED argv=" + spec.argv[0] + ": " + e);
       }
-      if (e instanceof InterruptedException) {
+      if (spawnInterrupted(e)) {
         Thread.currentThread().interrupt();
         DeviceErrno.set(DeviceErrno.EINTR);
       } else {
@@ -1364,13 +1729,28 @@ public final class DirectoryAndProcessOps {
    * Note [Process env and cwd edges]).
    */
   public static long spawnProcess(String[] argv, String cwd, Map<String, String> env) {
+    return spawnProcess(argv, cwd, env, true);
+  }
+
+  /** As {@link #spawnProcess(String[], String, Map)} with the pinned
+   *  {@code close_fds} bit: {@code false} inherits recorded
+   *  non-CLOEXEC guest fds (see {@code spawnChildCloseFds}); the
+   *  ProcessBuilder fallback cannot inherit fds {@code > 2} and
+   *  fails closed {@code EINVAL} rather than silently dropping one. */
+  static long spawnProcess(String[] argv, String cwd, Map<String, String> env,
+                           boolean closeFds) {
     SpawnSpec spec = validateSpawn(argv, cwd, env);
     if (spec == null) {
       return INVALID_HANDLE;
     }
     if (posixUsable(spec)) {
       return spawnPosix(
-          spec, new int[] {STDIO_DEVNULL, STDIO_DEVNULL, STDIO_DEVNULL});
+          spec, new int[] {STDIO_DEVNULL, STDIO_DEVNULL, STDIO_DEVNULL},
+          false, false, closeFds);
+    }
+    if (!closeFds && hasInheritableGuestFd(Set.of())) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return INVALID_HANDLE;
     }
     ProcessBuilder pb = builderOrNull(argv, cwd, env);
     if (pb == null) {
@@ -1412,12 +1792,25 @@ public final class DirectoryAndProcessOps {
   /** As {@link #spawnProcessInherit(String[], String)} with explicit env. */
   public static long spawnProcessInherit(
       String[] argv, String cwd, Map<String, String> env) {
+    return spawnProcessInherit(argv, cwd, env, true);
+  }
+
+  /** As {@link #spawnProcessInherit(String[], String, Map)} with the
+   *  pinned {@code close_fds} bit (see the {@code spawnProcess}
+   *  overload); the ProcessBuilder fallback fails closed rather
+   *  than dropping a recorded guest fd it cannot inherit. */
+  static long spawnProcessInherit(
+      String[] argv, String cwd, Map<String, String> env, boolean closeFds) {
     SpawnSpec spec = validateSpawn(argv, cwd, env);
     if (spec == null) {
       return INVALID_HANDLE;
     }
     if (posixUsable(spec)) {
-      return spawnPosix(spec, new int[] {-1, -1, -1});
+      return spawnPosix(spec, new int[] {-1, -1, -1}, false, false, closeFds);
+    }
+    if (!closeFds && hasInheritableGuestFd(Set.of())) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return INVALID_HANDLE;
     }
     ProcessBuilder pb = builderOrNull(argv, cwd, env);
     if (pb == null) {
@@ -1470,6 +1863,59 @@ public final class DirectoryAndProcessOps {
   }
 
   /**
+   * True when an eligible guest fd {@code >= 3} exists for the
+   * ProcessBuilder fallback gate: recorded-open, kernel-open with
+   * {@code FD_CLOEXEC} clear, and not an internal spawn-mechanics
+   * fd. Eligibility mirrors {@code spawnChildCloseFds} exactly --
+   * stdio dup sources are NOT exempt here either: the fallback
+   * delivers only the dup'd standard streams, so an eligible guest
+   * source fd >= 3 promised at its own number cannot be delivered
+   * there and must fail closed {@code EINVAL} instead of being
+   * silently dropped. Internal pipe ends (both ends, even when
+   * recorded) are excluded: they are owed closure in the child,
+   * which the fallback's no-inheritance shape already gives them.
+   * Fallback-path gate only.
+   */
+  private static boolean hasInheritableGuestFd(Set<Integer> internalFds) {
+    return hasInheritableGuestFd(capturedIncarnations(internalFds));
+  }
+
+  /**
+   * As above with incarnation-captured internal fds. The recorded
+   * snapshot, the internal-incarnation revalidation, and every
+   * F_GETFD read run under {@code lifecycleLock} as one hold, so a
+   * concurrent guest close/reuse cannot split snapshot from check
+   * (spurious EINVAL or a missed inheritable fd).
+   */
+  private static boolean hasInheritableGuestFd(
+      Map<Integer, Long> internalIncarnations) {
+    synchronized (PosixFdTable.lifecycleLock()) {
+      Set<Integer> effectiveInternal = effectiveInternalFds(
+          internalIncarnations,
+          liveIncarnationsOf(internalIncarnations.keySet()));
+      Set<Integer> recorded = PosixFdTable.openRecordedFdsAtLeast3();
+      int cloexec = (int) PosixFdOps.fdCloexec();
+      for (int fd : recorded) {
+        if (effectiveInternal.contains(Integer.valueOf(fd))) {
+          continue;
+        }
+        int flags;
+        try {
+          flags = PosixFdOps.fcntlRead(fd, PosixFdOps.fcntlGetfd());
+        } catch (RuntimeException e) {
+          // Kernel state unverifiable (pure-profile fcntl refusal):
+          // a recorded fd might be inheritable, so fail closed.
+          return true;
+        }
+        if (flags >= 0 && (flags & cloexec) == 0) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+
+  /**
    * As {@link #spawnProcessFd(String[], String, int, int, int, Map)} plus
    * the pinned {@code runInteractiveProcess} stream/group shapes the
    * direct leg needs: stdio {@link #STDIO_CLOSE} closes that stream in
@@ -1478,12 +1924,56 @@ public final class DirectoryAndProcessOps {
    * a new session. Group/session requests fail closed with
    * {@link #INVALID_HANDLE} when the posix_spawn path is unavailable
    * (the legacy ProcessBuilder shape has no such lever). Package-private:
-   * {@code PosixSpawnOps} is the only caller.
+   * the spawn legs in {@code PosixSpawnOps} and the legacy
+   * {@code MallocOps} C helper are the callers.
    */
   static long spawnProcessFdFlags(String[] argv, String cwd,
                                     int stdinFd, int stdoutFd, int stderrFd,
                                     Map<String, String> env,
                                     boolean newGroup, boolean newSession) {
+    return spawnProcessFdFlags(argv, cwd, stdinFd, stdoutFd, stderrFd, env,
+        newGroup, newSession, true);
+  }
+
+  static long spawnProcessFdFlags(String[] argv, String cwd,
+                                    int stdinFd, int stdoutFd, int stderrFd,
+                                    Map<String, String> env,
+                                    boolean newGroup, boolean newSession,
+                                    boolean closeFds) {
+    return spawnProcessFdFlags(argv, cwd, stdinFd, stdoutFd, stderrFd, env,
+        newGroup, newSession, closeFds, Set.of());
+  }
+
+  /**
+   * As above with the caller's internal spawn-mechanics fds (both
+   * ends of pipes it created for this spawn, its private /dev/null
+   * fd): excluded from close_fds=False inheritance even when
+   * recorded-open, on both the posix and the fallback gate. Guest
+   * fds the caller merely passes as stdio sources are NOT internal
+   * and keep stock eligibility.
+   */
+  static long spawnProcessFdFlags(String[] argv, String cwd,
+                                    int stdinFd, int stdoutFd, int stderrFd,
+                                    Map<String, String> env,
+                                    boolean newGroup, boolean newSession,
+                                    boolean closeFds, Set<Integer> internalFds) {
+    return spawnProcessFdFlags(argv, cwd, stdinFd, stdoutFd, stderrFd, env,
+        newGroup, newSession, closeFds, capturedIncarnations(internalFds));
+  }
+
+  /**
+   * As above with incarnation-captured internal fds (captured by
+   * the pipe-creating caller at creation time, revalidated under
+   * the lifecycle lock at spawn): a bare number closed and reused
+   * in the gap is governed by live eligibility, never by the
+   * stale internal claim.
+   */
+  static long spawnProcessFdFlags(String[] argv, String cwd,
+                                    int stdinFd, int stdoutFd, int stderrFd,
+                                    Map<String, String> env,
+                                    boolean newGroup, boolean newSession,
+                                    boolean closeFds,
+                                    Map<Integer, Long> internalIncarnations) {
     if (stdinFd < STDIO_CLOSE || stdoutFd < STDIO_CLOSE || stderrFd < STDIO_CLOSE) {
       DeviceErrno.set(DeviceErrno.EINVAL);
       return INVALID_HANDLE;
@@ -1495,7 +1985,14 @@ public final class DirectoryAndProcessOps {
     if (posixUsable(spec, newGroup, newSession)) {
       // dup2 file actions: a closed source fd makes posix_spawn fail
       // closed in the child pre-exec and report EBADF here.
-      return spawnPosix(spec, new int[] {stdinFd, stdoutFd, stderrFd}, newGroup, newSession);
+      return spawnPosix(spec, new int[] {stdinFd, stdoutFd, stderrFd},
+          newGroup, newSession, closeFds, internalIncarnations);
+    }
+    if (!closeFds && hasInheritableGuestFd(internalIncarnations)) {
+      // ProcessBuilder cannot inherit fds > 2; fail closed instead
+      // of silently dropping a guest fd the child was promised.
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return INVALID_HANDLE;
     }
     if (newGroup || newSession) {
       DeviceErrno.set(DeviceErrno.EINVAL);

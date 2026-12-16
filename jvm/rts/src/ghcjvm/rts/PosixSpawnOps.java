@@ -37,8 +37,11 @@ import java.util.Map;
  * and closed in the parent afterwards), {@code -2} close streams
  * (the child stream is closed after every dup2 action), and
  * {@code >= 0} dup streams passed through untouched (caller keeps
- * ownership). The close-fds bit needs no extra lever: the spawn leg
- * always closes fds {@code >= 3} in the child after the stdio actions.
+ * ownership). The close-fds bit (0x1, pinned default clear) is
+ * threaded to the spawn leg: set, every enumerated fd {@code >= 3}
+ * is closed in the child after the stdio actions; clear, only
+ * recorded non-CLOEXEC guest fds are inherited and every other
+ * enumerated fd (host-only, internal pipes, CLOEXEC) is closed.
  *
  * <p>Environment transfer follows the pinned C contract exactly:
  * a null {@code environment} pointer inherits the guest environment (the
@@ -130,6 +133,7 @@ public final class PosixSpawnOps {
     if ((iflags & ~0x3f) != 0) {
       return fail(failedDoing, MSG_FLAGS, DeviceErrno.EINVAL);
     }
+    boolean closeFds = (iflags & 0x01) != 0;
     boolean newGroup = (iflags & 0x02) != 0;
     boolean newSession = (iflags & 0x08) != 0;
     int[] in = {
@@ -170,6 +174,14 @@ public final class PosixSpawnOps {
     int[] parent = {-1, -1, -1};
     List<NativeSegment> pairs = new ArrayList<>();
     List<Integer> childEnds = new ArrayList<>();
+    // Both ends of every pipe created below are internal spawn
+    // mechanics, never guest inheritance: threaded to the spawn leg
+    // so close_fds=False closes the raw >=3 aliases (child end after
+    // its dup2, parent end outright) instead of inheriting them.
+    // Incarnation-captured at pipe creation: the spawn leg
+    // revalidates under the lifecycle lock, so a number closed
+    // and reused in the gap is not misclassified as internal.
+    java.util.Map<Integer, Long> internalFds = new java.util.HashMap<>();
     long handle = DirectoryAndProcessOps.INVALID_HANDLE;
     int spawnErrno = DeviceErrno.EIO;
     try {
@@ -193,10 +205,14 @@ public final class PosixSpawnOps {
         child[s] = s == 0 ? readEnd : writeEnd;
         parent[s] = s == 0 ? writeEnd : readEnd;
         childEnds.add(child[s]);
+        internalFds.put(Integer.valueOf(readEnd),
+            Long.valueOf(PosixFdTable.incarnationOf(readEnd)));
+        internalFds.put(Integer.valueOf(writeEnd),
+            Long.valueOf(PosixFdTable.incarnationOf(writeEnd)));
       }
       handle = DirectoryAndProcessOps.spawnProcessFdFlags(
           argvList.toArray(new String[0]), cwdText, child[0], child[1], child[2], envMap,
-          newGroup, newSession);
+          newGroup, newSession, closeFds, internalFds);
       spawnErrno = DeviceErrno.get();
       if (handle == DirectoryAndProcessOps.INVALID_HANDLE) {
         Integer pe;
