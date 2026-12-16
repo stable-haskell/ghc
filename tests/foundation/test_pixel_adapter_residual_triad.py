@@ -620,11 +620,19 @@ class ResidualFailClosedTest(unittest.TestCase):
                         ["-c", "M.hs", "-O0", flag])
 
     def test_main_is_whitespace_probe_still_refuses(self):
+        # Still refuses, in place, with GHC's exact banner bytes
+        # (GhcCliError, exit 1; see test_pixel_cli_mainis238_triad).
         adapter = _current_adapter()
-        with self.assertRaises(adapter.AdapterError):
+        value = "This could never fail, could it?"
+        with self.assertRaises(adapter.GhcCliError) as cm:
             adapter.compile_arguments(
-                ["-c", "M.hs", "-main-is",
-                 "This could never fail, could it?"])
+                ["-c", "M.hs", "-main-is", value])
+        self.assertEqual(
+            adapter.render_cli_error(cm.exception),
+            (1, f"ghc: on the commandline: Can't parse -main-is "
+                f"\"{value}\" as an identifier or module.\n"
+                "Usage: For basic information, try the `--help' "
+                "option.\n"))
 
     def test_no_cluster_names_in_adapter_behavior(self):
         code = _adapter_code_text()

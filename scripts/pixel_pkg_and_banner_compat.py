@@ -714,6 +714,13 @@ def jobs_syntax_banner(prog: str = "ghc") -> str:
             f"{GHC_USAGE_TRAILER}")
 
 
+def main_is_banner(value: str, prog: str = "ghc") -> str:
+    """GHC's setMainIs prints the rejected value verbatim, including quotes."""
+    return (f"{prog}: on the commandline: Can't parse -main-is "
+            f"\"{value}\" as an identifier or module.\n"
+            f"{GHC_USAGE_TRAILER}")
+
+
 #: Safe Haskell trust value flags (``HasArg`` in GHC's ``Session.hs``):
 #: a bare trailing ``-trust``/``-distrust`` is GHC's missing-argument
 #: shape (see :func:`missing_arg_banner`); ``-fpackage-trust`` ignored

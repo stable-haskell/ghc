@@ -2113,6 +2113,21 @@ def _jobs_count_nonpositive(arg: str) -> bool:
 # pinned frontend validates the entry point loudly.
 _MAIN_IS_RE = re.compile(r"[A-Za-z][A-Za-z0-9_']*(\.[A-Za-z][A-Za-z0-9_']*)*")
 
+# Note [Adapter -main-is banner classification]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pinned GHC parses one identifier or module and requires end of input.
+# Two space-separated words cannot form a qualified name. Limit the
+# diagnostic to that unambiguous prefix and printable ASCII.
+_MAIN_IS_TWO_WORD_RE = re.compile(
+    r"[A-Za-z][A-Za-z0-9_']* +[A-Za-z][A-Za-z0-9_']*")
+
+
+def _main_is_ghc_rejects(value: str) -> bool:
+    """True only for printable-ASCII two-word prefixes GHC must reject."""
+    return (all(' ' <= ch <= '~' for ch in value)
+            and _MAIN_IS_TWO_WORD_RE.match(value) is not None)
+
+
 # A ``-unit`` value: a plain unit id, an ``@``-prefixed unit-group
 # reference, or an ``@``-prefixed relative response-file path, as
 # emitted by upstream ``testlib.simple_build``'s units branch
@@ -3919,6 +3934,10 @@ def compile_arguments(argv: list[str],
             if index >= len(argv) or not argv[index] \
                     or argv[index].startswith('-') \
                     or any(c in argv[index] for c in '\0\r\n \t'):
+                # See Note [Adapter -main-is banner classification].
+                if (arg == '-main-is' and index - 1 != check_operand_at
+                        and index < len(argv) and _main_is_ghc_rejects(argv[index])):
+                    raise GhcCliError(pkg_compat.main_is_banner(argv[index]))
                 raise AdapterError(f'{arg} needs one nonempty value, '
                                    'not a flag, blank, or whitespace/NUL input')
             value = argv[index]

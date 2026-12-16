@@ -316,13 +316,24 @@ class Batch2NegativeTest(unittest.TestCase):
                     self.adapter.compile_arguments(list(argv))
 
     def test_negative_unit_main_is_values_refuse(self):
+        # "foo bar" stays in this refusal test, in place: as a
+        # two-word printable-ASCII value it earns GHC's exact banner
+        # (exit 1) instead of the generic lane below.
+        with self.assertRaises(self.adapter.GhcCliError) as cm:
+            self.adapter.compile_arguments(
+                ["-o", "prog", "Main.hs", "-main-is", "foo bar"])
+        self.assertEqual(
+            self.adapter.render_cli_error(cm.exception),
+            (1, "ghc: on the commandline: Can't parse -main-is "
+                "\"foo bar\" as an identifier or module.\n"
+                "Usage: For basic information, try the `--help' "
+                "option.\n"))
         for argv in (["-o", "prog", "Main.hs", "-unit"],
                      ["-o", "prog", "Main.hs", "-main-is"],
                      ["-o", "prog", "Main.hs", "-unit", "-O0"],
                      ["-o", "prog", "Main.hs", "-main-is", "-O0"],
                      ["-o", "prog", "Main.hs", "-unit", ""],
                      ["-o", "prog", "Main.hs", "-unit", "a b"],
-                     ["-o", "prog", "Main.hs", "-main-is", "foo bar"],
                      ["-o", "prog", "Main.hs", "-main-is", "9lives"],
                      ["-o", "prog", "Main.hs", "-main-is", "Main..main"],
                      ["-o", "prog", "Main.hs", "-unit", "-main"],
