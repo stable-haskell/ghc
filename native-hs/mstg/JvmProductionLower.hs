@@ -2384,8 +2384,28 @@ atBinding unit modName ident reason =
 -- Just n denotes a closure with n logical arguments (including voids).
 type Forwarders = Map.Map MstgIdent (Maybe Int)
 
+-- | The exact wired runtime-error identities (see Note [Wired runtime
+-- errors with no LF info]): diverging @Addr# -> a@ errors whose
+-- suspended result lane is never delivered. Shared with
+-- 'wiredRuntimeErrorRow' so planner and emitter name one set.
+wiredRuntimeErrorIdents :: [MstgIdent]
+wiredRuntimeErrorIdents =
+  [ MstgIdent (Just "ghc-internal")
+      (Just "GHC.Internal.Control.Exception.Base") "v" name Nothing Nothing
+  | name <- ["recSelError", "recConError", "patError", "typeError",
+             "noMethodBindingError", "nonExhaustiveGuardsError"] ]
+
 forwardingGroup :: Forwarders -> [(MstgIdent, MstgRhs)] -> Forwarders
-forwardingGroup outer bindings = close outer
+forwardingGroup outer bindings = forwardingGroupS Set.empty outer bindings
+
+-- | 'forwardingGroup' under an enclosing shadow set. Each
+-- candidate's own binder shadows any enclosing wired global for
+-- its body unless the least fixed point proves that candidate a
+-- forwarder (the bound-map branch then governs, never the wired
+-- branch below).
+forwardingGroupS :: Set.Set MstgIdent -> Forwarders
+                 -> [(MstgIdent, MstgRhs)] -> Forwarders
+forwardingGroupS shadow outer bindings = close outer
   where
     candidates = [(ident, args, body)
                  | (ident, MClosure _ _ _ args body Nothing _) <- bindings
@@ -2395,39 +2415,69 @@ forwardingGroup outer bindings = close outer
             [(ident, Just (length args))
             | (ident, args, body) <- candidates
             , Map.notMember ident known
-            , forwardsResult known args body]
+            , forwardsResultS known (Set.insert ident shadow) args body]
       in if Map.null more then known else close (Map.union more known)
 
 forwardsResult :: Forwarders -> [MstgBinder] -> MstgExpr -> Bool
-forwardsResult outer args = go (foldr parameter outer args)
+forwardsResult outer args = forwardsResultS outer Set.empty args
+
+-- | 'forwardsResult' under a shadow set: identities bound by an
+-- enclosing formal, case binder, alternative field or let binder
+-- (whether or not the bound map still carries a forwarder entry
+-- for them) never resolve to the wired global at emission, so
+-- they are excluded from the wired branch. The bound map is
+-- consulted first: a proven local forwarder of any identity,
+-- wired-named included, is governed by its proven arity alone.
+forwardsResultS :: Forwarders -> Set.Set MstgIdent -> [MstgBinder]
+                -> MstgExpr -> Bool
+forwardsResultS outer shadow args =
+  go (foldr parameter outer args)
+     (foldr (Set.insert . binderIdent) shadow args)
   where
     parameter b
       | binderReps b == [MstgRep "lifted"] = Map.insert (binderIdent b) Nothing
       | otherwise = Map.delete (binderIdent b)
-    go bound (MApp f actual@(_:_)) = case Map.lookup f bound of
-      Just Nothing -> True
-      Just (Just arity) -> arity == length actual
-      Nothing -> False
-    go bound (MCase _ binder _ arms) =
-      not (null arms) && all (arm (Map.delete (binderIdent binder) bound)) arms
-    go bound (MLet rec bs e) = local bound rec bs e
-    go bound (MLetNoEscape rec bs e) = local bound rec bs e
-    go bound (MTick _ e) = go bound e
-    go bound (MChargeBytes _ e) = go bound e
-    go _ _ = False
-    arm bound (MstgAlt _ fields e) =
-      go (foldr (Map.delete . binderIdent) bound fields) e
-    local bound rec bs e =
+    -- A wired runtime error applied at its exact arity diverges, so
+    -- the arm delivers no lanes and satisfies forwarding vacuously
+    -- (the pattern-matcher default arm: @patError@\/@typeError@),
+    -- provided the identity is unshadowed here. Admission is
+    -- necessary, not sufficient: emission re-validates the full
+    -- imported-dead-end conjunction before delivering any lane,
+    -- installing the @deadEndReturn@ fault guard where the result
+    -- shape differs (see Note [Guarding dead-end tail calls]).
+    -- Every other unknown callee still refuses.
+    go bound boundShadow (MApp f actual@(_:_))
+      | Just Nothing <- Map.lookup f bound = True
+      | Just (Just arity) <- Map.lookup f bound = arity == length actual
+      | length actual == 1 && f `elem` wiredRuntimeErrorIdents
+      , not (Set.member f boundShadow) = True
+      | otherwise = False
+    go bound boundShadow (MCase _ binder _ arms) =
+      not (null arms)
+      && all (arm (Map.delete (binderIdent binder) bound)
+                  (Set.insert (binderIdent binder) boundShadow)) arms
+    go bound boundShadow (MLet rec bs e) = local bound boundShadow rec bs e
+    go bound boundShadow (MLetNoEscape rec bs e) =
+      local bound boundShadow rec bs e
+    go bound boundShadow (MTick _ e) = go bound boundShadow e
+    go bound boundShadow (MChargeBytes _ e) = go bound boundShadow e
+    go _ _ _ = False
+    arm bound boundShadow (MstgAlt _ fields e) =
+      go (foldr (Map.delete . binderIdent) bound fields)
+         (foldr (Set.insert . binderIdent) boundShadow fields) e
+    local bound boundShadow rec bs e =
       let pairs = [(binderIdent b, rhs) | MstgBind b rhs <- bs]
           visible = foldr (Map.delete . fst) bound pairs
+          localShadow = foldr (Set.insert . fst) boundShadow pairs
           -- Nonrecursive right-hand sides see only the enclosing scope.
-          withLocals = if rec then forwardingGroup visible pairs
+          withLocals = if rec then forwardingGroupS localShadow visible pairs
                        else foldr add visible pairs
           add (ident, MClosure _ _ _ params body Nothing _) scope
-            | not (null params) && forwardsResult bound params body =
+            | not (null params)
+            , forwardsResultS bound boundShadow params body =
                 Map.insert ident (Just (length params)) scope
           add _ scope = scope
-      in go withLocals e
+      in go withLocals localShadow e
 
 -- | Structural forwarder proof for one planned bind, re-verified at
 -- emission from the bind itself (no weak assumptions: the planned
@@ -2559,8 +2609,10 @@ planBinderReps = mapM one
 -- scoped binder-rep environment through the body, nearest binder
 -- wins (let-bound and case-scrutinee binders shadow outer entries
 -- without supplying a rep, so a shadowed or rep-ambiguous variable
--- still refuses). 'MApp' tails still fail closed: the callee
--- signature is not in scope here, so no rep can be known.
+-- still refuses). 'MApp' tails still fail closed here: the callee
+-- signature is not in scope here, so no rep can be known. (Proven
+-- forwarders, wired-error divergent arms included, never reach
+-- this inference: 'planBind' plans them @ResForward@ first.)
 -- Remaining stake: an 'MCon'
 -- tail still plans @lifted@. That is exact for thunk\/single-entry
 -- bodies (heap values) and unreachable for real closures (their
@@ -9430,11 +9482,28 @@ wiredRuntimeErrorRow :: ImportRow -> Bool
 wiredRuntimeErrorRow row =
   irArity row == 1 && irArgReps row == ["addr"]
   && irResReps row == Just ["lifted"]
-  && irIdent row `elem`
-       [ MstgIdent (Just "ghc-internal")
-           (Just "GHC.Internal.Control.Exception.Base") "v" name Nothing Nothing
-       | name <- ["recSelError", "recConError", "patError", "typeError",
-                  "noMethodBindingError", "nonExhaustiveGuardsError"] ]
+  && irIdent row `elem` wiredRuntimeErrorIdents
+
+-- | Exact archive rows for @GHC.Internal.Err.undefined@ (arity 1) and
+-- @GHC.Internal.Err.error@ (arity 2): lifted args, lifted result.
+-- These are ordinary polymorphic functions, not CAFs, and not wired
+-- runtime errors. In an importing module their external carries no LF
+-- info at arity 0 (see Note [Guarding dead-end tail calls]), so the
+-- manifest row above -- never the external arity -- fixes saturation.
+errDeadEndRow :: ImportRow -> Bool
+errDeadEndRow row =
+  case lookup (irIdent row) errDeadEndArities of
+    Just arity -> irArity row == arity
+      && irArgReps row == replicate arity "lifted"
+      && irResReps row == Just ["lifted"]
+    Nothing -> False
+
+errDeadEndArities :: [(MstgIdent, Int)]
+errDeadEndArities =
+  [ (MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Err") "v"
+       "undefined" Nothing Nothing, 1)
+  , (MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Err") "v"
+       "error" Nothing Nothing, 2) ]
 
 -- Note [Statically proven bottom CAFs]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -22246,6 +22315,17 @@ lowerCallTail ctx env callee args res = do
     -- archive row), under the same saturation, agreement,
     -- singleton-row and unshadowed conjunction, and the same fault
     -- continuation.
+    --
+    -- @GHC.Internal.Err.undefined@\/@error@ (ordinary functions, not
+    -- CAFs and not wired runtime errors) import with exactly
+    -- @0 \"absent\" \"other\" [lifted] Nothing@: the external arity is
+    -- 0, so it cannot witness saturation. Accept that exact singleton
+    -- external only with a singleton 'errDeadEndRow' import row
+    -- (undefined arity 1, error arity 2, all lifted), caller saturation
+    -- against that row and the logical reps, no linked bind, and no
+    -- shadowing -- under the same @deadEndReturn@ fault continuation,
+    -- so a returned value faults rather than delivering a wrong shape.
+    -- No other name, row or external shape enters through this branch.
     importedDeadEnd = case callee of
       CalImport idx _ _ _ _ _ -> case indexList (mcImports ctx) idx of
         Just row ->
@@ -22278,6 +22358,15 @@ lowerCallTail ctx env callee args res = do
                  , notShadowed
                  , notLinked
                  , wiredRuntimeErrorRow row
+                 , length [r | r <- mcImports ctx, irIdent r == irIdent row] == 1 -> True
+               [MstgExternal _ 0 "absent" "other" (Just [MstgRep "lifted"]) Nothing]
+                 | not (null args)
+                 , irArity row == length args
+                 , length calleeArgReps == length args
+                 , errDeadEndRow row
+                 , resultRepsAgree (Just [MstgRep "lifted"])
+                 , notShadowed
+                 , notLinked
                  , length [r | r <- mcImports ctx, irIdent r == irIdent row] == 1 -> True
                _ -> False
         _ -> False
