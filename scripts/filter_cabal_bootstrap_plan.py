@@ -23,13 +23,23 @@ SKIP_COMPONENTS = frozenset({"exe:alex", "exe:hsc2hs"})
 # fail-closed defense (it is vacuous by construction, O(N) with the
 # same O(1) membership) and is never weakened to pass the gate.
 def filter_plan(plan: dict) -> dict:
-    if "dependencies" not in plan or "builtin" not in plan:
+    if not isinstance(plan, dict) \
+            or "dependencies" not in plan or "builtin" not in plan:
         raise SystemExit("bootstrap plan must have builtin and dependencies")
+    dependencies = plan["dependencies"]
+    if not isinstance(dependencies, list):
+        raise SystemExit("bootstrap plan dependencies must be a list")
     skipped: list[dict] = []
     kept: list[dict] = []
     skipped_names: set[str] = set()
-    for dep in plan["dependencies"]:
+    for dep in dependencies:
+        if not isinstance(dep, dict):
+            raise SystemExit(
+                f"bootstrap plan dependency must be an object, got {dep!r}")
         component = dep.get("component")
+        if component is not None and not isinstance(component, str):
+            raise SystemExit(
+                f"bootstrap plan component must be a string, got {component!r}")
         if component in SKIP_COMPONENTS:
             skipped.append(dep)
             skipped_names.add(component)
@@ -56,9 +66,16 @@ def main(argv: list[str]) -> int:
         return 2
     src = Path(argv[1])
     dst = Path(argv[2])
-    plan = json.loads(src.read_text(encoding="utf-8"))
-    filtered = filter_plan(plan)
-    dst.write_text(json.dumps(filtered, indent=2) + "\n", encoding="utf-8")
+    try:
+        plan = json.loads(src.read_text(encoding="utf-8"))
+        filtered = filter_plan(plan)
+        dst.write_text(json.dumps(filtered, indent=2) + "\n", encoding="utf-8")
+    except SystemExit:
+        raise
+    except (OSError, ValueError) as exc:
+        print(f"filter_cabal_bootstrap_plan: cannot filter plan: {exc}",
+              file=sys.stderr)
+        return 2
     return 0
 
 

@@ -105,7 +105,9 @@ def load_store(path):
         raise ProfileError("cannot load store %s: %s" % (path, exc))
     if not isinstance(raw, dict):
         raise ProfileError("store root must be an object")
-    if raw.get("schema") != SCHEMA:
+    # ``type(...) is int`` rejects ``True`` (== 1) and ``1.0``: a bool
+    # or float schema stamp is a corrupt store, not schema 1.
+    if type(raw.get("schema")) is not int or raw.get("schema") != SCHEMA:
         raise ProfileError(
             "unsupported schema %r (want %d)" % (raw.get("schema"), SCHEMA)
         )
@@ -246,8 +248,12 @@ def run_probe(argv, cwd, timeout_s):
         }
     except subprocess.TimeoutExpired:
         return {"status": "timeout", "exit": None,
-                "wall_s": round(timeout_s, 3),
+                "wall_s": round(timeout_s, 3) if isinstance(
+                    timeout_s, (int, float)) else 0.0,
                 "stdout": "", "stderr": "probe timed out"}
+    except ValueError as exc:
+        return {"status": "unavailable", "exit": None, "wall_s": 0.0,
+                "stdout": "", "stderr": "invalid probe: %s" % exc}
     except OSError as exc:
         return {"status": "unavailable", "exit": None, "wall_s": 0.0,
                 "stdout": "", "stderr": "spawn failed: %s" % exc}
@@ -336,6 +342,16 @@ def fit_linear_quadratic(points):
     ``quadratic``, ``constant`` (no size dependence), or
     ``insufficient`` (fewer than 4 points or degenerate sizes).
     """
+    # Non-numeric, bool, non-finite, or negative points are corrupt
+    # measurements: fitting them yields a confident-looking verdict
+    # (NaN sums silently degrade to "constant") over no evidence.
+    for point in points:
+        if not isinstance(point, (tuple, list)) or len(point) != 2:
+            return 0.0, 0.0, "insufficient"
+        for value in point:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                    or not math.isfinite(float(value)) or value < 0:
+                return 0.0, 0.0, "insufficient"
     if len(points) < 4 or len({p[0] for p in points}) < 4:
         return 0.0, 0.0, "insufficient"
     n = len(points)
@@ -756,6 +772,11 @@ def main(argv=None):
     if not suites or args.sample <= 0:
         print("profile_pixel_timeouts: need suites and sample > 0",
               file=sys.stderr)
+        return 2
+    if isinstance(args.probe_timeout, bool) \
+            or not math.isfinite(args.probe_timeout) or args.probe_timeout <= 0:
+        print("profile_pixel_timeouts: --probe-timeout must be a finite "
+              "positive number of seconds", file=sys.stderr)
         return 2
     try:
         sample, facet_run, baseline_run, counts = select_sample(
