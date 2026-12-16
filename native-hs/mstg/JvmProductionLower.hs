@@ -15311,7 +15311,7 @@ foreignUnixNode =
 -- transfer control require their own continuation and cannot use this path.
 data RtsCall = RtsCall String String String [RtsLane] (Maybe RtsLane) String String
 data RtsLane = RtsLong String | RtsInt String | RtsAddr | RtsAddrVar | RtsRef String String
-             | RtsFiber | RtsFloat | RtsDouble | RtsPath | RtsBytes
+             | RtsFiber | RtsFloat | RtsDouble | RtsPath | RtsBytes | RtsAddrDiscard
 
 rtsLaneType :: RtsLane -> (String, String)
 rtsLaneType lane = case lane of
@@ -15327,6 +15327,9 @@ rtsLaneType lane = case lane of
   RtsPath -> ("addr", "Ljava/lang/String;")
   RtsFloat -> ("float", "F")
   RtsDouble -> ("double", "D")
+  -- Result-only lane: the JVM method returns an 'Addr' the Haskell
+  -- signature discards (empty result reps); the caller pops it.
+  RtsAddrDiscard -> ("", "Lghcjvm/rts/Addr;")
 
 -- Note [Checked local foreign exports are suspended transfers]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -16023,7 +16026,7 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
     select actual =
       case [row | row@(RtsCall cc mode sym inputs result _ _) <- table
                 , cc == conv, mode == safety, sym == label
-                , maybe [] (pure . MstgRep . fst . rtsLaneType) result == reps
+                , resultReps result == reps
                 , let expected = filter (not . null) (map (fst . rtsLaneType) inputs)
                 , length expected == length actual
                 , and (zipWith compatible actual expected)] of
@@ -16035,6 +16038,9 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
                 ++ maybe [] fromJvm result)
         [] -> refuseGen ("unsupported foreign call or signature " ++ show (conv,safety,label,reps))
         _ -> refuseGen ("ambiguous foreign call " ++ label)
+    resultReps Nothing = []
+    resultReps (Just RtsAddrDiscard) = []
+    resultReps (Just lane) = [MstgRep (fst (rtsLaneType lane))]
     compatible arg "byte-buffer" =
       compatible arg "addr" || compatible arg "unlifted"
     compatible (MVarArg v) rep = case lookup (locKey v) (leFormalReps env) of
@@ -16085,6 +16091,7 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
         MVarArg _ -> toJvm RtsAddr x
         _ -> refuseGen ("foreign call " ++ label ++ " requires an address variable")
       RtsAddr -> (++ [CCheckCast "ghcjvm/rts/Addr"]) <$> lowerRArg ctx env x
+      RtsAddrDiscard -> refuseGen "unexpected discarded Addr argument"
       RtsBytes -> lowerRArg ctx env x
       RtsRef _ cls -> (++ [CCheckCast cls | cls /= "java/lang/Object"]) <$> lowerRArg ctx env x
       RtsFiber -> refuseGen "unexpected explicit Fiber argument"
@@ -16103,6 +16110,7 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
       RtsPath -> []
       RtsAddrVar -> []
       RtsAddr -> []
+      RtsAddrDiscard -> [CPop]
       RtsBytes -> []
       RtsRef _ _ -> []
       RtsFiber -> []
@@ -17158,7 +17166,11 @@ foreignWaitStatus =
 -- @int64@ size variant admitted on the same lanes as the @memcpy@ rows in
 -- 'foreignMemory'; the @memset@ fill byte is a @CInt@. Unsigned sizes are
 -- enforced in @MemMoveOps@, which refuses bad bounds before any read or
--- write.
+-- write. The @IO ()@-typed @memset@ declarations (C return discarded,
+-- physical result reps @[]@) ride 'RtsAddrDiscard': @MemMoveOps.fill@
+-- still returns the destination and the caller pops it, so bounds,
+-- frozen\/provenance and span checks in the RTS leg are unchanged. Only
+-- the @unsafe@ rows admit; no @safe@ twin is admitted.
 foreignByteMemory :: [RtsCall]
 foreignByteMemory =
   [ RtsCall "ccall" "unsafe" "memcmp"
@@ -17172,6 +17184,12 @@ foreignByteMemory =
       "MemMoveOps" "fill"
   , RtsCall "ccall" "unsafe" "memset"
       [RtsAddr, RtsInt "int32", RtsLong "int64"] (Just RtsAddr)
+      "MemMoveOps" "fill"
+  , RtsCall "ccall" "unsafe" "memset"
+      [RtsAddr, RtsInt "int32", RtsLong "word64"] (Just RtsAddrDiscard)
+      "MemMoveOps" "fill"
+  , RtsCall "ccall" "unsafe" "memset"
+      [RtsAddr, RtsInt "int32", RtsLong "int64"] (Just RtsAddrDiscard)
       "MemMoveOps" "fill"
   ]
 
