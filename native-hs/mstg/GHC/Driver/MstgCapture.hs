@@ -324,9 +324,20 @@ captureWith mode onLoadFailure libdir optArg flags includes sources
               case badDir of
                 (d : _) -> pure (Left ("capture: include directory not found: " ++ actual d))
                 [] -> do
+                  -- See Note [Auto-link graph report]. The missing-file
+                  -- check may share probes. Bare --make must preserve
+                  -- repeated targets so GHC can report a duplicate before
+                  -- loading anything. Other capture APIs accept a set.
+                  let roots = case mode of
+                        AutoWithGraph _ -> sources
+                        Library -> nub sources
+                        Executable -> nub sources
+                        LibraryWithGraph _ -> nub sources
+                        ExecutableWithGraph _ -> nub sources
+                        NoLinkWithGraph _ _ _ -> nub sources
                   tmp <- getTemporaryDirectory
                   bracket (mkdtemp (tmp </> "ghc-capture-")) removePathForcibly
-                    (runCaptureWith mode onLoadFailure libdir optArg flags includes (nub sources))
+                    (runCaptureWith mode onLoadFailure libdir optArg flags includes roots)
 
 -- | The shared capture core: one 'G.runGhc' session over actual target
 -- paths with every artifact isolated under @scratch@. The caller owns

@@ -159,8 +159,11 @@ class PackageRoot116Structural(unittest.TestCase):
         # Existence probes see actuals (offset once); the paths
         # handed onward to the session stay raw.
         self.assertIn("captureOffset (captureWorkingDir flags)", pre)
+        self.assertIn("doesFileExist . actual) (nub sources)", pre)
+        self.assertIn("AutoWithGraph _ -> sources", pre)
+        self.assertIn("NoLinkWithGraph _ _ _ -> nub sources", pre)
         self.assertIn("runCaptureWith mode onLoadFailure libdir optArg "
-                      "flags includes (nub sources)", pre)
+                      "flags includes roots", pre)
         boot = self.capture[self.capture.index("compileBootOnlyRoots ::"):]
         boot = boot[:boot.index("hasBootSibling ::")]
         self.assertIn("actualSources", boot)

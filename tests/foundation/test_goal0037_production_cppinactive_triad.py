@@ -62,10 +62,12 @@ class CppInactiveSourceTest(unittest.TestCase):
         for needle in ("let productionLink = bootAppMode && not (mkCompileOnly mcfg)",
                        "productionRoots <- dedupCanonicalRoots hsInputs",
                        "captureSources captureCfg productionRoots >>= eitherOrRefuse",
-                       "checkProductionRootDuplicates hsInputs"):
+                       "discRoots = map (offsetByWorkingDir wd) hsInputs",
+                       "when productionLink $ checkProductionRootDuplicates discRoots"):
             self.assertIn(needle, self.seg)
         # The scanned topo capture survives only on the non-production lane.
-        self.assertIn("captureSources captureCfg (map modPath topo) >>= eitherOrRefuse",
+        self.assertIn("ccFrontendFlags = \"-v1\" : stripWorkingDirFlags (ccFrontendFlags cfg)", self.seg)
+        self.assertIn("else captureSources strippedCaptureCfg (map modPath topo) >>= eitherOrRefuse",
                       self.seg)
         self.assertLess(self.seg.index("productionLink"),
                         self.seg.index("discoverMakeGraph"))

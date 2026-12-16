@@ -78,6 +78,36 @@ class AutoMakeGraph(InstalledCompilerFixture):
         self.assertEqual(ran.returncode, 0, ran.stderr[-1200:])
         self.assertEqual(ran.stdout, expected)
 
+    def test_regression_duplicate_auto_root_diagnosed_before_progress(self):
+        # driver/MultiRootsErr passes the same target twice to bare --make.
+        work = self.workdir("auto-repeat")
+        src = work / "A.hs"
+        src.write_bytes(b"module A where\n")
+        res = self.launch(work, self.argv(["A.hs", "A.hs"], "-v1"))
+        self.assertEqual(res.returncode, 1, res.stderr[-1500:])
+        self.assertEqual(res.stderr.count(b"GHC-29235"), 1, res.stderr)
+        self.assertIn(b"defined in multiple files", res.stderr)
+        self.assertNotIn(b"Compiling", res.stderr + res.stdout)
+        self.assertEqual(list(work.glob("*.jar")), [])
+
+    def test_positive_auto_unique_root(self):
+        work = self.workdir("auto-single")
+        (work / "A.hs").write_bytes(b"module A where\n")
+        res = self.launch(work, self.argv(["A.hs"], "-v1"))
+        self.assertEqual(res.returncode, 0, res.stderr[-1500:])
+        self.assertIn(b"[1 of 1] Compiling A", res.stderr + res.stdout)
+        self.assertTrue((work / "A.jar").is_file())
+
+    def test_negative_no_link_alias_still_refuses(self):
+        work = self.workdir("no-link-alias")
+        src = work / "A.hs"
+        src.write_bytes(b"module A where\n")
+        res = self.launch(work, self.argv(["A.hs", "./A.hs"], "-c", auto=False))
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn(b"are the same file", res.stderr)
+        self.assertEqual(src.read_bytes(), b"module A where\n")
+        self.assertEqual(list(work.glob("*.jar")), [])
+
     def test_regression_failed_main_keeps_link_denominator(self):
         work = self.workdir("defaultimportfail01")
         (work / "NonExportMonoidSum.hs").write_bytes(SUM)

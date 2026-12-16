@@ -5591,7 +5591,7 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
           strippedCaptureCfg = cfg {ccIncludeDirs = discDirs,
                             ccFrontendFlags = "-v1" : stripWorkingDirFlags (ccFrontendFlags cfg)}
       -- The implicit lane hands pinned capture the real user roots
-      -- ('hsInputs', canonically deduplicated), never every topo
+      -- ('hsInputs'), never every topo
       -- path: pinned 'depanalE' derives its missing-home-modules
       -- warning (GHC-32850) from the explicit targets, so listing
       -- transitive files as explicit would silence a warning stock
@@ -5602,9 +5602,13 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       -- whole discovered topo.
       modules <- if ccTestsuiteImplicitOutput cfg || ccTestsuiteAutoLink cfg
         then do
-          -- Compare actual paths and pass the original spelling
-          -- through to GHC's working-directory resolution.
-          implicitRoots <- dedupCanonicalRoots hsInputs wd
+          -- See Note [Auto-link graph report]. Bare --make passes the
+          -- target list intact so depanal can diagnose repeated roots
+          -- before any progress or output. Keep canonical path sharing
+          -- for a requested executable.
+          implicitRoots <- if ccTestsuiteAutoLink cfg
+            then pure hsInputs
+            else dedupCanonicalRoots hsInputs wd
           captureSourcesWithGraph cliCaptureAbort captureGraph captureCfg implicitRoots >>= eitherOrRefuse
         else if productionLink
           then do
