@@ -255,24 +255,49 @@ public final class AddrCopyOps {
 
   // ------------------------------------------------------- W296 refusal lanes
 
-  /** Resolved Addr span: exactly one owner kind, exact-fit proven. */
+  /**
+   * Resolved Addr span: exactly one owner kind, exact-fit proven.
+   *
+   * <p>Note [W301 Span Terminator and Pad Admission]: on the byte lanes
+   * (fps count/extremes, sbs elem index) an explicit-length span may cover
+   * the STATIC virtual NUL terminator (owner offset {@code
+   * payload.length}) and, for NATIVE owners, the same-base envelope pad
+   * tail -- the same readable spans {@link #validatedSrcSegment} admits
+   * for copies and the scalar pad doctrine in {@code Addr} reads as zero.
+   * The UTF-8 and strlen resolutions never admit the tail (logical-only:
+   * the pinned {@code Utf8Primitives} refusal contract). {@link #byteAt}
+   * therefore never reads the terminator slot or a pad byte from storage:
+   * offsets at or past {@link #logicalEnd} read zero (the terminator byte
+   * itself, then zero-filled pad, exactly as the copy tail zero-fills).
+   * {@code toEnd} (strlen) spans stay logical-length: a NATIVE buffer
+   * without an in-span NUL still refuses rather than finding a synthetic
+   * pad zero, and a STATIC buffer still answers its payload end through
+   * the virtual terminator.
+   */
   private static final class AddrSpan {
     final Addr addr;
     final byte[] bytes; // non-null for STATIC byte[] owners
     final NativeSegment seg; // non-null for NATIVE owners
     final long base;
     final long n;
+    /** Owner offset where logical bytes end (payload length / segment size). */
+    final long logicalEnd;
 
-    AddrSpan(Addr addr, byte[] bytes, NativeSegment seg, long base, long n) {
+    AddrSpan(Addr addr, byte[] bytes, NativeSegment seg, long base, long n, long logicalEnd) {
       this.addr = addr;
       this.bytes = bytes;
       this.seg = seg;
       this.base = base;
       this.n = n;
+      this.logicalEnd = logicalEnd;
     }
 
     int byteAt(long i) {
-      return bytes != null ? bytes[(int) (base + i)] & 0xFF : seg.getByte(base + i) & 0xFF;
+      long off = base + i;
+      if (off >= logicalEnd) {
+        return 0;
+      }
+      return bytes != null ? bytes[(int) off] & 0xFF : seg.getByte(off) & 0xFF;
     }
   }
 
@@ -282,8 +307,15 @@ public final class AddrCopyOps {
    * refuse: non-Addr, PURE/MANAGED, closed, negative base, base past owner
    * end, negative/exact-overrun length. {@code toEnd} takes the remainder
    * (strlen). Subtraction form only: no base+len sum is ever formed.
+   * Explicit lengths admit the terminator/pad tail only on the byte-lane
+   * resolutions ({@code admitTail}: fps count/extremes, sbs elem index),
+   * matching the scalar zero-read doctrine in {@code Addr} (See Note
+   * [W301 Span Terminator and Pad Admission]). The UTF-8 resolution keeps
+   * the pinned logical-only bound of {@code Utf8Primitives} (an over-long
+   * C length refuses there, never a guessed verdict), and {@code toEnd}
+   * (strlen) stays logical-length on every lane.
    */
-  private static AddrSpan resolveSpan(Object addrObj, long len, boolean toEnd) {
+  private static AddrSpan resolveSpan(Object addrObj, long len, boolean toEnd, boolean admitTail) {
     if (!(addrObj instanceof Addr a) || len < 0 && !toEnd) {
       return null;
     }
@@ -295,7 +327,10 @@ public final class AddrCopyOps {
         }
         long avail = payload.length - base;
         long n = toEnd ? avail : len;
-        return n >= 0 && n <= avail ? new AddrSpan(a, payload, null, base, n) : null;
+        long readable = toEnd || !admitTail ? avail : avail + 1;
+        return n >= 0 && n <= readable
+            ? new AddrSpan(a, payload, null, base, n, payload.length)
+            : null;
       }
       if (a.profile() == Addr.Profile.NATIVE && a.owner instanceof NativeSegment seg
           && !seg.isClosed()) {
@@ -306,7 +341,8 @@ public final class AddrCopyOps {
         }
         long avail = size - base;
         long n = toEnd ? avail : len;
-        return n >= 0 && n <= avail ? new AddrSpan(a, null, seg, base, n) : null;
+        long readable = toEnd || !admitTail ? avail : readableSrcSize(seg, size) - base;
+        return n >= 0 && n <= readable ? new AddrSpan(a, null, seg, base, n, size) : null;
       }
       return null;
     } catch (RuntimeException e) {
@@ -321,7 +357,7 @@ public final class AddrCopyOps {
    * non-Addr, PURE/MANAGED/closed, out-of-span base).
    */
   public static long strlenAddr(Object addrObj) {
-    AddrSpan span = resolveSpan(addrObj, 0, true);
+    AddrSpan span = resolveSpan(addrObj, 0, true, false);
     if (span == null) {
       return -1;
     }
@@ -345,7 +381,7 @@ public final class AddrCopyOps {
    * continuation), -1 refuse (span outside owner, null/non-Addr, exotic).
    */
   public static int isValidUtf8Addr(Object addrObj, long len) {
-    AddrSpan span = resolveSpan(addrObj, len, false);
+    AddrSpan span = resolveSpan(addrObj, len, false, false);
     if (span == null) {
       return -1;
     }
@@ -413,7 +449,7 @@ public final class AddrCopyOps {
    * on byte[] owners; -1 on any refuse incl. needle outside [0,255].
    */
   public static long fpsCountAddr(Object addrObj, long len, long needle) {
-    AddrSpan span = resolveSpan(addrObj, len, false);
+    AddrSpan span = resolveSpan(addrObj, len, false, true);
     if (span == null || needleRefused(needle)) {
       return -1;
     }
@@ -423,7 +459,11 @@ public final class AddrCopyOps {
         long total = 0;
         long i = 0;
         int off = (int) span.base;
-        while (span.n - i >= 8) {
+        // SWAR chunks stay fully inside the payload array; a chunk ending
+        // on the virtual terminator slot (See Note [W301 Span Terminator
+        // and Pad Admission]) falls through to the scalar tail, whose
+        // byteAt reads the terminator as zero without touching the array.
+        while (span.n - i >= 8 && off + i + 8 <= span.bytes.length) {
           long x = 0;
           for (int k = 0; k < 8; k++) {
             x |= (span.bytes[off + (int) i + k] & 0xFFL) << (k << 3);
@@ -466,7 +506,7 @@ public final class AddrCopyOps {
   }
 
   private static long fpsExtreme(Object addrObj, long len, boolean max) {
-    AddrSpan span = resolveSpan(addrObj, len, false);
+    AddrSpan span = resolveSpan(addrObj, len, false, true);
     if (span == null || span.n == 0) {
       return -1;
     }
@@ -490,7 +530,7 @@ public final class AddrCopyOps {
    * owner, needle outside [0,255], null/non-Addr/exotic carrier).
    */
   public static long sbsElemIndexAddr(Object addrObj, long len, long needle) {
-    AddrSpan span = resolveSpan(addrObj, len, false);
+    AddrSpan span = resolveSpan(addrObj, len, false, true);
     if (span == null || needleRefused(needle)) {
       return Long.MIN_VALUE;
     }
