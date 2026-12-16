@@ -20,7 +20,7 @@ import qualified Data.Map as Map
 import qualified Data.Set as Set
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, listDirectory, removePathForcibly, renameFile)
 import System.Environment (getProgName, lookupEnv)
-import System.FilePath ((</>), splitExtension, takeDirectory)
+import System.FilePath ((</>), isAbsolute, splitExtension, takeDirectory)
 import System.Posix.Temp (mkdtemp)
 import MstgAst
   ( MstgAlt (..)
@@ -258,6 +258,43 @@ data CaptureMode
 -- exit their process. Run the caller's failure action outside 'try'
 -- so an ExitCode is not mistaken for an internal capture exception.
 -- Neither preflight errors nor failures in the STG hook use this path.
+-- Note [Working-dir preflight offsets once, never chdir]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The real capture path keeps @-working-dir@ in @flags@ and
+-- raw source/include spellings, so pinned GHC offsets them
+-- exactly once in-session (targets, @-i@ imports) and
+-- @qGetPackageRoot@ returns the effective dir.  Only this
+-- module's own filesystem probes -- the 'captureWith'
+-- existence preflight, the boot-only/boot-sibling
+-- summarise+canonicalise steps, and
+-- 'verifyPrivateHiDeps' source searches (which read
+-- @importPaths@ directly, bypassing the pinned Finder) --
+-- need actual paths, so they offset raw spellings once via
+-- 'captureOffset' for probing/error spelling only.  The
+-- effective dir mirrors pinned @hasArg setWorkingDirectory@
+-- (last wins; pair, @=@ and glued spellings).  Absolute
+-- paths are never offset, exactly as pinned
+-- @augmentByWorkingDirectory@.  The @NoLinkWithGraph@ bare
+-- boot-root list is the exception: GhcdMain passes actuals
+-- there for canonical identity, so boot lanes never offset
+-- it.  No working-dir is the identity throughout.
+captureWorkingDir :: [String] -> Maybe String
+captureWorkingDir = go Nothing
+  where
+    go acc [] = acc
+    go _acc ("-working-dir" : v : rest) = go (Just v) rest
+    go acc (f : rest)
+      | Just v <- stripPrefix "-working-dir=" f = go (Just v) rest
+      | Just v <- stripPrefix "-working-dir" f
+      , not (null v) = go (Just v) rest
+      | otherwise = go acc rest
+
+captureOffset :: Maybe String -> FilePath -> FilePath
+captureOffset Nothing p = p
+captureOffset (Just wd) p
+  | isAbsolute p = p
+  | otherwise = wd </> p
+
 captureWith
   :: CaptureMode -> (Maybe String -> IO ()) -> FilePath -> String -> [String] -> [FilePath] -> [FilePath]
   -> IO (Either String [MstgModule])
@@ -274,13 +311,18 @@ captureWith mode onLoadFailure libdir optArg flags includes sources
         then pure (Left ("capture: no settings file at " ++ (libdir </> "settings")
           ++ " (libdir does not match the pinned GHC)"))
         else do
-          missing <- filterM (fmap not . doesFileExist) (nub sources)
+          -- See Note [Working-dir preflight offsets once, never
+          -- chdir]: probes (and their error spelling) use the
+          -- actual offset-once paths; the session below still
+          -- receives the raw spellings above.
+          let actual = captureOffset (captureWorkingDir flags)
+          missing <- filterM (fmap not . doesFileExist . actual) (nub sources)
           case missing of
-            (m : _) -> pure (Left ("capture: source not found: " ++ m))
+            (m : _) -> pure (Left ("capture: source not found: " ++ actual m))
             [] -> do
-              badDir <- filterM (fmap not . doesDirectoryExist) includes
+              badDir <- filterM (fmap not . doesDirectoryExist . actual) includes
               case badDir of
-                (d : _) -> pure (Left ("capture: include directory not found: " ++ d))
+                (d : _) -> pure (Left ("capture: include directory not found: " ++ actual d))
                 [] -> do
                   tmp <- getTemporaryDirectory
                   bracket (mkdtemp (tmp </> "ghc-capture-")) removePathForcibly
@@ -1615,16 +1657,22 @@ compileBootOnlyRoots mode userHiDir sources optArg flags cacheCfg scratch = case
   NoLinkWithGraph _ bareBootRoots _
     | null bareBootRoots -> pure Nothing
     | otherwise -> do
+        -- See Note [Working-dir preflight offsets once, never
+        -- chdir]: sources are raw spellings (pinned offsets
+        -- them in-session), but summariseFile/canonicalise
+        -- here bypass that, so probe the actuals once.
+        -- bareBootRoots stay actuals (GhcdMain) for identity.
+        let actualSources = map (captureOffset (captureWorkingDir flags)) sources
         rootIds <- liftIO (mapM canonicalizePath bareBootRoots)
-        srcIds <- liftIO (mapM canonicalizePath sources)
+        srcIds <- liftIO (mapM canonicalizePath actualSources)
         if all (`elem` rootIds) srcIds
-           && all (\s -> ".hs-boot" `isSuffixOf` s) sources
+           && all (\s -> ".hs-boot" `isSuffixOf` s) actualSources
           then do
             env <- getSession
             let oneShotDflags df = df { ghcMode = OneShot, hiDir = userHiDir }
                 quietEnv = hscSetFlags (oneShotDflags (hsc_dflags env))
                   env { hsc_hooks = (hsc_hooks env) { stgToCmmHook = Nothing } }
-            scratchSummaries <- mapM (summariseOneBoot env) sources
+            scratchSummaries <- mapM (summariseOneBoot env) actualSources
             let summaries = [ ms { ms_hspp_opts = oneShotDflags (ms_hspp_opts ms) }
                             | ms <- scratchSummaries ]
             let total = length summaries
@@ -1635,7 +1683,7 @@ compileBootOnlyRoots mode userHiDir sources optArg flags cacheCfg scratch = case
             pure (Just summaries)
           else case cacheCfg of
             -- See Note [One-shot for bare -c boot-sibling roots].
-            Just cfg | [src] <- sources
+            Just cfg | [src] <- actualSources
                      , all (`elem` rootIds) srcIds -> do
               sibling <- liftIO (hasBootSibling src)
               if not sibling
@@ -1854,8 +1902,14 @@ verifyPrivateHiDeps cfg optArg flags env finderDir rootMs = do
           | otherwise -> pure ()
         Just pub -> liftIO (stageCopy pub
           (finderDir </> moduleSlashes name ++ ".hi-boot") Nothing name)
-    searchDirs = nub (filter (/= bcHiDir cfg)
-                        (importPaths (hsc_dflags env) ++ ["."]))
+    -- See Note [Working-dir preflight offsets once, never
+    -- chdir]: dflags importPaths are raw spellings (the
+    -- pinned Finder augments them in-session, but the direct
+    -- doesFileExist probes below bypass it), so offset once
+    -- here; absolute paths pass through untouched.
+    searchDirs = map (captureOffset (captureWorkingDir flags))
+                   (nub (filter (/= bcHiDir cfg)
+                        (importPaths (hsc_dflags env) ++ ["."])))
     findDepSource name = do
       let cands = [ d </> moduleSlashes name ++ ext
                   | d <- searchDirs, ext <- [".hs", ".lhs"] ]

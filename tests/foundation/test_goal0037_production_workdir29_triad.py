@@ -469,10 +469,12 @@ class WorkDirProduction(unittest.TestCase):
         self.assertEqual(ghcd.count(expr), 2, expr)
         nolink = ghcd.index("makeProductionNoLink\n  :: RtsAbi")
         body = ghcd[nolink:nolink + 4000]
-        self.assertIn("ccIncludeDirs = map (offsetByWorkingDir wd) "
-                      "searchDirs", body)
-        self.assertNotIn("ccIncludeDirs = map (offsetByWorkingDir wd) "
-                         "(mkDirsRev mcfg)", body)
+        # Both real captures now let the pinned finder offset the
+        # original search path under the same working-directory flag.
+        self.assertIn("rootCfg = cfg { ccIncludeDirs = searchDirs", body)
+        self.assertIn("ccFrontendFlags = ccFrontendFlags cfg", body)
+        self.assertIn("captureCfg = cfg {ccIncludeDirs = searchDirs,", ghcd)
+        self.assertNotIn("ccIncludeDirs = map (offsetByWorkingDir wd)", body)
 
     def test_negative_backpack_and_package_id_stay_refused(self):
         for args in (
@@ -518,11 +520,14 @@ class WorkDirProduction(unittest.TestCase):
 
 
 class WorkDir29Compiler(InstalledCompilerFixture):
-    def _land(self, name):
+    def _land(self, name, *, local_lib=True):
         land = self.workdir(name)
         (land / "src").mkdir()
         (land / "src" / "Main.hs").write_text(MAIN)
-        (land / "src" / "Lib.hs").write_text(LIB)
+        # GHC searches the effective "." before appended -i directories.
+        # Tests of an included Lib must give it a single provider.
+        if local_lib:
+            (land / "src" / "Lib.hs").write_text(LIB)
         (land / "th").mkdir()
         (land / "th" / "TH.hs").write_text(
             "module TH where\nx :: Int\nx = 1\n")
@@ -603,13 +608,31 @@ class WorkDir29Compiler(InstalledCompilerFixture):
         self.assertIn("checked C", err)
         self.assertIn("-working-dir", err)
 
+    def test_installed_workdir_default_import_precedes_appended_include(self):
+        # Pinned ghc --make -working-dir src -iincl Main.hs selects
+        # src/Lib.hs first. Removing it exposes GHC-61689 from the second Lib.
+        land = self._land("wd29order")
+        (land / "src" / "Main.hs").write_text(
+            "module Main where\nimport Lib (x)\nmain :: IO ()\nmain = print x\n")
+        (land / "src" / "incl").mkdir()
+        (land / "src" / "incl" / "Lib.hs").write_text(
+            "module Lib where\ny :: Int\ny = 1\n")
+        cmd = _production_argv_in(
+            land, ["--make", "-c", "Main.hs", "-working-dir", "src",
+                   "-iincl", "-o", "Order.jar"], self.libexec / "boot.jar")
+        self.compile(self.ghc, cmd, "Order.jar", land)
+        (land / "Order.jar").unlink()
+        (land / "src" / "Lib.hs").unlink()
+        result = self.compile(self.ghc, cmd, "Order.jar", land, ok=False)
+        self.assertIn(b"GHC-61689", result.stderr)
+
     def test_transitive_include_symlink_escape_bootlib(self):
         # Negative (derive32 #3): a transitive home source found
         # through a real in-cwd -i dir but symlinked outside the
         # invocation directory must refuse before publication on
         # the production --make -c (boot-lib) lane.  Positive: the
         # same graph with a real in-cwd transitive file compiles.
-        land = self._land("wd29trans")
+        land = self._land("wd29trans", local_lib=False)
         (land / "src" / "Main.hs").write_text(
             "module Main where\nimport Lib (x)\nmain :: IO ()\n"
             "main = pure ()\n")
@@ -635,7 +658,7 @@ class WorkDir29Compiler(InstalledCompilerFixture):
         # escape on the implicit/auto-link production lane (graph
         # reported by the pinned capture) refuses before any
         # publication.
-        land = self._land("wd29transimp")
+        land = self._land("wd29transimp", local_lib=False)
         (land / "src" / "Main.hs").write_text(
             "module Main where\nimport Lib (x)\nmain :: IO ()\n"
             "main = pure ()\n")
@@ -654,7 +677,7 @@ class WorkDir29Compiler(InstalledCompilerFixture):
         self.assertIn("outside", err)
 
     def _transitive_land(self, name):
-        land = self._land(name)
+        land = self._land(name, local_lib=False)
         (land / "src" / "Main.hs").write_text(
             "module Main where\nimport Lib (x)\nmain :: IO ()\n"
             "main = pure ()\n")

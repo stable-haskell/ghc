@@ -2915,14 +2915,23 @@ validHiddenModule = validReexportedModule
 -- refuse; glued spellings refuse as unknown flags) verbatim, in
 -- argv order, repeats included, in 'ccFrontendFlags'.  The
 -- effective (last) value is then resolved ONCE here -- never a
--- @chdir@ -- for this driver's own discovery and for the paths
--- handed to the pinned capture: 'capturePinnedSources' offsets
--- sources/include dirs and strips the tokens (capture's
--- existence preflight and its scratch-isolated session must see
--- actual paths exactly once, so the pinned session never
--- offsets a second time), and the @--make@ door offsets its
--- discovery roots/search dirs (and the canonical-root checks
--- that read files themselves) the same way.  Serialized inputs
+-- @chdir@ -- for this driver's own discovery and canonical
+-- checks, and handed VERBATIM to the pinned capture on the real
+-- capture path: 'capturePinnedSources' passes raw spellings and
+-- intact @ccFrontendFlags@, so pinned GHC offsets targets,
+-- @-i@/@-I@/@-hidir@/@-odir@ exactly once inside its own
+-- session AND @qGetPackageRoot@ returns the effective dir for
+-- TH splices (stripping the token made it fall back to @"."@,
+-- e.g. @multipleHomeUnits_single5@ reading @./data@).  The
+-- capture's own existence preflight (in
+-- @GHC.Driver.MstgCapture@) offsets raw paths once for its
+-- filesystem probes and error spelling only.  The @--make@
+-- door offsets its discovery roots/search dirs (and the
+-- canonical-root checks that read files themselves) the same
+-- way for driver-side use; only the deferred lanes that hand
+-- pinned driver-discovered actuals (non-production topo,
+-- 'compileRoot') keep strip+offset, with the token removed so
+-- pinned offsets nothing.  Serialized inputs
 -- carry their own paths, so 'loadInputsWith' refuses the flag
 -- there; output paths keep their private-output guards
 -- untouched (never offset here).  Under an effective
@@ -3112,7 +3121,7 @@ guardHomeSourcePaths (Just _wd) what paths = do
 -- Reported paths are the capture's actual (offset-once) paths
 -- and are guarded as-is: offsetting them again would resolve
 -- the working-dir twice.  Roots stay raw into the capture,
--- whose own offset is applied exactly once there.
+-- whose pinned offset is applied exactly once there.
 
 -- | Drop every @-working-dir@ pair\/@=@ token, preserving the
 -- order of all remaining tokens.
@@ -3204,8 +3213,8 @@ parseCompileOpts = go defaultCompileCfg []
         | otherwise -> Left ("unsupported -hidden-module value: " ++ v)
     -- See Note [Working-dir paths resolved once, never chdir]:
     -- validated pairs ride ccFrontendFlags in argv order, repeats
-    -- included (pinned last-wins); resolution happens once in
-    -- 'capturePinnedSources'.
+    -- included (pinned last-wins); the pinned capture offsets
+    -- them exactly once, this driver only guards/discoveries.
     go cfg inputs ("-working-dir" : rest) = case rest of
       [] -> Left "missing argument to flag -working-dir"
       (v : more)
@@ -3536,19 +3545,14 @@ capturePinnedSources mode onLoadFailure cfg paths = do
     Left e -> pure (Left e)
     Right () -> do
       libdir <- libdirCandidates >>= pickLibdir >>= canonPath
-      -- See Note [Working-dir paths resolved once, never chdir]: the
-      -- effective (last) working-dir offsets sources and include dirs
-      -- here, exactly once, and its tokens are stripped from the
-      -- flags handed to the pinned capture (whose existence
-      -- preflight needs actual paths and whose session would
-      -- otherwise offset a second time).  Callers that already
-      -- resolved paths (the --make discovery lanes) strip the tokens
-      -- before calling, so this offset is the identity there.
-      let wd = workingDirOfFlags (ccFrontendFlags cfg)
-          actualPaths = map (offsetByWorkingDir wd) paths
-          dirs = dedupDirs (map (offsetByWorkingDir wd) (ccIncludeDirs cfg)
-                            ++ map takeDirectory actualPaths
-                            ++ [offsetByWorkingDir wd "."])
+      -- See Note [Working-dir paths resolved once, never chdir]:
+      -- raw spellings and intact -working-dir tokens ride to
+      -- the pinned capture, which offsets exactly once inside
+      -- its session (and answers qGetPackageRoot for TH); the
+      -- capture's preflight offsets once for its own probes.
+      -- Callers on the deferred lanes strip the tokens and
+      -- pass actuals, so pinned offsets nothing there.
+      let dirs = dedupDirs (ccIncludeDirs cfg ++ map takeDirectory paths ++ ["."])
           -- See Note [hide-package on the compile doors]: show/hide pairs
           -- ride ccFrontendFlags in argv order; no separate package lane.
           pkgFlags = concatMap (\db -> ["-package-db", db]) (ccPkgDbs cfg)
@@ -3566,12 +3570,10 @@ capturePinnedSources mode onLoadFailure cfg paths = do
           thisUnitFlags = case ccThisUnitId cfg of
             Nothing -> []
             Just v -> ["-this-unit-id", v]
-          flags = ("-j" ++ show jobs) : pkgFlags
-                  ++ stripWorkingDirFlags (ccFrontendFlags cfg)
-                  ++ mainIsFlags ++ thisUnitFlags
+          flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags ++ thisUnitFlags
       -- See Note [Already reported load failures] in GHC.Driver.MstgCapture
       -- and Note [Warm daemon capture stays in-process] above.
-      captureWith mode onLoadFailure libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs actualPaths
+      captureWith mode onLoadFailure libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
 #else
 captureSourcesImpl _onLoadFailure _graphCb cfg paths
   | ccTestsuiteImplicitOutput cfg =
@@ -3813,7 +3815,7 @@ loadInputsWith onLoadFailure cfg paths prof
           -- See Note [Working-dir transitive guard on the direct door]:
           -- under a -working-dir the capture reports the pinned
           -- graph and every reported source is guarded before the
-          -- modules are used; roots stay raw (the capture offsets
+          -- modules are used; roots stay raw (pinned offsets
           -- once) and reported paths are guarded as-is (actuals,
           -- never offset a second time).  No working-dir is the
           -- identity: the plain capture runs verbatim.
@@ -4416,7 +4418,7 @@ targetCompileMain mroot raw = do
   -- boot-archive duplicate check and the .hi hints): they must
   -- never canonicalize or read the raw cwd-relative spellings
   -- under a -working-dir.  The capture input further below stays
-  -- raw, because 'capturePinnedSources' offsets it exactly once.
+  -- raw, because the pinned capture offsets it exactly once.
   let actualInputs = map (offsetByWorkingDir
                             (workingDirOfFlags (ccFrontendFlags cfg0)))
                        inputs
@@ -5518,8 +5520,10 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
   let productionLink = bootAppMode && not (mkCompileOnly mcfg)
       -- See Note [Working-dir paths resolved once, never chdir]:
       -- discovery and the file-reading root checks see actual
-      -- (offset) paths; captureCfg below strips the tokens so the
-      -- pinned capture offsets nothing a second time.
+      -- (offset) paths; the production captureCfg below keeps
+      -- raw spellings + tokens so pinned offsets exactly once
+      -- (and qGetPackageRoot sees the effective dir), while the
+      -- deferred topo lane keeps stripped actuals.
       wd = workingDirOfFlags (ccFrontendFlags cfg)
       discDirs = map (offsetByWorkingDir wd) searchDirs
       discRoots = map (offsetByWorkingDir wd) hsInputs
@@ -5566,9 +5570,12 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       let captureGraph mainSrc graphSrcs rows announce = writeIORef graphRef (Just (mainSrc, graphSrcs, rows, announce))
           -- Use the pinned make default on both graph lanes. The
           -- user's flags follow it, so explicit -v0 still wins.
-          -- Working-dir tokens are stripped here (paths/dirs are
-          -- already offset actuals; see Note above).
-          captureCfg = cfg {ccIncludeDirs = discDirs,
+          -- Working-dir tokens stay intact here with raw dirs
+          -- (see Note above); only the deferred topo lane below
+          -- strips them and hands pinned offset actuals.
+          captureCfg = cfg {ccIncludeDirs = searchDirs,
+                            ccFrontendFlags = "-v1" : ccFrontendFlags cfg}
+          strippedCaptureCfg = cfg {ccIncludeDirs = discDirs,
                             ccFrontendFlags = "-v1" : stripWorkingDirFlags (ccFrontendFlags cfg)}
       -- The implicit lane hands pinned capture the real user roots
       -- ('hsInputs', canonically deduplicated), never every topo
@@ -5582,11 +5589,13 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       -- whole discovered topo.
       modules <- if ccTestsuiteImplicitOutput cfg || ccTestsuiteAutoLink cfg
         then do
-          implicitRoots <- dedupCanonicalRoots discRoots
+          -- Compare actual paths and pass the original spelling
+          -- through to GHC's working-directory resolution.
+          implicitRoots <- dedupCanonicalRoots hsInputs wd
           captureSourcesWithGraph cliCaptureAbort captureGraph captureCfg implicitRoots >>= eitherOrRefuse
         else if productionLink
           then do
-            productionRoots <- dedupCanonicalRoots discRoots
+            productionRoots <- dedupCanonicalRoots hsInputs wd
             -- See Note [Working-dir transitive guard on the direct door]:
             -- under a -working-dir the graph-reporting capture feeds
             -- the post-capture guard below, so transitive home
@@ -5595,7 +5604,7 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
             if wd /= Nothing
               then captureSourcesWithGraph cliCaptureAbort captureGraph captureCfg productionRoots >>= eitherOrRefuse
               else captureSources captureCfg productionRoots >>= eitherOrRefuse
-          else captureSources captureCfg (map modPath topo) >>= eitherOrRefuse
+          else captureSources strippedCaptureCfg (map modPath topo) >>= eitherOrRefuse
       -- Resolve (and guard) the implicit output from the reported
       -- graph now, before any hi/dump/artifact write below. On
       -- the auto lane a reported main takes this same validated
@@ -5725,12 +5734,14 @@ dedupDirs = go []
 -- kept: the implicit-output lane hands the pinned capture the real
 -- user roots (see 'makeMain'), and the same file spelled twice
 -- ('Lib.hs', './Lib.hs') must not become two pinned roots.
-dedupCanonicalRoots :: [FilePath] -> IO [FilePath]
-dedupCanonicalRoots ps = go [] ps
+-- Compare paths under the effective working directory, retaining
+-- their original spellings for the frontend's own path resolution.
+dedupCanonicalRoots :: [FilePath] -> Maybe FilePath -> IO [FilePath]
+dedupCanonicalRoots ps wd = go [] ps
   where
     go _seen [] = pure []
     go seen (p : rest) = do
-      canon <- canonPath p
+      canon <- canonPath (offsetByWorkingDir wd p)
       more <- go (canon : seen) rest
       pure $ if canon `elem` seen then more else p : more
 
@@ -5829,8 +5840,12 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
   when (null hsInputs)
     (refuseBackend "make: no input sources (want .hs/.lhs/.hs-boot roots)" >> exitFailure)
   -- See Note [Working-dir paths resolved once, never chdir]:
-  -- canonical identity, capture and publication all use the
-  -- actual (offset) roots; rootCfg strips the tokens.
+  -- canonical identity, duplicate checks and publication use
+  -- the actual (offset) roots; the capture itself gets the raw
+  -- argv roots with tokens intact so pinned offsets exactly
+  -- once and qGetPackageRoot sees the effective dir.  The
+  -- bareBootRoots identity list passed to the capture stays
+  -- actual-root based (see MstgCapture's boot lanes).
   -- See Note [boot43 explicit .hs-boot lane]: boot roots join the
   -- same single pinned capture; they are matched against the
   -- reported boot rows at publication and never enter a JAR plan.
@@ -5840,11 +5855,12 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
   let wd = workingDirOfFlags (ccFrontendFlags cfg)
       actualRoots = map (offsetByWorkingDir wd) hsInputs
       -- See Note [Production --make -c single load]: the search
-      -- dirs are the bare --make lane's own expression (raw root
-      -- dirs offset per-entry below), so preliminary -c and final
-      -- bare --make captures hash identical include dirs into the
-      -- BMSTG cache namespace under a -working-dir.  Flags stay
-      -- lane-local; verbosity/trust stripping is the cache's.
+      -- dirs are the bare --make lane's own expression (raw
+      -- spellings; pinned offsets them once in-session), so
+      -- preliminary -c and final bare --make captures hash
+      -- identical include dirs into the BMSTG cache namespace
+      -- under a -working-dir.  Flags stay lane-local;
+      -- verbosity/trust stripping is the cache's.
       searchDirs = dedupDirs (mkDirsRev mcfg ++ map takeDirectory hsInputs ++ ["."])
   idents <- mapM canonFileIdent actualRoots >>= eitherOrRefuse . sequence
   case firstSame sameRoot idents of
@@ -5879,11 +5895,11 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
       lookupFlags = case ccHiDir cfg of
         Just dir | [p | p <- bareBootRoots, isBootInput p] == actualRoots -> ["-hidir", dir]
         _ -> []
-      rootCfg = cfg { ccIncludeDirs = map (offsetByWorkingDir wd) searchDirs
-                    , ccFrontendFlags = stripWorkingDirFlags (ccFrontendFlags cfg)
+      rootCfg = cfg { ccIncludeDirs = searchDirs
+                    , ccFrontendFlags = ccFrontendFlags cfg
                                         ++ lookupFlags }
   modules <- capturePinnedSources (NoLinkWithGraph (ccObjDir cfg) bareBootRoots report)
-               cliCaptureAbort rootCfg actualRoots >>= eitherOrRefuse
+               cliCaptureAbort rootCfg hsInputs >>= eitherOrRefuse
   got <- readIORef reported
   (sourcePaths, rows, boots) <- case got of
     Just (Right rs) -> pure rs
