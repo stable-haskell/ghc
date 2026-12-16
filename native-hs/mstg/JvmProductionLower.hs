@@ -5090,12 +5090,24 @@ analyzeRefInline ctx env binder dataAlts defBody res vSlot = do
 -- take the normal 'lowerRefCase' path, including its thunk handling.
 --
 -- The single default arm of an unlifted case receives the returned
--- reference directly, just like the corresponding Addr# case.
+-- reference directly, just like the corresponding Addr# case. Ready
+-- carriers (a ByteArray payload, an Addr) are never thunks, so the
+-- 'DemandWHNF' demand guard in 'continuationPrelude' binds them
+-- as-is and never ENTERs them. But a worker on the unlifted lane can
+-- also deliver a lifted polymorphic error thunk (for example the
+-- size-overflow CAF of a checked unlifted allocation): binding that
+-- thunk as the ready carrier would box it into the result
+-- constructor, and the eventual cast to the carrier faults instead
+-- of raising the error. The guard returns ENTER(1) for a thunk
+-- before any frame is popped (see Note [Demand a value before
+-- popping the case frame]), so the error is raised through the
+-- explicit update frames exactly as on the lifted path. This
+-- 'lowerReadyRefCase' is shared by the unlifted and Addr cases.
 
 lowerReadyRefCase :: MCtx -> LEnv -> MstgExpr -> MstgBinder -> String
                   -> MstgExpr -> ResShape -> GenM [COp]
 lowerReadyRefCase ctx env scrut binder name body res = do
-  (prelude, _) <- nonTailPrelude ctx ResR name env
+  (prelude, _) <- continuationPrelude ctx DemandWHNF name env
     (Just (liveKeysOfBodies [(body, [binderIdent binder])])) $ \envA -> do
     slot <- freshSlot SRef
     rest <- lowerTail ctx (extendEnvBinders [(binder, LRJava slot)] envA) body res
