@@ -708,6 +708,12 @@ def missing_arg_banner(flag: str, prog: str = "ghc") -> str:
             f"{GHC_USAGE_TRAILER}")
 
 
+def jobs_syntax_banner(prog: str = "ghc") -> str:
+    """Pinned GHC's OptIntSuffix diagnostic for nonpositive job counts."""
+    return (f"{prog}: on the commandline: Syntax: -j[n] where n > 0\n"
+            f"{GHC_USAGE_TRAILER}")
+
+
 #: Safe Haskell trust value flags (``HasArg`` in GHC's ``Session.hs``):
 #: a bare trailing ``-trust``/``-distrust`` is GHC's missing-argument
 #: shape (see :func:`missing_arg_banner`); ``-fpackage-trust`` ignored

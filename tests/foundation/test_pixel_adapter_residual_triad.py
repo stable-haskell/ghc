@@ -139,7 +139,7 @@ WITNESSED_SHAPES = (
     ["--make", "-o", "prog", "M", *ALWAYS, "-fno-version-macros"],
     ["--make", "T21866", *ALWAYS, "-no-link"],
     ["--make", "-o", "prog", "M", *ALWAYS, "-no-keep-hi-files"],
-    ["-c", "M.hs", *ALWAYS, "-drule-check"],
+    ["-c", "M.hs", *ALWAYS, "-drule-check", "CheckMe"],
     ["-c", "M.hs", *ALWAYS, "-O", "-dinline-check", "m",
      "-ddebug-output"],
     ["-c", "M.hs", *ALWAYS, "-dcore-lint", "-O1", "-ddebug-output"],
@@ -419,9 +419,13 @@ class ResidualPositiveTest(unittest.TestCase):
         adapter = _current_adapter()
         for flag in ADMITTED_FLAGS:
             with self.subTest(flag=flag):
-                for argv in (["-c", "M.hs", flag],
-                             ["--make", "-o", "prog", "M", flag],
-                             ["--make", "A.hs", "B.hs", flag]):
+                # SepArg check flags ride paired: a trailing bare
+                # token earns GHC's missing-argument banner (cli226).
+                tail = ([flag, "CheckMe"] if flag in
+                        ("-drule-check", "-dinline-check") else [flag])
+                for argv in (["-c", "M.hs", *tail],
+                             ["--make", "-o", "prog", "M", *tail],
+                             ["--make", "A.hs", "B.hs", *tail]):
                     self.assertEqual(adapter.compile_arguments(list(argv)),
                                      _expected(argv))
 
@@ -550,10 +554,14 @@ class ResidualFailClosedTest(unittest.TestCase):
         adapter = _current_adapter()
         for flag in STILL_REFUSED:
             with self.subTest(flag=flag):
-                with self.assertRaisesRegex(adapter.AdapterError,
-                                            "unsupported"):
-                    adapter.compile_arguments(
-                        ["--make", "-o", "prog", "M", flag])
+                argv = ["--make", "-o", "prog", "M", flag]
+                if flag == "-j0":
+                    with self.assertRaisesRegex(adapter.GhcCliError,
+                                                r"Syntax: -j\[n\] where n > 0"):
+                        adapter.compile_arguments(argv)
+                else:
+                    with self.assertRaisesRegex(adapter.AdapterError, "unsupported"):
+                        adapter.compile_arguments(argv)
 
     def test_package_values_still_refuse(self):
         adapter = _current_adapter()

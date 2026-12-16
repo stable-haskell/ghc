@@ -2081,13 +2081,31 @@ _TARGET_NAME_RE = re.compile(
 # is deliberately narrow, keeping every pinned refusal intact:
 # ``-j`` rides only after ``--make`` was seen (the parallel
 # whole-graph lane the spelling belongs to -- the plain link profile
-# keeps its refusal), and ``-j0`` never rides (the zero-cores
-# spelling stays on the driver-scheduling refusal the runner also
-# enforces for the shared channel in
-# ``validate_always_flags_for_multimod``). Non-decimal payloads
-# (``-jx``, ``-j-1``) match neither spelling and refuse on the
-# generic lane. The pinned frontend validates the count loudly.
+# keeps its refusal). See Note [Adapter nonpositive -j count banner].
 _JOBS_RE = re.compile(r"-j([1-9][0-9]*)?")
+_JOBS_NONPOSITIVE_RE = re.compile(r"-j=?(-?[0-9]+)")
+_JOBS_MINBOUND_MAGNITUDE = str(1 << 63)
+
+
+def _jobs_count_nonpositive(arg: str) -> bool:
+    """Recognize zero and negative decimal counts in the pinned Int range."""
+    # Note [Adapter nonpositive -j count banner]
+    # GHC uses OptIntSuffix with reads on the suffix after an optional
+    # equals sign. A plus sign is malformed, and overflow can wrap to a
+    # positive Int. Keep both outside the syntax diagnostic. Compare
+    # magnitudes as strings so long runs of zeros need no int conversion.
+    match = _JOBS_NONPOSITIVE_RE.fullmatch(arg)
+    if match is None:
+        return False
+    payload = match.group(1)
+    digits = payload.lstrip('-').lstrip('0')
+    if not digits:
+        return True  # exact zero run: value 0, signed or not
+    if payload[0] != '-':
+        return False  # positive nonzero count
+    return (len(digits) < len(_JOBS_MINBOUND_MAGNITUDE)
+            or (len(digits) == len(_JOBS_MINBOUND_MAGNITUDE)
+                and digits <= _JOBS_MINBOUND_MAGNITUDE))
 
 # A ``-main-is`` value: the entry point's dotted path (``Main.main``
 # style: a dotted module path plus the entry name; components may
@@ -3309,8 +3327,9 @@ def compile_arguments(argv: list[str],
     since W294 -- see Note [W294 hyphenated multiunit dummy
     targets]), and the per-test parallelism spellings ``-j`` /
     ``-j<N>`` (``N`` positive) on the ``--make`` lane only (see
-    Note [W294 per-test parallelism on the --make lane]; ``-j0``
-    and off-lane spellings keep refusing).
+    Note [W294 per-test parallelism on the --make lane]). A parsed
+    nonpositive count produces GHC's syntax diagnostic on every lane.
+    See Note [Adapter nonpositive -j count banner].
     Deliberately no generic namespace escape: spelling variants such
     as ``-dcore-lint=yes``, still-unevidenced unbounded dumps,
     the interpreter toggle
@@ -3390,11 +3409,12 @@ def compile_arguments(argv: list[str],
     neighbor still refuse here (see
     ``test_lint_spelling_variants_are_not_a_generic_ghc_argument_escape``),
     exactly like the pre-existing ``-dcore-lint``/``-v0`` exact entries.
-    Two GHC-CLI-shaped refusals instead emit GHC's own banner bytes
+    GHC-CLI-shaped refusals instead emit GHC's own banner bytes
     with GHC's exit code 1 (``GhcCliError``; ``should_fail`` goldens
     compare stderr): a trailing bare ``-I`` with no include directory
-    (driver:T12625) and any otherwise-unknown ``--long`` flag; a
-    ``-I`` with a value, joined ``-I<dir>`` spellings, bare ``--``,
+    (driver:T12625), any otherwise-unknown ``--long`` flag, a parsed
+    nonpositive ``-j`` count, and a trailing bare check flag without
+    its required argument. An ``-I`` with a value, joined ``-I<dir>`` spellings, bare ``--``,
     and single-dash unknowns (``-bogus-new-flag``) keep the lane
     refusals above. The one single-dash exception is a misspelt
     joined ``-rtsopts=<letters>`` mode, which rides to the pinned
@@ -3430,6 +3450,7 @@ def compile_arguments(argv: list[str],
     object_code_seen = False
     c_dialect_seen = False
     no_hs_main_seen = False
+    check_operand_at = -1
     index = 0
     while index < len(argv):
         arg = argv[index]
@@ -3490,9 +3511,12 @@ def compile_arguments(argv: list[str],
             # See Note [W294 per-test parallelism on the --make lane]:
             # bare ``-j`` / ``-j<N>`` (N positive) rides verbatim only
             # on the whole-graph lane; off that lane (plain link
-            # profile), ``-j0``, and non-decimal payloads keep the
-            # generic fail-closed refusal below.
+            # profile) positive spellings keep the generic
+            # fail-closed refusal below.
             forwarded.append(arg)
+        elif index != check_operand_at and _jobs_count_nonpositive(arg):
+            # See Note [Adapter nonpositive -j count banner].
+            raise GhcCliError(pkg_compat.jobs_syntax_banner())
         elif arg in _DROPPED_NATIVE_LINKAGE_FLAGS:
             # See Note [Adapter dropped native-linkage selectors]:
             # the exact ``-static`` / ``-fPIC`` selectors have no JVM
@@ -3794,7 +3818,14 @@ def compile_arguments(argv: list[str],
         elif arg in _DEBUG_OUTPUT_FLAGS:
             forwarded.append(arg)  # exact debug-output spelling; real GHC validates
         elif arg in _CHECK_OUTPUT_FLAGS:
-            forwarded.append(arg)  # exact check-output spelling; real GHC validates
+            # Pinned GHC registers these as SepArg. The production driver
+            # owns the pair. Remember the operand position so a flag-shaped
+            # operand cannot trigger a second command-line diagnostic here.
+            if index != check_operand_at:
+                check_operand_at = index + 1
+                if check_operand_at == len(argv):
+                    raise GhcCliError(pkg_compat.missing_arg_banner(arg))
+            forwarded.append(arg)
         elif arg in _NO_LINK_FLAGS:
             forwarded.append(arg)  # exact no-link mode; pinned CLI owns link/no-link
         elif arg in _VERSION_MACRO_FLAGS:
