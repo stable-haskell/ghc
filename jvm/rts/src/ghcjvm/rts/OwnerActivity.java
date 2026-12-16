@@ -151,9 +151,23 @@ final class OwnerActivity implements AutoCloseable {
     }
   }
 
-  /** Mark normal completion of the scoped work (outermost outcome decides). */
+  /**
+   * Mark normal completion of the scoped work (outermost outcome decides).
+   * Same ownership discipline as {@link #close}: under {@link RtsLock#LOCK},
+   * refuses a closed token and a foreign-thread caller without mutating the
+   * live registration — a pooled token's stale holder must never flip a
+   * rearmed activity's outcome, and no other thread may settle it normal.
+   */
   void markNormal() {
-    normal = true;
+    synchronized (RtsLock.LOCK) {
+      if (closed) {
+        throw new IllegalStateException("owner activity markNormal after close");
+      }
+      if (Thread.currentThread() != ownerThread) {
+        throw new IllegalStateException("owner activity foreign-thread markNormal");
+      }
+      normal = true;
+    }
   }
 
   /**

@@ -46,7 +46,7 @@ public final class BoundTaskPark {
   public enum Decision {
     /** Fully paired live wait: the continuation stays a semantic root. */
     ALWAYS_LIVE,
-    /** blockedOn/waitToken disagree (null, foreign, or kind/direction mismatch). */
+    /** blockedOn/waitToken disagree (null, foreign, kind/direction mismatch, or edge already settled). */
     REFUSE_UNPAIRED,
     /** No active or return-pending request backs this wait. */
     REFUSE_NO_REQUEST,
@@ -110,6 +110,12 @@ public final class BoundTaskPark {
       want = WaitEdge.Kind.SAFE_STRERROR;
     }
     if (edge.kind != want) {
+      return Decision.REFUSE_UNPAIRED;
+    }
+    // A settled (AWAKE/CANCELLED) edge is a completed wait, not a park: a
+    // spurious late classify must not root it ALWAYS_LIVE. Only a still
+    // BLOCKED edge can pair with active-or-return-pending evidence.
+    if (edge.state() != WaitEdge.State.BLOCKED) {
       return Decision.REFUSE_UNPAIRED;
     }
     if (!in.activeOrReturnPending()) {

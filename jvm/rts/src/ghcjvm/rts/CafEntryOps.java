@@ -172,7 +172,15 @@ public final class CafEntryOps {
       return f.fault(nonActionFunctionMessage(info));
     }
     if (v instanceof Pap pap) {
-      Info fun = pap.fun;
+      // Resolve like every Apply path: a PAP built over a lazy import proxy
+      // carries the proxy's lanes, not the real entry's; checking the raw
+      // `fun` would fault a valid action (or accept a malformed one whose
+      // proxy lanes happen to match). INV-RTS-003: the shape check must run
+      // against the entry that will actually execute.
+      Info fun = pap.resolvedFun();
+      if (fun == null) {
+        return f.fault(nonActionValueMessage(pap));
+      }
       if (fun.kind == Abi.FUNCTION
           && pap.arityLeft == 1
           && pap.wordCount() == fun.wordArgs
