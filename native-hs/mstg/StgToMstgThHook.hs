@@ -55,23 +55,30 @@ module StgToMstgThHook
   , evictHookKeys
   , ThHookModule (..)
   , runThHookOnSource
+  , runThHookOnSourceWithEnv
   , runThHookOnSources
+  , mergeReifyEnv
+  , parseDirectiveName
+  , sourcePackageName
+  , isSourcePackageId
+  , resolveUnitId
   , thNeededForSource
   , hasTemplateHaskell
+  , hasTemplateHaskellQuotes
   , hasQuasiQuotes
   , moduleNameFromSource
   , thHookStatsLine
   ) where
 
-import Data.Char (isSpace)
-import Data.List (intercalate)
+import Data.Char (isDigit, isSpace)
+import Data.List (find, intercalate)
 import Data.Maybe (mapMaybe)
 import MstgAst (MstgModule (..))
 import MstgLint (LintError, lintModule)
 import PureThAst
   ( Dec
   , Exp
-  , Name
+  , Name (..)
   , mkNameQ
   , renderDec
   )
@@ -112,7 +119,14 @@ import PureThImpurityGate
   , renderDiagnosis
   )
 import PureThParser (ParseError (..), SpliceUnit (..), parseDecs, parseSpliceUnit)
-import PureThReify (ReifyEnv, emptyReifyEnv, envFromDecs, reify)
+import PureThReify
+  ( ClassEntry (..)
+  , ReifyEnv (..)
+  , TyConEntry (..)
+  , emptyReifyEnv
+  , envFromDecs
+  , reify
+  )
 
 -- ---------------------------------------------------------------------------
 -- Policy and state
@@ -214,6 +228,10 @@ data ThHookModule = ThHookModule
   , thmDecls :: [Dec]
   , thmExpanded :: [(Int, String)]
   , thmMstg :: [MstgModule]
+  -- | Reify environment after this module (staged persistence:
+  -- declarations from earlier splices/derives and earlier modules
+  -- in a 'runThHookOnSources' chain remain reifiable later).
+  , thmEnv :: ReifyEnv
   } deriving (Eq, Show)
 
 -- ---------------------------------------------------------------------------
@@ -260,9 +278,124 @@ hasTemplateHaskell src = "TemplateHaskell" `elem` languageExtensions src
 hasQuasiQuotes :: String -> Bool
 hasQuasiQuotes src = "QuasiQuotes" `elem` languageExtensions src
 
--- | True when the module needs splice expansion: either pragma present.
+-- | True when the source enables @TemplateHaskellQuotes@: quoted
+-- (@[|..|@/@[||..||@) code without splice authority (SI34 shape).
+-- Such modules still route through the hook: their quotes persist
+-- across stages/modules and must be detected/reified, even though
+-- 'hasTemplateHaskell' stays False.
+hasTemplateHaskellQuotes :: String -> Bool
+hasTemplateHaskellQuotes src = "TemplateHaskellQuotes" `elem` languageExtensions src
+
+-- | True when the module needs splice expansion: any TH-family
+-- pragma present (@TemplateHaskell@, @TemplateHaskellQuotes@,
+-- or @QuasiQuotes@).
 thNeededForSource :: String -> Bool
-thNeededForSource src = hasTemplateHaskell src || hasQuasiQuotes src
+thNeededForSource src =
+  hasTemplateHaskell src || hasTemplateHaskellQuotes src || hasQuasiQuotes src
+
+-- ---------------------------------------------------------------------------
+-- Unit-id resolution (T10279 shape)
+-- ---------------------------------------------------------------------------
+
+-- | Split a unit-id into @-@-separated segments.
+unitSegments :: String -> [String]
+unitSegments s = case break (== '-') s of
+  (seg, []) -> [seg]
+  (seg, _ : rest) -> seg : unitSegments rest
+
+-- | True when a segment looks like a dotted numeric version
+-- (starts with a digit, then only digits and dots).
+isVersionSegment :: String -> Bool
+isVersionSegment [] = False
+isVersionSegment (c : cs) = isDigit c && all (\x -> isDigit x || x == '.') cs
+
+-- | The source package name of a unit-id: segments before the first
+-- version segment, rejoined. Bare names pass through unchanged
+-- (@rts-1.0.3@ -> @rts@, @ghc-internal-9.1300.0@ -> @ghc-internal@,
+-- @rts-1.0.3-threaded-debug@ -> @rts@, @rts@ -> @rts@).
+sourcePackageName :: String -> String
+sourcePackageName uid = intercalate "-" (takeWhile (not . isVersionSegment) (unitSegments uid))
+
+-- | True when the id has a version segment after a non-empty name
+-- (i.e. it looks like a source package name-version, not a unit-id).
+isSourcePackageId :: String -> Bool
+isSourcePackageId uid =
+  case span (not . isVersionSegment) (unitSegments uid) of
+    (nameSegs, _ver : _) -> not (null nameSegs)
+    _ -> False
+
+-- | Resolve a wanted unit-id against candidate real unit-ids:
+-- exact match wins; otherwise the candidate equal to the bare
+-- source package name; otherwise the first candidate (list order)
+-- with the same source package name. Nothing (fail closed) on a
+-- blank wanted id, no candidates, or no package-name match.
+resolveUnitId :: String -> [String] -> Maybe String
+resolveUnitId wanted candidates
+  | null wanted || null candidates = Nothing
+  | wanted `elem` candidates = Just wanted
+  | otherwise =
+      let bare = sourcePackageName wanted
+          samePkg = [c | c <- candidates, sourcePackageName c == bare, not (null bare)]
+      in case find (== bare) samePkg of
+           Just c -> Just c
+           Nothing -> case samePkg of
+             (c : _) -> Just c
+             [] -> Nothing
+
+-- | Name variants for directive lookup, in order: the name as
+-- written, its unit-normalized form (first module segment treated
+-- as a source-package id, e.g. @rts-1.0.3.T@ -> @rts.T@), then the
+-- bare occurrence name. Lookup fails closed when none match.
+nameVariants :: Name -> [Name]
+nameVariants n = dedup [n, normalized, mkNameQ Nothing (nameBase n)]
+  where
+    normalized = case nameModule n of
+      Nothing -> n
+      Just m -> mkNameQ (Just (normalizeUnitSegment m)) (nameBase n)
+    normalizeUnitSegment m = case break (== '.') m of
+      (first, rest) | isSourcePackageId first -> sourcePackageName first ++ rest
+      _ -> m
+    dedup [] = []
+    dedup (x : xs) = x : dedup (filter (/= x) xs)
+
+-- | Reify with unit/qualifier fallback ('nameVariants'); the
+-- original (as-written name) error is reported when every
+-- variant fails, so refusal stays fail-closed and attributable.
+reifyWithFallback :: ReifyEnv -> Name -> Either String String
+reifyWithFallback env n = attempt (nameVariants n)
+  where
+    attempt [] = Left ("UnknownName " ++ show n)
+    attempt (v : vs) = case reify env v of
+      Right info -> Right (show info)
+      Left err -> case vs of
+        [] -> Left (show err)
+        _ -> attempt vs
+
+-- | Merge a newer reify environment over an older one (staged
+-- persistence): new registrations shadow old ones, instances on a
+-- shared tycon/class concatenate (new first), and old-only entries
+-- survive. Deterministic; later splices/modules see earlier
+-- declarations (OneShotTH/SI34 stage persistence).
+mergeReifyEnv :: ReifyEnv -> ReifyEnv -> ReifyEnv
+mergeReifyEnv new old = ReifyEnv
+  { envTyCons = mergeTy (envTyCons new) (envTyCons old)
+  , envClasses = mergeCls (envClasses new) (envClasses old)
+  , envVars = envVars new ++ envVars old
+  , envDataCons = envDataCons new ++ envDataCons old
+  }
+  where
+    mergeTy [] oldEntries = oldEntries
+    mergeTy ((nm, e) : rest) oldEntries =
+      case lookup nm oldEntries of
+        Just oe -> (nm, e { tyConInstances = tyConInstances e ++ tyConInstances oe })
+          : mergeTy rest (filter ((/= nm) . fst) oldEntries)
+        Nothing -> (nm, e) : mergeTy rest oldEntries
+    mergeCls [] oldEntries = oldEntries
+    mergeCls ((nm, c) : rest) oldEntries =
+      case lookup nm oldEntries of
+        Just oc -> (nm, c { classInstances = classInstances c ++ classInstances oc })
+          : mergeCls rest (filter ((/= nm) . fst) oldEntries)
+        Nothing -> (nm, c) : mergeCls rest oldEntries
 
 -- | The module name from a @module Name where@ header, or a fallback
 -- (usually the file basename) when the source has no header.
@@ -379,18 +512,33 @@ runThHookOnSource
   -> String
   -> (Either ThHookError ThHookModule, ThHookState)
 runThHookOnSource pol st modName src =
+  runThHookOnSourceWithEnv pol emptyReifyEnv st modName src
+
+-- | 'runThHookOnSource' over a supplied base environment: this
+-- module's @\@pureth-decs@ merge over the base, and declarations
+-- produced by earlier splices/derives in this module join the
+-- environment for later directives. The resulting environment is
+-- in 'thmEnv' for the next module in a chain.
+runThHookOnSourceWithEnv
+  :: ThPolicy
+  -> ReifyEnv
+  -> ThHookState
+  -> String
+  -> String
+  -> (Either ThHookError ThHookModule, ThHookState)
+runThHookOnSourceWithEnv pol baseEnv st modName src =
   let dirs = extractDirectives src
   in case buildEnv dirs of
     Left err -> (Left err, st)
     Right env -> go dirs env st [] id [] []
   where
     buildEnv dirs = case mapMaybe decsPayload dirs of
-      [] -> Right emptyReifyEnv
+      [] -> Right baseEnv
       -- Decs lines are @;@-joined: the surface parser separates
       -- declarations with semicolons, not newlines.
       payloads -> case parseDecs (intercalate "; " payloads) of
         Left pe -> Left (ThParse (parsePos pe ++ ": " ++ peMsg pe))
-        Right ds -> Right (envFromDecs ds)
+        Right ds -> Right (mergeReifyEnv (envFromDecs ds) baseEnv)
     decsPayload (DDecs _ p) = Just p
     decsPayload _ = Nothing
     parsePos pe = show (peLine pe) ++ ":" ++ show (peCol pe)
@@ -408,7 +556,7 @@ runThHookOnSource pol st modName src =
     -- No new flags, no benchmark-specific behavior: expanded modules
     -- and MSTG outputs are byte-identical to the pre-B3
     -- implementation.
-    go [] _ stAcc splices decls expanded mstgs =
+    go [] envFinal stAcc splices decls expanded mstgs =
       let stOut = stAcc { thsModules = thsModules stAcc + 1 }
           modOut = ThHookModule
             { thmName = modName
@@ -417,15 +565,16 @@ runThHookOnSource pol st modName src =
             , thmDecls = decls []
             , thmExpanded = reverse expanded
             , thmMstg = reverse mstgs
+            , thmEnv = envFinal
             }
       in (Right modOut, stOut)
     go (d : ds) env stAcc splices decls expanded mstgs = case d of
       DDecs _ _ -> go ds env stAcc splices decls expanded mstgs
       DReify line payload ->
-        case reify env (parseDirectiveName payload) of
-          Left err -> (Left (ThReify (show err)), stAcc)
+        case reifyWithFallback env (parseDirectiveName payload) of
+          Left err -> (Left (ThReify err), stAcc)
           Right info ->
-            go ds env stAcc splices decls ((line, show info) : expanded) mstgs
+            go ds env stAcc splices decls ((line, info) : expanded) mstgs
       DDerive line payload ->
         case deriveMacro env payload of
           Left err -> (Left (ThDerive err), stAcc)
@@ -434,7 +583,8 @@ runThHookOnSource pol st modName src =
             (Right (), waived) ->
               let stNext = stAcc { thsWaivedRunIO = thsWaivedRunIO stAcc + waived }
                   text = unlines (map renderDec decs)
-              in go ds env stNext splices (decls . (decs ++)) ((line, text) : expanded) mstgs
+                  env' = mergeReifyEnv (envFromDecs decs) env
+              in go ds env' stNext splices (decls . (decs ++)) ((line, text) : expanded) mstgs
       DSplice line payload ->
         case parseSpliceUnit payload of
           Left pe -> (Left (ThParse (show line ++ ":" ++ show (peCol pe) ++ ": " ++ peMsg pe)), stAcc)
@@ -454,14 +604,16 @@ runThHookOnSource pol st modName src =
               Right m ->
                 let dec = spliceDeclFor line value
                     ev = EvaluatedSplice line value key hit m
-                in go ds env stNext (ev : splices) (decls . (dec :))
+                    env' = mergeReifyEnv (envFromDecs [dec]) env
+                in go ds env' stNext (ev : splices) (decls . (dec :))
                      ((line, show value) : expanded) (m : mstgs)
         UnitQuoteDec decs -> case gateDecs pol (line, 1) decs of
           (Left diags, _) -> (Left (ThGate diags), stAcc)
           (Right (), waived) ->
             let stNext = stAcc { thsWaivedRunIO = thsWaivedRunIO stAcc + waived }
                 text = unlines (map renderDec decs)
-            in go ds env stNext splices (decls . (decs ++)) ((line, text) : expanded) mstgs
+                env' = mergeReifyEnv (envFromDecs decs) env
+            in go ds env' stNext splices (decls . (decs ++)) ((line, text) : expanded) mstgs
         _ -> case expandUnit (cfgAt line) unit of
           Left err -> (Left (ThEval (UnsupportedExp err)), stAcc)
           Right text -> go ds env stAcc splices decls ((line, text) : expanded) mstgs
@@ -554,30 +706,36 @@ spliceDeclFor :: Int -> Integer -> Dec
 spliceDeclFor line value = spliceDecl ("spliceL" ++ show line) value
 
 -- | Run one macro directive (@makeLenses:Foo@, @deriveJSON:Foo@).
+-- The target name resolves through 'nameVariants' (unit-normalized,
+-- then bare) exactly like reify; unknown names fail closed.
 deriveMacro :: ReifyEnv -> String -> Either String [Dec]
 deriveMacro env payload = case break (== ':') payload of
-  ("makeLenses", ':' : name) ->
-    case makeLenses env 1 (parseDirectiveName name) of
-      Left err -> Left (show err)
-      Right decs -> Right decs
-  ("deriveJSON", ':' : name) ->
-    case deriveJSON env (parseDirectiveName name) of
-      Left err -> Left (show err)
-      Right decs -> Right decs
+  ("makeLenses", ':' : name) -> firstOk (map (\v -> makeLenses env 1 v) (nameVariants (parseDirectiveName name)))
+  ("deriveJSON", ':' : name) -> firstOk (map (\v -> deriveJSON env v) (nameVariants (parseDirectiveName name)))
   _ -> Left ("unknown derive directive: " ++ payload
     ++ " (want makeLenses:<Name> or deriveJSON:<Name>)")
+  where
+    firstOk [] = Left "unknown name"
+    firstOk (Right decs : _) = Right decs
+    firstOk (Left err : rest) = case rest of
+      [] -> Left (show err)
+      _ -> firstOk rest
 
 -- | Expand several module sources in order, threading one shared CAS
--- cache across all of them. Short-circuits on the first failure.
+-- cache and one staged reify environment across all of them
+-- ('thmEnv' of each module seeds the next). Short-circuits on the
+-- first failure.
 runThHookOnSources
   :: ThPolicy
   -> ThHookState
   -> [(String, String)]
   -> (Either ThHookError [ThHookModule], ThHookState)
-runThHookOnSources _ st [] = (Right [], st)
-runThHookOnSources pol st ((modName, src) : rest) =
-  case runThHookOnSource pol st modName src of
-    (Left err, stNext) -> (Left err, stNext)
-    (Right m, stNext) -> case runThHookOnSources pol stNext rest of
-      (Left err, stFinal) -> (Left err, stFinal)
-      (Right ms, stFinal) -> (Right (m : ms), stFinal)
+runThHookOnSources pol st mods = goSources emptyReifyEnv st mods
+  where
+    goSources _ stAcc [] = (Right [], stAcc)
+    goSources env stAcc ((modName, src) : rest) =
+      case runThHookOnSourceWithEnv pol env stAcc modName src of
+        (Left err, stNext) -> (Left err, stNext)
+        (Right m, stNext) -> case goSources (thmEnv m) stNext rest of
+          (Left err, stFinal) -> (Left err, stFinal)
+          (Right ms, stFinal) -> (Right (m : ms), stFinal)
