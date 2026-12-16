@@ -2126,6 +2126,12 @@ _PACKAGE_MOD = r"[A-Z][A-Za-z0-9_']*(\.[A-Z][A-Za-z0-9_']*)*"
 # One ``-reexported-module`` value (w274): the same dotted
 # uppercase-led module grammar as the package-renaming items.
 _REEXPORTED_MODULE_RE = re.compile(_PACKAGE_MOD)
+# One ``-hidden-module`` value: the same dotted uppercase-led
+# grammar.  The pinned flag is ``HasArg addHiddenModule``
+# (``mkModuleName`` only -- no ``Mod as Alias`` renaming parser,
+# unlike ``parseReexportedModule``), so a renaming spelling
+# refuses here exactly like a reexported one.
+_HIDDEN_MODULE_RE = re.compile(_PACKAGE_MOD)
 # One renaming item: ``Mod`` or ``Mod as Alias`` (the exact lowercase
 # ``as`` keyword; ``As`` / a missing alias is not an item).
 _PACKAGE_ITEM = _PACKAGE_MOD + "( +as +" + _PACKAGE_MOD + ")?"
@@ -3874,9 +3880,10 @@ def compile_arguments(argv: list[str],
                     '(no blank/whitespace/NUL/newline input)')
             forwarded.append(arg)  # exact value spelling; real GHC validates
         elif arg in ("-this-package-name", "-package-id",
-                     "-reexported-module") \
+                     "-reexported-module", "-hidden-module") \
                 or arg.startswith(("-this-package-name=", "-package-id=",
-                                   "-reexported-module=")):
+                                   "-reexported-module=",
+                                   "-hidden-module=")):
             # Note [W274 MHU unit-file identity/reexport/home-id flags]
             # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
             # The remaining ``driver/multipleHomeUnits`` unit files
@@ -3897,13 +3904,17 @@ def compile_arguments(argv: list[str],
             # single ``_UNIT_ID_RE`` grammar minus the ``@``-file
             # lead, and a reexported module shares the dotted
             # uppercase-led module grammar of ``_PACKAGE_MOD``.
+            # ``-hidden-module`` rides the same lane (raw MHU
+            # ``unitWarnings`` / ``unitMV`` pair forms): pinned
+            # ``addHiddenModule`` accumulates a module-name set
+            # downstream, repeats included, in argv order.
             # ``-package-id`` scope (INV-TEST-003): a bare boot unit
             # (``base`` / ``stm`` / ``ghc``, see ``_W266_BOOT_PACKAGES``)
             # keeps the w254/w266 pinned refusal -- boot exposure
             # rides ``-package`` only -- while a non-boot home-unit
             # id (``p1-0``) rides.
             if arg in ("-this-package-name", "-package-id",
-                       "-reexported-module"):
+                       "-reexported-module", "-hidden-module"):
                 index += 1
                 if index >= len(argv) or not argv[index] \
                         or argv[index].startswith('-') \
@@ -3918,6 +3929,8 @@ def compile_arguments(argv: list[str],
                 pair = [arg]
             if arg.startswith("-reexported-module"):
                 ok = _REEXPORTED_MODULE_RE.fullmatch(value) is not None
+            elif arg.startswith("-hidden-module"):
+                ok = _HIDDEN_MODULE_RE.fullmatch(value) is not None
             else:
                 ok = not value.startswith('@') \
                     and _UNIT_ID_RE.fullmatch(value) is not None \
@@ -4747,12 +4760,52 @@ _PRODUCTION_STRIP_FLAGS = _PRODUCTION_INERT_FLAGS | frozenset({
     "-g0", "-g1", "-g2", "-g3", "-finfo-table-map",
     "-fdistinct-constructor-tables",
 })
+# Note [bare -i pairing outside unit files]: ``-i`` rides this
+# pair table for the private/general helpers (inert-strip, MHU
+# outer flags, warning scan) and ``production_argv`` keeps its
+# driver-private paired ``-i DIR`` contract there, unchanged.
+# Only ``_expand_unit_tokens`` below special-cases bare ``-i``:
+# upstream MHU unit files spell pinned GHC's ``OptPrefix`` ``-i``
+# (reset, consumes nothing), and that meaning is scoped to the
+# unit-file expansion path -- never guessed in ``production_argv``
+# from whether a path exists or from earlier roots.
 _PRODUCTION_PAIR_FLAGS = frozenset({
     "-o", "-i", "-package", "-package-id", "-hide-package",
     "-trust", "-distrust",
     "-working-dir", "-main-is", "-this-unit-id", "-unit", "-hidir",
     "-odir", "-dppr-cols", "-unit-id", "-instantiated-with",
 })
+# Unit-file expansion only: bare HasArg/SepArg spellings (pinned
+# CmdLine ``processOneArg`` claims the next token unconditionally,
+# flag-like or not) whose operand must never be re-read as a bare
+# ``-i`` reset or an ``@file`` -- otherwise the reset launders an
+# operand into invented import-path clearing.  Superset of the
+# production pairs with the production door's own SepArg checks,
+# the inert-strip pairs, and the pinned GHC HasArg/SepArg names
+# (Session.hs: main-is/dep-suffix/dep-makefile/exclude-module/
+# ghcversion-file/haddock-opts/ghci-script/interactive-print/
+# ignore-package/hpcdir/package-env/fplugin-opt/H).  NoArg
+# spellings are NOT here: they claim nothing, so a following
+# bare ``-i`` stays a genuine reset.
+_UNIT_PAIR_FLAGS = _PRODUCTION_PAIR_FLAGS | frozenset({
+    "-optc", "-outputdir", "-with-rtsopts",
+    "-dinline-check", "-drule-check",
+    "-interactive-print", "-ignore-package", "-exclude-module",
+    "-dep-suffix", "-dep-makefile", "-ghcversion-file",
+    "-haddock-opts", "-ghci-script", "-hpcdir",
+    "-package-env", "-fplugin-opt", "-H",
+})
+# ``-i``-led spellings that are not import paths.  Exact NoArg
+# names claim nothing (a glued suffix falls back to pinned
+# ``-i`` OptPrefix by longest-match/arg_ok, so the check is exact);
+# HasArg names claim their glued/= payload in one token (the bare
+# form is claimed as a pair above, so only glued forms reach the
+# prefix check).  Without this, ``-interactive-print`` and kin
+# were split as glued ``-i`` include paths in unit expansion.
+_UNIT_I_NOARG_FLAGS = frozenset({
+    "-ignore-dot-ghci", "-include-pkg-deps", "-include-cpp-deps",
+})
+_UNIT_I_GLUED_PREFIXES = ("-interactive-print", "-ignore-package")
 _UNRECOGNISED_CAT = "unrecognised-warning-flags"
 
 
@@ -4861,7 +4914,11 @@ def _production_strip_inert(forwarded):
             out.extend(forwarded[index:end])
             index = end
             continue
-        if tok in _PRODUCTION_PAIR_FLAGS and index + 1 < len(forwarded):
+        if tok in _UNIT_PAIR_FLAGS and index + 1 < len(forwarded):
+            # Claim HasArg/SepArg operands (unit-pair superset) so
+            # a literal -i or a strip-flag operand is never
+            # re-paired/-stripped as a flag in its own right; the
+            # production door then refuses unadmitted spellings.
             out.extend([tok, forwarded[index + 1]])
             index += 2
             continue
@@ -4916,22 +4973,100 @@ def _unit_file_tokens(spec):
 
 
 def _expand_unit_tokens(tokens, depth=0):
-    if depth > 8:
-        raise AdapterError("unit response-file nesting too deep")
-    out, index = [], 0
-    while index < len(tokens):
-        tok = tokens[index]
-        if tok in _PRODUCTION_PAIR_FLAGS and index + 1 < len(tokens):
-            out.extend([tok, tokens[index + 1]])
-            index += 2
-            continue
-        if tok.startswith("@") and len(tok) > 1:
-            out.extend(_expand_unit_tokens(_unit_file_tokens(tok), depth + 1))
+    """Flatten one unit's tokens; see ``_expand_unit_tokens_marked``."""
+    return _expand_unit_tokens_marked(tokens, depth)[0]
+
+
+def _expand_unit_tokens_marked(tokens, depth=0):
+    """Flatten one unit's response-file tokens, upstream ``-i`` here.
+
+    Pinned GHC registers ``-i`` as ``OptPrefix``: a bare ``-i``
+    resets the import path and never consumes the next token, so
+    in a unit file it emits nothing and removes every earlier
+    explicit ``-i`` entry of this unit (glued tokens and
+    path-list elements, including ones from an already-expanded
+    nested ``@file`` -- the stream is flattened before flags are
+    read).  A glued ``-i<pathlist>`` appends its
+    ``splitPathList`` elements in order (empty element = ``.``),
+    emitted as one glued token per element so the production
+    door's ``-working-dir`` guards validate each element.  The
+    returned ``had_reset`` records a bare ``-i`` outside ``+RTS``
+    (nested ``@file`` resets included) so the caller can give
+    this unit's roots pinned cwd-first ``guessTargetId``
+    priority privately -- never by emitting a synthetic ``-i.``
+    token, which would leak into dependency search.  HasArg/
+    SepArg operands (``_UNIT_PAIR_FLAGS``) ride verbatim and are
+    never re-read as resets; ``+RTS`` payload rides verbatim.
+    """
+    out: list = []
+    include_positions: set = set()
+    in_rts = False
+    had_reset = False
+
+    def emit(toks, level):
+        nonlocal in_rts, had_reset
+        if level > 8:
+            raise AdapterError("unit response-file nesting too deep")
+        index = 0
+        while index < len(toks):
+            tok = toks[index]
+            if in_rts:
+                out.append(tok)
+                if tok == "-RTS":
+                    in_rts = False
+                index += 1
+                continue
+            if tok == "+RTS":
+                in_rts = True
+                out.append(tok)
+                index += 1
+                continue
+            if tok == "-i":
+                had_reset = True
+                if include_positions:
+                    out[:] = [t for pos, t in enumerate(out)
+                              if pos not in include_positions]
+                    include_positions.clear()
+                index += 1
+                continue
+            if tok in _UNIT_PAIR_FLAGS and index + 1 < len(toks):
+                out.extend([tok, toks[index + 1]])
+                index += 2
+                continue
+            if isinstance(tok, str) and tok.endswith("=") \
+                    and tok[:-1] in _UNIT_I_GLUED_PREFIXES \
+                    and index + 1 < len(toks):
+                # HasArg with an empty =-payload (``-flag=``):
+                # pinned CmdLine rest_no_eq is empty, so the flag
+                # claims the next token as its separate argument
+                # -- including a literal -i, never a reset.
+                out.extend([tok, toks[index + 1]])
+                index += 2
+                continue
+            if tok in _UNIT_I_NOARG_FLAGS \
+                    or (isinstance(tok, str) and (
+                        tok.startswith(_UNIT_I_GLUED_PREFIXES)
+                        or tok.startswith("-instantiated-with="))):
+                out.append(tok)
+                index += 1
+                continue
+            if isinstance(tok, str) and tok.startswith("-i") \
+                    and len(tok) > 2:
+                for elem in tok[2:].split(":"):
+                    include_positions.add(len(out))
+                    out.append("-i" + (elem or "."))
+                index += 1
+                continue
+            if isinstance(tok, str) and tok.startswith("@") \
+                    and len(tok) > 1:
+                emit(_unit_file_tokens(tok), level + 1)
+                index += 1
+                continue
+            out.append(tok)
             index += 1
-            continue
-        out.append(tok)
-        index += 1
-    return out
+
+    emit(tokens, depth)
+    return out, had_reset
 
 
 def _unit_id_of(tokens):
@@ -5003,12 +5138,14 @@ def _mhu_elaborate(forwarded, boot_jar):
         index += 1
     if not specs:
         raise AdapterError("-unit lane needs at least one -unit value")
-    units = []
+    units, resets = [], []
     for spec in specs:
         if spec.startswith("@"):
-            units.append(_expand_unit_tokens(_unit_file_tokens(spec)))
+            toks, had_reset = _expand_unit_tokens_marked(
+                _unit_file_tokens(spec))
+            units.append(toks); resets.append(had_reset)
         else:
-            units.append([])
+            units.append([]); resets.append(False)
     ids = [_unit_id_of(toks) if toks else spec for spec, toks in zip(specs, units)]
     id_set = set(ids)
     dup = {uid for uid in ids if ids.count(uid) > 1}
@@ -5038,14 +5175,15 @@ def _mhu_elaborate(forwarded, boot_jar):
     from unified_testsuite_argv import production_argv
     outer = _mhu_outer_flags(forwarded)
     translated = []
-    for toks in units:
+    for toks, had_reset in zip(units, resets):
         if "--make" in outer or "-o" in outer or "-c" in outer:
             argv_u = [*outer, *toks]
         else:
             argv_u = ["--make", *outer, *toks]
         try:
-            translated.append(production_argv(_production_strip_inert(argv_u),
-                                              boot_jar))
+            translated.append(production_argv(
+                _production_strip_inert(argv_u), boot_jar,
+                _mhug_cwd_first=had_reset))
         except ValueError as error:
             raise AdapterError(str(error)) from error
     return translated

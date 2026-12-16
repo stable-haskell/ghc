@@ -63,6 +63,18 @@ operands in ``ccFrontendFlags`` for the pinned session's
 the plain ``--make`` lane excludes both from auto-link exactly
 like ``-this-unit-id`` (synthesized compile-only instead).
 
+``-hidden-module MOD`` (pair or ``=`` spelling, the same dotted
+uppercase-led module grammar; the pinned flag is ``HasArg
+addHiddenModule`` -- ``mkModuleName`` into a set, no ``as``
+renaming parser) rides only on compile-only argv, verbatim and
+in argv order, repeats included (raw MHU ``unitWarnings`` /
+``unitMV`` pair forms).  GhcdMain records the validated operand
+in ``ccFrontendFlags`` like ``-reexported-module``; link/entry
+argv refuses it here, and the plain ``--make`` lane excludes it
+from auto-link (synthesized compile-only instead).  The
+``OPTIONS_GHC`` pragma lane is untouched: stock refuses
+``-hidden-module=A`` there, and so does the pinned frontend.
+
 ``-working-dir DIR`` (pair or ``=`` spelling, adapter grammar
 mirrored exactly: nonempty relative components, no traversal,
 absolute, dash-led, blank or whitespace values) rides verbatim
@@ -186,7 +198,7 @@ Plain explicit ``--make`` with no ``-o`` (superseding the argv303
 synthesized-``-c`` contract): when the input named ``--make`` and
 carries no ``-c``, no ``-fno-code``, no ``-o``, no ``--entry`` /
 ``-main-is``, no ``-no-hs-main``, no ``-this-unit-id``, no
-``-this-package-name``/``-reexported-module``, no
+``-this-package-name``/``-reexported-module``/``-hidden-module``, no
 ``-odir``/``--out-dir``, and only Haskell roots, this adapter
 instead emits ``--entry main`` plus the private trigger
 ``--testsuite-auto-link`` -- never a synthesized ``-c``, never a
@@ -203,7 +215,7 @@ translation: explicit ``-c``/``-no-link``, ``-fno-code``, explicit
 ``-o``, ``-main-is`` or explicit ``--entry`` (still link, with the
 implicit-output trigger when no ``-o``/``-odir``/``--out-dir``),
 ``-no-hs-main``, ``-this-unit-id``,
-``-this-package-name``/``-reexported-module``,
+``-this-package-name``/``-reexported-module``/``-hidden-module``,
 ``-odir``/``--out-dir``, a bare
 root with no ``--make``, and non-Haskell roots.  A trigger
 arriving inside forwarded argv refuses here: it is generated,
@@ -521,6 +533,24 @@ _ALWAYS_FLAGS = frozenset({
 _JVM_INERT_EXACT = frozenset({
     "-fregs-graph", "-keep-o-files", "-no-keep-o-files",
 })
+
+
+# Pinned ``-i``-led registrations that are not the ``-i`` OptPrefix
+# import path (Session.hs: ``"i"`` OptPrefix ``addImportPath``;
+# ``"interactive-print"``/``"ignore-package"`` HasArg;
+# ``"include-pkg-deps"``/``"include-cpp-deps"`` NoArg ghc flags;
+# ``"ignore-dot-ghci"`` NoArg ghci flag).  CmdLine ``findArg``
+# prefers the longest ``arg_ok`` match, so those spellings are
+# those flags -- never glued ``-i<path>`` -- and this door does
+# not admit them: refuse strictly instead of swallowing their
+# operand (or a following bare ``-i`` reset) as an include
+# directory.  Exact NoArg spellings only: a glued suffix fails
+# ``arg_ok`` for NoArg and falls back to the genuine ``-i``
+# OptPrefix path, exactly as pinned.
+_I_LED_NOARG_EXACT = frozenset({
+    "-ignore-dot-ghci", "-include-pkg-deps", "-include-cpp-deps",
+})
+_I_LED_HASARG_PREFIXES = ("-interactive-print", "-ignore-package")
 
 
 # Note [Keep-hi retention is not inert at this door]
@@ -918,10 +948,23 @@ def _check_dir_value(value: str, token: str) -> None:
 
 
 def _resolve_module_root(name: str, include_dirs: list[str],
-                         working_dir: str | None = None) -> str | None:
+                         working_dir: str | None = None, *,
+                         cwd_first: bool = False) -> str | None:
     """First ``<dir>/<Mod/Path>.hs`` (then ``.lhs``) over ``-i`` dirs
     in argv order, then the cwd -- GhcdMain ``resolveMakeImport``.
     A literal stem has no dot, so it passes through unchanged.
+
+    With ``cwd_first`` (MHU unit-file bare-``-i`` reset only), probe
+    the pinned ``guessTargetId`` order first: the un-offset literal
+    ``<name>.hs``/``.lhs`` in the process cwd -- never offset by
+    ``-working-dir`` and never a process chdir -- returning the
+    literal spelling; on a miss fall through to the order below.
+    The probe spelling is literal (``Sub.A.hs`` for module
+    ``Sub.A``), exactly as pinned ``guessTargetId`` probes the
+    target id as given; the dot-to-slash conversion is Finder-only
+    and applies solely to the include-dir search below.  The flag
+    is private to this translator: no synthetic ``-i.`` token is
+    emitted, so GhcdMain's dependency search is untouched.
 
     With an effective ``-working-dir`` (last wins, collected over
     the whole argv exactly as the pinned session's final
@@ -933,6 +976,22 @@ def _resolve_module_root(name: str, include_dirs: list[str],
     offsets the root exactly once; a candidate resolving outside
     the invocation directory (symlink escape) refuses."""
     rel = name.replace(".", "/")
+    if cwd_first:
+        for ext in (".hs", ".lhs"):
+            cand = Path(f"{name}{ext}")
+            if cand.is_file():
+                if working_dir is not None:
+                    try:
+                        resolved = cand.resolve(strict=True)
+                        cwd = Path.cwd().resolve(strict=True)
+                    except (OSError, RuntimeError) as exc:
+                        raise _fail(name, "cannot resolve root under "
+                                    "-working-dir: " + str(exc)) from exc
+                    if resolved != cwd and cwd not in resolved.parents:
+                        raise _fail(name, "root resolves outside the "
+                                    "invocation directory (symlink "
+                                    "escape through -working-dir)")
+                return str(cand)
     dirs: list[str] = []
     for d in [*include_dirs, "."]:
         if d not in dirs:
@@ -1110,6 +1169,29 @@ def _reexported_module_value(value: object, token: str) -> str:
                            "flag-like or whitespace-carrying")
     if _REEXPORTED_MODULE_RE.fullmatch(value) is None:
         raise _fail(token, "unsupported -reexported-module value "
+                           "(need a dotted module like Data.Text)")
+    return value
+
+
+# -hidden-module operand grammar: exactly _REEXPORTED_MODULE_RE.
+# Pinned addHiddenModule is mkModuleName only (Session.hs), with
+# no Mod-as-Alias renaming parser, so the adapter grammar refuses
+# that spelling here too -- never a partial ride.
+_HIDDEN_MODULE_RE = _REEXPORTED_MODULE_RE
+
+
+def _hidden_module_value(value: object, token: str) -> str:
+    # One hidden module: dotted uppercase-led segments only.
+    # Missing/empty/flag-led/whitespace/lowercase/renaming values
+    # refuse fail-closed, mirroring _reexported_module_value.
+    if not isinstance(value, str):
+        raise _fail(value, "-hidden-module needs a string value")
+    _check_word(value)
+    if value.startswith("-") or any(c.isspace() for c in value):
+        raise _fail(value, "-hidden-module value must not be "
+                           "flag-like or whitespace-carrying")
+    if _HIDDEN_MODULE_RE.fullmatch(value) is None:
+        raise _fail(token, "unsupported -hidden-module value "
                            "(need a dotted module like Data.Text)")
     return value
 
@@ -1349,7 +1431,8 @@ def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
             recipe, "-outputdir", stem + ".out", *emitted, *_lead_opt, *preserved]
 
 
-def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
+def production_argv(forwarded: list[str], boot_jar: Path, *,
+                    _mhug_cwd_first: bool = False) -> list[str]:
     """Return production-door argv (no executable) for ``forwarded``.
 
     Link mode (an explicit ``-o``, ``--entry`` or ``-main-is``
@@ -1364,7 +1447,12 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     takes the real per-root no-link path.  Remaining synthesized
     ``-c`` shapes (no user ``-c``, no ``-fno-code``, no user
     verbosity) also get one ``-v1`` ahead of the forwarded flags.
-    An explicit ``-o`` is re-emitted verbatim as the
+    ``_mhug_cwd_first`` is the private MHU unit-file knob: set only
+    by the adapter when that unit contained a bare ``-i`` reset, it
+    gives module roots pinned ``guessTargetId`` cwd-first priority
+    inside ``_resolve_module_root``; default ``False`` keeps every
+    other caller's root order byte-identical, and nothing synthetic
+    is added to the preserved argv.  An explicit ``-o`` is re-emitted verbatim as the
     exact upstream executable path.  A non-auto link lane with no
     ``-o`` and no ``-odir``/``--out-dir`` instead gets the private
     ``--testsuite-implicit-output`` trigger (see the module
@@ -1429,6 +1517,7 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     seen_this_unit_id = False
     seen_this_package_name = False
     seen_reexported_module = False
+    seen_hidden_module = False
     seen_working_dir = False
     working_dir = None
     seen_no_hs_main = False
@@ -1712,6 +1801,24 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
                 _flag, _, _payload = token.partition("=")
                 preserved.append(
                     _flag + "=" + _reexported_module_value(_payload, token))
+        elif token == "-hidden-module" \
+                or token.startswith("-hidden-module="):
+            # MHU hidden module (unitWarnings/unitMV): same
+            # checked ride as -reexported-module; pinned
+            # addHiddenModule accumulates repeats downstream.
+            # The post-scan gate below refuses it on the
+            # link/entry lane.  Glued spellings refuse below.
+            seen_hidden_module = True
+            if token == "-hidden-module":
+                index += 1
+                if index >= len(argv):
+                    raise _fail(token, "-hidden-module needs a value")
+                preserved.extend(
+                    [token, _hidden_module_value(argv[index], token)])
+            else:
+                _flag, _, _payload = token.partition("=")
+                preserved.append(
+                    _flag + "=" + _hidden_module_value(_payload, token))
         elif token == "-working-dir" \
                 or token.startswith("-working-dir="):
             # Pinned hasArg setWorkingDirectory (Session.hs): the
@@ -1879,12 +1986,30 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         elif _JOBS_RE.fullmatch(token) and token[2:] != "0":
             preserved.append(token)
         elif token == "-i":
+            # Driver-private paired ``-i DIR`` door, unchanged.
+            # Upstream MHU bare ``-i`` (GHC ``OptPrefix`` reset)
+            # never reaches here: ``_expand_unit_tokens`` in the
+            # adapter owns it at the unit-file boundary, so no
+            # filesystem or prior-root guessing happens on this
+            # door -- ``-i`` outside unit files always claims its
+            # paired value, with the ordered guards below.
             index += 1
             if index >= len(argv):
                 raise _fail(token, "-i needs a value")
             _check_word(argv[index])
             include_dirs.append(argv[index])
             preserved.extend([token, argv[index]])
+        elif token in _I_LED_NOARG_EXACT \
+                or token.startswith(_I_LED_HASARG_PREFIXES):
+            # Pinned -i-led registrations that are not import paths
+            # (see _I_LED_NOARG_EXACT): longest-match makes them
+            # those flags, never glued -i<path>, in bare, glued and
+            # =-joined spellings alike.  This door does not admit
+            # them, so refuse strictly here -- ahead of the glued
+            # -i branch -- instead of swallowing their operand (or
+            # a following bare -i reset) as an include directory
+            # and silently dropping roots.
+            raise _fail(token, "unsupported flag for the production --make door")
         elif token.startswith("-i") and len(token) > 2:
             include_dirs.append(token[2:])
             preserved.append(token)
@@ -1931,7 +2056,8 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     if working_dir is not None:
         wd_cwd = _guard_working_dirs(working_dir, include_dirs)
     for pos, name in module_roots:
-        resolved = _resolve_module_root(name, include_dirs, working_dir)
+        resolved = _resolve_module_root(name, include_dirs, working_dir,
+                                        cwd_first=_mhug_cwd_first)
         if resolved is None:
             raise _fail(name, "root not found under cwd/-i "
                               "directories as .hs/.lhs")
@@ -1980,7 +2106,8 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         and output is None and not explicit_main \
         and not seen_main_is and not seen_no_hs_main \
         and not seen_this_unit_id and not seen_this_package_name \
-        and not seen_reexported_module and not odir_seen \
+        and not seen_reexported_module and not seen_hidden_module \
+        and not odir_seen \
         and not outdir_seen
     link = (output is not None or explicit_main or seen_main_is
             or auto_link) \
@@ -2003,6 +2130,10 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
         raise _fail(forwarded, "-this-package-name/-reexported-module "
                     "need compile-only -c (link/entry argv takes no "
                     "home-unit package identity)")
+    if seen_hidden_module and link:
+        raise _fail(forwarded, "-hidden-module needs compile-only -c "
+                    "(link/entry argv takes no hidden-module "
+                    "visibility)")
     if seen_no_hs_main and (link or no_code):
         # Mode-local gate (see module docstring): compile-only -c
         # only, explicit or synthesized below.  ``link`` already

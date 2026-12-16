@@ -2822,6 +2822,21 @@ setThisUnitIdCfg v cfg
 -- compile-only like @-this-unit-id@ (link/entry doors take no
 -- home-unit package identity).  See Note [Goal 0037
 -- -this-unit-id home unit identity].
+--
+-- @-hidden-module@ rides the same lane under the same grammar:
+-- the pinned @Session.hs@ registers it as
+-- @HasArg addHiddenModule@ (@Set.insert (mkModuleName p)@ --
+-- unlike @parseReexportedModule@ there is no @Mod as Alias@
+-- renaming parser, so that spelling refuses here too), and the
+-- raw MHU unit files carry the pair form (``-hidden-module C``
+-- in @unitWarnings@, ``-hidden-module MV2`` in @unitMV@).  Both
+-- compile doors therefore claim its exact pair and @=@
+-- spellings under 'validHiddenModule' (the
+-- 'validReexportedModule' grammar verbatim), record them in
+-- 'ccFrontendFlags' in argv order, repeats included, refuse on
+-- serialized inputs, and stay compile-only like the flags
+-- above.  The @OPTIONS_GHC@ pragma lane is untouched: the
+-- pinned frontend itself refuses @-hidden-module=A@ there.
 
 -- | @-this-package-name@ operand grammar: exactly the home-unit
 -- identity grammar of 'validThisUnitId' (see Note above).
@@ -2842,6 +2857,11 @@ validReexportedModule :: String -> Bool
 validReexportedModule v = case mainIsSegs v of
   [] -> False
   segs -> all validReexportedSeg segs
+
+-- | Validate one @-hidden-module@ operand (see Note above):
+-- exactly the 'validReexportedModule' dotted grammar.
+validHiddenModule :: String -> Bool
+validHiddenModule = validReexportedModule
 
 -- Note [Working-dir paths resolved once, never chdir]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3140,6 +3160,14 @@ parseCompileOpts = go defaultCompileCfg []
         | validReexportedModule v ->
             go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ ["-reexported-module", v]}) inputs more
         | otherwise -> Left ("unsupported -reexported-module value: " ++ v)
+    -- See Note [MHU -this-package-name and -reexported-module
+    -- identity flags]: -hidden-module rides the same lane.
+    go cfg inputs ("-hidden-module" : rest) = case rest of
+      [] -> Left "missing argument to flag -hidden-module"
+      (v : more)
+        | validHiddenModule v ->
+            go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ ["-hidden-module", v]}) inputs more
+        | otherwise -> Left ("unsupported -hidden-module value: " ++ v)
     -- See Note [Working-dir paths resolved once, never chdir]:
     -- validated pairs ride ccFrontendFlags in argv order, repeats
     -- included (pinned last-wins); resolution happens once in
@@ -3201,6 +3229,10 @@ parseCompileOpts = go defaultCompileCfg []
           = if validReexportedModule v
               then go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ [a]}) inputs rest
               else Left ("unsupported -reexported-module value: " ++ v)
+      | Just v <- stripPrefix "-hidden-module=" a
+          = if validHiddenModule v
+              then go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ [a]}) inputs rest
+              else Left ("unsupported -hidden-module value: " ++ v)
       -- See Note [Working-dir paths resolved once, never chdir]:
       -- exact =-joined forms ride verbatim.
       | Just v <- stripPrefix "-working-dir=" a
@@ -3674,6 +3706,16 @@ hasHomeUnitIdentityFlag flags =
           || "-this-package-name=" `isPrefixOf` f
           || "-reexported-module=" `isPrefixOf` f) flags
 
+-- | Does this frontend lane carry a @-hidden-module@ token
+-- (pair or @=@ form)?  Drivers record only validated exact
+-- tokens there, so presence is the pair.  See Note [MHU
+-- -this-package-name and -reexported-module identity flags]
+-- (-hidden-module paragraph).
+hasHiddenModuleFlag :: [String] -> Bool
+hasHiddenModuleFlag flags =
+  any (\f -> f == "-hidden-module"
+          || "-hidden-module=" `isPrefixOf` f) flags
+
 loadInputsWith :: (Maybe String -> IO ()) -> CompileCfg -> [FilePath] -> TargetProfile
                -> IO (Either String [MstgModule])
 loadInputsWith _onLoadFailure _cfg [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
@@ -3695,6 +3737,8 @@ loadInputsWith onLoadFailure cfg paths prof
   -- silently dropped, so refuse.
   | hasHomeUnitIdentityFlag (ccFrontendFlags cfg) && any (not . isHsInput) paths =
       pure (Left "-this-package-name/-reexported-module need Haskell sources (serialized inputs carry their own home unit)")
+  | hasHiddenModuleFlag (ccFrontendFlags cfg) && any (not . isHsInput) paths =
+      pure (Left "-hidden-module needs Haskell sources (serialized inputs carry their own module visibility)")
   -- See Note [Working-dir paths resolved once, never chdir]: the
   -- offset is consumed only by a pinned capture of Haskell
   -- sources; on any serialized input it would be silently
@@ -4798,6 +4842,12 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
         | validReexportedModule v ->
             go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-reexported-module", v]}}) inputs more
         | otherwise -> Left ("unsupported -reexported-module value: " ++ v)
+    go cfg inputs ("-hidden-module" : rest) = case rest of
+      [] -> Left "missing argument to flag -hidden-module"
+      (v : more)
+        | validHiddenModule v ->
+            go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-hidden-module", v]}}) inputs more
+        | otherwise -> Left ("unsupported -hidden-module value: " ++ v)
     -- See Note [Working-dir paths resolved once, never chdir]:
     -- validated pairs ride ccFrontendFlags in argv order, repeats
     -- included (pinned last-wins); the typecheck-only parser
@@ -4856,6 +4906,10 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
           = if validReexportedModule v
               then go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
               else Left ("unsupported -reexported-module value: " ++ v)
+      | Just v <- stripPrefix "-hidden-module=" a
+          = if validHiddenModule v
+              then go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
+              else Left ("unsupported -hidden-module value: " ++ v)
       -- See Note [Working-dir paths resolved once, never chdir]:
       -- exact =-joined forms ride verbatim.
       | Just v <- stripPrefix "-working-dir=" a
@@ -5314,6 +5368,10 @@ makeMain mroot raw = do
   -- defaulted on link doors.
   when (hasHomeUnitIdentityFlag (ccFrontendFlags cfg) && (not (mkCompileOnly mcfg) || mkEntrySet mcfg))
     (refuseBackend "-this-package-name/-reexported-module needs compile-only mode (--make -c without --entry); link/entry doors take no home-unit package identity" >> exitFailure)
+  -- See Note [MHU -this-package-name and -reexported-module
+  -- identity flags]: -hidden-module rides the same gate.
+  when (hasHiddenModuleFlag (ccFrontendFlags cfg) && (not (mkCompileOnly mcfg) || mkEntrySet mcfg))
+    (refuseBackend "-hidden-module needs compile-only mode (--make -c without --entry); link/entry doors take no hidden-module visibility" >> exitFailure)
   -- See Note [Checked C companion binding door]: validate the one
   -- explicit .c (if any) exactly once here, before any discovery or
   -- write; the environment never supplies a binding.
