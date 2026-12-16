@@ -136,6 +136,112 @@ public final class PosixExecOps {
   private static final long ERRNO_OFF =
       CAPTURE_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("errno"));
 
+  // Note [Exec signal reset (W303)]
+  // A successful execve replaces this image, so the reset performed here
+  // is never undone on that path (it never returns). A failed exec must
+  // leave the calling guest's signal state bit-identical, so close()
+  // restores the exact prior mask and every RTS-recorded SIG_IGN
+  // disposition it reset. Only dispositions recorded in
+  // SignalHandlerStore as STG_SIG_IGN are reset: a guest SIG_IGN set
+  // behind the store's back keeps plain POSIX exec semantics (SIG_IGN
+  // survives execve), and caught handlers are reset by the kernel
+  // itself. The blocked mask reset matters because the executing Java
+  // thread's pthread mask is JVM-owned state, not the guest mask the
+  // new image should inherit (exec_signals: the child must observe an
+  // empty mask and no RTS-ignored signals). When either native signal
+  // profile is unselected the reset is inert (isActive() == false) and
+  // the exec legs keep their prior behaviour exactly.
+  static final class ExecSignalReset implements AutoCloseable {
+    private final List<int[]> ignoredReset = new ArrayList<>();
+    private NativeSegment emptySet;
+    private NativeSegment oldSet;
+    private boolean active;
+    private boolean closed;
+
+    boolean isActive() {
+      return active;
+    }
+
+    @Override
+    public void close() {
+      if (closed || !active) {
+        closed = true;
+        return;
+      }
+      closed = true;
+      active = false;
+      try {
+        PosixTermOps.sigprocmask(PosixTermOps.sigSetmask(), oldSet.addr(0), null);
+      } catch (RuntimeException ignoredRestoreMask) {
+        // Best-effort restore on the failure path: a refused restore
+        // must not mask the exec errno the caller is about to publish.
+      }
+      for (int[] entry : ignoredReset) {
+        try {
+          PosixSignalOps.restoreDisposition(
+              entry[0], PosixSignalOps.KIND_IGN, entry[1]);
+        } catch (RuntimeException ignoredRestoreDisp) {
+          // As above: never mask the exec outcome with a restore fault.
+        }
+      }
+      ignoredReset.clear();
+      closeSegments();
+    }
+
+    private void closeSegments() {
+      if (emptySet != null) {
+        emptySet.close();
+        emptySet = null;
+      }
+      if (oldSet != null) {
+        oldSet.close();
+        oldSet = null;
+      }
+    }
+  }
+
+  /**
+   * Snapshot mask + RTS-recorded {@code SIG_IGN} dispositions, then clear
+   * the mask and reset those dispositions to {@code SIG_DFL} for the new
+   * image. Inert when either signal profile is unselected. The caller
+   * closes the reset on every returned (failed-exec) path.
+   */
+  static ExecSignalReset prepareSignalsForExec() {
+    ExecSignalReset reset = new ExecSignalReset();
+    if (!PosixSignalOps.isNativeProfile() || !PosixTermOps.isNativeProfile()) {
+      reset.closed = true;
+      return reset;
+    }
+    int bytes = PosixTermOps.sigsetBytes();
+    reset.emptySet = new NativeSegment(bytes);
+    reset.oldSet = new NativeSegment(bytes);
+    Addr emptyAddr = reset.emptySet.addr(0);
+    Addr oldAddr = reset.oldSet.addr(0);
+    if (PosixTermOps.sigemptyset(emptyAddr) != 0
+        || PosixTermOps.sigprocmask(PosixTermOps.sigBlock(), emptyAddr, oldAddr) != 0) {
+      reset.closeSegments();
+      reset.closed = true;
+      throw refused("exec signal-mask snapshot failed");
+    }
+    reset.active = true;
+    try {
+      for (int sig : SignalHandlerStore.signiWithSpi(SignalHandlerStore.STG_SIG_IGN)) {
+        int[] described = PosixSignalOps.describe(sig);
+        if (described[0] == PosixSignalOps.KIND_IGN) {
+          PosixSignalOps.restoreDisposition(sig, PosixSignalOps.KIND_DFL, 0);
+          reset.ignoredReset.add(new int[] {sig, described[1]});
+        }
+      }
+      if (PosixTermOps.sigprocmask(PosixTermOps.sigSetmask(), emptyAddr, null) != 0) {
+        throw refused("exec signal-mask clear failed");
+      }
+    } catch (RuntimeException failure) {
+      reset.close();
+      throw failure;
+    }
+    return reset;
+  }
+
   private static final class Binding {
     final MemorySegment execvpeAddr; // null when the provider lacks it (Darwin fallback)
     final MemorySegment execveAddr;  // null only when the provider lacks execve
@@ -237,7 +343,9 @@ public final class PosixExecOps {
     // failed exec simply continues with the streams already flushed.
     Main.flushLauncherOutput();
     MemorySegment state = ERRNO_STATE.get();
-    int rc;
+    int rc = -1;
+    ExecSignalReset sigReset = prepareSignalsForExec();
+    try {
     try (Arena arena = Arena.ofConfined()) {
       MemorySegment nameSeg = copyCString(arena, name);
       StringArray argvCopy = copyStringArray(arena, argvBytes);
@@ -253,6 +361,9 @@ public final class PosixExecOps {
       } else {
         rc = invokeExec(binding, true, state, nameSeg, argvCopy.array(), envCopy.array());
       }
+    }
+    } finally {
+      sigReset.close();
     }
     if (rc == -2) {
       rc = -1; // terminal /bin/sh leg sentinel from execveCandidate
@@ -338,11 +449,16 @@ public final class PosixExecOps {
     List<byte[]> envBytes = guestSnapshotBytes();
     Main.flushLauncherOutput();
     MemorySegment state = ERRNO_STATE.get();
-    int rc;
-    try (Arena arena = Arena.ofConfined()) {
-      StringArray argvCopy = copyStringArray(arena, argvBytes);
-      StringArray envCopy = copyStringArray(arena, envBytes);
-      rc = execveSearch(binding, state, arena, name, argvCopy, envCopy.array(), false);
+    int rc = -1;
+    ExecSignalReset sigReset = prepareSignalsForExec();
+    try {
+      try (Arena arena = Arena.ofConfined()) {
+        StringArray argvCopy = copyStringArray(arena, argvBytes);
+        StringArray envCopy = copyStringArray(arena, envBytes);
+        rc = execveSearch(binding, state, arena, name, argvCopy, envCopy.array(), false);
+      }
+    } finally {
+      sigReset.close();
     }
     return finishExec(rc, state);
   }
@@ -362,12 +478,17 @@ public final class PosixExecOps {
       List<byte[]> argvBytes, List<byte[]> envBytes) {
     Main.flushLauncherOutput();
     MemorySegment state = ERRNO_STATE.get();
-    int rc;
-    try (Arena arena = Arena.ofConfined()) {
-      MemorySegment nameSeg = copyCString(arena, name);
-      StringArray argvCopy = copyStringArray(arena, argvBytes);
-      StringArray envCopy = copyStringArray(arena, envBytes);
-      rc = invokeExec(binding, false, state, nameSeg, argvCopy.array(), envCopy.array());
+    int rc = -1;
+    ExecSignalReset sigReset = prepareSignalsForExec();
+    try {
+      try (Arena arena = Arena.ofConfined()) {
+        MemorySegment nameSeg = copyCString(arena, name);
+        StringArray argvCopy = copyStringArray(arena, argvBytes);
+        StringArray envCopy = copyStringArray(arena, envBytes);
+        rc = invokeExec(binding, false, state, nameSeg, argvCopy.array(), envCopy.array());
+      }
+    } finally {
+      sigReset.close();
     }
     return finishExec(rc, state);
   }

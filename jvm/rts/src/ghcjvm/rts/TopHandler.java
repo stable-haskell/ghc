@@ -206,6 +206,113 @@ public final class TopHandler {
     return plain.equals(name) || (name != null && name.endsWith(":" + plain));
   }
 
+  // Note [IOError Show rendering (W303)]
+  // Native displayExceptionWithInfo renders an uncaught IOException as
+  // "<package:module.IOError>:\n\n<Show>", where Show (pinned ghc-internal
+  // Exception.hs) is [filename ": "] [loc ": "] <ioe_type text>
+  // [" (" <description> ")"]. Rendering only the bare type name (the prior
+  // fallback for every non-ErrorCall con) made topHandler01-class uncaught
+  // IOErrors lose their message entirely (bad stdout). The full shape is
+  // rendered only when every field it needs is already materialized:
+  // handle Nothing (a Just Handle has no Java-side Show here), a known
+  // IOErrorType constructor, and materialized loc/description/filename
+  // strings. Any other shape falls back to the bare type name, never a
+  // guessed partial message. Fields are the pinned six-ref IOException
+  // constructor (type, location, description, errno, filename after the
+  // handle); the errno field never reaches Show and is not read.
+  private static String ioErrorDisplay(Con con) {
+    String name = con.info.name;
+    if (!nameIs(name, "GHC.Internal.IO.Exception.IOError")
+        && !nameIs(name, "GHC.Internal.IO.Exception.IOException")) {
+      return null;
+    }
+    if (con.refCount() < 6) {
+      return null;
+    }
+    try {
+      if (!isNothingCell(con.ref(0))) {
+        return null;
+      }
+      String typeText = ioErrorTypeText(con.ref(1));
+      String loc = materializedHsString(con.ref(2));
+      String desc = materializedHsString(con.ref(3));
+      if (typeText == null || loc == null || desc == null) {
+        return null;
+      }
+      Object fn = con.ref(5);
+      String filePrefix = "";
+      if (isNothingCell(fn)) {
+        filePrefix = "";
+      } else if (fn instanceof Con fnCon && fnCon.refCount() >= 1
+          && isJustName(fnCon.info == null ? null : fnCon.info.name)) {
+        String file = materializedHsString(chaseEvaluatedThunk(fnCon.ref(0)));
+        if (file == null) {
+          return null;
+        }
+        filePrefix = file + ": ";
+      } else {
+        return null;
+      }
+      StringBuilder show = new StringBuilder();
+      show.append(filePrefix);
+      if (!loc.isEmpty()) {
+        show.append(loc).append(": ");
+      }
+      show.append(typeText);
+      if (!desc.isEmpty()) {
+        show.append(" (").append(desc).append(')');
+      }
+      String typeLine = name.indexOf(':') >= 0 ? name : "ghc-internal:" + name;
+      return typeLine + ":\n\n" + show;
+    } catch (RuntimeException unreadable) {
+      return null;
+    }
+  }
+
+  private static boolean isNothingCell(Object value) {
+    Object cell = chaseEvaluatedThunk(value);
+    return cell instanceof Con con && con.info != null && con.info.name != null
+        && (con.info.name.endsWith(".Nothing") || con.info.name.endsWith(":Nothing"))
+        && con.refCount() == 0;
+  }
+
+  private static boolean isJustName(String name) {
+    return name != null && (name.endsWith(".Just") || name.endsWith(":Just"));
+  }
+
+  /** Pinned {@code Show IOErrorType} texts, keyed by the constructor suffix. */
+  private static String ioErrorTypeText(Object value) {
+    Object cell = chaseEvaluatedThunk(value);
+    if (!(cell instanceof Con con) || con.info == null || con.info.name == null) {
+      return null;
+    }
+    String name = con.info.name;
+    int dot = name.lastIndexOf('.');
+    String tail = dot >= 0 ? name.substring(dot + 1) : name;
+    return switch (tail) {
+      case "AlreadyExists" -> "already exists";
+      case "NoSuchThing" -> "does not exist";
+      case "ResourceBusy" -> "resource busy";
+      case "ResourceExhausted" -> "resource exhausted";
+      case "EOF" -> "end of file";
+      case "IllegalOperation" -> "illegal operation";
+      case "PermissionDenied" -> "permission denied";
+      case "UserError" -> "user error";
+      case "HardwareFault" -> "hardware fault";
+      case "InappropriateType" -> "inappropriate type";
+      case "Interrupted" -> "interrupted";
+      case "InvalidArgument" -> "invalid argument";
+      case "OtherError" -> "failed";
+      case "ProtocolError" -> "protocol error";
+      case "ResourceVanished" -> "resource vanished";
+      case "SystemError" -> "system error";
+      case "TimeExpired" -> "timeout";
+      case "UnsatisfiedConstraints" -> "unsatisfied constraints";
+      case "UnsupportedOperation" -> "unsupported operation";
+      default -> null;
+    };
+  }
+
   /** Upstream {@code TypeRep} line for {@code ErrorCall}: plain names lack the package, whose TyCon here is {@code ghc-internal}. */
   static String errorCallTypeLine(String name) {
     return name.indexOf(':') >= 0 ? name : "ghc-internal:" + name;
@@ -371,6 +478,10 @@ public final class TopHandler {
       if (isErrorCallName(displayCon.info.name)) {
         return errorCallDisplay(
             displayCon.info.name, materializedHsString(errorCallField(displayCon)));
+      }
+      String ioDisplay = ioErrorDisplay(displayCon);
+      if (ioDisplay != null) {
+        return ioDisplay;
       }
       return displayCon.info.name;
     }

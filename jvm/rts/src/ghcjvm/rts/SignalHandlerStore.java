@@ -158,4 +158,30 @@ public final class SignalHandlerStore {
     checkSig(sig, "priorSpi");
     return table()[sig];
   }
+
+  /**
+   * Snapshot of every signo whose logical SPI is {@code spi}, ascending.
+   * Used by the exec legs to reset exactly the RTS-recorded dispositions
+   * (never a guest disposition installed behind the store's back) before
+   * a process image is replaced. A non-SPI value refuses loudly (the
+   * {@link #record} gate) and leaves the table unchanged.
+   */
+  public static synchronized int[] signiWithSpi(int spi) {
+    checkSpi(spi, "signiWithSpi");
+    int[] live = table();
+    int count = 0;
+    for (int i = 1; i < live.length; i++) {
+      if (live[i] == spi) {
+        count++;
+      }
+    }
+    int[] out = new int[count];
+    int at = 0;
+    for (int i = 1; i < live.length; i++) {
+      if (live[i] == spi) {
+        out[at++] = i;
+      }
+    }
+    return out;
+  }
 }
