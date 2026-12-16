@@ -84,9 +84,15 @@ public final class CatchStmFrame extends Code {
     f.popR(); // Info
     Object handler = f.popR();
     Object action = f.popR();
-    StmTxn parent = (StmTxn) f.popR();
+    // W307: the parent slot is structural payload; a torn or hand-written
+    // frame must fail closed with the naming FAULT, never escape as a
+    // ClassCastException into the dispatcher (INV-STACK-002).
+    Object parentRaw = f.popR();
+    if (!(parentRaw instanceof StmTxn parent)) {
+      return faultNoTxn(f);
+    }
     StmTxn child = f.currentTxn;
-    if (parent == null || child == null) {
+    if (child == null) {
       return faultNoTxn(f);
     }
     // r[0] (0W/1R result, LIFTED or UNLIFTED) passes through untouched.
@@ -107,8 +113,9 @@ public final class CatchStmFrame extends Code {
     // parent) returns the parent and drops the dead action slot. Two
     // fused pops with one causal truncate each replace four popR legs.
     Object handler = f.popRefFrame();
-    StmTxn parent = (StmTxn) f.popRefFrame();
-    if (parent == null) {
+    // W307: same fail-closed parent-slot validation as run (above).
+    Object parentRaw = f.popRefFrame();
+    if (!(parentRaw instanceof StmTxn parent)) {
       return faultNoParent(f);
     }
     StmTxn child = f.currentTxn;
