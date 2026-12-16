@@ -8568,20 +8568,48 @@ localPap ctx env recursive dest cb caps0 = do
       repBytes = [CPushInt (length physical), CNewByteArray]
         ++ concat [[CDup, CPushInt i, CPushInt 1, CAStoreByte]
                   | (i, (k, _)) <- zip [0..] physical, Set.member k wordKeys]
-      construct method refs =
+      construct method wordsOps refs repsOps =
         [ CPushString (localName ctx (cbIdent cb) ++ "/pap")
         , CInvokeStatic pap "descriptor" "(Ljava/lang/String;)Lghcjvm/rts/Info;"
         , CLoadRef 0, CGetField (mcOwner ctx) "infos" "[Lghcjvm/rts/Info;"
         , CPushInt lab, CALoadR ]
-        ++ thunkLaneArray True (length ws) wLoads ++ refs ++ repBytes
+        ++ wordsOps ++ refs ++ repsOps
         ++ [CPushInt (cbArity cb), CInvokeStatic pap method descriptor, CStoreRef dest]
   if recursive then do
     refSlot <- freshSlot SRef
     let initRefs = [CPushInt (length rs), CNewRefArray "java/lang/Object", CDup, CStoreRef refSlot]
         fill (i, ops) = [CLoadRef refSlot, CCheckCast "[Ljava/lang/Object;", CPushInt i]
           ++ ops ++ [CAStoreR]
-    pure (construct "unsafeSharingEnv" initRefs, concatMap fill (zip [0..] rLoads))
-  else pure (construct "ofN" (thunkLaneArray False (length rs) rLoads), [])
+        -- Recursive arm only (slot papreps): a zero lane shares the
+        -- public immutable empty singleton (no element store can
+        -- target a length-zero array) and a prefix of at most
+        -- eight physical lanes rides the canonical shared reps
+        -- (bit i set iff lane i is a reference, matching the
+        -- fresh-array bytes (word=1, ref=0) lane for lane).
+        -- 'Pap.seal' is only a release fence and no reader mutates
+        -- argReps, so sharing cannot be observed after
+        -- construction; the knot fill below still completes
+        -- before the seal for a non-empty refs lane, and an
+        -- empty refs lane has no fill. Past eight lanes the
+        -- fresh 'repBytes' emission above is kept verbatim.
+        wordOps
+          | null ws = [CGetStatic "ghcjvm/rts/Con" "EMPTY_WORDS" "[J"]
+          | otherwise = thunkLaneArray True (length ws) wLoads
+        refOps
+          | null rs = [CGetStatic "ghcjvm/rts/Con" "EMPTY_REFS" "[Ljava/lang/Object;"]
+          | otherwise = initRefs
+        repOps
+          | length physical <= 8 =
+              [ CPushInt mask, CPushInt (length physical)
+              , CInvokeStatic pap "canonicalReps" "(II)[B" ]
+          | otherwise = repBytes
+        mask = sum [2^i | (i, (k, _)) <- zip [0 :: Int ..] physical
+                          , not (Set.member k wordKeys)]
+    pure (construct "unsafeSharingEnv" wordOps refOps repOps
+          , concatMap fill (zip [0..] rLoads))
+  else pure ( construct "ofN" (thunkLaneArray True (length ws) wLoads)
+                  (thunkLaneArray False (length rs) rLoads) repBytes
+            , [])
 
 -- | Display name for a local block.
 localName :: MCtx -> MstgIdent -> String
