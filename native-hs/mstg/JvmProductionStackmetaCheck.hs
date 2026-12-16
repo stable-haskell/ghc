@@ -9,6 +9,11 @@
 -- neighbouring spellings (clone, small-bitmap, primop forms) refuse.
 -- Integration note: positives need the integrator hookup of
 -- 'lowerStackMeta' at the @MOp@ callsites (not run this wave).
+-- Raw-closure regression: a @case getStackClosurezh ...@ with a
+-- single default arm must bind the raw stack-frame pointer without
+-- @enterForCaseReturn@ (forcing an update frame would force its
+-- blackhole); ordinary variable cases still force-enter, and
+-- malformed primcall shapes / data arms over the primcall refuse.
 module Main (main) where
 import Control.Monad (unless)
 import Data.Char (ord)
@@ -57,13 +62,32 @@ mkMulti label resReps binders retId entryRes =
     (MMultiAlt (toInteger (length binders)))
     [MstgAlt (MDataAlt soloCon) binders (MVar retId)]) entryRes
   where scrut = MOp (pc label ghcInternal) binCall (map MstgRep resReps) Nothing
+cId :: MstgIdent
+cId = loc "c" 9
+closureScrut :: String -> [MstgArg] -> [String] -> MstgExpr
+closureScrut unit args reps =
+  MOp (pc "getStackClosurezh" unit) args (map MstgRep reps) Nothing
+mkClosureCase :: MstgAltType -> MstgExpr -> [MstgBinder] -> MstgModule
+mkClosureCase ty scrut entryArgs =
+  mkMod entryArgs (MCase scrut (b "c" ["lifted"] 9) ty
+    [MstgAlt MDefaultAlt [] (MVar cId)]) ["lifted"]
+mkClosureDataCase :: MstgModule
+mkClosureDataCase =
+  mkMod binArgs (MCase (closureScrut ghcInternal binCall ["lifted"])
+    (b "c" ["lifted"] 9) MPolyAlt
+    [MstgAlt (MDataAlt soloCon) [] (MVar cId)]) ["lifted"]
+mkOrdinaryCase :: MstgModule
+mkOrdinaryCase =
+  mkMod [b "x" ["lifted"] 1] (MCase (MVar (loc "x" 1))
+    (b "c" ["lifted"] 9) MPolyAlt
+    [MstgAlt MDefaultAlt [] (MVar cId)]) ["lifted"]
 run :: MstgModule -> Either String ProductionProgram
 run moduled = case lowerProductionArchive [moduled] of
   Left why -> Left why
   Right (classes, _) -> Right (ProductionProgram moduleName classes)
 hasUtf8 :: String -> ProductionProgram -> Bool
 hasUtf8 needle prog = map (fromIntegral . ord :: Char -> Word8) needle
-  `isInfixOf` concatMap (map fromIntegral . BS.unpack . snd) (prodClasses prog)
+  `isInfixOf` concatMap (BS.unpack . snd) (prodClasses prog)
 failCheck :: String -> IO ()
 failCheck msg = hPutStrLn stderr ("FAIL: " ++ msg) >> exitFailure
 expectBytes :: String -> Either String ProductionProgram -> [String] -> IO ()
@@ -71,6 +95,14 @@ expectBytes label res needles = case res of
   Left why -> failCheck (label ++ " refused: " ++ why)
   Right prog -> unless (all (`hasUtf8` prog) needles)
     (failCheck (label ++ " emitted no " ++ show needles ++ " call"))
+expectRawClosure :: String -> Either String ProductionProgram -> IO ()
+expectRawClosure label res = case res of
+  Left why -> failCheck (label ++ " refused: " ++ why)
+  Right prog -> do
+    unless (all (`hasUtf8` prog) (facade "getStackClosure"))
+      (failCheck (label ++ " emitted no getStackClosure call"))
+    unless (not (hasUtf8 "enterForCaseReturn" prog))
+      (failCheck (label ++ " force-entered raw stack closure"))
 expectLeft :: String -> Either String ProductionProgram -> String -> IO ()
 expectLeft label res needle = case res of
   Right _ -> failCheck (label ++ " unexpectedly accepted")
@@ -104,6 +136,30 @@ main = do
   expectBytes "retfun-never" (run (mkMulti "getRetFunLargeBitmapzh" ["addr", "word"]
     [b "bm" ["addr"] 11, b "sz" ["word"] 12] (loc "sz" 12) ["word"]))
     ["stack-decode never-emit: getRetFunLargeBitmapzh"]
+  -- Regression (+): exact raw stack-closure case binds without
+  -- force-enter (poly and alg alt kinds reaching the ref case);
+  -- ordinary variable demand still force-enters.
+  expectRawClosure "closure-case-poly" (run (mkClosureCase MPolyAlt
+    (closureScrut ghcInternal binCall ["lifted"]) binArgs))
+  expectRawClosure "closure-case-alg" (run (mkClosureCase (MAlgAlt soloCon)
+    (closureScrut ghcInternal binCall ["lifted"]) binArgs))
+  expectBytes "ordinary-var-demand" (run mkOrdinaryCase)
+    ["enterForCaseReturn"]
+  -- (-) raw case refuses malformed primcall shapes and data arms.
+  expectLeft "closure-case-wrong-unit" (run (mkClosureCase MPolyAlt
+    (closureScrut "other-unit" binCall ["lifted"]) binArgs)) "unit"
+  expectLeft "closure-case-wrong-reps" (run (mkClosureCase MPolyAlt
+    (closureScrut ghcInternal binCall ["unlifted"]) binArgs)) "result reps"
+  expectLeft "closure-case-arity" (run (mkClosureCase MPolyAlt
+    (closureScrut ghcInternal [MVarArg snapId] ["lifted"]) binArgs)) "arity"
+  expectLeft "closure-case-lifted-snapshot" (run (mkClosureCase MPolyAlt
+    (closureScrut ghcInternal binCall ["lifted"])
+    [b "snap" ["lifted"] 1, offB])) "want unlifted"
+  expectLeft "closure-case-ref-offset" (run (mkClosureCase MPolyAlt
+    (closureScrut ghcInternal binCall ["lifted"])
+    [snapB, b "off" ["lifted"] 2])) "word argument is a reference"
+  expectLeft "closure-case-data-arm" (run mkClosureDataCase)
+    "unknown constructor"
   -- (-) malformed in-family shapes refuse before any call.
   expectLeft "wrong-unit" (run (mkTail (pc "getStackFieldszh" "other-unit")
     [MVarArg snapId] ["word32"] [snapB])) "unit"

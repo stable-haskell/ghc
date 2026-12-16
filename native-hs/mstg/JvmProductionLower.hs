@@ -5137,11 +5137,24 @@ freeVars expr = go Set.empty expr []
 -- WHNF in a second continuation before dispatch. Shapes 'lowerTail'
 -- cannot deliver as a reference (word primops, multi-result bodies,
 -- primitive cases) refuse there, fail-closed.
+--
+-- Note [Boxing a stack snapshot slot]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- GHC.Internal.Stack.Decode.getClosureBox scrutinizes the result of
+-- getStackClosure# (StackSnapshot# -> Word# -> Any). The strict case
+-- executes the primcall. The native continuation copies the returned
+-- pointer directly into Box. A second enter would evaluate the contents
+-- of the slot, which can be the current update frame's own blackhole.
+-- Only the exact primitive under a single default arm gets this rule.
+-- 'lowerStackMeta' still checks both argument lanes. Constructor
+-- discrimination and ordinary reference cases retain their demands.
 lowerRefCase :: MCtx -> LEnv -> MstgExpr -> MstgBinder
             -> [(MstgIdent, [MstgBinder], MstgExpr)] -> Maybe MstgExpr
             -> ResShape -> GenM [COp]
 lowerRefCase ctx env scrut binder dataAlts defBody res =
   case (dataAlts, defBody) of
+    ([], Just body) | rawStackClosure scrut binder ->
+      rawDefaultOnly scrut body
     ([], Just body) -> defaultOnly scrut body
     _ -> dispatch scrut
   where
@@ -5189,6 +5202,28 @@ lowerRefCase ctx env scrut binder dataAlts defBody res =
       forceScrutinee scrutE
         (Just (liveKeysOfBodies [(body, [binderIdent binder])]))
         $ \envA -> bindForced envA body
+    -- See Note [Boxing a stack snapshot slot].
+    -- Exact pinned @getStackClosurezh@ scrutinee, @[lifted]@ result
+    -- and binder; any deviation falls through to the forcing path,
+    -- whose scrutinee lowering refuses malformed primcall shapes.
+    rawStackClosure
+        (MOp (MPrimCall "getStackClosurezh" "ghc-internal") args reps Nothing)
+        bnd =
+      length args == 2
+        && map repSpelling reps == ["lifted"]
+        && map repSpelling (binderReps bnd) == ["lifted"]
+    rawStackClosure _ _ = False
+    -- Receive at 'ResR' with no implicit force and bind raw.
+    rawDefaultOnly scrutE body = do
+      (prelude, _) <- nonTailPrelude ctx ResR "stackClosureCase" env
+        (Just (liveKeysOfBodies [(body, [binderIdent binder])]))
+        $ \envA -> do
+          vSlot <- freshSlot SRef
+          armOps <- lowerTail ctx
+            (extendEnvBinders [(binder, LRJava vSlot)] envA) body res
+          pure (takeR0Store vSlot ++ armOps)
+      transfer <- lowerTail ctx env scrutE ResR
+      pure (prelude ++ transfer)
     -- Arm bodies with the case binder and each arm's field binders
     -- (all rebound by the continuation) removed from the live set.
     refLive = liveKeysOfBodies
