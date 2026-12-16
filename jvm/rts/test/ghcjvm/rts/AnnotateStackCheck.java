@@ -340,14 +340,41 @@ public final class AnnotateStackCheck {
   }
 
   private static void existingReadersReportFrame() throws Exception {
-    // The stack-decode table needs no per-frame arm: the generic
-    // RETURN_POINT mapping reports every site as a small return.
+    // GHC 9.14 decodes annotation frames through its dedicated ANN_FRAME
+    // arm (type 65, AnnFrame{annotation}), never a bitmap return: every
+    // per-site descriptor maps to ANN_FRAME by exact frame identity.
     int tag =
         StackDecodeItbl.nativeTypeFor(AnnotateStackFrame.frame(), 0, 1);
-    check("decode maps to RET_SMALL", tag == StackDecodeItbl.TAG_RET_SMALL, tag);
+    check("decode maps to ANN_FRAME", tag == StackDecodeItbl.TAG_ANN_FRAME && tag == 65, tag);
     int siteTag =
         StackDecodeItbl.nativeTypeFor(AnnotateStackFrame.frameFor(2, 2), 0, 1);
-    check("decode maps every site to RET_SMALL", siteTag == StackDecodeItbl.TAG_RET_SMALL, siteTag);
+    check("decode maps every site to ANN_FRAME", siteTag == StackDecodeItbl.TAG_ANN_FRAME, siteTag);
+
+    // Follow GHC.Internal.Stack.Decode through the snapshot facade,
+    // including the offset of the payload after the info word.
+    Fiber fiber = new Fiber(Abi.DEFAULT_FUEL, 1 << 16, true);
+    fiber.pushInfo(Stop.frame(0, 1));
+    Object annotation = new Object();
+    check("annotation push", AnnotateStackFrame.push(fiber, annotation), fiber);
+    StackClone.Snapshot snap = StackClone.snapshot(fiber);
+    Fiber result = new Fiber(Abi.DEFAULT_FUEL, 64, false);
+    StackDecodeFacade.getInfoTableAddrs(result, snap, 0L);
+    check("snapshot ANN_FRAME", result.r[0] instanceof Addr table
+        && table.readInt32OffAt(8) == 65, result.r[0]);
+    check("offsetStgAnnFrameAnn", StackDecodeFacade.getStackClosure(snap, 1L) == annotation,
+        annotation);
+    try {
+      StackDecodeFacade.getStackClosure(snap, 0L);
+      throw new AssertionError("info word read as a closure");
+    } catch (StackClone.CloneFailedException expected) {
+      check("header refusal", expected.getMessage() != null, expected);
+    }
+    try {
+      StackDecodeItbl.nativeTypeFor(null, 0, 0);
+      throw new AssertionError("null info has a native type");
+    } catch (StackClone.CloneFailedException expected) {
+      check("null info refusal", expected.getMessage() != null, expected);
+    }
   }
 
   public static void main(String[] args) throws Exception {

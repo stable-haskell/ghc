@@ -34,12 +34,16 @@ package ghcjvm.rts;
  * unchanged: the annotation never intercepts, alters, or retains an exception,
  * the mask, or {@code f.raised}.
  *
- * <p>Reporting needs no per-frame glue: {@link Fiber#stackSummary},
- * {@link StackDecodeWalk}, and {@link ApStack} suspension treat every site
- * generically (a {@code RETURN_POINT} with 0W/1R slots, decoded by {@link
- * StackDecodeItbl#nativeTypeFor} through its generic return arm), and {@link
- * AsyncUnwind} suspends every site through the generic {@code snapAndPop} path
- * like any unknown transparent frame.
+ * <p>Reporting needs no per-frame glue beyond the exact-type arm:
+ * {@link Fiber#stackSummary}, {@link StackDecodeWalk}, and {@link ApStack}
+ * suspension treat every site generically (a {@code RETURN_POINT} with
+ * 0W/1R slots), while {@link StackDecodeItbl#nativeTypeFor} maps every
+ * site descriptor to native {@code ANN_FRAME} (65) by exact frame
+ * identity, matching GHC 9.14 {@code GHC.Internal.Stack.Decode}'s
+ * dedicated {@code AnnFrame} arm (the annotation closure is the single
+ * payload slot, at {@code offsetStgAnnFrameAnn} from the frame start).
+ * {@link AsyncUnwind} suspends every site through the generic
+ * {@code snapAndPop} path like any unknown transparent frame.
  */
 public final class AnnotateStackFrame extends Code {
   private AnnotateStackFrame() {}

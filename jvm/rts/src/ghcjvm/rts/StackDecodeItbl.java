@@ -49,7 +49,9 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * RET_FUN is {@code stg_gc_fun} and our apply frames carry no function).
  * MASK maps to info-only RET_SMALL with its one saved-mask word. PROFILE
  * maps to a generic return carrying one reference (never ANN: there is no
- * genuine Haskell annotation to coerce). STM frames (ATOMICALLY, CATCH_RETRY,
+ * genuine Haskell annotation to coerce). ANNOTATE frames map to their
+ * native ANN_FRAME type (65) with the one annotation-closure payload.
+ * STM frames (ATOMICALLY, CATCH_RETRY,
  * CATCH_STM) map to their native frame types with no fabricated code/result
  * fields. There is no RET_BCO or
  * RET_FUN arm: the never-emit invariant is tested, and any frame outside the
@@ -116,6 +118,14 @@ public final class StackDecodeItbl {
   public static final int TAG_CATCH_RETRY_FRAME = 56;
   /** Native CATCH_STM_FRAME tag (follows CATCH_RETRY_FRAME in declaration order). */
   public static final int TAG_CATCH_STM_FRAME = 57;
+  /**
+   * Native ANN_FRAME tag: annotation frames pushed by {@code annotateStack#}
+   * carry one annotation closure payload and decode through the dedicated
+   * {@code AnnFrame} arm in GHC 9.14 {@code GHC.Internal.Stack.Decode},
+   * never through a bitmap return. Declaration order in
+   * {@code ClosureTypes.hs} (CONTINUATION then ANN_FRAME) pins 65.
+   */
+  public static final int TAG_ANN_FRAME = 65;
 
   /** Largest small-bitmap payload in bits (64-bit profile, 6 size bits). */
   public static final int SMALL_BITMAP_MAX = 58;
@@ -475,6 +485,15 @@ public final class StackDecodeItbl {
       // through to RET_SMALL and a cloned stack inside atomically# decodes
       // with the wrong closure type.
       return TAG_ATOMICALLY_FRAME;
+    }
+    if (AnnotateStackFrame.isFrame(info)) {
+      // ANN_FRAME (65), never a bitmap return: GHC 9.14
+      // GHC.Internal.Stack.Decode decodes this arm as AnnFrame{annotation}
+      // with the single annotation closure at offsetStgAnnFrameAnn, and
+      // ann_frame001..004 / decodeMyStack / T26507 key on that type. The
+      // per-site result geometry rides the Info args, not the payload:
+      // every descriptor carries the same 0W/1R annotation slot.
+      return TAG_ANN_FRAME;
     }
     if (info == MaskFrame.frame()) {
       return TAG_RET_SMALL;
