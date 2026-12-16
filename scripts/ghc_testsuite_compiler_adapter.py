@@ -5643,7 +5643,15 @@ def _diag_first(err: bytes) -> bool:
 # semantics unchanged. Distinct destinations, unusable stream
 # objects, character devices such as /dev/null, and every
 # non-auto-link argv keep the legacy separate-pipe route below
-# byte for byte.
+# byte for byte. The exact production Backpack shape
+# (:func:`_is_production_backpack_typecheck`) rides the same
+# merged forwarding: its goldens likewise pin stdout progress
+# and stderr diagnostics in one emission-ordered stream, and
+# ``main``'s production route reaches this function directly
+# (the resident worker is never consulted there), so no warm
+# route can serve that shape with reordered streams. Misplaced
+# or non-production ``--backpack`` spellings never match the
+# predicate and keep the legacy route byte for byte.
 def _stdout_stderr_joined() -> bool:
     """True when stdout/stderr are the same pipe or regular file.
 
@@ -5699,10 +5707,13 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str],
     # See Note [Auto-link joined-stream ordered forwarding]: the
     # production auto-link cold lane (``--testsuite-auto-link``
     # reaches this function only via the translated production
-    # argv) forwards one merged pipe verbatim when this process's
-    # own stdout/stderr are already joined, preserving the
-    # compiler's emission order. Every other route is unchanged.
-    if '--testsuite-auto-link' in argv and _stdout_stderr_joined():
+    # argv) and the exact production Backpack shape forward one
+    # merged pipe verbatim when this process's own stdout/stderr
+    # are already joined, preserving the compiler's emission
+    # order. Every other route is unchanged.
+    if ('--testsuite-auto-link' in argv
+            or _is_production_backpack_typecheck(argv)) \
+            and _stdout_stderr_joined():
         merged = subprocess.run(argv, stdin=sys.stdin,
                                 stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, env=env,
