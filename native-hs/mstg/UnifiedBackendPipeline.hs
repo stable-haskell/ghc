@@ -74,7 +74,7 @@ module UnifiedBackendPipeline
 
 import Data.Bits (shiftR, xor, (.&.), (.|.))
 import Data.Char (ord)
-import Data.List (intercalate, nub, sort)
+import Data.List (intercalate, isPrefixOf, nub, sort)
 import Data.Word (Word32, Word64, Word8)
 import GHC.Driver.Backend
   ( UnifiedBackend (..)
@@ -239,7 +239,12 @@ sortUnifiedBackends = sort . nub
 -- 'BackendWasmGC'). Anything else is 'Left', never a silent default.
 -- See Note [W190 Unified Backend Dispatch Cutover].
 resolveBackendFlag :: String -> Either String UnifiedBackend
-resolveBackendFlag flag = case flag of
+resolveBackendFlag flag
+  | "-fbackend=" `isPrefixOf` flag =
+      parseBackend (drop (length "-fbackend=") flag)
+  | flag == "-fbackend" =
+      Left "-fbackend requires a backend name (want -fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc)"
+  | otherwise = case flag of
   "-fasm" -> Right BackendNCG
   "-fllvm" -> Right BackendLLVM
   "-fjvm" -> Right BackendJVM
@@ -248,7 +253,7 @@ resolveBackendFlag flag = case flag of
   other ->
     Left
       ( "unknown backend flag: " ++ other
-          ++ " (want -fasm|-fllvm|-fjvm|-fclr|-fwasmgc)"
+          ++ " (want -fasm|-fllvm|-fjvm|-fclr|-fwasmgc|-fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc)"
       )
 
 -- | Strictly validate a multi-backend dispatch request. Each item is
