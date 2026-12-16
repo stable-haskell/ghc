@@ -248,7 +248,17 @@ public final class MaskFrame extends Code {
     if (f.mask != folded) {
       return false;
     }
-    f.mask = ((int) packedWord) & 0xFF;
+    int restored = ((int) packedWord) & 0xFF;
+    // Fail closed on a corrupt packed word: the only legal saved masks
+    // are the three Abi encodings (cf. ContinuationCapture.validMask).
+    // Installing any other value would poison getMaskingState# and
+    // every later delivery/mask verdict on this fiber.
+    if (restored != Abi.UNMASKED
+        && restored != Abi.MASKED_UNINTERRUPTIBLE
+        && restored != Abi.MASKED_INTERRUPTIBLE) {
+      return false;
+    }
+    f.mask = restored;
     // Wave 293: shared poll-first verdict tail (see finishVerdict).
     return finishVerdict(f);
   }

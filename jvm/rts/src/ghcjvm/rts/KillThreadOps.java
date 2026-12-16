@@ -252,6 +252,16 @@ public final class KillThreadOps {
    */
   private static int killCrossScheduler(
       Fiber sender, Scheduler targetSched, Fiber target, Object exceptionClosure) {
+    // Pinned THROWTO_SUCCESS for a dead target is timing-independent
+    // success (class doc): it needs no park, no continuation, and no
+    // FFI grant, exactly like the same-scheduler "dead" ack. Only a
+    // live cross-scheduler kill is grant-gated below. The relaxed
+    // re-read inside parkCrossSchedulerThrowTo (targetDone under the
+    // target scheduler lock) still arbitrates the race where the
+    // target dies after this probe.
+    if (target.state == FiberState.DONE || target.faultMessage() != null) {
+      return Abi.CONTINUE;
+    }
     // Wave 35A: the plain-RETURN_POINT resume check is a single kind-word
     // read covering the common parked-with-continuation shape; both
     // disjuncts are pure, so the verdict matches hasResumeNext exactly

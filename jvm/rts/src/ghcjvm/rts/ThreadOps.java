@@ -229,8 +229,13 @@ public final class ThreadOps {
     if (b instanceof TimerService.Handle) {
       return BLOCKED_ON_DELAY;
     }
-    if (b instanceof TVar) {
+    if (b instanceof TVar || b instanceof StmRetryGroup) {
       return BLOCKED_ON_STM;
+    }
+    if (b instanceof Fiber) {
+      // Legacy harness pin (sender.blockedOn == target Fiber, still
+      // recognized by Scheduler throwTo-ack): a throwTo sender wait.
+      return BLOCKED_ON_MSG_THROWTO;
     }
     if (b instanceof ThrowToBlocker) {
       return BLOCKED_ON_MSG_THROWTO;
@@ -240,7 +245,11 @@ public final class ThreadOps {
         || b instanceof ProcessWaitOps.ProcessLane
         || b instanceof SignalWaitOps.SignalLane
         || b instanceof MallocOps.AdjustorLane
-        || b instanceof BoundEntryOps.Lane) {
+        || b instanceof BoundEntryOps.Lane
+        || b instanceof OfdWaitOps.OfdLane
+        || b instanceof OpenRequestOps.OpenLane
+        || b instanceof SafeIoOps.SafeIoLane
+        || b instanceof BoundTask.BoundTaskLane) {
       return BLOCKED_ON_C_CALL;
     }
     if (b instanceof FdWaitOps.FdWaitLane lane) {
