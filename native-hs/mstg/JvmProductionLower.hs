@@ -2385,7 +2385,8 @@ atBinding unit modName ident reason =
 -- to a lifted formal can forward the result to the caller's existing
 -- continuation without interpreting any slots. A saturated call to a
 -- *proven* forwarder has the same property. Use a least fixed point:
--- an unknown global or a cycle cannot supply its own proof.
+-- an unknown global or a cycle cannot supply its own proof (except
+-- the dead-end-flagged self-loop of Note [Dead-end-flagged self loops]).
 --
 -- Nothing in this map denotes a lifted parameter with unknown arity.
 -- Just n denotes a closure with n logical arguments (including voids).
@@ -2414,16 +2415,40 @@ forwardingGroupS :: Set.Set MstgIdent -> Forwarders
                  -> [(MstgIdent, MstgRhs)] -> Forwarders
 forwardingGroupS shadow outer bindings = close outer
   where
-    candidates = [(ident, args, body)
-                 | (ident, MClosure _ _ _ args body Nothing _) <- bindings
+    candidates = [(ident, args, body, deadEnd)
+                 | (ident, MClosure _ _ _ args body Nothing deadEnd) <- bindings
                  , not (null args)]
     close known =
       let more = Map.fromList
             [(ident, Just (length args))
-            | (ident, args, body) <- candidates
+            | (ident, args, body, deadEnd) <- candidates
             , Map.notMember ident known
-            , forwardsResultS known (Set.insert ident shadow) args body]
+            , provable known ident args body deadEnd]
       in if Map.null more then known else close (Map.union more known)
+    -- Note [Dead-end-flagged self loops]
+    -- The least fixed point above cannot prove a self-tail-call: the
+    -- callee entry it needs is the candidate itself. GHC nevertheless
+    -- certifies some such closures dead-end in the JSTG @dead_end@
+    -- flag (the @f x = f x@ simplifier shape: wrapper and worker both
+    -- carry it, with omitted result reps because the result
+    -- representation is unconstrained). Admit exactly those
+    -- candidates, additionally requiring the structural shape under
+    -- a self-seed: every tail path must apply the candidate itself
+    -- (saturated), a lifted formal, a wired error, or an exact
+    -- @Err@ dead end -- the flag alone never suffices, an unflagged
+    -- self-loop still refuses (a cycle supplies no proof), and
+    -- mutual cycles still refuse because seeding only the candidate
+    -- itself cannot prove its partner. Emission re-proves a planned
+    -- dead-end worker by the same shape against the planned-bind
+    -- map ('forwardBind'), and a self-tail transfer loops through
+    -- the Fiber without delivering lanes, so no result shape is
+    -- fabricated. The flag is read only from the closure binder
+    -- itself, never from a name.
+    provable known ident args body deadEnd =
+      forwardsResultS known (Set.insert ident shadow) args body
+      || (deadEnd == Just True
+          && forwardsResultS (Map.insert ident (Just (length args)) known)
+                             (Set.insert ident shadow) args body)
 
 forwardsResult :: Forwarders -> [MstgBinder] -> MstgExpr -> Bool
 forwardsResult outer args = forwardsResultS outer Set.empty args
