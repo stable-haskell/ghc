@@ -1137,27 +1137,48 @@ intern entry (Pool mapping next) = case Map.lookup entry mapping of
   Just idx -> (idx, Pool mapping next)
   Nothing -> (next, Pool (Map.insert entry next mapping) (next + cpSlots entry))
 
+-- Note [Modified UTF-8 for Haskell names]
+-- Generated class, field and method names use the ASCII spelling from
+-- 'Closure.escapeBase'. Keep checking that convention for structural
+-- names and descriptors. String constants also carry the original
+-- Haskell names in CAF keys and bootstrap arguments. Escaping these
+-- identifiers would change lookup keys. Encode them directly using
+-- JVMS 4.4.7 and check the u2 limit in bytes with 'Closure.checkUtf8Limit'.
 internUtf8 :: String -> Pool -> Either String (Int, Pool)
 internUtf8 text pool
   | any (\c -> ord c > 127) text = Left "production-rts: non-ASCII pool string"
-  | otherwise = do
-      -- Byte-counted bound: NUL-bearing pool texts (closure-tier
-      -- name tables) encode to more bytes than characters, and the
-      -- @u2@ length field must carry the byte count (see
-      -- 'Closure.checkUtf8Limit').
-      Closure.checkUtf8Limit "production-rts: utf8 constant" text
-      Right (intern (CpUtf8 text) pool)
+  | otherwise = internStringUtf8 text pool
 
--- | Modified UTF-8 pool bytes (JVMS @4.4.7@): pool strings here are
--- ASCII (enforced by 'internUtf8'), so only NUL needs its two-byte
--- @0xC0 0x80@ form -- a raw zero byte is rejected by HotSpot's
--- constant-pool reader. The closure tier packs name tables with
--- NUL separators, so this path is load-bearing there.
+-- | See Note [Modified UTF-8 for Haskell names].
+internStringUtf8 :: String -> Pool -> Either String (Int, Pool)
+internStringUtf8 text pool = do
+  Closure.checkUtf8Limit "production-rts: utf8 constant" text
+  Right (intern (CpUtf8 text) pool)
+
+-- | Encode UTF-16 code units. NUL takes two bytes and supplementary
+-- characters use two three-byte surrogate encodings. This must agree
+-- with 'Closure.mutf8ByteLength', including embedded NUL separators.
 utf8Bytes :: String -> [Word8]
 utf8Bytes = concatMap enc
   where
-    enc '\0' = [0xC0, 0x80]
-    enc c = [fromIntegral (ord c)]
+    enc c
+      | n == 0 = [0xC0, 0x80]
+      | n < 0x80 = [fromIntegral n]
+      | n < 0x800 =
+          [ fromIntegral (0xC0 + (n `shiftR` 6))
+          , fromIntegral (0x80 + (n .&. 0x3F)) ]
+      | n < 0x10000 = encBmp n
+      | otherwise =
+          let m = n - 0x10000
+              hi = 0xD800 + (m `shiftR` 10)
+              lo = 0xDC00 + (m .&. 0x3FF)
+          in encBmp hi ++ encBmp lo
+      where
+        n = ord c
+    encBmp m =
+      [ fromIntegral (0xE0 + (m `shiftR` 12))
+      , fromIntegral (0x80 + ((m `shiftR` 6) .&. 0x3F))
+      , fromIntegral (0x80 + (m .&. 0x3F)) ]
 
 internClass :: String -> Pool -> Either String (Int, Pool)
 internClass name pool = do
@@ -1333,7 +1354,7 @@ encodeOp pool (OPushLong n) = do
   let (idx, pool1) = intern (CpLong n) pool
   Right (Emit (0x14 : putU2 idx), pool1)
 encodeOp pool (OLdcString text) = do
-  (utfIdx, pool1) <- internUtf8 text pool
+  (utfIdx, pool1) <- internStringUtf8 text pool
   let (strIdx, pool2) = intern (CpString utfIdx) pool1
   _ <- if strIdx < 256 then Right () else Left "production-rts: string pool overflow"
   Right (Emit [0x12, fromIntegral strIdx], pool2)
@@ -24843,7 +24864,7 @@ internLong n pool = Right (intern (CpLong n) pool)
 -- | Intern a string constant.
 internString :: String -> Pool -> Either String (Int, Pool)
 internString text pool = do
-  (utfIdx, pool1) <- internUtf8 text pool
+  (utfIdx, pool1) <- internStringUtf8 text pool
   Right (intern (CpString utfIdx) pool1)
 
 -- | Intern a @NameAndType@ entry.
@@ -24862,9 +24883,9 @@ internCondy pool unit modName symbol = do
     "bootstrap"
     "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;"
   let (_, pool2) = intern (CpMethodHandle 6 bsmRef) pool1
-  (unitUtf, pool3) <- internUtf8 unit pool2
-  (modUtf, pool4) <- internUtf8 modName pool3
-  (symUtf, pool5) <- internUtf8 symbol pool4
+  (unitUtf, pool3) <- internStringUtf8 unit pool2
+  (modUtf, pool4) <- internStringUtf8 modName pool3
+  (symUtf, pool5) <- internStringUtf8 symbol pool4
   let (_, pool6) = intern (CpString unitUtf) pool5
       (_, pool7) = intern (CpString modUtf) pool6
       (_, pool8) = intern (CpString symUtf) pool7
