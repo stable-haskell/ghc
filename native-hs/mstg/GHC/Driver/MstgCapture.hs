@@ -16,6 +16,7 @@ import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (find, group, intercalate, isPrefixOf, nub, sort, sortOn, stripPrefix)
 import qualified Data.ByteString as BS
+import qualified Data.Map as Map
 import qualified Data.Set as Set
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, removePathForcibly, renameFile)
 import System.Environment (getProgName, lookupEnv)
@@ -42,8 +43,9 @@ import qualified GHC as G
 import GHC.Data.OsPath (unsafeEncodeUtf)
 import GHC.Driver.Config.Finder (initFinderOpts)
 import GHC.Driver.Env
-  ( hsc_HUE, hsc_all_home_unit_ids, hsc_dflags, hsc_home_unit_maybe, hsc_hooks, hsc_logger
-  , hscSetActiveUnitId, mainModIs )
+  ( hsc_HUE, hsc_all_home_unit_ids, hsc_dflags, hsc_home_unit, hsc_home_unit_maybe, hsc_hooks, hsc_logger
+  , hscSetActiveUnitId, hscSetFlags, mainModIs )
+import GHC.Driver.Downsweep (summariseFile)
 import qualified GHC.Driver.Make as Make
 import GHC.Driver.Messager (Messager, batchMsg, batchMultiMsg)
 import GHC.Iface.Recomp (CompileReason (MustCompile), RecompileRequired (NeedsRecompile))
@@ -55,6 +57,7 @@ import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
 import GHC.Driver.Session
   ( DynFlags (..)
   , GeneralFlag (..)
+  , GhcMode (..)
   , allNonDeprecatedFlags
   , flagSuggestions
   , gopt
@@ -99,6 +102,7 @@ import GHC.Unit.Module.Graph
   ( ModuleGraph, ModuleGraphNode (..), ModuleNodeInfo (ModuleNodeCompile, ModuleNodeFixed)
   , NodeKey (NodeKey_Module)
   , mapMG, mgLookupModule, mgModSummaries, mgNodeUnitId, mgReachable, mgReachableLoop
+  , mkModuleGraph
   , mkNodeKey, moduleNodeInfoHscSource, moduleNodeInfoLocation, moduleNodeInfoModule, msKey )
 import GHC.Unit.Module.Location (ModLocation (..), ml_hi_file, ml_hs_file, ml_obj_file)
 import GHC.Unit.Module.ModSummary
@@ -125,7 +129,7 @@ import GHC.Driver.Config.Diagnostic (initDiagOpts, initPrintConfig)
 import GHC.Driver.Config.Logger (initLogFlags)
 import GHC.Driver.Errors (printOrThrowDiagnostics)
 import GHC.Driver.Errors.Types (GhcMessage (GhcDriverMessage))
-import GHC.Types.Error (MessageClass (MCDump), isEmptyMessages, mkUnknownDiagnostic)
+import GHC.Types.Error (MessageClass (MCDump), emptyMessages, isEmptyMessages, mkUnknownDiagnostic)
 import GHC.Utils.Logger (defaultLogActionWithHandles, setLogFlags)
 import System.IO (stderr)
 import System.IO.Error (isDoesNotExistError)
@@ -428,7 +432,16 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           LibraryWithGraph _ -> messager
           Executable -> messager
           ExecutableWithGraph _ -> messager
-    (depErrs, graph0) <- G.depanalE mkUnknownDiagnostic (Just logMessager) [] False
+    -- See Note [Stock one-shot for bare boot-only roots].
+    bootOnlySummaries <- compileBootOnlyRoots mode (hiDir df1) sources
+    let bootOnlyGraph = mkModuleGraph
+          [ ModuleNode [] (ModuleNodeCompile ms)
+          | ms <- case bootOnlySummaries of
+                    Just ss -> ss
+                    Nothing -> [] ]
+    (depErrs, graph0) <- case bootOnlySummaries of
+                           Just _ -> pure (emptyMessages, bootOnlyGraph)
+                           Nothing -> G.depanalE mkUnknownDiagnostic (Just logMessager) [] False
     graph <- either (liftIO . ioError . userError) pure (spliceGraph graph0)
     -- Note [Implicit-output link progress in capture]
     -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -467,7 +480,9 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           LibraryWithGraph _ -> messager
           Executable -> messager
           ExecutableWithGraph _ -> messager
-    res <- Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just loadMessager) graph
+    res <- case bootOnlySummaries of
+             Just _ -> pure G.Succeeded
+             Nothing -> Make.load' Make.noIfaceCache G.LoadAllTargets mkUnknownDiagnostic (Just loadMessager) graph
     unless (isEmptyMessages depErrs) (throwErrors (GhcDriverMessage <$> depErrs))
     -- Note [Implicit output follows the pinned module graph]
     -- Match GHC.Driver.Make.guessOutputFile using the selected home
@@ -1544,6 +1559,85 @@ compileMissingBootRoots bareBootRoots graph = do
             if canon `elem` rootIds
               then BS.null <$> readBootInterface ms
               else pure False
+
+-- Note [Stock one-shot for bare boot-only roots]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Stock bare @-c X.hs-boot@ is a one-shot compile: GHC summarises
+-- the exact boot file and compiles it, writing @X.hi-boot@.  It
+-- never chases the real implementation @X.hs@.  The pinned
+-- downsweep does chase it (@loopSummaries@ in
+-- @GHC.Driver.Downsweep@ summarises the non-boot twin of every
+-- boot summary), so a boot-only bare invocation routed through
+-- the @--make@ load typechecks the sibling: a valid sibling is
+-- captured and then refuses the exact-root-closure publication
+-- check, and an invalid sibling fails this first step with the
+-- error that belongs to the later implementation step
+-- (Roles12\/T9204).  Only when every root is an explicit bare
+-- @-c@ boot root (the @NoLinkWithGraph@ root list, empty on the
+-- explicit @--make@ lane, covers every source by canonical
+-- identity) do we instead summarise each root with the pinned
+-- @summariseFile@ and compile it one-shot with @compileOne'@,
+-- the same scratch session and cleared STG hook as
+-- 'compileMissingBootRoots'.  The caller then feeds a graph of
+-- exactly those boot summaries through the ordinary no-link
+-- report, so source-path guards, boot-row publication and the
+-- distinct-output guard are unchanged, and no module is
+-- captured (boot files contribute no archive member).  Mixed
+-- roots return 'Nothing' and keep the guarded load path
+-- untouched.  Summarisation and compile failures propagate as
+-- real GHC diagnostics, never dropped.
+--
+-- Note [Pinned one-shot lookup for boot SOURCE imports]: stock bare
+-- @-c@ runs @OneShot@ (@ghc\/Main.hs@ folds @-c@ to @StopBefore@),
+-- so @finder_lookupHomeInterfaces@ is true and a
+-- @{-# SOURCE #-}@ import (Tc267 step 2) resolves to a published
+-- @.hi-boot@ under the user's @-hidir@, or under the import paths
+-- when no @-hidir@ was given (@findInstalledHomeModule@) -- never
+-- to a sibling source.  This capture session stays @CompManager@,
+-- whose finder searches sources, and its @hiDir@ is the scratch
+-- dir, whose one-shot branch would search scratch only.  So, only
+-- on this lane, each summary's compile opts are patched to the
+-- pinned one-shot lookup (@ghcMode = OneShot@, @hiDir@ = the user's
+-- parsed @-hidir@ or 'Nothing') before 'compileOne'' derives the
+-- typechecker env from @ms_hspp_opts@.  Summarisation keeps the
+-- scratch env, so every summary location -- hence every write --
+-- stays in scratch and the driver alone publishes; no user flag,
+-- outside-root guard or @--make@ machinery changes.  No finder
+-- lookup for the imported module has run yet on this lane (no
+-- downsweep), so no stale cache entry can shadow the lookup.
+compileBootOnlyRoots :: CaptureMode -> Maybe FilePath -> [FilePath] -> G.Ghc (Maybe [ModSummary])
+compileBootOnlyRoots mode userHiDir sources = case mode of
+  NoLinkWithGraph _ bareBootRoots _
+    | null bareBootRoots -> pure Nothing
+    | otherwise -> do
+        rootIds <- liftIO (mapM canonicalizePath bareBootRoots)
+        srcIds <- liftIO (mapM canonicalizePath sources)
+        if all (`elem` rootIds) srcIds
+          then do
+            env <- getSession
+            let oneShotDflags df = df { ghcMode = OneShot, hiDir = userHiDir }
+                quietEnv = hscSetFlags (oneShotDflags (hsc_dflags env))
+                  env { hsc_hooks = (hsc_hooks env) { stgToCmmHook = Nothing } }
+            scratchSummaries <- mapM (summariseOneBoot env) sources
+            let summaries = [ ms { ms_hspp_opts = oneShotDflags (ms_hspp_opts ms) }
+                            | ms <- scratchSummaries ]
+            let total = length summaries
+            flip mapM_ (zip [(1 :: Int) ..] summaries) $ \(idx, ms) -> do
+              _hmi <- liftIO (compileOne' Nothing quietEnv ms idx total Nothing
+                                emptyHomeModInfoLinkable)
+              pure ()
+            pure (Just summaries)
+          else pure Nothing
+  _ -> pure Nothing
+  where
+    summariseOneBoot env src = do
+      r <- liftIO (summariseFile env (hsc_home_unit env) Map.empty src Nothing Nothing)
+      case r of
+        Left errs -> throwErrors (GhcDriverMessage <$> errs)
+        Right ms
+          | ms_hsc_src ms == HsBootFile -> pure ms
+          | otherwise -> liftIO (ioError (userError
+              ("capture: bare boot-only root is not a .hs-boot file: " ++ src)))
 
 -- An isolated --make boot summary can legitimately have no interface.
 -- Only that case can be skipped. Propagate other I/O errors and interrupts.

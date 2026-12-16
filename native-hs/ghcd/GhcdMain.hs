@@ -5674,10 +5674,18 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
         writeIORef reported $ Just $ case prev of
           Nothing -> Right (paths, rows, boots)
           Just _ -> Left "make: module graph reported more than once (fail closed)"
-  let rootCfg = cfg { ccIncludeDirs = map (offsetByWorkingDir wd) searchDirs
-                    , ccFrontendFlags = stripWorkingDirFlags (ccFrontendFlags cfg) }
   let bareBootRoots = [p | p <- actualRoots, isBootInput p,
                            not (ccExplicitMake cfg)]
+      -- See Note [Pinned one-shot lookup for boot SOURCE imports].
+      -- The driver consumes -hidir for publication. The one-shot finder
+      -- needs the same directory to read a preceding invocation's
+      -- .hi-boot. The capture still writes its own files in scratch.
+      lookupFlags = case ccHiDir cfg of
+        Just dir | bareBootRoots == actualRoots -> ["-hidir", dir]
+        _ -> []
+      rootCfg = cfg { ccIncludeDirs = map (offsetByWorkingDir wd) searchDirs
+                    , ccFrontendFlags = stripWorkingDirFlags (ccFrontendFlags cfg)
+                                        ++ lookupFlags }
   modules <- capturePinnedSources (NoLinkWithGraph (ccObjDir cfg) bareBootRoots report)
                cliCaptureAbort rootCfg actualRoots >>= eitherOrRefuse
   got <- readIORef reported
