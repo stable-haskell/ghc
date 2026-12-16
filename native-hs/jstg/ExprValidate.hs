@@ -16,7 +16,10 @@
 -- * R-BINDER (schema @$defs\/binder@): a closure @args@ element is a
 --   closed @id@\/@reps@ pair whose @id@ is a local binding.
 -- * R-LIT (schema @$defs\/lit@): the eight closed literal forms with
---   their @l@ const, enum, and pattern discipline.
+--   their @l@ const, enum, and pattern discipline, plus the signed\/
+--   unsigned bit-width bounds for @number@ values and the code-point
+--   bound for @char@ values (the protected V7.2 ranges, mirrored from
+--   'LiteralValidate'); duplicate object keys fail closed.
 -- * R-ARG (schema @$defs\/arg@): exactly one of @var@ (R-IDENT) or
 --   @lit@ (R-LIT).
 -- * R-OP (schema @$defs\/op@, @$defs\/conv@, @$defs\/safety@): the four
@@ -45,12 +48,18 @@ module ExprValidate
   ) where
 
 import Jstg.Json (JVal (..))
-import Validate (Verdict (..))
+import Validate (Verdict (..), hasDuplicateKeys)
 
 -- | Closed-object key discipline (schema @additionalProperties: false@
 -- plus @required@): every required key present, no other key admitted.
+-- Duplicate object keys are refused first (fail closed, as in the
+-- sibling Binder\/Scope\/Literal slices): a repeated key would make
+-- 'lookup'-based dispatch ambiguous.
 closedKeys :: [String] -> [String] -> [(String, JVal)] -> Either String ()
 closedKeys required optional kvs = do
+  if hasDuplicateKeys (map fst kvs)
+    then Left "duplicate object keys"
+    else Right ()
   let names = map fst kvs
   mapM_ (requireName names) required
   case filter (`notElem` (required ++ optional)) names of
@@ -88,7 +97,8 @@ checkEnum msg _ _ = Left msg
 -- | Schema @$defs\/nat@ (@integer@, 0..2147483647) over raw JSON
 -- number text: canonical digits only, so @1.0@\/@1e2@\/@-0@ fail.
 checkNat :: JVal -> Either String ()
-checkNat (JNum raw) | isNatText raw && natValue raw <= 2147483647 = Right ()
+checkNat (JNum raw)
+  | isNatText raw && length raw <= 10 && natValue raw <= 2147483647 = Right ()
 checkNat _ = Left "expected a nat (integer 0..2147483647)"
 
 isNatText :: String -> Bool
@@ -315,6 +325,51 @@ validCharValue "0" = True
 validCharValue (c : cs) = c >= '1' && c <= '9' && all (`elem` "0123456789") cs
 validCharValue _ = False
 
+-- | Signed\/unsigned bit-width bounds for @number@ literals, mirroring
+-- the protected V7.2 @RANGES@ table (see 'LiteralValidate'): @signed n@
+-- is @[-2^n, 2^n-1]@ on the 64-bit machine model, @unsigned n@ is
+-- @[0, 2^n-1]@. @bignat@ is unbounded. Grammar is checked separately
+-- before this runs, so conversion here is total on canonical digits.
+litRanges :: [(String, (Integer, Integer))]
+litRanges = [("int", signed 63), ("int64", signed 63), ("int8", signed 7),
+             ("int16", signed 15), ("int32", signed 31), ("word", unsigned 64),
+             ("word64", unsigned 64), ("word8", unsigned 8),
+             ("word16", unsigned 16), ("word32", unsigned 32)]
+  where
+    signed, unsigned :: Int -> (Integer, Integer)
+    signed n = (negate (2 ^ n), 2 ^ n - 1)
+    unsigned n = (0, 2 ^ n - 1)
+
+decimalValue :: String -> Maybe Integer
+decimalValue ('-' : ds) = negate <$> decimalValue ds
+decimalValue ds
+  | not (null ds) && all (`elem` "0123456789") ds =
+      Just (strictLeft (\acc d -> acc * 10 + toInteger (fromEnum d - fromEnum '0')) 0 ds)
+  | otherwise = Nothing
+
+-- | Range-check a grammar-valid @number@ value against its type width.
+-- More than 20 digits (sign excluded) exceeds every non-bignat width
+-- and is refused before conversion, keeping the conversion bounded.
+checkNumberRange :: String -> String -> Either String ()
+checkNumberRange "bignat" _ = Right ()
+checkNumberRange ty val =
+  case lookup ty litRanges of
+    Nothing -> Right ()
+    Just (lo, hi)
+      | length (dropWhile (== '-') val) > 20 -> Left "number value out of range for type"
+      | inRange -> Right ()
+      | otherwise -> Left "number value out of range for type"
+      where
+        inRange = maybe False (\n -> n >= lo && n <= hi) (decimalValue val)
+
+-- | Char values are Unicode code points: at most 7 digits and at most
+-- @0x10FFFF@ (surrogates admitted, as in the protected reference).
+checkCharRange :: String -> Either String ()
+checkCharRange val
+  | length val > 7 = Left "char value is not a code point"
+  | maybe False (<= 0x10ffff) (decimalValue val) = Right ()
+  | otherwise = Left "char value is not a code point"
+
 -- Note [B3 JSTG Frontend Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- Length-plus-content probes ('checkBits', 'checkHex') used to walk
@@ -363,10 +418,18 @@ litErr kvs =
     Just (JStr "number") -> do
       closedKeys ["l", "type", "value"] [] kvs
       getKey "type" kvs >>= checkEnum "unknown number type" litNumberTypes
-      getKey "value" kvs >>= checkNumberValue
+      ty <- getKey "type" kvs
+      val <- getKey "value" kvs
+      checkNumberValue val
+      case (ty, val) of
+        (JStr t, JStr v) -> checkNumberRange t v
+        _ -> Left "number type/value is not a string"
     Just (JStr "char") -> do
       closedKeys ["l", "value"] [] kvs
       getKey "value" kvs >>= checkCharValue
+      case getKey "value" kvs of
+        Right (JStr v) -> checkCharRange v
+        _ -> Left "char value is not a string"
     Just (JStr "string") -> do
       closedKeys ["bytes", "l"] [] kvs
       getKey "bytes" kvs >>= checkHex
