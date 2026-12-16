@@ -436,6 +436,14 @@ public final class PosixDlOps {
     }
     requireProfile("dlsym");
 
+    if (symbol == null || (symbol.profile() == Addr.Profile.PURE && symbol.token == 0L)) {
+      // C dlsym(handle, NULL) answers NULL with dlerror text, like any
+      // other failed lookup — an ordinary failure, never a fault.
+      callDlerrorQuietly();
+      captureText(fiber, "dlsym: NULL symbol refused");
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return Addr.nullAddr();
+    }
     String name = decodeGuestCString(symbol, "dlsym", "symbol");
     if (!isApprovedSymbol(name)) {
       callDlerrorQuietly();

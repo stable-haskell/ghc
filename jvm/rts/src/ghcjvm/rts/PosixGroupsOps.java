@@ -120,6 +120,14 @@ public final class PosixGroupsOps {
         DeviceErrno.set(captured != 0 ? captured : DeviceErrno.EINVAL);
         return -1;
       }
+      if (rc < 0 || (size > 0 && rc > size)) {
+        // POSIX kernel contract: with a buffered call the success
+        // count is in [0, size] (a short buffer is -1/EINVAL, never
+        // a count above the caller's size). The size==0 sizing call
+        // legitimately answers the full group count, above zero.
+        DeviceErrno.set(DeviceErrno.EINVAL);
+        return -1;
+      }
       return rc;
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
