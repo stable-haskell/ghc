@@ -4419,6 +4419,28 @@ def compile_arguments(argv: list[str],
         raise AdapterError(
             'C dialect option is not dropped for a command that requests C '
             'compilation; this target does not invoke a C compiler')
+    # Note [Adapter plain one-shot implicit link (production lane)]:
+    # upstream perf/size pre_cmd recipes run a plain
+    # ``ghc ./file.hs -v0 -fforce-recomp`` (no --make, no -o, no -c)
+    # and expect the implicit executable named from the graph's main
+    # source. On the production lane only, exactly one plain .hs
+    # source with no retained exclusion re-homes onto the approved
+    # --make auto graph below (forwarded '--make' at the head): the
+    # publisher links when the graph root is Main and publishes
+    # per-root no-link artifacts when it is not. The adapter guesses
+    # no output name and inspects no source. Every other lane keeps
+    # the initial-profile refusal unchanged.
+    plain_implicit = production_lane and not make_seen \
+        and not compile_only and not fno_code_seen and not backpack_seen \
+        and not unit_at_seen and not no_hs_main_seen \
+        and not checked_c_seen and output is None \
+        and len(sources) == 1 and sources[0].endswith('.hs') \
+        and "-no-link" not in forwarded \
+        and "-fwrite-interface" not in forwarded \
+        and not any(tok == '-main-is' or tok.startswith('-main-is=')
+                    or tok == '-this-unit-id'
+                    or tok.startswith('-this-unit-id=')
+                    for tok in forwarded)
     if backpack_seen:
         # See Note [W294 native-target Backpack shape]: the gated
         # lane is complete only with its matching ``-outputdir``
@@ -4469,8 +4491,15 @@ def compile_arguments(argv: list[str],
         # inside the ``-unit @<file>`` units; the frontend owns the
         # genuine diagnostic for a missing unit target.
         pass
+    elif plain_implicit:
+        # See Note [Adapter plain one-shot implicit link (production
+        # lane)]: the single plain .hs implicit link rides the
+        # --make auto lane; no output is synthesized here.
+        pass
     elif len(sources) != 1 or output is None:
         raise AdapterError('initial link profile needs exactly one .hs source and explicit -o output')
+    if plain_implicit:
+        forwarded.insert(0, '--make')
     if deferred_trust_error is not None:
         raise AdapterError(deferred_trust_error)
     if object_code_seen and fno_code_seen:
@@ -4479,8 +4508,8 @@ def compile_arguments(argv: list[str],
         # either order (NativeSession validateNoCodeArgs contract).
         raise AdapterError('-fobject-code conflicts with -fno-code '
                            '(typecheck-only lane; no JVM interpreter lane)')
-    auto_make = make_seen and not compile_only and not fno_code_seen \
-        and output is None and not no_hs_main_seen \
+    auto_make = (make_seen or plain_implicit) and not compile_only \
+        and not fno_code_seen and output is None and not no_hs_main_seen \
         and "-no-link" not in forwarded
     if object_code_seen and (compile_only or backpack_seen
                              or (output is None and not auto_make)):
