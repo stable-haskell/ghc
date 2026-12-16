@@ -128,21 +128,24 @@ gateAutomaticBoot ctx docs
         [ "boot native gate cap " ++ show cap
             ++ " outside 0..16777216; refusing before any document"
         ]
-  | otherwise = case go docs of
+  | otherwise = case go [] docs of
       Right () ->
         BootNativeValidated ctx [(nativeDocPath doc, nativeDocDigest doc) | doc <- docs]
       Left reason -> BootNativeRefused [reason]
   where
     cap = nativeContextCap ctx
     schema = nativeContextSchema ctx
-    go [] = Right ()
-    go (doc : rest)
+    go _seen [] = Right ()
+    go seen (doc : rest)
       | toInteger (byteCount (nativeDocSnapshot doc)) > cap =
           Left ("boot native snapshot for " ++ nativeDocPath doc
             ++ " exceeds bound cap " ++ show cap ++ "; refusing")
+      | nativeDocPath doc `elem` seen =
+          Left (renderBootFailure (BootSemantic (nativeDocPath doc) "duplicate"
+            "boot document path duplicated in one validation batch; refusing"))
       | otherwise = case validateBootTexts schema [(nativeDocPath doc, decodedText (nativeDocSnapshot doc))] of
           Left failure -> Left (renderBootFailure failure)
-          Right () -> go rest
+          Right () -> go (nativeDocPath doc : seen) rest
 
 -- | Connected caller entry: one bounded strict-UTF8 read per document in
 -- index order, each digest computed over the captured snapshot bytes
@@ -179,6 +182,7 @@ gateAutomaticBootFiles hashBytes ctx entries
             Left why -> return (BootNativeRefused ["boot native input refusal for " ++ path ++ ": snapshot digest refused: " ++ why])
             Right actual
               | actual /= digest -> return (BootNativeRefused ["boot native input refusal for " ++ path ++ ": snapshot digest mismatch; refusing substitution"])
+              | path `elem` map fst acc -> return (BootNativeRefused [renderBootFailure (BootSemantic path "duplicate" "boot document path duplicated in one validation batch; refusing")])
               | otherwise -> case validateBootTexts schema [(path, decodedText snapshot)] of
                   Left failure -> return (BootNativeRefused [renderBootFailure failure])
                   Right () -> go ((path, digest) : acc) rest
@@ -189,17 +193,32 @@ gateAutomaticBootFiles hashBytes ctx entries
 -- either: an empty dependency snapshot list or an empty binding list on
 -- either side refuses even when both sides agree, because a stamp that
 -- binds zero snapshots or zero documents proves nothing about the
--- current install tree. The parser and the minter already refuse such
--- stamps at rest; this closes the same hole for in-memory receipts.
+-- current install tree. Duplicated dependency snapshots or binding
+-- paths likewise refuse even on exact agreement. The parser and the
+-- minter already refuse such stamps at rest; this closes the same hole
+-- for in-memory receipts.
 checkBootReuse :: BootNativeReceipt -> BootNativeContext -> [(FilePath, String)] -> Bool
 checkBootReuse (BootNativeValidated context bindings) current currentBindings =
   not (null (nativeContextDependencies context))
     && not (null (nativeContextDependencies current))
     && not (null bindings)
     && not (null currentBindings)
+    && not (hasDuplicates (nativeContextDependencies context))
+    && not (hasDuplicates (map fst bindings))
     && context == current
     && bindings == currentBindings
 checkBootReuse (BootNativeRefused _) _ _ = False
+
+-- | Duplicate probe over an ordered stamp list (dependency snapshots or
+-- binding paths): a duplicated entry proves a partial or hand-built
+-- stamp, so reuse refuses even when both sides carry the same duplicate.
+hasDuplicates :: Eq a => [a] -> Bool
+hasDuplicates = go []
+  where
+    go _ [] = False
+    go seen (item : rest)
+      | item `elem` seen = True
+      | otherwise = go (item : seen) rest
 
 -- | Threading shape for the driver gate: validated bindings out, or the
 -- refusal reason the caller reports (the 'JarBootJava' line).

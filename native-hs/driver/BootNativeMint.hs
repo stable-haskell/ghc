@@ -92,17 +92,27 @@ parseArgs :: [String] -> Either String MintOpts
 parseArgs argv = go defaultMintOpts argv >>= check
   where
     go opts [] = Right opts
-    go opts ("--home" : value : rest) = go (opts { moHome = Just value }) rest
-    go opts ("--java" : value : rest) = go (opts { moJava = Just value }) rest
-    go opts ("--supervisor" : value : rest) = go (opts { moSupervisor = Just value }) rest
-    go opts ("--sha256sum" : value : rest) = go (opts { moSha256sum = Just value }) rest
-    go opts ("--out" : value : rest) = go (opts { moOut = Just value }) rest
+    go opts ("--home" : value : rest) = case moHome opts of
+      Just _ -> Left "duplicate flag: --home"
+      Nothing -> go (opts { moHome = Just value }) rest
+    go opts ("--java" : value : rest) = case moJava opts of
+      Just _ -> Left "duplicate flag: --java"
+      Nothing -> go (opts { moJava = Just value }) rest
+    go opts ("--supervisor" : value : rest) = case moSupervisor opts of
+      Just _ -> Left "duplicate flag: --supervisor"
+      Nothing -> go (opts { moSupervisor = Just value }) rest
+    go opts ("--sha256sum" : value : rest) = case moSha256sum opts of
+      Just _ -> Left "duplicate flag: --sha256sum"
+      Nothing -> go (opts { moSha256sum = Just value }) rest
+    go opts ("--out" : value : rest) = case moOut opts of
+      Just _ -> Left "duplicate flag: --out"
+      Nothing -> go (opts { moOut = Just value }) rest
     go opts ("--timeout" : raw : rest) = case reads raw of
-      [(value, "")] | value > 0 -> go (opts { moTimeout = value }) rest
-      _ -> Left ("--timeout must be a positive number (got " ++ raw ++ ")")
+      [(value, "")] | value > 0 && not (isInfinite value) && not (isNaN value) -> go (opts { moTimeout = value }) rest
+      _ -> Left ("--timeout must be a positive finite number (got " ++ raw ++ ")")
     go opts ("--cpu" : raw : rest) = case reads raw of
-      [(value, "")] | value > 0 -> go (opts { moCpu = value }) rest
-      _ -> Left ("--cpu must be a positive number (got " ++ raw ++ ")")
+      [(value, "")] | value > 0 && not (isInfinite value) && not (isNaN value) -> go (opts { moCpu = value }) rest
+      _ -> Left ("--cpu must be a positive finite number (got " ++ raw ++ ")")
     go _ (flag : _) = Left ("unknown or unpaired flag: " ++ flag)
     check opts = case opts of
       MintOpts (Just _) (Just _) (Just _) (Just _) (Just _) _ _ -> Right opts
