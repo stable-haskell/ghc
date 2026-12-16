@@ -204,7 +204,8 @@ executable ghcd
   if impl(ghc >= 9.14)
     build-depends:    ghc-boot-th
     other-modules:
-        GHC.Driver.MstgCapture
+        GHC.Driver.BackpackCapture
+      , GHC.Driver.MstgCapture
       , GHC.Driver.NativeSession
       , StgToMstg
       , GhcJvm.Frontend.Driver
@@ -375,7 +376,8 @@ executable ghc
   if impl(ghc >= 9.14)
     build-depends:    ghc-boot-th
     other-modules:
-        GHC.Driver.MstgCapture
+        GHC.Driver.BackpackCapture
+      , GHC.Driver.MstgCapture
       , GHC.Driver.NativeSession
       , StgToMstg
       , GhcJvm.Frontend.Driver

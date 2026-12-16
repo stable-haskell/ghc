@@ -19,7 +19,7 @@
 -- upstream @ghc --make@ does.
 --
 -- See Note [NativeSession mode dispatch].
-module GHC.Driver.NativeSession (nativeSession, noCodeSession, nativeBackpackTypecheck, backpackCliExtensionFlag) where
+module GHC.Driver.NativeSession (nativeSession, noCodeSession, nativeBackpackTypecheck, nativeBackpackCompile, backpackCliExtensionFlag) where
 
 import Control.Exception (IOException, SomeException, fromException, throwIO, try)
 import Control.Monad.IO.Class (liftIO)
@@ -35,9 +35,9 @@ import GHC.Settings (ToolSettings (..))
 import qualified GHC as G
 -- The home GHC.Driver.Backend is the target registry. DynFlags
 -- needs the Backend value from the linked compiler library.
-import "ghc" GHC.Driver.Backend (noBackend)
+import "ghc" GHC.Driver.Backend (noBackend, backendSupportsInterfaceWriting)
 import GHC.Driver.DynFlags (DynFlags (..), GhcLink (..), GhcMode (..), Language (..), gopt, languageExtensions)
-import GHC.Driver.Env (hsc_logger)
+import GHC.Driver.Env (hsc_logger, hsc_units)
 import GHC.Driver.Make (LoadHowMuch (..), load)
 import GHC.Driver.MakeFile (doMkDependHS)
 import GHC.Driver.Monad (getSession)
@@ -45,6 +45,9 @@ import GHC.Driver.Phases (StopPhase (..))
 import GHC.Driver.Session (parseDynamicFilePragma)
 import GHC.Driver.Session.Units (initMake)
 import GHC.Driver.Backpack (doBackpack)
+import GHC.Driver.BackpackCapture (BackpackCapture, newBackpackCapture, installBackpackCapture, finishBackpackCapture, recordBackpackUnitKinds)
+import GHC.Unit.State (listUnitInfo, unitId, unitIsIndefinite)
+import MstgAst (MstgModule)
 import GHC.Driver.Config.Parser (initParserOpts, supportedLanguagePragmas)
 import GHC.Driver.Pipeline (oneShot)
 import GHC.Parser.Header (getOptionsFromFile)
@@ -216,6 +219,163 @@ shapeBackpackArgs ("--backpack" : recipe : rest)
     pairs _ = []
 shapeBackpackArgs _ =
   Left "want: --backpack <stem>.bkp -fno-code -outputdir <stem>.out ..."
+
+
+-- Note [Backpack concrete compile door]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The typecheck-only door above forces @noBackend@, so pinned
+-- 'doBackpack' elaborates concrete units through its @CompSession@
+-- and @ExeSession@ paths with code generation disabled: no STG is
+-- ever produced and no object exists. This door is the concrete
+-- counterpart: the same structural and effective-session gates,
+-- but @-fno-code@ is refused, the parsed (real) backend stands,
+-- @Opt_ForceRecomp@ defeats upsweep skipping of stale outputs,
+-- link stays @NoLink@ (no native link is ever attempted), and
+-- 'GHC.Driver.BackpackCapture.installBackpackCapture' records the
+-- post-unarisation STG of every concrete/elaborated unit the
+-- pinned graph compiles. Indefinite TcSession units still write
+-- only interfaces, exactly as upstream. The result is the captured
+-- @[(unit, module)]@ MSTG, sorted, fail-closed on hook failure,
+-- duplicate capture or an empty capture -- except a genuinely
+-- indefinite-only run, whose empty capture is accepted only on
+-- pinned @addUnit@ registration evidence (Note [Backpack
+-- indefinite-only capture] in GHC.Driver.BackpackCapture) and
+-- publishes nothing. Success therefore means real compilation
+-- (or genuine indefinite-only typechecking) happened, never a
+-- guessed progress line.
+--
+-- The shaped @-o@ is compared against 'outputFile_' -- the field
+-- pinned @parseDynamicFlags@ sets for @-o@
+-- (@sepArg (setOutputFile . Just)@) -- never 'dynOutputFile_',
+-- which is @-dyno@'s field and must stay 'Nothing'. Both output
+-- fields are cleared in the forced session before nested
+-- elaboration: pinned @withBkpSession@ inherits 'outputFile_' /
+-- 'dynOutputFile_' into its @ExeSession@, and this lane must
+-- never let the pinned graph link or write to the user's @-o@
+-- name (GhcdMain publishes the packaged jar there itself).
+-- See Note [Backpack concrete STG capture]
+-- (GHC.Driver.BackpackCapture).
+nativeBackpackCompile :: FilePath -> [String] -> IO (Either String [((String, String), MstgModule)])
+nativeBackpackCompile libdir args
+  | null libdir = failWith "empty libdir"
+  | otherwise = case shapeBackpackCompileArgs args of
+      Left why -> failWith why
+      Right (recipe, rest, _mOut) -> do
+        store <- newBackpackCapture
+        r <- try (G.runGhc (Just libdir) (backpackCompileSession store recipe rest))
+          :: IO (Either SomeException ())
+        case r of
+          Left e -> case fromException e :: Maybe ExitCode of
+            Just code -> throwIO code
+            Nothing -> case fromException e :: Maybe IOException of
+              Just ioe -> throwIO ioe
+              Nothing -> failWith (show e)
+          Right () -> finishBackpackCapture store
+  where
+    failWith msg = ioError (userError ("nativeBackpackCompile: " ++ msg))
+
+-- | Structural gate for the concrete door: head token, one bare
+-- recipe, no @-fno-code@, no backend/mode selector, exactly one
+-- @-outputdir <stem>.out@ pair, at most one bare @-o <out>@ pair.
+shapeBackpackCompileArgs :: [String] -> Either String (FilePath, [String], Maybe FilePath)
+shapeBackpackCompileArgs ("--backpack" : recipe : rest)
+  | not (validBkpRecipe recipe) =
+      Left ("--backpack needs one bare <stem>.bkp recipe: " ++ recipe)
+  | "-fno-code" `elem` rest =
+      Left "compile lane refuses -fno-code (concrete units compile for real; use the typecheck door for -fno-code)"
+  | (bad : _) <- filter (`elem` forbidden) rest =
+      Left ("compile lane refuses " ++ bad)
+  | otherwise = case (pairs "-outputdir" rest, pairs "-o" rest) of
+      ([[v]], []) | v == stem ++ ".out" -> Right (recipe, rest, Nothing)
+      ([[v]], [[o]]) | v == stem ++ ".out", validBareOut o -> Right (recipe, rest, Just o)
+      _ -> Left "want exactly one -outputdir <stem>.out and at most one -o <bare-out>"
+  where
+    stem = take (length recipe - 4) recipe
+    forbidden = ["-fobject-code", "-fbyte-code", "-fasm", "-fllvm"
+                , "-fcmm-code", "-fcode", "-S", "-E"]
+    validBareOut o = not (null o) && '/' `notElem` o && '\\' `notElem` o
+                     && not ("-" `isPrefixOf` o) && o /= "." && o /= ".."
+                     && o /= recipe && o /= stem ++ ".out"
+                     && not (".bkp" `isSuffixOf` o)
+    pairs flag (t : v : ts) | t == flag = [v] : pairs flag ts
+    pairs flag (_ : ts) = pairs flag ts
+    pairs _ _ = []
+shapeBackpackCompileArgs _ =
+  Left "want: --backpack <stem>.bkp [-o <out>] -outputdir <stem>.out ..."
+
+backpackCompileSession :: BackpackCapture -> FilePath -> [String] -> G.Ghc ()
+backpackCompileSession store recipe rest = do
+  env0 <- getSession
+  df0 <- G.getSessionDynFlags
+  (df1, files, _warns) <- G.parseDynamicFlags (hsc_logger env0)
+                           (df0 { verbosity = 1
+                                , generalFlags =
+                                    EnumSet.insert Opt_WriteInterface (generalFlags df0) })
+                           (map noLoc (recipe : rest))
+  let (df3, sources, objects) = G.parseTargetFiles df1 (map unLoc files)
+      shapedOut = case outValues rest of
+                    [v] -> Just v
+                    [] -> Nothing
+                    _ -> Just ""
+  when (map fst sources /= [recipe] || not (null objects)
+        || outputFile_ df3 /= shapedOut
+        || dynOutputFile_ df3 /= Nothing) $
+    liftIO (failBkp "want exactly the one .bkp recipe and the shaped -o output (no -dyno)")
+  unless (backendSupportsInterfaceWriting (backend df3)) $
+    liftIO (failBkp "compile lane needs a real backend (refuses -fno-code/noBackend session)")
+  case backpackEffectiveDefects df0 df3 of
+    (d : _) -> liftIO (failBkp ("refuses execution-capable effective "
+                                ++ "Backpack session: " ++ d))
+    [] -> pure ()
+  let dfForced = df3 { ghcMode = CompManager
+                     , backend = backend df3
+                     , ghcLink = NoLink
+                     , outputFile_ = Nothing
+                     , dynOutputFile_ = Nothing
+                     , generalFlags = EnumSet.insert Opt_ForceRecomp (generalFlags df3) }
+  _ <- G.setSessionDynFlags dfForced
+  liftIO $ initUniqSupply (initialUnique df3) (uniqueIncrement df3)
+  G.handleSourceError
+    (\e -> G.printException e >> liftIO (throwIO (ExitFailure 1)))
+    (do
+      (_pw, srcOpts) <- liftIO $ getOptionsFromFile (initParserOpts df3)
+                          (supportedLanguagePragmas df3) recipe
+      unless (backpackPragmaOptionsAllowed (map unLoc srcOpts)) $
+        liftIO (failBkp "refuses flag-bearing pragmas in the .bkp recipe")
+      (dfEff, unhandled, _hw) <-
+        parseDynamicFilePragma (hsc_logger env0) dfForced srcOpts
+      unless (null unhandled) $
+        liftIO (failBkp "refuses flag-bearing pragmas in the .bkp recipe")
+      case backpackEffectiveDefects df0 dfEff of
+        (d : _) -> liftIO (failBkp ("refuses execution-capable effective "
+                                    ++ "Backpack session: " ++ d))
+        [] -> pure ()
+      unless (gopt Opt_WriteInterface dfEff) $
+        liftIO (failBkp "compile lane refuses -fno-write-interface (indefinite units must write interfaces for instantiation)")
+      installBackpackCapture (backpackOptArg rest) store
+      initializeSessionPlugins
+      -- Snapshot registered unit ids before elaboration; pinned
+      -- doBackpack registers each built unit via addUnit after its
+      -- session completes, so the post-run diff is exactly this
+      -- run's units with their unitIsIndefinite flags. See Note
+      -- [Backpack indefinite-only capture].
+      envBefore <- getSession
+      let beforeIds = map unitId (listUnitInfo (hsc_units envBefore))
+      doBackpack [recipe]
+      envAfter <- getSession
+      liftIO $ recordBackpackUnitKinds store
+        [ unitIsIndefinite info
+        | info <- listUnitInfo (hsc_units envAfter)
+        , unitId info `notElem` beforeIds ])
+  where
+    failBkp msg = ioError (userError ("nativeBackpackCompile: " ++ msg))
+    outValues (a : b : ts) | a == "-o" = b : outValues ts
+    outValues (_ : ts) = outValues ts
+    outValues [] = []
+    backpackOptArg rs = case reverse [a | a <- rs, a `elem` ["-O", "-O0", "-O1", "-O2"]] of
+                          ("-O" : _) -> "-O1"
+                          (a : _) -> a
+                          [] -> "-O0"
 
 validBkpRecipe :: String -> Bool
 validBkpRecipe recipe

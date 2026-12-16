@@ -3,7 +3,7 @@
 -- | Triad check for 'GHC.Driver.NativeSession.nativeSession' (Goal 0037
 -- stage1-to-stage2 self-host door).  Standalone (no Cabal):
 --
--- > ghc -O0 -Wall -Werror -package ghc -o NativeSessionCheck NativeSessionCheck.hs
+-- > ghc -O0 -Wall -Werror -package ghc -i. -inative-hs/ghcd -inative-hs/mstg -o NativeSessionCheck NativeSessionCheck.hs
 -- > GHC_JVM_GHC_LIBDIR=<pinned libdir> ./NativeSessionCheck libdir fresh-directory
 --
 -- (+) real -c / -dynamic-too / -M / object-link / --make-link native
@@ -33,7 +33,8 @@ import System.FilePath ((</>))
 import System.IO (hPutStrLn, stderr)
 import System.Process (readProcess)
 
-import GHC.Driver.NativeSession (nativeSession, nativeBackpackTypecheck)
+import GHC.Driver.NativeSession (nativeSession, nativeBackpackCompile, nativeBackpackTypecheck)
+import GHC.Driver.BackpackCapture (finishBackpackCapture, formatBackpackCaptureFailures, newBackpackCapture, recordBackpackUnitKinds)
 
 must :: String -> Bool -> IO ()
 must label ok = unless ok $ do
@@ -216,6 +217,178 @@ main = do
               else pure []
   must "bkpAtOff no .o" (not (any (".o" `isSuffixOf`) atObjs))
   putStrLn "PASS - backpack @args -fno-write-interface"
+
+  -- Backpack concrete triad (bkp01 shape): the concrete door
+  -- compiles real units through pinned doBackpack and returns
+  -- captured STG; indefinite units still typecheck to .hi only.
+  -- Regression: pre-fix this shape was forced through -fno-code and
+  -- captured nothing, and a shaped -o died on the dynamic-output
+  -- gate. (+): captured H/A, no .o anywhere, shaped -o accepted.
+  -- (-): -fno-code, -fno-write-interface, and a type error in a
+  -- concrete unit all fail closed on the concrete door.
+  let bkpBadText = unlines
+        [ "unit h where"
+        , "    module H where"
+        , "        data T = T"
+        , "        x :: Int"
+        , "        x = True"
+        , ""
+        ]
+  mapM_ (\\d -> createDirectoryIfMissing True (root </> d))
+        ["bkpCompile", "bkpCompileNeg", "bkpCompileBad", "bkpCompileRun", "bkpCompileAtOff", "bkpCompileInnerTH", "bkpIndef", "bkpCompileDyn"]
+  -- (+) capture-failure report names every failed module, sorted
+  -- by (unit, module) -- regression: pre-fix only the last-recorded
+  -- failure (the prepend head) was ever reported. The hook itself
+  -- now throws this report, aborting pinned elaboration (see
+  -- Note [Backpack capture failure aborts elaboration]).
+  must "capture failure text names every module sorted"
+    (formatBackpackCaptureFailures [(("zunit", "B"), ["e2"]), (("aunit", "A"), ["e1"])]
+     == "backpack capture: module failures: aunit/A: e1; zunit/B: e2")
+  putStrLn "PASS + backpack capture failures all reported sorted"
+  write (root </> "bkpCompile/mini.bkp") bkpText
+  withCurrentDirectory (root </> "bkpCompile") $ do
+    r <- nativeBackpackCompile libdir
+           ["--backpack", "mini.bkp", "-outputdir", "mini.out"]
+    case r of
+      Left why -> do hPutStrLn stderr ("FAIL bkpCompile: " ++ why); exitFailure
+      Right captured -> do
+        must "bkpCompile captured non-empty" (not (null captured))
+        must "bkpCompile captured H" (any (\\((_, m), _) -> m == "H") captured)
+        must "bkpCompile captured A" (any (\\((_, m), _) -> m == "A") captured)
+  compileObjs <- listFilesRecursive (root </> "bkpCompile/mini.out")
+  must "bkpCompile no .o" (not (any (".o" `isSuffixOf`) compileObjs))
+  putStrLn "PASS + backpack concrete capture (bkpCompile captured)"
+  write (root </> "bkpCompileNeg/mini.bkp") bkpText
+  mustThrow "backpack compile refuses -fno-code" $
+    withCurrentDirectory (root </> "bkpCompileNeg") $ do
+      _ <- nativeBackpackCompile libdir
+             ["--backpack", "mini.bkp", "-fno-code", "-outputdir", "mini.out"]
+      pure ()
+  putStrLn "PASS - backpack compile refuses -fno-code"
+  write (root </> "bkpCompileBad/mini.bkp") bkpBadText
+  mustThrow "backpack compile type error" $
+    withCurrentDirectory (root </> "bkpCompileBad") $ do
+      _ <- nativeBackpackCompile libdir
+             ["--backpack", "mini.bkp", "-outputdir", "mini.out"]
+      pure ()
+  putStrLn "PASS - backpack compile type error fails closed"
+  -- Regression: a shaped bare -o must reach capture; pre-fix the
+  -- session refused any dynOutputFile before doBackpack ran.
+  write (root </> "bkpCompileRun/mini.bkp") bkpText
+  withCurrentDirectory (root </> "bkpCompileRun") $ do
+    r <- nativeBackpackCompile libdir
+           ["--backpack", "mini.bkp", "-o", "mini", "-outputdir", "mini.out"]
+    case r of
+      Left why -> do hPutStrLn stderr ("FAIL bkpCompileRun: " ++ why); exitFailure
+      Right captured ->
+        must "bkpCompileRun captured H" (any (\\((_, m), _) -> m == "H") captured)
+  runObjs <- listFilesRecursive (root </> "bkpCompileRun/mini.out")
+  must "bkpCompileRun no .o" (not (any (".o" `isSuffixOf`) runObjs))
+  -- The session must not write the user's -o name itself (nested
+  -- elaboration has outputFile_ cleared); GhcdMain publishes there.
+  must "bkpCompileRun no output file" . not
+    =<< doesFileExist (root </> "bkpCompileRun/mini")
+  putStrLn "PASS regression backpack compile shaped -o captured"
+  write (root </> "bkpCompileAtOff/mini.bkp") bkpText
+  mustThrow "backpack compile refuses -fno-write-interface" $
+    withCurrentDirectory (root </> "bkpCompileAtOff") $ do
+      _ <- nativeBackpackCompile libdir
+             ["--backpack", "mini.bkp", "-fno-write-interface", "-outputdir", "mini.out"]
+      pure ()
+  putStrLn "PASS - backpack compile refuses -fno-write-interface"
+  -- (-) F2 validation leg (concrete lane): an inner LANGUAGE
+  -- TemplateHaskell pragma plus a term splice inside an inline
+  -- module must refuse fail-closed. Validated against pinned
+  -- hsModuleToModSummary (ms_hspp_opts = dflags, pre-parsed
+  -- inline module, no external .hs re-read): the inner pragma
+  -- cannot enable TH on this lane, so elaboration refuses before
+  -- any splice runs. See Note [Backpack inner pragmas and inline
+  -- modules] in GHC.Driver.BackpackCapture.
+  let bkpInnerTHText = unlines
+        [ "unit p where"
+        , "    module Prov where"
+        , "        v :: Int"
+        , "        v = 1"
+        , ""
+        , "unit main where"
+        , "    dependency p"
+        , "    module Main where"
+        , "        import Prov (v)"
+        , "        import Language.Haskell.TH (litE, integerL)"
+        , "        {-# LANGUAGE TemplateHaskell #-}"
+        , "        x :: Int"
+        , "        x = $(litE (integerL 41))"
+        , "        main :: IO ()"
+        , "        main = print (x + v)"
+        , ""
+        ]
+  write (root </> "bkpCompileInnerTH/mini.bkp") bkpInnerTHText
+  mustThrow "backpack compile inner TemplateHaskell pragma refuses" $
+    withCurrentDirectory (root </> "bkpCompileInnerTH") $ do
+      _ <- nativeBackpackCompile libdir
+             ["--backpack", "mini.bkp", "-outputdir", "mini.out"]
+      pure ()
+  putStrLn "PASS - backpack compile inner TemplateHaskell pragma refuses"
+  -- (+)/(regression) genuinely indefinite-only recipes (bkp07
+  -- shape): pinned doBackpack elaborates through TcSessions,
+  -- writes interfaces, produces no STG upstream either. The
+  -- concrete door must accept the empty capture on pinned
+  -- addUnit evidence (every registered unit indefinite), write
+  -- genuine .hi, and produce no .o and no executable.
+  let bkpIndefText = unlines
+        [ "unit p where"
+        , "    signature A where"
+        , "        foo :: a -> a"
+        , ""
+        , "unit q where"
+        , "    dependency p[A=<A>]"
+        , "    module B where"
+        , "        import A"
+        , "        bar x = foo (x + x)"
+        , ""
+        ]
+  write (root </> "bkpIndef/mini.bkp") bkpIndefText
+  withCurrentDirectory (root </> "bkpIndef") $ do
+    r <- nativeBackpackCompile libdir
+           ["--backpack", "mini.bkp", "-outputdir", "mini.out"]
+    case r of
+      Left why -> do hPutStrLn stderr ("FAIL bkpIndef: " ++ why); exitFailure
+      Right captured ->
+        must "bkpIndef indefinite-only empty capture" (null captured)
+  must "bkpIndef B.hi" =<< doesFileExist (root </> "bkpIndef/mini.out/q/B.hi")
+  must "bkpIndef A.hi" =<< doesFileExist (root </> "bkpIndef/mini.out/p/A.hi")
+  indefObjs <- listFilesRecursive (root </> "bkpIndef/mini.out")
+  must "bkpIndef no .o" (not (any (".o" `isSuffixOf`) indefObjs))
+  putStrLn "PASS + backpack indefinite-only typechecks (bkpIndef)"
+  -- (-) an empty capture with any definite unit registered means a
+  -- concrete compilation was omitted: fail closed. Likewise a run
+  -- registering no units at all never succeeds empty.
+  storeOmit <- newBackpackCapture
+  recordBackpackUnitKinds storeOmit [True, False]
+  omitResult <- finishBackpackCapture storeOmit
+  must "bkpCompileOmit definite unit fails closed"
+    (either (== "backpack capture: no STG module captured (fail closed)") (const False) omitResult)
+  storeNone <- newBackpackCapture
+  noneResult <- finishBackpackCapture storeNone
+  must "bkpCompileOmit no units fails closed"
+    (either (== "backpack capture: no STG module captured (fail closed)") (const False) noneResult)
+  storeIndef <- newBackpackCapture
+  recordBackpackUnitKinds storeIndef [True, True]
+  indefResult <- finishBackpackCapture storeIndef
+  must "bkpIndef all-indefinite kinds succeed empty"
+    (case indefResult of Right [] -> True; _ -> False)
+  putStrLn "PASS - backpack concrete omission fails closed (bkpCompileOmit)"
+  -- (-): -dyno sets dynOutputFile_, never the shaped -o: refused
+  -- by the parsed gate before elaboration, whatever the raw scan.
+  write (root </> "bkpCompileDyn/mini.bkp") bkpText
+  mustThrow "backpack compile refuses -dyno" $
+    withCurrentDirectory (root </> "bkpCompileDyn") $ do
+      _ <- nativeBackpackCompile libdir
+             ["--backpack", "mini.bkp", "-dyno", "mini-dyn", "-outputdir", "mini.out"]
+      pure ()
+  must "bkpCompileDyn no dyn output" . not
+    =<< doesFileExist (root </> "bkpCompileDyn/mini-dyn")
+  putStrLn "PASS - backpack compile refuses -dyno (bkpCompileDyn)"
 
   -- (-): refusals throw and leave no artifact.
   mustThrow "empty argv" (nativeSession libdir [])

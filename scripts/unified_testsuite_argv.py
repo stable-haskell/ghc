@@ -948,17 +948,37 @@ def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
     ``-pgmF``, ``-F``, ``-optP``, ``-ghci-script``, ``-package-env``,
     ``-package-db``, ``-i``, ``-unit``/``-main-is``, ``-x``) either.
     """
-    if argv.count("--backpack") != 1 or argv[0] != "--backpack":
-        raise _fail("--backpack", "must head the Backpack typecheck lane")
-    if len(argv) < 2:
-        raise _fail(argv, "--backpack needs one <stem>.bkp recipe")
-    recipe = argv[1]
+    # Note [Backpack concrete production argv]: three shapes ride --
+    # typecheck (-fno-code, no -o), concrete compile (neither), and
+    # run (-o <stem>, no -fno-code; upstream emits ``-o`` ahead of
+    # ``--backpack``). Compile/run shapes carry no -fno-code: the
+    # pinned doBackpack graph compiles concrete units for real and
+    # GhcdMain lowers the captured STG to JVM jars. -fno-code with
+    # -o, duplicate -o, and non-bare -o values refuse fail-closed.
+    leading_out = None
+    work = list(argv)
+    _lead_opt: list[str] = []
+    while work and work[0] in ("-O", "-O0", "-O1", "-O2"):
+        _lead_opt.append(work.pop(0))
+    if len(work) >= 2 and work[0] == "-o":
+        leading_out = work[1]
+        if not isinstance(leading_out, str) or not leading_out or "/" in leading_out \
+                or leading_out.startswith("-"):
+            raise _fail(leading_out, "-o needs one bare output name")
+        work = work[2:]
+    if work.count("--backpack") != 1 or not work or work[0] != "--backpack":
+        raise _fail("--backpack", "must head the Backpack lane")
+    if len(work) < 2:
+        raise _fail(work, "--backpack needs one <stem>.bkp recipe")
+    recipe = work[1]
+    argv = work
     _check_word(recipe)
     if not recipe.endswith(".bkp"):
         raise _fail(recipe, "Backpack recipe must be a bare <stem>.bkp")
     stem = recipe[:-4]
     preserved: list[str] = []
     fno_code_seen = outputdir_seen = False
+    output_seen = leading_out
     index = 2
     while index < len(argv):
         token = argv[index]
@@ -975,6 +995,14 @@ def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
             if fno_code_seen:
                 raise _fail(token, "duplicate -fno-code")
             fno_code_seen = True
+        elif token == "-o":
+            index += 1
+            if output_seen is not None or index >= len(argv):
+                raise _fail(token, "duplicate -o on the Backpack lane")
+            _out = argv[index]
+            if not _out or "/" in _out or _out.startswith("-"):
+                raise _fail(_out, "-o needs one bare output name")
+            output_seen = _out
         elif token in ("-O", "-O0", "-O1", "-O2", "-fwrite-interface",
                        "-hide-all-packages", "-v0", "-w"):
             preserved.append(token)
@@ -1012,10 +1040,21 @@ def _production_backpack_argv(argv: list[str], boot: Path) -> list[str]:
         index += 1
     if "/" in stem or _STEM_RE.fullmatch(stem) is None:
         raise _fail(recipe, "Backpack recipe must be a bare <stem>.bkp in the invocation directory")
-    if not fno_code_seen or not outputdir_seen:
-        raise _fail(argv, "Backpack typecheck lane needs -fno-code and -outputdir <stem>.out")
+    if not outputdir_seen:
+        raise _fail(argv, "Backpack lane needs -outputdir <stem>.out")
+    if fno_code_seen and output_seen is not None:
+        raise _fail("-o", "-fno-code cannot ride a Backpack -o link shape")
+    if output_seen is not None and (output_seen in (".", "..", recipe, stem + ".out")
+                                    or output_seen.endswith(".bkp")
+                                    or "\\" in output_seen):
+        raise _fail(output_seen, "-o needs one safe bare output name")
+    emitted: list[str] = []
+    if fno_code_seen:
+        emitted.append("-fno-code")
+    if output_seen is not None:
+        emitted.extend(["-o", output_seen])
     return ["--backpack", "--target=jvm", "--rts-abi=production", "--boot-jar", str(boot),
-            recipe, "-outputdir", stem + ".out", "-fno-code", *preserved]
+            recipe, "-outputdir", stem + ".out", *emitted, *_lead_opt, *preserved]
 
 
 def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:

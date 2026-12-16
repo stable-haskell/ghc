@@ -87,10 +87,10 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Control.Monad (unless, when)
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, SomeException, bracketOnError, try)
+import Control.Exception (IOException, SomeException, bracketOnError, throwIO, try)
 import Data.Char (isAlphaNum, isDigit, isLower, isSpace, isUpper, ord)
 import Data.Bits (xor)
-import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, partition, sort, stripPrefix)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort, stripPrefix)
 
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
@@ -112,7 +112,7 @@ import qualified GHC.Driver.CheckedCompanion as Companion
 import Data.IORef (newIORef, readIORef, writeIORef)
 #if __GLASGOW_HASKELL__ >= 914
 import GHC.Driver.MstgCapture (CaptureMode (..), captureWith)
-import GHC.Driver.NativeSession (backpackCliExtensionFlag, nativeBackpackTypecheck, nativeSession, noCodeSession)
+import GHC.Driver.NativeSession (backpackCliExtensionFlag, nativeBackpackCompile, nativeBackpackTypecheck, nativeSession, noCodeSession)
 import Control.Exception (bracket, fromException)
 import System.Directory (getCurrentDirectory, getTemporaryDirectory, removePathForcibly)
 import System.Environment (getEnvironment)
@@ -275,8 +275,10 @@ import GhcdMcpTypes (NameSpaceTag (NsValue), Span (..), symIdOf)
 import MstgDriverPipeline (knownPassNames, parseOptMstg)
 import MstgOptGeneral (lambdaLift)
 import MstgLibraryTargets (compileLibraryTargets)
-import MstgAst (MstgBind (..), MstgItem (..), MstgModule, TargetProfile,
-                binderIdent, miName, mstgItems, mstgName, mstgUnit)
+import MstgAst (MstgBind (..), MstgDataCon (..), MstgExternal (..),
+                MstgIdent, MstgItem (..), MstgModule, MstgTyCon (..), TargetProfile,
+                binderIdent, miModule, miName, miUnit, mstgDataCons,
+                mstgExternals, mstgItems, mstgName, mstgTyCons, mstgUnit)
 import PkgCasHash (sha256, toHexLower)
 import PkgCasWriter (discoverJvmArtifacts)
 import JvmEmitVerify (verifyClassesAgainst, verifyProductionAbiClasses)
@@ -674,7 +676,324 @@ backpackDispatch args = case args of
                 Just _code -> exitFailure
                 Nothing -> hPutStrLn stderr (show e) >> exitFailure
               Right () -> pure ()
+    | ".bkp" `isSuffixOf` recipe && '/' `notElem` recipe
+      && "-fno-code" `notElem` rest -> Just $ do
+        -- Note [Backpack concrete dispatch]: no -fno-code means the
+        -- pinned graph compiles concrete units for real. Capture
+        -- their STG (NativeSession), lower through the production
+        -- JVM jar emitter, verify magic, and publish: one runnable
+        -- packaged jar at the bare -o name for a run shape, else
+        -- one jar per captured unit under <stem>.out/<unit>.jar,
+        -- each built over its dependency closure. Indefinite units
+        -- contribute interfaces only (upstream TcSession). See
+        -- Note [Backpack concrete publication grouping].
+        case validateBackpackCompileRest recipe rest of
+          Left why -> hPutStrLn stderr why >> exitFailure
+          Right mOut -> do
+            let raw = "--backpack" : recipe : rest
+            -- A -o run shape needs the runnable packaging snapshot
+            -- (one validated read supplies index and packaging
+            -- cache); a compile shape needs the index only.
+            (ms, mSnap) <- case mOut of
+                    Just _out -> do
+                      snap <- loadPinnedProductionJarSnapshot boot >>= eitherOrRefuse
+                      pure (pjsManifests snap, Just snap)
+                    Nothing -> do
+                      mMs <- loadBootJarIndex (Just boot)
+                      case mMs of
+                        Just ms' -> pure (ms', Nothing)
+                        Nothing -> refuseBackend "backpackDispatch: --boot-jar index missing" >> exitFailure
+            libdir <- libdirCandidates >>= pickLibdir >>= canonPath
+            r <- try (nativeBackpackCompile libdir raw) :: IO (Either SomeException (Either String [((String, String), MstgModule)]))
+            case r of
+              Left e -> case fromException e :: Maybe ExitCode of
+                Just _code -> exitFailure
+                Nothing -> hPutStrLn stderr (show e) >> exitFailure
+              Right (Left why) -> hPutStrLn stderr why >> exitFailure
+              Right (Right captured) -> publishBackpackCompile ms recipe mOut mSnap rest captured
   _ -> Nothing
+
+-- Note [Backpack concrete publication grouping]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Cross-unit references resolve only when the provider module's
+-- metadata rides the same 'compileJvmArchiveWith' call: the boot
+-- manifests never mask a miss for a sibling Backpack unit. A
+-- per-unit jar is therefore built over the unit's transitive
+-- dependency closure ('backpackClosureModules'), edges taken from
+-- the captured modules' external, tycon and datacon identities
+-- matched on exact @(unit, module)@. An external naming a captured
+-- unit but a module that unit did not capture is a missing
+-- transitive unit and refuses before any jar is built or written.
+-- The -o run shape compiles every captured module together (the
+-- whole pinned graph) and then goes through the ordinary runnable
+-- packaging over the dispatch snapshot: a missing or misshapen
+-- synthetic root refuses there, again before any write, so the
+-- published file is a launchable jar with a real entry record,
+-- never the raw user archive. Every output path is validated
+-- before the first write, and publication rolls back every file
+-- it wrote if a later write fails, so a failed run leaves no
+-- partial success behind.
+--
+-- Both publish shapes run the bare-unit-name and missing-deps
+-- checks before any compile or write, and the @-o@ entry module
+-- is derived from the captured main unit ('backpackEntryModule'):
+-- the main-unit module declaring the synthetic @:Main@ root when
+-- exactly one does, else the sole main-unit module, else the
+-- unique @Main@ among several -- never a guessed fallback name,
+-- so a misshapen main unit refuses here naming the actual cause
+-- instead of surfacing later as a root-less archive. Publication
+-- is staged ('writeAllOrRollback'): every jar is written to a
+-- temp file in its destination directory and renamed into place
+-- only after all staging succeeds, so a failed run preserves
+-- prior good artifacts byte-for-byte and leaves no partial set.
+-- Publication only ever writes its own planned outputs: it never
+-- deletes unowned files (jars included) in <stem>.out, which may
+-- hold artifacts this run does not own. A genuinely
+-- indefinite-only run captures no modules and publishes no jars
+-- at all on the per-unit shape; on the -o shape the missing main
+-- root refuses in 'backpackEntryModule' before any write, so no
+-- empty executable is ever produced.
+publishBackpackCompile :: [LM.Manifest] -> String -> Maybe String
+                       -> Maybe ProductionJarSnapshot -> [String]
+                       -> [((String, String), MstgModule)] -> IO ()
+publishBackpackCompile ms recipe mOut mSnap flags captured = do
+  let stem = take (length recipe - 4) recipe
+      units = nub [u | ((u, _), _) <- captured]
+  case filter (not . backpackBareName) units of
+    (bad : _) -> refuseBackend ("backpackDispatch: captured unit id is not a bare name: " ++ bad) >> exitFailure
+    [] -> pure ()
+  case backpackMissingDeps captured of
+    (bad : _) -> refuseBackend ("backpackDispatch: missing transitive Backpack module: " ++ bad) >> exitFailure
+    [] -> pure ()
+  case mOut of
+    Just out -> case mSnap of
+      Nothing -> refuseBackend "backpackDispatch: -o shape without a packaging snapshot (fail closed)" >> exitFailure
+      Just snap0 -> do
+        entryMod <- case backpackEntryModule captured of
+          Left why -> refuseBackend ("backpackDispatch: " ++ why) >> exitFailure
+          Right n -> pure n
+        let snap = snap0 {pjsSpec = (pjsSpec snap0)
+                          {ejsEntryModuleName = entryMod}}
+            modules = map snd captured
+        appJar <- compileJvmArchiveWith ms modules >>= eitherOrRefuse
+        packaged <- eitherOrRefuse (packageProductionExecutableSnapshotWithPrimBounds
+                                      (primBoundsVerdict flags) snap modules appJar)
+        eitherOrRefuse (verifyArtifact TargetJvmJar packaged)
+        writeAllOrRollback [(out, packaged)]
+    Nothing -> do
+      built <- mapM (\u -> do
+                       jar <- compileJvmArchiveWith ms (backpackClosureModules captured u) >>= eitherOrRefuse
+                       eitherOrRefuse (verifyArtifact TargetJvmJar jar)
+                       pure (u, jar)) units
+      createDirectoryIfMissing True (stem ++ ".out")
+      writeAllOrRollback [(stem ++ ".out" </> (u ++ ".jar"), jar) | (u, jar) <- built]
+
+-- | A captured unit id or shaped @-o@ name usable as one bare path
+-- component: never empty, dotted, flag-led or separator-bearing.
+backpackBareName :: String -> Bool
+backpackBareName name = not (null name) && '/' `notElem` name
+                        && '\\' `notElem` name && not ("-" `isPrefixOf` name)
+                        && name /= "." && name /= ".."
+
+-- | Identities a captured module references outside itself:
+-- external binders plus tycon/datacon descriptors.
+backpackRefIdents :: MstgModule -> [MstgIdent]
+backpackRefIdents mm =
+  [ident | MstgExternal ident _ _ _ _ _ <- mstgExternals mm]
+  ++ [i | MstgTyCon ident cons <- mstgTyCons mm, i <- ident : map fst cons]
+  ++ [i | MstgDataCon ident parent _ _ _ <- mstgDataCons mm
+        , i <- [ident, parent]]
+
+-- | Missing transitive modules: an external naming a captured
+-- unit whose module that unit never captured. Externals naming no
+-- captured unit belong to external packages and are settled by the
+-- boot manifests during lowering, not here.
+backpackMissingDeps :: [((String, String), MstgModule)] -> [String]
+backpackMissingDeps captured =
+  nub [u ++ "/" ++ m
+       | (src, mm) <- captured
+       , ident <- backpackRefIdents mm
+       , Just u <- [miUnit ident]
+       , Just m <- [miModule ident]
+       , u `elem` [cu | ((cu, _), _) <- captured]
+       , not ((u, m) `elem` map fst captured)
+       , (u, m) /= fst (src, mm)]
+
+-- | The @-o@ entry module, derived only from captured main-unit
+-- modules: the unique main-unit module declaring the synthetic
+-- @:Main@ root binder, else the sole main-unit module, else the
+-- unique @Main@ among several. Zero main-unit modules, several
+-- root declarations, or several modules with no @Main@ refuse
+-- here naming the captured main modules -- never a guessed
+-- fallback entry name. See Note [Backpack concrete publication
+-- grouping].
+backpackEntryModule :: [((String, String), MstgModule)] -> Either String String
+backpackEntryModule captured =
+  case rooted of
+    [n] -> Right n
+    _ : _ -> Left ("ambiguous Backpack entry: several main-unit modules "
+                   ++ "declare the synthetic :Main root (" ++ unwords rooted
+                   ++ "); refusing to guess the entry module")
+    [] -> case mainNames of
+            [n] -> Right n
+            [] -> Left ("no modules captured for the main unit; "
+                        ++ "refusing to guess the entry module")
+            names | length (filter (== "Main") names) == 1 -> Right "Main"
+                  | otherwise ->
+                      Left ("main unit has no unique entry module (captured "
+                            ++ "main modules: " ++ unwords names ++ "); "
+                            ++ "refusing to guess the entry module")
+  where
+    mainCaptured = [(m, mm) | ((u, m), mm) <- captured, u == "main"]
+    mainNames = [m | (m, _mm) <- mainCaptured]
+    rooted = [m | (m, mm) <- mainCaptured, declaresSyntheticRoot mm]
+    declaresSyntheticRoot mm =
+      any (\b -> miUnit (binderIdent b) == Just "main"
+                 && miModule (binderIdent b) == Just ":Main"
+                 && miName (binderIdent b) == "main")
+          [b | MBindGroup _rec binds <- mstgItems mm, MstgBind b _rhs <- binds]
+
+-- | The captured modules one unit's jar must be built over: the
+-- unit plus its transitive dependency closure, in captured order.
+backpackClosureModules :: [((String, String), MstgModule)] -> String -> [MstgModule]
+backpackClosureModules captured start =
+  [mm | ((u, _), mm) <- captured, u `elem` closure]
+  where
+    closure = go [] [start]
+    go seen [] = seen
+    go seen (u : todo)
+      | u `elem` seen = go seen todo
+      | otherwise = go (u : seen) (todo ++ [v | (w, v) <- edges, w == u])
+    edges = nub [(u1, u2)
+                 | ((u1, _), mm) <- captured
+                 , ident <- backpackRefIdents mm
+                 , Just u2 <- [miUnit ident]
+                 , Just m2 <- [miModule ident]
+                 , (u2, m2) `elem` map fst captured]
+
+-- | Publish planned files atomically: stage every file to a temp
+-- file in its destination directory first, then rename all staged
+-- files into place. A staging failure deletes the temps and
+-- leaves every prior destination byte-for-byte intact (nothing
+-- was truncated); a rename failure restores each destination's
+-- staged prior bytes (or removes destinations that did not exist
+-- before this call) and deletes remaining temps, then refuses --
+-- so no partial success and no destroyed prior good artifact
+-- survives a failed publication. Mirrors the temp+rename shape of
+-- 'publishImplicitJar'.
+writeAllOrRollback :: [(FilePath, B.ByteString)] -> IO ()
+writeAllOrRollback planned = do
+  stagedR <- try (stageBackpackWrites planned []) ::
+               IO (Either SomeException [(FilePath, FilePath, Maybe B.ByteString)])
+  staged <- case stagedR of
+    Left e -> refuseBackend ("backpackDispatch: cannot publish artifacts "
+                             ++ "(staging failed; prior artifacts preserved): "
+                             ++ show e) >> exitFailure
+    Right s -> pure s
+  renamedR <- try (mapM_ (\(dest, tmp, _prior) -> renameFile tmp dest) staged) ::
+                IO (Either SomeException ())
+  case renamedR of
+    Right () -> pure ()
+    Left e -> do
+      rollbackBackpackWrites staged
+      refuseBackend ("backpackDispatch: cannot publish artifacts "
+                     ++ "(rename failed; prior artifacts restored): "
+                     ++ show e) >> exitFailure
+
+-- | Stage planned writes in order to temp files beside their
+-- destinations, remembering each destination's prior bytes so a
+-- failed rename can restore them. On any staging failure, delete
+-- the temps staged so far and rethrow; destinations are untouched.
+stageBackpackWrites :: [(FilePath, B.ByteString)]
+                    -> [(FilePath, FilePath, Maybe B.ByteString)]
+                    -> IO [(FilePath, FilePath, Maybe B.ByteString)]
+stageBackpackWrites [] acc = pure (reverse acc)
+stageBackpackWrites ((path, bytes) : rest) acc = do
+  r <- try (stageOneBackpackWrite path bytes) ::
+         IO (Either SomeException (FilePath, Maybe B.ByteString))
+  case r of
+    Left e -> do
+      mapM_ (\(_dest, tmp, _prior) -> ignoreIO (removeFile tmp)) acc
+      throwIO e
+    Right (tmp, prior) -> stageBackpackWrites rest ((path, tmp, prior) : acc)
+
+stageOneBackpackWrite :: FilePath -> B.ByteString -> IO (FilePath, Maybe B.ByteString)
+stageOneBackpackWrite path bytes = do
+  isDir <- doesDirectoryExist path
+  when isDir $ ioError (userError ("publish target is a directory: " ++ path))
+  exists <- doesFileExist path
+  prior <- if exists then Just <$> B.readFile path else pure Nothing
+  (tmp, h) <- openBinaryTempFile (takeDirectory path) ".ghc-backpack"
+  r <- try (B.hPut h bytes >> hClose h) :: IO (Either SomeException ())
+  case r of
+    Left e -> do
+      _ <- try (hClose h) :: IO (Either IOException ())
+      _ <- try (removeFile tmp) :: IO (Either IOException ())
+      throwIO e
+    Right () -> pure (tmp, prior)
+
+rollbackBackpackWrites :: [(FilePath, FilePath, Maybe B.ByteString)] -> IO ()
+rollbackBackpackWrites staged = mapM_ step staged
+  where
+    step (dest, tmp, prior) = do
+      ignoreIO (removeFile tmp)
+      case prior of
+        Nothing -> ignoreIO (removeFile dest)
+        Just bytes -> ignoreIO (restoreBackpackDest dest bytes)
+
+restoreBackpackDest :: FilePath -> B.ByteString -> IO ()
+restoreBackpackDest dest bytes = do
+  (tmp, h) <- openBinaryTempFile (takeDirectory dest) ".ghc-backpack-restore"
+  B.hPut h bytes
+  hClose h
+  renameFile tmp dest
+
+ignoreIO :: IO () -> IO ()
+ignoreIO act = do
+  _ <- try act :: IO (Either SomeException ())
+  pure ()
+
+-- | Approved-token grammar for the concrete Backpack door (pure,
+-- total): the typecheck grammar minus @-fno-code@ (refused), plus
+-- at most one bare @-o <out>@ pair and no backend selector.
+validateBackpackCompileRest :: String -> [String] -> Either String (Maybe String)
+validateBackpackCompileRest recipe = go Nothing
+  where
+    stem = take (length recipe - 4) recipe
+    refuse a = Left ("backpackDispatch: unsupported flag for the "
+                     ++ "production --backpack compile door: " ++ a)
+    go mOut [] = Right mOut
+    go _ ("-fno-code" : _) = refuse "-fno-code"
+    go (Just _) ("-o" : _) = refuse "-o"
+    go Nothing ("-o" : v : rest)
+      | backpackBareName v && v /= recipe && v /= stem ++ ".out"
+        && not (".bkp" `isSuffixOf` v) = go (Just v) rest
+      | otherwise = refuse "-o"
+    go _ ["-o"] = refuse "-o"
+    go mOut ("-fwrite-interface" : rest) = go mOut rest
+    go mOut ("-outputdir" : v : rest)
+      | v == stem ++ ".out" = go mOut rest
+      | otherwise = refuse "-outputdir"
+    go _ ["-outputdir"] = refuse "-outputdir"
+    go mOut ("-package" : v : rest)
+      | validPkgName v = go mOut rest
+      | otherwise = refuse "-package"
+    go _ ["-package"] = refuse "-package"
+    go mOut ("-dinline-check" : v : rest)
+      | validCheckOperand v = go mOut rest
+    go mOut ("-drule-check" : v : rest)
+      | validCheckOperand v = go mOut rest
+    go _ ("-dinline-check" : _) = refuse "-dinline-check"
+    go _ ("-drule-check" : _) = refuse "-drule-check"
+    go mOut (a : rest)
+      | a `elem` ["-fobject-code", "-fbyte-code", "-fasm", "-fllvm", "-fcmm-code", "-fcode"] = refuse a
+      | a `elem` ["-O", "-O0", "-O1", "-O2", "-hide-all-packages"] = go mOut rest
+      | Just v <- stripPrefix "-package=" a
+      , validPkgName v = go mOut rest
+      | a `elem` ["-v", "-v1", "-v2", "-v3"] = refuse a
+      | Just _ <- stripPrefix "-rtsopts=" a = refuse a
+      | backpackFrontendFlag a = go mOut rest
+      | otherwise = refuse a
 
 -- | Approved-token grammar for the Backpack door (pure, total).
 -- Mirrors @unified_testsuite_argv._production_backpack_argv@.

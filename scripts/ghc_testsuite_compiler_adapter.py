@@ -3978,7 +3978,7 @@ def compile_arguments(argv: list[str],
                 raise AdapterError('unsupported --backpack lane: Backpack elaboration '
                                    'has no JVM target lane (fail closed)')
             _at_head = index == 0 or (index == 2 and argv[0] == '-o'
-                                      and backpack_lane)
+                                      and (backpack_lane or backpack_elaborate_lane))
             if backpack_seen or not _at_head or make_seen or compile_only \
                     or unit_at_seen or sources:
                 raise AdapterError('unsupported --backpack lane: Backpack elaboration '
@@ -4450,21 +4450,16 @@ def compile_arguments(argv: list[str],
         if make_seen or compile_only or not backpack_outputdir_seen \
                 or len(sources) != 1 \
                 or (backpack_typecheck_lane and not backpack_lane
-                    and (output is not None
+                    and ((fno_code_seen and output is not None)
                          or (not fno_code_seen and not backpack_elaborate_lane))):
             raise AdapterError('unsupported --backpack lane: Backpack elaboration '
                                'has no JVM target lane (fail closed)')
-        if backpack_elaborate_lane and backpack_typecheck_lane \
-                and not backpack_lane and not fno_code_seen:
-            # Note [W299 Backpack compile-shape elaboration]: a
-            # compile / compile_fail backpack shape (no -o) rides
-            # the production typecheck door by injecting its
-            # -fno-code here, so the pinned doBackpack elaborates
-            # the recipe through the real frontend and bkpfail
-            # diagnostics stay byte-exact; -o link shapes refused
-            # above stay fail-closed (no executable backpack lane).
-            forwarded.append('-fno-code')
-            fno_code_seen = True
+        # Note [Backpack concrete elaboration]: compile and -o run
+        # shapes ride the production concrete door with no injected
+        # -fno-code -- pinned doBackpack compiles concrete units for
+        # real and GhcdMain lowers captured STG to JVM jars. The
+        # typecheck shape keeps its own explicit -fno-code. Nothing
+        # is rewritten here and no progress is guessed downstream.
     elif compile_only:
         # See Note [Adapter compile-only lane]: the link profile
         # (exactly one .hs plus explicit -o) does not apply -- GHC
@@ -4564,7 +4559,8 @@ def compile_arguments(argv: list[str],
         # it; native (--backpack_lane) and ordinary invocations keep
         # the historical prepend. Misplaced/duplicated raw
         # --backpack tokens still refuse above / in production_argv.
-        return forwarded[:2] + ['-O0'] + forwarded[2:]
+        _bp = forwarded.index('--backpack')
+        return forwarded[:_bp + 2] + ['-O0'] + forwarded[_bp + 2:]
     return ['-O0', *forwarded]
 
 
@@ -5191,15 +5187,32 @@ def _is_production_backpack_typecheck(argv: list[str]) -> bool:
     if not stem or '/' in recipe or '\\' in recipe \
             or any(c in recipe for c in '\0\r\n \t'):
         return False
-    if argv[index + 6] != '-outputdir' or argv[index + 7] != stem + '.out' \
-            or argv[index + 8] != '-fno-code':
+    if argv[index + 6] != '-outputdir' or argv[index + 7] != stem + '.out':
         return False
-    tail = index + 9
+    # Concrete compile/run shapes carry no -fno-code (a bare -o pair
+    # may follow the -outputdir pair instead); both are genuine
+    # pinned-doBackpack progress, kept exactly as emitted.
+    tail = index + 8
+    seen_fno = seen_out = False
     while tail < len(argv):
         token = argv[tail]
         if token == '-package':
             if tail + 1 >= len(argv):
                 return False
+            tail += 2
+            continue
+        if token == '-fno-code' and not seen_fno and not seen_out:
+            seen_fno = True
+            tail += 1
+            continue
+        if token == '-o' and not seen_out and not seen_fno:
+            if tail + 1 >= len(argv) or not argv[tail + 1] \
+                    or '/' in argv[tail + 1] or '\\' in argv[tail + 1] \
+                    or argv[tail + 1].startswith('-') \
+                    or argv[tail + 1] in ('.', '..', recipe, stem + '.out') \
+                    or argv[tail + 1].endswith('.bkp'):
+                return False
+            seen_out = True
             tail += 2
             continue
         if token in ('--make', '-c', '-o', '--backpack', '-fno-code',
@@ -5525,43 +5538,6 @@ def _diag_first(err: bytes) -> bool:
         _DEPANAL_HEAD_RE.match(head) is not None
 
 
-# Note [W299 elaborated Backpack progress alignment]
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-# A compile-mode backpack shape elaborated through the typecheck
-# door (see Note [W299 Backpack compile-shape elaboration]) prints
-# ``nothing`` as the object for every module, where stock compile
-# mode prints ``<stem>.out/<unit>/<Module>.o`` for concrete-unit
-# modules in the Processing section. The concrete object path is
-# deterministic from the line's own source path, so exactly those
-# anchored lines are rewritten (same precedent as
-# Note [W269 make-progress link-step alignment]); Package-dump
-# sections (which stock prints with ``nothing`` in both modes),
-# signature lines, and instantiated-unit hash paths pass through.
-_BACKPACK_CONCRETE_RE = re.compile(
-    rb'^(\s*\[\d+ of \d+\] Compiling \S+\s+\( )(\S+\.hs), nothing \)$')
-_BACKPACK_PROCESSING_RE = re.compile(rb'^\s*\[\d+ of \d+\] Processing\b')
-
-
-def _align_backpack_elaborated_progress(data: bytes, stem: str) -> bytes:
-    """Rewrite concrete ``nothing`` objects to stock compile paths."""
-    if not stem or b"nothing" not in data:
-        return data
-    lines, in_package = [], False
-    for line in data.split(b"\n"):
-        if line.startswith(b"==== Package"):
-            in_package = True
-        elif _BACKPACK_PROCESSING_RE.match(line):
-            in_package = False
-        if not in_package:
-            match = _BACKPACK_CONCRETE_RE.match(line)
-            if match is not None:
-                src = match.group(2)
-                obj = stem.encode() + b".out/" + src[:-3] + b".o"
-                line = match.group(1) + src + b", " + obj + b" )"
-        lines.append(line)
-    return b"\n".join(lines)
-
-
 # Note [Auto-link joined-stream ordered forwarding]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # Upstream ``testlib`` merges the compiler's streams for the
@@ -5659,10 +5635,6 @@ def run_compiler_and_forward(argv: list[str], env: dict[str, str],
     keep = _keep_make_progress(argv)
     out = proc.stdout if keep else strip_make_progress(proc.stdout)
     err = forward_compiler_stderr(proc.stderr, keep_progress=keep)
-    if backpack_elaborate_stem:
-        # See Note [W299 elaborated Backpack progress alignment].
-        out = _align_backpack_elaborated_progress(out, backpack_elaborate_stem)
-        err = _align_backpack_elaborated_progress(err, backpack_elaborate_stem)
     if keep:
         out, err = _align_make_progress(out, err, argv,
                                         proc.returncode == 0)
@@ -6655,15 +6627,8 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
                 # compiler output, exactly as stock emits them.
                 sys.stderr.write(cmdline_diag_out['cmdline_diag'])
                 sys.stderr.flush()
-            elaborate_stem = None
-            if '--backpack' in forwarded and '-fno-code' not in args \
-                    and '--backpack' in args:
-                _recipe = args[args.index('--backpack') + 1]
-                if _recipe.endswith('.bkp'):
-                    elaborate_stem = _recipe[:-4]
             return run_compiler_and_forward(
-                [*sandbox_prefix, *translated], clean,
-                backpack_elaborate_stem=elaborate_stem)
+                [*sandbox_prefix, *translated], clean)
         _, prefix = compiler_exec(env, target, profile)
         # Resident daemon route (see Note [Adapter resident daemon
         # routing] below): the installed native compiler self-routes

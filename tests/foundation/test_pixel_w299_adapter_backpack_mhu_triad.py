@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk ptd. ltd.
-"""Triad (W299): backpack elaboration, MHU diagnostics, inert
+"""Triad (W299, concrete backpack contract astra69): backpack elaboration, MHU diagnostics, inert
 production flags, -Wfoo parity, -c progress suppression.
 Regression: compile backpack refused; -unit clash got adapter
 chrome; -optc/-g/-outputdir died at the production door; -Wfoo
@@ -31,29 +31,39 @@ class W299Base(unittest.TestCase):
 
 class W299Backpack(W299Base):
     def test_regression_compile_shape_elaborates_once(self):
+        # Concrete contract (astra69): compile shapes elaborate for
+        # real on the concrete door -- no injected -fno-code anywhere.
         shape = ["--backpack", "bkpfail05.bkp", "-O0", "-outputdir", "bkpfail05.out"]
         fwd = ad.compile_arguments(shape, backpack_typecheck_lane=True, backpack_elaborate_lane=True)
-        self.assertEqual(fwd.count("-fno-code"), 1)
-        self.assertTrue(ad._is_production_backpack_typecheck([ad.SANDBOX, "-f", "p", "exe", *self.prod(fwd)]))
+        self.assertEqual(fwd.count("-fno-code"), 0)
+        prod = self.prod(fwd)
+        self.assertNotIn("-fno-code", prod)
+        self.assertTrue(ad._is_production_backpack_typecheck([ad.SANDBOX, "-f", "p", "exe", *prod]))
         tc = ["--backpack", "b.bkp", "-fno-code", "-fwrite-interface", "-outputdir", "b.out"]
         fwd2 = ad.compile_arguments(tc, backpack_typecheck_lane=True, backpack_elaborate_lane=True)
         self.assertEqual(fwd2.count("-fno-code"), 1); self.assertIn("-fwrite-interface", self.prod(fwd2))
     def test_negative_link_and_default_lane_refuse(self):
         link = ["-o", "bkprun01", "--backpack", "bkprun01.bkp", "-outputdir", "bkprun01.out"]
         comp = ["--backpack", "bkp01.bkp", "-outputdir", "bkp01.out"]
-        for kw in (dict(backpack_typecheck_lane=True, backpack_elaborate_lane=True), dict()):
+        # Run shape rides the concrete door on the elaborate lane:
+        fwd = ad.compile_arguments(link, backpack_typecheck_lane=True, backpack_elaborate_lane=True)
+        self.assertNotIn("-fno-code", fwd)
+        prod = self.prod(fwd)
+        self.assertIn("-o", prod); self.assertIn("bkprun01", prod)
+        self.assertNotIn("-fno-code", prod)
+        # Default (non-elaborate) lanes still refuse both shapes:
+        for kw in (dict(backpack_typecheck_lane=True), dict()):
             with self.assertRaises(ad.AdapterError):
                 ad.compile_arguments(link, **kw)
-        with self.assertRaises(ad.AdapterError):
-            ad.compile_arguments(comp, backpack_typecheck_lane=True)
+            with self.assertRaises(ad.AdapterError):
+                ad.compile_arguments(comp, **kw)
     def test_positive_elaborated_progress_alignment(self):
-        raw = (b"==== Package h ====\n[1 of 1] Compiling H ( h/H.hs, nothing )\n"
-               b"[2 of 5] Processing t\n  [1 of 1] Compiling T ( t-impl/T.hs, nothing )\n"
-               b"  [1 of 1] Compiling H[sig] ( h/H.hsig, nothing )\n")
-        got = ad._align_backpack_elaborated_progress(raw, "bkpfail05")
-        self.assertIn(b"( h/H.hs, nothing )", got)
-        self.assertIn(b"( t-impl/T.hs, bkpfail05.out/t-impl/T.o )", got)
-        self.assertIn(b"( h/H.hsig, nothing )", got)
+        # Manufactured progress is gone: no aligner exists, and the
+        # concrete door's own (pinned doBackpack) progress is kept
+        # verbatim by the production-shape predicate.
+        self.assertFalse(hasattr(ad, "_align_backpack_elaborated_progress"))
+        prod = self.prod(["--backpack", "bkp01.bkp", "-O0", "-outputdir", "bkp01.out"])
+        self.assertTrue(ad._keep_make_progress([ad.SANDBOX, "-f", "p", "exe", *prod]))
 
 class W299Mhu(W299Base):
     def test_regression_unit_clash_exact_ghc_bytes(self):
