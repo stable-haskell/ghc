@@ -615,7 +615,9 @@ noCodeDispatch args = case args of
         let raw = "--make" : joinIncludeDirs rest
         (opts, roots) <- eitherOrRefuse (parseMakeOptsFor True raw)
         let cfg = mkCfg opts
-        when (not (mkCompileOnly opts) || mkEntrySet opts || ccOut cfg /= Nothing
+        -- Upstream accepts (and ignores) a named -o under
+        -- @--make -c -fno-code@; only the stdout spelling refuses.
+        when (not (mkCompileOnly opts) || mkEntrySet opts || ccOut cfg == Just "-"
               || ccBootJar cfg /= Nothing || ccBootArchive cfg
               || ccMainIs cfg /= Nothing || ccOutDir cfg /= Nothing || ccStem cfg /= Nothing
               || not (null (mkTargetsRev opts)) || ccDumpMstg cfg
@@ -1055,6 +1057,7 @@ backpackFrontendFlag :: String -> Bool
 backpackFrontendFlag a
   | "-X" `isPrefixOf` a = backpackCliExtensionFlag a
   | a == "-cpp" = False
+  | "-D" `isPrefixOf` a || "-U" `isPrefixOf` a = False
   | otherwise = frontendFlag a
 
 -- Note [Goal 0037 --run production door]
@@ -1660,11 +1663,73 @@ backendRoute flag bs
         mapM_ (putStrLn . backendLine)
           [row | row@(name, _t, _k) <- backendRegistry, name `elem` names]
 
+-- Note [Driver diagnostics carry no usage banner]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Upstream @ghc@ prints the multi-line usage banner only for
+-- @--help@ and for genuinely unrecognised top-level modes (see
+-- 'refuseMode'); every semantic, compilation, or driver-diagnostic
+-- refusal on a recognised door is a single diagnostic with no
+-- banner.  Pixel @should_fail@ goldens compare stderr byte-for-byte,
+-- so appending 'unifiedUsageLines' after a @--make@ refusal could
+-- never match.  Pre-formatted upstream diagnostics (the
+-- @<no location info>: error: [GHC-…]@ block built by
+-- 'duplicateModuleDiagnostic' and 'redirectedOutputDiagnostic')
+-- are recognised by their prefix and printed verbatim; all other
+-- refusals keep the one-line @ghc: refusing: …@ form.
 refuseBackend :: String -> IO ()
-refuseBackend msg = do
-  hPutStrLn stderr ("ghc: refusing: " ++ msg)
-  mapM_ (hPutStrLn stderr) unifiedUsageLines
-  exitFailure
+refuseBackend msg
+  | driverDiagnosticPrefix `isPrefixOf` msg = do
+      hPutStr stderr msg
+      hPutStrLn stderr ""
+      exitFailure
+  | otherwise = do
+      hPutStrLn stderr ("ghc: refusing: " ++ msg)
+      exitFailure
+
+driverDiagnosticPrefix :: String
+driverDiagnosticPrefix = "<no location info>: error: "
+
+-- | Upstream GHC-29235, byte-shaped: the second file aligns under
+-- the first.  The trailing newline is part of the diagnostic; the
+-- verbatim branch of 'refuseBackend' adds the blank separator line.
+duplicateModuleDiagnostic :: String -> FilePath -> FilePath -> String
+duplicateModuleDiagnostic modName f1 f2 =
+  driverDiagnosticPrefix ++ "[GHC-29235]\n"
+  ++ prefix ++ f1 ++ "\n"
+  ++ replicate (length prefix) ' ' ++ f2 ++ "\n"
+  where
+    prefix = "    module ‘main:" ++ modName
+             ++ "’ is defined in multiple files: "
+
+-- | Upstream GHC-95379 for a @-o@-redirected link with no @Main@.
+redirectedOutputDiagnostic :: String
+redirectedOutputDiagnostic =
+  driverDiagnosticPrefix ++ "[GHC-95379]\n"
+  ++ "    Output was redirected with -o, but no output will be generated.\n"
+  ++ "    There is no module named ‘Main’.\n"
+
+-- | Refuse a @-o@-redirected link whose captured graph has no
+-- @Main@ module (and no explicit @-main-is@ naming another entry
+-- module).  Compile-only (@-c@) callers never reach this check, so
+-- @--make -c -o lib.jar Def.hs@ for a genuine non-@Main@ root stays
+-- a clean library compile exactly as upstream.
+checkRedirectedOutputMain :: CompileCfg -> [MstgModule] -> IO ()
+checkRedirectedOutputMain cfg modules
+  | ccOut cfg /= Nothing && ccMainIs cfg == Nothing
+    && not (any (\m -> mstgName m == "Main") modules) =
+      refuseBackend redirectedOutputDiagnostic
+  | otherwise = pure ()
+
+-- | GHC-29235 refusal for two argv roots naming one canonical
+-- file: the module name comes from the source header when readable
+-- (the filename otherwise), exactly the roots upstream lists.
+duplicateRootRefusal :: FilePath -> FilePath -> IO ()
+duplicateRootRefusal p1 p2 = do
+  r <- readModInfo p1
+  let mname = case r of
+        Right info -> modName info
+        Left _e -> takeBaseName (dropExtension p1)
+  refuseBackend (duplicateModuleDiagnostic mname p1 p2)
 
 -- Note [Unified multi-target / pipe dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2724,9 +2789,31 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
               || maxPmCheckModelsFlag a
               || numericOperandFlag a
               || isWarningFlag a
+              || cppDefineFlag a
 #else
 frontendFlag _ = False
 #endif
+
+-- | Glued CPP macro defines/undefs (@-DNAME@, @-DNAME=VAL@, @-UNAME@).
+-- Rejects empty operands, invalid C macro identifiers, whitespace, and
+-- control bytes; Backpack blocks these explicitly via 'backpackFrontendFlag'.
+cppDefineFlag :: String -> Bool
+cppDefineFlag ('-' : 'D' : rest) = case break (== '=') rest of
+  (name, []) -> validMacroIdent name
+  (name, _ : val) ->
+    validMacroIdent name
+      && not (null val)
+      && all (\c -> c > ' ' && c /= '\127') val
+cppDefineFlag ('-' : 'U' : rest) = validMacroIdent rest
+cppDefineFlag _ = False
+
+validMacroIdent :: String -> Bool
+validMacroIdent (c : cs) =
+  (isAsciiLetter c || c == '_')
+    && all (\x -> isAsciiLetter x || isDigit x || x == '_') cs
+  where
+    isAsciiLetter x = ('A' <= x && x <= 'Z') || ('a' <= x && x <= 'z')
+validMacroIdent [] = False
 
 -- | Record the canonical @-ddump-stg-final@ frontend flag once:
 -- repeated spellings (@-ddump-stg-final@ \/ @--ddump-stg-final@) must
@@ -4600,6 +4687,7 @@ targetCompileMain mroot raw = do
       then case (mBoot, mSnap) of
         (Just ms, Just snap) -> case modules of
           (m0 : _) -> do
+            checkRedirectedOutputMain cfg modules
             appJar <- compileJvmArchiveWith ms modules >>= eitherOrRefuse
             -- See Note [Goal 0037 -main-is production entry]: the
             -- requested declaring module is the one GHC recorded
@@ -5417,11 +5505,8 @@ discoverMakeGraph searchDirs roots = do
                 canonP <- canonPath p
                 pure $ if canonExisting == canonP
                   then Right st
-                  else Left ("make: duplicate module " ++ modName info
-                    ++ ": " ++ modPath existing ++ " and " ++ p
-                    ++ " are different source files claiming module "
-                    ++ modName info ++ " (canonical " ++ canonExisting
-                    ++ " /= " ++ canonP ++ ")")
+                  else Left (duplicateModuleDiagnostic (modName info)
+                         (modPath existing) p)
               Nothing -> do
                 r <- goImports st (stack ++ [modName info]) (modImports info)
                 pure $ case r of
@@ -5816,6 +5901,11 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
               Just out -> cfg {ccOut = Just out, ccTestsuiteImplicitOutput = True}
             entry = pickMakeEntry (mkEntrySet mcfg) (ccEntry cfg) modules
             opts = PipelineOpts entry targets (ccOptLevel cfg >= 1) True
+        -- See Note [Driver diagnostics carry no usage banner]: a
+        -- genuine -o on this link lane with no Main in the captured
+        -- graph is upstream GHC-95379, reported before any artifact
+        -- work instead of the production-packaging refusal.
+        checkRedirectedOutputMain cfg modules
         arts <- if bootAppMode
           then case (mBoot, mSnap) of
             (Just ms, Just snap) -> case modules of
@@ -5917,11 +6007,8 @@ checkProductionRootDuplicates = go Map.empty
         Just (existing, canonExisting)
           | canonExisting == canonP -> go seen rest
           | otherwise ->
-              refuseBackend ("make: duplicate module " ++ infoName
-                ++ ": " ++ existing ++ " and " ++ p
-                ++ " are different source files claiming module "
-                ++ infoName ++ " (canonical " ++ canonExisting
-                ++ " /= " ++ canonP ++ ")") >> exitFailure
+              refuseBackend (duplicateModuleDiagnostic infoName existing p)
+                >> exitFailure
 
 -- Note [boot43 one-shot .hs-boot dispatch]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -6017,8 +6104,7 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
     idents <- mapM canonFileIdent actualRoots >>= eitherOrRefuse . sequence
     case firstSame sameRoot idents of
       Just ((p1, _, _), (p2, _, _)) ->
-        refuseBackend ("make: duplicate root " ++ p1 ++ " and " ++ p2
-                       ++ " are the same file") >> exitFailure
+        duplicateRootRefusal p1 p2 >> exitFailure
       Nothing -> pure ()
   ms <- case mBoot of
     Just manifests -> pure manifests
@@ -6085,8 +6171,7 @@ publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows boots =
   idents <- mapM canonFileIdent hsInputs >>= eitherOrRefuse . sequence
   case firstSame sameRoot idents of
     Just ((p1, _, _), (p2, _, _)) ->
-      refuseBackend ("make: duplicate root " ++ p1 ++ " and " ++ p2
-                     ++ " are the same file") >> exitFailure
+      duplicateRootRefusal p1 p2 >> exitFailure
     Nothing -> pure ()
   -- See Note [boot43 explicit .hs-boot lane]: only .hs/.lhs roots
   -- enter JAR plans; boot roots match the reported boot rows below.
