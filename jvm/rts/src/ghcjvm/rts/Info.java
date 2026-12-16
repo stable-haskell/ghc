@@ -350,6 +350,22 @@ public final class Info {
       if (structAddr == null || keyAddr == null || fieldOffsets == null) {
         throw new NullPointerException("HeapInfo null member");
       }
+      // W305: ptr/nonptr counts and per-field offsets are the GC-traced shape
+      // of the closure (WeakTrace/HeapClosureOps consume them verbatim), so a
+      // negative count, a tag below the -1 non-constructor sentinel, a
+      // negative offset, or fewer offsets than ptr+nonptr words (every
+      // pointer word and every packed payload word carries a field offset;
+      // sub-word payload fields only ever add more) refuses here, at attach
+      // time, instead of poisoning a later trace.
+      if (ptrCount < 0 || nonptrCount < 0 || nativeType < 0 || constrTag < -1
+          || (long) ptrCount + (long) nonptrCount > fieldOffsets.length) {
+        throw heapInfoShapeFailure(ptrCount, nonptrCount, nativeType, constrTag, fieldOffsets.length);
+      }
+      for (int off : fieldOffsets) {
+        if (off < 0) {
+          throw heapInfoShapeFailure(ptrCount, nonptrCount, nativeType, constrTag, fieldOffsets.length);
+        }
+      }
       fieldOffsets = fieldOffsets.clone();
     }
 
@@ -458,6 +474,14 @@ public final class Info {
    */
 
   /** Cold double-attach refusal (See Note [B3 Caf Closure Inline Budget]). */
+  private static IllegalArgumentException heapInfoShapeFailure(
+      int ptrCount, int nonptrCount, int nativeType, int constrTag, int offsets) {
+    return new IllegalArgumentException(
+        "HeapInfo shape ptrCount=" + ptrCount + " nonptrCount=" + nonptrCount
+            + " nativeType=" + nativeType + " constrTag=" + constrTag
+            + " fieldOffsets=" + offsets);
+  }
+
   private static IllegalStateException heapAttachedFailure(String name) {
     return new IllegalStateException("Info heap descriptor already attached: " + name);
   }
@@ -663,6 +687,9 @@ public final class Info {
         kind == Abi.CONSTRUCTOR
             && ("GHC.Internal.Types.C#".equals(name)
                 || (name != null && name.endsWith(":GHC.Internal.Types.C#")));
+    if (fieldReps == null) {
+      throw new NullPointerException("fieldReps");
+    }
     this.fieldReps = fieldReps.clone();
     if (semanticReps != null && semanticReps.length != fieldReps.length) {
       throw new IllegalArgumentException("semanticReps must parallel fieldReps");
