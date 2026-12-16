@@ -5788,6 +5788,22 @@ checkProductionRootDuplicates = go Map.empty
 -- @--target=jvm --rts-abi=production --boot-jar PATH -c ...@
 -- with no synthesised @--make@, so @ccExplicitMake@ stays 'False';
 -- an explicitly user-supplied @--make@ token keeps it 'True'.
+--
+-- Note [Bare -c boot-sibling one-shot dispatch]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Stock bare @-c Roles12a.hs@ / @-c Roles12.hs@ (Roles12/T9204
+-- steps 2-3) is OneShot: it reads the published @.hi-boot@ and the
+-- verified private @.hi@ from the preceding step, never chasing
+-- dependency sources through the @--make@ downsweep.  The Python
+-- producer mirrors the boot split for exactly that shape (bare
+-- @-c@, one @.hs@ root, no custom output, a @.hi-boot@ sibling
+-- beside the source): it omits the synthesized @--make@, so
+-- @ccExplicitMake@ stays 'False' here.  This door then passes the
+-- lone root with the bare boot roots; the capture admits the
+-- one-shot lane only on the eligible verified cache lane with a
+-- published boot interface present (see MstgCapture Note
+-- [One-shot for bare -c boot-sibling roots]) and otherwise falls
+-- back to the ordinary graph load untouched.
 
 -- Note [Production --make -c single load]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5847,12 +5863,21 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
           Just _ -> Left "make: module graph reported more than once (fail closed)"
   let bareBootRoots = [p | p <- actualRoots, isBootInput p,
                            not (ccExplicitMake cfg)]
+        -- See Note [Bare -c boot-sibling one-shot dispatch]: a lone
+        -- bare -c .hs root (no explicit --make) joins the bare roots
+        -- passed to the capture; it admits the one-shot lane only on
+        -- the eligible verified BMSTG cache lane with a published
+        -- .hi-boot sibling beside the source, and falls back to the
+        -- graph load otherwise.  Explicit --make passes none, as boot.
+        ++ [p | p <- actualRoots, isHsInput p,
+                not (ccExplicitMake cfg),
+                length actualRoots == 1]
       -- See Note [Pinned one-shot lookup for boot SOURCE imports].
       -- The driver consumes -hidir for publication. The one-shot finder
       -- needs the same directory to read a preceding invocation's
       -- .hi-boot. The capture still writes its own files in scratch.
       lookupFlags = case ccHiDir cfg of
-        Just dir | bareBootRoots == actualRoots -> ["-hidir", dir]
+        Just dir | [p | p <- bareBootRoots, isBootInput p] == actualRoots -> ["-hidir", dir]
         _ -> []
       rootCfg = cfg { ccIncludeDirs = map (offsetByWorkingDir wd) searchDirs
                     , ccFrontendFlags = stripWorkingDirFlags (ccFrontendFlags cfg)

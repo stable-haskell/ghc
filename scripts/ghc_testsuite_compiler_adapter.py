@@ -419,13 +419,61 @@ def _raise_walk_error(error: OSError) -> None:
     raise error
 
 
+def _bare_c_boot_sibling_lane(argv: list[str]) -> bool:
+    """True for the bare ``-c`` boot-sibling one-shot shape only.
+
+    Mirrors ``production_argv``'s omission of synthesized ``--make``
+    (Roles12/T9204 steps 2-3): a real bare ``-c`` (no ``--make``, no
+    ``-fno-code``, no ``--entry``) on exactly one ``.hs``/``.lhs``
+    source with a published ``.hi-boot`` beside it.  The private
+    verified cache must stay eligible on that lane or the capture
+    could not read step 2's verified ``.hi`` at step 3; every other
+    bare shape (no sibling, custom output handled by the caller,
+    multi-root) stays cache-ineligible exactly as before.
+    """
+    if '--make' in argv or '-c' not in argv or '-fno-code' in argv \
+            or '--entry' in argv or '-unit' in argv:
+        return False
+    # Claim -i operands exactly like production_argv: a bare ``-i``
+    # consumes the next token as an import path (even when it ends
+    # in .hs/.lhs), and glued/``=`` spellings carry the path in the
+    # flag token itself -- neither is ever a root.  A dangling bare
+    # ``-i`` claims no operand and production refuses it, so the
+    # lane fails closed here too.  Every other token keeps the
+    # historical plain count.
+    sources: list[str] = []
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token == '-i':
+            if index + 1 >= len(argv):
+                return False
+            index += 2
+            continue
+        if token.startswith('-i') and len(token) > 2:
+            index += 1
+            continue
+        if token.endswith(('.hs', '.lhs')) and not token.startswith('-'):
+            sources.append(token)
+        index += 1
+    if len(sources) != 1:
+        return False
+    try:
+        return any(p.is_file() and p.name.endswith('.hi-boot')
+                   for p in Path(sources[0]).parent.glob('*.hi-boot'))
+    except OSError:
+        return False
+
+
 def bmstg_cache_env(compiler_sha256: str, index_sha256: str, rts_classes: Path,
                     argv: list[str], root: Path | None = None) -> dict[str, str]:
     """Private BMSTG cache env for supported production lanes, else {}.
 
     Supported means the translated production argv is the auto-link
-    lane (``--testsuite-auto-link``) or the no-link lane (``--make``
-    with ``-c``), with no custom output directory (``-odir`` /
+    lane (``--testsuite-auto-link``), the no-link lane (``--make``
+    with ``-c``), or the bare boot-sibling one-shot lane (see
+    ``_bare_c_boot_sibling_lane``), with no custom output directory
+    (``-odir`` /
     ``-hidir`` / ``-outputdir`` / ``--out-dir`` / ``-o``).  The epoch
     is one SHA-256 over the validated compiler and boot-index
     hashes plus the real RTS class hash above; the capture
@@ -446,7 +494,8 @@ def bmstg_cache_env(compiler_sha256: str, index_sha256: str, rts_classes: Path,
                 or (token.startswith('-o') and len(token) > 2
                     and not token.startswith('-opt')))
     supported = ('--testsuite-auto-link' in argv
-                 or ('--make' in argv and '-c' in argv))
+                 or ('--make' in argv and '-c' in argv)
+                 or _bare_c_boot_sibling_lane(argv))
     if not supported or any(custom_dir(t) for t in argv):
         return {}
     try:
@@ -4951,7 +5000,7 @@ def _production_link_shape(forwarded) -> bool:
                or (t.startswith("-odir") and len(t) > 5) for t in flags))
     trigger = (any(t == "-o" or _is_joined_output_token(t) for t in flags)
                or _has("-main-is") or _has("--entry"))
-    return "-c" not in flags and "-fno-code" not in flags \
+    return "-c" not in flags and "-no-link" not in flags and "-fno-code" not in flags \
         and (trigger or ("--make" in flags and not auto_excluded))
 
 

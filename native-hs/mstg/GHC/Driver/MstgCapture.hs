@@ -14,11 +14,11 @@ import Control.Exception (IOException, SomeException, bracket, fromException, th
 import Control.Monad (filterM, forM_, unless)
 import Control.Monad.IO.Class (liftIO)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (find, group, intercalate, isPrefixOf, nub, sort, sortOn, stripPrefix)
+import Data.List (find, group, intercalate, isPrefixOf, isSuffixOf, nub, sort, sortOn, stripPrefix)
 import qualified Data.ByteString as BS
 import qualified Data.Map as Map
 import qualified Data.Set as Set
-import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, removePathForcibly, renameFile)
+import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, listDirectory, removePathForcibly, renameFile)
 import System.Environment (getProgName, lookupEnv)
 import System.FilePath ((</>), splitExtension, takeDirectory)
 import System.Posix.Temp (mkdtemp)
@@ -43,7 +43,7 @@ import qualified GHC as G
 import GHC.Data.OsPath (unsafeEncodeUtf)
 import GHC.Driver.Config.Finder (initFinderOpts)
 import GHC.Driver.Env
-  ( hsc_HUE, hsc_all_home_unit_ids, hsc_dflags, hsc_home_unit, hsc_home_unit_maybe, hsc_hooks, hsc_logger
+  ( hsc_FC, hsc_HUE, hsc_all_home_unit_ids, hsc_dflags, hsc_home_unit, hsc_home_unit_maybe, hsc_hooks, hsc_logger
   , hscSetActiveUnitId, hscSetFlags, mainModIs )
 import GHC.Driver.Downsweep (summariseFile)
 import qualified GHC.Driver.Make as Make
@@ -97,16 +97,16 @@ import GHC.Types.Unique.Supply (initUniqSupply)
 import GHC.Types.Var.Set (isEmptyDVarSet)
 import GHC.Unit.Module (HasModule (..), Module, mkModuleName, moduleName, moduleNameString, moduleUnit)
 import GHC.Unit.Types (unitString)
-import GHC.Unit.Finder (FinderOpts (..), mkHomeModLocation)
+import GHC.Unit.Finder (FinderOpts (..), initFinderCache, mkHomeModLocation)
 import GHC.Unit.Module.Graph
   ( ModuleGraph, ModuleGraphNode (..), ModuleNodeInfo (ModuleNodeCompile, ModuleNodeFixed)
   , NodeKey (NodeKey_Module)
   , mapMG, mgLookupModule, mgModSummaries, mgNodeUnitId, mgReachable, mgReachableLoop
-  , mkModuleGraph
+  , mkModuleEdge, mkModuleGraph
   , mkNodeKey, moduleNodeInfoHscSource, moduleNodeInfoLocation, moduleNodeInfoModule, msKey )
 import GHC.Unit.Module.Location (ModLocation (..), ml_hi_file, ml_hs_file, ml_obj_file)
 import GHC.Unit.Module.ModSummary
-  ( ModSummary, isTemplateHaskellOrQQNonBoot, ms_hsc_src, ms_hspp_opts, ms_location, ms_mod, ms_mod_name )
+  ( ModSummary, isTemplateHaskellOrQQNonBoot, ms_hsc_src, ms_hspp_opts, ms_location, ms_mod, ms_mod_name, ms_srcimps, ms_textual_imps )
 import PkgCasHash (sha256, toHexLower)
 import GHC.Core.Reduction (Reduction (..))
 import GHC.Core.Type (dropForAlls, splitFunTys, splitTyConApp_maybe)
@@ -433,12 +433,17 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
           Executable -> messager
           ExecutableWithGraph _ -> messager
     -- See Note [Stock one-shot for bare boot-only roots].
-    bootOnlySummaries <- compileBootOnlyRoots mode (hiDir df1) sources
-    let bootOnlyGraph = mkModuleGraph
-          [ ModuleNode [] (ModuleNodeCompile ms)
-          | ms <- case bootOnlySummaries of
-                    Just ss -> ss
-                    Nothing -> [] ]
+    bootOnlySummaries <- compileBootOnlyRoots mode (hiDir df1) sources optArg flags cacheCfg scratch
+    -- See Note [Verified dependencies in one-shot archives].
+    let supplied = maybe [] id bootOnlySummaries
+        suppliedKeys = Map.fromList
+          [(ms_mod_name ms, NodeKey_Module (msKey ms))
+          | ms <- supplied, ms_hsc_src ms == HsSrcFile]
+        homeEdges ms = map (uncurry mkModuleEdge) $ nub
+          [ (level, key) | (level, _, lname) <- ms_textual_imps ms
+                , Just key <- [Map.lookup (unLoc lname) suppliedKeys] ]
+        bootOnlyGraph = mkModuleGraph
+          [ ModuleNode (homeEdges ms) (ModuleNodeCompile ms) | ms <- supplied ]
     (depErrs, graph0) <- case bootOnlySummaries of
                            Just _ -> pure (emptyMessages, bootOnlyGraph)
                            Nothing -> G.depanalE mkUnknownDiagnostic (Just logMessager) [] False
@@ -1605,14 +1610,15 @@ compileMissingBootRoots bareBootRoots graph = do
 -- outside-root guard or @--make@ machinery changes.  No finder
 -- lookup for the imported module has run yet on this lane (no
 -- downsweep), so no stale cache entry can shadow the lookup.
-compileBootOnlyRoots :: CaptureMode -> Maybe FilePath -> [FilePath] -> G.Ghc (Maybe [ModSummary])
-compileBootOnlyRoots mode userHiDir sources = case mode of
+compileBootOnlyRoots :: CaptureMode -> Maybe FilePath -> [FilePath] -> String -> [String] -> Maybe BmstgCacheCfg -> FilePath -> G.Ghc (Maybe [ModSummary])
+compileBootOnlyRoots mode userHiDir sources optArg flags cacheCfg scratch = case mode of
   NoLinkWithGraph _ bareBootRoots _
     | null bareBootRoots -> pure Nothing
     | otherwise -> do
         rootIds <- liftIO (mapM canonicalizePath bareBootRoots)
         srcIds <- liftIO (mapM canonicalizePath sources)
         if all (`elem` rootIds) srcIds
+           && all (\s -> ".hs-boot" `isSuffixOf` s) sources
           then do
             env <- getSession
             let oneShotDflags df = df { ghcMode = OneShot, hiDir = userHiDir }
@@ -1627,7 +1633,40 @@ compileBootOnlyRoots mode userHiDir sources = case mode of
                                 emptyHomeModInfoLinkable)
               pure ()
             pure (Just summaries)
-          else pure Nothing
+          else case cacheCfg of
+            -- See Note [One-shot for bare -c boot-sibling roots].
+            Just cfg | [src] <- sources
+                     , all (`elem` rootIds) srcIds -> do
+              sibling <- liftIO (hasBootSibling src)
+              if not sibling
+                then pure Nothing
+                else do
+                  -- See Note [One-shot for bare -c boot-sibling roots]:
+                  -- the compile gets a fresh finder cache over a
+                  -- scratch-only finder tree holding staged snapshots
+                  -- of verified private .hi files and published
+                  -- .hi-boot files -- never bcHiDir or the ambient
+                  -- import paths (cwd), so no unverified .hi fallback
+                  -- and no stale cache entry can shadow the lookup.
+                  -- The enclosing capture bracket owns the scratch tree.
+                  finderDir <- liftIO (mkdtemp (scratch </> "finder-"))
+                  env <- getSession
+                  scratchMs <- summariseOneHs env src
+                  deps <- verifyPrivateHiDeps cfg optArg flags env finderDir scratchMs
+                  freshFC <- liftIO initFinderCache
+                  let hsDflags df = df { ghcMode = OneShot
+                                       , hiDir = Just finderDir
+                                       , importPaths = [finderDir] }
+                      hsEnv = (hscSetFlags (hsDflags (hsc_dflags env)) env)
+                                { hsc_FC = freshFC }
+                      summaries = [ scratchMs
+                                      { ms_hspp_opts = hsDflags (ms_hspp_opts scratchMs) } ]
+                  flip mapM_ (zip [(1 :: Int) ..] summaries) $ \(idx, ms) -> do
+                    _hmi <- liftIO (compileOne' Nothing hsEnv ms idx 1 Nothing
+                                      emptyHomeModInfoLinkable)
+                    pure ()
+                  pure (Just (summaries ++ deps))
+            _ -> pure Nothing
   _ -> pure Nothing
   where
     summariseOneBoot env src = do
@@ -1638,6 +1677,230 @@ compileBootOnlyRoots mode userHiDir sources = case mode of
           | ms_hsc_src ms == HsBootFile -> pure ms
           | otherwise -> liftIO (ioError (userError
               ("capture: bare boot-only root is not a .hs-boot file: " ++ src)))
+    summariseOneHs env src = do
+      r <- liftIO (summariseFile env (hsc_home_unit env) Map.empty src Nothing Nothing)
+      case r of
+        Left errs -> throwErrors (GhcDriverMessage <$> errs)
+        Right ms
+          | ms_hsc_src ms == HsSrcFile -> pure ms
+          | otherwise -> liftIO (ioError (userError
+              ("capture: bare -c boot-sibling root is not a .hs file: " ++ src)))
+
+-- Note [One-shot for bare -c boot-sibling roots]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Roles12\/T9204 steps 2-3 are plain bare @-c@ on one normal
+-- @.hs@ root beside a published @.hi-boot@: stock OneShot reads
+-- that boot interface (step 2, via a @SOURCE@ import) and the
+-- preceding step's @.hi@ (step 3, a normal import), then reports
+-- the real boot role conflict (GHC-15843) exactly once.  Routed
+-- through the @--make@ downsweep instead, step 2 chases the boot
+-- twin's implementation source and fails with the wrong file's
+-- error.  So, only when every gate holds -- bare roots (no
+-- explicit @--make@, see GhcdMain), exactly one @HsSrcFile@ root,
+-- an eligible verified BMSTG cache lane ('cacheCfg', hence no
+-- custom output dirs), and a @.hi-boot@ sibling beside the source
+-- -- summarise that one file, verify every private @.hi@ the
+-- compile may read ('verifyPrivateHiDeps': 'currentBmstgSeal' +
+-- 'loadBmstgCache' bind source, flags, epoch, own @.hi@ and
+-- object, refusing unverified reuse), and 'compileOne'' it
+-- OneShot with the capture hook retained.  Verification also
+-- stages, into a scratch-only finder tree under the private cache
+-- namespace, a byte-identical snapshot of every verified private
+-- @.hi@ (SHA-256 checked against its seal @bsHiSha@) plus the
+-- actually published @.hi-boot@ for the root (self-boot) and every
+-- @SOURCE@ import (identity checked by SHA-256 of the copied
+-- bytes).  The patched opts set @hiDir@ to that tree alone and the
+-- import paths to it alone, so the pinned finder still owns
+-- resolution but can see only staged verified interfaces -- never
+-- the ambient import paths, a cwd @.hi@ fallback, or a stale cache
+-- entry.  A home dependency (source or exposed interface in the
+-- search dirs) with no verified private @.hi@ and no staged
+-- published @.hi-boot@ refuses fail-closed instead of being
+-- skipped.  The compile runs with a fresh finder cache:
+-- 'summariseFile' plants the root in the session finder cache at
+-- @bcHiDir/<Mod>.hi@, and the self-boot lookup (@tcHiBootIface@,
+-- @IsBoot@) would then resolve to @bcHiDir/<Mod>.hi-boot@ --
+-- absent whenever step 1 ran on its uncached @.hs-boot@ adapter
+-- lane (only the cwd copy was published) -- silently losing the
+-- boot check; the staged self-boot snapshot in the fresh tree
+-- restores it.  The interface the compile writes still goes to
+-- the summary location under @bcHiDir@.  The
+-- caller feeds the single
+-- summary through the ordinary graph report and cache apply, so
+-- publication and sealing are unchanged.  Any failed gate
+-- returns 'Nothing' and keeps the guarded load path untouched.
+hasBootSibling :: FilePath -> IO Bool
+hasBootSibling src = do
+  r <- try (listDirectory (takeDirectory src)) :: IO (Either IOException [FilePath])
+  pure (either (const False) (any (".hi-boot" `isSuffixOf`)) r)
+
+moduleSlashes :: String -> String
+moduleSlashes = map (\c -> if c == '.' then '/' else c)
+
+-- | Verify, before any use, every private-cache @.hi@ reachable
+-- from the root's textual imports (transitively), and stage into
+-- the scratch finder tree only: a SHA-checked snapshot of each
+-- verified private @.hi@, plus the actually published @.hi-boot@
+-- for the root (self-boot) and every @SOURCE@ import.  A present
+-- private @.hi@ must verify against its matching source, semantic
+-- flags, epoch and object, fail closed.  A home dependency with
+-- no verified private @.hi@ (normal import) refuses fail-closed
+-- even if an unverified exposed @.hi@ sits in the search dirs --
+-- it is never skipped for the finder to fall back to.  Package
+-- imports (no home source or exposed interface) are left to
+-- GHC's own diagnostics.
+-- Note [Verified dependencies in one-shot archives]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- In a sequence of bare -c commands for A, B importing A, then Top
+-- importing B, the finder needs A.hi, but JVM lowering also needs A's
+-- definitions to resolve calls in B. Return the verified home summaries
+-- for the archive graph. Only the requested root goes to compileOne'.
+-- applyBmstgCache fills the other nodes from checked BMSTG, and the
+-- normal no-link publisher follows the graph to emit the requested
+-- archive only. SOURCE edges lead to interfaces, never code providers.
+verifyPrivateHiDeps :: BmstgCacheCfg -> String -> [String] -> G.HscEnv -> FilePath -> ModSummary -> G.Ghc [ModSummary]
+-- The root itself is seeded as seen: a cyclic import back to the
+-- root (Roles12a's SOURCE import at step 3) reads the root's
+-- .hi-boot, never a private .hi of the root, so verifying the
+-- root as its own dependency could only refuse spuriously.
+verifyPrivateHiDeps cfg optArg flags env finderDir rootMs = do
+  (verified, visited) <- walk [rootName] [rootMs]
+  mapM_ stageVerifiedHi verified
+  stageBootFiles rootName visited
+  pure [ms | ms <- visited, ms_mod_name ms /= ms_mod_name rootMs]
+  where
+    rootName = moduleNameString (ms_mod_name rootMs)
+    walk _ [] = pure ([], [])
+    walk seen (ms : rest) = do
+      -- Two imports of one module need just one sealed provider.
+      let imports = Map.fromList [(unLoc n, imp) | imp@(_, _, n) <- ms_textual_imps ms]
+      deps <- mapM (verifyOne ms seen) (Map.elems imports)
+      (moreV, moreVisited) <- walk (seen ++ [n | (n, _, _) <- deps])
+                                   (rest ++ [s | (_, _, Just s) <- deps])
+      pure ([(n, sha) | (n, Just sha, _) <- deps] ++ moreV, ms : moreVisited)
+    stageVerifiedHi (name, hiSha) = liftIO (stageCopy
+      (bcHiDir cfg </> moduleSlashes name ++ ".hi")
+      (finderDir </> moduleSlashes name ++ ".hi")
+      (Just hiSha) name)
+    verifyOne ms seen (_lvl, _pq, lname) = do
+      let name = moduleNameString (unLoc lname)
+      if name `elem` seen
+        then pure (name, Nothing, Nothing)
+        else do
+          have <- liftIO (doesFileExist
+                    (bcHiDir cfg </> moduleSlashes name ++ ".hi"))
+          if not have
+            then checkMissing ms name
+            else do
+              msrc <- liftIO (findDepSource name)
+              case msrc of
+                Nothing -> liftIO (ioError (userError
+                  ("bmstg-cache: dependency " ++ name
+                   ++ " has a private .hi but no matching source"
+                   ++ " (refusing unverified .hi reuse)")))
+                Just src -> do
+                  r <- liftIO (summariseFile env (hsc_home_unit env)
+                                 Map.empty src Nothing Nothing)
+                  case r of
+                    Left errs -> throwErrors (GhcDriverMessage <$> errs)
+                    Right msD -> do
+                      unless (ms_mod_name msD == unLoc lname &&
+                              ml_hi_file (ms_location msD) ==
+                                (bcHiDir cfg </> moduleSlashes name ++ ".hi")) $
+                        liftIO (ioError (userError
+                          ("bmstg-cache: private interface identity mismatch for " ++ name)))
+                      sealR <- liftIO (currentBmstgSeal cfg optArg flags msD)
+                      case sealR of
+                        Left e -> liftIO (ioError (userError e))
+                        Right seal -> do
+                          loadR <- liftIO (loadBmstgCache cfg seal
+                                             (cachePathOf msD)
+                                             (ml_obj_file (ms_location msD)) name)
+                          case loadR of
+                            Left e -> liftIO (ioError (userError e))
+                            Right _ -> pure (name, Just (bsHiSha seal), Just msD)
+    -- No private .hi: a @SOURCE@ import is satisfied by staging
+    -- its published .hi-boot below; any other home dependency
+    -- (source file or exposed interface in the search dirs, cwd
+    -- included) refuses -- never an unverified fallback.
+    checkMissing ms name
+      | name `elem` [moduleNameString (unLoc n) | n <- ms_srcimps ms] =
+          pure (name, Nothing, Nothing)
+      | otherwise = do
+          msrc <- liftIO (findDepSource name)
+          mexposed <- liftIO (findExposedHi name)
+          case (msrc, mexposed) of
+            (Nothing, Nothing) -> pure (name, Nothing, Nothing)
+            _ -> liftIO (ioError (userError
+                  ("bmstg-cache: dependency " ++ name
+                   ++ " has no verified private .hi"
+                   ++ " (refusing unverified .hi reuse)")))
+    stageBootFiles rn visited = do
+      let srcNames = nub [moduleNameString (unLoc n)
+                          | v <- visited, n <- ms_srcimps v]
+          dirs = nub (searchDirs ++ [takeDirectory p
+                          | v <- visited
+                          , Just p <- [ml_hs_file (ms_location v)]])
+      mapM_ (stageBoot srcNames dirs) (nub (rn : srcNames))
+    stageBoot srcNames dirs name = do
+      mpub <- liftIO (findPublishedBoot name dirs)
+      case mpub of
+        Nothing
+          | name `elem` srcNames ->
+              liftIO (ioError (userError
+                ("bmstg-cache: SOURCE dependency " ++ name
+                 ++ " has no published .hi-boot"
+                 ++ " (refusing unverified .hi reuse)")))
+          | otherwise -> pure ()
+        Just pub -> liftIO (stageCopy pub
+          (finderDir </> moduleSlashes name ++ ".hi-boot") Nothing name)
+    searchDirs = nub (filter (/= bcHiDir cfg)
+                        (importPaths (hsc_dflags env) ++ ["."]))
+    findDepSource name = do
+      let cands = [ d </> moduleSlashes name ++ ext
+                  | d <- searchDirs, ext <- [".hs", ".lhs"] ]
+      hits <- filterM doesFileExist cands
+      pure (case hits of
+              (h : _) -> Just h
+              [] -> Nothing)
+    findExposedHi name = do
+      let cands = [ d </> moduleSlashes name ++ ext
+                  | d <- searchDirs, ext <- [".hi", ".hi-boot"] ]
+      hits <- filterM doesFileExist cands
+      pure (case hits of
+              (h : _) -> Just h
+              [] -> Nothing)
+    findPublishedBoot name dirs = do
+      let cands = [ d </> moduleSlashes name ++ ".hi-boot" | d <- dirs ]
+      hits <- filterM doesFileExist cands
+      case hits of
+        (h : _) -> pure (Just h)
+        [] -> pure Nothing
+    -- Copy @src@ to @dest@ inside the finder tree, verifying the
+    -- copied bytes by SHA-256: against 'Just' @expected@ (the
+    -- seal's @bsHiSha@ for a verified private .hi), else against
+    -- the source bytes' own SHA (published .hi-boot identity).
+    stageCopy src dest mExpected name = do
+      bytes <- BS.readFile src
+      let srcSha = toHexLower (sha256 bytes)
+          expected = maybe srcSha id mExpected
+      if BS.null bytes || srcSha /= expected
+        then ioError (userError ("bmstg-cache: invalid interface for " ++ name))
+        else do
+          r <- try (do createDirectoryIfMissing True (takeDirectory dest)
+                       BS.writeFile dest bytes)
+               :: IO (Either IOException ())
+          case r of
+            Left e -> ioError (userError
+              ("bmstg-cache: cannot stage interface for " ++ name ++ ": " ++ show e))
+            Right () -> do
+              dstShaR <- readSha dest
+              case dstShaR of
+                Left e -> ioError (userError e)
+                Right dstSha
+                  | dstSha == expected -> pure ()
+                  | otherwise -> ioError (userError
+                      ("bmstg-cache: staged interface SHA mismatch for " ++ name))
 
 -- An isolated --make boot summary can legitimately have no interface.
 -- Only that case can be skipped. Propagate other I/O errors and interrupts.

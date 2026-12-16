@@ -200,7 +200,11 @@ door (``noCodeDispatch``) engages only on the exact production
 ``--make`` prefix, so that lane always keeps it; a bare ``-c``
 ``.hs-boot`` root likewise omits it even without a toggle, while
 ``-fno-code`` beside a boot root keeps the prefix and refuses
-downstream on the no-code door.
+downstream on the no-code door.  A bare ``-c`` single ``.hs`` root
+with a published ``.hi-boot`` beside the source (no custom output,
+no ``-fno-code``) likewise omits it: stock OneShot reads the boot
+interface and the verified private ``.hi``, never dependency
+sources (Roles12/T9204 steps 2-3); every other shape keeps it.
 
 Plain explicit ``--make`` with no ``-o`` (superseding the argv303
 synthesized-``-c`` contract): when the input named ``--make`` and
@@ -2256,8 +2260,32 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     #     alone selects the make door (bootLibMode needs no --make
     #     token), and upstream every non-DoMake mode is OneShot, so
     #     bare -c is genuinely distinguished from explicit --make -c.
+    # Bare -c boot-sibling lane (Roles12/T9204 steps 2-3): a plain
+    # ``-c`` single .hs root beside a published ``.hi-boot`` is stock
+    # OneShot (read the boot interface / verified private .hi, never
+    # chase dependency sources), so it omits the synthesized --make
+    # exactly like the keep-hi/boot lanes above.  Only the narrow
+    # shape qualifies: one .hs root, no custom output, no -fno-code
+    # (kept above), no working-dir/unit/main-is identity flags --
+    # every other shape keeps --make and the graph lane unchanged.
+    def _boot_sibling(src: str) -> bool:
+        try:
+            return any(p.is_file() and p.name.endswith(".hi-boot")
+                       for p in Path(src).parent.glob("*.hi-boot"))
+        except OSError:
+            return False
+
+    boot_sibling_shot = compile_only and not seen_make and not no_code \
+        and len(sources) == 1 and not boot_sources \
+        and sources[0].endswith((".hs", ".lhs")) \
+        and output is None and not odir_seen and not hidir_seen \
+        and not outdir_seen and not seen_working_dir \
+        and not seen_this_unit_id and not seen_this_package_name \
+        and not seen_reexported_module and "-unit" not in argv \
+        and _boot_sibling(sources[0])
     single_shot = compile_only and not seen_make and not no_code \
-        and (explicit_hi_retention or bool(boot_sources))
+        and (explicit_hi_retention or bool(boot_sources)
+             or boot_sibling_shot)
     result = [] if single_shot else ["--make"]
     result += ["--target=jvm", "--rts-abi=production", "--boot-jar", str(boot)]
     if link:
