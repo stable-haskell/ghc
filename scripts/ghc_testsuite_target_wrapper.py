@@ -79,9 +79,20 @@ other effective RTS control -- heap-census flags (no ``.hp`` writer on
 this target), heap limits (``-M``), statistics (``-t``/``-s``/``-S``/
 ``-T``), scheduler hints (``-C``), chunk requests (``-k``), malformed
 ``-K``, unknown ``-p...`` tokens, other ``-N`` shapes, stray
-tokens, eventlog controls (``-l<styles>``, no ``.eventlog`` writer) --
-and nonempty GHCRTS are refused, never
-silently removed or presented to getArgs as if they had taken effect.
+tokens, and eventlog controls (``-l<styles>``, no ``.eventlog``
+writer) -- are refused, never silently removed or presented to
+getArgs as if they had taken effect. GHCRTS tokens translate
+exactly like a command-line bracket (pinned precedence:
+GHCRTS first, the command line overrides it; the variable
+itself still reaches the guest environment, as on the native
+oracle), with the same refusals. Malformed pinned options the
+native RTS rejects before running (``-T<junk>`` given an
+argument, ``-H<size>`` outside ``decodeSize`` range, a bad
+``--eventlog-flush-interval=<double>``) instead print the
+native ``<prog>: ...`` banner and exit 1; a well-formed
+``--eventlog-flush-interval=<double>`` is acknowledged and
+dropped (no eventlog is enabled, so the interval is
+unobservable here, like ``-G``/``-A``/``-N2``).
 Bracket ends follow pinned ``rts/RtsFlags.c``: EOF implicitly ends a
 bracket, ``--RTS`` ends RTS parsing for good, and ``--`` inside a
 bracket ends it while passing through itself.
@@ -100,6 +111,8 @@ do not qualify executable Java, compiler/RTS provenance or runtime equivalence.
 """
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
+import math
 import os
 from pathlib import Path
 import re
@@ -196,6 +209,18 @@ CREDENTIAL_NAMES = frozenset({"NIX_CONFIG", "NIX_REMOTE", "NPM_TOKEN", "CARGO_RE
 
 class Refused(ValueError):
     """An unsupported target/setup, not an executed passing test."""
+
+
+class RtsUsageError(Refused):
+    """A malformed pinned RTS option (native RTS usage error).
+
+    The native RTS ``errorBelch`` banner plus ``EXIT_FAILURE``
+    (w304: ``-T<junk>``, out-of-range ``-H<size>``, bad
+    ``--eventlog-flush-interval`` value) -- ``main`` prints
+    ``<prog>: <message>`` and exits 1, never the exit-2
+    UNSUPPORTED refusal reserved for well-formed controls this
+    target cannot honor. Still a :class:`Refused` for callers
+    that only distinguish refuse-vs-run."""
 
 
 def _text(path: Path, limit: int) -> str:
@@ -781,8 +806,11 @@ def check_native_arguments(args: Sequence[str]) -> None:
 
 
 def check_arguments(args: Sequence[str], env: Mapping[str, str]) -> None:
-    if env.get("GHCRTS", ""):
-        raise Refused("nonempty GHCRTS is unsupported by the packaged runtime")
+    # GHCRTS is no longer blanket-refused here (w304): main
+    # translates its tokens via translate_ghcrts_args with the
+    # pinned GHCRTS-before-command-line precedence, so a
+    # supported token (-G7 in T12870g/h) runs and an unsupported
+    # one still refuses fail-closed there.
     for arg in args:
         # Note [W273 empty run argument]: ghc-api rows (T9595) pass
         # the libdir as their sole run argument; an empty word means
@@ -913,6 +941,66 @@ def _xq_flag_bytes(flag: str) -> int:
     return (nbytes // _XQ_BLOCK_BYTES) * _XQ_BLOCK_BYTES
 
 
+# Note [W304 malformed -H and eventlog-flush-interval]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pinned ``case 'H'``: bare ``-H`` is the auto heap suggestion
+# (valid native, unsupported here -> plain Refused below);
+# ``-H<size>`` runs ``decodeSize(arg, 2, BLOCK_SIZE, HS_WORD_MAX)``
+# -- ``strtod`` number, one optional unit from tTgGmMkKwWbB,
+# truncated to a word, range [4096, 2**64-1] on the 64-bit
+# model -- and any parse/range failure is a native usage error
+# (exit 1, rtsflags001). A well-formed in-range ``-H`` stays an
+# unsupported control (exit-2 Refused): HotSpot owns the heap.
+# ``--eventlog-flush-interval=<double>`` (T20006) is OPTION_SAFE
+# with ``parseDouble`` full-consumption; a bad value is the
+# native "bad value for --eventlog-flush-interval" usage error,
+# a good one only sets the flush cadence of an eventlog this
+# target never enables (no ``-l`` writer), so it is dropped
+# exactly like ``-G``/``-A``/``-N2``.
+_H_NUM_RE = re.compile(
+    r"(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(.*)", re.DOTALL)
+_H_UNITS = {"t": 1024 ** 4, "g": 1024 ** 3, "m": 1024 ** 2,
+            "k": 1024, "w": 8, "b": 1}
+_H_MIN_BYTES = 4096
+_H_MAX_BYTES = 2 ** 64 - 1
+_EVENTLOG_FLUSH_RE = re.compile(
+    r"--eventlog-flush-interval="
+    r"([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)")
+
+
+def _h_usage_error(flag: str) -> RtsUsageError | None:
+    """Native decodeSize usage error for ``-H<size>``, or None if valid."""
+    payload = flag[2:]
+    if not payload:
+        return None  # bare -H: valid native auto suggestion
+    match = _H_NUM_RE.fullmatch(payload)
+    if match is None:
+        return RtsUsageError(f"error in RTS option {flag}: "
+                             f"unable to parse number '{payload}'")
+    num, rest = match.group(1), match.group(2)
+    if rest:
+        unit = _H_UNITS.get(rest[0].lower())
+        if unit is None:
+            return RtsUsageError(f"error in RTS option {flag}: "
+                                 f"unknown unit suffix '{rest[0]}'")
+    else:
+        unit = 1
+    try:
+        value = Decimal(num) * unit
+    except InvalidOperation:
+        return RtsUsageError(f"error in RTS option {flag}: "
+                             f"unable to parse number '{payload}'")
+    if value.adjusted() > 30:
+        nbytes = _H_MAX_BYTES + 1
+    else:
+        nbytes = int(value)
+    if value < 0 or nbytes < _H_MIN_BYTES or nbytes > _H_MAX_BYTES:
+        return RtsUsageError(
+            f"error in RTS option {flag}: size outside allowed range "
+            f"({_H_MIN_BYTES} - {_H_MAX_BYTES})")
+    return None
+
+
 def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
     """Map ``+RTS ... -RTS`` profiling controls onto JVM launch options.
 
@@ -1008,6 +1096,27 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
                 seen_xq = True
                 jvm_opts.append("-Dghcjvm.rts.allocLimitGrace="
                                 + str(_xq_flag_bytes(r)))
+            elif r.startswith("-T") and len(r) > 2:
+                # Pinned check_rest (#9839, T9839_01): -T takes no
+                # argument; attached junk is a native usage error.
+                raise RtsUsageError(
+                    "flag -T given an argument when none was expected: "
+                    f"{r}")
+            elif r.startswith("--eventlog-flush-interval="):
+                match = _EVENTLOG_FLUSH_RE.fullmatch(r)
+                if match is None or not math.isfinite(float(match.group(1))):
+                    raise RtsUsageError(
+                        "bad value for --eventlog-flush-interval")
+                continue
+            elif r.startswith("-H"):
+                # Malformed/out-of-range -H<size> is a native usage
+                # error (rtsflags001); a valid heap suggestion is
+                # unsupported here (HotSpot owns the heap).
+                usage = _h_usage_error(r)
+                if usage is not None:
+                    raise usage
+                raise Refused(f"effective {r} control is unsupported "
+                              "by the packaged runtime")
             elif (r == "-k" or r.startswith("-k")
                     or r == "-C" or r.startswith("-C")
                     or r.startswith("-M")
@@ -1043,6 +1152,54 @@ def translate_rts_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
             break
         i = end + 1
     return jvm_opts, prog_args
+
+
+# Note [W304 GHCRTS precedence]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Pinned ``procRtsOpts`` order: ``-with-rtsopts`` first, then
+# GHCRTS, then the command line -- later sources override
+# earlier ones token for token. This wrapper cannot see the
+# baked ``-with-rtsopts`` mode (the packaged RTS owns it), so
+# it translates GHCRTS exactly like a bracket and lets the
+# command line override it per launch property
+# (:func:`_merge_rts_opts`): T12870g's ``GHCRTS=-G7`` runs
+# (``-G`` dropped like a bracket ``-G``) instead of the old
+# blanket refusal, while ``GHCRTS=-T`` still refuses. Bracket
+# markers inside GHCRTS refuse fail-closed rather than being
+# reinterpreted as program arguments. The variable itself is
+# NOT stripped from the child environment: on the native
+# oracle the guest still observes it via ``getEnvironment``.
+
+
+def translate_ghcrts_args(env: Mapping[str, str]) -> list[str]:
+    """Map GHCRTS tokens onto JVM launch options (see Note above)."""
+    raw = env.get("GHCRTS", "")
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    tokens = raw.split()
+    if any(tok in ("+RTS", "-RTS", "--RTS", "--") for tok in tokens):
+        raise Refused("GHCRTS bracket markers are unsupported "
+                      "by the packaged runtime; refusing")
+    opts, prog_args = translate_rts_args(["+RTS", *tokens, "-RTS"])
+    if prog_args:
+        raise Refused("GHCRTS tokens escaped their bracket; refusing")
+    return opts
+
+
+def _merge_rts_opts(base: Sequence[str],
+                    override: Sequence[str]) -> list[str]:
+    """Override launch properties win over earlier-source ones.
+
+    Same-property replacement (``-Dname=value`` keyed on the
+    property name) implements the pinned later-source-wins
+    precedence across GHCRTS and the command line; order of
+    the surviving options is otherwise preserved.
+    """
+    override_keys = {opt.split("=", 1)[0] for opt in override}
+    merged = [opt for opt in base
+              if opt.split("=", 1)[0] not in override_keys]
+    merged.extend(override)
+    return merged
 
 
 # Wrapper-only launch knobs consumed from the raw env before execve and
@@ -1108,10 +1265,14 @@ def main(argv: Sequence[str] | None = None,
          environ: Mapping[str, str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     env = dict(os.environ if environ is None else environ)
+    prog_name = "ghc-testsuite-target"
     try:
         if not args:
             raise Refused("usage: ghc_testsuite_target_wrapper.py TARGET [PROGRAM_ARG ...]")
         target, *program_args = args
+        # Native errorBelch prefix: the invoked program's basename
+        # (goldens T9839_01/rtsflags001 carry no directory).
+        prog_name = Path(target).name or target
         # The file magic owns the route: JAR images keep the sandboxed
         # java -jar launch below; ELF/PE images are cross-native test
         # binaries and run under their emulator. Native-matching binaries
@@ -1122,7 +1283,11 @@ def main(argv: Sequence[str] | None = None,
         if kind == "jar":
             check_variant_route(env)
             check_arguments(program_args, env)
-            rts_opts, program_args = translate_rts_args(program_args)
+            # Pinned precedence (w304): GHCRTS first, command
+            # line overrides it per launch property.
+            cmdline_opts, program_args = translate_rts_args(program_args)
+            rts_opts = _merge_rts_opts(translate_ghcrts_args(env),
+                                       cmdline_opts)
             profile = runtime_profile(env)
             java = resolve_java(env)
             # See Note [W276 single-pass JAR scan]: one ZIP open answers
@@ -1173,6 +1338,11 @@ def main(argv: Sequence[str] | None = None,
             exec_path = emulator
             exec_argv = [emulator, target, *program_args]
         os.execve(exec_path, exec_argv, clean)
+    except RtsUsageError as exc:
+        # Native RTS usage error (w304): <prog>: banner, exit 1.
+        # The guest never runs; no UNSUPPORTED line.
+        print(f"{prog_name}: {exc}", file=sys.stderr, flush=True)
+        return 1
     except (Refused, OSError, UnicodeError, ValueError) as exc:
         # See Note [W254 pkg and banner compat] in
         # pixel_pkg_and_banner_compat: the UNSUPPORTED first line stays
