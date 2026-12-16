@@ -355,11 +355,13 @@ class InstalledIntegration(unittest.TestCase):
         java = shutil.which("java") or (
             str(Path(os.environ["JAVA_HOME"]) / "bin" / "java")
             if os.environ.get("JAVA_HOME") else None)
-        if java and Path(java).exists():
-            run = subprocess.run([java, "-jar", "bktrirun"], cwd=str(root),
-                                 capture_output=True, text=True, timeout=60)
-            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
-            self.assertEqual(run.stdout, "Hello World\n")
+        self.assertTrue(java and os.access(java, os.X_OK),
+                        "a runnable JDK is required to verify the installed jar")
+        run = subprocess.run([java, "-Xverify:all", "-jar", "bktrirun"],
+                             cwd=str(root), capture_output=True,
+                             text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        self.assertEqual(run.stdout, "Hello World\n")
 
     def test_installed_indefinite_only_typechecks_without_jar(self):
         root = self._stage("bktritc", "bktritc")
