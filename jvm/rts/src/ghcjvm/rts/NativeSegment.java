@@ -85,6 +85,8 @@ public final class NativeSegment implements AutoCloseable {
   }
   /** Storage-only atomic envelope + gate for this owner's allocation. */
   private final AtomicStorage atomicStorage;
+  // Only the checked ByteArray bridge supplies an exact view and its atomic storage.
+  private final boolean byteArrayView;
 
   public NativeSegment(long bytes) {
     // Shared arena: BoundThread / foreign carriers must observe the same segment
@@ -98,6 +100,7 @@ public final class NativeSegment implements AutoCloseable {
     }
     this.segment = bytes == envelope.byteSize() ? envelope : envelope.asSlice(0, bytes);
     this.atomicStorage = new AtomicStorage(envelope, new Object());
+    this.byteArrayView = false;
   }
 
   private NativeSegment(MemorySegment borrowed) {
@@ -119,6 +122,7 @@ public final class NativeSegment implements AutoCloseable {
     // Unpadded raw borrow: the exact span is its own envelope (narrow tails
     // whose cover would overhang stay held), with a dedicated fresh gate.
     this.atomicStorage = new AtomicStorage(borrowed, new Object());
+    this.byteArrayView = false;
   }
 
   private NativeSegment(MemorySegment exact, AtomicStorage storage) {
@@ -127,6 +131,7 @@ public final class NativeSegment implements AutoCloseable {
     this.externalBorrow = false;
     this.libcHeapBorrow = false;
     this.atomicStorage = storage;
+    this.byteArrayView = true;
   }
 
   /**
@@ -315,6 +320,11 @@ public final class NativeSegment implements AutoCloseable {
   /** D-109/D-137: C may have written through this owner. */
   void markNativeTouched() {
     nativeTouched = true;
+  }
+
+  /** See Note [Indexing a guest CString span] in Addr. */
+  boolean canIndexGuestBytes() {
+    return byteArrayView && !nativeTouched;
   }
 
   /** D-109/D-137: whether this owner was ever passed to C or borrowed from C. */

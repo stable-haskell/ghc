@@ -2021,15 +2021,16 @@ public final class Addr {
   }
 
   /**
-   * {@code indexCharOffAddr#} at {@code this + offset} (H2a, extended by
-   * IPE-META-001). Two immutable carriers read with the identical NUL
-   * rule: STATIC literals (payload exactly, terminator synthesized) and
-   * NATIVE read-only segments (e.g. IPE {@code readOnlyCString} snapshots;
-   * pure indexing over immutable memory is observably static). Reads
-   * before the base or past the terminator are REFUSED: GHC would read
-   * adjacent object bytes there, which this runtime cannot observe
-   * honestly. Pure and MUTABLE native addresses stay refused: pure loads
-   * have no ordering over memory that can change.
+   * Note [Indexing a guest CString span]
+   * GHC's allocaBytes freezes a pinned array, obtains its contents address
+   * and keeps it alive while withCStringLen fills it and calls its consumer.
+   * A pure index in that consumer relies on the caller keeping the bytes
+   * stable. The writable FFM view alone cannot distinguish this case from
+   * a mutable native allocation. Require the exact ByteArray bridge and
+   * exclude owners exposed to C. Length-delimited buffers need not have a
+   * terminator. Only actual payload bytes qualify on this path.
+   *
+   * STATIC literals and read-only snapshots retain the synthesized NUL.
    */
   public char readCharOff(long offset) {
     if (profile() == Profile.STATIC && owner instanceof byte[] bytes) {
@@ -2049,36 +2050,45 @@ public final class Addr {
       return (char) (bytes[(int) i] & 0xff);
     }
     if (profile() == Profile.NATIVE && owner instanceof NativeSegment seg) {
-      if (seg.isClosed()) {
-        throw new IllegalStateException("REFUSED: indexCharOffAddr# over a closed NATIVE carrier");
-      }
-      if (!seg.segmentOpen().isReadOnly() && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-        throw new IllegalStateException(
-            "REFUSED: indexCharOffAddr# over mutable NATIVE (STATIC literal or read-only NATIVE only)");
-      }
-      long i;
-      try {
-        i = Math.addExact(token, offset);
-      } catch (ArithmeticException overflow) {
-        throw new IllegalStateException("REFUSED: indexCharOffAddr# address overflow");
-      }
-      long size = seg.byteSize();
-      if (i < 0 || i > size) {
-        // See Note [W294 Envelope-Pad Byte Read]: pad bytes read as the
-        // same synthesized zero as the terminator at size.
-        if (i > size && isEnvelopePadByte(seg, i)) {
-          return '\0';
-        }
-        throw coldRefusedSpan2("REFUSED: indexCharOffAddr# at ", i,
-            " over a read-only NATIVE span of ", size, " bytes");
-      }
-      if (i == size) {
-        return '\0';
-      }
-      return (char) (seg.getByteOpen(i) & 0xff);
+      return indexNativeChar(seg, token, offset);
     }
     throw coldProfileMsg(
         "REFUSED: indexCharOffAddr# on a ", profile(), " Addr (STATIC literal or read-only NATIVE only)");
+  }
+
+  private static char indexNativeChar(NativeSegment seg, long base, long offset) {
+    if (seg.isClosed()) {
+      throw new IllegalStateException("REFUSED: indexCharOffAddr# over a closed NATIVE carrier");
+    }
+    boolean guestSpan = !seg.segmentOpen().isReadOnly() && !Boolean.getBoolean("ghcjvm.allowUserFfi");
+    if (guestSpan && !seg.canIndexGuestBytes()) {
+      throw new IllegalStateException(
+          "REFUSED: indexCharOffAddr# over mutable NATIVE (STATIC literal or read-only NATIVE only)");
+    }
+    long i;
+    try {
+      i = Math.addExact(base, offset);
+    } catch (ArithmeticException overflow) {
+      throw new IllegalStateException("REFUSED: indexCharOffAddr# address overflow");
+    }
+    long size = seg.byteSize();
+    if (guestSpan && (i < 0 || i >= size)) {
+      throw coldRefusedSpan2("REFUSED: indexCharOffAddr# at ", i,
+          " over a pinned ByteArray span of ", size, " bytes");
+    }
+    if (i < 0 || i > size) {
+      // See Note [W294 Envelope-Pad Byte Read]: pad bytes read as the
+      // same synthesized zero as the terminator at size.
+      if (i > size && isEnvelopePadByte(seg, i)) {
+        return '\0';
+      }
+      throw coldRefusedSpan2("REFUSED: indexCharOffAddr# at ", i,
+          " over a read-only NATIVE span of ", size, " bytes");
+    }
+    if (i == size) {
+      return '\0';
+    }
+    return (char) (seg.getByteOpen(i) & 0xff);
   }
 
   private void refuseIfStatic(String op) {
@@ -3205,7 +3215,7 @@ public final class Addr {
     return readInt8Off(owner, base, offset);
   }
 
-  /** 2-lane {@code indexCharOffAddr#} (STATIC or read-only NATIVE, NUL-terminated). */
+  /** 2-lane {@code indexCharOffAddr#}. See Note [Indexing a guest CString span]. */
   public static char indexCharOffAddr(Object owner, long base, long offset) {
     return readCharOff(owner, base, offset);
   }
@@ -3229,31 +3239,7 @@ public final class Addr {
       return (char) (bytes[(int) i] & 0xff);
     }
     if (profileOf(owner) == Profile.NATIVE && owner instanceof NativeSegment seg) {
-      if (seg.isClosed()) {
-        throw new IllegalStateException("REFUSED: indexCharOffAddr# over a closed NATIVE carrier");
-      }
-      if (!seg.segmentOpen().isReadOnly() && !Boolean.getBoolean("ghcjvm.allowUserFfi")) {
-        throw new IllegalStateException(
-            "REFUSED: indexCharOffAddr# over mutable NATIVE (STATIC literal or read-only NATIVE only)");
-      }
-      long i;
-      try {
-        i = Math.addExact(base, offset);
-      } catch (ArithmeticException overflow) {
-        throw new IllegalStateException("REFUSED: indexCharOffAddr# address overflow");
-      }
-      long size = seg.byteSize();
-      if (i < 0 || i > size) {
-        if (i > size && isEnvelopePadByte(seg, i)) {
-          return '\0';
-        }
-        throw coldRefusedSpan2("REFUSED: indexCharOffAddr# at ", i,
-            " over a read-only NATIVE span of ", size, " bytes");
-      }
-      if (i == size) {
-        return '\0';
-      }
-      return (char) (seg.getByteOpen(i) & 0xff);
+      return indexNativeChar(seg, base, offset);
     }
     throw coldProfileMsg("REFUSED: indexCharOffAddr# on a ", profileOf(owner),
         " Addr (STATIC literal or read-only NATIVE only)");

@@ -5521,6 +5521,10 @@ rts-startup-check: rts-test-build ## Run StartupCheck bootstrap harness (Goal 00
 	@java -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.StartupCheck
 
 .PHONY: rts-addr-effective-offset-check
+.PHONY: rts-pinned-char-index-check
+rts-pinned-char-index-check: rts-test-build ## Check pure byte indexing on guest-owned pinned buffers
+	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 --enable-native-access=ALL-UNNAMED -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.PinnedCharIndexCheck </dev/null
+
 rts-addr-effective-offset-check: rts-test-build ## Run AddrEffectiveOffsetCheck D-011 effective-dereference overflow regression (Goal 0011)
 	@timeout -k 5 60 java -Xmx256m -XX:ActiveProcessorCount=4 -cp "$(BUILD_ROOT)/jvm/rts:$(BUILD_ROOT)/jvm/rts-test" ghcjvm.rts.AddrEffectiveOffsetCheck </dev/null
 
