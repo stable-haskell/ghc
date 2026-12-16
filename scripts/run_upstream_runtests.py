@@ -3232,6 +3232,94 @@ def apply_checked_c_copy_gate_to_staged_driver(staged_top):
     return 1
 
 
+# Note [Sandbox-copy gate for directory inputs (staged driver rewrite)]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream staging (``do_test`` in ``testlib.py``) handles a
+# directory ``extra_files`` entry by ``mkdir`` in the per-test
+# ``.run`` directory plus ``testutil.lndir``, which by default
+# *symlinks* every nested regular input to the staged source tree
+# outside ``.run``.  A unit file naming that tree with
+# ``-working-dir=<dir>`` makes the unified compiler resolve its
+# module root under the working directory and refuse it: the real
+# path escapes the invocation directory (symlink escape through
+# -working-dir).  Versus the pinned ``lndir``: its
+# ``src.is_file()`` follows symlinks, so propagating ``force_copy``
+# into it (the previous approach, with a ``testutil.py`` rewrite)
+# would *copy* a nested symlink's outside target into ``.run``,
+# and its ``else`` branch recurses into symlinked directories.
+# This gate instead makes the one narrow staged replacement at
+# the ``do_test`` call site -- ``lndir(src, dst, force_copy)``
+# becomes a root-symlink rejection plus
+# ``shutil.copytree(..., symlinks=True, copy_function=shutil.copy2,
+# dirs_exist_ok=True)`` for a true directory: regular files are
+# copied with times/mode preserved (``copy2``), nested symlinks
+# are recreated verbatim and never followed or copied through
+# (a symlinked directory, cycle included, is a link, not a
+# recursion), and a symlinked directory root is rejected via
+# ``framework_fail`` before ``copytree`` could follow it (the
+# empty ``dst`` upstream just made is left in place).  No rewrite
+# of ``testutil.py``; top-level files keep upstream symlink
+# staging; the checked-C ``force_copy`` anchor is an independent
+# rewrite and composes in either order.  Structural only: no test
+# name is consulted.  Anchor drift fails closed (staged driver
+# left byte-identical, warned), leaving the adapter's refusal.
+_SANDBOX_COPY_PRISTINE_CALL = '            lndir(src, dst, force_copy)\n'
+_SANDBOX_COPY_GATED_CALL = (
+    '            if src.is_symlink():\n'
+    '                framework_fail(name, way,\n'
+    '                               "sandbox-copy gate: refusing symlinked '
+    'directory extra_file: " + extra_file)\n'
+    '            else:\n'
+    '                shutil.copytree(str(src), str(dst), symlinks=True,\n'
+    '                                copy_function=shutil.copy2, '
+    'dirs_exist_ok=True)\n'
+    # copytree also copies read-only Nix directory modes. Upstream
+    # mkdir supplies writable output directories. Never follow links.
+    '                for staged_dir, _, _ in os.walk(dst, followlinks=False):\n'
+    '                    os.chmod(staged_dir, 0o700)\n')
+
+
+def _rewrite_staged_text(path, pairs, label):
+    """Replace exactly one anchor pair in a staged file, or warn/0."""
+    if not path.is_file():
+        _warn("%s: no staged file at %s; leaving it unchanged" % (label, path))
+        return 0
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        _warn("%s: cannot read %s: %s" % (label, path, exc))
+        return 0
+    for pristine, gated in pairs:
+        if gated in text:
+            return 0
+        if text.count(pristine) == 1:
+            if path.is_symlink():
+                path.unlink()
+            try:
+                path.chmod(path.stat().st_mode | stat.S_IWUSR)
+                path.write_text(text.replace(pristine, gated, 1), encoding="utf-8")
+            except OSError as exc:
+                _warn("%s: cannot rewrite %s: %s" % (label, path, exc))
+                return 0
+            return 1
+    _warn("%s: pristine anchor not found exactly once in %s; leaving "
+          "it unchanged (fail closed)" % (label, path))
+    return 0
+
+
+def apply_sandbox_copy_gate_to_staged_driver(staged_top):
+    """Copy directory ``extra_files`` trees in the staged driver.
+
+    Returns 1 when the staged ``driver/testlib.py`` was rewritten
+    (the single ``lndir`` call site; ``testutil.py`` untouched),
+    0 when already gated or left byte-identical (warned).
+    """
+    return _rewrite_staged_text(
+        Path(staged_top) / "driver" / "testlib.py",
+        ((_SANDBOX_COPY_PRISTINE_CALL, _SANDBOX_COPY_GATED_CALL),),
+        "sandbox-copy gate")
+
+
 # Note [w299 dynamic checked-C companion provisioning]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # The pinned Nix companion index (``nix/pixel-c-companions.nix``,
@@ -8016,6 +8104,13 @@ def main(argv=None) -> int:
                 apply_checked_c_copy_gate_to_staged_driver(staged):
             print("checked-c-copy-gate: staged .c/.h inputs are copied "
                   "into .run (opts.copy_files/wasm32 retained)")
+        # See Note [Sandbox-copy gate for directory inputs]: independent
+        # of the checked-C gate above; exe-ghc lane only.
+        if exe_ghc and \
+                apply_sandbox_copy_gate_to_staged_driver(staged):
+            print("sandbox-copy-gate: staged directory inputs are copied "
+                  "into .run (root symlinks rejected, nested symlinks "
+                  "preserved)")
         # See Notes [w299 multimod main-is]
         # and [w299 pre_cmd setup marker]: exe-ghc route only.
         if exe_ghc:
