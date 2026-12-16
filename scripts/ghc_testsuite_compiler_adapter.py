@@ -5880,6 +5880,73 @@ _MAIN_PROGRESS_RE = re.compile(
     rb"\(\s*([^,()\s]+),\s*([^()\s]+)\s*\)")
 _PROGRESS_PAIR_RE = re.compile(rb"\(\s*([^,()\s]+),\s*([^()\s]+)\s*\)")
 _CAPTURE_OBJ_RE = re.compile(rb"(?:^|/)ghc-capture-[^/]+/obj/[^/]+\.o$")
+_MAIN_HIDDEN_PROGRESS_RE = re.compile(
+    rb"(?m)^\[(\d+) of (\d+)\] Compiling Main[ \t]*(?:\r?\n|$)")
+
+
+# Note [named-unit explicit-output hidden progress]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# A named-unit link under ``-fhide-source-paths`` (the MHU
+# ``multipleHomeUnits_single3``/``single4`` shapes: ``c/C.hs -o
+# ./c/C -this-unit-id c``) emits the bare ``[1 of 1] Compiling
+# Main`` line, so the parenthesised rule above never fires and the
+# explicit output is lost where upstream pins ``[1 of 2]`` then
+# ``[2 of 2] Linking ./c/C``. The bridge below is narrower than the
+# W269 lane: it fires only for that exact bare ``Main`` line (never
+# ``Main.Sub``) on a ``-fhide-source-paths`` ``--make`` argv carrying
+# one ``-this-unit-id``, exactly one explicit ``-o`` (pair or joined
+# spelling), and no ``-c``/``-fno-code``/``-no-link``/
+# ``-working-dir``/``--testsuite-auto-link``, and only after a
+# successful run whose exact output value is really published as a
+# regular file under the current directory -- the ``Linking`` line
+# is never emitted before publication, on failure, or for the
+# implicit auto-link lane, and it names the explicit ``-o`` value
+# byte-for-byte rather than an object stem. Residual: a stale
+# pre-existing file at that path is indistinguishable at this seam
+# from this run's publication.
+def _named_unit_explicit_output(argv):
+    """The sole explicit ``-o`` value of a named-unit argv, else None.
+
+    Pair operands and ``+RTS`` payloads are skipped exactly as
+    :func:`_production_flag_positions` skips them, so an operand
+    spelled like ``-o`` can neither supply nor duplicate the output.
+    The refused ``-o=`` spelling excludes the lane outright.
+    """
+    outputs, named, index = [], False, 0
+    tokens = list(argv)
+    while index < len(tokens):
+        tok = tokens[index]
+        if tok == "+RTS":
+            index += 1
+            while index < len(tokens) and tokens[index] != "-RTS":
+                index += 1
+            index += 1
+            continue
+        if tok in _UNIT_PAIR_FLAGS or tok == "--entry":
+            if tok == "-this-unit-id" and index + 1 < len(tokens):
+                named = True
+            if tok == "-o":
+                if index + 1 >= len(tokens):
+                    return None
+                outputs.append(tokens[index + 1])
+                index += 2
+                continue
+            index += 2
+            continue
+        if tok.startswith("-this-unit-id="):
+            named = named or bool(tok[len("-this-unit-id="):])
+        elif tok.startswith("-o="):
+            return None
+        elif _is_joined_output_token(tok):
+            outputs.append(tok[2:])
+        index += 1
+    if not named or len(outputs) != 1:
+        return None
+    output = outputs[0]
+    if not isinstance(output, str) or not output \
+            or any(c in output for c in "\0\r\n"):
+        return None
+    return output
 
 
 def _align_make_progress(out: bytes, err: bytes, argv: list[str],
@@ -5893,14 +5960,41 @@ def _align_make_progress(out: bytes, err: bytes, argv: list[str],
     The production auto-link lane (``--testsuite-auto-link``) is
     always identity: GHC itself emits the link step only after a
     successful publish, so no total is bumped and no ``Linking``
-    line is fabricated here -- on failure least of all.
+    line is fabricated here -- on failure least of all.  The bare
+    ``Compiling Main`` hidden-paths named-unit shape bridges only
+    under Note [named-unit explicit-output hidden progress].
     """
     if '--make' not in argv or '-c' in argv or '-fno-code' in argv \
             or '--testsuite-auto-link' in argv:
         return out, err
     blob = out + err
     main = _MAIN_PROGRESS_RE.search(blob)
-    bump = main is not None and b"] Linking" not in blob
+    # See Note [named-unit explicit-output hidden progress]: the
+    # bare-Main bridge joins the W269 lane only on a successful,
+    # really-published explicit output; every other shape keeps the
+    # parenthesised rule (or identity) exactly as before.
+    hidden = None
+    hidden_output = None
+    if main is None and succeeded:
+        positions = _production_flag_positions(argv)
+        if "-fhide-source-paths" in positions \
+                and "-c" not in positions and "-fno-code" not in positions \
+                and not any(t == "-no-link" or t.startswith("-no-link=")
+                            for t in positions) \
+                and not any(t == "-working-dir"
+                            or t.startswith("-working-dir=")
+                            for t in positions):
+            candidate = _named_unit_explicit_output(argv)
+            if candidate is not None:
+                try:
+                    published = Path(candidate).is_file()
+                except (OSError, ValueError):
+                    published = False
+                if published:
+                    hidden_output = candidate
+                    hidden = _MAIN_HIDDEN_PROGRESS_RE.search(blob)
+    bump = (main is not None or hidden is not None) \
+        and b"] Linking" not in blob
 
     def _stem(match):
         src, obj = match.group(1), match.group(2)
@@ -5928,8 +6022,14 @@ def _align_make_progress(out: bytes, err: bytes, argv: list[str],
     out = _PROGRESS_LINE_RE.sub(_fix, out)
     err = _PROGRESS_LINE_RE.sub(_fix, err)
     if succeeded and bump:
-        total = int(main.group(1)) + 1
-        root = main.group(2).rsplit(b"/", 1)[-1][:-3]
+        if main is not None:
+            total = int(main.group(1)) + 1
+            root = main.group(2).rsplit(b"/", 1)[-1][:-3]
+        else:
+            # Hidden named-unit lane: the link target is the exact
+            # explicit ``-o`` value, never an object-derived stem.
+            total = int(hidden.group(2)) + 1
+            root = hidden_output.encode("utf-8", "surrogateescape")
         linking = (b"[%d of %d] Linking " % (total, total)) + root + b"\n"
         # Generated progress adds only a missing line terminator: the
         # diagnostic's own trailing blank (when present) is preserved
