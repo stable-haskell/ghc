@@ -40,8 +40,10 @@ import java.util.Objects;
  * (unknown, foreign-profile, closed, or wrong-token key, or a registered key
  * with no published entry) the call returns {@code false} and leaves the out
  * buffer byte-identical, without even validating it. A null key refuses loudly
- * ({@link NullPointerException}); on a hit, a null, wrong-profile, closed, or
- * short out buffer refuses loudly before any write.
+ * ({@link NullPointerException}); on a hit, a null, wrong-profile, closed,
+ * read-only, short, or lifted-cell-overlapping out buffer refuses loudly
+ * before any write (the read-only and overlap gates run pre-write so no raw
+ * FFM store fault escapes and no record ever clobbers a lifted cell).
  *
  * <p>All reads and writes use the existing {@link Addr}/{@link NativeSegment}
  * APIs only. No Java-stack state is load-bearing: lookup state lives in the
@@ -116,9 +118,14 @@ public final class IpeOps {
       // See Note [IPE Lookup Cold-Refusal Outlining].
       throw refuseOutOwner();
     }
+    if (out.segment().isReadOnly()) {
+      // See Note [IPE Lookup Cold-Refusal Outlining].
+      throw refuseOutReadOnly();
+    }
     // See Note [IPE Lookup Cold-Refusal Outlining].
     long base = outBufAddr.token;
     long end = rangeEnd(base, out);
+    refuseLiftedOverlap(out, base, end);
     writeHitImage(out, base, end, entry, keyAddr);
     return true;
   }
@@ -236,6 +243,37 @@ public final class IpeOps {
 
   private static IllegalStateException refuseOutOwner() {
     return new IllegalStateException("REFUSED: lookupIPE out buffer owner closed or missing");
+  }
+
+  private static IllegalStateException refuseOutReadOnly() {
+    return new IllegalStateException("REFUSED: lookupIPE out buffer owner is read-only");
+  }
+
+  /**
+   * Pre-write lifted-overlap gate (See Note [IPE Lookup Cold-Refusal
+   * Outlining]): {@code installPointerCells} refuses any F-A2 cell whose
+   * full 8-byte range overlaps a lifted StablePtr cell, but it runs after
+   * the word writes — without this gate a hit into a record overlapping a
+   * lifted cell would clobber the lifted bytes and then refuse. Refusing
+   * here, before any write, keeps the out buffer byte-identical.
+   */
+  private static void refuseLiftedOverlap(NativeSegment out, long base, long end) {
+    NativeSegment.StablePtrCellTable lifted = out.liftedCells();
+    if (lifted == null) {
+      return;
+    }
+    for (Long at : lifted.cells().keySet()) {
+      // Full-range disjointness; at+8 cannot overflow (at <= size-8).
+      if (!(at + 8 <= base || at >= end)) {
+        // See Note [IPE Lookup Cold-Refusal Outlining].
+        throw refuseLiftedAt(at);
+      }
+    }
+  }
+
+  private static IllegalStateException refuseLiftedAt(long at) {
+    return new IllegalStateException(
+        "REFUSED: lookupIPE out buffer overlaps a lifted StablePtr cell at " + at);
   }
 
   private static long rangeEnd(long base, NativeSegment out) {
