@@ -22,6 +22,7 @@ module PureThImpurityGate
   , checkType
   , checkPat
   , checkSpliceUnit
+  , checkQuoterName
   , checkEvalTrace
   , gatePassed
   , renderDiagnosis
@@ -137,6 +138,13 @@ checkPat ctx p = collect (scanPat ctx p [])
 -- | Check a whole parsed splice unit, including raw quote bodies.
 checkSpliceUnit :: (Int, Int) -> SpliceUnit -> GateResult
 checkSpliceUnit ctx u = collect (scanUnit ctx u [])
+
+-- | Check a quasiquoter name in isolation against the banned-name
+-- table: a quoter called @runIO@ or @unsafePerformIO@ is not a
+-- blessed pure quoter, and deferring its (clean) body to the
+-- frontend must not launder the banned name past the gate.
+checkQuoterName :: (Int, Int) -> String -> GateResult
+checkQuoterName ctx q = collect (scanBannedSymbol ctx q [])
 
 -- | Check a dynamic evaluation trace: primop, import, and service names
 -- observed while lowering or interpreting a splice. Any banned service
