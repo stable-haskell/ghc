@@ -4923,8 +4923,9 @@ def _mhu_elaborate(forwarded, boot_jar):
     dependency cycles raise :class:`GhcCliError` with GHC's exact
     bytes. Valid units are translated one per production ``--make``
     invocation (all pre-validated before anything runs); a unit the
-    door refuses (cross-unit ``-package-id``, ``-working-dir``,
-    nested ``-unit``) fails the whole lane closed, never faked.
+    door refuses (cross-unit ``-package-id``, nested ``-unit``)
+    fails the whole lane closed, never faked.  ``-working-dir``
+    rides each unit's own translation (never stripped).
     """
     specs, index = [], 0
     while index < len(forwarded):

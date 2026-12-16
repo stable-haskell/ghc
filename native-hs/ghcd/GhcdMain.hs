@@ -620,6 +620,11 @@ noCodeDispatch args = case args of
               || not (null (mkTargetsRev opts)) || ccDumpMstg cfg
               || null roots || any (not . isHsInput) roots)
           (refuseBackend "-fno-code needs -c and Haskell inputs without a link output")
+        -- See Note [Working-dir paths resolved once, never chdir]:
+        -- the pinned no-code session offsets paths itself, so guard
+        -- the actuals before it (or the boot index) is reached.
+        _ <- guardWorkingDirPaths (workingDirOfFlags (ccFrontendFlags cfg))
+               roots (mkDirsRev opts) >>= eitherOrRefuse
         _ <- validatePkgCfg (pkgCfgOfCfg cfg) >>= eitherOrRefuse
         _ <- loadBootJarIndex (Just boot)
         libdir <- libdirCandidates >>= pickLibdir >>= canonPath
@@ -2756,6 +2761,260 @@ setThisUnitIdCfg v cfg
   | validThisUnitId v = Right cfg {ccThisUnitId = Just v}
   | otherwise = Left ("invalid argument to flag -this-unit-id: " ++ v)
 
+-- Note [MHU -this-package-name and -reexported-module identity flags]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned @Session.hs@ registers @-this-package-name@ as
+-- @hasArg setPackageName@ (last wins: @thisPackageName = Just p@)
+-- and @-reexported-module@ as @HasArg addReexportedModule@
+-- (accumulates onto @reexportedModules@, each operand parsed by
+-- @parseReexportedModule@).  The MHU unit files ride both beside
+-- @-this-unit-id@ (w274): ``-this-package-name p1`` on every
+-- @unitP*@ file, ``-reexported-module Data.Text`` in
+-- @reexport/unitP1@, ``-reexported-module B`` in the warnings
+-- unit.  Both compile doors therefore claim the exact pair and
+-- @=@ spellings under the adapter grammar -- the package name
+-- shares 'validThisUnitId' exactly (adapter @_UNIT_ID_RE@ minus
+-- the @-file lead; no quote stripping, that is @-this-unit-id@'s
+-- T22424 spelling), a reexported module is dotted uppercase-led
+-- segments with primes (adapter @_PACKAGE_MOD@; the pinned
+-- parser's @Mod as Alias@ renaming refuses here, as the adapter
+-- refuses it) -- and record the validated tokens verbatim, in
+-- argv order, repeats included, in 'ccFrontendFlags' for the
+-- pinned session's @parseDynamicFlags@, mirroring the
+-- @-hide-package@\\/@-trust@ rider shape.  Missing, flag-led,
+-- empty, whitespace-carrying and glued spellings refuse at the
+-- door.  Serialized inputs carry their own home unit, so
+-- 'loadInputsWith' refuses both there; the @--make@ door stays
+-- compile-only like @-this-unit-id@ (link/entry doors take no
+-- home-unit package identity).  See Note [Goal 0037
+-- -this-unit-id home unit identity].
+
+-- | @-this-package-name@ operand grammar: exactly the home-unit
+-- identity grammar of 'validThisUnitId' (see Note above).
+validThisPackageName :: String -> Bool
+validThisPackageName = validThisUnitId
+
+-- | One dotted module segment of a @-reexported-module@ operand:
+-- ASCII uppercase-led, alphanumerics/underscore/primes after.
+validReexportedSeg :: String -> Bool
+validReexportedSeg (c : cs) =
+  ('A' <= c && c <= 'Z')
+    && all (\x -> ('a' <= x && x <= 'z') || ('A' <= x && x <= 'Z')
+               || ('0' <= x && x <= '9') || x == '_' || x == '\'') cs
+validReexportedSeg [] = False
+
+-- | Validate one @-reexported-module@ operand (see Note above).
+validReexportedModule :: String -> Bool
+validReexportedModule v = case mainIsSegs v of
+  [] -> False
+  segs -> all validReexportedSeg segs
+
+-- Note [Working-dir paths resolved once, never chdir]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned @Session.hs@ registers @-working-dir@ as
+-- @hasArg setWorkingDirectory@ (@workingDirectory = Just p@,
+-- last wins in argv order; pair, @=@ and glued spellings all
+-- parse there) and never performs a real @chdir@:
+-- @augmentByWorkingDirectory@ offsets every relative path
+-- (targets in @Downsweep@/@Pipeline@, import paths in
+-- @Finder.augmentImports@, include paths in @Cpp@), leaving
+-- absolute paths untouched, so flag position relative to roots
+-- or @-i@ is irrelevant -- the final @DynFlags@ value governs.
+-- Both compile doors therefore claim exactly the checked pair
+-- and @=@ spellings (adapter @_is_working_dir_value@ grammar:
+-- nonempty relative components @[A-Za-z0-9_][A-Za-z0-9_.-]*@, so
+-- traversal, absolute, dash-led, blank and whitespace values
+-- refuse; glued spellings refuse as unknown flags) verbatim, in
+-- argv order, repeats included, in 'ccFrontendFlags'.  The
+-- effective (last) value is then resolved ONCE here -- never a
+-- @chdir@ -- for this driver's own discovery and for the paths
+-- handed to the pinned capture: 'capturePinnedSources' offsets
+-- sources/include dirs and strips the tokens (capture's
+-- existence preflight and its scratch-isolated session must see
+-- actual paths exactly once, so the pinned session never
+-- offsets a second time), and the @--make@ door offsets its
+-- discovery roots/search dirs (and the canonical-root checks
+-- that read files themselves) the same way.  Serialized inputs
+-- carry their own paths, so 'loadInputsWith' refuses the flag
+-- there; output paths keep their private-output guards
+-- untouched (never offset here).  Under an effective
+-- working-dir the ACTUAL paths are also guarded once, before
+-- any discovery, file access, or publication
+-- ('guardWorkingDirPaths'): the working-dir itself, every
+-- explicit root, and every @-i@ include dir (relative-offset
+-- or absolute) must resolve inside the canonical invocation
+-- directory, and the directories must exist as directories --
+-- a symlinked/traversing escape, or a missing, file-shaped,
+-- dangling, or inaccessible directory, refuses
+-- deterministically.  Symlinks resolving inside, legitimate
+-- absolute paths inside, and the no-working-dir behaviour are
+-- unchanged.  The direct (@parseCompileOpts@), @--make@
+-- (@parseMakeOptsFor@), typecheck-only, and capture doors all
+-- call the same guard; never a @chdir@.
+
+-- | One @-working-dir@ path component: ASCII alphanumerics,
+-- underscore or @-@ after an alphanumeric/underscore lead.
+validWorkingDirSeg :: String -> Bool
+validWorkingDirSeg (c : cs) =
+  (isAsciiAlphaNum c || c == '_')
+    && all (\x -> isAsciiAlphaNum x || x == '.' || x == '-' || x == '_') cs
+validWorkingDirSeg [] = False
+
+-- | Validate one @-working-dir@ operand (see Note above): a
+-- nonempty relative path of valid components, no @.@/@..@
+-- traversal smuggling.
+validWorkingDir :: String -> Bool
+validWorkingDir v =
+  let segs = splitOnChar '/' v
+  in not (null v) && all validWorkingDirSeg segs
+
+splitOnChar :: Char -> String -> [String]
+splitOnChar c s = case break (== c) s of
+  (a, []) -> [a]
+  (a, _ : rest) -> a : splitOnChar c rest
+
+-- | Effective @-working-dir@ of a frontend-flag list: the last
+-- validated pair\/@=@ operand (pinned last-wins), 'Nothing' when
+-- absent.  Both parsers record only validated tokens, so any
+-- token seen here is well-formed.
+workingDirOfFlags :: [String] -> Maybe String
+workingDirOfFlags = go Nothing
+  where
+    go acc [] = acc
+    go _acc ("-working-dir" : v : rest) = go (Just v) rest
+    go acc (a : rest)
+      | Just v <- stripPrefix "-working-dir=" a = go (Just v) rest
+      | otherwise = go acc rest
+
+-- | Offset a relative path by the effective working-dir,
+-- pinned-style: absolute paths and the no-working-dir case pass
+-- through unchanged.
+offsetByWorkingDir :: Maybe String -> FilePath -> FilePath
+offsetByWorkingDir Nothing p = p
+offsetByWorkingDir (Just wd) p = case p of
+  ('/' : _) -> p
+  _ -> wd </> p
+
+-- | Is the canonical path @p@ the canonical directory @dir@
+-- itself or underneath it?  Both sides are canonical
+-- ('canonicalizePath'), so a string prefix test on a
+-- separator boundary is exact.
+pathInsideDir :: FilePath -> FilePath -> Bool
+pathInsideDir dir p
+  | dir == "/" = "/" `isPrefixOf` p
+  | otherwise = p == dir || (dir ++ "/") `isPrefixOf` p
+
+-- | Canonicalize an existing path, refusing deterministically.
+canonOrLeft :: String -> FilePath -> IO (Either String FilePath)
+canonOrLeft what p = do
+  r <- try (canonicalizePath p) :: IO (Either SomeException FilePath)
+  pure $ case r of
+    Left e -> Left (what ++ ": cannot resolve " ++ p
+                    ++ " under -working-dir: " ++ show e)
+    Right q -> Right q
+
+-- | The actual @what@ path must name an existing directory
+-- resolving inside the canonical invocation directory @cwd@.
+checkDirPath :: FilePath -> String -> FilePath -> IO (Either String ())
+checkDirPath cwd what actual = do
+  r <- try (doesDirectoryExist actual) :: IO (Either SomeException Bool)
+  case r of
+    Left e -> pure (Left (what ++ " is inaccessible under -working-dir: "
+                         ++ actual ++ ": " ++ show e))
+    Right False ->
+      pure (Left (what ++ " does not name an existing directory "
+                 ++ "under -working-dir: " ++ actual))
+    Right True -> do
+      q <- canonOrLeft what actual
+      pure $ case q of
+        Left e -> Left e
+        Right qq
+          | pathInsideDir cwd qq -> Right ()
+          | otherwise -> Left (what ++ " resolves outside the invocation "
+                               ++ "directory (symlink escape through "
+                               ++ "-working-dir): " ++ actual ++ " -> " ++ qq)
+
+-- | The actual @what@ path must name an existing file resolving
+-- inside the canonical invocation directory @cwd@.
+checkFilePath :: FilePath -> String -> FilePath -> IO (Either String ())
+checkFilePath cwd what actual = do
+  r <- try (doesFileExist actual) :: IO (Either SomeException Bool)
+  case r of
+    Left e -> pure (Left (what ++ " is inaccessible under -working-dir: "
+                         ++ actual ++ ": " ++ show e))
+    Right False ->
+      pure (Left (what ++ " does not name an existing file "
+                 ++ "under -working-dir: " ++ actual))
+    Right True -> do
+      q <- canonOrLeft what actual
+      pure $ case q of
+        Left e -> Left e
+        Right qq
+          | pathInsideDir cwd qq -> Right ()
+          | otherwise -> Left (what ++ " resolves outside the invocation "
+                               ++ "directory (symlink escape through "
+                               ++ "-working-dir): " ++ actual ++ " -> " ++ qq)
+
+-- | Guard the ACTUAL (offset-once) paths under an effective
+-- @-working-dir@ before any discovery, access, or publication
+-- (see Note [Working-dir paths resolved once, never chdir]):
+-- the working-dir itself, every Haskell/@.c@ root, and every
+-- @-i@ include dir must exist in kind and resolve inside the
+-- canonical invocation directory.  No working-dir is the
+-- identity, preserving the existing behaviour exactly.
+guardWorkingDirPaths :: Maybe String -> [FilePath] -> [FilePath]
+                     -> IO (Either String ())
+guardWorkingDirPaths Nothing _roots _incs = pure (Right ())
+guardWorkingDirPaths (Just wd) roots incs = do
+  cwdR <- try (canonicalizePath ".") :: IO (Either SomeException FilePath)
+  case cwdR of
+    Left e -> pure (Left ("-working-dir: cannot resolve the invocation "
+                          ++ "directory: " ++ show e))
+    Right cwd -> do
+      let rootPaths = [p | p <- roots
+                         , isHsInput p || ".c" `isSuffixOf` p]
+          checks = checkDirPath cwd "-working-dir" wd
+                   : [ checkDirPath cwd "include directory"
+                         (offsetByWorkingDir (Just wd) d)
+                     | d <- incs ]
+                   ++ [ checkFilePath cwd "root"
+                            (offsetByWorkingDir (Just wd) p)
+                      | p <- rootPaths ]
+      results <- sequence checks
+      pure $ case [e | Left e <- results] of
+        (e : _es) -> Left e
+        [] -> Right ()
+
+-- | Guard reported home-graph source paths under an effective
+-- @-working-dir@: every path must exist as a file resolving
+-- inside the canonical invocation directory (see
+-- 'guardWorkingDirPaths').  Graph reports list home sources
+-- only, so shipped-library and absolute package paths never
+-- reach this check; callers run it before any publication
+-- driven by a report.  No working-dir is the identity.
+guardHomeSourcePaths :: Maybe String -> String -> [FilePath]
+                     -> IO (Either String ())
+guardHomeSourcePaths Nothing _what _paths = pure (Right ())
+guardHomeSourcePaths (Just _wd) what paths = do
+  cwdR <- try (canonicalizePath ".") :: IO (Either SomeException FilePath)
+  case cwdR of
+    Left e -> pure (Left ("-working-dir: cannot resolve the invocation "
+                         ++ "directory: " ++ show e))
+    Right cwd -> do
+      results <- mapM (checkFilePath cwd what) paths
+      pure $ case [e | Left e <- results] of
+        (e : _es) -> Left e
+        [] -> Right ()
+
+-- | Drop every @-working-dir@ pair\/@=@ token, preserving the
+-- order of all remaining tokens.
+stripWorkingDirFlags :: [String] -> [String]
+stripWorkingDirFlags [] = []
+stripWorkingDirFlags ("-working-dir" : _v : rest) = stripWorkingDirFlags rest
+stripWorkingDirFlags (a : rest)
+  | "-working-dir=" `isPrefixOf` a = stripWorkingDirFlags rest
+  | otherwise = a : stripWorkingDirFlags rest
+
 parseCompileOpts :: [String] -> Either String (CompileCfg, [FilePath])
 parseCompileOpts = go defaultCompileCfg []
   where
@@ -2812,6 +3071,31 @@ parseCompileOpts = go defaultCompileCfg []
       (v : more) -> case setThisUnitIdCfg v cfg of
         Left why -> Left why
         Right cfg' -> go cfg' inputs more
+    -- See Note [MHU -this-package-name and -reexported-module
+    -- identity flags]: validated pairs ride ccFrontendFlags in
+    -- argv order, repeats included (pinned last-wins/accumulate).
+    go cfg inputs ("-this-package-name" : rest) = case rest of
+      [] -> Left "missing argument to flag -this-package-name"
+      (v : more)
+        | validThisPackageName v ->
+            go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ ["-this-package-name", v]}) inputs more
+        | otherwise -> Left ("unsupported -this-package-name value: " ++ v)
+    go cfg inputs ("-reexported-module" : rest) = case rest of
+      [] -> Left "missing argument to flag -reexported-module"
+      (v : more)
+        | validReexportedModule v ->
+            go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ ["-reexported-module", v]}) inputs more
+        | otherwise -> Left ("unsupported -reexported-module value: " ++ v)
+    -- See Note [Working-dir paths resolved once, never chdir]:
+    -- validated pairs ride ccFrontendFlags in argv order, repeats
+    -- included (pinned last-wins); resolution happens once in
+    -- 'capturePinnedSources'.
+    go cfg inputs ("-working-dir" : rest) = case rest of
+      [] -> Left "missing argument to flag -working-dir"
+      (v : more)
+        | validWorkingDir v ->
+            go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ ["-working-dir", v]}) inputs more
+        | otherwise -> Left ("unsupported -working-dir value: " ++ v)
     go cfg inputs ("--boot-archive" : rest) = go (cfg {ccBootArchive = True}) inputs rest
     go cfg inputs ("--boot-jar" : rest) = case rest of
       [] -> Left "missing argument to flag --boot-jar"
@@ -2846,6 +3130,22 @@ parseCompileOpts = go defaultCompileCfg []
       | Just v <- stripPrefix "-this-unit-id=" a = case setThisUnitIdCfg v cfg of
           Left why -> Left why
           Right cfg' -> go cfg' inputs rest
+      -- See Note [MHU -this-package-name and -reexported-module
+      -- identity flags]: exact =-joined forms ride verbatim.
+      | Just v <- stripPrefix "-this-package-name=" a
+          = if validThisPackageName v
+              then go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ [a]}) inputs rest
+              else Left ("unsupported -this-package-name value: " ++ v)
+      | Just v <- stripPrefix "-reexported-module=" a
+          = if validReexportedModule v
+              then go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ [a]}) inputs rest
+              else Left ("unsupported -reexported-module value: " ++ v)
+      -- See Note [Working-dir paths resolved once, never chdir]:
+      -- exact =-joined forms ride verbatim.
+      | Just v <- stripPrefix "-working-dir=" a
+          = if validWorkingDir v
+              then go (cfg {ccFrontendFlags = ccFrontendFlags cfg ++ [a]}) inputs rest
+              else Left ("unsupported -working-dir value: " ++ v)
       | "--boot-archive=" `isPrefixOf` a = Left ("--boot-archive takes no argument: " ++ a)
       | "--boot-jar=" `isPrefixOf` a = case drop (length "--boot-jar=") a of
           v | null v -> Left "empty argument to flag --boot-jar"
@@ -3052,29 +3352,53 @@ captureSourcesImpl onLoadFailure graphCb cfg paths = do
 capturePinnedSources :: CaptureMode -> (Maybe String -> IO ()) -> CompileCfg
                      -> [FilePath] -> IO (Either String [MstgModule])
 capturePinnedSources mode onLoadFailure cfg paths = do
-  libdir <- libdirCandidates >>= pickLibdir >>= canonPath
-  let dirs = dedupDirs (ccIncludeDirs cfg ++ map takeDirectory paths ++ ["."])
-      -- See Note [hide-package on the compile doors]: show/hide pairs
-      -- ride ccFrontendFlags in argv order; no separate package lane.
-      pkgFlags = concatMap (\db -> ["-package-db", db]) (ccPkgDbs cfg)
-              ++ ["-hide-all-packages" | ccHideAll cfg]
-  jobs <- resolveJobs cfg
-  -- See Note [Goal 0037 -main-is production entry]: forward the raw
-  -- operand so the pinned session's DynFlags parse records
-  -- mainModuleNameIs/mainFunIs and GHC generates :Main.main.
-  let mainIsFlags = case ccMainIs cfg of
-        Nothing -> []
-        Just v -> ["-main-is", v]
-      -- See Note [Goal 0037 -this-unit-id home unit identity]: forward
-      -- the validated operand so the pinned session's DynFlags parse
-      -- records the real homeUnitId (never a synthesized unit here).
-      thisUnitFlags = case ccThisUnitId cfg of
-        Nothing -> []
-        Just v -> ["-this-unit-id", v]
-      flags = ("-j" ++ show jobs) : pkgFlags ++ ccFrontendFlags cfg ++ mainIsFlags ++ thisUnitFlags
-  -- See Note [Already reported load failures] in GHC.Driver.MstgCapture
-  -- and Note [Warm daemon capture stays in-process] above.
-  captureWith mode onLoadFailure libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs paths
+  -- See Note [Working-dir paths resolved once, never chdir]:
+  -- backstop guard on the actual paths before the pinned
+  -- capture (or its existence preflight) touches any of them.
+  -- Callers that already resolved paths strip the tokens, so
+  -- the guard is the identity there.
+  guarded <- guardWorkingDirPaths (workingDirOfFlags (ccFrontendFlags cfg))
+               paths (ccIncludeDirs cfg)
+  case guarded of
+    Left e -> pure (Left e)
+    Right () -> do
+      libdir <- libdirCandidates >>= pickLibdir >>= canonPath
+      -- See Note [Working-dir paths resolved once, never chdir]: the
+      -- effective (last) working-dir offsets sources and include dirs
+      -- here, exactly once, and its tokens are stripped from the
+      -- flags handed to the pinned capture (whose existence
+      -- preflight needs actual paths and whose session would
+      -- otherwise offset a second time).  Callers that already
+      -- resolved paths (the --make discovery lanes) strip the tokens
+      -- before calling, so this offset is the identity there.
+      let wd = workingDirOfFlags (ccFrontendFlags cfg)
+          actualPaths = map (offsetByWorkingDir wd) paths
+          dirs = dedupDirs (map (offsetByWorkingDir wd) (ccIncludeDirs cfg)
+                            ++ map takeDirectory actualPaths
+                            ++ [offsetByWorkingDir wd "."])
+          -- See Note [hide-package on the compile doors]: show/hide pairs
+          -- ride ccFrontendFlags in argv order; no separate package lane.
+          pkgFlags = concatMap (\db -> ["-package-db", db]) (ccPkgDbs cfg)
+                  ++ ["-hide-all-packages" | ccHideAll cfg]
+      jobs <- resolveJobs cfg
+      -- See Note [Goal 0037 -main-is production entry]: forward the raw
+      -- operand so the pinned session's DynFlags parse records
+      -- mainModuleNameIs/mainFunIs and GHC generates :Main.main.
+      let mainIsFlags = case ccMainIs cfg of
+            Nothing -> []
+            Just v -> ["-main-is", v]
+          -- See Note [Goal 0037 -this-unit-id home unit identity]: forward
+          -- the validated operand so the pinned session's DynFlags parse
+          -- records the real homeUnitId (never a synthesized unit here).
+          thisUnitFlags = case ccThisUnitId cfg of
+            Nothing -> []
+            Just v -> ["-this-unit-id", v]
+          flags = ("-j" ++ show jobs) : pkgFlags
+                  ++ stripWorkingDirFlags (ccFrontendFlags cfg)
+                  ++ mainIsFlags ++ thisUnitFlags
+      -- See Note [Already reported load failures] in GHC.Driver.MstgCapture
+      -- and Note [Warm daemon capture stays in-process] above.
+      captureWith mode onLoadFailure libdir ("-O" ++ show (ccOptLevel cfg)) flags dirs actualPaths
 #else
 captureSourcesImpl _onLoadFailure _graphCb cfg paths
   | ccTestsuiteImplicitOutput cfg =
@@ -3085,6 +3409,8 @@ captureSourcesImpl _onLoadFailure _graphCb cfg paths
       pure (Left "-main-is needs the pinned GHC 9.14 frontend (capture unavailable)")
   | ccThisUnitId cfg /= Nothing =
       pure (Left "-this-unit-id needs the pinned GHC 9.14 frontend (capture unavailable)")
+  | workingDirOfFlags (ccFrontendFlags cfg) /= Nothing =
+      pure (Left "-working-dir needs the pinned GHC 9.14 frontend (capture unavailable)")
   | otherwise = do
       jobs <- resolveJobs cfg
       texts <- mapParJobs jobs readSourceText paths
@@ -3255,6 +3581,17 @@ loadInputs = loadInputsWith cliCaptureAbort
 hasHidePackageFlag :: [String] -> Bool
 hasHidePackageFlag flags = "-hide-package" `elem` flags
 
+-- | Does this frontend lane carry a @-this-package-name@ or
+-- @-reexported-module@ token (pair or @=@ form)?  Drivers record
+-- only validated exact tokens there, so presence is the pair.
+-- See Note [MHU -this-package-name and -reexported-module
+-- identity flags].
+hasHomeUnitIdentityFlag :: [String] -> Bool
+hasHomeUnitIdentityFlag flags =
+  any (\f -> f `elem` ["-this-package-name", "-reexported-module"]
+          || "-this-package-name=" `isPrefixOf` f
+          || "-reexported-module=" `isPrefixOf` f) flags
+
 loadInputsWith :: (Maybe String -> IO ()) -> CompileCfg -> [FilePath] -> TargetProfile
                -> IO (Either String [MstgModule])
 loadInputsWith _onLoadFailure _cfg [] _prof = pure (Left "no input files (want .bmstg/.mstg/.jstg/.hs or -)")
@@ -3270,6 +3607,18 @@ loadInputsWith onLoadFailure cfg paths prof
   -- serialized input it would be silently dropped, so refuse.
   | hasHidePackageFlag (ccFrontendFlags cfg) && any (not . isHsInput) paths =
       pure (Left "-hide-package needs Haskell sources (serialized inputs carry their own package selection)")
+  -- See Note [MHU -this-package-name and -reexported-module
+  -- identity flags]: both are consumed only by a pinned capture
+  -- of Haskell sources; on any serialized input they would be
+  -- silently dropped, so refuse.
+  | hasHomeUnitIdentityFlag (ccFrontendFlags cfg) && any (not . isHsInput) paths =
+      pure (Left "-this-package-name/-reexported-module need Haskell sources (serialized inputs carry their own home unit)")
+  -- See Note [Working-dir paths resolved once, never chdir]: the
+  -- offset is consumed only by a pinned capture of Haskell
+  -- sources; on any serialized input it would be silently
+  -- dropped, so refuse.
+  | workingDirOfFlags (ccFrontendFlags cfg) /= Nothing && any (not . isHsInput) paths =
+      pure (Left "-working-dir needs Haskell sources (serialized inputs carry their own paths)")
   | otherwise = go [] paths
   where
     go acc [] = pure (Right (reverse acc))
@@ -3840,6 +4189,18 @@ targetCompileMain mroot raw = do
     Just pair -> pure pair
     Nothing -> refuseBackend "--target: missing operand" >> exitFailure
   (cfg0, inputs) <- eitherOrRefuse (parseCompileOpts rest)
+  -- See Note [Working-dir paths resolved once, never chdir]:
+  -- guard actual roots/includes before any access or write.
+  _ <- guardWorkingDirPaths (workingDirOfFlags (ccFrontendFlags cfg0))
+         inputs (ccIncludeDirs cfg0) >>= eitherOrRefuse
+  -- Offset-once actuals for the door's own path uses below (the
+  -- boot-archive duplicate check and the .hi hints): they must
+  -- never canonicalize or read the raw cwd-relative spellings
+  -- under a -working-dir.  The capture input further below stays
+  -- raw, because 'capturePinnedSources' offsets it exactly once.
+  let actualInputs = map (offsetByWorkingDir
+                            (workingDirOfFlags (ccFrontendFlags cfg0)))
+                       inputs
   let requested = withPkgCfg pref cfg0
   _ <- validatePkgCfg (pkgCfgOfCfg requested) >>= eitherOrRefuse
   targets <- eitherOrRefuse (resolveCompileTarget tname)
@@ -3889,7 +4250,7 @@ targetCompileMain mroot raw = do
   -- GHC coalesces repeated home targets. Reject duplicate archive
   -- inputs before that can conceal a second definition.
   when (ccBootArchive cfg) $ do
-    paths <- mapM canonPath inputs
+    paths <- mapM canonPath actualInputs
     case firstDupBoot (sort paths) of
       Nothing -> pure ()
       Just path -> refuseBackend ("duplicate boot input " ++ path) >> exitFailure
@@ -3923,7 +4284,7 @@ targetCompileMain mroot raw = do
       else do
         let opts = PipelineOpts (ccEntry cfg) targets (ccOptLevel cfg >= 1) True
         eitherOrRefuse (compileForAbi abi opts modules)
-  hints <- mapM hiHintOf inputs
+  hints <- mapM hiHintOf actualInputs
   emitHiFiles cfg hints modules
   emitDumpMstg cfg modules
   emitArtifacts cfg arts
@@ -4303,6 +4664,35 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       (v : more) -> case setThisUnitIdCfg v (mkCfg cfg) of
         Left why -> Left why
         Right cfg' -> go (cfg {mkCfg = cfg'}) inputs more
+    -- See Note [MHU -this-package-name and -reexported-module
+    -- identity flags]: validated pairs ride ccFrontendFlags in
+    -- argv order, repeats included (pinned last-wins/accumulate);
+    -- the typecheck-only parser shares this clause so the
+    -- -fno-code lane validates the same envelope before the
+    -- pinned session parses the raw argv.
+    go cfg inputs ("-this-package-name" : rest) = case rest of
+      [] -> Left "missing argument to flag -this-package-name"
+      (v : more)
+        | validThisPackageName v ->
+            go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-this-package-name", v]}}) inputs more
+        | otherwise -> Left ("unsupported -this-package-name value: " ++ v)
+    go cfg inputs ("-reexported-module" : rest) = case rest of
+      [] -> Left "missing argument to flag -reexported-module"
+      (v : more)
+        | validReexportedModule v ->
+            go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-reexported-module", v]}}) inputs more
+        | otherwise -> Left ("unsupported -reexported-module value: " ++ v)
+    -- See Note [Working-dir paths resolved once, never chdir]:
+    -- validated pairs ride ccFrontendFlags in argv order, repeats
+    -- included (pinned last-wins); the typecheck-only parser
+    -- shares this clause so the -fno-code lane validates the
+    -- same envelope before the pinned session parses raw argv.
+    go cfg inputs ("-working-dir" : rest) = case rest of
+      [] -> Left "missing argument to flag -working-dir"
+      (v : more)
+        | validWorkingDir v ->
+            go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ ["-working-dir", v]}}) inputs more
+        | otherwise -> Left ("unsupported -working-dir value: " ++ v)
     go cfg inputs ("--entry" : rest) = needOpt cfg inputs "--entry" rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v, ccEntrySet = True}, mkEntrySet = True})
     go cfg inputs ("--out-dir" : rest) = needOpt cfg inputs "--out-dir" rest (\v c -> c {mkCfg = (mkCfg c) {ccOutDir = Just v}})
     go cfg inputs ("--stem" : rest) = needOpt cfg inputs "--stem" rest (\v c -> c {mkCfg = (mkCfg c) {ccStem = Just v}})
@@ -4332,6 +4722,22 @@ parseMakeOptsFor typecheckOnly = go defaultMakeCfg []
       | Just v <- stripPrefix "-this-unit-id=" a = case setThisUnitIdCfg v (mkCfg cfg) of
           Left why -> Left why
           Right cfg' -> go (cfg {mkCfg = cfg'}) inputs rest
+      -- See Note [MHU -this-package-name and -reexported-module
+      -- identity flags]: exact =-joined forms ride verbatim.
+      | Just v <- stripPrefix "-this-package-name=" a
+          = if validThisPackageName v
+              then go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
+              else Left ("unsupported -this-package-name value: " ++ v)
+      | Just v <- stripPrefix "-reexported-module=" a
+          = if validReexportedModule v
+              then go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
+              else Left ("unsupported -reexported-module value: " ++ v)
+      -- See Note [Working-dir paths resolved once, never chdir]:
+      -- exact =-joined forms ride verbatim.
+      | Just v <- stripPrefix "-working-dir=" a
+          = if validWorkingDir v
+              then go (cfg {mkCfg = (mkCfg cfg) {ccFrontendFlags = ccFrontendFlags (mkCfg cfg) ++ [a]}}) inputs rest
+              else Left ("unsupported -working-dir value: " ++ v)
       | "--entry=" `isPrefixOf` a = optEq cfg inputs "--entry" (drop 8 a) rest (\v c -> c {mkCfg = (mkCfg c) {ccEntry = v, ccEntrySet = True}, mkEntrySet = True})
       | "--boot-jar=" `isPrefixOf` a = case drop (length "--boot-jar=") a of
           v | null v -> Left "empty argument to flag --boot-jar"
@@ -4694,6 +5100,13 @@ makeMain mroot raw = do
         ++ " (use --target=/--from-mstg for serialized inputs)")
         >> exitFailure
     [] -> pure ()
+  -- See Note [Working-dir paths resolved once, never chdir]:
+  -- guard actual roots/includes (and the .c companion) before
+  -- the checked-C binding is read, the boot index is loaded, or
+  -- any discovery, capture, or publication happens.
+  _ <- guardWorkingDirPaths
+         (workingDirOfFlags (ccFrontendFlags (mkCfg mcfg)))
+         (hsInputs ++ cInputs) (mkDirsRev mcfg) >>= eitherOrRefuse
   targets <- eitherOrRefuse $ case reverse (mkTargetsRev mcfg) of
     [] -> Right [TargetJvmJar]
     spellings -> resolveMakeTargets spellings
@@ -4727,6 +5140,14 @@ makeMain mroot raw = do
     (refuseBackend "checked C: explicit .c needs --entry on the --make production boot-jar app door" >> exitFailure)
   when (not (null cInputs) && ccBootJar requested == Nothing)
     (refuseBackend "checked C: explicit .c needs an explicit --boot-jar on the --make production app door" >> exitFailure)
+  -- The companion loader only authenticates a plain .c basename
+  -- in the invocation directory ('CheckedCompanion.validateSupplied'):
+  -- under a -working-dir the guard above would validate wd/a.c
+  -- while the loader reads ./a.c, a different file.  Refuse the
+  -- combination explicitly instead of offsetting the loader.
+  when (not (null cInputs)
+        && workingDirOfFlags (ccFrontendFlags (mkCfg mcfg)) /= Nothing)
+    (refuseBackend "checked C: explicit .c refuses -working-dir (the companion loader only authenticates a plain .c basename in the invocation directory; run without -working-dir)" >> exitFailure)
   when (bootLibMode && mkEntrySet mcfg)
     (refuseBackend "--boot-jar with --make -c needs library mode (no --entry)" >> exitFailure)
   when (bootAppMode && mkEntrySet mcfg && ccEntry cfg /= "main")
@@ -4750,6 +5171,12 @@ makeMain mroot raw = do
   -- defaulted on link doors.
   when (ccThisUnitId cfg /= Nothing && (not (mkCompileOnly mcfg) || mkEntrySet mcfg))
     (refuseBackend "-this-unit-id needs compile-only mode (--make -c without --entry, or --target=jvm --boot-archive library); link/entry doors take no -this-unit-id" >> exitFailure)
+  -- See Note [MHU -this-package-name and -reexported-module
+  -- identity flags]: admitted only on the compile-only (-c, no
+  -- entry selection) make door, like -this-unit-id above; never
+  -- defaulted on link doors.
+  when (hasHomeUnitIdentityFlag (ccFrontendFlags cfg) && (not (mkCompileOnly mcfg) || mkEntrySet mcfg))
+    (refuseBackend "-this-package-name/-reexported-module needs compile-only mode (--make -c without --entry); link/entry doors take no home-unit package identity" >> exitFailure)
   -- See Note [Checked C companion binding door]: validate the one
   -- explicit .c (if any) exactly once here, before any discovery or
   -- write; the environment never supplies a binding.
@@ -4785,15 +5212,29 @@ makeGraphMain :: Bool -> RtsAbi -> MakeCfg -> CompileCfg -> [MultiTarget] -> [Fi
 makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC searchDirs = do
   -- See Note [Production executable roots].
   let productionLink = bootAppMode && not (mkCompileOnly mcfg)
-  when productionLink $ checkProductionRootDuplicates hsInputs
+      -- See Note [Working-dir paths resolved once, never chdir]:
+      -- discovery and the file-reading root checks see actual
+      -- (offset) paths; captureCfg below strips the tokens so the
+      -- pinned capture offsets nothing a second time.
+      wd = workingDirOfFlags (ccFrontendFlags cfg)
+      discDirs = map (offsetByWorkingDir wd) searchDirs
+      discRoots = map (offsetByWorkingDir wd) hsInputs
+  when productionLink $ checkProductionRootDuplicates discRoots
   (topo, byName, rootNames) <-
     if productionLink
       then pure ([], Map.empty, [])
       else do
-        discovered <- discoverMakeGraph searchDirs hsInputs
+        discovered <- discoverMakeGraph discDirs discRoots
         (scannedTopo, scannedByName) <- eitherOrRefuse discovered
-        scannedRootNames <- rootModuleNames hsInputs
+        scannedRootNames <- rootModuleNames discRoots
         pure (scannedTopo, scannedByName, scannedRootNames)
+  -- See Note [Working-dir paths resolved once, never chdir]:
+  -- transitive sources discovered under the guarded dirs must
+  -- also resolve inside the invocation directory before any
+  -- capture or publication reads them again by path.
+  when (wd /= Nothing) $
+    guardHomeSourcePaths wd "discovered source" (map modPath topo)
+      >>= eitherOrRefuse
   prof <- case targets of
     (t : _t) -> pure (targetProfile t)
     [] -> refuseBackend "make: no targets selected" >> exitFailure
@@ -4821,8 +5262,10 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       let captureGraph mainSrc graphSrcs rows announce = writeIORef graphRef (Just (mainSrc, graphSrcs, rows, announce))
           -- Use the pinned make default on both graph lanes. The
           -- user's flags follow it, so explicit -v0 still wins.
-          captureCfg = cfg {ccIncludeDirs = searchDirs,
-                            ccFrontendFlags = "-v1" : ccFrontendFlags cfg}
+          -- Working-dir tokens are stripped here (paths/dirs are
+          -- already offset actuals; see Note above).
+          captureCfg = cfg {ccIncludeDirs = discDirs,
+                            ccFrontendFlags = "-v1" : stripWorkingDirFlags (ccFrontendFlags cfg)}
       -- The implicit lane hands pinned capture the real user roots
       -- ('hsInputs', canonically deduplicated), never every topo
       -- path: pinned 'depanalE' derives its missing-home-modules
@@ -4835,11 +5278,11 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       -- whole discovered topo.
       modules <- if ccTestsuiteImplicitOutput cfg || ccTestsuiteAutoLink cfg
         then do
-          implicitRoots <- dedupCanonicalRoots hsInputs
+          implicitRoots <- dedupCanonicalRoots discRoots
           captureSourcesWithGraph cliCaptureAbort captureGraph captureCfg implicitRoots >>= eitherOrRefuse
         else if productionLink
           then do
-            productionRoots <- dedupCanonicalRoots hsInputs
+            productionRoots <- dedupCanonicalRoots discRoots
             captureSources captureCfg productionRoots >>= eitherOrRefuse
           else captureSources captureCfg (map modPath topo) >>= eitherOrRefuse
       -- Resolve (and guard) the implicit output from the reported
@@ -4848,6 +5291,20 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
       -- link path; a reported no-main takes the per-root no-link
       -- publication below instead (never a guessed output).
       mGraph <- readIORef graphRef
+      -- Transitive home sources reported by the pinned graph
+      -- must resolve inside the invocation directory under a
+      -- -working-dir, before any hi/dump/artifact publication
+      -- below (the auto no-main lane re-checks inside
+      -- 'publishProductionNoLink').  The report lists home
+      -- sources only, so shipped libraries never reach this
+      -- check; lanes with no graph report keep their guards.
+      case mGraph of
+        Just (mainP, graphSrcs, graphRows, _announce) ->
+          guardHomeSourcePaths wd "graph source"
+            ([p | Just p <- [mainP]]
+             ++ graphSrcs ++ map (\(p, _, _) -> p) graphRows)
+            >>= eitherOrRefuse
+        Nothing -> pure ()
       implicitOut <- if ccTestsuiteImplicitOutput cfg
         then do
                resolved <- resolveTestsuiteImplicitOutput mGraph
@@ -4876,7 +5333,7 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
           ms <- case mBoot of
                   Just manifests -> pure manifests
                   Nothing -> refuseBackend "--testsuite-auto-link: --boot-jar index missing" >> exitFailure
-          publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows
+          publishProductionNoLink cfg targets discRoots ms modules sourcePaths rows
           pure True
         _ -> pure False
       unless autoNoMain $ do
@@ -5009,7 +5466,12 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
   checkCompileOnlyShape (length hsInputs) cfg targets
   when (null hsInputs)
     (refuseBackend "make: no input sources (want .hs/.lhs roots)" >> exitFailure)
-  idents <- mapM canonFileIdent hsInputs >>= eitherOrRefuse . sequence
+  -- See Note [Working-dir paths resolved once, never chdir]:
+  -- canonical identity, capture and publication all use the
+  -- actual (offset) roots; rootCfg strips the tokens.
+  let wd = workingDirOfFlags (ccFrontendFlags cfg)
+      actualRoots = map (offsetByWorkingDir wd) hsInputs
+  idents <- mapM canonFileIdent actualRoots >>= eitherOrRefuse . sequence
   case firstSame sameRoot idents of
     Just ((p1, _, _), (p2, _, _)) ->
       refuseBackend ("make: duplicate root " ++ p1 ++ " and " ++ p2
@@ -5024,15 +5486,16 @@ makeProductionNoLink abi mcfg cfg targets hsInputs mBoot = do
         writeIORef reported $ Just $ case prev of
           Nothing -> Right (paths, rows)
           Just _ -> Left "make: module graph reported more than once (fail closed)"
-  let rootCfg = cfg { ccIncludeDirs = mkDirsRev mcfg }
+  let rootCfg = cfg { ccIncludeDirs = map (offsetByWorkingDir wd) (mkDirsRev mcfg)
+                    , ccFrontendFlags = stripWorkingDirFlags (ccFrontendFlags cfg) }
   modules <- capturePinnedSources (NoLinkWithGraph (ccObjDir cfg) report)
-               cliCaptureAbort rootCfg hsInputs >>= eitherOrRefuse
+               cliCaptureAbort rootCfg actualRoots >>= eitherOrRefuse
   got <- readIORef reported
   (sourcePaths, rows) <- case got of
     Just (Right rs) -> pure rs
     Just (Left why) -> eitherOrRefuse (Left why)
     Nothing -> eitherOrRefuse (Left "make: module graph was never reported (fail closed)")
-  publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows
+  publishProductionNoLink cfg targets actualRoots ms modules sourcePaths rows
 
 -- | Per-root no-link publication from one already-captured load:
 -- root identity and duplicate guards, exact root closures,
@@ -5046,6 +5509,15 @@ publishProductionNoLink
   :: CompileCfg -> [MultiTarget] -> [FilePath] -> [LM.Manifest]
   -> [MstgModule] -> [FilePath] -> [(FilePath, String, [String])] -> IO ()
 publishProductionNoLink cfg targets hsInputs ms modules sourcePaths rows = do
+  -- Transitive home sources from the pinned graph report must
+  -- resolve inside the invocation directory under a
+  -- -working-dir, before any hi/dump/artifact write below.
+  -- Rows and sourcePaths are home sources only (no
+  -- shipped-library paths), so this cannot false-reject
+  -- package sources; both callers pass the flags intact.
+  guardHomeSourcePaths (workingDirOfFlags (ccFrontendFlags cfg))
+    "graph source"
+    (sourcePaths ++ map (\(p, _, _) -> p) rows) >>= eitherOrRefuse
   idents <- mapM canonFileIdent hsInputs >>= eitherOrRefuse . sequence
   case firstSame sameRoot idents of
     Just ((p1, _, _), (p2, _, _)) ->
@@ -5311,7 +5783,11 @@ compileRoot abi mcfg cfg targets prof topo byName mBoot rootName = do
         Nothing -> takeBaseName (dropExtension rootPath)
   jobs <- resolveJobs cfg
   -- See Note [Main in separate compilation].
-  let rootCfg = cfg { ccIncludeDirs = mkDirsRev mcfg
+  -- See Note [Working-dir paths resolved once, never chdir]:
+  -- closure paths are already offset actuals from discovery, so
+  -- the tokens are stripped and the -i dirs offset here.
+  let rootCfg = cfg { ccIncludeDirs = map (offsetByWorkingDir (workingDirOfFlags (ccFrontendFlags cfg))) (mkDirsRev mcfg)
+                    , ccFrontendFlags = stripWorkingDirFlags (ccFrontendFlags cfg)
                     , ccBootArchive = True
                     , ccCheckMain = abi == RtsAbiProduction }
   modules <- loadInputs rootCfg (map modPath closure) prof >>= eitherOrRefuse

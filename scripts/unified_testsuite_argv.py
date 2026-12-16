@@ -50,6 +50,44 @@ GhcdMain forwards it to the pinned session, which stamps the real
 home unit into the produced archive; link/entry argv refuses it
 here instead of defaulting the home unit.
 
+``-this-package-name NAME`` and ``-reexported-module MOD`` (pair
+or ``=`` spelling, adapter w274 grammar mirrored exactly: the
+unit-id grammar minus the ``@`` lead for the name, dotted
+uppercase-led module segments for the reexport; no ``as``
+renaming, no quote stripping) ride only on compile-only argv,
+verbatim and in argv order, repeats included (pinned
+``setPackageName`` last-wins / ``addReexportedModule``
+accumulates).  GhcdMain's make parser records the validated
+operands in ``ccFrontendFlags`` for the pinned session's
+``parseDynamicFlags``; link/entry argv refuses both here, and
+the plain ``--make`` lane excludes both from auto-link exactly
+like ``-this-unit-id`` (synthesized compile-only instead).
+
+``-working-dir DIR`` (pair or ``=`` spelling, adapter grammar
+mirrored exactly: nonempty relative components, no traversal,
+absolute, dash-led, blank or whitespace values) rides verbatim
+in argv order on every ``--make`` lane, repeats included
+(pinned ``setWorkingDirectory`` last-wins, never a ``chdir``).
+Bare module/stem roots resolve once per effective (last)
+working-dir: relative ``-i`` dirs and the implicit ``.`` are
+offset for the existence check (absolute dirs are not, pinned
+``augmentByWorkingDirectory`` is relative-only), the resolved
+root keeps its un-offset spelling for GhcdMain to offset
+exactly once, and a resolved root escaping the invocation
+directory through a symlink refuses.  The guard covers actual
+paths, not only bare roots: under an effective working-dir the
+directory itself and every ``-i`` dir (relative-offset or
+absolute) must name an existing directory resolving inside
+the invocation directory, and every explicit
+``.hs``/``.lhs`` root must resolve inside it -- a symlinked
+or traversing escape, and any missing/file/dangling/
+inaccessible directory, refuse before root resolution.
+Absolute paths inside the invocation
+directory and the no-working-dir behaviour are unchanged.
+Explicit ``.hs`` roots otherwise ride verbatim and are offset
+by GhcdMain, never here.  The Backpack door and cross-unit
+``-package-id`` stay refused.
+
 ``-main-is VALUE`` (pair or ``=`` spelling) rides only on the
 executable link lane, verbatim and in argv order: GhcdMain records
 the general operand (``validMainIs``/``ccMainIs``) and forwards it
@@ -110,6 +148,7 @@ Plain explicit ``--make`` with no ``-o`` (superseding the argv303
 synthesized-``-c`` contract): when the input named ``--make`` and
 carries no ``-c``, no ``-fno-code``, no ``-o``, no ``--entry`` /
 ``-main-is``, no ``-no-hs-main``, no ``-this-unit-id``, no
+``-this-package-name``/``-reexported-module``, no
 ``-odir``/``--out-dir``, and only Haskell roots, this adapter
 instead emits ``--entry main`` plus the private trigger
 ``--testsuite-auto-link`` -- never a synthesized ``-c``, never a
@@ -125,7 +164,9 @@ synthesized on this lane.  Every retained shape keeps its old
 translation: explicit ``-c``/``-no-link``, ``-fno-code``, explicit
 ``-o``, ``-main-is`` or explicit ``--entry`` (still link, with the
 implicit-output trigger when no ``-o``/``-odir``/``--out-dir``),
-``-no-hs-main``, ``-this-unit-id``, ``-odir``/``--out-dir``, a bare
+``-no-hs-main``, ``-this-unit-id``,
+``-this-package-name``/``-reexported-module``,
+``-odir``/``--out-dir``, a bare
 root with no ``--make``, and non-Haskell roots.  A trigger
 arriving inside forwarded argv refuses here: it is generated,
 never accepted.  The remaining synthesized-``-c`` shapes (bare
@@ -818,21 +859,139 @@ def _check_dir_value(value: str, token: str) -> None:
         raise _fail(value, "directory value must not be flag-like")
 
 
-def _resolve_module_root(name: str, include_dirs: list[str]) -> str | None:
+def _resolve_module_root(name: str, include_dirs: list[str],
+                         working_dir: str | None = None) -> str | None:
     """First ``<dir>/<Mod/Path>.hs`` (then ``.lhs``) over ``-i`` dirs
     in argv order, then the cwd -- GhcdMain ``resolveMakeImport``.
-    A literal stem has no dot, so it passes through unchanged."""
+    A literal stem has no dot, so it passes through unchanged.
+
+    With an effective ``-working-dir`` (last wins, collected over
+    the whole argv exactly as the pinned session's final
+    ``DynFlags`` are), relative search dirs -- the implicit ``.``
+    included -- are offset once for the existence check, absolute
+    dirs are not (pinned ``augmentByWorkingDirectory`` offsets
+    relative paths only; ``Finder`` ``augmentImports`` mirrors
+    it).  The returned spelling stays un-offset so GhcdMain
+    offsets the root exactly once; a candidate resolving outside
+    the invocation directory (symlink escape) refuses."""
     rel = name.replace(".", "/")
     dirs: list[str] = []
     for d in [*include_dirs, "."]:
         if d not in dirs:
             dirs.append(d)
     for d in dirs:
+        search = Path(d)
+        if working_dir is not None and not search.is_absolute():
+            search = Path(working_dir) / search
         for ext in (".hs", ".lhs"):
-            cand = Path(d) / f"{rel}{ext}"
+            cand = search / f"{rel}{ext}"
             if cand.is_file():
-                return str(cand)
+                if working_dir is not None:
+                    try:
+                        resolved = cand.resolve(strict=True)
+                        cwd = Path.cwd().resolve(strict=True)
+                    except (OSError, RuntimeError) as exc:
+                        raise _fail(name, "cannot resolve root under "
+                                    "-working-dir: " + str(exc)) from exc
+                    if resolved != cwd and cwd not in resolved.parents:
+                        raise _fail(name, "root resolves outside the "
+                                    "invocation directory (symlink "
+                                    "escape through -working-dir)")
+                return str(Path(d) / f"{rel}{ext}")
     return None
+
+
+# -working-dir operand grammar, mirroring the adapter's
+# _is_working_dir_value exactly: nonempty relative path, each
+# component [A-Za-z0-9_][A-Za-z0-9_.-]* (so "."/".."/empty/dash-led/
+# absolute/whitespace/NUL/backslash/tilde/colon shapes all refuse).
+_WORKDIR_COMPONENT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*\Z")
+
+
+def _working_dir_value(value: object, token: str) -> str:
+    if not isinstance(value, str):
+        raise _fail(value, "-working-dir needs a string value")
+    _check_word(value)
+    if value.startswith("-") or value.startswith("/") \
+            or any(c.isspace() for c in value) \
+            or any(_WORKDIR_COMPONENT_RE.fullmatch(part) is None
+                   for part in value.split("/")):
+        raise _fail(token, "unsupported -working-dir value (need a "
+                           "relative directory like src or a/b)")
+    return value
+
+
+def _wd_actual(working_dir: str, path: str) -> Path:
+    p = Path(path)
+    return p if p.is_absolute() else Path(working_dir) / p
+
+
+def _check_inside_cwd(cwd: Path, resolved: Path, token: object,
+                      what: str) -> None:
+    if resolved != cwd and cwd not in resolved.parents:
+        raise _fail(token, what + " resolves outside the invocation "
+                    "directory (symlink escape through -working-dir)")
+
+
+def _guard_dir_under_wd(cwd: Path, actual: Path, token: object,
+                        what: str) -> None:
+    try:
+        is_dir = actual.is_dir()
+    except OSError as exc:
+        raise _fail(token, what + " is inaccessible under "
+                    "-working-dir: " + str(exc)) from exc
+    if not is_dir:
+        raise _fail(token, what + " does not name an existing "
+                    "directory under -working-dir: " + str(actual))
+    try:
+        resolved = actual.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise _fail(token, "cannot resolve " + what + " under "
+                    "-working-dir: " + str(exc)) from exc
+    _check_inside_cwd(cwd, resolved, token, what)
+
+
+def _guard_file_under_wd(cwd: Path, actual: Path, token: object,
+                         what: str) -> None:
+    # Escape check only: a non-strict resolve still follows every
+    # existing symlink component (working-dir, subdirs, the root
+    # file itself) and normalises traversal, so an escape refuses
+    # here; a merely missing root keeps the downstream capture
+    # refusal exactly as before.
+    try:
+        resolved = actual.resolve(strict=False)
+    except (OSError, RuntimeError) as exc:
+        raise _fail(token, "cannot resolve " + what + " under "
+                    "-working-dir: " + str(exc)) from exc
+    _check_inside_cwd(cwd, resolved, token, what)
+
+
+def _guard_working_dirs(working_dir: str,
+                        include_dirs: list[str]) -> Path:
+    """Validate the effective working-dir and every ``-i`` dir by
+    their actual (offset-once) paths: each must name an existing
+    directory resolving inside the invocation directory.  Invalid,
+    dangling, inaccessible, or escaping directories refuse here,
+    deterministically, before any root resolution or access."""
+    try:
+        cwd = Path.cwd().resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise _fail(working_dir, "cannot resolve the invocation "
+                    "directory: " + str(exc)) from exc
+    _guard_dir_under_wd(cwd, Path(working_dir), working_dir,
+                        "-working-dir")
+    for d in include_dirs:
+        _guard_dir_under_wd(cwd, _wd_actual(working_dir, d), d,
+                            "include directory")
+    return cwd
+
+
+def _guard_working_dir_sources(cwd: Path, working_dir: str,
+                               sources: list[str]) -> None:
+    """Validate every explicit (and bare-resolved) root by its
+    actual path under the effective working-dir."""
+    for s in sources:
+        _guard_file_under_wd(cwd, _wd_actual(working_dir, s), s, "root")
 
 
 def _unit_id_value(value: object, token: str) -> str:
@@ -850,6 +1009,50 @@ def _unit_id_value(value: object, token: str) -> str:
     if _UNIT_ID_RE.fullmatch(value) is None:
         raise _fail(token, "unsupported -this-unit-id value "
                            "(need a unit id like main, me, or unit-1.0)")
+    return value
+
+
+# -reexported-module operand grammar, mirroring the adapter's
+# _REEXPORTED_MODULE_RE (_PACKAGE_MOD): dotted uppercase-led
+# module segments, primes allowed in every segment.  The pinned
+# parser also accepts ``Mod as Alias`` (Session.hs
+# parseReexportedModule); the adapter refuses that spelling, so
+# this door refuses it too -- never a partial ride.
+_REEXPORTED_MODULE_RE = re.compile(
+    r"[A-Z][A-Za-z0-9_']*(\.[A-Z][A-Za-z0-9_']*)*\Z")
+
+
+def _this_package_name_value(value: object, token: str) -> str:
+    # Home-unit package name (MHU unit files): the _UNIT_ID_RE
+    # grammar exactly as the adapter validates it (no @ lead, no
+    # quote stripping -- that canonicalization is T22424's
+    # -this-unit-id spelling only).  Missing/empty/flag-led/
+    # whitespace-carrying/@-led values refuse fail-closed.
+    if not isinstance(value, str):
+        raise _fail(value, "-this-package-name needs a string value")
+    _check_word(value)
+    if value.startswith("-") or any(c.isspace() for c in value):
+        raise _fail(value, "-this-package-name value must not be "
+                           "flag-like or whitespace-carrying")
+    if _UNIT_ID_RE.fullmatch(value) is None:
+        raise _fail(token, "unsupported -this-package-name value "
+                           "(need a package name like p1 or unit-1)")
+    return value
+
+
+def _reexported_module_value(value: object, token: str) -> str:
+    # One reexported module (adapter _REEXPORTED_MODULE_RE):
+    # dotted uppercase-led segments only.  Lowercase-led paths,
+    # empty segments, ``as`` renamings and whitespace refuse.
+    if not isinstance(value, str):
+        raise _fail(value, "-reexported-module needs a string value")
+    _check_word(value)
+    if value.startswith("-") or any(c.isspace() for c in value):
+        raise _fail(value, "-reexported-module value must not be "
+                           "flag-like or whitespace-carrying")
+    if _REEXPORTED_MODULE_RE.fullmatch(value) is None:
+        raise _fail(token, "unsupported -reexported-module value "
+                           "(need a dotted module like Data.Text)")
     return value
 
 
@@ -1130,6 +1333,10 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     seen_main_is = False
     main_is_value = None
     seen_this_unit_id = False
+    seen_this_package_name = False
+    seen_reexported_module = False
+    seen_working_dir = False
+    working_dir = None
     seen_no_hs_main = False
     explicit_main = False
     odir_seen = False
@@ -1312,6 +1519,63 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             else:
                 value = _unit_id_value(token[len("-this-unit-id="):], token)
                 preserved.append("-this-unit-id=" + value)
+        elif token == "-this-package-name" \
+                or token.startswith("-this-package-name="):
+            # MHU home-unit package identity (w274 adapter lane):
+            # validated operand rides verbatim, in argv order --
+            # repeats included, pinned setPackageName last-wins
+            # downstream.  GhcdMain records the pair/= token in
+            # ccFrontendFlags; the post-scan gate below refuses
+            # it on the link/entry lane like -this-unit-id.  The
+            # pair form claims the next token as the value --
+            # never a root.  Glued spellings refuse below.
+            seen_this_package_name = True
+            if token == "-this-package-name":
+                index += 1
+                if index >= len(argv):
+                    raise _fail(token, "-this-package-name needs a value")
+                preserved.extend(
+                    [token, _this_package_name_value(argv[index], token)])
+            else:
+                _flag, _, _payload = token.partition("=")
+                preserved.append(
+                    _flag + "=" + _this_package_name_value(_payload, token))
+        elif token == "-reexported-module" \
+                or token.startswith("-reexported-module="):
+            # MHU reexported dependency module (w274): same
+            # checked ride as -this-package-name; pinned
+            # addReexportedModule accumulates repeats downstream.
+            seen_reexported_module = True
+            if token == "-reexported-module":
+                index += 1
+                if index >= len(argv):
+                    raise _fail(token, "-reexported-module needs a value")
+                preserved.extend(
+                    [token, _reexported_module_value(argv[index], token)])
+            else:
+                _flag, _, _payload = token.partition("=")
+                preserved.append(
+                    _flag + "=" + _reexported_module_value(_payload, token))
+        elif token == "-working-dir" \
+                or token.startswith("-working-dir="):
+            # Pinned hasArg setWorkingDirectory (Session.hs): the
+            # pair and =-joined spellings ride verbatim, in argv
+            # order, repeats included -- the pinned session applies
+            # last-wins, and bare-root resolution below resolves
+            # once per that effective (last) value, wherever the
+            # flag sits relative to roots/-i (final DynFlags, no
+            # chdir).  Glued spellings refuse as unsupported below.
+            seen_working_dir = True
+            if token == "-working-dir":
+                index += 1
+                if index >= len(argv):
+                    raise _fail(token, "-working-dir needs a value")
+                working_dir = _working_dir_value(argv[index], token)
+                preserved.extend([token, working_dir])
+            else:
+                working_dir = _working_dir_value(
+                    token[len("-working-dir="):], token)
+                preserved.append(token)
         elif token == "-package":
             index += 1
             if index >= len(argv):
@@ -1491,13 +1755,18 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
             raise _fail(token, "roots must be .hs/.lhs sources or "
                                "module names resolvable under cwd/-i")
         index += 1
+    wd_cwd = None
+    if working_dir is not None:
+        wd_cwd = _guard_working_dirs(working_dir, include_dirs)
     for pos, name in module_roots:
-        resolved = _resolve_module_root(name, include_dirs)
+        resolved = _resolve_module_root(name, include_dirs, working_dir)
         if resolved is None:
             raise _fail(name, "root not found under cwd/-i "
                               "directories as .hs/.lhs")
         preserved[pos] = resolved
         sources.append(resolved)
+    if working_dir is not None and wd_cwd is not None:
+        _guard_working_dir_sources(wd_cwd, working_dir, sources)
     if not sources:
         raise _fail(forwarded, "needs at least one .hs/.lhs source")
     if deferred_trust_error is not None:
@@ -1535,7 +1804,8 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     auto_link = seen_make and not compile_only and not no_code \
         and output is None and not explicit_main \
         and not seen_main_is and not seen_no_hs_main \
-        and not seen_this_unit_id and not odir_seen \
+        and not seen_this_unit_id and not seen_this_package_name \
+        and not seen_reexported_module and not odir_seen \
         and not outdir_seen
     link = (output is not None or explicit_main or seen_main_is
             or auto_link) \
@@ -1554,6 +1824,10 @@ def production_argv(forwarded: list[str], boot_jar: Path) -> list[str]:
     if seen_this_unit_id and link:
         raise _fail(forwarded, "-this-unit-id needs compile-only -c "
                     "(link/entry argv takes no home-unit identity)")
+    if (seen_this_package_name or seen_reexported_module) and link:
+        raise _fail(forwarded, "-this-package-name/-reexported-module "
+                    "need compile-only -c (link/entry argv takes no "
+                    "home-unit package identity)")
     if seen_no_hs_main and (link or no_code):
         # Mode-local gate (see module docstring): compile-only -c
         # only, explicit or synthesized below.  ``link`` already
