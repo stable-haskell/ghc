@@ -14,8 +14,14 @@
 -- more @.h@) to lowercase hex SHA-256 digests and @symbols@ maps strict
 -- C identifiers to allowed ABIs: either the canonical zero-parameter
 -- @void->void@, or 1..8 signed integral parameters drawn from
--- @int8,int16,int32,int64@ and a @void@ result.  No fixture name,
--- symbol, or signature is hardcoded: the schema is generic.
+-- @int8,int16,int32,int64@ and a @void@ result (the unchanged
+-- void-result grammar), or the distinct value-result grammar:
+-- 1..10 parameters drawn from @int8,int16,int32,uint8,uint16,uint32@
+-- and a single result drawn from that same six-token set.  No
+-- fixture name, symbol, or signature is hardcoded: the schema is
+-- generic.  An index may carry many libraries, but a matched
+-- library must carry exactly one symbol, so one supplied @.c@
+-- validates to exactly one binding.
 --
 -- 'loadBinding' is called by the driver only for an explicit bare @.c@
 -- positional with a matching @.hs@ link.  It returns
@@ -617,24 +623,39 @@ isStrictIdent (first : rest) =
     && first `notElem` "0123456789"
     && all (\c -> isAlphaNumChar c || c == '_') rest
 
--- | Allowed ABI: the canonical zero-parameter @void->void@ (the sole
--- @void@ parameter token denotes zero parameters; @->void@ and mixed
--- @void@ forms refuse), or 1..8 parameters from
--- @int8,int16,int32,int64@ (exact tokens, no spaces) and a @void@
--- result, e.g. @int64,int32->void@.
+-- | Allowed ABI, in exact canonical comma/@->@ syntax with no
+-- spaces (every token must match exactly, so spaces, empty
+-- parameters from leading/trailing/doubled commas, a second
+-- @->@, and mixed @void@ forms all refuse):
+--
+-- * the canonical zero-parameter @void->void@ (the sole @void@
+--   parameter token denotes zero parameters);
+-- * 1..8 parameters from @int8,int16,int32,int64@ and a @void@
+--   result, e.g. @int64,int32->void@ (the unchanged void-result
+--   grammar; unsigned tokens and 9..10 parameters refuse here);
+-- * the distinct value-result grammar: 1..10 parameters drawn
+--   from @int8,int16,int32,uint8,uint16,uint32@ and a single
+--   result drawn from that same six-token set, e.g. ten
+--   @uint8@ parameters @->uint8@.  @int64@/@uint64@ and a @void@
+--   result refuse in this grammar.
 validSignature :: String -> Bool
 validSignature signature =
   case splitOnce "->" signature of
     Nothing -> False
-    Just (paramsPart, resultPart) ->
-      resultPart == "void"
-        && (paramsPart == "void" || validParams (splitOnChar ',' paramsPart))
+    Just (paramsPart, resultPart)
+      | resultPart == "void" ->
+          paramsPart == "void"
+            || validParams 8 voidResultParams (splitOnChar ',' paramsPart)
+      | resultPart `elem` valueLanes ->
+          validParams 10 valueLanes (splitOnChar ',' paramsPart)
+      | otherwise -> False
   where
-    validParams params =
+    validParams maxArity allowed params =
       length params >= 1
-        && length params <= 8
-        && all (`elem` allowedParams) params
-    allowedParams = ["int8", "int16", "int32", "int64"]
+        && length params <= maxArity
+        && all (`elem` allowed) params
+    voidResultParams = ["int8", "int16", "int32", "int64"]
+    valueLanes = ["int8", "int16", "int32", "uint8", "uint16", "uint32"]
 
 splitOnce :: String -> String -> Maybe (String, String)
 splitOnce pat = go []

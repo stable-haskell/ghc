@@ -11568,4 +11568,104 @@ public final class MallocOps {
   public static void invokeCheckedC(String sha256, String symbol, String signature, long[] args) {
     CheckedCompanion.invoke(sha256, symbol, signature, args);
   }
+
+  // Note [Checked C value safe scheduling]
+  // The value-returning checked-C door (distinct grammar below; the void
+  // door above is unchanged): the compiler emits this entry only for a
+  // `ccall safe` checked call, and it never runs C inline on the
+  // capability. Boundary validation is in-memory only (sha256/symbol
+  // shape, the exact signature grammar, argument count and per-lane
+  // ranges); every refusal is a deterministic `FAULT` (`f.fault`, message
+  // `REFUSED:...`) before any park, lease, or worker leg. A valid call
+  // snapshots the argument array and the caller's device-errno cell,
+  // then queues a `SafeIoOps` native job on the safe-io lane via
+  // `submitNative` (ownership and exactly-once release are the lane's:
+  // `release()` wipes the snapshot, and every non-enqueue exit releases
+  // without running). A `safeio-*` worker calls
+  // `CheckedCompanion.invokeValue` (which re-validates provenance against
+  // the pinned manifest and publishes the C errno on its own thread);
+  // the returned long -- sign-extended for signed lanes, zero-extended
+  // for unsigned lanes by the companion -- rides the existing
+  // `MessageSafeIoComplete` word lane into `w[0]` at owner apply. A
+  // negative answer is legitimate data, not an errno failure: the job
+  // is a bare value result (See NativeJob#preserveErrnoOnNegativeResult
+  // in SafeIoOps), so the completion errno is the caller's snapshot and
+  // the cell is preserved exactly. Cancellation, pool death, capacity,
+  // and park failure inherit the lane rules unchanged
+  // (UNINTERRUPTIBLE while queued/in flight, loud FAILED-shaped
+  // completion for not-started jobs, FAULT at submit for a dead/full
+  // lane). Structural worker failure (the companion refusing) completes
+  // with failure text and faults the owner, ignoring result/errno.
+
+  /** One queued checked-value call: snapshot lanes only, no Fiber, no Addr. */
+  private record CheckedValueJob(
+      String sha256, String symbol, String signature, long[] args, int preservedErrno)
+      implements SafeIoOps.NativeJob {
+    @Override
+    public long run() {
+      // Worker leg (never the capability): the companion re-validates
+      // sha256/symbol/signature/args against the pinned manifest, so the
+      // boundary checks here are a fail-fast subset, never the authority.
+      // The lane-owned snapshot is cloned so the companion can never
+      // retain or mutate the array `release()` later wipes.
+      return CheckedCompanion.invokeValue(sha256, symbol, signature, args.clone());
+    }
+
+    @Override
+    public boolean preserveErrnoOnNegativeResult() {
+      return true;
+    }
+
+    // The record accessor for `preservedErrno` satisfies this override.
+
+    @Override
+    public void release() {
+      java.util.Arrays.fill(args, 0L);
+    }
+  }
+
+  /**
+   * Checked C companion value entry (safe scheduling only): queue one
+   * allowlisted integer-returning companion call on the safe-io lane and
+   * park {@code f}. Returns {@link Abi#BLOCK} (parked; the answer lands
+   * in {@code w[0]} at owner apply), or {@link Abi#FAULT} (loud
+   * deterministic refusal: bad sha256/symbol/signature shape, argument
+   * count/range mismatch, or a lane refusal from {@code submitNative}).
+   *
+   * <p>Signature grammar (the whole contract, distinct from {@link
+   * #invokeCheckedC}): 1..10 parameters drawn from {@code int8}, {@code
+   * int16}, {@code int32}, {@code uint8}, {@code uint16}, {@code uint32},
+   * one result drawn from the same six, exact canonical text {@code
+   * p1,...,pn->r} with commas and no spaces. {@code uintN} lanes map to
+   * GHC {@code wordN}. Nothing else is admitted: no {@code void}, no
+   * {@code int64}/{@code uint64}, no nullary shape. Each {@code args[i]}
+   * is carried in a {@code long} and must lie in its lane's range
+   * (signed range for {@code intN}, {@code 0..2^N-1} for {@code uintN}).
+   *
+   * <p>Provenance is enforced where it belongs: {@code
+   * CheckedCompanion.invokeValue} on the worker validates the pinned Nix
+   * manifest/image for exactly ({@code sha256}, {@code symbol}, {@code
+   * signature}); this boundary only narrows shapes fail-fast. A signed
+   * {@code -1} answer is returned as data with the caller's errno cell
+   * preserved (See Note [Checked C value safe scheduling]).
+   */
+  public static int invokeCheckedCValueSafe(
+      Fiber f, String sha256, String symbol, String signature, long[] args) {
+    if (f == null) {
+      throw new NullPointerException("MallocOps fiber");
+    }
+    // Bound the copy even for a malformed caller, then validate the exact
+    // snapshot the worker will see. The worker also checks image provenance.
+    if (args == null || args.length > 10) {
+      return f.fault("REFUSED: checked companion: missing or oversized argument array");
+    }
+    long[] snapshot = args.clone();
+    try {
+      CheckedCompanion.checkValueRequest(sha256, symbol, signature, snapshot);
+    } catch (IllegalStateException e) {
+      return f.fault(e.getMessage());
+    }
+    return SafeIoOps.submitNative(
+        f, new CheckedValueJob(sha256, symbol, signature, snapshot, f.deviceErrno));
+  }
 }

@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Pure, offline derivation building the explicit-only, hash-pinned C
 # companions for approved upstream testsuite fixtures (currently exactly
-# two, in this order: the T23034 ccall companion first, then the
-# headerless T22012 companion).  Inputs are only the flake-pinned
+# eight, in this order: the T23034 ccall companion first, then the
+# headerless T22012 companion, then the six headerless PrimFFI
+# companions PrimFFIInt8/Word8/Int16/Word16/Int32/Word32 in upstream
+# all.T order).  Inputs are only the flake-pinned
 # ``ghc-src`` tree and ``stdenv.cc`` from the pinned nixpkgs; there is no
 # fetch, no mutable dependency and no host compiler fallback.
 #
@@ -27,11 +29,19 @@
 # Every ``sources`` entry is a plain basename from the pinned ``ghc-src``
 # directory, verified against its allowlisted sha256 before use.  Each
 # library has exactly one ``.c`` source, zero or more ``.h`` headers and,
-# per symbol, one unsafe signed-integral function: either the sole
+# per symbol, one integral function in one of two distinct grammars.
+# Legacy (unsafe, void result, unchanged): either the sole
 # zero-parameter spelling ``void->void`` (never ``->void``, never an
 # inferred zero) or 1..8 parameters drawn from
-# int8/int16/int32/int64 with a void result.  Mixed ``void`` tokens
-# refuse at eval time.
+# int8/int16/int32/int64 with a void result.  Value-returning (the six
+# PrimFFI companions, called ``safe`` by the compiler lane): 1..10
+# parameters drawn from int8/int16/int32/uint8/uint16/uint32 and a
+# single result drawn from the same six tokens, in the exact canonical
+# comma and ``->`` syntax with no spaces.  ``uintN`` maps to the GHC
+# ``wordN`` lane by the consumer; here it maps to the C ``uintN_t``
+# token.  No additional shapes are admitted: uint64/int64 value lanes,
+# a void result under the value grammar, 11+ parameters, spaced arrows
+# and mixed ``void`` tokens all refuse at eval time.
 #
 # Note [C ABI is compiler-proven, LP64]: the token mapping
 # int64->"signed long", int32->"signed int", int16->"signed short",
@@ -48,6 +58,14 @@
 # itself and binds the actual definition to ``void (*)(void)``; the
 # probe is compile-only (``-fsyntax-only``), never linked or run, so a
 # symbol that is not exactly ``void test(void)`` refuses fail-closed.
+# The six PrimFFI companions likewise carry no header: their ``.c``
+# files include only ``<stdint.h>``, so their probes include
+# ``<stdint.h>`` plus the hash-verified staged ``.c`` itself (the
+# authenticated definition), _Static_assert the ``intN_t``/``uintN_t``
+# widths of every parameter and the result, and bind the definition to
+# an exactly-typed value-returning pointer such as
+# ``int8_t (*)(int8_t, ...)`` under the same ``-Werror`` flags.  No
+# repository C file is added and no casts are used.
 #
 # Note [Image hash is post-fixup]: phase order in the stdenv generic
 # builder is installPhase, then fixupPhase (fixup hooks run first:
@@ -85,6 +103,70 @@ let
         "test" = "void->void";
       };
     }
+    # Exact pinned inputs under ghc-src/testsuite/tests/ffi/should_run
+    # for the six approved PrimFFI fixtures, listed in upstream all.T
+    # order (foreign import ccall "add_all_<t>" :: T# x10 -> T#, the
+    # default-safe shape; the payload is 45 for both compiler lanes).
+    {
+      imageStem = "PrimFFIInt8_c";
+      dir = "testsuite/tests/ffi/should_run";
+      sources = {
+        "PrimFFIInt8_c.c" = "fc5ea7d92f4dcfe47571df10f8aa02c9d9df9a278b2918850b0dd9966f38a3b8";
+      };
+      symbols = {
+        "add_all_int8" = "int8,int8,int8,int8,int8,int8,int8,int8,int8,int8->int8";
+      };
+    }
+    {
+      imageStem = "PrimFFIWord8_c";
+      dir = "testsuite/tests/ffi/should_run";
+      sources = {
+        "PrimFFIWord8_c.c" = "4fd8b636b922bc20f1a52eb8aa55fb48554d70b3820ef17749e2fc3645f29cc2";
+      };
+      symbols = {
+        "add_all_word8" = "uint8,uint8,uint8,uint8,uint8,uint8,uint8,uint8,uint8,uint8->uint8";
+      };
+    }
+    {
+      imageStem = "PrimFFIInt16_c";
+      dir = "testsuite/tests/ffi/should_run";
+      sources = {
+        "PrimFFIInt16_c.c" = "a394b5b3d954dbc59bd009e6044cd7971496ea3847b18141abe585a9dfde84de";
+      };
+      symbols = {
+        "add_all_int16" = "int16,int16,int16,int16,int16,int16,int16,int16,int16,int16->int16";
+      };
+    }
+    {
+      imageStem = "PrimFFIWord16_c";
+      dir = "testsuite/tests/ffi/should_run";
+      sources = {
+        "PrimFFIWord16_c.c" = "80233017c3b6f4245570af6f08edb1f44ec2a198e20ff5c9cc0720ee1671a37c";
+      };
+      symbols = {
+        "add_all_word16" = "uint16,uint16,uint16,uint16,uint16,uint16,uint16,uint16,uint16,uint16->uint16";
+      };
+    }
+    {
+      imageStem = "PrimFFIInt32_c";
+      dir = "testsuite/tests/ffi/should_run";
+      sources = {
+        "PrimFFIInt32_c.c" = "d93edff152d2a10ae711ab1c65d3fd98e92fbc8321a7c149aacdd63d78220b6e";
+      };
+      symbols = {
+        "add_all_int32" = "int32,int32,int32,int32,int32,int32,int32,int32,int32,int32->int32";
+      };
+    }
+    {
+      imageStem = "PrimFFIWord32_c";
+      dir = "testsuite/tests/ffi/should_run";
+      sources = {
+        "PrimFFIWord32_c.c" = "faa935fe9c660f06c5dda2fe3a72f6d101b4be7194e2f352a76207516d5a5671";
+      };
+      symbols = {
+        "add_all_word32" = "uint32,uint32,uint32,uint32,uint32,uint32,uint32,uint32,uint32,uint32->uint32";
+      };
+    }
   ];
 
   # -- Signature / name validation (eval-time, fail-closed) -------------
@@ -95,8 +177,21 @@ let
     int64 = "signed long";
   };
   cSizes = { int8 = 1; int16 = 2; int32 = 4; int64 = 8; };
+  # Value-grammar tokens spell through <stdint.h> (the PrimFFI .c files
+  # declare intN_t/uintN_t); uintN is the C spelling of the GHC wordN lane.
+  stdintTypes = {
+    int8 = "int8_t";
+    int16 = "int16_t";
+    int32 = "int32_t";
+    uint8 = "uint8_t";
+    uint16 = "uint16_t";
+    uint32 = "uint32_t";
+  };
+  stdintSizes = { int8 = 1; int16 = 2; int32 = 4; uint8 = 1; uint16 = 2; uint32 = 4; };
   cTypeOf = t: if t == "void" then "void" else cTypes.${t};
+  stdintTypeOf = t: stdintTypes.${t};
   paramsOf = sig: lib.splitString "," (builtins.head (lib.splitString "->" sig));
+  resultOf = sig: builtins.elemAt (lib.splitString "->" sig) 1;
   # Note: the lib assertion helper returns a Boolean, so it cannot be
   # applied as a function to a value; use an explicit if/throw here so
   # a refused entry fails evaluation with the intended message.
@@ -104,13 +199,31 @@ let
     let
       parts = lib.splitString "->" sig;
       params = paramsOf sig;
-    in
-    if lib.length parts == 2 && builtins.elemAt parts 1 == "void"
+      result = resultOf sig;
+      legacyVoid = lib.length parts == 2 && result == "void"
         && ((params == [ "void" ])
           || (lib.length params >= 1 && lib.length params <= 8
-            && lib.all (p: lib.hasAttr p cTypes) params))
+            && lib.all (p: lib.hasAttr p cTypes) params));
+      valueReturn = lib.length parts == 2 && lib.hasAttr result stdintTypes
+        && lib.length params >= 1 && lib.length params <= 10
+        && lib.all (p: lib.hasAttr p stdintTypes) params;
+    in
+    if legacyVoid || valueReturn
     then sig
-    else throw "pixel-c-companions: refusing unsupported C signature '${sig}': want sole void->void or 1..8 parameters from int8/int16/int32/int64 and a void result";
+    else throw "pixel-c-companions: refusing unsupported C signature '${sig}': want sole void->void, 1..8 parameters from int8/int16/int32/int64 and a void result, or 1..10 parameters from int8/int16/int32/uint8/uint16/uint32 and a result from the same six tokens";
+  # Note [Probe tables follow the signature grammar, never headers]:
+  # a void result is the legacy grammar and always probes through the
+  # signed cTypes/cSizes spellings (including int64->"signed long", so a
+  # headerless legacy companion resolves instead of missing in
+  # stdintTypes); a stdintTypes result is the value grammar and always
+  # probes through stdintTypes/stdintSizes, headerful or not.  Header
+  # presence only decides which declarations the probe includes.
+  isValueReturn = sig: lib.hasAttr (resultOf sig) stdintTypes;
+  probeTypesFor = sig: if isValueReturn sig then stdintTypes else cTypes;
+  probeSizesFor = sig: if isValueReturn sig then stdintSizes else cSizes;
+  probeTypeOfFor = sig: if isValueReturn sig then stdintTypeOf else cTypeOf;
+  probeTokensFor = sig: lib.unique (paramsOf sig
+    ++ lib.optional (isValueReturn sig) (resultOf sig));
   checkedSource = name: hash:
     if builtins.match "[A-Za-z0-9_.-]+" name != null
         && builtins.match "[0-9a-f]{64}" hash != null
@@ -153,15 +266,33 @@ let
       (cd "$stage" && sha256sum -c "${name}.sha256")
     '') (lib.attrNames entry.sources)}
     ${lib.concatMapStringsSep "\n" (symbol:
-      let sig = entry.symbols.${symbol}; in ''
+      let
+        sig = entry.symbols.${symbol};
+        result = resultOf sig;
+        # Probe type tables follow the signature grammar (see
+        # Note [Probe tables follow the signature grammar, never
+        # headers]); header presence below only chooses the include.
+        valueReturn = isValueReturn sig;
+        probeTypeOf = probeTypeOfFor sig;
+        probeTypes = probeTypesFor sig;
+        probeSizes = probeSizesFor sig;
+        probeResult = if result == "void" then "void" else probeTypes.${result};
+        probeParams = probeTokensFor sig;
+      in ''
       {
         ${if sig == "void->void"
           then "printf '#include \"%s\"\\n' '${entry.cSource}'"
+          else if entry.headers == [ ] && valueReturn
+          then "printf '#include <stdint.h>\\n'\nprintf '#include \"%s\"\\n' '${entry.cSource}'"
+          else if entry.headers == [ ]
+          then "printf '#include \"%s\"\\n' '${entry.cSource}'"
+          else if valueReturn
+          then "printf '#include <stdint.h>\\n'\n${lib.concatMapStringsSep "\n" (h: "printf '#include \"%s\"\\n' '${h}'") entry.headers}"
           else lib.concatMapStringsSep "\n" (h: "printf '#include \"%s\"\\n' '${h}'") entry.headers}
         ${lib.concatMapStringsSep "\n" (t:
-          "printf '_Static_assert(sizeof(%s) == %s, \"LP64 signed width for %s\");\\n' '${cTypes.${t}}' '${toString cSizes.${t}}' '${t}'")
-          (lib.filter (t: t != "void") (lib.unique (paramsOf sig)))}
-        printf 'void pixel_abi_probe_%s(void) {\n  void (*const pixel_abi_check)(%s) = %s;\n  (void)pixel_abi_check;\n}\n' '${symbol}' '${lib.concatMapStringsSep ", " cTypeOf (paramsOf sig)}' '${symbol}'
+          "printf '_Static_assert(sizeof(%s) == %s, \"LP64 signed width for %s\");\\n' '${probeTypes.${t}}' '${toString probeSizes.${t}}' '${t}'")
+          (lib.filter (t: t != "void") probeParams)}
+        printf 'void pixel_abi_probe_%s(void) {\n  %s (*const pixel_abi_check)(%s) = %s;\n  (void)pixel_abi_check;\n}\n' '${symbol}' '${probeResult}' '${lib.concatMapStringsSep ", " probeTypeOf (paramsOf sig)}' '${symbol}'
       } > "$stage/probe-${symbol}.c"
       $CC -std=c11 -Wall -Wextra -Werror=incompatible-pointer-types -Werror=implicit-function-declaration -fsyntax-only -I"$stage" "$stage/probe-${symbol}.c"
     '') (lib.attrNames entry.symbols)}

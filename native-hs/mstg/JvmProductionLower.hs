@@ -74,6 +74,7 @@ import Data.Bits (shiftR, (.&.))
 import Data.Char (isAlphaNum, ord)
 import Data.Functor.Identity (Identity (..))
 import Data.Int (Int64)
+import Control.Monad (when)
 import Data.List (isPrefixOf, sort, sortOn, stripPrefix)
 import Data.Word (Word8)
 import qualified Data.ByteString as BS
@@ -1560,6 +1561,16 @@ lowerProductionArchiveWith archive modules =
 -- supplied binding that no lowered call actually consumes refuses the
 -- whole archive. The existing public archive APIs above are unchanged
 -- and pass 'Nothing'.
+--
+-- Distinct value-returning grammar (checked result): in addition,
+-- and without altering the void grammar or its @ccall unsafe@
+-- semantics above, a binding may carry 1..10 parameters drawn from
+-- @int8@\/@int16@\/@int32@\/@uint8@\/@uint16@\/@uint32@ and a single
+-- result drawn from the same six tokens, in exact canonical
+-- @p1,...,pn->result@ form with no spaces (@uintN@ tokens denote the
+-- GHC @wordN@ lanes). Such a call is admitted only as @ccall safe@
+-- (see Note [Checked C value calls are safe terminal transfers]);
+-- the old void\/unsafe path never routes through it.
 data CheckedCBinding = CheckedCBinding
   { ccbSha256 :: String
   , ccbSymbol :: String
@@ -1569,6 +1580,19 @@ data CheckedCBinding = CheckedCBinding
 
 checkedCIntLanes :: [String]
 checkedCIntLanes = ["int8", "int16", "int32", "int64"]
+
+-- | Tokens of the distinct value-returning checked-C grammar.
+checkedCValueLanes :: [String]
+checkedCValueLanes = ["int8", "int16", "int32", "uint8", "uint16", "uint32"]
+
+-- | Map a value-grammar token to its GHC rep spelling: @uintN@ is
+-- the @wordN@ lane; signed tokens keep their spelling.
+checkedCLaneRep :: String -> String
+checkedCLaneRep token = case token of
+  "uint8" -> "word8"
+  "uint16" -> "word16"
+  "uint32" -> "word32"
+  other -> other
 
 checkedCSplitOn :: Char -> String -> [String]
 checkedCSplitOn sep s = case break (== sep) s of
@@ -1598,7 +1622,9 @@ checkedCSigParams :: String -> Either String [String]
 checkedCSigParams sig = case checkedCSplitOn '-' sig of
     ["void", ">void"] -> Right []
     [paramsPart, ">void"] -> checkParams (checkedCSplitOn ',' paramsPart)
-    _ -> Left "checked C binding: signature must end in ->void"
+    [paramsPart, '>' : resultToken] ->
+      checkValueParams resultToken (checkedCSplitOn ',' paramsPart)
+    _ -> Left "checked C binding: signature must specify exactly one result"
   where
     checkParams params
       | null params || length params > 8 =
@@ -1608,6 +1634,37 @@ checkedCSigParams sig = case checkedCSplitOn '-' sig of
       | checkedCJoin params ++ "->void" /= sig =
           Left "checked C binding: signature is not canonical"
       | otherwise = Right params
+    checkValueParams resultToken params
+      | not (resultToken `elem` checkedCValueLanes) =
+          Left "checked C binding: result must be int8/int16/int32/uint8/uint16/uint32"
+      | null params || length params > 10 =
+          Left "checked C binding: signature must have 1..10 parameters for a value result"
+      | not (all (`elem` checkedCValueLanes) params) =
+          Left "checked C binding: parameters must be int8/int16/int32/uint8/uint16/uint32"
+      | checkedCJoin params ++ "->" ++ resultToken /= sig =
+          Left "checked C binding: signature is not canonical"
+      | otherwise = Right params
+
+-- | The result token spelled by a checked-C signature, if any.
+checkedCSignatureResult :: String -> Maybe String
+checkedCSignatureResult sig = case checkedCSplitOn '-' sig of
+  [_, '>' : resultToken] -> Just resultToken
+  _ -> Nothing
+
+-- | The value-grammar result token of a binding, validated against
+-- its recorded parameters and canonical signature reconstruction;
+-- 'Nothing' for every old void-grammar (or malformed) binding.
+checkedCValueResultToken :: CheckedCBinding -> Maybe String
+checkedCValueResultToken binding = case checkedCSignatureResult (ccbSignature binding) of
+  Just resultToken
+    | resultToken `elem` checkedCValueLanes
+    , not (null (ccbParams binding))
+    , length (ccbParams binding) <= 10
+    , all (`elem` checkedCValueLanes) (ccbParams binding)
+    , checkedCJoin (ccbParams binding) ++ "->" ++ resultToken
+        == ccbSignature binding
+    -> Just resultToken
+  _ -> Nothing
 
 -- | Strict parser for the checked-C binding wire value
 -- @<64 lowercase hex image sha256>:<C identifier>:<signature>@.
@@ -3177,6 +3234,15 @@ forkProcessClass env (MForeignStatic conv safety label isFn) args reps
       ++ " addrBinder=" ++ show addrShape
       ++ " token=" ++ show tokenOk
 forkProcessClass _ _ _ _ = Nothing
+
+-- | The lexical-binder environment 'forkProcessClass' consumes,
+-- derived from an 'LEnv' exactly as the 'lowerRtsCall' forkProcess
+-- clause derives it. Shared by that clause and by the checked-C
+-- value guard, so both recognize the forkProcess family through
+-- this one classification (see Note [Checked C value calls are
+-- safe terminal transfers]).
+forkEnvOf :: LEnv -> Map.Map LocKey [String]
+forkEnvOf env = Map.fromList [(k, [r]) | (k, r) <- reverse (leFormalReps env)]
 
 forkProcessRefusalFor :: ForkClass -> String
 forkProcessRefusalFor ForkExact = forkProcessRefusal
@@ -13370,6 +13436,11 @@ primTransfer ctx env rawOp args reps =
     <|> lowerCompactGraphTransfer ctx env op args reps
     <|> lowerTryCellMulti ctx env op args reps
     <|> lowerThreadMulti ctx env op args reps
+    -- Checked-C value calls dispatch last among the transfers
+    -- (see Note [Checked C value calls are safe terminal
+    -- transfers]): every existing recognizer above keeps its
+    -- family, so a supplied companion can never preempt one.
+    <|> lowerCheckedCValueTransfer ctx env op args reps
     <|> fmap (fmap (++ [CPushInt 2, CIReturn]))
           (lowerMultiArithmetic ctx env op args reps <|> lowerCarryOps ctx env op args reps
             <|> lowerDecodeDouble2 ctx env op args reps
@@ -16165,6 +16236,14 @@ lowerDynamicCall ctx env op args reps = case op of
 -- @Addr@ on the reference lane, exactly the @makeStablePtr#@
 -- result discipline. Dispatched from 'lowerRtsCall' ahead of
 -- the generic @RtsCall@ table.
+-- | The one recognition for the static @createAdjustor@ family:
+-- the exact bare label on any foreign-static shape, exactly as
+-- the 'lowerRtsCall' createAdjustor clause guards. Shared with
+-- the checked-C value guard so the label is written once.
+isCreateAdjustorCall :: MstgOp -> Bool
+isCreateAdjustorCall (MForeignStatic _ _ label _) = label == "createAdjustor"
+isCreateAdjustorCall _ = False
+
 adjustorCreateCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
                    -> GenM [COp]
 adjustorCreateCall ctx env op args reps = do
@@ -16296,6 +16375,184 @@ lowerCheckedCCall ctx env binding actual reps = do
         ++ " operand " ++ show idx ++ " is not a signed numeric operand"
         ++ ": want " ++ want)
 
+foreignCallTable :: [RtsCall]
+foreignCallTable = foreignBoundThreads ++ foreignUnixExec ++ foreignUnixDirs ++ foreignUnixGroups ++ foreignUnixTty ++ foreignUnixChange
+         ++ foreignUnixSpawn ++ foreignUnixSignal ++ foreignUnixOwnership
+         ++ foreignUnixTemp ++ foreignUnixTerminalName
+         ++ foreignUnixUtimes ++ foreignUnixCwd ++ foreignUnixSession
+         ++ foreignUnixShm ++ foreignUnixLimits ++ foreignUnixPending
+         ++ foreignUnixCredentials
+         ++ foreignUnixDL
+         ++ foreignUnixTicker ++ foreignUnixNode
+         ++ foreignUnixPaths ++ foreignUnixEnv ++ foreignUnixFiles ++ foreignUnixLink
+         ++ foreignUnixChild ++ foreignUnixConfig ++ foreignUnixPriority ++ foreignUnixPty
+         ++ foreignIpe ++ foreignCaps ++ foreignWaitPid ++ foreignLogFlush ++ foreignFcntlAddr
+         ++ foreignFloating ++ foreignDebug ++ foreignFiles ++ foreignStat ++ foreignSystem
+         ++ foreignPackageBytes ++ foreignByteMemory ++ foreignPrimitiveFills
+         ++ foreignPlatformCalls
+         ++ foreignClocks ++ foreignIdentity ++ foreignWaitStatus
+         ++ foreignTimes ++ foreignSigset ++ foreignTermiosSpeed
+         ++ foreignMemory ++ foreignText ++ foreignTerminal ++ foreignPaths
+         ++ foreignConstants ++ foreignMisc ++ foreignStatExtras ++ foreignSeek ++ foreignPoll
+
+foreignTableSymbols :: [String]
+foreignTableSymbols = [sym | RtsCall _ _ sym _ _ _ _ <- foreignCallTable]
+
+-- Note [Checked C value calls are safe terminal transfers]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Family: exactly a value-grammar binding (see Note [Checked C
+-- companion binding]) matched by symbol on a @ccall safe@ static
+-- function. The physical result reps are exactly the single result
+-- lane (@intN@ for a signed token, @wordN@ for @uintN@), the last
+-- argument is the erased state token, and every operand positively
+-- carries its parameter lane (number literal typed exactly by the
+-- mapped lane, or a variable whose recorded formal rep is exactly
+-- that lane -- entry formal, case binder, or let binder; never a
+-- guessed narrowing).
+--
+-- This is a suspended transfer, never a synchronous call and never
+-- a direct JVM worker invocation: the sequence mirrors
+-- Note [Suspending foreign waits are terminal transfers] exactly --
+-- 'clearResultBank', install @ContinueResume.frame()@ into
+-- @Fiber.next@ BEFORE the call, then
+-- @MallocOps.invokeCheckedCValueSafe(Fiber,String,String,String,[J)I@.
+-- The @int@ it returns is only the RTS suspension status. The
+-- current SafeIo leg returns only @BLOCK@ (3) and @FAULT@ (9),
+-- both returned unchanged under 'CIReturn' (@BLOCK@ parks on the
+-- installed resume frame; @FAULT@ faults). The @CONTINUE@ (0) arm
+-- is therefore only a defensive branch, never taken by the
+-- current leg: were a future leg to return @CONTINUE@ with the
+-- answer staged in the safe worker word return lane @f.w[0]@
+-- (signed results sign-extended, unsigned zero-extended, by the
+-- RTS), the bank is cleared again (@clearResultBank@ preserves
+-- words) and @RETURN@ (2) is returned to the explicit
+-- continuation the wiring caller pushed. The sequence therefore
+-- ends in 'CIReturn' on every path and is dispatched from
+-- 'primTransfer' after every existing transfer family, so no
+-- existing recognizer there is preempted; the special RTS
+-- families dispatched outside 'primTransfer' (@forkProcess@,
+-- @createAdjustor@, ccmath, array memcpy) and the generic
+-- 'foreignCallTable' rows are refused by this function's own
+-- guard through those families' shared recognizers (see the
+-- guard below), never by a duplicated label list. The real
+-- multi-case scrutinee and tail forms resume through their pushed
+-- continuation instead of consuming a stack value. A matched symbol
+-- in any other convention\/safety\/function shape refuses here with
+-- no fall-through, exactly as the old void path guards @unsafe@.
+-- Old void-grammar bindings never enter: they keep the synchronous
+-- 'lowerCheckedCCall' path unchanged.
+
+-- | Lower one checked-C value call as a safe terminal transfer
+-- (see Note [Checked C value calls are safe terminal transfers]).
+-- 'Nothing' means the op is outside the family (including every
+-- old void-grammar binding); a malformed in-family call is
+-- @Just (refuseGen ...@).
+lowerCheckedCValueTransfer :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
+                           -> Maybe (GenM [COp])
+lowerCheckedCValueTransfer ctx env op args reps = case op of
+  MForeignStatic "ccall" "safe" label True
+    | Just binding <- mcCheckedC ctx
+    , label == ccbSymbol binding
+    , Just resultToken <- checkedCValueResultToken binding
+    -> Just $ do
+         when (label `elem` foreignTableSymbols) $
+           refuseGen ("checked C call " ++ label
+             ++ " names an existing RTS builtin: refusing checked path")
+         -- The special RTS families dispatched from 'lowerRtsCall'
+         -- (and the array-memcpy family in 'statePrimop') sit
+         -- outside 'primTransfer', so this guard recognizes them
+         -- through their own shared recognizers -- 'ccMathLabels',
+         -- 'forkProcessClass' over 'forkEnvOf',
+         -- 'isCreateAdjustorCall' and 'lowerArrayMemcpy' itself --
+         -- never a second, duplicated label list. Existing
+         -- 'primTransfer' families need no guard entry: this
+         -- function is dispatched after all of them.
+         when (label `elem` ccMathLabels) $
+           refuseGen ("checked C call " ++ label
+             ++ " names an existing ccmath RTS family: refusing checked path")
+         case forkProcessClass (forkEnvOf env) op args reps of
+           Just _ -> refuseGen ("checked C call " ++ label
+             ++ " names an existing forkProcess family: refusing checked path")
+           Nothing -> pure ()
+         when (isCreateAdjustorCall op) $
+           refuseGen ("checked C call " ++ label
+             ++ " names an existing createAdjustor family: refusing checked path")
+         case lowerArrayMemcpy ctx env op args reps of
+           Just _ -> refuseGen ("checked C call " ++ label
+             ++ " names an existing array-memcpy family: refusing checked path")
+           Nothing -> pure ()
+         _ <- liftEither (if physical == [checkedCLaneRep resultToken]
+           then Right ()
+           else Left ("production-rts: checked C call " ++ label
+             ++ " result reps " ++ show physical ++ ": want ["
+             ++ checkedCLaneRep resultToken ++ "]"))
+         case reverse args of
+           token : rest | primStateToken env token -> do
+             actual <- liftEither (if length rest == length (ccbParams binding)
+               then Right (reverse rest)
+               else Left ("production-rts: checked C call " ++ label
+                 ++ " arity " ++ show (length rest) ++ ": want "
+                 ++ show (length (ccbParams binding))))
+             mapM_ (checkOperand label)
+               (zip3 [1 :: Int ..] (ccbParams binding) actual)
+             argOps <- mapM (lowerWArg ctx env) actual
+             markCheckedCUsed
+             slot <- freshSlot SInt
+             lCont <- freshLabel "checkedCValue"
+             pure (clearBank ++ installFrame
+               ++ [CLoadRef 1
+                 , CPushString (ccbSha256 binding)
+                 , CPushString (ccbSymbol binding)
+                 , CPushString (ccbSignature binding)
+                 , CPushInt (length actual), CNewLongArray]
+               ++ concat [ [CDup, CPushInt i] ++ ops ++ [CAStoreW]
+                         | (i, ops) <- zip [0 ..] argOps ]
+               ++ [ CInvokeStatic "ghcjvm/rts/MallocOps"
+                      "invokeCheckedCValueSafe"
+                      "(Lghcjvm/rts/Fiber;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[J)I"
+                  , CStoreInt slot, CLoadInt slot, CIfEq lCont
+                  , CLoadInt slot, CIReturn
+                  , CLabel lCont ]
+               ++ clearBank ++ [CPushInt 2, CIReturn])
+           _ -> refuseGen ("checked C call " ++ label
+                  ++ " missing state token")
+  MForeignStatic _conv _safety label _isFn
+    | Just binding <- mcCheckedC ctx
+    , label == ccbSymbol binding
+    , Just _resultToken <- checkedCValueResultToken binding
+    -> Just (refuseGen ("checked C call " ++ label
+         ++ " is not a ccall safe static function"))
+  _ -> Nothing
+  where
+    physical = filter (not . isVoidRep) (map repSpelling reps)
+    clearBank =
+      [ CLoadRef 1
+      , CInvokeVirtual "ghcjvm/rts/Fiber" "clearResultBank" "()V" ]
+    installFrame =
+      [ CLoadRef 1
+      , CInvokeStatic "ghcjvm/rts/ContinueResume" "frame"
+          "()Lghcjvm/rts/Info;"
+      , CPutField "ghcjvm/rts/Fiber" "next" "Lghcjvm/rts/Info;" ]
+    checkOperand label (idx, token, arg) =
+      let want = checkedCLaneRep token
+      in case arg of
+        MVarArg v -> case lookup (locKey v) (leFormalReps env) of
+          Just actualRep | actualRep == want -> pure ()
+          Just actualRep -> refuseGen ("checked C call " ++ label
+            ++ " operand " ++ show idx ++ " variable rep " ++ actualRep
+            ++ ": want " ++ want)
+          Nothing -> refuseGen ("checked C call " ++ label
+            ++ " operand " ++ show idx
+            ++ " variable has no positively recorded rep"
+            ++ ": want " ++ want)
+        MLitArg (NumberLit typ _raw) | typ == want -> pure ()
+        MLitArg (NumberLit typ _raw) -> refuseGen ("checked C call "
+          ++ label ++ " operand " ++ show idx
+          ++ " literal type " ++ typ ++ ": want " ++ want)
+        MLitArg _lit -> refuseGen ("checked C call " ++ label
+          ++ " operand " ++ show idx ++ " is not a numeric operand"
+          ++ ": want " ++ want)
+
 -- Note [ccmath ccall sin and sqrt]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The only admitted shapes are the observed bare labels:
@@ -16348,6 +16605,14 @@ lowerCheckedCCall ctx env binding actual reps = do
 -- named by a checked-C binding never enters this family (see
 -- the dispatch guard), and the @ghcjvm-local-ccall@ convention
 -- is dispatched ahead of it as a local export.
+-- | The bare labels of the ccmath family (see Note [ccmath ccall
+-- sin and sqrt]). This one list is the label recognition for both
+-- the 'lowerRtsCall' ccmath clause and the checked-C value guard,
+-- so the two can never drift apart.
+ccMathLabels :: [String]
+ccMathLabels =
+  ["sin", "sqrt", "cos", "pow", "tan", "sinf", "cosf", "tanf", "sqrtf"]
+
 ccMathCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
            -> GenM [COp]
 ccMathCall ctx env op args reps = do
@@ -16442,18 +16707,16 @@ lowerRtsCall :: MCtx -> LEnv -> MstgOp -> [MstgArg] -> [MstgRep]
 -- this row keeps any residual shape (and every malformed
 -- in-family signature) a precise refusal.
 lowerRtsCall _ctx env op@(MForeignStatic _ _ label _) args reps
-  | label == "forkProcess" = Just (refuseGen (case forkProcessClass forkEnv op args reps of
+  | label == "forkProcess" = Just (refuseGen (case forkProcessClass (forkEnvOf env) op args reps of
       Just fc -> forkProcessRefusalFor fc
       Nothing -> forkProcessRefusal))
-  where
-    forkEnv = Map.fromList [(k, [r]) | (k, r) <- reverse (leFormalReps env)]
 -- See Note [Static createAdjustor in the production kernel]: the
 -- exact static @createAdjustor@ label routes to its dedicated
 -- straight-line family ahead of the generic table (whose @Addr@
 -- lane would miscast the stable-pointer carrier). Every
 -- malformed in-family shape refuses inside the family.
-lowerRtsCall ctx env op@(MForeignStatic _ _ label _) args reps
-  | label == "createAdjustor" = Just (adjustorCreateCall ctx env op args reps)
+lowerRtsCall ctx env op args reps
+  | isCreateAdjustorCall op = Just (adjustorCreateCall ctx env op args reps)
 -- See Note [ccmath ccall sin and sqrt]: the exact bare
 -- @sin@\\/ @sqrt@\\/ @cos@\\/ @pow@\\/ @tan@ and float @f@ labels
 -- route to the ccmath
@@ -16461,7 +16724,7 @@ lowerRtsCall ctx env op@(MForeignStatic _ _ label _) args reps
 -- checked-C binding is
 -- excluded here and keeps the generic clause's checked handling.
 lowerRtsCall ctx env op@(MForeignStatic _ _ label True) args reps
-  | label `elem` ["sin", "sqrt", "cos", "pow", "tan", "sinf", "cosf", "tanf", "sqrtf"]
+  | label `elem` ccMathLabels
   , not (case mcCheckedC ctx of
            Just binding -> ccbSymbol binding == label
            Nothing -> False)
@@ -16471,32 +16734,21 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
     token : rest | primStateToken env token -> selectChecked (reverse rest)
     _ -> refuseGen ("foreign call " ++ label ++ " missing state token")
   where
-    table = foreignBoundThreads ++ foreignUnixExec ++ foreignUnixDirs ++ foreignUnixGroups ++ foreignUnixTty ++ foreignUnixChange
-         ++ foreignUnixSpawn ++ foreignUnixSignal ++ foreignUnixOwnership
-         ++ foreignUnixTemp ++ foreignUnixTerminalName
-         ++ foreignUnixUtimes ++ foreignUnixCwd ++ foreignUnixSession
-         ++ foreignUnixShm ++ foreignUnixLimits ++ foreignUnixPending
-         ++ foreignUnixCredentials
-         ++ foreignUnixDL
-         ++ foreignUnixTicker ++ foreignUnixNode
-         ++ foreignUnixPaths ++ foreignUnixEnv ++ foreignUnixFiles ++ foreignUnixLink
-         ++ foreignUnixChild ++ foreignUnixConfig ++ foreignUnixPriority ++ foreignUnixPty
-         ++ foreignIpe ++ foreignCaps ++ foreignWaitPid ++ foreignLogFlush ++ foreignFcntlAddr
-         ++ foreignFloating ++ foreignDebug ++ foreignFiles ++ foreignStat ++ foreignSystem
-         ++ foreignPackageBytes ++ foreignByteMemory ++ foreignPrimitiveFills
-         ++ foreignPlatformCalls
-         ++ foreignClocks ++ foreignIdentity ++ foreignWaitStatus
-         ++ foreignTimes ++ foreignSigset ++ foreignTermiosSpeed
-         ++ foreignMemory ++ foreignText ++ foreignTerminal ++ foreignPaths
-         ++ foreignConstants ++ foreignMisc ++ foreignStatExtras ++ foreignSeek ++ foreignPoll
-    tableSymbols = [sym | RtsCall _ _ sym _ _ _ _ <- table]
     -- See Note [Checked C companion binding]: only the exact supplied
     -- symbol under @ccall unsafe@ routes to the checked path, and
     -- never when that symbol is already a closed-table builtin.
     selectChecked actual = case mcCheckedC ctx of
+      -- See Note [Checked C value calls are safe terminal
+      -- transfers]: a value-grammar binding is owned by the safe
+      -- terminal transfer in 'primTransfer'; it must never be
+      -- lowered synchronously here.
+      Just binding | label == ccbSymbol binding
+                   , Just _resultToken <- checkedCValueResultToken binding ->
+        refuseGen ("checked C value call " ++ label
+          ++ " reached synchronous lowering: want ccall safe terminal transfer")
       Just binding | label == ccbSymbol binding
                    , conv == "ccall", safety == "unsafe" ->
-        if label `elem` tableSymbols
+        if label `elem` foreignTableSymbols
           then refuseGen ("checked C call " ++ label
                  ++ " names an existing RTS builtin: refusing checked path")
           else lowerCheckedCCall ctx env binding actual reps
@@ -16506,7 +16758,7 @@ lowerRtsCall ctx env (MForeignStatic conv safety label True) args reps =
         refuseGen ("checked C call " ++ label ++ " is not a ccall unsafe static function")
       _ -> select actual
     select actual =
-      case [row | row@(RtsCall cc mode sym inputs result _ _) <- table
+      case [row | row@(RtsCall cc mode sym inputs result _ _) <- foreignCallTable
                 , cc == conv, mode == safety, sym == label
                 , resultReps result == reps
                 , let expected = filter (not . null) (map (fst . rtsLaneType) inputs)

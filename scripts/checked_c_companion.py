@@ -11,7 +11,9 @@ manifest.json``, canonical compact sorted JSON with no trailing
 newline) whose entries bind, by exact plain basename and SHA-256 of
 the manifest-declared staged files for that basename, the prebuilt
 native image
-and its single signed-integral unsafe ``ccall`` symbol. A validated
+and its single checked ``ccall`` symbol (legacy signed-integral
+void-result shape, or the integer-returning shape validated by
+:func:`validate_signature`). A validated
 recipe hands the compiler the explicit plain ``.c`` basename plus
 this index path (``GHC_JVM_TEST_C_INDEX``) for its own independent
 revalidation of the hashed sources and image; the binding value
@@ -41,8 +43,12 @@ MAX_CANDIDATE_READS = 256
 _SHA256_RE = re.compile(r'[0-9a-f]{64}')
 _SYMBOL_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 _SIGNATURE_RE = re.compile(
-    r'(?:void|(?:int8|int16|int32|int64)'
-    r'(?:,(?:int8|int16|int32|int64)){0,7})->void')
+    r'(?:void->void'
+    r'|(?:int8|int16|int32|int64)'
+    r'(?:,(?:int8|int16|int32|int64)){0,7}->void'
+    r'|(?:int8|int16|int32|uint8|uint16|uint32)'
+    r'(?:,(?:int8|int16|int32|uint8|uint16|uint32)){0,9}'
+    r'->(?:int8|int16|int32|uint8|uint16|uint32))')
 _STORE_DIR_RE = re.compile(r'[0-9a-z]{32}-ghc-jvm-pixel-c-companions')
 _PLAIN_NAME_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]*')
 
@@ -52,15 +58,20 @@ class CheckedCError(ValueError):
 
 
 def validate_signature(signature: object) -> str:
-    """One signed-integral unsafe shape: the sole zero-parameter
-    spelling ``void->void`` (never ``->void``, never an inferred zero),
-    or 1..8 of int8/int16/int32/int64 parameters and a void result,
-    comma-joined with no spaces. Mixed ``void`` tokens refuse."""
+    """One exact checked-C shape, comma-joined with no spaces:
+    the sole zero-parameter spelling ``void->void`` (never
+    ``->void``, never an inferred zero); or the legacy unsafe shape,
+    1..8 of int8/int16/int32/int64 parameters and a void result; or
+    the distinct integer-returning shape, 1..10 parameters drawn
+    from int8/int16/int32/uint8/uint16/uint32 and a single result
+    drawn from the same six. Mixed ``void`` tokens refuse, as do
+    int64/uint64 in the integer-returning shape."""
     if not isinstance(signature, str) \
             or _SIGNATURE_RE.fullmatch(signature) is None:
         raise CheckedCError(
-            'checked-C signature must be 1..8 of '
-            'int8,int16,int32,int64 -> void or sole void->void '
+            'checked-C signature must be sole void->void, 1..8 of '
+            'int8,int16,int32,int64 -> void, or 1..10 of '
+            'int8,int16,int32,uint8,uint16,uint32 -> one of those six, '
             'without spaces: %r' % (signature,))
     return signature
 

@@ -1,20 +1,33 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Moritz Angermann, zw3rk pte. ltd.
-"""Pinned Nix fixture hashes, signatures and canonical encoding for Pixel C companions."""
+"""Pinned Nix fixture hashes, signatures and canonical encoding for Pixel C companions (legacy pair plus the six PrimFFI value-returning companions)."""
 from __future__ import annotations
 import copy, hashlib, json, os, re, tempfile, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HEX64, IDENT = re.compile(r"^[0-9a-f]{64}$"), re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-SIG = re.compile(r"^(void|int(?:8|16|32|64)(?:,int(?:8|16|32|64)){0,7})->void$")
+_SIX = r"(?:int(?:8|16|32)|uint(?:8|16|32))"
+SIG = re.compile(r"^((?:void|int(?:8|16|32|64)(?:,int(?:8|16|32|64)){0,7})->void|" + _SIX + r"(?:," + _SIX + r"){0,9}->" + _SIX + r")$")
 # Fixture data (provisioned inputs, mirrored in the derivation allowlist).
 EXPECT_SOURCES = {"T23034_c.c": "cb95a961590fdd4033946c240832541ea5671e345d7148101124ae98c7f8c953", "T23034.h": "c6307a84a7602b3aded17f12b81e03e91b45067b8031222d656f7b17b843657c"}
 EXPECT_SYMBOLS = {"t_printf": "int64,int32,int16,int8->void"}
 EXPECT2_SOURCES = {"T22012_c.c": "728c7c70faf90bb594b116d7a072354259d5b66df678dac880080a197768d637"}
 EXPECT2_SYMBOLS = {"test": "void->void"}
 EXPECT2_DIR = "testsuite/tests/rts"
+def _prim(src, digest, sym, tok):
+    return ({src: digest}, {sym: ",".join([tok] * 10) + "->" + tok})
+# (stem, source, sha256, symbol, token) in upstream all.T order.
+PRIMFFI = [
+    ("PrimFFIInt8_c", "PrimFFIInt8_c.c", "fc5ea7d92f4dcfe47571df10f8aa02c9d9df9a278b2918850b0dd9966f38a3b8", "add_all_int8", "int8"),
+    ("PrimFFIWord8_c", "PrimFFIWord8_c.c", "4fd8b636b922bc20f1a52eb8aa55fb48554d70b3820ef17749e2fc3645f29cc2", "add_all_word8", "uint8"),
+    ("PrimFFIInt16_c", "PrimFFIInt16_c.c", "a394b5b3d954dbc59bd009e6044cd7971496ea3847b18141abe585a9dfde84de", "add_all_int16", "int16"),
+    ("PrimFFIWord16_c", "PrimFFIWord16_c.c", "80233017c3b6f4245570af6f08edb1f44ec2a198e20ff5c9cc0720ee1671a37c", "add_all_word16", "uint16"),
+    ("PrimFFIInt32_c", "PrimFFIInt32_c.c", "d93edff152d2a10ae711ab1c65d3fd98e92fbc8321a7c149aacdd63d78220b6e", "add_all_int32", "int32"),
+    ("PrimFFIWord32_c", "PrimFFIWord32_c.c", "faa935fe9c660f06c5dda2fe3a72f6d101b4be7194e2f352a76207516d5a5671", "add_all_word32", "uint32"),
+]
+PRIM_DIR = "testsuite/tests/ffi/should_run"
 SUFFIX = "-ghc-jvm-pixel-c-companions"
 
 
@@ -30,7 +43,7 @@ def validate(data: object, base: Path | None) -> dict:
         raise ValueError("top-level keys")
     if data["version"] != 1 or not isinstance(data["libraries"], list) or not data["libraries"]:
         raise ValueError("version/libraries")
-    pins = [(EXPECT_SOURCES, EXPECT_SYMBOLS), (EXPECT2_SOURCES, EXPECT2_SYMBOLS)]
+    pins = [(EXPECT_SOURCES, EXPECT_SYMBOLS), (EXPECT2_SOURCES, EXPECT2_SYMBOLS)] + [_prim(s, d, y, t) for _, s, d, y, t in PRIMFFI]
     for lib, (sources, symbols) in zip(data["libraries"], pins[:len(data["libraries"])], strict=True):
         if lib.get("sources") != sources or lib.get("symbols") != symbols:
             raise ValueError("changed pinned inputs")
@@ -76,12 +89,28 @@ class WiringTest(unittest.TestCase):
             self.assertNotIn(bad, nix)
         for needle in ("builtins.toJSON", "dontUnpack = true", "-dynamiclib", "isDarwin", "concatStringsSep"):
             self.assertIn(needle, nix)
+        for needle in ("#include <stdint.h>", "stdintTypes", "resultOf", "uint8_t", PRIM_DIR):
+            self.assertIn(needle, nix)
+        last = nix.index('"T22012_c.c"')
+        self.assertLess(nix.index('"T23034_c.c"'), last)
+        for stem, src, digest, sym, tok in PRIMFFI:
+            sig = ",".join([tok] * 10) + "->" + tok
+            for needle in (stem, '"' + src + '"', digest, '"' + sym + '" = "' + sig + '"'):
+                self.assertIn(needle, nix)
+            at = nix.index('"' + src + '"')
+            self.assertGreater(at, last, src)
+            last = at
         self.assertLess(nix.index("installPhase ="), nix.index("postFixup = ''")); self.assertLess(nix.index("postFixup = ''"), nix.index("installCheckPhase ="))
         synth = {"version": 1, "libraries": [{"sources": EXPECT_SOURCES, "image": "T23034_c.dylib", "sha256": "0" * 64, "symbols": EXPECT_SYMBOLS}]}
         self.assertEqual(canonical(synth), b'{"libraries":[{"image":"T23034_c.dylib","sha256":"' + b"0" * 64 + b'","sources":{"T23034.h":"c6307a84a7602b3aded17f12b81e03e91b45067b8031222d656f7b17b843657c","T23034_c.c":"cb95a961590fdd4033946c240832541ea5671e345d7148101124ae98c7f8c953"},"symbols":{"t_printf":"int64,int32,int16,int8->void"}}],"version":1}')
         synth2 = {"version": 1, "libraries": [synth["libraries"][0], {"sources": EXPECT2_SOURCES, "image": "T22012_c.dylib", "sha256": "1" * 64, "symbols": EXPECT2_SYMBOLS}]}
         self.assertEqual(canonical(synth2), b'{"libraries":[{"image":"T23034_c.dylib","sha256":"' + b"0" * 64 + b'","sources":{"T23034.h":"c6307a84a7602b3aded17f12b81e03e91b45067b8031222d656f7b17b843657c","T23034_c.c":"cb95a961590fdd4033946c240832541ea5671e345d7148101124ae98c7f8c953"},"symbols":{"t_printf":"int64,int32,int16,int8->void"}},{"image":"T22012_c.dylib","sha256":"' + b"1" * 64 + b'","sources":{"T22012_c.c":"728c7c70faf90bb594b116d7a072354259d5b66df678dac880080a197768d637"},"symbols":{"test":"void->void"}}],"version":1}')
         validate(synth2, None)
+        synth8 = {"version": 1, "libraries": synth2["libraries"] + [
+            {"sources": {s: d}, "image": stem + ".dylib", "sha256": "2" * 64,
+             "symbols": {y: ",".join([t] * 10) + "->" + t}} for stem, s, d, y, t in PRIMFFI]}
+        validate(synth8, None)
+        self.assertEqual(len(synth8["libraries"]), 8)
         self.assertIn("pixel-c-companions = pkgs.callPackage", flake)
         self.assertEqual(flake.count("GHC_JVM_TEST_C_INDEX"), 1)
         self.assertIn('GHC_JVM_TEST_C_INDEX = "${pixelCCompanions}/manifest.json"', flake)
@@ -99,8 +128,9 @@ class ManifestTest(unittest.TestCase):
     def test_positive_manifest_at_actual_nix_path(self):
         self.assertRegex(self.manifest.parent.name, r"^[0-9a-z]{32}-ghc-jvm-pixel-c-companions$")
         data = validate(json.loads(self.manifest.read_text()), self.manifest.parent)
-        self.assertEqual(len(data["libraries"]), 2)
-        expected = [("T23034_c", EXPECT_SOURCES, EXPECT_SYMBOLS), ("T22012_c", EXPECT2_SOURCES, EXPECT2_SYMBOLS)]
+        self.assertEqual(len(data["libraries"]), 8)
+        expected = [("T23034_c", EXPECT_SOURCES, EXPECT_SYMBOLS), ("T22012_c", EXPECT2_SOURCES, EXPECT2_SYMBOLS)] + [
+            (stem, {s: d}, {y: ",".join([t] * 10) + "->" + t}) for stem, s, d, y, t in PRIMFFI]
         for lib, (stem, sources, symbols) in zip(data["libraries"], expected, strict=True):
             self.assertEqual(lib["sources"], sources)
             self.assertEqual(lib["symbols"], symbols)
@@ -110,6 +140,7 @@ class ManifestTest(unittest.TestCase):
         if (src_root := os.environ.get("GHC_JVM_SRC")):
             for name, digest in EXPECT_SOURCES.items(): self.assertEqual(sha256(Path(src_root) / "testsuite/tests/codeGen/should_run" / name), digest, name)
             for name, digest in EXPECT2_SOURCES.items(): self.assertEqual(sha256(Path(src_root) / EXPECT2_DIR / name), digest, name)
+            for _, name, digest, _, _ in PRIMFFI: self.assertEqual(sha256(Path(src_root) / PRIM_DIR / name), digest, name)
 
     def test_negative_tampered_manifests_refused(self):
         good = json.loads(self.manifest.read_text())
@@ -130,6 +161,13 @@ class ManifestTest(unittest.TestCase):
         mutated2(lambda l: l["sources"].update({"T22012.h": "0" * 64}))
         for sig in ("->void", "void,int32->void", "int32,void->void", "void,void->void", "void->int64", "VOID->void"):
             mutated2(lambda l: l["symbols"].update(test=sig))
+        def mutated3(fn):
+            data = copy.deepcopy(good); fn(data["libraries"][2]); cases.append(data)
+        mutated3(lambda l: l["sources"].update({"PrimFFIInt8_c.c": "0" * 64}))
+        mutated3(lambda l: l["symbols"].update(add_all_int8=",".join(["int8"] * 11) + "->int8"))
+        mutated3(lambda l: l["symbols"].update(add_all_int8="uint8->void"))
+        mutated3(lambda l: l["symbols"].update(add_all_int8=",".join(["int8"] * 10) + "->int64"))
+        mutated3(lambda l: l["symbols"].update(add_all_int8=",".join(["int8"] * 10) + " ->int8"))
         with tempfile.TemporaryDirectory(prefix="nix132-") as td:
             base = Path(td)
             validate(good, self.manifest.parent)

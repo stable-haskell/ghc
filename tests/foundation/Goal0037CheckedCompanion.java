@@ -15,6 +15,10 @@ import ghcjvm.rts.MallocOps;
  *       invokeCheckedC}, flushes C stdio so companion output reaches this
  *       process's stdout deterministically, and prints {@code OK} only
  *       after the call returns.
+ *   <li>{@code value <sha256> <symbol> <signature> <arg>...} — calls
+ *       {@code CheckedCompanion.invokeValue} (the value-returning lane),
+ *       flushes C stdio as above, and prints {@code OK <result>} with the
+ *       returned {@code long} only after the call returns.
  *   <li>{@code checkmanifest <file> <sha256> <symbol> <signature>} —
  *       reads the file bytes (looping to EOF via {@code readAllBytes})
  *       and runs only the canonical parse plus schema selection
@@ -62,8 +66,42 @@ public final class Goal0037CheckedCompanion {
       System.out.println("OK");
       return;
     }
+    if (argv.length >= 1 && argv[0].equals("value")) {
+      if (argv.length < 4) {
+        System.out.println("ERROR usage: value <sha256> <symbol> <signature> <args...>");
+        System.exit(2);
+        return;
+      }
+      long[] valueArgs = new long[argv.length - 4];
+      try {
+        for (int i = 0; i < valueArgs.length; i++) {
+          valueArgs[i] = Long.parseLong(argv[i + 4]);
+        }
+      } catch (NumberFormatException e) {
+        System.out.println("ERROR bad numeric argument: " + e.getMessage());
+        System.exit(4);
+        return;
+      }
+      long result;
+      try {
+        result = CheckedCompanion.invokeValue(argv[1], argv[2], argv[3], valueArgs);
+      } catch (IllegalStateException e) {
+        System.out.println("REFUSED " + e.getMessage());
+        System.exit(3);
+        return;
+      } catch (Throwable t) {
+        System.out.println("ERROR " + t);
+        System.exit(4);
+        return;
+      }
+      MallocOps.flushCStdioIfNeeded();
+      System.out.println("OK " + result);
+      return;
+    }
     if (argv.length < 3) {
-      System.out.println("ERROR usage: noload | <sha256> <symbol> <signature> <args...>");
+      System.out.println(
+          "ERROR usage: noload | value <sha256> <symbol> <signature> <args...>"
+              + " | <sha256> <symbol> <signature> <args...>");
       System.exit(2);
       return;
     }

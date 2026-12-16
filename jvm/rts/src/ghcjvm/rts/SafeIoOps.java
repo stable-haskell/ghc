@@ -198,8 +198,33 @@ public final class SafeIoOps {
      * thread (the lane captures it into the completion errno). Throwing any
      * unchecked exception is the structural-refusal channel: the completion
      * carries failure text and the owner faults, ignoring result/errno.
+     *
+     * <p>A bare value result (a pure C value lane, where a negative return
+     * is legitimate data, never an errno failure) overrides {@link
+     * #preserveErrnoOnNegativeResult()} and {@link #preservedErrno()}: the
+     * completion errno is then the caller's snapshot, which owner apply
+     * writes back onto the same cell value, so the cell is preserved
+     * exactly. The default keeps the legacy {@code -1}/errno channel.
      */
     long run();
+
+    /**
+     * True only for bare value-result jobs: a negative {@link #run()}
+     * return is data, and the completion errno is {@link #preservedErrno()}
+     * instead of this worker thread's device cell.
+     */
+    default boolean preserveErrnoOnNegativeResult() {
+      return false;
+    }
+
+    /**
+     * The caller device-errno snapshot a {@link #preserveErrnoOnNegativeResult()}
+     * job completes with on a negative result (net cell preservation at
+     * owner apply). Ignored by every other job.
+     */
+    default int preservedErrno() {
+      return 0;
+    }
 
     /**
      * The {@code Addr} answer, read on the worker after {@link #run()}
@@ -1570,9 +1595,16 @@ public final class SafeIoOps {
         }
         // The leg sets the calling thread's errno cell exactly on -1; the
         // worker is fiber-unbound, so this reads its own host cell. Success
-        // preserves it and reports errno 0 (untouched, like C).
+        // preserves it and reports errno 0 (untouched, like C). A bare
+        // value-result job (See NativeJob#preserveErrnoOnNegativeResult)
+        // instead completes with its caller snapshot: its negative return
+        // is data, owner apply writes the snapshot back onto the same
+        // cell value, and the caller's errno is preserved exactly.
         if (rc < 0L) {
-          errno = DeviceErrno.get();
+          errno =
+              r.nativeJob != null && r.nativeJob.preserveErrnoOnNegativeResult()
+                  ? r.nativeJob.preservedErrno()
+                  : DeviceErrno.get();
         }
       } catch (Throwable t) {
         failure = r.nativeJob != null

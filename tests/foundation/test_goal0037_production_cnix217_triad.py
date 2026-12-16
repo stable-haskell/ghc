@@ -125,6 +125,16 @@ class NegativeTest(unittest.TestCase):
             cc.parse_index(manifest(rows))
 
 
+PRIMFFI_NIX = [
+    ("PrimFFIInt8_c.c", "fc5ea7d92f4dcfe47571df10f8aa02c9d9df9a278b2918850b0dd9966f38a3b8", "add_all_int8", "int8"),
+    ("PrimFFIWord8_c.c", "4fd8b636b922bc20f1a52eb8aa55fb48554d70b3820ef17749e2fc3645f29cc2", "add_all_word8", "uint8"),
+    ("PrimFFIInt16_c.c", "a394b5b3d954dbc59bd009e6044cd7971496ea3847b18141abe585a9dfde84de", "add_all_int16", "int16"),
+    ("PrimFFIWord16_c.c", "80233017c3b6f4245570af6f08edb1f44ec2a198e20ff5c9cc0720ee1671a37c", "add_all_word16", "uint16"),
+    ("PrimFFIInt32_c.c", "d93edff152d2a10ae711ab1c65d3fd98e92fbc8321a7c149aacdd63d78220b6e", "add_all_int32", "int32"),
+    ("PrimFFIWord32_c.c", "faa935fe9c660f06c5dda2fe3a72f6d101b4be7194e2f352a76207516d5a5671", "add_all_word32", "uint32"),
+]
+
+
 class NixWiringTest(unittest.TestCase):
     def test_t22012_nix_pins_probe_and_order(self):
         nix = (ROOT / "nix/pixel-c-companions.nix").read_text()
@@ -140,6 +150,23 @@ class NixWiringTest(unittest.TestCase):
         self.assertIn("-Wl,-undefined,error", nix)
         self.assertIn("-Wl,--no-undefined", nix)
         self.assertNotIn("dynamic_lookup", nix)
+
+    def test_primffi_nix_pins_stdint_probe_and_order(self):
+        # Regression: before this slice the derivation stopped at the
+        # legacy pair, so no PrimFFI companion could be provisioned.
+        nix = (ROOT / "nix/pixel-c-companions.nix").read_text()
+        for needle in ("#include <stdint.h>", "stdintTypes", "resultOf",
+                       "testsuite/tests/ffi/should_run"):
+            self.assertIn(needle, nix)
+        last = nix.index('"T22012_c.c"')
+        for src, digest, sym, tok in PRIMFFI_NIX:
+            sig = ",".join([tok] * 10) + "->" + tok
+            for needle in ('"' + src + '"', digest, '"' + sym + '" = "' + sig + '"'):
+                self.assertIn(needle, nix)
+            at = nix.index('"' + src + '"')
+            self.assertGreater(at, last, src)
+            last = at
+        self.assertEqual(nix.count("-std=c11"), 2)
 
 
 if __name__ == "__main__":

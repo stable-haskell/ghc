@@ -53,9 +53,21 @@ import java.util.Set;
  * canonical nullary {@code void->void} (zero parameters), or 1..8
  * parameters, each one of {@code int8}, {@code int16}, {@code int32},
  * {@code int64}, and a {@code void} result; the text is {@code
- * p1,...,pn->void} with no spaces. Nothing else is ever accepted: in
- * particular {@code ->void}, a {@code void} token mixed with any other
- * parameter, and any non-{@code void} result always refuse.
+ * p1,...,pn->void} with no spaces. Nothing else is ever accepted there:
+ * in particular {@code ->void}, a {@code void} token mixed with any other
+ * parameter, and any non-{@code void} result always refuse on the void
+ * lane.
+ *
+ * <p>The separate, distinct value grammar (only {@link #invokeValue})
+ * accepts 1..10 parameters each drawn from {@code int8}, {@code int16},
+ * {@code int32}, {@code uint8}, {@code uint16}, {@code uint32} and a
+ * single result drawn from the same six tokens; {@code uintN} denotes
+ * the GHC {@code wordN} lane. Signed arguments must lie in their signed
+ * range and signed results sign-extend; unsigned arguments must lie in
+ * {@code 0..2^N-1} and unsigned results zero-extend. {@link #invoke}
+ * denies every non-{@code void} result shape and {@link #invokeValue}
+ * denies every {@code void} result shape, both before any manifest or
+ * image is touched. No other shape is ever accepted on either lane.
  */
 @SuppressWarnings("restricted")
 final class CheckedCompanion {
@@ -77,7 +89,14 @@ final class CheckedCompanion {
       CAPTURE_STATE_LAYOUT.varHandle(
           java.lang.foreign.MemoryLayout.PathElement.groupElement("errno"));
 
-  record SelectedLibrary(String image, String sha256, String symbol, List<String> reps) {}
+  record SelectedLibrary(
+      String image, String sha256, String symbol, List<String> reps, String result) {
+    SelectedLibrary(String image, String sha256, String symbol, List<String> reps) {
+      this(image, sha256, symbol, reps, "void");
+    }
+  }
+
+  private record ParsedSignature(List<String> params, String result) {}
 
   /**
    * Validate the request and the pinned manifest/image, then invoke the
@@ -85,18 +104,10 @@ final class CheckedCompanion {
    * and must lie in the signed range of parameter {@code i}.
    */
   static void invoke(String sha256, String symbol, String signature, long[] args) {
-    requireSha256(sha256, "requested image sha256");
-    requireCIdentifier(symbol, "symbol");
-    List<String> reps = parseSignature(signature);
-    if (args == null) {
-      throw refuse("null argument array for checked companion call");
-    }
-    if (args.length != reps.size()) {
+    ParsedSignature parsed = requireWellFormedRequest(sha256, symbol, signature, args);
+    if (!parsed.result().equals("void")) {
       throw refuse(
-          "argument count " + args.length + " does not match signature arity " + reps.size());
-    }
-    for (int i = 0; i < reps.size(); i++) {
-      requireInRange(reps.get(i), args[i], i);
+          "void checked companion invocation rejects non-void result signature: " + signature);
     }
 
     Path manifest = pinnedManifestPath();
@@ -109,6 +120,61 @@ final class CheckedCompanion {
     requireImageDigest(image, selected.sha256());
 
     downcall(image, selected, args);
+  }
+
+  /**
+   * Validate the request and the pinned manifest/image, then invoke the
+   * single allowlisted export on the calling (worker) thread and return
+   * its integral result. {@code args[i]} is carried in a {@code long} and
+   * must lie in the range of parameter {@code i}: signed widths require
+   * their signed range, {@code uint8}/{@code uint16}/{@code uint32}
+   * require {@code 0..2^N-1}. The returned value sign-extends signed
+   * widths and zero-extends unsigned widths. Every {@code void} result
+   * shape refuses before the manifest or image is touched; use {@link
+   * #invoke} for those.
+   */
+  static long invokeValue(String sha256, String symbol, String signature, long[] args) {
+    checkValueRequest(sha256, symbol, signature, args);
+    Path manifest = pinnedManifestPath();
+    requireRegularReadOnly(manifest, "pinned manifest", false);
+    requireRegularReadOnly(manifest.getParent(), "manifest directory", true);
+    SelectedLibrary selected =
+        parseManifest(readManifestBytes(manifest), sha256, symbol, signature);
+    Path image = manifest.getParent().resolve(selected.image());
+    requireRegularReadOnly(image, "companion image", false);
+    requireImageDigest(image, selected.sha256());
+
+    return downcallValue(image, selected, args);
+  }
+
+  /** Shared by the fiber submission boundary and the worker before lookup. */
+  static void checkValueRequest(String sha256, String symbol, String signature, long[] args) {
+    ParsedSignature parsed = requireWellFormedRequest(sha256, symbol, signature, args);
+    if (parsed.result().equals("void")) {
+      throw refuse(
+          "value checked companion invocation rejects void result signature: " + signature);
+    }
+  }
+
+  private static ParsedSignature requireWellFormedRequest(
+      String sha256, String symbol, String signature, long[] args) {
+    requireSha256(sha256, "requested image sha256");
+    requireCIdentifier(symbol, "symbol");
+    ParsedSignature parsed = parseCheckedSignature(signature);
+    if (args == null) {
+      throw refuse("null argument array for checked companion call");
+    }
+    if (args.length != parsed.params().size()) {
+      throw refuse(
+          "argument count "
+              + args.length
+              + " does not match signature arity "
+              + parsed.params().size());
+    }
+    for (int i = 0; i < parsed.params().size(); i++) {
+      requireInRange(parsed.params().get(i), args[i], i);
+    }
+    return parsed;
   }
 
   private static IllegalStateException refuse(String detail) {
@@ -160,16 +226,34 @@ final class CheckedCompanion {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
   }
 
+  private static boolean isValueToken(String token) {
+    return switch (token) {
+      case "int8", "int16", "int32", "uint8", "uint16", "uint32" -> true;
+      default -> false;
+    };
+  }
+
   /**
-   * The whole supported grammar: the sole token {@code void} before
-   * {@code ->void} (zero parameters), or {@code
-   * int8|int16|int32|int64} repeated 1..8 times comma-separated, then
-   * {@code ->void}; no spaces anywhere. Parsed independently for the
-   * request and for every manifest symbol, so a nullary request only
-   * ever selects a manifest symbol declared nullary in exactly this
-   * canonical text, and vice versa.
+   * The whole supported grammar, parsed independently for the request
+   * and for every manifest symbol, so a request only ever selects a
+   * manifest symbol declared in exactly the same canonical text:
+   *
+   * <ul>
+   *   <li>void lane: the sole token {@code void} before {@code ->void}
+   *       (zero parameters), or {@code int8|int16|int32|int64} repeated
+   *       1..8 times comma-separated, then {@code ->void};</li>
+   *   <li>value lane: {@code int8|int16|int32|uint8|uint16|uint32}
+   *       repeated 1..10 times comma-separated, then {@code ->} and one
+   *       result token drawn from the same six.</li>
+   * </ul>
+   *
+   * No spaces anywhere. {@code ->void} (empty params) and any {@code
+   * void} token mixed into a parameter list always refuse. Which lane a
+   * parsed shape may use is decided by the caller ({@link #invoke}
+   * denies non-{@code void} results, {@link #invokeValue} denies {@code
+   * void} results), never here.
    */
-  private static List<String> parseSignature(String signature) {
+  private static ParsedSignature parseCheckedSignature(String signature) {
     if (signature == null || signature.isEmpty()) {
       throw refuse("signature is empty");
     }
@@ -182,34 +266,60 @@ final class CheckedCompanion {
     if (arrow < 0 || arrow != signature.lastIndexOf("->")) {
       throw refuse("signature has no single '->' separator: " + signature);
     }
-    if (!signature.substring(arrow + 2).equals("void")) {
-      throw refuse("signature result is not void: " + signature);
-    }
+    String result = signature.substring(arrow + 2);
     String params = signature.substring(0, arrow);
-    if (params.equals("void")) {
-      // Canonical nullary form: the sole "void" token denotes zero
-      // parameters (empty reps, zero-layout descriptor, no call args).
-      // "->void" (empty params) and any "void" mixed into a parameter
-      // list below remain refusals.
-      return List.of();
+    if (result.equals("void")) {
+      if (params.equals("void")) {
+        // Canonical nullary form: the sole "void" token denotes zero
+        // parameters (empty reps, zero-layout descriptor, no call args).
+        // "->void" (empty params) and any "void" mixed into a parameter
+        // list below remain refusals.
+        return new ParsedSignature(List.of(), "void");
+      }
+      if (params.isEmpty()) {
+        throw refuse("signature declares no parameters: " + signature);
+      }
+      String[] parts = params.split(",", -1);
+      if (parts.length < 1 || parts.length > 8) {
+        throw refuse("signature arity " + parts.length + " is outside 1..8: " + signature);
+      }
+      List<String> reps = new ArrayList<>(parts.length);
+      for (String part : parts) {
+        switch (part) {
+          case "int8", "int16", "int32", "int64" -> reps.add(part);
+          default ->
+              throw refuse(
+                  "unsupported parameter type '" + part + "' in signature: " + signature);
+        }
+      }
+      return new ParsedSignature(List.copyOf(reps), "void");
+    }
+    if (!isValueToken(result)) {
+      throw refuse(
+          "signature result '"
+              + result
+              + "' is not void or a supported value result: "
+              + signature);
     }
     if (params.isEmpty()) {
       throw refuse("signature declares no parameters: " + signature);
     }
     String[] parts = params.split(",", -1);
-    if (parts.length < 1 || parts.length > 8) {
-      throw refuse("signature arity " + parts.length + " is outside 1..8: " + signature);
+    if (parts.length < 1 || parts.length > 10) {
+      throw refuse("signature arity " + parts.length + " is outside 1..10: " + signature);
     }
     List<String> reps = new ArrayList<>(parts.length);
     for (String part : parts) {
-      switch (part) {
-        case "int8", "int16", "int32", "int64" -> reps.add(part);
-        default ->
-            throw refuse(
-                "unsupported parameter type '" + part + "' in signature: " + signature);
+      if (!isValueToken(part)) {
+        throw refuse("unsupported parameter type '" + part + "' in signature: " + signature);
       }
+      reps.add(part);
     }
-    return List.copyOf(reps);
+    return new ParsedSignature(List.copyOf(reps), result);
+  }
+
+  private static List<String> parseSignature(String signature) {
+    return parseCheckedSignature(signature).params();
   }
 
   private static void requireInRange(String rep, long value, int index) {
@@ -219,6 +329,9 @@ final class CheckedCompanion {
           case "int16" -> value >= Short.MIN_VALUE && value <= Short.MAX_VALUE;
           case "int32" -> value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE;
           case "int64" -> true;
+          case "uint8" -> value >= 0 && value <= 255L;
+          case "uint16" -> value >= 0 && value <= 65535L;
+          case "uint32" -> value >= 0 && value <= 4294967295L;
           default -> throw refuse("unsupported parameter type '" + rep + "'");
         };
     if (!ok) {
@@ -451,9 +564,11 @@ final class CheckedCompanion {
               + "'");
     }
     // Both signatures already parsed under the identical grammar, so the
-    // parsed repetitions and the canonical texts must agree exactly.
-    List<String> requested = parseSignature(signature);
-    if (!requested.equals(selected.reps())) {
+    // parsed repetitions, result lane and the canonical texts must agree
+    // exactly.
+    ParsedSignature requested = parseCheckedSignature(signature);
+    if (!requested.params().equals(selected.reps())
+        || !requested.result().equals(selected.result())) {
       throw refuse(
           "requested signature "
               + signature
@@ -482,8 +597,8 @@ final class CheckedCompanion {
     Map.Entry<String, Object> only = symbols.entrySet().iterator().next();
     requireCIdentifier(only.getKey(), "manifest symbol");
     String sigText = asString(only.getValue(), "manifest symbol signature");
-    List<String> reps = parseSignature(sigText);
-    return new SelectedLibrary(image, sha, only.getKey(), reps);
+    ParsedSignature parsedSig = parseCheckedSignature(sigText);
+    return new SelectedLibrary(image, sha, only.getKey(), parsedSig.params(), parsedSig.result());
   }
 
   private static void validateSources(Map<String, Object> sources) {
@@ -551,12 +666,79 @@ final class CheckedCompanion {
     return s;
   }
 
+  private static java.lang.foreign.MemoryLayout layoutFor(String rep) {
+    return switch (rep) {
+      case "int8", "uint8" -> java.lang.foreign.ValueLayout.JAVA_BYTE;
+      case "int16", "uint16" -> java.lang.foreign.ValueLayout.JAVA_SHORT;
+      case "int32", "uint32" -> java.lang.foreign.ValueLayout.JAVA_INT;
+      case "int64" -> java.lang.foreign.ValueLayout.JAVA_LONG;
+      default -> throw refuse("unsupported parameter type '" + rep + "'");
+    };
+  }
+
+  private static Object boxArgument(String rep, long value) {
+    return switch (rep) {
+      case "int8", "uint8" -> Byte.valueOf((byte) value);
+      case "int16", "uint16" -> Short.valueOf((short) value);
+      case "int32", "uint32" -> Integer.valueOf((int) value);
+      case "int64" -> Long.valueOf(value);
+      default -> throw refuse("unsupported parameter type '" + rep + "'");
+    };
+  }
+
+  private static long convertResult(String rep, Object raw) {
+    return switch (rep) {
+      case "int8" -> {
+        if (!(raw instanceof Byte b)) {
+          throw refuse("checked companion returned a non-int8 result: " + raw);
+        }
+        yield b.longValue();
+      }
+      case "uint8" -> {
+        if (!(raw instanceof Byte b)) {
+          throw refuse("checked companion returned a non-uint8 result: " + raw);
+        }
+        yield Byte.toUnsignedLong(b.byteValue());
+      }
+      case "int16" -> {
+        if (!(raw instanceof Short s)) {
+          throw refuse("checked companion returned a non-int16 result: " + raw);
+        }
+        yield s.longValue();
+      }
+      case "uint16" -> {
+        if (!(raw instanceof Short s)) {
+          throw refuse("checked companion returned a non-uint16 result: " + raw);
+        }
+        yield Short.toUnsignedLong(s.shortValue());
+      }
+      case "int32" -> {
+        if (!(raw instanceof Integer n)) {
+          throw refuse("checked companion returned a non-int32 result: " + raw);
+        }
+        yield n.longValue();
+      }
+      case "uint32" -> {
+        if (!(raw instanceof Integer n)) {
+          throw refuse("checked companion returned a non-uint32 result: " + raw);
+        }
+        yield Integer.toUnsignedLong(n.intValue());
+      }
+      default -> throw refuse("unsupported result type '" + rep + "'");
+    };
+  }
+
   /**
    * Resolve the symbol only from the exact pinned image (never the process
    * or default lookup), build the strict descriptor the validated
    * signature denotes, and invoke it under the errno-capture session.
+   * Returns the raw downcall result ({@code null} on the void lane).
    */
-  private static void downcall(Path image, SelectedLibrary selected, long[] args) {
+  private static Object invokeDowncall(
+      Path image,
+      SelectedLibrary selected,
+      long[] args,
+      java.lang.foreign.FunctionDescriptor descriptor) {
     java.lang.foreign.SymbolLookup lookup;
     try {
       lookup =
@@ -575,20 +757,6 @@ final class CheckedCompanion {
                             + selected.symbol()
                             + "': "
                             + image));
-    java.lang.foreign.MemoryLayout[] layouts =
-        new java.lang.foreign.MemoryLayout[selected.reps().size()];
-    for (int i = 0; i < layouts.length; i++) {
-      layouts[i] =
-          switch (selected.reps().get(i)) {
-            case "int8" -> java.lang.foreign.ValueLayout.JAVA_BYTE;
-            case "int16" -> java.lang.foreign.ValueLayout.JAVA_SHORT;
-            case "int32" -> java.lang.foreign.ValueLayout.JAVA_INT;
-            case "int64" -> java.lang.foreign.ValueLayout.JAVA_LONG;
-            default -> throw refuse("unsupported parameter type '" + selected.reps().get(i) + "'");
-          };
-    }
-    java.lang.foreign.FunctionDescriptor descriptor =
-        java.lang.foreign.FunctionDescriptor.ofVoid(layouts);
     java.lang.invoke.MethodHandle handle;
     try {
       handle =
@@ -607,18 +775,12 @@ final class CheckedCompanion {
     CAPTURED_ERRNO.set(capture, 0L, preErrno);
     callArgs[0] = capture;
     for (int i = 0; i < args.length; i++) {
-      callArgs[i + 1] =
-          switch (selected.reps().get(i)) {
-            case "int8" -> Byte.valueOf((byte) args[i]);
-            case "int16" -> Short.valueOf((short) args[i]);
-            case "int32" -> Integer.valueOf((int) args[i]);
-            case "int64" -> Long.valueOf(args[i]);
-            default -> throw refuse("unsupported parameter type '" + selected.reps().get(i) + "'");
-          };
+      callArgs[i + 1] = boxArgument(selected.reps().get(i), args[i]);
     }
     MallocOps.markCStdioDirty();
+    Object raw;
     try {
-      handle.invokeWithArguments(callArgs);
+      raw = handle.invokeWithArguments(callArgs);
     } catch (Throwable t) {
       DeviceErrno.set(preErrno);
       MallocOps.markCStdioDirty();
@@ -628,5 +790,28 @@ final class CheckedCompanion {
     DeviceErrno.set(postErrno);
     MallocOps.markCStdioDirty();
     java.lang.ref.Reference.reachabilityFence(args);
+    return raw;
+  }
+
+  private static java.lang.foreign.MemoryLayout[] parameterLayouts(SelectedLibrary selected) {
+    java.lang.foreign.MemoryLayout[] layouts =
+        new java.lang.foreign.MemoryLayout[selected.reps().size()];
+    for (int i = 0; i < layouts.length; i++) {
+      layouts[i] = layoutFor(selected.reps().get(i));
+    }
+    return layouts;
+  }
+
+  private static void downcall(Path image, SelectedLibrary selected, long[] args) {
+    invokeDowncall(
+        image, selected, args, java.lang.foreign.FunctionDescriptor.ofVoid(parameterLayouts(selected)));
+  }
+
+  private static long downcallValue(Path image, SelectedLibrary selected, long[] args) {
+    java.lang.foreign.FunctionDescriptor descriptor =
+        java.lang.foreign.FunctionDescriptor.of(
+            layoutFor(selected.result()), parameterLayouts(selected));
+    Object raw = invokeDowncall(image, selected, args, descriptor);
+    return convertResult(selected.result(), raw);
   }
 }
