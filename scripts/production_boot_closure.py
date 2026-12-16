@@ -14,8 +14,9 @@ output byte-identical.
 
 Before anything is written, the merged entry set is validated with the
 same manifest rules the exe boot-index reader applies (``validate_link_
-manifests``, shared with ``production_boot_modules``): manifest module
-names unique across the union, no binding identity repeated across
+manifests``, shared with ``production_boot_modules``): genuine schema-3
+manifest identities ``(unit, module)`` unique across the union (legacy
+``{}`` placeholders stay module-unqualified and collide on module), no binding identity repeated across
 manifests, ``class`` equals the entry owner and the unit/module-derived
 owner, and every genuine (non-placeholder) manifest pinned to the
 ``ghc-jvm-link`` v3 / ``ghc-jvm-rts-0.4-draft`` schema.  A legacy
@@ -146,6 +147,7 @@ _LINK_VERSION = 3
 # format+version so the epoch cannot drift from the schema it pins.
 _LINK_EPOCH = f"{_LINK_FORMAT}-{_LINK_VERSION}"
 LINK_EPOCH = _LINK_EPOCH
+PRODUCTION_BOOT_PANIC_MODULE = "GHC.Internal.Prim.Panic"
 _LINK_RTS_ABI = "ghc-jvm-rts-0.4-draft"
 _LINK_TOP_KEYS = frozenset(("format", "version", "rts_abi", "unit", "module",
                             "class", "bindings", "imports", "statics",
@@ -475,7 +477,8 @@ def _class_ghc_forwarders(data: bytes, owner: str | None = None):
 
 
 def validate_link_manifests(entries: dict[str, bytes], context: str,
-                            *, require_current_schema: bool = False) -> set[str]:
+                            *, require_current_schema: bool = False,
+                            allow_distinct_unit_modules: bool = False) -> set[str]:
     """Manifest module names in an already shape-validated entry set.
 
     The shared manifest rules both doors apply (``production_boot_
@@ -503,6 +506,17 @@ def validate_link_manifests(entries: dict[str, bytes], context: str,
     present.  The default keeps the old ``{}`` test-helper contract
     for ``combine_boot_closure`` unchanged.
 
+    ``allow_distinct_unit_modules`` (merged boot+closure production
+    doors only) keys genuine schema-3 manifests by exact
+    ``(unit, module)`` identity instead of module name alone, so one
+    module under two distinct header units (filepath vs
+    template-haskell's vendored tree) validates while a duplicate
+    ``(unit, module)`` still refuses. The Panic root remains unique
+    across units. Legacy ``{}`` placeholders
+    carry no unit, so they stay unqualified: they collide with any
+    other manifest (legacy or genuine) naming the same module.  The
+    returned set remains module names for existing callers.
+
     Every genuine manifest also gets the boot-index reader's
     forwarded-binding shape (``_validate_forwarded_binding``): a row
     carrying ``forwarded`` must be Boolean true on a ``function``
@@ -527,12 +541,16 @@ def validate_link_manifests(entries: dict[str, bytes], context: str,
     pure-fixture contract intact.
     """
     modules: dict[str, str] = {}
+    genuine_modules: dict[str, str] = {}
+    legacy_modules: dict[str, str] = {}
+    manifest_identities: dict[tuple[str, str], str] = {}
     identities: dict[tuple, str] = {}
     seen_links = 0
     for name in sorted(entries):
         if not name.endswith(_LINK):
             continue
         owner = name[: -len(_LINK)]
+        unit = None
         seen_links += 1
         where = f"{context}: manifest {name!r}"
         try:
@@ -647,7 +665,31 @@ def validate_link_manifests(entries: dict[str, bytes], context: str,
                         f"{where}: paired class {owner + _CLASS!r} "
                         f"carries GhcForwarders but its manifest "
                         f"declares no forwarded binding")
-        if module in modules:
+        # The production bootstrap requires exactly one Panic provider.
+        # A second header unit cannot supply another copy of this root.
+        # Its exact registered owner is checked by the profile-aware
+        # companion reader. Ordinary modules may have several providers.
+        if allow_distinct_unit_modules and module != PRODUCTION_BOOT_PANIC_MODULE:
+            if unit is None:
+                clash = legacy_modules.get(module) or genuine_modules.get(module)
+                if clash is not None:
+                    raise ValueError(
+                        f"{context}: duplicate manifest module "
+                        f"{module!r} ({clash} and {name})")
+                legacy_modules[module] = name
+            else:
+                key = (unit, module)
+                if key in manifest_identities:
+                    raise ValueError(
+                        f"{context}: duplicate manifest identity "
+                        f"{key!r} ({manifest_identities[key]} and {name})")
+                if module in legacy_modules:
+                    raise ValueError(
+                        f"{context}: duplicate manifest module "
+                        f"{module!r} ({legacy_modules[module]} and {name})")
+                manifest_identities[key] = name
+                genuine_modules.setdefault(module, name)
+        elif module in modules:
             raise ValueError(
                 f"{context}: duplicate manifest module "
                 f"{module!r} ({modules[module]} and {name})")
@@ -674,7 +716,7 @@ def validate_installed_link_archive(path: Path) -> set[str]:
     entries = _read_archive("installed harness boot", path)
     return validate_link_manifests(
         entries, f"installed harness archive {path}",
-        require_current_schema=True)
+        require_current_schema=True, allow_distinct_unit_modules=True)
 
 
 def _verify_candidate(path: Path, expected: dict[str, bytes]) -> None:
@@ -722,7 +764,8 @@ def combine_boot_closure(boot: Path, closure: Path, output: Path) -> Path:
     # pinned ABI) before anything is written, let alone renamed over the
     # output: two archives can be path-disjoint yet still collide as
     # modules or bindings in the merged companion.
-    validate_link_manifests(merged, "merged boot/closure archive")
+    validate_link_manifests(merged, "merged boot/closure archive",
+                            allow_distinct_unit_modules=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{output.name}.", suffix=".tmp",
                                     dir=output.parent)
     tmp = Path(tmp_name)

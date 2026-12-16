@@ -277,5 +277,93 @@ class Profile9141Test(unittest.TestCase):
                 self.root, {"Data.List.jstg.json"}), [])
 
 
+class TextIoClosureTest(unittest.TestCase):
+    """471-doc preflight refusal: Parsec.Text{,.Lazy} closure documents
+    import ``Data.Text.IO.readFile1`` / ``Data.Text.Lazy.IO.readFile1``
+    (externals in those docs; the audit's exe-refusal stem match
+    misattributes it to the ``Data.Text`` prefix). The text recipe must
+    register those real modules plus their same-unit import
+    ``Data.Text.Internal.IO`` under both producer profiles."""
+
+    REQUIRED = {
+        "Data.Text.IO": "text-2.1.3_Data.Text.IO.jstg.json",
+        "Data.Text.Lazy.IO": "text-2.1.3_Data.Text.Lazy.IO.jstg.json",
+        "Data.Text.Internal.IO":
+            "text-2.1.3_Data.Text.Internal.IO.jstg.json",
+    }
+    # Same-unit imports of the required modules, from the pinned
+    # text-2.1.3 sources (Data/Text/IO.hs, Data/Text/Lazy/IO.hs,
+    # Data/Text/Internal/IO.hs); every target must also be registered.
+    SAME_UNIT_IMPORTS = {
+        "Data.Text.IO": {"Data.Text", "Data.Text.Internal.IO"},
+        "Data.Text.Lazy.IO": {
+            "Data.Text.Lazy", "Data.Text.Internal.IO",
+            "Data.Text.Internal.Lazy", "Data.Text.Internal.Lazy.Fusion"},
+        "Data.Text.Internal.IO": {
+            "Data.Text", "Data.Text.Encoding",
+            "Data.Text.Internal.Fusion", "Data.Text.Internal.Fusion.Types",
+            "Data.Text.Internal.Fusion.Size", "Data.Text.Unsafe"},
+    }
+
+    def _text_specs(self) -> dict[str, tuple]:
+        return {s[3]: s for s in closure.CLOSURE_SPECS
+                if s[1] == "text-2.1.3"}
+
+    # --- regression (failing-first) -----------------------------------
+    def test_text_io_specs_registered(self) -> None:
+        specs = self._text_specs()
+        for module, filename in self.REQUIRED.items():
+            with self.subTest(module=module):
+                self.assertIn(module, specs)
+                self.assertEqual(specs[module][0], filename)
+                self.assertEqual(specs[module][2], "libraries/text")
+
+    # --- positive ------------------------------------------------------
+    def test_text_io_imports_complete_both_profiles(self) -> None:
+        specs = self._text_specs()
+        for module, targets in self.SAME_UNIT_IMPORTS.items():
+            for target in targets:
+                with self.subTest(module=module, target=target):
+                    self.assertIn(target, specs)
+        # Both producer profiles keep the text unit and its flags.
+        self.assertEqual(
+            closure._oot_opt_flags("text-2.1.3", is_9141=True),
+            closure._oot_opt_flags("text-2.1.3", is_9141=False))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for bump, want in ((False, "text-2.1.3"),
+                               (True, "text-2.1.3-9141")):
+                lib = make_libdir(root / f"v{bump}", bump=bump)
+                with self.subTest(bump=bump):
+                    self.assertEqual(
+                        closure.exact_unit_map(lib)["text-2.1.3"], want)
+
+    # --- negative / refusal -------------------------------------------
+    def test_text_canary_and_uniqueness(self) -> None:
+        # No duplicate text spec filenames or modules (fail closed).
+        text_all = [s for s in closure.CLOSURE_SPECS
+                    if s[1] == "text-2.1.3"]
+        self.assertEqual(len({s[0] for s in text_all}),
+                         len({s[3] for s in text_all}))
+        self.assertEqual(len(text_all),
+                         len({s[0] for s in text_all}))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # Absent new documents, and present-but-canary-less
+            # documents, both trip the whole-unit text rebuild.
+            self.assertIn("text-2.1.3",
+                          closure._stale_batch_units(root))
+            for module, filename in self.REQUIRED.items():
+                (root / filename).write_text("{}", encoding="utf-8")
+            self.assertIn("text-2.1.3",
+                          closure._stale_batch_units(root))
+            # Documents carrying the canary binders clear the unit.
+            for filename, marker in closure.OOT_REQUIRED_CONTENT[
+                    "text-2.1.3"]:
+                (root / filename).write_text(marker, encoding="utf-8")
+            self.assertNotIn("text-2.1.3",
+                             closure._stale_batch_units(root))
+
+
 if __name__ == "__main__":
     unittest.main()

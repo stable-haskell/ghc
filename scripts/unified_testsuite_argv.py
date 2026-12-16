@@ -806,10 +806,10 @@ def _validate_merged_boot(prefix_boot: Path, merged_raw: object,
     if overlap:
         raise ValueError(f"boot/closure entries overlap at "
                          f"{overlap[0]!r} ({len(overlap)} paths)")
-    pbc.validate_link_manifests(boot_entries, "installed boot archive")
-    pbc.validate_link_manifests(closure_entries, "extra closure archive")
+    pbc.validate_link_manifests(boot_entries, "installed boot archive", allow_distinct_unit_modules=True)
+    pbc.validate_link_manifests(closure_entries, "extra closure archive", allow_distinct_unit_modules=True)
     union = {**boot_entries, **closure_entries}
-    pbc.validate_link_manifests(union, "merged boot/closure archive")
+    pbc.validate_link_manifests(union, "merged boot/closure archive", allow_distinct_unit_modules=True)
     merged_entries = pbc._read_archive("merged boot", merged_path)
     if merged_entries != union:
         raise ValueError("merged boot entries are not the exact "

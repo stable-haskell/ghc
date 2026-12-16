@@ -4,7 +4,8 @@
 
 Ensures the extra boot/base/deepseq/array/ghc-experimental/containers/
 bytestring/binary/text/transformers/mtl/ghc-boot/ghc-boot-th/ghc-internal/
-os-string/ghc-heap (w297 burn-down units)
+os-string/ghc-heap (w297 burn-down units) plus template-haskell/parsec/
+ghc-platform base leaves (wave30 units)
 JSTG closure modules used by `UpstreamTestsuiteBatchDriver` during the
 stock GHC 9.14 testsuite campaign exist under `<build>/testsuite-closure/`.
 
@@ -264,6 +265,11 @@ OOT_TARBALLS: dict[str, str] = {
     "pretty-1.1.3.6": "pretty-1.1.3.6.tar.gz",
     "text-2.1.3": "text-2.1.3.tar.gz",
     "transformers-0.6.1.2": "transformers-0.6.1.2.tar.gz",
+    # parsec-3.1.18.0 (wave30): pinned offline tarball backs the
+    # Text.Parsec.* / Text.ParserCombinators.Parsec.* batch; without it
+    # parser importers refused as "not in the program" (baseline:
+    # Text.Parsec.Combinator.choice, Text.Parsec.Prim.$fStreamListmtok).
+    "parsec-3.1.18.0": "parsec-3.1.18.0.tar.gz",
 }
 
 # Units whose Haskell module tree lives under a `src/` subdirectory of the
@@ -276,6 +282,9 @@ OOT_SRC_SUBDIR: dict[str, str] = {
     "text-2.1.3": "src",
     # time keeps its library under `lib/` (cabal `hs-source-dirs: lib`).
     "time-1.15": "lib",
+    # parsec keeps its library under `src/` (wave30; cabal
+    # `hs-source-dirs: src`).
+    "parsec-3.1.18.0": "src",
 }
 
 # Units whose cabal `hs-source-dirs` lists the package root *plus* a
@@ -295,6 +304,10 @@ OOT_EXTRA_SRC_SUBDIRS: dict[str, list[str]] = {
 # does) and fail closed when the pinned oracle does not provide it.
 OOT_CABAL_MACROS_UNITS: frozenset[str] = frozenset({
     "file-io-0.1.5",
+    # parsec (wave30): Text.Parsec.Prim guards a compatibility branch
+    # behind `#if !MIN_VERSION_base(4,13,0)`, so its batch force-includes
+    # the pinned oracle's generated cabal_macros.h like file-io above.
+    "parsec-3.1.18.0",
 })
 
 # In-tree units whose closure modules share same-unit imports: they compile
@@ -312,6 +325,10 @@ IN_TREE_BATCH_UNITS: frozenset[str] = frozenset({
     # ghc-boot-th (GHC.Boot.TH.* universe, incl. Ppr; same-unit imports).
     "ghc-heap-9.14",
     "ghc-boot-th-9.14",
+    # wave30: template-haskell (Language.Haskell.TH.* universe plus its
+    # vendored System.FilePath other-modules; TH.Syntax imports
+    # System.FilePath same-unit, so one batch keeps hashes consistent).
+    "template-haskell-2.24.0.0",
 })
 
 # Per-unit optimization flags, mirroring the package's own library build
@@ -483,6 +500,42 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         ("GHC.Internal.StableName.jstg.json", '"name":"makeStableName"'),
         ("GHC.Internal.StableName.jstg.json", '"name":"hashStableName"'),
         ("GHC.Internal.StableName.jstg.json", '"name":"eqStableName"'),
+        # wave30 leaves: baseline refused GHC.Internal.InfoProv.whereFrom
+        # and GHC.Internal.System.Environment.Blank.getEnv.
+        # Quoted-binder markers name wrappers defined in the pinned
+        # sources (InfoProv.hs whereFrom, Blank.hsc getEnv); a stale
+        # document lacking them trips the whole-unit internal rebuild.
+        # GHC.Internal.Stats / GHC.Internal.RTS.Flags deliberately
+        # carry no marker and no spec (closure53delta): production JVM
+        # lowering refuses them (unsupported ccall getRTSStatsEnabled;
+        # RTS flag address cannot escape), so they stay on the
+        # previous scratch branch with no result credit.
+        ("GHC.Internal.InfoProv.jstg.json", '"name":"whereFrom"'),
+        ("GHC.Internal.System.Environment.Blank.jstg.json", '"name":"getEnv"'),
+    ],
+    # `template-haskell-2.24.0.0` (wave30): baseline refused
+    # Language.Haskell.TH.Syntax.liftData (defined in TH.Syntax) and
+    # TH.Lib.dataD/conP/mkBytes (Boot.TH.Lib defining rows already
+    # spec'd). The Syntax marker proves a fresh full TH batch.
+    "template-haskell-2.24.0.0": [
+        ("template-haskell-2.24.0.0_Language.Haskell.TH.Syntax.jstg.json",
+         '"name":"liftData"'),
+    ],
+    # `parsec-3.1.18.0` (wave30): baseline refused
+    # Text.Parsec.Combinator.choice and Text.Parsec.Prim.$fStreamListmtok
+    # (the Stream [tok] instance DFun). Both markers name binders only a
+    # fresh full tarball batch defines.
+    "parsec-3.1.18.0": [
+        ("parsec-3.1.18.0_Text.Parsec.Combinator.jstg.json",
+         '"name":"choice"'),
+        ("parsec-3.1.18.0_Text.Parsec.Prim.jstg.json",
+         "$fStreamListmtok"),
+    ],
+    # `ghc-platform-0.1.0.0` (wave30): baseline refused
+    # GHC.Platform.ArchOS.stringEncodeArch (defined in ArchOS.hs).
+    "ghc-platform-0.1.0.0": [
+        ("ghc-platform-0.1.0.0_GHC.Platform.ArchOS.jstg.json",
+         '"name":"stringEncodeArch"'),
     ],
     "pretty-1.1.3.6": [
         (
@@ -530,6 +583,22 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         ("process-1.6.29.0_System.Process.jstg.json", '"name":"readProcess"'),
         ("process-1.6.29.0_System.Process.jstg.json", '"name":"createProcess"'),
         ("process-1.6.29.0_System.Process.Posix.jstg.json", '"name":"createProcess_Internal"'),
+    ],
+    # `text-2.1.3` IO modules (471-doc preflight refusal): the parsec
+    # closure documents `Text.Parsec.Text` / `Text.Parsec.Text.Lazy`
+    # import `Data.Text.IO.readFile1` / `Data.Text.Lazy.IO.readFile1`
+    # as externals, but the recipe registered neither module (nor
+    # their shared same-unit import `Data.Text.Internal.IO`), so the
+    # production compile refused the unknown import. Markers name the
+    # source-defined `readFile` wrappers in the two IO documents and
+    # `hGetLineWith` in Internal.IO; a present-but-legacy text tree
+    # lacking the IO documents trips the whole-unit rebuild instead
+    # of lingering as a partial batch. Fresh full-batch documents
+    # define all three (pinned sources).
+    "text-2.1.3": [
+        ("text-2.1.3_Data.Text.IO.jstg.json", '"name":"readFile"'),
+        ("text-2.1.3_Data.Text.Lazy.IO.jstg.json", '"name":"readFile"'),
+        ("text-2.1.3_Data.Text.Internal.IO.jstg.json", '"name":"hGetLineWith"'),
     ],
     # `filepath-1.5.4.0` / `os-string-2.0.8` (ospath45): directory's
     # `System.Directory.Internal.Common`/`System.OsPath` importers
@@ -641,6 +710,10 @@ OOT_EXTRA_FLAGS: dict[str, list[str]] = {
     # `pattern` exports; restating the package language after it
     # (measured) restores the package's own parse.
     "time-1.15": ["-XGHC2021", "-XPatternSynonyms", "-XLambdaCase", "-XViewPatterns"],
+    # parsec (wave30): Text.Parsec.Prim carries `#if !MIN_VERSION_base`
+    # (see OOT_CABAL_MACROS_UNITS); the remaining cabal other-extensions
+    # ride per-file LANGUAGE pragmas in the tarball sources.
+    "parsec-3.1.18.0": ["-cpp"],
 }
 
 
@@ -1529,6 +1602,24 @@ def _ghc_internal_recipe() -> dict[str, str] | None:
 
 GHC_HEAP_UNIT = "ghc-heap-9.14"
 
+TH_UNIT = "template-haskell-2.24.0.0"
+
+# template-haskell's cabal `other-modules` are the vendored filepath
+# copy (hs-source-dirs: ./vendored-filepath .): TH.Syntax imports
+# System.FilePath same-unit, so the vendored tree rides the TH in-tree
+# batch like ghc-heap's generated modules ride theirs (wave30).
+TH_VENDORED_MODULES: frozenset[str] = frozenset({
+    "System.FilePath",
+    "System.FilePath.Posix",
+    "System.FilePath.Windows",
+})
+
+
+def _th_pkg_root(src_root) -> Path:
+    """Package root for a TH batch root (vendored dir maps to parent)."""
+    root = Path(src_root)
+    return root.parent if root.name == "vendored-filepath" else root
+
 # ghc-heap-9.14 exposed modules (pinned `ghc-heap.cabal.in`, cabal order).
 # The five GENERATED_MODULES are `.hsc` in the pinned source tree; their
 # hsc2hs output `.hs` files exist only under the pinned oracle's derived
@@ -1596,6 +1687,11 @@ def _in_tree_module_source(
         cand = (_ghc_heap_generated_build_dir(oracle_root)
                 / (mod_name.replace(".", "/") + ".hs"))
         return cand if cand.is_file() else None
+    if unit_id == TH_UNIT and mod_name in TH_VENDORED_MODULES:
+        # Vendored filepath other-modules live under `vendored-filepath/`
+        # in the pinned tree, not at the package root (wave30).
+        return (_th_pkg_root(src_root) / "vendored-filepath"
+                / (mod_name.replace(".", "/") + ".hs"))
     return Path(src_root) / (mod_name.replace(".", "/") + ".hs")
 
 
@@ -1695,6 +1791,25 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("GHC.Internal.System.Mem.StableName.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.System.Mem.StableName"),
     ("GHC.StableName.jstg.json", "base-4.22.0.0", "libraries/base/src", "GHC.StableName"),
     ("System.Mem.StableName.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.Mem.StableName"),
+    # wave30 base leaves (baseline unknown-import refusals): the defining
+    # internal modules and their base facades. GHC.Internal.InfoProv.hs
+    # is plain; its Types dependency is boot-covered and resolves via
+    # the internal recipe's generated-first -i. The .hsc-origin
+    # internal module System.Environment.Blank resolves to its
+    # hsc2hs-generated .hs under the oracle build dir on the
+    # generated-first internal recipe, exactly like the generated-only
+    # PrimopWrappers row; no pinned .hsc is ever fed to the frontend
+    # and no facade is spec'd without its defining module.
+    # GHC.Stats/GHC.RTS.Flags are excluded (closure53delta): JVM
+    # production lowering refuses their defining modules, so they are
+    # left on the previous scratch branch, unsupported, no credit.
+    ("GHC.Internal.InfoProv.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.InfoProv"),
+    ("GHC.Internal.System.Environment.Blank.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.System.Environment.Blank"),
+    ("GHC.InfoProv.jstg.json", "base-4.22.0.0", "libraries/base/src", "GHC.InfoProv"),
+    ("System.Environment.Blank.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.Environment.Blank"),
+    # ghc-platform-0.1.0.0 (wave30): ArchOS is Prelude-only pure .hs in
+    # the pinned tree; no other ghc-platform module is refused.
+    ("ghc-platform-0.1.0.0_GHC.Platform.ArchOS.jstg.json", "ghc-platform-0.1.0.0", "libraries/ghc-platform/src", "GHC.Platform.ArchOS"),
     # System.File.Platform references the clock selected by the pinned
     # base build. Supply its matching .hsc implementation and shared utils.
     ("base-4.22.0.0_System.CPUTime.jstg.json", "base-4.22.0.0", "libraries/base/src", "System.CPUTime"),
@@ -1836,6 +1951,24 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("ghc-boot-th-9.14_GHC.LanguageExtensions.Type.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.LanguageExtensions.Type"),
     ("ghc-boot-th-9.14_GHC.ForeignSrcLang.Type.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.ForeignSrcLang.Type"),
     ("ghc-boot-th-9.14_GHC.Lexeme.jstg.json", "ghc-boot-th-9.14", "libraries/ghc-boot-th", "GHC.Lexeme"),
+    # template-haskell-2.24.0.0 (in-tree batch, wave30): the exact
+    # pinned cabal exposed set plus its three vendored-filepath
+    # other-modules (TH.Syntax imports System.FilePath same-unit).
+    # Real deps only: base, ghc-internal (hadrian workaround dep, no
+    # direct imports) and ghc-boot-th (spec'd above); no foreign
+    # imports in any pinned source. Baseline refused TH.Lib.dataD/
+    # conP/mkBytes and TH.Syntax.liftData as unknown imports.
+    ("template-haskell-2.24.0.0_Language.Haskell.TH.jstg.json", "template-haskell-2.24.0.0", "libraries/template-haskell", "Language.Haskell.TH"),
+    ("template-haskell-2.24.0.0_Language.Haskell.TH.Lib.jstg.json", "template-haskell-2.24.0.0", "libraries/template-haskell", "Language.Haskell.TH.Lib"),
+    ("template-haskell-2.24.0.0_Language.Haskell.TH.Ppr.jstg.json", "template-haskell-2.24.0.0", "libraries/template-haskell", "Language.Haskell.TH.Ppr"),
+    ("template-haskell-2.24.0.0_Language.Haskell.TH.PprLib.jstg.json", "template-haskell-2.24.0.0", "libraries/template-haskell", "Language.Haskell.TH.PprLib"),
+    ("template-haskell-2.24.0.0_Language.Haskell.TH.Quote.jstg.json", "template-haskell-2.24.0.0", "libraries/template-haskell", "Language.Haskell.TH.Quote"),
+    ("template-haskell-2.24.0.0_Language.Haskell.TH.Syntax.jstg.json", "template-haskell-2.24.0.0", "libraries/template-haskell", "Language.Haskell.TH.Syntax"),
+    ("template-haskell-2.24.0.0_Language.Haskell.TH.LanguageExtensions.jstg.json", "template-haskell-2.24.0.0", "libraries/template-haskell", "Language.Haskell.TH.LanguageExtensions"),
+    ("template-haskell-2.24.0.0_Language.Haskell.TH.CodeDo.jstg.json", "template-haskell-2.24.0.0", "libraries/template-haskell", "Language.Haskell.TH.CodeDo"),
+    ("template-haskell-2.24.0.0_System.FilePath.jstg.json", "template-haskell-2.24.0.0", "libraries/template-haskell/vendored-filepath", "System.FilePath"),
+    ("template-haskell-2.24.0.0_System.FilePath.Posix.jstg.json", "template-haskell-2.24.0.0", "libraries/template-haskell/vendored-filepath", "System.FilePath.Posix"),
+    ("template-haskell-2.24.0.0_System.FilePath.Windows.jstg.json", "template-haskell-2.24.0.0", "libraries/template-haskell/vendored-filepath", "System.FilePath.Windows"),
     # ghc-heap-9.14 (in-tree batch, w297; `-cpp` in OOT_EXTRA_FLAGS;
     # heap51 completes the set): all 18 cabal exposed modules.
     # GHC.Exts.Heap imports Utils/FFIClosures/PeekProfInfo and the
@@ -1969,6 +2102,7 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("text-2.1.3_Data.Text.Encoding.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Encoding"),
     ("text-2.1.3_Data.Text.Encoding.Error.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Encoding.Error"),
     ("text-2.1.3_Data.Text.Foreign.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Foreign"),
+    ("text-2.1.3_Data.Text.IO.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.IO"),
     ("text-2.1.3_Data.Text.Internal.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal"),
     ("text-2.1.3_Data.Text.Internal.ArrayUtils.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.ArrayUtils"),
     ("text-2.1.3_Data.Text.Internal.ByteStringCompat.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.ByteStringCompat"),
@@ -1983,6 +2117,7 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("text-2.1.3_Data.Text.Internal.Fusion.Common.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Fusion.Common"),
     ("text-2.1.3_Data.Text.Internal.Fusion.Size.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Fusion.Size"),
     ("text-2.1.3_Data.Text.Internal.Fusion.Types.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Fusion.Types"),
+    ("text-2.1.3_Data.Text.Internal.IO.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.IO"),
     ("text-2.1.3_Data.Text.Internal.IsAscii.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.IsAscii"),
     ("text-2.1.3_Data.Text.Internal.Lazy.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Lazy"),
     ("text-2.1.3_Data.Text.Internal.Lazy.Encoding.Fusion.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Lazy.Encoding.Fusion"),
@@ -1999,6 +2134,7 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("text-2.1.3_Data.Text.Internal.Unsafe.Char.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Internal.Unsafe.Char"),
     ("text-2.1.3_Data.Text.Lazy.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Lazy"),
     ("text-2.1.3_Data.Text.Lazy.Encoding.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Lazy.Encoding"),
+    ("text-2.1.3_Data.Text.Lazy.IO.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Lazy.IO"),
     ("text-2.1.3_Data.Text.Show.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Show"),
     ("text-2.1.3_Data.Text.Unsafe.jstg.json", "text-2.1.3", "libraries/text", "Data.Text.Unsafe"),
     # transformers-0.6.1.2 (out-of-tree batch)
@@ -2112,6 +2248,41 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # under `src/` (OOT_SRC_SUBDIR) in the pinned hackage tarball.
     ("exceptions-0.10.11_Control.Monad.Catch.jstg.json", "exceptions-0.10.11", "libraries/exceptions", "Control.Monad.Catch"),
     ("exceptions-0.10.11_Control.Monad.Catch.Pure.jstg.json", "exceptions-0.10.11", "libraries/exceptions", "Control.Monad.Catch.Pure"),
+    # parsec-3.1.18.0 (out-of-tree batch, src/ layout, tarball-backed,
+    # wave30): exactly the pinned tarball cabal exposed set (15
+    # Text.Parsec.* + 10 legacy Text.ParserCombinators.Parsec.*).
+    # Real deps only: base/bytestring/mtl/text, all spec'd above; no
+    # foreign imports in any tarball source. Same-unit imports
+    # (Text.Parsec.* over Prim/Pos/Error, legacy shims over Text.*)
+    # ride the single batch. Baseline refused Text.Parsec.Combinator.
+    # choice and Text.Parsec.Prim.$fStreamListmtok. Not added to
+    # PACKAGE_UNIT_IDS: that guarantee set is adapter-mirrored
+    # (W269-03) and stays the five units there.
+    ("parsec-3.1.18.0_Text.Parsec.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec"),
+    ("parsec-3.1.18.0_Text.Parsec.ByteString.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.ByteString"),
+    ("parsec-3.1.18.0_Text.Parsec.ByteString.Lazy.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.ByteString.Lazy"),
+    ("parsec-3.1.18.0_Text.Parsec.Char.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.Char"),
+    ("parsec-3.1.18.0_Text.Parsec.Combinator.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.Combinator"),
+    ("parsec-3.1.18.0_Text.Parsec.Error.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.Error"),
+    ("parsec-3.1.18.0_Text.Parsec.Expr.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.Expr"),
+    ("parsec-3.1.18.0_Text.Parsec.Language.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.Language"),
+    ("parsec-3.1.18.0_Text.Parsec.Perm.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.Perm"),
+    ("parsec-3.1.18.0_Text.Parsec.Pos.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.Pos"),
+    ("parsec-3.1.18.0_Text.Parsec.Prim.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.Prim"),
+    ("parsec-3.1.18.0_Text.Parsec.String.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.String"),
+    ("parsec-3.1.18.0_Text.Parsec.Text.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.Text"),
+    ("parsec-3.1.18.0_Text.Parsec.Text.Lazy.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.Text.Lazy"),
+    ("parsec-3.1.18.0_Text.Parsec.Token.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.Parsec.Token"),
+    ("parsec-3.1.18.0_Text.ParserCombinators.Parsec.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.ParserCombinators.Parsec"),
+    ("parsec-3.1.18.0_Text.ParserCombinators.Parsec.Char.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.ParserCombinators.Parsec.Char"),
+    ("parsec-3.1.18.0_Text.ParserCombinators.Parsec.Combinator.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.ParserCombinators.Parsec.Combinator"),
+    ("parsec-3.1.18.0_Text.ParserCombinators.Parsec.Error.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.ParserCombinators.Parsec.Error"),
+    ("parsec-3.1.18.0_Text.ParserCombinators.Parsec.Expr.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.ParserCombinators.Parsec.Expr"),
+    ("parsec-3.1.18.0_Text.ParserCombinators.Parsec.Language.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.ParserCombinators.Parsec.Language"),
+    ("parsec-3.1.18.0_Text.ParserCombinators.Parsec.Perm.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.ParserCombinators.Parsec.Perm"),
+    ("parsec-3.1.18.0_Text.ParserCombinators.Parsec.Pos.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.ParserCombinators.Parsec.Pos"),
+    ("parsec-3.1.18.0_Text.ParserCombinators.Parsec.Prim.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.ParserCombinators.Parsec.Prim"),
+    ("parsec-3.1.18.0_Text.ParserCombinators.Parsec.Token.jstg.json", "parsec-3.1.18.0", "libraries/parsec", "Text.ParserCombinators.Parsec.Token"),
     # filepath-1.5.4.0 (out-of-tree batch, `-cpp`): legacy String modules
     # plus the POSIX OsPath set from the pinned tarball's `.cabal`
     # (ospath45). `System.FilePath` re-exports Posix on this platform
@@ -3122,6 +3293,10 @@ def ensure_testsuite_closure(build: Path | None = None,
             # by construction. Cross-unit imports resolve to the installed
             # -O1 `.hi` files. -O1 matches the boot profile throughout.
             src_dir = batch[0][2]
+            if unit_id == TH_UNIT:
+                # A vendored spec may head the batch; normalize to the
+                # package root so every target resolves from one root.
+                src_dir = _th_pkg_root(src_dir)
             targets = []
             for _out_name, _unit, _src, mod_name in batch:
                 src = _in_tree_module_source(unit_id, src_dir, mod_name)
@@ -3142,6 +3317,10 @@ def ensure_testsuite_closure(build: Path | None = None,
             # five generated `.hs`), then pinned src (plain `.hs` set).
             heap_i = ([f"-i{_ghc_heap_generated_build_dir()}"]
                       if unit_id == GHC_HEAP_UNIT else [])
+            # wave30: TH's vendored filepath tree is the second source
+            # root (cabal hs-source-dirs), like heap's generated dir.
+            th_i = ([f"-i{Path(src_dir) / 'vendored-filepath'}"]
+                    if unit_id == TH_UNIT else [])
             stage_dir = _new_stage()
             batch_argv = [
                 str(frontend),
@@ -3156,6 +3335,7 @@ def ensure_testsuite_closure(build: Path | None = None,
                 *OOT_EXTRA_FLAGS.get(unit_id, []),
                 *_heap_cpp_flags(unit_id),
                 *heap_i,
+                *th_i,
                 f"-i{src_dir}",
                 *[f"-I{inc}" for inc in _oot_generated_includes(unit_id)],
                 "-outputdir", str(obj_dir),

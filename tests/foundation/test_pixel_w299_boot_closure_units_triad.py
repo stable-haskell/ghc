@@ -34,11 +34,14 @@ REGRESSION_CASES = {
     "ThreadDelay001": ("Data.Time.Clock.Internal.UTCDiff",),
 }
 # Closures deliberately not in this increment (see module docstring).
+# wave30 supersedes the TH/parsec part: template-haskell and parsec now
+# ship real closure specs (test_closure_wave30_th_parsec_leaves_triad),
+# so those modules left DROPPED; the ghc/ghci compiler-package leaves
+# stay dropped (Goal 0037 self-host batch, not a leaf shim).
 DROPPED = [
-    "Language.Haskell.TH.Lib", "Language.Haskell.TH.Syntax",
     "GHCi.ResolvedBCO", "GHC.Data.SizedSeq",
     "GHC.Data.FastString", "GHC.Iface.Ext.Types", "GHC.Parser.String",
-    "Text.Parsec.Combinator", "Data.Time.Format.Parse",
+    "Data.Time.Format.Parse",
     "Data.Time.LocalTime.Internal.ZonedTime",
 ]
 
@@ -86,9 +89,8 @@ class PixelW299BootClosureUnitsTriad(unittest.TestCase):
         specced_mods = {s[3] for s in closure.CLOSURE_SPECS} | set(BOOT)
         for module in DROPPED:
             self.assertNotIn(module, specced_mods)
-        self.assertFalse({"template-haskell-2.24.0.0", "ghci-9.14",
+        self.assertFalse({"ghci-9.14",
                           "ghc-9.14"} & closure.IN_TREE_BATCH_UNITS)
-        self.assertNotIn("parsec-3.1.18.0", closure.OOT_TARBALLS)
         # A source under a different unit cannot satisfy the import.
         self.assertEqual(spec_rows("base-4.22.0.0", "GHC.Internal.ResponseFile"), [])
         # Duplicate rows are detectable (uniqueness gate above is real).
