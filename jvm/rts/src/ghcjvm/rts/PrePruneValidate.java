@@ -49,17 +49,28 @@ public final class PrePruneValidate {
   }
 
   static int run(String[] argv) {
+    // W308: a null argv (or null element/value) is a usage error, never a
+    // bare NPE crash; a second --jar must not silently rebind the
+    // attestation to a different jar than the first one named.
+    if (argv == null) {
+      return usage("argv is required");
+    }
     Path jar = null;
     try {
       for (int i = 0; i < argv.length; i++) {
         switch (argv[i]) {
-          case "--jar" -> jar = Path.of(argv[++i]);
+          case "--jar" -> {
+            if (jar != null) {
+              return usage("duplicate --jar");
+            }
+            jar = Path.of(argv[++i]);
+          }
           default -> {
             return usage("unknown option " + argv[i]);
           }
         }
       }
-    } catch (ArrayIndexOutOfBoundsException e) {
+    } catch (ArrayIndexOutOfBoundsException | NullPointerException e) {
       return usage("missing option value");
     }
     if (jar == null) {
@@ -89,6 +100,12 @@ public final class PrePruneValidate {
    * when the snapshot write itself fails. Package-private for the checks.
    */
   static Validation validate(byte[] jarBytes) {
+    // W308: a null snapshot is a loud load refusal, never an NPE from
+    // Files.write escaping the typed exit contract.
+    if (jarBytes == null) {
+      System.err.println("ghc-jvm: load failed: null jar snapshot");
+      return new Validation(Abi.EXIT_LOAD, null);
+    }
     Path tmp = null;
     try {
       tmp = Files.createTempFile("ghcjvm-prune-validate-", ".jar");
@@ -222,6 +239,11 @@ public final class PrePruneValidate {
    * Package-private for the checks.
    */
   static String attestJson(String abspath, String sha) {
+    // W308: a null path/sha used to forge {"sha256":"null"} (or crash
+    // with NPE); an attestation must refuse to mint either.
+    if (abspath == null || sha == null || sha.isEmpty()) {
+      throw new IllegalArgumentException("REFUSED: attestation needs jar path and sha256");
+    }
     StringBuilder sb = new StringBuilder(abspath.length() + 64);
     sb.append("{\"validated\":true,\"jar\":\"");
     for (int i = 0; i < abspath.length(); i++) {

@@ -283,9 +283,13 @@ public final class LinkerCondyBootstrap {
     if (!isAllowedCondyType(type)) {
       throw refuseAllowedType(type);
     }
-    if (unit == null || module == null || symbol == null || name == null) {
+    if (unit == null || unit.isEmpty() || module == null || module.isEmpty()
+        || symbol == null || symbol.isEmpty() || name == null || name.isEmpty()) {
       // See Note [B3 Message Link Inline Budget] in Linker.
       // W295-p03: null name joins the fail-closed null-triple refusal.
+      // W308: empty coordinates are malformed too (publish refuses them);
+      // refusing here keeps a malformed site from running the demand hook
+      // for a module that was never named.
       throw refuseNullTriple();
     }
     Object value = VALUES.get(symbol);
