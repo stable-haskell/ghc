@@ -38,7 +38,11 @@ public final class AnnotateStackOps {
    * annotation frame; the stack is untouched in that case.
    */
   public static Object pop(Fiber f) {
-    if (f.stackDepthRefs() == 0 || !AnnotateStackFrame.isFrame(f.topInfo())) {
+    // A well-formed annotation frame occupies TWO reference slots
+    // (payload + Info); a one-slot stack is corrupt even when its top
+    // word happens to read as an annotation Info, and must be refused
+    // untouched rather than half-popped.
+    if (f.stackDepthRefs() < 2 || !AnnotateStackFrame.isFrame(f.topInfo())) {
       throw new IllegalStateException("annotateStack# pop without an annotation frame on top");
     }
     f.popR(); // Info
@@ -85,10 +89,28 @@ public final class AnnotateStackOps {
     if (!push(f, annotation, words, refs)) {
       throw pushFailed(f);
     }
+    // Note [Annotate Bracket No-Mask]: a body that unwinds through this
+    // frame (the dispatcher unwind path pops it) and then fails must
+    // propagate its OWN failure — the finally must not mask it with a
+    // pop refusal for a frame that is already gone. On a clean return
+    // the frame must still be on top; anything else is a protocol
+    // violation and refuses loudly.
+    boolean failed = false;
     try {
       return body.run();
+    } catch (RuntimeException | Error bodyFailure) {
+      failed = true;
+      throw bodyFailure;
+    } catch (Exception bodyFailure) {
+      failed = true;
+      throw bodyFailure;
     } finally {
-      pop(f);
+      if (f.stackDepthRefs() > 0 && AnnotateStackFrame.isFrame(f.topInfo())) {
+        pop(f);
+      } else if (!failed) {
+        throw new IllegalStateException(
+            "annotateStack# body unbalanced: annotation frame missing on return");
+      }
     }
   }
 }

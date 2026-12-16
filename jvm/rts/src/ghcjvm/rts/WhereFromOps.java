@@ -20,8 +20,12 @@ package ghcjvm.rts;
  * Info#kind} is {@link Abi#CONSTRUCTOR} and whose {@link Info#heapInfo} is
  * present (Linker-attached); dynamic UNEVALUATED non-CAF {@link Thunk}
  * closures (Goal 0024 THUNK/PAP seam: validated, lazily attached, and
- * published on first observation); and {@link Pap} values (shared canonical
- * image plus the fixed generic entry, trust-exempt). The lookup key is the
+ * published on first observation); {@link Pap} values (shared canonical
+ * image plus the fixed generic entry, trust-exempt); bare FUNCTION
+ * entries with Linker-attached heap info (wave 303); and the
+ * cell/array/weak/BCO carriers plus the synthetic AP thunk (wave 303),
+ * whose canonical synthetic images carry no published IPE entry and so
+ * inspect as genuine lookup misses. The lookup key is the
  * CURRENT key address; the call below is a pure inspection: no enter, no
  * {@link Thunk#touch}, no state change on the closure. Every other carrier
  * (BLACKHOLE/INDIRECTION thunks, CAF/static thunks, untrusted or drifted
@@ -61,6 +65,16 @@ public final class WhereFromOps {
     if (closure instanceof Pap) {
       return whereFromPap(f, out);
     }
+    // Wave 303: bare FUNCTION entries and the ghc-heap cell/array/weak
+    // carriers inspect through their canonical carrier keys. No IPE
+    // entry is published for the synthetic static-kind images, so the
+    // shared lookup is a genuine miss (buffer untouched, never faked);
+    // a bare FUNCTION without Linker-attached heap info refuses named.
+    // See Note [Wave 303 ghc-heap Carrier Unpack] in UnpackClosureOps.
+    int carrier = whereFromCarrier(f, closure, out);
+    if (carrier >= 0) {
+      return carrier;
+    }
     // B3: the carrier gate carries no string-concat sites; every refusal
     // shape is outlined cold below (messages byte-identical).
     // See Note [B3 RTS Stack-Ops Inline Budget] in StackOverflowReportOps.
@@ -83,6 +97,11 @@ public final class WhereFromOps {
    * shared lookup. Every valid observation hits.
    */
   private static int whereFromThunk(Fiber f, Thunk thunk, Addr out) {
+    if (thunk.info == BcoOps.ap0Info()) {
+      // Synthetic AP info: generic static-kind image, no IPE entry
+      // published — a genuine lookup miss on the current info pointer.
+      return lookupAndFill(f, UnpackClosureOps.carrierKeyAddr(24, 0, 0, 0), out);
+    }
     StackDecodeItbl.ThunkObservation obs;
     try {
       obs = StackDecodeItbl.validateThunk(thunk, "whereFrom#");
@@ -158,6 +177,51 @@ public final class WhereFromOps {
   private static int refusePapAttach(Fiber f, Exception attachFailed) {
     return f.fault(
         "REFUSED: whereFrom# on a PAP: attach failed (" + attachFailed.getMessage() + ")");
+  }
+
+  /**
+   * Wave-303 carrier dispatch for {@link #whereFrom}: bare FUNCTION
+   * entries (Linker heap-info key, or a named no-heap refusal) and the
+   * cell/array/weak/BCO carriers (synthetic canonical keys; genuine
+   * IPE miss). Returns the dispatch status, or {@code -1} for the
+   * constructor arm below.
+   */
+  private static int whereFromCarrier(Fiber f, Object closure, Addr out) {
+    if (closure instanceof Info info && info.kind == Abi.FUNCTION && info.code != null) {
+      Info.HeapInfo heap = info.heapInfo();
+      if (heap == null) {
+        return refuseFunNoHeap(f, info);
+      }
+      return lookupAndFill(f, heap.keyAddr(), out);
+    }
+    if (closure instanceof ByteArray) {
+      return lookupAndFill(f, UnpackClosureOps.carrierKeyAddr(42, 0, 0, 0), out);
+    }
+    if (closure instanceof HsArray) {
+      return lookupAndFill(f, UnpackClosureOps.carrierKeyAddr(44, 0, 0, 0), out);
+    }
+    if (closure instanceof MutVar) {
+      return lookupAndFill(f, UnpackClosureOps.carrierKeyAddr(48, 1, 0, 0), out);
+    }
+    if (closure instanceof MVar) {
+      return lookupAndFill(f, UnpackClosureOps.carrierKeyAddr(40, 3, 0, 0), out);
+    }
+    if (closure instanceof TVar) {
+      return lookupAndFill(f, UnpackClosureOps.carrierKeyAddr(41, 2, 1, 0), out);
+    }
+    if (closure instanceof Weak) {
+      return lookupAndFill(f, UnpackClosureOps.carrierKeyAddr(49, 5, 0, 0), out);
+    }
+    if (closure instanceof Bco) {
+      return lookupAndFill(f, UnpackClosureOps.carrierKeyAddr(23, 4, 0, 0), out);
+    }
+    return -1;
+  }
+
+  /** Cold bare-FUNCTION no-heap refusal, outlined (see {@link #refuseNonCon}). */
+  private static int refuseFunNoHeap(Fiber f, Info info) {
+    return f.fault("REFUSED: whereFrom# needs Linker-attached heap info for FUNCTION "
+        + info.name);
   }
 
   /** Cold hit-path buffer refusal mapping, outlined (see {@link #refuseNonCon}). */
