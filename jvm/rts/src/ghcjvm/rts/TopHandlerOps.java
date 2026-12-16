@@ -94,11 +94,16 @@ public final class TopHandlerOps {
   public static Object installMainThread(Object weak) {
     Weak w = requireMainWeak(weak, "rts_setMainThread");
     synchronized (LOCK) {
-      if (root != null) {
-        StableTable.RUNTIME.free(root.id);
+      // W306: root the replacement before freeing the old root and
+      // publishing it before the free, so a failure mid-swap can never
+      // leave the slot holding a freed (stale) carrier.
+      StableTable.StablePtr fresh = StableTable.RUNTIME.mkPtr(w);
+      StableTable.StablePtr old = root;
+      root = fresh;
+      if (old != null) {
+        StableTable.RUNTIME.free(old.id);
       }
-      root = StableTable.RUNTIME.mkPtr(w);
-      return root;
+      return fresh;
     }
   }
 
@@ -114,9 +119,12 @@ public final class TopHandlerOps {
         throw new IllegalStateException(
             "REFUSED: replaceMainThread with no main-thread root installed");
       }
-      StableTable.RUNTIME.free(root.id);
-      root = StableTable.RUNTIME.mkPtr(w);
-      return root;
+      // W306: same create-first/swap-then-free order as installMainThread.
+      StableTable.StablePtr fresh = StableTable.RUNTIME.mkPtr(w);
+      StableTable.StablePtr old = root;
+      root = fresh;
+      StableTable.RUNTIME.free(old.id);
+      return fresh;
     }
   }
 
@@ -127,19 +135,41 @@ public final class TopHandlerOps {
    * (the native barf / key-is-TSO ASSERT branch). Never returns a Java thread object.
    */
   public static Fiber readMainThread() {
-    StableTable.StablePtr snap;
-    synchronized (LOCK) {
-      snap = root;
+    // W306: the snapshot resolves outside LOCK (the native shape), so a
+    // concurrent install/release can supersede it mid-resolve. A
+    // superseded snapshot retries against the current root instead of
+    // surfacing a stale-root REFUSED for a root that was merely
+    // replaced; a snapshot that is still current but unreadable keeps
+    // the fail-closed refusal (genuine corruption barf).
+    for (;;) {
+      StableTable.StablePtr snap;
+      synchronized (LOCK) {
+        snap = root;
+      }
+      if (snap == null) {
+        return null;
+      }
+      try {
+        return resolveRoot(snap);
+      } catch (Superseded superseded) {
+        // Root changed under the snapshot: re-snapshot and resolve that.
+      }
     }
-    if (snap == null) {
-      return null;
+  }
+
+  /** Cold snapshot resolution for {@link #readMainThread} (W306). */
+  private static Fiber resolveRoot(StableTable.StablePtr snap) {
+    Object payload;
+    try {
+      if (!StableTable.RUNTIME.contains(snap)) {
+        throw staleFor(snap);
+      }
+      payload = StableTable.RUNTIME.deRef(snap.id);
+    } catch (IllegalStateException stale) {
+      throw staleFor(snap);
     }
-    if (!StableTable.RUNTIME.contains(snap)) {
-      throw staleRoot(snap.id);
-    }
-    Object payload = StableTable.RUNTIME.deRef(snap.id);
     if (payload != snap.referent) {
-      throw carrierMismatch(snap.id);
+      throw staleFor(snap);
     }
     if (!(payload instanceof Weak w)) {
       throw new IllegalStateException(
@@ -159,6 +189,28 @@ public final class TopHandlerOps {
   }
 
   /**
+   * Stale verdict for a snapshot: {@link Superseded} when the slot has
+   * moved on (the caller retries the fresh root), else the fail-closed
+   * stale-root refusal for a still-current but unreadable carrier.
+   */
+  private static RuntimeException staleFor(StableTable.StablePtr snap) {
+    synchronized (LOCK) {
+      if (root != snap) {
+        return new Superseded();
+      }
+    }
+    return staleRoot(snap.id);
+  }
+
+  /** Control signal: the read snapshot was superseded; never escapes externally. */
+  private static final class Superseded extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+    @Override public synchronized Throwable fillInStackTrace() {
+      return this;
+    }
+  }
+
+  /**
    * Native {@code exitTopHandler}: free the root and re-null the slot. Idempotent and
    * empty-safe: teardown may call this any number of times, with or without a prior
    * install, and a later {@link #installMainThread} re-roots normally (the native slot has
@@ -166,9 +218,12 @@ public final class TopHandlerOps {
    */
   public static void releaseMainThread() {
     synchronized (LOCK) {
-      if (root != null) {
-        StableTable.RUNTIME.free(root.id);
-        root = null;
+      // W306: clear the slot before freeing, so a throwing free can
+      // never leave a freed carrier installed as the current root.
+      StableTable.StablePtr old = root;
+      root = null;
+      if (old != null) {
+        StableTable.RUNTIME.free(old.id);
       }
     }
   }
