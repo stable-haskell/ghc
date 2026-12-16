@@ -403,19 +403,14 @@ public final class ContinuationCapture {
           outerSavedMask = (int) frameW[0];
         }
         if (CatchFrame.isFrame(info)) {
-          // Exact catch geometry only: direct is 1W1REF with an Info
-          // handler, compiled is 1W2REF with a closure under a trampoline
-          // Info. The saved word is capture-time storage (retry propagation
-          // reads it) — it is NEVER rebased as a MaskFrame: the outer mask
-          // bookkeeping above is untouched, so a captured catch keeps
-          // adjustsMask() false and restore preserves the word verbatim.
-          boolean direct = info == CatchFrame.frame();
-          boolean compiled = info == CatchFrame.compiledFrame();
-          boolean shapeOk = frameW.length == 1 && validMask(frameW[0])
-              && ((direct && frameR.length == 1 && frameR[0] instanceof Info)
-                  || (compiled && frameR.length == 2 && frameR[0] != null
-                      && frameR[1] instanceof Info));
-          if (!shapeOk) {
+          // Exact catch geometry only (all four CatchFrame identities;
+          // see catchPayloadOk). The saved word is capture-time storage
+          // (retry propagation reads it) — it is NEVER rebased as a
+          // MaskFrame: the outer mask bookkeeping above is untouched, so a
+          // captured catch keeps adjustsMask() false and restore preserves
+          // the word verbatim.
+          if (!catchPayloadOk(info, frameW.length == 0 ? 0 : frameW[0], frameR, 0,
+              frameR.length)) {
             throw new Rejected("malformed catch frame payload");
           }
         }
@@ -585,15 +580,45 @@ public final class ContinuationCapture {
 
   private static void checkFlatCatch(Info info, long[] ws, int firstW, Object[] rs, int firstR)
       throws Rejected {
-    boolean direct = info == CatchFrame.frame();
-    boolean compiled = info == CatchFrame.compiledFrame();
-    boolean shapeOk = info.wordSlots == 1 && validMask(ws[firstW])
-        && ((direct && info.refSlots == 1 && rs[firstR] instanceof Info)
-            || (compiled && info.refSlots == 2 && rs[firstR] != null
-                && rs[firstR + 1] instanceof Info));
-    if (!shapeOk) {
+    if (!catchPayloadOk(info, ws[firstW], rs, firstR, info.refSlots)) {
       throw new Rejected("malformed catch frame payload");
     }
+  }
+
+  /*
+   * All four catch geometries are ordinary RETURN_POINT frames native
+   * capture copies verbatim, so the scan must not stop at a well-formed
+   * lazy-handler catch below the prompt: direct is 1W1REF (Info handler),
+   * compiled is 1W2REF (closure under a trampoline Info), lazy narrow is
+   * 1W3REF (c0/c1 captured lanes, null below the lane count, under the
+   * handler-entry Info; packed word = savedMask | freeCount<<8), and lazy
+   * wide is 3W5REF (packed word0, then w0/w1, c0..c3 with nulls under the
+   * handler-entry Info). For the lazy shapes only the packed word's low
+   * byte is the saved mask (bits 8+ carry counts / folded nested-mask
+   * bits); the word is preserved verbatim on restore either way. Rejecting
+   * the lazy shapes read as corruption and left cont_missing_prompt_err
+   * (compiled catch# below the unmatched prompt) at FAULT/exit 4 instead
+   * of the NoMatchingContinuationPrompt raise (w302).
+   */
+  private static boolean catchPayloadOk(Info info, long word0, Object[] refs, int off,
+      int len) {
+    if (info == CatchFrame.frame()) {
+      return info.wordSlots == 1 && len == 1 && validMask(word0)
+          && refs[off] instanceof Info;
+    }
+    if (info == CatchFrame.compiledFrame()) {
+      return info.wordSlots == 1 && len == 2 && validMask(word0)
+          && refs[off] != null && refs[off + 1] instanceof Info;
+    }
+    if (info == CatchFrame.compiledLazyFrame()) {
+      return info.wordSlots == 1 && len == 3 && validMask(word0 & 0xFFL)
+          && refs[off + 2] instanceof Info;
+    }
+    if (info == CatchFrame.compiledLazyWideFrame()) {
+      return info.wordSlots == 3 && len == 5 && validMask(word0 & 0xFFL)
+          && refs[off + 4] instanceof Info;
+    }
+    return false;
   }
 
   /**
