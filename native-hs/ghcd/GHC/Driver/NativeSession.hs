@@ -255,6 +255,9 @@ shapeBackpackArgs _ =
 -- name (GhcdMain publishes the packaged jar there itself).
 -- See Note [Backpack concrete STG capture]
 -- (GHC.Driver.BackpackCapture).
+-- See Note [Backpack concrete MagicHash and UnboxedTuples] for
+-- this door's additional recipe-syntax extensions and the
+-- deferred bkp46 / T20396 assessments.
 nativeBackpackCompile :: FilePath -> [String] -> IO (Either String [((String, String), MstgModule)])
 nativeBackpackCompile libdir args
   | null libdir = failWith "empty libdir"
@@ -323,7 +326,7 @@ backpackCompileSession store recipe rest = do
     liftIO (failBkp "want exactly the one .bkp recipe and the shaped -o output (no -dyno)")
   unless (backendSupportsInterfaceWriting (backend df3)) $
     liftIO (failBkp "compile lane needs a real backend (refuses -fno-code/noBackend session)")
-  case backpackEffectiveDefects df0 df3 of
+  case backpackConcreteEffectiveDefects df0 df3 of
     (d : _) -> liftIO (failBkp ("refuses execution-capable effective "
                                 ++ "Backpack session: " ++ d))
     [] -> pure ()
@@ -340,13 +343,13 @@ backpackCompileSession store recipe rest = do
     (do
       (_pw, srcOpts) <- liftIO $ getOptionsFromFile (initParserOpts df3)
                           (supportedLanguagePragmas df3) recipe
-      unless (backpackPragmaOptionsAllowed (map unLoc srcOpts)) $
+      unless (backpackConcretePragmaOptionsAllowed (map unLoc srcOpts)) $
         liftIO (failBkp "refuses flag-bearing pragmas in the .bkp recipe")
       (dfEff, unhandled, _hw) <-
         parseDynamicFilePragma (hsc_logger env0) dfForced srcOpts
       unless (null unhandled) $
         liftIO (failBkp "refuses flag-bearing pragmas in the .bkp recipe")
-      case backpackEffectiveDefects df0 dfEff of
+      case backpackConcreteEffectiveDefects df0 dfEff of
         (d : _) -> liftIO (failBkp ("refuses execution-capable effective "
                                     ++ "Backpack session: " ++ d))
         [] -> pure ()
@@ -413,7 +416,10 @@ validBkpRecipe recipe
 -- regardless. Execution-adjacent extensions (@TemplateHaskell@,
 -- @QuasiQuotes@, @CApiFFI@, @MagicHash@, @CPP@) and every
 -- non-@-X@ token (@-f*@, @-F@, @-pgm*@, @-#include@,
--- @-haddock-opts@) are absent from the list and refuse.
+-- @-haddock-opts@) are absent from the list and refuse on this
+-- (typecheck-only) door. The concrete door admits four of
+-- them as recipe syntax; see Note [Backpack concrete MagicHash
+-- and UnboxedTuples].
 -- 'doBackpack' re-parses the same file with the same pinned parser
 -- and reapplies only tokens that passed here.
 -- See Note [Backpack typecheck-only door].
@@ -452,6 +458,81 @@ backpackAllowedPragmaOptions =
   , "-XTypeSynonymInstances"
   ]
 
+-- Note [Backpack concrete MagicHash and UnboxedTuples]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The concrete door ('backpackCompileSession') admits exactly
+-- @-XMagicHash@ and @-XUnboxedTuples@ on top of
+-- 'backpackAllowedPragmaOptions', as recipe-header syntax only:
+-- they toggle parser/renamer/typechecker handling of @#@ literals,
+-- unboxed types and unboxed tuple/sum patterns (upstream
+-- @rep-poly/RepPolyBackpack2@) and cannot load a plugin, run a
+-- splice, invoke a preprocessor, or select a backend. Every other
+-- gate is unchanged: the typecheck-only door keeps
+-- 'backpackAllowedPragmaOptions' / 'backpackAllowedExtensions',
+-- the command-line selection ('backpackCliExtensionFlag') still
+-- refuses both tokens on either door (they remain negation-only
+-- names in 'backpackDeniedExtensionNames'), and the effective
+-- session still refuses plugins, splices, CPP and tool settings.
+-- Pinned @GHC.Driver.Flags.impliedXFlags@ turns
+-- @UnboxedTuples@ on with @UnboxedSums@, so the concrete
+-- effective list carries @UnboxedSums@ as an implied-only entry,
+-- exactly like the implied entries in
+-- 'backpackAllowedExtensions'; @-XUnboxedSums@ itself is never a
+-- user token on either door.
+--
+-- @UnliftedDatatypes@ joins them on the concrete door only
+-- (upstream @rep-poly/RepPolyBackpack5@): it toggles
+-- representation checking of unlifted datatypes
+-- (@data Number l :: TYPE (Rep l)@) and cannot load a plugin,
+-- run a splice, invoke a preprocessor, or select a backend.
+-- Pinned @impliedXFlags@ turns on exactly @DataKinds@ and
+-- @StandaloneKindSignatures@ with it, both already in
+-- 'backpackAllowedExtensions', so the concrete effective list
+-- adds only @LangExt.UnliftedDatatypes@ itself. It remains a
+-- negation-only name for the CLI selection, like the other two.
+--
+-- @CApiFFI@ joins them on the concrete door only (upstream
+-- @bkp09@\/@bkp15@), admitted as syntax only under the concrete
+-- door's refusing foreign hooks (Note [Backpack concrete
+-- no-foreign hooks] in GHC.Driver.BackpackCapture): the header
+-- gate sees only the flattened option list (see Note [Backpack
+-- recipe pragma allowlist]) and bodies are elaborated later by
+-- 'doBackpack', so admission alone would lex @foreign ... capi@
+-- in bodies and reach pinned C-stub generation for exports (which
+-- produce no STG foreign op an MSTG scan could catch). The
+-- installed 'GHC.Driver.Hooks.tcForeignImportsHook' /
+-- 'tcForeignExportsHook' therefore abort typechecking of any
+-- actual foreign declaration in a @CApiFFI@-enabled unit (gated
+-- on the module's actual flags, so non-@CApiFFI@ @ccall@ under
+-- the default\/@Haskell2010@ closure delegates exactly as
+-- before), before desugaring,
+-- STG capture and stub generation: no executable native call and
+-- no C header (the only consumer of a @CTYPE@ annotation, via a
+-- foreign declaration over that type) is reachable, while
+-- @bkp09@ (no @foreign@) and @bkp15@ (CTYPE on an ordinary
+-- datatype used only as a Haskell constructor) elaborate as
+-- ordinary Haskell. Pinned @impliedXFlags@ has no @CApiFFI@
+-- entry, so the concrete effective list adds only
+-- @LangExt.CApiFFI@ itself; it remains a negation-only name for
+-- the CLI selection and remains absent from the typecheck door.
+--
+-- Deferred, separately assessed (no broad pragma gate):
+-- @bkp46@'s @OPTIONS_GHC -O@ (a non-@-X@ optimisation token,
+-- already CLI-shaped on this door) and @T20396@'s dump options
+-- (@-ddump-simpl@ etc., whose expected output is a simpl dump
+-- this door does not plumb) are not admitted here; each needs
+-- its own exact-token decision, not this gate.
+-- See Note [Backpack recipe pragma allowlist].
+-- See Note [Backpack effective session gate].
+
+-- | Concrete-door header tokens: the shared allowlist plus exactly
+-- the approved syntax extensions.
+-- See Note [Backpack concrete MagicHash and UnboxedTuples].
+backpackConcreteAllowedPragmaOptions :: [String]
+backpackConcreteAllowedPragmaOptions =
+  backpackAllowedPragmaOptions
+  ++ ["-XMagicHash", "-XUnboxedTuples", "-XUnliftedDatatypes", "-XCApiFFI"]
+
 -- | Total exact-token gate over the flattened pinned-parser option
 -- list: admit only when every token is positively allowlisted
 -- (vacuously true for no pragmas, as before).
@@ -460,10 +541,17 @@ backpackPragmaOptionsAllowed :: [String] -> Bool
 backpackPragmaOptionsAllowed opts =
   all (`elem` backpackAllowedPragmaOptions) opts
 
+-- | Concrete-door variant of 'backpackPragmaOptionsAllowed'.
+-- See Note [Backpack concrete MagicHash and UnboxedTuples].
+backpackConcretePragmaOptionsAllowed :: [String] -> Bool
+backpackConcretePragmaOptionsAllowed opts =
+  all (`elem` backpackConcreteAllowedPragmaOptions) opts
+
 -- | Execution-adjacent extension names. These names are never
--- admitted positively; they appear here only so that an explicit
--- @-XNo\<name>@ negation (which can only disable) is recognised
--- as inert by 'backpackCliExtensionFlag'.
+-- admitted positively by the command-line selection; they appear
+-- here only so that an explicit @-XNo\<name>@ negation (which can
+-- only disable) is recognised as inert by
+-- 'backpackCliExtensionFlag'.
 -- See Note [Backpack effective session gate].
 backpackDeniedExtensionNames :: [String]
 backpackDeniedExtensionNames =
@@ -471,7 +559,7 @@ backpackDeniedExtensionNames =
   , "GHCForeignImportPrim", "InterruptibleFFI", "JavaScriptFFI"
   , "MagicHash", "ParallelArrays", "QuasiQuotes"
   , "TemplateHaskell", "TemplateHaskellQuotes", "UnboxedSums"
-  , "UnboxedTuples", "UnliftedFFITypes" ]
+  , "UnboxedTuples", "UnliftedDatatypes", "UnliftedFFITypes" ]
 
 -- | Deny-by-default positive selection for @-X@ tokens on the
 -- Backpack command line: exact membership in
@@ -518,6 +606,22 @@ backpackAllowedExtensions =
      , LangExt.MonoLocalBinds, LangExt.ExplicitNamespaces
      , LangExt.DisambiguateRecordFields ]
 
+-- | Concrete-door effective extensions: the shared list plus the
+-- approved syntax extensions and their pinned implied
+-- consequence. @UnboxedSums@ is effective-only (implied by
+-- @UnboxedTuples@ in pinned @impliedXFlags@), never a user token;
+-- @UnliftedDatatypes@ adds no new implied entry (its consequences
+-- are already in the shared list), and pinned @impliedXFlags@ has
+-- no @CApiFFI@ entry either, so @LangExt.CApiFFI@ is effective-only
+-- here as syntax under the CApiFFI-gated no-foreign hooks, never a
+-- CLI token.
+-- See Note [Backpack concrete MagicHash and UnboxedTuples].
+backpackConcreteAllowedExtensions :: [LangExt.Extension]
+backpackConcreteAllowedExtensions =
+  backpackAllowedExtensions
+  ++ [ LangExt.MagicHash, LangExt.UnboxedTuples, LangExt.UnboxedSums
+     , LangExt.UnliftedDatatypes, LangExt.CApiFFI ]
+
 -- Note [Backpack effective session gate]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The header-token gate alone is not sufficient: the parsed
@@ -548,10 +652,20 @@ backpackAllowedExtensions =
 -- session, relative to the pre-parse defaults @df0@.
 -- See Note [Backpack effective session gate].
 backpackEffectiveDefects :: DynFlags -> DynFlags -> [String]
-backpackEffectiveDefects df0 df = concat
+backpackEffectiveDefects = backpackEffectiveDefectsFor backpackAllowedExtensions
+
+-- | Concrete-door variant of 'backpackEffectiveDefects'.
+-- See Note [Backpack concrete MagicHash and UnboxedTuples].
+backpackConcreteEffectiveDefects :: DynFlags -> DynFlags -> [String]
+backpackConcreteEffectiveDefects =
+  backpackEffectiveDefectsFor backpackConcreteAllowedExtensions
+
+backpackEffectiveDefectsFor :: [LangExt.Extension] -> DynFlags
+                            -> DynFlags -> [String]
+backpackEffectiveDefectsFor allowed df0 df = concat
   [ [ "extension " ++ show e
     | e <- EnumSet.toList (extensionFlags df)
-    , e `notElem` backpackAllowedExtensions ]
+    , e `notElem` allowed ]
   , [ "non-allowlisted language edition"
     | Just l <- [language df], l /= Haskell2010 ]
   , [ "plugins"

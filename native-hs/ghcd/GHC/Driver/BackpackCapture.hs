@@ -55,6 +55,49 @@
 -- effective-session gate. See Note [Backpack recipe pragma
 -- allowlist] in @GHC.Driver.NativeSession@.
 --
+-- Note [Backpack concrete no-foreign hooks]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The concrete door admits @CApiFFI@ as recipe syntax only (see
+-- Note [Backpack concrete MagicHash and UnboxedTuples] in
+-- GHC.Driver.NativeSession). Syntax alone is not the whole
+-- admission: with the extension lexable in unit bodies, an actual
+-- @foreign import capi@ would reach STG as a foreign op (and, in
+-- the production lowering, could become an executable native call
+-- for a registered label), and an actual @foreign export capi@
+-- would reach pinned C-stub generation during desugaring -- a
+-- phase this capture hook, which pre-empts only StgToCmm, never
+-- sees, and which can consume the C header named by a @CTYPE@
+-- annotation on the exported/imported type. So this door installs
+-- CApiFFI-gated variants of the pinned 'tcForeignImportsHook' /
+-- 'tcForeignExportsHook' pair (the same hook fields the production
+-- door uses to check foreign declarations in
+-- GHC.Driver.MstgCapture): in a unit whose actual 'DynFlags'
+-- carry @CApiFFI@ (read with pinned 'xoptM' in the 'TcM' hook, so
+-- the gate is the module's real extension state -- the recipe
+-- header applied by @doBackpack@ to the sub-session -- never
+-- allowlist membership, which only bounds what may be enabled),
+-- a non-empty foreign declaration list -- signature or concrete,
+-- import or export, @capi@, @ccall@ or any other convention --
+-- aborts typechecking by throwing, exactly as a capture failure
+-- aborts elaboration above, before desugaring, STG capture or
+-- stub generation can run. In every other unit the hooks delegate
+-- to the pinned primed functions unchanged, exactly as this door
+-- behaved before the hooks existed: that keeps previously
+-- admissible non-@CApiFFI@ programs admissible, in particular
+-- @foreign import ccall@ under the default or @Haskell2010@
+-- closure (both carry @ForeignFunctionInterface@, neither carries
+-- @CApiFFI@), whose checked declarations reach capture and the
+-- ordinary publication lowering untouched. No foreign declaration
+-- at all (including a bare @CTYPE@ on an ordinary datatype, which
+-- pinned GHC consumes only when generating a stub for an actual
+-- foreign declaration over that type) delegates likewise and
+-- elaborates as ordinary Haskell.
+-- 'withBkpSession' derives every sub-session via
+-- @hscUpdateFlags@, which preserves 'hsc_hooks', so the hooks
+-- cover every nested unit, each gated on its own sub-session
+-- flags. The production (non-Backpack) door is untouched: its
+-- checked foreign hooks keep their behaviour.
+--
 -- Note [Backpack indefinite-only capture]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- A recipe whose every unit carries signature holes (pinned
@@ -95,6 +138,14 @@ import GHC.Driver.Hooks (Hooks (..))
 import GHC.Driver.Monad (modifySession, getSession)
 import GHC.Driver.Pipeline (runPhase)
 import GHC.Driver.Pipeline.Phases (PhaseHook (..), TPhase (..))
+import GHC.Data.Bag (Bag)
+import GHC.Hs.Binds (LHsBinds)
+import GHC.Hs.Decls (LForeignDecl)
+import GHC.Hs.Extension (GhcRn, GhcTc)
+import GHC.Types.Name.Reader (GlobalRdrElt)
+import qualified GHC.LanguageExtensions as LangExt
+import GHC.Tc.Gen.Foreign (tcForeignExports', tcForeignImports')
+import GHC.Tc.Utils.Monad (TcM, xoptM)
 import GHC.StgToCmm.Config (stgToCmmOmitIfPragmas, stgToCmmPlatform, stgToCmmThisModule)
 import GHC.StgToCmm.Closure (mkConLFInfo, mkLFReEntrant, mkLFStringLit, mkLFThunk)
 import GHC.StgToCmm.Layout (mkArgDescr)
@@ -143,7 +194,11 @@ recordBC ref val = atomicModifyIORef' ref (\xs -> (val : xs, ()))
 installBackpackCapture :: String -> BackpackCapture -> G.Ghc ()
 installBackpackCapture optArg store = do
   installNoAsmBkpHook
-  modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {stgToCmmHook = Just hook}})
+  modifySession (\e -> e {hsc_hooks = (hsc_hooks e)
+    { stgToCmmHook = Just hook
+    , tcForeignImportsHook = Just capiffiGatedForeignImports
+    , tcForeignExportsHook = Just capiffiGatedForeignExports
+    }})
   where
     hook cfg _ipm tycons _ccs binds = do
       let this = stgToCmmThisModule cfg
@@ -166,6 +221,31 @@ installBackpackCapture optArg store = do
               Right checked -> recordBC (bcHeld store) (key, checked)
       pure (if stgToCmmOmitIfPragmas cfg then mkNameEnv [] else stgLFInfosBkp (stgToCmmPlatform cfg) binds)
     lintText = lintMessage
+
+-- | Refuse any actual foreign import in a @CApiFFI@-enabled
+-- Backpack unit; delegate every other case (empty list, or the
+-- extension not actually enabled for this module) to pinned
+-- 'tcForeignImports'' unchanged. See
+-- Note [Backpack concrete no-foreign hooks].
+capiffiGatedForeignImports :: [LForeignDecl GhcRn] -> TcM ([Id], [LForeignDecl GhcTc], Bag GlobalRdrElt)
+capiffiGatedForeignImports decls = do
+  capi <- xoptM LangExt.CApiFFI
+  if capi && not (null decls)
+    then liftIO (throwIO (userError
+           "backpack capture: refuses foreign imports in CApiFFI-enabled concrete Backpack units"))
+    else tcForeignImports' decls
+
+-- | Refuse any actual foreign export in a @CApiFFI@-enabled
+-- Backpack unit; delegate every other case to pinned
+-- 'tcForeignExports'' unchanged. See
+-- Note [Backpack concrete no-foreign hooks].
+capiffiGatedForeignExports :: [LForeignDecl GhcRn] -> TcM (LHsBinds GhcTc, [LForeignDecl GhcTc], Bag GlobalRdrElt)
+capiffiGatedForeignExports decls = do
+  capi <- xoptM LangExt.CApiFFI
+  if capi && not (null decls)
+    then liftIO (throwIO (userError
+           "backpack capture: refuses foreign exports in CApiFFI-enabled concrete Backpack units"))
+    else tcForeignExports' decls
 
 -- | Record a capture failure, then abort elaboration by throwing
 -- the full sorted failure report. See Note [Backpack capture
