@@ -4701,6 +4701,9 @@ lowerCaseTail ctx env scrut binder ty alts res = do
           delta <- liftEither (wordLitValue "int" raw)
           let loc = LRtsFlags (offset + delta)
           lowerTail ctx (extendEnvBinders [(binder, loc)] env) body res
+      | repSpelling rep == "addr"
+      , Just fuse <- addrFuseShape env scrut binder alts ->
+          lowerAddrFuse ctx env fuse res
       | repSpelling rep == "addr" -> case alts of
           [MstgAlt MDefaultAlt [] body] ->
             lowerReadyRefCase ctx env scrut binder "addrCase" body res
@@ -4727,6 +4730,229 @@ lowerCaseTail ctx env scrut binder ty alts res = do
       | null litAlts -> lowerRefCase ctx env scrut binder dataAlts defBody res
       | otherwise -> refuseGen "literal alternative in reference case"
     MMultiAlt arity -> lowerMultiSingleTail ctx env scrut binder arity alts res
+
+-- Note [Fused plusAddr# byte access]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The pinned addr-scan-copy MSTG presents the adjacent pair
+--
+-- > case plusAddr# base i of p# ->
+-- >   case readWord8OffAddr# p# 0# void# of
+-- >     binder reps [word8], result reps [word8], (multi 1):
+-- >     (# w# #) via MkSolo# with one [word8] binder -> body
+--
+-- and its write twin
+--
+-- >   case writeWord8OffAddr# p# 0# v# void# of
+-- >     binder reps [], result reps [], (multi 0):
+-- >     (##) with no binders -> body
+--
+-- The state token is an argument only (the actual @void#@ variable);
+-- neither shape carries a physical state lane or binder. Through
+-- 'lowerReadyRefCase' plus 'lowerMultiSingleTail' the unfused pair
+-- materialises a one-use @Addr@ and returns through the @addrCase@
+-- continuation before the byte access. Both primops are
+-- nonallocating, neither suspends, yields, charges or enters user
+-- code, and there is no fuel or safe-point check between them: the
+-- continuation return is an artefact of the case lowering, not a
+-- semantic boundary. 'addrFuseShape' admits only that strict,
+-- nonescaping, unannotated adjacent shape (exact constructor, decl,
+-- case-binder and arm-binder reps per 'AddrFuseSpec'), and
+-- 'lowerAddrFuse' emits the existing checked RTS entries
+-- @Addr.readInt8OffPlus(JJ)B@ \/ @Addr.writeInt8OffPlus(JJB)V@ with
+-- the unfused extension\/narrowing (@i2l@\/@& 255@, @l2i@) verbatim,
+-- lowering the inner arm body inline in the current environment.
+-- The fused RTS entries run the same bounds\/owner refusals as the
+-- @plus@ \/ @readInt8Off@ (resp. @writeInt8Off@) sequence.
+--
+-- Validation mirrors the unfused inner multi case
+-- ('lowerMultiSingleTail'): the single data alternative, arity
+-- agreement, 'planBinderReps' logical reps, physical lanes via
+-- 'repLane', and the declaration-vs-physical check of
+-- @checkDeclResReps@ (void-filtered, 'repValid'-checked). The tuple
+-- table check (@checkTupleTable@) applies there only to inline
+-- constructor scrutinees (@checkConField@), not to this primop
+-- scrutinee, and is not duplicated here.
+--
+-- Admission is all-or-nothing: any deviation (tick or charge
+-- annotation, an annotated primop, a second or escaping use of the
+-- plus binder, a shadowed binder identity, a non-variable or
+-- RTS-flags base, wrong reps anywhere, a non-token state argument,
+-- or a wrong-width inner binder) returns 'Nothing' and the case
+-- lowers through the unfused path bit-for-bit, diagnostics
+-- included. The matcher never refuses on its own; it only ever
+-- declines to fuse, and it scans the body for binder uses only
+-- after every cheap shape check has passed.
+
+-- | Exact constructor for an unboxed-tuple arm binder shape.
+addrSoloCon :: MstgIdent
+addrSoloCon = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Types") "d" "MkSolo#" Nothing Nothing
+
+-- | Exact constructor for the empty unboxed-unit arm shape.
+addrUnitCon :: MstgIdent
+addrUnitCon = MstgIdent (Just "ghc-internal")
+  (Just "GHC.Internal.Types") "d" "(##)" Nothing Nothing
+
+-- | One fusible 8-bit consumer row: primop spelling, read?, the
+-- exact reps shared by the declaration, the case binder and the
+-- (void-filtered) physical result, the exact arm constructor, and
+-- the unfused word-extension ops after the byte load.
+data AddrFuseSpec = AddrFuseSpec
+  { afsRead :: Bool
+  , afsReps :: [String]
+  , afsCon :: MstgIdent
+  , afsPost :: [COp]
+  }
+
+addrFuseSpecs :: [(String, AddrFuseSpec)]
+addrFuseSpecs =
+  [ ("readWord8OffAddr#",
+      AddrFuseSpec True ["word8"] addrSoloCon [CI2L, CPushLong 255, CLAnd])
+  , ("readInt8OffAddr#",
+      AddrFuseSpec True ["int8"] addrSoloCon [CI2L])
+  , ("writeWord8OffAddr#",
+      AddrFuseSpec False [] addrUnitCon [])
+  , ("writeInt8OffAddr#",
+      AddrFuseSpec False [] addrUnitCon [])
+  ]
+
+-- | A matched fusion site (see Note [Fused plusAddr# byte access]).
+data AddrFuse = AddrFuse
+  { afBase :: MstgArg
+  , afDelta :: MstgArg
+  , afIdx :: MstgArg
+  , afVal :: Maybe MstgArg
+  , afSpec :: AddrFuseSpec
+  , afInnerBinder :: MstgBinder
+  , afBinders :: [MstgBinder]
+  , afLogical :: [String]
+  , afBody :: MstgExpr
+  }
+
+-- | Match the adjacent @plusAddr#@ -> 8-bit access shape, or decline
+-- ('Nothing': the caller falls back to the exact unfused lowering).
+addrFuseShape :: LEnv -> MstgExpr -> MstgBinder -> [MstgAlt]
+              -> Maybe AddrFuse
+addrFuseShape env scrut outerBinder alts = case (scrut, alts) of
+  (MOp (MPrimOp "plusAddr#") [base, delta] plusReps Nothing,
+   [MstgAlt MDefaultAlt [] body])
+    | map repSpelling plusReps == ["addr"]
+    , map repSpelling (binderReps outerBinder) == ["addr"]
+    , binderExported outerBinder == Nothing
+    , rtsFlagsOffset env base == Nothing
+    , isVarArg base
+    , Just fuse <- fuseInner base delta body
+    , binderUses (binderIdent outerBinder) body == 1
+    -> Just fuse
+  _ -> Nothing
+  where
+    isVarArg (MVarArg _) = True
+    isVarArg _ = False
+    -- 'freeVars' is occurrence-ordered with duplicates and respects
+    -- shadowing, so exactly one hit is exactly the carrier use.
+    -- Checked last: every cheaper shape guard has already passed.
+    binderUses ident expr =
+      length (filter (== locKey ident) (freeVars expr))
+    fuseInner base delta
+        (MCase (MOp (MPrimOp useName) useArgs useReps Nothing)
+               innerBinder (MMultiAlt arity)
+               [MstgAlt (MDataAlt con) binders innerBody])
+      | Just spec <- lookup useName addrFuseSpecs
+      , con == afsCon spec
+      , arity == toInteger (length binders)
+      , map (map repSpelling . binderReps) binders
+          == map (: []) (afsReps spec)
+      , all (\bd -> binderExported bd == Nothing) binders
+      , binderExported innerBinder == Nothing
+      , binderIdent outerBinder
+          `notElem` (binderIdent innerBinder : map binderIdent binders)
+      , binderIdent innerBinder `notElem` map binderIdent binders
+      , map repSpelling useReps == afsReps spec
+      , map repSpelling (binderReps innerBinder) == afsReps spec
+      , Just (idxArg, valArg, tokArg) <-
+          fuseUseArgs spec (binderIdent outerBinder) useArgs
+      , primStateToken env tokArg
+      , Right logical <- planBinderReps binders
+      , declOk spec logical useReps
+      = Just (AddrFuse base delta idxArg valArg spec
+                innerBinder binders logical innerBody)
+    fuseInner _ _ _ = Nothing
+    -- Mirror @checkDeclResReps@ in 'lowerMultiSingleTail': the
+    -- void-filtered declaration reps must be valid and equal the
+    -- void-filtered physical binder reps, with the read lane a
+    -- single word lane and the write lane empty.
+    declOk spec logical decl =
+      let phys = [r | r <- logical, not (isVoidRep r)]
+          declPhys = [r | r <- map repSpelling decl, not (isVoidRep r)]
+      in case (mapM repValid declPhys, mapM repLane phys) of
+           (Right _, Right lanes) ->
+             declPhys == phys && phys == afsReps spec
+               && ((afsRead spec && lanes == [WL])
+                     || (not (afsRead spec) && null lanes))
+           _ -> False
+    fuseUseArgs spec pid args = case (afsRead spec, args) of
+      (True, [MVarArg p, idxA, tokA]) | p == pid ->
+        Just (idxA, Nothing, tokA)
+      (False, [MVarArg p, idxA, valA, tokA]) | p == pid ->
+        Just (idxA, Just valA, tokA)
+      _ -> Nothing
+
+-- | Emit a matched fusion site: base and delta exactly as unfused
+-- @plusAddr#@ loads them, then the checked fused RTS entry with the
+-- index (and narrow value) in unfused order, then the inner arm
+-- body in the current environment. No continuation is installed:
+-- neither primop suspends, so no save\/restore, fuel check or stack
+-- transition is skipped (Note [Fused plusAddr# byte access]).
+lowerAddrFuse :: MCtx -> LEnv -> AddrFuse -> ResShape -> GenM [COp]
+lowerAddrFuse ctx env fuse res = do
+  baseOps <- fuseBaseOps ctx env (afBase fuse)
+  deltaOps <- lowerWArg ctx env (afDelta fuse)
+  idxOps <- lowerWArg ctx env (afIdx fuse)
+  case afVal fuse of
+    Nothing -> do
+      slot <- freshSlot SLong
+      bodyOps <- lowerTail ctx (fuseArmEnv fuse slot env) (afBody fuse) res
+      pure (baseOps ++ [CCheckCast "ghcjvm/rts/Addr"] ++ deltaOps
+        ++ idxOps
+        ++ [CInvokeVirtual "ghcjvm/rts/Addr" "readInt8OffPlus" "(JJ)B"]
+        ++ afsPost (afSpec fuse) ++ [CStoreLong slot] ++ bodyOps)
+    Just valArg -> do
+      valOps <- lowerWArg ctx env valArg
+      bodyOps <- lowerTail ctx (fuseArmEnv fuse 0 env) (afBody fuse) res
+      pure (baseOps ++ [CCheckCast "ghcjvm/rts/Addr"] ++ deltaOps
+        ++ idxOps ++ valOps ++ [CL2I]
+        ++ [CInvokeVirtual "ghcjvm/rts/Addr" "writeInt8OffPlus" "(JJB)V"]
+        ++ bodyOps)
+  where
+    -- Mirror the inner multi-case arm environment: case binder and
+    -- void binders erased, the single physical read binder on its
+    -- fresh long local (writes have no physical binder, slot unused).
+    fuseArmEnv f slot envA =
+      extendEnvBinders [(afInnerBinder f, LVoid)]
+        (extendEnvReps (voidBounds f ++ physBounds f slot) envA)
+    voidBounds f =
+      [(binderIdent bd, LVoid, r) | (bd, r) <- zip (afBinders f) (afLogical f)
+                                  , isVoidRep r]
+    physBounds f slot =
+      [(binderIdent bd, LWParam slot, r)
+        | (bd, r) <- zip (afBinders f) (afLogical f), not (isVoidRep r)]
+    -- The @plusAddr#@ base operand, mirroring 'lowerAddrMath''s
+    -- 'addrOperand' refusals verbatim (matcher already restricted
+    -- the base to a variable).
+    fuseBaseOps _ctx envA (MVarArg ident) =
+      case lookup (locKey ident) (leLocs envA) of
+        Just (LFun _) -> refuseGen
+          ("addr-math operand for plusAddr# is a closed function value ("
+            ++ closureCoverage ++ ")")
+        Just _ -> lowerRArg ctx envA (MVarArg ident)
+        Nothing -> case lookupStaticSlot ctx ident of
+          Just _ -> lowerRArg ctx envA (MVarArg ident)
+          Nothing -> refuseGen
+            ("addr-math operand for plusAddr# is unbound " ++ miName ident
+              ++ " (" ++ closureCoverage ++ ")")
+    fuseBaseOps _ _ _ = refuseGen
+      ("addr-math operand for plusAddr# must be a variable ("
+        ++ closureCoverage ++ ")")
 
 -- | Note [Four-result double decode primop]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

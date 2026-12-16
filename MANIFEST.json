@@ -14665,6 +14665,11 @@
       "sha256": "bebb810f586bf2eb94ca1249514f0f0104df3681853afb74de4a5affd4025dc7"
     },
     {
+      "path": "jvm/rts/test/ghcjvm/rts/AddrInt8OffPlusCheck.java",
+      "bytes": 15348,
+      "sha256": "69eac845498479d7dfc1092c0a378f9a2d987ee0e3a9e82b529551f0ec0b7779"
+    },
+    {
       "path": "jvm/rts/test/ghcjvm/rts/AddrManagedGuardCheck.java",
       "bytes": 5974,
       "sha256": "ad0697ec19244049bddaf9c7f017b141915983c82e5840ca3352fcce2016d1aa"
