@@ -371,11 +371,21 @@ public final class CafRegistry {
    * Initialization]).
    */
   public static void resetForTests() {
+    // W305: a reset must not leave the calling thread's link stage live:
+    // staged registrations stayed visible through get() after the cells
+    // map was dropped, so a "reset" registry still handed out staged
+    // cells and a later commit published them into the fresh map.
+    // Abort the calling thread's stage (remove-then-count, See Note
+    // [Staged-Link Fast Path]) before dropping the map.
+    abortLinkStageIfActive();
     RUNTIME.cells = null;
   }
 
   /** Replace the map (test plant for isolation; volatile store, see above). */
   void resetForTest() {
+    if (this == RUNTIME) {
+      abortLinkStageIfActive();
+    }
     cells = null;
   }
 }

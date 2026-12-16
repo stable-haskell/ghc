@@ -483,8 +483,15 @@ public final class Apply {
     if (need <= 0 || !drainGateOpen(f)) {
       return -1;
     }
+    int bad = checkPapApply(f, pap);
+    if (bad >= 0) {
+      return bad;
+    }
     int k = f.contiguousApplyFrameCount(need);
     if (k >= need) {
+      if (!drainedImageFits(f, pap, headKind, need)) {
+        return faultMalformedPap(f, pap);
+      }
       int st = Pap.enterFromStack(f, pap, headKind, headW, headR);
       // A negative status means the saturated image overflows the register
       // file: keep the legacy single-step fallback (unchanged behavior),
@@ -496,6 +503,43 @@ public final class Apply {
       return Abi.RETURN;
     }
     return -1;
+  }
+
+  /**
+   * Exact saturated-image proof for the drain arm (See Note [W305 Malformed
+   * Pap Saturation Guard]): walks the top {@code need} apply frames without
+   * mutating (the same top-down walk {@code Pap.enterFromStack} pops with:
+   * ref frames carry one ref lane, word frames one word lane, void/other
+   * marker frames none) and requires captures plus head plus frame lanes
+   * to land exactly on the resolved function's physical lane totals.
+   */
+  private static boolean drainedImageFits(Fiber f, Pap pap, int headKind, int need) {
+    Info eff = pap.resolvedFun();
+    int w = wordCountOf(pap) + (headKind == HEAD_WORD ? 1 : 0);
+    int r = refCountOf(pap) + (headKind == HEAD_REF ? 1 : 0);
+    Info refFrame = ApplyFrame.ref();
+    Info wordFrame = ApplyFrame.word();
+    int p = f.rsp;
+    Object[] stackR = f.rs;
+    for (int i = 0; i < need; i++) {
+      if (p < 1) {
+        return false;
+      }
+      Object top = stackR[p - 1];
+      if (top == refFrame) {
+        if (p < 2) {
+          return false;
+        }
+        r++;
+        p -= 2;
+      } else if (top == wordFrame) {
+        w++;
+        p -= 1;
+      } else {
+        p -= 1;
+      }
+    }
+    return w == eff.wordArgs && r == eff.refArgs;
   }
 
   /**
@@ -1683,7 +1727,8 @@ public final class Apply {
   /** Apply one word-lane argument to {@code target}. */
   public static int applyWord(Fiber f, Object target, long w) {
     if (target instanceof Pap pap) {
-      return pap.apply1W(f, w);
+      int bad = checkPapApply(f, pap);
+      return bad >= 0 ? bad : pap.apply1W(f, w);
     }
     return applyWordCold(f, target, w);
   }
@@ -1695,16 +1740,22 @@ public final class Apply {
       if (ind == null) {
         return enterThenApplyWord(f, thunk, w);
       }
-      return ind.apply1W(f, w);
+      int bad = checkPapApply(f, ind);
+      return bad >= 0 ? bad : ind.apply1W(f, w);
     }
     Pap pap = asPap(f, target);
-    return pap == null ? Abi.FAULT : pap.apply1W(f, w);
+    if (pap == null) {
+      return Abi.FAULT;
+    }
+    int bad = checkPapApply(f, pap);
+    return bad >= 0 ? bad : pap.apply1W(f, w);
   }
 
   /** Apply one reference-lane argument to {@code target}. */
   public static int applyRef(Fiber f, Object target, Object arg) {
     if (target instanceof Pap pap) {
-      return pap.apply1R(f, arg);
+      int bad = checkPapApply(f, pap);
+      return bad >= 0 ? bad : pap.apply1R(f, arg);
     }
     return applyRefCold(f, target, arg);
   }
@@ -1716,10 +1767,15 @@ public final class Apply {
       if (ind == null) {
         return enterThenApplyRef(f, thunk, arg);
       }
-      return ind.apply1R(f, arg);
+      int bad = checkPapApply(f, ind);
+      return bad >= 0 ? bad : ind.apply1R(f, arg);
     }
     Pap pap = asPap(f, target);
-    return pap == null ? Abi.FAULT : pap.apply1R(f, arg);
+    if (pap == null) {
+      return Abi.FAULT;
+    }
+    int bad = checkPapApply(f, pap);
+    return bad >= 0 ? bad : pap.apply1R(f, arg);
   }
 
   /**
@@ -1745,7 +1801,8 @@ public final class Apply {
     // the settled-Pap target dispatches straight to the flat saturating
     // arm with no Thunk test and no asPap re-test on the hot line.
     if (fn instanceof Pap pap) {
-      return pap.apply2RR(f, a0, a1);
+      int bad = checkPapApply(f, pap);
+      return bad >= 0 ? bad : pap.apply2RR(f, a0, a1);
     }
     return applyRRCold(f, fn, a0, a1);
   }
@@ -1768,7 +1825,8 @@ public final class Apply {
     if (pap == null) {
       return Abi.FAULT;
     }
-    return pap.apply2RR(f, a0, a1);
+    int bad = checkPapApply(f, pap);
+    return bad >= 0 ? bad : pap.apply2RR(f, a0, a1);
   }
 
   /**
@@ -1779,7 +1837,8 @@ public final class Apply {
   public static int applyRW(Fiber f, Object fn, Object a0, long a1) {
     // W287: Pap-first flattening (see applyRR).
     if (fn instanceof Pap pap) {
-      return pap.apply2RW(f, a0, a1);
+      int bad = checkPapApply(f, pap);
+      return bad >= 0 ? bad : pap.apply2RW(f, a0, a1);
     }
     return applyRWCold(f, fn, a0, a1);
   }
@@ -1802,7 +1861,8 @@ public final class Apply {
     if (pap == null) {
       return Abi.FAULT;
     }
-    return pap.apply2RW(f, a0, a1);
+    int bad = checkPapApply(f, pap);
+    return bad >= 0 ? bad : pap.apply2RW(f, a0, a1);
   }
 
   /**
@@ -1812,7 +1872,8 @@ public final class Apply {
   public static int applyWR(Fiber f, Object fn, long a0, Object a1) {
     // W287: Pap-first flattening (see applyRR).
     if (fn instanceof Pap pap) {
-      return pap.apply2WR(f, a0, a1);
+      int bad = checkPapApply(f, pap);
+      return bad >= 0 ? bad : pap.apply2WR(f, a0, a1);
     }
     return applyWRCold(f, fn, a0, a1);
   }
@@ -1835,7 +1896,8 @@ public final class Apply {
     if (pap == null) {
       return Abi.FAULT;
     }
-    return pap.apply2WR(f, a0, a1);
+    int bad = checkPapApply(f, pap);
+    return bad >= 0 ? bad : pap.apply2WR(f, a0, a1);
   }
 
   /**
@@ -1845,7 +1907,8 @@ public final class Apply {
   public static int applyWW(Fiber f, Object fn, long a0, long a1) {
     // W287: Pap-first flattening (see applyRR).
     if (fn instanceof Pap pap) {
-      return pap.apply2WW(f, a0, a1);
+      int bad = checkPapApply(f, pap);
+      return bad >= 0 ? bad : pap.apply2WW(f, a0, a1);
     }
     return applyWWCold(f, fn, a0, a1);
   }
@@ -1868,7 +1931,8 @@ public final class Apply {
     if (pap == null) {
       return Abi.FAULT;
     }
-    return pap.apply2WW(f, a0, a1);
+    int bad = checkPapApply(f, pap);
+    return bad >= 0 ? bad : pap.apply2WW(f, a0, a1);
   }
 
   // ------------------------------------------------- W28 typed fast-apply
@@ -2172,6 +2236,10 @@ public final class Apply {
    * copy so the hot entry stays under C2 {@code FreqInlineSize} (325 B).
    */
   private static int enterOrDrainVoid(Fiber f, Pap pap) {
+    int bad = checkPapApply(f, pap);
+    if (bad >= 0) {
+      return bad;
+    }
     if (pap.arityLeft == 1) {
       // See Note [B2 Single-Pass Saturation] in Pap: one tableswitch pair
       // and one upgrade per saturating step, lent to every probe below.
@@ -2240,6 +2308,18 @@ public final class Apply {
   }
 
   /**
+   * W305: fallback targets that may receive the marker-only void frame in
+   * {@link #applyRefVoid}/{@link #applyWordVoid} before the lane apply:
+   * thunks (entered by the lane apply) and formal>=1 FUNCTION infos
+   * (wrapped by it). Everything else faults in the plain lane apply with
+   * no frame pushed, matching {@link #asPap}'s acceptance set.
+   */
+  private static boolean isRefVoidFallbackTarget(Object target) {
+    return target instanceof Thunk
+        || (target instanceof Info info && info.kind == Abi.FUNCTION && info.formalArity >= 1);
+  }
+
+  /**
    * W32B-2a: apply a reference-lane argument plus a void actual to an
    * unknown function value (the {@code stg_ap_pv} analogue for a void
    * second actual). A {@link Pap} with exactly two formals left whose lane
@@ -2267,6 +2347,20 @@ public final class Apply {
       if (fn.arityLeft == 2 && fitsRefVoidShape(f, fn, info)) {
         return enterSaturatedRef(f, fn, arg);
       }
+    }
+    // W305: validate before the push. The void frame used to be pushed
+    // first, so a non-function or malformed-Pap target faulted inside
+    // applyRef with the marker frame leaked onto the explicit stack
+    // (depth +1 at FAULT). Invalid targets now take the plain applyRef
+    // arm, which faults with zero stack mutation; valid targets keep the
+    // identical push-then-apply protocol.
+    if (target instanceof Pap pap) {
+      int bad = checkPapApply(f, pap);
+      if (bad >= 0) {
+        return bad;
+      }
+    } else if (!isRefVoidFallbackTarget(target)) {
+      return applyRef(f, target, arg);
     }
     // W290: guarded fused push (see the ApStack arm of applyVoid).
     if (!f.tryPushContinuation(ApplyFrame.voidFrame())) {
@@ -2296,6 +2390,15 @@ public final class Apply {
       if (fn.arityLeft == 2 && fitsWordVoidShape(f, fn, info)) {
         return enterSaturatedWord(f, fn, arg);
       }
+    }
+    // W305: validate before the push (see applyRefVoid).
+    if (target instanceof Pap pap) {
+      int bad = checkPapApply(f, pap);
+      if (bad >= 0) {
+        return bad;
+      }
+    } else if (!isRefVoidFallbackTarget(target)) {
+      return applyWord(f, target, arg);
     }
     // W290: guarded fused push (see the ApStack arm of applyVoid).
     if (!f.tryPushContinuation(ApplyFrame.voidFrame())) {
@@ -2396,8 +2499,71 @@ public final class Apply {
     return f.fault("PAP apply returned unexpected ".concat(result.getClass().getName()));
   }
 
+  /*
+   * Note [W305 Malformed Pap Saturation Guard]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Pap constructors validate fun/arityLeft/reps-length but never the
+   * captured lane counts against the function's physical lanes, and the
+   * saturating enter paths install only the captured lanes (capacity
+   * check only, see the malformed-PAP discussion in CafEntryOps): a Pap
+   * capturing fewer lanes than its function declares silently mis-entered
+   * with stale/zeroed register lanes instead of faulting. Every generic
+   * apply entrypoint now proves the shape before delegating: captured
+   * lanes never exceed the resolved function's lanes and remaining lanes
+   * never exceed remaining formals (each formal consumes at most one
+   * lane; void formals consume none) — a shape no remaining-formal
+   * assignment can realize. Lane-kind fidelity of a saturating actual
+   * (e.g. a void supplied to a lane formal, the committed Wave9 vsat
+   * shape) stays the caller's contract and still enters; the drain arm
+   * additionally proves its assembled lane image lands exactly on the
+   * physical totals (drainedImageFits). Violations fault deterministically
+   * (faultMalformedPap)
+   * before any Pap extension, drain pop, or enter. The PIC fallbacks in
+   * ApplyBootstrap cache a shape only after a successful apply, so a
+   * malformed shape can never poison a direct-entry guard chain.
+   */
+
+  /** Shape proof of Note [W305 Malformed Pap Saturation Guard]; pure probe. */
+  static boolean papShapeOk(Pap pap) {
+    Info eff = pap.resolvedFun();
+    int cw = wordCountOf(pap);
+    int cr = refCountOf(pap);
+    if (cw > eff.wordArgs || cr > eff.refArgs) {
+      return false;
+    }
+    return (eff.wordArgs - cw) + (eff.refArgs - cr) <= pap.arityLeft;
+  }
+
+  /** Cold malformed-PAP fault (See Note [W305 Malformed Pap Saturation Guard]). */
+  private static int faultMalformedPap(Fiber f, Pap pap) {
+    Info eff = pap.resolvedFun();
+    f.fault(
+        "apply to malformed PAP: function "
+            .concat(eff.name)
+            .concat(" declares ")
+            .concat(String.valueOf(eff.wordArgs))
+            .concat(" word + ")
+            .concat(String.valueOf(eff.refArgs))
+            .concat(" ref lanes, PAP captured ")
+            .concat(String.valueOf(wordCountOf(pap)))
+            .concat(" word + ")
+            .concat(String.valueOf(refCountOf(pap)))
+            .concat(" ref with arityLeft ")
+            .concat(String.valueOf(pap.arityLeft)));
+    return Abi.FAULT;
+  }
+
+  /** -1 when the shape proof passes, else the malformed-PAP fault status. */
+  private static int checkPapApply(Fiber f, Pap pap) {
+    return papShapeOk(pap) ? -1 : faultMalformedPap(f, pap);
+  }
+
   private static Pap asPap(Fiber f, Object target) {
     if (target instanceof Pap pap) {
+      if (!papShapeOk(pap)) {
+        faultMalformedPap(f, pap);
+        return null;
+      }
       return pap;
     }
     if (target instanceof Info info && info.kind == Abi.FUNCTION) {

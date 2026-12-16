@@ -72,21 +72,25 @@ public final class ApplyFrame extends Code {
     // skipping one dispatch, one drain-gate check and one asPap. Every other
     // target (thunks, FUNCTION infos needing ofFunction, undersaturated
     // PAPs that may drain stacked frames) keeps the full Apply path.
+    // W305: the shortcut enters saturating Pap directly, so it must prove
+    // the same well-formed shape Apply now proves (See Note [W305 Malformed
+    // Pap Saturation Guard] in Apply); a malformed Pap falls through to
+    // the full Apply path, which faults it deterministically.
     if (isVoid) {
-      if (result instanceof Pap pap && pap.arityLeft == 1) {
+      if (result instanceof Pap pap && pap.arityLeft == 1 && Apply.papShapeOk(pap)) {
         return Pap.enterWithVoid(f, pap);
       }
       return Apply.applyVoid(f, result);
     }
     if (word) {
       long w = f.popW();
-      if (result instanceof Pap pap && pap.arityLeft == 1) {
+      if (result instanceof Pap pap && pap.arityLeft == 1 && Apply.papShapeOk(pap)) {
         return Pap.enterWithWord(f, pap, w);
       }
       return Apply.applyWord(f, result, w);
     }
     Object arg = f.popR();
-    if (result instanceof Pap pap && pap.arityLeft == 1) {
+    if (result instanceof Pap pap && pap.arityLeft == 1 && Apply.papShapeOk(pap)) {
       return Pap.enterWithRef(f, pap, arg);
     }
     return Apply.applyRef(f, result, arg);

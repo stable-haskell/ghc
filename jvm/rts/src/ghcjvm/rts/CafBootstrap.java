@@ -186,6 +186,23 @@ public final class CafBootstrap {
    */
   private static final Set<CafSite> PENDING_SEALS = ConcurrentHashMap.newKeySet();
 
+  /*
+   * Note [W305 Caf Key Unit Binding]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The registry key stays the legacy bare `module + "." + symbol` bytes
+   * the Linker registers, but the bootstrap receives the owning unit and
+   * previously discarded it: two units carrying the same bare module
+   * bootstrapped one key and silently sealed both sites to the first
+   * unit's cell (cross-unit CAF aliasing). Linker refuses exactly this
+   * ambiguity for linker-driven registration (exactCafKey); guest indy
+   * sites now refuse it too. The first non-empty unit to bootstrap a key
+   * binds it for the current reset generation ({@link #resetAll} clears
+   * the bindings with the unseal generation); a different non-empty unit
+   * for the same key is a BootstrapMethodError. An empty unit is
+   * unspecified and never binds or conflicts.
+   */
+  private static final ConcurrentHashMap<String, String> KEY_UNITS = new ConcurrentHashMap<>();
+
   /** Monotonic count of sealed sites (initial-linkage + slow-path seals). */
   private static final AtomicLong SEAL_COUNT = new AtomicLong();
 
@@ -281,6 +298,16 @@ public final class CafBootstrap {
     if (unit == null || module == null || symbol == null) {
       throw rejectBootstrapNull();
     }
+    // W305: bind the key to its first non-empty unit (See Note [W305 Caf
+    // Key Unit Binding]); a conflicting unit refuses before any site is
+    // registered or sealed.
+    if (!unit.isEmpty()) {
+      String key = slowKey(module, symbol);
+      String bound = KEY_UNITS.putIfAbsent(key, unit);
+      if (bound != null && !bound.equals(unit)) {
+        throw rejectUnitAlias(key, bound, unit);
+      }
+    }
     CafSite site = new CafSite(type, unit, module, symbol);
     register(site);
     // The key is concatenated once in the site, never rebuilt per miss.
@@ -300,6 +327,18 @@ public final class CafBootstrap {
   private static BootstrapMethodError rejectBootstrapType(MethodType type) {
     return new BootstrapMethodError(
         "CafBootstrap call-site type must be " + CALLSITE_TYPE + ", got " + type);
+  }
+
+  /** Cold cross-unit alias refusal (See Note [W305 Caf Key Unit Binding]). */
+  private static BootstrapMethodError rejectUnitAlias(String key, String bound, String unit) {
+    return new BootstrapMethodError(
+        "CafBootstrap: CAF "
+            + key
+            + " carries unit "
+            + unit
+            + " but the key is already bound to unit "
+            + bound
+            + "; refusing ambiguous unit-less CAF alias");
   }
 
   /** Cold bootstrap refusal builder: keeps {@link #bootstrap} compact. */
@@ -471,6 +510,10 @@ public final class CafBootstrap {
       MutableCallSite.syncAll(snapshot);
     }
     PENDING_SEALS.clear();
+    // W305: unit bindings are per-reset-generation (See Note [W305 Caf
+    // Key Unit Binding]); the re-initialized generation rebinds on its
+    // first bootstrap of each key.
+    KEY_UNITS.clear();
   }
 
   /**
