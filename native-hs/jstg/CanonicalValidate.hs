@@ -59,7 +59,8 @@ validateCanonicalDoc source = case preflight source of
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The preflight enforces four finite, fail-closed caps before the
 -- existing recursive parser sees input: at most 4194304 source
--- characters (text), 1048576 opens plus commas (fuel), 2048
+-- UTF-8 bytes (text; every char costs >=1 byte, so the older char
+-- count is subsumed), 1048576 opens plus commas (fuel), 2048
 -- simultaneously open containers (depth), and 131072 commas in any
 -- single container (width); see Note [Pixel JSTG bounds] in
 -- BoundedInput for the shared values. Exceeding any cap is refused
@@ -116,7 +117,7 @@ validateCanonicalDoc source = case preflight source of
 -- (see Note [W189 seam composer arity walk] in Composer).
 preflight :: String -> Either Verdict ()
 preflight source
-  | length (take 4194305 source) > 4194304 = Left (Uncovered "canonical text length bound exceeded")
+  | utf8BytesExceed 4194304 source = Left (Uncovered "canonical text length bound exceeded")
   | otherwise = scan 1048576 [] False 0 source
   where
     scan :: Int -> [(Char, Int)] -> Bool -> Int -> String -> Either Verdict ()
@@ -165,6 +166,24 @@ scalar char = let code = ord char in code < 0xd800 || code > 0xdfff && code <= 0
 
 asciiDigit :: Char -> Bool
 asciiDigit char = char >= '0' && char <= '9'
+
+-- | True when the UTF-8 encoding of the text exceeds the byte budget.
+-- The shared Pixel cap is a byte cap (see Note [Pixel JSTG bounds] in
+-- 'BoundedInput', whose reader counts bytes read from disk): counting
+-- characters here admitted up to 4x the byte budget in astral text.
+-- Each scalar costs its UTF-8 length (1-4 bytes); surrogates cost 3
+-- and are refused by the preflight scan regardless.
+utf8BytesExceed :: Int -> String -> Bool
+utf8BytesExceed _ [] = False
+utf8BytesExceed budget (c : cs)
+  | cost > budget = True
+  | otherwise = utf8BytesExceed (budget - cost) cs
+  where
+    code = ord c
+    cost | code < 0x80 = 1
+         | code < 0x800 = 2
+         | code < 0x10000 = 3
+         | otherwise = 4
 
 -- | The canonical text of a document tree, or the reason it has none
 -- (null, non-integer numbers, duplicate or unsorted keys, non-scalar
