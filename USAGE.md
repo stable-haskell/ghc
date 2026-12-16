@@ -222,6 +222,13 @@ The pinned manifest binds source files and library images by SHA-256.
 | --- | --- | --- |
 | `T23034_c.c`, `T23034.h` | `t_printf` | `int64,int32,int16,int8->void` |
 | `T22012_c.c` | `test` | `void->void` |
+| `PrimFFIInt8_c.c`, `PrimFFIInt16_c.c`, `PrimFFIInt32_c.c` | `add_all_int8`, `add_all_int16`, `add_all_int32` | Ten signed arguments and one signed result at the named width |
+| `PrimFFIWord8_c.c`, `PrimFFIWord16_c.c`, `PrimFFIWord32_c.c` | `add_all_word8`, `add_all_word16`, `add_all_word32` | Ten unsigned arguments and one unsigned result at the named width |
+
+The integer-result imports use safe `ccall`. The compiler checks each
+argument and the result against the manifest. The RTS parks the calling
+fiber while a worker calls the library through the JDK foreign function
+API. A negative signed result is ordinary return data.
 
 An unlisted C source, a hash mismatch or a missing index causes the
 adapter to refuse the request. It never compiles caller-provided C files
