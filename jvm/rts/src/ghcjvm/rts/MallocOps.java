@@ -8121,6 +8121,22 @@ public final class MallocOps {
   // char* the caller peeks immediately, so a static image suffices).
   private static final java.lang.foreign.MemorySegment RIP_FAIL_SPAWN =
       ripFailMessage("runInteractiveProcess: spawn failed");
+  // Bare failed-step name for the shared-spawn failure only: the Haskell
+  // caller composes its IOException location as "<fun>: <failed_doing>",
+  // so a missing program must read "exec" here (composed location
+  // "rawSystem: exec: ..."), never the prefixed RIP_FAIL_SPAWN sentence
+  // above. That sentence stays exact for the non-exec failures that
+  // share RIP_FAIL_SPAWN (empty argv, pipe creation, /dev/null open):
+  // none of them reached an exec attempt. Limitation: the shared spawn
+  // legs answer only handle+errno, so an invalid cwd (validateSpawn
+  // ENOENT/ENOTDIR, or a child addchdir failure reported as the
+  // posix_spawnp rc) is indistinguishable here from a missing program
+  // and also publishes "exec"; the pinned C contract labels those
+  // "chdir" (fork leg) / "posix_spawnp" (posix_spawn leg). errno is
+  // preserved exactly either way; separating the label needs a step
+  // discriminator from DirectoryAndProcessOps, outside this cell split.
+  private static final java.lang.foreign.MemorySegment RIP_FAIL_EXEC =
+      ripFailMessage("exec");
   private static final java.lang.foreign.MemorySegment RIP_FAIL_GROUP =
       ripFailMessage("runInteractiveProcess: child group/user unsupported");
   private static final java.lang.foreign.MemorySegment RIP_FAIL_ENV =
@@ -8370,7 +8386,7 @@ public final class MallocOps {
             internalFds);
       }
       if (handle == DirectoryAndProcessOps.INVALID_HANDLE) {
-        return ripFail(failedDoing, RIP_FAIL_SPAWN);
+        return ripFail(failedDoing, RIP_FAIL_EXEC);
       }
       for (int s = 0; s < 3; s++) {
         ripWriteInt32(args[6 + s], parentEnds[s]);

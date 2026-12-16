@@ -82,7 +82,23 @@ public final class PosixSpawnOps {
   private static final NativeSegment MSG_GROUP = message("runInteractiveProcess: child group/user unsupported");
   private static final NativeSegment MSG_FD = message("runInteractiveProcess: bad fd");
   private static final NativeSegment MSG_EMPTY = message("runInteractiveProcess: empty argv");
-  private static final NativeSegment MSG_SPAWN = message("runInteractiveProcess: spawn failed");
+  // Bare failed-step name for the shared-spawn failure only, per the C
+  // contract above: the Haskell caller composes its IOException
+  // location as "<fun>: <failed_doing>", so this cell carries the
+  // operation name only (as MSG_PIPE does), never a prefixed sentence,
+  // and a failed spawn of a missing program must read "exec" here so
+  // the composed location is "rawSystem: exec: ...". Every non-exec
+  // failure keeps its own exact cell above (MSG_EMPTY, MSG_PIPE, ...);
+  // no shared "spawn failed" sentence is published from this leg.
+  // Limitation: the shared spawn leg answers only handle+errno, so an
+  // invalid cwd (validateSpawn ENOENT/ENOTDIR, or a child addchdir
+  // failure reported as the posix_spawnp rc) is indistinguishable here
+  // from a missing program and also publishes "exec"; the pinned C
+  // contract labels those "chdir" (fork leg) / "posix_spawnp"
+  // (posix_spawn leg). errno is preserved exactly either way;
+  // separating the label needs a step discriminator from
+  // DirectoryAndProcessOps, outside this cell split.
+  private static final NativeSegment MSG_EXEC = message("exec");
   private static final NativeSegment MSG_PIPE = message("pipe");
 
   private static NativeSegment message(String text) {
@@ -222,7 +238,7 @@ public final class PosixSpawnOps {
           }
         }
         DeviceErrno.set(spawnErrno != 0 ? spawnErrno : DeviceErrno.EIO);
-        return fail(failedDoing, MSG_SPAWN, DeviceErrno.get());
+        return fail(failedDoing, MSG_EXEC, DeviceErrno.get());
       }
       if (handle <= 0L || handle > Integer.MAX_VALUE) {
         throw refused("runInteractiveProcess spawn handle out of int32 lane: " + handle);

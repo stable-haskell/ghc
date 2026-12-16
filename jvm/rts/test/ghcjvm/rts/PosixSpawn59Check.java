@@ -234,11 +234,46 @@ public final class PosixSpawn59Check {
       }
       check(f.spawn(-3L, -1L, -1L) == -1 && DeviceErrno.get() == 9, "bad fd refused EBADF");
     }
-    // Negative: missing program publishes ENOENT, no out cells written.
+    // Negative/regression: missing program publishes ENOENT, no out
+    // cells written, and failedDoing names the failed step bare
+    // ("exec") so the Haskell caller composes "rawSystem: exec: ...".
+    // Regression: this cell carried "runInteractiveProcess: spawn
+    // failed", composing a location no upstream caller produces.
     try (Fixture f = new Fixture("/nonexistent-prog-process59")) {
       check(f.spawn(-1L, -1L, -1L) == -1, "missing program refused");
       check(DeviceErrno.get() == 2, "ENOENT published, got " + DeviceErrno.get());
       check(f.failedPtr() != 0L && f.outFd(1) == -99, "failedDoing set, out untouched");
+      check(CStringOps.decodeCString(f.failedSeg.addr(0L).readAddrOff(0L))
+          .equals("exec"), "failedDoing names the exec step bare");
+    }
+    // Negative (non-exec): empty argv keeps its exact own failure,
+    // never the exec cell. Regression for the shared-cell shape: the
+    // bare "exec" label belongs only to the shared-spawn failure.
+    try (Fixture f = new Fixture()) {
+      check(f.spawn(-1L, -1L, -1L) == -1, "empty argv refused");
+      check(DeviceErrno.get() == 22, "empty argv EINVAL, got " + DeviceErrno.get());
+      check(f.failedPtr() != 0L && f.outFd(1) == -99, "empty argv failedDoing set, out untouched");
+      check(CStringOps.decodeCString(f.failedSeg.addr(0L).readAddrOff(0L))
+          .equals("runInteractiveProcess: empty argv"),
+          "empty argv keeps its exact failure, not exec");
+    }
+    // Negative (non-exec-specific): an invalid cwd refuses with its
+    // errno preserved, but the label is deliberately NOT pinned here.
+    // Limitation: the shared spawn leg answers only handle+errno, so
+    // a cwd ENOENT is indistinguishable from a missing-program ENOENT
+    // in this leg and publishes the same exec cell; the pinned C
+    // contract would say "chdir" (fork leg) or "posix_spawnp"
+    // (posix_spawn leg). Pinning "exec" here would enshrine the
+    // mislabel; pinning "chdir" would invent one. Refusal + ENOENT +
+    // nothing published is the exact shared contract available.
+    try (Fixture f = new Fixture("/bin/sh", "-c", "exit 0");
+         CString badCwd = new CString("/nonexistent-dir-process59")) {
+      int h = PosixSpawnOps.runInteractiveProcess(f.argv, badCwd.addr, Addr.nullAddr(),
+          -1L, -1L, -1L, f.outSeg.addr(0L), f.outSeg.addr(4L), f.outSeg.addr(8L),
+          Addr.nullAddr(), Addr.nullAddr(), 0L, f.failedSeg.addr(0L));
+      check(h == -1, "invalid cwd refused, got " + h);
+      check(DeviceErrno.get() == 2, "invalid cwd ENOENT preserved, got " + DeviceErrno.get());
+      check(f.failedPtr() != 0L && f.outFd(1) == -99, "invalid cwd failedDoing set, out untouched");
     }
     // Negative: malformed spans refuse loudly before any spawn.
     try (Fixture f = new Fixture("/bin/sh", "-c", "exit 0")) {
@@ -696,6 +731,21 @@ public final class PosixSpawn59Check {
   // explicit dup'd pipe stdio (fd 0/1), never a /bin/sh high-fd
   // redirection assumption.
 
+  // The legacy API writes an unregistered pointer word. Check that it
+  // names the expected static segment before reading that segment through
+  // its owner. A broken return value must never authorize a memory read.
+  private static String ripFailure(long pointer, String fieldName) {
+    try {
+      java.lang.reflect.Field field = MallocOps.class.getDeclaredField(fieldName);
+      field.setAccessible(true);
+      var message = (java.lang.foreign.MemorySegment) field.get(null);
+      check(pointer == message.address(), "failedDoing did not publish " + fieldName);
+      return message.getString(0L, StandardCharsets.UTF_8);
+    } catch (ReflectiveOperationException e) {
+      throw new AssertionError("missing failedDoing storage", e);
+    }
+  }
+
   private static long ripSpawn(Fixture f, long in, long out, long err, long flags) {
     Object ret = MallocOps.invokeForeign("runInteractiveProcess",
         "addr,addr,addr->int64",
@@ -756,9 +806,27 @@ public final class PosixSpawn59Check {
       long h = ripSpawn(f, -1L, -1L, -1L, 0L);
       check(h == DirectoryAndProcessOps.INVALID_HANDLE, "rip missing program refused, got " + h);
       check(f.failedPtr() != 0L && f.outFd(1) == -99, "rip failure failedDoing set, nothing published");
+      check(ripFailure(f.failedPtr(), "RIP_FAIL_EXEC")
+          .equals("exec"), "rip failedDoing names the exec step bare");
       java.util.Set<Integer> after = PosixFdTable.openRecordedFdsAtLeast3();
       check(after.equals(before),
           "rip failure leaked no parent pipe end: before=" + before + " after=" + after);
+    }
+    // Regression (failing-first on the shared-cell shape): empty argv
+    // never reached an exec attempt, so it keeps the exact
+    // pre-existing spawn-failure sentence instead of the bare "exec"
+    // that the shared RIP_FAIL_SPAWN cell published for it. The pipe
+    // and /dev/null-open failures share that same restored cell in
+    // MallocOps; they need fd exhaustion to trigger and are not
+    // forced here. errno is not pinned: this leg sets none on this
+    // path, exactly as before.
+    try (Fixture f = new Fixture()) {
+      long h = ripSpawn(f, -1L, -1L, -1L, 0L);
+      check(h == DirectoryAndProcessOps.INVALID_HANDLE, "rip empty argv refused, got " + h);
+      check(f.failedPtr() != 0L && f.outFd(1) == -99, "rip empty argv failedDoing set, nothing published");
+      check(ripFailure(f.failedPtr(), "RIP_FAIL_SPAWN")
+          .equals("runInteractiveProcess: spawn failed"),
+          "rip empty argv keeps its exact failure, not exec");
     }
   }
 }
