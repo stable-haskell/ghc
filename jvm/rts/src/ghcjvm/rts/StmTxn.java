@@ -4554,7 +4554,18 @@ public final class StmTxn {
   public static void cancelWatches(Fiber fiber) {
     clearWatchesOnWake(fiber);
     // Async cancel path: owner-side clear of the STM park (not a foreign wake).
-    if (fiber.blockedOn instanceof TVar) {
+    // W301: a watch-less empty-read-set retry park (see parkRetry) pins the
+    // StmRetryGroup itself in blockedOn and registers no stmWatchTokens, so
+    // clearWatchesOnWake above early-returns without ever cancelling its
+    // group: an async delivery (killThread / timeout throwTo) to such a
+    // parked fiber then left it BLOCKED on an OPEN group that no TVar commit
+    // can ever claim. Cancel the group and clear the park exactly like the
+    // TVar-pinned arm below (tryCancel is a no-op when a wake already
+    // claimed the group; the async raise still owns delivery).
+    if (fiber.blockedOn instanceof StmRetryGroup group) {
+      group.tryCancel();
+    }
+    if (fiber.blockedOn instanceof TVar || fiber.blockedOn instanceof StmRetryGroup) {
       fiber.blockedOn = null;
       fiber.waitToken = null;
       if (fiber.state == FiberState.BLOCKED) {
