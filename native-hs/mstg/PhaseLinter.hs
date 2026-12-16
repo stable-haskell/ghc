@@ -16,6 +16,7 @@ module PhaseLinter
   , stgFreeVars
   ) where
 
+import Data.List (isPrefixOf, isSuffixOf)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import PhaseIrs
@@ -327,8 +328,9 @@ lintStgExpr scope (STick _ e) = lintStgExpr scope e
 -- ------------------------------------------------------------ USTG
 
 -- | The 'unarise' post-condition: no binder, argument, or constructor
--- field may carry a multi-slot 'TupleRep', and no tuple tycon may
--- appear in any binder type.
+-- field may carry a 'TupleRep' of any arity (including the empty and
+-- single-slot forms, matching @unarise@'s @isSingleRep@ refusal), and
+-- no tuple tycon may appear in any binder type.
 --
 -- Unlike 'Core' (a closed module with explicit 'cmodExtIds') and
 -- 'Stg' (closure captures are declarations of every free variable),
@@ -352,7 +354,7 @@ lintUstgBind (UstgRec pairs) =
 lintUstgId :: UstgId -> [LintError]
 lintUstgId b =
   [ LintError "ustg" ("binder " ++ uidName b)
-      "multi-slot tuple rep on unarised binder"
+      "tuple rep on unarised binder"
   | isTupleRep (uidRep b) ]
   ++ [ LintError "ustg" ("binder " ++ uidName b)
          "tuple tycon in unarised binder type"
@@ -364,7 +366,7 @@ lintUstgRhs _ (UstgCon dc args) =
       "tuple datacon survives unarise"
   | isTupleTyConName (dcTyCon dc) ]
   ++ [ LintError "ustg" ("con " ++ dcName dc)
-         "multi-slot tuple rep in con arg"
+         "tuple rep in con arg"
      | any isTupleRep (map argRepOf args) ]
   ++ concatMap lintUstgArg args
   where
@@ -404,9 +406,7 @@ lintUstgAlt (UstgAlt _ bs e) =
   concatMap lintUstgId bs ++ lintUstgExpr e
 
 isTupleRep :: PrimRep -> Bool
-isTupleRep (TupleRep (_ : _ : _)) = True
-isTupleRep (TupleRep [_]) = False
-isTupleRep (TupleRep []) = False
+isTupleRep (TupleRep _) = True
 isTupleRep _ = False
 
 hasTupleTyCon :: CoreType -> Bool
@@ -418,7 +418,18 @@ hasTupleTyCon _ = False
 
 isTupleTyConName :: String -> Bool
 isTupleTyConName nm = nm `elem`
-  ["Tuple", "(# #)", "(#,)", "(#,#)", "(#,,#)", "Unit#", "Solo#"]
+    ["Tuple", "(# #)", "(#,)", "(#,#)", "(#,,#)", "Unit#", "Solo#"]
+  -- Any arity, by shape: unboxed tuple names are @(#...#)@ and boxed
+  -- tuple names are @(,,...,)@ (commas only between the brackets), so
+  -- arities past the enumerated spellings (e.g. @(#,,,#)@, @(,,)@)
+  -- cannot slip a surviving tuple past the seam on a corrupt datacon.
+  || isUnboxedTupleName nm || isBoxedTupleName nm
+  where
+    isUnboxedTupleName s =
+      length s >= 4 && "(#" `isPrefixOf` s && "#)" `isSuffixOf` s
+    isBoxedTupleName s =
+      length s >= 3 && "(," `isPrefixOf` s && ",)" `isSuffixOf` s
+        && all (== ',') (drop 2 (take (length s - 2) s))
 
 -- ------------------------------------------------------------ Cmm
 
