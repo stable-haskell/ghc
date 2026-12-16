@@ -4778,6 +4778,15 @@ def compile_arguments(argv: list[str],
                               else _diag_text)
         if _diag_text and cmdline_diag_out is not None:
             cmdline_diag_out['cmdline_diag'] = _diag_text
+    # Note [Explicit make progress on compile-only graphs]
+    # A real --make defaults to verbosity 1, including --make -c and
+    # --make -fno-code. The installed driver also synthesizes --make for
+    # a quiet one-shot -c, and needs -c on the typecheck route. Preserve
+    # the user's mode here while it is still distinct. Pinned GHC emits
+    # the actual graph progress. An explicit verbosity always wins.
+    if (production_lane and make_seen and (compile_only or fno_code_seen)
+            and _verbosity_level(_production_flag_positions(forwarded)) is None):
+        forwarded.insert(0, '-v1')
     if opt_seen:
         return forwarded
     if backpack_typecheck_lane and not backpack_lane and backpack_seen:
@@ -5691,10 +5700,9 @@ def _keep_make_progress(argv: list[str]) -> bool:
     if level is not None and level > 0:
         return True
     if '-c' in argv:
-        # W299: stock ghc --make -c emits no progress (the -c lane
-        # wins); the production door synthesizes --make ahead of a
-        # user -c, so the bare --make test kept [N of M] lines stock
-        # never prints on single-module compiles (Check02 extras).
+        # A bare -c gets a synthetic --make at the production door.
+        # Explicit make graphs carry a verbosity level by this point.
+        # See Note [Explicit make progress on compile-only graphs].
         return False
     return level != 0 and ('--make' in argv
                             or _is_production_backpack_typecheck(argv))
