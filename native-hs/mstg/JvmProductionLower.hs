@@ -11927,6 +11927,15 @@ lowerNoCldstop ctx env name args resReps
 -- are reference lanes (the Java specs pin the @read@\/@index@\/
 -- @new@ element positions to the lifted\/unlifted carrier), so a
 -- word result rep on those rows is malformed here, not a box.
+-- The @read@\/@index@ rows additionally admit @boxed@, the
+-- frontend spelling of @BoxedRep Nothing@: the levity-polymorphic
+-- element rep (@a_levpoly@ in the pinned primop spec; upstream
+-- rep-poly test T22291b) is one reference load of exactly the
+-- @HsArray.read@ shape, as in the @addrToAny#@ check elsewhere
+-- in this file. The
+-- carrier rows (@new@\/@unsafeFreeze@) do not admit it: their
+-- result is the array carrier, never a levity-polymorphic
+-- element. Numeric reps refuse on every row.
 
 -- Note [Boxed-array clone\\/freeze\\/thaw in the production tier]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -12203,13 +12212,13 @@ lowerStateArrays ctx env name args resReps
       _ -> refuseArity 3
   | name `elem` readNames = Just $ case args of
       [arrArg, idxArg, stArg] -> do
-        _ <- checkRefReps
+        _ <- checkElemReps
         _ <- checkState stArg
         emitRead arrArg idxArg
       _ -> refuseArity 3
   | name `elem` indexNames = Just $ case args of
       [arrArg, idxArg] -> do
-        _ <- checkRefReps
+        _ <- checkElemReps
         emitRead arrArg idxArg
       _ -> refuseArity 2
   | name `elem` writeNames = Just $ case args of
@@ -12265,6 +12274,14 @@ lowerStateArrays ctx env name args resReps
          ++ " result reps: want " ++ show want ++ ", saw " ++ show resReps))
     checkRefReps = case resReps of
       [rep] | rep `elem` ["lifted", "unlifted", "addr"] ->
+        liftEither (Right ())
+      _ -> checkReps ["<reference>"]
+    -- Element rows only ('readNames'\/'indexNames'): their result
+    -- is the levity-polymorphic element, whose unspecified-levity
+    -- boxed spelling is @boxed@ (see the note above). Carrier
+    -- rows keep 'checkRefReps' above.
+    checkElemReps = case resReps of
+      [rep] | rep `elem` ["lifted", "unlifted", "addr", "boxed"] ->
         liftEither (Right ())
       _ -> checkReps ["<reference>"]
     checkState stArg = liftEither

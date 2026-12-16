@@ -6,15 +6,23 @@
 -- * Regression: @newArray#@ (the bare primop inside
 --   @GHC.Internal.ArrayArray.newArrayArray#@) and its
 --   @readArray#@\/@writeArray#@\/@unsafeFreezeArray#@ stages were
---   refused as unsupported primops in production lowering.
+--   refused as unsupported primops in production lowering; the
+--   levity-polymorphic element rows (@indexArray#@\/@readArray#@
+--   at @boxed@, upstream T22291b) were refused on result reps.
 -- * Positive: @newArray#@\/@newSmallArray#@, @readArray#@,
 --   @indexArray#@, @writeArray#@, @unsafeFreezeArray#@,
---   @sizeofArray#@\/@sizeofMutableArray#@ and
---   @getSizeofSmallMutableArray#@ emit the exact RTS @HsArray@
---   call (@newFilled@\/@read@\/@write@\/@unsafeFreeze@\/@length@).
+--   @sizeofArray#@\/@sizeofMutableArray#@,
+--   @getSizeofSmallMutableArray#@ and @cloneArray#@ emit the
+--   exact RTS @HsArray@ call (@newFilled@\/@read@\/@write@\/
+--   @unsafeFreeze@\/@length@\/@freezeSlice@ respectively).
 -- * Negative: wrong arity, a non-token @State#@, a literal or
---   word-lane carrier, a word result rep on a reference row, and
---   an out-of-family primop (@cloneArray#@) refuse fail-closed.
+--   word-lane carrier, a word result rep on a reference row, a
+--   numeric or carrier-row @boxed@ result rep, a malformed
+--   @cloneArray#@ (wrong arity, word result rep), and an
+--   unknown primop outside every family refuse fail-closed.
+--   (@cloneArray#@ itself is admitted since the boxed-more
+--   slice rows landed, so it is no longer the out-of-family
+--   witness here.)
 --
 -- Run with make -f mk/goal0037-stage12.mk library-checks CHECKS=JvmProductionHeaparraysCheck
 module Main (main) where
@@ -103,6 +111,13 @@ main = do
     [MVarArg arrId, MVarArg iId, MVarArg sId] stdArgs) "read"
   expectCall "indexArray#" (mkMod "indexArray#" "lifted"
     [MVarArg arrId, MVarArg iId] [b "arr" ["unlifted"] 1, b "i" ["int"] 2]) "read"
+  -- (+) regression (T22291b): levity-polymorphic element @boxed@.
+  expectCall "indexArray#-boxed" (mkMod "indexArray#" "boxed"
+    [MVarArg arrId, MVarArg iId] [b "arr" ["unlifted"] 1, b "i" ["int"] 2]) "read"
+  expectCall "indexSmallArray#-boxed" (mkMod "indexSmallArray#" "boxed"
+    [MVarArg arrId, MVarArg iId] [b "arr" ["unlifted"] 1, b "i" ["int"] 2]) "read"
+  expectCall "readArray#-boxed" (mkMod "readArray#" "boxed"
+    [MVarArg arrId, MVarArg iId, MVarArg sId] stdArgs) "read"
   expectCall "unsafeFreezeArray#" (mkMod "unsafeFreezeArray#" "unlifted"
     [MVarArg arrId, MVarArg sId]
     [b "arr" ["unlifted"] 1, b "s" ["void"] 4]) "unsafeFreeze"
@@ -113,6 +128,12 @@ main = do
       [MVarArg arrId, MVarArg sId]
       [b "arr" ["unlifted"] 1, b "s" ["void"] 4]) "length"
   expectCall "writeArray#" (writeMod writeArgs) "write"
+  -- (+) regression: @cloneArray#@ is admitted (boxed-more slice
+  -- rows) and emits @HsArray.freezeSlice@, as
+  -- JvmProductionBoxedMoreBoxmore42Check requires; it was the
+  -- stale false out-of-family witness in this check.
+  expectCall "cloneArray#" (mkMod "cloneArray#" "unlifted"
+    [MVarArg arrId, MVarArg iId, MVarArg iId] stdArgs) "freezeSlice"
   -- (-) malformed in-family shapes refuse before any RTS call.
   expectLeft "read-arity" (mkMod "readArray#" "lifted"
     [MVarArg arrId, MVarArg iId] stdArgs) "arity"
@@ -126,9 +147,28 @@ main = do
     , b "s" ["void"] 4]) "word"
   expectLeft "new-word-reps" (mkMod "newArray#" "int"
     [MVarArg szId, MVarArg initId, MVarArg sId] newArgs) "result reps"
+  -- (-) element rows: numeric reps are not widened to a reference.
+  expectLeft "index-numeric-reps" (mkMod "indexArray#" "int"
+    [MVarArg arrId, MVarArg iId] [b "arr" ["unlifted"] 1, b "i" ["int"] 2]) "result reps"
+  expectLeft "read-numeric-reps" (mkMod "readArray#" "int"
+    [MVarArg arrId, MVarArg iId, MVarArg sId] stdArgs) "result reps"
+  -- (-) carrier rows: @boxed@ is an element rep, never a carrier rep.
+  expectLeft "new-boxed-carrier" (mkMod "newArray#" "boxed"
+    [MVarArg szId, MVarArg initId, MVarArg sId] newArgs) "result reps"
+  expectLeft "freeze-boxed-carrier" (mkMod "unsafeFreezeArray#" "boxed"
+    [MVarArg arrId, MVarArg sId]
+    [b "arr" ["unlifted"] 1, b "s" ["void"] 4]) "result reps"
   expectLeft "sizeof-arity" (mkMod "sizeofArray#" "int"
     [MVarArg arrId, MVarArg iId] stdArgs) "arity"
+  -- (-) malformed clone rows refuse before any RTS call: the
+  -- pure clone takes exactly [carrier, offset, n] and one
+  -- reference result rep.
+  expectLeft "clone-arity" (mkMod "cloneArray#" "unlifted"
+    [MVarArg arrId, MVarArg iId, MVarArg iId, MVarArg sId] stdArgs) "arity"
+  expectLeft "clone-word-reps" (mkMod "cloneArray#" "int"
+    [MVarArg arrId, MVarArg iId, MVarArg iId] stdArgs) "result reps"
   -- (-) out-of-family primop: helper returns Nothing, dispatcher refuses.
-  expectLeft "clone-outside-family" (mkMod "cloneArray#" "unlifted"
-    [MVarArg arrId, MVarArg iId, MVarArg iId] stdArgs) ""
+  expectLeft "unknown-outside-family" (mkMod "noSuchHeaparraysPrimop#"
+    "unlifted" [MVarArg arrId, MVarArg iId, MVarArg iId] stdArgs)
+    "unsupported"
   putStrLn "JvmProductionHeaparraysCheck: ok"
