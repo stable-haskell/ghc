@@ -36,7 +36,19 @@ public final class ReEnter extends Code implements ResumePoint {
 
   @Override
   public int run(int label, Fiber f) {
+    // W310: label 0 is the sole stage. Any other label is corrupt: fail
+    // closed instead of ENTERing whatever r[0] happens to hold through a
+    // stage this frame does not define (INV-STACK-002; the ContinueResume
+    // sibling precedent).
+    if (label != 0) {
+      return failBadLabel(f, label);
+    }
     return Abi.ENTER;
+  }
+
+  /** Cold bad-label refusal; outlined so the hot entry stays string-free. */
+  private static int failBadLabel(Fiber f, int label) {
+    return f.fault("re-enter invalid stage label " + label);
   }
 
   @Override

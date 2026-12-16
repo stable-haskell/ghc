@@ -642,8 +642,17 @@ public final class CatchFrame extends Code {
     if (f.activeThunkUpdateDepth != 0) {
       f.truncateCausalToRsp(f.committedR + base);
     }
+    long packed = 0;
     for (int i = 0; i < words; i++) {
-      f.popW(); // savedMask / packed word(lane): capture-time storage only
+      packed = f.popW(); // last pop is the packed word (pushed first)
+    }
+    // W310: folded nested mask (lazy geometries): no MaskFrame exists to
+    // restore the pre-catch mask on normal return either, so restore it
+    // from the packed word's low byte here, exactly like the bounced
+    // ExceptionFamily.popCatchNoExc leg. Plain savedMask words (COMPILED)
+    // never carry bit 30: one predictable branch.
+    if ((packed & NESTED_MASK_ACTIVE_BIT) != 0) {
+      f.mask = (int) packed & 0xFF;
     }
   }
 
@@ -737,7 +746,10 @@ public final class CatchFrame extends Code {
       f.popR(); // c1 capture (possibly null)
       f.popR(); // c0 capture (possibly null)
     }
-    f.popW(); // packed word: capture-time storage only, never the handler mask.
+    long packed = f.popW(); // packed word (see popFromReturnPoint W310 note)
+    if ((packed & NESTED_MASK_ACTIVE_BIT) != 0) {
+      f.mask = (int) packed & 0xFF;
+    }
     if (f.specialTop != 0) { // Wave 286-e12: empty side stack skips the call
       f.dropTopSpecialIf(COMPILED_LAZY_HANDLER);
     }
@@ -793,7 +805,10 @@ public final class CatchFrame extends Code {
     }
     f.popW(); // w1 lane: capture-time storage only, never the handler mask.
     f.popW(); // w0 lane: capture-time storage only, never the handler mask.
-    f.popW(); // packed word: capture-time storage only, never the handler mask.
+    long packed = f.popW(); // packed word (see popFromReturnPoint W310 note)
+    if ((packed & NESTED_MASK_ACTIVE_BIT) != 0) {
+      f.mask = (int) packed & 0xFF;
+    }
     if (f.specialTop != 0) { // Wave 286-e12: empty side stack skips the call
       f.dropTopSpecialIf(COMPILED_LAZY_WIDE);
     }

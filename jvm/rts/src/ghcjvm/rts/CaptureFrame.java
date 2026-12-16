@@ -32,8 +32,19 @@ public final class CaptureFrame extends Code {
 
   @Override
   public int run(int label, Fiber f) {
+    // W310: label 0 is the sole stage. Any other label is corrupt: fail
+    // closed before popR() can drop a live caller frame off the explicit
+    // stack (INV-STACK-002; the ContinueResume sibling precedent).
+    if (label != 0) {
+      return failBadLabel(f, label);
+    }
     f.popR();
     return Abi.RETURN;
+  }
+
+  /** Cold bad-label refusal; outlined so the hot entry stays string-free. */
+  private static int failBadLabel(Fiber f, int label) {
+    return f.fault("capture invalid stage label " + label);
   }
 
   @Override
