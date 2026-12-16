@@ -166,16 +166,28 @@ def report_gate_impact(
     have_interp = _need_bool("have_interp", have_interp)
     is_js_arch = _need_bool("is_js_arch", is_js_arch)
     ghc_dynamic = _need_bool("ghc_dynamic", ghc_dynamic)
+    if not isinstance(cases, list):
+        raise GateRefused(
+            "cases must be a list, got %s" % (type(cases).__name__,)
+        )
 
     moved: List[Dict[str, Any]] = []
     unmoved_expect_fail: List[str] = []
     unmoved_run: List[str] = []
     blocked: List[Dict[str, Any]] = []
 
+    seen_ids: set = set()
     for case in cases:
+        if not isinstance(case, dict):
+            raise GateRefused(
+                "every case must be an object, got %r" % (case,)
+            )
         test_id = case.get("id")
         if type(test_id) is not str or not test_id:
             raise GateRefused("every case needs a non-empty string 'id'")
+        if test_id in seen_ids:
+            raise GateRefused("duplicate case id %r" % (test_id,))
+        seen_ids.add(test_id)
         gates = _case_gates(case)
         raw = case.get("raw")
         if raw is not None and raw not in _VALID_RAW:

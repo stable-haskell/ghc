@@ -321,6 +321,22 @@ def validate_threads(raw: object) -> int:
     return raw
 
 
+def scrub_python_env(env: dict[str, str]) -> dict[str, str]:
+    """Drop every ``PYTHON*`` variable (any case) from the driver env.
+
+    The official ``runtests.py`` process is execve'd with this env, so
+    no ambient Python startup/module-injection variable may ride
+    along: scrubbing only the exact-case ``PYTHONPATH``/``PYTHONHOME``
+    left ``PYTHONSTARTUP``, ``PYTHONBREAKPOINT``, ``PYTHONINSPECT``
+    and case variants in force.  ``GHCRTS`` is deliberately *not*
+    scrubbed here: it is a semantic channel the target wrapper
+    refuses downstream (jar route) or the guest RTS consumes
+    (native route), never executed by this entry.
+    """
+    return {key: value for key, value in env.items()
+            if not key.upper().startswith('PYTHON')}
+
+
 def wrapper_channel_argv(use_wrapper: bool, python: Path, wrapper: Path) -> list[str]:
     """Driver argv fragment carrying the managed-target launcher, or [].
 
@@ -439,11 +455,9 @@ def plan_run(args: argparse.Namespace, environ: Mapping[str, str],
              '-e', 'config.timeout=120', '-e', 'config.cleanup=False',
              '--summary-file', str(work / 'summary.txt'), '--junit', str(work / 'junit.xml'),
              '--metrics-file', str(work / 'metrics.txt'), '--verbose', '3']
-    clean = wrapper.child_environment(environ)
     # Preserve semantic test channels (including GHCRTS for wrapper refusal),
     # while preventing Python startup/module injection into the official tool.
-    clean.pop('PYTHONPATH', None)
-    clean.pop('PYTHONHOME', None)
+    clean = scrub_python_env(wrapper.child_environment(environ))
     clean.update(HOME=str(work / 'home'), TMPDIR=str(work / 'tmp'))
     clean['GHC_JVM_TEST_COMPILER'] = str(target.compiler)
     clean['GHC_JVM_TEST_COMPILER_PROFILE'] = str(compiler_profile)

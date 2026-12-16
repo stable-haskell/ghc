@@ -372,16 +372,37 @@ _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 
 
 def parse_recorded_stamps(text: str) -> dict[str, str | None]:
-    """Extract recorded stamp digests (``None`` when a key is absent)."""
+    """Extract recorded stamp digests (``None`` when a key is absent).
+
+    A key stamped more than once with conflicting values is ambiguous
+    evidence and parses as absent (``None``): last-line-wins would let
+    a fresh trailing stamp hide a stale earlier one (INV-COMP-008).
+    Identical duplicates stay valid, so :func:`stamp_evidence_text`
+    (which rewrites every occurrence to the live digest) can repair
+    them.  A malformed line conflicts with any valid duplicate.
+    """
     recorded: dict[str, str | None] = {key: None for key in STAMP_KEYS}
+    poisoned: set[str] = set()
+    seen: set[str] = set()
     for line in text.splitlines():
         # Single pass: one tuple-startswith per key; a line can match at
         # most one key (keys share no prefix relation), so stop at first hit.
         for key in STAMP_KEYS:
             if line.startswith((key + ":", key + "=")):
+                if key in poisoned:
+                    break
                 value = line[len(key) + 1:].strip()
-                if len(value) == 64 and all(c in _HEX_DIGITS for c in value):
-                    recorded[key] = value.lower()
+                parsed = (
+                    value.lower()
+                    if len(value) == 64 and all(c in _HEX_DIGITS for c in value)
+                    else None
+                )
+                if key in seen and parsed != recorded[key]:
+                    recorded[key] = None
+                    poisoned.add(key)
+                elif parsed is not None:
+                    recorded[key] = parsed
+                seen.add(key)
                 break
     return recorded
 
@@ -515,6 +536,21 @@ def check(
             "recorded": recorded,
             "current": current,
             "diagnostic": f"compiler+RTS changed since stamping: {mismatched}",
+        }
+    if closure_dir is not None and not closure_dir.is_dir():
+        # An explicitly requested closure dir that is absent can never
+        # vouch for the evidence stamp: stale, never silently fresh.
+        return {
+            "status": STATUS_STALE,
+            "evidence": str(evidence_path),
+            "recorded": recorded,
+            "current": current,
+            "closure": str(closure_dir / CLOSURE_FILENAME),
+            "closure_recorded": {key: None for key in STAMP_KEYS},
+            "diagnostic": (
+                f"closure dir {closure_dir} does not exist; "
+                f"stamping/evidence alone cannot validate the closure"
+            ),
         }
     if closure_dir is not None and closure_dir.is_dir():
         closure_recorded = read_closure_stamps(closure_dir)
