@@ -67,12 +67,15 @@ import UnifiedCli (CompilerJob (..), UnifiedDriverPlan (..))
 --   executable name, the package name and the closure key of one
 --   'BundleMember' through 'interfaceHash' (the same 64-bit FNV-1a
 --   cache identity the closure keys use, Note [Unified driver closure
---   keys]). The per-leg digests are joined in leg order into one
+--   keys]). The four fields are joined with a NUL separator into ONE
 --   declaration before hashing (as the B13 manifest key does), because
---   'interfaceHash' sorts separate declarations: joining keeps leg order
---   and leg count in the binding. Renaming an executable, repointing a
---   package, or rebuilding a closure changes the digest; like the
---   closure keys, digests are cache identities, never integrity proofs.
+--   'interfaceHash' sorts separate declarations: passing the fields as
+--   separate declarations would make a field swap (executable name
+--   traded for package name) digest-identical, and joining keeps leg
+--   order and leg count in the binding. Renaming an executable,
+--   repointing a package, swapping fields, or rebuilding a closure
+--   changes the digest; like the closure keys, digests are cache
+--   identities, never integrity proofs.
 --
 -- * Convergence. 'convergeManifest' folds a manifest to its
 --   'BundleDigests' only when the bundle has at least two legs with
@@ -115,10 +118,12 @@ memberDigest :: BundleMember -> String
 memberDigest member =
   interfaceHash
     (MstgInput "bundle-member"
-      [ backendFlag (bmBackend member)
-      , bmExecutable member
-      , bmPackage member
-      , bmClosureKey member
+      [ intercalate "\0"
+          [ backendFlag (bmBackend member)
+          , bmExecutable member
+          , bmPackage member
+          , bmClosureKey member
+          ]
       ])
 
 -- | Fold a manifest to its digest binding: one digest per member in
@@ -171,12 +176,24 @@ convergeManifest manifest
   | null members = Left (digestDiag "digest: bundle has no legs")
   | length members < 2 = Left (digestDiag "digest: bundle has fewer than two legs")
   | length (nub backends) /= length members = Left (digestDiag "digest: bundle repeats a backend leg")
+  | any blankMember members = Left (digestDiag "digest: bundle member has empty field")
+  | any negativeMember members = Left (digestDiag "digest: bundle member has negative count")
+  | repeats bmExecutable = Left (digestDiag "digest: bundle repeats an executable name")
+  | repeats bmPackage = Left (digestDiag "digest: bundle repeats a package name")
+  | repeats bmClosureKey = Left (digestDiag "digest: bundle repeats a closure key")
   | otherwise = Right (digestManifest manifest)
   where
     members :: [BundleMember]
     members = bmMembers manifest
     backends :: [UnifiedBackend]
     backends = [bmBackend member | member <- members]
+    blankMember :: BundleMember -> Bool
+    blankMember member =
+      null (bmExecutable member) || null (bmPackage member) || null (bmClosureKey member)
+    negativeMember :: BundleMember -> Bool
+    negativeMember member = bmReused member < 0 || bmEmitted member < 0
+    repeats :: (BundleMember -> String) -> Bool
+    repeats field = length (nub (map field members)) /= length members
 
 -- | Argv entry: one argv per leg, built and assembled exactly like
 -- 'assembleBundleArgv', then converged. Total.

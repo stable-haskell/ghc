@@ -22,6 +22,8 @@ module DriverIncremental
   , driverIncrementalLegsSelfCheck
   ) where
 
+import Data.List (nub)
+
 import DriverClosure
   ( ClosureReceipt (..)
   , UnitKey (..)
@@ -226,6 +228,7 @@ planIncrementalLegs
 planIncrementalLegs plans prevs inputs deps boot
   | null plans = Left (asDriverDiag "cache" "cache: no legs to plan")
   | length plans /= length prevs = Left (asDriverDiag "cache" "cache: previous receipts do not match legs")
+  | length (nub plans) /= length plans = Left (asDriverDiag "cache" "cache: duplicate leg plan")
   | otherwise = fmap (LegsIncremental graph) (traverse leg (zip plans prevs))
   where
     graph :: [(String, String)]
