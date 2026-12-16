@@ -6,7 +6,9 @@ import java.util.AbstractSet;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.NoSuchElementException;
 import java.util.Set;
 
@@ -24,6 +26,7 @@ final class ManifestStorage {
   private final Map<String, String> strings = new HashMap<>();
 
   String share(String value) {
+    Objects.requireNonNull(value, "ManifestStorage.share: value must not be null");
     if (value.length() > 128) {
       return value;
     }
@@ -35,10 +38,14 @@ final class ManifestStorage {
   }
 
   Map<String, Object> freeze(Map<String, Object> fields) {
+    Objects.requireNonNull(fields, "ManifestStorage.freeze: fields must not be null");
     if (fields.isEmpty()) {
       return Map.of();
     }
-    return Collections.unmodifiableMap(fields.size() <= 16 ? new Row(fields) : fields);
+    // W304: copy on the wide path too — wrapping the caller's map would
+    // let later caller mutations leak into the supposedly frozen row.
+    return Collections.unmodifiableMap(
+        fields.size() <= 16 ? new Row(fields) : new LinkedHashMap<>(fields));
   }
 
   private static final class Row extends AbstractMap<String, Object> {
@@ -65,8 +72,14 @@ final class ManifestStorage {
 
     @Override
     public boolean containsKey(Object key) {
-      // Canonical JSTG JSON has no null value.
-      return get(key) != null;
+      // Presence, not get()!=null: a present null value (off-canonical
+      // input) must still answer true per the Map contract (W304).
+      for (int i = 0; i < pairs.length; i += 2) {
+        if (pairs[i].equals(key)) {
+          return true;
+        }
+      }
+      return false;
     }
 
     @Override
@@ -97,7 +110,9 @@ final class ManifestStorage {
               if (!hasNext()) {
                 throw new NoSuchElementException();
               }
-              var entry = Map.entry((String) pairs[i], pairs[i + 1]);
+              // SimpleEntry (not Map.entry): tolerates a null value so
+              // iteration/equals/toString never NPE off-canonical (W304).
+              var entry = new AbstractMap.SimpleEntry<>((String) pairs[i], pairs[i + 1]);
               i += 2;
               return entry;
             }

@@ -291,8 +291,18 @@ public final class CasHiddenLoader {
 
   /** Live candidate handle for {@code hashHex}, or null when collected/absent. */
   public DefinedScc candidate(String hashHex) {
+    if (hashHex == null) {
+      return null;
+    }
     WeakReference<DefinedScc> ref = candidates.get(hashHex);
-    return ref == null ? null : ref.get();
+    if (ref == null) {
+      return null;
+    }
+    DefinedScc live = ref.get();
+    if (live == null) {
+      candidates.remove(hashHex, ref);
+    }
+    return live;
   }
 
   /** Warm base handle for {@code hashHex}, or null when absent/evicted. */
@@ -303,9 +313,11 @@ public final class CasHiddenLoader {
   /** Number of live (non-collected) candidate entries. */
   public int liveCandidateCount() {
     int n = 0;
-    for (WeakReference<DefinedScc> ref : candidates.values()) {
-      if (ref.get() != null) {
+    for (var e : candidates.entrySet()) {
+      if (e.getValue().get() != null) {
         n++;
+      } else {
+        candidates.remove(e.getKey(), e.getValue());
       }
     }
     return n;
@@ -325,11 +337,15 @@ public final class CasHiddenLoader {
   public List<DefinedScc> linkBottomUp(
       Map<String, SccUnit> units, java.util.function.Function<String, CasClassData> classDataFor)
       throws Loader.Rejected {
+    Objects.requireNonNull(units, "CasHiddenLoader units must not be null");
     List<String> order = topoOrder(units);
     List<DefinedScc> out = new ArrayList<>(order.size());
     for (String key : order) {
       SccUnit unit = units.get(key);
       CasClassData data = classDataFor == null ? EMPTY_DATA : classDataFor.apply(key);
+      if (data == null) {
+        throw refuseNullClassData(key);
+      }
       out.add(defineScc(key, unit.internalName(), unit.modulePrefix(), unit.classBytes(), data,
           unit.keepWarm()));
     }
@@ -439,7 +455,10 @@ public final class CasHiddenLoader {
    */
   public static void checkAllocation(Fiber fiber, long startBytes, long limitBytes)
       throws EvalLimitException {
-    if (fiber == null || limitBytes < 0) {
+    if (limitBytes < 0) {
+      throw refuseNegativeAlloc(limitBytes);
+    }
+    if (fiber == null) {
       return;
     }
     long now;
@@ -462,7 +481,7 @@ public final class CasHiddenLoader {
     if (sandboxRoot == null) {
       throw refuseNoSandboxRoot();
     }
-    if (relative == null || Path.of(relative).isAbsolute()) {
+    if (relative == null || relative.isEmpty() || Path.of(relative).isAbsolute()) {
       throw refuseSandboxEscape(relative);
     }
     Path resolved = sandboxRoot.resolve(relative).normalize();
@@ -494,6 +513,17 @@ public final class CasHiddenLoader {
   /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
   private static IllegalStateException refuseAnchorBytes(java.io.IOException e) {
     return new IllegalStateException("CasAnchor.class bytes unreadable: " + e.getMessage(), e);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static IllegalArgumentException refuseNegativeAlloc(long limitBytes) {
+    return new IllegalArgumentException("allocLimitBytes must be >= 0: " + limitBytes);
+  }
+
+  /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */
+  private static IllegalStateException refuseNullClassData(String key) {
+    return new IllegalStateException(
+        "CasHiddenLoader: classDataFor returned null CasClassData for SCC " + key);
   }
 
   /** Cold refusal builder (See Note [B3 CasLoader Cold Outlining]). */

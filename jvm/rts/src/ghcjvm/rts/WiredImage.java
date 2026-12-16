@@ -1137,6 +1137,9 @@ public final class WiredImage {
     if (bytes == null) {
       throw new Linker.Refused("wired-image: missing bytes");
     }
+    if (bytes.length == 0) {
+      throw new Linker.Refused("wired-image: empty image (0 bytes)");
+    }
     try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
       long magic = in.readLong();
       if (magic != MAGIC) {
@@ -1296,9 +1299,11 @@ public final class WiredImage {
       modules.sort(null);
       return new Image(modules, rows, paths, fastPlan, foreignBit == 1, replayEpoch);
     } catch (EOFException e) {
-      throw new Linker.Refused("wired-image: truncated: " + e.getMessage());
+      throw new Linker.Refused(
+          "wired-image: truncated: " + (e.getMessage() == null ? "unexpected end of input" : e.getMessage()));
     } catch (IOException e) {
-      throw new Linker.Refused("wired-image: unreadable: " + e.getMessage());
+      throw new Linker.Refused(
+          "wired-image: unreadable: " + (e.getMessage() == null ? e.toString() : e.getMessage()));
     }
   }
 

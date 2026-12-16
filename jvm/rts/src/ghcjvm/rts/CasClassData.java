@@ -60,15 +60,34 @@ public final class CasClassData {
    */
   public CasClassData(
       Map<Integer, Info> infos, Map<Integer, Object> values, Map<Integer, MethodHandle> directs) {
-    this.infos = Map.copyOf(infos == null || infos.isEmpty() ? EMPTY_INFOS : sortedCopy(infos));
+    this.infos = Map.copyOf(infos == null || infos.isEmpty() ? EMPTY_INFOS : sortedCopy(infos, "infos"));
     this.values =
-        Map.copyOf(values == null || values.isEmpty() ? EMPTY_VALUES : sortedCopy(values));
+        Map.copyOf(values == null || values.isEmpty() ? EMPTY_VALUES : sortedCopy(values, "values"));
     this.directs =
-        Map.copyOf(directs == null || directs.isEmpty() ? EMPTY_DIRECTS : sortedCopy(directs));
+        Map.copyOf(directs == null || directs.isEmpty() ? EMPTY_DIRECTS : sortedCopy(directs, "directs"));
   }
 
-  /** Cold defensive sorted copy (See Note [B3 CasClassData Cold Outlining]). */
-  private static <V> TreeMap<Integer, V> sortedCopy(Map<Integer, V> m) {
+  /**
+   * Cold defensive sorted copy (See Note [B3 CasClassData Cold Outlining]).
+   * W304: refuses null keys/values and negative depSlots with diagnostics
+   * naming the offending table instead of an obscure Map.copyOf NPE — a
+   * negative slot could never resolve (the bootstraps refuse it), and a
+   * null value would look exactly like an absent slot downstream.
+   */
+  private static <V> TreeMap<Integer, V> sortedCopy(Map<Integer, V> m, String table) {
+    for (Map.Entry<Integer, V> e : m.entrySet()) {
+      if (e.getKey() == null) {
+        throw new IllegalArgumentException("CasClassData " + table + ": null depSlot key");
+      }
+      if (e.getKey() < 0) {
+        throw new IllegalArgumentException(
+            "CasClassData " + table + ": negative depSlot " + e.getKey());
+      }
+      if (e.getValue() == null) {
+        throw new IllegalArgumentException(
+            "CasClassData " + table + ": null value at depSlot " + e.getKey());
+      }
+    }
     return new TreeMap<>(m);
   }
 

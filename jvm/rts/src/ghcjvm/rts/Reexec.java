@@ -456,7 +456,10 @@ public final class Reexec {
     } catch (RuntimeException e) {
       inputArgs = null;
     }
-    computed = inputArgs == null ? List.of() : inputArgs;
+    // W304: defensive immutable copy — the cached list is shared with
+    // every caller in this image, so the MXBean's list must not alias it.
+    computed = inputArgs == null ? List.of()
+        : Collections.unmodifiableList(new ArrayList<>(inputArgs));
     vmInputArgumentsCache = computed;
     return computed;
   }
@@ -615,6 +618,26 @@ public final class Reexec {
       String javaBin, Path selfJar, List<String> args,
       List<String> resourceFlags, String tracePath, String javaTmpDir, String userHome,
       Long allocLimitGrace, Integer stackLimit) {
+    // W304: refuse nulls and NUL-bearing words loudly. A NUL in any argv
+    // element would silently truncate its C string at execv time, so the
+    // child would run with a forged/shortened flag instead of refusing.
+    if (javaBin == null || javaBin.isEmpty()) {
+      throw new IllegalStateException("REFUSED: Reexec execArgv javaBin must not be null or empty");
+    }
+    Objects.requireNonNull(selfJar, "REFUSED: Reexec execArgv selfJar must not be null");
+    Objects.requireNonNull(args, "REFUSED: Reexec execArgv args must not be null");
+    Objects.requireNonNull(resourceFlags, "REFUSED: Reexec execArgv resourceFlags must not be null");
+    requireNoNul("javaBin", javaBin);
+    requireNoNul("selfJar", selfJar.toAbsolutePath().toString());
+    requireNoNul("tracePath", tracePath);
+    requireNoNul("javaTmpDir", javaTmpDir);
+    requireNoNul("userHome", userHome);
+    for (String arg : args) {
+      if (arg == null) {
+        throw new IllegalStateException("REFUSED: Reexec execArgv args contains a null element");
+      }
+      requireNoNul("arg", arg);
+    }
     List<String> argv = new ArrayList<>(9 + resourceFlags.size() + args.size());
     argv.add(javaBin);
     argv.add("-Xrs");
@@ -1267,6 +1290,14 @@ public final class Reexec {
       int errno = state.get(ValueLayout.JAVA_INT, execCaptureErrnoOff);
       throw new IllegalStateException(
           "REFUSED: Reexec execv returned rc=" + rc + " errno=" + errno + "; argv=" + argv);
+    }
+  }
+
+  /** W304 cold refusal: an argv word containing NUL would truncate at execv. */
+  private static void requireNoNul(String what, String value) {
+    if (value != null && value.indexOf('\0') >= 0) {
+      throw new IllegalStateException(
+          "REFUSED: Reexec execArgv " + what + " contains a NUL character: " + value);
     }
   }
 
