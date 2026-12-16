@@ -29,14 +29,22 @@ package ghcjvm.rts;
  *
  * <p>The {@code -1} distinction is exactly the C one the pinned
  * {@code throwErrno*IfMinus1} callers consume: a {@code -1L} result
- * publishes the captured errno to {@link DeviceErrno} (EINVAL when
- * the capture is empty; EINTR on a Java interrupt, flag restored)
- * and rides back as {@code -1L}; any other result (every limit value
- * is {@code >= 0}) rides back verbatim with the errno cell preserved,
- * exactly like C, so a success never masquerades as an error and an
- * error is never read as a limit value. No setters exist in this
- * class, and no raw pointer crosses the seam beyond the bounded
- * slice below.
+ * publishes the captured errno to {@link DeviceErrno} verbatim
+ * (EINTR on a Java interrupt, flag restored) and rides back as
+ * {@code -1L}; any other result (every limit value is {@code >= 0})
+ * rides back verbatim with the errno cell preserved, exactly like
+ * C, so a success never masquerades as an error and an error is
+ * never read as a limit value. The indeterminate case (POSIX:
+ * {@code -1} with errno still 0 after the caller clears it) is
+ * preserved as such: {@link #zeroThreadErrno} writes 0 through
+ * libc's errno location ({@code __error} on Darwin,
+ * {@code __errno_location} on Linux) before each downcall because
+ * the FFM capture copies the <em>calling thread's</em> errno after
+ * the call, so without clearing a stale errno could turn an
+ * indeterminate {@code -1} into a fabricated EINVAL (the previous
+ * empty-capture EINVAL placeholder did exactly that). No setters
+ * exist in this class, and no raw pointer crosses the seam beyond
+ * the bounded slice below.
  *
  * <p>The path argument rides the bounded native-memory discipline of
  * {@code PosixFdOps.pathSlice} (replicated here so this family owns
@@ -152,6 +160,81 @@ public final class PosixPathConfigOps {
     }
   }
 
+  /** Errno-location handle ({@code __error} / {@code __errno_location}); null until bound. */
+  private static volatile java.lang.invoke.MethodHandle errnoLocationHandle;
+  private static volatile boolean errnoLocationTried;
+
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle errnoLocationOp(String facade) {
+    java.lang.invoke.MethodHandle h = errnoLocationHandle;
+    if (h == null && !errnoLocationTried) {
+      synchronized (PosixPathConfigOps.class) {
+        if (!errnoLocationTried) {
+          h = bindErrnoLocation();
+          errnoLocationHandle = h;
+          errnoLocationTried = true;
+        }
+      }
+      h = errnoLocationHandle;
+    }
+    if (h == null) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPathConfigOps." + facade + " has no errno-location binding"
+              + " (__error/__errno_location) to clear thread errno before the ambiguous -1 call");
+    }
+    return h;
+  }
+
+  /** First allowlisted candidate providing an errno-location symbol wins; null when unbound. */
+  @SuppressWarnings("restricted")
+  private static java.lang.invoke.MethodHandle bindErrnoLocation() {
+    java.lang.foreign.FunctionDescriptor desc =
+        java.lang.foreign.FunctionDescriptor.of(java.lang.foreign.ValueLayout.ADDRESS);
+    for (String candidate : PosixLibcLookup.candidates()) {
+      java.lang.foreign.SymbolLookup lookup;
+      try {
+        lookup = java.lang.foreign.SymbolLookup.libraryLookup(
+            candidate, java.lang.foreign.Arena.global());
+      } catch (RuntimeException e) {
+        continue;
+      }
+      for (String symbol : new String[] {"__error", "__errno_location"}) {
+        var found = lookup.find(symbol);
+        if (found.isPresent()) {
+          try {
+            return java.lang.foreign.Linker.nativeLinker().downcallHandle(found.get(), desc);
+          } catch (RuntimeException e) {
+            return null;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The C idiom {@code errno = 0;} for the calling thread (see the
+   * class Note). Package seam for checks.
+   */
+  @SuppressWarnings("restricted")
+  static void zeroThreadErrno(String facade) {
+    java.lang.invoke.MethodHandle h = errnoLocationOp(facade);
+    try {
+      java.lang.foreign.MemorySegment p =
+          ((java.lang.foreign.MemorySegment) h.invokeExact()).reinterpret(4L);
+      p.set(java.lang.foreign.ValueLayout.JAVA_INT, 0L, 0);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(
+          "REFUSED: PosixPathConfigOps." + facade + " interrupted clearing thread errno", e);
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixPathConfigOps." + facade + " thread errno clear failed: " + e, e);
+    }
+  }
+
   private static java.lang.invoke.MethodHandle configOp(int index, String facade) {
     java.lang.invoke.MethodHandle h = configHandles()[index];
     if (h == null) {
@@ -221,11 +304,16 @@ public final class PosixPathConfigOps {
     return mem.asSlice(offset, len + 1);
   }
 
-  /** The {@code -1} errno distinction shared by both legs (see the Note). */
+  /**
+   * The {@code -1} errno distinction shared by both legs (see the
+   * Note): publish the captured errno verbatim, including 0 for
+   * the indeterminate case (the thread errno was cleared before
+   * the call, so a captured 0 means the kernel set no errno).
+   */
   private static long checkedResult(long rc, java.lang.foreign.MemorySegment state) {
     if (rc == -1L) {
       int captured = state.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
-      DeviceErrno.set(captured != 0 ? captured : DeviceErrno.EINVAL);
+      DeviceErrno.set(captured);
       return -1L;
     }
     return rc;
@@ -236,13 +324,14 @@ public final class PosixPathConfigOps {
    * NUL-terminated path slice and the {@code _PC_*} {@code name} ride
    * verbatim (any int32 value is the kernel's to judge). Success
    * rides back verbatim with the errno cell preserved; {@code -1}
-   * publishes the captured errno (EINVAL when empty; EINTR on a Java
-   * interrupt, flag restored) and rides back as {@code -1}, exactly
-   * how C callers disambiguate pathconf errors.
+   * publishes the captured errno verbatim (0 = indeterminate; EINTR
+   * on a Java interrupt, flag restored) and rides back as {@code -1},
+   * exactly how C callers disambiguate pathconf errors.
    */
   @SuppressWarnings("restricted")
   public static long pathconf(Addr path, int name) {
     java.lang.foreign.MemorySegment cPath = pathSlice(path, "pathconf");
+    zeroThreadErrno("pathconf");
     try (var arena = java.lang.foreign.Arena.ofConfined()) {
       java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
       long rc = (long) configOp(ID_PATHCONF, "pathconf").invokeExact(state, cPath, name);
@@ -263,13 +352,14 @@ public final class PosixPathConfigOps {
    * {@code long fpathconf(int fd, int name)}: both int32 arguments
    * ride verbatim (any fd and any {@code _PC_*} name are the kernel's
    * to judge). Success rides back verbatim with the errno cell
-   * preserved; {@code -1} publishes the captured errno (EINVAL when
-   * empty; EINTR on a Java interrupt, flag restored) and rides back
-   * as {@code -1}, exactly how C callers disambiguate fpathconf
-   * errors.
+   * preserved; {@code -1} publishes the captured errno verbatim
+   * (0 = indeterminate; EINTR on a Java interrupt, flag restored)
+   * and rides back as {@code -1}, exactly how C callers disambiguate
+   * fpathconf errors.
    */
   @SuppressWarnings("restricted")
   public static long fpathconf(int fd, int name) {
+    zeroThreadErrno("fpathconf");
     try (var arena = java.lang.foreign.Arena.ofConfined()) {
       java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
       long rc = (long) configOp(ID_FPATHCONF, "fpathconf").invokeExact(state, fd, name);
