@@ -16,15 +16,22 @@ public final class ForkOps {
   }
 
   /**
-   * Spawn an unbound, capability-locked child on the CPU residue. The base
-   * contract interprets the capability modulo the capability count with
-   * Haskell {@code mod} (floor) semantics, so negative and oversized
-   * indices land on the same capability native GHC selects;
-   * {@code remainderUnsigned} would send negative indices elsewhere.
+   * Spawn an unbound, capability-locked child on the CPU residue. Native
+   * {@code scheduleThreadOn} takes the capability as a {@code StgWord} and
+   * reduces it with unsigned {@code cpu %= enabled_capabilities}
+   * (rts/Schedule.c), so the {@code Int#} bit pattern is reinterpreted
+   * unsigned: negative indices land by their two's-complement value
+   * ({@code -1} maps to cap 0 when there are 3 caps), exactly as native
+   * GHC selects. Signed {@code floorMod} would send negative indices to
+   * a different capability than native.
    */
   public static ThreadId forkOn(Fiber parent, long cpu, Object action) {
     Scheduler scheduler = ownedScheduler(parent);
-    int cap = Math.floorMod(cpu, scheduler.caps.size());
+    int caps = scheduler.caps.size();
+    if (caps == 0) {
+      throw refuseNoCaps();
+    }
+    int cap = (int) Long.remainderUnsigned(cpu, caps);
     return spawn(scheduler, parent, action, cap, true);
   }
 
@@ -77,6 +84,11 @@ public final class ForkOps {
   /** Cold refusal builder (see Note [B3 RTS Concurrency Sched Inline Budget]). */
   private static IllegalArgumentException refuseNotOwned() {
     return new IllegalArgumentException("fork: parent not owned by scheduler");
+  }
+
+  /** Cold refusal builder (see Note [B3 RTS Concurrency Sched Inline Budget]). */
+  private static IllegalArgumentException refuseNoCaps() {
+    return new IllegalArgumentException("forkOn: scheduler has no capabilities");
   }
 
   /** Cold refusal builder (see Note [B3 RTS Concurrency Sched Inline Budget]). */

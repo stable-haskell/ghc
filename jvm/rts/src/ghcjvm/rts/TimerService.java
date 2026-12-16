@@ -167,13 +167,22 @@ public final class TimerService {
 
   private final Mode mode;
   private final List<String> trace;
-  /** Deadline queue; guarded by {@link RtsLock#LOCK}. */
-  private final PriorityQueue<Handle> q =
-      new PriorityQueue<>(
-          (a, b) -> {
-            int c = Long.compare(a.deadline, b.deadline);
-            return c != 0 ? c : Long.compare(a.deadlineNanos, b.deadlineNanos);
-          });
+  /**
+   * Deadline queue; guarded by {@link RtsLock#LOCK}.
+   *
+   * <p>Note [REAL queue order is the nano deadline]: REAL due-ness compares
+   * {@link Handle#deadlineNanos}, so the REAL queue must order by it first.
+   * Ordering by the ceiled ms projection first strands an early-nanos
+   * handle behind a later-nanos handle whose truncated-ms deadline is
+   * smaller (armed just before a ms boundary with a sub-ms tail vs armed
+   * just after it): {@link #fireDue} polls only from the head, and
+   * {@link #hasDueFast} probes only the head's nanos, so the early handle
+   * fires up to ~1ms late. VIRTUAL mode has no nano clock, so it keeps
+   * the ms deadline first; the id tiebreak makes both orders total. The
+   * queue is built in the constructor (after {@link #mode} is assigned)
+   * because the comparator reads the blank-final mode.
+   */
+  private final PriorityQueue<Handle> q;
   /**
    * Explicitly traced service state: live waits plus selected-but-unapplied
    * completions (fired wakes, public-cancel wakes, posted closes). Guarded by
@@ -273,6 +282,26 @@ public final class TimerService {
   public TimerService(Mode mode, List<String> trace) {
     this.mode = mode;
     this.trace = trace;
+    // See Note [REAL queue order is the nano deadline] on the queue field.
+    this.q =
+        new PriorityQueue<>(
+            (a, b) -> {
+              int c;
+              if (mode == Mode.REAL) {
+                c = Long.compare(a.deadlineNanos, b.deadlineNanos);
+                if (c != 0) {
+                  return c;
+                }
+                c = Long.compare(a.deadline, b.deadline);
+              } else {
+                c = Long.compare(a.deadline, b.deadline);
+                if (c != 0) {
+                  return c;
+                }
+                c = Long.compare(a.deadlineNanos, b.deadlineNanos);
+              }
+              return c != 0 ? c : Long.compare(a.id, b.id);
+            });
   }
 
   public long now() {
