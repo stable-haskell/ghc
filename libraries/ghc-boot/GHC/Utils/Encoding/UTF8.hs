@@ -81,12 +81,13 @@ import System.IO.Unsafe (unsafePerformIO)
 #endif
 
 #if defined(__MHS__)
--- Standard UTF-8.  GHC's own codec is Modified UTF-8 (NUL is C0 80).
--- Bootstrap sources do not contain NUL, so the two agree on the strings
--- stage1 reads and writes.
+-- Modified UTF-8 matching GHC.Internal.Encoding.UTF8 (NUL is encoded as
+-- C0 80 so embedded NULs in string literals like "\0ghcpkg\0" are not
+-- truncated by unpackCStringUtf8#).
 
 encodeChar :: Char -> [Word8]
 encodeChar c
+  | n == 0     = [0xC0, 0x80]
   | n <= 0x7F  = [fromIntegral n]
   | n <= 0x7FF = [b 0xC0 6, cont 0]
   | n <= 0xFFFF = [b 0xE0 12, cont 6, cont 0]
@@ -105,10 +106,10 @@ utf8EncodeShortByteString = toShort . utf8EncodeByteString
 utf8EncodedLength :: String -> Int
 utf8EncodedLength = BS.length . utf8EncodeByteString
 
--- Decode one UTF-8 character from a list of bytes, matching
--- GHC.Internal.Encoding.UTF8.utf8DecodeChar# (invalid/truncated sequences
--- return '\0' and consume only the valid prefix bytes, never overshooting
--- a trailing NUL sentinel).
+-- Decode one Modified UTF-8 character from a list of bytes (accepting C0 80
+-- for NUL; invalid/truncated sequences return '\0' and consume only the valid
+-- prefix bytes so a trailing NUL sentinel is never overshot; 4-byte leads are
+-- clamped to <= 0xF4 and <= 0x10FFFF so MicroHs Data.Char.chr never panics).
 decodeCharBytes :: [Word8] -> (Char, Int)
 decodeCharBytes [] = ('\0', 0)
 decodeCharBytes (w0:rest)
@@ -156,7 +157,8 @@ utf8CountCharsShortByteString :: ShortByteString -> Int
 utf8CountCharsShortByteString = length . utf8DecodeShortByteString
 
 utf8CompareShortByteString :: ShortByteString -> ShortByteString -> Ordering
-utf8CompareShortByteString a b = compare (BS.unpack (fromShort a)) (BS.unpack (fromShort b))
+utf8CompareShortByteString a b =
+  compare (utf8DecodeShortByteString a) (utf8DecodeShortByteString b)
 
 utf8UnconsByteString :: ByteString -> Maybe (Char, ByteString)
 utf8UnconsByteString bs

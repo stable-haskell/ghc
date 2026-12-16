@@ -1,10 +1,8 @@
 # Stage 2 demo app — smoke-test the MicroHs-built Stage 2 GHC bindist.
 #
-# Triggered three ways:
+# Triggered two ways:
 #   * workflow_call — downstream of mhs-stage2-demo.yml (works on any
 #     branch/PR), which passes platform / runs_on / artifact names.
-#   * workflow_run — fires when "MicroHs -> Stage 1 -> Stage 2 GHC"
-#     completes (standalone re-verification of published artifacts).
 #   * workflow_dispatch — standalone re-run for a given run_id/platform.
 name: Stage 2 demo app
 
@@ -27,9 +25,6 @@ on:
         description: 'cabal-mhs artifact, e.g. cabal-mhs-x86_64-linux'
         type: string
         required: true
-  workflow_run:
-    workflows: ['MicroHs -> Stage 1 -> Stage 2 GHC']
-    types: [completed]
   workflow_dispatch:
     inputs:
       run_id:

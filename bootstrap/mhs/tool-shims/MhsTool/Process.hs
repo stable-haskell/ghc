@@ -159,19 +159,22 @@ flushQuietly h = catch (hFlush h) ignoreIO
 handleFd :: Handle -> IO CInt
 handleFd h = withHandleAny h c_handleFd
 
+foreign import ccall "unistd.h getpid" c_getpid :: IO CInt
+
 {-# NOINLINE pipeCounter #-}
 pipeCounter :: IORef Int
 pipeCounter = unsafePerformIO (newIORef 0)
 
--- Fresh temporary file path for a `CreatePipe` stream. The counter
--- makes the name unique within this process run; the file is created
--- (truncating any stale leftover) so the child can open it without
--- O_CREAT.
+-- Fresh temporary file path for a `CreatePipe` stream. Including the PID
+-- prevents concurrent tool invocations (e.g. parallel hsc2hs under -jN)
+-- from colliding on the same capture file; the file is created (truncating
+-- any stale leftover) so the child can open it without O_CREAT.
 tempPipeFile :: IO FilePath
 tempPipeFile = do
   tmp <- getTemporaryDirectory
+  pid <- c_getpid
   n <- atomicModifyIORef' pipeCounter (\c -> let c' = c + 1 in (c', c'))
-  let path = tmp ++ "/mhs-tool-pipe-" ++ show n
+  let path = tmp ++ "/mhs-tool-pipe-" ++ show pid ++ "-" ++ show n
   bracket (openFile path WriteMode) hClose (\_ -> return ())
   return path
 

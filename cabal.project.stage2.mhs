@@ -23,11 +23,6 @@
 -- default (DYNAMIC not set to 1):
 import: cabal.project.stage2.common
 
--- All Stage 2 packages are local trees, SRPs, or explicit tarball URLs;
--- disable Hackage repositories so cabal-mhs (built without hackage-security)
--- never touches a secure remote repository.
-active-repositories: :none
-
 -- Build Stage 2 Haskell packages at -O0 (matching Hadrian's `quick` flavour):
 -- Stage 1 GHC runs on the MicroHs bytecode interpreter, so running Stage 1's
 -- -O1 Core simplifier across ~700 modules of lib:ghc exceeds the 6h CI job cap,
