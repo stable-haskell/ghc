@@ -76,8 +76,10 @@ import java.util.HexFormat;
  * follows. A numeric argument is taken from a boxed {@link Number}, a
  * PURE token ({@code int2Addr#}-style), or a STATIC/NATIVE CString
  * holding decimal/hex text ({@code %p} over a live NATIVE carrier
- * falls back to its machine word); a non-numeric CString for a numeric
- * conversion refuses loudly, as do Java null (any conversion),
+ * falls back to its machine word); a {@code %s} over the PURE zero token
+ * (C {@code NULL}) renders the libc literal {@code (null)} (W305); a
+ * non-numeric CString for a numeric conversion refuses loudly, as do
+ * Java null (any conversion),
  * MANAGED carriers, unknown or dangling specifiers ({@code %q},
  * {@code %f}, a trailing {@code %}), multiple conversions (only one
  * operand exists), and the empty format. A conversion-free literal
@@ -280,7 +282,7 @@ public final class ErrorBelchOps {
       return lit.toByteArray();
     }
     byte[] arg = spec == 's' && lenMod == 0
-        ? padStringArg(readCString(msgAddr, "message"), flags, width, prec)
+        ? padStringArg(stringArgBytes(msgAddr), flags, width, prec)
         : spec == 'c'
             ? charArg(msgAddr, flags, width)
             : numericArg(msgAddr, spec, lenMod, flags, width, prec);
@@ -289,6 +291,23 @@ public final class ErrorBelchOps {
     out.write(arg, 0, arg.length);
     appendLiteral(out, fmt, convEnd, fmt.length);
     return out.toByteArray();
+  }
+
+  /**
+   * The {@code %s} argument bytes: a PURE zero token is the C {@code NULL}
+   * pointer, which glibc/musl printf renders as the literal {@code (null)}
+   * (W305) instead of refusing — a guest debug belch must not crash on a
+   * null message. Every other carrier still goes through {@link #readCString}
+   * (Java null, PURE nonzero, and unterminated carriers refuse loudly), and
+   * {@code %} sequences inside the message stay literal data, never a format.
+   */
+  private static byte[] stringArgBytes(Object msgAddr) {
+    if (msgAddr instanceof Addr a
+        && a.profile() == Addr.Profile.PURE
+        && a.token == 0L) {
+      return "(null)".getBytes(StandardCharsets.UTF_8);
+    }
+    return readCString(msgAddr, "message");
   }
 
   /** Copies a literal span, unescaping {@code %%} to one {@code %}. */

@@ -105,7 +105,8 @@ public final class EnvOps {
       throw new IllegalStateException("REFUSED: getenv with null Addr");
     }
     String key = CStringOps.decodeCString(name);
-    if (key.isEmpty()) {
+    if (key.isEmpty() || key.indexOf('=') >= 0) {
+      // C getenv never matches a name containing '=' (POSIX environ parity).
       return Addr.nullAddr();
     }
     String value;
@@ -167,6 +168,13 @@ public final class EnvOps {
       if (exists && overwrite == 0) {
         return 0;
       }
+      // Fail closed on unbounded guest growth: a brand-new name may not push
+      // the overlay past the merged-environ entry cap (W305). Replacing an
+      // existing host/overlay/tombstoned name never grows the merged set.
+      boolean brandNew = !exists && !TOMBSTONES.contains(key);
+      if (brandNew && OVERLAY.size() >= MAX_ENV_ENTRIES) {
+        return -1;
+      }
       OVERLAY.put(key, val);
       TOMBSTONES.remove(key);
       return 0;
@@ -192,7 +200,14 @@ public final class EnvOps {
     }
     synchronized (OVERLAY_LOCK) {
       OVERLAY.remove(key);
-      TOMBSTONES.add(key);
+      // A tombstone is only needed to shadow a host name (the host snapshot
+      // is immutable), so distinct guest-only names cannot grow the
+      // tombstone set without bound (W305).
+      if (System.getenv(key) != null) {
+        TOMBSTONES.add(key);
+      } else {
+        TOMBSTONES.remove(key);
+      }
       return 0;
     }
   }
@@ -226,6 +241,11 @@ public final class EnvOps {
       return -1;
     }
     synchronized (OVERLAY_LOCK) {
+      boolean brandNew = !OVERLAY.containsKey(key) && !TOMBSTONES.contains(key)
+          && System.getenv(key) == null;
+      if (brandNew && OVERLAY.size() >= MAX_ENV_ENTRIES) {
+        return -1;
+      }
       OVERLAY.put(key, val);
       TOMBSTONES.remove(key);
       return 0;

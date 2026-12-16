@@ -77,6 +77,9 @@ public final class Json {
 
   /** Parse canonical JSON, refusing nesting deeper than {@code maxDepth}. */
   public static Object parse(byte[] bytes, int maxDepth) throws Refused {
+    if (bytes == null) {
+      throw new Refused("V1.1: null input");
+    }
     return parse(bytes, bytes.length, maxDepth);
   }
 
@@ -86,6 +89,9 @@ public final class Json {
    * ASCII whitespace by length instead of copying the array.
    */
   public static Object parsePrefix(byte[] bytes, int length) throws Refused {
+    if (bytes == null) {
+      throw new Refused("V1.1: null input");
+    }
     return parse(bytes, length, Integer.MAX_VALUE);
   }
 
@@ -96,11 +102,20 @@ public final class Json {
 
   /** Only the linker retains the whole graph. See Note [Resident manifests]. */
   static Object parseManifest(byte[] bytes) throws Refused {
+    if (bytes == null) {
+      throw new Refused("V1.1: null input");
+    }
     return parse(bytes, bytes.length, MAX_MANIFEST_DEPTH, new ManifestStorage());
   }
 
   private static Object parse(byte[] bytes, int length, int maxDepth, ManifestStorage storage)
       throws Refused {
+    if (bytes == null) {
+      throw new Refused("V1.1: null input");
+    }
+    if (maxDepth < 0) {
+      throw new Refused("V1.1: negative depth bound");
+    }
     if (length < 0 || length > bytes.length) {
       throw new Refused("V1.1: not valid UTF-8");
     }
@@ -152,14 +167,25 @@ public final class Json {
     }
   }
 
+  /**
+   * Deepest nesting {@link #render} accepts (W305): caller-built cyclic or
+   * runaway structures refuse here instead of overflowing the host stack.
+   * Parsed manifests nest at most {@link #MAX_MANIFEST_DEPTH}; real
+   * documents stay far below this bound.
+   */
+  static final int MAX_RENDER_DEPTH = 512;
+
   /** Canonical rendering of a value built from the types above. */
   public static String render(Object v) {
     StringBuilder sb = new StringBuilder();
-    renderTo(sb, v);
+    renderTo(sb, v, 0);
     return sb.toString();
   }
 
-  private static void renderTo(StringBuilder sb, Object v) {
+  private static void renderTo(StringBuilder sb, Object v, int depth) {
+    if (depth > MAX_RENDER_DEPTH) {
+      throw coldTooDeep(depth);
+    }
     if (v instanceof String s) {
       renderString(sb, s);
     } else if (v instanceof Integer n) {
@@ -176,11 +202,11 @@ public final class Json {
         if (i > 0) {
           sb.append(',');
         }
-        renderTo(sb, xs.get(i));
+        renderTo(sb, xs.get(i), depth + 1);
       }
       sb.append(']');
     } else if (v instanceof Map<?, ?> m) {
-      renderMap(sb, m);
+      renderMap(sb, m, depth);
     } else {
       throw coldBadValue(v);
     }
@@ -236,7 +262,7 @@ public final class Json {
    * presorted map emits the same bytes in the same single pass, and an
    * unsorted map still emits sorted keys from {@link #sortedKeys}.
    */
-  private static void renderMap(StringBuilder sb, Map<?, ?> m) {
+  private static void renderMap(StringBuilder sb, Map<?, ?> m, int depth) {
     int mark = sb.length();
     sb.append('{');
     boolean first = true;
@@ -245,7 +271,7 @@ public final class Json {
       String key = (String) e.getKey();
       if (prev != null && compareCodePoints(prev, key) > 0) {
         sb.setLength(mark);
-        renderSortedMap(sb, m);
+        renderSortedMap(sb, m, depth);
         return;
       }
       prev = key;
@@ -255,22 +281,22 @@ public final class Json {
       first = false;
       renderString(sb, key);
       sb.append(':');
-      renderTo(sb, e.getValue());
+      renderTo(sb, e.getValue(), depth + 1);
     }
     sb.append('}');
   }
 
   /** Cold unsorted lane for maps that arrive out of code-point order. */
-  private static void renderSortedMap(StringBuilder sb, Map<?, ?> m) {
+  private static void renderSortedMap(StringBuilder sb, Map<?, ?> m, int depth) {
     List<String> keys = sortedKeys(m);
     sb.append('{');
     for (int i = 0; i < keys.size(); i++) {
       if (i > 0) {
         sb.append(',');
       }
-      renderTo(sb, keys.get(i));
+      renderTo(sb, keys.get(i), depth + 1);
       sb.append(':');
-      renderTo(sb, m.get(keys.get(i)));
+      renderTo(sb, m.get(keys.get(i)), depth + 1);
     }
     sb.append('}');
   }
@@ -283,6 +309,12 @@ public final class Json {
     }
     keys.sort(Json::compareCodePoints);
     return keys;
+  }
+
+  /** Cold nesting-too-deep refusal (See Note [Json cold refusals]). */
+  private static IllegalArgumentException coldTooDeep(int depth) {
+    return new IllegalArgumentException(
+        "canonical JSON nesting too deep: " + depth + " over bound " + MAX_RENDER_DEPTH);
   }
 
   /** Cold negative-number refusal (See Note [Json cold refusals]). */
