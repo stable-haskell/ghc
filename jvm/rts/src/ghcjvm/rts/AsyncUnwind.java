@@ -443,22 +443,35 @@ public final class AsyncUnwind {
     return true;
   }
 
-  private static void captureThunkArm(Fiber f, List<ApStack.FrameSnap> accum) {
+  private static boolean captureThunkArm(Fiber f, List<ApStack.FrameSnap> accum) {
+    // W304: fail closed on a truncated or non-Thunk update frame, exactly
+    // like ThunkUpdate.run and Dispatcher.unwindThunkUpdates refuse a
+    // non-Thunk updatee. The old arm silently kept the captured frames in
+    // accum, so a corrupt updatee's suspension leaked into the next outer
+    // thunk's ApStack (and a truncated frame escaped as the bank's own
+    // bounds failure) instead of faulting at the corrupt frame.
+    if (f.stackDepthRefs() < 2) {
+      faultTruncatedFrame(f, "update");
+      return false;
+    }
     f.popR(); // Info
     Object raw = f.popR();
-    if (raw instanceof Thunk thunk) {
-      // Wave 29AI: accum is top-first; reverse it in place to bottom-first
-      // and let the ApStack constructor take its single defensive copy
-      // instead of copying the list twice (copy plus constructor copy).
-      // The post-publish state matches the old shape exactly: the
-      // published chunk holds every frame above this update, and accum
-      // restarts with only the fresh enter-updatee marker.
-      Collections.reverse(accum);
-      thunk.publishApStack(new ApStack(accum));
-      accum.clear();
-      accum.add(
-          new ApStack.FrameSnap(Thunk.enterUpdateeFrame(), new long[0], new Object[] {thunk}));
+    if (!(raw instanceof Thunk thunk)) {
+      f.fault("async unwind: UPDATE frame without a Thunk");
+      return false;
     }
+    // Wave 29AI: accum is top-first; reverse it in place to bottom-first
+    // and let the ApStack constructor take its single defensive copy
+    // instead of copying the list twice (copy plus constructor copy).
+    // The post-publish state matches the old shape exactly: the
+    // published chunk holds every frame above this update, and accum
+    // restarts with only the fresh enter-updatee marker.
+    Collections.reverse(accum);
+    thunk.publishApStack(new ApStack(accum));
+    accum.clear();
+    accum.add(
+        new ApStack.FrameSnap(Thunk.enterUpdateeFrame(), new long[0], new Object[] {thunk}));
+    return true;
   }
 
   /**
@@ -614,7 +627,9 @@ public final class AsyncUnwind {
         continue;
       }
       if (top == thunkUpdateFrame) {
-        captureThunkArm(f, accum);
+        if (!captureThunkArm(f, accum)) {
+          return Abi.FAULT;
+        }
         continue;
       }
       if (top == underflowFrame) {
