@@ -515,6 +515,14 @@ OOT_REQUIRED_CONTENT: dict[str, list[tuple[str, str]]] = {
         # previous scratch branch with no result credit.
         ("GHC.Internal.InfoProv.jstg.json", '"name":"whereFrom"'),
         ("GHC.Internal.System.Environment.Blank.jstg.json", '"name":"getEnv"'),
+        # tc213: `modifySTRef` is defined only in
+        # GHC.Internal.Data.STRef (pinned source); the Strict
+        # re-export and GHC.Internal.STRef documents carry no such
+        # binder. The quoted-binder marker cannot be met by the
+        # `$wmodifySTRef` worker alone, so a stale-but-present
+        # defining document trips the whole-unit internal rebuild
+        # instead of refusing tc213-class importers at link.
+        ("GHC.Internal.Data.STRef.jstg.json", '"name":"modifySTRef"'),
     ],
     # `template-haskell-2.24.0.0` (wave30): baseline refused
     # Language.Haskell.TH.Syntax.liftData (defined in TH.Syntax) and
@@ -1730,6 +1738,13 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     ("GHC.Internal.Control.Monad.ST.Lazy.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Control.Monad.ST.Lazy"),
     ("GHC.Internal.Control.Monad.Zip.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Control.Monad.Zip"),
     ("GHC.Internal.Data.List.NonEmpty.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Data.List.NonEmpty"),
+    # GHC.Internal.Data.STRef defines modifySTRef/modifySTRef'
+    # (tc213 via Data.STRef): the low-level GHC.Internal.STRef
+    # defines only new/read/writeSTRef and the Strict row below is
+    # a pure re-export, so neither document carries the binder the
+    # compiled reference names. Defining row first (Strict imports
+    # it same-unit); rides the generated-first internal recipe.
+    ("GHC.Internal.Data.STRef.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Data.STRef"),
     ("GHC.Internal.Data.STRef.Strict.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Data.STRef.Strict"),
     ("GHC.Internal.Data.Unique.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Data.Unique"),
     ("GHC.Internal.Desugar.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.Desugar"),
