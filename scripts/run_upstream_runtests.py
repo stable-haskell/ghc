@@ -1434,18 +1434,34 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
         # identity); everything else (incl. mixed .hs+.c FFI
         # compiles the adapter refuses by design) rides the
         # adapter verbatim.
+        # Note [w300 -no-hs-main C harness links]: bare-C RTS harness
+        # links (``c_src`` compile_and_run, e.g. ``T3236``/``atomicinc``/
+        # ``testblockalloc``, and multimod ``TestProddableBlockSet.c
+        # -no-hs-main``) reach this shim as pure-C argv, but uppercase
+        # ``.C`` sources never set the native bit (shell ``case`` is
+        # case-sensitive), so they fell through to the adapter and
+        # died ``ld: library not found for -liconv`` downstream.
+        # ``.C`` joins the native pattern and an explicit
+        # ``-no-hs-main`` link with no Haskell source qualifies too;
+        # mixed ``.hs``+``.c`` argv (hs_count > 0) and compile-only
+        # shapes (link cleared) keep their historical routing, so
+        # production identity on the exe route is unchanged.  The
+        # iconv ``-L`` prepend below already applies to every native
+        # link (``_jvm_link`` = 1), ``-no-hs-main`` links included.
         body = ("#!/bin/sh\n"
-                "_jvm_link=1\n_jvm_native=0\n_jvm_cflag=0\n_jvm_hs=0\n_jvm_hs_count=0\n_jvm_hs_file=\n"
+                "_jvm_link=1\n_jvm_native=0\n_jvm_nohs=0\n_jvm_cflag=0\n_jvm_hs=0\n_jvm_hs_count=0\n_jvm_hs_file=\n"
                 "for _jvm_a in \"$@\"; do\n"
                 "  case \"$_jvm_a\" in\n"
                 "    *.lhs|*.hs-boot|*.lhs-boot|*.hsc|*.hsig) _jvm_hs_count=$((_jvm_hs_count+1)) ;;\n"
                 "    *.hs) _jvm_hs=1; _jvm_hs_count=$((_jvm_hs_count+1)); _jvm_hs_file=\"$_jvm_a\" ;;\n"
-                "    *.c|*.cc|*.cpp|*.o|*.a|-shared) _jvm_native=1 ;;\n"
+                "    *.c|*.C|*.cc|*.cpp|*.o|*.a|-shared) _jvm_native=1 ;;\n"
+                "    -no-hs-main) _jvm_nohs=1 ;;\n"
                 "    -c) _jvm_cflag=1; _jvm_link=0 ;;\n"
                 "    -E|-S|-M|-no-link|-fno-code) _jvm_link=0 ;;\n"
                 "  esac\n"
                 "done\n"
-                "if [ \"$_jvm_native\" = 1 ] && [ \"$_jvm_hs_count\" = 0 ]; then\n")
+                "if [ \"$_jvm_hs_count\" = 0 ] && { [ \"$_jvm_native\" = 1 ] || "
+                "{ [ \"$_jvm_nohs\" = 1 ] && [ \"$_jvm_link\" = 1 ]; }; }; then\n")
         if iconv_flags:
             # Only the link step needs the oracle's library search path.
             body += ('  if [ "$_jvm_link" = 1 ]; then set -- %s "$@"; fi\n'
@@ -2996,6 +3012,73 @@ def normalize_stock_stable_ghc_expectations(staged, target):
     return (files_rewritten, replacements)
 
 
+# Note [w300 pinned-hpc callstack normalisation]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ``hpc/simple/tixs:T10529a/b/c`` drive the pinned oracle ``hpc``
+# (derived same-root from the oracle ``ghc-pkg`` by
+# :func:`pinned_oracle_hpc_from_ghc_pkg`, so the tool itself is
+# the 9.14.1-matched ``hpc-0.7.0.1``) on a deliberately missing
+# ``.mix`` module; its ``error`` callstack is baked at oracle
+# build time as ``/nix/store/<hash>-.../libraries/hpc/Trace/Hpc/
+# Mix.hs:110:15 in hpc-0.7.0.1-<hash>:Trace.Hpc.Mix`` while the
+# upstream goldens name the in-tree shape ``libraries/hpc/...
+# in hpc-0.7.0.1-inplace:...``.  Only that oracle prefix/unit
+# spelling differs -- symbol, line, column and message bytes are
+# identical -- so on jar lanes (the only lanes deriving the
+# pinned store ``hpc``) this rewrites exactly those two
+# spellings inside the *staged* ``T10529*`` expectation copies.
+# Every other target, file and byte is a strict no-op, and an
+# already-golden file rewrites nothing.
+_PINNED_HPC_CALLSTACK_RES = (
+    re.compile(rb"/nix/store/[a-z0-9]{32}-[^\s:]*?/libraries/hpc/"),
+    re.compile(rb"/nix/store/[a-z0-9]{32}-[^\s:]*?/Trace/Hpc/"),
+    re.compile(rb"hpc-0\.7\.0\.1-(?!inplace:)[A-Za-z0-9]+:"),
+)
+_PINNED_HPC_CALLSTACK_REPL = (
+    b"libraries/hpc/", b"libraries/hpc/Trace/Hpc/",
+    b"hpc-0.7.0.1-inplace:")
+
+
+def normalize_pinned_hpc_callstack_expectations(staged, target):
+    """Rewrite oracle hpc callstack spellings in staged T10529 goldens.
+
+    Jar targets only (see the w300 note above); returns
+    ``(files_rewritten, replacements)``.  Only regular
+    ``T10529*`` ``.stderr``/``.stdout`` files under the staged
+    ``tests/hpc/simple/tixs`` tree are touched (symlinks never
+    followed); ``OSError``s warn fail-open (that test then fails
+    exactly as before).
+    """
+    if not is_jar_target(target):
+        return (0, 0)
+    try:
+        root = Path(staged) / "tests" / "hpc" / "simple" / "tixs"
+    except (OSError, ValueError):
+        return (0, 0)
+    if not root.is_dir():
+        return (0, 0)
+    files_rewritten, replacements = 0, 0
+    for path in sorted(root.glob("T10529*")):
+        if (path.suffix not in (".stderr", ".stdout")
+                or path.is_symlink() or not path.is_file()):
+            continue
+        try:
+            data = path.read_bytes()
+            updated, count = data, 0
+            for rx, repl in zip(_PINNED_HPC_CALLSTACK_RES,
+                                _PINNED_HPC_CALLSTACK_REPL):
+                updated, n = rx.subn(repl, updated)
+                count += n
+            if count:
+                path.write_bytes(updated)
+                files_rewritten += 1
+                replacements += count
+        except OSError as exc:
+            _warn("pinned-hpc normalise: cannot rewrite %s: %s "
+                  "(that test fails as before)" % (path, exc))
+    return (files_rewritten, replacements)
+
+
 # Note [Jar-lane have_th gate (staged driver rewrite)]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # The jar frontend evaluates TH splices/annotations itself (PureTH)
@@ -3368,13 +3451,27 @@ _CHECKED_C_STORE_DIR_RE = re.compile(
     r"/nix/store/[0-9a-z]{32}-ghc-jvm-pixel-c-companions")
 _CHECKED_C_PLAIN_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 _CHECKED_C_INCLUDE_RE = re.compile(r'#\s*include\s*"([^"]+)"')
+# Note [w300 schema-fitting C spellings]: the checked-C schema
+# (``checked_c_companion.validate_signature``: 1..8 signed-integral
+# params -> void, one symbol) is unchanged; the provisioner simply
+# recognised too few spellings of those same signed types, so
+# schema-fitting companions using ``<stdint.h>`` fixed-width types
+# or ``long long`` were silently skipped and died in the adapter
+# as undeclared.  Map exactly the signed spellings (``int8_t`` etc.
+# and the ``long long`` family); unsigned (``uint*_t``), floating,
+# pointer and non-void shapes still refuse at the same gates.
 _CHECKED_C_C_TYPES = {
-    "char": "int8", "signed char": "int8",
+    "char": "int8", "signed char": "int8", "int8_t": "int8",
     "short": "int16", "short int": "int16",
     "signed short": "int16", "signed short int": "int16",
+    "int16_t": "int16",
     "int": "int32", "signed int": "int32", "signed": "int32",
+    "int32_t": "int32",
     "long": "int64", "long int": "int64",
     "signed long": "int64", "signed long int": "int64",
+    "long long": "int64", "long long int": "int64",
+    "signed long long": "int64", "signed long long int": "int64",
+    "int64_t": "int64",
 }
 _CHECKED_C_RUNTIME_SYMBOLS = frozenset({
     "__bss_start", "_edata", "_end", "__data_start", "__dso_handle",
@@ -3397,8 +3494,8 @@ def checked_c_signature_for_c_source(text, symbol):
     if not isinstance(text, str) or not symbol:
         return None
     pat = re.compile(
-        r"(?m)^[ \t]*(?:extern[ \t]+)?(void)[ \t]+"
-        + re.escape(symbol) + r"[ \t]*\(([^)]*)\)[ \t]*(?:;|\{)")
+        r"(?m)^[ \t]*(?:extern[ \t]+)?(void)\s+"
+        + re.escape(symbol) + r"\s*\(([^)]*)\)\s*(?:;|\{)")
     match = pat.search(text)
     if match is None:
         return None
@@ -3452,13 +3549,21 @@ def checked_c_exported_symbols(image, nm_prog="nm"):
         if proc.returncode != 0:
             return None
     darwin = platform.system() == "Darwin"
+    _nm_types = ("T", "t", "D", "d", "B", "b", "S", "s", "W", "w")
     symbols = []
     for line in proc.stdout.splitlines():
         toks = line.split()
-        if len(toks) < 3 or toks[-2] not in ("T", "t", "D", "d", "B", "b",
-                                             "S", "s", "W", "w"):
+        # GNU nm prints ``<addr> <type> <name>``; BSD/macOS ``nm -g``
+        # prints the two-token ``<name> <type>`` form, which the
+        # three-token-only parse silently dropped (every symbol
+        # missed, candidate refused).  Both forms classify by the
+        # same type set and symbol-identifier gate below.
+        if len(toks) == 2 and toks[1] in _nm_types:
+            name = toks[0]
+        elif len(toks) >= 3 and toks[-2] in _nm_types:
+            name = toks[-1]
+        else:
             continue
-        name = toks[-1]
         if darwin and name.startswith("_"):
             name = name[1:]
         if name in _CHECKED_C_RUNTIME_SYMBOLS:
@@ -3474,22 +3579,47 @@ _SYMBOL_OK_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _checked_c_local_headers(src):
-    """Plain local ``.h`` basenames included by ``src``, or ``None``."""
-    try:
-        text = src.read_text(encoding="utf-8", errors="strict")
-    except (OSError, UnicodeDecodeError):
-        return None
-    headers, seen = [], set()
-    for name in _CHECKED_C_INCLUDE_RE.findall(text):
-        if ("/" in name or "\\" in name or not name.endswith(".h")
-                or _CHECKED_C_PLAIN_RE.fullmatch(name) is None):
+    """Plain local ``.h`` basenames included by ``src``, or ``None``.
+
+    Note [w300 transitive local headers]: the closure is followed
+    transitively (a declared ``.h`` that includes another plain
+    local ``.h`` declares both), cycle-safe and bounded at the
+    companion schema's 64-source cap.  Path includes, non-``.h``
+    quoted includes and missing headers still refuse outright --
+    the closure only ever widens the hashed declared set, never
+    the accepted shapes.
+    """
+    def _includes(path):
+        try:
+            text = path.read_text(encoding="utf-8", errors="strict")
+        except (OSError, UnicodeDecodeError):
             return None
+        out = []
+        for name in _CHECKED_C_INCLUDE_RE.findall(text):
+            if ("/" in name or "\\" in name or not name.endswith(".h")
+                    or _CHECKED_C_PLAIN_RE.fullmatch(name) is None):
+                return None
+            out.append(name)
+        return out
+    direct = _includes(src)
+    if direct is None:
+        return None
+    headers, seen, queue = [], set(), list(direct)
+    while queue:
+        name = queue.pop(0)
         if name in seen:
             continue
         seen.add(name)
-        if not (src.parent / name).is_file():
+        hdr = src.parent / name
+        if not hdr.is_file() or hdr.is_symlink():
             return None
         headers.append(name)
+        if len(headers) > 64:
+            return None
+        sub = _includes(hdr)
+        if sub is None:
+            return None
+        queue.extend(n for n in sub if n not in seen)
     return headers
 
 
@@ -3626,7 +3756,25 @@ def provision_checked_c_index(tests_root, cc, nix_prog="nix", env=None):
                 continue
             srcs = [p for p in by_name.get(name, [])
                     if hashlib.sha256(p.read_bytes()).hexdigest() == digest]
-            if len(srcs) != 1:
+            if not srcs:
+                continue
+            # Note [w300 identical duplicate basenames]: the same
+            # basename+content in several directories (upstream
+            # reuses helper names across suites) binds identically
+            # by name+SHA-256, so it is one candidate, not an
+            # ambiguity -- provided every copy's local-header
+            # closure hashes identically.  Differing headers (or a
+            # refused closure on any copy) still fail closed.
+            sigs = set()
+            for p in srcs:
+                hdrs = _checked_c_local_headers(p)
+                if hdrs is None:
+                    sigs = None
+                    break
+                sigs.add(tuple(sorted(
+                    (h, hashlib.sha256((p.parent / h).read_bytes()).hexdigest())
+                    for h in hdrs)))
+            if sigs is None or len(sigs) != 1:
                 continue
             row = checked_c_candidate_row(srcs[0], cc, work)
             if row is not None:
@@ -5459,21 +5607,43 @@ def _mtime_or_missing(path):
 
 
 def _prewarm_iconv_flags(builder):
-    """Find the Darwin oracle's own Nix iconv for the native helper link."""
+    """Find the Darwin oracle's own Nix iconv for the native helper link.
+
+    Note [w300 iconv resolver sibling fallback]: on split-oracle
+    pixel lanes the shim's native companion is often a wrapper
+    binary that does not itself link the oracle libiconv, so
+    ``otool -L`` on it alone yields no flag and native C links die
+    ``ld: library not found for -liconv``.  Probe the builder's
+    same-toolchain siblings (``ghc``/``ghc-pkg`` beside it, and the
+    oracle-root ``bin/`` pair for the ``e4-host-ghc`` layout) with
+    the identical strict store-shape acceptance; the first match
+    wins.  A wrapper/script sibling simply yields no lines (otool
+    failure is skipped per candidate), and no guessed or system
+    ``-L`` is ever emitted -- unresolved still falls back loud.
+    """
     if sys.platform != "darwin" or not str(builder).startswith("/nix/store/"):
         return []
-    try:
-        deps = subprocess.check_output(
-            ["/usr/bin/otool", "-L", str(builder)], text=True,
-            stderr=subprocess.DEVNULL, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return []
-    for line in deps.splitlines()[1:]:
-        lib = Path(line.strip().split(" (", 1)[0])
-        if (lib.name.startswith("libiconv.") and lib.name.endswith(".dylib")
-                and lib.parent.parent.parent == Path("/nix/store")
-                and (lib.parent / "libiconv.dylib").is_file()):
-            return ["-L" + str(lib.parent)]
+    bpath = Path(str(builder))
+    cands = [bpath, bpath.parent / "ghc", bpath.parent / "ghc-pkg",
+             bpath.parent.parent / "bin" / "ghc",
+             bpath.parent.parent / "bin" / "ghc-pkg"]
+    seen = set()
+    for cand in cands:
+        if str(cand) in seen or not cand.is_file() or cand.is_symlink():
+            continue
+        seen.add(str(cand))
+        try:
+            deps = subprocess.check_output(
+                ["/usr/bin/otool", "-L", str(cand)], text=True,
+                stderr=subprocess.DEVNULL, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        for line in deps.splitlines()[1:]:
+            lib = Path(line.strip().split(" (", 1)[0])
+            if (lib.name.startswith("libiconv.") and lib.name.endswith(".dylib")
+                    and lib.parent.parent.parent == Path("/nix/store")
+                    and (lib.parent / "libiconv.dylib").is_file()):
+                return ["-L" + str(lib.parent)]
     return []
 
 
@@ -8071,6 +8241,15 @@ def main(argv=None) -> int:
         if rewritten:
             print("stable-ghc-normalise: %d file(s), %d path(s) "
                   "Hadrian -> Cabal prefix" % (rewritten, replacements))
+        # See Note [w300 pinned-hpc callstack normalisation]: jar
+        # lanes only, staged T10529 goldens only.
+        hpc_rewritten, hpc_replacements = \
+            normalize_pinned_hpc_callstack_expectations(
+                staged, args.target)
+        if hpc_rewritten:
+            print("pinned-hpc-normalise: %d file(s), %d spelling(s) "
+                  "oracle -> in-tree hpc callstack"
+                  % (hpc_rewritten, hpc_replacements))
         # See Note [Jar-lane have_th gate (staged driver rewrite)].
         if is_jar_target(args.target) and \
                 apply_have_th_gate_to_staged_driver(staged):
