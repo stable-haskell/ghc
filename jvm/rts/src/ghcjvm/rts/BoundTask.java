@@ -561,13 +561,28 @@ public final class BoundTask {
    */
   void awaitCarrierSignal(long generation) {
     synchronized (monitor) {
-      if (carrierSignalGeneration == generation) {
+      // Spurious wakeups re-wait here: only a generation change (or an
+      // interrupt, consumed for the caller's re-check) leaves the wait.
+      while (carrierSignalGeneration == generation) {
         try {
           monitor.wait();
         } catch (InterruptedException e) {
           Thread.interrupted();
+          return;
         }
       }
+    }
+  }
+
+  /**
+   * Atomically adopt the live OFFERED generation, or -1 when no offer is
+   * outstanding. One monitor section: a racing bind, revoke, ACK, or fresh
+   * offer can never leak a HELD/foreign/revoked generation into the
+   * adopter (the phase/epoch/isLive multi-read shape could).
+   */
+  long adoptOfferedGeneration() {
+    synchronized (monitor) {
+      return phase == Phase.OFFERED ? epoch : -1L;
     }
   }
 
