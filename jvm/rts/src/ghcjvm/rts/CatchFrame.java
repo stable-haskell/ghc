@@ -3176,8 +3176,8 @@ public final class CatchFrame extends Code {
     private static Object resolveRtsExceptionCaf(Object arg) {
       // Wave 30C: every placeholder checked below is a 0-field Con.C0,
       // while real Haskell SomeException values are at least Con.R2, so a
-      // single class-word compare rejects user exceptions before the ten
-      // identity comparisons below (verified against RtsExceptions).
+      // single class-word compare rejects user exceptions before the
+      // identity comparisons below.
       if (!(arg instanceof Con.C0)) {
         return null;
       }
@@ -3206,6 +3206,10 @@ public final class CatchFrame extends Code {
       } else if (arg == RtsExceptions.blockedIndefinitelyOnSTM()) {
         key =
             "GHC.Internal.IO.Exception.{\"entity\":\"binding\",\"module\":\"GHC.Internal.IO.Exception\",\"name\":\"blockedIndefinitelyOnSTM\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
+      } else if (PromptTagOps.isMissingPromptException(arg)) {
+        // See Note [Missing-prompt raise for control0#].
+        key =
+            "GHC.Internal.Control.Exception.Base.{\"entity\":\"binding\",\"module\":\"GHC.Internal.Control.Exception.Base\",\"name\":\"noMatchingContinuationPrompt\",\"ns\":\"v\",\"unit\":\"ghc-internal\"}";
       } else if (arg == RtsExceptions.nestedAtomically()) {
         // w273-s3e: without this arm the placeholder reached the Haskell
         // handler unsubstituted and faulted on its SomeException cast.

@@ -2016,17 +2016,18 @@ public final class Linker {
     {"GHC.Internal.IO.Exception", "blockedIndefinitelyOnMVar"},
     {"GHC.Internal.IO.Exception", "blockedIndefinitelyOnSTM"},
     {"GHC.Internal.Control.Exception.Base", "nestedAtomically"},
+    {"GHC.Internal.Control.Exception.Base", "noMatchingContinuationPrompt"},
     {"GHC.Internal.IO.Exception", "cannotCompactFunction"},
   };
 
   private List<Binding> reachExtraExceptionRoots(List<String> startModules)
       throws Refused, Json.Refused {
     // See Note [RTS exception placeholders resolve independently of the
-    // FFI gate] in CatchFrame: the eleven exception CAFs below are core RTS
+    // FFI gate] in CatchFrame: the exception CAFs above are core RTS
     // semantics (blackhole <<loop>>, deadlock detection, arithmetic), not
     // user-FFI artifacts, so they are reached (and later registered) even
     // when user FFI is refused. findEntry parses each module manifest on
-    // demand, so pure programs pay at most eleven small on-demand parses.
+    // demand, so pure programs pay one small lookup per exception root.
     // Absent bindings (pruned images) stay skipped, exactly as before.
     List<Binding> found = new ArrayList<>();
     for (String[] pair : RTS_EXCEPTION_CAFS) {

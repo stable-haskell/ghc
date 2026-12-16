@@ -50,14 +50,10 @@ public final class PromptTagOps {
    * so any engine recomposition fails loudly instead of silently
    * restoring the fault.
    *
-   * <p>The payload is a raise-only `Con.C0` placeholder (same interim as
-   * the `RtsExceptions` family: catchable by `catch#`, no typed
-   * `SomeException` elimination claimed). Its info name carries the exact
-   * GHC two-line display, which the existing `TopHandler.display` `Con`
-   * fallback renders byte-identically; the info is never installed as a
-   * frame, entered, or decoded. A future exception-roots slice retires
-   * the name-carried text behind a real `TopHandler` branch without
-   * touching this raise site.
+   * <p>The engine raises a private marker. A compiled Haskell catch
+   * resolves its identity to the linked noMatchingContinuationPrompt
+   * CAF so the handler receives a real SomeException. The display name
+   * remains available to TopHandler in standalone RTS sessions.
    *
    * <p>Cost: zero on the success path (one engine call, no extra scan,
    * no slice-pool disturbance); the conversion runs only on the already
@@ -154,4 +150,10 @@ public final class PromptTagOps {
       1, new byte[0]);
 
   private static final Con NO_MATCHING_PROMPT = new Con.C0(NO_MATCH_INFO);
+
+  // See Note [Missing-prompt raise for control0#]. Match the singleton,
+  // never a user constructor with a similar info table or display name.
+  static boolean isMissingPromptException(Object value) {
+    return value == NO_MATCHING_PROMPT;
+  }
 }
