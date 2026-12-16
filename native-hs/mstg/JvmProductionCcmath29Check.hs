@@ -1,10 +1,14 @@
 -- SPDX-License-Identifier: Apache-2.0
--- | Focused triad for the @ccall@ @sin@\/ @sqrt@ double lowering
--- (slot ccmath29, Goal 0037), through the public emitter only
+-- | Focused triad for the @ccall@ @sin@\/ @sqrt@\/ @cos@\/ @pow@
+-- double lowering (slot ccmath29, Goal 0037; @cos@\/ @pow@
+-- added from the exact captured signatures @cgrun035@ and
+-- @ReducingFfiSignature@), through the public emitter only
 -- ('lowerProductionArchive'). Exact observed shapes
 -- (baseline + live pixel logs): @ccall unsafe "sin"@ double,
--- @ccall safe "sin"@ double, @ccall unsafe "sqrt"@ double, each
--- @[double] -> [double]@ behind the state token.
+-- @ccall safe "sin"@ double, @ccall unsafe "sqrt"@ double and
+-- @ccall unsafe "cos"@ double, each @[double] -> [double]@
+-- behind the state token, plus @ccall safe "pow"@ as
+-- @[double, double] -> [double]@ behind the token.
 --
 -- * Regression: imported C @sin@ relies on libm bit-exactly, but
 --   the previous slice emitted @java/lang/Math.sin@ (not
@@ -18,8 +22,15 @@
 --   @java/lang/Math@ leg, so the facade's pure-profile refusal
 --   is preserved with no fallback. @sqrt@ keeps exactly the
 --   @sqrtDouble#@ shape: decode, @Math.sqrt@ @(D)D@ (correctly
---   rounded), re-encode, no @NativeMath@. Primop lanes unchanged.
--- * Negative: safe @sqrt@ (unobserved), @capi@, non-function,
+--   rounded), re-encode, no @NativeMath@. @cos@ takes exactly
+--   the @cosDouble#@ shape (@NativeMath.cosDouble@ @(J)J@, no
+--   @Math@ leg) and @pow@ exactly the @**##@ shape
+--   (@NativeMath.powerDouble@ @(JJ)J@), in logical
+--   @(base, exponent)@ order: byte-for-byte the primop on
+--   @(x, y)@ and not the primop on @(y, x)@. Primop lanes
+--   unchanged.
+-- * Negative: safe @sqrt@, safe @cos@ and unsafe @pow@
+--   (all unobserved), @capi@, non-function,
 --   aliased or mangled labels, wrong result reps, arity, state
 --   token, wrong-lane operands, unrecorded operands (a multi-rep
 --   field binder or an unbound variable: no exact recorded rep, so
@@ -53,14 +64,14 @@ loc n o = MstgIdent Nothing Nothing "v" n Nothing (Just o)
 voidCon, unitTy :: MstgIdent
 voidCon = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "d" "(##)" Nothing Nothing
 unitTy = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Types") "t" "Unit#" Nothing Nothing
-xId, sId :: MstgIdent
-xId = loc "x" 0; sId = loc "s" 3
+xId, yId, sId :: MstgIdent
+xId = loc "x" 0; yId = loc "y" 1; sId = loc "s" 3
 rwId :: MstgIdent
 rwId = MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Prim") "v" "realWorld#" Nothing Nothing
 b :: String -> [String] -> Integer -> MstgBinder
 b n rs o = MstgBinder (loc n o) (map MstgRep rs) Nothing
-rwArg, sArg, xArg :: MstgArg
-rwArg = MVarArg rwId; sArg = MVarArg sId; xArg = MVarArg xId
+rwArg, sArg, xArg, yArg :: MstgArg
+rwArg = MVarArg rwId; sArg = MVarArg sId; xArg = MVarArg xId; yArg = MVarArg yId
 mkMod :: MstgOp -> [MstgArg] -> [String] -> [String] -> [MstgBinder] -> MstgModule
 mkMod op args resReps binderReps entryArgs = MstgModule
   { mstgUnit = unitName, mstgName = moduleName, mstgTarget = "jvm25"
@@ -91,14 +102,23 @@ primMod prim args = MstgModule
         (Just [MstgRep "double"]) Nothing)
 fs :: String -> String -> String -> MstgOp
 fs conv safety label = MForeignStatic conv safety label True
-sinU, sinS, sqrtU :: MstgOp
+sinU, sinS, sqrtU, cosU, powS :: MstgOp
 sinU = fs "ccall" "unsafe" "sin"
 sinS = fs "ccall" "safe" "sin"
 sqrtU = fs "ccall" "unsafe" "sqrt"
+cosU = fs "ccall" "unsafe" "cos"
+powS = fs "ccall" "safe" "pow"
 goodArgs :: [MstgArg]
 goodArgs = [xArg, rwArg]
+powGoodArgs :: [MstgArg]
+powGoodArgs = [xArg, yArg, rwArg]
 dblEntry :: [MstgBinder]
 dblEntry = [b "x" ["double"] 0]
+dbl2Entry :: [MstgBinder]
+dbl2Entry = [b "x" ["double"] 0, b "y" ["double"] 1]
+fltDblEntry, dblFltEntry :: [MstgBinder]
+fltDblEntry = [b "x" ["float"] 0, b "y" ["double"] 1]
+dblFltEntry = [b "x" ["double"] 0, b "y" ["float"] 1]
 fltEntry :: [MstgBinder]
 fltEntry = [b "x" ["float"] 0]
 wordEntry :: [MstgBinder]
@@ -113,8 +133,8 @@ runChecked binding m = case lowerProductionArchiveWithCheckedC (Just binding) []
   Right (classes, _) -> Right (ProductionProgram moduleName classes)
 hasUtf8 :: String -> ProductionProgram -> Bool
 hasUtf8 needle prog = map (fromIntegral . ord :: Char -> Word8) needle
-  `isInfixOf` concatMap (map fromIntegral . BS.unpack . snd) (prodClasses prog)
-failCheck :: String -> IO ()
+  `isInfixOf` concatMap (BS.unpack . snd) (prodClasses prog)
+failCheck :: String -> IO a
 failCheck msg = hPutStrLn stderr ("FAIL: " ++ msg) >> exitFailure
 expectCall :: String -> MstgModule -> [String] -> [String] -> IO ()
 expectCall label moduled required forbidden = case run moduled of
@@ -127,6 +147,22 @@ expectPrim label moduled needles = case run moduled of
   Left why -> failCheck (label ++ " refused: " ++ why)
   Right prog -> unless (all (`hasUtf8` prog) needles)
     (failCheck (label ++ " primop lane changed"))
+emitBytes :: String -> MstgModule -> IO [BS.ByteString]
+emitBytes name moduled = case run moduled of
+  Left why -> failCheck (name ++ " refused: " ++ why)
+  Right prog -> pure (map snd (prodClasses prog))
+expectSameEmission :: String -> MstgModule -> MstgModule -> IO ()
+expectSameEmission name lhs rhs = do
+  lhsBytes <- emitBytes name lhs
+  rhsBytes <- emitBytes (name ++ "-primop") rhs
+  unless (lhsBytes == rhsBytes)
+    (failCheck (name ++ " emission differs from **## primop"))
+expectDiffEmission :: String -> MstgModule -> MstgModule -> IO ()
+expectDiffEmission name lhs rhs = do
+  lhsBytes <- emitBytes name lhs
+  rhsBytes <- emitBytes (name ++ "-primop") rhs
+  unless (lhsBytes /= rhsBytes)
+    (failCheck (name ++ " emission matches **## primop, swapped"))
 expectLeft :: String -> MstgModule -> String -> IO ()
 expectLeft label moduled needle = expectResult label (run moduled) needle
 expectCheckedLeft :: String -> CheckedCBinding -> MstgModule -> String -> IO ()
@@ -166,8 +202,9 @@ mkFieldCall op rowReps fieldReps = MstgModule
     bind = MstgBind (MstgBinder (top "entry") [MstgRep "lifted"] (Just False))
       (MClosure "reentrant" "dont-care" [] [b "p" ["lifted"] 1] outer
         (Just [MstgRep "int"]) Nothing)
-sinChecked :: CheckedCBinding
+sinChecked, cosChecked :: CheckedCBinding
 sinChecked = CheckedCBinding (replicate 64 '0') "sin" "int64->void" ["int64"]
+cosChecked = CheckedCBinding (replicate 64 '0') "cos" "int64->void" ["int64"]
 main :: IO ()
 main = do
   -- (+) regression/positive: sin rides the NativeMath facade on
@@ -201,12 +238,53 @@ main = do
     ["java/lang/Math", "sqrt", "(D)D", "longBitsToDouble",
      "doubleToRawLongBits", "(D)J"]
     ["NativeMath"]
+  -- (+) regression/positive: cos (cgrun035, unsafe) rides exactly
+  -- the cosDouble# primop shape, with no Math leg.
+  expectCall "cos-unsafe" (mkCall cosU goodArgs ["double"] dblEntry)
+    ["ghcjvm/rts/NativeMath", "cosDouble", "(J)J"]
+    ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
+  expectCall "cos-literal" (mkCall cosU
+      [MLitArg (DoubleBits "0000000000000000"), rwArg] ["double"] dblEntry)
+    ["ghcjvm/rts/NativeMath", "cosDouble", "(J)J"]
+    ["java/lang/Math"]
+  expectCall "cos-field-double" (mkFieldCall cosU ["double"] ["double"])
+    ["ghcjvm/rts/NativeMath", "cosDouble", "(J)J"]
+    ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
+  -- (+) regression/positive: pow (ReducingFfiSignature, safe)
+  -- rides exactly the **## primop shape on both operands.
+  expectCall "pow-safe" (mkCall powS powGoodArgs ["double"] dbl2Entry)
+    ["ghcjvm/rts/NativeMath", "powerDouble", "(JJ)J"]
+    ["java/lang/Math", "longBitsToDouble", "doubleToRawLongBits"]
+  expectCall "pow-literals" (mkCall powS
+      [MLitArg (DoubleBits "4000000000000000")
+      , MLitArg (DoubleBits "3ff0000000000000"), rwArg]
+      ["double"] dbl2Entry)
+    ["ghcjvm/rts/NativeMath", "powerDouble", "(JJ)J"]
+    ["java/lang/Math"]
+  expectCall "pow-mixed" (mkCall powS
+      [xArg, MLitArg (DoubleBits "4000000000000000"), rwArg]
+      ["double"] dblEntry)
+    ["ghcjvm/rts/NativeMath", "powerDouble", "(JJ)J"]
+    ["java/lang/Math"]
+  -- (+) regression/positive and (-) negative logical order: with
+  -- distinct operands x (base) and y (exponent), pow(x, y) must
+  -- emit exactly the **## primop on (x, y), and must not emit the
+  -- primop on the swapped (y, x). Both legs fail on the reversed
+  -- delegation and pass only in logical order.
+  expectSameEmission "pow-order-positive"
+    (mkCall powS powGoodArgs ["double"] dbl2Entry)
+    (mkMod (MPrimOp "**##") [xArg, yArg] ["double"] ["double"] dbl2Entry)
+  expectDiffEmission "pow-order-negative"
+    (mkCall powS powGoodArgs ["double"] dbl2Entry)
+    (mkMod (MPrimOp "**##") [yArg, xArg] ["double"] ["double"] dbl2Entry)
   -- (+) primop policies unchanged (pure-profile native facade
   -- for sinDouble#, direct Math for sqrtDouble#).
   expectPrim "primop-sin" (primMod "sinDouble#" [xArg])
     ["NativeMath", "sinDouble", "(J)J"]
   expectPrim "primop-sqrt" (primMod "sqrtDouble#" [xArg])
     ["java/lang/Math", "sqrt", "(D)D"]
+  expectPrim "primop-cos" (primMod "cosDouble#" [xArg])
+    ["NativeMath", "cosDouble", "(J)J"]
   -- (-) unobserved / aliased / malformed shapes refuse.
   expectLeft "sqrt-safe" (mkCall (fs "ccall" "safe" "sqrt")
       goodArgs ["double"] dblEntry) "ccmath"
@@ -220,7 +298,8 @@ main = do
   expectLeft "sin-mangled" (mkCall
       (fs "ccall" "unsafe" "ghczuwrapperZC0ZCmainZCsin")
       goodArgs ["double"] dblEntry) ""
-  expectLeft "sin-reps-empty" (mkCall sinU goodArgs [] dblEntry) ""
+  expectLeft "sin-reps-empty" (mkCall sinU goodArgs [] dblEntry)
+    "primop result reps [] do not disambiguate multi physical reps [\"double\"]"
   expectLeft "sin-reps-float"
     (mkMod sinU goodArgs ["float"] ["float"] dblEntry) "ccmath"
   expectLeft "sin-arity0" (mkCall sinU [rwArg] ["double"] dblEntry) "ccmath"
@@ -257,11 +336,67 @@ main = do
       [MLitArg (DoubleBits "zz"), rwArg] ["double"] dblEntry) ""
   expectLeft "sqrt-floatvar" (mkCall sqrtU goodArgs ["double"] fltEntry)
     "ccmath"
+  -- (-) cos/pow unobserved safeties and malformed shapes refuse
+  -- in the shape check or, for empty reps, in the earlier case check.
+  expectLeft "cos-safe" (mkCall (fs "ccall" "safe" "cos")
+      goodArgs ["double"] dblEntry) "ccmath"
+  expectLeft "cos-capi" (mkCall (fs "capi" "unsafe" "cos")
+      goodArgs ["double"] dblEntry) "ccmath"
+  expectLeft "cos-arity0" (mkCall cosU [rwArg] ["double"] dblEntry) "ccmath"
+  expectLeft "cos-arity2" (mkCall cosU [xArg, xArg, rwArg]
+      ["double"] dblEntry) "ccmath"
+  expectLeft "cos-state" (mkCall cosU [xArg, sArg] ["double"] dblEntry)
+    "missing state token"
+  expectLeft "cos-reps-empty" (mkCall cosU goodArgs [] dblEntry)
+    "primop result reps [] do not disambiguate multi physical reps [\"double\"]"
+  expectLeft "cos-reps-float"
+    (mkMod cosU goodArgs ["float"] ["float"] dblEntry) "ccmath"
+  expectLeft "cos-floatvar" (mkCall cosU goodArgs ["double"] fltEntry)
+    "operand variable rep float: want double"
+  expectLeft "cos-multirep-field"
+    (mkFieldCall cosU ["float"] ["float", "int"])
+    "operand variable rep unrecorded: want double"
+  expectLeft "cos-numberlit-double" (mkCall cosU
+      [MLitArg (NumberLit "double" "1.0"), rwArg] ["double"] dblEntry)
+    "not a double carrier"
+  expectLeft "pow-unsafe" (mkCall (fs "ccall" "unsafe" "pow")
+      powGoodArgs ["double"] dbl2Entry) "ccmath"
+  expectLeft "pow-capi" (mkCall (fs "capi" "safe" "pow")
+      powGoodArgs ["double"] dbl2Entry) "ccmath"
+  expectLeft "pow-arity1" (mkCall powS [xArg, rwArg]
+      ["double"] dblEntry) "ccmath"
+  expectLeft "pow-arity3" (mkCall powS [xArg, yArg, xArg, rwArg]
+      ["double"] dbl2Entry) "ccmath"
+  expectLeft "pow-state" (mkCall powS [xArg, yArg, sArg]
+      ["double"] dbl2Entry) "missing state token"
+  expectLeft "pow-swapped" (mkCall powS [xArg, rwArg, yArg]
+      ["double"] dbl2Entry) ""
+  expectLeft "pow-reps-empty" (mkCall powS powGoodArgs [] dbl2Entry)
+    "primop result reps [] do not disambiguate multi physical reps [\"double\"]"
+  expectLeft "pow-reps-float"
+    (mkMod powS powGoodArgs ["float"] ["float"] dbl2Entry) "ccmath"
+  expectLeft "pow-floatvar-first" (mkCall powS powGoodArgs ["double"] fltDblEntry)
+    "operand variable rep float: want double"
+  expectLeft "pow-floatvar-second" (mkCall powS powGoodArgs ["double"] dblFltEntry)
+    "operand variable rep float: want double"
+  expectLeft "pow-unrecorded-second" (mkCall powS powGoodArgs ["double"] dblEntry)
+    "operand variable rep unrecorded: want double"
+  expectLeft "pow-numberlit-second" (mkCall powS
+      [xArg, MLitArg (NumberLit "double" "2.0"), rwArg]
+      ["double"] dblEntry) "not a double carrier"
+  expectLeft "pow-floatlit-second" (mkCall powS
+      [xArg, MLitArg (FloatBits "40000000"), rwArg]
+      ["double"] dblEntry) "ccmath"
+  expectLeft "pow-badhex-first" (mkCall powS
+      [MLitArg (DoubleBits "zz"), yArg, rwArg]
+      ["double"] dblEntry) ""
   -- (-) precedence: a checked-C binding naming sin keeps the
   -- checked path (which refuses the non-void double shape), and
   -- the local-export convention never reaches this family.
   expectCheckedLeft "sin-checked-C" sinChecked
     (mkCall sinU goodArgs ["double"] dblEntry) "checked C call sin"
+  expectCheckedLeft "cos-checked-C" cosChecked
+    (mkCall cosU goodArgs ["double"] dblEntry) "checked C call cos"
   expectLeft "sin-local-export" (mkCall
       (fs "ghcjvm-local-ccall" "safe" "sin")
       goodArgs ["double"] dblEntry) ""

@@ -15875,26 +15875,37 @@ lowerCheckedCCall ctx env binding actual reps = do
 -- Note [ccmath ccall sin and sqrt]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The only admitted shapes are the observed bare labels with the
--- double lane: @ccall unsafe "sin"@, @ccall safe "sin"@ and
--- @ccall unsafe "sqrt"@, each @[double] -> [double]@ behind the
--- erased state token. Emission delegates to the identical primop
--- families ('lowerFpMath', so the lowering cannot drift): @sin@
--- takes exactly the @sinDouble#@ shape, raw bits to
--- @ghcjvm/rts/NativeMath.sinDouble@ @(J)J@, because imported C
--- @sin@ relies on libm bit-exactly and @java/lang/Math.sin@ is
--- not bit-exact against libm, so @Math.sin@ is never emitted
--- here. The facade's pure-profile refusal is therefore
--- preserved unchanged (no silent @Math@ fallback); on the
--- explicit native profile the call exact-matches the primop.
+-- double lane: @ccall unsafe "sin"@, @ccall safe "sin"@,
+-- @ccall unsafe "sqrt"@ and @ccall unsafe "cos"@, each
+-- @[double] -> [double]@ behind the erased state token, and
+-- @ccall safe "pow"@ as @[double, double] -> [double]@ behind
+-- the token (captured exactly: @cgrun035@ for @cos@,
+-- @ReducingFfiSignature@ for @pow@). Emission delegates to the
+-- identical primop families ('lowerFpMath', so the lowering
+-- cannot drift): @sin@ takes exactly the @sinDouble#@ shape,
+-- raw bits to @ghcjvm/rts/NativeMath.sinDouble@ @(J)J@, because
+-- imported C @sin@ relies on libm bit-exactly and
+-- @java/lang/Math.sin@ is not bit-exact against libm, so
+-- @Math.sin@ is never emitted here, and @cos@ takes exactly the
+-- @cosDouble#@ shape to @NativeMath.cosDouble@ @(J)J@ on the
+-- same terms (no @Math.cos@ fallback). @pow@ takes exactly the
+-- @**##@ shape: two raw-bits operands to
+-- @ghcjvm/rts/NativeMath.powerDouble@ @(JJ)J@, the existing
+-- double-power primop lane (there is no @powDouble#@ primop).
+-- The facade's pure-profile refusal is therefore preserved
+-- unchanged (no silent @Math@ fallback); on the explicit
+-- native profile the call exact-matches the primop.
 -- @sqrt@ takes exactly the @sqrtDouble#@ shape: decode with
 -- @Double.longBitsToDouble@, @java/lang/Math.sqrt@ @(D)D@ (the
 -- correctly rounded IEEE operation, bit-identical to libm
--- @sqrt@), re-encode with @doubleToRawLongBits@. Both functions
+-- @sqrt@), re-encode with @doubleToRawLongBits@. All functions
 -- are total, pure and non-blocking with no callback, errno or
 -- trap state, identical in kind to the non-suspending
--- @sinDouble#@\\/ @sqrtDouble#@ primops, which is why the
--- observed @safe@ @sin@ shape (only) takes this synchronous
--- lane; @safe@ @sqrt@ is unobserved and stays closed. Every
+-- @sinDouble#@\\/ @cosDouble#@\\/ @sqrtDouble#@\\/ @**##@ primops,
+-- which is why the
+-- observed @safe@ @sin@ and @safe@ @pow@ shapes take this
+-- synchronous lane; @safe@ @sqrt@, @safe@ @cos@ and
+-- @unsafe@ @pow@ are unobserved and stay closed. Every
 -- other convention, safety, label (aliases such as @sine@ and
 -- mangled capi labels included), result rep, arity, state token
 -- or operand carrier refuses here with no fall-through; a label
@@ -15908,23 +15919,38 @@ ccMathCall ctx env op args reps = do
   checkResultReps
   case reverse args of
     token : rest | primStateToken env token -> case rest of
-      [operand] -> do
+      [operand] | wantArity == 1 -> do
         checkOperand operand
-        case lowerFpMath ctx env (label ++ "Double#") [operand] ["double"] of
-          Just action -> action
-          Nothing -> refuseGen ("ccmath ccall " ++ label
-            ++ ": no primop lowering (unreachable after checkShape)")
+        delegate [operand]
+      [operand1, operand2] | wantArity == 2 -> do
+        checkOperand operand1
+        checkOperand operand2
+        -- 'reverse args' puts the last (exponent) operand first;
+        -- restore logical (base, exponent) order for the primop.
+        delegate [operand2, operand1]
       _ -> refuseGen ("ccmath ccall " ++ label
-             ++ " arity: want 1 operand behind the state token, saw "
+             ++ " arity: want " ++ show wantArity
+             ++ (if wantArity == 1 then " operand" else " operands")
+             ++ " behind the state token, saw "
              ++ show (length rest))
     _ -> refuseGen ("foreign call " ++ label ++ " missing state token")
   where
     label = case op of
       MForeignStatic _ _ lab _ -> lab
       _ -> ""
+    wantArity :: Int
+    wantArity = if label == "pow" then 2 else 1
+    primopName = if label == "pow" then "**##" else label ++ "Double#"
+    delegate operands =
+      case lowerFpMath ctx env primopName operands ["double"] of
+        Just action -> action
+        Nothing -> refuseGen ("ccmath ccall " ++ label
+          ++ ": no primop lowering (unreachable after checkShape)")
     allowedSafeties = case label of
       "sin" -> ["unsafe", "safe"]
       "sqrt" -> ["unsafe"]
+      "cos" -> ["unsafe"]
+      "pow" -> ["safe"]
       _ -> []
     checkShape = case op of
       MForeignStatic "ccall" safety lab True
@@ -15979,11 +16005,12 @@ lowerRtsCall _ctx env op@(MForeignStatic _ _ label _) args reps
 lowerRtsCall ctx env op@(MForeignStatic _ _ label _) args reps
   | label == "createAdjustor" = Just (adjustorCreateCall ctx env op args reps)
 -- See Note [ccmath ccall sin and sqrt]: the exact bare
--- @sin@\\/ @sqrt@ labels route to the ccmath family ahead of
--- the generic table. A label named by a checked-C binding is
+-- @sin@\\/ @sqrt@\\/ @cos@\\/ @pow@ labels route to the ccmath
+-- family ahead of the generic table. A label named by a
+-- checked-C binding is
 -- excluded here and keeps the generic clause's checked handling.
 lowerRtsCall ctx env op@(MForeignStatic _ _ label True) args reps
-  | label `elem` ["sin", "sqrt"]
+  | label `elem` ["sin", "sqrt", "cos", "pow"]
   , not (case mcCheckedC ctx of
            Just binding -> ccbSymbol binding == label
            Nothing -> False)
