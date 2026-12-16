@@ -3512,8 +3512,9 @@ def provision_checked_c_index(tests_root, cc, nix_prog="nix", env=None):
                 pinned_images[row["image"]] = data
         except Exception as exc:
             _warn("checked-C provisioning: pinned index %r unreadable "
-                  "(%s); dynamic rows stand alone" % (pinned_index, exc))
-            pinned_rows, pinned_images = [], {}
+                  "(%s); keeping the supplied index for adapter refusal, "
+                  "no dynamic provisioning" % (pinned_index, exc))
+            return ""
     pinned_basenames = {n for r in pinned_rows for n in r["sources"]
                         if n.endswith(".c")}
     seen = {}
