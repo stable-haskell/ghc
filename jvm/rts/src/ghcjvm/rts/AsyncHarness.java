@@ -104,18 +104,24 @@ public final class AsyncHarness {
   }
 
   /**
-   * Owner enqueue of a prepared request. REVOKED requests are treated as absent
-   * (design §4) and are not placed on the target's pending list. Does not mutate
+   * Owner enqueue of a prepared request. Non-PENDING requests (REVOKED,
+   * RAISED, RELEASED) are treated as absent (design §4) and are not placed
+   * on the target's pending list. Does not mutate
    * {@link #events} from a foreign caller — only the owner invokes this.
    */
   public void enqueuePrepared(Fiber target, AsyncReq req) {
     if (req == null) {
       throw new NullPointerException("enqueuePrepared");
     }
-    if (req.state() == AsyncReq.State.REVOKED) {
+    // W307: only a PENDING request may enter the target's pending list.
+    // REVOKED is absent (design §4); RAISED/RELEASED are equally absent —
+    // enqueueing a claimed request would surface later as a spurious
+    // double-delivery fault on an innocent target instead of refusing
+    // the claimed request at the owner boundary.
+    if (!req.isPending()) {
       // Wave 29V: guarded so fast runtime allocates no StringBuilder/req string.
       if (!FAST_RUNTIME) {
-        recordSkipRevokedCold(req);
+        recordSkipClaimedCold(req);
       }
       return;
     }
@@ -145,9 +151,11 @@ public final class AsyncHarness {
    * (INV-QUAL-006).
    */
 
-  /** Cold tail of {@link #enqueuePrepared}: the skip-revoked event text. */
-  private void recordSkipRevokedCold(AsyncReq req) {
-    record("skip-revoked " + req);
+  /** Cold tail of {@link #enqueuePrepared}: the skip-claimed event text.
+   *  The revoked text is verbatim (existing observers); RAISED/RELEASED
+   *  claims name themselves so a claimed-skip is distinguishable. */
+  private void recordSkipClaimedCold(AsyncReq req) {
+    record((req.state() == AsyncReq.State.REVOKED ? "skip-revoked " : "skip-claimed ") + req);
   }
 
   /** Cold tail of {@link #enqueuePrepared}: the enqueue event text. */
@@ -189,9 +197,13 @@ public final class AsyncHarness {
 
   /** True when a deferred or pending request exists and the mask permits delivery. */
   public static boolean deliverable(Fiber f) {
-    boolean hasDeferredPreferential =
-        f.deferredAsync != null && f.mask == UNMASKED;
-    if (!hasDeferredPreferential && !f.hasPendingAsync()) {
+    // W307: a deferred LOST request counts under every mask;
+    // {@link #maskAllows} alone decides delivery. Gating the deferred
+    // leg on UNMASKED made a masked-interruptible fiber parked on a
+    // *different* interruptible wait (TD-4 delivery point) report
+    // undeliverable whenever no ordinary pending peer existed, stranding
+    // the deferred request until unmask.
+    if (f.deferredAsync == null && !f.hasPendingAsync()) {
       return false;
     }
     return maskAllows(f);
@@ -240,6 +252,15 @@ public final class AsyncHarness {
     if (block instanceof Thunk) {
       return false;
     }
+    // W307: legacy direct throwTo pin (sender.blockedOn == target Fiber) is
+    // the same wait shape as {@link ThrowToBlocker}, which declares
+    // INTERRUPTIBLE, and {@code Fiber.clearBlockForAsyncDirectPin} settles
+    // it REMOVED. Reporting it non-interruptible here contradicted both:
+    // under MASKED_INTERRUPTIBLE a direct-pinned sender could never be
+    // interrupted out of its throwTo wait.
+    if (block instanceof Fiber) {
+      return true;
+    }
     if (block instanceof TimerService.Handle
         || block instanceof NioWait.Registration
         || block instanceof TVar) {
@@ -256,8 +277,10 @@ public final class AsyncHarness {
    * <p>W1.6 DO-2: refuse new delivery while {@link Fiber#deliveringAsync} is
    * set (raise gate lives in {@link Dispatcher}; this is the harness twin).
    *
-   * <p>TD-3: preferential {@link Fiber#deferredAsync} only while UNMASKED.
-   * Masked LOST requests are ordinary LIFO pending peers.
+   * <p>TD-3/TD-4: preferential {@link Fiber#deferredAsync} whenever
+   * {@link #maskAllows} permits (unmasked, or masked-interruptible on a
+   * different interruptible wait than the lost one). New LOST verdicts
+   * under mask enter ordinary LIFO pending instead (TD-3).
    */
   public int tryDeliver(Fiber f, String site) {
     synchronized (RtsLock.LOCK) {
@@ -277,22 +300,25 @@ public final class AsyncHarness {
       if (f.deliveringAsync) {
         return Abi.RAISE;
       }
-      // UNMASKED + LOST preferential (RaiseAsync.c:276–279 / freeze throwto-ack).
-      if (f.deferredAsync != null && f.mask == UNMASKED) {
-        if (!maskAllows(f)) {
-          return -1;
-        }
+      // LOST preferential (RaiseAsync.c:276–279 / freeze throwto-ack):
+      // unmasked, or masked-interruptible at a different interruptible
+      // wait than the lost one (TD-4, via {@link #maskAllows}).
+      if (f.deferredAsync != null && maskAllows(f)) {
         AsyncReq req = f.deferredAsync;
         f.deferredAsync = null;
         if (req.state() == AsyncReq.State.REVOKED) {
           continue;
         }
+        // Never overwrite a committed raise (design §1). Check BEFORE
+        // claimRaised (W307): the old order consumed the request into
+        // RAISED on the fault path, so the death drain could no longer
+        // release it and the sender ack depended on the fault leg.
+        if (f.raised != null && f.raised != req.exception) {
+          f.deferredAsync = req;
+          return faultOverwriteRaiseCold(f, req);
+        }
         if (!req.claimRaised()) {
           return faultDoubleDeliveryCold(f, req);
-        }
-        // Never overwrite a committed raise (design §1).
-        if (f.raised != null && f.raised != req.exception) {
-          return faultOverwriteRaiseCold(f, req);
         }
         f.deliveringAsync = true;
         f.raised = req.exception;
