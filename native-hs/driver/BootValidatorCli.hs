@@ -92,10 +92,21 @@ validateContractInputs contract documents
   | cliDeadlineMs contract < 1 = Left "deadline must be at least 1ms"
   | null documents = Left "at least one document is required"
   | not (all isAbsolute documents) = Left "document paths must be absolute"
+  | null (cliJava contract) || '\0' `elem` cliJava contract
+      = Left "java binary path must be nonempty and NUL-free"
+  | any hasNul documents = Left "document paths must be NUL-free"
+  | not pinnedFields = Left "contract does not match the pinned validator contract"
   | otherwise = Right ()
   where
     isAbsolute ('/' : _) = True
     isAbsolute _ = False
+    hasNul doc = '\0' `elem` doc
+    pinned = pinnedContract (cliJava contract) (cliDeadlineMs contract)
+    pinnedFields =
+      cliEngine contract == cliEngine pinned
+        && cliEngineVersion contract == cliEngineVersion pinned
+        && cliSchemaId contract == cliSchemaId pinned
+        && cliSchemaSha256 contract == cliSchemaSha256 pinned
 
 -- | Pin the --version line against the expected contract. The line shape
 -- is "<cli-version> contract schema=<id>@<sha> engine=<engine>/<version>".

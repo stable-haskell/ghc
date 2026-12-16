@@ -44,10 +44,36 @@ validatorMainClass = "ghcjvm.compiler.driver.ValidatorCli"
 validateLaunchSpec :: LaunchSpec -> Either String ()
 validateLaunchSpec spec
   | null (launchJava spec) = Left "java binary path must be nonempty"
+  | '\0' `elem` launchJava spec = Left "java binary path must be NUL-free"
   | null (launchMaxHeap spec) = Left "max heap must be nonempty"
+  | not (validMaxHeap (launchMaxHeap spec))
+      = Left "max heap must be a positive JVM heap size such as 512m or 1g"
   | null (launchClasspath spec) = Left "at least one classpath entry is required"
   | any null (launchClasspath spec) = Left "classpath entries must be nonempty"
+  | any hasSeparatorOrNul (launchClasspath spec)
+      = Left "classpath entries must not contain ':' or NUL"
   | otherwise = Right ()
+  where
+    hasSeparatorOrNul entry = ':' `elem` entry || '\0' `elem` entry
+
+-- | JVM heap token shape: decimal digits plus one optional suffix
+-- letter (@k@/@K@/@m@/@M@/@g@/@G@), with a positive numeric part.
+-- Anything else (spaces, signs, embedded flags) would otherwise ride
+-- inside the single @-Xmx@ argv word.
+validMaxHeap :: String -> Bool
+validMaxHeap heap = case digits of
+    [] -> False
+    _ -> all isDigit digits && positive && suffixOk
+  where
+    (digits, suffix) = case reverse heap of
+      (c : rest) | c `elem` "kKmMgG" -> (reverse rest, [c])
+      _ -> (heap, [])
+    suffixOk = case suffix of
+      [] -> True
+      [_] -> True
+      _ -> False
+    isDigit c = c >= '0' && c <= '9'
+    positive = foldl (\acc c -> acc * 10 + toInteger (fromEnum c - fromEnum '0')) (0 :: Integer) digits > 0
 
 -- | Runnable argv for the contract query: same launch shape, --version
 -- instead of documents. The CLI answers before requiring a deadline or
@@ -66,17 +92,11 @@ buildVersionArgv spec =
 -- 'buildArgv', so the two shapes can never disagree on admission.
 buildLaunchArgv :: LaunchSpec -> CliContract -> [FilePath] -> Either String [String]
 buildLaunchArgv spec contract documents = do
+  validateLaunchSpec spec
   validateContractInputs contract documents
-  classpath <- case launchClasspath spec of
-    [] -> Left "at least one classpath entry is required"
-    entries
-      | any null entries -> Left "classpath entries must be nonempty"
-      | otherwise -> Right (joinClasspath entries)
-  heap <- case launchMaxHeap spec of
-    [] -> Left "max heap must be nonempty"
-    heap -> Right heap
-  Right ([launchJava spec, "-Xmx" ++ heap, "-cp", classpath, validatorMainClass,
-    "--deadline-ms", show (cliDeadlineMs contract)] ++ documents)
+  Right ([launchJava spec, "-Xmx" ++ launchMaxHeap spec, "-cp",
+      joinClasspath (launchClasspath spec), validatorMainClass,
+      "--deadline-ms", show (cliDeadlineMs contract)] ++ documents)
 
 -- Note [B3 Native Driver Boot Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

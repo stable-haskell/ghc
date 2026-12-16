@@ -71,12 +71,12 @@ import Capture (CaptureFailure (..), DrainOutcome (..))
 import Control.Exception (IOException, catch, finally, mask, onException)
 import Data.Char (chr, isControl, ord)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.List (sortOn)
+import Data.List (isPrefixOf, sortOn)
 import Data.Word (Word8)
 import Numeric (showHex)
 import PipelineTiming
   (Phase (BootJavaCleanup, BootValidatorSnapshot, BootValidatorValidationTool, BootValidatorVersionTool), Timing, noTiming, withPhase)
-import System.FilePath (normalise)
+import System.FilePath (normalise, splitDirectories)
 import System.Info (os)
 import ProcAdapter (ProcOutcome (..), SupervisedRequest (..), cancelGraceSecs, maxAdapterSecs, minAdapterSecs)
 import SupervisedCapture (CaptureCaps, CapturedOutcome (..), runCapturedTimed)
@@ -384,9 +384,15 @@ sandboxPlan platform policyDir stageDir = case policyDir of
   Just directory
     | platform /= "darwin" ->
         Left (RunPolicy "a bound validator policy requires Darwin sandbox-exec")
-    | normalise directory == normalise stageDir ->
+    | insideStage directory stageDir ->
         Left (RunPolicy "policy directory must be outside the snapshot stage")
     | otherwise -> Right (Just directory)
+  where
+    -- Lexical containment on normalised components: the policy dir
+    -- must be neither the stage itself nor nested anywhere inside it
+    -- (a sibling sharing a name prefix such as @/stage2@ is outside).
+    insideStage policy stage =
+      splitDirectories (normalise stage) `isPrefixOf` splitDirectories (normalise policy)
 
 -- | Adapter outer bound for one supervised tool run: the supervisor
 -- timeout plus the documented cancel grace, so the supervisor's own
