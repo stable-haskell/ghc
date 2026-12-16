@@ -825,9 +825,9 @@ jobs:
           S1="$GITHUB_WORKSPACE/_build/mhs-stage1"
           mv "$S1/bin/ghc" "$S1/bin/ghc.bin"
           if [ "$(uname -s)" = Darwin ]; then
-            STAGE1_RTS="+RTS -H300M -K16M -g160M -RTS"
+            STAGE1_RTS="+RTS -H250M -K16M -g140M -RTS"
           else
-            STAGE1_RTS="+RTS -H400M -K64M -g200M -RTS"
+            STAGE1_RTS="+RTS -H250M -K48M -g140M -RTS"
           fi
           cat > "$S1/bin/ghc" <<EOF
           #!/usr/bin/env sh
@@ -952,9 +952,9 @@ jobs:
           set -euo pipefail
           if [ "$(uname -s)" = Linux ]; then
             ulimit -s 65536 || true
-            CABAL_JOBS="-j3"
-          else
             CABAL_JOBS="-j2"
+          else
+            CABAL_JOBS="-j1"
           fi
           export PATH="$GITHUB_WORKSPACE/_build/mhs-stage1/bin:$PATH"
           S1="$GITHUB_WORKSPACE/_build/mhs-stage1"
@@ -1158,9 +1158,9 @@ jobs:
           set -euo pipefail
           if [ "$(uname -s)" = Linux ]; then
             ulimit -s 65536 || true
-            CABAL_JOBS="-j3"
-          else
             CABAL_JOBS="-j2"
+          else
+            CABAL_JOBS="-j1"
           fi
           export PATH="$GITHUB_WORKSPACE/_build/mhs-stage1/bin:$PATH"
           S1="$GITHUB_WORKSPACE/_build/mhs-stage1"
