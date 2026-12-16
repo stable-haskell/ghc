@@ -870,7 +870,7 @@ bootPackages =
 -- @-optc@ value case instead.
 testsuiteForwardFlags :: [String]
 testsuiteForwardFlags =
-  [ "-dlinear-core-lint", "-dlint"
+  [ "-dlinear-core-lint", "-dlint", "-dtag-inference-checks"
   , "-dsuppress-uniques", "-dsuppress-idinfo", "-dno-typeable-binds"
   , "-dppr-debug", "-dsuppress-all", "-dsuppress-ticks"
   , "-dsuppress-unfoldings", "-dkeep-comments"

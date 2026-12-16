@@ -207,6 +207,11 @@ _FRONTEND_F = frozenset({
     # argv order; unevidenced polarities/payloads refuse below.
     "-cpp", "-funoptimized-core-for-interpreter",
     "-dlint", "-dlinear-core-lint", "-dkeep-comments",
+    # T24870: Session.hs ``make_ord_flag`` NoArg beside ``-dcmm-lint``
+    # (adapter _LINT_FLAGS); sole consumer is the StgToCmm tag-check
+    # config, past this door's pre-Cmm handoff, so it rides verbatim
+    # inert here and for real on the qualified lane.
+    "-dtag-inference-checks",
     "-dsuppress-ticks", "-dsuppress-idinfo",
     "-funbox-strict-fields", "-fspecialise-aggressively",
     "-fno-full-laziness", "-fexpose-all-unfoldings",

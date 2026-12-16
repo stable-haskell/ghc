@@ -2173,6 +2173,7 @@ frontendFlag a = ("-X" `isPrefixOf` a && length a > 2)
                           , "-fenable-th-splice-warnings", "-fprint-explicit-runtime-reps"
                           , "-fprint-expanded-synonyms", "-fprint-equality-relations"
                           , "-dcore-lint", "-dstg-lint", "-dcmm-lint"
+                          , "-dtag-inference-checks"
                           , "-fno-dump-with-ways", "-no-user-package-db"
                           , "-rtsopts", "-fno-warn-missed-specialisations"
                           , "-fshow-warning-groups"

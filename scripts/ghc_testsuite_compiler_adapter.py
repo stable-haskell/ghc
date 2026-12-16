@@ -1172,9 +1172,14 @@ _PRINT_TOGGLES = (
 # ``-dlint`` (``core-to-stg`` / ``typecheck`` rows). They check GHC's
 # producer/oracle-native stages; no lint validates JVM lowering. The
 # pinned frontend honors each identically to stock.
+# ``-dtag-inference-checks`` (``th`` T24870, ``simplStg`` T22840) is
+# the same Session.hs ``make_ord_flag`` NoArg family beside
+# ``-dcmm-lint``: the pinned frontend validates it loudly and its
+# only consumer is the StgToCmm tag-check config, so the qualified
+# lane runs it for real and the pre-Cmm capture accepts it inertly.
 _LINT_FLAGS = (
     "-dcore-lint", "-dstg-lint", "-dcmm-lint",
-    "-dlinear-core-lint", "-dlint",
+    "-dlinear-core-lint", "-dlint", "-dtag-inference-checks",
 )
 
 # Exact interface-output spelling evidenced by live upstream rows:
