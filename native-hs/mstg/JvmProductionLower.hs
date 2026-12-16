@@ -2369,10 +2369,22 @@ isLiftedCafBind cb =
 planBinds :: Forwarders -> String -> String -> Int -> [(MstgIdent, MstgRhs)]
           -> Either String [CodeBind]
 planBinds _ _unit _mod _ [] = Right []
-planBinds known unit modName base ((ident, rhs) : rest) = do
-  bind <- Bifunctor.first (atBinding unit modName ident) (planBind known unit modName base ident rhs)
-  binds <- planBinds known unit modName (base + 1) rest
-  Right (bind : binds)
+planBinds known unit modName base binds = go binds base
+  where
+    go [] _ = Right []
+    go ((ident, rhs) : rest) n = do
+      bind <- Bifunctor.first (atBinding unit modName ident)
+        (planBind known (cafOk ident rhs) unit modName n ident rhs)
+      restBinds <- go rest (n + 1)
+      Right (bind : restBinds)
+    -- See Note [Divergent same-module CAF tails]: top-level binds
+    -- only, re-proven here against this module's own bind list
+    -- (the group proof in 'forwardingGroupS' governs cross-bind
+    -- admission; this is the same structural proof at planning).
+    cafOk ident (MClosure _ _ _ args body Nothing _) =
+      not (null args)
+      && divergentCafTailProof binds Set.empty known ident args body
+    cafOk _ _ = False
 
 -- Keep the original reason first so callers can classify it. A boot
 -- archive may contain thousands of bindings with identical shapes.
@@ -2449,6 +2461,164 @@ forwardingGroupS shadow outer bindings = close outer
       || (deadEnd == Just True
           && forwardsResultS (Map.insert ident (Just (length args)) known)
                              (Set.insert ident shadow) args body)
+      || divergentCafTailProof bindings shadow known ident args body
+
+-- This extra evidence belongs only to a local forwarded application.
+-- It must never promote an unrelated CAF to a dead_end archive stamp.
+-- See Note [Divergent same-module CAF tails].
+checkedLocalErrCaf :: MCtx -> MstgIdent -> Bool
+checkedLocalErrCaf ctx caf =
+     miUnit caf == Just (mcUnit ctx) && miModule caf == Just (mcMod ctx)
+  && closedErrCaf bindings caf imported caf
+  where
+    bindings = [(cbIdent cb, cbRhs cb) | cb <- Map.elems (mcTops ctx)]
+    imported fun n = case Map.lookup (mcOwner ctx) (mcProofRows ctx) of
+      Just (imports, exts)
+        | Map.notMember (locKey fun) (mcTops ctx)
+        , Map.notMember (locKey fun) (mcOthers ctx)
+        , [row] <- [r | r <- imports, irIdent r == fun]
+        , irArity row == n, errDeadEndRow row
+        , [ext | ext@(MstgExternal key _ _ _ _ _) <- exts, key == fun]
+            == [MstgExternal fun 0 "absent" "other"
+                  (Just [MstgRep "lifted"]) Nothing] -> True
+      _ -> False
+
+-- Note [Divergent same-module CAF tails]
+-- An omitted-rep candidate whose every tail path applies (to a
+-- nonempty argument list) the unique same-module lifted CAF
+-- whose body diverges by a saturated exact @Err@ call
+-- (or a case\\/let\\/tick nest of such calls) forwards vacuously:
+-- applying the CAF cell through the explicit @Apply@ machinery
+-- enters the thunk, whose own guarded dead-end transfer never
+-- returns, so no lane is fabricated. Admission is structural
+-- only -- never a @dead_end@ flag on the CAF or the candidate,
+-- never a name: the CAF must be the sole bind of its identity
+-- in this group, @updatable@\\/single-entry @caf@, capture-free, nullary,
+-- with exactly a @[\"lifted\"]@ result, in the candidate's own
+-- unit\\/module, unshadowed and absent from the bound forwarder
+-- map at every tail path, and the candidate itself is excluded.
+-- A CAF with omitted or non-lifted results, a duplicate or
+-- foreign identity, a zero-argument application, and any
+-- non-divergent body all refuse. Every free variable of the CAF
+-- body must additionally be globally qualified (explicit nonempty
+-- unit\/module, value namespace, no parent; an ordinal is allowed,
+-- as saturated top-level workers carry one) and established: the
+-- exact @Err@ import, or the sole bind of that identity in scope.
+-- Unknown, duplicate, self (CAF or candidate), locally shadowed
+-- actuals, nonempty captures and other non-closed shapes refuse;
+-- a merely local dictionary (the @Err62@ shape) never qualifies,
+-- while a module top-level dictionary (the real @$dIP@ shape)
+-- does. Emission re-proves the CAF
+-- ('checkedLocalErrCaf', including its defining-module @Err@ import
+-- row and singleton absent0 external) before a @ResForward@
+-- caller may apply its cell, and the CAF body's own dead-end
+-- call keeps the existing fault guard, so absent provenance
+-- fails closed at emission even when this structural proof
+-- passes. Concrete-result callers never reach this branch:
+-- candidates here carry omitted reps only.
+divergentCafTailProof :: [(MstgIdent, MstgRhs)] -> Set.Set MstgIdent
+                      -> Forwarders -> MstgIdent -> [MstgBinder]
+                      -> MstgExpr -> Bool
+divergentCafTailProof bindings shadow known ident args body =
+  go (foldr parameter known args)
+     (foldr (Set.insert . binderIdent) (Set.insert ident shadow) args)
+     body
+  where
+    parameter b
+      | binderReps b == [MstgRep "lifted"] =
+          Map.insert (binderIdent b) Nothing
+      | otherwise = Map.delete (binderIdent b)
+    go bound boundShadow (MApp f (_:_)) =
+         Map.notMember f bound
+      && not (Set.member f boundShadow)
+      && f /= ident
+      && sameModuleTop ident f
+      && divergentCafBind f
+    go bound boundShadow (MCase _ binder _ arms) =
+      not (null arms)
+      && all (arm (Map.delete (binderIdent binder) bound)
+                  (Set.insert (binderIdent binder) boundShadow)) arms
+    go bound boundShadow (MLet _ bs e) = letGo bound boundShadow bs e
+    go bound boundShadow (MLetNoEscape _ bs e) =
+      letGo bound boundShadow bs e
+    go bound boundShadow (MTick _ e) = go bound boundShadow e
+    go bound boundShadow (MChargeBytes _ e) = go bound boundShadow e
+    go _ _ _ = False
+    arm bound boundShadow (MstgAlt _ fields e) =
+      go (foldr (Map.delete . binderIdent) bound fields)
+         (foldr (Set.insert . binderIdent) boundShadow fields) e
+    letGo bound boundShadow bs e =
+      let pairs = [(binderIdent b, rhs) | MstgBind b rhs <- bs]
+      in go (foldr (Map.delete . fst) bound pairs)
+            (foldr (Set.insert . fst) boundShadow pairs) e
+    -- Top-level value identity in the candidate's own module:
+    -- locIdent shadowing (absent unit\\/module) and foreign
+    -- modules never qualify.
+    sameModuleTop cand f =
+         miUnit f == miUnit cand && miModule f == miModule cand
+      && miUnit f /= Nothing && miModule f /= Nothing
+      && miNamespace f == "v"
+      && miParent f == Nothing && miOrdinal f == Nothing
+    divergentCafBind = closedErrCaf bindings ident (\_ _ -> True)
+
+-- Reuse the same closed-body proof during emission. The planner can
+-- inspect only definitions. The emitter must also validate the import
+-- and external records. See Note [Divergent same-module CAF tails].
+closedErrCaf :: [(MstgIdent, MstgRhs)] -> MstgIdent
+             -> (MstgIdent -> Int -> Bool) -> MstgIdent -> Bool
+closedErrCaf bindings ident accept f = case [rhs | (i, rhs) <- bindings, i == f] of
+      [MClosure upd ccs free [] cbody typeReps _]
+        | (upd == "updatable" || upd == "single-entry")
+        , ccs == "caf"
+        , null free
+        , typeReps == Just [MstgRep "lifted"]
+        , all (established f) (freeVarsExprSet cbody) ->
+            diverges f (Set.singleton f) cbody
+      _ -> False
+  where
+    -- See Note [Divergent same-module CAF tails]: a body free
+    -- variable qualifies only when globally qualified and owned by
+    -- the exact @Err@ import or by the sole bind of its identity
+    -- in scope; self references never qualify.
+    established cafId v =
+         globallyQualified v
+      && v /= cafId && v /= ident
+      && (hasSingletonBind v || lookup v errDeadEndArities /= Nothing)
+    globallyQualified v =
+         qualified (miUnit v) && qualified (miModule v)
+      && miNamespace v == "v" && miParent v == Nothing
+      where
+        qualified = maybe False (not . null)
+    hasSingletonBind v = case [() | (i, _) <- bindings, i == v] of
+      [_] -> True
+      _ -> False
+    actualEstablished _ _ (MLitArg _) = True
+    actualEstablished cafId shadowed (MVarArg v) =
+         not (Set.member v shadowed) && established cafId v
+    -- Unconditional divergence of the CAF body: every tail path
+    -- is a saturated exact @Err@ application, unshadowed in the
+    -- body scope. Direct or nested chains through other binds
+    -- are unproven here, fail closed.
+    diverges cafId shadowed (MApp g actuals) =
+         lookup g errDeadEndArities == Just (length actuals)
+      && accept g (length actuals)
+      && not (Set.member g shadowed)
+      && all (actualEstablished cafId shadowed) actuals
+    diverges cafId shadowed (MTick _ e) = diverges cafId shadowed e
+    diverges cafId shadowed (MLet _ bs e) = letDiv cafId shadowed bs e
+    diverges cafId shadowed (MLetNoEscape _ bs e) =
+      letDiv cafId shadowed bs e
+    diverges cafId shadowed (MChargeBytes _ e) = diverges cafId shadowed e
+    diverges cafId shadowed (MCase _ binder _ arms) =
+      not (null arms)
+      && all (armDiv cafId
+                  (Set.insert (binderIdent binder) shadowed)) arms
+    diverges _ _ _ = False
+    armDiv cafId shadowed (MstgAlt _ fields e) =
+      diverges cafId (foldr (Set.insert . binderIdent) shadowed fields) e
+    letDiv cafId shadowed bs e =
+      diverges cafId (foldr (Set.insert . binderIdent) shadowed
+                      [b | MstgBind b _ <- bs]) e
 
 forwardsResult :: Forwarders -> [MstgBinder] -> MstgExpr -> Bool
 forwardsResult outer args = forwardsResultS outer Set.empty args
@@ -2602,10 +2772,10 @@ provenForwardBind known cb = case cbRhs cb of
   _ -> False
 
 -- | Analyze one top-level bind.
-planBind :: Forwarders -> String -> String -> Int -> MstgIdent -> MstgRhs
+planBind :: Forwarders -> Bool -> String -> String -> Int -> MstgIdent -> MstgRhs
          -> Either String CodeBind
-planBind known _unit _mod label ident rhs = case rhs of
-  MClosure _ _ _ args body Nothing _ | not (null args), forwardsResult known args body -> do
+planBind known cafTailOk _unit _mod label ident rhs = case rhs of
+  MClosure _ _ _ args body Nothing _ | not (null args), forwardsResult known args body || cafTailOk -> do
     argReps <- planBinderReps args
     mkWorker argReps Nothing rhs
   MClosure upd _ free args _ typeReps _ -> do
@@ -8901,7 +9071,7 @@ lowerLetTail ctx env True _noEsc binds body res = do
     -- Plan every member before allocating or publishing the group.
     classify (MstgBind binder rhs@(MClosure _ _ _ args found _ _))
       | not (null args) = fmap (\cb -> (binder, RecursiveWorker cb))
-          (planBind (capturedForwarders ctx env) (mcUnit ctx) (mcMod ctx) (-1)
+          (planBind (capturedForwarders ctx env) False (mcUnit ctx) (mcMod ctx) (-1)
             (binderIdent binder) rhs)
       | otherwise = classifyValue binder rhs found
     classify (MstgBind binder rhs@(MThunk found)) =
@@ -8919,7 +9089,7 @@ lowerLetTail ctx env True _noEsc binds body res = do
           Left ("production-rts: recursive constructor bind " ++ miName (binderIdent binder)
             ++ " binder reps " ++ show (map repSpelling (binderReps binder))
             ++ ", want [lifted] (" ++ closureCoverage ++ ")")
-      | otherwise = case planBind (capturedForwarders ctx env) (mcUnit ctx) (mcMod ctx) (-1)
+      | otherwise = case planBind (capturedForwarders ctx env) False (mcUnit ctx) (mcMod ctx) (-1)
               (binderIdent binder) rhs of
         Left why -> Left why
         Right cb
@@ -8931,7 +9101,7 @@ lowerLetTail ctx env True _noEsc binds body res = do
       MClosure "single-entry" _ _ _ _ _ _ ->
         Left ("production-rts: recursive single-entry value bind staged ("
           ++ closureCoverage ++ "): " ++ miName (binderIdent binder))
-      _ -> case planBind (capturedForwarders ctx env) (mcUnit ctx) (mcMod ctx) (-1)
+      _ -> case planBind (capturedForwarders ctx env) False (mcUnit ctx) (mcMod ctx) (-1)
               (binderIdent binder) rhs of
         Left why -> Left why
         Right cb -> case cbRes cb of
@@ -9099,7 +9269,7 @@ lowerNonRecBind ctx env noEsc binder rhs = case rhs of
   MClosure _ _ _ args _ _ _ | null args ->
     lowerThunk ctx env binder rhs (rhsBodyOf rhs)
   MClosure upd _ _ _ _ _ deadEnd -> do
-    cb <- liftEither (planBind (capturedForwarders ctx env) (mcUnit ctx) (mcMod ctx) (-1)
+    cb <- liftEither (planBind (capturedForwarders ctx env) False (mcUnit ctx) (mcMod ctx) (-1)
       (binderIdent binder) rhs)
     captures <- localCaptures ctx env cb
     -- See Note [Saturated join workers]: only this narrow shape
@@ -9148,7 +9318,7 @@ lowerNonRecBind ctx env noEsc binder rhs = case rhs of
 lowerThunk :: MCtx -> LEnv -> MstgBinder -> MstgRhs -> MstgExpr
            -> GenM (LEnv, [COp])
 lowerThunk ctx env binder rhs found = do
-  cb0 <- liftEither (planBind (capturedForwarders ctx env) (mcUnit ctx) (mcMod ctx) (-1)
+  cb0 <- liftEither (planBind (capturedForwarders ctx env) False (mcUnit ctx) (mcMod ctx) (-1)
     (binderIdent binder) rhs)
   case cbRes cb0 of
     -- Note [Nullary join points]
@@ -20700,6 +20870,14 @@ lowerAppTail ctx env callee args res = case lookup (locKey callee) (leLocs env) 
                    <|> (snd <$> Map.lookup (locKey callee) (mcOthers ctx))
         , MClosure { rhsBody = MCon {} } <- cbRhs cb ->
             refuseGen ("CAF applied to arguments returns a constructor: " ++ miName callee)
+        -- See Note [Divergent same-module CAF tails]: a forwarded
+        -- (omitted-rep) caller may apply a CAF cell to arguments
+        -- only when the CAF is a proven divergent
+        -- bottom; concrete-result applications keep the existing
+        -- Apply path unchanged.
+        | res == ResForward && not (checkedLocalErrCaf ctx callee || isBottomCaf ctx callee) ->
+            refuseGen ("CAF applied in forwarded position is not a proven divergent CAF: "
+                       ++ miName callee)
         | otherwise -> do
             ops <- staticSlotLoad ctx callee
             slotId <- freshSlot SRef

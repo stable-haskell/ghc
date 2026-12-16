@@ -12,9 +12,11 @@
 -- let, emit. (-) wrong arity, wrong unit, other Err names, formal /
 -- let / case-binder shadowing of the Err identity, forged archive
 -- rows or externals (omission mismatches), a self-loop, and the
--- @RepPolyDoReturn@ chain (@foo@ -> nullary CAF @return@ ->
--- @undefined@, a direct CAF call the emitter stages as refused)
--- all fail closed. Standalone: ghc --make -O0 -inative-hs/mstg
+-- @RepPolyDoReturn@-shaped chain (@foo@ -> nullary CAF @return@ ->
+-- @undefined@) whose CAF body argument is a merely local, unbound
+-- dictionary (the real @$dIP@ is a module top-level and qualifies
+-- under Note [Divergent same-module CAF tails]; this local shape
+-- does not) all fail closed. Standalone: ghc --make -O0 -inative-hs/mstg
 -- -inative-hs/driver -inative-hs/jstg JvmProductionErr62Check.hs
 module Main (main) where
 
