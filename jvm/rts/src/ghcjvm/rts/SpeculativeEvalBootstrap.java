@@ -326,10 +326,15 @@ public final class SpeculativeEvalBootstrap {
 
   /** Wave 41 v2: enqueue one flipped call site for batched visibility. */
   static void enqueueSync(MutableCallSite callSite) {
-    SYNC_QUEUE.add(callSite);
+    // Count before publishing: a concurrent flush can only poll an
+    // entry whose credit is already recorded, so the pending count
+    // can never dip below the queue contents (or go negative).
     if (PENDING_SYNCS.incrementAndGet() % SYNC_FLUSH_INTERVAL == 0) {
+      SYNC_QUEUE.add(callSite);
       flushSyncBatch();
+      return;
     }
+    SYNC_QUEUE.add(callSite);
   }
 
   /**
@@ -352,14 +357,20 @@ public final class SpeculativeEvalBootstrap {
       SYNC_BATCHES.incrementAndGet();
       return 1;
     }
+    // One site can be enqueued twice (warmup decision, then abort flip)
+    // before any flush; the batch dedupes it, but the pending count was
+    // credited per enqueue, so settle by the POLLED count, not the
+    // deduped batch size -- otherwise the count leaks positive forever.
+    int polled = 2;
     LinkedHashSet<MutableCallSite> batch = new LinkedHashSet<>();
     batch.add(first);
     batch.add(second);
     MutableCallSite next;
     while ((next = SYNC_QUEUE.poll()) != null) {
+      polled++;
       batch.add(next);
     }
-    PENDING_SYNCS.addAndGet(-batch.size());
+    PENDING_SYNCS.addAndGet(-polled);
     MutableCallSite.syncAll(batch.toArray(new MutableCallSite[0]));
     SYNC_BATCHES.incrementAndGet();
     return batch.size();
