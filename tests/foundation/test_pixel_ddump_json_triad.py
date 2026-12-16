@@ -245,6 +245,38 @@ class DdumpJsonCaptureWarnsInstalled(InstalledCompilerFixture):
         both = res.stdout + res.stderr
         return both.count(b"GHC-53692"), both
 
+    def test_regression_deprecated_flag_command_line_span(self):
+        # driver/T12056c. The diagnostic must come from the command
+        # line, even when an OPTIONS_GHC pragma issues the same warning.
+        land = self.workdir("flag-commandline")
+        res = self._run(land, ["--make", *self._argv([
+            "-v0", "-c", "Hello.hs", "-w", "-Wdeprecated-flags",
+            "-XOverlappingInstances"])])
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        self.assertEqual(res.stderr.count(b"GHC-53692"), 1, res.stderr)
+        self.assertIn(b"on the commandline: warning: [GHC-53692]", res.stderr)
+        self.assertNotIn(b"<no location info>", res.stderr)
+
+    def test_positive_pragma_retains_its_own_span(self):
+        land = self.workdir("flag-pragma")
+        (land / "Hello.hs").write_text(
+            "{-# LANGUAGE OverlappingInstances #-}\nmodule Hello where\n")
+        res = self._run(land, ["--make", *self._argv([
+            "-v0", "-c", "Hello.hs", "-Wdeprecated-flags"])])
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        self.assertRegex(res.stderr, rb"Hello[.]hs:1:[0-9]+: warning: \[GHC-53692\]")
+        self.assertNotIn(b"on the commandline", res.stderr)
+
+    def test_negative_command_line_flag_werror(self):
+        land = self.workdir("flag-fatal")
+        res = self._run(land, ["--make", *self._argv([
+            "-v0", "-c", "Hello.hs", "-Werror=deprecated-flags",
+            "-XOverlappingInstances"])])
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(res.stderr.count(b"GHC-53692"), 1, res.stderr)
+        self.assertIn(b"on the commandline: error: [GHC-53692]", res.stderr)
+        self.assertEqual(list(land.glob("*.jar")), [])
+
     def test_regression_installed_json2_first_line_is_53692(self):
         land = self.workdir("json71json2")
         res = self._run(land, self._argv(

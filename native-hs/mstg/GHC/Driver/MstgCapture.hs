@@ -92,7 +92,7 @@ import GHC.Types.Unique (getUnique, hasKey)
 import GHC.Types.Name.Env (mkNameEnv)
 import GHC.Types.Name.Reader (GlobalRdrElt)
 import GHC.Types.SourceFile (HscSource (..))
-import GHC.Types.SrcLoc (getLoc, noLoc, unLoc)
+import GHC.Types.SrcLoc (getLoc, mkGeneralLocated, unLoc)
 import GHC.Types.Unique.Supply (initUniqSupply)
 import GHC.Types.Var.Set (isEmptyDVarSet)
 import GHC.Unit.Module (HasModule (..), Module, mkModuleName, moduleName, moduleNameString, moduleUnit)
@@ -373,7 +373,11 @@ runCaptureWith mode onLoadFailure libdir optArg flags includes sources scratch =
       else pure ()
     env0 <- getSession
     df0 <- G.getSessionDynFlags
-    (df1, leftover, dynWarns) <- G.parseDynamicFlags (hsc_logger env0) df0 (map noLoc dynFlags)
+    -- See Note [Dynamic flag warnings are printed once, never synthesized].
+    -- Use the same provenance as the pinned driver. GHC attaches the
+    -- option's span to deprecation warnings and their -Werror form.
+    let commandLine = map (mkGeneralLocated "on the commandline") dynFlags
+    (df1, leftover, dynWarns) <- G.parseDynamicFlags (hsc_logger env0) df0 commandLine
     unless (null leftover) $ do
       let leftovers = map G.unLoc leftover
       -- See Note [rtsopt150 malformed joined -rtsopts mode diagnostic].
