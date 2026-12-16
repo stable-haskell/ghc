@@ -2,6 +2,8 @@
 package ghcjvm.rts;
 
 import java.lang.foreign.MemorySegment;
+import java.lang.reflect.Field;
+import java.util.Map;
 
 /**
  * S3 ByteArray↔Addr copies (Goal 0024 W5): {@code copyByteArrayToAddr#},
@@ -73,6 +75,118 @@ public final class ByteArrayAddrCopyOps {
    */
   private static final MemorySegment EMPTY_PROBE_SEGMENT =
       MemorySegment.ofArray(new byte[0]);
+
+  /**
+   * Note [Pinned-Contents Word Lane] (Wave 302)
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@code NativeSegment} carries no borrowed-pinned predicate: arena-owned
+   * segments hold a non-null {@code Arena}, every borrowed direct-buffer
+   * owner holds null (see the {@code arena} field contract there). The
+   * pinned-{@code ByteArray} contents owners are exactly the non-external,
+   * non-libc borrows, so this one cached field lookup distinguishes them
+   * from arena-owned segments without a new {@code NativeSegment} surface.
+   * A lookup failure fails closed: the probe reports not-applicable and
+   * the caller keeps the strict F-A2 refusal.
+   */
+  private static final Field ARENA_FIELD = arenaField();
+
+  private static Field arenaField() {
+    try {
+      Field f = NativeSegment.class.getDeclaredField("arena");
+      f.setAccessible(true);
+      return f;
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /**
+   * Pinned-contents pointer-word probe for {@link OffAddrPointerOps}
+   * ({@code index}/{@code readWord8OffAddrAsAddr#} over a
+   * {@code mutableByteArrayContents#} / {@code byteArrayContents#} base):
+   * returns the resolved word when {@code base} sits on borrowed pinned
+   * {@code ByteArray} storage, else {@code null} (not applicable; the
+   * caller keeps its exact strict refusal).
+   *
+   * <p>The resolution mirrors the {@link ByteArrayPointerOps} logical
+   * lane through {@link Addr#resolveByteArrayWord}: lifted intersections
+   * and partial registered-cell overlaps refuse, an exactly registered
+   * cell keeps native provenance, and an unregistered nonzero word
+   * reinterprets as the pure token it was written from (the native
+   * {@code UnalignedAddrPrimOps} {@code Addr#} arm writes
+   * {@code nullPtr + int} bits and reads them back equal). A zero word
+   * reports not-applicable so shape checks precede the zero rule exactly
+   * as on the strict lane. Out-of-span, overflow, closed, external/libc
+   * and arena-owned bases likewise report not-applicable.
+   */
+  static Addr readPinnedContentsWord(Addr base, long byteOffset) {
+    if (!(base.owner instanceof NativeSegment seg)
+        || seg.isExternalBorrow()
+        || seg.isLibcHeapBorrow()
+        || seg.isClosed()
+        || ARENA_FIELD == null) {
+      return null;
+    }
+    final Object arena;
+    try {
+      arena = ARENA_FIELD.get(seg);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return null;
+    }
+    // Typed-store participation gate: the lane applies only after a typed
+    // pointer store through OffAddrPointerOps installed the empty-table
+    // marker (or a real registered cell) on this owner. Numeric-only
+    // storage (writeInt64OffAddr# and kin) keeps the strict pointer-lane
+    // refusal; its reinterpretation lane is ByteArrayPointerOps.
+    if (arena != null || seg.pointerCells() == null) {
+      return null;
+    }
+    final long at;
+    try {
+      at = Math.addExact(base.token, byteOffset);
+    } catch (ArithmeticException e) {
+      return null;
+    }
+    if (at < 0 || at > seg.byteSize() - 8L) {
+      return null;
+    }
+    Addr resolved = Addr.resolveByteArrayWord(seg, at, 0L);
+    if (resolved.profile() != Addr.Profile.NATIVE) {
+      return resolved.token == 0L ? null : Addr.pure(resolved.token);
+    }
+    return resolved;
+  }
+
+  /**
+   * Typed-store participation marker for {@link #readPinnedContentsWord}:
+   * after a successful typed pointer store through {@link
+   * OffAddrPointerOps} on a pinned-contents base whose table the store
+   * left null (pure/zero words register no cell), publish the empty
+   * table from {@code fromValidatedMap} so later reads on this owner
+   * take the pinned-contents lane. Arena-owned, external/libc, closed
+   * and already-tabled owners are untouched; a failed store never
+   * reaches this call. The empty table registers no cells: every
+   * consumer observes the same empty cell set as the null table.
+   */
+  static void markPinnedContentsTypedStore(Addr base) {
+    if (!(base.owner instanceof NativeSegment seg)
+        || seg.isExternalBorrow()
+        || seg.isLibcHeapBorrow()
+        || seg.isClosed()
+        || seg.pointerCells() != null
+        || ARENA_FIELD == null) {
+      return;
+    }
+    final Object arena;
+    try {
+      arena = ARENA_FIELD.get(seg);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return;
+    }
+    if (arena == null) {
+      seg.setPointerCells(NativeSegment.PointerCellTable.fromValidatedMap(Map.of()));
+    }
+  }
 
   /**
    * {@code copyByteArrayToAddr#} / {@code copyMutableByteArrayToAddr#}: copy

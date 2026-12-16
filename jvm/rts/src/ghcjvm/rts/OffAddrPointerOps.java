@@ -33,6 +33,19 @@ package ghcjvm.rts;
  *   restriction of the frozen contract, never a silent reinterpretation:
  *   there is no arbitrary {@code long} to {@code Addr} conversion on any
  *   path.</li>
+ *   <li>Pinned-{@code ByteArray} contents bases (Wave 302, see Note
+ *   [Pinned-Contents Word Lane] in {@link ByteArrayAddrCopyOps}) are the
+ *   one exception, mirroring the {@code ByteArrayPointerOps} logical
+ *   lane: the contents {@code Addr#} aliases guest byte storage, so a
+ *   word written there through this lane reads back through the same
+ *   resolution (registered cells keep native provenance; unregistered
+ *   nonzero words reinterpret as pure tokens), gated on typed-store
+ *   participation on that owner: numeric-only storage keeps the strict
+ *   refusal here and reinterprets through {@code ByteArrayPointerOps}
+ *   instead. Aligned pinned reads only reach that lane after the strict
+ *   load refuses, so registered and
+ *   zero words behave exactly as before; arena-owned segments keep the
+ *   strict contract on every path.</li>
  * </ul>
  *
  * <p>A typed native-target store writes its checked absolute address and
@@ -69,11 +82,27 @@ public final class OffAddrPointerOps {
     // shift is exactly the division for every long (negatives included: exact
     // division coincides with floor), without paying a long-divide on the
     // hot element path.
-    return base.readAddrOff(byteOffset >> 3);
+    try {
+      return base.readAddrOff(byteOffset >> 3);
+    } catch (IllegalStateException refused) {
+      // Wave 302 pinned-contents lane (see class doc): only a strict
+      // refusal reaches the probe, so registered/zero aligned words keep
+      // the exact strict behaviour above and arena-owned segments simply
+      // rethrow. A null probe result rethrows the original refusal.
+      Addr pinned = ByteArrayAddrCopyOps.readPinnedContentsWord(base, byteOffset);
+      if (pinned != null) {
+        return pinned;
+      }
+      throw refused;
+    }
   }
 
   /** Cold unaligned arm of {@link #readAddrOffAt}: exact prior semantics. */
   private static Addr unalignedRead(Addr base, long byteOffset) {
+    Addr pinned = ByteArrayAddrCopyOps.readPinnedContentsWord(base, byteOffset);
+    if (pinned != null) {
+      return pinned;
+    }
     if (Boolean.getBoolean("ghcjvm.allowUserFfi")) {
       return base.readAddrOffByteOffset(byteOffset);
     }
@@ -99,6 +128,7 @@ public final class OffAddrPointerOps {
           "REFUSED: writeAddrOffAddr# with null value Addr");
     }
     NativePointerStoreOps.writeAddrOff(base, index, value);
+    ByteArrayAddrCopyOps.markPinnedContentsTypedStore(base);
   }
 
   /**
@@ -115,5 +145,6 @@ public final class OffAddrPointerOps {
           "REFUSED: writeWord8OffAddrAsAddr# with null value Addr");
     }
     NativePointerStoreOps.writeAddrOffAt(base, byteOffset, value);
+    ByteArrayAddrCopyOps.markPinnedContentsTypedStore(base);
   }
 }
