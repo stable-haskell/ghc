@@ -43,6 +43,17 @@ import java.lang.foreign.MemorySegment;
  * Messages are byte-identical to the pre-B3 inline strings; refusal order,
  * span checks, and the lifted-intersect guards are untouched.
  *
+ * <p>Note [W168 Empty nullAddr# Source]: the sole admitted PURE source
+ * is the exact {@code nullAddr#} ({@code owner == null}, {@code token ==
+ * 0}, not inert) at length zero — the encoding004 {@code copyBytes} from
+ * an empty ByteString shape. It manufactures no segment and reads no
+ * bytes: validation returns no segment, the destination is still
+ * validated by the caller, and the existing zero-length return then
+ * applies. Every other PURE source (nonzero length, shifted offsets,
+ * nonzero/compact tokens, inert words including inert zero) and every
+ * lenient-looking non-null source stays refused, preserving the
+ * src-before-dst refusal order.
+ *
  * <p>STATIC sources read the literal payload plus the NUL-terminator read
  * rule ({@link Addr#readCharOff(long)}): the readable span is {@code
  * [token, payload.length]} inclusive, so {@code "ab"#} copies {@code
@@ -135,11 +146,22 @@ public final class AddrCopyOps {
   /**
    * Validated source span: NATIVE returns the live segment, STATIC returns
    * the literal payload segment (the caller appends the NUL terminator
-   * when the span covers it), PURE refuses. Both spans are validated
-   * before the destination write; no bytes are staged.
+   * when the span covers it), PURE refuses except the exact
+   * {@code nullAddr#} at length zero (see Note [W168 Empty nullAddr#
+   * Source], which returns no segment and manufactures no authority).
+   * Both spans are validated before the destination write; no bytes are
+   * staged.
    */
   private static MemorySegment validatedSrcSegment(String op, Addr s, int n) {
     if (s.profile() == Addr.Profile.PURE) {
+      // See Note [W168 Empty nullAddr# Source]: exact null only. Owner
+      // null already excludes inert sentinels; the explicit inert check
+      // keeps that refusal load-bearing if the owner bijection changes.
+      // Returning null is safe: n == 0, so copyImpl validates the
+      // destination next and returns before touching the segment.
+      if (n == 0 && s.owner == null && s.token == 0L && !s.isInertWord()) {
+        return null;
+      }
       throw refusePureSrc(op);
     }
     if (s.profile() == Addr.Profile.STATIC) {
