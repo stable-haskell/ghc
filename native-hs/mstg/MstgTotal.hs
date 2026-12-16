@@ -20,7 +20,10 @@ module MstgTotal
   , decodeHexBytes
   , parseNatBounded
   , padHexLeft
+  , hasDuplicate
   ) where
+
+import Data.List (sort)
 
 -- Note [Total indexing over guarded lists]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -187,6 +190,26 @@ decodeHexBytes (a : b : rest) = do
   byte <- decodeHexByte [a, b]
   (byte :) <$> decodeHexBytes rest
 decodeHexBytes _ = Nothing
+
+-- Note [Duplicate detection is a total helper]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'MstgLint' refused some duplicate-declaration shapes with its own
+-- private 'Set' pass but let duplicate case-alternative heads (two
+-- 'MLitAlt's of one literal, two 'MDataAlt's of one constructor, two
+-- DEFAULTs) through unchecked: the second head is dead IR a backend
+-- may match first, silently shadowing the intended alternative.
+-- 'hasDuplicate' is the shared total form (sort-based, base-only, so
+-- this module stays dependency-free): 'True' iff some value occurs
+-- at least twice. On duplicate-free input (every GHC-produced case)
+-- it is 'False' by construction, so the lint refusal it feeds can
+-- never fire on real compiler output.
+
+-- | Total duplicate test: 'True' iff any element repeats.
+hasDuplicate :: Ord a => [a] -> Bool
+hasDuplicate xs = go (sort xs)
+  where
+    go (a : b : rest) = a == b || go (b : rest)
+    go _ = False
 
 -- | Total bounded decimal numeral: 'Nothing' for a negative bound,
 -- empty or non-digit input, or a value above the bound.
