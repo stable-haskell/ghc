@@ -210,8 +210,8 @@ GHC graph, links the actual executable when the graph's root is
 no ``Main``; link progress is GHC's own, emitted only after a
 successful publish.  User verbosity is preserved verbatim
 (including ``-v0``; last level wins downstream) and no level is
-synthesized on this lane.  Every retained shape keeps its old
-translation: explicit ``-c``/``-no-link``, ``-fno-code``, explicit
+synthesized on this lane.  Explicit ``--make -no-link`` uses the
+compile-only graph even for Main. Retained shapes include explicit ``-c``, ``-fno-code``, explicit
 ``-o``, ``-main-is`` or explicit ``--entry`` (still link, with the
 implicit-output trigger when no ``-o``/``-odir``/``--out-dir``),
 ``-no-hs-main``, ``-this-unit-id``,
@@ -1510,6 +1510,7 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     code_mode = None  # last of "-fobject-code" / byte-code selectors
     byte_token = None
     seen_make = False
+    no_link = False
     explicit_hi_retention = False
     seen_verbosity = False
     seen_main_is = False
@@ -1883,12 +1884,10 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
             # Exact pinned toggles only; fake spellings refuse below.
             preserved.append(token)
         elif token == "-no-link":
-            # Explicit no-link keeps its pre-existing production
-            # refusal (see module docstring): it can never enter
-            # the auto-link lane, whose graph decides link vs
-            # per-root no-link itself.  The legacy/native lane
-            # still forwards the exact token to the pinned CLI.
-            raise _fail(token, "unsupported flag for the production --make door")
+            # Keep the explicit --make graph, including its ordinary
+            # progress level. The synthetic -c is added after scanning
+            # so an explicit -c or -v0 can still request a quiet build.
+            no_link = True
         elif token == "-no-hs-main":
             # Exact spelling only (see module docstring): recorded
             # verbatim and in order for GhcdMain's --make parser;
@@ -2101,8 +2100,10 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
     # Auto-link lane (see module docstring): plain explicit
     # --make, no -o, only Haskell roots (``sources`` holds nothing
     # else by construction), and none of the retained exclusions.
-    # Explicit -no-link never reaches here (refused in the scan).
-    auto_link = seen_make and not compile_only and not no_code \
+    if no_link and (not seen_make or output is not None or explicit_main
+                    or seen_main_is or no_code):
+        raise _fail("-no-link", "needs --make without an executable request or -fno-code")
+    auto_link = seen_make and not no_link and not compile_only and not no_code \
         and output is None and not explicit_main \
         and not seen_main_is and not seen_no_hs_main \
         and not seen_this_unit_id and not seen_this_package_name \

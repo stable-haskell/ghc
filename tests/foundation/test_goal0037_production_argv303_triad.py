@@ -17,7 +17,7 @@ implicit-output), ``-no-hs-main``, ``-this-unit-id``,
 Negative (-): explicit ``-v0`` stays quiet, glued ``-v`` and
 duplicate ``--make`` refuse, hand-supplied ``--testsuite-auto-link``
 / ``--testsuite-implicit-output`` markers refuse, explicit
-``-no-link`` keeps its production refusal, and the adapter's W269
+``--make -no-link`` retains graph progress without creating a link, and the adapter's W269
 alignment never fabricates a link step on the auto lane.
 """
 from __future__ import annotations
@@ -124,20 +124,28 @@ class ProductionArgv303Test(unittest.TestCase):
                      ["--make", AUTO, "Main.hs"],
                      ["--make", AUTO + "=x", "Main.hs"],
                      ["-c", "Main.hs", AUTO],
-                     ["--make", "-no-link", "Main.hs"],
+                     ["-no-link", "Main.hs"],
+                     ["--make", "-no-link", "--entry", "main", "Main.hs"],
+                     ["--make", "-no-link", "-main-is", "Main", "Main.hs"],
+                     ["--make", "-no-link=true", "Main.hs"],
                      ["--make", "-no-link", "-o", "a.jar", "Main.hs"]):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.translate(args)
 
-    def test_negative_no_link_guard_from_harness_invocation(self):
-        # Adapter restores --make for the legacy lane; the restored
-        # shape still refuses at production translation, so explicit
-        # -no-link can never enter the auto-link lane.
+    def test_regression_no_link_guard_from_harness_invocation(self):
+        # Upstream T21866 declares Main. A successful graph load must
+        # print the normal progress line and leave no executable.
+        (self.dir / "T21866.hs").write_text("module Main where\nmain = print ()\n")
+        raw = ["--make", "T21866", "-no-link"]
+        forwarded = adapter.restore_no_link_make(raw, adapter.compile_arguments(raw))
+        self.assertEqual(self.tail(forwarded), ["-c", "-v1", "-O0", "T21866.hs"])
         restored = adapter.restore_no_link_make(
             ["--make", "-no-link", "Main.hs"], ["-no-link", "Main.hs"])
         self.assertEqual(restored, ["--make", "-no-link", "Main.hs"])
-        with self.assertRaises(ValueError):
-            self.translate(restored)
+        self.assertEqual(self.tail(restored), ["-c", "-v1", "Main.hs"])
+        self.assertEqual(self.tail([*restored, "-v0"]), ["-c", "Main.hs", "-v0"])
+        self.assertEqual(self.tail(["--make", "-c", "Main.hs", "-no-link"]),
+                         ["-c", "Main.hs"])
         plain = adapter.restore_no_link_make(
             ["--make", "Main.hs"], ["Main.hs"])
         got = self.tail(plain)
