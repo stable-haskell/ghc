@@ -67,6 +67,19 @@ public final class PosixFdTable {
   /** Next fresh epoch stamp. Epochs order mutations; gaps are fine. */
   private static final AtomicLong NEXT_EPOCH = new AtomicLong(0L);
 
+  /**
+   * W311: a negative fd names no kernel descriptor (every syscall that
+   * could legitimately commit a mirror row answers EBADF for one), so a
+   * mirror commit under a negative key would only pollute the table --
+   * e.g. {@code noteClosed(-3)} reading back as known-closed, or a lock
+   * held by fd -1. Trusted in-package callers refuse loudly instead.
+   */
+  private static void refuseNegativeFd(int fd, String what) {
+    if (fd < 0) {
+      throw new IllegalArgumentException(what + ": negative fd " + fd);
+    }
+  }
+
   /** Bumps {@code fd}'s epoch; caller holds {@link #LIFECYCLE}. */
   private static void bumpEpochLocked(int fd) {
     EPOCH.put(Integer.valueOf(fd), Long.valueOf(NEXT_EPOCH.getAndIncrement()));
@@ -92,6 +105,7 @@ public final class PosixFdTable {
    * ({@link PosixFdOps}, under {@link #lifecycleLock}).
    */
   static void noteClosed(int fd) {
+    refuseNegativeFd(fd, "PosixFdTable.noteClosed");
     synchronized (LIFECYCLE) {
       // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
       // PosixFdOps}): one shared box for the four same-key probes below
@@ -119,6 +133,8 @@ public final class PosixFdTable {
    * only ({@link PosixFdOps}, under {@link #lifecycleLock}).
    */
   static void noteAlias(int fd, int fromFd) {
+    refuseNegativeFd(fd, "PosixFdTable.noteAlias target");
+    refuseNegativeFd(fromFd, "PosixFdTable.noteAlias source");
     synchronized (LIFECYCLE) {
       // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
       // PosixFdOps}): one shared box per fd number for the probes below
@@ -140,7 +156,11 @@ public final class PosixFdTable {
       // dup2(x, x) kernel no-op) is a semantic no-op: waiters
       // survive. Unknown-source materialization never bumps the
       // source (its open file never changed).
-      if (!desc.equals(prev)) {
+      // W311: a self-alias (dup2(x,x)) is a kernel no-op by definition --
+      // never bump its epoch or release its lock, even when the source was
+      // unknown and materialized above (prev then reads back equal, but
+      // the identity check keeps the no-op robust to reordering).
+      if (fd != fromFd && !desc.equals(prev)) {
         // D-143: dup2 closes the target first (releasing its lock), so a
         // meaning-changed target must not retain the old file's hold.
         FD_TO_LOCK.remove(key);
@@ -161,6 +181,7 @@ public final class PosixFdTable {
    * [W250 Fcntl Open] in PosixFdOps.
    */
   static void noteOpened(int fd) {
+    refuseNegativeFd(fd, "PosixFdTable.noteOpened");
     synchronized (LIFECYCLE) {
       Integer key = Integer.valueOf(fd);
       OPEN.put(key, Long.valueOf(NEXT_DESC.getAndIncrement()));
@@ -279,6 +300,11 @@ public final class PosixFdTable {
    * fd} was not locked. Neither touches errno.
    */
   public static int lockFile(int fd, long dev, long ino, int forWriting) {
+    // W311: a negative fd names no open file; fail closed (-1) instead of
+    // recording a lock no close/recycle can ever release by number reuse.
+    if (fd < 0) {
+      return -1;
+    }
     boolean wantWrite = forWriting != 0;
     synchronized (LIFECYCLE) {
       FileLock existing = FD_TO_LOCK.get(Integer.valueOf(fd));
@@ -337,7 +363,7 @@ public final class PosixFdTable {
    * live fd's hold.
    */
   public static int unlockFile(long id) {
-    if (id != (long) (int) id) {
+    if (id != (long) (int) id || id < 0) {
       return 1;
     }
     synchronized (LIFECYCLE) {
