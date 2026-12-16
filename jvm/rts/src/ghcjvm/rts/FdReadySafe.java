@@ -152,8 +152,9 @@ public final class FdReadySafe {
    *
    * <p>Non-blocking: never parks. The returned handle completes when the lane
    * worker releases its permit; poll it with {@link #tryTake} or wait with
-   * {@link #awaitPermit}. A negative fd (w287-p01) instead completes inline
-   * with {@code -1}/{@code EBADF}, permit already released. A post-enqueue
+   * {@link #awaitPermit}. A negative fd (w287-p01) or a recorded-closed
+   * stdio fd (w309) instead completes inline with {@code -1}/{@code EBADF},
+   * permit already released. A post-enqueue
    * recheck closes the submit-vs-death
    * window: a death landing between the pre-check and the enqueue removes the
    * task when still queued (throwing below) or leaves an already-released
@@ -174,6 +175,18 @@ public final class FdReadySafe {
       // DevicePoll and the recorded-closed stdio shape in call()/ready()):
       // the task completes inline with -1/EBADF and never hops the lane,
       // so tryTake/awaitPermit/tryAwait all observe the same outcome.
+      t.answer = -1L;
+      t.errno = DeviceErrno.EBADF;
+      t.gate.release();
+      return new PollHandle(t);
+    }
+    if (isKnownClosedStd(fd)) {
+      // w309: a recorded-closed stdio fd fails closed here too, not only in
+      // call()/ready(). The split entry previously hopped the lane, where
+      // DevicePoll's POLLNVAL-only probe is never ready: a zero-budget poll
+      // answered a false 0 and an unbounded (msecs < 0) poll parked the
+      // lane forever behind the closed stdin. Completing inline with
+      // -1/EBADF matches the C POLLNVAL shape and every other entry.
       t.answer = -1L;
       t.errno = DeviceErrno.EBADF;
       t.gate.release();

@@ -184,8 +184,12 @@ public final class HsHandle implements AutoCloseable {
         return;
       }
       closed = true;
+      // w309: remove the root inside the claim, on the same monitor
+      // invoke() fetches under, so a racing invoke either linearizes
+      // before this claim (fetch succeeds) or after it (sees closed and
+      // refuses) -- never fetches a root a completed close has dropped.
+      ROOTS.remove(rootId);
     }
-    ROOTS.remove(rootId);
   }
 
   /**
@@ -195,12 +199,19 @@ public final class HsHandle implements AutoCloseable {
    * Haskell exception or a faulted/blocked fiber.
    */
   public Object invoke() {
-    if (closed) {
-      throw new IllegalStateException("HsHandle already closed");
-    }
-    Closure closure = ROOTS.get(rootId);
-    if (closure == null || closed) {
-      throw new IllegalStateException("HsHandle already closed");
+    Closure closure;
+    synchronized (this) {
+      // w309: check-and-fetch under the close claim's monitor (see
+      // close()). The previous unsynchronized double-check still left a
+      // window between the second closed read and evaluate() where a
+      // racing close could complete yet the closure ran anyway.
+      if (closed) {
+        throw new IllegalStateException("HsHandle already closed");
+      }
+      closure = ROOTS.get(rootId);
+      if (closure == null) {
+        throw new IllegalStateException("HsHandle already closed");
+      }
     }
     return evaluate(closure);
   }
