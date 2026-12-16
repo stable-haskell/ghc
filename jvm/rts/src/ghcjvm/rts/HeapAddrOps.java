@@ -19,6 +19,8 @@ package ghcjvm.rts;
  * ({@code ==}). The input is already evaluated and is never forced:
  * constructors, functions/PAPs, and thunks are all accepted as opaque
  * identity, and a throwing or unevaluated thunk passes through untouched
+ * (mutable-cell carriers MutVar/MVar/TVar/Weak included: ghc-heap
+ * traversal boxes every one of them through this primop)
  * (its code never runs, its state never read). Everything else refuses
  * loudly with {@code REFUSED}: null, {@link Addr}, {@link VecCarrier},
  * numerics, and every other unboxed or non-closure carrier. The refusal
@@ -46,7 +48,7 @@ public final class HeapAddrOps {
    *
    * <p>Accepted input is exactly {@link Con}, {@link Thunk}, {@link Pap},
    * {@link HsArray}, {@link ByteArray}, {@link MutVar}, {@link MVar},
-   * {@link Weak}, or a bare {@link Abi#FUNCTION} {@link Info} entry
+   * {@link TVar}, {@link Weak}, or a bare {@link Abi#FUNCTION} {@link Info} entry
    * (constructors, functions via {@code Pap.ofFunction} or a bare entry
    * descriptor, PAPs, thunks, and the remaining lifted heap-object carriers
    * — constructor-only would be wrong, and every accepted shape is opaque
@@ -67,7 +69,8 @@ public final class HeapAddrOps {
     // non-FUNCTION descriptors are metadata, never closures.
     if (value instanceof Con || value instanceof Thunk || value instanceof Pap
         || value instanceof HsArray || value instanceof ByteArray
-        || value instanceof MutVar || value instanceof MVar || value instanceof Weak
+        || value instanceof MutVar || value instanceof MVar || value instanceof TVar
+        || value instanceof Weak
         || (value instanceof Info info && info.kind == Abi.FUNCTION && info.code != null)) {
       return Addr.managedAddr(value);
     }

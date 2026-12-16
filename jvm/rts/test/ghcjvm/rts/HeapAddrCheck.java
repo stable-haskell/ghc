@@ -173,6 +173,11 @@ public final class HeapAddrCheck {
     check("thunk starts-unevaluated", t.stateAcquire() == Thunk.UNEVALUATED);
     roundTrip("thunk", t);
     check("thunk still-unevaluated", t.stateAcquire() == Thunk.UNEVALUATED);
+    roundTrip("carrier-mutvar", new MutVar(box("m")));
+    roundTrip("carrier-mvar", new MVar());
+    roundTrip("carrier-tvar", new TVar(box("tv"), java.util.List.of()));
+    roundTrip("carrier-hsarray", new HsArray(2));
+    roundTrip("carrier-bytearray", new ByteArray(8));
     // Structurally equal originals are NOT equal: identity, not structure.
     // Twins ride the genuine ConN leg so ConN identity semantics stay pinned.
     Con left = Con.make(nona, new long[0],
@@ -226,10 +231,9 @@ public final class HeapAddrCheck {
     expectWrapRefused("wrap.object-array", new Object[] {box("e")});
     expectWrapRefused("wrap.byte-array-jdk", new byte[] {1});
     expectWrapRefused("wrap.stableptr", StableTable.RUNTIME.mkPtr(box("sp")));
-    expectWrapRefused("wrap.mutvar", new MutVar(box("m")));
-    expectWrapRefused("wrap.mvar", new MVar());
-    expectWrapRefused("wrap.hsarray", new HsArray(2));
-    expectWrapRefused("wrap.bytearray", new ByteArray(8));
+    // MutVar/MVar/TVar/HsArray/ByteArray are genuine heap carriers and
+    // round-trip by identity (see roundTrips): anyToAddr# is the identity
+    // move for every lifted closure, mutable cells included.
     expectWrapRefused("wrap.plain-object", new Object());
     try {
       HeapAddrOps.anyToAddr(null, box("f"));
