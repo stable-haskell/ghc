@@ -521,9 +521,9 @@ public final class PosixTermOps {
     Layout layout = layout();
     MemorySegment buf = sliceOfOutput(stat, layout.statSize, "fstat", "stat");
     MemorySegment state = ERRNO_STATE.get();
-    int rc = invokeFstat(state, (int) fd, buf);
+    int rc = invokeFstat(state, checkedCInt(fd, "fstat", "fd"), buf);
     if (rc == -1) {
-      DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      publishCapturedErrno(state);
     }
     return rc;
   }
@@ -539,9 +539,9 @@ public final class PosixTermOps {
     Layout layout = layout();
     MemorySegment buf = sliceOfOutput(termios, layout.termiosSize, "tcgetattr", "termios");
     MemorySegment state = ERRNO_STATE.get();
-    int rc = invokeTcgetattr(state, (int) fd, buf);
+    int rc = invokeTcgetattr(state, checkedCInt(fd, "tcgetattr", "fd"), buf);
     if (rc == -1) {
-      DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      publishCapturedErrno(state);
     }
     return rc;
   }
@@ -558,9 +558,10 @@ public final class PosixTermOps {
     Layout layout = layout();
     MemorySegment buf = sliceOf(termios, layout.termiosSize, "tcsetattr", "termios");
     MemorySegment state = ERRNO_STATE.get();
-    int rc = invokeTcsetattr(state, (int) fd, (int) action, buf);
+    int rc = invokeTcsetattr(state, checkedCInt(fd, "tcsetattr", "fd"),
+        checkedCInt(action, "tcsetattr", "action"), buf);
     if (rc == -1) {
-      DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      publishCapturedErrno(state);
     }
     return rc;
   }
@@ -577,7 +578,7 @@ public final class PosixTermOps {
     MemorySegment state = ERRNO_STATE.get();
     int rc = invokeSigemptyset(state, buf);
     if (rc == -1) {
-      DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      publishCapturedErrno(state);
     }
     return rc;
   }
@@ -593,9 +594,9 @@ public final class PosixTermOps {
     Layout layout = layout();
     MemorySegment buf = sliceOfOutput(set, layout.sigsetBytes, "sigaddset", "set");
     MemorySegment state = ERRNO_STATE.get();
-    int rc = invokeSigaddset(state, buf, (int) signo);
+    int rc = invokeSigaddset(state, buf, checkedCInt(signo, "sigaddset", "signo"));
     if (rc == -1) {
-      DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      publishCapturedErrno(state);
     }
     return rc;
   }
@@ -616,9 +617,9 @@ public final class PosixTermOps {
     MemorySegment setSeg = sliceOrNull(set, layout.sigsetBytes, "sigprocmask", "set");
     MemorySegment oldSeg = sliceOrNullOutput(oldset, layout.sigsetBytes, "sigprocmask", "oldset");
     MemorySegment state = ERRNO_STATE.get();
-    int rc = invokeSigprocmask(state, (int) how, setSeg, oldSeg);
+    int rc = invokeSigprocmask(state, checkedCInt(how, "sigprocmask", "how"), setSeg, oldSeg);
     if (rc == -1) {
-      DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+      publishCapturedErrno(state);
     }
     return rc;
   }
@@ -1138,6 +1139,32 @@ public final class PosixTermOps {
     }
   }
 
+  /**
+   * Publish the captured errno on a {@code -1} result (EINVAL placeholder
+   * when the capture is empty; never publish 0, which pinned
+   * {@code throwErrnoIfMinus1} callers would misread as success-shaped).
+   * Success-shaped returns never call this, preserving the cell like C.
+   */
+  private static void publishCapturedErrno(MemorySegment state) {
+    int captured = state.get(ValueLayout.JAVA_INT, ERRNO_OFF);
+    DeviceErrno.set(captured != 0 ? captured : DeviceErrno.EINVAL);
+  }
+
+  /**
+   * Narrow a long-lane scalar (fd/action/signo/how) to the CInt lane,
+   * refusing loudly BEFORE any downcall when it does not fit. A bare
+   * {@code (int)} cast silently truncates (e.g. fd {@code 2^32} became
+   * fd 0 and {@code fstat} succeeded on stdin), unlike the sibling
+   * {@code PosixCwdOps.fchdir}/{@code PosixFileChangeOps} legs.
+   */
+  private static int checkedCInt(long value, String op, String what) {
+    if (value != (int) value) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " " + what + " " + value + " outside the int32 lane");
+    }
+    return (int) value;
+  }
+
   /** Checked address arithmetic; overflow faults like an out-of-span access. */
   private static long add(long base, long off) {
     try {
@@ -1162,9 +1189,11 @@ public final class PosixTermOps {
    *
    * <p>Argument discipline follows this class: {@code amaster}/
    * {@code aslave} are required 4-byte OUTPUT spans (the two fd ints);
-   * {@code name} is a nullable C string (NULL asks libc to skip the
-   * slave-name copy; a present name is scanned bounded to its NUL
-   * inside the live owner before the call, never past it);
+   * {@code name} is a nullable OUTPUT buffer (NULL asks libc to skip
+   * the slave-name copy; a present name buffer must be writable and
+   * at least {@link #MIN_OPENPTY_NAME_BUF} bytes of remaining span,
+   * which libc fills with the slave name plus NUL — its input bytes,
+   * including any early NUL, are not a length);
    * {@code termios} is the nullable pinned-layout const-input span
    * (when non-NULL, openpty installs the terminal attributes from
    * {@code *termp}, so a read-only buffer is legal C) and
@@ -1223,8 +1252,25 @@ public final class PosixTermOps {
     }
   }
 
-  /** Nullable bounded C-string slice: NULL crosses as C NULL; a present string must NUL-terminate inside its owner. */
-  private static MemorySegment cStringOrNull(Addr a, String op, String what) {
+  /**
+   * Minimum {@code openpty} slave-name output span (bytes). libc
+   * {@code openpty} copies the slave name (its {@code ptsname}) into
+   * the caller's {@code name} buffer with no length argument, so the
+   * pinned caller passes a PATH_MAX-class buffer; below this floor
+   * libc would write past the guest segment end.
+   */
+  private static final long MIN_OPENPTY_NAME_BUF = 1024L;
+
+  /**
+   * Nullable {@code openpty} name OUTPUT span: NULL crosses as C NULL;
+   * a present buffer is handed to libc whole ({@code [token,
+   * segmentEnd)}), never trimmed to its first NUL — libc ignores any
+   * input bytes and writes the slave name plus NUL there. The span
+   * must be writable, lifted-disjoint, and at least
+   * {@link #MIN_OPENPTY_NAME_BUF} bytes, else refusal BEFORE any
+   * downcall (no fds allocated, errno untouched).
+   */
+  private static MemorySegment nameBufferOrNull(Addr a, String op, String what) {
     if (a == null || (a.profile() == Addr.Profile.PURE && a.token == 0L)) {
       return MemorySegment.NULL;
     }
@@ -1232,15 +1278,15 @@ public final class PosixTermOps {
     long base = a.token;
     long size = seg.byteSize();
     requireSpan(seg, base, 1L, op, what);
-    MemorySegment mem = seg.segment();
     long remaining = size - base;
-    for (long i = 0L; i < remaining; i++) {
-      if (mem.get(ValueLayout.JAVA_BYTE, base + i) == 0) {
-        return mem.asSlice(base, i + 1L);
-      }
+    if (remaining < MIN_OPENPTY_NAME_BUF) {
+      throw new IllegalStateException(
+          "REFUSED: " + op + " " + what + " span " + remaining + " at token " + base
+              + " below the slave-name floor " + MIN_OPENPTY_NAME_BUF
+              + " (libc writes the slave name unbounded into this buffer)");
     }
-    throw new IllegalStateException(
-        "REFUSED: " + op + " " + what + " has no NUL in " + remaining + " bytes");
+    requireWritableTarget(seg, base, remaining, a, op, what);
+    return seg.segment().asSlice(base, remaining);
   }
 
   /**
@@ -1261,14 +1307,14 @@ public final class PosixTermOps {
     }
     MemorySegment master = sliceOfOutput(amaster, 4L, "openpty", "amaster");
     MemorySegment slave = sliceOfOutput(aslave, 4L, "openpty", "aslave");
-    MemorySegment cName = cStringOrNull(name, "openpty", "name");
+    MemorySegment cName = nameBufferOrNull(name, "openpty", "name");
     MemorySegment cTermios = sliceOrNull(termios, layout.termiosSize, "openpty", "termios");
     MemorySegment cWinsize = sliceOrNull(winsize, WINSIZE_BYTES, "openpty", "winsize");
     MemorySegment state = ERRNO_STATE.get();
     try {
       int rc = (int) h.invokeExact(state, master, slave, cName, cTermios, cWinsize);
       if (rc == -1) {
-        DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
+        publishCapturedErrno(state);
       }
       return rc;
     } catch (InterruptedException e) {
