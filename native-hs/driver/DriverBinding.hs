@@ -20,7 +20,7 @@ module DriverBinding
 
 import BoundedInput (BoundedInput (..), readBoundedInput)
 import Capture (DrainOutcome (..))
-import Data.Char (chr)
+import Data.Char (chr, ord)
 import System.FilePath ((</>))
 import InstalledResources
   ( DigestProvider
@@ -171,28 +171,57 @@ bindSchemaFile maxBytes schemaPath provider installedSchema = do
 toolRecordCap :: Integer
 toolRecordCap = 4096
 
+-- | A tool-record leaf name: one plain file name, never a path. A
+-- separator, an absolute spelling, or a dot segment would let the
+-- @\<home\>/libexec/ghc-jvm@ prefix be escaped (via @..@ or an
+-- absolute right operand of @</>@), so the record read below could
+-- be redirected anywhere on disk. Control characters refuse too:
+-- they cannot occur in a written record name and would corrupt logs.
+-- See Note [Unified driver bundle CLI path] sibling audits (w311).
+validRecordName :: FilePath -> Bool
+validRecordName name =
+  not (null name)
+    && name /= "."
+    && name /= ".."
+    && all (\c -> c /= '/' && c /= '\\' && ord c >= 32 && ord c /= 127) name
+
 readToolRecord :: FilePath -> FilePath -> IO (Either String FilePath)
-readToolRecord home name = do
-  result <- readBoundedInput toolRecordCap record
-  case result of
-    Left failure ->
-      return
-        (Left
-          ("installed tool record unreadable: " ++ record ++ ": "
-            ++ show failure
-            ++ "; reinstall with the native install target"))
-    Right input -> return (parseToolRecord record (decodedText input))
+readToolRecord home name
+  | not (validRecordName name) =
+      return (Left ("installed tool record name refused: " ++ show name))
+  | otherwise = do
+      result <- readBoundedInput toolRecordCap record
+      case result of
+        Left failure ->
+          return
+            (Left
+              ("installed tool record unreadable: " ++ record ++ ": "
+                ++ show failure
+                ++ "; reinstall with the native install target"))
+        Right input -> return (parseToolRecord record (decodedText input))
   where
     record :: FilePath
     record = home </> "libexec/ghc-jvm" </> name
     parseToolRecord :: FilePath -> String -> Either String FilePath
     parseToolRecord path content =
-      case lines (stripTrailingNewline content) of
-        [l] | isAbsolutePath l -> Right l
+      case lines stripped of
+        -- Exactly one absolute path line: a stripped text still
+        -- ending in newline means a blank trailing line (a second
+        -- newline), which 'lines' would silently hide; "/" alone
+        -- and embedded control characters are not tool paths.
+        [l] | isAbsolutePath l
+              , length l > 1
+              , not (endsWithNewline stripped)
+              , all (\c -> ord c >= 32 && ord c /= 127) l -> Right l
         _ ->
           Left
             ("installed tool record must hold exactly one absolute path line: "
               ++ path)
+      where
+        stripped = stripTrailingNewline content
+        endsWithNewline [] = False
+        endsWithNewline [c] = c == '\n'
+        endsWithNewline (_ : cs) = endsWithNewline cs
     -- | Strip one trailing newline plus any carriage returns
     -- immediately before it, in a single strict left-to-right pass
     -- (no 'reverse' copies). A string not ending in newline is
