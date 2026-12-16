@@ -1361,6 +1361,24 @@ public final class DirectoryAndProcessOps {
   }
 
   /**
+   * Whether a stdio dup source already sits at its target number on
+   * the Darwin {@code POSIX_SPAWN_CLOEXEC_DEFAULT} path. A self-dup2
+   * ({@code dup2(fd, fd)}) is a no-op that does not clear
+   * {@code FD_CLOEXEC}, so an {@code O_CLOEXEC} source -- the stdin
+   * pipe read end reusing fd 0 after the parent closed its stdin, the
+   * process003 shape -- would still be closed at exec and the child
+   * would start with a bad standard stream. Naming that fd with
+   * {@code addinherit_np} instead retains it in the child (the same
+   * lever inherited stdio targets use), so the stream survives.
+   * Every other shape keeps the plain dup2 action: a distinct source
+   * dup2 clears CLOEXEC on its target, and off the CLOEXEC_DEFAULT
+   * path the previous self-dup2 behavior is preserved unchanged.
+   */
+  static boolean spawnStdioSelfInherit(int src, int target, boolean cloexecDefault) {
+    return cloexecDefault && src == target;
+  }
+
+  /**
    * Internal spawn-mechanics fds whose captured incarnation still
    * matches the live registry. A bare fd number captured before
    * the lifecycle lock can be closed and reused in the gap; the
@@ -1512,7 +1530,14 @@ public final class DirectoryAndProcessOps {
       for (int target = 0; target < 3; target++) {
         int src = stdio[target];
         if (src >= 0) {
-          if ((int) p.addDup2.invokeExact(actions, src, target) != 0) {
+          if (spawnStdioSelfInherit(src, target, cloexecDefault)) {
+            // Self-dup2 would not clear FD_CLOEXEC (see
+            // spawnStdioSelfInherit); retain the fd at its own
+            // number with addinherit_np so it survives exec.
+            if ((int) p.addInherit.invokeExact(actions, src) != 0) {
+              throw new IllegalStateException("addinherit_np self-dup2");
+            }
+          } else if ((int) p.addDup2.invokeExact(actions, src, target) != 0) {
             throw new IllegalStateException("adddup2");
           }
         } else if (src == STDIO_DEVNULL) {

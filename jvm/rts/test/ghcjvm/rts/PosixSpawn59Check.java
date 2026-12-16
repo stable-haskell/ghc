@@ -253,6 +253,92 @@ public final class PosixSpawn59Check {
         expectRefuse("unterminated argv array", () -> f.call(shortArr.addr(0L), -1L, -1L, -1L, 0L));
       } finally { shortArr.close(); }
     }
+    runClosedStdinTriad();
+  }
+
+  // ---- closed parent stdin (process003) triad ----
+  // Regression: hClose stdin closed fd 0 in the parent, so the stdin
+  // pipe's O_CLOEXEC read end reused number 0. The spawn then needs
+  // dup2(0,0) for the child, but a self-dup2 is a no-op that does not
+  // clear FD_CLOEXEC, so exec (and Darwin CLOEXEC_DEFAULT) closed the
+  // child's stdin: cat reported "Bad file descriptor" and the parent
+  // write hit a broken pipe. Positive: with fd 0 closed, an all-pipe
+  // cat round-trips bytes and reaps 0. Negative: an explicitly closed
+  // source fd 0 still fails the spawn closed (EBADF, no handle), and
+  // fd 0 is restored (/dev/null) for the legs that follow.
+
+  private static String readAllFd(int fd) {
+    NativeSegment buf = new NativeSegment(64L);
+    StringBuilder got = new StringBuilder();
+    try {
+      long n;
+      while ((n = PosixFdOps.read(fd, buf.addr(0L), 64L)) > 0) {
+        for (long i = 0; i < n; i++) got.append((char) buf.getByte(i));
+      }
+      check(n == 0, "pipe fd " + fd + " reached EOF after read error " + n);
+    } finally { buf.close(); }
+    return got.toString();
+  }
+
+  private static void runClosedStdinTriad() throws Exception {
+    // Pure classification: only a self-dup2 on the CLOEXEC_DEFAULT
+    // path switches to addinherit_np; distinct sources always dup2,
+    // and off that path the previous self-dup2 shape is kept.
+    check(DirectoryAndProcessOps.spawnStdioSelfInherit(0, 0, true),
+        "self-dup2 stdin under CLOEXEC_DEFAULT inherits");
+    check(DirectoryAndProcessOps.spawnStdioSelfInherit(2, 2, true),
+        "self-dup2 stderr under CLOEXEC_DEFAULT inherits");
+    check(!DirectoryAndProcessOps.spawnStdioSelfInherit(0, 0, false),
+        "self-dup2 off CLOEXEC_DEFAULT keeps dup2");
+    check(!DirectoryAndProcessOps.spawnStdioSelfInherit(17, 0, true),
+        "distinct source under CLOEXEC_DEFAULT keeps dup2");
+    check(!DirectoryAndProcessOps.spawnStdioSelfInherit(0, 1, true),
+        "cross-stream source keeps dup2");
+    check(PosixFdOps.fcntlRead(0L, PosixFdOps.fcntlGetfd()) >= 0,
+        "regression precondition: fd 0 open before close");
+    check(PosixFdOps.close(0L) == 0, "close parent fd 0 (hClose stdin shape)");
+    // Positive/regression: the stdin pipe read end reuses fd 0; the
+    // child cat must still read its stdin pipe and echo the line.
+    try (Fixture f = new Fixture("cat")) {
+      int h = f.spawn(-1L, -1L, -1L);
+      check(h > 0, "closed-stdin cat spawn handle > 0 errno=" + DeviceErrno.get()
+          + " failedDoing=" + (h <= 0
+              ? CStringOps.decodeCString(f.failedSeg.addr(0L).readAddrOff(0L)) : ""));
+      check(f.failedPtr() == 0L, "failedDoing cleared on closed-stdin spawn");
+      check(f.outFd(0) >= 0 && f.outFd(1) >= 0 && f.outFd(2) >= 0, "parent ends published");
+      NativeSegment wbuf = new NativeSegment(4L);
+      try {
+        byte[] bytes = "foo\n".getBytes(StandardCharsets.UTF_8);
+        for (int i = 0; i < bytes.length; i++) wbuf.setByte(i, bytes[i]);
+        check(PosixFdOps.write(f.outFd(0), wbuf.addr(0L), bytes.length) == bytes.length,
+            "write closed-stdin cat pipe errno=" + DeviceErrno.get());
+      } finally { wbuf.close(); }
+      check(PosixFdOps.close(f.outFd(0)) == 0, "close closed-stdin cat write end");
+      check(readAllFd(f.outFd(1)).equals("foo\n"), "closed-stdin cat echoed stdin line");
+      check(readAllFd(f.outFd(2)).isEmpty(), "closed-stdin cat stderr empty");
+      check(DirectoryAndProcessOps.waitForProcess(h) == 0, "closed-stdin cat exit 0");
+      check(PosixFdOps.close(f.outFd(1)) == 0, "close closed-stdin cat stdout read end");
+      check(PosixFdOps.close(f.outFd(2)) == 0, "close closed-stdin cat stderr read end");
+    }
+    // Negative: fd 0 is closed again now (the spawn leg closed its
+    // child result). Naming it as an explicit stdio source must still
+    // fail closed with EBADF and publish no handle; no pipe is made
+    // (streams are explicit/closed), so nothing reuses number 0.
+    try (Fixture f = new Fixture("/bin/sh", "-c", "true")) {
+      int h = f.call(f.argv, 0L, -2L, -2L, 0L);
+      check(h == -1, "closed source fd 0 refused, got handle " + h);
+      check(DeviceErrno.get() == 9,
+          "closed source publishes EBADF, got " + DeviceErrno.get());
+      check(f.failedPtr() != 0L, "failedDoing set on closed-source refusal");
+      check(f.outFd(0) == -99 && f.outFd(1) == -99 && f.outFd(2) == -99,
+          "closed-source refusal published no pipe end");
+    }
+    // Restore fd 0 as /dev/null for every later leg and the PASS line.
+    try (CString cs = new CString("/dev/null")) {
+      int fd = PosixFdOps.open(cs.addr, 0L, 0L);
+      check(fd == 0, "restore fd 0 via /dev/null open, got " + fd
+          + " errno=" + DeviceErrno.get());
+    }
   }
 
   // ---- close_fds / inheritance triad (process007) ----
