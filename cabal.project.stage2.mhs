@@ -28,9 +28,17 @@ import: cabal.project.stage2.common
 -- never touches a secure remote repository.
 active-repositories: :none
 
+-- Build Stage 2 Haskell packages at -O0 (matching Hadrian's `quick` flavour):
+-- Stage 1 GHC runs on the MicroHs bytecode interpreter, so running Stage 1's
+-- -O1 Core simplifier across ~700 modules of lib:ghc exceeds the 6h CI job cap,
+-- whereas -O0 produces a full native Stage 2 GHC well within budget.
 package *
   shared: False
   executable-dynamic: False
+  optimization: False
+
+package rts
+  optimization: 1
 
 -- Use prebuilt MicroHs Stage 1 build tools from PATH / --with-PROG instead
 -- of building them with the (nonexistent) GHC0 build compiler.
