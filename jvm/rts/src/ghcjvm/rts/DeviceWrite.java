@@ -349,8 +349,14 @@ public final class DeviceWrite {
 
   /**
    * Append {@code len} bytes at {@code src[off]} to the stdout buffer,
-   * flushing as needed. Returns {@code len} with errno preserved, or
-   * {@code -1} with errno set when a flush could not complete.
+   * flushing as needed. Returns {@code len} with errno preserved on full
+   * acceptance. When a mid-write flush fails after part of {@code src}
+   * was already copied into the buffer, returns the accepted prefix
+   * ({@code len - remaining}, errno from the flush): those bytes are
+   * buffered and committed, so the Haskell retry layer must resend only
+   * the remainder — reporting {@code -1} there would resend the whole
+   * chunk and duplicate the buffered prefix on a large pipe (the T4889
+   * shape). {@code -1} is returned only when nothing was accepted.
    */
   private static long bufferStdoutLocked(byte[] src, int off, int len) {
     int at = off;
@@ -359,12 +365,14 @@ public final class DeviceWrite {
       int room = STDOUT_BUF_CAP - stdoutLen;
       if (room == 0) {
         if (!flushLocked()) {
-          return -1L;
+          int acceptedPrefix = len - remaining;
+          return acceptedPrefix > 0 ? (long) acceptedPrefix : -1L;
         }
         room = STDOUT_BUF_CAP - stdoutLen;
         if (room == 0) {
           DeviceErrno.set(DeviceErrno.EAGAIN);
-          return -1L;
+          int acceptedPrefix = len - remaining;
+          return acceptedPrefix > 0 ? (long) acceptedPrefix : -1L;
         }
       }
       int take = Math.min(room, remaining);
@@ -397,10 +405,10 @@ public final class DeviceWrite {
       if (stdoutLen == 0 && len >= STDOUT_BUF_CAP) {
         return directWrite1(src, off, len);
       }
-      if (bufferStdoutLocked(src, off, len) < 0) {
-        return -1L;
-      }
-      return (long) len;
+      // Accepted prefix on a mid-write flush failure (see
+      // bufferStdoutLocked): -1 only when nothing was accepted.
+      long accepted = bufferStdoutLocked(src, off, len);
+      return accepted < 0L ? -1L : accepted;
     }
   }
 

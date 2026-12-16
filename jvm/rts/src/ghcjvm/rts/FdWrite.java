@@ -4,6 +4,8 @@ package ghcjvm.rts;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 
 /**
  * ADR 0015 allowlist version 2: the one {@code capi unsafe} {@code write}.
@@ -20,6 +22,14 @@ import java.io.IOException;
  * the NUL terminator (count == suffix length + 1 emits {@code 0x00} as the
  * last byte, as native {@code write(1, p+3, 3)} yields {@code 6c 6f 00});
  * one past the terminator, or a token outside {@code [0, len]}, refuses.
+ *
+ * <p>Host failure (wave 303): the channel write loops on the accepted
+ * prefix exactly like C {@code write(2)} retries. A failure after a
+ * partial acceptance (reader closed mid-write on a large pipe, the T4889
+ * shape) returns the accepted prefix with the mapped errno recorded
+ * ({@link DeviceWrite#errnoFor}: broken pipe is {@code EPIPE}, which
+ * GHC's silent-exit rule needs); a failure accepting nothing returns
+ * {@code -1} with that errno. Validation refusals above stay loud faults.
  */
 public final class FdWrite {
   private FdWrite() {}
@@ -37,6 +47,9 @@ public final class FdWrite {
 
   /** One stream on fd 1. Never closed: closing it would close the descriptor. */
   private static final FileOutputStream OUT = new FileOutputStream(FileDescriptor.out);
+
+  /** The fd-1 channel (same descriptor as {@link #OUT}); counted writes. */
+  private static final FileChannel OUT_CH = OUT.getChannel();
 
   /**
    * @param fd file descriptor; only 1 is this row
@@ -69,20 +82,45 @@ public final class FdWrite {
       throw refuseWriteCount(count, suffix.length);
     }
     int n = (int) count;
-    try {
-      synchronized (OUT) {
-        if (n == suffix.length + 1) {
-          OUT.write(suffix, 0, suffix.length);
-          OUT.write(0);
-        } else {
-          OUT.write(suffix, 0, n);
-        }
-        errno = 0;
-      }
-    } catch (IOException ex) {
-      throw fault("write to FileDescriptor.out failed");
+    // Counted channel writes: a partial acceptance followed by a host
+    // failure (broken pipe on a large write) returns the accepted prefix
+    // instead of losing the count in a loud fault, so the Haskell retry
+    // layer resends only the remainder (see the class note).
+    ByteBuffer view;
+    if (n == suffix.length + 1) {
+      byte[] withTerminator = new byte[n];
+      System.arraycopy(suffix, 0, withTerminator, 0, suffix.length);
+      view = ByteBuffer.wrap(withTerminator);
+    } else {
+      view = ByteBuffer.wrap(suffix, 0, n);
     }
-    return count;
+    synchronized (OUT) {
+      int accepted = 0;
+      try {
+        while (view.hasRemaining()) {
+          int w = OUT_CH.write(view);
+          if (w < 0) {
+            break;
+          }
+          accepted += w;
+          if (w == 0) {
+            break;
+          }
+        }
+      } catch (IOException ex) {
+        int mapped = DeviceWrite.errnoFor(ex);
+        DeviceErrno.set(mapped);
+        errno = mapped;
+        return accepted > 0 ? (long) accepted : -1L;
+      }
+      if (accepted == 0 && n > 0) {
+        DeviceErrno.set(DeviceErrno.EAGAIN);
+        errno = DeviceErrno.EAGAIN;
+        return -1L;
+      }
+      errno = 0;
+      return accepted;
+    }
   }
 
   private static IllegalStateException fault(String why) {

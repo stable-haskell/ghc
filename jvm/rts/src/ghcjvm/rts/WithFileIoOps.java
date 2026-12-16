@@ -169,6 +169,12 @@ public final class WithFileIoOps {
       String who = path == null || path.isEmpty() ? "<handle>" : path;
       String what = operation == null || operation.isEmpty() ? "IO" : operation;
       String why = message == null || message.isEmpty() ? "IO error" : message;
+      // The GHC EOF error carries errno 0 and renders with no errno suffix
+      // (<path>: hWaitForInput: end of file, hReady001); every other failure
+      // keeps the (<strerror>; errno=N) suffix.
+      if (errno == 0) {
+        return who + ": " + what + ": " + why;
+      }
       return who + ": " + what + ": " + why + " (" + strerror(errno) + "; errno=" + errno + ")";
     }
   }
@@ -1099,6 +1105,135 @@ public final class WithFileIoOps {
       return false;
     } catch (RuntimeException e) {
       throw new IoError("hReady", entry.path, errnoFor(e), e.getMessage(), e);
+    }
+  }
+
+  /*
+   * Note [Timed hWaitForInput accuracy and EOF]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * {@link #ready} is the zero-timeout poll primitive (prompt False on an
+   * empty pipe, prompt False at EOF: the w273 contract). GHC's
+   * {@code hWaitForInput h msec} (and {@code hReady = hWaitForInput h 0})
+   * is stricter in both directions: it never answers False before the
+   * requested deadline has elapsed (the accurate-stdin test asserts the
+   * measured wait is never shorter than specified), and at end of file it
+   * throws the EOF IOError instead of answering False (hReady001: seek to
+   * end, then hReady throws "hWaitForInput: end of file"). A negative
+   * timeout waits indefinitely. The non-seekable leg joins the daemon peek
+   * thread against a saturating nanoTime deadline: data arriving mid-wait
+   * answers True with the byte held for the next read, and a completed
+   * peek verdict of EOF throws. The EOF error carries errno 0 (GHC's
+   * EOFError shape) and renders with no errno suffix.
+   */
+
+  /** Saturating {@code now + msecs} deadline in nanoseconds (never wraps). */
+  private static long satDeadlineNanos(long msecs) {
+    long now = System.nanoTime();
+    try {
+      return Math.addExact(now, Math.multiplyExact(msecs, 1_000_000L));
+    } catch (ArithmeticException overflow) {
+      return Long.MAX_VALUE;
+    }
+  }
+
+  /** The GHC EOF exception for {@code hWaitForInput} (errno 0, no suffix). */
+  static IoError eofError(String path) {
+    return new IoError("hWaitForInput", path, 0, "end of file", null);
+  }
+
+  /**
+   * Timed readiness wait (GHC {@code hWaitForInput}): true when input is
+   * (or becomes) available within {@code msecs} (negative waits
+   * indefinitely), false only once the deadline has elapsed, and the EOF
+   * {@link IoError} at end of file. Write-only handles refuse EBADF.
+   */
+  public static boolean waitForInput(Handle handle, long msecs) throws IoError {
+    Entry entry = liveEntry(handle, "hWaitForInput");
+    if (entry.mode == Mode.WRITE || entry.mode == Mode.APPEND) {
+      throw new IoError("hWaitForInput", entry.path, EBADF, "handle is not readable", null);
+    }
+    if (entry.hasPeeked) {
+      return true;
+    }
+    if (entry.peekEof) {
+      throw eofError(entry.path);
+    }
+    try {
+      if (entry.channel.position() < entry.channel.size()) {
+        return true;
+      }
+      throw eofError(entry.path);
+    } catch (IoError e) {
+      throw e;
+    } catch (IOException e) {
+      if (errnoFor(e) != ESPIPE) {
+        throw new IoError("hWaitForInput", entry.path, errnoFor(e), e.getMessage(), e);
+      }
+      // Non-seekable channel: fall through to the timed peek below.
+    } catch (RuntimeException e) {
+      throw new IoError("hWaitForInput", entry.path, errnoFor(e), e.getMessage(), e);
+    }
+    ensurePeekThread(entry);
+    Thread peek = entry.peekThread;
+    long deadlineNanos = msecs < 0L ? Long.MAX_VALUE : satDeadlineNanos(msecs);
+    for (;;) {
+      int state = entry.peekState;
+      if (state == 2) {
+        entry.hasPeeked = true;
+        entry.peekThread = null;
+        entry.peekState = 0;
+        entry.peekError = null;
+        return true;
+      }
+      if (state == 3) {
+        entry.peekEof = true;
+        entry.peekThread = null;
+        entry.peekState = 0;
+        entry.peekError = null;
+        throw eofError(entry.path);
+      }
+      if (state == 4) {
+        Throwable failure = entry.peekError;
+        entry.peekThread = null;
+        entry.peekState = 0;
+        entry.peekError = null;
+        throw new IoError("hWaitForInput", entry.path, errnoFor(failure),
+            failure == null ? null : failure.getMessage(), failure);
+      }
+      if (state == 0) {
+        // Detached by a racing seek/close: re-raise from the live state.
+        if (entry.closed) {
+          throw new IoError("hWaitForInput", entry.path, EBADF, "handle is closed", null);
+        }
+        ensurePeekThread(entry);
+        peek = entry.peekThread;
+        continue;
+      }
+      // state == 1: peek pending. Never answer False before the deadline.
+      if (msecs >= 0L) {
+        long remaining = deadlineNanos - System.nanoTime();
+        if (remaining <= 0L) {
+          return false;
+        }
+        try {
+          peek.join(remaining / 1_000_000L, (int) (remaining % 1_000_000L));
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          throw new IoError("hWaitForInput", entry.path, EIO,
+              "interrupted waiting for input", interrupted);
+        }
+      } else {
+        try {
+          peek.join();
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          throw new IoError("hWaitForInput", entry.path, EIO,
+              "interrupted waiting for input", interrupted);
+        }
+      }
+      if (entry.peekThread != peek) {
+        peek = entry.peekThread;
+      }
     }
   }
 
