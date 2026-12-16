@@ -238,15 +238,35 @@ trimWarmCache cache =
           | x `Set.member` seen = go seen xs
           | otherwise = x : go (Set.insert x seen) xs
 
--- | Seal exactly the supplied entries under epoch+seal at the given
--- capacity, in touch order, trimmed to the bound. See Note
--- [W279-s7c bounded LRU warm cache].
+-- Note [W306 duplicate entries never seal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: the legacy planner plans duplicate entries cold
+-- (W291-g09) but 'mkSealed' sealed them last-wins via
+-- 'Map.fromList', so the NEXT sequential daemon request reported
+-- the ambiguously-sealed module cached -- a fail-open across
+-- requests. 'mkSealed' now seals only names occurring exactly
+-- once; duplicate names stay unsealed (dirty on every plan) while
+-- their reporting is unchanged. A capacity rebind
+-- ('withWarmCacheCapacity') likewise bumps the generation, so a
+-- generation-guarded plan interleaved across the rebind refuses
+-- stale instead of sealing over its successor.
+-- See Note [W306 duplicate entries never seal].
+
+-- | Seal the supplied entries under epoch+seal at the given
+-- capacity, in touch order, trimmed to the bound; duplicate-named
+-- entries never seal. See Note [W279-s7c bounded LRU warm cache]
+-- and Note [W306 duplicate entries never seal].
 mkSealed :: Int -> Int -> String -> String -> [(String, HSig, HSig)] -> WarmCache
 mkSealed gen cap epoch seal entries =
   trimWarmCache (WarmCache epoch seal newMap cap touchOrder gen)
   where
-    newMap = Map.fromList [(m, ModuleFp a c) | (m, a, c) <- entries]
-    touchOrder = foldl touch [] [m | (m, _a, _c) <- entries]
+    counts :: Map.Map String Int
+    counts = foldl (\acc (m, _a, _c) -> Map.insertWith (+) m 1 acc)
+               Map.empty entries
+    sealed = [(m, a, c) | (m, a, c) <- entries
+                         , Map.lookup m counts == Just 1]
+    newMap = Map.fromList [(m, ModuleFp a c) | (m, a, c) <- sealed]
+    touchOrder = foldl touch [] [m | (m, _a, _c) <- sealed]
     touch acc name = filter (/= name) acc ++ [name]
 
 -- | The epoch fingerprint this cache is sealed under ("" if unbound).
@@ -403,13 +423,16 @@ newWarmCacheBounded cap fp seal
       Left "daemon epoch refused: malformed fingerprint"
   | otherwise = Right (WarmCache fp seal Map.empty cap [] 0)
 
--- | Re-bound a cache at a new capacity and trim to it (MRU kept).
--- Invalid capacities refuse fail-closed, leaving the caller to
--- retain the old cache. See Note [W279-s7c bounded LRU warm cache].
+-- | Re-bound a cache at a new capacity, trim to it (MRU kept), and
+-- bump the generation so interleaved generation-guarded plans
+-- refuse stale. Invalid capacities refuse fail-closed, leaving
+-- the caller to retain the old cache. See Note [W279-s7c bounded
+-- LRU warm cache] and Note [W306 duplicate entries never seal].
 withWarmCacheCapacity :: Int -> WarmCache -> Either String WarmCache
 withWarmCacheCapacity cap cache
   | validWarmCacheCapacity cap =
-      Right (trimWarmCache cache { wcCapacity = cap })
+      Right (trimWarmCache cache { wcCapacity = cap
+                                 , wcGeneration = wcGeneration cache + 1 })
   | otherwise = Left ("warm cache capacity refused: " ++ show cap)
 
 -- | Fail-closed handshake check against a bound cache. See Note

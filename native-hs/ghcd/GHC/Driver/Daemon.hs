@@ -21,6 +21,7 @@ module GHC.Driver.Daemon
   , DaemonEpochInputs (..)
   , daemonEpochPayload
   , daemonEpochFingerprint
+  , validDaemonEpochInputs
   , validDaemonEpochFingerprint
   , checkDaemonEpoch
   , daemonSocketName
@@ -272,6 +273,28 @@ daemonEpochPayload i =
 daemonEpochFingerprint :: DaemonEpochInputs -> String
 daemonEpochFingerprint = sha256Hex . daemonEpochPayload
 
+-- Note [W306 epoch inputs must name a toolchain]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- INV-COMP-008: 'daemonEpochFingerprint' is total, so empty fields
+-- mint one well-formed constant fingerprint shared by every
+-- weakly-identified daemon (a missing compiler or RTS digest must
+-- never key a warm cache). 'validDaemonEpochInputs' requires every
+-- field nonempty, bounded, and free of C0/DEL/C1 controls, and
+-- 'checkDaemonEpoch' refuses malformed inputs fail-closed even when
+-- the presented fingerprint matches their hash. The fingerprint
+-- itself stays a pure hash of the payload (oracle-stable).
+-- See Note [W306 epoch inputs must name a toolchain].
+
+-- | Epoch inputs name a toolchain iff every field is nonempty,
+-- bounded, and control-free. See Note
+-- [W306 epoch inputs must name a toolchain].
+validDaemonEpochInputs :: DaemonEpochInputs -> Bool
+validDaemonEpochInputs i =
+  all ok [deiCompiler i, deiRtsAbi i, deiOptTier i, deiTargetTriple i]
+  where
+    ok f = not (null f) && length f <= 4096
+      && all (\c -> let n = ord c in 32 <= n && (n < 127 || 159 < n)) f
+
 -- | A well-formed fingerprint is exactly 64 lowercase hex chars.
 validDaemonEpochFingerprint :: String -> Bool
 validDaemonEpochFingerprint fp =
@@ -282,6 +305,8 @@ validDaemonEpochFingerprint fp =
 -- See Note [W275 daemon epoch binding].
 checkDaemonEpoch :: DaemonEpochInputs -> String -> Either String ()
 checkDaemonEpoch inputs presented
+  | not (validDaemonEpochInputs inputs) =
+      Left "daemon epoch refused: malformed inputs"
   | not (validDaemonEpochFingerprint presented) =
       Left "daemon epoch refused: malformed fingerprint"
   | presented == daemonEpochFingerprint inputs = Right ()
@@ -289,12 +314,18 @@ checkDaemonEpoch inputs presented
       ++ " expected " ++ daemonEpochFingerprint inputs)
 
 -- | Per-epoch socket name: @base@ plus the first 16 fingerprint hex
--- chars; 'Nothing' for a malformed fingerprint. See Note [W275
--- daemon epoch binding].
+-- chars; 'Nothing' for a malformed fingerprint or an empty,
+-- over-long, or control-bearing base (a corrupt base must never
+-- name a socket). See Note [W275 daemon epoch binding] and Note
+-- [W306 epoch inputs must name a toolchain].
 daemonSocketName :: String -> String -> Maybe String
 daemonSocketName base fp
-  | validDaemonEpochFingerprint fp = Just (base ++ "-" ++ take 16 fp)
+  | validDaemonEpochFingerprint fp && validSocketBase base =
+      Just (base ++ "-" ++ take 16 fp)
   | otherwise = Nothing
+  where
+    validSocketBase b = not (null b) && length b <= 4096
+      && all (\c -> let n = ord c in 32 <= n && (n < 127 || 159 < n)) b
 
 -- | Total pure-Haskell SHA-256 of a 'String' (UTF-8 encoded), rendered
 -- as 64 lowercase hex chars. See Note [W275 daemon epoch binding].
