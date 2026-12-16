@@ -83,7 +83,7 @@ run m = case lowerProductionArchive [m] of
   Right (classes, _) -> Right (ProductionProgram moduleName classes)
 hasUtf8 :: String -> ProductionProgram -> Bool
 hasUtf8 needle prog = map (fromIntegral . ord :: Char -> Word8) needle
-  `isInfixOf` concatMap (map fromIntegral . BS.unpack . snd) (prodClasses prog)
+  `isInfixOf` concatMap (BS.unpack . snd) (prodClasses prog)
 failCheck :: String -> IO ()
 failCheck msg = hPutStrLn stderr ("FAIL: " ++ msg) >> exitFailure
 expectCall :: String -> MstgModule -> [String] -> IO ()

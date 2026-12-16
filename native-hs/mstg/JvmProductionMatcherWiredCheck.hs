@@ -62,9 +62,9 @@ bnd i r = MstgBinder i [MstgRep r] Nothing
 var :: MstgIdent -> MstgArg
 var = MVarArg
 matcherBind :: [MstgBinder] -> MstgExpr -> Maybe Bool -> MstgBind
-matcherBind formals body dead =
+matcherBind binders body dead =
   MstgBind (MstgBinder (top "w") [MstgRep "lifted"] (Just True))
-    (MClosure "reentrant" "dont-care" [] formals body Nothing dead)
+    (MClosure "reentrant" "dont-care" [] binders body Nothing dead)
 formals :: [MstgBinder]
 formals = [bnd scrutId "lifted", bnd contId "lifted", bnd failId "lifted"]
 satArg :: [MstgArg]
