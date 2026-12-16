@@ -5874,6 +5874,13 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
               Nothing -> case matchImportIdx ctx callee of
                 Just (_, row) -> length args > irArity row
                 Nothing -> False
+            -- See Note [Dead-end callees in a multi-value scrutinee].
+            -- Resolve exactly as emission does. A sibling label belongs
+            -- to its own class and cannot identify a local worker.
+            deadEndAdmitted = case resolveApplication ctx env args callee of
+              Right (Left cal) -> provenDeadEndCall ctx env cal args
+              Right (Right _) -> False
+              Left _ -> False
         in case lookup key (leLocs env) of
           Just (LRParam _) | Just r <- lookup key (leFormalReps env), r /= "lifted" ->
             Left "production-rts: non-lifted multi callee"
@@ -5886,6 +5893,7 @@ lowerMultiSingleTail ctx env scrut caseBinder arity alts res = do
           -- See Note [CAF application in a multi-value case].
           Nothing | not (null args), Just slot <- lookupStaticSlot ctx callee
                   , ssKind slot == SlotCaf -> Right ()
+          Nothing | deadEndAdmitted -> Right ()
           Nothing -> knownResult callee oversat
       -- Note [CAF application in a multi-value case]
       -- An imported CAF has a statics slot and no function import row.
@@ -9518,6 +9526,102 @@ errDeadEndArities =
        "undefined" Nothing Nothing, 1)
   , (MstgIdent (Just "ghc-internal") (Just "GHC.Internal.Err") "v"
        "error" Nothing Nothing, 2) ]
+
+-- Note [Dead-end callees in a multi-value scrutinee]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- A saturated call to a proven dead-end callee never returns, so
+-- its declared lifted result cannot disambiguate (and never
+-- reaches) the physical reps of a multi-value scrutinee:
+-- 'lowerMultiSingleTail' pre-checks the scrutinee callee before
+-- the call can reach 'lowerCallTail', where the @deadEndReturn@
+-- fault guard lives. 'provenDeadEndCall' is the single predicate
+-- both sites consult -- the linked-binding and archive-import
+-- conjunctions of Note [Guarding dead-end tail calls], unchanged:
+-- exact singleton external, saturation against the import row and
+-- the logical reps, no shadowing, and (where the archive branches
+-- require it) no linked bind and a singleton import row. Admission
+-- in the pre-check fabricates no result lane: the guarded tail
+-- call installs the fault continuation and the multi continuation
+-- stays unreachable, exactly as in tail position. Any mismatch
+-- still refuses in the pre-check; the oversaturated lifted escape
+-- is not widened to saturated calls.
+provenDeadEndCall :: MCtx -> LEnv -> Callee -> [MstgArg] -> Bool
+provenDeadEndCall ctx env callee args =
+  linkedDeadEnd || importedDeadEnd
+  where
+    importedDeadEnd = case callee of
+      CalImport idx _ _ _ _ _ -> case indexList (mcImports ctx) idx of
+        Just row ->
+          let resultRepsAgree extReps = case (extReps, irResReps row) of
+                (Just er, Just ir) -> map repSpelling er == ir
+                (Just er, Nothing) -> er == [MstgRep "lifted"]
+                (Nothing, _) -> False
+              notShadowed = case lookup (locKey (irIdent row)) (leLocs env) of
+                Nothing -> True
+                Just (LFun (CalImport idx2 _ _ _ _ _)) -> idx2 == idx
+                Just _ -> False
+              notLinked = case deadEndLinkedBind callee of
+                Nothing -> True
+                Just _ -> False
+          in case [ext | ext@(MstgExternal eid _ _ _ _ _)
+                        <- mcExts ctx, eid == irIdent row] of
+               [MstgExternal _ extArity "function" "other" extReps (Just True)]
+                 | not (null args)
+                 , extArity == toInteger (length args)
+                 , irArity row == length args
+                 , length calleeArgReps == length args
+                 , resultRepsAgree extReps
+                 , notShadowed -> True
+               [MstgExternal _ extArity "absent" "other" extReps Nothing]
+                 | not (null args)
+                 , extArity == toInteger (length args)
+                 , irArity row == length args
+                 , length calleeArgReps == length args
+                 , resultRepsAgree extReps
+                 , notShadowed
+                 , notLinked
+                 , wiredRuntimeErrorRow row
+                 , length [r | r <- mcImports ctx, irIdent r == irIdent row] == 1 -> True
+               [MstgExternal _ 0 "absent" "other" (Just [MstgRep "lifted"]) Nothing]
+                 | not (null args)
+                 , irArity row == length args
+                 , length calleeArgReps == length args
+                 , errDeadEndRow row
+                 , resultRepsAgree (Just [MstgRep "lifted"])
+                 , notShadowed
+                 , notLinked
+                 , length [r | r <- mcImports ctx, irIdent r == irIdent row] == 1 -> True
+               _ -> False
+        _ -> False
+      _ -> False
+    linkedDeadEnd = case deadEndLinkedBind callee of
+      Just cb | cbArgReps cb == calleeArgReps
+              , cbArity cb == length args
+              , cbRes cb == calleeRes
+              , not (null args) -> case cbRhs cb of
+          MClosure "reentrant" _ _ formals _ _ (Just True) ->
+            length formals == length args
+          _ -> False
+      _ -> False
+    calleeRes = case callee of
+      CalLabel _ _ _ _ shape -> shape
+      CalImport _ _ _ _ _ shape -> shape
+    calleeArgReps = case callee of
+      CalLabel _ _ _ reps _ -> reps
+      CalImport _ _ _ _ reps _ -> reps
+    deadEndLinkedBind (CalLabel lab _ _ _ _) =
+      case [cb | cb <- Map.elems (mcTops ctx), cbLabel cb == lab] of
+        [cb] -> Just cb
+        _ -> Nothing
+    deadEndLinkedBind (CalImport idx _ _ _ _ _) =
+      case indexList (mcImports ctx) idx of
+        Just row ->
+          case (Map.lookup (locKey (irIdent row)) (mcTops ctx)
+              , Map.lookup (locKey (irIdent row)) (mcOthers ctx)) of
+            (Just cb, _) -> Just cb
+            (_, Just (_, cb)) -> Just cb
+            _ -> Nothing
+        _ -> Nothing
 
 -- Note [Statically proven bottom CAFs]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -19983,11 +20087,18 @@ logicalImportArgReps ctx env supplied row
 -- then same-module tops, intra-program modules, pinned boot imports,
 -- and finally first-class function values.
 resolveCallee :: MCtx -> LEnv -> [MstgArg] -> MstgIdent -> GenM (Either Callee Loc)
-resolveCallee ctx env supplied ident = do
+resolveCallee ctx env supplied ident =
+  liftEither (resolveApplication ctx env supplied ident)
+
+-- | Share identity resolution between result validation and emission.
+-- See Note [Dead-end callees in a multi-value scrutinee].
+resolveApplication :: MCtx -> LEnv -> [MstgArg] -> MstgIdent
+                   -> Either String (Either Callee Loc)
+resolveApplication ctx env supplied ident = do
   let key = locKey ident
   case lookup key (leLocs env) of
-    Just (LFun callee) -> GenM (\st -> Right (Left callee, st))
-    Just loc -> GenM (\st -> Right (Right loc, st))
+    Just (LFun callee) -> Right (Left callee)
+    Just loc -> Right (Right loc)
     Nothing ->
       case (Map.lookup key (mcTops ctx), Map.lookup key (mcOthers ctx)) of
         -- A CAF is a THUNK cell ('Thunk.cafThunk' in 'CafRegistry'),
@@ -19995,23 +20106,21 @@ resolveCallee ctx env supplied ident = do
         -- worker: demand semantics for referenced CAFs are staged,
         -- so direct application fails closed here.
         (Just cb, _) | isLiftedCafBind cb ->
-          refuseGen ("direct call to CAF worker " ++ miName ident
+          Left ("direct call to CAF worker " ++ miName ident
             ++ " staged (CAF demand semantics not yet merged)")
-        (Just cb, _) -> GenM (\st -> Right
-          (Left (CalLabel (cbLabel cb) (cbWords cb) (cbRefs cb) (cbArgReps cb) (cbRes cb)), st))
+        (Just cb, _) -> Right
+          (Left (CalLabel (cbLabel cb) (cbWords cb) (cbRefs cb) (cbArgReps cb) (cbRes cb)))
         (_, Just (_, cb)) | isLiftedCafBind cb ->
-          refuseGen ("direct call to CAF worker " ++ miName ident
+          Left ("direct call to CAF worker " ++ miName ident
             ++ " staged (CAF demand semantics not yet merged)")
         _ -> case matchImportIdx ctx ident of
           Just (idx, row) -> do
-            want <- liftEither (importRes row)
-            logicalReps <- liftEither
-              (logicalImportArgReps ctx env supplied row)
+            want <- importRes row
+            logicalReps <- logicalImportArgReps ctx env supplied row
             let nw = length [() | r <- logicalReps, isW r]
                 nr = length [() | r <- logicalReps, not (isW r), not (isVoidRep r)]
-            GenM (\st -> Right
-              (Left (CalImport idx nw nr (irArity row) logicalReps want), st))
-          Nothing -> refuseGen ("unknown callee " ++ miName ident)
+            Right (Left (CalImport idx nw nr (irArity row) logicalReps want))
+          Nothing -> Left ("unknown callee " ++ miName ident)
   where
     isW r = Set.member r wordLaneReps
     importRes = maybe (Right ResForward) resultShape . irResReps
@@ -22405,7 +22514,7 @@ lowerCallTail ctx env callee args res = do
           ++ show (length argReps - nw - nr) ++ " void)"))
       -- See Note [Guarding dead-end tail calls].
       guardOps <- if res == want || saturatedForward then pure []
-        else if linkedDeadEnd || importedDeadEnd then fst <$> nonTailPrelude ctx want
+        else if provenDeadEndCall ctx env callee args then fst <$> nonTailPrelude ctx want
           "deadEndReturn" emptyEnv Nothing
           (const (pure [CFault 1 "dead-end call returned unexpectedly"]))
         else refuseGen "production-rts: result shape mismatch in tail call"
@@ -22432,7 +22541,7 @@ lowerCallTail ctx env callee args res = do
     -- the logical arity. For a 'CalImport' with no linked binding
     -- (archive-only callees such as a polymorphic @error@ whose
     -- archive row omits result reps), consult instead the exact
-    -- singleton external metadata of 'importedDeadEnd' below: an
+    -- singleton external metadata of 'provenDeadEndCall': an
     -- import declaration by itself is insufficient either way.
     -- A serialized dead_end fact may be incorrect. Install a continuation
     -- with no live payload so an unexpected RETURN faults before the
@@ -22465,7 +22574,7 @@ lowerCallTail ctx env callee args res = do
     -- @lf = "absent"@, @dead_end = Nothing@. Accept that exact
     -- singleton external shape only for a 'wiredRuntimeErrorRow'
     -- row, with no linked bind for the callee (a same-run sibling's
-    -- own proof, 'linkedDeadEnd', governs it -- never this
+    -- own proof (the linked branch of 'provenDeadEndCall'), governs it -- never this
     -- archive row), under the same saturation, agreement,
     -- singleton-row and unshadowed conjunction, and the same fault
     -- continuation.
@@ -22480,63 +22589,6 @@ lowerCallTail ctx env callee args res = do
     -- shadowing -- under the same @deadEndReturn@ fault continuation,
     -- so a returned value faults rather than delivering a wrong shape.
     -- No other name, row or external shape enters through this branch.
-    importedDeadEnd = case callee of
-      CalImport idx _ _ _ _ _ -> case indexList (mcImports ctx) idx of
-        Just row ->
-          let resultRepsAgree extReps = case (extReps, irResReps row) of
-                (Just er, Just ir) -> map repSpelling er == ir
-                (Just er, Nothing) -> er == [MstgRep "lifted"]
-                (Nothing, _) -> False
-              notShadowed = case lookup (locKey (irIdent row)) (leLocs env) of
-                Nothing -> True
-                Just (LFun (CalImport idx2 _ _ _ _ _)) -> idx2 == idx
-                Just _ -> False
-              notLinked = case linkedBind callee of
-                Nothing -> True
-                Just _ -> False
-          in case [ext | ext@(MstgExternal eid _ _ _ _ _)
-                        <- mcExts ctx, eid == irIdent row] of
-               [MstgExternal _ extArity "function" "other" extReps (Just True)]
-                 | not (null args)
-                 , extArity == toInteger (length args)
-                 , irArity row == length args
-                 , length calleeArgReps == length args
-                 , resultRepsAgree extReps
-                 , notShadowed -> True
-               [MstgExternal _ extArity "absent" "other" extReps Nothing]
-                 | not (null args)
-                 , extArity == toInteger (length args)
-                 , irArity row == length args
-                 , length calleeArgReps == length args
-                 , resultRepsAgree extReps
-                 , notShadowed
-                 , notLinked
-                 , wiredRuntimeErrorRow row
-                 , length [r | r <- mcImports ctx, irIdent r == irIdent row] == 1 -> True
-               [MstgExternal _ 0 "absent" "other" (Just [MstgRep "lifted"]) Nothing]
-                 | not (null args)
-                 , irArity row == length args
-                 , length calleeArgReps == length args
-                 , errDeadEndRow row
-                 , resultRepsAgree (Just [MstgRep "lifted"])
-                 , notShadowed
-                 , notLinked
-                 , length [r | r <- mcImports ctx, irIdent r == irIdent row] == 1 -> True
-               _ -> False
-        _ -> False
-      _ -> False
-    linkedDeadEnd = case linkedBind callee of
-      Just cb | cbArgReps cb == calleeArgReps
-              , cbArity cb == length args
-              , cbRes cb == calleeRes
-              , not (null args) -> case cbRhs cb of
-          MClosure "reentrant" _ _ formals _ _ (Just True) ->
-            length formals == length args
-          _ -> False
-      _ -> False
-    calleeRes = case callee of
-      CalLabel _ _ _ _ shape -> shape
-      CalImport _ _ _ _ _ shape -> shape
 
     -- Note [Underapplied known calls]
     -- A known callee supplied fewer arguments than its logical arity
