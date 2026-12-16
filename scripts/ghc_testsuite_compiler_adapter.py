@@ -5259,7 +5259,11 @@ def _mhu_elaborate(forwarded, boot_jar):
     invocation (all pre-validated before anything runs); a unit the
     door refuses (cross-unit ``-package-id``, nested ``-unit``)
     fails the whole lane closed, never faked.  ``-working-dir``
-    rides each unit's own translation (never stripped).
+    rides each unit's own translation (never stripped).  A
+    ``-this-unit-id`` on a link shape admits only the sole-unit
+    lane: with more than one unit the whole lane refuses before any
+    per-unit translation runs, so no cross-unit substitution can
+    link under another unit's identity.
     """
     specs, index = [], 0
     while index < len(forwarded):
@@ -5309,12 +5313,33 @@ def _mhu_elaborate(forwarded, boot_jar):
                           "cycle:\n" + "\n".join(lines))
     from unified_testsuite_argv import production_argv
     outer = _mhu_outer_flags(forwarded)
-    translated = []
-    for toks, had_reset in zip(units, resets):
+    argv_units = []
+    for toks in units:
         if "--make" in outer or "-o" in outer or "-c" in outer:
-            argv_u = [*outer, *toks]
+            argv_units.append([*outer, *toks])
         else:
-            argv_u = ["--make", *outer, *toks]
+            argv_units.append(["--make", *outer, *toks])
+    if len(argv_units) > 1:
+        # Note [named108 sole-unit link admission]: production_argv
+        # admits -this-unit-id on an explicit-output link because one
+        # invocation is one home unit; across several units that
+        # per-unit split would let one unit link under its own (or a
+        # substituted) identity while siblings compile separately.
+        # Refuse the whole lane here -- after the exact duplicate /
+        # cycle diagnostics above, before any unit runs -- whenever a
+        # multi-unit argv carries the identity on a link shape.
+        # Compile-only multi-unit shapes keep their legacy lane.
+        for argv_u in argv_units:
+            positions = _production_flag_positions(argv_u)
+            if any(t == "-this-unit-id"
+                   or t.startswith("-this-unit-id=") for t in positions) \
+                    and _production_link_shape(argv_u):
+                raise AdapterError(
+                    "-this-unit-id on an executable link lane needs a "
+                    "sole home unit (multi-unit link lanes take no "
+                    "home-unit identity)")
+    translated = []
+    for argv_u, had_reset in zip(argv_units, resets):
         try:
             translated.append(production_argv(
                 _production_strip_inert(argv_u), boot_jar,

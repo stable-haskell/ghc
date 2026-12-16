@@ -9,6 +9,11 @@
 -- (-) a boot swapped before load to carry META-INF/MANIFEST.MF
 --     refuses strict validation (never stripped first); a symlink
 --     in licenses and a native hash mismatch refuse at load.
+-- (+) packageProductionExecutableSnapshotForUnit packages a named
+--     c/:Main.main root only when selected == captured == manifest
+--     == entry.json unit, and "main" stays byte-identical to the
+--     legacy API; (-) foreign, missing, duplicate, ambiguous and
+--     empty-unit roots refuse.
 -- Standalone (not run this wave): ghc --make -inative-hs/mstg
 -- -inative-hs/driver -inative-hs/jstg -inative-hs/codegen
 -- JvmProductionJarSnapshotSnap43Check.hs [boot.jar]
@@ -19,8 +24,10 @@ import Data.Char (ord)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
 import Data.List (isInfixOf)
 import qualified Data.ByteString as BS
-import JarWriter (ZipEntryRaw (..), readZipEntriesRaw, writeJar)
-import JvmProductionExecutable (packageProductionExecutableSnapshot)
+import JarWriter (ZipEntryRaw (..), decodeNameBytes, readZipEntriesRaw, writeJar)
+import qualified LinkMetadata as LM
+import JvmProductionExecutable (packageProductionExecutableSnapshot,
+                                packageProductionExecutableSnapshotForUnit)
 import JvmProductionJarInputs (loadProductionJarSnapshot, loadPinnedProductionJarSnapshot)
 import JvmProductionLower (lowerProductionArchiveWith)
 import MstgAst
@@ -58,6 +65,48 @@ modWith binds = MstgModule
 archiveOf :: [MstgModule] -> BS.ByteString
 archiveOf mods = case lowerProductionArchiveWith [] mods of
   Right (_, jar) -> jar; Left _ -> BS.empty
+topU :: String -> String -> String -> String -> MstgIdent
+topU u m ns n = MstgIdent (Just u) (Just m) ns n Nothing Nothing
+cafBindU :: String -> MstgBind
+cafBindU u = MstgBind (binder (topU u "Main" "v" "val") ["lifted"])
+  (MClosure "updatable" "caf" [] [] (MCon (topU u "Main" "d" "MkT")
+    [MLitArg (NumberLit "word" "7")]) (Just [MstgRep "lifted"]) Nothing)
+rootBindU :: String -> MstgBind
+rootBindU u = MstgBind (binder (topU u ":Main" "v" "main") ["lifted"])
+  (MClosure "reentrant" "" [] [binder (loc "s" 0) ["void"]]
+    (MVar (topU u "Main" "v" "val")) (Just [MstgRep "lifted"]) Nothing)
+modWithU :: String -> [MstgBind] -> MstgModule
+modWithU u binds = (modWith binds)
+  { mstgUnit = u
+  , mstgDataCons = [MstgDataCon (topU u "Main" "d" "MkT") (topU u "Main" "t" "T") 1 1
+      (FieldReps [MstgRep "word"])] }
+namedMods, namedNoRootMods :: [MstgModule]
+namedMods = [modWithU "c" [rootBindU "c", cafBindU "c"]]
+namedNoRootMods = [modWithU "c" [cafBindU "c"]]
+namedJar, namedNoRootJar, dupNamedJar :: BS.ByteString
+namedJar = archiveOf namedMods
+namedNoRootJar = archiveOf namedNoRootMods
+namedRootIdentity :: LM.Identity
+namedRootIdentity = LM.Identity "binding" "c" ":Main" "main" "v" Nothing Nothing
+dupNamedJar = jarOf (mapNamedManifest dupRoot (rowsOf namedJar))
+  where
+    dupRoot m = m { LM.manifestBindings = LM.manifestBindings m
+        ++ [b | b <- LM.manifestBindings m, LM.bindingId b == namedRootIdentity] }
+mapNamedManifest :: (LM.Manifest -> LM.Manifest)
+  -> [(String, BS.ByteString)] -> [(String, BS.ByteString)]
+mapNamedManifest f rows =
+  [(p, if p == "hs/c/Main.link.json" then maybe b id (enc b) else b) | (p, b) <- rows]
+  where enc b = case decodeNameBytes b >>= LM.decodeManifest of
+          Right m -> Just (bytesOf (LM.encodeManifest (f m))); Left _ -> Nothing
+entryUnitOf :: BS.ByteString -> Maybe String
+entryUnitOf jar = case [b | (p, b) <- rowsOf jar, p == "META-INF/ghcjvm/entry.json"] of
+  [b] -> case decodeNameBytes b >>= LM.parseCanonical of
+           Right (LM.JObj kvs) -> case lookup "entry" kvs of
+             Just (LM.JObj ikvs) -> case lookup "unit" ikvs of
+               Just (LM.JStr u) -> Just u; _ -> Nothing
+             _ -> Nothing
+           _ -> Nothing
+  _ -> Nothing
 classBytes :: BS.ByteString
 classBytes = BS.pack [0xCA, 0xFE, 0xBA, 0xBE, 0, 0, 0, 69]
 jarOf :: [(String, BS.ByteString)] -> BS.ByteString
@@ -136,6 +185,43 @@ exercise root = do
           let out2 = packageProductionExecutableSnapshot snap rootMods rootJar
           check failures "R-swap-after-load-same-bytes" (out2 == Right bytes1)
         Left why -> putStrLn why >> check failures "+markers present" False
+      -- Selected home unit (ForUnit): named c/:Main.main packages only
+      -- when selected == captured == manifest == entry unit; the
+      -- "main" default is byte-identical to the legacy snapshot API.
+      let outNamed = packageProductionExecutableSnapshotForUnit "c" False Nothing
+            snap namedMods namedJar
+      check failures "+forunit-named-packages" (not (isLeft outNamed))
+      case outNamed of
+        Right bytesN -> check failures "+forunit-entry-unit-c"
+          (entryUnitOf bytesN == Just "c")
+        Left why -> putStrLn why >> check failures "+forunit-entry-unit-c" False
+      check failures "R-forunit-main-default-bytes"
+        (packageProductionExecutableSnapshotForUnit "main" False Nothing
+          snap rootMods rootJar == out1)
+      check failures "-forunit-foreign-main"
+        (isLeft (packageProductionExecutableSnapshotForUnit "c" False Nothing
+          snap rootMods rootJar))
+      check failures "-forunit-selected-main-foreign-named"
+        (isLeft (packageProductionExecutableSnapshotForUnit "main" False Nothing
+          snap namedMods namedJar))
+      check failures "-forunit-manifest-unit-mismatch"
+        (isLeft (packageProductionExecutableSnapshotForUnit "c" False Nothing
+          snap namedMods rootJar))
+      check failures "-forunit-missing-manifest-root"
+        (isLeft (packageProductionExecutableSnapshotForUnit "c" False Nothing
+          snap namedMods namedNoRootJar))
+      check failures "-forunit-missing-captured-root"
+        (isLeft (packageProductionExecutableSnapshotForUnit "c" False Nothing
+          snap namedNoRootMods namedJar))
+      check failures "-forunit-ambiguous-captured"
+        (isLeft (packageProductionExecutableSnapshotForUnit "c" False Nothing
+          snap (namedMods ++ namedMods) namedJar))
+      check failures "-forunit-duplicate-root"
+        (isLeft (packageProductionExecutableSnapshotForUnit "c" False Nothing
+          snap namedMods dupNamedJar))
+      check failures "-forunit-empty-unit"
+        (isLeft (packageProductionExecutableSnapshotForUnit "" False Nothing
+          snap namedMods namedJar))
   -- (-) boot swapped BEFORE load carrying a manifest: strict refuse.
   BS.writeFile boot (jarOf (("META-INF/MANIFEST.MF", bytesOf "Manifest-Version: 1.0\r\n") : rowsOf bootJar))
   badBoot <- loadProductionJarSnapshot boot

@@ -7,14 +7,16 @@ Regression: upstream ``T22424`` compiles with the exact spelling
 ``-this-unit-id="me"`` and its TH splice builds field selectors in
 unit ``me`` (``mkNameG_fld "me" ...``), so the home unit must really
 be ``me``.  Positive (+): pair, ``=`` and quoted spellings ride
-compile-only argv (``-c``, ``-c -o``, ``-fno-code`` lane), and the
-real installed compiler stamps the requested unit into the archive
-interface (``unit: me``, from the pinned session's ``moduleUnit``)
-while the no-flag control records ``main``.  Negative (-): empty,
-missing, flag-like, whitespace, slash, ``@``-led, non-ASCII,
-misquoted payloads, duplicates, serialized inputs, and link/entry
-argv refuse fail-closed with no output.  GhcdMain forwards the
-operand to the pinned session exactly like ``-main-is``.
+compile-only argv (``-c``, ``-c -o``, ``-fno-code`` lane) and sole-unit
+explicit-``-o`` link argv, and the real installed compiler stamps
+the requested unit into the archive interface (``unit: me``, from
+the pinned session's ``moduleUnit``) while the no-flag control
+records ``main``.  Negative (-): empty, missing, flag-like,
+whitespace, slash, ``@``-led, non-ASCII, misquoted payloads,
+duplicates, serialized inputs, and implicit-output entry argv (no
+explicit ``-o``) refuse fail-closed with no output.  GhcdMain
+forwards the operand to the pinned session exactly like
+``-main-is``.
 """
 from __future__ import annotations
 import os, sys, tempfile, unittest, zipfile
@@ -79,10 +81,20 @@ class ProductionUnit121Test(unittest.TestCase):
         for args in bad_args:
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.translate(args)
-    def test_negative_link_and_entry_argv_refuse(self):
-        for args in (["-this-unit-id", "me", "Unit121.hs", "-o", "app.jar"],
-                     ["-this-unit-id=me", "--entry", "main", "Unit121.hs"],
-                     ["-this-unit-id=me", "Unit121.hs", "-oapp.jar"],
+    def test_positive_explicit_output_link_spellings(self):
+        cases = [
+            (["-this-unit-id", "me", "Unit121.hs", "-o", "app.jar"],
+             ["--entry", "main", "-this-unit-id", "me", "Unit121.hs",
+              "-o", "app.jar"]),
+            (["-this-unit-id=me", "Unit121.hs", "-oapp.jar"],
+             ["--entry", "main", "-this-unit-id=me", "Unit121.hs",
+              "-oapp.jar"]),
+        ]
+        for args, want in cases:
+            with self.subTest(args=args):
+                self.assertEqual(self.translate(args)[5:], want)
+    def test_negative_implicit_link_and_entry_argv_refuse(self):
+        for args in (["-this-unit-id=me", "--entry", "main", "Unit121.hs"],
                      ["-c", "--entry", "main", "-this-unit-id=me", "Unit121.hs"],
                      ["-fno-code", "-this-unit-id=me", "Unit121.hs", "-o", "app.jar"]):
             with self.subTest(args=args), self.assertRaises(ValueError):

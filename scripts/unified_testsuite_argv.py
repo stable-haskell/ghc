@@ -45,10 +45,16 @@ Either selector beside ``-fno-code`` refuses, as on the NativeSession
 lane.
 
 ``-this-unit-id UNIT`` (pair or ``=`` spelling, one surrounding
-quote pair canonicalized away) rides only on compile-only argv:
+quote pair canonicalized away) rides verbatim on compile-only argv
+and on a sole-unit executable link carrying an explicit ``-o``:
 GhcdMain forwards it to the pinned session, which stamps the real
-home unit into the produced archive; link/entry argv refuses it
-here instead of defaulting the home unit.
+home unit into the produced archive, and the driver's named-root
+checks admit ``:Main.main`` only when the selected unit equals the
+captured, declaring-document, entry-record and manifest units.
+Implicit-output link/entry argv (``--entry``/``-main-is`` with no
+``-o``) still refuses it here instead of defaulting the home unit,
+and the multi-unit adapter lane refuses it on link shapes before
+any per-unit translation runs.
 
 ``-this-package-name NAME`` and ``-reexported-module MOD`` (pair
 or ``=`` spelling, adapter w274 grammar mirrored exactly: the
@@ -1792,9 +1798,9 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
                 preserved.append(token)
         elif token == "-this-unit-id" or token.startswith("-this-unit-id="):
             # Home-unit identity (T22424): preserved verbatim (one
-            # surrounding quote pair canonicalized away) for the
-            # compile-only lane only; the post-scan gate below refuses
-            # it on link/entry argv instead of defaulting the unit.
+            # surrounding quote pair canonicalized away); the
+            # post-scan gate below admits it on compile-only argv and
+            # on explicit-``-o`` sole-unit links only.
             if seen_this_unit_id:
                 raise _fail(token, "duplicate -this-unit-id")
             seen_this_unit_id = True
@@ -2186,9 +2192,18 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
         raise _fail("-fobject-code", "-c compile-only lane refuses "
                     "-fobject-code (no conventional native .o; "
                     "executable link mode only)")
-    if seen_this_unit_id and link:
-        raise _fail(forwarded, "-this-unit-id needs compile-only -c "
-                    "(link/entry argv takes no home-unit identity)")
+    if seen_this_unit_id and link and output is None:
+        # Sole-unit explicit-output links admit the identity (see the
+        # module docstring): one invocation here carries at most one
+        # validated ``-this-unit-id`` (duplicates refuse in the scan),
+        # the multi-unit lane refuses link shapes before translation,
+        # and the driver re-checks selected == captured == declaring
+        # document == entry-record == manifest unit.  The implicit-
+        # output lane (``--entry``/``-main-is``, no ``-o``) keeps its
+        # refusal: its generated trigger admits no home-unit identity.
+        raise _fail(forwarded, "-this-unit-id needs compile-only -c or "
+                    "an explicit -o sole-unit link (implicit-output "
+                    "link/entry argv takes no home-unit identity)")
     if (seen_this_package_name or seen_reexported_module) and link:
         raise _fail(forwarded, "-this-package-name/-reexported-module "
                     "need compile-only -c (link/entry argv takes no "

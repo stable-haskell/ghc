@@ -36,10 +36,12 @@ def region(start, end):
 class SourceWiringTest(unittest.TestCase):
     def test_regression_both_link_doors_bake_via_api(self):
         for name in ("targetCompileMain ::", "makeGraphMain ::"):
-            self.assertIn("packageProductionExecutableSnapshotWithRtsOptions",
-                          region(name, "writeFileChecked ::"
-                                 if name.startswith("target") else
-                                 "rootModuleNames ::"), name)
+            body = region(name, "writeFileChecked ::" if name.startswith("target")
+                          else "rootModuleNames ::")
+            self.assertIn(
+                'packageProductionExecutableSnapshotForUnit (fromMaybe "main" (ccThisUnitId cfg)) '
+                '(primBoundsVerdict (ccFrontendFlags cfg)) (bakedRtsOptions cfg)',
+                " ".join(body.split()), name)
 
     def test_positive_both_payload_forms_verbatim_last_wins(self):
         self.assertGreaterEqual(SRC.count('stripPrefix "-with-rtsopts="'), 2)

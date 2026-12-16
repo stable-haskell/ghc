@@ -546,19 +546,26 @@ prettyIdentity ident =
         Nothing -> ""
         Just n -> "#" ++ show n
 
--- | The H0 root-main exception, mirroring @Linker.rootMain@ exactly: a
--- home-unit @main@ manifest may carry the @:Main.main@ (@v@, unnumbered)
--- binder. @entity@ is unchecked, as in the Java original. @parent@ is
--- ignored here, as in @Linker.findRoot@ (only @entity@\/@unit@\/@module@\/
--- @name@\/@ns@ and @ord@-absence are compared).
+-- | The H0 root-main exception: a home-unit manifest may carry its
+-- own unit's @:Main.main@ (@v@, unnumbered) binder. The identity
+-- unit must equal the declaring document unit (never a fixed
+-- @main@): a build under @-this-unit-id p1-0@ legitimately carries
+-- @p1-0\/:Main.main@, and requiring the literal @main@ refused it,
+-- while still refusing another unit's qualified @:Main.main@ so
+-- distinct qualified main identities never collapse. The exception
+-- is exact: a @binding@ entity with no @ord@ and no @parent@, so it
+-- can never wave a constructor, numbered, namespaced or parented
+-- identity through the module check.
 isRootMain :: String -> Identity -> Bool
 isRootMain docUnit ident =
-  docUnit == "main"
-    && identUnit ident == "main"
+  not (null docUnit)
+    && docUnit == identUnit ident
+    && identEntity ident == "binding"
     && identModule ident == ":Main"
     && identName ident == "main"
     && identNs ident == "v"
     && identOrd ident == Nothing
+    && identParent ident == Nothing
 
 -- ------------------------------------------------------------ records
 

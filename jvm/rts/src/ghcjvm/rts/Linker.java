@@ -1799,17 +1799,23 @@ public final class Linker {
         && rootId.get("name") instanceof String rName
         && rootId.get("ns") instanceof String rNs) {
       if (isQualified(declaringModule)) {
-        Binding indexed =
-            rootIndex.get(new RootKey(declaringModule, rEnt, rUnit, rMod, rName, rNs));
-        if (indexed != null) {
-          return indexed;
+        // The declaring manifest's own unit must be the root identity's
+        // unit: a same-named module of another unit carrying a fallback
+        // copy of the root never substitutes for the home declaration.
+        if (unitName(declaringModule).equals(rUnit)) {
+          Binding indexed =
+              rootIndex.get(new RootKey(declaringModule, rEnt, rUnit, rMod, rName, rNs));
+          if (indexed != null) {
+            return indexed;
+          }
         }
       } else {
-        // Bare declaring name: probe every unit carrying it; the root
-        // identity's own unit (rUnit) selects the exact declaring
-        // manifest, so simultaneous same-name units never cross-match.
+        // Bare declaring name: probe only the root identity's own unit
+        // (rUnit) carrying it, so simultaneous same-name units never
+        // cross-match and a fallback copy in another unit's manifest of
+        // the same module name can never supply the root.
         for (String parsed : manifests.keySet()) {
-          if (moduleName(parsed).equals(declaringModule)) {
+          if (moduleName(parsed).equals(declaringModule) && unitName(parsed).equals(rUnit)) {
             Binding indexed =
                 rootIndex.get(new RootKey(parsed, rEnt, rUnit, rMod, rName, rNs));
             if (indexed != null) {
@@ -1829,6 +1835,15 @@ public final class Linker {
       }
       Map<String, Object> id = Json.obj(e.getValue().entry().get("id"), "id");
       if (id.containsKey("ord") || rootId.containsKey("ord")) {
+        continue;
+      }
+      // Owner unit: a qualified declaring manifest of a different unit
+      // than the identity's own unit is a fallback copy, never the root
+      // (bare legacy identities carry no qualified unit and keep the
+      // legacy scan behaviour below).
+      String ownerUnit = unitName(e.getValue().module());
+      if (id.get("unit") instanceof String idUnit && !ownerUnit.isEmpty()
+          && !ownerUnit.equals(idUnit)) {
         continue;
       }
       if (strEq(id.get("entity"), rootId.get("entity"))
@@ -7836,11 +7851,19 @@ public final class Linker {
   }
 
   /**
-   * GHC root-main identity in a home-unit {@code main} document (spec V3.2).
+   * GHC root-main identity in its own home-unit document (spec V3.2):
+   * the manifest unit and the identity unit are the same valid home
+   * unit (the default {@code main} or one named unit), the identity is
+   * {@code :Main.main} in namespace {@code v} with no {@code ord}. A
+   * manifest of any other unit carrying this identity is a fallback
+   * copy, never the home declaration, so a cross-unit copy can neither
+   * displace the true root nor satisfy {@link #findRoot}.
    */
   private static boolean rootMain(Map<String, Object> manifest, Map<String, Object> id) {
-    return "main".equals(manifest.get("unit"))
-        && "main".equals(id.get("unit"))
+    Object manifestUnit = manifest.get("unit");
+    return manifestUnit instanceof String unit
+        && unit.equals(id.get("unit"))
+        && JarMain.validHomeUnit(unit)
         && ":Main".equals(id.get("module"))
         && "main".equals(id.get("name"))
         && "v".equals(id.get("ns"))

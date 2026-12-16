@@ -18,7 +18,7 @@
 -- native-hs/driver/LinkMetadataCheck.hs -o /tmp/lmcheck@
 -- then @\/tmp\/lmcheck
 -- native-hs/driver/fixtures-link-metadata/Main.link.json@.
-module Main where
+module Main (main) where
 
 import LinkMetadata
   ( Binding (..)
@@ -183,6 +183,20 @@ rootMainBytes =
       "{\"id\":" ++ mkIdent "binding" "main" ":Main" "main" "v"
         ++ ",\"kind\":\"static\",\"refs\":[]}"
 
+-- | Regression (+): a non-@main@ home unit's manifest carrying its
+-- own unit's @:Main.main@ must be accepted (the multi-home-unit
+-- target-file-path shape: unit @p1-0@, module @Main@). Before the
+-- fix this refused with "binding :Main.main is declared in module
+-- Main but names module :Main". The qualified identity is retained
+-- verbatim, never collapsed to @main@.
+rootMainQualifiedBytes :: String
+rootMainQualifiedBytes =
+  mkDoc "p1-0" "Main" rootBinding "" "" ""
+  where
+    rootBinding =
+      "{\"id\":" ++ mkIdent "binding" "p1-0" ":Main" "main" "v"
+        ++ ",\"kind\":\"static\",\"refs\":[]}"
+
 -- | Two identical constructor descriptions merge; conflicting ones refuse.
 ctorDupBytes :: String
 ctorDupBytes = mkDoc "u" "M" staticBinding (ctor ++ "," ++ ctor) "" ""
@@ -271,6 +285,12 @@ negDocs =
   , ("identity-parent-plus-unknown-key", mkDoc "u" "M" ("{\"id\":" ++ parentUnknownIdent ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
   , ("module-mismatch", mkDoc "u" "M" ("{\"id\":" ++ mkIdent "binding" "u" "Other" "s" "v" ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
   , ("rootmain-wrong-unit", mkDoc "other" "Main" ("{\"id\":" ++ mkIdent "binding" "main" ":Main" "main" "v" ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
+  , ("rootmain-foreign-main-unit", mkDoc "p1-0" "Main" ("{\"id\":" ++ mkIdent "binding" "main" ":Main" "main" "v" ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
+  , ("rootmain-foreign-other-unit", mkDoc "p1-0" "Main" ("{\"id\":" ++ mkIdent "binding" "p2-0" ":Main" "main" "v" ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
+  , ("rootmain-constructor-entity", mkDoc "p1-0" "Main" ("{\"id\":" ++ mkIdent "constructor" "p1-0" ":Main" "main" "v" ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
+  , ("rootmain-with-parent", mkDoc "p1-0" "Main" ("{\"id\":" ++ mkIdentOP "binding" "p1-0" ":Main" "main" "v" Nothing (Just "C") ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
+  , ("rootmain-with-ord", mkDoc "p1-0" "Main" ("{\"id\":" ++ mkIdentOP "binding" "p1-0" ":Main" "main" "v" (Just 0) Nothing ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
+  , ("rootmain-wrong-ns", mkDoc "p1-0" "Main" ("{\"id\":" ++ mkIdent "binding" "p1-0" ":Main" "main" "d" ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
   , ("unknown-kind", mkDoc "u" "M" ("{\"id\":" ++ sIdent ++ ",\"kind\":\"thunk\",\"refs\":[]}") "" "" "")
   , ("unknown-entity", mkDoc "u" "M" ("{\"id\":" ++ mkIdent "type" "u" "M" "s" "v" ++ ",\"kind\":\"static\",\"refs\":[]}") "" "" "")
   , ("static-arg-mixed", mkDoc "u" "M" "" "" ("{\"args\":[{\"kind\":\"binding\",\"word\":\"1\"}],\"con\":" ++ kIdent ++ ",\"id\":" ++ sIdent ++ "}") "")
@@ -403,6 +423,7 @@ runEmbedded = do
       [ checkRoundtrip "fixture" fixtureBytes fixtureShaped
       , checkRoundtrip "minimal" (mkDoc "u" "M" "" "" "" "") emptyShaped
       , checkRoundtrip "rootmain-exception" rootMainBytes (\m -> length (manifestBindings m) == 1)
+      , checkRoundtrip "rootmain-qualified-unit" rootMainQualifiedBytes (\m -> length (manifestBindings m) == 1 && map (identUnit . bindingId) (manifestBindings m) == ["p1-0"] && map (identModule . bindingId) (manifestBindings m) == [":Main"])
       , checkAcceptShape "ctor-identical-dup-merges" ctorDupBytes (\m -> length (manifestConstructors m) == 1)
       , checkRoundtrip "all-kinds-and-arg-shapes" kindsBytes kindsShaped
       , checkRoundtrip "ident-parent-preserved" parentBytes parentShaped

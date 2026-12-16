@@ -66,6 +66,7 @@ public final class Wave33GColdStartupFastLinkCheck {
       fastLinkDefersUnreached();
       proxyUnwrapParity();
       packagedEntryParity();
+      namedUnitLegs();
     } finally {
       Linker.bootParentForTests = null;
       CafRegistry.RUNTIME.resetForTest();
@@ -146,19 +147,33 @@ public final class Wave33GColdStartupFastLinkCheck {
   // ---- Linker lazy legs ----
 
   private static Map<String, Object> bindingId(String module, String name) {
+    return bindingId(module, name, "main");
+  }
+
+  private static Map<String, Object> bindingId(String module, String name, String unit) {
     return Map.of("entity", "binding", "module", module, "name", name, "ns", "v",
-        "unit", "main");
+        "unit", unit);
   }
 
   private static Map<String, Object> fnBinding(String module, String name, int label) {
-    return Map.of("id", bindingId(module, name), "refs", List.of(), "kind", "function",
+    return fnBinding(module, name, label, "main");
+  }
+
+  private static Map<String, Object> fnBinding(String module, String name, int label,
+      String unit) {
+    return Map.of("id", bindingId(module, name, unit), "refs", List.of(), "kind", "function",
         "label", label, "arity", 1, "arg_reps", List.of(), "result_reps", List.of("lifted"));
   }
 
   private static byte[] manifest(String module, String klass, List<Map<String, Object>> bindings,
       List<Map<String, Object>> imports) {
+    return manifest(module, klass, bindings, imports, "main");
+  }
+
+  private static byte[] manifest(String module, String klass, List<Map<String, Object>> bindings,
+      List<Map<String, Object>> imports, String unit) {
     return Json.render(Map.ofEntries(Map.entry("format", "ghc-jvm-link"), Map.entry("version", 3),
-        Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", "main"),
+        Map.entry("rts_abi", Abi.RTS_ABI), Map.entry("unit", unit),
         Map.entry("module", module), Map.entry("class", klass),
         Map.entry("bindings", bindings), Map.entry("imports", imports),
         Map.entry("statics", List.of()), Map.entry("constructors", List.of()),
@@ -166,8 +181,12 @@ public final class Wave33GColdStartupFastLinkCheck {
   }
 
   private static Map<String, Object> packagedRootId() {
+    return packagedRootId("main");
+  }
+
+  private static Map<String, Object> packagedRootId(String unit) {
     return Map.of("entity", "binding", "module", ":Main", "name", "main",
-        "ns", "v", "unit", "main");
+        "ns", "v", "unit", unit);
   }
 
   private static byte[] moduleClass(String internal) {
@@ -213,24 +232,29 @@ public final class Wave33GColdStartupFastLinkCheck {
   }
 
   private static Map<String, byte[]> programFiles() {
+    return programFiles("main");
+  }
+
+  private static Map<String, byte[]> programFiles(String unit) {
+    String p = "hs/" + unit + "/";
     Map<String, byte[]> files = new HashMap<>();
-    files.put("hs/main/Dep.class", moduleClass("hs/main/Dep"));
-    files.put("hs/main/Dep.link.json",
-        manifest("Dep", "hs/main/Dep", List.of(fnBinding("Dep", "dep", 0)), List.of()));
-    Map<String, Object> depRef = Map.of("id", bindingId("Dep", "dep"), "arity", 1,
+    files.put(p + "Dep.class", moduleClass(p + "Dep"));
+    files.put(p + "Dep.link.json",
+        manifest("Dep", p + "Dep", List.of(fnBinding("Dep", "dep", 0, unit)), List.of(), unit));
+    Map<String, Object> depRef = Map.of("id", bindingId("Dep", "dep", unit), "arity", 1,
         "arg_reps", List.of(), "result_reps", List.of("lifted"));
     Map<String, Object> rootFn =
-        Map.of("id", bindingId(":Main", "main"),
-            "refs", List.of(bindingId("Dep", "dep")),
+        Map.of("id", bindingId(":Main", "main", unit),
+            "refs", List.of(bindingId("Dep", "dep", unit)),
             "kind", "function", "label", 0, "arity", 1, "arg_reps", List.of(),
             "result_reps", List.of("lifted"));
-    files.put("hs/main/Main.class", moduleClass("hs/main/Main"));
-    files.put("hs/main/Main.link.json",
-        manifest("Main", "hs/main/Main", List.of(rootFn), List.of(depRef)));
-    files.put("hs/main/Unused.class", moduleClass("hs/main/Unused"));
-    files.put("hs/main/Unused.link.json",
-        manifest("Unused", "hs/main/Unused", List.of(fnBinding("Unused", "unused", 0)),
-            List.of()));
+    files.put(p + "Main.class", moduleClass(p + "Main"));
+    files.put(p + "Main.link.json",
+        manifest("Main", p + "Main", List.of(rootFn), List.of(depRef), unit));
+    files.put(p + "Unused.class", moduleClass(p + "Unused"));
+    files.put(p + "Unused.link.json",
+        manifest("Unused", p + "Unused", List.of(fnBinding("Unused", "unused", 0, unit)),
+            List.of(), unit));
     return files;
   }
 
@@ -409,5 +433,139 @@ public final class Wave33GColdStartupFastLinkCheck {
     Object parsed = Json.parsePrefix(raw, end);
     check(Json.render(parsed).equals(Json.render(record)), "entry.prefix-parse",
         "copy-free prefix parse changed the record");
+  }
+
+  // ---- Named home-unit legs ----
+
+  private static Map<String, Object> entryRecord(String unit) {
+    return Map.of("declaring_module", "Main", "entry", packagedRootId(unit),
+        "io", Boolean.TRUE, "schema", 1);
+  }
+
+  private static void expectLinkRefused(Map<String, byte[]> files,
+      Map<String, Object> rootId, String name) throws Exception {
+    CafRegistry.RUNTIME.resetForTest();
+    ImportBootstrap.resetForTests();
+    LinkerCondyBootstrap.resetForTest();
+    try {
+      Linker linker = new Linker(files);
+      try {
+        linker.linkRoot(rootId, "Main", 1, List.of(), List.of("lifted"));
+      } finally {
+        CafRegistry.RUNTIME.resetForTest();
+      }
+      check(false, name, "cross-unit root accepted");
+    } catch (Linker.Refused | Json.Refused | Loader.Rejected e) {
+      check(true, name, e.getMessage());
+    } finally {
+      CafRegistry.RUNTIME.resetForTest();
+    }
+  }
+
+  private static void namedUnitLegs() throws Exception {
+    // (+) Regression: the default main record stays valid.
+    check(JarMain.checkEntryRecord(entryRecord("main")) == null, "named.regression-main",
+        "default main record refused");
+    // (+) A named home unit in the entry identity is JarMain-valid.
+    check(JarMain.checkEntryRecord(entryRecord("c")) == null, "named.entry-valid",
+        JarMain.checkEntryRecord(entryRecord("c")));
+    // (-) Unit grammar: empty, flag-led, whitespace/path-bearing units refuse
+    // with the legacy exact identity diagnostic.
+    for (String bad : new String[] {"", "-c", "c d", "c/d", "c\\d"}) {
+      String refusal = JarMain.checkEntryRecord(entryRecord(bad));
+      check("entry must be the exact main/:Main.main identity".equals(refusal),
+          "named.entry-refuses-unit-" + bad.replaceAll("[^A-Za-z0-9]", "_"),
+          "refusal=" + refusal);
+    }
+    // (+) Cold validating link of a named-unit program, then wired fast
+    // relink parity (fast plan is no weaker: exact rootIdKey incl. unit).
+    Map<String, byte[]> namedFiles = programFiles("c");
+    Linker validating = new Linker(namedFiles);
+    CafRegistry.RUNTIME.resetForTest();
+    ImportBootstrap.resetForTests();
+    LinkerCondyBootstrap.resetForTest();
+    Info[] coldRoots;
+    try {
+      coldRoots = validating.linkRoot(packagedRootId("c"), "Main", 1, List.of(),
+          List.of("lifted"));
+    } finally {
+      CafRegistry.RUNTIME.resetForTest();
+    }
+    check(coldRoots[0] != null && coldRoots[0].kind == Abi.FUNCTION
+        && coldRoots[0].formalArity == 1, "named.cold-link", "named entry missing");
+    byte[] image = validating.emitWiredImage();
+    Map<String, byte[]> wiredFiles = new HashMap<>(namedFiles);
+    wiredFiles.put(WiredImage.ENTRY, image);
+    wiredFiles.put(JarMain.ENTRY_RESOURCE,
+        (Json.render(entryRecord("c")) + "\n").getBytes(StandardCharsets.UTF_8));
+    Path jar = writeJar(wiredFiles);
+    try (Main.LazyJar lazy = Main.LazyJar.scan(jar.toString())) {
+      Linker linker = new Linker(lazy);
+      CafRegistry.RUNTIME.resetForTest();
+      ImportBootstrap.resetForTests();
+      LinkerCondyBootstrap.resetForTest();
+      Info[] roots;
+      try {
+        roots = linker.linkRoot(packagedRootId("c"), "Main", 1, List.of(),
+            List.of("lifted"));
+      } finally {
+        CafRegistry.RUNTIME.resetForTest();
+      }
+      check(linker.fastPathEngagedForTest(), "named.fast-engaged",
+          "fell back to the validating link");
+      check(roots[0] != null && roots[0].kind == coldRoots[0].kind
+          && roots[0].formalArity == coldRoots[0].formalArity
+          && roots[0].name.equals(coldRoots[0].name), "named.fast-parity",
+          "fast entry differs from cold entry");
+    }
+    // (-) Cross-unit substitution: a main root never links a named program
+    // and a named root never links a main program.
+    expectLinkRefused(namedFiles, packagedRootId("main"), "named.refuses-main-root");
+    expectLinkRefused(programFiles("main"), packagedRootId("c"), "named.refuses-named-root");
+    // (-) Fallback-copy substitution: the owning unit's Main manifest has no
+    // root; another unit's Main manifest carries a copy of the named root.
+    Map<String, byte[]> fallback = programFiles("c");
+    Map<String, Object> depRef = Map.of("id", bindingId("Dep", "dep", "c"), "arity", 1,
+        "arg_reps", List.of(), "result_reps", List.of("lifted"));
+    fallback.put("hs/c/Main.link.json",
+        manifest("Main", "hs/c/Main", List.of(), List.of(depRef), "c"));
+    Map<String, Object> rootCopy =
+        Map.of("id", packagedRootId("c"), "refs", List.of(bindingId("Dep", "dep", "c")),
+            "kind", "function", "label", 0, "arity", 1, "arg_reps", List.of(),
+            "result_reps", List.of("lifted"));
+    fallback.put("hs/other/Main.class", moduleClass("hs/other/Main"));
+    fallback.put("hs/other/Main.link.json",
+        manifest("Main", "hs/other/Main", List.of(rootCopy), List.of(), "other"));
+    CafRegistry.RUNTIME.resetForTest();
+    ImportBootstrap.resetForTests();
+    LinkerCondyBootstrap.resetForTest();
+    Path fallbackJar = writeJar(fallback);
+    try (Main.LazyJar lazy = Main.LazyJar.scan(fallbackJar.toString())) {
+      Linker linker = new Linker(lazy);
+      try {
+        linker.linkRoot(packagedRootId("c"), "Main", 1, List.of(), List.of("lifted"));
+      } finally {
+        CafRegistry.RUNTIME.resetForTest();
+      }
+      check(false, "named.refuses-fallback-copy", "fallback copy accepted as root");
+    } catch (Linker.Refused | Json.Refused | Loader.Rejected e) {
+      check(e.getMessage() != null && e.getMessage().contains("no exported root binding"),
+          "named.refuses-fallback-copy", "refusal=" + e);
+    } finally {
+      CafRegistry.RUNTIME.resetForTest();
+    }
+    // (-) Duplicate home root: two identical named roots in the owning
+    // manifest refuse at ingest (home declaration, not collapsed copies).
+    Map<String, byte[]> dup = programFiles("c");
+    dup.put("hs/c/Main.link.json",
+        manifest("Main", "hs/c/Main", List.of(rootCopy, rootCopy), List.of(depRef), "c"));
+    try {
+      new Linker(dup);
+      check(false, "named.refuses-duplicate-root", "duplicate named root accepted");
+    } catch (Linker.Refused | Json.Refused e) {
+      check(true, "named.refuses-duplicate-root", e.getMessage());
+    } finally {
+      CafRegistry.RUNTIME.resetForTest();
+    }
   }
 }

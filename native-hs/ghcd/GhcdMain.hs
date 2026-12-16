@@ -94,7 +94,7 @@ import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition
 
 import Data.Word (Word64, Word8)
 import Numeric (showHex)
-import Data.Maybe (catMaybes, isNothing)
+import Data.Maybe (catMaybes, fromMaybe, isNothing)
 import System.Directory (canonicalizePath, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, removeFile, renameFile)
 import System.Environment (getArgs, getExecutablePath, lookupEnv)
 import GHC.ResponseFile (expandResponse)
@@ -285,8 +285,8 @@ import JvmEmitVerify (verifyClassesAgainst, verifyProductionAbiClasses)
 import JvmProductionLower (ArchiveTimer (..), CheckedCBinding, archiveTimingEvent, lowerProductionArchive, lowerProductionArchiveWith, lowerProductionArchiveWithCheckedC, lowerProductionArchiveWithTimed, lowerProductionArchiveWithTimedCheckedC, parseCheckedCBinding, productionHostClass, lowerProductionModule, prodClasses, productionJar)
 import JvmProductionBootIndex (readProductionBootIndex)
 import JvmProductionExecutable (packageProductionExecutableSnapshot,
-                               packageProductionExecutableSnapshotWithPrimBounds,
-                               packageProductionExecutableSnapshotWithRtsOptions)
+                               packageProductionExecutableSnapshotForUnit,
+                               packageProductionExecutableSnapshotWithPrimBounds)
 import ExecutableJarAssembler (ExecutableJarSpec (..))
 import JvmProductionJarInputs (ProductionJarSnapshot (..), loadPinnedProductionJarSnapshot)
 import qualified LinkMetadata as LM
@@ -2401,8 +2401,8 @@ supportedRtsoptsModes = ["none", "some", "ignore", "ignoreAll"]
 -- verbatim: the linked production doors therefore record the last
 -- @-with-rtsopts@ payload (pair or @=@ form) and the last explicit
 -- @-rtsopts@ policy (bare means @all@) without forwarding the payload
--- to the frontend, and bake the pair through
--- 'packageProductionExecutableSnapshotWithRtsOptions'. A payload
+-- to the frontend, and bake the pair through the production
+-- executable packager's RTS-options argument. A payload
 -- alone defaults the policy to @some@; a policy alone bakes an empty
 -- payload. Neither present leaves packaging untouched. Payloads are
 -- never interpreted here (the RTS parses them at startup): the only
@@ -2804,7 +2804,11 @@ setMainIsCfg v cfg
 -- The pinned session must see the home unit before it creates module
 -- identities. Pass the flag through capture, keeping the unit in the
 -- interface, MSTG and class names consistent. A serialized input already
--- owns its identity. Link mode currently expects the default home unit.
+-- owns its identity. On a real single-unit production executable
+-- link the selected unit is forwarded to packaging, which admits a
+-- named root only when it equals the captured, declaring-document,
+-- entry-record and manifest units; every other door keeps the
+-- compile-only admission below.
 -- The testsuite adapter handles shell quoting. Accept only a bare unit
 -- here so capture and the raw -fno-code argv agree on its spelling.
 -- See Note [Goal 0037 -main-is production entry].
@@ -4464,11 +4468,15 @@ targetCompileMain mroot raw = do
   when (not bootAppMode && any joinedPolicy (ccFrontendFlags cfg))
     (refuseBackend "-rtsopts=<mode> needs --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app), or --make --target=jvm --rts-abi=production --boot-jar PATH --entry main" >> exitFailure)
   -- See Note [Goal 0037 -this-unit-id home unit identity]: the direct
-  -- door admits the home-unit identity only in --boot-archive library
-  -- (compile-only, exactly the JVM target, no entry) mode; the app
-  -- and standalone doors never default it.
-  when (ccThisUnitId cfg /= Nothing && (not (ccBootArchive cfg) || ccEntrySet cfg || targets /= [TargetJvmJar]))
-    (refuseBackend "-this-unit-id needs compile-only library mode (--target=jvm --boot-archive without --entry, or --make -c); link/entry doors take no -this-unit-id" >> exitFailure)
+  -- door admits the home-unit identity in --boot-archive library
+  -- (compile-only, exactly the JVM target, no entry) mode and on the
+  -- real single-unit production executable link ('bootAppMode'
+  -- above; a non-main --entry already refused there).  The selected
+  -- unit is forwarded to packaging below; standalone and every
+  -- other door never default or accept it, and serialized inputs
+  -- still refuse in 'loadInputsWith'.
+  when (ccThisUnitId cfg /= Nothing && not (bootAppMode || (ccBootArchive cfg && not (ccEntrySet cfg) && targets == [TargetJvmJar])))
+    (refuseBackend "-this-unit-id needs compile-only library mode (--target=jvm --boot-archive without --entry, or --make -c) or a single-unit production executable link (--target=jvm --rts-abi=production --boot-jar, --entry main or no --entry); other link/entry doors take no -this-unit-id" >> exitFailure)
   -- App mode: one snapshot read supplies both the boot index and
   -- the packaging cache, so validated and packaged bytes are the
   -- same immutable read. Library/compile-only modes keep the
@@ -4510,7 +4518,7 @@ targetCompileMain mroot raw = do
                   {ejsEntryModuleName = mainIsDeclaringModule (ccMainIs cfg)}}
             -- See Note [Prim-bounds marker verdict].
             -- See Note [Baked -with-rtsopts on the production link door].
-            packaged <- eitherOrRefuse (packageProductionExecutableSnapshotWithRtsOptions
+            packaged <- eitherOrRefuse (packageProductionExecutableSnapshotForUnit (fromMaybe "main" (ccThisUnitId cfg))
                                           (primBoundsVerdict (ccFrontendFlags cfg))
                                           (bakedRtsOptions cfg) snap' modules appJar)
             pure [TargetArtifact TargetJvmJar packaged m0]
@@ -5466,10 +5474,15 @@ makeMain mroot raw = do
   when (ccTestsuiteAutoLink cfg && not bootAppMode)
     (refuseBackend "--testsuite-auto-link needs --make --target=jvm --rts-abi=production --boot-jar PATH --entry main (runnable app)" >> exitFailure)
   -- See Note [Goal 0037 -this-unit-id home unit identity]: admitted
-  -- only on the compile-only (-c, no entry selection) door; never
-  -- defaulted on link doors.
-  when (ccThisUnitId cfg /= Nothing && (not (mkCompileOnly mcfg) || mkEntrySet mcfg))
-    (refuseBackend "-this-unit-id needs compile-only mode (--make -c without --entry, or --target=jvm --boot-archive library); link/entry doors take no -this-unit-id" >> exitFailure)
+  -- on the compile-only (-c, no entry selection) door and on the
+  -- real single-unit production executable link ('bootAppMode': a
+  -- non-main --entry already refused above, a checked-C companion
+  -- keeps the lane Haskell-only, and the synthetic implicit/auto
+  -- lanes keep their parse-finish refusals).  The selected unit is
+  -- forwarded to packaging in 'makeGraphMain'; never defaulted on
+  -- any other link door.
+  when (ccThisUnitId cfg /= Nothing && not ((mkCompileOnly mcfg && not (mkEntrySet mcfg)) || (bootAppMode && null cInputs)))
+    (refuseBackend "-this-unit-id needs compile-only mode (--make -c without --entry, or --target=jvm --boot-archive library) or a single-unit production executable link (--make --target=jvm --rts-abi=production --boot-jar, --entry main or no --entry, Haskell sources only); other link/entry doors take no -this-unit-id" >> exitFailure)
   -- See Note [MHU -this-package-name and -reexported-module
   -- identity flags]: admitted only on the compile-only (-c, no
   -- entry selection) make door, like -this-unit-id above; never
@@ -5682,7 +5695,7 @@ makeGraphMain bootAppMode abi mcfg cfg targets hsInputs mBoot mSnap mCheckedC se
                       {ejsEntryModuleName = mainIsDeclaringModule (ccMainIs cfg)}}
                 -- See Note [Prim-bounds marker verdict].
                 -- See Note [Baked -with-rtsopts on the production link door].
-                packaged <- eitherOrRefuse (packageProductionExecutableSnapshotWithRtsOptions
+                packaged <- eitherOrRefuse (packageProductionExecutableSnapshotForUnit (fromMaybe "main" (ccThisUnitId cfg))
                                               (primBoundsVerdict (ccFrontendFlags cfg))
                                               (bakedRtsOptions cfg) snap' modules appJar)
                 pure [TargetArtifact TargetJvmJar packaged m0]

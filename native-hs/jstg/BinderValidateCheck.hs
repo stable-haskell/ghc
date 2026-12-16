@@ -51,6 +51,37 @@ duplicateTop (JObj fields) = JObj (map change fields)
     change pair = pair
 duplicateTop value = value
 
+-- | Retarget the actual @main@ document to a named home unit: the
+-- document unit and every @main@-unit identity take the new unit,
+-- except the synthetic @:Main@ root, which takes @rootUnit@. The
+-- qualified shape (both @p1-0@) must pass; naming a foreign root
+-- unit (@p2-0@) must refuse V3.2. Before the fix both refused,
+-- because the root exception required the literal unit @main@.
+retargetRootMain :: String -> String -> JVal -> JVal
+retargetRootMain homeUnit rootUnit (JObj fields) = JObj (map change fields)
+  where
+    change ("module", JObj ident) =
+      ("module", JObj [(k, if k == "unit" then JStr homeUnit else v) | (k, v) <- ident])
+    change ("id", JObj ident)
+      | lookup "unit" ident == Just (JStr "main")
+      , lookup "module" ident == Just (JStr ":Main") =
+          ("id", JObj [(k, if k == "unit" then JStr rootUnit else v) | (k, v) <- ident])
+      | lookup "unit" ident == Just (JStr "main") =
+          ("id", JObj [(k, if k == "unit" then JStr homeUnit else v) | (k, v) <- ident])
+    change (k, value) = (k, retargetRootMain homeUnit rootUnit value)
+retargetRootMain _ _ value = value
+
+-- | Number the synthetic root (@ord@ present): the exact exception
+-- must refuse it even in its own qualified document.
+rootMainWithOrd :: JVal -> JVal
+rootMainWithOrd (JObj fields) = JObj (map change fields)
+  where
+    change ("id", JObj ident)
+      | lookup "module" ident == Just (JStr ":Main") =
+          ("id", JObj (("ord", JNum "0") : ident))
+    change (k, value) = (k, rootMainWithOrd value)
+rootMainWithOrd value = value
+
 wrongModule :: JVal -> JVal
 wrongModule (JObj fields) = JObj (map change fields)
   where
@@ -76,11 +107,14 @@ main = do
         , check "actual-internal-top-ord" "fail-V3.3" (idMutant False actual)
         , check "actual-duplicate-top" "fail-V3.2" (duplicateTop actual)
         , check "actual-wrong-module" "fail-V3.2" (wrongModule actual)
+        , check "actual-qualified-root-main" "pass" (retargetRootMain "p1-0" "p1-0" actual)
+        , check "actual-foreign-root-main" "fail-V3.2" (retargetRootMain "p1-0" "p2-0" actual)
+        , check "actual-root-main-with-ord" "fail-V3.2" (rootMainWithOrd (retargetRootMain "p1-0" "p1-0" actual))
         ]
       rows <- lines <$> readFile (corpus ++ "/oracle.tsv")
       results <- mapM (checkRow corpus) rows
       if not (null rows) && and (actualResults ++ results)
-        then putStrLn ("PASS V3.2/V3.3/V3.4 only: actual + 5 probes + " ++ show (length rows) ++ " vectors")
+        then putStrLn ("PASS V3.2/V3.3/V3.4 only: actual + " ++ show (length actualResults - 1) ++ " probes + " ++ show (length rows) ++ " vectors")
         else exitFailure
     _ -> hPutStrLn stderr "usage: BinderValidateCheck ACTUAL_MAIN_JSTG FIXTURES_BINDERS_DIR (actual document required)" >> exitFailure
   where

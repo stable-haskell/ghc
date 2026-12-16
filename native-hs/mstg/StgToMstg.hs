@@ -34,6 +34,7 @@ import Data.Word (Word64)
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import Numeric (showHex)
 
+import GHC.Builtin.Names (rOOT_MAIN, rootMainKey)
 import GHC.Builtin.PrimOps (PrimCall (..), PrimOp, primOpOcc)
 import GHC.Core
   ( AltCon (..)
@@ -402,6 +403,14 @@ exportMstgModule profile si = case reverse (stErr final) of
       , ("version", JStr "2.2-draft")
       ]
 
+    -- Note [Home unit of the synthetic main]
+    -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    -- GHC.Tc.Module builds its runMainIO wrapper with rootMainKey and
+    -- rOOT_MAIN, which always names main/:Main even with -this-unit-id.
+    -- The JVM linker requires the actual declaring unit. Translate just
+    -- this definition while GHC's unique is available. Uses resolve via
+    -- stTop. Neither imports nor replayed identities get this privilege.
+    --
     -- Top-level identities are fixed before any body is read, so a use that
     -- precedes its definition in document order still resolves.
     assignTop counts [] = modifySt $ \s -> s {stTopOrd = counts}
@@ -410,7 +419,13 @@ exportMstgModule profile si = case reverse (stErr final) of
           occ = nameOccName n
       if isExternalName n
         then do
-          j <- globalId "binding" n
+          raw <- globalId "binding" n
+          -- See Note [Home unit of the synthetic main].
+          let j | getUnique n == rootMainKey
+                , nameModule_maybe n == Just rOOT_MAIN
+                , raw == MstgIdent (Just "main") (Just ":Main") "v" "main" Nothing Nothing
+                = raw {miUnit = Just unit}
+                | otherwise = raw
           modifySt $ \s -> s
             { stTop = M.insert (key i) j (stTop s)
             , stClaimed = S.insert (nsKey occ) (stClaimed s) }

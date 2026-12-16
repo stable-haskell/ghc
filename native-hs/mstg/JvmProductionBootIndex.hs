@@ -265,16 +265,22 @@ checkBindingHeader path m b
     ident = LM.bindingId b
 
 -- | The H0 root-main exception, mirroring the unexported
--- @LinkMetadata.isRootMain@: a home-unit @main@ binder
--- (@:Main.main@, @v@, unnumbered) in a @main@ manifest.
+-- @LinkMetadata.isRootMain@: a home-unit manifest carries its own
+-- unit's @:Main.main@ (@v@, unnumbered) binder, so the identity
+-- unit must equal the manifest unit (a non-@main@ home unit such
+-- as @p1-0@ keeps its distinct qualified main identity). Exact
+-- like the original: @binding@ entity, namespace @v@, no @ord@,
+-- no @parent@ -- the exception never widens any other field.
 isRootMainBinding :: LM.Manifest -> LM.Identity -> Bool
 isRootMainBinding m ident =
-  LM.manifestUnit m == "main"
-    && LM.identUnit ident == "main"
+  not (null (LM.manifestUnit m))
+    && LM.manifestUnit m == LM.identUnit ident
+    && LM.identEntity ident == "binding"
     && LM.identModule ident == ":Main"
     && LM.identName ident == "main"
     && LM.identNs ident == "v"
     && LM.identOrd ident == Nothing
+    && LM.identParent ident == Nothing
 
 -- | The canonicality and owner checks above have already paired the
 -- decoded manifest with this entry. Hash the original bytes exactly.

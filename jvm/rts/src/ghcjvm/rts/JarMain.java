@@ -927,12 +927,15 @@ public final class JarMain {
 
   /**
    * Strict entry-record validation: exact top-level keys, schema 1, io
-   * true, non-empty declaring module, and the EXACT fixed {@code
-   * main/:Main.main} root identity (binding, unit main, module :Main,
-   * name main, ns v; no ord, no extra keys). Mutated metadata can
-   * therefore never redirect the launcher at a different binding (such
-   * as the raw user action) and bypass the recorded runMainIO wrapper.
-   * Null when valid, else the specific reason.
+   * true, non-empty declaring module, and the EXACT fixed home-unit
+   * {@code :Main.main} root identity (binding, one valid home unit --
+   * the default {@code main} or a single named {@code -this-unit-id}
+   * unit, module :Main, name main, ns v; no ord, no extra keys).
+   * Mutated metadata can therefore never redirect the launcher at a
+   * different binding (such as the raw user action) and bypass the
+   * recorded runMainIO wrapper: the {@code Linker} still resolves the
+   * identity only in the manifest of that same unit and declaring
+   * module. Null when valid, else the specific reason.
    */
   static String checkEntryRecord(Map<String, Object> record) {
     // Single-probe fast path (w278-s4d): fetch each expected value once.
@@ -987,13 +990,45 @@ public final class JarMain {
       return "entry must be the exact main/:Main.main identity";
     }
     if (!"binding".equals(entityV)
-        || !"main".equals(unitV)
+        || !validHomeUnit(unitV)
         || !":Main".equals(moduleV)
         || !"main".equals(nameV)
         || !"v".equals(nsV)) {
       return "entry must be the exact main/:Main.main identity";
     }
     return null;
+  }
+
+  /**
+   * Home-unit grammar shared by the entry record and
+   * {@code Linker.rootMain}: a bare unit id whose first character is
+   * ASCII alphanumeric or {@code _} and whose remaining characters are
+   * ASCII alphanumeric or {@code - . _ +} (the driver
+   * {@code -this-unit-id} grammar; {@code main} included). Anything
+   * else -- empty, flag-led, whitespace- or path-bearing, non-string --
+   * is not a home unit and refuses with the legacy identity diagnostic.
+   */
+  static boolean validHomeUnit(Object unitV) {
+    return unitV instanceof String unit && validHomeUnit(unit);
+  }
+
+  static boolean validHomeUnit(String unit) {
+    if (unit.isEmpty()) {
+      return false;
+    }
+    for (int i = 0; i < unit.length(); i++) {
+      char c = unit.charAt(i);
+      boolean alnum = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')
+          || (c >= 'a' && c <= 'z');
+      if (alnum || c == '_') {
+        continue;
+      }
+      if (i > 0 && (c == '-' || c == '.' || c == '+')) {
+        continue;
+      }
+      return false;
+    }
+    return true;
   }
 
   /** Cold top-level key-set refusal (message verbatim from the pre-w278 inline form). */

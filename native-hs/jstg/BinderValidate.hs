@@ -40,15 +40,20 @@ validateBinders value = either id (const Pass) $ do
 
 ownership :: (String, String) -> Binder -> Check ()
 ownership home (Binder ident path _ _ origin)
-  | origin == Just home || (fst home == "main" && rootMain ident) = pure ()
+  | origin == Just home || rootMain home ident = pure ()
   | otherwise = violation "V3.2" path "top-level binder is not in the document module"
 
--- Exact exception: no ord or parent, unit main, module :Main, name main,
--- namespace v, entity binding; the document's UNIT must also be main.
-rootMain :: JVal -> Bool
-rootMain ident = ident == JObj (sortOn fst
-  [("entity", JStr "binding"), ("unit", JStr "main"), ("module", JStr ":Main"),
-   ("name", JStr "main"), ("ns", JStr "v")])
+-- Exact exception: no ord or parent, entity binding, module :Main,
+-- name main, namespace v, and the identity unit equals the
+-- document's own (non-empty) unit -- never a fixed @main@, so a
+-- @-this-unit-id@ build's qualified @:Main.main@ passes only in its
+-- own declaring document and another unit's root never does. Whole
+-- -object equality keeps every other field exact.
+rootMain :: (String, String) -> JVal -> Bool
+rootMain home ident =
+  not (null (fst home)) && ident == JObj (sortOn fst
+    [("entity", JStr "binding"), ("unit", JStr (fst home)), ("module", JStr ":Main"),
+     ("name", JStr "main"), ("ns", JStr "v")])
 
 -- | Structural digest for duplicate pre-filtering ONLY. Equal documents
 -- always hash equal, so an Int mismatch proves inequality and skips the
