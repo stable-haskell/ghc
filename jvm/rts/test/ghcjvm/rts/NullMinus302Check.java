@@ -93,9 +93,10 @@ public final class NullMinus302Check {
       check("positive-ffi-native-null", base.minus(Addr.nullAddr()) == seg.baseAddress());
 
       long bits = 0x8000000000000010L;
-      Addr hi = NativeSegment.borrowExternal(
-              java.lang.foreign.MemorySegment.ofAddress(bits).reinterpret(16))
-          .addr(0);
+      @SuppressWarnings("restricted")
+      java.lang.foreign.MemorySegment hiSeg =
+          java.lang.foreign.MemorySegment.ofAddress(bits).reinterpret(16);
+      Addr hi = NativeSegment.borrowExternal(hiSeg).addr(0);
       long hw = hi.wordBits();
       check("positive-signed-high",
           hw == bits && hw < 0L
@@ -103,9 +104,10 @@ public final class NullMinus302Check {
               && Addr.nullAddr().minus(hi) == 0L - hw
               && Addr.minusAddr(hi.owner, 0L, null, 0L) == hw);
 
-      Addr interior = NativeSegment.borrowExternal(
-              java.lang.foreign.MemorySegment.ofAddress(seg.baseAddress() + 8).reinterpret(16))
-          .addr(0);
+      @SuppressWarnings("restricted")
+      java.lang.foreign.MemorySegment interiorSeg =
+          java.lang.foreign.MemorySegment.ofAddress(seg.baseAddress() + 8).reinterpret(16);
+      Addr interior = NativeSegment.borrowExternal(interiorSeg).addr(0);
       if (ffi) {
         check("positive-d136-borrow",
             interior.minus(base) == 8L && base.minus(interior) == -8L);
@@ -114,12 +116,14 @@ public final class NullMinus302Check {
       }
       check("positive-external-minus-null",
           interior.minus(Addr.nullAddr()) == interior.wordBits());
-      Addr e1 = NativeSegment.borrowExternal(
-              java.lang.foreign.MemorySegment.ofAddress(0x100000L).reinterpret(16))
-          .addr(0);
-      Addr e2 = NativeSegment.borrowExternal(
-              java.lang.foreign.MemorySegment.ofAddress(0x200000L).reinterpret(16))
-          .addr(0);
+      @SuppressWarnings("restricted")
+      java.lang.foreign.MemorySegment e1Seg =
+          java.lang.foreign.MemorySegment.ofAddress(0x100000L).reinterpret(16);
+      Addr e1 = NativeSegment.borrowExternal(e1Seg).addr(0);
+      @SuppressWarnings("restricted")
+      java.lang.foreign.MemorySegment e2Seg =
+          java.lang.foreign.MemorySegment.ofAddress(0x200000L).reinterpret(16);
+      Addr e2 = NativeSegment.borrowExternal(e2Seg).addr(0);
       expectRefused("negative-unrelated-external", () -> e1.minus(e2));
 
       expectRefused("negative-nonzero", () -> p.minus(Addr.pure(1L)));

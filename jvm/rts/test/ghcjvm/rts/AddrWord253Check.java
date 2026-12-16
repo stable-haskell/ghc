@@ -328,8 +328,8 @@ public final class AddrWord253Check {
     // Pinned carriers: unregistered words are inert data (aligned and
     // unaligned), but a registered cell owns its word exactly — stale
     // (zero included), forged-coincident and partial overlaps refuse.
-    try (NativeSegment target = new NativeSegment(16);
-        NativeSegment other = new NativeSegment(16)) {
+    NativeSegment other = new NativeSegment(16);
+    try (NativeSegment target = new NativeSegment(16)) {
       ByteArray carrier = new ByteArray(24, true);
       NativeSegment src = (NativeSegment) carrier.mutableContents().owner;
       long bits = target.baseAddress() + 4;
@@ -369,15 +369,20 @@ public final class AddrWord253Check {
       expectMsg("negative-closed-value-pure", IllegalStateException.class, "closed or missing",
           () -> ByteArrayPointerOps.writeAddrArray(pureDst, 0, closedValue));
       check("negative-closed-value-untouched", pureDst.readInt64(0) == 0L);
+    } finally {
+      other.close();
     }
-    try (NativeSegment target = new NativeSegment(8)) {
+    NativeSegment closedTarget = new NativeSegment(8);
+    try {
       ByteArray carrier = new ByteArray(16, true);
       NativeSegment src = (NativeSegment) carrier.mutableContents().owner;
-      src.setLong(0, target.baseAddress());
-      Addr.installPointerCells(src, Map.of(0L, new Addr.PointerTarget(target, 0)));
-      target.close();
+      src.setLong(0, closedTarget.baseAddress());
+      Addr.installPointerCells(src, Map.of(0L, new Addr.PointerTarget(closedTarget, 0)));
+      closedTarget.close();
       expectMsg("negative-closed-target", IllegalStateException.class, "target closed",
           () -> ByteArrayPointerOps.readAddrArray(carrier, 0));
+    } finally {
+      closedTarget.close();
     }
     // An aligned word partially overlapping an unaligned registered cell refuses.
     try (NativeSegment target = new NativeSegment(8)) {
