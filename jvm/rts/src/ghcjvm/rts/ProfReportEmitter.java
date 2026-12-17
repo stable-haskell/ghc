@@ -804,9 +804,10 @@ public final class ProfReportEmitter {
     sb.append("*** Exception (CCS stack trace):\n");
     sb.append("***   ").append(renderTag(raised)).append('\n');
     CostCentreStack site = raised.raiseCcs();
-    String path = (site != null && !site.isEmpty())
-        ? site.ccsPath()
-        : CostCentreStack.currentOf(f).ccsPath();
+    // W305: a stamped EMPTY stack is a real raise site (e.g. under
+    // clearCCS), not an unstamped carrier: only a null snapshot falls
+    // back to the fiber's current CCS.
+    String path = site != null ? site.ccsPath() : CostCentreStack.currentOf(f).ccsPath();
     sb.append("*** CCS: ").append(path).append('\n');
     List<String> frames = raised.raiseFrames();
     if (frames == null) {
@@ -864,14 +865,19 @@ public final class ProfReportEmitter {
       throw new IllegalArgumentException("prof report needs a program name");
     }
     List<ProfSample> sorted = new ArrayList<>(samples);
+    // W305: refuse null elements before sorting (a comparator dereference
+    // would surface as an NPE, not the documented fail-closed IAE), matching
+    // writeGhcProfReport.
+    for (ProfSample s : sorted) {
+      if (s == null) {
+        throw new IllegalArgumentException("prof sample must not be null");
+      }
+    }
     sorted.sort(Comparator.comparing(ProfSample::module).thenComparing(ProfSample::centre));
     long totalTicks = 0;
     long totalAlloc = 0;
     long totalEntries = 0;
     for (ProfSample s : sorted) {
-      if (s == null) {
-        throw new IllegalArgumentException("prof sample must not be null");
-      }
       totalTicks += s.ticks();
       totalAlloc += s.allocBytes();
       totalEntries += s.entries();

@@ -111,7 +111,12 @@ hiEpochFingerprint digests =
           | otherwise =
               let acc' = (acc `xor` fromIntegral (BS.index framed i)) * fnvPrime
                in acc' `seq` go acc' (i + 1)
-    fnvOffset = 1469598103934665603 :: Word64
+    -- See Note [W310 FNV Offset Basis]: the FNV-1a 64 offset basis
+    -- is 14695981039346656037; the retired truncated constant tagged
+    -- every epoch with a nonstandard seed, so stamped caches minted
+    -- under it fail closed as stale after this correction
+    -- (INV-COMP-008: re-emit, never silently reuse).
+    fnvOffset = 14695981039346656037 :: Word64
     fnvPrime = 1099511628211 :: Word64
 
 -- | Freshness gate for a cached @.hi@ epoch (INV-COMP-008): refuse

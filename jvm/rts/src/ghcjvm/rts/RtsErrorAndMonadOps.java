@@ -3,7 +3,6 @@ package ghcjvm.rts;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.IllegalFormatException;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -100,7 +99,11 @@ public final class RtsErrorAndMonadOps {
     String rendered;
     try {
       rendered = String.format(fmt, args);
-    } catch (IllegalFormatException malformed) {
+    } catch (RuntimeException malformed) {
+      // W306: malformed conversions (IllegalFormatException family) and
+      // arguments whose rendering itself throws both degrade to the
+      // literal format: the diagnostic path must never crash the RTS
+      // (a throwing toString previously escaped as a bogus fault).
       rendered = fmt;
     }
     emitVerbatim(rendered);

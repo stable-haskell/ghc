@@ -78,6 +78,22 @@ class ReuseStoreError(ValueError):
     """A ``--reuse-compile-from`` store failed closed (caller exits 2)."""
 
 
+def _spawn_env(env: dict[str, str] | None) -> dict[str, str] | None:
+    """Worker subprocess env: ``os.environ`` merged with *env* overrides.
+
+    ``GHCRTS`` is always scrubbed: it is a host GHC-runtime knob that
+    must never leak into worker JVMs or the drivers they spawn (an
+    ambient ``GHCRTS`` breaks ``-rtsopts``-less links downstream).
+    """
+    if env is None:
+        merged = dict(os.environ)
+    else:
+        merged = dict(os.environ)
+        merged.update(env)
+    merged.pop("GHCRTS", None)
+    return merged
+
+
 def is_reusable_runner(base_runner: str) -> bool:
     """True when stored verdicts may cover this canonical base runner."""
     return (base_runner or "") in REUSABLE_COMPILE_RUNNERS
@@ -167,11 +183,7 @@ class _Worker:
         # ambient tools), so a pool spawned without it would fail every
         # later compile at resource discovery. Callers that need a
         # pinned home pass it here; ``None`` inherits the process env.
-        if env is None:
-            spawn_env: dict[str, str] | None = None
-        else:
-            spawn_env = dict(os.environ)
-            spawn_env.update(env)
+        spawn_env = _spawn_env(env)
         try:
             self.proc = subprocess.Popen(
                 argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -587,10 +599,7 @@ class SocketWarmDaemon:
                 raise WarmWorkerError(
                     f"socket path exists and is not a socket, refusing: "
                     f"{sock_path}")
-        spawn_env: dict[str, str] | None = None
-        if self._env is not None:
-            spawn_env = dict(os.environ)
-            spawn_env.update(self._env)
+        spawn_env = _spawn_env(self._env)
         try:
             proc = subprocess.Popen(
                 self._argv, stdin=subprocess.DEVNULL,
@@ -793,6 +802,8 @@ class WarmCompilerPool:
         request bound fired (the worker halted itself and was
         discarded).
         """
+        if timeout_ms <= 0:
+            raise ValueError("timeout_ms must be positive")
         payload = {"id": self._next_id(), "argv": list(argv),
                    "cwd": str(cwd), "timeout_ms": int(timeout_ms)}
         wait_s = max(1.0, int(timeout_ms) / 1000.0 + RESPONSE_SLACK_S)

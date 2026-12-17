@@ -43,7 +43,7 @@ module CliHelpAndCompletions
   , resolveUseColor
   ) where
 
-import Data.Char (toLower)
+import Data.Char (isAlphaNum, toLower)
 import Data.List (intercalate, isInfixOf, isPrefixOf, sortBy)
 
 import Data.Ord (comparing)
@@ -1139,6 +1139,7 @@ completeWord kind prefix
         ++ map ("-XNo" ++) (filter (noTail `isPrefixOf`) knownExtensionNames)
   | prefix == "-W" || prefix == "-Wno-" = warnBoth ""
   | "-Wno-" `isPrefixOf` prefix = map ("-Wno-" ++) (filter (drop 5 prefix `isPrefixOf`) knownWarningNames)
+  | prefix == "-Wno" = map ("-Wno-" ++) knownWarningNames
   | "-W" `isPrefixOf` prefix = warnBoth (drop 2 prefix)
   | "-O" `isPrefixOf` prefix = filter (prefix `isPrefixOf`) ["-O0", "-O1", "-O2"]
   | "--" `isPrefixOf` prefix = filter (prefix `isPrefixOf`) (longFlags kind)
@@ -1264,9 +1265,12 @@ fishCompletionScript prog = unlines
   , "complete -f -c " ++ prog ++ " -a '(__" ++ sanitize prog ++ "_complete)'"
   ]
 
--- | Keep program names usable as shell function fragments.
+-- | Keep program names usable as shell function fragments: every
+-- character that is not alphanumeric or @'_'@ becomes @'_'@, so a
+-- program such as @ghc-9.14@ yields @ghc_9_14@ (a dot or slash in the
+-- fragment would not parse as a shell function name).
 sanitize :: String -> String
-sanitize = map (\c -> if c == '-' then '_' else c)
+sanitize = map (\c -> if isAlphaNum c || c == '_' then c else '_')
 
 -- | Render a completion request to stdout text (always newline
 -- terminated; scripts already carry their trailing newline).

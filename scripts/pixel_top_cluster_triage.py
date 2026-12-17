@@ -287,20 +287,31 @@ def build_report(junit_paths, catalog_path, top=20):
             "totals": file_totals,
             "clusters": clusters,
         })
-        for cluster in clusters:
+        # Merge from the *untruncated* per-file clusters: merging the
+        # top-truncated lists can drop the global top cluster entirely
+        # (second in every file, first overall) and undercounts it.
+        for cluster in _cluster_rows(actionable, by_name, len(actionable) + 1):
             gkey = (cluster["bucket"], cluster["detail"])
-            merged = all_clusters.setdefault(gkey, {"tests": set(), "suites": {}})
+            merged = all_clusters.setdefault(gkey, {"tests": set()})
             merged["tests"].update(cluster["tests"])
-            for suite, count in cluster["suites"].items():
-                merged["suites"][suite] = merged["suites"].get(suite, 0) + count
-    merged_clusters = [{
-        "bucket": bucket,
-        "detail": key,
-        "count": len(data["tests"]),
-        "suites": dict(sorted(data["suites"].items())),
-        "representative_tests": sorted(data["tests"])[:REPRESENTATIVE_LIMIT],
-        "tests": sorted(data["tests"]),
-    } for (bucket, key), data in all_clusters.items()]
+    merged_clusters = []
+    for (bucket, key), data in all_clusters.items():
+        # Recount suites from the distinct merged tests so per-suite
+        # counts always sum to ``count`` (summing per-file counts
+        # double-counts tests present in several files).
+        suites = {}
+        for test in data["tests"]:
+            candidates = by_name.get(test)
+            suite = candidates[0] if candidates and len(candidates) == 1 else "unknown"
+            suites[suite] = suites.get(suite, 0) + 1
+        merged_clusters.append({
+            "bucket": bucket,
+            "detail": key,
+            "count": len(data["tests"]),
+            "suites": dict(sorted(suites.items())),
+            "representative_tests": sorted(data["tests"])[:REPRESENTATIVE_LIMIT],
+            "tests": sorted(data["tests"]),
+        })
     merged_clusters.sort(key=lambda c: (-c["count"], c["bucket"], c["detail"]))
     return {
         "schema": SCHEMA,

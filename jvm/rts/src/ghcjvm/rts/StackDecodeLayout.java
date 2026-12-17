@@ -73,7 +73,25 @@ public final class StackDecodeLayout {
     return size;
   }
 
-  /** Exact copied guest reference at a reference-lane word offset. */
+  /**
+   * Exact copied guest reference at a word offset.
+   *
+   * <p>Note [Native fixed offsets for special frames]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Bitmap frames are read through the synthesized bitmap, so their
+   * words-then-refs virtual order is self-consistent. Fixed-layout
+   * frames are different: {@code GHC.Internal.Stack.Decode} reads them
+   * at pinned DerivedConstants offsets (header word 0; CATCH handler,
+   * CATCH_STM code/handler, ATOMICALLY code, UPDATE updatee and ANN ann
+   * at 1, CATCH_STM handler at 2), and the compiler passes those word
+   * offsets to this facade untranslated. Serving those slots from the
+   * raw virtual lanes faults the catch handler (the saved-mask word
+   * occupies virtual offset 1) and returns the parent-transaction slot
+   * as the STM code. The native slots therefore map to their physical
+   * payload references below; every other offset keeps the virtual
+   * words-then-refs reading (including the catch saved-mask word and
+   * handler at virtual offsets 1 and 2 for direct frames).
+   */
   public static Object closure(Object carrier, long offset)
       throws StackClone.CloneFailedException {
     StackDecodeCursor cursor = StackDecodeCursor.resolve(carrier);
@@ -93,6 +111,10 @@ public final class StackDecodeLayout {
         if (offset == start) {
           throw StackDecodeCursor.fault("frame header is metadata, not a guest closure");
         }
+        int nativeRef = nativeRefIndex(frame.info(), offset - start, frame.refsInternal().length);
+        if (nativeRef >= 0) {
+          return frame.refsInternal()[nativeRef];
+        }
         long rel = offset - start - FRAME_HEADER_WORDS;
         long[] words = frame.wordsInternal();
         if (rel < words.length) {
@@ -108,6 +130,50 @@ public final class StackDecodeLayout {
       start = end;
     }
     throw StackDecodeCursor.fault("offset is outside this chunk");
+  }
+
+  /**
+   * Physical reference index for a native fixed-offset slot (See Note
+   * [Native fixed offsets for special frames] above), or -1 when the
+   * offset keeps the virtual words-then-refs reading. Physical payload
+   * order is bottom-first per lane: catch frames store the saved-mask
+   * word, then handler references; STM frames store the parent
+   * transaction below the code/action references the native struct
+   * names. ANN and UPDATE need no mapping (their single reference is
+   * already the virtual slot at offset 1).
+   */
+  private static int nativeRefIndex(Info info, long relOffset, int refCount)
+      throws StackClone.CloneFailedException {
+    if (relOffset == 1) {
+      if (CatchFrame.isFrame(info)) {
+        int idx = info == CatchFrame.frame() || info == CatchFrame.compiledFrame()
+            ? 0 : refCount - 1;
+        if (idx < 0 || idx >= refCount) {
+          throw StackDecodeCursor.fault("offset is outside reference payload");
+        }
+        return idx;
+      }
+      if (info == CatchStmFrame.frame() || info == AtomicallyFrame.frame()) {
+        if (refCount < 2) {
+          throw StackDecodeCursor.fault("offset is outside reference payload");
+        }
+        return 1;
+      }
+      if (info == AtomicallyFrame.lazy2Frame()) {
+        if (refCount < 1) {
+          throw StackDecodeCursor.fault("offset is outside reference payload");
+        }
+        return refCount - 1;
+      }
+      return -1;
+    }
+    if (relOffset == 2 && info == CatchStmFrame.frame()) {
+      if (refCount < 3) {
+        throw StackDecodeCursor.fault("offset is outside reference payload");
+      }
+      return 2;
+    }
+    return -1;
   }
 
   /** Exact copied word at a payload-relative word offset. */

@@ -76,6 +76,29 @@ public final class UnitPaths {
 
   /** Internal class prefix for unit/module, matching the compiler's emission. */
   public static String modulePrefix(String unit, String module) {
+    // W304: refuse malformed module names loudly instead of minting
+    // trailing-slash / empty-segment internal names (or NPE on null).
+    if (module == null || module.isEmpty()) {
+      throw new IllegalArgumentException("invalid module identifier: " + module);
+    }
+    boolean segmentEmpty = true;
+    for (int i = 0; i < module.length(); i++) {
+      char c = module.charAt(i);
+      if (c == '.') {
+        if (segmentEmpty) {
+          throw new IllegalArgumentException("invalid module identifier: " + module);
+        }
+        segmentEmpty = true;
+        continue;
+      }
+      if (c < 0x20 || c > 0x7E || c == '/' || c == '\\' || c == ';' || c == '[' || c == ']') {
+        throw new IllegalArgumentException("invalid module identifier: " + module);
+      }
+      segmentEmpty = false;
+    }
+    if (segmentEmpty) {
+      throw new IllegalArgumentException("invalid module identifier: " + module);
+    }
     // B3: one single-pass builder instead of the intermediate
     // dot-replaced copy plus two concat temporaries (byte-identical:
     // every '.' becomes '/', all other chars pass through).

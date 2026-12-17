@@ -188,7 +188,7 @@ reachableSet (Roots roots) refs statics = go (dedupeStable roots) Set.empty 0
     go [] visited _ = Right (Set.toAscList visited)
     go (key : work) !visited steps
       | key `Set.member` visited = go work visited steps
-      | steps > maxReachEntries = Left (RefusalTooLarge steps)
+      | steps >= maxReachEntries = Left (RefusalTooLarge steps)
       | otherwise = case Map.lookup key refTable of
           Nothing -> Left (RefusalMissingRef key)
           Just deps ->

@@ -212,7 +212,11 @@ public final class PosixAtOps {
   }
 
   private static int capturedErrno(MemorySegment state) {
-    return state.get(ValueLayout.JAVA_INT, 0L);
+    int captured = state.get(ValueLayout.JAVA_INT, 0L);
+    // Empty capture on a -1 result: EINVAL placeholder, exactly like the
+    // sibling PosixPathOps/CwdOps/FileChangeOps legs (never publish 0 or a
+    // stale capture value as the failure errno).
+    return captured != 0 ? captured : DeviceErrno.EINVAL;
   }
 
   /** The int32 lane check shared by dirfd/mode/flags (the {@code checkedFd} discipline). */

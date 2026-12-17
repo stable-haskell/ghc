@@ -11,9 +11,16 @@
 -- layout:
 --
 -- * Every 'digestRequest' must have EXACTLY one matching snapshot
---   (same path AND label); a dropped or duplicated snapshot is a
---   'DigestMismatch' refusal, never silent acceptance. The caller
---   cannot launder a weakened snapshot set through admission.
+--   (same path AND label), and every snapshot must match a request:
+--   a dropped, duplicated, or extra snapshot is a 'DigestMismatch'
+--   refusal, never silent acceptance. The caller cannot launder a
+--   weakened or padded snapshot set through admission. Duplicate
+--   requests (same path AND label twice) refuse for the same reason:
+--   one snapshot cannot honestly cover two admissions. An empty
+--   request set refuses as vacuous admission, and both lists are
+--   capped at 'maxAdmittedDigests' so admission stays a bounded
+--   check over discovery-scale inputs. An empty snapshot digest
+--   refuses as malformed: it can never be a SHA-256.
 -- * Every request carrying an expected digest is re-checked against
 --   its snapshot here (defense at use time, pure): the checker's
 --   verdict is not trusted on its own.
@@ -37,7 +44,10 @@ module ResourceAdmission
   ( AdmittedResources (..)
   , AdmittedDigest (..)
   , admitResources
+  , maxAdmittedDigests
   ) where
+
+import Data.List (sort)
 
 import InstalledResources
   ( DigestRequest (..)
@@ -74,7 +84,11 @@ data AdmittedResources = AdmittedResources
 admitResources
   :: DiscoveredResources -> [DigestSnapshot] -> Either ResourceRefusal AdmittedResources
 admitResources discovered snapshots = do
+  checkWithinCaps discovered snapshots
+  checkNonVacuous discovered
+  checkNoDuplicateRequests discovered
   admitted <- mapM (admitOne snapshots) (digestRequests discovered)
+  checkNoExtraSnapshots discovered snapshots
   return
     ( AdmittedResources
         (discoveredLayout discovered)
@@ -82,6 +96,66 @@ admitResources discovered snapshots = do
         admitted
         (pendingChecks discovered)
     )
+
+-- | Admission stays bounded at discovery scale: both lists are
+-- probed with 'take' past the cap, never measured whole, matching
+-- the sibling digest batcher's total-path cap. The 207-module boot
+-- discovery needs a few hundred admissions; 4096 is headroom, not a
+-- license to admit unbounded snapshot sets.
+maxAdmittedDigests :: Int
+maxAdmittedDigests = 4096
+
+checkWithinCaps :: DiscoveredResources -> [DigestSnapshot] -> Either ResourceRefusal ()
+checkWithinCaps discovered snapshots
+  | overCap (digestRequests discovered) =
+      Left (ResourceRefusal MalformedResource home "resource admission refused: digest request count exceeds admission cap")
+  | overCap snapshots =
+      Left (ResourceRefusal MalformedResource home "resource admission refused: digest snapshot count exceeds admission cap")
+  | otherwise = Right ()
+  where
+    home = installHome (discoveredLayout discovered)
+    overCap xs = length (take (maxAdmittedDigests + 1) xs) > maxAdmittedDigests
+
+-- | An empty request set admits nothing and authenticates nothing:
+-- refusing it mirrors the staged-policy rule that a missing
+-- allowlist never stages as a vacuous grant.
+checkNonVacuous :: DiscoveredResources -> Either ResourceRefusal ()
+checkNonVacuous discovered
+  | null (digestRequests discovered) =
+      Left (ResourceRefusal MalformedResource
+        (installHome (discoveredLayout discovered))
+        "resource admission refused: no digest requests; refusing vacuous admission")
+  | otherwise = Right ()
+
+-- | Duplicate requests refuse: snapshot identity is path AND label,
+-- so two requests with the same identity would both claim the one
+-- matching snapshot. Sorted adjacent-pair pass, one traversal.
+checkNoDuplicateRequests :: DiscoveredResources -> Either ResourceRefusal ()
+checkNoDuplicateRequests discovered = go (sort identities)
+  where
+    identities =
+      [ (digestPath request, digestLabel request) | request <- digestRequests discovered ]
+    go ((path, label) : pair@(nextPath, nextLabel) : rest)
+      | path == nextPath && label == nextLabel =
+          Left (ResourceRefusal DigestMismatch path
+            ("resource admission refused: duplicated digest request for " ++ label))
+      | otherwise = go (pair : rest)
+    go _ = Right ()
+
+-- | Exact coverage in the other direction: a snapshot matching no
+-- request is padding the caller smuggled past the per-request
+-- checks, and admission refuses the whole set naming it.
+checkNoExtraSnapshots :: DiscoveredResources -> [DigestSnapshot] -> Either ResourceRefusal ()
+checkNoExtraSnapshots discovered snapshots =
+  case [snapshot | snapshot <- snapshots, not (any (`matches` snapshot) requests)] of
+    [] -> Right ()
+    snapshot : _ ->
+      Left (ResourceRefusal DigestMismatch
+        (digestPath (snapshotRequest snapshot))
+        ("resource admission refused: unmatched digest snapshot for "
+          ++ digestLabel (snapshotRequest snapshot)))
+  where
+    requests = digestRequests discovered
 
 -- | Admit one request: exactly one snapshot must match (path AND
 -- label), and an expected digest is re-verified rather than trusted.
@@ -105,17 +179,25 @@ admitOne snapshots request = case scan snapshots Nothing of
           (digestPath request)
           ("resource admission refused: duplicated digest snapshot for " ++ digestLabel request)
       )
-  Just (snapshot, False) -> case expectedSha256 request of
-    Just want
-      | want == snapshotSha256 snapshot -> Right (VerifiedDigest snapshot)
-      | otherwise ->
-          Left
-            ( ResourceRefusal
-                DigestMismatch
-                (digestPath request)
-                (digestLabel request ++ " changed; refusing substitution")
-            )
-    Nothing -> Right (ObservedDigest snapshot)
+  Just (snapshot, False)
+    | null (snapshotSha256 snapshot) ->
+        Left
+          ( ResourceRefusal
+              MalformedResource
+              (digestPath request)
+              ("resource admission refused: empty digest snapshot for " ++ digestLabel request)
+          )
+    | otherwise -> case expectedSha256 request of
+        Just want
+          | want == snapshotSha256 snapshot -> Right (VerifiedDigest snapshot)
+          | otherwise ->
+              Left
+                ( ResourceRefusal
+                    DigestMismatch
+                    (digestPath request)
+                    (digestLabel request ++ " changed; refusing substitution")
+                )
+        Nothing -> Right (ObservedDigest snapshot)
   where
     -- Accumulator: the first match plus whether a second match was seen.
     scan [] acc = acc

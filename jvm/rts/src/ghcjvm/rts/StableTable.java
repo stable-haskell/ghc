@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package ghcjvm.rts;
 
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -9,8 +12,13 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Stable pointer and stable name tables (Goal 0011). StablePtr is a strong
- * registered root until freed. StableName equality is same-object; semantic
- * death cleanup is deferred to Goal 0012.
+ * registered root until freed. A StableName is a WEAK identity (native
+ * {@code rts/StableName.c}: {@code freeSnEntry} clears the table entry when
+ * the referent dies): the carrier and the name table never root the
+ * referent, so a referent reachable only through its StableName is
+ * collectable and its entry is expunged (See Note [W304 StableName weak
+ * identity and mint ownership] below). StableName equality is
+ * same-referent identity between genuine carriers of the same table.
  */
 public final class StableTable {
   /**
@@ -32,61 +40,170 @@ public final class StableTable {
     }
   }
 
+  /**
+   * Mint token for genuine {@link StableName} carriers (See Note [W304
+   * StableName weak identity and mint ownership] below): private to this
+   * class, so no other code in the package can fabricate a carrier that
+   * {@link #stableNameToInt} or {@code equals} would honour.
+   */
+  private static final Object NAME_MINT = new Object();
+
   public static final class StableName {
     public final long id;
-    public final Object referent;
+    /** Minting table; a carrier is genuine only for its own table. */
+    final StableTable owner;
+    /** Weak referent: a StableName never roots its referent (native parity). */
+    private final WeakReference<Object> referentRef;
+    /** Identity hash frozen at mint, stable after the referent dies. */
+    private final int identityHash;
 
-    StableName(long id, Object referent) {
+    StableName(StableTable owner, long id, Object referent, Object mint) {
+      if (mint != NAME_MINT) {
+        throw new IllegalStateException(
+            "REFUSED: StableName carrier not minted by a StableTable");
+      }
+      this.owner = owner;
       this.id = id;
-      this.referent = referent;
+      this.referentRef = new WeakReference<>(referent);
+      this.identityHash = System.identityHashCode(referent);
+    }
+
+    /** The referent while it lives, or null after it was collected. */
+    public Object referent() {
+      WeakReference<Object> ref = referentRef;
+      return ref == null ? null : ref.get();
     }
 
     @Override
     public boolean equals(Object o) {
-      if (!(o instanceof StableName sn)) {
+      if (this == o) {
+        return true;
+      }
+      if (!(o instanceof StableName sn) || owner == null || owner != sn.owner) {
         return false;
       }
-      return referent == sn.referent;
+      Object mine = referent();
+      return mine != null && mine == sn.referent();
     }
 
     @Override
     public int hashCode() {
-      return System.identityHashCode(referent);
+      return identityHash;
     }
   }
 
   /**
-   * Identity key so StableName tables follow heap-object identity (GHC), not
-   * {@code Object.equals}. ConcurrentHashMap alone would collapse equal payloads
-   * (MM-3).
+   * Identity weak key so StableName tables follow heap-object identity (GHC),
+   * not {@code Object.equals} (ConcurrentHashMap alone would collapse equal
+   * payloads, MM-3), without rooting the referent: the cached identity hash
+   * keeps bucket lookup stable after clearing, and a cleared key never
+   * equals a live one (See Note [W304 StableName weak identity and mint
+   * ownership] below).
    */
-  private static final class IdKey {
-    final Object obj;
+  private static final class IdKey extends WeakReference<Object> {
+    private final int hash;
 
     IdKey(Object obj) {
-      this.obj = obj;
+      super(obj);
+      this.hash = System.identityHashCode(obj);
+    }
+
+    IdKey(Object obj, ReferenceQueue<Object> queue) {
+      super(obj, queue);
+      this.hash = System.identityHashCode(obj);
     }
 
     @Override
     public boolean equals(Object o) {
-      return o instanceof IdKey k && obj == k.obj;
+      if (!(o instanceof IdKey k)) {
+        return false;
+      }
+      Object mine = get();
+      return mine != null && mine == k.get();
     }
 
     @Override
     public int hashCode() {
-      return System.identityHashCode(obj);
+      return hash;
     }
   }
 
   private final ConcurrentHashMap<Long, StablePtr> ptrs = new ConcurrentHashMap<>();
   private final ConcurrentHashMap<IdKey, StableName> names = new ConcurrentHashMap<>();
+  private final ReferenceQueue<Object> nameQueue = new ReferenceQueue<>();
   private final AtomicLong next = new AtomicLong(1);
+
+  /*
+   * Note [W304 StableName weak identity and mint ownership]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * Two defects fixed together (native parity, rts/StableName.c):
+   *
+   * 1. Strong retention: the name table and the carrier held the referent
+   *    strongly, so a referent reachable only through its StableName was
+   *    rooted forever — contradicting WeakTrace's semantic rule that a
+   *    StableName is a leaf that must not retain, and leaking every named
+   *    object for the JVM lifetime. The table key is now an identity
+   *    WeakReference (registered with the table's ReferenceQueue) and the
+   *    carrier holds only a WeakReference plus the frozen identity hash;
+   *    entries are expunged on the next mkName/stableNameToInt (native
+   *    freeSnEntry clearing). JVM reachability is a superset of semantic
+   *    reachability for guest heap objects (roots ride JVM objects), so a
+   *    JVM-collected referent is certainly semantically dead; a
+   *    semantically dead but administratively held referent merely keeps
+   *    its entry longer (conservative, never a wrong clear). StablePtr
+   *    stays a strong root until free — only names weaken.
+   *
+   * 2. Forged carriers: stableNameToInt and StableName.equals honoured any
+   *    StableName instance, including a same-package fabrication carrying
+   *    an arbitrary id and a cloned referent — unlike StablePtr, whose
+   *    forged carriers refuse as not owned. Carriers now mint only through
+   *    the private NAME_MINT token, record their owning table, and
+   *    stableNameToInt/equals honour only genuine same-table carriers
+   *    (a genuine carrier whose referent died keeps its id and its
+   *    reflexive equality; two dead names never become equal).
+   *
+   * Id allocation additionally fails closed at exhaustion: the monotonic
+   * counter must never wrap into negative/zero ids (which requireOwned
+   * would misreport as foreign, and which could eventually alias a freed
+   * id — ABA). freshId refuses loudly once the positive space is spent;
+   * ids are never reused within the positive space, so a freed StablePtr
+   * id can never alias a later carrier (INV-HEAP-003: no host weak
+   * mechanism decides StablePtr liveness; the name queue only reclaims
+   * administrative table storage for already-dead referents).
+   */
+
+  /** Next monotonic id; refuses loudly instead of wrapping to a stale/negative id. */
+  private long freshId() {
+    long id = next.getAndIncrement();
+    if (id < 0L) {
+      throw idExhaustedFailure();
+    }
+    return id;
+  }
+
+  private static IllegalStateException idExhaustedFailure() {
+    return new IllegalStateException("REFUSED: StableTable id space exhausted");
+  }
+
+  /** Expunge name entries whose referent was collected (native freeSnEntry). */
+  void expungeStaleNames() {
+    Reference<? extends Object> ref;
+    while ((ref = nameQueue.poll()) != null) {
+      names.remove(ref);
+    }
+  }
+
+  /** Live StableName entry count, after expunging collected referents. */
+  int stableNameCount() {
+    expungeStaleNames();
+    return names.size();
+  }
 
   public StablePtr mkPtr(Object referent) {
     if (referent == null) {
       throw new IllegalStateException("REFUSED: makeStablePtr# on null referent");
     }
-    long id = next.getAndIncrement();
+    long id = freshId();
     WaitEdge edge =
         new WaitEdge(
             WaitEdge.Kind.STABLE_PTR, // placeholder kind; Goal 0012 may refine
@@ -285,8 +402,10 @@ public final class StableTable {
       key = p;
     }
     final Object resolved = key;
+    expungeStaleNames();
     return names.computeIfAbsent(
-        new IdKey(resolved), k -> new StableName(next.getAndIncrement(), k.obj));
+        new IdKey(resolved, nameQueue),
+        k -> new StableName(this, freshId(), resolved, NAME_MINT));
   }
 
   /**
@@ -309,7 +428,16 @@ public final class StableTable {
     if (!(name instanceof StableName sn)) {
       throw stableNameTypeFailure(name);
     }
+    if (sn.owner != RUNTIME) {
+      throw stableNameForeignFailure();
+    }
+    RUNTIME.expungeStaleNames();
     return sn.id;
+  }
+
+  private static IllegalStateException stableNameForeignFailure() {
+    return new IllegalStateException(
+        "REFUSED: stableNameToInt# on a StableName not owned by the runtime table");
   }
 
   /*

@@ -30,11 +30,15 @@ package ghcjvm.rts;
  *       charge is one atomic counter read-modify-write. It never touches
  *       registers, the explicit stack, the scheduler, masking, or fault
  *       state.</li>
- *   <li>Allocation <em>limits</em> stay REFUSED: there are no limit
- *       enable/disable or limit-breach entries here (same out-of-scope rule as
- *       {@link AllocationCounterOps}: no materialized-safe-point async
- *       delivery exists on this RTS, so no limit behavior is claimed). Driving
- *       a counter arbitrarily negative never trips anything.</li>
+ *   <li>Allocation <em>limits</em>: charges here never trip synchronously.
+ *       Limit enable/disable and safe-point breach delivery live outside
+ *       this class ({@code MallocOps} arming over {@code allocLimitEnabled};
+ *       {@code Dispatcher} flush-then-check resetting to the grace and
+ *       queueing {@code AllocationLimitExceeded}); the owned boundary
+ *       statement is {@link AllocationCounterOps#allocLimitBreached}
+ *       (enabled && logical counter {@code < 0}). Driving a counter
+ *       arbitrarily negative through charges alone trips nothing until a
+ *       dispatcher safe point observes it.</li>
  *   <li>No Java-thread-allocation surrogate and no heap/RSS proxy: the only
  *       observation is the guest counter on the explicit {@link Fiber}.</li>
  *   <li>Codegen callsite insertion stays integrator-owned: this class is the
@@ -171,8 +175,8 @@ public final class AllocationCharge {
     // null/nursery probe pair and no nested funnel call. The two legs are
     // exactly chargeAfterSuccess's: owner-local accumulation while nursery
     // buffering is active, otherwise the single atomic RMW. Totals and
-    // wrap are bit-identical; allocation limits stay refused here (the
-    // class contract), so no limit check is added or removed.
+    // wrap are bit-identical; no limit check runs here (the class
+    // contract), so no limit check is added or removed.
     //
     // W291: the byte formula is inlined here instead of re-entering
     // {@link #newByteArrayBytes}, whose negative-size refusal is dead on
@@ -235,7 +239,7 @@ public final class AllocationCharge {
     // Wave 19 Track 4 note above), so the snapshot load plus funnel call
     // bought nothing on the multi-fiber buffered path that dominates
     // spawn/park churn. The snapshot field still serves BigNatOps' own
-    // direct-charge leg; allocation limits stay refused here either way.
+    // direct-charge leg; no limit check runs here either way.
     // W290: the non-buffered leg issues the identical getAndAdd RMW
     // inline instead of re-entering AllocationCounterOps.chargeCurrent,
     // which repeated this method's null and nursery-buffering probes

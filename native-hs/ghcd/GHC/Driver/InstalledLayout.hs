@@ -142,17 +142,35 @@ configureInstalledLayoutRootAt rawExe
                   pure (Left ("installed-layout: cannot inspect "
                               ++ "installation root " ++ root ++ ": " ++ msg))
                 PAbsent -> do
-                  parent <- probeStat (prefix </> "libexec")
-                  pure (case parent of
-                          PFail msg ->
-                            Left ("installed-layout: cannot inspect "
-                                  ++ "installation root parent "
-                                  ++ (prefix </> "libexec") ++ ": " ++ msg)
-                          PStatus st | not (isDirectory st) ->
-                            Left ("installed-layout: installation root "
-                                  ++ "parent is not a directory: "
-                                  ++ (prefix </> "libexec"))
-                          _ -> Right Nothing)
+                  -- Probe the parent unfollowed first: a dangling
+                  -- @libexec@ symlink stats (followed) as absent yet
+                  -- is a present, broken marker -- it must fail
+                  -- closed exactly like a dangling root, never read
+                  -- as a development build.
+                  linkedParent <- probeLink (prefix </> "libexec")
+                  case linkedParent of
+                    PFail msg ->
+                      pure (Left ("installed-layout: cannot inspect "
+                                    ++ "installation root parent "
+                                    ++ (prefix </> "libexec") ++ ": " ++ msg))
+                    PAbsent -> pure (Right Nothing)
+                    PStatus _ -> do
+                      parent <- probeStat (prefix </> "libexec")
+                      pure (case parent of
+                              PFail msg ->
+                                Left ("installed-layout: cannot inspect "
+                                      ++ "installation root parent "
+                                      ++ (prefix </> "libexec") ++ ": " ++ msg)
+                              PStatus st | isDirectory st ->
+                                Right Nothing
+                              PAbsent ->
+                                Left ("installed-layout: installation root "
+                                      ++ "parent is a dangling symbolic "
+                                      ++ "link: " ++ (prefix </> "libexec"))
+                              _ ->
+                                Left ("installed-layout: installation root "
+                                      ++ "parent is not a directory: "
+                                      ++ (prefix </> "libexec")))
                 PStatus st
                   | isSymbolicLink st ->
                       pure (Left ("installed-layout: installation root "
@@ -194,10 +212,13 @@ restoreEnvVar (name, Nothing) = unsetEnv name
 
 -- | Absolute executable path: canonicalised (symlinks resolved, as
 -- 'getExecutablePath' callers elsewhere in this tree do) when the
--- path exists, lexically normalised absolute when it is provably
--- absent so a missing @bin/ghc@ is still reported against its
--- derived prefix. An existing path that cannot be inspected or
--- canonicalised is an error, never a silent lexical fallback.
+-- path exists; when it is provably absent, its parent directory is
+-- canonicalised when possible (the file name reattached) so a
+-- missing @bin/ghc@ is still reported against its canonical
+-- derived prefix, falling back to the lexically normalised
+-- absolute path only when the parent cannot be canonicalised. An
+-- existing path that cannot be inspected or canonicalised is an
+-- error, never a silent lexical fallback.
 resolveExe :: FilePath -> IO (Either String FilePath)
 resolveExe raw = do
   absolute <- makeAbsolute raw
@@ -206,7 +227,19 @@ resolveExe raw = do
     PFail msg ->
       pure (Left ("installed-layout: cannot inspect executable "
                   ++ absolute ++ ": " ++ msg))
-    PAbsent -> pure (Right (normalise absolute))
+    PAbsent -> do
+      -- Canonicalise the parent directory when it exists so a
+      -- missing executable staged under a symlinked directory
+      -- (@/tmp@ vs @/private/tmp@ on Darwin, a Nix store alias)
+      -- is still reported against its canonical prefix, exactly
+      -- as an existing executable would be. A parent that cannot
+      -- be canonicalised keeps the lexical path; the probes below
+      -- still fail closed on it.
+      parent <- try (canonicalizePath (takeDirectory absolute))
+        :: IO (Either IOException FilePath)
+      pure (Right (case parent of
+                     Right dir -> normalise (dir </> takeFileName absolute)
+                     Left _ -> normalise absolute))
     PStatus _ -> do
       resolved <- try (canonicalizePath absolute)
         :: IO (Either IOException FilePath)

@@ -35,10 +35,12 @@ public final class AtomicallyResume extends Code implements ResumePoint {
    * so {@link #run} stays a pop plus a single delegate call.
    */
   static int reenter(Fiber f, StmTxn parent, Object action) {
-    f.currentTxn = StmTxn.acquire(f, StmTxn.NO_TRACE);
+    // Reserve before acquiring: a failed reserve must leave the parent
+    // transaction installed (see AtomicallyRestartFrame.enterFresh).
     if (!f.reserve(1, 3)) {
       return f.reserveFailed();
     }
+    f.currentTxn = StmTxn.acquire(f, StmTxn.NO_TRACE);
     f.pushR(parent);
     f.pushR(action);
     f.pushInfo(AtomicallyFrame.frame());

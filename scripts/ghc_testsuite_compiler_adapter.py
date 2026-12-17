@@ -2175,6 +2175,42 @@ _DPPR_COLS_INT_RE = re.compile(r"[+-]?[0-9]+")
 # neither this nor the ``=`` form and refuses as missing.
 _DPPR_COLS_JOINED_RE = re.compile(r"-dppr-cols[+-]?[0-9]+")
 
+# Note [W301 adapter CPP define/undef and Cmm lane diagnosis]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# The 893009f10 pixel clusters split three ways at this seam.
+# (1) Glued CPP defines ride: pinned ``Session.hs`` registers
+# ``D``/``U`` as ``AnySuffix`` spellings (``-D<name>[=<value>]`` /
+# ``-U<name>``, C-identifier names) feeding the frontend's own Cpp
+# phase, and JarMain's legacy CLI already forwards them
+# (``isCppDefine``); ``driver:T12752pass`` (``-DSHOULD_PASS=1``)
+# died only here. The grammar mirrors JarMain plus this seam's
+# whitespace hygiene: a nonempty ``=`` payload with no
+# blank/whitespace/NUL/CR/LF. AnySuffix consumes no separate
+# token, so bare ``-D``, ``-D NAME`` and every malformed payload
+# refuse fail-closed; the pinned frontend validates loudly.
+# ``-I<dir>`` keeps its C-toolchain refusal below and the
+# external-preprocessor family (``-F`` / ``-pgmF`` / ``-optF``,
+# tool/program flags GhcdMain likewise refuses) stays refused:
+# no lane here executes a caller-named preprocessor program.
+# (2) Already riding at 45aa13622 (pinned, not re-litigated):
+# renaming ``-package`` + ``-hide-package`` (``package07e`` /
+# ``package08e`` / ``T22884``) and exact ``-ddump-json``
+# (``json_dump``). Execution-model spellings that change the
+# answer (``-threaded`` / ``-single-threaded`` ==
+# ``hostIsThreaded`` in ``T22795b``/``c``) and the zero-cores
+# ``-j0`` spelling ``T12062`` carries stay refused, as does inert
+# ``-fwrite-if-simplified-core`` (``T22376``; flags8 refusal).
+# ``-ddump-cmm`` on ``.hs`` stays refused: source capture replaces
+# StgToCmm, so the dump would be empty against its goldens (the
+# riding ``-ddump-cmm-from-stg`` / ``-dcmm-lint`` lanes stand).
+# (3) ``.cmm`` positionals have no JVM lane in either upstream
+# shape -- pure ``cmm_src`` compile checks (``-c -no-hs-main
+# file.cmm``) or mixed ``.hs + *_cmm.cmm`` ``cmm_test`` rows --
+# and INV-FFI-003 forbids fake Cmm lowering, so they refuse
+# naming the Cmm lane; ``.hsig`` positionals likewise name the
+# Backpack lane. See the branches in :func:`compile_arguments`.
+_CPP_DEFINE_RE = re.compile(r"-[DU][A-Za-z_][A-Za-z0-9_]*(=[^\0\r\n \t]+)?")
+
 # Note [B3 Hot-grammar single compilation]
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # The warning/home-unit/include/working-dir classifiers below run per
@@ -4214,6 +4250,15 @@ def compile_arguments(argv: list[str],
                     '(no blank/whitespace/NUL/newline input)'
                     % (_seed_name + "="))
             forwarded.append(arg)  # exact value spelling; real GHC validates
+        elif _CPP_DEFINE_RE.fullmatch(arg) is not None:
+            # See Note [W301 adapter CPP define/undef and Cmm lane
+            # diagnosis]: glued ``-D<name>[=<value>]`` / ``-U<name>``
+            # only (AnySuffix; no separate-token form), forwarded
+            # verbatim to the frontend's own Cpp phase exactly like
+            # the legacy CLI's ``isCppDefine`` lane. Bare, spaced,
+            # empty-payload and non-identifier spellings never match
+            # and keep the generic refusal below.
+            forwarded.append(arg)  # exact define spelling; real GHC validates
         elif arg == '--backpack':
             # Note [Adapter Backpack lane refusal]: Backpack
             # elaboration ('ghc --backpack recipe.bkp', emitted by
@@ -4674,6 +4719,25 @@ def compile_arguments(argv: list[str],
             # .lhs lane above).
             sources.append(arg)
             forwarded.append(arg)
+        elif arg.endswith('.cmm') and not any(c in arg for c in '\0\r\n'):
+            # See Note [W301 adapter CPP define/undef and Cmm lane
+            # diagnosis]: neither upstream shape has a JVM lane --
+            # pure ``cmm_src`` compile checks (``-c -no-hs-main``
+            # ``file.cmm``, however linted/dumped) nor mixed
+            # ``.hs + *_cmm.cmm`` ``cmm_test`` run rows -- and
+            # INV-FFI-003 forbids fake Cmm lowering. Fail closed
+            # naming the Cmm lane, never the generic .hs profile.
+            raise AdapterError(
+                f'unsupported Cmm source {arg!r}; no JVM Cmm lane '
+                '(pure .cmm compile/lint/dump checks and mixed '
+                '.hs+.cmm cmm_test rows have no JVM target)')
+        elif arg.endswith('.hsig') and not any(c in arg for c in '\0\r\n'):
+            # See Note [W301 ...] above: a .hsig signature rides only
+            # as a Backpack-lane companion, never as a positional
+            # compile/link source on this seam.
+            raise AdapterError(
+                f'unsupported Backpack signature source {arg!r}; '
+                '.hsig signatures ride only on the --backpack lane')
         elif arg.endswith('.c') and not any(c in arg for c in '\0\r\n'):
             # Note [Adapter C-companion source refusal]
             # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

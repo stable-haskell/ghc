@@ -38,6 +38,7 @@ import Data.List (isPrefixOf, isSuffixOf, stripPrefix)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import MstgAst
+import MstgTotal (hasDuplicate)
 
 -- | Strict left fold over finite lists (total): the INV-QUAL-004
 -- replacement for lazy left folds and the banned bare-qualified
@@ -480,11 +481,7 @@ lintRhs ctx scope path _binder rhs = case rhs of
       -- argument count (not the binder reps) agrees with the fields.
       conErrs = checkCon ctx path con
       argErrs = concatMap (lintArg ctx scope False (path ++ ".con")) args ++ countErrs
-      countErrs = case Map.lookup con (ctxCons ctx) of
-        Just (_, Just reps)
-          | length args /= length reps ->
-              [LintError path "constructor argument count disagrees with field count"]
-        _ -> []
+      countErrs = conCountErrs ctx scope path con args "constructor argument count disagrees with field count"
   MThunk body ->
     heapSliceErrs ++ lintExpr ctx scope True (path ++ ".thunk") body
     where
@@ -520,6 +517,47 @@ isSliceBody known expr = case expr of
   MChargeBytes _ inner -> isSliceBody known inner
   MTick _ inner -> isSliceBody known inner
   _ -> False
+
+-- Note [Flattened vs merged constructor lanes (w305)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'FieldReps' is the flattened physical lane list ('conRef' in
+-- "StgToMstg" concatenates every slot's primreps, dropping void
+-- slots), but an application may carry those lanes either flattened
+-- (one argument per lane, rubbish included:
+-- @MLitArg (RubbishLit [int,int])@ for a two-lane field) or merged
+-- (one variable argument whose binder carries both lanes, the JSTG
+-- bridge per-field shape). Counting arguments therefore refuses
+-- legal merged/flattened applications. 'conCountErrs' instead sums
+-- the lanes each argument provably carries ('argLaneMay'): a
+-- rubbish literal carries exactly its rep list, any other literal
+-- one lane, and a variable the non-empty reps of its lexical binder.
+-- An empty-rep binder carries no lane information (the rep-drift
+-- convention: empty declarations never disagree), so a site with
+-- any unprovable argument falls back to the old argument count --
+-- keeping every previously-clean corpus shape clean (there every
+-- argument is single-lane, so lane sum and count coincide).
+-- See Note [Flattened vs merged constructor lanes (w305)] at
+-- 'conCountErrs'.
+
+argLaneMay :: Scope -> MstgArg -> Maybe Int
+argLaneMay scope arg = case arg of
+  MLitArg (RubbishLit reps) -> Just (length reps)
+  MLitArg _ -> Just 1
+  MVarArg ident -> case Map.lookup ident scope of
+    Just (Just reps)
+      | not (null reps) -> Just (length reps)
+    _ -> Nothing
+
+conCountErrs :: Ctx -> Scope -> String -> MstgIdent -> [MstgArg] -> String -> [LintError]
+conCountErrs ctx scope path con args msg = case Map.lookup con (ctxCons ctx) of
+  Just (_, Just reps) -> case mapM (argLaneMay scope) args of
+    Just lanes
+      | sum lanes /= length reps -> [LintError path msg]
+    Just _ -> []
+    Nothing
+      | length args /= length reps -> [LintError path msg]
+      | otherwise -> []
+  _ -> []
 
 checkCon :: Ctx -> String -> MstgIdent -> [LintError]
 checkCon ctx path con = case Map.lookup con (ctxCons ctx) of
@@ -575,7 +613,10 @@ lintLit path lit = case lit of
   DoubleBits bits
     | not (isHexN 16 bits) -> [LintError path "double bits must be 16 hex characters"]
     | otherwise -> []
-  RubbishLit _ -> []
+  RubbishLit reps
+    | any (\(MstgRep spelling) -> null spelling) reps ->
+        [LintError path "rubbish literal rep needs a spelling"]
+    | otherwise -> []
   LabelLit name what
     | null name || null what -> [LintError path "label literal needs name and kind"]
     | otherwise -> []
@@ -621,11 +662,7 @@ lintExpr ctx scope direct path expr = case expr of
   MCon con args ->
     checkCon ctx path con ++ countErrs ++ concatMap (lintArg ctx scope False (path ++ ".con")) args
     where
-      countErrs = case Map.lookup con (ctxCons ctx) of
-        Just (_, Just reps)
-          | length args /= length reps ->
-              [LintError path "constructor argument count disagrees with field count"]
-        _ -> []
+      countErrs = conCountErrs ctx scope path con args "constructor argument count disagrees with field count"
   MOp op args reps tycon ->
     opErrs ++ tyconErrs ++ primLitErrs ++ localCcallErrs ++ concatMap (lintArg ctx scope opDirect (path ++ ".op")) args
     where
@@ -664,8 +701,20 @@ lintExpr ctx scope direct path expr = case expr of
   MCase scrut binder altType alts ->
     lintExpr ctx scope False (path ++ ".scrut") scrut
       ++ altTypeErrs
+      ++ headErrs
       ++ concatMap (lintAlt ctx (Map.union (scopeOfBinders [binder]) scope) (path ++ ".alt")) (zip [0 :: Int ..] alts)
     where
+      -- GHC never emits an empty alternative list (nothing can match)
+      -- or two alternatives with one head (the second is dead and a
+      -- backend matching first would shadow the intended branch, in
+      -- particular a dead-end error alternative). Both refused here.
+      headErrs =
+        [LintError path "case with no alternatives" | null alts]
+          ++ [LintError path "duplicate case alternative head" | hasDuplicate (map altHeadKey alts)]
+      altHeadKey (MstgAlt altHead _ _) = case altHead of
+        MDefaultAlt -> "default"
+        MDataAlt con -> "con:" ++ showIdent con
+        MLitAlt lit -> "lit:" ++ show lit
       altTypeErrs = case altType of
         MAlgAlt tycon -> checkTycon ctx path tycon
         MMultiAlt arity | arity < 0 -> [LintError path "multi alt arity must be non-negative"]
@@ -714,11 +763,7 @@ lintExpr ctx scope direct path expr = case expr of
     checkCon ctx path con ++ countErrs ++ laneErrs
       ++ concatMap (lintArg ctx scope False (path ++ ".unboxed")) args
     where
-      countErrs = case Map.lookup con (ctxCons ctx) of
-        Just (_, Just reps)
-          | length args /= length reps ->
-              [LintError path "unboxed return arity disagrees with constructor fields"]
-        _ -> []
+      countErrs = conCountErrs ctx scope path con args "unboxed return arity disagrees with constructor fields"
       laneErrs =
         [ LintError path "unboxed return lanes exceed target budget"
         | length args > tpMaxUnboxedLanes (ctxProfile ctx)
@@ -726,11 +771,7 @@ lintExpr ctx scope direct path expr = case expr of
   MAllocCon _ con args ->
     checkCon ctx path con ++ countErrs ++ concatMap (lintArg ctx scope False (path ++ ".alloc")) args
     where
-      countErrs = case Map.lookup con (ctxCons ctx) of
-        Just (_, Just reps)
-          | length args /= length reps ->
-              [LintError path "constructor argument count disagrees with field count"]
-        _ -> []
+      countErrs = conCountErrs ctx scope path con args "constructor argument count disagrees with field count"
   MAllocSelector field con scrut ->
     checkCon ctx path con ++ fieldErrs ++ lintArg ctx scope False (path ++ ".selector") scrut
     where
@@ -748,11 +789,7 @@ lintExpr ctx scope direct path expr = case expr of
     checkCon ctx path con ++ countErrs ++ budgetErrs
       ++ concatMap (lintArg ctx scope direct (path ++ ".virtual")) args
     where
-      countErrs = case Map.lookup con (ctxCons ctx) of
-        Just (_, Just reps)
-          | length args /= length reps ->
-              [LintError path "virtual constructor arity disagrees with constructor fields"]
-        _ -> []
+      countErrs = conCountErrs ctx scope path con args "virtual constructor arity disagrees with constructor fields"
       budgetErrs =
         [ LintError path "virtual constructor exceeds target field budget"
         | length args > tpVirtualConBudget (ctxProfile ctx)
@@ -808,12 +845,16 @@ lintAlt ctx scope path (idx, MstgAlt altCon binders rhs) =
     conErrs = case altCon of
       MDataAlt con -> checkCon ctx path con
       _ -> []
+    -- Concatenated binder reps must equal the flattened field reps:
+    -- binders may be flattened (one lane each), merged (one binder
+    -- carrying a multi-lane unboxed field), or include a zero-width
+    -- void binder contributing no lanes. Counting binders or
+    -- requiring singleton reps refuses the merged/void shapes.
+    -- See Note [Flattened vs merged constructor lanes (w305)].
     repErrs = case altCon of
       MDataAlt con -> case Map.lookup con (ctxCons ctx) of
         Just (_, Just reps)
-          | length binders /= length reps ->
-              [LintError path "alt binder count disagrees with constructor field count"]
-          | map binderReps binders /= map (: []) reps ->
+          | concatMap binderReps binders /= reps ->
               [LintError path "alt binder reps disagree with constructor field reps"]
         _ -> []
       _ -> []
@@ -1385,8 +1426,10 @@ joinPointErrors mm = concatMap itemE (mstgItems mm)
       MAllocSelector _ _ scrut -> argE joins blocked scrut
       MSpeculativeEval _ fast fallback -> exprE joins blocked fast ++ exprE joins blocked fallback
       MRegionVirtualCon _ args -> concatMap (argE joins blocked) args
-      MTmcLoop hole input nil _ _ _ ->
+      MTmcLoop hole input nil _ elemFn tailFn ->
         argE joins blocked input ++ exprE joins (hide joins blocked [binderIdent hole]) nil
+          ++ [LintError "join-point" ("join point escapes as TMC step function: " ++ showIdent elemFn) | isJoin joins blocked elemFn]
+          ++ [LintError "join-point" ("join point escapes as TMC step function: " ++ showIdent tailFn) | isJoin joins blocked tailFn]
       MManagedSlice a b c -> concatMap (argE joins blocked) [a, b, c]
       MSimdCountedLoop _ idx bound body ->
         argE joins blocked bound ++ exprE joins (hide joins blocked [binderIdent idx]) body

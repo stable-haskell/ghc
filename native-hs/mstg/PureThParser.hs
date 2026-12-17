@@ -155,19 +155,35 @@ lexSrc = go 1 1
     lexStr l c s acc = case s of
       [] -> Left (ParseError l c "unterminated string")
       '"' : rest -> fmap (Tok l c (TStr (reverse acc)) :) (go l (c + 1) rest)
-      '\\' : e : rest -> lexStr l (c + 2) rest (esc e : acc)
+      '\\' : e : rest -> case esc e of
+        Just ch -> lexStr l (c + 2) rest (ch : acc)
+        Nothing -> Left (ParseError l c "invalid escape sequence in string")
       '\n' : _ -> Left (ParseError l c "newline in string")
       (y : rest) -> lexStr l (c + 1) rest (y : acc)
-    esc 'n' = '\n'
-    esc 't' = '\t'
-    esc x = x
+    -- Standard single-character escapes only. The old identity
+    -- fallback silently decoded @"\\r"@ as @'r'@ and @"\\q"@ as
+    -- @'q'@, so malformed input changed meaning instead of failing
+    -- closed; unknown escapes now refuse the whole unit.
+    esc 'n' = Just '\n'
+    esc 't' = Just '\t'
+    esc 'r' = Just '\r'
+    esc '0' = Just '\NUL'
+    esc 'a' = Just '\a'
+    esc 'b' = Just '\b'
+    esc 'f' = Just '\f'
+    esc 'v' = Just '\v'
+    esc '\\' = Just '\\'
+    esc '"' = Just '"'
+    esc '\'' = Just '\''
+    esc _other = Nothing
     lexChar l c s = case s of
       -- A closed single character (or escape) not followed by a name
       -- character is a character literal; otherwise the mark opens a
       -- name quote ('name, ''Type, '(+)).
       ('\\' : e : '\'' : rest)
-        | closedQuote rest ->
-            fmap (Tok l c (TChar (esc e)) :) (go l (c + 4) rest)
+        | closedQuote rest -> case esc e of
+            Just ch -> fmap (Tok l c (TChar ch) :) (go l (c + 4) rest)
+            Nothing -> Left (ParseError l c "invalid escape sequence in character literal")
         | otherwise -> quoteSym
       (y : '\'' : rest)
         | closedQuote rest ->

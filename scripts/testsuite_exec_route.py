@@ -1277,6 +1277,29 @@ def resolve_install_jdk(demo_cmd: Path) -> tuple[Path, str, str]:
     return java, jdk_home, _sha256(java)
 
 
+def child_env_parity(env):
+    """Child-env parity for compile/probe legs (see runner w303 note).
+
+    Returns a copy of ``env`` whose ``PATH`` appends the system dirs
+    ``/usr/bin`` and ``/bin`` (deduped, existing order preserved) so
+    bare helpers a compiler leg may spawn resolve even on nix-only
+    lane PATHs, and whose locale pins ``C.UTF-8`` only when the
+    caller set neither ``LANG`` nor ``LC_ALL``. The input mapping is
+    never mutated and no pinned case gains stdin/stderr helpers: the
+    cases here stay single-file, stdin-free legs.
+    """
+    out = dict(env)
+    parts = [p for p in str(out.get("PATH", "")).split(os.pathsep) if p]
+    for extra in ("/usr/bin", "/bin"):
+        if extra not in parts:
+            parts.append(extra)
+    out["PATH"] = os.pathsep.join(parts)
+    if not out.get("LC_ALL") and not out.get("LANG"):
+        out["LANG"] = "C.UTF-8"
+        out["LC_ALL"] = "C.UTF-8"
+    return out
+
+
 def verify_jdk(java: Path, *, timeout: float = JDK_VERSION_TIMEOUT) -> JdkEvidence:
     """Verify the DERIVED install JDK: run `java -version`.
 
@@ -1292,7 +1315,8 @@ def verify_jdk(java: Path, *, timeout: float = JDK_VERSION_TIMEOUT) -> JdkEviden
                      java_sha256=_sha256(java))
     try:
         r = procgroup.run([str(java), "-version"], cwd="/tmp", timeout=timeout,
-                          env=sanitize_env(), text=False)
+                          env=child_env_parity(sanitize_env()), text=False,
+                          input=b"")
     except Exception as e:  # derivation above is still recorded evidence
         ev.note = f"java -version probe failed: {type(e).__name__}: {e}"
         return ev
@@ -1323,12 +1347,15 @@ def compile_native(case: Case, hs: Path, work: Path, ghc: Path,
     binary = work / "prog"
     argv = [str(ghc), *NATIVE_COMMON_FLAGS, "-outputdir", "out",
             "-o", str(binary), hs.name]
-    env = sanitize_env()
+    env = child_env_parity(sanitize_env())
     env["TMPDIR"] = str(work)
     keys = sorted(env)
     source_sha = _sha256(hs)
     try:
-        r = procgroup.run(argv, cwd=work, timeout=COMPILE_TIMEOUT, env=env, text=False)
+        # Empty stdin (EOF pipe), never the coordinator's stdin: the
+        # pinned cases are stdin-free (see child_env_parity note).
+        r = procgroup.run(argv, cwd=work, timeout=COMPILE_TIMEOUT, env=env,
+                          text=False, input=b"")
     except subprocess.TimeoutExpired as e:
         ev = _build_stage(argv=argv, cwd=work, env_keys=keys, stdin_sha256=None,
                           returncode=None, ended="timeout",
@@ -1361,13 +1388,14 @@ def compile_installed(case: Case, hs: Path, work: Path, demo_cmd: Path,
     from agent_env import sanitize_env  # noqa: E402
     jar = work / f"{case.name}.jar"
     argv = [str(demo_cmd), INSTALLED_OPT, "-o", str(jar), hs.name]
-    env = sanitize_env()
+    env = child_env_parity(sanitize_env())
     env["TMPDIR"] = str(work)
     env["HOME"] = str(work)
     keys = sorted(env)
     source_sha = _sha256(hs)
     try:
-        r = procgroup.run(argv, cwd=work, timeout=COMPILE_TIMEOUT, env=env, text=False)
+        r = procgroup.run(argv, cwd=work, timeout=COMPILE_TIMEOUT, env=env,
+                          text=False, input=b"")
     except subprocess.TimeoutExpired as e:
         ev = _build_stage(argv=argv, cwd=work, env_keys=keys, stdin_sha256=None,
                           returncode=None, ended="timeout",

@@ -47,6 +47,7 @@ module LetValidate
   , strictLeft
   ) where
 
+import Data.List (sortOn)
 import Jstg.Json (JVal (..))
 import Validate (Verdict (..))
 
@@ -78,7 +79,7 @@ checkName _ = Left "expected a non-empty string"
 -- | Schema @$defs\/nat@ (@integer@, 0..2147483647) over raw JSON
 -- number text: canonical digits only, so @1.0@\/@1e2@\/@-0@ fail.
 checkNat :: JVal -> Either String ()
-checkNat (JNum raw) | isNatText raw && natValue raw <= 2147483647 = Right ()
+checkNat (JNum raw) | isNatText raw && length raw <= 10 && natValue raw <= 2147483647 = Right ()
 checkNat _ = Left "expected a nat (integer 0..2147483647)"
 
 isNatText :: String -> Bool
@@ -232,7 +233,11 @@ closureErr kvs = do
   getKey "ccs" kvs >>= checkCcs
   args <- getKey "args" kvs
   case args of
-    JArr items -> mapM_ checkClosureArg items
+    JArr items -> do
+      mapM_ checkClosureArg items
+      if hasDup [k | Just k <- map argKey items]
+        then Left "duplicate closure argument binder"
+        else Right ()
     _ -> Left "closure args is not an array"
   free <- getKey "free" kvs
   case free of
@@ -317,16 +322,62 @@ bindErr _ = Left "binds entry is not an object"
 -- @let@\/@let-no-escape@, boolean @rec@, @minItems: 1@ @binds@, and
 -- object @body@. The @body@ expression's inner shape belongs to the
 -- expression slice, so only its object container is admitted here.
+-- | Canonical identity key: fields sorted by name, so object key order
+-- never distinguishes two copies of the same identity (mirrors
+-- 'BinderValidate' full-identity duplicate discipline).
+canonicalId :: JVal -> JVal
+canonicalId (JObj fields) = JObj (sortOn fst fields)
+canonicalId value = value
+
+hasDup :: [JVal] -> Bool
+hasDup [] = False
+hasDup (x : xs) = x `elem` xs || hasDup xs
+
+-- | The bound identity of one @binds@ entry, when present as an object.
+binderKey :: JVal -> Maybe JVal
+binderKey (JObj kvs) = case lookup "binder" kvs of
+  Just (JObj bkvs) -> case lookup "id" bkvs of
+    Just ident@(JObj _) -> Just (canonicalId ident)
+    _ -> Nothing
+  _ -> Nothing
+binderKey _ = Nothing
+
+-- | The bound identity of one closure @args@ binder, when present.
+argKey :: JVal -> Maybe JVal
+argKey (JObj kvs) = case lookup "id" kvs of
+  Just ident@(JObj _) -> Just (canonicalId ident)
+  _ -> Nothing
+argKey _ = Nothing
+
+-- | Captured identities of a @binds@ entry's closure RHS @free@ list.
+freeKeys :: JVal -> [JVal]
+freeKeys (JObj kvs) = case lookup "rhs" kvs of
+  Just (JObj rkvs) -> case (lookup "kind" rkvs, lookup "free" rkvs) of
+    (Just (JStr "closure"), Just (JArr items)) ->
+      [canonicalId item | item@(JObj _) <- items]
+    _ -> []
+  _ -> []
+freeKeys _ = []
+
 letErr :: [(String, JVal)] -> Either String ()
 letErr kvs = do
   closedKeys ["binds", "body", "e", "rec"] [] kvs
   rec <- getKey "rec" kvs
-  case rec of
-    JBool _ -> Right ()
+  recursive <- case rec of
+    JBool flag -> Right flag
     _ -> Left "rec is not a boolean"
   binds <- getKey "binds" kvs
   case binds of
-    JArr items | not (null items) -> mapM_ bindErr items
+    JArr items | not (null items) -> do
+      mapM_ bindErr items
+      let ids = [k | Just k <- map binderKey items]
+      if hasDup ids
+        then Left "duplicate binder identity in let group"
+        else if recursive
+          then Right ()
+          else if any (`elem` ids) (concatMap freeKeys items)
+            then Left "non-recursive let binder captured in its own rhs free list"
+            else Right ()
     JArr _ -> Left "binds is empty (minItems 1)"
     _ -> Left "binds is not an array"
   body <- getKey "body" kvs

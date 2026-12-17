@@ -36,14 +36,18 @@ public final class Queue2VoidApply {
     if (voids <= 0) {
       return f.fault(failNonPositive(voids));
     }
+    // W305: the count contract refuses before the target contract, so a
+    // multi-void call faults on its count even when the target is also
+    // invalid (previously the non-function message masked the count
+    // violation). Single-void and valid-target verdicts are unchanged.
+    if (voids != 1) {
+      return f.fault(failNotSingle(voids));
+    }
     boolean isFunction = target instanceof Thunk
         || target instanceof Pap
         || (target instanceof Info info && info.kind == Abi.FUNCTION);
     if (!isFunction) {
       return f.fault(failNonFunction(target));
-    }
-    if (voids != 1) {
-      return f.fault(failNotSingle(voids));
     }
     return Apply.applyVoid(f, target);
   }

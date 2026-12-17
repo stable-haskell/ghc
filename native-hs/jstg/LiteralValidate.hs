@@ -150,9 +150,13 @@ inspect (Lit, path, value) = do
       ensure (decimal False val) (path ++ "/value: schema char decimal prerequisite not met")
       let bad = length val > 7 || maybe True (> 0x10ffff) (readDecimal val)
       pure ([path ++ "/value: char value " ++ val ++ " is not a code point" | bad], [])
-    "string" -> plain path ["l", "bytes"] ["bytes"] obj
-    "float" -> plain path ["l", "bits"] ["bits"] obj
-    "double" -> plain path ["l", "bits"] ["bits"] obj
+    "string" -> do
+      keys path ["l", "bytes"] [] obj
+      bytes <- textField path "bytes" obj
+      ensure (validHex bytes) (path ++ "/bytes: schema hex prerequisite not met")
+      pure ([], [])
+    "float" -> bitsHex path 8 obj
+    "double" -> bitsHex path 16 obj
     "null-addr" -> plain path ["l"] [] obj
     "rubbish" -> do
       keys path ["l", "reps"] [] obj
@@ -223,6 +227,28 @@ plain path required strings obj = do
   keys path required [] obj
   mapM_ (\key -> textField path key obj >> pure ()) strings
   pure ([], [])
+
+-- | Hex-shape prerequisite for @float@\/@double@ bits (schema pattern:
+-- fixed-length lowercase hex), enforced here so a malformed bits
+-- string fails closed (Uncovered) instead of passing this slice.
+-- Valid hex is admitted by this slice exactly as before.
+bitsHex :: String -> Int -> Fields -> Check ([String], [Task])
+bitsHex path n obj = do
+  keys path ["l", "bits"] [] obj
+  bits <- textField path "bits" obj
+  ensure (validBits n bits) (path ++ "/bits: schema hex prerequisite not met")
+  pure ([], [])
+
+validBits :: Int -> String -> Bool
+validBits 0 [] = True
+validBits k (c : cs) = k > 0 && c `elem` "0123456789abcdef" && validBits (k - 1) cs
+validBits _ _ = False
+
+validHex :: String -> Bool
+validHex [] = True
+validHex [_] = False
+validHex (a : b : rest) =
+  a `elem` "0123456789abcdef" && b `elem` "0123456789abcdef" && validHex rest
 
 uncovered :: String -> Check a
 uncovered = Left . Uncovered

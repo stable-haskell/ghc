@@ -33,6 +33,19 @@ public final class CatchRetryFrame extends Code {
     return f.fault("catchRetry return without txn");
   }
 
+  /** Cold unwind-path refusals: no outer transaction, bad phase, no left txn. */
+  private static int faultNoOuter(Fiber f) {
+    return f.fault("catchRetry unwind without outer txn");
+  }
+
+  private static int faultBadPhase(Fiber f) {
+    return f.fault("catchRetry unwind with bad phase");
+  }
+
+  private static int faultNoLeftTxn(Fiber f) {
+    return f.fault("catchRetry unwind without left txn");
+  }
+
   /**
    * Cold phase-0 to phase-1 transition (See Note [B3 Compact-Frame Hot-Path Budget]): retains the left-branch reads,
    * opens the right child, and re-pushes this frame in phase 1. Only the
@@ -172,9 +185,20 @@ public final class CatchRetryFrame extends Code {
   public int unwind(Fiber f) {
     f.popR(); // Info
     long phase = f.popW();
-    StmTxn outer = (StmTxn) f.popR();
+    // W304: validate the frame geometry before any leg dereferences it,
+    // mirroring CatchStmFrame.unwind's no-parent fault. The old casts let
+    // a null/corrupt outer slot escape as an NPE in mergeReads on the
+    // retry legs (or silently null currentTxn on the non-retry leg), and
+    // any corrupt phase word parked as phase-1.
+    Object outerRaw = f.popR();
     Object right = f.popR();
-    StmTxn leftTxn = (StmTxn) f.popR();
+    Object leftRaw = f.popR();
+    if (!(outerRaw instanceof StmTxn outer)) {
+      return faultNoOuter(f);
+    }
+    if (phase != 0 && phase != 1) {
+      return faultBadPhase(f);
+    }
     // W293: every retry# raises the shared carrier, so the identity leg
     // answers the steady state without the tag-string comparison; a fresh
     // STM_RETRY-tagged carrier still matches through the equals fallback.
@@ -189,6 +213,9 @@ public final class CatchRetryFrame extends Code {
       StmCatchOps.abortChild(outer, current);
       f.currentTxn = outer;
       return Abi.RAISE;
+    }
+    if (!(leftRaw instanceof StmTxn leftTxn)) {
+      return faultNoLeftTxn(f);
     }
     f.raised = null;
     if (phase == 0) {

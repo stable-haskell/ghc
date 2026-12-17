@@ -764,9 +764,11 @@ public final class NativeAssets {
       return dir;
     } catch (IllegalStateException e) {
       deleteRecursively(dir);
+      forgetOwned(dir);
       throw e;
     } catch (RuntimeException e) {
       deleteRecursively(dir);
+      forgetOwned(dir);
       throw e;
     }
   }
@@ -820,7 +822,14 @@ public final class NativeAssets {
       if (indexEntry == null) {
         throw coldMissingIndex(jarPath);
       }
-      List<Asset> assets = parseIndex(readUtf8(jar, indexEntry, INDEX_ENTRY));
+      // W304: same loud empty-index refusal as the lazy staging arm,
+      // instead of a generic parser corruption diagnostic on "".
+      byte[] indexRaw = readBytes(jar, indexEntry, INDEX_ENTRY);
+      if (indexRaw.length == 0) {
+        throw new IllegalStateException(
+            "REFUSED: NativeAssets index is empty (0 bytes): " + INDEX_ENTRY);
+      }
+      List<Asset> assets = parseIndex(new String(indexRaw, StandardCharsets.UTF_8));
       List<Asset> selected = selectLayout(assets, layout);
       for (Asset asset : selected) {
         stageOneJar(jar, jarPath, asset, staged);
@@ -1021,11 +1030,23 @@ public final class NativeAssets {
     if (!abs.startsWith(tmp)) {
       throw coldReleaseOutside(dir);
     }
+    // W304: forget ownership on release — a second release of the same
+    // path must refuse as unowned, and OWNED must not leak one entry
+    // per bind for the life of the JVM.
+    forgetOwned(dir);
     deleteRecursively(dir);
     // SLICE F: the dir is eagerly unlinked — unregister its shutdown hook
     // (if any) so no hook fires at JVM exit for an already-removed dir.
     // Hook-less binds are a no-op here.
     removeShutdownRemoval(abs);
+  }
+
+  /** Drops {@code dir} from the owned registry (W304; see releasePackagedAssets). */
+  private static void forgetOwned(Path dir) {
+    Path abs = dir.toAbsolutePath().normalize();
+    synchronized (OWNED_LOCK) {
+      OWNED.remove(abs);
+    }
   }
 
   /** Best-effort recursive delete; every failure is swallowed. */

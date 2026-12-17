@@ -78,7 +78,16 @@ verifyLegsCli args claimedLine inputs deps boot = fmap check (runLegsCli args in
     check (Right freshLine) = case (parseManifestLine claimedLine, parseManifestLine freshLine) of
       (Nothing, _) -> Left "manifest: malformed claimed line"
       (_, Nothing) -> Left "manifest: malformed fresh line"
-      (Just c, Just f) -> firstStale c f
+      -- Field equality is necessary but not sufficient: the claim
+      -- must be the fresh line byte-for-byte. 'parseManifestLine'
+      -- goes through 'words', so a claim with doubled spaces, tabs
+      -- or a trailing blank would otherwise verify against a line
+      -- no producer ever emitted. Byte identity is checked only
+      -- after the field rows, so a stale field still names itself.
+      (Just c, Just f) -> case firstStale c f of
+        Left why -> Left why
+        Right () | claimedLine == freshLine -> Right ()
+                 | otherwise -> Left "manifest: stale formatting"
 
     firstStale :: ManifestLine -> ManifestLine -> Either String ()
     firstStale c f = case [n | (n, same) <- rows c f, not same] of

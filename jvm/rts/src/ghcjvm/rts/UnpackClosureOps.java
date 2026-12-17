@@ -23,7 +23,15 @@ import java.util.WeakHashMap;
  * non-CAF {@link Thunk} closures unpack through the no-force gate
  * ({@link #unpack} dispatches to the THUNK path: validated, lazily
  * attached, two-header-word data image, fresh frozen payload array).
- * {@link Pap} values refuse named (fun is a descriptor, not a closure).
+ *
+ * <p>WAVE 303 CARRIERS (ghc-heap {@code heap_all}/{@code T21622}):
+ * {@link Pap} values and bare FUNCTION entries unpack through the
+ * carrier arms in {@link #unpackCarrier} (the resolved FUNCTION
+ * descriptor is the function value in the eager lanes), constructors
+ * admit guest-valued pointer fields, and ByteArray/HsArray/MutVar/
+ * MVar/TVar/{@link Weak}/{@link Bco}/mkApUpd0-AP carriers decode at
+ * their pinned native types and layouts. See Note [Wave 303 ghc-heap
+ * Carrier Unpack] below for the per-carrier slot honesty rules.
  *
  * <p>FIRST SLICE: pointer-free NONEMPTY full-word {@code Int#}/{@code
  * Word#}/{@code Double#} constructors only (every field 8 bytes at
@@ -151,15 +159,32 @@ public final class UnpackClosureOps {
     if (f == null) {
       throw new NullPointerException("UnpackClosureOps.unpack fiber");
     }
+    // Wave 303 carrier arms (ghc-heap heap_all/T21622): PAP/FUN, arrays,
+    // cells, Weak, BCO, AP, and bare FUNCTION entries decode here so the
+    // thunk/constructor cascades below stay within their inline budget.
+    int carrier = unpackCarrier(f, closure);
+    if (carrier >= 0) {
+      return carrier;
+    }
     if (closure instanceof Thunk thunk) {
       return unpackThunk(f, thunk);
-    }
-    if (closure instanceof Pap) {
-      return refusePap(f);
     }
     if (!(closure instanceof Con con)) {
       return refuseNonConstructor(f);
     }
+    return unpackCon(f, con);
+  }
+
+  /**
+   * Constructor arm of {@link #unpack}: full-word payload lanes plus
+   * lifted/unlifted/boxed pointer fields holding guest heap values (the
+   * ghc-heap {@code Just}-shape case: pointers-first heap image with
+   * zero placeholder slots, real references in the payload array).
+   * Narrow lanes, Addr# fields, non-guest references, shape/extent
+   * mismatches, and heap-record disagreements refuse named, banks
+   * preserved. Outlined from {@link #unpack} for the inline budget.
+   */
+  private static int unpackCon(Fiber f, Con con) {
     Info info = con.info;
     if (info == null || info.kind != Abi.CONSTRUCTOR) {
       return refuseBadKind(f);
@@ -174,15 +199,43 @@ public final class UnpackClosureOps {
     if (fields > (Integer.MAX_VALUE - WORD_BYTES) / WORD_BYTES) {
       return refuseHuge(f, fields);
     }
+    int refFields = 0;
+    int wordFields = 0;
     for (int i = 0; i < fields; i++) {
       String refusal = laneRefusal(info, i);
       if (refusal != null) {
         return f.fault(refusal);
       }
+      if (info.fieldIsClosure(i)) {
+        refFields++;
+      } else {
+        wordFields++;
+      }
     }
-    long[] words = shapeWords(f, con, fields);
-    if (words == null) {
-      return Abi.FAULT;
+    Object[] refs = new Object[refFields];
+    for (int k = 0; k < refFields; k++) {
+      try {
+        refs[k] = con.ref(k);
+      } catch (IndexOutOfBoundsException shortShape) {
+        return refuseRefCount(f, refFields, k);
+      }
+      if (!isGuestValue(refs[k])) {
+        return refusePointerField(f, k);
+      }
+    }
+    if (hasRefBeyond(con, refFields)) {
+      return refuseExtraRef(f, refFields);
+    }
+    long[] words = new long[wordFields];
+    for (int k = 0; k < wordFields; k++) {
+      try {
+        words[k] = con.word(k);
+      } catch (IndexOutOfBoundsException shortShape) {
+        return refuseWordCount(f, wordFields, k);
+      }
+    }
+    if (hasWordBeyond(con, wordFields)) {
+      return refuseExtraWord(f, wordFields);
     }
     if (info.tag < 1) {
       return refuseBadTag(f, info.tag);
@@ -191,11 +244,107 @@ public final class UnpackClosureOps {
     if (heap == null) {
       return refuseNoHeap(f);
     }
-    if (!shapeMatchesHeap(heap, info, fields)) {
+    if (!shapeMatchesHeap(heap, info, refFields, wordFields)) {
       return refuseHeapDisagree(f, heap, fields, info.name);
     }
     long ordinal = ordinal(info);
-    return publishUnpackedWords(f, heap, ordinal, words, fields);
+    return publishUnpackedCon(f, heap, ordinal, refs, words);
+  }
+
+  /** Cold lane-extraction refusals for the constructor arm (see {@link #unpackCon}). */
+  private static int refuseRefCount(Fiber f, int want, int have) {
+    return f.fault("REFUSED: unpackClosure# shape/extent mismatch: descriptor has " + want
+        + " reference fields but shape carries " + have);
+  }
+
+  private static int refuseExtraRef(Fiber f, int declared) {
+    return f.fault("REFUSED: unpackClosure# shape/extent mismatch: shape carries reference"
+        + " field(s) beyond the " + declared + " the descriptor admits");
+  }
+
+  private static int refuseWordCount(Fiber f, int want, int have) {
+    return f.fault("REFUSED: unpackClosure# shape/extent mismatch: descriptor has " + want
+        + " word fields but shape carries " + have);
+  }
+
+  private static int refuseExtraWord(Fiber f, int declared) {
+    return f.fault("REFUSED: unpackClosure# shape/extent mismatch: shape carries word"
+        + " field(s) beyond the " + declared + " the descriptor admits");
+  }
+
+  private static int refusePointerField(Fiber f, int index) {
+    return f.fault("REFUSED: unpackClosure# on a constructor with a non-guest pointer field"
+        + " at index " + index + " (partial: heap-value references only)");
+  }
+
+  private static boolean hasRefBeyond(Con con, int refFields) {
+    try {
+      con.ref(refFields);
+      return true;
+    } catch (IndexOutOfBoundsException absent) {
+      return false;
+    }
+  }
+
+  private static boolean hasWordBeyond(Con con, int wordFields) {
+    try {
+      con.word(wordFields);
+      return true;
+    } catch (IndexOutOfBoundsException absent) {
+      return false;
+    }
+  }
+
+  /**
+   * Whether one captured/field reference is a guest heap value that may
+   * ride in the payload {@code Array#} unentered: the {@link HeapAddrOps}
+   * admission set plus dialect BCO carriers. Anything else (JDK values,
+   * descriptors of non-function kinds, null) refuses the observation.
+   */
+  static boolean isGuestValue(Object value) {
+    return value instanceof Con || value instanceof Pap || value instanceof Thunk
+        || value instanceof MutVar || value instanceof MVar || value instanceof TVar
+        || value instanceof HsArray || value instanceof ByteArray || value instanceof Weak
+        || value instanceof Bco
+        || (value instanceof Info info && info.kind == Abi.FUNCTION && info.code != null);
+  }
+
+  /**
+   * Cold constructor publish (see {@link #unpackCon}): pointers-first
+   * image {@code [ordinal, refFields x 0, words...]} (ptr slots are
+   * NON-ADDRESSES, exactly as on the THUNK arm) and the payload array
+   * carrying the classified references in slot order.
+   */
+  private static int publishUnpackedCon(
+      Fiber f, Info.HeapInfo heap, long ordinal, Object[] refs, long[] words) {
+    ByteArray bytes;
+    try {
+      ByteArray out = new ByteArray(WORD_BYTES * (1 + refs.length + words.length));
+      out.writeInt64(0, ordinal);
+      for (int i = 0; i < words.length; i++) {
+        out.writeInt64(WORD_BYTES * (1 + refs.length + i), words[i]);
+      }
+      bytes = out.freeze();
+    } catch (OutOfMemoryError oom) {
+      return f.fault("REFUSED: unpackClosure# payload allocation failed");
+    }
+    HsArray ptrs;
+    try {
+      HsArray arr = new HsArray(refs.length);
+      for (int i = 0; i < refs.length; i++) {
+        arr.write(i, refs[i]);
+      }
+      ptrs = arr.unsafeFreeze();
+    } catch (OutOfMemoryError oom) {
+      return f.fault("REFUSED: unpackClosure# payload array allocation failed");
+    }
+    f.r[0] = heap.structAddr();
+    f.r[1] = bytes;
+    f.r[2] = ptrs;
+    for (int i = 3; i < f.r.length; i++) {
+      f.r[i] = null;
+    }
+    return Abi.RETURN;
   }
 
   /**
@@ -286,12 +435,25 @@ public final class UnpackClosureOps {
    * records nothing). Outlined from {@link #unpack} with the heap-disagree
    * diagnostic so the hot body keeps one call and one branch.
    */
-  private static boolean shapeMatchesHeap(Info.HeapInfo heap, Info info, int fields) {
-    int[] offsets = heap.fieldOffsets();
-    return heap.ptrCount() == 0
-        && heap.nonptrCount() == fields
+  private static boolean shapeMatchesHeap(Info.HeapInfo heap, Info info, int refFields,
+      int wordFields) {
+    return heap.ptrCount() == refFields
+        && heap.nonptrCount() == wordFields
         && heap.constrTag() == info.tag - 1
-        && fullWordOffsets(offsets, fields);
+        && offsetsEqual(heap.fieldOffsets(), HeapClosureOps.fieldOffsets(info));
+  }
+
+  /** Pure offset-array equality (records nothing; see {@link #shapeMatchesHeap}). */
+  private static boolean offsetsEqual(int[] a, int[] b) {
+    if (a.length != b.length) {
+      return false;
+    }
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static int refuseHeapDisagree(Fiber f, Info.HeapInfo heap, int fields, String name) {
@@ -407,8 +569,10 @@ public final class UnpackClosureOps {
         return null;
       case Abi.REP_REF:
         if (info.fieldIsClosure(i)) {
-          return "REFUSED: unpackClosure# on a constructor with a pointer field"
-              + " at index " + i + " (partial: pointer-free constructors only)";
+          // Lifted/unlifted/boxed pointer fields are admitted (wave 303):
+          // the constructor arm guest-gates each carrier reference and
+          // places classified references in the payload array.
+          return null;
         }
         if ("addr".equals(info.fieldSemanticRep(i))) {
           return "REFUSED: unpackClosure# on a constructor with an Addr# field"
@@ -561,6 +725,316 @@ public final class UnpackClosureOps {
       ORDINALS.put(info, fresh);
       return fresh;
     }
+  }
+
+  // ------------------------------------------------------ wave-303 carriers
+  //
+  // Note [Wave 303 ghc-heap Carrier Unpack]
+  // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  // `getClosureData` (ghc-heap) decodes every carrier through
+  // `unpackClosure#`: constructors, FUN/PAP, THUNK, AP, BCO, ARR_WORDS,
+  // mutable arrays, MVar/MutVar/TVar, and Weak (heap_all, T21622). The
+  // arms below materialize the pinned native layouts for the carriers
+  // above alongside the constructor and THUNK arms:
+  //
+  //   * heap image (`r[1]`): `[ordinal@0, payload...]` with ONE header
+  //     word, except AP whose StgThunkHeader carries a second reserved
+  //     zero word (native closureTypeHeaderSize: THUNK/AP/AP_STACK = 2,
+  //     everything else = 1). Pointer slots in the image are ZERO
+  //     placeholders (non-addresses, never interpreted); the classified
+  //     guest references ride only in the payload array (`r[2]`), in
+  //     slot order — exactly the THUNK arm's discipline.
+  //   * PAP image: `[ordinal, split(arityLeft | n_args<<32), fun=0,
+  //     interleaved payload...]` per `StgPAP` (header, split word, fun,
+  //     payload interleaved by the fun bitmap = argReps order here).
+  //     `r[2] = [fun, captured refs...]`; the fun slot carries the
+  //     resolved FUNCTION descriptor, which is the function value in
+  //     the eager lanes (admitted by HeapAddrOps/HeapClosureOps).
+  //     A zero-capture PAP is a bare FUN closure: header only.
+  //   * AP (mkApUpd0 synthetic thunk): `[ordinal, 0, split(0), fun=0]`,
+  //     `r[2] = [bco]`.
+  //   * BCO: `[ordinal, instrs=0, literals=0, ptrs=0,
+  //     split(arity | bitmapWords<<32), bitmap...]`, `r[2]` the three
+  //     tables in slot order (StgBCO).
+  //   * ARR_WORDS (ByteArray): `[ordinal, byteLength, dataWords...]`
+  //     (last word zero-padded; native carries the payload verbatim).
+  //   * MUT_ARR_PTRS_DIRTY (HsArray): `[ordinal, size, cardinality,
+  //     elems=0...]`, `r[2]` the elements (StgMutArrPtrs).
+  //   * MUT_VAR_DIRTY: `[ordinal, var=0]`, `r[2] = [value]`.
+  //   * MVAR_DIRTY: `[ordinal, head=0, tail=0, value=0]`, `r[2] =
+  //     [null, null, value]` — the JVM waiter queues have no Haskell
+  //     queue-entry carrier, so head/tail publish as native NULL
+  //     pointers (target-defined; value is the live cell peek).
+  //   * TVAR: `[ordinal, value=0, watch=0, version]`, `r[2] =
+  //     [value, null]` (watch-queue entries have no JVM carrier).
+  //   * WEAK: `[ordinal, cfinalizers=0, key=0, value=0, finalizer=0]`,
+  //     `r[2] = [null, key, value, action]` — the native link word is
+  //     published ONLY when non-null (pinned Heap.c collect_pointers),
+  //     and our registry chain is administrative non-semantic storage,
+  //     so the link slot is omitted (4 pointers, weakLink = Nothing);
+  //     the cfinalizers list likewise has no JVM carrier and rides as
+  //     a null slot when none are attached it is the empty list head.
+  //
+  // The struct address (`r[0]`) is a canonical per-shape info-table
+  // image materialized through the same ByteArray contents bridge the
+  // stack decoder uses (`ptrs@0, nptrs@4, type@8, tag@12`); these
+  // synthetic static-kind images are not registered in the IPE owner
+  // registry, so `whereFrom#` over them is an honest lookup miss.
+  // Nothing is entered, forced, or chased on any arm.
+
+  /** Native closure type tags for the wave-303 carrier images (pinned ClosureTypes.h). */
+  private static final int TYPE_FUN = 8;
+  private static final int TYPE_BCO = 23;
+  private static final int TYPE_AP = 24;
+  private static final int TYPE_MVAR_DIRTY = 40;
+  private static final int TYPE_TVAR = 41;
+  private static final int TYPE_ARR_WORDS = 42;
+  private static final int TYPE_MUT_ARR_DIRTY = 44;
+  private static final int TYPE_MUT_VAR_DIRTY = 48;
+  private static final int TYPE_WEAK = 49;
+
+  /** Canonical carrier info-table images by packed (type, ptrs, nptrs, tag). */
+  private static final java.util.concurrent.ConcurrentHashMap<Long, Addr> CARRIER_IMAGES =
+      new java.util.concurrent.ConcurrentHashMap<>();
+  /** Frozen-header ordinals for descriptor-less carrier kinds, by kind name. */
+  private static final java.util.concurrent.ConcurrentHashMap<String, Long> CARRIER_ORDINALS =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * The canonical struct address for one synthetic carrier info-table
+   * shape, materialized once through the ByteArray contents bridge
+   * (16-byte standard struct; see Note [Wave 303 ghc-heap Carrier
+   * Unpack]). Package-private: shared with {@link WhereFromOps}.
+   */
+  static Addr carrierStructAddr(int nativeType, int ptrs, int nonptrs, int tag0) {
+    long key = ((long) nativeType << 42) | ((long) (ptrs & 0x3FF) << 21)
+        | ((long) (nonptrs & 0xFFFFF) << 1) | (tag0 & 1L);
+    Addr hit = CARRIER_IMAGES.get(key);
+    if (hit != null) {
+      return hit;
+    }
+    ByteArray img = new ByteArray(16, true);
+    img.writeInt32(0, ptrs);
+    img.writeInt32(4, nonptrs);
+    img.writeInt32(8, nativeType);
+    img.writeInt32(12, tag0);
+    Addr fresh = img.freeze().immutableContents();
+    Addr raced = CARRIER_IMAGES.putIfAbsent(key, fresh);
+    return raced != null ? raced : fresh;
+  }
+
+  /** The key address (struct + 16) for one synthetic carrier shape. */
+  static Addr carrierKeyAddr(int nativeType, int ptrs, int nonptrs, int tag0) {
+    return carrierStructAddr(nativeType, ptrs, nonptrs, tag0).plus(16);
+  }
+
+  /** Stable per-kind frozen-header ordinal for descriptor-less carriers. */
+  private static long carrierOrdinal(String kind) {
+    Long hit = CARRIER_ORDINALS.get(kind);
+    if (hit != null) {
+      return hit;
+    }
+    long fresh;
+    synchronized (ORDINAL_LOCK) {
+      fresh = nextOrdinal++;
+    }
+    Long raced = CARRIER_ORDINALS.putIfAbsent(kind, fresh);
+    return raced != null ? raced : fresh;
+  }
+
+  /**
+   * Carrier dispatch for {@link #unpack}: handles PAP/bare-FUN values,
+   * bare FUNCTION entries, ByteArray, HsArray, MutVar, MVar, TVar,
+   * Weak, BCO, and the synthetic mkApUpd0 AP thunk. Returns the
+   * dispatch status, or {@code -1} when the carrier belongs to the
+   * THUNK/CONSTRUCTOR arms (or refuses there).
+   */
+  private static int unpackCarrier(Fiber f, Object closure) {
+    if (closure instanceof Pap pap) {
+      return unpackPap(f, pap);
+    }
+    if (closure instanceof Thunk thunk && thunk.info == BcoOps.ap0Info()) {
+      return unpackAp0(f, thunk);
+    }
+    if (closure instanceof ByteArray bytes) {
+      return unpackByteArray(f, bytes);
+    }
+    if (closure instanceof HsArray array) {
+      return unpackHsArray(f, array);
+    }
+    if (closure instanceof MutVar mutVar) {
+      return publishCarrier(f, TYPE_MUT_VAR_DIRTY, 1, 0, 0,
+          new long[] {carrierOrdinal("MUT_VAR"), 0L}, new Object[] {mutVar.read()});
+    }
+    if (closure instanceof MVar mvar) {
+      return publishCarrier(f, TYPE_MVAR_DIRTY, 3, 0, 0,
+          new long[] {carrierOrdinal("MVAR"), 0L, 0L, 0L},
+          new Object[] {null, null, mvar.peekTrace()});
+    }
+    if (closure instanceof TVar tvar) {
+      return publishCarrier(f, TYPE_TVAR, 2, 1, 0,
+          new long[] {carrierOrdinal("TVAR"), 0L, 0L, tvar.version()},
+          new Object[] {tvar.readRaw(), null});
+    }
+    if (closure instanceof Weak weak) {
+      return unpackWeak(f, weak);
+    }
+    if (closure instanceof Bco bco) {
+      return unpackBco(f, bco);
+    }
+    if (closure instanceof Info info && info.kind == Abi.FUNCTION && info.code != null) {
+      return publishCarrier(f, TYPE_FUN, 0, 0, 0,
+          new long[] {ordinal(info)}, new Object[0]);
+    }
+    return -1;
+  }
+
+  /** Shared triple publish for the wave-303 carriers (see the Note above). */
+  private static int publishCarrier(Fiber f, int nativeType, int ptrs, int nonptrs, int tag0,
+      long[] imageWords, Object[] ptrValues) {
+    ByteArray bytes;
+    try {
+      ByteArray out = new ByteArray(imageWords.length * WORD_BYTES);
+      for (int i = 0; i < imageWords.length; i++) {
+        out.writeInt64(i * WORD_BYTES, imageWords[i]);
+      }
+      bytes = out.freeze();
+    } catch (OutOfMemoryError oom) {
+      return f.fault("REFUSED: unpackClosure# payload allocation failed");
+    }
+    HsArray ptrsArr;
+    try {
+      HsArray arr = new HsArray(ptrValues.length);
+      for (int i = 0; i < ptrValues.length; i++) {
+        arr.write(i, ptrValues[i]);
+      }
+      ptrsArr = arr.unsafeFreeze();
+    } catch (OutOfMemoryError oom) {
+      return f.fault("REFUSED: unpackClosure# payload array allocation failed");
+    }
+    f.r[0] = carrierStructAddr(nativeType, ptrs, nonptrs, tag0);
+    f.r[1] = bytes;
+    f.r[2] = ptrsArr;
+    for (int i = 3; i < f.r.length; i++) {
+      f.r[i] = null;
+    }
+    return Abi.RETURN;
+  }
+
+  private static int refusePapRef(Fiber f, String detail) {
+    return f.fault("REFUSED: unpackClosure# on a PAP with a " + detail
+        + " (partial: guest heap values only)");
+  }
+
+  /** PAP arm (see Note [Wave 303 ghc-heap Carrier Unpack]). */
+  private static int unpackPap(Fiber f, Pap pap) {
+    Info fun = pap.resolvedFun();
+    byte[] reps = pap.argReps();
+    if (reps.length == 0) {
+      // Bare FUN closure: header word only, no captured payload.
+      return publishCarrier(f, TYPE_FUN, 0, 0, 0, new long[] {ordinal(fun)}, new Object[0]);
+    }
+    int refCount = 0;
+    for (byte rep : reps) {
+      if (rep == Abi.REP_REF) {
+        refCount++;
+      }
+    }
+    Object[] ptrValues = new Object[1 + refCount];
+    ptrValues[0] = fun;
+    long[] image = new long[3 + reps.length];
+    image[0] = ordinal(fun);
+    image[1] = (pap.arityLeft & 0xFFFF_FFFFL) | ((long) reps.length << 32);
+    int wordIdx = 0;
+    int refIdx = 0;
+    try {
+      for (int i = 0; i < reps.length; i++) {
+        if (reps[i] == Abi.REP_REF) {
+          Object ref = pap.refAt(refIdx);
+          if (!isGuestValue(ref)) {
+            return refusePapRef(f, "non-guest captured reference at capture " + i);
+          }
+          ptrValues[1 + refIdx] = ref;
+          refIdx++;
+        } else {
+          image[3 + i] = pap.wordAt(wordIdx);
+          wordIdx++;
+        }
+      }
+    } catch (IndexOutOfBoundsException drift) {
+      return refusePapRef(f, "drifted capture shape");
+    }
+    return publishCarrier(f, ThunkPapLayout.TAG_PAP, 0, 0, 0, image, ptrValues);
+  }
+
+  /** AP arm over the synthetic mkApUpd0 thunk (see the Note above). */
+  private static int unpackAp0(Fiber f, Thunk thunk) {
+    if (thunk.stateAcquire() != Thunk.UNEVALUATED || thunk.caf) {
+      return f.fault("REFUSED: unpackClosure# on an AP thunk that is not a dynamic"
+          + " unevaluated thunk");
+    }
+    Object[] refs = thunk.refs();
+    if (refs.length != 1 || !(refs[0] instanceof Bco bco)) {
+      return f.fault("REFUSED: unpackClosure# on an AP thunk without a single BCO"
+          + " environment (partial dialect: mkapupd0 carrier only)");
+    }
+    return publishCarrier(f, TYPE_AP, 0, 0, 0,
+        new long[] {carrierOrdinal("AP"), 0L, 0L, 0L}, new Object[] {bco});
+  }
+
+  /** ARR_WORDS arm over a ByteArray carrier (see the Note above). */
+  private static int unpackByteArray(Fiber f, ByteArray bytes) {
+    int length = bytes.length();
+    int words = (length + WORD_BYTES - 1) / WORD_BYTES;
+    long[] image = new long[2 + words];
+    image[0] = carrierOrdinal("ARR_WORDS");
+    image[1] = length;
+    for (int w = 0; w < words; w++) {
+      long word = 0L;
+      for (int b = 0; b < WORD_BYTES; b++) {
+        int idx = w * WORD_BYTES + b;
+        if (idx < length) {
+          word |= (bytes.readInt8(idx) & 0xFFL) << (8 * b);
+        }
+      }
+      image[2 + w] = word;
+    }
+    return publishCarrier(f, TYPE_ARR_WORDS, 0, 0, 0, image, new Object[0]);
+  }
+
+  /** MUT_ARR_PTRS_DIRTY arm over an HsArray carrier (see the Note above). */
+  private static int unpackHsArray(Fiber f, HsArray array) {
+    int n = array.length();
+    long[] image = new long[3 + n];
+    image[0] = carrierOrdinal("MUT_ARR");
+    image[1] = n;
+    image[2] = n;
+    Object[] ptrValues = new Object[n];
+    for (int i = 0; i < n; i++) {
+      ptrValues[i] = array.read(i);
+    }
+    return publishCarrier(f, TYPE_MUT_ARR_DIRTY, 0, 0, 0, image, ptrValues);
+  }
+
+  /** WEAK arm (see the Note above): link omitted, cfinalizers null. */
+  private static int unpackWeak(Fiber f, Weak weak) {
+    Object action = weak.action();
+    return publishCarrier(f, TYPE_WEAK, 5, 0, 0,
+        new long[] {carrierOrdinal("WEAK"), 0L, 0L, 0L, 0L},
+        new Object[] {null, weak.key(), weak.value(), action});
+  }
+
+  /** BCO arm (see the Note above). */
+  private static int unpackBco(Fiber f, Bco bco) {
+    long[] bitmap = bco.bitmap();
+    long[] image = new long[5 + bitmap.length];
+    image[0] = carrierOrdinal("BCO");
+    image[4] = (bco.arity() & 0xFFFF_FFFFL) | ((long) bitmap.length << 32);
+    for (int i = 0; i < bitmap.length; i++) {
+      image[5 + i] = bitmap[i];
+    }
+    return publishCarrier(f, TYPE_BCO, 4, 0, 0, image,
+        new Object[] {bco.instrs(), bco.literals(), bco.ptrs()});
   }
 
   /**

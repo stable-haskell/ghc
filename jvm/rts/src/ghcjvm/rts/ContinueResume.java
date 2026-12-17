@@ -55,6 +55,19 @@ public final class ContinueResume extends Code implements ResumePoint {
 
   @Override
   public Info info(int label) {
+    if (label != 0) {
+      throw refuseLabel(label);
+    }
     return FRAME;
+  }
+
+  /**
+   * Cold label refusal, mirroring {@link #run}'s stage gate: this frame
+   * defines only stage 0, so a lookup for any other label must fail at
+   * link/lookup time instead of silently binding the stage-0 frame (which
+   * would only fault later, mid-dispatch, with the stage lost).
+   */
+  private static IllegalArgumentException refuseLabel(int label) {
+    return new IllegalArgumentException("continue-resume invalid stage label " + label);
   }
 }

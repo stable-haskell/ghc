@@ -117,6 +117,12 @@ public final class PosixReadlinkOps {
         DeviceErrno.set(captured != 0 ? captured : DeviceErrno.EINVAL);
         return -1;
       }
+      if (rc < 0 || rc > bufsiz) {
+        // POSIX kernel contract: success count in [0, bufsiz] (bufsiz
+        // itself means silent truncation, never NUL-terminated).
+        throw new IllegalStateException(
+            "REFUSED: readlink kernel returned count " + rc + " outside 0.." + bufsiz);
+      }
       return rc;
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
@@ -156,6 +162,13 @@ public final class PosixReadlinkOps {
     if (bufsiz < 0) {
       throw new IllegalStateException(
           "REFUSED: readlink bufsiz " + bufsiz + " overflows the signed size lane");
+    }
+    if (bufsiz > Integer.MAX_VALUE) {
+      // The return rides the pinned int32 CInt lane: a kernel count
+      // above INT_MAX would wrap negative and masquerade as failure
+      // (or, at exactly 2^31, as a bogus negative success count).
+      throw new IllegalStateException(
+          "REFUSED: readlink bufsiz " + bufsiz + " outside the int32 return lane");
     }
     NativeSegment seg = nativeOpen(buf, "buf");
     long base = buf.token;

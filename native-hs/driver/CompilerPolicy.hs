@@ -152,10 +152,31 @@ scanPaths = go (0, 0, True)
           ok' = ok && validProfilePath path
       in count' `seq` total' `seq` ok' `seq` (count', total', ok')
 
+-- | Darwin alias canonicalization for comparisons only (rendered
+-- policies keep the caller's spelling): @\/tmp@, @\/var@ and @\/etc@
+-- are symlinks to their @\/private@ forms, so lexical equality
+-- without this mapping both refuses a @TMPDIR@\/@HOME@ spelled
+-- @\/tmp\/...@ under a @\/private\/tmp\/...@ root and accepts a
+-- profile spelled through the alias of a writable root. Other
+-- symlinks still require the caller's filesystem binding (see the
+-- module header); this mapping never widens a grant.
+canonicalAlias :: FilePath -> FilePath
+canonicalAlias path
+  | path == "/tmp" = "/private/tmp"
+  | "/tmp/" `isPrefixOf` path = "/private/tmp" ++ drop 4 path
+  | path == "/var" = "/private/var"
+  | "/var/" `isPrefixOf` path = "/private/var" ++ drop 4 path
+  | path == "/etc" = "/private/etc"
+  | "/etc/" `isPrefixOf` path = "/private/etc" ++ drop 4 path
+  | otherwise = path
+
 -- | Duplicate probe over a path list: exactly the old quadratic
--- duplicate-scan verdict, decided by one set-insertion pass.
+-- duplicate-scan verdict, decided by one set-insertion pass, over
+-- alias-canonical forms so @\/tmp\/x@ and @\/private\/tmp\/x@
+-- collide as the duplicate they are.
 hasNoDuplicates :: [FilePath] -> Bool
-hasNoDuplicates paths = Set.size (Set.fromList paths) == length paths
+hasNoDuplicates paths =
+  Set.size (Set.fromList (map canonicalAlias paths)) == length paths
 
 -- | Fused verdict over a path list: count, total bytes, and
 -- per-path validity from one shared strict left fold, plus the
@@ -173,13 +194,15 @@ validPathList paths = case scanPaths paths of
 
 -- | True when the first canonical path is the second path or lies beneath it.
 -- Decided without allocating the @root ++ "/"@ prefix per comparison.
+-- Both sides are alias-canonicalized first (see 'canonicalAlias').
 withinRoot :: FilePath -> FilePath -> Bool
-withinRoot path root
-  | root == "/" = "/" `isPrefixOf` path
-  | otherwise =
-      path == root
-        || (root `isPrefixOf` path && sepAt (drop (length root) path))
+withinRoot path root = go (canonicalAlias path) (canonicalAlias root)
   where
+    go p r
+      | r == "/" = "/" `isPrefixOf` p
+      | otherwise =
+          p == r
+            || (r `isPrefixOf` p && sepAt (drop (length r) p))
     sepAt ('/' : _) = True
     sepAt _ = False
 
@@ -198,7 +221,7 @@ validPathEnv envMap = case Map.lookup "PATH" envMap of
   Nothing -> False
   Just pathValue ->
     let entries = splitOn ':' pathValue
-    in not (null entries) && all validPathEntry entries
+    in not (null entries) && all validPathEntry entries && hasNoDuplicates entries
   where
     validPathEntry path = validAbsolutePath path && path /= "/"
 

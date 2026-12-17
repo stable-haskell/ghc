@@ -92,6 +92,9 @@ import java.util.Optional;
  * <ul>
  *   <li>Null {@link Fiber} or {@link Addr}, and a PURE (opaque-token)
  *   address, refuse with {@code IllegalStateException} when enabled.
+ *   Sole exception: a zero-length binary emit posts empty with no
+ *   {@code Addr} contact at all (native zero-byte {@code memcpy}
+ *   parity; the fiber is still validated).
  *   <li>A native scan or copy that runs past its segment end faults via
  *   FFM ({@code IndexOutOfBoundsException}): GHC would read adjacent
  *   object bytes there, which this runtime cannot observe honestly (the
@@ -240,7 +243,12 @@ public final class TraceSink {
    * {@code traceBinaryEvent#}: post {@code len} bytes from {@code msg}.
    * Disabled: one volatile check, then return. A length outside {@code
    * [0, MAX_PAYLOAD_BYTES]} is rejected with no event and no {@link Addr}
-   * contact, and the rejection counter goes up.
+   * contact, and the rejection counter goes up. A zero length posts an
+   * empty event with no {@link Addr} contact either (native parity: a
+   * zero-byte {@code memcpy} never dereferences the pointer, so even a
+   * null or PURE address posts empty instead of faulting; this aligns
+   * the code with the empty-copy rule already documented on the static
+   * copy leg).
    */
   public static void traceBinaryEvent(Fiber f, Addr msg, long len) {
     if (!enabled) {
@@ -250,6 +258,10 @@ public final class TraceSink {
     int cap = requireFiber(f, "traceBinaryEvent#").capId;
     if (len < 0 || len > MAX_PAYLOAD_BYTES) {
       rejectOversize();
+      return;
+    }
+    if (len == 0L) {
+      post(cap, Kind.BINARY, new byte[0]);
       return;
     }
     post(cap, Kind.BINARY, readBinary(requireAddr(msg, "traceBinaryEvent#"), len,

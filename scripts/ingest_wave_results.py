@@ -37,6 +37,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import math
 import platform as _platform
 import re
 import sys
@@ -309,6 +310,11 @@ def ingest_receipt(receipt: object, suite_root: Path,
                 return _refuse(
                     f"{where} ({key}/{target}): status {status!r} "
                     "carries a ratio without pairing; refusing ingest")
+            for timing in ("native_ms", "target_ms"):
+                if timing in cell:
+                    return _refuse(
+                        f"{where} ({key}/{target}): status {status!r} "
+                        f"carries {timing} without pairing; refusing ingest")
             for side in ("native_source_sha256", "target_source_sha256"):
                 claimed = cell.get(side)
                 if claimed is not None and claimed != observed:
@@ -364,6 +370,18 @@ def ingest_receipt(receipt: object, suite_root: Path,
                  "compile_error")
 
 
+def _valid_timing(value: object) -> bool:
+    """True iff ``value`` is a finite, non-bool, non-negative number.
+
+    ``NaN``/``inf`` timings (accepted by Python's JSON parser) and
+    ``bool`` (an ``int`` subclass) must never pass: every comparison
+    against ``NaN`` is false, so a bare ``value < 0`` guard lets a
+    fabricated ``NaN`` ratio/timing ingest as a proven measurement.
+    """
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(float(value)) and value >= 0)
+
+
 def _check_paired_cell(cell: dict, observed: str) -> str | None:
     """Return a refusal reason for an invalid ``ok`` cell, else None."""
     if cell.get("native_source_sha256") != cell.get("target_source_sha256"):
@@ -394,16 +412,13 @@ def _check_paired_cell(cell: dict, observed: str) -> str | None:
             return (f"{native_key} != {target_key}: stdout digests "
                     "differ between native and target; refusing ingest")
     for metric in ("native_ms", "target_ms"):
-        value = cell.get(metric)
-        if not isinstance(value, (int, float)) or isinstance(value, bool) \
-                or value < 0:
+        if not _valid_timing(cell.get(metric)):
             return (f"{metric} is not a valid timing; refusing ingest")
     if cell["native_ms"] == 0:
         return ("native_ms is zero: no ratio can be proven; "
                 "refusing ingest")
     ratio = cell.get("ratio_target_over_native")
-    if not isinstance(ratio, (int, float)) or isinstance(ratio, bool) \
-            or ratio < 0:
+    if not _valid_timing(ratio):
         return "ratio_target_over_native is not a valid ratio; refusing ingest"
     expected_ratio = float(cell["target_ms"]) / float(cell["native_ms"])
     if abs(float(ratio) - expected_ratio) > _RATIO_TOLERANCE * max(
@@ -422,11 +437,10 @@ def _check_worker_cell(cell: dict, observed: str) -> str | None:
     if cell.get("wasm_invoke_ok") is not True:
         return ("wasm_invoke_ok is not True: only proven live "
                 "worker-entry invocations ingest; refusing ingest")
-    if not cell.get("same_source", False):
+    if cell.get("same_source") is not True:
         return ("same_source is not True: the worker entry must come "
                 "from the EXACT SAME canonical .hs; refusing ingest")
-    value = cell.get("target_ms")
-    if not isinstance(value, (int, float)) or value < 0:
+    if not _valid_timing(cell.get("target_ms")):
         return "target_ms is not a valid timing; refusing ingest"
     if "ratio_target_over_native" in cell:
         return ("worker-entry cell carries ratio_target_over_native: no "

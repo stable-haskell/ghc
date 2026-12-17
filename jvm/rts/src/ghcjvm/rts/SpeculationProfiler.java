@@ -237,14 +237,31 @@ public final class SpeculationProfiler {
     return s == null || !s.lazy;
   }
 
+  /**
+   * W313: saturating increment — a counter at {@link Integer#MAX_VALUE}
+   * stays there instead of wrapping negative and corrupting every ratio
+   * derived from attempts/successes/aborts/discards.
+   */
+  private static int incSaturated(AtomicInteger counter) {
+    for (;;) {
+      int cur = counter.get();
+      if (cur >= Integer.MAX_VALUE) {
+        return cur;
+      }
+      if (counter.compareAndSet(cur, cur + 1)) {
+        return cur + 1;
+      }
+    }
+  }
+
   /** Record one speculative attempt that ran to a value within budget. */
   public static void recordSuccess(String key) {
     Site s = liveSite(key);
     if (s.settledFast) {
       return;
     }
-    s.attempts.incrementAndGet();
-    s.successes.incrementAndGet();
+    incSaturated(s.attempts);
+    incSaturated(s.successes);
     maybeSettle(s);
   }
 
@@ -256,8 +273,8 @@ public final class SpeculationProfiler {
   public static void recordAbort(String key) {
     Site s = liveSite(key);
     s.settledFast = false;
-    s.attempts.incrementAndGet();
-    int aborts = s.aborts.incrementAndGet();
+    incSaturated(s.attempts);
+    int aborts = incSaturated(s.aborts);
     if (!s.lazy
         && aborts > ABORT_FLIP_THRESHOLD
         && (long) aborts * 8L > (long) s.attempts.get()) {
@@ -275,8 +292,8 @@ public final class SpeculationProfiler {
   public static void recordDiscard(String key) {
     Site s = liveSite(key);
     s.settledFast = false;
-    int attempts = s.attempts.incrementAndGet();
-    s.discards.incrementAndGet();
+    int attempts = incSaturated(s.attempts);
+    incSaturated(s.discards);
     if (!s.lazy
         && attempts >= DISCARD_FLIP_MIN_ATTEMPTS
         && (long) s.successes.get() * DISCARD_FLIP_DEN
@@ -323,7 +340,7 @@ public final class SpeculationProfiler {
         MethodHandle lazy = MethodHandles.insertArguments(LAZY_PATH, 0, slotOf(s));
         s.callSite.setTarget(lazy);
         MutableCallSite.syncAll(new MutableCallSite[] {s.callSite});
-        s.setTargetCalls.incrementAndGet();
+        incSaturated(s.setTargetCalls);
         s.flippedTarget = true;
       } catch (Throwable t) {
         throw flipFail(s.key, t);
@@ -387,8 +404,8 @@ public final class SpeculationProfiler {
       if (s.settledFast) {
         return value;
       }
-      s.attempts.incrementAndGet();
-      s.successes.incrementAndGet();
+      incSaturated(s.attempts);
+      incSaturated(s.successes);
       maybeSettle(s);
       return value;
     } catch (StackOverflowError | RuntimeException e) {
@@ -466,7 +483,8 @@ public final class SpeculationProfiler {
     if (attempts == 0) {
       return 1.0d;
     }
-    return (double) s.successes.get() / (double) attempts;
+    double rate = (double) s.successes.get() / (double) attempts;
+    return rate < 0.0d ? 0.0d : (rate > 1.0d ? 1.0d : rate);
   }
 
   /** Wave 32E: observed abort-rate aborts/attempts in {@code [0, 1]}. */
@@ -476,7 +494,8 @@ public final class SpeculationProfiler {
     if (attempts == 0) {
       return 0.0d;
     }
-    return (double) s.aborts.get() / (double) attempts;
+    double rate = (double) s.aborts.get() / (double) attempts;
+    return rate < 0.0d ? 0.0d : (rate > 1.0d ? 1.0d : rate);
   }
 
   /** Wave 32E: true once the site froze onto the zero-overhead fast target. */

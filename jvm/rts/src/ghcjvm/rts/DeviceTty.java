@@ -25,19 +25,31 @@ import java.nio.file.Path;
  * pipes, sockets and anything else are not), which is exact per fd;
  * everywhere else (macOS) the process-wide {@link System#console()}
  * bit decides. A 1 preserves errno, matching C; a 0 for fd 0-2 sets
- * ENOTTY. Any other fd answers 0 with EBADF (version 3 routes only
- * stdio), as does a std fd whose own channel was closed. An fd closed
+ * ENOTTY. In this pure fallback any other fd answers 0 with EBADF
+ * (version 3 routes only stdio; the native-profile delegation below
+ * answers every fd exactly), as does a std fd whose own channel was
+ * closed. An fd closed
  * out from under an open channel is target-defined: pure Java cannot
  * observe it. A std fd closed before exec is likewise target-defined
  * (DV4-1): the JVM reuses the freed descriptor (observed:
  * lib/modules), so the probe answers 0 with ENOTTY where C answers 0
  * with EBADF.
  *
- * <p>Mixed terminal/pipe per-fd accuracy is TARGET-DEFINED: exact on
- * Linux via {@code /proc}, approximate on macOS via the console bit (a
- * pty fd without a console answers 0 where C answers 1; a pipe fd with
- * a console answers 1 where C answers 0). Exotic terminal devices
- * outside the link-target rule are likewise target-defined. The
+ * <p>When the native profile is selected, this facade delegates to
+ * the exact libc probe {@link PosixFdOps#isatty} for every fd (the
+ * w304 parity fix): an open pipe or regular file answers 0 with
+ * ENOTTY and a closed or never-opened fd answers 0 with EBADF, on
+ * Darwin and Linux alike, instead of the pure heuristic's
+ * fd&gt;2-always-EBADF and macOS console-bit guesses below. Any
+ * delegation failure (unbound handle, out-of-range fd, interrupted
+ * downcall) falls back to the heuristic, which is flag-agnostic.
+ *
+ * <p>Mixed terminal/pipe per-fd accuracy in the pure fallback is
+ * TARGET-DEFINED: exact on Linux via {@code /proc}, approximate on
+ * macOS via the console bit (a pty fd without a console answers 0
+ * where C answers 1; a pipe fd with a console answers 1 where C
+ * answers 0). Exotic terminal devices outside the link-target rule
+ * are likewise target-defined in the fallback only. The
  * position query runs on the tty lane's never-interrupted worker thread
  * ({@link DeviceWorker}) while the caller waits flag-agnostically
  * (DV3F2-1, DV5-4): no flag state on the calling thread can close the
@@ -60,6 +72,25 @@ public final class DeviceTty {
    *     fd 0-2, EBADF on 0 for any other fd or a closed std channel.
    */
   public static long isatty(long fd) {
+    // w304: exact libc parity whenever the native profile is live
+    // (every fd, not just stdio). A 1 preserves the errno cell
+    // exactly like C; a 0 publishes the kernel errno from the
+    // capture (ENOTTY open non-terminal, EBADF bad/closed fd).
+    if (PosixFdOps.isNativeProfile()) {
+      int savedNativeErrno = DeviceErrno.get();
+      DeviceWrite.flushStdout();
+      try {
+        int rc = PosixFdOps.isatty(fd);
+        if (rc == 1) {
+          DeviceErrno.set(savedNativeErrno);
+        }
+        return rc;
+      } catch (RuntimeException e) {
+        // Fall through to the flag-agnostic heuristic below (e.g.
+        // an interrupted downcall on a flagged carrier thread);
+        // the caller's interrupt flag is left exactly as found.
+      }
+    }
     if (fd != 0L && fd != 1L && fd != 2L) {
       DeviceErrno.set(DeviceErrno.EBADF);
       return 0L;

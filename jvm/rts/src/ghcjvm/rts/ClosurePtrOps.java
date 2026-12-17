@@ -143,7 +143,11 @@ public final class ClosurePtrOps {
       HandleKey probe = new HandleKey(closure, DEAD);
       Long seq = TABLE.get(probe);
       if (seq == null) {
-        seq = NEXT_SEQ.getAndIncrement();
+        // Skip the low-zero sequence so the minted word can never be 0
+        // even after the u32 sequence wraps (W305).
+        do {
+          seq = NEXT_SEQ.getAndIncrement();
+        } while ((seq & 0xFFFFFFFFL) == 0L);
         TABLE.put(probe, seq);
       }
       return ((long) hash << 32) | (seq & 0xFFFFFFFFL);

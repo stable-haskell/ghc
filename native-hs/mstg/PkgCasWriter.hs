@@ -2175,13 +2175,22 @@ renderMetaDag fp unitId bmstg hi key depKeys = unlines
   )
 
 -- | Strict '@.meta@' lookup: the value after @\<field\> @ on its line.
+-- Exactly one occurrence is honoured: a duplicated field line is a
+-- tampered marker, not a first-wins lookup. The dagkey/profile
+-- lines already required exactly one occurrence; the fingerprint,
+-- unit, and sidecar-digest lines now match that discipline, so a
+-- forged duplicate cannot steer load verification or GC epoch
+-- classification (a duplicate makes the field absent: load refuses,
+-- GC keeps the entry untouched as unclassifiable).
 metaField :: String -> String -> Maybe String
-metaField field content = go (lines content)
-  where
-    go [] = Nothing
-    go (line : rest) = case break (== ' ') line of
-      (k, ' ' : v) | k == field -> Just v
-      _ -> go rest
+metaField field content =
+  case [ v
+       | line <- lines content
+       , (k, ' ' : v) <- [break (== ' ') line]
+       , k == field
+       ] of
+    [v] -> Just v
+    _ -> Nothing
 
 -- | Write sidecar bytes atomically (unique temp, fsync, rename,
 -- fsync directory, as packs).
@@ -2217,6 +2226,11 @@ storeCasModule dir fp unitId source depKeys bmstg hi unit
       pure (Left (pkgCasCorrupt "cas-store" 0 0 "dependency keys must be bound 32-byte SHA-256 digests, at most 65536"))
   | null unitId =
       pure (Left (pkgCasCorrupt "cas-store" 0 0 "empty unit id"))
+  | '\n' `elem` unitId =
+      -- The line-based @.meta@ marker cannot represent a unit id
+      -- containing a newline: storing one would inject marker lines
+      -- and the entry could never load back. Refuse at the door.
+      pure (Left (pkgCasCorrupt "cas-store" 0 0 "unit id contains newline"))
   | puWireHash unit /= cfCompiler fp || puCallHash unit /= cfCodegen fp || puRtsHash unit /= cfRts fp =
       pure (Left (pkgCasCorrupt "cas-store" 0 0 "unit header digests do not match fingerprint"))
   | otherwise = case buildPkgCas unit of
@@ -2499,16 +2513,18 @@ renderBundleMeta fp unitId sorted = unlines
   )
 
 -- | The meta digest pinned for one bundle target, if present.
+-- Exactly one pinning line per target is honoured; a duplicated
+-- target line makes the pin absent and the bundle load refuses.
 bundleTargetDigest :: String -> String -> Maybe String
-bundleTargetDigest target content = go (lines content)
-  where
-    go [] = Nothing
-    go (line : rest) = case break (== ' ') line of
-      ("target", ' ' : after)
-        | (t, ' ' : v) <- break (== ' ') after
-        , t == target ->
-            Just v
-      _ -> go rest
+bundleTargetDigest target content =
+  case [ v
+       | line <- lines content
+       , ("target", ' ' : after) <- [break (== ' ') line]
+       , (t, ' ' : v) <- [break (== ' ') after]
+       , t == target
+       ] of
+    [v] -> Just v
+    _ -> Nothing
 
 -- | Write the four artifacts plus commit marker under the bundle
 -- key (atomic renames; an existing differing artifact under the
@@ -2517,7 +2533,9 @@ storeCasBundle
   :: FilePath -> CasFingerprint -> String -> B.ByteString -> [B.ByteString]
   -> [(String, B.ByteString)] -> IO (Either String String)
 storeCasBundle dir fp unitId source depKeys arts =
-  case canonicalBundle arts of
+  if '\n' `elem` unitId
+    then pure (Left "cas-refuse: unit id contains newline")
+    else case canonicalBundle arts of
     Left err -> pure (Left err)
     Right sorted -> case casBundleKey fp unitId source depKeys sorted of
       Left err -> pure (Left err)

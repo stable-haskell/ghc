@@ -143,6 +143,9 @@ hasDaemonToken = goToken False
   where
     goToken :: Bool -> [String] -> Bool
     goToken found [] = found
+    -- Tokens after the @--@ end-of-options marker are operands,
+    -- never daemon-mode tokens.
+    goToken found ("--" : _rest) = found
     goToken found (token : rest) =
       let found' = found || token `elem` daemonTokens
       in found' `seq` goToken found' rest

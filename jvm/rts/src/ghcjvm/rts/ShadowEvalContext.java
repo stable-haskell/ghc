@@ -138,8 +138,21 @@ public final class ShadowEvalContext {
       return null;
     }
     // W293: single lookup; NULL_RESULT marks a memoized null payload.
+    // W308: a hit is revalidated against the live state in one acquire
+    // read — a thunk memoized while unevaluated (identity result) or with
+    // an older payload must not stay stale after the owning fiber
+    // publishes (or re-publishes) an indirection during the watch epoch;
+    // the refreshed payload replaces the memo entry in place.
     Object hit = shadowMemo.get(t);
     if (hit != null) {
+      if (t.stateAcquire() == Thunk.INDIRECTION) {
+        Object payload = t.payload();
+        Object current = hit == NULL_RESULT ? null : hit;
+        if (payload != current) {
+          shadowMemo.put(t, payload == null ? NULL_RESULT : payload);
+        }
+        return payload;
+      }
       return hit == NULL_RESULT ? null : hit;
     }
     int st = t.stateAcquire();

@@ -59,11 +59,23 @@ public final class WeakResume extends Code implements ResumePoint {
     if (f == null) {
       throw new NullPointerException("WeakResume.run fiber");
     }
+    // W308 fail-closed label discipline: only the CREATE (0) and ATTACH
+    // (1) frames exist; any other label is a corrupt frame and must not
+    // silently resume as ATTACH.
+    if (label != 0 && label != 1) {
+      throw new IllegalStateException("REFUSED: WeakResume label " + label);
+    }
     return Abi.RETURN;
   }
 
   @Override
   public Info info(int label) {
-    return label == 0 ? CREATE : ATTACH;
+    if (label == 0) {
+      return CREATE;
+    }
+    if (label == 1) {
+      return ATTACH;
+    }
+    throw new IllegalStateException("REFUSED: WeakResume label " + label);
   }
 }

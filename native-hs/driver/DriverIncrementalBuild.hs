@@ -111,18 +111,24 @@ defaultBuildOptTier = BuildO2
 -- default). Any other @-O...@\/@--opt-O...@ spelling is refused.
 -- Total.
 optTierOfArgv :: [String] -> Either String (BuildOptTier, Bool)
-optTierOfArgv = foldl step (Right (defaultBuildOptTier, False))
+optTierOfArgv = go (Right (defaultBuildOptTier, False))
   where
-    step :: Either String (BuildOptTier, Bool) -> String -> Either String (BuildOptTier, Bool)
-    step acc@Left {} _ = acc
-    step acc@(Right _) arg
-      | arg == "-O" || arg == "--opt-O" = Right (BuildO1, True)
-      | arg == "-O0" || arg == "--opt-O0" = Right (BuildO0, True)
-      | arg == "-O1" || arg == "--opt-O1" = Right (BuildO1, True)
-      | arg == "-O2" || arg == "--opt-O2" = Right (BuildO2, True)
+    -- Scanning stops at the @--@ terminator: arguments after it are
+    -- positional inputs, not flags, so a trailing @-O...@ there must
+    -- neither select nor refuse a tier. The verdict for ordinary
+    -- argv is unchanged.
+    go :: Either String (BuildOptTier, Bool) -> [String] -> Either String (BuildOptTier, Bool)
+    go acc [] = acc
+    go acc@Left {} _ = acc
+    go acc (arg : rest)
+      | arg == "--" = acc
+      | arg == "-O" || arg == "--opt-O" = go (Right (BuildO1, True)) rest
+      | arg == "-O0" || arg == "--opt-O0" = go (Right (BuildO0, True)) rest
+      | arg == "-O1" || arg == "--opt-O1" = go (Right (BuildO1, True)) rest
+      | arg == "-O2" || arg == "--opt-O2" = go (Right (BuildO2, True)) rest
       | "-O" `isPrefixOf` arg || "--opt-O" `isPrefixOf` arg =
           Left ("opt tier: unsupported flag " ++ arg ++ " (want -O0, -O1 or -O2)")
-      | otherwise = acc
+      | otherwise = go acc rest
 
 -- | Tier of a driver plan, with explicitness. Daemon plans carry
 -- no compile argv and refuse. Total.
@@ -278,8 +284,13 @@ verifyIncrementalBuildTiered claimed plan prevTiered inputs deps boot
         | ibReceipt claimed /= ibReceipt fresh -> Left "build: stale receipt line"
         | otherwise -> Right ()
   where
+    -- Only a tier-matching tagged previous closure can supply
+    -- reused units (mirroring 'runIncrementalBuildTiered'); units
+    -- from a switched-tier receipt are never legitimate reuse.
     previousUnits :: [UnitKey]
-    previousUnits = maybe [] (crUnits . tcClosure) prevTiered
+    previousUnits = case prevTiered of
+      Just tagged | Just tier <- planTier plan, tcTier tagged == tier -> crUnits (tcClosure tagged)
+      _ -> []
 
 -- | One deterministic status line.
 renderIncrementalBuild :: IncrementalBuild -> String
@@ -353,7 +364,9 @@ driverIncrementalBuildOptTierSelfCheck =
         (Right b, c) -> verifyIncrementalBuildTiered b (jobAt BuildO1) (Just (TieredClosure BuildO1 c)) sampleTwo deps' ["Prelude"] == Right ()
         _ -> False)
   , SelfCheckItem "tier-last-flag-wins"
-      (optTierOfArgv ["-O0", "-O2"] == Right (BuildO2, True) && optTierOfArgv ["-O"] == Right (BuildO1, True))
+      (optTierOfArgv ["-O0", "-O2"] == Right (BuildO2, True) && optTierOfArgv ["-O"] == Right (BuildO1, True)
+        && optTierOfArgv ["-O0", "--", "-O2"] == Right (BuildO0, True)
+        && optTierOfArgv ["--", "-O3"] == Right (defaultBuildOptTier, False))
   , SelfCheckItem "tier-long-spelling-parity"
       (optTierOfArgv ["--opt-O2"] == Right (BuildO2, True) && optTierOfArgv ["--opt-O0"] == Right (BuildO0, True)
         && optTierOfArgv ["--opt-O"] == Right (BuildO1, True) && optTierOfArgv ["-O0", "--opt-O2"] == Right (BuildO2, True))

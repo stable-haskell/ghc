@@ -30,7 +30,19 @@ public final class UnderflowFrame extends Code {
 
   @Override
   public int run(int label, Fiber f) {
+    // W310: label 0 is the sole stage. Any other label is corrupt: fail
+    // closed before the transition can consume the segment link and
+    // restore into the wrong segment (INV-STACK-002; the ContinueResume
+    // sibling precedent).
+    if (label != 0) {
+      return failBadLabel(f, label);
+    }
     return transition(f, Abi.RETURN);
+  }
+
+  /** Cold bad-label refusal; outlined so the hot entry stays string-free. */
+  private static int failBadLabel(Fiber f, int label) {
+    return f.fault("underflow invalid stage label " + label);
   }
 
   @Override

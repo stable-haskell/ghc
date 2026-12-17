@@ -134,6 +134,15 @@ assembleBundle bundle = case [p | Just p <- map legProblem legs] of
   [] | null members -> Left (assemblyDiag "assembly: no legs")
      | hasDuplicate (map bmExecutable members) -> Left (assemblyDiag "assembly: legs share an executable name")
      | hasDuplicate (map bmPackage members) -> Left (assemblyDiag "assembly: legs share a package name")
+     -- 'runBundle' refuses a repeated backend and a shared closure
+     -- key before assembly, but 'assembleBundle' is also reachable
+     -- directly with a hand-built 'Bundle'. Two legs for one backend
+     -- can still carry distinct package/executable names (different
+     -- roster lengths), and two legs can be forged to one closure
+     -- key, so both shapes refuse here too -- after the name checks
+     -- above, preserving their established refusal texts.
+     | hasDuplicate (map (backendFlag . bmBackend) members) -> Left (assemblyDiag "assembly: legs share a backend")
+     | hasDuplicate (map bmClosureKey members) -> Left (assemblyDiag "assembly: legs share a closure key")
      | otherwise -> Right (BundleManifest members key (receiptOf members key))
   where
     legs :: [LegBuild]

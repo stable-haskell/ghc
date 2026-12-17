@@ -549,6 +549,7 @@ parseMemToc tocRaw sc total tocEnd = do
     else Right ()
   entries <- mapM parseOne (memUpto64 sc)
   mapM_ checkEntry entries
+  checkDuplicateTags entries
   checkOverlap (sortBy (comparing mtOff) entries)
   checkRequired entries
   return entries
@@ -568,8 +569,29 @@ parseMemToc tocRaw sc total tocEnd = do
       elems <- getU64le tocRaw (base + 24)
       sha <- memSlice tocRaw (base + 32) 32
       return (MemToc tag off len elems sha)
+    -- Duplicate tags would let two TOC rows alias distinct bodies
+    -- under one section name; the file-backed reader refuses them
+    -- at open ('PkgCasReader.parseToc'), and this loader must too,
+    -- including for sections it never looks up itself (CODE et al.,
+    -- where 'findMemToc' never runs). See Note [PkgCas Stacked
+    -- Package-DB Shadowing].
+    checkDuplicateTags entries = case firstDuplicate (map mtTag entries) of
+      Just tg -> Left (pkgCasCorrupt "mem-toc" 0 0 ("duplicate TOC section tag: " ++ show tg))
+      Nothing -> Right ()
     checkEntry e = do
       checkRange "mem-toc" total (mtOff e) (mtLen e)
+      -- Zero-length sections alias whatever lives at their offset
+      -- and evade the overlap scan; every honest section is
+      -- 64-padded. Mirrors the file-backed reader ('PkgCasReader').
+      if mtLen e == 0
+        then Left (pkgCasCorrupt "mem-toc" (mtOff e) 0 "zero-length section")
+        else Right ()
+      if mtElems e > maxTableElems
+        then Left (pkgCasCorrupt "mem-toc" (mtOff e) (mtElems e) "elemCount exceeds bound")
+        else Right ()
+      if isBoundSha256Digest (mtSha e)
+        then Right ()
+        else Left (pkgCasCorrupt "mem-toc" (mtOff e) 32 "sectionSha: unbound SHA-256 digest")
       checkAligned "mem-toc" (mtOff e) 64 (mtLen e)
       if mtLen e `mod` 64 /= 0
         then Left (pkgCasCorrupt "mem-toc" (mtOff e) (mtLen e) "section length not 64-multiple")

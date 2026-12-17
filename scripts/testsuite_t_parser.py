@@ -112,16 +112,25 @@ WAYS_RE = re.compile(r"\[\s*(?P<body>[^\]]*?)\s*\]")
 
 
 def _seg(source_lines, node):
-    """Best-effort source segment for *node* without needing ast.get_source_segment."""
+    """Best-effort source segment for *node* without needing ast.get_source_segment.
+
+    Multi-line nodes slice the first line from ``col_offset`` and the
+    last line to ``end_col_offset``; returning whole spanned lines
+    leaks neighbouring code (e.g. the enclosing ``test(...)`` runner
+    and its args) into opts sources, gates, and marker records.
+    """
     try:
-        lineno = node.lineno - 1
-        end = getattr(node, "end_lineno", node.lineno) - 1
-        chunk = "\n".join(source_lines[lineno:end + 1])
-        if hasattr(node, "col_offset") and hasattr(node, "end_col_offset"):
-            lines = chunk.split("\n")
-            if len(lines) == 1 and node.end_col_offset is not None:
-                return lines[0][node.col_offset:node.end_col_offset]
-        return " ".join(chunk.split())
+        lines = source_lines[node.lineno - 1:getattr(node, "end_lineno", node.lineno)]
+        if not lines:
+            return ""
+        start = getattr(node, "col_offset", 0) or 0
+        end = getattr(node, "end_col_offset", None)
+        lines[0] = lines[0][start:]
+        if end is not None and len(lines) == 1:
+            lines[0] = lines[0][:max(0, end - start)]
+        elif end is not None:
+            lines[-1] = lines[-1][:end]
+        return " ".join("\n".join(lines).split())
     except Exception:
         return ""
 
@@ -334,7 +343,14 @@ def _static_int_list(node):
 
 
 def _static_str_list(node):
-    """Return a list of constant strings if *node* is a static list/tuple of them."""
+    """Return a list of constant strings if *node* is a static list/tuple of them.
+
+    A single constant string (``extra_files('solo.hs')``) yields a
+    one-element list; dynamic shapes stay ``None`` rather than guessed.
+    """
+    single = _const_str(node)
+    if single is not None:
+        return [single]
     if isinstance(node, (ast.List, ast.Tuple)):
         vals = []
         for elt in node.elts:
@@ -424,7 +440,22 @@ def extract_markers(opts_srcs):
                     ticket = None
             ways = None
             if kind.endswith("_for"):
-                wm = WAYS_RE.search(src, m.end())
+                # Bound the way-list search to this marker call's own
+                # parenthesised span; an unbounded search bleeds into
+                # the next opt's list (e.g. extra_files([...])).
+                span_end = len(src)
+                open_paren = src.find("(", m.start())
+                if open_paren >= 0:
+                    depth = 0
+                    for i in range(open_paren, len(src)):
+                        if src[i] == "(":
+                            depth += 1
+                        elif src[i] == ")":
+                            depth -= 1
+                            if depth == 0:
+                                span_end = i
+                                break
+                wm = WAYS_RE.search(src, m.end(), span_end)
                 if wm is not None:
                     body = wm.group("body").strip()
                     if body:
@@ -789,6 +820,8 @@ def _is_settestopts(node):
 
 def _expand_iterable(iter_node):
     """Best-effort static expansion of a ``for`` iterable to constant strings."""
+    if _const_str(iter_node) is not None:
+        return None  # a bare string iterates chars; never a name list here
     vals = _static_str_list(iter_node)
     if vals is not None:
         return vals

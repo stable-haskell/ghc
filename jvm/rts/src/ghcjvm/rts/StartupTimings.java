@@ -178,6 +178,12 @@ public final class StartupTimings {
   /** Initialize the image-local clock before any packaged work begins. */
   public static void startImage() {
     if (INSTANCE.destination == null) return;
+    synchronized (INSTANCE) {
+      INSTANCE.startImageLocked();
+    }
+  }
+
+  private void startImageLocked() {
     // Image-local measure from process start to this application-entry
     // point (See Note [Cold-Start ManagementFactory-Free Startup Clock]).
     // Kept separate from the nanoTime phase clock; it does not establish
@@ -241,14 +247,19 @@ public final class StartupTimings {
   private synchronized void checkpoint() {
     if (destination == null || finished || checkpointed) return;
     closeActive(System.nanoTime());
-    appendRecord("before_exec", null, System.nanoTime() - imageStartNanos);
+    // Latch before appending (W305): a throwing append must not leave the
+    // image retryable into a duplicate before_exec record.
     checkpointed = true;
+    appendRecord("before_exec", null, System.nanoTime() - imageStartNanos);
   }
 
   private synchronized void finishImage(String boundary, Integer exitStatus) {
     if (destination == null || finished) return;
     long endNanos = System.nanoTime();
     closeActive(endNanos);
+    // Latch before appending (W305): a throwing append must not leave the
+    // image retryable into duplicate finish records.
+    finished = true;
     appendRecord(boundary, exitStatus, Math.max(0L, endNanos - imageStartNanos));
     // Post-G/H phase attribution: when RTS counters are enabled, append
     // their deterministic snapshot as a separate record. The phase records
@@ -258,7 +269,6 @@ public final class StartupTimings {
     if (RtsCounters.ENABLED) {
       appendCountersRecord(Math.max(0L, endNanos - imageStartNanos));
     }
-    finished = true;
   }
 
   private void appendRecord(String boundary, Integer exitStatus, long observedNanos) {

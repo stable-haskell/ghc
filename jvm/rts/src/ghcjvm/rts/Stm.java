@@ -323,15 +323,18 @@ public final class Stm {
 
   /** Cancel STM watches after async delivery or explicit cancel. */
   public static void cancel(Fiber fiber) {
+    if (fiber == null) {
+      return;
+    }
     // w294-p07: every async-delivery commit shape funnels through this
     // cancel (clearBlockForAsync's tail and the direct-unblocked
     // replication both call it), so a fiber handed an MVar take value
     // that has not resumed yet gets its value restored to the cell
     // here instead of losing it to the unwind. No record (already
     // resumed, or never handed off) is a no-op.
-    if (fiber != null) {
-      MVar.recoverHandedOff(fiber);
-    }
+    MVar.recoverHandedOff(fiber);
+    // Cancels both TVar-watched groups (via clearWatchesOnWake) and
+    // watch-less empty-read-set StmRetryGroup parks (+ canonical edge).
     StmTxn.cancelWatches(fiber);
     clearResume(fiber);
   }

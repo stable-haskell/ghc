@@ -59,13 +59,14 @@ canonicalAbsolute path =
     && boundedNulFree maxPathChars path
     && isAbsolute path
     && normalise path == path
+    && last path /= '/'
     && ".." `notElem` splitDirectories path
 
 validToolArgv :: [String] -> Bool
 validToolArgv argv = case argv of
   [] -> False
   executable : args ->
-    isAbsolute executable && checkArgs 1 (length executable) (executable : args)
+    isAbsolute executable && checkArgs 0 0 (executable : args)
   where
     -- B3: single fused validation pass counting argv entries and
     -- total characters while checking each argument once. The old

@@ -2,13 +2,19 @@
 package ghcjvm.rts;
 
 /**
- * Exact FFM legs for the two pinned session foreign ops
- * {@code setpgid} and {@code setsid} (both {@code ccall unsafe static}
- * in unix-2.8.8.0, {@code System.Posix.Process.Common}):
- * {@code c_setpgid :: CPid -> CPid -> IO CInt} and
- * {@code c_setsid :: IO CPid} (pinned JSTG: int32 args behind the
- * state token for {@code setpgid}, none for {@code setsid}; int32
- * result for both).
+ * Exact FFM legs for the three pinned session foreign ops
+ * {@code setpgid}, {@code setsid} and {@code getsid} (all
+ * {@code ccall unsafe static} in unix-2.8.8.0,
+ * {@code System.Posix.Process.Common}):
+ * {@code c_setpgid :: CPid -> CPid -> IO CInt},
+ * {@code c_setsid :: IO CPid} and
+ * {@code c_getsid :: CPid -> IO CPid} (pinned JSTG: int32 args behind
+ * the state token for {@code setpgid}/{@code getsid}, none for
+ * {@code setsid}; int32 result for all three). {@code getsid(pid)}
+ * returns the session id of {@code pid} (0 = the calling process),
+ * or -1 with errno (ESRCH for a dead pid, EINVAL for a negative one)
+ * exactly like C; unlike the setters it judges any pid in the
+ * kernel, because a read has no process-identity side effect.
  *
  * <p>Note [Posix Session Ops Own Process Only]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -87,6 +93,7 @@ public final class PosixSessionOps {
 
   private static final int ID_SETPGID = 0;
   private static final int ID_SETSID = 1;
+  private static final int ID_GETSID = 2;
 
   /** First candidate providing each family symbol wins; handles built once, lazily. */
   private static volatile java.lang.invoke.MethodHandle[] sessionHandles;
@@ -104,12 +111,13 @@ public final class PosixSessionOps {
       }
       profile();
       PosixFdOps.requireNativeProfile();
-      String[] logical = {"setpgid", "setsid"};
+      String[] logical = {"setpgid", "setsid", "getsid"};
       java.lang.foreign.ValueLayout.OfInt intDesc =
           java.lang.foreign.ValueLayout.JAVA_INT;
       java.lang.foreign.FunctionDescriptor[] descs = {
         java.lang.foreign.FunctionDescriptor.of(intDesc, intDesc, intDesc),
         java.lang.foreign.FunctionDescriptor.of(intDesc),
+        java.lang.foreign.FunctionDescriptor.of(intDesc, intDesc),
       };
       java.lang.foreign.Linker.Option capture =
           java.lang.foreign.Linker.Option.captureCallState("errno");
@@ -230,6 +238,38 @@ public final class PosixSessionOps {
     } catch (Throwable e) {
       throw new IllegalStateException(
           "REFUSED: PosixSessionOps.setsid downcall failed: " + e, e);
+    }
+  }
+
+  /**
+   * {@code pid_t getsid(pid_t pid)}: session id of {@code pid}
+   * (0 = the calling process), or -1 with the captured errno
+   * published to {@link DeviceErrno} (EINVAL placeholder when the
+   * capture is empty; EINTR on a Java interrupt, flag restored);
+   * success preserves the cell. Any int32 pid rides to the kernel
+   * verbatim (ESRCH for a dead pid, EINVAL for a negative one),
+   * exactly as C: this read judges no process-identity scope,
+   * unlike {@link #setpgid}.
+   */
+  public static int getsid(int pid) {
+    try (var arena = java.lang.foreign.Arena.ofConfined()) {
+      java.lang.foreign.MemorySegment state = arena.allocate(CAPTURE_LAYOUT);
+      int rc = (int) sessionOp(ID_GETSID, "getsid").invokeExact(state, pid);
+      if (rc < 0) {
+        int captured = state.get(java.lang.foreign.ValueLayout.JAVA_INT, 0L);
+        DeviceErrno.set(captured != 0 ? captured : DeviceErrno.EINVAL);
+        return -1;
+      }
+      return rc;
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      DeviceErrno.set(DeviceErrno.EINTR);
+      return -1;
+    } catch (IllegalStateException e) {
+      throw e;
+    } catch (Throwable e) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSessionOps.getsid downcall failed: " + e, e);
     }
   }
 }

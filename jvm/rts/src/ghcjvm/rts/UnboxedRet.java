@@ -25,12 +25,13 @@ package ghcjvm.rts;
  * scratch), and zero stale GC roots on the RTS (no {@code retR*} lane can
  * retain a dead reference, INV-HEAP-002 exact by construction).
  *
- * <p>The single {@link #BOUNCE} sentinel is the bounce convention: a worker
- * that exhausts its depth budget, fuel quantum, or guard channel (or whose
- * nested worker already bounced) returns {@code BOUNCE} instead of a carrier,
- * and the root call site runs the normal explicit-stack path. A {@code null}
- * carrier never occurs on a correct path; callers compare against {@code
- * BOUNCE} with reference equality.
+ * <p>The bounce convention is a {@code null} carrier (W308 doc alignment
+ * with the sentinel field note below; no {@code BOUNCE} object exists): a
+ * worker that exhausts its depth budget, fuel quantum, or guard channel
+ * (or whose nested worker already bounced) returns {@code null} instead of
+ * a carrier, and the root call site runs the normal explicit-stack path.
+ * Callers null-check the producing invoke directly, so a missed check
+ * fails loud with a {@code NullPointerException}, never silently.
  *
  * <p>Admitted lane shapes (Wave 23, Track E): at most 4 scalar lanes ({@code long}
  * word lanes incl. 64-bit opaques, {@code double}/{@code float} lanes) and at most 4

@@ -868,7 +868,20 @@ public final class WeakTrace {
       // dispatchers.
       Weak.sweepDead(claimed);
       int liveSize = Weak.snapshotRegistry().size();
-      Weak.notePass(false, liveSize);
+      // Note [Weak trigger baseline counts claimed deaths]
+      // ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      // The trigger baseline is the registry size this pass started from
+      // (live survivors plus claimed deaths), exactly the candidate count
+      // the abort path passes. Baselineing on post-sweep live size alone
+      // reset the trigger to TRIGGER_MIN after every mass-death pass, so
+      // a high-churn ForeignPtr loop (fptr02: 1M discarded
+      // newForeignPtrs) ran a full stopped-world trace every ~256
+      // allocations and timed out. With the pre-pass size as baseline the
+      // threshold (max(TRIGGER_MIN, 2*baseline)) doubles per pass, so
+      // pass spacing grows exponentially while the registry stays bounded
+      // by the hard cap. No liveness semantics change: only when the
+      // next owed pass is recorded.
+      Weak.notePass(false, liveSize + claimed.size());
       PassResult result = new PassResult(
           false, null, rounds, marked.size(), claimed.size(), records, snap, censusRetained);
       // D-164: the claimed Death records and their Haskell actions are

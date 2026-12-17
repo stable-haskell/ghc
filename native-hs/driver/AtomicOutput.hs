@@ -19,7 +19,7 @@ module AtomicOutput
   ) where
 
 import Control.Exception (IOException, SomeException, bracketOnError, catch, throwIO, try)
-import System.Directory (getFileSize, removeFile, renameFile)
+import System.Directory (getFileSize, pathIsSymbolicLink, removeFile, renameFile)
 import System.FilePath (takeDirectory, takeFileName, (<.>))
 import System.IO (hClose, openTempFile)
 
@@ -118,14 +118,22 @@ withAtomicOutput final action = bracketOnError acquire release run
     -- | Pre-commit admission: the callback must have left a readable
     -- staging file behind. A callback that removed the staging file
     -- itself (or never wrote it) refuses here with a precise staging
-    -- error instead of a bare rename failure downstream.
+    -- error instead of a bare rename failure downstream. A staging
+    -- path the callback replaced with a symbolic link refuses too:
+    -- renaming it would publish the link, not owned staged bytes
+    -- (best-effort cleanup removes the link itself, never its target).
     admitStaging :: FilePath -> IO Integer
     admitStaging staging = do
-      sized <- try (getFileSize staging) :: IO (Either IOException Integer)
-      case sized of
-        Left _ -> throwIO (userError
-          ("atomic output staging missing or unreadable before rename: " ++ staging))
-        Right n -> pure n
+      linked <- try (pathIsSymbolicLink staging) :: IO (Either IOException Bool)
+      case linked of
+        Right True -> throwIO (userError
+          ("atomic output staging is a symbolic link before rename: " ++ staging))
+        _ -> do
+          sized <- try (getFileSize staging) :: IO (Either IOException Integer)
+          case sized of
+            Left _ -> throwIO (userError
+              ("atomic output staging missing or unreadable before rename: " ++ staging))
+            Right n -> pure n
 
     -- | Post-commit admission: the published artifact must exist
     -- carrying exactly the admitted staged byte count. A torn publish

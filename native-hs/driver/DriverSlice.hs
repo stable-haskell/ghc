@@ -165,9 +165,29 @@ renderParseError err = progName ++ ": " ++ case err of
 -- here; see 'discoverResources'.
 parseArgs :: [String] -> Either ParseError DriverRequest
 parseArgs argv
-  | any (`elem` ["-h", "--help"]) argv = Right ShowHelp
-  | "--version" `elem` argv = Right ShowVersion
+  | any (`elem` ["-h", "--help"]) eligible = Right ShowHelp
+  | "--version" `elem` eligible = Right ShowVersion
   | otherwise = Compile <$> parseCompile argv
+  where
+    -- Help/version surfaces only count in the eligible region: the
+    -- scan stops at the @--@ end-of-options marker and skips the
+    -- value consumed by @-o@\/@--output@\/@--timeout@, so a help or
+    -- version spelling used as an option value (or as an operand
+    -- after @--@) stays data instead of hijacking the surface.
+    -- Help still wins over version within the eligible region.
+    eligible = surfaceTokens argv
+
+-- | Tokens in which a help\/version surface may appear: everything
+-- before @--@, minus option-value tokens. Attached spellings
+-- (@-oFILE@, @--output=FILE@, @--timeout=N@) are single tokens and
+-- never equal a surface spelling, so they pass through untouched.
+surfaceTokens :: [String] -> [String]
+surfaceTokens [] = []
+surfaceTokens ("--" : _rest) = []
+surfaceTokens ("-o" : _val : rest) = surfaceTokens rest
+surfaceTokens ("--output" : _val : rest) = surfaceTokens rest
+surfaceTokens ("--timeout" : _val : rest) = surfaceTokens rest
+surfaceTokens (token : rest) = token : surfaceTokens rest
 
 -- | Accumulator for the compile-option walk. Sources accumulate
 -- reversed ('pSourcesRev') so each argument appends in O(1) instead of
@@ -242,8 +262,12 @@ parseCompile argv = walk argv emptyPartial >>= finish
 -- closed like the driver's @type=float@ rejection (exit 2).
 parseTimeout :: String -> Either ParseError Double
 parseTimeout raw = case reads raw of
-  [(t, "")] -> Right t
-  _         -> Left (BadTimeout raw)
+  [(t, "")]
+    -- Fail closed on non-finite or non-positive values: @reads@
+    -- accepts @NaN@\/@Infinity@ spellings and negative\/zero
+    -- numbers, none of which name a usable wall-clock bound.
+    | not (isNaN t) && not (isInfinite t) && t > 0 -> Right t
+  _ -> Left (BadTimeout raw)
 
 -- Note [B3 Driver Sub-B3 Slice Perf]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

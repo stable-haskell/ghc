@@ -403,7 +403,7 @@ public final class CausalJfrTelemetry {
    * No-op for untracked attributions.
    */
   public static void completeForceAttribution(Fiber f, ForceAttribution attr) {
-    if (attr == null || !attr.tracked) {
+    if (f == null || attr == null || !attr.tracked) {
       return;
     }
     f.currentCostCenterId = attr.callerCc;
@@ -497,16 +497,23 @@ public final class CausalJfrTelemetry {
    * @return {@link Abi#CONTINUE} normally, or the raise status on abort
    */
   public static int checkPreClaimDepth(Fiber f, Thunk thunk) {
-    if (!isEnabledFast()) {
+    if (!isEnabledFast() || f == null) {
       return Abi.CONTINUE;
+    }
+    int max = maxAllowedThunkDepth;
+    // W313: a saturated depth must abort fail-closed, not wrap to a negative
+    // depthAfter that slips under the limit (and must not reach the causal
+    // truncate below, whose slot index would itself overflow).
+    if (max > 0 && f.activeThunkUpdateDepth == Integer.MAX_VALUE) {
+      return abortDepthExceeded(f, thunk, Integer.MAX_VALUE, max);
     }
     // S3 self-heal before measuring: stale entries above the live top must
     // not inflate the depth.
     f.truncateCausalToRsp(f.stackDepthRefs());
-    int max = maxAllowedThunkDepth;
-    int depthAfter = f.activeThunkUpdateDepth + 1;
+    long depthAfter = (long) f.activeThunkUpdateDepth + 1L;
     if (max > 0 && depthAfter > max) {
-      return abortDepthExceeded(f, thunk, depthAfter, max);
+      return abortDepthExceeded(
+          f, thunk, depthAfter > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) depthAfter, max);
     }
     return Abi.CONTINUE;
   }
@@ -517,7 +524,7 @@ public final class CausalJfrTelemetry {
    * Entry order and payloads are unchanged.
    */
   private static int abortDepthExceeded(Fiber f, Thunk thunk, int depthAfter, int max) {
-    Info info = thunk.info;
+    Info info = thunk == null ? null : thunk.info;
     long producer = info == null ? 0L : info.lexicalCostCenterId;
     long caller = f.currentCostCenterId;
     noteInfo(info);
@@ -534,7 +541,7 @@ public final class CausalJfrTelemetry {
    * enforced by {@link #checkPreClaimDepth} before the claim.
    */
   public static void onPostClaimPush(Fiber f, Thunk thunk) {
-    if (!isEnabledFast()) {
+    if (!isEnabledFast() || f == null || thunk == null) {
       return;
     }
     Info info = thunk.info;

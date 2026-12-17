@@ -187,6 +187,18 @@ public final class ApStack {
       if (entered) {
         return f.fault("ApStack entered twice");
       }
+      // W307: validate the whole capture before claiming entry or pushing
+      // anything (INV-STACK-002). A snap whose arrays disagree with its
+      // Info's declared slots would restore a frame the unwind/recapture
+      // geometry then misreads, and claiming `entered` first would mask
+      // the refusal as "entered twice" on any retry. Genuine captures
+      // (snapAndPop, the AsyncUnwind chunk builders) always match their
+      // declared geometry; the resume image keeps installResume's exact
+      // diagnostics, now raised before any mutation.
+      int refusal = validateCapture(f);
+      if (refusal != Abi.RETURN) {
+        return refusal;
+      }
       entered = true;
       for (int i = 0; i < frames.size(); i++) {
         FrameSnap snap = frames.get(i);
@@ -214,6 +226,41 @@ public final class ApStack {
             f, snap.info, snap.refs.length == 0 ? null : snap.refs[0]);
       }
       return Abi.RETURN;
+    }
+
+    /** Pre-entry capture validation (W307); {@link Abi#RETURN} when sound. */
+    private int validateCapture(Fiber f) {
+      for (int i = 0; i < frames.size(); i++) {
+        FrameSnap snap = frames.get(i);
+        if (snap.info == AsyncResume.frame()) {
+          if (i != frames.size() - 1) {
+            return f.fault("ApStack resume snap is not the top frame");
+          }
+          if (snap.words == null || snap.refs == null
+              || snap.words.length != Abi.REGISTER_CAPACITY
+              || snap.refs.length != Abi.REGISTER_CAPACITY + 1) {
+            return f.fault("ApStack resume snap has a bad register image");
+          }
+          if (!(snap.refs[Abi.REGISTER_CAPACITY] instanceof Info)) {
+            return f.fault("async resume without an Info");
+          }
+          continue;
+        }
+        if (snap.words == null || snap.refs == null
+            || snap.words.length != snap.info.wordSlots
+            || snap.refs.length != snap.info.refSlots) {
+          return refuseGeometry(f, snap);
+        }
+      }
+      return Abi.RETURN;
+    }
+
+    /** Cold geometry refusal (W307): names the offending frame and shapes. */
+    private int refuseGeometry(Fiber f, FrameSnap snap) {
+      return f.fault("ApStack frame geometry mismatch: " + snap.info.name
+          + " declares " + snap.info.wordSlots + "W/" + snap.info.refSlots + "R but snap holds "
+          + (snap.words == null ? -1 : snap.words.length) + "W/"
+          + (snap.refs == null ? -1 : snap.refs.length) + "R");
     }
 
     /**

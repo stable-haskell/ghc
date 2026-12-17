@@ -446,12 +446,14 @@ checkRequires v = do
 -- | Schema @$defs\/nat@ (@integer@, 0..2147483647) over raw JSON
 -- number text: canonical digits only, so @1.0@\/@1e2@\/@-0@ fail.
 checkNat :: JVal -> Either String ()
-checkNat (JNum raw) | isNatText raw && natValue raw <= 2147483647 = Right ()
+checkNat (JNum raw)
+  | isNatText raw && length raw <= 10 && natValue raw <= 2147483647 = Right ()
 checkNat _ = Left "expected a nat (integer 0..2147483647)"
 
 -- | Schema @$defs\/tag@ (@integer@, 1..2147483647).
 checkTag :: JVal -> Either String ()
-checkTag (JNum raw) | isNatText raw && natValue raw >= 1 && natValue raw <= 2147483647 = Right ()
+checkTag (JNum raw)
+  | isNatText raw && length raw <= 10 && natValue raw >= 1 && natValue raw <= 2147483647 = Right ()
 checkTag _ = Left "expected a tag (integer 1..2147483647)"
 
 isNatText :: String -> Bool

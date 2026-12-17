@@ -46,6 +46,13 @@ public final class RaiseResume extends Code implements ResumePoint {
     if (f == null) {
       throw new NullPointerException("raise-resume without a fiber");
     }
+    // W310: the sole stage is label 0. Any other label is a corrupt stage:
+    // fail closed instead of reporting RAISE into the dispatcher, which
+    // would unwind the explicit stack past a frame that never armed the
+    // raise (INV-STACK-002; the ContinueResume sibling precedent).
+    if (label != 0) {
+      return failBadLabel(f, label);
+    }
     if (f.raised == null) {
       return failUnarmed(f);
     }
@@ -57,6 +64,11 @@ public final class RaiseResume extends Code implements ResumePoint {
       return failAsyncDelivery(f);
     }
     return Abi.RAISE;
+  }
+
+  /** Cold bad-label refusal; outlined so the hot entry stays string-free. */
+  private static int failBadLabel(Fiber f, int label) {
+    return f.fault("raise-resume invalid stage label " + label);
   }
 
   /**

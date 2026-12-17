@@ -572,7 +572,7 @@ renderPass keys rawLinks = do
         _ -> Left "metadata planner changed link coverage"
 
 -- | Reachability skeleton of one validated link manifest. Reachability only
--- reads the module/format/version/rts_abi envelope, binding identity,
+-- reads the module/format/version/rts_abi/unit envelope, binding identity,
 -- reference and kind fields, constructor identities, and static-definition
 -- identity/argument references; every other field is opaque payload that
 -- filtering re-reads from the retained outer lexeme during the render pass.
@@ -589,7 +589,7 @@ slimLinkForIndex (JBool flag) = JBool flag
 keepTopField :: String -> Bool
 keepTopField key =
   key == "module" || key == "format" || key == "version"
-    || key == "rts_abi" || key == "bindings"
+    || key == "rts_abi" || key == "unit" || key == "bindings"
     || key == "constructors" || key == "static_defs"
 
 slimTopField :: String -> JVal -> JVal

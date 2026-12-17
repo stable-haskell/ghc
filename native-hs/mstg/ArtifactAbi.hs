@@ -182,11 +182,14 @@ epochZero = epochOf "epoch-zero"
 epochOf :: String -> BackendPassEpoch
 epochOf label = BackendPassEpoch (domainHash "ABI-BACKEND-EPOCH-v1" [utf8Bytes label])
 
--- | A well-formed SHA256 fingerprint digest is exactly 32 bytes.
--- Empty, truncated, or oversized digests are missing fingerprints, never
--- matches (INV-COMP-008): two empty stamps must not compare equal.
+-- | A well-formed SHA256 fingerprint digest is a /bound/ digest:
+-- exactly 32 bytes and not the all-zero sentinel. Empty, truncated,
+-- oversized, or all-zero digests are missing fingerprints, never
+-- matches (INV-COMP-008): two empty (or zero-stamped) stamps must not
+-- compare equal. Mirrors 'PkgCasFormat.isBoundEpochDigest' so the ABI
+-- and PKG-CAS epoch gates cannot drift apart on the sentinel.
 validSha256Digest :: B.ByteString -> Bool
-validSha256Digest digest = B.length digest == 32
+validSha256Digest digest = B.length digest == 32 && B.any (/= 0) digest
 
 -- | Target identity equality (GHC source profile, backend, bits, purity).
 sameTarget :: TargetProfileId -> TargetProfileId -> Bool
@@ -352,17 +355,19 @@ purityFromTag 0 = Right ProfilePure
 purityFromTag 1 = Right ProfileNativeFFI
 purityFromTag tag = Left ("ArtifactABI: unknown purity tag " ++ show tag)
 
--- | A layer hash must be exactly one SHA-256 digest (32 bytes).
+-- | A layer hash must be exactly one bound SHA-256 digest: 32 bytes
+-- and not the all-zero unbound sentinel (INV-COMP-008). A zero field
+-- in a hand-crafted header is corrupt key material, not a stamp.
 expectHash32 :: String -> B.ByteString -> Either String B.ByteString
 expectHash32 layer digest
-  | B.length digest == 32 = Right digest
+  | validSha256Digest digest = Right digest
   | otherwise =
       Left
         ( "ArtifactABI: layer "
             ++ layer
             ++ " is "
             ++ show (B.length digest)
-            ++ " bytes, expected 32"
+            ++ " bytes, expected one bound 32-byte SHA-256 digest (non-zero)"
         )
 
 -- | Deterministic binary header for an 'ArtifactABI':
@@ -472,17 +477,23 @@ wrapArtifactWithAbi abi payload
         )
 
 -- | Unwrap an envelope, verifying payload SHA-256 integrity. Refuses
--- tampered or truncated envelopes loudly.
+-- tampered, truncated, or over-long envelopes loudly: bytes after the
+-- payload digest are trailing corruption, never part of the envelope
+-- (INV-QUAL-003), and a zero-sentinel layer digest decoded from a
+-- hand-crafted header is refused by 'expectHash32' during decode.
 unwrapArtifactWithAbi ::
   B.ByteString -> Either String (ArtifactABI, B.ByteString)
 unwrapArtifactWithAbi input = do
   (abi, rest0) <- decodeAbiHeader input
   (payloadLen, rest1) <- takeU32 rest0
   (payload, rest2) <- takeBytes (fromIntegral payloadLen) rest1
-  (digest, _rest3) <- takeBytes 32 rest2
-  if digest /= Cas.sha256 payload
-    then Left "ArtifactABI: payload SHA-256 mismatch (tampered envelope)"
-    else Right (abi, payload)
+  (digest, rest3) <- takeBytes 32 rest2
+  if not (B.null rest3)
+    then Left "ArtifactABI: trailing bytes after payload digest (corrupt envelope)"
+    else
+      if digest /= Cas.sha256 payload
+        then Left "ArtifactABI: payload SHA-256 mismatch (tampered envelope)"
+        else Right (abi, payload)
 
 -- | Unwrap and additionally require link compatibility with the expected
 -- stamp ('checkLinkCompatible'). Used at link time to refuse mixing
@@ -562,6 +573,7 @@ artifactAbiToJson abi = render ""
 artifactAbiFromJson :: String -> Either String ArtifactABI
 artifactAbiFromJson input = do
   fields <- parseJsonObject input
+  rejectUnknownFields fields
   format <- requireField "format" fields
   version <- requireField "version" fields
   ghc <- requireField "ghc" fields
@@ -607,16 +619,27 @@ artifactAbiFromJson input = do
               , abiBackendEpoch = BackendPassEpoch epoch
               }
   where
-    requireField key fields = case lookup key fields of
-      Just value -> Right value
-      Nothing -> Left ("ArtifactABI JSON: missing field " ++ show key)
+    -- Exactly-once required fields over the fixed canonical key set:
+    -- a duplicate field (first-wins lookup would shadow the honest
+    -- value) or an unknown extra field is corrupt JSON, refused
+    -- (INV-QUAL-003), never silently ignored.
+    knownKeys =
+      [ "format", "version", "ghc", "backend", "bits", "purity"
+      , "wire", "calling", "rts", "interface", "epoch" ]
+    requireField key fields = case [v | (k, v) <- fields, k == key] of
+      [value] -> Right value
+      [] -> Left ("ArtifactABI JSON: missing field " ++ show key)
+      _ -> Left ("ArtifactABI JSON: duplicate field " ++ show key)
+    rejectUnknownFields fields = case [k | (k, _) <- fields, k `notElem` knownKeys] of
+      [] -> Right ()
+      (k : _) -> Left ("ArtifactABI JSON: unknown field " ++ show k)
     parseHexField key text = do
       quoted <- unquote text
       case fromHex quoted of
         Right digest
-          | B.length digest == 32 -> Right digest
+          | validSha256Digest digest -> Right digest
           | otherwise ->
-              Left ("ArtifactABI JSON: field " ++ show key ++ " is not 32 bytes")
+              Left ("ArtifactABI JSON: field " ++ show key ++ " is not one bound 32-byte SHA-256 digest (non-zero)")
         Left err -> Left ("ArtifactABI JSON: field " ++ show key ++ ": " ++ err)
     purityFromJsonName name = case name of
       "pure" -> Right ProfilePure
@@ -634,7 +657,7 @@ malformedMismatch layer name =
     { mismatchLayer = layer
     , mismatchDetail =
         name
-          ++ " is a malformed SHA256 fingerprint (expected exactly 32 bytes on both sides)"
+          ++ " is a malformed SHA256 fingerprint (expected one bound 32-byte non-zero digest on both sides)"
     }
 
 
@@ -773,7 +796,13 @@ utf8Bytes = B.pack . concatMap encodeChar
                       , fromIntegral (0x80 .|. (o .&. 0x3F))
                       ]
 
--- | Best-effort UTF-8 decode; 'Nothing' on invalid input.
+-- | Strict UTF-8 decode; 'Nothing' on invalid input. Refuses
+-- continuation/lead bytes outside their class, overlong encodings
+-- (a value below its form's minimum), UTF-16 surrogate code points,
+-- and values above U+10FFFF -- a corrupt GHC profile in a header must
+-- fail closed (INV-QUAL-003), never alias a distinct honest profile
+-- through an overlong spelling. All four forms 'utf8Bytes' can emit
+-- (including astral U+10000..U+10FFFF) round-trip.
 utf8Decode :: B.ByteString -> Maybe String
 utf8Decode bytes = decode (B.unpack bytes)
   where
@@ -782,22 +811,38 @@ utf8Decode bytes = decode (B.unpack bytes)
       | b < 0x80 = fmap (toEnum (fromIntegral b) :) (decode rest)
       | b >= 0xC0 && b < 0xE0 = case rest of
           (c1 : rest1)
-            | c1 >= 0x80 && c1 < 0xC0 ->
-                let o = (fromIntegral b - 0xC0) * 64 + (fromIntegral c1 - 0x80)
-                 in fmap (toEnum o :) (decode rest1)
+            | isCont c1 ->
+                let o = (fromIntegral b - 0xC0) * 64 + (fromIntegral c1 - 0x80) :: Int
+                 in if o >= 0x80 then fmap (toEnum o :) (decode rest1) else Nothing
             | otherwise -> Nothing
           _ -> Nothing
       | b >= 0xE0 && b < 0xF0 = case rest of
           (c1 : c2 : rest2)
-            | c1 >= 0x80 && c1 < 0xC0 && c2 >= 0x80 && c2 < 0xC0 ->
+            | isCont c1 && isCont c2 ->
                 let o =
                       (fromIntegral b - 0xE0) * 4096
                         + (fromIntegral c1 - 0x80) * 64
-                        + (fromIntegral c2 - 0x80)
-                 in fmap (toEnum o :) (decode rest2)
+                        + (fromIntegral c2 - 0x80) :: Int
+                 in if o >= 0x800 && not (o >= 0xD800 && o < 0xE000)
+                      then fmap (toEnum o :) (decode rest2)
+                      else Nothing
+            | otherwise -> Nothing
+          _ -> Nothing
+      | b >= 0xF0 && b < 0xF8 = case rest of
+          (c1 : c2 : c3 : rest3)
+            | isCont c1 && isCont c2 && isCont c3 ->
+                let o =
+                      (fromIntegral b - 0xF0) * 262144
+                        + (fromIntegral c1 - 0x80) * 4096
+                        + (fromIntegral c2 - 0x80) * 64
+                        + (fromIntegral c3 - 0x80) :: Int
+                 in if o >= 0x10000 && o <= 0x10FFFF
+                      then fmap (toEnum o :) (decode rest3)
+                      else Nothing
             | otherwise -> Nothing
           _ -> Nothing
       | otherwise = Nothing
+    isCont c = c >= 0x80 && c < 0xC0
 
 -- | Lowercase hex rendering of a digest.
 toHex :: B.ByteString -> String
@@ -858,20 +903,27 @@ jsonString text = '"' : concatMap escape text ++ "\""
 parseJsonObject :: String -> Either String [(String, String)]
 parseJsonObject input = do
   rest0 <- skipWs input >>= expectChar '{'
-  parseMembers rest0
+  (fields, rest) <- parseMembers rest0
+  -- Trailing non-whitespace after the closing brace is corrupt input,
+  -- never an ignored suffix (INV-QUAL-003).
+  if all (`elem` " \t\n\r") rest
+    then Right fields
+    else Left "ArtifactABI JSON: trailing characters after object"
   where
     parseMembers rest = do
       chars <- skipWs rest
       case chars of
-        ('}' : _) -> Right []
+        ('}' : more) -> Right ([], more)
         _ -> do
           (key, afterKey) <- parseJsonString chars
           afterColon <- skipWs afterKey >>= expectChar ':'
           (value, afterValue) <- parseJsonValue afterColon
           afterComma <- skipWs afterValue
           case afterComma of
-            (',' : more) -> fmap ((key, value) :) (parseMembers more)
-            ('}' : _) -> Right [(key, value)]
+            (',' : more) -> do
+              (fields, rest') <- parseMembers more
+              Right ((key, value) : fields, rest')
+            ('}' : more) -> Right ([(key, value)], more)
             _ -> Left "ArtifactABI JSON: expected , or } in object"
 
 -- | Parse one JSON value (string or bare number), returning its raw text.

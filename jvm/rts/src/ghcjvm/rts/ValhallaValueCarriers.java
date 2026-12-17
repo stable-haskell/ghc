@@ -162,6 +162,11 @@ public final class ValhallaValueCarriers {
    * @param out length-2 scratch receiving {@code {sum, diff}}
    */
   public static void butterfly(W2 a, W2 b, W2[] out) {
+    // W305: validate the whole output span before any write, so a short
+    // scratch array refuses with out untouched (no partial {sum} write).
+    if (out == null || out.length < 2) {
+      throw butterflyOutFailure(out);
+    }
     double ar = complexRe(a);
     double ai = complexIm(a);
     double br = complexRe(b);
@@ -187,6 +192,11 @@ public final class ValhallaValueCarriers {
 
   /** Inverse of {@link #flattenComplexArray}: exact round-trip. */
   public static double[] unflattenComplexArray(W2[] packed) {
+    // W305: packed.length * 2 overflows int past 2^30 lanes; refuse before
+    // the doubling wraps into a too-small (then faulting) allocation.
+    if (packed.length > Integer.MAX_VALUE / 2) {
+      throw unflattenOverflowFailure(packed.length);
+    }
     double[] out = new double[packed.length * 2];
     for (int i = 0; i < packed.length; i++) {
       out[2 * i] = complexRe(packed[i]);
@@ -482,6 +492,15 @@ public final class ValhallaValueCarriers {
    * Cold constant-pool refusal (See Note [B3 Vec Spec Inline Budget] in
    * SpeculationProfiler): keeps the pool walk concat-free.
    */
+  private static IllegalArgumentException butterflyOutFailure(W2[] out) {
+    return new IllegalArgumentException(
+        "butterfly output needs length >= 2, got " + (out == null ? "null" : out.length));
+  }
+
+  private static IllegalArgumentException unflattenOverflowFailure(int length) {
+    return new IllegalArgumentException("unflattenComplexArray length overflow: " + length);
+  }
+
   private static IllegalArgumentException badTagFail(int tag) {
     return new IllegalArgumentException("bad constant-pool tag " + tag);
   }

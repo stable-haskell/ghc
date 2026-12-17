@@ -51,6 +51,7 @@ module GHC.Core.Cas.SemHash
   , parseCorpusModule
   , hSemOf
   , hMstgOf
+  , hMstgOfChecked
   , hSemOfSource
   , hSemOfSources
   , nubHashHex
@@ -71,6 +72,7 @@ import CasBoot207
   , parseCorpusModule
   , parseHashHex
   )
+import Data.List (sortOn)
 import qualified Data.Set as Set
 
 -- | Hash the alpha normal form of one decoded source text. A @Left@
@@ -104,6 +106,51 @@ nubHashHex = go Set.empty
       | otherwise =
           let seen' = Set.insert h seen
            in seen' `seq` h : go seen' rest
+
+-- Note [Length-Prefixed H_mstg Derivation]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The legacy 'hMstgOf' rendering concatenates @name=hash@ fragments
+-- with no framing, so distinct dependency sets can alias: the set
+-- @[(\"a\",h1),(\"b\",h2)]@ and the singleton
+-- @[(\"a=\" ++ hash h1 ++ \"b\", h2)]@ render byte-identically and
+-- therefore hash identically, letting a forged dependency name smuggle
+-- one module's key onto a different dependency closure.
+-- 'hMstgOfChecked' is the fail-closed derivation: every field (self
+-- hash, each dependency name and hash, and the 'abiTag') is framed as
+-- @<decimal char length>:<bytes>;@ under a distinct domain, dependency
+-- names are sorted (input order never changes the key), and malformed
+-- input -- a hash whose text is not canonical 16-char lowercase hex,
+-- an empty dependency name or one containing @'='@, NUL, or newline,
+-- or a duplicate dependency name -- is 'Nothing', never a key.
+-- See Note [Cas Semantic Hashing].
+
+-- | Length-prefixed, validated @H_mstg@ derivation.
+-- See Note [Length-Prefixed H_mstg Derivation].
+hMstgOfChecked :: [(String, HashHex)] -> HashHex -> Maybe HashHex
+hMstgOfChecked deps selfH
+  | not (valid selfH) = Nothing
+  | any (not . validDep) deps = Nothing
+  | hasDup (map fst (sortOn fst deps)) = Nothing
+  | otherwise = Just (fnv1a64Hex (renderAll ""))
+  where
+    valid h = parseHashHex (hashHexText h) == Just h
+    validDep (n, h) =
+      valid h && not (null n) && all (\c -> c /= '=' && c /= '\0' && c /= '\n') n
+    hasDup [] = False
+    hasDup [_] = False
+    hasDup (a : b : rest) = a == b || hasDup (b : rest)
+    framed s = show (length s) ++ ":" ++ s ++ ";"
+    sortedDeps = sortOn fst deps
+    renderAll :: ShowS
+    renderAll =
+      showString "cas-hmstg-lenprefixed/1"
+        . foldr (.) id
+            ( showString (framed (hashHexText selfH))
+                : [ showString (framed n) . showString (framed (hashHexText h))
+                  | (n, h) <- sortedDeps
+                  ]
+                  ++ [showString (framed abiTag)]
+            )
 
 -- | Render hashes one per line through a 'ShowS' difference list.
 -- See Note [B3 SemHash Perf].

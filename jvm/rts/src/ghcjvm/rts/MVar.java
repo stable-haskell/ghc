@@ -208,11 +208,71 @@ public final class MVar implements Blocker {
     return waiterAllocCount.get();
   }
 
-  /** Register one put-time taker hand-off (caller holds RtsLock). */
+  /**
+   * Register one put-time taker hand-off (caller holds RtsLock). The record's
+   * third slot is the wait edge live at hand-off: the taker's {@code waitToken}
+   * (still its park edge -- wake application has not run yet), which the
+   * wave-302 cancel arm matches against the cancelling token.
+   */
   private static void noteHandedOff(Fiber taker, MVar mvar, Object encodedValue) {
     synchronized (RtsLock.LOCK) {
-      handedOff.put(taker, new Object[] {mvar, encodedValue});
+      handedOff.put(taker, new Object[] {mvar, encodedValue, taker.waitToken});
     }
+  }
+
+  /**
+   * Wave 302: a handed-off taker killed before its resume must have the value
+   * restored. {@code cancel} has exactly two callers for a live MVar wait --
+   * async delivery ({@code clearBlockForAsync}: the wait ends, the raise
+   * commits) and wake application ({@code applyWake}: the hand-off wake ends
+   * the wait and the fiber resumes to consume the value) -- and both pass the
+   * live wait edge, indistinguishable by arguments or fiber state. Wake
+   * application is the only caller that must NOT restore (its resume owns
+   * the value), so this cold arm (reached only on a hand-off record match)
+   * identifies it by its caller frame; logical stack frames include inlined
+   * callers. Every other caller restores synchronously and reports REMOVED:
+   * the deferred-raise arm commits its raise with no further cancel funnel,
+   * so a deferred mark would still lose the value (the QSem
+   * signal-after-kill shape: unit vanished with the dead waiter, next waiter
+   * blocked forever). A stale edge never restores.
+   */
+  private boolean handedOffCancel(Fiber fiber, Object token) {
+    Object[] rec = handedOff.get(fiber);
+    if (rec == null || rec[0] != this) {
+      return false;
+    }
+    if (token != null && rec.length > 2 && rec[2] != null && rec[2] != token) {
+      return false;
+    }
+    if (inApplyWake()) {
+      return false;
+    }
+    recoverHandedOff(fiber);
+    return true;
+  }
+
+  /** True when the current logical stack is applying a wake (Scheduler.applyWake). */
+  private static boolean inApplyWake() {
+    for (StackTraceElement e : Thread.currentThread().getStackTrace()) {
+      if (e.getClassName().equals("ghcjvm.rts.Scheduler") && e.getMethodName().equals("applyWake")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Immediate restore for the explicit single-arg {@link #cancel(Fiber)} arm
+   * (death/unlink paths; wake application always uses the token arm). Caller
+   * holds RtsLock.
+   */
+  private boolean recoverHandedOffIfThis(Fiber fiber) {
+    Object[] rec = handedOff.get(fiber);
+    if (rec == null || rec[0] != this) {
+      return false;
+    }
+    recoverHandedOff(fiber);
+    return true;
   }
 
   /**
@@ -690,6 +750,13 @@ public final class MVar implements Blocker {
     if (!queuesEmptyIn(c)) {
       return;
     }
+    // Wave 302: never strand async-restored values behind a flat EMPTY word
+    // (a later lock-free put would jump the FIFO queue). With the queues
+    // drained, the head restore publishes FULL here; any remainder stays
+    // queued behind that FULL value and is served at the next contended fill.
+    if (!c.full) {
+      serveRestorePendingIn(c);
+    }
     Object flat = c.full ? c.val : EMPTY;
     c.val = null;
     c.full = false;
@@ -1001,13 +1068,16 @@ public final class MVar implements Blocker {
     // not already provide; lock-free fast paths never took either lock).
     // w188-02: the unlink arms below match (fiber, token) by WaitEdge
     // identity; a null token is the non-async wildcard (see Blocker#cancel).
-    // A waiter already polled at wake-post is gone, so a late cancel reports
-    // LOST and never undoes the applied wake; REMOVED always unlinks exactly
-    // one live waiter and releases its edge (no dead closure survives).
+    // A waiter already polled at wake-post is gone from the queues: a late
+    // cancel reports LOST and never undoes the applied wake, except the
+    // wave-302 hand-off arm above, which restores the unconsumed value.
+    // REMOVED always unlinks exactly one live waiter (or restores one
+    // handed-off value) and releases its edge (no dead closure survives).
     synchronized (RtsLock.LOCK) {
       if (!unlinkTaker(fiber, token)
           && !unlinkPutter(fiber, token)
-          && !unlinkDeque(readQ, fiber, token)) {
+          && !unlinkDeque(readQ, fiber, token)
+          && !handedOffCancel(fiber, token)) {
         return CancelResult.LOST;
       }
       note("mvar-cancel");
@@ -1541,6 +1611,12 @@ public final class MVar implements Blocker {
       for (;;) {
         Object s = state;
         if (s == EMPTY) {
+          // Wave 302: an async-restored value queued ahead of this try-put
+          // fills first (FIFO, mirror of tryPutSlow); never jump it via CAS.
+          if (restorePending != null && !restorePending.isEmpty()) {
+            ensureContendedLocked(s);
+            continue;
+          }
           if (STATE.compareAndSet(this, EMPTY, ev)) {
             note("mvar-put");
             return true;
@@ -2272,7 +2348,10 @@ public final class MVar implements Blocker {
     // no exclusion the global lock does not already provide).
     synchronized (RtsLock.LOCK) {
       boolean removed =
-          unlinkAnyTaker(f) || unlinkAnyPutter(f) || unlinkAnyDeque(readQ, f);
+          unlinkAnyTaker(f)
+              || unlinkAnyPutter(f)
+              || unlinkAnyDeque(readQ, f)
+              || recoverHandedOffIfThis(f);
       maybeUninstallLocked();
       if (f.blockedOn == this) {
         f.blockedOn = null;

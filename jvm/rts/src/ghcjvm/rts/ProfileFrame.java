@@ -4,6 +4,13 @@ package ghcjvm.rts;
 /**
  * PROFILE frame. The reference under the Info is a source label. Capture
  * prints the frame name, not the label's identity hash.
+ *
+ * <p>W305: {@link #run} and {@link #unwind} both fail closed with a fiber
+ * fault on a truncated frame (fewer than two live ref slots: the Info plus
+ * its label) instead of an array-index throw from an unchecked second pop,
+ * mirroring {@code CostCentreStack.SetCcsFrame} / {@link AnnotateStackFrame}.
+ * The frame is result-transparent and never intercepts an exception: unwind
+ * pops the label and propagates {@link Abi#RAISE} unchanged.
  */
 public final class ProfileFrame extends Code {
   private ProfileFrame() {}
@@ -40,9 +47,25 @@ public final class ProfileFrame extends Code {
     if (f == null) {
       throw new NullPointerException("f");
     }
+    if (f.rsp < 2) {
+      return f.fault("PROFILE return truncated");
+    }
     f.popR();
     f.popR();
     return Abi.RETURN;
+  }
+
+  @Override
+  public int unwind(Fiber f) {
+    if (f == null) {
+      throw new NullPointerException("f");
+    }
+    if (f.rsp < 2) {
+      return f.fault("PROFILE unwind truncated");
+    }
+    f.popR();
+    f.popR();
+    return Abi.RAISE;
   }
 
   @Override

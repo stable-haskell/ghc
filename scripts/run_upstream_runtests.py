@@ -1434,18 +1434,34 @@ def test_hc_shim_for_make(test_hc, native_hc=""):
         # identity); everything else (incl. mixed .hs+.c FFI
         # compiles the adapter refuses by design) rides the
         # adapter verbatim.
+        # Note [w300 -no-hs-main C harness links]: bare-C RTS harness
+        # links (``c_src`` compile_and_run, e.g. ``T3236``/``atomicinc``/
+        # ``testblockalloc``, and multimod ``TestProddableBlockSet.c
+        # -no-hs-main``) reach this shim as pure-C argv, but uppercase
+        # ``.C`` sources never set the native bit (shell ``case`` is
+        # case-sensitive), so they fell through to the adapter and
+        # died ``ld: library not found for -liconv`` downstream.
+        # ``.C`` joins the native pattern and an explicit
+        # ``-no-hs-main`` link with no Haskell source qualifies too;
+        # mixed ``.hs``+``.c`` argv (hs_count > 0) and compile-only
+        # shapes (link cleared) keep their historical routing, so
+        # production identity on the exe route is unchanged.  The
+        # iconv ``-L`` prepend below already applies to every native
+        # link (``_jvm_link`` = 1), ``-no-hs-main`` links included.
         body = ("#!/bin/sh\n"
-                "_jvm_link=1\n_jvm_native=0\n_jvm_cflag=0\n_jvm_hs=0\n_jvm_hs_count=0\n_jvm_hs_file=\n"
+                "_jvm_link=1\n_jvm_native=0\n_jvm_nohs=0\n_jvm_cflag=0\n_jvm_hs=0\n_jvm_hs_count=0\n_jvm_hs_file=\n"
                 "for _jvm_a in \"$@\"; do\n"
                 "  case \"$_jvm_a\" in\n"
                 "    *.lhs|*.hs-boot|*.lhs-boot|*.hsc|*.hsig) _jvm_hs_count=$((_jvm_hs_count+1)) ;;\n"
                 "    *.hs) _jvm_hs=1; _jvm_hs_count=$((_jvm_hs_count+1)); _jvm_hs_file=\"$_jvm_a\" ;;\n"
-                "    *.c|*.cc|*.cpp|*.o|*.a|-shared) _jvm_native=1 ;;\n"
+                "    *.c|*.C|*.cc|*.cpp|*.o|*.a|-shared) _jvm_native=1 ;;\n"
+                "    -no-hs-main) _jvm_nohs=1 ;;\n"
                 "    -c) _jvm_cflag=1; _jvm_link=0 ;;\n"
                 "    -E|-S|-M|-no-link|-fno-code) _jvm_link=0 ;;\n"
                 "  esac\n"
                 "done\n"
-                "if [ \"$_jvm_native\" = 1 ] && [ \"$_jvm_hs_count\" = 0 ]; then\n")
+                "if [ \"$_jvm_hs_count\" = 0 ] && { [ \"$_jvm_native\" = 1 ] || "
+                "{ [ \"$_jvm_nohs\" = 1 ] && [ \"$_jvm_link\" = 1 ]; }; }; then\n")
         if iconv_flags:
             # Only the link step needs the oracle's library search path.
             body += ('  if [ "$_jvm_link" = 1 ]; then set -- %s "$@"; fi\n'
@@ -3368,13 +3384,27 @@ _CHECKED_C_STORE_DIR_RE = re.compile(
     r"/nix/store/[0-9a-z]{32}-ghc-jvm-pixel-c-companions")
 _CHECKED_C_PLAIN_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 _CHECKED_C_INCLUDE_RE = re.compile(r'#\s*include\s*"([^"]+)"')
+# Note [w300 schema-fitting C spellings]: the checked-C schema
+# (``checked_c_companion.validate_signature``: 1..8 signed-integral
+# params -> void, one symbol) is unchanged; the provisioner simply
+# recognised too few spellings of those same signed types, so
+# schema-fitting companions using ``<stdint.h>`` fixed-width types
+# or ``long long`` were silently skipped and died in the adapter
+# as undeclared.  Map exactly the signed spellings (``int8_t`` etc.
+# and the ``long long`` family); unsigned (``uint*_t``), floating,
+# pointer and non-void shapes still refuse at the same gates.
 _CHECKED_C_C_TYPES = {
-    "char": "int8", "signed char": "int8",
+    "char": "int8", "signed char": "int8", "int8_t": "int8",
     "short": "int16", "short int": "int16",
     "signed short": "int16", "signed short int": "int16",
+    "int16_t": "int16",
     "int": "int32", "signed int": "int32", "signed": "int32",
+    "int32_t": "int32",
     "long": "int64", "long int": "int64",
     "signed long": "int64", "signed long int": "int64",
+    "long long": "int64", "long long int": "int64",
+    "signed long long": "int64", "signed long long int": "int64",
+    "int64_t": "int64",
 }
 _CHECKED_C_RUNTIME_SYMBOLS = frozenset({
     "__bss_start", "_edata", "_end", "__data_start", "__dso_handle",
@@ -3397,8 +3427,8 @@ def checked_c_signature_for_c_source(text, symbol):
     if not isinstance(text, str) or not symbol:
         return None
     pat = re.compile(
-        r"(?m)^[ \t]*(?:extern[ \t]+)?(void)[ \t]+"
-        + re.escape(symbol) + r"[ \t]*\(([^)]*)\)[ \t]*(?:;|\{)")
+        r"(?m)^[ \t]*(?:extern[ \t]+)?(void)\s+"
+        + re.escape(symbol) + r"\s*\(([^)]*)\)\s*(?:;|\{)")
     match = pat.search(text)
     if match is None:
         return None
@@ -3452,13 +3482,21 @@ def checked_c_exported_symbols(image, nm_prog="nm"):
         if proc.returncode != 0:
             return None
     darwin = platform.system() == "Darwin"
+    _nm_types = ("T", "t", "D", "d", "B", "b", "S", "s", "W", "w")
     symbols = []
     for line in proc.stdout.splitlines():
         toks = line.split()
-        if len(toks) < 3 or toks[-2] not in ("T", "t", "D", "d", "B", "b",
-                                             "S", "s", "W", "w"):
+        # GNU nm prints ``<addr> <type> <name>``; BSD/macOS ``nm -g``
+        # prints the two-token ``<name> <type>`` form, which the
+        # three-token-only parse silently dropped (every symbol
+        # missed, candidate refused).  Both forms classify by the
+        # same type set and symbol-identifier gate below.
+        if len(toks) == 2 and toks[1] in _nm_types:
+            name = toks[0]
+        elif len(toks) >= 3 and toks[-2] in _nm_types:
+            name = toks[-1]
+        else:
             continue
-        name = toks[-1]
         if darwin and name.startswith("_"):
             name = name[1:]
         if name in _CHECKED_C_RUNTIME_SYMBOLS:
@@ -3474,22 +3512,47 @@ _SYMBOL_OK_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _checked_c_local_headers(src):
-    """Plain local ``.h`` basenames included by ``src``, or ``None``."""
-    try:
-        text = src.read_text(encoding="utf-8", errors="strict")
-    except (OSError, UnicodeDecodeError):
-        return None
-    headers, seen = [], set()
-    for name in _CHECKED_C_INCLUDE_RE.findall(text):
-        if ("/" in name or "\\" in name or not name.endswith(".h")
-                or _CHECKED_C_PLAIN_RE.fullmatch(name) is None):
+    """Plain local ``.h`` basenames included by ``src``, or ``None``.
+
+    Note [w300 transitive local headers]: the closure is followed
+    transitively (a declared ``.h`` that includes another plain
+    local ``.h`` declares both), cycle-safe and bounded at the
+    companion schema's 64-source cap.  Path includes, non-``.h``
+    quoted includes and missing headers still refuse outright --
+    the closure only ever widens the hashed declared set, never
+    the accepted shapes.
+    """
+    def _includes(path):
+        try:
+            text = path.read_text(encoding="utf-8", errors="strict")
+        except (OSError, UnicodeDecodeError):
             return None
+        out = []
+        for name in _CHECKED_C_INCLUDE_RE.findall(text):
+            if ("/" in name or "\\" in name or not name.endswith(".h")
+                    or _CHECKED_C_PLAIN_RE.fullmatch(name) is None):
+                return None
+            out.append(name)
+        return out
+    direct = _includes(src)
+    if direct is None:
+        return None
+    headers, seen, queue = [], set(), list(direct)
+    while queue:
+        name = queue.pop(0)
         if name in seen:
             continue
         seen.add(name)
-        if not (src.parent / name).is_file():
+        hdr = src.parent / name
+        if not hdr.is_file() or hdr.is_symlink():
             return None
         headers.append(name)
+        if len(headers) > 64:
+            return None
+        sub = _includes(hdr)
+        if sub is None:
+            return None
+        queue.extend(n for n in sub if n not in seen)
     return headers
 
 
@@ -3626,7 +3689,25 @@ def provision_checked_c_index(tests_root, cc, nix_prog="nix", env=None):
                 continue
             srcs = [p for p in by_name.get(name, [])
                     if hashlib.sha256(p.read_bytes()).hexdigest() == digest]
-            if len(srcs) != 1:
+            if not srcs:
+                continue
+            # Note [w300 identical duplicate basenames]: the same
+            # basename+content in several directories (upstream
+            # reuses helper names across suites) binds identically
+            # by name+SHA-256, so it is one candidate, not an
+            # ambiguity -- provided every copy's local-header
+            # closure hashes identically.  Differing headers (or a
+            # refused closure on any copy) still fail closed.
+            sigs = set()
+            for p in srcs:
+                hdrs = _checked_c_local_headers(p)
+                if hdrs is None:
+                    sigs = None
+                    break
+                sigs.add(tuple(sorted(
+                    (h, hashlib.sha256((p.parent / h).read_bytes()).hexdigest())
+                    for h in hdrs)))
+            if sigs is None or len(sigs) != 1:
                 continue
             row = checked_c_candidate_row(srcs[0], cc, work)
             if row is not None:
@@ -5459,21 +5540,43 @@ def _mtime_or_missing(path):
 
 
 def _prewarm_iconv_flags(builder):
-    """Find the Darwin oracle's own Nix iconv for the native helper link."""
+    """Find the Darwin oracle's own Nix iconv for the native helper link.
+
+    Note [w300 iconv resolver sibling fallback]: on split-oracle
+    pixel lanes the shim's native companion is often a wrapper
+    binary that does not itself link the oracle libiconv, so
+    ``otool -L`` on it alone yields no flag and native C links die
+    ``ld: library not found for -liconv``.  Probe the builder's
+    same-toolchain siblings (``ghc``/``ghc-pkg`` beside it, and the
+    oracle-root ``bin/`` pair for the ``e4-host-ghc`` layout) with
+    the identical strict store-shape acceptance; the first match
+    wins.  A wrapper/script sibling simply yields no lines (otool
+    failure is skipped per candidate), and no guessed or system
+    ``-L`` is ever emitted -- unresolved still falls back loud.
+    """
     if sys.platform != "darwin" or not str(builder).startswith("/nix/store/"):
         return []
-    try:
-        deps = subprocess.check_output(
-            ["/usr/bin/otool", "-L", str(builder)], text=True,
-            stderr=subprocess.DEVNULL, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return []
-    for line in deps.splitlines()[1:]:
-        lib = Path(line.strip().split(" (", 1)[0])
-        if (lib.name.startswith("libiconv.") and lib.name.endswith(".dylib")
-                and lib.parent.parent.parent == Path("/nix/store")
-                and (lib.parent / "libiconv.dylib").is_file()):
-            return ["-L" + str(lib.parent)]
+    bpath = Path(str(builder))
+    cands = [bpath, bpath.parent / "ghc", bpath.parent / "ghc-pkg",
+             bpath.parent.parent / "bin" / "ghc",
+             bpath.parent.parent / "bin" / "ghc-pkg"]
+    seen = set()
+    for cand in cands:
+        if str(cand) in seen or not cand.is_file() or cand.is_symlink():
+            continue
+        seen.add(str(cand))
+        try:
+            deps = subprocess.check_output(
+                ["/usr/bin/otool", "-L", str(cand)], text=True,
+                stderr=subprocess.DEVNULL, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        for line in deps.splitlines()[1:]:
+            lib = Path(line.strip().split(" (", 1)[0])
+            if (lib.name.startswith("libiconv.") and lib.name.endswith(".dylib")
+                    and lib.parent.parent.parent == Path("/nix/store")
+                    and (lib.parent / "libiconv.dylib").is_file()):
+                return ["-L" + str(lib.parent)]
     return []
 
 
@@ -6168,6 +6271,87 @@ def child_path_bindirs(*, hc, ghc_pkg, timeout_prog, hsc2hs, unlit,
     ordered = (ar_prog, hc, ghc_pkg, timeout_prog, hsc2hs, unlit,
                runghc)
     return [str(Path(p).parent) for p in ordered if p]
+
+
+# Note [w303 helper-tool PATH and locale parity]
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# Upstream Hadrian/test.mk runs inherit a full developer PATH plus an
+# ambient UTF-8 locale, so tests spawning bare helpers (``cat`` in
+# T1780, ``head -n 1`` in T4889, ``sleep`` in T8343, ``sleep 1 |`` as
+# hReady002's cmd_prefix, ``sh``-spawned self-runs in
+# hWaitForInput-accurate-stdin) resolve them, and a ``sleep`` holding
+# a stdin pipe open keeps semantics the test names.  The pixel lanes
+# instead export nix-only PATHs (remote bootstrap pins single-nix-tool
+# bindirs), so the driver child env froze a PATH with no helper
+# directory at all: spawn failed (exit 1) or the prefix pipe closed
+# early (EOF where "no data yet" was expected).  ``helper_tool_bindirs``
+# therefore resolves each helper through the ambient PATH, then the
+# Nix tool dirs (whose subpath the jar runtime sandbox permits
+# executing, unlike ``/bin``), and ``child_path_string`` appends the
+# system dirs last so helpers resolve even on an empty ambient PATH
+# while pinned tool bindirs still lead.  ``pin_utf8_locale`` fills
+# C.UTF-8 only when the caller set neither LANG nor LC_ALL; an
+# explicit locale is never overridden.  No test, golden, or expected
+# output is altered: this only restores the environment upstream
+# assumes.
+HELPER_TOOL_NAMES = ("cat", "head", "sleep")
+SYSTEM_PATH_DIRS = ("/usr/bin", "/bin")
+
+
+def helper_tool_bindirs(env=None):
+    """Ordered bindirs resolving ``cat``/``head``/``sleep``, else ``[]``.
+
+    Probes the ``PATH`` in ``env`` (default ``os.environ``), then
+    ``_NIX_TOOL_DIRS``, per helper in :data:`HELPER_TOOL_NAMES` order;
+    each bindir appears once, at its first resolution.
+    """
+    env = os.environ if env is None else env
+    search = [d for d in str(env.get("PATH", "")).split(os.pathsep) if d]
+    seen_dirs = set(search)
+    for extra in _NIX_TOOL_DIRS:
+        if extra not in seen_dirs:
+            seen_dirs.add(extra)
+            search.append(extra)
+    out, seen = [], set()
+    for name in HELPER_TOOL_NAMES:
+        for directory in search:
+            if _executable(os.path.join(directory, name)):
+                if directory not in seen:
+                    seen.add(directory)
+                    out.append(directory)
+                break
+    return out
+
+
+def child_path_string(tool_dirs, helper_dirs, ambient_path,
+                      system_dirs=SYSTEM_PATH_DIRS):
+    """Assemble the driver child ``PATH``: tools, helpers, ambient, system.
+
+    Empty entries drop out; first occurrence wins so pinned tool
+    bindirs keep their historical lead over every later source.
+    """
+    ordered = (list(tool_dirs) + list(helper_dirs)
+               + str(ambient_path or "").split(os.pathsep)
+               + list(system_dirs))
+    seen, out = set(), []
+    for entry in ordered:
+        if entry and entry not in seen:
+            seen.add(entry)
+            out.append(entry)
+    return os.pathsep.join(out)
+
+
+def pin_utf8_locale(env):
+    """Pin ``LANG``/``LC_ALL`` to C.UTF-8 iff the caller set neither.
+
+    Returns True when pinned; an explicit value in either key is
+    the caller's choice and is preserved verbatim (False).
+    """
+    if env.get("LC_ALL") or env.get("LANG"):
+        return False
+    env["LANG"] = "C.UTF-8"
+    env["LC_ALL"] = "C.UTF-8"
+    return True
 
 
 def maybe_warn_test_cc_gap(test_cc):
@@ -8524,12 +8708,13 @@ def main(argv=None) -> int:
     path_dirs = child_path_bindirs(
         hc=args.hc, ghc_pkg=ghc_pkg, timeout_prog=timeout_prog,
         hsc2hs=hsc2hs, unlit=unlit, runghc=runghc, ar_prog=ar_prog)
-    seen, prepend = set(), []
-    for d in path_dirs + env.get("PATH", "").split(os.pathsep):
-        if d and d not in seen:
-            seen.add(d)
-            prepend.append(d)
-    env["PATH"] = os.pathsep.join(prepend)
+    # See Note [w303 helper-tool PATH and locale parity]: helper
+    # bindirs follow the pinned tool bindirs so bare ``cat``/``head``/
+    # ``sleep`` resolve even on nix-only lane PATHs, and an unset
+    # locale pins C.UTF-8 instead of leaving encoding ambient.
+    env["PATH"] = child_path_string(
+        path_dirs, helper_tool_bindirs(env), env.get("PATH", ""))
+    pin_utf8_locale(env)
     # See Note [Serial ghc-config pre-warm for makefile tests]: a
     # fresh staged top always lacks the on-demand ghc-config binary
     # and config mk, which parallel makefile tests would otherwise
@@ -8585,7 +8770,12 @@ def main(argv=None) -> int:
     worker = None
     try:
         worker, env = maybe_start_resident_worker(args, env)
+        # See Note [w303 stdin parity]: the driver reads no stdin of
+        # its own (per-test input rides files/pipes inside testlib),
+        # so pin DEVNULL -- deterministic EOF -- instead of inheriting
+        # whatever the coordinator's stdin happens to be.
         proc = subprocess.run(build_driver_launch_argv(argv), env=env,
+                              stdin=subprocess.DEVNULL,
                               check=False, preexec_fn=_driver_preexec_fn())
     finally:
         if worker is not None:

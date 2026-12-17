@@ -215,28 +215,32 @@ prePass = go (defaultPrePass [])
       | Just (req, _) <- classifyCompletion args =
           Right acc {ppCompletion = Just req, ppArgs = reverse (ppArgs acc)}
     go acc ("--version" : rest) = go acc {ppVersion = True} rest
-    go acc ("-j" : next : rest)
-      | all isDigit next = go acc rest
-      | otherwise = go acc {ppArgs = next : ppArgs acc} rest
-    go acc ("--jobs" : next : rest)
-      | all isDigit next = go acc rest
-      | otherwise = go acc {ppArgs = next : ppArgs acc} rest
-    go acc ("-jsem" : _ : rest) = go acc rest
+    -- See Note [W310 Jobs And Working-Dir Flags]: @-j@\/@--jobs@ are
+    -- owned by 'parseCliFlags' (strict counts, bare default) and pass
+    -- through here untouched; @-jsem@ is driver-local and requires a
+    -- plain (non-flag-like, non-empty) name operand.
+    go acc ("-jsem" : name : rest)
+      | null name || ("-" `isPrefixOf` name && name /= "-") =
+          Left "-jsem requires a name argument"
+      | otherwise = go acc rest
+    go acc ("-jsem" : []) = Left "-jsem requires a name argument"
     go acc (arg : rest)
       | "--help=" `isPrefixOf` arg =
           go acc {ppHelp = True, ppHelpTopic = Just (drop (length "--help=") arg)} rest
       | "--jstg-out=" `isPrefixOf` arg =
           go acc {ppArgs = ("--mstg-out=" ++ drop (length "--jstg-out=") arg) : ppArgs acc} rest
       | "--entry=" `isPrefixOf` arg =
-          go acc {ppEntry = drop (length "--entry=") arg} rest
-      | "-j" `isPrefixOf` arg && length arg > 2 && all isDigit (drop 2 arg) = go acc rest
-      | "--jobs=" `isPrefixOf` arg = go acc rest
-      | "-jsem=" `isPrefixOf` arg = go acc rest
+          case drop (length "--entry=") arg of
+            [] -> Left "--entry requires a binder name argument"
+            val -> go acc {ppEntry = val} rest
+      | "-jsem=" `isPrefixOf` arg =
+          case drop (length "-jsem=") arg of
+            [] -> Left "-jsem requires a name argument"
+            _ -> go acc rest
       | arg == "--jstg-out" = Left "--jstg-out requires a directory argument"
       | arg == "--entry" = Left "--entry requires a binder name argument"
       | arg == "-jsem" = Left "-jsem requires a name argument"
       | otherwise = go acc {ppArgs = arg : ppArgs acc} rest
-    isDigit c = c >= '0' && c <= '9'
 
 -- ------------------------------------------------------------ one-shot
 
@@ -397,6 +401,17 @@ overrideLanguage (Just LangC) = Left "input language c is not supported in this 
 overrideLanguage (Just LangClass) = Left "input language class is not supported in this slice (want hs|lhs|mstg|bmstg|jstg)"
 overrideLanguage (Just LangJar) = Left "input language jar is not supported in this slice (want hs|lhs|mstg|bmstg|jstg)"
 overrideLanguage (Just LangJava) = Left "input language java is not supported in this slice (want hs|lhs|mstg|bmstg|jstg)"
+
+-- | Effective working directory: @-working-dir@ (resolved against
+-- the invoking directory when relative) replaces the client cwd
+-- for settings, query, and compile path resolution.
+-- See Note [W310 Jobs And Working-Dir Flags].
+resolveWorkingDir :: FilePath -> CliFlags -> FilePath
+resolveWorkingDir cwd flags = case flagWorkingDir flags of
+  Nothing -> cwd
+  Just dir
+    | isAbsolute dir -> dir
+    | otherwise -> cwd </> dir
 
 -- | Resolve one input path against the client working directory.
 resolveInputPath :: FilePath -> FilePath -> FilePath
@@ -721,7 +736,7 @@ runCompile target cwd argv stdinBs = do
           | flagInfo flags ->
               return (OneShot 0 (strBytes (infoText target)) BS.empty)
           | flagPrintLibdir flags -> do
-              topResult <- resolveTopDir exePath cwd (flagGhcSettings flags)
+              topResult <- resolveTopDir exePath (resolveWorkingDir cwd flags) (flagGhcSettings flags)
               case topResult of
                 Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
                 Right top ->
@@ -729,7 +744,7 @@ runCompile target cwd argv stdinBs = do
           | flagNumericVersion flags ->
               return (OneShot 0 (strBytes (driverNumericVersion ++ "\n")) BS.empty)
           | flagShowIface flags /= Nothing || flagAbiHash flags -> do
-              query <- queryShot cwd flags
+              query <- queryShot (resolveWorkingDir cwd flags) flags
               case query of
                 Just shot -> return shot
                 Nothing -> return (failShot 1 "error: internal: query flags accepted but unhandled\n")
@@ -743,10 +758,10 @@ runCompile target cwd argv stdinBs = do
           | Just mismatch <- backendMismatch target flags ->
               return (failShot 1 ("error: " ++ mismatch ++ "\n"))
           | otherwise -> do
-              settingsCheck <- resolveTopDir exePath cwd (flagGhcSettings flags)
+              settingsCheck <- resolveTopDir exePath (resolveWorkingDir cwd flags) (flagGhcSettings flags)
               case settingsCheck of
                 Left err -> return (failShot 1 ("error: " ++ err ++ "\n"))
-                Right _ -> compileAndLink target cwd pp flags stdinBs
+                Right _ -> compileAndLink target (resolveWorkingDir cwd flags) pp flags stdinBs
   where
     exitInt ExitSuccess = 0
     exitInt (ExitFailure n) = n

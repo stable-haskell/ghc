@@ -78,13 +78,43 @@ import qualified Data.Set as Set
 -- | Build the graph, partition it, and layer the condensation in one
 -- total pass. The triple covers every input node exactly once when
 -- 'layersValid' holds over it.
+--
+-- A 'FilePath' claimed by two pairs is one node, not two: the last
+-- pair for a path wins (matching the 'Map.fromList' resolution
+-- 'buildGraph' already applies to its name table), and earlier pairs
+-- for the same path are dropped before partitioning, so the node
+-- list, SCCs and layers all cover each distinct path exactly once.
+-- See Note [W311 Duplicate Path Partition].
 partitionUnits
   :: [(FilePath, CorpusModule)] -> (ModuleGraph, [[FilePath]], [[[FilePath]]])
 partitionUnits pairs = (graph, sccs, layers)
   where
-    graph = buildGraph pairs
+    graph = buildGraph (dedupLastByPath pairs)
     sccs = moduleSccs graph
     layers = sccLayers graph
+
+-- | Drop every pair whose path is claimed again by a later pair,
+-- preserving the order of the survivors (identity on duplicate-free
+-- input). See Note [W311 Duplicate Path Partition].
+dedupLastByPath :: [(FilePath, CorpusModule)] -> [(FilePath, CorpusModule)]
+dedupLastByPath pairs = go Set.empty (reverse pairs) []
+  where
+    go _ [] acc = acc
+    go seen ((fp, cm) : rest) acc
+      | fp `Set.member` seen = go seen rest acc
+      | otherwise = go (Set.insert fp seen) rest ((fp, cm) : acc)
+
+-- Note [W311 Duplicate Path Partition]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- 'buildGraph' keeps a duplicated input path twice in its node list
+-- (its name table silently keeps the last pair while its edge lists
+-- aggregate both), so 'partitionUnits' over a duplicated path yielded
+-- a partition covering that node twice: 'layerIndexOf' refused the
+-- layers with 'Nothing' and the covers-exactly-once contract in the
+-- 'partitionUnits' doc was false. Collapsing duplicate paths to
+-- their last pair before building the graph restores the contract on
+-- every input; duplicate-free inputs are byte-identical to before.
+-- See Note [W311 Duplicate Path Partition].
 
 -- | Index every layered file to its layer number in one strict pass.
 -- 'Nothing' refuses a file claimed by two layers. See Note [B3 DeclScc Perf].

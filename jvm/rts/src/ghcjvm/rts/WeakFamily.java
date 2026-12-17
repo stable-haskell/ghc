@@ -65,11 +65,19 @@ public final class WeakFamily {
     }
   }
 
-  /** Drop every registration (shutdown sweep). */
+  /**
+   * Drop every registration (shutdown sweep) and reset the drain state:
+   * after a clear, {@link #beginDrain} must succeed again for fibers
+   * registered afterwards (W308: a clear issued mid-drain otherwise left
+   * {@code draining} set forever, so the live drain's {@code endDrain}
+   * was the only recovery and a clear-then-reuse family could never
+   * drain again).
+   */
   synchronized void clear() {
     pending.clear();
     pendingIds.clear();
     parkedThisDrain.clear();
+    draining = false;
   }
 
   /** Mark one fiber parked for the rest of the live drain (see field). */

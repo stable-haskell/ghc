@@ -144,14 +144,23 @@ epochUnbound :: B.ByteString
 epochUnbound = B.empty
 
 -- | Build an index from pinned rows. The version stamp is always
--- 'pkgCasVersion'; duplicate keys resolve last-wins so the build is
--- deterministic for any input order. Row-built indexes carry no epoch:
+-- 'pkgCasVersion'; duplicate keys resolve to the lexicographically
+-- smallest @(recIdx, H_sem, H_mstg)@ entry, so the build is a pure
+-- function of the row set for any input order (a last-wins build
+-- would silently shadow an earlier row by list accident, the exact
+-- shadowing the loader refuses). Row-built indexes carry no epoch:
 -- pin one with a live-pack snapshot before relying on epoch agreement.
 indexPkgCasEntries
   :: [(String, String, String, Word8, PkgCasEntry)] -> PkgCasIndex
 indexPkgCasEntries rows =
-  PkgCasIndex pkgCasVersion (Map.fromList (map toPair rows)) epochUnbound
+  PkgCasIndex pkgCasVersion (Map.fromListWith winsMin (map toPair rows)) epochUnbound
   where
+    -- 'Map.fromListWith' folds each row into the accumulated entry;
+    -- keeping the smaller entry on collision makes the result
+    -- independent of row order (min is commutative and idempotent).
+    winsMin newEntry oldEntry =
+      if entryKey newEntry <= entryKey oldEntry then newEntry else oldEntry
+    entryKey e = (peRecIdx e, peHSem e, peHMstg e)
     toPair (pkg, modName, occ, ns, entry) =
       ((pkg, modName, occ, ns), entry)
 

@@ -190,15 +190,18 @@ public final class VecArithOps {
     VecCarrier.Kind kind = xc.kind();
     long[] out = new long[kind.lanes];
     if (kind.isFloat) {
+      // Raw sign-bit flip, never Java unary minus: negation is exact for
+      // every non-NaN lane either way, but the JLS permits arithmetic to
+      // canonicalize NaN payloads, while GHC's LLVM fneg is a pure sign
+      // flip. XOR keeps signaling/quiet NaN payloads and signed zeros
+      // bit-exact on every JVM (W305).
       if (kind.elemBits == 32) {
         for (int i = 0; i < out.length; i++) {
-          float r = -Float.intBitsToFloat((int) xc.lane(i));
-          out[i] = Float.floatToRawIntBits(r) & 0xFFFF_FFFFL;
+          out[i] = (xc.lane(i) ^ 0x8000_0000L) & 0xFFFF_FFFFL;
         }
       } else {
         for (int i = 0; i < out.length; i++) {
-          double r = -Double.longBitsToDouble(xc.lane(i));
-          out[i] = Double.doubleToRawLongBits(r);
+          out[i] = xc.lane(i) ^ 0x8000_0000_0000_0000L;
         }
       }
     } else {

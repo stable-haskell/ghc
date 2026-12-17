@@ -23,6 +23,9 @@ public final class KeepAlive extends Code {
 
   /** Install the root before the existing application path can suspend. */
   public static int apply(Fiber f, Object kept, Object action) {
+    if (f == null) {
+      throw new IllegalStateException("REFUSED: keepAlive with null Fiber");
+    }
     if (!f.reserve(0, 2)) {
       return f.reserveFailed();
     }

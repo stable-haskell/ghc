@@ -19,6 +19,19 @@ package ghcjvm.rts;
  *   ({@code IllegalStateException} with a {@code REFUSED} prefix naming the
  *   offending argument, mirroring the sibling Ops foreign-row faults); values
  *   are never truncated to fit.</li>
+ *   <li>{@code sig} must additionally be a valid signo on this host
+ *   ({@code 1..nsig()-1}: 1..31 on Darwin, 1..64 on Linux, the {@link
+ *   SignalHandlerStore} bound the delegate itself enforces). Signal 0 (the
+ *   existence probe, never installable), negative signi, and signi at or
+ *   above the bound refuse loudly here naming {@code sig}, instead of
+ *   crossing to the delegate. The non-catchable signals {@code SIGKILL}
+ *   (9) and {@code SIGSTOP} (17 on Darwin, 19 on Linux) likewise refuse
+ *   loudly naming {@code sig}: no disposition (handler, ignore, or
+ *   default) can be installed for them, so delegating would only surface
+ *   the kernel's {@code EINVAL} as a misleading {@code STG_SIG_ERR}. The
+ *   terminal default-reset of such a signal goes through {@link
+ *   SignalTerminal} to {@link PosixSignalOps#install} directly, never
+ *   through this facade, and is unaffected.</li>
  *   <li>The mask must be the Haskell NULL address: an actual {@link Addr} in
  *   the PURE domain with token 0. Java null, non-{@code Addr} objects,
  *   native-domain, static-domain, nonzero, or other-token {@code Addr}s all
@@ -121,6 +134,28 @@ public final class SignalInstallOps {
           "REFUSED: SignalInstallOps installNullMask spi "
               + spi
               + " outside signed 32-bit C-int range; refusing to narrow");
+    }
+    // Valid-signo bound (the SignalHandlerStore nsig the delegate enforces):
+    // 1..31 on Darwin (nsig 32), 1..64 on Linux (nsig 65). Signal 0 is the
+    // existence probe and is never installable.
+    int bound = SignalHandlerStore.nsig();
+    if (sig < 1 || sig >= bound) {
+      throw new IllegalStateException(
+          "REFUSED: SignalInstallOps installNullMask sig "
+              + sig
+              + " outside valid signo range 1.."
+              + (bound - 1)
+              + "; refusing to install");
+    }
+    // Non-catchable signals: SIGKILL (9) on both profiles, SIGSTOP (17 on
+    // Darwin where nsig is 32, 19 on Linux). No disposition can be installed
+    // for either, so refuse here instead of delegating to a kernel EINVAL.
+    int sigStop = bound == 32 ? 17 : 19;
+    if (sig == 9 || sig == sigStop) {
+      throw new IllegalStateException(
+          "REFUSED: SignalInstallOps installNullMask sig "
+              + sig
+              + " is non-catchable (SIGKILL/SIGSTOP); refusing to install any disposition");
     }
     if (!(mask instanceof Addr addr)) {
       throw new IllegalStateException(

@@ -151,6 +151,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from build_testsuite_closure import (BACKEND_DRIVERS, CLOSURE_SPECS,
                                      FRONTEND_STAMP_NAME,
                                      EXE_ACCEPTED_JSTG_VERSIONS,
+                                     deferred_closure_offenders,
                                      ensure_testsuite_closure,
                                      exact_unit_map,
                                      frontend_stamp_matches, require_exe_ghc,
@@ -2040,6 +2041,15 @@ def main() -> int:
         "GHC_JVM_VERIFY_LOADER", "") == "1"
     production_boot_jar = resolve_production_boot_jar(args.production_boot_jar)
 
+    # Note [w303 deferred closure identities]: a ghc-9.14 compiler
+    # spec or a Stats/RTS.Flags spec must refuse here, fail closed,
+    # rather than materialize a document the production lowerer
+    # refuses downstream (generated CPP includes / RTS ccalls).
+    _deferred = deferred_closure_offenders()
+    if _deferred:
+        print("closure-archive: deferred closure specs refused (w303): "
+              f"{[s[3] for s in _deferred]}", file=sys.stderr)
+        return 2
     build_dir = Path(args.build_dir) if args.build_dir else (ROOT / ".build")
     try:
         exe_path = Path(args.exe_ghc) if args.exe_ghc else resolve_exe_ghc()

@@ -224,15 +224,37 @@ public final class PosixSigsetOps {
   }
 
   /**
+   * Signo gate shared by {@code sigdelset}/{@code sigismember}: the
+   * long lane must name a valid signal ({@code 1..nsig()-1}, the
+   * {@link SignalHandlerStore#nsig()} bound {@link PosixSignalOps}
+   * enforces) before any narrowing or downcall, else REFUSED with
+   * bytes and errno untouched. A bare {@code (int)} cast would
+   * silently truncate lanes outside int32 onto a different signal,
+   * and libc cannot be the gate: glibc returns EINVAL, but Darwin
+   * libc reads alias bits for signo 0 and signo 32. Package-private
+   * check seam.
+   */
+  static int checkedSigno(long signo) {
+    int bound = SignalHandlerStore.nsig();
+    if (signo < 1L || signo >= bound) {
+      throw new IllegalStateException(
+          "REFUSED: PosixSigsetOps signo " + signo + " outside 1.." + (bound - 1)
+              + "; refusing to narrow or downcall");
+    }
+    return (int) signo;
+  }
+
+  /**
    * {@code sigdelset}: {@code int sigdelset(sigset_t *set, int signo)}.
    * Removes {@code signo} through libc. JSTG {@code capi unsafe
-   * (set,signo,void#)->int32}. EINVAL surfaces from C on a bad signal
-   * number.
+   * (set,signo,void#)->int32}. An invalid signo refuses before any
+   * downcall (see {@link #checkedSigno(long)}).
    */
   public static int sigdelset(Addr set, long signo) {
+    int isigno = checkedSigno(signo);
     MemorySegment buf = sliceOfOutput(set, sigsetBytes(), "sigdelset", "set");
     MemorySegment state = ERRNO_STATE.get();
-    int rc = invokeSigdelset(state, buf, (int) signo);
+    int rc = invokeSigdelset(state, buf, isigno);
     if (rc == -1) {
       DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
     }
@@ -242,14 +264,17 @@ public final class PosixSigsetOps {
   /**
    * {@code sigismember}: {@code int sigismember(const sigset_t *set,
    * int signo)}. Returns 1 when {@code signo} is in the set, 0 when
-   * it is not (through libc), -1 with errno published on a bad
-   * signal number. JSTG {@code capi unsafe (set,signo,void#)->int32}.
-   * The set is a const input: read-only storage stays legal.
+   * it is not (through libc), -1 with errno published on a libc-side
+   * failure. JSTG {@code capi unsafe (set,signo,void#)->int32}.
+   * The set is a const input: read-only storage stays legal. An
+   * invalid signo refuses before any downcall (see
+   * {@link #checkedSigno(long)}).
    */
   public static int sigismember(Addr set, long signo) {
+    int isigno = checkedSigno(signo);
     MemorySegment buf = sliceOfConst(set, sigsetBytes(), "sigismember", "set");
     MemorySegment state = ERRNO_STATE.get();
-    int rc = invokeSigismember(state, buf, (int) signo);
+    int rc = invokeSigismember(state, buf, isigno);
     if (rc == -1) {
       DeviceErrno.set(state.get(ValueLayout.JAVA_INT, ERRNO_OFF));
     }

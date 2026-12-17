@@ -5301,11 +5301,14 @@ public final class MallocOps {
     if (baseOffset < 0L || len < 0L) {
       throw coldMemchrNegative(baseOffset, len);
     }
-    if (len == 0L) {
-      return -1L;
-    }
+    // W306: the documented null-owner refusal precedes the len==0
+    // shortcut, so an empty scan over no owner fails closed instead of
+    // answering -1 as if a valid empty span had been scanned.
     if (owner == null) {
       throw new IllegalStateException("REFUSED: memchrOffset with null owner");
+    }
+    if (len == 0L) {
+      return -1L;
     }
     int needle = needleByte & 0xFF;
     if (owner instanceof ByteArray ba) {
@@ -6537,12 +6540,22 @@ public final class MallocOps {
         throw new IllegalStateException("REFUSED: CString NATIVE offset out of span: " + off);
       }
       java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+      boolean terminated = false;
       while (off < max) {
         byte b = ns.getByte(off++);
         if (b == 0) {
+          terminated = true;
           break;
         }
         out.write(b);
+      }
+      // W306: a NATIVE span has no virtual terminator (only STATIC
+      // payloads do, above): reaching the segment end without an in-span
+      // NUL is an unterminated C string, refused exactly like
+      // CStringOps native scans instead of silently returning the whole
+      // remaining span as the string.
+      if (!terminated) {
+        throw new IllegalStateException("REFUSED: CString NATIVE span has no in-span NUL");
       }
       return out.toString(java.nio.charset.StandardCharsets.UTF_8);
     }

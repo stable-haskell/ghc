@@ -3524,8 +3524,12 @@ public final class ApplyBootstrap {
     if (unforced != null) {
       noteThunkVoid(st, unforced);
     }
-    if (shapeTarget instanceof Pap
-        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+    // W305: never cache a shape whose apply faulted (e.g. a malformed Pap
+    // refused by Apply): a cached direct-entry guard would bypass that
+    // refusal on every later hit (See Note [W305 Malformed Pap Saturation
+    // Guard] in Apply).
+    if (result != Abi.FAULT && (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION))) {
       noteShape(st, shapeTarget, target instanceof Thunk, "testVoid", MT_FALLBACK_VOID_TEST,
           "fastVoid", MT_FALLBACK_VOID_FAST, "directVoid", MT_FALLBACK_VOID_DIRECT, "applyVoid",
           MT_FALLBACK_VOID_APPLY);
@@ -3544,8 +3548,12 @@ public final class ApplyBootstrap {
     if (unforced != null) {
       noteThunkRef(st, unforced);
     }
-    if (shapeTarget instanceof Pap
-        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+    // W305: never cache a shape whose apply faulted (e.g. a malformed Pap
+    // refused by Apply): a cached direct-entry guard would bypass that
+    // refusal on every later hit (See Note [W305 Malformed Pap Saturation
+    // Guard] in Apply).
+    if (result != Abi.FAULT && (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION))) {
       noteShape(st, shapeTarget, target instanceof Thunk, "testRef", MT_FALLBACK_REF_TEST,
           "fastRef", MT_FALLBACK_REF_FAST, "directRef", MT_FALLBACK_REF_DIRECT, "apply1R",
           MT_FALLBACK_REF_APPLY);
@@ -3564,8 +3572,12 @@ public final class ApplyBootstrap {
     if (unforced != null) {
       noteThunkWord(st, unforced);
     }
-    if (shapeTarget instanceof Pap
-        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+    // W305: never cache a shape whose apply faulted (e.g. a malformed Pap
+    // refused by Apply): a cached direct-entry guard would bypass that
+    // refusal on every later hit (See Note [W305 Malformed Pap Saturation
+    // Guard] in Apply).
+    if (result != Abi.FAULT && (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION))) {
       noteShape(st, shapeTarget, target instanceof Thunk, "testWord", MT_FALLBACK_WORD_TEST,
           "fastWord", MT_FALLBACK_WORD_FAST, "directWord", MT_FALLBACK_WORD_DIRECT, "apply1W",
           MT_FALLBACK_WORD_APPLY);
@@ -3577,8 +3589,12 @@ public final class ApplyBootstrap {
       throws Throwable {
     Object shapeTarget = shapeTargetFor(f, target, 0, 5);
     int result = Apply.apply2RR(f, target, a0, a1);
-    if (shapeTarget instanceof Pap
-        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+    // W305: never cache a shape whose apply faulted (e.g. a malformed Pap
+    // refused by Apply): a cached direct-entry guard would bypass that
+    // refusal on every later hit (See Note [W305 Malformed Pap Saturation
+    // Guard] in Apply).
+    if (result != Abi.FAULT && (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION))) {
       noteShape(st, shapeTarget, target instanceof Thunk, "testRR", MT_FALLBACK_RR_TEST, "fastRR",
           MT_FALLBACK_RR_FAST, "directRR", MT_FALLBACK_RR_DIRECT, "apply2RR",
           MT_FALLBACK_RR_APPLY);
@@ -3590,8 +3606,12 @@ public final class ApplyBootstrap {
       throws Throwable {
     Object shapeTarget = shapeTargetFor(f, target, 1, 4);
     int result = Apply.apply2RW(f, target, a0, a1);
-    if (shapeTarget instanceof Pap
-        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+    // W305: never cache a shape whose apply faulted (e.g. a malformed Pap
+    // refused by Apply): a cached direct-entry guard would bypass that
+    // refusal on every later hit (See Note [W305 Malformed Pap Saturation
+    // Guard] in Apply).
+    if (result != Abi.FAULT && (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION))) {
       noteShape(st, shapeTarget, target instanceof Thunk, "testRW", MT_FALLBACK_RW_TEST, "fastRW",
           MT_FALLBACK_RW_FAST, "directRW", MT_FALLBACK_RW_DIRECT, "apply2RW",
           MT_FALLBACK_RW_APPLY);
@@ -3603,8 +3623,12 @@ public final class ApplyBootstrap {
       throws Throwable {
     Object shapeTarget = shapeTargetFor(f, target, 1, 4);
     int result = Apply.apply2WR(f, target, a0, a1);
-    if (shapeTarget instanceof Pap
-        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+    // W305: never cache a shape whose apply faulted (e.g. a malformed Pap
+    // refused by Apply): a cached direct-entry guard would bypass that
+    // refusal on every later hit (See Note [W305 Malformed Pap Saturation
+    // Guard] in Apply).
+    if (result != Abi.FAULT && (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION))) {
       noteShape(st, shapeTarget, target instanceof Thunk, "testWR", MT_FALLBACK_WR_TEST, "fastWR",
           MT_FALLBACK_WR_FAST, "directWR", MT_FALLBACK_WR_DIRECT, "apply2WR",
           MT_FALLBACK_WR_APPLY);
@@ -3616,8 +3640,12 @@ public final class ApplyBootstrap {
       throws Throwable {
     Object shapeTarget = shapeTargetFor(f, target, 2, 3);
     int result = Apply.apply2WW(f, target, a0, a1);
-    if (shapeTarget instanceof Pap
-        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+    // W305: never cache a shape whose apply faulted (e.g. a malformed Pap
+    // refused by Apply): a cached direct-entry guard would bypass that
+    // refusal on every later hit (See Note [W305 Malformed Pap Saturation
+    // Guard] in Apply).
+    if (result != Abi.FAULT && (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION))) {
       noteShape(st, shapeTarget, target instanceof Thunk, "testWW", MT_FALLBACK_WW_TEST, "fastWW",
           MT_FALLBACK_WW_FAST, "directWW", MT_FALLBACK_WW_DIRECT, "apply2WW",
           MT_FALLBACK_WW_APPLY);
@@ -3629,8 +3657,12 @@ public final class ApplyBootstrap {
       throws Throwable {
     Object shapeTarget = shapeTargetFor(f, target, 0, 4);
     int result = Apply.applyRefVoid(f, target, arg);
-    if (shapeTarget instanceof Pap
-        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+    // W305: never cache a shape whose apply faulted (e.g. a malformed Pap
+    // refused by Apply): a cached direct-entry guard would bypass that
+    // refusal on every later hit (See Note [W305 Malformed Pap Saturation
+    // Guard] in Apply).
+    if (result != Abi.FAULT && (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION))) {
       noteShape(st, shapeTarget, target instanceof Thunk, "testRV", MT_FALLBACK_RV_TEST, "fastRV",
           MT_FALLBACK_RV_FAST, "directRV", MT_FALLBACK_RV_DIRECT, "applyRefVoid",
           MT_FALLBACK_RV_APPLY);
@@ -3642,8 +3674,12 @@ public final class ApplyBootstrap {
       throws Throwable {
     Object shapeTarget = shapeTargetFor(f, target, 1, 3);
     int result = Apply.applyWordVoid(f, target, arg);
-    if (shapeTarget instanceof Pap
-        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION)) {
+    // W305: never cache a shape whose apply faulted (e.g. a malformed Pap
+    // refused by Apply): a cached direct-entry guard would bypass that
+    // refusal on every later hit (See Note [W305 Malformed Pap Saturation
+    // Guard] in Apply).
+    if (result != Abi.FAULT && (shapeTarget instanceof Pap
+        || (shapeTarget instanceof Info info && info.kind == Abi.FUNCTION))) {
       noteShape(st, shapeTarget, target instanceof Thunk, "testWV", MT_FALLBACK_WV_TEST, "fastWV",
           MT_FALLBACK_WV_FAST, "directWV", MT_FALLBACK_WV_DIRECT, "applyWordVoid",
           MT_FALLBACK_WV_APPLY);

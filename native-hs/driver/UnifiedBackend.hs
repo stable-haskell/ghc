@@ -115,10 +115,11 @@ parseBackendFlag flag = case flag of
 selectBackend :: [String] -> Either String UnifiedBackend
 selectBackend args = go args Nothing
   where
+    -- Scanning stops at the @--@ end-of-options marker: tokens after
+    -- it are operands, never backend flags.
     go :: [String] -> Maybe UnifiedBackend -> Either String UnifiedBackend
-    go [] chosen = Right (case chosen of
-      Nothing -> defaultBackend
-      Just backend -> backend)
+    go [] chosen = finish chosen
+    go ("--" : _rest) chosen = finish chosen
     go (token : rest) chosen = case parseBackendFlag token of
       Nothing -> go rest chosen
       Just backend -> case chosen of
@@ -127,6 +128,10 @@ selectBackend args = go args Nothing
           | backend == first -> go rest chosen
           | otherwise ->
               Left ("conflicting backends: " ++ backendFlag first ++ " and " ++ backendFlag backend)
+    finish :: Maybe UnifiedBackend -> Either String UnifiedBackend
+    finish chosen = Right (case chosen of
+      Nothing -> defaultBackend
+      Just backend -> backend)
 
 -- | Backend target descriptor: the emission contract one leg of the
 -- single binary serves. Driver entrypoints ('UnifiedCli',
@@ -210,6 +215,7 @@ explicitBackendOf args = go args Nothing
   where
     go :: [String] -> Maybe UnifiedBackend -> Maybe UnifiedBackend
     go [] chosen = chosen
+    go ("--" : _rest) chosen = chosen
     go (token : rest) chosen = case parseBackendFlag token of
       Nothing -> go rest chosen
       Just backend -> case chosen of
@@ -230,6 +236,7 @@ hasNoCodeFlag = goFlag False
   where
     goFlag :: Bool -> [String] -> Bool
     goFlag found [] = found
+    goFlag found ("--" : _rest) = found
     goFlag found (token : rest) =
       let found' = found || token == "-fno-code"
       in found' `seq` goFlag found' rest
@@ -237,20 +244,26 @@ hasNoCodeFlag = goFlag False
 -- | Fail-closed capability validation for a resolved backend against
 -- the raw argv it was resolved from: @-fno-code@ (no code
 -- generation) contradicts an explicitly selected emission leg, which
--- answers 'Left' naming the no-code flag and the selected leg; every
--- other shape answers 'Right' with the backend unchanged. Resolve
--- through 'selectBackend' first: a backend conflict is reported
--- there, and the default leg beside @-fno-code@ stays an ordinary
--- no-code compilation (never a refusal). Total: no shape throws and
+-- answers 'Left' naming the no-code flag and the selected leg; a
+-- conflicting pair of backend spellings in argv, or an explicitly
+-- selected leg that disagrees with the resolved backend, likewise
+-- answers 'Left' naming both spellings (never a silent 'Right' for
+-- a foreign leg); every other shape answers 'Right' with the
+-- backend unchanged. The default leg beside @-fno-code@ stays an
+-- ordinary no-code compilation (never a refusal). Total: no shape throws and
 -- no refusal exits here.
 -- See Note [Unified driver end-to-end] in 'UnifiedCli'.
 validateBackendSelection :: UnifiedBackend -> [String] -> Either String UnifiedBackend
-validateBackendSelection backend args = case explicitBackendOf args of
-  Nothing -> Right backend
-  Just _selected
-    | hasNoCodeFlag args ->
-        Left ("conflicting options: -fno-code requests no code generation, but " ++ backendFlag backend ++ " selects the " ++ backendName backend ++ " emission leg; drop either flag")
-    | otherwise -> Right backend
+validateBackendSelection backend args = case selectBackend args of
+  Left conflict -> Left conflict
+  Right _resolved -> case explicitBackendOf args of
+    Nothing -> Right backend
+    Just selected
+      | selected /= backend ->
+          Left ("conflicting backends: " ++ backendFlag selected ++ " and " ++ backendFlag backend)
+      | hasNoCodeFlag args ->
+          Left ("conflicting options: -fno-code requests no code generation, but " ++ backendFlag backend ++ " selects the " ++ backendName backend ++ " emission leg; drop either flag")
+      | otherwise -> Right backend
 
 -- | The emission capability one leg serves: the object contract the
 -- leg produces in-process. Every leg additionally serves
@@ -342,6 +355,7 @@ checkDuplicateBackendFlags args = case spelled of
     spelled = goSpelled [] args
     goSpelled :: [String] -> [String] -> [String]
     goSpelled acc [] = acc
+    goSpelled acc ("--" : _rest) = acc
     goSpelled acc (token : rest) = case parseBackendFlag token of
       Nothing -> goSpelled acc rest
       Just backend

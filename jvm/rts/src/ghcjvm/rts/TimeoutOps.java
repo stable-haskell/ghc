@@ -242,7 +242,13 @@ public final class TimeoutOps {
           TimeoutEntry c = entries.get(i);
           if (c == e) {
             entries.remove(i);
-          } else if (c.deadlineNanos < min) {
+          } else if (!c.cancelled && !c.consumed && !c.fired && c.deadlineNanos < min) {
+            // Note [Dead entries never bound the minimum]: a settled entry
+            // (cancelled/consumed/fired) can still be listed when its flag
+            // won a race against this scan (e.g. completeAndWrap marks
+            // consumed before its locked scrub). Letting its deadline bound
+            // nextDeadlineNanos makes hasDueFast/fireDue spin on a deadline
+            // nothing can ever fire.
             min = c.deadlineNanos;
           }
         }
@@ -253,9 +259,11 @@ public final class TimeoutOps {
     /**
      * B3 single-scan due selection (See Note [B3 ThrowTo-Stm Inline Budget]
      * in {@link Stm}): settle-plus-remove every due entry and recompute the
-     * minimum over the survivors in the same locked pass. Skipped
-     * (cancelled/consumed/fired) entries stay listed and still bound the
-     * minimum, exactly as the old remove-then-refresh sequence did.
+     * minimum over the survivors in the same locked pass. Settled
+     * (cancelled/consumed/fired) entries are pruned from the list and never
+     * bound the minimum (see Note [Dead entries never bound the minimum]
+     * in {@link #removeAndRefresh}); their settlement fields stay readable
+     * on the entry object for the completion/catch scrubs.
      * Caller holds {@link RtsLock#LOCK}.
      *
      * @return due entries in heap order, or null when none fired.
@@ -266,9 +274,7 @@ public final class TimeoutOps {
       for (int i = entries.size() - 1; i >= 0; i--) {
         TimeoutEntry e = entries.get(i);
         if (e.cancelled || e.consumed || e.fired) {
-          if (e.deadlineNanos < min) {
-            min = e.deadlineNanos;
-          }
+          entries.remove(i);
           continue;
         }
         if (e.deadlineNanos <= now) {
@@ -446,7 +452,8 @@ public final class TimeoutOps {
         TimeoutEntry c = q.entries.get(i);
         if (c == e) {
           q.entries.remove(i);
-        } else if (c.deadlineNanos < min) {
+        } else if (!c.cancelled && !c.consumed && !c.fired && c.deadlineNanos < min) {
+          // Dead entries never bound the minimum (Note in removeAndRefresh).
           min = c.deadlineNanos;
         }
       }

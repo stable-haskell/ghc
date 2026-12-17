@@ -148,6 +148,20 @@ maxPolicyChars = 4194304
 refusedAllowlistShape :: FilePath -> Bool
 refusedAllowlistShape path = path == "/" || ".." `elem` splitDirectories path
 
+-- | Characters a staged SBPL literal can carry without escaping:
+-- printable ASCII except quote and backslash (the pure renderer's
+-- conservative subset). Every staging gate shares this predicate so
+-- a path the renderer cannot represent refuses at staging instead
+-- of degrading the whole profile to the deny-only fallback (quote,
+-- backslash, non-ASCII) or interpolating a raw control character
+-- into a quoted literal (newline and friends are ASCII, so the
+-- renderer's own path check alone does not stop them).
+renderableStagePath :: FilePath -> Bool
+renderableStagePath path =
+  all isAscii path
+    && not (any isControl path)
+    && not (any (\c -> c == '"' || c == '\\') path)
+
 -- | Lexical shape shared by every staged sandbox path: non-empty,
 -- NUL/control-free, printable ASCII (the staged policy interpolates
 -- paths into quoted SBPL, so only the pure renderer's conservative
@@ -158,8 +172,7 @@ validStagePathShape :: FilePath -> Bool
 validStagePathShape path =
   not (null path)
     && not (any (== '\0') path)
-    && not (any isControl path)
-    && all isAscii path
+    && renderableStagePath path
     && length path <= maxPathChars
     && isAbsolute path
     && normalise path == path
@@ -297,6 +310,8 @@ stagePolicyEnv resources = do
 resolveExecTarget :: FilePath -> IO (Either String FilePath)
 resolveExecTarget exec
   | null exec || any (== '\0') exec = pure (Left "bound executable path is empty or contains NUL")
+  | not (renderableStagePath exec) =
+      pure (Left ("bound executable path contains characters that cannot be staged (control, non-ASCII, quote, or backslash): " ++ exec))
   | not (isAbsolute exec) || normalise exec /= exec =
       pure (Left ("bound executable path must be canonical and absolute: " ++ exec))
   | otherwise = do
@@ -337,7 +352,7 @@ canonicalStagePaths paths = do
   where
     canonicalOne path
       | not (validStagePathShape path) =
-          pure (Left ("stage path has a refused shape (empty, overlong, relative, root, trailing-separator, traversal, non-normal, or NUL/control/non-ASCII): " ++ path))
+          pure (Left ("stage path has a refused shape (empty, overlong, relative, root, trailing-separator, traversal, non-normal, or NUL/control/non-ASCII/quote/backslash): " ++ path))
       | otherwise = do
           seen <- try (getSymbolicLinkStatus path) :: IO (Either IOException FileStatus)
           case seen of
@@ -582,7 +597,11 @@ makePolicyDirPinned dir = mask_ $ do
 -- A missing or unresolvable read path refuses: no child reads
 -- through an unbound alias. Traversal ('..') and root ('/') spellings
 -- refuse as well, while alias tolerance for the original spelling is
--- preserved. See Note [W194-10 Stage Policy MHU Hardening].
+-- preserved. Spellings (and resolved targets) outside the renderable
+-- subset refuse too: staging them would silently degrade the whole
+-- profile to the deny-only fallback or interpolate a raw control
+-- character into a quoted SBPL literal.
+-- See Note [W194-10 Stage Policy MHU Hardening].
 resolveReadPaths :: [FilePath] -> IO (Either String [FilePath])
 resolveReadPaths paths = do
   results <- mapM resolveOne paths
@@ -590,6 +609,8 @@ resolveReadPaths paths = do
   where
     resolveOne path
       | null path || any (== '\0') path = pure (Left "stage read path is empty or contains NUL")
+      | not (renderableStagePath path) =
+          pure (Left ("stage read path contains characters that cannot be staged (control, non-ASCII, quote, or backslash): " ++ path))
       | length path > maxPathChars = pure (Left "stage read path exceeds 4096 characters")
       | not (isAbsolute path) = pure (Left ("stage read path must be absolute: " ++ path))
       | refusedAllowlistShape path =
@@ -610,6 +631,8 @@ resolveReadPaths paths = do
                   -- valid within the length bound); the original spelling
                   -- is granted only when it is itself lexically valid, so
                   -- a non-normal alias can never poison the render.
+                  | not (renderableStagePath actual) ->
+                      Left ("resolved stage read path contains characters that cannot be staged: " ++ actual)
                   | length actual > maxPathChars ->
                       Left "resolved stage read path exceeds 4096 characters"
                   | normalise path == path -> Right [path, actual]

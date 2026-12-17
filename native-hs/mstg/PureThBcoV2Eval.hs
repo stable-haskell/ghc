@@ -95,7 +95,7 @@ import BcoV2Ast (BcoV2Module (..), validateModule)
 import BcoV2Interp
 import PureThAst
 import PureThDerive (expandQuasiQuoter, expandQuasiPat, stringPrimLChecked)
-import PureThImpurityGate (ImpurityDiagnosis, GateResult (..), checkExp, checkEvalTrace)
+import PureThImpurityGate (ImpurityDiagnosis, GateResult (..), checkExp, checkEvalTrace, checkQuoterName)
 import PureThReify (isImmutableLit)
 import PureThParser (SpliceUnit (..))
 
@@ -316,12 +316,19 @@ rangeDepth r = case r of
   FromThenToR x y z -> 1 + max (expDepth x) (max (expDepth y) (expDepth z))
 
 -- | Clause depth on the evaluation spine (patterns are leaves).
+-- The @where@ group counts: expansion recurses into it
+-- ('expandClause' -> 'expandDec'), so omitting it let a deeply
+-- nested where-chain bypass 'ecMaxDepth' entirely and grow the
+-- expansion stack without bound.
 clauseDepth :: Clause -> Int
-clauseDepth (Clause _ b _) = 1 + bodyDepth b
+clauseDepth (Clause _ b ds) =
+  1 + max (bodyDepth b) (maxDepthsBy decDepth ds)
 
--- | Match depth on the evaluation spine (patterns are leaves).
+-- | Match depth on the evaluation spine (patterns are leaves);
+-- the @where@ group counts, as in 'clauseDepth'.
 matchDepth :: Match -> Int
-matchDepth (Match _ b _) = 1 + bodyDepth b
+matchDepth (Match _ b ds) =
+  1 + max (bodyDepth b) (maxDepthsBy decDepth ds)
 
 -- | Declaration depth on the evaluation spine: value and clause
 -- bodies plus class/instance members; anything else is a leaf.
@@ -936,7 +943,9 @@ expandChecked cfg e = case e of
     -- gate-clean; an impure body still fails closed, and blessed
     -- quoters keep expanding above.
     Left _ -> case checkExp (ecOccurrence cfg) (QuoteE QuoteExp raw) of
-      GateClean -> Right e
+      GateClean -> case checkQuoterName (ecOccurrence cfg) q of
+        GateClean -> Right e
+        GateRefused ds -> Left (renderSpliceError (GateRefusals ds))
       GateRefused ds -> Left (renderSpliceError (GateRefusals ds))
   _ -> Right e
 

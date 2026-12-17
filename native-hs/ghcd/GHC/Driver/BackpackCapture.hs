@@ -318,10 +318,29 @@ installNoAsmBkpHook = do
         T_LlvmOpt _ _ f -> pure f
         T_LlvmLlc _ _ f -> pure f
         T_LlvmMangle _ _ f -> pure f
-        T_LlvmAs _ _ _ _ f -> pure f
-        T_As _ _ _ _ f -> pure f
+        -- Note [Assembler stub object paths]
+        -- Upstream 'runGenericAsPhase' returns the object path
+        -- ('phaseOutputFilenameNew' @StopLn@ over the module
+        -- location), never its assembly input. The stubbed phase
+        -- must do the same when a location is present: the result
+        -- becomes the module's linkable object (and thus the
+        -- unit's linker options), so returning the @.s@ input
+        -- would plant assembly paths where the pinned graph
+        -- expects the location's @.o@ -- the same location path
+        -- the progress line prints for a concrete module and the
+        -- @HsigFile@ branch above returns for a signature. With
+        -- no location there is no checked object path to return,
+        -- so the input rides unchanged, exactly as before. No
+        -- file is created either way: capture, not assembly, is
+        -- this door's product.
+        T_LlvmAs _ _ asEnv mLoc f -> pure (objPathOf asEnv mLoc f)
+        T_As _ _ asEnv mLoc f -> pure (objPathOf asEnv mLoc f)
         T_MergeForeign _ _ f _ -> pure f
         _ -> runPrior tp
+      objPathOf asEnv mLoc f = case mLoc of
+        Just loc -> if dynamicNow (hsc_dflags asEnv)
+                    then ml_dyn_obj_file loc else ml_obj_file loc
+        Nothing -> f
   modifySession (\e -> e {hsc_hooks = (hsc_hooks e) {runPhaseHook = Just (PhaseHook hooked)}})
 
 -- | Finish a capture fail-closed: hook failures, duplicate

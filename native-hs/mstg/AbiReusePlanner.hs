@@ -21,8 +21,9 @@
 -- interface invalidates exactly its transitive reverse-dependency cone.
 --
 -- INV-COMP-008 fail-closed fingerprint discipline: a cached artifact is
--- reusable only when every SHA256 layer digest on both sides is exactly
--- 32 bytes and equal. Empty or short digests never count as matching
+-- reusable only when every SHA256 layer digest on both sides is one
+-- bound digest (exactly 32 bytes, non-zero) and equal. Empty, short,
+-- or all-zero digests never count as matching
 -- (two empty stamps must not reuse), a same-backend-lane target-profile
 -- drift (GHC source, word bits, or purity) is stale rather than
 -- untouched, and regeneration needs a well-formed 32-byte H_mstg
@@ -109,10 +110,11 @@ newtype RebuildPlan = RebuildPlan
   { rpActions :: Map.Map ModuleId RebuildAction
   } deriving (Eq, Show)
 
--- | A well-formed SHA256 digest is exactly 32 bytes. Anything else
--- (empty, truncated, oversized) is a missing fingerprint, never a
--- match. Single definition in 'ABI.validSha256Digest' so the planner
--- and the stamp layer cannot drift apart (INV-COMP-008).
+-- | A well-formed SHA256 digest is one bound digest: exactly 32 bytes
+-- and non-zero. Anything else (empty, truncated, oversized, all-zero)
+-- is a missing fingerprint, never a match. Single definition in
+-- 'ABI.validSha256Digest' so the planner and the stamp layer cannot
+-- drift apart (INV-COMP-008).
 validSha256 :: B.ByteString -> Bool
 validSha256 = ABI.validSha256Digest
 

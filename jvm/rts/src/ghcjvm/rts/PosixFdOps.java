@@ -943,8 +943,14 @@ public final class PosixFdOps {
           DeviceErrno.set(capturedErrno(state));
         } else {
           PosixFdTable.noteAlias(inew, iold);
-          // W253: the kernel closed the target first, killing its OFD locks.
-          ofdReleaseLocked(inew);
+          // W253/W306: the kernel closed the target first, killing its OFD
+          // locks -- except self-dup2(old,old), a kernel no-op that closes
+          // nothing (noteAlias likewise bumps no epoch on the unchanged
+          // description). Releasing here would drop a live hold the kernel
+          // still owns; a distinct target keeps the release.
+          if (iold != inew) {
+            ofdReleaseLocked(inew);
+          }
         }
         return rc;
       } catch (IllegalStateException e) {

@@ -168,8 +168,19 @@ hasDuplicateDependencies digests =
       | digest `elem` seen = (True, [])
       | otherwise = (False, digest : seen)
 
+-- | First duplicated top-level key, if any: a doubled field makes the
+-- "first value wins" lookup ambiguous against any last-wins reader of
+-- the same SHA-bound bytes, so the parser refuses it outright.
+firstDuplicateKey :: [String] -> Maybe String
+firstDuplicateKey = go []
+  where
+    go _ [] = Nothing
+    go seen (key : rest)
+      | key `elem` seen = Just key
+      | otherwise = go (key : seen) rest
+
 -- | Exact receipt top-level keys in render order. The parser requires
--- exactly this set: no missing, no unexpected field.
+-- exactly this set: no missing, no unexpected field, no duplicate.
 receiptKeys :: [String]
 receiptKeys =
   [ "manifest", "cap", "validator", "tool", "profile"
@@ -261,14 +272,17 @@ parseRefusal :: FilePath -> String -> Either String a
 parseRefusal path why = Left ("boot native receipt refused at " ++ path ++ ": " ++ why)
 
 -- | Relative-path discipline shared by the parser and the resolver: a
--- binding must be non-empty, NUL-free, relative, and must not escape
--- the index directory through a @..@ component.
+-- binding must be non-empty, NUL-free, relative, must not resolve to
+-- the index directory itself, and must not escape the index directory
+-- through a @..@ component.
 checkRelPath :: FilePath -> String -> Either String String
 checkRelPath path rel
   | null rel || any (== '\0') rel =
       parseRefusal path "document binding path is empty or NUL-carrying; refusing"
   | isAbsolute rel =
       parseRefusal path ("document binding path must be relative: " ++ rel)
+  | normalise rel == "." =
+      parseRefusal path ("document binding path resolves to the index directory itself: " ++ rel)
   | any (== "..") (splitDirectories (normalise rel)) =
       parseRefusal path ("document binding escapes the index directory: " ++ rel)
   | otherwise = Right rel
@@ -287,6 +301,9 @@ parseBootNativeReceipt path raw = do
   pairs <- case top of
     JObj fields -> Right fields
     _ -> parseRefusal path "top level must be an object"
+  _ <- case firstDuplicateKey (map fst pairs) of
+    Just dup -> parseRefusal path ("duplicate field: " ++ dup)
+    Nothing -> Right ()
   let keys = map fst pairs
   case [key | key <- keys, not (key `elem` receiptKeys)] of
     (bad : _) -> parseRefusal path ("unexpected field: " ++ bad)
@@ -307,8 +324,8 @@ parseBootNativeReceipt path raw = do
                   then parseRefusal path "tool binding is empty or carries control bytes; refusing"
                   else do
                     profile <- requireString path pairs "profile"
-                    if null profile
-                      then parseRefusal path "profile binding is empty; refusing"
+                    if null profile || any (`elem` ("\0\r\n" :: String)) profile
+                      then parseRefusal path "profile binding is empty or carries control bytes; refusing"
                       else do
                         schemaSha <- requireSha path pairs "schema_sha256"
                         if schemaSha /= schemaSha256
@@ -476,8 +493,8 @@ mintPersistedReceipt indexDir (BootNativeValidated context bindings) schemaText 
       Left "boot native receipt mint refused: validator is not the bound native pipeline"
   | null tool || any (`elem` ("\0\r\n" :: String)) tool =
       Left "boot native receipt mint refused: tool binding is empty or carries control bytes"
-  | null profile =
-      Left "boot native receipt mint refused: profile binding is empty"
+  | null profile || any (`elem` ("\0\r\n" :: String)) profile =
+      Left "boot native receipt mint refused: profile binding is empty or carries control bytes"
   | null dependencies =
       Left "boot native receipt mint refused: no dependency snapshots"
   | any (not . isHexSha256) dependencies =

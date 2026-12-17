@@ -374,8 +374,18 @@ public final class StackClone {
       return segments.length;
     }
 
-    /** Cloned segment {@code i}, bottom-first. */
+    /**
+     * Cloned segment {@code i}, bottom-first.
+     *
+     * @throws IndexOutOfBoundsException when {@code i} is outside
+     *     {@code [0, segmentCount())} (W308 explicit slice bound, instead of
+     *     leaking the backing array's raw bounds diagnostic)
+     */
     public Segment segment(int i) {
+      if (i < 0 || i >= segments.length) {
+        throw new IndexOutOfBoundsException(
+            "segment index " + i + " out of bounds for segmentCount=" + segments.length);
+      }
       return segments[i];
     }
 

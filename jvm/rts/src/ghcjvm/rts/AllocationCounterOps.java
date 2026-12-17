@@ -65,11 +65,17 @@ package ghcjvm.rts;
  * channel exists). No {@code checkcast} is used anywhere on this path: the
  * kind gates refuse precisely.
  *
- * <p>Out of scope (stays refused; no entry points here): allocation <em>limit</em>
- * enable/disable and limit-breach async delivery ({@code TSO_ALLOC_LIMIT} at
- * {@code rts/Schedule.c:1135} / {@code rts/HeapStackCheck.cmm:138}) — no
- * materialized-safe-point async delivery exists on this RTS, so no limit
- * behavior is claimed.
+ * <p>Allocation <em>limits</em>: enable/disable lands in {@code MallocOps}
+ * ({@code rts_enableThreadAllocationLimit}/{@code
+ * rts_disableThreadAllocationLimit} over {@link Fiber#allocLimitEnabled});
+ * breach <em>delivery</em> is safe-point work owned by {@link Dispatcher}
+ * (flush buffered charges, then the {@code < 0} boundary below resets the
+ * counter to the scheduler grace and queues {@code AllocationLimitExceeded},
+ * mirroring {@code TSO_ALLOC_LIMIT} at {@code rts/Schedule.c:1135} /
+ * {@code rts/HeapStackCheck.cmm:138}). Charges themselves never trip,
+ * yield, or park synchronously (INV-RTS-002: {@code allocLimit3} masked
+ * delivery completes the masked action first). {@link #allocLimitBreached}
+ * is the pure owned statement of that boundary over the logical counter.
  *
  * <p>See Note [B3 Alloc-Counters Inline Budget] in {@link AllocationCharge}:
  * every hot entry keeps only its gate and the single accounting step; cold
@@ -288,6 +294,31 @@ public final class AllocationCounterOps {
    */
   public static boolean isLimitEnabled(Fiber f) {
     return f != null && f.allocLimitEnabled;
+  }
+
+  /**
+   * Whether {@code f}'s allocation limit is breached right now: limit
+   * enabled AND the logical counter ({@code get() - offset}, exactly {@link
+   * #readCurrent}'s value) strictly negative. Boundary is exact: counter
+   * {@code 0} does not breach, {@code -1} does (native {@code alloc_limit <
+   * 0} check, {@code rts/HeapStackCheck.cmm}); two's-complement wrap means
+   * {@code MIN_VALUE} breaches and a wrap to a positive value does not.
+   *
+   * <p>Pure and side-effect free: it never flushes the nursery buffer of a
+   * null or foreign fiber and never delivers. {@link Dispatcher}'s
+   * safe-point poll flushes first and then reads the raw counter, which is
+   * the same value this predicate computes pre-flush (flush preserves
+   * {@code get() - offset} bit-for-bit, including at {@code MIN_VALUE}), so
+   * both routes observe the identical boundary on every fiber state —
+   * notably a nursery-buffered fiber whose raw counter is still positive
+   * while its logical counter is already negative. Null fibers never
+   * breach (the {@link #isLimitEnabled} precedent for poll predicates;
+   * value entries above still fail fast on null).
+   *
+   * @param f the fiber to test; null yields {@code false}
+   */
+  public static boolean allocLimitBreached(Fiber f) {
+    return f != null && f.allocLimitEnabled && (f.allocCounter.get() - currentOffset(f)) < 0L;
   }
 
   /**

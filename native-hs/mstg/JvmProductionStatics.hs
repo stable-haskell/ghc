@@ -224,6 +224,18 @@ plan ident mm mixed = do
       | Just n <- hexBitsValue 8 bits = Right (L.ArgWord (show n))
     arg "double" (MLitArg (DoubleBits bits))
       | Just n <- hexBitsValue 16 bits = Right (L.ArgWord (show (signed64 n)))
+    -- Foreign data imports (@foreign import ccall "&sym"@, e.g.
+    -- T16180's @_mydata@ and T7160's @debugBelch2@) are static
+    -- @Ptr@\/@FunPtr@ constructors over a data 'LabelLit' on an
+    -- @addr@ field. Admit a plain C-symbol spelling here (never the
+    -- scheduler's @enabled_capabilities@ cell, never a pinned stub
+    -- name, which the legacy label wire would mis-materialize as a
+    -- function stub): the Linker resolves a recorded data label
+    -- natively under @ghcjvm.allowUserFfi@ and refuses fail-closed
+    -- otherwise (Linker D-090). Pinned bytestring data labels never
+    -- reach this clause (the @addr@ pinned row above fires first).
+    arg "addr" (MLitArg (LabelLit name "data"))
+      | validDataLabel name = Right (L.ArgLabel name)
     arg rep (MLitArg (LabelLit name what))
       | rep `elem` refLanes, what == "function", name `elem` pinnedLabels =
           Right (L.ArgLabel name)
@@ -232,6 +244,10 @@ plan ident mm mixed = do
                     "word", "word8", "word16", "word32", "word64"]
     refLanes = ["addr", "lifted", "unlifted", "boxed"]
     pinnedLabels = ["libdwPoolRelease", "backtraceFree", "free"]
+    validDataLabel name =
+      not (null name) && name /= "enabled_capabilities"
+        && name `notElem` pinnedLabels
+        && all (\c -> isAscii c && (isAlphaNum c || c `elem` "_.$")) name
 
 -- Note [Static bytestring hex table]
 -- The pinned bytestring C library exports a read-only array containing

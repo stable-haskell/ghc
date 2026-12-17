@@ -110,8 +110,12 @@ public final class NativeOpLease {
   /** The pinned segment (registry key). */
   private final NativeSegment seg;
 
-  /** Guarded by the segment monitor; makes {@link #release} idempotent. */
-  private boolean released;
+  /**
+   * Guarded by the segment monitor for the exactly-once decrement; volatile
+   * so unsynchronized use-after-release refusal ({@link #isReleased} and the
+   * accessors) observes the release without taking the monitor.
+   */
+  private volatile boolean released;
 
   private NativeOpLease(long fd, boolean hasFd, Addr buf, long count, NativeSegment seg) {
     this.fd = fd;
@@ -249,6 +253,12 @@ public final class NativeOpLease {
             + size);
   }
 
+  /** Cold use-after-release refusal (See Note [NativeOpLease cold refusals]). */
+  private static IllegalStateException coldReleased(String accessor) {
+    return new IllegalStateException(
+        "REFUSED: NativeOpLease " + accessor + "() on a released lease");
+  }
+
   /** Cold span-fd refusal (See Note [NativeOpLease cold refusals]). */
   private static IllegalStateException coldSpanFd() {
     return new IllegalStateException(
@@ -291,26 +301,52 @@ public final class NativeOpLease {
     return hasFd;
   }
 
+  /** Whether {@link #release} has dropped this lease's pin. */
+  public boolean isReleased() {
+    return released;
+  }
+
   /**
    * The fd lane this lease was acquired for.
    *
    * @throws IllegalStateException with a {@code REFUSED:}-prefixed message when
-   *     called on a span-only lease, which has no fd (never a fake one)
+   *     called on a released lease, or on a span-only lease, which has no fd
+   *     (never a fake one)
    */
   public long fd() {
+    if (released) {
+      throw coldReleased("fd");
+    }
     if (!hasFd) {
       throw coldSpanFd();
     }
     return fd;
   }
 
-  /** The leased buffer address. */
+  /**
+   * The leased buffer address.
+   *
+   * @throws IllegalStateException with a {@code REFUSED:}-prefixed message
+   *     when called on a released lease (the pin is gone; the segment may
+   *     have closed under it)
+   */
   public Addr buf() {
+    if (released) {
+      throw coldReleased("buf");
+    }
     return buf;
   }
 
-  /** The leased unsigned byte count. */
+  /**
+   * The leased unsigned byte count.
+   *
+   * @throws IllegalStateException with a {@code REFUSED:}-prefixed message
+   *     when called on a released lease
+   */
   public long count() {
+    if (released) {
+      throw coldReleased("count");
+    }
     return count;
   }
 }

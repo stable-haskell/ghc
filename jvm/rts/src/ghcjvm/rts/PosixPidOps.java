@@ -39,13 +39,14 @@ public final class PosixPidOps {
    * {@code getppid} has no failure return). {@code ProcessHandle}
    * reports the parent the kernel reparented to, so an orphaned
    * process reads pid 1 (init) exactly as libc does; an absent
-   * parent handle therefore also reads 1 rather than a bogus 0.
-   * Fail closed above the positive {@code int32} {@code CPid} lane,
-   * never narrowing.
+   * parent handle is pid 1 itself, whose libc {@code getppid}
+   * legitimately reads 0, so the absent case reads 0 (never a
+   * fabricated 1). Fail closed above the {@code int32}
+   * {@code CPid} lane, never narrowing.
    */
   public static int getppid() {
-    long ppid = ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(1L);
-    if (ppid <= 0L || ppid > Integer.MAX_VALUE) {
+    long ppid = ProcessHandle.current().parent().map(ProcessHandle::pid).orElse(0L);
+    if (ppid < 0L || ppid > Integer.MAX_VALUE) {
       throw new IllegalStateException(
           "REFUSED: PosixPidOps.getppid ppid does not fit a positive int32: " + ppid);
     }

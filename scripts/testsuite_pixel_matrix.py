@@ -1264,15 +1264,20 @@ def parse_runtests_junit(junit_path):
 # carried over verbatim (deep copies, so per-test diagnostics, timings,
 # and ``classname`` spellings survive byte-identical), duplicates key
 # on ``(test, way)`` with FAIL-wins severity
-# (``FAIL > unexpected_pass > fail_expected > PASS > SKIPPED``;
+# (``FAIL > unexpected_pass > fail_expected > PASS > BLOCKED:* >
+# SKIPPED``;
 # ties keep the first sorted input), and the merged
 # ``<testsuite>`` counters are recomputed from the winners.  Output
 # cases sort by ``(test, way)`` so re-merging is byte-stable.
 # Anything malformed (missing/empty input list, unreadable XML, a
 # testcase without a name) raises ``ValueError`` -- a merged run must
-# never silently drop a shard.
-_MERGE_SEVERITY = {"FAIL": 4, "unexpected_pass": 3, "fail_expected": 2,
-                   "PASS": 1, "SKIPPED": 0}
+# never silently drop a shard.  ``BLOCKED:*`` (e.g. the pre_cmd_failed
+# raw, which carries a ``<failure>`` element) ranks above SKIPPED --
+# ordering follows :func:`_cell_status` (PASS > BLOCKED > SKIPPED) --
+# instead of falling into the unknown-rank fallback below both.
+_MERGE_SEVERITY = {"FAIL": 5, "unexpected_pass": 4, "fail_expected": 3,
+                   "PASS": 2, "SKIPPED": 0}
+_MERGE_BLOCKED_RANK = 1
 
 
 def merge_shard_junits(junit_paths, out_path):
@@ -1304,7 +1309,11 @@ def merge_shard_junits(junit_paths, out_path):
                 "<testcase> elements; refusing" % (shard, len(entries),
                                                   len(elements)))
         for (_d, test, way, raw, _detail), elem in zip(entries, elements):
-            rank = _MERGE_SEVERITY.get(raw, -1)
+            rank = _MERGE_SEVERITY.get(
+                raw,
+                _MERGE_BLOCKED_RANK
+                if isinstance(raw, str) and raw.startswith("BLOCKED:")
+                else -1)
             key = (test, way)
             prev = winners.get(key)
             if prev is None or rank > prev[0]:

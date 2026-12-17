@@ -38,6 +38,8 @@ import java.nio.ByteOrder;
 public final class NarrowAddrCasOps {
   private static final VarHandle VH_WORD32_ATOMIC =
       ValueLayout.JAVA_INT.withOrder(ByteOrder.nativeOrder()).varHandle();
+  private static final VarHandle VH_WORD64_ATOMIC =
+      ValueLayout.JAVA_LONG.withOrder(ByteOrder.nativeOrder()).varHandle();
   private static final boolean NATIVE_LE = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
 
   private NarrowAddrCasOps() {}
@@ -107,19 +109,35 @@ public final class NarrowAddrCasOps {
   /** One strong 32-bit compare-and-exchange; the returned witness is unsigned. */
   public static long casWord32(Addr address, long expected, long update) {
     NativeSegment segment = checkedLane(address, 4, "atomicCasWord32Addr#");
-    address.refuseIfLiftedIntersect("atomicCasWord32Addr#", address.token, 4);
     synchronized (segment.atomicStorage().gate()) {
+      // Lifted guard inside the gate (as in the 8/16-bit lanes above): a
+      // lifted-cell publication joins the same gate, so the check and the
+      // CX are one serialized step and cannot straddle a registration.
+      address.refuseIfLiftedIntersect("atomicCasWord32Addr#", address.token, 4);
       int witness = (int) VH_WORD32_ATOMIC.compareAndExchange(
           segment.segment(), address.token, (int) expected, (int) update);
       return Integer.toUnsignedLong(witness);
     }
   }
 
-  /** One strong 64-bit compare-and-exchange, delegated to the frozen word lane. */
+  /**
+   * One strong 64-bit compare-and-exchange on this lane's absolute-alignment
+   * contract ({@link #checkedLane}), mirroring {@link #casWord32}. Not
+   * delegated to {@code Addr.casWord}: that frozen lane re-checks alignment
+   * on the relative token, so on a sliced/borrowed owner it refused lanes
+   * whose absolute address is 8-aligned (and reported them under the
+   * {@code atomicCasWordAddr#} name), while this lane's contract — like
+   * the 8/16/32-bit lanes — is absolute. Span, read-only, closed-owner,
+   * and overflow refusals stay with {@link #checkedLane}; the lifted guard
+   * runs inside the gate as in {@link #casWord32}.
+   */
   public static long casWord64(Addr address, long expected, long update) {
-    checkedLane(address, 8, "atomicCasWord64Addr#");
-    address.refuseIfLiftedIntersect("atomicCasWord64Addr#", address.token, 8);
-    return address.casWord(expected, update);
+    NativeSegment segment = checkedLane(address, 8, "atomicCasWord64Addr#");
+    synchronized (segment.atomicStorage().gate()) {
+      address.refuseIfLiftedIntersect("atomicCasWord64Addr#", address.token, 8);
+      return (long) VH_WORD64_ATOMIC.compareAndExchange(
+          segment.segment(), address.token, expected, update);
+    }
   }
 
   private static int lane8(int word, int shift) {

@@ -53,7 +53,23 @@ public final class StablePtrOps {
    * {@link StableTable}.
    */
   public static Object hsSptInsert(long w0, long w1, Object referent) {
-    return StableTable.hsSptInsert(w0, w1, referent);
+    if (referent == null) {
+      throw new IllegalStateException("REFUSED: registerStaticPtr on null referent");
+    }
+    // W308: first registration wins across the union. A duplicate insert
+    // must return the prior referent WITHOUT reaching
+    // StableTable.registerStaticPtr, whose Con bridge would otherwise
+    // register the duplicate in the MallocOps table and shadow the
+    // first referent on the StaticPtrOps foreign lookup leg (which
+    // consults MallocOps first). The check-and-insert serializes on the
+    // runtime table so concurrent duplicate inserts cannot both bridge.
+    synchronized (StableTable.RUNTIME) {
+      Object prior = StableTable.hsSptLookup(w0, w1);
+      if (prior != null) {
+        return prior;
+      }
+      return StableTable.hsSptInsert(w0, w1, referent);
+    }
   }
 
   /** W298: {@code hs_spt_lookup} — the registered referent, or null on a miss. */

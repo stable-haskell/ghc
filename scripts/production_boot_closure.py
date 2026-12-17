@@ -302,6 +302,11 @@ def _decode_modified_utf8(raw: bytes) -> str:
             out.append(chr(0x10000 + ((cp - 0xD800) << 10)
                        + (units[j + 1] - 0xDC00)))
             j += 2
+        elif 0xD800 <= cp <= 0xDFFF:
+            # A lone surrogate unit is never valid modified UTF-8:
+            # supplementary characters arrive as a high/low pair and
+            # the JVM class-file parser rejects unpaired halves.
+            raise ValueError("unpaired surrogate in modified UTF-8")
         else:
             out.append(chr(cp)); j += 1
     return "".join(out)
@@ -596,11 +601,25 @@ def validate_link_manifests(entries: dict[str, bytes], context: str,
                 if not isinstance(doc[field], list):
                     raise ValueError(f"{where}: {field!r} must be an array")
             for row in doc["imports"]:
-                if isinstance(row, dict) and "forwarded" in row:
+                if isinstance(row, dict):
+                    if "forwarded" in row:
+                        raise ValueError(
+                            f"{where}: import {row.get('id')!r} carries "
+                            f"\"forwarded\", which is only permitted on a "
+                            f"function definition")
+                    if "id" in row:
+                        # An import identity must decode exactly like a
+                        # binding identity; a garbage/missing-field id
+                        # (or a non-string unit/module) fails closed
+                        # instead of passing as an unchecked row. The
+                        # identity is not deduplicated here: imports
+                        # legitimately reference bindings owned by
+                        # other manifests (or by this one).
+                        _identity_key(row["id"], where)
+                elif not isinstance(row, str) or not row:
                     raise ValueError(
-                        f"{where}: import {row.get('id')!r} carries "
-                        f"\"forwarded\", which is only permitted on a "
-                        f"function definition")
+                        f"{where}: import row must be an object or a "
+                        f"non-empty module name, got {row!r}")
             any_forwarded = False
             for row in doc["bindings"]:
                 if not isinstance(row, dict) or "id" not in row:

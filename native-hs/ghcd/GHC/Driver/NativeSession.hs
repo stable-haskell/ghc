@@ -25,7 +25,7 @@ import Control.Exception (IOException, SomeException, fromException, throwIO, tr
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad (unless, when)
 import System.Exit (ExitCode (..), exitFailure)
-import Data.Char (isAlphaNum)
+import Data.Char (isAlphaNum, toLower)
 import Data.List (isPrefixOf, isSuffixOf, stripPrefix)
 import Data.Maybe (isJust)
 import qualified GHC.Data.EnumSet as EnumSet
@@ -76,12 +76,18 @@ import GHC.Types.Unique.Supply (initUniqSupply)
 -- The Make path handles module graphs. OneShot handles -c, -E and
 -- object-only linking without adding a dependency downsweep.
 --
--- Failure is an 'IOError' (via 'userError'): a missing libdir,
--- an empty argv, a refused/unknown flag rejected by the frontend,
--- or a failed compile/link ('succeeded' = 'False') never returns
--- normally and never calls 'exitWith' -- the embedding CLI owns the
--- process exit code.  Diagnostics go to stderr through the session
--- logger, as in upstream @ghc@.
+-- Failure mirrors upstream @ghc\/Main.hs@: the whole business is
+-- wrapped in 'G.handleSourceError', so a source error (type, role
+-- or @.hs-boot@ interface conflict, missing module, SafeHaskell
+-- trust) is pretty-printed by 'G.printException' -- caret snippet
+-- and illustrator quotes intact -- and rethrown as
+-- @ExitFailure 1@, never flattened through 'show' into a
+-- @userError@ wrapper.  A failed @--make@ 'load' likewise exits 1
+-- with no added message: its diagnostics already went to stderr
+-- through the session logger.  Only pre-business refusals (missing
+-- libdir, empty argv, unsupported mode token, no targets) and
+-- non-source exceptions remain 'IOError's for the embedding CLI.
+-- See Note [NativeSession upstream exit semantics].
 
 -- | Run one native GHC session in-process.
 --
@@ -94,7 +100,9 @@ import GHC.Types.Unique.Supply (initUniqSupply)
 -- > nativeSession libdir ["Main.o", "Lib.o", "-o", "prog", "-package-id", "base-..."]
 -- > nativeSession libdir ["-M", "Foo.hs", "-MF", "Foo.d"]
 --
--- Throws 'IOError' on any refusal or failed compilation/linking.
+-- Throws 'IOError' on a pre-business refusal and @ExitFailure 1@
+-- (after the pretty diagnostic) on any failed compilation/linking.
+-- See Note [NativeSession upstream exit semantics].
 nativeSession :: FilePath -> [String] -> IO ()
 nativeSession = nativeSessionCore "nativeSession" False
 
@@ -131,7 +139,9 @@ nativeSession = nativeSessionCore "nativeSession" False
 -- > noCodeSession libdir ["--make", "-fno-code", "-fwrite-interface", "Foo.hs"]
 -- > noCodeSession libdir ["-c", "-fno-code", "Foo.hs", "-hidir", "od"]
 --
--- Throws 'IOError' on any refusal or failed compilation.
+-- Throws 'IOError' on a pre-business refusal and @ExitFailure 1@
+-- (after the pretty diagnostic) on any failed compilation.
+-- See Note [NativeSession upstream exit semantics].
 noCodeSession :: FilePath -> [String] -> IO ()
 noCodeSession libdir args = case validateNoCodeArgs args of
   Left err -> ioError (userError ("noCodeSession: " ++ err))
@@ -555,19 +565,100 @@ backpackConcreteAllowedPragmaOptions =
   ++ ["-XMagicHash", "-XUnboxedTuples", "-XUnliftedDatatypes", "-XCApiFFI",
       "-O", "-ddump-simpl", "-dsuppress-all", "-dsuppress-uniques"]
 
--- | Total exact-token gate over the flattened pinned-parser option
--- list: admit only when every token is positively allowlisted
--- (vacuously true for no pragmas, as before).
+-- Note [Backpack standard recipe pragmas]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Standard upstream @.bkp@ recipes carry ordinary module pragmas
+-- beyond the small reviewed list above: @LANGUAGE@ names such as
+-- @RecordWildCards@, @NamedFieldPuns@ or @GeneralizedNewtypeDeriving@
+-- and @OPTIONS_GHC@ warning flags such as @-Wall@ or @-Werror@ (the
+-- @T20396@\/@bkp09@\/@bkp15@\/@bkp16@\/@bkp46@ cluster and friends).
+-- Refusing every such recipe wholesale mismatches pinned stock GHC,
+-- which applies those pragmas through its own header parser. The
+-- header gate therefore admits, per token of the flattened pinned
+-- 'getOptionsFromFile' list: (a) an exact reviewed token from
+-- 'backpackAllowedPragmaOptions' \/ 'backpackConcreteAllowedPragmaOptions';
+-- (b) @-X\<Name>@ for any extension name outside the door's
+-- execution-adjacent denied set, and any @-XNo\<Name>@ negation
+-- (a negation only ever disables); (c) a warning token @-W...@
+-- (warning selection only, no tool, path or backend effect -- the
+-- pinned parser still rejects unknown spellings). Every other token
+-- refuses the whole list with the flag-bearing-pragma failure, in
+-- particular tool-override and path-escape flags (@-pgm*@, @-F@,
+-- @-optP@\/@-optF@ families, @-package-db@, @-package-env@,
+-- @-working-dir@, @-i@ include paths), backend\/mode selectors
+-- (@-fobject-code@, @-fplugin@, @-fno-code@, @-O<n>@ pragma spellings
+-- on either door) and execution-adjacent extensions
+-- (@TemplateHaskell@, @QuasiQuotes@, @CPP@ and kin; on the
+-- typecheck-only door also @CApiFFI@, @MagicHash@, @UnboxedTuples@,
+-- @UnboxedSums@ and @UnliftedDatatypes@, whose concrete-door
+-- admission is unchanged). Admission here is syntax only: the
+-- effective-session gate below re-validates the flags resulting
+-- from 'parseDynamicFilePragma' against the matching denied
+-- extension set (plus plugin\/preprocessor\/tool checks) before
+-- 'initializeSessionPlugins' and 'doBackpack', exactly as before.
 -- See Note [Backpack recipe pragma allowlist].
+-- See Note [Backpack concrete MagicHash and UnboxedTuples].
+
+-- | Extension names never admitted positively by a @.bkp@ recipe
+-- header token on either Backpack door: execution-adjacent
+-- extensions (splices, quoting, preprocessing, foreign primaries
+-- and parallel arrays). @-XNo\<name>@ negations of these names stay
+-- admitted (inert). See Note [Backpack standard recipe pragmas].
+backpackCommonDeniedPragmaNames :: [String]
+backpackCommonDeniedPragmaNames =
+  [ "TemplateHaskell", "TemplateHaskellQuotes", "QuasiQuotes", "Cpp"
+  , "GHCForeignImportPrim", "InterruptibleFFI", "JavaScriptFFI"
+  , "ParallelArrays", "UnliftedFFITypes" ]
+
+-- | Typecheck-door denied header names: the common set plus the
+-- concrete-only syntax extensions (see Note [Backpack concrete
+-- MagicHash and UnboxedTuples]).
+backpackTypecheckDeniedPragmaNames :: [String]
+backpackTypecheckDeniedPragmaNames =
+  backpackCommonDeniedPragmaNames
+  ++ ["CApiFFI", "MagicHash", "UnboxedTuples", "UnboxedSums"
+     , "UnliftedDatatypes"]
+
+-- | Concrete-door denied header names: the common set plus
+-- @UnboxedSums@, which is never a user token (it is effective-only,
+-- implied by @UnboxedTuples@). See Note [Backpack concrete
+-- MagicHash and UnboxedTuples].
+backpackConcreteDeniedPragmaNames :: [String]
+backpackConcreteDeniedPragmaNames =
+  backpackCommonDeniedPragmaNames ++ ["UnboxedSums"]
+
+-- | One header token admitted under the given denied-name set and
+-- exact-token list. See Note [Backpack standard recipe pragmas].
+backpackPragmaTokenAllowed :: [String] -> [String] -> String -> Bool
+backpackPragmaTokenAllowed denied exact tok
+  | tok `elem` exact = True
+  | Just n <- stripPrefix "-XNo" tok = validPragmaName n
+  | Just n <- stripPrefix "-X" tok =
+      validPragmaName n
+      && (map toLower n) `notElem` map (map toLower) denied
+  | Just rest <- stripPrefix "-W" tok = validWarningToken rest
+  | otherwise = False
+  where
+    validPragmaName [] = False
+    validPragmaName (c : cs) = isAlphaNum c && all isAlphaNum cs
+    validWarningToken [] = False
+    validWarningToken cs =
+      all (\c -> isAlphaNum c || c `elem` "-_=") cs
+
+-- | Total header-token gate over the flattened pinned-parser option
+-- list (vacuously true for no pragmas, as before).
+-- See Note [Backpack standard recipe pragmas].
 backpackPragmaOptionsAllowed :: [String] -> Bool
 backpackPragmaOptionsAllowed opts =
-  all (`elem` backpackAllowedPragmaOptions) opts
+  all (backpackPragmaTokenAllowed backpackTypecheckDeniedPragmaNames
+         backpackAllowedPragmaOptions) opts
 
 -- | Concrete-door variant of 'backpackPragmaOptionsAllowed'.
 -- See Note [Backpack concrete MagicHash and UnboxedTuples].
 backpackConcretePragmaOptionsAllowed :: [String] -> Bool
 backpackConcretePragmaOptionsAllowed opts =
-  all (`elem` backpackConcreteAllowedPragmaOptions) opts
+  all (backpackPragmaTokenAllowed backpackConcreteDeniedPragmaNames
+         backpackConcreteAllowedPragmaOptions) opts
 
 -- | Execution-adjacent extension names. These names are never
 -- admitted positively by the command-line selection; they appear
@@ -644,6 +735,37 @@ backpackConcreteAllowedExtensions =
   ++ [ LangExt.MagicHash, LangExt.UnboxedTuples, LangExt.UnboxedSums
      , LangExt.UnliftedDatatypes, LangExt.CApiFFI ]
 
+-- | Execution-adjacent extensions refused in an effective Backpack
+-- session on either door, mirroring
+-- 'backpackCommonDeniedPragmaNames' at the 'LangExt.Extension'
+-- level: splices and quoting, preprocessing, prim foreign imports
+-- and the other FFI-adjacent dialects, and parallel arrays. An
+-- extension outside the reviewed lists above but also outside this
+-- denied set is ordinary parser\/renamer\/typechecker syntax and
+-- stands (Note [Backpack standard recipe pragmas]); anything the
+-- pinned parser enables as a consequence of a denied extension is
+-- refused here because the denied extension itself is enabled.
+backpackDeniedExtensions :: [LangExt.Extension]
+backpackDeniedExtensions =
+  [ LangExt.TemplateHaskell, LangExt.TemplateHaskellQuotes
+  , LangExt.QuasiQuotes, LangExt.Cpp, LangExt.GHCForeignImportPrim
+  , LangExt.InterruptibleFFI, LangExt.JavaScriptFFI
+  , LangExt.ParallelArrays, LangExt.UnliftedFFITypes ]
+
+-- | Typecheck-door denied effective extensions: the common set
+-- plus the concrete-only syntax extensions.
+backpackTypecheckDeniedExtensions :: [LangExt.Extension]
+backpackTypecheckDeniedExtensions =
+  backpackDeniedExtensions
+  ++ [ LangExt.CApiFFI, LangExt.MagicHash, LangExt.UnboxedTuples
+     , LangExt.UnboxedSums, LangExt.UnliftedDatatypes ]
+
+-- | Concrete-door denied effective extensions: the common set
+-- only. @UnboxedSums@ stands effective-only here (implied by
+-- @UnboxedTuples@), never as a user token.
+backpackConcreteDeniedExtensions :: [LangExt.Extension]
+backpackConcreteDeniedExtensions = backpackDeniedExtensions
+
 -- Note [Backpack effective session gate]
 -- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 -- The header-token gate alone is not sufficient: the parsed
@@ -674,22 +796,26 @@ backpackConcreteAllowedExtensions =
 -- session, relative to the pre-parse defaults @df0@.
 -- See Note [Backpack effective session gate].
 backpackEffectiveDefects :: DynFlags -> DynFlags -> [String]
-backpackEffectiveDefects = backpackEffectiveDefectsFor backpackAllowedExtensions
+backpackEffectiveDefects =
+  backpackEffectiveDefectsFor backpackAllowedExtensions
+    backpackTypecheckDeniedExtensions
 
 -- | Concrete-door variant of 'backpackEffectiveDefects'.
 -- See Note [Backpack concrete MagicHash and UnboxedTuples].
 backpackConcreteEffectiveDefects :: DynFlags -> DynFlags -> [String]
 backpackConcreteEffectiveDefects =
   backpackEffectiveDefectsFor backpackConcreteAllowedExtensions
+    backpackConcreteDeniedExtensions
 
-backpackEffectiveDefectsFor :: [LangExt.Extension] -> DynFlags
-                            -> DynFlags -> [String]
-backpackEffectiveDefectsFor allowed df0 df = concat
+backpackEffectiveDefectsFor :: [LangExt.Extension] -> [LangExt.Extension]
+                            -> DynFlags -> DynFlags -> [String]
+backpackEffectiveDefectsFor allowed denied df0 df = concat
   [ [ "extension " ++ show e
     | e <- EnumSet.toList (extensionFlags df)
-    , e `notElem` allowed ]
+    , e `notElem` allowed && e `elem` denied ]
   , [ "non-allowlisted language edition"
-    | Just l <- [language df], l /= Haskell2010 ]
+    | Just l <- [language df]
+    , any (`elem` languageExtensions (Just l)) denied ]
   , [ "plugins"
     | not (null (pluginModNames df) && null (pluginModNameOpts df)
            && null (frontendPluginOpts df)
@@ -800,17 +926,32 @@ backpackSession recipe rest = do
   where
     failBkp msg = ioError (userError ("nativeBackpackTypecheck: " ++ msg))
 
+-- Note [NativeSession upstream exit semantics]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Pinned @ghc\/Main.hs@ wraps its whole "do the business" dispatch
+-- (make, one-shot, depend) in one 'handleSourceError': print the
+-- exception pretty, then @exitWith (ExitFailure 1)@; its @doMake@
+-- likewise exits 1 on a failed 'load' with no extra prose.  This
+-- door used to reserve that treatment for the @-fno-code@ lane
+-- only, so the generic lane flattened one-shot source errors
+-- through 'show' into a @userError@ (losing caret snippets and
+-- proper quotes, e.g. SafeLang07 / Roles12 @.hs-boot@ conflicts)
+-- and appended a junk @compilation or linking failed@ line after
+-- correctly logged @--make@ diagnostics (e.g. transitive
+-- SafeHaskell trust failures).  Both lanes now take the upstream
+-- path unconditionally; 'forceNoCode' only forces backend\/link.
+-- See Note [NativeSession mode dispatch].
 nativeSessionCore :: String -> Bool -> FilePath -> [String] -> IO ()
 nativeSessionCore label forceNoCode libdir args
   | null libdir = failWith "empty libdir"
   | null args = failWith "empty argv (no targets)"
   | otherwise = do
-      let checked = if forceNoCode
-                      then G.handleSourceError (\e -> G.printException e >> liftIO exitFailure) session
-                      else session
+      let checked = G.handleSourceError
+                      (\e -> G.printException e >> liftIO exitFailure)
+                      session
       r <- try (G.runGhc (Just libdir) checked) :: IO (Either SomeException ())
       case r of
-        Left e | forceNoCode, Just code <- (fromException e :: Maybe ExitCode) -> throwIO code
+        Left e | Just code <- (fromException e :: Maybe ExitCode) -> throwIO code
         Left e -> case fromException e :: Maybe IOException of
           Just ioe -> throwIO ioe
           Nothing -> failWith (show e)
@@ -846,8 +987,10 @@ nativeSessionCore label forceNoCode libdir args
           unless (null targets) $ do
             mapM (\(file, phase) -> G.guessTarget file Nothing phase) targets >>= G.setTargets
             res <- load LoadAllTargets
-            unless (G.succeeded res) $
-              liftIO (if forceNoCode then exitFailure else failWith "compilation or linking failed")
+            -- Diagnostics already logged by 'load'; exit 1 silently,
+            -- exactly like upstream @doMake@.  See Note
+            -- [NativeSession upstream exit semantics].
+            unless (G.succeeded res) $ liftIO exitFailure
         OneShot | exAbiHash ex -> nativeAbiHash (map fst sources)
         OneShot -> do
           env <- getSession

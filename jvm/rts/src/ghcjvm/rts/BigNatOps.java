@@ -8788,7 +8788,14 @@ public final class BigNatOps {
     return false;
   }
 
-  /** {@code bigNatLog2#}: floor log2; {@code 0} for the empty array. */
+  /**
+   * {@code bigNatLog2#}: floor log2; {@code 0} for the empty array. A
+   * non-empty array whose top limb is zero is non-canonical (no live top
+   * limb): {@code numberOfLeadingZeros(0)} would answer {@code -1} offset
+   * per dead limb (e.g. {@code -1} for {@code [0]}, {@code 63} for
+   * {@code [5,0]}), so fall back untouched exactly like
+   * {@link #bigNatCtz} instead of installing a bogus result.
+   */
   public static boolean bigNatLog2(Fiber f, ByteArray av) {
     int n = nLimbs(av);
     if (n == 0) {
@@ -8796,6 +8803,9 @@ public final class BigNatOps {
       return true;
     }
     long top = av.readInt64((n - 1) << 3);
+    if (top == 0L) {
+      return false;
+    }
     f.w[0] = ((long) (n - 1) << 6) + (63L - Long.numberOfLeadingZeros(top));
     return true;
   }

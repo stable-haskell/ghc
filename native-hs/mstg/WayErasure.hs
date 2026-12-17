@@ -46,8 +46,11 @@ parseLegacyWay tag = case tag of
   "" -> WayVanilla
   "v" -> WayVanilla
   "dyn" -> WayDyn
+  "dynamic" -> WayDyn
   "p" -> WayProf
+  "prof" -> WayProf
   "thr" -> WayThreaded
+  "threaded" -> WayThreaded
   other -> WayUnknown other
 
 -- | Render a legacy way back to its tag (inverse of 'parseLegacyWay' on

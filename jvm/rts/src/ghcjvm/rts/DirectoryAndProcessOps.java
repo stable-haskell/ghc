@@ -2918,6 +2918,123 @@ public final class DirectoryAndProcessOps {
   }
 
   /*
+   * Note [Guest executable path]
+   * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   * The Darwin Haskell lane answers {@code getExecutablePath} as
+   * {@code _NSGetExecutablePath >>= realpath} and the Linux lane as
+   * {@code readlink("/proc/self/exe")}. Inside this JVM both kernel
+   * answers name the {@code java} launcher binary, never the guest
+   * program (the w301 {@code executablePath} {@code bad exit code (1)}
+   * defect: the launcher stub {@code execv}s java in place, so the
+   * kernel main executable is java while the guest's executable is
+   * the packaged program JAR the launcher ran). The guest-truthful
+   * answer is the same program JAR {@code JarMain} resolves for argv0,
+   * in the {@code JarMain.resolveAppJar} precedence WITHOUT its
+   * missing-file load refusal: explicit {@code -Dghcjvm.app.jar}, then
+   * {@code GHC_JVM_APP_JAR}, then the {@code JarMain} code source.
+   * {@link #guestExecutablePath} realpaths that candidate, so a
+   * deleted executable answers {@code null} with {@code ENOENT}
+   * published -- exactly the {@code executablePath} Haskell lane's
+   * {@code isDoesNotExistError -> Nothing} catch, and the upstream
+   * test's query-after-delete leg. {@link #writeExecutablePath} carries
+   * the {@code _NSGetExecutablePath} C contract (needed size always
+   * stored through the size cell; {@code -1} when the buffer is too
+   * small or the path is gone) over the same resolution, for the
+   * {@code PosixFdOps.executablePath} caller to delegate to: that
+   * downcall leg stays the kernel answer until its owner wires this
+   * guest resolution in, so no shipped lane changes meaning here.
+   */
+  /** Candidate guest executable JAR path, or {@code null} when unresolvable. */
+  private static Path guestExecutableCandidate() {
+    String named = System.getProperty(JarMain.APP_JAR_PROPERTY);
+    if (named == null || named.isBlank()) {
+      named = System.getenv(JarMain.APP_JAR_ENV);
+    }
+    if (named != null && !named.isBlank()) {
+      try {
+        return Path.of(named.trim());
+      } catch (RuntimeException e) {
+        return null;
+      }
+    }
+    try {
+      var source = JarMain.class.getProtectionDomain().getCodeSource();
+      if (source == null || source.getLocation() == null) {
+        return null;
+      }
+      return Path.of(source.getLocation().toURI());
+    } catch (RuntimeException | java.net.URISyntaxException e) {
+      return null;
+    }
+  }
+
+  /**
+   * The guest program's own executable path (see Note [Guest executable
+   * path]): the realpath of the packaged program JAR, or {@code null}
+   * with {@code ENOENT} published when that file is gone (deleted
+   * while running), {@code EINVAL} when no candidate resolves.
+   */
+  public static String guestExecutablePath() {
+    Path candidate = guestExecutableCandidate();
+    if (candidate == null) {
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return null;
+    }
+    if (!candidate.isAbsolute()) {
+      String live = getcwd();
+      candidate = (live == null ? candidate : Path.of(live).resolve(candidate)).normalize();
+    }
+    return realpath(candidate.normalize().toString());
+  }
+
+  /**
+   * {@code _NSGetExecutablePath}-contract writer over
+   * {@link #guestExecutablePath}: {@code *sizePtr} receives the needed
+   * capacity (path bytes + NUL) on every leg; {@code 0} copies the
+   * NUL-terminated path into {@code buf}, {@code -1} when the buffer
+   * is too small or the guest executable is gone. A capacity claiming
+   * more than the buffer span refuses loudly, like the kernel leg.
+   */
+  public static int writeExecutablePath(Addr buf, Addr sizePtr) {
+    if (buf == null || !(buf.owner instanceof NativeSegment bufSeg) || bufSeg.isClosed()) {
+      throw new IllegalArgumentException("executablePath buffer must be a live NATIVE NativeSegment");
+    }
+    if (sizePtr == null || !(sizePtr.owner instanceof NativeSegment sizeSeg) || sizeSeg.isClosed()) {
+      throw new IllegalArgumentException("executablePath size cell must be a live NATIVE NativeSegment");
+    }
+    java.lang.foreign.MemorySegment sizeMem = sizeSeg.segment();
+    long capacity = sizeMem.get(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, sizePtr.token)
+        & 0xffffffffL;
+    long remaining = bufSeg.byteSize() - buf.token;
+    if (remaining < 0 || capacity > remaining) {
+      throw new IllegalStateException(
+          "REFUSED: executablePath capacity " + capacity + " exceeds buffer span " + remaining);
+    }
+    String resolved = guestExecutablePath();
+    if (resolved == null) {
+      sizeMem.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, sizePtr.token, 0);
+      return -1;
+    }
+    byte[] bytes = resolved.getBytes(StandardCharsets.UTF_8);
+    long needed = (long) bytes.length + 1L;
+    if (needed > Integer.MAX_VALUE) {
+      sizeMem.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, sizePtr.token, 0);
+      DeviceErrno.set(DeviceErrno.EINVAL);
+      return -1;
+    }
+    sizeMem.set(java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED, sizePtr.token, (int) needed);
+    if (capacity < needed) {
+      return -1;
+    }
+    java.lang.foreign.MemorySegment bufMem = bufSeg.segment();
+    for (int i = 0; i < bytes.length; i++) {
+      bufMem.set(java.lang.foreign.ValueLayout.JAVA_BYTE, buf.token + i, bytes[i]);
+    }
+    bufMem.set(java.lang.foreign.ValueLayout.JAVA_BYTE, buf.token + bytes.length, (byte) 0);
+    return 0;
+  }
+
+  /*
    * Note [W296 DName Environ Timestamp Paths]
    * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
    * Three refusal-census rows land here as pure-JDK/String legs (the

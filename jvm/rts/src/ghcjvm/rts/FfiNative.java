@@ -43,7 +43,10 @@ final class FfiNative {
    */
   static DynamicSig parseDynamicSig(String sig, int argCount) {
     int arrow = sig == null ? -1 : sig.indexOf("->");
-    if (arrow < 0) {
+    // W306: exactly one arrow separates lanes from the result rep; a
+    // second one (e.g. "addr,int32->int32->int32") would otherwise be
+    // absorbed into resRep and accepted here as a lane name.
+    if (arrow < 0 || sig.indexOf("->", arrow + 2) >= 0) {
       throw new IllegalStateException("REFUSED: malformed FFI signature " + sig);
     }
     String resRep = sig.substring(arrow + 2).trim();

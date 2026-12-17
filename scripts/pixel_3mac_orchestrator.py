@@ -150,13 +150,25 @@ def check_target_way(target: str, way: str) -> tuple:
     return target, way
 
 
+def checked_full_sha(value, flag: str) -> str:
+    """Validate an explicit full 40-hex commit SHA fail-closed.
+
+    A short or mixed-case SHA is an epoch hazard: ``abc1234`` may name
+    several commits and ``ABC...`` labels/syncs a different epoch dir
+    than the same commit spelled lowercase, so shard labels, remote
+    dirs, and ingest pins would silently disagree. Returns the
+    canonical lowercase spelling.
+    """
+    rev = str(value).strip()
+    if len(rev) != 40 or any(c not in "0123456789abcdef" for c in rev.lower()):
+        fail("refusing: %s %r is not a full 40-hex commit SHA" % (flag, value))
+    return rev.lower()
+
+
 def resolve_rev(explicit_rev) -> str:
     """Resolve the campaign revision fail-closed (full 40-hex SHA)."""
     if explicit_rev:
-        rev = str(explicit_rev).strip()
-        if len(rev) < 7 or any(c not in "0123456789abcdef" for c in rev.lower()):
-            fail("refusing: --rev %r is not a git SHA" % (explicit_rev,))
-        return rev
+        return checked_full_sha(explicit_rev, "--rev")
     try:
         proc = subprocess.run(
             ["git", "rev-parse", "HEAD"], capture_output=True, text=True,
@@ -295,6 +307,28 @@ def validate_shard_xml(path) -> int:
     if count == 0:
         raise ValueError("shard %s: zero testcases; refusing an empty "
                          "shard" % raw_path)
+    # Declared-vs-actual completeness: a well-formed shard whose
+    # ``tests`` attributes promise more cases than it carries is a
+    # truncated/epoch-mismatched shard, not a healthy one. Refuse
+    # before merge/ingest instead of silently understating the run.
+    for suite in root.iter():
+        if suite.tag.rsplit("}", 1)[-1] != "testsuite":
+            continue
+        declared = suite.get("tests")
+        if declared is None:
+            continue
+        try:
+            declared_n = int(declared.strip(), 10)
+        except ValueError:
+            raise ValueError("shard %s: tests=%r is not an integer; "
+                             "refusing" % (raw_path, declared))
+        actual_n = sum(1 for e in suite.iter()
+                       if e.tag.rsplit("}", 1)[-1] == "testcase")
+        if declared_n < 0 or declared_n != actual_n:
+            raise ValueError(
+                "shard %s: suite declares tests=%d but carries %d "
+                "testcases; refusing a truncated shard"
+                % (raw_path, declared_n, actual_n))
     return count
 
 
@@ -464,6 +498,10 @@ def cmd_dispatch(args) -> int:
 def cmd_collect(args) -> int:
     """Pull, validate, merge, and ingest the 3 shard JUnit XMLs."""
     check_target_way(args.target, args.way)
+    if getattr(args, "commit", None):
+        # Fail fast (even on --dry-run) on a short/mixed-case pin: the
+        # ingest commit must name the same epoch as the shards.
+        checked_full_sha(args.commit, "--commit")
     hosts = check_hosts(args.hosts or list(MAC_HOSTS))
     out_dir = Path(args.out_dir) if args.out_dir \
         else REPO / "pixel-out" / args.target
@@ -547,7 +585,7 @@ def cmd_collect(args) -> int:
               "--remote-junit", merged, "--variant", args.target,
               "--way", args.way, "--local-dir", str(out_dir)]
     if args.commit:
-        ingest += ["--commit", args.commit]
+        ingest += ["--commit", checked_full_sha(args.commit, "--commit")]
     if args.skip_dashboard_refresh:
         ingest += ["--skip-dashboard-refresh"]
     try:

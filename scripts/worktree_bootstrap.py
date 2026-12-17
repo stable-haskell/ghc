@@ -85,6 +85,10 @@ def is_main_working_tree(dest: Path) -> bool:
 
 
 def copy_file(src: Path, dest: Path) -> None:
+    # Refuse a symlink destination BEFORE writing: copy2 would follow it
+    # and overwrite the link target outside dest, and only then notice.
+    if dest.is_symlink():
+        raise SystemExit(f"REFUSE: destination is a symlink: {dest}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     # Destination must already be cleared by the force/exist policy.
     shutil.copy2(src, dest, follow_symlinks=True)
@@ -237,7 +241,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    avail = free_bytes(dest if dest.exists() else dest.parent)
+    probe = dest
+    while not probe.exists():
+        probe = probe.parent
+    avail = free_bytes(probe)
     if avail < FREE_SPACE_FLOOR_BYTES:
         print(
             f"REFUSE: free space {avail} bytes below floor "

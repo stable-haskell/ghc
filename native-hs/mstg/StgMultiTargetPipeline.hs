@@ -1778,19 +1778,41 @@ compileModulesWithJvm emitJvm opts = compileWithEmitter (pipelineOptTier opts) e
       Right jar
     emit target mm entry = emitForTarget target mm entry
 
+-- | Executable-compile entry boundary shared by every compile door:
+-- per-target backends invoke one entry closure, so library mode
+-- (empty entry) refuses before any preparation, cache lookup or
+-- emission; the boot-archive jar door is the no-entry compile.
+-- See Note [W297 Library Mode And Boot Archive] and
+-- Note [W311 Cached Empty-Entry Refusal].
+checkEntryForCompile :: PipelineOpts -> Either String ()
+checkEntryForCompile opts
+  | null (poEntry opts) =
+      Left "compile: library mode (empty --entry) needs --boot-archive (per-target backends invoke one entry binder)"
+  | otherwise = Right ()
+
+-- Note [W311 Cached Empty-Entry Refusal]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The direct tiered door refused an empty entry, but the
+-- epoch-cached and DAG-cached doors called 'prepareLinkedModule'
+-- without that guard: in library mode preparation returns the whole
+-- module unpruned, and a cache hit under the empty-entry key was
+-- served as a verified artifact without any backend ever resolving
+-- an entry binder. Every executable compile door now runs
+-- 'checkEntryForCompile' before preparation or cache lookup, so the
+-- refusal is identical on the direct, cached, DAG-cached and pipe
+-- paths ('compileBmstgStreamToTarget' already delegates to the
+-- direct door). 'dumpBmstgStdout' keeps its documented library-mode
+-- behaviour: it freezes the merged module stream, it does not
+-- invoke an entry.
+-- See Note [W311 Cached Empty-Entry Refusal].
+
 compileWithEmitter :: MstgOptTier
                    -> (MultiTarget -> MstgModule -> String -> Either String BS.ByteString)
                    -> PipelineOpts -> [MstgModule] -> Either String [TargetArtifact]
 compileWithEmitter tier emit opts mms = do
   validated <- validatePipelineInputs mms
   targets <- validateTargetRequest (poTargets opts)
-  -- See Note [W297 Library Mode And Boot Archive]: per-target
-  -- backends invoke one entry closure, so library mode (empty
-  -- entry) refuses here; the boot-archive jar door below is the
-  -- no-entry compile.
-  if null (poEntry opts)
-    then Left "compile: library mode (empty --entry) needs --boot-archive (per-target backends invoke one entry binder)"
-    else Right ()
+  checkEntryForCompile opts
   pruned <- prepareLinkedModule opts validated
   mapM (compileOne pruned) targets
   where
@@ -2029,6 +2051,7 @@ compileModulesToTargetsCached
 compileModulesToTargetsCached fp cache0 opts mms = do
   validated <- validatePipelineInputs mms
   targets <- validateTargetRequest (poTargets opts)
+  checkEntryForCompile opts
   pruned <- prepareLinkedModule opts validated
   go pruned cache0 targets []
   where
@@ -2102,6 +2125,7 @@ compileDagCachedWith plannedByTarget fp cache0 opts mms
   | otherwise = do
       validated <- validatePipelineInputs mms
       targets <- validateTargetRequest (poTargets opts)
+      checkEntryForCompile opts
       pruned <- prepareLinkedModule opts validated
       let firstTarget = case targets of
             (t : _) -> t

@@ -373,17 +373,28 @@ public final class FdWaitOps {
       int rc, MemorySegment state, MemorySegment set, int fd, boolean write, boolean cLiteral) {
     if (rc > 0) {
       if (cLiteral) {
-        // Tri-state fdReady row (w274/hReady002): rc>0 alone is not
-        // readiness. /dev/null poll answers POLLHUP-only (Darwin
-        // POLLNVAL-only on some shapes) with no data and no error;
-        // claiming ready there makes hWaitForInput throw EOF from
-        // hLookAhead, where native-GHC-on-a-held-open-stdin answers
-        // False. Require a data/error bit: POLLIN|POLLERR (read) or
+        // Tri-state fdReady row (w274/hReady002, w300 closed-fd parity):
+        // rc>0 alone is not readiness. /dev/null poll answers
+        // POLLHUP/POLLNVAL-only with no data and no error; claiming
+        // ready there makes hWaitForInput throw EOF from hLookAhead,
+        // where native-GHC-on-a-held-open-stdin answers False. Require
+        // a data/error bit: POLLIN|POLLERR (read) or
         // POLLOUT|POLLHUP|POLLERR (write). Pipe EOF (POLLIN|POLLHUP)
-        // stays ready, as does every data-bearing shape.
+        // stays ready, as does every data-bearing shape. A
+        // HUP/NVAL-only hit is disambiguated by a real select(2)
+        // observation: select-EBADF means the fd is closed, and
+        // native C fdReady answers 1 there (poll res>0) while the
+        // wait lane raises BAD_FD; select-readable/timeout (the
+        // open /dev/null shape) stays WAIT.
         short revents = set.get(ValueLayout.JAVA_SHORT, 6);
         int readyMask = write ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLERR);
-        return (revents & readyMask) != 0 ? Probe.READY : Probe.WAIT;
+        if ((revents & readyMask) != 0) {
+          return Probe.READY;
+        }
+        if ((revents & (POLLHUP | POLLNVAL)) != 0) {
+          return selectFallback(fd, write) == Probe.BAD_FD ? Probe.READY : Probe.WAIT;
+        }
+        return Probe.WAIT;
       }
       short revents = set.get(ValueLayout.JAVA_SHORT, 6);
       if ((revents & POLLNVAL) != 0) {
@@ -802,10 +813,16 @@ public final class FdWaitOps {
         return -1;
       }
       if (rc > 0) {
-        // Unsafe tri-state row (w274/hReady002, mirrors classifyPoll):
-        // a HUP/NVAL-only hit (the /dev/null shape) is not readiness.
+        // Unsafe tri-state row (w274/hReady002, w300 closed-fd parity,
+        // mirrors classifyPoll): a HUP/NVAL-only hit (the /dev/null
+        // shape) is not readiness unless select(2) disambiguates it
+        // as a closed fd (EBADF), where native C answers 1.
         int readyMask = write != 0L ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLERR);
         if ((revents & readyMask) != 0) {
+          return 1;
+        }
+        if ((revents & (POLLHUP | POLLNVAL)) != 0
+            && selectFallback(fd, write != 0L) == Probe.BAD_FD) {
           return 1;
         }
         if (!infinite && remainingMs <= 0L) {
@@ -1608,11 +1625,16 @@ public final class FdWaitOps {
       }
       Waiter w = snap.get(i);
       if (w.collectTri) {
-        // Tri-state row (w274/hReady002): a HUP/NVAL-only hit is not
-        // readiness (see classifyPoll); due waiters still get their
-        // own zero-timeout observation in observeDueTriWaiters below.
+        // Tri-state row (w274/hReady002, w300 closed-fd parity): a
+        // HUP/NVAL-only hit is not readiness unless select(2)
+        // disambiguates it as a closed fd (EBADF -> native ready 1;
+        // see classifyPoll); due waiters still get their own
+        // zero-timeout observation in observeDueTriWaiters below.
         int triMask = w.write ? (POLLOUT | POLLHUP | POLLERR) : (POLLIN | POLLERR);
         if ((revents & triMask) != 0) {
+          completeTri(w, 1, 0);
+        } else if ((revents & (POLLHUP | POLLNVAL)) != 0
+            && selectFallback(w.fd, w.write) == Probe.BAD_FD) {
           completeTri(w, 1, 0);
         }
         continue;

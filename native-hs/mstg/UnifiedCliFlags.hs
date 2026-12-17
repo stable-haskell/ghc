@@ -9,8 +9,9 @@
 -- @--emit-legacy-hi@, @--pkg-cas@, @--native-cpp@; at most one protocol
 -- mode, and no engaged daemon mode may combine with one: fail-closed.
 -- See Note [W190 Unified CLI Backend Cutover]), the unified
--- single-pass PIC no-ops (@-dynamic-too@, @-dynload@, accepted via
--- 'WayErasure.acceptDynamicToo'), and the
+-- single-pass PIC no-ops (@-dynamic-too@, @-dynload@, consumed
+-- in-loop; see Note [W310 Jobs And Working-Dir Flags]), the
+-- parallelism (@-j@\/@--jobs@) and @-working-dir@ flags, and the
 -- default-closed host-VM FFI capabilities
 -- (@-fallow-java-ffi@/@-fno-allow-java-ffi@,
 -- @-fallow-clr-ffi@/@-fno-allow-clr-ffi@,
@@ -57,6 +58,7 @@ module UnifiedCliFlags
   , resolveTargetBackend
   , validateBackendTargets
   , hasStdinInput
+  , parseJobCount
   ) where
 
 import CliHelpAndCompletions (DriverKind (..), suggestUnknownFlag)
@@ -67,7 +69,6 @@ import Data.List (sort)
 import qualified Data.Set as Set
 import JvmRtsAbi (RtsAbi, defaultRtsAbi, parseRtsAbi)
 import System.Directory (canonicalizePath, doesFileExist)
-import WayErasure (acceptDynamicToo)
 
 -- | Where a one-shot pipeline stops ('-E'/'-c'/'-C'/'-S').
 data StopPhase
@@ -200,6 +201,14 @@ data CliFlags = CliFlags
   , flagTargets :: [String]
   -- ^ Accepted @--target@ spellings in canonical sorted order
   -- (see 'validateBackendTargets'); '[]' keeps the default target.
+  , flagJobs :: Maybe Int
+  -- ^ Explicit @-j\<N\>@\/@--jobs=\<N\>@ worker count (@N >= 1@);
+  -- 'Nothing' means no @-j@ was given or a bare @-j@ selected the
+  -- default pool. See Note [W310 Jobs And Working-Dir Flags].
+  , flagWorkingDir :: Maybe FilePath
+  -- ^ @-working-dir DIR@: directory relative inputs\/outputs
+  -- resolve against; 'Nothing' keeps the invoking directory.
+  -- See Note [W310 Jobs And Working-Dir Flags].
   }
   deriving (Eq, Show)
 
@@ -249,6 +258,8 @@ defaultCliFlags =
     , flagNumericVersion = False
     , flagBackend = Nothing
     , flagTargets = []
+    , flagJobs = Nothing
+    , flagWorkingDir = Nothing
     }
 
 -- | Parse driver arguments. 'Left' carries a human-readable diagnostic;
@@ -264,14 +275,17 @@ defaultCliFlags =
 -- See Note [W185 Unified Backend CLI].
 -- See Note [W190 Unified CLI Backend Cutover].
 --
--- @-dynamic-too@ and @-dynload@ are stripped up front via
--- 'WayErasure.acceptDynamicToo': the unified pipeline is single-pass
--- PIC, so both spellings are accepted no-ops and only remembered in
--- 'flagDynamicTooSeen' (for the default-off deprecation note).
+-- @-dynamic-too@ and @-dynload@ are consumed in-loop: the unified
+-- pipeline is single-pass PIC, so both spellings are accepted no-ops
+-- and only remembered in 'flagDynamicTooSeen' (for the default-off
+-- deprecation note). See Note [W310 Jobs And Working-Dir Flags].
 parseCliFlags :: [String] -> Either String CliFlags
-parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
+parseCliFlags raw = go defaultCliFlags raw
   where
-    (stripped, sawDyn) = acceptDynamicToo raw
+    -- See Note [W310 Jobs And Working-Dir Flags]: @-dynamic-too@ and
+    -- @-dynload@ are consumed in-loop (below) rather than stripped
+    -- up front, so an operand position (e.g. @--mstg-out -dynamic-too@)
+    -- is governed by that flag's operand rules, never swallowed.
     go acc [] = finish acc
     -- See Note [W287 Resumable Stop-Phase Selection]: every stop
     -- spelling (@-E@\/@-c@\/@-C@\/@-S@, @--phase@, @--stop-phase@)
@@ -287,6 +301,18 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
       Left why -> Left why
       Right phase -> noteStopGo acc phase rest
     go acc ("-prof" : rest) = go acc {flagProf = True} rest
+    go acc ("-dynamic-too" : rest) = go acc {flagDynamicTooSeen = True} rest
+    go acc ("-dynload" : rest) = go acc {flagDynamicTooSeen = True} rest
+    -- See Note [W310 Jobs And Working-Dir Flags]: bare @-j@\/@--jobs@
+    -- (next token absent or not a digit count) selects the default
+    -- pool and consumes nothing; a digit token is consumed and
+    -- strictly validated (@0@ and overflows refuse).
+    go acc ("-j" : rest) = jobsSpace True acc rest
+    go acc ("--jobs" : rest) = jobsSpace False acc rest
+    go acc ("-working-dir" : dir : rest) =
+      case badOperand "-working-dir" dir of
+        Just why -> Left why
+        Nothing -> go acc {flagWorkingDir = Just dir} rest
     go acc ("-ddump-mstg-core" : rest) = go acc {flagDumpMstgCore = True} rest
     go acc ("--ddump-mstg-core" : rest) = go acc {flagDumpMstgCore = True} rest
     go acc ("-ddump-mstg" : rest) = go acc {flagDumpMstg = True} rest
@@ -299,31 +325,46 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
       | "-" `isPrefixOf` val || val == "-" = go acc {flagOptMstg = Nothing} (val : rest)
       | otherwise = go acc {flagOptMstg = Just (splitOptPasses val)} rest
     go acc ("--opt-mstg" : rest) = go acc {flagOptMstg = Nothing} rest
-    go acc ("--mstg-out" : dir : rest) = go acc {flagMstgOut = Just dir} rest
-    go acc ("--jstg-out" : dir : rest) = go acc {flagJstgOut = Just dir} rest
-    go acc ("--ghc-settings" : fp : rest) = go acc {flagGhcSettings = Just fp} rest
-    go acc ("--socket" : fp : rest) = go acc {flagDaemonSocket = Just fp} rest
-    go acc ("-o" : fp : rest) = go acc {flagOutput = Just fp} rest
+    go acc ("--mstg-out" : dir : rest) =
+      case badOperand "--mstg-out" dir of
+        Just why -> Left why
+        Nothing -> go acc {flagMstgOut = Just dir} rest
+    go acc ("--jstg-out" : dir : rest) =
+      case badOperand "--jstg-out" dir of
+        Just why -> Left why
+        Nothing -> go acc {flagJstgOut = Just dir} rest
+    go acc ("--ghc-settings" : fp : rest) =
+      case badOperand "--ghc-settings" fp of
+        Just why -> Left why
+        Nothing -> go acc {flagGhcSettings = Just fp} rest
+    go acc ("--socket" : fp : rest) =
+      case badOperand "--socket" fp of
+        Just why -> Left why
+        Nothing -> go acc {flagDaemonSocket = Just fp} rest
+    go acc ("-o" : fp : rest) =
+      case badOperand "-o" fp of
+        Just why -> Left why
+        Nothing -> go acc {flagOutput = Just fp} rest
     go acc ("-outputdir" : dir : rest)
-      | null dir = Left "-outputdir requires a directory argument"
+      | Just why <- badOperand "-outputdir" dir = Left why
       | otherwise = go acc {flagOutputDir = Just dir} rest
     go acc ("--outputdir" : dir : rest)
-      | null dir = Left "--outputdir requires a directory argument"
+      | Just why <- badOperand "--outputdir" dir = Left why
       | otherwise = go acc {flagOutputDir = Just dir} rest
     go acc ("-odir" : dir : rest)
-      | null dir = Left "-odir requires a directory argument"
+      | Just why <- badOperand "-odir" dir = Left why
       | otherwise = go acc {flagObjDir = Just dir} rest
     go acc ("--odir" : dir : rest)
-      | null dir = Left "--odir requires a directory argument"
+      | Just why <- badOperand "--odir" dir = Left why
       | otherwise = go acc {flagObjDir = Just dir} rest
     go acc ("-hidir" : dir : rest)
-      | null dir = Left "-hidir requires a directory argument"
+      | Just why <- badOperand "-hidir" dir = Left why
       | otherwise = go acc {flagHiDir = Just dir} rest
     go acc ("--hidir" : dir : rest)
-      | null dir = Left "--hidir requires a directory argument"
+      | Just why <- badOperand "--hidir" dir = Left why
       | otherwise = go acc {flagHiDir = Just dir} rest
     go acc ("--show-iface" : fp : rest)
-      | null fp = Left "--show-iface requires a file argument"
+      | Just why <- badOperand "--show-iface" fp = Left why
       | otherwise = go acc {flagShowIface = Just fp} rest
     go acc ("--abi-hash" : rest) = go acc {flagAbiHash = True} rest
     go acc ("--numeric-version" : rest) = go acc {flagNumericVersion = True} rest
@@ -348,14 +389,23 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
     go acc ("-fno-allow-js-ffi" : rest) = go acc {flagAllowJsFfi = False} rest
     go acc ("--reuse-abi" : rest) = go acc {flagReuseAbi = True} rest
     go acc ("--regen-codegen" : rest) = go acc {flagRegenCodegen = True} rest
-    go acc ("--pure-th-target" : fp : rest) = go acc {flagPureThTarget = Just fp} rest
-    go acc ("--pure-th-cas-dir" : fp : rest) = go acc {flagPureThCasDir = Just fp} rest
+    go acc ("--pure-th-target" : fp : rest) =
+      case badOperand "--pure-th-target" fp of
+        Just why -> Left why
+        Nothing -> go acc {flagPureThTarget = Just fp} rest
+    go acc ("--pure-th-cas-dir" : fp : rest) =
+      case badOperand "--pure-th-cas-dir" fp of
+        Just why -> Left why
+        Nothing -> go acc {flagPureThCasDir = Just fp} rest
     go acc ("--lsp" : rest) = go acc {flagLsp = True} rest
     go acc ("--dap" : rest) = go acc {flagDap = True} rest
     go acc ("--mcp" : rest) = go acc {flagMcp = True} rest
     go acc ("--emit-legacy-hi" : rest) = go acc {flagEmitLegacyHi = True} rest
     go acc ("--native-cpp" : rest) = go acc {flagNativeCpp = True} rest
-    go acc ("--pkg-cas" : fp : rest) = go acc {flagPkgCas = Just fp} rest
+    go acc ("--pkg-cas" : fp : rest) =
+      case badOperand "--pkg-cas" fp of
+        Just why -> Left why
+        Nothing -> go acc {flagPkgCas = Just fp} rest
     go acc ("--backend" : val : rest) = case noteBackend acc val of
       Left why -> Left why
       Right acc' -> go acc' rest
@@ -404,6 +454,7 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
       Left "-fbackend requires a backend name (want -fbackend=clr|-fbackend=jvm|-fbackend=llvm|-fbackend=ncg|-fbackend=wasmgc)"
     go _ ("--target" : []) =
       Left "--target requires a target spelling (want jvm25|clr10|wasmgc|llvm-phaseB|aarch64-apple-darwin)"
+    go _ ("-working-dir" : []) = Left "-working-dir requires a directory argument"
     go _ ("--phase" : []) =
       Left "--phase requires a stop phase (want preprocess|compile|c|asm)"
     go _ ("--stop-phase" : []) =
@@ -443,11 +494,17 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
             Left why -> Left why
             Right mode -> go acc {flagPureTh = Just mode} rest
       | "--pure-th-target=" `isPrefixOf` arg =
-          go acc {flagPureThTarget = Just (drop (length "--pure-th-target=") arg)} rest
+          case drop (length "--pure-th-target=") arg of
+            [] -> Left "--pure-th-target requires a triple argument"
+            val -> go acc {flagPureThTarget = Just val} rest
       | "--pure-th-cas-dir=" `isPrefixOf` arg =
-          go acc {flagPureThCasDir = Just (drop (length "--pure-th-cas-dir=") arg)} rest
+          case drop (length "--pure-th-cas-dir=") arg of
+            [] -> Left "--pure-th-cas-dir requires a directory argument"
+            val -> go acc {flagPureThCasDir = Just val} rest
       | "--pkg-cas=" `isPrefixOf` arg =
-          go acc {flagPkgCas = Just (drop (length "--pkg-cas=") arg)} rest
+          case drop (length "--pkg-cas=") arg of
+            [] -> Left "--pkg-cas requires a path argument"
+            val -> go acc {flagPkgCas = Just val} rest
       | "--backend=" `isPrefixOf` arg =
           case noteBackend acc (drop (length "--backend=") arg) of
             Left why -> Left why
@@ -467,13 +524,38 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
       | "--opt-mstg=" `isPrefixOf` arg =
           go acc {flagOptMstg = Just (splitOptPasses (drop (length "--opt-mstg=") arg))} rest
       | "--mstg-out=" `isPrefixOf` arg =
-          go acc {flagMstgOut = Just (drop (length "--mstg-out=") arg)} rest
+          case drop (length "--mstg-out=") arg of
+            [] -> Left "--mstg-out requires a directory argument"
+            val -> go acc {flagMstgOut = Just val} rest
       | "--jstg-out=" `isPrefixOf` arg =
-          go acc {flagJstgOut = Just (drop (length "--jstg-out=") arg)} rest
+          case drop (length "--jstg-out=") arg of
+            [] -> Left "--jstg-out requires a directory argument"
+            val -> go acc {flagJstgOut = Just val} rest
       | "--ghc-settings=" `isPrefixOf` arg =
-          go acc {flagGhcSettings = Just (drop (length "--ghc-settings=") arg)} rest
+          case drop (length "--ghc-settings=") arg of
+            [] -> Left "--ghc-settings requires a file argument"
+            val -> go acc {flagGhcSettings = Just val} rest
       | "--socket=" `isPrefixOf` arg =
-          go acc {flagDaemonSocket = Just (drop (length "--socket=") arg)} rest
+          case drop (length "--socket=") arg of
+            [] -> Left "--socket requires a path argument"
+            val -> go acc {flagDaemonSocket = Just val} rest
+      -- See Note [W310 Jobs And Working-Dir Flags]: attached
+      -- @-jN@\/@--jobs=N@ counts are strictly validated; @-jsem@ is
+      -- not a jobs flag and keeps the unknown-flag refusal here
+      -- (the driver pre-pass owns @-jsem@ consumption).
+      | "-jsem" `isPrefixOf` arg =
+          Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverUnified arg)
+      | "--jobs=" `isPrefixOf` arg = case parseJobCount (drop (length "--jobs=") arg) of
+          Left why -> Left why
+          Right n -> go acc {flagJobs = Just n} rest
+      | "-j" `isPrefixOf` arg && length arg > 2 =
+          case parseJobCount (drop 2 arg) of
+            Left why -> Left why
+            Right n -> go acc {flagJobs = Just n} rest
+      | "-working-dir=" `isPrefixOf` arg =
+          case drop (length "-working-dir=") arg of
+            [] -> Left "-working-dir requires a directory argument"
+            val -> go acc {flagWorkingDir = Just val} rest
       | arg == "-O" = go acc {flagOptLevel = 1} rest
       | arg == "-Onot" = go acc {flagOptLevel = 0} rest
       | "-O" `isPrefixOf` arg = case parseOptSuffix (drop 2 arg) of
@@ -510,6 +592,19 @@ parseCliFlags raw = go (defaultCliFlags {flagDynamicTooSeen = sawDyn}) stripped
       | "-" `isPrefixOf` arg && arg /= "-" =
           Left ("unknown flag: " ++ arg ++ suggestUnknownFlag DriverUnified arg)
       | otherwise = go acc {flagInputs = arg : flagInputs acc} rest
+    -- See Note [W310 Jobs And Working-Dir Flags]: a following digit
+    -- token is the count (strictly validated); anything else makes
+    -- the flag bare (default pool) and is reprocessed as its own
+    -- flag\/input. An empty token is never a count.
+    jobsSpace _ acc [] = go acc {flagJobs = Nothing} []
+    jobsSpace _ acc (next : more)
+      | isCountToken next = case parseJobCount next of
+          Left why -> Left why
+          Right n -> go acc {flagJobs = Just n} more
+      | otherwise = go acc {flagJobs = Nothing} (next : more)
+    isCountToken text = not (null text) && all isDecDigit text
+      where
+        isDecDigit c = c >= '0' && c <= '9'
     noteStopGo acc phase rest = case noteStopPhase acc phase of
       Left why -> Left why
       Right acc' -> go acc' rest
@@ -849,6 +944,37 @@ isPrefixOf [] _ = True
 isPrefixOf _ [] = False
 isPrefixOf (p : ps) (x : xs) = p == x && isPrefixOf ps xs
 
+-- | Strictly parse a @-j@\/@--jobs@ count: decimal digits only,
+-- @N >= 1@, within 'Int'. Digits fold in unbounded 'Integer' so a
+-- huge count is refused rather than wrapping. Empty, non-digit,
+-- zero, and over-max counts are 'Left'.
+-- See Note [W310 Jobs And Working-Dir Flags].
+parseJobCount :: String -> Either String Int
+parseJobCount text
+  | null text = Left "missing job count (want -j[-N]|--jobs=N with N >= 1)"
+  | not (all isDecDigit text) =
+      Left ("invalid job count: " ++ text ++ " (want -j[-N]|--jobs=N with N >= 1)")
+  | n >= 1 && n <= toInteger (maxBound :: Int) = Right (fromInteger n)
+  | otherwise =
+      Left ("invalid job count: " ++ text ++ " (want -j[-N]|--jobs=N with N >= 1)")
+  where
+    isDecDigit c = c >= '0' && c <= '9'
+    n = goDigits 0 text
+    goDigits acc [] = acc
+    goDigits acc (c : cs) =
+      goDigits (acc * 10 + toInteger (fromEnum c - fromEnum '0')) cs
+
+-- | Refuse a missing or flag-like space-form operand: empty values
+-- and values starting with @-@ (other than the bare @-@) name the
+-- flag that required an argument, so a following flag is never
+-- silently swallowed as a path. See Note [W310 Jobs And Working-Dir Flags].
+badOperand :: String -> String -> Maybe String
+badOperand flag val
+  | null val = Just (flag ++ " requires an argument")
+  | "-" `isPrefixOf` val && val /= "-" =
+      Just (flag ++ " requires an argument")
+  | otherwise = Nothing
+
 -- | Parse the suffix of a @-O...@ flag to an optimization level 0..2.
 -- The empty suffix (bare @-O@) selects 1; @0@ selects 0; @1@ selects
 -- 1; @2@ and every higher numeric level clamp to 2. Anything else is
@@ -972,6 +1098,31 @@ expandResponseArgs args = expandStack [] Set.empty args
                       Left err -> return (Left (path ++ ": " ++ err))
                       Right toks -> expandStack (canon : stack) (Set.insert canon seen) toks
     forceText text = length text `seq` return text
+
+{-
+Note [W310 Jobs And Working-Dir Flags]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Parallelism and working-directory parity for the unified driver.
+@-j@\/@--jobs@ counts are strictly validated ('parseJobCount'):
+attached (@-j4@\/@--jobs=4@) and space (@-j 4@\/@--jobs 4@) counts
+must be decimal and @>= 1@ within 'Int' -- @-j0@, @-jabc@,
+@--jobs=@, and overflowing counts refuse by name, never wrap or
+default. A bare @-j@\/@--jobs@ (no following digit token) selects
+the default pool ('flagJobs' 'Nothing') and consumes nothing, so
+@-j Main.hs@ and a trailing @-j@ both parse. @-working-dir DIR@
+(space and @=@ forms) records 'flagWorkingDir'; missing, empty,
+and flag-like operands refuse. The same operand discipline
+('badOperand') now covers every path-taking space flag
+(@--mstg-out@, @-o@, @-outputdir@ family, @--socket@,
+@--ghc-settings@, @--show-iface@, @--pure-th-*@, @--pkg-cas@) and
+the @=@ forms refuse empty values: a flag-like token in operand
+position is a missing-argument diagnostic, not a silent path.
+@-dynamic-too@\/@-dynload@ moved from the up-front
+'WayErasure.acceptDynamicToo' strip into the parse loop so they
+can no longer swallow an operand token; 'acceptDynamicToo' itself
+is unchanged for its other callers.
+See Note [W310 Jobs And Working-Dir Flags].
+-}
 
 {-
 Note [B3 Mstg Omni Perf]

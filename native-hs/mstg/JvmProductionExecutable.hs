@@ -282,14 +282,15 @@ findRootForUnit :: String -> LM.BindingKind -> String -> [LM.Manifest] -> Either
 findRootForUnit selectedUnit expected requestedModule manifests =
   case [(m, b) | m <- manifests, b <- LM.manifestBindings m
               , LM.bindingId b == rootIdentityForUnit selectedUnit] of
-    [] -> refuse ("no synthetic main/:Main.main root binding declared by main-unit module \""
-      ++ requestedModule ++ "\"")
+    [] -> refuse ("no synthetic main/:Main.main root binding declared by module \""
+      ++ requestedModule ++ "\" of selected home unit \"" ++ selectedUnit ++ "\"")
     [(m, b)] -> do
       if LM.manifestUnit m == selectedUnit && LM.manifestModule m == requestedModule
         then Right ()
         else refuse ("synthetic main/:Main.main is declared by "
           ++ LM.manifestUnit m ++ "/" ++ LM.manifestModule m
-          ++ ", not by requested main-unit module \"" ++ requestedModule ++ "\"")
+          ++ ", not by requested module \"" ++ requestedModule
+          ++ "\" of selected home unit \"" ++ selectedUnit ++ "\"")
       -- See Note [Captured IO root kind].
       if not (rootKindAgrees expected (LM.bindingKind b))
         then refuse "captured root kind disagrees with manifest"

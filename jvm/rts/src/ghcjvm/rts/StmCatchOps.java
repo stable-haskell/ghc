@@ -3,6 +3,7 @@ package ghcjvm.rts;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Shared {@code catchSTM#} operations (Goal 0028 R5).
@@ -109,6 +110,14 @@ public final class StmCatchOps {
    * locals), and enter the action. Returns the enter status (the bounce).
    */
   public static int rerun(Fiber f, StmTxn parent, Object action, Object handler) {
+    Objects.requireNonNull(f, "catchSTM rerun of null Fiber");
+    if (parent == null) {
+      // Fail closed: a null parent is a corrupt frame slot, not a
+      // transaction to re-run under (mirrors CatchStmFrame's
+      // faultNoTxn). Faulting here keeps the stale nest from being
+      // silently committed or dropped.
+      return f.fault("catchSTM rerun without parent txn");
+    }
     StmTxn fresh = parent.beginOrElse();
     f.currentTxn = fresh;
     if (!f.reserve(1, 4)) {
@@ -319,6 +328,13 @@ public final class StmCatchOps {
    * is no normal-catch mask transition on this path.
    */
   public static int enterHandler(Fiber f, Object handler, HsException raised) {
+    Objects.requireNonNull(f, "catchSTM handler of null Fiber");
+    if (raised == null) {
+      // Fail closed: the retry/async bypass arms own the no-exception
+      // shapes (CatchStmFrame.shouldBypass); entering a handler with no
+      // exception value would deliver a null argument as a catch.
+      return f.fault("catchSTM handler without exception");
+    }
     Object ex = CatchFrame.handlerArgument(raised);
     // See Note [RTS exception placeholders resolve independently of the
     // FFI gate] in CatchFrame: catchSTM# handlers are compiled against

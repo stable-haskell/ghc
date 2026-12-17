@@ -150,7 +150,26 @@ public final class StaticCLeafVerifier {
    */
   private static String leafKey(java.nio.file.Path libPath, String symbolName) {
     try {
-      return libPath.toAbsolutePath().normalize().toString() + "\0" + symbolName;
+      String base = libPath.toAbsolutePath().normalize().toString() + "\0" + symbolName;
+      // The verdict is about the bytes at the path, so the key must name
+      // those bytes: a rebuilt/replaced binary at the same path (same
+      // (path, symbol)) must never inherit a stale leaf verdict. File
+      // identity + size + mtime are the cheap stat-level fingerprint; an
+      // absent file keys distinctly so a later-created file re-verifies.
+      try {
+        java.nio.file.attribute.BasicFileAttributes attrs =
+            java.nio.file.Files.readAttributes(
+                libPath, java.nio.file.attribute.BasicFileAttributes.class);
+        return base
+            + "\0"
+            + attrs.fileKey()
+            + "\0"
+            + attrs.size()
+            + "\0"
+            + attrs.lastModifiedTime();
+      } catch (java.io.IOException e) {
+        return base + "\0absent";
+      }
     } catch (RuntimeException e) {
       return null;
     }

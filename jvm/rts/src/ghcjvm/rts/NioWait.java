@@ -66,6 +66,8 @@ public final class NioWait implements AutoCloseable {
      * never cleared. Read only under that guard.
      */
     boolean settled;
+    /** True once {@link #link} counted this wait in {@code liveWaiters}. */
+    boolean linked;
 
     Registration(long token, Fiber fiber, WaitEdge edge) {
       this(null, token, fiber, edge);
@@ -98,6 +100,7 @@ public final class NioWait implements AutoCloseable {
       }
       service.regs.add(this);
       service.edges.add(edge);
+      linked = true;
       service.liveWaiters.incrementAndGet();
     }
 
@@ -505,12 +508,21 @@ public final class NioWait implements AutoCloseable {
       return;
     }
     synchronized (creditLock) {
-      pendingSignals.incrementAndGet();
+      // Saturate instead of wrapping: a wrapped-negative credit is
+      // clamped to a zero wake budget by poll, silently losing wakes
+      // for a readable pipe. Credit mutation is serialized by this
+      // lock, so the check-then-increment cannot race consumption.
+      boolean credited = pendingSignals.get() < Integer.MAX_VALUE;
+      if (credited) {
+        pendingSignals.incrementAndGet();
+      }
       ByteBuffer one = ByteBuffer.wrap(SIGNAL_BYTE);
       try {
         pipe.sink().write(one);
       } catch (IOException e) {
-        pendingSignals.decrementAndGet();
+        if (credited) {
+          pendingSignals.decrementAndGet();
+        }
         throw e;
       }
     }
@@ -733,7 +745,12 @@ public final class NioWait implements AutoCloseable {
   private void markSettledLocked(Registration reg) {
     if (!reg.settled) {
       reg.settled = true;
-      liveWaiters.decrementAndGet();
+      // Only a linked wait was counted; settling a never-linked reg
+      // (public cancel of a direct-constructed registration) must not
+      // drive the hint negative and disable the poll fast path forever.
+      if (reg.linked) {
+        liveWaiters.decrementAndGet();
+      }
     }
   }
 

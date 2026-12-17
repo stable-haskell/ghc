@@ -142,6 +142,11 @@ parseCanonicalInt64 text =
          -- Same accept set as the length/head form, no partial use.
          '0' : _ : _ ->
            Left ("rhs.body.args[1].lit.value has leading zeros: " ++ text)
+         _ | length digs > 19 ->
+           -- Canonical magnitude with >19 digits exceeds every int64
+           -- magnitude (max 9223372036854775808); refuse before folding
+           -- an unbounded digit string into a huge 'Integer'.
+           Left ("rhs.body.args[1].lit.value out of int64 range: " ++ text)
          _ ->
           let mag = parseMag 0 digs
               val = if neg then negate mag else mag

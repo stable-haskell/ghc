@@ -194,9 +194,11 @@ public final class HsArray {
   }
 
   public HsArray cloneArray() {
-    // W278: payload.clone() is the single intrinsic arraycopy for an exact
-    // Object[] (same full-capacity copy as Arrays.copyOf(payload, length)).
-    return new HsArray(payload.clone(), logical, false);
+    // W305: cloneMutableArray# clones the logical size only. The full-capacity
+    // payload.clone() form leaked the pre-shrink capacity into the clone
+    // (capacity() > length() after a shrink, plus a dead-tail copy), so route
+    // through cloneSlice: one alloc + one arraycopy over [0, logical).
+    return cloneSlice(0, logical);
   }
 
   /** Slice clone into a fresh mutable array ({@code cloneMutableArray#} shape). */

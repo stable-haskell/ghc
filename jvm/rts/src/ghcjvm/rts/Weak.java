@@ -427,6 +427,53 @@ public final class Weak {
   }
 
   /**
+   * Note [Weak heap layout for ghc-heap inspection]
+   *
+   * <p>Pinned native {@code StgWeak} layout (64-bit nonprofiling):
+   * header, then pointer fields {@code cfinalizers, key, value,
+   * finalizer, link}. ghc-heap's {@code getClosureData} decodes exactly
+   * that order into {@code WeakClosure} while the weak is live; after
+   * the single death claim the native info table is overwritten and the
+   * same words decode as a constructor closure ({@code heap_weak}
+   * expects {@code ConstrClosure} for the dead weak). This seam exposes
+   * the five pointer args in pinned order under the instance monitor:
+   * {@code cfinalizers} is the newest attached C finalizer's function
+   * address (the head of the native CFinalizer list), or {@code null}
+   * when none is attached; {@code link} is the next registry weak, or
+   * {@code null} when unlinked. A claimed-dead weak has already nulled
+   * its triple and finalizers at the winner's safe point, so every
+   * payload slot reads {@code null} here — the dead-graph-clearing
+   * invariant, observable for heap inspection instead of pinning the
+   * dead key/value through the wrapper. Administrative read only:
+   * never a semantic root, never entered, no state change.
+   *
+   * @param w the weak to inspect; null refuses with {@code NullPointerException}
+   * @return a fresh five-element array in pinned field order
+   */
+  static Object[] heapPtrArgs(Weak w) {
+    if (w == null) {
+      throw new NullPointerException("Weak.heapPtrArgs");
+    }
+    synchronized (w) {
+      Object cfinHead = null;
+      if (w.singleC != null) {
+        cfinHead = w.singleC.fp;
+      } else if (w.cFinalizers != null && !w.cFinalizers.isEmpty()) {
+        cfinHead = w.cFinalizers.peekFirst().fp;
+      }
+      return new Object[] {cfinHead, w.key, w.value, w.action, w.next};
+    }
+  }
+
+  /** Heap-inspection liveness: true exactly when the death claim won. */
+  static boolean heapDead(Weak w) {
+    if (w == null) {
+      throw new NullPointerException("Weak.heapDead");
+    }
+    return w.stateAcquire() == DEAD;
+  }
+
+  /**
    * M2 creation gate: recognized guest heap objects (pointer shapes) for
    * {@code mkWeak#} keys and values. Instanceof only, never forcing (no enter,
    * no payload read, no state change). Anything else (plain {@code Object},
@@ -1654,10 +1701,17 @@ public final class Weak {
    * Record the pass outcome: refresh the trigger baseline, arm or disarm the
    * hard-cap refusal, and clear the pending flag. Called exactly once per
    * pass, after the deferred clear (or after an abort, with no clears).
+   *
+   * <p>The baseline is the registry size the pass started from: live
+   * survivors plus claimed deaths on the commit path (See Note [Weak
+   * trigger baseline counts claimed deaths] in {@link WeakTrace}), the
+   * candidate count on the abort path. The next trigger is
+   * {@code max(TRIGGER_MIN, 2*baseline)}, so pass spacing doubles per
+   * pass instead of resetting to {@code TRIGGER_MIN} after mass deaths.
    */
-  static void notePass(boolean failed, int liveSize) {
+  static void notePass(boolean failed, int baseline) {
     synchronized (PASS_LOCK) {
-      sizeAfterLastPass = liveSize;
+      sizeAfterLastPass = baseline;
       lastPassFailed = failed;
       pendingPass = false;
     }

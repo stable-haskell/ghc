@@ -113,14 +113,22 @@ hashOf = hex16 . fnv1a64 . intercalate "\0"
 interfaceHash :: MstgInput -> String
 interfaceHash input = hashOf ("iface" : miModule input : sort (miDecls input))
 
--- | Fold unit keys in home order; refuse unresolved or forward
--- dependencies. See Note [Unified driver closure keys].
+-- | Fold unit keys in home order; refuse unresolved, self, or
+-- forward dependencies, each named distinctly (a forward home
+-- dependency is present in the roster, so reporting it as
+-- "unresolved" misdirects diagnosis; a home module also shadows a
+-- boot name here exactly as the link manifest refuses it).
+-- Duplicate edges (repeated entries or repeated imports) are
+-- deduplicated after sorting, so they cannot move the key.
+-- See Note [Unified driver closure keys].
 unitKeys :: [MstgInput] -> [(String, [String])] -> [String] -> Either String [UnitKey]
 unitKeys inputs deps boot = go inputs []
   where
+    roster :: [String]
+    roster = map miModule inputs
     go :: [MstgInput] -> [UnitKey] -> Either String [UnitKey]
     go [] acc = Right (reverse acc)
-    go (input : rest) acc = case resolve (miModule input) (sort (depsOf (miModule input))) acc of
+    go (input : rest) acc = case resolve (miModule input) (nub (sort (depsOf (miModule input)))) acc of
       Left err -> Left err
       Right depKeys ->
         let iface = interfaceHash input
@@ -130,16 +138,19 @@ unitKeys inputs deps boot = go inputs []
     depsOf m = concat [ds | (n, ds) <- deps, n == m]
     resolve :: String -> [String] -> [UnitKey] -> Either String [String]
     resolve _ [] _ = Right []
-    resolve m (d : ds) acc = case [ukKey u | u <- acc, ukModule u == d] of
-      (k : _) -> fmap (k :) (resolve m ds acc)
-      []
-        | d `elem` boot -> fmap (("boot:" ++ d) :) (resolve m ds acc)
-        | otherwise -> Left ("cache: module " ++ m ++ " depends on unresolved module " ++ d)
+    resolve m (d : ds) acc
+      | d == m = Left ("cache: module " ++ m ++ " depends on itself")
+      | otherwise = case [ukKey u | u <- acc, ukModule u == d] of
+          (k : _) -> fmap (k :) (resolve m ds acc)
+          []
+            | d `elem` roster -> Left ("cache: module " ++ m ++ " depends on module " ++ d ++ " ordered after it")
+            | d `elem` boot -> fmap (("boot:" ++ d) :) (resolve m ds acc)
+            | otherwise -> Left ("cache: module " ++ m ++ " depends on unresolved module " ++ d)
 
 closureKeyOf :: ExeReceipt -> [UnitKey] -> String
 closureKeyOf exe units = hashOf
   ( "closure" : backendFlag (laBackend art) : laCapability art : laObjectFormat art
-  : lrPackage link : map ukKey units ++ ("boot" : sort (lrBoot link)) )
+  : lrPackage link : map ukKey units ++ ("boot" : nub (sort (lrBoot link))) )
   where
     link = erLink exe
     art = deArtifact (lrEmission link)
@@ -160,11 +171,13 @@ closeDriverPackage :: ExeReceipt -> [MstgInput] -> [(String, [String])] -> Eithe
 closeDriverPackage exe inputs deps
   | map miModule inputs /= lrHome link = Left "cache: source roster does not match linked home roster"
   | length (nub (map miModule inputs)) /= length inputs = Left "cache: duplicate module in source roster"
-  | otherwise = case unitKeys inputs deps (lrBoot link) of
-      Left err -> Left err
-      Right units ->
-        let key = closureKeyOf exe units
-        in Right (ClosureReceipt exe units key (receiptLine exe units key))
+  | otherwise = case [n | (n, _) <- deps, n `notElem` lrHome link] of
+      (unknown : _) -> Left ("cache: dependency edge for unknown module " ++ unknown)
+      [] -> case unitKeys inputs deps (lrBoot link) of
+        Left err -> Left err
+        Right units ->
+          let key = closureKeyOf exe units
+          in Right (ClosureReceipt exe units key (receiptLine exe units key))
   where
     link = erLink exe
 
@@ -193,9 +206,9 @@ verifyClosureReceipt claimed inputs deps = case closeDriverPackage (crExe claime
     firstStale :: [(UnitKey, UnitKey)] -> Maybe String
     firstStale [] = Nothing
     firstStale ((c, f) : rest)
+      | ukModule c /= ukModule f = Just ("cache: stale unit order at module " ++ ukModule f)
       | ukInterface c /= ukInterface f = Just ("cache: stale interface hash for module " ++ ukModule f)
       | ukKey c /= ukKey f = Just ("cache: stale unit key for module " ++ ukModule f)
-      | ukModule c /= ukModule f = Just ("cache: stale unit order at module " ++ ukModule f)
       | otherwise = firstStale rest
 
 -- | The closure receipt line. Total.
@@ -251,7 +264,8 @@ driverClosureSelfCheck =
         == Right (Left "cache: module Main depends on unresolved module Ghost"))
   , SelfCheckItem "closure-roster-mismatch-refuses"
       (fmap (\c -> fmap (const ()) (closeDriverPackage (crExe c) [MstgInput "Main" ["main"]] [])) (closeOf sampleTwo)
-        == Right (Left "cache: source roster does not match linked home roster"))
+        == Right (Left "cache: source roster does not match linked home roster")
+        && either (const False) (\c -> fmap crKey (closeDriverPackage (crExe c) sampleTwo [("Main", ["LibA", "LibA"]), ("Main", ["LibA"])]) == Right (crKey c)) (closeOf sampleTwo))
   , SelfCheckItem "chain-empty-refuses" (verifyClosureChain [] == Left "cache: no closure receipts")
   , SelfCheckItem "chain-duplicate-refuses"
       (either (const False) (\c -> verifyClosureChain [c, c] == Left ("cache: duplicate package " ++ lrPackage (erLink (crExe c)))) (closeOf sampleTwo))

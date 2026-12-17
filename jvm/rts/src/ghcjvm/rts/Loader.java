@@ -399,6 +399,16 @@ public final class Loader extends ClassLoader {
   /** {@code classes} maps internal names ({@code hs/main/M}) to bytes. */
   public Loader(Map<String, byte[]> classes) {
     super(Loader.class.getClassLoader());
+    // W308: Map.copyOf refuses nulls with a bare NPE that reads as a host
+    // crash, not a malformed-request refusal; name the defect instead.
+    if (classes == null) {
+      throw new IllegalArgumentException("Loader classes map must not be null");
+    }
+    for (Map.Entry<String, byte[]> e : classes.entrySet()) {
+      if (e.getKey() == null || e.getValue() == null) {
+        throw new IllegalArgumentException("Loader classes map has a null name or bytes");
+      }
+    }
     this.classes = Map.copyOf(classes);
   }
 
@@ -444,6 +454,11 @@ public final class Loader extends ClassLoader {
 
   /** Check one module class without defining it. */
   public void verify(String internalName, String modulePrefix) throws Rejected {
+    // W308: a null name/prefix must refuse as Rejected before the
+    // null-hostile copied map (or underPrefix) throws a bare NPE.
+    if (internalName == null || modulePrefix == null || modulePrefix.isEmpty()) {
+      throw refuseMalformedRequest(internalName);
+    }
     byte[] bytes = classes.get(internalName);
     if (bytes == null) {
       // See Note [Loader Cold-Refusal Outlining].
@@ -459,6 +474,10 @@ public final class Loader extends ClassLoader {
 
   /** Check and define one module class (and nothing it names but itself). */
   public Class<?> load(String internalName, String modulePrefix) throws Rejected {
+    // W308: same malformed-request guard as verify above.
+    if (internalName == null || modulePrefix == null || modulePrefix.isEmpty()) {
+      throw refuseMalformedRequest(internalName);
+    }
     byte[] bytes = classes.get(internalName);
     if (bytes == null) {
       // See Note [Loader Cold-Refusal Outlining].
@@ -529,6 +548,11 @@ public final class Loader extends ClassLoader {
    * because verified wide-{@code Con} companions carry no {@code <clinit>}.
    */
   public void loadCompanions(String modulePrefix) throws Rejected {
+    // W308: a null/empty prefix used to miss every companion silently
+    // (a no-op that looks like success); refuse it as malformed instead.
+    if (modulePrefix == null || modulePrefix.isEmpty()) {
+      throw refuseMalformedRequest(modulePrefix);
+    }
     for (String name : companionsOf(modulePrefix)) {
       load(name, modulePrefix);
     }
@@ -556,6 +580,11 @@ public final class Loader extends ClassLoader {
 
   private static Rejected noClass(String internalName) {
     return new Rejected("no class " + internalName);
+  }
+
+  /** W308: null/empty class or prefix requests refuse typed, never bare NPE. */
+  private static Rejected refuseMalformedRequest(String internalName) {
+    return new Rejected(internalName + ": malformed class request");
   }
 
   private static Rejected hostLinkageFailed(String internalName, LinkageError e) {
@@ -600,6 +629,11 @@ public final class Loader extends ClassLoader {
    * allowlists exactly those shapes with integer/String-only static args.
    */
   public static void check(String internalName, String modulePrefix, byte[] bytes) throws Rejected {
+    // W308: null bytes/name/prefix used to escape as a bare NPE from the
+    // class-file parser instead of the typed Rejected (exit-5) contract.
+    if (internalName == null || modulePrefix == null || modulePrefix.isEmpty() || bytes == null) {
+      throw refuseMalformedRequest(internalName);
+    }
     checkCalls++;
     // D-107: only the strict bytecode verifier is gated on allowUserFfi
     // (below). The structure parse, Code superclass rule, <clinit> ban,
@@ -826,17 +860,21 @@ public final class Loader extends ClassLoader {
           }
         } else if ("ghcjvm/rts/LinkerCondyBootstrap".equals(bsmOwner)) {
           // Wave 22B: linker-condy bootstraps take exactly (unit, module,
-          // symbol) as CONSTANT_String (or CONSTANT_Integer). Same
-          // fail-closed static-arg rule as CAF.
+          // symbol) as CONSTANT_String. Same fail-closed static-arg rule
+          // as CAF, pinned to the exact bootstrap descriptor's three
+          // String parameters.
+          // W308: a CONSTANT_Integer here could never bind against that
+          // descriptor (resolution would fail later with an untyped
+          // BootstrapMethodError); refuse it at check time instead.
           if (bsm.arguments().size() != 3) {
             throw new Rejected(internalName
                 + ": linker-condy bootstrap takes exactly 3 static arguments, got "
                 + bsm.arguments().size());
           }
           for (var arg : bsm.arguments()) {
-            if (!(arg instanceof StringEntry) && !(arg instanceof IntegerEntry)) {
+            if (!(arg instanceof StringEntry)) {
               throw new Rejected(internalName
-                  + ": linker-condy bootstrap argument must be CONSTANT_String or CONSTANT_Integer, got "
+                  + ": linker-condy bootstrap argument must be CONSTANT_String, got "
                   + arg.getClass().getSimpleName());
             }
           }
@@ -910,7 +948,7 @@ public final class Loader extends ClassLoader {
   /**
    * Wave 22B: the only accepted {@code CONSTANT_Dynamic} entry resolves
    * through the RTS-owned {@code ghcjvm.rts.LinkerCondyBootstrap.bootstrap}
-   * with the exact descriptor, exactly three integer/String static args
+   * with the exact descriptor, exactly three String static args
    * (unit, module, symbol), and a value type of {@code Object} (manifest
    * non-CAF statics), {@code Con} (nullary singletons), or {@code Info}
    * (descriptors). Mutable CAFs never resolve here (INV-RTS-003): they have
@@ -941,9 +979,11 @@ public final class Loader extends ClassLoader {
           + bsm.arguments().size());
     }
     for (var arg : bsm.arguments()) {
-      if (!(arg instanceof StringEntry) && !(arg instanceof IntegerEntry)) {
-        throw new Rejected(internalName + ": CONSTANT_Dynamic argument must be CONSTANT_String or "
-            + "CONSTANT_Integer, got " + arg.getClass().getSimpleName());
+      // W308: the condy descriptor's static args are three Strings; an
+      // Integer could never bind (see the BootstrapMethods gate above).
+      if (!(arg instanceof StringEntry)) {
+        throw new Rejected(internalName + ": CONSTANT_Dynamic argument must be CONSTANT_String, got "
+            + arg.getClass().getSimpleName());
       }
     }
     String type = dyn.nameAndType().type().stringValue();

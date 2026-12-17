@@ -309,15 +309,25 @@ def grammar_problem(raw: bytes) -> str | None:
         return 'record profile ghc_version must be "9.14"'
     if profile.get("jstg_abi") != "jstg-2.2-draft":
         return 'record profile jstg_abi must be "jstg-2.2-draft"'
+    # INV-COMP-008 epoch: when a record carries the ghc-jvm-link epoch it
+    # must be the current one; a retired epoch (e.g. "2") never validates
+    # as fresh. Absent stays accepted for pre-epoch records.
+    epoch = profile.get("ghc_jvm_link_schema")
+    if epoch is not None and epoch != "3":
+        return 'record profile ghc_jvm_link_schema must be "3" (ghc-jvm-link/3 cache epoch)'
     rows = value.get("docs")
     if not isinstance(rows, list) or not rows:
         return "record docs must be a nonempty array"
+    seen_paths: set[str] = set()
     for row in rows:
         if not isinstance(row, dict):
             return "record doc rows must be objects"
         path, digest = row.get("path"), row.get("sha256")
         if not isinstance(path, str) or not path or "\x00" in path:
             return "record doc path must be a nonempty NUL-free string"
+        if path in seen_paths:
+            return f"record docs hold a duplicate path: {path}"
+        seen_paths.add(path)
         if not isinstance(digest, str):
             return "record doc sha256 must be a string"
         problem = check_sha("record doc sha256", digest)

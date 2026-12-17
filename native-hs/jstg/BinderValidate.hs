@@ -272,6 +272,10 @@ binder :: Bool -> String -> JVal -> Check Binder
 binder top path value = do
   fields <- object path value
   keys path (["id", "reps"] ++ if top then ["exported"] else []) [] fields
+  _ <- field path "reps" fields >>= array (path ++ "/reps")
+  if top
+    then do _ <- field path "exported" fields >>= boolean (path ++ "/exported"); pure ()
+    else pure ()
   raw <- field path "id" fields
   ident <- object (path ++ "/id") raw
   keys path (["entity", "name", "ns"] ++ if top then ["unit", "module"] else ["ord"])

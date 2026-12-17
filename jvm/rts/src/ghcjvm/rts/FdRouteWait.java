@@ -340,6 +340,12 @@ public final class FdRouteWait {
     // B3 Posix-IO (See Note [B3 Posix IO Inline Budget] in {@link
     // PosixFdOps}): std descriptors return before any boxing; the dup leg
     // shares one box for the table get and the closed-set probe.
+    // w307: fd 0 and negative descriptors are never write targets, even
+    // when a corrupt admission table keys them to a std target (the
+    // dup leg below must never consult them); reject before any lookup.
+    if (fd <= 0L) {
+      return FdRoute.reject();
+    }
     if (fd == STDOUT_FD) {
       return closed != null && closed.contains(Long.valueOf(fd))
           ? FdRoute.reject()

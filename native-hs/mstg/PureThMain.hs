@@ -20,6 +20,7 @@
 module Main (main) where
 
 import Control.Exception (SomeException, try)
+import Data.Char (isSpace)
 import System.Directory (createDirectoryIfMissing, doesFileExist)
 import System.Environment (getArgs)
 import System.Exit (exitFailure, exitSuccess)
@@ -143,8 +144,13 @@ expandCachedEval dir cfg e = do
     then do
       contentOrErr <- try (readFile path) :: IO (Either SomeException String)
       case contentOrErr of
-        Right content -> case reads content of
-          [(v, _)] -> return (Right (renderExp (LitE (IntegerL (v :: Integer)))))
+        -- Strict whole-file read: trailing garbage after the
+        -- numeral is a corrupt cache entry, not a hit (recompute).
+        -- Forcing the full spine first also closes the lazy
+        -- 'readFile' handle, so the recompute path can rewrite the
+        -- same cache file instead of failing with a locked handle.
+        Right content -> let len = length content in len `seq` case reads content of
+          [(v, rest)] | all isSpace rest -> return (Right (renderExp (LitE (IntegerL (v :: Integer)))))
           _ -> evaluateAndStore path
         Left _ -> evaluateAndStore path
     else evaluateAndStore path

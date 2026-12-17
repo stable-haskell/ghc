@@ -64,6 +64,11 @@ public final class HaskellRuntimeException extends RuntimeException {
     if (message == null) {
       throw new NullPointerException("message");
     }
+    // W304: mirror requireTag/HsException fail-closed contract — an empty
+    // fault string is a caller bug, not a publishable tagless failure.
+    if (message.isEmpty()) {
+      throw new IllegalArgumentException("message");
+    }
     return message;
   }
 

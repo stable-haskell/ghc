@@ -81,6 +81,11 @@ public final class Word64Ops {
     if (y == 0L) {
       return false;
     }
+    // Preflight the scratch pair before either word is stored: a short
+    // scratch would otherwise leave f.w[0] written when f.w[1] faults.
+    if (f == null || f.w == null || f.w.length < 2) {
+      throw scratchFail(f);
+    }
     long q = divUnsigned64(x, y);
     f.w[0] = q;
     f.w[1] = x - q * y;
@@ -161,14 +166,29 @@ public final class Word64Ops {
   /**
    * w280: write the minimal decimal digits of an unsigned word into
    * caller {@code out} at {@code off} (backwards division, zero
-   * allocation); answers the end offset. Caller guarantees room for
-   * {@link #decimalDigitsUnsigned64} bytes.
+   * allocation); answers the end offset. Room for
+   * {@link #decimalDigitsUnsigned64} bytes at {@code off} is verified
+   * before any digit is written (w307): a null buffer throws
+   * {@link NullPointerException} and a short/negative span throws
+   * {@link IndexOutOfBoundsException}, both with {@code out} untouched.
    */
   public static int formatUnsigned64(long w, byte[] out, int off) {
+    // w307: preflight the destination before writing any digit. A short
+    // or negatively-offset buffer used to fault mid-write (AIOOBE after
+    // a partial prefix); the caller-guaranteed room is now verified
+    // fail-closed (null out NPE, bad span IndexOutOfBoundsException)
+    // with the buffer untouched.
+    if (out == null) {
+      throw new NullPointerException("out");
+    }
+    int digits = decimalDigitsUnsigned64(w);
+    if (off < 0 || digits > out.length - off) {
+      throw formatSpanFail(out, off, digits);
+    }
     // w287-e15: two digits per division (one divideUnsigned per digit
     // pair instead of per digit); the odd leading digit, when the
     // digit count is odd, is emitted last from the residual v < 10.
-    int end = off + decimalDigitsUnsigned64(w);
+    int end = off + digits;
     int p = end;
     long v = w;
     while (p > off + 1) {
@@ -182,6 +202,19 @@ public final class Word64Ops {
       out[--p] = (byte) ('0' + (int) v);
     }
     return end;
+  }
+
+  /** Cold scratch-pair refusal (never on a hot quotRem path). */
+  private static IndexOutOfBoundsException scratchFail(Fiber f) {
+    return new IndexOutOfBoundsException(
+        "quotRemUnsigned64 needs f.w of length >= 2, got "
+            + (f == null || f.w == null ? "null" : Integer.toString(f.w.length)));
+  }
+
+  /** Cold destination-span refusal (never on a hot format path). */
+  private static IndexOutOfBoundsException formatSpanFail(byte[] out, int off, int digits) {
+    return new IndexOutOfBoundsException(
+        "formatUnsigned64 span off=" + off + " digits=" + digits + " out=" + out.length);
   }
 
   /** Unsigned three-way compare of two raw {@code Word#} payloads. */

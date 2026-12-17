@@ -373,12 +373,16 @@ public final class FdReadyColdCheck {
     int fd = openRead("/dev/null");
     Scheduler s = new Scheduler(1);
     try {
-      // Unpollable-node parity: Linux reports POLLIN, Darwin
-      // POLLNVAL-in-revents; cLiteral reads only res>0, so both
-      // answer 1 with no park and no select fallback.
+      // Unpollable-node parity (w274/w300): Linux reports POLLIN
+      // (data bit -> native ready 1); Darwin reports POLLNVAL-only,
+      // which the tri-state lane disambiguates via select(2): an
+      // open /dev/null is select-readable but carries no data, so
+      // it answers 0 (hReady002 golden), while a closed fd is
+      // select-EBADF and answers 1 (closed.ready-one above).
+      boolean darwin = System.getProperty("os.name", "").toLowerCase().contains("mac");
       Fiber f = parkable(s.newFiber(0));
       int rc = FdWaitOps.fdReadySafe(f, fd, 0L, 0L);
-      check("devnull.ready-one", rc == Abi.CONTINUE && f.w[0] == 1L,
+      check("devnull.ready-one", rc == Abi.CONTINUE && f.w[0] == (darwin ? 0L : 1L),
           "rc=" + rc + " w0=" + f.w[0]);
       check("devnull.no-park", f.state != FiberState.BLOCKED, "state=" + f.state);
       long got = readFd(fd, 8);

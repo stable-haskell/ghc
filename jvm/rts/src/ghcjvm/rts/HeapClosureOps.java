@@ -101,6 +101,9 @@ public final class HeapClosureOps {
    *     Con} value or an out-of-shape index
    */
   public static Object refField(Object closure, int index) {
+    if (closure == null) {
+      throw new NullPointerException("HeapClosureOps.refField closure");
+    }
     if (!(closure instanceof Con con)) {
       throw new IllegalStateException("REFUSED: refField on a non-constructor value (partial: ordinary boxed DataCons only)");
     }
@@ -127,6 +130,9 @@ public final class HeapClosureOps {
    *     Con} value or an out-of-shape index
    */
   public static long wordField(Object closure, int index) {
+    if (closure == null) {
+      throw new NullPointerException("HeapClosureOps.wordField closure");
+    }
     if (!(closure instanceof Con con)) {
       throw new IllegalStateException("REFUSED: wordField on a non-constructor value (partial: ordinary boxed DataCons only)");
     }
@@ -207,6 +213,19 @@ public final class HeapClosureOps {
       throw new NullPointerException("HeapClosureOps.closureSize fiber");
     }
     if (closure instanceof Thunk t) {
+      // Note [W303 closureSize# AP Admission]: the synthetic mkApUpd0 AP
+      // thunk measures its native StgAP extent (2 header words + split
+      // word + fun slot = 4), not the generic THUNK extent (3). Only the
+      // exact dialect carrier (one BCO environment) admits; every other
+      // AP-shaped thunk keeps the THUNK-arm refusal below.
+      if (t.info == BcoOps.ap0Info()) {
+        Object[] env = t.refs();
+        if (env.length == 1 && env[0] instanceof Bco) {
+          f.w[0] = 4;
+          clearStaleRefs(f);
+          return Abi.RETURN;
+        }
+      }
       final int words;
       try {
         words = ThunkClosureSizeOps.thunkSizeWords(t);
@@ -246,6 +265,14 @@ public final class HeapClosureOps {
     }
     if (closure instanceof ByteArray bytes) {
       f.w[0] = 2L + (bytes.length() + 7L) / WORD_BYTES;
+      clearStaleRefs(f);
+      return Abi.RETURN;
+    }
+    // Note [W303 closureSize# BCO Admission]: pinned StgBCO extent —
+    // header + instrs/literals/ptrs slots + split word + bitmap words
+    // (5 + bitmap words; the dialect BCO measures 6).
+    if (closure instanceof Bco bco) {
+      f.w[0] = 5L + bco.bitmap().length;
       clearStaleRefs(f);
       return Abi.RETURN;
     }

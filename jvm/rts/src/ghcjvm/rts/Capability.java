@@ -457,6 +457,9 @@ public final class Capability {
    * owns this capability.
    */
   void casBind(Thread self) {
+    if (self == null) {
+      throw rejectNullCarrier();
+    }
     for (;;) {
       Thread prev = carrier;
       if (prev == self) {
@@ -483,6 +486,10 @@ public final class Capability {
    * {@link #casBind}, out of line so the bind fast path keeps zero {@code
    * invokedynamic} string concatenation. Never returns normally.
    */
+  private static NullPointerException rejectNullCarrier() {
+    return new NullPointerException("Capability carrier");
+  }
+
   private IllegalStateException secondCarrierFaultSlow() {
     return new IllegalStateException(
         "second carrier for capability "
@@ -508,6 +515,9 @@ public final class Capability {
    * the bind path, which keeps its volatile CAS).
    */
   void casUnbind(Thread self) {
+    if (self == null) {
+      throw rejectNullCarrier();
+    }
     if (carrierOpaque() != self) {
       return;
     }

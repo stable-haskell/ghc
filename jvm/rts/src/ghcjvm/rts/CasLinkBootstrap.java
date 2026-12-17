@@ -264,8 +264,14 @@ public final class CasLinkBootstrap {
 
   /** Test seam: resolve an {@code Info} directly from an explicit table. */
   static Object condyInfoForTest(CasClassData data, Class<?> type, int depSlot) {
-    if (depSlot < 0 || (type != Info.class && type != Object.class)) {
-      throw new BootstrapMethodError("REFUSED");
+    if (data == null) {
+      throw new BootstrapMethodError("CasLinkBootstrap condyInfo: null CasClassData table");
+    }
+    if (depSlot < 0) {
+      throw refuseNegativeSlot("condyInfo", depSlot);
+    }
+    if (type != Info.class && type != Object.class) {
+      throw refuseInfoType(type);
     }
     Info info = data.info(depSlot);
     if (info == null) {

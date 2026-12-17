@@ -342,18 +342,30 @@ public final class DevicePoll {
 
   /**
    * Saturated monotonic deadline for a canonical positive budget.
-   * {@code clampedMillis} must be positive and at most {@link
-   * #MAX_POLL_MILLIS}, so the millisecond-to-nanosecond product cannot
-   * overflow; only the addition can, and it saturates at {@code
-   * Long.MAX_VALUE}. Wraparound is detected by sign (adding a positive
-   * wait can only overflow upward), so any {@code nanoTime} origin,
-   * including a negative one, stays exact. Package-private for the w188
-   * triad probe.
+   * Callers pass a {@link #clampPollMillis} budget (at most {@link
+   * #MAX_POLL_MILLIS}, product cannot overflow), but saturation is
+   * unconditional (w307): the millisecond-to-nanosecond product uses
+   * {@link Math#multiplyExact} and a positive overflow saturates at
+   * {@code Long.MAX_VALUE} instead of wrapping to a short/negative
+   * wait, and the addition saturates the same way. Positive-addition
+   * wraparound is detected by sign (adding a positive wait can only
+   * overflow upward), so any {@code nanoTime} origin, including a
+   * negative one, stays exact. Package-private for the w188/w307 triad
+   * probes.
    */
   static long pollDeadlineNanos(long clampedMillis, long nowNanos) {
-    long wait = clampedMillis * NANOS_PER_MILLI;
+    long wait;
+    if (clampedMillis > 0L) {
+      try {
+        wait = Math.multiplyExact(clampedMillis, NANOS_PER_MILLI);
+      } catch (ArithmeticException overflow) {
+        return Long.MAX_VALUE;
+      }
+    } else {
+      wait = clampedMillis * NANOS_PER_MILLI;
+    }
     long deadline = nowNanos + wait;
-    if (deadline < nowNanos) {
+    if (wait > 0L && deadline < nowNanos) {
       return Long.MAX_VALUE;
     }
     return deadline;

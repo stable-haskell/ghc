@@ -89,6 +89,12 @@ public final class ImportBootstrap {
     if (unit == null || module == null || symbol == null || info == null) {
       throw new NullPointerException("ImportBootstrap.register null coordinate");
     }
+    if (unit.isEmpty() || module.isEmpty() || symbol.isEmpty()) {
+      // W308: empty coordinates are malformed (bootstrap refuses them
+      // fail-closed); registering one would publish an unreachable export
+      // that lookup() alone could still hand out.
+      throw new IllegalArgumentException("REFUSED: ImportBootstrap.register empty coordinate");
+    }
     REGISTRY.put(key(unit, module, symbol), info);
   }
 
@@ -227,8 +233,12 @@ public final class ImportBootstrap {
       String module,
       String symbol,
       int arity) {
-    if (type == null || unit == null || unit.isEmpty() || module == null || module.isEmpty()
+    if (type == null || name == null || name.isEmpty()
+        || unit == null || unit.isEmpty() || module == null || module.isEmpty()
         || symbol == null || symbol.isEmpty() || arity < 0) {
+      // W308: a null/empty invocation name is a malformed site like the
+      // other malformed legs; it must refuse here, not link a fallback
+      // site for a site that was never named.
       throw new IllegalArgumentException("REFUSED: malformed ImportBootstrap site");
     }
     checkSiteType(type);
@@ -586,8 +596,10 @@ public final class ImportBootstrap {
       String module,
       String symbol,
       int arity) {
-    if (type == null || unit == null || unit.isEmpty() || module == null || module.isEmpty()
+    if (type == null || name == null || name.isEmpty()
+        || unit == null || unit.isEmpty() || module == null || module.isEmpty()
         || symbol == null || symbol.isEmpty() || arity < 0) {
+      // W308: same malformed-name refusal as the scalar bootstrap above.
       throw new IllegalArgumentException("REFUSED: malformed ImportBootstrap $unboxed site");
     }
     checkSiteTypeUnboxed(type);

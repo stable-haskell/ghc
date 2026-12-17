@@ -407,6 +407,72 @@ public final class CostCentreStack {
   }
 
   /**
+   * Upstream {@code ccsToStrings} / {@code currentCallStack} formatting
+   * (W305): one {@code "Module.label"} string per centre, outermost-first —
+   * the reverse of {@link #ccsPath}'s innermost-first {@code ':'} join,
+   * matching pinned GHC 9.14 {@code GHC.Internal.Stack.CCS.ccsToStrings},
+   * which prepends each head walking to the parent so the accumulator ends
+   * outermost-first ({@code renderStack} reverses again only for display).
+   * The {@code ("MAIN", "MAIN")} sentinel centre is skipped exactly like
+   * upstream; source spans are not carried by {@link CostCentre}, so no
+   * {@code " (loc)"} suffix is fabricated. {@link #EMPTY} yields an empty
+   * list. The returned list is a fresh copy.
+   *
+   * <p>See Note [Cost-Centre Stacks and -xc Exception Traces].
+   */
+  public List<String> currentCallStack() {
+    if (isEmpty()) {
+      return List.of();
+    }
+    List<String> out = new ArrayList<>(depth);
+    for (CostCentreStack cur = this; cur != null && !cur.isEmpty(); cur = cur.parent) {
+      CostCentre cc = cur.head;
+      if (cc != null && !("MAIN".equals(cc.module()) && "MAIN".equals(cc.name()))) {
+        out.add(cc.display());
+      }
+    }
+    java.util.Collections.reverse(out);
+    return out;
+  }
+
+  /**
+   * {@link #currentCallStack()} of {@code f}'s current CCS (upstream
+   * {@code currentCallStack}); a null fiber yields an empty list. Never
+   * throws.
+   *
+   * <p>See Note [Cost-Centre Stacks and -xc Exception Traces].
+   */
+  public static List<String> currentCallStackOf(Fiber f) {
+    return currentOf(f).currentCallStack();
+  }
+
+  /**
+   * Upstream {@code clearCCS} / {@code stg_clearCCSzh} carrier leg (W305):
+   * run the enclosed computation with an empty CCS behind an explicit
+   * {@link SetCcsFrame} carrying the enclosing stack, so normal return and
+   * exceptional unwind both restore it (INV-STACK-002). Unlike the gated
+   * push/enter helpers this clear is not runtime-gate dependent: upstream
+   * gates {@code clearCCS##} at compile time ({@code PROFILING}), and in
+   * this RTS the carrier exists either way — clearing an already-empty CCS
+   * is the only reachable shape with profiling OFF. Null fiber or a refused
+   * reserve returns {@code false} without touching the fiber; no live tick
+   * is recorded (a clear attributes nothing).
+   *
+   * <p>See Note [Cost-Centre Stacks and -xc Exception Traces].
+   */
+  public static boolean clearCcs(Fiber f) {
+    if (f == null) {
+      return false;
+    }
+    CostCentreStack prev = f.currentCcs == null ? EMPTY : f.currentCcs;
+    if (!SetCcsFrame.push(f, prev)) {
+      return false;
+    }
+    f.currentCcs = EMPTY;
+    return true;
+  }
+
+  /**
    * Thunk-entry CCS restoration (INV-STACK-002): install {@code ccs} as the
    * fiber's current CCS behind an explicit {@link SetCcsFrame}, so the
    * enclosing CCS returns on body completion or unwind. Strictly gated:

@@ -72,6 +72,12 @@ public final class StackDecodeBitmapPool {
       throw failSpan(spanBytes);
     }
     Addr wordsAddr = materializeBitmap(resolved.words, (int) spanWords);
+    // Publish only into banks that can hold both results: a short (e.g.
+    // unmounted) bank must fault typed with both banks unsullied, never
+    // pollute r[0] and then throw a raw ArrayIndexOutOfBoundsException.
+    if (fiber.r == null || fiber.w == null || fiber.r.length < 1 || fiber.w.length < 1) {
+      throw failShortBanks();
+    }
     fiber.r[0] = wordsAddr;
     fiber.w[0] = size;
   }
@@ -118,6 +124,11 @@ public final class StackDecodeBitmapPool {
     return new StackClone.CloneFailedException(
         StackClone.FailReason.CORRUPT_EXTENT,
         "wrong lane: size " + size + " fits the small lane");
+  }
+
+  private static StackClone.CloneFailedException failShortBanks() {
+    return new StackClone.CloneFailedException(
+        StackClone.FailReason.CORRUPT_EXTENT, "result banks too short");
   }
 
   private static StackClone.CloneFailedException failSpan(long spanBytes) {

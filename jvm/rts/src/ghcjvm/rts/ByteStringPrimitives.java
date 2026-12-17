@@ -43,6 +43,15 @@ public final class ByteStringPrimitives {
 
   /** Validate {@code [token, token+len)} inside the owner (subtraction form, no wrap). */
   private static void checkAddrSpan(Addr a, long len, String op, boolean writable) {
+    Objects.requireNonNull(a, op + " addr");
+    // W304 zero-length read parity (cf. AddrCopyOps Note [W168 Empty
+    // nullAddr# Source]): the exact nullAddr# (owner null, token 0, not
+    // inert) reads no bytes at len 0, so read-only lanes over it are
+    // no-ops (reverse/intersperse sources, count). Writable spans keep
+    // full destination validation — a nullAddr# destination still refuses.
+    if (len == 0L && !writable && a.owner == null && a.token == 0L && !a.isInertWord()) {
+      return;
+    }
     long capacity = readableCapacity(a, op);
     if (writable && (!(a.owner instanceof NativeSegment seg) || seg.segment().isReadOnly())) {
       throw new IllegalStateException("REFUSED: " + op + " writes to immutable Addr");

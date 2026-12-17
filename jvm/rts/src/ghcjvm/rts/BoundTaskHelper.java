@@ -91,11 +91,11 @@ public final class BoundTaskHelper {
       if (generation >= 0) {
         return task.isLive(generation);
       }
-      if (task.phase() != BoundTask.Phase.OFFERED) {
-        return false;
-      }
-      long g = task.epoch();
-      if (!task.isLive(g)) {
+      // Atomic adopt (single task-monitor section in BoundTask): a HELD,
+      // revoked, or freshly re-offered generation can never be adopted
+      // through a phase/epoch/isLive read race.
+      long g = task.adoptOfferedGeneration();
+      if (g < 0) {
         return false;
       }
       generation = g;

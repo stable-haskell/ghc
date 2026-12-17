@@ -48,7 +48,20 @@ public final class BoundThread {
   private final Object scopeLock = new Object();
 
   public BoundThread(List<String> trace) {
+    if (trace == null) {
+      throw rejectNullTrace();
+    }
     this.trace = trace;
+  }
+
+  /** Cold null-trace refusal (the carrier records into this list). */
+  private static NullPointerException rejectNullTrace() {
+    return new NullPointerException("BoundThread trace");
+  }
+
+  /** Cold null-action refusal, before any carrier is spawned. */
+  private static <T> T rejectNullAction() {
+    throw new NullPointerException("BoundThread action");
   }
 
   /**
@@ -57,6 +70,9 @@ public final class BoundThread {
    * stored and must match {@link #carrierJvmThreadId()} for the bound scope.
    */
   public <T> T runBound(Callable<T> action) throws Exception {
+    if (action == null) {
+      return rejectNullAction();
+    }
     // W13-0: a dedicated foreign OS thread entering the runtime is always
     // off-carrier, so it ends single-capability speculation (idempotent).
     RtsSwitchPoints.invalidateSingleCapability();
@@ -84,16 +100,27 @@ public final class BoundThread {
                       this,
                       null,
                       carrierJvmTid.get());
-              trace.add("bound-enter");
-              trace.add(boundTid(carrierJvmTid.get()));
-              started.countDown();
               try {
+                trace.add("bound-enter");
+                trace.add(boundTid(carrierJvmTid.get()));
+                started.countDown();
                 result.set(action.call());
               } catch (Throwable e) {
                 error.set(e);
               } finally {
+                // Latch release and scope cleanup run on EVERY carrier exit,
+                // including a carrier-side failure before the action (e.g.
+                // a refusing trace list): the waiter then observes the
+                // recorded failure promptly instead of a start timeout, and
+                // no scope record is left orphaned.
+                started.countDown();
+                try {
+                  trace.add("bound-exit");
+                } catch (Throwable traceFailure) {
+                  // The carrier failure is already recorded in `error`; a
+                  // refusing trace must not block cleanup or latch release.
+                }
                 park.tryCancel();
-                trace.add("bound-exit");
                 // Ownership ends at scope exit: drop the carrier record so the
                 // ownership queries stop answering true for the dead scope.
                 // The tid diagnostic and the entered latch stay for post-hoc

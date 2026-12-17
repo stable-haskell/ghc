@@ -78,7 +78,7 @@ import java.util.List;
  *       resumeSnap} receiver slot unmappable without any frame-identity
  *       special case), unlifted payload carriers ({@code Addr#}, vectors,
  *       {@code ByteArray#}, the {@code Array#} family, {@code MutVar#} /
- *       {@code MVar#} / {@code TVar#}, {@code Weak#}, {@code BCO#}, {@code
+ *       {@code MVar#} / {@code TVar#} / STM transaction, {@code Weak#}, {@code BCO#}, {@code
  *       ThreadId#}, {@code PromptTag#}, {@code Compact#}, {@code StablePtr#} —
  *       {@code resumeSnap} copies the whole REF bank, so these fault precisely
  *       instead of leaking out as lifted {@code b}), suspended {@link ApStack}
@@ -337,6 +337,11 @@ public final class ApStackValOps {
       case MutVar m -> "MutVar#";
       case MVar m -> "MVar#";
       case TVar t -> "TVar#";
+      // W301: captured catchSTM#/catchRetry frames carry their parent
+      // StmTxn in a ref slot (see StmCatchOps.restartOuter): name the STM
+      // transaction carrier precisely instead of the unclassified Java-class
+      // arm a stack-decode reader cannot map back to a Haskell carrier.
+      case StmTxn t -> "STM transaction#";
       case Weak w -> "Weak#";
       case Bco b -> "BCO#";
       case ThreadId t -> "ThreadId#";

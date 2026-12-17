@@ -162,6 +162,19 @@ public final class HsException {
    */
   void stampRaiseSite(CostCentreStack ccs, java.util.List<String> frames) {
     raiseCcs = ccs == null ? CostCentreStack.EMPTY : ccs;
-    raiseFrames = frames == null ? null : java.util.List.copyOf(frames);
+    // W306: List.copyOf throws NullPointerException on a null element,
+    // which would crash the raise path itself (bogus fault exit instead
+    // of the exception's own uncaught exit). A frame list carrying a
+    // null name stamps no frames (the renderer's live-frame fallback).
+    boolean hasNullFrame = false;
+    if (frames != null) {
+      for (String frame : frames) {
+        if (frame == null) {
+          hasNullFrame = true;
+          break;
+        }
+      }
+    }
+    raiseFrames = frames == null || hasNullFrame ? null : java.util.List.copyOf(frames);
   }
 }

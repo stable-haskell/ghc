@@ -226,7 +226,9 @@ parseInTreeFlags = go defaultInTreeOptions []
       | arg == "--pkg-cas" = need1 "--pkg-cas" rest $ \val more ->
           go (opts {itoPkgCasDir = Just val}) paths more
       | "--pkg-cas=" `isPrefixOf` arg =
-          go (opts {itoPkgCasDir = Just (drop (length "--pkg-cas=") arg)}) paths rest
+          case drop (length "--pkg-cas=") arg of
+            [] -> Left "--pkg-cas requires a path argument"
+            val -> go (opts {itoPkgCasDir = Just val}) paths rest
       | arg == "--cas-epoch" = need1 "--cas-epoch" rest $ \val more ->
           withEpoch opts val paths more
       | "--cas-epoch=" `isPrefixOf` arg =
@@ -236,26 +238,53 @@ parseInTreeFlags = go defaultInTreeOptions []
       | "--rts-abi=" `isPrefixOf` arg = case parseRtsAbi (drop (length "--rts-abi=") arg) of
           Left why -> Left why
           Right abi -> go (opts {itoRtsAbi = abi}) paths rest
-      | arg == "--rts-abi" =
-          Left "missing argument to --rts-abi (want bridge|production)"
+      | arg == "--rts-abi" = need1 "--rts-abi" rest $ \val more ->
+          case parseRtsAbi val of
+            Left why -> Left why
+            Right abi -> go (opts {itoRtsAbi = abi}) paths more
       | arg == "--opt-mstg" = go (opts {itoOptPasses = Nothing}) paths rest
       | "--opt-mstg=" `isPrefixOf` arg =
           go (opts {itoOptPasses = Just (splitOpt (drop (length "--opt-mstg=") arg))}) paths rest
       | arg == "--mstg-out" = need1 "--mstg-out" rest $ \val more ->
           go (opts {itoMstgOut = Just val}) paths more
       | "--mstg-out=" `isPrefixOf` arg =
-          go (opts {itoMstgOut = Just (drop (length "--mstg-out=") arg)}) paths rest
+          case drop (length "--mstg-out=") arg of
+            [] -> Left "--mstg-out requires a directory argument"
+            val -> go (opts {itoMstgOut = Just val}) paths rest
       | arg == "--jstg-out" = need1 "--jstg-out" rest $ \val more ->
           go (opts {itoMstgOut = Just val}) paths more
       | "--jstg-out=" `isPrefixOf` arg =
-          go (opts {itoMstgOut = Just (drop (length "--jstg-out=") arg)}) paths rest
+          case drop (length "--jstg-out=") arg of
+            [] -> Left "--jstg-out requires a directory argument"
+            val -> go (opts {itoMstgOut = Just val}) paths rest
       | arg == "-x" = need1 "-x" rest $ \val more ->
           go (opts {itoLangOverride = Just val}) paths more
       | "-x" `isPrefixOf` arg && length arg > 2 =
           go (opts {itoLangOverride = Just (drop 2 arg)}) paths rest
+      -- See Note [W310 Jobs And Working-Dir Flags]: the unified PIC
+      -- no-ops and parallelism flags parse here too; jobs counts
+      -- are validated by 'parseJobsFlag' and otherwise ignored
+      -- (capture is single-worker). A bare @-j@ consumes nothing.
+      | arg == "-dynamic-too" || arg == "-dynload" = go opts paths rest
+      | arg == "-j" || arg == "--jobs" = case rest of
+          (next : more)
+            | not (null next) && all isDigitChar next ->
+                case parseJobsFlag ("-j" ++ next) of
+                  Left why -> Left why
+                  Right _ -> go opts paths more
+          _ -> go opts paths rest
+      | "-j" `isPrefixOf` arg && not ("-jsem" `isPrefixOf` arg) =
+          case parseJobsFlag arg of
+            Left why -> Left why
+            Right _ -> go opts paths rest
+      | "--jobs=" `isPrefixOf` arg =
+          case parseJobsFlag arg of
+            Left why -> Left why
+            Right _ -> go opts paths rest
       | "-" `isPrefixOf` arg = Left ("unknown in-tree flag: " ++ arg)
       | otherwise = go opts (arg : paths) rest
-    need1 _ [] _ = Left "missing argument to flag"
+    isDigitChar c = c >= '0' && c <= '9'
+    need1 flag [] _ = Left ("missing argument to flag " ++ flag)
     need1 _ (val : more) k = k val more
     -- CAS epoch stamps fail closed at parse time (INV-COMP-008):
     -- a malformed stamp never reaches a key derivation.

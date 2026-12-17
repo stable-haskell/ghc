@@ -55,6 +55,12 @@ public final class ContinuationOps {
    */
   public static int control0(Fiber f, PromptTag tag, Object handler) {
     Objects.requireNonNull(f, "control0 fiber");
+    // Fail closed before prepare/detach: on an unmounted (zero-length) bank
+    // the f.r[0] publication below would escape as a raw exception AFTER
+    // detach had already popped the captured slice (INV-STACK-002).
+    if (f.r == null || f.r.length < 1) {
+      return enterBadBank(f, "control0 requires a mounted register bank");
+    }
     // Null tags fail closed before handler admission, mirroring the
     // PromptTagOps.prompt order (tag, then action). The fault text repeats
     // ContinuationCapture.prepare's contract verbatim; the triad pins both
@@ -99,6 +105,11 @@ public final class ContinuationOps {
   /** Restore fresh stack storage and stage the supplied State# action. */
   public static int resume(Fiber f, ContinuationCapture capture, Object action) {
     Objects.requireNonNull(f, "continuation fiber");
+    // Before restore(): a short bank must refuse with the live stack intact,
+    // never after restore has committed the slice and r[0] staging faults.
+    if (f.r == null || f.r.length < 1) {
+      return enterBadBank(f, "continuation resume requires a mounted register bank");
+    }
     if (capture == null || !applicable(action)) {
       return f.fault("continuation requires a capture and applicable action");
     }
@@ -119,13 +130,21 @@ public final class ContinuationOps {
 
   private static final class Enter extends Code {
     @Override public int run(int label, Fiber f) {
+      // Per-stage register-slice bounds: a short/unmounted bank fails
+      // closed with a naming FAULT, never a raw ArrayIndexOutOfBounds.
       if (label == 0) {
+        if (f.r == null || f.r.length < 2) {
+          return enterBadBank(f, "continuation function requires a mounted register bank");
+        }
         if (!(f.r[0] instanceof ContinuationCapture capture)) {
           return f.fault("continuation function has no capture environment");
         }
         return resume(f, capture, f.r[1]);
       }
       if (label == 1) {
+        if (f.r == null || f.r.length < 1) {
+          return enterBadBank(f, "continuation handler stage requires a mounted register bank");
+        }
         if (!(f.r[0] instanceof Pap work) || work.fun != HANDLER_WORK
             || work.refCount() != 2) {
           return f.fault("continuation handler stage has no rooted work");
@@ -133,11 +152,17 @@ public final class ContinuationOps {
         return applyHandler(f, work.refAt(0), work.refAt(1));
       }
       if (label == 2) {
+        if (f.r == null || f.r.length < 1) {
+          return enterBadBank(f, "continuation action stage requires a mounted register bank");
+        }
         Object action = f.r[0];
         f.clearResultBank();
         return Apply.applyVoid(f, action);
       }
       if (label == 3) {
+        if (f.r == null || f.r.length < 2) {
+          return enterBadBank(f, "continuation handler work requires a mounted register bank");
+        }
         return applyHandler(f, f.r[0], f.r[1]);
       }
       return enterBadLabel(f, label);
@@ -167,7 +192,17 @@ public final class ContinuationOps {
     return f.fault("invalid continuation stage label " + label);
   }
 
+  private static int enterBadBank(Fiber f, String message) {
+    return f.fault(message);
+  }
+
   private static int applyHandler(Fiber f, Object handler, Object continuation) {
+    // Validate before reserve/push: a forged stage (null or non-applicable
+    // handler ref) must fault with the explicit stack untouched, never with
+    // a void apply frame already pushed (INV-STACK-002).
+    if (!applicable(handler)) {
+      return f.fault("continuation handler requires an applicable handler");
+    }
     // Handler receives REF continuation and State# VOID. The ordinary apply
     // frame also handles a lazy or undersaturated handler correctly.
     if (!f.reserve(0, 1)) {

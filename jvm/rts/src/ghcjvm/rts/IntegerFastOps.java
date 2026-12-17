@@ -372,6 +372,17 @@ public final class IntegerFastOps {
     return new Con.R1(neg ? inInfo : ipInfo, ba);
   }
 
+  /** True iff the validated IP magnitude in {@code cb} exceeds {@code av >= 0}. */
+  private static boolean ipMagnitudeExceeds(Con cb, long av) {
+    ByteArray ba = (ByteArray) ((Con.R1) cb).r0;
+    long[] limbs = BigNatOps.limbsDirect(ba);
+    int eff = effOfLimbs(limbs, ba.length() >>> 3);
+    if (eff != 1) {
+      return eff > 1;
+    }
+    return Long.compareUnsigned(limbs[0], av) > 0L;
+  }
+
   /** Outlined multi-limb / overflow binary path (keeps {@link #evalBinaryOrNull} sub-325B). */
   private static Con evalBinaryWide(
       Fiber f, int binOp, Con ca, Con cb, Info isInfo, Info ipInfo, Info inInfo) {
@@ -380,10 +391,17 @@ public final class IntegerFastOps {
       return null;
     }
     // Fast special cases for carry-overflow / small-vs-wide:
-    // (1) 0 <= a < 2^63 <= b => quot=div=0, rem=mod=a.
+    // (1) 0 <= a < b (b an IP magnitude above one signed word) =>
+    // quot=div=0, rem=mod=a. The magnitude test is load-bearing: an IP
+    // divisor may carry a single limb below 2^63 (e.g. IP(5)), where the
+    // shortcut would wrongly answer 0/a for e.g. 10/5; those shapes fall
+    // through to evalDivShort below, which decides by unsigned magnitude.
     if (binOp >= QUOT && binOp <= MOD && cb.info == ipInfo) {
-      if (ca.info == isInfo && ((Con.W1) ca).w0 >= 0L) {
-        return (binOp == QUOT || binOp == DIV) ? BigNatOps.boxIS(f, 0L, isInfo) : ca;
+      if (ca.info == isInfo) {
+        long av = ((Con.W1) ca).w0;
+        if (av >= 0L && ipMagnitudeExceeds(cb, av)) {
+          return (binOp == QUOT || binOp == DIV) ? BigNatOps.boxIS(f, 0L, isInfo) : ca;
+        }
       }
     }
     // See Note [Single-word and magnitude-shortcut division]: exact

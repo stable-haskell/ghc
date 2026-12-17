@@ -1997,6 +1997,8 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # GHC.Stats/GHC.RTS.Flags are excluded (closure53delta): JVM
     # production lowering refuses their defining modules, so they are
     # left on the previous scratch branch, unsupported, no credit.
+    # See Note [w303 deferred closure identities] and
+    # deferred_closure_offenders below.
     ("GHC.Internal.InfoProv.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.InfoProv"),
     ("GHC.Internal.System.Environment.Blank.jstg.json", "ghc-internal", "libraries/ghc-internal/src", "GHC.Internal.System.Environment.Blank"),
     ("GHC.InfoProv.jstg.json", "base-4.22.0.0", "libraries/base/src", "GHC.InfoProv"),
@@ -2203,6 +2205,7 @@ CLOSURE_SPECS: list[tuple[str, str, str, str]] = [
     # Note: compiler-library (`ghc-9.14`) modules such as GHC.Parser.String
     # require build-generated CPP includes (Unique.h, primop-*.hs-incl) absent
     # in out-of-tree -XHaskell2010 compiles, so never spec `compiler/` modules here.
+    # Enforced fail-closed by DEFERRED_CLOSURE_UNITS (w303).
     # containers-0.8 (out-of-tree batch, src/ layout)
     ("containers-0.8_Data.Map.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Map.Internal"),
     ("containers-0.8_Data.Set.Internal.jstg.json", "containers-0.8", "libraries/containers", "Data.Set.Internal"),
@@ -2716,6 +2719,47 @@ DRIVER_VENDORED_CLOSURE_MODULES: frozenset[str] = frozenset({
     "GHC.Internal.System.Mem",
     "GHC.Internal.Control.Monad",
 })
+
+
+# Note [w303 deferred closure identities]: two refused groups stay
+# out of CLOSURE_SPECS until their real blockers land, and the gate
+# below refuses any spec row naming them (fail closed, no stubs):
+# (1) the compiler library unit ``ghc-9.14`` -- the HIE/API tests
+# (HieQueries, T11579, unboxedsums_unit_tests, ...) import
+# ``compiler/`` modules (GHC.Types.Name, GHC.Data.FastString,
+# GHC.Iface.Ext.Types, GHC.Types.Unique, ...) whose sources need
+# build-generated CPP includes (Unique.h, primop-*.hs-incl) absent
+# in out-of-tree -XHaskell2010 compiles, plus the whole compiler
+# import graph; no pure ghc-boot subset provides them (ghc-boot's
+# only refused leaf, GHC.Data.SizedSeq, is already spec'd above).
+# (2) the GHC.Stats/GHC.RTS.Flags facade/defining pairs -- their
+# defining modules are .hsc sources issuing ccalls
+# (getRTSStatsEnabled, getRTSStats) that production JVM lowering
+# refuses (closure53delta), so a spec would only move the refusal
+# from "unknown import" to a downstream linker/lowering refusal.
+# GHC.Internal.InfoProv is *not* deferred: its pair is spec'd and
+# canary'd above and its Types dependency is boot-covered.
+DEFERRED_CLOSURE_UNITS: frozenset[str] = frozenset({"ghc-9.14"})
+DEFERRED_CLOSURE_MODULES: frozenset[tuple[str, str]] = frozenset({
+    ("base-4.22.0.0", "GHC.Stats"),
+    ("ghc-internal", "GHC.Internal.Stats"),
+    ("base-4.22.0.0", "GHC.RTS.Flags"),
+    ("ghc-internal", "GHC.Internal.RTS.Flags"),
+})
+
+
+def deferred_closure_offenders(specs=None) -> list:
+    """Spec rows naming a deferred unit/module identity (fail-closed).
+
+    Defaults to the real ``CLOSURE_SPECS`` (must stay empty); tests
+    pass synthetic rows to prove the gate fires. A lone Stats facade
+    or defining module offends on its own -- pairing cannot launder
+    an unsupported ccall lowering.
+    """
+    rows = CLOSURE_SPECS if specs is None else specs
+    return [s for s in rows
+            if s[1] in DEFERRED_CLOSURE_UNITS
+            or (s[1], s[3]) in DEFERRED_CLOSURE_MODULES]
 
 
 def expected_unified_docs(boot_names: set[str]) -> set[str]:

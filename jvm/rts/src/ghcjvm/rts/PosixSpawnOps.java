@@ -200,6 +200,13 @@ public final class PosixSpawnOps {
     java.util.Map<Integer, Long> internalFds = new java.util.HashMap<>();
     long handle = DirectoryAndProcessOps.INVALID_HANDLE;
     int spawnErrno = DeviceErrno.EIO;
+    // W311: parent ends are owned by this call until they are published
+    // into the caller's out slots below. The finally closes every
+    // unpublished parent end, so every exit path -- pipe failure, spawn
+    // failure, and refusal throws out of the spawn/publish steps alike --
+    // releases them exactly once (previously the throw paths leaked them;
+    // only child ends were closed in the finally).
+    boolean published = false;
     try {
       for (int s = 0; s < 3; s++) {
         if (in[s] != -1) {
@@ -209,11 +216,6 @@ public final class PosixSpawnOps {
         pairs.add(pair);
         if (PosixFdOps.pipe2(pair.addr(0L), PosixFdOps.oCloexec()) != 0) {
           int e = DeviceErrno.get();
-          for (int q = 0; q < s; q++) {
-            if (parent[q] >= 0) {
-              PosixFdOps.close(parent[q]);
-            }
-          }
           return fail(failedDoing, MSG_PIPE, e != 0 ? e : DeviceErrno.EIO);
         }
         int readEnd = pair.getInt(0L);
@@ -231,12 +233,6 @@ public final class PosixSpawnOps {
           newGroup, newSession, closeFds, internalFds);
       spawnErrno = DeviceErrno.get();
       if (handle == DirectoryAndProcessOps.INVALID_HANDLE) {
-        Integer pe;
-        for (int s = 0; s < 3; s++) {
-          if ((pe = parent[s]) >= 0) {
-            PosixFdOps.close(pe.longValue());
-          }
-        }
         DeviceErrno.set(spawnErrno != 0 ? spawnErrno : DeviceErrno.EIO);
         return fail(failedDoing, MSG_EXEC, DeviceErrno.get());
       }
@@ -248,9 +244,17 @@ public final class PosixSpawnOps {
           outSegs[s].setInt(outs[s].token, parent[s]);
         }
       }
+      published = true;
       return (int) handle;
     } finally {
       int keepErrno = DeviceErrno.get();
+      if (!published) {
+        for (int s = 0; s < 3; s++) {
+          if (parent[s] >= 0) {
+            PosixFdOps.close(parent[s]);
+          }
+        }
+      }
       for (int fd : childEnds) {
         PosixFdOps.close(fd);
       }

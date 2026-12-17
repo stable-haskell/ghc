@@ -38,6 +38,15 @@ public final class SparkPool {
   public volatile int stolen;
 
   public SparkPool(int ncaps, List<String> trace) {
+    // Fail closed before any state exists: a null trace would otherwise
+    // NPE mid-create (after the spark queued and `created` counted), and
+    // a non-positive cap count can only refuse every later primop.
+    if (trace == null) {
+      throw refuseNullTrace();
+    }
+    if (ncaps < 1) {
+      throw refuseBadNcaps();
+    }
     this.trace = trace;
     this.local = new ArrayList<>(ncaps);
     for (int i = 0; i < ncaps; i++) {
@@ -75,20 +84,27 @@ public final class SparkPool {
   }
 
   public Spark create(int cap, Object thunk) {
-    Spark s = new Spark(thunk, cap);
+    if (thunk == null) {
+      throw refuseNullThunk();
+    }
     synchronized (RtsLock.LOCK) {
+      // Bounds-checked before allocation/mutation: a bad cap queues
+      // nothing and counts nothing (the refusal is the list's own).
       ArrayDeque<Spark> q = local.get(cap);
+      Spark s = new Spark(thunk, cap);
       synchronized (q) {
         q.addLast(s);
       }
       created++;
       trace.add("spark-create");
+      return s;
     }
-    return s;
   }
 
   /**
-   * Convert the oldest local spark, or steal from {@code victim} if local empty.
+   * Convert the oldest local spark, or steal the oldest spark from
+   * {@code victim} if local empty (both ends FIFO: a steal must not
+   * deliver the victim's newest spark ahead of its older queued work).
    * {@code alreadyEvaluated} true ⇒ fizzle without running.
    */
   public Spark turn(int cap, int victim, boolean alreadyEvaluated) {
@@ -101,7 +117,7 @@ public final class SparkPool {
       if (s == null && victim != cap) {
         ArrayDeque<Spark> theirs = local.get(victim);
         synchronized (theirs) {
-          s = theirs.pollLast();
+          s = theirs.pollFirst();
         }
         if (s != null) {
           stolen++;
@@ -164,5 +180,20 @@ public final class SparkPool {
   /** Cold refusal builder (see Note [B3 RTS Concurrency Sched Inline Budget] in {@link ForkOps}). */
   private static IllegalStateException refuseNotConverted() {
     return new IllegalStateException("spark is not converted");
+  }
+
+  /** Cold null-trace refusal (constructor fails before any pool state). */
+  private static NullPointerException refuseNullTrace() {
+    return new NullPointerException("trace");
+  }
+
+  /** Cold bad-cap-count refusal (a zero/negative pool can only refuse). */
+  private static IllegalArgumentException refuseBadNcaps() {
+    return new IllegalArgumentException("ncaps");
+  }
+
+  /** Cold null-payload refusal (no spark allocated, queued, or counted). */
+  private static NullPointerException refuseNullThunk() {
+    return new NullPointerException("spark payload");
   }
 }

@@ -223,6 +223,13 @@ parseSha256ZeroOutput paths raw = do
     else if sum [length (encodedPathBytes path) + 1 | path <- encoded] > maxBatchPathBytes
          then Left "sha256sum batch output parser refused: argv byte cap exceeded"
          else pure ()
+  -- Bounded before splitting: a valid batch is exactly
+  -- sum(67 + pathBytes) bytes (64 hex + space + '*' + path + NUL per
+  -- record), so anything longer refuses without materializing an
+  -- unbounded record list from oversized captured output.
+  if length raw > sum [67 + length (encodedPathBytes path) | path <- encoded]
+    then Left "sha256sum batch output exceeds the expected record bytes"
+    else pure ()
   records <- splitRecords raw
   if length records /= length encoded
     then Left "sha256sum batch output has the wrong record count"

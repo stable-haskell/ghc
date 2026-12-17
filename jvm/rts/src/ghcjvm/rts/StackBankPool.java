@@ -133,13 +133,28 @@ final class StackBankPool {
   private volatile Thread stashOwner;
   private volatile Stash stashFast;
 
-  /** This thread's stash cell (W291 fast cache, ThreadLocal fallback). */
+  /**
+   * This thread's stash cell (W291 fast cache, ThreadLocal fallback).
+   *
+   * <p>Note [W308 Stash Cache Publication]: publishing fast-then-owner let a
+   * reader racing a second thread's re-seed observe the old owner paired
+   * with the new fast cell and mutate a foreign thread's stash (lane
+   * isolation violated). Publication is now null-first (owner cleared, then
+   * cell, then owner) and the fast reader re-reads the owner after the
+   * cell: a foreign publish in between changes the owner read (null or the
+   * foreign thread), so the reader falls back to its own ThreadLocal cell
+   * instead of touching the foreign one.
+   */
   private Stash stashForThread() {
     Thread t = Thread.currentThread();
     if (t == stashOwner) {
-      return stashFast;
+      Stash fast = stashFast;
+      if (fast != null && t == stashOwner) {
+        return fast;
+      }
     }
     Stash s = stash.get();
+    stashOwner = null;
     stashFast = s;
     stashOwner = t;
     return s;
@@ -254,6 +269,12 @@ final class StackBankPool {
       return false;
     }
     Stash s = stashForThread();
+    // W308: a double-release must never alias one pair into two checkouts
+    // (two fibers sharing banks); decline before any scrub, exactly like
+    // the full-pool decline leaves caller arrays untouched.
+    if ((s.ws == ws && s.rs == rs) || alreadyRetainedShared(ws, rs)) {
+      return false;
+    }
     if (s.ws == null) {
       scrub(rs, liveRhw);
       s.ws = ws;
@@ -270,7 +291,7 @@ final class StackBankPool {
       return false;
     }
     synchronized (this) {
-      if (size >= MAX_PAIRS) {
+      if (size >= MAX_PAIRS || alreadyRetainedShared(ws, rs)) {
         return false;
       }
       scrub(rs, liveRhw);
@@ -281,9 +302,30 @@ final class StackBankPool {
     }
   }
 
-  /** Null exactly the live extent; slots at/above it are null by invariant. */
+  /**
+   * Cold W308 identity scan: true when this exact pair is already retained
+   * in the shared stack (double-release guard). Reads the volatile size
+   * first; under the monitor the scan is authoritative, and a same-thread
+   * re-offer of a just-retained pair is always seen.
+   */
+  private boolean alreadyRetainedShared(long[] ws, Object[] rs) {
+    int n = size;
+    for (int i = 0; i < n; i++) {
+      if (wsPool[i] == ws && rsPool[i] == rs) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Null exactly the live extent; slots at/above it are null by invariant.
+   * W308: a negative extent is malformed input, not a zero extent — fail
+   * closed with a full scrub instead of retaining every stale reference
+   * (INV-HEAP-002: pooled pairs carry zero stale refs).
+   */
   private static void scrub(Object[] rs, int liveRhw) {
-    int bound = Math.min(Math.max(0, liveRhw), rs.length);
+    int bound = liveRhw < 0 ? rs.length : Math.min(liveRhw, rs.length);
     for (int i = 0; i < bound; i++) {
       if (rs[i] != null) {
         rs[i] = null;

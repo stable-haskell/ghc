@@ -294,7 +294,10 @@ bridgeMemberDefects classes =
 -- | Unaligned canonical-owner member references in emitted
 -- classes: every reference naming one of the 12 canonical
 -- production owners must match a 'productionRtsMembers' triple
--- exactly, except the generated @Info.invokeDirect*@ family.
+-- exactly, except the generated @Info.invokeDirect*@ family on
+-- the @Info@ owner itself (the one owner defining that family);
+-- an @invokeDirect*@ spelling on any other canonical owner is
+-- refused like any other unlisted member.
 -- References to sibling program owners and companion @$@
 -- carriers are owner-checked by the verifier gate, not here.
 -- See Note [Production Member Alignment].
@@ -304,7 +307,7 @@ productionMemberDefects classes =
   | (cls, bytes) <- classes
   , (o, n, d) <- cpMemberRefs bytes
   , Set.member o productionOwnerSet
-  , not (hasPrefix "invokeDirect" n)
+  , not (o == "ghcjvm/rts/Info" && hasPrefix "invokeDirect" n)
   , (o, n, d) `notElem` productionRtsMembers
   ]
   where

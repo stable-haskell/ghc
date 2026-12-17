@@ -80,10 +80,12 @@ def validate(event: dict) -> dict:
     if not isinstance(event['artifact_bindings'], dict) or not isinstance(event['evidence'], list):
         raise ValueError('artifact_bindings must be an object and evidence a list')
     if any(not isinstance(item, dict) or not isinstance(item.get('path'), str)
-           or not isinstance(item.get('sha256'), str) for item in event['evidence']):
+           or not item.get('path') or not isinstance(item.get('sha256'), str)
+           or not item.get('sha256') for item in event['evidence']):
         raise ValueError('evidence entries require path and sha256 fields')
-    if not isinstance(event['effective_flags'], list):
-        raise ValueError('effective_flags must be a list')
+    if not isinstance(event['effective_flags'], list) or any(
+            not isinstance(flag, str) for flag in event['effective_flags']):
+        raise ValueError('effective_flags must be a list of strings')
     return event
 
 
@@ -93,6 +95,8 @@ def read(path: Path) -> dict:
     data = json.loads(path.read_text())
     if data.get('schema') not in (1, 2) or not isinstance(data.get('events'), list):
         raise ValueError(f'invalid ledger: {path}')
+    if any(not isinstance(e, dict) for e in data['events']):
+        raise ValueError(f'invalid ledger: {path} (events must be objects)')
     if data['schema'] in (1, 2):
         # Conservative migration preserves old rows while making their missing
         # provenance explicit; never synthesize hashes or source commits.
@@ -631,6 +635,8 @@ def main(argv=None) -> int:
             latest = result['latest']
             cursor = args.cursor or DEFAULT_CURSOR
             previous = json.loads(cursor.read_text()) if cursor.exists() else {'events': 0, 'latest': {}}
+            if not isinstance(previous, dict) or not isinstance(previous.get('latest', {}), dict):
+                raise ValueError(f'invalid report cursor: {cursor}')
             old = previous.get('latest', {})
             current_latest = {hashlib.sha256(json.dumps(identity(e), sort_keys=True).encode()).hexdigest(): e for e in latest}
             result['since_previous_report'] = {'new_passes': [], 'regressions': [],

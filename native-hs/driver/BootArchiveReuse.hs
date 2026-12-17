@@ -116,7 +116,6 @@ import Control.Exception
 import Data.Bits ((.&.))
 import Data.Char (chr, toLower)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, sort)
-import qualified Data.Set as Set
 import Data.Word (Word8)
 import Foreign.Marshal.Alloc (allocaBytes)
 import Foreign.Marshal.Array (peekArray)
@@ -165,6 +164,7 @@ import System.Posix.Files
   )
 import System.Posix.IO
   ( OpenMode (WriteOnly)
+  , closeFd
   , creat
   , defaultFileFlags
   , exclusive
@@ -449,11 +449,39 @@ isHex64 = go (0 :: Int)
       | isHexLower c = go (n + 1) rest
       | otherwise = False
 
+-- | Sorted-unique copy of a list, used as the membership set
+-- throughout this module. Membership is a binary search
+-- ('memberSorted') over this sorted list, so the module needs no
+-- @containers@ dependency: the declared-package neighbour check
+-- (base\/directory\/filepath\/unix only) builds this module as-is.
+sortedUnique :: Ord a => [a] -> [a]
+sortedUnique = dedupAdjacent . sort
+  where
+    dedupAdjacent (a : b : rest)
+      | a == b = dedupAdjacent (b : rest)
+      | otherwise = a : dedupAdjacent (b : rest)
+    dedupAdjacent xs = xs
+
+-- | Binary-search membership in a 'sortedUnique' list. Total: the
+-- length argument is the exact remaining length on every recursive
+-- call, so the pivot split always finds its pivot or stops empty.
+memberSorted :: Ord a => [a] -> a -> Bool
+memberSorted haystack needle = go (length haystack) haystack
+  where
+    go 0 _ = False
+    go _ [] = False
+    go n ys = case splitAt (n `div` 2) ys of
+      (before, pivot : after) -> case compare needle pivot of
+        LT -> go (length before) before
+        EQ -> True
+        GT -> go (n - length before - 1) after
+      (_, []) -> False
+
 -- | Duplicate-key/duplicate-name probe over an unordered key list:
 -- exactly the old duplicate-scan verdict, decided by
--- one set insertion pass instead of the quadratic 'nub'.
+-- one sorted-unique pass instead of the quadratic 'nub'.
 hasDuplicates :: [String] -> Bool
-hasDuplicates names = Set.size (Set.fromList names) /= length names
+hasDuplicates names = length (sortedUnique names) /= length names
 
 -- | Strictly-sorted-unique probe in one linear pass: accepts exactly the
 -- inputs the old sorted-unique spelling accepted (strictly ascending,
@@ -475,13 +503,13 @@ firstDupSorted _ = []
 
 -- | Exact manifest key set as a set, hoisted out of the per-key
 -- membership checks in 'parseBootArchiveManifest'.
-manifestKeySet :: Set.Set String
-manifestKeySet = Set.fromList manifestKeys
+manifestKeySet :: [String]
+manifestKeySet = sortedUnique manifestKeys
 
 -- | Executable-entry attribute names as a set, hoisted out of the
 -- per-line scan in 'executableAttribute'.
-executableAttributeSet :: Set.Set String
-executableAttributeSet = Set.fromList executableAttributes
+executableAttributeSet :: [String]
+executableAttributeSet = sortedUnique executableAttributes
 
 -- | Malformed-manifest refusal builder.
 badManifest :: FilePath -> String -> Either BootArchiveRefusal a
@@ -806,13 +834,13 @@ parseBootArchiveManifest manifestPath raw = do
     Right value -> Right value
   pairs <- asObject manifestPath "manifest" top
   let keys = map fst pairs
-      keySet = Set.fromList keys
+      keySet = sortedUnique keys
   case [key | key <- keys, key == "executable_entry" || key == "main_class"] of
     (bad : _) -> Left (BootArchiveRefusal ArchiveExecutableEntry manifestPath
       ("boot archive manifest declares executable-entry metadata (" ++ bad ++ "); refusing reuse"))
-    [] -> case [key | key <- keys, key `Set.notMember` manifestKeySet] of
+    [] -> case [key | key <- keys, not (memberSorted manifestKeySet key)] of
       (bad : _) -> badManifest manifestPath ("unexpected field: " ++ bad)
-      [] -> case [key | key <- manifestKeys, key `Set.notMember` keySet] of
+      [] -> case [key | key <- manifestKeys, not (memberSorted keySet key)] of
         (missing : _) -> badManifest manifestPath ("missing field: " ++ missing)
         [] -> do
           tag <- reqField manifestPath pairs "manifest" >>= asString manifestPath "manifest"
@@ -868,8 +896,8 @@ checkManifestBindings
   -> Either BootArchiveRefusal ()
 checkManifestBindings expect boundIndex boundDocs manifest = do
   let path = manifestArchivePath manifest
-      boundPaths = Set.fromList (map fst boundDocs)
-  case [doc | doc <- manifestDocs manifest, fst doc `Set.notMember` boundPaths] of
+      boundPaths = sortedUnique (map fst boundDocs)
+  case [doc | doc <- manifestDocs manifest, not (memberSorted boundPaths (fst doc))] of
     ((extra, _) : _) -> Left (BootArchiveRefusal ArchiveCachedUser path
       ("boot archive manifest lists documents outside the bound boot index: "
         ++ extra ++ "; refusing reuse"))
@@ -960,8 +988,8 @@ producerInputBindings manifestPath layout inputs = mapM bind inputs
 -- ('ArchiveCachedUser'), never through this gate.
 declineForFresh :: [FilePath] -> [FilePath] -> Maybe String
 declineForFresh bound fresh =
-  let boundPaths = Set.fromList (map normalise bound)
-  in case [path | path <- fresh, normalise path `Set.member` boundPaths] of
+  let boundPaths = sortedUnique (map normalise bound)
+  in case [path | path <- fresh, memberSorted boundPaths (normalise path)] of
   [] -> Nothing
   (dup : _) -> Just
     ("fresh user module collides with a bound boot document (" ++ dup
@@ -1203,7 +1231,7 @@ executableAttribute text =
   where
     attrOf line = case break (== ':') line of
       (raw, _ : _)
-        | map toLower (trimAttr raw) `Set.member` executableAttributeSet -> Just (trimAttr raw)
+        | memberSorted executableAttributeSet (map toLower (trimAttr raw)) -> Just (trimAttr raw)
       _ -> Nothing
 
 -- | Stored manifest-entry inspection: the permitted manifest entry
@@ -1348,15 +1376,20 @@ copyBytesExclusive src dst = mask_ $ do
     Left (_ :: IOException) ->
       pure (Left ("refusing to create boot archive copy over an existing path: " ++ dst))
     Right fd -> do
-      dstHandle <- fdToHandle fd
-      result <- try (withBinaryFile src ReadMode (\srcHandle ->
-        allocaBytes chunkSize (\buf -> pump srcHandle dstHandle buf 0))
-        `finally` hClose dstHandle)
-      case result of
+      openedHandle <- try (fdToHandle fd) :: IO (Either IOException Handle)
+      case openedHandle of
         Left err -> do
-          catch (removeFile dst) ignoreOwned
-          pure (Left ("boot archive copy failed: " ++ dst ++ ": " ++ show (err :: IOException)))
-        Right count -> pure (Right count)
+          catch (closeFd fd) ignoreOwned
+          pure (Left ("boot archive copy handle unavailable: " ++ dst ++ ": " ++ show err))
+        Right dstHandle -> do
+          result <- try (withBinaryFile src ReadMode (\srcHandle ->
+            allocaBytes chunkSize (\buf -> pump srcHandle dstHandle buf 0))
+            `finally` hClose dstHandle)
+          case result of
+            Left err -> do
+              catch (removeFile dst) ignoreOwned
+              pure (Left ("boot archive copy failed: " ++ dst ++ ": " ++ show (err :: IOException)))
+            Right count -> pure (Right count)
   where
     chunkSize :: Int
     chunkSize = 32768
@@ -1501,10 +1534,10 @@ requireLicenses dir want = do
     Left refusal -> pure (Left refusal)
     Right live ->
       let claimed = map fst want
-          claimedSet = Set.fromList claimed
-          liveSet = Set.fromList live
-          extras = [name | name <- live, name `Set.notMember` claimedSet]
-          gone = [name | name <- claimed, name `Set.notMember` liveSet]
+          claimedSet = sortedUnique claimed
+          liveSet = sortedUnique live
+          extras = [name | name <- live, not (memberSorted claimedSet name)]
+          gone = [name | name <- claimed, not (memberSorted liveSet name)]
       in case extras of
         (extra : _) -> pure (Left (BootArchiveRefusal ArchiveStale dir
           ("boot archive manifest is stale: licenses changed since the archive was built ("
@@ -1533,12 +1566,12 @@ checkInventory :: FilePath -> [String] -> [String] -> [String] -> Either BootArc
 checkInventory archive classes links actual =
   let want = classes ++ links
       stored = sort actual
-      wantSet = Set.fromList want
-      storedSet = Set.fromList stored
+      wantSet = sortedUnique want
+      storedSet = sortedUnique stored
       dups = firstDupSorted stored
-      missing = [name | name <- want, name `Set.notMember` storedSet]
+      missing = [name | name <- want, not (memberSorted storedSet name)]
       extras =
-        [name | name <- stored, not (allowedNonClassEntry name), name `Set.notMember` wantSet]
+        [name | name <- stored, not (allowedNonClassEntry name), not (memberSorted wantSet name)]
   in case dups of
     (dup : _) -> Left (BootArchiveRefusal ArchiveUnexpectedClass archive
       ("boot archive holds a duplicate entry name in the stored bytes: "

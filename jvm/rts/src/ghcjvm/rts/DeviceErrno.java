@@ -95,6 +95,55 @@ public final class DeviceErrno {
     return os.startsWith("Mac") || os.equals("Darwin") ? 69 : 122;
   }
 
+  // Filesystem errno pins (w303): mkdir/symlink/readlink/stat/cwd/directory
+  // legs publish the captured kernel errno here; Haskell callers map it
+  // through strerror for the IOError text (mkdirExists golden:
+  // "already exists (File exists)" needs EEXIST=17 -> "File exists").
+  /** Operation not permitted (1 on Linux and Darwin). */
+  public static final int EPERM = 1;
+
+  /** No such file or directory (2 on Linux and Darwin). */
+  public static final int ENOENT = 2;
+
+  /** Permission denied (13 on Linux and Darwin). */
+  public static final int EACCES = 13;
+
+  /** File exists (17 on Linux and Darwin): second mkdir/symlink. */
+  public static final int EEXIST = 17;
+
+  /** Not a directory (20 on Linux and Darwin). */
+  public static final int ENOTDIR = 20;
+
+  /** Is a directory (21 on Linux and Darwin). */
+  public static final int EISDIR = 21;
+
+  /** Result too large (34 on Linux and Darwin): short getcwd buffer. */
+  public static final int ERANGE = 34;
+
+  /** Directory not empty: 39 on Linux, 66 on Darwin (selected from {@code os.name}). */
+  public static final int ENOTEMPTY = enotempty();
+
+  private static int enotempty() {
+    String os = System.getProperty("os.name", "");
+    return os.startsWith("Mac") || os.equals("Darwin") ? 66 : 39;
+  }
+
+  /** Too many symbolic links: 40 on Linux, 62 on Darwin (selected from {@code os.name}). */
+  public static final int ELOOP = eloop();
+
+  private static int eloop() {
+    String os = System.getProperty("os.name", "");
+    return os.startsWith("Mac") || os.equals("Darwin") ? 62 : 40;
+  }
+
+  /** File name too long: 36 on Linux, 63 on Darwin (selected from {@code os.name}). */
+  public static final int ENAMETOOLONG = enametoolong();
+
+  private static int enametoolong() {
+    String os = System.getProperty("os.name", "");
+    return os.startsWith("Mac") || os.equals("Darwin") ? 63 : 36;
+  }
+
   /**
    * W29N: the calling thread's errno cell. The bound fiber doubles as the
    * "is a Haskell thread bound" flag: a non-null bound selects the fiber's

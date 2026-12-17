@@ -337,6 +337,10 @@ binder :: Bool -> String -> JVal -> Check Ident
 binder top path value = do
   fields <- object path value
   keys path (["id", "reps"] ++ if top then ["exported"] else []) [] fields
+  _ <- field path "reps" fields >>= array (path ++ "/reps")
+  if top
+    then do _ <- field path "exported" fields >>= boolean (path ++ "/exported"); pure ()
+    else pure ()
   ident <- field path "id" fields >>= identity (path ++ "/id")
   ensure (isGlobal ident == top) (path ++ ": wrong local/global binder shape")
   pure ident
