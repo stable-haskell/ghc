@@ -4436,7 +4436,6 @@ data MCtx = MCtx
   , mcTyCons :: [MstgTyCon]
   , mcImports :: [ImportRow]
   , mcStatics :: Map.Map String StaticSlot
-  , mcForwarders :: Forwarders
   , mcTops :: Map.Map LocKey CodeBind
   , mcOthers :: Map.Map LocKey (String, CodeBind)
   , mcExts :: [MstgExternal]
@@ -4480,9 +4479,6 @@ mkCtx allPlans plan = ctx
       , mcImports = mpImports plan
       , mcStatics = Map.fromList
           [(LM.identityKey (ssId s), s) | s <- mpStatics plan]
-      -- See Note [Lifted forwarders in nested joins].
-      , mcForwarders = Map.fromList
-          [(cbIdent cb, Just (cbArity cb)) | cb <- mpBinds plan, cbRes cb == ResForward]
       , mcTops = Map.fromList
           [(locKey (cbIdent cb), cb) | cb <- mpBinds plan]
       , mcOthers = Map.fromList
@@ -9387,9 +9383,18 @@ data RecursiveRhs
 -- When planning the nested caller, preserve that proof with the worker's
 -- post-lifting formal arity, including erased arguments. A partial call
 -- cannot use that evidence. Local bindings still take precedence.
+-- The top-level seed is 'mcLinkedForwarders' (every linked plan's
+-- @ResForward@ tops, this module's included), not this module's tops
+-- alone: a nested local whose tail saturates through a sibling
+-- module's forwarder (the pinned @$mPointerExpr@ @_sat1@ ->
+-- @$mEmptyAssn@ shape) proved at top level under the joint group and
+-- must re-prove identically here. Archive-only callees are not
+-- seeded. A top\/global identity hidden by an enclosing bound
+-- variable loses its base entry below; a proven local forwarder
+-- under the same key is re-added by 'formalMap' \/ 'recordedMap'.
 capturedForwarders :: MCtx -> LEnv -> Forwarders
 capturedForwarders ctx env =
-  Map.union formalMap (Map.union recordedMap (mcForwarders ctx))
+  Map.union formalMap (Map.union recordedMap linkedMap)
   where
     formalMap = Map.fromList
       [ (MstgIdent Nothing Nothing ns name parent ordinal, Nothing)
@@ -9398,6 +9403,10 @@ capturedForwarders ctx env =
       , Just (LRParam _) <- [lookup key (leLocs env)] ]
     keyIdent (u, m, ns, name, parent, ordinal) =
       MstgIdent u m ns name parent ordinal
+    -- Linked tops minus every identity bound in this scope (any
+    -- 'leLocs' key: formal, capture, let, case or alt binder).
+    linkedMap = Map.withoutKeys (mcLinkedForwarders ctx)
+      (Set.fromList [keyIdent k | (k, _) <- leLocs env])
     -- Locals already planned @ResForward@ in this scope: recorded
     -- PAP binds ('leForwarders', updated at their bind sites and
     -- shadow-filtered by every @extend*@) and closed workers
@@ -9441,7 +9450,7 @@ strictForwardProved ctx env cb = case cbRhs cb of
 -- (declared or strict-forward), and same-run top forwarders in
 -- their defining owner's delivered set
 -- ('mcOwnerDelivered', the top-level gate's evidence). Unlike
--- 'capturedForwarders' it excludes undelivered @mcForwarders@
+-- 'capturedForwarders' it excludes undelivered linked
 -- tops and unproved recorded locals, so a chain grounded only
 -- in a divergent top or sibling cannot resurrect through a
 -- local bind. Local bindings take precedence, as there.
