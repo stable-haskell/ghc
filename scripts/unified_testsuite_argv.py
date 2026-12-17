@@ -192,8 +192,8 @@ Backpack door keeps refusing them unchanged.
 
 Exact ``+RTS`` … ``-RTS`` compiler brackets ride verbatim and in
 argv order to the unified native executable, whose own Haskell RTS
-(linked plain ``-rtsopts``, the safe subset) consumes them exactly
-as stock ``ghc`` consumes them before ``main`` -- this translator
+consumes them exactly as stock ``ghc`` consumes them before
+``main`` -- this translator
 never re-parses the payload: payload words are never source roots,
 never the ``-c``/``--make``/``-o``/``--backpack`` selectors, and
 never silently discarded (see Note [Production RTS bracket
@@ -1672,9 +1672,14 @@ def production_argv(forwarded: list[str], boot_jar: Path, *,
             # untouched and never scanned below -- never roots,
             # never ``-c``/``-o``/``--make``/``--backpack`` claims,
             # never dropped -- so the unified native executable's
-            # own Haskell RTS (plain ``-rtsopts``, safe subset)
-            # consumes the bracket before ``main`` exactly as
-            # stock ``ghc`` does, caps included.  The refusals are
+            # own Haskell RTS consumes the bracket before ``main``
+            # exactly as stock ``ghc`` does, caps and the unsafe
+            # ``-K`` compiler-stack limit included.  (The pixel
+            # warm pool cannot consume a per-request bracket -- its
+            # workers' RTS predates the request -- so
+            # ``pixel_daemon`` keeps bracketed argv on this cold
+            # route; see Note [Compile-time RTS brackets take the
+            # cold route] there.)  The refusals are
             # the transport hazards ``_check_word`` already gates
             # (empty/non-string/NUL/CR/LF words) and the terminator
             # words ``--RTS``/``--``: ``setupRtsFlags`` checks them

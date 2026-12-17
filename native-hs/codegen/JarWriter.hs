@@ -42,6 +42,7 @@ module JarWriter
 
 import Data.Bits (complement, shiftL, shiftR, xor, (.&.), (.|.))
 import qualified Data.ByteString as BS
+import qualified Data.ByteString.Char8 as Char8
 import qualified Data.ByteString.Builder as B
 import Data.Char (chr, ord, toLower)
 import Data.List (sortOn)
@@ -512,17 +513,18 @@ findEocd bs = go (BS.length bs - 22)
 
 -- | Strict UTF-8 decoding of an entry name; overlongs, surrogates
 -- and out-of-range code points refuse.
+-- See Note [Stack use when validating archive text].
 decodeNameBytes :: BS.ByteString -> Either String String
-decodeNameBytes bs = go 0
+decodeNameBytes bs
+  | BS.all (< 0x80) bs = Right (Char8.unpack bs)
+  | otherwise = go 0 []
   where
     len = BS.length bs
-    go i
-      | i >= len = Right []
+    go i acc
+      | i >= len = Right (reverse acc)
       | otherwise = do
-          let b0 = BS.index bs i
-          (c, width) <- decodeAt i b0
-          rest <- go (i + width)
-          Right (c : rest)
+          (c, width) <- decodeAt i (BS.index bs i)
+          c `seq` go (i + width) (c : acc)
     decodeAt i b0
       | b0 < 0x80 = Right (chr (fromIntegral b0), 1)
       | b0 >= 0xc2 && b0 <= 0xdf = two i b0 0x1f
@@ -552,6 +554,17 @@ decodeNameBytes bs = go 0
             .|. (c1 `shiftL` 12) .|. (c2 `shiftL` 6) .|. c3
       refuseUnless (v >= 0x10000 && v <= 0x10ffff) "zip reader: out-of-range entry name"
       Right (chr v, 4)
+
+-- Note [Stack use when validating archive text]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- The boot reader uses the same strict UTF-8 decoder for entry names
+-- and entire link manifests. GHC.Internal.Types alone has a 17 MB
+-- manifest. Consing after the recursive Either bind kept a stack frame
+-- per scalar and exhausted the compiler's -K64m stack. Validate ASCII
+-- before unpacking so the common case can stream the resulting list.
+-- For other input accumulate already decoded scalars in reverse. The
+-- tail call still checks every byte before returning Right, including
+-- malformed suffixes that a consumer may never demand.
 
 -- | Parse one central-directory entry at @off@: @(nextOff, Maybe
 -- ZipEntryRaw)@, where directory entries parse to 'Nothing' and are

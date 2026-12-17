@@ -1267,6 +1267,15 @@ def _eligible_argv(argv: object):
         return None
     if "--daemon" in argv:
         return None
+    # Note [Compile-time RTS brackets take the cold route]
+    # An exact ``+RTS``/``-RTS`` bracket names the compiler process's
+    # own RTS options, consumed before ``main`` on the cold route
+    # (bare ``-rtsopts`` maps to ``RtsOptsAll`` in pinned Session.hs,
+    # so unsafe ``-K`` applies there).  A resident worker's RTS
+    # predates the request and cannot consume it, so bracketed argv
+    # is warm-ineligible and stays cold byte-for-byte.
+    if "+RTS" in argv[4:] or "-RTS" in argv[4:]:
+        return None
     return list(argv[4:])
 
 
