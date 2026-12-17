@@ -44,7 +44,7 @@ on:
         description: 'sh/microhs-cabal-install super-charge head (full commit SHA for an exact C3 cache key)'
         type: string
         required: false
-        default: 'a8eda5f8b'
+        default: 'c2c3718cc'
 
 env:
   MHS_VERSION: '0.17.10.0'
@@ -449,7 +449,7 @@ jobs:
           mkdir -p _build
           : > _build/timing-phase4-5.tsv
           BASE="${{ inputs.cabal_base_ref || '73d3ffda3e' }}"
-          MHS_HEAD="${{ inputs.cabal_mhs_ref || 'a8eda5f8b' }}"
+          MHS_HEAD="${{ inputs.cabal_mhs_ref || 'c2c3718cc' }}"
           # The MicroHs tip is two commits ahead of the cabal base. format-patch
           # plus git am rejects that graft (hooks-exe CallHooksExe.hs) even
           # though the commit's parent is the base. Check the tip out.
@@ -1477,16 +1477,225 @@ jobs:
           retention-days: 14
 
   # ------------------------------------------------------------------
-  # Final job: second dependent workflow — downloads the Stage 2
+  # Job 4 (Phase 9): Classic 3-stage bootstrap — rebuild Stage 3 GHC
+  # at -O1 using the native -O0 Stage 2 GHC + cabal-mhs.
+  # ------------------------------------------------------------------
+  stage3:
+    name: 'Phase 9 Stage 3 (-O1) GHC + bindist / ${{ inputs.platform }}'
+    needs: [phases-4-5, phase-7b2-8]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.run_stage2 }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 240
+    steps:
+      - name: Checkout GHC tree
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: System dependencies & zero-GHC assertion
+        run: |
+          set -euo pipefail
+          if [ "$(uname -s)" = "Darwin" ]; then
+            brew install autoconf automake gmp || true
+          else
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends \
+              build-essential autoconf automake git curl xz-utils \
+              libgmp-dev zlib1g-dev libffi-dev libncurses-dev \
+              pkg-config patchelf python3
+          fi
+          new_path=
+          IFS=:
+          for d in $PATH; do
+            if [ -n "$d" ] && { [ -x "$d/ghc" ] || [ -x "$d/happy" ] || [ -x "$d/alex" ]; }; then
+              continue
+            fi
+            new_path="${new_path:+$new_path:}$d"
+          done
+          unset IFS
+          PATH="$new_path"
+          echo "PATH=$PATH" >> "$GITHUB_ENV"
+          rm -rf "$HOME/.ghcup" 2>/dev/null || true
+          if command -v ghc >/dev/null || command -v happy >/dev/null || command -v alex >/dev/null; then
+            echo "preinstalled bootstrap tool still on PATH: ghc=$(command -v ghc || true) happy=$(command -v happy || true) alex=$(command -v alex || true)" >&2
+            exit 1
+          fi
+
+      - name: Download toolchain + tools (happy/alex/genprimopcode)
+        uses: actions/download-artifact@v5
+        with:
+          name: mhs-toolchain-and-tools-${{ inputs.platform }}
+          path: _build/inputs/tools
+
+      - name: Download cabal-mhs
+        uses: actions/download-artifact@v5
+        with:
+          name: cabal-mhs-${{ inputs.platform }}
+          path: _build/inputs/cabal-mhs
+
+      - name: Download Stage 2 GHC bindist
+        uses: actions/download-artifact@v5
+        with:
+          name: ghc-stage2-mhs-${{ inputs.platform }}
+          path: _build/inputs/stage2
+
+      - name: Unpack Stage 2 GHC + Stage 1 build tools + cabal-mhs
+        run: |
+          set -euo pipefail
+          tar -xzf "_build/inputs/tools/mhs-stage1-tools-${{ inputs.platform }}.tar.gz" \
+            -C "$GITHUB_WORKSPACE"
+          mkdir -p _build/stage2-ghc
+          tar -xzf "_build/inputs/stage2/ghc-stage2-mhs-${{ inputs.platform }}.tar.gz" \
+            -C _build/stage2-ghc
+          find _build/inputs/cabal-mhs -type f -name cabal -exec cp -fp {} _build/cabal-mhs \; -quit
+          chmod +x _build/cabal-mhs
+          _build/stage2-ghc/bin/ghc-pkg recache --package-db=_build/stage2-ghc/lib/package.conf.d
+          _build/stage2-ghc/bin/ghc --version
+          _build/cabal-mhs --version
+
+      - name: Phase 9 — Build optimized (-O1) Stage 3 GHC + package bindist
+        run: |
+          set -euo pipefail
+          if [ "$(uname -s)" = Linux ]; then
+            ulimit -s 65536 || true
+            CABAL_JOBS="-j4"
+          else
+            CABAL_JOBS="-j2"
+          fi
+          S1="$GITHUB_WORKSPACE/_build/mhs-stage1"
+          S2="$GITHUB_WORKSPACE/_build/stage2-ghc"
+          CABAL="$GITHUB_WORKSPACE/_build/cabal-mhs"
+          CABAL_HOME="$GITHUB_WORKSPACE/_build/cabal-stage3-home"
+          STORE="$GITHUB_WORKSPACE/_build/stage3-store"
+          BDIR="$GITHUB_WORKSPACE/_build/stage3"
+          LDIR="$GITHUB_WORKSPACE/_build/stage3-logs"
+          mkdir -p "$CABAL_HOME" "$STORE" "$BDIR" "$LDIR"
+          : > "$CABAL_HOME/config"
+          export CABAL_DIR="$CABAL_HOME"
+          export PATH="$S2/bin:$S1/bin:$PATH"
+          : > _build/timing-phase9.tsv
+          T() { bootstrap/mhs/ci-time.sh run _build/timing-phase9.tsv "$@"; }
+
+          T phase9-boot "Phase 9a — autoreconf + ./configure + ghc-boot-th-next (Stage 3)" -- \
+            bash -c "set -euo pipefail
+              autoreconf .
+              autoreconf rts
+              autoreconf libraries/ghc-internal
+              ./configure --no-create GHC='$S2/bin/ghc' HAPPY='$S1/bin/happy' ALEX='$S1/bin/alex'
+              ./config.status \
+                ghc/ghc-bin.cabal \
+                compiler/GHC/CmmToLlvm/Version/Bounds.hs \
+                compiler/ghc.cabal \
+                libraries/ghc-boot/ghc-boot.cabal \
+                libraries/ghc-boot-th/ghc-boot-th.cabal \
+                libraries/ghc-heap/ghc-heap.cabal \
+                libraries/template-haskell/template-haskell.cabal \
+                libraries/ghci/ghci.cabal \
+                utils/ghc-pkg/ghc-pkg.cabal \
+                utils/ghc-iserv/ghc-iserv.cabal \
+                utils/runghc/runghc.cabal \
+                libraries/ghc-internal/ghc-internal.cabal \
+                libraries/ghc-experimental/ghc-experimental.cabal \
+                libraries/base/base.cabal \
+                rts/include/ghcversion.h
+              make libraries/ghc-boot-th-next"
+
+          CABAL_STAGE3=(
+            env
+            GENPRIMOPCODE="$S1/bin/genprimopcode"
+            DERIVE_CONSTANTS="$S1/bin/deriveConstants"
+            GENAPPLY="$S1/bin/genapply"
+            "$CABAL"
+            --config-file "$CABAL_HOME/config"
+            --store-dir "$STORE"
+            --logs-dir "$LDIR"
+            --ghc
+            build
+            "$CABAL_JOBS"
+            --project-file cabal.project.stage3.mhs
+            --builddir "$BDIR"
+            --with-compiler="$S2/bin/ghc"
+            --with-hc-pkg="$S2/bin/ghc-pkg"
+            --with-happy="$S1/bin/happy"
+            --with-alex="$S1/bin/alex"
+            --with-hsc2hs="$S2/bin/hsc2hs"
+            --ghc-options "-ghcversion-file=$GITHUB_WORKSPACE/rts/include/ghcversion.h"
+          )
+
+          T phase9-rts "Phase 9b — Stage 3 (-O1) rts" -- \
+            "${CABAL_STAGE3[@]}" rts
+          T phase9-exes "Phase 9c — Stage 3 (-O1) GHC + executables" -- \
+            "${CABAL_STAGE3[@]}" \
+              exe:ghc exe:ghc-pkg exe:hsc2hs exe:unlit exe:runghc \
+              exe:hp2ps exe:ghc-iserv exe:haddock exe:hpc
+          T phase9-libs "Phase 9d — Stage 3 (-O1) core libraries" -- \
+            "${CABAL_STAGE3[@]}" \
+              lib:base lib:containers lib:bytestring lib:text \
+              lib:ghc-internal lib:ghc-prim lib:template-haskell
+
+          HOST_PLAT="$("$S2/bin/ghc" --print-host-platform)"
+          S3_STORE="$STORE/host/$HOST_PLAT"
+          DIST="$GITHUB_WORKSPACE/_build/dist-stage3"
+          T phase9-dist "Phase 9e — Package relocatable Stage 3 (-O1) bindist" -- \
+            bash -c "set -euo pipefail
+              rm -rf '$DIST'
+              mkdir -p '$DIST/bin' '$DIST/lib/$HOST_PLAT' '$DIST/lib/package.conf.d'
+              for e in ghc ghc-pkg hsc2hs unlit runghc hp2ps ghc-iserv haddock hpc; do
+                if [ -x '$S3_STORE/bin/'\"\$e\" ]; then
+                  cp -a '$S3_STORE/bin/'\"\$e\" '$DIST/bin/'
+                else
+                  b=\$(find '$GITHUB_WORKSPACE/_build/stage3' -type f -name \"\$e\" -perm -111 | head -1 || true)
+                  test -n \"\$b\" && cp -fp \"\$b\" '$DIST/bin/'
+                fi
+              done
+              if [ -d '$S3_STORE/lib' ]; then
+                cp -a '$S3_STORE/lib/.' '$DIST/lib/$HOST_PLAT/'
+              fi
+              if [ -d '$S3_STORE/package.conf.d' ]; then
+                cp -a '$S3_STORE/package.conf.d/'*.conf '$DIST/lib/package.conf.d/'
+                for cf in '$DIST/lib/package.conf.d/'*.conf; do
+                  sed -e 's|$S3_STORE/lib|\${pkgroot}/../lib/$HOST_PLAT|g' \"\$cf\" > \"\$cf.tmp\"
+                  mv \"\$cf.tmp\" \"\$cf\"
+                done
+              fi
+              cp -fp driver/ghc-usage.txt driver/ghci-usage.txt '$DIST/lib/'
+              cp -fp '$S2/lib/settings' '$DIST/lib/settings'
+              cp -fp '$S2/lib/template-hsc.h' '$DIST/lib/template-hsc.h'
+              if [ \"\$(uname -s)\" = Linux ]; then
+                for binary in '$DIST'/bin/*; do
+                  patchelf --force-rpath --set-rpath '\$ORIGIN/../lib/$HOST_PLAT' \"\$binary\" || true
+                done
+              else
+                ./mk/clean-darwin-macho.sh '$DIST' || true
+              fi
+              '$DIST/bin/ghc-pkg' recache --package-db='$DIST/lib/package.conf.d'
+              '$DIST/bin/ghc-pkg' check --package-db='$DIST/lib/package.conf.d'"
+          tar -czf "ghc-stage3-mhs-${{ inputs.platform }}.tar.gz" -C "$DIST" .
+          shasum -a 256 "ghc-stage3-mhs-${{ inputs.platform }}.tar.gz" | tee "ghc-stage3-mhs-${{ inputs.platform }}.sha256"
+
+          bootstrap/mhs/ci-time.sh summary "Stage 3 (-O1) timings (${{ inputs.platform }})" \
+            _build/timing-phase9.tsv | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Stage 3 (-O1) bindist
+        uses: actions/upload-artifact@v5
+        with:
+          name: ghc-stage3-mhs-${{ inputs.platform }}
+          path: |
+            ghc-stage3-mhs-${{ inputs.platform }}.tar.gz
+            ghc-stage3-mhs-${{ inputs.platform }}.sha256
+          retention-days: 14
+
+  # ------------------------------------------------------------------
+  # Final job: second dependent workflow — downloads the Stage 3 (-O1)
   # bindist and compiles + runs a Haskell application on a clean
   # runner. Nested workflow_call keeps the demo logic in one place.
   # ------------------------------------------------------------------
   demo-app:
     name: 'Demo app / ${{ inputs.platform }}'
-    needs: [phase-7b2-8]
+    needs: [stage3]
     uses: ./.github/workflows/mhs-stage2-demo-app.yml
     with:
       platform: ${{ inputs.platform }}
       runs_on: ${{ inputs.runner }}
-      artifact_name: ghc-stage2-mhs-${{ inputs.platform }}
+      artifact_name: ghc-stage3-mhs-${{ inputs.platform }}
       cabal_artifact_name: cabal-mhs-${{ inputs.platform }}
