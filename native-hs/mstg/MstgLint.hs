@@ -91,6 +91,10 @@ lintErrors mm =
               | MBindGroup _ binds <- mstgItems mm
               , MstgBind binder rhs <- binds
               ]
+        , ctxExtById =
+            Map.fromListWith
+              (++)
+              [(eid, [ext]) | ext@(MstgExternal eid _ _ _ _ _) <- mstgExternals mm]
         }
     topScope =
       Map.fromList
@@ -211,6 +215,7 @@ data Ctx = Ctx
   , ctxUnit :: String
   , ctxModule :: String
   , ctxTopBinders :: Map.Map MstgIdent MstgRhs
+  , ctxExtById :: Map.Map MstgIdent [MstgExternal]
   }
 
 -- | Lexical scope: the enclosing binder for each in-scope identity
@@ -707,9 +712,14 @@ lintExpr ctx scope direct path expr = case expr of
       -- GHC never emits an empty alternative list (nothing can match)
       -- or two alternatives with one head (the second is dead and a
       -- backend matching first would shadow the intended branch, in
-      -- particular a dead-end error alternative). Both refused here.
+      -- particular a dead-end error alternative). Both refused here,
+      -- except the canonical SHOW-A1 reconstructed empty case (see
+      -- Note [SHOW-A1 reconstructed empty cases (wave395)] below),
+      -- whose scrutinee carries the dead-end evidence.
       headErrs =
-        [LintError path "case with no alternatives" | null alts]
+        [ LintError path "case with no alternatives"
+        | null alts && not (isReconstructedEmptyCase ctx scrut binder altType)
+        ]
           ++ [LintError path "duplicate case alternative head" | hasDuplicate (map altHeadKey alts)]
       altHeadKey (MstgAlt altHead _ _) = case altHead of
         MDefaultAlt -> "default"
@@ -828,6 +838,111 @@ lintExpr ctx scope direct path expr = case expr of
   MChargeBytes n body ->
     [LintError path "ChargeBytes must be non-negative" | n < 0]
       ++ lintExpr ctx scope direct (path ++ ".charge") body
+
+-- Note [SHOW-A1 reconstructed empty cases (wave395)]
+-- ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-- Wave305 refused every empty alternative list, but GHC's STG
+-- optimiser erases some genuinely diverging empty cases and
+-- 'StgToMstg' reconstructs them (SHOW-A1, 'emitEmptyCase'): the
+-- scrutinee is the already-built saturated tail application, the
+-- binder is a fresh local @$jvm_empty_case@ ('localIdent', exported
+-- 'Nothing') carrying the callee's concrete result reps (@have@:
+-- non-empty and @boxed@-free, the P4 conjunction), and the alt type
+-- is derived from those reps in 'emptyCaseAltType' (one @lifted@
+-- lane -> @poly@, one other lane -> @prim@, 2+ lanes -> @multi@).
+-- The trigger fires only for a saturated call to a proven
+-- dead-ending callee (P5, 'isDeadEndAppSig'), so the case diverges
+-- through its scrutinee and no alternative is needed.
+--
+-- 'isReconstructedEmptyCase' admits exactly that conjunction, as
+-- far as the module itself carries the evidence, mirroring the
+-- backend's 'provenDeadEndCall' admission: intra, a top-level
+-- @reentrant@ closure stamped @dead_end = Just True@ (the
+-- 'deadEndFieldTop' stamp, itself only minted at saturated arity)
+-- whose formals match the actuals and whose declared result reps
+-- ('closureTypeReps' on the callee result type) equal the binder
+-- reps; import, the singleton external row for the callee with
+-- @lf = \"function\"@ and @dead_end = Just True@ (the
+-- 'deadEndFieldExt' stamp) at matching arity, with stored result
+-- reps agreeing when present (the producer stores whole-type reps
+-- for function externals, so 'Nothing' carries no reps evidence
+-- either way; disagreement still refuses). The two evidence tables
+-- are mutually exclusive per identity in producer output: a binding
+-- resolves to a top-level binder xor an interface external, never
+-- both, so an identity present in 'ctxTopBinders' and 'ctxExtById'
+-- at once refuses outright -- lint never picks whichever stamp
+-- accepts. Within the single table present, a missing or
+-- @Just False@ @dead_end@ stamp refuses exactly like an unstamped
+-- returning callee. The marker ordinal must be a producer ordinal:
+-- 'emptyCaseBinderId' allocates @0, 1, ...@ through @stLocalOrd@
+-- (zero is the first marker and stays admitted; negative or absent
+-- ordinals refuse). A zero-argument scrutinee refuses: both
+-- producer triggers require saturated arity at least one (intra
+-- @ciFormals >= 1@ with P3 equality; import @idArity >= 1@ with
+-- RepArity equality), and the top-level stamp mirrors that
+-- restriction, so no zero-argument shape is a producer restriction
+-- victim. Externals are indexed once ('ctxExtById', built with
+-- 'Map.fromListWith') and probed by lookup, keeping the empty-case
+-- check near-linear instead of filtering the external list per case.
+-- A returning callee
+-- (no @Just True@ stamp), a non-@MApp@ scrutinee, a malformed
+-- marker (wrong binder identity, empty or @boxed@ reps, exported
+-- flag, alt-type/rep drift) and every other empty case keep the
+-- refusal. Residual: import saturation here is the stored-arity
+-- equality the backend admission itself demands; an import shape
+-- whose RepArity differed from the stored arity would need
+-- producer-side evidence this module does not carry, and is not
+-- guessed at here.
+-- See Note [SHOW-A1 reconstructed empty cases (wave395)].
+
+-- | True iff this empty-alternative case is the canonical SHOW-A1
+-- reconstruction: marker binder, derived alt type, and a saturated
+-- application to a proven dead-ending callee (intra or import).
+isReconstructedEmptyCase :: Ctx -> MstgExpr -> MstgBinder -> MstgAltType -> Bool
+isReconstructedEmptyCase ctx scrut binder altType = case scrut of
+  MApp fun args
+    | not (null args) -> markerOk && altOk && evidence fun args
+  _ -> False
+  where
+    reps = binderReps binder
+    markerOk = case binder of
+      MstgBinder ident breps Nothing ->
+        miUnit ident == Nothing
+          && miModule ident == Nothing
+          && miNamespace ident == "v"
+          && miName ident == "$jvm_empty_case"
+          && miParent ident == Nothing
+          && ordinalOk (miOrdinal ident)
+          && not (null breps)
+          && all (\r -> not (null (repSpelling r)) && repSpelling r /= "boxed") breps
+      MstgBinder _ _ (Just _) -> False
+    altOk = case (reps, altType) of
+      ([r], MPolyAlt) -> repSpelling r == "lifted"
+      ([r], MPrimAlt pr) -> pr == r && repSpelling r /= "lifted"
+      (rs, MMultiAlt arity) ->
+        length rs >= 2 && arity == fromIntegral (length rs)
+      _ -> False
+    ordinalOk (Just k) = k >= 0
+    ordinalOk Nothing = False
+    -- Exactly one evidence table may carry the callee identity: the
+    -- producer resolves a binding to a top-level binder xor an
+    -- interface external, so presence in both tables is conflicting
+    -- evidence and refuses without consulting either stamp.
+    -- See Note [SHOW-A1 reconstructed empty cases (wave395)].
+    evidence fun args =
+      case (Map.lookup fun (ctxTopBinders ctx), Map.lookup fun (ctxExtById ctx)) of
+        (Just _, Just _) -> False
+        (Just rhs, Nothing) -> intraEvidence rhs args
+        (Nothing, Just rows) -> importEvidence rows args
+        (Nothing, Nothing) -> False
+    intraEvidence (MClosure "reentrant" _ _ formals _ treps (Just True)) args =
+      length args == length formals && treps == Just reps
+    intraEvidence _ _ = False
+    importEvidence [MstgExternal _ arity "function" _ extReps (Just True)] args =
+      arity == fromIntegral (length args) && extRepsOk extReps
+    importEvidence _ _ = False
+    extRepsOk Nothing = True
+    extRepsOk (Just ers) = ers == reps
 
 -- | One case alternative: binder uniqueness, binder-shape agreement,
 -- constructor agreement, and the right-hand side under the extended
